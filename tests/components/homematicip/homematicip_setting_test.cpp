@@ -28,6 +28,15 @@ class SettingTest : public AccessPointTest {
     this->hub_->register_device(this->device_.get());
   }
   void pair_() { AccessPointTest::pair_(this->memory_); }
+  // As with a new configuration, in which only the initial value changed
+  void restart_with_initial_(uint16_t value) {
+    this->run_(10000);
+    this->radio_.forget_listeners();
+    this->create_();
+    this->time_->set_initial(value);
+    this->start_();
+    this->run_(10000);
+  }
   void pair_again_() {
     this->memory_.forget();
     this->memory_.memory.clear();
@@ -231,12 +240,7 @@ TEST_F(SettingTest, AnAutomationCanSetItBeforeTheSetup) {
 TEST_F(SettingTest, ANewInitialValueReplacesTheOldOne) {
   this->pair_();
   EXPECT_EQ(this->stored_time_(), 0x40B0);
-  this->run_(10000);
-  this->radio_.forget_listeners();
-  this->create_();
-  this->time_->set_initial(0x428A);  // Only the configuration is new
-  this->start_();
-  this->run_(10000);
+  this->restart_with_initial_(0x428A);
   EXPECT_EQ(this->stored_time_(), 0x428A);
   this->pair_again_();
   this->run_(10000);
@@ -278,6 +282,79 @@ TEST_F(SettingTest, SendsItWhenThereIsAirtimeAgain) {
     ASSERT_EQ(this->stored_time_(), value) << i;
     ASSERT_EQ(times.back(), value) << i;
   }
+}
+
+// Else every restart would undo what was set since
+TEST_F(SettingTest, AnInitialValueThatWasNewReplacesNothingLater) {
+  this->pair_();
+  this->restart_with_initial_(0x428A);
+  this->time_->set(0x4100);
+  this->run_(5000);
+  this->restart_with_initial_(0x428A);
+  EXPECT_EQ(this->stored_time_(), 0x4100);
+}
+
+// The device was paired before its settings were added to the configuration
+TEST_F(SettingTest, APairedDeviceGetsAnInitialValueAsWell) {
+  this->pair_();
+  this->run_(10000);
+  this->radio_.forget_listeners();
+  this->create_();
+  this->lock_->set_initial(1);
+  this->start_();
+  this->run_(10000);
+  EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
+  EXPECT_EQ(locks, (std::vector<uint16_t>{1}));
+}
+
+// The hub has no power for a moment, just after the device was paired again
+TEST_F(SettingTest, ARestartRightAfterAResetLosesNothing) {
+  this->pair_();
+  this->run_(5000);
+  this->pair_again_();
+  this->run_until_([this] { return this->memory_.knows_counter; });
+  ASSERT_NE(this->stored_time_(), 0x40B0);
+  this->radio_.loss = 1;
+  this->restart_(1);
+  EXPECT_TRUE(times.empty());  // The device does not have it
+  this->radio_.loss = 0;
+  this->run_(20000);
+  EXPECT_EQ(this->stored_time_(), 0x40B0);
+}
+
+TEST_F(SettingTest, AValueThatWaitsSurvivesARestart) {
+  this->pair_();
+  this->run_(5000);
+  this->radio_.loss = 1;
+  this->time_->set(0x428A);
+  this->run_(30000);
+  this->restart_(1);
+  EXPECT_TRUE(times.empty());  // Not the old one
+  this->radio_.loss = 0;
+  this->run_(60000);
+  this->memory_.report(this->memory_.status());
+  this->run_(20000);
+  EXPECT_EQ(this->stored_time_(), 0x428A);
+}
+
+class TwoDevicesSettingTest : public SettingTest {
+ protected:
+  void create() override {
+    SettingTest::create();
+    this->other_device_ = std::make_unique<Device>(DEVICE_2, 354, 3);
+    this->other_time_ = std::make_unique<Setting>(this->other_device_.get(), 3, 1, 0x9D, 2);
+    this->other_time_->set_value_publisher([](uint16_t value) { locks.push_back(value); });
+    this->hub_->register_device(this->other_device_.get());
+  }
+  std::unique_ptr<Device> other_device_;
+  std::unique_ptr<Setting> other_time_;
+};
+
+TEST_F(TwoDevicesSettingTest, EachHasItsOwnValues) {
+  this->pair_();
+  this->restart_();
+  EXPECT_EQ(times, (std::vector<uint16_t>{0x40B0}));
+  EXPECT_TRUE(locks.empty());  // The other one was never set
 }
 
 }  // namespace esphome::homematicip::testing

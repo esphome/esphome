@@ -176,23 +176,86 @@ def test_an_entity_needs_a_device_of_its_kind(platform: ModuleType, model: str) 
 
 
 def test_a_thermostat_has_one_climate_entity(set_full_config: SetFullConfig) -> None:
-    config = {"platform": "homematicip", "homematicip_device_id": ID("device")}
-    set_full_config({"climate": [config, config]})
+    configs = [
+        {
+            "platform": "homematicip",
+            "homematicip_device_id": ID("device"),
+            "id": ID(name),
+        }
+        for name in ("first", "second")
+    ]
+    set_full_config({"climate": configs})
     with pytest.raises(cv.Invalid, match="only have one climate entity"):
-        climate.FINAL_VALIDATE_SCHEMA(config)
+        climate.FINAL_VALIDATE_SCHEMA(configs[1])
 
 
-def test_an_update_keeps_the_devices_paired(
-    generate_main: Callable[[str | Path], str], tmp_path: Path
-) -> None:
-    """They only know this address, and only a device of the right type can be paired."""
+@pytest.fixture
+def main_cpp(generate_main: Callable[[str | Path], str], tmp_path: Path) -> str:
+    """The code of the configuration that is also compiled."""
     components = Path(__file__).parents[2] / "components"
     config = tmp_path / "test.yaml"
     config.write_text(
         "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
         f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
     )
-    assert (
-        "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)"
-        in generate_main(config)
+    return generate_main(config)
+
+
+def test_an_update_keeps_the_devices_paired(main_cpp: str) -> None:
+    """They only know this address, and only a device of the right type can be paired."""
+    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in main_cpp
+
+
+def test_the_settings_reach_the_thermostat(main_cpp: str) -> None:
+    """With a wrong one the house heats when it should not, and the thermostat cannot tell."""
+    expected = (
+        "homematicip::Device(0x16AF70, 397, 1)",
+        "App.register_component_(homematicip_homematicipclimate_id,",
+        "homematicip_homematicipclimate_id->on_status(",
+        # Channel, list, index and size of each setting, and the values of the options
+        "new(homematicip_setting_id) homematicip::Setting(homematicip_thermostat, 8, 3, 55, 1);",
+        "homematicip_setting_id->set_initial(1);",
+        "homematicip_setting_id->set(index);",
+        "select_applyselect_id->publish_state(esphome__arg_value);",
+        "select_applyselect_id->traits.set_options_static(select_options, 5);",
+        (
+            'select_options[] PROGMEM = {"Floor heating", "Floor heating, low energy", "Radiator", '
+            '"Passive convector", "Active convector"};'
+        ),
+        "new(homematicip_setting_id_2) homematicip::Setting(homematicip_thermostat, 8, 1, 25, 1);",
+        "homematicip_setting_id_2->set_initial(0);",
+        "homematicip_setting_id_2->set(index);",
+        "select_applyselect_id_2->publish_state(esphome__arg_value);",
+        "select_applyselect_id_2->traits.set_options_static(select_options_2, 2);",
+        'select_options_2[] PROGMEM = {"Normally closed", "Normally open"};',
+        "new(homematicip_setting_id_3) homematicip::Setting(homematicip_thermostat, 0, 0, 13, 1);",
+        "homematicip_setting_id_3->set(state);",
+        "switch__applyswitch_id->publish_state((esphome__arg_value != 0));",
+        "new(homematicip_setting_id_4) homematicip::Setting(homematicip_thermostat, 1, 1, 49, 1);",
+        "homematicip_setting_id_4->set(128 + lroundf(value * 10));",
+        "number_applynumber_id->publish_state(((esphome__arg_value - 128) / 10.0f));",
+        "number_range[] PROGMEM = {{-3.5f, 3.5f, 0.1f}};",
     )
+    assert [code for code in expected if code not in main_cpp] == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [
+        ({"valve_type": None}, "required key.*valve_type"),
+        ({"heating_type": None}, "required key.*heating_type"),
+        ({"valve_type": {"name": "Valve"}}, "required key.*initial_option"),
+        (
+            {"valve_type": {"name": "Valve", "initial_option": "Closed"}},
+            "Normally closed",
+        ),
+    ],
+)
+def test_a_thermostat_needs_its_types(changes: ConfigType, match: str) -> None:
+    config = {
+        "name": "Thermostat",
+        "heating_type": {"name": "Heating", "initial_option": "Radiator"},
+        "valve_type": {"name": "Valve", "initial_option": "Normally open"},
+    } | changes
+    with pytest.raises(cv.Invalid, match=match):
+        climate.CONFIG_SCHEMA({key: value for key, value in config.items() if value})

@@ -698,6 +698,19 @@ TEST_F(HomematicIPTest, TellsTheTime) {
   ASSERT_EQ(this->switch_.time_replies.size(), 1u);
   EXPECT_EQ(Bytes(this->switch_.time_replies[0].begin() + 3, this->switch_.time_replies[0].begin() + 8),
             (Bytes{0x1A, 0x0C, 0x1B, 0x4D, 0x13}));
+  // In summer time: July 1, 2026, 15:00, a Wednesday
+  time::set_global_tz(
+      {.std_offset_seconds = -3600,
+       .dst_offset_seconds = -7200,
+       .dst_start = {.time_seconds = 7200, .type = time::DSTRuleType::MONTH_WEEK_DAY, .month = 3, .week = 5},
+       .dst_end = {.time_seconds = 10800, .type = time::DSTRuleType::MONTH_WEEK_DAY, .month = 10, .week = 5}});
+  this->clock_.timestamp = 1782910804 - (millis() - this->clock_.started) / 1000;
+  this->switch_.time_replies.clear();
+  this->switch_.send(Content::CONTENT_APPLICATION, {0x23, this->switch_.sequence++, 1, 0}, 0);
+  this->run_(500);
+  ASSERT_EQ(this->switch_.time_replies.size(), 1u);
+  EXPECT_EQ(Bytes(this->switch_.time_replies[0].begin() + 3, this->switch_.time_replies[0].begin() + 8),
+            (Bytes{0x1A, 0x07, 0x61, 0x8F, 0}));
   // Not a wrong one
   this->switch_.time_replies.clear();
   this->clock_.timestamp = 0;
