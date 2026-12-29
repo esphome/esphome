@@ -1,5 +1,4 @@
 #include "wifi_component.h"
-#include "wifi_nvs_table_esp32.h"
 #include "expected_disconnect.h"
 #include "esphome/components/network/util.h"
 
@@ -308,9 +307,6 @@ void WiFiComponent::wifi_lazy_init_() {
     ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(err));
     return;
   }
-#ifdef USE_WIFI_NVS_FLASH_TABLE
-  log_wifi_nvs_table();
-#endif
   err = esp_wifi_set_storage(WIFI_STORAGE_RAM);
   if (err != ERR_OK) {
     ESP_LOGE(TAG, "esp_wifi_set_storage failed: %s", esp_err_to_name(err));

@@ -1,11 +1,72 @@
 """ESP32 Wi-Fi driver helpers shared by the components that use the radio (wifi, espnow); not configured directly."""
 
-from esphome.components.esp32 import include_builtin_idf_component
+from pathlib import Path
+import re
+
+from esphome.components.esp32 import (
+    VARIANT_ESP32C3,
+    add_src_cmake,
+    get_esp32_variant,
+    idf_version,
+    include_builtin_idf_component,
+)
+import esphome.config_validation as cv
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "esp32_wifi"
 
+# Made by script/generate_wifi_nvs_table.py
+NVS_TABLE_HEADER = Path(__file__).parent / "nvs_table_esp32c3.h"
+
+# The table is only used with the library it was made from. The fragment names the word that holds the driver's
+# pointer to it: the library has no symbol for that.
+_NVS_TABLE_CMAKE = """\
+set(esphome_wifi_sha256 "")
+if(TARGET esp_wifi_net80211 AND COMMAND __ldgen_add_fragment_files)
+    get_target_property(esphome_wifi_lib esp_wifi_net80211 IMPORTED_LOCATION)
+    file(SHA256 "${esphome_wifi_lib}" esphome_wifi_sha256)
+endif()
+if(esphome_wifi_sha256 STREQUAL "@SHA256@")
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/esphome_wifi_nvs.lf" CONTENT "\\
+[mapping:esphome_wifi_nvs]
+archive: libnet80211.a
+entries:
+    ieee80211_nvs:g_wifi_nvs_cfg (default);
+        bss -> dram0_bss SURROUND(esphome_wifi_nvs_cfg)
+")
+    __ldgen_add_fragment_files("${CMAKE_CURRENT_BINARY_DIR}/esphome_wifi_nvs.lf")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE USE_ESP32_WIFI_NVS_TABLE)
+    target_link_options(${COMPONENT_LIB} PUBLIC "-Wl,--undefined=__wrap_wifi_nvs_init"
+        "-Wl,--wrap=wifi_nvs_init" "-Wl,--wrap=wifi_nvs_deinit")
+else()
+    message(STATUS "Unknown Wi-Fi library: its settings table stays in RAM")
+endif()
+"""
+
+
+def nvs_table_source() -> tuple[cv.Version, str]:
+    """Return the ESP-IDF version and the library hash that the settings table was made from."""
+    text = NVS_TABLE_HEADER.read_text(encoding="utf-8")
+    version = re.search(r"^// ESP-IDF (\S+)$", text, re.MULTILINE)[1]
+    sha256 = re.search(r"SHA-256 ([0-9a-f]{64})$", text, re.MULTILINE)[1]
+    return cv.Version.parse(version), sha256
+
+
+def _use_flash_nvs_table() -> None:
+    """Let the Wi-Fi driver read its 4.7 kB settings table from flash instead of keeping it in RAM."""
+    if (
+        not CORE.using_toolchain_esp_idf
+        or CORE.using_arduino
+        or get_esp32_variant() != VARIANT_ESP32C3
+    ):
+        return
+    version, sha256 = nvs_table_source()
+    if idf_version() == version:
+        add_src_cmake(_NVS_TABLE_CMAKE.replace("@SHA256@", sha256))
+
 
 async def to_code(config: ConfigType) -> None:
     include_builtin_idf_component("esp_wifi")
+    _use_flash_nvs_table()
