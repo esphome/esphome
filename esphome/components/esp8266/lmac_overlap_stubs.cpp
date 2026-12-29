@@ -58,9 +58,10 @@ static bool IRAM_ATTR __attribute__((noinline)) has_unfinished_queue(uint32_t qu
 // Returns the queue whose RTS failed: an unfinished one before the given one, which else becomes the current queue.
 static uint32_t IRAM_ATTR __attribute__((noinline)) failed_rts_queue(uint32_t queue) {
   SendState *state = send_state();
-  if (queue >= NO_QUEUE)
+  // With a frame in the air the current queue is right
+  if (queue >= NO_QUEUE || state->frame != nullptr)
     return queue;
-  if (has_unfinished_queue(queue) && state->frame == nullptr)
+  if (has_unfinished_queue(queue))
     return state->current;
   if (state->queues[queue].state == 1)
     state->current = queue;
