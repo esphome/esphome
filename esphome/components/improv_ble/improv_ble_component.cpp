@@ -1,6 +1,8 @@
 #include "improv_ble_component.h"
 
+#include <algorithm>
 #include <array>
+#include <span>
 
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
@@ -25,11 +27,16 @@ ESPHOME_LOG_TAG(TAG, "improv_ble.component");
 
 static constexpr uint32_t STOP_SERVICE_TIMEOUT_ID = 0;
 static constexpr uint32_t WIFI_CONNECT_TIMEOUT_ID = 1;
+static constexpr uint32_t WIFI_SCAN_TIMEOUT_ID = 2;
+
+// Improv BLE capability bit; the Improv library only defines the one for identify
+static constexpr uint8_t CAPABILITY_GET_WIFI_NETWORKS = 0x04;
+// wifi does not report a scan that finds nothing, fails or is refused, so this ends the wait.
+// A scan sharing the radio with BLE takes ~9 s on ESP32-S3, so keep comfortable headroom.
+static constexpr uint32_t WIFI_SCAN_TIMEOUT_MS = 15000;
 
 static constexpr size_t IMPROV_MAX_LOG_BYTES = 128;
 static constexpr char ESPHOME_MY_LINK[] = "https://my.home-assistant.io/redirect/config_flow_start?domain=esphome";
-// command + data length + trailing byte
-static constexpr size_t RPC_RESPONSE_OVERHEAD = 3;
 // Reserves the ESPHOME_MY_LINK entry; a maximal next URL displaces only the
 // lower value web server URL
 static constexpr size_t MAX_NEXT_URL_LEN =
@@ -65,7 +72,13 @@ void ImprovBLEComponent::setup() {
     });
   }
 #endif
-  global_ble_server->on_disconnect([this](uint16_t conn_id) { this->set_error_(improv::ERROR_NONE); });
+  global_ble_server->on_connect([this](uint16_t conn_id) { this->prescan_wifi_(); });
+  global_ble_server->on_disconnect([this](uint16_t conn_id) {
+    this->set_error_(improv::ERROR_NONE);
+    if (global_ble_server->get_client_count() == 0)
+      this->wifi_list_request_.cancel_reply();
+  });
+  wifi::global_wifi_component->add_scan_results_callback(bind_method<&ImprovBLEComponent::on_wifi_scan_results_>(this));
 
 #ifdef USE_PROVISIONING
   if (provisioning::global_provisioning_manager != nullptr) {
@@ -105,12 +118,16 @@ void ImprovBLEComponent::setup_characteristics() {
 
   auto *capabilities_chr =
       this->service_->create_characteristic(improv::CAPABILITIES_UUID, BLECharacteristic::PROPERTY_READ);
-  uint8_t capabilities = 0x00;
+  capabilities_chr->set_value(ByteBuffer::wrap(this->get_capabilities_()));
+}
+
+uint8_t ImprovBLEComponent::get_capabilities_() const {
+  uint8_t capabilities = CAPABILITY_GET_WIFI_NETWORKS;
 #ifdef USE_OUTPUT
   if (this->status_indicator_ != nullptr)
     capabilities |= improv::CAPABILITY_IDENTIFY;
 #endif
-  capabilities_chr->set_value(ByteBuffer::wrap(capabilities));
+  return capabilities;
 }
 
 void ImprovBLEComponent::loop() {
@@ -133,6 +150,8 @@ void ImprovBLEComponent::loop() {
       this->finish_stop_();
     // Also drops a partial command left from a session that stop() ended
     this->incoming_data_.clear();
+    // No disconnect is reported for the clients that disabling BLE drops
+    this->wifi_list_request_.cancel_reply();
     return;
   }
   if (this->service_ == nullptr && this->should_start_) {
@@ -358,6 +377,7 @@ void ImprovBLEComponent::finish_stop_() {
 void ImprovBLEComponent::remove_service_() {
   if (this->service_ == nullptr)
     return;
+  this->wifi_list_request_.cancel_reply();
   // Frees the characteristics and descriptors too; the next start() creates them again
   global_ble_server->remove_service(this->service_->get_uuid(), this->service_->get_inst_id());
   this->service_ = nullptr;
@@ -395,6 +415,8 @@ void ImprovBLEComponent::process_incoming_data_() {
         this->incoming_data_.clear();
         break;
       case improv::WIFI_SETTINGS: {
+        // The client has picked a network, and a late list would look like the answer to this command
+        this->wifi_list_request_.cancel_reply();
         if (this->state_ != improv::STATE_AUTHORIZED) {
           ESP_LOGW(TAG, "Settings received, but not authorized");
           this->set_error_(improv::ERROR_NOT_AUTHORIZED);
@@ -434,6 +456,11 @@ void ImprovBLEComponent::process_incoming_data_() {
         this->incoming_data_.clear();
         this->identify_start_ = millis();
         break;
+      case improv::GET_WIFI_NETWORKS:
+        // Needs no authorization in the Improv BLE specification
+        this->incoming_data_.clear();
+        this->request_wifi_list_();
+        break;
       default:
         ESP_LOGW(TAG, "Unknown Improv payload");
         this->set_error_(improv::ERROR_UNKNOWN_RPC);
@@ -445,6 +472,73 @@ void ImprovBLEComponent::process_incoming_data_() {
   } else {
     ESP_LOGV(TAG, "Waiting for split data packets");
   }
+}
+
+bool ImprovBLEComponent::can_scan_wifi_() const {
+  // With a network stored, wifi is busy connecting to it and a scan started here would stall that
+  return (this->state_ == improv::STATE_AWAITING_AUTHORIZATION || this->state_ == improv::STATE_AUTHORIZED) &&
+         !wifi::global_wifi_component->has_sta() && !wifi::global_wifi_component->is_disabled();
+}
+
+bool ImprovBLEComponent::has_wifi_results_() const { return !wifi::global_wifi_component->get_scan_result().empty(); }
+
+void ImprovBLEComponent::prescan_wifi_() {
+  if (this->wifi_list_request_.should_prescan(App.get_loop_component_start_time(), this->has_wifi_results_(),
+                                              this->can_scan_wifi_()))
+    this->start_wifi_scan_();
+}
+
+void ImprovBLEComponent::start_wifi_scan_() {
+  this->wifi_list_request_.on_scan_started();
+  this->set_timeout(WIFI_SCAN_TIMEOUT_ID, WIFI_SCAN_TIMEOUT_MS, [this]() {
+    ESP_LOGW(TAG, "Wi-Fi scan found nothing or did not run");
+    if (this->wifi_list_request_.on_timeout())
+      this->send_empty_wifi_list_();
+  });
+  wifi::global_wifi_component->start_scanning();
+}
+
+void ImprovBLEComponent::request_wifi_list_() {
+  switch (this->wifi_list_request_.on_request(App.get_loop_component_start_time(), this->has_wifi_results_(),
+                                              this->can_scan_wifi_())) {
+    case WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS:
+      this->send_wifi_list_();
+      break;
+    case WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY:
+      ESP_LOGD(TAG, "No recent Wi-Fi scan to list");
+      this->send_empty_wifi_list_();
+      break;
+    case WiFiListAction::WIFI_LIST_ACTION_START_SCAN:
+      this->start_wifi_scan_();
+      break;
+    case WiFiListAction::WIFI_LIST_ACTION_WAIT:
+      break;
+  }
+}
+
+void ImprovBLEComponent::on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wifi::WiFiScanResult> &results) {
+  this->cancel_timeout(WIFI_SCAN_TIMEOUT_ID);
+  // wifi keeps only the configured networks from a scan made while Improv is not active
+  if (this->wifi_list_request_.on_results(App.get_loop_component_start_time(), this->is_active()))
+    this->send_wifi_list_();
+}
+
+void ImprovBLEComponent::send_wifi_list_() {
+  // A notification goes to every subscribed client, so it has to fit the smallest MTU. The server does not tell which
+  // clients are subscribed, so all connected ones count.
+  uint16_t mtu = UINT16_MAX;
+  for (uint16_t conn_id : std::span(global_ble_server->get_clients(), global_ble_server->get_client_count()))
+    mtu = std::min(mtu, global_ble_server->get_client_mtu(conn_id));
+
+  std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
+  const auto list = build_wifi_network_list(wifi::global_wifi_component->get_scan_result(), mtu, buf);
+  ESP_LOGD(TAG, "Sending %u of %u Wi-Fi networks (MTU %u)", list.sent, list.found, mtu);
+  this->send_response_(list.response);
+}
+
+void ImprovBLEComponent::send_empty_wifi_list_() {
+  std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
+  this->send_response_(improv::RpcResponseBuilder(buf, improv::GET_WIFI_NETWORKS).finish());
 }
 
 void ImprovBLEComponent::on_wifi_connect_timeout_() {
@@ -519,14 +613,7 @@ void ImprovBLEComponent::advertise_service_data_() {
   service_data[0] = IMPROV_PROTOCOL_ID_1;  // PR
   service_data[1] = IMPROV_PROTOCOL_ID_2;  // IM
   service_data[2] = static_cast<uint8_t>(this->state_);
-
-  uint8_t capabilities = 0x00;
-#ifdef USE_OUTPUT
-  if (this->status_indicator_ != nullptr)
-    capabilities |= improv::CAPABILITY_IDENTIFY;
-#endif
-
-  service_data[3] = capabilities;
+  service_data[3] = this->get_capabilities_();
   // service_data[4-7] are already 0 (Reserved)
 
   // Atomically set service data and disable name in advertising
