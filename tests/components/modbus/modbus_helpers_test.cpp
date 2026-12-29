@@ -866,11 +866,13 @@ TEST(ModbusFindFrameEndByCrc, LastMatch) {
   // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0 and a byte that moves it off: it checks after
   // 7, 8 and 9 bytes.
   const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00, 0x03};
-  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame), true), 9);
-  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame), false), 0);  // no whole frame follows, so not settled yet
-  EXPECT_EQ(find_frame_end_by_crc(frame, 7, true), 7);
-  EXPECT_EQ(find_frame_end_by_crc(frame, 6, true), 0);  // the CRC is not in yet
-  EXPECT_EQ(find_frame_end_by_crc(frame, 3, true), 0);  // shorter than the shortest frame
+  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame), request_or_response_starts_at, true), 9);
+  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame), request_or_response_starts_at, false),
+            0);  // no whole frame follows, so not settled yet
+  EXPECT_EQ(find_frame_end_by_crc(frame, 7, request_or_response_starts_at, true), 7);
+  EXPECT_EQ(find_frame_end_by_crc(frame, 6, request_or_response_starts_at, true), 0);  // the CRC is not in yet
+  EXPECT_EQ(find_frame_end_by_crc(frame, 3, request_or_response_starts_at, true),
+            0);  // shorter than the shortest frame
 }
 
 TEST(ModbusFindFrameEndByCrc, FirstMatchThatAFrameFollows) {
@@ -881,12 +883,14 @@ TEST(ModbusFindFrameEndByCrc, FirstMatchThatAFrameFollows) {
   const uint8_t zero_crc_then_read[] = {0x02, 0x49, 0x02, 0xAA, 0x51, 0x55, 0x00, 0x00,
                                         0x02, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xFC};
   for (const bool settled : {false, true}) {
-    EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast), settled), 7);
-    EXPECT_EQ(find_frame_end_by_crc(zero_crc_then_read, sizeof(zero_crc_then_read), settled), 8);
+    EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast), request_or_response_starts_at, settled), 7);
+    EXPECT_EQ(
+        find_frame_end_by_crc(zero_crc_then_read, sizeof(zero_crc_then_read), request_or_response_starts_at, settled),
+        8);
   }
   // The last byte of the broadcast still to come: its 0x00 is taken in once settled.
-  EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast) - 1, false), 0);
-  EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast) - 1, true), 8);
+  EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast) - 1, request_or_response_starts_at, false), 0);
+  EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast) - 1, request_or_response_starts_at, true), 8);
 }
 
 // --- take_rtu_frame ---------------------------------------------------------
@@ -956,6 +960,8 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
       {then_broadcast, sizeof(then_broadcast) - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
       {then_read, sizeof(then_read), CLIENT, BUSY, Take::TAKE_FRAME, 7},
       {then_read, sizeof(then_read) - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
+      {then_read, sizeof(then_read), SERVER, BUSY, Take::TAKE_NEED_MORE, 0},  // not a response: wait
+      {then_read, sizeof(then_read), SERVER, IDLE, Take::TAKE_FRAME, 7},
       {no_crc, MAX_FRAME_SIZE - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
       {no_crc, MAX_FRAME_SIZE, CLIENT, BUSY, Take::TAKE_BAD, 0},  // a full buffer does not wait for the line
   };
@@ -963,7 +969,9 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
     const Row &row = rows[i];
     uint16_t frame_length = 0xFFFF;
     const uint16_t length = row.length(row.bytes, row.size);
-    EXPECT_EQ(take_rtu_frame(row.bytes, row.size, length, row.idle, &frame_length), row.take) << "row " << i;
+    // The client hub takes responses only; the server role also takes requests.
+    const FrameStartsAt next = row.length == SERVER ? response_starts_at : request_or_response_starts_at;
+    EXPECT_EQ(take_rtu_frame(row.bytes, row.size, length, next, row.idle, &frame_length), row.take) << "row " << i;
     EXPECT_EQ(frame_length, row.frame_length) << "row " << i;
   }
 }

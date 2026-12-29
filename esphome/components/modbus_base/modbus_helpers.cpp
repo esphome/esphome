@@ -100,14 +100,10 @@ uint16_t client_pdu_length(const uint8_t *frame, size_t size) {
   }
 }
 
-// True when a whole frame with a valid CRC starts at frame: at the request or response length for a known function
-// code, at any length for an unknown one. Function code 0 does not exist, so a run of zeros never counts.
-static bool frame_starts_at(const uint8_t *frame, size_t size) {
-  if (size < MIN_FRAME_SIZE || frame[1] == 0)
-    return false;
+// True when the CRC checks at request_len or response_len, or at any length for a function code without a known
+// one. The caller has checked that at least a function code is in.
+static bool crc_checks_at(const uint8_t *frame, size_t size, uint16_t request_len, uint16_t response_len) {
   const bool unknown = is_function_code_unknown_length(frame[1]);
-  const uint16_t request_len = client_frame_length(frame, size);
-  const uint16_t response_len = server_frame_length(frame, size);
   const size_t end = std::min(size, size_t(unknown ? MAX_FRAME_SIZE : std::max(request_len, response_len)));
   uint16_t crc = crc16(frame, MIN_FRAME_SIZE - 1);
   for (size_t len = MIN_FRAME_SIZE; len <= end; len++) {
@@ -118,7 +114,21 @@ static bool frame_starts_at(const uint8_t *frame, size_t size) {
   return false;
 }
 
-uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, bool settled) {
+// Function code 0 does not exist, so a run of zeros is never a frame.
+bool response_starts_at(const uint8_t *frame, size_t size) {
+  if (size < MIN_FRAME_SIZE || frame[1] == 0)
+    return false;
+  const uint16_t length = server_frame_length(frame, size);
+  return crc_checks_at(frame, size, length, length);
+}
+
+bool request_or_response_starts_at(const uint8_t *frame, size_t size) {
+  if (size < MIN_FRAME_SIZE || frame[1] == 0)
+    return false;
+  return crc_checks_at(frame, size, client_frame_length(frame, size), server_frame_length(frame, size));
+}
+
+uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, FrameStartsAt next, bool settled) {
   const size_t max_len = std::min(size, size_t(MAX_FRAME_SIZE));
   if (max_len < MIN_FRAME_SIZE)
     return 0;
@@ -131,7 +141,7 @@ uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, bool settled) 
     if (crc != 0)
       continue;
     // A 0x00 behind a frame keeps the CRC at 0, so the first match whose following bytes are a frame wins.
-    if (frame_starts_at(frame + len, size - len))
+    if (next(frame + len, size - len))
       return static_cast<uint16_t>(len);
     last = static_cast<uint16_t>(len);
   }
