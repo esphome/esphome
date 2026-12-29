@@ -6,12 +6,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include "tensorflow/lite/micro/micro_interpreter.h"
 #include "tensorflow/lite/micro/schema/schema_generated.h"
 #include "esphome/components/tflite_memory_handler/memory_manager.h"
 #include "esphome/components/tflite_op_processor/op_resolver.h"
 #include "esphome/components/tflite_output_processor/output_processor.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::tflite_model_loader {
 
@@ -115,8 +115,8 @@ class ModelLoader final {
   // Destroyed in reverse order: the interpreter's destructor still uses the resolver and the arena.
   /// Arena owned by load_model(); empty when the caller supplies the arena.
   tflite_memory_handler::MemoryManager::AllocationResult tensor_arena_allocation_;
-  std::unique_ptr<tflite::MicroMutableOpResolver<TFLITE_MICRO_MAX_OPERATORS>> resolver_;
-  std::unique_ptr<tflite::MicroInterpreter> interpreter_;
+  RAMUniquePtr<tflite::MicroMutableOpResolver<TFLITE_MICRO_MAX_OPERATORS>> resolver_;
+  RAMUniquePtr<tflite::MicroInterpreter> interpreter_;
   uint8_t *tensor_arena_{nullptr};
   size_t tensor_arena_size_{0};
   size_t tensor_arena_size_requested_{0};
