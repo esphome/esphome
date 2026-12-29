@@ -11,6 +11,7 @@ from esphome.components.ota import (
     BASE_OTA_SCHEMA,
     DOMAIN as OTA_DOMAIN,
     OTAComponent,
+    ota_ns,
     ota_to_code,
 )
 from esphome.config_helpers import (
@@ -380,6 +381,8 @@ async def to_code(config: ConfigType) -> None:
 
     if config.get(CONF_ALLOW_PARTITION_ACCESS):
         cg.add_define("USE_OTA_PARTITIONS")
+        # Before App.setup(), so other tasks only read the cache
+        cg.add(ota_ns.prime_running_app_position())
 
     # ESP8266 and RP2040 inflate gzip at reboot; the rest inflate on the fly
     if not (CORE.is_esp8266 or CORE.is_rp2):
