@@ -13,7 +13,7 @@ namespace esphome::aqi {
 
 class EAQICalculator : public AbstractAQICalculator {
  public:
-  uint16_t get_aqi(float pm2_5_value, float pm10_0_value) override {
+  uint16_t get_aqi(float pm2_5_value, float pm10_0_value, bool) override {
     // Calculate the individual indices for PM2.5 and PM10
     float indices[2] = {
         calculate_index(pm2_5_value, PM2_5_GRID),
