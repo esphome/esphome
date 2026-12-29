@@ -2,13 +2,16 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address
 import logging
 import math
+from pathlib import Path
 from typing import Any
 
 from esphome import automation, preferences
 import esphome.codegen as cg
 from esphome.components.const import CONF_ENABLED, CONF_MODEM, CONF_USE_PSRAM
 from esphome.components.esp32 import (
+    add_extra_build_file,
     add_idf_sdkconfig_option,
+    add_src_cmake,
     const,
     get_esp32_variant,
     idf_version,
@@ -913,6 +916,51 @@ def _coprocessor_high_performance_wifi(psram_guaranteed: bool) -> None:
     add_idf_sdkconfig_option("CONFIG_WIFI_RMT_RX_BA_WIN", 32)
 
 
+# Settings table of the Wi-Fi driver, read from the installed library at configure time. When the script cannot
+# read it, the wraps are left out and the driver keeps its copy in RAM.
+_NVS_TABLE_CMAKE = """
+set(esphome_wifi_lib "${IDF_PATH}/components/esp_wifi/lib/${IDF_TARGET}/libnet80211.a")
+set(esphome_wifi_script "${CMAKE_CURRENT_SOURCE_DIR}/../wifi_nvs_table.py")
+set(esphome_wifi_dir "${CMAKE_BINARY_DIR}/esphome_wifi_nvs")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${esphome_wifi_lib}" "${esphome_wifi_script}")
+if(CONFIG_ESP_WIFI_SOFTAP_SUPPORT)
+    set(esphome_wifi_softap 1)
+else()
+    set(esphome_wifi_softap 0)
+endif()
+execute_process(
+    COMMAND ${PYTHON} -I "${esphome_wifi_script}" "${CMAKE_OBJDUMP}" "${esphome_wifi_lib}"
+            ${esphome_wifi_softap} "${esphome_wifi_dir}"
+    RESULT_VARIABLE esphome_wifi_result
+    ERROR_VARIABLE esphome_wifi_error
+)
+if(esphome_wifi_result EQUAL 0)
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${esphome_wifi_dir}")
+    target_link_options(${COMPONENT_LIB} PUBLIC
+        "-Wl,--wrap=wifi_nvs_init" "-Wl,--wrap=wifi_nvs_deinit")
+    __ldgen_add_fragment_files("${esphome_wifi_dir}/esphome_wifi_nvs.lf")
+else()
+    message(WARNING "The Wi-Fi settings table stays in RAM: ${esphome_wifi_error}")
+endif()
+"""
+
+
+def _use_flash_nvs_table() -> None:
+    """Let the Wi-Fi driver read its settings table from flash (prototype: ESP32-C3 with ESP-IDF 6)."""
+    if (
+        not CORE.using_toolchain_esp_idf
+        or CORE.using_arduino
+        or get_esp32_variant() != const.VARIANT_ESP32C3
+        or idf_version() < cv.Version(6, 0, 0)
+    ):
+        return
+    add_extra_build_file(
+        "wifi_nvs_table.py", Path(__file__).parent / "wifi_nvs_table.py.script"
+    )
+    add_src_cmake(_NVS_TABLE_CMAKE)
+    cg.add_define("USE_WIFI_NVS_FLASH_TABLE")
+
+
 @coroutine_with_priority(CoroPriority.COMMUNICATION)
 async def to_code(config):
     var = cg.new_Pvariable(config[CONF_ID])
@@ -1108,6 +1156,7 @@ async def to_code(config):
         cg.add_library("WiFi", None)
 
     if CORE.is_esp32:
+        _use_flash_nvs_table()
         if config[CONF_ENABLE_BTM] or config[CONF_ENABLE_RRM]:
             add_idf_sdkconfig_option("CONFIG_WPA_11KV_SUPPORT", True)
             cg.add_define("USE_WIFI_11KV_SUPPORT")
@@ -1480,6 +1529,7 @@ FILTER_SOURCE_FILES = filter_source_files_from_platform(
             PlatformFramework.ESP32_IDF,
             PlatformFramework.ESP32_ARDUINO,
         },
+        "wifi_nvs_table_esp32.cpp": {PlatformFramework.ESP32_IDF},
         "wifi_component_esp8266.cpp": {PlatformFramework.ESP8266_ARDUINO},
         "wifi_component_libretiny.cpp": {
             PlatformFramework.BK72XX_ARDUINO,
