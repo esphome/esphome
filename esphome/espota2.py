@@ -260,8 +260,10 @@ _ERROR_MESSAGES: dict[int, str] = {
         "over the air."
     ),
     RESPONSE_ERROR_NO_UPDATE_PARTITION: (
-        "The device could not find a partition to update. Restart the device "
-        "and try again; if that does not help, flash it over USB."
+        "The device could not find a partition to update. If a partition "
+        "table update failed since the device last started, do not restart "
+        "it: retry that update first. Otherwise restart the device and try "
+        "again; if that does not help, flash it over USB."
     ),
     RESPONSE_ERROR_MD5_MISMATCH: (
         "Application MD5 code mismatch. Please try again "
