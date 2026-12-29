@@ -30,7 +30,7 @@ bool HomematicIPLight::on_status(const Status &status) {
   if (status.command.empty() || (status.is_answer && !is_ignored)) {
     light::LightColorValues values = this->state_->remote_values;
     values.set_state(this->relay_state_);
-    this->state_->set_external_state(values);  // Does nothing if a new command follows
+    this->state_->set_external_state(values);  // Does nothing during a flash or before a new command
   }
   return is_ignored;
 }

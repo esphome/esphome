@@ -356,6 +356,38 @@ template<size_t N> bool publish(const Status &status) {
   return is_ignored;
 }
 
+static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
+
+/// A device with a relay and a button.
+struct FakeSwitch : public FakeDevice {
+  explicit FakeSwitch(Radio &radio) : FakeDevice(radio, BOSCH_LIGHT_CONTROL) {}
+  uint8_t state() const { return this->relay ? 0x42 : 0; }
+  Bytes status() override { return {0x02, 0x80, 8, 3, this->state(), 4, this->state(), 5, 0, 6, 0}; }
+  Bytes command(const Bytes &command) override {
+    EXPECT_TRUE(command == (Bytes{2, 4, 0}) || command == (Bytes{2, 4, 200}));
+    if (this->ignored > 0) {
+      this->ignored--;
+    } else {
+      this->relay = command[2] != 0;
+    }
+    if (this->hidden > 0) {
+      this->hidden--;
+      return {0x01, 0x80, 5, 8, 0};
+    }
+    return {0x01, 0x80, 4, 8, this->state()};
+  }
+  // Someone presses a button on the device, which it reports
+  Bytes switch_by_hand(bool on) {
+    this->relay = on;
+    this->report(this->status());
+    return to_packet(this->last);
+  }
+
+  bool relay{false};
+  int ignored{0};
+  int hidden{0};  // Answers that do not include the relay
+};
+
 /// An access point with devices around it.
 class AccessPointTest : public ::testing::Test {
  protected:

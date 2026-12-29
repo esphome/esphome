@@ -8,6 +8,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import homematicip
+from esphome.components.homematicip import light
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
 from esphome.core import ID, Lambda
@@ -157,6 +158,24 @@ def test_a_pairing_code_is_accepted(code: str | Lambda) -> None:
 def test_a_wrong_pairing_code_is_refused(code: str) -> None:
     with pytest.raises(cv.Invalid, match="QR code"):
         homematicip.PAIR_SCHEMA({"id": ID("hub"), "number": 1, "code": code})
+
+
+@pytest.mark.parametrize(
+    ("option", "match"),
+    [
+        ({"effects": [{"strobe": {}}]}, "airtime"),
+        ({"restore_mode": "ALWAYS_ON"}, "keeps its state"),
+        ({"restore_state": "all"}, "keeps its state"),
+        ({"initial_state": {"state": True}}, "keeps its state"),
+    ],
+)
+def test_an_option_that_a_light_cannot_use_is_refused(
+    option: ConfigType, match: str
+) -> None:
+    config = {"name": "Office light", "homematicip_device_id": ID("device")}
+    light.CONFIG_SCHEMA(config)
+    with pytest.raises(cv.Invalid, match=match):
+        light.CONFIG_SCHEMA({**config, **option})
 
 
 def test_an_update_keeps_the_devices_paired(

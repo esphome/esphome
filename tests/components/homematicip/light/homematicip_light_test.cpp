@@ -5,28 +5,11 @@
 
 namespace esphome::homematicip::testing {
 
-struct FakeLamp : public FakeDevice {
-  explicit FakeLamp(Radio &radio) : FakeDevice(radio, 355) {}
-  uint8_t state() const { return this->relay ? 0x42 : 0; }
-  Bytes status() override { return {0x02, 0x80, 8, 3, this->state(), 4, this->state()}; }
-  Bytes command(const Bytes &command) override {
-    if (this->ignored > 0) {
-      this->ignored--;
-    } else {
-      this->relay = command[2] != 0;
-    }
-    return {0x01, 0x80, 4, 8, this->state()};
-  }
-  void report() { FakeDevice::report(this->status()); }
-  bool relay{false};
-  int ignored{0};
-};
-
 class LightTest : public AccessPointTest {
  protected:
   void create() override {
     this->radio_.devices = {&this->lamp_};
-    this->device_ = std::make_unique<Device>(DEVICE, 355, 3);
+    this->device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL, 3);
     this->hub_->register_device(this->device_.get());
     this->light_ = std::make_unique<HomematicIPLight>(this->device_.get());
     this->add_entity_(this->device_.get(), this->light_.get());
@@ -37,7 +20,7 @@ class LightTest : public AccessPointTest {
   void turn_(bool is_on) { this->state_->make_call().set_state(is_on).perform(); }
   bool is_on_() { return this->state_->remote_values.is_on(); }
 
-  FakeLamp lamp_{this->radio_};
+  FakeSwitch lamp_{this->radio_};
   std::unique_ptr<Device> device_;
   std::unique_ptr<HomematicIPLight> light_;
   std::unique_ptr<light::LightState> state_;
@@ -59,7 +42,7 @@ TEST_F(LightTest, SwitchesTheRelay) {
 TEST_F(LightTest, FollowsTheRelayAndDoesNotSwitchItAfterARestart) {
   this->pair_(this->lamp_);
   this->lamp_.relay = true;
-  this->lamp_.report();
+  this->lamp_.report(this->lamp_.status());
   this->run_(500);
   EXPECT_TRUE(this->is_on_());
   this->restart_();
@@ -113,7 +96,7 @@ TEST_F(LightTest, RepeatsACommandThatChangedNothing) {
 TEST_F(LightTest, IgnoresTheOldStateWhileACommandIsOnItsWay) {
   this->pair_(this->lamp_);
   this->turn_(true);
-  this->lamp_.report();
+  this->lamp_.report(this->lamp_.status());
   for (int i = 0; i < 1000; i++) {
     this->run_(1);
     ASSERT_TRUE(this->is_on_());
@@ -191,7 +174,7 @@ TEST_F(LightTest, FollowsTheRelayAfterALostCommand) {
   this->radio_.loss = 0;
   for (const bool on : {true, false}) {
     this->lamp_.relay = on;
-    this->lamp_.report();
+    this->lamp_.report(this->lamp_.status());
     this->run_(3000);
     EXPECT_EQ(this->is_on_(), on);
   }

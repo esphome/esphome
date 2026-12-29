@@ -6,7 +6,7 @@
 
 namespace esphome::homematicip {
 
-/// A lamp at the relay of a device. It shows a command at once, and the state of the relay again if that was lost.
+/// A lamp that a device switches. It shows a command at once, and the last reported state again if the command is lost.
 class HomematicIPLight final : public light::LightOutput {
  public:
   explicit HomematicIPLight(Device *device) : device_(device) {}

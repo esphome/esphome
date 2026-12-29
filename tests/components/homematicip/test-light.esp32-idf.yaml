@@ -1,7 +1,0 @@
-packages:
-  base: !include test.esp32-idf.yaml
-
-light:
-  - platform: homematicip
-    homematicip_device_id: homematicip_light
-    name: Office lamp
