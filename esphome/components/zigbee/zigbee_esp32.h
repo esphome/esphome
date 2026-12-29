@@ -14,6 +14,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/core/event_pool.h"
+#include "esphome/core/helpers.h"
 #include "zigbee_helpers_esp32.h"
 #include "zigbee_event_esp32.h"
 
