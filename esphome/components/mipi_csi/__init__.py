@@ -128,12 +128,8 @@ CONFIG_SCHEMA = cv.All(
                 *PIXEL_FORMATS, upper=True
             ),
             cv.Optional(CONF_JPEG_QUALITY, default=40): cv.int_range(min=10, max=100),
-            cv.Optional(
-                CONF_FRAMERATE, default="10 fps"
-            ): camera.WHOLE_FRAMERATE_SCHEMA,
-            cv.Optional(
-                CONF_IDLE_FRAMERATE, default="0.1 fps"
-            ): camera.IDLE_FRAMERATE_SCHEMA,
+            cv.Optional(CONF_FRAMERATE, default="10 fps"): camera.whole_framerate,
+            cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=1, max=3),
             cv.Optional(CONF_HORIZONTAL_FLIP): cv.boolean,
             cv.Optional(CONF_VERTICAL_FLIP): cv.boolean,

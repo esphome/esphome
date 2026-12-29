@@ -158,24 +158,55 @@ TEST_F(RequestTrackingCameraTest, CancelledStreamFrameAsksForNoSingleImage) {
   run_deferred();
 }
 
+TEST_F(RequestTrackingCameraTest, StoppingOneStreamKeepsTheOther) {
+  this->camera_->start_stream(API_REQUESTER);
+  this->camera_->start_stream(WEB_REQUESTER);
+  this->camera_->take_requests_();
+  EXPECT_EQ(this->camera_->complete_request_(), API_BIT | WEB_BIT);
+  this->camera_->stop_stream(API_REQUESTER);
+  this->camera_->take_requests_();
+  EXPECT_EQ(this->camera_->complete_request_(), WEB_BIT);
+  this->camera_->stop_stream(WEB_REQUESTER);
+  run_deferred();
+}
+
+TEST_F(RequestTrackingCameraTest, RequestDuringACaptureGoesToTheNextFrame) {
+  this->camera_->request_image(API_REQUESTER);
+  this->camera_->take_requests_();
+  this->camera_->request_image(WEB_REQUESTER);
+  EXPECT_EQ(this->camera_->complete_request_(), API_BIT);
+  EXPECT_TRUE(this->camera_->has_requested_image_());
+
+  this->camera_->take_requests_();
+  this->camera_->request_image(API_REQUESTER);
+  this->camera_->cancel_request_();
+  EXPECT_EQ(this->camera_->single_requesters(), API_BIT | WEB_BIT);
+}
+
 TEST_F(RequestTrackingCameraTest, IdleIntervalAsksOnlyWhileNobodyElseDoes) {
   // Lives until the end of the process, because its interval stays in the scheduler
-  static auto camera = make_camera(IDLE_INTERVAL_MS);
-  camera->setup_idle_requests_();
-  run_deferred();
+  static TestCamera *camera = nullptr;
+  if (camera == nullptr) {
+    camera = make_camera(IDLE_INTERVAL_MS).release();
+    camera->setup_idle_requests_();
+  }
   EXPECT_FALSE(camera->has_requested_image_());
 
+  // The interval starts at a random moment within its first half
+  App.scheduler.process_to_add();
   delay(IDLE_INTERVAL_MS + 1);
   run_deferred();
   EXPECT_EQ(camera->single_requesters(), IDLE_BIT);
   camera->take_requests_();
   EXPECT_EQ(camera->complete_request_(), IDLE_BIT);
 
-  // The frame of the stream also refreshes the still image, so no idle request is added
+  // The frames of a stream make an idle request needless
   camera->start_stream(API_REQUESTER);
   delay(IDLE_INTERVAL_MS + 1);
   run_deferred();
   EXPECT_EQ(camera->single_requesters(), 0);
+  camera->stop_stream(API_REQUESTER);
+  run_deferred();
 }
 
 TEST_F(RequestTrackingCameraTest, NoIdleRequestsWithAnIntervalOfZero) {

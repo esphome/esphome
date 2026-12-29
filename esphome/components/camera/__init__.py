@@ -1,22 +1,24 @@
+from typing import Any
+
 import esphome.config_validation as cv
 
 CODEOWNERS = ["@DT-art1", "@bdraco"]
 DOMAIN = "camera"
 
 
-def whole_framerate(value: float) -> int:
-    """Cameras that set their frame rate in whole frames per second."""
-    if value != int(value):
+def whole_framerate(value: Any) -> int:
+    """Validate a frame rate that must be a whole number, from 1 to 60 fps."""
+    framerate = cv.All(cv.framerate, cv.Range(min=1, max=60))(value)
+    if framerate != int(framerate):
         raise cv.Invalid("framerate must be a whole number of fps")
-    return int(value)
+    return int(framerate)
 
 
-# framerate of a camera that captures at a whole number of frames per second
-WHOLE_FRAMERATE_SCHEMA = cv.All(cv.framerate, cv.Range(min=1, max=60), whole_framerate)
-# idle_framerate: how often to take a picture while nobody asks for one; 0 for never
-IDLE_FRAMERATE_SCHEMA = cv.All(cv.framerate, cv.Range(min=0, max=1))
+def idle_framerate(value: Any) -> float:
+    """Validate how often to take a picture while nobody asks for one: at most 1 fps, 0 for never."""
+    return cv.All(cv.framerate, cv.Range(min=0, max=1))(value)
 
 
-def idle_update_interval(idle_framerate: float) -> int:
-    """The interval in ms for idle_framerate, or 0 to take no pictures while idle."""
-    return int(1000 / idle_framerate) if idle_framerate else 0
+def idle_update_interval(framerate: float) -> int:
+    """The interval in ms for a value of idle_framerate(), or 0 to take no pictures while idle."""
+    return int(1000 / framerate) if framerate else 0
