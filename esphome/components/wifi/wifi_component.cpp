@@ -507,6 +507,12 @@ bool WiFiComponent::needs_full_scan_results_() const {
     return true;
   }
 
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  if (this->network_list_scan_) {
+    return true;
+  }
+#endif
+
 #ifdef USE_CAPTIVE_PORTAL
   // Captive portal needs full results when active (showing network list to user)
   if (captive_portal::global_captive_portal != nullptr && captive_portal::global_captive_portal->is_active()) {
@@ -1572,6 +1578,7 @@ void WiFiComponent::disable() {
 
   ESP_LOGD(TAG, "Disabling");
   this->state_ = WIFI_COMPONENT_STATE_DISABLED;
+  this->clear_roaming_state_();  // the end of a running scan is no longer handled
 #ifdef USE_WIFI_LEASE_CACHE
   this->cancel_timeout(LEASE_RENEW_TIMEOUT_ID);
 #endif
@@ -2845,6 +2852,25 @@ void WiFiComponent::force_roam_check() {
   this->check_roaming_(millis());
 }
 
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+bool WiFiComponent::start_network_list_scan() {
+  if (this->network_list_scan_)
+    return true;
+  if (!this->is_connected() || this->roaming_state_ != RoamingState::IDLE || this->ota_hold_())
+    return false;
+  this->network_list_scan_ = true;  // read when the driver starts the scan
+  this->network_list_scan_ = this->start_connected_scan_();
+  return this->network_list_scan_;
+}
+
+void WiFiComponent::end_network_list_scan() {
+  this->network_list_scan_ = false;
+  // After a lost connection the results belong to the reconnect
+  if (this->is_connected())
+    this->release_scan_results_();
+}
+#endif
+
 void WiFiComponent::check_roaming_(uint32_t now) {
   // Guard: not for hidden networks (may not appear in scan) or a network pinned to one BSSID
   const WiFiAP *selected = this->get_selected_sta_();
@@ -2865,12 +2891,17 @@ void WiFiComponent::check_roaming_(uint32_t now) {
   }
 
   ESP_LOGD(TAG, "Roam scan (%d dBm, attempt %u/%u)", rssi, this->roaming_attempts_, ROAMING_MAX_ATTEMPTS);
+  this->start_connected_scan_();
+}
+
+bool WiFiComponent::start_connected_scan_() {
   this->roaming_state_ = RoamingState::SCANNING;
-  if (!this->wifi_scan_start_(this->passive_scan_)) {
-    // Scan failed to start (e.g. busy) - don't get stuck in SCANNING forever
-    ESP_LOGD(TAG, "Roam scan failed to start");
-    this->roaming_state_ = RoamingState::IDLE;
-  }
+  if (this->wifi_scan_start_(this->passive_scan_))
+    return true;
+  // Scan failed to start (e.g. busy) - don't get stuck in SCANNING forever
+  ESP_LOGD(TAG, "Roam scan failed to start");
+  this->roaming_state_ = RoamingState::IDLE;
+  return false;
 }
 
 void WiFiComponent::process_roaming_scan_() {
@@ -2880,6 +2911,12 @@ void WiFiComponent::process_roaming_scan_() {
   // Record when scan completed so delayed disconnects (e.g., ESP8266 Beacon Timeout)
   // can be attributed to the scan and avoid resetting the attempts counter
   this->roaming_scan_end_ = millis();
+
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  // The requester reads the results and frees them
+  if (this->network_list_scan_)
+    return;
+#endif
 
   // Get current connection info
   int8_t current_rssi = this->wifi_rssi();

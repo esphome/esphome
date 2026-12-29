@@ -1301,6 +1301,11 @@ def force_power_save_off(reason: str) -> None:
         reasons.append(reason)
 
 
+def request_network_list_scan() -> None:
+    """Compile in WiFiComponent::start_network_list_scan(), a full scan while connected."""
+    cg.add_define("USE_WIFI_NETWORK_LIST_SCAN")
+
+
 def request_long_range() -> None:
     """Add Espressif Long Range to the ESP32 station protocols, set before the driver starts."""
     cg.add_define("USE_WIFI_LONG_RANGE")

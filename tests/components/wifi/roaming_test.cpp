@@ -51,6 +51,49 @@ TEST_P(WiFiRoamingTest, RoamCheckScansOnlyWhenTheBssidIsNotPinned) {
 INSTANTIATE_TEST_SUITE_P(Pinned, WiFiRoamingTest, ::testing::Bool(),
                          [](const ::testing::TestParamInfo<bool> &info) { return info.param ? "Pinned" : "Unpinned"; });
 
+TEST_F(WiFiRoamingBase, NetworkListScanKeepsTheConnectionAndTheResults) {
+  this->connect_(false);
+  const int connects = host_hooks.connects;
+  // The stronger access point must not cause a roam
+  host_hooks.rssi = -80;
+  host_hooks.events_processed = true;
+  host_hooks.scan_results = {make_result("home", BSSID_A, -80), make_result("home", BSSID_B, -40)};
+
+  ASSERT_TRUE(this->wifi_.start_network_list_scan());
+  EXPECT_FALSE(this->wifi_.is_network_list_ready());
+  const int scans = host_hooks.scans;
+  EXPECT_TRUE(this->wifi_.start_network_list_scan());
+  EXPECT_EQ(host_hooks.scans, scans);
+  this->wifi_.loop();
+
+  EXPECT_TRUE(this->wifi_.is_network_list_ready());
+  EXPECT_TRUE(this->wifi_.is_connected());
+  EXPECT_EQ(host_hooks.connects, connects);
+  EXPECT_EQ(this->wifi_.get_scan_result().size(), 2u);
+
+  this->wifi_.end_network_list_scan();
+  EXPECT_FALSE(this->wifi_.is_network_list_ready());
+  EXPECT_TRUE(this->wifi_.get_scan_result().empty());
+}
+
+TEST_F(WiFiRoamingBase, NetworkListScanNeedsAConnectionAndADriverThatStarts) {
+  EXPECT_FALSE(this->wifi_.start_network_list_scan());
+  this->connect_(false);
+  host_hooks.scan_start_ok = false;
+  EXPECT_FALSE(this->wifi_.start_network_list_scan());
+  EXPECT_FALSE(this->wifi_.is_roaming_scan_active());
+}
+
+TEST_F(WiFiRoamingBase, DisablingEndsTheNetworkListScan) {
+  this->connect_(false);
+  host_hooks.scan_finishes = false;
+  ASSERT_TRUE(this->wifi_.start_network_list_scan());
+
+  this->wifi_.disable();
+
+  EXPECT_TRUE(this->wifi_.is_network_list_ready());
+}
+
 struct RoamCase {
   const char *name;
   /// The station's own reading right after the scan, and what the scan saw for the connected and the other AP;
