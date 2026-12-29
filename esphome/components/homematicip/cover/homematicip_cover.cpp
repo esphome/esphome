@@ -1,6 +1,7 @@
 #include "homematicip_cover.h"
 
 #include <cmath>
+#include <cstdlib>
 
 namespace esphome::homematicip {
 
@@ -13,7 +14,6 @@ static constexpr uint8_t LEVEL_OPEN = 200;  // In steps of 0.5 %
 
 // The level, that of the slats, and flags
 static constexpr uint8_t VALUE_TYPE_SHUTTER = 21;
-static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // While the device measures how long it takes to move
 static constexpr uint8_t IS_MOVING = 0x80;
 static constexpr uint8_t IS_OPENING = 0x10;
 
@@ -42,24 +42,27 @@ void HomematicIPCover::calibrate() {
 bool HomematicIPCover::on_status(const Status &status) {
   const auto value = status.find(VALUE_TYPE_SHUTTER, this->device_->state_channel());
   if (!value.empty()) {
-    if (value[0] != LEVEL_UNKNOWN)
-      this->position = value[0] / static_cast<float>(LEVEL_OPEN);
+    this->level_ = value[0];
+    if (this->level_ != LEVEL_UNKNOWN)
+      this->position = this->level_ / static_cast<float>(LEVEL_OPEN);
     this->current_operation = (value[2] & IS_MOVING) == 0    ? cover::COVER_OPERATION_IDLE
                               : (value[2] & IS_OPENING) != 0 ? cover::COVER_OPERATION_OPENING
                                                              : cover::COVER_OPERATION_CLOSING;
     this->publish_state(false);
   }
   // The answer to a command has only the other channel, and still the target before it, so only its flags tell whether
-  // it was carried out. The device reports its level soon after.
+  // it was carried out. If the shutter has to turn around, they still have the old direction. The device reports its
+  // level soon after.
   const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
-  if (target.empty() || status.command.empty())
+  if (status.command.empty())
     return false;
+  if (target.empty())  // Then it does not confirm the command either
+    return !status.message.empty();
   const bool is_moving = (target[2] & IS_MOVING) != 0;
   if (status.command[0] == COMMAND_STOP)
     return is_moving;
-  // It stands and is not there, by up to 1 %
-  return status.command[0] == COMMAND_SET_LEVELS && !is_moving &&
-         std::abs(this->position * LEVEL_OPEN - status.command[3]) > 2;
+  // It stands still, more than 1 % away
+  return status.command[0] == COMMAND_SET_LEVELS && !is_moving && std::abs(this->level_ - status.command[3]) > 2;
 }
 
 }  // namespace esphome::homematicip

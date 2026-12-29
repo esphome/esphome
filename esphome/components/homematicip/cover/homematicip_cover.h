@@ -18,7 +18,10 @@ class HomematicIPCover final : public cover::Cover {
  protected:
   void control(const cover::CoverCall &call) override;
 
+  static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // Also while the device measures how long it takes to move
+
   Device *const device_;
+  uint8_t level_{LEVEL_UNKNOWN};
 };
 
 }  // namespace esphome::homematicip

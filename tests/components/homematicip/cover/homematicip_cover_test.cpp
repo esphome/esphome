@@ -25,6 +25,11 @@ struct FakeShutter : public FakeDevice {
   // All as recorded
   Bytes command(const Bytes &command) override {
     this->received.push_back(command);
+    const uint8_t last_direction = this->direction;
+    if (this->hidden > 0) {
+      this->hidden--;
+      return {0x01, 0x80, 5, 8, 0};
+    }
     if (this->ignored > 0) {
       this->ignored--;
       return {0x01, 0x40, 4, 0x15, this->target, 0, uint8_t(this->direction | 7)};
@@ -39,7 +44,14 @@ struct FakeShutter : public FakeDevice {
       EXPECT_EQ(command, (Bytes{0x86, 4, 8, command[3], 8, 0}));
       this->move(command[3]);
     }
-    return {0x01, 0x40, 4, 0x15, this->reported_target(), 0, uint8_t(this->direction | 7)};
+    const bool turns_around = last_direction != 0 && this->direction != 0;
+    return {0x01,
+            0x40,
+            4,
+            0x15,
+            this->reported_target(),
+            0,
+            uint8_t((turns_around ? last_direction : this->direction) | 7)};
   }
   /// The one before it while the shutter moves
   uint8_t reported_target() const { return this->direction != 0 ? this->last_target : this->target; }
@@ -74,6 +86,7 @@ struct FakeShutter : public FakeDevice {
   uint32_t report_at{0};
   bool is_calibrating{false};
   int ignored{0};
+  int hidden{0};  // Answers without its state, and it does nothing
 };
 
 class CoverTest : public AccessPointTest {
@@ -147,6 +160,62 @@ TEST_F(CoverTest, TheLastPositionOfASliderCounts) {
   this->run_(2000);
   EXPECT_EQ(this->shutter_.commands, 1);
   EXPECT_EQ(this->shutter_.target, 100);
+}
+
+// A second command would make a real shutter miss its target at first
+TEST_F(CoverTest, TurnsAroundWithOneCommand) {
+  this->pair_(this->shutter_);
+  this->move_(0);
+  this->run_(5000);
+  this->move_(1);
+  this->run_(1000);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_OPENING);
+  this->run_(15000);
+  EXPECT_FLOAT_EQ(this->cover_->position, 1);
+  EXPECT_EQ(this->shutter_.commands, 2);
+}
+
+TEST_F(CoverTest, RoundsThePosition) {
+  this->pair_(this->shutter_);
+  this->move_(0.5549f);
+  this->run_(15000);
+  EXPECT_EQ(this->shutter_.received.back(), (Bytes{0x86, 4, 8, 111, 8, 0}));
+}
+
+// The first level is not known yet
+TEST_F(CoverTest, SendsAnIgnoredPositionAgainAfterARestart) {
+  this->pair_(this->shutter_);
+  this->move_(0.5f);
+  this->run_(15000);
+  this->shutter_.ignored = 1;
+  this->restart_();
+  this->move_(1);
+  this->run_(15000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 200);
+}
+
+TEST_F(CoverTest, SendsAPositionAgainThatTheAnswerDoesNotConfirm) {
+  this->pair_(this->shutter_);
+  this->shutter_.hidden = 1;
+  this->move_(0.5f);
+  this->run_(500);
+  EXPECT_EQ(this->shutter_.commands, 1);
+  this->run_(15000);
+  EXPECT_EQ(this->shutter_.commands, 2);
+}
+
+TEST_F(CoverTest, IsCloseEnoughWithinOnePercent) {
+  this->pair_(this->shutter_);
+  this->shutter_.level = this->shutter_.target = 102;
+  this->shutter_.report(this->shutter_.status());
+  this->run_(500);
+  this->shutter_.ignored = 2;
+  this->move_(0.5f);
+  this->run_(10000);
+  EXPECT_EQ(this->shutter_.commands, 1);
+  this->move_(0.495f);
+  this->run_(10000);
+  EXPECT_EQ(this->shutter_.commands, 3);
 }
 
 TEST_F(CoverTest, SendsAnIgnoredPositionAgain) {
