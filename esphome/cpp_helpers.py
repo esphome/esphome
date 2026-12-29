@@ -98,10 +98,6 @@ class ComponentRegistration:
             raise ValueError(
                 f"Component ID {id_} was not declared to inherit from Component, or was registered twice. Please create a bug report with your configuration."
             )
-        if _get_registered_components().emitted:
-            raise ValueError(
-                f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
-            )
         CORE.component_ids.remove(id_)
         self.var = var
         _emit_registrations()
