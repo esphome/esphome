@@ -1,0 +1,2 @@
+packages:
+  usb_devices: !include common.yaml

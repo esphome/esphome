@@ -75,9 +75,18 @@ static void log_percent(const LogString *param, float value) {
 
 void LightCall::perform() {
   const char *name = LOG_STR_ARG(this->parent_->get_log_name());
+#ifdef USE_LIGHT_MOVE
+  // A move ends as with light.stop, which also saves where it got; the flash comes back to that. Before the
+  // validation, which takes the values the flash does not set from remote_values: the move's target until then
+  if (this->has_flash_() && this->flash_length_ > 0)
+    this->parent_->stop_move();
+#endif
   LightColorValues v = this->validate_();
   // Any call counts as newer, even one that changes nothing
   this->parent_->called_ = true;
+#ifdef USE_LIGHT_CALLER_ID
+  LightState::CallerIdScope caller_id_scope(*this->parent_, this->caller_id_);
+#endif
   const bool publish = this->get_publish_();
 
   if (publish) {
@@ -144,7 +153,11 @@ void LightCall::perform() {
       this->parent_->stop_effect_();
     }
 
+#ifdef USE_LIGHT_MOVE
+    this->parent_->start_transition_(v, this->transition_length_, publish, this->move_);
+#else
     this->parent_->start_transition_(v, this->transition_length_, publish);
+#endif
 #endif
   } else if (this->has_effect_()) {
     // EFFECT
@@ -460,13 +473,8 @@ void LightCall::transform_parameters_(const LightTraits &traits) {
     // This is important for state restoration, where both color_temperature and cold_white/warm_white
     // are restored from flash - we want to preserve the saved cold_white/warm_white values.
     if (this->has_color_temperature() && !this->has_cold_white() && !this->has_warm_white()) {
-      const float color_temp = clamp(this->color_temperature_, min_mireds, max_mireds);
-      const float range = max_mireds - min_mireds;
-      const float ww_fraction = (color_temp - min_mireds) / range;
-      const float cw_fraction = 1.0f - ww_fraction;
-      const float max_cw_ww = std::max(ww_fraction, cw_fraction);
-      this->cold_white_ = this->parent_->gamma_uncorrect_lut(cw_fraction / max_cw_ww);
-      this->warm_white_ = this->parent_->gamma_uncorrect_lut(ww_fraction / max_cw_ww);
+      this->parent_->color_temperature_to_cwww(this->color_temperature_, min_mireds, max_mireds, &this->cold_white_,
+                                               &this->warm_white_);
       this->set_flag_(FLAG_HAS_COLD_WHITE);
       this->set_flag_(FLAG_HAS_WARM_WHITE);
     }
