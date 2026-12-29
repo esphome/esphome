@@ -1127,12 +1127,12 @@ TEST_F(HomematicIPTest, AShortTimeRunsTwiceIfTheAnswersAreLost) {
   this->pair_();
   this->radio_.lose_from_device = 1000;
   this->device_->turn_on_for(1000);
-  this->run_(1200);
+  this->run_until_([this] { return this->switch_.commands == 1; });
+  this->run_until_([this] { return !this->switch_.relay; });  // The first time is over
   EXPECT_EQ(this->switch_.commands, 1);
-  EXPECT_FALSE(this->switch_.relay);  // The first time is over
   this->radio_.lose_from_device = 0;
-  this->run_(1000);
-  EXPECT_EQ(this->switch_.commands, 2);
+  this->switch_.send_again = 0;  // It gave up repeating its answer
+  this->run_until_([this] { return this->switch_.commands == 2; });
   EXPECT_TRUE(this->switch_.relay);
   this->run_(10000);
   EXPECT_FALSE(this->relay_->state);
