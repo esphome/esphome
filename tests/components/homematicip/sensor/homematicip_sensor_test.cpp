@@ -154,12 +154,16 @@ TEST_F(MeterTest, ACommandDuringTheLastFailedStatusRequestIsSent) {
 
 TEST_F(MeterTest, AsksForTheMeterAfterAnIgnoredCommand) {
   this->pair_(this->meter_);
-  this->restart_();
-  HomematicIPSwitch relay{this->device_.get()};
-  this->add_entity_(this->device_.get(), &relay);
-  relay.turn_on();  // The meter always answers that it is off
-  this->run_(10000);
-  EXPECT_FLOAT_EQ(this->power_.state, 36.47f);
+  // Either the answer or the status after it shows that the lamp is still off
+  for (const bool only_confirms : {false, true}) {
+    this->meter_.only_confirms = only_confirms;
+    this->restart_();
+    HomematicIPSwitch relay{this->device_.get()};
+    this->add_entity_(this->device_.get(), &relay);
+    relay.turn_on();
+    this->run_(15000);
+    EXPECT_FLOAT_EQ(this->power_.state, 36.47f) << only_confirms;
+  }
 }
 
 TEST_F(MeterTest, AsksForAllChannelsWhenThereIsAirtimeAgain) {

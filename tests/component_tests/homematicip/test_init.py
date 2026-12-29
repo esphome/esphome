@@ -209,4 +209,5 @@ def test_the_sensors_get_the_meter_and_the_signal(
     channel = "homematicip_light->state_channel() + 4"
     assert f"homematicip_light->add_status_channel({channel});" in main
     assert f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in main
+    assert f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in main
     assert "homematicip_light->set_contact_publisher(" in main
