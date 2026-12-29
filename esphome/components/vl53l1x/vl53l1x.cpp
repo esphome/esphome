@@ -219,40 +219,39 @@ void VL53L1XSensor::setup() {
     VL53L1XSensor::first_sensor = nullptr;
   }
 
-  if (this->enable_pin_ != nullptr) {
-    this->enable_pin_->digital_write(true);
-    delay(2);
-  }
-  if (const LogString *error = this->bring_up_(100, 0); error != nullptr) {
-    this->fail_at_default_address_(error);
+  pulse_reset(this->enable_pin_, {.high_after_ms = 2});
+  if (const LogString *error = this->bring_up_(100); error != nullptr) {
+    // A sensor that failed before it was re-addressed is still answering at 0x29, which would
+    // collide with the next sibling's bring-up, so hold it in reset.
+    setup_output_pin(this->enable_pin_, false);
+    this->mark_failed(error);
     return;
   }
 
   if (!this->setup_check(this->configure_()))
     return;
-
-  // The ULD ranges once during init to calibrate; loop() finishes that from the first result.
-  if (!this->setup_check(this->start_ranging_()))
-    return;
-  this->measurement_start_ = millis();
-}
-
-// A sensor that failed before it was re-addressed is still answering at 0x29, which would
-// collide with the next sibling's bring-up, so hold it in reset.
-void VL53L1XSensor::fail_at_default_address_(const LogString *message) {
-  this->hold_in_reset_();
-  this->mark_failed(message);
+  this->setup_check(this->start_init_ranging_());
 }
 
 // Waits for a freshly powered sensor at the default address, checks it and moves it to the
 // configured address, which the component uses again afterwards whatever happens.
 // Returns nullptr on success, otherwise the reason it failed.
-const LogString *VL53L1XSensor::bring_up_(uint8_t attempts, uint32_t timeout_ms) {
+// The boot wait is bounded by time, as a held bus makes each read take longer than the delay.
+const LogString *VL53L1XSensor::bring_up_(uint32_t timeout_ms) {
   const uint8_t final_address = this->address_;
   this->set_i2c_address(DEFAULT_ADDRESS);
+  const uint32_t start = millis();
+  bool booted;
+  for (;;) {
+    uint8_t status;
+    booted = this->read_byte_reg16(FIRMWARE_SYSTEM_STATUS, &status) && (status & 0x01);
+    if (booted || millis() - start >= timeout_ms)
+      break;
+    delay(1);
+  }
   const LogString *error = nullptr;
   uint16_t model_id;
-  if (!this->wait_for_boot_(attempts, timeout_ms)) {
+  if (!booted) {
     error = LOG_STR("Boot timeout");
   } else if (!this->read_word16_(IDENTIFICATION_MODEL_ID, &model_id)) {
     error = LOG_STR(ESP_LOG_MSG_COMM_FAIL);
@@ -264,20 +263,6 @@ const LogString *VL53L1XSensor::bring_up_(uint8_t attempts, uint32_t timeout_ms)
   }
   this->set_i2c_address(final_address);
   return error;
-}
-
-bool VL53L1XSensor::wait_for_boot_(uint8_t attempts, uint32_t timeout_ms) {
-  const uint32_t start = millis();
-  for (uint8_t i = 0; i < attempts; i++) {
-    uint8_t status;
-    if (this->read_byte_reg16(FIRMWARE_SYSTEM_STATUS, &status) && (status & 0x01))
-      return true;
-    // A held bus makes each read take longer than the delay, so also bound the wait by wall time.
-    if (timeout_ms != 0 && millis() - start >= timeout_ms)
-      break;
-    delay(1);
-  }
-  return false;
 }
 
 bool VL53L1XSensor::configure_() {
@@ -324,14 +309,23 @@ bool VL53L1XSensor::configure_() {
 
 bool VL53L1XSensor::start_ranging_() { return this->write_byte_reg16(SYSTEM_MODE_START, MODE_START_SINGLE_SHOT); }
 
+// The ULD ranges once during init to calibrate; loop() finishes that from the first result.
+bool VL53L1XSensor::start_init_ranging_() {
+  if (!this->start_ranging_())
+    return false;
+  this->measurement_start_ = millis();
+  return true;
+}
+
 void VL53L1XSensor::update() {
   if (this->is_in_loop_state()) {
     ESP_LOGD(TAG, "Measurement still running");
     return;
   }
   // If a recovery stopped before the configuration was written, write it again before measuring.
+  // With an enable pin the sensor is held in reset until the next recovery powers it up.
   if (!this->configured_) {
-    this->configured_ = this->configure_();
+    this->configured_ = this->enable_pin_ == nullptr && this->configure_();
   }
   if (!this->configured_ || !this->start_ranging_()) {
     ESP_LOGW(TAG, "Starting measurement failed");
@@ -400,29 +394,25 @@ void VL53L1XSensor::measurement_failed_() {
 // The sensor can stop completing measurements or hold SDA low; a power-cycle through the enable
 // pin (or a soft re-init when there is none) brings it back without a reboot.
 void VL53L1XSensor::recover_() {
+  ESP_LOGW(TAG, "%u failed measurements in a row, %s the sensor", this->max_timeouts_,
+           this->enable_pin_ != nullptr ? LOG_STR_LITERAL("power-cycling") : LOG_STR_LITERAL("re-initializing"));
   const LogString *error = nullptr;
   if (this->enable_pin_ != nullptr) {
-    ESP_LOGW(TAG, "%u failed measurements in a row, power-cycling the sensor", this->max_timeouts_);
     pulse_reset(this->enable_pin_, {.low_ms = 4, .high_after_ms = 2});
-    // Also bounded by time, as this runs in the main loop.
-    error = this->bring_up_(10, 10);
-  } else {
-    ESP_LOGW(TAG, "%u failed measurements in a row, re-initializing the sensor", this->max_timeouts_);
+    // A short bound, as this runs in the main loop.
+    error = this->bring_up_(10);
   }
-  if (error != nullptr) {
-    ESP_LOGW(TAG, "Recovery: %s", LOG_STR_ARG(error));
-  }
-  // If the configuration is not written here, update() writes it again before the next measurement.
+  // Without an enable pin, if the configuration is not written here, update() writes it again
+  // before the next measurement.
   this->first_result_ = true;
   this->configured_ = error == nullptr && this->configure_();
-  if (!this->configured_ || !this->start_ranging_()) {
-    ESP_LOGW(TAG, "Recovery failed");
+  if (!this->configured_ || !this->start_init_ranging_()) {
+    ESP_LOGW(TAG, "Recovery failed: %s", LOG_STR_ARG(error != nullptr ? error : LOG_STR(ESP_LOG_MSG_COMM_FAIL)));
     // It may still answer at the default address, where it would collide with a sibling.
-    this->hold_in_reset_();
+    setup_output_pin(this->enable_pin_, false);
     return;
   }
   this->recoveries_++;
-  this->measurement_start_ = millis();
   // loop() reads the init result and finishes the ULD (VHV) calibration started by start_ranging_().
   this->enable_loop();
 }
@@ -439,14 +429,13 @@ void VL53L1XSensor::dump_config() {
                 "  Distance Mode: %s\n"
                 "  Timing Budget: %u ms\n"
                 "  ROI: %ux%u\n"
-                "  Offset: %d mm",
+                "  Offset: %d mm\n"
+                "  Recoveries: %u (after %u failed measurements)",
                 LOG_STR_ARG(DistanceModeStrings::get_log_str(this->distance_mode_)), this->budget_ms_, this->roi_width_,
-                this->roi_height_, this->offset_mm_);
+                this->roi_height_, this->offset_mm_, this->recoveries_, this->max_timeouts_);
   if (this->roi_center_ != 0) {
     ESP_LOGCONFIG(TAG, "  ROI Center: %u", this->roi_center_);
   }
-  ESP_LOGCONFIG(TAG, "  Recoveries: %" PRIu32 " (after %u failed measurements)", this->recoveries_,
-                this->max_timeouts_);
 }
 
 bool VL53L1XSensor::write_word16_(uint16_t reg, uint16_t value) {

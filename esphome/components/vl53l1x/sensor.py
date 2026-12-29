@@ -156,7 +156,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             # Consecutive failed measurements before the sensor is recovered
             cv.Optional(CONF_MAX_TIMEOUTS, default=DEFAULT_MAX_TIMEOUTS): cv.int_range(
-                min=1, max=65535
+                min=1, max=255
             ),
         }
     )
