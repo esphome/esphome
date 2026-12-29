@@ -187,13 +187,36 @@ TEST(TriggerTargetTest, AutomationRunsAndStops) {
   EXPECT_TRUE(automation.is_running());
   copy.stop_action();
   EXPECT_FALSE(automation.is_running());
+  hold_automation = nullptr;
+}
 
-  // Runs again after a stop, as heat, idle, heat does
-  target.trigger(8);
-  EXPECT_EQ(hold_action.value, 8);
+TEST(TriggerTargetTest, TriggerIfIdleSkipsOnlyARunningAutomation) {
+  TriggerTarget<int>().trigger_if_idle(1);  // empty does nothing
+
+  // An inline run is never still running, so it runs every time
+  fn_calls = 0;
+  TriggerTarget<int> inline_target(trigger_target_call<direct_body, int>);
+  inline_target.trigger_if_idle(1);
+  inline_target.trigger_if_idle(2);
+  EXPECT_EQ(fn_calls, 2);
+  TriggerTarget<int> stoppable_target(trigger_target_stoppable<stoppable_body, int>);
+  stoppable_target.trigger_if_idle(3);
+  EXPECT_EQ(fn_calls, 3);
+
+  HoldAction hold_action;
+  Automation<int> automation;
+  automation.add_action(&hold_action);
+  hold_automation = &automation;
+  TriggerTarget<int> target(trigger_target_automation<&hold_automation, int>);
+
+  target.trigger_if_idle(5);
   EXPECT_TRUE(automation.is_running());
+  target.trigger_if_idle(6);
+  EXPECT_EQ(hold_action.value, 5);
   target.stop_action();
-  EXPECT_FALSE(automation.is_running());
+  target.trigger_if_idle(7);
+  EXPECT_EQ(hold_action.value, 7);
+  target.stop_action();
   hold_automation = nullptr;
 }
 

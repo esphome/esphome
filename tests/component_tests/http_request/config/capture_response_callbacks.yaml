@@ -1,0 +1,53 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+logger:
+
+wifi:
+  ssid: test
+  password: testtest
+
+http_request:
+
+button:
+  - platform: template
+    id: sync_body
+    on_press:
+      - http_request.get:
+          url: http://example.com
+          capture_response: true
+          on_response:
+            - logger.log:
+                format: "Sync body: %s"
+                args:
+                  - body.c_str()
+            - lambda: 'ESP_LOGD("test", "Sync body: %zu bytes", body.size());'
+  - platform: template
+    id: deferred_body
+    on_press:
+      - http_request.get:
+          url: http://example.com
+          capture_response: true
+          on_response:
+            - delay: 1s
+            - logger.log:
+                format: "Deferred body: %s"
+                args:
+                  - body.c_str()
+  - platform: template
+    id: nested_async_body
+    on_press:
+      - http_request.get:
+          url: http://example.com
+          capture_response: true
+          on_response:
+            - http_request.post:
+                url: http://example.com
+                on_error:
+                  - logger.log:
+                      format: "Nested failed after %zu bytes"
+                      args:
+                        - body.size()

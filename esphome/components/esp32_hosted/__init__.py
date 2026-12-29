@@ -360,7 +360,7 @@ async def to_code(config: ConfigType) -> None:
     esp32.include_builtin_idf_component("esp-tls")
     esp32.add_idf_component(name="espressif/esp_wifi_remote", ref="1.6.5")
     esp32.add_idf_component(name="espressif/wifi_remote_over_eppp", ref="0.3.3")
-    esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.5")
+    esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.6")
     esp32.add_idf_component(name="espressif/esp_hosted", ref="3.1.0")
     esp32.add_extra_script(
         "post",
