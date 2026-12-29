@@ -11,6 +11,9 @@ from tests.component_tests.network import sdkconfig_option
 PICOLIBC = "{type: esp-idf, version: 6.1.1}"
 NEWLIB = "{type: esp-idf, version: 6.1.1, sdkconfig_options: {CONFIG_LIBC_NEWLIB: y}}"
 IDF5 = "{type: esp-idf, version: 5.5.5}"
+NOT_OPTIMIZED = (
+    "{type: esp-idf, version: 6.1.1, advanced: {compiler_optimization: NONE}}"
+)
 USER_SIZE = (
     "{type: esp-idf, version: 6.1.1,"
     ' sdkconfig_options: {CONFIG_MDNS_TASK_STACK_SIZE: "6144"}}'
@@ -22,6 +25,7 @@ USER_SIZE = (
     [
         pytest.param("esp32", PICOLIBC, 3584, id="xtensa"),
         pytest.param("esp32c3", PICOLIBC, 3072, id="riscv"),
+        pytest.param("esp32c3", NOT_OPTIMIZED, 3584, id="riscv_not_optimized"),
         pytest.param("esp32c3", NEWLIB, None, id="riscv_newlib"),
         pytest.param("esp32c3", IDF5, None, id="riscv_idf5"),
         pytest.param(
