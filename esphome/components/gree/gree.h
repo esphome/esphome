@@ -7,6 +7,9 @@
 #ifdef USE_GREE_FEATURE_SWITCH
 #include "esphome/components/switch/switch.h"
 #endif
+#ifdef USE_GREE_SELECT
+#include "esphome/components/select/select.h"
+#endif
 
 namespace esphome::gree {
 
@@ -89,6 +92,8 @@ static constexpr uint8_t GREE_HDIR_MLEFT = 0x03;
 static constexpr uint8_t GREE_HDIR_MIDDLE = 0x04;
 static constexpr uint8_t GREE_HDIR_MRIGHT = 0x05;
 static constexpr uint8_t GREE_HDIR_RIGHT = 0x06;
+static constexpr uint8_t GREE_HDIR_LEFT_RIGHT = 0x0C;
+static constexpr uint8_t GREE_HDIR_SWING_OUTWARD = 0x0D;
 
 // Feature bits in byte 2
 static constexpr uint8_t GREE_MODE_BIT_TURBO = 0x10;
@@ -157,6 +162,9 @@ struct GreeClimateData {
   bool half_degree{false};
   // YAA1FB8/YAG1FB3 only: the unit uses the reported room temperature instead of its own sensor
   bool ifeel{false};
+  // Vane position nibbles (GREE_VDIR_* / GREE_HDIR_*)
+  uint8_t vertical_swing{GREE_VDIR_MANUAL};
+  uint8_t horizontal_swing{GREE_HDIR_MANUAL};
 };
 
 class GreeProtocol {
@@ -222,8 +230,6 @@ class GreeClimateCodec {
  protected:
   static uint8_t encode_operation_mode(climate::ClimateMode mode);
   static uint8_t encode_fan_mode(Model model, climate::ClimateFanMode fan_mode);
-  static uint8_t encode_horizontal_swing(climate::ClimateSwingMode swing_mode);
-  static uint8_t encode_vertical_swing(climate::ClimateSwingMode swing_mode);
 #ifdef USE_GREE_RECEIVER
   static optional<GreeClimateData> decode_legacy(Model model, const GreeState &state);
   static optional<GreeClimateData> decode_model_a(Model model, const GreeState &state);
@@ -239,7 +245,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
                               {climate::CLIMATE_SWING_OFF, climate::CLIMATE_SWING_VERTICAL,
                                climate::CLIMATE_SWING_HORIZONTAL, climate::CLIMATE_SWING_BOTH}) {}
 
-#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL) || defined(USE_GREE_YAG1FB3)
+#if defined(USE_GREE_FEATURE_SWITCH) || defined(USE_GREE_IFEEL) || defined(USE_GREE_SELECT) || defined(USE_GREE_YAG1FB3)
   void setup() override;
 #endif
 #ifdef USE_GREE_IFEEL
@@ -254,6 +260,12 @@ class GreeClimate final : public climate_ir::ClimateIR {
   bool get_feature_state(GreeFeature feature) const;
 #ifdef USE_GREE_FEATURE_SWITCH
   void register_feature_switch(GreeFeature feature, switch_::Switch *feature_switch);
+#endif
+#ifdef USE_GREE_SELECT
+  void set_vertical_swing(size_t index);
+  void set_horizontal_swing(size_t index);
+  SUB_SELECT(vertical_swing)
+  SUB_SELECT(horizontal_swing)
 #endif
 
  protected:
@@ -271,6 +283,11 @@ class GreeClimate final : public climate_ir::ClimateIR {
   std::array<switch_::Switch *, 4> feature_switches_{};
 #endif
 
+#ifdef USE_GREE_SELECT
+  void sync_swing_mode_();
+  void publish_swing_selects_();
+#endif
+
 #ifdef USE_GREE_IFEEL
   void transmit_ifeel_report_();
 #endif
@@ -281,6 +298,10 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
   Model model_{};
   uint8_t feature_bits_{0};
+#ifdef USE_GREE_SELECT
+  uint8_t vertical_swing_{GREE_VDIR_MANUAL};
+  uint8_t horizontal_swing_{GREE_HDIR_MANUAL};
+#endif
 #ifdef USE_GREE_YAG1FB3
   bool eco_remembered_{false};
 #endif

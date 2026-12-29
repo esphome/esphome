@@ -1761,4 +1761,235 @@ TEST(GreeYAG1FB3, ReceivedDryKeepsTheChosenFanSpeed) {
   EXPECT_EQ(split.fan_mode, climate::CLIMATE_FAN_HIGH);
 }
 
+class TestSelect final : public select::Select {
+ public:
+  explicit TestSelect(std::initializer_list<const char *> options) { this->traits.set_options(options); }
+
+ protected:
+  void control(size_t /*index*/) override {}
+};
+
+TEST(GreeSelect, FixedPositionsSwingSyncAndReceive) {
+  TestSelect v_select{"Off",         "Swing", "Up",       "Middle Up",    "Middle",
+                      "Middle Down", "Down",  "Swing Up", "Swing Middle", "Swing Down"};
+  TestSelect h_select{"Off",          "Swing", "Left",           "Middle Left",  "Middle",
+                      "Middle Right", "Right", "Left and Right", "Swing Outward"};
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAG1FB3);
+  device.set_vertical_swing_select(&v_select);
+  device.set_horizontal_swing_select(&h_select);
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 22.0f;
+  device.fan_mode = climate::CLIMATE_FAN_AUTO;
+  // Before setup() completes (e.g. from on_boot), setting a swing select updates state without transmitting
+  device.set_vertical_swing(2);
+  EXPECT_EQ(v_select.active_index(), 2U);
+  EXPECT_EQ(transmitter.send_count, 0U);
+  device.set_vertical_swing(0);
+  EXPECT_EQ(transmitter.send_count, 0U);
+  device.call();
+  ASSERT_TRUE(device.is_ready());
+  EXPECT_EQ(v_select.active_index(), 0U);
+  EXPECT_EQ(h_select.active_index(), 0U);
+
+  // Receive fixed positions (Up = 2, Right = 6) before any transmit
+  const GreeState fixed_frame = with_checksum({0x09, 0x06, 0x20, 0x50, 0x62, 0xC0, 0x00, 0x00});
+  ASSERT_TRUE(receive(device, GREE_YAG1FB3, fixed_frame));
+  EXPECT_EQ(v_select.active_index(), 2U);
+  EXPECT_EQ(h_select.active_index(), 6U);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_OFF);
+
+  // Receive partial vertical swing modes (0x07, 0x09, 0x0B) -> preserved as distinct select options
+  struct VerticalSwingRxCase {
+    uint8_t nibble;
+    size_t expected_index;
+  };
+  static constexpr VerticalSwingRxCase V_SWING_RX_CASES[] = {
+      {GREE_VDIR_SWING_DOWN, 9U},
+      {GREE_VDIR_SWING_MIDDLE, 8U},
+      {GREE_VDIR_SWING_UP, 7U},
+  };
+  for (const auto &test : V_SWING_RX_CASES) {
+    const GreeState partial_swing = with_checksum({0x49, 0x06, 0x20, 0x50, test.nibble, 0xC0, 0x00, 0x00});
+    ASSERT_TRUE(receive(device, GREE_YAG1FB3, partial_swing));
+    EXPECT_EQ(v_select.active_index(), test.expected_index);
+    EXPECT_EQ(h_select.active_index(), 0U);
+    EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+  }
+
+  // Receive horizontal Left and Right (0x0C, fixed dual-vane) and Swing Outward (0x0D, swinging)
+  const GreeState h_left_right = with_checksum({0x09, 0x06, 0x20, 0x50, 0xC0, 0xC0, 0x00, 0x00});
+  ASSERT_TRUE(receive(device, GREE_YAG1FB3, h_left_right));
+  EXPECT_EQ(h_select.active_index(), 7U);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_OFF);
+
+  const GreeState h_swing_outward = with_checksum({0x49, 0x06, 0x20, 0x50, 0xD0, 0xC0, 0x00, 0x00});
+  ASSERT_TRUE(receive(device, GREE_YAG1FB3, h_swing_outward));
+  EXPECT_EQ(h_select.active_index(), 8U);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_HORIZONTAL);
+
+  // Clear horizontal swing before testing fixed vertical/horizontal combinations
+  device.set_horizontal_swing(0);
+  EXPECT_EQ(h_select.active_index(), 0U);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_OFF);
+
+  // Select fixed vertical (Down = 6) and horizontal (Left = 2)
+  device.set_vertical_swing(6);
+  EXPECT_EQ(v_select.active_index(), 6U);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_OFF);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x06);
+
+  device.set_horizontal_swing(2);
+  EXPECT_EQ(h_select.active_index(), 2U);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x26);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0);
+
+  // Select horizontal Swing (1) -> keeps fixed vertical angle (6), sets swing_mode = HORIZONTAL
+  device.set_horizontal_swing(1);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_HORIZONTAL);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x16);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0x40);
+
+  // Turning swing OFF from ClimateCall clears horizontal Swing (1 -> 0) while preserving vertical fixed angle (6)
+  device.make_call().set_swing_mode(climate::CLIMATE_SWING_OFF).perform();
+  EXPECT_EQ(h_select.active_index(), 0U);
+  EXPECT_EQ(v_select.active_index(), 6U);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x06);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0);
+
+  // Select narrow vertical swing modes (7 -> 0x0B, 8 -> 0x09, 9 -> 0x07)
+  static constexpr VerticalSwingRxCase V_SWING_TX_CASES[] = {
+      {GREE_VDIR_SWING_UP, 7U},
+      {GREE_VDIR_SWING_MIDDLE, 8U},
+      {GREE_VDIR_SWING_DOWN, 9U},
+  };
+  for (const auto &test : V_SWING_TX_CASES) {
+    device.set_vertical_swing(test.expected_index);
+    EXPECT_EQ(v_select.active_index(), test.expected_index);
+    EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+    EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], test.nibble);
+    EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0x40);
+  }
+
+  // Turning swing_mode to BOTH while vertical is Swing Up preserves 0x0B and sets horizontal to Swing (0x1B)
+  device.set_vertical_swing(7);
+  device.make_call().set_swing_mode(climate::CLIMATE_SWING_BOTH).perform();
+  EXPECT_EQ(v_select.active_index(), 7U);
+  EXPECT_EQ(h_select.active_index(), 1U);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x1B);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0x40);
+
+  // Horizontal Left and Right (7 -> 0x0C) is fixed: auto bit clear, preserved when turning swing OFF
+  device.set_horizontal_swing(7);
+  EXPECT_EQ(h_select.active_index(), 7U);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0xCB);
+  device.make_call().set_swing_mode(climate::CLIMATE_SWING_OFF).perform();
+  EXPECT_EQ(v_select.active_index(), 0U);
+  EXPECT_EQ(h_select.active_index(), 7U);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_OFF);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0xC0);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0);
+
+  // Horizontal Swing Outward (8 -> 0x0D) sets auto bit and is cleared when turning swing OFF
+  device.set_horizontal_swing(8);
+  EXPECT_EQ(h_select.active_index(), 8U);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_HORIZONTAL);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0xD0);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0x40);
+  device.make_call().set_swing_mode(climate::CLIMATE_SWING_OFF).perform();
+  EXPECT_EQ(h_select.active_index(), 0U);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x00);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0);
+
+  // Round-trip on other models (YAW1F and YAA1FB8)
+  const GreeClimateData yaw1f_data{
+      .mode = climate::CLIMATE_MODE_COOL,
+      .target_temperature = 22,
+      .fan_mode = climate::CLIMATE_FAN_AUTO,
+      .swing_mode = climate::CLIMATE_SWING_BOTH,
+      .preset = climate::CLIMATE_PRESET_NONE,
+      .vertical_swing = GREE_VDIR_SWING_UP,
+      .horizontal_swing = GREE_HDIR_SWING_OUTWARD,
+  };
+  const GreeState yaw1f_encoded = GreeClimateCodec::encode(GREE_YAW1F, yaw1f_data);
+  EXPECT_EQ(yaw1f_encoded[4], 0xDB);
+  EXPECT_EQ(yaw1f_encoded[0] & 0x40, 0x40);
+  const auto yaw1f_decoded = decode_climate_state(GREE_YAW1F, yaw1f_encoded);
+  EXPECT_EQ(yaw1f_decoded.swing_mode, climate::CLIMATE_SWING_BOTH);
+  EXPECT_EQ(yaw1f_decoded.vertical_swing, GREE_VDIR_SWING_UP);
+  EXPECT_EQ(yaw1f_decoded.horizontal_swing, GREE_HDIR_SWING_OUTWARD);
+
+  const GreeClimateData yaw1f_lr{
+      .mode = climate::CLIMATE_MODE_COOL,
+      .target_temperature = 22,
+      .fan_mode = climate::CLIMATE_FAN_AUTO,
+      .swing_mode = climate::CLIMATE_SWING_OFF,
+      .preset = climate::CLIMATE_PRESET_NONE,
+      .vertical_swing = GREE_VDIR_MANUAL,
+      .horizontal_swing = GREE_HDIR_LEFT_RIGHT,
+  };
+  const GreeState yaw1f_lr_encoded = GreeClimateCodec::encode(GREE_YAW1F, yaw1f_lr);
+  EXPECT_EQ(yaw1f_lr_encoded[4], 0xC0);
+  EXPECT_EQ(yaw1f_lr_encoded[0] & 0x40, 0);
+  const auto yaw1f_lr_decoded = decode_climate_state(GREE_YAW1F, yaw1f_lr_encoded);
+  EXPECT_EQ(yaw1f_lr_decoded.swing_mode, climate::CLIMATE_SWING_OFF);
+  EXPECT_EQ(yaw1f_lr_decoded.horizontal_swing, GREE_HDIR_LEFT_RIGHT);
+
+  const GreeClimateData yaa1fb8_data{
+      .mode = climate::CLIMATE_MODE_COOL,
+      .target_temperature = 22,
+      .fan_mode = climate::CLIMATE_FAN_AUTO,
+      .swing_mode = climate::CLIMATE_SWING_VERTICAL,
+      .preset = climate::CLIMATE_PRESET_NONE,
+      .vertical_swing = GREE_VDIR_SWING_UP,
+  };
+  const GreeState yaa1fb8_encoded = GreeClimateCodec::encode(GREE_YAA1FB8, yaa1fb8_data);
+  EXPECT_EQ(yaa1fb8_encoded[4], GREE_VDIR_SWING_UP);
+  EXPECT_EQ(yaa1fb8_encoded[0] & 0x40, 0x40);
+  const auto yaa1fb8_decoded = decode_climate_state(GREE_YAA1FB8, yaa1fb8_encoded);
+  EXPECT_EQ(yaa1fb8_decoded.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+  EXPECT_EQ(yaa1fb8_decoded.vertical_swing, GREE_VDIR_SWING_UP);
+
+  // Restored swing_mode in setup() seeds the vane nibbles and publishes Swing on both selects
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+  CapturingTransmitter restored_tx;
+  GreeClimate saved_device;
+  saved_device.set_transmitter(&restored_tx);
+  saved_device.set_model(GREE_YAG1FB3);
+  saved_device.setup();
+  saved_device.make_call()
+      .set_mode(climate::CLIMATE_MODE_COOL)
+      .set_target_temperature(22.0f)
+      .set_swing_mode(climate::CLIMATE_SWING_BOTH)
+      .perform();
+
+  TestSelect restored_v_select{"Off",         "Swing", "Up",       "Middle Up",    "Middle",
+                               "Middle Down", "Down",  "Swing Up", "Swing Middle", "Swing Down"};
+  TestSelect restored_h_select{"Off",          "Swing", "Left",           "Middle Left",  "Middle",
+                               "Middle Right", "Right", "Left and Right", "Swing Outward"};
+  GreeClimate restored_device;
+  restored_device.set_transmitter(&restored_tx);
+  restored_device.set_model(GREE_YAG1FB3);
+  restored_device.set_vertical_swing_select(&restored_v_select);
+  restored_device.set_horizontal_swing_select(&restored_h_select);
+  restored_device.call();
+  ASSERT_TRUE(restored_device.is_ready());
+  EXPECT_EQ(restored_device.swing_mode, climate::CLIMATE_SWING_BOTH);
+  EXPECT_EQ(restored_v_select.active_index(), 1U);
+  EXPECT_EQ(restored_h_select.active_index(), 1U);
+
+  // Changing horizontal to a fixed angle preserves vertical Swing seeded from restore
+  restored_device.set_horizontal_swing(2);
+  EXPECT_EQ(restored_device.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+  EXPECT_EQ(restored_v_select.active_index(), 1U);
+  EXPECT_EQ(restored_h_select.active_index(), 2U);
+  EXPECT_EQ(restored_tx.frame(GREE_YAG1FB3)[4], 0x21);
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+}
+
 }  // namespace esphome::gree::testing
