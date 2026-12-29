@@ -82,7 +82,7 @@ OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
 #endif
 
 #ifdef USE_OTA_PARTITIONS
-  // Not esp_ota_get_next_update_partition(nullptr): after a table update it reads a freed running descriptor
+  // Not nullptr, see get_running_app_partition()
   const esp_partition_t *running = get_running_app_partition();
   if (running == nullptr) {
     ESP_LOGE(TAG, "Running app partition not found");
@@ -92,7 +92,6 @@ OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
   if (this->partition_ == nullptr) {
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
-  // Erasing a slot that shares any byte with the running app would erase running code
   if (ranges_overlap(this->partition_->address, this->partition_->size, running->address, running->size)) {
     ESP_LOGE(TAG, "Update partition at 0x%" PRIX32 " overlaps the running app at 0x%" PRIX32, this->partition_->address,
              running->address);

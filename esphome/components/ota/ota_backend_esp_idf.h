@@ -14,8 +14,7 @@ namespace esphome::ota {
 static constexpr size_t PARTITION_TABLE_BUFFER_SIZE = ESP_PARTITION_TABLE_MAX_LEN;  // 0xC00
 
 void get_running_app_position(uint32_t &offset, size_t &size);
-/// Fills the running app position cache. Code generation calls it on the main loop before App.setup(), so
-/// calls from other tasks only read the cache.
+/// Fills the running app position cache before App.setup(), so other tasks only read it.
 inline void prime_running_app_position() {
   uint32_t offset;
   size_t size;
@@ -23,9 +22,8 @@ inline void prime_running_app_position() {
 }
 #endif
 
-/// The running app partition, or nullptr if the partition table no longer lists it. After a partition table
-/// update in this boot, esp_ota_get_running_partition() still returns its cached descriptor, which was freed,
-/// so with partition access the partition is looked up again by address.
+/// The running app partition, or nullptr if the table no longer lists it. Looked up by address because
+/// esp_partition_unload_all() frees the descriptor esp_ota_get_running_partition() caches.
 #ifdef USE_OTA_PARTITIONS
 const esp_partition_t *get_running_app_partition();
 #else
@@ -34,12 +32,9 @@ inline const esp_partition_t *get_running_app_partition() { return esp_ota_get_r
 
 #ifdef USE_OTA_ROLLBACK
 #ifdef USE_OTA_PARTITIONS
-/// Marks the running app valid if it is also the boot partition. Marking acts on the partition selected for the
-/// next boot, so after an app update this does nothing rather than confirm an image that has never booted.
-/// Returns false only if the running app is still pending verification afterwards.
+/// Marks the running app valid if it is the boot partition. False only if it is still pending verification.
 bool confirm_running_app();
-/// True once a partition table update unloaded the partition list in this boot. Until the reboot, confirming reads
-/// ESP-IDF's freed running descriptor and would mark the newly selected boot slot valid, so nothing confirms.
+/// True after a partition table update in this boot; nothing confirms the app until the reboot.
 bool partitions_unloaded();
 #else
 constexpr bool partitions_unloaded() { return false; }
@@ -107,8 +102,7 @@ class IDFOTABackend final {
   // so rotation and backup keys work. Fails closed. Covers app and bootloader.
   bool verify_signed_image_(const esp_partition_t *incoming);
 #endif
-  // Largest alignment first: md5_'s digest_ is alignas(32) on DMA-SHA variants. The byte-sized fields go before the
-  // char arrays so only tail padding remains.
+  // Largest alignment first (md5_ is alignas(32) on DMA-SHA variants), byte fields before the char arrays.
   md5::MD5Digest md5_{};
   esp_ota_handle_t update_handle_{0};
   const esp_partition_t *partition_{nullptr};
@@ -142,8 +136,7 @@ class IDFOTABackend final {
 #endif
   char expected_bin_md5_[32];
 #ifdef USE_OTA_PARTITIONS
-  // Only resident during an active OTA: the backend is constructed per connection and destroyed on
-  // cleanup_connection_(). Aligned for the esp_partition_info_t reads; it takes a byte of tail padding.
+  // Only resident during an OTA. Aligned for the esp_partition_info_t reads.
   alignas(4) uint8_t buf_[PARTITION_TABLE_BUFFER_SIZE];
 #endif
 };
