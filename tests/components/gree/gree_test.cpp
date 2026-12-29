@@ -2238,4 +2238,42 @@ TEST(GreeSelect, PersistsFixedAndNarrowPositionsAcrossReboot) {
     global_preferences->reset();
 }
 
+TEST(GreeSelect, RestoredVanesAreSentFromOnStateDuringSetup) {
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+
+  // Save a narrow vertical swing (Swing Up = 7 -> 0x0B) and fixed horizontal position (Left = 2 -> 0x20)
+  {
+    CapturingTransmitter tx;
+    GreeClimate saved;
+    saved.set_transmitter(&tx);
+    saved.set_model(GREE_YAG1FB3);
+    saved.call();
+    saved.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(22.0f).perform();
+    saved.set_vertical_swing(7);
+    saved.set_horizontal_swing(2);
+  }
+
+  // An on_state automation firing inside setup_() must already see the loaded vane positions
+  CapturingTransmitter tx;
+  GreeClimate restored;
+  restored.set_transmitter(&tx);
+  restored.set_model(GREE_YAG1FB3);
+  bool commanded = false;
+  restored.add_on_state_callback([&](climate::Climate & /*climate*/) {
+    if (commanded)
+      return;
+    commanded = true;
+    restored.make_call().perform();
+  });
+  restored.call();
+  ASSERT_TRUE(commanded);
+  ASSERT_EQ(tx.send_count, 1U);
+  EXPECT_EQ(tx.frame(GREE_YAG1FB3)[4], 0x2B);
+  EXPECT_EQ(tx.frame(GREE_YAG1FB3)[0] & 0x40, 0x40);
+
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+}
+
 }  // namespace esphome::gree::testing
