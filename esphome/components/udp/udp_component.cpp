@@ -28,6 +28,7 @@ void UDPComponent::setup() {
   }
   // set up broadcast socket
   if (this->should_broadcast_) {
+#if USE_NETWORK_IPV4
 #ifdef USE_UDP_IPV6_SEND
     if (this->ipv4_send_)
 #endif
@@ -49,6 +50,7 @@ void UDPComponent::setup() {
         this->status_set_warning(LOG_STR("Socket unable to set broadcast"));
       }
     }
+#endif  // USE_NETWORK_IPV4
 #ifdef USE_UDP_IPV6_SEND
     if (this->ipv6_send_) {
       this->send_socket_v6_ = socket::socket_udp_send(AF_INET6, IPPROTO_IP);
@@ -95,10 +97,13 @@ void UDPComponent::setup() {
         ESP_LOGW(TAG, "Failed to clear IPV6_V6ONLY: errno %d", errno);
         this->status_set_warning(LOG_STR("IPv4 datagrams may not be received"));
       }
-#else
+#elif USE_NETWORK_IPV4
       // Must stay IPv4: raw lwIP can have USE_NETWORK_IPV6 without IPv6 sockets
       server_len = socket::set_sockaddr((struct sockaddr *) &server, sizeof(server), "0.0.0.0", this->listen_port_);
       this->listen_socket_ = socket::socket_udp_loop_monitored(AF_INET, IPPROTO_IP);
+#else
+      // IPv4 off without IPv6 sockets leaves nothing to listen on; keep the compiler's flow analysis happy
+      server_len = 0;
 #endif
     }
     if (this->listen_socket_ == nullptr) {
@@ -241,7 +246,12 @@ void UDPComponent::loop() {
     return;
   }
   // One byte more than the largest packet, as a read cuts a longer datagram to fit and so cannot report it
+#ifdef UDP_MAX_PACKET_SIZE
+  // Too large for the 4 kB ESP8266 loop stack; loop() calls never overlap, so all instances share it
+  static std::array<uint8_t, UDP_MAX_PACKET_SIZE + 1> buf;
+#else
   std::array<uint8_t, MAX_PACKET_SIZE + 1> buf;
+#endif
   struct sockaddr_storage source;
   for (;;) {
     if (!this->listen_socket_->ready())
@@ -257,8 +267,8 @@ void UDPComponent::loop() {
     if (len <= 0)
       break;
     size_t packet_len = static_cast<size_t>(len);
-    if (packet_len > MAX_PACKET_SIZE) {
-      ESP_LOGV(TAG, "Packet longer than %zu bytes dropped", MAX_PACKET_SIZE);
+    if (packet_len > this->max_packet_size_) {
+      this->warn_oversized_(reinterpret_cast<sockaddr *>(&source), source_len);
       continue;
     }
     ESP_LOGV(TAG, "Received packet of length %zu", packet_len);
@@ -268,12 +278,22 @@ void UDPComponent::loop() {
   }
 }
 
+void UDPComponent::warn_oversized_(const sockaddr *source, socklen_t source_len) {
+  if (!this->oversized_warning_.allow(App.get_loop_component_start_time()))
+    return;
+  char from[socket::SOCKADDR_STR_LEN];
+  socket::format_sockaddr_to(source, source_len, from);
+  ESP_LOGW(TAG, "Packet from %s longer than %u bytes dropped; further drops are not logged for %" PRIu32 " s", from,
+           this->max_packet_size_, OVERSIZED_WARNING_INTERVAL_MS / 1000);
+}
+
 void UDPComponent::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "UDP:\n"
                 "  Listen Port: %u\n"
-                "  Broadcast Port: %u",
-                this->listen_port_, this->broadcast_port_);
+                "  Broadcast Port: %u\n"
+                "  Max Packet Size: %u",
+                this->listen_port_, this->broadcast_port_, this->max_packet_size_);
   for (const char *const *it = this->addresses_; it != nullptr && *it != nullptr; it++) {
     const char *address = *it;
     ESP_LOGCONFIG(TAG, "  Address: %s", address);
@@ -312,11 +332,20 @@ bool UDPComponent::send_packet(const uint8_t *data, size_t size) {
       continue;
     }
 #endif
+#if USE_NETWORK_IPV4
     socket::UDPSendSocket *sock = v6 ? this->send_socket_v6_.get() : this->broadcast_socket_.get();
     socklen_t sockaddr_size = v6 ? sizeof(sockaddr_in6) : sizeof(sockaddr_in);
 #else
+    socket::UDPSendSocket *sock = this->send_socket_v6_.get();
+    socklen_t sockaddr_size = sizeof(sockaddr_in6);
+#endif
+#elif USE_NETWORK_IPV4
     socket::UDPSendSocket *sock = this->broadcast_socket_.get();
     socklen_t sockaddr_size = sizeof(sockaddr_in);
+#else
+    // IPv4 off without IPv6 sending: validation leaves no address to send to
+    socket::UDPSendSocket *sock = nullptr;
+    socklen_t sockaddr_size = 0;
 #endif
     if (sock == nullptr) {
       ESP_LOGW(TAG, "Broadcast socket not initialized");
