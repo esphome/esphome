@@ -1,14 +1,12 @@
 import esphome.codegen as cg
 from esphome.components.const import CONF_BORDER_ROUTER
 from esphome.components.esp32 import (
-    XTENSA_VARIANTS,
     add_idf_component,
     add_idf_sdkconfig_option,
-    get_esp32_variant,
     is_idf_sdkconfig_option_enabled,
     set_idf_sdkconfig_default,
     set_idf_task_stack_default,
-    uses_picolibc,
+    uses_riscv_picolibc,
 )
 from esphome.components.network import (
     INTERFACE_ETHERNET,
@@ -235,10 +233,8 @@ def request_service_enable_disable() -> bool:
 @coroutine_with_priority(CoroPriority.FINAL)
 async def _set_task_stack_size() -> None:
     """Default the mDNS task stack; at FINAL the compiler optimization level is known."""
-    if (
-        uses_picolibc()
-        and get_esp32_variant() not in XTENSA_VARIANTS
-        and is_idf_sdkconfig_option_enabled("CONFIG_COMPILER_OPTIMIZATION_SIZE")
+    if uses_riscv_picolibc() and is_idf_sdkconfig_option_enabled(
+        "CONFIG_COMPILER_OPTIMIZATION_SIZE"
     ):
         # Measured peak 1,776 B, deepest compiled path 1,984 B. Xtensa reaches 2,320 B, RISC-V
         # without optimization 2,732 B.
