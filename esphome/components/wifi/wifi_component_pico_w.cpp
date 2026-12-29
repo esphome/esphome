@@ -23,6 +23,8 @@ ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 // Whether the station is joined; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
 // Set in the driver's context.
 static volatile bool s_sta_joined = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Whether the current network has no password
+static volatile bool s_sta_open = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // Check if STA is fully connected (WiFi joined + has IP address).
 // Do NOT use WiFi.status() or WiFi.connected() for this — in AP-only mode they
@@ -389,6 +391,7 @@ static constexpr uint32_t AP_STATION_ASSOC_IND = 8;
 // cyw43_state.wifi_join_state: the low bits hold the kind, the others the join steps seen so far
 static constexpr uint32_t JOIN_STATE_KIND_MASK = 0x000f;
 static constexpr uint32_t JOIN_STATE_ACTIVE = 0x0001;
+static constexpr uint32_t JOIN_STATE_KEYED = 0x0800;
 
 // The driver hands every firmware event to cyw43_cb_process_async_event. Runs in the driver's context.
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
@@ -414,6 +417,11 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
     }
   }
 #endif
+  // Open networks have no key exchange, so the step is done once the link is up
+  if (esphome::wifi::s_sta_open && ev->interface == CYW43_ITF_STA && ev->event_type == CYW43_EV_LINK &&
+      ev->status == CYW43_STATUS_SUCCESS && (ev->flags & 1) != 0) {
+    cyw43_state.wifi_join_state |= JOIN_STATE_KEYED;
+  }
   const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
   const uint32_t state = cyw43_state.wifi_join_state;
@@ -424,6 +432,19 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
     // The event that completes the last step clears the steps again
     esphome::wifi::s_sta_joined = true;
   }
+}
+
+extern "C" int __real_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, const uint8_t *ssid, size_t key_len,
+                                         const uint8_t *key, uint32_t auth_type, const uint8_t *bssid,
+                                         uint32_t channel);
+// The framework takes an empty password for a WPA2 key. A null password would join without encryption, but then the
+// framework blocks until the join ends, without a time limit, so the choice is made below it.
+extern "C" int __wrap_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, const uint8_t *ssid, size_t key_len,
+                                         const uint8_t *key, uint32_t auth_type, const uint8_t *bssid,
+                                         uint32_t channel) {
+  esphome::wifi::s_sta_open = key_len == 0;
+  return __real_cyw43_ll_wifi_join(self, ssid_len, ssid, key_len, key, key_len == 0 ? CYW43_AUTH_OPEN : auth_type,
+                                   bssid, channel);
 }
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 #endif
