@@ -115,6 +115,23 @@ TEST_F(MeterTest, DoesNotAskASilentDeviceForever) {
   EXPECT_EQ(this->radio_.sent.size(), sent);
 }
 
+// Only a failed request for the status ends that for the other channels too
+TEST_F(MeterTest, AsksAlsoIfTheDeviceReportsWhileItsCounterIsAskedInVain) {
+  this->pair_(this->meter_);
+  for (uint32_t pause = 0; pause < 6000; pause += 200) {
+    this->radio_.lose_from_access_point = 1000;
+    this->restart_(0);
+    this->run_(pause);
+    this->meter_.asked.clear();
+    this->meter_.report(this->meter_.status());
+    this->run_(100);
+    this->meter_.send_again = 0;  // It does not report it again
+    this->radio_.lose_from_access_point = 0;
+    this->run_(10000);
+    EXPECT_EQ(this->meter_.asked, (Bytes{3, 7})) << pause;
+  }
+}
+
 TEST_F(MeterTest, AsksForAllChannelsWhenThereIsAirtimeAgain) {
   this->pair_(this->meter_);
   do {
