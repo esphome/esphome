@@ -29,6 +29,16 @@ class CustomRecordingDevice : public ModbusClientDevice {
 // Every handler keeps its ILLEGAL_FUNCTION default; the hub's dispatch is what is under test.
 class SilentServerDevice : public ModbusServerDevice {};
 
+// Keeps the ILLEGAL_FUNCTION default for other codes and counts the register writes routed to it.
+class WriteCountingServerDevice : public ModbusServerDevice {
+ public:
+  ResponseStatus on_write_registers(uint16_t start_address, const RegisterValues &registers) override {
+    this->writes++;
+    return std::nullopt;
+  }
+  int writes{0};
+};
+
 // Records every response PDU, whatever its function code.
 class RawRecordingDevice : public ModbusClientDevice {
  public:
@@ -260,14 +270,16 @@ TEST(ModbusUnknownFunction, ServerFindsRequestEnd) {
     const char *name;
     std::vector<uint8_t> read;
     std::vector<uint8_t> written;
+    int writes;
   };
   const Case cases[] = {
-      {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), reply},
-      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), reply},
-      {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}},
+      {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), reply, 0},
+      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), reply, 0},
+      {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}, 0},
+      {"broadcast alone", rtu_frame(0x00, BROADCAST_WRITE), {}, 1},
       // Known limit, a change from dev: the broadcast's 0x00 address is taken into the request, so the broadcast is
       // lost, and the bytes left behind it drop the reply.
-      {"broadcast glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)), {}},
+      {"broadcast glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)), {}, 0},
   };
   for (const Case &c : cases) {
     SCOPED_TRACE(c.name);
@@ -275,7 +287,7 @@ TEST(ModbusUnknownFunction, ServerFindsRequestEnd) {
     QuietServerHub hub;
     hub.set_uart_parent(&uart);
     hub.setup();
-    SilentServerDevice device;
+    WriteCountingServerDevice device;
     device.set_address(0x02);
     hub.register_device(&device);
 
@@ -285,6 +297,7 @@ TEST(ModbusUnknownFunction, ServerFindsRequestEnd) {
     hub.loop();
 
     EXPECT_EQ(uart.written, c.written);
+    EXPECT_EQ(device.writes, c.writes);
   }
 }
 
