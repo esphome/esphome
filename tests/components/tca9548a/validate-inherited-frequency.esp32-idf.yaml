@@ -1,0 +1,17 @@
+# mcp9600 needs at least 10 kHz; its port sets no frequency, so the one of the bus counts
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp32-idf.yaml
+
+tca9548a:
+  - id: multiplex0
+    i2c_id: i2c_bus
+    channels:
+      - bus_id: multiplex0_chan0
+        channel: 0
+
+sensor:
+  - platform: mcp9600
+    i2c_id: multiplex0_chan0
+    thermocouple_type: K
+    hot_junction:
+      name: Thermocouple Temperature
