@@ -34,15 +34,18 @@ static const size_t DATA_TIMEOUT_MS = 50;
 #ifdef CONFIG_IDF_TARGET_ESP32P4
 // ESP32-P4 PIE-optimized esp-nn kernels (e.g. depthwise_conv_s8_ch1_pie) require
 // significantly more stack than other variants, causing stack protection faults at 3072.
-static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
-#elif defined(USE_MICRO_WAKE_WORD_PLAYBACK)
-// The playback model runs one call frame of about 0.1 KB above the depth of a microphone model.
-static const uint32_t INFERENCE_TASK_STACK_SIZE = 4096;
+static constexpr uint32_t BASE_INFERENCE_TASK_STACK_SIZE = 8192;
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
 // esp-nn 1.6.0 kernels peak at about 2.9 KB of stack on ESP32-S3 with five models, too close to 3072.
-static const uint32_t INFERENCE_TASK_STACK_SIZE = 3584;
+static constexpr uint32_t BASE_INFERENCE_TASK_STACK_SIZE = 3584;
 #else
-static const uint32_t INFERENCE_TASK_STACK_SIZE = 3072;
+static constexpr uint32_t BASE_INFERENCE_TASK_STACK_SIZE = 3072;
+#endif
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+// The playback model runs one call frame of about 0.1 KB above the depth of a microphone model.
+static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = BASE_INFERENCE_TASK_STACK_SIZE + 512;
+#else
+static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = BASE_INFERENCE_TASK_STACK_SIZE;
 #endif
 static const UBaseType_t INFERENCE_TASK_PRIORITY = 3;
 
@@ -140,7 +143,7 @@ void MicroWakeWord::setup() {
                                                  this->playback_storage_.get(), &this->playback_queue_buffer_);
     }
     if (this->playback_queue_ != nullptr &&
-        FrontendPopulateState(&this->frontend_config_, &this->playback_frontend_, 16000)) {
+        FrontendPopulateState(&this->frontend_config_, &this->playback_frontend_, AUDIO_SAMPLE_RATE)) {
       this->playback_source_->add_data_callback(
           [this](const microphone::AudioCapture &capture) { this->receive_playback_(capture); });
     } else {
@@ -170,10 +173,9 @@ void MicroWakeWord::setup() {
                            EventGroupBits::WARNING_FULL_RING_BUFFER | EventGroupBits::COMMAND_RESET_RING_BUFFER);
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
       } else {
-        this->microphone_end_us_ =
-            capture.capture_time_us
-                ? capture.capture_time_us + static_cast<int64_t>(capture.data.size() / 2) * 1000000 / 16000
-                : esp_timer_get_time();
+        this->microphone_end_us_ = capture.capture_time_us
+                                       ? capture.capture_time_us + samples_to_us(capture.data.size() / 2)
+                                       : esp_timer_get_time();
 #endif
       }
     }
@@ -261,8 +263,8 @@ void MicroWakeWord::inference_task(void *params) {
           // already holds this chunk, so only the frames still in the ring follow it.
           LockGuard lock(this_mww->capture_mutex_);
           if (auto ring = this_mww->ring_buffer_.lock())
-            chunk_end_us = this_mww->microphone_end_us_ - static_cast<int64_t>(ring->available() / 2) * 1000000 / 16000;
-        } else if (this_mww->playback_queue_) {
+            chunk_end_us = this_mww->microphone_end_us_ - samples_to_us(ring->available() / 2);
+        } else {
           this_mww->stop_playback_();
         }
 #endif
@@ -288,8 +290,7 @@ void MicroWakeWord::inference_task(void *params) {
             // Process each model's probabilities and possibly send a Detection Event to the queue
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
             if (run_playback) {
-              this_mww->microphone_ms_ =
-                  (chunk_end_us - static_cast<int64_t>(audio_source->available() / 2) * 1000000 / 16000) / 1000;
+              this_mww->microphone_ms_ = (chunk_end_us - samples_to_us(audio_source->available() / 2)) / 1000;
               this_mww->process_playback_(this_mww->microphone_ms_);
             }
 #endif
@@ -304,8 +305,7 @@ void MicroWakeWord::inference_task(void *params) {
 
   this_mww->unload_models_();
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-  if (this_mww->playback_queue_)
-    this_mww->stop_playback_();
+  this_mww->stop_playback_();
 #endif
   this_mww->microphone_source_->stop();
   FrontendFreeStateContents(&this_mww->frontend_state_);
@@ -472,17 +472,14 @@ void MicroWakeWord::resume_task_() {
 
 void MicroWakeWord::loop() {
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-  const bool run_reference = this->state_ == State::DETECTING_WAKE_WORD && this->playback_enabled_();
-  if (run_reference != this->playback_source_started_) {
-    if (run_reference) {
-      this->playback_source_->start();
-    } else {
-      this->playback_source_->stop();
-    }
-    this->playback_source_started_ = run_reference;
+  // Both are no-ops when the source is already in that state.
+  if (this->state_ == State::DETECTING_WAKE_WORD && this->playback_enabled_()) {
+    this->playback_source_->start();
+  } else {
+    this->playback_source_->stop();
   }
   if (const uint32_t dropped = this->playback_dropped_.exchange(0)) {
-    ESP_LOGW(TAG, "Dropped %" PRIu32 " playback reference blocks", dropped);
+    ESP_LOGW(TAG, "Dropped %" PRIu32 " playback reference blocks; set task_core: 0", dropped);
   }
 #endif
   uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);

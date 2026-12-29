@@ -31,6 +31,14 @@ namespace esphome::micro_wake_word {
 
 static constexpr uint16_t DEFAULT_RING_BUFFER_DURATION_MS = 120;
 
+#ifdef USE_MICRO_WAKE_WORD_PLAYBACK
+static constexpr uint32_t AUDIO_SAMPLE_RATE = 16000;
+// 10 ms of audio
+static constexpr size_t PLAYBACK_BLOCK_FRAMES = AUDIO_SAMPLE_RATE / 100;
+// Duration of 16 kHz samples. Exact, and avoids a 64-bit division.
+static constexpr int64_t samples_to_us(int64_t samples) { return samples * 125 / 2; }
+#endif
+
 enum State {
   STARTING,
   DETECTING_WAKE_WORD,
@@ -173,13 +181,14 @@ class MicroWakeWord final : public Component
   StaticTask inference_task_;
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
   struct PlaybackBlock {
-    int16_t samples[160];
+    int16_t samples[PLAYBACK_BLOCK_FRAMES];
     uint32_t time_ms;
     uint32_t sequence;
   };
   void receive_playback_(const microphone::AudioCapture &capture);
   void process_playback_(uint32_t microphone_ms);
   void stop_playback_();
+  void reset_playback_frontend_();
   bool playback_enabled_() const { return this->playback_queue_ != nullptr && this->playback_target_->is_enabled(); }
   Mutex capture_mutex_;
   int64_t microphone_end_us_{};
@@ -198,20 +207,19 @@ class MicroWakeWord final : public Component
   // Only the inference task uses this block. It is too large for the stack of that task.
   PlaybackBlock inference_block_{};
   int64_t next_capture_us_{};
-  unsigned silent_blocks_{};
-  bool playback_source_started_{};
   uint32_t next_sequence_{};
   uint32_t matched_ms_{};
   uint32_t playback_window_ms_{};
+  PlaybackDetection playback_detection_;
+  // End of the newest reference block received, queued or skipped as silence.
+  std::atomic<uint32_t> playback_received_ms_{};
+  std::atomic<uint32_t> playback_dropped_{};
+  uint8_t silent_blocks_{};
   bool playback_matched_{};
   bool playback_above_{};
   bool playback_failed_{};
   // Whether the reference has caught up with the microphone, so a target detection can be decided.
   bool playback_current_{};
-  PlaybackDetection playback_detection_;
-  // End of the newest reference block received, queued or skipped as silence.
-  std::atomic<uint32_t> playback_received_ms_{};
-  std::atomic<uint32_t> playback_dropped_{};
 #endif
 
   static void inference_task(void *params);

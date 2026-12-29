@@ -158,8 +158,7 @@ class WakeWordModel final : public StreamingModel {
     // every pause in playback.
     if (this->interpreter_ != nullptr && this->interpreter_->Reset() != kTfLiteOk)
       this->unload_model();
-    for (auto &prob : this->recent_streaming_probabilities_)
-      prob = 0;
+    this->reset_probabilities();
     this->current_stride_step_ = 0;
     this->unprocessed_probability_status_ = false;
   }

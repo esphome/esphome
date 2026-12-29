@@ -1,7 +1,6 @@
 #include "micro_wake_word.h"
 
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-#include "esphome/core/hal.h"
 #include <esp_timer.h>
 #include "esphome/core/log.h"
 
@@ -25,24 +24,23 @@ void MicroWakeWord::receive_playback_(const microphone::AudioCapture &capture) {
     return;
   const size_t frames = capture.data.size() / sizeof(int16_t);
   const auto *samples = reinterpret_cast<const int16_t *>(capture.data.data());
-  const int64_t start = capture.capture_time_us != 0
-                            ? capture.capture_time_us
-                            : esp_timer_get_time() - static_cast<int64_t>(frames) * 1000000 / 16000;
+  const int64_t start =
+      capture.capture_time_us != 0 ? capture.capture_time_us : esp_timer_get_time() - samples_to_us(frames);
   if (std::abs(start - this->next_capture_us_) > 2000) {
     ++this->playback_block_.sequence;
     this->playback_fill_ = 0;
   }
-  this->next_capture_us_ = start + static_cast<int64_t>(frames) * 1000000 / 16000;
+  this->next_capture_us_ = start + samples_to_us(frames);
   for (size_t offset = 0; offset < frames;) {
-    size_t n = std::min(frames - offset, 160 - this->playback_fill_);
+    size_t n = std::min(frames - offset, PLAYBACK_BLOCK_FRAMES - this->playback_fill_);
     memcpy(this->playback_block_.samples + this->playback_fill_, samples + offset, n * sizeof(int16_t));
     this->playback_fill_ += n;
     offset += n;
-    if (this->playback_fill_ != 160)
+    if (this->playback_fill_ != PLAYBACK_BLOCK_FRAMES)
       continue;
     this->playback_fill_ = 0;
     auto &block = this->playback_block_;
-    block.time_ms = (start + static_cast<int64_t>(offset) * 1000000 / 16000) / 1000;
+    block.time_ms = (start + samples_to_us(offset)) / 1000;
     // Keep trailing silence long enough to flush the frontend, then skip inference until audio returns.
     if (std::any_of(std::begin(block.samples), std::end(block.samples), [](int16_t s) { return s != 0; })) {
       this->silent_blocks_ = 0;
@@ -64,10 +62,8 @@ void MicroWakeWord::stop_playback_() {
     return;
   this->playback_model_->disable();
   this->playback_model_->unload_model();
-  FrontendReset(&this->playback_frontend_);
+  this->reset_playback_frontend_();
   this->playback_matched_ = false;
-  this->playback_failed_ = false;
-  this->playback_above_ = false;
   this->playback_detection_ = {};
 
   // Drain any callback already in progress before discarding the partial block and queue.
@@ -76,6 +72,12 @@ void MicroWakeWord::stop_playback_() {
   this->playback_fill_ = 0;
   this->silent_blocks_ = 0;
   this->playback_received_ms_.store(0);
+}
+
+void MicroWakeWord::reset_playback_frontend_() {
+  FrontendReset(&this->playback_frontend_);
+  this->playback_failed_ = false;
+  this->playback_above_ = false;
 }
 
 void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
@@ -88,20 +90,18 @@ void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
       break;
     xQueueReceive(this->playback_queue_, &block, 0);
     if (block.sequence != this->next_sequence_) {
-      FrontendReset(&this->playback_frontend_);
+      this->reset_playback_frontend_();
       this->playback_model_->restart_playback_stream();
-      this->playback_failed_ = false;
-      this->playback_above_ = false;
     }
     this->next_sequence_ = block.sequence + 1;
     if (this->playback_failed_)
       continue;
     size_t offset = 0;
-    while (offset < 160) {
+    while (offset < PLAYBACK_BLOCK_FRAMES) {
       int8_t features[PREPROCESSOR_FEATURE_SIZE];
       size_t used;
-      const bool ready =
-          this->generate_features_(this->playback_frontend_, block.samples + offset, 160 - offset, features, &used);
+      const bool ready = this->generate_features_(this->playback_frontend_, block.samples + offset,
+                                                  PLAYBACK_BLOCK_FRAMES - offset, features, &used);
       offset += used;
       if (!ready)
         continue;
