@@ -34,12 +34,13 @@ class UVCImage final : public camera::RequestedImage {
   uvc_host_frame_t *frame_{nullptr};
 };
 
-/// What the worker task is doing with the stream. The worker opens a stream from IDLE and moves CLOSING back to IDLE;
-/// the main loop moves it from STREAMING to CLOSING.
+/// What the worker task is doing with the stream. The worker opens a stream from IDLE, moves CLOSING back to IDLE and
+/// RESTARTING back to STREAMING; the main loop moves it from STREAMING to CLOSING or RESTARTING.
 enum class StreamState : uint8_t {
   STREAM_STATE_IDLE,
   STREAM_STATE_STREAMING,
   STREAM_STATE_CLOSING,
+  STREAM_STATE_RESTARTING,
 };
 
 /// A USB webcam (UVC) streaming MJPEG, as a camera entity.
@@ -70,6 +71,7 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   /// Returns true when opening failed and is worth another attempt.
   bool open_stream_(uint8_t address, uint8_t index);
   void close_stream_();
+  void restart_stream_();
   void log_formats_(uint8_t address, uint8_t index);
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   void log_stats_();

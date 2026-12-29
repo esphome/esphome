@@ -165,6 +165,11 @@ void UVCCamera::worker_task(void *param) {
       self->close_stream_();
       self->state_.store(StreamState::STREAM_STATE_IDLE);
     }
+    if (self->state_.load() == StreamState::STREAM_STATE_RESTARTING) {
+      self->restart_stream_();
+      self->state_.store(StreamState::STREAM_STATE_STREAMING);
+      self->enable_loop_soon_any_context();
+    }
     // The other cameras stay marked while one streams, and are tried when it is gone
     uint8_t address;
     uint8_t index;
@@ -198,6 +203,17 @@ static void close_stream(uvc_host_stream_hdl_t stream) {
   const esp_err_t err = uvc_host_stream_close(stream);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Closing the stream failed: %s", esp_err_to_name(err));
+  }
+}
+
+// Worker task. The driver pauses a bulk stream for good after a transfer error or a stall; stopping it clears the
+// halted endpoint, the same way the driver changes the format of a running stream.
+void UVCCamera::restart_stream_() {
+  esp_err_t err = uvc_host_stream_stop(this->stream_);
+  if (err == ESP_OK)
+    err = uvc_host_stream_start(this->stream_);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Restarting the stream failed: %s", esp_err_to_name(err));
   }
 }
 
@@ -297,13 +313,20 @@ void UVCCamera::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   if (this->frame_wanted_.load() != 0 && now - this->frame_requested_at_ >= STALL_TIMEOUT_MS) {
     if (!this->status_has_warning()) {
-      ESP_LOGW(TAG, "No frame from the camera for %" PRIu32 " s; %" PRIu32 " transfer errors since boot",
+      ESP_LOGW(TAG,
+               "No frame from the camera for %" PRIu32 " s, restarting the stream; %" PRIu32
+               " transfer errors since boot",
                STALL_TIMEOUT_MS / 1000, this->transfer_errors_.load());
       this->status_set_warning();
     }
-  } else {
-    this->status_clear_warning();
+    // The main loop holds no frame while one is asked for; the warning stays until a frame arrives
+    this->frame_requested_at_ = now;
+    this->state_.store(StreamState::STREAM_STATE_RESTARTING);
+    xTaskNotifyGive(this->worker_.get_handle());
+    return;
   }
+  if (this->frame_wanted_.load() == 0)
+    this->status_clear_warning();
 
   // Hand the frame back once every reader has released it
   if (this->current_image_ && this->current_image_.use_count() == 2) {
