@@ -1,0 +1,22 @@
+esphome:
+  name: test-move-brightness-actions
+
+esp32:
+  board: esp32dev
+
+output:
+  - platform: ledc
+    id: out_a
+    pin: GPIO4
+
+light:
+  - platform: monochromatic
+    id: move_light
+    output: out_a
+
+script:
+  - id: move_up
+    then:
+      - light.move:
+          id: move_light
+          direction: UP

@@ -3,10 +3,15 @@
 #include "esphome/components/canbus/canbus.h"
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "mcp2515_defs.h"
 
 namespace esphome::mcp2515 {
 static const uint32_t SPI_CLOCK = 10000000;  // 10MHz
+
+// The loop runs continuously from a received frame until this long after the last one: the two hardware buffers
+// overflow within one default 16 ms loop interval on a busy bus.
+static constexpr uint32_t RX_DRAIN_IDLE_MS = 50;
 
 static const int N_TXBUFFERS = 3;
 static const int N_RXBUFFERS = 2;
@@ -79,10 +84,12 @@ class MCP2515 final : public canbus::Canbus,
   } RXB[N_RXBUFFERS];
 
  protected:
+  uint32_t last_rx_time_{0};
   CanClock mcp_clock_{MCP_8MHZ};
   CanctrlReqopMode mcp_mode_ = CANCTRL_REQOP_NORMAL;
 
   uint8_t last_error_flags_{0};
+  HighFrequencyLoopRequester high_freq_;
 
   bool setup_internal() override;
   canbus::CanEventFlags get_events() override;
