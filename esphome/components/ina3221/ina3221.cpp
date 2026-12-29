@@ -14,8 +14,9 @@ static const uint8_t INA3221_REGISTER_CHANNEL2_BUS_VOLTAGE = 0x04;
 static const uint8_t INA3221_REGISTER_CHANNEL3_SHUNT_VOLTAGE = 0x05;
 static const uint8_t INA3221_REGISTER_CHANNEL3_BUS_VOLTAGE = 0x06;
 #ifdef USE_INA3221_ALERT_LIMITS
+// The limits are interleaved per channel: critical at 07h/09h/0Bh, warning at 08h/0Ah/0Ch
 static constexpr uint8_t INA3221_REGISTER_CHANNEL1_CRITICAL_ALERT = 0x07;
-static constexpr uint8_t INA3221_REGISTER_CHANNEL1_WARNING_ALERT = 0x0A;
+static constexpr uint8_t INA3221_REGISTER_CHANNEL1_WARNING_ALERT = 0x08;
 #endif
 #ifdef USE_INA3221_SUMMATION
 static constexpr uint8_t INA3221_REGISTER_SHUNT_VOLTAGE_SUM = 0x0D;
@@ -50,9 +51,9 @@ void INA3221Component::setup() {
   for (uint8_t i = 0; i < 3; i++) {
     const INA3221Channel &channel = this->channels_[i];
     if ((channel.critical_limit_ != 0 &&
-         !this->write_byte_16(INA3221_REGISTER_CHANNEL1_CRITICAL_ALERT + i, channel.critical_limit_)) ||
+         !this->write_byte_16(INA3221_REGISTER_CHANNEL1_CRITICAL_ALERT + i * 2, channel.critical_limit_)) ||
         (channel.warning_limit_ != 0 &&
-         !this->write_byte_16(INA3221_REGISTER_CHANNEL1_WARNING_ALERT + i, channel.warning_limit_))) {
+         !this->write_byte_16(INA3221_REGISTER_CHANNEL1_WARNING_ALERT + i * 2, channel.warning_limit_))) {
       this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
       return;
     }
