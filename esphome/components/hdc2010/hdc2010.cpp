@@ -55,8 +55,9 @@ void HDC2010Component::update() {
   config_contents |= MEAS_TRIG;
   this->write_bytes(REG_MEASUREMENT_CONF, &config_contents, 1);
 
-  // 1ms delay after triggering the sample
-  set_timeout(1, [this]() {
+  // A 14-bit temperature + humidity conversion takes 610 us + 660 us. The scheduler counts whole
+  // milliseconds, so 3 ms waits at least 2 ms.
+  set_timeout(3, [this]() {
     if (this->temperature_sensor_ != nullptr) {
       float temp = this->read_temp();
       this->temperature_sensor_->publish_state(temp);
