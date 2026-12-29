@@ -4,3 +4,20 @@ packages:
 
 esp32_camera:
   jpeg_buffer_size: 128kB
+
+number:
+  - platform: esp32_camera
+    contrast:
+      name: Camera contrast
+    brightness:
+      name: Camera brightness
+    saturation:
+      name: Camera saturation
+    ae_level:
+      name: Camera ae level
+    aec_value:
+      name: Camera aec value
+    agc_value:
+      name: Camera agc value
+    jpeg_quality:
+      name: Camera jpeg quality

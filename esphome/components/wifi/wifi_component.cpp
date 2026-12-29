@@ -863,7 +863,7 @@ void WiFiComponent::loop() {
     this->update_connected_state_();
   }
 
-#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER)
+#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER) || defined(USE_WIFI_AP_START_LISTENERS)
   // ap_setup_ is set only once the AP is fully up; firing from loop() keeps actions from
   // re-entering setup_ap_config_()
   if (const bool ap_up = this->ap_setup_; ap_up != this->handled_ap_state_) {
@@ -872,12 +872,16 @@ void WiFiComponent::loop() {
     if (ap_up && this->on_ap_start_ != nullptr)
       this->on_ap_start_();
 #endif
+#ifdef USE_WIFI_AP_START_LISTENERS
+    if (ap_up)
+      this->ap_start_callbacks_.call();
+#endif
 #ifdef USE_WIFI_AP_STOP_TRIGGER
     if (!ap_up && this->on_ap_stop_ != nullptr)
       this->on_ap_stop_();
 #endif
   }
-#endif  // USE_WIFI_AP_START_TRIGGER || USE_WIFI_AP_STOP_TRIGGER
+#endif  // USE_WIFI_AP_START_TRIGGER || USE_WIFI_AP_STOP_TRIGGER || USE_WIFI_AP_START_LISTENERS
 
   if (this->has_sta()) {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
@@ -2523,14 +2527,13 @@ bool WiFiComponent::is_captive_portal_active_() {
 
 bool WiFiComponent::is_ap_portal_active_() {
 #ifdef USE_WEBSERVER_CAPTIVE
-  if (web_server::global_web_server->is_captive())
+  if (web_server::global_web_server != nullptr && web_server::global_web_server->is_captive())
     return true;
 #endif
   return this->is_captive_portal_active_();
 }
 
-// global_web_server needs no null check: codegen always instantiates WebServer when
-// USE_WEBSERVER_CAPTIVE is defined, and the constructor assigns the global.
+// global_web_server is null in safe mode: setup() returns before WebServer is created.
 void WiFiComponent::start_ap_portal_() {
   // Only behind an AP that came up; a fallback AP (networks and an ap_timeout) is retried by loop()
   if (!this->ap_setup_)
@@ -2542,7 +2545,8 @@ void WiFiComponent::start_ap_portal_() {
     captive_portal::global_captive_portal->start();
 #endif
 #ifdef USE_WEBSERVER_CAPTIVE
-  web_server::global_web_server->start_captive();
+  if (web_server::global_web_server != nullptr)
+    web_server::global_web_server->start_captive();
 #endif
 #ifdef USE_WIFI_AP_WISP_PORTAL
   this->apply_ap_dns_();  // point the clients at the portal; a failed refresh takes the AP down for loop() to retry
@@ -2567,7 +2571,8 @@ void WiFiComponent::end_ap_portal_() {
     captive_portal::global_captive_portal->end();
 #endif
 #ifdef USE_WEBSERVER_CAPTIVE
-  web_server::global_web_server->end_captive();
+  if (web_server::global_web_server != nullptr)
+    web_server::global_web_server->end_captive();
 #endif
 #ifdef USE_WIFI_AP_WISP_PORTAL
   if (this->ap_setup_ && this->ap_offers_own_dns_)
@@ -2898,9 +2903,13 @@ void WiFiComponent::process_roaming_scan_() {
   char bssid_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
 
   for (const auto &result : this->scan_result_) {
-    // Must be same SSID, different BSSID
-    if (result.ssid_ != current_ssid || result.get_bssid() == current_bssid)
+    if (result.ssid_ != current_ssid)
       continue;
+    // Either reading of the connected AP can be far too low around a scan on ESP8266; use the stronger one
+    if (result.get_bssid() == current_bssid) {
+      current_rssi = std::max(current_rssi, result.get_rssi());
+      continue;
+    }
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
     format_mac_addr_upper(result.get_bssid().data(), bssid_buf);

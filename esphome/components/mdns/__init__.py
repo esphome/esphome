@@ -79,13 +79,7 @@ def _consume_mdns_sockets(config: ConfigType) -> ConfigType:
 
 
 def _require_network_interface(config: ConfigType) -> None:
-    """Require a network interface for mDNS on Arduino/LEAmDNS platforms.
-
-    On ESP8266 and RP2040 the C++ implementation needs at least one IP state
-    listener (WiFi on ESP8266; WiFi or Ethernet on RP2040) to arm its polling
-    window. Reject at config time rather than silently producing a component
-    that never initializes.
-    """
+    """Reject an ESP8266 or RP2040 config without a network interface; mDNS would never start."""
     if config.get(CONF_DISABLED) or not (CORE.is_esp8266 or CORE.is_rp2):
         return
     full_config = fv.full_config.get()
@@ -240,14 +234,14 @@ async def to_code(config: ConfigType) -> None:
         elif CORE.is_rp2:
             cg.add_library("LEAmDNS", None)
 
-        # Subscribe to the network IP state listener(s) so MDNS.update() is only
-        # scheduled during the probe+announce phase. One handler serves both.
-        if CORE.is_esp8266 or CORE.is_rp2:
+        # RP2040 opens the MDNS.update() window from IP state and AP start events; ESP8266 uses the netif callback
+        if CORE.is_rp2:
             if "wifi" in CORE.config:
                 from esphome.components import wifi
 
                 wifi.request_ip_state_listener()
-            if CORE.is_rp2 and "ethernet" in CORE.config:
+                wifi.request_ap_start_listener()
+            if "ethernet" in CORE.config:
                 from esphome.components import ethernet
 
                 ethernet.request_ip_state_listener()
