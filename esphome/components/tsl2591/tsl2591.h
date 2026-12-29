@@ -8,6 +8,12 @@
 
 namespace esphome::tsl2591 {
 
+#ifdef USE_HOST
+namespace testing {
+class TSL2591Test;
+}
+#endif
+
 /** Enum listing all conversion/integration time settings for the TSL2591.
  *
  * Specific values of the enum constants are register values taken from the TSL2591 datasheet.
@@ -250,6 +256,9 @@ class TSL2591Component final : public PollingComponent, public i2c::I2CDevice {
   void update() override;
 
  protected:
+#ifdef USE_HOST
+  friend class testing::TSL2591Test;
+#endif
   const char *name_;
   TSL2591IntegrationTime integration_time_;
   TSL2591ComponentGain component_gain_;

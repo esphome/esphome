@@ -315,6 +315,12 @@ float TSL2591Component::get_calculated_lux(uint16_t full_spectrum, uint16_t infr
     return 0.0F;
   }
 
+  if (infrared >= full_spectrum) {
+    // Channel 0 counts visible plus infrared light, so an infrared count at or above it is noise
+    // in near darkness. The formula below would turn it into a positive or infinite lux value.
+    return 0.0F;
+  }
+
   float atime = 100.F + (this->integration_time_ * 100);
 
   float again;
@@ -344,7 +350,7 @@ float TSL2591Component::get_calculated_lux(uint16_t full_spectrum, uint16_t infr
   // However, we use gain multipliers that are more in line with the midpoints
   // of ranges from the datasheet. We don't know why the other libraries
   // used the values they did for HIGH and MAX.
-  // If cpl or full_spectrum are 0, this will return NaN due to divide by 0.
+  // If cpl is 0, this will return NaN due to divide by 0.
   // For the curious "cpl" is counts per lux, a term used in AMS application notes.
   float cpl = (atime * again) / (this->device_factor_ * this->glass_attenuation_factor_);
   float lux = (((float) full_spectrum - (float) infrared)) * (1.0F - ((float) infrared / (float) full_spectrum)) / cpl;
