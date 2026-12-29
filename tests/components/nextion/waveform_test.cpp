@@ -62,6 +62,20 @@ TEST_F(NextionWaveform, CommandsWaitUntilValuesAreSent) {
             (std::vector<std::string>{"addt 1,0,2", std::string{20, 40} + "get n0.val", "vis b0,1"}));
 }
 
+// "rest" restarts the display, but not while it waits for waveform values: it waits until they are out
+TEST_F(NextionWaveform, SoftResetWaitsUntilValuesAreSent) {
+  this->waveform_.add_value(20);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.soft_reset();
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+
+  this->send_ready_for_data_();
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "rest"}));
+}
+
 // The display refuses an addt with 0x12 when the waveform does not exist, and the waiting command goes out
 TEST_F(NextionWaveform, CommandsFollowAfterInvalidWaveform) {
   this->waveform_.add_value(20);
