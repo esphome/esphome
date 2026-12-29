@@ -796,7 +796,7 @@ uint8_t GreeClimateCodec::ifeel_report_temperature(climate::ClimateMode mode, fl
 void GreeClimate::reset_ifeel_() {
   this->cancel_timeout(IFEEL_REPORT_DEFER_ID);
   this->last_ifeel_temp_ = 0;
-  this->ifeel_rate_limiter_.reset();
+  this->last_ifeel_report_ms_ = millis() - GREE_IFEEL_MIN_REPORT_INTERVAL_MS;
   this->status_clear_warning();
 }
 
@@ -818,15 +818,16 @@ void GreeClimate::transmit_ifeel_report_(bool force) {
   if (!force) {
     if (temperature == this->last_ifeel_temp_)
       return;
-    if (!this->ifeel_rate_limiter_.ready(now)) {
-      this->set_timeout(IFEEL_REPORT_DEFER_ID, GREE_IFEEL_MIN_REPORT_INTERVAL_MS,
+    const uint32_t elapsed = now - this->last_ifeel_report_ms_;
+    if (elapsed < GREE_IFEEL_MIN_REPORT_INTERVAL_MS) {
+      this->set_timeout(IFEEL_REPORT_DEFER_ID, GREE_IFEEL_MIN_REPORT_INTERVAL_MS - elapsed,
                         [this]() { this->transmit_ifeel_report_(false); });
       return;
     }
   }
   this->cancel_timeout(IFEEL_REPORT_DEFER_ID);
   this->last_ifeel_temp_ = temperature;
-  this->ifeel_rate_limiter_.mark(now);
+  this->last_ifeel_report_ms_ = now;
   ESP_LOGD(TAG, "Sending iFeel report: %u °C", temperature);
   auto transmit = this->transmitter_->transmit();
   GreeProtocol::encode_ifeel_report(transmit.get_data(), temperature);

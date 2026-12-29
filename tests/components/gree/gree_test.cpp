@@ -1824,14 +1824,21 @@ TEST_F(GreeIFeelSchedulerTest, IFeelSendsImmediateReportOnRoundedTemperatureChan
   App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 1U);
 
-  // Rounded integer change within the rate-limit window is suppressed and arms a trailing retry
+  // Rounded integer change late in the rate-limit window (t = 9 s) arms a trailing retry for the remaining cooldown
+  delay(GREE_IFEEL_MIN_REPORT_INTERVAL_MS - 1000);
   room_temp.publish_state(22.0f);
   App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 1U);
   EXPECT_EQ(transmitter.last_raw, expected_21);
 
-  // Trailing retry sends the delayed report once the rate-limit window elapses without another publish
-  delay(GREE_IFEEL_MIN_REPORT_INTERVAL_MS);
+  // Another update inside the window (t = 9.5 s) does not shift the deadline past t = 10 s
+  delay(500);
+  room_temp.publish_state(22.2f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // Trailing retry fires right when the original 10 s window elapses without another publish
+  delay(500);
   App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 2U);
   RawTimings expected_22;

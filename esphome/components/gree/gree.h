@@ -4,7 +4,6 @@
 
 #include "esphome/components/climate_ir/climate_ir.h"
 #include "esphome/core/defines.h"
-#include "esphome/core/helpers.h"
 #ifdef USE_GREE_FEATURE_SWITCH
 #include "esphome/components/switch/switch.h"
 #endif
@@ -282,7 +281,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 
 #ifdef USE_GREE_IFEEL
-  RateLimiter<GREE_IFEEL_MIN_REPORT_INTERVAL_MS> ifeel_rate_limiter_;
+  uint32_t last_ifeel_report_ms_{0u - GREE_IFEEL_MIN_REPORT_INTERVAL_MS};
   // 0 when this climate does not use iFeel
   uint16_t ifeel_interval_s_{0};
 #endif
