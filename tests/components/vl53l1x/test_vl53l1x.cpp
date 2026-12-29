@@ -18,6 +18,7 @@ static constexpr uint16_t MODEL_ID = 0xEACC;
 static constexpr uint16_t PHASECAL_CONFIG_TIMEOUT_MACROP = 0x004B;
 static constexpr uint8_t LONG_MODE_PHASECAL_TIMEOUT = 0x0A;
 static constexpr uint16_t GPIO_TIO_HV_STATUS = 0x0031;
+static constexpr uint16_t SYSTEM_INTERRUPT_CLEAR = 0x0086;
 static constexpr uint16_t RESULT_RANGE_STATUS = 0x0089;
 static constexpr uint8_t RANGE_STATUS_VALID = 9;
 static constexpr uint32_t BUDGET_MS = 50;
@@ -54,6 +55,7 @@ class Chip final : public GPIOPin {
   bool powered{true};
   bool hung{false};
   bool dead{false};
+  uint16_t refused_register{0};  // a register access the chip does not acknowledge, 0 for none
 };
 
 class ChipBus final : public i2c::I2CBus {
@@ -64,6 +66,8 @@ class ChipBus final : public i2c::I2CBus {
     if (!chip.powered || chip.hung || chip.dead || address != chip.address)
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     uint16_t reg = encode_uint16(data[0], data[1]);
+    if (chip.refused_register != 0 && reg == chip.refused_register)
+      return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (reg == I2C_DEVICE_ADDRESS && size == 3)
       chip.address = data[2];
     for (size_t i = 2; i < size; i++)
@@ -195,6 +199,24 @@ TEST_F(VL53L1XLoopTest, RangingTimeoutsCountAsFailures) {
   this->measure_(TIMED_OUT_MS);
   EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
 }
+
+class VL53L1XResultFailureTest : public VL53L1XLoopTest, public ::testing::WithParamInterface<uint16_t> {};
+
+TEST_P(VL53L1XResultFailureTest, FailedResultCountsAsAFailure) {
+  this->bus_.chip.registers[GPIO_TIO_HV_STATUS] = 0x01;  // ready
+  this->bus_.chip.refused_register = GetParam();
+  this->measure_(BUDGET_MS);
+  this->measure_(BUDGET_MS);
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_);
+  this->measure_(BUDGET_MS);
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
+}
+
+INSTANTIATE_TEST_SUITE_P(Register, VL53L1XResultFailureTest,
+                         ::testing::Values(RESULT_RANGE_STATUS, SYSTEM_INTERRUPT_CLEAR),
+                         [](const ::testing::TestParamInfo<uint16_t> &info) {
+                           return info.param == RESULT_RANGE_STATUS ? "result_read" : "interrupt_clear";
+                         });
 
 TEST_F(VL53L1XLoopTest, GoodReadResetsTheFailureCount) {
   this->bus_.chip.dead = true;
