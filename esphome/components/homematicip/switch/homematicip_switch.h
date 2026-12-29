@@ -21,7 +21,8 @@ class HomematicIPSwitch final : public switch_::Switch {
     this->publish_state(state != 0);
     if (status.command.empty())
       return false;
-    // Also whether it turns itself off, as it may have been on before
+    // Also whether it turns itself off, as it may have been on before. If a timer runs already, the answer cannot show
+    // whether the new time was ignored.
     const uint8_t on = status.command.size() > 3 ? VALUE_ON_FOR_SOME_TIME : VALUE_ON;
     return state != (status.command[2] != 0 ? on : 0);
   }
