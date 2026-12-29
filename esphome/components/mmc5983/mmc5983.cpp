@@ -26,11 +26,12 @@ float convert_data_to_microtesla(uint8_t data_17_10, uint8_t data_9_2, uint8_t d
 }  // namespace
 
 void MMC5983Component::update() {
-  // Schedule a SET/RESET. This will recalibrate the sensor.
+  // Do a SET. This will recalibrate the sensor.
   // We are supposed to be able to set this once, and have it automatically continue every reading, but
   // this does not appear to work in continuous mode, even with En_prd_set turned on in Internal Control 2.
-  // Bit 5 = Auto_SR_en (automatic SET/RESET enable).
-  const uint8_t ic0_value = 0b10000;
+  // Bit 3 = Set. Not bit 4 (Reset): after a RESET the output is -H + Offset, and the datasheet gives the
+  // axis directions for the polarity after a SET.
+  const uint8_t ic0_value = 0b00001000;
   i2c::ErrorCode err = this->write_register(IC0_ADDR, &ic0_value, 1);
   if (err != i2c::ErrorCode::ERROR_OK) {
     ESP_LOGW(TAG, "Writing Internal Control 0 failed with i2c error %d", err);
