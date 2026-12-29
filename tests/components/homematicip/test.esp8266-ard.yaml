@@ -7,3 +7,10 @@ substitutions:
 packages:
   spi: !include ../../test_build_components/common/spi/esp8266-ard.yaml
   homematicip: !include common.yaml
+
+# Not in both, so that the hub is also compiled without events
+event:
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    channel: 1
+    name: Office light button 1

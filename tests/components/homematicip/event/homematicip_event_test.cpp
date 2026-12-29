@@ -221,6 +221,65 @@ TEST_F(ButtonTest, NoPressIsLostAfterANewPairing) {
   EXPECT_EQ(presses.size(), 1u);
 }
 
+TEST_F(ButtonTest, AnAnswerToAnAbandonedRequestProvesNothing) {
+  this->pair_();
+  this->lose_contact_();
+  presses.clear();
+  this->radio_.lose_from_device = 1000;
+  this->device_->send_command({2, 4, 200});
+  this->run_(10000);
+  const Bytes answer = this->buttons_.counter_reply;
+  this->buttons_.press(1);
+  const Bytes press = to_packet(this->buttons_.last);
+  this->run_(30000);
+  this->buttons_.send_again = 0;  // Else the hub asks again
+  this->radio_.lose_from_device = 0;
+  this->radio_.lose_from_access_point = 1000;  // The device is not there any more
+  delay(60 * 60 * 1000);
+  this->radio_.waiting.emplace_back(0, answer);
+  this->run_(200);
+  this->radio_.waiting.emplace_back(0, press);
+  this->run_(10000);
+  EXPECT_TRUE(presses.empty());
+}
+
+TEST_F(ButtonTest, TheFirstPressAfterANewPairingCounts) {
+  this->pair_();
+  const uint8_t number = this->buttons_.sequence;
+  this->buttons_.press(1);
+  this->run_(500);
+  this->buttons_.forget();
+  this->hub_->pair(1, QR_CODE);
+  this->buttons_.next_request = this->radio_.now + 1;
+  this->run_(15000);
+  this->buttons_.sequence = number;
+  this->buttons_.press(1);
+  this->run_(500);
+  EXPECT_EQ(presses.size(), 2u);
+}
+
+// The clock was wrong then, so the counter in the recording is higher than any now
+TEST_F(ButtonTest, NoPressIsLostAfterARecordingFromAnEarlierPairing) {
+  this->pair_();
+  this->radio_.lose_from_device = 1000;
+  const uint32_t counter = this->buttons_.counter;
+  this->buttons_.counter += 100000000;
+  this->buttons_.press(1);
+  const Bytes recorded = to_packet(this->buttons_.last);
+  this->run_(30000);
+  this->buttons_.counter = counter;
+  this->radio_.lose_from_device = 0;
+  this->lose_contact_();
+  presses.clear();
+  this->radio_.waiting.emplace_back(0, recorded);
+  this->run_(5000);
+  EXPECT_TRUE(presses.empty());
+  this->lose_contact_();
+  this->buttons_.press(1);
+  this->run_(500);
+  EXPECT_EQ(presses.size(), 1u);
+}
+
 TEST_F(ButtonTest, ARecordedPressDoesNotCountAgain) {
   this->pair_();
   for (const bool after_restart : {false, true}) {
@@ -451,8 +510,10 @@ TEST_F(ButtonTest, AnswersAPressWhileContactIsLost) {
     this->buttons_.press(1);
     this->run_(10000);
     ASSERT_LE(presses.size(), 1u) << after;  // It may collide with a frame of the hub each time
-    if (!presses.empty())
+    if (!presses.empty()) {
+      ASSERT_FALSE(this->buttons_.answers.empty()) << after;
       ASSERT_EQ(this->buttons_.answers.back(), last) << after;
+    }
     delay(5 * 60 * 1000);
   }
 }

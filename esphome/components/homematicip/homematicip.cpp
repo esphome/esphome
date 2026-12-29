@@ -126,7 +126,7 @@ static bool is_counter(const Frame &frame, uint8_t kind) {
 
 static bool is_press(const Frame &frame) {
   const auto payload = frame.payload();
-  return frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2 &&
+  return HAS_BUTTONS && frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2 &&
          (payload[0] & TYPE_MASK) == TYPE_BUTTON;
 }
 
@@ -147,7 +147,7 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
     device.answers_.pop();
     if (!device.answers_.empty())
       device.request_(task);
-  } else if (task == Task::TASK_LINK) {
+  } else if (HAS_BUTTONS && task == Task::TASK_LINK) {
     message = {ANSWER_REQUESTED | TYPE_CONFIGURATION, ++device.sequence_,
                static_cast<uint8_t>(std::countr_zero(device.unlinked_buttons_)), CONFIGURATION_ADD_LINK};
     message.resize(10);
@@ -315,7 +315,9 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
     if (is_paired) {
       ESP_LOGI(TAG, "Device %" PRIu32 ": paired", this->number_(device));
       this->pairing_ = {};
-      device.unverified_counter_ = 0;  // It may count from a lower one now
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+      device.press_count_ = 0;  // Its numbers start anew
+#endif
     }
     if (this->exchange_.device == &device)  // It did not fail, but was interrupted
       this->release_exchange_(this->exchange_.task != Task::TASK_ANSWER);
@@ -362,6 +364,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
       this->log_ignored_press_(device);
     }
   }
+  device.unverified_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next press
   if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2)
     this->receive_application_(device, payload, now);
 }
@@ -443,7 +446,7 @@ Device &HomematicIP::release_exchange_(bool repeat) {
 
 void HomematicIP::finish_exchange_(bool accepted) {
   Device &device = this->release_exchange_(false);
-  const bool is_link = this->exchange_.task == Task::TASK_LINK;
+  const bool is_link = HAS_BUTTONS && this->exchange_.task == Task::TASK_LINK;
   if (is_link) {
     device.unlinked_buttons_ &= device.unlinked_buttons_ - 1;  // Without the lowest bit. Not again if it was refused.
     if (device.unlinked_buttons_ != 0)
@@ -467,6 +470,8 @@ void HomematicIP::fail_exchange_() {
   // Contact starts again when the device sends something, or with the next command. The rest is dropped.
   this->exchange_.device = nullptr;
   device.failures_ = 0;
+  // Someone could have recorded its answer, to send it much later
+  device.challenge_ = 0;
   if (!device.is_requested_(Task::TASK_ANSWER))  // Else a message came meanwhile
     device.answers_.clear();
   if (device.verified_ && device.unlinked_buttons_ != 0)  // It only ignored a command

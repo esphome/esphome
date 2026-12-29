@@ -44,6 +44,12 @@ struct Status {
 };
 
 /// The connection to a device. Its entities send commands and get what it reports.
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+static constexpr bool HAS_BUTTONS = true;
+#else
+static constexpr bool HAS_BUTTONS = false;  // Leaves out the code for links and presses
+#endif
+
 class Device final {
  public:
   Device(uint32_t address, uint16_t type, uint8_t channel) : address_(address), type_(type), channel_(channel) {}

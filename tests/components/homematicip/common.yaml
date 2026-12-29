@@ -45,12 +45,6 @@ switch:
     homematicip_device_id: homematicip_other_light
     name: Kitchen light
 
-event:
-  - platform: homematicip
-    homematicip_device_id: homematicip_light
-    channel: 1
-    name: Office light button 1
-
 button:
   - platform: template
     name: Pair office light
