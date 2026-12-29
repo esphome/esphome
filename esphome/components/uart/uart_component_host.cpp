@@ -217,7 +217,7 @@ void HostUartComponent::dump_config() {
                                                            : "Odd",
                 this->stop_bits_);
   if (!this->settings_applied_) {
-    ESP_LOGW(TAG, "  The port refused the last settings sent to it");
+    ESP_LOGW(TAG, "  %s refused the last settings sent to it", this->port_name_.c_str());
     if (!this->first_error_.empty()) {
       ESP_LOGW(TAG, "  First error: %s", this->first_error_.c_str());
     }

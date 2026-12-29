@@ -33,7 +33,7 @@ async def test_serial_proxy_configure(
     refused_logged = asyncio.Event()
 
     def on_log_line(line: str) -> None:
-        if "The port refused the last settings" in line:
+        if "refused the last settings" in line:
             refused_lines.append(line)
             refused_logged.set()
 
@@ -97,6 +97,7 @@ async def test_serial_proxy_configure(
             # Only /dev/null opens but refuses its YAML settings, and the config dump says so
             await asyncio.wait_for(refused_logged.wait(), timeout=5)
             assert len(refused_lines) == 1
+            assert "/dev/null refused" in refused_lines[0]
     finally:
         pty_link.unlink(missing_ok=True)
         os.close(controller_fd)
