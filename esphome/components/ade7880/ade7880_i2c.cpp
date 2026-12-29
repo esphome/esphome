@@ -29,10 +29,12 @@ uint8_t ADE7880::read_u8_register16_(uint16_t a_register) {
   return in;
 }
 
-int16_t ADE7880::read_s16_register16_(uint16_t a_register) {
+bool ADE7880::read_s16_register16_(uint16_t a_register, int16_t *value) {
   int16_t in;
-  this->read_register16(a_register, reinterpret_cast<uint8_t *>(&in), sizeof(in));
-  return convert_big_endian(in);
+  if (this->read_register16(a_register, reinterpret_cast<uint8_t *>(&in), sizeof(in)) != i2c::ERROR_OK)
+    return false;
+  *value = convert_big_endian(in);
+  return true;
 }
 
 uint16_t ADE7880::read_u16_register16_(uint16_t a_register) {
@@ -41,17 +43,21 @@ uint16_t ADE7880::read_u16_register16_(uint16_t a_register) {
   return convert_big_endian(in);
 }
 
-int32_t ADE7880::read_s24zp_register16_(uint16_t a_register) {
+bool ADE7880::read_s24zp_register16_(uint16_t a_register, int32_t *value) {
   // s24zp means 24 bit signed value in the lower 24 bits of a 32-bit register
   uint32_t in;
-  this->read_register16(a_register, reinterpret_cast<uint8_t *>(&in), sizeof(in));
-  return sign_extend<24>(convert_big_endian(in));
+  if (this->read_register16(a_register, reinterpret_cast<uint8_t *>(&in), sizeof(in)) != i2c::ERROR_OK)
+    return false;
+  *value = sign_extend<24>(convert_big_endian(in));
+  return true;
 }
 
-int32_t ADE7880::read_s32_register16_(uint16_t a_register) {
+bool ADE7880::read_s32_register16_(uint16_t a_register, int32_t *value) {
   int32_t in;
-  this->read_register16(a_register, reinterpret_cast<uint8_t *>(&in), sizeof(in));
-  return convert_big_endian(in);
+  if (this->read_register16(a_register, reinterpret_cast<uint8_t *>(&in), sizeof(in)) != i2c::ERROR_OK)
+    return false;
+  *value = convert_big_endian(in);
+  return true;
 }
 
 uint32_t ADE7880::read_u32_register16_(uint16_t a_register) {

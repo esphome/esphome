@@ -68,34 +68,47 @@ void ADE7880::loop() {
 }
 
 template<typename F>
-void ADE7880::update_sensor_from_s24zp_register16_(sensor::Sensor *sensor, uint16_t a_register, F &&f) {
+bool ADE7880::update_sensor_from_s24zp_register16_(sensor::Sensor *sensor, uint16_t a_register, F &&f) {
   if (sensor == nullptr) {
-    return;
+    return true;
   }
 
-  float val = this->read_s24zp_register16_(a_register);
-  sensor->publish_state(f(val));
+  int32_t raw;
+  if (!this->read_s24zp_register16_(a_register, &raw)) {
+    return false;
+  }
+  sensor->publish_state(f(static_cast<float>(raw)));
+  return true;
 }
 
 template<typename F>
-void ADE7880::update_sensor_from_s16_register16_(sensor::Sensor *sensor, uint16_t a_register, F &&f) {
+bool ADE7880::update_sensor_from_s16_register16_(sensor::Sensor *sensor, uint16_t a_register, F &&f) {
   if (sensor == nullptr) {
-    return;
+    return true;
   }
 
-  float val = this->read_s16_register16_(a_register);
-  sensor->publish_state(f(val));
+  int16_t raw;
+  if (!this->read_s16_register16_(a_register, &raw)) {
+    return false;
+  }
+  sensor->publish_state(f(static_cast<float>(raw)));
+  return true;
 }
 
-void ADE7880::update_active_energy_(PowerChannel *channel, uint16_t a_register) {
+bool ADE7880::update_active_energy_(PowerChannel *channel, uint16_t a_register) {
   if (channel->forward_active_energy == nullptr && channel->reverse_active_energy == nullptr) {
-    return;
+    return true;
   }
 
   // The ADE7880 has no separate forward/reverse active energy accumulators. The xWATTHR registers
   // accumulate signed energy since the last read (positive = imported/forward, negative = exported/
   // reverse), so split the value by sign into the forward and reverse running totals.
-  float val = this->read_s32_register16_(a_register) / 14400.0f;
+  // A failed read must not be added, or it would stay in the running totals for good.
+  int32_t raw;
+  if (!this->read_s32_register16_(a_register, &raw)) {
+    return false;
+  }
+  float val = raw / 14400.0f;
   if (val >= 0.0f) {
     if (channel->forward_active_energy != nullptr) {
       channel->forward_active_energy->publish_state(channel->forward_active_energy_total += val);
@@ -105,6 +118,7 @@ void ADE7880::update_active_energy_(PowerChannel *channel, uint16_t a_register) 
       channel->reverse_active_energy->publish_state(channel->reverse_active_energy_total -= val);
     }
   }
+  return true;
 }
 
 void ADE7880::update() {
@@ -113,44 +127,48 @@ void ADE7880::update() {
   }
 
   auto start = millis();
+  // Each sensor is still read when an earlier one fails; a failed read is skipped, not published.
+  bool ok = true;
 
   if (this->channel_n_ != nullptr) {
     auto *chan = this->channel_n_;
-    this->update_sensor_from_s24zp_register16_(chan->current, NIRMS, [](float val) { return val / 100000.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->current, NIRMS, [](float val) { return val / 100000.0f; });
   }
 
   if (this->channel_a_ != nullptr) {
     auto *chan = this->channel_a_;
-    this->update_sensor_from_s24zp_register16_(chan->current, AIRMS, [](float val) { return val / 100000.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->voltage, AVRMS, [](float val) { return val / 10000.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->active_power, AWATT, [](float val) { return val / 100.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->apparent_power, AVA, [](float val) { return val / 100.0f; });
-    this->update_sensor_from_s16_register16_(chan->power_factor, APF,
-                                             [](float val) { return std::abs(val / -327.68f); });
-    this->update_active_energy_(chan, AWATTHR);
+    ok &= this->update_sensor_from_s24zp_register16_(chan->current, AIRMS, [](float val) { return val / 100000.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->voltage, AVRMS, [](float val) { return val / 10000.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->active_power, AWATT, [](float val) { return val / 100.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->apparent_power, AVA, [](float val) { return val / 100.0f; });
+    ok &= this->update_sensor_from_s16_register16_(chan->power_factor, APF,
+                                                   [](float val) { return std::abs(val / -327.68f); });
+    ok &= this->update_active_energy_(chan, AWATTHR);
   }
 
   if (this->channel_b_ != nullptr) {
     auto *chan = this->channel_b_;
-    this->update_sensor_from_s24zp_register16_(chan->current, BIRMS, [](float val) { return val / 100000.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->voltage, BVRMS, [](float val) { return val / 10000.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->active_power, BWATT, [](float val) { return val / 100.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->apparent_power, BVA, [](float val) { return val / 100.0f; });
-    this->update_sensor_from_s16_register16_(chan->power_factor, BPF,
-                                             [](float val) { return std::abs(val / -327.68f); });
-    this->update_active_energy_(chan, BWATTHR);
+    ok &= this->update_sensor_from_s24zp_register16_(chan->current, BIRMS, [](float val) { return val / 100000.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->voltage, BVRMS, [](float val) { return val / 10000.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->active_power, BWATT, [](float val) { return val / 100.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->apparent_power, BVA, [](float val) { return val / 100.0f; });
+    ok &= this->update_sensor_from_s16_register16_(chan->power_factor, BPF,
+                                                   [](float val) { return std::abs(val / -327.68f); });
+    ok &= this->update_active_energy_(chan, BWATTHR);
   }
 
   if (this->channel_c_ != nullptr) {
     auto *chan = this->channel_c_;
-    this->update_sensor_from_s24zp_register16_(chan->current, CIRMS, [](float val) { return val / 100000.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->voltage, CVRMS, [](float val) { return val / 10000.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->active_power, CWATT, [](float val) { return val / 100.0f; });
-    this->update_sensor_from_s24zp_register16_(chan->apparent_power, CVA, [](float val) { return val / 100.0f; });
-    this->update_sensor_from_s16_register16_(chan->power_factor, CPF,
-                                             [](float val) { return std::abs(val / -327.68f); });
-    this->update_active_energy_(chan, CWATTHR);
+    ok &= this->update_sensor_from_s24zp_register16_(chan->current, CIRMS, [](float val) { return val / 100000.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->voltage, CVRMS, [](float val) { return val / 10000.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->active_power, CWATT, [](float val) { return val / 100.0f; });
+    ok &= this->update_sensor_from_s24zp_register16_(chan->apparent_power, CVA, [](float val) { return val / 100.0f; });
+    ok &= this->update_sensor_from_s16_register16_(chan->power_factor, CPF,
+                                                   [](float val) { return std::abs(val / -327.68f); });
+    ok &= this->update_active_energy_(chan, CWATTHR);
   }
+
+  this->status_comm_result(ok);
 
   ESP_LOGD(TAG, "update took %" PRIu32 " ms", millis() - start);
 }
