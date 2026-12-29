@@ -419,7 +419,8 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
     }
   }
 #endif
-  // Open networks have no key exchange, so that step is done from the start
+  // Open networks have no key exchange. The step is marked as done here and not at the start of the join, because
+  // CYW43::begin() returns early only while no step is done.
   if (esphome::wifi::s_sta_open && ev->event_type == CYW43_EV_AUTH && ev->status == CYW43_STATUS_SUCCESS)
     cyw43_state.wifi_join_state |= JOIN_STATE_KEYED;
   using esphome::wifi::s_sta_join;
