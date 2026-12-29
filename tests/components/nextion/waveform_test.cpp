@@ -251,11 +251,13 @@ TEST_F(NextionWaveform, BacklogBehindWaveformKeepsCommandsPerLoop) {
 
 // The display can also refuse a dropped addt late, with 0x12. The next addt still goes out.
 TEST_F(NextionWaveform, LateRefusalKeepsTheNextWaveform) {
+  WarningLog log;
   this->queue_two_addts_();
-  this->loop_at_(3000);  // drops the first addt
+  this->loop_at_(7000);  // drops the first addt, 5 s after it went out
 
   this->uart_.send_from_display("\x12");
-  this->loop_at_(3010);
+  this->loop_at_(7010);
+  EXPECT_EQ(log.count("Unexpected 0x12 ignored"), 1u);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", "addt 1,1,1"}));
 }
 
@@ -286,9 +288,10 @@ TEST_F(NextionWaveform, UnhandledReadyKeepsTheWaveform) {
 
   this->uart_.send_from_display(std::string("\x65\x00\x01\x01", 4));
   this->send_ready_for_data_();
-  this->loop_at_(3000);
+  // 5 s after the addt went out, the 0xFE still waits behind the touch event
+  this->loop_at_(7000);
   EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 1u);
-  this->loop_at_(3010);
+  this->loop_at_(7010);
   EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 0u);
 }
 
@@ -380,12 +383,14 @@ TEST_F(NextionWaveform, DroppedAddtLeavesAnEntryForTheValuesAddedMeanwhile) {
     this->waveform_.add_value(40);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
 
-  // Removed at 3010 ms, and the waiting entry goes out with the next pass
-  this->loop_at_(3010);
-  this->loop_at_(3020);
-  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+  // Removed at 7010 ms, 5 s after it went out, and the waiting entry goes out with the next pass
+  this->uart_.commands.clear();
+  this->loop_at_(7010);
+  EXPECT_TRUE(this->uart_.commands.empty());
+  this->loop_at_(7020);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,255"});
   this->send_ready_and_done_();
-  this->loop_at_(3030);
+  this->loop_at_(7030);
   EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,0,45");
 }
 

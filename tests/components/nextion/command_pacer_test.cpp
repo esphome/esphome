@@ -626,7 +626,7 @@ INSTANTIATE_TEST_SUITE_P(
         AddtEndCase{"Dropped", 5001, 6100, [](RecordingUART &, Nextion &) {}}),
     [](const ::testing::TestParamInfo<AddtEndCase> &info) { return std::string(info.param.name); });
 
-// The display sent its 0xFE, but an ESP that was busy for more than 1 s has not read it yet. The waveform is kept, and
+// The display sent its 0xFE, but an ESP that was busy for more than 5 s has not read it yet. The waveform is kept, and
 // its value goes out once the 0xFE is handled.
 TEST_F(CommandPacer, UnreadReadyKeepsTheWaveform) {
   this->nextion_.set_command_spacing(1);
@@ -635,7 +635,7 @@ TEST_F(CommandPacer, UnreadReadyKeepsTheWaveform) {
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
 
   this->uart_.send_from_display("\xFE");
-  set_loop_time(2500);
+  set_loop_time(6500);
   process_pending(this->nextion_);
   read_answers(this->nextion_);
   handle_answers(this->nextion_);
