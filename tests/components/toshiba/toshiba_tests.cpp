@@ -258,6 +258,22 @@ TEST(ToshibaGeneric, ReceivesEveryModeAndFanSpeed) {
   }
 }
 
+// A remote set to "Remote B" puts 1 in the high nibble of the length byte; the length is the low nibble.
+// Frames captured from both settings in crankyoldgit/IRremoteESP8266#2089.
+TEST(ToshibaGeneric, ReceivesRemoteBFrames) {
+  const std::vector<uint8_t> remote_a{0xF2, 0x0D, 0x03, 0xFC, 0x01, 0x80, 0x01, 0x00, 0x80};
+  const std::vector<uint8_t> remote_b{0xF2, 0x0D, 0x13, 0xEC, 0x01, 0x80, 0x01, 0x00, 0x80};
+  for (const auto *frame : {&remote_a, &remote_b}) {
+    SCOPED_TRACE(static_cast<int>((*frame)[2]));
+    Fixture f(MODEL_GENERIC);
+    f.command(climate::CLIMATE_MODE_HEAT, 20, climate::CLIMATE_FAN_LOW);
+    ASSERT_TRUE(receive(f.climate, *frame, GENERIC));
+    EXPECT_EQ(f.climate.mode, climate::CLIMATE_MODE_COOL);
+    EXPECT_EQ(f.climate.fan_mode, climate::CLIMATE_FAN_AUTO);
+    EXPECT_FLOAT_EQ(f.climate.target_temperature, 25);
+  }
+}
+
 // The RAC-PT1411HWRU sends its main message, then a separate swing packet
 // wrapped in packet spaces; both use the generic timings.
 static void expect_swing_packet(const remote_base::RawTimings &actual, const std::vector<uint8_t> &bytes) {
