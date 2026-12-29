@@ -20,6 +20,7 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_CODE,
     CONF_DEVICES,
+    CONF_DURATION,
     CONF_ID,
     CONF_MODEL,
     CONF_NUMBER,
@@ -157,4 +158,19 @@ automation.register_apply_action(
     automation.ApplyCall(
         "pair({}, {})", ((CONF_NUMBER, cg.uint32), (CONF_CODE, cg.std_string))
     ),
+)
+
+automation.register_apply_action(
+    "homematicip.turn_on_for",
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(Device),
+            cv.Required(CONF_DURATION): cv.templatable(
+                cv.time_period_range(
+                    cv.positive_time_period_milliseconds, min="100ms", max="24h"
+                )
+            ),
+        }
+    ),
+    automation.ApplyCall("turn_on_for({})", ((CONF_DURATION, cg.uint32),)),
 )

@@ -14,7 +14,9 @@ struct FakeSwitch : public FakeDevice {
   uint8_t state() const { return this->relay ? 0x42 : 0; }
   Bytes status() override { return {0x02, 0x80, 8, 3, this->state(), 4, this->state(), 5, 0, 6, 0}; }
   Bytes command(const Bytes &command) override {
-    EXPECT_TRUE(command == (Bytes{2, 4, 0}) || command == (Bytes{2, 4, 200}));
+    EXPECT_TRUE(command == (Bytes{2, 4, 0}) || command == (Bytes{2, 4, 200}) || command.size() == 7);
+    this->last_command = command;
+    this->off_at = command.size() == 7 ? this->radio.now + 5000 : 0;
     if (this->ignored > 0) {
       this->ignored--;
     } else {
@@ -26,6 +28,12 @@ struct FakeSwitch : public FakeDevice {
     }
     return {0x01, 0x80, 4, 8, this->state()};
   }
+  void act(uint32_t now) override {
+    if (this->off_at == 0 || now < this->off_at)
+      return;
+    this->off_at = 0;
+    this->switch_by_hand(false);
+  }
   // Someone presses a button on the device, which it reports
   Bytes switch_by_hand(bool on) {
     this->relay = on;
@@ -33,6 +41,8 @@ struct FakeSwitch : public FakeDevice {
     return to_packet(this->last);
   }
 
+  Bytes last_command;
+  uint32_t off_at{0};
   bool relay{false};
   int ignored{0};
   int hidden{0};  // Answers that do not include the relay
@@ -1065,6 +1075,28 @@ TEST_P(HomematicIPLossTest, WorksWhenOneFrameInTenIsLost) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Seeds, HomematicIPLossTest, ::testing::Range(1u, 11u));
+
+TEST_F(HomematicIPTest, TurnsItselfOffAfterSomeTime) {
+  this->pair_();
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 4, 200, 0x00, 0xA0, 0x06, 0x40}));  // As sent to a real device
+  EXPECT_TRUE(this->relay_->state);
+  this->run_(5000);
+  EXPECT_FALSE(this->switch_.relay);
+  EXPECT_FALSE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 1);
+}
+
+TEST(HomematicIPDuration, IsNeverShorterAndHardlyLonger) {
+  const auto decode = [](uint16_t value) { return static_cast<uint64_t>(value >> 5) * 100 << (value & 0x1F); };
+  EXPECT_EQ(encode_duration(3600 * 1000), 0x8CA5);
+  for (const uint32_t duration : {1u, 100u, 101u, 204700u, 204701u, 409400u, 409500u, 86400000u, UINT32_MAX}) {
+    EXPECT_GE(decode(encode_duration(duration)), duration);
+    EXPECT_LE(decode(encode_duration(duration)), duration + 100ull + duration / 500) << duration;
+  }
+  EXPECT_EQ(decode(encode_duration(0)), 100u);  // None may mean that it stays on
+}
 
 }  // namespace esphome::homematicip::testing
 #endif  // USE_HOST
