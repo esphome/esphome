@@ -255,7 +255,8 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
     return;
   }
   auto values = this->light_state_->get_reported_values();
-  if (values.get_color_mode() == light::ColorMode::RGB && !this->next_call_.has_brightness())
+  if (values.get_color_mode() == light::ColorMode::RGB && !this->next_call_.has_brightness() &&
+      values.get_color_brightness() > 0)
     this->next_call_.set_brightness(values.get_brightness() * values.get_color_brightness());
   this->next_call_.set_color_temperature(convert_color_temp(ct));
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLD_WARM_WHITE);
