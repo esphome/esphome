@@ -38,13 +38,28 @@ class ZephyrPreferenceBackend final {
   uint32_t type_ = 0;
 };
 
+// ZephyrPreferences owns each backend (its data is exported on sync), so preference objects hold this handle.
+class ZephyrPreferenceHandle final {
+ public:
+  ZephyrPreferenceHandle() = default;
+  explicit ZephyrPreferenceHandle(ZephyrPreferenceBackend *backend) : backend_(backend) {}
+
+  bool save(const uint8_t *data, size_t len);
+  bool load(uint8_t *data, size_t len);
+  bool sync();
+  bool is_valid() const { return this->backend_ != nullptr; }
+
+ protected:
+  ZephyrPreferenceBackend *backend_{nullptr};
+};
+
 class ZephyrPreferences;
 ZephyrPreferences *get_preferences();
 
 }  // namespace esphome::zephyr
 
 namespace esphome {
-using PreferenceBackend = zephyr::ZephyrPreferenceBackend;
+using PreferenceBackend = zephyr::ZephyrPreferenceHandle;
 }  // namespace esphome
 
 #endif  // CONFIG_SETTINGS

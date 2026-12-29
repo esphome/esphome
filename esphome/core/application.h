@@ -99,36 +99,31 @@ template<typename T, size_t N> class AppList {
   T *const *list_;
 };
 
+// Defined in the generated main.cpp. Their pointer and length are build-time constants,
+// so they are constant-initialized and live in flash instead of the Application object.
+extern const StringRef APP_NAME;
+extern const StringRef APP_FRIENDLY_NAME;
+
 class Application {
  public:
-#ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
-  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the app name is not set yet there.
-  /// Pre-setup with MAC suffix: overwrites placeholder in mutable static buffers with actual MAC.
-  void pre_setup(char *name, size_t name_len, char *friendly_name, size_t friendly_name_len) {
+  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the MAC suffix is not in the name yet there.
+  void pre_setup() {
     arch_init();
-    // MAC address suffix length (last 6 characters of 12-char MAC address string)
-    constexpr size_t mac_address_suffix_len = 6;
+#ifdef ESPHOME_NAME_ADD_MAC_SUFFIX
+    // The names point at mutable char buffers; overwrite their placeholder suffix with the MAC
+    constexpr size_t mac_address_suffix_len = 6;  // last 6 chars of the 12-char MAC string
     char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
     get_mac_address_into_buffer(mac_addr);
-    // Overwrite the placeholder suffix in the mutable static buffers with actual MAC
-    // name is always non-empty (validated by validate_hostname in Python config)
-    memcpy(name + name_len - mac_address_suffix_len, mac_addr + mac_address_suffix_len, mac_address_suffix_len);
-    if (friendly_name_len > 0) {
-      memcpy(friendly_name + friendly_name_len - mac_address_suffix_len, mac_addr + mac_address_suffix_len,
+    const char *suffix = mac_addr + mac_address_suffix_len;
+    memcpy(const_cast<char *>(APP_NAME.c_str()) + APP_NAME.size() - mac_address_suffix_len, suffix,
+           mac_address_suffix_len);
+    // An empty friendly name has no suffix to patch
+    if (!APP_FRIENDLY_NAME.empty()) {
+      memcpy(const_cast<char *>(APP_FRIENDLY_NAME.c_str()) + APP_FRIENDLY_NAME.size() - mac_address_suffix_len, suffix,
              mac_address_suffix_len);
     }
-    this->name_ = StringRef(name, name_len);
-    this->friendly_name_ = StringRef(friendly_name, friendly_name_len);
-  }
-#else
-  // Runs after Logger::pre_setup() (emitted at EARLY_INIT priority), so the app name is not set yet there.
-  /// Pre-setup without MAC suffix: StringRef points directly at const string literals in flash.
-  void pre_setup(const char *name, size_t name_len, const char *friendly_name, size_t friendly_name_len) {
-    arch_init();
-    this->name_ = StringRef(name, name_len);
-    this->friendly_name_ = StringRef(friendly_name, friendly_name_len);
-  }
 #endif
+  }
 
 #ifdef USE_DEVICES
   template<typename D = Device> void register_device(D * /*device*/) {
@@ -169,11 +164,11 @@ class Application {
   /// Make a loop iteration. Call this in your loop() function.
   inline void ESPHOME_ALWAYS_INLINE loop();
 
-  /// Get the name of this Application set by pre_setup().
-  const StringRef &get_name() const { return this->name_; }
+  /// Get the name of this Application.
+  const StringRef &get_name() const { return APP_NAME; }
 
-  /// Get the friendly name of this Application set by pre_setup().
-  const StringRef &get_friendly_name() const { return this->friendly_name_; }
+  /// Get the friendly name of this Application.
+  const StringRef &get_friendly_name() const { return APP_FRIENDLY_NAME; }
 
   /// Get the area of this Application set by pre_setup().
   const char *get_area() const {
@@ -227,6 +222,12 @@ class Application {
 
   /// Get the cached time in milliseconds from when the current component started its loop execution
   inline uint32_t IRAM_ATTR HOT get_loop_component_start_time() const { return this->loop_component_start_time_; }
+
+  /// Milliseconds until the next PollingComponent update() is due, 0 if one is due now.
+  uint32_t next_poll_in(uint32_t now) const {
+    const int32_t remaining = static_cast<int32_t>(this->next_poll_due_ - now);
+    return remaining > 0 ? static_cast<uint32_t>(remaining) : 0;
+  }
 
   /** Set the target interval with which to run the loop() calls.
    * If the loop() method takes longer than the target interval, ESPHome won't
@@ -401,6 +402,7 @@ class Application {
 
  protected:
   friend Component;
+  friend class PollingComponent;
   friend class Scheduler;
   friend class LoopBlockingGuard;
   friend class UnavoidableBlockingScope;
@@ -476,6 +478,12 @@ class Application {
   void activate_looping_component_(uint16_t index);
   inline uint32_t ESPHOME_ALWAYS_INLINE scheduler_tick_(uint32_t now);
 
+  void note_poll_deadline_(uint32_t deadline) {
+    if (static_cast<int32_t>(deadline - this->next_poll_due_) < 0)
+      this->next_poll_due_ = deadline;
+  }
+  uint32_t __attribute__((noinline)) run_due_polls_(uint32_t now);
+
   // RAII guard for a component loop phase. Constructor processes any pending
   // enable_loop requests from ISRs and marks in_loop_ so reentrant
   // modifications during component.loop() are safe; destructor clears in_loop_.
@@ -535,14 +543,12 @@ class Application {
   // - This eliminates branch mispredictions from flag checking in the hot loop
   StaticFixedVector<Component *> looping_components_{};
 
-  // StringRef members (8 bytes each: pointer + size)
-  StringRef name_;
-  StringRef friendly_name_;
-
   // 4-byte members
   uint32_t last_loop_{0};
   uint32_t loop_component_start_time_{0};
   uint32_t last_wdt_feed_{0};  // millis() of most recent arch_feed_wdt(); rate-limits feed_wdt() hot path
+  // Earliest armed PollingComponent deadline; may be early, never late
+  uint32_t next_poll_due_{0};
 #ifdef USE_STATUS_LED
   // millis() of most recent status_led dispatch; rate-limits independently of last_wdt_feed_
   uint32_t last_status_led_service_{0};
@@ -679,7 +685,52 @@ class UnavoidableBlockingScope {
 // per-item feeds inside scheduler.call() without an extra millis().
 inline uint32_t ESPHOME_ALWAYS_INLINE Application::scheduler_tick_(uint32_t now) {
   wake_before_tick();
-  return this->scheduler.call(now);
+  now = this->scheduler.call(now);
+  if (static_cast<int32_t>(now - this->next_poll_due_) >= 0)
+    now = this->run_due_polls_(now);
+  return now;
+}
+
+inline uint32_t ESPHOME_ALWAYS_INLINE PollingComponent::run_due_polls(Component *const *first, Component *const *last,
+                                                                      uint32_t now) {
+  // Far default, lowered by each armed poller below
+  App.next_poll_due_ = now + std::numeric_limits<int32_t>::max();
+  const uint32_t tick = now;
+  for (; first != last; ++first) {
+    Component *component = *first;
+    // Plain components never have the armed bit
+    if ((component->component_state_ & COMPONENT_POLLER_ARMED) == 0)
+      continue;
+    auto *poller = static_cast<PollingComponent *>(component);
+    uint32_t deadline = poller->next_update_;
+    if (static_cast<int32_t>(tick - deadline) >= 0) {
+      // Re-arm before update() so a stop_poller() or start_poller() inside it wins
+      const uint32_t interval = poller->get_update_interval();
+      if (interval == SCHEDULER_DONT_RUN) {
+        poller->component_state_ &= ~COMPONENT_POLLER_ARMED;
+      } else {
+        poller->next_update_ = tick + poll_deadline_interval(interval);
+      }
+      // A failed poller stays armed so it polls again once it recovers
+      if (!poller->is_failed()) {
+        LoopBlockingGuard guard{poller, nullptr, now};
+        poller->update();
+        now = guard.finish();
+        App.feed_wdt_with_time(now);
+      }
+      if (!poller->is_poller_armed_())
+        continue;
+      deadline = poller->next_update_;
+    }
+    App.note_poll_deadline_(deadline);
+  }
+  return now;
+}
+
+inline void PollingComponent::arm_poller_(uint32_t deadline) {
+  this->next_update_ = deadline;
+  this->component_state_ |= COMPONENT_POLLER_ARMED;
+  App.note_poll_deadline_(deadline);
 }
 
 // Phase B entry: only invoked when a component loop phase is about to run.
@@ -844,8 +895,9 @@ inline void ESPHOME_ALWAYS_INLINE Application::loop() {
     uint32_t until_phase =
         (elapsed_since_phase >= this->loop_interval_) ? 0 : (this->loop_interval_ - elapsed_since_phase);
 #endif
-    const uint32_t until_sched = this->scheduler.next_schedule_in(now).value_or(until_phase);
-    delay_time = std::min(until_phase, until_sched);
+    // Two-argument mins: std::min({...}) picks through the stack
+    const uint32_t until_local = std::min(until_phase, this->next_poll_in(now));
+    delay_time = std::min(until_local, this->scheduler.next_schedule_in(now).value_or(until_local));
   }
   // All platforms route loop yields through the platform wake primitive.
   // On host this drains the loopback wake socket via select(); on FreeRTOS

@@ -703,9 +703,10 @@ _UNUSED_IDF_TOOLS: tuple[str, ...] = (
 # riscv compiler can set ESPHOME_IDF_DEFAULT_TARGETS=all to install it.
 # Removing the xtensa chips from its supported targets keeps it out of
 # xtensa-only installs; building a RISC-V variant still installs it. Add any
-# future Xtensa chip here; a missing entry only costs the download, while a
-# wrongly listed RISC-V chip would strip its own compiler.
-_XTENSA_TARGETS: tuple[str, ...] = ("esp32", "esp32s2", "esp32s3")
+# future Xtensa chip here: esp32's XTENSA_VARIANTS reads this list, so a missing
+# entry gets the smaller RISC-V task stacks, and a wrongly listed RISC-V chip
+# would strip its own compiler.
+XTENSA_TARGETS: tuple[str, ...] = ("esp32", "esp32s2", "esp32s3")
 
 
 def _patch_tools_json_demote_unused_tools(framework_path: Path) -> None:
@@ -724,7 +725,7 @@ def _patch_tools_json_demote_unused_tools(framework_path: Path) -> None:
     ESPHOME_IDF_DEFAULT_TOOLS; explicit names bypass install-type filtering.
 
     Also removes the xtensa chips from riscv32-esp-elf's supported targets
-    (see ``_XTENSA_TARGETS``) so xtensa-only installs don't pull in the
+    (see ``XTENSA_TARGETS``) so xtensa-only installs don't pull in the
     RISC-V compiler for ULP programs ESPHome never builds.
     """
 
@@ -750,9 +751,9 @@ def _patch_tools_json_demote_unused_tools(framework_path: Path) -> None:
                         type(targets).__name__,
                     )
                     continue
-                if any(t in targets for t in _XTENSA_TARGETS):
+                if any(t in targets for t in XTENSA_TARGETS):
                     tool["supported_targets"] = [
-                        t for t in targets if t not in _XTENSA_TARGETS
+                        t for t in targets if t not in XTENSA_TARGETS
                     ]
                     changed = True
         return changed

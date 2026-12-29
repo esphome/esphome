@@ -106,8 +106,7 @@ void NetworkComponent::loop() {
   if (active != this->active_interface_) {
     this->active_interface_ = active;
 #ifdef NETWORK_ACTIVE_INTERFACE_LISTENER_COUNT
-    for (auto *listener : this->active_interface_listeners_)
-      listener->on_active_interface(active);
+    this->active_interface_callbacks_.call(active);
 #endif
   }
   if (best == nullptr) {

@@ -1,0 +1,30 @@
+# Needs #23901: calls the BLEClientBase find_char_handle() and write_char() helpers directly
+button:
+  - platform: template
+    name: H Run
+    on_press:
+      - lambda: |-
+          static constexpr uint8_t D_NR[] = {0x11, 0x22};
+          static constexpr uint8_t D_RSP[] = {0x33, 0x44, 0x55};
+          static constexpr uint8_t D_16[] = {0x66, 0x77};
+          static constexpr uint8_t D_ZERO[] = {0x99};
+          auto *c = id(peri);
+          uint16_t h128 = c->find_char_handle(esp32_ble::ESPBTUUID::from_raw("5ec30000-0000-1000-8000-00805f9b34fb"),
+                                              esp32_ble::ESPBTUUID::from_raw("5ec30001-0000-1000-8000-00805f9b34fb"), true);
+          ESP_LOGI("helper", "HLP find128 notify handle=0x%04x", h128);
+          if (h128 != 0) {
+            bool a = c->write_char(h128, D_NR, sizeof(D_NR));
+            bool b = c->write_char(h128, D_RSP, sizeof(D_RSP), ESP_GATT_WRITE_TYPE_RSP);
+            ESP_LOGI("helper", "HLP write128 nr=%d rsp=%d", a, b);
+          }
+          uint16_t h16 = c->find_char_handle(0xFFE0, 0xFFE1, true);
+          ESP_LOGI("helper", "HLP find16 notify handle=0x%04x", h16);
+          if (h16 != 0) {
+            bool a = c->write_char(h16, D_16, sizeof(D_16));
+            ESP_LOGI("helper", "HLP write16 nr=%d", a);
+          }
+          uint16_t hm = c->find_char_handle(esp32_ble::ESPBTUUID::from_raw("5ec30000-0000-1000-8000-00805f9b34fb"),
+                                            esp32_ble::ESPBTUUID::from_raw("5ec300aa-0000-1000-8000-00805f9b34fb"));
+          ESP_LOGI("helper", "HLP findmissing handle=0x%04x", hm);
+          bool z = c->write_char(0, D_ZERO, sizeof(D_ZERO));
+          ESP_LOGI("helper", "HLP write0 returned=%d", z);
