@@ -227,6 +227,14 @@ bool LgIrClimate::on_receive(remote_base::RemoteReceiveData data) {
   if ((remote_state & 0xFF00000) != LG_HEADER)
     return false;
 
+  // The last nibble is the sum of the nibbles before it
+  uint32_t expected = remote_state & ~CHECKSUM_MASK;
+  this->calc_checksum_(expected);
+  if (expected != remote_state) {
+    ESP_LOGD(TAG, "Checksum mismatch, ignoring");
+    return false;
+  }
+
   // Decode commands
   switch (remote_state & COMMAND_HEADER_MASK) {
     case CommandSys::HEADER_SYS:
