@@ -1,4 +1,4 @@
-"""Unit tests for esphome.delta_patch."""
+"""Unit tests for esphome.cli.delta_patch."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from esphome import delta_patch
+from esphome.cli import delta_patch
 from esphome.core import EsphomeError
 
 
@@ -181,10 +181,10 @@ def test_main_usage() -> None:
 
 
 def test_run_as_module(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Python -m esphome.delta_patch exits with main()'s status."""
+    """Python -m esphome.cli.delta_patch exits with main()'s status."""
     monkeypatch.setattr(sys, "argv", ["delta_patch", "only-one"])
     with pytest.raises(SystemExit) as exc:
-        runpy.run_module("esphome.delta_patch", run_name="__main__")
+        runpy.run_module("esphome.cli.delta_patch", run_name="__main__")
     assert exc.value.code == 2
 
 

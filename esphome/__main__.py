@@ -1016,34 +1016,6 @@ def _esphome_ota_conf(config: ConfigType) -> ConfigType | None:
     return next(iter(esphome_ota_items(config)), None)
 
 
-def _delta_ota_conf(config: ConfigType) -> ConfigType | None:
-    """The esphome OTA platform block, if it has allow_delta on."""
-    from esphome.espota2 import CONF_ALLOW_DELTA
-
-    ota_conf = _esphome_ota_conf(config)
-    return ota_conf if ota_conf and ota_conf.get(CONF_ALLOW_DELTA) else None
-
-
-def _check_delta_from(
-    config: ConfigType, args: ArgsProtocol, port_type: PortType
-) -> None:
-    """Refuse --delta-from where no patch can be sent, before anything is uploaded."""
-    from esphome.espota2 import CONF_ALLOW_DELTA
-
-    if port_type in (PortType.SERIAL, PortType.BOOTSEL):
-        raise EsphomeError(DELTA_FROM_ROUTE_ERROR)
-    # Final validation allows allow_delta only on the esp32
-    if _delta_ota_conf(config) is None:
-        raise EsphomeError(
-            f"--delta-from needs '{CONF_ALLOW_DELTA}: true' on the esphome OTA platform"
-        )
-    if any(
-        getattr(args, option, False)
-        for option in ("partition_table", "bootloader", "factory")
-    ):
-        raise EsphomeError("--delta-from is for app updates only")
-
-
 def _app_ota_image(args: ArgsProtocol) -> Path:
     """The file an app update sends: ``--file`` or the build output, as the
     target platform's ota_image hook picks it."""
@@ -1248,10 +1220,6 @@ def command_compile(args: ArgsProtocol, config: ConfigType) -> int | None:
 ENV_OTA_KEY = "ESPHOME_OTA_KEY"
 ENV_OTA_PASSWORD = "ESPHOME_OTA_PASSWORD"
 ENV_API_KEY = "ESPHOME_API_KEY"
-DELTA_FROM_ROUTE_ERROR = (
-    "--delta-from works only for network uploads of an esp32 app over the "
-    f"{CONF_ESPHOME} OTA platform"
-)
 
 
 def _read_ota_key(args: ArgsProtocol, config: ConfigType) -> None:

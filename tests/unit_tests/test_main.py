@@ -8946,7 +8946,7 @@ def test_upload_program_delta_sends_a_patch_and_removes_it(
     mock_run_ota.side_effect = _run_ota
     base = tmp_path / "base.bin"
     with (
-        patch("esphome.delta_patch.make_patch", return_value=b"PATCH") as make,
+        patch("esphome.cli.delta_patch.make_patch", return_value=b"PATCH") as make,
         expectation,
     ):
         upload_program(DELTA_CONFIG, MockArgs(delta_from=str(base)), ["192.168.1.100"])
@@ -8966,8 +8966,8 @@ def test_upload_program_without_allow_delta_skips_all_delta_work(
     mock_run_ota.return_value = (0, "192.168.1.100")
     config = {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]}
     delta_modules = (
-        "esphome.delta_upload",
-        "esphome.delta_patch",
+        "esphome.cli.delta_upload",
+        "esphome.cli.delta_patch",
         "bsdiff4",
         "bsdiff4.core",
         "heatshrink2",
@@ -9091,7 +9091,7 @@ def test_upload_program_delta_base_saved_after_a_full_upload(
     """With allow_delta and no saved base, the full image goes and becomes the next base."""
     mock_run_ota.return_value = (0, "192.168.1.100")
 
-    with patch("esphome.delta_patch.make_patch") as make:
+    with patch("esphome.cli.delta_patch.make_patch") as make:
         exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
 
     assert exit_code == 0
@@ -9114,7 +9114,7 @@ def test_upload_program_delta_base_used_automatically(
     _write_saved_base(tmp_path, b"old image")
     mock_run_ota.return_value = result
 
-    with patch("esphome.delta_patch.make_patch", return_value=b"PATCH") as make:
+    with patch("esphome.cli.delta_patch.make_patch", return_value=b"PATCH") as make:
         exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
 
     assert exit_code == result[0]
@@ -9136,7 +9136,7 @@ def test_upload_program_delta_refused_falls_back_to_the_full_image(
         (0, "192.168.1.100"),
     ]
 
-    with patch("esphome.delta_patch.make_patch", return_value=b"PATCH"):
+    with patch("esphome.cli.delta_patch.make_patch", return_value=b"PATCH"):
         exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
 
     assert exit_code == 0
@@ -9151,15 +9151,17 @@ def test_upload_program_delta_refused_falls_back_to_the_full_image(
     ("target", "error"),
     [
         pytest.param(
-            "esphome.delta_patch.make_patch", EsphomeError("bad base"), id="bad_base"
+            "esphome.cli.delta_patch.make_patch",
+            EsphomeError("bad base"),
+            id="bad_base",
         ),
         pytest.param(
-            "esphome.delta_patch.make_patch", ImportError("no bsdiff4"), id="import"
+            "esphome.cli.delta_patch.make_patch", ImportError("no bsdiff4"), id="import"
         ),
-        pytest.param("esphome.delta_patch.make_patch", MemoryError(), id="memory"),
-        pytest.param("esphome.delta_patch.make_patch", OSError(), id="os"),
+        pytest.param("esphome.cli.delta_patch.make_patch", MemoryError(), id="memory"),
+        pytest.param("esphome.cli.delta_patch.make_patch", OSError(), id="os"),
         pytest.param(
-            "esphome.delta_upload.tempfile.TemporaryDirectory",
+            "esphome.cli.delta_upload.tempfile.TemporaryDirectory",
             OSError("no space left"),
             id="no_temp_folder",
         ),
@@ -9176,7 +9178,7 @@ def test_upload_program_delta_unusable_base_falls_back(
     mock_run_ota.return_value = (0, "192.168.1.100")
 
     with (
-        patch("esphome.delta_patch.make_patch", return_value=b"PATCH"),
+        patch("esphome.cli.delta_patch.make_patch", return_value=b"PATCH"),
         patch(target, side_effect=error),
     ):
         exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
@@ -9194,7 +9196,7 @@ def test_upload_program_delta_from_refused_does_not_fall_back(
     """A patch asked for with --delta-from fails instead of quietly sending the full image."""
     mock_run_ota.side_effect = OTADeltaRefused("made for another firmware")
 
-    with patch("esphome.delta_patch.make_patch", return_value=b"PATCH"):
+    with patch("esphome.cli.delta_patch.make_patch", return_value=b"PATCH"):
         exit_code, _ = upload_program(
             DELTA_CONFIG, MockArgs(delta_from="base.bin"), ["192.168.1.100"]
         )
@@ -9255,7 +9257,9 @@ def test_upload_program_delta_base_option_sets_the_path(
 def test_upload_program_delta_from_bad_base_fails(mock_run_ota: Mock) -> None:
     """A --delta-from base no patch can be made from is an error, not a quiet full upload."""
     with (
-        patch("esphome.delta_patch.make_patch", side_effect=EsphomeError("bad base")),
+        patch(
+            "esphome.cli.delta_patch.make_patch", side_effect=EsphomeError("bad base")
+        ),
         pytest.raises(EsphomeError, match="bad base"),
     ):
         upload_program(DELTA_CONFIG, MockArgs(delta_from="base.bin"), ["192.168.1.100"])
@@ -9266,8 +9270,14 @@ def test_upload_program_delta_from_bad_base_fails(mock_run_ota: Mock) -> None:
 @pytest.mark.parametrize(
     ("target", "error"),
     [
-        ("esphome.delta_patch.make_patch", ImportError("No module named 'bsdiff4'")),
-        ("esphome.delta_upload.tempfile.TemporaryDirectory", OSError("no space left")),
+        (
+            "esphome.cli.delta_patch.make_patch",
+            ImportError("No module named 'bsdiff4'"),
+        ),
+        (
+            "esphome.cli.delta_upload.tempfile.TemporaryDirectory",
+            OSError("no space left"),
+        ),
     ],
     ids=["missing_dependency", "no_temp_folder"],
 )
@@ -9278,7 +9288,7 @@ def test_upload_program_delta_from_patch_error_is_an_esphome_error(
 ) -> None:
     """With --delta-from, a missing dependency or full temp folder is an upload error, not a traceback."""
     with (
-        patch("esphome.delta_patch.make_patch", return_value=b"PATCH"),
+        patch("esphome.cli.delta_patch.make_patch", return_value=b"PATCH"),
         patch(target, side_effect=error),
         pytest.raises(EsphomeError, match="Could not make the delta patch") as exc,
     ):
@@ -9337,7 +9347,7 @@ def test_upload_program_delta_base_is_the_uploaded_file(
     base = _saved_base(tmp_path)
     mock_run_ota.return_value = (0, "192.168.1.100")
 
-    with patch("esphome.delta_patch.make_patch", return_value=b"PATCH"):
+    with patch("esphome.cli.delta_patch.make_patch", return_value=b"PATCH"):
         exit_code, _ = upload_program(
             DELTA_CONFIG, MockArgs(file=str(base)), ["192.168.1.100"]
         )

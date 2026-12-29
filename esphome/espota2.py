@@ -1365,7 +1365,7 @@ def perform_ota(
         # The device hashes what it writes: the rebuilt image of a patch, the
         # inflated image, else the received bytes
         if ota_type == OTA_TYPE_UPDATE_APP_DELTA:
-            from esphome.delta_patch import new_image_md5
+            from esphome.cli.delta_patch import new_image_md5
 
             upload_md5 = new_image_md5(file_contents)
         else:

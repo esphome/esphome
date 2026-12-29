@@ -189,7 +189,7 @@ def upload_via_native_api(
     if ota_type == espota2.OTA_TYPE_UPDATE_APP and ota_conf.get(
         espota2.CONF_ALLOW_DELTA
     ):
-        from esphome.delta_upload import upload_app
+        from esphome.cli.delta_upload import upload_app
 
         return upload_app(upload, binary, ota_conf, getattr(args, "delta_from", None))
     return upload(binary, ota_type)

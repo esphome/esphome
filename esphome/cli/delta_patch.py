@@ -220,7 +220,7 @@ def new_image_md5(patch: bytes) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Python -m esphome.delta_patch BASE NEW OUT: write the patch, print the base SHA-256, patch MD5 and size.
+    """Python -m esphome.cli.delta_patch BASE NEW OUT: write the patch, print the base SHA-256, patch MD5 and size.
 
     For the "delta" list of an http_request update manifest.
     """
@@ -228,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 3:
-        print("usage: python -m esphome.delta_patch BASE NEW OUT", file=sys.stderr)
+        print("usage: python -m esphome.cli.delta_patch BASE NEW OUT", file=sys.stderr)
         return 2
     base, new, out = (Path(a) for a in args)
     try:

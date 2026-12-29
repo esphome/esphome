@@ -66,7 +66,7 @@ def _upload_delta(
 
     Failures are errors with --delta-from; a patch from the saved base falls back to the full image.
     """
-    from esphome.delta_patch import make_patch
+    from esphome.cli.delta_patch import make_patch
 
     with contextlib.ExitStack() as stack:
         try:

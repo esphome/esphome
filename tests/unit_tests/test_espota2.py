@@ -2362,7 +2362,7 @@ def test_run_ota_impl_resolve_failure_hint(
 
 def _delta_patch(new_image: bytes) -> bytes:
     """A delta patch header (magic, base SHA-256, new image MD5) and a stand-in body."""
-    from esphome import delta_patch
+    from esphome.cli import delta_patch
 
     header = delta_patch.make_header(bytes(32), hashlib.md5(new_image).digest())
     return header + b"patch body" * 50

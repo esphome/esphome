@@ -60,6 +60,8 @@ CACHE_HIT_HEAVY_MODULES = ("esphome.yaml_util", "yaml")
 # The OTA upload code and the image checks it uses load only for an upload,
 # never from a bare ``import esphome.__main__``.
 UPLOAD_HEAVY_MODULES = (
+    "esphome.cli.delta_patch",
+    "esphome.cli.delta_upload",
     "esphome.cli.ota_upload",
     "esphome.cli.upload",
     "esphome.ota_image",

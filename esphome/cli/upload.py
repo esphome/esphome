@@ -15,12 +15,10 @@ import sys
 from esphome import platform_hooks
 from esphome.__main__ import (
     _RP2040_UDEV_HINT,
-    DELTA_FROM_ROUTE_ERROR,
     ENV_OTA_KEY,
     ArgsProtocol,
     _app_ota_image,
-    _check_delta_from,
-    _delta_ota_conf,
+    _esphome_ota_conf,
     _resolve_network_devices,
     check_permissions,
 )
@@ -54,6 +52,38 @@ OTA_KEY_PLATFORM_ERROR = (
     f"--prompt-ota-key and {ENV_OTA_KEY} only apply to the {CONF_ESPHOME} OTA "
     "platform; to flash by serial instead, name the port with --device"
 )
+DELTA_FROM_ROUTE_ERROR = (
+    "--delta-from works only for network uploads of an esp32 app over the "
+    f"{CONF_ESPHOME} OTA platform"
+)
+
+
+def _delta_ota_conf(config: ConfigType) -> ConfigType | None:
+    """The esphome OTA platform block, if it has allow_delta on."""
+    from esphome.espota2 import CONF_ALLOW_DELTA
+
+    ota_conf = _esphome_ota_conf(config)
+    return ota_conf if ota_conf and ota_conf.get(CONF_ALLOW_DELTA) else None
+
+
+def _check_delta_from(
+    config: ConfigType, args: ArgsProtocol, port_type: PortType
+) -> None:
+    """Refuse --delta-from where no patch can be sent, before anything is uploaded."""
+    from esphome.espota2 import CONF_ALLOW_DELTA
+
+    if port_type in (PortType.SERIAL, PortType.BOOTSEL):
+        raise EsphomeError(DELTA_FROM_ROUTE_ERROR)
+    # Final validation allows allow_delta only on the esp32
+    if _delta_ota_conf(config) is None:
+        raise EsphomeError(
+            f"--delta-from needs '{CONF_ALLOW_DELTA}: true' on the esphome OTA platform"
+        )
+    if any(
+        getattr(args, option, False)
+        for option in ("partition_table", "bootloader", "factory")
+    ):
+        raise EsphomeError("--delta-from is for app updates only")
 
 
 def _get_configured_xtal_freq() -> int | None:
@@ -368,7 +398,7 @@ def upload_program(
         result = _upload_via_web_server(config, network_devices, binary)
         # The device now runs this image, so the next native upload patches from it
         if result[0] == 0 and (ota_conf := _delta_ota_conf(config)) is not None:
-            from esphome.delta_upload import keep_base
+            from esphome.cli.delta_upload import keep_base
 
             keep_base(binary, ota_conf)
         return result
