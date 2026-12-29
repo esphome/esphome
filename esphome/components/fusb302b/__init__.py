@@ -29,13 +29,10 @@ FUSB302B = fusb302b_ns.class_("FUSB302B", cg.Component, i2c.I2CDevice)
 
 PdState = fusb302b_ns.enum("PdState", is_class=True)
 
-# USB PD fixed supply voltages are 5, 9, 12, 15 and 20 V; the highest one that does not exceed the
-# requested voltage is chosen.
-validate_voltage = cv.int_range(min=5, max=20)
 
-
-def validate_pps_voltage(value: Any) -> int | float:
-    """A Programmable Power Supply covers a range; this sink asks for it in 0.1 V steps."""
+def validate_request_voltage(value: Any) -> int | float:
+    """Whole volts pick the highest USB PD fixed supply (5, 9, 12, 15 or 20 V) that does not exceed
+    them; with PPS a Programmable Power Supply is asked for the voltage in 0.1 V steps."""
     value = cv.All(cv.voltage, cv.float_range(min=5.0, max=20.0))(value)
     tenths = round(value * 10)
     if abs(value * 10 - tenths) > 1e-6:
@@ -46,14 +43,6 @@ def validate_pps_voltage(value: Any) -> int | float:
     if tenths % 10 == 0:
         return tenths // 10
     return tenths / 10
-
-
-def validate_request_voltage(value: Any) -> int | float:
-    # Whole volts stay integers, so they validate as before
-    try:
-        return validate_voltage(value)
-    except cv.Invalid:
-        return validate_pps_voltage(value)
 
 
 def _validate_pps(config: ConfigType) -> ConfigType:
@@ -141,6 +130,8 @@ async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config, interrupt_pin)
     cg.add(var.set_request_voltage(config[CONF_REQUEST_VOLTAGE]))
     if config[CONF_PPS]:
+        # The PPS code is only compiled in for configs that use it
+        cg.add_define("USE_FUSB302B_PPS")
         cg.add(var.set_pps(True))
     if CONF_ON_SOURCE_CAPABILITIES_CHANGE in config:
         cg.add_define("USE_FUSB302B_SOURCE_INFO")

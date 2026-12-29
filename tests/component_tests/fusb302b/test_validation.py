@@ -10,7 +10,6 @@ from esphome.components.fusb302b import (
     CONF_PPS,
     CONF_REQUEST_VOLTAGE,
     _validate_pps,
-    validate_pps_voltage,
     validate_request_voltage,
 )
 
@@ -30,9 +29,8 @@ ACTION: str = "fusb302b.request_voltage"
         ("20.0V", 20),
     ],
 )
-@pytest.mark.parametrize("validator", [validate_request_voltage, validate_pps_voltage])
-def test_valid_voltage(validator: Any, value: Any, expected: float) -> None:
-    result = validator(value)
+def test_valid_voltage(value: Any, expected: float) -> None:
+    result = validate_request_voltage(value)
     assert result == expected
     # Whole volts stay integers, so they also work without PPS
     assert isinstance(result, int) == (expected == int(expected))

@@ -155,18 +155,20 @@ bool parse_extended_data(const PdMsg &msg, uint8_t *data, size_t capacity, size_
 
 /// USB-PD sink protocol logic, independent of the PHY chip.
 /// Everything except the getters and setters runs in the PHY task, which must also call check_transition_timeout_(),
-/// check_request_retry_() and check_pps_keepalive_() regularly; the protocol has no timers of its own.
+/// check_request_retry_() and, with PPS, check_pps_keepalive_() regularly; the protocol has no timers of its own.
 class PowerDelivery {
  public:
   /// Rounded to 100 mV and clamped to 5-20 V
   void set_request_voltage(float voltage) {
     // Written so that NaN ends up at the minimum
     voltage = voltage >= MIN_REQUEST_VOLTAGE ? std::min<float>(voltage, MAX_REQUEST_VOLTAGE) : MIN_REQUEST_VOLTAGE;
-    this->request_voltage_ = static_cast<uint16_t>(std::lround(voltage * 10.0f));
+    this->request_voltage_ = static_cast<uint16_t>(lroundf(voltage * 10.0f));
   }
   float get_request_voltage() const { return this->request_voltage_ / 10.0f; }
+#ifdef USE_FUSB302B_PPS
   /// Allows requesting a voltage from a Programmable Power Supply. Set before the PHY task starts.
   void set_pps(bool pps) { this->pps_ = pps; }
+#endif
 #ifdef USE_FUSB302B_SOURCE_INFO
   /// Set before the PHY task starts; only the charger entity needs these queries.
   void set_query_source_info(bool query) { this->query_source_info_ = query; }
@@ -223,6 +225,7 @@ class PowerDelivery {
   void check_transition_timeout_();
   /// Sends the last request again once tSinkRequest has passed after the source answered Wait.
   void check_request_retry_();
+#ifdef USE_FUSB302B_PPS
   /// Repeats the request of a PPS contract in place, which the source drops after tPPSTimeout without one. With
   /// lead_ms, a keepalive due within that time is sent now.
   void check_pps_keepalive_(uint32_t lead_ms = 0);
@@ -232,6 +235,7 @@ class PowerDelivery {
   bool pps_keepalive_due_within_(uint32_t ms) const;
   /// Returns true after a keepalive was lost, until the next PS_RDY.
   bool pps_keepalive_lost_() const { return this->keepalive_failure_reported_; }
+#endif
 
 #ifdef USE_FUSB302B_SOURCE_INFO
   virtual void on_source_info_changed() {}
@@ -250,14 +254,13 @@ class PowerDelivery {
   std::atomic<PdState> state_{PdState::PD_STATE_DISCONNECTED};
   std::atomic<uint32_t> contract_{0};
   std::atomic<uint16_t> request_voltage_{50};  // 100 mV units
+#ifdef USE_FUSB302B_PPS
   bool pps_{false};
+#endif
 
   // PHY task only
   uint32_t ams_start_{0};
   uint32_t wait_received_ms_{0};
-  // When the last keepalive was handed to the chip or a request was accepted; moved back after a lost keepalive so
-  // that the next one goes out after PPS_KEEPALIVE_RETRY_MS
-  uint32_t request_sent_ms_{0};
   bool retry_request_pending_{false};
 
  private:
@@ -288,24 +291,46 @@ class PowerDelivery {
   void respond_to_source_caps_(const PdMsg &msg);
   bool send_request_();
   void request_failed_();
-  /// A keepalive was not sent or not answered: repeats it soon and reports the first failure since the last PS_RDY.
-  void keepalive_failed_();
   /// Repeats after Wait came to nothing: handled as a lost keepalive if the request was one, else as a failed request.
   void repeat_failed_();
+#ifdef USE_FUSB302B_PPS
+  /// A keepalive was not sent or not answered: repeats it soon and reports the first failure since the last PS_RDY.
+  void keepalive_failed_();
+  /// Fires the request failed trigger for the first keepalive failure since the last PS_RDY.
+  void report_keepalive_failure_();
+#endif
+  /// Returns true while the pending repeat is the vSafe5V request that replaces a PPS contract the source dropped.
+  bool fallback_pending_() const {
+#ifdef USE_FUSB302B_PPS
+    return this->fallback_rdo_ != 0 && this->last_rdo_ == this->fallback_rdo_;
+#else
+    return false;
+#endif
+  }
 
   PdContract requested_contract_{};
   PdContract accepted_contract_{};
   uint32_t last_rdo_{0};
+#ifdef USE_FUSB302B_PPS
+  // When the last keepalive was handed to the chip or a request was accepted; moved back after a lost keepalive so
+  // that the next one goes out after PPS_KEEPALIVE_RETRY_MS
+  uint32_t request_sent_ms_{0};
   // Request that led to the contract in place, repeated to keep a PPS contract alive
   uint32_t contract_rdo_{0};
+  // vSafe5V request sent if the request for new capabilities that no longer cover the PPS contract ends without a
+  // contract; kept while it is pending, until Accept, new capabilities or a reset; 0 = none
+  uint32_t fallback_rdo_{0};
+#endif
   // Before source capabilities, follows each received message (at most revision 3), so answers use its revision
   PdSpecRevision spec_revision_{PD_SPEC_REV_3};
   // Set when source capabilities set spec_revision_; kept over a soft reset like the revision
   bool revision_from_source_{false};
   bool active_ams_{false};
+#ifdef USE_FUSB302B_PPS
   // The last request, and its repeats after Wait, keep the PPS contract alive; only used while a sequence runs
   bool keepalive_active_ : 1 {false};
   bool keepalive_failure_reported_ : 1 {false};
+#endif
   // Set by Accept; PS_RDY is only valid after the source accepted the request of the current sequence
   bool ps_rdy_expected_{false};
   uint8_t last_received_msg_id_{255};
