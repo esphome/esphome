@@ -51,77 +51,72 @@ class Output : public speaker::Speaker {
 class TestSpeaker : public LoopbackSpeaker {
  public:
   using LoopbackSpeaker::LoopbackSpeaker;
-  using LoopbackSpeaker::render_;
   ~TestSpeaker() { this->release_reference_(); }
+  void render(int16_t (&samples)[160], int64_t start_us) { this->render_(samples, 160, start_us); }
 };
 
-TEST(Loopback, PreservesPendingFramesAcrossFormatChange) {
-  Output output;
-  LoopbackMicrophone mic(16000);
-  TestSpeaker speaker(&output, &mic, 16000);
-  speaker.setup();
-  mic.start();
+class LoopbackTest : public ::testing::Test {
+ protected:
+  Output output_;
+  LoopbackMicrophone mic_{16000};
+  TestSpeaker speaker_{&output_, &mic_, 16000};
+};
+
+TEST_F(LoopbackTest, PreservesPendingFramesAcrossFormatChange) {
+  this->speaker_.setup();
+  this->mic_.start();
   const uint8_t mono[] = {1, 0};
   const uint8_t stereo[] = {0, 0, 2, 0, 0, 0, 4, 0};
-  ASSERT_EQ(speaker.play(mono, sizeof(mono)), sizeof(mono));
-  speaker.set_audio_stream_info({32, 2, 16000});
-  EXPECT_EQ(speaker.play(stereo, sizeof(stereo)), 0u);
-  EXPECT_EQ(output.get_audio_stream_info().get_channels(), 1);
-  output.played(1, 10063);
-  output.stop();
-  ASSERT_EQ(speaker.play(stereo, sizeof(stereo)), sizeof(stereo));
-  EXPECT_EQ(output.get_audio_stream_info(), speaker.get_audio_stream_info());
-  output.played(1, 10125);
+  ASSERT_EQ(this->speaker_.play(mono, sizeof(mono)), sizeof(mono));
+  this->speaker_.set_audio_stream_info({32, 2, 16000});
+  EXPECT_EQ(this->speaker_.play(stereo, sizeof(stereo)), 0u);
+  EXPECT_EQ(this->output_.get_audio_stream_info().get_channels(), 1);
+  this->output_.played(1, 10063);
+  this->output_.stop();
+  ASSERT_EQ(this->speaker_.play(stereo, sizeof(stereo)), sizeof(stereo));
+  EXPECT_EQ(this->output_.get_audio_stream_info(), this->speaker_.get_audio_stream_info());
+  this->output_.played(1, 10125);
   int16_t samples[160];
-  speaker.render_(samples, 10000);
+  this->speaker_.render(samples, 10000);
   EXPECT_EQ(samples[0], 1);
   EXPECT_EQ(samples[1], 3);
 }
 
-TEST(Loopback, ExplicitStartChangesAnIdleOutputFormat) {
-  Output output;
-  LoopbackMicrophone mic(16000);
-  TestSpeaker speaker(&output, &mic, 16000);
-  speaker.start();
-  output.idle();
-  speaker.loop();
-  speaker.set_audio_stream_info({16, 2, 16000});
-  speaker.start();
-  EXPECT_FALSE(output.is_running());
-  output.stop();
-  speaker.loop();
-  EXPECT_TRUE(output.is_running());
-  EXPECT_EQ(output.get_audio_stream_info(), speaker.get_audio_stream_info());
+TEST_F(LoopbackTest, ExplicitStartChangesAnIdleOutputFormat) {
+  this->speaker_.start();
+  this->output_.idle();
+  this->speaker_.loop();
+  this->speaker_.set_audio_stream_info({16, 2, 16000});
+  this->speaker_.start();
+  EXPECT_FALSE(this->output_.is_running());
+  this->output_.stop();
+  this->speaker_.loop();
+  EXPECT_TRUE(this->output_.is_running());
+  EXPECT_EQ(this->output_.get_audio_stream_info(), this->speaker_.get_audio_stream_info());
 }
 
-TEST(Loopback, StopCancelsDeferredStart) {
-  Output output;
-  LoopbackMicrophone mic(16000);
-  TestSpeaker speaker(&output, &mic, 16000);
-  speaker.start();
-  speaker.set_audio_stream_info({16, 2, 16000});
-  speaker.start();
-  speaker.stop();
-  speaker.loop();
-  EXPECT_TRUE(output.is_stopped());
-  speaker.start();
-  EXPECT_TRUE(output.is_running());
-  EXPECT_EQ(output.get_audio_stream_info(), speaker.get_audio_stream_info());
+TEST_F(LoopbackTest, StopCancelsDeferredStart) {
+  this->speaker_.start();
+  this->speaker_.set_audio_stream_info({16, 2, 16000});
+  this->speaker_.start();
+  this->speaker_.stop();
+  this->speaker_.loop();
+  EXPECT_TRUE(this->output_.is_stopped());
+  this->speaker_.start();
+  EXPECT_TRUE(this->output_.is_running());
+  EXPECT_EQ(this->output_.get_audio_stream_info(), this->speaker_.get_audio_stream_info());
 }
 
-TEST(Loopback, FirstListenerReceivesOnlyTheCurrentBlock) {
-  Output output;
-  LoopbackMicrophone mic(16000);
-  TestSpeaker speaker(&output, &mic, 16000);
-  speaker.setup();
+TEST_F(LoopbackTest, FirstListenerReceivesOnlyTheCurrentBlock) {
+  this->speaker_.setup();
   const uint8_t data[] = {1, 0, 2, 0};
-  ASSERT_EQ(speaker.play(data, sizeof(data)), sizeof(data));
-  output.played(2, 20063);
+  ASSERT_EQ(this->speaker_.play(data, sizeof(data)), sizeof(data));
+  this->output_.played(2, 20063);
   int16_t samples[160];
-  speaker.render_(samples, 10000);
+  this->speaker_.render(samples, 10000);
   EXPECT_EQ(samples[159], 0);
-  mic.start();
-  speaker.render_(samples, 20000);
+  this->mic_.start();
+  this->speaker_.render(samples, 20000);
   EXPECT_EQ(samples[0], 2);
 }
 

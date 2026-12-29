@@ -12,7 +12,7 @@
 
 namespace esphome::loopback {
 
-class LoopbackMicrophone : public microphone::Microphone {
+class LoopbackMicrophone final : public microphone::Microphone {
  public:
   explicit LoopbackMicrophone(uint32_t rate) { this->audio_stream_info_ = audio::AudioStreamInfo(16, 1, rate); }
   void start() override {
@@ -77,7 +77,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
     bool audible;
   };
   static void microphone_task(void *arg);
-  void render_(int16_t *mono, int64_t start_us);
+  void render_(int16_t *mono, int count, int64_t start_us);
   void on_played_(uint32_t frames, int64_t end_us);
   bool sync_stream_();
   void apply_stream_();
@@ -102,14 +102,16 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   uint8_t channels_{};
   bool rate_matches_{};
   bool task_stack_in_psram_{};
-  bool report_pending_{};
   std::atomic<uint8_t> audible_{1};
   std::atomic<uint32_t> lost_{};
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   uint32_t partial_writes_{};
   uint32_t zero_writes_{};
   uint32_t last_write_ms_{};
   uint32_t max_lead_{};
   uint32_t throttled_writes_{};
+  bool report_pending_{};
+#endif
 };
 
 }  // namespace esphome::loopback

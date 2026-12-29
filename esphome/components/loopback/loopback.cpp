@@ -3,6 +3,7 @@
 #ifdef USE_ESP32
 
 #include "esphome/core/application.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include <esp_timer.h>
 
@@ -13,8 +14,8 @@ static constexpr size_t MAX_BLOCK_FRAMES = 480;
 static constexpr int64_t BLOCK_US = 10000;
 // Allow time for the DMA completion to reach the speaker task before publishing silence.
 static constexpr int64_t CALLBACK_MARGIN_US = 30000;
-// History kept beyond the output's backlog, in tenths of a second. Covers the rendering delay.
-static constexpr uint32_t HISTORY_MARGIN_DECISECONDS = 1;
+// History kept beyond the output's backlog. Covers the rendering delay.
+static constexpr uint32_t HISTORY_MARGIN_MS = 100;
 // On the core of the wake word inference task, both tasks compete and reference blocks get lost when playback starts.
 // Set `task_core: 0` on micro_wake_word to keep them apart.
 static constexpr BaseType_t MICROPHONE_TASK_CORE = portNUM_PROCESSORS > 1 ? 1 : tskNO_AFFINITY;
@@ -98,12 +99,14 @@ size_t LoopbackSpeaker::stage_(const uint8_t *data, size_t length) {
   // The output can report frames as played before play() returns, so the history must already
   // hold them. Only write what fits without overwriting history that is not yet rendered.
   const int32_t lead = std::max<int32_t>(0, static_cast<int32_t>(this->committed_ - this->played_));
-  const uint32_t margin = this->rate_ / 10 * HISTORY_MARGIN_DECISECONDS * this->width_ * this->channels_;
-  const uint32_t used = static_cast<uint32_t>(lead) + margin;
+  // sync_stream_() applied this stream info, so it matches width_ and channels_.
+  const uint32_t used = static_cast<uint32_t>(lead) + this->audio_stream_info_.ms_to_bytes(HISTORY_MARGIN_MS);
   const size_t room = used < RING_SIZE ? RING_SIZE - used : 0;
   if (length > room) {
     length = room;
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
     ++this->throttled_writes_;
+#endif
   }
   // Bytes past committed_ are not rendered until play() commits them, and a retried suffix
   // overwrites what the output did not accept.
@@ -126,18 +129,22 @@ size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait
   const size_t accepted = staged ? this->output_->play(data, staged, wait > waited ? wait - waited : 0) : 0;
   LockGuard lock(this->mutex_);
   if (!accepted) {
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
     ++this->zero_writes_;
+#endif
     return 0;
   }
+  // Keep byte offsets even for partial frames. A retried suffix enters the history only once.
+  this->committed_ += accepted;
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   this->last_write_ms_ = millis();
   this->report_pending_ = true;
   if (accepted < length)
     ++this->partial_writes_;
-  // Keep byte offsets even for partial frames. A retried suffix enters the history only once.
-  this->committed_ += accepted;
   const int32_t lead = this->committed_ - this->played_;
   if (lead > 0)
     this->max_lead_ = std::max(this->max_lead_, uint32_t(lead));
+#endif
   return accepted;
 }
 
@@ -162,6 +169,7 @@ void LoopbackSpeaker::loop() {
     if (this->restart_pending_.exchange(0))
       this->start();
   }
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   {
     LockGuard lock(this->mutex_);
     // Another task writes last_write_ms_, so it can be newer than the start of this loop.
@@ -175,6 +183,7 @@ void LoopbackSpeaker::loop() {
       this->partial_writes_ = this->zero_writes_ = this->throttled_writes_ = this->max_lead_ = 0;
     }
   }
+#endif
   if (auto lost = this->lost_.exchange(0)) {
     ESP_LOGW(TAG, "Missed %" PRIu32 " playback reference blocks", lost);
   }
@@ -183,6 +192,7 @@ void LoopbackSpeaker::loop() {
 void LoopbackSpeaker::microphone_task(void *arg) {
   auto *self = static_cast<LoopbackSpeaker *>(arg);
   int16_t mono[MAX_BLOCK_FRAMES];
+  const int count = self->rate_ / 100;
   int64_t start = esp_timer_get_time() - CALLBACK_MARGIN_US;
   for (;;) {
     const int64_t available = esp_timer_get_time() - CALLBACK_MARGIN_US - start;
@@ -193,14 +203,13 @@ void LoopbackSpeaker::microphone_task(void *arg) {
     // Do not replay old audio in a burst after a stalled consumer.
     if (available > 10 * BLOCK_US)
       start += (available / BLOCK_US - 1) * BLOCK_US;
-    self->render_(mono, start);
-    self->mic_->publish(mono, self->rate_ / 100, start);
+    self->render_(mono, count, start);
+    self->mic_->publish(mono, count, start);
     start += BLOCK_US;
   }
 }
 
-void LoopbackSpeaker::render_(int16_t *mono, int64_t start_us) {
-  const int count = this->rate_ / 100;
+void LoopbackSpeaker::render_(int16_t *mono, int count, int64_t start_us) {
   std::fill_n(mono, count, 0);
   Played event;
   while (xQueuePeek(this->played_queue_, &event, 0) == pdTRUE) {
@@ -224,7 +233,7 @@ void LoopbackSpeaker::render_(int16_t *mono, int64_t start_us) {
             // ESPHome PCM is little endian. Use the most significant 16 bits of each channel.
             const uint8_t high = this->ring_[(offset + event.width - 1) % RING_SIZE];
             const uint8_t low = event.width > 1 ? this->ring_[(offset + event.width - 2) % RING_SIZE] : 0;
-            sum += static_cast<int16_t>((high << 8) | low);
+            sum += static_cast<int16_t>(encode_uint16(high, low));
             offset += event.width;
           }
           mono[i] = sum / event.channels;
