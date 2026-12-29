@@ -719,6 +719,23 @@ def test_mark_sensitive_user_values_keeps_spelling_and_type() -> None:
     assert pskc == "0x00FF"
 
 
+def test_mark_sensitive_user_values_keeps_per_field_secret_name() -> None:
+    """A snapshot value loaded from !secret keeps its name when the schema marks
+    it sensitive, so two fields sharing a value dump as their own secrets (#22319)."""
+    from esphome.yaml_util import secret_name_of
+
+    class NamedStr(str):
+        secret_name = None
+
+    ap = NamedStr("example-password")
+    ap.secret_name = "ap_password"
+    user_config: dict[str, Any] = {"password": ap}
+    mark_sensitive_user_values(user_config, {"password": SensitiveStr("example-password")})
+    marked = user_config["password"]
+    assert isinstance(marked, SensitiveStr)
+    assert secret_name_of(marked) == "ap_password"
+
+
 def test_command_config__no_defaults_show_secrets_skips_marking(
     tmp_path: Path, capfd: CaptureFixture[str]
 ) -> None:
