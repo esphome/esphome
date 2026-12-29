@@ -32,7 +32,7 @@ class TuyaFan final : public Component, public fan::Fan {
   optional<uint8_t> switch_id_{};
   optional<uint8_t> oscillation_id_{};
   optional<uint8_t> direction_id_{};
-    // Values of a call that turned the fan off, held back until a call turns it on
+  // Values of a call that turned the fan off, held back until a call turns it on
   optional<bool> held_oscillating_;
   optional<fan::FanDirection> held_direction_;
   optional<int> held_speed_;
