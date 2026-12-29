@@ -246,7 +246,14 @@ class ESP32BLETracker final : public Component,
   void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *comp) override;
 #endif
 
-  ScannerState get_scanner_state() const { return this->scanner_state_; }
+  /// The state the scanner state callback reports: RUNNING through a same-period restart (a pause, a window change).
+  ScannerState get_scanner_state() const {
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+    if (this->same_period_restart_)
+      return ScannerState::RUNNING;
+#endif
+    return this->scanner_state_;
+  }
 
  protected:
   /// Returns true when a stop was issued to the controller.
@@ -262,7 +269,7 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// Pause the scan at the end of a scan part, and end the pause on time.
   void loop_scan_pause_();
-  /// Pause unless a client is busy or the Wi-Fi signal is strong.
+  /// Pause unless a client is busy.
   void try_pause_scan_(uint32_t now);
   bool scan_paused_() const { return this->paused_; }
 #else
@@ -369,6 +376,8 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// Loop time the current scan part or pause ends.
   uint32_t pause_phase_end_{0};
+  /// Wi-Fi refused sends already acted on; a newer one pauses the scan at pause_phase_end_.
+  uint32_t tx_refused_seen_{0};
 #endif
   esp_bt_status_t scan_start_failed_{ESP_BT_STATUS_SUCCESS};
   esp_bt_status_t scan_set_param_failed_{ESP_BT_STATUS_SUCCESS};

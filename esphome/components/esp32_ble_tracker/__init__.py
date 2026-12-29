@@ -29,7 +29,6 @@ from esphome.const import (
     CONF_INTERVAL,
     CONF_MAX_CONNECTIONS,
     CONF_MODE,
-    CONF_SIGNAL_STRENGTH,
     CONF_TRIGGER_ID,
 )
 from esphome.core import (
@@ -77,8 +76,7 @@ SHORT_SCAN_WINDOW_DEFINE = "USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW"
 CONF_SCAN_PAUSE = "scan_pause"
 CONF_SCAN_TIME = "scan_time"
 CONF_PAUSE_TIME = "pause_time"
-SCAN_PAUSE_ALWAYS = "always"
-SCAN_PAUSE_WEAK_SIGNAL = "weak_signal"
+SCAN_PAUSE_CONGESTED = "congested"
 SCAN_PAUSE_NEVER = "never"
 _request_listener_slot = cg.slot_counter("ESPHOME_ESP32_BLE_TRACKER_LISTENER_COUNT")
 _request_client_slot = cg.slot_counter(CLIENT_COUNT_DEFINE)
@@ -278,23 +276,17 @@ CONFIG_SCHEMA = cv.All(
                 {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(BLEEndOfScanTrigger)}
             ),
             cv.OnlyWith(CONF_SOFTWARE_COEXISTENCE, "wifi", default=True): bool,
-            # Scanning takes about 40 % of the radio's time from Wi-Fi whatever the window, and
-            # on a weak link that alone costs most of the Wi-Fi traffic; time without a scan
-            # gives it back. Times are varied so a slow advertiser cannot stay in step.
+            # Scanning takes about 40 % of the radio's time from Wi-Fi; on a weak link Wi-Fi sends
+            # can stall. When the Wi-Fi driver refuses a frame, the scan pauses for about
+            # pause_time, then scans for at least about scan_time before the next pause. Both are
+            # varied so a slow advertiser cannot stay in step.
             cv.OnlyWith(CONF_SCAN_PAUSE, "wifi", default={}): cv.Schema(
                 {
-                    cv.Optional(CONF_MODE, default=SCAN_PAUSE_ALWAYS): cv.one_of(
-                        SCAN_PAUSE_ALWAYS,
-                        SCAN_PAUSE_WEAK_SIGNAL,
-                        SCAN_PAUSE_NEVER,
-                        lower=True,
+                    cv.Optional(CONF_MODE, default=SCAN_PAUSE_CONGESTED): cv.one_of(
+                        SCAN_PAUSE_CONGESTED, SCAN_PAUSE_NEVER, lower=True
                     ),
-                    cv.Optional(CONF_SCAN_TIME, default="10s"): _SCAN_PAUSE_TIME,
-                    cv.Optional(CONF_PAUSE_TIME, default="10s"): _SCAN_PAUSE_TIME,
-                    # weak_signal pauses only below this Wi-Fi signal strength
-                    cv.Optional(CONF_SIGNAL_STRENGTH, default=-65): cv.int_range(
-                        min=-100, max=-1
-                    ),
+                    cv.Optional(CONF_SCAN_TIME, default="5s"): _SCAN_PAUSE_TIME,
+                    cv.Optional(CONF_PAUSE_TIME, default="5s"): _SCAN_PAUSE_TIME,
                 }
             ),
         }
@@ -374,6 +366,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_scan_continuous(params[CONF_CONTINUOUS]))
     if (pause := config.get(CONF_SCAN_PAUSE)) and pause[CONF_MODE] != SCAN_PAUSE_NEVER:
         cg.add_define("USE_ESP32_BLE_TRACKER_SCAN_PAUSE")
+        cg.add_define("USE_WIFI_TX_REFUSED_COUNT")
         cg.add_define(
             "ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS",
             pause[CONF_SCAN_TIME].total_milliseconds,
@@ -382,11 +375,6 @@ async def to_code(config: ConfigType) -> None:
             "ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS",
             pause[CONF_PAUSE_TIME].total_milliseconds,
         )
-        if pause[CONF_MODE] == SCAN_PAUSE_WEAK_SIGNAL:
-            cg.add_define(
-                "ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_MAX_RSSI",
-                pause[CONF_SIGNAL_STRENGTH],
-            )
 
     await ble_automation.advertise_triggers_to_code(config, var)
     for conf in config.get(CONF_ON_SCAN_END, []):

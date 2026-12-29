@@ -533,6 +533,10 @@ class WiFiComponent final : public Component {
   /// arbitration. nullptr until wifi_lazy_init_() has run.
   esp_netif_t *get_esp_netif_sta();
 #endif
+#ifdef USE_WIFI_TX_REFUSED_COUNT
+  /// Frames the Wi-Fi driver refused to queue while connected, counted since boot.
+  static uint32_t get_tx_refused_count();
+#endif
 
   void set_power_save_mode(WiFiPowerSaveMode power_save);
   void set_min_auth_mode(WifiMinAuthMode min_auth_mode) { min_auth_mode_ = min_auth_mode; }

@@ -15,6 +15,7 @@
 #include <freertos/task.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cinttypes>
 #include <memory>
 #include <utility>
@@ -37,7 +38,7 @@
 #include "lwip/apps/sntp.h"
 #include "lwip/dns.h"
 #include "lwip/err.h"
-#if USE_NETWORK_IPV6 || defined(USE_WIFI_LEASE_CACHE)
+#if USE_NETWORK_IPV6 || defined(USE_WIFI_LEASE_CACHE) || defined(USE_WIFI_TX_REFUSED_COUNT)
 #include <esp_netif_net_stack.h>  // esp_netif_get_netif_impl()
 #include "lwip/netif.h"
 #endif
@@ -73,6 +74,37 @@ static bool s_sta_connect_not_found = false;  // NOLINT(cppcoreguidelines-avoid-
 static bool s_sta_connect_error = false;      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_sta_connecting = false;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_wifi_started = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+#ifdef USE_WIFI_TX_REFUSED_COUNT
+static std::atomic<uint32_t> s_tx_refused{0};   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static netif_linkoutput_fn s_sta_linkoutput{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// Runs on the TCP/IP thread for every frame the station sends; counts every refused send (mostly a full queue)
+static err_t counting_linkoutput(struct netif *netif, struct pbuf *p) {
+  const err_t err = s_sta_linkoutput(netif, p);
+  if (err != ERR_OK && s_sta_connected)
+    s_tx_refused.fetch_add(1, std::memory_order_relaxed);
+  return err;
+}
+
+// lwIP sets linkoutput again each time the Wi-Fi driver starts, so this runs on every connect
+static void install_counting_linkoutput() {
+  auto *netif = static_cast<struct netif *>(esp_netif_get_netif_impl(s_sta_netif));
+  if (netif == nullptr)
+    return;
+  esp_netif_tcpip_exec(
+      [](void *ctx) -> esp_err_t {
+        auto *netif = static_cast<struct netif *>(ctx);
+        if (netif->linkoutput != counting_linkoutput) {
+          s_sta_linkoutput = netif->linkoutput;
+          netif->linkoutput = counting_linkoutput;
+        }
+        return ESP_OK;
+      },
+      netif);
+}
+
+uint32_t WiFiComponent::get_tx_refused_count() { return s_tx_refused.load(std::memory_order_relaxed); }
+#endif
 
 static ExpectedDisconnect s_expected_disconnect;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -1110,6 +1142,9 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
              (const char *) it.ssid, bssid_buf, it.channel, get_auth_mode_str(it.authmode));
 #endif
     s_sta_connected = true;
+#ifdef USE_WIFI_TX_REFUSED_COUNT
+    install_counting_linkoutput();
+#endif
 #if USE_NETWORK_IPV6
     // Start SLAAC on association, not after a DHCPv4 lease that may never arrive.
     // Not esp_netif_create_ip6_linklocal(): it returns ESP_FAIL while the netif is down, and this queued event
