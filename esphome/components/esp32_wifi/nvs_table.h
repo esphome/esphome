@@ -4,6 +4,7 @@
 
 #ifdef USE_ESP32_WIFI_NVS_TABLE
 
+#include <cstddef>
 #include <cstdint>
 
 namespace esphome::esp32_wifi {
@@ -20,6 +21,10 @@ struct NvsEntry {
   void *value;
 };
 static_assert(sizeof(NvsEntry) == 52);
+
+// From make_nvs_table.py
+extern const NvsEntry NVS_TABLE[];
+extern const size_t NVS_TABLE_SIZE;
 
 }  // namespace esphome::esp32_wifi
 

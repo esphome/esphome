@@ -1,13 +1,12 @@
-#include "nvs_table_esp32c3.h"
+#include "nvs_table.h"
 
-// Defined by CMake when the table was made from the installed Wi-Fi library
+// Defined by CMake when the table could be made from the Wi-Fi library of this build
 #ifdef USE_ESP32_WIFI_NVS_TABLE
 
 #include <esp_private/wifi_os_adapter.h>
 
 #include <cstddef>
 #include <cstring>
-#include <iterator>
 
 #include "esphome/core/log.h"
 
@@ -39,15 +38,14 @@ static void use_flash_table() {
   const NvsEntry *&table = _esphome_wifi_nvs_cfg_start;
   if (table == NVS_TABLE)
     return;
-  // -1: the fragment did not match exactly the pointer
-  int entry =
-      reinterpret_cast<uintptr_t>(&_esphome_wifi_nvs_cfg_end) - reinterpret_cast<uintptr_t>(&table) == sizeof(void *)
-          ? 0
-          : -1;
-  while (entry >= 0 && entry != std::ssize(NVS_TABLE) && same_entry(table[entry], NVS_TABLE[entry]))
+  // The fragment has to match exactly the pointer
+  const bool found =
+      reinterpret_cast<uintptr_t>(&_esphome_wifi_nvs_cfg_end) - reinterpret_cast<uintptr_t>(&table) == sizeof(void *);
+  size_t entry = 0;
+  while (found && entry != NVS_TABLE_SIZE && same_entry(table[entry], NVS_TABLE[entry]))
     entry++;
-  if (entry != std::ssize(NVS_TABLE)) {
-    ESP_LOGW(TAG, "Settings table stays in RAM (entry %d)", entry);
+  if (entry != NVS_TABLE_SIZE) {
+    ESP_LOGW(TAG, "Settings table stays in RAM (entry %zu)", entry);
     return;
   }
   const NvsEntry *ram_table = table;
