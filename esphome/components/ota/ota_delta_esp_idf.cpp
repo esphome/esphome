@@ -78,9 +78,6 @@ OTAResponseTypes IDFOTABackend::delta_flush_() {
   OTAResponseTypes result = this->write_app_(this->delta_buf_.get() + DELTA_IO_SIZE, this->delta_wlen_);
   this->delta_wlen_ = 0;
   App.feed_wdt();
-  // A rebuilt image IDF refuses is a patch error, as an MD5 mismatch in end() is, so the uploader sends the full image
-  if (result != OTA_RESPONSE_OK)
-    this->delta_error_ = result == OTA_RESPONSE_ERROR_MAGIC ? OTA_RESPONSE_ERROR_DELTA_PATCH : result;
   return result;
 }
 
@@ -118,7 +115,8 @@ OTAResponseTypes IDFOTABackend::delta_write_(const uint8_t *data, size_t len) {
   }
   if (i < len && esp_delta_ota_feed_patch(this->delta_handle_, data + i, len - i) != ESP_OK) {
     ESP_LOGE(TAG, "Delta update: applying the patch failed");
-    return static_cast<OTAResponseTypes>(this->delta_error_);
+    // Any failure past the header is a patch error, so the uploader sends the full image
+    return OTA_RESPONSE_ERROR_DELTA_PATCH;
   }
   return OTA_RESPONSE_OK;
 }
@@ -137,7 +135,7 @@ OTAResponseTypes IDFOTABackend::delta_end_() {
   this->delta_deinit_();
   if (!ok) {
     ESP_LOGE(TAG, "Delta update: the patch did not complete");
-    return static_cast<OTAResponseTypes>(this->delta_error_);
+    return OTA_RESPONSE_ERROR_DELTA_PATCH;
   }
   ESP_LOGI(TAG, "Delta update: rebuilt %zu bytes", this->written_);
   return OTA_RESPONSE_OK;

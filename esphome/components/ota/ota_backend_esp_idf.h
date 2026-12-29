@@ -131,7 +131,6 @@ class IDFOTABackend final {
 #endif
 #ifdef USE_OTA_DELTA
   uint8_t delta_header_len_{0};  // Counts the whole header; only the magic and base SHA-256 are kept
-  uint8_t delta_error_{OTA_RESPONSE_ERROR_DELTA_PATCH};
   uint8_t delta_header_[4 + 32];
 #endif
   char expected_bin_md5_[32];
