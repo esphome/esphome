@@ -476,7 +476,7 @@ void MicroWakeWord::loop() {
     this->playback_source_->stop();
   }
   if (const uint32_t dropped = this->playback_dropped_.exchange(0)) {
-    ESP_LOGW(TAG, "Dropped %" PRIu32 " playback reference blocks; set task_core: 0", dropped);
+    ESP_LOGW(TAG, "Dropped %" PRIu32 " playback reference blocks", dropped);
   }
 #endif
   uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
