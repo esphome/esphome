@@ -694,11 +694,15 @@ void UartSsh::loop() {
   bool ending = this->task_done_.load(std::memory_order_acquire);
   if (ending) {
     done = eTaskGetState(this->task_) == eSuspended;
+    if (!done) {
 #if CONFIG_FREERTOS_UNICORE
-    // At idle priority it would get no time to reach its suspend while this loop runs.
-    if (!done && uxTaskPriorityGet(this->task_) != HANDSHAKE_TASK_PRIORITY)
-      vTaskPrioritySet(this->task_, HANDSHAKE_TASK_PRIORITY);
+      // At idle priority it would get no time to reach its suspend while this loop runs.
+      if (uxTaskPriorityGet(this->task_) != HANDSHAKE_TASK_PRIORITY)
+        vTaskPrioritySet(this->task_, HANDSHAKE_TASK_PRIORITY);
 #endif
+      // Its wake may already be used up: come back soon rather than after a whole loop interval.
+      App.wake_loop_threadsafe();
+    }
   }
   if (!this->opened_ && this->session_open_.load(std::memory_order_acquire)) {
     // All of it, not one pass's worth: anything left over would reach the client as old output.
