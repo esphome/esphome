@@ -22,6 +22,9 @@ namespace esphome::esp32_ble_server {
 using namespace esp32_ble;
 using namespace bytebuffer;
 
+/// Logs an error if a Bluetooth stack call failed. Returns true if it succeeded.
+bool check_err(esp_err_t err, const char *operation);
+
 class BLEServer final : public Component, public Parented<ESP32BLE> {
  public:
   void setup() override;

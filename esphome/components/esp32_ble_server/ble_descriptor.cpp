@@ -1,5 +1,6 @@
 #include "ble_descriptor.h"
 #include "ble_characteristic.h"
+#include "ble_server.h"
 #include "ble_service.h"
 #include "esphome/core/log.h"
 
@@ -42,8 +43,7 @@ void BLEDescriptor::do_create(BLECharacteristic *characteristic) {
   esp_bt_uuid_t uuid = this->uuid_.get_uuid();
   esp_err_t err = esp_ble_gatts_add_char_descr(characteristic->get_service()->get_handle(), &uuid, this->permissions_,
                                                &this->value_, &control);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gatts_add_char_descr failed: %d", err);
+  if (!check_err(err, "Adding descriptor")) {
     this->state_ = FAILED;
     return;
   }
@@ -75,10 +75,8 @@ void BLEDescriptor::publish_value_() {
     ESP_LOGW(TAG, "The Bluetooth stack cannot change a value to empty; clients keep the old one");
     return;
   }
-  esp_err_t err = esp_ble_gatts_set_attr_value(this->handle_, this->value_.attr_len, this->value_.attr_value);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "esp_ble_gatts_set_attr_value failed: %d", err);
-  }
+  check_err(esp_ble_gatts_set_attr_value(this->handle_, this->value_.attr_len, this->value_.attr_value),
+            "Setting descriptor value");
 #endif
 }
 
