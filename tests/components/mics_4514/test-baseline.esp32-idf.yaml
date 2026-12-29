@@ -1,0 +1,15 @@
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp32-idf.yaml
+
+sensor:
+  - platform: mics_4514
+    id: mics_stored
+    i2c_id: i2c_bus
+    learning_time: 24h
+    store_baseline: true
+    reducing_ratio:
+      name: MICS-4514 Reducing Ratio
+    oxidizing_ratio:
+      name: MICS-4514 Oxidizing Ratio
+    carbon_monoxide:
+      name: MICS-4514 CO
