@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from esphome.components import control_loop
 from esphome.components.pid_loop import control_loop as pid_loop
 from esphome.config import read_config
 import esphome.config_validation as cv
@@ -273,6 +274,6 @@ def test_times_in_nanoseconds(tmp_path: Path) -> None:
     )
     assert pid_loop.gains(in_ns) == pytest.approx(pid_loop.gains(in_s))
     assert pid_loop.gains(in_ns)[2] == pytest.approx(30.0)
-    assert pid_loop.seconds(in_ns["derivative_filter"]) == pytest.approx(2.0)
+    assert control_loop.seconds(in_ns["derivative_filter"]) == pytest.approx(2.0)
     assert in_ns["sensor_timeout"].total_milliseconds == 5000
     assert in_ns[CONF_UPDATE_INTERVAL].total_milliseconds == 2000
