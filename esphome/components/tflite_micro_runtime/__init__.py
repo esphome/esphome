@@ -85,7 +85,7 @@ async def declare_model(config: ConfigType) -> tuple[cg.MockObj, Path]:
 
     @return The helper and the resolved model path, for the kind's own setup.
     """
-    _add_build_defines()
+    add_build_settings()
     model_path, model_data = resolve_model_source(config)
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
@@ -94,12 +94,6 @@ async def declare_model(config: ConfigType) -> tuple[cg.MockObj, Path]:
     cg.add(
         var.set_model(prog_arr, len(model_data), zlib.crc32(model_data) & 0xFFFFFFFF)
     )
-    cg.add_build_flag("-DTF_LITE_STATIC_MEMORY")
-    cg.add_build_flag("-DTF_LITE_DISABLE_X86_NEON")
-    cg.add_build_flag("-DESP_NN")
-    cg.add_build_flag("-DOPTIMIZED_KERNEL=esp_nn")
-    # Operator defines are process-global, so they cover ALL configured models.
-    add_model_operator_defines(_configured_model_paths())
     if config.get(CONF_DEBUG, False):
         cg.add(var.set_debug(True))
     if (arena_size := config.get(CONF_TENSOR_ARENA_SIZE)) is not None:
@@ -122,8 +116,6 @@ async def declare_model(config: ConfigType) -> tuple[cg.MockObj, Path]:
             estimate.tensor_count,
         )
         cg.add(var.set_tensor_arena_size(estimate.bytes))
-    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
-    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
     return var, model_path
 
 
@@ -165,9 +157,20 @@ def final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = final_validate
 
 
-def _add_build_defines() -> None:
-    """Emit the defines that describe the build rather than one model."""
+def add_build_settings() -> None:
+    """Emit what describes the build rather than one model; every call is idempotent.
+
+    A component that creates its own ``TFLiteMicroHelper`` calls this from its ``to_code()``.
+    """
     cg.add_define("USE_TFLITE_MICRO_HELPER")
+    cg.add_build_flag("-DTF_LITE_STATIC_MEMORY")
+    cg.add_build_flag("-DTF_LITE_DISABLE_X86_NEON")
+    cg.add_build_flag("-DESP_NN")
+    cg.add_build_flag("-DOPTIMIZED_KERNEL=esp_nn")
+    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
+    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
+    # Operator defines are process-global, so they cover ALL configured models.
+    add_model_operator_defines(_configured_model_paths())
 
 
 @dataclass
