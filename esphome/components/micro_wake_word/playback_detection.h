@@ -12,6 +12,9 @@ class PlaybackDetection {
   // The reference can catch up to the first detection even if it always trails the microphone.
   uint32_t target_ms(uint32_t now_ms) const { return this->held_.detected ? this->since_ms_ : now_ms; }
 
+  // Time from a playback match to the detection. Negative if the match is newer than a held detection.
+  int32_t age_ms(uint32_t now_ms, uint32_t matched_ms) const { return this->target_ms(now_ms) - matched_ms; }
+
   Result process(DetectionEvent &event, uint32_t now_ms, bool matched, bool current) {
     if (this->ignoring_) {
       this->ignoring_ = event.detected;

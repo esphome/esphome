@@ -31,6 +31,21 @@ TEST(PlaybackDetectionTest, DelayedReferenceCatchesUpToTheFirstPositiveScore) {
   }
 }
 
+TEST(PlaybackDetectionTest, HeldDetectionKeepsItsAgeWhileTheReferenceIsLate) {
+  for (uint32_t start : {1010U, 5U}) {
+    PlaybackDetection detection;
+    DetectionEvent event{};
+    event.detected = true;
+    EXPECT_EQ(detection.age_ms(start, start - 10), 10);
+    ASSERT_EQ(detection.process(event, start, false, false), Result::SKIP);
+    EXPECT_EQ(detection.age_ms(start + 60, start - 10), 10);
+    EXPECT_EQ(detection.age_ms(start + 60, start + 50), -50);
+    event.detected = false;
+    ASSERT_EQ(detection.process(event, start + 60, true, true), Result::REJECT);
+    EXPECT_EQ(detection.age_ms(start + 90, start - 10), 100);
+  }
+}
+
 TEST(PlaybackDetectionTest, VadCanPassOnALaterPositiveScore) {
   PlaybackDetection detection;
   DetectionEvent event{};

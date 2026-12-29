@@ -79,7 +79,8 @@ void MicroWakeWord::stop_playback_() {
 }
 
 void MicroWakeWord::process_playback_(uint32_t microphone_ms) {
-  if (this->playback_matched_ && microphone_ms - this->matched_ms_ > this->playback_window_ms_)
+  if (this->playback_matched_ && this->playback_detection_.age_ms(microphone_ms, this->matched_ms_) >
+                                     static_cast<int32_t>(this->playback_window_ms_))
     this->playback_matched_ = false;
   PlaybackBlock &block = this->inference_block_;
   for (unsigned i = 0; i < PLAYBACK_QUEUE_LENGTH && xQueuePeek(this->playback_queue_, &block, 0); ++i) {
