@@ -10,15 +10,17 @@ import pytest
 
 from esphome.components.micro_wake_word import (
     CONF_MODELS,
+    CONF_PLAYBACK_REJECTION,
     CONF_RING_BUFFER_DURATION,
     CONF_VAD,
     CONFIG_SCHEMA,
     LOCAL_SCHEMA,
     TYPE_LOCAL,
     _feature_step_size_validate,
+    _validate_playback_model,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_MODEL, CONF_PATH, CONF_TYPE, PlatformFramework
+from esphome.const import CONF_ID, CONF_MODEL, CONF_PATH, CONF_TYPE, PlatformFramework
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -190,3 +192,44 @@ def test_vad_feature_step_size_must_match_wake_word_models(
 
     with expectation:
         _feature_step_size_validate(config)
+
+
+@pytest.mark.parametrize(
+    ("wake_word", "target", "expectation"),
+    [
+        pytest.param("stop", "stop", nullcontext(), id="wake-word"),
+        pytest.param(
+            "vad",
+            "stop",
+            pytest.raises(cv.Invalid, match="requires a compiled-in wake word model"),
+            id="vad",
+        ),
+        pytest.param(
+            "stop",
+            "other",
+            pytest.raises(cv.Invalid, match="requires a compiled-in wake word model"),
+            id="not-compiled-in",
+        ),
+    ],
+)
+def test_playback_rejection_needs_a_wake_word_model(
+    config_dir: Path,
+    wake_word: str,
+    target: str,
+    expectation: AbstractContextManager,
+) -> None:
+    """A VAD model never fires a detection, so there is nothing to reject."""
+    path = config_dir / "models" / "hey_jarvis.json"
+    path.write_text(json.dumps({**MANIFEST, "wake_word": wake_word}))
+    config = {
+        CONF_MODELS: [
+            {
+                CONF_ID: "stop",
+                CONF_MODEL: {CONF_TYPE: TYPE_LOCAL, CONF_PATH: path},
+            }
+        ],
+        CONF_PLAYBACK_REJECTION: {CONF_MODEL: target},
+    }
+
+    with expectation:
+        _validate_playback_model(config)

@@ -523,8 +523,15 @@ def _model_config_to_manifest_data(model_config):
 
 
 def _validate_playback_model(config: ConfigType) -> ConfigType:
-    if (rejection := config.get(CONF_PLAYBACK_REJECTION)) and not any(
-        model[CONF_ID] == rejection[CONF_MODEL] for model in config[CONF_MODELS]
+    if not (rejection := config.get(CONF_PLAYBACK_REJECTION)):
+        return config
+    target = next(
+        (m for m in config[CONF_MODELS] if m[CONF_ID] == rejection[CONF_MODEL]), None
+    )
+    # A VAD model can also be in the list of models
+    if (
+        target is None
+        or _model_config_to_manifest_data(target[CONF_MODEL])[0][KEY_WAKE_WORD] == "vad"
     ):
         raise cv.Invalid("Playback rejection requires a compiled-in wake word model")
     return config
