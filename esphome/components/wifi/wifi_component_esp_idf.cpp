@@ -1323,7 +1323,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
         return;
       }
 
-      const size_t wanted = filtered ? std::min<size_t>(number, WIFI_SCAN_RESULT_BOUND) : number;
+      const size_t wanted =
+          needs_full && !filtered ? number : std::min<size_t>(number, WIFI_SCAN_RESULT_BOUND * WIFI_NETWORK_COUNT);
       // Storage is reused across the scans of one retry cycle and freed on connect; an exhausted
       // heap drops this scan and the retry logic scans again
       if (this->scan_result_.capacity() < wanted && !this->scan_result_.try_init(wanted)) {

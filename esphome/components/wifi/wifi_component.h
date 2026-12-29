@@ -218,8 +218,8 @@ struct EAPAuth {
 
 using bssid_t = std::array<uint8_t, 6>;
 
-// ESP32 with one configured network: the driver filters the scan by its SSID and only this many of
-// its BSSIDs are kept, the strongest ones
+// ESP32: unless the whole list is needed, a scan keeps only this many BSSIDs for each configured network, the
+// strongest ones
 static constexpr size_t WIFI_SCAN_RESULT_BOUND = 12;
 
 // RP2040's callback delivers results one at a time with no count, so it needs a growable vector
