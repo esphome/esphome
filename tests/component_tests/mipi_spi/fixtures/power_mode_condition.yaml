@@ -1,0 +1,41 @@
+esphome:
+  name: es3c35p-condition-only
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+
+spi:
+  type: quad
+  clk_pin: 12
+  data_pins: [11, 13, 14, 9]
+
+display:
+  - platform: mipi_spi
+    id: panel
+    model: ES3C35P
+    show_test_card: true
+
+script:
+  - id: await_modes
+    then:
+      # No set_power_mode anywhere: reading the mode has to opt the panel in on
+      # its own, in both the condition: and the bare form, for every mode.
+      - wait_until:
+          condition:
+            mipi_spi.is_power_mode:
+              id: panel
+              mode: sleep
+          timeout: 500ms
+      - wait_until:
+          mipi_spi.is_power_mode:
+            id: panel
+            mode: display_off
+      - wait_until:
+          mipi_spi.is_power_mode:
+            id: panel
+            mode: "on"

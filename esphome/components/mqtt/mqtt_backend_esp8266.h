@@ -6,6 +6,7 @@
 
 #include <AsyncMqttClient.h>
 #include <algorithm>
+#include <utility>
 
 namespace esphome::mqtt {
 
@@ -28,30 +29,22 @@ class MQTTBackendESP8266 final : public MQTTBackend {
     this->mqtt_client_.addServerFingerprint(fingerprint);
   }
 #endif
-  void set_on_connect(std::function<on_connect_callback_t> &&callback) final {
-    this->mqtt_client_.onConnect(std::move(callback));
-  }
-  void set_on_disconnect(std::function<on_disconnect_callback_t> &&callback) final {
-    auto async_callback = [callback](AsyncMqttClientDisconnectReason reason) {
-      // int based enum so casting isn't a problem
+  template<typename F> void set_on_connect(F &&callback) { this->mqtt_client_.onConnect(std::forward<F>(callback)); }
+  template<typename F> void set_on_disconnect(F &&callback) {
+    // int based enum so casting isn't a problem
+    this->mqtt_client_.onDisconnect([callback = std::forward<F>(callback)](AsyncMqttClientDisconnectReason reason) {
       callback(static_cast<MQTTClientDisconnectReason>(reason));
-    };
-    this->mqtt_client_.onDisconnect(std::move(async_callback));
+    });
   }
-  void set_on_subscribe(std::function<on_subscribe_callback_t> &&callback) final {
-    this->mqtt_client_.onSubscribe(std::move(callback));
+  template<typename F> void set_on_subscribe(F &&callback) {
+    this->mqtt_client_.onSubscribe(std::forward<F>(callback));
   }
-  void set_on_unsubscribe(std::function<on_unsubscribe_callback_t> &&callback) final {
-    this->mqtt_client_.onUnsubscribe(std::move(callback));
-  }
-  void set_on_message(std::function<on_message_callback_t> &&callback) final {
-    auto async_callback = [callback](const char *topic, const char *payload,
-                                     AsyncMqttClientMessageProperties async_properties, size_t len, size_t index,
-                                     size_t total) { callback(topic, payload, len, index, total); };
-    mqtt_client_.onMessage(std::move(async_callback));
-  }
-  void set_on_publish(std::function<on_publish_user_callback_t> &&callback) final {
-    this->mqtt_client_.onPublish(std::move(callback));
+  template<typename F> void set_on_message(F &&callback) {
+    this->mqtt_client_.onMessage([callback = std::forward<F>(callback)](const char *topic, const char *payload,
+                                                                        AsyncMqttClientMessageProperties /*properties*/,
+                                                                        size_t len, size_t index, size_t total) {
+      callback(topic, payload, len, index, total);
+    });
   }
 
   // False as soon as DISCONNECT is sent, so a closing link is never reused

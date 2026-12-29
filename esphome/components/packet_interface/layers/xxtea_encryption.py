@@ -64,7 +64,8 @@ async def build_xxtea(
     config: ConfigType, lower: MockObj, lower_size: PacketSize
 ) -> Layer:
     cg.add_define("USE_PACKET_INTERFACE_XXTEA")
-    rolling_code = config[CONF_ROLLING_CODE_ENABLE]
+    if rolling_code := config[CONF_ROLLING_CODE_ENABLE]:
+        cg.add_define("USE_PACKET_INTERFACE_XXTEA_PREFERENCES")
     buffers = cg.static_buffer(
         config[CONF_ID],
         cg.uint32,

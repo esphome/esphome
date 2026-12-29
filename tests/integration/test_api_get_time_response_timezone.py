@@ -31,7 +31,7 @@ async def test_api_get_time_response_timezone(
 
     async with run_compiled(yaml_config), api_client_connected() as client:
         entities, _ = await client.list_entities_services()
-        tracker = SensorTracker(["tz_offset"])
+        tracker = SensorTracker(["tz_offset", "sync_tz_offset"])
         tracker.map_entities(entities)
         client.subscribe_states(tracker.on_state)
 
@@ -59,9 +59,12 @@ async def test_api_get_time_response_timezone(
         # meant for the next phase
         future.cancel()
 
-        # Present but all zero (genuine UTC): applied
+        # Present but all zero (genuine UTC): applied, and before the time sync
+        # callbacks run, so they already read the new local time
         future = tracker.expect("tz_offset", 0)
+        sync_future = tracker.expect("sync_tz_offset", 0)
         resp = GetTimeResponse(epoch_seconds=EPOCH)
         resp.parsed_timezone.SetInParent()
         client._connection.send_messages((resp,))
         await tracker.await_change(future, "tz_offset")
+        await tracker.await_change(sync_future, "sync_tz_offset")

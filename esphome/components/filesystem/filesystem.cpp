@@ -1,7 +1,9 @@
 #include "filesystem.h"
+#include "vfs.h"
 
 #include <utility>
 
+#include "esphome/core/application.h"
 #include "esphome/core/progmem.h"
 
 namespace esphome::filesystem {
@@ -14,6 +16,19 @@ PROGMEM_STRING_TABLE(FsErrorStrings, "none", "I/O error", "no media", "not found
                      "access denied", "closed", "busy", "unknown");
 
 const LogString *fs_error_to_string(FsError error) { return FsErrorStrings::get_log_str(-static_cast<int>(error)); }
+
+#ifdef USE_FILESYSTEM_VFS
+static constexpr TickType_t LOCK_WAIT_TICKS = pdMS_TO_TICKS(100);
+
+void FsMutex::lock() {
+  if (!is_main_loop_thread()) {
+    xSemaphoreTakeRecursive(this->handle_, portMAX_DELAY);
+    return;
+  }
+  while (xSemaphoreTakeRecursive(this->handle_, LOCK_WAIT_TICKS) != pdTRUE)
+    App.feed_wdt();
+}
+#endif
 
 // File
 
@@ -174,11 +189,19 @@ FsError Dir::close() {
 // Filesystem
 
 void Filesystem::setup() {
+  // busy_ is read under the lock by calls on other tasks
+  const std::scoped_lock<FsMutex> lock{this->mutex_};
   FsError err = this->fs_init(this->max_files_, this->max_dirs_);
   if (err != FsError::FS_ERROR_NONE) {
     this->mark_failed(fs_error_to_string(err));
     return;
   }
+#ifdef USE_FILESYSTEM_VFS
+  if (this->vfs_ != nullptr && !this->vfs_->mount()) {
+    this->mark_failed(LOG_STR("VFS registration failed"));
+    return;
+  }
+#endif
   this->busy_ = false;
   if (this->device_->has_media()) {
     const Call call{this};

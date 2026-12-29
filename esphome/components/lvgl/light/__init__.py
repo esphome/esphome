@@ -11,11 +11,10 @@ from ..widgets import get_widgets
 
 lv_led_t = LvType("lv_led_t")
 LVLight = lvgl_ns.class_("LVLight", LightOutput)
-CONFIG_SCHEMA = light.RGB_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(LVLight, light.LightType.RGB).extend(
     {
         cv.Optional(CONF_GAMMA_CORRECT, default=0.0): cv.positive_float,
         cv.Required(CONF_WIDGET): cv.use_id(lv_led_t),
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(LVLight),
     }
 )
 
