@@ -158,15 +158,18 @@ bool DaikinBrcClimate::parse_state_frame_(const uint8_t frame[]) {
     this->mode = from_ir_code(MODES, mode & (0xF0 | DAIKIN_BRC_MODE_ON), this->mode);
   }
 
-  uint8_t temperature = frame[10];
-  float temperature_c;
-  if (this->fahrenheit_) {
-    temperature_c = clamp<float>(((temperature - 32) / 1.8), DAIKIN_BRC_TEMP_MIN_C, DAIKIN_BRC_TEMP_MAX_C);
-  } else {
-    temperature_c = (temperature >> 1) + 9;
-  }
+  // Dry and fan frames carry a fixed temperature (17 C or 72 F), not the setpoint, so it is not a new target
+  if (this->mode != climate::CLIMATE_MODE_DRY && this->mode != climate::CLIMATE_MODE_FAN_ONLY) {
+    uint8_t temperature = frame[10];
+    float temperature_c;
+    if (this->fahrenheit_) {
+      temperature_c = clamp<float>(((temperature - 32) / 1.8), DAIKIN_BRC_TEMP_MIN_C, DAIKIN_BRC_TEMP_MAX_C);
+    } else {
+      temperature_c = (temperature >> 1) + 9;
+    }
 
-  this->target_temperature = temperature_c;
+    this->target_temperature = temperature_c;
+  }
 
   uint8_t fan_mode = frame[11];
   uint8_t swing_mode = frame[11];
