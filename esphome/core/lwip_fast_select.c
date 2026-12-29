@@ -171,6 +171,10 @@ static netconn_callback s_original_callback = NULL;
 
 extern void esphome_wake_loop_threadsafe(void);
 
+#ifdef USE_API_IDLE_LOOP_OFF
+extern void esphome_wake_api_component_any_context(void);
+#endif
+
 #ifdef USE_OTA_PLATFORM_ESPHOME
 static struct netconn *s_ota_listener_conn = NULL;
 extern void esphome_wake_ota_component_any_context(void);
@@ -209,6 +213,10 @@ static void esphome_socket_event_callback(struct netconn *conn, enum netconn_evt
     if (conn == s_ota_listener_conn) {
       esphome_wake_ota_component_any_context();
     }
+#endif
+#ifdef USE_API_IDLE_LOOP_OFF
+    // Not filtered by socket: another component's socket only costs one idle API pass
+    esphome_wake_api_component_any_context();
 #endif
     esphome_wake_loop_threadsafe();
   }

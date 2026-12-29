@@ -506,7 +506,7 @@ class WiFiComponent final : public Component {
   void disable();
   bool is_disabled() { return this->state_ == WIFI_COMPONENT_STATE_DISABLED; }
   void start_scanning();
-  void check_scanning_finished();
+  void check_scanning_finished(uint32_t now);
   void start_connecting(const WiFiAP &ap);
   // Backward compatibility overload - ignores 'two' parameter
   void start_connecting(const WiFiAP &ap, bool /* two */) { this->start_connecting(ap); }
@@ -830,8 +830,6 @@ class WiFiComponent final : public Component {
   void log_and_adjust_priority_for_failed_connect_();
   /// Clear all BSSID priority penalties after successful connection (stale after disconnect)
   void clear_all_bssid_priorities_();
-  /// Clear BSSID priority tracking if all priorities are at minimum (saves memory)
-  void clear_priorities_if_all_min_();
   /// Advance to next target (AP/SSID) within current phase, or increment retry counter
   /// Called when staying in the same phase after a failed connection attempt
   void advance_to_next_target_or_increment_retry_();
@@ -1133,6 +1131,8 @@ class WiFiComponent final : public Component {
   // int8_t limits to 127 APs (enforced in __init__.py via MAX_WIFI_NETWORKS)
   int8_t selected_sta_index_{-1};
   uint8_t roaming_attempts_{0};
+  // While the driver refuses the scan: the interval since action_started_ of the next ask, else 0
+  uint8_t scan_retry_slot_{0};
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
   // Count of active roaming-suppression requests. Incremented/decremented from any task
   // (e.g. audio playback), read in loop(). Roaming scans are paused while non-zero.
