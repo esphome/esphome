@@ -126,6 +126,7 @@ class SGP4xComponent final : public PollingComponent,
   bool stopped_{false};
   bool interruption_pending_{false};
   uint32_t interruption_started_ms_{0};
+  uint32_t last_voc_sample_ms_{0};
   uint16_t voc_baseline_samples_{0};
   uint8_t pending_response_words_{0};
   uint32_t measurement_request_ms_{0};

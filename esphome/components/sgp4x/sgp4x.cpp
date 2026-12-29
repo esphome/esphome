@@ -136,12 +136,18 @@ void SGP4xComponent::self_test_() {
 
 void SGP4xComponent::update_gas_indices_() {
   this->voc_index_ = this->voc_algorithm_.process(this->voc_sraw_);
+  const uint32_t now = millis();
+  if (now - this->last_voc_sample_ms_ > VOC_BASELINE_MAX_PAUSE_MS)
+    this->voc_baseline_samples_ = 0;
+  this->last_voc_sample_ms_ = now;
   if (this->voc_baseline_samples_ < VOC_BASELINE_MIN_SAMPLES)
     this->voc_baseline_samples_++;
   if (this->nox_sensor_ != nullptr)
     this->nox_index_ = this->nox_algorithm_.process(this->nox_sraw_);
   ESP_LOGV(TAG, "VOC: %" PRId32 ", NOx: %" PRId32, this->voc_index_, this->nox_index_);
 #ifdef USE_SGP4X_PREFERENCES
+  if (this->store_baseline_)
+    this->seconds_since_last_store_++;
   // Store baselines once the minimum interval has passed and the state has drifted from the stored copy;
   // both conditions limit flash wear
   if (this->store_baseline_ && this->seconds_since_last_store_ > SHORTEST_BASELINE_STORE_INTERVAL) {
@@ -213,8 +219,6 @@ void SGP4xComponent::measure_raw_() {
 
   if (!this->write_command(command, data, 2)) {
     ESP_LOGD(TAG, "write error (%d)", this->last_error_);
-    if (!this->interruption_pending_)
-      this->voc_baseline_samples_ = 0;
     this->status_set_warning(LOG_STR("measurement request failed"));
     return;
   }
@@ -224,16 +228,20 @@ void SGP4xComponent::measure_raw_() {
     this->stopped_ = false;
     this->interruption_pending_ = false;
     this->samples_read_ = 0;
-    this->seconds_since_last_store_ = 0;
+    // Runtime restoration requires a recent, qualified RAM baseline. The flash
+    // baseline is only loaded at setup, when the interruption length is unknown.
+    const uint32_t now = millis();
     SGP4xBaselines baseline{};
     if (this->voc_baseline_samples_ == VOC_BASELINE_MIN_SAMPLES &&
-        millis() - this->interruption_started_ms_ <= VOC_BASELINE_MAX_PAUSE_MS) {
+        now - this->interruption_started_ms_ <= VOC_BASELINE_MAX_PAUSE_MS &&
+        now - this->last_voc_sample_ms_ <= VOC_BASELINE_MAX_PAUSE_MS) {
       this->voc_algorithm_.get_states(baseline.state0, baseline.state1);
     }
     this->voc_algorithm_.reset();
     if (std::isnormal(baseline.state0) && std::isnormal(baseline.state1)) {
       this->voc_algorithm_.set_states(baseline.state0, baseline.state1);
     } else {
+      this->seconds_since_last_store_ = 0;
       this->voc_baseline_samples_ = 0;
     }
     if (this->sgp_type_ == SGP41) {
@@ -258,7 +266,6 @@ void SGP4xComponent::measure_raw_() {
       return;
     if (!read_ok) {
       ESP_LOGD(TAG, "read error (%d)", this->last_error_);
-      this->voc_baseline_samples_ = 0;
       this->status_set_warning(LOG_STR("measurement read failed"));
       this->voc_index_ = this->nox_index_ = UINT16_MAX;
       return;
@@ -311,15 +318,11 @@ void SGP4xComponent::take_sample() {
     }
     return;
   }
-  if (this->store_baseline_) {
-    this->seconds_since_last_store_ += 1;
-  }
   this->measure_raw_();
 }
 
 void SGP4xComponent::update() {
-  if (this->stop_requested_ || this->interruption_pending_ || this->stopped_ ||
-      this->samples_read_ < this->samples_to_stabilize_) {
+  if (this->interruption_pending_ || this->samples_read_ < this->samples_to_stabilize_) {
     return;
   }
   if (this->voc_sensor_ != nullptr) {
