@@ -66,10 +66,16 @@ class ClimateTest : public AccessPointTest {
     this->radio_.devices = {&this->thermostat_};
     this->device_ = std::make_unique<Device>(DEVICE, 397, 1);
     this->hub_->register_device(this->device_.get());
+    this->cancel_check_();
     this->climate_ = std::make_unique<HomematicIPClimate>(this->device_.get());
     this->climate_->setup();
     this->add_entity_(this->device_.get(), this->climate_.get());
   }
+  void TearDown() override {
+    AccessPointTest::TearDown();
+    this->cancel_check_();
+  }
+  void cancel_check_() { App.scheduler.cancel_timeout(this->climate_.get(), uint32_t{0}); }
   void set_(float target) { this->climate_->make_call().set_target_temperature(target).perform(); }
   void set_(climate::ClimateMode mode) { this->climate_->make_call().set_mode(mode).perform(); }
   /// Always cools to 25 degrees or more, or heats to 20 or less.
@@ -85,11 +91,11 @@ class ClimateTest : public AccessPointTest {
   }
   void recover_() {
     this->radio_.loss = 0;
+    // It reports nothing by itself
     for (int i = 0; i < 3; i++) {
-      this->run_(30000);
-      this->thermostat_.report(this->thermostat_.status());
+      delay(5 * 60 * 1000);
+      this->run_(10000);
     }
-    this->run_(5000);
   }
   /// From cooling to 28 degrees to heating to 20, until the first of the two commands arrived.
   void change_to_heating_() {
@@ -668,6 +674,81 @@ TEST_F(ClimateTest, DoesNotKeepTheTargetOfTheOtherModeAfterAPowerFailure) {
     ASSERT_TRUE(this->is_right_()) << run;
     ASSERT_EQ(this->thermostat_.mode, 0x40) << run;
   }
+}
+
+// The thermostat reports nothing by itself
+TEST_F(ClimateTest, ShowsASettingWhoseAnswersWereLost) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  this->radio_.lose_from_device = 1000;
+  this->set_(25.0f);
+  this->run_(8000);
+  this->radio_.lose_from_device = 0;
+  this->thermostat_.send_again = 0;
+  ASSERT_EQ(this->thermostat_.target, 50);
+  ASSERT_FLOAT_EQ(this->climate_->target_temperature, 20);
+  this->run_(30000);
+  EXPECT_FLOAT_EQ(this->climate_->target_temperature, 25);
+  EXPECT_EQ(this->thermostat_.target, 50);
+}
+
+TEST_F(ClimateTest, ReturnsFromAnInterruptedChangeByItself) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  for (const uint32_t outage : {5000, 40000, 60 * 60 * 1000}) {
+    this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(26.0f).perform();
+    this->run_until_([this] { return this->thermostat_.mode == 0xC0; });
+    this->radio_.loss = 1;
+    for (uint32_t ms = 0; ms < outage; ms += 5000) {
+      this->run_(4000);
+      delay(1000);
+    }
+    EXPECT_EQ(this->thermostat_.mode, 0xC0) << outage;
+    this->radio_.loss = 0;
+    delay(5 * 60 * 1000);
+    this->run_(10000);
+    EXPECT_EQ(this->thermostat_.mode, 0x40) << outage;
+    EXPECT_FALSE(this->thermostat_.is_cooling) << outage;
+    EXPECT_EQ(this->thermostat_.target, 40) << outage;
+    EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_HEAT) << outage;
+  }
+}
+
+TEST_F(ClimateTest, KnowsTheStateSoonAfterAStartWithoutReception) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  this->radio_.loss = 1;
+  this->restart_();
+  this->run_(30000);
+  EXPECT_FALSE(this->climate_->has_state());
+  this->radio_.loss = 0;
+  this->run_(60000);
+  EXPECT_TRUE(this->climate_->has_state());
+  EXPECT_FLOAT_EQ(this->climate_->target_temperature, 20);
+}
+
+// Only a few frames in an hour, and none if there is nothing to find out
+TEST_F(ClimateTest, DoesNotAskTooOften) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  size_t sent = this->radio_.sent.size();
+  for (int i = 0; i < 60; i++) {
+    delay(55000);
+    this->run_(5000);
+  }
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+  this->radio_.loss = 1;
+  this->set_(25.0f);
+  sent = this->radio_.sent.size();
+  for (int i = 0; i < 60; i++) {
+    delay(50000);
+    this->run_(10000);
+  }
+  EXPECT_LE(this->radio_.sent.size() - sent, 160u);
 }
 
 TEST_F(ClimateTest, SendsAnIgnoredSettingAgain) {

@@ -109,6 +109,7 @@ class Device final {
     this->command_ = command;
     this->request_(Task::TASK_COMMAND);
   }
+  void request_status() { this->request_(Task::TASK_STATUS); }
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
     this->send_command(Command(StaticVector<uint8_t, N>(std::begin(command), std::end(command))));  // It has to fit
   }

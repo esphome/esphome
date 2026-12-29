@@ -434,8 +434,10 @@ class AccessPointTest : public ::testing::Test {
       for (FakeDevice *device : this->radio_.devices)
         device->loop(this->radio_.now);
       const LoopBlockingGuard guard{nullptr, nullptr, millis()};  // As in the main loop, after the radio's one
-      if (with_main_loop)
+      if (with_main_loop) {
+        App.scheduler.call(millis());
         this->hub_->loop();
+      }
     }
   }
   // Fails instead of waiting forever
