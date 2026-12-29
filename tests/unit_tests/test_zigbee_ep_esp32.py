@@ -2,28 +2,29 @@ from typing import Any
 
 import pytest
 
-from esphome.components.zigbee.const import KEY_ZIGBEE
-from esphome.components.zigbee.const_esp32 import (
+from esphome.components.const import CONF_ROLE
+from esphome.components.zigbee.const import (
     CONF_ATTRIBUTE_ID,
     CONF_ATTRIBUTES,
+    CONF_CLUSTER_ID,
     CONF_CLUSTERS,
-    KEY_ZIGBEE_EP,
-    ROLE,
+    KEY_ZIGBEE,
 )
+from esphome.components.zigbee.const_esp32 import KEY_ZIGBEE_EP
 from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_clusters_to_first_ep,
     add_ep,
     create_ep,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_NUMBER, CONF_VALUE
+from esphome.const import CONF_NUMBER, CONF_VALUE
 from esphome.core import CORE
 
 
 def _cluster(attribute_id: int, value: int) -> dict[str, Any]:
     return {
-        CONF_ID: "TIME",
-        ROLE: "SERVER",
+        CONF_CLUSTER_ID: "TIME",
+        CONF_ROLE: "SERVER",
         CONF_ATTRIBUTES: [{CONF_ATTRIBUTE_ID: attribute_id, CONF_VALUE: value}],
     }
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 import subprocess
@@ -37,9 +38,7 @@ def find_elf_path(build_path: Path) -> Path | None:
     """
     name = build_path.name
     for candidate in (
-        # Native ESP-IDF: the build writes build/<name>.elf, which ESPHome copies
-        # to build/firmware.elf (see espidf.toolchain.create_elf_copy)
-        build_path / "build" / "firmware.elf",
+        _idf_elf(build_path),
         # PlatformIO
         build_path / "firmware.elf",
         build_path / ".pioenvs" / name / "firmware.elf",
@@ -53,6 +52,19 @@ def find_elf_path(build_path: Path) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def _idf_elf(build_path: Path) -> Path:
+    """The ELF a native ESP-IDF build names after its project, read from
+    ``project_description.json``; the directory name when that is unreadable."""
+    build_dir = build_path / "build"
+    try:
+        app_elf = json.loads(
+            (build_dir / "project_description.json").read_text(encoding="utf-8")
+        )["app_elf"]
+    except (OSError, ValueError, KeyError, TypeError):
+        app_elf = f"{build_path.name}.elf"
+    return build_dir / app_elf
 
 
 def idedata_candidates(build_path: Path) -> list[Path]:

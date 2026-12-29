@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -81,6 +82,9 @@ class FakeHttpRequest : public HttpRequestComponent {
   std::string response_body;
   std::vector<std::shared_ptr<FakeContainer>> containers;
 
+  // The only request in flight, as the tests that use this send one
+  const PendingRequest *request() const { return this->requests_; }
+
  protected:
   std::shared_ptr<HttpContainer> perform(const char *url, const char *method, const std::string &body,
                                          const std::vector<Header> &request_headers,
@@ -118,6 +122,49 @@ class CountAction : public Action<> {
   int *count_;
 };
 
+// What the on_response and on_error callbacks saw; callbacks are plain functions, so this is static
+struct Results {
+  int responses{0};
+  int errors{0};
+  std::string body;
+  bool c_str_terminated{false};
+  // Set by the tests that check the receive buffer from inside the callback
+  const FakeHttpRequest *http{nullptr};
+  bool buffer_freed{false};
+  // Run after the count, as further actions of the automation would be
+  std::function<void()> after_response;
+  std::function<void()> after_error;
+};
+
+Results &results() {
+  static Results state;
+  return state;
+}
+
+void count_response(const std::shared_ptr<HttpContainer> & /*response*/) {
+  results().responses++;
+  if (results().after_response)
+    results().after_response();
+}
+
+void store_body(const std::shared_ptr<HttpContainer> & /*response*/, const StringRef &body) {
+  results().responses++;
+  results().body = body.str();
+  results().c_str_terminated = std::strlen(body.c_str()) == body.size();
+}
+
+void store_body_copy(const std::shared_ptr<HttpContainer> & /*response*/, std::string &body) {
+  results().responses++;
+  results().body = body;
+  results().buffer_freed = results().http->request()->buf == nullptr;
+}
+
+void count_error() {
+  results().errors++;
+  if (results().after_error)
+    results().after_error();
+}
+
 class HttpRequestSendActionTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -126,6 +173,9 @@ class HttpRequestSendActionTest : public ::testing::Test {
     this->action_.set_max_response_buffer_size(1024);
     this->automation_.add_actions({&this->action_, &this->next_});
     url_stop() = UrlStop{&this->automation_};
+    results() = Results{};
+    this->action_.set_on_response(count_response);
+    this->action_.set_on_error(count_error);
   }
 
   // One pass of the main loop
@@ -141,7 +191,7 @@ class HttpRequestSendActionTest : public ::testing::Test {
 
   void capture_response_() {
     this->action_.set_capture_response([]() { return true; });
-    this->with_body_.add_action(&this->store_body_);
+    this->action_.set_on_response_with_body(store_body);
   }
 
   FakeHttpRequest http_;
@@ -151,27 +201,9 @@ class HttpRequestSendActionTest : public ::testing::Test {
   Trigger<> trigger_;
   Automation<> automation_{&this->trigger_};
 
-  int responses_{0};
-  int errors_{0};
-  std::string body_;
-  Automation<std::shared_ptr<HttpContainer>> on_response_{this->action_.get_success_trigger()};
-  LambdaAction<std::shared_ptr<HttpContainer>> count_response_{
-      [this](const std::shared_ptr<HttpContainer> &) { this->responses_++; }};
-  Automation<> on_error_{this->action_.get_error_trigger()};
-  CountAction count_error_{&this->errors_};
-  Automation<std::shared_ptr<HttpContainer>, std::string &> with_body_{
-      this->action_.get_success_trigger_with_response()};
-  LambdaAction<std::shared_ptr<HttpContainer>, std::string &> store_body_{
-      [this](const std::shared_ptr<HttpContainer> &, std::string &body) {
-        this->responses_++;
-        this->body_ = body;
-      }};
-
- public:
-  HttpRequestSendActionTest() {
-    this->on_response_.add_action(&this->count_response_);
-    this->on_error_.add_action(&this->count_error_);
-  }
+  int &responses_{results().responses};
+  int &errors_{results().errors};
+  std::string &body_{results().body};
 };
 
 TEST_F(HttpRequestSendActionTest, ChainWaitsForTheResponse) {
@@ -280,9 +312,7 @@ TEST_F(HttpRequestSendActionTest, StopEndsRequestsWithoutTriggers) {
 }
 
 TEST_F(HttpRequestSendActionTest, StopFromOnResponseDropsTheRest) {
-  LambdaAction<std::shared_ptr<HttpContainer>> stop{
-      [this](const std::shared_ptr<HttpContainer> &) { this->automation_.stop(); }};
-  this->on_response_.add_action(&stop);
+  results().after_response = [this]() { this->automation_.stop(); };
   this->trigger_.trigger();
   this->trigger_.trigger();
   this->run_until_idle_();
@@ -295,13 +325,12 @@ TEST_F(HttpRequestSendActionTest, StopFromOnResponseDropsTheRest) {
 // A script in mode restart that executes itself from on_response
 TEST_F(HttpRequestSendActionTest, RestartFromOnResponseContinuesOnlyTheNewRun) {
   int restarts = 0;
-  LambdaAction<std::shared_ptr<HttpContainer>> restart{[this, &restarts](const std::shared_ptr<HttpContainer> &) {
+  results().after_response = [this, &restarts]() {
     if (restarts++ == 0) {
       this->automation_.stop();
       this->trigger_.trigger();
     }
-  }};
-  this->on_response_.add_action(&restart);
+  };
   this->trigger_.trigger();
   this->loop_();
   this->loop_();
@@ -318,14 +347,13 @@ TEST_F(HttpRequestSendActionTest, RestartFromOnResponseContinuesOnlyTheNewRun) {
 }
 
 TEST_F(HttpRequestSendActionTest, RestartFromOnErrorContinuesOnlyTheNewRun) {
-  LambdaAction<> restart{[this]() {
+  results().after_error = [this]() {
     if (this->http_.refuse) {
       this->http_.refuse = false;
       this->automation_.stop();
       this->trigger_.trigger();
     }
-  }};
-  this->on_error_.add_action(&restart);
+  };
   this->http_.refuse = true;
   this->trigger_.trigger();
   EXPECT_EQ(this->errors_, 1);
@@ -341,11 +369,10 @@ TEST_F(HttpRequestSendActionTest, RestartFromOnErrorContinuesOnlyTheNewRun) {
 
 TEST_F(HttpRequestSendActionTest, TriggerFromOnResponseStartsAtOnce) {
   int retriggers = 0;
-  LambdaAction<std::shared_ptr<HttpContainer>> again{[this, &retriggers](const std::shared_ptr<HttpContainer> &) {
+  results().after_response = [this, &retriggers]() {
     if (retriggers++ == 0)
       this->trigger_.trigger();
-  }};
-  this->on_response_.add_action(&again);
+  };
   this->trigger_.trigger();
   this->loop_();
   this->loop_();
@@ -366,6 +393,21 @@ TEST_F(HttpRequestSendActionTest, CapturedBodyIsReadAcrossPasses) {
   this->run_until_idle_();
   EXPECT_EQ(this->responses_, 1);
   EXPECT_EQ(this->body_, std::string(900, 'a'));
+  EXPECT_TRUE(results().c_str_terminated);
+  EXPECT_EQ(this->next_count_, 1);
+}
+
+// An automation that defers keeps a copy of the body, so the receive buffer must be gone by then
+TEST_F(HttpRequestSendActionTest, CopiedBodyFreesTheBufferBeforeTheCallback) {
+  this->action_.set_capture_response([]() { return true; });
+  this->action_.set_on_response_with_body_copy(store_body_copy);
+  results().http = &this->http_;
+  this->http_.response_body = std::string(900, 'c');
+  this->trigger_.trigger();
+  this->run_until_idle_();
+  EXPECT_EQ(this->responses_, 1);
+  EXPECT_EQ(this->body_, std::string(900, 'c'));
+  EXPECT_TRUE(results().buffer_freed);
   EXPECT_EQ(this->next_count_, 1);
 }
 
@@ -375,7 +417,9 @@ TEST_F(HttpRequestSendActionTest, CapturedBodyStopsAtTheBufferSize) {
   this->http_.response_body = std::string(1000, 'b');
   this->trigger_.trigger();
   this->run_until_idle_();
+  EXPECT_EQ(this->responses_, 1);
   EXPECT_EQ(this->body_, std::string(300, 'b'));
+  EXPECT_TRUE(results().c_str_terminated);
 }
 
 TEST_F(HttpRequestSendActionTest, StalledBodyEndsAtTheTimeout) {
@@ -446,18 +490,20 @@ TEST_F(HttpRequestSendActionTest, ReadErrorKeepsTheBodyReadSoFar) {
   EXPECT_EQ(this->responses_, 1);
   EXPECT_EQ(this->errors_, 0);
   EXPECT_EQ(this->body_, std::string(300, 'd'));
+  EXPECT_TRUE(results().c_str_terminated);
   EXPECT_EQ(this->next_count_, 1);
 }
 
-TEST_F(HttpRequestSendActionTest, BufferThatCannotBeAllocatedGivesAnEmptyBody) {
+TEST_F(HttpRequestSendActionTest, BufferThatCannotBeAllocatedFiresOnError) {
   this->capture_response_();
-  this->action_.set_max_response_buffer_size(SIZE_MAX);
+  this->action_.set_max_response_buffer_size(SIZE_MAX - 1);
   this->http_.response_body = "unread";
   this->body_ = "not set";
   this->trigger_.trigger();
   this->run_until_idle_();
-  EXPECT_EQ(this->responses_, 1);
-  EXPECT_TRUE(this->body_.empty());
+  EXPECT_EQ(this->responses_, 0);
+  EXPECT_EQ(this->errors_, 1);
+  EXPECT_EQ(this->body_, "not set");
   EXPECT_EQ(this->next_count_, 1);
 }
 

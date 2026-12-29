@@ -23,7 +23,6 @@ from esphome.components.esp32 import (
     include_builtin_idf_component,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
 from esphome.core import CORE
 from esphome.types import ConfigType
 
@@ -176,20 +175,18 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if not CORE.using_toolchain_esp_idf:
         raise cv.Invalid("esp32_ulp requires the native ESP-IDF build")
     if get_backend() == BACKEND_RISCV:
         add_idf_install_target(RISCV_TOOLCHAIN_TARGET)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     backend = get_backend()
 
     # Headers are copied next to the sources so the program can include them,

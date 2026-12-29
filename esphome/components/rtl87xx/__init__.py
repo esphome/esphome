@@ -45,6 +45,7 @@ COMPONENT_DATA = LibreTinyComponent(
     board_pins=RTL87XX_BOARD_PINS,
     pin_validation=None,
     usage_validation=None,
+    manufacturer="Realtek",
     supports_atomics=True,
 )
 

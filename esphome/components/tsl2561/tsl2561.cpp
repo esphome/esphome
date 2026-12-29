@@ -1,4 +1,5 @@
 #include "tsl2561.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome::tsl2561 {
@@ -14,6 +15,28 @@ static const uint8_t TSL2561_REGISTER_TIMING = 0x01;
 static const uint8_t TSL2561_REGISTER_ID = 0x0A;
 static const uint8_t TSL2561_REGISTER_DATA_0 = 0x0C;
 static const uint8_t TSL2561_REGISTER_DATA_1 = 0x0E;
+
+// TAOS059N datasheet, "Calculating Lux". Below the first limit Lux = ch0 x CH0 - ch1 x CH0 x (CH1/CH0)^1.4,
+// below each later limit Lux = ch0 x CH0 - ch1 x CH1, and above the last limit it is 0.
+struct LuxSegment {
+  float max_ratio;
+  float ch0;
+  float ch1;
+};
+static constexpr size_t LUX_SEGMENT_COUNT = 4;
+static constexpr LuxSegment CS_SEGMENTS[LUX_SEGMENT_COUNT] PROGMEM = {
+    {0.52f, 0.0315f, 0.0593f},
+    {0.65f, 0.0229f, 0.0291f},
+    {0.80f, 0.0157f, 0.0180f},
+    {1.30f, 0.00338f, 0.00260f},
+};
+// T, FN and CL packages
+static constexpr LuxSegment T_SEGMENTS[LUX_SEGMENT_COUNT] PROGMEM = {
+    {0.50f, 0.0304f, 0.062f},
+    {0.61f, 0.0224f, 0.031f},
+    {0.80f, 0.0128f, 0.0153f},
+    {1.30f, 0.00146f, 0.00112f},
+};
 
 void TSL2561Sensor::setup() {
   uint8_t id;
@@ -77,30 +100,16 @@ float TSL2561Sensor::calculate_lx_(uint16_t ch0, uint16_t ch1) {
     d1 *= 16;
   }
 
-  if (this->package_cs_) {
-    if (ratio < 0.52f) {
-      return 0.0315f * d0 - 0.0593f * d0 * powf(ratio, 1.4f);
-    } else if (ratio < 0.65f) {
-      return 0.0229f * d0 - 0.0291f * d1;
-    } else if (ratio < 0.80f) {
-      return 0.0157f * d0 - 0.0153f * d1;
-    } else if (ratio < 1.30f) {
-      return 0.00338f * d0 - 0.00260f * d1;
-    }
-
-    return 0.0f;
-  } else {
-    if (ratio < 0.5f) {
-      return 0.0304f * d0 - 0.062f * d0 * powf(ratio, 1.4f);
-    } else if (ratio < 0.61f) {
-      return 0.0224f * d0 - 0.031f * d1;
-    } else if (ratio < 0.80f) {
-      return 0.0128f * d0 - 0.0153f * d1;
-    } else if (ratio < 1.30f) {
-      return 0.00146f * d0 - 0.00112f * d1;
-    }
-    return 0.0f;
+  const LuxSegment *segments = this->package_cs_ ? CS_SEGMENTS : T_SEGMENTS;
+  const auto &first = progmem_load(&segments[0]);
+  if (ratio < first.max_ratio)
+    return first.ch0 * d0 - first.ch1 * d0 * powf(ratio, 1.4f);
+  for (size_t i = 1; i < LUX_SEGMENT_COUNT; i++) {
+    const auto &segment = progmem_load(&segments[i]);
+    if (ratio < segment.max_ratio)
+      return segment.ch0 * d0 - segment.ch1 * d1;
   }
+  return 0.0f;
 }
 void TSL2561Sensor::read_data_() {
   uint16_t data1, data0;

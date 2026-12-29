@@ -1,5 +1,6 @@
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components.const import CONF_SCALE
 from esphome.components.image import DOMAIN as IMAGE_DOMAIN, get_image_metadata
 import esphome.config_validation as cv
 from esphome.const import (
@@ -35,7 +36,6 @@ from ..defines import (
     CONF_PIVOT_X,
     CONF_PIVOT_Y,
     CONF_RADIUS,
-    CONF_SCALE,
     CONF_SRC,
     CONF_START_VALUE,
     CONF_TICKS,
@@ -362,6 +362,17 @@ class MeterType(WidgetType):
 
     def validate(self, value):
         return cv.has_at_most_one_key(CONF_INDICATOR, CONF_PIVOT)(value)
+
+    def internal_depth(self, config: dict) -> int:
+        # Each scale is an object, which holds the line and image indicators
+        scales = config.get(CONF_SCALES, ())
+        if any(
+            CONF_LINE in indicator or CONF_IMAGE in indicator
+            for scale in scales
+            for indicator in scale.get(CONF_INDICATORS, ())
+        ):
+            return 2
+        return 1 if scales else 0
 
     async def on_create(self, var: MockObj, config: dict):
         # Remove theme styling from outer container

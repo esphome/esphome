@@ -1,0 +1,9 @@
+substitutions:
+  cs_pin: GPIO15
+  rst_pin: GPIO16
+  busy_pin: GPIO4
+  irq_pin: GPIO5
+
+packages:
+  spi: !include ../../test_build_components/common/spi/esp8266-ard.yaml
+  lr2021: !include common.yaml

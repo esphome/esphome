@@ -77,7 +77,9 @@ void ProvisioningManager::close_window_() {
   // Notify internal consumers first (transports disconnect clients, Improv stops),
   // then fire the user-facing automation.
   this->closed_callback_.call();
-  this->timeout_trigger_.trigger();
+#ifdef USE_PROVISIONING_TIMEOUT_TRIGGER
+  this->on_timeout_();
+#endif
 }
 
 void ProvisioningManager::dump_config() {

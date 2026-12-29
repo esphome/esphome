@@ -35,6 +35,14 @@ int ZephyrPreferenceBackend::export_to(int (*cb)(const char *name, const void *v
 // Like the global export: empty data (nothing stored, or an empty save) deletes the setting
 bool ZephyrPreferenceBackend::sync() { return this->export_to(settings_save_one) == 0; }
 
+bool ZephyrPreferenceHandle::save(const uint8_t *data, size_t len) {
+  return this->is_valid() && this->backend_->save(data, len);
+}
+bool ZephyrPreferenceHandle::load(uint8_t *data, size_t len) {
+  return this->is_valid() && this->backend_->load(data, len);
+}
+bool ZephyrPreferenceHandle::sync() { return this->is_valid() && this->backend_->sync(); }
+
 bool ZephyrPreferenceBackend::load(uint8_t *data, size_t len) {
   if (len != this->data.size()) {
     char key_buf[KEY_BUFFER_SIZE];
@@ -89,14 +97,14 @@ ZephyrPreferenceBackend *ZephyrPreferences::find_backend_(uint32_t type) {
 
 ESPPreferenceObject ZephyrPreferences::make_preference(size_t length, uint32_t type) {
   if (auto *backend = this->find_backend_(type)) {
-    return ESPPreferenceObject(backend);
+    return ESPPreferenceObject(ZephyrPreferenceHandle(backend));
   }
   auto *pref = new ZephyrPreferenceBackend(type);  // NOLINT(cppcoreguidelines-owning-memory)
   char key_buf[KEY_BUFFER_SIZE];
   pref->format_key(key_buf, sizeof(key_buf));
   ESP_LOGD(TAG, "Add new setting %s.", key_buf);
   this->backends_.push_back(pref);
-  return ESPPreferenceObject(pref);
+  return ESPPreferenceObject(ZephyrPreferenceHandle(pref));
 }
 
 bool ZephyrPreferences::load_from_key(uint32_t type, uint8_t *data, size_t len) {
@@ -136,6 +144,10 @@ int ZephyrPreferences::load_setting(const char *name, size_t len, settings_read_
     settings_delete(full_name.c_str());
     return 1;
   }
+  // Bluetooth and Zigbee call settings_load(), which loads these keys again. A second backend would write this
+  // old value over newer ones on every sync.
+  if (get_preferences()->find_backend_(*type) != nullptr)
+    return 0;
   std::vector<uint8_t> data(len);
   ssize_t read_len = read_cb(cb_arg, data.data(), len);
   if (read_len != static_cast<ssize_t>(len)) {

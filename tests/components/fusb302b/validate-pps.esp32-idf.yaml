@@ -1,0 +1,20 @@
+# PPS: a decimal request voltage, which validates only with pps: true
+packages:
+  i2c: !include ../../test_build_components/common/i2c/esp32-idf.yaml
+
+fusb302b:
+  id: pd_pps
+  i2c_id: i2c_bus
+  interrupt_pin: GPIO15
+  request_voltage: 7.4V
+  pps: true
+  on_power_ready:
+    - fusb302b.request_voltage:
+        id: pd_pps
+        voltage: !lambda "return 11.1f;"
+
+text_sensor:
+  - platform: fusb302b
+    fusb302b_id: pd_pps
+    contract:
+      name: PD PPS Contract
