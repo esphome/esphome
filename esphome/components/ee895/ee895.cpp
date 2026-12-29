@@ -1,4 +1,6 @@
 #include "ee895.h"
+
+#include <cmath>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -51,10 +53,15 @@ void EE895Component::update() {
     write_command_(PRESSURE_ADDRESS, 2);
     float pressure = read_float_();
     ESP_LOGD(TAG, "Got temperature=%.1f°C co2=%.0fppm pressure=%.1f%mbar", temperature, co2, pressure);
-    PUBLISH_STATE(this->temperature_sensor_, temperature);
-    PUBLISH_STATE(this->co2_sensor_, co2);
-    PUBLISH_STATE(this->pressure_sensor_, pressure);
-    this->status_clear_warning();
+    // read_float_() returns NAN and sets the warning for a frame that failed; keep the last good value
+    if (!std::isnan(temperature))
+      PUBLISH_STATE(this->temperature_sensor_, temperature);
+    if (!std::isnan(co2))
+      PUBLISH_STATE(this->co2_sensor_, co2);
+    if (!std::isnan(pressure))
+      PUBLISH_STATE(this->pressure_sensor_, pressure);
+    if (!std::isnan(temperature) && !std::isnan(co2) && !std::isnan(pressure))
+      this->status_clear_warning();
   });
 }
 
@@ -70,11 +77,14 @@ void EE895Component::write_command_(uint16_t addr, uint16_t reg_cnt) {
 float EE895Component::read_float_() {
   uint16_t crc16_check = 0;
   uint8_t i2c_response[8];
-  this->read(i2c_response, 8);
+  if (this->read(i2c_response, 8) != i2c::ERROR_OK) {
+    this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+    return NAN;
+  }
   crc16_check = (i2c_response[7] << 8) + i2c_response[6];
   if (crc16_check != calc_crc16_(i2c_response, 6)) {
     this->status_set_warning(LOG_STR("CRC check failed"));
-    return 0;
+    return NAN;
   }
   uint32_t x = encode_uint32(i2c_response[4], i2c_response[5], i2c_response[2], i2c_response[3]);
   float value;
