@@ -44,6 +44,8 @@ from tests.component_tests.network import sdkconfig_option
         ("high_perf_ethernet_no_psram.yaml", False, 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
         ("high_perf_ethernet_psram.yaml", False, 7200, 64, 32, None, None),
+        # neither wifi nor ethernet (thread only) with PSRAM guaranteed: no wifi lets lwip use PSRAM
+        ("high_perf_openthread_psram.yaml", False, 65534, 64, 64, None, None),
         # a component request alone, as sendspin makes it
         ("high_perf_wifi_psram_request.yaml", True, 128000, 512, 512, True, 512),
         # `false` with nothing requesting it changes nothing
