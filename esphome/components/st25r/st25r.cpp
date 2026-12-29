@@ -62,11 +62,18 @@ void ST25R::update() {
   if (this->is_failed() || this->state_ != STATE_IDLE)
     return;
 
+  this->tag_found_this_scan_ = false;
+  // Only reset_chip_() writes this register, so another value means the chip lost power or is missing
+  if (this->read_register(ST25R_REG_IO_CONF1) != IO_CONF1_MCU_CLK_OFF &&
+      !this->status_comm_result(this->reset_chip_())) {
+    this->finalize_scan_();
+    return;
+  }
+
   this->enable_loop();
   // The field was off between scans, so every tag in range restarts in the IDLE state and
   // answers the WUPA; a tag left on the reader is found again without needing a HLTA first.
   this->write_register(ST25R_REG_OP_CONTROL, 0xC8);  // en=1, rx_en=1, tx_en=1
-  this->tag_found_this_scan_ = false;
   this->state_ = STATE_FIELD_ON;
   this->last_state_change_ = App.get_loop_component_start_time();
 }
@@ -344,7 +351,7 @@ bool ST25R::reset_chip_() {
     ESP_LOGI(TAG, "VDD: %u mV (sup3V=%s)", vdd_mv, sup3v ? LOG_STR_LITERAL("3.3V") : LOG_STR_LITERAL("5V"));
   }
 
-  this->write_register(ST25R_REG_IO_CONF1, 0x07);
+  this->write_register(ST25R_REG_IO_CONF1, IO_CONF1_MCU_CLK_OFF);
   // SPI pull-downs and the AAT module enabled
   this->write_register(ST25R_REG_IO_CONF2, (sup3v ? 0x80 : 0x00) | 0x18 | 0x20);
   this->write_register_table_(NFCA_PROFILE_RX, std::size(NFCA_PROFILE_RX));
