@@ -1143,8 +1143,12 @@ class WiFiComponent final : public Component {
   uint8_t num_ipv6_addresses_{0};
 #endif
   bool error_from_callback_{false};
+#if defined(USE_RP2) || defined(USE_LIBRETINY)
+  constexpr bool is_scan_driver_filtered_() const { return false; }
+#else
   /// Whether the driver filtered the last scan it accepted.
   bool is_scan_driver_filtered_() const { return this->scan_driver_filtered_; }
+#endif
   /// SSID the driver filters the next scan by, or nullptr for a full scan. Only ESP32 and ESP8266 call it.
   const char *scan_driver_filter_() const;
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "esphome/components/wifi/wifi_component.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "host_hooks.h"
 
@@ -87,6 +88,26 @@ TEST_F(WiFiRoamingBase, LeftoverRoamScanIsNotUsedToConnect) {
   EXPECT_EQ(host_hooks.scans, scans + 1);
   EXPECT_EQ(host_hooks.scan_filter, "");
   EXPECT_EQ(host_hooks.connects, connects);
+}
+
+TEST_F(WiFiRoamingBase, LateRoamResultsAreDroppedWhileTheDriverRefusesScans) {
+  this->wifi_.add_sta(make_ap("guest"));
+  this->connect_(false);
+  host_hooks.scan_finishes = false;
+  this->wifi_.force_roam_check();
+  ASSERT_EQ(host_hooks.scan_filter, "home");
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
+  host_hooks.scan_start_ok = false;
+  this->wifi_.retry_connect();
+  const int scans = host_hooks.scans;
+  host_hooks.scan_done_event = true;
+  LoopBlockingGuard clock{nullptr, nullptr, millis()};
+  this->wifi_.loop();
+
+  // Kept results would mark "home" as visible, and the hidden retry would skip it
+  EXPECT_EQ(host_hooks.scans, scans + 1);
+  EXPECT_TRUE(this->wifi_.get_scan_result().empty());
 }
 
 TEST_F(WiFiRoamingBase, ConnectScanEndsTheRoam) {

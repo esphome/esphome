@@ -1613,6 +1613,9 @@ void WiFiComponent::start_scanning() {
   // A connect scan replaces a roaming scan, which only looks for the current network
   if (this->is_roaming_scan_active())
     this->roaming_state_ = RoamingState::IDLE;
+  // The retry logic would take the networks missing from its results for hidden ones
+  if (this->is_scan_driver_filtered_() && this->sta_.size() > 1)
+    this->release_scan_results_();
   this->scan_retry_slot_ = this->wifi_scan_start_(this->passive_scan_) ? 0 : 1;
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
 }
