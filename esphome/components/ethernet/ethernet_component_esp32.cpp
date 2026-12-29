@@ -11,6 +11,7 @@
 #include <lwip/dns.h>
 #include <cinttypes>
 #include "esp_event.h"
+#include <esp_task.h>
 #if USE_NETWORK_IPV6
 #include <esp_netif_net_stack.h>
 #include <lwip/netif.h>
@@ -174,7 +175,9 @@ void EthernetComponent::loop() {
         this->dump_connect_params_();
         this->status_clear_warning();
 #ifdef USE_ETHERNET_CONNECT_TRIGGER
-        this->connect_trigger_.trigger();
+        // Safe mode skips the setters, so the slots can be null
+        if (this->on_connect_ != nullptr)
+          this->on_connect_();
 #endif
         this->notify_connect_state_listeners_(true);
       } else if (now - this->connect_begin_ > 15000) {
@@ -194,7 +197,8 @@ void EthernetComponent::loop() {
         ESP_LOGI(TAG, "Stopped connection");
         this->state_ = EthernetComponentState::STOPPED;
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-        this->disconnect_trigger_.trigger();
+        if (this->on_disconnect_ != nullptr)
+          this->on_disconnect_();
 #endif
         this->notify_connect_state_listeners_(false);
       } else if (!this->connected_) {
@@ -202,7 +206,8 @@ void EthernetComponent::loop() {
         this->state_ = EthernetComponentState::CONNECTING;
         this->start_connect_();
 #ifdef USE_ETHERNET_DISCONNECT_TRIGGER
-        this->disconnect_trigger_.trigger();
+        if (this->on_disconnect_ != nullptr)
+          this->on_disconnect_();
 #endif
         this->notify_connect_state_listeners_(false);
       } else {
@@ -330,7 +335,8 @@ void EthernetComponent::start_link_detect_() {
     this->link_detected_ = link_up;
     if (rising) {
       ESP_LOGD(TAG, "Link detected while disabled");
-      this->link_detect_trigger_.trigger();
+      if (this->on_link_detected_ != nullptr)
+        this->on_link_detected_();
     }
   });
 }
@@ -390,6 +396,10 @@ void EthernetComponent::ethernet_lazy_init_() {
   // Init MAC and PHY configs to default
   eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
   eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
+#ifdef USE_ESP32_PICOLIBC_STACK_TRIM
+  // IDF's literal 4096 B default is sized for newlib's printf; picolibc needs about 1 KB less per log call
+  mac_config.rx_task_stack_size -= TASK_EXTRA_STACK_SIZE;
+#endif
 
 #ifdef USE_ETHERNET_SPI  // Configure SPI interface and Ethernet driver for specific SPI module
   spi_device_interface_config_t devcfg = {
@@ -868,8 +878,10 @@ void EthernetComponent::eth_event_handler(void *arg, esp_event_base_t event_base
     case ETHERNET_EVENT_CONNECTED:
       event_name = "ETH connected";
       global_eth_component->link_up_.store(true, std::memory_order_relaxed);
-      // For static IP configurations, GOT_IP event may not fire, so notify IP listeners here
-#if defined(USE_ETHERNET_IP_STATE_LISTENERS) && defined(USE_ETHERNET_MANUAL_IP)
+      // Static configurations may never receive GOT_IP, so notify on link-up.
+      // With the setter in DHCP mode, the lease can arrive after this first notification.
+#if defined(USE_ETHERNET_IP_STATE_LISTENERS) && \
+    (defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER))
       global_eth_component->ip_state_pending_.store(1, std::memory_order_release);
       global_eth_component->enable_loop_soon_any_context();
 #endif
@@ -1011,11 +1023,14 @@ void EthernetComponent::start_connect_() {
 
 #if USE_NETWORK_IPV4
   esp_netif_ip_info_t info{};
-#ifdef USE_ETHERNET_MANUAL_IP
-  const ManualIP manual_ip = load_manual_ip();
-  info.ip = manual_ip.static_ip;
-  info.gw = manual_ip.gateway;
-  info.netmask = manual_ip.subnet;
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
+    info.ip = manual_ip.static_ip;
+    info.gw = manual_ip.gateway;
+    info.netmask = manual_ip.subnet;
+  }
 #endif
 
   esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_INIT;
@@ -1033,33 +1048,33 @@ void EthernetComponent::start_connect_() {
   err = esp_netif_set_ip_info(this->eth_netif_, &info);
   ESPHL_ERROR_CHECK(err, "DHCPC set IP info error");
 
-#ifdef USE_ETHERNET_MANUAL_IP
-  // Set DNS through esp_netif so the servers are stored in the netif's own
-  // dns[] array; raw dns_setserver() would be lost when the default-route
-  // arbitration re-applies the default netif's DNS.
-  // Log-only on failure: the link still has a working IP/gateway, so degraded
-  // name resolution does not justify marking the whole component failed.
-  esp_netif_dns_info_t dns{};
-  if (manual_ip.dns1.is_set()) {
-    dns.ip = manual_ip.dns1;
-    err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_MAIN, &dns);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Set main DNS failed: %s", esp_err_to_name(err));
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  if (use_manual_ip) {
+    // Store DNS in the netif so default-route arbitration preserves the servers.
+    // DNS failures do not invalidate an otherwise working IPv4 configuration.
+    esp_netif_dns_info_t dns{};
+    if (manual_ip.dns1.is_set()) {
+      dns.ip = manual_ip.dns1;
+      err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_MAIN, &dns);
+      if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Set main DNS failed: %s", esp_err_to_name(err));
+      }
     }
-  }
-  if (manual_ip.dns2.is_set()) {
-    dns.ip = manual_ip.dns2;
-    err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_BACKUP, &dns);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Set backup DNS failed: %s", esp_err_to_name(err));
+    if (manual_ip.dns2.is_set()) {
+      dns.ip = manual_ip.dns2;
+      err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_BACKUP, &dns);
+      if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Set backup DNS failed: %s", esp_err_to_name(err));
+      }
     }
-  }
-#else
-  err = esp_netif_dhcpc_start(this->eth_netif_);
-  if (err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
-    ESPHL_ERROR_CHECK(err, "DHCPC start error");
-  }
+  } else
 #endif
+  {
+    err = esp_netif_dhcpc_start(this->eth_netif_);
+    if (err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
+      ESPHL_ERROR_CHECK(err, "DHCPC start error");
+    }
+  }
 #endif  // USE_NETWORK_IPV4
 #if USE_NETWORK_IPV6
   // Attempt to create IPv6 link-local address

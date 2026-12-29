@@ -71,20 +71,7 @@ struct MDNSService {
 #endif
 };
 
-class MDNSComponent final : public Component
-#ifdef USE_MDNS_WIFI_LISTENER
-    ,
-                            public wifi::WiFiIPStateListener
-#endif
-#ifdef USE_MDNS_ETHERNET_LISTENER
-    ,
-                            public ethernet::EthernetIPStateListener
-#endif
-#ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
-    ,
-                            public network::ActiveInterfaceListener
-#endif
-{
+class MDNSComponent final : public Component {
  public:
   void setup() override;
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
@@ -146,16 +133,18 @@ class MDNSComponent final : public Component
 #endif
 
 #ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
-  void on_active_interface(network::NetworkInterface interface) override;
-#endif
-
-#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-  void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                   const network::IPAddress &dns2) override;
+  /// Keep the network TXT value on the interface holding the default route; called from codegen.
+  void follow_active_interface(network::NetworkComponent *network) {
+    network->add_active_interface_callback(bind_method<&MDNSComponent::on_active_interface_>(this));
+  }
 #endif
 
  protected:
+#ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
+  void on_active_interface_(network::NetworkInterface interface);
+#endif
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
   /// Arm a fresh MDNS_POLL_WINDOW_MS polling window; re-arming moves the end of the window.
   void start_polling_window_();
   /// Platform-specific: one MDNS.update() pass.

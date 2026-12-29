@@ -24,7 +24,7 @@
 #endif
 
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-#include <esp_coexist.h>
+#include <private/esp_coexist_internal.h>
 #endif
 
 #if defined(USE_WIFI_AP) && defined(USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW)
@@ -73,8 +73,9 @@ void ESP32BLETracker::on_ota_global_state(ota::OTAState state, float progress, u
   } else if ((state == ota::OTA_ERROR || state == ota::OTA_ABORT) && this->scan_continuous_before_ota_) {
     this->scan_continuous_before_ota_ = false;
     this->scan_continuous_ = true;
-    // Do not restart scanning immediately here; allow loop() to
-    // safely restart scanning once the scanner and all clients are idle.
+    // loop() restarts the scan once the scanner and clients are idle; wake it,
+    // since the OTA's scan stop may have finished passes ago.
+    this->state_version_++;
   }
 }
 #endif
@@ -143,6 +144,7 @@ void ESP32BLETracker::loop() {
   //   (which changes scanner state via set_scanner_state_()),
   //   counts.active/disconnecting only change on client state changes, and
   //   ap_active_ changes bump state_version_ at the top of loop()
+  // - OTA error/abort restoring scan_continuous_ bumps state_version_
   //
   // All conditions that affect the logic below are tied to state changes that increment
   // state_version_, so the fast path is safe.
@@ -635,14 +637,13 @@ void ESP32BLETracker::log_unexpected_state_(const char *operation, ScannerState 
 static uint8_t coex_ble_priority_holds = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
+// Calls the scheduler from IDF's private/esp_coexist_internal.h directly, as IDF's own BT controllers do;
+// esp_coex_status_bit_set/clear() only add an argument check, with error strings in DRAM. If IDF renames
+// these, the build fails and the public wrappers are the fallback.
 void coex_ble_priority_acquire() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
-  if (coex_ble_priority_holds++ == 0) {
-    esp_err_t err = esp_coex_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Setting BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (coex_ble_priority_holds++ == 0)
+    coex_schm_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
 #endif
 }
 
@@ -650,13 +651,8 @@ void coex_ble_priority_release() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
   if (coex_ble_priority_holds == 0)
     return;
-  coex_ble_priority_holds--;
-  if (coex_ble_priority_holds == 0) {
-    esp_err_t err = esp_coex_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Clearing BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (--coex_ble_priority_holds == 0)
+    coex_schm_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
 #endif
 }
 #endif

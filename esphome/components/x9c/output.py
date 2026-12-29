@@ -4,7 +4,6 @@ from esphome.components import output
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CS_PIN,
-    CONF_ID,
     CONF_INC_PIN,
     CONF_INITIAL_VALUE,
     CONF_STEP_DELAY,
@@ -37,8 +36,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await output.register_output(var, config)
 
     await cg.add_pin(var.set_cs_pin, config[CONF_CS_PIN])

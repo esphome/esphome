@@ -227,24 +227,34 @@ async def to_code(config):
                 )
             )
 
-    if on_mute := config.get(CONF_ON_MUTE):
-        await automation.build_automation(
-            var.get_mute_trigger(),
+    for key, define, method, args, forwarder in (
+        (
+            CONF_ON_MUTE,
+            "USE_SPEAKER_MEDIA_PLAYER_MUTE_CALLBACK",
+            "add_on_mute_callback",
             [],
-            on_mute,
-        )
-    if on_unmute := config.get(CONF_ON_UNMUTE):
-        await automation.build_automation(
-            var.get_unmute_trigger(),
+            automation.TriggerOnTrueForwarder,
+        ),
+        (
+            CONF_ON_UNMUTE,
+            "USE_SPEAKER_MEDIA_PLAYER_MUTE_CALLBACK",
+            "add_on_mute_callback",
             [],
-            on_unmute,
-        )
-    if on_volume := config.get(CONF_ON_VOLUME):
-        await automation.build_automation(
-            var.get_volume_trigger(),
+            automation.TriggerOnFalseForwarder,
+        ),
+        (
+            CONF_ON_VOLUME,
+            "USE_SPEAKER_MEDIA_PLAYER_VOLUME_CALLBACK",
+            "add_on_volume_callback",
             [(cg.float_, "x")],
-            on_volume,
-        )
+            None,
+        ),
+    ):
+        if (conf := config.get(key)) is not None:
+            cg.add_define(define)
+            await automation.build_callback_automation(
+                var, method, args, conf, forwarder=forwarder
+            )
 
     for file_config in config.get(CONF_FILES, []):
         audio_file.generate_audio_file_code(file_config)

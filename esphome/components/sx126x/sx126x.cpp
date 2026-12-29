@@ -75,7 +75,10 @@ void SX126x::apply_(const RadioEffects &effects) {
     for (auto *listener : this->listeners_) {
       listener->on_packet(packet, effects.rssi, effects.snr);
     }
-    this->packet_trigger_.trigger(packet, effects.rssi, effects.snr);
+#ifdef USE_SX126X_PACKET_TRIGGER
+    if (this->on_packet_ != nullptr)
+      this->on_packet_(packet, effects.rssi, effects.snr);
+#endif
     this->rx_dispatching_ = false;
   }
 }
@@ -230,11 +233,13 @@ void SX126x::dump_config() {
                 "  PA Ramp: %" PRIu16 " us\n"
                 "  Payload Length: %" PRIu8 "\n"
                 "  CRC Enable: %s\n"
-                "  Rx Start: %s",
+                "  Rx Start: %s\n"
+                "  Rx Boosted Gain: %s",
                 this->version_, this->requested_profile_.frequency,
                 SX126xCommands::bandwidth_hz(this->requested_profile_.bandwidth), this->requested_profile_.pa_power,
                 SX126xCommands::ramp_us(this->requested_profile_.pa_ramp), this->requested_profile_.payload_length,
-                TRUEFALSE(this->requested_profile_.crc_enable), TRUEFALSE(this->requested_profile_.rx_start));
+                TRUEFALSE(this->requested_profile_.crc_enable), TRUEFALSE(this->requested_profile_.rx_start),
+                TRUEFALSE(this->requested_profile_.rx_boosted_gain));
   if (this->requested_profile_.modulation == PACKET_TYPE_GFSK) {
     const char *shaping = "NONE";
     if (this->requested_profile_.shaping == GAUSSIAN_BT_0_3) {
@@ -255,6 +260,9 @@ void SX126x::dump_config() {
                   "  Bitrate: %" PRIu32 "b/s",
                   this->requested_profile_.deviation, shaping, this->requested_profile_.preamble_size,
                   this->requested_profile_.preamble_detect, this->requested_profile_.bitrate);
+#ifdef USE_SX126X_CC1101_FRAMING
+    ESP_LOGCONFIG(TAG, "  CC1101 Framing: %s", TRUEFALSE(this->requested_profile_.cc1101_framing));
+#endif
   } else if (this->requested_profile_.modulation == PACKET_TYPE_LORA) {
     const char *cr = "4/8";
     if (this->requested_profile_.coding_rate == LORA_CR_4_5) {

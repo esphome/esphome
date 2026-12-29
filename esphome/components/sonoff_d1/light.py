@@ -31,8 +31,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, id_key=CONF_OUTPUT_ID)
     await uart.register_uart_device(var, config)
     cg.add(var.set_use_rm433_remote(config[CONF_USE_RM433_REMOTE]))
     cg.add(var.set_min_value(config[CONF_MIN_VALUE]))

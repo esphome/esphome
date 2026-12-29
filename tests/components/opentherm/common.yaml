@@ -51,6 +51,7 @@ number:
       name: "Boiler Cooling control signal"
     t_dhw_set:
       name: "Boiler DHW Setpoint"
+      restore_value: true
     max_t_set:
       name: "Boiler Max Setpoint"
     t_room_set:
