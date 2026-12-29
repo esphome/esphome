@@ -1798,7 +1798,8 @@ TEST_F(GreeDebounceSchedulerTest, TransmitDebounceCoalescesAndCancelsOnReceive) 
   EXPECT_EQ(transmitter.send_count, 2U);
   EXPECT_EQ(transmitter.frame(GREE_YAA1FB8)[1], 25 - GREE_TEMP_MIN);
 
-  // Receiving a valid frame cancels a pending debounced transmit
+  // Wait past the self-receive ignore window (PR #24790), then verify a valid receive cancels a pending transmit
+  delay(700);
   device.make_call().set_target_temperature(26.0f).perform();
   const GreeState rx_frame = with_checksum({0x1C, 0x04, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
   ASSERT_TRUE(receive(device, GREE_YAA1FB8, rx_frame));
