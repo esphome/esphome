@@ -512,10 +512,7 @@ GENERIC_SCHEMA = cv.All(
 )
 
 
-def _validate_spi_mode(value: object) -> int:
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise cv.Invalid("SPI mode must be an integer from 0 to 3")
-    return cv.int_range(min=0, max=3)(value)
+_validate_spi_mode = cv.one_of(0, 3, int=True)
 
 
 def _spi_schema(
