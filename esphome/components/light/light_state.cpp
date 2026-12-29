@@ -313,8 +313,8 @@ float LightState::get_shown_color_temperature(const LightColorValues &values, fl
   if (std::isfinite(values.get_color_temperature())) {
     float cold;
     float warm;
-    this->color_temperature_to_cwww(values.get_color_temperature(), min_mireds, max_mireds, &cold, &warm);
-    if (scale > 0.0f && cold * scale == values.get_cold_white() && warm * scale == values.get_warm_white())
+    this->color_temperature_to_cwww(values.get_color_temperature(), min_mireds, max_mireds, &cold, &warm, scale);
+    if (scale > 0.0f && cold == values.get_cold_white() && warm == values.get_warm_white())
       return values.get_color_temperature();
   }
   if (!(scale > 0.0f))
@@ -337,21 +337,11 @@ void LightState::follow_color_temperature_() {
   const float max_mireds = traits.get_max_mireds();
   float cold_white;
   float warm_white;
-  this->color_temperature_to_cwww(this->current_values.get_color_temperature(), min_mireds, max_mireds, &cold_white,
-                                  &warm_white);
   // The channels may be set directly, below full: that scale stays, and so does the output
-  const float scale = this->get_channel_scale();
-  this->current_values.set_cold_white(cold_white * scale);
-  this->current_values.set_warm_white(warm_white * scale);
-}
-
-void LightState::color_temperature_to_cwww(float color_temperature, float min_mireds, float max_mireds,
-                                           float *cold_white, float *warm_white) const {
-  const float ww_fraction = (clamp(color_temperature, min_mireds, max_mireds) - min_mireds) / (max_mireds - min_mireds);
-  const float cw_fraction = 1.0f - ww_fraction;
-  const float max_cw_ww = std::max(ww_fraction, cw_fraction);
-  *cold_white = this->gamma_uncorrect_lut(cw_fraction / max_cw_ww);
-  *warm_white = this->gamma_uncorrect_lut(ww_fraction / max_cw_ww);
+  this->color_temperature_to_cwww(this->current_values.get_color_temperature(), min_mireds, max_mireds, &cold_white,
+                                  &warm_white, this->get_channel_scale());
+  this->current_values.set_cold_white(cold_white);
+  this->current_values.set_warm_white(warm_white);
 }
 #endif
 

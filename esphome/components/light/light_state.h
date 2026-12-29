@@ -141,11 +141,6 @@ class LightState : public EntityBase, public Component {
   void stop_move();
   /// Whether a move of this kind is running.
   bool is_moving(LightMoveKind kind) const { return this->move_ == kind; }
-  /// The cold and warm white levels for a color temperature: the stronger one at full level, gamma-uncorrected like
-  /// every other channel value. The formula of LightCall::transform_parameters_(), which keeps its own copy so that
-  /// builds without light.move do not pay for a call.
-  void color_temperature_to_cwww(float color_temperature, float min_mireds, float max_mireds, float *cold_white,
-                                 float *warm_white) const;
 #endif
 
   // ========== INTERNAL METHODS ==========
@@ -278,6 +273,18 @@ class LightState : public EntityBase, public Component {
   float gamma_correct_lut(float value) const { return value; }
   float gamma_uncorrect_lut(float value) const { return value; }
 #endif  // USE_LIGHT_GAMMA_LUT
+
+  /// The cold and warm white levels for a color temperature: the stronger one at `scale`, gamma-uncorrected like every
+  /// other channel value. Inline, so a build without light.move pays for no call.
+  void color_temperature_to_cwww(float color_temperature, float min_mireds, float max_mireds, float *cold_white,
+                                 float *warm_white, float scale = 1.0f) const {
+    const float ww_fraction =
+        (clamp(color_temperature, min_mireds, max_mireds) - min_mireds) / (max_mireds - min_mireds);
+    const float cw_fraction = 1.0f - ww_fraction;
+    const float max_cw_ww = std::max(ww_fraction, cw_fraction);
+    *cold_white = this->gamma_uncorrect_lut(cw_fraction / max_cw_ww) * scale;
+    *warm_white = this->gamma_uncorrect_lut(ww_fraction / max_cw_ww) * scale;
+  }
 
   /// Set the callback that resolves the boot-time state, called once during setup then
   /// cleared. `restored` is true only when a persisted state actually loaded, in which

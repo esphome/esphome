@@ -244,12 +244,12 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
     float cold_white;
     float warm_white;
     // The start too, or a stop before the first frame keeps the dip
-    state->color_temperature_to_cwww(from, min_mireds, max_mireds, &cold_white, &warm_white);
-    start.set_cold_white(cold_white * scale);
-    start.set_warm_white(warm_white * scale);
+    state->color_temperature_to_cwww(from, min_mireds, max_mireds, &cold_white, &warm_white, scale);
+    start.set_cold_white(cold_white);
+    start.set_warm_white(warm_white);
     if (scale < 1.0f) {
-      state->color_temperature_to_cwww(target, min_mireds, max_mireds, &cold_white, &warm_white);
-      call.set_color_mode(mode).set_cold_white(cold_white * scale).set_warm_white(warm_white * scale);
+      state->color_temperature_to_cwww(target, min_mireds, max_mireds, &cold_white, &warm_white, scale);
+      call.set_color_mode(mode).set_cold_white(cold_white).set_warm_white(warm_white);
     }
   }
   move_to(state, call, start, LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE, from, target, max_mireds - min_mireds,
