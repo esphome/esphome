@@ -110,7 +110,8 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   // (default timeout) to complete the join - this is required because the LwipIntfDev netif
   // setup depends on begin() succeeding. beginNoBlock() skips the outer wait loop, saving
   // up to 20 additional seconds of blocking per attempt.
-  auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str());
+  auto ret =
+      WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.has_bssid() ? ap.get_bssid().data() : nullptr);
   return ret != WL_IDLE_STATUS;
 }
 
@@ -313,7 +314,8 @@ network::IPAddress WiFiComponent::wifi_dns_ip_(int num) {
 bool WiFiComponent::wifi_loop_() {
   // Handle scan completion
   // An OTA hold keeps a finished scan in STA_SCANNING; report it once
-  if (this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING && !this->scan_done_ && !cyw43_wifi_scan_active(&cyw43_state)) {
+  if ((this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING || this->is_roaming_scan_active()) && !this->scan_done_ &&
+      !cyw43_wifi_scan_active(&cyw43_state)) {
     this->scan_done_ = true;
     bool needs_full = this->needs_full_scan_results_();
     ESP_LOGV(TAG, "Scan complete: %zu found, %zu stored%s", s_scan_result_count, this->scan_result_.size(),
