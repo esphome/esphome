@@ -48,19 +48,14 @@ class FakeBMP3XX final : public BMP3XXComponent {
 struct Fixture {
   FakeBMP3XX sensor;
 
-  Fixture() {
-    static char name[] = "test_bmp3xx_base";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
-    this->sensor.setup();
-  }
+  Fixture() { this->sensor.setup(); }
 
   ~Fixture() {
     // Run a pending read while the sensor is alive; App outlives each test
     this->run_scheduled_read();
   }
 
-  // The read is scheduled after the measurement time, about 6 ms here; the host scheduler uses the real clock
+  // The read is scheduled after the measurement time, about 6 ms here
   void run_scheduled_read() {
     delay(20);
     App.scheduler.call(millis());

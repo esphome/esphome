@@ -3,6 +3,7 @@
 
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/host/preferences.h"
@@ -18,6 +19,7 @@
 
 // Compile the ESP32-only player in this translation unit against the FreeRTOS queue double in __sdk.
 #define USE_ESP32
+#define USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise production code with the host FreeRTOS double.
 #include "esphome/components/speaker_source/speaker_source_media_player.cpp"
 
@@ -39,12 +41,13 @@ class FakeSource : public media_source::MediaSource {
     if (command == MediaSourceCommand::STOP && this->idle_on_stop)
       this->set_state_(MediaSourceState::IDLE);
   }
-  bool can_handle(const std::string &uri) const override { return true; }
+  bool can_handle(const std::string &uri) const override { return this->handles_uris; }
   bool has_internal_playlist() const override { return this->internal_playlist; }
   void report(MediaSourceState state) { this->set_state_(state); }
 
   std::vector<std::string> played;
   std::vector<MediaSourceCommand> commands;
+  bool handles_uris{true};
   bool idle_on_stop{false};
   bool internal_playlist{false};
 };
@@ -64,10 +67,12 @@ class FakeSpeaker : public speaker::Speaker {
       this->state_ = speaker::STATE_IDLE;
     }
   }
-  bool has_buffered_data() const override { return false; }
+  bool has_buffered_data() const override { return this->buffered; }
+  void report_played() { this->audio_output_callback_(480, 0); }
 
   int stops{0};
   bool supports_idle{false};
+  bool buffered{false};
 };
 
 class SpeakerSourceStop : public ::testing::Test {
@@ -240,6 +245,64 @@ TEST_F(SpeakerSourceStop, NaturalEndKeepsAnIdleSpeakerRunning) {
   EXPECT_EQ(this->source_.played, (std::vector<std::string>{"http://a", "http://b"}));
 }
 
+TEST_F(SpeakerSourceStop, StopBeforeTheSpeakerPlaysDropsItsAudio) {
+  this->speaker_.supports_idle = true;
+  for (bool idle_on_stop : {false, true}) {
+    SCOPED_TRACE(idle_on_stop ? "IDLE during STOP" : "IDLE after STOP");
+    this->source_.idle_on_stop = idle_on_stop;
+    this->play("http://a");
+    this->report(MediaSourceState::PLAYING);
+    // The speaker holds audio that it can't play yet, for example while the mixer waits for memory
+    this->speaker_.start();
+    this->speaker_.buffered = true;
+
+    this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+    if (!idle_on_stop)
+      this->report(MediaSourceState::IDLE);
+    EXPECT_TRUE(this->speaker_.is_stopped());
+    this->speaker_.buffered = false;
+  }
+}
+
+TEST_F(SpeakerSourceStop, StopAfterAnUnplayedTrackEndedDropsItsAudio) {
+  this->speaker_.supports_idle = true;
+  this->play("http://a");
+  this->report(MediaSourceState::PLAYING);
+  this->speaker_.start();
+  this->speaker_.buffered = true;
+
+  // The whole track fits in the buffer, and it still plays if nothing stops it
+  this->report(MediaSourceState::IDLE);
+  EXPECT_TRUE(this->speaker_.is_running());
+
+  this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+  EXPECT_TRUE(this->speaker_.is_stopped());
+}
+
+TEST_F(SpeakerSourceStop, StopDuringPlaybackKeepsTheSpeakerRunning) {
+  this->speaker_.supports_idle = true;
+  this->play("http://a");
+  this->report(MediaSourceState::PLAYING);
+  this->speaker_.start();
+  this->speaker_.report_played();
+
+  this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+  this->report(MediaSourceState::IDLE);
+  EXPECT_TRUE(this->speaker_.is_played_out());
+  EXPECT_EQ(this->speaker_.stops, 0);
+
+  // After a restart the speaker has to play again before a stop leaves it running
+  this->speaker_.stop();
+  this->play("http://b");
+  this->report(MediaSourceState::PLAYING);
+  const uint8_t data[4]{};
+  this->source_.write_output(data, sizeof(data), 0, this->speaker_.get_audio_stream_info());
+  this->speaker_.start();
+  this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+  this->report(MediaSourceState::IDLE);
+  EXPECT_TRUE(this->speaker_.is_stopped());
+}
+
 /// Adds an announcement pipeline with its own speaker and an announcement volume
 class SpeakerSourceAnnouncement : public SpeakerSourceStop {
  protected:
@@ -278,6 +341,37 @@ TEST_F(SpeakerSourceAnnouncement, VolumeReturnsWhenTheAnnouncementSpeakerGoesIdl
   EXPECT_FLOAT_EQ(this->ann_speaker_.get_volume(), media_volume);
 }
 
+TEST_F(SpeakerSourceAnnouncement, StateStaysAnnouncingUntilTheSpeakerPlayedOut) {
+  this->announce("http://ann");
+  this->report_announcement(MediaSourceState::PLAYING);
+  this->ann_speaker_.start();
+  ASSERT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+
+  // The source is done, but the end of the announcement is still in the speaker's buffer
+  this->ann_speaker_.buffered = true;
+  this->report_announcement(MediaSourceState::IDLE);
+  EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+
+  this->ann_speaker_.buffered = false;
+  this->run_loop();
+  EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_IDLE);
+}
+
+TEST_F(SpeakerSourceAnnouncement, StateStaysAnnouncingWhenTheNextAnnouncementIsQueued) {
+  this->announce("http://a");
+  this->report_announcement(MediaSourceState::PLAYING);
+  ASSERT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+  int state_changes = 0;
+  this->player_.add_on_state_callback([&state_changes](media_player::MediaPlayerState /*state*/) { state_changes++; });
+
+  // The announcement ends, and the next one arrives before the player's loop runs
+  this->ann_source_.report(MediaSourceState::IDLE);
+  this->announce("http://b");
+  EXPECT_EQ(state_changes, 0);
+  EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+  EXPECT_EQ(this->ann_source_.played, (std::vector<std::string>{"http://a", "http://b"}));
+}
+
 TEST_F(SpeakerSourceAnnouncement, IdleMediaSpeakerDoesNotCountAsPlaying) {
   this->play("http://a");
   this->report(MediaSourceState::PLAYING);
@@ -288,6 +382,33 @@ TEST_F(SpeakerSourceAnnouncement, IdleMediaSpeakerDoesNotCountAsPlaying) {
   // Nothing is audible, so the announcement uses its own volume
   this->announce("http://ann");
   EXPECT_FLOAT_EQ(this->ann_speaker_.get_volume(), ANNOUNCEMENT_VOLUME);
+}
+
+TEST_F(SpeakerSourceAnnouncement, StopOfOnePipelineKeepsTheAudioOfTheOther) {
+  for (bool stop_announcement : {false, true}) {
+    SCOPED_TRACE(stop_announcement ? "stop the announcement" : "stop the media");
+    this->play("http://a");
+    this->report(MediaSourceState::PLAYING);
+    this->announce("http://ann");
+    this->report_announcement(MediaSourceState::PLAYING);
+    // Neither speaker can play yet
+    this->speaker_.start();
+    this->ann_speaker_.start();
+
+    this->player_.make_call()
+        .set_command(media_player::MEDIA_PLAYER_COMMAND_STOP)
+        .set_announcement(stop_announcement)
+        .perform();
+    this->run_loop();
+    (stop_announcement ? this->ann_source_ : this->source_).report(MediaSourceState::IDLE);
+    this->run_loop();
+    EXPECT_EQ(this->speaker_.is_stopped(), !stop_announcement);
+    EXPECT_EQ(this->ann_speaker_.is_stopped(), stop_announcement);
+
+    // Leave both pipelines idle for the next case
+    this->report(MediaSourceState::IDLE);
+    this->report_announcement(MediaSourceState::IDLE);
+  }
 }
 
 TEST_F(SpeakerSourceStop, SourceErrorIsLoggedOnce) {
@@ -318,6 +439,92 @@ TEST_F(SpeakerSourceStop, SourceErrorIsLoggedOnce) {
     this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
     this->report(MediaSourceState::IDLE);
   }
+}
+
+/// Enables on/off and records the states the player publishes
+class SpeakerSourceOnOff : public SpeakerSourceAnnouncement {
+ protected:
+  void SetUp() override {
+    this->player_.set_on_off_enabled(true);
+    SpeakerSourceAnnouncement::SetUp();
+    this->source_.idle_on_stop = true;
+    this->ann_source_.idle_on_stop = true;
+    this->player_.add_on_state_callback([this](media_player::MediaPlayerState state) {
+      this->states_.emplace_back(media_player::media_player_state_to_string(state));
+      if (this->turn_off_on_idle_ && state == media_player::MEDIA_PLAYER_STATE_IDLE)
+        this->player_.make_call().set_command(media_player::MEDIA_PLAYER_COMMAND_TURN_OFF).perform();
+    });
+  }
+  /// The states published since the last call
+  std::vector<std::string> take_states() { return std::exchange(this->states_, {}); }
+
+  std::vector<std::string> states_;
+  bool turn_off_on_idle_{false};
+};
+
+TEST_F(SpeakerSourceOnOff, PlaybackFromOffIsNotIdleBeforeItStarts) {
+  using States = std::vector<std::string>;
+  ASSERT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_OFF);
+
+  this->play("http://a");
+  EXPECT_EQ(this->take_states(), (States{"ON"}));
+  this->report(MediaSourceState::PLAYING);
+  EXPECT_EQ(this->take_states(), (States{"PLAYING"}));
+  this->report(MediaSourceState::IDLE);
+  EXPECT_EQ(this->take_states(), (States{"IDLE"}));
+  this->command(media_player::MEDIA_PLAYER_COMMAND_TURN_OFF);
+  EXPECT_EQ(this->take_states(), (States{"OFF"}));
+
+  this->announce("http://ann");
+  EXPECT_EQ(this->take_states(), (States{"ON"}));
+  this->report_announcement(MediaSourceState::PLAYING);
+  EXPECT_EQ(this->take_states(), (States{"ANNOUNCING"}));
+  this->report_announcement(MediaSourceState::IDLE);
+  EXPECT_EQ(this->take_states(), (States{"IDLE"}));
+}
+
+TEST_F(SpeakerSourceOnOff, TurningOffOnIdleLetsPlaybackFinish) {
+  this->turn_off_on_idle_ = true;
+  // More than once: a turn-off left over from the previous playback must not stop the next one
+  for (int i = 0; i < 2; i++) {
+    SCOPED_TRACE(i);
+    // Turning off stops both sources, so each playback starts with nothing recorded
+    this->source_.commands.clear();
+    this->play("http://a");
+    this->report(MediaSourceState::PLAYING);
+    EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_PLAYING);
+    EXPECT_TRUE(this->source_.commands.empty());
+    this->report(MediaSourceState::IDLE);
+    EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_OFF);
+
+    this->ann_source_.commands.clear();
+    this->announce("http://ann");
+    this->report_announcement(MediaSourceState::PLAYING);
+    EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_ANNOUNCING);
+    EXPECT_TRUE(this->ann_source_.commands.empty());
+    this->report_announcement(MediaSourceState::IDLE);
+    EXPECT_EQ(this->player_.state, media_player::MEDIA_PLAYER_STATE_OFF);
+  }
+}
+
+TEST_F(SpeakerSourceOnOff, GoesIdleWhenNothingStarts) {
+  // Turned on without a request
+  this->command(media_player::MEDIA_PLAYER_COMMAND_TURN_ON);
+  EXPECT_EQ(this->take_states(), (std::vector<std::string>{"ON", "IDLE"}));
+  this->command(media_player::MEDIA_PLAYER_COMMAND_TURN_OFF);
+  this->take_states();
+
+  // The source cannot open the request
+  this->play("http://a");
+  this->report(MediaSourceState::ERROR);
+  EXPECT_EQ(this->take_states(), (std::vector<std::string>{"ON", "IDLE"}));
+  this->command(media_player::MEDIA_PLAYER_COMMAND_TURN_OFF);
+  this->take_states();
+
+  // No source can handle the request
+  this->source_.handles_uris = false;
+  this->play("http://a");
+  EXPECT_EQ(this->take_states(), (std::vector<std::string>{"ON", "IDLE"}));
 }
 
 }  // namespace esphome::speaker_source::testing

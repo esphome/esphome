@@ -4,11 +4,12 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/components/spi/spi.h"
-#include "esphome/core/automation.h"
 #include "cc1101defs.h"
 #include <vector>
 
 namespace esphome::cc1101 {
+
+static constexpr size_t CC1101_MAX_PACKET_SIZE = 63;  // the 64 byte FIFO also holds the length byte
 
 enum class CC1101Error { NONE = 0, TIMEOUT, PARAMS, CRC_ERROR, FIFO_OVERFLOW, PLL_LOCK };
 using packet_length_func_t = int32_t (*)(const std::vector<uint8_t> &);
@@ -100,8 +101,14 @@ class CC1101Component final : public Component,
     return this->transmit_packet(packet.data(), packet.size());
   }
   CC1101Error transmit_packet(const uint8_t *data, size_t len);
+  /// True from the sync word of a packet until loop() has read it. Only in packet mode, for packets that fit the FIFO.
+  bool is_receiving();
   void register_listener(CC1101Listener *listener) { this->listeners_.push_back(listener); }
-  Trigger<std::vector<uint8_t>, float, float, uint8_t> *get_packet_trigger() { return &this->packet_trigger_; }
+#ifdef USE_CC1101_PACKET_TRIGGER
+  // Runs the on_packet automation after the listeners
+  using PacketCallback = void (*)(const std::vector<uint8_t> &, const float &, const float &, const uint8_t &);
+  void set_on_packet(PacketCallback callback) { this->on_packet_ = callback; }
+#endif
 
  protected:
   uint16_t chip_id_{0};
@@ -134,7 +141,9 @@ class CC1101Component final : public Component,
   void finish_long_packet_();
   void maybe_switch_long_packet_to_fixed_();
 #endif
-  Trigger<std::vector<uint8_t>, float, float, uint8_t> packet_trigger_;
+#ifdef USE_CC1101_PACKET_TRIGGER
+  PacketCallback on_packet_{nullptr};
+#endif
   std::vector<uint8_t> packet_;
   std::vector<CC1101Listener *> listeners_;
 #ifdef USE_CC1101_LONG_PACKET

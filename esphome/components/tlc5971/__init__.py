@@ -33,10 +33,9 @@ async def to_code(config: ConfigType) -> None:
         cg.uint16,
         config[CONF_NUM_CHIPS] * TLC5971.static_("N_CHANNELS_PER_CHIP"),
     )
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    await cg.new_component(
+        config,
         await cg.gpio_pin_expression(config[CONF_DATA_PIN]),
         await cg.gpio_pin_expression(config[CONF_CLOCK_PIN]),
         pwm_amounts,
     )
-    await cg.register_component(var, config)

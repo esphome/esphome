@@ -28,7 +28,10 @@ template<typename V1, typename V2> void EPaperSticky<V1, V2>::setup() {
   chosen->set_dc_pin(this->dc_pin_);
   chosen->set_reset_pin(this->reset_pin_);
   chosen->set_busy_pin(this->busy_pin_);
-  chosen->set_enable_pins(this->enable_pins_);
+#if EPAPER_SPI_ENABLE_PIN_COUNT > 0
+  for (auto *pin : this->enable_pins_)
+    chosen->register_enable_pin(pin);
+#endif
   chosen->set_reset_duration(this->reset_duration_);
   chosen->set_full_update_every(this->full_update_every_);
   // Only for its configuration dump: this display's interval runs the updates

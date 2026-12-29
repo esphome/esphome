@@ -761,6 +761,11 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
+def request_client_mtu() -> None:
+    """Compile in BLEServer::get_client_mtu() and per-client ATT MTU tracking."""
+    cg.add_define("USE_ESP32_BLE_SERVER_CLIENT_MTU")
+
+
 def _uses_security(config: ConfigType) -> bool:
     """Whether the server config needs the GAP security handler."""
     if (
@@ -787,9 +792,7 @@ async def to_code(config):
     esp32_ble.register_bt_logger(BTLoggers.GATT, BTLoggers.SMP)
     cg.add_define("USE_ESP32_BLE_UUID")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     parent = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
     esp32_ble.register_gatts_event_handler(parent, var)
