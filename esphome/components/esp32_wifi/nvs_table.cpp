@@ -5,6 +5,7 @@
 
 #include <esp_private/wifi_os_adapter.h>
 
+#include <cstddef>
 #include <cstring>
 #include <iterator>
 
@@ -24,10 +25,13 @@ namespace esphome::esp32_wifi {
 
 ESPHOME_LOG_TAG(TAG, "esp32_wifi");
 
-// What follows a key in RAM is unrelated: the driver copies 32 bytes whatever the length
+// The driver copies 32 bytes per key, so what follows the name in RAM is unrelated. The rest, padding included, is
+// zeroed before it is filled.
 static bool same_entry(const NvsEntry &a, const NvsEntry &b) {
-  return strncmp(a.key, b.key, sizeof(a.key)) == 0 && a.id == b.id && a.type == b.type && a.len == b.len &&
-         a.min == b.min && a.max == b.max && a.default_value == b.default_value && a.value == b.value;
+  static constexpr size_t REST = offsetof(NvsEntry, id);
+  return strncmp(a.key, b.key, sizeof(a.key)) == 0 &&
+         memcmp(reinterpret_cast<const uint8_t *>(&a) + REST, reinterpret_cast<const uint8_t *>(&b) + REST,
+                sizeof(NvsEntry) - REST) == 0;
 }
 
 /// Let the driver read its settings table from flash and free its copy in RAM.
@@ -35,20 +39,21 @@ static void use_flash_table() {
   const NvsEntry *&table = _esphome_wifi_nvs_cfg_start;
   if (table == NVS_TABLE)
     return;
-  size_t entry = 0;
-  // Any other size means that the fragment matched something else
-  if (reinterpret_cast<uintptr_t>(&_esphome_wifi_nvs_cfg_end) - reinterpret_cast<uintptr_t>(&table) == sizeof(void *)) {
-    while (entry != std::size(NVS_TABLE) && same_entry(table[entry], NVS_TABLE[entry]))
-      entry++;
-  }
-  if (entry != std::size(NVS_TABLE)) {
-    ESP_LOGW(TAG, "Wi-Fi settings table stays in RAM, entry %zu differs", entry);
+  // -1: the fragment did not match exactly the pointer
+  int entry =
+      reinterpret_cast<uintptr_t>(&_esphome_wifi_nvs_cfg_end) - reinterpret_cast<uintptr_t>(&table) == sizeof(void *)
+          ? 0
+          : -1;
+  while (entry >= 0 && entry != std::ssize(NVS_TABLE) && same_entry(table[entry], NVS_TABLE[entry]))
+    entry++;
+  if (entry != std::ssize(NVS_TABLE)) {
+    ESP_LOGW(TAG, "Settings table stays in RAM (entry %d)", entry);
     return;
   }
   const NvsEntry *ram_table = table;
   table = NVS_TABLE;
   g_wifi_osi_funcs._free(const_cast<NvsEntry *>(ram_table));
-  ESP_LOGV(TAG, "Wi-Fi settings table is in flash");
+  ESP_LOGV(TAG, "Settings table is in flash");
 }
 
 extern "C" {

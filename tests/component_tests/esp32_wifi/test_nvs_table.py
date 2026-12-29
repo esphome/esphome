@@ -35,7 +35,7 @@ def test_table_belongs_to_recommended_idf() -> None:
         pytest.param("esp32c3", "esp-idf", "esp-idf", ESPNOW, True, id="espnow"),
         pytest.param("esp32c3", "esp-idf", "esp-idf", WIFI + ESPNOW, True, id="both"),
         pytest.param("esp32c3", "esp-idf", "platformio", WIFI, False, id="platformio"),
-        pytest.param("esp32c3", "arduino", "esp-idf", WIFI, False, id="arduino"),
+        pytest.param("esp32c3", "arduino", "esp-idf", WIFI, True, id="arduino"),
         pytest.param("esp32", "esp-idf", "esp-idf", WIFI, False, id="esp32"),
         pytest.param("esp32c6", "esp-idf", "esp-idf", WIFI, False, id="esp32c6"),
         pytest.param(

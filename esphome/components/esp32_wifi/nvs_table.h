@@ -6,9 +6,6 @@
 
 #include <cstdint>
 
-// The current value of every setting, in the Wi-Fi driver
-extern "C" uint8_t s_wifi_nvs[];  // NOLINT(readability-identifier-naming)
-
 namespace esphome::esp32_wifi {
 
 /// One setting as the driver lays it out: its name in the preferences, limits, default and where its value is.

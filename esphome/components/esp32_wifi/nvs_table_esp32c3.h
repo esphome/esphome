@@ -9,10 +9,13 @@
 
 #include <sdkconfig.h>
 
+// The current value of every setting, in the Wi-Fi driver
+extern "C" uint8_t s_wifi_nvs[1484];  // NOLINT(readability-identifier-naming)
+
 namespace esphome::esp32_wifi {
 
 // clang-format off
-static const NvsEntry NVS_TABLE[] = {
+static constexpr NvsEntry NVS_TABLE[] = {
 #ifdef CONFIG_ESP_WIFI_SOFTAP_SUPPORT
     {"opmode", 0, 0, 1, 0, 4, 2, s_wifi_nvs + 0},
 #else

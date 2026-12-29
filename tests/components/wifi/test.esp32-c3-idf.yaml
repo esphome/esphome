@@ -1,2 +1,2 @@
 packages:
-  - !include common.yaml
+  wifi: !include common.yaml
