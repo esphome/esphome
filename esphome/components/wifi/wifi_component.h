@@ -506,7 +506,7 @@ class WiFiComponent final : public Component {
   void disable();
   bool is_disabled() { return this->state_ == WIFI_COMPONENT_STATE_DISABLED; }
   void start_scanning();
-  void check_scanning_finished();
+  void check_scanning_finished(uint32_t now);
   void start_connecting(const WiFiAP &ap);
   // Backward compatibility overload - ignores 'two' parameter
   void start_connecting(const WiFiAP &ap, bool /* two */) { this->start_connecting(ap); }
@@ -690,6 +690,10 @@ class WiFiComponent final : public Component {
     this->add_power_save_callback(bind_method<&WiFiPowerSaveListener::on_wifi_power_save>(listener));
   }
 #endif  // USE_WIFI_POWER_SAVE_LISTENERS
+#ifdef USE_WIFI_AP_START_LISTENERS
+  /// Add a callback run from loop() once the AP is up; needs wifi.request_ap_start_listener() in to_code.
+  template<typename F> void add_ap_start_callback(F &&cb) { this->ap_start_callbacks_.add(std::forward<F>(cb)); }
+#endif  // USE_WIFI_AP_START_LISTENERS
 
 #ifdef USE_WIFI_RUNTIME_POWER_SAVE
   /** Request high-performance mode (no power saving) for improved WiFi latency.
@@ -830,8 +834,6 @@ class WiFiComponent final : public Component {
   void log_and_adjust_priority_for_failed_connect_();
   /// Clear all BSSID priority penalties after successful connection (stale after disconnect)
   void clear_all_bssid_priorities_();
-  /// Clear BSSID priority tracking if all priorities are at minimum (saves memory)
-  void clear_priorities_if_all_min_();
   /// Advance to next target (AP/SSID) within current phase, or increment retry counter
   /// Called when staying in the same phase after a failed connection attempt
   void advance_to_next_target_or_increment_retry_();
@@ -1041,6 +1043,9 @@ class WiFiComponent final : public Component {
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
   StaticCallbackManager<ESPHOME_WIFI_POWER_SAVE_LISTENERS, void(WiFiPowerSaveMode)> power_save_callbacks_;
 #endif
+#ifdef USE_WIFI_AP_START_LISTENERS
+  StaticCallbackManager<ESPHOME_WIFI_AP_START_LISTENERS, void()> ap_start_callbacks_;
+#endif
   ESPPreferenceObject pref_;
 #ifdef USE_WIFI_FAST_CONNECT
   ESPPreferenceObject fast_connect_pref_;
@@ -1133,6 +1138,8 @@ class WiFiComponent final : public Component {
   // int8_t limits to 127 APs (enforced in __init__.py via MAX_WIFI_NETWORKS)
   int8_t selected_sta_index_{-1};
   uint8_t roaming_attempts_{0};
+  // While the driver refuses the scan: the interval since action_started_ of the next ask, else 0
+  uint8_t scan_retry_slot_{0};
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
   // Count of active roaming-suppression requests. Incremented/decremented from any task
   // (e.g. audio playback), read in loop(). Roaming scans are paused while non-zero.
@@ -1195,7 +1202,7 @@ class WiFiComponent final : public Component {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
   bool handled_connected_state_{false};
 #endif
-#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER)
+#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER) || defined(USE_WIFI_AP_START_LISTENERS)
   bool handled_ap_state_{false};
 #endif
   bool scan_done_{false};

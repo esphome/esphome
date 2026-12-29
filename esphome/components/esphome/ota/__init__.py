@@ -1,6 +1,7 @@
 import logging
 
 import esphome.codegen as cg
+from esphome.components import api
 from esphome.components.noise import (
     ENCRYPTION_SCHEMA,
     new_psk_progmem,
@@ -11,6 +12,7 @@ from esphome.components.ota import (
     BASE_OTA_SCHEMA,
     DOMAIN as OTA_DOMAIN,
     OTAComponent,
+    ota_ns,
     ota_to_code,
 )
 from esphome.config_helpers import (
@@ -355,6 +357,18 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
 )
 
 
+def unprotected_ota_configured() -> bool:
+    """True when an esphome OTA accepts firmware with neither a password nor an encryption key."""
+    if api.encryption_configured():
+        return False  # the api key also guards OTA uploads
+    return any(
+        conf.get(CONF_PLATFORM) == DOMAIN
+        and CONF_PASSWORD not in conf
+        and CONF_ENCRYPTION not in conf
+        for conf in CORE.config.get(OTA_DOMAIN) or []
+    )
+
+
 def enable_deflate() -> None:
     """Compile the on-the-fly inflater for compressed uploads."""
     cg.add_define("USE_OTA_DEFLATE")
@@ -380,6 +394,8 @@ async def to_code(config: ConfigType) -> None:
 
     if config.get(CONF_ALLOW_PARTITION_ACCESS):
         cg.add_define("USE_OTA_PARTITIONS")
+        # Before App.setup(), so other tasks only read the cache
+        cg.add(ota_ns.prime_running_app_position())
 
     # ESP8266 and RP2040 inflate gzip at reboot; the rest inflate on the fly
     if not (CORE.is_esp8266 or CORE.is_rp2):

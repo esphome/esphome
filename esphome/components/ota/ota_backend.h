@@ -94,6 +94,12 @@ constexpr size_t next_erase_end(size_t write_end, size_t partition_size) {
   return rounded < partition_size ? rounded : partition_size;
 }
 
+/// True if [a_offset, a_offset + a_size) and [b_offset, b_offset + b_size) share at least one byte.
+constexpr bool ranges_overlap(uint32_t a_offset, uint32_t a_size, uint32_t b_offset, uint32_t b_size) {
+  return a_size != 0 && b_size != 0 &&
+         (a_offset >= b_offset ? a_offset - b_offset < b_size : b_offset - a_offset < a_size);
+}
+
 enum OTAState {
   OTA_COMPLETED = 0,
   OTA_STARTED,

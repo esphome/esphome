@@ -15,17 +15,18 @@ static const uint8_t BL0940_REG_SOFT_RESET = 0x19;
 static const uint8_t BL0940_REG_USR_WRPROT = 0x1A;
 static const uint8_t BL0940_REG_TPS_CTRL = 0x1B;
 
-static const uint8_t BL0940_INIT[5][5] = {
+// Register address and data (low byte first); the checksum covers the write command, so it is added when sent
+static const uint8_t BL0940_INIT[5][4] = {
     // Reset to default
-    {BL0940_REG_SOFT_RESET, 0x5A, 0x5A, 0x5A, 0x38},
+    {BL0940_REG_SOFT_RESET, 0x5A, 0x5A, 0x5A},
     // Enable User Operation Write
-    {BL0940_REG_USR_WRPROT, 0x55, 0x00, 0x00, 0xF0},
+    {BL0940_REG_USR_WRPROT, 0x55, 0x00, 0x00},
     // 0x0100 = CF_UNABLE energy pulse, AC_FREQ_SEL 50Hz, RMS_UPDATE_SEL 800mS
-    {BL0940_REG_MODE, 0x00, 0x10, 0x00, 0x37},
+    {BL0940_REG_MODE, 0x00, 0x10, 0x00},
     // 0x47FF = Over-current and leakage alarm on, Automatic temperature measurement, Interval 100mS
-    {BL0940_REG_TPS_CTRL, 0xFF, 0x47, 0x00, 0xFE},
+    {BL0940_REG_TPS_CTRL, 0xFF, 0x47, 0x00},
     // 0x181C = Half cycle, Fast RMS threshold 6172
-    {BL0940_REG_I_FAST_RMS_CTRL, 0x1C, 0x18, 0x00, 0x1B}};
+    {BL0940_REG_I_FAST_RMS_CTRL, 0x1C, 0x18, 0x00}};
 
 void BL0940::loop() {
   DataPacket buffer;
@@ -88,8 +89,10 @@ void BL0940::setup() {
   this->energy_reference_cal_ = this->energy_reference_;
 #endif
 
-  for (auto *i : BL0940_INIT) {
-    this->write_byte(this->write_command_), this->write_array(i, 5);
+  for (const auto *i : BL0940_INIT) {
+    uint8_t frame[6] = {this->write_command_, i[0], i[1], i[2], i[3]};
+    frame[5] = sum_bytes(frame, 5) ^ 0xFF;
+    this->write_array(frame, sizeof(frame));
     delay(1);
   }
   this->flush();
