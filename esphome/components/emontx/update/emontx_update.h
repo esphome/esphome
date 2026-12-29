@@ -135,7 +135,6 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
   const char *source_url_{nullptr};  // literal from codegen
   uint32_t bootloader_timeout_{0};
   uint8_t initial_check_remaining_{0};
-  bool check_running_{false};
   bool flash_has_sha256_{false};
   update::UpdateState state_before_flash_{update::UPDATE_STATE_UNKNOWN};
   /// Checksum of the offered image; update_info_ holds the rest of the offer.
@@ -146,6 +145,7 @@ class EmonTxUpdate final : public update::UpdateEntity, public PollingComponent 
 
   QueueHandle_t flash_events_{nullptr};
   TaskHandle_t flash_task_{nullptr};
+  CheckResult *check_result_{nullptr};  // set while a manifest check runs on its task
   StaticQueue_t flash_events_struct_{};
   std::array<uint8_t, FLASH_EVENT_QUEUE_LENGTH * sizeof(FlashEvent)> flash_events_storage_{};
   /// Spare OTA partition holding the downloaded image at staging_offset_.

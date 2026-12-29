@@ -454,18 +454,18 @@ void EmonTxUpdate::check() {
   }
   // A check with the network up is the boot check: no need for the retry any more
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-  if (this->check_running_) {
+  if (this->check_result_ != nullptr) {
     ESP_LOGW(TAG, "Update check already in progress");
     return;
   }
 
   // The request takes seconds (TLS, two redirects); a task keeps the main loop running meanwhile
   auto *result = new CheckResult{this, {}, nullptr};
-  this->check_running_ = true;
+  this->check_result_ = result;
   if (xTaskCreate(check_task_fn, "emontx_check", 8192, result, 1, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "Failed to create the update check task");
     this->status_set_error(LOG_STR("Failed to start update check task"));
-    this->check_running_ = false;
+    this->check_result_ = nullptr;
     delete result;
   }
 }
@@ -480,7 +480,7 @@ void EmonTxUpdate::check_task_fn(void *param) {
 }
 
 void EmonTxUpdate::apply_check_(CheckResult *result) {
-  this->check_running_ = false;
+  this->check_result_ = nullptr;
   if (result->error != nullptr) {
     this->status_set_error(result->error);
   } else if (this->state_ != update::UPDATE_STATE_INSTALLING) {
