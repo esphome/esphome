@@ -1,5 +1,7 @@
 #include <atomic>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <gtest/gtest.h>
 #include <thread>
 
@@ -79,6 +81,20 @@ class ResetAppListener : public ::testing::EmptyTestEventListener {
   bool high_frequency_at_start_{false};
 };
 
+static bool all_tests_ran = false;
+
+// App.reboot() ends the program with exit code 0 on the host, which would pass as a complete run
+static void fail_early_exit() {
+  // An EXPECT_EXIT child leaves early on purpose
+  if (all_tests_ran || ::testing::internal::InDeathTestChild())
+    return;
+  const ::testing::TestInfo *info = ::testing::UnitTest::GetInstance()->current_test_info();
+  fprintf(stderr, "The program ended before all tests ran, in %s.%s\n", info ? info->test_suite_name() : "no test",
+          info ? info->name() : "");
+  fflush(nullptr);
+  _Exit(1);
+}
+
 void setup() {
   // Construct App once, as generated code does, before the logger, the listener or any test touches it.
   // A fixture that destroys App must construct it again before returning.
@@ -95,7 +111,9 @@ void setup() {
 
   ::testing::InitGoogleTest();
   ::testing::UnitTest::GetInstance()->listeners().Append(new ResetAppListener);
+  std::atexit(fail_early_exit);
   int exit_code = RUN_ALL_TESTS();
+  all_tests_ran = true;
   // A test folder that never reached the build would otherwise pass as an empty run
   if (::testing::UnitTest::GetInstance()->total_test_count() == 0) {
     fprintf(stderr, "No tests were linked into this binary\n");
