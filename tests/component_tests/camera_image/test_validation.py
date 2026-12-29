@@ -131,6 +131,15 @@ def test_decoded_size_without_resize_is_the_camera_resolution(
     assert config[camera_image._KEY_DECODED_SIZE] == (640, 480)
 
 
+@pytest.mark.parametrize("resolution", ["1080X1920", "PFHD"])
+def test_decoded_size_is_what_the_driver_produces(
+    set_core_config: Callable[..., None], resolution: str
+) -> None:
+    # The driver delivers 1088x1920 for this size, which the rotation buffer must hold.
+    config = _validate_final(set_core_config, {"rotation": 90}, resolution=resolution)
+    assert camera_image._output_size(config) == (1920, 1088)
+
+
 def test_decoded_size_with_resize_is_the_fitted_frame(
     set_core_config: Callable[..., None],
 ) -> None:

@@ -123,27 +123,6 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
-# The numeric resolution names in esp32_camera.FRAME_SIZES carry the pixel size;
-# the aliases (QQVGA, VGA, ...) map to the same frame size.
-def _resolution_dimensions(resolution: object) -> tuple[int, int]:
-    name = str(resolution).upper()
-    parts = name.split("X")
-    if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-        return int(parts[0]), int(parts[1])
-
-    try:
-        frame_size = esp32_camera.FRAME_SIZES[name]
-    except KeyError:
-        raise cv.Invalid(f"Unknown camera resolution {resolution}") from None
-    for numeric_name, candidate in esp32_camera.FRAME_SIZES.items():
-        parts = numeric_name.split("X")
-        # The enum values are codegen mock objects, one per attribute access, so
-        # they are compared rendered rather than by identity.
-        if len(parts) == 2 and parts[0].isdigit() and str(candidate) == str(frame_size):
-            return int(parts[0]), int(parts[1])
-    raise cv.Invalid(f"Unknown camera resolution {resolution}")
-
-
 def _to_float32(value: float) -> float:
     """Round to float32, as RuntimeImage::resize() computes the scale in floats."""
     return unpack("f", pack("f", value))[0]
@@ -205,7 +184,9 @@ def _final_validate(config: ConfigType) -> None:
     # A `window` on an OV2640 publishes a smaller frame than the resolution, but
     # which sensor is fitted is only known at runtime; every other sensor and a
     # camera without a window publish the resolution.
-    camera_width, camera_height = _resolution_dimensions(camera_config[CONF_RESOLUTION])
+    camera_width, camera_height = esp32_camera.frame_size_dimensions(
+        camera_config[CONF_RESOLUTION]
+    )
     decoded_width, decoded_height = _decoded_size(
         camera_width, camera_height, config.get(CONF_RESIZE)
     )
