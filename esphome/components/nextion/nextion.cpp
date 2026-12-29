@@ -429,10 +429,12 @@ void Nextion::send_setup_commands_() {
 }
 
 void Nextion::handle_display_restart_() {
-  ESP_LOGW(TAG, "Display restarted");
   // It starts awake, and it will not answer the commands sent before
   const bool was_sleeping = this->is_sleeping_;
   this->is_sleeping_ = false;
+  size_t dropped = 0;
+  // The setup commands are sent again below, so a dropped one is not reported as unanswered
+  size_t unanswered_setup = 0;
   for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
 #ifdef USE_NEXTION_COMMAND_SPACING
     // Commands that still wait are kept, except sleep=1: it would go out before dim and thup, and a sleeping display
@@ -443,8 +445,10 @@ void Nextion::handle_display_restart_() {
       continue;
     }
 #endif  // USE_NEXTION_COMMAND_SPACING
-    it = this->erase_queue_entry_(it);
+    it = this->drop_queue_entry_(it, unanswered_setup);
+    dropped++;
   }
+  ESP_LOGW(TAG, "Display restarted, dropped %zu commands", dropped);
 #ifdef USE_NEXTION_WAVEFORM
   // Nor will it send 0xFE for an addt. The values stay in the sensors' buffers and go out with their next update.
   this->clear_waveform_queue_();

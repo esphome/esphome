@@ -115,7 +115,7 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerAfterRestartWithSpacingIsReportedOn
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
   EXPECT_TRUE(this->nextion_.is_setup());
   EXPECT_EQ(log.count("No answer to 2 setup commands"), 1u);
-  EXPECT_EQ(log.count("dropped"), 0u);
+  EXPECT_EQ(log.count("No answer after"), 0u);
 }
 
 // With max_queue_age 0 nothing expires. An error answer to the last setup command still ends the setup.
@@ -258,8 +258,9 @@ TEST_F(NextionDisplayRestart, WaveformIsDropped) {
 }
 
 // A command that still waits for command_spacing has not reached the display, so it stays queued and goes out after
-// bkcmd=3
+// bkcmd=3. Only the command sent before the restart is dropped.
 TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
+  WarningLog log;
   this->nextion_.set_command_spacing(100);
   this->connect_display_();
   this->uart_.commands.clear();
@@ -270,6 +271,7 @@ TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
   this->send_startup_();
   this->loop_at_(2010);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3"}));
+  EXPECT_EQ(log.count("Display restarted, dropped 1 commands"), 1u);
 
   this->loop_at_(2100);
   this->loop_at_(2200);
@@ -319,6 +321,7 @@ TEST_F(NextionDisplayRestart, FullQueueKeepsTheSetupCommands) {
 
 // A sleep=1 that still waits when the display restarts is dropped, so the display stays awake and gets its settings
 TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
+  WarningLog log;
   this->nextion_.set_command_spacing(100);
   this->connect_display_();
   this->uart_.commands.clear();
@@ -332,6 +335,8 @@ TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
   this->loop_at_(2200);
   EXPECT_FALSE(this->nextion_.is_sleeping());
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
+  // vis b0,1 that went out and the waiting sleep=1
+  EXPECT_EQ(log.count("Display restarted, dropped 2 commands"), 1u);
 }
 
 // A value that changed while the display slept waits until it is awake. A restart wakes it too.
