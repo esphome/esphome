@@ -7,6 +7,11 @@
 
 namespace esphome::sgp4x {
 
+// Sensirion supports restoring VOC states after 3 hours of 1 Hz operation
+// and an interruption of at most 10 minutes.
+static constexpr uint16_t VOC_BASELINE_MIN_SAMPLES = 3 * 60 * 60;
+static constexpr uint32_t VOC_BASELINE_MAX_PAUSE_MS = 10 * 60 * 1000;
+
 ESPHOME_LOG_TAG(TAG, "sgp4x");
 
 void SGP4xComponent::setup() {
@@ -131,6 +136,8 @@ void SGP4xComponent::self_test_() {
 
 void SGP4xComponent::update_gas_indices_() {
   this->voc_index_ = this->voc_algorithm_.process(this->voc_sraw_);
+  if (this->voc_baseline_samples_ < VOC_BASELINE_MIN_SAMPLES)
+    this->voc_baseline_samples_++;
   if (this->nox_sensor_ != nullptr)
     this->nox_index_ = this->nox_algorithm_.process(this->nox_sraw_);
   ESP_LOGV(TAG, "VOC: %" PRId32 ", NOx: %" PRId32, this->voc_index_, this->nox_index_);
@@ -183,7 +190,7 @@ void SGP4xComponent::measure_raw_() {
   if (this->sgp_type_ == SGP40) {
     command = SGP40_CMD_MEASURE_RAW;
     response_words = 1;
-  } else if (this->stopped_ ||
+  } else if (this->interruption_pending_ ||
              (this->nox_conditioning_start_.has_value() && millis() - *this->nox_conditioning_start_ < 10000)) {
     // SGP41 must run the NOx conditioning command for the first 10 seconds
     command = SGP41_CMD_NOX_CONDITIONING;
@@ -206,6 +213,8 @@ void SGP4xComponent::measure_raw_() {
 
   if (!this->write_command(command, data, 2)) {
     ESP_LOGD(TAG, "write error (%d)", this->last_error_);
+    if (!this->interruption_pending_)
+      this->voc_baseline_samples_ = 0;
     this->status_set_warning(LOG_STR("measurement request failed"));
     return;
   }
@@ -216,7 +225,17 @@ void SGP4xComponent::measure_raw_() {
     this->interruption_pending_ = false;
     this->samples_read_ = 0;
     this->seconds_since_last_store_ = 0;
+    SGP4xBaselines baseline{};
+    if (this->voc_baseline_samples_ == VOC_BASELINE_MIN_SAMPLES &&
+        millis() - this->interruption_started_ms_ <= VOC_BASELINE_MAX_PAUSE_MS) {
+      this->voc_algorithm_.get_states(baseline.state0, baseline.state1);
+    }
     this->voc_algorithm_.reset();
+    if (std::isnormal(baseline.state0) && std::isnormal(baseline.state1)) {
+      this->voc_algorithm_.set_states(baseline.state0, baseline.state1);
+    } else {
+      this->voc_baseline_samples_ = 0;
+    }
     if (this->sgp_type_ == SGP41) {
       this->nox_algorithm_.reset();
       this->nox_conditioning_start_ = millis();
@@ -234,8 +253,12 @@ void SGP4xComponent::measure_raw_() {
       this->take_sample();
       return;
     }
+    // A start may have cancelled the stop while this pre-pause read was pending.
+    if (this->interruption_pending_)
+      return;
     if (!read_ok) {
       ESP_LOGD(TAG, "read error (%d)", this->last_error_);
+      this->voc_baseline_samples_ = 0;
       this->status_set_warning(LOG_STR("measurement read failed"));
       this->voc_index_ = this->nox_index_ = UINT16_MAX;
       return;
@@ -249,7 +272,10 @@ void SGP4xComponent::measure_raw_() {
 
 void SGP4xComponent::stop_measurement() {
   this->stop_requested_ = true;
-  this->interruption_pending_ = true;
+  if (!this->interruption_pending_) {
+    this->interruption_started_ms_ = millis();
+    this->interruption_pending_ = true;
+  }
   this->take_sample();
 }
 
