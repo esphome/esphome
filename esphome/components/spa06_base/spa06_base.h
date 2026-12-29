@@ -194,10 +194,10 @@ class SPA06Component : public PollingComponent {
 
   union {
     struct {
-      uint8_t _reserved : 5;
       bool int_prs : 1;
       bool int_tmp : 1;
       bool int_fifo_full : 1;
+      uint8_t _reserved : 5;
     } bit;
     uint8_t reg;
   } int_status_ = {.reg = 0};  // INT_STS
@@ -227,12 +227,12 @@ class SPA06Component : public PollingComponent {
 
   union {
     struct {
-      // Set to true to flush FIFO
-      bool fifo_flush : 1;
-      // Reserved bits
-      uint8_t _reserved : 3;
       // Soft reset. Set to 1001 (0x9) to perform reset.
       uint8_t soft_rst : 4;
+      // Reserved bits
+      uint8_t _reserved : 3;
+      // Set to true to flush FIFO
+      bool fifo_flush : 1;
     } bit;
     uint8_t reg = 0;
   } reset_ = {.reg = 0};  // RESET
