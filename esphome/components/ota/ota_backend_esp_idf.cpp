@@ -228,21 +228,23 @@ OTAResponseTypes IDFOTABackend::erase_ahead_(size_t len) {
 
 OTAResponseTypes IDFOTABackend::end() {
 #ifdef USE_OTA_DELTA
-  if (this->delta_base_ != nullptr) {
-    OTAResponseTypes result = this->delta_end_();
-    if (result != OTA_RESPONSE_OK)
-      return result;
-  }
+  if (this->delta_base_ == nullptr)
+    return this->end_app_();
+  OTAResponseTypes result = this->delta_end_();
+  if (result == OTA_RESPONSE_OK)
+    result = this->end_app_();
+  // Any failure after the patch was applied (another MD5, an image IDF refuses) is a patch error,
+  // so the uploader sends the full image, whose own end() reports the real reason
+  return result == OTA_RESPONSE_OK ? result : OTA_RESPONSE_ERROR_DELTA_PATCH;
+}
+
+// Without delta, the rest of end() (see begin_app_()).
+OTAResponseTypes IDFOTABackend::end_app_() {
 #endif
   if (this->md5_set_) {
     this->md5_.calculate();
     if (!this->md5_.equals_hex(this->expected_bin_md5_)) {
       this->abort();
-#ifdef USE_OTA_DELTA
-      // The patch rebuilt other bytes: a patch error, so the uploader sends the full image
-      if (this->delta_base_ != nullptr)
-        return OTA_RESPONSE_ERROR_DELTA_PATCH;
-#endif
       return OTA_RESPONSE_ERROR_MD5_MISMATCH;
     }
   }

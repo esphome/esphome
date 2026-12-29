@@ -89,6 +89,7 @@ class IDFOTABackend final {
 #ifdef USE_OTA_DELTA
   OTAResponseTypes write_app_(const uint8_t *data, size_t len);
   OTAResponseTypes begin_app_(size_t image_size);
+  OTAResponseTypes end_app_();
   OTAResponseTypes begin_delta_(size_t image_size);
   OTAResponseTypes delta_write_(const uint8_t *data, size_t len);
   OTAResponseTypes delta_end_();

@@ -112,13 +112,13 @@ OTAResponseTypes IDFOTABackend::delta_write_(const uint8_t *data, size_t len) {
       ESP_LOGE(TAG, "Delta update: the patch was made for another firmware than the one running");
       return OTA_RESPONSE_ERROR_DELTA_BASE_MISMATCH;
     }
-    OTAResponseTypes result = this->begin_app_(0);
-    if (result != OTA_RESPONSE_OK)
-      return result;
+    // Any failure past the header is a patch error, so the uploader sends the full image,
+    // whose own begin() or write() reports the real reason
+    if (this->begin_app_(0) != OTA_RESPONSE_OK)
+      return OTA_RESPONSE_ERROR_DELTA_PATCH;
   }
   if (i < len && esp_delta_ota_feed_patch(this->delta_handle_, data + i, len - i) != ESP_OK) {
     ESP_LOGE(TAG, "Delta update: applying the patch failed");
-    // Any failure past the header is a patch error, so the uploader sends the full image
     return OTA_RESPONSE_ERROR_DELTA_PATCH;
   }
   return OTA_RESPONSE_OK;
