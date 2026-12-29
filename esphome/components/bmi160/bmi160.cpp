@@ -46,7 +46,8 @@ static constexpr i2c::I2CRegValue BMI160_CONFIG[] PROGMEM = {
 // Full scale over INT16_MAX for the 2000 deg/s and 16 g ranges set above
 static constexpr float GYRO_SCALE = 2000.f / INT16_MAX;
 static constexpr float ACCEL_SCALE = 16 * 9.80665f / INT16_MAX;
-static constexpr float TEMPERATURE_SCALE = 64.5f / INT16_MAX;
+// 1/2^9 K per LSB, 0 at 23 °C (datasheet section 2.11.8)
+static constexpr float TEMPERATURE_SCALE = 1.f / 512;
 static constexpr float TEMPERATURE_OFFSET_C = 23.f;
 
 void BMI160Component::setup() {
