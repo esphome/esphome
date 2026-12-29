@@ -42,10 +42,10 @@ void CCS811Component::setup() {
     meas_mode = 3 << 4;  // sensor takes a reading every 60 seconds
   } else if (interval >= 10 * 1000) {
     meas_mode = 2 << 4;  // sensor takes a reading every 10 seconds
-  } else if (interval >= 1 * 1000) {
-    meas_mode = 1 << 4;  // sensor takes a reading every second
   } else {
-    meas_mode = 4 << 4;  // sensor takes a reading every 250ms
+    // Mode 1 is the fastest mode with eCO2/TVOC results; in mode 4 (every 250ms) the sensor only
+    // updates RAW_DATA and leaves ALG_RESULT_DATA unchanged (datasheet, MEAS_MODE register).
+    meas_mode = 1 << 4;  // sensor takes a reading every second
   }
 
   CHECKED_IO(this->write_byte(0x01, meas_mode))
