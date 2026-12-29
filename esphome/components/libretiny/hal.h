@@ -92,7 +92,7 @@ __attribute__((always_inline)) inline bool in_isr_context() {
 #endif
 }
 
-/// arch_init() stores the handle before any component runs, so no unset case exists.
+/// arch_init() stores the handle before any component's setup(). Until then every task counts as background.
 __attribute__((always_inline)) inline bool is_main_loop_thread() {
   return xTaskGetCurrentTaskHandle() == esphome_main_task_handle;
 }
