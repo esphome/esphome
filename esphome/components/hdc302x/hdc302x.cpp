@@ -136,17 +136,19 @@ void HDC302XComponent::read_data_() {
 }
 
 uint32_t HDC302XComponent::conversion_delay_ms_() {
-  // ADC conversion delay per datasheet, Table 7-5. - Trigger on Demand
+  // Maximum measurement duration per datasheet section 6.5 (tmeas max 14.1, 8.4, 5.7 and 4.2 ms), rounded up,
+  // plus 1 ms because set_timeout() counts whole milliseconds from the loop start, not from the trigger.
+  // The sensor NACKs a read that comes before the measurement is done.
   switch (this->power_mode_) {
     case HDC302XPowerMode::BALANCED:
-      return 8;
+      return 10;
     case HDC302XPowerMode::LOW_POWER:
-      return 5;
+      return 7;
     case HDC302XPowerMode::ULTRA_LOW_POWER:
-      return 4;
+      return 6;
     case HDC302XPowerMode::HIGH_ACCURACY:
     default:
-      return 13;
+      return 16;
   }
 }
 
