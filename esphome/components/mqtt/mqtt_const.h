@@ -72,6 +72,7 @@
   X(MQTT_CURRENT_TEMPERATURE_STEP, "precision", "precision") \
   X(MQTT_CURRENT_TEMPERATURE_TEMPLATE, "curr_temp_tpl", "current_temperature_template") \
   X(MQTT_CURRENT_TEMPERATURE_TOPIC, "curr_temp_t", "current_temperature_topic") \
+  X(MQTT_DEFAULT_ENTITY_ID, "def_ent_id", "default_entity_id") \
   X(MQTT_DEVICE, "dev", "device") \
   X(MQTT_DEVICE_CLASS, "dev_cla", "device_class") \
   X(MQTT_DEVICE_CONNECTIONS, "cns", "connections") \
