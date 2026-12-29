@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
+import hashlib
 import json
 import logging
 import os
@@ -31,8 +32,6 @@ from esphome.__main__ import (
     _should_subscribe_states,
     _split_network_devices,
     _unresolved_default_error,
-    _validate_bootloader_binary,
-    _validate_partition_table_binary,
     _wrap_to_code,
     check_permissions,
     choose_upload_log_host,
@@ -214,20 +213,6 @@ def mock_no_serial_ports() -> Generator[Mock]:
 
 
 @pytest.fixture
-def mock_get_port_type() -> Generator[Mock]:
-    """Mock get_port_type for testing."""
-    with patch("esphome.__main__.get_port_type") as mock:
-        yield mock
-
-
-@pytest.fixture
-def mock_check_permissions() -> Generator[Mock]:
-    """Mock check_permissions for testing."""
-    with patch("esphome.__main__.check_permissions") as mock:
-        yield mock
-
-
-@pytest.fixture
 def mock_run_miniterm() -> Generator[Mock]:
     """Mock run_miniterm for testing."""
     with patch("esphome.__main__.run_miniterm") as mock:
@@ -242,13 +227,6 @@ def mock_wait_for_serial_port() -> Generator[Mock]:
 
 
 @pytest.fixture
-def mock_upload_using_esptool() -> Generator[Mock]:
-    """Mock upload_using_esptool for testing."""
-    with patch("esphome.__main__.upload_using_esptool") as mock:
-        yield mock
-
-
-@pytest.fixture
 def mock_upload_using_platformio() -> Generator[Mock]:
     """Mock upload_using_platformio for testing."""
     with patch("esphome.__main__.upload_using_platformio") as mock:
@@ -259,13 +237,6 @@ def mock_upload_using_platformio() -> Generator[Mock]:
 def mock_upload_using_picotool() -> Generator[Mock]:
     """Mock upload_using_picotool for testing."""
     with patch("esphome.__main__.upload_using_picotool") as mock:
-        yield mock
-
-
-@pytest.fixture
-def mock_run_ota() -> Generator[Mock]:
-    """Mock espota2.run_ota for testing."""
-    with patch("esphome.espota2.run_ota") as mock:
         yield mock
 
 
@@ -1692,6 +1663,7 @@ class MockArgs:
     prompt_ota_key: bool = False
     ota_key: str | None = None
     env_ota_key: str | None = None
+    factory: bool = False
 
 
 # The keyword half of every run_ota call; a test overrides the one it is about
@@ -1699,6 +1671,7 @@ RUN_OTA_DEFAULT_KWARGS = {
     "plaintext_fallback": False,
     "allow_plaintext_upload": False,
     "old_noise_psk": None,
+    "flag_name": None,
 }
 
 
@@ -3030,14 +3003,16 @@ _PARTITION_TABLE_LEN = 0xC00
 
 
 def _make_partition_table_bytes() -> bytes:
-    """Build a minimal partition table image accepted by _validate_partition_table_binary."""
+    """Build a minimal partition table image accepted by validate_partition_table_binary."""
     table = bytearray(b"\xff" * _PARTITION_TABLE_LEN)
     # First entry: ESP_PARTITION_MAGIC (0x50AA) little-endian -> bytes 0xAA, 0x50.
     table[0] = 0xAA
     table[1] = 0x50
-    # MD5 checksum entry at offset 32: ESP_PARTITION_MAGIC_MD5 (0xEBEB) little-endian.
+    # MD5 checksum entry at offset 32: ESP_PARTITION_MAGIC_MD5 (0xEBEB) little-endian,
+    # then 14 bytes of 0xFF and the MD5 of the entries before it, as gen_esp32part.py writes it.
     table[32] = 0xEB
     table[33] = 0xEB
+    table[48:64] = hashlib.md5(bytes(table[:32])).digest()
     return bytes(table)
 
 
@@ -3145,84 +3120,6 @@ def test_upload_program_ota_partition_table_mqttip(
     )
 
 
-def test_validate_partition_table_binary_accepts_valid(tmp_path: Path) -> None:
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(_make_partition_table_bytes())
-    _validate_partition_table_binary(f)
-
-
-_PARTITION_FIXTURE_DIR = Path(__file__).parent / "fixtures" / "partition_tables"
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        # Stock ESP-IDF gen_esp32part.py output for an ESPHome build.
-        "esphome_default.bin",
-        # ESP-IDF Hello-world example partition table (vendored from espressif/esp-serial-flasher).
-        "esp_idf_hello_world.bin",
-        # Partition table shipped with esphome_dashboard's prebuilt firmware.
-        "esphome_dashboard_firmware.bin",
-    ],
-)
-def test_validate_partition_table_binary_accepts_real_binaries(fixture: str) -> None:
-    """Real-world partition-table binaries from ESP-IDF / ESPHome tooling pass validation."""
-    _validate_partition_table_binary(_PARTITION_FIXTURE_DIR / fixture)
-
-
-def test_validate_partition_table_binary_rejects_wrong_size(tmp_path: Path) -> None:
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(b"\xaa\x50" + b"\xff" * 100)
-    with pytest.raises(EsphomeError, match="wrong size"):
-        _validate_partition_table_binary(f)
-
-
-def test_validate_partition_table_binary_rejects_wrong_magic(tmp_path: Path) -> None:
-    data = bytearray(_make_partition_table_bytes())
-    data[0] = 0x00
-    data[1] = 0x00
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="partition magic"):
-        _validate_partition_table_binary(f)
-
-
-def test_validate_partition_table_binary_rejects_missing_md5(tmp_path: Path) -> None:
-    data = bytearray(_make_partition_table_bytes())
-    data[32] = 0xFF
-    data[33] = 0xFF
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="missing the MD5 checksum entry"):
-        _validate_partition_table_binary(f)
-
-
-def test_validate_partition_table_binary_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(EsphomeError, match="Cannot read partition table file"):
-        _validate_partition_table_binary(tmp_path / "does-not-exist.bin")
-
-
-def test_validate_bootloader_binary_rejects_wrong_magic(tmp_path: Path) -> None:
-    data = bytearray(_make_bootloader_bytes())
-    data[0] = 0x00
-    f = tmp_path / "bootloader.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="magic"):
-        _validate_bootloader_binary(f)
-
-
-def test_validate_bootloader_binary_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(EsphomeError, match="Cannot read bootloader file"):
-        _validate_bootloader_binary(tmp_path / "does-not-exist.bin")
-
-
-def test_validate_bootloader_binary_rejects_empty_file(tmp_path: Path) -> None:
-    f = tmp_path / "bootloader.bin"
-    f.write_bytes(b"")
-    with pytest.raises(EsphomeError, match="is empty"):
-        _validate_bootloader_binary(f)
-
-
 def test_upload_program_ota_partition_table_invalid_file(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
@@ -3253,58 +3150,39 @@ def test_upload_program_ota_partition_table_invalid_file(
     mock_run_ota.assert_not_called()
 
 
-def test_upload_program_ota_partition_table_without_allow_flag(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
-    """--partition-table must fail fast when allow_partition_access is not enabled in YAML."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-
-    mock_get_port_type.return_value = "NETWORK"
-
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-            }
-        ]
-    }
-    args = MockArgs(file="partitions.bin", partition_table=True)
-    devices = ["192.168.1.100"]
-
-    with pytest.raises(
-        EsphomeError,
-        match=(
-            r"The option --partition-table requires 'allow_partition_access: true'.*"
-            r"retry --partition-table"
-        ),
-    ):
-        upload_program(config, args, devices)
-    mock_run_ota.assert_not_called()
-
-
 def _make_bootloader_bytes() -> bytes:
-    """Build a minimal bootloader image accepted by _validate_bootloader_binary."""
+    """Build a minimal bootloader image accepted by validate_esp_image."""
     table = bytearray(b"\xff")
     # Starts with: ESP_IMAGE_HEADER_MAGIC (0xE9)
     table[0] = 0xE9
     return bytes(table)
 
 
-def test_upload_program_ota_bootloader_with_file_arg(
+@pytest.mark.parametrize(
+    ("bootloader_path", "file_arg"),
+    [
+        pytest.param(lambda tmp_path: tmp_path / "bootloader.bin", str, id="file_arg"),
+        pytest.param(
+            lambda tmp_path: CORE.bootloader_bin, lambda path: None, id="build_dir"
+        ),
+    ],
+)
+def test_upload_program_ota_bootloader(
+    bootloader_path: Callable[[Path], Path],
+    file_arg: Callable[[Path], str | None],
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
 ) -> None:
-    """Test upload_program with OTA and bootloader."""
+    """OTA --bootloader sends the --file image, or without one the bootloader
+    the last compile left in the build directory."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
 
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
-    bootloader_file = tmp_path / "bootloader.bin"
+    bootloader_file = bootloader_path(tmp_path)
+    bootloader_file.parent.mkdir(parents=True, exist_ok=True)
     bootloader_file.write_bytes(_make_bootloader_bytes())
 
     config = {
@@ -3316,7 +3194,7 @@ def test_upload_program_ota_bootloader_with_file_arg(
             }
         ]
     }
-    args = MockArgs(file=str(bootloader_file), bootloader=True)
+    args = MockArgs(file=file_arg(bootloader_file), bootloader=True)
     devices = ["192.168.1.100"]
 
     exit_code, host = upload_program(config, args, devices)
@@ -3334,80 +3212,105 @@ def test_upload_program_ota_bootloader_with_file_arg(
     )
 
 
-def test_upload_program_ota_partition_table_and_bootloader_options(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
-    """--partition-table and --bootloader can't be used together."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-
-    mock_get_port_type.return_value = "NETWORK"
-
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-                "allow_partition_access": True,
-            }
-        ]
-    }
-    args = MockArgs(file="partitions.bin", partition_table=True, bootloader=True)
-    devices = ["192.168.1.100"]
-
-    with pytest.raises(
-        EsphomeError,
-        match="--partition-table and --bootloader",
-    ):
-        upload_program(config, args, devices)
-    mock_run_ota.assert_not_called()
-
-
-def test_upload_program_ota_bootloader_without_allow_flag(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
-    """--bootloader must fail fast when allow_partition_access is not enabled in YAML."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-
-    mock_get_port_type.return_value = "NETWORK"
-
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-            }
-        ]
-    }
-    args = MockArgs(file="bootloader.bin", bootloader=True)
-    devices = ["192.168.1.100"]
-
-    with pytest.raises(
-        EsphomeError,
-        match=(
-            r"The option --bootloader requires 'allow_partition_access: true'.*"
-            r"retry --bootloader"
+@pytest.mark.parametrize(
+    ("flags", "error"),
+    [
+        (
+            ["--partition-table", "--bootloader"],
+            "argument --bootloader: not allowed with argument --partition-table",
         ),
+        (
+            ["--bootloader", "--factory"],
+            "argument --factory: not allowed with argument --bootloader",
+        ),
+        (
+            ["--partition-table", "--factory"],
+            "argument --factory: not allowed with argument --partition-table",
+        ),
+    ],
+    ids=["partition_table_bootloader", "bootloader_factory", "partition_table_factory"],
+)
+@pytest.mark.parametrize(
+    "target",
+    [["device.yaml"], ["--file", "fw.bin", "--device", "1.2.3.4"]],
+    ids=["config", "no_config"],
+)
+def test_upload_refuses_more_than_one_image_type(
+    flags: list[str],
+    error: str,
+    target: list[str],
+    mock_run_ota: Mock,
+    capsys: CaptureFixture[str],
+) -> None:
+    """--partition-table, --bootloader and --factory exclude each other on the
+    command line, before any configuration is read."""
+    from esphome.__main__ import run_esphome
+
+    with (
+        patch("esphome.config.read_config") as read_config,
+        pytest.raises(SystemExit) as exit_info,
     ):
-        upload_program(config, args, devices)
+        run_esphome(["esphome", "upload", *target, *flags])
+    assert exit_info.value.code == 2
+    assert error in capsys.readouterr().err
+    read_config.assert_not_called()
     mock_run_ota.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("flags", "option"),
+    [
+        pytest.param(
+            {"file": "partitions.bin", "partition_table": True},
+            "--partition-table",
+            id="partition_table",
+        ),
+        pytest.param(
+            {"file": "bootloader.bin", "bootloader": True},
+            "--bootloader",
+            id="bootloader",
+        ),
+        pytest.param({"factory": True}, "--factory", id="factory"),
+    ],
+)
+def test_upload_program_ota_without_allow_flag(
+    mock_run_ota: Mock,
+    mock_get_port_type: Mock,
+    tmp_path: Path,
+    flags: dict[str, Any],
+    option: str,
+) -> None:
+    """Each partition write fails fast when allow_partition_access is not enabled in YAML."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    mock_get_port_type.return_value = "NETWORK"
+    config = {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]}
+
+    with pytest.raises(
+        EsphomeError,
+        match=rf"The option {option} requires 'allow_partition_access: true'.*retry {option}",
+    ):
+        upload_program(config, MockArgs(**flags), ["192.168.1.100"])
+    mock_run_ota.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("flags", "option"),
+    [
+        pytest.param({"bootloader": True}, "--bootloader", id="bootloader"),
+        pytest.param({"factory": True}, "--factory", id="factory"),
+    ],
+)
 def test_upload_program_ota_bootloader_platform_web_server(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
+    flags: dict[str, bool],
+    option: str,
 ) -> None:
-    """Test bootloader upload with web_server OTA."""
+    """The web_server OTA path refuses anything but an app image."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
 
     mock_get_port_type.return_value = "NETWORK"
-
-    bootloader_file = tmp_path / "bootloader.bin"
-    bootloader_file.write_bytes(_make_bootloader_bytes())
 
     config = {
         CONF_OTA: [
@@ -3421,12 +3324,13 @@ def test_upload_program_ota_bootloader_platform_web_server(
             }
         ]
     }
-    args = MockArgs(file=str(bootloader_file), bootloader=True)
+    args = MockArgs(**flags)
     devices = ["192.168.1.100"]
 
     with pytest.raises(
         EsphomeError,
-        match="the web_server OTA path can only update the firmware image",
+        match=f"{option} is only supported with the esphome OTA platform; "
+        "the web_server OTA path can only update the firmware image",
     ):
         upload_program(config, args, devices)
     mock_run_ota.assert_not_called()
@@ -3717,8 +3621,7 @@ def test_upload_program_unrelated_ota_platform_ignored(
 ) -> None:
     """OTA list entries that are neither esphome nor web_server are ignored.
 
-    Covers the false branch in _choose_ota_platform's filter loop and the
-    no-match branch in _upload_via_native_api's lookup loop.
+    Covers the false branch in _choose_ota_platform's filter loop.
     """
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     mock_get_port_type.return_value = "NETWORK"
@@ -7782,12 +7685,20 @@ def test_command_run_rejects_serial_device_with_skip_bootloader(
     mock_write.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "flags",
+    [
+        pytest.param({"bootloader": True}, id="bootloader"),
+        pytest.param({"factory": True}, id="factory"),
+    ],
+)
 def test_upload_program_ota_bootloader_skip_tree_names_the_flag(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
+    flags: dict[str, bool],
 ) -> None:
-    """OTA --bootloader on a skip tree errors before picking the binary."""
+    """OTA --bootloader or --factory on a skip tree errors before picking the binary."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path, name="test")
     CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
     CORE.toolchain = Toolchain.ESP_IDF
@@ -7808,9 +7719,8 @@ def test_upload_program_ota_bootloader_skip_tree_names_the_flag(
             }
         ]
     }
-    args = MockArgs(bootloader=True)
     with pytest.raises(EsphomeError, match="compiled with --skip-bootloader"):
-        upload_program(config, args, ["192.168.1.100"])
+        upload_program(config, MockArgs(**flags), ["192.168.1.100"])
     mock_run_ota.assert_not_called()
 
 
@@ -8651,15 +8561,8 @@ def test_upload_without_config_sends_a_partition_table_or_bootloader(
             "Cannot read firmware file 'missing.bin'",
         ),
         (
-            [
-                "--file",
-                "fw.bin",
-                "--device",
-                "1.2.3.4",
-                "--partition-table",
-                "--bootloader",
-            ],
-            "can't be used together",
+            ["--factory", "--file", "fw.bin", "--device", "1.2.3.4"],
+            "--factory builds the complete image",
         ),
     ],
     ids=[
@@ -8673,7 +8576,7 @@ def test_upload_without_config_sends_a_partition_table_or_bootloader(
         "web-server",
         "file-missing",
         "partition-table-missing",
-        "partition-table-and-bootloader",
+        "factory",
     ],
 )
 def test_upload_without_config_refuses(

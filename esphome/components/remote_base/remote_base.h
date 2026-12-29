@@ -340,7 +340,9 @@ class RemoteTransmitterBase : public RemoteComponentBase {
   void send_(uint32_t send_times, uint32_t send_wait, uint16_t seq);
   virtual void send_internal(uint32_t send_times, uint32_t send_wait) = 0;
   /// Platforms that report completion later wait out the previous frame here, before send_()
-  /// assigns the next seq, so that completion carries the seq it belongs to
+  /// assigns the next seq, so that completion carries the seq it belongs to. An on_complete
+  /// automation run from here may transmit: send_() keeps the caller's frame out of temp_
+  /// meanwhile, and the override waits that frame out too, so none is pending on return.
   virtual void flush_pending_completion() {}
   void send_single_() { this->send_(1, 0, this->take_seq_()); }
 #ifdef USE_IR_RF_TRANSMIT_COMPLETE
