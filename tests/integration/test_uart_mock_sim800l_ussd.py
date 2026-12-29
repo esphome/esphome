@@ -10,7 +10,8 @@ reply to *106#, or between the two lines of the reply to *107#, is not part of t
 and each SMS is still read. A call that cuts off the reply to *108#, and a line of the reply
 to *109# that is too long for the line buffer, drop that reply with a warning, and the reply
 to *110# still arrives. A call that ends and a DTMF key between the lines of the reply to
-*111# are not part of the text, nor is the empty line before each of them.
+*111# are not part of the text, nor is the empty line before each of them. A second reply
+that arrives before the reply to *112# is complete drops it with a warning and is kept.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ EXPECTED = [
     "on_ussd_received text=Line one|line two",
     "on_ussd_received text=After the drops",
     "on_ussd_received text=Calls|and|keys",
+    "on_ussd_received text=Second reply",
 ]
 
 
@@ -44,7 +46,7 @@ async def test_uart_mock_sim800l_ussd(
     waiter = LineWaiter()
     async with run_compiled(yaml_config, line_callback=waiter.callback):
         await waiter.wait_count(
-            "on_ussd_received text=", 6, 30, "USSD replies not received"
+            "on_ussd_received text=", 7, 30, "USSD replies not received"
         )
         await waiter.wait_count(
             "on_sms_received from=+48600100200 text=Top up done",
@@ -61,6 +63,6 @@ async def test_uart_mock_sim800l_ussd(
     assert seen == EXPECTED
     assert waiter.count("Check ussd code: '+CUSD: 2'") == 1
     assert waiter.count("USSD reply too long") == 1
-    assert waiter.count("USSD reply incomplete") == 4
+    assert waiter.count("USSD reply incomplete") == 5
     assert waiter.count("Incoming call from +48600100300") == 1
     assert waiter.count("DTMF received: 5") == 1

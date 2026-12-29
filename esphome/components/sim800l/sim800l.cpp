@@ -244,6 +244,7 @@ void Sim800LComponent::parse_cmd_(std::string message) {
       ESP_LOGD(TAG, "Check ussd code: '%s'", message.c_str());
       // Reply: +CUSD: <m>,"<text>",<dcs>; the text may span several lines
       if (message.starts_with("+CUSD:")) {
+        this->drop_ussd_reply_(LOG_STR("incomplete"));
         size_t quote = message.find('"');
         if (quote == std::string::npos) {
           this->state_ = STATE_RECEIVED_USSD;  // No text, e.g. the network ended the session
