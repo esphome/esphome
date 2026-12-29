@@ -56,7 +56,7 @@ async def test_uart_mock_sim800l_ussd(
     seen = [
         m.group(1)
         for line in waiter.lines
-        if (m := EVENT.search(ANSI_PATTERN.sub("", line).rstrip()))
+        if (m := EVENT.search(ANSI_PATTERN.sub("", line)))
     ]
     assert seen == EXPECTED
     assert waiter.count("Check ussd code: '+CUSD: 2'") == 1
