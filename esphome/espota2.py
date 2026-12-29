@@ -1175,7 +1175,10 @@ def perform_ota(
     allow_plaintext_upload: bool = False,
     on_upload_start: Callable[[], None] | None = None,
     last_failed: Literal["tcp", "udp"] | None = None,
+    flag_name: str | None = None,
 ) -> None:
+    """``flag_name`` is the command line flag a capability error names; by
+    default the one that sends ``ota_type`` alone."""
     # Validate up front; an out-of-range value would only surface as a
     # ValueError deep inside send_check, bypassing OTAError handling
     if not isinstance(ota_type, int) or not 0 <= ota_type <= 0xFF:
@@ -1211,10 +1214,11 @@ def perform_ota(
         # Any non-app OTA type requires the extended protocol and the
         # partition-access server feature. Reject up front so the user gets
         # a clear capability error instead of a post-auth 0x8E from the device.
-        flag_name = {
-            OTA_TYPE_UPDATE_PARTITION_TABLE: "--partition-table",
-            OTA_TYPE_UPDATE_BOOTLOADER: "--bootloader",
-        }.get(ota_type, f"OTA type 0x{ota_type:02X}")
+        if flag_name is None:
+            flag_name = {
+                OTA_TYPE_UPDATE_PARTITION_TABLE: "--partition-table",
+                OTA_TYPE_UPDATE_BOOTLOADER: "--bootloader",
+            }.get(ota_type, f"OTA type 0x{ota_type:02X}")
         if not extended_proto:
             raise OTAError(
                 f"Device does not support the extended OTA protocol that "
@@ -1611,6 +1615,7 @@ def run_ota_impl_(
     allow_plaintext_upload: bool = False,
     old_noise_psk: str | None = None,
     on_upload_start: Callable[[], None] | None = None,
+    flag_name: str | None = None,
 ) -> tuple[int, str | None]:
     from esphome.core import CORE
 
@@ -1696,6 +1701,7 @@ def run_ota_impl_(
                     allow_plaintext_upload=allow_plaintext_upload,
                     on_upload_start=upload_started,
                     last_failed=last_failed.get(sa),
+                    flag_name=flag_name,
                 )
             except OTAKeyRejected as err:
                 # The device sent a reject and closed on its own, so reconnect
@@ -1761,10 +1767,12 @@ def run_ota(
     allow_plaintext_upload: bool = False,
     old_noise_psk: str | None = None,
     on_upload_start: Callable[[], None] | None = None,
+    flag_name: str | None = None,
 ) -> tuple[int, str | None]:
     """``on_upload_start`` runs once, when the device first accepted the
     session and the image is about to go out: the point from which it may
-    commit, which a later retry or failure does not undo."""
+    commit, which a later retry or failure does not undo. ``flag_name`` is the
+    command line flag that errors about the device's capabilities name."""
     try:
         return run_ota_impl_(
             remote_host,
@@ -1777,6 +1785,7 @@ def run_ota(
             allow_plaintext_upload,
             old_noise_psk,
             on_upload_start,
+            flag_name,
         )
     except OTAError as err:
         _LOGGER.error(err)

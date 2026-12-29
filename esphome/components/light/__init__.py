@@ -123,6 +123,10 @@ POWER_ESTIMATION_SCHEMA = cv.Schema(
 )
 
 
+def enable_caller_id() -> None:
+    cg.add_define("USE_LIGHT_CALLER_ID")
+
+
 @dataclass
 class EffectRef:
     """A pending effect name reference from a light action to validate."""
