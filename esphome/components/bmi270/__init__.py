@@ -18,3 +18,13 @@ MAGNETOMETER_PUBLISHER = cg.HubFunction(
     [(BMM150Data.const_ref(), "data")],
 )
 MAGNETOMETER_DATA = MAGNETOMETER_PUBLISHER.param("data")
+
+# Binary sensors read INT_STATUS_0 and the feature activity register on each update
+FEATURE_STATUS_PUBLISHER = cg.HubFunction(
+    "feature_status",
+    cg.void,
+    [(cg.uint8, "status"), (cg.uint8, "activity")],
+    define="USE_BMI270_FEATURE_STATUS",
+)
+FEATURE_STATUS = FEATURE_STATUS_PUBLISHER.param("status")
+FEATURE_ACTIVITY = FEATURE_STATUS_PUBLISHER.param("activity")

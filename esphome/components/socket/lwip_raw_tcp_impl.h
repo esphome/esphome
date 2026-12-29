@@ -47,6 +47,7 @@ class LWIPRawCommon {
   int setsockopt(int level, int optname, const void *optval, socklen_t optlen);
 
   int get_fd() const { return -1; }
+  bool is_open() const { return this->pcb_ != nullptr; }
 
  protected:
   int ip2sockaddr_(ip_addr_t *ip, uint16_t port, struct sockaddr *name, socklen_t *addrlen);
@@ -120,6 +121,8 @@ class LWIPRawImpl : public LWIPRawCommon {
   // A stale read at worst delays processing by one loop tick; the actual I/O in
   // read() holds the lwip lock and re-checks properly. See esphome#10681.
   bool ready() const { return this->rx_buf_ != nullptr || this->rx_closed_ || this->pcb_ == nullptr; }
+  /// See all_sent_acked() in socket.h; not tracked for raw TCP, so callers stop at their own limit.
+  bool all_sent_acked() const { return false; }
 
   // No lock needed — only called during setup before callbacks are registered.
   // A stale pcb_ read is benign (returns ECONNRESET, which the caller handles).
@@ -164,10 +167,15 @@ static_assert(sizeof(LWIPRawImpl) == sizeof(LWIPRawCommon) + sizeof(pbuf *) + si
 /// Separate from LWIPRawImpl — no virtual dispatch needed.
 class LWIPRawListenImpl : public LWIPRawCommon {
  public:
-  using LWIPRawCommon::LWIPRawCommon;
+  /// A closed listener, for storage the owner keeps (a member) instead of the heap; open() fills it.
+  LWIPRawListenImpl() : LWIPRawCommon(0, nullptr) {}
   ~LWIPRawListenImpl();
 
-  void init();
+  /// Opens a new pcb in this object, closing any listener it holds; false with errno set on failure.
+  /// Raw pcbs need no loop monitoring.
+  bool open(int domain, int type, int protocol, bool monitor_loop);
+  /// Also drops connections still waiting to be accepted, so the object can be opened again.
+  int close();
 
   // Intentionally unlocked — polling check, see LWIPRawImpl::ready() comment.
   bool ready() const { return this->accepted_socket_count_ > 0; }
@@ -220,10 +228,10 @@ class LWIPRawListenImpl : public LWIPRawCommon {
   // lwip's default tcp_recv_null handler drops data and ACKs it, so we must register
   // a temporary recv callback to buffer any data that arrives between accept_fn_
   // (which stores the PCB) and accept() (which creates the LWIPRawImpl).
+  // A FIN received while queued moves the pcb to CLOSE_WAIT, so accept() reads that from the pcb.
   struct QueuedPcb {
     struct tcp_pcb *pcb{nullptr};
     struct pbuf *rx_buf{nullptr};  // Data received while queued (before accept() picks it up)
-    bool rx_closed{false};         // Remote sent FIN while queued
   };
 
   // Accept queue — stores raw tcp_pcb entries instead of heap-allocated LWIPRawImpl objects.

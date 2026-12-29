@@ -10,6 +10,11 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
+#ifdef USE_FILESYSTEM_VFS
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#endif
+
 namespace esphome::filesystem {
 
 enum class FsError : int8_t {
@@ -55,7 +60,28 @@ struct FileInfo {
 };
 
 class Filesystem;
+#ifdef USE_FILESYSTEM_VFS
+class Vfs;
+
+/// A recursive lock, so a caller that holds mutex() can make calls. On the main loop it feeds the watchdog while it
+/// waits, as a call on another task, such as format(), can take several seconds.
+class FsMutex {
+ public:
+  FsMutex() : handle_(xSemaphoreCreateRecursiveMutexStatic(&this->buffer_)) {}
+  FsMutex(const FsMutex &) = delete;
+  FsMutex &operator=(const FsMutex &) = delete;
+
+  void lock();
+  bool try_lock() { return xSemaphoreTakeRecursive(this->handle_, 0) == pdTRUE; }
+  void unlock() { xSemaphoreGiveRecursive(this->handle_); }
+
+ protected:
+  StaticSemaphore_t buffer_;
+  SemaphoreHandle_t handle_;
+};
+#else
 using FsMutex = storage::NullMutex;
+#endif
 
 /// A handle to an open file. It closes the file when destroyed; it can be moved but not copied.
 /// Positions and sizes are int32_t, so a file holds at most 2 GiB - 1 bytes.
@@ -143,8 +169,9 @@ class Dir {
  *
  * Paths are absolute, with '/' between names. Calls block until done: on an SD card one can take hundreds of
  * milliseconds, and format() or space() several seconds on a large card.
- * Calls are made from the main loop. Each call, including those on File and Dir, holds mutex(), a NullMutex here; hold
- * it to make several calls in a row.
+ * Calls are only thread safe with vfs_path, which lets the filesystem be used through the C library on any task (see
+ * Vfs). Each call, including those on File and Dir, then holds mutex(), so a call on the main loop also waits for one
+ * running on another task. Hold mutex() to make several calls in a row without another task's calls in between.
  */
 class Filesystem : public Component {
  public:
@@ -163,6 +190,11 @@ class Filesystem : public Component {
     this->max_dirs_ = max_dirs;
   }
   void set_format_if_mount_failed(bool format) { this->format_if_mount_failed_ = format; }
+#ifdef USE_FILESYSTEM_VFS
+  void set_vfs(Vfs *vfs) { this->vfs_ = vfs; }
+  /// The C library access to this filesystem, or nullptr without vfs_path
+  Vfs *get_vfs() const { return this->vfs_; }
+#endif
 
   /// Open a file; check the result with is_open(), and last_error() for the reason it failed.
   File open(const char *path, uint8_t flags);
@@ -181,6 +213,7 @@ class Filesystem : public Component {
 
   bool is_mounted() const { return this->mounted_ && this->media_current_(); }
   FsMutex &mutex() { return this->mutex_; }
+  /// With vfs_path set, other tasks share it: hold mutex() across the call and this read.
   FsError last_error() const { return this->last_error_; }
   storage::BlockDevice *get_device() const { return this->device_; }
 
@@ -270,6 +303,9 @@ class Filesystem : public Component {
   }
 
   storage::BlockDevice *device_;
+#ifdef USE_FILESYSTEM_VFS
+  Vfs *vfs_{nullptr};
+#endif
   FsMutex mutex_;
   uint32_t files_in_use_{0};      // One bit per slot
   uint32_t files_to_close_{0};    // Slots whose handle was dropped during another call

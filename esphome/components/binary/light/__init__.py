@@ -8,9 +8,8 @@ from .. import binary_ns
 
 BinaryLightOutput = binary_ns.class_("BinaryLightOutput", light.LightOutput)
 
-CONFIG_SCHEMA = light.BINARY_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(BinaryLightOutput, light.LightType.BINARY).extend(
     {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(BinaryLightOutput),
         cv.Required(CONF_OUTPUT): cv.use_id(output.BinaryOutput),
     }
 )

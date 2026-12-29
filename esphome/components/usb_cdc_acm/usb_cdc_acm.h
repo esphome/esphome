@@ -16,6 +16,7 @@
 #include <zephyr/sys/ring_buffer.h>
 #else
 #include "freertos/ringbuf.h"
+#include "freertos/semphr.h"
 #include "esp_err.h"
 #include "tinyusb_cdc_acm.h"
 #endif
@@ -112,6 +113,10 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
   RingbufHandle_t get_tx_ringbuf() const { return this->usb_tx_ringbuf_; }
   RingbufHandle_t get_rx_ringbuf() const { return this->usb_rx_ringbuf_; }
 
+  // Move what fits from TinyUSB's FIFO into the RX ring. A reader of get_rx_ringbuf() calls this after
+  // it frees space; the host waits while bytes are left in the FIFO. Safe from any task.
+  void refill_rx();
+
   // Task handle accessor for notifying TX task
   TaskHandle_t get_tx_task_handle() const { return this->usb_tx_task_handle_; }
 #endif
@@ -133,6 +138,11 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
   bool peek_byte(uint8_t *data) override;
   bool read_array(uint8_t *data, size_t len) override;
   size_t available() override;
+  // Free space in the TX ring buffer: a write of up to this many bytes is queued whole
+  size_t available_for_write() override;
+  // True while a program on the host has the port open (DTR on). On ESP32 the bus must also be mounted
+  // and not suspended; Zephyr reports DTR alone.
+  bool is_connected() override;
   uart::UARTFlushResult flush() override;
 #if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
   // No-op: in CDC ACM device mode the host dictates the line coding, so there are no
@@ -190,6 +200,8 @@ class USBCDCACMInstance final : public uart::UARTComponent, public Parented<USBC
 
   RingbufHandle_t usb_tx_ringbuf_{nullptr};
   RingbufHandle_t usb_rx_ringbuf_{nullptr};
+  // Keeps refill_rx() calls from the TinyUSB task and from reader tasks in byte order
+  SemaphoreHandle_t rx_refill_mutex_{nullptr};
   // TX task staging; a member rather than a stack array so it does not size the task stack.
   std::array<uint8_t, CONFIG_TINYUSB_CDC_TX_BUFSIZE> usb_tx_staging_{};
   // Non-zero while the TX task holds bytes it has pulled from the ring buffer but not

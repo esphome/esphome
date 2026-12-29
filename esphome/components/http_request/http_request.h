@@ -17,6 +17,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/string_ref.h"
 
 namespace esphome::http_request {
 
@@ -324,7 +325,8 @@ inline HttpReadResult http_read_fully(HttpContainer *container, uint8_t *buffer,
   while (read_index < total_size) {
     int read_bytes_or_error = container->read(buffer + read_index, std::min(chunk_size, total_size - read_index));
 
-    App.feed_wdt();
+    // The update check reads on its own task, which the ESP32 task watchdog does not watch
+    App.feed_wdt_if_watched();
     yield();
 
     auto result = http_read_loop_result(read_bytes_or_error, last_data_time, timeout_ms, container->is_read_complete());
@@ -623,14 +625,32 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void set_json(json_func_t json_func) { this->json_func_ = json_func; }
 
 #ifdef USE_HTTP_REQUEST_RESPONSE
-  Trigger<std::shared_ptr<HttpContainer>, std::string &, Ts...> *get_success_trigger_with_response() {
-    return &this->success_trigger_with_response_;
+  /// The body is a view into the receive buffer, which is freed when the callback returns: copy it
+  /// into a std::string to keep it for later.
+  void set_on_response_with_body(void (*callback)(const std::shared_ptr<HttpContainer> &, const StringRef &,
+                                                  const Ts &...)) {
+    this->on_response_with_body_ = callback;
   }
 #endif
-  Trigger<std::shared_ptr<HttpContainer>, Ts...> *get_success_trigger() { return &this->success_trigger_; }
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+  /// For an automation that keeps the body past the callback: the receive buffer is freed before the callback
+  /// runs, so the copy the automation keeps is the only one alive besides this std::string.
+  void set_on_response_with_body_copy(void (*callback)(const std::shared_ptr<HttpContainer> &, std::string &,
+                                                       const Ts &...)) {
+    this->on_response_with_body_copy_ = callback;
+    this->copy_body_ = true;
+  }
+#endif
+#ifdef USE_HTTP_REQUEST_ON_RESPONSE
+  void set_on_response(void (*callback)(const std::shared_ptr<HttpContainer> &, const Ts &...)) {
+    this->on_response_ = callback;
+  }
+#endif
+#ifdef USE_HTTP_REQUEST_ON_ERROR
+  void set_on_error(void (*callback)(const Ts &...)) { this->on_error_ = callback; }
+#endif
 
-  Trigger<Ts...> *get_error_trigger() { return &this->error_trigger_; }
-
+  // The schema caps the size so it fits the 31-bit field and the terminator byte does not wrap
   void set_max_response_buffer_size(size_t max_response_buffer_size) {
     this->max_response_buffer_size_ = max_response_buffer_size;
   }
@@ -710,25 +730,38 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void finish_(Request &request) {
     auto &container = request.container;
     if (request.failed) {
-      std::apply([this](auto &...args) { this->error_trigger_.trigger(args...); }, request.args);
+#ifdef USE_HTTP_REQUEST_ON_ERROR
+      if (this->on_error_ != nullptr)
+        std::apply(this->on_error_, request.args);
+#endif
     }
 #ifdef USE_HTTP_REQUEST_RESPONSE
     else if (request.capture) {
-      std::string response_body;
-      if (request.buf != nullptr)
-        response_body.assign(reinterpret_cast<char *>(request.buf), request.read_index);
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+      if (this->copy_body_) {
+        std::string response_body(reinterpret_cast<const char *>(request.buf), request.read_index);
+        request.free_buffer();
+        std::apply([this, &container, &response_body](
+                       auto &...args) { this->on_response_with_body_copy_(container, response_body, args...); },
+                   request.args);
+      }
+#endif
+      // The copy above freed the buffer; on_response_with_body_ then shares its storage with the copy callback
+      if (request.buf != nullptr && this->on_response_with_body_ != nullptr) {
+        request.buf[request.read_index] = '\0';
+        StringRef response_body(reinterpret_cast<const char *>(request.buf), request.read_index);
+        std::apply([this, &container,
+                    &response_body](auto &...args) { this->on_response_with_body_(container, response_body, args...); },
+                   request.args);
+      }
       request.free_buffer();
-      std::apply(
-          [this, &container, &response_body](auto &...args) {
-            this->success_trigger_with_response_.trigger(container, response_body, args...);
-          },
-          request.args);
     }
 #endif
-    else {
-      std::apply([this, &container](auto &...args) { this->success_trigger_.trigger(container, args...); },
-                 request.args);
+#ifdef USE_HTTP_REQUEST_ON_RESPONSE
+    else if (this->on_response_ != nullptr) {
+      std::apply([this, &container](auto &...args) { this->on_response_(container, args...); }, request.args);
     }
+#endif
     // End it before the chain can start another request, so that one client is held at a time
     if (container != nullptr) {
       container->end();
@@ -745,12 +778,28 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   StaticFixedVector<JsonEntry> json_;
   json_func_t json_func_{nullptr};
 #ifdef USE_HTTP_REQUEST_RESPONSE
-  Trigger<std::shared_ptr<HttpContainer>, std::string &, Ts...> success_trigger_with_response_;
+  // An action has one of the two; copy_body_ says which
+  union {
+    void (*on_response_with_body_)(const std::shared_ptr<HttpContainer> &, const StringRef &, const Ts &...){nullptr};
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+    void (*on_response_with_body_copy_)(const std::shared_ptr<HttpContainer> &, std::string &, const Ts &...);
 #endif
-  Trigger<std::shared_ptr<HttpContainer>, Ts...> success_trigger_;
-  Trigger<Ts...> error_trigger_;
+  };
+#endif
+#ifdef USE_HTTP_REQUEST_ON_RESPONSE
+  void (*on_response_)(const std::shared_ptr<HttpContainer> &, const Ts &...){nullptr};
+#endif
+#ifdef USE_HTTP_REQUEST_ON_ERROR
+  void (*on_error_)(const Ts &...){nullptr};
+#endif
 
-  size_t max_response_buffer_size_{SIZE_MAX};
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+  // The flag takes the top bit, so the action stays the same size
+  size_t max_response_buffer_size_ : sizeof(size_t) * 8 - 1 {1000};  // matches the "1kB" schema default
+  size_t copy_body_ : 1 {false};
+#else
+  size_t max_response_buffer_size_{1000};  // matches the "1kB" schema default
+#endif
 };
 
 }  // namespace esphome::http_request

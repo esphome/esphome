@@ -23,7 +23,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEFAULT,
     CONF_HOUR,
-    CONF_ID,
     CONF_MINUTE,
     CONF_MODE,
     CONF_NUMBER,
@@ -200,12 +199,18 @@ _WAKEUP_PIN_MODE_BOTH_LEVELS = (
 def validate_config(config: ConfigType) -> ConfigType:
     wakeup_pins = config.get(CONF_WAKEUP_PIN)
     has_pin_mode = CONF_WAKEUP_PIN_MODE in config
+    if CORE.using_zephyr and wakeup_pins and CONF_SLEEP_DURATION in config:
+        raise cv.Invalid(
+            "On nRF52, 'wakeup_pin' only works without 'sleep_duration'. A sleep with a "
+            "duration already ends when a 'gpio' binary sensor changes",
+            path=[CONF_WAKEUP_PIN],
+        )
     multiple_pins = wakeup_pins is not None and len(wakeup_pins) > 1
-    # wakeup_pin is limited to ESP32 and BK72XX, and only BK72XX accepts a list
+    # Only BK72XX accepts a list of wakeup pins
     if not CORE.is_bk72xx:
         if multiple_pins:
             raise cv.Invalid(
-                "ESP32 does not support multiple entries for 'wakeup_pin'",
+                f"{CORE.target_platform.upper()} does not support multiple entries for 'wakeup_pin'",
                 path=[CONF_WAKEUP_PIN],
             )
         if wakeup_pins and CONF_WAKEUP_PIN_MODE in (pin := wakeup_pins[0]):
@@ -214,7 +219,7 @@ def validate_config(config: ConfigType) -> ConfigType:
                     _WAKEUP_PIN_MODE_BOTH_LEVELS,
                     path=[CONF_WAKEUP_PIN, 0, CONF_WAKEUP_PIN_MODE],
                 )
-            # ESP32 has one global mode, which to_code() reads from the top level
+            # ESP32 and nRF52 have one global mode, which to_code() reads from the top level
             config[CONF_WAKEUP_PIN_MODE] = pin.pop(CONF_WAKEUP_PIN_MODE)
     elif has_pin_mode:
         if multiple_pins:
@@ -338,11 +343,11 @@ CONFIG_SCHEMA = cv.All(
                 _validate_sleep_duration,
             ),
             cv.Optional(CONF_WAKEUP_PIN): cv.All(
-                cv.only_on([PLATFORM_ESP32, PLATFORM_BK72XX]),
+                cv.only_on([PLATFORM_ESP32, PLATFORM_BK72XX, PLATFORM_NRF52]),
                 validate_wakeup_pin,
             ),
             cv.Optional(CONF_WAKEUP_PIN_MODE): cv.All(
-                cv.only_on([PLATFORM_ESP32, PLATFORM_BK72XX]),
+                cv.only_on([PLATFORM_ESP32, PLATFORM_BK72XX, PLATFORM_NRF52]),
                 cv.enum(WAKEUP_PIN_MODES, upper=True),
             ),
             cv.Optional(CONF_ESP32_EXT1_WAKEUP): cv.All(
@@ -390,9 +395,24 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _final_validate(config: ConfigType) -> None:
+    # Zigbee builds never power off, so the pin would do nothing
+    if (
+        CORE.using_zephyr
+        and CONF_WAKEUP_PIN in config
+        and "zigbee" in CORE.loaded_integrations
+    ):
+        raise cv.Invalid(
+            "On nRF52, 'wakeup_pin' cannot be used together with 'zigbee'",
+            path=[CONF_WAKEUP_PIN],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add_optional(var.set_sleep_duration, config.get(CONF_SLEEP_DURATION))
     if CORE.is_bk72xx:
