@@ -2,6 +2,8 @@
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
 
+#include <utility>
+
 #ifdef USE_ESP32
 #include <soc/soc_caps.h>
 #if SOC_RMT_SUPPORTED
@@ -58,17 +60,14 @@ void RemoteTransmitterComponent::fail_(esp_err_t error, const LogString *reason)
   this->mark_failed(reason);
 }
 
-bool RemoteTransmitterComponent::ensure_setup_() {
-  if (!this->initialized_ && !this->is_failed()) {
-    this->inverted_ = this->pin_->is_inverted();
-    this->configure_rmt_();
-  }
-  return !this->is_failed();
-}
-
-bool RemoteTransmitterComponent::can_send_() {
-  if (this->ensure_setup_()) {
-    return true;
+bool RemoteTransmitterComponent::can_send_(uint32_t send_times, uint32_t send_wait) {
+  if (!this->is_failed()) {
+    if (this->initialized_) {
+      return true;
+    }
+    ESP_LOGD(TAG, "Not set up yet, transmit held until setup");
+    this->early_.push_back({std::move(this->temp_), send_times, send_wait});
+    return false;
   }
   // both triggers still fire, so a paced API client or on_complete automation is not left waiting
   this->fire_transmit_();
@@ -76,7 +75,14 @@ bool RemoteTransmitterComponent::can_send_() {
   return false;
 }
 
-void RemoteTransmitterComponent::setup() { this->ensure_setup_(); }
+void RemoteTransmitterComponent::setup() {
+  this->inverted_ = this->pin_->is_inverted();
+  this->configure_rmt_();
+  for (auto &early : std::exchange(this->early_, {})) {
+    this->temp_ = std::move(early.data);
+    this->send_(early.send_times, early.send_wait, this->take_seq_());
+  }
+}
 
 void RemoteTransmitterComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Remote Transmitter:");
@@ -92,7 +98,10 @@ void RemoteTransmitterComponent::dump_config() {
 }
 
 void RemoteTransmitterComponent::digital_write(bool value) {
-  if (!this->ensure_setup_()) {
+  if (!this->initialized_) {
+    if (!this->is_failed()) {
+      ESP_LOGW(TAG, "digital_write ignored: not set up yet");
+    }
     return;
   }
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
@@ -192,7 +201,7 @@ void RemoteTransmitterComponent::configure_rmt_() {
       this->fail_(error, LOG_STR("in rmt_enable"));
       return;
     }
-    // set first: digital_write() would otherwise start the setup again
+    // set first: digital_write() does nothing before this
     this->initialized_ = true;
     this->digital_write(open_drain || this->inverted_);
   }
@@ -235,7 +244,7 @@ void RemoteTransmitterComponent::flush_pending_completion() {
 void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t send_wait) {
   uint64_t total_duration = 0;
 
-  if (!this->can_send_()) {
+  if (!this->can_send_(send_times, send_wait)) {
     return;
   }
 
@@ -317,7 +326,7 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
 void RemoteTransmitterComponent::flush_pending_completion() {}
 
 void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t send_wait) {
-  if (!this->can_send_()) {
+  if (!this->can_send_(send_times, send_wait)) {
     return;
   }
 
