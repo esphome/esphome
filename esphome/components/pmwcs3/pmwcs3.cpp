@@ -76,9 +76,10 @@ void PMWCS3Component::read_data_() {
     float e25, ec, temperature, vwc;
     if (!this->read_bytes_16_le(PMWCS3_REG_GET_DATA, data, 4)) {
       ESP_LOGVV(TAG, "Reading PMWCS3_REG_GET_DATA failed");
-      this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+      this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
       return;
     }
+    this->status_clear_warning();
     if (this->e25_sensor_ != nullptr) {
       e25 = data[0] / 100.0;
       this->e25_sensor_->publish_state(e25);
