@@ -162,9 +162,11 @@ struct GreeClimateData {
   bool half_degree{false};
   // YAA1FB8/YAG1FB3 only: the unit uses the reported room temperature instead of its own sensor
   bool ifeel{false};
+#ifdef USE_GREE_SELECT
   // Vane position nibbles (GREE_VDIR_* / GREE_HDIR_*)
   uint8_t vertical_swing{GREE_VDIR_MANUAL};
   uint8_t horizontal_swing{GREE_HDIR_MANUAL};
+#endif
 };
 
 class GreeProtocol {
@@ -287,6 +289,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void apply_swing_mode_(climate::ClimateSwingMode swing_mode);
   void sync_swing_mode_();
   void publish_swing_selects_();
+  void set_swing_(uint8_t &target, const uint8_t *table, size_t count, size_t index);
 #endif
 
 #ifdef USE_GREE_IFEEL
