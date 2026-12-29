@@ -11,10 +11,7 @@
 
 namespace esphome::tflite_model_loader {
 
-/// @brief The PSRAM copy of a model downloaded over HTTP(S). Nothing is written to flash.
-///
-/// TFLite Micro reads the model while it runs, so keep the copy until the
-/// interpreter is gone.
+/// @brief The PSRAM copy of a model downloaded over HTTP(S). Keep it until the interpreter is gone.
 class HttpModel final {
  public:
   /// Download the model into a new 16-byte aligned PSRAM buffer, sized from the response.
@@ -24,7 +21,6 @@ class HttpModel final {
     this->buffer_.reset();
     this->size_ = 0;
   }
-  /// The model, nullptr when there is none.
   const uint8_t *data() const { return this->buffer_.data(); }
   size_t size() const { return this->size_; }
 

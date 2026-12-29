@@ -1,4 +1,4 @@
-"""Compile the model loader's file reader on the host."""
+"""Compile the model loader's file and HTTP readers on the host."""
 
 import esphome.config_validation as cv
 from tests.testing_helpers import ComponentManifestOverride
@@ -6,7 +6,8 @@ from tests.testing_helpers import ComponentManifestOverride
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
     manifest.dependencies = ["host"]
-    manifest.auto_load = []
+    # The download test fakes the response only, so it needs the real client base classes
+    manifest.auto_load = ["http_request"]
     manifest.config_schema = cv.Schema({})
     manifest.multi_conf = False
 

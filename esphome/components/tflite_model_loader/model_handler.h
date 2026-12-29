@@ -30,11 +30,8 @@ struct ImageModelConfig {
   bool invert{false};
 };
 
-// The debug members below are implemented by tflite_model_debug, which emits
-// USE_TFLITE_MODEL_DEBUG from its to_code. Declaring them only when that
-// component is in the build keeps this class from promising methods nothing
-// links: a build without it (this component's own test, for example) simply has
-// no debug API.
+// The debug members are implemented by tflite_model_debug, which emits USE_TFLITE_MODEL_DEBUG. Without that
+// component there is no debug API.
 #ifdef USE_TFLITE_MODEL_DEBUG
 struct ConfigTestResult {
   ImageModelConfig config;
