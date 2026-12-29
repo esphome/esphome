@@ -16,11 +16,11 @@ namespace esphome {
 
 /// Where an EventPool keeps its free list slots and its objects.
 enum class EventPoolStorage : uint8_t {
-  /// Objects from internal RAM, free list slots inside the pool.
+  /// Objects from RAMAllocator, free list slots inside the pool.
   EVENT_POOL_STORAGE_INLINE,
-  /// Objects from internal RAM, free list slot array from word_only_alloc().
+  /// Objects from RAMAllocator, free list slot array in 32-bit-only RAM or PSRAM (LockFreeQueue's HEAP_SLOTS).
   EVENT_POOL_STORAGE_WORD_ONLY_SLOTS,
-  /// Slot array and objects from the word-only heap. Objects are zeroed a word at a time when first created and
+  /// Slot array as above, objects from the word-only heap. Objects are zeroed a word at a time when first created and
   /// never constructed, destroyed or given release(): a reused object keeps what its last user stored, so set every
   /// field read. T must be trivial, whole words and word aligned, and the caller may touch an object only through
   /// word_load(), word_store() or word_copy().
@@ -40,8 +40,13 @@ enum class EventPoolStorage : uint8_t {
 //    leaks a pool slot (the element is never returned to the pool)
 //  - Avoids needing release() on the producer path after a failed push(),
 //    preserving the SPSC contract on the internal free list
-// @tparam STORAGE See EventPoolStorage. With word-only slots, check slots_allocated() (or warm()) before use.
-template<class T, uint8_t SIZE, EventPoolStorage STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE>
+// @tparam STORAGE See EventPoolStorage. With heap slots, check slots_allocated() (or warm()) before use, and do not use
+// the pool from an interrupt that runs with the flash cache off, whatever RAM_FLAGS says.
+// @tparam RAM_FLAGS RAMAllocator flags for the objects, not for the slot array; not used by
+// EVENT_POOL_STORAGE_WORD_ONLY. Allow PSRAM only for a T without atomics, which the original ESP32 does not have there
+// (the pool's own indices stay inside it), that no interrupt touches while the flash cache is off.
+template<class T, uint8_t SIZE, EventPoolStorage STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_INLINE,
+         uint8_t RAM_FLAGS = RAMAllocator<T>::ALLOC_INTERNAL>
 class EventPool {
   static constexpr bool HEAP_SLOTS = STORAGE != EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
   static constexpr bool WORD_ONLY = STORAGE == EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
@@ -60,7 +65,7 @@ class EventPool {
     // In practice, this is typically ensured by destroying the pool only during
     // component shutdown when all producer/consumer threads have been stopped.
     T *event;
-    RAMAllocator<T> allocator(RAMAllocator<T>::ALLOC_INTERNAL);
+    RAMAllocator<T> allocator(RAM_FLAGS);
     while ((event = this->free_list_.pop()) != nullptr) {
       if constexpr (WORD_ONLY) {
         free(event);  // NOLINT(cppcoreguidelines-no-malloc)
@@ -112,7 +117,7 @@ class EventPool {
     return true;
   }
 
-  /// False if the free list's word-only slot array could not be allocated; the pool must not be used then.
+  /// False if the free list's heap slot array could not be allocated; the pool must not be used then.
   bool slots_allocated() const { return this->free_list_.slots_allocated(); }
 
  private:
@@ -146,8 +151,7 @@ class EventPool {
       if (event == nullptr)
         return nullptr;
     } else {
-      // Use internal RAM for better performance
-      RAMAllocator<T> allocator(RAMAllocator<T>::ALLOC_INTERNAL);
+      RAMAllocator<T> allocator(RAM_FLAGS);
       event = allocator.allocate(1);
       if (event == nullptr) {
         // Memory allocation failed
