@@ -847,6 +847,23 @@ TEST(LightMoveActions, StopOfAMoveOverAWhiteFadeWithLitRgbKeepsTheWhiteShown) {
   }
 }
 
+// A flash that sets only some values takes the others from where the move got, not from where it was going
+TEST(LightMoveActions, ColorFlashDuringAMoveFlashesAtTheBrightnessShown) {
+  RgbOutput output;
+  LightState state(&output);
+  state.make_call().set_state(true).set_brightness(0.8f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
+  state.loop();
+  move_brightness(&state, false, 1000, 0.01f, 1.0f);
+  wait_a_little(state);
+  const float reached = brightness(state);
+  ASSERT_GT(reached, 0.1f);
+
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_flash_length(10000).perform();
+  state.loop();
+  EXPECT_FLOAT_EQ(brightness(state), reached);
+  EXPECT_FLOAT_EQ(state.current_values.get_blue(), 1.0f);
+}
+
 // ---- Triggers ----
 
 TEST(LightMoveActions, TriggersFromOffAreOnTurnOnAndOnStateOnce) {

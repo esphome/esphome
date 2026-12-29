@@ -509,10 +509,6 @@ void LightState::end_transformer_() {
 #endif  // USE_LIGHT_BRIGHTNESS
 
 void LightState::start_flash_(const LightColorValues &target, uint32_t length, bool set_remote_values) {
-#ifdef USE_LIGHT_MOVE
-  // A move ends as with light.stop, which also saves where it got; the flash comes back to that
-  this->stop_move();
-#endif
   LightColorValues end_colors = this->remote_values;
   // If starting a flash if one is already happening, set end values to end values of current flash
   // Hacky but works

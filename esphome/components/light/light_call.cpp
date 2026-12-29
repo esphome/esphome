@@ -75,6 +75,12 @@ static void log_percent(const LogString *param, float value) {
 
 void LightCall::perform() {
   const char *name = LOG_STR_ARG(this->parent_->get_log_name());
+#ifdef USE_LIGHT_MOVE
+  // A move ends as with light.stop, which also saves where it got; the flash comes back to that. Before the
+  // validation, which takes the values the flash does not set from remote_values: the move's target until then
+  if (this->has_flash_() && this->flash_length_ > 0)
+    this->parent_->stop_move();
+#endif
   LightColorValues v = this->validate_();
   // Any call counts as newer, even one that changes nothing
   this->parent_->called_ = true;
