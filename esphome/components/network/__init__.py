@@ -255,9 +255,9 @@ def require_high_performance_networking() -> None:
     - WiFi: Increased RX/TX buffers, AMPDU aggregation, PSRAM allocation (set by wifi component)
 
     Configuration is PSRAM-aware:
-    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 128KB TCP windows),
-      when lwip may also allocate from PSRAM (this request, or ``wifi: use_psram``)
-    - Without PSRAM: Conservative optimized settings (64 buffers, 65KB TCP windows)
+    - With PSRAM guaranteed and ``wifi:`` configured: Aggressive settings (512 RX buffers,
+      128KB TCP windows)
+    - Otherwise: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF
       ethernet drivers keep received frames in internal RAM
     - SPI Ethernet chip configured: TCP windows that fit the chip's receive buffer
