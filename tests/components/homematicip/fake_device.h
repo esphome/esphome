@@ -134,8 +134,18 @@ struct Radio : public packet_interface::PacketInterface {
     this->on_air.push_back({end, packet, from_access_point, lost});
   }
   void step() {
+    // A device cannot send two frames at once, so its next one waits
+    const auto source = [](const Bytes &packet) {
+      Frame frame;
+      return frame.decode(packet) ? frame.source() : 0;
+    };
+    const auto is_sending = [&](const Bytes &packet) {
+      return std::ranges::any_of(this->on_air, [&](const OnAir &frame) {
+        return !this->is_over(frame.end) && source(frame.packet) == source(packet);
+      });
+    };
     for (size_t i = 0; i < this->waiting.size();) {
-      if (this->waiting[i].first <= this->now) {
+      if (this->waiting[i].first <= this->now && !is_sending(this->waiting[i].second)) {
         this->transmit(false, this->waiting[i].second);
         this->waiting.erase(this->waiting.begin() + i);
       } else {

@@ -25,6 +25,9 @@ enum class Task : uint8_t {
 
 using Command = StaticVector<uint8_t, 6>;  // Its kind, a channel and parameters
 
+static constexpr uint8_t COMMAND_CALIBRATE = 0x87;
+static constexpr uint8_t PARAMETER_CALIBRATE = 6;
+
 /// What a device reports: values, each of a type and from a channel.
 struct Status {
   /// The bytes of a value. Empty if it is not included.
@@ -51,10 +54,13 @@ class Device final {
   uint8_t command_channel() const { return this->channel_ + 1; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
+    this->failures_ = 0;  // Those were of the command before
     this->retry_.reset();
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);
   }
+  /// Opens, closes and opens a shutter to measure how long it takes.
+  void calibrate() { this->send_command({COMMAND_CALIBRATE, this->channel_, PARAMETER_CALIBRATE, 1}); }
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 

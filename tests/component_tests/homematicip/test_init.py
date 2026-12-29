@@ -9,7 +9,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import homematicip
-from esphome.components.homematicip import cover, switch
+from esphome.components.homematicip import button, cover, switch
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
 from esphome.core import ID, Lambda
@@ -18,6 +18,7 @@ from esphome.types import ConfigType
 
 KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
 MODEL = "bosch-light-control"
+SHUTTER_MODEL = "bosch-shutter-control"
 CODE = "XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF"
 LINK = {"id": ID("link"), "max_packet_size": 61}
 HUB = {"id": ID("hub"), "packet_interface": ID("link"), "devices": [{"number": 1}]}
@@ -162,30 +163,57 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("platform", "model"),
-    [(cover, MODEL), (switch, "bosch-shutter-control")],
+    ("platform", "model", "match"),
+    [
+        (button, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
+        (cover, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
+        (switch, SHUTTER_MODEL, f"needs a relay, but '{SHUTTER_MODEL}' is a shutter"),
+    ],
 )
-def test_an_entity_needs_a_device_of_its_kind(platform: ModuleType, model: str) -> None:
+def test_an_entity_needs_a_device_of_its_kind(
+    platform: ModuleType, model: str, match: str
+) -> None:
     device = ID("device", is_declaration=True, type=homematicip.Device)
     full_config = Config()
     full_config["homematicip"] = {"devices": [{"id": device, "model": model}]}
     full_config.declare_ids.append((device, ["homematicip", "devices", 0, "id"]))
     fv.full_config.set(full_config)
-    with pytest.raises(cv.Invalid, match=f"needs a .*, but '{model}' is a"):
+    with pytest.raises(cv.Invalid, match=match) as error:
         platform.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("device")})
+    assert error.value.path == ["homematicip_device_id"]
+
+
+def test_a_shutter_is_shown_as_one_and_its_button_among_the_settings() -> None:
+    config = cover.CONFIG_SCHEMA({"homematicip_device_id": "device", "name": "Shutter"})
+    assert config["device_class"] == "shutter"
+    config = button.CONFIG_SCHEMA(
+        {"homematicip_device_id": "device", "calibrate": {"name": "Calibrate"}}
+    )
+    assert str(config["calibrate"]["entity_category"]) == "config"
+
+
+def _generate(generate_main: Callable[[str | Path], str], folder: Path) -> str:
+    components = Path(__file__).parents[2] / "components"
+    config = folder / "test.yaml"
+    config.write_text(
+        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
+        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
+    )
+    return generate_main(config)
 
 
 def test_an_update_keeps_the_devices_paired(
     generate_main: Callable[[str | Path], str], tmp_path: Path
 ) -> None:
     """They only know this address, and only a device of the right type can be paired."""
-    components = Path(__file__).parents[2] / "components"
-    config = tmp_path / "test.yaml"
-    config.write_text(
-        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
-        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
-    )
-    assert (
-        "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)"
-        in generate_main(config)
-    )
+    main = _generate(generate_main, tmp_path)
+    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in main
+    assert "new(homematicip_shutter) homematicip::Device(0x16AF6F, 354, 3)" in main
+
+
+def test_a_shutter_gets_its_reports_and_its_button(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    main = _generate(generate_main, tmp_path)
+    assert "homematicip_homematicipcover_id->on_status(" in main
+    assert "homematicip_shutter->calibrate();" in main

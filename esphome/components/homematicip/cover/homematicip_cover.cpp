@@ -1,16 +1,14 @@
 #include "homematicip_cover.h"
 
 #include <cmath>
-#include <cstdlib>
 
 namespace esphome::homematicip {
 
 static constexpr uint8_t COMMAND_STOP = 3;
 static constexpr uint8_t COMMAND_SET_LEVELS = 0x86;
-static constexpr uint8_t COMMAND_CALIBRATE = 0x87;
 static constexpr uint8_t PARAMETER_LEVEL = 8;
-static constexpr uint8_t PARAMETER_CALIBRATE = 6;
-static constexpr uint8_t LEVEL_OPEN = 200;  // In steps of 0.5 %
+static constexpr uint8_t LEVEL_OPEN = 200;      // In steps of 0.5 %
+static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // While the device measures how long it takes to move
 
 // The level, that of the slats, and flags
 static constexpr uint8_t VALUE_TYPE_SHUTTER = 21;
@@ -35,16 +33,11 @@ void HomematicIPCover::control(const cover::CoverCall &call) {
   }
 }
 
-void HomematicIPCover::calibrate() {
-  this->device_->send_command({COMMAND_CALIBRATE, this->device_->state_channel(), PARAMETER_CALIBRATE, 1});
-}
-
 bool HomematicIPCover::on_status(const Status &status) {
   const auto value = status.find(VALUE_TYPE_SHUTTER, this->device_->state_channel());
   if (!value.empty()) {
-    this->level_ = value[0];
-    if (this->level_ != LEVEL_UNKNOWN)
-      this->position = this->level_ / static_cast<float>(LEVEL_OPEN);
+    if (value[0] != LEVEL_UNKNOWN)
+      this->position = value[0] / static_cast<float>(LEVEL_OPEN);
     this->current_operation = (value[2] & IS_MOVING) == 0    ? cover::COVER_OPERATION_IDLE
                               : (value[2] & IS_OPENING) != 0 ? cover::COVER_OPERATION_OPENING
                                                              : cover::COVER_OPERATION_CLOSING;
@@ -52,19 +45,15 @@ bool HomematicIPCover::on_status(const Status &status) {
   }
   if (status.command.empty())
     return false;
-  if (status.command[0] == COMMAND_CALIBRATE)  // Only this channel shows that it moves then
+  if (status.command[0] == COMMAND_CALIBRATE)  // Then only the state channel shows that it moves
     return value.empty() ? !status.message.empty() : (value[2] & IS_MOVING) == 0;
-  // The answer to a command has only the other channel, and still the target before it, so only its flags tell whether
-  // it was carried out. If the shutter has to turn around, they still have the old direction. The device reports its
-  // level soon after.
+  // Its answer has only the other channel, with the target before the command and maybe the old direction. It says that
+  // the shutter moves even if it is there already.
   const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
   if (target.empty())  // Then it does not confirm the command either
     return !status.message.empty();
   const bool is_moving = (target[2] & IS_MOVING) != 0;
-  if (status.command[0] == COMMAND_STOP)
-    return is_moving;
-  // It stands still, more than 1 % away
-  return !is_moving && std::abs(this->level_ - status.command[3]) > 2;
+  return is_moving == (status.command[0] == COMMAND_STOP);
 }
 
 }  // namespace esphome::homematicip

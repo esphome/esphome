@@ -1,6 +1,10 @@
 #ifdef USE_HOST
 #include "../fake_device.h"
 
+#include <cmath>
+#include <functional>
+#include <utility>
+
 #include "esphome/components/homematicip/cover/homematicip_cover.h"
 
 namespace esphome::homematicip::testing {
@@ -8,21 +12,13 @@ namespace esphome::homematicip::testing {
 struct FakeShutter : public FakeDevice {
   explicit FakeShutter(Radio &radio) : FakeDevice(radio, 354) {}
   Bytes status() override {
+    // While it first moves up to calibrate, it does not know its level. The other channel never shows a calibration.
+    const uint8_t level = this->calibration == 1 ? 0xFF : static_cast<uint8_t>(lroundf(this->level));
     const uint8_t flags = this->direction != 0 ? this->direction | 0x0F : 0x3F;
-    const auto rounded = static_cast<uint8_t>(lroundf(this->level));
-    return {0x02,
-            0x80,
-            0x15,
-            3,
-            this->is_calibrating ? uint8_t{0xFF} : rounded,
-            0xC8,
-            flags,
-            4,
-            this->reported_target(),
-            0,
-            uint8_t(this->direction | 0x34)};
+    return {0x02, 0x80, 0x15, 3,    level, 0xC8, flags, 4,   this->reported_target(), 0, this->target_flags(),
+            5,    0,    0,    0x30, 6,     0,    0,     0x30};
   }
-  // All as recorded
+  // As recorded, except for an ignored command, which no recording has
   Bytes command(const Bytes &command) override {
     this->received.push_back(command);
     const uint8_t last_direction = this->direction;
@@ -34,51 +30,69 @@ struct FakeShutter : public FakeDevice {
       this->ignored--;
       if (command[0] == 0x87)
         return this->status();
-      return {0x01, 0x40, 4, 0x15, this->target, 0, uint8_t(this->direction | 7)};
+      return this->answer_(this->target_flags());
     }
     this->report_at = this->radio.now + 800;
     if (command == Bytes{0x87, 3, 6, 1}) {
-      this->is_calibrating = true;
-      this->move(0);
-      return {0x02, 0x40, 0x15, 3, 0xFF, 0xFF, 0x9F, 4, 0, 0, 0x30};
-    } else if (command == Bytes{3, 4}) {
-      this->direction = 0;
-    } else {
-      EXPECT_EQ(command, (Bytes{0x86, 4, 8, command[3], 8, 0}));
-      this->move(command[3]);
+      this->calibration = 1;
+      this->direction = 0x90;
+      this->turn_at = this->radio.now + 9000;  // Also if it is open already
+      Bytes status = this->status();
+      status[1] = 0x40;
+      return status;
     }
-    const bool turns_around = last_direction != 0 && this->direction != 0;
-    return {0x01,
-            0x40,
-            4,
-            0x15,
-            this->reported_target(),
-            0,
-            uint8_t((turns_around ? last_direction : this->direction) | 7)};
+    this->calibration = 0;
+    if (command == Bytes{3, 4}) {
+      this->direction = 0;
+      return this->answer_(0x34);
+    }
+    EXPECT_EQ(command, (Bytes{0x86, 4, 8, command[3], 8, 0}));
+    this->move(command[3]);
+    if (this->direction == 0)
+      return this->answer_(0xB3);  // Already there, but its answer says that it moves
+    return this->answer_((last_direction != 0 ? last_direction : this->direction) | 3);
   }
+  Bytes answer_(int flags) const { return {0x01, 0x40, 4, 0x15, this->reported_target(), 0, uint8_t(flags)}; }
   /// The one before it while the shutter moves
-  uint8_t reported_target() const { return this->direction != 0 ? this->last_target : this->target; }
+  uint8_t reported_target() const {
+    return this->direction != 0 && this->calibration == 0 ? this->last_target : this->target;
+  }
+  uint8_t target_flags() const { return this->direction != 0 && this->calibration == 0 ? this->direction | 3 : 0x34; }
   void move(uint8_t to) {
     this->last_target = std::exchange(this->target, to);
     this->direction = this->level == to ? 0 : this->level < to ? 0x90 : 0xA0;
   }
+  // It wants an answer to these
+  void report_status() {
+    Bytes status = this->status();
+    status.insert(status.begin(), {0x85, this->sequence++});
+    this->send(Content::CONTENT_APPLICATION, status, 0);
+  }
   void act(uint32_t now) override {
     if (this->report_at != 0 && now >= this->report_at && this->send_again == 0) {
       this->report_at = 0;
-      this->report(this->status());
+      this->report_status();
     }
     if (this->direction == 0)
       return;
-    this->level += (this->direction == 0x90 ? 200 : -200) / 17600.0f;
-    if ((this->direction == 0x90) != (this->level >= this->target))
+    const bool is_opening = this->direction == 0x90;
+    const float end = this->calibration == 0 ? this->target : is_opening ? 200 : 0;
+    this->level += (is_opening ? 200 : -200) / 17600.0f;
+    if (is_opening != (this->level >= end))
       return;
-    this->level = this->target;
+    this->level = end;
+    if (this->calibration == 1 && now < this->turn_at)
+      return;
     this->report_at = now;
-    if (this->is_calibrating && this->target == 0) {
-      this->move(200);
-    } else {
+    if (this->calibration == 0) {
       this->direction = 0;
-      this->is_calibrating = false;
+    } else if (this->calibration == 3) {
+      this->calibration = this->direction = 0;
+      this->send(Content::CONTENT_APPLICATION, {0x85, this->sequence++, 0, 0x80, 13, 3, 1, 0x15, 3, 200, 0xC8, 0x3F},
+                 0);
+    } else {
+      this->calibration++;
+      this->direction = is_opening ? 0xA0 : 0x90;
     }
   }
   std::vector<Bytes> received;
@@ -87,7 +101,8 @@ struct FakeShutter : public FakeDevice {
   uint8_t last_target{200};
   uint8_t direction{0};
   uint32_t report_at{0};
-  bool is_calibrating{false};
+  uint32_t turn_at{0};
+  int calibration{0};  // It moves up, down, and up again
   int ignored{0};
   int hidden{0};  // Answers without its state, and it does nothing
 };
@@ -99,7 +114,6 @@ class CoverTest : public AccessPointTest {
     this->device_ = std::make_unique<Device>(DEVICE, 354, 3);
     this->hub_->register_device(this->device_.get());
     this->cover_ = std::make_unique<HomematicIPCover>(this->device_.get());
-    this->cover_->position = 0.42f;
     this->add_entity_(this->device_.get(), this->cover_.get());
   }
   void stop_() { this->cover_->make_call().set_command_stop().perform(); }
@@ -136,6 +150,7 @@ TEST_F(CoverTest, Stops) {
   this->run_(3000);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
   EXPECT_NEAR(this->cover_->position, 0.7f, 0.03f);
+  EXPECT_TRUE(this->cover_->get_traits().get_supports_stop());  // Otherwise Home Assistant has no button for it
 }
 
 // Also while the move is on its way, or waits to be sent again
@@ -183,18 +198,9 @@ TEST_F(CoverTest, RoundsThePosition) {
   this->move_(0.5549f);
   this->run_(15000);
   EXPECT_EQ(this->shutter_.received.back(), (Bytes{0x86, 4, 8, 111, 8, 0}));
-}
-
-// The first level is not known yet
-TEST_F(CoverTest, SendsAnIgnoredPositionAgainAfterARestart) {
-  this->pair_(this->shutter_);
-  this->move_(0.5f);
+  this->move_(0.5521f);
   this->run_(15000);
-  this->shutter_.ignored = 1;
-  this->restart_();
-  this->move_(1);
-  this->run_(15000);
-  EXPECT_FLOAT_EQ(this->shutter_.level, 200);
+  EXPECT_EQ(this->shutter_.received.back(), (Bytes{0x86, 4, 8, 110, 8, 0}));
 }
 
 TEST_F(CoverTest, SendsAPositionAgainThatTheAnswerDoesNotConfirm) {
@@ -205,20 +211,6 @@ TEST_F(CoverTest, SendsAPositionAgainThatTheAnswerDoesNotConfirm) {
   EXPECT_EQ(this->shutter_.commands, 1);
   this->run_(15000);
   EXPECT_EQ(this->shutter_.commands, 2);
-}
-
-TEST_F(CoverTest, IsCloseEnoughWithinOnePercent) {
-  this->pair_(this->shutter_);
-  this->shutter_.level = this->shutter_.target = 102;
-  this->shutter_.report(this->shutter_.status());
-  this->run_(500);
-  this->shutter_.ignored = 2;
-  this->move_(0.5f);
-  this->run_(10000);
-  EXPECT_EQ(this->shutter_.commands, 1);
-  this->move_(0.495f);
-  this->run_(10000);
-  EXPECT_EQ(this->shutter_.commands, 3);
 }
 
 TEST_F(CoverTest, SendsAnIgnoredPositionAgain) {
@@ -234,6 +226,26 @@ TEST_F(CoverTest, SendsAnIgnoredPositionAgain) {
   this->run_(60000);
   EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);
   EXPECT_EQ(this->shutter_.commands, 4);
+}
+
+// Otherwise a stop could have only one attempt
+TEST_F(CoverTest, SendsAnIgnoredCommandAgainAfterAnotherIgnoredOne) {
+  this->pair_(this->shutter_);
+  this->shutter_.ignored = 2;
+  this->move_(0);
+  this->run_(1000);
+  EXPECT_EQ(this->shutter_.commands, 1);
+  this->move_(0.5f);
+  this->run_(20000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 100);
+  EXPECT_EQ(this->shutter_.commands, 3);
+}
+
+TEST_F(CoverTest, SendsAPositionOnceAlsoIfItIsThereAlready) {
+  this->pair_(this->shutter_);
+  this->move_(1);
+  this->run_(10000);
+  EXPECT_EQ(this->shutter_.commands, 1);
 }
 
 TEST_F(CoverTest, SendsAnIgnoredStopAgain) {
@@ -259,19 +271,6 @@ TEST_F(CoverTest, SendsAConfirmedStopAgainThatChangedNothing) {
   EXPECT_EQ(this->shutter_.commands, 3);
 }
 
-// Its last target is the wanted one already, so only its level shows that it did not move
-TEST_F(CoverTest, SendsAnIgnoredPositionAgainAfterAStop) {
-  this->pair_(this->shutter_);
-  this->move_(0);
-  this->run_(5000);
-  this->stop_();
-  this->run_(3000);
-  this->shutter_.ignored = 1;
-  this->move_(0);
-  this->run_(30000);
-  EXPECT_FLOAT_EQ(this->cover_->position, 0);
-}
-
 TEST_F(CoverTest, DoesNotMoveAfterARestart) {
   this->pair_(this->shutter_);
   this->move_(0.5f);
@@ -285,7 +284,7 @@ TEST_F(CoverTest, DoesNotMoveAfterARestart) {
 TEST_F(CoverTest, FollowsItsButtons) {
   this->pair_(this->shutter_);
   this->shutter_.move(0);
-  this->shutter_.report(this->shutter_.status());
+  this->shutter_.report_status();
   this->run_(500);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_CLOSING);
   this->run_(20000);
@@ -296,9 +295,9 @@ TEST_F(CoverTest, FollowsItsButtons) {
 TEST_F(CoverTest, SendsAnIgnoredCalibrationAgain) {
   this->pair_(this->shutter_);
   this->shutter_.ignored = 1;
-  this->cover_->calibrate();
+  this->device_->calibrate();
   this->run_(5000);
-  EXPECT_TRUE(this->shutter_.is_calibrating);
+  EXPECT_NE(this->shutter_.calibration, 0);
   EXPECT_EQ(this->shutter_.commands, 2);
 }
 
@@ -315,17 +314,207 @@ TEST_F(CoverTest, OnlyItsStateConfirmsACalibration) {
 
 TEST_F(CoverTest, Calibrates) {
   this->pair_(this->shutter_);
-  this->move_(0.5f);
+  this->move_(0.3f);
   this->run_(15000);
-  this->cover_->calibrate();
+  this->device_->calibrate();
   this->run_(3000);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_OPENING);
+  EXPECT_FLOAT_EQ(this->cover_->position, 0.3f);  // Not known, so it stays
+  this->run_until_([this] { return this->shutter_.calibration == 2; });
+  this->run_(1000);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_CLOSING);
-  EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);  // Not known, so it stays
-  this->run_(45000);
+  EXPECT_FLOAT_EQ(this->cover_->position, 1);
+  this->run_(40000);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
   EXPECT_FLOAT_EQ(this->cover_->position, 1);
   EXPECT_EQ(this->shutter_.commands, 2);
 }
+
+// Home Assistant offers to open and to close it only if it is neither fully open nor closed
+TEST_F(CoverTest, CanMoveBothWaysUntilItsPositionIsKnown) {
+  EXPECT_FALSE(this->cover_->is_fully_open());
+  EXPECT_FALSE(this->cover_->is_fully_closed());
+}
+
+// Other devices only see this, not the members
+TEST_F(CoverTest, PublishesOnceForEachReport) {
+  this->pair_(this->shutter_);
+  std::vector<std::pair<float, cover::CoverOperation>> published;
+  this->cover_->add_on_state_callback(
+      [&] { published.emplace_back(this->cover_->position, this->cover_->current_operation); });
+  this->shutter_.answers.clear();
+  this->move_(0.5f);
+  this->run_(15000);
+  // Sent every hour, without the state
+  this->shutter_.report({0, 0x80, 0, 0, 1, 4, 6, 0, 0, 0x16, 7, 0, 0, 0});
+  this->run_(1000);
+  ASSERT_EQ(published.size(), 2u);
+  EXPECT_LT(published[0].first, 1);
+  EXPECT_EQ(published[0].second, cover::COVER_OPERATION_CLOSING);
+  EXPECT_FLOAT_EQ(published[1].first, 0.5f);
+  EXPECT_EQ(published[1].second, cover::COVER_OPERATION_IDLE);
+  EXPECT_EQ(this->shutter_.answers.size(), 2u);
+}
+
+TEST_F(CoverTest, SendsAnIgnoredPositionAgainWhileItCalibrates) {
+  this->pair_(this->shutter_);
+  this->move_(0.5f);
+  this->run_(15000);
+  this->device_->calibrate();
+  this->run_(3000);
+  this->shutter_.ignored = 1;
+  this->move_(0.5f);
+  this->run_(20000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 100);
+}
+
+// As recorded after a calibration: only the other channel shows that it is on its way
+TEST_F(CoverTest, OnlyItsTargetConfirmsAPosition) {
+  const Command command{0x86, 4, 8, 140, 8, 0};
+  EXPECT_FALSE(
+      this->cover_->on_status({Bytes{5, 1, 0x22, 0x80, 0x15, 3, 200, 0xC8, 0x3F, 4, 100, 0, 0x93}, command, true}));
+}
+
+TEST_F(CoverTest, ALostCommandIsNotCarriedOutLater) {
+  this->pair_(this->shutter_);
+  const std::function<void()> commands[] = {[this] { this->move_(0); }, [this] { this->stop_(); },
+                                            [this] { this->device_->calibrate(); }};
+  for (const auto &command : commands) {
+    this->radio_.loss = 1;
+    command();
+    this->run_(60000);
+    this->radio_.loss = 0;
+    this->shutter_.request_counter();
+    this->run_(10000);
+    EXPECT_EQ(this->shutter_.commands, 0);
+  }
+}
+
+TEST_F(CoverTest, EveryCommandWorksWhenTheFirstFramesAreLost) {
+  this->pair_(this->shutter_);
+  for (const bool from_shutter : {false, true}) {
+    for (int lost = 1; lost <= 5; lost++) {
+      SCOPED_TRACE(::testing::Message() << lost << (from_shutter ? " from the shutter" : " to the shutter"));
+      int &lose = from_shutter ? this->radio_.lose_from_device : this->radio_.lose_from_access_point;
+      lose = lost;
+      this->move_(0);
+      this->run_(5000);
+      EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_CLOSING);
+      lose = lost;
+      this->stop_();
+      this->run_(5000);
+      EXPECT_EQ(this->shutter_.direction, 0);
+      EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
+      lose = lost;
+      this->device_->calibrate();
+      this->run_(5000);
+      EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_OPENING);
+      this->run_(60000);
+      EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
+      EXPECT_FLOAT_EQ(this->cover_->position, 1);
+    }
+  }
+}
+
+TEST_F(CoverTest, FollowsAMoveThroughARestart) {
+  this->pair_(this->shutter_);
+  this->move_(0);
+  this->run_(3000);
+  this->restart_(0);
+  this->run_(2000);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_CLOSING);
+  EXPECT_NEAR(this->cover_->position, 0.8f, 0.05f);
+  this->run_(20000);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
+  EXPECT_FLOAT_EQ(this->cover_->position, 0);
+  EXPECT_EQ(this->shutter_.commands, 1);
+}
+
+TEST_F(CoverTest, FollowsACalibrationThroughARestart) {
+  this->pair_(this->shutter_);
+  this->device_->calibrate();
+  this->run_(3000);
+  this->restart_(0);
+  this->run_(2000);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_OPENING);
+  EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);  // As before the first report
+  this->run_(60000);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
+  EXPECT_FLOAT_EQ(this->cover_->position, 1);
+  EXPECT_EQ(this->shutter_.commands, 1);
+}
+
+class TwoCoversTest : public CoverTest {
+ protected:
+  void create() override {
+    CoverTest::create();
+    this->shutter_2_.label_key = LABEL_KEY_2;
+    this->shutter_2_.sgtin = SGTIN_2;
+    this->device_2_ = std::make_unique<Device>(DEVICE_2, 354, 3);
+    this->hub_->register_device(this->device_2_.get());
+    this->cover_2_ = std::make_unique<HomematicIPCover>(this->device_2_.get());
+    this->add_entity_<1>(this->device_2_.get(), this->cover_2_.get());
+  }
+  void pair_both_() {
+    this->pair_(this->shutter_);
+    this->radio_.devices.push_back(&this->shutter_2_);
+    this->hub_->pair(255, QR_CODE_2);
+    this->shutter_2_.next_request = millis() + 1;
+    this->run_(15000);
+    ASSERT_TRUE(this->shutter_2_.paired);
+  }
+
+  FakeShutter shutter_2_{this->radio_};
+  std::unique_ptr<Device> device_2_;
+  std::unique_ptr<HomematicIPCover> cover_2_;
+};
+
+TEST_F(TwoCoversTest, EachMovesOnItsOwn) {
+  this->pair_both_();
+  this->move_(0);
+  this->cover_2_->make_call().set_position(0.5f).perform();
+  this->run_(3000);
+  this->stop_();
+  this->run_(15000);
+  EXPECT_NEAR(this->cover_->position, 0.83f, 0.03f);
+  EXPECT_FLOAT_EQ(this->cover_2_->position, 0.5f);
+  EXPECT_EQ(this->shutter_.commands, 2);
+  EXPECT_EQ(this->shutter_2_.commands, 1);
+}
+
+TEST_F(TwoCoversTest, OneThatIgnoresAPositionDoesNotHoldUpTheStopOfTheOther) {
+  this->pair_both_();
+  this->move_(0);
+  this->run_(2000);
+  this->shutter_2_.ignored = 1000;
+  this->cover_2_->make_call().set_position(0).perform();
+  this->run_(100);
+  this->stop_();
+  this->run_(1000);
+  EXPECT_EQ(this->shutter_.direction, 0);
+}
+
+class CoverLossTest : public CoverTest, public ::testing::WithParamInterface<unsigned> {};
+
+TEST_P(CoverLossTest, WorksWhenOneFrameInTenIsLost) {
+  this->pair_(this->shutter_);
+  this->radio_.random.seed(GetParam());
+  this->radio_.loss = 0.1;
+  for (const float position : {0.0f, 1.0f, 0.4f}) {
+    this->move_(position);
+    this->run_(5000);
+    this->stop_();
+    this->run_(5000);
+    EXPECT_EQ(this->shutter_.direction, 0);
+    this->move_(position);
+    this->run_(30000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, position * 200);
+    EXPECT_FLOAT_EQ(this->cover_->position, position);
+    EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Seeds, CoverLossTest, ::testing::Range(1u, 11u));
 
 }  // namespace esphome::homematicip::testing
 #endif  // USE_HOST

@@ -44,8 +44,8 @@ PAIR_ACTION = "homematicip.pair"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
-# The kind of a device, its type, which the log shows when it asks to be paired, and the channel that reports its state.
-# The next channel takes the commands. The verbose log shows what a device sends.
+# For each model: its kind, which the entities check, its type, which the log shows when it asks to be paired, and the
+# channel that reports its state. The next channel takes the commands. The verbose log shows what a device sends.
 MODELS = {
     "bosch-light-control": ("relay", 355, 3),
     "bosch-shutter-control": ("shutter", 354, 3),
