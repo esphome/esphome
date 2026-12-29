@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include <esp_timer.h>
 
@@ -163,7 +164,9 @@ void LoopbackSpeaker::loop() {
   }
   {
     LockGuard lock(this->mutex_);
-    if (this->report_pending_ && millis() - this->last_write_ms_ > 500) {
+    // Another task writes last_write_ms_, so it can be newer than the start of this loop.
+    const int32_t since_write_ms = App.get_loop_component_start_time() - this->last_write_ms_;
+    if (this->report_pending_ && since_write_ms > 500) {
       ESP_LOGD(TAG,
                "Reference output: %" PRIu32 " partial writes, %" PRIu32 " zero writes, %" PRIu32
                " throttled writes, max %" PRIu32 " bytes ahead",

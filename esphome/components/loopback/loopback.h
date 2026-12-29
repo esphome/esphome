@@ -102,12 +102,12 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   uint8_t channels_{};
   bool rate_matches_{};
   bool task_stack_in_psram_{};
+  bool report_pending_{};
   std::atomic<uint8_t> audible_{1};
   std::atomic<uint32_t> lost_{};
   uint32_t partial_writes_{};
   uint32_t zero_writes_{};
   uint32_t last_write_ms_{};
-  bool report_pending_{};
   uint32_t max_lead_{};
   uint32_t throttled_writes_{};
 };

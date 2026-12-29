@@ -21,7 +21,8 @@ TEST(PlaybackDetectionTest, DelayedReferenceCatchesUpToTheFirstPositiveScore) {
       DetectionEvent event{};
       event.detected = delay == 0;
       event.average_probability = delay == 0 ? 200 : 0;
-      EXPECT_EQ(detection.process(event, now, false, current), delay == 60 ? Result::ACCEPT : Result::SKIP);
+      EXPECT_EQ(detection.process(event, now, false, current),
+                delay == 60 ? Result::RESULT_ACCEPT : Result::RESULT_SKIP);
       if (delay == 60) {
         EXPECT_TRUE(event.detected);
         EXPECT_EQ(event.average_probability, 200);
@@ -37,11 +38,11 @@ TEST(PlaybackDetectionTest, HeldDetectionKeepsItsAgeWhileTheReferenceIsLate) {
     DetectionEvent event{};
     event.detected = true;
     EXPECT_EQ(detection.age_ms(start, start - 10), 10);
-    ASSERT_EQ(detection.process(event, start, false, false), Result::SKIP);
+    ASSERT_EQ(detection.process(event, start, false, false), Result::RESULT_SKIP);
     EXPECT_EQ(detection.age_ms(start + 60, start - 10), 10);
     EXPECT_EQ(detection.age_ms(start + 60, start + 50), -50);
     event.detected = false;
-    ASSERT_EQ(detection.process(event, start + 60, true, true), Result::REJECT);
+    ASSERT_EQ(detection.process(event, start + 60, true, true), Result::RESULT_REJECT);
     EXPECT_EQ(detection.age_ms(start + 90, start - 10), 100);
   }
 }
@@ -51,13 +52,13 @@ TEST(PlaybackDetectionTest, VadCanPassOnALaterPositiveScore) {
   DetectionEvent event{};
   event.detected = true;
   event.blocked_by_vad = true;
-  ASSERT_EQ(detection.process(event, 1000, false, false), Result::SKIP);
+  ASSERT_EQ(detection.process(event, 1000, false, false), Result::RESULT_SKIP);
   event.blocked_by_vad = false;
-  ASSERT_EQ(detection.process(event, 1030, false, false), Result::SKIP);
+  ASSERT_EQ(detection.process(event, 1030, false, false), Result::RESULT_SKIP);
   EXPECT_EQ(detection.target_ms(1060), 1000);
   event.detected = false;
   event.blocked_by_vad = true;
-  ASSERT_EQ(detection.process(event, 1060, false, true), Result::ACCEPT);
+  ASSERT_EQ(detection.process(event, 1060, false, true), Result::RESULT_ACCEPT);
   EXPECT_TRUE(event.detected);
   EXPECT_FALSE(event.blocked_by_vad);
 }
@@ -68,15 +69,15 @@ TEST(PlaybackDetectionTest, StalledReferenceReturnsOriginalVadDecisionOnce) {
     DetectionEvent event{};
     event.detected = true;
     event.blocked_by_vad = blocked;
-    ASSERT_EQ(detection.process(event, 1000, false, false), Result::SKIP);
+    ASSERT_EQ(detection.process(event, 1000, false, false), Result::RESULT_SKIP);
     event.detected = false;
     event.blocked_by_vad = !blocked;
-    EXPECT_EQ(detection.process(event, 1099, false, false), Result::SKIP);
-    EXPECT_EQ(detection.process(event, 1100, false, false), Result::TIMEOUT);
+    EXPECT_EQ(detection.process(event, 1099, false, false), Result::RESULT_SKIP);
+    EXPECT_EQ(detection.process(event, 1100, false, false), Result::RESULT_TIMEOUT);
     EXPECT_TRUE(event.detected);
     EXPECT_EQ(event.blocked_by_vad, blocked);
     event.detected = false;
-    EXPECT_EQ(detection.process(event, 1130, false, true), Result::SKIP);
+    EXPECT_EQ(detection.process(event, 1130, false, true), Result::RESULT_SKIP);
   }
 }
 
@@ -85,16 +86,16 @@ TEST(PlaybackDetectionTest, DelayedEchoVetoEndsWhenTheScoreFalls) {
     PlaybackDetection detection;
     DetectionEvent event{};
     event.detected = true;
-    ASSERT_EQ(detection.process(event, 1000, false, false), Result::SKIP);
+    ASSERT_EQ(detection.process(event, 1000, false, false), Result::RESULT_SKIP);
     event.detected = still_positive;
-    EXPECT_EQ(detection.process(event, 1030, true, true), Result::REJECT);
+    EXPECT_EQ(detection.process(event, 1030, true, true), Result::RESULT_REJECT);
     if (still_positive) {
-      EXPECT_EQ(detection.process(event, 1060, false, true), Result::SKIP);
+      EXPECT_EQ(detection.process(event, 1060, false, true), Result::RESULT_SKIP);
       event.detected = false;
-      EXPECT_EQ(detection.process(event, 1090, false, true), Result::SKIP);
+      EXPECT_EQ(detection.process(event, 1090, false, true), Result::RESULT_SKIP);
     }
     event.detected = true;
-    EXPECT_EQ(detection.process(event, 1120, false, true), Result::ACCEPT);
+    EXPECT_EQ(detection.process(event, 1120, false, true), Result::RESULT_ACCEPT);
   }
 }
 }  // namespace esphome::micro_wake_word::testing

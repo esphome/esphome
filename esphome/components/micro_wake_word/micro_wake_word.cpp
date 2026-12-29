@@ -683,15 +683,15 @@ void MicroWakeWord::process_probabilities_() {
         const bool matched = this->playback_matched_ && age_ms <= static_cast<int32_t>(this->playback_window_ms_);
         switch (this->playback_detection_.process(wake_word_state, this->microphone_ms_, matched,
                                                   this->playback_current_)) {
-          case PlaybackDetection::Result::SKIP:
+          case PlaybackDetection::Result::RESULT_SKIP:
             continue;
-          case PlaybackDetection::Result::REJECT:
+          case PlaybackDetection::Result::RESULT_REJECT:
             ESP_LOGD(TAG, "Ignoring '%s' from playback (%" PRId32 " ms)", wake_word_state.wake_word->c_str(), age_ms);
             continue;
-          case PlaybackDetection::Result::TIMEOUT:
+          case PlaybackDetection::Result::RESULT_TIMEOUT:
             ESP_LOGD(TAG, "Playback reference is late, accepting '%s'", wake_word_state.wake_word->c_str());
             break;
-          case PlaybackDetection::Result::ACCEPT:
+          case PlaybackDetection::Result::RESULT_ACCEPT:
             break;
         }
       }
