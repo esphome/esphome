@@ -37,6 +37,9 @@ static constexpr int OV_REG_MASK = 0xFFFF;
 // OV3640 crop window: 16-bit registers holding the start and size of the area read out of the array.
 static constexpr int OV3640_REG_WIN_X = 0x3020;      // x start, y start
 static constexpr int OV3640_REG_WIN_WIDTH = 0x3024;  // width, height
+// The sensor array. A crop reaching past it is a bad readback, as in the driver's set_window().
+static constexpr int OV3640_ARRAY_WIDTH = 2072;
+static constexpr int OV3640_ARRAY_HEIGHT = 1548;
 // OV3640 zoom sizes: a register with the high bits of both, then the low bytes of width and height. The packing
 // and the output margins below follow set_window() in esp32-camera 2.2.0 sensors/ov3640.c.
 static constexpr int OV3640_REG_SIZE_IN = 0x335F;
@@ -259,8 +262,8 @@ static bool read_ov3640_crop(sensor_t *sensor, Window *crop) {
   SensorPair size;
   if (!read_ov_pair(sensor, OV3640_REG_WIN_X, &start) || !read_ov_pair(sensor, OV3640_REG_WIN_WIDTH, &size))
     return false;
-  if (size.x == 0 || size.y == 0) {
-    ESP_LOGW(TAG, "The OV3640 reported a crop of %d by %d pixels", size.x, size.y);
+  if (size.x == 0 || size.y == 0 || start.x + size.x > OV3640_ARRAY_WIDTH || start.y + size.y > OV3640_ARRAY_HEIGHT) {
+    ESP_LOGW(TAG, "The OV3640 reported an invalid crop: %d by %d pixels at %d,%d", size.x, size.y, start.x, start.y);
     return false;
   }
   *crop = {start.x, start.y, size.x, size.y};
