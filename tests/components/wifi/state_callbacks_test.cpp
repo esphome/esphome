@@ -249,6 +249,20 @@ TEST_F(WiFiStateCallbacksTest, FullScanResultsAreFreedOnConnect) {
 
   ASSERT_TRUE(this->wifi_.is_connected());
   EXPECT_TRUE(this->wifi_.get_scan_result().empty());
+  // clear() alone would keep the heap block
+  EXPECT_EQ(this->wifi_.get_scan_result().capacity(), 0U);
+}
+
+TEST_F(WiFiStateCallbacksTest, KeptScanResultsStayAfterConnect) {
+  this->wifi_.set_keep_scan_results(true);
+  this->start_joining_();
+  EXPECT_TRUE(host_hooks.scan_full);
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->loop_();
+
+  ASSERT_TRUE(this->wifi_.is_connected());
+  EXPECT_EQ(this->wifi_.get_scan_result().size(), 1U);
 }
 
 TEST_F(WiFiStateCallbacksTest, RefusedScanAndPendingRetryDoNotSendResults) {
