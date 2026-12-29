@@ -43,6 +43,9 @@ PGA_GAINS = {
     "16x": 0b100,
     "22x": 0b101,
 }
+# The gain of 22 exists on current channel A only; the voltage and current B
+# channels go up to 16
+PGA_GAINS_UP_TO_16 = [gain for gain in PGA_GAINS if gain != "22x"]
 
 ade7953_base_ns = cg.esphome_ns.namespace("ade7953_base")
 ADE7953 = ade7953_base_ns.class_("ADE7953", cg.PollingComponent)
@@ -95,7 +98,7 @@ ADE7953_CONFIG_SCHEMA = cv.Schema(
         cv.Optional(
             CONF_VOLTAGE_PGA_GAIN,
             default="1x",
-        ): cv.one_of(*PGA_GAINS, lower=True),
+        ): cv.one_of(*PGA_GAINS_UP_TO_16, lower=True),
         cv.Optional(
             CONF_CURRENT_PGA_GAIN_A,
             default="1x",
@@ -103,7 +106,7 @@ ADE7953_CONFIG_SCHEMA = cv.Schema(
         cv.Optional(
             CONF_CURRENT_PGA_GAIN_B,
             default="1x",
-        ): cv.one_of(*PGA_GAINS, lower=True),
+        ): cv.one_of(*PGA_GAINS_UP_TO_16, lower=True),
         cv.Optional(CONF_VOLTAGE_GAIN, default=0x400000): cv.hex_int_range(
             min=0x100000, max=0x800000
         ),
