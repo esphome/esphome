@@ -1083,8 +1083,8 @@ void APIConnection::on_humidifier_command_request(const HumidifierCommandRequest
   if (msg.has_mode) {
     auto mode = h->find_mode(msg.mode.c_str(), msg.mode.size());
     if (!mode) {
-      ESP_LOGW(TAG, "'%s': Rejected unknown humidifier mode '%.*s' for key %" PRIu32,
-               LOG_STR_ARG(h->get_log_name()), (int) msg.mode.size(), msg.mode.c_str(), msg.key);
+      ESP_LOGW(TAG, "'%s': Rejected unknown humidifier mode '%.*s' for key %" PRIu32, LOG_STR_ARG(h->get_log_name()),
+               (int) msg.mode.size(), msg.mode.c_str(), msg.key);
       return;
     }
     command.mode = mode;
