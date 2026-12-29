@@ -78,7 +78,8 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
-  uint32_t unverified_counter_{0};  // Of the last press before that was known
+  uint32_t unverified_counter_{0};  // Of the last press that came before that was known
+  uint32_t unverified_at_{0};
   uint32_t press_at_{0};
   const uint16_t type_;  // Of the model, which the device sends when it asks to be paired
   const uint8_t channel_;
@@ -87,7 +88,8 @@ class Device final {
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
   std::array<uint8_t, 4> presses_{};      // Those of the last presses, the newest first
   uint8_t press_count_{0};
-  uint8_t buttons_{0};  // One bit for each channel
+  std::array<uint8_t, 3> unverified_press_{};  // Kept until the counter is known. All 0 if there is none.
+  uint8_t buttons_{0};                         // One bit for each channel
   uint8_t unlinked_buttons_{0};
   uint8_t failures_{0};
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
@@ -185,14 +187,11 @@ class HomematicIP final : public Component {
   uint32_t counter_limit_{0};  // All counters below it may have been used, also before a restart
   uint32_t pairing_reply_at_{0};
   uint32_t last_received_{0};
-  uint32_t quiet_ms_{0};  // How long to leave the devices after that
   uint32_t airtime_slot_started_{0};
   Airtime reply_airtime_;
   Airtime request_airtime_;
   const Key network_key_;
-  Frame pairing_reply_;     // Empty if there is none
-  Frame unverified_press_;  // It may be a recording. Empty if there is none.
-  uint32_t unverified_at_{0};
+  Frame pairing_reply_;  // Empty if there is none
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;

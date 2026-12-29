@@ -39,7 +39,7 @@ static constexpr uint32_t REPLY_DELAY_MS = 6;   // Devices expect the reply to a
 static constexpr uint32_t REPLY_WINDOW_MS = 8;  // After that, it is too late
 // Leaves the device the time to send what it has to say before the next command
 static constexpr uint32_t QUIET_MS = 90;
-// Also to send its counter again. A new request would get a later one, which does not prove its message any more.
+// To send the counter that proves a press, also a second time. The reply to a new request would not prove it any more.
 static constexpr uint32_t PROOF_MS = 260;
 static constexpr uint32_t PRESS_REPEAT_MS = 10000;
 static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;        // A press must not count much later
@@ -124,6 +124,12 @@ static bool is_counter(const Frame &frame, uint8_t kind) {
   return frame.content() == Content::CONTENT_COUNTER && payload.size() == COUNTER_SIZE && payload[1] == kind;
 }
 
+static bool is_press(const Frame &frame) {
+  const auto payload = frame.payload();
+  return frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2 &&
+         (payload[0] & TYPE_MASK) == TYPE_BUTTON;
+}
+
 Frame HomematicIP::make_counter_(Device &device, uint8_t kind, uint32_t last_counter) {
   if (kind == COUNTER_REQUEST)
     device.challenge_ = this->counter_;  // The device replies with its counter and this frame's one
@@ -159,10 +165,9 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 }
 
 Frame HomematicIP::make_reply_(Device &device, const Frame &frame) {
-  // After pairing, the device ignores everything else until it knows the counter. Also to prove at once that a message
-  // is no recording, as the device does not send it again.
-  const bool may_be_recording = !device.verified_ && frame.content() == Content::CONTENT_APPLICATION;
-  if ((confirms_pairing(frame) || may_be_recording) && this->has_counter_())
+  // After pairing, the device ignores everything else until it knows the counter. For a press, this also works as an
+  // acknowledgement, and the reply proves that it is not a recording.
+  if ((confirms_pairing(frame) || (!device.verified_ && is_press(frame))) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REQUEST, frame.counter());
   if (is_counter(frame, COUNTER_REQUEST) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REPLY, frame.counter());
@@ -283,7 +288,6 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, uint32_t no
     return;  // Recorded and sent again by someone else
   const bool repeated = device.verified_ && counter == device.counter_;
   this->last_received_ = now;
-  this->quiet_ms_ = !device.verified_ && frame.content() == Content::CONTENT_APPLICATION ? PROOF_MS : QUIET_MS;
   // Also to a repeated frame, as the device missed the first reply. One that cannot be sent would use up a counter.
   if (this->can_reply_()) {
     const Frame reply = this->make_reply_(device, frame);
@@ -327,28 +331,23 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
     if (this->current_task_(device) == Task::TASK_COUNTER)
       this->finish_exchange_(true);
   }
-  const bool is_message = frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2;
   if (!device.verified_) {
-    // Used when the counter is known, unless it is the last press again, which may be a recording. After a restart,
-    // that is not known.
-    if (is_message && (payload[0] & TYPE_MASK) == TYPE_BUTTON && device.counter_ != 0 && counter != device.counter_ &&
+    // The last press could be sent again by someone else, and after a restart, nobody knows which one that was
+    if (is_press(frame) && device.counter_ != 0 && counter != device.counter_ &&
         counter != device.unverified_counter_) {
+      std::copy_n(payload.begin(), device.unverified_press_.size(), device.unverified_press_.begin());
       device.unverified_counter_ = counter;
-      this->unverified_press_ = frame;
-      this->unverified_at_ = now;
+      device.unverified_at_ = now;
     }
     return;
   }
   device.counter_ = counter;
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
-  if (!this->unverified_press_.empty() && this->unverified_press_.source() == frame.source()) {
-    // The reply has the next counter, so the device sent the press just before it
-    if (this->unverified_press_.counter() + 1 == counter && now - this->unverified_at_ < MAX_UNVERIFIED_MS)
-      this->receive_application_(device, this->unverified_press_.payload(), now);
-    this->unverified_press_ = {};
-  }
-  if (is_message)
+  if (const auto press = std::exchange(device.unverified_press_, {});
+      press[0] != 0 && device.unverified_counter_ + 1 == counter && now - device.unverified_at_ < MAX_UNVERIFIED_MS)
+    this->receive_application_(device, press, now);  // The device sent it just before this frame
+  if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2)
     this->receive_application_(device, payload, now);
 }
 
@@ -378,7 +377,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     this->finish_exchange_(type == TYPE_STATUS || message[2] < ANSWER_ERROR);
   }
   if (type == TYPE_BUTTON && device.button_publisher_ != nullptr) {
-    // The device sends a press again if it missed the answer
+    // With the same number, it is the same press, as the answer to it was lost
     if (now - device.press_at_ >= PRESS_REPEAT_MS)
       device.press_count_ = 0;
     device.press_at_ = now;
@@ -442,6 +441,10 @@ void HomematicIP::fail_exchange_() {
   // Contact starts again when the device sends something, or with the next command. The rest is dropped.
   this->exchange_.device = nullptr;
   device.failures_ = 0;
+  if (!device.is_requested_(Task::TASK_ANSWER))  // Else a message came meanwhile
+    device.answers_.clear();
+  if (device.verified_ && device.unlinked_buttons_ != 0)  // It only ignored a command
+    device.request_(Task::TASK_LINK);
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
   this->report_failure_(
@@ -463,12 +466,15 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     const Task task = device->next_task_();
     if (task == Task::TASK_NONE || (task >= Task::TASK_COMMAND && !device->retry_.ready(now)))
       continue;
+    if (task == Task::TASK_COUNTER && device->unverified_press_[0] != 0 && now - this->last_received_ < PROOF_MS)
+      continue;
     // Also until a status shows whether it was carried out. Otherwise it could be repeated much later.
     const bool is_command = !device->command_.empty();
     const uint32_t reserved_ms =
         task == Task::TASK_ANSWER ? 0 : RESERVED_FOR_ANSWERS_MS + (is_command ? 0 : RESERVED_FOR_COMMANDS_MS);
     if (!this->can_request_(reserved_ms) || !this->has_counter_()) {
-      device->requested_ = static_cast<uint8_t>(Task::TASK_STATUS);  // The rest would come too late
+      device->requested_ &= static_cast<uint8_t>(Task::TASK_LINK);  // The rest would come too late
+      device->request_(Task::TASK_STATUS);
       device->answers_.clear();
       if (is_command) {
         this->report_failure_(
@@ -487,7 +493,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
 
 void HomematicIP::continue_exchange_(uint32_t now) {
   Exchange &exchange = this->exchange_;
-  if (now - this->last_received_ < this->quiet_ms_ || (exchange.device == nullptr && !this->start_exchange_(now)) ||
+  if (now - this->last_received_ < QUIET_MS || (exchange.device == nullptr && !this->start_exchange_(now)) ||
       !reached(now, exchange.at))
     return;
   if (exchange.step == Step::STEP_SEND) {
