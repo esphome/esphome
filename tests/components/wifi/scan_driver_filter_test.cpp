@@ -89,51 +89,50 @@ INSTANTIATE_TEST_SUITE_P(Portal, WiFiLateFullScanTest,
                                            LateFullScanCase{"StaysClosedNetworkFound", true, false}),
                          [](const ::testing::TestParamInfo<LateFullScanCase> &info) { return info.param.name; });
 
-struct FallbackApCase {
+struct PortalScanCase {
   const char *name;
-  uint32_t ap_timeout;
-  bool connected;
-  std::string filter;
+  std::vector<std::string> ssids;
+  /// Starting the AP can end the scan without results
+  bool cut_off;
 };
 
-class WiFiFallbackApFilterTest : public WiFiScanFilterBase, public ::testing::WithParamInterface<FallbackApCase> {};
+class WiFiPortalScanTest : public WiFiScanFilterBase, public ::testing::WithParamInterface<PortalScanCase> {};
 
-TEST_P(WiFiFallbackApFilterTest, ScansInFullJustBeforeTheApOpens) {
-  const FallbackApCase &param = GetParam();
-  this->wifi_.add_sta(make_ap("home"));
+TEST_P(WiFiPortalScanTest, ScanFromBeforeThePortalIsRepeatedOnce) {
+  constexpr uint32_t ap_timeout_ms = 1000;
+  const PortalScanCase &param = GetParam();
+  for (const std::string &ssid : param.ssids)
+    this->wifi_.add_sta(make_ap(ssid.c_str()));
   this->wifi_.set_ap(make_ap("fallback"));
-  this->wifi_.set_ap_timeout(param.ap_timeout);
-  if (param.connected) {
-    // The filter compares with the loop's clock, which stands still here
-    const uint32_t now = App.get_loop_component_start_time();
-    host_hooks.scan_results = {make_result("home", BSSID_A)};
-    this->wifi_.start_scanning();
-    this->wifi_.check_scanning_finished(now);
-    host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
-    this->wifi_.check_connecting_finished(now);
-    ASSERT_TRUE(this->wifi_.is_connected());
-  }
-
+  this->wifi_.set_ap_timeout(ap_timeout_ms);
+  host_hooks.scan_finishes = false;
+  host_hooks.scan_cut_off = param.cut_off;
   this->wifi_.start_scanning();
+  ASSERT_EQ(host_hooks.ap_starts, 0);
 
-  EXPECT_EQ(host_hooks.scan_filter, param.filter);
+  host_hooks.scan_finishes = true;
+  host_hooks.scan_results = {make_result("home", BSSID_A)};
+  LoopBlockingGuard clock{nullptr, nullptr, App.get_loop_component_start_time() + ap_timeout_ms + 1};
+  this->wifi_.loop();
+  ASSERT_EQ(host_hooks.ap_starts, 1);
+  ASSERT_EQ(host_hooks.scans, 1);
+
+  host_hooks.scan_done_event = true;
+  this->wifi_.loop();
+  EXPECT_EQ(host_hooks.scans, 2);
+  EXPECT_EQ(host_hooks.connects, 0);
+
+  this->wifi_.loop();
+  EXPECT_EQ(host_hooks.scans, 2);
+  EXPECT_EQ(host_hooks.connects, 1);
 }
 
-INSTANTIATE_TEST_SUITE_P(Timeouts, WiFiFallbackApFilterTest,
-                         ::testing::Values(FallbackApCase{"Due", 5000, false, ""},
-                                           FallbackApCase{"NotYetDue", 90000, false, "home"},
-                                           FallbackApCase{"Disabled", 0, false, "home"},
-                                           FallbackApCase{"Connected", 5000, true, "home"}),
-                         [](const ::testing::TestParamInfo<FallbackApCase> &info) { return info.param.name; });
-
-TEST(WiFiFallbackApDueTest, OnlyWhenAScanWouldStillRun) {
-  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 0));
-  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 79999));
-  EXPECT_TRUE(fallback_ap_due_during_scan(90000, 80000));
-  EXPECT_TRUE(fallback_ap_due_during_scan(90000, 90000));
-  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 90001));  // overdue: the AP could not start
-  EXPECT_TRUE(fallback_ap_due_during_scan(5000, 0));
-}
+INSTANTIATE_TEST_SUITE_P(Portal, WiFiPortalScanTest,
+                         ::testing::Values(PortalScanCase{"OneNetworkFound", {"home"}, false},
+                                           PortalScanCase{"OneNetworkScanCutOff", {"home"}, true},
+                                           PortalScanCase{"TwoNetworksFound", {"home", "guest"}, false},
+                                           PortalScanCase{"TwoNetworksScanCutOff", {"home", "guest"}, true}),
+                         [](const ::testing::TestParamInfo<PortalScanCase> &info) { return info.param.name; });
 
 }  // namespace
 }  // namespace esphome::wifi::testing

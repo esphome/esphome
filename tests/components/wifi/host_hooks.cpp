@@ -49,6 +49,14 @@ bool WiFiComponent::wifi_loop_() {
   if (std::exchange(host_hooks.got_ip_event, false))
     this->notify_ip_state_listeners_();
 #endif
+  if (std::exchange(host_hooks.scan_done_event, false)) {
+    this->scan_result_.init(host_hooks.scan_results.size());
+    if (!host_hooks.scan_cut_off) {
+      for (const auto &res : host_hooks.scan_results)
+        this->scan_result_.push_back(res);
+    }
+    this->scan_done_ = true;
+  }
   return host_hooks.events_processed;
 }
 

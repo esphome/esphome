@@ -40,6 +40,9 @@ struct HostHooks {
   bool sta_connected_event{false};
   bool sta_disconnected_event{false};
   bool got_ip_event{false};
+  bool scan_done_event{false};
+  /// Whether that scan ended early, without scan_results.
+  bool scan_cut_off{false};
   /// What the driver reports for the station.
   bssid_t bssid{};
   int8_t rssi{WIFI_RSSI_DISCONNECTED};
