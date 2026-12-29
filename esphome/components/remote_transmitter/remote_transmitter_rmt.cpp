@@ -303,7 +303,11 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
   }
 
   if (this->non_blocking_) {
-    this->set_timeout(COMPLETE_TIMEOUT_ID, total_duration / 1000, [this]() { this->wait_for_rmt_(); });
+    this->set_timeout(COMPLETE_TIMEOUT_ID, total_duration / 1000, [this]() {
+      // a running timeout can still be cancelled; on_complete may transmit, and must not see this frame as pending
+      this->cancel_timeout(COMPLETE_TIMEOUT_ID);
+      this->wait_for_rmt_();
+    });
   } else {
     this->wait_for_rmt_();
   }
