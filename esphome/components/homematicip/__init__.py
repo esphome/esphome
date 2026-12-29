@@ -57,6 +57,8 @@ Status = homematicip_ns.struct("Status")
 DEVICE_SCHEMA = {cv.GenerateID(CONF_HOMEMATICIP_DEVICE_ID): cv.use_id(Device)}
 STATUS_PUBLISHER = cg.HubFunction("status", cg.bool_, [(Status.const_ref(), "status")])
 STATUS = STATUS_PUBLISHER.param("status")
+CONTACT_PUBLISHER = cg.HubFunction("contact", cg.void, [(cg.float_, "rssi")])
+RSSI = CONTACT_PUBLISHER.param("rssi")
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
 
 

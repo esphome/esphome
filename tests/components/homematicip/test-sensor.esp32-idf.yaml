@@ -1,0 +1,18 @@
+packages:
+  base: !include test.esp32-idf.yaml
+
+sensor:
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    signal_strength:
+      name: Office light signal strength
+    power:
+      name: Office light power
+    energy:
+      name: Office light energy
+    current:
+      name: Office light current
+    voltage:
+      name: Office light voltage
+    frequency:
+      name: Office light frequency
