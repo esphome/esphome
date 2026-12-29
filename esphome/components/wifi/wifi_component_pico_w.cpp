@@ -21,7 +21,10 @@ namespace esphome::wifi {
 ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 
 // How far the station's join is; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
-enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_STARTED, STA_JOIN_DONE };
+// A roam leaves the old AP first: the radio drops a join that starts before it has reported that link as down.
+enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_LEFT, STA_JOIN_STARTED, STA_JOIN_DONE };
+// About 1.4 s was seen when the old AP was gone
+static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
 // Also written in the driver's context.
 static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -102,6 +105,12 @@ bool WiFiComponent::wifi_apply_power_save_() {
 bool WiFiComponent::wifi_apply_output_power_(float output_power) { return true; }
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
+  if (this->roaming_state_ == RoamingState::CONNECTING && s_sta_join == StaJoin::STA_JOIN_DONE) {
+    // wifi_loop_() joins the new AP once this link is down
+    s_sta_join = StaJoin::STA_JOIN_LEAVING;
+    cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+    return true;
+  }
 #ifdef USE_WIFI_MANUAL_IP
   if (!this->wifi_sta_ip_config_(ap.get_manual_ip()))
     return false;
@@ -149,6 +158,8 @@ const char *get_disconnect_reason_str(uint8_t reason) {
 }
 
 WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const {
+  if (s_sta_join == StaJoin::STA_JOIN_LEAVING || s_sta_join == StaJoin::STA_JOIN_LEFT)
+    return WiFiSTAConnectStatus::CONNECTING;
   // Use cyw43_wifi_link_status instead of cyw43_tcpip_link_status because the Arduino
   // framework's __wrap_cyw43_cb_tcpip_init is a no-op — the SDK's internal netif
   // (cyw43_state.netif[]) is never initialized. cyw43_tcpip_link_status checks that netif's
@@ -326,6 +337,16 @@ bool WiFiComponent::wifi_loop_() {
 #endif
   }
 
+  if (s_sta_join == StaJoin::STA_JOIN_LEFT ||
+      (s_sta_join == StaJoin::STA_JOIN_LEAVING && millis() - this->action_started_ > LEAVE_TIMEOUT_MS)) {
+    s_sta_join = StaJoin::STA_JOIN_NONE;
+    if (const WiFiAP *selected = this->get_selected_sta_()) {
+      WiFiAP params = *selected;
+      params.set_bssid(this->roaming_target_bssid_);
+      this->wifi_sta_connect_(params);
+    }
+  }
+
   // Poll for connection state changes
   // The arduino-pico WiFi library doesn't have event callbacks like ESP8266/ESP32,
   // so we need to poll the link status to detect state changes.
@@ -419,18 +440,14 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
   using esphome::wifi::s_sta_join;
   using esphome::wifi::StaJoin;
   const uint32_t before = cyw43_state.wifi_join_state;
-  // begin() left the old AP just before the join, and the end of that link can be reported later. Until the new
-  // AP has answered, these events are about the old link and must not touch the new join.
-  const bool unanswered = s_sta_join == StaJoin::STA_JOIN_STARTED && before == JOIN_STATE_ACTIVE;
-  if (unanswered && (ev->event_type == CYW43_EV_PSK_SUP || ev->event_type == CYW43_EV_DEAUTH_IND))
-    return;
   __real_cyw43_cb_process_async_event(cb_data, ev);
-  const uint32_t state = cyw43_state.wifi_join_state;
-  if (unanswered && (state & JOIN_STATE_KIND_MASK) == 0) {
-    // Link down or disassociated; a join that fails has a kind of its own
-    cyw43_state.wifi_join_state = JOIN_STATE_ACTIVE;
+  if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
+    // Link down is the last event of the old link
+    if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA && (ev->flags & 1) == 0)
+      s_sta_join = StaJoin::STA_JOIN_LEFT;
     return;
   }
+  const uint32_t state = cyw43_state.wifi_join_state;
   if (cyw43_state.pend_rejoin) {
     // The driver is about to join again on its own
     s_sta_join = StaJoin::STA_JOIN_STARTED;
