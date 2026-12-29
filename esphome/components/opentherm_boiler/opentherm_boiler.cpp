@@ -6,6 +6,11 @@ namespace esphome::opentherm_boiler {
 ESPHOME_LOG_TAG(TAG, "opentherm_boiler");
 
 void OpenthermBoilerHub::setup() {
+#ifdef USE_NUMBER
+  PUBLISH_STATE(this->relative_modulation_level_number_, this->modulation_level_);
+  PUBLISH_STATE(this->boiler_temperature_number_, this->boiler_temperature_);
+#endif
+
   // Unlike a thermostat waiting for a reply, a boiler has no deadline of its own to wait for the
   // next request, so a negative device_timeout tells the engine's listen() to never time out.
   this->opentherm_ = std::make_unique<OpenTherm>(this->in_pin_, this->out_pin_, -1);
@@ -14,6 +19,20 @@ void OpenthermBoilerHub::setup() {
     return;
   }
   this->opentherm_->listen();
+}
+
+void OpenthermBoilerHub::set_modulation_level(float level) {
+  this->modulation_level_ = level;
+#ifdef USE_NUMBER
+  PUBLISH_STATE(this->relative_modulation_level_number_, level);
+#endif
+}
+
+void OpenthermBoilerHub::set_boiler_temperature(float temperature) {
+  this->boiler_temperature_ = temperature;
+#ifdef USE_NUMBER
+  PUBLISH_STATE(this->boiler_temperature_number_, temperature);
+#endif
 }
 
 void OpenthermBoilerHub::loop() {
@@ -166,6 +185,10 @@ void OpenthermBoilerHub::dump_config() {
                 "  DHW present: %s\n"
                 "  MemberID: %u",
                 YESNO(this->dhw_present_), static_cast<unsigned>(this->member_id_));
+#ifdef USE_NUMBER
+  LOG_NUMBER("  ", "Relative modulation level", this->relative_modulation_level_number_);
+  LOG_NUMBER("  ", "Boiler temperature", this->boiler_temperature_number_);
+#endif
 }
 
 }  // namespace esphome::opentherm_boiler

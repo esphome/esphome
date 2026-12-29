@@ -11,3 +11,10 @@ sensor:
       name: "Boiler CH setpoint"
     max_modulation_level:
       name: "Boiler Max modulation level"
+
+number:
+  - platform: opentherm_boiler
+    relative_modulation_level:
+      name: "Boiler Relative modulation level"
+    boiler_temperature:
+      name: "Boiler Water temperature"

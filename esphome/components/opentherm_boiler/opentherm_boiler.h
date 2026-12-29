@@ -12,12 +12,21 @@
 #include "esphome/components/sensor/sensor.h"
 #endif
 
+#ifdef USE_NUMBER
+#include "esphome/components/number/number.h"
+#endif
+
 namespace esphome::opentherm_boiler {
 
 // Emulates the boiler side of the OpenTherm protocol, so a thermostat or gateway talking
 // OpenTherm sees a working boiler. The ISR/timer bit-level engine lives in opentherm_protocol.h; only
 // the request/response logic below is specific to acting as the boiler.
 class OpenthermBoilerHub : public Component {
+#ifdef USE_NUMBER
+  SUB_NUMBER(relative_modulation_level)
+  SUB_NUMBER(boiler_temperature)
+#endif
+
  public:
   void set_in_pin(InternalGPIOPin *in_pin) { this->in_pin_ = in_pin; }
   void set_out_pin(InternalGPIOPin *out_pin) { this->out_pin_ = out_pin; }
@@ -26,8 +35,10 @@ class OpenthermBoilerHub : public Component {
   void set_ch_active(bool active) { this->ch_active_ = active; }
   void set_dhw_active(bool active) { this->dhw_active_ = active; }
   void set_flame_active(bool active) { this->flame_active_ = active; }
-  void set_modulation_level(float level) { this->modulation_level_ = level; }
-  void set_boiler_temperature(float temperature) { this->boiler_temperature_ = temperature; }
+
+  // Simulated values: each setter also updates the matching number, when there is one.
+  void set_modulation_level(float level);
+  void set_boiler_temperature(float temperature);
 
   void set_dhw_present(bool present) { this->dhw_present_ = present; }
   void set_member_id(uint8_t member_id) { this->member_id_ = member_id; }
