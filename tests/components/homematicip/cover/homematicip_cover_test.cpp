@@ -13,8 +13,8 @@ struct FakeShutter : public FakeDevice {
   explicit FakeShutter(Radio &radio) : FakeDevice(radio, 354) {}
   Bytes status() override {
     // While it first moves up to calibrate, it does not know its level. The other channel never shows a calibration.
-    const uint8_t level = this->calibration == 1 ? 0xFF : static_cast<uint8_t>(lroundf(this->level));
-    const uint8_t flags = this->direction != 0 ? this->direction | 0x0F : 0x3F;
+    const uint8_t level = this->calibration == 1 || this->is_lost ? 0xFF : static_cast<uint8_t>(lroundf(this->level));
+    const uint8_t flags = this->direction != 0 ? this->direction | 0x0F : this->is_lost ? 0x0F : 0x3F;
     return {0x02, 0x80, 0x15, 3,    level, 0xC8, flags, 4,   this->reported_target(), 0, this->target_flags(),
             5,    0,    0,    0x30, 6,     0,    0,     0x30};
   }
@@ -35,19 +35,22 @@ struct FakeShutter : public FakeDevice {
     this->report_at = this->radio.now + 800;
     if (command == Bytes{0x87, 3, 6, 1}) {
       this->calibration = 1;
+      this->is_lost = false;
       this->direction = 0x90;
       this->turn_at = this->radio.now + 9000;  // Also if it is open already
       Bytes status = this->status();
       status[1] = 0x40;
       return status;
     }
-    this->calibration = 0;
+    this->is_lost |= std::exchange(this->calibration, 0) == 1;
     if (command == Bytes{3, 4}) {
       this->direction = 0;
       return this->answer_(0x34);
     }
     EXPECT_EQ(command, (Bytes{0x86, 4, 8, command[3], 8, 0}));
     this->move(command[3]);
+    if (this->is_lost)
+      this->direction = 0xA0;
     if (this->direction == 0)
       return this->answer_(0xB3);  // Already there, but its answer says that it moves
     return this->answer_((last_direction != 0 ? last_direction : this->direction) | 3);
@@ -76,7 +79,7 @@ struct FakeShutter : public FakeDevice {
     if (this->direction == 0)
       return;
     const bool is_opening = this->direction == 0x90;
-    const float end = this->calibration == 0 ? this->target : is_opening ? 200 : 0;
+    const float end = this->calibration == 0 && !this->is_lost ? this->target : is_opening ? 200 : 0;
     this->level += (is_opening ? 200 : -200) / 17600.0f;
     if (is_opening != (this->level >= end))
       return;
@@ -84,7 +87,9 @@ struct FakeShutter : public FakeDevice {
     if (this->calibration == 1 && now < this->turn_at)
       return;
     this->report_at = now;
-    if (this->calibration == 0) {
+    if (std::exchange(this->is_lost, false) && this->target != 0) {
+      this->direction = 0x90;
+    } else if (this->calibration == 0) {
       this->direction = 0;
     } else if (this->calibration == 3) {
       this->calibration = this->direction = 0;
@@ -102,7 +107,8 @@ struct FakeShutter : public FakeDevice {
   uint8_t direction{0};
   uint32_t report_at{0};
   uint32_t turn_at{0};
-  int calibration{0};  // It moves up, down, and up again
+  int calibration{0};   // It moves up, down, and up again
+  bool is_lost{false};  // After a stopped calibration, the next move closes it first, to find out its level
   int ignored{0};
   int hidden{0};  // Answers without its state, and it does nothing
 };
@@ -319,7 +325,7 @@ TEST_F(CoverTest, Calibrates) {
   this->device_->calibrate();
   this->run_(3000);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_OPENING);
-  EXPECT_FLOAT_EQ(this->cover_->position, 0.3f);  // Not known, so it stays
+  EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);  // Not known
   this->run_until_([this] { return this->shutter_.calibration == 2; });
   this->run_(1000);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_CLOSING);
@@ -328,6 +334,26 @@ TEST_F(CoverTest, Calibrates) {
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
   EXPECT_FLOAT_EQ(this->cover_->position, 1);
   EXPECT_EQ(this->shutter_.commands, 2);
+}
+
+TEST_F(CoverTest, FindsItsPositionAfterAStoppedCalibration) {
+  this->pair_(this->shutter_);
+  this->move_(0);
+  this->run_(20000);
+  this->device_->calibrate();
+  this->run_(5000);
+  this->stop_();
+  this->run_(3000);
+  EXPECT_EQ(this->shutter_.direction, 0);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
+  EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);  // Not known
+  this->move_(0.3f);
+  this->run_(2000);
+  EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_CLOSING);
+  this->run_(20000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 60);
+  EXPECT_FLOAT_EQ(this->cover_->position, 0.3f);
+  EXPECT_EQ(this->shutter_.commands, 4);
 }
 
 // Home Assistant offers to open and to close it only if it is neither fully open nor closed
@@ -364,7 +390,7 @@ TEST_F(CoverTest, SendsAnIgnoredPositionAgainWhileItCalibrates) {
   this->run_(3000);
   this->shutter_.ignored = 1;
   this->move_(0.5f);
-  this->run_(20000);
+  this->run_(40000);
   EXPECT_FLOAT_EQ(this->shutter_.level, 100);
 }
 
@@ -437,7 +463,7 @@ TEST_F(CoverTest, FollowsACalibrationThroughARestart) {
   this->restart_(0);
   this->run_(2000);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_OPENING);
-  EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);  // As before the first report
+  EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);  // Not known
   this->run_(60000);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
   EXPECT_FLOAT_EQ(this->cover_->position, 1);

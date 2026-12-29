@@ -8,7 +8,7 @@ static constexpr uint8_t COMMAND_STOP = 3;
 static constexpr uint8_t COMMAND_SET_LEVELS = 0x86;
 static constexpr uint8_t PARAMETER_LEVEL = 8;
 static constexpr uint8_t LEVEL_OPEN = 200;      // In steps of 0.5 %
-static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // While the shutter first opens to calibrate
+static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // From the start of a calibration until it reaches an end
 
 // The level, that of the slats, and flags
 static constexpr uint8_t VALUE_TYPE_SHUTTER = 21;
@@ -36,8 +36,7 @@ void HomematicIPCover::control(const cover::CoverCall &call) {
 bool HomematicIPCover::on_status(const Status &status) {
   const auto value = status.find(VALUE_TYPE_SHUTTER, this->device_->state_channel());
   if (!value.empty()) {
-    if (value[0] != LEVEL_UNKNOWN)
-      this->position = value[0] / static_cast<float>(LEVEL_OPEN);
+    this->position = value[0] == LEVEL_UNKNOWN ? POSITION_UNKNOWN : value[0] / static_cast<float>(LEVEL_OPEN);
     this->current_operation = (value[2] & IS_MOVING) == 0    ? cover::COVER_OPERATION_IDLE
                               : (value[2] & IS_OPENING) != 0 ? cover::COVER_OPERATION_OPENING
                                                              : cover::COVER_OPERATION_CLOSING;
