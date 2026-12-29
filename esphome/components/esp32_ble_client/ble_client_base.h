@@ -62,6 +62,9 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   bool write_char(uint16_t handle, const uint8_t *data, uint16_t len,
                   esp_gatt_write_type_t write_type = ESP_GATT_WRITE_TYPE_NO_RSP);
 
+  /// Logs a warning if a Bluetooth stack call failed. Returns true if it succeeded.
+  bool check_err(esp_err_t err, const char *operation);
+
   bool connected() { return this->state() == espbt::ClientState::ESTABLISHED; }
 
   void set_auto_connect(bool auto_connect) { this->auto_connect_ = auto_connect; }
@@ -166,7 +169,6 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   void set_conn_params_(uint16_t min_interval, uint16_t max_interval, uint16_t latency, uint16_t timeout,
                         const char *param_type);
   void log_gattc_warning_(const char *operation, esp_gatt_status_t status);
-  void log_gattc_warning_(const char *operation, esp_err_t err);
   void log_connection_params_(const char *param_type);
   void handle_connection_result_(esp_err_t ret);
   /// Hook called once a connection has been fully torn down (after release_services() and

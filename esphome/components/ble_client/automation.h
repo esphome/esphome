@@ -251,7 +251,7 @@ template<typename... Ts> class BLEClientPasskeyReplyAction final : public Action
       return;
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    esp_ble_passkey_reply(remote_bda, true, passkey);
+    this->parent_->check_err(esp_ble_passkey_reply(remote_bda, true, passkey), "esp_ble_passkey_reply");
   }
 
   void set_value_template(uint32_t (*func)(Ts...)) {
@@ -280,11 +280,8 @@ template<typename... Ts> class BLEClientNumericComparisonReplyAction final : pub
   void play(const Ts &...x) override {
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    if (has_simple_value_) {
-      esp_ble_confirm_reply(remote_bda, this->value_.simple);
-    } else {
-      esp_ble_confirm_reply(remote_bda, this->value_.template_func(x...));
-    }
+    const bool accept = this->has_simple_value_ ? this->value_.simple : this->value_.template_func(x...);
+    this->parent_->check_err(esp_ble_confirm_reply(remote_bda, accept), "esp_ble_confirm_reply");
   }
 
   void set_value_template(bool (*func)(Ts...)) {
@@ -313,7 +310,7 @@ template<typename... Ts> class BLEClientRemoveBondAction final : public Action<T
   void play(const Ts &...x) override {
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    esp_ble_remove_bond_device(remote_bda);
+    this->parent_->check_err(esp_ble_remove_bond_device(remote_bda), "esp_ble_remove_bond_device");
   }
 
  private:
