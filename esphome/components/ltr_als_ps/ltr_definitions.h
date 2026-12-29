@@ -214,8 +214,8 @@ union MeasurementRateRegister {
 union PartIdRegister {
   uint8_t raw;
   struct {
-    uint8_t part_number_id : 4;
-    uint8_t revision_id : 4;
+    uint8_t revision_id : 4;     // bits 3:0
+    uint8_t part_number_id : 4;  // bits 7:4
   } __attribute__((packed));
 };
 
