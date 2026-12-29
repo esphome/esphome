@@ -2856,7 +2856,9 @@ void WiFiComponent::force_roam_check() {
 bool WiFiComponent::start_network_list_scan() {
   if (this->network_list_scan_)
     return true;
-  if (!this->is_connected() || this->roaming_state_ != RoamingState::IDLE || this->ota_hold_())
+  // Not is_connected(): it stays true for a moment after disable()
+  if (this->state_ != WIFI_COMPONENT_STATE_STA_CONNECTED || this->roaming_state_ != RoamingState::IDLE ||
+      this->ota_hold_())
     return false;
   this->network_list_scan_ = true;  // read when the driver starts the scan
   this->network_list_scan_ = this->start_connected_scan_();
@@ -2899,7 +2901,7 @@ bool WiFiComponent::start_connected_scan_() {
   if (this->wifi_scan_start_(this->passive_scan_))
     return true;
   // Scan failed to start (e.g. busy) - don't get stuck in SCANNING forever
-  ESP_LOGD(TAG, "Roam scan failed to start");
+  ESP_LOGD(TAG, "Scan while connected failed to start");
   this->roaming_state_ = RoamingState::IDLE;
   return false;
 }
