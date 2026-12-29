@@ -13,21 +13,23 @@ using Result = PlaybackDetection::Result;
 TEST(PlaybackDetectionTest, DelayedReferenceCatchesUpToTheFirstPositiveScore) {
   for (uint32_t start : {1000U, UINT32_MAX - 15}) {
     PlaybackDetection detection;
-    for (uint32_t delay : {0U, 30U, 60U}) {
-      const uint32_t now = start + delay;
-      const uint32_t received = now - 40;
-      EXPECT_EQ(detection.target_ms(now), start);
-      const bool current = static_cast<int32_t>(received - detection.target_ms(now)) >= 0;
-      DetectionEvent event{};
-      event.detected = delay == 0;
-      event.average_probability = delay == 0 ? 200 : 0;
-      EXPECT_EQ(detection.process(event, now, false, current),
-                delay == 60 ? Result::RESULT_ACCEPT : Result::RESULT_SKIP);
-      if (delay == 60) {
-        EXPECT_TRUE(event.detected);
-        EXPECT_EQ(event.average_probability, 200);
-      }
-    }
+    // The reference trails the microphone by 40 ms.
+    auto current = [&detection](uint32_t now) {
+      return static_cast<int32_t>(now - 40 - detection.target_ms(now)) >= 0;
+    };
+    DetectionEvent event{};
+    event.detected = true;
+    event.average_probability = 200;
+    EXPECT_EQ(detection.target_ms(start), start);
+    EXPECT_EQ(detection.process(event, start, false, current(start)), Result::RESULT_SKIP);
+    event = {};
+    EXPECT_EQ(detection.target_ms(start + 30), start);
+    EXPECT_EQ(detection.process(event, start + 30, false, current(start + 30)), Result::RESULT_SKIP);
+    event = {};
+    EXPECT_EQ(detection.target_ms(start + 60), start);
+    EXPECT_EQ(detection.process(event, start + 60, false, current(start + 60)), Result::RESULT_ACCEPT);
+    EXPECT_TRUE(event.detected);
+    EXPECT_EQ(event.average_probability, 200);
     EXPECT_EQ(detection.target_ms(start + 90), start + 90);
   }
 }
@@ -81,22 +83,28 @@ TEST(PlaybackDetectionTest, StalledReferenceReturnsOriginalVadDecisionOnce) {
   }
 }
 
-TEST(PlaybackDetectionTest, DelayedEchoVetoEndsWhenTheScoreFalls) {
-  for (bool still_positive : {false, true}) {
-    PlaybackDetection detection;
-    DetectionEvent event{};
-    event.detected = true;
-    ASSERT_EQ(detection.process(event, 1000, false, false), Result::RESULT_SKIP);
-    event.detected = still_positive;
-    EXPECT_EQ(detection.process(event, 1030, true, true), Result::RESULT_REJECT);
-    if (still_positive) {
-      EXPECT_EQ(detection.process(event, 1060, false, true), Result::RESULT_SKIP);
-      event.detected = false;
-      EXPECT_EQ(detection.process(event, 1090, false, true), Result::RESULT_SKIP);
-    }
-    event.detected = true;
-    EXPECT_EQ(detection.process(event, 1120, false, true), Result::RESULT_ACCEPT);
-  }
+TEST(PlaybackDetectionTest, DelayedEchoVetoEndsWhenTheScoreHasFallen) {
+  PlaybackDetection detection;
+  DetectionEvent event{};
+  event.detected = true;
+  ASSERT_EQ(detection.process(event, 1000, false, false), Result::RESULT_SKIP);
+  event.detected = false;
+  EXPECT_EQ(detection.process(event, 1030, true, true), Result::RESULT_REJECT);
+  event.detected = true;
+  EXPECT_EQ(detection.process(event, 1120, false, true), Result::RESULT_ACCEPT);
+}
+
+TEST(PlaybackDetectionTest, DelayedEchoVetoLastsUntilTheScoreFalls) {
+  PlaybackDetection detection;
+  DetectionEvent event{};
+  event.detected = true;
+  ASSERT_EQ(detection.process(event, 1000, false, false), Result::RESULT_SKIP);
+  EXPECT_EQ(detection.process(event, 1030, true, true), Result::RESULT_REJECT);
+  EXPECT_EQ(detection.process(event, 1060, false, true), Result::RESULT_SKIP);
+  event.detected = false;
+  EXPECT_EQ(detection.process(event, 1090, false, true), Result::RESULT_SKIP);
+  event.detected = true;
+  EXPECT_EQ(detection.process(event, 1120, false, true), Result::RESULT_ACCEPT);
 }
 }  // namespace esphome::micro_wake_word::testing
 #endif
