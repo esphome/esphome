@@ -17,66 +17,58 @@
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 extern "C" {
 
-// lmac.o .bss: byte 0 is the current queue (8 or more: none), 0x28 the frame in the air, 0x30 the send queues
-extern void *our_tx_eb;
+// Second member of the SDK's send state in lmac.o .bss
+extern uint32_t lmacConfMib[];
 
-void __real_lmacProcessRtsStart(uint8_t queue);
-void __real_lmacProcessTXStartData(uint8_t queue);
-void __real_lmacProcessCtsTimeout(uint8_t queue);
-void __real_lmacProcessTxRtsError(uint8_t error, uint8_t queue);
+void __real_lmacProcessTXStartData(uint32_t queue);
+void __real_lmacProcessCtsTimeout(uint32_t queue);
+void __real_lmacProcessTxRtsError(uint32_t error, uint32_t queue);
 void lmacProcessAckTimeout();
-
-// Bench only: starts held back, ends moved to the right queue, lost ends replaced by a retry
-volatile uint32_t esphome_lmac_overlap[3];
 
 }  // extern "C"
 
 namespace esphome::esp8266 {
 
-static constexpr uint8_t QUEUE_COUNT = 8;
-enum QueueState : uint8_t { QUEUE_STATE_ENABLED = 1, QUEUE_STATE_SENDING = 2 };
+static constexpr uint32_t NO_QUEUE = 8;
 
-static inline __attribute__((always_inline)) uint8_t *lmac_data() {
-  return reinterpret_cast<uint8_t *>(&our_tx_eb) - 0x28;
-}
-static inline __attribute__((always_inline)) uint8_t queue_state(uint8_t queue) {
-  return lmac_data()[0x30 + queue * 36 + 17];
-}
-static inline __attribute__((always_inline)) void *frame_in_air() {
-  return *reinterpret_cast<void *volatile *>(&our_tx_eb);
-}
+struct SendQueue {
+  uint8_t data[17];
+  uint8_t state;  // 1: enabled or RTS sent, 2: sending
+  uint8_t more[18];
+};
+struct SendState {
+  uint8_t current;  // 8 or more: none
+  uint8_t data[39];
+  void *frame;  // in the air
+  uint32_t wait_frame;
+  SendQueue queues[NO_QUEUE];
+};
+static_assert(sizeof(SendQueue) == 36 && offsetof(SendState, frame) == 0x28 && offsetof(SendState, queues) == 0x30);
 
-// The current queue when it is another one and its frame or its RTS has not ended yet, else QUEUE_COUNT
-static uint8_t IRAM_ATTR __attribute__((noinline)) unfinished_queue(uint8_t queue) {
-  const uint8_t current = lmac_data()[0];
-  if (current >= QUEUE_COUNT || current == queue || queue >= QUEUE_COUNT)
-    return QUEUE_COUNT;
-  const uint8_t waiting = frame_in_air() != nullptr ? QUEUE_STATE_SENDING : QUEUE_STATE_ENABLED;
-  return queue_state(current) == waiting ? current : QUEUE_COUNT;
+static inline __attribute__((always_inline)) SendState *send_state() {
+  return reinterpret_cast<SendState *>(lmacConfMib - 1);
 }
 
-// The hardware sends one frame at a time, so the older one is over and its result is gone: send it again
-static void IRAM_ATTR __attribute__((noinline)) retry_unfinished(uint8_t current) {
-  esphome_lmac_overlap[2] = esphome_lmac_overlap[2] + 1;
-  if (frame_in_air() != nullptr) {
+// The current queue is another one and its frame or its RTS has not ended yet
+static bool IRAM_ATTR __attribute__((noinline)) has_unfinished_queue(uint32_t queue) {
+  const SendState *state = send_state();
+  const uint32_t current = state->current;
+  return current != queue && current < NO_QUEUE && state->queues[current].state == (state->frame != nullptr ? 2 : 1);
+}
+
+// Returns the queue whose RTS failed: an unfinished one before the given one, which else becomes the current queue.
+// The hardware sends one frame at a time, so an unfinished frame is over and its result is gone: it is sent again.
+static uint32_t IRAM_ATTR __attribute__((noinline)) failed_rts_queue(uint32_t queue) {
+  SendState *state = send_state();
+  if (queue >= NO_QUEUE)
+    return queue;
+  if (has_unfinished_queue(queue)) {
+    if (state->frame == nullptr)
+      return state->current;
     lmacProcessAckTimeout();
-  } else {
-    __real_lmacProcessCtsTimeout(current);
   }
-}
-
-// Returns the queue whose RTS failed and makes it the current one
-static uint8_t IRAM_ATTR __attribute__((noinline)) failed_rts_queue(uint8_t queue) {
-  const uint8_t current = unfinished_queue(queue);
-  if (current != QUEUE_COUNT) {
-    if (frame_in_air() == nullptr) {
-      esphome_lmac_overlap[1] = esphome_lmac_overlap[1] + 1;
-      return current;
-    }
-    retry_unfinished(current);
-  }
-  if (queue < QUEUE_COUNT && queue_state(queue) == QUEUE_STATE_ENABLED)
-    lmac_data()[0] = queue;
+  if (state->queues[queue].state == 1)
+    state->current = queue;
   return queue;
 }
 
@@ -84,29 +76,25 @@ static uint8_t IRAM_ATTR __attribute__((noinline)) failed_rts_queue(uint8_t queu
 
 extern "C" {
 
-void IRAM_ATTR __wrap_lmacProcessRtsStart(uint8_t queue) {
+// The SDK function only does the assignment. When it is skipped, the end that follows is for the current queue.
+void IRAM_ATTR __wrap_lmacProcessRtsStart(uint32_t queue) {
   using namespace esphome::esp8266;
-  if (unfinished_queue(queue) != QUEUE_COUNT) {
-    // The end that follows in this interrupt belongs to the current queue
-    esphome_lmac_overlap[0] = esphome_lmac_overlap[0] + 1;
-    return;
-  }
-  __real_lmacProcessRtsStart(queue);
+  if (!has_unfinished_queue(queue))
+    send_state()->current = queue;
 }
 
-void IRAM_ATTR __wrap_lmacProcessTXStartData(uint8_t queue) {
-  using namespace esphome::esp8266;
-  const uint8_t current = unfinished_queue(queue);
-  if (current != QUEUE_COUNT)
-    retry_unfinished(current);
+void IRAM_ATTR __wrap_lmacProcessTXStartData(uint32_t queue) {
+  const uint32_t failed = esphome::esp8266::failed_rts_queue(queue);
+  if (failed != queue)
+    __real_lmacProcessCtsTimeout(failed);
   __real_lmacProcessTXStartData(queue);
 }
 
-void IRAM_ATTR __wrap_lmacProcessCtsTimeout(uint8_t queue) {
+void IRAM_ATTR __wrap_lmacProcessCtsTimeout(uint32_t queue) {
   __real_lmacProcessCtsTimeout(esphome::esp8266::failed_rts_queue(queue));
 }
 
-void IRAM_ATTR __wrap_lmacProcessTxRtsError(uint8_t error, uint8_t queue) {
+void IRAM_ATTR __wrap_lmacProcessTxRtsError(uint32_t error, uint32_t queue) {
   __real_lmacProcessTxRtsError(error, esphome::esp8266::failed_rts_queue(queue));
 }
 
