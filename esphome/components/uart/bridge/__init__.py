@@ -2,7 +2,8 @@ import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.bridge import DOMAIN as BRIDGE_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_UART_ID
+from esphome.const import CONF_ID, CONF_PLATFORM, CONF_UART_ID
+from esphome.core import ID
 from esphome.types import ConfigType
 
 from .. import _settings_source, uart_ns
@@ -41,6 +42,17 @@ def _final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+def bridged_peers(full: ConfigType, uart_id: str) -> list[ID]:
+    """The UARTs that a uart bridge connects to uart_id."""
+    return [
+        bridge[other]
+        for bridge in full.get(BRIDGE_DOMAIN) or []
+        if bridge.get(CONF_PLATFORM) == "uart"
+        for key, other in ((CONF_UART_ID, CONF_PEER_ID), (CONF_PEER_ID, CONF_UART_ID))
+        if str(bridge[key]) == uart_id
+    ]
 
 
 async def to_code(config: ConfigType) -> None:

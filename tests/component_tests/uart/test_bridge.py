@@ -8,10 +8,11 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import uart
+from esphome.components.bridge import DOMAIN as BRIDGE_DOMAIN
 from esphome.components.uart import bridge
 from esphome.components.uart.bridge import CONF_PEER_ID
 from esphome.config import Config, read_config
-from esphome.const import CONF_ID, CONF_UART_ID, PlatformFramework
+from esphome.const import CONF_ID, CONF_PLATFORM, CONF_UART_ID, PlatformFramework
 from esphome.core import CORE, ID
 from esphome.types import ConfigType
 from tests.component_tests.helpers import uart_full_config
@@ -284,3 +285,47 @@ async def _run_to_code(
             }
         )
     return var, add_define, new_component
+
+
+def _uart_bridge(uart_id: str, peer_id: str) -> ConfigType:
+    return {CONF_PLATFORM: "uart", **_bridge_config(uart_id, peer_id)}
+
+
+@pytest.mark.parametrize(
+    ("full", "expected"),
+    [
+        pytest.param(
+            {BRIDGE_DOMAIN: [_uart_bridge("tcp_link", "rs485")]},
+            ["rs485"],
+            id="link_as_uart_id",
+        ),
+        pytest.param(
+            {BRIDGE_DOMAIN: [_uart_bridge("rs485", "tcp_link")]},
+            ["rs485"],
+            id="link_as_peer_id",
+        ),
+        pytest.param(
+            {
+                BRIDGE_DOMAIN: [
+                    _uart_bridge("rs485", "tcp_link"),
+                    _uart_bridge("tcp_link", "rs232"),
+                    _uart_bridge("uart_0", "uart_1"),
+                ]
+            },
+            ["rs485", "rs232"],
+            id="several_bridges",
+        ),
+        pytest.param(
+            {
+                BRIDGE_DOMAIN: [
+                    {CONF_PLATFORM: "other", **_bridge_config("tcp_link", "rs485")}
+                ]
+            },
+            [],
+            id="other_platform_ignored",
+        ),
+        pytest.param({}, [], id="no_bridge"),
+    ],
+)
+def test_bridged_peers(full: ConfigType, expected: list[str]) -> None:
+    assert [str(peer) for peer in bridge.bridged_peers(full, "tcp_link")] == expected

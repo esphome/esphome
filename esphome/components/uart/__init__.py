@@ -935,6 +935,24 @@ def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
     cg.add(var.set_parity(source[CONF_PARITY]))
 
 
+def wire_time_ms(uart_id: ID, byte_count: int) -> float | None:
+    """Time byte_count bytes take on the line of uart_id, or of the UART it inherits settings from.
+
+    None for a UART without a baud rate. For to_code, where CORE.config holds every UART.
+    """
+    source_id = _settings_source(uart_id) or uart_id
+    config = CORE.config.get_config_for_path(
+        CORE.config.get_path_for_id(source_id)[:-1]
+    )
+    if not (baud_rate := config.get(CONF_BAUD_RATE)):
+        return None
+    # Start bit, data bits, parity bit and stop bits
+    bits = 1 + config.get(CONF_DATA_BITS, 8) + float(config.get(CONF_STOP_BITS, 1))
+    if config.get(CONF_PARITY, "NONE") != "NONE":
+        bits += 1
+    return byte_count * bits * 1000 / baud_rate
+
+
 def mark_unclocked(uart_id: ID) -> ID:
     """Record that the bytes of uart_id do not arrive with the timing of a serial line, e.g. over TCP or USB.
 
