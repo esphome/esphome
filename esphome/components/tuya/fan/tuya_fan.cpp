@@ -140,6 +140,22 @@ void TuyaFan::control(const fan::FanCall &call) {
   // saved speed and direction, and an MCU may start the fan when it receives a speed
   const auto requested_state = call.get_state();
   const bool turning_off = this->switch_id_.has_value() && requested_state.has_value() && !*requested_state;
+  const bool turning_on = requested_state.has_value() && *requested_state;
+  const bool apply_deferred_settings = turning_on && !this->state;
+
+  // Preserve settings supplied with an OFF call even in non-optimistic mode.  The actual datapoint writes are deferred
+  // until the next ON call, avoiding a fan restart while also keeping ESPHome and the MCU in sync.
+  if (turning_off) {
+    auto oscillating = call.get_oscillating();
+    if (oscillating.has_value())
+      this->oscillating = *oscillating;
+    auto direction = call.get_direction();
+    if (direction.has_value())
+      this->direction = *direction;
+    auto speed = call.get_speed();
+    if (speed.has_value())
+      this->speed = *speed;
+  }
 
   auto switch_id = this->switch_id_;
   if (switch_id.has_value()) {
@@ -151,6 +167,8 @@ void TuyaFan::control(const fan::FanCall &call) {
   auto osc_id = this->oscillation_id_;
   if (osc_id.has_value() && !turning_off) {
     auto oscillating = call.get_oscillating();
+    if (!oscillating.has_value() && apply_deferred_settings)
+      oscillating = this->oscillating;
     if (oscillating.has_value()) {
       if (this->oscillation_type_ == TuyaDatapointType::ENUM) {
         this->set_enum_(*osc_id, *oscillating);
@@ -163,6 +181,8 @@ void TuyaFan::control(const fan::FanCall &call) {
   auto dir_id = this->direction_id_;
   if (dir_id.has_value() && !turning_off) {
     auto direction = call.get_direction();
+    if (!direction.has_value() && apply_deferred_settings)
+      direction = this->direction;
     if (direction.has_value()) {
       bool enable = *direction == fan::FanDirection::REVERSE;
       this->set_enum_(*dir_id, enable);
@@ -171,6 +191,8 @@ void TuyaFan::control(const fan::FanCall &call) {
   auto spd_id = this->speed_id_;
   if (spd_id.has_value() && !turning_off) {
     auto speed = call.get_speed();
+    if (!speed.has_value() && apply_deferred_settings)
+      speed = this->speed;
     if (speed.has_value()) {
       if (this->speed_type_ == TuyaDatapointType::ENUM) {
         this->set_enum_(*spd_id, *speed - 1);
