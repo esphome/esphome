@@ -63,9 +63,10 @@ void HTU21DComponent::update() {
 
       PUBLISH_STATE(this->humidity_sensor_, humidity);
 
-      // HTU21D has a heater but no heater level, so report 1 while the heater is on
+      // Only the Si7021 has a heater control register with a level; the HTU21D and SHT21 just
+      // have the heater enable bit in the user register, so report 1 while the heater is on
       const uint8_t heater_level =
-          this->sensor_model_ == HTU21D_SENSOR_MODEL_HTU21D ? this->is_heater_enabled() : this->get_heater_level();
+          this->sensor_model_ == HTU21D_SENSOR_MODEL_SI7021 ? this->get_heater_level() : this->is_heater_enabled();
 
       ESP_LOGD(TAG, "Heater Level=%d", heater_level);
 
