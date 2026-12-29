@@ -45,7 +45,8 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     rate = config[CONF_SAMPLE_RATE].enum_value
     sps = DATA_RATES[config[CONF_RESOLUTION].enum_value][rate]
-    delay_ms = math.ceil(1000 / sps + 0.5)
+    # One conversion at the slowest data rate the datasheet allows, 10% below nominal
+    delay_ms = math.ceil(1000 / (0.9 * sps))
     var = await sensor.new_sensor(config, mux_gain_bits(config) | rate << 5, delay_ms)
     await cg.register_component(var, config)
     await cg.register_parented(var, config[CONF_ADS1115_ID])

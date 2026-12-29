@@ -29,7 +29,10 @@ float ADS1115Component::request_measurement(uint16_t config_bits, uint8_t conver
     if (!this->status_comm_check(this->write_byte_16(REGISTER_CONFIG, config)))
       return NAN;
     this->prev_config_ = config;
-    delay(conversion_delay_ms);
+    // In continuous mode the conversion in progress completes with the previous settings before the first one
+    // with the new settings starts (SBAS444E 7.4.2.2), so wait for both
+    delay(this->continuous_mode_ ? this->prev_conversion_delay_ms_ + conversion_delay_ms : conversion_delay_ms);
+    this->prev_conversion_delay_ms_ = conversion_delay_ms;
 
     // In continuous mode the delay alone covers a conversion with the new settings
     if (!this->continuous_mode_) {
