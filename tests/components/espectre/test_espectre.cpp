@@ -56,7 +56,7 @@ class ESPectreTest : public ::testing::Test {
     component_.set_sensing_switch(&sensing_);
   }
 
-  ESPectreComponent component_;
+  ESPectreComponent component_{255};
   ::espectre::RuntimeFrontendController *sdk_{::espectre::RuntimeFrontendController::instance};
   binary_sensor::BinarySensor motion_;
   binary_sensor::BinarySensor calibrating_;
@@ -80,6 +80,7 @@ TEST_F(ESPectreTest, StartupDoesNotPublishFalseMotion) {
 TEST_F(ESPectreTest, SetupHandsScanResultsAndPersistenceToEspHome) {
   component_.setup();
   EXPECT_TRUE(sdk_->config_at_setup_.wifi_scan_results_managed_externally);
+  EXPECT_EQ(sdk_->config_at_setup_.motion_hits_max, 255);
   EXPECT_FALSE(sdk_->config_at_setup_.persist_runtime_overrides);
   // Only the detection algorithm select needs runtime detector selection.
   EXPECT_FALSE(sdk_->config_at_setup_.runtime_detector_selection_enabled);
@@ -143,6 +144,26 @@ TEST_F(ESPectreTest, EntityCallbackQueuesRecalibration) {
   EXPECT_EQ(sdk_->recalibration_calls, 0u);
   component_.loop();
   EXPECT_EQ(sdk_->recalibration_calls, 1u);
+}
+
+TEST_F(ESPectreTest, CancelledCalibrationPreservesWarningState) {
+  component_.setup();
+  auto &snapshot = sdk_->snapshot_;
+  snapshot.calibration_result = ::espectre::CalibrationResult::CANCELLED;
+  sdk_->listener->on_calibration_finished(snapshot, false);
+  EXPECT_FALSE(component_.status_has_warning());
+
+  snapshot.calibration_result = ::espectre::CalibrationResult::FAILURE;
+  sdk_->listener->on_calibration_finished(snapshot, false);
+  ASSERT_TRUE(component_.status_has_warning());
+
+  snapshot.calibration_result = ::espectre::CalibrationResult::CANCELLED;
+  sdk_->listener->on_calibration_finished(snapshot, false);
+  EXPECT_TRUE(component_.status_has_warning());
+
+  // High Accuracy reports success without replacing the last Lightweight result.
+  sdk_->listener->on_calibration_finished(snapshot, true);
+  EXPECT_FALSE(component_.status_has_warning());
 }
 
 TEST_F(ESPectreTest, CalibrationFailureWarnsOnlyBeforeFirstSuccess) {
@@ -211,6 +232,7 @@ TEST_F(ESPectreTest, ControlRequestsApplyInLoop) {
   add_controls_();
   component_.setup();
   EXPECT_FLOAT_EQ(motion_on_hits_.state, 4.0f);
+  EXPECT_FLOAT_EQ(motion_off_hits_.state, 3.0f);
   EXPECT_STREQ(detection_algorithm_.current_option().c_str(), "lightweight");
   EXPECT_STREQ(csi_sample_spacing_.current_option().c_str(), "half_slot");
   EXPECT_TRUE(sensing_.state);
@@ -283,22 +305,34 @@ TEST_F(ESPectreTest, ThresholdPublishesRuntimeValue) {
 TEST_F(ESPectreTest, SavedControlsRestoreUntilYamlChanges) {
   add_controls_();
   component_.setup();
-  component_.request_motion_on_hits(9.0f);
+  component_.request_motion_on_hits(255.0f);
+  component_.request_motion_off_hits(255.0f);
   component_.request_detection_algorithm("high_accuracy");
   component_.request_csi_sample_spacing("distinct");
   component_.loop();
 
-  ESPectreComponent same_yaml;
+  ESPectreComponent same_yaml{255};
   same_yaml.set_motion_on_hits_number(&motion_on_hits_);
+  same_yaml.set_motion_off_hits_number(&motion_off_hits_);
   same_yaml.set_detection_algorithm_select(&detection_algorithm_);
   same_yaml.set_csi_sample_spacing_select(&csi_sample_spacing_);
   same_yaml.setup();
   const auto &restored = ::espectre::RuntimeFrontendController::instance->config_at_setup_;
-  EXPECT_EQ(restored.motion_on_hits, 9);
+  EXPECT_EQ(restored.motion_on_hits, 255);
+  EXPECT_EQ(restored.motion_off_hits, 255);
   EXPECT_EQ(restored.detection_algorithm, ::espectre::DetectionAlgorithm::HIGH_ACCURACY);
   EXPECT_EQ(restored.csi_sample_spacing, ::espectre::TemporalCsiSpacing::DISTINCT);
 
-  ESPectreComponent changed_yaml;
+  ESPectreComponent lower_limit{20};
+  lower_limit.set_motion_on_hits_number(&motion_on_hits_);
+  lower_limit.set_motion_off_hits_number(&motion_off_hits_);
+  lower_limit.setup();
+  const auto &limited = ::espectre::RuntimeFrontendController::instance->config_at_setup_;
+  EXPECT_EQ(limited.motion_hits_max, 20);
+  EXPECT_EQ(limited.motion_on_hits, 4);
+  EXPECT_EQ(limited.motion_off_hits, 3);
+
+  ESPectreComponent changed_yaml{255};
   changed_yaml.set_motion_on_hits(2);
   changed_yaml.set_motion_on_hits_number(&motion_on_hits_);
   changed_yaml.setup();

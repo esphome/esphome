@@ -1,4 +1,5 @@
 #include "ethernet_info_text_sensor.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #ifdef USE_ETHERNET
@@ -8,12 +9,14 @@ namespace esphome::ethernet_info {
 ESPHOME_LOG_TAG(TAG, "ethernet_info");
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
-void IPAddressEthernetInfo::setup() { ethernet::global_eth_component->add_ip_state_listener(this); }
+void IPAddressEthernetInfo::setup() {
+  ethernet::global_eth_component->add_ip_state_callback(bind_method<&IPAddressEthernetInfo::on_ip_state_>(this));
+}
 
 void IPAddressEthernetInfo::dump_config() { LOG_TEXT_SENSOR("", "EthernetInfo IPAddress", this); }
 
-void IPAddressEthernetInfo::on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                                        const network::IPAddress &dns2) {
+void IPAddressEthernetInfo::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1,
+                                         const network::IPAddress &dns2) {
   char buf[network::IP_ADDRESS_BUFFER_SIZE];
   ips[0].str_to(buf);
   this->publish_state(buf);
@@ -33,12 +36,14 @@ void IPAddressEthernetInfo::on_ip_state(const network::IPAddresses &ips, const n
 #endif
 }
 
-void DNSAddressEthernetInfo::setup() { ethernet::global_eth_component->add_ip_state_listener(this); }
+void DNSAddressEthernetInfo::setup() {
+  ethernet::global_eth_component->add_ip_state_callback(bind_method<&DNSAddressEthernetInfo::on_ip_state_>(this));
+}
 
 void DNSAddressEthernetInfo::dump_config() { LOG_TEXT_SENSOR("", "EthernetInfo DNS Address", this); }
 
-void DNSAddressEthernetInfo::on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                                         const network::IPAddress &dns2) {
+void DNSAddressEthernetInfo::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1,
+                                          const network::IPAddress &dns2) {
   // IP_ADDRESS_BUFFER_SIZE (40) = max IP (39) + null; space reuses first null's slot
   char buf[network::IP_ADDRESS_BUFFER_SIZE * 2];
   dns1.str_to(buf);

@@ -224,6 +224,7 @@ RP2_BOARD_PINS = {
         "SDA1": 2,
         "TX": 0,
     },
+    "adafruit_light_path_menorah": {"SCL": 19, "SDA": 18},
     "adafruit_macropad2040": {"LED": 13, "SCL": 21, "SDA": 20},
     "adafruit_metro": {
         "LED": 13,
@@ -1305,6 +1306,19 @@ RP2_BOARD_PINS = {
         "TX": 12,
     },
     "sparkfun_xrp_controller_beta": {"LED": 64, "SCL": 19, "SDA": 18},
+    "unit_pulsar_rp2350a": {
+        "LED": 22,
+        "MISO": 20,
+        "MOSI": 23,
+        "RX": 19,
+        "SCK": 22,
+        "SCL": 9,
+        "SCL1": 25,
+        "SDA": 8,
+        "SDA1": 24,
+        "SS": 21,
+        "TX": 18,
+    },
     "upesy_rp2040_devkit": {
         "LED": 25,
         "MISO": 16,
@@ -1684,6 +1698,11 @@ BOARDS = {
     },
     "adafruit_kb2040": {
         "name": "Adafruit KB2040",
+        "mcu": "rp2040",
+        "max_pin": 29,
+    },
+    "adafruit_light_path_menorah": {
+        "name": "Adafruit Light Path Menorah",
         "mcu": "rp2040",
         "max_pin": 29,
     },
@@ -2281,6 +2300,12 @@ BOARDS = {
         "max_pin": 29,
         "wifi": True,
         "max_virtual_pin": 64,
+    },
+    "unit_pulsar_rp2350a": {
+        "name": "UNIT Electronics Pulsar RP2350A Sense",
+        "mcu": "rp2350",
+        "max_pin": 29,
+        "die": "A",
     },
     "upesy_rp2040_devkit": {
         "name": "uPesy RP2040 DevKit",

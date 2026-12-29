@@ -1,0 +1,17 @@
+esphome:
+  name: test-binary-only
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+output:
+  - platform: gpio
+    id: relay
+    pin: GPIO22
+
+light:
+  - platform: binary
+    id: lamp
+    output: relay

@@ -32,6 +32,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # The largest packet a radio receives, from any device on the channel, given the radio's settings
 ReceiveLimit = Callable[[ConfigType], int]
+# The settings that the airtime depends on, under the names packet_airtime_ms() reads, for a radio with other names
+AirtimeSettings = Callable[[ConfigType], ConfigType]
 
 # The radios' payload length register is 8 bits
 MAX_PACKET_SIZE = 255
@@ -253,22 +255,27 @@ def takes_turns(config: ConfigType) -> bool:
 def radio_link_final_validate(
     radio_id_key: str,
     payload_length_key: str,
-    rx_start_key: str,
+    rx_start_key: str | None,
     check: Callable[[ConfigType, ConfigType], None] | None = None,
     receive_limit: ReceiveLimit = lambda radio: MAX_PACKET_SIZE,
-) -> Callable[[ConfigType], ConfigType]:
+    airtime_settings: AirtimeSettings = lambda radio: radio,
+) -> Callable[[ConfigType], None]:
     """Final validation for a radio link: packets vary in length, the radio listens after sending when a layer needs
-    replies, and check(link, radio) checks the rest.
+    replies, and check(link, radio) checks the rest. rx_start_key is None if the radio always listens after sending.
     """
 
-    def validator(config: ConfigType) -> ConfigType:
+    def validator(config: ConfigType) -> None:
         radio = fv.get_declaring_config(config[radio_id_key])
-        if radio[payload_length_key] != 0:
+        if radio.get(payload_length_key, 0) != 0:
             raise cv.Invalid(
                 f"Packets vary in length, so the radio's '{payload_length_key}' must be 0",
                 path=[radio_id_key],
             )
-        if not radio[rx_start_key] and (layer := _two_way_layer(config)) is not None:
+        if (
+            rx_start_key is not None
+            and not radio[rx_start_key]
+            and (layer := _two_way_layer(config)) is not None
+        ):
             raise cv.Invalid(
                 f"This '{layer}' needs packets from the peer, but the radio sleeps after sending unless "
                 f"'{rx_start_key}' is true",
@@ -276,12 +283,11 @@ def radio_link_final_validate(
             )
         if check is not None:
             check(config, radio)
+        limit = receive_limit(radio)
+        radio = airtime_settings(radio)
         _check_transmit_time(config, radio)
-        _check_reliability_timeouts(
-            config, radio, channel_packet_size(radio, receive_limit(radio))
-        )
+        _check_reliability_timeouts(config, radio, channel_packet_size(radio, limit))
         _warn_long_sends(config, radio)
-        return config
 
     return validator
 
@@ -290,10 +296,13 @@ async def new_radio_link(
     config: ConfigType,
     radio_id_key: str,
     receive_limit: ReceiveLimit = lambda radio: MAX_PACKET_SIZE,
+    airtime_settings: AirtimeSettings = lambda radio: radio,
 ) -> None:
     """Create a radio link, with timings worked out from the radio's settings and the largest packet on the channel."""
     radio_config = fv.get_declaring_config(config[radio_id_key], CORE.config)
-    packet_size = channel_packet_size(radio_config, receive_limit(radio_config))
+    limit = receive_limit(radio_config)
+    radio_config = airtime_settings(radio_config)
+    packet_size = channel_packet_size(radio_config, limit)
     # A reliability layer without a timeout gets one long enough for a packet and its acknowledgement
     for _, layer in reliability_layers(config):
         if CONF_TIMEOUT not in layer:

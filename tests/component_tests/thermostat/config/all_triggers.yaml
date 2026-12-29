@@ -84,6 +84,10 @@ climate:
       - logger.log: humidity_control_off_action
     preset_change:
       - logger.log: preset_change
+    preset:
+      - name: Home
+        default_target_temperature_low: 20
+        default_target_temperature_high: 24
     humidity_hysteresis: 0.5
     startup_delay: true
     supplemental_cooling_delta: 2.0

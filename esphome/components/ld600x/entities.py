@@ -241,6 +241,8 @@ def text_sensor_schema(hub_class: MockObjClass, hub_id_key: str) -> cv.Schema:
 
 async def text_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
     hub = await cg.get_variable(config[hub_id_key])
+    if CONF_OTA_VERSION in config:
+        cg.add_define("USE_LD600X_VERSION_PREFERENCES")
     await text_sensor.sub_text_sensors(config, hub=hub).each(
         CONF_WORK_MODE, CONF_OTA_VERSION
     )
@@ -403,6 +405,7 @@ async def select_to_code(
         **SELECT_CONTROL,
     )
     if CONF_AREA_ID in config:
+        cg.add_define("USE_LD600X_AREA_ID_PREFERENCES")
         # The area_id select can pick an area of any kind, so the hub sizes them all.
         request_model_sizes(hub, area_kinds=len(area_kinds))
     return selects

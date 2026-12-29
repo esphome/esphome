@@ -51,6 +51,45 @@ reads W5500 chip ID 0x00 and fails the codec's I2C writes). Point its local `ext
 the CH343 (1a86:55d3); first flash over it, OTA after. Forcing the Wi-Fi flag off with `restore_value: no` boot-loops
 when Ethernet fails, so let the package switch itself.
 
+## Volume change stall (issue #23322, #23358)
+
+`scripts/usb_audio/i23322/`: the reporter's chain (Sendspin media source -> `speaker_source` -> mixer with two inputs
+-> USB speaker at 48 kHz 24-bit) on the Waveshare ESP32-S3-ETH with logs over the API. A 24-bit speakerphone stalled
+in under 5 volume changes on 2026.11.1 and dev. No Music Assistant is needed: `../ssserve.py URL --play S [--pcm F]`
+is a one-client Sendspin server (aiosendspin 11.0.0) that dials `ws://<ip>:8928/sendspin` with discovery off, so
+other players are left alone, and the stream starts `speaker_source` by itself. With no `--pcm` file it sends a
+1000 + 1500 Hz tone. `../volhammer.py` sends random API volume changes (0.2 to 5 s apart, steps and jumps, optional
+mute and pause) and with `--stop-on-idle` stops when the player leaves PLAYING. Acoustic monitor (optional): a USB
+microphone near the speaker, `../micrec.sh NAME S out.wav` (macOS avfoundation) then `../tonetrace.py out.wav` (FFT
+bin over the local floor, 12 dB threshold; a quiet room gives about 2 dB, playback about 39 dB). Its sample count can
+fall short of the wall time, so use it for "tone present or absent", not for sub-second alignment.
+
+Copy the kit and `secrets.yaml` (`api_key`) into a scratch directory; the runners write their files to the current
+directory and take `ADDR`, `API_KEY`, `PY` and `MIC` from the environment (`lib.sh`). `run.sh LABEL SECONDS COUNT`
+runs the stream, the API log (`scripts/ble_conn_interval/apilogcap.py`), the monitor and the hammer on `repro.yaml`.
+
+- Cause: the speaker counted a write in `ring_bytes_` before `enter_driver_()` waited out a volume control request;
+  TX_DONE events of parked transfers subtracted from the count meanwhile, the write timed out and `fetch_sub`
+  wrapped the count, so the speaker never wrote again.
+- A resampler in place of the mixer did not convert 16 to 24 bit at the same rate ("Audio format ... does not match
+  the USB stream"), so a no-mixer variant needs another setup.
+
+Fix test kit (#23358): copy `esphome/components/usb_audio` of the tree under test to `ext/components/` and run
+`instrument.py` inside the copy (its anchors follow the PR at 03df47d; adapt them to another head). `cases.yaml` calls
+its `debug_dump()` once a second and has the case buttons: stop and start in one pass, start then stop, finish with a
+mute and a volume change, a volume gate (a control request holding the driver while the mixer's write waits) then
+stop, start and finish, and finish alone. `patch_uac.py BUILD/managed_components/espressif__usb_host_uac` exposes the
+driver's real TX ring fill and park count and fixes `CHECKSUMS.json`; run it after the first compile of a build
+directory and again before every rebuild (the first link after a fresh managed component fails on the missing
+symbol, the second links). `presses.sh LABEL "Button" N ...` presses buttons during a stream, `finishcase.sh LABEL`
+(`BTN`, `N`) presses during a stream and then plays a fresh one (pass: mixer "Stopped" at the end and the second
+stream heard), `cycles.sh LABEL N PLAY_S GAP_S` covers stream ends and `ssserve.py --starve-every/--starve-ms` starves
+the source; `soaksum.py`, `presssum.py` and `endtimes.py` summarize a capture.
+
+- The USB speaker stays RUNNING after a stream end by mixer design; judge with `speaker_mixer: Stopped`.
+- A `stop()` of the USB speaker during mixer playback hung the mixer before #23358.
+- The Anker S330 offers only 48 kHz.
+
 ## Sendspin source (microphone upload) and its codec (#23649)
 
 `scripts/sendspin_source/` (README): `sssrc.py` receives the source stream with aiosendspin 12.0.0 (11.0.0 also has
