@@ -4,11 +4,10 @@
 
 namespace esphome::nextion::testing {
 
-/// A sensor the component asks for its value with "get"
-class RecordingSensor : public NextionComponentBase {
+/// A queried sensor that records every value it gets
+class RecordingSensor : public QueriedSensor {
  public:
   explicit RecordingSensor(const std::string &name) { this->set_variable_name(name); }
-  NextionQueueType get_queue_type() const override { return NextionQueueType::SENSOR; }
   void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
     this->values.push_back(state_value);
   }
@@ -25,12 +24,23 @@ class NextionDisplayRestart : public NextionTest {
   }
 };
 
-// The answer to one setup command is lost. Once its entry is older than max_queue_age it is dropped, and the display is
-// set up anyway; before, it stayed without updates until a restart.
-TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
+// When the entry of a setup command whose answer was lost is dropped
+struct LostSetupAnswerCase {
+  const char *name;
+  uint16_t command_spacing_ms;
+  uint32_t drop_ms;
+};
+
+class NextionLostSetupAnswer : public NextionDisplayRestart,
+                               public ::testing::WithParamInterface<LostSetupAnswerCase> {};
+
+// The answer to one setup command is lost. Once its entry is dropped, the display is set up anyway; before, it stayed
+// without updates until a restart.
+TEST_P(NextionLostSetupAnswer, LostSetupAnswerStillEndsSetup) {
   WarningLog log;
   bool setup_done = false;
   this->nextion_.add_setup_state_callback([&setup_done]() { setup_done = true; });
+  this->nextion_.set_command_spacing(GetParam().command_spacing_ms);
   this->nextion_.set_brightness(0.5f);
   this->start_display_();
   ASSERT_GT(this->nextion_.queue_size(), 1u);
@@ -39,8 +49,9 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
   this->loop_at_(1630);
   EXPECT_FALSE(this->nextion_.is_setup());
 
-  // The default max_queue_age is 8 s
-  this->loop_at_(9630);
+  this->loop_at_(GetParam().drop_ms - 10);
+  EXPECT_FALSE(this->nextion_.is_setup());
+  this->loop_at_(GetParam().drop_ms);
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
   EXPECT_TRUE(this->nextion_.is_setup());
   EXPECT_TRUE(setup_done);
@@ -52,25 +63,15 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"vis b0,1"});
 }
 
-// With a command_spacing above 0, the entry whose answer was lost is dropped 1 s after it went out, and the setup ends
-// then, without waiting for max_queue_age
-TEST_F(NextionDisplayRestart, LostSetupAnswerEndsSetupAfter1s) {
-  bool setup_done = false;
-  this->nextion_.add_setup_state_callback([&setup_done]() { setup_done = true; });
-  this->nextion_.set_command_spacing(10);
-  this->nextion_.set_brightness(0.5f);
-  this->start_display_();
-  ASSERT_GT(this->nextion_.queue_size(), 1u);
-  for (size_t i = this->nextion_.queue_size(); i > 1; i--)
-    this->uart_.send_success_answer();
-  this->loop_at_(1630);
-  EXPECT_FALSE(this->nextion_.is_setup());
-
-  this->loop_at_(2630);
-  EXPECT_EQ(this->nextion_.queue_size(), 0u);
-  EXPECT_TRUE(this->nextion_.is_setup());
-  EXPECT_TRUE(setup_done);
-}
+INSTANTIATE_TEST_SUITE_P(
+    Drops, NextionLostSetupAnswer,
+    ::testing::Values(
+        // Without command_spacing it is dropped once it is older than max_queue_age, 8 s by default; it went out at
+        // 1620 ms
+        LostSetupAnswerCase{"MaxQueueAge", 0, 9621},
+        // With a command_spacing above 0 it is dropped 1 s after it went out, without waiting for max_queue_age
+        LostSetupAnswerCase{"After1s", 10, 2620}),
+    [](const ::testing::TestParamInfo<LostSetupAnswerCase> &info) { return std::string(info.param.name); });
 
 // After a display restart, setup commands that get no answer are reported like in the first setup. A command sent
 // after the setup is not counted.

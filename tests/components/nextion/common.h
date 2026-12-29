@@ -155,7 +155,7 @@ class NextionTest : public ::testing::Test {
 
   /// One loop pass of the component at the given time
   void loop_at_(uint32_t now_ms) {
-    LoopBlockingGuard clock{nullptr, nullptr, now_ms};
+    set_loop_time(now_ms);
     this->nextion_.loop();
   }
 
