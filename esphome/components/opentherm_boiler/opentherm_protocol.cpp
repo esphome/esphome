@@ -112,8 +112,8 @@ bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_
       // transition of signal from last sampling
       if (arg->clock_ == 1 && arg->capture_ > 0xF) {
         // no transition in the middle of the bit
-        arg->set_mode_(OperationMode::ERROR_PROTOCOL);
         arg->error_type_ = ProtocolErrorType::NO_TRANSITION;
+        arg->set_mode_(OperationMode::ERROR_PROTOCOL);
         arg->stop_timer_();
         return false;
       } else if (arg->clock_ == 1 || arg->capture_ > 0xF) {
@@ -127,8 +127,8 @@ bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_
             return false;
           } else {
             // end of data not verified, invalid data
-            arg->set_mode_(OperationMode::ERROR_PROTOCOL);
             arg->error_type_ = stop_bit_error;
+            arg->set_mode_(OperationMode::ERROR_PROTOCOL);
             arg->stop_timer_();
             return false;
           }
@@ -144,8 +144,8 @@ bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_
       arg->capture_ = 1;  // reset counter
     } else if (arg->capture_ > 0xFF) {
       // no change for too long, invalid manchester encoding
-      arg->set_mode_(OperationMode::ERROR_PROTOCOL);
       arg->error_type_ = ProtocolErrorType::NO_CHANGE_TOO_LONG;
+      arg->set_mode_(OperationMode::ERROR_PROTOCOL);
       arg->stop_timer_();
       return false;
     }
@@ -303,17 +303,13 @@ bool IRAM_ATTR OpenTherm::check_parity_(uint32_t val) {
   case name: \
     return #name;
 
-const char *OpenTherm::operation_mode_to_str(OperationMode mode) {
-  switch (mode) {
-    TO_STRING_MEMBER(IDLE)
-    TO_STRING_MEMBER(LISTEN)
-    TO_STRING_MEMBER(READ)
-    TO_STRING_MEMBER(RECEIVED)
-    TO_STRING_MEMBER(WRITE)
-    TO_STRING_MEMBER(SENT)
-    TO_STRING_MEMBER(ERROR_PROTOCOL)
-    TO_STRING_MEMBER(ERROR_TIMEOUT)
-    TO_STRING_MEMBER(ERROR_TIMER)
+const char *OpenTherm::protocol_error_to_str(ProtocolErrorType error_type) {
+  switch (error_type) {
+    TO_STRING_MEMBER(NO_ERROR)
+    TO_STRING_MEMBER(NO_TRANSITION)
+    TO_STRING_MEMBER(INVALID_STOP_BIT)
+    TO_STRING_MEMBER(PARITY_ERROR)
+    TO_STRING_MEMBER(NO_CHANGE_TOO_LONG)
     default:
       return "<INVALID>";
   }

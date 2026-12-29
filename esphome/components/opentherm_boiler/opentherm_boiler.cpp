@@ -31,7 +31,11 @@ void OpenthermBoilerHub::loop() {
       this->handle_timer_error_();
       return;
     }
-    ESP_LOGW(TAG, "OpenTherm bus error: %s", this->opentherm_->operation_mode_to_str(this->opentherm_->get_mode()));
+    // A stuck or unplugged bus fails again on every loop.
+    if (this->bus_error_log_.allow(App.get_loop_component_start_time())) {
+      ESP_LOGW(TAG, "OpenTherm bus error: %s",
+               this->opentherm_->protocol_error_to_str(this->opentherm_->get_protocol_error()));
+    }
     this->opentherm_->listen();
   } else if (this->opentherm_->is_sent()) {
     this->opentherm_->listen();
@@ -80,28 +84,20 @@ bool accept_write(OpenthermData &data) {
 void OpenthermBoilerHub::build_response_(OpenthermData &data) {
   switch (data.id) {
     case MessageId::STATUS:
-      if (data.type != MessageType::READ_DATA) {
-        invalidate_response(data, MessageType::DATA_INVALID);
-        break;
-      }
       // Echo the initiator's status flags (HB) back together with this boiler's own flags (LB), like a
       // real boiler would.
-      data.type = MessageType::READ_ACK;
-      data.valueLB = (this->fault_ ? 0x01 : 0) | (this->ch_active_ ? 0x02 : 0) | (this->dhw_active_ ? 0x04 : 0) |
-                     (this->flame_active_ ? 0x08 : 0);
-      break;
-    case MessageId::CH_SETPOINT: {
-      if (data.type != MessageType::WRITE_DATA) {
-        invalidate_response(data, MessageType::DATA_INVALID);
-        break;
+      if (accept_read(data)) {
+        data.valueLB = (this->fault_ ? 0x01 : 0) | (this->ch_active_ ? 0x02 : 0) | (this->dhw_active_ ? 0x04 : 0) |
+                       (this->flame_active_ ? 0x08 : 0);
       }
-      float const setpoint = data.get_f88();
-      data.type = MessageType::WRITE_ACK;  // echoes the value the thermostat wrote
-#ifdef USE_SENSOR
-      PUBLISH_STATE(this->ch_setpoint_sensor_, setpoint);
-#endif
       break;
-    }
+    case MessageId::CH_SETPOINT:
+      if (accept_write(data)) {
+#ifdef USE_SENSOR
+        PUBLISH_STATE(this->ch_setpoint_sensor_, data.get_f88());
+#endif
+      }
+      break;
     case MessageId::MODULATION_LEVEL:
       if (accept_read(data)) {
         data.set_f88(this->modulation_level_);
@@ -121,9 +117,8 @@ void OpenthermBoilerHub::build_response_(OpenthermData &data) {
       break;
     case MessageId::MAX_MODULATION_LEVEL:
       if (accept_write(data)) {
-        this->max_modulation_level_ = data.get_f88();
 #ifdef USE_SENSOR
-        PUBLISH_STATE(this->max_modulation_level_sensor_, this->max_modulation_level_);
+        PUBLISH_STATE(this->max_modulation_level_sensor_, data.get_f88());
 #endif
       }
       break;

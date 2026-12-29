@@ -51,10 +51,10 @@ enum ProtocolErrorType {
 
 enum TimerErrorType {
   NO_TIMER_ERROR = 0,           // No error
-  SET_ALARM_VALUE_ERROR = 1,    // No transition in the middle of the bit
-  TIMER_START_ERROR = 2,        // Stop bit wasn't present when expected
-  TIMER_PAUSE_ERROR = 3,        // Parity check didn't pass
-  SET_COUNTER_VALUE_ERROR = 4,  // No level change for too much timer ticks
+  SET_ALARM_VALUE_ERROR = 1,    // gptimer_set_alarm_action() failed
+  TIMER_START_ERROR = 2,        // gptimer_start() failed
+  TIMER_PAUSE_ERROR = 3,        // gptimer_stop() failed
+  SET_COUNTER_VALUE_ERROR = 4,  // gptimer_set_raw_count() failed
 };
 
 enum MessageType {
@@ -151,9 +151,12 @@ class OpenTherm {
   // Acquire pairs with set_mode_()'s release, so a frame the ISR finished is fully visible here.
   OperationMode get_mode() const { return this->mode_.load(std::memory_order_acquire); }
 
+  /// Why the last frame was rejected. Valid only while is_protocol_error() is true: the ISR stores it before the mode.
+  ProtocolErrorType get_protocol_error() const { return this->error_type_; }
+
   void report_and_reset_timer_error();
 
-  const char *operation_mode_to_str(OperationMode mode);
+  const char *protocol_error_to_str(ProtocolErrorType error_type);
   const char *message_type_to_str(MessageType message_type);
 
   static bool timer_isr(gptimer_handle_t timer, const gptimer_alarm_event_data_t *edata, void *user_ctx);

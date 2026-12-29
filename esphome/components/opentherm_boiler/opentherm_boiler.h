@@ -5,6 +5,7 @@
 #include <memory>
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "opentherm_protocol.h"
 
 #ifdef USE_SENSOR
@@ -64,13 +65,12 @@ class OpenthermBoilerHub : public Component {
   bool dhw_present_{false};
   uint8_t member_id_{0};
 
-  // Written by the thermostat (ID14).
-  float max_modulation_level_{100.0f};
-
   // The response to send once REPLY_DELAY_MS has elapsed since the request that triggered it.
   bool pending_{false};
   OpenthermData pending_data_;
   uint32_t received_at_{0};
+
+  RateLimiter<10000> bus_error_log_;
 
 #ifdef USE_SENSOR
   sensor::Sensor *ch_setpoint_sensor_{nullptr};
