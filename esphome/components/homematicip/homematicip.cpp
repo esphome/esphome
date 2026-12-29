@@ -96,10 +96,13 @@ void Setting::save_() {
 }
 
 void Setting::set(uint16_t value) {
+  // An automation can repeat a value often, which must not wear out the flash
+  const bool is_known = this->stored_.has_value && !this->stored_.is_pending && this->stored_.value == value;
   this->is_new_ = true;
   this->stored_.wanted = value;
   this->stored_.is_set = this->stored_.is_pending = true;
-  this->save_();
+  if (!is_known)
+    this->save_();
   this->device_->request_(Task::TASK_SETTING);
 }
 

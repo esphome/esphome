@@ -106,16 +106,9 @@ async def to_code(config: ConfigType) -> None:
     # It keeps its setting itself
     var = await climate.new_climate(config, device, preferences=False)
     await cg.register_component(var, config)
-    preferences.reserve_preferences(1, 2, in_flash=True)
+    preferences.reserve_preferences(1, 3, in_flash=True)
     STATUS_PUBLISHER.add(device, parent_ref(var).on_status(STATUS))
     # None of these publish, as the thermostat confirms the new value
-    for key, (address, options) in SELECTS.items():
-        setting = new_setting(config[key], device, *address)
-        cg.add(setting.set_initial(options.index(config[key][CONF_INITIAL_OPTION])))
-        var = await select.sub_selects(config, parent=setting)(
-            key, None, options=options, apply="set(index)"
-        )
-        SETTING_PUBLISHER.add(setting, parent_ref(var).publish_state(SETTING_VALUE))
     if CONF_CHILD_LOCK in config:
         setting = new_setting(config[CONF_CHILD_LOCK], device, *CHILD_LOCK)
         var = await switch.sub_switches(config, parent=setting)(
@@ -139,3 +132,11 @@ async def to_code(config: ConfigType) -> None:
         SETTING_PUBLISHER.add(
             setting, parent_ref(var).publish_state((SETTING_VALUE - 128) / 10.0)
         )
+    # Last, as the device gets these first
+    for key, (address, options) in SELECTS.items():
+        setting = new_setting(config[key], device, *address)
+        cg.add(setting.set_initial(options.index(config[key][CONF_INITIAL_OPTION])))
+        var = await select.sub_selects(config, parent=setting)(
+            key, None, options=options, apply="set(index)"
+        )
+        SETTING_PUBLISHER.add(setting, parent_ref(var).publish_state(SETTING_VALUE))

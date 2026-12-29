@@ -62,6 +62,16 @@ class ClimateTest : public AccessPointTest {
   }
   void set_(float target) { this->climate_->make_call().set_target_temperature(target).perform(); }
   void set_(climate::ClimateMode mode) { this->climate_->make_call().set_mode(mode).perform(); }
+  /// From cooling to 28 degrees to heating to 20, until the first of the two commands arrived.
+  void change_to_heating_() {
+    this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28.0f).perform();
+    this->run_(5000);
+    ASSERT_TRUE(this->thermostat_.is_cooling);
+    ASSERT_EQ(this->thermostat_.target, 56);
+    this->climate_->make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature(20.0f).perform();
+    while (this->thermostat_.is_cooling)
+      this->run_(1);
+  }
   void report_(const Bytes &values) {
     Bytes message{0x85, this->thermostat_.sequence++, 0, 0x80};
     message.insert(message.end(), values.begin(), values.end());
@@ -266,6 +276,56 @@ TEST_F(ClimateTest, TheLastOfManySettingsCounts) {
   EXPECT_GT(checked, 100);
 }
 
+// A new mode and its target are two commands. With only the first, it would heat to the target for cooling.
+TEST_F(ClimateTest, NeverHeatsToTheTargetForCoolingIfAnAnswerIsLost) {
+  this->pair_(this->thermostat_);
+  for (uint32_t gap = 250; gap <= 6000; gap += 250) {
+    delay(20 * 60 * 1000);
+    this->change_to_heating_();
+    this->radio_.loss = 1;
+    this->run_(gap);
+    this->radio_.loss = 0;
+    this->run_(30000);
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(5000);
+    EXPECT_TRUE(this->thermostat_.is_cooling || this->thermostat_.target == 40) << gap;
+  }
+}
+
+TEST_F(ClimateTest, SendsTheTargetAfterARestartBetweenTheTwoCommands) {
+  this->pair_(this->thermostat_);
+  this->change_to_heating_();
+  this->restart_(1);
+  this->run_(30000);
+  EXPECT_EQ(this->thermostat_.target, 40);
+}
+
+TEST_F(ClimateTest, KeepsAChangeByHandHoursAfterTheTargetWasLost) {
+  this->pair_(this->thermostat_);
+  this->change_to_heating_();
+  this->run_(60);
+  this->radio_.loss = 1;
+  this->run_(30000);
+  delay(12 * 60 * 60 * 1000);
+  this->thermostat_.target = 46;
+  this->radio_.loss = 0;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(30000);
+  EXPECT_EQ(this->thermostat_.target, 46);
+  EXPECT_FLOAT_EQ(this->climate_->target_temperature, 23);
+}
+
+TEST_F(ClimateTest, StillCoolsAfterAStatusWithoutThat) {
+  this->pair_(this->thermostat_);
+  this->set_(climate::CLIMATE_MODE_COOL);
+  this->run_(5000);
+  this->report_({1, 1, 0, 0xF2, 0x2E, 4, 1, 0x74, 0x60, 0});
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_COOL);
+  this->thermostat_.lose_power();
+  this->run_(20000);
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+}
+
 TEST_F(ClimateTest, SendsAnIgnoredSettingAgain) {
   this->pair_(this->thermostat_);
   this->thermostat_.ignored = 1;
@@ -280,7 +340,6 @@ TEST_F(ClimateTest, SendsAnIgnoredSettingAgain) {
   EXPECT_FLOAT_EQ(this->climate_->target_temperature, 23);
 }
 
-// Its own program has the wanted temperature by chance, but would change it again
 TEST_F(ClimateTest, SendsNothingIfTheCallIsNotValid) {
   this->pair_(this->thermostat_);
   this->run_(1000);
@@ -291,6 +350,7 @@ TEST_F(ClimateTest, SendsNothingIfTheCallIsNotValid) {
   EXPECT_EQ(this->thermostat_.commands, commands);
 }
 
+// Its own program has the wanted temperature by chance, but would change it again
 TEST_F(ClimateTest, ItsOwnProgramIsNoConfirmation) {
   this->pair_(this->thermostat_);
   this->thermostat_.ignored = 1;
