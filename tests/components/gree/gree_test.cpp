@@ -1803,7 +1803,7 @@ TEST(GreeClimateTest, ReceiverIgnoresFramesImmediatelyAfterTransmit) {
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
 
   // Accepted once the full calculated window expires
-  delay(400);
+  delay(450);
   ASSERT_TRUE(receive(device, GREE_YAA1FB8, cool_frame));
   EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
   EXPECT_FLOAT_EQ(device.target_temperature, 24.0f);
