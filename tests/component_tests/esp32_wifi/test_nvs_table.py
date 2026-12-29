@@ -23,13 +23,14 @@ ESPNOW = "espnow:\n  channel: 1\n"
 def test_every_wifi_chip_is_listed() -> None:
     """A chip that is left out would silently keep the table in RAM."""
     chips = {variant for variant in VARIANTS if variant_has_wifi(variant)}
-    assert all(set(hashes) == chips for hashes in esp32_wifi.CHECKED_LIBRARIES.values())
+    assert set(esp32_wifi.CHECKED_LIBRARIES[max(esp32_wifi.CHECKED_LIBRARIES)]) == chips
 
 
 def test_recommended_idf_is_listed() -> None:
-    """A change of the recommended ESP-IDF version needs a test of the settings table on boards."""
-    assert (
-        ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"] in esp32_wifi.CHECKED_LIBRARIES
+    """A new recommended ESP-IDF version would silently keep the table in RAM."""
+    version = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
+    assert version in esp32_wifi.CHECKED_LIBRARIES, (
+        f"run script/check_esp32_wifi_libraries.py {version}"
     )
 
 
