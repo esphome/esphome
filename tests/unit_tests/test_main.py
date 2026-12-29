@@ -725,7 +725,7 @@ def test_mark_sensitive_user_values_keeps_per_field_secret_name() -> None:
     from esphome.yaml_util import secret_name_of
 
     class NamedStr(str):
-        secret_name = None
+        __slots__ = ("secret_name",)
 
     ap = NamedStr("example-password")
     ap.secret_name = "ap_password"
