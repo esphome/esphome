@@ -38,8 +38,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await cg.register_parented(var, config[CONF_MT6701_SPI_ID])
     await binary_sensor.sub_binary_sensors(config, hub=var).each(
         CONF_PUSH_BUTTON, CONF_TRACK_LOSS

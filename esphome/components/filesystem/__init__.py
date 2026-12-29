@@ -146,7 +146,7 @@ def filesystem_schema(class_: MockObjClass) -> cv.Schema:
     ).extend(cv.COMPONENT_SCHEMA)
 
 
-def final_validate_filesystem(config: ConfigType) -> ConfigType:
+def final_validate_filesystem(config: ConfigType) -> None:
     """Refuse a second filesystem on the same storage device or mount point.
 
     A platform sets it as its FINAL_VALIDATE_SCHEMA.
@@ -175,7 +175,6 @@ def final_validate_filesystem(config: ConfigType) -> ConfigType:
                 f"Mount point '{vfs_path}' is used by more than one filesystem: {', '.join(users)}",
                 path=[CONF_VFS_PATH],
             )
-    return config
 
 
 def pool_sizes(filesystem_id: ID | str) -> tuple[int, int]:

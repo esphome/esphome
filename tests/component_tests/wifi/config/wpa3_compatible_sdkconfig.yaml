@@ -1,0 +1,13 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP_WIFI_WPA3_COMPATIBLE_SUPPORT: y
+
+wifi:
+  ssid: test
+  password: testtest

@@ -53,7 +53,7 @@ CONFIG_SCHEMA = cv.All(
                 CONF_UPDATE_INTERVAL,
                 nrf52="1s",
                 esp32="15min",
-            ): cv.update_interval,  # override default from TIME_SCHEMA. Remove once nrf52 implementation is aligned.
+            ): cv.poll_update_interval,  # override default from TIME_SCHEMA. Remove once nrf52 implementation is aligned.
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_zigbee_time,
@@ -65,8 +65,7 @@ async def to_code(config: ConfigType) -> None:
         CORE.add_job(_add_time_zephyr, config)
     if CORE.is_esp32:
         zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
-        var = cg.new_Pvariable(config[CONF_ID], zb, get_first_ep_num())
-        await cg.register_component(var, config)
+        var = await cg.new_component(config, zb, get_first_ep_num())
         await time_.register_time(var, config)
 
 

@@ -95,7 +95,7 @@ zigbee:
       - cluster_id: on_off
         role: server
         attributes:
-          - attribute_id: 1
+          - attribute_id: 0
             type: bool
           - attribute_id: 2  # custom attribute
             type: uint8
@@ -105,7 +105,7 @@ zigbee:
       - cluster_id: 8
         role: server
         attributes:
-          - attribute_id: 1
+          - attribute_id: 0
             type: uint8
       - cluster_id: 8
         role: client
@@ -119,6 +119,10 @@ zigbee:
             report: enable
             id: zb_int_attr
           - attribute_id: 2
+            type: double
+            value: 0.1
+            access: READ_WRITE
+          - attribute_id: 3
             type: string
             value: test
             access: READ_WRITE

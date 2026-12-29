@@ -1,5 +1,6 @@
 import copy
 import logging
+import math
 import re
 from typing import Any
 
@@ -20,6 +21,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     add_partition,
     include_builtin_idf_component,
+    require_mbedtls_curve25519,
     require_mbedtls_tls_extras,
     require_vfs_select,
 )
@@ -421,7 +423,7 @@ def validate_light_esp32(config: ConfigType) -> ConfigType:
 
 
 def _validate_endpoint(config: ConfigType) -> ConfigType:
-    add_ep(config, config.get(CONF_NUMBER), CONF_DEVICE_TYPE in config)
+    add_ep(config, config[CONF_NUMBER], CONF_DEVICE_TYPE in config)
     clusters = [
         (cl[CONF_CLUSTER_ID], cl[CONF_ROLE]) for cl in config.get(CONF_CLUSTERS, [])
     ]
@@ -431,7 +433,7 @@ def _validate_endpoint(config: ConfigType) -> ConfigType:
     return config
 
 
-def _validate_cluster(config):
+def _validate_cluster(config: ConfigType) -> ConfigType:
     cluster_id = config[CONF_CLUSTER_ID]
     if isinstance(cluster_id, int) and cluster_id >= 0xFC00:
         for attr in config.get(CONF_ATTRIBUTES, []):
@@ -446,7 +448,7 @@ def _validate_cluster(config):
     return config
 
 
-def _validate_custom_attribute(config):
+def _validate_custom_attribute(config: ConfigType) -> ConfigType:
     validate_attributes(config)
     if config.get(CONF_REPORT) in ["enable", "force"]:
         if CONF_ACCESS in config:
@@ -564,40 +566,51 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
 
 
+def _initial_value(attr: ConfigType) -> Any:
+    """The attribute's initial value; a finite DOUBLE skips the f suffix of a float literal."""
+    value = attr[CONF_VALUE]
+    if attr[CONF_TYPE] == "DOUBLE" and math.isfinite(value):
+        return cg.RawExpression(repr(value))
+    return value
+
+
 async def attributes_to_code(
     var: cg.Pvariable, ep_num: int, cl: dict[str, Any]
 ) -> None:
+    cluster_id = CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID])
+    role = CLUSTER_ROLE[cl[CONF_ROLE]]
     for attr in cl.get(CONF_ATTRIBUTES, []):
+        template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
         if attr.get(CONF_ID) is None:
             cg.add(
                 var.add_attr(
-                    cg.TemplateArguments(get_c_type(attr[CONF_TYPE])),
+                    template_arg,
                     ep_num,
-                    CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
-                    CLUSTER_ROLE[cl[CONF_ROLE]],
+                    cluster_id,
+                    role,
                     attr[CONF_ATTRIBUTE_ID],
                     ATTR_TYPE[attr[CONF_TYPE]],
                     attr.get(CONF_ACCESS, 0),
-                    attr[CONF_VALUE],
+                    _initial_value(attr),
                 )
             )
             continue
-        attr_var = cg.new_Pvariable(
-            attr[CONF_ID],
+        attr_var = await cg.new_component(
+            attr,
             var,
             ep_num,
-            CLUSTER_ID.get(cl[CONF_CLUSTER_ID], cl[CONF_CLUSTER_ID]),
-            CLUSTER_ROLE[cl[CONF_ROLE]],
+            cluster_id,
+            role,
             attr[CONF_ATTRIBUTE_ID],
             ATTR_TYPE[attr[CONF_TYPE]],
             attr.get(CONF_SCALE, 1),
             attr.get(CONF_MAX_LENGTH, 254),
         )
-        await cg.register_component(attr_var, attr)
 
-        template_arg = cg.TemplateArguments(get_c_type(attr[CONF_TYPE]))
         cg.add(
-            attr_var.add_attr(template_arg, attr.get(CONF_ACCESS, 0), attr[CONF_VALUE])
+            attr_var.add_attr(
+                template_arg, attr.get(CONF_ACCESS, 0), _initial_value(attr)
+            )
         )
         if CONF_REPORT in attr:
             cg.add(attr_var.set_report(attr[CONF_REPORT]))
@@ -606,12 +619,14 @@ async def attributes_to_code(
 async def esp32_to_code(config: ConfigType) -> "MockObj":
     add_idf_component(
         name="espressif/esp-zigbee-lib",
-        ref="2.0.5",
+        ref="2.1.1",
     )
 
     # Zigbee's crypto platform uses AES-CCM directly.
     # Keep the esp32 component from trimming them out of mbedTLS.
     require_mbedtls_tls_extras({"CONFIG_MBEDTLS_CCM_C"})
+    # The Zigbee 4.0 dynamic link key exchange uses Curve25519
+    require_mbedtls_curve25519()
 
     if CONF_WIFI in CORE.config:
         # zigbee_esp32.cpp uses esp_coexist.h when WiFi is present
@@ -629,8 +644,7 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     add_zigbee_defines(ep_dict)
 
     # setup zigbee components
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     if config.get(CONF_SLEEPY):
         cg.add(var.set_sleepy(True))
     if (keep_alive := config.get(CONF_POLLING_INTERVAL, 3000)) != 3000:

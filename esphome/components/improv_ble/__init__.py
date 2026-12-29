@@ -3,7 +3,7 @@ import esphome.codegen as cg
 from esphome.components import binary_sensor, improv_base, output
 from esphome.components.const import CONF_ON_STOP
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_ON_START, CONF_ON_STATE, PLATFORM_ESP32
+from esphome.const import CONF_ON_START, CONF_ON_STATE, PLATFORM_ESP32
 from esphome.core import CORE
 from esphome.types import ConfigType
 
@@ -123,8 +123,7 @@ async def to_code(config: ConfigType) -> None:
     # Register the loggers this component needs
     esp32_ble.register_bt_logger(esp32_ble.BTLoggers.GATT, esp32_ble.BTLoggers.SMP)
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add_define("USE_IMPROV_BLE")
 

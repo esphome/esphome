@@ -855,6 +855,17 @@ TEST_F(TuyaWatchdogTest, HeartbeatReplyWithoutAStatusByteIsNotARestart) {
   EXPECT_TRUE(this->init_done_());
 }
 
+// The timer ticks during a long reply wait: one heartbeat waits behind the command on the wire
+TEST_F(TuyaWatchdogTest, HeartbeatsDoNotPileUpBehindAReplyWait) {
+  this->initialized_();
+  this->write_bool_(1, true);
+
+  for (int i = 0; i < 3; i++)
+    this->heartbeat_timer_();
+
+  EXPECT_EQ(this->queued_(), 2U);
+}
+
 // The heartbeat goes ahead of the writes that wait
 TEST_F(TuyaWatchdogTest, HeartbeatIsNotHeldBackByWaitingWrites) {
   this->initialized_();

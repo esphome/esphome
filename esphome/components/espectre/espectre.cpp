@@ -102,6 +102,14 @@ void ESPectreComponent::setup() {
 }
 
 void ESPectreComponent::start_runtime_() {
+#if defined(USE_ESP32) && defined(USE_WIFI_BAND_MODE_SELECT)
+  // The SDK reapplies its band policy on startup, including after a runtime fault.
+  const auto mode = wifi::global_wifi_component->get_band_mode();
+  using Band = ::espectre::WifiBandPolicy;
+  this->set_wifi_band_policy(mode == WIFI_BAND_MODE_2G_ONLY   ? Band::BAND_2G
+                             : mode == WIFI_BAND_MODE_5G_ONLY ? Band::BAND_5G
+                                                              : Band::AUTO);
+#endif
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
   // A sensor stays in one place, and each roaming scan takes the radio off-channel for
   // seconds, emptying the CSI window. Losing the access point still reconnects normally.
@@ -198,12 +206,12 @@ void ESPectreComponent::publish_traffic_mode_() {
 #endif
 
 #ifdef USE_NUMBER
-static void restore_motion_hits(number::Number *number, ESPPreferenceObject &pref, uint8_t &hits) {
+static void restore_motion_hits(number::Number *number, ESPPreferenceObject &pref, uint8_t &hits, uint8_t maximum) {
   if (number == nullptr)
     return;
   pref = number->make_entity_preference<uint8_t>(hits);
   uint8_t saved;
-  if (pref.load(&saved) && saved >= ::espectre::RUNTIME_MOTION_HITS_MIN && saved <= ::espectre::RUNTIME_MOTION_HITS_MAX)
+  if (pref.load(&saved) && saved >= ::espectre::RUNTIME_MOTION_HITS_MIN && saved <= maximum)
     hits = saved;
 }
 #endif
@@ -212,8 +220,10 @@ void ESPectreComponent::restore_controls_() {
   // Saved values are keyed by the YAML value, so a YAML change discards what the entities saved.
   auto &config = this->runtime_.config();
 #ifdef USE_NUMBER
-  restore_motion_hits(this->motion_on_hits_number_, this->motion_on_hits_pref_, config.motion_on_hits);
-  restore_motion_hits(this->motion_off_hits_number_, this->motion_off_hits_pref_, config.motion_off_hits);
+  restore_motion_hits(this->motion_on_hits_number_, this->motion_on_hits_pref_, config.motion_on_hits,
+                      config.motion_hits_max);
+  restore_motion_hits(this->motion_off_hits_number_, this->motion_off_hits_pref_, config.motion_off_hits,
+                      config.motion_hits_max);
 #endif
 #ifdef USE_SELECT
   restore_select_choice(
@@ -421,6 +431,10 @@ void ESPectreComponent::on_calibration_finished(const ::espectre::RuntimeSnapsho
     ESP_LOGI(TAG, "Calibration complete");
     return;
   }
+  // Losing Wi-Fi can cancel calibration without changing the previous warning state.
+  if (snapshot.calibration_result == ::espectre::CalibrationResult::CANCELLED)
+    return;
+
   // After a successful calibration, a failed one keeps that calibrated threshold.
   if (!this->calibrated_)
     this->status_set_warning(LOG_STR("Calibration failed"));

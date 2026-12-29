@@ -5,6 +5,9 @@
 #ifdef USE_HDMI_CEC_UART
 #include "esphome/components/uart/uart_component.h"
 #endif
+#ifdef USE_HDMI_CEC_DECODER
+#include "cec_decoder.h"
+#endif
 #ifdef USE_ESP8266
 #include <Arduino.h>
 #endif
@@ -37,30 +40,11 @@ static constexpr uint32_t ABORTED_FRAME_US = TOTAL_BIT_US * 15;  // no edge for 
 static constexpr uint8_t MAX_ATTEMPTS = 8;  // CEC allows 5, but a busy bus counts as an attempt here too
 
 // Opcodes of the built-in replies
-static constexpr uint8_t OPCODE_FEATURE_ABORT = 0x00;
-static constexpr uint8_t OPCODE_ABORT = 0xFF;
 static constexpr uint8_t ABORT_REASON_UNRECOGNIZED_OPCODE = 0x00;
 static constexpr uint8_t ABORT_REASON_REFUSED = 0x04;
-static constexpr uint8_t OPCODE_GIVE_OSD_NAME = 0x46;
-static constexpr uint8_t OPCODE_GIVE_PHYSICAL_ADDRESS = 0x83;
-static constexpr uint8_t OPCODE_REPORT_PHYSICAL_ADDRESS = 0x84;
-static constexpr uint8_t OPCODE_GET_CEC_VERSION = 0x9F;
-static constexpr uint8_t OPCODE_CEC_VERSION = 0x9E;
 static constexpr uint8_t CEC_VERSION_1_4 = 0x05;
 
 #ifdef USE_HDMI_CEC_FEATURE_ABORT
-// Directed answers to requests, never aborted
-static constexpr uint8_t OPCODE_TUNER_DEVICE_STATUS = 0x07;
-static constexpr uint8_t OPCODE_DECK_STATUS = 0x1B;
-static constexpr uint8_t OPCODE_SET_OSD_NAME = 0x47;
-static constexpr uint8_t OPCODE_REPORT_AUDIO_STATUS = 0x7A;
-static constexpr uint8_t OPCODE_SYSTEM_AUDIO_MODE_STATUS = 0x7E;
-static constexpr uint8_t OPCODE_MENU_STATUS = 0x8E;
-static constexpr uint8_t OPCODE_REPORT_POWER_STATUS = 0x90;
-static constexpr uint8_t OPCODE_REPORT_SHORT_AUDIO_DESCRIPTOR = 0xA3;
-static constexpr uint8_t OPCODE_REPORT_ARC_INITIATED = 0xC1;
-static constexpr uint8_t OPCODE_REPORT_ARC_TERMINATED = 0xC2;
-
 /// A directed answer to a request, likely one a lambda sent: never aborted, since Feature Abort is
 /// for requests the device does not support
 static bool is_response(uint8_t opcode) {
@@ -106,6 +90,25 @@ Frame::Frame(uint8_t initiator_addr, uint8_t destination_addr, std::span<const u
   }
 }
 
+#ifdef ESPHOME_LOG_HAS_DEBUG
+void Frame::to_text(char (&line)[TEXT_SIZE]) const {
+  format_hex_pretty_to(line, this->bytes().data(), this->size());
+#ifdef USE_HDMI_CEC_DECODER
+  // A frame always has its header byte
+  size_t pos = buf_append_str(line, TEXT_SIZE, format_hex_pretty_size(this->size()) - 1, " \"");
+  // The decoder leaves room for the closing quote
+  pos = Decoder(*this, line, TEXT_SIZE - 1, pos).decode();
+  buf_append_str(line, TEXT_SIZE, pos, "\"");
+#endif
+}
+
+static void log_frame(const LogString *what, const Frame &frame) {
+  char line[Frame::TEXT_SIZE];
+  frame.to_text(line);
+  ESP_LOGD(TAG, "%s: %s", LOG_STR_ARG(what), line);
+}
+#endif
+
 void HDMICEC::setup() {
   // The line is open drain with a weak pull-up: driven low to send, released to read
   this->pin_->setup();
@@ -139,6 +142,9 @@ void HDMICEC::dump_config() {
 #ifdef HDMI_CEC_OSD_NAME_LENGTH
   ESP_LOGCONFIG(TAG, "  OSD name: %s", LOG_STR_ARG(OSD_NAME_REPLY + 1));
 #endif
+#ifdef USE_HDMI_CEC_DECODER
+  ESP_LOGCONFIG(TAG, "  Decode messages: YES");
+#endif
 #ifdef USE_HDMI_CEC_UART
   ESP_LOGCONFIG(TAG, "  Transmit: UART");
 #endif
@@ -170,7 +176,9 @@ void HDMICEC::loop() {
 
 // Polling frames (header only) never get here: the receive interrupt answers them with the acknowledge
 void HDMICEC::handle_received_message_(const Frame *frame) {
-  ESP_LOGD_HEX(TAG, frame->bytes().data(), frame->size(), Frame::MAX_LENGTH, "Received: %s");
+#ifdef ESPHOME_LOG_HAS_DEBUG
+  log_frame(LOG_STR("Received"), *frame);
+#endif
 #ifdef HDMI_CEC_MESSAGE_CALLBACK_COUNT
   this->message_callbacks_.call(frame->initiator_addr(), frame->destination_addr(), frame->payload());
 #endif
@@ -293,8 +301,7 @@ void HDMICEC::transmit_message_() {
   this->transmit_attempts_++;
 #ifdef ESPHOME_LOG_HAS_DEBUG
   if (this->transmit_attempts_ == 1) {
-    char line[format_hex_pretty_size(Frame::MAX_LENGTH)];
-    ESP_LOGD(TAG, "Sending: %s", format_hex_pretty_to(line, frame->bytes().data(), frame->size()));
+    log_frame(LOG_STR("Sending"), *frame);
   }
 #endif
   // The interrupt counts the bytes and acknowledge bits of our own frame

@@ -8,7 +8,6 @@ from esphome.const import (
     CONF_MAX_TEMPERATURE,
     CONF_MIN_TEMPERATURE,
     CONF_VOLTAGE,
-    DEVICE_CLASS_VOLTAGE,
     ICON_COUNTER,
     ICON_GAUGE,
     ICON_THERMOMETER,
@@ -107,7 +106,6 @@ CONFIG_SCHEMA = cv.All(
                 unit_of_measurement=UNIT_AMPERE_HOUR,
                 icon=ICON_GAUGE,
                 accuracy_decimals=2,
-                device_class=DEVICE_CLASS_VOLTAGE,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
             cv.Optional(CONF_CELLS_NUMBER): sensor.sensor_schema(
