@@ -143,6 +143,30 @@ TEST_F(LateMAX31888, MissingSensorPublishesNanAndSharesTheSearchLimit) {
   EXPECT_EQ(this->bus_.searches, 1u);
 }
 
+// As with on_value and component.update. Without the limit here it would never return.
+TEST_F(LateMAX31888, UpdateFromAnAutomationDoesNotRecurse) {
+  this->sensor_.add_on_state_callback([this](float) {
+    if (this->publications_ < 5)
+      this->sensor_.update();
+  });
+  this->boot_();
+  this->sensor_.update();
+  EXPECT_EQ(this->publications_, 1u);
+  this->sensor_.set_address(this->bus_.address);
+  this->sensor_.update();
+  EXPECT_EQ(this->publications_, 2u);
+}
+
+TEST_F(LateMAX31888, UpdateDoesNotRestartAConversion) {
+  this->bus_.present = true;
+  this->boot_();
+  this->sensor_.update();
+  this->cycle_();
+  EXPECT_EQ(this->bus_.conversions, 1u);
+  EXPECT_EQ(this->publications_, 1u);
+  EXPECT_FLOAT_EQ(this->sensor_.state, 25.0f);
+}
+
 TEST_F(LateMAX31888, FoundLater) {
   this->boot_();
   this->cycle_();

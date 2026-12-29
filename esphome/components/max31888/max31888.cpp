@@ -48,10 +48,14 @@ void MAX31888Sensor::dump_config() {
 }
 
 void MAX31888Sensor::update() {
+  if (this->updating_)
+    return;
+  this->updating_ = true;
   if (this->address_ == 0) {
     if (!this->find_late_address_()) {
       this->status_set_warning(LOG_STR("no sensor selected"));
       this->publish_state(NAN);
+      this->updating_ = false;
       return;
     }
     char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
@@ -64,10 +68,12 @@ void MAX31888Sensor::update() {
     this->reset_done_ = this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET);
   if (!this->reset_done_ || !this->send_checked_command_(MAX31888_COMMAND_START_CONVERSION)) {
     this->publish_state(NAN);
+    this->updating_ = false;
     return;
   }
 
   this->set_timeout(CONVERSION_TIMEOUT_ID, MAX31888_CONVERSION_TIME_MS, [this] {
+    this->updating_ = false;
     int16_t raw;
     if (!this->read_temperature_(raw)) {
       this->publish_state(NAN);

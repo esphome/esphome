@@ -18,6 +18,7 @@ class MAX31888Sensor final : public PollingComponent, public sensor::Sensor, pub
   bool read_temperature_(int16_t &raw);
 
   bool reset_done_{false};
+  bool updating_{false};  ///< From update() until the conversion is read, also stops an automation from recursing
 };
 
 }  // namespace esphome::max31888
