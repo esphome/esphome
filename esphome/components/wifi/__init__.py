@@ -1257,6 +1257,7 @@ _request_ip_state_slot = cg.slot_counter("ESPHOME_WIFI_IP_STATE_LISTENERS")
 _request_scan_results_slot = cg.slot_counter("ESPHOME_WIFI_SCAN_RESULTS_LISTENERS")
 _request_connect_state_slot = cg.slot_counter("ESPHOME_WIFI_CONNECT_STATE_LISTENERS")
 _request_power_save_slot = cg.slot_counter("ESPHOME_WIFI_POWER_SAVE_LISTENERS")
+_request_ap_start_slot = cg.slot_counter("ESPHOME_WIFI_AP_START_LISTENERS")
 
 
 def request_wifi_scan_results():
@@ -1360,6 +1361,14 @@ def request_power_save_listener() -> None:
     """Reserve a power save callback slot; call once per callback from to_code."""
     cg.add_define("USE_WIFI_POWER_SAVE_LISTENERS")
     _request_power_save_slot()
+
+
+def request_ap_start_listener() -> None:
+    """Reserve an AP start callback slot; call once per callback from to_code. No-op without an AP."""
+    if CONF_AP not in CORE.config[DOMAIN]:
+        return
+    cg.add_define("USE_WIFI_AP_START_LISTENERS")
+    _request_ap_start_slot()
 
 
 def request_wifi_ip_state_listener() -> None:

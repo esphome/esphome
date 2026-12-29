@@ -6,7 +6,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
-// The MDNS.update() polling window opens on netif status changes (ESP8266) or IP state events (RP2040).
+// The MDNS.update() polling window opens on netif status changes (ESP8266) or IP state and AP start events (RP2040).
 #if defined(USE_ESP8266) && defined(USE_WIFI)
 #define USE_MDNS_EVENT_DRIVEN_POLLING
 #elif defined(USE_RP2) && ((defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)) || \
@@ -133,6 +133,8 @@ class MDNSComponent final : public Component {
 #endif
 #if defined(USE_MDNS_WIFI_LISTENER) || defined(USE_MDNS_ETHERNET_LISTENER)
   void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
+  /// Start LEAmDNS on the first call, restart it after that, and poll while it probes.
+  void begin_or_restart_();
 #endif
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
   /// Arm a fresh MDNS_POLL_WINDOW_MS polling window; re-arming moves the end of the window.
@@ -177,7 +179,7 @@ class MDNSComponent final : public Component {
   StaticVector<MDNSService, MDNS_SERVICE_COUNT> services_{};
 #endif
 #if defined(USE_RP2) && defined(USE_MDNS_EVENT_DRIVEN_POLLING)
-  // RP2040 defers MDNS.begin() until the first IP-up event; this tracks that.
+  // RP2040 defers MDNS.begin() until the first IP or AP start
   bool initialized_{false};
 #endif
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
