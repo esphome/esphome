@@ -321,7 +321,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Run prek
-        uses: j178/prek-action@v3.1.2
+        uses: j178/prek-action@v3.1.3
         with:
           prek-version: ${{ steps.prek.outputs.version }}
           # This job only runs on pull requests, so nothing ever populates
@@ -388,7 +388,7 @@ jobs:
           . venv/bin/activate
           pytest -vv --cov-report=xml --tb=native --durations=30 -n auto tests --ignore=tests/integration/
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
       - name: Save Python virtual environment cache
         if: github.ref == 'refs/heads/dev'
         uses: actions/cache/save@v6.1.0
@@ -417,7 +417,7 @@ jobs:
       - name: Check out code from GitHub
         uses: actions/checkout@v7.0.1
       - name: Report empty upload to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           run_command: empty-upload
           force: true
@@ -755,7 +755,7 @@ jobs:
             apt-get install -y libc6-dbg
 
       - name: Run CodSpeed benchmarks
-        uses: CodSpeedHQ/action@v5.8.1
+        uses: CodSpeedHQ/action@v5.8.3
         with:
           run: |
             . venv/bin/activate

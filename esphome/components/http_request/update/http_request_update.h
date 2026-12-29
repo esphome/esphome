@@ -70,6 +70,8 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 
  private:
   friend class testing::HttpRequestUpdateTest;
+  /// Arms the retry that makes the boot check once the network is up, and defers the first poll behind it
+  void arm_boot_check_();
   void release_source_url_();
   // A check reads the URL it started with until it ends, on the update task or inline through an
   // automation it triggers. Ownership of that buffer moves to the check, so a set_source_url in the
