@@ -73,6 +73,9 @@ static bool s_sta_connect_not_found = false;  // NOLINT(cppcoreguidelines-avoid-
 static bool s_sta_connect_error = false;      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_sta_connecting = false;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_wifi_started = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_scan_running = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// The last scan start replaced a running scan, whose end is still to be reported
+static bool s_scan_replaced = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static ExpectedDisconnect s_expected_disconnect;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -1303,6 +1306,9 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_SCAN_DONE) {
     const auto &it = data->data.sta_scan_done;
     ESP_LOGV(TAG, "Scan done: status=%" PRIu32 " number=%u scan_id=%u", it.status, it.number, it.scan_id);
+    if (std::exchange(s_scan_replaced, false) && it.status != 0)
+      return;  // the replaced scan failed; the new one is still running
+    s_scan_running = false;
 
     uint16_t number = it.number;
     const bool filtered = this->is_scan_driver_filtered_();
@@ -1538,6 +1544,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
   }
 
+  s_scan_replaced = std::exchange(s_scan_running, true);
   this->scan_done_ = false;
   return true;
 }
