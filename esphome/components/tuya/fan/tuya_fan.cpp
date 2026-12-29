@@ -208,9 +208,9 @@ void TuyaFan::control(const fan::FanCall &call) {
 
   if (!this->optimistic_)
     return;
-      // the optimistic block stays exactly as it is
-      // FanCall::validate_() already dropped the fields this fan's traits do not support; the on/off state is kept
-      // even without a switch datapoint, so a speed-only fan still reports turning on
+       // the optimistic block stays exactly as it is
+       // FanCall::validate_() already dropped the fields this fan's traits do not support; the on/off state is kept
+       // even without a switch datapoint, so a speed-only fan still reports turning on
       auto state = call.get_state();
   if (state.has_value())
     this->state = *state;
