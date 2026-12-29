@@ -53,13 +53,13 @@ static constexpr size_t MAX_UNANSWERED_COMMANDS = 16;
 // up again. A longer wait keeps the values wrong for good once any query repeats faster than it.
 static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 1000;
 #ifdef USE_NEXTION_WAVEFORM
-// The 0xFE for an addt is taken as lost once the addt went out this long ago and the display has answered nothing for
-// this long, and with a spacing above 0, once the commands sent before it are answered or dropped. A page build keeps
-// an NSPanel's display silent for about 300 ms.
+// The 0xFE for an addt is taken as lost once the addt went out MAX_ADDT_WAIT_MS ago and the display has answered
+// nothing for MAX_ANSWER_WAIT_MS, and with a spacing above 0, once the commands sent before it are answered or dropped.
+// A page build can keep the display busy for seconds before it runs the addt, and answers or touches can come
+// meanwhile; a command sent after the entry was removed would end up in the waveform. A 0xFE that is really lost holds
+// the queue that long.
+static constexpr uint32_t MAX_ADDT_WAIT_MS = 5000;
 static constexpr uint32_t MAX_ANSWER_WAIT_MS = 1000;
-// While the display has sent nothing since the addt went out, it has not run the addt yet: a page build can keep it
-// silent for seconds, and a command sent then would end up in the waveform. The entry is kept that long at most.
-static constexpr uint32_t MAX_SILENT_ADDT_WAIT_MS = 5000;
 #endif  // USE_NEXTION_WAVEFORM
 #ifdef USE_ESP8266
 // The software UART of the ESP8266 cannot receive while it sends a byte, so a command sent while the display sends a
@@ -554,16 +554,14 @@ bool Nextion::must_wait_for_waveform_() {
     return true;
   NextionQueue *nb = this->waveform_queue_.front();
   const uint32_t now = App.get_loop_component_start_time();
-  const uint32_t sent_ms_ago = now - nb->queue_time;
-  if (sent_ms_ago < MAX_ANSWER_WAIT_MS ||
-      (!this->connection_state_.rx_since_addt_ && sent_ms_ago < MAX_SILENT_ADDT_WAIT_MS) ||
-      now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS || this->has_unhandled_answers_())
+  if (now - nb->queue_time < MAX_ADDT_WAIT_MS || now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS ||
+      this->has_unhandled_answers_())
     return true;
 
   // Sent again, the addt could meet a late 0xFE, so its entry is removed. The values stay in the sensor's buffer and
   // go out with its next update. The next addt waits for the next pass.
   NextionComponentBase *component = nb->component;
-  ESP_LOGW(TAG, "No 0xFE after 1 s, remove waveform ID %d/ch %d", component->get_component_id(),
+  ESP_LOGW(TAG, "No 0xFE after 5 s, remove waveform ID %d/ch %d", component->get_component_id(),
            component->get_wave_channel_id());
   this->waveform_queue_.pop();
   // Values added while it was out were counted against it. If the entries of this sensor that still wait cannot carry
@@ -782,9 +780,6 @@ void Nextion::process_serial_() {
 #if defined(USE_ESP8266) && defined(USE_NEXTION_COMMAND_SPACING)
     this->last_rx_ms_ = millis();
 #endif  // defined(USE_ESP8266) && defined(USE_NEXTION_COMMAND_SPACING)
-#if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
-    this->connection_state_.rx_since_addt_ = true;
-#endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
   });
 }
 
@@ -1754,9 +1749,6 @@ void Nextion::check_pending_waveform_() {
     // queue_time 0 means not sent, so an addt sent when the clock wraps to 0 stores the millisecond before it
     const uint32_t now = App.get_loop_component_start_time();
     nb->queue_time = now == 0 ? UINT32_MAX : now;
-#ifdef USE_NEXTION_COMMAND_SPACING
-    this->connection_state_.rx_since_addt_ = false;
-#endif  // USE_NEXTION_COMMAND_SPACING
   }
 }
 #endif  // USE_NEXTION_WAVEFORM

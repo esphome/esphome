@@ -77,9 +77,9 @@ TEST_F(NextionWaveform, TransferDoneDoesNotRepeatTheNextAddt) {
   EXPECT_EQ(this->uart_.commands.size(), 2u);
 }
 
-// A second addt would end up where the display expects the values, so the addt goes out once. While the display sends
-// nothing, its entry is kept for 5 s, then removed, and the waiting command goes out with the next pass.
-TEST_F(NextionWaveform, AddtIsSentOnceAndDroppedAfter5sOfSilence) {
+// A second addt would end up where the display expects the values, so the addt goes out once. Without 0xFE its entry is
+// kept for 5 s, then removed, and the waiting command goes out with the next pass.
+TEST_F(NextionWaveform, AddtIsSentOnceAndDroppedAfter5s) {
   this->waveform_.add_value(20);
   this->loop_at_(2000);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
@@ -96,7 +96,7 @@ TEST_F(NextionWaveform, AddtIsSentOnceAndDroppedAfter5sOfSilence) {
 }
 
 // The addt can wait in the display's buffer behind commands it is still answering, so it is dropped only once the
-// display has answered nothing for 1 s
+// display has also answered nothing for 1 s
 TEST_F(NextionWaveform, AddtWaitsWhileDisplayAnswersEarlierCommands) {
   this->waveform_.add_value(20);
   this->loop_at_(2000);
@@ -104,17 +104,16 @@ TEST_F(NextionWaveform, AddtWaitsWhileDisplayAnswersEarlierCommands) {
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->nextion_.send_command("vis b0,1");
 
-  // The display answers "page 1" at 2800 ms, so the addt still waits at 3780 ms, 1.78 s after it went out. If it were
-  // dropped there, the command would go out at 3790 ms.
+  // The display answers "page 1" at 6800 ms, so the addt still waits at 7790 ms, 5.79 s after it went out
   this->uart_.send_success_answer();
-  this->loop_at_(2800);
-  this->loop_at_(3780);
-  this->loop_at_(3790);
+  this->loop_at_(6800);
+  this->loop_at_(7780);
+  this->loop_at_(7790);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "addt 1,0,1"}));
 
-  // At 3800 ms the display has answered nothing for 1 s
-  this->loop_at_(3800);
-  this->loop_at_(3810);
+  // At 7800 ms the display has answered nothing for 1 s
+  this->loop_at_(7800);
+  this->loop_at_(7810);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "addt 1,0,1", "vis b0,1"}));
 }
 
@@ -134,6 +133,68 @@ TEST_F(NextionWaveform, SilentDisplayKeepsTheAddtFor4s) {
   this->loop_at_(6010);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "vis b0,1"}));
 }
+
+// What the display sends while it builds a page before it runs the addt: the answer to the page command, a late answer
+// to a query, or a touch event
+struct DuringBuildCase {
+  const char *name;
+  uint32_t at_ms;
+  const char *before_addt;  // a command sent before the addt, or nullptr
+  bool query_before_addt;
+  std::string message;
+};
+
+class NextionWaveformDuringBuild : public NextionWaveform, public ::testing::WithParamInterface<DuringBuildCase> {
+ protected:
+  /// At 2000 ms the addt goes out, a command waits behind it, and the display sends the case's message during the build
+  void send_addt_and_build_until_(uint32_t end_ms) {
+    this->waveform_.add_value(20);
+    this->queried_.set_variable_name("n0.val");
+    this->loop_at_(2000);
+    if (GetParam().before_addt != nullptr)
+      this->nextion_.send_command(GetParam().before_addt);
+    if (GetParam().query_before_addt)
+      this->nextion_.add_to_get_queue(&this->queried_);
+    this->nextion_.add_addt_command_to_queue(&this->waveform_);
+    this->nextion_.send_command("vis b0,1");
+    for (uint32_t now = 2010; now < end_ms; now += 10) {
+      if (now == GetParam().at_ms)
+        this->uart_.send_from_display(GetParam().message);
+      this->loop_at_(now);
+    }
+  }
+
+  QueriedSensor queried_;
+};
+
+// The addt waits up to 5 s for its 0xFE, whatever else the display sends. The 0xFE comes at 6000 ms, and the command
+// behind the addt goes out after the values, not into the waveform.
+TEST_P(NextionWaveformDuringBuild, AddtWaitsForItsReady) {
+  this->send_addt_and_build_until_(6000);
+  EXPECT_NE(this->uart_.commands.back().find("addt"), std::string::npos);
+
+  this->send_ready_for_data_();
+  this->loop_at_(6000);
+  this->loop_at_(6010);
+  EXPECT_EQ(this->uart_.commands.back(), std::string{20} + "vis b0,1");
+}
+
+// A 0xFE that never comes still holds the command only for 5 s
+TEST_P(NextionWaveformDuringBuild, LostReadyIsDroppedAfter5s) {
+  this->send_addt_and_build_until_(7000);
+  EXPECT_NE(this->uart_.commands.back().find("addt"), std::string::npos);
+
+  this->loop_at_(7000);
+  this->loop_at_(7010);
+  EXPECT_EQ(this->uart_.commands.back(), "vis b0,1");
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Messages, NextionWaveformDuringBuild,
+    ::testing::Values(DuringBuildCase{"PageAnswer", 2010, "page 1", false, std::string(1, '\x01')},
+                      DuringBuildCase{"LateQueryAnswer", 2500, nullptr, true, std::string("\x71\x05\x00\x00\x00", 5)},
+                      DuringBuildCase{"Touch", 3000, nullptr, false, std::string("\x65\x00\x01\x01", 4)}),
+    [](const ::testing::TestParamInfo<DuringBuildCase> &info) { return std::string(info.param.name); });
 
 // The display can still send the 0xFE of a dropped addt. The next addt waits one pass, and a 0xFE that comes before it
 // is out does not send its values.
