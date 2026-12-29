@@ -92,12 +92,23 @@ bool PI4IOE5V6408Component::digital_read_hw(uint8_t pin) {
   if (this->is_failed())
     return false;
 
+  // Reading the interrupt status releases INT. It is read before the inputs, so a change after this read sets
+  // the status again and is not lost.
+  uint8_t status{0};
+  if (this->interrupt_pin_ != nullptr &&
+      !this->status_comm_result(this->read_byte(PI4IOE5V6408_REGISTER_INTERRUPT_STATUS, &status),
+                                LOG_STR("Failed to read interrupt status")))
+    return false;
   uint8_t data{0};
   if (!this->status_comm_result(this->read_byte(PI4IOE5V6408_REGISTER_IN_STATE, &data),
                                 LOG_STR("Failed to read GPIO state")))
     return false;
   this->input_[0] = data;
-  return true;
+  // An input only interrupts when it moves away from its default state, so the levels just read become the
+  // default and the next change in either direction asserts INT.
+  return this->interrupt_pin_ == nullptr ||
+         this->status_comm_result(this->write_byte(PI4IOE5V6408_REGISTER_IN_DEFAULT_STATE, data),
+                                  LOG_STR("Failed to write input default state"));
 }
 
 void PI4IOE5V6408Component::digital_write_hw(uint8_t pin, bool value) {
