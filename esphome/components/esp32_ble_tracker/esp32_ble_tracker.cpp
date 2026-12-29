@@ -267,14 +267,16 @@ bool ESP32BLETracker::stop_scan_() {
     }
     return false;
   }
-  // Reset timeout state machine when stopping scan
-  this->scan_timeout_state_ = ScanTimeoutState::INACTIVE;
-  this->set_scanner_state_(ScannerState::STOPPING);
+  // A request that could not be queued stops nothing: the scan and its timeout run on. The stop complete event is
+  // handled in loop(), so setting STOPPING after the request is still in time.
   esp_err_t err = esp_ble_gap_stop_scanning();
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gap_stop_scanning failed: %d", err);
     return false;
   }
+  // Reset timeout state machine when stopping scan
+  this->scan_timeout_state_ = ScanTimeoutState::INACTIVE;
+  this->set_scanner_state_(ScannerState::STOPPING);
   return true;
 }
 
@@ -286,7 +288,8 @@ void ESP32BLETracker::end_same_period_restart_() {
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   if (this->paused_) {
     this->paused_ = false;
-    this->pause_phase_end_ = App.get_loop_component_start_time();  // the next scan starts a full scan part
+    this->pause_phase_end_ = App.get_loop_component_start_time();          // the next scan starts a full scan part
+    this->tx_refused_seen_ = wifi::WiFiComponent::get_tx_refused_count();  // as at a pause's normal end
   }
 #endif
   if (held_back) {
