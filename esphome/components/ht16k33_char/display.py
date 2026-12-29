@@ -151,25 +151,19 @@ async def to_code(config: ConfigType) -> None:
         _request_secondary_slot(str(var))
         cg.add(var.add_secondary_display(conf[CONF_ADDRESS]))
 
-    glyphs = {
-        ord(char): segments
-        for char, segments in config.get(CONF_ADD_CHARACTERS, {}).items()
-    }
-    if glyphs:
-        # Generate a glyph table. each added character is a single word in the table. The lower 16 bits are the unicode codepoint,
-        #  and the higher 16 bits define the segments to light. A zero ends the table.
+    if config.get(CONF_ADD_CHARACTERS, {}):
         glyph_table = []
-        for codepoint, segments in glyphs.items():
+        for codepoint, segments in config.get(CONF_ADD_CHARACTERS, {}).items():
             if BOARDS[config[CONF_DEVICE]].is_flipped:
                 # fmt: off
                 glyph_table.append(
-                    codepoint
+                    ord(codepoint)
                     | ((BOARDS[config[CONF_DEVICE]].flip_glyph(BOARDS[config[CONF_DEVICE]].format_segments(segments)))<< 16)
                 )
                 # fmt: on
             else:
                 glyph_table.append(
-                    codepoint
+                    ord(codepoint)
                     | ((BOARDS[config[CONF_DEVICE]].format_segments(segments)) << 16)
                 )
             glyph_table.append(0)
