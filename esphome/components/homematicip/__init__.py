@@ -112,15 +112,16 @@ def _final_validate(config: ConfigType) -> None:
     numbers = {device[CONF_NUMBER] for device in config[CONF_DEVICES]}
     full_config = fv.full_config.get()
     for id_, path in iter_ids(full_config):
+        tail = path[-2:]
         # Only the switch notices when the device ignores the command
-        if path[-2:] == [TURN_ON_FOR_ACTION, CONF_ID] and not fv.platform_entries(
+        if tail == [TURN_ON_FOR_ACTION, CONF_ID] and not fv.platform_entries(
             domain="switch", platform=DOMAIN, match={CONF_HOMEMATICIP_DEVICE_ID: id_}
         ):
             raise cv.Invalid(
                 f"'{TURN_ON_FOR_ACTION}' needs a switch for the same device",
                 path=[cv.ROOT_CONFIG_PATH, *path],
             )
-        if path[-2:] != [PAIR_ACTION, CONF_ID]:
+        if tail != [PAIR_ACTION, CONF_ID]:
             continue
         action = full_config.get_config_for_path(path[:-1])
         number = action[CONF_NUMBER]
