@@ -261,7 +261,7 @@ def test_receive_exactly_closed_mid_read_real_socket() -> None:
         ),
         (
             espota2.RESPONSE_ERROR_NO_UPDATE_PARTITION,
-            "The OTA partition on the ESP couldn't be found",
+            "do not restart it: retry that update first",
         ),
         (espota2.RESPONSE_ERROR_MD5_MISMATCH, "Application MD5 code mismatch"),
         (

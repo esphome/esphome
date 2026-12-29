@@ -14,6 +14,31 @@ namespace esphome::ota {
 static constexpr size_t PARTITION_TABLE_BUFFER_SIZE = ESP_PARTITION_TABLE_MAX_LEN;  // 0xC00
 
 void get_running_app_position(uint32_t &offset, size_t &size);
+/// Fills the running app position cache before App.setup(), so other tasks only read it.
+inline void prime_running_app_position() {
+  uint32_t offset;
+  size_t size;
+  get_running_app_position(offset, size);
+}
+#endif
+
+/// The running app partition, or nullptr if the table no longer lists it. Looked up by address because
+/// esp_partition_unload_all() frees the descriptor esp_ota_get_running_partition() caches.
+#ifdef USE_OTA_PARTITIONS
+const esp_partition_t *get_running_app_partition();
+#else
+inline const esp_partition_t *get_running_app_partition() { return esp_ota_get_running_partition(); }
+#endif
+
+#ifdef USE_OTA_ROLLBACK
+#ifdef USE_OTA_PARTITIONS
+/// Marks the running app valid if it is the boot partition. False only if it is still pending verification.
+bool confirm_running_app();
+/// True after a partition table update in this boot; nothing confirms the app until the reboot.
+bool partitions_unloaded();
+#else
+constexpr bool partitions_unloaded() { return false; }
+#endif
 #endif
 
 class IDFOTABackend final {
@@ -26,7 +51,6 @@ class IDFOTABackend final {
   static constexpr bool supports_compression() { return false; }
 
  protected:
-  UpdateLock lock_;
   OTAResponseTypes hold_lock_if_ok_(OTAResponseTypes result) {
     if (result == OTA_RESPONSE_OK)
       this->lock_.hold_until_reboot();
@@ -67,24 +91,27 @@ class IDFOTABackend final {
   // so rotation and backup keys work. Fails closed. Covers app and bootloader.
   bool verify_signed_image_(const esp_partition_t *incoming);
 #endif
-  // Keep md5_ first since its digest_ is alignas(32) on DMA-SHA variants; md5_set_ stays last so buf_ packs tightly.
+  // Largest alignment first (md5_ is alignas(32) on DMA-SHA variants), byte fields before the char arrays.
   md5::MD5Digest md5_{};
   esp_ota_handle_t update_handle_{0};
   const esp_partition_t *partition_{nullptr};
   size_t written_{0};     // Bytes handed to esp_ota_write()
   size_t erased_end_{0};  // Erased up to this partition offset; must stay >= written_
-  char expected_bin_md5_[32];
-  bool md5_set_{false};
 #ifdef USE_OTA_PARTITIONS
-  // Buffer first so it packs tightly after the preceding `bool md5_set_` with no alignment
-  // padding. Only resident during an active OTA: the backend is constructed per connection and
-  // destroyed on cleanup_connection_().
-  uint8_t buf_[PARTITION_TABLE_BUFFER_SIZE];
   size_t buf_written_{0};
   size_t image_size_{0};
   const esp_partition_t *partition_table_part_{nullptr};
   const esp_partition_t *bootloader_part_{nullptr};
+#endif
+  UpdateLock lock_;
+  bool md5_set_{false};
+#ifdef USE_OTA_PARTITIONS
   ota::OTAType ota_type_{ota::OTA_TYPE_UPDATE_APP};
+#endif
+  char expected_bin_md5_[32];
+#ifdef USE_OTA_PARTITIONS
+  // Only resident during an OTA. Aligned for the esp_partition_info_t reads.
+  alignas(4) uint8_t buf_[PARTITION_TABLE_BUFFER_SIZE];
 #endif
 };
 

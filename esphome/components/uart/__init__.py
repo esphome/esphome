@@ -885,6 +885,8 @@ class UARTData:
     unclocked: list[ID] = field(default_factory=list)
     # UARTs that serve several clients at once, e.g. a tcp_uart server with max_connections above 1.
     multi_client: list[ID] = field(default_factory=list)
+    # UARTs that inherit settings but send each reply to the client that asked, e.g. a protocol gateway.
+    reply_routers: list[ID] = field(default_factory=list)
     # RX full thresholds that replace the default of a UART whose config sets none, by UART name.
     rx_full_thresholds: dict[str, int] = field(default_factory=dict)
 
@@ -892,13 +894,19 @@ class UARTData:
 _get_data = core_data_accessor(DOMAIN, UARTData)
 
 
-def inherit_settings(uart_id: ID, source_id: ID) -> None:
+def inherit_settings(
+    uart_id: ID, source_id: ID, *, routes_replies: bool = False
+) -> None:
     """Check the devices on a UART against the baud rate, data bits, parity and stop bits of another one.
 
     For a UART without settings of its own that passes on the bytes of source_id. Call it from
-    CONFIG_SCHEMA: the devices' final validation can run before that of the caller.
+    CONFIG_SCHEMA: the devices' final validation can run before that of the caller. Such a UART serves the
+    clients of source_id, unless routes_replies: it sends each reply to the client that asked by itself.
     """
-    _get_data().settings_sources.append((uart_id, source_id))
+    data = _get_data()
+    data.settings_sources.append((uart_id, source_id))
+    if routes_replies:
+        data.reply_routers.append(uart_id)
 
 
 def _settings_source(uart_id: ID) -> ID | None:
@@ -960,12 +968,23 @@ def request_rx_full_threshold(uart_id: ID, threshold: int) -> None:
 
 
 def is_multi_client(uart_id: ID) -> bool:
-    """Return True if uart_id was passed to mark_multi_client().
+    """Return True if uart_id, or a UART whose bytes it passes on, was passed to mark_multi_client().
 
-    Marks are recorded while the marking component's CONFIG_SCHEMA is validated, so call this from
+    The walk stops at a UART that routes its replies (inherit_settings(routes_replies=True)). Marks are
+    recorded while the marking component's CONFIG_SCHEMA is validated, so call this from
     FINAL_VALIDATE_SCHEMA, where every mark is in place.
     """
-    return any(str(uart) == str(uart_id) for uart in _get_data().multi_client)
+    data = _get_data()
+    marked = {str(uart) for uart in data.multi_client}
+    routers = {str(uart) for uart in data.reply_routers}
+    sources = {str(uart): source for uart, source in data.settings_sources}
+    name = str(uart_id)
+    # pop() ends the walk on a loop.
+    while name not in marked:
+        if name in routers or (source := sources.pop(name, None)) is None:
+            return False
+        name = str(source)
+    return True
 
 
 class Framing(Enum):
