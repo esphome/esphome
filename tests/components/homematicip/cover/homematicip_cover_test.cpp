@@ -32,12 +32,15 @@ struct FakeShutter : public FakeDevice {
     }
     if (this->ignored > 0) {
       this->ignored--;
+      if (command[0] == 0x87)
+        return this->status();
       return {0x01, 0x40, 4, 0x15, this->target, 0, uint8_t(this->direction | 7)};
     }
     this->report_at = this->radio.now + 800;
     if (command == Bytes{0x87, 3, 6, 1}) {
       this->is_calibrating = true;
       this->move(0);
+      return {0x02, 0x40, 0x15, 3, 0xFF, 0xFF, 0x9F, 4, 0, 0, 0x30};
     } else if (command == Bytes{3, 4}) {
       this->direction = 0;
     } else {
@@ -288,6 +291,15 @@ TEST_F(CoverTest, FollowsItsButtons) {
   this->run_(20000);
   EXPECT_FLOAT_EQ(this->cover_->position, 0);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
+}
+
+TEST_F(CoverTest, SendsAnIgnoredCalibrationAgain) {
+  this->pair_(this->shutter_);
+  this->shutter_.ignored = 1;
+  this->cover_->calibrate();
+  this->run_(5000);
+  EXPECT_TRUE(this->shutter_.is_calibrating);
+  EXPECT_EQ(this->shutter_.commands, 2);
 }
 
 TEST_F(CoverTest, Calibrates) {

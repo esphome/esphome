@@ -58,11 +58,13 @@ bool HomematicIPCover::on_status(const Status &status) {
     return false;
   if (target.empty())  // Then it does not confirm the command either
     return !status.message.empty();
+  if (status.command[0] == COMMAND_CALIBRATE)  // Only the first channel shows that it moves then
+    return !value.empty() && (value[2] & IS_MOVING) == 0;
   const bool is_moving = (target[2] & IS_MOVING) != 0;
   if (status.command[0] == COMMAND_STOP)
     return is_moving;
   // It stands still, more than 1 % away
-  return status.command[0] == COMMAND_SET_LEVELS && !is_moving && std::abs(this->level_ - status.command[3]) > 2;
+  return !is_moving && std::abs(this->level_ - status.command[3]) > 2;
 }
 
 }  // namespace esphome::homematicip
