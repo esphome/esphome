@@ -65,16 +65,10 @@ struct FakeShutter : public FakeDevice {
     this->last_target = std::exchange(this->target, to);
     this->direction = this->level == to ? 0 : this->level < to ? 0x90 : 0xA0;
   }
-  // It wants an answer to these
-  void report_status() {
-    Bytes status = this->status();
-    status.insert(status.begin(), {0x85, this->sequence++});
-    this->send(Content::CONTENT_APPLICATION, status, 0);
-  }
   void act(uint32_t now) override {
     if (this->report_at != 0 && now >= this->report_at && this->send_again == 0) {
       this->report_at = 0;
-      this->report_status();
+      this->report(this->status(), 0x85);  // It wants an answer to these
     }
     if (this->direction == 0)
       return;
@@ -93,8 +87,7 @@ struct FakeShutter : public FakeDevice {
       this->direction = 0;
     } else if (this->calibration == 3) {
       this->calibration = this->direction = 0;
-      this->send(Content::CONTENT_APPLICATION, {0x85, this->sequence++, 0, 0x80, 13, 3, 1, 0x15, 3, 200, 0xC8, 0x3F},
-                 0);
+      this->report({0, 0x80, 13, 3, 1, 0x15, 3, 200, 0xC8, 0x3F}, 0x85);
     } else {
       this->calibration++;
       this->direction = is_opening ? 0xA0 : 0x90;
@@ -307,7 +300,7 @@ TEST_F(CoverTest, DoesNotMoveAfterARestart) {
 TEST_F(CoverTest, FollowsItsButtons) {
   this->pair_(this->shutter_);
   this->shutter_.move(0);
-  this->shutter_.report_status();
+  this->shutter_.report(this->shutter_.status(), 0x85);
   this->run_(500);
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_CLOSING);
   this->run_(20000);
