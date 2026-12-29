@@ -53,7 +53,7 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 
 #ifdef USE_OTA_DELTA
   /// Tries the patch at delta_url (MD5 delta_md5) first when given, then the full image.
-  void flash(std::string delta_url = {}, std::string delta_md5 = {});
+  void flash(const std::string &delta_url = {}, const std::string &delta_md5 = {});
 #else
   void flash();
 #endif

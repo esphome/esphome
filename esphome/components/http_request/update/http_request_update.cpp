@@ -470,7 +470,7 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     this->ota_parent_->set_md5(std::move(this->update_info_.md5));
     this->ota_parent_->set_url(this->update_info_.firmware_url);
 #ifdef USE_OTA_DELTA
-    this->ota_parent_->flash(std::move(delta_url), std::move(delta_md5));
+    this->ota_parent_->flash(delta_url, delta_md5);
 #else
     this->ota_parent_->flash();
 #endif

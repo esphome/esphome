@@ -43,7 +43,7 @@ void OtaHttpRequestComponent::set_url(const std::string &url) {
 }
 
 #ifdef USE_OTA_DELTA
-void OtaHttpRequestComponent::flash(std::string delta_url, std::string delta_md5) {
+void OtaHttpRequestComponent::flash(const std::string &delta_url, const std::string &delta_md5) {
 #else
 void OtaHttpRequestComponent::flash() {
 #endif
