@@ -10,7 +10,8 @@
 namespace esphome::esp32_wifi {
 
 /// One setting as the driver lays it out: its name in the preferences, limits, default and where its value is.
-struct NvsEntry {
+/// The layout is not trusted: every boot compares all bytes with the driver's own table before this one is used.
+struct WifiSetting {
   char key[32];
   uint8_t id;
   uint8_t type;
@@ -20,10 +21,10 @@ struct NvsEntry {
   int32_t default_value;
   void *value;
 };
-static_assert(sizeof(NvsEntry) == 52);
+static_assert(sizeof(WifiSetting) == 52);
 
 // From make_nvs_table.py
-extern const NvsEntry NVS_TABLE[];
+extern const WifiSetting NVS_TABLE[];
 extern const size_t NVS_TABLE_SIZE;
 
 }  // namespace esphome::esp32_wifi

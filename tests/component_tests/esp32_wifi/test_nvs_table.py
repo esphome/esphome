@@ -6,11 +6,31 @@ from pathlib import Path
 import pytest
 
 from esphome.components import esp32_wifi
-from esphome.components.esp32 import KEY_ESP32, KEY_SRC_CMAKE
+from esphome.components.esp32 import (
+    ESP_IDF_FRAMEWORK_VERSION_LOOKUP,
+    KEY_ESP32,
+    KEY_SRC_CMAKE,
+    VARIANTS,
+    variant_has_wifi,
+)
+import esphome.config_validation as cv
 from esphome.core import CORE
 
 WIFI = "wifi:\n  ssid: test\n  password: testtest1\n"
 ESPNOW = "espnow:\n  channel: 1\n"
+
+
+def test_every_wifi_chip_is_listed() -> None:
+    """A chip that is left out would silently keep the table in RAM."""
+    chips = {variant for variant in VARIANTS if variant_has_wifi(variant)}
+    assert all(set(hashes) == chips for hashes in esp32_wifi.TESTED_LIBRARIES.values())
+
+
+def test_recommended_idf_is_tested() -> None:
+    """A change of the recommended ESP-IDF version needs a test of the settings table on boards."""
+    assert (
+        ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"] in esp32_wifi.TESTED_LIBRARIES
+    )
 
 
 @pytest.mark.parametrize(
@@ -29,6 +49,14 @@ ESPNOW = "espnow:\n  channel: 1\n"
             WIFI,
             False,
             id="older-idf",
+        ),
+        pytest.param(
+            "esp32c3",
+            "esp-idf\n    version: 6.1.2\n    source: https://example.com/esp-idf.zip",
+            "esp-idf",
+            WIFI,
+            False,
+            id="newer-idf",
         ),
     ],
 )
@@ -57,6 +85,13 @@ def test_table_used(
     assert len(blocks) == int(used)
     script = Path(esp32_wifi.__file__).parent / "make_nvs_table.py"
     assert all(f'"{script.as_posix()}"' in block for block in blocks)
+    # The library of another ESP-IDF source with the same version number is refused
+    library = (
+        esp32_wifi.TESTED_LIBRARIES[cv.Version(6, 1, 1)][variant.upper()]
+        if used
+        else ""
+    )
+    assert all(f'STREQUAL "{library}"' in block for block in blocks)
 
 
 @pytest.mark.parametrize(
