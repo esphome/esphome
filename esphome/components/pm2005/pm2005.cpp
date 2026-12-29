@@ -63,12 +63,12 @@ void PM2005Component::update() {
     return;
   }
 
-  if (this->sensor_situation_ == this->data_buffer_[this->situation_value_index_]) {
-    return;
+  // Log the situation only when it changes, but keep publishing while it stays "detecting completed".
+  const uint8_t situation = this->data_buffer_[this->situation_value_index_];
+  if (situation != this->sensor_situation_) {
+    this->sensor_situation_ = situation;
+    ESP_LOGD(TAG, "Sensor situation: %s.", LOG_STR_ARG(pm2005_get_situation_string(this->sensor_situation_)));
   }
-
-  this->sensor_situation_ = this->data_buffer_[this->situation_value_index_];
-  ESP_LOGD(TAG, "Sensor situation: %s.", LOG_STR_ARG(pm2005_get_situation_string(this->sensor_situation_)));
   if (this->sensor_situation_ == 2) {
     this->status_set_warning();
     return;
