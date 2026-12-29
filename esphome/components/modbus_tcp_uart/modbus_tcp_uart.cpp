@@ -12,6 +12,9 @@ namespace esphome::modbus_tcp_uart {
 
 ESPHOME_LOG_TAG(TAG, "modbus_tcp_uart");
 
+// MBAP header, then the function code with its top bit set and the exception code.
+static constexpr size_t EXCEPTION_FRAME_SIZE = MBAP_HEADER_SIZE + 2;
+
 static void note(RateLimiter<DROP_LOG_INTERVAL_MS> &limit, const LogString *message) {
   if (limit.allow(App.get_loop_component_start_time())) {
     ESP_LOGW(TAG, "%s", LOG_STR_ARG(message));
@@ -236,6 +239,11 @@ void ModbusTcpUart::read_parent_() {
           // timeout.
           const bool no_server = this->units_ != nullptr && !this->serves_unit_(frame.unit);
           if (frame.unit != modbus_base::BROADCAST_ADDRESS && (!whole || no_server)) {
+            // The request waits in tcp_uart until its answer fits.
+            if (this->parent_->available_for_write() < EXCEPTION_FRAME_SIZE) {
+              used = 0;
+              break;
+            }
             const LogString *why =
                 whole ? LOG_STR("No server for unit") : LOG_STR("Request with a CRC that also checks inside, unit");
             const bool answered = this->reply_exception_(
@@ -320,13 +328,12 @@ bool ModbusTcpUart::inject_rtu_(uint8_t unit, const uint8_t *pdu, size_t pdu_len
   return true;
 }
 
-// Sends an exception reply for request. False when the transport has no room for it or the send failed.
+// Sends an exception reply for request, which the transport has room for. False when the send failed.
 bool ModbusTcpUart::reply_exception_(const Mbap &request, modbus_base::ExceptionCode code) {
   const uint8_t pdu[] = {static_cast<uint8_t>(request.pdu[0] | modbus_base::FUNCTION_CODE_EXCEPTION_MASK),
                          static_cast<uint8_t>(code)};
-  uint8_t frame[MBAP_HEADER_SIZE + sizeof(pdu)];
-  if (this->parent_->available_for_write() < sizeof(frame))
-    return false;
+  uint8_t frame[EXCEPTION_FRAME_SIZE];
+  static_assert(sizeof(frame) == MBAP_HEADER_SIZE + sizeof(pdu));
   this->parent_->write_array(frame, write_mbap(frame, request.txn, request.unit, pdu, sizeof(pdu)));
   return this->parent_->flush() != uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
 }

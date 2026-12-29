@@ -461,19 +461,10 @@ TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersGetsAGatewayException) {
   EXPECT_EQ(link.available(), sizeof(write) + 3);
 }
 
-// How the gateway exception for a unit no server answers fails to go out.
-enum class ExceptionFails : uint8_t { EXCEPTION_FAILS_NO_ROOM, EXCEPTION_FAILS_SEND };
-
-class ModbusTcpUartUnansweredException : public ::testing::TestWithParam<ExceptionFails> {};
-
-TEST_P(ModbusTcpUartUnansweredException, IsLoggedAsAFault) {
+TEST(ModbusTcpUartServer, AGatewayExceptionThatFailsToSendIsLoggedAsAFault) {
   static const uint8_t UNITS[] = {1};
   Pipe pipe;
-  if (GetParam() == ExceptionFails::EXCEPTION_FAILS_NO_ROOM) {
-    pipe.room_ = 0;
-  } else {
-    pipe.flushed_ = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
-  }
+  pipe.flushed_ = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
   ServerLink link(&pipe);
   link.set_units(UNITS, sizeof(UNITS));
   link.push(4, 5, PDU, sizeof(PDU));
@@ -483,9 +474,25 @@ TEST_P(ModbusTcpUartUnansweredException, IsLoggedAsAFault) {
   EXPECT_FALSE(link.drop_logged());
 }
 
-INSTANTIATE_TEST_SUITE_P(Failures, ModbusTcpUartUnansweredException,
-                         ::testing::Values(ExceptionFails::EXCEPTION_FAILS_NO_ROOM,
-                                           ExceptionFails::EXCEPTION_FAILS_SEND));
+TEST(ModbusTcpUartServer, ARequestWaitsForRoomForItsGatewayException) {
+  static const uint8_t UNITS[] = {1};
+  Pipe pipe;
+  pipe.room_ = 0;
+  ServerLink link(&pipe);
+  link.set_units(UNITS, sizeof(UNITS));
+  link.push(4, 5, PDU, sizeof(PDU));
+  EXPECT_EQ(pipe.n_, 0u);
+  EXPECT_NE(pipe.available(), 0u);
+  EXPECT_FALSE(link.fault_logged());
+  pipe.room_ = 1024;
+  link.deliver();
+  EXPECT_EQ(pipe.available(), 0u);
+  // Transaction 4, unit 5, function 0x03 | 0x80 and exception 0x0B.
+  ASSERT_EQ(pipe.n_, MBAP_HEADER_SIZE + 2);
+  EXPECT_EQ(pipe.buf_[1], 4);
+  EXPECT_EQ(pipe.buf_[7], 0x83);
+  EXPECT_EQ(pipe.buf_[8], 0x0B);
+}
 
 TEST(ModbusTcpUartServer, ExpectedDropDoesNotHideAFault) {
   Pipe pipe;
