@@ -22,22 +22,28 @@ ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 
 // How far the station's join is; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
 // NONE includes a join that is still running.
-// LEAVING: the radio drops a join that starts before it has reported the old link as down.
 enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_DONE };
 // About 1.4 s was seen when the old AP was gone
 static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
-// Also written in the driver's context.
-static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Both are also written in the driver's context.
+static volatile StaJoin s_sta_join{};       // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static volatile bool s_sta_link_up{false};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static uint32_t s_leave_started = 0;        // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 // Join that waits for the old link to end
-static optional<WiFiAP> s_pending_join;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static uint32_t s_leave_started = 0;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static RAMUniquePtr<WiFiAP> s_pending_join;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void leave_sta() {
-  if (s_sta_join == StaJoin::STA_JOIN_DONE) {
+  if (s_sta_join != StaJoin::STA_JOIN_LEAVING) {
     s_sta_join = StaJoin::STA_JOIN_LEAVING;
     s_leave_started = App.get_loop_component_start_time();
   }
   cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+}
+
+// The radio drops a join that starts before it has reported the old link as down, and a scan holds that report back.
+static bool is_sta_leaving() {
+  return s_sta_join == StaJoin::STA_JOIN_LEAVING && s_sta_link_up &&
+         App.get_loop_component_start_time() - s_leave_started <= LEAVE_TIMEOUT_MS;
 }
 
 // Check if STA is fully connected (WiFi joined + has IP address).
@@ -116,12 +122,12 @@ bool WiFiComponent::wifi_apply_power_save_() {
 bool WiFiComponent::wifi_apply_output_power_(float output_power) { return true; }
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
-  if (s_sta_join == StaJoin::STA_JOIN_DONE)
+  if (s_sta_link_up && s_sta_join != StaJoin::STA_JOIN_LEAVING)
     leave_sta();
-  if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
+  if (is_sta_leaving()) {
     // wifi_loop_() joins once the old link is down
-    s_pending_join = ap;
-    return true;
+    s_pending_join = RAMAllocator<WiFiAP>().make_unique(ap);
+    return s_pending_join != nullptr;
   }
 #ifdef USE_WIFI_MANUAL_IP
   if (!this->wifi_sta_ip_config_(ap.get_manual_ip()))
@@ -134,6 +140,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
   // returns while the join is still running; s_sta_join tells when it is done.
   s_sta_join = StaJoin::STA_JOIN_NONE;
+  s_sta_link_up = false;
   auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.get_bssid().data());
   return ret != WL_IDLE_STATUS;
 }
@@ -169,7 +176,7 @@ const char *get_disconnect_reason_str(uint8_t reason) {
 }
 
 WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const {
-  if (s_pending_join.has_value())
+  if (s_pending_join != nullptr)
     return WiFiSTAConnectStatus::CONNECTING;
   // Use cyw43_wifi_link_status instead of cyw43_tcpip_link_status because the Arduino
   // framework's __wrap_cyw43_cb_tcpip_init is a no-op — the SDK's internal netif
@@ -227,6 +234,9 @@ void WiFiComponent::wifi_scan_result_(void *env, const cyw43_ev_scan_result_t *r
 }
 
 bool WiFiComponent::wifi_scan_start_(bool passive) {
+  // check_scanning_finished() asks again
+  if (is_sta_leaving())
+    return false;
   // Compiles to nothing here; kept so every scan_result_ mutation holds the lock
   ScanResultsLock lock(this);
   this->scan_result_.clear();
@@ -348,17 +358,14 @@ bool WiFiComponent::wifi_loop_() {
 #endif
   }
 
-  if (s_pending_join.has_value() && (s_sta_join != StaJoin::STA_JOIN_LEAVING ||
-                                     App.get_loop_component_start_time() - s_leave_started > LEAVE_TIMEOUT_MS)) {
-    if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
+  if (s_pending_join != nullptr && !is_sta_leaving()) {
+    if (s_sta_link_up) {
       ESP_LOGD(TAG, "Link still up after leaving, joining anyway");
     }
-    s_sta_join = StaJoin::STA_JOIN_NONE;
     this->action_started_ = App.get_loop_component_start_time();  // the join gets its whole timeout
-    const WiFiAP ap = *s_pending_join;
-    s_pending_join.reset();
+    const auto ap = std::move(s_pending_join);
     // check_connecting_finished() reports a refused join
-    this->error_from_callback_ = !this->wifi_sta_connect_(ap);
+    this->error_from_callback_ = !this->wifi_sta_connect_(*ap);
   }
 
   // Poll for connection state changes
@@ -420,6 +427,7 @@ void WiFiComponent::wifi_pre_setup_() {}
 }  // namespace esphome::wifi
 
 using esphome::wifi::s_sta_join;
+using esphome::wifi::s_sta_link_up;
 using esphome::wifi::StaJoin;
 
 // cyw43_state.wifi_join_state while joining and joined; the join steps seen so far are added as higher bits
@@ -453,12 +461,11 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
 #endif
   const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
-  if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
-    // Link down is the last event of the old link
-    if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA && (ev->flags & 1) == 0)
-      s_sta_join = StaJoin::STA_JOIN_NONE;
+  // Link down is the last event of a link
+  if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA)
+    s_sta_link_up = (ev->flags & 1) != 0;
+  if (s_sta_join == StaJoin::STA_JOIN_LEAVING)
     return;
-  }
   const uint32_t state = cyw43_state.wifi_join_state;
   if (cyw43_state.pend_rejoin ||
       (state != before && cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) != CYW43_LINK_JOIN)) {
