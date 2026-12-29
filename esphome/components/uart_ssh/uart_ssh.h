@@ -105,7 +105,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   static constexpr uint32_t SESSION_TASK_STACK_SIZE = 12288;
   // The main loop's for the handshake, so the login's crypto is not starved. The open session then drops to idle
   // priority: busy moving data, it must not leave other tasks that wake only the main loop's core to run on. On one
-  // core the main loop's priority lost UART data on the way to the client.
+  // core it is back at the main loop's priority only while a fast loop is requested; kept there, it lost UART data.
   static constexpr uint8_t HANDSHAKE_TASK_PRIORITY = 1;
   static constexpr uint8_t SESSION_TASK_PRIORITY = tskIDLE_PRIORITY;
   static constexpr uint32_t RELISTEN_INTERVAL_MS = 1000;  // Also the wait after a failed session.

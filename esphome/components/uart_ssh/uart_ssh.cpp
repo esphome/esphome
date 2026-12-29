@@ -444,7 +444,17 @@ void UartSsh::bridge_() {
   bool keying = false;            // A key exchange is under way; only reading the socket moves it on.
   size_t eof_pending = SIZE_MAX;  // After EOF: input still waiting for the UART.
   uint32_t last_progress = millis();
+#if CONFIG_FREERTOS_UNICORE
+  bool fast_loop = false;
+#endif
   while (!this->task_abort_.load(std::memory_order_relaxed)) {
+#if CONFIG_FREERTOS_UNICORE
+    // A main loop held fast only yields, which gives an idle priority task no time: match its priority meanwhile.
+    if (HighFrequencyLoopRequester::is_high_frequency() != fast_loop) {
+      fast_loop = !fast_loop;
+      vTaskPrioritySet(nullptr, fast_loop ? HANDSHAKE_TASK_PRIORITY : SESSION_TASK_PRIORITY);
+    }
+#endif
     bool progress = false;
     bool waited = false;  // A call above waited on the socket, so the loop does not spin.
     size_t space = xStreamBufferSpacesAvailable(this->to_uart_);
