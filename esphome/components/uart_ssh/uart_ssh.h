@@ -106,11 +106,8 @@ class UartSsh final : public Component, public uart::UARTDevice {
   // to idle priority: busy moving data, it must not leave other tasks that wake only the main loop's core to run on.
   // On one core it keeps the main loop's priority: a loop that only yields (a fast loop request) would starve it.
   static constexpr uint8_t HANDSHAKE_TASK_PRIORITY = 1;
-#if CONFIG_FREERTOS_UNICORE
-  static constexpr uint8_t SESSION_TASK_PRIORITY = HANDSHAKE_TASK_PRIORITY;
-#else
+  // Two cores only.
   static constexpr uint8_t SESSION_TASK_PRIORITY = tskIDLE_PRIORITY;
-#endif
   static constexpr uint32_t RELISTEN_INTERVAL_MS = 1000;  // Also the wait after a failed session.
   static constexpr uint32_t EOF_FLUSH_TIMEOUT_MS = 5000;  // After EOF: how long the session may stall.
   static constexpr uint32_t SHUTDOWN_WAIT_MS = 200;       // For the task to send its disconnect.
