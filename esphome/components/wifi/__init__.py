@@ -68,7 +68,6 @@ from esphome.const import (
     CONF_TTLS_PHASE_2,
     CONF_USE_ADDRESS,
     CONF_USERNAME,
-    CONF_VARIANT,
     PLACEHOLDER_WIFI_SSID,
     Platform,
     PlatformFramework,
@@ -483,12 +482,13 @@ def _has_upstream(config: ConfigType, full_config: ConfigType) -> bool:
 _PROVISIONERS = ("captive_portal", "improv_ble", "improv_serial")
 
 
-def coprocessor_lacks_5ghz(config: ConfigType, full_config: ConfigType) -> bool:
+def coprocessor_lacks_5ghz(config: ConfigType) -> bool:
     """Return whether wifi runs on a co-processor without 5 GHz; for final validation."""
+    from esphome.components.esp32_hosted import configured_variant
+
     return (
         config.get(CONF_USE_COPROCESSOR, False)
-        and full_config.get("esp32_hosted", {}).get(CONF_VARIANT)
-        not in WIFI_5GHZ_VARIANTS
+        and configured_variant() not in WIFI_5GHZ_VARIANTS
     )
 
 
@@ -600,7 +600,7 @@ def final_validate(config):
                     path=[CONF_USE_COPROCESSOR],
                 )
         # band_mode is set on the co-processor; only an ESP32-C5 one has 5 GHz
-        if CONF_BAND_MODE in config and coprocessor_lacks_5ghz(config, full_config):
+        if CONF_BAND_MODE in config and coprocessor_lacks_5ghz(config):
             raise cv.Invalid(
                 "band_mode with use_coprocessor needs an ESP32-C5 co-processor",
                 path=[CONF_BAND_MODE],

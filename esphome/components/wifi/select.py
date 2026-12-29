@@ -37,7 +37,7 @@ def _validate_band_mode(config: ConfigType) -> ConfigType:
     wifi = fv.get_declaring_config(config[CONF_WIFI_ID])
     if wifi.get(CONF_BAND_MODE, "AUTO") != "AUTO":
         raise cv.Invalid("The band mode select requires wifi.band_mode: AUTO")
-    if coprocessor_lacks_5ghz(wifi, fv.full_config.get()):
+    if coprocessor_lacks_5ghz(wifi):
         raise cv.Invalid(
             "The band mode select with use_coprocessor needs an ESP32-C5 co-processor"
         )

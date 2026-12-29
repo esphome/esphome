@@ -928,6 +928,10 @@
 #ifdef USE_ESP32_VARIANT_ESP32C5
 #define USE_WIFI_BAND_MODE_SELECT
 #endif
+// Set on hosts with a radio of their own; only the ESP32-P4 environment has the esp_wifi_remote headers
+#ifdef USE_ESP32_VARIANT_ESP32P4
+#define USE_WIFI_REMOTE
+#endif
 #define USE_WIFI_DPP
 #define USE_WIFI_DPP_URI_TRIGGER
 #define USE_WIFI_FAST_CONNECT
