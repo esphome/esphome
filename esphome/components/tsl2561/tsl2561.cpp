@@ -78,8 +78,23 @@ void TSL2561Sensor::update() {
   this->set_timeout(READ_TIMEOUT_ID, timeout, [this]() { this->read_data_(); });
 }
 
+// Full scale ADC count for each integration time, from the datasheet: (cycles x 918) / 2 - 2,
+// limited to 65535 by the 16 bit data registers
+static uint16_t full_scale_count(TSL2561IntegrationTime integration_time) {
+  switch (integration_time) {
+    case TSL2561_INTEGRATION_14MS:
+      return 5047;
+    case TSL2561_INTEGRATION_101MS:
+      return 37177;
+    case TSL2561_INTEGRATION_402MS:
+      break;
+  }
+  return 0xFFFF;
+}
+
 float TSL2561Sensor::calculate_lx_(uint16_t ch0, uint16_t ch1) {
-  if ((ch0 == 0xFFFF) || (ch1 == 0xFFFF)) {
+  const uint16_t full_scale = full_scale_count(this->integration_time_);
+  if ((ch0 >= full_scale) || (ch1 >= full_scale)) {
     ESP_LOGW(TAG, "Sensor is saturated");
     return NAN;
   }
