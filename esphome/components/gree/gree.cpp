@@ -758,14 +758,7 @@ void GreeClimate::setup() {
 #endif
   this->setup_(restore);
 #ifdef USE_GREE_SELECT
-  if (this->vertical_swing_ == GREE_VDIR_MANUAL &&
-      (this->swing_mode == climate::CLIMATE_SWING_VERTICAL || this->swing_mode == climate::CLIMATE_SWING_BOTH)) {
-    this->vertical_swing_ = GREE_VDIR_SWING;
-  }
-  if (this->horizontal_swing_ == GREE_HDIR_MANUAL &&
-      (this->swing_mode == climate::CLIMATE_SWING_HORIZONTAL || this->swing_mode == climate::CLIMATE_SWING_BOTH)) {
-    this->horizontal_swing_ = GREE_HDIR_SWING;
-  }
+  this->apply_swing_mode_(this->swing_mode);
 #endif
 #ifdef USE_GREE_YAG1FB3
   // A restored ECO preset is the user's choice for COOL
@@ -855,6 +848,28 @@ static size_t swing_value_to_index(const uint8_t *table, size_t count, uint8_t v
   return 0;
 }
 
+static void publish_select_if_changed(select::Select *sel, size_t index) {
+  if (sel != nullptr && sel->active_index() != index)
+    sel->publish_state(index);
+}
+
+void GreeClimate::apply_swing_mode_(climate::ClimateSwingMode swing_mode) {
+  const bool v_auto = swing_mode == climate::CLIMATE_SWING_VERTICAL || swing_mode == climate::CLIMATE_SWING_BOTH;
+  const bool h_auto = swing_mode == climate::CLIMATE_SWING_HORIZONTAL || swing_mode == climate::CLIMATE_SWING_BOTH;
+  if (v_auto) {
+    if (!is_vertical_swing_mode(this->vertical_swing_))
+      this->vertical_swing_ = GREE_VDIR_SWING;
+  } else if (is_vertical_swing_mode(this->vertical_swing_)) {
+    this->vertical_swing_ = GREE_VDIR_MANUAL;
+  }
+  if (h_auto) {
+    if (!is_horizontal_swing_mode(this->horizontal_swing_))
+      this->horizontal_swing_ = GREE_HDIR_SWING;
+  } else if (is_horizontal_swing_mode(this->horizontal_swing_)) {
+    this->horizontal_swing_ = GREE_HDIR_MANUAL;
+  }
+}
+
 void GreeClimate::sync_swing_mode_() {
   const bool vertical_auto = is_vertical_swing_mode(this->vertical_swing_);
   const bool horizontal_auto = is_horizontal_swing_mode(this->horizontal_swing_);
@@ -870,9 +885,10 @@ void GreeClimate::sync_swing_mode_() {
 }
 
 void GreeClimate::publish_swing_selects_() {
-  PUBLISH_STATE(this->vertical_swing_select_,
-                swing_value_to_index(VERTICAL_SWING_VALUES, sizeof(VERTICAL_SWING_VALUES), this->vertical_swing_));
-  PUBLISH_STATE(
+  publish_select_if_changed(
+      this->vertical_swing_select_,
+      swing_value_to_index(VERTICAL_SWING_VALUES, sizeof(VERTICAL_SWING_VALUES), this->vertical_swing_));
+  publish_select_if_changed(
       this->horizontal_swing_select_,
       swing_value_to_index(HORIZONTAL_SWING_VALUES, sizeof(HORIZONTAL_SWING_VALUES), this->horizontal_swing_));
 }
@@ -912,20 +928,7 @@ void GreeClimate::control(const climate::ClimateCall &call) {
   }
 #ifdef USE_GREE_SELECT
   if (const auto swing_mode = call.get_swing_mode(); swing_mode.has_value()) {
-    const bool v_auto = *swing_mode == climate::CLIMATE_SWING_VERTICAL || *swing_mode == climate::CLIMATE_SWING_BOTH;
-    const bool h_auto = *swing_mode == climate::CLIMATE_SWING_HORIZONTAL || *swing_mode == climate::CLIMATE_SWING_BOTH;
-    if (v_auto) {
-      if (!is_vertical_swing_mode(this->vertical_swing_))
-        this->vertical_swing_ = GREE_VDIR_SWING;
-    } else if (is_vertical_swing_mode(this->vertical_swing_)) {
-      this->vertical_swing_ = GREE_VDIR_MANUAL;
-    }
-    if (h_auto) {
-      if (!is_horizontal_swing_mode(this->horizontal_swing_))
-        this->horizontal_swing_ = GREE_HDIR_SWING;
-    } else if (is_horizontal_swing_mode(this->horizontal_swing_)) {
-      this->horizontal_swing_ = GREE_HDIR_MANUAL;
-    }
+    this->apply_swing_mode_(*swing_mode);
     this->publish_swing_selects_();
   }
 #endif

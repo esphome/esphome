@@ -284,6 +284,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 
 #ifdef USE_GREE_SELECT
+  void apply_swing_mode_(climate::ClimateSwingMode swing_mode);
   void sync_swing_mode_();
   void publish_swing_selects_();
 #endif

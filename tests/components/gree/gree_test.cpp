@@ -1992,4 +1992,112 @@ TEST(GreeSelect, FixedPositionsSwingSyncAndReceive) {
     global_preferences->reset();
 }
 
+TEST(GreeSelect, DoesNotRepublishUnchangedAndAllowsCrossSelectAutomation) {
+  TestSelect v_select{"Off",         "Swing", "Up",       "Middle Up",    "Middle",
+                      "Middle Down", "Down",  "Swing Up", "Swing Middle", "Swing Down"};
+  TestSelect h_select{"Off",          "Swing", "Left",           "Middle Left",  "Middle",
+                      "Middle Right", "Right", "Left and Right", "Swing Outward"};
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAG1FB3);
+  device.set_vertical_swing_select(&v_select);
+  device.set_horizontal_swing_select(&h_select);
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 22.0f;
+  device.fan_mode = climate::CLIMATE_FAN_AUTO;
+
+  size_t v_calls = 0;
+  size_t h_calls = 0;
+  v_select.add_on_state_callback([&v_calls](size_t) { v_calls++; });
+  h_select.add_on_state_callback([&h_calls](size_t) { h_calls++; });
+
+  // Initial setup publishes both selects once (from unset to index 0)
+  device.call();
+  ASSERT_TRUE(device.is_ready());
+  EXPECT_EQ(v_calls, 1U);
+  EXPECT_EQ(h_calls, 1U);
+
+  // Changing vertical publishes only vertical
+  device.set_vertical_swing(2);
+  EXPECT_EQ(v_calls, 2U);
+  EXPECT_EQ(h_calls, 1U);
+
+  // Re-selecting the same vertical index publishes neither
+  device.set_vertical_swing(2);
+  EXPECT_EQ(v_calls, 2U);
+  EXPECT_EQ(h_calls, 1U);
+
+  // Cross-select automation (vertical on_value -> set_horizontal_swing) does not recurse
+  v_select.add_on_state_callback([&device](size_t index) {
+    if (index == 6U)
+      device.set_horizontal_swing(2);
+  });
+  device.set_vertical_swing(6);
+  EXPECT_EQ(v_calls, 3U);
+  EXPECT_EQ(h_calls, 2U);
+  EXPECT_EQ(v_select.active_index(), 6U);
+  EXPECT_EQ(h_select.active_index(), 2U);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x26);
+}
+
+TEST(GreeSelect, ReconcilesPreSetupSelectionsWithRestoredSwingMode) {
+  auto save_swing_mode = [](climate::ClimateSwingMode swing_mode) {
+    if (global_preferences != nullptr)
+      global_preferences->reset();
+    CapturingTransmitter tx;
+    GreeClimate saved;
+    saved.set_transmitter(&tx);
+    saved.set_model(GREE_YAG1FB3);
+    saved.call();
+    saved.make_call()
+        .set_mode(climate::CLIMATE_MODE_COOL)
+        .set_target_temperature(22.0f)
+        .set_swing_mode(swing_mode)
+        .perform();
+  };
+
+  auto check_pre_setup = [](climate::ClimateSwingMode restored_mode, size_t pre_v_index, size_t expected_v_index,
+                            uint8_t expected_byte4, uint8_t expected_auto_bit) {
+    TestSelect v_select{"Off",         "Swing", "Up",       "Middle Up",    "Middle",
+                        "Middle Down", "Down",  "Swing Up", "Swing Middle", "Swing Down"};
+    TestSelect h_select{"Off",          "Swing", "Left",           "Middle Left",  "Middle",
+                        "Middle Right", "Right", "Left and Right", "Swing Outward"};
+    CapturingTransmitter tx;
+    GreeClimate device;
+    device.set_transmitter(&tx);
+    device.set_model(GREE_YAG1FB3);
+    device.set_vertical_swing_select(&v_select);
+    device.set_horizontal_swing_select(&h_select);
+
+    // Simulate an early on_boot select action before setup() restores climate state
+    device.set_vertical_swing(pre_v_index);
+    EXPECT_EQ(tx.send_count, 0U);
+
+    device.call();
+    ASSERT_TRUE(device.is_ready());
+    EXPECT_EQ(device.swing_mode, restored_mode);
+    EXPECT_EQ(v_select.active_index(), expected_v_index);
+    EXPECT_EQ(h_select.active_index(), 0U);
+
+    device.make_call().perform();
+    EXPECT_EQ(tx.send_count, 1U);
+    EXPECT_EQ(tx.frame(GREE_YAG1FB3)[4], expected_byte4);
+    EXPECT_EQ(tx.frame(GREE_YAG1FB3)[0] & 0x40, expected_auto_bit);
+  };
+
+  // Restored OFF: early Swing is reconciled back to Off; early fixed Up is preserved
+  save_swing_mode(climate::CLIMATE_SWING_OFF);
+  check_pre_setup(climate::CLIMATE_SWING_OFF, 1U, 0U, 0x00, 0x00);
+  check_pre_setup(climate::CLIMATE_SWING_OFF, 2U, 2U, 0x02, 0x00);
+
+  // Restored VERTICAL: early fixed Up becomes Swing; early Swing Up is preserved
+  save_swing_mode(climate::CLIMATE_SWING_VERTICAL);
+  check_pre_setup(climate::CLIMATE_SWING_VERTICAL, 2U, 1U, 0x01, 0x40);
+  check_pre_setup(climate::CLIMATE_SWING_VERTICAL, 7U, 7U, 0x0B, 0x40);
+
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+}
+
 }  // namespace esphome::gree::testing
