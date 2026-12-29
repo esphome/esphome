@@ -125,7 +125,7 @@ FlashResult EmonTxUpdate::do_flash_() {
     const uint32_t page = (done + 1) % pages_needed;
     if (page >= SAMD21_PAGES_PER_ROW && page % SAMD21_PAGES_PER_ROW == 0) {
       uint32_t row_byte_addr = SAMD21_APP_ADDR + page * SAMD21_PAGE_SIZE;
-      ESP_LOGD(TAG, "Erasing row %" PRIu32 " (addr 0x%08" PRIX32 ")", page / SAMD21_PAGES_PER_ROW, row_byte_addr);
+      ESP_LOGV(TAG, "Erasing row %" PRIu32 " (addr 0x%08" PRIX32 ")", page / SAMD21_PAGES_PER_ROW, row_byte_addr);
       if (!this->nvm_erase_row_(row_byte_addr)) {
         ESP_LOGE(TAG, "Row erase failed at page %" PRIu32, page);
         return FlashResult::FLASH_RESULT_FAILED_ERASED;
@@ -142,7 +142,7 @@ FlashResult EmonTxUpdate::do_flash_() {
       return FlashResult::FLASH_RESULT_FAILED_ERASED;
     }
 
-    ESP_LOGD(TAG, "Writing page %" PRIu32 " / %" PRIu32 " (row %" PRIu32 ")", page, pages_needed - 1,
+    ESP_LOGV(TAG, "Writing page %" PRIu32 " / %" PRIu32 " (row %" PRIu32 ")", page, pages_needed - 1,
              page / SAMD21_PAGES_PER_ROW);
     if (!this->nvm_write_page_(page, page_data)) {
       ESP_LOGE(TAG, "Page write failed at page %" PRIu32, page);
