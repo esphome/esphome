@@ -166,10 +166,10 @@ TEST_F(ButtonTest, APressDoesNotCountMuchLater) {
 
 TEST_F(ButtonTest, DoesNotAnswerOldPressesWhenThereIsAirtimeAgain) {
   this->pair_();
-  while (this->radio_.now - this->radio_.sent_at.back() < 1000) {
+  do {
     this->device_->send_command({2, 4, 200});
     this->run_(250);
-  }
+  } while (this->radio_.now - this->radio_.sent_at.back() < 1000);
   this->buttons_.press(1);
   this->run_(500);
   delay(60 * 60 * 1000);
