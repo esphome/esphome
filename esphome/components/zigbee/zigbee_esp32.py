@@ -770,6 +770,9 @@ async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
     value = config[CONF_VALUE]
     c_type = get_c_type(attr_type)
     if isinstance(value, Lambda):
+        # use std::string for lambdas
+        if c_type == cg.const_char_ptr:
+            c_type = cg.std_string
         value = await automation.call_user_lambda(value, args, c_type)
     else:
         try:

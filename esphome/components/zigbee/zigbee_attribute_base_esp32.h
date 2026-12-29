@@ -66,7 +66,7 @@ template<typename T, typename U> void ZigbeeAttributeBase::add_attr(uint8_t attr
   this->value_p_ = storage;
   if (this->zb_->add_attr(this, this->endpoint_id_, this->cluster_id_, this->role_, this->attr_id_, this->attr_type_,
                           attr_access, std::move(value)) != EZB_ERR_NONE) {
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not add attribute"));
   }
 }
 

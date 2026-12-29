@@ -144,17 +144,19 @@ ezb_err_t ZigbeeComponent::add_attr(uint8_t endpoint_id, uint16_t cluster_id, ui
 template<typename T>
 ezb_err_t ZigbeeComponent::add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id,
                                     uint8_t role, uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T value) {
+  ezb_err_t ret;
   if constexpr (std::is_same<T, std::string>::value) {
     auto zcl_str = get_zcl_string(value.c_str());
-    return add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
+    ret = add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
     delete[] zcl_str;
   } else if constexpr (std::is_convertible<T, const char *>::value) {
     auto zcl_str = get_zcl_string(value);
-    return add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
+    ret = add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
     delete[] zcl_str;
   } else {
-    return add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, &value);
+    ret = add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, &value);
   }
+  return ret;
 }
 
 template<typename T>
