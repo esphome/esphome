@@ -5,6 +5,7 @@
 #include "esphome/core/component.h"
 #include "esphome/components/update/update_entity.h"
 #include <array>
+#include <memory>
 #include <string>
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
@@ -36,13 +37,29 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
 
  protected:
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
+  /// A running manifest check. Its task fills the offer; the main loop applies and frees it.
+  struct ManifestCheck {
+    const LogString *error{nullptr};
+    std::string latest_version;
+    std::string firmware_url;
+    std::array<uint8_t, 32> firmware_sha256;
+    // Main loop only: an install asked for meanwhile
+    bool install{false};
+    bool force{false};
+  };
+
   // HTTP mode members
   http_request::HttpRequestComponent *http_request_parent_{nullptr};
   const char *source_url_{nullptr};  // literal from codegen
   std::string firmware_url_;
+  std::unique_ptr<ManifestCheck> check_;
 
   // HTTP mode helpers
-  bool fetch_manifest_();
+  static void check_task(void *params);
+  /// On the task: returns the error, or nullptr with the best version in the check
+  const LogString *fetch_manifest_(ManifestCheck &check) const;
+  void apply_offer_(ManifestCheck &check);
+  void end_check_();
   bool stream_firmware_to_coprocessor_();
   uint8_t initial_check_remaining_{0};
 #else

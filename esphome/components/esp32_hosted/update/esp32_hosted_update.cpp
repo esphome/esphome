@@ -11,6 +11,9 @@
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <utility>
 
 #ifdef USE_OTA_PARTITIONS
 #include "esphome/components/ota/ota_backend_esp_idf.h"
@@ -64,6 +67,8 @@ static void warn_esp32c5_partition_table(const update::UpdateInfo &info) {
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
 // Interval/timeout IDs (uint32_t to avoid string comparison)
 constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
+// The HTTPS download and the JSON parse run on it, as in http_request.update
+constexpr uint32_t CHECK_TASK_STACK_SIZE = 8192;
 #endif
 
 // Compile-time version string from esp_hosted_host_fw_ver.h macros
@@ -226,15 +231,48 @@ void Esp32HostedUpdate::check() {
     ESP_LOGD(TAG, "Network not connected, skipping update check");
     return;
   }
-
-#ifdef CONFIG_ESP_HOSTED_CP_TARGET_ESP32C5
-  // Until the manifest is fetched, update_info_ still holds the offer from the last check
-  const bool was_warned = esp32c5_partition_table_at_risk(this->update_info_);
-#endif
-
-  if (!this->fetch_manifest_()) {
+  if (this->check_ != nullptr) {
+    ESP_LOGD(TAG, "Update check already in progress");
     return;
   }
+
+  ESP_LOGD(TAG, "Fetching manifest");
+  this->check_ = std::make_unique<ManifestCheck>();
+  if (xTaskCreate(Esp32HostedUpdate::check_task, "hosted_update", CHECK_TASK_STACK_SIZE, this, 1, nullptr) != pdPASS) {
+    this->check_->error = LOG_STR("Failed to start the update check");
+    this->end_check_();
+  }
+#endif
+}
+
+#ifdef USE_ESP32_HOSTED_HTTP_UPDATE
+void Esp32HostedUpdate::check_task(void *params) {
+  auto *self = static_cast<Esp32HostedUpdate *>(params);
+  self->check_->error = self->fetch_manifest_(*self->check_);
+  self->defer([self]() { self->end_check_(); });
+  vTaskDelete(nullptr);
+}
+
+void Esp32HostedUpdate::end_check_() {
+  const auto check = std::move(this->check_);
+  if (check->error == nullptr) {
+    this->apply_offer_(*check);
+  } else {
+    ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(check->error), this->source_url_);
+    this->status_set_error(check->error);
+  }
+  if (check->install)
+    this->perform(check->force);
+}
+
+void Esp32HostedUpdate::apply_offer_(ManifestCheck &check) {
+#ifdef CONFIG_ESP_HOSTED_CP_TARGET_ESP32C5
+  // update_info_ still holds the offer from the last check
+  const bool was_warned = esp32c5_partition_table_at_risk(this->update_info_);
+#endif
+  this->update_info_.latest_version = std::move(check.latest_version);
+  this->firmware_url_ = std::move(check.firmware_url);
+  this->firmware_sha256_ = check.firmware_sha256;
 
   const bool was_available = this->state_ == update::UPDATE_STATE_AVAILABLE;
 
@@ -258,48 +296,32 @@ void Esp32HostedUpdate::check() {
   if (this->state_ == update::UPDATE_STATE_AVAILABLE && !was_available && this->update_available_trigger_) {
     this->update_available_trigger_->trigger(this->update_info_);
   }
-#endif
 }
 
-#ifdef USE_ESP32_HOSTED_HTTP_UPDATE
-bool Esp32HostedUpdate::fetch_manifest_() {
-  ESP_LOGD(TAG, "Fetching manifest");
-
+const LogString *Esp32HostedUpdate::fetch_manifest_(ManifestCheck &check) const {
   auto container = this->http_request_parent_->get(this->source_url_);
-  if (container == nullptr || container->status_code != 200) {
-    ESP_LOGE(TAG, "Failed to fetch manifest from %s", this->source_url_);
-    this->status_set_error(LOG_STR("Failed to fetch manifest"));
-    return false;
+  if (container == nullptr)
+    return LOG_STR("Failed to fetch manifest");
+  if (container->status_code != 200) {
+    container->end();
+    return LOG_STR("Failed to fetch manifest");
   }
 
-  // Read manifest JSON into string (manifest is small, ~1KB max)
-  // NOTE: HttpContainer::read() has non-BSD socket semantics - see http_request.h
-  // Use http_read_loop_result() helper instead of checking return values directly
-  std::string json_str;
-  json_str.reserve(container->content_length);
-  uint8_t buf[256];
-  uint32_t last_data_time = millis();
-  const uint32_t read_timeout = this->http_request_parent_->get_timeout();
-  while (container->get_bytes_read() < container->content_length) {
-    int read_or_error = container->read(buf, sizeof(buf));
-    App.feed_wdt();
-    yield();
-    auto result =
-        http_request::http_read_loop_result(read_or_error, last_data_time, read_timeout, container->is_read_complete());
-    if (result == http_request::HttpReadLoopResult::RETRY)
-      continue;
-    // Note: COMPLETE is currently unreachable since the loop condition checks bytes_read < content_length,
-    // but this is defensive code in case chunked transfer encoding support is added in the future.
-    if (result != http_request::HttpReadLoopResult::DATA)
-      break;  // COMPLETE, ERROR, or TIMEOUT
-    json_str.append(reinterpret_cast<char *>(buf), read_or_error);
-  }
+  // About 1 KB. A chunked response has size 0 and is not supported
+  const size_t size = container->content_length;
+  auto data = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(size);
+  // The task is not watched, so the read needs no smaller chunks
+  const bool received = data != nullptr && http_request::http_read_fully(container.get(), data.get(), size, size,
+                                                                         this->http_request_parent_->get_timeout())
+                                                   .status == http_request::HttpReadStatus::OK;
   container->end();
+  if (!received)
+    return LOG_STR("Failed to read manifest");
 
   // Parse JSON manifest
   // Format: {"versions": [{"version": "2.7.0", "url": "...", "sha256": "..."}]}
   // Only consider versions <= host library version to avoid compatibility issues
-  bool valid = json::parse_json(json_str, [this](JsonObject root) -> bool {
+  bool valid = json::parse_json(data.get(), size, [&check](JsonObject root) -> bool {
     if (!root["versions"].is<JsonArray>()) {
       ESP_LOGE(TAG, "Manifest does not contain 'versions' array");
       return false;
@@ -314,7 +336,7 @@ bool Esp32HostedUpdate::fetch_manifest_() {
     // Find the highest version that is compatible with the host library
     // (version <= host version to avoid upgrading coprocessor ahead of host)
     int best_major = -1, best_minor = -1, best_patch = -1;
-    std::string best_version, best_url, best_sha256;
+    JsonObject best;
 
     for (JsonObject entry : versions) {
       if (!entry["version"].is<const char *>() || !entry["url"].is<const char *>() ||
@@ -340,9 +362,7 @@ bool Esp32HostedUpdate::fetch_manifest_() {
         best_major = major;
         best_minor = minor;
         best_patch = patch;
-        best_version = ver_str;
-        best_url = entry["url"].as<std::string>();
-        best_sha256 = entry["sha256"].as<std::string>();
+        best = entry;
       }
     }
 
@@ -351,29 +371,21 @@ bool Esp32HostedUpdate::fetch_manifest_() {
       return false;
     }
 
-    // Parse SHA256 hex string to bytes; a rejected manifest must not replace the stored offer
-    std::array<uint8_t, 32> sha256;
-    if (!parse_hex(best_sha256, sha256.data(), sha256.size())) {
-      ESP_LOGE(TAG, "Invalid SHA256: %s", best_sha256.c_str());
+    // Parse SHA256 hex string to bytes
+    const char *sha256 = best["sha256"].as<const char *>();
+    if (!parse_hex(sha256, check.firmware_sha256.data(), check.firmware_sha256.size())) {
+      ESP_LOGE(TAG, "Invalid SHA256: %s", sha256);
       return false;
     }
 
-    this->update_info_.latest_version = best_version;
-    this->firmware_url_ = best_url;
-    this->firmware_sha256_ = sha256;
-
-    ESP_LOGD(TAG, "Best compatible version: %s", this->update_info_.latest_version.c_str());
+    check.latest_version = best["version"].as<std::string>();
+    check.firmware_url = best["url"].as<std::string>();
+    ESP_LOGD(TAG, "Best compatible version: %s", check.latest_version.c_str());
 
     return true;
   });
 
-  if (!valid) {
-    ESP_LOGE(TAG, "Failed to parse manifest JSON");
-    this->status_set_error(LOG_STR("Failed to parse manifest"));
-    return false;
-  }
-
-  return true;
+  return valid ? nullptr : LOG_STR("Failed to parse manifest");
 }
 
 bool Esp32HostedUpdate::stream_firmware_to_coprocessor_() {
@@ -517,6 +529,14 @@ bool Esp32HostedUpdate::write_embedded_firmware_to_coprocessor_() {
 #endif
 
 void Esp32HostedUpdate::perform(bool force) {
+#ifdef USE_ESP32_HOSTED_HTTP_UPDATE
+  if (this->check_ != nullptr) {
+    // The install starts with the result of the check
+    this->check_->install = true;
+    this->check_->force |= force;
+    return;
+  }
+#endif
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {
     ESP_LOGW(TAG, "Update not available");
     return;
