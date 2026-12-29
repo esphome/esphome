@@ -324,8 +324,15 @@ void ESP32BLETracker::try_pause_scan_(uint32_t now) {
   }
   this->paused_ = pause;
   // A skipped pause waits for the end of the next scan part.
-  this->pause_phase_end_ = now + vary_scan_pause_time(pause ? ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS
-                                                            : ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
+  uint32_t phase = vary_scan_pause_time(pause ? ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS
+                                              : ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
+  if (pause) {
+    // End the pause no later than the scan period, so on_scan_end comes on time.
+    const uint32_t elapsed_ms = now - this->scan_period_start_;
+    const uint32_t period_ms = this->scan_duration_ * 1000;
+    phase = std::min(phase, elapsed_ms < period_ms ? period_ms - elapsed_ms : 0);
+  }
+  this->pause_phase_end_ = now + phase;
 }
 #endif
 
