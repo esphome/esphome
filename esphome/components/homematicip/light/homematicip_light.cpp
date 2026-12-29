@@ -16,8 +16,11 @@ void HomematicIPLight::update_state(light::LightState * /*state*/) {
 }
 
 void HomematicIPLight::write_state(light::LightState *state) {
-  if (this->has_command_)
-    set_relay(this->device_, state->remote_values.is_on());
+  if (!this->has_command_)
+    return;
+  bool is_on;
+  state->current_values_as_binary(&is_on);
+  set_relay(this->device_, is_on);
 }
 
 bool HomematicIPLight::on_status(const Status &status) {

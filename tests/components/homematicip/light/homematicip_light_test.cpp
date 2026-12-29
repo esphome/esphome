@@ -208,5 +208,15 @@ TEST_F(LightTest, IsOffAfterALostCommandToAnUnknownLamp) {
   EXPECT_FALSE(this->is_on_());
 }
 
+TEST_F(LightTest, SwitchesAlsoWithoutPublishing) {
+  this->pair_(this->lamp_);
+  for (const bool state : {true, false}) {
+    this->state_->make_call().set_state(state).set_publish(false).perform();
+    this->run_(1000);
+    EXPECT_EQ(this->lamp_.relay, state);
+  }
+  EXPECT_EQ(this->lamp_.commands, 2);
+}
+
 }  // namespace esphome::homematicip::testing
 #endif  // USE_HOST
