@@ -1,4 +1,5 @@
 #include "dallas_temp.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -39,6 +40,10 @@ uint16_t DallasTemperatureSensor::millis_to_wait_for_conversion_() const {
   }
 }
 
+uint8_t DallasTemperatureSensor::sensor_resolution_() const {
+  return 9 + ((this->scratch_pad_[4] & RESOLUTION_MASK) >> 5);
+}
+
 void DallasTemperatureSensor::dump_config() {
   ESP_LOGCONFIG(TAG, "Dallas Temperature Sensor:");
   if (this->address_ == 0) {
@@ -62,16 +67,17 @@ void DallasTemperatureSensor::update() {
              format_hex_prefixed_to(address_buf, this->address_));
   }
 
-  if (this->configured_) {
-    this->start_conversion_();
-    return;
-  }
-  // The sensor did not answer in setup()
-  if (!this->configure_()) {
+  // Not configured if the sensor did not answer in setup() or lost its resolution
+  if (!this->configured_ && !this->configure_()) {
     this->publish_state(NAN);
     return;
   }
-  this->set_timeout(CONVERSION_TIMEOUT_ID, EEPROM_WRITE_MS, [this] { this->start_conversion_(); });
+  const uint32_t since_copy = millis() - this->copy_started_ms_;
+  if (since_copy < EEPROM_WRITE_MS) {
+    this->set_timeout(CONVERSION_TIMEOUT_ID, EEPROM_WRITE_MS - since_copy, [this] { this->start_conversion_(); });
+  } else {
+    this->start_conversion_();
+  }
 }
 
 void DallasTemperatureSensor::start_conversion_() {
@@ -83,6 +89,16 @@ void DallasTemperatureSensor::start_conversion_() {
     if (!this->read_scratch_pad_() || !this->check_scratch_pad_()) {
       this->publish_state(NAN);
       return;
+    }
+    if ((this->address_ & 0xff) != DALLAS_MODEL_DS18S20 && this->sensor_resolution_() != this->resolution_) {
+      // Lost with the power, or changed by set_resolution()
+      this->configured_ = false;
+      if (this->sensor_resolution_() > this->resolution_) {
+        // The conversion takes longer than the time we waited
+        this->status_set_warning(LOG_STR("resolution differs"));
+        this->publish_state(NAN);
+        return;
+      }
     }
 
     float tempc = this->get_temp_c_();
@@ -138,7 +154,7 @@ bool DallasTemperatureSensor::configure_() {
   }
 
   // Only the resolution bits, the other ones differ between models
-  if (((this->scratch_pad_[4] ^ res) & RESOLUTION_MASK) != 0) {
+  if (this->sensor_resolution_() != this->resolution_) {
     if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
       this->status_set_warning(LOG_STR("setting resolution failed"));
       return false;
@@ -147,14 +163,15 @@ bool DallasTemperatureSensor::configure_() {
     this->bus_->write8(this->scratch_pad_[3]);  // low alarm temp
     this->bus_->write8(res);
 
-    this->store_pending_ = true;
+    // Only once per boot, the EEPROM would wear out if the sensor loses its resolution again and again
+    this->store_pending_ = this->copy_started_ms_ == 0;
 
     // The bus does not report a lost write
     if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
       return false;
-    if (((this->scratch_pad_[4] ^ res) & RESOLUTION_MASK) != 0) {
+    if (this->sensor_resolution_() != this->resolution_) {
       // It can still measure, but it needs the time for its own resolution
-      this->resolution_ = 9 + ((this->scratch_pad_[4] & RESOLUTION_MASK) >> 5);
+      this->resolution_ = this->sensor_resolution_();
       ESP_LOGW(TAG, "'%s': The sensor did not accept the resolution, using %u bits", LOG_STR_ARG(this->get_log_name()),
                this->resolution_);
       this->store_pending_ = false;
@@ -167,6 +184,7 @@ bool DallasTemperatureSensor::configure_() {
       this->status_set_warning(LOG_STR("storing resolution failed"));
       return false;
     }
+    this->copy_started_ms_ = millis();
     this->store_pending_ = false;
   }
   this->configured_ = true;
@@ -206,7 +224,7 @@ float DallasTemperatureSensor::get_temp_c_() {
     ESP_LOGD(TAG, "dropping invalid reading 0x07FF");
     return NAN;
   }
-  switch (this->resolution_) {
+  switch (this->sensor_resolution_()) {
     case 9:
       temp &= 0xfff8;
       break;

@@ -18,12 +18,15 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
  protected:
   uint8_t resolution_;
   uint8_t scratch_pad_[9] = {0};
+  uint32_t copy_started_ms_{0};  ///< Start of the copy to the EEPROM, 0 if there was none
   bool configured_{false};
   bool store_pending_{false};  ///< The resolution was written, but not copied to the EEPROM yet
 
   /// Get the number of milliseconds we have to wait for the conversion phase.
   uint16_t millis_to_wait_for_conversion_() const;
-  /// Set the resolution, once per boot and as soon as the sensor answers. Returns false to try again.
+  /// Get the resolution from the scratch pad that was read last.
+  uint8_t sensor_resolution_() const;
+  /// Set the resolution, as soon as the sensor answers and again if it was lost. Returns false to try again.
   bool configure_();
   void start_conversion_();
   bool read_scratch_pad_();

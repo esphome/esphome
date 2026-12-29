@@ -16,6 +16,7 @@ namespace esphome::dallas_temp::testing {
 
 static constexpr uint32_t SEARCH_INTERVAL_MS = 30000;  // Mirrors the bus
 static constexpr uint32_t WAIT_9_BIT_MS = 94;
+static constexpr uint32_t WAIT_10_BIT_MS = 188;
 static constexpr uint32_t WAIT_12_BIT_MS = 750;
 static constexpr uint32_t EEPROM_WAIT_MS = 20;
 
@@ -28,6 +29,7 @@ struct FakeDS18B20 {
   uint64_t address;
   int16_t raw;
   uint8_t config{0x7F};  // 12 bits, as delivered
+  uint8_t eeprom_config{0x7F};
   unsigned conversions{0};
   unsigned eeprom_writes{0};
   uint8_t writable{0xFF};  ///< Bits of the configuration that a write changes
@@ -123,6 +125,7 @@ class FakeBus final : public one_wire::OneWireBus {
     }
     if (command == 0x48) {
       this->selected_->eeprom_writes++;
+      this->selected_->eeprom_config = this->selected_->config;
       this->selected_->eeprom_start_ms = millis();
     }
     if (command == 0xBE)
@@ -139,9 +142,9 @@ class FakeBus final : public one_wire::OneWireBus {
 
 class TestSensor {
  public:
-  explicit TestSensor(FakeBus &bus) {
+  explicit TestSensor(FakeBus &bus, uint8_t resolution = 9) {
     this->sensor.set_one_wire_bus(&bus);
-    this->sensor.set_resolution(9);
+    this->sensor.set_resolution(resolution);
     this->sensor.add_on_state_callback([this](float) { this->publications++; });
   }
   ~TestSensor() {
@@ -259,6 +262,83 @@ TEST_F(LateSensor, ResolutionIsStoredAfterTheCopyFailed) {
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_FALSE(sensor.sensor.status_has_warning());
   EXPECT_EQ(this->a_.eeprom_writes, 1u);
+}
+
+// Another sensor answers the bus reset, so the lost copy is not noticed at first. After the time for 9 bits, a sensor
+// that is back at 12 bits still holds the previous value.
+TEST_F(LateSensor, ResolutionIsSetAgainAfterThePowerWasLost) {
+  this->a_.present = this->b_.present = true;
+  this->a_.resets_until_lost = 1;
+  TestSensor sensor(this->bus_);
+  sensor.sensor.set_address(this->a_.address);
+  this->boot_({&sensor});
+  EXPECT_EQ(this->a_.eeprom_writes, 0u);
+  this->a_.present = true;
+  this->a_.config = this->a_.eeprom_config;
+  this->cycle_({&sensor});
+  EXPECT_EQ(sensor.publications, 1u);
+  EXPECT_TRUE(std::isnan(sensor.sensor.state));
+  EXPECT_TRUE(sensor.sensor.status_has_warning());
+  this->cycle_({&sensor});
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+  EXPECT_FALSE(sensor.sensor.status_has_warning());
+  EXPECT_EQ(this->a_.config, 0x1F);
+  EXPECT_EQ(this->a_.eeprom_writes, 0u);
+}
+
+// It converts faster than expected, so the value is valid. The low bits are undefined at 9 bits.
+TEST_F(LateSensor, LowerResolutionAfterThePowerWasLostStillGivesAValue) {
+  this->a_.present = true;
+  this->a_.raw |= 0x07;
+  TestSensor sensor(this->bus_, 10);
+  this->boot_({&sensor});
+  this->a_.config = 0x1F;
+  this->cycle_({&sensor});
+  delay(WAIT_10_BIT_MS - WAIT_9_BIT_MS);
+  App.scheduler.call(millis());
+  EXPECT_EQ(sensor.publications, 1u);
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+  this->cycle_({&sensor});
+  EXPECT_EQ(this->a_.config, 0x3F);
+}
+
+// The EEPROM wears out
+TEST_F(LateSensor, ResolutionIsStoredOnlyOnceIfItIsLostAgainAndAgain) {
+  this->a_.present = true;
+  TestSensor sensor(this->bus_);
+  this->boot_({&sensor});
+  for (int i = 0; i < 3; i++) {
+    this->a_.config = 0x7F;
+    this->cycle_({&sensor});
+    EXPECT_TRUE(std::isnan(sensor.sensor.state));
+    this->cycle_({&sensor});
+    EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+    EXPECT_EQ(this->a_.config, 0x1F);
+  }
+  EXPECT_EQ(this->a_.eeprom_writes, 1u);
+}
+
+TEST_F(LateSensor, UpdateRightAfterSetupWaitsForTheEeprom) {
+  this->a_.present = true;
+  TestSensor sensor(this->bus_);
+  this->boot_({&sensor});
+  EXPECT_EQ(this->a_.eeprom_writes, 1u);
+  this->cycle_({&sensor});
+  EXPECT_EQ(this->a_.disturbed_eeprom, 0u);
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+}
+
+TEST_F(LateSensor, SecondUpdateWaitsForTheEeprom) {
+  TestSensor sensor(this->bus_);
+  sensor.sensor.set_address(this->a_.address);
+  this->boot_({&sensor});
+  this->a_.present = true;
+  sensor.sensor.update();
+  EXPECT_EQ(this->a_.eeprom_writes, 1u);
+  this->cycle_({&sensor});
+  EXPECT_EQ(this->a_.disturbed_eeprom, 0u);
+  EXPECT_EQ(this->a_.conversions, 1u);
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
 }
 
 // Such a sensor converts at its own resolution. After the time for 9 bits it still holds the previous value.
