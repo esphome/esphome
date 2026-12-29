@@ -9,7 +9,8 @@
 
 namespace esphome::binary_sensor::testing {
 
-// The long press waits on the real millis(), so every wait is at least 50 ms away from a threshold
+// The long press waits on millis(), which also moves on while a test runs, so every wait is at least 50 ms away from a
+// threshold
 static constexpr uint32_t LONG_PRESS_MS = 100;
 static constexpr uint32_t SHORT_MIN_MS = 20;
 

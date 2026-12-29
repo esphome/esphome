@@ -21,6 +21,8 @@ from esphome.components.const import (
     CONF_SHAPING,
     CONF_SPREADING_FACTOR,
     CONF_SYNC_VALUE,
+    CONF_TCXO_DELAY,
+    CONF_TCXO_VOLTAGE,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY, CONF_IRQ_PIN
@@ -43,8 +45,6 @@ CONF_CRC_INITIAL = "crc_initial"
 CONF_IRQ_DIO = "irq_dio"
 CONF_REGULATOR = "regulator"
 CONF_RX_BOOST = "rx_boost"
-CONF_TCXO_VOLTAGE = "tcxo_voltage"
-CONF_TCXO_DELAY = "tcxo_delay"
 CONF_WHITENING_ENABLE = "whitening_enable"
 CONF_WHITENING_INITIAL = "whitening_initial"
 
