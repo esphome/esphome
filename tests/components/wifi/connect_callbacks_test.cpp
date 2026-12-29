@@ -90,6 +90,17 @@ TEST_P(WiFiConnectCallbacksTest, DisconnectFiresOnceWhileDisconnected) {
   EXPECT_EQ(connects_fired, this->expected_(1));
 }
 
+TEST_P(WiFiConnectCallbacksTest, DisableEndsTheConnectionAtOnce) {
+  this->connect_();
+
+  // The driver has not reported the disconnect yet, as right after wifi.configure's disable()
+  this->wifi_.disable();
+  EXPECT_FALSE(this->wifi_.is_connected());
+
+  this->loop_();
+  EXPECT_EQ(disconnects_fired, this->expected_(1));
+}
+
 TEST_P(WiFiConnectCallbacksTest, NothingFiresWithoutAConnection) {
   this->wifi_.add_sta(make_ap("home"));
   this->loop_();
