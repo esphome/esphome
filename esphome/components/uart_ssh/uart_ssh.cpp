@@ -691,11 +691,14 @@ void UartSsh::loop() {
   }
   // Only once suspended: the task may still be on its way there, and deleting it there could leave a lock held.
   bool done = false;
-  if (this->task_done_.load(std::memory_order_acquire)) {
+  bool ending = this->task_done_.load(std::memory_order_acquire);
+  if (ending) {
     done = eTaskGetState(this->task_) == eSuspended;
-    // Its wake may already be used up: come back soon rather than after a whole loop interval.
-    if (!done)
-      App.wake_loop_threadsafe();
+#if CONFIG_FREERTOS_UNICORE
+    // At idle priority it would get no time to reach its suspend while this loop runs.
+    if (!done && uxTaskPriorityGet(this->task_) != HANDSHAKE_TASK_PRIORITY)
+      vTaskPrioritySet(this->task_, HANDSHAKE_TASK_PRIORITY);
+#endif
   }
   if (!this->opened_ && this->session_open_.load(std::memory_order_acquire)) {
     // All of it, not one pass's worth: anything left over would reach the client as old output.
@@ -709,7 +712,7 @@ void UartSsh::loop() {
   if (this->opened_) {
 #if CONFIG_FREERTOS_UNICORE
     // Set from here: at idle priority the task gets no time from a main loop held fast, so it could not raise itself.
-    if (!this->task_done_.load(std::memory_order_relaxed)) {
+    if (!ending) {
       UBaseType_t priority =
           HighFrequencyLoopRequester::is_high_frequency() ? HANDSHAKE_TASK_PRIORITY : SESSION_TASK_PRIORITY;
       if (uxTaskPriorityGet(this->task_) != priority)
