@@ -25,8 +25,6 @@ from zeroconf import ServiceStateChange
 from esphome import __main__ as main, platform_hooks, yaml_util
 from esphome.__main__ import (
     Purpose,
-    _get_configured_xtal_freq,
-    _make_crystal_freq_callback,
     _read_ota_key,
     _redact_substitutions,
     _resolve_network_devices,
@@ -67,13 +65,17 @@ from esphome.__main__ import (
     run_miniterm,
     show_logs,
     upload_program,
-    upload_using_esptool,
-    upload_using_picotool,
-    upload_using_platformio,
     write_cpp,
 )
 from esphome.address_cache import AddressCache
 from esphome.bundle import BUNDLE_EXTENSION, BundleFile, BundleResult
+from esphome.cli.upload import (
+    _get_configured_xtal_freq,
+    _make_crystal_freq_callback,
+    upload_using_esptool,
+    upload_using_picotool,
+    upload_using_platformio,
+)
 from esphome.components import esp32, esp8266, mqtt
 from esphome.components.esp32 import (
     KEY_ESP32,
@@ -232,14 +234,14 @@ def mock_wait_for_serial_port() -> Generator[Mock]:
 @pytest.fixture
 def mock_upload_using_platformio() -> Generator[Mock]:
     """Mock upload_using_platformio for testing."""
-    with patch("esphome.__main__.upload_using_platformio") as mock:
+    with patch("esphome.cli.upload.upload_using_platformio") as mock:
         yield mock
 
 
 @pytest.fixture
 def mock_upload_using_picotool() -> Generator[Mock]:
     """Mock upload_using_picotool for testing."""
-    with patch("esphome.__main__.upload_using_picotool") as mock:
+    with patch("esphome.cli.upload.upload_using_picotool") as mock:
         yield mock
 
 
@@ -299,7 +301,10 @@ def mock_has_mqtt_logging() -> Generator[Mock]:
 @pytest.fixture
 def mock_run_external_process() -> Generator[Mock]:
     """Mock run_external_process for testing."""
-    with patch("esphome.__main__.run_external_process") as mock:
+    with (
+        patch("esphome.__main__.run_external_process") as mock,
+        patch("esphome.cli.upload.run_external_process", mock),
+    ):
         mock.return_value = 0  # Default to success
         yield mock
 
@@ -307,7 +312,7 @@ def mock_run_external_process() -> Generator[Mock]:
 @pytest.fixture
 def mock_run_external_command_main() -> Generator[Mock]:
     """Mock run_external_command in __main__ module (different from platformio toolchain)."""
-    with patch("esphome.__main__.run_external_command") as mock:
+    with patch("esphome.cli.upload.run_external_command") as mock:
         mock.return_value = 0  # Default to success
         yield mock
 
@@ -2519,7 +2524,7 @@ def test_upload_program_serial_ignores_prompted_key(
 
     config = {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]}
     with (
-        patch("esphome.__main__.check_permissions"),
+        patch("esphome.cli.upload.check_permissions"),
         caplog.at_level(logging.WARNING),
     ):
         exit_code, _ = upload_program(config, MockArgs(ota_key="key"), ["/dev/ttyUSB0"])
@@ -3107,7 +3112,7 @@ def test_upload_program_ota_partition_table_mqttip(
     args = MockArgs(file=str(partition_file), partition_table=True)
 
     with patch(
-        "esphome.__main__._resolve_network_devices", return_value=["192.168.1.100"]
+        "esphome.cli.upload._resolve_network_devices", return_value=["192.168.1.100"]
     ):
         exit_code, host = upload_program(config, args, ["MQTTIP"])
 

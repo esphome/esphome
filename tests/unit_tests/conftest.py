@@ -100,21 +100,27 @@ def setup_core(tmp_path: Path) -> Path:
 @pytest.fixture
 def mock_check_permissions() -> Generator[Mock]:
     """Mock check_permissions for testing."""
-    with patch("esphome.__main__.check_permissions") as mock:
+    with (
+        patch("esphome.__main__.check_permissions") as mock,
+        patch("esphome.cli.upload.check_permissions", mock),
+    ):
         yield mock
 
 
 @pytest.fixture
 def mock_upload_using_esptool() -> Generator[Mock]:
     """Mock upload_using_esptool for testing."""
-    with patch("esphome.__main__.upload_using_esptool") as mock:
+    with patch("esphome.cli.upload.upload_using_esptool") as mock:
         yield mock
 
 
 @pytest.fixture
 def mock_get_port_type() -> Generator[Mock]:
     """Mock get_port_type for testing."""
-    with patch("esphome.__main__.get_port_type") as mock:
+    with (
+        patch("esphome.__main__.get_port_type") as mock,
+        patch("esphome.cli.upload.get_port_type", mock),
+    ):
         yield mock
 
 

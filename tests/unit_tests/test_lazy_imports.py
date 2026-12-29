@@ -59,7 +59,11 @@ CACHE_HIT_HEAVY_MODULES = ("esphome.yaml_util", "yaml")
 
 # The OTA upload code and the image checks it uses load only for an upload,
 # never from a bare ``import esphome.__main__``.
-UPLOAD_HEAVY_MODULES = ("esphome.cli.ota_upload", "esphome.ota_image")
+UPLOAD_HEAVY_MODULES = (
+    "esphome.cli.ota_upload",
+    "esphome.cli.upload",
+    "esphome.ota_image",
+)
 
 # Stdlib modules deferred out of the dispatch fast path: a cache-hit
 # upload/logs run never writes a file (tempfile), spawns a process
