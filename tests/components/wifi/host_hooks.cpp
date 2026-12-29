@@ -62,6 +62,7 @@ WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return ho
 // Only completed scans deliver results, as a platform scan-done callback would.
 bool WiFiComponent::wifi_scan_start_(bool passive) {
   host_hooks.scans++;
+  host_hooks.scan_full = this->needs_full_scan_results_();
   this->scan_done_ = false;
   if (!host_hooks.scan_start_ok)
     return false;

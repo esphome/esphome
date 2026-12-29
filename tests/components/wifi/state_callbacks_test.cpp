@@ -238,6 +238,19 @@ TEST_F(WiFiStateCallbacksTest, ScanSendsTheResults) {
   }
 }
 
+TEST_F(WiFiStateCallbacksTest, FullScanResultsAreFreedOnConnect) {
+  this->wifi_.set_full_scan_results(true);
+  this->start_joining_();
+  EXPECT_TRUE(host_hooks.scan_full);
+  EXPECT_FALSE(this->wifi_.get_scan_result().empty());
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->loop_();
+
+  ASSERT_TRUE(this->wifi_.is_connected());
+  EXPECT_TRUE(this->wifi_.get_scan_result().empty());
+}
+
 TEST_F(WiFiStateCallbacksTest, RefusedScanAndPendingRetryDoNotSendResults) {
   this->wifi_.add_sta(make_ap("home"));
   host_hooks.scan_results = {make_result("home", BSSID_A)};

@@ -12,6 +12,8 @@ struct HostHooks {
   /// What the next scan finds.
   std::vector<WiFiScanResult> scan_results;
   int scans{0};
+  /// Whether the last scan was to report every network, not only the configured ones.
+  bool scan_full{false};
   /// What the next scan start returns.
   bool scan_start_ok{true};
   /// Whether a scan that starts also finishes at once.

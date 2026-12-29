@@ -16,7 +16,7 @@ def test_every_subscriber_gets_a_slot(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    generate_main(component_config_path("listener_counts.yaml"))
+    main_cpp = generate_main(component_config_path("listener_counts.yaml"))
     defines = {d.name for d in CORE.defines}
     # ssid, bssid, wifi_signal and the channel sensor follow connect state
     assert get_define_value("ESPHOME_WIFI_CONNECT_STATE_LISTENERS") == "4"
@@ -30,6 +30,10 @@ def test_every_subscriber_gets_a_slot(
         "USE_WIFI_SCAN_RESULTS_LISTENERS",
         "USE_WIFI_POWER_SAVE_LISTENERS",
     } <= defines
+    # The first scan starts before wifi_info registers, so code generation asks for full scans;
+    # wifi_info publishes from the callback, so nothing keeps the results after connecting
+    assert "set_full_scan_results(true)" in main_cpp
+    assert "set_keep_scan_results" not in main_cpp
 
 
 @pytest.mark.parametrize(

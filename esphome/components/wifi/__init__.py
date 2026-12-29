@@ -1228,6 +1228,7 @@ for _name, _call in (
     )
 
 
+FULL_SCAN_RESULTS_KEY = "wifi_full_scan_results"
 KEEP_SCAN_RESULTS_KEY = "wifi_keep_scan_results"
 RUNTIME_POWER_SAVE_KEY = "wifi_runtime_power_save"
 POWER_SAVE_OFF_REASONS_KEY = "wifi_power_save_off_reasons"
@@ -1345,7 +1346,12 @@ def request_ip_state_listener() -> None:
 
 
 def request_scan_results_listener() -> None:
-    """Reserve a scan results callback slot; call once per callback from to_code."""
+    """Reserve a scan results callback slot; call once per callback from to_code.
+
+    The callback gets every network found; call request_wifi_scan_results() too if the
+    results are read after connecting.
+    """
+    CORE.data[FULL_SCAN_RESULTS_KEY] = True
     cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")
     _request_scan_results_slot()
 
@@ -1421,6 +1427,10 @@ async def final_step():
     if CORE.data.get(KEEP_SCAN_RESULTS_KEY, False):
         cg.add(
             cg.RawExpression("wifi::global_wifi_component->set_keep_scan_results(true)")
+        )
+    elif CORE.data.get(FULL_SCAN_RESULTS_KEY, False):
+        cg.add(
+            cg.RawExpression("wifi::global_wifi_component->set_full_scan_results(true)")
         )
     if CORE.data.get(RUNTIME_POWER_SAVE_KEY, False):
         cg.add_define("USE_WIFI_RUNTIME_POWER_SAVE")

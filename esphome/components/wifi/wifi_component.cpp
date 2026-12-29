@@ -501,9 +501,8 @@ bool WiFiComponent::ssid_was_seen_in_scan_(const CompactString &ssid) const {
 }
 
 bool WiFiComponent::needs_full_scan_results_() const {
-  // Components that require full scan results (for example, scan result listeners)
-  // are expected to call request_wifi_scan_results(), which sets keep_scan_results_.
-  if (this->keep_scan_results_) {
+  // Set by code generation, as the first scan starts before any listener registers
+  if (this->full_scan_results_ || this->keep_scan_results_) {
     return true;
   }
 
