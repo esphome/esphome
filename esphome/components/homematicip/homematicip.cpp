@@ -154,7 +154,7 @@ void HomematicIP::setup() {
         this->receive_(data.as_span());  // Final validation allows no layers, which would add other parts
       });
   for (Device *device : this->devices_) {
-    for (Setting *setting = device->settings_; setting != nullptr; setting = setting->next_)
+    for (Setting *setting = device->first_setting_(); setting != nullptr; setting = setting->next_)
       setting->setup_();
     device->request_(Task::TASK_STATUS);
   }
@@ -218,7 +218,7 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
                static_cast<uint8_t>((time.is_dst ? 2 : 1) << 6 | time.hour),
                time.minute,
                time.second};
-  } else if (task == Task::TASK_SETTING) {
+  } else if (HAS_SETTINGS && task == Task::TASK_SETTING) {
     if (device.setting_step_ == 0) {
       device.sent_setting_ = device.pending_setting_();
       device.sent_value_ = device.sent_setting_->stored_.wanted;
@@ -393,7 +393,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
   const bool is_paired = this->pairing_.device == &device && counter >= this->pairing_.counter;
   if (is_paired || confirms_pairing(frame)) {  // The confirmation may be lost
     // It was reset
-    for (Setting *setting = device.settings_; setting != nullptr; setting = setting->next_)
+    for (Setting *setting = device.first_setting_(); setting != nullptr; setting = setting->next_)
       setting->reset_();
     device.setting_step_ = 0;
     if (is_paired) {
@@ -484,13 +484,14 @@ Device &HomematicIP::release_exchange_(bool repeat) {
 
 void HomematicIP::finish_exchange_(bool accepted) {
   Device &device = this->release_exchange_(false);
-  if (this->exchange_.task == Task::TASK_SETTING)
+  const bool is_setting = HAS_SETTINGS && this->exchange_.task == Task::TASK_SETTING;
+  if (is_setting)
     this->finish_setting_step_(device, accepted);
   // Only after everything. A device that replies, but never does what it is told, must not get the command forever.
   if (device.requested_ == 0)
     device.failures_ = 0;
   if (!accepted)
-    this->report_failure_(device, LOG_STR("it refused a request"));
+    this->report_failure_(device, is_setting ? LOG_STR("it refused a setting") : LOG_STR("it refused a request"));
 }
 
 void HomematicIP::finish_setting_step_(Device &device, bool accepted) {

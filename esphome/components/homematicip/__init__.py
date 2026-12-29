@@ -120,6 +120,7 @@ def get_setting(device: cg.MockObj, key: str) -> cg.MockObj:
     name = f"{device}_{key}_setting"
     if name not in settings:
         preferences.reserve_preferences(1, 10, in_flash=True)
+        cg.add_define("USE_HOMEMATICIP_SETTINGS")
         setting_id = ID(name, is_declaration=True, type=Setting)
         settings[name] = cg.new_Pvariable(setting_id, device, *SETTINGS[key])
     return settings[name]

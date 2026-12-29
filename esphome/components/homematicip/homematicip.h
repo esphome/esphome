@@ -45,6 +45,12 @@ struct Status {
   bool is_answer;
 };
 
+#ifdef USE_HOMEMATICIP_SETTINGS
+static constexpr bool HAS_SETTINGS = true;
+#else
+static constexpr bool HAS_SETTINGS = false;  // Leaves out the code that sends them
+#endif
+
 class Device;
 
 /// A value of one or two bytes that a device keeps in its memory, such as whether its buttons are locked. The device
@@ -108,8 +114,9 @@ class Device final {
  protected:
   friend class HomematicIP;
   friend class Setting;
+  Setting *first_setting_() const { return HAS_SETTINGS ? this->settings_ : nullptr; }
   Setting *pending_setting_() const {
-    Setting *setting = this->settings_;
+    Setting *setting = this->first_setting_();
     while (setting != nullptr && !setting->stored_.is_pending)
       setting = setting->next_;
     return setting;
