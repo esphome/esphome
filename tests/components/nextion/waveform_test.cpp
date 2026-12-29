@@ -12,6 +12,11 @@ class NextionWaveform : public NextionTest {
 
   /// The display is ready for the waveform values
   void send_ready_for_data_() { this->uart_.send_from_display("\xFE"); }
+  /// The display is ready for the waveform values, and reports right after them that it has them all
+  void send_ready_and_done_() {
+    this->send_ready_for_data_();
+    this->uart_.send_from_display("\xFD");
+  }
 
   WaveformSensor waveform_{0};
   WaveformSensor other_waveform_{1};
@@ -59,22 +64,63 @@ TEST_F(NextionWaveform, CommandsFollowAfterInvalidWaveform) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", "vis b0,1"}));
 }
 
-// The display reports with 0xFD that it has all values. By then the next addt is out, and it does not go out again.
-TEST_F(NextionWaveform, TransferDoneDoesNotRepeatTheNextAddt) {
+// The display reports with 0xFD that it has all values. The next addt waits for it: on ESP8266, sending while the 0xFD
+// comes in can damage it. It goes out once.
+TEST_F(NextionWaveform, NextAddtWaitsForTransferDone) {
   this->waveform_.add_value(20);
   this->other_waveform_.add_value(40);
   this->loop_at_(2000);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
 
-  // The value 20 goes out, and the second addt right behind it
+  // The value 20 goes out, and the second addt waits
   this->send_ready_for_data_();
   this->loop_at_(2010);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,1,1"}));
+  this->loop_at_(2500);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
 
   this->uart_.send_from_display("\xFD");
-  this->loop_at_(2020);
+  this->loop_at_(2510);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,1,1"}));
+  this->loop_at_(2520);
   EXPECT_EQ(this->uart_.commands.size(), 2u);
+}
+
+// Without 0xFD the next addt goes out 1 s after the values
+TEST_F(NextionWaveform, NextAddtGoesOutWithoutTransferDoneAfter1s) {
+  this->waveform_.add_value(20);
+  this->other_waveform_.add_value(40);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  this->loop_at_(3000);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+
+  this->loop_at_(3010);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,1,1"}));
+}
+
+// On ESP8266 the 0xFD can lose some of its 0xFF when a byte goes out while it comes in, and then the 0xFE of the next
+// addt follows it in the same message. That 0xFE is taken, the values go out, and the next command is not eaten.
+TEST_F(NextionWaveform, ReadyAfterDamagedTransferDoneIsTaken) {
+  this->waveform_.add_value(20);
+  this->other_waveform_.add_value(40);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  this->loop_at_(3010);
+  ASSERT_EQ(this->uart_.commands.back(), std::string{20} + "addt 1,1,1");
+
+  // FD FF FF FE FF FF FF: one 0xFF of the 0xFD is lost
+  this->uart_.send_from_display(std::string("\xFD\xFF\xFF\xFE", 4));
+  this->loop_at_(3020);
+  this->nextion_.send_command("vis b0,1");
+  EXPECT_EQ(this->uart_.commands.back(), std::string{40} + "vis b0,1");
 }
 
 // A second addt would end up where the display expects the values, so the addt goes out once. Without 0xFE its entry is
@@ -322,7 +368,7 @@ TEST_F(NextionWaveform, ValuesBeyond255GetTheirOwnAddt) {
 
   this->loop_at_(2010);
   EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
-  this->send_ready_for_data_();
+  this->send_ready_and_done_();
   this->loop_at_(2020);
   EXPECT_EQ(this->uart_.commands.back(), std::string(200, 20) + std::string(55, 40) + "addt 1,0,45");
 }
@@ -348,13 +394,13 @@ TEST_F(NextionWaveform, ValuesAddedWhileAddtIsOutNeedOneEntry) {
   third.add_value(60);
   this->nextion_.add_addt_command_to_queue(&third);
 
-  this->send_ready_for_data_();
+  this->send_ready_and_done_();
   this->loop_at_(2020);
   EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,0,2");
-  this->send_ready_for_data_();
+  this->send_ready_and_done_();
   this->loop_at_(2030);
   EXPECT_EQ(this->uart_.commands.back(), std::string("\x1E\x28") + "addt 1,1,1");
-  this->send_ready_for_data_();
+  this->send_ready_and_done_();
   this->loop_at_(2040);
   EXPECT_EQ(this->uart_.commands.back(), std::string("\x32") + "addt 1,2,1");
 }
@@ -377,7 +423,7 @@ TEST_F(NextionWaveform, DroppedAddtLeavesAnEntryForTheValuesAddedMeanwhile) {
   this->loop_at_(3010);
   this->loop_at_(3020);
   EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
-  this->send_ready_for_data_();
+  this->send_ready_and_done_();
   this->loop_at_(3030);
   EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,0,45");
 }
@@ -408,7 +454,7 @@ TEST_F(NextionWaveform, ValueAddedDuringHandshakeWaitsForTheNextAddt) {
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
 
-  this->send_ready_for_data_();
+  this->send_ready_and_done_();
   this->loop_at_(2010);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,0,1"}));
 

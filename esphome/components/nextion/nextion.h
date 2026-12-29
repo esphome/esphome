@@ -1510,11 +1510,13 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   }
 
 #ifdef USE_NEXTION_WAVEFORM
-  /// When an answer from the display last removed an entry from nextion_queue_
+  /// When an answer from the display last removed an entry from nextion_queue_, or the waveform values last went out
   uint32_t last_answer_time_{0};
 
   /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS
   bool must_wait_for_waveform_();
+  /// The display sent 0xFE: the values the addt announced go out
+  void send_waveform_values_();
 
   /// How many values the entries of this sensor that wait in waveform_queue_ can announce, 255 each
   size_t waiting_addt_capacity_(const NextionComponentBase *component) const;
@@ -1575,7 +1577,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
     uint8_t pacer_wake_planned_ : 1;        ///< A timeout to send held-back commands is planned, see plan_pacer_wake_()
-    uint8_t reserved_ : 1;                  ///< Reserved bit for a future flag addition
+    uint8_t waveform_done_pending_ : 1;     ///< Waveform values went out and their 0xFD has not come yet
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
 
   /// Sends bkcmd=3 and the configured brightness, wake-up page, touch timeout and wake on touch, and the start page

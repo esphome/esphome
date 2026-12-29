@@ -840,6 +840,10 @@ void Nextion::process_nextion_commands_() {
     }
 
     const uint8_t nextion_event = this->command_data_[0];
+#if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
+    // The 0xFD comes right after the values, so any message is past it, even if the 0xFD itself was lost
+    this->connection_state_.waveform_done_pending_ = false;
+#endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
 
     to_process_length -= 1;
     to_process = this->command_data_.substr(1, to_process_length);
@@ -1187,6 +1191,13 @@ void Nextion::process_nextion_commands_() {
       case 0xFD: {  // data transparent transmit finished
         ESP_LOGVV(TAG, "Data transmit done");
 #ifdef USE_NEXTION_WAVEFORM
+        // On ESP8266 a byte sent while the 0xFD comes in can cost some of its 0xFF, and then it swallows the 0xFE that
+        // follows it
+        if (!to_process.empty() && static_cast<uint8_t>(to_process.back()) == 0xFE &&
+            to_process.find_first_not_of('\xFF') == to_process.size() - 1) {
+          this->send_waveform_values_();
+          break;
+        }
         this->check_pending_waveform_();
 #endif  // USE_NEXTION_WAVEFORM
         break;
@@ -1194,27 +1205,7 @@ void Nextion::process_nextion_commands_() {
       case 0xFE: {  // data transparent transmit ready
         ESP_LOGVV(TAG, "Ready for transmit");
 #ifdef USE_NEXTION_WAVEFORM
-        if (this->waveform_queue_.empty()) {
-          ESP_LOGE(TAG, "No waveforms queued");
-          break;
-        }
-#ifdef USE_NEXTION_COMMAND_SPACING
-        if (!this->is_addt_sent_()) {
-          // It belongs to an addt whose entry is gone, not to the one that still waits at the front
-          ESP_LOGW(TAG, "Unexpected 0xFE ignored");
-          break;
-        }
-#endif  // USE_NEXTION_COMMAND_SPACING
-        auto &nb = this->waveform_queue_.front();
-        auto *component = nb->component;
-        // Exactly the count the addt announced: values added since then wait for the next addt
-        const size_t buffer_to_send = std::min<size_t>(this->addt_count_, component->get_wave_buffer_size());
-        this->write_array(component->get_wave_buffer().data(), static_cast<int>(buffer_to_send));
-        ESP_LOGN(TAG, "Send waveform: component id %d, waveform id %d, size %zu", component->get_component_id(),
-                 component->get_wave_channel_id(), buffer_to_send);
-        component->clear_wave_buffer(buffer_to_send);
-        this->release_queue_entry_(nb);
-        this->waveform_queue_.pop();
+        this->send_waveform_values_();
 #else   // USE_NEXTION_WAVEFORM
         ESP_LOGW(TAG, "Waveform transmit ready but waveform not enabled");
 #endif  // USE_NEXTION_WAVEFORM
@@ -1718,12 +1709,44 @@ void Nextion::add_addt_command_to_queue(NextionComponentBase *component) {
     this->check_pending_waveform_();
 }
 
+void Nextion::send_waveform_values_() {
+  if (this->waveform_queue_.empty()) {
+    ESP_LOGE(TAG, "No waveforms queued");
+    return;
+  }
+#ifdef USE_NEXTION_COMMAND_SPACING
+  if (!this->is_addt_sent_()) {
+    // It belongs to an addt whose entry is gone, not to the one that still waits at the front
+    ESP_LOGW(TAG, "Unexpected 0xFE ignored");
+    return;
+  }
+#endif  // USE_NEXTION_COMMAND_SPACING
+  auto &nb = this->waveform_queue_.front();
+  auto *component = nb->component;
+  // Exactly the count the addt announced: values added since then wait for the next addt
+  const size_t buffer_to_send = std::min<size_t>(this->addt_count_, component->get_wave_buffer_size());
+  this->write_array(component->get_wave_buffer().data(), static_cast<int>(buffer_to_send));
+  ESP_LOGN(TAG, "Send waveform: component id %d, waveform id %d, size %zu", component->get_component_id(),
+           component->get_wave_channel_id(), buffer_to_send);
+  component->clear_wave_buffer(buffer_to_send);
+  this->release_queue_entry_(nb);
+  this->waveform_queue_.pop();
+#ifdef USE_NEXTION_COMMAND_SPACING
+  this->connection_state_.waveform_done_pending_ = true;
+  this->last_answer_time_ = App.get_loop_component_start_time();
+#endif  // USE_NEXTION_COMMAND_SPACING
+}
+
 void Nextion::check_pending_waveform_() {
 #ifdef USE_NEXTION_COMMAND_SPACING
   // A second addt would land where the display expects the values, and one sent now would overtake waiting commands.
-  // With nothing waiting, every entry is a sent one, so the addt also waits behind 16 unanswered commands.
+  // With nothing waiting, every entry is a sent one, so the addt also waits behind 16 unanswered commands. The next
+  // addt also waits up to MAX_ANSWER_WAIT_MS for the 0xFD of the values sent before it: on ESP8266, sending while the
+  // 0xFD comes in can damage it so that it swallows the 0xFE of that addt.
   if (this->is_addt_sent_() || this->has_unsent_commands_() ||
-      (this->limits_unanswered_() && this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS))
+      (this->limits_unanswered_() && this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS) ||
+      (this->connection_state_.waveform_done_pending_ &&
+       App.get_loop_component_start_time() - this->last_answer_time_ < MAX_ANSWER_WAIT_MS))
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 
