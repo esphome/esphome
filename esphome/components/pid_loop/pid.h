@@ -44,6 +44,8 @@ class PID : public control_loop::ControlMethod {
   float get_kd() const { return this->kd_; }
   float get_derivative_filter() const { return this->tf_; }
   float get_tracking_time() const { return this->tt_; }
+  float get_output_min() const { return this->u_min_; }
+  float get_output_max() const { return this->u_max_; }
 
  protected:
   static constexpr float NO_LIMIT = std::numeric_limits<float>::infinity();

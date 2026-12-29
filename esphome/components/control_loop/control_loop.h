@@ -33,7 +33,9 @@ class ControlLoop : public PollingComponent {
   // the method in float) makes setup() fail; later calls are not checked.
   void set_configured_setpoint(float setpoint) { this->setpoint_ = setpoint; }
   void set_output_lowers(bool lowers) { this->lowers_ = lowers; }
-  void set_output_limits(float min_output, float max_output);
+  void set_output_limits(float min_output, float max_output) {
+    this->config_ok_ &= this->method_->set_output_limits(min_output, max_output);
+  }
   /// Output in FAULT; NAN (the default) holds the last output.
   void set_failure_output(float output) { this->failure_output_ = output; }
   void set_initial_output(float output) { this->initial_output_ = output; }
@@ -67,8 +69,6 @@ class ControlLoop : public PollingComponent {
   float setpoint_{NAN};
   float failure_output_{NAN};
   float initial_output_{0.0f};
-  float min_output_{0.0f};
-  float max_output_{1.0f};
   float measurement_{NAN};
   float output_value_{NAN};
   uint32_t sensor_timeout_ms_{0};  // 0: not configured

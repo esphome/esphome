@@ -24,12 +24,6 @@ static const LogString *loop_state_to_string(LoopState state) {
   return LoopStateStrings::get_log_str(static_cast<uint8_t>(state));
 }
 
-void ControlLoop::set_output_limits(float min_output, float max_output) {
-  this->min_output_ = min_output;
-  this->max_output_ = max_output;
-  this->config_ok_ &= this->method_->set_output_limits(min_output, max_output);
-}
-
 void ControlLoop::setup() {
   if (!this->config_ok_) {
     // The loop never runs, so the actuator keeps this value: the failure output, or the start output with "hold".
@@ -166,13 +160,12 @@ void ControlLoop::dump_config() {
   }
   ESP_LOGCONFIG(TAG,
                 "Control loop '%s %s':\n"
-                "  Output limits: %.1f%% .. %.1f%%\n"
                 "  Initial output: %.1f%%\n"
                 "  Failure output: %s\n"
                 "  Setpoint: %g\n"
                 "  Sensor timeout: %s",
-                LOG_STR_ARG(this->log_name_()), LOG_STR_ARG(this->direction_()), this->min_output_ * 100.0f,
-                this->max_output_ * 100.0f, this->initial_output_ * 100.0f, failure, this->setpoint_, timeout);
+                LOG_STR_ARG(this->log_name_()), LOG_STR_ARG(this->direction_()), this->initial_output_ * 100.0f,
+                failure, this->setpoint_, timeout);
   this->dump_method_config();
   LOG_UPDATE_INTERVAL(this);
   LOG_SENSOR("  ", "Sensor", this->sensor_);
