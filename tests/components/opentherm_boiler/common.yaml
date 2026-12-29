@@ -22,10 +22,3 @@ switch:
       name: "Boiler DHW active"
     flame_active:
       name: "Boiler Flame active"
-
-number:
-  - platform: opentherm_boiler
-    relative_modulation_level:
-      name: "Boiler Relative modulation level"
-    boiler_temperature:
-      name: "Boiler Water temperature"

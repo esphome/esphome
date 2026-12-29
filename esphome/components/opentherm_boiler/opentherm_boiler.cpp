@@ -10,12 +10,8 @@ void OpenthermBoilerHub::setup() {
   for (auto *sw :
        {this->fault_switch_, this->ch_active_switch_, this->dhw_active_switch_, this->flame_active_switch_}) {
     if (sw != nullptr)
-      sw->restore();
+      sw->restore(false);
   }
-#endif
-#ifdef USE_NUMBER
-  PUBLISH_STATE(this->relative_modulation_level_number_, this->modulation_level_);
-  PUBLISH_STATE(this->boiler_temperature_number_, this->boiler_temperature_);
 #endif
 
   // Unlike a thermostat waiting for a reply, a boiler has no deadline of its own to wait for the
@@ -53,20 +49,6 @@ void OpenthermBoilerHub::set_flame_active(bool active) {
   this->flame_active_ = active;
 #ifdef USE_SWITCH
   PUBLISH_STATE(this->flame_active_switch_, active);
-#endif
-}
-
-void OpenthermBoilerHub::set_modulation_level(float level) {
-  this->modulation_level_ = level;
-#ifdef USE_NUMBER
-  PUBLISH_STATE(this->relative_modulation_level_number_, level);
-#endif
-}
-
-void OpenthermBoilerHub::set_boiler_temperature(float temperature) {
-  this->boiler_temperature_ = temperature;
-#ifdef USE_NUMBER
-  PUBLISH_STATE(this->boiler_temperature_number_, temperature);
 #endif
 }
 
@@ -225,10 +207,6 @@ void OpenthermBoilerHub::dump_config() {
   LOG_SWITCH("  ", "CH active", this->ch_active_switch_);
   LOG_SWITCH("  ", "DHW active", this->dhw_active_switch_);
   LOG_SWITCH("  ", "Flame active", this->flame_active_switch_);
-#endif
-#ifdef USE_NUMBER
-  LOG_NUMBER("  ", "Relative modulation level", this->relative_modulation_level_number_);
-  LOG_NUMBER("  ", "Boiler temperature", this->boiler_temperature_number_);
 #endif
 }
 
