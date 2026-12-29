@@ -1320,11 +1320,8 @@ def upload_program(
             )
         binary = _app_ota_image(args)
         result = _upload_via_web_server(config, network_devices, binary)
-        from esphome.espota2 import CONF_ALLOW_DELTA
-
         # The device now runs this image, so the next native upload patches from it
-        ota_conf = _esphome_ota_conf(config) or {}
-        if result[0] == 0 and ota_conf.get(CONF_ALLOW_DELTA):
+        if result[0] == 0 and (ota_conf := _delta_ota_conf(config)) is not None:
             from esphome.delta_upload import keep_base
 
             keep_base(binary, ota_conf)
@@ -1388,6 +1385,14 @@ def _esphome_ota_conf(config: ConfigType) -> ConfigType | None:
     return next(iter(esphome_ota_items(config)), None)
 
 
+def _delta_ota_conf(config: ConfigType) -> ConfigType | None:
+    """The esphome OTA platform block, if it has allow_delta on."""
+    from esphome.espota2 import CONF_ALLOW_DELTA
+
+    ota_conf = _esphome_ota_conf(config)
+    return ota_conf if ota_conf and ota_conf.get(CONF_ALLOW_DELTA) else None
+
+
 def _check_delta_from(
     config: ConfigType, args: ArgsProtocol, port_type: PortType
 ) -> None:
@@ -1397,7 +1402,7 @@ def _check_delta_from(
     if port_type in (PortType.SERIAL, PortType.BOOTSEL):
         raise EsphomeError(DELTA_FROM_ROUTE_ERROR)
     # Final validation allows allow_delta only on the esp32
-    if not (_esphome_ota_conf(config) or {}).get(CONF_ALLOW_DELTA):
+    if _delta_ota_conf(config) is None:
         raise EsphomeError(
             f"--delta-from needs '{CONF_ALLOW_DELTA}: true' on the esphome OTA platform"
         )
