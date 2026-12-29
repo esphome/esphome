@@ -97,7 +97,7 @@ class IDFOTABackend final {
   bool verify_signed_image_(const esp_partition_t *incoming);
 #endif
   // Largest alignment first: md5_'s digest_ is alignas(32) on DMA-SHA variants. The byte-sized fields go before the
-  // char arrays so the class has no padding on any variant.
+  // char arrays so only tail padding remains.
   md5::MD5Digest md5_{};
   esp_ota_handle_t update_handle_{0};
   const esp_partition_t *partition_{nullptr};
@@ -117,8 +117,8 @@ class IDFOTABackend final {
   char expected_bin_md5_[32];
 #ifdef USE_OTA_PARTITIONS
   // Only resident during an active OTA: the backend is constructed per connection and destroyed on
-  // cleanup_connection_().
-  uint8_t buf_[PARTITION_TABLE_BUFFER_SIZE];
+  // cleanup_connection_(). Aligned for the esp_partition_info_t reads; it takes a byte of tail padding.
+  alignas(4) uint8_t buf_[PARTITION_TABLE_BUFFER_SIZE];
 #endif
 };
 
