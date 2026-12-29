@@ -105,11 +105,13 @@ void BMP280Component::update() {
   if (!this->status_comm_check(this->bmp_write_byte(BMP280_REGISTER_CONTROL, meas_value)))
     return;
 
-  float meas_time = 1;
+  // Maximum measurement time; gives the max column of the datasheet's Table 13 (section 3.8.1)
+  float meas_time = 1.25f;
   meas_time += 2.3f * oversampling_to_time(this->temperature_oversampling_);
   meas_time += 2.3f * oversampling_to_time(this->pressure_oversampling_) + 0.575f;
 
-  this->set_timeout(DATA_TIMEOUT_ID, uint32_t(ceilf(meas_time)), [this]() {
+  // set_timeout() counts whole ms from the loop start, so it can fire up to 1 ms early
+  this->set_timeout(DATA_TIMEOUT_ID, uint32_t(ceilf(meas_time)) + 1, [this]() {
     int32_t t_fine = 0;
     float temperature = this->read_temperature_(&t_fine);
     if (std::isnan(temperature)) {
