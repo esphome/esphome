@@ -233,9 +233,13 @@ OTAResponseTypes IDFOTABackend::end() {
   OTAResponseTypes result = this->delta_end_();
   if (result == OTA_RESPONSE_OK)
     result = this->end_app_();
-  // Any failure after the patch was applied (another MD5, an image IDF refuses) is a patch error,
-  // so the uploader sends the full image, whose own end() reports the real reason
-  return result == OTA_RESPONSE_OK ? result : OTA_RESPONSE_ERROR_DELTA_PATCH;
+  // A failure while rebuilding or checking the image (another MD5, an image IDF refuses) is a patch error, so the
+  // uploader sends the full image. A rebuilt image that matched the MD5 is the full image, so its signature or
+  // downgrade refusal would come back again and is reported as it is.
+  if (result == OTA_RESPONSE_OK || result == OTA_RESPONSE_ERROR_SIGNATURE_INVALID ||
+      result == OTA_RESPONSE_ERROR_VERSION_DOWNGRADE)
+    return result;
+  return OTA_RESPONSE_ERROR_DELTA_PATCH;
 }
 
 // Without delta, the rest of end() (see begin_app_()).
