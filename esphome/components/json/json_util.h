@@ -208,6 +208,18 @@ JsonDocument parse_json(const uint8_t *data, size_t len);
 inline JsonDocument parse_json(const std::string &data) {
   return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size());
 }
+// The StringRef overloads take exactly a StringRef: a JsonVariant or a braced list converts to both
+// StringRef and std::string, and must keep resolving to the std::string overloads.
+/// Parse a JSON string in place, without copying it into a std::string.
+template<typename T, std::enable_if_t<std::is_same_v<T, StringRef>, int> = 0>
+bool parse_json(const T &data, const json_parse_t &f) {
+  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
+}
+/// Parse a JSON string in place, without copying it into a std::string. The document copies the
+/// strings it holds, so it stays valid after the memory data points to is freed.
+template<typename T, std::enable_if_t<std::is_same_v<T, StringRef>, int> = 0> JsonDocument parse_json(const T &data) {
+  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size());
+}
 
 /// The allocator a JsonBuilder uses by default (PSRAM first when available)
 ArduinoJson::Allocator *heap_json_allocator();

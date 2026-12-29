@@ -1,3 +1,4 @@
+from collections.abc import Callable
 import logging
 from typing import Any
 
@@ -41,12 +42,13 @@ from esphome.const import (
     CONF_TRIGGER_ID,
     CONF_VSYNC_PIN,
     CONF_WIDTH,
+    ENTITY_CATEGORY_CONFIG,
 )
 from esphome.core import CORE, ID, TimePeriod
 from esphome.core.entity_helpers import setup_entity
-from esphome.cpp_generator import MockObj
+from esphome.cpp_generator import MockObj, MockObjClass, UnaryOpExpression
 import esphome.final_validate as fv
-from esphome.types import ConfigType, TemplateArgsType
+from esphome.types import ConfigType, SafeExpType, TemplateArgsType
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -57,6 +59,42 @@ DOMAIN = "esp32_camera"
 esp32_camera_ns = cg.esphome_ns.namespace("esp32_camera")
 ESP32Camera = esp32_camera_ns.class_("ESP32Camera", cg.Component, cg.EntityBase)
 ESP32CameraImageData = esp32_camera_ns.struct("CameraImageData")
+# The start states of the switch, number and select entities, applied at the start of setup()
+INITIAL_STATE_PUBLISHER = cg.HubFunction(
+    "initial_state",
+    cg.void,
+    [],
+    define="USE_ESP32_CAMERA_INITIAL_STATE",
+    direct=esp32_camera_ns.publish_initial_states,
+)
+
+
+def set_initial_state(
+    hub: MockObj,
+    var: MockObj,
+    state: SafeExpType,
+    helper: MockObj = esp32_camera_ns.publish_initial_state,
+) -> None:
+    """Give ``var`` its start state through ``helper``, which keeps a state an on_boot action already set."""
+    INITIAL_STATE_PUBLISHER.add(hub, helper(automation.parent_ref(var), state))
+
+
+def one_platform_per_camera(domain: str) -> Callable[[ConfigType], ConfigType]:
+    """Refuse a second ``domain`` platform block for the same camera, which would set up its entities twice."""
+    return fv.unique_platform_key(
+        domain=domain,
+        platform=DOMAIN,
+        keys=(CONF_ESP32_CAMERA_ID,),
+        message=f"Only one {DOMAIN} {domain} platform is allowed per camera, merge the blocks for '{{{CONF_ESP32_CAMERA_ID}}}'",
+    )
+
+
+def apply_setting(setter: str, value: SafeExpType) -> str:
+    """The ``apply=`` call that runs ``ESP32Camera::<setter>(value)`` and sends the settings to the sensor."""
+    member = UnaryOpExpression("&", ESP32Camera.static_(setter))
+    return str(MockObj("apply_setting")(member, value))
+
+
 # Triggers
 ESP32CameraImageTrigger = esp32_camera_ns.class_(
     "ESP32CameraImageTrigger", automation.Trigger.template()
@@ -70,23 +108,32 @@ ESP32CameraStreamStopTrigger = esp32_camera_ns.class_(
     automation.Trigger.template(),
 )
 ESP32CameraFrameSize = esp32_camera_ns.enum("ESP32CameraFrameSize")
+# In the order of the driver's framesize_t, which the resolution select's option index is
 FRAME_SIZES = {
+    "96X96": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_96X96,
     "160X120": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_160X120,
     "QQVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_160X120,
+    "128X128": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_128X128,
     "176X144": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_176X144,
     "QCIF": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_176X144,
     "240X176": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X176,
     "HQVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X176,
+    "240X240": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X240,
     "320X240": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X240,
     "QVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X240,
+    "320X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X320,
     "400X296": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_400X296,
     "CIF": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_400X296,
+    "480X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
+    "HVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
     "640X480": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_640X480,
     "VGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_640X480,
     "800X600": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_800X600,
     "SVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_800X600,
     "1024X768": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1024X768,
     "XGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1024X768,
+    "1280X720": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
+    "HD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
     "1280X1024": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X1024,
     "SXGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X1024,
     "1600X1200": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1600X1200,
@@ -107,16 +154,8 @@ FRAME_SIZES = {
     "PFHD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1080X1920,
     "2560X1920": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2560X1920,
     "QSXGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2560X1920,
-    "1280X720": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
-    "HD": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_1280X720,
     "2592X1944": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2592X1944,
     "5MP": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_2592X1944,
-    "96X96": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_96X96,
-    "128X128": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_128X128,
-    "240X240": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_240X240,
-    "320X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_320X320,
-    "480X320": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
-    "HVGA": ESP32CameraFrameSize.ESP32_CAMERA_SIZE_480X320,
 }
 ESP32CameraPixelFormat = esp32_camera_ns.enum("ESP32CameraPixelFormat")
 PIXEL_FORMATS = ESP32CameraPixelFormat.options(
@@ -179,6 +218,7 @@ ENUM_FB_LOCATION = {
 }
 
 # pin assignment
+CONF_ESP32_CAMERA_ID = "esp32_camera_id"
 CONF_HREF_PIN = "href_pin"
 CONF_PIXEL_CLOCK_PIN = "pixel_clock_pin"
 CONF_EXTERNAL_CLOCK = "external_clock"
@@ -234,7 +274,13 @@ CONF_ON_STREAM_START = "on_stream_start"
 CONF_ON_STREAM_STOP = "on_stream_stop"
 CONF_ON_IMAGE = "on_image"
 
-camera_range_param = cv.int_range(min=-2, max=2)
+# Ranges of the settings, also used by the number platform
+CAMERA_PARAM_RANGE = (-2, 2)
+AEC_VALUE_RANGE = (0, 1200)
+AGC_VALUE_RANGE = (0, 30)
+JPEG_QUALITY_RANGE = (6, 63)
+
+camera_range_param = cv.int_range(*CAMERA_PARAM_RANGE)
 
 _WINDOW_VALIDATORS = {
     CONF_OFFSET_X: cv.int_range(min=0),
@@ -245,6 +291,37 @@ _WINDOW_VALIDATORS = {
 WINDOW_SCHEMA = cv.Schema(
     {cv.Required(key): validator for key, validator in _WINDOW_VALIDATORS.items()}
 )
+
+
+def entities_schema(
+    entity_schema: Callable[..., cv.Schema],
+    entity_class: MockObjClass,
+    icons: dict[str, str],
+    **kwargs: Any,
+) -> cv.Schema:
+    """The schema of a switch, number or select platform: an optional entity per camera setting in ``icons``."""
+    return cv.Schema(
+        {
+            cv.GenerateID(CONF_ESP32_CAMERA_ID): cv.use_id(ESP32Camera),
+            **{
+                cv.Optional(key): entity_schema(
+                    entity_class,
+                    entity_category=ENTITY_CATEGORY_CONFIG,
+                    icon=icon,
+                    **kwargs,
+                )
+                for key, icon in icons.items()
+            },
+        }
+    )
+
+
+async def get_camera(config: ConfigType) -> tuple[MockObj, ConfigType]:
+    """The camera of a platform configuration, and the camera's configuration."""
+    camera_id = config[CONF_ESP32_CAMERA_ID]
+    return await cg.get_variable(camera_id), fv.get_declaring_config(
+        camera_id, CORE.config
+    )
 
 
 def validate_fb_location_(value: Any) -> MockObj:
@@ -333,7 +410,7 @@ CONFIG_SCHEMA = cv.All(
                 cv.enum(ENUM_FORMAT_CONVERSION, upper=True),
             ),
             cv.Optional(CONF_JPEG_QUALITY, default=0): cv.Any(
-                cv.one_of(0), cv.int_range(min=6, max=63)
+                cv.one_of(0), cv.int_range(*JPEG_QUALITY_RANGE)
             ),
             cv.Optional(CONF_CONTRAST, default=0): camera_range_param,
             cv.Optional(CONF_BRIGHTNESS, default=0): camera_range_param,
@@ -349,12 +426,12 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_AEC2, default=False): cv.boolean,
             cv.Optional(CONF_AE_LEVEL, default=0): camera_range_param,
-            cv.Optional(CONF_AEC_VALUE, default=300): cv.int_range(min=0, max=1200),
+            cv.Optional(CONF_AEC_VALUE, default=300): cv.int_range(*AEC_VALUE_RANGE),
             # gains
             cv.Optional(CONF_AEC_MODE, default="AUTO"): cv.enum(
                 ENUM_GAIN_CONTROL_MODE, upper=True
             ),
-            cv.Optional(CONF_AGC_VALUE, default=0): cv.int_range(min=0, max=30),
+            cv.Optional(CONF_AGC_VALUE, default=0): cv.int_range(*AGC_VALUE_RANGE),
             cv.Optional(CONF_AGC_GAIN_CEILING, default="2X"): cv.enum(
                 ENUM_GAIN_CEILING, upper=True
             ),
