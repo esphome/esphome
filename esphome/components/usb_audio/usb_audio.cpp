@@ -164,12 +164,11 @@ void USBAudioComponent::resume(Endpoint endpoint) {
   ep.request_seq++;
   const uac_host_device_handle_t handle = ep.handle;
   if (handle == nullptr) {
-    if (ep.open_failed && !ep.open_pending) {
+    if (ep.failed.count != 0 && !ep.open_pending) {
       if (endpoint == Endpoint::SPEAKER) {
         this->cancel_timeout(SPEAKER_OPEN_RETRY_TIMEOUT_ID);
       }
-      ep.open_failed = false;
-      this->open_stream_(endpoint, ep.failed_addr, ep.failed_iface);
+      this->retry_failed_(endpoint);
       return;
     }
     ESP_LOGD(TAG, "%s interface not connected yet", LOG_STR_ARG(endpoint_name(endpoint)));
@@ -282,22 +281,14 @@ void USBAudioComponent::process_event_(const USBAudioEvent &event, uint32_t now)
         this->speaker_open_retry_allowed_ = true;
       }
       [[fallthrough]];
-    case USBAudioEvent::Type::QUEUE_OPEN: {
-      auto &ep = this->endpoint_(event.endpoint);
-      if (ep.closing != nullptr) {
-        // A device that came back waits until its old handle is closed; the queue keeps draining meanwhile, so the
-        // worker's CLOSED can arrive.
-        this->defer_connect_(event.endpoint, event.addr, event.iface_num);
-        break;
-      }
+    case USBAudioEvent::Type::QUEUE_OPEN:
       this->open_stream_(event.endpoint, event.addr, event.iface_num);
       break;
-    }
     case USBAudioEvent::Type::DISCONNECTED:
       this->handle_disconnect_(event.handle);
       break;
     case USBAudioEvent::Type::OPENED:
-      this->on_opened_(event);
+      this->on_opened_(event, now);
       break;
     case USBAudioEvent::Type::STARTED:
       this->on_started_(event);
@@ -318,10 +309,10 @@ void USBAudioComponent::open_stream_(Endpoint endpoint, uint8_t addr, uint8_t if
     ESP_LOGD(TAG, "%s interface connected but not configured", LOG_STR_ARG(name));
     return;
   }
-  if (ep.open_pending) {
-    // Either a duplicate, or a replacement for a device that went away during the pending open; on_opened_() tells
-    // them apart and replays a replacement.
-    this->defer_connect_(endpoint, addr, iface_num);
+  if (ep.open_pending || ep.closing != nullptr) {
+    // During a pending open this is either a duplicate, or a replacement for a device that went away; on_opened_()
+    // tells them apart and replays a replacement. A device that came back waits until its old handle is closed.
+    ep.deferred.add({addr, iface_num});
     return;
   }
   if (ep.handle.load() != nullptr) {
@@ -348,28 +339,50 @@ void USBAudioComponent::open_stream_(Endpoint endpoint, uint8_t addr, uint8_t if
   ep.open_pending = true;
 }
 
-void USBAudioComponent::defer_connect_(Endpoint endpoint, uint8_t addr, uint8_t iface_num) {
-  auto &ep = this->endpoint_(endpoint);
-  for (uint8_t i = 0; i < ep.deferred_count; i++) {
-    if (ep.deferred[i].addr == addr && ep.deferred[i].iface == iface_num)
+void USBAudioComponent::ConnectList::add(Connect connect) {
+  for (uint8_t i = 0; i < this->count; i++) {
+    if (this->items[i].addr == connect.addr && this->items[i].iface == connect.iface)
       return;
   }
-  if (ep.deferred_count == ep.deferred.size()) {
-    std::copy(ep.deferred.begin() + 1, ep.deferred.end(), ep.deferred.begin());
-    ep.deferred_count--;
-  }
-  ep.deferred[ep.deferred_count++] = {addr, iface_num};
+  if (this->count == this->items.size())
+    this->take_first();
+  this->items[this->count++] = connect;
+}
+
+USBAudioComponent::Connect USBAudioComponent::ConnectList::take_first() {
+  const Connect first = this->items[0];
+  std::copy(this->items.begin() + 1, this->items.begin() + this->count, this->items.begin());
+  this->count--;
+  return first;
 }
 
 bool USBAudioComponent::open_deferred_(Endpoint endpoint) {
   auto &ep = this->endpoint_(endpoint);
-  if (ep.deferred_count == 0)
+  if (ep.deferred.count == 0)
     return false;
-  const DeferredConnect next = ep.deferred[0];
-  std::copy(ep.deferred.begin() + 1, ep.deferred.begin() + ep.deferred_count, ep.deferred.begin());
-  ep.deferred_count--;
+  const Connect next = ep.deferred.take_first();
   this->open_stream_(endpoint, next.addr, next.iface);
   return true;
+}
+
+void USBAudioComponent::retry_failed_(Endpoint endpoint) {
+  auto &ep = this->endpoint_(endpoint);
+  while (ep.failed.count != 0)
+    ep.deferred.add(ep.failed.take_first());
+  // Otherwise on_opened_() or on_closed_() goes on with them
+  if (!ep.open_pending && ep.closing == nullptr)
+    this->open_deferred_(endpoint);
+}
+
+void USBAudioComponent::open_next_(Endpoint endpoint) {
+  if (this->open_deferred_(endpoint))
+    return;
+  auto &ep = this->endpoint_(endpoint);
+  if (ep.failed.count == 0)
+    return;
+  this->schedule_speaker_retry_(endpoint);
+  if (ep.active)
+    this->stream_failed_(endpoint);
 }
 
 void USBAudioComponent::schedule_speaker_retry_(Endpoint endpoint) {
@@ -377,13 +390,11 @@ void USBAudioComponent::schedule_speaker_retry_(Endpoint endpoint) {
     return;
   this->speaker_open_retry_allowed_ = false;
   // An output router can wait for availability before it requests playback.
-  this->set_timeout(SPEAKER_OPEN_RETRY_TIMEOUT_ID, SPEAKER_OPEN_RETRY_MS, [this] {
-    auto &speaker = this->endpoint_(Endpoint::SPEAKER);
-    this->open_stream_(Endpoint::SPEAKER, speaker.failed_addr, speaker.failed_iface);
-  });
+  this->set_timeout(SPEAKER_OPEN_RETRY_TIMEOUT_ID, SPEAKER_OPEN_RETRY_MS,
+                    [this] { this->retry_failed_(Endpoint::SPEAKER); });
 }
 
-void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
+void USBAudioComponent::on_opened_(const USBAudioEvent &event, uint32_t now) {
   auto &ep = this->endpoint_(event.endpoint);
   ep.open_pending = false;
   bool lost_meanwhile = false;
@@ -400,32 +411,25 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
     this->lost_while_opening_.fill(nullptr);
   }
   if (event.ignored) {
-    // Another device than the configured one; try the ones that arrived meanwhile, or wait for the next connect.
-    // Its connect stopped a pending retry for the configured speaker, so start that again.
-    if (!this->open_deferred_(event.endpoint) && ep.open_failed) {
-      this->schedule_speaker_retry_(event.endpoint);
-      // The configured device's failed open was not reported while this one was tried.
-      if (ep.active)
-        this->stream_failed_(event.endpoint);
+    if (event.close_failed) {
+      // The interface may still be held, so finish_closes_() closes it first; on_closed_() goes on from there.
+      ep.closing = event.handle;
+      ep.close_attempts = 1;
+      ep.close_retry_ms = now + CLOSE_RETRY_MS;
+      return;
     }
+    // Another device than the configured one; try the ones that arrived meanwhile, or wait for the next connect.
+    // Its connect stopped a pending retry for the configured speaker, so this starts that again.
+    this->open_next_(event.endpoint);
     return;
   }
   if (!event.ok) {
     // Kept while a deferred connect is tried, which may turn out to be another device than the configured one
-    ep.open_failed = true;
-    ep.failed_addr = event.addr;
-    ep.failed_iface = event.iface_num;
-    if (this->open_deferred_(event.endpoint)) {
-      // A connect arrived during the failed open; try that one.
-      return;
-    }
-    this->schedule_speaker_retry_(event.endpoint);
-    if (ep.active) {
-      this->stream_failed_(event.endpoint);
-    }
+    ep.failed.add({event.addr, event.iface_num});
+    this->open_next_(event.endpoint);
     return;
   }
-  ep.open_failed = false;
+  ep.failed.count = 0;
   ep.handle = event.handle;
   ep.iface = event.iface_num;
   ESP_LOGI(TAG, "%s interface %u connected (addr=%u)", LOG_STR_ARG(endpoint_name(event.endpoint)), ep.iface,
@@ -436,7 +440,7 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
     return;
   }
   // The device that was being opened is still here, so a connect deferred meanwhile was a duplicate.
-  ep.deferred_count = 0;
+  ep.deferred.count = 0;
   if (ep.active) {
     this->start_stream_(event.endpoint);
   }
@@ -533,6 +537,11 @@ void USBAudioComponent::queue_controls_() {
 }
 
 void USBAudioComponent::handle_disconnect_(uac_host_device_handle_t handle) {
+  if (std::any_of(this->endpoints_.begin(), this->endpoints_.end(),
+                  [handle](const EndpointState &ep) { return ep.closing != nullptr && ep.closing == handle; })) {
+    // An ignored device whose close is still being retried
+    return;
+  }
   for (size_t i = 0; i < this->endpoints_.size(); i++) {
     auto &ep = this->endpoints_[i];
     if (handle != nullptr && ep.handle.load() == handle) {
@@ -615,7 +624,7 @@ void USBAudioComponent::on_closed_(const USBAudioEvent &event, uint32_t now) {
   ep.start_rejected = false;
   ep.start_pending = false;
   // A device that came back while its old handle was closing.
-  this->open_deferred_(event.endpoint);
+  this->open_next_(event.endpoint);
 }
 
 bool USBAudioComponent::queue_op_(const Op &op) {
@@ -697,7 +706,11 @@ void USBAudioComponent::run_op_(const Op &op) {
           } else {
             ESP_LOGD(TAG, "Ignoring %s interface of %04X:%04X", LOG_STR_ARG(name), info.VID, info.PID);
           }
-          uac_host_device_close(handle);
+          const esp_err_t close_err = uac_host_device_close(handle);
+          if (close_err != ESP_OK) {
+            ESP_LOGW(TAG, "uac_host_device_close failed: %s", esp_err_to_name(close_err));
+            result.close_failed = true;
+          }
           result.type = USBAudioEvent::Type::OPENED;
           result.ok = false;
           result.ignored = true;

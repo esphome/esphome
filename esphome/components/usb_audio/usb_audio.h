@@ -81,6 +81,8 @@ struct USBAudioEvent {
   bool rejected{false};
   // OPENED: the device is not the one the platform is configured for; the worker closed it again.
   bool ignored{false};
+  // OPENED: closing the ignored device failed, so the main loop has to retry that.
+  bool close_failed{false};
 };
 
 class USBAudioComponent : public Component {
@@ -126,11 +128,21 @@ class USBAudioComponent : public Component {
   static constexpr size_t OP_QUEUE_LENGTH = 8;
   // Extra driver ring buffer space above the speaker's buffer_size, see Op::Type::OPEN.
   static constexpr uint32_t SPEAKER_RING_SLACK = 4;
-  static constexpr size_t DEFERRED_CONNECTS = 4;
+  static constexpr size_t MAX_CONNECTS = 4;
 
-  struct DeferredConnect {
+  struct Connect {
     uint8_t addr;
     uint8_t iface;
+  };
+
+  /// Connects to try later, oldest first, without duplicates.
+  struct ConnectList {
+    std::array<Connect, MAX_CONNECTS> items{};
+    uint8_t count{0};
+    /// When the list is full the oldest one is dropped.
+    void add(Connect connect);
+    /// The list must not be empty.
+    Connect take_first();
   };
 
   struct EndpointState {
@@ -156,12 +168,10 @@ class USBAudioComponent : public Component {
     uint8_t request_seq{0};
     // Connects that arrived while the old handle was still opening or closing, oldest first; opened one at a time
     // once that finishes. When the opened device is not the configured one, the next one is tried.
-    std::array<DeferredConnect, DEFERRED_CONNECTS> deferred{};
-    uint8_t deferred_count{0};
-    // The last open failed; the next resume() retries it at this address and interface.
-    bool open_failed{false};
-    uint8_t failed_addr{0};
-    uint8_t failed_iface{0};
+    ConnectList deferred{};
+    // Opens that failed since the last device that opened. Any of them can be the configured device, because its vid
+    // and pid are only known once it is open, so a retry tries them all.
+    ConnectList failed{};
     // A failed close keeps `closing` and is retried after this time, a limited number of times.
     uint8_t close_attempts{0};
     uint32_t close_retry_ms{0};
@@ -210,13 +220,15 @@ class USBAudioComponent : public Component {
   void process_events_(uint32_t now);
   void process_event_(const USBAudioEvent &event, uint32_t now);
   void open_stream_(Endpoint endpoint, uint8_t addr, uint8_t iface_num);
-  /// Remember a connect for later; when the list is full the oldest one is dropped.
-  void defer_connect_(Endpoint endpoint, uint8_t addr, uint8_t iface_num);
   /// Open the oldest deferred connect, if there is one.
   bool open_deferred_(Endpoint endpoint);
+  /// Try the devices again that failed to open.
+  void retry_failed_(Endpoint endpoint);
+  /// After a device that was not opened: try the next one, or report the failed opens and schedule their retry.
+  void open_next_(Endpoint endpoint);
   /// Retry a failed speaker open once per connect.
   void schedule_speaker_retry_(Endpoint endpoint);
-  void on_opened_(const USBAudioEvent &event);
+  void on_opened_(const USBAudioEvent &event, uint32_t now);
   void on_started_(const USBAudioEvent &event);
   void on_resumed_(const USBAudioEvent &event);
   void on_closed_(const USBAudioEvent &event, uint32_t now);
