@@ -88,8 +88,8 @@ class TFLunaTest : public ::testing::Test {
     LoopBlockingGuard clear{nullptr, nullptr, millis()};
   }
 
-  // Real clock past the existing 100 ms reset timeout; no new device timing
-  // Timers are serviced like the main loop during the real wait instead of one long sleep
+  // Past the existing 100 ms reset timeout; no new device timing
+  // Timers are serviced like the main loop during the wait instead of after one long delay
   static void run_timers() {
     const uint32_t start = millis();
     while (millis() - start < 110) {

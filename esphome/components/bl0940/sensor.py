@@ -32,8 +32,9 @@ CONF_ENERGY_REFERENCE = "energy_reference"
 CONF_POWER_REFERENCE = "power_reference"
 CONF_VOLTAGE_REFERENCE = "voltage_reference"
 
+# Frame identification bytes, BL0940 datasheet V1.1 sections 3.2.3 and 3.2.4
 DEFAULT_BL0940_READ_COMMAND = 0x58
-DEFAULT_BL0940_WRITE_COMMAND = 0xA1
+DEFAULT_BL0940_WRITE_COMMAND = 0xA8
 
 # Values according to BL0940 application note:
 # https://www.belling.com.cn/media/file_object/bel_product/BL0940/guide/BL0940_APPNote_TSSOP14_V1.04_EN.pdf
@@ -190,13 +191,14 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_POWER, var.set_power_sensor)
-    await sensors(CONF_ENERGY, var.set_energy_sensor)
-    await sensors(CONF_INTERNAL_TEMPERATURE, var.set_internal_temperature_sensor)
-    await sensors(CONF_EXTERNAL_TEMPERATURE, var.set_external_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_VOLTAGE,
+        CONF_CURRENT,
+        CONF_POWER,
+        CONF_ENERGY,
+        CONF_INTERNAL_TEMPERATURE,
+        CONF_EXTERNAL_TEMPERATURE,
+    )
 
     # enable legacy mode
     cg.add(var.set_legacy_mode(config.get(CONF_LEGACY_MODE)))

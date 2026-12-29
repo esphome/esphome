@@ -24,7 +24,6 @@ async def to_code(config: ConfigType) -> None:
     switches = switch.sub_switches(config, parent=hub)
     await switches(
         CONF_UNDERLYING_OPEN_FUNCTION,
-        hub.set_underlying_open_function_switch,
         apply="set_underlying_open_function(state)",
         publish="before",
     )

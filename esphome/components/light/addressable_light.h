@@ -1,5 +1,6 @@
 #pragma once
 
+#include "channel_colors.h"
 #include "esp_color_correction.h"
 #include "esp_color_view.h"
 #include "esp_range_view.h"
@@ -11,6 +12,8 @@
 #include "light_transformer.h"
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 
 #ifdef USE_POWER_SUPPLY
 #include "esphome/components/power_supply/power_supply.h"
@@ -169,12 +172,38 @@ class AddressableLight : public LightOutput, public Component {
   bool effect_active_{false};
 };
 
+/// Base for a strip driver that keeps `num_leds_` LEDs in a color corrected buffer described by its ChannelColors.
+/// The driver points `accessor_` at `internal_accessor_` once the buffer is ready.
+class BufferedAddressableLight : public AddressableLight {
+ public:
+  int32_t size() const override { return this->num_leds_; }
+  LightTraits get_traits() override { return this->internal_accessor_.channel_colors.traits(); }
+  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->num_leds_); }
+
+ protected:
+  /// The LED count and channel order are fixed, so code generation passes them to the driver's constructor.
+  BufferedAddressableLight(ChannelColors channel_colors, uint16_t num_leds)
+      : num_leds_(num_leds), internal_accessor_(nullptr, nullptr, channel_colors, &this->correction_) {}
+  /// For a driver that sets `num_leds_` itself before setup() and stores RGB in this order, like fastled.
+  BufferedAddressableLight() : num_leds_(0), internal_accessor_(nullptr, nullptr, {0, 1, 2}, &this->correction_) {}
+
+  /// The color data of all LEDs, without the effect data.
+  size_t get_buffer_size_() const { return this->num_leds_ * this->internal_accessor_.channel_colors.bytes_per_led(); }
+
+  // Ahead of the accessor so it can sit in the tail padding of AddressableLight
+  uint16_t num_leds_;
+  CorrectedBufferColorAccessor internal_accessor_;
+};
+
 class AddressableLightTransformer : public LightTransformer {
  public:
   AddressableLightTransformer(AddressableLight &light) : light_(light) {}
 
   void start() override;
   optional<LightColorValues> apply() override;
+#ifdef USE_LIGHT_MOVE
+  LightColorValues get_reached_values(const LightColorValues &current) override;
+#endif
 
  protected:
   AddressableLight &light_;
@@ -183,6 +212,19 @@ class AddressableLightTransformer : public LightTransformer {
   Color uniform_start_color_{};
   bool uniform_start_scanned_{false};
   bool uniform_start_is_uniform_{false};
+#ifdef USE_LIGHT_MOVE
+  bool applied_values_{false};  // the last apply() returned values instead of drawing
+#endif
+};
+
+/// The transition AddressableLight creates by default, kept by LightState for the next transition.
+/// Subclasses of AddressableLightTransformer are not reused, so their own state starts fresh each time.
+class DefaultAddressableLightTransformer final : public AddressableLightTransformer {
+ public:
+  using AddressableLightTransformer::AddressableLightTransformer;
+#ifdef USE_LIGHT_BRIGHTNESS
+  bool can_reuse() const override { return true; }
+#endif
 };
 
 }  // namespace esphome::light

@@ -37,7 +37,9 @@ class Servo final : public Component {
   bool restore_{false};
   uint32_t auto_detach_time_ = 0;
   uint32_t transition_length_ = 0;
+#ifdef USE_SERVO_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
   uint8_t state_;
   float target_value_ = 0;
   float source_value_ = 0;

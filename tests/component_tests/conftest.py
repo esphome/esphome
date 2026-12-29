@@ -216,6 +216,23 @@ def generate_main() -> Generator[Callable[[str | Path], str]]:
 
 
 @pytest.fixture
+def generate_defines(
+    tmp_path: Path, generate_main: Callable[[str | Path], str]
+) -> Callable[[str], set[str]]:
+    """Generate an ESP8266 config with the given YAML body and return the names of its defines."""
+
+    def generator(body: str) -> set[str]:
+        path = tmp_path / "test.yaml"
+        path.write_text(
+            "esphome:\n  name: test\nesp8266:\n  board: d1_mini\nlogger:\n" + body
+        )
+        generate_main(path)
+        return {define.name for define in CORE.defines}
+
+    return generator
+
+
+@pytest.fixture
 def mock_clone_or_update() -> Generator[Any]:
     """Mock git.clone_or_update for testing."""
     with mock.patch("esphome.git.clone_or_update") as mock_func:

@@ -8,7 +8,12 @@ import pytest
 
 from esphome.components import nrf52
 from esphome.components.nrf52.const import BOOTLOADER_ADAFRUIT_NRF52_SD140_V7
-from esphome.components.zephyr.const import KEY_BOARD, KEY_BOOTLOADER
+from esphome.components.zephyr.const import (
+    BOOTLOADER_MCUBOOT,
+    KEY_BOARD,
+    KEY_BOOTLOADER,
+    KEY_SYSBUILD,
+)
 import esphome.config_validation as cv
 from esphome.const import KEY_CORE, KEY_FRAMEWORK_VERSION, Toolchain
 from esphome.core import CORE
@@ -75,7 +80,8 @@ def _build(
     def west_build(cmd: list[str], **kwargs: object) -> bool:
         if "west" in cmd:
             for name in outputs:
-                (build_dir / name).write_text("")
+                # The file's name as content, so a copy can be traced to its source
+                (build_dir / name).write_text(name)
         return True
 
     run_cmd.side_effect = west_build
@@ -147,3 +153,74 @@ def test_successful_build_writes_idedata(build_dir: Path, run_cmd: Mock) -> None
     ) as get_idedata:
         _build(build_dir, cv.Version(3, 4, 0), ["zephyr/zephyr/zephyr.hex"], run_cmd)
     get_idedata.assert_called_once_with()
+
+
+_NEW_IMAGES = ["zephyr/zephyr/zephyr.signed.bin", "zephyr/zephyr/zephyr.bin"]
+_OLD_IMAGES = ["zephyr/app_update.bin", "zephyr/zephyr.bin"]
+
+
+@pytest.mark.parametrize(
+    ("version", "data", "integrations", "outputs", "image"),
+    [
+        pytest.param(
+            cv.Version(3, 4, 0),
+            {KEY_BOOTLOADER: BOOTLOADER_MCUBOOT, KEY_SYSBUILD: True},
+            set(),
+            _NEW_IMAGES,
+            "zephyr/zephyr/zephyr.signed.bin",
+            id="sysbuild_signed_image",
+        ),
+        pytest.param(
+            cv.Version(3, 4, 0),
+            {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_SD140_V7},
+            set(),
+            _NEW_IMAGES,
+            "zephyr/zephyr/zephyr.bin",
+            id="no_sysbuild_app_binary",
+        ),
+        pytest.param(
+            cv.Version(2, 6, 1),
+            {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_SD140_V7},
+            {"zephyr_mcumgr"},
+            _OLD_IMAGES,
+            "zephyr/app_update.bin",
+            id="old_sdk_ota_signed_image",
+        ),
+        pytest.param(
+            cv.Version(2, 6, 1),
+            {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_SD140_V7},
+            set(),
+            _OLD_IMAGES,
+            "zephyr/zephyr.bin",
+            id="old_sdk_app_binary",
+        ),
+    ],
+)
+def test_firmware_bin_is_the_app_image(
+    build_dir: Path,
+    run_cmd: Mock,
+    version: cv.Version,
+    data: dict[str, object],
+    integrations: set[str],
+    outputs: list[str],
+    image: str,
+) -> None:
+    """The packager's firmware.bin is the signed image with OTA, else zephyr.bin."""
+    CORE.loaded_integrations = integrations
+    with (
+        patch.object(nrf52, "zephyr_data", return_value={KEY_BOARD: "board", **data}),
+        patch.object(nrf52, "_check_mcuboot_swap_limit"),
+    ):
+        _build(build_dir, version, outputs, run_cmd)
+    assert (build_dir / "firmware.bin").read_text() == image
+
+
+@pytest.mark.parametrize(
+    "version", [cv.Version(2, 6, 1), cv.Version(3, 4, 0)], ids=["old_sdk", "new_sdk"]
+)
+def test_stale_firmware_bin_is_removed_before_building(
+    build_dir: Path, run_cmd: Mock, version: cv.Version
+) -> None:
+    """A build that produces no app image must not leave the last firmware.bin behind."""
+    _build(build_dir, version, [], run_cmd, leftovers=("firmware.bin",))
+    assert not (build_dir / "firmware.bin").exists()

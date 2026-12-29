@@ -1,0 +1,16 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  partitions:
+    - name: fsdata
+      type: data
+      subtype: undefined
+      size: 0x4000
+  framework:
+    type: esp-idf
+
+storage:
+  - platform: internal_flash
+    partition: fsdata

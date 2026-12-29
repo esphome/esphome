@@ -191,9 +191,9 @@ CRC_SCHEMA = cv.Schema(
 
 # Upper bound for every bus timing.
 MAX_BUS_TIME_MS = 10000
-_BUS_TIME = cv.All(
+_BUS_TIME = cv.time_period_range(
     cv.positive_time_period_milliseconds,
-    cv.Range(max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS)),
+    max=cv.TimePeriod(milliseconds=MAX_BUS_TIME_MS),
 )
 
 _GATE_DELAY = {cv.Optional(CONF_DELAY, default="0ms"): _BUS_TIME}
@@ -369,7 +369,7 @@ def _validate_send_frame(config: ConfigType) -> ConfigType:
     return config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Each hub needs its UART's RX pin to itself, and its TX pin unless sniffer_only.
     uart.final_validate_device_schema(
         f"rs485_frame {config[CONF_ID].id}",
@@ -381,7 +381,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             check_frame_length(
                 "rs485_frame.send_frame", length, config[CONF_MAX_FRAME_LENGTH]
             )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

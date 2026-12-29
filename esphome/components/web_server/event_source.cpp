@@ -32,12 +32,35 @@ void AsyncEventSource::handle_request(AsyncWebServerRequest *request, WebServer 
 void AsyncEventSource::push_pending_(AsyncEventSourceResponse *rsp) {
   // Read first: once published, the main loop may free the session
   WebServer *ws = rsp->web_server_;
-  {
-    web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
-    rsp->next_ = this->pending_sessions_.load(std::memory_order_relaxed);
-    this->pending_sessions_.store(rsp, std::memory_order_release);
-  }
+  this->link_pending_(rsp);
   ws->enable_loop_soon_any_context();
+}
+
+inline void AsyncEventSource::link_pending_(AsyncEventSourceResponse *rsp) {
+#ifdef ESPHOME_THREAD_MULTI_ATOMICS
+  // Lock-free push; the main loop only ever takes the whole list, so there is no ABA problem
+  AsyncEventSourceResponse *head = this->pending_sessions_.load(std::memory_order_relaxed);
+  do {
+    rsp->next_ = head;
+  } while (
+      !this->pending_sessions_.compare_exchange_weak(head, rsp, std::memory_order_release, std::memory_order_relaxed));
+#else
+  // No atomic read-modify-write here (ESP8266, RP2040, BK72xx): plain load and store under the guard
+  web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
+  rsp->next_ = this->pending_sessions_.load(std::memory_order_relaxed);
+  this->pending_sessions_.store(rsp, std::memory_order_release);
+#endif
+}
+
+inline AsyncEventSourceResponse *AsyncEventSource::take_pending_() {
+#ifdef ESPHOME_THREAD_MULTI_ATOMICS
+  return this->pending_sessions_.exchange(nullptr, std::memory_order_acquire);
+#else
+  web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
+  AsyncEventSourceResponse *head = this->pending_sessions_.load(std::memory_order_acquire);
+  this->pending_sessions_.store(nullptr, std::memory_order_relaxed);
+  return head;
+#endif
 }
 
 // clang-analyzer traces a false-positive leak path from loop() through
@@ -66,13 +89,7 @@ bool AsyncEventSource::loop() {
 }
 
 void AsyncEventSource::adopt_pending_sessions_main_loop_() {
-  AsyncEventSourceResponse *incoming;
-  {
-    web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
-    // Plain load and store under the guard: RP2040 has no atomic read-modify-write
-    incoming = this->pending_sessions_.load(std::memory_order_acquire);
-    this->pending_sessions_.store(nullptr, std::memory_order_relaxed);
-  }
+  AsyncEventSourceResponse *incoming = this->take_pending_();
   while (incoming != nullptr) {
     auto *rsp = incoming;
     incoming = rsp->next_;
@@ -83,9 +100,7 @@ void AsyncEventSource::adopt_pending_sessions_main_loop_() {
     }
     // The server attaches a stream after the creating handler returns (or frees it), so it stays pending until then
     if (!rsp->is_attached()) {
-      web_server_base::StreamIntakeGuard guard{this->pending_mutex_};
-      rsp->next_ = this->pending_sessions_.load(std::memory_order_relaxed);
-      this->pending_sessions_.store(rsp, std::memory_order_release);
+      this->link_pending_(rsp);
       continue;
     }
     rsp->next_ = this->sessions_;
@@ -95,7 +110,7 @@ void AsyncEventSource::adopt_pending_sessions_main_loop_() {
 }
 // NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 
-void AsyncEventSource::try_send_nodefer(const char *message, size_t message_len, const char *event, uint32_t id,
+void AsyncEventSource::try_send_nodefer(const char *message, size_t message_len, ESPHOME_PGM_P event, uint32_t id,
                                         uint32_t reconnect) {
   for (auto *ses = this->sessions_; ses != nullptr; ses = ses->next_) {
     if (ses->is_connected()) {
@@ -125,7 +140,7 @@ void AsyncEventSourceResponse::start_session_main_loop_() {
   // The tcp send buffer is empty on connect. A refusal is a closing session or a failed tail
   // allocation; nothing retries the greeting, so close and let the client reconnect.
   auto message = ws->get_config_json();
-  if (!this->try_send_nodefer(message.c_str(), message.size(), "ping", millis(), 30000)) {
+  if (!this->try_send_nodefer(message.c_str(), message.size(), ESPHOME_PSTR("ping"), millis(), 30000)) {
     // A stream already closing (its head did not go out whole) is not a failed greeting
     if (!this->is_closing()) {
       ESP_LOGW(TAG, "Config not sent to stream %d", this->log_id());
@@ -145,7 +160,7 @@ void AsyncEventSourceResponse::start_session_main_loop_() {
     // Groups the socket does not take yet queue in the tail behind the ping. A refusal means the
     // tail is full or the stream is closing; the remaining groups are not sent. The session stays
     // up on purpose: partial grouping beats a reconnect loop on a slow link.
-    if (!this->try_send_nodefer(message.c_str(), message.size(), "sorting_group")) {
+    if (!this->try_send_nodefer(message.c_str(), message.size(), ESPHOME_PSTR("sorting_group"))) {
       // A stream closing mid-greeting is not a failed send
       if (!this->is_closing()) {
         ESP_LOGW(TAG, "Sorting groups not sent to stream %d", this->log_id());
@@ -321,7 +336,7 @@ AsyncEventSourceResponse::JsonPrepareResult AsyncEventSourceResponse::prepare_js
   }
 
   char prefix[PREFIX_BUF_SIZE];
-  const size_t prefix_len = build_chunk_prefix(prefix, sizeof(prefix), "state", 0, 0, true);
+  const size_t prefix_len = build_chunk_prefix(prefix, sizeof(prefix), ESPHOME_PSTR("state"), 0, 0, true);
 
   // Nothing reaches the wire until the complete document and its framing are owned by the caller.
   size_t json_len = 0;
@@ -365,7 +380,7 @@ bool AsyncEventSourceResponse::send_json_(void *source, message_generator_t *gen
   const auto result = this->prepare_json_(source, generator, buffer, &size);
   switch (result) {
     case JsonPrepareResult::JSON_PREPARE_RESULT_BUFFER:
-      return this->try_send_nodefer(buffer, size, "state");
+      return this->try_send_nodefer(buffer, size, ESPHOME_PSTR("state"));
     case JsonPrepareResult::JSON_PREPARE_RESULT_TAIL:
       this->drain_tail_();
       return true;
@@ -405,8 +420,8 @@ bool AsyncEventSourceResponse::drain_if_idle_() {
   return !this->is_closing();
 }
 
-bool AsyncEventSourceResponse::try_send_nodefer(const char *message, size_t message_len, const char *event, uint32_t id,
-                                                uint32_t reconnect) {
+bool AsyncEventSourceResponse::try_send_nodefer(const char *message, size_t message_len, ESPHOME_PGM_P event,
+                                                uint32_t id, uint32_t reconnect) {
   if (!this->drain_if_idle_()) {
     return false;
   }
