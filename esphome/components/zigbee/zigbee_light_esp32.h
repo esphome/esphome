@@ -49,7 +49,6 @@ class ZigbeeLight final : public ZigbeeEntityBase, public light::LightRemoteValu
 #endif
   light::LightState *light_state_;
   light::LightCall next_call_ = light::LightCall(nullptr);
-  bool synchronizing_from_zigbee_{false};
   bool call_pending_{false};
   bool block_zigbee_{false};
 #ifdef USE_LIGHT_BRIGHTNESS
