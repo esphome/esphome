@@ -102,7 +102,7 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
   virtual void read_fifo(uint8_t *data, size_t len) = 0;
 
   /// A transport that can detect failed transfers reports each result here; returns `ok`.
-  /// One failure ends the current scan without a tag, or fails setup().
+  /// One failure ends the current scan without a tag, or fails setup(). The next scan configures the chip again.
   bool check_transfer_(bool ok) {
     if (!ok)
       this->transfers_ok_ = false;

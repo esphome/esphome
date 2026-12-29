@@ -62,12 +62,21 @@ void ST25R::update() {
   if (this->is_failed() || this->state_ != STATE_IDLE)
     return;
 
+  this->tag_found_this_scan_ = false;
+  if (!this->transfers_ok_) {
+    // The chip may have lost power, and its registers with it
+    this->transfers_ok_ = true;
+    this->transfers_ok_ = this->reset_chip_();
+    if (!this->transfers_ok_) {
+      this->finish_scan_();
+      return;
+    }
+  }
+
   this->enable_loop();
-  this->transfers_ok_ = true;
   // The field was off between scans, so every tag in range restarts in the IDLE state and
   // answers the WUPA; a tag left on the reader is found again without needing a HLTA first.
   this->write_register(ST25R_REG_OP_CONTROL, 0xC8);  // en=1, rx_en=1, tx_en=1
-  this->tag_found_this_scan_ = false;
   this->state_ = STATE_FIELD_ON;
   this->last_state_change_ = App.get_loop_component_start_time();
 }
@@ -321,6 +330,8 @@ void ST25R::remove_tag_() {
 
 bool ST25R::reset_chip_() {
   uint8_t ic_identity = this->read_register(ST25R_REG_IC_IDENTITY);
+  if (!this->transfers_ok_)
+    return false;
   uint8_t chip_type = ic_identity & 0xF8;
   if (chip_type != 0x28 && chip_type != 0x30) {
     ESP_LOGE(TAG, "IC identity mismatch: expected 0x28/0x30, got 0x%02X", chip_type);

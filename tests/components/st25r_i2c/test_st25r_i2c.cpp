@@ -17,6 +17,9 @@ static constexpr uint8_t FIFO_READ = 0x9F;
 static constexpr uint8_t REGISTER_READ = 0x40;
 static constexpr uint8_t IRQ_TXE_RXE = 0x18;
 static constexpr uint8_t IRQ_RXE = 0x10;
+static constexpr uint8_t TX_DRIVER_CONF_DEFAULT = 0x70;
+static constexpr uint8_t RF_POWER = 10;
+static constexpr uint8_t TX_DRIVER_CONF_RF_POWER = 15 - RF_POWER;
 
 // An ST25R3916 with one 4-byte UID tag in its field. Every tag answer is ready at once.
 class FakeChip final : public i2c::I2CBus {
@@ -38,6 +41,8 @@ class FakeChip final : public i2c::I2CBus {
       this->read_register_(opcode & ~REGISTER_READ, out);
     } else if (size == 1) {
       this->run_command_(opcode);
+    } else if (opcode == st25r::ST25R_REG_TX_DRIVER_CONF) {
+      this->tx_driver_conf = data[1];
     }
     return i2c::ERROR_OK;
   }
@@ -48,7 +53,13 @@ class FakeChip final : public i2c::I2CBus {
     this->fail_after = after;
   }
 
+  void unplug() {
+    this->offline = true;
+    this->tx_driver_conf = TX_DRIVER_CONF_DEFAULT;
+  }
+
   bool offline{false};
+  uint8_t tx_driver_conf{TX_DRIVER_CONF_DEFAULT};
   uint8_t fail_opcode{0};
   int fail_after{-1};
 
@@ -88,6 +99,7 @@ class ST25RI2CTest : public ::testing::Test {
   void SetUp() override {
     this->reader_.set_i2c_bus(&this->chip_);
     this->reader_.set_i2c_address(ADDRESS);
+    this->reader_.set_rf_power(RF_POWER);
     this->reader_.add_on_tag_callback(
         [this](const std::string &uid, const nfc::NfcTag &) { this->tags_.push_back(uid); });
     this->reader_.add_on_tag_removed_callback([this](const std::string &, const nfc::NfcTag &) { this->removed_++; });
@@ -168,8 +180,9 @@ TEST_F(ST25RI2CTest, OneFailedScanDoesNotRemoveTag) {
 
 TEST_F(ST25RI2CTest, LostModuleRemovesTagAndRecovers) {
   this->reader_.setup();
+  EXPECT_EQ(this->chip_.tx_driver_conf, TX_DRIVER_CONF_RF_POWER);
   this->scan_();
-  this->chip_.offline = true;
+  this->chip_.unplug();
   for (int i = 0; i < 3; i++)
     this->scan_();
   EXPECT_EQ(this->removed_, 1);
@@ -177,7 +190,24 @@ TEST_F(ST25RI2CTest, LostModuleRemovesTagAndRecovers) {
 
   this->chip_.offline = false;
   this->scan_();
+  EXPECT_EQ(this->chip_.tx_driver_conf, TX_DRIVER_CONF_RF_POWER);
   EXPECT_EQ(this->tags_.size(), 2u);
+  EXPECT_FALSE(this->reader_.status_has_warning());
+}
+
+TEST_F(ST25RI2CTest, FailedReconfigurationIsRetried) {
+  this->reader_.setup();
+  this->chip_.unplug();
+  this->scan_();
+  this->chip_.offline = false;
+  this->chip_.fail_once(st25r::ST25R_REG_TX_DRIVER_CONF);
+  this->scan_();
+  EXPECT_TRUE(this->tags_.empty());
+  EXPECT_TRUE(this->reader_.status_has_warning());
+
+  this->scan_();
+  EXPECT_EQ(this->chip_.tx_driver_conf, TX_DRIVER_CONF_RF_POWER);
+  EXPECT_EQ(this->tags_.size(), 1u);
   EXPECT_FALSE(this->reader_.status_has_warning());
 }
 
