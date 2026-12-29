@@ -205,7 +205,8 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   // esp_ota_set_boot_partition() leaves the selected slot pending until it boots and is confirmed again.
   if (!confirm_running_app()) {
     ESP_LOGE(TAG, "Cannot confirm the running app; partition table not changed");
-    return OTA_RESPONSE_ERROR_PARTITION_TABLE_UPDATE;
+    // Nothing was written, so answer with the code that tells the user so.
+    return OTA_RESPONSE_ERROR_PARTITION_TABLE_VERIFY;
   }
 #endif
 
