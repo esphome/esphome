@@ -11,6 +11,7 @@ from esphome.components.ota import (
     BASE_OTA_SCHEMA,
     DOMAIN as OTA_DOMAIN,
     OTAComponent,
+    ota_ns,
     ota_to_code,
 )
 from esphome.config_helpers import (
@@ -387,6 +388,8 @@ async def to_code(config: ConfigType) -> None:
 
     if config.get(CONF_ALLOW_PARTITION_ACCESS):
         cg.add_define("USE_OTA_PARTITIONS")
+        # Before App.setup(), so no task that reads the running app position starts before it is cached
+        cg.add(ota_ns.prime_running_app_position())
 
     if config.get(CONF_ALLOW_DELTA):
         from esphome.components import esp32
