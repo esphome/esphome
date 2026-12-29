@@ -265,6 +265,9 @@ TEST(ModbusUnknownFunction, ServerFindsRequestEnd) {
       {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), reply},
       {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), reply},
       {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}},
+      // Known limit, a change from dev: the broadcast's 0x00 address is taken into the request, so the broadcast is
+      // lost, and the bytes left behind it drop the reply.
+      {"broadcast glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)), {}},
   };
   for (const Case &c : cases) {
     SCOPED_TRACE(c.name);
