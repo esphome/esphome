@@ -5,6 +5,7 @@ one call per entry. The arguments are constants, so each is the last value its r
 here is harmless: at boot the table is used only when it is the same as the driver's own.
 """
 
+from collections.abc import Callable
 import re
 import subprocess
 import sys
@@ -71,7 +72,7 @@ def read_calls(code: str, xtensa: bool) -> list[list[int]]:
     return calls
 
 
-def make_source(dump, softap: bool) -> str:
+def make_source(dump: Callable[..., str], softap: bool) -> str:
     """Return the C++ source of the table; dump runs objdump on the library with the given options."""
     code = dump("-dr", "-j", f".text.{INIT}")
     xtensa = "elf32-xtensa" in code

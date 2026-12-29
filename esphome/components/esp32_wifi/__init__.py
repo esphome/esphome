@@ -47,7 +47,7 @@ if(NOT CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP)
 archive: libnet80211.a
 entries:
     ieee80211_nvs:g_wifi_nvs_cfg (default);
-        bss -> dram0_bss SURROUND(esphome_wifi_nvs_cfg)
+        bss -> dram0_bss ALIGN(4) SURROUND(esphome_wifi_nvs_cfg)
 ")
         # Not __ldgen_add_fragment_files(), which splits a path at its spaces
         idf_build_set_property(__LDGEN_FRAGMENT_FILES "${CMAKE_CURRENT_BINARY_DIR}/esphome_wifi_nvs.lf" APPEND)
