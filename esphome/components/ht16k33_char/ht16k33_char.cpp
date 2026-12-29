@@ -179,7 +179,7 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
       } else if (digit == DIGITS_PER_CHIP) {
         // We have reached the end of the chip. This character will be displayed on the next display if present.
         break;
-      } else { //if (mark == 0) {
+      } else {  // if (mark == 0) {
         // Extracted character is a normal character, display it at this digit location and increase digit location.
         uint16_t segments = this->find_segments_(layout, codepoint);
         // ESP_LOGD("ht16k33_dev", "character %c: %d", (char)codepoint, segments);
