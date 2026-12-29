@@ -218,8 +218,7 @@ struct EAPAuth {
 
 using bssid_t = std::array<uint8_t, 6>;
 
-// ESP32 with one configured network: the driver filters the scan by its SSID and only this many of
-// its BSSIDs are kept, the strongest ones
+// ESP32: a scan the driver filtered by SSID keeps only this many of its BSSIDs, the strongest ones
 static constexpr size_t WIFI_SCAN_RESULT_BOUND = 12;
 
 // RP2040's callback delivers results one at a time with no count, so it needs a growable vector
@@ -1144,14 +1143,10 @@ class WiFiComponent final : public Component {
   uint8_t num_ipv6_addresses_{0};
 #endif
   bool error_from_callback_{false};
-#ifdef USE_WIFI_SCAN_DRIVER_FILTER
+  /// Whether the driver filtered the last scan it accepted.
   bool is_scan_driver_filtered_() const { return this->scan_driver_filtered_; }
-  /// Decide whether the driver filters the next scan; returns the SSID to filter by, or nullptr for a full scan.
-  const char *update_scan_driver_filter_();
-#else
-  constexpr bool is_scan_driver_filtered_() const { return false; }
-  constexpr const char *update_scan_driver_filter_() const { return nullptr; }
-#endif
+  /// SSID the driver filters the next scan by, or nullptr for a full scan. Only ESP32 and ESP8266 call it.
+  const char *scan_driver_filter_() const;
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
   // Platform-specific STA state enum, defined in platform cpp file.
   // On ESP8266, written from SDK system context (wifi_event_callback) —
@@ -1221,13 +1216,9 @@ class WiFiComponent final : public Component {
   // DHCP offers the AP's own address; apply_ap_dns_() drops the clients whenever that changes
   bool ap_offers_own_dns_{false};
 #endif
-#ifdef USE_WIFI_SCAN_DRIVER_FILTER
   // Share a byte, both are only used on the main loop
   bool passive_scan_ : 1 {false};
   bool scan_driver_filtered_ : 1 {false};
-#else
-  bool passive_scan_{false};
-#endif
   bool has_saved_wifi_settings_{false};
 #ifdef USE_WIFI_11KV_SUPPORT
   bool btm_{false};

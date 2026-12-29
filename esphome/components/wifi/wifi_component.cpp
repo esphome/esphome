@@ -531,20 +531,23 @@ bool WiFiComponent::needs_full_scan_results_() const {
   return false;
 }
 
-#ifdef USE_WIFI_SCAN_DRIVER_FILTER
-const char *WiFiComponent::update_scan_driver_filter_() {
+const char *WiFiComponent::scan_driver_filter_() const {
   // Filtering keeps the WiFi library from holding a record of every AP in range during the scan
-  this->scan_driver_filtered_ = false;
-  if (this->sta_.size() != 1 || this->needs_full_scan_results_())
+  // The driver takes one SSID: that of the current network while roaming, else that of the only network
+  const WiFiAP *network = nullptr;
+  if (this->is_roaming_scan_active()) {
+    network = this->get_selected_sta_();
+  } else if (this->sta_.size() == 1) {
+    network = &this->sta_[0];
+  }
+  if (network == nullptr || this->needs_full_scan_results_())
     return nullptr;
-  const CompactString &ssid = this->sta_[0].ssid_;
+  const CompactString &ssid = network->ssid_;
   // The ESP8266 SDK copies the SSID into 32 bytes without checking its length
   if (ssid.empty() || ssid.size() >= SSID_BUFFER_SIZE)
     return nullptr;
-  this->scan_driver_filtered_ = true;
   return ssid.c_str();
 }
-#endif
 
 const WiFiAP *WiFiComponent::find_configured_network_(const char *ssid, const uint8_t *bssid) const {
   // Hidden networks in scan results have empty SSIDs - skip them
@@ -1587,6 +1590,7 @@ void WiFiComponent::disable() {
 
   ESP_LOGD(TAG, "Disabling");
   this->state_ = WIFI_COMPONENT_STATE_DISABLED;
+  this->clear_roaming_state_();
 #ifdef USE_WIFI_LEASE_CACHE
   this->cancel_timeout(LEASE_RENEW_TIMEOUT_ID);
 #endif
@@ -1771,6 +1775,11 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
   if (this->ota_hold_())
     return;
   this->scan_done_ = false;
+  if (this->is_scan_driver_filtered_() && this->sta_.size() > 1) {
+    // Left over from a roaming scan when the connection dropped, so only one of the networks was looked for
+    this->start_scanning();
+    return;
+  }
   // A driver filtered scan saw one SSID; a portal that started during it still needs a full scan
   this->has_completed_scan_after_captive_portal_start_ = !this->is_scan_driver_filtered_();
   this->retry_hidden_mode_ = RetryHiddenMode::SCAN_BASED;

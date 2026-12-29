@@ -51,6 +51,57 @@ TEST_P(WiFiRoamingTest, RoamCheckScansOnlyWhenTheBssidIsNotPinned) {
 INSTANTIATE_TEST_SUITE_P(Pinned, WiFiRoamingTest, ::testing::Bool(),
                          [](const ::testing::TestParamInfo<bool> &info) { return info.param ? "Pinned" : "Unpinned"; });
 
+class WiFiRoamScanFilterTest : public WiFiRoamingBase, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(WiFiRoamScanFilterTest, FiltersByTheCurrentNetwork) {
+  const bool keep_scan_results = GetParam();
+  this->wifi_.add_sta(make_ap("guest"));
+  this->wifi_.set_keep_scan_results(keep_scan_results);
+  this->connect_(false);
+  // Any configured network could have been joined
+  EXPECT_EQ(host_hooks.scan_filter, "");
+
+  this->wifi_.force_roam_check();
+
+  ASSERT_TRUE(this->wifi_.is_roaming_scan_active());
+  EXPECT_EQ(host_hooks.scan_filter, keep_scan_results ? "" : "home");
+}
+
+INSTANTIATE_TEST_SUITE_P(KeepScanResults, WiFiRoamScanFilterTest, ::testing::Bool());
+
+TEST_F(WiFiRoamingBase, LeftoverRoamScanIsNotUsedToConnect) {
+  this->wifi_.add_sta(make_ap("guest"));
+  this->connect_(false);
+  this->wifi_.force_roam_check();
+  ASSERT_EQ(host_hooks.scan_filter, "home");
+
+  // The connection drops and the driver refuses the connect scan, so the roaming results are still pending
+  host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
+  host_hooks.scan_start_ok = false;
+  this->wifi_.retry_connect();
+  host_hooks.scan_start_ok = true;
+  const int scans = host_hooks.scans;
+  const int connects = host_hooks.connects;
+  this->wifi_.check_scanning_finished(millis());
+
+  EXPECT_EQ(host_hooks.scans, scans + 1);
+  EXPECT_EQ(host_hooks.scan_filter, "");
+  EXPECT_EQ(host_hooks.connects, connects);
+}
+
+TEST_F(WiFiRoamingBase, DisablingEndsTheRoam) {
+  this->wifi_.add_sta(make_ap("guest"));
+  this->connect_(false);
+  this->wifi_.force_roam_check();
+  ASSERT_TRUE(this->wifi_.is_roaming_scan_active());
+
+  this->wifi_.disable();
+  EXPECT_FALSE(this->wifi_.is_roaming_scan_active());
+
+  this->wifi_.start_scanning();
+  EXPECT_EQ(host_hooks.scan_filter, "");
+}
+
 struct RoamCase {
   const char *name;
   /// The station's own reading right after the scan, and what the scan saw for the connected and the other AP;

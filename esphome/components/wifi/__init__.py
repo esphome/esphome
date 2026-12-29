@@ -941,9 +941,6 @@ async def to_code(config):
     _request_network_slot(_MINIMUM_KEY)
     for _ in networks:
         _request_network_slot(_NETWORKS_KEY)
-    if len(networks) <= 1 and (CORE.is_esp32 or CORE.is_esp8266):
-        # These drivers can filter a scan by one SSID; with several the whole list is scanned
-        cg.add_define("USE_WIFI_SCAN_DRIVER_FILTER")
 
     def add_sta(ap: cg.MockObj, network: dict) -> None:
         ip_config = network.get(CONF_MANUAL_IP, config.get(CONF_MANUAL_IP))
