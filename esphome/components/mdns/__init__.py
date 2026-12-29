@@ -240,7 +240,7 @@ async def _set_task_stack_size() -> None:
         and get_esp32_variant() not in XTENSA_VARIANTS
         and is_idf_sdkconfig_option_enabled("CONFIG_COMPILER_OPTIMIZATION_SIZE")
     ):
-        # Measured peak 1,740 B, deepest compiled path 1,984 B. Xtensa reaches 2,320 B, RISC-V
+        # Measured peak 1,776 B, deepest compiled path 1,984 B. Xtensa reaches 2,320 B, RISC-V
         # without optimization 2,732 B.
         set_idf_sdkconfig_default("CONFIG_MDNS_TASK_STACK_SIZE", 3072)
     else:
