@@ -361,6 +361,7 @@ class AccessPointTest : public ::testing::Test {
  protected:
   /// Creates the devices and entities, also after a restart.
   virtual void create() = 0;
+  virtual void loop_entities() {}
   void SetUp() override { this->create_(); }
   void create_() {
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
@@ -393,8 +394,10 @@ class AccessPointTest : public ::testing::Test {
       for (FakeDevice *device : this->radio_.devices)
         device->loop(this->radio_.now);
       const LoopBlockingGuard guard{nullptr, nullptr, millis()};  // As in the main loop, after the radio's one
-      if (with_main_loop)
+      if (with_main_loop) {
         this->hub_->loop();
+        this->loop_entities();
+      }
     }
   }
   // Fails instead of waiting forever
