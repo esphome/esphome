@@ -11,7 +11,6 @@
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"
 #include "esphome/core/hal.h"
-#include "gamma_table_fixture.h"
 #include "light_move_test_helpers.h"
 
 // move_brightness() and move_color_temperature(), which light.move calls, and stop_move(), which light.stop
@@ -289,14 +288,23 @@ static void start_white_fade_with_lit_rgb(LightState &state, float brightness) {
   state.make_call().set_cold_white(0.0f).set_warm_white(1.0f).set_transition_length(1000).perform();
 }
 
-static void start_color_temperature_fade(LightState &state, float brightness) {
+// Red at 60% with the cold white channel lit, fading to blue
+static void start_rgbww_red_to_blue(LightState &state) {
   state.make_call()
       .set_state(true)
-      .set_brightness(brightness)
-      .set_color_temperature(153.0f)
+      .set_brightness(0.6f)
+      .set_color_brightness(1.0f)
+      .set_rgb(1.0f, 0.0f, 0.0f)
+      .set_cold_white(1.0f)
+      .set_warm_white(0.0f)
       .set_transition_length(0)
       .perform();
   state.loop();
+  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+}
+
+static void start_color_temperature_fade(LightState &state, float brightness) {
+  turn_on_ct(state, brightness, 153.0f);
   state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
 }
 
@@ -311,6 +319,11 @@ static std::shared_ptr<LightOutput> make_ct() {
 static std::shared_ptr<LightOutput> make_cwww() {
   return std::make_shared<ColdWarmWhiteOutput>(ColorMode::COLD_WARM_WHITE);
 }
+static std::shared_ptr<LightOutput> make_brightness() { return std::make_shared<BrightnessOutput>(); }
+
+static void brightness_up(LightState &state) { move_brightness(&state, true, 1000, 0.01f, 1.0f); }
+static void brightness_down(LightState &state) { move_brightness(&state, false, 1000, 0.01f, 1.0f); }
+static void color_temperature_up(LightState &state) { move_color_temperature(&state, true, 1000); }
 
 TEST(LightMoveActions, MoveAtItsLimitLeavesAFadeAtThatLimitAlone) {
   static const AtLimitFadeCase CASES[] = {
@@ -399,17 +412,7 @@ TEST(LightMoveActions, MoveUpOverATurnOffDuringAColorFadeReachesFullColor) {
 TEST(LightMoveActions, StopOfAMoveOverAColorFadeWithWhiteKeepsTheWhiteShown) {
   ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.6f)
-      .set_color_brightness(1.0f)
-      .set_rgb(1.0f, 0.0f, 0.0f)
-      .set_cold_white(1.0f)
-      .set_warm_white(0.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  start_rgbww_red_to_blue(state);
   delay(500);
   state.loop();
   ASSERT_TRUE(state.is_transitioning());
@@ -433,17 +436,7 @@ TEST(LightMoveActions, StopOfAMoveOverAColorFadeWithWhiteKeepsTheWhiteShown) {
 TEST(LightMoveActions, StopOfAColorTemperatureMoveOverAColorFadeShowsTheFullColor) {
   ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.6f)
-      .set_color_brightness(1.0f)
-      .set_rgb(1.0f, 0.0f, 0.0f)
-      .set_cold_white(1.0f)
-      .set_warm_white(0.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  start_rgbww_red_to_blue(state);
   delay(500);
   state.loop();
   ASSERT_TRUE(state.is_transitioning());
@@ -712,13 +705,7 @@ TEST(LightMoveActions, BrightnessMoveDuringTheFadeOutOfAnInterlockedTransitionSt
 TEST(LightMoveActions, BrightnessMoveDuringAChangeToACompatibleModeStaysInTheShownMode) {
   CtAndRgbCtOutput output;
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.8f)
-      .set_color_temperature(300.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.8f, 300.0f);
   state.make_call()
       .set_color_mode(ColorMode::RGB_COLOR_TEMPERATURE)
       .set_rgb(1.0f, 0.0f, 0.0f)
@@ -737,8 +724,7 @@ TEST(LightMoveActions, BrightnessMoveDuringAChangeToACompatibleModeStaysInTheSho
 TEST(LightMoveActions, ColorTemperatureUpIsWarmerAndDownIsColder) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call().set_state(true).set_color_temperature(300.0f).set_transition_length(0).perform();
-  state.loop();
+  turn_on_ct(state, 300.0f);
 
   move_color_temperature(&state, true, 1000);
   EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 500.0f);
@@ -749,54 +735,55 @@ TEST(LightMoveActions, ColorTemperatureUpIsWarmerAndDownIsColder) {
 }
 
 TEST(LightMoveActions, ColorTemperatureNeedsALightThatIsOnWithColorTemperature) {
-  RgbOutput rgb;
-  LightState rgb_state(&rgb);
-  turn_on_at(rgb_state, 1.0f);
-  rgb_state.clear_called();
-  move_color_temperature(&rgb_state, true, 1000);
-  EXPECT_FALSE(rgb_state.called_since_clear());
-
-  BrightnessOutput mono;
-  LightState mono_state(&mono);
-  turn_on_at(mono_state, 1.0f);
-  mono_state.clear_called();
-  move_color_temperature(&mono_state, true, 1000);
-  EXPECT_FALSE(mono_state.called_since_clear());
-  EXPECT_FALSE(mono_state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
-
-  ColdWarmWhiteOutput cwww(ColorMode::COLD_WARM_WHITE);
-  LightState off(&cwww);
-  off.loop();
-  off.clear_called();
-  move_color_temperature(&off, true, 1000);
-  EXPECT_FALSE(off.called_since_clear());
+  struct Case {
+    const char *name;
+    std::shared_ptr<LightOutput> (*make_output)();
+    void (*prepare)(LightState &state);
+  };
+  static const Case CASES[] = {
+      {"rgb", make_rgb, [](LightState &state) { turn_on_at(state, 1.0f); }},
+      {"brightness only", make_brightness, [](LightState &state) { turn_on_at(state, 1.0f); }},
+      {"off", make_cwww, [](LightState &state) { state.loop(); }},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    auto output = c.make_output();
+    LightState state(output.get());
+    c.prepare(state);
+    state.clear_called();
+    move_color_temperature(&state, true, 1000);
+    EXPECT_FALSE(state.called_since_clear());
+    EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
+  }
 }
 
+// A stored color temperature outside the range starts at its end; not a number starts at the far end, the whole range
 TEST(LightMoveActions, ColorTemperatureStartsInsideTheRange) {
-  ColdWarmWhiteOutput output(ColorMode::COLOR_TEMPERATURE);
-  LightState state(&output);
-  // Nothing set a color temperature yet
-  state.make_call().set_state(true).set_transition_length(0).perform();
-  state.loop();
-  state.current_values.set_color_temperature(0.0f);
-
-  move_color_temperature(&state, true, 1000);
-  EXPECT_FLOAT_EQ(mireds(state), 153.0f);
-}
-
-TEST(LightMoveActions, ColorTemperatureNotANumberStartsAtTheFarEnd) {
-  for (bool up : {true, false}) {
-    SCOPED_TRACE(up);
+  struct Case {
+    const char *name;
+    float stored;
+    bool up;
+    float start;
+    float target;
+  };
+  static const Case CASES[] = {
+      {"0 up", 0.0f, true, 153.0f, 500.0f},
+      {"not a number up", NAN, true, 153.0f, 500.0f},
+      {"not a number down", NAN, false, 500.0f, 153.0f},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
     ColdWarmWhiteOutput output(ColorMode::COLOR_TEMPERATURE);
     LightState state(&output);
+    // Nothing set a color temperature yet
     state.make_call().set_state(true).set_transition_length(0).perform();
     state.loop();
-    state.current_values.set_color_temperature(NAN);
+    state.current_values.set_color_temperature(c.stored);
 
-    move_color_temperature(&state, up, 1000);
+    move_color_temperature(&state, c.up, 1000);
     EXPECT_TRUE(state.is_transitioning());
-    EXPECT_FLOAT_EQ(mireds(state), up ? 153.0f : 500.0f);
-    EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), up ? 500.0f : 153.0f);
+    EXPECT_FLOAT_EQ(mireds(state), c.start);
+    EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), c.target);
   }
 }
 
@@ -822,8 +809,7 @@ TEST(LightMoveActions, ColorTemperatureNeedsARangeAboveZero) {
 TEST(LightMoveActions, ColorTemperatureStartsFromChannelsSetDirectly) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call().set_state(true).set_color_temperature(153.0f).set_transition_length(0).perform();
-  state.loop();
+  turn_on_ct(state, 153.0f);
   // The channels now say warm, the stored color temperature still says cold
   state.make_call().set_cold_white(0.0f).set_warm_white(1.0f).set_transition_length(0).perform();
   state.loop();
@@ -843,8 +829,7 @@ TEST(LightMoveActions, ColorTemperatureStartsFromChannelsSetDirectly) {
 TEST(LightMoveActions, ColorTemperatureStartsFromAMixOfChannelsSetDirectly) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call().set_state(true).set_color_temperature(153.0f).set_transition_length(0).perform();
-  state.loop();
+  turn_on_ct(state, 153.0f);
   state.make_call().set_cold_white(1.0f).set_warm_white(0.5f).set_transition_length(0).perform();
   state.loop();
 
@@ -856,8 +841,7 @@ TEST(LightMoveActions, ColorTemperatureStartsFromAMixOfChannelsSetDirectly) {
 TEST(LightMoveActions, ColorTemperatureFallsBackToTheStoredOneWithDarkChannels) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call().set_state(true).set_color_temperature(300.0f).set_transition_length(0).perform();
-  state.loop();
+  turn_on_ct(state, 300.0f);
   state.make_call().set_cold_white(0.0f).set_warm_white(0.0f).set_transition_length(0).perform();
   state.loop();
 
@@ -868,8 +852,7 @@ TEST(LightMoveActions, ColorTemperatureFallsBackToTheStoredOneWithDarkChannels) 
 TEST(LightMoveActions, RepeatedColorTemperatureMoveRestartsFromWhereTheLightIsAtTheNewSpeed) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call().set_state(true).set_color_temperature(200.0f).set_transition_length(0).perform();
-  state.loop();
+  turn_on_ct(state, 200.0f);
 
   move_color_temperature(&state, true, 4000);
   wait_a_little(state);
@@ -889,8 +872,7 @@ TEST(LightMoveActions, RepeatedColorTemperatureMoveRestartsFromWhereTheLightIsAt
 TEST(LightMoveActions, OppositeColorTemperatureMoveAtItsLimitStopsTheRunningMoveWithoutALoopTick) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call().set_state(true).set_color_temperature(500.0f).set_transition_length(0).perform();
-  state.loop();
+  turn_on_ct(state, 500.0f);
 
   move_color_temperature(&state, false, 1000);
   ASSERT_TRUE(state.is_transitioning());
@@ -907,8 +889,7 @@ TEST(LightMoveActions, ColdWarmWhiteChannelsFollowTheColorTemperatureAndStop) {
     SCOPED_TRACE(static_cast<int>(mode));
     ColdWarmWhiteOutput output(mode);
     LightState state(&output);
-    state.make_call().set_state(true).set_color_temperature(153.0f).set_transition_length(0).perform();
-    state.loop();
+    turn_on_ct(state, 153.0f);
 
     move_color_temperature(&state, true, 1000);
     wait_a_little(state);
@@ -951,53 +932,41 @@ TEST(LightMoveActions, MoveBackAfterTheTimeIsUpBeforeTheNextLoopDoesNotDim) {
 }
 
 // At the limit of one attribute, a move of the other goes on
-TEST(LightMoveActions, BrightnessLimitDoesNotStopAColorTemperatureMove) {
-  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
-  LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(1.0f)
-      .set_color_temperature(200.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+TEST(LightMoveActions, LimitOfOneAttributeDoesNotStopAMoveOfTheOther) {
+  struct Case {
+    const char *name;
+    float brightness;
+    float mireds;
+    void (*running)(LightState &state);
+    LightMoveKind kind;
+    void (*at_limit)(LightState &state);
+  };
+  static const Case CASES[] = {
+      {"color temperature move, brightness at 100%", 1.0f, 200.0f, color_temperature_up,
+       LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE, brightness_up},
+      {"brightness move, color temperature at the warm end", 0.5f, 500.0f, brightness_up,
+       LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS, color_temperature_up},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+    LightState state(&output);
+    turn_on_ct(state, c.brightness, c.mireds);
 
-  move_color_temperature(&state, true, 1000);
-  ASSERT_TRUE(state.is_transitioning());
-  move_brightness(&state, true, 1000, 0.01f, 1.0f);  // at 100% already
-  EXPECT_TRUE(state.is_transitioning());
-  EXPECT_FLOAT_EQ(state.remote_values.get_color_temperature(), 500.0f);
-}
-
-TEST(LightMoveActions, ColorTemperatureLimitDoesNotStopABrightnessMove) {
-  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
-  LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.5f)
-      .set_color_temperature(500.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-
-  move_brightness(&state, true, 1000, 0.01f, 1.0f);
-  ASSERT_TRUE(state.is_transitioning());
-  move_color_temperature(&state, true, 1000);  // at the warm end already
-  EXPECT_TRUE(state.is_transitioning());
-  EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 1.0f);
+    c.running(state);
+    ASSERT_TRUE(state.is_transitioning());
+    const LightColorValues target = state.remote_values;
+    c.at_limit(state);
+    EXPECT_TRUE(state.is_moving(c.kind));
+    EXPECT_EQ(state.remote_values, target);
+  }
 }
 
 // The color temperature move holds the brightness where it is shown, not at the 0% a brightness move runs to
 TEST(LightMoveActions, ColorTemperatureMoveDuringABrightnessMoveToZeroHoldsTheBrightness) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.6f)
-      .set_color_temperature(200.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.6f, 200.0f);
 
   move_brightness(&state, false, 1000, 0.0f, 1.0f);
   wait_a_little(state);
@@ -1119,13 +1088,7 @@ TEST(LightMoveActions, StopOfAColorTemperatureMoveFromDimChannelsKeepsScaleAndCo
 TEST(LightMoveActions, MovesDuringAPendingTurnOnDoNotRampTheTurnOn) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.8f)
-      .set_color_temperature(200.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.8f, 200.0f);
   state.make_call().set_state(false).set_transition_length(0).perform();
   state.loop();
   ASSERT_FALSE(state.current_values.is_on());
@@ -1150,14 +1113,7 @@ TEST(LightMoveActions, MovesDuringAPendingTurnOnDoNotRampTheTurnOn) {
 TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionDoesNotJumpAtTheEnd) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.5f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
+  start_color_temperature_fade(state, 0.5f);
   delay(320);
   state.loop();
   ASSERT_TRUE(state.is_transitioning());
@@ -1197,14 +1153,21 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionDoesNotJumpA
 
 // With RGB lit too, the brightness is shared: RGB stays as it is, and the white channels get back to full by the end
 TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsLitRgb) {
-  for (const bool rgb_lit : {true, false}) {
-    SCOPED_TRACE(rgb_lit);
+  struct Case {
+    const char *name;
+    float color_brightness;
+    // 0: the brightness is held, 1: the dip of the white channels goes into it
+    float dip_in_brightness;
+  };
+  static const Case CASES[] = {{"rgb lit", 1.0f, 0.0f}, {"rgb dark", 0.0f, 1.0f}};
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
     ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
     LightState state(&output);
     state.make_call()
         .set_state(true)
         .set_brightness(0.5f)
-        .set_color_brightness(rgb_lit ? 1.0f : 0.0f)
+        .set_color_brightness(c.color_brightness)
         .set_rgb(1.0f, 0.0f, 0.0f)
         .set_cold_white(1.0f)
         .set_warm_white(0.0f)
@@ -1221,7 +1184,7 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsLitRgb)
 
     move_brightness(&state, true, 2000, 0.01f, 1.0f);
     const LightColorValues held = state.current_values;
-    EXPECT_FLOAT_EQ(held.get_brightness(), rgb_lit ? 0.5f : 0.5f * dip);
+    EXPECT_FLOAT_EQ(held.get_brightness(), 0.5f * std::pow(dip, c.dip_in_brightness));
     EXPECT_FLOAT_EQ(held.get_brightness() * held.get_cold_white(), shown.get_brightness() * shown.get_cold_white());
     EXPECT_FLOAT_EQ(held.get_brightness() * held.get_warm_white(), shown.get_brightness() * shown.get_warm_white());
     finish(state);
@@ -1300,11 +1263,9 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsTheColo
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
   state.set_gamma_table(&production_gamma_table());
-  state.make_call().set_state(true).set_color_temperature(153.0f).set_transition_length(0).perform();
-  state.loop();
+  turn_on_ct(state, 153.0f);
   state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
-  for (int i = 0; i < 8; i++)
-    delay(40);
+  delay(320);
   state.loop();
   const LightColorValues shown = state.get_shown_values();
   const float mireds = state.get_shown_color_temperature(shown, 153.0f, 500.0f);
@@ -1346,8 +1307,7 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeInOfAnInterlockedTransit
   state.make_call().set_state(true).set_brightness(0.8f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
   state.loop();
   state.make_call().set_color_temperature(300.0f).set_transition_length(1000).perform();
-  for (int i = 0; i < 16; i++)
-    delay(40);
+  delay(640);
   state.loop();
   const LightColorValues shown = state.get_shown_values();
   ASSERT_EQ(shown.get_color_mode(), ColorMode::COLD_WARM_WHITE);
@@ -1379,8 +1339,7 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeOutOfAModeChangeStaysInT
         .perform();
     state.loop();
     state.make_call().set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(1000).perform();
-    for (int i = 0; i < 6; i++)
-      delay(40);
+    delay(240);
     state.loop();
     const LightColorValues shown = state.get_shown_values();
     ASSERT_EQ(shown.get_color_mode(), ColorMode::COLD_WARM_WHITE);
@@ -1404,13 +1363,7 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringTheFadeOutOfAModeChangeStaysInT
 TEST(LightMoveActions, ColorTemperatureMoveDuringAChangeToACompatibleModeStaysInTheShownMode) {
   CtAndRgbCtOutput output;
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.8f)
-      .set_color_temperature(300.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.8f, 300.0f);
   state.make_call()
       .set_color_mode(ColorMode::RGB_COLOR_TEMPERATURE)
       .set_rgb(1.0f, 0.0f, 0.0f)
@@ -1465,13 +1418,7 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringALevelChangeHoldsTheShownLevel)
 TEST(LightMoveActions, BrightnessMoveDuringAColorTemperatureMoveHoldsTheColorTemperature) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.5f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.5f, 153.0f);
 
   move_color_temperature(&state, true, 1000);
   wait_a_little(state);
@@ -1522,14 +1469,7 @@ TEST(LightMoveActions, BrightnessMoveWithoutAColorTemperatureRangeKeepsTheStored
 TEST(LightMoveActions, ColorTemperatureMoveStoppedBeforeItsFirstFrameDoesNotKeepTheDip) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(1.0f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
+  start_color_temperature_fade(state, 1.0f);
   delay(480);
   state.loop();
   const LightColorValues shown = state.get_shown_values();
@@ -1777,16 +1717,8 @@ TEST(LightMoveActions, ColorTemperatureMoveDuringANormalTransitionEndsAtFullChan
   LightState state(&output);
   state.set_save_enabled(true);
   state.setup();
-  state.make_call()
-      .set_state(true)
-      .set_brightness(1.0f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  state.make_call().set_color_temperature(500.0f).set_transition_length(1000).perform();
-  for (int i = 0; i < 13; i++)
-    delay(40);
+  start_color_temperature_fade(state, 1.0f);
+  delay(520);
   state.loop();
   ASSERT_TRUE(state.is_transitioning());
   ASSERT_LT(std::max(state.get_shown_values().get_cold_white(), state.get_shown_values().get_warm_white()), 0.7f);
@@ -1921,24 +1853,38 @@ TEST(LightMoveActions, MoveDownOverAnRgbColorFadeNearTheMinimumStepsUpToIt) {
 
 // A flash during a move comes back to where the move got, not to where it began or was going
 TEST(LightMoveActions, FlashDuringAMoveRestoresWhereTheMoveGot) {
-  BrightnessOutput output;
-  LightState state(&output);
-  turn_on_at(state, 0.2f);
+  struct Case {
+    const char *name;
+    float brightness;
+    void (*move)(LightState &state);
+    LightMoveKind kind;
+  };
+  static const Case CASES[] = {
+      {"brightness", 0.2f, brightness_up, LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS},
+      {"color temperature", 0.5f, color_temperature_up, LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+    LightState state(&output);
+    turn_on_ct(state, c.brightness, 153.0f);
+    const LightColorValues before = state.current_values;
 
-  move_brightness(&state, true, 1000, 0.01f, 1.0f);
-  wait_a_little(state);
-  const float reached = brightness(state);
-  ASSERT_GT(reached, 0.2f);
-  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
-  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
-  finish(state);
-  EXPECT_FLOAT_EQ(brightness(state), reached);
-  EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), reached);
+    c.move(state);
+    wait_a_little(state);
+    const LightColorValues reached = state.current_values;
+    ASSERT_FALSE(reached == before);
+    state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
+    EXPECT_FALSE(state.is_moving(c.kind));
+    finish(state);
+    EXPECT_EQ(state.current_values, reached);
+    EXPECT_EQ(state.remote_values, reached);
 
-  // The move ended with the flash: a stop does not jump
-  state.stop_move();
-  state.loop();
-  EXPECT_FLOAT_EQ(brightness(state), reached);
+    // The move ended with the flash: a stop does not jump
+    state.stop_move();
+    state.loop();
+    EXPECT_EQ(state.current_values, reached);
+  }
 }
 
 // A flash ends a move as light.stop does: where it got is saved, though a flash itself saves nothing
@@ -1977,36 +1923,13 @@ TEST(LightMoveActions, FlashDuringAMoveAtZeroLeavesTheLightOff) {
 TEST(LightMoveActions, FlashDuringAMoveOverAColorFadeRestoresTheColorShown) {
   RgbOutput output;
   LightState state(&output);
-  state.make_call().set_state(true).set_brightness(0.5f).set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
-  state.loop();
-  state.make_call().set_rgb(0.0f, 0.0f, 1.0f).set_transition_length(1000).perform();
+  start_red_to_blue(state, 0.5f);
   wait_a_little(state);
 
   move_brightness(&state, true, 1000, 0.01f, 1.0f);
   wait_a_little(state);
   const LightColorValues reached = state.current_values;
   state.make_call().set_brightness(1.0f).set_rgb(0.0f, 1.0f, 0.0f).set_flash_length(40).perform();
-  finish(state);
-  EXPECT_EQ(state.current_values, reached);
-  EXPECT_EQ(state.remote_values, reached);
-}
-
-// The same for a color temperature move
-TEST(LightMoveActions, FlashDuringAColorTemperatureMoveRestoresWhereTheMoveGot) {
-  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
-  LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.5f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
-  move_color_temperature(&state, true, 1000);
-  wait_a_little(state);
-  const LightColorValues reached = state.current_values;
-  ASSERT_GT(reached.get_warm_white(), 0.0f);
-  state.make_call().set_brightness(1.0f).set_flash_length(40).perform();
   finish(state);
   EXPECT_EQ(state.current_values, reached);
   EXPECT_EQ(state.remote_values, reached);
@@ -2053,50 +1976,42 @@ TEST(LightMoveActions, UpDuringAFlashAtTheLimitHoldsTheFlashBrightness) {
   EXPECT_FLOAT_EQ(state.remote_values.get_brightness(), 1.0f);
 }
 
-// The flash leads back to off: DOWN on the light it flashes does nothing, as on the light off
-TEST(LightMoveActions, DownDuringAFlashOfALightThatIsOffDoesNothing) {
-  BrightnessOutput output;
-  LightState state(&output);
-  state.loop();
-  state.make_call().set_state(true).set_brightness(1.0f).set_flash_length(10000).perform();
-  state.loop();
-  ASSERT_TRUE(state.current_values.is_on());
+// The flash leads back to off: a move on the light it flashes does nothing, as on the light off
+TEST(LightMoveActions, MoveDuringAFlashOfALightThatIsOffDoesNothing) {
+  struct Case {
+    const char *name;
+    void (*move)(LightState &state);
+    LightMoveKind kind;
+  };
+  static const Case CASES[] = {
+      {"brightness down", brightness_down, LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS},
+      {"color temperature", color_temperature_up, LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE},
+  };
+  for (const auto &c : CASES) {
+    SCOPED_TRACE(c.name);
+    ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
+    LightState state(&output);
+    state.loop();
+    state.make_call()
+        .set_state(true)
+        .set_brightness(1.0f)
+        .set_color_temperature(153.0f)
+        .set_flash_length(10000)
+        .perform();
+    state.loop();
+    ASSERT_TRUE(state.current_values.is_on());
 
-  move_brightness(&state, false, 1000, 0.01f, 1.0f);
-  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
-  EXPECT_TRUE(state.is_transitioning());
-}
-
-// The same for a color temperature move
-TEST(LightMoveActions, ColorTemperatureMoveDuringAFlashOfALightThatIsOffDoesNothing) {
-  ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
-  LightState state(&output);
-  state.loop();
-  state.make_call()
-      .set_state(true)
-      .set_brightness(1.0f)
-      .set_color_temperature(153.0f)
-      .set_flash_length(10000)
-      .perform();
-  state.loop();
-  ASSERT_TRUE(state.current_values.is_on());
-
-  move_color_temperature(&state, true, 1000);
-  EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
-  EXPECT_TRUE(state.is_transitioning());
+    c.move(state);
+    EXPECT_FALSE(state.is_moving(c.kind));
+    EXPECT_TRUE(state.is_transitioning());
+  }
 }
 
 // At its limit, the flash leads back to another color temperature: the move holds the one shown, and a stop keeps it
 TEST(LightMoveActions, ColorTemperatureMoveAtItsLimitHoldsWhatAFlashShows) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.5f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.5f, 153.0f);
   state.make_call().set_color_temperature(500.0f).set_flash_length(10000).perform();
   state.loop();
   ASSERT_FLOAT_EQ(state.current_values.get_color_temperature(), 500.0f);
@@ -2114,13 +2029,7 @@ TEST(LightMoveActions, ColorTemperatureMoveAtItsLimitHoldsWhatAFlashShows) {
 TEST(LightMoveActions, ColorTemperatureMoveAtItsLimitLeavesABrightnessFadeAlone) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.2f)
-      .set_color_temperature(500.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.2f, 500.0f);
   state.make_call().set_brightness(1.0f).set_transition_length(400).perform();
   wait_a_little(state);
 
@@ -2179,13 +2088,7 @@ TEST(LightMoveActions, ColorFlashDuringAMoveFlashesAtTheBrightnessShown) {
 TEST(LightMoveActions, BrightnessFlashDuringAColorTemperatureMoveFlashesAtTheOneShown) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.5f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.5f, 153.0f);
   move_color_temperature(&state, true, 1000);
   wait_a_little(state);
   const float reached = state.current_values.get_color_temperature();

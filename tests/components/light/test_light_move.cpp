@@ -11,7 +11,6 @@
 #include "esphome/components/light/light_state.h"
 #include "esphome/components/light/transformers.h"
 #include "esphome/core/hal.h"
-#include "gamma_table_fixture.h"
 
 #include "light_move_test_helpers.h"
 
@@ -134,6 +133,15 @@ void move_to(LightState &state, float target, uint32_t length) {
   auto call = state.make_call();
   call.set_state(true).set_brightness(target).set_transition_length(length);
   state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS);
+}
+
+// A color temperature move; with `brightness`, the light is held on at it, as light.move does
+void move_ct_to(LightState &state, float mireds, uint32_t length, float brightness = NAN) {
+  auto call = state.make_call();
+  call.set_color_temperature(mireds).set_transition_length(length);
+  if (!std::isnan(brightness))
+    call.set_state(true).set_brightness(brightness);
+  state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE);
 }
 
 }  // namespace
@@ -412,12 +420,9 @@ TEST(LightMove, ColorTemperatureMoveKeepsColdWarmWhiteBright) {
     SCOPED_TRACE(static_cast<int>(mode));
     ColdWarmWhiteOutput output(mode);
     LightState state(&output);
-    state.make_call().set_state(true).set_color_temperature(153.0f).set_transition_length(0).perform();
-    state.loop();
+    turn_on_ct(state, 153.0f);
 
-    auto call = state.make_call();
-    call.set_color_temperature(500.0f).set_transition_length(1000);
-    state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE);
+    move_ct_to(state, 500.0f, 1000);
     wait_a_little(state);
     const float mireds = state.current_values.get_color_temperature();
     EXPECT_GT(mireds, 153.0f);
@@ -426,8 +431,7 @@ TEST(LightMove, ColorTemperatureMoveKeepsColdWarmWhiteBright) {
     // The channels of a call to the same color temperature
     ColdWarmWhiteOutput reference_output(mode);
     LightState reference(&reference_output);
-    reference.make_call().set_state(true).set_color_temperature(mireds).set_transition_length(0).perform();
-    reference.loop();
+    turn_on_ct(reference, mireds);
     EXPECT_FLOAT_EQ(output.cold, reference_output.cold);
     EXPECT_FLOAT_EQ(output.warm, reference_output.warm);
 
@@ -657,19 +661,11 @@ TEST(LightMove, CommandFromAListenerAtTheEndOfAMoveToZeroIsKept) {
 TEST(LightMove, ColorTemperatureMoveOfALightOnAtZeroLeavesItOn) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.0f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.0f, 153.0f);
   ASSERT_TRUE(state.current_values.is_on());
   ASSERT_FLOAT_EQ(state.current_values.get_brightness(), 0.0f);
 
-  auto call = state.make_call();
-  call.set_color_temperature(500.0f).set_transition_length(20);
-  state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE);
+  move_ct_to(state, 500.0f, 20);
   finish(state);
   EXPECT_TRUE(state.current_values.is_on());
   EXPECT_TRUE(state.remote_values.is_on());
@@ -747,22 +743,13 @@ TEST(LightMove, StopOfABrightnessMoveDoesNotReplayTheRgbOfATransition) {
 TEST(LightMove, ColorTemperatureMoveEndsOnEvenIfBrightnessMoveWasHeadedForZero) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.6f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.6f, 153.0f);
   move_to(state, 0.0f, 1000);
   wait_a_little(state);
   const float shown = state.current_values.get_brightness();
   ASSERT_GT(shown, 0.0f);
 
-  // What light.move on color temperature does: hold the brightness, change the color temperature
-  auto call = state.make_call();
-  call.set_state(true).set_brightness(shown).set_color_temperature(500.0f).set_transition_length(20);
-  state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE);
+  move_ct_to(state, 500.0f, 20, shown);
   finish(state);
   EXPECT_TRUE(state.current_values.is_on());
   EXPECT_TRUE(state.remote_values.is_on());
@@ -787,13 +774,7 @@ TEST(LightMove, StopAfterTheMoveTimeIsUpFreezesTheLastAppliedValue) {
 TEST(LightMove, IsMovingTellsTheAttribute) {
   ColdWarmWhiteOutput output(ColorMode::COLD_WARM_WHITE);
   LightState state(&output);
-  state.make_call()
-      .set_state(true)
-      .set_brightness(0.6f)
-      .set_color_temperature(153.0f)
-      .set_transition_length(0)
-      .perform();
-  state.loop();
+  turn_on_ct(state, 0.6f, 153.0f);
   EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
   EXPECT_FALSE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE));
   move_to(state, 1.0f, 1000);
