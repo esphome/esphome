@@ -17,6 +17,7 @@ namespace esphome::sen5x::testing {
 static constexpr uint8_t ADDRESS = 0x69;
 
 // Keeps every write and answers reads with zero words, each followed by its CRC.
+// A read after Read Device Status answers with device_status.
 class SensirionBus final : public i2c::I2CBus {
  public:
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
@@ -25,9 +26,11 @@ class SensirionBus final : public i2c::I2CBus {
     if (size >= 2) {
       this->writes.emplace_back(data, data + size);
     }
+    const bool status = !this->writes.empty() && this->writes.back()[0] == 0xD2 && this->writes.back()[1] == 0x06;
     for (size_t i = 0; i + 3 <= out_size; i += 3) {
-      out[i] = 0;
-      out[i + 1] = 0;
+      const uint16_t word = !status ? 0 : i == 0 ? this->device_status >> 16 : this->device_status & 0xFFFF;
+      out[i] = word >> 8;
+      out[i + 1] = word & 0xFF;
       out[i + 2] = crc8(&out[i], 2, 0xFF, 0x31, true);
     }
     return i2c::ERROR_OK;
@@ -43,6 +46,7 @@ class SensirionBus final : public i2c::I2CBus {
   }
 
   std::vector<std::vector<uint8_t>> writes;
+  uint32_t device_status{0};
 };
 
 // A command followed by its data words, each with its CRC, as the chip expects it on the bus

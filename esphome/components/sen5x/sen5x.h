@@ -83,10 +83,14 @@ class SEN5XComponent final : public PollingComponent, public sensirion_common::S
  protected:
   bool write_tuning_parameters_(uint16_t i2c_command, const GasTuning &tuning);
   bool write_temperature_compensation_(const TemperatureCompensation &compensation);
+  void read_measurement_();
+  void check_device_status_(uint32_t status);
+  void finish_update_();
 
   char serial_number_[17] = "UNKNOWN";
   uint16_t voc_baseline_state_[4]{0};
   uint32_t voc_baseline_time_{0};
+  uint32_t device_faults_{0};  // fault bits of the device status register, as last read
   uint16_t firmware_version_{0};
   Sen5xType type_{Sen5xType::UNKNOWN};
   bool initialized_{false};

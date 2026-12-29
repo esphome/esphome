@@ -15,6 +15,7 @@ static const uint16_t SEN5X_CMD_GET_FIRMWARE_VERSION = 0xD100;
 static const uint16_t SEN5X_CMD_GET_PRODUCT_NAME = 0xD014;
 static const uint16_t SEN5X_CMD_GET_SERIAL_NUMBER = 0xD033;
 static const uint16_t SEN5X_CMD_NOX_ALGORITHM_TUNING = 0x60E1;
+static const uint16_t SEN5X_CMD_READ_DEVICE_STATUS = 0xD206;
 static const uint16_t SEN5X_CMD_READ_MEASUREMENT = 0x03C4;
 static const uint16_t SEN5X_CMD_RHT_ACCELERATION_MODE = 0x60F7;
 static const uint16_t SEN5X_CMD_START_CLEANING_FAN = 0x5607;
@@ -28,6 +29,13 @@ static const uint16_t SEN5X_CMD_VOC_ALGORITHM_TUNING = 0x60D0;
 static const int8_t SEN5X_INDEX_SCALE_FACTOR = 10;                            // used for VOC and NOx index values
 static const int8_t SEN5X_MIN_INDEX_VALUE = 1 * SEN5X_INDEX_SCALE_FACTOR;     // must be adjusted by the scale factor
 static const int16_t SEN5X_MAX_INDEX_VALUE = 500 * SEN5X_INDEX_SCALE_FACTOR;  // must be adjusted by the scale factor
+
+// Device status register, datasheet section 5.4. The other bits are reserved or informational.
+static constexpr uint32_t SEN5X_STATUS_FAN_SPEED = 1UL << 21;
+static constexpr uint32_t SEN5X_STATUS_GAS_ERROR = 1UL << 7;  // SEN54 and SEN55 only
+static constexpr uint32_t SEN5X_STATUS_RHT_ERROR = 1UL << 6;  // SEN54 and SEN55 only
+static constexpr uint32_t SEN5X_STATUS_LASER_ERROR = 1UL << 5;
+static constexpr uint32_t SEN5X_STATUS_FAN_ERROR = 1UL << 4;
 
 static const LogString *type_to_string(Sen5xType type) {
   switch (type) {
@@ -257,6 +265,60 @@ void SEN5XComponent::update() {
     return;
   }
 
+  // The status is read first; a failure here does not hold back the measurement
+  if (!this->write_command(SEN5X_CMD_READ_DEVICE_STATUS)) {
+    ESP_LOGD(TAG, "Write error: read device status (%d)", this->last_error_);
+    this->read_measurement_();
+    return;
+  }
+  this->set_timeout(20, [this]() {
+    uint16_t words[2];
+    if (this->read_data(words, 2)) {
+      this->check_device_status_((static_cast<uint32_t>(words[0]) << 16) | words[1]);
+    } else {
+      ESP_LOGD(TAG, "Read device status failed (%d)", this->last_error_);
+    }
+    this->read_measurement_();
+  });
+}
+
+void SEN5XComponent::check_device_status_(uint32_t status) {
+  uint32_t mask = SEN5X_STATUS_FAN_SPEED | SEN5X_STATUS_LASER_ERROR | SEN5X_STATUS_FAN_ERROR;
+  if (this->type_ != Sen5xType::SEN50) {
+    mask |= SEN5X_STATUS_GAS_ERROR | SEN5X_STATUS_RHT_ERROR;
+  }
+  const uint32_t faults = status & mask;
+  if (faults == this->device_faults_) {
+    return;  // logged already
+  }
+  this->device_faults_ = faults;
+  if (faults & SEN5X_STATUS_FAN_ERROR) {
+    ESP_LOGW(TAG, "Fan failure: the fan is blocked or broken");
+  }
+  if (faults & SEN5X_STATUS_FAN_SPEED) {
+    ESP_LOGW(TAG, "Fan speed out of range");
+  }
+  if (faults & SEN5X_STATUS_LASER_ERROR) {
+    ESP_LOGW(TAG, "Laser failure");
+  }
+  if (faults & SEN5X_STATUS_GAS_ERROR) {
+    ESP_LOGW(TAG, "Gas sensor error");
+  }
+  if (faults & SEN5X_STATUS_RHT_ERROR) {
+    ESP_LOGW(TAG, "RH/T sensor communication error");
+  }
+}
+
+// A reported fault keeps the warning set although the transfers succeed
+void SEN5XComponent::finish_update_() {
+  if (this->device_faults_ != 0) {
+    this->status_set_warning(LOG_STR("Sensor reports a fault"));
+  } else {
+    this->status_clear_warning();
+  }
+}
+
+void SEN5XComponent::read_measurement_() {
   if (!this->write_command(SEN5X_CMD_READ_MEASUREMENT)) {
     this->status_set_warning();
     ESP_LOGD(TAG, "Write error: read measurement (%d)", this->last_error_);
@@ -326,14 +388,14 @@ void SEN5XComponent::update() {
             if (this->pref_.save(&this->voc_baseline_state_)) {
               ESP_LOGD(TAG, "VOC Baseline State saved");
             }
-            this->status_clear_warning();
+            this->finish_update_();
           }
         });
       }
       return;
     }
 #endif
-    this->status_clear_warning();
+    this->finish_update_();
   });
 }
 
