@@ -243,7 +243,8 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   // (e.g. preferences) will fail with ESP_ERR_NVS_INVALID_HANDLE on success or failure;
   // nvs_flash_init() can re-init the subsystem but cannot revive existing handles. On the
   // success path the device reboots immediately afterwards so this doesn't matter; on the
-  // failure path the user must reboot the device before retrying.
+  // failure path NVS stays unusable until a reboot, but the table update should be retried
+  // first, since a reboot now can land on a missing app slot.
   nvs_flash_deinit();
 
   // Update the partition table
