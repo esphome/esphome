@@ -72,8 +72,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   OtaHttpRequestComponent *ota_parent_;
 
   static void update_task(void *params);
-  // Inline: emitted only where it is called (delta builds and the unit tests), so builds without delta keep dev's
-  // own URL resolution and its size.
+  // Inline so only delta builds and the unit tests emit it; other builds keep the original URL merge
   static void merge_url(std::string &path, const char *source) {
     if (path.empty())
       return;
@@ -105,7 +104,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #ifdef USE_OTA_DELTA
   std::string delta_url_;
   std::string delta_md5_;
-  uint8_t running_sha256_[32];  // The running app's hash, read on the update task at the first delta check
+  uint8_t running_sha256_[32];  // Read on the update task at the first delta check
 #endif
 #ifdef USE_ESP32
   TaskResult *task_result_{nullptr};  // set while a check runs on the update task

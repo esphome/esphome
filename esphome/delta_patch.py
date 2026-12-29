@@ -1,17 +1,14 @@
 """Build an esp_delta_ota patch for `esphome upload --delta-from`.
 
-The format is Espressif's esp_delta_ota one (esp_delta_ota_patch_gen.py): a 64-byte header, then a detools
-sequential patch with heatshrink compression::
+Espressif's esp_delta_ota format (esp_delta_ota_patch_gen.py): a 64-byte header, then a detools sequential
+heatshrink patch::
 
     0   4   magic 0xfccdde10, little endian
-    4   32  SHA-256 of the base app image (the device compares it with its running app)
-    36  16  MD5 of the new app image (ESPHome's addition, in the reserved bytes: the upload's checksum)
+    4   32  SHA-256 of the base app image, checked against the running app
+    36  16  MD5 of the new app image (ESPHome's addition in the reserved bytes)
     52  12  reserved, zero
 
-The device rebuilds the new image from its running app and the patch, writes it to the update slot, and checks the
-MD5 of what it wrote before it switches to it.
-
-The detools patch is written here from bsdiff4's matches rather than by detools, which is published only as source::
+The detools patch is built from bsdiff4's output, as detools is published only as source::
 
     1 byte   patch type 0 (sequential) << 4 | compression 4 (heatshrink)
     size     length of the new image
@@ -81,10 +78,9 @@ def _offtin(raw: bytes) -> int:
 
 
 def _add_bytes(diff: bytes | memoryview, base: bytes | memoryview) -> bytes:
-    """Add two equal-length byte strings byte by byte, modulo 256, as whole integers.
+    """Add two equal-length byte strings bytewise modulo 256, as one integer operation.
 
-    The low 7 bits of each byte are added without a carry into the next byte; the top bit is the XOR of both top
-    bits and that carry.
+    The low 7 bits are added and the top bits XORed in, so no carry crosses into the next byte.
     """
     size = len(diff)
     if len(base) != size:
@@ -176,10 +172,9 @@ def apply_patch(base: bytes, patch: bytes) -> bytearray:
 
 
 def _image_sha256(image: bytes) -> bytes:
-    """The SHA-256 an ESP32 app image carries after its segments (esp_partition_get_sha256 returns it).
+    """The SHA-256 after an ESP32 app image's segments, as esp_partition_get_sha256 returns it.
 
-    Found by walking the segments rather than taken from the end of the file: a signed image has padding and a
-    signature block after the digest.
+    Not read from the end of the file: a signed image has a signature block after it.
     """
     if len(image) < 24 or image[0] != ESP_IMAGE_HEADER_MAGIC or image[23] != 1:
         raise EsphomeError(NOT_AN_APP_IMAGE)
@@ -218,16 +213,16 @@ def make_header(base_sha: bytes, new_md5: bytes) -> bytes:
 
 
 def new_image_md5(patch: bytes) -> str:
-    """The MD5 the device must end up with, as hex (what the upload sends as its checksum)."""
+    """The new image's MD5 from the header, as hex: the upload's checksum."""
     if len(patch) < HEADER_SIZE or int.from_bytes(patch[0:4], "little") != DELTA_MAGIC:
         raise EsphomeError("Not an ESPHome delta patch")
     return patch[NEW_MD5_OFFSET : NEW_MD5_OFFSET + 16].hex()
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Python -m esphome.delta_patch BASE NEW OUT: write the patch, print the base SHA-256 and the patch MD5.
+    """Python -m esphome.delta_patch BASE NEW OUT: write the patch, print the base SHA-256, patch MD5 and size.
 
-    For publishing a patch beside a full image in an http_request update manifest ("delta" in the ota object).
+    For the "delta" list of an http_request update manifest.
     """
     import sys
 

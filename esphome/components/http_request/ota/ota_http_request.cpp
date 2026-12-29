@@ -61,7 +61,7 @@ void OtaHttpRequestComponent::flash() {
       ESP_LOGW(TAG, "Delta update failed (%u): downloading the full image", ota_status);
     }
   }
-  // Swapped with empty strings so their buffers are freed, not kept until the next update
+  // Swapped with empty strings to free their buffers
   std::string().swap(this->request_->delta_url);
   std::string().swap(this->request_->delta_md5);
   if (ota_status != ota::OTA_RESPONSE_OK)
@@ -259,8 +259,7 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   }
 
 #ifdef USE_OTA_DELTA
-  // end() has verified the rebuilt image against md5_expected; report that image,
-  // not the patch, so md5_computed() and md5_expected() agree for on_end.
+  // end() verified the rebuilt image, so on_end sees its MD5, not the patch's
   if (delta) {
     this->request_->md5_computed = this->request_->md5_expected;
   }

@@ -1,7 +1,4 @@
-"""Delta app uploads over the esphome OTA platform (``allow_delta: true``).
-
-Imported only when a delta upload is possible, so plain uploads load none of it.
-"""
+"""Delta app uploads over the esphome OTA platform, imported only with ``allow_delta: true``."""
 
 from __future__ import annotations
 
@@ -29,10 +26,7 @@ def upload_app(
     ota_conf: ConfigType,
     delta_from: str | None,
 ) -> tuple[int, str | None]:
-    """Send a patch against the image the device runs, or the full image when none can be used.
-
-    A successful upload keeps the image as the base of the next patch.
-    """
+    """Send a patch against the image the device runs, else the full image; keep it after a success."""
     if ota_type != espota2.OTA_TYPE_UPDATE_APP:
         return upload(binary, ota_type)
 
@@ -48,10 +42,7 @@ def upload_app(
 
 
 def keep_base(binary: Path, ota_conf: ConfigType) -> None:
-    """Keep the image the device now runs as the base of the next patch.
-
-    A failure here never fails the finished upload.
-    """
+    """Keep the image the device now runs as the next patch base; a failure only warns."""
     base_store = _base_path(ota_conf)
     try:
         copy_file_if_changed(binary, base_store)
@@ -65,8 +56,7 @@ def _base_path(ota_conf: ConfigType) -> Path:
     """Where the last installed app image is kept, as the base of the next delta patch."""
     if path := ota_conf.get(espota2.CONF_DELTA_BASE):
         return CORE.relative_config_path(path)
-    # Beside the device's storage JSON, not in the build folder: a clean build
-    # (framework change, removed integration) deletes that and the base with it.
+    # Not in the build folder, which a clean build deletes
     return storage_path().with_suffix(".last-installed.ota.bin")
 
 
@@ -76,10 +66,9 @@ def _upload_delta(
     binary: Path,
     explicit: bool,
 ) -> tuple[int, str | None] | None:
-    """Send a patch from base to binary. None means: send the full image instead.
+    """Send a patch from base to binary; None means send the full image instead.
 
-    A patch the user asked for (--delta-from) fails loudly; one made from the saved base falls back to the full image
-    when it cannot be made or the device refuses it.
+    Failures are errors with --delta-from; a patch from the saved base falls back to the full image.
     """
     from esphome.delta_patch import make_patch
 

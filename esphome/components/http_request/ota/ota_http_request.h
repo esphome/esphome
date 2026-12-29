@@ -22,8 +22,8 @@ enum OtaHttpRequestError : uint8_t {
   OTA_CONNECTION_ERROR = 0x12,
 };
 
-/// True when both URLs have the same scheme, host and port (compared without case), so a patch from another
-/// origin is fetched without the full image's credentials. Inline: compiled only into delta builds and tests.
+/// True when both URLs have the same scheme, host and port, ignoring case. Inline so only delta builds and
+/// tests compile it.
 inline bool same_origin(const std::string &a, const std::string &b) {
   auto origin_len = [](const std::string &url) {
     const size_t scheme_end = url.find("://");

@@ -25,10 +25,10 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   if (!this->lock_.try_acquire())
     return OTA_RESPONSE_ERROR_UPDATE_BUSY;
 #ifdef USE_OTA_DELTA
-  // delta_base_ is set only for a delta update; the backend is made new for each update
+  // No reset needed: the backend is made new for each update
   if (ota_type == ota::OTA_TYPE_UPDATE_APP_DELTA) {
     this->delta_base_ = get_running_app_partition();
-    // Null when the partition table no longer lists the running app: refuse, so the sender sends the full image
+    // The table no longer lists the running app: refuse, so the sender sends the full image
     if (this->delta_base_ == nullptr)
       return OTA_RESPONSE_ERROR_DELTA_PATCH;
     ota_type = ota::OTA_TYPE_UPDATE_APP;
@@ -68,8 +68,7 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   return this->begin_app_(image_size);
 }
 
-// Without delta there is no begin_app_(): its body below is the rest of begin(), as on dev, so a build without
-// allow_delta is the same size as one without the delta feature.
+// Without delta this body is the rest of begin(), so builds without allow_delta keep their size.
 OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
 #endif
 #ifdef USE_OTA_ROLLBACK
@@ -240,7 +239,7 @@ OTAResponseTypes IDFOTABackend::end() {
     if (!this->md5_.equals_hex(this->expected_bin_md5_)) {
       this->abort();
 #ifdef USE_OTA_DELTA
-      // The patch applied but rebuilt other bytes: a patch error, so the uploader sends the full image
+      // The patch rebuilt other bytes: a patch error, so the uploader sends the full image
       if (this->delta_base_ != nullptr)
         return OTA_RESPONSE_ERROR_DELTA_PATCH;
 #endif

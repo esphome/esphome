@@ -15,11 +15,7 @@ from esphome.core import EsphomeError
 
 
 def _app_image(body: bytes, signed: bool = False) -> tuple[bytes, bytes]:
-    """A structurally valid ESP32 app image and its digest.
-
-    Header, one segment, checksum padding, then the appended SHA-256. A signed image also has padding and a
-    signature block after the digest, as secure boot v2 adds.
-    """
+    """A structurally valid ESP32 app image and its digest; a signed one has a signature block after it."""
     header = bytearray(24)
     header[0] = 0xE9
     header[1] = 1

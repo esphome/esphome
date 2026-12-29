@@ -221,12 +221,11 @@ void HttpRequestUpdate::update_task(void *params) {
             if (ota[ESPHOME_F("release_url")].is<const char *>())
               info->release_url = ota[ESPHOME_F("release_url")].as<std::string>();
 #ifdef USE_OTA_DELTA
-            // Null when missing or not an array; a named local, so the loop does not iterate a temporary
+            // Null when missing or not an array; named so the loop does not iterate a temporary
             JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
             HttpRequestUpdate *self = result->update;
             if (!deltas.isNull() && !self->running_sha256_read_) {
-              // Read once, as the running app does not change until reboot. The lock keeps a partition table
-              // update from freeing the partition descriptors during the read.
+              // Read once per boot; the lock keeps a partition table update from freeing the descriptor
               ota::UpdateLock lock;
               const esp_partition_t *running_part = lock.try_acquire() ? ota::get_running_app_partition() : nullptr;
               esp_err_t err = running_part == nullptr ? ESP_ERR_INVALID_STATE
@@ -333,7 +332,7 @@ defer:
 
     this_update->update_info_ = std::move(result->info);
 #ifdef USE_OTA_DELTA
-    // Swapped, not moved: the old strings, and their capacity, are freed with result
+    // Swapped so the old strings are freed with result
     this_update->delta_url_.swap(result->delta_url);
     this_update->delta_md5_.swap(result->delta_md5);
 #endif

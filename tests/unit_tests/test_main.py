@@ -9083,7 +9083,6 @@ def test_upload_program_delta_base_saved_after_a_full_upload(
     assert mock_run_ota.call_args.args[3] == esp32_firmware
     assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP
     assert _saved_base(tmp_path).read_bytes() == b"new image"
-    # A clean build deletes the build folder; the base must not live there.
     assert CORE.build_path not in _saved_base(tmp_path).parents
 
 
