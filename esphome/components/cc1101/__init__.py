@@ -29,6 +29,7 @@ PACKET_TYPE = cg.std_vector.template(cg.uint8)
 RX_FIFO_SIZE = 64
 
 # Config keys
+CONF_CC1101_ID = "cc1101_id"
 CONF_RX_ATTENUATION = "rx_attenuation"
 CONF_DC_BLOCKING_FILTER = "dc_blocking_filter"
 CONF_IF_FREQUENCY = "if_frequency"

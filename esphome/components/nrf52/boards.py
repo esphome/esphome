@@ -49,6 +49,27 @@ BOARDS_ZEPHYR = {
         KEY_BOARD: "nrf52dk/nrf52832",
         CONF_DCDC: False,
     },
+    # Seeed SenseCAP Card Tracker T1000-E: Zephyr has no board for it, so it builds on the XIAO BLE, which
+    # has the same Adafruit bootloader and SoftDevice layout. The peripherals the XIAO enables would drive
+    # the tracker's LED, buzzer and GPS pins; the bus components enable theirs again on the configured pins
+    "seeed_t1000_e": {
+        KEY_BOOTLOADER: [BOOTLOADER_ADAFRUIT_NRF52_SD140_V7],
+        KEY_BOARD: "xiao_ble",
+        KEY_OVERLAY: """
+            &p25q16h {
+                status = "disabled";
+            };
+            &qspi {
+                status = "disabled";
+            };
+            &uart0 {
+                status = "disabled";
+            };
+            &spi2 {
+                status = "disabled";
+            };
+        """,
+    },
     # Nordic nRF52840 Dongle (PCA10059): factory Open DFU bootloader at 0xE0000, kept in place
     "nrf52840dongle": {KEY_BOOTLOADER: [BOOTLOADER_NRF]},
     # Seeed XIAO nRF54LM20A: sdk-nrf 3.4.1 has no board for it, so it builds on the nRF54LM20 DK.

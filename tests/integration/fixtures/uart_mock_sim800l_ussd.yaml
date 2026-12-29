@@ -1,0 +1,164 @@
+esphome:
+  name: uart-mock-sim800l-ussd
+  on_boot:
+    # Sent once the modem is registered
+    - sim800l.send_ussd:
+        ussd: "*102#"
+
+host:
+api:
+logger:
+  level: DEBUG
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+# Dummy uart entry to satisfy sim800l's DEPENDENCIES = ["uart"]
+# The actual UART bus used is the uart_mock component below
+uart:
+  baud_rate: 9600
+  port: /dev/null
+
+# A model of a registered SIM800L without echo. *100# is answered on one line; *101# on two,
+# as nju mobile (Orange PL) does, with a space before the data coding scheme. *102# is answered
+# without a text, as when the network ends the session, *104# with a text over the size limit
+# and *105# with a text that is cut off; the next code is then sent from a script, because
+# on_ussd_received does not fire. The text for *103# has an empty line and an "OK" line.
+# An SMS notice comes after the unfinished reply to *106# and between the two lines of the
+# reply to *107#; each notice stores one SMS, which AT+CMGL lists until AT+CMGD deletes it.
+# A call (RING) cuts off the reply to *108#, and the reply to *109# has a line longer than the
+# line buffer; both are dropped, and *110# is then answered normally. A call that ends
+# (NO CARRIER) and a DTMF key come between the lines of the reply to *111#. The reply to *112#
+# is cut off by a second +CUSD reply, which is kept.
+uart_mock:
+  id: mock_uart
+  baud_rate: 9600
+  rx_buffer_size: 2048
+  on_tx:
+    - then:
+        - lambda: |-
+            static std::string line;
+            for (uint8_t c : data) {
+              if (c == '\r' || c == 0x1A)
+                continue;
+              if (c != '\n') {
+                line += static_cast<char>(c);
+                continue;
+              }
+              std::string cmd = line;
+              line.clear();
+              static int sms_stored = 0;
+              const std::string notice = "\r\n+CMTI: \"SM\",4\r\n";
+              std::string reply = "OK\r\n";
+              if (cmd == "AT+CMGL=\"ALL\"" && sms_stored > 0) {
+                reply = "+CMGL: 4,\"REC UNREAD\",\"+48600100200\",\"\",\"26/01/01,12:00:00+04\"\r\n"
+                        "Top up done\r\n\r\nOK\r\n";
+              } else if (cmd.starts_with("AT+CMGD=")) {
+                sms_stored--;
+              } else if (cmd == "AT+CREG?") {
+                reply = "+CREG: 0,1\r\nOK\r\n";
+              } else if (cmd == "AT+CSQ") {
+                reply = "+CSQ: 18,0\r\nOK\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*100#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Balance 5.00, valid 30 days\", 15\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*101#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Your plan.\r\n1.Balance: 0.00, valid 25 days.\", 15\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*102#\"") {
+                reply = "OK\r\n+CUSD: 2\r\n";
+                id(send_next).execute("*104#");
+              } else if (cmd == "AT+CUSD=1, \"*103#\"") {
+                reply = "OK\r\n+CUSD: 1, \"Menu\r\n\r\nOK\r\n1.Top up\", 15\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*104#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Too long";
+                for (int i = 0; i < 6; i++)
+                  reply += "\r\n" + std::string(200, 'x');
+                reply += "\", 15\r\n";
+                id(send_next).execute("*105#");
+              } else if (cmd == "AT+CUSD=1, \"*105#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Cut off\r\nhere\r\n";
+                id(send_next).execute("*106#");
+              } else if (cmd == "AT+CUSD=1, \"*106#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Credit 7.00\"\r\n" + notice;
+                sms_stored++;
+                id(send_next).execute("*100#");
+              } else if (cmd == "AT+CUSD=1, \"*107#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Line one\r\n" + notice + "line two\", 15\r\n";
+                sms_stored++;
+              } else if (cmd == "AT+CUSD=1, \"*108#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Call\r\nRING\r\n\r\n+CLIP: \"+48600100300\",145,\"\",0,\"\",0\r\n";
+                id(send_next).execute("*109#");
+              } else if (cmd == "AT+CUSD=1, \"*109#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Long\r\n" + std::string(1100, 'x') + "\r\nend\", 15\r\n";
+                id(send_next).execute("*110#");
+              } else if (cmd == "AT+CUSD=1, \"*110#\"") {
+                reply = "OK\r\n+CUSD: 0, \"After the drops\", 15\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*111#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Calls\r\n\r\nNO CARRIER\r\nand\r\n\r\n+DTMF: 5\r\nkeys\", 15\r\n";
+              } else if (cmd == "AT+CUSD=1, \"*112#\"") {
+                reply = "OK\r\n+CUSD: 0, \"Unfinished\r\n+CUSD: 0, \"Second reply\", 15\r\n";
+              }
+              id(mock_uart).inject_to_rx_buffer(std::vector<uint8_t>(reply.begin(), reply.end()));
+            }
+
+script:
+  - id: send_next
+    parameters:
+      code: string
+    then:
+      # Lets the modem's reply be parsed first
+      - delay: 100ms
+      - sim800l.send_ussd:
+          ussd: !lambda 'return code;'
+
+sim800l:
+  id: modem
+  uart_id: mock_uart
+  update_interval: 500ms
+  on_ussd_received:
+    - lambda: |-
+        // One log line, so a line break is shown as |
+        std::string text = ussd;
+        std::replace(text.begin(), text.end(), '\n', '|');
+        ESP_LOGI("test", "on_ussd_received text=%s", text.c_str());
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("Balance");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*101#"
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("Your plan");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*103#"
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("Menu");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*107#"
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("Line one");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*108#"
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("After the drops");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*111#"
+    - if:
+        condition:
+          lambda: 'return ussd.starts_with("Calls");'
+        then:
+          - sim800l.send_ussd:
+              ussd: "*112#"
+  on_sms_received:
+    - logger.log:
+        format: "on_sms_received from=%s text=%s"
+        args: [sender.c_str(), message.c_str()]
