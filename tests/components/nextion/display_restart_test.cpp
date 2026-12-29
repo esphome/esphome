@@ -1,7 +1,5 @@
 #include "common.h"
 
-#include <algorithm>
-
 namespace esphome::nextion::testing {
 
 /// A sensor the component asks for its value with "get"
@@ -90,18 +88,29 @@ TEST_F(NextionDisplayRestart, ErrorAnswerToLastSetupCommandEndsSetup) {
 }
 
 // A display that restarts while the ESP keeps running falls back to its defaults: it no longer answers commands that
-// succeed, and brightness and touch settings are gone. It gets the setup commands again, but not the start page.
+// succeed, brightness and touch settings are gone, and it shows the page its own program opens. It gets the setup
+// commands again, with the start page.
 TEST_F(NextionDisplayRestart, SetupCommandsAreSentAgain) {
   this->nextion_.set_brightness(0.5f);
   this->nextion_.set_start_up_page(2);
   this->connect_display_();
-  EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), "page 2"), 1);
   this->uart_.commands.clear();
 
   this->send_startup_();
   this->loop_at_(2000);
   this->loop_at_(2010);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "dim=50", "thup=0"}));
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "dim=50", "page 2", "thup=0"}));
+}
+
+// soft_reset() restarts the display. It ignores command_spacing: a "rest" that is held back would be lost.
+TEST_F(NextionDisplayRestart, SoftResetIsNotHeldBack) {
+  this->nextion_.set_command_spacing(100);
+  this->connect_display_();
+  this->uart_.commands.clear();
+  this->loop_at_(2000);
+  this->nextion_.send_command("page 1");
+  this->nextion_.soft_reset();
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "rest"}));
 }
 
 // When the power of the display is switched, other bytes reach the line before its startup bytes. The first one can

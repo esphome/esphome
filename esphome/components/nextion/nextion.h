@@ -1523,8 +1523,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t reserved_ : 2;                  ///< Reserved bits for future flag additions
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
 
-  /// Sends bkcmd=3 and the configured brightness, wake-up page, touch timeout and wake on touch, and the start page
-  /// the first time
+  /// Sends bkcmd=3 and the configured brightness, start page, wake-up page, touch timeout and wake on touch
   void send_setup_commands_();
   /// The display restarted while this device kept running and has lost those settings
   void handle_display_restart_();
@@ -1540,7 +1539,6 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   uint8_t wake_up_page_ = 255;
 #ifdef USE_NEXTION_CONF_START_UP_PAGE
   uint8_t start_up_page_ = 255;
-  bool start_up_page_sent_ = false;
 #endif  // USE_NEXTION_CONF_START_UP_PAGE
   bool auto_wake_on_touch_ = true;
 
@@ -1549,6 +1547,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
    * @param command The command to write, for example "vis b0,0".
    */
   bool send_command_(const std::string &command);
+  /// Writes the command and the three 0xFF that end it, without the checks of send_command_()
+  void write_command_(const char *command);
   void add_no_result_to_queue_(const std::string &variable_name);
   bool add_no_result_to_queue_with_ignore_sleep_printf_(const std::string &variable_name, const char *format, ...)
       __attribute__((format(printf, 3, 4)));
