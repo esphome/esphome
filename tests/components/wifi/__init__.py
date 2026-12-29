@@ -16,7 +16,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         if any(Path(p) == TESTS_DIR for p in CORE.config[CONF_ESPHOME][CONF_INCLUDES]):
             cg.add_define("USE_WIFI")
             cg.add_define("USE_WIFI_AP")
-            cg.add_define("USE_WIFI_SCAN_DRIVER_FILTER")
             cg.add_define("WIFI_NETWORK_COUNT", 4)
             # AP plus OTA: Wi-Fi holds its retries while an upload runs
             cg.add_define("USE_OTA")

@@ -1487,7 +1487,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
 
   wifi_scan_config_t config{};
-  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->update_scan_driver_filter_()));
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
   config.channel = 0;
   config.show_hidden = true;
@@ -1512,6 +1512,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
   }
 
+  this->scan_driver_filtered_ = config.ssid != nullptr;
   this->scan_done_ = false;
   return true;
 }
