@@ -81,7 +81,6 @@ class Modbus : public uart::UARTDevice, public Component {
   virtual void process_modbus_server_frame(uint8_t address, std::span<const uint8_t> pdu) = 0;
   void clear_rx_buffer_(const LogString *reason, bool warn = false, size_t bytes_to_clear = 0);
   bool send_frame_(const ModbusFrame &frame);
-  uint16_t find_frame_end_by_crc_(uint16_t min_length) const;
 
   // All timestamps and durations below are micros()-based
   uint32_t last_modbus_byte_{0};
