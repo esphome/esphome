@@ -175,9 +175,10 @@ TEST(ModbusUnknownFunction, ServerRepliesIllegalFunctionToUnknownLengthRequest) 
   EXPECT_EQ(uart.written, rtu_frame(0x02, illegal_function));
 }
 
-// A function code without a known length ends at the first length whose CRC checks, plus one byte when exactly one
-// 0x00 follows it. Each case is a read, a second read before the line goes quiet, a quiet line, a read after it and
-// a quiet line again.
+// A function code without a known length ends at the first length whose CRC checks and that a whole frame follows;
+// without one it ends, once the line is quiet, at the last length whose CRC checks, so 0x00 bytes right behind it are
+// taken in. Each case is a read, a second read before the line goes quiet, a quiet line, a read after it and a quiet
+// line again.
 struct QuietLineCase {
   const char *name;
   std::vector<uint8_t> first_read;
