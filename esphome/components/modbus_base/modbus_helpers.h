@@ -129,9 +129,9 @@ enum class Follower : uint8_t {
   FOLLOWER_WHOLE,
 };
 
-/// Whether a frame with a valid CRC starts at frame: WHOLE when its CRC checks at the length of a response (or also
-/// of a request) for a known function code, or at any length for one without. Only response_starts_at() also takes
-/// the request length of a multiple write.
+/// Whether a frame with a valid CRC starts at frame: WHOLE when its CRC checks at a known length for its function
+/// code, or at any length for an unknown one. response_starts_at() takes response lengths, plus the request length of
+/// a multiple write; request_or_response_starts_at() takes every request and response length.
 Follower response_starts_at(const uint8_t *frame, size_t size);
 Follower request_or_response_starts_at(const uint8_t *frame, size_t size);
 using FrameStartsAt = Follower (*)(const uint8_t *frame, size_t size);

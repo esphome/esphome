@@ -265,8 +265,7 @@ TEST(ModbusUnknownFunction, ClientFindsResponseEnd) {
 }
 
 // The same rule for a request to a server hub, which answers ILLEGAL_FUNCTION once it takes the request. Stray zeros
-// are taken into the request; other stray bytes left behind it hold the reply until a new frame arrives, which drops
-// it.
+// are taken into the request; other stray bytes left behind it drop the reply.
 struct ServerQuietLineCase {
   const char *name;
   std::vector<uint8_t> first_read;
