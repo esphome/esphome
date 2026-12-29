@@ -59,16 +59,13 @@ static bool missing_field(TaskResult *result) {
 // One string for an install that failed, or could not start
 static const LogString *install_failed() { return LOG_STR("Failed to install firmware"); }
 
-// Completes a downloaded manifest's fields: the firmware URL relative to the manifest, and this build's version
-static void finish_info(update::UpdateInfo &info, const char *source_url) {
-#ifdef USE_OTA_DELTA
-  merge_url(info.firmware_url, source_url);
-#else
-  const char *url = info.firmware_url.c_str();
-  if (url[0] != '\0' && strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) {
+// Resolves a URL relative to the manifest at source_url
+static void merge_url(std::string &url, const char *source_url) {
+  const char *path = url.c_str();
+  if (path[0] != '\0' && strncmp(path, "http://", 7) != 0 && strncmp(path, "https://", 8) != 0) {
     const size_t source_len = strlen(source_url);
     size_t prefix_len;
-    if (info.firmware_url[0] == '/') {
+    if (url[0] == '/') {
       // scheme and host, up to the first slash after "https://"
       const char *host_end = source_len > 8 ? strchr(source_url + 8, '/') : nullptr;
       prefix_len = host_end != nullptr ? host_end - source_url : source_len;
@@ -77,9 +74,13 @@ static void finish_info(update::UpdateInfo &info, const char *source_url) {
       const char *dir_end = strrchr(source_url, '/');
       prefix_len = dir_end != nullptr ? dir_end - source_url + 1 : 0;
     }
-    info.firmware_url.insert(0, source_url, prefix_len);
+    url.insert(0, source_url, prefix_len);
   }
-#endif
+}
+
+// Completes a downloaded manifest's fields: the firmware URL relative to the manifest, and this build's version
+static void finish_info(update::UpdateInfo &info, const char *source_url) {
+  merge_url(info.firmware_url, source_url);
   // This build's version, for comparing with the manifest's
 #ifdef ESPHOME_PROJECT_VERSION
   info.current_version = ESPHOME_PROJECT_VERSION;

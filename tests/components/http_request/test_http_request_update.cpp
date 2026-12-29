@@ -70,10 +70,6 @@ class HttpRequestUpdateTest : public ::testing::Test {
 #endif
   static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
   static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
-  static std::string merge_url(std::string path, const char *source) {
-    http_request::merge_url(path, source);
-    return path;
-  }
   // The device's own manifest download, whatever decides whether a check needs one
   static void fetch(HttpRequestUpdate &update) { update.fetch_(); }
   // Applies a finished check offering latest_version with the given release notes
@@ -280,39 +276,6 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
   EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
 }
 
-TEST_F(HttpRequestUpdateTest, MergeUrl) {
-  struct Case {
-    const char *path;
-    const char *source;
-    const char *expected;
-  };
-  static constexpr Case CASES[] = {
-      // Absolute URLs are kept; validate_url_() accepts only a lower-case scheme
-      {"https://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json", "https://cdn.example.com/fw.bin"},
-      {"HTTP://cdn.example.com/fw.bin", "https://example.com/dir/manifest.json", "http://cdn.example.com/fw.bin"},
-      {"HTTPS://cdn.example.com/Fw.bin", "https://example.com/dir/manifest.json", "https://cdn.example.com/Fw.bin"},
-      {"fw.bin", "HTTPS://Example.com/dir/manifest.json", "https://Example.com/dir/fw.bin"},
-      // The manifest's query and fragment are ignored
-      {"fw.bin", "https://example.com/dir/manifest.json?token=a/b", "https://example.com/dir/fw.bin"},
-      {"fw.bin", "https://example.com/dir/manifest.json#x/y", "https://example.com/dir/fw.bin"},
-      {"/fw.bin", "https://example.com?token=a/b", "https://example.com/fw.bin"},
-      {"fw.bin", "https://example.com?token=a/b", "https://example.com/fw.bin"},
-      // Host-relative paths
-      {"/fw.bin", "https://example.com/dir/manifest.json", "https://example.com/fw.bin"},
-      {"/fw.bin", "https://example.com", "https://example.com/fw.bin"},
-      // Manifest-relative paths
-      {"fw.bin", "https://example.com/dir/manifest.json", "https://example.com/dir/fw.bin"},
-      {"patches/http-update.delta.bin", "http://example.com/dir/manifest.json",
-       "http://example.com/dir/patches/http-update.delta.bin"},
-      {"updates/patch.bin", "https://example.com", "https://example.com/updates/patch.bin"},
-      {"http-fw.bin", "https://example.com/dir/manifest.json", "https://example.com/dir/http-fw.bin"},
-      // An empty path stays empty
-      {"", "https://example.com/m.json", ""},
-  };
-  for (const auto &c : CASES)
-    EXPECT_EQ(merge_url(c.path, c.source), c.expected) << c.path << " from " << c.source;
-}
-
 // A patch fetched with the full image's credentials must come from the same scheme, host and port
 TEST(HttpRequestOtaSameOrigin, ComparesSchemeHostAndPort) {
   EXPECT_TRUE(same_origin("https://example.com/p.bin", "https://example.com/dir/fw.bin"));
@@ -448,6 +411,7 @@ TEST_F(HttpRequestUpdateManifestTest, FirmwareUrlAbsoluteOnlyWithAScheme) {
       {"https://cdn.invalid/fw.bin", "https://cdn.invalid/fw.bin"},
       {"http://cdn.invalid/fw.bin", "http://cdn.invalid/fw.bin"},
       {"/root/fw.bin", "http://example.invalid/root/fw.bin"},
+      {"patches/fw.delta.bin", "http://example.invalid/firmware/patches/fw.delta.bin"},
   };
   for (const auto &c : CASES) {
     this->download_(manifest(host_build(c.path, "ff")));

@@ -1,10 +1,5 @@
 #pragma once
 
-#include <cctype>
-#include <cstring>
-#include <string>
-#include <strings.h>
-
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/version.h"
@@ -40,36 +35,6 @@ struct TaskResult {
   bool keep_summary{false};  // decided on the main loop by summary_needed()
 #endif
 };
-
-// Resolves a URL relative to the manifest at source. Inline so only delta builds and the unit tests emit it.
-inline void merge_url(std::string &path, const char *source) {
-  if (path.empty())
-    return;
-  if (strncasecmp(path.c_str(), "http://", 7) != 0 && strncasecmp(path.c_str(), "https://", 8) != 0) {
-    // The manifest's query and fragment are not part of its host or directory
-    const size_t source_len = strcspn(source, "?#");
-    const char *host_end =
-        source_len > 8 ? static_cast<const char *>(memchr(source + 8, '/', source_len - 8)) : nullptr;
-    if (path[0] == '/') {
-      // scheme and host, up to the first slash after "https://"
-      path.insert(0, source, host_end != nullptr ? host_end - source : source_len);
-    } else if (host_end == nullptr) {
-      path.insert(0, 1, '/');
-      path.insert(0, source, source_len);
-    } else {
-      // directory of the manifest, up to and including its last slash (host_end at the latest)
-      const char *dir_end = source + source_len - 1;
-      while (*dir_end != '/')
-        dir_end--;
-      path.insert(0, source, dir_end - source + 1);
-    }
-  }
-  // validate_url_() accepts only a lower-case scheme
-  if (strncasecmp(path.c_str(), "http", 4) == 0) {
-    for (size_t i = 0; i < path.size() && path[i] != ':'; i++)
-      path[i] = static_cast<char>(tolower(static_cast<unsigned char>(path[i])));
-  }
-}
 
 class HttpRequestUpdate final : public update::UpdateEntity,
                                 public PollingComponent,
