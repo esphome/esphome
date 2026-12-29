@@ -1228,7 +1228,6 @@ for _name, _call in (
     )
 
 
-FULL_SCAN_RESULTS_KEY = "wifi_full_scan_results"
 KEEP_SCAN_RESULTS_KEY = "wifi_keep_scan_results"
 RUNTIME_POWER_SAVE_KEY = "wifi_runtime_power_save"
 POWER_SAVE_OFF_REASONS_KEY = "wifi_power_save_off_reasons"
@@ -1239,6 +1238,8 @@ RUNTIME_ROAMING_SUPPRESSION_KEY = "wifi_runtime_roaming_suppression"
 @dataclass
 class WifiData:
     power_save_mode_set: bool = False
+    # A scan results listener needs every network found
+    full_scan_results: bool = False
 
 
 _get_data = core_data_accessor(DOMAIN, WifiData)
@@ -1351,7 +1352,7 @@ def request_scan_results_listener() -> None:
     The callback gets every network found; call request_wifi_scan_results() too if the
     results are read after connecting.
     """
-    CORE.data[FULL_SCAN_RESULTS_KEY] = True
+    _get_data().full_scan_results = True
     cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")
     _request_scan_results_slot()
 
@@ -1428,7 +1429,7 @@ async def final_step():
         cg.add(
             cg.RawExpression("wifi::global_wifi_component->set_keep_scan_results(true)")
         )
-    elif CORE.data.get(FULL_SCAN_RESULTS_KEY, False):
+    elif _get_data().full_scan_results:
         cg.add(
             cg.RawExpression("wifi::global_wifi_component->set_full_scan_results(true)")
         )
