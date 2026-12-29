@@ -60,7 +60,7 @@ from esphome.espota2 import (
 from esphome.platformio import toolchain
 from esphome.types import ConfigType
 from esphome.upload_targets import PortType
-from esphome.util import FlashImage
+from esphome.util import FlashImage, get_picotool_path
 from tests.unit_tests.test_main import (
     MockArgs,
     _make_bootloader_bytes,
@@ -749,6 +749,11 @@ def test_upload_using_picotool_permission_error_udev_hint(
     with (
         patch("esphome.platformio.toolchain.get_idedata", return_value=mock_idedata),
         patch("subprocess.run", return_value=mock_result),
+        # sys.platform is shared, so find the binary before faking the platform.
+        patch(
+            "esphome.cli.upload.get_picotool_path",
+            return_value=get_picotool_path(mock_idedata.cc_path),
+        ),
         patch("esphome.cli.upload.sys.platform", platform),
         caplog.at_level(logging.ERROR, logger="esphome.cli.upload"),
     ):
