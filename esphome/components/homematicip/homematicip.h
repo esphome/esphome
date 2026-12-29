@@ -91,7 +91,7 @@ class Device final {
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-  std::array<uint8_t, 4> presses_{};  // Those of the last presses, the newest first
+  std::array<uint8_t, 8> presses_{};  // Those of the last presses, the newest first
   uint8_t press_count_{0};
 #endif
   std::array<uint8_t, 3> unverified_press_{};  // Kept until the counter is known. All 0 if there is none.

@@ -39,7 +39,7 @@ static constexpr uint32_t REPLY_DELAY_MS = 6;   // Devices expect the reply to a
 static constexpr uint32_t REPLY_WINDOW_MS = 8;  // After that, it is too late
 // Leaves the device the time to send what it has to say before the next command
 static constexpr uint32_t QUIET_MS = 90;
-static constexpr uint32_t PRESS_REPEAT_MS = 10000;
+static constexpr uint32_t PRESS_REPEAT_MS = 30000;    // Without an answer, the device sends a press again after 13 s
 static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;  // A press must not count much later
 // Frames from a press to the one that proves it. The device may answer earlier requests for its counter in between.
 static constexpr uint32_t MAX_UNVERIFIED_FRAMES = 3;
@@ -315,6 +315,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
     if (is_paired) {
       ESP_LOGI(TAG, "Device %" PRIu32 ": paired", this->number_(device));
       this->pairing_ = {};
+      device.unverified_counter_ = 0;  // It may count from a lower one now
     }
     if (this->exchange_.device == &device)  // It did not fail, but was interrupted
       this->release_exchange_(this->exchange_.task != Task::TASK_ANSWER);

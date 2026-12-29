@@ -131,7 +131,7 @@ TEST_F(ButtonTest, TwoPressesThatAreSentAgainCountOnce) {
 TEST_F(ButtonTest, APressThatIsSentAgainCountsOnce) {
   this->pair_();
   this->buttons_.press(1);
-  this->run_(9000);
+  this->run_(13000);
   this->buttons_.sequence--;
   this->buttons_.press(1);
   this->run_(500);
@@ -139,11 +139,23 @@ TEST_F(ButtonTest, APressThatIsSentAgainCountsOnce) {
   this->buttons_.press(1);
   this->run_(500);
   EXPECT_EQ(presses.size(), 2u);
-  this->run_(20000);
+  this->run_(40000);
   this->buttons_.sequence--;  // All numbers were used since
   this->buttons_.press(1);
   this->run_(500);
   EXPECT_EQ(presses.size(), 3u);
+}
+
+// The hub hears the device, but not the other way round
+TEST_F(ButtonTest, APressWithoutAnAnswerCountsOnce) {
+  this->pair_();
+  this->radio_.lose_from_access_point = 1000;
+  for (int i = 0; i < 4; i++) {
+    this->buttons_.press(1);
+    this->buttons_.sequence--;
+    this->run_(13000);
+  }
+  EXPECT_EQ(presses.size(), 1u);
 }
 
 // The device does not send a press again once it was acknowledged
@@ -170,6 +182,43 @@ TEST_F(ButtonTest, NoPressIsLostWhenItsProofIsRepeated) {
     this->run_(5000);
     EXPECT_EQ(presses, (Presses{{2, false}})) << i;
   }
+}
+
+TEST_F(ButtonTest, APressCountsOnceWithOthersInBetween) {
+  this->pair_();
+  const uint8_t first = this->buttons_.sequence;
+  this->radio_.lose_from_access_point = 1000;
+  this->buttons_.press(1);
+  this->run_(3000);
+  this->radio_.lose_from_access_point = 0;
+  for (int i = 0; i < 5; i++) {
+    this->buttons_.press(2);
+    this->run_(2000);
+  }
+  this->buttons_.sequence = first;  // Sent again, as there was no answer
+  this->buttons_.press(1);
+  this->run_(500);
+  EXPECT_EQ(presses.size(), 6u);
+}
+
+// The counter of the device was ahead if the clock was wrong when it was paired before
+TEST_F(ButtonTest, NoPressIsLostAfterANewPairing) {
+  this->pair_();
+  this->restart_();
+  this->buttons_.counter += 100000000;
+  this->radio_.lose_from_access_point = 1000;
+  this->buttons_.press(1);
+  this->run_(1000);
+  this->radio_.lose_from_access_point = 0;
+  this->buttons_.forget();
+  this->hub_->pair(1, QR_CODE);
+  this->buttons_.next_request = this->radio_.now + 1;
+  this->run_(15000);
+  this->lose_contact_();
+  presses.clear();
+  this->buttons_.press(1);
+  this->run_(500);
+  EXPECT_EQ(presses.size(), 1u);
 }
 
 TEST_F(ButtonTest, ARecordedPressDoesNotCountAgain) {
