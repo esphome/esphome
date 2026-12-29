@@ -79,9 +79,14 @@ void Setting::setup_() {
   const uint32_t address = encode_uint32(this->channel_, this->list_, this->index_, 0);
   this->preference_ = global_preferences->make_preference<Stored>(
       fnv1_hash("homematicip setting") ^ this->device_->address_ ^ address, true);
+  const Stored configured = this->stored_;
   Stored stored;
-  if (this->preference_.load(&stored) && stored.is_set)
+  if (this->preference_.load(&stored) && stored.is_set) {
     this->stored_ = stored;
+    this->stored_.initial = configured.initial;
+    if (this->is_new_ || (configured.is_set && configured.initial != stored.initial))
+      this->set(configured.wanted);  // An automation can set it before this, or the configuration was changed
+  }
   this->publish_();
 }
 
@@ -91,6 +96,7 @@ void Setting::save_() {
 }
 
 void Setting::set(uint16_t value) {
+  this->is_new_ = true;
   this->stored_.wanted = value;
   this->stored_.is_set = this->stored_.is_pending = true;
   this->save_();
@@ -102,14 +108,12 @@ void Setting::reset_() {
   this->save_();
 }
 
-void Setting::finish_(optional<uint16_t> value) {
-  if (value.has_value()) {
-    this->stored_.value = *value;
-    this->stored_.is_set = this->stored_.has_value = true;
-    this->stored_.is_pending &= this->stored_.wanted != *value;  // Unless it was set again meanwhile
-  } else {
-    this->stored_.is_pending = false;
+void Setting::finish_(uint16_t value, bool accepted) {
+  if (accepted) {
+    this->stored_.value = value;
+    this->stored_.has_value = true;
   }
+  this->stored_.is_pending = this->stored_.wanted != value;  // It was set again meanwhile
   if (!this->stored_.is_pending && this->stored_.has_value)
     this->stored_.wanted = this->stored_.value;
   this->save_();
@@ -487,7 +491,7 @@ void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
     device.setting_step_++;
   } else {
     device.setting_step_ = 0;
-    setting.finish_(accepted ? optional<uint16_t>(device.sent_value_) : nullopt);
+    setting.finish_(device.sent_value_, accepted);
   }
   // It was requested as well if someone set the value again that was just stored
   device.requested_ &= ~static_cast<uint8_t>(Task::TASK_SETTING);
@@ -507,6 +511,8 @@ void HomematicIP::fail_exchange_() {
   // Contact starts again when the device sends something, or with the next command. The rest is dropped.
   this->exchange_.device = nullptr;
   device.failures_ = 0;
+  if (device.verified_ && device.pending_setting_() != nullptr)  // It only ignored a command
+    device.request_(Task::TASK_SETTING);
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
   this->report_failure_(

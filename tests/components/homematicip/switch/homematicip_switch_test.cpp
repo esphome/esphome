@@ -690,6 +690,14 @@ TEST_F(HomematicIPTest, TellsTheTime) {
               (Bytes{uint8_t(type == 0x23 ? 0x23 : 0x63), sequence, 0, 0x1A, 0x0C, 0x98, 0x4F, 0}));
     EXPECT_NEAR(reply[8], 4, 2);
   }
+  // A Sunday, as recorded: December 27, 2026, 13:19:33
+  this->clock_.timestamp = 1798373973 - (millis() - this->clock_.started) / 1000;
+  this->switch_.time_replies.clear();
+  this->switch_.send(Content::CONTENT_APPLICATION, {0x23, this->switch_.sequence++, 1, 0}, 0);
+  this->run_(500);
+  ASSERT_EQ(this->switch_.time_replies.size(), 1u);
+  EXPECT_EQ(Bytes(this->switch_.time_replies[0].begin() + 3, this->switch_.time_replies[0].begin() + 8),
+            (Bytes{0x1A, 0x0C, 0x1B, 0x4D, 0x13}));
   // Not a wrong one
   this->switch_.time_replies.clear();
   this->clock_.timestamp = 0;

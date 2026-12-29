@@ -289,6 +289,31 @@ TEST_F(ClimateTest, ItsOwnProgramIsNoConfirmation) {
   EXPECT_EQ(this->thermostat_.mode, 0x40);
 }
 
+// The target is the same as in its own program
+TEST_F(ClimateTest, CoolsAgainAfterAPowerFailure) {
+  this->pair_(this->thermostat_);
+  this->set_(climate::CLIMATE_MODE_COOL);
+  this->run_(2000);
+  this->set_(17.0f);
+  this->run_(2000);
+  this->thermostat_.lose_power();
+  this->thermostat_.commands = 0;
+  this->run_(10000);
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.mode, 0x40);
+  EXPECT_EQ(this->thermostat_.commands, 2);
+}
+
+TEST_F(ClimateTest, SendsSettingsAlsoWhenACommandIsIgnored) {
+  this->pair_(this->thermostat_);
+  Setting valve_type{this->device_.get(), 8, 1, 25, 1};
+  this->thermostat_.ignored = 2;
+  this->set_(22.0f);
+  valve_type.set(1);
+  this->run_(20000);
+  EXPECT_EQ((this->thermostat_.memory[{8, 1, 25}]), 1);
+}
+
 TEST_F(ClimateTest, ReadsNegativeTemperatures) {
   this->pair_(this->thermostat_);
   this->report_({1, 1, 0xFF, 0xF1, 0x2E, 4, 1, 0x6E, 0, 0, 13, 1, 0, 13, 8, 0});
@@ -421,6 +446,101 @@ TEST_F(ClimateTest, AReportDoesNotReplaceASettingThatHasToWait) {
     EXPECT_TRUE(this->thermostat_.is_cooling);
     EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_COOL);
   }
+}
+
+// Nothing was ever set at the thermostat, so there is nothing to return to
+TEST_F(ClimateTest, DoesNotSendALostFirstSettingLater) {
+  this->pair_(this->thermostat_);
+  this->radio_.loss = 1;
+  this->set_(28.0f);
+  this->run_(30000);
+  this->radio_.loss = 0;
+  EXPECT_FLOAT_EQ(this->climate_->target_temperature, 17);
+  this->run_(60 * 60 * 1000);
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(5000);
+  EXPECT_NE(this->thermostat_.target, 56);
+}
+
+TEST_F(ClimateTest, DoesNotSendALostSettingLaterAfterARestart) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  // The thermostat has no power while the hub restarts
+  this->radio_.loss = 1;
+  this->restart_();
+  this->run_(30000);
+  this->set_(28.0f);
+  this->run_(30000);
+  this->radio_.loss = 0;
+  this->run_(60 * 60 * 1000);
+  this->thermostat_.lose_power();
+  this->run_(10000);
+  EXPECT_EQ(this->thermostat_.target, 40);
+}
+
+TEST_F(ClimateTest, AnAutomationCanSetItBeforeTheSetup) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(15000);
+  this->radio_.forget_listeners();
+  this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
+  entities[0].clear();
+  this->device_ = std::make_unique<Device>(DEVICE, 397, 1);
+  this->hub_->register_device(this->device_.get());
+  this->climate_ = std::make_unique<HomematicIPClimate>(this->device_.get());
+  this->add_entity_(this->device_.get(), this->climate_.get());
+  this->set_(25.0f);  // on_boot
+  this->start_();
+  this->climate_->setup();
+  const int before = this->thermostat_.commands;
+  this->run_(15000);
+  EXPECT_EQ(this->thermostat_.target, 50);
+  EXPECT_FLOAT_EQ(this->climate_->target_temperature, 25);
+  EXPECT_EQ(this->thermostat_.commands - before, 1);
+  this->thermostat_.lose_power();
+  this->run_(15000);
+  EXPECT_EQ(this->thermostat_.target, 50);
+}
+
+TEST_F(ClimateTest, DoesNotKeepTheTargetOfTheOtherMode) {
+  this->pair_(this->thermostat_);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28).perform();
+  this->run_(5000);
+  ASSERT_TRUE(this->thermostat_.is_cooling);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature(20).perform();
+  while (this->thermostat_.is_cooling)
+    this->run_(1);
+  this->run_(60);
+  this->radio_.loss = 1;
+  this->run_(30000);
+  this->radio_.loss = 0;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(60000);
+  EXPECT_EQ(this->thermostat_.target, 40);
+}
+
+TEST_F(ClimateTest, DoesNotInsistWithAThermostatThatNeverObeys) {
+  this->pair_(this->thermostat_);
+  this->thermostat_.ignored = 1000000;
+  this->set_(22.0f);
+  this->run_(30000);
+  const int before = this->thermostat_.commands;
+  for (int i = 0; i < 20; i++) {
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(3 * 60 * 1000);
+  }
+  EXPECT_LE(this->thermostat_.commands - before, 0);
+}
+
+// The entity shows 26 degrees, and only the mode is changed
+TEST_F(ClimateTest, ANewModeKeepsTheShownTemperature) {
+  this->thermostat_.target = 52;
+  this->pair_(this->thermostat_);
+  ASSERT_FLOAT_EQ(this->climate_->target_temperature, 26);
+  this->set_(climate::CLIMATE_MODE_COOL);
+  this->run_(5000);
+  EXPECT_FLOAT_EQ(this->climate_->target_temperature, 26);
 }
 
 }  // namespace esphome::homematicip::testing

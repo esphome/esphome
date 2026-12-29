@@ -86,7 +86,7 @@ SETTING_SCHEMA = {cv.GenerateID(CONF_SETTING_ID): cv.declare_id(Setting)}
 
 def new_setting(config: ConfigType, device: cg.MockObj, *address: int) -> cg.MockObj:
     """Create a setting. The address is its channel, list, index and size in bytes."""
-    preferences.reserve_preferences(1, 8, in_flash=True)
+    preferences.reserve_preferences(1, 10, in_flash=True)
     return cg.new_Pvariable(config[CONF_SETTING_ID], device, *address)
 
 

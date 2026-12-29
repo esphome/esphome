@@ -37,8 +37,11 @@ static constexpr uint8_t DEFAULT_TARGET = 40;
 void HomematicIPClimate::setup() {
   this->preference_ = this->make_entity_preference<Setting>(0, true);
   Setting setting;
-  if (this->preference_.load(&setting))
-    this->setting_ = setting;
+  if (this->preference_.load(&setting) && setting.target != 0)
+    this->reported_ = setting;
+  const auto wanted = std::exchange(this->setting_, this->reported_);
+  if (wanted.has_value())  // An automation can set it before this
+    this->save_setting_(*wanted);
 }
 
 void HomematicIPClimate::dump_config() { LOG_CLIMATE("", "Homematic IP thermostat", this); }
@@ -57,12 +60,18 @@ climate::ClimateTraits HomematicIPClimate::traits() {
 
 void HomematicIPClimate::control(const climate::ClimateCall &call) {
   // Published when the thermostat confirms it
-  Setting setting = this->setting_.value_or(Setting{DEFAULT_TARGET, climate::CLIMATE_MODE_HEAT});
+  Setting setting{DEFAULT_TARGET, climate::CLIMATE_MODE_HEAT};
+  if (this->setting_.has_value()) {
+    setting = *this->setting_;
+  } else if (!std::isnan(this->target_temperature)) {  // From its own program
+    setting = {static_cast<uint8_t>(lroundf(this->target_temperature * 2)), this->mode};
+  }
   if (const auto target = call.get_target_temperature(); target.has_value())
     setting.target = lroundf(clamp(*target, MIN_TARGET, MAX_TARGET) * 2);
   setting.mode = call.get_mode().value_or(setting.mode);
+  this->is_half_sent_ = false;
   this->save_setting_(setting);
-  this->send_setting_();
+  this->send_setting_(setting);
 }
 
 void HomematicIPClimate::save_setting_(const Setting &setting) {
@@ -73,10 +82,10 @@ void HomematicIPClimate::save_setting_(const Setting &setting) {
   this->preference_.sync();  // The old one would be sent after a power failure
 }
 
-void HomematicIPClimate::send_setting_() {
+void HomematicIPClimate::send_setting_(const Setting &setting) {
   const uint8_t channel = this->device_->state_channel();
-  const bool is_cooling = this->setting_->mode == climate::CLIMATE_MODE_COOL;
-  if (this->setting_->mode == climate::CLIMATE_MODE_OFF) {
+  const bool is_cooling = setting.mode == climate::CLIMATE_MODE_COOL;
+  if (setting.mode == climate::CLIMATE_MODE_OFF) {
     this->device_->send_command({COMMAND_SET_TARGET, channel, PARAMETER_MODE, MODE_OFF});
   } else if (this->is_cooling_ != is_cooling) {
     // The target follows when this is confirmed
@@ -84,7 +93,7 @@ void HomematicIPClimate::send_setting_() {
         {COMMAND_SET_COOLING, channel, PARAMETER_COOLING, is_cooling ? COOLING_ON : COOLING_OFF});
   } else {
     this->device_->send_command(
-        {COMMAND_SET_TARGET, channel, PARAMETER_TARGET, this->setting_->target, PARAMETER_MODE, MODE_MANUAL});
+        {COMMAND_SET_TARGET, channel, PARAMETER_TARGET, setting.target, PARAMETER_MODE, MODE_MANUAL});
   }
 }
 
@@ -97,9 +106,12 @@ bool HomematicIPClimate::on_status(const Status &status) {
   const bool is_open = !status.command.empty();
   if (measured.empty() || target.empty()) {
     const bool is_lost = is_open && status.message.empty();
-    if (is_lost && this->reported_.has_value())
-      this->save_setting_(*this->reported_);  // Otherwise the lost one would be sent some time later
-    return is_open && !is_lost;               // This says nothing about the command
+    if (is_lost && !this->is_half_sent_) {
+      // Otherwise the lost one would be sent some time later
+      this->save_setting_(this->reported_.value_or(NO_SETTING));
+      this->setting_ = this->reported_;
+    }
+    return is_open && !is_lost;  // This says nothing about the command
   }
 
   const bool is_cooling = !cooling.empty() && cooling[0] != 0;
@@ -113,13 +125,17 @@ bool HomematicIPClimate::on_status(const Status &status) {
   if (!follows_program)
     this->reported_ = reported;
 
+  if (reported == this->setting_ && !follows_program)
+    this->is_half_sent_ = false;
   bool is_ignored = false;
-  if (!is_open && !follows_program) {
+  if (!is_open && !follows_program && !this->is_half_sent_) {
     this->save_setting_(reported);  // Changed at the thermostat
-  } else if (!is_open && this->setting_.has_value()) {
-    this->send_setting_();  // It lost its setting
-  } else if (is_open && cooling_changed && reported != this->setting_) {
-    this->send_setting_();  // The target is a second command, and one that waits was made for the other mode
+  } else if (this->setting_.has_value() &&
+             (!is_open || (cooling_changed && (follows_program || reported != *this->setting_)))) {
+    // It lost its setting, or the target is still to come as a second command. One that waits was made for the other
+    // mode.
+    this->is_half_sent_ = is_open;
+    this->send_setting_(*this->setting_);
   } else if (is_open) {
     is_ignored = follows_program || reported != this->setting_;
   }

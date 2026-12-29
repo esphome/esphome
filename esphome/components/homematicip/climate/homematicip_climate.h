@@ -24,18 +24,21 @@ class HomematicIPClimate final : public climate::Climate, public Component {
     bool operator==(const Setting &) const = default;
   };
 
+  static constexpr Setting NO_SETTING{0, climate::CLIMATE_MODE_OFF};
+
   climate::ClimateTraits traits() override;
   void control(const climate::ClimateCall &call) override;
-  void send_setting_();
+  void send_setting_(const Setting &setting);
   void save_setting_(const Setting &setting);
 
   Device *const device_;
   ESPPreferenceObject preference_;
   /// Empty if nothing was set yet
   optional<Setting> setting_;
-  /// What was set at the thermostat, to return to it if a new setting is lost. Not its own program.
+  /// What the thermostat has, to return to it if a new setting is lost. Not its own program.
   optional<Setting> reported_;
   bool is_cooling_{false};
+  bool is_half_sent_{false};  // It has the new mode, but not the target yet
 };
 
 }  // namespace esphome::homematicip

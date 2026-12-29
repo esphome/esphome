@@ -53,8 +53,10 @@ class Setting final {
  public:
   Setting(Device *device, uint8_t channel, uint8_t list, uint8_t index, uint8_t size);
 
-  /// Sent until another value is set. Without it, nothing is sent before.
-  void set_initial(uint16_t value) { this->stored_ = {.wanted = value, .is_set = true, .is_pending = true}; }
+  /// Sent until another value is set. Without it, nothing is sent before. A new one replaces what was set.
+  void set_initial(uint16_t value) {
+    this->stored_ = {.wanted = value, .initial = value, .is_set = true, .is_pending = true};
+  }
   void set(uint16_t value);
   /// Gets the value when the device confirms it, and at the start.
   HUB_PUBLISHER(value, uint16_t)
@@ -62,11 +64,11 @@ class Setting final {
  protected:
   friend class Device;
   friend class HomematicIP;
-  bool is_(uint16_t value) const { return this->stored_.has_value && this->stored_.value == value; }
   /// Kept in flash
   struct Stored {
     uint16_t value{0};
     uint16_t wanted{0};
+    uint16_t initial{0};
     bool has_value{false};   // The device confirmed one
     bool is_set{false};      // Someone wants one
     bool is_pending{false};  // The device does not have it yet
@@ -75,14 +77,15 @@ class Setting final {
   void setup_();
   void save_();
   void reset_();
-  /// The device has this value now, or refused the wanted one.
-  void finish_(optional<uint16_t> value);
+  /// The device has this value now, or refused it.
+  void finish_(uint16_t value, bool accepted);
   void publish_();
 
   Device *const device_;
   Setting *next_;
   const uint8_t channel_, list_, index_, size_;
   Stored stored_{};
+  bool is_new_{false};  // Set since the start
   ESPPreferenceObject preference_;
 };
 

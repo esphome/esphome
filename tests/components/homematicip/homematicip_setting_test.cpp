@@ -150,6 +150,17 @@ TEST_F(SettingTest, GivesUpIfTheDeviceStopsToAnswer) {
   }
 }
 
+TEST_F(SettingTest, ARefusedValueDoesNotReplaceANewerOne) {
+  this->pair_();
+  this->memory_.refuses = true;
+  this->lock_->set(5);
+  this->run_(50);
+  this->lock_->set(1);
+  this->memory_.refuses = false;
+  this->run_(5000);
+  EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
+}
+
 TEST_F(SettingTest, KeepsTheOldValueIfTheNewOneIsRefused) {
   this->pair_();
   this->memory_.refuses = true;
@@ -189,6 +200,71 @@ TEST_F(SettingTest, ARefusedInitialValueIsTriedAgainAfterPairing) {
   this->pair_again_();
   this->run_(10000);
   EXPECT_EQ(this->stored_time_(), 0x40B0);
+}
+
+// An automation on_boot runs before the setup of the hub
+TEST_F(SettingTest, AnAutomationCanSetItBeforeTheSetup) {
+  this->pair_();
+  this->lock_->set(1);
+  this->run_(15000);
+  this->radio_.forget_listeners();
+  this->create_();
+  this->lock_->set(1);
+  this->start_();
+  this->run_(5000);
+  EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
+}
+
+TEST_F(SettingTest, ANewInitialValueReplacesTheOldOne) {
+  this->pair_();
+  EXPECT_EQ(this->stored_time_(), 0x40B0);
+  this->run_(10000);
+  this->radio_.forget_listeners();
+  this->create_();
+  this->time_->set_initial(0x428A);  // Only the configuration is new
+  this->start_();
+  this->run_(10000);
+  EXPECT_EQ(this->stored_time_(), 0x428A);
+  this->pair_again_();
+  this->run_(10000);
+  EXPECT_EQ(this->stored_time_(), 0x428A);
+}
+
+// At any step
+TEST_F(SettingTest, SendsItAgainIfTheDeviceWasResetMeanwhile) {
+  this->pair_();
+  for (uint32_t after = 0; after < 900; after += 10) {
+    delay(10 * 60 * 1000);
+    const uint16_t value = 0x4000 + after;
+    this->time_->set(value);
+    this->run_(after);
+    this->memory_.is_configured = false;
+    this->memory_.not_stored.clear();
+    this->pair_again_();
+    this->run_(10000);
+    ASSERT_EQ(this->stored_time_(), value) << after;
+    ASSERT_EQ(times.back(), value) << after;
+  }
+}
+
+// The airtime is used up between two steps
+TEST_F(SettingTest, SendsItWhenThereIsAirtimeAgain) {
+  this->pair_();
+  for (int i = 0; i < 3; i++) {
+    uint16_t value = 0;
+    int changes = 0;
+    do {
+      this->time_->set(value = random_uint32());
+      this->run_(730);
+    } while (this->radio_.now - this->radio_.sent_at.back() < 5000 && ++changes < 5000);
+    ASSERT_LT(changes, 5000);
+    this->memory_.is_configured = false;  // It does not wait
+    this->memory_.not_stored.clear();
+    for (int minute = 0; minute < 70; minute++)
+      this->run_(60000);
+    ASSERT_EQ(this->stored_time_(), value) << i;
+    ASSERT_EQ(times.back(), value) << i;
+  }
 }
 
 }  // namespace esphome::homematicip::testing

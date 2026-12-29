@@ -10,11 +10,13 @@ from esphome.const import (
     ENTITY_CATEGORY_CONFIG,
     UNIT_CELSIUS,
 )
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from .. import (
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
+    DOMAIN,
     SETTING_PUBLISHER,
     SETTING_SCHEMA,
     SETTING_VALUE,
@@ -88,7 +90,15 @@ CONFIG_SCHEMA = (
         }
     )
 )
-FINAL_VALIDATE_SCHEMA = final_validate_kind("thermostat")
+FINAL_VALIDATE_SCHEMA = cv.All(
+    final_validate_kind("thermostat"),
+    fv.unique_platform_key(
+        domain=climate.DOMAIN,
+        platform=DOMAIN,
+        keys=(CONF_HOMEMATICIP_DEVICE_ID,),
+        message="A thermostat can only have one climate entity",
+    ),
+)
 
 
 async def to_code(config: ConfigType) -> None:
