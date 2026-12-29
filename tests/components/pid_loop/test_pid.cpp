@@ -318,17 +318,19 @@ TEST(PIDTest, DerivativeOnlyOnFreshSamples) {
   TestPID fast(-0.5f, -0.005f, -20.0f, 0.0f, -2.0f, 2.0f);
   TestPID naive(-0.5f, -0.005f, -20.0f, 0.0f, -2.0f, 2.0f);
   float peak_fast = 0.0f, peak_naive = 0.0f;
+  auto step = [&](float y, bool fresh) {
+    fast.update(y, 60.0f, 1.0f, fresh);
+    naive.update(y, 60.0f, 1.0f, true);
+    peak_fast = std::fmax(peak_fast, std::fabs(fast.d()));
+    peak_naive = std::fmax(peak_naive, std::fabs(naive.d()));
+  };
   for (int k = 0; k <= 20; k++) {
     float y = 60.0f + 0.1f * static_cast<float>(k);
     slow.update(y, 60.0f, 10.0f, true);
-    for (int s = 0; s < 10; s++) {
-      fast.update(y, 60.0f, 1.0f, s == 0);
-      naive.update(y, 60.0f, 1.0f, true);
-      peak_fast = std::fmax(peak_fast, std::fabs(fast.d()));
-      peak_naive = std::fmax(peak_naive, std::fabs(naive.d()));
-      if (s == 0 && k > 0)
-        EXPECT_NEAR(fast.d(), slow.d(), 1e-5);
-    }
+    step(y, true);  // the new sample
+    EXPECT_NEAR(fast.d(), slow.d(), 1e-5);
+    for (int s = 1; s < 10; s++)
+      step(y, false);
   }
   EXPECT_TRUE(peak_fast < 0.25f);   // kd * dy / dt = 20 * 0.1 / 10 = 0.2 in steady ramp
   EXPECT_TRUE(peak_naive > 0.35f);  // spike: the whole step of 0.1 K seen within 1 s (tf = 4 s)

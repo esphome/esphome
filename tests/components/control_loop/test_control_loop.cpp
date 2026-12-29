@@ -179,34 +179,6 @@ TEST_F(ControlLoopTest, NanAfterOneValidValueStartsCountingAgain) {
   EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
 }
 
-TEST_F(ControlLoopTest, NanThenValueBetweenStepsInAutoIsAFault) {
-  // The sensor is faster than the loop: the NaN is followed by a valid value before the next step.
-  this->start_auto_();
-  this->publish_(NAN);
-  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);  // at once, not in the next step
-  EXPECT_TRUE(this->loop_.status_has_warning());
-  this->publish_(41.0f);
-  this->loop_.update();
-  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
-  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
-  EXPECT_FLOAT_EQ(this->loop_.stub.applied, FAILURE);
-  EXPECT_EQ(this->loop_.stub.updates, 1);  // only the step of start_auto_()
-  this->publish_(41.5f);                   // the second valid value
-  this->loop_.update();
-  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
-}
-
-TEST_F(ControlLoopTest, NanThenValueBetweenStepsWithHoldKeepsTheLastOutput) {
-  this->loop_.set_failure_output(NAN);
-  this->start_auto_();
-  this->publish_(NAN);
-  this->publish_(41.0f);
-  this->loop_.update();
-  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
-  EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
-  EXPECT_FLOAT_EQ(this->loop_.stub.applied, METHOD_OUTPUT);
-}
-
 TEST_F(ControlLoopTest, NanThenValueBeforeTakeoverIsAFault) {
   this->loop_.setup();
   this->publish_(NAN);
@@ -236,20 +208,21 @@ TEST_F(ControlLoopTest, FlappingSensorAlternatesOncePerStep) {
   // NaN, value, value before every step: each step changes the state once, and AUTO never follows FAULT without the
   // failure output written in between.
   this->start_auto_();
-  for (int k = 0; k < 6; k++) {
+  auto flap_and_step = [this]() {
     this->publish_(NAN);
     this->publish_(41.0f);
     this->publish_(41.5f);
     int writes = this->output_.writes;
     this->loop_.update();
     EXPECT_EQ(this->output_.writes, writes + 1);
-    if (k % 2 == 0) {
-      EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
-      EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
-    } else {
-      EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
-      EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
-    }
+  };
+  for (int k = 0; k < 3; k++) {
+    flap_and_step();
+    EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+    EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
+    flap_and_step();
+    EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
+    EXPECT_FLOAT_EQ(this->output_.level, METHOD_OUTPUT);
   }
 }
 
@@ -375,25 +348,6 @@ TEST_F(ControlLoopTest, FailureHoldKeepsTheLastOutput) {
   EXPECT_FLOAT_EQ(this->loop_.stub.applied, METHOD_OUTPUT);
 }
 
-TEST_F(ControlLoopTest, NanBeforeTakeoverIsAFault) {
-  this->loop_.setup();
-  this->publish_(NAN);
-  this->loop_.update();
-  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
-  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
-  EXPECT_EQ(this->loop_.stub.updates, 0);
-}
-
-TEST_F(ControlLoopTest, NanBeforeTakeoverWithHoldKeepsTheInitialOutput) {
-  this->loop_.set_failure_output(NAN);
-  this->loop_.setup();
-  this->publish_(NAN);
-  this->loop_.update();
-  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
-  EXPECT_FLOAT_EQ(this->output_.level, INITIAL);
-  EXPECT_FLOAT_EQ(this->loop_.stub.applied, INITIAL);
-}
-
 TEST_F(ControlLoopTest, NoMeasurementWithinTheTimeoutIsAFault) {
   this->loop_.set_sensor_timeout(200);
   this->loop_.setup();
@@ -452,22 +406,63 @@ TEST_F(ControlLoopTest, LongTimeStepIsMeasuredInMilliseconds) {
   EXPECT_NEAR(this->loop_.stub.dt, 90.0f, 1.0f);
 }
 
-TEST_F(ControlLoopTest, RejectedParametersFailSetupWithTheFailureOutput) {
-  this->loop_.stub.accept_limits = false;
-  this->loop_.set_output_limits(0.0f, 1.0f);
-  this->loop_.setup();
-  EXPECT_TRUE(this->loop_.is_failed());
-  EXPECT_FLOAT_EQ(this->output_.level, FAILURE);
-  EXPECT_EQ(this->output_.writes, 1);
+/// A failure output and what FAULT writes with it: after AUTO, and before the controller took over (or with rejected
+/// parameters, when it never does). With hold (NAN) the last output stays.
+struct FailureCase {
+  const char *name;
+  float failure_output;
+  float after_auto;
+  float before_takeover;
+};
+
+class ControlLoopFailureTest : public ControlLoopTest, public ::testing::WithParamInterface<FailureCase> {
+ protected:
+  void SetUp() override {
+    ControlLoopTest::SetUp();
+    this->loop_.set_failure_output(this->GetParam().failure_output);
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(FailureOutput, ControlLoopFailureTest,
+                         ::testing::Values(FailureCase{"Value", FAILURE, FAILURE, FAILURE},
+                                           FailureCase{"Hold", NAN, METHOD_OUTPUT, INITIAL}),
+                         [](const ::testing::TestParamInfo<FailureCase> &info) { return info.param.name; });
+
+TEST_P(ControlLoopFailureTest, NanThenValueBetweenStepsInAutoIsAFault) {
+  // The sensor is faster than the loop: the NaN is followed by a valid value before the next step.
+  this->start_auto_();
+  this->publish_(NAN);
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);  // at once, not in the next step
+  EXPECT_TRUE(this->loop_.status_has_warning());
+  this->publish_(41.0f);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, this->GetParam().after_auto);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, this->GetParam().after_auto);
+  EXPECT_EQ(this->loop_.stub.updates, 1);  // only the step of start_auto_()
+  this->publish_(41.5f);                   // the second valid value
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_AUTO);
 }
 
-TEST_F(ControlLoopTest, RejectedParametersWithHoldKeepTheInitialOutput) {
-  this->loop_.set_failure_output(NAN);
+TEST_P(ControlLoopFailureTest, NanBeforeTakeoverIsAFault) {
+  this->loop_.setup();
+  this->publish_(NAN);
+  this->loop_.update();
+  EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
+  EXPECT_FLOAT_EQ(this->output_.level, this->GetParam().before_takeover);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, this->GetParam().before_takeover);
+  EXPECT_EQ(this->loop_.stub.updates, 0);
+}
+
+TEST_P(ControlLoopFailureTest, RejectedParametersFailSetup) {
+  // The loop never runs, so the actuator keeps the failure output, or the start output with hold.
   this->loop_.stub.accept_limits = false;
   this->loop_.set_output_limits(0.0f, 1.0f);
   this->loop_.setup();
   EXPECT_TRUE(this->loop_.is_failed());
-  EXPECT_FLOAT_EQ(this->output_.level, INITIAL);
+  EXPECT_FLOAT_EQ(this->output_.level, this->GetParam().before_takeover);
+  EXPECT_EQ(this->output_.writes, 1);
 }
 
 }  // namespace
