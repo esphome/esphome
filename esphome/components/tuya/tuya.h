@@ -123,7 +123,7 @@ class Tuya : public Component {
   /// value it is going to have, and a write of that value is not an unchanged one.
   virtual bool datapoint_write_waits(uint8_t datapoint_id) const { return false; }
 
-  virtual bool expects_mcu_reports() const { return true; }
+  virtual bool expects_mcu_reports() const override { return !this->send_only_; }
 
   std::vector<TuyaDatapointListener> listeners_;
   std::vector<TuyaDatapoint> datapoints_;
