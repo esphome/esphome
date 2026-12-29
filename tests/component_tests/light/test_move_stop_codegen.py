@@ -90,7 +90,7 @@ def test_define_only_when_used(
                 "attribute": "COLOR_TEMPERATURE",
                 "brightness_limits": {"min_brightness": "10%"},
             },
-            "only for a brightness move",
+            "extra keys not allowed",
         ),
         (
             {"brightness_limits": {"min_brightness": "50%", "max_brightness": "50%"}},
