@@ -20,8 +20,8 @@ static constexpr uint32_t WAIT_12_BIT_MS = 750;
 static constexpr uint32_t EEPROM_WAIT_MS = 20;
 
 struct FakeDS18B20 {
-  FakeDS18B20(uint8_t serial, float celsius) {
-    const uint8_t rom[7] = {0x28, serial};
+  FakeDS18B20(uint8_t serial, float celsius, uint8_t family = 0x28) {
+    const uint8_t rom[7] = {family, serial};
     this->address = rom[0] | (uint64_t{serial} << 8) | (uint64_t{crc8(rom, 7)} << 56);
     this->raw = static_cast<int16_t>(celsius * 16);
   }
@@ -435,6 +435,45 @@ TEST_F(LateSensor, SensorThatIgnoresTheResolutionGetsTheTimeItNeeds) {
   this->wait_(WAIT_12_BIT_MS);
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
+}
+
+// A DS18S20 has no resolution setting, so a lower configured one must not shorten its wait
+TEST_F(LateSensor, Ds18s20WaitsTheFullConversionTime) {
+  FakeDS18B20 ds18s20{0x03, 10.0f, 0x10};
+  this->bus_.devices = {&ds18s20};
+  TestSensor sensor(this->bus_);  // 9 bits
+  sensor.sensor.set_address(ds18s20.address);
+  this->boot_({&sensor});
+  {
+    LoopBlockingGuard guard{nullptr, nullptr, this->now_ += 1000};
+    sensor.sensor.update();
+  }
+  const unsigned publications = sensor.publications;
+  this->wait_(WAIT_9_BIT_MS + 10);
+  EXPECT_EQ(sensor.publications, publications);
+  this->wait_(WAIT_12_BIT_MS);
+  EXPECT_EQ(sensor.publications, publications + 1);
+}
+
+// The bus is back when the conversion would be read, but no conversion ran: the old value must not be published
+TEST_F(LateSensor, ConversionThatDidNotStartPublishesNan) {
+  TestSensor sensor(this->bus_);
+  sensor.sensor.set_address(this->a_.address);
+  this->a_.present = true;
+  this->boot_({&sensor});
+  this->cycle_({&sensor});
+  EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
+  const unsigned conversions = this->a_.conversions;
+  this->a_.present = false;
+  {
+    LoopBlockingGuard guard{nullptr, nullptr, this->now_ += 1000};
+    sensor.sensor.update();
+  }
+  this->a_.present = true;
+  this->wait_(WAIT_12_BIT_MS);
+  EXPECT_TRUE(std::isnan(sensor.sensor.state));
+  EXPECT_TRUE(sensor.sensor.status_has_warning());
+  EXPECT_EQ(this->a_.conversions, conversions);
 }
 
 // The low bits of a DS1825 are address pins

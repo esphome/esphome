@@ -78,8 +78,8 @@ void DallasTemperatureSensor::update() {
     return;
   }
   // The full time even if the copy was long ago, which happens at most once per boot
-  if (this->eeprom_busy_) {
-    this->eeprom_busy_ = false;
+  if (this->eeprom_state_ == EepromState::EEPROM_STATE_BUSY) {
+    this->eeprom_state_ = EepromState::EEPROM_STATE_DONE;
     this->set_timeout(CONVERSION_TIMEOUT_ID, EEPROM_WRITE_MS, [this] { this->start_conversion_(); });
   } else {
     this->start_conversion_();
@@ -92,9 +92,13 @@ void DallasTemperatureSensor::abort_update_() {
 }
 
 void DallasTemperatureSensor::start_conversion_() {
+  // Otherwise the scratch pad would be read without a new conversion, and the old value published
+  if (!this->send_command_(DALLAS_COMMAND_START_CONVERSION)) {
+    this->status_set_warning(LOG_STR("bus reset failed"));
+    this->abort_update_();
+    return;
+  }
   this->status_clear_warning();
-
-  this->send_command_(DALLAS_COMMAND_START_CONVERSION);
 
   this->set_timeout(CONVERSION_TIMEOUT_ID, this->millis_to_wait_for_conversion_(), [this] {
     this->updating_ = false;
@@ -143,6 +147,7 @@ bool DallasTemperatureSensor::configure_() {
 
   if (this->is_ds18s20_()) {
     ESP_LOGW(TAG, "DS18S20 doesn't support setting resolution");
+    this->resolution_ = 12;  // Its conversion always takes the full time
   } else if (this->sensor_resolution_() != this->resolution_) {
     // Only the resolution bits, the other ones differ between models
     if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
@@ -154,7 +159,8 @@ bool DallasTemperatureSensor::configure_() {
     this->bus_->write8(0x1F | ((this->resolution_ - 9) << 5));
 
     // Only once per boot, the EEPROM would wear out if the sensor loses its resolution again and again
-    this->store_pending_ = !this->stored_;
+    if (this->eeprom_state_ == EepromState::EEPROM_STATE_IDLE)
+      this->eeprom_state_ = EepromState::EEPROM_STATE_PENDING;
 
     // The bus does not report a lost write
     if (!this->read_scratch_pad_())
@@ -170,19 +176,18 @@ bool DallasTemperatureSensor::configure_() {
       this->resolution_ = this->sensor_resolution_();
       ESP_LOGW(TAG, "'%s': The sensor did not accept the resolution, using %u bits", LOG_STR_ARG(this->get_log_name()),
                this->resolution_);
-      this->store_pending_ = false;
+      if (this->eeprom_state_ == EepromState::EEPROM_STATE_PENDING)
+        this->eeprom_state_ = EepromState::EEPROM_STATE_IDLE;
     }
   }
   // Also reached when an earlier attempt wrote the resolution and failed after that
-  if (this->store_pending_) {
+  if (this->eeprom_state_ == EepromState::EEPROM_STATE_PENDING) {
     // write value to EEPROM
     if (!this->send_command_(DALLAS_COMMAND_COPY_SCRATCH_PAD)) {
       this->status_set_warning(LOG_STR("storing resolution failed"));
       return false;
     }
-    this->stored_ = true;
-    this->eeprom_busy_ = true;
-    this->store_pending_ = false;
+    this->eeprom_state_ = EepromState::EEPROM_STATE_BUSY;
   }
   this->resolution_refused_ = false;
   this->configured_ = true;

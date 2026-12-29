@@ -6,6 +6,13 @@
 
 namespace esphome::dallas_temp {
 
+enum class EepromState : uint8_t {
+  EEPROM_STATE_IDLE,     ///< Nothing to store
+  EEPROM_STATE_PENDING,  ///< The resolution was written, but not copied to the EEPROM yet
+  EEPROM_STATE_BUSY,     ///< Copied; the next conversion waits until the copy is done
+  EEPROM_STATE_DONE,     ///< Copied and finished
+};
+
 class DallasTemperatureSensor final : public PollingComponent, public sensor::Sensor, public one_wire::OneWireDevice {
  public:
   void setup() override;
@@ -17,12 +24,11 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
 
  protected:
   uint8_t resolution_;
+  /// Copying the resolution to the EEPROM, which is done at most once per boot.
+  EepromState eeprom_state_{EepromState::EEPROM_STATE_IDLE};
   bool configured_ : 1 {false};
   bool updating_ : 1 {false};  ///< From update() until the conversion is read, also stops an automation from recursing
   bool resolution_refused_ : 1 {false};  ///< A write did not change the resolution, the next time it is given up
-  bool store_pending_ : 1 {false};       ///< The resolution was written, but not copied to the EEPROM yet
-  bool stored_ : 1 {false};              ///< The resolution was copied to the EEPROM, which is done once per boot
-  bool eeprom_busy_ : 1 {false};         ///< The next conversion waits until the copy to the EEPROM is done
   uint8_t scratch_pad_[9] = {0};
 
   /// Get the number of milliseconds we have to wait for the conversion phase.
