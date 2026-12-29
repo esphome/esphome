@@ -858,8 +858,17 @@ void CC1101Component::set_filter_bandwidth(float value) {
   split_float(XTAL_FREQUENCY / (value * 8), 2, e, m);
   this->state_.CHANBW_E = e;
   this->state_.CHANBW_M = static_cast<uint8_t>(m);
+  // Below 325 kHz the chip needs other test values (datasheet, FIFOTHR.ADC_RETENTION). The bandwidth is
+  // XTAL_FREQUENCY / (8 * (4 + M) * 2^E), and 325 kHz is (4 + M) * 2^E = 10.
+  const bool narrow = ((4 + m) << e) > 10;
+  this->state_.ADC_RETENTION = narrow ? 1 : 0;
+  this->state_.TEST2 = narrow ? 0x81 : 0x88;
+  this->state_.TEST1 = narrow ? 0x35 : 0x31;
   if (this->initialized_) {
     this->write_(Register::MDMCFG4);
+    this->write_(Register::FIFOTHR);
+    this->write_(Register::TEST2);
+    this->write_(Register::TEST1);
   }
 }
 
