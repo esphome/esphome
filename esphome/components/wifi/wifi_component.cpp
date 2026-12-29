@@ -542,13 +542,6 @@ const char *WiFiComponent::scan_driver_filter_() const {
   }
   if (network == nullptr || this->needs_full_scan_results_())
     return nullptr;
-#if defined(USE_WIFI_AP) && (defined(USE_CAPTIVE_PORTAL) || defined(USE_HOST))  // host: unit tests
-  // The portal is about to open on the fallback AP and can then list the networks of this scan
-  if (this->has_ap() && !this->ap_setup_ && !this->connected_ && this->ap_timeout_ != 0 &&
-      fallback_ap_due_during_scan(this->ap_timeout_, App.get_loop_component_start_time() - this->last_connected_)) {
-    return nullptr;
-  }
-#endif
   const CompactString &ssid = network->ssid_;
   // The ESP8266 SDK copies the SSID into 32 bytes without checking its length
   if (ssid.empty() || ssid.size() >= SSID_BUFFER_SIZE)
@@ -1787,20 +1780,13 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
   if (this->ota_hold_())
     return;
   this->scan_done_ = false;
-  if (this->is_scan_driver_filtered_() && this->sta_.size() > 1) {
-    // Left over from a roaming scan when the connection dropped, so only one of the networks was looked for
+  if (this->is_scan_driver_filtered_() && (this->sta_.size() > 1 || this->needs_full_scan_results_())) {
+    // Left over from a roaming scan, or the portal or provisioning started meanwhile: the other networks are missing
     this->start_scanning();
     return;
   }
-  // A driver filtered scan saw one SSID; a portal that started during it still needs a full scan
-  this->has_completed_scan_after_captive_portal_start_ = !this->is_scan_driver_filtered_();
+  this->has_completed_scan_after_captive_portal_start_ = true;
   this->retry_hidden_mode_ = RetryHiddenMode::SCAN_BASED;
-
-  if (this->is_scan_driver_filtered_() && this->needs_full_scan_results_()) {
-    // The portal or provisioning started during the scan and needs the other networks to list
-    this->start_scanning();
-    return;
-  }
 
   if (this->scan_result_.empty()) {
     ESP_LOGW(TAG, "No networks found");
