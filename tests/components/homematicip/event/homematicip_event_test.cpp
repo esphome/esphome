@@ -2,6 +2,7 @@
 #include "../fake_device.h"
 
 #include "esphome/components/homematicip/event/homematicip_event.h"
+#include "esphome/components/homematicip/switch/homematicip_switch.h"
 
 namespace esphome::homematicip::testing {
 
@@ -33,6 +34,8 @@ class ButtonTest : public AccessPointTest {
     this->device_->add_button(2);
     this->device_->set_button_publisher([](uint8_t channel, bool is_long) { presses.emplace_back(channel, is_long); });
     this->hub_->register_device(this->device_.get());
+    this->relay_ = std::make_unique<HomematicIPSwitch>(this->device_.get());
+    this->add_entity_(this->device_.get(), this->relay_.get());
   }
   void pair_() { AccessPointTest::pair_(this->buttons_); }
   void lose_contact_() {
@@ -44,6 +47,7 @@ class ButtonTest : public AccessPointTest {
 
   FakeButtons buttons_{this->radio_};
   std::unique_ptr<Device> device_;
+  std::unique_ptr<HomematicIPSwitch> relay_;
 };
 
 TEST_F(ButtonTest, ReportsAndAnswersThem) {
@@ -190,6 +194,25 @@ TEST_F(ButtonTest, AnOlderRecordedPressDoesNotCount) {
   this->run_(20000);
   this->lose_contact_();
   presses.clear();
+  this->radio_.waiting.emplace_back(0, recorded);
+  this->run_(5000);
+  EXPECT_TRUE(presses.empty());
+}
+
+// The hub does not know that it is an old one, but it is too far from the proof
+TEST_F(ButtonTest, ARecordedPressThatTheHubNeverHeardDoesNotCount) {
+  this->pair_();
+  this->lose_contact_();
+  this->radio_.lose_from_device = 1000;
+  this->buttons_.press(1);
+  const Bytes recorded = to_packet(this->buttons_.last);
+  for (int i = 0; i < 4; i++) {
+    this->run_(100);
+    this->buttons_.report(this->buttons_.status());
+  }
+  this->buttons_.send_again = 0;
+  this->run_(1000);
+  this->radio_.lose_from_device = 0;
   this->radio_.waiting.emplace_back(0, recorded);
   this->run_(5000);
   EXPECT_TRUE(presses.empty());
