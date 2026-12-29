@@ -90,7 +90,7 @@ class NAU7802Sensor final : public sensor::Sensor, public PollingComponent, publ
   bool calibrate_(enum NAU7802CalibrationModes mode);
   void complete_setup_();
   void write_value_(uint8_t start_reg, size_t size, int32_t value);
-  int32_t read_value_(uint8_t start_reg, size_t size);
+  bool read_value_(uint8_t start_reg, size_t size, int32_t &value);
   bool is_data_ready_();
   void set_calibration_failure_(bool failed);
 };

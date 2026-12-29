@@ -218,14 +218,16 @@ void NAU7802Sensor::write_value_(uint8_t start_reg, size_t size, int32_t value) 
   this->write_register(start_reg, data, size);
 }
 
-int32_t NAU7802Sensor::read_value_(uint8_t start_reg, size_t size) {
+bool NAU7802Sensor::read_value_(uint8_t start_reg, size_t size, int32_t &value) {
   uint8_t data[4];
-  this->read_register(start_reg, data, size);
+  if (this->read_register(start_reg, data, size) != i2c::ERROR_OK)
+    return false;
   int32_t result = 0;
   for (size_t i = 0; i < size; i++) {
     result |= data[i] << (size - 1 - i) * 8;
   }
-  return size == 3 ? sign_extend<24>(result) : result;
+  value = size == 3 ? sign_extend<24>(result) : result;
+  return true;
 }
 
 bool NAU7802Sensor::calibrate_(enum NAU7802CalibrationModes mode) {
@@ -278,22 +280,29 @@ void NAU7802Sensor::loop() {
     if (!this->offset_calibration_failed_ && !this->gain_calibration_failed_)
       this->status_clear_error();
 
-    int32_t ocal = this->read_value_(OCAL1_B2_REG, 3);
-    ESP_LOGI(TAG, "New Offset: %" PRId32, ocal);
-    uint32_t gcal = this->read_value_(GCAL1_B3_REG, 4);
-    float gcal_f = ((float) gcal / (float) (1 << GCAL1_FRACTIONAL));
-    ESP_LOGI(TAG, "New Gain: %f", gcal_f);
+    int32_t ocal;
+    if (this->read_value_(OCAL1_B2_REG, 3, ocal)) {
+      ESP_LOGI(TAG, "New Offset: %" PRId32, ocal);
+    }
+    int32_t gcal;
+    if (this->read_value_(GCAL1_B3_REG, 4, gcal)) {
+      float gcal_f = ((float) (uint32_t) gcal / (float) (1 << GCAL1_FRACTIONAL));
+      ESP_LOGI(TAG, "New Gain: %f", gcal_f);
+    }
   }
 }
 
 void NAU7802Sensor::update() {
-  if (!this->status_comm_result(this->is_data_ready_(), nullptr)) {
+  if (!this->is_data_ready_()) {
+    this->status_set_warning();
     ESP_LOGW(TAG, "No measurements ready!");
     return;
   }
 
   // Get the most recent sample to publish
-  int32_t result = this->read_value_(ADCO_B2_REG, 3);
+  int32_t result;
+  if (!this->status_comm_result(this->read_value_(ADCO_B2_REG, 3, result)))
+    return;
 
   ESP_LOGD(TAG, "'%s': Got value %" PRId32, LOG_STR_ARG(this->get_log_name()), result);
   this->publish_state(result);
