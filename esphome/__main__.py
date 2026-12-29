@@ -29,7 +29,6 @@ from esphome.const import (
     CONF_DISCOVER_IP,
     CONF_ENCRYPTION,
     CONF_ESPHOME,
-    CONF_KEY,
     CONF_LEVEL,
     CONF_LOG,
     CONF_LOG_TOPIC,
@@ -38,10 +37,8 @@ from esphome.const import (
     CONF_MQTT,
     CONF_NAME_ADD_MAC_SUFFIX,
     CONF_OTA,
-    CONF_PASSWORD,
     CONF_PLATFORM,
     CONF_PLATFORMIO_OPTIONS,
-    CONF_PORT,
     CONF_SUBSTITUTIONS,
     CONF_TOPIC,
     CONF_WEB_SERVER,
@@ -60,11 +57,6 @@ from esphome.core import CORE, EsphomeError, coroutine
 from esphome.enum import StrEnum
 from esphome.helpers import IS_MACOS, get_bool_env, indent, is_ip_address
 from esphome.log import AnsiFore, color, setup_log
-from esphome.ota_image import (
-    ESP_IMAGE_HEADER_MAGIC,
-    ESP_PARTITION_MAGIC,
-    ESP_PARTITION_MAGIC_MD5,
-)
 from esphome.stacktrace import LogLineProcessor
 from esphome.types import ConfigType
 from esphome.upload_targets import PortType, get_port_type
@@ -1248,6 +1240,10 @@ def upload_program(
     host = devices[0]
     port_type = get_port_type(host)
     ota_key = getattr(args, "ota_key", None)
+    if factory := getattr(args, "factory", False):
+        from esphome.cli.ota_upload import check_factory_args
+
+        check_factory_args(args)
     if ota_key and port_type in (PortType.SERIAL, PortType.BOOTSEL):
         _LOGGER.warning(
             "The presented OTA key only applies to network uploads; ignored for %s",
@@ -1272,10 +1268,6 @@ def upload_program(
     # _resolve_network_devices(). Only SERIAL and BOOTSEL are non-OTA upload paths.
     is_partition_table = getattr(args, "partition_table", False)
     is_bootloader = getattr(args, "bootloader", False)
-    if is_partition_table and is_bootloader:
-        raise EsphomeError(
-            "The options --partition-table and --bootloader can't be used together."
-        )
     option_string = "--partition-table" if is_partition_table else "--bootloader"
     if port_type in (PortType.SERIAL, PortType.BOOTSEL) and (
         is_partition_table or is_bootloader
@@ -1292,6 +1284,8 @@ def upload_program(
 
     if port_type == PortType.SERIAL:
         check_permissions(host)
+        if factory:
+            _LOGGER.info("A serial upload already flashes the complete factory image")
 
         exit_code = 1
         if CORE.is_esp32 or CORE.is_esp8266:
@@ -1312,14 +1306,20 @@ def upload_program(
     if chosen_platform == CONF_WEB_SERVER:
         if ota_key:
             raise EsphomeError(OTA_KEY_PLATFORM_ERROR)
-        if is_partition_table or is_bootloader:
+        if factory:
+            option_string = "--factory"
+        if is_partition_table or is_bootloader or factory:
             raise EsphomeError(
                 f"{option_string} is only supported with the esphome OTA platform; "
                 "the web_server OTA path can only update the firmware image."
             )
         return _upload_via_web_server(config, network_devices, _app_ota_image(args))
 
-    return _upload_via_native_api(config, network_devices, args)
+    from esphome.cli import ota_upload
+
+    if factory:
+        return ota_upload.upload_factory_image(config, network_devices, args)
+    return ota_upload.upload_via_native_api(config, network_devices, args)
 
 
 def _ota_upload_platforms(config: ConfigType) -> dict[str, None]:
@@ -1383,89 +1383,6 @@ def _app_ota_image(args: ArgsProtocol) -> Path:
     return ota_image(binary) if ota_image is not None else binary
 
 
-def _upload_via_native_api(
-    config: ConfigType, network_devices: list[str], args: ArgsProtocol
-) -> tuple[int, str | None]:
-    ota_conf = _esphome_ota_conf(config) or {}
-
-    from esphome import espota2
-    from esphome.components.noise import static_encryption_key
-
-    remote_port = int(ota_conf[CONF_PORT])
-    password = ota_conf.get(CONF_PASSWORD)
-    # Fail closed: an encryption block whose key did not resolve must never
-    # fall back to a plaintext upload
-    noise_psk = None
-    old_noise_psk = None
-    plaintext_fallback = False
-    allow_plaintext_upload = False
-    if ota_key := getattr(args, "ota_key", None):
-        # The user presents a key the device still runs instead of the
-        # configured one (a key change in progress); an explicit key never
-        # downgrades to plaintext
-        noise_psk = ota_key
-    elif (encryption_conf := ota_conf.get(CONF_ENCRYPTION)) is not None:
-        noise_psk = encryption_conf.get(CONF_KEY)
-        allow_plaintext_upload = bool(
-            encryption_conf.get(espota2.CONF_ALLOW_PLAINTEXT_UPLOAD)
-        )
-        if not noise_psk:
-            raise EsphomeError(
-                "OTA encryption is configured but no key was resolved; "
-                "set the key under 'ota: encryption:' or 'api: encryption:'"
-            )
-        # Ensure the key is a string, as required by the underlying OTA implementation.
-        # It arrives here as a SensitiveStr which aioesphomeapi rejects.
-        noise_psk = str(noise_psk)
-        if old_key := encryption_conf.get(espota2.CONF_OLD_KEY):
-            old_noise_psk = str(old_key)
-    elif api_key := static_encryption_key(config.get(CONF_API) or {}):
-        # Remove before 2027.3.0: the api key is tried, falling back to plaintext
-        noise_psk = str(api_key)
-        plaintext_fallback = True
-
-    def check_partition_access(option_string: str) -> None:
-        if not ota_conf.get("allow_partition_access"):
-            raise EsphomeError(
-                f"The option {option_string} requires 'allow_partition_access: true' on the "
-                "esphome OTA platform in the device's YAML configuration. Add it, recompile, "
-                f"flash a build with the option enabled, and then retry {option_string}."
-            )
-
-    file = getattr(args, "file", None)
-    if getattr(args, "partition_table", False):
-        # Fail fast if the resolved ESPHome OTA config does not enable allow_partition_access.
-        # The device-side handshake also rejects this with "Device only supports app updates",
-        # but checking here surfaces the misconfiguration before opening a network connection.
-        check_partition_access("--partition-table")
-        binary = Path(file) if file is not None else CORE.partition_table_bin
-    elif getattr(args, "bootloader", False):
-        check_partition_access("--bootloader")
-        if (
-            file is None
-            and (native := native_backend())
-            and (hint := getattr(native, "missing_image_hint", lambda: None)())
-        ):
-            raise EsphomeError(hint)
-        binary = Path(file) if file is not None else CORE.bootloader_bin
-    else:
-        binary = _app_ota_image(args)
-
-    ota_type = _esphome_ota_type(args, binary)
-
-    return espota2.run_ota(
-        network_devices,
-        remote_port,
-        password,
-        binary,
-        ota_type,
-        noise_psk,
-        plaintext_fallback=plaintext_fallback,
-        allow_plaintext_upload=allow_plaintext_upload,
-        old_noise_psk=old_noise_psk,
-    )
-
-
 def _old_key_notice(config: ConfigType) -> None:
     """After `run`, whose image was just built from this config; a plain
     `upload` may send a stale image that still carries the previous key."""
@@ -1504,91 +1421,6 @@ def _show_logs_via_web_server(config: ConfigType, network_devices: list[str]) ->
 
     port, username, password = get_web_server_connection(config)
     return web_server_logs.run_logs(network_devices, port, username, password)
-
-
-# Layout of esp_partition_info_t on flash: 32 byte entries, each leading with a
-# 16-bit little-endian magic (see esphome/ota_image.py). Padding past the last
-# entry is 0xFF. The full table is exactly ESP_PARTITION_TABLE_MAX_LEN bytes.
-_PARTITION_TABLE_MAX_LEN = 0xC00
-
-
-def _esphome_ota_type(args: ArgsProtocol, binary: Path) -> int:
-    """The esphome OTA type --partition-table or --bootloader asks for, once
-    ``binary`` is checked to be that kind of image."""
-    from esphome import espota2
-
-    if getattr(args, "partition_table", False):
-        _validate_partition_table_binary(binary)
-        return espota2.OTA_TYPE_UPDATE_PARTITION_TABLE
-    if getattr(args, "bootloader", False):
-        _validate_bootloader_binary(binary)
-        return espota2.OTA_TYPE_UPDATE_BOOTLOADER
-    return espota2.OTA_TYPE_UPDATE_APP
-
-
-def _validate_partition_table_binary(binary: Path) -> None:
-    """Validate that ``binary`` looks like an ESP32 partition table image.
-
-    Catches common mistakes (wrong file, truncated build output, swapped --file path)
-    before opening a network connection so the failure mode is a clear local error
-    instead of a post-handshake device rejection.
-    """
-    try:
-        data = binary.read_bytes()
-    except OSError as err:
-        raise EsphomeError(
-            f"Cannot read partition table file '{binary}': {err}"
-        ) from err
-
-    if len(data) != _PARTITION_TABLE_MAX_LEN:
-        raise EsphomeError(
-            f"Partition table file '{binary}' has wrong size: expected "
-            f"{_PARTITION_TABLE_MAX_LEN} bytes, got {len(data)}. "
-            "Pass the partition table image (e.g. partitions.bin / partition-table.bin), "
-            "not the firmware image."
-        )
-
-    first_magic = data[0] | (data[1] << 8)
-    if first_magic != ESP_PARTITION_MAGIC:
-        raise EsphomeError(
-            f"Partition table file '{binary}' does not start with the expected "
-            f"partition magic 0x{ESP_PARTITION_MAGIC:04X} (got 0x{first_magic:04X}). "
-            "This file does not look like an ESP32 partition table."
-        )
-
-    # The MD5 checksum entry is required: without it the device-side
-    # esp_partition_table_verify will accept the table but the bootloader will
-    # refuse to boot from it. Scan the 32-byte entries for the MD5 magic.
-    if not any(
-        (data[off] | (data[off + 1] << 8)) == ESP_PARTITION_MAGIC_MD5
-        for off in range(0, _PARTITION_TABLE_MAX_LEN, 32)
-    ):
-        raise EsphomeError(
-            f"Partition table file '{binary}' is missing the MD5 checksum entry. "
-            "Regenerate the partition table with gen_esp32part.py or rebuild the project."
-        )
-
-
-def _validate_bootloader_binary(binary: Path) -> None:
-    """Validate that ``binary`` looks like an ESP32 bootloader image."""
-    try:
-        data = binary.read_bytes()
-    except OSError as err:
-        raise EsphomeError(f"Cannot read bootloader file '{binary}': {err}") from err
-
-    if not data:
-        raise EsphomeError(
-            f"Bootloader file '{binary}' is empty. "
-            "This file does not look like an ESP32 bootloader."
-        )
-
-    first_magic = data[0]
-    if first_magic != ESP_IMAGE_HEADER_MAGIC:
-        raise EsphomeError(
-            f"Bootloader file '{binary}' does not start with the expected "
-            f"image header magic 0x{ESP_IMAGE_HEADER_MAGIC:02X} (got 0x{first_magic:02X}). "
-            "This file does not look like an ESP32 bootloader."
-        )
 
 
 def _should_subscribe_states(args: ArgsProtocol) -> bool:
@@ -1853,91 +1685,6 @@ def command_upload(args: ArgsProtocol, config: ConfigType) -> int | None:
 
 def _is_network_device(device: str) -> bool:
     return device not in ("OTA", "SERIAL") and get_port_type(device) == PortType.NETWORK
-
-
-def command_upload_without_config(args: ArgsProtocol) -> int:
-    """Send a prebuilt image to a device over the esphome OTA platform."""
-    from esphome import espota2
-    from esphome.ota_image import detect_platform, is_factory_image, is_partition_table
-
-    if args.file is None or not args.device:
-        raise EsphomeError(
-            "Give a YAML configuration, or --file and --device to upload a "
-            "prebuilt image without one"
-        )
-    if unsupported := [
-        device for device in args.device if not _is_network_device(device)
-    ]:
-        raise EsphomeError(
-            f"Without a configuration, --device must be an IP address or a "
-            f"hostname; {', '.join(unsupported)} needs the device's YAML "
-            "configuration"
-        )
-    if args.ota_platform == CONF_WEB_SERVER:
-        raise EsphomeError(
-            f"Without a configuration, only the {CONF_ESPHOME} OTA platform can be used"
-        )
-    if args.partition_table and args.bootloader:
-        raise EsphomeError(
-            "The options --partition-table and --bootloader can't be used together."
-        )
-
-    noise_psk = None
-    if args.prompt_ota_key or args.env_ota_key is not None:
-        noise_psk = _present_ota_key(args.prompt_ota_key, args.env_ota_key)
-
-    binary = Path(args.file)
-    try:
-        image = binary.read_bytes()
-    except OSError as err:
-        raise EsphomeError(f"Cannot read firmware file '{binary}': {err}") from err
-    if is_factory_image(image):
-        raise EsphomeError(
-            f"'{binary}' is a factory image for serial flashing; upload the app "
-            "image (firmware.ota.bin) instead"
-        )
-    ota_type = _esphome_ota_type(args, binary)
-    if ota_type == espota2.OTA_TYPE_UPDATE_APP and is_partition_table(image):
-        raise EsphomeError(
-            f"'{binary}' is a partition table; add --partition-table to upload it"
-        )
-
-    network_devices: list[str] = []
-    for device in args.device:
-        _add_network_device(device, network_devices)
-    if (port := args.ota_port) is None:
-        if (image_platform := detect_platform(image)) is None:
-            raise EsphomeError(
-                f"Cannot tell which platform '{binary}' was built for; give the "
-                "device's OTA port with --ota-port"
-            )
-        port = espota2.DEFAULT_OTA_PORTS[image_platform]
-        _LOGGER.info(
-            "Using the %s OTA port %s for %s", image_platform, port, binary.name
-        )
-    password = (
-        args.ota_password if args.ota_password is not None else args.env_ota_password
-    )
-    exit_code, _ = espota2.run_ota(
-        network_devices,
-        port,
-        password,
-        binary,
-        ota_type,
-        noise_psk,
-    )
-    if exit_code == 0:
-        _LOGGER.info("Successfully uploaded program.")
-    elif args.ota_port is not None:
-        _LOGGER.warning("Failed to upload to %s port %s", network_devices, port)
-    else:
-        _LOGGER.warning(
-            "Failed to upload to %s port %s; if the device listens on another "
-            "port, set it with --ota-port",
-            network_devices,
-            port,
-        )
-    return exit_code
 
 
 def command_discover(args: ArgsProtocol, config: ConfigType) -> int | None:
@@ -2611,8 +2358,9 @@ def parse_args(argv):
 
     parser_upload = subparsers.add_parser(
         "upload",
-        help="Validate the configuration and upload the latest binary, or upload "
-        "a prebuilt image named by --file to the device named by --device.",
+        help="Validate the configuration and upload the latest binary, upload "
+        "a prebuilt image named by --file to the device named by --device, "
+        "or with --factory upload the complete factory image over the air.",
         parents=[mqtt_options],
     )
     parser_upload.add_argument(
@@ -2658,18 +2406,26 @@ def parse_args(argv):
         ),
     )
     parser_upload.add_argument(
-        "--partition-table",
-        help="Upload as partition table (OTA).",
-        action="store_true",
-    )
-    parser_upload.add_argument(
         "--prompt-ota-key",
         action="store_true",
         help=ARGUMENT_HELP_PROMPT_OTA_KEY,
     )
-    parser_upload.add_argument(
+    upload_image_type = parser_upload.add_mutually_exclusive_group()
+    upload_image_type.add_argument(
+        "--partition-table",
+        help="Upload as partition table (OTA).",
+        action="store_true",
+    )
+    upload_image_type.add_argument(
         "--bootloader",
         help="Upload as bootloader (OTA).",
+        action="store_true",
+    )
+    upload_image_type.add_argument(
+        "--factory",
+        help="Upload the complete factory image (bootloader, partition table "
+        "and app) over the air. Requires 'allow_partition_access: true' "
+        "on the esphome OTA platform in the device's YAML configuration.",
         action="store_true",
     )
 
@@ -3094,6 +2850,8 @@ def run_esphome(argv):
     if args.command == "upload":
         if not args.configuration:
             try:
+                from esphome.cli.ota_upload import command_upload_without_config
+
                 return command_upload_without_config(args)
             except EsphomeError as e:
                 _LOGGER.error(e, exc_info=args.verbose)

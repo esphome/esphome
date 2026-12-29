@@ -363,19 +363,23 @@ void MixerSpeaker::setup() {
 void MixerSpeaker::loop() {
   uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
-  // Handle pending start request
-  if (event_group_bits & MIXER_TASK_COMMAND_START) {
-    // Only start the task if it's fully stopped and cleaned up
-    if (!this->status_has_error() && !this->task_.is_created()) {
-      if (this->task_.create(audio_mixer_task, "mixer", TASK_STACK_SIZE, (void *) this, MIXER_TASK_PRIORITY,
-                             this->task_stack_in_psram_)) {
-        xEventGroupClearBits(this->event_group_, MIXER_TASK_COMMAND_START);
-      } else {
+  const bool all_stopped = std::ranges::all_of(this->source_speakers_, &SourceSpeaker::is_stopped);
+
+  if ((event_group_bits & MIXER_TASK_COMMAND_START) && !this->status_has_error() && !this->task_.is_created()) {
+    if (!all_stopped) {
+      // A source with no timeout can stay idle indefinitely. Keep the request until it has audio again.
+      if (std::ranges::none_of(this->source_speakers_,
+                               [](const auto *source) { return source->is_running() && !source->is_played_out(); })) {
+        return;
+      }
+      if (!this->task_.create(audio_mixer_task, "mixer", TASK_STACK_SIZE, (void *) this, MIXER_TASK_PRIORITY,
+                              this->task_stack_in_psram_)) {
         ESP_LOGE(TAG, "Failed to start; retrying in 1 second");
         this->status_momentary_error(1000);
         return;
       }
     }
+    xEventGroupClearBits(this->event_group_, MIXER_TASK_COMMAND_START);
   }
 
   if (event_group_bits & MIXER_TASK_STATE_STARTING) {
@@ -383,7 +387,9 @@ void MixerSpeaker::loop() {
     xEventGroupClearBits(this->event_group_, MIXER_TASK_STATE_STARTING);
   }
   if (event_group_bits & MIXER_TASK_ERR_ESP_NO_MEM) {
-    this->status_set_error(LOG_STR("Not enough memory"));
+    this->status_momentary_error(LOG_STR("Not enough memory for mixer output buffer"), 1000);
+    // Running sources keep their buffered audio and won't request another start.
+    xEventGroupSetBits(this->event_group_, MIXER_TASK_COMMAND_START);
     xEventGroupClearBits(this->event_group_, MIXER_TASK_ERR_ESP_NO_MEM);
   }
   if (event_group_bits & MIXER_TASK_STATE_RUNNING) {
@@ -404,14 +410,6 @@ void MixerSpeaker::loop() {
   }
 
   if (this->task_.is_created()) {
-    // If the mixer task is running, check if all source speakers are stopped
-
-    bool all_stopped = true;
-
-    for (auto &speaker : this->source_speakers_) {
-      all_stopped &= speaker->is_stopped();
-    }
-
     if (all_stopped) {
       if (this->all_stopped_since_ms_ == 0) {
         this->all_stopped_since_ms_ = millis();
