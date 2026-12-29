@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "esphome/components/wifi/wifi_component.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "host_hooks.h"
 
