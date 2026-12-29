@@ -89,16 +89,15 @@ TEST_F(WiFiRoamingBase, LeftoverRoamScanIsNotUsedToConnect) {
   EXPECT_EQ(host_hooks.connects, connects);
 }
 
-TEST_F(WiFiRoamingBase, DisablingEndsTheRoam) {
+TEST_F(WiFiRoamingBase, ConnectScanEndsTheRoam) {
   this->wifi_.add_sta(make_ap("guest"));
   this->connect_(false);
   this->wifi_.force_roam_check();
-  ASSERT_TRUE(this->wifi_.is_roaming_scan_active());
-
-  this->wifi_.disable();
-  EXPECT_FALSE(this->wifi_.is_roaming_scan_active());
+  ASSERT_EQ(host_hooks.scan_filter, "home");
 
   this->wifi_.start_scanning();
+
+  EXPECT_FALSE(this->wifi_.is_roaming_scan_active());
   EXPECT_EQ(host_hooks.scan_filter, "");
 }
 

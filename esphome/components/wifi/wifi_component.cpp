@@ -1590,7 +1590,6 @@ void WiFiComponent::disable() {
 
   ESP_LOGD(TAG, "Disabling");
   this->state_ = WIFI_COMPONENT_STATE_DISABLED;
-  this->clear_roaming_state_();
 #ifdef USE_WIFI_LEASE_CACHE
   this->cancel_timeout(LEASE_RENEW_TIMEOUT_ID);
 #endif
@@ -1611,6 +1610,9 @@ void WiFiComponent::disable() {
 void WiFiComponent::start_scanning() {
   this->action_started_ = millis();
   ESP_LOGD(TAG, "Starting scan");
+  // A connect scan replaces a roaming scan, which only looks for the current network
+  if (this->is_roaming_scan_active())
+    this->roaming_state_ = RoamingState::IDLE;
   this->scan_retry_slot_ = this->wifi_scan_start_(this->passive_scan_) ? 0 : 1;
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
 }
