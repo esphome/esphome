@@ -35,7 +35,7 @@ void MPR121Component::setup() {
     this->write_byte(MPR121_NCLT, 0x00);
     this->write_byte(MPR121_FDLT, 0x00);
 
-    this->write_byte(MPR121_DEBOUNCE, 0);
+    this->write_byte(MPR121_DEBOUNCE, this->debounce_);
     // default, 16uA charge current
     this->write_byte(MPR121_CONFIG1, 0x10);
     // 0.5uS encoding, 1ms period
@@ -53,17 +53,14 @@ void MPR121Component::setup() {
   });
 }
 
+// Debounce register 0x5B: DR (release) in bits 6:4, DT (touch) in bits 2:0
 void MPR121Component::set_touch_debounce(uint8_t debounce) {
-  uint8_t mask = debounce << 4;
-  this->debounce_ &= 0x0f;
-  this->debounce_ |= mask;
+  this->debounce_ = (this->debounce_ & 0x70) | (debounce & 0x07);
 }
 
 void MPR121Component::set_release_debounce(uint8_t debounce) {
-  uint8_t mask = debounce & 0x0f;
-  this->debounce_ &= 0xf0;
-  this->debounce_ |= mask;
-};
+  this->debounce_ = (this->debounce_ & 0x07) | ((debounce & 0x07) << 4);
+}
 
 #ifdef USE_MPR121_CHANNEL_PUBLISHERS
 void MPR121Component::write_thresholds(uint8_t channel, uint8_t touch, uint8_t release) {
