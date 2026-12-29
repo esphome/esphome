@@ -3,9 +3,6 @@ packages:
 
 tuya:
   send_only: true
-  status_pin:
-    number: ${status_pin}
-    inverted: true
 
 fan:
   - platform: tuya
