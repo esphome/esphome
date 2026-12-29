@@ -1,9 +1,10 @@
 #include "sht3xd.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome::sht3xd {
 
-static const char *const TAG = "sht3xd";
+ESPHOME_LOG_TAG(TAG, "sht3xd");
 
 // https://sensirion.com/media/documents/E5762713/63D103C2/Sensirion_electronic_identification_code_SHT3x.pdf
 // indicates two possible read serial number registers either with clock stretching enabled or disabled.
@@ -34,10 +35,9 @@ void SHT3XDComponent::setup() {
   }
   this->serial_number_ = (uint32_t(raw_serial_number[0]) << 16) | uint32_t(raw_serial_number[1]);
 
-  if (!this->write_command(this->heater_enabled_ ? SHT3XD_COMMAND_HEATER_ENABLE : SHT3XD_COMMAND_HEATER_DISABLE)) {
-    this->mark_failed(LOG_STR("Failed to set heater mode"));
-    return;
-  }
+  this->setup_check(
+      this->write_command(this->heater_enabled_ ? SHT3XD_COMMAND_HEATER_ENABLE : SHT3XD_COMMAND_HEATER_DISABLE),
+      LOG_STR("Failed to set heater mode"));
 }
 
 void SHT3XDComponent::dump_config() {
@@ -56,28 +56,28 @@ void SHT3XDComponent::update() {
   if (this->status_has_warning()) {
     ESP_LOGD(TAG, "Retrying to reconnect the sensor.");
     this->write_command(SHT3XD_COMMAND_SOFT_RESET);
+    delay(2);  // Soft reset takes up to 1.5 ms; a command sent sooner is lost
+    // The reset also turns the heater off; a failed enable keeps the warning so the next update retries
+    if (this->heater_enabled_) {
+      if (!this->status_comm_check(this->write_command(SHT3XD_COMMAND_HEATER_ENABLE)))
+        return;
+      delay(1);  // Busy about 0.3 ms after heater enable; a command sent sooner is refused at 400 kHz
+    }
   }
-  if (!this->write_command(SHT3XD_COMMAND_POLLING_H)) {
-    this->status_set_warning();
+  if (!this->status_comm_check(this->write_command(SHT3XD_COMMAND_POLLING_H)))
     return;
-  }
 
   this->set_timeout(50, [this]() {
     uint16_t raw_data[2];
-    if (!this->read_data(raw_data, 2)) {
-      this->status_set_warning();
+    if (!this->status_comm_result(this->read_data(raw_data, 2)))
       return;
-    }
 
     float temperature = 175.0f * float(raw_data[0]) / 65535.0f - 45.0f;
     float humidity = 100.0f * float(raw_data[1]) / 65535.0f;
 
     ESP_LOGD(TAG, "Got temperature=%.2f°C humidity=%.2f%%", temperature, humidity);
-    if (this->temperature_sensor_ != nullptr)
-      this->temperature_sensor_->publish_state(temperature);
-    if (this->humidity_sensor_ != nullptr)
-      this->humidity_sensor_->publish_state(humidity);
-    this->status_clear_warning();
+    PUBLISH_STATE(this->temperature_sensor_, temperature);
+    PUBLISH_STATE(this->humidity_sensor_, humidity);
   });
 }
 

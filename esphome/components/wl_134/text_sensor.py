@@ -2,6 +2,7 @@ import esphome.codegen as cg
 from esphome.components import text_sensor, uart
 import esphome.config_validation as cv
 from esphome.const import CONF_RESET, ICON_FINGERPRINT
+from esphome.types import ConfigType
 
 CODEOWNERS = ["@hobbypunk90"]
 DEPENDENCIES = ["uart"]
@@ -20,9 +21,14 @@ CONFIG_SCHEMA = (
     .extend(uart.UART_DEVICE_SCHEMA)
 )
 
+FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
+    "wl_134",
+    baud_rate=9600,
+    framing=uart.Framing.F_8N1,
+)
 
-async def to_code(config):
-    var = await text_sensor.new_text_sensor(config)
-    await cg.register_component(var, config)
+
+async def to_code(config: ConfigType) -> None:
+    var = await uart.new_uart_component(config)
+    await text_sensor.register_text_sensor(var, config)
     cg.add(var.set_do_reset(config[CONF_RESET]))
-    await uart.register_uart_device(var, config)

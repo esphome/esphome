@@ -9,7 +9,7 @@ const uint8_t COMMAND_STOP = 0x01;
 
 using namespace esphome::cover;
 
-static const char *const TAG = "tuya.cover";
+ESPHOME_LOG_TAG(TAG, "tuya.cover");
 
 void TuyaCover::setup() {
   this->value_range_ = this->max_value_ - this->min_value_;
@@ -19,6 +19,7 @@ void TuyaCover::setup() {
     this->set_direction_(this->invert_position_);
 
     // Handle configured restore mode.
+#ifdef USE_COVER_PREFERENCES
     switch (this->restore_mode_) {
       case COVER_NO_RESTORE:
         break;
@@ -36,6 +37,7 @@ void TuyaCover::setup() {
         break;
       }
     }
+#endif
   });
 
   if (!this->position_id_.has_value()) {

@@ -28,7 +28,7 @@ class Number;
  */
 class Number : public EntityBase {
  public:
-  float state;
+  float state{};
 
   void publish_state(float state);
 
@@ -39,6 +39,13 @@ class Number : public EntityBase {
   }
 
   NumberTraits traits;
+
+  /// For codegen only, before any setter: points the traits at a constant range table.
+  void set_range(const NumberRange *range) {
+    this->traits.range_ = range;
+    // A later setter then copies the table instead of writing into it
+    this->traits.owns_range_ = false;
+  }
 
  protected:
   friend class NumberCall;
@@ -51,7 +58,17 @@ class Number : public EntityBase {
    */
   virtual void control(float value) = 0;
 
-  LazyCallbackManager<void(float)> state_callback_;
+  EntityCallbackManager<void(float)> state_callback_;
+};
+
+/// Calls the codegen-generated Fn(this, value) on a new value; the hub and any publish are baked into Fn.
+template<auto Fn> class ApplyNumber final : public Number {
+ public:
+  // Not "= default": placement new would zero-fill .bss that is already zero.
+  ApplyNumber() {}
+
+ protected:
+  void control(float value) override { Fn(this, value); }
 };
 
 }  // namespace esphome::number

@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 #include "esphome/core/automation.h"
+#include "esphome/core/chain.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -19,7 +20,7 @@ class Sensor;
  * This class is purposefully kept quite simple, since more complicated
  * filters should really be done with the filter sensor in Home Assistant.
  */
-class Filter {
+class Filter : public ChainNode<Filter, Sensor> {
  public:
   /** This will be called every time the filter receives a new value.
    *
@@ -41,9 +42,6 @@ class Filter {
 
  protected:
   friend Sensor;
-
-  Filter *next_{nullptr};
-  Sensor *parent_{nullptr};
 };
 
 /** Base class for filters that use a sliding window of values.
@@ -239,8 +237,8 @@ class ExponentialMovingAverageFilter : public Filter {
 
   optional<float> new_value(float value) override;
 
-  void set_send_every(uint16_t send_every);
-  void set_alpha(float alpha);
+  void set_send_every(uint16_t send_every) { this->send_every_ = send_every; }
+  void set_alpha(float alpha) { this->alpha_ = alpha; }
 
  protected:
   float accumulator_{NAN};
@@ -272,94 +270,33 @@ class ThrottleAverageFilter : public Filter {
   uint32_t have_nan_ : 1 {0};
 };
 
-using lambda_filter_t = std::function<optional<float>(float)>;
-
-/** This class allows for creation of simple template filters.
- *
- * The constructor accepts a lambda of the form float -> optional<float>.
- * It will be called with each new value in the filter chain and returns the modified
- * value that shall be passed down the filter chain. Returning an empty Optional
- * means that the value shall be discarded.
- */
-class LambdaFilter : public Filter {
+/// Codegen use only: the filter's work and constants are one generated function, so the object is only the base.
+template<auto Fn> class ApplyFilter final : public Filter {
  public:
-  explicit LambdaFilter(lambda_filter_t lambda_filter);
-
-  optional<float> new_value(float value) override;
-
-  const lambda_filter_t &get_lambda_filter() const;
-  void set_lambda_filter(const lambda_filter_t &lambda_filter);
-
- protected:
-  lambda_filter_t lambda_filter_;
+  optional<float> new_value(float value) override { return Fn(value); }
 };
 
-/** Optimized lambda filter for stateless lambdas (no capture).
- *
- * Uses function pointer instead of std::function to reduce memory overhead.
- * Memory: 4 bytes (function pointer on 32-bit) vs 32 bytes (std::function).
- */
-class StatelessLambdaFilter : public Filter {
- public:
-  explicit StatelessLambdaFilter(optional<float> (*lambda_filter)(float)) : lambda_filter_(lambda_filter) {}
+// Value tables are read in place from flash, which ESP8266 only allows for whole words.
+static_assert(sizeof(TemplatableFn<float>) == sizeof(void *), "TemplatableFn<float> must stay a single pointer");
 
-  optional<float> new_value(float value) override { return this->lambda_filter_(value); }
-
+/// Base class for filters that compare sensor values against a fixed list of configured values.
+class ValueListFilter : public Filter {
  protected:
-  optional<float> (*lambda_filter_)(float);
-};
-
-/// A simple filter that adds `offset` to each value it receives.
-class OffsetFilter : public Filter {
- public:
-  explicit OffsetFilter(TemplatableFn<float> offset);
-
-  optional<float> new_value(float value) override;
-
- protected:
-  TemplatableFn<float> offset_;
-};
-
-/// A simple filter that multiplies to each value it receives by `multiplier`.
-class MultiplyFilter : public Filter {
- public:
-  explicit MultiplyFilter(TemplatableFn<float> multiplier);
-  optional<float> new_value(float value) override;
-
- protected:
-  TemplatableFn<float> multiplier_;
-};
-
-/// Non-template helper for value matching (implementation in filter.cpp)
-bool value_list_matches_any(Sensor *parent, float sensor_value, const TemplatableFn<float> *values, size_t count);
-
-/** Base class for filters that compare sensor values against a fixed list of configured values.
- *
- * Templated on N (the number of values) so the list is stored inline in a std::array,
- * avoiding heap allocation and the overhead of FixedVector.
- *
- * @tparam N Number of values in the filter list, set by code generation to match
- *           the exact number of values configured in YAML.
- */
-template<size_t N> class ValueListFilter : public Filter {
- protected:
-  explicit ValueListFilter(std::initializer_list<TemplatableFn<float>> values) {
-    init_array_from(this->values_, values);
-  }
+  explicit ValueListFilter(const TemplatableFn<float> *values) : values_(values) {}
 
   /// Check if sensor value matches any configured value (with accuracy rounding)
-  bool value_matches_any_(float sensor_value) {
-    return value_list_matches_any(this->parent_, sensor_value, this->values_.data(), N);
-  }
+  bool value_matches_any_(float sensor_value);
 
-  std::array<TemplatableFn<float>, N> values_{};
+  // Shared PROGMEM table ended by an empty entry, so no count is stored; entries are function
+  // pointers, so aligned 32-bit loads from flash are safe on ESP8266.
+  const TemplatableFn<float> *values_;
 };
 
 /// A simple filter that only forwards the filter chain if it doesn't receive `value_to_filter_out`.
-template<size_t N> class FilterOutValueFilter : public ValueListFilter<N> {
+class FilterOutValueFilter : public ValueListFilter {
  public:
-  explicit FilterOutValueFilter(std::initializer_list<TemplatableFn<float>> values_to_filter_out)
-      : ValueListFilter<N>(values_to_filter_out) {}
+  explicit FilterOutValueFilter(const TemplatableFn<float> *values_to_filter_out)
+      : ValueListFilter(values_to_filter_out) {}
 
   optional<float> new_value(float value) override {
     if (this->value_matches_any_(value))
@@ -379,21 +316,13 @@ class ThrottleFilter : public Filter {
   uint32_t min_time_between_inputs_;
 };
 
-/// Non-template helper for ThrottleWithPriorityFilter (implementation in filter.cpp)
-optional<float> throttle_with_priority_new_value(Sensor *parent, float value, const TemplatableFn<float> *values,
-                                                 size_t count, uint32_t &last_input, uint32_t min_time_between_inputs);
-
 /// Same as 'throttle' but will immediately publish values contained in `value_to_prioritize`.
-template<size_t N> class ThrottleWithPriorityFilter : public ValueListFilter<N> {
+class ThrottleWithPriorityFilter : public ValueListFilter {
  public:
-  explicit ThrottleWithPriorityFilter(uint32_t min_time_between_inputs,
-                                      std::initializer_list<TemplatableFn<float>> prioritized_values)
-      : ValueListFilter<N>(prioritized_values), min_time_between_inputs_(min_time_between_inputs) {}
+  ThrottleWithPriorityFilter(uint32_t min_time_between_inputs, const TemplatableFn<float> *prioritized_values)
+      : ValueListFilter(prioritized_values), min_time_between_inputs_(min_time_between_inputs) {}
 
-  optional<float> new_value(float value) override {
-    return throttle_with_priority_new_value(this->parent_, value, this->values_.data(), N, this->last_input_,
-                                            this->min_time_between_inputs_);
-  }
+  optional<float> new_value(float value) override;
 
  protected:
   uint32_t last_input_{0};
@@ -479,6 +408,19 @@ class TimeoutFilterConfigured : public TimeoutFilterBase {
   // Total: 8 (base) + 4 = 12 bytes + vtable ptr + Component overhead
 };
 
+/// Codegen use only: `timeout` (value `last`) followed by `throttle_with_priority` (NaN only) with the
+/// same period, as one object. Output matches the two filter chain exactly.
+class TimeoutThrottleFilter : public TimeoutFilterLast {
+ public:
+  explicit TimeoutThrottleFilter(uint32_t time_period) : TimeoutFilterLast(time_period) {}
+
+  optional<float> new_value(float value) override;
+  void loop() override;
+
+ protected:
+  uint32_t last_input_{0};  // When the throttle stage last let a value through
+};
+
 class DebounceFilter : public Filter {
  public:
   explicit DebounceFilter(uint32_t time_period);
@@ -505,22 +447,40 @@ class HeartbeatFilter : public Filter {
   bool optimistic_{false};
 };
 
+/// Whether value differs from ref by more than min (and at most max); a *_PCT bound is that
+/// fraction of ref. An infinite or NaN ref never passes.
+template<bool MIN_PCT = false> inline bool delta_passes(float value, float ref, float min) {
+  if constexpr (MIN_PCT) {
+    return fabsf(value - ref) > fabsf(ref * min);
+  } else {
+    // Bit test: std::isinf is two soft-float calls on ESP8266
+    return (bit_cast<uint32_t>(ref) & 0x7FFFFFFF) != 0x7F800000 && fabsf(value - ref) > min;
+  }
+}
+template<bool MIN_PCT = false, bool MAX_PCT = false>
+inline bool delta_passes(float value, float ref, float min, float max) {
+  // An infinite ref never passes; a *_PCT min already fails for it, an absolute one with max .inf would not
+  if constexpr (!MIN_PCT) {
+    if ((bit_cast<uint32_t>(ref) & 0x7FFFFFFF) == 0x7F800000)
+      return false;
+  }
+  const float delta = fabsf(value - ref);
+  if constexpr (MIN_PCT)
+    min = fabsf(ref * min);
+  if constexpr (MAX_PCT)
+    max = fabsf(ref * max);
+  return delta > min && delta <= max;
+}
+
 class DeltaFilter : public Filter {
  public:
-  explicit DeltaFilter(float min_a0, float min_a1, float max_a0, float max_a1);
-
-  void set_baseline(float (*fn)(float));
+  /// accept(last, value) is generated from the config with the thresholds and baseline baked in.
+  explicit DeltaFilter(bool (*accept)(float, float)) : accept_(accept) {}
 
   optional<float> new_value(float value) override;
 
  protected:
-  // These values represent linear equations for the min and max values but in practice only one of a0 and a1 will be
-  // non-zero Each limit is calculated as fabs(a0 + value * a1)
-
-  float min_a0_, min_a1_, max_a0_, max_a1_;
-  // default baseline is the previous value
-  float (*baseline_)(float) = [](float last_value) { return last_value; };
-
+  bool (*accept_)(float, float);
   float last_value_{NAN};
 };
 
@@ -532,6 +492,10 @@ optional<float> or_filter_new_value(Filter **filters, size_t count, float value,
 template<size_t N> class OrFilter : public Filter {
  public:
   explicit OrFilter(std::initializer_list<Filter *> filters) { init_array_from(this->filters_, filters); }
+  // Codegen passes each filter as its own argument; a list literal would sit in .rodata (RAM on ESP8266).
+  template<typename... Fs>
+    requires(sizeof...(Fs) == N)
+  explicit OrFilter(Fs *...filters) : filters_{filters...} {}
 
   void initialize(Sensor *parent, Filter *next) override {
     Filter::initialize(parent, next);
@@ -563,49 +527,24 @@ template<size_t N> class OrFilter : public Filter {
   bool has_value_{false};
 };
 
-/// Non-template helper for linear calibration (implementation in filter.cpp)
-optional<float> calibrate_linear_compute(const std::array<float, 3> *functions, size_t count, float value);
-
-/// N is set by code generation to match the exact number of calibration segments.
-template<size_t N> class CalibrateLinearFilter : public Filter {
+/// Piecewise linear calibration; the segments are a PROGMEM table shared by filters with the same data.
+class CalibrateLinearFilter : public Filter {
  public:
-  explicit CalibrateLinearFilter(std::initializer_list<std::array<float, 3>> linear_functions) {
-    init_array_from(this->linear_functions_, linear_functions);
-  }
-  optional<float> new_value(float value) override {
-    return calibrate_linear_compute(this->linear_functions_.data(), N, value);
-  }
-
- protected:
-  std::array<std::array<float, 3>, N> linear_functions_{};
-};
-
-/// Non-template helper for polynomial calibration (implementation in filter.cpp)
-optional<float> calibrate_polynomial_compute(const float *coefficients, size_t count, float value);
-
-/// N is set by code generation to match the exact number of polynomial coefficients.
-template<size_t N> class CalibratePolynomialFilter : public Filter {
- public:
-  explicit CalibratePolynomialFilter(std::initializer_list<float> coefficients) {
-    init_array_from(this->coefficients_, coefficients);
-  }
-  optional<float> new_value(float value) override {
-    return calibrate_polynomial_compute(this->coefficients_.data(), N, value);
-  }
-
- protected:
-  std::array<float, N> coefficients_{};
-};
-
-class ClampFilter : public Filter {
- public:
-  ClampFilter(float min, float max, bool ignore_out_of_range);
+  explicit CalibrateLinearFilter(const std::array<float, 3> *functions) : functions_(functions) {}
   optional<float> new_value(float value) override;
 
  protected:
-  float min_{NAN};
-  float max_{NAN};
-  bool ignore_out_of_range_;
+  const std::array<float, 3> *functions_;  // Last segment has a NaN boundary, which ends the table
+};
+
+/// Polynomial calibration; the coefficients are a PROGMEM table shared by filters with the same data.
+class CalibratePolynomialFilter : public Filter {
+ public:
+  explicit CalibratePolynomialFilter(const float *coefficients) : coefficients_(coefficients) {}
+  optional<float> new_value(float value) override;
+
+ protected:
+  const float *coefficients_;  // [count, c0, c1, ...]
 };
 
 class RoundFilter : public Filter {
@@ -639,26 +578,32 @@ template<uint8_t Digits> class RoundSignificantDigitsFilter : public Filter {
   }
 };
 
-class ToNTCResistanceFilter : public Filter {
+/// Clamp to [min, max] for the clamp filter; a non-finite bound is no bound, and NaN input fails the first set bound.
+/// Out of range gives the bound, or empty to drop the value with `ignore_out_of_range`.
+optional<float> clamp_filter_value(float value, float min, float max, bool ignore_out_of_range);
+
+/// Steinhart-Hart conversions in double precision for the to_ntc_* filters; non-finite input gives NaN.
+float steinhart_hart_resistance(float temperature, double a, double b, double c);
+float steinhart_hart_temperature(float resistance, double a, double b, double c);
+
+/** RH Temperature correction filter
+ *
+ * Allows for Relative Humidity Correction when a temperature offset is applied to the temperature sensor.
+ * Uses the Magnus formula, rh = rh_nc * exp(b*(t_nc/(c+t_nc) - t/(c+t))) with b = 17.67, c = 243.5 °C;
+ * see https://en.wikipedia.org/wiki/Dew_point
+ */
+class RHCorrectionFilter : public Filter {
  public:
-  ToNTCResistanceFilter(double a, double b, double c) : a_(a), b_(b), c_(c) {}
+  RHCorrectionFilter(TemplatableFn<float> offset, const Sensor *temperature_sensor, bool use_fahrenheit)
+      : temperature_offset_(offset), temperature_sensor_(temperature_sensor), use_fahrenheit_(use_fahrenheit) {}
+
   optional<float> new_value(float value) override;
 
  protected:
-  double a_;
-  double b_;
-  double c_;
-};
-
-class ToNTCTemperatureFilter : public Filter {
- public:
-  ToNTCTemperatureFilter(double a, double b, double c) : a_(a), b_(b), c_(c) {}
-  optional<float> new_value(float value) override;
-
- protected:
-  double a_;
-  double b_;
-  double c_;
+  TemplatableFn<float> temperature_offset_;
+  const Sensor *temperature_sensor_;
+  bool use_fahrenheit_;
+  bool warned_{false};
 };
 
 /** Base class for streaming filters (batch windows where window_size == send_every).

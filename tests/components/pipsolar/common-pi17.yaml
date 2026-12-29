@@ -1,0 +1,58 @@
+esphome:
+  on_boot:
+    then:
+      - pipsolar.set_bms_info:
+          id: inverter_pi17
+          battery_voltage: 52.2V
+          state_of_charge: 78
+          charging_voltage: 56V
+          float_voltage: 54V
+          cutoff_voltage: 45V
+          max_charging_current: 42A
+          max_discharging_current: !lambda return 100.0f;
+          stop_charging: false
+          stop_discharging: !lambda return false;
+      - pipsolar.set_energy_meter_info:
+          id: inverter_pi17
+          power: !lambda return -250.0f;
+          max_feed_in_power: 10000
+
+pipsolar:
+  id: inverter_pi17
+  protocol: PI17
+
+sensor:
+  - platform: pipsolar
+    pipsolar_id: inverter_pi17
+    grid_frequency:
+      name: inverter_pi17_grid_frequency
+    inverter_heat_sink_temperature:
+      name: inverter_pi17_inverter_heat_sink_temperature
+    total_pv_generated_energy:
+      name: inverter_pi17_total_pv_generated_energy
+    pv_voltage1:
+      name: inverter_pi17_pv_voltage1
+    pv_voltage2:
+      name: inverter_pi17_pv_voltage2
+    pv_current1:
+      name: inverter_pi17_pv_current1
+    pv_current2:
+      name: inverter_pi17_pv_current2
+    component_max_temp:
+      name: inverter_pi17_component_max_temp
+    pv_power1:
+      name: inverter_pi17_pv_power1
+    pv_power2:
+      name: inverter_pi17_pv_power2
+    ac_input_total_active_power:
+      name: inverter_pi17_ac_input_total_active_power
+
+text_sensor:
+  - platform: pipsolar
+    pipsolar_id: inverter_pi17
+    last_gs:
+      name: inverter_pi17_last_gs
+    last_ps:
+      name: inverter_pi17_last_ps
+    last_et:
+      name: inverter_pi17_last_et

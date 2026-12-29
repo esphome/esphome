@@ -10,7 +10,7 @@ from esphome.const import (
     DEVICE_CLASS_LIGHT,
     DEVICE_CLASS_MOTION,
 )
-from esphome.core import TimePeriod
+from esphome.types import ConfigType
 
 from . import XiaomiRTCGQ02LM
 
@@ -24,10 +24,7 @@ CONFIG_SCHEMA = cv.Schema(
             device_class=DEVICE_CLASS_MOTION
         ).extend(
             {
-                cv.Optional(CONF_TIMEOUT, default="5s"): cv.All(
-                    cv.positive_time_period_milliseconds,
-                    cv.Range(max=TimePeriod(milliseconds=65535)),
-                ),
+                cv.Optional(CONF_TIMEOUT, default="5s"): cv.uint16_milliseconds(),
             }
         ),
         cv.Optional(CONF_LIGHT): binary_sensor.binary_sensor_schema(
@@ -35,29 +32,19 @@ CONFIG_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_BUTTON): binary_sensor.binary_sensor_schema().extend(
             {
-                cv.Optional(CONF_TIMEOUT, default="200ms"): cv.All(
-                    cv.positive_time_period_milliseconds,
-                    cv.Range(max=TimePeriod(milliseconds=65535)),
-                ),
+                cv.Optional(CONF_TIMEOUT, default="200ms"): cv.uint16_milliseconds(),
             }
         ),
     }
 )
 
 
-async def to_code(config):
-    parent = await cg.get_variable(config[CONF_ID])
+async def to_code(config: ConfigType) -> None:
+    hub = await cg.get_variable(config[CONF_ID])
 
-    if CONF_MOTION in config:
-        sens = await binary_sensor.new_binary_sensor(config[CONF_MOTION])
-        cg.add(parent.set_motion(sens))
-        cg.add(parent.set_motion_timeout(config[CONF_MOTION][CONF_TIMEOUT]))
-
-    if CONF_LIGHT in config:
-        sens = await binary_sensor.new_binary_sensor(config[CONF_LIGHT])
-        cg.add(parent.set_light(sens))
-
-    if CONF_BUTTON in config:
-        sens = await binary_sensor.new_binary_sensor(config[CONF_BUTTON])
-        cg.add(parent.set_button(sens))
-        cg.add(parent.set_button_timeout(config[CONF_BUTTON][CONF_TIMEOUT]))
+    binary_sensors = binary_sensor.sub_binary_sensors(config, hub=hub)
+    if await binary_sensors(CONF_MOTION):
+        cg.add(hub.set_motion_timeout(config[CONF_MOTION][CONF_TIMEOUT]))
+    await binary_sensors(CONF_LIGHT)
+    if await binary_sensors(CONF_BUTTON):
+        cg.add(hub.set_button_timeout(config[CONF_BUTTON][CONF_TIMEOUT]))

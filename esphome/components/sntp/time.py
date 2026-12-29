@@ -2,29 +2,29 @@ import logging
 
 import esphome.codegen as cg
 from esphome.components import time as time_
-from esphome.config_helpers import merge_config
+from esphome.components.time import DOMAIN as TIME_DOMAIN
+from esphome.config_helpers import merge_platform_entries
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
-    CONF_PLATFORM,
     CONF_SERVERS,
-    CONF_TIME,
     PLATFORM_BK72XX,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
     PLATFORM_LN882X,
-    PLATFORM_RP2040,
+    PLATFORM_RP2,
     PLATFORM_RTL87XX,
 )
 from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
+from . import DOMAIN
+
 _LOGGER = logging.getLogger(__name__)
 
 DEPENDENCIES = ["network"]
 
-CONF_SNTP = "sntp"
 
 sntp_ns = cg.esphome_ns.namespace("sntp")
 SNTPComponent = sntp_ns.class_("SNTPComponent", time_.RealTimeClock)
@@ -35,29 +35,20 @@ DEFAULT_SERVERS = ["0.pool.ntp.org", "1.pool.ntp.org", "2.pool.ntp.org"]
 def _sntp_final_validate(config: ConfigType) -> None:
     """Merge multiple SNTP instances into one, similar to OTA merging behavior."""
     full_conf = fv.full_config.get()
-    time_confs = full_conf.get(CONF_TIME, [])
 
-    sntp_configs: list[ConfigType] = []
-    other_time_configs: list[ConfigType] = []
-
-    for time_conf in time_confs:
-        if time_conf.get(CONF_PLATFORM) == CONF_SNTP:
-            sntp_configs.append(time_conf)
-        else:
-            other_time_configs.append(time_conf)
-
-    if len(sntp_configs) <= 1:
-        return
-
-    # Merge all SNTP configs into the first one
-    merged = sntp_configs[0]
-    for sntp_conf in sntp_configs[1:]:
+    def check_ids(merged: ConfigType, sntp_conf: ConfigType) -> None:
         # Validate that IDs are consistent if manually specified
         if merged[CONF_ID].is_manual and sntp_conf[CONF_ID].is_manual:
             raise cv.Invalid(
                 f"Found multiple SNTP configurations but {CONF_ID} is inconsistent"
             )
-        merged = merge_config(merged, sntp_conf)
+
+    result = merge_platform_entries(
+        full_conf.get(TIME_DOMAIN, []), DOMAIN, check=check_ids
+    )
+    if (count := result.counts.get(None, 0)) <= 1:
+        return
+    merged = result.merged[None]
 
     # Deduplicate servers while preserving order
     servers = merged[CONF_SERVERS]
@@ -76,12 +67,10 @@ def _sntp_final_validate(config: ConfigType) -> None:
 
     _LOGGER.warning(
         "Found and merged %d SNTP time configurations into one instance",
-        len(sntp_configs),
+        count,
     )
 
-    # Replace time configs with merged SNTP + other time platforms
-    other_time_configs.append(merged)
-    full_conf[CONF_TIME] = other_time_configs
+    full_conf[TIME_DOMAIN] = result.entries
     fv.full_config.set(full_conf)
 
 
@@ -98,7 +87,7 @@ CONFIG_SCHEMA = cv.All(
         [
             PLATFORM_ESP32,
             PLATFORM_ESP8266,
-            PLATFORM_RP2040,
+            PLATFORM_RP2,
             PLATFORM_BK72XX,
             PLATFORM_LN882X,
             PLATFORM_RTL87XX,
@@ -109,16 +98,14 @@ CONFIG_SCHEMA = cv.All(
 FINAL_VALIDATE_SCHEMA = _sntp_final_validate
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     servers = config[CONF_SERVERS]
 
     # Define server count at compile time
     cg.add_define("SNTP_SERVER_COUNT", len(servers))
 
-    # Pass string literals to constructor - stored in flash/rodata by compiler
-    var = cg.new_Pvariable(config[CONF_ID], servers)
-
-    await cg.register_component(var, config)
+    # One string literal argument per server
+    var = await cg.new_component(config, *servers)
     await time_.register_time(var, config)
 
     if CORE.is_esp8266 and len(servers) > 1:

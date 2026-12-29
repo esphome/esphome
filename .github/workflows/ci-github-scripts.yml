@@ -20,8 +20,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out code from GitHub
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@v7.0.1
 
       - name: Run tests
         working-directory: .github/scripts/auto-label-pr
+        run: npm test
+
+  test-request-copilot-review:
+    name: Test request-copilot-review script
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code from GitHub
+        uses: actions/checkout@v7.0.1
+
+      - name: Run tests
+        working-directory: .github/scripts/request-copilot-review
         run: npm test

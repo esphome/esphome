@@ -4,12 +4,10 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
     DEVICE_CLASS_EMPTY,
-    DEVICE_CLASS_VOLTAGE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ENTITY_CATEGORY_NONE,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_NONE,
-    UNIT_VOLT,
 )
 
 from . import EzoPMP
@@ -23,8 +21,8 @@ CONF_PUMP_VOLTAGE = "pump_voltage"
 CONF_LAST_VOLUME_REQUESTED = "last_volume_requested"
 CONF_MAX_FLOW_RATE = "max_flow_rate"
 
-UNIT_MILILITER = "ml"
-UNIT_MILILITERS_PER_MINUTE = "ml/min"
+UNIT_MILILITER = "mL"
+UNIT_MILILITERS_PER_MINUTE = "mL/min"
 
 CONFIG_SCHEMA = cv.Schema(
     {
@@ -65,10 +63,8 @@ CONFIG_SCHEMA = cv.Schema(
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         ),
         cv.Optional(CONF_PUMP_VOLTAGE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_VOLT,
+            kind=sensor.VOLTAGE,
             accuracy_decimals=2,
-            device_class=DEVICE_CLASS_VOLTAGE,
-            state_class=STATE_CLASS_MEASUREMENT,
             entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
         ),
     }
@@ -76,28 +72,13 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config):
-    parent = await cg.get_variable(config[CONF_ID])
+    hub = await cg.get_variable(config[CONF_ID])
 
-    if CONF_CURRENT_VOLUME_DOSED in config:
-        sens = await sensor.new_sensor(config[CONF_CURRENT_VOLUME_DOSED])
-        cg.add(parent.set_current_volume_dosed(sens))
-
-    if CONF_LAST_VOLUME_REQUESTED in config:
-        sens = await sensor.new_sensor(config[CONF_LAST_VOLUME_REQUESTED])
-        cg.add(parent.set_last_volume_requested(sens))
-
-    if CONF_TOTAL_VOLUME_DOSED in config:
-        sens = await sensor.new_sensor(config[CONF_TOTAL_VOLUME_DOSED])
-        cg.add(parent.set_total_volume_dosed(sens))
-
-    if CONF_ABSOLUTE_TOTAL_VOLUME_DOSED in config:
-        sens = await sensor.new_sensor(config[CONF_ABSOLUTE_TOTAL_VOLUME_DOSED])
-        cg.add(parent.set_absolute_total_volume_dosed(sens))
-
-    if CONF_PUMP_VOLTAGE in config:
-        sens = await sensor.new_sensor(config[CONF_PUMP_VOLTAGE])
-        cg.add(parent.set_pump_voltage(sens))
-
-    if CONF_MAX_FLOW_RATE in config:
-        sens = await sensor.new_sensor(config[CONF_MAX_FLOW_RATE])
-        cg.add(parent.set_max_flow_rate(sens))
+    await sensor.sub_sensors(config, hub=hub).each(
+        CONF_CURRENT_VOLUME_DOSED,
+        CONF_LAST_VOLUME_REQUESTED,
+        CONF_TOTAL_VOLUME_DOSED,
+        CONF_ABSOLUTE_TOTAL_VOLUME_DOSED,
+        CONF_PUMP_VOLTAGE,
+        CONF_MAX_FLOW_RATE,
+    )

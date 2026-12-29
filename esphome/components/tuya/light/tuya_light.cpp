@@ -4,12 +4,12 @@
 
 namespace esphome::tuya {
 
-static const char *const TAG = "tuya.light";
+ESPHOME_LOG_TAG(TAG, "tuya.light");
 
 void TuyaLight::setup() {
   if (this->color_temperature_id_.has_value()) {
     this->parent_->register_listener(*this->color_temperature_id_, [this](const TuyaDatapoint &datapoint) {
-      if (this->state_->current_values != this->state_->remote_values) {
+      if (this->state_->is_transitioning()) {
         ESP_LOGD(TAG, "Light is transitioning, datapoint change ignored");
         return;
       }
@@ -27,19 +27,20 @@ void TuyaLight::setup() {
   }
   if (this->dimmer_id_.has_value()) {
     this->parent_->register_listener(*this->dimmer_id_, [this](const TuyaDatapoint &datapoint) {
-      if (this->state_->current_values != this->state_->remote_values) {
+      if (this->state_->is_transitioning()) {
         ESP_LOGD(TAG, "Light is transitioning, datapoint change ignored");
         return;
       }
 
+      // The datapoint holds the gamma-corrected value write_state() sent, so undo the correction.
       auto call = this->state_->make_call();
-      call.set_brightness(float(datapoint.value_uint) / this->max_value_);
+      call.set_brightness(this->state_->gamma_uncorrect_lut(float(datapoint.value_uint) / this->max_value_));
       call.perform();
     });
   }
   if (switch_id_.has_value()) {
     this->parent_->register_listener(*this->switch_id_, [this](const TuyaDatapoint &datapoint) {
-      if (this->state_->current_values != this->state_->remote_values) {
+      if (this->state_->is_transitioning()) {
         ESP_LOGD(TAG, "Light is transitioning, datapoint change ignored");
         return;
       }
@@ -51,7 +52,7 @@ void TuyaLight::setup() {
   }
   if (color_id_.has_value()) {
     this->parent_->register_listener(*this->color_id_, [this](const TuyaDatapoint &datapoint) {
-      if (this->state_->current_values != this->state_->remote_values) {
+      if (this->state_->is_transitioning()) {
         ESP_LOGD(TAG, "Light is transitioning, datapoint change ignored");
         return;
       }
@@ -180,7 +181,8 @@ void TuyaLight::write_state(light::LightState *state) {
     }
 
     if (this->dimmer_id_.has_value()) {
-      auto brightness_int = static_cast<uint32_t>(brightness * this->max_value_);
+      // Rounded, so that a value the MCU reports maps back to itself through the gamma correction.
+      auto brightness_int = static_cast<uint32_t>(roundf(brightness * this->max_value_));
       brightness_int = std::max(brightness_int, this->min_value_);
 
       this->parent_->set_integer_datapoint_value(*this->dimmer_id_, brightness_int);

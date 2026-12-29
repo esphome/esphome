@@ -1,14 +1,17 @@
-<<: !include common.yaml
+packages:
+  debug: !include common.yaml
 
 esp32:
   cpu_frequency: 240MHz
 
 sensor:
   - platform: debug
-    free:
-      name: "Heap Free"
     psram:
       name: "Free PSRAM"
+    psram_block:
+      name: "PSRAM Max Block"
+    psram_min_free:
+      name: "PSRAM Min Free"
     fragmentation:
       name: "Heap Fragmentation"
     min_free:

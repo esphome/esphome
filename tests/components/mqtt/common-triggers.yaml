@@ -1,0 +1,34 @@
+# on_message with a payload filter, a subscription callback larger than a pointer with its unsubscribe,
+# a callback that unsubscribes itself, a mutable callback, which keeps its state instead of being copied per call,
+# and callbacks taking StringRef views or a std::function of the old std::string signature.
+mqtt:
+  id: mqtt_client
+  on_message:
+    - topic: livingroom/ota_mode
+      payload: "ON"
+      qos: 1
+      then:
+        - logger.log: Got livingroom/ota_mode ON
+
+esphome:
+  on_boot:
+    - lambda: |-
+        std::string tag = "boxed";
+        id(mqtt_client).subscribe("some/topic/boxed", [tag](const std::string &topic, const std::string &payload) {
+          ESP_LOGD("test", "%s %s", tag.c_str(), payload.c_str());
+        });
+        id(mqtt_client).unsubscribe("some/topic/boxed");
+        id(mqtt_client).subscribe("some/topic/once", [](const std::string &topic, const std::string &payload) {
+          id(mqtt_client).unsubscribe(topic);
+        });
+        id(mqtt_client).subscribe("some/topic/counted", [n = 0](const std::string &topic, const std::string &payload) mutable {
+          ESP_LOGD("test", "message %d: %s", ++n, payload.c_str());
+        });
+        id(mqtt_client).subscribe("some/topic/view", [](StringRef topic, StringRef payload) {
+          ESP_LOGD("test", "%s: %.*s", topic.c_str(), (int) payload.size(), payload.c_str());
+        });
+        std::function<void(const std::string &, const std::string &)> fn = [](const std::string &topic,
+                                                                              const std::string &payload) {
+          ESP_LOGD("test", "%s", payload.c_str());
+        };
+        id(mqtt_client).subscribe("some/topic/function", fn);

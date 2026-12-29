@@ -5,9 +5,10 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
-// On ESP8266 and RP2040 the scheduler-backed MDNS.update() polling window is armed by
+#include "esphome/core/progmem.h"
+// On ESP8266 and RP2040 the MDNS.update() polling window in loop() is armed by
 // IP state listener events on whichever network interface is configured.
-#if (defined(USE_ESP8266) || defined(USE_RP2040)) && \
+#if (defined(USE_ESP8266) || defined(USE_RP2)) && \
     ((defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)) || \
      (defined(USE_ETHERNET) && defined(USE_ETHERNET_IP_STATE_LISTENERS)))
 #include "esphome/components/network/ip_address.h"
@@ -22,6 +23,22 @@
 #endif
 #endif
 
+// Device info TXT records (version, mac, config_hash) are published on the _esphomelib service
+// when the native API is enabled, otherwise on the _http service (web_server's or the fallback one).
+// When neither applies (only prometheus, sendspin or user-defined services are configured), no
+// device info records are published and the buffers below are not needed.
+#if defined(USE_API) || defined(USE_WEBSERVER) || \
+    (!defined(USE_PROMETHEUS) && !defined(USE_SENDSPIN) && !defined(USE_MDNS_EXTRA_SERVICES))
+#define USE_MDNS_DEVICE_INFO_TXT
+#endif
+
+// USE_MDNS_DYNAMIC_NETWORK_TXT (wifi + ethernet + api): the _esphomelib "network" TXT value follows the
+// connected interface. With USE_MDNS_ACTIVE_INTERFACE_LISTENER (ESP32) the network component reports
+// default route changes; otherwise the value is checked every NETWORK_TXT_CHECK_INTERVAL_MS.
+#ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
+#include "esphome/components/network/network_component.h"
+#endif
+
 namespace esphome::mdns {
 
 // Helper struct that identifies strings that may be stored in flash storage (similar to LogString)
@@ -30,12 +47,7 @@ struct MDNSString;
 // Macro to cast string literals to MDNSString* (works on all platforms)
 #define MDNS_STR(name) (reinterpret_cast<const esphome::mdns::MDNSString *>(name))
 
-#ifdef USE_ESP8266
-#include <pgmspace.h>
-#define MDNS_STR_ARG(s) ((PGM_P) (s))
-#else
-#define MDNS_STR_ARG(s) (reinterpret_cast<const char *>(s))
-#endif
+#define MDNS_STR_ARG(s) (reinterpret_cast<ESPHOME_PGM_P>(s))
 
 // Service count is calculated at compile time by Python codegen
 // MDNS_SERVICE_COUNT will always be defined
@@ -54,20 +66,17 @@ struct MDNSService {
   const MDNSString *proto;
   TemplatableFn<uint16_t> port;
   FixedVector<MDNSTXTRecord> txt_records;
+#ifdef USE_MDNS_SUPPORTS_ENABLE_DISABLE
+  bool enabled{true};
+#endif
 };
 
-class MDNSComponent final : public Component
-#ifdef USE_MDNS_WIFI_LISTENER
-    ,
-                            public wifi::WiFiIPStateListener
-#endif
-#ifdef USE_MDNS_ETHERNET_LISTENER
-    ,
-                            public ethernet::EthernetIPStateListener
-#endif
-{
+class MDNSComponent final : public Component {
  public:
   void setup() override;
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  void loop() override;
+#endif
   void dump_config() override;
 
   /// Size of buffer required for config hash hex string (8 hex chars + null terminator)
@@ -77,8 +86,7 @@ class MDNSComponent final : public Component
   // LEAmDNS has meaningful work only during the probe+announce phase (3×250ms probes +
   // 8×1000ms announces, ~9s). Afterwards every internal timer is resetToNeverExpires()
   // and update() becomes pure overhead. We arm a bounded polling window from IP state
-  // listener events so update() runs only during that phase.
-  static constexpr uint32_t MDNS_UPDATE_INTERVAL_MS = 50;
+  // listener events so loop() runs update() only during that phase and is disabled outside it.
   // Must exceed LEAmDNS's longest restart-to-announce-complete path:
   //   MDNS_PROBE_DELAY (250ms) × MDNS_PROBE_COUNT (3) = 750ms probing
   // + MDNS_ANNOUNCE_DELAY (1000ms) × MDNS_ANNOUNCE_COUNT (8) = 8000ms announcing
@@ -90,8 +98,6 @@ class MDNSComponent final : public Component
   // update) this constant needs to grow. Constants defined in LEAmDNS_Priv.h
   // (ESP8266 core 3.1.2 / arduino-pico 5.5.1).
   static constexpr uint32_t MDNS_POLL_WINDOW_MS = 15000;
-  static constexpr uint32_t MDNS_POLL_ID = 0;
-  static constexpr uint32_t MDNS_POLL_STOP_ID = 1;
 #endif
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
 
@@ -101,6 +107,19 @@ class MDNSComponent final : public Component
 
 #ifdef USE_MDNS_STORE_SERVICES
   const StaticVector<MDNSService, MDNS_SERVICE_COUNT> &get_services() const { return this->services_; }
+#endif
+
+#ifdef USE_MDNS_SUPPORTS_ENABLE_DISABLE
+#ifndef USE_MDNS_STORE_SERVICES
+#error "USE_MDNS_SUPPORTS_ENABLE_DISABLE requires USE_MDNS_STORE_SERVICES"
+#endif
+#ifdef USE_OPENTHREAD_SRP
+#error "USE_MDNS_SUPPORTS_ENABLE_DISABLE is not supported with the OpenThread SRP client"
+#endif
+  /// Enable or disable a compiled-in service, matched by type and proto (e.g. "_sendspin", "_tcp").
+  /// Only valid once this component is ready. Re-enabling re-reads the port but keeps the boot-time TXT values.
+  /// Returns true if the service is in the requested state afterwards. Blocks briefly on the mDNS task.
+  bool set_service_enabled(const char *service_type, const char *proto, bool enabled);
 #endif
 
   void on_shutdown() override;
@@ -113,21 +132,44 @@ class MDNSComponent final : public Component
   }
 #endif
 
-#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-  void on_ip_state(const network::IPAddresses &ips, const network::IPAddress &dns1,
-                   const network::IPAddress &dns2) override;
+#ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
+  /// Keep the network TXT value on the interface holding the default route; called from codegen.
+  void follow_active_interface(network::NetworkComponent *network) {
+    network->add_active_interface_callback(bind_method<&MDNSComponent::on_active_interface_>(this));
+  }
 #endif
 
  protected:
+#ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
+  void on_active_interface_(network::NetworkInterface interface);
+#endif
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-  /// Arm a fresh MDNS_POLL_WINDOW_MS polling window. Idempotent — re-arming replaces
-  /// the previous window via the scheduler's atomic cancel-and-add on matching IDs.
+  void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
+  /// Arm a fresh MDNS_POLL_WINDOW_MS polling window; re-arming moves the end of the window.
   void start_polling_window_();
+  /// Platform-specific: one MDNS.update() pass.
+  void poll_();
 #endif
   /// Helper to set up services and MAC buffers, then call platform-specific registration
   using PlatformRegisterFn = void (*)(MDNSComponent *, StaticVector<MDNSService, MDNS_SERVICE_COUNT> &);
 
   void setup_buffers_and_register_(PlatformRegisterFn platform_register);
+
+#ifdef USE_MDNS_DYNAMIC_NETWORK_TXT
+  static constexpr uint32_t NETWORK_TXT_CHECK_INTERVAL_MS = 1000;
+  /// The first connected interface in network: priority order ("ethernet" or "wifi"), else nullptr.
+  const char *connected_network_() const;
+  /// Publish network as the "network" TXT value if it changed; nullptr keeps the current value.
+  void update_network_txt_(const char *network);
+  /// Platform-specific: replace the "network" TXT value of the registered _esphomelib service.
+  bool publish_network_txt_(const char *network);
+  /// Advertised value; nullptr until the _esphomelib service is registered, and after a failed publish.
+  const char *network_txt_{nullptr};
+#ifdef USE_MDNS_STORE_SERVICES
+  /// The "network" record in services_, kept in step with network_txt_.
+  MDNSTXTRecord *network_record_{nullptr};
+#endif
+#endif
 
 #ifdef USE_MDNS_DYNAMIC_TXT
   /// Storage for runtime-generated TXT values from user lambdas
@@ -136,21 +178,25 @@ class MDNSComponent final : public Component
   StaticVector<std::string, MDNS_DYNAMIC_TXT_COUNT> dynamic_txt_values_;
 #endif
 
-#if defined(USE_API) && defined(USE_MDNS_STORE_SERVICES)
-  /// Fixed buffer for MAC address (only needed when services are stored)
+// ESP8266 sends TXT values from where they are, so these must outlive setup() there too
+#if defined(USE_MDNS_DEVICE_INFO_TXT) && (defined(USE_MDNS_STORE_SERVICES) || defined(USE_ESP8266))
   char mac_address_[MAC_ADDRESS_BUFFER_SIZE];
-  /// Fixed buffer for config hash hex string (only needed when services are stored)
   char config_hash_str_[CONFIG_HASH_STR_SIZE];
 #endif
 #ifdef USE_MDNS_STORE_SERVICES
   StaticVector<MDNSService, MDNS_SERVICE_COUNT> services_{};
 #endif
-#if defined(USE_RP2040) && defined(USE_MDNS_EVENT_DRIVEN_POLLING)
+#if defined(USE_RP2) && defined(USE_MDNS_EVENT_DRIVEN_POLLING)
   // RP2040 defers MDNS.begin() until the first IP-up event; this tracks that.
   bool initialized_{false};
 #endif
-  void compile_records_(StaticVector<MDNSService, MDNS_SERVICE_COUNT> &services, char *mac_address_buf,
-                        char *config_hash_buf);
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  // Low 16 bits of the millis() at which the polling window ends; read only while loop() is enabled. Last, so it takes
+  // the tail padding; 16 bits cover the 15 s window, as they compare correctly up to 32 s apart.
+  uint16_t poll_window_end_{0};
+#endif
+  void compile_records_(StaticVector<MDNSService, MDNS_SERVICE_COUNT> &services, const char *mac_address_buf,
+                        const char *config_hash_buf);
 };
 
 }  // namespace esphome::mdns

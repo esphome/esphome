@@ -1,4 +1,5 @@
-<<: !include common.yaml
+packages:
+  debug: !include common.yaml
 
 esp32:
   cpu_frequency: 240MHz
@@ -9,3 +10,12 @@ sensor:
       name: "Heap Fragmentation"
     min_free:
       name: "Heap Min Free"
+    psram:
+      name: "Free PSRAM"
+    psram_block:
+      name: "PSRAM Max Block"
+    psram_min_free:
+      name: "PSRAM Min Free"
+
+psram:
+  disabled: true

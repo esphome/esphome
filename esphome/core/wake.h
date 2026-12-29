@@ -18,7 +18,7 @@
 namespace esphome {
 
 // === Wake flag for ESP8266/RP2040 ===
-#if defined(USE_ESP8266) || defined(USE_RP2040)
+#if defined(USE_ESP8266) || defined(USE_RP2)
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 extern volatile bool g_main_loop_woke;
 #endif
@@ -26,8 +26,8 @@ extern volatile bool g_main_loop_woke;
 // === wake_request flag — signals Application::loop() that a producer queued
 // work for some component's loop() to drain (MQTT RX, USB RX, BLE event, etc.)
 // and the component phase should run this tick instead of being held off by
-// the loop_interval_ gate. Set by every wake_loop_* entry point; consumed
-// (via exchange-and-clear) at the gate in Application::loop(). ===
+// the loop_interval_ gate. Set by every wake_loop_* entry point; taken and
+// cleared by wake_request_take() at the gate in Application::loop(). ===
 //
 // std::atomic<uint8_t> rather than std::atomic<bool> because GCC on Xtensa
 // generates an indirect function call for atomic<bool> ops instead of inlining
@@ -50,9 +50,12 @@ extern volatile uint8_t g_wake_requested;
 
 __attribute__((always_inline)) inline void wake_request_set() { g_wake_requested = 1; }
 __attribute__((always_inline)) inline bool wake_request_take() {
-  uint8_t v = g_wake_requested;
+  // Clear only a wake seen here: clearing after a read of 0 could drop a wake that another task, an interrupt or
+  // an lwIP IRQ callback sets in between. A wake set after the read of 1 merges into the one taken here.
+  if (g_wake_requested == 0)
+    return false;
   g_wake_requested = 0;
-  return v != 0;
+  return true;
 }
 #endif
 
@@ -65,8 +68,8 @@ __attribute__((always_inline)) inline bool wake_request_take() {
 #include "esphome/core/wake/wake_freertos.h"
 #elif defined(USE_ESP8266)
 #include "esphome/core/wake/wake_esp8266.h"
-#elif defined(USE_RP2040)
-#include "esphome/core/wake/wake_rp2040.h"
+#elif defined(USE_RP2)
+#include "esphome/core/wake/wake_rp2.h"
 #elif defined(USE_HOST)
 #include "esphome/core/wake/wake_host.h"
 #elif defined(USE_ZEPHYR)

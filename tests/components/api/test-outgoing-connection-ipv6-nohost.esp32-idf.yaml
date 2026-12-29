@@ -1,0 +1,15 @@
+packages:
+  common: !include common.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+network:
+  enable_ipv6: true
+
+# No host set: the device dials the last remembered Home Assistant address,
+# resolving a link-local scope when it dials
+api:
+  outgoing_connection:
+    delay: 30s

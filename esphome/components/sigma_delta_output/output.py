@@ -3,6 +3,7 @@ import esphome.codegen as cg
 from esphome.components import output
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PIN, CONF_TURN_OFF_ACTION, CONF_TURN_ON_ACTION
+from esphome.types import ConfigType
 
 DEPENDENCIES = []
 
@@ -37,25 +38,20 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+async def to_code(config: ConfigType) -> None:
+    var = await cg.new_component(config)
     await output.register_output(var, config)
 
-    if CONF_PIN in config:
-        pin = await cg.gpio_pin_expression(config[CONF_PIN])
-        cg.add(var.set_pin(pin))
+    await cg.add_pin(var.set_pin, config.get(CONF_PIN))
 
-    if CONF_STATE_CHANGE_ACTION in config:
-        await automation.build_automation(
-            var.get_state_change_trigger(),
-            [(bool, "state")],
-            config[CONF_STATE_CHANGE_ACTION],
-        )
-    if CONF_TURN_ON_ACTION in config:
-        await automation.build_automation(
-            var.get_turn_on_trigger(), [], config[CONF_TURN_ON_ACTION]
-        )
-        await automation.build_automation(
-            var.get_turn_off_trigger(), [], config[CONF_TURN_OFF_ACTION]
-        )
+    # Registered in this order so state_change_action runs before turn_on_action and turn_off_action
+    for key, args, forwarder in (
+        (CONF_STATE_CHANGE_ACTION, [(bool, "state")], None),
+        (CONF_TURN_ON_ACTION, [], automation.TriggerOnTrueForwarder),
+        (CONF_TURN_OFF_ACTION, [], automation.TriggerOnFalseForwarder),
+    ):
+        if (conf := config.get(key)) is not None:
+            cg.add_define("USE_SIGMA_DELTA_OUTPUT_STATE_CALLBACK")
+            await automation.build_callback_automation(
+                var, "add_on_state_callback", args, conf, forwarder=forwarder
+            )

@@ -7,8 +7,11 @@ from esphome.const import (
     CONF_NUM_LEDS,
     CONF_PIN,
     CONF_RGB_ORDER,
+    PLATFORM_ESP32,
+    PLATFORM_ESP8266,
     Framework,
 )
+from esphome.types import ConfigType
 
 AUTO_LOAD = ["fastled_base"]
 
@@ -41,12 +44,6 @@ CHIPSETS = [
 ]
 
 
-def _validate(value):
-    if value[CONF_CHIPSET] == "NEOPIXEL" and CONF_RGB_ORDER in value:
-        raise cv.Invalid("NEOPIXEL doesn't support RGB order")
-    return value
-
-
 CONFIG_SCHEMA = cv.All(
     fastled_base.BASE_SCHEMA.extend(
         {
@@ -54,6 +51,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_number,
         }
     ),
+    cv.only_on([PLATFORM_ESP32, PLATFORM_ESP8266]),
     cv.only_with_framework(
         frameworks=Framework.ARDUINO,
         suggestions={
@@ -63,17 +61,11 @@ CONFIG_SCHEMA = cv.All(
             )
         },
     ),
-    cv.require_framework_version(
-        esp8266_arduino=cv.Version(2, 7, 4),
-        esp32_arduino=cv.Version(99, 0, 0),
-        max_version=True,
-        extra_message="Please see note on documentation for FastLED",
-    ),
-    _validate,
+    cv.only_when(CONF_RGB_ORDER, CONF_CHIPSET, "NEOPIXEL", negate=True),
 )
 
 
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     var = await fastled_base.new_fastled_light(config)
 
     rgb_order = None

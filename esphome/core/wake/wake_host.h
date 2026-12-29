@@ -13,6 +13,7 @@ namespace esphome {
 
 /// Host: wakes select() via UDP loopback socket. Defined in wake_host.cpp.
 void wake_loop_threadsafe();
+void wake_scheduler_threadsafe();
 
 /// Register a socket file descriptor with the host select() loop. Not
 /// thread-safe — main loop only. Returns false if fd is invalid or
@@ -58,6 +59,9 @@ inline void ESPHOME_ALWAYS_INLINE wake_drain_notifications() {
     }
   }
 }
+
+/// Drain wake notifications before the scheduler runs so the socket is clear for the next wake.
+inline void ESPHOME_ALWAYS_INLINE wake_before_tick() { wake_drain_notifications(); }
 
 }  // namespace esphome
 

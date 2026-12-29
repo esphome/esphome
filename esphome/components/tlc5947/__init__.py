@@ -11,10 +11,14 @@ from esphome.const import (
     CONF_NUM_CHIPS,
     CONF_OE_PIN,
 )
+from esphome.types import ConfigType
 
 CONF_LAT_PIN = "lat_pin"
+# Must match N_CHANNELS_PER_CHIP in tlc5947.h, for the output channel range check
+CHANNELS_PER_CHIP = 24
 
 CODEOWNERS = ["@rnauber"]
+DOMAIN = "tlc5947"
 
 tlc5947_ns = cg.esphome_ns.namespace("tlc5947")
 TLC5947 = tlc5947_ns.class_("TLC5947", cg.Component)
@@ -32,18 +36,17 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 
-async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
-
-    data = await cg.gpio_pin_expression(config[CONF_DATA_PIN])
-    cg.add(var.set_data_pin(data))
-    clock = await cg.gpio_pin_expression(config[CONF_CLOCK_PIN])
-    cg.add(var.set_clock_pin(clock))
-    lat = await cg.gpio_pin_expression(config[CONF_LAT_PIN])
-    cg.add(var.set_lat_pin(lat))
-    if CONF_OE_PIN in config:
-        outenable = await cg.gpio_pin_expression(config[CONF_OE_PIN])
-        cg.add(var.set_outenable_pin(outenable))
-
-    cg.add(var.set_num_chips(config[CONF_NUM_CHIPS]))
+async def to_code(config: ConfigType) -> None:
+    pwm_amounts = cg.static_buffer(
+        config[CONF_ID],
+        cg.uint16,
+        config[CONF_NUM_CHIPS] * TLC5947.static_("N_CHANNELS_PER_CHIP"),
+    )
+    var = await cg.new_component(
+        config,
+        await cg.gpio_pin_expression(config[CONF_DATA_PIN]),
+        await cg.gpio_pin_expression(config[CONF_CLOCK_PIN]),
+        await cg.gpio_pin_expression(config[CONF_LAT_PIN]),
+        pwm_amounts,
+    )
+    await cg.add_pin(var.set_outenable_pin, config.get(CONF_OE_PIN))

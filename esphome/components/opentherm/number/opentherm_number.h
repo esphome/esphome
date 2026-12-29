@@ -8,7 +8,7 @@
 namespace esphome::opentherm {
 
 // Just a simple number, which stores the number
-class OpenthermNumber : public number::Number, public Component, public OpenthermInput {
+class OpenthermNumber final : public number::Number, public Component, public OpenthermInput {
  protected:
   void control(float value) override;
   void setup() override;
@@ -17,11 +17,11 @@ class OpenthermNumber : public number::Number, public Component, public Openther
   float initial_value_{NAN};
   bool restore_value_{false};
 
+#ifdef USE_OPENTHERM_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 
  public:
-  void set_min_value(float min_value) override { this->traits.set_min_value(min_value); }
-  void set_max_value(float max_value) override { this->traits.set_max_value(max_value); }
   void set_initial_value(float initial_value) { initial_value_ = initial_value; }
   void set_restore_value(bool restore_value) { this->restore_value_ = restore_value; }
 };

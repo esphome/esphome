@@ -2,6 +2,8 @@
 
 #ifdef USE_ESP32
 
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 #include "esp_timer.h"
@@ -10,7 +12,10 @@
 
 namespace esphome::router {
 
-static const char *const TAG = "router.speaker";
+ESPHOME_LOG_TAG(TAG, "router.speaker");
+
+// Maximum time to wait for the active output to report running after start() before giving up
+static const uint32_t STATE_TRANSITION_TIMEOUT_MS = 5000;
 
 static inline uint32_t atomic_subtract_clamped(std::atomic<uint32_t> &var, uint32_t amount) {
   uint32_t current = var.load(std::memory_order_acquire);
@@ -71,13 +76,20 @@ void Router::loop() {
       }
 
       this->apply_cached_state_to_active_();
-      this->state_ = speaker::STATE_STARTING;
-      active->start();
+      // A switch while idle or a drain during the switch leaves the new output for the next play()
+      const bool stop_after_switch = this->stop_after_switch_.exchange(0, std::memory_order_relaxed) != 0;
+      if ((this->drain_pending_.exchange(0, std::memory_order_relaxed) != 0) || stop_after_switch) {
+        this->state_ = speaker::STATE_STOPPED;
+      } else {
+        this->state_ = speaker::STATE_STARTING;
+        this->state_start_ms_ = App.get_loop_component_start_time();
+        active->start();
+      }
     }
     return;
   }
 
-  // Mirror the active output's running/stopped state into our own state_ so that
+  // Mirror the active output's running, idle and stopped state into our own state_ so that
   // is_running() / is_stopped() stay accurate from the producer's perspective.
   // Also catch the active output self-stopping (e.g. i2s_audio silence timeout):
   // without this, our state_ would stay RUNNING forever and the next play() would
@@ -86,10 +98,31 @@ void Router::loop() {
   // set_audio_stream_info() and never reaches the output on its own; if the format
   // changed while stopped, only start()'s apply_cached_state_to_active_() pushes it
   // down before the output's play()-side auto-start locks in the stale format.
-  if (active->is_stopped()) {
+  // While STARTING, ignore a transient stopped report as speaker running state
+  // is set asynchronously from start(). Timeout if the speaker never transitions.
+  if (this->state_ == speaker::STATE_STARTING) {
+    if (active->is_running()) {
+      this->state_ = speaker::STATE_RUNNING;
+    } else if ((App.get_loop_component_start_time() - this->state_start_ms_) > STATE_TRANSITION_TIMEOUT_MS) {
+      ESP_LOGW(TAG, "Active output did not start; giving up");
+      this->state_ = speaker::STATE_STOPPED;
+    }
+  } else if (active->is_stopped()) {
     this->state_ = speaker::STATE_STOPPED;
-  } else if (this->state_ == speaker::STATE_STARTING && active->is_running()) {
-    this->state_ = speaker::STATE_RUNNING;
+  } else {
+    speaker::State current = this->state_;
+    if ((current == speaker::STATE_RUNNING) || (current == speaker::STATE_IDLE)) {
+      const speaker::State next = this->has_unplayed_audio() ? speaker::STATE_RUNNING : speaker::STATE_IDLE;
+      // Replaces only RUNNING or IDLE, so a concurrent stop() or finish() is kept
+      if (next != current) {
+        this->state_.compare_exchange_strong(current, next);
+      }
+      // Only once the output has started, so the drain cannot cancel its start
+      if ((this->drain_pending_.load(std::memory_order_relaxed) != 0) &&
+          (this->drain_pending_.exchange(0, std::memory_order_relaxed) != 0)) {
+        active->drain();
+      }
+    }
   }
 }
 
@@ -130,24 +163,34 @@ size_t Router::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait
 }
 
 void Router::start() {
+  this->stop_after_switch_.store(0, std::memory_order_relaxed);
+  this->drain_pending_.store(0, std::memory_order_relaxed);
   this->frames_in_pipeline_.store(0, std::memory_order_release);
   this->apply_cached_state_to_active_();
   this->state_ = speaker::STATE_STARTING;
+  // May run on a producer task, so the cached loop timestamp is not usable here
+  this->state_start_ms_ = millis();
   this->get_active_output()->start();
 }
 
 void Router::stop() {
   // Cancel any pending mid-switch start; the producer wants us stopped.
   this->pending_start_prev_idx_.store(-1, std::memory_order_relaxed);
+  this->stop_after_switch_.store(0, std::memory_order_relaxed);
+  this->drain_pending_.store(0, std::memory_order_relaxed);
   this->state_ = speaker::STATE_STOPPING;
   this->get_active_output()->stop();
 }
 
 void Router::finish() {
   this->pending_start_prev_idx_.store(-1, std::memory_order_relaxed);
+  this->stop_after_switch_.store(0, std::memory_order_relaxed);
+  this->drain_pending_.store(0, std::memory_order_relaxed);
   this->state_ = speaker::STATE_STOPPING;
   this->get_active_output()->finish();
 }
+
+void Router::drain() { this->drain_pending_.store(1, std::memory_order_relaxed); }
 
 bool Router::has_buffered_data() const { return this->get_active_output()->has_buffered_data(); }
 
@@ -197,8 +240,10 @@ bool Router::switch_to_output(speaker::Speaker *target) {
     return true;
   }
 
-  const bool was_active = (this->state_ == speaker::STATE_STARTING || this->state_ == speaker::STATE_RUNNING);
+  const bool was_active = (this->state_ == speaker::STATE_STARTING || this->is_running());
   const int8_t old_idx = this->active_output_idx_.load(std::memory_order_relaxed);
+  // Idle means no audio is coming, so leave the new output for the next play()
+  this->stop_after_switch_.store(this->is_played_out() ? 1 : 0, std::memory_order_relaxed);
 
   if (was_active) {
     this->outputs_[old_idx]->stop();

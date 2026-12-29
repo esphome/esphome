@@ -1,6 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import binary_sensor
 import esphome.config_validation as cv
+from esphome.types import ConfigType
 
 from . import CONF_BMS_DALY_ID, DalyBmsComponent
 
@@ -27,13 +28,6 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-async def setup_conf(config, key, hub):
-    if sensor_config := config.get(key):
-        var = await binary_sensor.new_binary_sensor(sensor_config)
-        cg.add(getattr(hub, f"set_{key}_binary_sensor")(var))
-
-
-async def to_code(config):
+async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_BMS_DALY_ID])
-    for key in TYPES:
-        await setup_conf(config, key, hub)
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(*TYPES)

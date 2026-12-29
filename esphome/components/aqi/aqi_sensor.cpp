@@ -3,7 +3,9 @@
 
 namespace esphome::aqi {
 
-static const char *const TAG = "aqi";
+ESPHOME_LOG_TAG(TAG, "aqi");
+
+static constexpr uint32_t CALCULATE_DEFER_ID = 0;
 
 // Helper function to convert the internal calculation type enum into a human readable string
 static const char *calculation_type_to_string(AQICalculatorType type) {

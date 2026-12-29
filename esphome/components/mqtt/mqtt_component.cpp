@@ -2,6 +2,8 @@
 
 #ifdef USE_MQTT
 
+#include <cmath>
+
 #include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -12,7 +14,7 @@
 
 namespace esphome::mqtt {
 
-static const char *const TAG = "mqtt.component";
+ESPHOME_LOG_TAG(TAG, "mqtt.component");
 
 // Entity category MQTT strings indexed by EntityCategory enum: NONE(0) is skipped, CONFIG(1), DIAGNOSTIC(2)
 PROGMEM_STRING_TABLE(EntityCategoryMqttStrings, "", "config", "diagnostic");
@@ -38,26 +40,21 @@ inline char *append_char(char *p, char c) {
 
 // Function implementation of LOG_MQTT_COMPONENT macro to reduce code size
 void log_mqtt_component(const char *tag, MQTTComponent *obj, bool state_topic, bool command_topic) {
+  ESP_LOGCONFIG(tag, "MQTT %s '%s':", obj->component_type(), LOG_STR_ARG(obj->get_entity()->get_log_name()));
   char buf[MQTT_DEFAULT_TOPIC_MAX_LEN];
-  if (state_topic)
+  if (state_topic) {
     ESP_LOGCONFIG(tag, "  State Topic: '%s'", obj->get_state_topic_to_(buf).c_str());
-  if (command_topic)
+  }
+  if (command_topic) {
     ESP_LOGCONFIG(tag, "  Command Topic: '%s'", obj->get_command_topic_to_(buf).c_str());
+  }
 }
 
-void MQTTComponent::set_qos(uint8_t qos) { this->qos_ = qos; }
-
-void MQTTComponent::set_subscribe_qos(uint8_t qos) { this->subscribe_qos_ = qos; }
-
-void MQTTComponent::set_retain(bool retain) { this->retain_ = retain; }
-
 StringRef MQTTComponent::get_discovery_topic_to_(std::span<char, MQTT_DISCOVERY_TOPIC_MAX_LEN> buf,
-                                                 const MQTTDiscoveryInfo &discovery_info) const {
+                                                 const MQTTDiscoveryInfo &discovery_info, StringRef object_id) const {
   char sanitized_name[ESPHOME_DEVICE_NAME_MAX_LEN + 1];
   str_sanitize_to(sanitized_name, App.get_name().c_str());
   const char *comp_type = this->component_type();
-  char object_id_buf[OBJECT_ID_MAX_LEN];
-  StringRef object_id = this->get_default_object_id_to_(object_id_buf);
 
   char *p = buf.data();
 
@@ -71,6 +68,17 @@ StringRef MQTTComponent::get_discovery_topic_to_(std::span<char, MQTT_DISCOVERY_
   p = append_str(p, "/config", 7);
   *p = '\0';
 
+  return StringRef(buf.data(), p - buf.data());
+}
+
+StringRef MQTTComponent::get_discovery_object_id_to_(std::span<char, MQTT_DISCOVERY_OBJECT_ID_MAX_LEN> buf) const {
+  // Home Assistant's discovery object id is a single topic level, so "_" joins the sub-device
+  size_t sub_device_len = this->write_sub_device_segment_to_(buf.data());
+  char *p = buf.data();
+  if (sub_device_len > 0) {
+    p = append_char(p + sub_device_len, '_');
+  }
+  p += this->get_entity()->write_object_id_to(p, OBJECT_ID_MAX_LEN);
   return StringRef(buf.data(), p - buf.data());
 }
 
@@ -89,6 +97,10 @@ StringRef MQTTComponent::get_default_topic_for_to_(std::span<char, MQTT_DEFAULT_
 
   p = append_str(p, topic_prefix.data(), topic_prefix.size());
   p = append_char(p, '/');
+  size_t seg_len = this->write_sub_device_segment_to_(p);
+  if (seg_len > 0) {
+    p = append_char(p + seg_len, '/');
+  }
   p = append_str(p, comp_type, strlen(comp_type));
   p = append_char(p, '/');
   p = append_str(p, object_id.c_str(), object_id.size());
@@ -98,6 +110,22 @@ StringRef MQTTComponent::get_default_topic_for_to_(std::span<char, MQTT_DEFAULT_
 
   return StringRef(buf.data(), p - buf.data());
 }
+
+#ifdef USE_MQTT_SUB_DEVICE_TOPICS
+// Mirrored by _sub_device_segment() in __init__.py; keep the two in sync.
+size_t MQTTComponent::write_sub_device_segment_to_(char *buf) const {
+  Device *device = this->get_entity()->get_device();
+  if (device == nullptr) {
+    return 0;
+  }
+  const char *name = device->get_name();
+  size_t len = strlen(name);
+  for (size_t i = 0; i < len; i++) {
+    buf[i] = to_sanitized_char(to_snake_case_char(name[i]));
+  }
+  return len;
+}
+#endif
 
 std::string MQTTComponent::get_default_topic_for_(const std::string &suffix) const {
   char buf[MQTT_DEFAULT_TOPIC_MAX_LEN];
@@ -119,6 +147,14 @@ StringRef MQTTComponent::get_command_topic_to_(std::span<char, MQTT_DEFAULT_TOPI
     return this->custom_command_topic_.ref_or_copy_to(buf.data(), buf.size());
   }
   return this->get_default_topic_for_to_(buf, "command", 7);
+}
+
+MQTTTopicSource MQTTComponent::command_topic_source_() const {
+  if (this->custom_command_topic_.is_lambda()) {
+    char buf[MQTT_DEFAULT_TOPIC_MAX_LEN];
+    return MQTTClientComponent::copy_topic(this->get_command_topic_to_(buf));
+  }
+  return this->topic_source_<MQTTComponent, &MQTTComponent::get_command_topic_to_>();
 }
 
 std::string MQTTComponent::get_state_topic_() const {
@@ -161,17 +197,20 @@ bool MQTTComponent::publish(const char *topic, ProgmemStr payload) {
     return false;
   // On ESP8266, ProgmemStr is __FlashStringHelper* - need to copy from flash
   char buf[64];
-  strncpy_P(buf, reinterpret_cast<const char *>(payload), sizeof(buf) - 1);
-  buf[sizeof(buf) - 1] = '\0';
-  return global_mqtt_client->publish(topic, buf, strlen(buf), this->qos_, this->retain_);
+  const size_t len = buf_append_str_p(buf, sizeof(buf), 0, reinterpret_cast<const char *>(payload));
+  return global_mqtt_client->publish(topic, buf, len, this->qos_, this->retain_);
 }
 #endif
 
-bool MQTTComponent::publish_json(const std::string &topic, const json::json_build_t &f) {
-  return this->publish_json(topic.c_str(), f);
+bool MQTTComponent::publish_float_(StringRef topic, float value, int8_t accuracy) {
+  if (global_mqtt_client->is_publish_nan_as_none() && std::isnan(value))
+    return this->publish(topic, "None", 4);
+  char buf[VALUE_ACCURACY_MAX_LEN];
+  size_t len = value_accuracy_to_buf(buf, value, accuracy);
+  return this->publish(topic, buf, len);
 }
 
-bool MQTTComponent::publish_json(const char *topic, const json::json_build_t &f) {
+bool MQTTComponent::publish_json(const char *topic, json::JsonBuildRef f) {
   if (topic[0] == '\0')
     return false;
   return global_mqtt_client->publish_json(topic, f, this->qos_, this->retain_);
@@ -180,20 +219,23 @@ bool MQTTComponent::publish_json(const char *topic, const json::json_build_t &f)
 bool MQTTComponent::send_discovery_() {
   const MQTTDiscoveryInfo &discovery_info = global_mqtt_client->get_discovery_info();
 
+  char object_id_buf[MQTT_DISCOVERY_OBJECT_ID_MAX_LEN];
+  StringRef object_id = this->get_discovery_object_id_to_(object_id_buf);
+
   char discovery_topic_buf[MQTT_DISCOVERY_TOPIC_MAX_LEN];
-  StringRef discovery_topic = this->get_discovery_topic_to_(discovery_topic_buf, discovery_info);
+  StringRef discovery_topic = this->get_discovery_topic_to_(discovery_topic_buf, discovery_info, object_id);
 
   if (discovery_info.clean) {
-    ESP_LOGV(TAG, "'%s': Cleaning discovery", this->friendly_name_().c_str());
+    ESP_LOGV(TAG, "'%s': Cleaning discovery", LOG_STR_ARG(this->log_name_()));
     return global_mqtt_client->publish(discovery_topic.c_str(), "", 0, this->qos_, true);
   }
 
-  ESP_LOGV(TAG, "'%s': Sending discovery", this->friendly_name_().c_str());
+  ESP_LOGV(TAG, "'%s': Sending discovery", LOG_STR_ARG(this->log_name_()));
 
   // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
   return global_mqtt_client->publish_json(
       discovery_topic.c_str(),
-      [this](JsonObject root) {
+      [this, object_id](JsonObject root) {
         SendDiscoveryConfig config;
         config.state_topic = true;
         config.command_topic = true;
@@ -205,25 +247,27 @@ bool MQTTComponent::send_discovery_() {
         }
 
         // Fields from EntityBase
-        root[MQTT_NAME] = this->get_entity()->has_own_name() ? this->friendly_name_() : StringRef();
+        if (this->get_entity()->has_own_name()) {
+          root[MQTT_NAME] = json::linked(this->get_entity()->get_name_progmem());
+        } else {
+          root[MQTT_NAME] = StringRef();
+        }
 
         if (this->is_disabled_by_default_())
           root[MQTT_ENABLED_BY_DEFAULT] = false;
-        char icon_buf[MAX_ICON_LENGTH];
-        const char *icon = this->get_icon_to_(icon_buf);
-        if (icon[0] != '\0') {
-          root[MQTT_ICON] = icon;
+        ProgmemStringRef icon = this->get_entity()->get_icon_progmem();
+        if (!icon.empty()) {
+          root[MQTT_ICON] = json::linked(icon);
         }
-        char dc_buf[MAX_DEVICE_CLASS_LENGTH];
-        const char *dc = this->get_entity()->get_device_class_to(dc_buf);
-        if (dc[0] != '\0') {
-          root[MQTT_DEVICE_CLASS] = dc;
+        ProgmemStringRef dc = this->get_entity()->get_device_class_progmem();
+        if (!dc.empty()) {
+          root[MQTT_DEVICE_CLASS] = json::linked(dc);
         }
 
         const auto entity_category = this->get_entity()->get_entity_category();
         if (entity_category != ENTITY_CATEGORY_NONE) {
-          root[MQTT_ENTITY_CATEGORY] = EntityCategoryMqttStrings::get_progmem_str(
-              static_cast<uint8_t>(entity_category), static_cast<uint8_t>(ENTITY_CATEGORY_CONFIG));
+          root[MQTT_ENTITY_CATEGORY] =
+              EntityCategoryMqttStrings::get_progmem_str(entity_category, ENTITY_CATEGORY_CONFIG);
         }
 
         if (config.state_topic) {
@@ -248,12 +292,17 @@ bool MQTTComponent::send_discovery_() {
         }
 
         const MQTTDiscoveryInfo &discovery_info = global_mqtt_client->get_discovery_info();
-        char object_id_buf[OBJECT_ID_MAX_LEN];
-        StringRef object_id = this->get_default_object_id_to_(object_id_buf);
         if (discovery_info.unique_id_generator == MQTT_MAC_ADDRESS_UNIQUE_ID_GENERATOR) {
+          char name_buf[ENTITY_NAME_BUF_SIZE];
           char friendly_name_hash[9];
-          buf_append_printf(friendly_name_hash, sizeof(friendly_name_hash), 0, "%08" PRIx32,
-                            fnv1_hash(this->friendly_name_().c_str()));
+          uint32_t name_hash = fnv1_hash(this->get_entity()->get_name_to(name_buf).c_str());
+#ifdef USE_MQTT_SUB_DEVICE_TOPICS
+          // Equal names on two sub-devices need two unique ids
+          if (Device *device = this->get_entity()->get_device(); device != nullptr) {
+            name_hash = fnv1_hash_extend(name_hash, device->get_device_id());
+          }
+#endif
+          buf_append_printf(friendly_name_hash, sizeof(friendly_name_hash), 0, "%08" PRIx32, name_hash);
           // Format: mac-component_type-hash (e.g. "aabbccddeeff-sensor-12345678")
           // MAC (12) + "-" (1) + domain (max 20) + "-" (1) + hash (8) + null (1) = 43
           char unique_id[MAC_ADDRESS_BUFFER_SIZE + ESPHOME_DOMAIN_MAX_LEN + 11];
@@ -265,8 +314,8 @@ bool MQTTComponent::send_discovery_() {
         } else {
           // default to almost-unique ID. It's a hack but the only way to get that
           // gorgeous device registry view.
-          // "ESP" (3) + component_type (max 20) + object_id (max 128) + null
-          char unique_id_buf[3 + MQTT_COMPONENT_TYPE_MAX_LEN + OBJECT_ID_MAX_LEN + 1];
+          // "ESP" (3) + component_type (max 20) + discovery object_id + null
+          char unique_id_buf[3 + MQTT_COMPONENT_TYPE_MAX_LEN + MQTT_DISCOVERY_OBJECT_ID_MAX_LEN + 1];
           buf_append_printf(unique_id_buf, sizeof(unique_id_buf), 0, "ESP%s%s", this->component_type(),
                             object_id.c_str());
           root[MQTT_UNIQUE_ID] = unique_id_buf;
@@ -274,8 +323,8 @@ bool MQTTComponent::send_discovery_() {
 
         const auto &node_name = App.get_name();
         if (discovery_info.object_id_generator == MQTT_DEVICE_NAME_OBJECT_ID_GENERATOR) {
-          // node_name (max 31) + "_" (1) + object_id (max 128) + null
-          char object_id_full[ESPHOME_DEVICE_NAME_MAX_LEN + 1 + OBJECT_ID_MAX_LEN + 1];
+          // node_name (max 31) + "_" (1) + discovery object_id + null
+          char object_id_full[ESPHOME_DEVICE_NAME_MAX_LEN + 1 + MQTT_DISCOVERY_OBJECT_ID_MAX_LEN + 1];
           buf_append_printf(object_id_full, sizeof(object_id_full), 0, "%s_%s", node_name.c_str(), object_id.c_str());
           root[MQTT_OBJECT_ID] = object_id_full;
         }
@@ -287,6 +336,30 @@ bool MQTTComponent::send_discovery_() {
         JsonObject device_info = root[MQTT_DEVICE].to<JsonObject>();
         char mac[MAC_ADDRESS_BUFFER_SIZE];
         get_mac_address_into_buffer(mac);
+#ifdef USE_MQTT_SUB_DEVICE_TOPICS
+        if (Device *device = this->get_entity()->get_device(); device != nullptr) {
+          // Its own Home Assistant device via this node; no connections, a shared MAC would merge them
+          char sub_device_ids[MAC_ADDRESS_BUFFER_SIZE + 1 + 8 + 1];
+          buf_append_printf(sub_device_ids, sizeof(sub_device_ids), 0, "%s-%08" PRIx32, mac, device->get_device_id());
+          device_info[MQTT_DEVICE_IDENTIFIERS] = sub_device_ids;
+          device_info[MQTT_DEVICE_NAME] = device->get_name();
+          device_info[MQTT_DEVICE_VIA_DEVICE] = mac;
+          // Its own area, else the node's
+          const char *area = node_area;
+#ifdef USE_AREAS
+          for (Area *candidate : App.get_areas()) {
+            if (candidate->get_area_id() == device->get_area_id()) {
+              area = candidate->get_name();
+              break;
+            }
+          }
+#endif
+          if (area[0] != '\0') {
+            device_info[MQTT_DEVICE_SUGGESTED_AREA] = area;
+          }
+          return;
+        }
+#endif
         device_info[MQTT_DEVICE_IDENTIFIERS] = mac;
         device_info[MQTT_DEVICE_NAME] = node_friendly_name;
 #ifdef ESPHOME_PROJECT_NAME
@@ -310,24 +383,10 @@ bool MQTTComponent::send_discovery_() {
         // Buffer sized for format string expansion: ~4 bytes net growth from format specifier to 8 hex digits, plus
         // safety margin
         char version_buf[sizeof(ver_fmt) + 8];
-#ifdef USE_ESP8266
-        snprintf_P(version_buf, sizeof(version_buf), ver_fmt, App.get_config_hash());
-#else
-        snprintf(version_buf, sizeof(version_buf), ver_fmt, App.get_config_hash());
-#endif
+        ESPHOME_snprintf_P(version_buf, sizeof(version_buf), ver_fmt, App.get_config_hash());
         device_info[MQTT_DEVICE_SW_VERSION] = version_buf;
-        device_info[MQTT_DEVICE_MODEL] = ESPHOME_BOARD;
-#if defined(USE_ESP8266) || defined(USE_ESP32)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Espressif";
-#elif defined(USE_RP2040)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Raspberry Pi";
-#elif defined(USE_BK72XX)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Beken";
-#elif defined(USE_RTL87XX)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Realtek";
-#elif defined(USE_HOST)
-        device_info[MQTT_DEVICE_MANUFACTURER] = "Host";
-#endif
+        device_info[MQTT_DEVICE_MODEL] = ESPHOME_F(ESPHOME_BOARD);
+        device_info[MQTT_DEVICE_MANUFACTURER] = ESPHOME_F(ESPHOME_MANUFACTURER);
 #endif
         if (node_area[0] != '\0') {
           device_info[MQTT_DEVICE_SUGGESTED_AREA] = node_area;
@@ -340,27 +399,14 @@ bool MQTTComponent::send_discovery_() {
   // NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 }
 
-uint8_t MQTTComponent::get_qos() const { return this->qos_; }
-
-bool MQTTComponent::get_retain() const { return this->retain_; }
-
 bool MQTTComponent::is_discovery_enabled() const {
   return this->discovery_enabled_ && global_mqtt_client->is_discovery_enabled();
-}
-
-void MQTTComponent::subscribe(const std::string &topic, mqtt_callback_t callback, uint8_t qos) {
-  global_mqtt_client->subscribe(topic, std::move(callback), qos);
-}
-
-void MQTTComponent::subscribe_json(const std::string &topic, const mqtt_json_callback_t &callback, uint8_t qos) {
-  global_mqtt_client->subscribe_json(topic, callback, qos);
 }
 
 MQTTComponent::MQTTComponent() = default;
 
 float MQTTComponent::get_setup_priority() const { return setup_priority::AFTER_CONNECTION; }
 void MQTTComponent::disable_discovery() { this->discovery_enabled_ = false; }
-void MQTTComponent::set_command_retain(bool command_retain) { this->command_retain_ = command_retain; }
 
 void MQTTComponent::set_availability(std::string topic, std::string payload_available,
                                      std::string payload_not_available) {
@@ -413,7 +459,11 @@ void MQTTComponent::schedule_resend_state() { this->resend_state_ = true; }
 bool MQTTComponent::is_connected_() const { return global_mqtt_client->is_connected(); }
 
 // Pull these properties from EntityBase if not overridden
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 const StringRef &MQTTComponent::friendly_name_() const { return this->get_entity()->get_name(); }
+#pragma GCC diagnostic pop
+const LogString *MQTTComponent::log_name_() const { return this->get_entity()->get_log_name(); }
 StringRef MQTTComponent::get_default_object_id_to_(std::span<char, OBJECT_ID_MAX_LEN> buf) const {
   return this->get_entity()->get_object_id_to(buf);
 }

@@ -3,6 +3,8 @@
 #include "e131.h"
 #ifdef USE_NETWORK
 #include "esphome/components/network/ip_address.h"
+#include "esphome/components/network/util.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
 #include "esphome/core/helpers.h"
@@ -14,9 +16,9 @@
 
 namespace esphome::e131 {
 
-static const char *const TAG = "e131";
+ESPHOME_LOG_TAG(TAG, "e131");
 
-static const uint8_t ACN_ID[12] = {0x41, 0x53, 0x43, 0x2d, 0x45, 0x31, 0x2e, 0x31, 0x37, 0x00, 0x00, 0x00};
+static constexpr uint8_t ACN_ID[12] PROGMEM = {0x41, 0x53, 0x43, 0x2d, 0x45, 0x31, 0x2e, 0x31, 0x37, 0x00, 0x00, 0x00};
 static const uint32_t VECTOR_ROOT = 4;
 static const uint32_t VECTOR_FRAME = 2;
 static const uint8_t VECTOR_DMP = 2;
@@ -59,33 +61,35 @@ union E131RawPacket {
 // Get the offset of `property_values[1]`
 const size_t E131_MIN_PACKET_SIZE = offsetof(E131RawPacket, property_values) + sizeof(uint8_t);
 
-bool E131Component::join_igmp_groups_() {
-  if (this->listen_method_ != E131_MULTICAST)
-    return false;
-#if defined(USE_SOCKET_IMPL_BSD_SOCKETS) || defined(USE_SOCKET_IMPL_LWIP_SOCKETS)
-  if (this->socket_ == nullptr)
-    return false;
-#endif
-
+void E131Component::join_igmp_groups_() {
+  if (this->listen_method_ != E131_MULTICAST || this->socket_ == nullptr)
+    return;
+  // Joined from loop() once the network is up; RP2040 has no interface to join before then
+  if (!network::is_connected()) {
+    this->igmp_join_pending_ = true;
+    return;
+  }
+  this->igmp_join_pending_ = false;
   for (auto &entry : this->universe_consumers_) {
-    if (!entry.consumers)
-      continue;
+    if (entry.consumers)
+      this->join_universe_(entry.universe);
+  }
+}
 
-    ip4_addr_t multicast_addr =
-        network::IPAddress(239, 255, ((entry.universe >> 8) & 0xff), ((entry.universe >> 0) & 0xff));
+void E131Component::join_universe_(uint16_t universe) {
+  ip4_addr_t multicast_addr = network::IPAddress(239, 255, ((universe >> 8) & 0xff), ((universe >> 0) & 0xff));
 
-    err_t err;
-    {
-      LwIPLock lock;
-      err = igmp_joingroup(IP4_ADDR_ANY4, &multicast_addr);
-    }
-
-    if (err) {
-      ESP_LOGW(TAG, "IGMP join for %d universe of E1.31 failed. Multicast might not work.", entry.universe);
-    }
+  err_t err;
+  {
+    LwIPLock lock;
+    err = igmp_joingroup(IP4_ADDR_ANY4, &multicast_addr);
   }
 
-  return true;
+  if (err) {
+    ESP_LOGW(TAG, "IGMP join for %d universe of E1.31 failed. Multicast might not work.", universe);
+  } else {
+    ESP_LOGD(TAG, "Joined %d universe for E1.31.", universe);
+  }
 }
 
 UniverseConsumer *E131Component::find_universe_(int universe) {
@@ -107,9 +111,15 @@ void E131Component::join_(int universe) {
     this->universe_consumers_.push_back({static_cast<uint16_t>(universe), 1});
   }
 
-  if (this->join_igmp_groups_()) {
-    ESP_LOGD(TAG, "Joined %d universe for E1.31.", universe);
+  if (this->listen_method_ != E131_MULTICAST || this->socket_ == nullptr)
+    return;
+  // A pending batch join covers this universe too; joining it here as well would break leave_()
+  if (this->igmp_join_pending_ || !network::is_connected()) {
+    ESP_LOGD(TAG, "IGMP join for %d universe of E1.31 deferred until the network is up.", universe);
+    this->igmp_join_pending_ = true;
+    return;
   }
+  this->join_universe_(universe);
 }
 
 void E131Component::leave_(int universe) {
@@ -120,6 +130,9 @@ void E131Component::leave_(int universe) {
   if (--consumer->consumers > 0) {
     return;  // we have other consumers of the given universe
   }
+#ifdef USE_E131_ARBITRATION
+  consumer->source = E131Source{};  // a later effect on this universe starts without a stale winner
+#endif
 
   if (this->listen_method_ == E131_MULTICAST) {
     ip4_addr_t multicast_addr = network::IPAddress(239, 255, ((universe >> 8) & 0xff), ((universe >> 0) & 0xff));
@@ -137,7 +150,9 @@ bool E131Component::packet_(const uint8_t *data, size_t len, int &universe, E131
 
   auto *sbuff = reinterpret_cast<const E131RawPacket *>(data);
 
-  if (memcmp(sbuff->acn_id, ACN_ID, sizeof(sbuff->acn_id)) != 0)
+  uint8_t acn_id[sizeof(ACN_ID)];
+  progmem_memcpy(acn_id, ACN_ID, sizeof(acn_id));
+  if (memcmp(sbuff->acn_id, acn_id, sizeof(acn_id)) != 0)
     return false;
   if (htonl(sbuff->root_vector) != VECTOR_ROOT)
     return false;
@@ -150,12 +165,26 @@ bool E131Component::packet_(const uint8_t *data, size_t len, int &universe, E131
 
   universe = htons(sbuff->universe);
   packet.count = htons(sbuff->property_value_count);
-  if (packet.count > E131_MAX_PROPERTY_VALUES_COUNT)
+  if (packet.count == 0 || packet.count > E131_MAX_PROPERTY_VALUES_COUNT)
     return false;
+  if (offsetof(E131RawPacket, property_values) + packet.count > len)
+    return false;  // the datagram is shorter than the property values it announces
 
   memcpy(packet.values, sbuff->property_values, packet.count);
   return true;
 }
+
+#ifdef USE_E131_ARBITRATION
+// Only called on a packet that packet_() accepted, so the framing layer is complete.
+void E131Component::source_info_(const uint8_t *data, E131SourceInfo &info) {
+  auto *sbuff = reinterpret_cast<const E131RawPacket *>(data);
+  info.cid = sbuff->cid;
+  info.source_name = sbuff->source_name;
+  info.priority = sbuff->priority;
+  info.sequence = sbuff->sequence_number;
+  info.options = sbuff->options;
+}
+#endif
 
 }  // namespace esphome::e131
 

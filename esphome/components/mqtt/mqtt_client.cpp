@@ -16,9 +16,20 @@
 #include "lwip/dns.h"
 #include "lwip/err.h"
 #include "mqtt_component.h"
+#include "mqtt_topic_match.h"
 
 #ifdef USE_API
 #include "esphome/components/api/api_server.h"
+#endif
+#ifdef USE_MQTT_SESSION_PERSISTENCE
+#include "mqtt_subscription_fingerprint.h"
+#ifdef USE_ESP8266
+#include "esphome/core/preferences.h"
+#elif defined(USE_ESP32)
+#include <esp_attr.h>
+#include <soc/soc_caps.h>
+#include "esphome/core/preferences_rtc.h"
+#endif
 #endif
 #ifdef USE_DASHBOARD_IMPORT
 #include "esphome/components/dashboard_import/dashboard_import.h"
@@ -26,11 +37,44 @@
 
 namespace esphome::mqtt {
 
-static const char *const TAG = "mqtt";
+ESPHOME_LOG_TAG(TAG, "mqtt");
 
 // Maximum number of MQTT component resends per loop iteration.
 // Limits work to avoid triggering the task watchdog on reconnect.
 static constexpr uint8_t MAX_RESENDS_PER_LOOP = 8;
+#ifdef USE_MQTT_SESSION_PERSISTENCE
+static constexpr uint32_t SESSION_FINGERPRINT_HASH = fnv1a_hash("mqtt_session_fingerprint");
+#ifdef USE_ESP8266
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static ESPPreferenceObject s_session_fingerprint_pref;
+#elif defined(USE_ESP32) && SOC_RTC_MEM_SUPPORTED
+#define USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT
+// Own 8 bytes rather than core's RTC preference pool, which would add 248 bytes of RTC RAM (usable memory on
+// variants with RTC fast memory only). The fingerprint and its checksum; power-on garbage fails the checksum.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static RTC_NOINIT_ATTR uint32_t s_session_fingerprint[2];
+#endif
+
+// RTC memory where available; RAM only otherwise, so a reset resubscribes
+static void load_session_fingerprint([[maybe_unused]] uint32_t *fingerprint) {
+#ifdef USE_ESP8266
+  s_session_fingerprint_pref = global_preferences->make_preference<uint32_t>(SESSION_FINGERPRINT_HASH, false);
+  s_session_fingerprint_pref.load(fingerprint);
+#elif defined(USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT)
+  rtc_pref_decode_record(reinterpret_cast<const uint8_t *>(s_session_fingerprint), SESSION_FINGERPRINT_HASH,
+                         sizeof(*fingerprint), reinterpret_cast<uint8_t *>(fingerprint), sizeof(*fingerprint));
+#endif
+}
+
+static void store_session_fingerprint([[maybe_unused]] const uint32_t *fingerprint) {
+#ifdef USE_ESP8266
+  s_session_fingerprint_pref.save(fingerprint);
+#elif defined(USE_MQTT_SESSION_FINGERPRINT_RTC_NOINIT)
+  rtc_pref_encode_record(reinterpret_cast<uint8_t *>(s_session_fingerprint), SESSION_FINGERPRINT_HASH,
+                         sizeof(*fingerprint), reinterpret_cast<const uint8_t *>(fingerprint), sizeof(*fingerprint));
+#endif
+}
+#endif
 
 // Disconnect reason strings indexed by MQTTClientDisconnectReason enum (0-8)
 PROGMEM_STRING_TABLE(MQTTDisconnectReasonStrings, "TCP disconnected", "Unacceptable Protocol Version",
@@ -41,54 +85,123 @@ MQTTClientComponent::MQTTClientComponent() {
   global_mqtt_client = this;
   char mac_addr[MAC_ADDRESS_BUFFER_SIZE];
   get_mac_address_into_buffer(mac_addr);
-  this->credentials_.client_id = make_name_with_suffix(App.get_name(), '-', mac_addr, MAC_ADDRESS_BUFFER_SIZE - 1);
+  const StringRef &name = App.get_name();
+  char client_id[MAX_NAME_WITH_SUFFIX_SIZE];
+  size_t len = make_name_with_suffix_to(client_id, sizeof(client_id), name.c_str(), name.size(), '-', mac_addr,
+                                        MAC_ADDRESS_BUFFER_SIZE - 1);
+  this->credentials_.client_id.assign(client_id, len);
 }
 
 // Connection
+// Room for "esphome/<kind>/<name>" with the longest kind, "discover"
+static constexpr size_t ESPHOME_TOPIC_BUFFER_SIZE = sizeof("esphome/discover/") + ESPHOME_DEVICE_NAME_MAX_LEN;
+
+static void format_esphome_topic(char (&topic)[ESPHOME_TOPIC_BUFFER_SIZE], const char *kind) {
+  buf_append_printf(topic, sizeof(topic), 0, "esphome/%s/%s", kind, App.get_name().c_str());
+}
+
 void MQTTClientComponent::setup() {
   this->mqtt_backend_.set_on_message(
       [this](const char *topic, const char *payload, size_t len, size_t index, size_t total) {
+        // total comes from the broker; reserving it unchecked can exhaust the heap
+        const bool too_long = total > MQTT_MAX_PAYLOAD_SIZE;
+        if (too_long && index == 0) {
+          ESP_LOGW(TAG, "Dropped %zu byte message on '%s' (max %d)", total, topic, MQTT_MAX_PAYLOAD_SIZE);
+        }
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
         if (index == 0) {
-          this->payload_buffer_.clear();
-          this->payload_buffer_.reserve(total);
+          this->abandon_receiving_();  // one cut off by a disconnect (LibreTiny)
+          if (!too_long)
+            this->receiving_ = this->new_pending_message_(StringRef(topic), total);
         }
-
-        // append new payload, may contain incomplete MQTT message
-        this->payload_buffer_.append(payload, len);
-
-        // MQTT fully received
+        if (this->receiving_ == nullptr)
+          return;  // too long, too many waiting or out of memory: the message is dropped
+        memcpy(this->receiving_->payload() + index, payload, len);
         if (len + index == total) {
-          this->on_message(topic, this->payload_buffer_);
-          this->payload_buffer_.clear();
+          this->queue_message_(this->receiving_);
+          this->receiving_ = nullptr;
         }
-      });
-  this->mqtt_backend_.set_on_disconnect([this](MQTTClientDisconnectReason reason) {
-    if (this->state_ == MQTT_CLIENT_DISABLED)
+#else
+    if (too_long)
       return;
-    this->state_ = MQTT_CLIENT_DISCONNECTED;
-    this->disconnect_reason_ = reason;
+    if (index == 0) {
+      this->payload_buffer_.clear();
+      this->payload_buffer_.reserve(total);
+    }
+
+    // append new payload, may contain incomplete MQTT message
+    this->payload_buffer_.append(payload, len);
+
+    // MQTT fully received
+    if (len + index == total) {
+      this->on_message(StringRef(topic), StringRef(this->payload_buffer_));
+      this->payload_buffer_.clear();
+    }
+#endif
+      });
+  // AsyncMqttClient calls this from its TCP context; loop() logs it and runs the automations
+  this->mqtt_backend_.set_on_disconnect([this](MQTTClientDisconnectReason reason) {
+    // State first, so an automation that loop() runs for this reason is not overwritten
+    if (this->state_ != MQTT_CLIENT_DISABLED)
+      this->state_ = MQTT_CLIENT_DISCONNECTED;
+    {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+      LockGuard guard{this->network_lock_};  // ESP32 reports it from the backend's loop(), so needs none
+#endif
+      this->disconnect_reason_ = static_cast<int8_t>(reason);
+    }
+#ifdef USE_ESP8266
+    // A message cut off by the disconnect; this runs in the sys context that fills it. LibreTiny can call this from
+    // the main loop while async_tcp fills it, so there the next message's first chunk frees it instead
+    this->abandon_receiving_();
+#endif
+    // Run the on_disconnect automations without waiting for the next loop interval
+    App.wake_loop_threadsafe();
   });
+  // Always set, so a callback added after setup() still sees whether the session was kept
+  this->mqtt_backend_.set_on_connect([this](bool session_present) {
+    this->session_present_ = session_present;
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+    // AsyncMqttClient delivers CONNACK and SUBACK in the same context, so the counter has one writer
+    this->subacks_.reset();
+#endif
+  });
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  // Counted for subscribe pacing, and for the session fingerprint when that is on; a SUBACK can let the next
+  // SUBSCRIBE go, so it wakes loop() even under a raised loop_interval
+  this->mqtt_backend_.set_on_subscribe([this](uint16_t, uint8_t return_code) {
+    this->subacks_.add(return_code);
+    App.wake_loop_threadsafe();
+  });
+#endif
+#ifdef USE_MQTT_SESSION_PERSISTENCE
+  load_session_fingerprint(&this->session_fingerprint_);
+#endif
 #ifdef USE_LOGGER
   if (this->is_log_message_enabled() && logger::global_logger != nullptr) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<MQTTClientComponent *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&MQTTClientComponent::on_log>(this));
+#ifdef USE_MQTT_CRASH_LOG
+    // `esphome logs` announces itself here, like an API client's log subscription, and the record stays
+    // loggable until the next boot, so the offer does too. A log topic that drops errors would swallow the
+    // replay, so it is not offered. The topic is rebuilt from the device name when needed, so nothing is
+    // stored for it.
+    this->crash_log_offered_ = logger::crash_log_pending() && this->log_level_ >= ESPHOME_LOG_LEVEL_ERROR;
+#endif
   }
 #endif
 
   if (this->is_discovery_ip_enabled()) {
     this->subscribe(
-        "esphome/discover", [this](const std::string &topic, const std::string &payload) { this->send_device_info_(); },
-        2);
+        static_topic("esphome/discover"), [this](StringRef topic, StringRef payload) { this->send_device_info_(); }, 2);
 
-    // Format topic on stack - subscribe() copies it
-    // "esphome/ping/" (13) + name (ESPHOME_DEVICE_NAME_MAX_LEN) + null (1)
-    constexpr size_t ping_topic_buffer_size = 13 + ESPHOME_DEVICE_NAME_MAX_LEN + 1;
-    char ping_topic[ping_topic_buffer_size];
-    buf_append_printf(ping_topic, sizeof(ping_topic), 0, "esphome/ping/%s", App.get_name().c_str());
-    this->subscribe(
-        ping_topic, [this](const std::string &topic, const std::string &payload) { this->send_device_info_(); }, 2);
+    static_assert(sizeof("esphome/ping/") + ESPHOME_DEVICE_NAME_MAX_LEN <= MQTT_DEFAULT_TOPIC_MAX_LEN);
+    MQTTTopicSource ping_topic{[](const void *, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN> buf) {
+                                 size_t len = buf_append_printf(buf.data(), buf.size(), 0, "esphome/ping/%s",
+                                                                App.get_name().c_str());
+                                 return StringRef(buf.data(), len);
+                               },
+                               nullptr};
+    this->subscribe(ping_topic, [this](StringRef topic, StringRef payload) { this->send_device_info_(); }, 2);
   }
 
   if (this->enable_on_boot_) {
@@ -101,10 +214,8 @@ void MQTTClientComponent::send_device_info_() {
     return;
   }
   // Format topic on stack to avoid heap allocation
-  // "esphome/discover/" (17) + name (ESPHOME_DEVICE_NAME_MAX_LEN) + null (1)
-  constexpr size_t topic_buffer_size = 17 + ESPHOME_DEVICE_NAME_MAX_LEN + 1;
-  char topic[topic_buffer_size];
-  buf_append_printf(topic, sizeof(topic), 0, "esphome/discover/%s", App.get_name().c_str());
+  char topic[ESPHOME_TOPIC_BUFFER_SIZE];
+  format_esphome_topic(topic, "discover");
 
   // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
   this->publish_json(
@@ -198,6 +309,23 @@ void MQTTClientComponent::dump_config() {
                 this->credentials_.username.c_str(), this->credentials_.client_id.c_str(),
                 YESNO(this->credentials_.clean_session));
   // clang-format on
+#ifdef USE_ESP32
+  if (const MQTTTransport transport = this->mqtt_backend_.get_transport();
+      transport != MQTTTransport::MQTT_TRANSPORT_TCP) {
+    ESP_LOGCONFIG(TAG,
+                  "  Transport: %s\n"
+                  "  WebSocket Path: '%s'",
+                  transport == MQTTTransport::MQTT_TRANSPORT_WSS ? LOG_STR_LITERAL("wss") : LOG_STR_LITERAL("ws"),
+                  this->mqtt_backend_.get_ws_path());
+  }
+#endif
+#if defined(USE_MQTT_CERT_BUNDLE)
+  ESP_LOGCONFIG(TAG, "  TLS: certificate bundle");
+#elif defined(USE_MQTT_TLS_INSECURE)
+  ESP_LOGCONFIG(TAG, "  TLS: no verification");
+#elif defined(USE_MQTT_TLS)
+  ESP_LOGCONFIG(TAG, "  TLS: CA certificate");
+#endif
   if (this->is_discovery_ip_enabled()) {
     ESP_LOGCONFIG(TAG, "  Discovery IP enabled");
   }
@@ -207,7 +335,10 @@ void MQTTClientComponent::dump_config() {
                   "  Discovery retain: %s",
                   this->discovery_info_.prefix.c_str(), YESNO(this->discovery_info_.retain));
   }
-  ESP_LOGCONFIG(TAG, "  Topic Prefix: '%s'", this->topic_prefix_.c_str());
+  ESP_LOGCONFIG(TAG,
+                "  Topic Prefix: '%s'\n"
+                "  Max Payload Size: %d",
+                this->topic_prefix_.c_str(), MQTT_MAX_PAYLOAD_SIZE);
   if (!this->log_message_.topic.empty()) {
     ESP_LOGCONFIG(TAG, "  Log Topic: '%s'", this->log_message_.topic.c_str());
   }
@@ -221,12 +352,18 @@ bool MQTTClientComponent::can_proceed() {
 }
 
 void MQTTClientComponent::start_dnslookup_() {
+  this->status_set_warning();
+  // No lookup can start before the network is up: there is no DNS server to ask yet.
+  // Stay disconnected, and loop() calls this again as soon as it is up.
+  this->waiting_for_network_ = !network::is_connected();
+  if (this->waiting_for_network_)
+    return;
+
   for (auto &subscription : this->subscriptions_) {
     subscription.subscribed = false;
     subscription.resubscribe_timeout = 0;
   }
 
-  this->status_set_warning();
   this->dns_resolve_error_ = false;
   this->dns_resolved_ = false;
   ip_addr_t addr;
@@ -256,9 +393,12 @@ void MQTTClientComponent::start_dnslookup_() {
     }
     default:
     case ERR_ARG: {
-      // error
+      // The lookup never started, so there is no answer to wait for; loop() tries again in 5 seconds
       ESP_LOGW(TAG, "Error resolving broker IP address: %d", err);
-      break;
+      this->state_ = MQTT_CLIENT_DISCONNECTED;
+      this->disconnect_reason_ = static_cast<int8_t>(MQTTClientDisconnectReason::DNS_RESOLVE_ERROR);
+      this->connect_begin_ = millis();
+      return;
     }
   }
 
@@ -273,8 +413,7 @@ void MQTTClientComponent::check_dnslookup_() {
   if (this->dns_resolve_error_) {
     ESP_LOGW(TAG, "Couldn't resolve IP address for '%s'", this->credentials_.address.c_str());
     this->state_ = MQTT_CLIENT_DISCONNECTED;
-    this->disconnect_reason_ = MQTTClientDisconnectReason::DNS_RESOLVE_ERROR;
-    this->on_disconnect_.call(MQTTClientDisconnectReason::DNS_RESOLVE_ERROR);
+    this->disconnect_reason_ = static_cast<int8_t>(MQTTClientDisconnectReason::DNS_RESOLVE_ERROR);
     return;
   }
 
@@ -286,11 +425,7 @@ void MQTTClientComponent::check_dnslookup_() {
   ESP_LOGD(TAG, "Resolved broker IP address to %s", this->ip_.str_to(ip_buf));
   this->start_connect_();
 }
-#if defined(USE_ESP8266) && LWIP_VERSION_MAJOR == 1
-void MQTTClientComponent::dns_found_callback(const char *name, ip_addr_t *ipaddr, void *callback_arg) {
-#else
 void MQTTClientComponent::dns_found_callback(const char *name, const ip_addr_t *ipaddr, void *callback_arg) {
-#endif
   auto *a_this = (MQTTClientComponent *) callback_arg;
   if (ipaddr == nullptr) {
     a_this->dns_resolve_error_ = true;
@@ -325,6 +460,7 @@ void MQTTClientComponent::start_connect_() {
                                  this->last_will_.payload.c_str());
   }
 
+  this->session_present_ = false;
   this->mqtt_backend_.connect();
   this->state_ = MQTT_CLIENT_CONNECTING;
   this->connect_begin_ = millis();
@@ -349,25 +485,67 @@ void MQTTClientComponent::check_connected() {
   // MQTT Client needs some time to be fully set up.
   delay(100);  // NOLINT
 
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(MQTT_CLIENT_QUEUES_MESSAGES)
+  this->subscribes_sent_ = 0;
+#endif
+#ifdef USE_MQTT_SESSION_PERSISTENCE
+  const bool resumed =
+      session_has_subscriptions(this->session_present_, this->session_fingerprint_, this->subscriptions_fingerprint_());
+  this->subacks_settled_ = resumed;
+  if (resumed) {
+    for (auto &subscription : this->subscriptions_)
+      subscription.subscribed = true;
+  } else {
+    // Untrusted until all are acknowledged again, so a reset part way through does not trust a partial session;
+    // topics only an older firmware used stay subscribed in the session
+    this->set_session_fingerprint_(UNTRUSTED_SESSION_FINGERPRINT);
+  }
+#endif
   this->resubscribe_subscriptions_();
+#ifdef USE_MQTT_CRASH_LOG
+#ifdef USE_MQTT_SESSION_PERSISTENCE
+  // Otherwise sent once the SUBACKs are in, so its own SUBACK is never counted
+  if (resumed) {
+    this->subscribe_crash_log_();
+  }
+#else
+  this->subscribe_crash_log_();
+#endif
+#endif
   this->send_device_info_();
 
   for (MQTTComponent *component : this->children_)
     component->schedule_resend_state();
+  // The delay above yields, so the link may already be gone
+  if (this->is_connected())
+    this->on_connect_.call(this->session_present_);
 }
 
 void MQTTClientComponent::loop() {
   // Call the backend loop first
   mqtt_backend_.loop();
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  if (this->pending_.has_work())
+    this->dispatch_pending_messages_();
+#endif
 
-  if (this->disconnect_reason_.has_value()) {
-    const LogString *reason_s = MQTTDisconnectReasonStrings::get_log_str(
-        static_cast<uint8_t>(*this->disconnect_reason_), MQTTDisconnectReasonStrings::LAST_INDEX);
+  if (this->disconnect_reason_ != NO_DISCONNECT) {
+    int8_t raw;
+    {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+      // Read and clear in one step; the backend may report another disconnect from its network task
+      LockGuard guard{this->network_lock_};
+#endif
+      raw = this->disconnect_reason_;
+      this->disconnect_reason_ = NO_DISCONNECT;
+    }
+    const auto reason = static_cast<MQTTClientDisconnectReason>(raw);
+    const LogString *reason_s = MQTTDisconnectReasonStrings::get_log_str(reason);
     if (!network::is_connected()) {
       reason_s = LOG_STR("WiFi disconnected");
     }
     ESP_LOGW(TAG, "Disconnected: %s", LOG_STR_ARG(reason_s));
-    this->disconnect_reason_.reset();
+    this->on_disconnect_.call(reason);
   }
 
   const uint32_t now = App.get_loop_component_start_time();
@@ -376,7 +554,9 @@ void MQTTClientComponent::loop() {
     case MQTT_CLIENT_DISABLED:
       return;  // Return to avoid a reboot when disabled
     case MQTT_CLIENT_DISCONNECTED:
-      if (now - this->connect_begin_ > 5000) {
+      // Back off 5 s after a failed attempt. Without a network no attempt was made, so the
+      // first one starts as soon as the network is up instead of 5 s after boot.
+      if (this->waiting_for_network_ || now - this->connect_begin_ > 5000) {
         this->start_dnslookup_();
       }
       break;
@@ -392,12 +572,16 @@ void MQTTClientComponent::loop() {
         ESP_LOGW(TAG, "Lost client connection");
         this->start_dnslookup_();
       } else {
-        if (!this->birth_message_.topic.empty() && !this->sent_birth_message_) {
+        this->last_connected_ = now;
+        const bool all_subscribed = this->resubscribe_subscriptions_();
+#ifdef USE_MQTT_SESSION_PERSISTENCE
+        if (all_subscribed && !this->subacks_settled_)
+          this->check_subacks_();
+#endif
+        // Online only once every paced SUBSCRIBE is out, so no command for an unsubscribed topic is lost
+        if (all_subscribed && !this->birth_message_.topic.empty() && !this->sent_birth_message_) {
           this->sent_birth_message_ = this->publish(this->birth_message_);
         }
-
-        this->last_connected_ = now;
-        this->resubscribe_subscriptions_();
 
         // Process pending resends for all MQTT components centrally
         // Limit work per loop iteration to avoid triggering task WDT on reconnect
@@ -435,10 +619,27 @@ bool MQTTClientComponent::subscribe_(const char *topic, uint8_t qos) {
   } else {
     delay(5);
     ESP_LOGV(TAG, "Subscribe failed for topic='%s'. Will retry", topic);
-    this->status_momentary_warning("subscribe", 1000);
+    this->status_momentary_warning(1000);
   }
   return ret != 0;
 }
+// Out of line so the topic buffer is not part of loop()'s stack frame
+__attribute__((noinline)) bool MQTTClientComponent::subscribe_topic_(const MQTTTopicSource &topic, uint8_t qos) {
+  char buf[MQTT_DEFAULT_TOPIC_MAX_LEN];
+  return this->subscribe_(topic.build(buf).c_str(), qos);
+}
+
+bool MQTTClientComponent::can_subscribe_() const {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  // As the ESP32 backend does: room for each unanswered SUBSCRIBE's retained message in the waiting queue.
+  // The SUBACKs are read before the queue size, so retained data queued after a counted SUBACK is seen
+  const uint16_t answered = this->subacks_.received();
+  return subscribe_fits(this->subscribes_sent_, answered, MQTTMessageQueue::MAX_MESSAGES - this->pending_.size());
+#else
+  return this->mqtt_backend_.can_subscribe();
+#endif
+}
+
 void MQTTClientComponent::resubscribe_subscription_(MQTTSubscription *sub) {
   if (sub->subscribed)
     return;
@@ -446,48 +647,148 @@ void MQTTClientComponent::resubscribe_subscription_(MQTTSubscription *sub) {
   const uint32_t now = millis();
   bool do_resub = sub->resubscribe_timeout == 0 || now - sub->resubscribe_timeout > 1000;
 
-  if (do_resub) {
-    sub->subscribed = this->subscribe_(sub->topic.c_str(), sub->qos);
+  // Paced so the connect burst fits the backend queue
+  if (do_resub && this->can_subscribe_()) {
+    sub->subscribed = this->subscribe_topic_(sub->topic, sub->qos);
     sub->resubscribe_timeout = now;
+#if defined(USE_MQTT_SESSION_PERSISTENCE) || defined(MQTT_CLIENT_QUEUES_MESSAGES)
+    // Counted for the session fingerprint tally and for subscribe pacing
+    if (sub->subscribed)
+      this->subscribes_sent_++;
+#endif
   }
 }
-void MQTTClientComponent::resubscribe_subscriptions_() {
+bool MQTTClientComponent::resubscribe_subscriptions_() {
+  bool all_subscribed = true;
   for (auto &subscription : this->subscriptions_) {
     this->resubscribe_subscription_(&subscription);
+    all_subscribed &= subscription.subscribed;
+  }
+  return all_subscribed;
+}
+
+#ifdef USE_MQTT_SESSION_PERSISTENCE
+// Out of line so the topic buffer is not part of loop()'s stack frame
+__attribute__((noinline)) uint32_t MQTTClientComponent::subscriptions_fingerprint_() {
+  // Seeded with the config hash, so a new firmware config sends every subscription once
+  uint32_t fingerprint = App.get_config_hash();
+  char buf[MQTT_DEFAULT_TOPIC_MAX_LEN];
+  for (const auto &subscription : this->subscriptions_)
+    fingerprint = add_subscription_fingerprint(fingerprint, subscription.topic.build(buf).c_str(), subscription.qos);
+  return fingerprint;
+}
+
+void MQTTClientComponent::check_subacks_() {
+#ifdef USE_ESP32
+  const SubackTally tally = this->mqtt_backend_.get_subacks().tally(this->subscribes_sent_);
+#else
+  const SubackTally tally = this->subacks_.tally(this->subscribes_sent_);
+#endif
+  if (tally == SubackTally::SUBACK_TALLY_PENDING)
+    return;
+  this->subacks_settled_ = true;
+  // Trusted only once the broker granted every SUBSCRIBE, so a reset or a lost link before that sends them again,
+  // and a refused one is tried again at the next connect
+  if (tally == SubackTally::SUBACK_TALLY_ALL_GRANTED)
+    this->set_session_fingerprint_(this->subscriptions_fingerprint_());
+#ifdef USE_MQTT_CRASH_LOG
+  this->subscribe_crash_log_();
+#endif
+}
+
+void MQTTClientComponent::set_session_fingerprint_(uint32_t fingerprint) {
+  if (this->session_fingerprint_ == fingerprint)
+    return;
+  this->session_fingerprint_ = fingerprint;
+  store_session_fingerprint(&this->session_fingerprint_);
+}
+#endif
+
+#ifdef USE_MQTT_CRASH_LOG
+void MQTTClientComponent::subscribe_crash_log_() {
+  // Best effort: a refused subscription is tried again at the next connection
+  if (!this->crash_log_offered_)
+    return;
+  char topic[ESPHOME_TOPIC_BUFFER_SIZE];
+  format_esphome_topic(topic, "logs");
+  if (this->subscribe_(topic, 0)) {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+    // Counted for pacing, since its SUBACK is; with session persistence it is sent after the tally settles
+    this->subscribes_sent_++;
+#endif
   }
 }
 
-void MQTTClientComponent::subscribe(const std::string &topic, mqtt_callback_t callback, uint8_t qos) {
-  MQTTSubscription subscription{
-      .topic = topic,
-      .qos = qos,
-      .callback = std::move(callback),
-      .subscribed = false,
-      .resubscribe_timeout = 0,
-  };
-  this->resubscribe_subscription_(&subscription);
-  this->subscriptions_.push_back(subscription);
+void MQTTClientComponent::handle_crash_log_request_(StringRef topic, StringRef payload) {
+  // Only the CLI's empty request counts: a log_topic pointing at this topic would otherwise replay the crash
+  // log for every line it logs
+  if (!this->crash_log_offered_ || !payload.empty())
+    return;
+  char logs_topic[ESPHOME_TOPIC_BUFFER_SIZE];
+  format_esphome_topic(logs_topic, "logs");
+  if (topic == logs_topic)
+    logger::log_crash_to_client();
+}
+#endif
+
+static StringRef static_topic_builder(const void *context, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN>) {
+  return StringRef(static_cast<const char *>(context));
+}
+// Same as static_topic_builder, but a distinct function so its address marks the topics to free
+static StringRef copied_topic_builder(const void *context, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN>) {
+  return StringRef(static_cast<const char *>(context));
 }
 
-void MQTTClientComponent::subscribe_json(const std::string &topic, const mqtt_json_callback_t &callback, uint8_t qos) {
-  auto f = [callback](const std::string &topic, const std::string &payload) {
-    json::parse_json(payload, [topic, callback](JsonObject root) -> bool {
-      callback(topic, root);
-      return true;
-    });
-  };
-  MQTTSubscription subscription{
+MQTTTopicSource static_topic(const char *topic) { return {static_topic_builder, topic}; }
+
+// The sub-device segment only grows the buffer, so the Python size stays a safe lower bound
+static_assert(MQTT_DEFAULT_TOPIC_MAX_LEN - MQTT_SUB_DEVICE_SEGMENT_MAX_LEN == 248,
+              "update MQTT_DEFAULT_TOPIC_MAX_LEN in mqtt/__init__.py");
+
+#ifdef USE_ESP8266
+// mqtt/__init__.py picks this source only for topics that fit
+static StringRef progmem_topic_builder(const void *context, std::span<char, MQTT_DEFAULT_TOPIC_MAX_LEN> buf) {
+  size_t len = buf_append_str_p(buf.data(), buf.size(), 0, static_cast<const char *>(context));
+  return StringRef(buf.data(), len);
+}
+
+MQTTTopicSource progmem_topic(ProgmemStr topic) {
+  return {progmem_topic_builder, reinterpret_cast<const char *>(topic)};
+}
+#endif
+
+MQTTTopicSource MQTTClientComponent::copy_topic(StringRef topic) {
+  char *copy = new char[topic.size() + 1];  // NOLINT(cppcoreguidelines-owning-memory)
+  memcpy(copy, topic.c_str(), topic.size());
+  copy[topic.size()] = '\0';
+  return {copied_topic_builder, copy};
+}
+
+void MQTTClientComponent::add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, bool boxed,
+                                            uint8_t qos) {
+  auto &subscription = this->subscriptions_.emplace_back(MQTTSubscription{
       .topic = topic,
-      .qos = qos,
-      .callback = f,
-      .subscribed = false,
+      .callback = callback,
       .resubscribe_timeout = 0,
-  };
+      .qos = qos,
+      .subscribed = false,
+      .boxed = boxed,
+      .removed = false,
+  });
   this->resubscribe_subscription_(&subscription);
-  this->subscriptions_.push_back(subscription);
+}
+
+// Out of line so the topic buffer is not part of unsubscribe()'s stack frame
+__attribute__((noinline)) static bool topic_equals(const MQTTTopicSource &source, const std::string &topic) {
+  char buf[MQTT_DEFAULT_TOPIC_MAX_LEN];
+  return source.build(buf) == topic;
 }
 
 void MQTTClientComponent::unsubscribe(const std::string &topic) {
+#ifdef USE_MQTT_SESSION_PERSISTENCE
+  // Before the broker drops the topic, so a reset in between cannot leave a matching fingerprint
+  this->set_session_fingerprint_(UNTRUSTED_SESSION_FINGERPRINT);
+#endif
   bool ret = this->mqtt_backend_.unsubscribe(topic.c_str());
   yield();
   if (ret) {
@@ -495,13 +796,30 @@ void MQTTClientComponent::unsubscribe(const std::string &topic) {
   } else {
     delay(5);
     ESP_LOGV(TAG, "Unsubscribe failed for topic='%s'.", topic.c_str());
-    this->status_momentary_warning("unsubscribe", 1000);
+    this->status_momentary_warning(1000);
   }
 
-  auto it = subscriptions_.begin();
-  while (it != subscriptions_.end()) {
-    if (it->topic == topic) {
-      it = subscriptions_.erase(it);
+  for (auto &subscription : this->subscriptions_) {
+    if (topic_equals(subscription.topic, topic))
+      subscription.removed = true;
+  }
+  // A callback may be running; the outermost dispatch erases them once it returns.
+  if (this->dispatching_) {
+    this->removed_while_dispatching_ = true;
+  } else {
+    this->erase_removed_subscriptions_();
+  }
+}
+
+void MQTTClientComponent::erase_removed_subscriptions_() {
+  auto it = this->subscriptions_.begin();
+  while (it != this->subscriptions_.end()) {
+    if (it->removed) {
+      if (it->boxed)
+        it->callback.free_boxed();
+      if (it->topic.builder == copied_topic_builder)
+        delete[] static_cast<const char *>(it->topic.context);  // NOLINT(cppcoreguidelines-owning-memory)
+      it = this->subscriptions_.erase(it);
     } else {
       ++it;
     }
@@ -522,11 +840,6 @@ bool MQTTClientComponent::publish(const MQTTMessage &message) {
   return this->publish(message.topic.c_str(), message.payload.c_str(), message.payload.length(), message.qos,
                        message.retain);
 }
-bool MQTTClientComponent::publish_json(const std::string &topic, const json::json_build_t &f, uint8_t qos,
-                                       bool retain) {
-  return this->publish_json(topic.c_str(), f, qos, retain);
-}
-
 bool MQTTClientComponent::publish(const char *topic, const char *payload, size_t payload_length, uint8_t qos,
                                   bool retain) {
   if (!this->is_connected()) {
@@ -549,13 +862,13 @@ bool MQTTClientComponent::publish(const char *topic, const char *payload, size_t
       ESP_LOGVV(TAG, "Publish payload (len=%u): '%.*s'", payload_length, static_cast<int>(payload_length), payload);
     } else {
       ESP_LOGV(TAG, "Publish failed for topic='%s' (len=%u). Will retry", topic, payload_length);
-      this->status_momentary_warning("publish", 1000);
+      this->status_momentary_warning(1000);
     }
   }
   return ret != 0;
 }
 
-bool MQTTClientComponent::publish_json(const char *topic, const json::json_build_t &f, uint8_t qos, bool retain) {
+bool MQTTClientComponent::publish_json(const char *topic, json::JsonBuildRef f, uint8_t qos, bool retain) {
   auto message = json::build_json(f);
   return this->publish(topic, message.c_str(), message.size(), qos, retain);
 }
@@ -574,69 +887,99 @@ void MQTTClientComponent::disable() {
     return;
   ESP_LOGD(TAG, "Disabling");
   this->state_ = MQTT_CLIENT_DISABLED;
-  this->on_shutdown();
+  this->mqtt_backend_.disconnect();
 }
 
-/** Check if the message topic matches the given subscription topic
- *
- * INFO: MQTT spec mandates that topics must not be empty and must be valid NULL-terminated UTF-8 strings.
- *
- * @param message The message topic that was received from the MQTT server. Note: this must not contain
- *                wildcard characters as mandated by the MQTT spec.
- * @param subscription The subscription topic we are matching against.
- * @param is_normal Is this a "normal" topic - Does the message topic not begin with a "$".
- * @param past_separator Are we past the first '/' topic separator.
- * @return true if the subscription topic matches the message topic, false otherwise.
- */
-static bool topic_match(const char *message, const char *subscription, bool is_normal, bool past_separator) {
-  // Reached end of both strings at the same time, this means we have a successful match
-  if (*message == '\0' && *subscription == '\0')
-    return true;
+// Out of line so the topic buffer is off the stack while the matched callback runs
+__attribute__((noinline)) static bool topic_matches(const char *message, const MQTTTopicSource &topic) {
+  char buf[MQTT_DEFAULT_TOPIC_MAX_LEN];
+  return topic_match(message, topic.build(buf).c_str());
+}
 
-  // Either the message or the subscribe are at the end. This means they don't match.
-  if (*message == '\0' || *subscription == '\0')
-    return false;
-
-  bool do_wildcards = is_normal || past_separator;
-
-  if (*subscription == '+' && do_wildcards) {
-    // single level wildcard
-    // consume + from subscription
-    subscription++;
-    // consume everything from message until '/' found or end of string
-    while (*message != '\0' && *message != '/') {
-      message++;
+inline void ESPHOME_ALWAYS_INLINE MQTTClientComponent::dispatch_message_(StringRef topic, StringRef payload) {
+#ifdef USE_MQTT_CRASH_LOG
+  this->handle_crash_log_request_(topic, payload);
+#endif
+  // Indexed with the count taken up front: a callback may subscribe, which can reallocate the
+  // vector, and the new entry waits for the next message.
+  // Only the outermost dispatch erases what was unsubscribed meanwhile.
+  const bool outermost = !this->dispatching_;
+  {
+    DispatchGuard dispatching(this->dispatching_);
+    const size_t count = this->subscriptions_.size();
+    for (size_t i = 0; i < count; i++) {
+      const auto &subscription = this->subscriptions_[i];
+      if (!subscription.removed && topic_matches(topic.c_str(), subscription.topic))
+        subscription.callback.call(topic, payload);
     }
-    // after this, both pointers will point to a '/' or to the end of the string
-
-    return topic_match(message, subscription, is_normal, true);
   }
-
-  if (*subscription == '#' && do_wildcards) {
-    // multilevel wildcard - MQTT mandates that this must be at end of subscribe topic
-    return true;
+  if (outermost && this->removed_while_dispatching_) {
+    this->removed_while_dispatching_ = false;
+    this->erase_removed_subscriptions_();
   }
-
-  // this handles '/' and normal characters at the same time.
-  if (*message != *subscription)
-    return false;
-
-  past_separator = past_separator || *subscription == '/';
-
-  // consume characters
-  subscription++;
-  message++;
-
-  return topic_match(message, subscription, is_normal, past_separator);
 }
 
-static bool topic_match(const char *message, const char *subscription) {
-  return topic_match(message, subscription, *message != '\0' && *message != '$', false);
+void MQTTClientComponent::on_message(StringRef topic, StringRef payload) {
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+  // The lengths are stored in 16 bits; the receive callback already rejects longer payloads
+  if (topic.size() > UINT16_MAX || payload.size() > MQTT_MAX_PAYLOAD_SIZE) {
+    this->count_drop_();
+    return;
+  }
+  MQTTPendingMessage *message = this->new_pending_message_(topic, payload.size());
+  if (message == nullptr)
+    return;
+  memcpy(message->payload(), payload.c_str(), payload.size());
+  this->queue_message_(message);
+#else
+  this->dispatch_message_(topic, payload);
+#endif
 }
 
-void MQTTClientComponent::on_message(const std::string &topic, const std::string &payload) {
-#ifdef USE_ESP8266
-  // IMPORTANT: This defer is REQUIRED to prevent stack overflow crashes on ESP8266.
+#ifdef MQTT_CLIENT_QUEUES_MESSAGES
+static_assert(MQTT_MAX_PAYLOAD_SIZE <= UINT16_MAX, "MQTTPendingMessage stores the payload length in 16 bits");
+MQTTPendingMessage *MQTTClientComponent::new_pending_message_(StringRef topic, size_t payload_len) {
+  bool reserved;
+  {
+    // Reserved under the lock, so a partial receive and a main-loop on_message() cannot both take the last slot
+    LockGuard guard{this->network_lock_};
+    reserved = this->pending_.reserve();
+  }
+  MQTTPendingMessage *message = reserved ? MQTTPendingMessage::create(topic, payload_len) : nullptr;
+  if (message == nullptr) {
+    if (reserved)
+      this->release_slot_();
+    this->count_drop_();
+  }
+  return message;
+}
+
+void MQTTClientComponent::release_slot_() {
+  LockGuard guard{this->network_lock_};
+  this->pending_.release(1);
+}
+
+void MQTTClientComponent::abandon_receiving_() {
+  if (this->receiving_ == nullptr)
+    return;
+  MQTTPendingMessage::destroy(this->receiving_);
+  this->receiving_ = nullptr;
+  this->release_slot_();
+}
+
+void MQTTClientComponent::count_drop_() {
+  // Counted, not logged: this runs in the network context; loop() reports the count
+  {
+    LockGuard guard{this->network_lock_};
+    this->pending_.count_drop();
+  }
+  App.wake_loop_threadsafe();
+}
+
+void MQTTClientComponent::queue_message_(MQTTPendingMessage *message) {
+  // LibreTiny: this runs in the async_tcp task, and a command such as restart would block that task while its
+  // teardown waits for the MQTT and API traffic only that task can send, so commands run on the main loop.
+  // IMPORTANT: Queuing for the main loop is REQUIRED to prevent stack overflow crashes on ESP8266.
   //
   // On ESP8266, this callback is invoked directly from the lwIP/AsyncTCP network stack
   // which runs in the "sys" context with a very limited stack (~4KB). By the time we
@@ -649,44 +992,50 @@ void MQTTClientComponent::on_message(const std::string &topic, const std::string
   // handshake (if HTTPS) -> request formatting. This easily overflows the remaining
   // system stack space, causing a LoadStoreAlignmentCause exception or silent corruption.
   //
-  // By deferring to the main loop, we ensure callbacks execute with a fresh, full-size
+  // By dispatching from loop(), we ensure callbacks execute with a fresh, full-size
   // stack in the normal application context rather than the constrained network task.
   //
-  // DO NOT REMOVE THIS DEFER without understanding the above. It may appear to work
+  // DO NOT DISPATCH HERE DIRECTLY without understanding the above. It may appear to work
   // in simple tests but will cause crashes with complex automations.
-  this->defer([this, topic, payload]() {
-#endif
-    for (auto &subscription : this->subscriptions_) {
-      if (topic_match(topic.c_str(), subscription.topic.c_str()))
-        subscription.callback(topic, payload);
-    }
-#ifdef USE_ESP8266
-  });
-#endif
+  bool was_empty;
+  {
+    LockGuard guard{this->network_lock_};  // the network context appends, the main loop takes the list
+    was_empty = this->pending_.push(message);
+  }
+  if (was_empty)
+    App.wake_loop_threadsafe();  // once per batch: the main loop may be asleep
 }
+
+void MQTTClientComponent::dispatch_pending_messages_() {
+  MQTTPendingMessage *message;
+  uint16_t dropped;
+  {
+    LockGuard guard{this->network_lock_};
+    message = this->pending_.take();
+    dropped = this->pending_.take_drops();
+  }
+  if (dropped != 0) {
+    ESP_LOGW(TAG, "Dropped %u messages: too many waiting, too long or out of memory", dropped);
+  }
+  while (message != nullptr) {
+    MQTTPendingMessage *next = message->next;
+    this->dispatch_message_(StringRef(message->topic(), message->topic_len),
+                            StringRef(message->payload(), message->payload_len));
+    MQTTPendingMessage::destroy(message);
+    this->release_slot_();  // each slot frees as soon as its message does
+    message = next;
+    App.feed_wdt();  // callbacks run back to back here, so a long burst must not trip the watchdog
+  }
+}
+#endif
 
 // Setters
 void MQTTClientComponent::disable_log_message() { this->log_message_.topic = ""; }
 bool MQTTClientComponent::is_log_message_enabled() const { return !this->log_message_.topic.empty(); }
-void MQTTClientComponent::set_reboot_timeout(uint32_t reboot_timeout) { this->reboot_timeout_ = reboot_timeout; }
 void MQTTClientComponent::register_mqtt_component(MQTTComponent *component) { this->children_.push_back(component); }
-void MQTTClientComponent::set_log_level(int level) { this->log_level_ = level; }
 void MQTTClientComponent::set_keep_alive(uint16_t keep_alive_s) { this->mqtt_backend_.set_keep_alive(keep_alive_s); }
-void MQTTClientComponent::set_log_message_template(MQTTMessage &&message) { this->log_message_ = std::move(message); }
 const MQTTDiscoveryInfo &MQTTClientComponent::get_discovery_info() const { return this->discovery_info_; }
-void MQTTClientComponent::set_topic_prefix(const std::string &topic_prefix, const std::string &check_topic_prefix) {
-  if (App.is_name_add_mac_suffix_enabled() && (topic_prefix == check_topic_prefix)) {
-    char buf[ESPHOME_DEVICE_NAME_MAX_LEN + 1];
-    this->topic_prefix_ = str_sanitize_to(buf, App.get_name().c_str());
-  } else {
-    this->topic_prefix_ = topic_prefix;
-  }
-}
 const std::string &MQTTClientComponent::get_topic_prefix() const { return this->topic_prefix_; }
-void MQTTClientComponent::set_publish_nan_as_none(bool publish_nan_as_none) {
-  this->publish_nan_as_none_ = publish_nan_as_none;
-}
-bool MQTTClientComponent::is_publish_nan_as_none() const { return this->publish_nan_as_none_; }
 void MQTTClientComponent::disable_birth_message() {
   this->birth_message_.topic = "";
   this->recalculate_availability_();
@@ -718,8 +1067,6 @@ void MQTTClientComponent::set_birth_message(MQTTMessage &&message) {
   this->recalculate_availability_();
 }
 
-void MQTTClientComponent::set_shutdown_message(MQTTMessage &&message) { this->shutdown_message_ = std::move(message); }
-
 void MQTTClientComponent::set_discovery_info(std::string &&prefix, MQTTDiscoveryUniqueIdGenerator unique_id_generator,
                                              MQTTDiscoveryObjectIdGenerator object_id_generator, bool retain,
                                              bool discover_ip, bool clean) {
@@ -744,50 +1091,43 @@ void MQTTClientComponent::disable_discovery() {
   };
 }
 void MQTTClientComponent::on_shutdown() {
-  if (!this->shutdown_message_.topic.empty()) {
-    yield();
-    this->publish(this->shutdown_message_);
-    yield();
+  // teardown() disconnects once the broker has confirmed the shutdown message
+  this->shutdown_message_sent_ = !this->shutdown_message_.topic.empty() && this->is_connected() &&
+                                 this->mqtt_backend_.publish_tracked(this->shutdown_message_);
+}
+
+bool MQTTClientComponent::teardown() {
+#ifdef USE_ESP8266
+  // Core no longer runs loop() here, and it is what sends buffered TLS output
+  this->mqtt_backend_.loop();
+  // Not queued yet: retry, and if it never is, the teardown timeout cuts the link without DISCONNECT so the
+  // broker publishes the Last Will instead
+  if (!this->shutdown_message_sent_ && !this->shutdown_message_.topic.empty() && this->is_connected()) {
+    this->on_shutdown();
+    return false;
   }
+#endif
+  // A disconnect drops a message the broker has not confirmed; the core's teardown timeout bounds the wait
+  if (this->shutdown_message_sent_ && this->mqtt_backend_.connected() && !this->mqtt_backend_.publish_acknowledged())
+    return false;
   this->mqtt_backend_.disconnect();
+  // Wait for the broker to close after DISCONNECT, so a reboot does not cut it off
+  return !this->mqtt_backend_.link_open();
 }
 
-void MQTTClientComponent::set_on_connect(mqtt_on_connect_callback_t &&callback) {
-  this->mqtt_backend_.set_on_connect(std::forward<mqtt_on_connect_callback_t>(callback));
+#ifdef USE_ESP8266
+void MQTTClientComponent::on_powerdown() {
+  // Teardown ran out of time before DISCONNECT: the restart would leave the socket open, and the broker sends no
+  // Last Will when the next boot takes the session over. Once DISCONNECT is sent, connected() is false and the link
+  // is left alone: a reset could make the broker drop a DISCONNECT it has not read yet and publish the Last Will.
+  if (this->mqtt_backend_.connected()) {
+    this->mqtt_backend_.close_now();
+    delay(100);  // NOLINT: once per reboot or deep sleep, lets the reset leave before the restart
+  }
 }
-
-void MQTTClientComponent::set_on_disconnect(mqtt_on_disconnect_callback_t &&callback) {
-  auto callback_copy = callback;
-  this->mqtt_backend_.set_on_disconnect(std::forward<mqtt_on_disconnect_callback_t>(callback));
-  this->on_disconnect_.add(std::move(callback_copy));
-}
+#endif
 
 MQTTClientComponent *global_mqtt_client = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
-// MQTTMessageTrigger
-MQTTMessageTrigger::MQTTMessageTrigger(std::string topic) : topic_(std::move(topic)) {}
-void MQTTMessageTrigger::set_qos(uint8_t qos) { this->qos_ = qos; }
-void MQTTMessageTrigger::set_payload(const std::string &payload) { this->payload_ = payload; }
-void MQTTMessageTrigger::setup() {
-  global_mqtt_client->subscribe(
-      this->topic_,
-      [this](const std::string &topic, const std::string &payload) {
-        if (this->payload_.has_value() && payload != *this->payload_) {
-          return;
-        }
-
-        this->trigger(payload);
-      },
-      this->qos_);
-}
-void MQTTMessageTrigger::dump_config() {
-  ESP_LOGCONFIG(TAG,
-                "MQTT Message Trigger:\n"
-                "  Topic: '%s'\n"
-                "  QoS: %u",
-                this->topic_.c_str(), this->qos_);
-}
-float MQTTMessageTrigger::get_setup_priority() const { return setup_priority::AFTER_CONNECTION; }
 
 }  // namespace esphome::mqtt
 
