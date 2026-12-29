@@ -186,12 +186,12 @@ def upload_via_native_api(
     def upload(image: Path, image_type: int) -> tuple[int, str | None]:
         return session.run_ota(network_devices, image, image_type)
 
-    if ota_conf.get(espota2.CONF_ALLOW_DELTA):
+    if ota_type == espota2.OTA_TYPE_UPDATE_APP and ota_conf.get(
+        espota2.CONF_ALLOW_DELTA
+    ):
         from esphome.delta_upload import upload_app
 
-        return upload_app(
-            upload, binary, ota_type, ota_conf, getattr(args, "delta_from", None)
-        )
+        return upload_app(upload, binary, ota_conf, getattr(args, "delta_from", None))
     return upload(binary, ota_type)
 
 

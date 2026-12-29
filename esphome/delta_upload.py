@@ -22,14 +22,10 @@ Upload = Callable[[Path, int], tuple[int, str | None]]
 def upload_app(
     upload: Upload,
     binary: Path,
-    ota_type: int,
     ota_conf: ConfigType,
     delta_from: str | None,
 ) -> tuple[int, str | None]:
     """Send a patch against the image the device runs, else the full image; keep it after a success."""
-    if ota_type != espota2.OTA_TYPE_UPDATE_APP:
-        return upload(binary, ota_type)
-
     base = Path(delta_from) if delta_from else _base_path(ota_conf)
     result = None
     if delta_from or base.is_file():
