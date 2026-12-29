@@ -44,12 +44,6 @@ struct Status {
 };
 
 /// The connection to a device. Its entities send commands and get what it reports.
-#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-static constexpr bool HAS_BUTTONS = true;
-#else
-static constexpr bool HAS_BUTTONS = false;  // Leaves out the code for links and presses
-#endif
-
 class Device final {
  public:
   Device(uint32_t address, uint16_t type, uint8_t channel) : address_(address), type_(type), channel_(channel) {}
@@ -62,9 +56,12 @@ class Device final {
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);
   }
-  /// The device sends a press of this button only when it is linked with it.
-  void add_button(uint8_t channel) { this->buttons_ |= 1 << channel; }
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+  /// The device sends a press of this button only when it is linked with it.
+  void add_button(uint8_t channel) {
+    this->buttons_ |= 1 << channel;
+    this->unlinked_buttons_ = this->buttons_;  // Some may be new in the configuration
+  }
   /// Gets the channel of a pressed button and whether the press was long.
   HUB_PUBLISHER(button, uint8_t, bool)
 #endif
@@ -76,6 +73,12 @@ class Device final {
   bool publish_(std::span<const uint8_t> message, bool is_answer);
   void request_(Task task) { this->requested_ |= static_cast<uint8_t>(task); }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+  void request_links_() {
+    if (this->unlinked_buttons_ != 0)
+      this->request_(Task::TASK_LINK);
+  }
+#endif
   Task next_task_() const {
     const uint8_t most_urgent = this->requested_ & -this->requested_;  // The lowest bit
     return this->requested_ != 0 && !this->verified_ ? Task::TASK_COUNTER : static_cast<Task>(most_urgent);
@@ -86,9 +89,9 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   uint32_t unverified_counter_{0};  // Of the last press that came before the device was verified
   uint32_t unverified_at_{0};
-#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   uint32_t press_at_{0};
 #endif
   const uint16_t type_;  // Of the model, which the device sends when it asks to be paired
@@ -97,12 +100,12 @@ class Device final {
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-  std::array<uint8_t, 8> presses_{};  // Those of the last presses, the newest first
-  uint8_t press_count_{0};
-#endif
+  std::array<uint8_t, 8> presses_{};           // Those of the last presses, the newest first
   std::array<uint8_t, 3> unverified_press_{};  // Kept until the counter is known. All 0 if there is none.
-  uint8_t buttons_{0};                         // One bit for each channel
+  uint8_t press_count_{0};
+  uint8_t buttons_{0};  // One bit for each channel
   uint8_t unlinked_buttons_{0};
+#endif
   uint8_t failures_{0};
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
@@ -160,7 +163,9 @@ class HomematicIP final : public Component {
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, uint32_t now);
   void handle_message_(Device &device, const Frame &frame, uint32_t now);
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void log_ignored_press_(const Device &device);
+#endif
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
 
