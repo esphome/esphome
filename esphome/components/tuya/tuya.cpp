@@ -128,7 +128,7 @@ void Tuya::set_numeric_datapoint_value_(uint8_t datapoint_id, TuyaDatapointType 
   ESP_LOGD(TAG, "Setting datapoint %u to %" PRIu32, datapoint_id, value);
   const TuyaDatapoint *datapoint = this->get_datapoint_(datapoint_id);
   if (datapoint == nullptr) {
-    ESP_LOGW(TAG, "Setting unknown datapoint %u", datapoint_id);
+    this->log_unknown_datapoint_(datapoint_id);
   } else if (datapoint->type != datapoint_type) {
     ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
     return;
@@ -161,7 +161,7 @@ void Tuya::set_raw_datapoint_value_(uint8_t datapoint_id, const std::vector<uint
   ESP_LOGD(TAG, "Setting datapoint %u to %s", datapoint_id, format_hex_pretty_to(hex_buf, value.data(), value.size()));
   const TuyaDatapoint *datapoint = this->get_datapoint_(datapoint_id);
   if (datapoint == nullptr) {
-    ESP_LOGW(TAG, "Setting unknown datapoint %u", datapoint_id);
+    this->log_unknown_datapoint_(datapoint_id);
   } else if (datapoint->type != TuyaDatapointType::RAW) {
     ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
     return;
@@ -177,7 +177,7 @@ void Tuya::set_string_datapoint_value_(uint8_t datapoint_id, const char *value, 
   ESP_LOGD(TAG, "Setting datapoint %u to %s", datapoint_id, value);
   const TuyaDatapoint *datapoint = this->get_datapoint_(datapoint_id);
   if (datapoint == nullptr) {
-    ESP_LOGW(TAG, "Setting unknown datapoint %u", datapoint_id);
+    this->log_unknown_datapoint_(datapoint_id);
   } else if (datapoint->type != TuyaDatapointType::STRING) {
     ESP_LOGE(TAG, "Attempt to set datapoint %u with incorrect type", datapoint_id);
     return;
@@ -207,7 +207,7 @@ void Tuya::register_listener_(uint8_t datapoint_id, Callback<void(const TuyaData
 
 void Tuya::log_unknown_datapoint_(uint8_t datapoint_id) const {
   if (this->expects_mcu_reports()) {
-    ESP_LOGW(TAG, "Setting unknown datapoint %u", datapoint_id);
+    this->log_unknown_datapoint_(datapoint_id);
   } else {
     ESP_LOGV(TAG, "Setting datapoint %u without MCU report", datapoint_id);
   }
