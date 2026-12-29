@@ -437,8 +437,8 @@ void Nextion::handle_display_restart_() {
 #ifdef USE_NEXTION_COMMAND_SPACING
     // Commands that still wait are kept, except sleep=1: it would go out before dim and thup, and a sleeping display
     // does not run those
-    const std::string &pending = (*it)->pending_command;
-    if (!pending.empty() && pending != "sleep=1") {
+    const NextionQueue *nb = *it;
+    if (nb != nullptr && !nb->pending_command.empty() && nb->pending_command != "sleep=1") {
       ++it;
       continue;
     }
@@ -560,7 +560,7 @@ bool Nextion::must_wait_for_waveform_() {
 
   // The addt can wait in the display's buffer behind commands it is still answering. With a spacing above 0, the
   // commands sent before it get their MAX_COMMAND_ANSWER_WAIT_MS, and nothing went out after it.
-  if (this->spacing_enabled_() && !this->nextion_queue_.empty() &&
+  if (this->spacing_enabled_() && !this->nextion_queue_.empty() && this->nextion_queue_.front() != nullptr &&
       this->nextion_queue_.front()->pending_command.empty())
     return true;
   NextionQueue *nb = this->waveform_queue_.front();
@@ -614,7 +614,7 @@ bool Nextion::is_front_answer_lost_(uint32_t now) const {
     return false;
   // Only a sent entry can have lost its answer; one still waiting goes out first, in order
   const NextionQueue *oldest = this->nextion_queue_.front();
-  return oldest->pending_command.empty() && now - oldest->queue_time >= MAX_COMMAND_ANSWER_WAIT_MS;
+  return oldest != nullptr && oldest->pending_command.empty() && now - oldest->queue_time >= MAX_COMMAND_ANSWER_WAIT_MS;
 }
 
 void Nextion::drop_lost_commands_() {
@@ -668,6 +668,9 @@ void Nextion::plan_pacer_wake_(uint32_t wait_ms) {
   this->connection_state_.pacer_wake_planned_ = true;
   this->set_timeout(wait_ms, [this]() {
     this->connection_state_.pacer_wake_planned_ = false;
+    // As in loop(), a TFT upload has the UART for itself. A wake-up is only planned once the display is connected.
+    if (this->connection_state_.is_updating_)
+      return;
     // As loop() does: answers that came meanwhile and expired entries are handled before anything is sent
     this->read_answers_and_purge_();
     this->process_pending_in_queue_();
@@ -710,18 +713,23 @@ bool Nextion::remove_from_q_(bool report_empty) {
 }
 
 Nextion::QueueIterator Nextion::erase_queue_entry_(QueueIterator it) {
-  if (is_sleep_wake_command((*it)->component))
-    this->is_sleeping_ = false;
-  this->release_queue_entry_(*it);
+  NextionQueue *nb = *it;
+  if (nb != nullptr) {
+    if (nb->component != nullptr && is_sleep_wake_command(nb->component))
+      this->is_sleeping_ = false;
+    this->release_queue_entry_(nb);
+  }
   return this->nextion_queue_.erase(it);
 }
 
 Nextion::QueueIterator Nextion::drop_queue_entry_(QueueIterator it, size_t &unanswered_setup) {
-  const NextionComponentBase *component = (*it)->component;
-  ESP_LOGV(TAG, "Remove '%s':'%s'", LOG_STR_ARG(component->get_queue_type_string()),
-           component->get_variable_name().c_str());
-  if (component->is_setup_command())
-    unanswered_setup++;
+  const NextionQueue *nb = *it;
+  if (nb != nullptr && nb->component != nullptr) {
+    ESP_LOGV(TAG, "Remove '%s':'%s'", LOG_STR_ARG(nb->component->get_queue_type_string()),
+             nb->component->get_variable_name().c_str());
+    if (nb->component->is_setup_command())
+      unanswered_setup++;
+  }
   return this->erase_queue_entry_(it);
 }
 
@@ -1252,9 +1260,10 @@ void Nextion::purge_stale_queue_entries_() {
     size_t unsent = 0;
 #endif  // USE_NEXTION_COMMAND_SPACING
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
-      if (ms - (*it)->queue_time > this->max_q_age_ms_) {
+      const NextionQueue *nb = *it;
+      if (nb == nullptr || ms - nb->queue_time > this->max_q_age_ms_) {
 #ifdef USE_NEXTION_COMMAND_SPACING
-        if (!(*it)->pending_command.empty())
+        if (nb != nullptr && !nb->pending_command.empty())
           unsent++;
 #endif  // USE_NEXTION_COMMAND_SPACING
         // Setup commands count also after a display restart, when they are sent again
