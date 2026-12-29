@@ -835,6 +835,13 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
 
+    # esp_bluedroid_disable() with a link up takes 5 s and leaks about 1 KB (see bluedroid_dm_disable.c);
+    # every ESP-IDF release so far. Private headers, as above.
+    if idf_private_headers_supported():
+        cg.add_define("USE_ESP32_BLE_BLUEDROID_DM_DISABLE")
+        _wrap_bluedroid_symbols("bta_sys_hw_register", "bta_dm_sm_disable")
+        add_src_cmake(bluedroid_headers_cmake("bluedroid_dm_disable.c"))
+
     # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link
     # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
     if _has_gatt_client(CORE.config):
@@ -950,6 +957,7 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "bluedroid_bond_keys.c": "USE_ESP32_BLE_BLUEDROID_BOND_KEYS",
         "bluedroid_gattc_queue.c": "USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE",
         "bluedroid_gattc_order.cpp": "USE_ESP32_BLE_GATTC_HANDLE_ORDER",
+        "bluedroid_dm_disable.c": "USE_ESP32_BLE_BLUEDROID_DM_DISABLE",
         "bluedroid_conn_fail_handle.cpp": "USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE",
     }
 )
