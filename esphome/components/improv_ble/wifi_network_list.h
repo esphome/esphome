@@ -1,5 +1,9 @@
 #pragma once
 
+#include "esphome/core/defines.h"
+
+#if defined(USE_ESP32) || defined(USE_HOST)
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -148,3 +152,5 @@ class WiFiListRequest {
 };
 
 }  // namespace esphome::improv_ble
+
+#endif
