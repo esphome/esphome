@@ -44,4 +44,39 @@ TEST(SEN5XDeviceStatusTest, OtherBitsAreNotFaults) {
   EXPECT_FALSE(f.chip.status_has_warning());
 }
 
+// An update_interval shorter than the sequence: the next update arrives while the measurement read is pending
+TEST(SEN5XDeviceStatusTest, UpdateDuringAnUpdateIsSkipped) {
+  Fixture f;
+  f.run_setup();
+  f.chip.update();
+  delay(20);
+  App.scheduler.call(millis());  // reads the status, asks for the measurement
+  const size_t writes = f.bus.writes.size();
+  f.chip.update();
+  EXPECT_EQ(f.bus.writes.size(), writes);
+  delay(20);
+  App.scheduler.call(millis());
+  EXPECT_FALSE(f.chip.status_has_warning());
+  // Leave nothing scheduled behind, also when the expectations above fail
+  delay(20);
+  App.scheduler.call(millis());
+}
+
+// However a transfer fails, the next update runs again
+TEST(SEN5XDeviceStatusTest, FailedTransferDoesNotBlockLaterUpdates) {
+  Fixture f;
+  f.run_setup();
+  for (const uint16_t cmd : {0xD206, 0x03C4}) {
+    for (uint16_t *fail : {&f.bus.fail_write, &f.bus.fail_read}) {
+      *fail = cmd;
+      run_update(f);
+      *fail = 0xFFFF;
+      f.bus.writes.clear();
+      run_update(f);
+      EXPECT_EQ(f.bus.writes.size(), 2u) << "after a failure of command " << cmd;
+      EXPECT_FALSE(f.chip.status_has_warning());
+    }
+  }
+}
+
 }  // namespace esphome::sen5x::testing

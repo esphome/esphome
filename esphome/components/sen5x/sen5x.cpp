@@ -261,9 +261,11 @@ void SEN5XComponent::dump_config() {
 }
 
 void SEN5XComponent::update() {
-  if (!this->initialized_) {
+  // A status command sent while a read is pending would replace the data that read expects
+  if (!this->initialized_ || this->busy_) {
     return;
   }
+  this->busy_ = true;
 
   // The status is read first; a failure here does not hold back the measurement
   if (!this->write_command(SEN5X_CMD_READ_DEVICE_STATUS)) {
@@ -322,6 +324,7 @@ void SEN5XComponent::read_measurement_() {
   if (!this->write_command(SEN5X_CMD_READ_MEASUREMENT)) {
     this->status_set_warning();
     ESP_LOGD(TAG, "Write error: read measurement (%d)", this->last_error_);
+    this->busy_ = false;
     return;
   }
   this->set_timeout(20, [this]() {
@@ -330,6 +333,7 @@ void SEN5XComponent::read_measurement_() {
     if (!this->read_data(measurements, 8)) {
       this->status_set_warning();
       ESP_LOGD(TAG, "Read data error (%d)", this->last_error_);
+      this->busy_ = false;
       return;
     }
 
@@ -379,8 +383,10 @@ void SEN5XComponent::read_measurement_() {
       if (!this->write_command(SEN5X_CMD_VOC_ALGORITHM_STATE)) {
         this->status_set_warning();
         ESP_LOGW(TAG, ESP_LOG_MSG_COMM_FAIL);
+        this->busy_ = false;
       } else {
         this->set_timeout(20, [this]() {
+          this->busy_ = false;
           if (!this->read_data(this->voc_baseline_state_, 4)) {
             this->status_set_warning();
             ESP_LOGW(TAG, ESP_LOG_MSG_COMM_FAIL);
@@ -396,6 +402,7 @@ void SEN5XComponent::read_measurement_() {
     }
 #endif
     this->finish_update_();
+    this->busy_ = false;
   });
 }
 
