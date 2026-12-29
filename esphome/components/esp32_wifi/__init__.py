@@ -62,7 +62,7 @@ endif()
 
 def _use_flash_nvs_table() -> None:
     """Let the Wi-Fi driver read its settings table of more than 4 kB from flash instead of keeping it in RAM."""
-    library = CHECKED_LIBRARIES.get(idf_version(), {}).get(get_esp32_variant())
+    library = CHECKED_LIBRARIES.get(str(idf_version()), {}).get(get_esp32_variant())
     if not CORE.using_toolchain_esp_idf or library is None:
         return
     script = Path(__file__).parent / "make_nvs_table.py"

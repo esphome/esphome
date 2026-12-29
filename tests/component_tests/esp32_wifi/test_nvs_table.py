@@ -23,12 +23,13 @@ ESPNOW = "espnow:\n  channel: 1\n"
 def test_every_wifi_chip_is_listed() -> None:
     """A chip that is left out would silently keep the table in RAM."""
     chips = {variant for variant in VARIANTS if variant_has_wifi(variant)}
-    assert set(esp32_wifi.CHECKED_LIBRARIES[max(esp32_wifi.CHECKED_LIBRARIES)]) == chips
+    newest = max(esp32_wifi.CHECKED_LIBRARIES, key=cv.Version.parse)
+    assert set(esp32_wifi.CHECKED_LIBRARIES[newest]) == chips
 
 
 def test_recommended_idf_is_listed() -> None:
     """A new recommended ESP-IDF version would silently keep the table in RAM."""
-    version = ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
+    version = str(ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"])
     assert version in esp32_wifi.CHECKED_LIBRARIES, (
         f"run script/check_esp32_wifi_libraries.py {version}"
     )
@@ -87,11 +88,7 @@ def test_table_used(
     script = Path(esp32_wifi.__file__).parent / "make_nvs_table.py"
     assert all(f'"{script.as_posix()}"' in block for block in blocks)
     # The library of another ESP-IDF source with the same version number is refused
-    library = (
-        esp32_wifi.CHECKED_LIBRARIES[cv.Version(6, 1, 1)][variant.upper()]
-        if used
-        else ""
-    )
+    library = esp32_wifi.CHECKED_LIBRARIES["6.1.1"][variant.upper()] if used else ""
     assert all(f'STREQUAL "{library}"' in block for block in blocks)
 
 
