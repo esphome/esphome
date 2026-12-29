@@ -743,6 +743,14 @@ void WiFiComponent::s_wifi_scan_done_callback(void *arg, STATUS status) {
   global_wifi_component->wifi_scan_done_callback_(arg, status);
 }
 
+// A 32 character SSID fills bss_info::ssid and has no terminator there
+static const char *copy_ssid(const bss_info &bss, std::span<char, SSID_BUFFER_SIZE> buffer) {
+  const size_t len = std::min<size_t>(bss.ssid_len, sizeof(bss.ssid));
+  memcpy(buffer.data(), bss.ssid, len);
+  buffer[len] = '\0';
+  return buffer.data();
+}
+
 void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
   // Compiles to nothing here; kept so every scan_result_ mutation holds the lock
   ScanResultsLock lock(this);
@@ -763,9 +771,10 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
   // First pass: count matching networks (linked list is non-destructive)
   size_t total = 0;
   size_t count = 0;
+  char ssid_buf[SSID_BUFFER_SIZE];
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
     total++;
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
+    const char *ssid_cstr = copy_ssid(*it, ssid_buf);
     if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
       count++;
     }
@@ -779,7 +788,7 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
 
   // Second pass: store matching networks
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
+    const char *ssid_cstr = copy_ssid(*it, ssid_buf);
     if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
       this->scan_result_.emplace_back(
           bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid_cstr,
