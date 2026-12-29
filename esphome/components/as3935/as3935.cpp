@@ -172,7 +172,8 @@ void AS3935Component::write_div_ratio(uint8_t div_ratio) {
 // It's possible to add up to 120pF in steps of 8pF to the antenna.
 void AS3935Component::write_capacitance(uint8_t capacitance) {
   ESP_LOGV(TAG, "Setting tune cap to %d pF", capacitance * 8);
-  this->write_register(FREQ_DISP_IRQ, CAP_MASK, capacitance, 0);
+  // Clear the old TUN_CAP value as well as the oscillator display bits
+  this->write_register(FREQ_DISP_IRQ, OSC_MASK | TUN_CAP_MASK, capacitance, 0);
 }
 
 // REG0x03, bits [3:0], manufacturer default: 0.
