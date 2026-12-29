@@ -460,9 +460,11 @@ def _validate_custom_attribute(config: ConfigType) -> ConfigType:
                 f"{CONF_REPORT} can only be used together with {CONF_ACCESS} or {CONF_ID}",
                 path=[CONF_REPORT],
             )
-    if (length := config.get(CONF_MAX_LENGTH)) and config[CONF_TYPE] != "STRING":
+    if (length := config.get(CONF_MAX_LENGTH)) and (
+        config[CONF_TYPE] != "STRING" or CONF_ID not in config
+    ):
         raise cv.Invalid(
-            f"{CONF_MAX_LENGTH} can only be used together with type 'string'",
+            f"{CONF_MAX_LENGTH} can only be used together with {CONF_ID} and type 'string'",
             path=[CONF_MAX_LENGTH],
         )
     if (
@@ -783,12 +785,12 @@ async def zigbee_set_attr_to_code(config, action_id, template_arg, args):
             if attr_type == "STRING":
                 if (length := len(value.encode("utf-8"))) > 254:
                     raise cv.Invalid(
-                        "String attributes must not exceed 254 UTF-8 bytes",
+                        f"String attributes must not exceed 254 UTF-8 bytes in attribute {attr[CONF_ATTRIBUTE_ID]}",
                         path=[CONF_VALUE],
                     )
                 if length > (max_len := attr.get(CONF_MAX_LENGTH, 254)):
                     raise cv.Invalid(
-                        f"'{value}' does not fit in string length '{max_len}' defined by {CONF_MAX_LENGTH}",
+                        f"'{value}' does not fit in string length '{max_len}' defined by {CONF_MAX_LENGTH} in attribute {attr[CONF_ATTRIBUTE_ID]}",
                         path=[CONF_VALUE],
                     )
         except voluptuous.error.Invalid as e:

@@ -368,6 +368,7 @@ void ZigbeeComponent::add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint
   } else {
     ESP_LOGE(TAG, "Endpoint %u: Cluster 0x%04X with role %u could not be added (error: %u)", endpoint_id, cluster_id,
              role, ret);
+    this->status_set_error(LOG_STR("Could not add cluster"));
   }
 }
 

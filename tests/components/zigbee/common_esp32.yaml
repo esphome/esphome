@@ -21,13 +21,16 @@ binary_sensor:
         - zigbee.report
         - zigbee.set_attr:
             id: zb_str_attr
-            value: |-
-               return x ? "on" : "off";
+            value: "test string"
         - zigbee.set_attr:
             id: zb_int_attr
             value: 5
     on_state:
       then:
+        - zigbee.set_attr:
+            id: zb_str_attr
+            value: !lambda |-
+               return x ? "on" : "off";
         - zigbee.set_attr:
             id: zb_int_attr
             value: !lambda "return x ? 1 : 0;"
