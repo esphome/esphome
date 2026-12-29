@@ -252,6 +252,8 @@ bool UVCCamera::open_stream_(uint8_t address, uint8_t index) {
       // The other cameras of this device are not tried while it streams; it is unplugged when the stream ends
       this->connected_cameras_[address / ADDRESSES_PER_WORD].fetch_and(
           ~(((1UL << MAX_CAMERAS_PER_DEVICE) - 1) << ((address % ADDRESSES_PER_WORD) * MAX_CAMERAS_PER_DEVICE)));
+      // A failure of an earlier attempt that the main loop has not logged yet
+      this->open_error_.store(ESP_OK);
       this->state_.store(StreamState::STREAM_STATE_STREAMING);
       ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from camera %u at address %u", this->width_, this->height_,
                this->framerate_, index, address);
