@@ -36,7 +36,7 @@ workflows:
         - 'actions/upload-artifact@v7.0.2'
         - 'astral-sh/setup-uv@v10.4.2'
         - 'awalsh128/cache-apt-pkgs-action@v1.6.3'
-        - 'codecov/codecov-action@v7.1.1'
+        - 'codecov/codecov-action@v7.2.0'
         - 'codspeedhq/action@v5.8.3'
         - 'j178/prek-action@v3.1.3'
         - 'pre-commit-ci/lite-action@v1.2.0'
@@ -182,9 +182,9 @@ dependencies:
         uses:
             - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
             - 'actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f'
-    'codecov/codecov-action@v7.1.1':
-        ref: 'v7.1.1'
-        commit: 'sha1-303a32d7a59b442fa8d48b6a1cc6825c09c847a5'
+    'codecov/codecov-action@v7.2.0':
+        ref: 'v7.2.0'
+        commit: 'sha1-84b928902c8a96b3233d9019a0c1384c2a593d32'
         owner_id: 8226205
         repo_id: 200299178
         uses:

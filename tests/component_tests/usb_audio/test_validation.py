@@ -18,7 +18,7 @@ from esphome.const import (
     CONF_SAMPLE_RATE,
     PlatformFramework,
 )
-from esphome.core import CORE, ID
+from esphome.core import ID
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -129,4 +129,5 @@ def test_platforms_request_usb_fifo_space(
     set_core_config(PlatformFramework.ESP32_IDF)
     usb_audio.request_speaker_fifo(_stream(48000, 2, 16, 6400))
     usb_audio.request_microphone_fifo(_stream(16000, 1, 16, 6400))
-    assert CORE.data[usb_host.DOMAIN][usb_host.KEY_PERIODIC_FIFO] == [34, 196]
+    data = usb_host._get_data()
+    assert (data.periodic_fifo_in, data.periodic_fifo_out) == (34, 196)

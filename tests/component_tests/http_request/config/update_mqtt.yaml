@@ -1,0 +1,5 @@
+packages:
+  base: !include update_base.yaml
+
+mqtt:
+  broker: 192.168.1.2

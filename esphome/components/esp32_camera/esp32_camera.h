@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <type_traits>
 #include <esp_camera.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -15,10 +16,34 @@
 #ifdef USE_I2C
 #include "esphome/components/i2c/i2c_bus.h"
 #endif  // USE_I2C
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+#include "esphome/components/select/select.h"
+#endif
 
 namespace esphome::esp32_camera {
 
 class ESP32Camera;
+
+#ifdef USE_ESP32_CAMERA_INITIAL_STATE
+/// Gives the switch, number and select entities their start states; generated from their configuration
+void publish_initial_states();
+
+/// Publish the start state of a number or select, unless an earlier on_boot action already set one
+template<typename E, typename T> void publish_initial_state(E *entity, T state) {
+  if (!entity->has_state())
+    entity->publish_state(state);
+}
+
+/// Drive a switch to its restored state, or \p state without one, unless an earlier on_boot action already set
+/// one. get_initial_state() still opens the saved state then, so a RESTORE_* mode saves later changes.
+template<typename S> void restore_initial_state(S *entity, bool state) {
+  if (!entity->has_state()) {
+    entity->restore(state);
+  } else {
+    entity->get_initial_state();
+  }
+}
+#endif
 
 // Each value is the driver's framesize_t, so set_frame_size() only casts it.
 enum ESP32CameraFrameSize {
@@ -130,36 +155,20 @@ enum class CaptureState : uint8_t {
 #endif  // USE_ESP32_CAMERA_CAPTURE
 
 /* ---------------- CameraImage class ---------------- */
-class ESP32CameraImage : public camera::CameraImage {
+class ESP32CameraImage : public camera::RequestedImage {
  public:
   ESP32CameraImage(camera_fb_t *buffer, uint8_t requester);
   camera_fb_t *get_raw_buffer();
   uint8_t *get_data_buffer() override;
   size_t get_data_length() override;
-  bool was_requested_by(camera::CameraRequester requester) const override;
 
  protected:
   camera_fb_t *buffer_;
-  uint8_t requesters_;
 };
 
 struct CameraImageData {
   uint8_t *data;
   size_t length;
-};
-
-/* ---------------- CameraImageReader class ---------------- */
-class ESP32CameraImageReader : public camera::CameraImageReader {
- public:
-  void set_image(std::shared_ptr<camera::CameraImage> image) override;
-  size_t available() const override;
-  uint8_t *peek_data_buffer() override;
-  void consume_data(size_t consumed) override;
-  void return_image() override;
-
- protected:
-  std::shared_ptr<ESP32CameraImage> image_;
-  size_t offset_{0};
 };
 
 /* ---------------- ESP32Camera class ---------------- */
@@ -229,6 +238,20 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+  /// Shows the resolution the driver runs at after each start, which can be smaller than the one asked for
+  SUB_SELECT(resolution)
+#endif
+  /// Call a setter, then send the settings to the sensor: what the switch, number and select entities do.
+  /// Their ranges and options only hold values the setters accept.
+  template<typename R, typename T> void apply_setting(R (ESP32Camera::*setter)(T), std::type_identity_t<T> value) {
+    (this->*setter)(value);
+    this->update_camera_parameters();
+  }
+#ifdef USE_ESP32_CAMERA_FORMAT_CONVERSION
+  /// Let the ESP32-S3 camera hardware convert the YUV422 the sensor sends
+  void set_format_conversion(camera_conv_mode_t conversion) { this->config_.conv_mode = conversion; }
+#endif
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   /// Run one autofocus cycle (OV5640 only). False when the sensor has no autofocus, the camera driver is not
   /// running, the autofocus firmware fails to load, or the focus fails or does not settle in time.
@@ -279,7 +302,7 @@ class ESP32Camera final : public camera::Camera {
 
   /// Add a listener to receive camera events
   void add_listener(camera::CameraListener *listener) override { this->listeners_.push_back(listener); }
-  camera::CameraImageReader *create_image_reader() override;
+  camera::CameraImageReader *create_image_reader() override { return new camera::SharedImageReader(); }  // NOLINT
 
  protected:
   /* internal methods */

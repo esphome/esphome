@@ -37,6 +37,9 @@ static constexpr bool AF_CONTINUOUS = false;
 static constexpr uint32_t AF_TIMEOUT_MS = ESP32_CAMERA_AF_TIMEOUT_MS;
 #endif  // USE_ESP32_CAMERA_AUTOFOCUS
 
+// The resolution select's options are the driver's sizes in this order, the option index is the framesize_t
+static_assert(FRAMESIZE_INVALID == 25);
+
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS
 static constexpr int8_t SENSOR_OPTION_UNSET = INT8_MIN;
 
@@ -88,6 +91,11 @@ void ESP32Camera::setup() {
   /* initialize time to now */
   this->last_update_ = millis();
 
+#ifdef USE_ESP32_CAMERA_INITIAL_STATE
+  // The entities' start states, restored switch states included, are sent to the sensor below
+  publish_initial_states();
+#endif
+
   /* initialize camera */
   if (!this->start_driver_(false)) {
     this->mark_failed();
@@ -126,6 +134,10 @@ void ESP32Camera::dump_config() {
   const resolution_info_t &res = resolution[this->config_.frame_size];
   ESP_LOGCONFIG(TAG, "  Resolution: %ux%u", res.width, res.height);
   ESP_LOGCONFIG(TAG, "  Pixel Format: %s", pixel_format_to_str(this->config_.pixel_format));
+#ifdef USE_ESP32_CAMERA_FORMAT_CONVERSION
+  // The define is only set for the one conversion there is
+  ESP_LOGCONFIG(TAG, "  Hardware Conversion: YUV422 to RGB565");
+#endif
 #ifdef USE_ESP32_CAMERA_CAPTURE
   ESP_LOGCONFIG(TAG, "  Capture Delay: %u ms", this->capture_delay_);
 #endif
@@ -446,7 +458,6 @@ void ESP32Camera::stop_stream(camera::CameraRequester requester) {
   this->stream_requesters_ &= ~(1U << requester);
 }
 void ESP32Camera::request_image(camera::CameraRequester requester) { this->single_requesters_ |= (1U << requester); }
-camera::CameraImageReader *ESP32Camera::create_image_reader() { return new ESP32CameraImageReader; }
 void ESP32Camera::update_camera_parameters() {
   // A failed setup() is final, a restart is already on its way and ends by applying everything
   if (this->is_failed() || this->driver_restart_pending_)
@@ -497,6 +508,10 @@ void ESP32Camera::update_camera_parameters() {
       ESP_LOGW(TAG, "The sensor rejected '%s'", SENSOR_OPTION_SETTERS[i].name);
     }
   }
+  // The OV5640 'awb_gain' setter resets the mode to auto. Only a preset is set again: the GC0308's auto mode
+  // turns AWB back on.
+  if (this->wb_mode_ != ESP32_WB_MODE_AUTO)
+    s->set_wb_mode(s, (int) this->wb_mode_);
 #endif
   /* update test pattern */
   s->set_colorbar(s, this->test_pattern_);
@@ -531,10 +546,16 @@ bool ESP32Camera::start_driver_(bool restart) {
     return false;
   }
   this->init_error_ = ESP_OK;
-  if (sensor_t *s = esp_camera_sensor_get(); s != nullptr)
+  sensor_t *s = esp_camera_sensor_get();
+  if (s != nullptr)
     this->config_.frame_size = s->status.framesize;
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   this->init_autofocus_();
+#endif
+#ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
+  // Last, so an on_value automation already sees the new autofocus state and window
+  if (s != nullptr && s->status.framesize < FRAMESIZE_INVALID)
+    this->resolution_select_->publish_state(s->status.framesize);
 #endif
   return true;
 }
@@ -682,14 +703,14 @@ void ESP32Camera::restart_driver_step_() {
   xQueueReset(this->framebuffer_get_queue_);
   xQueueReset(this->framebuffer_return_queue_);
   this->driver_restart_pending_ = false;
-  if (!this->start_driver_(true)) {
-    this->status_set_error();
-    return;
-  }
 #ifdef USE_ESP32_CAMERA_WINDOW
   // The window is in pixels of the old frame size
   this->window_ = {};
 #endif
+  if (!this->start_driver_(true)) {
+    this->status_set_error();
+    return;
+  }
   this->update_camera_parameters();
   // A failed task start counts as a failed restart: the next update_camera_parameters() tries again
   if (!this->start_framebuffer_task_()) {
@@ -787,31 +808,13 @@ void ESP32Camera::framebuffer_task(void *pv) {
   vTaskDelete(nullptr);
 }
 
-/* ---------------- ESP32CameraImageReader class ----------- */
-void ESP32CameraImageReader::set_image(std::shared_ptr<camera::CameraImage> image) {
-  this->image_ = std::static_pointer_cast<ESP32CameraImage>(image);
-  this->offset_ = 0;
-}
-size_t ESP32CameraImageReader::available() const {
-  if (!this->image_)
-    return 0;
-
-  return this->image_->get_data_length() - this->offset_;
-}
-void ESP32CameraImageReader::return_image() { this->image_.reset(); }
-void ESP32CameraImageReader::consume_data(size_t consumed) { this->offset_ += consumed; }
-uint8_t *ESP32CameraImageReader::peek_data_buffer() { return this->image_->get_data_buffer() + this->offset_; }
-
 /* ---------------- ESP32CameraImage class ----------- */
 ESP32CameraImage::ESP32CameraImage(camera_fb_t *buffer, uint8_t requesters)
-    : buffer_(buffer), requesters_(requesters) {}
+    : RequestedImage(requesters), buffer_(buffer) {}
 
 camera_fb_t *ESP32CameraImage::get_raw_buffer() { return this->buffer_; }
 uint8_t *ESP32CameraImage::get_data_buffer() { return this->buffer_->buf; }
 size_t ESP32CameraImage::get_data_length() { return this->buffer_->len; }
-bool ESP32CameraImage::was_requested_by(camera::CameraRequester requester) const {
-  return (this->requesters_ & (1 << requester)) != 0;
-}
 
 }  // namespace esphome::esp32_camera
 

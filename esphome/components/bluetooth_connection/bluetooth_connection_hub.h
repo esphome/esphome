@@ -68,9 +68,11 @@ class BluetoothConnection final : public ble_device_base::GattClientListener {
   void disconnect();
   /// A connect request racing a scheduled teardown: true when the backend
   /// had not started closing - the in-flight open resumes and reports
-  /// connected. False once the teardown owns the link.
-  bool cancel_teardown() {
-    if (this->state_ == ClientState::DISCONNECTING && this->backend_->cancel_gatt_disconnect()) {
+  /// connected. False once the teardown owns the link, or when the request
+  /// wants another cache mode (the open was set up for the old one).
+  bool cancel_teardown(ConnectionType ct) {
+    if (this->state_ == ClientState::DISCONNECTING && ct == this->connection_type_ &&
+        this->backend_->cancel_gatt_disconnect()) {
       this->state_ = ClientState::CONNECTING;
       return true;
     }
