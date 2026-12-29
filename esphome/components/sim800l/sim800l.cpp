@@ -249,7 +249,8 @@ void Sim800LComponent::parse_cmd_(std::string message) {
           this->state_ = STATE_RECEIVED_USSD;  // No text, e.g. the network ended the session
           break;
         }
-        this->message_.assign(message, quote + 1, std::string::npos);
+        this->message_.clear();
+        this->message_.append(message, quote + 1);
         this->state_ = STATE_RECEIVE_USSD_TEXT;
       } else if (ussd_text) {
         if (this->message_.size() + 1 + message.size() > SIM800L_MAX_USSD_LENGTH) {
@@ -266,7 +267,7 @@ void Sim800LComponent::parse_cmd_(std::string message) {
         break;  // Closing quote not seen yet
       this->state_ = STATE_RECEIVED_USSD;
       // Not stored in ussd_: send_ussd() from a listener would overwrite the text the others receive
-      this->message_.resize(end);
+      this->message_.erase(end);
       this->ussd_received_callback_.call(this->message_);
       this->message_.clear();
       break;
