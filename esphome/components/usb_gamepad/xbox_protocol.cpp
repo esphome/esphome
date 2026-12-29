@@ -43,7 +43,7 @@ bool parse_xbox_360(const uint8_t *data, size_t length, GamepadState &state) {
     return false;
   state.buttons = map_buttons(data[2], BYTE_2) | map_buttons(data[3], BYTE_3);
   // 8 bits, scaled to the 10 bits of the later controllers
-  const auto trigger = [](uint8_t value) { return static_cast<int16_t>((value << 2) | (value >> 6)); };
+  const auto trigger = [](uint8_t value) { return static_cast<int16_t>(value * 1023 / 255); };
   state.axes = {read_i16(data + 6),   read_down(data + 8), read_i16(data + 10),
                 read_down(data + 12), trigger(data[4]),    trigger(data[5])};
   return true;

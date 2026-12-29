@@ -59,7 +59,7 @@ TEST(Xbox360, SticksAndTriggers) {
   EXPECT_EQ(axis(state, Axis::AXIS_RIGHT_X), -32768);
   EXPECT_EQ(axis(state, Axis::AXIS_RIGHT_Y), 32767);
   EXPECT_EQ(axis(state, Axis::AXIS_LEFT_TRIGGER), 1023);
-  EXPECT_EQ(axis(state, Axis::AXIS_RIGHT_TRIGGER), 514);
+  EXPECT_EQ(axis(state, Axis::AXIS_RIGHT_TRIGGER), 513);
 }
 
 TEST(Xbox360, IgnoresOtherReports) {
