@@ -413,17 +413,20 @@ def _download_http_models(config: ConfigType) -> ConfigType:
     return config
 
 
+_DUAL_CORE_VARIANTS = [
+    esp32.VARIANT_ESP32,
+    esp32.VARIANT_ESP32S3,
+    esp32.VARIANT_ESP32P4,
+    esp32.VARIANT_ESP32H4,
+    esp32.VARIANT_ESP32S31,
+]
+
+
 def _validate_task_core(config: ConfigType) -> ConfigType:
     if config[CONF_TASK_CORE] != 1:
         return config
     esp32.only_on_variant(
-        supported=[
-            esp32.VARIANT_ESP32,
-            esp32.VARIANT_ESP32S3,
-            esp32.VARIANT_ESP32P4,
-            esp32.VARIANT_ESP32H4,
-            esp32.VARIANT_ESP32S31,
-        ],
+        supported=_DUAL_CORE_VARIANTS,
         msg_prefix="micro_wake_word task_core: 1",
     )(config)
     if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
@@ -537,6 +540,21 @@ def _validate_playback_model(config: ConfigType) -> ConfigType:
     return config
 
 
+def _warn_playback_task_core(config: ConfigType) -> ConfigType:
+    # The loopback reference task runs on core 1
+    if (
+        CONF_PLAYBACK_REJECTION in config
+        and config[CONF_TASK_CORE] != 0
+        and esp32.get_esp32_variant() in _DUAL_CORE_VARIANTS
+        and not esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE")
+    ):
+        _LOGGER.warning(
+            "micro_wake_word playback_rejection: set task_core: 0, or the inference "
+            "task competes with the playback reference and drops its audio"
+        )
+    return config
+
+
 def _feature_step_size_validate(config: ConfigType) -> ConfigType:
     # The VAD model shares the audio frontend with the wake word models
     model_parameters_list = [*config[CONF_MODELS]]
@@ -582,6 +600,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
     ),
     _validate_task_core,
     _validate_playback_model,
+    _warn_playback_task_core,
     _feature_step_size_validate,
 )
 
@@ -625,6 +644,7 @@ async def to_code(config):
 
     # Default feature step size for runtime models
     feature_step_size = 10
+    rejection = config.get(CONF_PLAYBACK_REJECTION)
 
     for i, model_parameters in enumerate(config[CONF_MODELS]):
         model_config = model_parameters.get(CONF_MODEL)
@@ -660,15 +680,18 @@ async def to_code(config):
         else:
             # Only enable the first wake word by default. After first boot, the enable state is saved/loaded to the flash
             default_enabled = i == 0
-            wake_word_model = cg.new_Pvariable(
-                model_parameters[CONF_ID],
-                str(model_parameters[CONF_ID]),
+            model_args = (
                 prog_arr,
                 len(data),
                 quantized_probability_cutoff,
                 sliding_window_size,
                 manifest[KEY_WAKE_WORD],
                 manifest[KEY_MICRO][CONF_TENSOR_ARENA_SIZE],
+            )
+            wake_word_model = cg.new_Pvariable(
+                model_parameters[CONF_ID],
+                str(model_parameters[CONF_ID]),
+                *model_args,
                 default_enabled,
                 model_parameters[CONF_INTERNAL],
             )
@@ -677,7 +700,6 @@ async def to_code(config):
                 cg.add(wake_word_model.add_trained_language(lang))
 
             cg.add(var.add_wake_word_model(wake_word_model))
-            rejection = config.get(CONF_PLAYBACK_REJECTION)
             if rejection and rejection[CONF_MODEL] == model_parameters[CONF_ID]:
                 cg.add_define("USE_MICRO_WAKE_WORD_PLAYBACK")
                 playback_mic = await microphone.microphone_source_to_code(
@@ -685,12 +707,7 @@ async def to_code(config):
                 )
                 reference = WakeWordModel.new(
                     str(model_parameters[CONF_ID]) + "_playback",
-                    prog_arr,
-                    len(data),
-                    quantized_probability_cutoff,
-                    sliding_window_size,
-                    manifest[KEY_WAKE_WORD],
-                    manifest[KEY_MICRO][CONF_TENSOR_ARENA_SIZE],
+                    *model_args,
                     True,
                     True,
                 )
