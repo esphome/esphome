@@ -174,6 +174,14 @@ void ESP32BLE::setup() {
     return;
   }
 
+#if defined(USE_ESP32_VARIANT_ESP32) && !defined(CONFIG_BT_CONTROLLER_DISABLED)
+  // Frees the 15 KB reserved for Bluetooth Classic; ESP-IDF refuses once the controller is initialized
+  esp_err_t err = esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Releasing Bluetooth Classic memory failed: %s", esp_err_to_name(err));
+  }
+#endif
+
   this->state_ = BLE_COMPONENT_STATE_DISABLED;
 #ifdef USE_ESP32_BLE_SWITCH
   if (this->enabled_switch_ != nullptr) {
@@ -358,8 +366,6 @@ bool ESP32BLE::ble_setup_() {
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
   patch_terminate_until_acked();
 #endif
-
-  esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
 #else
   if (esp_hosted_connect_to_slave() != ESP_OK) {  // NOLINT
     ESP_LOGE(TAG, "Co-processor transport failed; BLE disabled");
