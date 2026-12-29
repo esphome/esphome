@@ -112,7 +112,7 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   container->client_.collectHeaders(header_keys, index);
 
   App.feed_wdt();
-  container->status_code = container->client_.sendRequest(method, body.c_str());
+  container->status_code = container->client_.sendRequest(method, (uint8_t *) body.data(), body.size());
   App.feed_wdt();
   if (container->status_code < 0) {
 #if defined(USE_ESP8266) && defined(USE_HTTP_REQUEST_ESP8266_HTTPS)
