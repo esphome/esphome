@@ -943,7 +943,7 @@ async def to_code(config):
         _request_network_slot(_NETWORKS_KEY)
     if networks:
         if len(networks) > 1:
-            # The ESP32 scan can filter one SSID in the driver; with several the whole list is kept
+            # The ESP32 scan can filter one SSID in the driver; with several the driver reports every AP
             cg.add_define("USE_WIFI_MULTI_SSID")
 
         def add_sta(ap: cg.MockObj, network: dict) -> None:
