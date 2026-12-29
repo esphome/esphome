@@ -1776,6 +1776,11 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
   this->retry_hidden_mode_ = RetryHiddenMode::SCAN_BASED;
 
   if (this->scan_result_.empty()) {
+    if (this->is_scan_driver_filtered_() && this->needs_full_scan_results_()) {
+      // The portal or provisioning started during the scan and has no networks to list yet
+      this->start_scanning();
+      return;
+    }
     ESP_LOGW(TAG, "No networks found");
     this->retry_connect();
     return;
