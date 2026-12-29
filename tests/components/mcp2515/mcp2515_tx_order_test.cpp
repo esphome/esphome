@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "esphome/components/mcp2515/mcp2515.h"
+#include "esphome/core/application.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::mcp2515::testing {
 
@@ -98,6 +100,25 @@ class ChipHardware {
     return this->chip.send_data(can_id, false, false, data, sizeof(data));
   }
 
+  // Queue a frame in the given hardware RX buffer, as the chip itself does while receiving.
+  void receive(uint32_t can_id, RXBn rxbn) {
+    const MCP2515::RxBnRegs *rxb = &MCP2515::RXB[rxbn];
+    const uint16_t base = rxb->SIDH;
+    this->regs[base + MCP_SIDH] = (can_id >> 3) & 0xFF;
+    this->regs[base + MCP_SIDL] = (can_id & 0x07) << 5;  // standard id, no EXIDE
+    this->regs[base + MCP_EID8] = 0;
+    this->regs[base + MCP_EID0] = 0;
+    this->regs[base + MCP_DLC] = 1;
+    this->regs[base + MCP_DATA] = can_id & 0xFF;  // payload echoes the low id bits
+    this->regs[MCP_CANINTF] |= rxb->CANINTF_RXnIF;
+  }
+  // One main loop pass at the loop time in now
+  void loop() {
+    LoopBlockingGuard{nullptr, nullptr, this->now};  // sets the loop's cached time
+    this->chip.loop();
+  }
+
+  uint32_t now{1000};
   MCP2515 chip;
   spi::SPIComponent spi;
   TestPin cs, clk, mosi, miso;
@@ -109,7 +130,7 @@ class ChipHardware {
     if (this->instruction_ == INSTRUCTION_READ && this->pos_ >= 2)
       return this->regs[this->addr_++ & 0x7F];  // the address advances with each byte read
     if (this->instruction_ == INSTRUCTION_READ_STATUS && this->pos_ >= 1) {
-      uint8_t status = 0;  // TXnREQ in bits 2, 4 and 6; no receive flags
+      uint8_t status = this->regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF);  // RXnIF in bits 0 and 1
       for (int i = 0; i < N_TXBUFFERS; i++) {
         if (this->regs[MCP2515::TXB[i].CTRL] & TXB_TXREQ)
           status |= 1 << (2 + 2 * i);
@@ -172,9 +193,17 @@ class ChipHardware {
   bool selected_{false};
 };
 
+// Lets the fast loop lapse after a test, so the next one starts with the loop at its normal cadence.
+static void expect_fast_loop_released(ChipHardware &hw) {
+  hw.now += 1000;
+  hw.loop();
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+}
+
 class MCP2515TxOrder : public ::testing::Test {
  protected:
   void SetUp() override { ASSERT_FALSE(this->hw_.chip.is_failed()); }
+  void TearDown() override { expect_fast_loop_released(this->hw_); }
   void drain_() {
     while (this->hw_.transmit()) {
     }
@@ -224,6 +253,54 @@ TEST_F(MCP2515TxOrder, InterleavedSendsKeepTheOrder) {
   this->drain_();
   EXPECT_GT(accepted.size(), 500u);
   EXPECT_EQ(this->hw_.sent, accepted);
+}
+
+// The canbus loop delivers both queued frames, RXB0 before RXB1, and clears both receive flags.
+TEST_F(MCP2515TxOrder, ReceivesBothBuffers) {
+  std::vector<uint32_t> received;
+  this->hw_.chip.add_frame_callback([&](const canbus::CanFrame &frame) { received.push_back(frame.can_id); });
+  this->hw_.receive(0x201, RXB0);
+  this->hw_.receive(0x202, RXB1);
+  this->hw_.loop();
+  EXPECT_EQ(received, (std::vector<uint32_t>{0x201, 0x202}));
+  EXPECT_EQ(this->hw_.regs[MCP_CANINTF] & (CANINTF_RX0IF | CANINTF_RX1IF), 0);
+}
+
+// Classic CAN treats a DLC of 9 to 15 as 8 bytes. The frame is read and its receive flag cleared, so it does not
+// block every frame after it.
+TEST_F(MCP2515TxOrder, LongDlcFrameDoesNotStallReception) {
+  std::vector<canbus::CanFrame> received;
+  this->hw_.chip.add_frame_callback([&](const canbus::CanFrame &frame) { received.push_back(frame); });
+
+  this->hw_.receive(0x100, RXB0);
+  this->hw_.regs[MCP2515::RXB[RXB0].SIDH + MCP_DLC] = 9;
+  this->hw_.loop();
+  ASSERT_EQ(received.size(), 1u);
+  EXPECT_EQ(received[0].can_data_length_code, 9);
+  EXPECT_EQ(received[0].payload_length(), 8);
+
+  for (uint32_t id = 0x101; id < 0x101 + 99; id++) {
+    this->hw_.receive(id, RXB0);
+    this->hw_.loop();
+  }
+  ASSERT_EQ(received.size(), 100u);
+  for (uint32_t i = 1; i < received.size(); i++)
+    EXPECT_EQ(received[i].can_id, 0x100 + i);
+}
+
+// The loop runs continuously from the first frame until RX_DRAIN_IDLE_MS after the last one, so the two hardware
+// buffers are read faster than the default 16 ms loop interval.
+TEST_F(MCP2515TxOrder, FastLoopHeldAfterTheLastFrame) {
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+  this->hw_.receive(0x301, RXB0);
+  this->hw_.loop();
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  this->hw_.now += RX_DRAIN_IDLE_MS - 1;
+  this->hw_.loop();
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  this->hw_.now += 1;
+  this->hw_.loop();
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
 }
 
 }  // namespace esphome::mcp2515::testing

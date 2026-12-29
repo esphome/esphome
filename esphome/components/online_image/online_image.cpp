@@ -47,10 +47,18 @@ bool OnlineImage::validate_url_(const std::string &url) {
 }
 
 void OnlineImage::update() {
-  if (this->is_decoding()) {
-    ESP_LOGW(TAG, "Image already being updated.");
+  if (this->is_decoding() || this->requesting_) {
+    // A new URL is fetched once the image on its way is done, so the image shown ends up the one asked for last.
+    // Dropping that image instead would show nothing at all while the URL changes faster than one fetch takes.
+    this->update_pending_ = this->url_changed_;
+    if (this->update_pending_) {
+      ESP_LOGD(TAG, "URL changed during an update; fetching it next");
+    } else {
+      ESP_LOGD(TAG, "Image already being updated.");
+    }
     return;
   }
+  this->update_pending_ = false;
 
   if (!this->validate_url_(this->url_)) {
     ESP_LOGE(TAG, "Invalid URL: %s", this->url_.c_str());
@@ -88,15 +96,40 @@ void OnlineImage::update() {
     headers.push_back(http_request::Header{header.first, header.second.value()});
   }
 
-  this->downloader_ =
-      this->parent_->get(this->url_, headers, {ETAG_HEADER_NAME, LAST_MODIFIED_HEADER_NAME, CONTENT_TYPE_HEADER_NAME});
+  // Start the request without waiting for the response; get() would block here until the response headers arrive.
+  // If they are not in yet, loop() keeps polling, so the main loop runs while the server prepares the image.
+  this->downloader_ = this->parent_->begin(this->url_.c_str(), "GET", std::string(), headers,
+                                           {ETAG_HEADER_NAME, LAST_MODIFIED_HEADER_NAME, CONTENT_TYPE_HEADER_NAME},
+                                           this->parent_->get_timeout());
   if (this->downloader_ == nullptr) {
     ESP_LOGE(TAG, "Download failed.");
     this->end_connection_();
     this->download_error_callback_.call();
     return;
   }
+  this->url_changed_ = false;
+  this->requesting_ = true;
+  this->enable_loop();
+  // A platform without a non-blocking client already has the response: handle it now, as before.
+  this->poll_request_();
+}
 
+void OnlineImage::poll_request_() {
+  const auto progress = this->downloader_->poll();
+  if (progress == http_request::HttpRequestProgress::HTTP_REQUEST_PROGRESS_PENDING)
+    return;
+  this->requesting_ = false;
+  if (progress == http_request::HttpRequestProgress::HTTP_REQUEST_PROGRESS_FAILED) {
+    ESP_LOGE(TAG, "Download failed.");
+    this->end_connection_();
+    this->download_error_callback_.call();
+    return;
+  }
+  this->response_received_();
+}
+
+void OnlineImage::response_received_() {
+  runtime_image::ImageFormat format = this->get_format();
   int http_code = this->downloader_->status_code;
   if (http_code == HTTP_CODE_NOT_MODIFIED) {
     // Image hasn't changed on server. Skip download.
@@ -168,7 +201,17 @@ void OnlineImage::update() {
 }
 
 void OnlineImage::loop() {
+  if (this->requesting_) {
+    this->poll_request_();
+    return;
+  }
+
   if (!this->is_decoding()) {
+    if (this->update_pending_) {
+      // The URL changed while the last image was on its way: fetch the new one, outside that one's callbacks
+      this->update();
+      return;
+    }
     // Not decoding at the moment => nothing to do.
     this->disable_loop();
     return;
@@ -412,12 +455,15 @@ void OnlineImage::finish_download_() {
   ESP_LOGD(TAG, "Image fully downloaded, %zu bytes in %" PRIu32 " ms", this->downloader_->get_bytes_read(),
            millis() - this->start_time_);
 
-  // Only cache an image the decoder confirmed as complete; otherwise a cut-off image would be kept by 304 responses
-  if (decoder_finished) {
+  // Only cache an image the decoder confirmed as complete; otherwise a cut-off image would be kept by 304 responses.
+  // Nor one whose URL changed while it was on its way: the new URL's request must not get a 304 for this image.
+  if (decoder_finished && !this->url_changed_) {
     this->etag_ = this->downloader_->get_response_header(ETAG_HEADER_NAME);
     this->last_modified_ = this->downloader_->get_response_header(LAST_MODIFIED_HEADER_NAME);
   } else {
-    ESP_LOGW(TAG, "Decoder could not confirm the image is complete; not caching it");
+    if (!decoder_finished) {
+      ESP_LOGW(TAG, "Decoder could not confirm the image is complete; not caching it");
+    }
     this->etag_.clear();
     this->last_modified_.clear();
   }
@@ -438,9 +484,15 @@ void OnlineImage::end_connection_() {
     this->downloader_ = nullptr;
   }
   this->download_buffer_.reset();
+  this->requesting_ = false;
   this->streaming_ = false;
   this->stream_started_ = false;
-  this->disable_loop();
+  if (this->update_pending_) {
+    // loop() fetches the URL that was asked for while this download was busy
+    this->enable_loop();
+  } else {
+    this->disable_loop();
+  }
 }
 
 void OnlineImage::release() {
@@ -448,7 +500,8 @@ void OnlineImage::release() {
   this->etag_ = "";
   this->last_modified_ = "";
 
-  // End any active connection
+  // End any active connection, and forget a URL that was waiting for it
+  this->update_pending_ = false;
   this->end_connection_();
 
   // Call parent's release to free the image buffer
