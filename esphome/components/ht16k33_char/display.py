@@ -152,6 +152,8 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.add_secondary_display(conf[CONF_ADDRESS]))
 
     if config.get(CONF_ADD_CHARACTERS, {}):
+        # Generate a glyph table. each added character is a single word in the table. The lower 16 bits are the unicode codepoint,
+        #  and the higher 16 bits define the segments to light. A zero ends the table.
         glyph_table = []
         for codepoint, segments in config.get(CONF_ADD_CHARACTERS, {}).items():
             if BOARDS[config[CONF_DEVICE]].is_flipped:
