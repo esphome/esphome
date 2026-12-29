@@ -9,7 +9,7 @@ namespace esphome::opentherm_boiler {
 
 ESPHOME_LOG_TAG(TAG, "opentherm_boiler.protocol");
 
-OpenTherm::OpenTherm(InternalGPIOPin *in_pin, InternalGPIOPin *out_pin, int32_t device_timeout)
+OpenTherm::OpenTherm(InternalGPIOPin *in_pin, InternalGPIOPin *out_pin)
     : in_pin_(in_pin),
       out_pin_(out_pin),
       mode_(OperationMode::IDLE),
@@ -17,9 +17,7 @@ OpenTherm::OpenTherm(InternalGPIOPin *in_pin, InternalGPIOPin *out_pin, int32_t 
       capture_(0),
       clock_(0),
       data_(0),
-      bit_pos_(0),
-      timeout_counter_(-1),
-      device_timeout_(device_timeout) {
+      bit_pos_(0) {
   this->isr_in_pin_ = in_pin->to_isr();
   this->isr_out_pin_ = out_pin->to_isr();
 }
@@ -36,7 +34,6 @@ bool OpenTherm::initialize() {
 
 void OpenTherm::listen() {
   this->stop_timer_();
-  this->timeout_counter_ = this->device_timeout_ * 5;  // timer_ ticks at 5 ticks/ms
 
   this->set_mode_(OperationMode::LISTEN);
   this->data_ = 0;
@@ -93,17 +90,9 @@ bool IRAM_ATTR OpenTherm::timer_isr(gptimer_handle_t timer, const gptimer_alarm_
   auto *arg = static_cast<OpenTherm *>(user_ctx);
   OperationMode const mode = arg->mode_.load(std::memory_order_relaxed);
   if (mode == OperationMode::LISTEN) {
-    if (arg->timeout_counter_ == 0) {
-      arg->set_mode_(OperationMode::ERROR_TIMEOUT);
-      arg->stop_timer_();
-      return false;
-    }
     bool const value = arg->isr_in_pin_.digital_read();
     if (value) {  // incoming data (rising signal)
       arg->read_();
-    }
-    if (arg->timeout_counter_ > 0) {
-      arg->timeout_counter_--;
     }
   } else if (mode == OperationMode::READ) {
     bool const value = arg->isr_in_pin_.digital_read();

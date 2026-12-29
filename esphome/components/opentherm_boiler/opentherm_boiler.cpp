@@ -6,9 +6,7 @@ namespace esphome::opentherm_boiler {
 ESPHOME_LOG_TAG(TAG, "opentherm_boiler");
 
 void OpenthermBoilerHub::setup() {
-  // Unlike a thermostat waiting for a reply, a boiler has no deadline of its own to wait for the
-  // next request, so a negative device_timeout tells the engine's listen() to never time out.
-  this->opentherm_ = std::make_unique<OpenTherm>(this->in_pin_, this->out_pin_, -1);
+  this->opentherm_ = std::make_unique<OpenTherm>(this->in_pin_, this->out_pin_);
   if (!this->opentherm_->initialize()) {
     this->mark_failed(LOG_STR("Failed to initialize OpenTherm bus"));
     return;

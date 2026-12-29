@@ -37,7 +37,6 @@ enum OperationMode {
   SENT = 5,   // all data written to output
 
   ERROR_PROTOCOL = 8,  // protocol error, can happen only during READ
-  ERROR_TIMEOUT = 9,   // timeout while waiting for a request, only during LISTEN
   ERROR_TIMER = 10,    // error operating the ESP32 timer
 };
 
@@ -108,16 +107,14 @@ struct OpenthermData {
  */
 class OpenTherm {
  public:
-  OpenTherm(InternalGPIOPin *in_pin, InternalGPIOPin *out_pin, int32_t device_timeout = 800);
+  OpenTherm(InternalGPIOPin *in_pin, InternalGPIOPin *out_pin);
 
   /// Set up pins and the timer.
   bool initialize();
 
   /**
    * Start listening for an OpenTherm data packet on the input pin. has_message() becomes true once a
-   * valid packet is captured. If device_timeout (from the constructor) is >= 0 and no packet arrives
-   * within that many milliseconds, is_error()/is_timeout() become true instead. A negative
-   * device_timeout means wait indefinitely.
+   * valid packet is captured. A boiler has no deadline for the next request, so this never times out.
    */
   void listen();
 
@@ -134,24 +131,16 @@ class OpenTherm {
   void stop();
 
   bool is_sent() { return this->get_mode() == OperationMode::SENT; }
-  bool is_idle() { return this->get_mode() == OperationMode::IDLE; }
   bool is_error() {
     OperationMode const mode = this->get_mode();
-    return mode == OperationMode::ERROR_TIMEOUT || mode == OperationMode::ERROR_PROTOCOL ||
-           mode == OperationMode::ERROR_TIMER;
+    return mode == OperationMode::ERROR_PROTOCOL || mode == OperationMode::ERROR_TIMER;
   }
-  bool is_timeout() { return this->get_mode() == OperationMode::ERROR_TIMEOUT; }
-  bool is_protocol_error() { return this->get_mode() == OperationMode::ERROR_PROTOCOL; }
   bool is_timer_error() { return this->get_mode() == OperationMode::ERROR_TIMER; }
-  bool is_active() {
-    OperationMode const mode = this->get_mode();
-    return mode == OperationMode::LISTEN || mode == OperationMode::READ || mode == OperationMode::WRITE;
-  }
 
   // Acquire pairs with set_mode_()'s release, so a frame the ISR finished is fully visible here.
   OperationMode get_mode() const { return this->mode_.load(std::memory_order_acquire); }
 
-  /// Why the last frame was rejected. Valid only while is_protocol_error() is true: the ISR stores it before the mode.
+  /// Why the last frame was rejected. Valid only in ERROR_PROTOCOL mode: the ISR stores it before the mode.
   ProtocolErrorType get_protocol_error() const { return this->error_type_; }
 
   void report_and_reset_timer_error();
@@ -181,8 +170,6 @@ class OpenTherm {
   uint8_t clock_;
   uint32_t data_;
   uint8_t bit_pos_;
-  int32_t timeout_counter_;  // <0 no timeout
-  int32_t device_timeout_;
 
   esp_err_t timer_error_ = ESP_OK;
   TimerErrorType timer_error_type_ = TimerErrorType::NO_TIMER_ERROR;
