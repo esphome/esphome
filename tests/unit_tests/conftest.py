@@ -132,6 +132,20 @@ def mock_run_ota() -> Generator[Mock]:
 
 
 @pytest.fixture
+def mock_run_web_server_ota() -> Generator[Mock]:
+    """Mock web_server_ota.run_ota for testing."""
+    with patch("esphome.web_server_ota.run_ota") as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_mqtt_get_ip() -> Generator[Mock]:
+    """Mock mqtt_get_ip for testing."""
+    with patch("esphome.__main__.mqtt_get_ip") as mock:
+        yield mock
+
+
+@pytest.fixture
 def mock_write_file_if_changed() -> Generator[Mock, None, None]:
     """Mock write_file_if_changed for storage_json."""
     with patch("esphome.storage_json.write_file_if_changed") as mock:
