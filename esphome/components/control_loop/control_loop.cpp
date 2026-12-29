@@ -18,11 +18,7 @@ static constexpr uint32_t MAX_MICROS_STEP_MS = 60000;
 static constexpr uint8_t VALID_TO_RECOVER = 2;
 
 // Indexed by LoopState.
-PROGMEM_STRING_TABLE(LoopStateStrings, "start", "auto", "fault", "unknown");
-
-static const LogString *loop_state_to_string(LoopState state) {
-  return LoopStateStrings::get_log_str(static_cast<uint8_t>(state));
-}
+PROGMEM_STRING_TABLE(LoopStateStrings, "start", "auto", "fault");
 
 void ControlLoop::setup() {
   if (!this->config_ok_) {
@@ -81,11 +77,9 @@ void ControlLoop::update() {
     u = this->method_->update(y, this->setpoint_, dt, fresh);
   } else {
     // START or FAULT: the controller follows what the actuator gets, for a bumpless return.
-    if (this->state_ == LoopState::LOOP_STATE_START) {
-      u = this->initial_output_;
-    } else {
-      u = std::isnan(this->failure_output_) ? this->output_value_ : this->failure_output_;
-    }
+    u = this->state_ == LoopState::LOOP_STATE_START ? this->initial_output_
+        : std::isnan(this->failure_output_)         ? this->output_value_
+                                                    : this->failure_output_;
     this->method_->track(y, this->setpoint_, u, dt, fresh);
   }
   this->write_output_(u);
@@ -125,7 +119,7 @@ void ControlLoop::enter_fault_(bool timed_out) {
 
 void ControlLoop::set_state_(LoopState state) {
   ESP_LOGI(TAG, "[%s %s] State %s -> %s", LOG_STR_ARG(this->log_name_()), LOG_STR_ARG(this->direction_()),
-           LOG_STR_ARG(loop_state_to_string(this->state_)), LOG_STR_ARG(loop_state_to_string(state)));
+           LOG_STR_ARG(LoopStateStrings::get_log_str(this->state_)), LOG_STR_ARG(LoopStateStrings::get_log_str(state)));
   this->state_ = state;
   if (state == LoopState::LOOP_STATE_FAULT) {
     this->status_set_warning(LOG_STR("No valid measurement"));
