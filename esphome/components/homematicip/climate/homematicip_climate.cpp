@@ -139,13 +139,13 @@ bool HomematicIPClimate::on_status(const Status &status) {
   if (measured.empty() || target.empty()) {
     const bool is_lost = has_command && status.message.empty();
     if (is_lost) {
-      if (this->lost_.target == 0)  // Not on the way back from another lost one
+      if (this->lost_ == NO_SETTING)  // Not on the way back from another lost one
         this->lost_ = this->setting_.value_or(NO_SETTING);
       this->setting_ = this->confirmed_;  // Otherwise the lost one would be sent some time later
       this->save_();
     }
     // Without a setting, it may not even be paired yet. The hub hears from it when it is.
-    if (status.message.empty() && (this->lost_.target != 0 || (this->setting_.has_value() && !this->has_state())))
+    if (status.message.empty() && (this->lost_ != NO_SETTING || (this->setting_.has_value() && !this->has_state())))
       this->check_later_();
     return has_command && !is_lost;  // This says nothing about the command
   }
@@ -167,7 +167,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
   const bool is_half = is_off ? this->is_changing_
                               : mode == MODE_MANUAL && !is_cooling &&
                                     this->lost_ == Setting{reported.target, climate::CLIMATE_MODE_COOL};
-  if (is_half && !this->setting_.has_value() && this->lost_.target != 0)
+  if (is_half && !this->setting_.has_value() && this->lost_ != NO_SETTING)
     this->setting_ = this->lost_;  // There is nothing to return to
 
   bool is_ignored = false;
@@ -189,7 +189,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
     this->save_();
   }
 
-  this->current_temperature = static_cast<int16_t>(encode_uint16(measured[0], measured[1])) / 10.0f;
+  this->current_temperature = encode_value<int16_t>(measured.data()) / 10.0f;
   this->current_humidity = measured[2];
   this->mode = reported.mode;
   this->target_temperature = reported.target / 2.0f;
