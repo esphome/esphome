@@ -196,6 +196,16 @@ TEST_F(SettingTest, TheSameValueCanBeSetAgain) {
   }
 }
 
+// An automation can repeat it often. In flash, it would be one that waits.
+TEST_F(SettingTest, TheSameValueIsNotSavedAgain) {
+  this->pair_();
+  this->lock_->set(1);
+  this->run_(5000);
+  this->lock_->set(1);
+  this->restart_(0);
+  EXPECT_EQ(locks, (std::vector<uint16_t>{1}));
+}
+
 // It forgot the old value, so that is not the one it has either
 TEST_F(SettingTest, AValueThatIsRefusedAfterAResetIsNotConfirmed) {
   this->pair_();

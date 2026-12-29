@@ -13,7 +13,7 @@ from esphome.components import homematicip
 from esphome.components.homematicip import climate, number, select, switch
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
-from esphome.core import ID, Lambda
+from esphome.core import CORE, ID, Lambda
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -273,6 +273,8 @@ def test_the_settings_reach_the_thermostat(main_cpp: str) -> None:
         "number_range[] PROGMEM = {{-3.5f, 3.5f, 0.1f}};",
     )
     assert [code for code in expected if code not in main_cpp] == []
+    # Without it, the hub never sends them
+    assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.
     created = re.findall(r"new\((\w+)\) homematicip::Setting\(", main_cpp)
     assert len(created) == len(set(created)) == 4

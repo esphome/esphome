@@ -72,6 +72,25 @@ class ClimateTest : public AccessPointTest {
   }
   void set_(float target) { this->climate_->make_call().set_target_temperature(target).perform(); }
   void set_(climate::ClimateMode mode) { this->climate_->make_call().set_mode(mode).perform(); }
+  /// Always cools to 25 degrees or more, or heats to 20 or less.
+  void set_any_(uint32_t random) {
+    const bool cools = random % 2 == 0;
+    this->climate_->make_call()
+        .set_mode(cools ? climate::CLIMATE_MODE_COOL : climate::CLIMATE_MODE_HEAT)
+        .set_target_temperature((cools ? 25 : 16) + random / 2 % 5)
+        .perform();
+  }
+  bool is_right_() const {
+    return this->thermostat_.mode != 0x40 || this->thermostat_.is_cooling == (this->thermostat_.target >= 50);
+  }
+  void recover_() {
+    this->radio_.loss = 0;
+    for (int i = 0; i < 3; i++) {
+      this->run_(30000);
+      this->thermostat_.report(this->thermostat_.status());
+    }
+    this->run_(5000);
+  }
   /// From cooling to 28 degrees to heating to 20, until the first of the two commands arrived.
   void change_to_heating_() {
     this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28.0f).perform();
@@ -81,6 +100,13 @@ class ClimateTest : public AccessPointTest {
     this->climate_->make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature(20.0f).perform();
     while (this->thermostat_.is_cooling)
       this->run_(1);
+  }
+  void return_after_an_outage_() {
+    this->radio_.loss = 1;
+    this->run_(30000);
+    this->radio_.loss = 0;
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(30000);
   }
   void report_(const Bytes &values) {
     Bytes message{0x85, this->thermostat_.sequence++, 0, 0x80};
@@ -142,8 +168,10 @@ TEST_F(ClimateTest, SendsTheRecordedCommands) {
   this->set_(climate::CLIMATE_MODE_HEAT);
   this->run_(2000);
   const Bytes manual{0x80, 1, 2, 43, 4, 0x40};
-  EXPECT_EQ(this->thermostat_.received,
-            (std::vector<Bytes>{manual, {0x80, 1, 4, 0xC0}, {0x84, 1, 0, 0xC0}, manual, {0x84, 1, 0, 0x80}}));
+  const Bytes off{0x80, 1, 4, 0xC0};
+  const Bytes cool{0x84, 1, 0, 0xC0};
+  const Bytes heat{0x84, 1, 0, 0x80};
+  EXPECT_EQ(this->thermostat_.received, (std::vector<Bytes>{manual, off, cool, manual, off, heat, manual}));
 }
 
 // Only what is published reaches Home Assistant and on_state
@@ -189,7 +217,7 @@ TEST_F(ClimateTest, SwitchesBetweenTheModes) {
   this->set_(climate::CLIMATE_MODE_COOL);
   this->run_(1000);
   EXPECT_TRUE(this->thermostat_.is_cooling);
-  EXPECT_EQ(this->thermostat_.commands, 2);  // The target stays
+  EXPECT_EQ(this->thermostat_.target, 44);
   EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_COOL);
   this->set_(climate::CLIMATE_MODE_OFF);
   this->run_(1000);
@@ -253,6 +281,17 @@ TEST_F(ClimateTest, KeepsWhatIsSetAtTheThermostat) {
   this->thermostat_.lose_power();
   this->run_(15000);
   EXPECT_EQ(this->thermostat_.target, 38);
+}
+
+TEST_F(ClimateTest, KeepsAModeThatIsSetAtTheThermostat) {
+  this->pair_(this->thermostat_);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(26.0f).perform();
+  this->run_(5000);
+  this->thermostat_.is_cooling = false;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(5000);
+  EXPECT_FALSE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_HEAT);
 }
 
 TEST_F(ClimateTest, StaysAtTheOldTemperatureIfTheCommandIsLost) {
@@ -352,7 +391,6 @@ TEST_F(ClimateTest, NeverHeatsToTheTargetForCoolingIfAnAnswerIsLost) {
 TEST_F(ClimateTest, NeverHeatsToTheTargetForCoolingIfANewerOneIsLost) {
   this->pair_(this->thermostat_);
   this->change_to_heating_();
-  this->run_until_([this] { return this->climate_->mode == climate::CLIMATE_MODE_HEAT; });
   this->set_(21.0f);
   this->radio_.loss = 1;
   this->run_(30000);
@@ -360,6 +398,175 @@ TEST_F(ClimateTest, NeverHeatsToTheTargetForCoolingIfANewerOneIsLost) {
   this->thermostat_.report(this->thermostat_.status());
   this->run_(60000);
   EXPECT_TRUE(this->thermostat_.is_cooling || this->thermostat_.target == 42);
+}
+
+// Only the first of the two commands arrives
+TEST_F(ClimateTest, NeverCoolsToTheTargetOfItsOwnProgram) {
+  this->pair_(this->thermostat_);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(26.0f).perform();
+  this->run_until_([this] { return this->thermostat_.is_cooling; });
+  this->return_after_an_outage_();
+  EXPECT_TRUE(!this->thermostat_.is_cooling || this->thermostat_.target == 52);
+}
+
+TEST_F(ClimateTest, NeverHeatsToATargetForCoolingThatWasJustSet) {
+  this->pair_(this->thermostat_);
+  for (const uint32_t gap : {0, 60}) {  // Before and after the answer to the first command
+    this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28.0f).perform();
+    this->run_(5000);
+    this->set_(25.0f);
+    this->run_until_([this] { return this->thermostat_.target == 50; });
+    this->climate_->make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature(20.0f).perform();
+    this->run_until_([this] { return !this->thermostat_.is_cooling; });
+    this->run_(gap);
+    this->return_after_an_outage_();
+    EXPECT_TRUE(this->thermostat_.is_cooling || this->thermostat_.target == 40) << gap;
+  }
+}
+
+// Someone turns the wheel just before the new mode arrives
+TEST_F(ClimateTest, NeverHeatsToATargetForCoolingThatWasJustSetByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool is_reported : {true, false}) {
+    this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28.0f).perform();
+    this->run_(5000);
+    this->radio_.lose_from_access_point = 1;
+    this->climate_->make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature(20.0f).perform();
+    this->run_(100);
+    this->thermostat_.target = 54;
+    if (is_reported)
+      this->thermostat_.report(this->thermostat_.status());
+    this->run_until_([this] { return !this->thermostat_.is_cooling; });
+    if (!is_reported)
+      this->run_(60);  // The answer to the first command shows it
+    this->return_after_an_outage_();
+    EXPECT_TRUE(this->thermostat_.is_cooling || this->thermostat_.target == 40) << is_reported;
+  }
+}
+
+// It starts with heating, which the hub does not know yet
+TEST_F(ClimateTest, NeverHeatsToATargetForCoolingAfterAPowerFailure) {
+  this->pair_(this->thermostat_);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28.0f).perform();
+  this->run_(5000);
+  this->thermostat_.lose_setting();
+  this->thermostat_.knows_counter = false;
+  this->set_(27.0f);
+  this->run_until_([this] { return this->thermostat_.target == 54; });
+  ASSERT_FALSE(this->thermostat_.is_cooling);
+  this->return_after_an_outage_();
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+}
+
+TEST_F(ClimateTest, RemembersALostSettingUntilTheThermostatHasTheOldOneAgain) {
+  this->pair_(this->thermostat_);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28.0f).perform();
+  this->run_(5000);
+  this->radio_.loss = 1;
+  this->set_(26.0f);  // An earlier lost one does not matter
+  this->run_(30000);
+  this->radio_.loss = 0;
+  this->thermostat_.lose_setting();
+  this->set_(27.0f);
+  this->run_until_([this] { return this->thermostat_.target == 54; });
+  ASSERT_FALSE(this->thermostat_.is_cooling);
+  this->radio_.loss = 1;
+  this->run_(30000);
+  this->radio_.loss = 0;
+  this->thermostat_.ignored = 4;  // The first try to return to the old one fails too
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(30000);
+  this->thermostat_.ignored = 0;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(30000);
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.target, 56);
+}
+
+// It must not look like the rest of the change, or of a setting that was lost
+TEST_F(ClimateTest, KeepsWhatIsSetAtTheThermostatAfterAChangeOfTheMode) {
+  this->pair_(this->thermostat_);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28.0f).perform();
+  this->run_(5000);
+  this->thermostat_.mode = 0xC0;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(10000);
+  EXPECT_EQ(this->thermostat_.mode, 0xC0);
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_OFF);
+
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28.0f).perform();
+  this->run_(5000);
+  this->radio_.loss = 1;
+  this->set_(26.0f);
+  this->run_(30000);
+  this->radio_.loss = 0;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(5000);
+  this->thermostat_.is_cooling = false;
+  this->thermostat_.target = 52;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(10000);
+  EXPECT_FALSE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.target, 52);
+}
+
+// It would start automations
+TEST_F(ClimateTest, DoesNotShowThatItIsOffDuringAChange) {
+  static bool was_off;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  was_off = false;
+  this->climate_->add_on_state_callback(
+      [](climate::Climate &entity) { was_off |= entity.mode == climate::CLIMATE_MODE_OFF; });
+  this->set_(climate::CLIMATE_MODE_COOL);
+  this->run_(5000);
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_FALSE(was_off);
+}
+
+// It says that the thermostat is off, but the command has turned it on since
+TEST_F(ClimateTest, AReportFromBeforeACommandDoesNotShowItsResult) {
+  this->pair_(this->thermostat_);
+  this->set_(climate::CLIMATE_MODE_OFF);
+  this->run_(5000);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature(18.0f).perform();
+  this->radio_.lose_from_device = 1000;
+  this->run_until_([this] { return this->thermostat_.target == 36; });
+  this->run_(50);
+  this->radio_.lose_from_device = 0;
+  this->thermostat_.send(
+      Content::CONTENT_APPLICATION,
+      {0x85, this->thermostat_.sequence++, 0, 0x80, 1, 1, 0, 0xF2, 0x2E, 4, 1, 0xC9, 0, 0, 13, 1, 0, 13, 8, 0}, 0);
+  this->run_(50);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(26.0f).perform();
+  for (int ms = 0; ms < 5000; ms++) {
+    this->run_(1);
+    ASSERT_TRUE(this->is_right_()) << ms;
+  }
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+}
+
+TEST_F(ClimateTest, NeverCoolsToTheTargetForHeatingAfterARestart) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  this->restart_();
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(26.0f).perform();
+  this->run_until_([this] { return this->thermostat_.is_cooling; });
+  this->return_after_an_outage_();
+  EXPECT_TRUE(!this->thermostat_.is_cooling || this->thermostat_.target == 52);
+}
+
+TEST_F(ClimateTest, DoesNotSendTheTargetOfALostSettingLater) {
+  this->pair_(this->thermostat_);
+  this->change_to_heating_();
+  this->run_until_([this] { return this->climate_->mode == climate::CLIMATE_MODE_HEAT; });
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(27.0f).perform();
+  this->run_until_([this] { return this->thermostat_.is_cooling; });
+  this->return_after_an_outage_();
+  EXPECT_FALSE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.target, 40);
 }
 
 TEST_F(ClimateTest, SendsTheTargetAfterARestartBetweenTheTwoCommands) {
@@ -378,6 +585,7 @@ TEST_F(ClimateTest, KeepsAChangeByHandHoursAfterTheTargetWasLost) {
   this->run_(30000);
   delay(12 * 60 * 60 * 1000);
   this->thermostat_.target = 46;
+  this->thermostat_.mode = 0x40;
   this->radio_.loss = 0;
   this->thermostat_.report(this->thermostat_.status());
   this->run_(30000);
@@ -394,6 +602,63 @@ TEST_F(ClimateTest, StillCoolsAfterAStatusWithoutThat) {
   this->thermostat_.lose_power();
   this->run_(20000);
   EXPECT_TRUE(this->thermostat_.is_cooling);
+}
+
+// Whatever is lost, and whenever the board restarts
+TEST_F(ClimateTest, NeverHasTheTargetOfTheOtherMode) {
+  this->pair_(this->thermostat_);
+  std::mt19937 random{5};  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed) reproducible
+  int changes = 0;
+  for (int run = 0; run < 1500; run++) {
+    delay(10 * 60 * 1000);  // Otherwise the airtime would be used up
+    const bool was_cooling = this->thermostat_.is_cooling;
+    for (uint32_t i = 0; i < 3; i++) {
+      this->radio_.loss = random() % 4 * 0.3;
+      switch (random() % 6) {
+        case 0:
+          this->restart_(random() % 300);
+          break;
+        case 1:
+          this->set_(climate::CLIMATE_MODE_OFF);
+          break;
+        case 2:
+          this->thermostat_.target += random() % 2;  // By hand
+          break;
+        default:
+          this->set_any_(random());
+      }
+      for (uint32_t ms = random() % 1500; ms > 0; ms--) {
+        this->run_(1);
+        ASSERT_TRUE(this->is_right_()) << run;
+      }
+    }
+    this->recover_();
+    ASSERT_TRUE(this->is_right_()) << run;
+    ASSERT_EQ(this->climate_->mode == climate::CLIMATE_MODE_OFF, this->thermostat_.mode == 0xC0) << run;
+    changes += was_cooling != this->thermostat_.is_cooling;
+  }
+  EXPECT_GT(changes, 300);
+}
+
+// It starts with heating again, which the hub does not know when it sends the target
+TEST_F(ClimateTest, DoesNotKeepTheTargetOfTheOtherModeAfterAPowerFailure) {
+  this->pair_(this->thermostat_);
+  std::mt19937 random{6};  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed) reproducible
+  for (int run = 0; run < 1500; run++) {
+    delay(10 * 60 * 1000);
+    this->set_any_(random());
+    this->run_(5000);
+    this->radio_.loss = random() % 4 * 0.3;
+    this->thermostat_.lose_power();
+    this->run_(random() % 3000);
+    this->set_any_(random());
+    this->run_(random() % 1500);
+    this->radio_.loss = random() % 4 * 0.3;
+    this->run_(random() % 1500);
+    this->recover_();
+    ASSERT_TRUE(this->is_right_()) << run;
+    ASSERT_EQ(this->thermostat_.mode, 0x40) << run;
+  }
 }
 
 TEST_F(ClimateTest, SendsAnIgnoredSettingAgain) {
@@ -441,7 +706,7 @@ TEST_F(ClimateTest, CoolsAgainAfterAPowerFailure) {
   this->run_(10000);
   EXPECT_TRUE(this->thermostat_.is_cooling);
   EXPECT_EQ(this->thermostat_.mode, 0x40);
-  EXPECT_EQ(this->thermostat_.commands, 2);
+  EXPECT_EQ(this->thermostat_.commands, 3);
 }
 
 TEST_F(ClimateTest, SendsSettingsAlsoWhenACommandIsIgnored) {
@@ -640,14 +905,14 @@ TEST_F(ClimateTest, AnAutomationCanSetItBeforeTheSetup) {
   this->run_(15000);
   EXPECT_EQ(this->thermostat_.target, 50);
   EXPECT_FLOAT_EQ(this->climate_->target_temperature, 25);
-  EXPECT_EQ(this->thermostat_.commands - before, 1);
+  EXPECT_EQ(this->thermostat_.commands - before, 2);  // Off first, as it could still cool
   this->thermostat_.lose_power();
   this->restart_(1);
   this->run_(20000);
   EXPECT_EQ(this->thermostat_.target, 50);
 }
 
-TEST_F(ClimateTest, DoesNotKeepTheTargetOfTheOtherMode) {
+TEST_F(ClimateTest, ReturnsToTheOldModeIfTheNewOneIsLostHalfway) {
   this->pair_(this->thermostat_);
   this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(28).perform();
   this->run_(5000);
@@ -661,7 +926,9 @@ TEST_F(ClimateTest, DoesNotKeepTheTargetOfTheOtherMode) {
   this->radio_.loss = 0;
   this->thermostat_.report(this->thermostat_.status());
   this->run_(60000);
-  EXPECT_EQ(this->thermostat_.target, 40);
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.mode, 0x40);
+  EXPECT_EQ(this->thermostat_.target, 56);
 }
 
 TEST_F(ClimateTest, DoesNotInsistWithAThermostatThatNeverObeys) {
@@ -786,6 +1053,23 @@ TEST_F(ClimateTest, SetsEverythingAgainAfterAReset) {
   EXPECT_TRUE(this->thermostat_.is_cooling);
   EXPECT_EQ(this->thermostat_.target, 50);
   EXPECT_EQ(this->thermostat_.mode, 0x40);
+}
+
+TEST_F(ClimateTest, DoesNotSendALostSettingLaterAfterANewMode) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(26.0f).perform();
+  this->run_(5000);
+  ASSERT_EQ(this->thermostat_.target, 52);
+  this->radio_.loss = 1;
+  this->set_(28.0f);
+  this->run_(30000);
+  this->radio_.loss = 0;
+  this->thermostat_.lose_power();
+  this->run_(15000);
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.target, 52);
 }
 
 TEST_F(ClimateTest, DoesNotSendALostModeLater) {

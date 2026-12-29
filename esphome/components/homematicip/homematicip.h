@@ -103,10 +103,13 @@ class Device final {
   uint8_t state_channel() const { return this->channel_; }
   uint8_t command_channel() const { return this->channel_ + 1; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
-  template<size_t N> void send_command(const uint8_t (&command)[N]) {
+  void send_command(const Command &command) {
     this->retry_.reset();
-    this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
+    this->command_ = command;
     this->request_(Task::TASK_COMMAND);
+  }
+  template<size_t N> void send_command(const uint8_t (&command)[N]) {
+    this->send_command(Command(StaticVector<uint8_t, N>(std::begin(command), std::end(command))));  // It has to fit
   }
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)

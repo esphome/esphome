@@ -26,7 +26,7 @@ class HomematicIPClimate final : public climate::Climate, public Component {
 
   struct Stored {
     Setting setting;
-    uint8_t old_target;
+    bool is_changing;
     bool operator==(const Stored &) const = default;
   };
 
@@ -34,21 +34,20 @@ class HomematicIPClimate final : public climate::Climate, public Component {
 
   climate::ClimateTraits traits() override;
   void control(const climate::ClimateCall &call) override;
-  void send_setting_(const Setting &setting);
+  bool send_next_(const Command &last);
   void save_();
 
   Device *const device_;
   ESPPreferenceObject preference_;
+  Stored stored_{NO_SETTING, false};
   /// Empty if nothing was set yet
   optional<Setting> setting_;
-  /// What the thermostat has, to return to it if a new setting is lost. Not its own program.
-  optional<Setting> reported_;
-  Stored stored_{NO_SETTING, 0};
-  /// The target from before a new mode, which is a command of its own. With it, the new mode was not set by hand. Else
-  /// 0.
-  uint8_t old_target_{0};
-  bool is_cooling_{false};
-  bool is_half_sent_{false};  // It has the new mode, but not the target yet
+  /// What the thermostat had before, to return to it if a new setting is lost. Not its own program.
+  optional<Setting> confirmed_;
+  Setting lost_{NO_SETTING};
+  optional<bool> is_cooling_;  // Empty if that is not certain
+  bool is_off_{false};         // Only if that is certain
+  bool is_changing_{false};    // Between heating and cooling. If it is off then, nobody wanted that.
 };
 
 }  // namespace esphome::homematicip
