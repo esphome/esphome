@@ -36,6 +36,8 @@ class LibreTinyPreferences final : public PreferencesMixin<LibreTinyPreferences>
 #ifdef USE_LIBRETINY_RTC_PREFERENCES
   void discard_rtc_entries_();
 #endif
+  // False until open() succeeds and again after reset(), which closes the database until the restart
+  bool available_{false};
 };
 
 void setup_preferences();
