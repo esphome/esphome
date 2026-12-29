@@ -101,8 +101,8 @@ def validate_als_gain_and_integration_time(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             "ALS gain 1X can only be used with integration time 50ms or 100ms"
         )
-    if config[CONF_GAIN] == "200X" and integraton_time == 50:
-        raise cv.Invalid("ALS gain 200X can not be used with integration time 50ms")
+    if config[CONF_GAIN] == "150X" and integraton_time == 50:
+        raise cv.Invalid("ALS gain 150X can not be used with integration time 50ms")
     return config
 
 
