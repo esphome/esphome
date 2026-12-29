@@ -357,16 +357,18 @@ void HttpRequestUpdate::update_task(void *params) {
             if (!deltas.isNull() && self->running_sha256_read_) {
               for (JsonObject d : deltas) {
                 const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
+                // as<std::string>() would pull in the JSON serializer
+                const char *path = d[ESPHOME_F("path")].as<const char *>();
+                const char *md5 = d[ESPHOME_F("md5")].as<const char *>();
                 uint8_t from[sizeof(self->running_sha256_)];
-                if (from_hex == nullptr || !d[ESPHOME_F("path")].is<const char *>() ||
-                    !d[ESPHOME_F("md5")].is<const char *>() || strlen(from_hex) != 2 * sizeof(from) ||
+                if (from_hex == nullptr || path == nullptr || md5 == nullptr || strlen(from_hex) != 2 * sizeof(from) ||
                     !parse_hex(from_hex, from, sizeof(from))) {
                   ESP_LOGW(TAG, "Skipping a malformed delta entry");
                   continue;
                 }
                 if (memcmp(from, self->running_sha256_, sizeof(from)) == 0) {
-                  result->delta_url = d[ESPHOME_F("path")].as<std::string>();
-                  result->delta_md5 = d[ESPHOME_F("md5")].as<std::string>();
+                  result->delta_url = path;
+                  result->delta_md5 = md5;
                   break;
                 }
               }
