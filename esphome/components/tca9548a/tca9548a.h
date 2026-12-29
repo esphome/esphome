@@ -59,7 +59,8 @@ class TCA9548AComponent final : public Component, public i2c::I2CDevice {
   void update();
 
   i2c::ErrorCode switch_to_channel(uint8_t channel);
-  void disable_all_channels();
+  /// Close every channel; false, with the error flag set, if the multiplexer did not answer
+  bool disable_all_channels();
 #ifdef I2C_PORT_FREQUENCY_COUNT
   /// Addressing frequency, and the default for the ports
   void set_frequency(uint32_t frequency) { this->frequency_ = frequency; }

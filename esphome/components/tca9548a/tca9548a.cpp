@@ -29,7 +29,9 @@ i2c::ErrorCode TCA9548AChannel::run_(const Transfer &transfer) {
   if (err != i2c::ERROR_OK)
     return err;
   err = this->forward_(transfer);
-  this->parent_->disable_all_channels();
+  // The multiplexer answered both the select and the deselect, so an earlier error is over
+  if (this->parent_->disable_all_channels())
+    this->parent_->status_clear_error();
   return err;
 }
 
@@ -67,12 +69,17 @@ i2c::ErrorCode TCA9548AChannel::run_at_port_frequency_(uint32_t select_frequency
     return err;
 
   err = this->parent_->switch_to_channel(this->channel_);
+  bool deselected = false;
   if (err == i2c::ERROR_OK) {
     err = this->transfer_(select_frequency, transfer);
-    this->parent_->disable_all_channels();
+    deselected = this->parent_->disable_all_channels();
   }
   const i2c::ErrorCode restored = this->switch_bus_(original_frequency);
-  return err != i2c::ERROR_OK ? err : restored;
+  err = err != i2c::ERROR_OK ? err : restored;
+  // Every switch and the deselect went through, so an earlier error is over
+  if (deselected && err == i2c::ERROR_OK)
+    this->parent_->status_clear_error();
+  return err;
 }
 
 // Transfer at the port frequency, back to the select frequency for the deselect
@@ -139,10 +146,12 @@ i2c::ErrorCode TCA9548AComponent::switch_to_channel(uint8_t channel) {
   return this->write(&channel_val, 1);
 }
 
-void TCA9548AComponent::disable_all_channels() {
+bool TCA9548AComponent::disable_all_channels() {
   if (this->write(&TCA9548A_DISABLE_CHANNELS_COMMAND, 1) != i2c::ERROR_OK) {
     this->status_set_error(LOG_STR("Failed to disable all channels."));
+    return false;
   }
+  return true;
 }
 
 }  // namespace esphome::tca9548a
