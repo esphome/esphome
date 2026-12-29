@@ -542,6 +542,13 @@ const char *WiFiComponent::scan_driver_filter_() const {
   }
   if (network == nullptr || this->needs_full_scan_results_())
     return nullptr;
+#if defined(USE_WIFI_AP) && (defined(USE_CAPTIVE_PORTAL) || defined(USE_HOST))  // host: unit tests
+  // The portal is about to open on the fallback AP and can then list the networks of this scan
+  if (this->has_ap() && !this->ap_setup_ && !this->connected_ && this->ap_timeout_ != 0 &&
+      fallback_ap_due_during_scan(this->ap_timeout_, App.get_loop_component_start_time() - this->last_connected_)) {
+    return nullptr;
+  }
+#endif
   const CompactString &ssid = network->ssid_;
   // The ESP8266 SDK copies the SSID into 32 bytes without checking its length
   if (ssid.empty() || ssid.size() >= SSID_BUFFER_SIZE)
