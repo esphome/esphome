@@ -722,8 +722,6 @@
 #ifdef USE_ARDUINO
 #define USE_PROMETHEUS
 #define USE_WIFI_WPA2_EAP
-// Kept in the Arduino block so clang-tidy sees both scan storage paths
-#define USE_WIFI_MULTI_SSID
 #endif
 
 // Platforms with native 64-bit time sources (no rollover tracking needed)
@@ -922,6 +920,9 @@
 #define USE_CAPTIVE_PORTAL_GZIP
 #endif
 #define USE_WIFI_11KV_SUPPORT
+#ifndef USE_ARDUINO  // so clang-tidy sees both scan storage paths
+#define USE_WIFI_SCAN_DRIVER_FILTER
+#endif
 #ifdef USE_ESP32_VARIANT_ESP32C5
 #define USE_WIFI_BAND_MODE_SELECT
 #endif
@@ -1173,6 +1174,7 @@
 #define USE_ESP8266_CRASH_HANDLER
 #define USE_ARDUINO_VERSION_CODE VERSION_CODE(3, 1, 2)
 #define USE_CAPTIVE_PORTAL
+#define USE_WIFI_SCAN_DRIVER_FILTER
 #define USE_WIFI_SCAN_RESULTS_LOCK
 #define USE_ESP8266_LOGGER_SERIAL
 #define USE_ESP8266_LOGGER_SERIAL1

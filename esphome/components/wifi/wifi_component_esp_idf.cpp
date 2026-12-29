@@ -1487,18 +1487,8 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
 
   wifi_scan_config_t config{};
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->update_scan_driver_filter_()));
   config.bssid = nullptr;
-#ifndef USE_WIFI_MULTI_SSID
-  // One configured network with an SSID: let the driver keep only its APs, so the WiFi library
-  // holds fewer records during the scan. Full results (portal, provisioning, listeners) and a
-  // network configured by BSSID alone still scan everything
-  this->scan_driver_filtered_ =
-      !this->needs_full_scan_results_() && this->sta_.size() == 1 && !this->sta_[0].get_ssid().empty();
-  if (this->scan_driver_filtered_) {
-    config.ssid = const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(this->sta_[0].get_ssid().c_str()));
-  }
-#endif
   config.channel = 0;
   config.show_hidden = true;
   config.scan_type = passive ? WIFI_SCAN_TYPE_PASSIVE : WIFI_SCAN_TYPE_ACTIVE;

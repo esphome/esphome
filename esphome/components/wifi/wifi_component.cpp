@@ -531,6 +531,21 @@ bool WiFiComponent::needs_full_scan_results_() const {
   return false;
 }
 
+#ifdef USE_WIFI_SCAN_DRIVER_FILTER
+const char *WiFiComponent::update_scan_driver_filter_() {
+  // Filtering keeps the WiFi library from holding a record of every AP in range during the scan
+  this->scan_driver_filtered_ = false;
+  if (this->sta_.size() != 1 || this->needs_full_scan_results_())
+    return nullptr;
+  const CompactString &ssid = this->sta_[0].ssid_;
+  // The ESP8266 SDK copies the SSID into 32 bytes without checking its length
+  if (ssid.empty() || ssid.size() >= SSID_BUFFER_SIZE)
+    return nullptr;
+  this->scan_driver_filtered_ = true;
+  return ssid.c_str();
+}
+#endif
+
 const WiFiAP *WiFiComponent::find_configured_network_(const char *ssid, const uint8_t *bssid) const {
   // Hidden networks in scan results have empty SSIDs - skip them
   if (ssid[0] == '\0') {

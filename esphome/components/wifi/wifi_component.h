@@ -1144,11 +1144,13 @@ class WiFiComponent final : public Component {
   uint8_t num_ipv6_addresses_{0};
 #endif
   bool error_from_callback_{false};
-#if defined(USE_ESP32) && !defined(USE_WIFI_MULTI_SSID)
-  bool scan_driver_filtered_{false};
+#ifdef USE_WIFI_SCAN_DRIVER_FILTER
   bool is_scan_driver_filtered_() const { return this->scan_driver_filtered_; }
+  /// Decide whether the driver filters the next scan; returns the SSID to filter by, or nullptr for a full scan.
+  const char *update_scan_driver_filter_();
 #else
   constexpr bool is_scan_driver_filtered_() const { return false; }
+  constexpr const char *update_scan_driver_filter_() const { return nullptr; }
 #endif
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
   // Platform-specific STA state enum, defined in platform cpp file.
@@ -1219,7 +1221,13 @@ class WiFiComponent final : public Component {
   // DHCP offers the AP's own address; apply_ap_dns_() drops the clients whenever that changes
   bool ap_offers_own_dns_{false};
 #endif
+#ifdef USE_WIFI_SCAN_DRIVER_FILTER
+  // Share a byte, both are only used on the main loop
+  bool passive_scan_ : 1 {false};
+  bool scan_driver_filtered_ : 1 {false};
+#else
   bool passive_scan_{false};
+#endif
   bool has_saved_wifi_settings_{false};
 #ifdef USE_WIFI_11KV_SUPPORT
   bool btm_{false};
