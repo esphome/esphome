@@ -19,13 +19,13 @@ CONF_DERIVATIVE_FILTER = "derivative_filter"
 
 ONE_OF_KI_TI = f"Use either '{CONF_KI}' or '{CONF_TI}', not both"
 ONE_OF_KD_TD = f"Use either '{CONF_KD}' or '{CONF_TD}', not both"
-# The integral is skipped for steps longer than 0.5 * Ti (sensor gap). Steps come late at times (other components,
-# Wi-Fi), so the interval must stay well below that.
+# A step longer than 0.5 * Ti is integrated as 0.5 * Ti. Steps come late at times (other components, Wi-Fi), so the
+# interval must stay well below that.
 MAX_INTERVAL_PER_TI = 0.25
-# The same gap limit for a pure I controller, which has no Ti: in update intervals.
+# The same step limit for a pure I controller, which has no Ti: in update intervals.
 MAX_DT_PER_INTERVAL = 2.0
 # But not below this (seconds): a busy main loop can delay every step of a very short interval by more than that, and
-# then the integral would never act.
+# then the integral would run slow.
 MIN_MAX_DT = 0.1
 
 
@@ -76,7 +76,7 @@ def _validate_pid(config: ConfigType) -> ConfigType:
         if config[CONF_UPDATE_INTERVAL].total_milliseconds > limit_ms:
             raise cv.Invalid(
                 f"'{CONF_UPDATE_INTERVAL}' must be at most {control_loop.ms_text(limit_ms)} (a quarter of the integral time ti = "
-                f"{kp / ki:g}s), otherwise the integral does not act; or use a longer '{CONF_TI}' (smaller '{CONF_KI}'), "
+                f"{kp / ki:g}s), otherwise the integral is capped and runs slow; or use a longer '{CONF_TI}' (smaller '{CONF_KI}'), "
                 f"or '{CONF_KP}: 0' with '{CONF_KI}' for a purely integral controller",
                 path=[CONF_UPDATE_INTERVAL],
             )
@@ -122,7 +122,7 @@ async def to_code(config: ConfigType) -> None:
     )
     max_dt = 0.0  # the core derives it from Ti
     if kp == 0 and ki > 0:
-        # No Ti to derive the gap limit from: a step much later than planned is a sensor gap, not integrated.
+        # No Ti to derive the step limit from: a step much later than planned is integrated only up to the limit.
         interval = config[CONF_UPDATE_INTERVAL].total_milliseconds / 1000.0
         max_dt = max(MAX_DT_PER_INTERVAL * interval, MIN_MAX_DT)
     cg.add(var.set_gains(sign * kp, sign * ki, sign * kd, tf, max_dt))

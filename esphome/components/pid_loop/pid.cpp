@@ -46,15 +46,16 @@ float PID::update(float y, float r, float dt, bool fresh) {
   // which takes the shift back over time).
   bool transfer = this->tracking_ && this->ki_ != 0.0f;
   float i = this->toward_band_(transfer ? this->clamp_(this->u_) - base : this->i_, base);
-  // The time spent tracking is not integrated: the error then was not this controller's doing.
-  float h_int = this->tracking_ ? std::fmin(h, dt) : h;
+  // The time spent tracking is not integrated: the error then was not this controller's doing. A step longer than
+  // max_dt (a busy main loop, a sensor gap) is integrated as max_dt.
+  float h_int = std::fmin(this->tracking_ ? std::fmin(h, dt) : h, this->max_dt_);
   float v = base + i;
   if (!std::isfinite(v)) {
     this->reject_(h);
     return this->hold_();
   }
   float u = this->clamp_(v);
-  if (this->ki_ != 0.0f && h_int <= this->max_dt_) {  // no integration over a sensor gap
+  if (this->ki_ != 0.0f) {
     // Back-calculation: pull I towards the value that would just reach the limit. Per step the correction can cancel
     // the integral step and move I by at most one output range more, so I cannot wind up beyond the limit, and a
     // single wild measurement (huge P with a saturated output) moves I by little.

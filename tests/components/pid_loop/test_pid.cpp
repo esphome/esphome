@@ -487,7 +487,7 @@ TEST(PIDTest, NanMeasurementHoldsOutputAndKeepsTime) {
   EXPECT_NEAR(a.i(), b.i(), 1e-6);
 }
 
-TEST(PIDTest, GapSkipsIntegral) {
+TEST(PIDTest, GapIntegratesAtMostMaxDt) {
   TestPID c(STOVE_KP, STOVE_KI, STOVE_KP * 10.0f);
   EXPECT_NEAR(c.max_dt(), 100.0f, 1e-3);  // 0.5 * Ti
   c.update(60.0f, 65.0f, 1.0f, true);
@@ -497,15 +497,40 @@ TEST(PIDTest, GapSkipsIntegral) {
   EXPECT_TRUE(d != 0.0f);
   for (int k = 0; k < 600; k++)
     c.update(NAN, 65.0f, 1.0f, true);  // 10 min sensor failure
-  c.update(55.0f, 65.0f, 1.0f, true);
-  EXPECT_NEAR(c.i(), i, 0.0);  // no integration over the gap
+  c.update(67.0f, 65.0f, 1.0f, true);  // above the setpoint: the output is not saturated
   // The derivative is the filtered mean slope over the whole gap: small, no restart needed.
   float hd = 601.0f;
-  float d_gap = (c.tf() * d - STOVE_KP * 10.0f * (55.0f - 60.5f)) / (c.tf() + hd);
+  float d_gap = (c.tf() * d - STOVE_KP * 10.0f * (67.0f - 60.5f)) / (c.tf() + hd);
   EXPECT_NEAR(c.d(), d_gap, 1e-6);
-  EXPECT_NEAR(c.output(), std::fmin(1.0f, std::fmax(0.0f, STOVE_KP * (65.0f - 55.0f) + d_gap + i)), 1e-6);
-  c.update(55.0f, 65.0f, 1.0f, true);  // normal again
-  EXPECT_TRUE(c.i() != i);
+  float v = STOVE_KP * (65.0f - 67.0f) + d_gap + i;
+  ASSERT_GT(v, 0.0f);  // no back-calculation
+  ASSERT_LT(v, 1.0f);
+  EXPECT_NEAR(c.output(), v, 1e-6);
+  EXPECT_NEAR(c.i(), i + STOVE_KI * (65.0f - 67.0f) * 100.0f, 1e-6);  // the 601 s step integrated as 100 s
+}
+
+/// A step later than max_dt (0.5 * Ti) still integrates, as max_dt.
+struct LateStepCase {
+  const char *name;
+  float ki;    // with kp = 1: Ti = 1 / ki
+  float step;  // seconds
+  float integrated;
+};
+
+class PIDLateStepTest : public ::testing::TestWithParam<LateStepCase> {};
+
+INSTANTIATE_TEST_SUITE_P(PIDTest, PIDLateStepTest,
+                         ::testing::Values(LateStepCase{"InTime", 0.01f, 30.0f, 30.0f},             // Ti 100 s: in full
+                                           LateStepCase{"Late", 0.01f, 120.0f, 50.0f},              // Ti 100 s
+                                           LateStepCase{"BusyLoopShortTi", 10.0f, 0.2f, 0.05f},     // Ti 100 ms
+                                           LateStepCase{"OnePassShortTi", 20.0f, 0.016f, 0.016f}),  // Ti 50 ms
+                         [](const ::testing::TestParamInfo<LateStepCase> &info) { return info.param.name; });
+
+TEST_P(PIDLateStepTest, IntegratesAtMostMaxDt) {
+  const LateStepCase &p = this->GetParam();
+  TestPID c(1.0f, p.ki, 0.0f, 0.0f, -10.0f, 10.0f);  // wide limits: never saturated, no back-calculation
+  EXPECT_NEAR(c.update(19.5f, 20.0f, p.step, true), 0.5f, 1e-6);
+  EXPECT_NEAR(c.i(), p.ki * 0.5f * p.integrated, 1e-6);
 }
 
 TEST(PIDTest, IgnoresNonPositiveDt) {

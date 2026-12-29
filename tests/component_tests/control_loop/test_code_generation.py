@@ -89,8 +89,8 @@ def test_initial_output(
 def test_gap_limit_without_kp(
     interval: str, limit: str, generate_loop: Callable[..., str]
 ) -> None:
-    """A purely integral controller skips steps longer than two update intervals, but none up to 0.1 s: a busy main loop
-    may delay each of them. With kp the core derives the limit from Ti."""
+    """A purely integral controller integrates a step as at most two update intervals, but not less than 0.1 s: a busy
+    main loop may delay each of them. With kp the core derives the limit from Ti."""
     main = generate_loop(
         "output_effect: raises",
         "failure_output: 0%",

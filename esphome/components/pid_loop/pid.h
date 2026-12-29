@@ -17,11 +17,11 @@ class PID : public control_loop::ControlMethod {
   // set_gains() must be called first: the built-in defaults are placeholders, not a usable tuning.
 
   /// kp: output per unit of error, ki: per unit of error and second, kd: seconds, tf: derivative filter time in
-  /// seconds (0 = Td / 10). max_dt: longest step that is still integrated; a longer one (sensor gap) leaves I
-  /// unchanged. The derivative does not use it. 0 = default: 0.5 * Ti with P and I, otherwise no limit. The caller
-  /// checks the update interval against it. Returns false and changes nothing if a value is not finite, the signs are
-  /// mixed, all gains are zero, tf < 0, max_dt < 0, or kd != 0 with kp = 0 and no tf. Call it before the first
-  /// update().
+  /// seconds (0 = Td / 10). max_dt: longest step that is integrated in full; a longer one (a busy main loop, a sensor
+  /// gap) is integrated as max_dt. The derivative does not use it. 0 = default: 0.5 * Ti with P and I, otherwise no
+  /// limit. The caller checks the update interval against it. Returns false and changes nothing if a value is not
+  /// finite, the signs are mixed, all gains are zero, tf < 0, max_dt < 0, or kd != 0 with kp = 0 and no tf. Call it
+  /// before the first update().
   bool set_gains(float kp, float ki, float kd = 0.0f, float tf = 0.0f, float max_dt = 0.0f);
 
   bool set_output_limits(float u_min, float u_max) override;
