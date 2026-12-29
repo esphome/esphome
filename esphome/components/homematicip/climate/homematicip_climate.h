@@ -34,7 +34,7 @@ class HomematicIPClimate final : public climate::Climate, public Component {
   static constexpr Setting NO_SETTING{0, climate::CLIMATE_MODE_OFF};
   static constexpr uint32_t CHECK_TIMEOUT_ID = 0;
   static constexpr uint32_t MIN_CHECK_DELAY_MS = 10 * 1000;
-  static constexpr uint32_t MAX_CHECK_DELAY_MS = 5 * 60 * 1000;
+  static constexpr uint32_t MAX_CHECK_DELAY_MS = 15 * 60 * 1000;  // Several of them share the airtime
 
   climate::ClimateTraits traits() override;
   void control(const climate::ClimateCall &call) override;

@@ -707,7 +707,8 @@ TEST_F(ClimateTest, ReturnsFromAnInterruptedChangeByItself) {
     }
     EXPECT_EQ(this->thermostat_.mode, 0xC0) << outage;
     this->radio_.loss = 0;
-    delay(5 * 60 * 1000);
+    this->thermostat_.send_again = 0;  // It gives up after some seconds
+    delay(15 * 60 * 1000);
     this->run_(10000);
     EXPECT_EQ(this->thermostat_.mode, 0x40) << outage;
     EXPECT_FALSE(this->thermostat_.is_cooling) << outage;
@@ -743,12 +744,42 @@ TEST_F(ClimateTest, DoesNotAskTooOften) {
   EXPECT_EQ(this->radio_.sent.size(), sent);
   this->radio_.loss = 1;
   this->set_(25.0f);
-  sent = this->radio_.sent.size();
+  for (int i = 0; i < 180; i++) {
+    if (i == 120)
+      sent = this->radio_.sent.size();
+    delay(50000);
+    this->run_(10000);
+  }
+  EXPECT_LE(this->radio_.sent.size() - sent, 40u);
+}
+
+TEST_F(ClimateTest, DoesNotAskMoreOftenIfAnAutomationRepeatsASetting) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  this->radio_.loss = 1;
+  const size_t sent = this->radio_.sent.size();
   for (int i = 0; i < 60; i++) {
+    if (i % 5 == 0)
+      this->set_(25.0f);
     delay(50000);
     this->run_(10000);
   }
   EXPECT_LE(this->radio_.sent.size() - sent, 160u);
+}
+
+// Often, several are in the configuration before they are paired one after the other. The hub hears from them then.
+TEST_F(ClimateTest, DoesNotAskAThermostatThatIsNotPairedYet) {
+  this->start_();
+  this->run_(10000);
+  const size_t sent = this->radio_.sent.size();
+  for (int i = 0; i < 60; i++) {
+    delay(50000);
+    this->run_(10000);
+  }
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+  this->pair_(this->thermostat_);
+  EXPECT_TRUE(this->climate_->has_state());
 }
 
 TEST_F(ClimateTest, SendsAnIgnoredSettingAgain) {

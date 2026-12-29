@@ -82,7 +82,6 @@ void HomematicIPClimate::control(const climate::ClimateCall &call) {
   setting.mode = mode.value_or(setting.mode);
   this->setting_ = setting;
   this->lost_ = NO_SETTING;
-  this->check_delay_ms_ = MIN_CHECK_DELAY_MS;
   this->send_next_({}, false);  // Someone may have turned it on meanwhile
   this->save_();
 }
@@ -99,8 +98,10 @@ void HomematicIPClimate::save_() {
 /// A lost command may have arrived all the same, and in the middle of a change the thermostat is off. If nothing else
 /// changes, it reports that only after almost two hours.
 void HomematicIPClimate::check_later_() {
-  this->set_timeout(CHECK_TIMEOUT_ID, this->check_delay_ms_, [this]() { this->device_->request_status(); });
-  this->check_delay_ms_ = std::min(this->check_delay_ms_ * 2, MAX_CHECK_DELAY_MS);
+  this->set_timeout(CHECK_TIMEOUT_ID, this->check_delay_ms_, [this]() {
+    this->check_delay_ms_ = std::min(this->check_delay_ms_ * 2, MAX_CHECK_DELAY_MS);
+    this->device_->request_status();
+  });
 }
 
 /// Sends the next command on the way to the setting. Returns false if it was the last one.
@@ -143,7 +144,8 @@ bool HomematicIPClimate::on_status(const Status &status) {
       this->setting_ = this->confirmed_;  // Otherwise the lost one would be sent some time later
       this->save_();
     }
-    if (status.message.empty() && (this->lost_.target != 0 || !this->has_state()))
+    // Without a setting, it may not even be paired yet. The hub hears from it when it is.
+    if (status.message.empty() && (this->lost_.target != 0 || (this->setting_.has_value() && !this->has_state())))
       this->check_later_();
     return has_command && !is_lost;  // This says nothing about the command
   }
