@@ -6,9 +6,11 @@ from esphome.const import CONF_CHANNEL, DEVICE_CLASS_BUTTON
 from esphome.types import ConfigType
 
 from .. import (
+    BUTTON_CHANNEL,
     BUTTON_PUBLISHER,
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
+    IS_LONG,
     homematicip_ns,
 )
 
@@ -30,7 +32,7 @@ async def to_code(config: ConfigType) -> None:
         homematicip_ns.trigger_button(
             parent_ref(var),
             config[CONF_CHANNEL],
-            BUTTON_PUBLISHER.param("channel"),
-            BUTTON_PUBLISHER.param("is_long"),
+            BUTTON_CHANNEL,
+            IS_LONG,
         ),
     )
