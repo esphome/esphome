@@ -58,9 +58,11 @@ static bool reached(uint32_t now, uint32_t time) { return static_cast<int32_t>(n
 
 void Device::turn_on_for(uint32_t duration_ms) {
   static constexpr uint16_t RAMP = encode_duration(500);  // Until it is on, for a lamp that can be dimmed
-  const uint16_t duration = encode_duration(duration_ms);
-  this->send_command({COMMAND_SET_LEVEL, this->command_channel(), LEVEL_ON, RAMP >> 8, RAMP & 0xFF,
-                      static_cast<uint8_t>(duration >> 8), static_cast<uint8_t>(duration)});
+  // The limits of the configuration, also for a lambda
+  duration_ms = std::clamp<uint32_t>(duration_ms, 1000, 24 * 60 * 60 * 1000);
+  uint8_t command[MAX_COMMAND_SIZE] = {COMMAND_SET_LEVEL, this->command_channel(), LEVEL_ON};
+  put_be16(put_be16(&command[3], RAMP), encode_duration(duration_ms));
+  this->send_command(command);
 }
 
 bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {

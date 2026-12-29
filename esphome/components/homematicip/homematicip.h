@@ -1,6 +1,5 @@
 #pragma once
 
-#include <algorithm>
 #include <string>
 
 #include "esphome/components/packet_interface/packet_interface.h"
@@ -33,7 +32,7 @@ using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;
 
 /// In steps of 0.1 s in the upper 11 bits, times 2 to the power of the lower 5. Never less than the duration.
 constexpr uint16_t encode_duration(uint32_t duration_ms) {
-  uint32_t steps = std::max<uint32_t>(duration_ms / 100 + (duration_ms % 100 != 0 ? 1 : 0), 1);
+  uint32_t steps = (duration_ms + 99) / 100;
   uint8_t exponent = 0;
   for (; steps >= 1 << 11; exponent++)
     steps = (steps + 1) / 2;
@@ -71,7 +70,8 @@ class Device final {
     this->request_(Task::TASK_COMMAND);
   }
   /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
-  /// anew. If the answer is lost, the command is sent again, so a short time can run twice.
+  /// anew. If the answer is lost, the command is sent again, so a short time can run twice, and a longer one can last
+  /// some seconds longer.
   void turn_on_for(uint32_t duration_ms);
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)

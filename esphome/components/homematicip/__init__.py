@@ -41,6 +41,7 @@ CONF_NETWORK_KEY = "network_key"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
+TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
@@ -110,7 +111,15 @@ def _final_validate(config: ConfigType) -> None:
         )
     numbers = {device[CONF_NUMBER] for device in config[CONF_DEVICES]}
     full_config = fv.full_config.get()
-    for _, path in iter_ids(full_config):
+    for id_, path in iter_ids(full_config):
+        # Only the switch notices when the device ignores the command
+        if path[-2:] == [TURN_ON_FOR_ACTION, CONF_ID] and not fv.platform_entries(
+            domain="switch", platform=DOMAIN, match={CONF_HOMEMATICIP_DEVICE_ID: id_}
+        ):
+            raise cv.Invalid(
+                f"'{TURN_ON_FOR_ACTION}' needs a switch for the same device",
+                path=[cv.ROOT_CONFIG_PATH, *path],
+            )
         if path[-2:] != [PAIR_ACTION, CONF_ID]:
             continue
         action = full_config.get_config_for_path(path[:-1])
@@ -161,7 +170,7 @@ automation.register_apply_action(
 )
 
 automation.register_apply_action(
-    "homematicip.turn_on_for",
+    TURN_ON_FOR_ACTION,
     cv.Schema(
         {
             cv.GenerateID(): cv.use_id(Device),
