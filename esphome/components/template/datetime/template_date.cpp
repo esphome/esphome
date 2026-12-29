@@ -12,21 +12,17 @@ void TemplateDate::setup() {
   if (this->f_.has_value())
     return;
 
-  ESPTime state{};
-
-  if (!this->restore_value_) {
-    state = this->initial_value_;
-  } else {
+  ESPTime state = this->initial_value_;
+#ifdef USE_TEMPLATE_DATE_PREFERENCES
+  if (this->restore_value_) {
     datetime::DateEntityRestoreState temp;
     this->pref_ = this->make_entity_preference<datetime::DateEntityRestoreState>(194434030U);
     if (this->pref_.load(&temp)) {
       temp.apply(this);
       return;
-    } else {
-      // set to initial value if loading from pref failed
-      state = this->initial_value_;
     }
   }
+#endif
 
   this->year_ = state.year;
   this->month_ = state.month;
@@ -65,7 +61,9 @@ void TemplateDate::control(const datetime::DateCall &call) {
   if (has_day)
     value.day_of_month = *opt_day;
 
-  this->set_trigger_.trigger(value);
+#ifdef USE_TEMPLATE_DATE_SET_ACTION
+  this->set_action_(value);
+#endif
 
   if (this->optimistic_) {
     if (has_year)
@@ -77,6 +75,7 @@ void TemplateDate::control(const datetime::DateCall &call) {
     this->publish_state();
   }
 
+#ifdef USE_TEMPLATE_DATE_PREFERENCES
   if (this->restore_value_) {
     datetime::DateEntityRestoreState temp = {};
     temp.year = opt_year.value_or(this->year_);
@@ -85,6 +84,7 @@ void TemplateDate::control(const datetime::DateCall &call) {
 
     this->pref_.save(&temp);
   }
+#endif
 }
 
 void TemplateDate::dump_config() {

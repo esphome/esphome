@@ -69,7 +69,12 @@ extern "C" uint32_t lt_cpu_get_cycle_count(void);
 extern "C" uint32_t lt_cpu_get_freq(void);
 // NOLINTEND(readability-redundant-declaration)
 
-namespace esphome::libretiny {}
+namespace esphome::libretiny {
+/// Hardware watchdog timeout set by arch_init()
+static constexpr uint32_t WDT_TIMEOUT_MS = 10000;
+/// Longest watchdog period BK72xx (16-bit register) and LN882x (conversion overflows above twice this) can hold
+static constexpr uint32_t WDT_MAX_MS = 0xFFFF;
+}  // namespace esphome::libretiny
 
 namespace esphome {
 

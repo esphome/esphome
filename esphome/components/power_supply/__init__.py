@@ -32,8 +32,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     await cg.add_pin(var.set_pin, config[CONF_PIN])
     cg.add(var.set_enable_time(config[CONF_ENABLE_TIME]))

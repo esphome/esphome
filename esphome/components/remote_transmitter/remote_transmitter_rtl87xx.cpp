@@ -133,12 +133,12 @@ void IRAM_ATTR RemoteTransmitterComponent::stop_envelope_timer_() { gtimer_stop(
 
 #else  // !USE_LIBRETINY_VARIANT_RTL8720C -- AmebaZ (RTL8710B): spin-based envelope, per-frame priority boost
 
-void RemoteTransmitterComponent::await_target_time_(int32_t lead_us) {
+void RemoteTransmitterComponent::await_target_time_() {
   const uint32_t current_time = micros();
   if (this->target_time_ == 0) {
     this->target_time_ = current_time;
   } else {
-    while ((int32_t) (this->target_time_ - micros()) > lead_us) {
+    while ((int32_t) (this->target_time_ - micros()) > 0) {
     }
   }
 }
@@ -146,7 +146,7 @@ void RemoteTransmitterComponent::await_target_time_(int32_t lead_us) {
 void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t send_wait) {
   if (this->pwm_ == nullptr) {
     ESP_LOGW(TAG, "Cannot send: PWM not initialized");
-    this->transmit_trigger_.trigger();
+    this->fire_transmit_();
     this->fire_complete_(false);
     return;
   }
@@ -167,7 +167,7 @@ void RemoteTransmitterComponent::send_internal(uint32_t send_times, uint32_t sen
     pwmout_period_us(pwm, period);
     this->current_carrier_frequency_ = carrier_frequency;
   }
-  this->transmit_trigger_.trigger();
+  this->fire_transmit_();
   const UBaseType_t saved_priority = uxTaskPriorityGet(nullptr);
   for (uint32_t i = 0; i < send_times; i++) {
     // Boost task priority for the frame only, so WiFi/lwIP tasks can't preempt mid-frame and

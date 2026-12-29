@@ -15,7 +15,7 @@ namespace esphome::api {
 
 // Friend functions declared in APIConnection for benchmark access.
 void bench_enable_immediate_send(APIConnection *conn) { conn->flags_.should_try_send_immediately = true; }
-void bench_clear_batch(APIConnection *conn) { conn->clear_batch_(); }
+void bench_clear_batch(APIConnection *conn) { conn->deferred_batch_.clear(); }
 bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor) {
   return conn->send_message_smart_(sensor, SensorStateResponse::MESSAGE_TYPE, SensorStateResponse::ESTIMATED_SIZE);
 }
