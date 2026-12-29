@@ -31,6 +31,7 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   /// Set the resolution, as soon as the sensor answers and again if it was lost. Returns false to try again.
   bool configure_();
   void start_conversion_();
+  /// Read the scratch pad and check its checksum.
   bool read_scratch_pad_();
   bool check_scratch_pad_();
   float get_temp_c_();

@@ -93,7 +93,7 @@ void DallasTemperatureSensor::start_conversion_() {
 
   this->set_timeout(CONVERSION_TIMEOUT_ID, this->millis_to_wait_for_conversion_(), [this] {
     this->updating_ = false;
-    if (!this->read_scratch_pad_() || !this->check_scratch_pad_()) {
+    if (!this->read_scratch_pad_()) {
       this->publish_state(NAN);
       return;
     }
@@ -115,16 +115,15 @@ void DallasTemperatureSensor::start_conversion_() {
 }
 
 bool DallasTemperatureSensor::read_scratch_pad_() {
-  bool success = this->send_command_(DALLAS_COMMAND_READ_SCRATCH_PAD);
-  if (success) {
-    for (uint8_t &i : this->scratch_pad_) {
-      i = this->bus_->read8();
-    }
-  } else {
+  if (!this->send_command_(DALLAS_COMMAND_READ_SCRATCH_PAD)) {
     ESP_LOGW(TAG, "'%s' - reading scratch pad failed bus reset", LOG_STR_ARG(this->get_log_name()));
     this->status_set_warning(LOG_STR("bus reset failed"));
+    return false;
   }
-  return success;
+  for (uint8_t &i : this->scratch_pad_) {
+    i = this->bus_->read8();
+  }
+  return this->check_scratch_pad_();
 }
 
 void DallasTemperatureSensor::setup() {
@@ -133,7 +132,7 @@ void DallasTemperatureSensor::setup() {
 }
 
 bool DallasTemperatureSensor::configure_() {
-  if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
+  if (!this->read_scratch_pad_())
     return false;
 
   if ((this->address_ & 0xff) == DALLAS_MODEL_DS18S20) {
@@ -174,7 +173,7 @@ bool DallasTemperatureSensor::configure_() {
     this->store_pending_ = this->copy_started_ms_ == 0;
 
     // The bus does not report a lost write
-    if (!this->read_scratch_pad_() || !this->check_scratch_pad_())
+    if (!this->read_scratch_pad_())
       return false;
     if (this->sensor_resolution_() != this->resolution_) {
       if (!this->resolution_refused_) {
