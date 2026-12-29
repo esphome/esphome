@@ -214,8 +214,8 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   start.set_state(true);
   fold_rgb_dip(state, start, true);
   if (up ? from >= target : from <= target) {
-    // A fade or a flash that leads to another color temperature goes on. Less than 1 mired is rounding; not a number
-    // changes nothing either
+    // A fade or a flash that leads to another color temperature is held where it is; other fades go on. Less than 1
+    // mired is rounding; not a number changes nothing either
     const LightColorValues end = state->get_end_values();
     const ColorMode end_mode = end.get_color_mode();
     if (!goes_on_at_limit(
