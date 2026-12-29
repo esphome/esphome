@@ -915,6 +915,10 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
                                     0x06, 0x00, 0x01, 0x00, 0x05, 0x19, 0xD8};
   const uint8_t then_read[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x02,
                                0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xFC};
+  // The unknown frame, then the broadcast write of one register 00 10 00 01 00 01 02 12 34 A7 66, longer than its
+  // reply.
+  const uint8_t then_write_multiple[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x10,
+                                         0x00, 0x01, 0x00, 0x01, 0x02, 0x12, 0x34, 0xA7, 0x66};
   // Function 0x41 followed by zeros: the CRC checks at no length up to MAX_FRAME_SIZE.
   uint8_t no_crc[MAX_FRAME_SIZE] = {0x01, 0x41};
   // The length the hub passes for what a server sends, and the one the server role passes for what a client sends.
@@ -962,6 +966,8 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
       {then_read, sizeof(then_read) - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
       {then_read, sizeof(then_read), SERVER, BUSY, Take::TAKE_NEED_MORE, 0},  // not a response: wait
       {then_read, sizeof(then_read), SERVER, IDLE, Take::TAKE_FRAME, 7},
+      {then_write_multiple, sizeof(then_write_multiple), SERVER, BUSY, Take::TAKE_FRAME, 7},
+      {then_write_multiple, sizeof(then_write_multiple), SERVER, IDLE, Take::TAKE_FRAME, 7},
       {no_crc, MAX_FRAME_SIZE - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
       {no_crc, MAX_FRAME_SIZE, CLIENT, BUSY, Take::TAKE_BAD, 0},  // a full buffer does not wait for the line
   };

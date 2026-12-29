@@ -119,7 +119,11 @@ bool response_starts_at(const uint8_t *frame, size_t size) {
   if (size < MIN_FRAME_SIZE || frame[1] == 0)
     return false;
   const uint16_t length = server_frame_length(frame, size);
-  return crc_checks_at(frame, size, length, length);
+  // Another master's multiple write, often a broadcast, is longer than its reply: address, function, start (2),
+  // quantity (2), byte count, the data and the CRC.
+  const bool multiple_write = frame[1] == static_cast<uint8_t>(FunctionCode::WRITE_MULTIPLE_COILS) ||
+                              frame[1] == static_cast<uint8_t>(FunctionCode::WRITE_MULTIPLE_REGISTERS);
+  return crc_checks_at(frame, size, length, multiple_write && size > 6 ? 9 + frame[6] : length);
 }
 
 bool request_or_response_starts_at(const uint8_t *frame, size_t size) {
