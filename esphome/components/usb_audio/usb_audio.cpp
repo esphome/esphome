@@ -402,8 +402,12 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event) {
   if (event.ignored) {
     // Another device than the configured one; try the ones that arrived meanwhile, or wait for the next connect.
     // Its connect stopped a pending retry for the configured speaker, so start that again.
-    if (!this->open_deferred_(event.endpoint) && ep.open_failed)
+    if (!this->open_deferred_(event.endpoint) && ep.open_failed) {
       this->schedule_speaker_retry_(event.endpoint);
+      // The configured device's failed open was not reported while this one was tried.
+      if (ep.active)
+        this->stream_failed_(event.endpoint);
+    }
     return;
   }
   if (!event.ok) {
