@@ -4,6 +4,7 @@ The driver code here is a short stand-in, printed the way objdump prints it. The
 the real libraries, and they fail when the table cannot be made.
 """
 
+import os
 from pathlib import Path
 import re
 from subprocess import CompletedProcess
@@ -60,8 +61,8 @@ RISCV_INIT_START: Code = [
     ("lw", "a5,0(a5)", "R_RISCV_LO12_I", "g_osi_funcs_p"),
     ("lw", "a5,368(a5)"),
     ("jalr", "a5"),
-    ("lui", "a4,0x0", "R_RISCV_HI20", ".LANCHOR2"),
-    ("sw", "a0,0(a4)", "R_RISCV_LO12_S", ".LANCHOR2"),
+    *riscv_address("a4", ".LANCHOR2"),
+    ("sw", "a0,0(a4)"),
     ("beqz", "a0,@end"),
 ]
 RISCV_SSID = riscv_item(".LC2", 1, 7, 36, 0, 0, 0, value="s_wifi_nvs+0x4")
@@ -72,7 +73,7 @@ RISCV_INIT: Code = [
     ("lw", f"a5,{SOFTAP_OFFSET}(a5)"),
     ("beqz", "a5,@ssid"),
     *riscv_item(".LC1", 0, 0, 1, 0, 4, 2),
-    ("nop", "", "@ssid"),
+    ("li", "a5,0", "@ssid"),
     *RISCV_SSID,
     ("lw", "ra,12(sp)", "@end"),
     ("ret", ""),
@@ -89,6 +90,8 @@ RISCV: dict[str, Code] = {
         ("sb", "a1,0(a5)"),
         ("mv", "a1,s0"),
         ("jalr", "a5"),
+        ("mv", "a1,s0"),
+        *riscv_call("memcpy"),
         ("ret", ""),
     ],
     "wifi_nvs_load": [*RISCV_TABLE, ("lbu", "a5,32(s0)"), ("ret", "")],
@@ -112,6 +115,13 @@ def l32r(reg: str, literal: str) -> tuple[str, ...]:
     return ("l32r", f"{reg}, 0 <x>", "R_XTENSA_SLOT0_OP", f"literal:{literal}")
 
 
+def xtensa_call(function: str) -> Code:
+    return [
+        ("l32r", "a8, 0 <x>", "R_XTENSA_ASM_EXPAND", function),
+        ("callx8", "a8"),
+    ]
+
+
 def xtensa_item(key: str, *numbers: int, value: str = "value") -> Code:
     """One entry; the call passes the last two arguments on the stack."""
     *in_regs, default = numbers
@@ -122,7 +132,7 @@ def xtensa_item(key: str, *numbers: int, value: str = "value") -> Code:
         ("s32i.n", "a8, a1, 4"),
         *(("movi.n", f"a{i}, {n}") for i, n in enumerate(in_regs, 11)),
         l32r("a10", key),
-        ("call8", "0 <x>", "R_XTENSA_SLOT0_OP", nvs.ITEM_INIT),
+        *xtensa_call(nvs.ITEM_INIT),
     ]
 
 
@@ -148,15 +158,15 @@ XTENSA: dict[str, Code] = {
         ("l32i.n", f"a2, a2, {SOFTAP_OFFSET}"),
         ("beqz.n", "a2, @ssid"),
         *xtensa_item("opmode", 0, 0, 1, 0, 4, 2),
-        ("nop", "", "@ssid"),
+        ("movi.n", "a2, 0", "@ssid"),
         *xtensa_item("ssid", 1, 7, 36, 0, 0, 0, value="value4"),
         ("retw.n", "", "@end"),
     ],
     nvs.ITEM_INIT: [*XTENSA_TABLE, ("s8i", "a4, a5, 32"), ("retw.n", "")],
     "wifi_nvs_init": [
         ("entry", "a1, 32"),
-        ("call8", "0 <x>", "R_XTENSA_SLOT0_OP", nvs.INIT),
-        ("call8", "0 <x>", "R_XTENSA_SLOT0_OP", nvs.DEINIT),
+        *xtensa_call(nvs.INIT),
+        *xtensa_call(nvs.DEINIT),
         ("retw.n", ""),
     ],
     nvs.DEINIT: [
@@ -171,6 +181,8 @@ XTENSA: dict[str, Code] = {
         ("s8i", "a11, a2, 0"),
         ("mov.n", "a11, a5"),
         ("callx8", "a8"),
+        ("mov.n", "a11, a5"),
+        *xtensa_call("memcpy"),
         ("retw.n", ""),
     ],
     "wifi_nvs_load": [*XTENSA_TABLE, ("l8ui", "a14, a5, 32"), ("retw.n", "")],
@@ -358,7 +370,7 @@ RISCV_WRITE = ("sb", "a1,33(s0)")
             RISCV,
             RISCV_TABLE,
             # Only reached by the branch, past a return
-            [("bnez", "a1,@write"), ("ret", ""), ("nop", "", "@write"), RISCV_WRITE],
+            [("bnez", "a1,@write"), ("ret", ""), ("li", "a4,0", "@write"), RISCV_WRITE],
             "writes to",
             id="riscv store after a branch",
         ),
@@ -386,8 +398,55 @@ RISCV_WRITE = ("sb", "a1,33(s0)")
             RISCV,
             RISCV_TABLE,
             [("mv", "a0,s0"), *riscv_call("memset")],
-            "passes the table on",
+            "passes the table to",
             id="riscv memset",
+        ),
+        pytest.param(
+            RISCV,
+            RISCV_TABLE,
+            [("mv", "a1,s0"), *riscv_call("wifi_nvs_fix")],
+            "passes the table to wifi_nvs_fix",
+            id="riscv new function",
+        ),
+        pytest.param(
+            RISCV,
+            RISCV_TABLE,
+            [
+                ("mv", "a1,s0"),
+                ("auipc", "t1,0x0", "R_RISCV_CALL", "wifi_nvs_fix"),
+                ("jr", "t1"),
+            ],
+            "passes the table to wifi_nvs_fix",
+            id="riscv new function as the last call",
+        ),
+        pytest.param(
+            RISCV,
+            RISCV_TABLE,
+            [("mv", "a2,s0"), ("jalr", "a4")],
+            "passes the table to None",
+            id="riscv other argument",
+        ),
+        pytest.param(
+            RISCV,
+            RISCV_TABLE,
+            [("amoadd.w", "a5,a4,(s0)")],
+            "unknown instruction amoadd.w",
+            id="riscv atomic",
+        ),
+        pytest.param(
+            RISCV,
+            RISCV_TABLE,
+            # Looks like a branch
+            [("bset", "a5,s0,a4")],
+            "unknown instruction bset",
+            id="riscv bit set",
+        ),
+        pytest.param(
+            XTENSA,
+            XTENSA_TABLE,
+            [("mov.n", "a11, a5"), *xtensa_call("wifi_nvs_fix")],
+            "passes the table to wifi_nvs_fix",
+            id="xtensa new function",
         ),
         pytest.param(
             RISCV,
@@ -414,7 +473,7 @@ RISCV_WRITE = ("sb", "a1,33(s0)")
             XTENSA,
             XTENSA_TABLE,
             [("mov.n", "a10, a5"), ("callx8", "a8")],
-            "passes the table on",
+            "passes the table to",
             id="xtensa call",
         ),
         pytest.param(
@@ -442,7 +501,7 @@ def test_rejects_writes(
 
 
 def run_main(
-    tmp_path: Path, functions: dict[str, Code], softap: str
+    tmp_path: Path, functions: dict[str, Code], softap: str = "y"
 ) -> tuple[int, Path]:
     dump = FakeObjdump(functions)
     output = tmp_path / "table.cpp"
@@ -465,12 +524,22 @@ def run_main(
         return nvs.main(), output
 
 
-@pytest.mark.parametrize(("softap", "mode"), [("0", 1), ("1", 2)])
-def test_main(tmp_path: Path, softap: str, mode: int) -> None:
-    """The arguments CMake passes give a source file."""
+@pytest.mark.parametrize("softap", ["", "y"])
+def test_main(tmp_path: Path, softap: str) -> None:
+    """The arguments CMake passes give a source file, made from the right object of the library."""
     result, output = run_main(tmp_path, RISCV, softap)
     assert result == 0
-    assert f'{{"opmode", 0, 0, 1, 0, 4, {mode}, s_wifi_nvs + 0}}' in output.read_text()
+    assert output.read_text() == nvs.make_source(FakeObjdump(RISCV), softap == "y")
+
+
+def test_main_keeps_unchanged_file(tmp_path: Path) -> None:
+    """Another CMake run with the same library must not make the firmware link again."""
+    _, output = run_main(tmp_path, RISCV)
+    os.utime(output, (1, 1))
+    run_main(tmp_path, RISCV)
+    assert output.stat().st_mtime == 1
+    run_main(tmp_path, RISCV, "")
+    assert output.stat().st_mtime != 1
 
 
 @pytest.mark.parametrize(
@@ -484,7 +553,7 @@ def test_main_reports_failure(
     tmp_path: Path, functions: dict[str, Code], capsys: pytest.CaptureFixture[str]
 ) -> None:
     """CMake gets one line and a failure, and no source file is left behind."""
-    result, output = run_main(tmp_path, functions, "1")
+    result, output = run_main(tmp_path, functions)
     assert result == 1
     assert "Error: " in capsys.readouterr().out
     assert not output.exists()

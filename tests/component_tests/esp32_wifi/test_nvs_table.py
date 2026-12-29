@@ -2,13 +2,11 @@
 
 from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import PropertyMock, patch
 
 import pytest
 
 from esphome.components import esp32_wifi
 from esphome.components.esp32 import KEY_ESP32, KEY_SRC_CMAKE
-import esphome.config_validation as cv
 from esphome.core import CORE
 
 WIFI = "wifi:\n  ssid: test\n  password: testtest1\n"
@@ -23,8 +21,7 @@ ESPNOW = "espnow:\n  channel: 1\n"
         pytest.param("esp32c3", "esp-idf", "esp-idf", WIFI + ESPNOW, True, id="both"),
         pytest.param("esp32c3", "esp-idf", "platformio", WIFI, False, id="platformio"),
         pytest.param("esp32c3", "arduino", "esp-idf", WIFI, True, id="arduino"),
-        pytest.param("esp32", "esp-idf", "esp-idf", WIFI, True, id="esp32"),
-        pytest.param("esp32c6", "esp-idf", "esp-idf", WIFI, True, id="esp32c6"),
+        pytest.param("esp32h2", "esp-idf", "esp-idf", "", False, id="no wifi"),
         pytest.param(
             "esp32c3",
             "esp-idf\n    version: 6.1.0",
@@ -60,22 +57,28 @@ def test_table_used(
     assert len(blocks) == int(used)
     script = Path(esp32_wifi.__file__).parent / "make_nvs_table.py"
     assert all(f'"{script.as_posix()}"' in block for block in blocks)
-    assert all("message(WARNING" in block for block in blocks)
 
 
-def test_test_build_fails_without_table() -> None:
-    """A library that the script cannot read has to show up in CI."""
-    CORE.testing_mode = True
-    try:
-        with (
-            patch.object(esp32_wifi, "add_src_cmake") as add_src_cmake,
-            patch.object(esp32_wifi, "get_esp32_variant", return_value="ESP32C3"),
-            patch.object(esp32_wifi, "idf_version", return_value=cv.Version(6, 1, 1)),
-            patch.object(
-                type(CORE), "using_toolchain_esp_idf", PropertyMock(return_value=True)
-            ),
-        ):
-            esp32_wifi._use_flash_nvs_table()
-    finally:
-        CORE.testing_mode = False
-    assert "message(FATAL_ERROR" in add_src_cmake.call_args.args[0]
+@pytest.mark.parametrize(
+    ("strict", "severity"), [("", "WARNING"), ("1", "FATAL_ERROR")]
+)
+def test_severity(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    strict: str,
+    severity: str,
+) -> None:
+    """A library the script cannot read fails our test builds, but not a user's build."""
+    monkeypatch.setenv("ESPHOME_LDGEN_STRICT", strict)
+    path = tmp_path / "test.yaml"
+    path.write_text(
+        "esphome:\n  name: test\nesp32:\n  variant: esp32c3\n  framework:\n    type: esp-idf\n"
+        + WIFI,
+        encoding="utf-8",
+    )
+    generate_main(path)
+    assert any(
+        f'message({severity} "Wi-Fi settings table' in block
+        for block in CORE.data[KEY_ESP32][KEY_SRC_CMAKE]
+    )

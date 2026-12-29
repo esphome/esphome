@@ -25,10 +25,48 @@ USERS = {
 TABLE = (".bss.g_wifi_nvs_cfg", 0)
 VALUES = "s_wifi_nvs"
 
-BRANCHES = ("beqz", "bnez")
 CALLS = ("auipc", "jalr", "call8", "callx8")
 LOADS = re.compile(r"l(b|h|w|bu|hu|32i|16ui|16si|8ui|32r)$")
 STORES = re.compile(r"s(b|h|w|32i|16i|8i|32ex|32c1i)$")
+BRANCHES = {
+    "beq",
+    "beqz",
+    "bge",
+    "bgeu",
+    "bgeui",
+    "blt",
+    "bltu",
+    "bltui",
+    "bne",
+    "bnei",
+    "bnez",
+}
+JUMPS = {"j", "jr", "jx", "ret", "retw"}
+# Instructions that only change their first register; anything not listed here is refused
+MATH = {
+    "add",
+    "addi",
+    "addmi",
+    "addx2",
+    "addx4",
+    "extui",
+    "li",
+    "lui",
+    "mov",
+    "moveqz",
+    "movi",
+    "mul",
+    "mv",
+    "or",
+    "sext",
+    "slli",
+    "snez",
+    "srai",
+    "srli",
+    "sub",
+    "zext.b",
+}
+OTHER = {".byte", "entry", "memw"}
 
 SOURCE = """\
 // Made by make_nvs_table.py from the Wi-Fi library of this build
@@ -108,12 +146,6 @@ class DriverObject:
         reloc = self.relocs.get(section, {}).get(start, {}).get("R_XTENSA_32")
         return value if reloc is None else offset(self.place(reloc), value)
 
-    def literal(self, symbol: str):
-        """Return what a literal next to the code holds: a place, or None for a plain number."""
-        section, start = self.place(symbol)
-        reloc = self.relocs.get(section, {}).get(start, {}).get("R_XTENSA_32")
-        return self.place(reloc) if reloc else None
-
     def text(self, place) -> str:
         section, start = place
         return bytes(self.data[section][start:]).split(b"\0", 1)[0].decode("ascii")
@@ -123,6 +155,14 @@ def find_start(code) -> tuple[bool, int]:
     """Return whether this is Xtensa code, and the index of its first instruction, after the constants there."""
     entry = next((i for i, (_, op, _) in enumerate(code) if op == "entry"), None)
     return entry is not None, entry or 0
+
+
+def address(args, xtensa: bool) -> tuple[str, int]:
+    """Return the base register and the distance of a load or store."""
+    if xtensa:
+        return args[1], int(args[2], 0)
+    distance, base = re.fullmatch(r"(-?\w+)\((\w+)\)", args[1]).groups()
+    return base, int(distance, 0)
 
 
 def read_calls(obj: DriverObject, softap: bool):
@@ -139,8 +179,8 @@ def read_calls(obj: DriverObject, softap: bool):
     size = None
     index = {address: i for i, (address, _, _) in enumerate(code)}
     for _ in range(5000):
-        address, op, args = code[i]
-        reloc = relocs.get(address, {})
+        start, op, args = code[i]
+        reloc = relocs.get(start, {})
         i += 1
         if op in ("li", "movi"):
             regs[args[0]] = int(args[1], 0)
@@ -152,7 +192,7 @@ def read_calls(obj: DriverObject, softap: bool):
             regs[args[0]] = obj.place(reloc["R_RISCV_LO12_I"])
         elif op in ("mv", "mov") or (op == "or" and args[1] == args[2]):
             regs[args[0]] = regs[args[1]]
-        elif op in ("addi", "addmi"):
+        elif op == "addi":
             regs[args[0]] = offset(regs[args[1]], int(args[2], 0))
         elif op == "slli":
             regs[args[0]] = regs[args[1]] << int(args[2], 0)
@@ -164,20 +204,16 @@ def read_calls(obj: DriverObject, softap: bool):
                 else ("function", function)
             )
         elif op in ("lw", "sw", "l32i", "s32i"):
-            if low := reloc.get("R_RISCV_LO12_I") or reloc.get("R_RISCV_LO12_S"):
-                place = obj.place(low)
-            elif xtensa:
-                place = offset(regs[args[1]], int(args[2], 0))
-            else:
-                distance, base = re.fullmatch(r"(-?\w+)\((\w+)\)", args[1]).groups()
-                place = offset(regs[base], int(distance, 0))
+            base, distance = address(args, xtensa)
+            low = reloc.get("R_RISCV_LO12_I")
+            place = obj.place(low) if low else offset(regs[base], distance)
             if op in ("lw", "l32i"):
                 regs[args[0]] = memory.get(place, (("loaded", place), 0))
             elif place[0] == "stack" or place == TABLE:
                 memory[place] = regs.get(args[0])
             else:
                 raise TableError(f"store to {place}")
-        elif op in BRANCHES:
+        elif op in ("beqz", "bnez"):
             value = regs[args[0]]
             if isinstance(value, tuple):
                 # The one option it reads is access point support; the other branches test the allocated table
@@ -189,16 +225,13 @@ def read_calls(obj: DriverObject, softap: bool):
         elif op in ("ret", "retw"):
             return calls, size
         elif op in CALLS:
-            function = reloc.get("R_RISCV_CALL") or reloc.get("R_RISCV_CALL_PLT")
+            function = reloc.get("R_RISCV_CALL")
             last = False
-            if (
-                op == "auipc"
-            ):  # the jump follows; it is a jr when the call is the last thing the function does
+            if op == "auipc":
+                # The jump follows; it is a jr when the call is the last thing the function does
                 last = code[i][1] == "jr"
                 i += 1
-            elif op == "call8":
-                function = reloc["R_XTENSA_SLOT0_OP"]
-            elif op == "callx8" and regs[args[0]][0] == "function":
+            elif xtensa and regs[args[0]][0] == "function":
                 function = regs[args[0]][1]
             result = 0
             if function == ITEM_INIT:
@@ -214,7 +247,7 @@ def read_calls(obj: DriverObject, softap: bool):
             regs[arg_regs[0]] = result
             if last:
                 return calls, size
-        elif op not in ("entry", "memw", "nop"):
+        elif op not in OTHER:
             raise TableError(f"unknown instruction {op}")
     raise TableError(f"{INIT} does not end")
 
@@ -236,54 +269,64 @@ def successors(code, index, i: int, entries: list[int]) -> list[int]:
     if op == "j":
         return [index[int(args[0], 16)]]
     result = [i + 1] if i + 1 < len(code) else []
-    if op.startswith("b"):
+    if op in BRANCHES:
         result.append(index[int(args[-1], 16)])
     return result
 
 
 def next_state(obj: DriverObject, name: str, instruction, relocs, xtensa: bool, state):
-    """Return which registers hold the table (or its pointer) after an instruction; stop on a possible write.
+    """Return what the registers hold after an instruction; stop on a possible write to the table.
 
-    state maps a register to "pointer", the address of the driver's pointer, or "table", an address in the table.
+    state maps a register to "pointer", the address of the driver's pointer, to "table", an address in the table, or
+    to the name of a function.
     """
     _, op, args = instruction
-    low = relocs.get("R_RISCV_LO12_I") or relocs.get("R_RISCV_LO12_S")
     if op in CALLS:
+        function = relocs.get("R_RISCV_CALL") or state.get(args[0].split()[0])
+        check_call(name, function, xtensa, state)
         if op == "auipc":
-            return state  # the register it sets only holds the function
-        first = "a10" if xtensa else "a0"
-        if name != DEINIT and state.get(first) == "table":
-            raise TableError(f"{name} passes the table on as a destination")
+            return set_register(state, args[0], function)
         return {r: v for r, v in state.items() if not is_scratch(r, xtensa)}
+    low = relocs.get("R_RISCV_LO12_I") or relocs.get("R_RISCV_LO12_S")
+    if op == "l32r":
+        value = relocs.get("R_XTENSA_ASM_EXPAND")
+        if value is None and obj.word(obj.place(relocs["R_XTENSA_SLOT0_OP"])) == TABLE:
+            value = "pointer"
+        return set_register(state, args[0], value)
     if LOADS.match(op) or STORES.match(op):
-        if op == "l32r":
-            value = relocs.get("R_XTENSA_SLOT0_OP")
-            base = None
-            loaded = "pointer" if value and obj.literal(value) == TABLE else None
-        else:
-            base = args[1] if xtensa else re.search(r"\((\w+)\)", args[1])[1]
-            at_pointer = state.get(base) == "pointer" or (
-                low and obj.place(low) == TABLE
-            )
-            loaded = "table" if at_pointer else None
-        if STORES.match(op):
-            if state.get(base) == "table":
-                raise TableError(f"{name} writes to the table")
-            if args[0] in state or (loaded and name != DEINIT):
-                raise TableError(f"{name} stores the table's address")
-            return state
-        return set_register(state, args[0], loaded)
-    if op.startswith(("b", "j", "ret")) or op in ("entry", "memw", "nop", "fence"):
+        base = state.get(address(args, xtensa)[0])
+        at_pointer = base == "pointer" or (low and obj.place(low) == TABLE)
+        if LOADS.match(op):
+            return set_register(state, args[0], "table" if at_pointer else None)
+        if base == "table":
+            raise TableError(f"{name} writes to the table")
+        if args[0] in state or (at_pointer and name != DEINIT):
+            raise TableError(f"{name} stores the table's address")
         return state
-    high = relocs.get("R_RISCV_HI20")
-    if (high and obj.place(high) == TABLE) or (low and obj.place(low) == TABLE):
-        return set_register(state, args[0], "pointer")
-    sources = [state[r] for r in args[1:] if r in state]
-    if re.match(r"mov\w+z$", op) and args[0] in state:
-        sources.append(
-            state[args[0]]
-        )  # a conditional move can leave the register as it was
-    return set_register(state, args[0], sources[0] if sources else None)
+    if op in MATH:
+        high = relocs.get("R_RISCV_HI20")
+        if (high and obj.place(high) == TABLE) or (low and obj.place(low) == TABLE):
+            return set_register(state, args[0], "pointer")
+        # moveqz can leave its register as it was
+        sources = args if op == "moveqz" else args[1:]
+        held = [state[r] for r in sources if r in state]
+        return set_register(state, args[0], held[0] if held else None)
+    if op not in BRANCHES | JUMPS | OTHER:
+        raise TableError(f"unknown instruction {op} in {name}")
+    return state
+
+
+def check_call(name: str, function, xtensa: bool, state) -> None:
+    """Stop when a call could write to the table that it gets."""
+    first = 10 if xtensa else 0
+    passed = [i for i in range(8) if state.get(f"a{first + i}") == "table"]
+    # Without a name it is one of the preference functions, which get an entry's name as their second argument
+    if (
+        passed
+        and name != DEINIT
+        and (passed != [1] or function not in (None, "memcpy"))
+    ):
+        raise TableError(f"{name} passes the table to {function}")
 
 
 def set_register(state, reg: str, value):
@@ -302,16 +345,14 @@ def check_function(obj: DriverObject, name: str) -> None:
     index = {address: i for i, (address, _, _) in enumerate(code)}
     # What follows a jump can only be reached by a jump
     entries = [
-        i + 1
-        for i, (_, op, _) in enumerate(code[:-1])
-        if i >= start and op in ("j", "jr", "jx", "ret", "retw")
+        i + 1 for i, (_, op, _) in enumerate(code[:-1]) if i >= start and op in JUMPS
     ]
     seen = {start: {}}
     work = [start]
     while work:
         i = work.pop()
-        address = code[i][0]
-        after = next_state(obj, name, code[i], relocs.get(address, {}), xtensa, seen[i])
+        reloc = relocs.get(code[i][0], {})
+        after = next_state(obj, name, code[i], reloc, xtensa, seen[i])
         for following in successors(code, index, i, entries):
             # Paths that meet: a register counts as the table when it is on any of them
             merged = {**after, **seen.get(following, {})}
@@ -395,14 +436,17 @@ def run_objdump(objdump: str, library: str):
 
 
 def main() -> int:
-    objdump, library, softap, output = sys.argv[1:]
+    objdump, library, softap, path = sys.argv[1:]
+    output = Path(path)
     try:
-        source = make_source(run_objdump(objdump, library), softap == "1")
+        source = make_source(run_objdump(objdump, library), softap == "y")
     # The build goes on without the table, whatever is wrong
     except Exception as err:  # noqa: BLE001  # pylint: disable=broad-exception-caught
         print(f"{type(err).__name__}: {err}")
         return 1
-    Path(output).write_text(source, encoding="utf-8")
+    # An unchanged file is left alone, or every CMake run would link the firmware again
+    if not output.is_file() or output.read_text(encoding="utf-8") != source:
+        output.write_text(source, encoding="utf-8")
     return 0
 
 

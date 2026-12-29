@@ -12,9 +12,9 @@
 
 extern "C" {
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
-// Start and end of the driver's table pointer, named by the linker fragment
-extern const esphome::esp32_wifi::NvsEntry *_esphome_wifi_nvs_cfg_start;
-extern const esphome::esp32_wifi::NvsEntry *_esphome_wifi_nvs_cfg_end;
+// Start and end of the driver's table pointer, named by the linker fragment; weak in case it matches nothing
+extern const esphome::esp32_wifi::NvsEntry *_esphome_wifi_nvs_cfg_start __attribute__((weak));
+extern const esphome::esp32_wifi::NvsEntry *_esphome_wifi_nvs_cfg_end __attribute__((weak));
 int __real_wifi_nvs_init();
 void __real_wifi_nvs_deinit();
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
@@ -33,14 +33,19 @@ static bool same_entry(const NvsEntry &a, const NvsEntry &b) {
                 sizeof(NvsEntry) - REST) == 0;
 }
 
+/// Whether the fragment matched exactly the pointer.
+static bool pointer_found() {
+  return reinterpret_cast<uintptr_t>(&_esphome_wifi_nvs_cfg_end) -
+             reinterpret_cast<uintptr_t>(&_esphome_wifi_nvs_cfg_start) ==
+         sizeof(void *);
+}
+
 /// Let the driver read its settings table from flash and free its copy in RAM.
 static void use_flash_table() {
+  const bool found = pointer_found();
   const NvsEntry *&table = _esphome_wifi_nvs_cfg_start;
-  if (table == NVS_TABLE)
+  if (found && table == NVS_TABLE)
     return;
-  // The fragment has to match exactly the pointer
-  const bool found =
-      reinterpret_cast<uintptr_t>(&_esphome_wifi_nvs_cfg_end) - reinterpret_cast<uintptr_t>(&table) == sizeof(void *);
   size_t entry = 0;
   while (found && entry != NVS_TABLE_SIZE && same_entry(table[entry], NVS_TABLE[entry]))
     entry++;
@@ -65,7 +70,7 @@ int __wrap_wifi_nvs_init() {
 
 void __wrap_wifi_nvs_deinit() {
   // The driver frees the table, and closes its preferences only when there is one: give it something it may free
-  if (_esphome_wifi_nvs_cfg_start == NVS_TABLE)
+  if (pointer_found() && _esphome_wifi_nvs_cfg_start == NVS_TABLE)
     _esphome_wifi_nvs_cfg_start = static_cast<const NvsEntry *>(g_wifi_osi_funcs._malloc(1));
   __real_wifi_nvs_deinit();
 }

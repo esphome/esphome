@@ -1494,6 +1494,8 @@ def test_components(
 
 def main() -> int:
     """Main entry point."""
+    # What a user's build only warns about is an error here
+    os.environ.setdefault("ESPHOME_LDGEN_STRICT", "1")
     parser = argparse.ArgumentParser(
         description="Test ESPHome component builds with intelligent grouping"
     )
