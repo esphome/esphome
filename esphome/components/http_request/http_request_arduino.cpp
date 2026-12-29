@@ -262,10 +262,9 @@ int HttpContainerArduino::read(uint8_t *buf, size_t max_len) {
     }
     // read_chunked_ returned 0: no data was available (available() was 0).
     // This happens when the TCP buffer is empty - either more data is in flight,
-    // or the connection dropped. Arduino's connected() returns false only when
-    // both the remote has closed AND the receive buffer is empty, so any buffered
-    // data is fully drained before we report the drop.
-    if (!stream_ptr->connected()) {
+    // or the connection dropped. connected() can turn false while data that
+    // arrived after the available() check is still buffered, so check both.
+    if (!stream_ptr->connected() && stream_ptr->available() == 0) {
       return HTTP_ERROR_CONNECTION_CLOSED;
     }
     return 0;  // No data yet, caller should retry
@@ -281,7 +280,8 @@ int HttpContainerArduino::read(uint8_t *buf, size_t max_len) {
     if (this->is_read_complete()) {
       return 0;  // All content read successfully
     }
-    if (!stream_ptr->connected()) {
+    // The body and the server's close can arrive after the available() check above
+    if (!stream_ptr->connected() && stream_ptr->available() == 0) {
       return HTTP_ERROR_CONNECTION_CLOSED;
     }
     return 0;  // No data yet, caller should retry

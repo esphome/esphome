@@ -40,8 +40,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     await cg.add_variable(var.set_output, config[CONF_OUTPUT])
     cg.add(var.set_min_level(config[CONF_MIN_LEVEL]))

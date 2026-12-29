@@ -109,8 +109,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     source = await cg.get_variable(config[CONF_SENSOR_ID])
-    var = cg.new_Pvariable(config[CONF_ID], source)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, source)
     await sensor.register_sensor(var, config)
 
     if (period := config.get(CONF_PERIOD)) is not None:
