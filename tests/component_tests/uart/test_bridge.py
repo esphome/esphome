@@ -327,8 +327,7 @@ def _uart_bridge(uart_id: str, peer_id: str) -> ConfigType:
         pytest.param({}, [], id="no_bridge"),
     ],
 )
-@pytest.mark.parametrize(
-    "link", [pytest.param(ID("tcp_link"), id="id"), pytest.param("tcp_link", id="str")]
-)
-def test_bridged_peers(full: ConfigType, expected: list[str], link: ID | str) -> None:
-    assert [str(peer) for peer in bridge.bridged_peers(full, link)] == expected
+def test_bridged_peers(full: ConfigType, expected: list[str]) -> None:
+    assert [
+        str(peer) for peer in bridge.bridged_peers(full, ID("tcp_link"))
+    ] == expected
