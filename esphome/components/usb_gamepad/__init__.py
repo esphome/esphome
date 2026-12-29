@@ -35,17 +35,23 @@ _AUTOMATION_LISTS = (
     ),
 )
 
-CONFIG_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(): cv.declare_id(USBGamepad),
-        # 0 takes the first supported controller that is plugged in
-        cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
-        cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
-        cv.Optional(CONF_ON_BUTTON_PRESS): automation.validate_automation(),
-        cv.Optional(CONF_ON_BUTTON_RELEASE): automation.validate_automation(),
-        cv.Optional(CONF_ON_AXIS): automation.validate_automation(),
-    }
-).extend(cv.COMPONENT_SCHEMA)
+CONFIG_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.declare_id(USBGamepad),
+            # 0 takes the first supported controller that is plugged in
+            cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
+            cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
+            cv.Optional(CONF_ON_BUTTON_PRESS): automation.validate_automation(),
+            cv.Optional(CONF_ON_BUTTON_RELEASE): automation.validate_automation(),
+            cv.Optional(CONF_ON_AXIS): automation.validate_automation(),
+        }
+    ).extend(cv.COMPONENT_SCHEMA),
+    # Older versions have a USB host library that can report a wrong length for the interrupt transfers of a controller
+    cv.require_framework_version(
+        esp_idf=cv.Version(6, 1, 0), esp32_arduino=cv.Version(4, 0, 0)
+    ),
+)
 
 
 async def to_code(config: ConfigType) -> None:
