@@ -24,9 +24,8 @@ bool HomematicIPLight::on_status(const Status &status) {
   const auto state = find_relay_state(this->device_, status);
   this->relay_state_ = state.value_or(this->relay_state_);
   const bool is_ignored = is_command_ignored(status, state);
-  light::LightColorValues values = this->state_->remote_values;
-  // Only a new state, as it ends a running effect
-  if (values.is_on() != this->relay_state_ && (status.command.empty() || (status.is_answer && !is_ignored))) {
+  if (status.command.empty() || (status.is_answer && !is_ignored)) {
+    light::LightColorValues values = this->state_->remote_values;
     values.set_state(this->relay_state_);
     this->state_->set_external_state(values);  // Does nothing if a new command follows
   }
