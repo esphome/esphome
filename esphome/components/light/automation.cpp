@@ -195,7 +195,9 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   auto traits = state->get_traits();
   const float min_mireds = traits.get_min_mireds();
   const float max_mireds = traits.get_max_mireds();
-  if (!(min_mireds > 0.0f && max_mireds > min_mireds)) {
+  // False for not a number too
+  const bool has_range = min_mireds > 0.0f && max_mireds > min_mireds;
+  if (!has_range) {
     ESP_LOGW(TAG, "'%s': light.move needs 0 < min_mireds < max_mireds", LOG_STR_ARG(state->get_log_name()));
     return;
   }
