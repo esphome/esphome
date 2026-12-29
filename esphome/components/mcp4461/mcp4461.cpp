@@ -662,7 +662,7 @@ uint16_t Mcp4461Component::get_eeprom_value(Mcp4461EepromLocation location) {
     return 0;
   }
   uint8_t reg = 0;
-  reg |= static_cast<uint8_t>(Mcp4461EepromLocation::MCP4461_EEPROM_1) + (static_cast<uint8_t>(location) * 0x10);
+  reg |= static_cast<uint8_t>(Mcp4461Addresses::MCP4461_EEPROM_1) + (static_cast<uint8_t>(location) * 0x10);
   reg |= static_cast<uint8_t>(Mcp4461Commands::READ);
   uint16_t buf;
   if (!this->is_eeprom_ready_for_writing_(true)) {
@@ -689,7 +689,7 @@ bool Mcp4461Component::set_eeprom_value(Mcp4461EepromLocation location, uint16_t
   if (value > 256) {
     addr = 1;
   }
-  addr |= static_cast<uint8_t>(Mcp4461EepromLocation::MCP4461_EEPROM_1) + (static_cast<uint8_t>(location) * 0x10);
+  addr |= static_cast<uint8_t>(Mcp4461Addresses::MCP4461_EEPROM_1) + (static_cast<uint8_t>(location) * 0x10);
   if (!(this->mcp4461_write_(addr, value, true))) {
     this->error_code_ = MCP4461_STATUS_I2C_ERROR;
     this->status_set_warning();
