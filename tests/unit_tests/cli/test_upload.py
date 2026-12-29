@@ -6,6 +6,7 @@ from collections.abc import Callable, Generator
 import logging
 import os
 from pathlib import Path
+import subprocess
 import sys
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
@@ -13,7 +14,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 from pytest import CaptureFixture
 
-from esphome.__main__ import upload_program
+from esphome.__main__ import _RP2040_UDEV_HINT, upload_program
 from esphome.cli.upload import (
     _get_configured_xtal_freq,
     _make_crystal_freq_callback,
@@ -322,6 +323,34 @@ def test_upload_using_esptool_with_file_path(
     # Verify it's a string, not a Path object
     assert isinstance(firmware_path, str)
     assert firmware_path.endswith("custom_firmware.bin")
+
+
+@pytest.mark.parametrize("retry_result", [0, 2])
+def test_upload_using_esptool_retries_at_115200(
+    tmp_path: Path,
+    mock_run_external_command: Mock,
+    caplog: pytest.LogCaptureFixture,
+    retry_result: int,
+) -> None:
+    """A failed upload at a faster baud rate is retried once at 115200."""
+    setup_core(platform=PLATFORM_ESP8266, tmp_path=tmp_path, name="test")
+    firmware_file = tmp_path / "firmware.bin"
+    firmware_file.touch()
+    mock_run_external_command.side_effect = [1, retry_result]
+
+    config = {CONF_ESPHOME: {"platformio_options": {}}}
+    with caplog.at_level(logging.INFO, logger="esphome.cli.upload"):
+        result = upload_using_esptool(
+            config, "/dev/ttyUSB0", str(firmware_file), 460800
+        )
+
+    assert result == retry_result
+    bauds = [
+        call.args[call.args.index("--baud") + 1]
+        for call in mock_run_external_command.call_args_list
+    ]
+    assert bauds == ["460800", "115200"]
+    assert "Upload with baud rate 460800 failed" in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -637,6 +666,97 @@ def test_upload_using_picotool_permission_error(tmp_path: Path) -> None:
         exit_code = upload_using_picotool(config)
 
     assert exit_code == 1
+
+
+def _make_picotool_idedata(tmp_path: Path) -> MagicMock:
+    """Create a firmware ELF and a picotool binary, and return IDEData for them."""
+    build_dir = tmp_path / "build"
+    build_dir.mkdir()
+    firmware_elf = build_dir / "firmware.elf"
+    firmware_elf.write_bytes(b"\x00" * 512)
+
+    packages_dir = tmp_path / "packages"
+    toolchain_bin = packages_dir / "toolchain-rp2040-earlephilhower" / "bin"
+    toolchain_bin.mkdir(parents=True)
+    picotool_dir = packages_dir / "tool-picotool-rp2040-earlephilhower"
+    picotool_dir.mkdir(parents=True)
+    binary_name = "picotool.exe" if sys.platform == "win32" else "picotool"
+    (picotool_dir / binary_name).touch()
+
+    mock_idedata = MagicMock()
+    mock_idedata.firmware_elf_path = str(firmware_elf)
+    mock_idedata.cc_path = str(toolchain_bin / "arm-none-eabi-gcc")
+    return mock_idedata
+
+
+@pytest.mark.parametrize(
+    ("run_kwargs", "expected_log"),
+    [
+        (
+            {"side_effect": subprocess.TimeoutExpired("picotool", 60)},
+            "picotool upload timed out after 60 seconds.",
+        ),
+        (
+            {"side_effect": OSError("exec format error")},
+            "Failed to run picotool: exec format error",
+        ),
+        (
+            {"return_value": MagicMock(returncode=3, stderr=b"")},
+            "picotool upload failed (exit code 3).",
+        ),
+        (
+            {"return_value": MagicMock(returncode=4, stderr=b"No device found")},
+            "picotool upload failed (exit code 4).",
+        ),
+    ],
+)
+def test_upload_using_picotool_failures(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    run_kwargs: dict[str, Any],
+    expected_log: str,
+) -> None:
+    """Each way picotool can fail returns 1 and logs why."""
+    setup_core(platform=PLATFORM_RP2, tmp_path=tmp_path)
+    mock_idedata = _make_picotool_idedata(tmp_path)
+
+    with (
+        patch("esphome.platformio.toolchain.get_idedata", return_value=mock_idedata),
+        patch("subprocess.run", **run_kwargs),
+        caplog.at_level(logging.ERROR, logger="esphome.cli.upload"),
+    ):
+        exit_code = upload_using_picotool({})
+
+    assert exit_code == 1
+    assert expected_log in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("platform", "shows_udev_hint"),
+    [("linux", True), ("darwin", False)],
+)
+def test_upload_using_picotool_permission_error_udev_hint(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    platform: str,
+    shows_udev_hint: bool,
+) -> None:
+    """The udev rule hint is added to the permission error only on Linux."""
+    setup_core(platform=PLATFORM_RP2, tmp_path=tmp_path)
+    mock_idedata = _make_picotool_idedata(tmp_path)
+    mock_result = MagicMock(returncode=1, stderr=b"LIBUSB_ERROR_ACCESS")
+
+    with (
+        patch("esphome.platformio.toolchain.get_idedata", return_value=mock_idedata),
+        patch("subprocess.run", return_value=mock_result),
+        patch("esphome.cli.upload.sys.platform", platform),
+        caplog.at_level(logging.ERROR, logger="esphome.cli.upload"),
+    ):
+        exit_code = upload_using_picotool({})
+
+    assert exit_code == 1
+    assert "Permission denied accessing USB device." in caplog.text
+    assert (_RP2040_UDEV_HINT in caplog.text) is shows_udev_hint
 
 
 def test_upload_program_ota_success(
