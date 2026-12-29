@@ -110,20 +110,34 @@ TEST_F(ButtonTest, NoPressIsLostWhenContactReturns) {
   }
 }
 
+// It sends its counter again then, which must not collide with a new request for it
+TEST_F(ButtonTest, NoPressIsLostWhenItsProofIsRepeated) {
+  this->pair_();
+  for (int i = 0; i < 20; i++) {
+    this->radio_.loss = 1;
+    this->device_->send_command({2, 4, 200});
+    this->run_(10000);
+    this->radio_.loss = 0;
+    presses.clear();
+    this->buttons_.press(2);
+    this->run_(50);
+    this->radio_.lose_from_device = 1;
+    this->run_(5000);
+    EXPECT_EQ(presses, (Presses{{2, false}})) << i;
+  }
+}
+
 TEST_F(ButtonTest, ARecordedPressDoesNotCountAgain) {
   this->pair_();
-  this->buttons_.press(1);
-  const Bytes recorded = to_packet(this->buttons_.last);
-  this->run_(20000);
-  EXPECT_EQ(presses.size(), 1u);
   for (const bool after_restart : {false, true}) {
-    if (after_restart) {
+    this->buttons_.press(1);
+    this->run_(20000);
+    EXPECT_EQ(presses.size(), 1u);
+    const Bytes recorded = to_packet(this->buttons_.last);
+    if (after_restart)
       this->restart_();
-      this->radio_.loss = 1;  // So that it is not verified yet
-    } else {
-      this->radio_.loss = 1;
-      this->device_->send_command({2, 4, 200});
-    }
+    this->radio_.loss = 1;  // Until the hub does not trust the counter any more
+    this->device_->send_command({2, 4, 200});
     this->run_(10000);
     this->radio_.loss = 0;
     presses.clear();
@@ -131,6 +145,39 @@ TEST_F(ButtonTest, ARecordedPressDoesNotCountAgain) {
     this->run_(5000);
     EXPECT_TRUE(presses.empty()) << after_restart;
   }
+}
+
+TEST_F(ButtonTest, APressDoesNotCountMuchLater) {
+  this->pair_();
+  this->radio_.loss = 1;
+  this->device_->send_command({2, 4, 200});
+  this->run_(10000);
+  this->radio_.loss = 0;
+  this->radio_.lose_from_access_point = 1000;
+  this->buttons_.press(1);
+  this->run_(11000);
+  this->radio_.lose_from_access_point = 0;
+  this->run_(5000);
+  EXPECT_TRUE(presses.empty());
+  this->buttons_.press(1);
+  this->run_(500);
+  EXPECT_EQ(presses.size(), 1u);
+}
+
+TEST_F(ButtonTest, DoesNotAnswerOldPressesWhenThereIsAirtimeAgain) {
+  this->pair_();
+  while (this->radio_.now - this->radio_.sent_at.back() < 1000) {
+    this->device_->send_command({2, 4, 200});
+    this->run_(250);
+  }
+  this->buttons_.press(1);
+  this->run_(500);
+  delay(60 * 60 * 1000);
+  this->buttons_.answers.clear();
+  const uint8_t last = this->buttons_.sequence;
+  this->buttons_.press(1);
+  this->run_(3000);
+  EXPECT_EQ(this->buttons_.answers, (Bytes{last}));
 }
 
 TEST(HomematicIPEvent, TriggersForItsButton) {
