@@ -13,11 +13,11 @@ inline remote_base::RemoteReceiveData receive_data(const RawTimings &raw) {
   return remote_base::RemoteReceiveData(raw, 25, remote_base::TOLERANCE_MODE_PERCENTAGE);
 }
 
-/// One message on its own, as a receiver with a short idle captures it. YAA1FB8 shares YAC1FB9's framing; its own
-/// encode() adds the second and third messages.
+/// One message on its own, as a receiver with a short idle captures it. YAA1FB8/YAG1FB3 share YAC1FB9's framing; their
+/// own encode() adds the second and third messages.
 inline RawTimings encode_signal(Model model, const GreeState &state) {
   remote_base::RemoteTransmitData data;
-  GreeProtocol(model == GREE_YAA1FB8 ? GREE_YAC1FB9 : model).encode(&data, state);
+  GreeProtocol(model == GREE_YAA1FB8 || model == GREE_YAG1FB3 ? GREE_YAC1FB9 : model).encode(&data, state);
   return data.get_data();
 }
 

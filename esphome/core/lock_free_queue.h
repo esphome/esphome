@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <type_traits>
 
+#include "esphome/core/helpers.h"
 #include "esphome/core/word_access.h"
 
 #ifdef USE_ESP32
@@ -101,9 +102,13 @@ __attribute__((noinline)) inline uint16_t take_drops(AtomicIndex<uint16_t> &coun
   return count.exchange(0, std::memory_order_relaxed);
 }
 
-// Slot array in a word_only_alloc() buffer, freed with the queue
+// Slot array freed with the queue: 32-bit-only IRAM on the original ESP32 when it has room, PSRAM first elsewhere
 template<class T, uint8_t SIZE> struct HeapSlots {
+#ifdef USE_ESP32_VARIANT_ESP32
   T **slots{word_only_alloc<T *>(SIZE)};
+#else
+  T **slots{psram_buffer<T *>(SIZE)};
+#endif
   HeapSlots() = default;
   HeapSlots(const HeapSlots &) = delete;
   HeapSlots &operator=(const HeapSlots &) = delete;
@@ -114,8 +119,9 @@ template<class T, uint8_t SIZE> struct HeapSlots {
 }  // namespace lockfree_internal
 
 // Base lock-free queue without task notification
-// @tparam HEAP_SLOTS Keep the slot array in a word_only_alloc() heap buffer instead of inside the queue; check
-//                    slots_allocated() before use, the queue must not be used when it is false
+// @tparam HEAP_SLOTS Keep the slot array in 32-bit-only RAM or PSRAM (see HeapSlots) instead of inside the queue; not
+//                    for interrupts that run with the flash cache off. Check slots_allocated() before use, the
+//                    queue must not be used when it is false
 template<class T, uint8_t SIZE, bool HEAP_SLOTS = false> class LockFreeQueue {
  public:
   LockFreeQueue() : dropped_count_(0), head_(0), tail_(0) {}
