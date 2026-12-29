@@ -280,7 +280,10 @@ void ESP32BLETracker::end_same_period_restart_() {
   const bool held_back = this->same_period_restart_ && this->scanner_state_ == ScannerState::IDLE;
   this->same_period_restart_ = false;
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  this->paused_ = false;
+  if (this->paused_) {
+    this->paused_ = false;
+    this->pause_phase_end_ = App.get_loop_component_start_time();  // the next scan starts a full scan part
+  }
 #endif
   if (held_back)
     this->cleanup_scan_state_(true);
@@ -301,20 +304,14 @@ static uint32_t vary_scan_pause_time(uint32_t ms) { return ms - ms * 3 / 10 + ra
 
 void ESP32BLETracker::loop_scan_pause_() {
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->paused_ && this->same_period_restart_ && now - this->scan_period_start_ >= this->scan_duration_ * 1000) {
-    // The period ends during the pause: end it on time and start the next one, still paused.
-    this->same_period_restart_ = false;
-    this->notify_scan_end_();
-    this->same_period_restart_ = true;
-    this->scan_period_start_ = now;
-  }
   if (static_cast<int32_t>(now - this->pause_phase_end_) < 0)
     return;
   if (this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
     this->try_pause_scan_(now);
   } else if (this->paused_) {
     this->paused_ = false;
-    this->state_version_++;  // loop() restarts the scan
+    this->scan_period_start_ = now - this->scan_period_start_;  // back to a start time, moved by the pause
+    this->state_version_++;                                     // loop() restarts the scan
   }
 }
 
@@ -328,6 +325,8 @@ void ESP32BLETracker::try_pause_scan_(uint32_t now) {
                      this->stop_scan_same_period_();
   if (pause) {
     ESP_LOGV(TAG, "Pausing scan");
+    // A period counts scan time: hold the time scanned so far until the pause ends.
+    this->scan_period_start_ = now - this->scan_period_start_;
   }
   this->paused_ = pause;
   // A skipped pause waits for the end of the next scan part.

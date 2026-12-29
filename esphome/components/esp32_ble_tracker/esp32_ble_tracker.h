@@ -362,7 +362,8 @@ class ESP32BLETracker final : public Component,
   }
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  /// Loop time the scan period started; a same-period restart scans only for the rest of it.
+  /// Loop time the scan period started; a same-period restart scans only for the rest of it. While paused, the
+  /// time already scanned in the period, so a pause does not count toward it.
   uint32_t scan_period_start_{0};
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
