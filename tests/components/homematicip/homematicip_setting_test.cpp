@@ -42,8 +42,7 @@ class SettingTest : public AccessPointTest {
     this->memory_.memory.clear();
     this->hub_->pair(1, QR_CODE);
     this->memory_.next_request = this->radio_.now + 1;
-    while (!this->memory_.paired)
-      this->run_(1);
+    this->run_until_([this] { return this->memory_.paired; });
   }
   uint16_t stored_time_() { return this->memory_.memory[{3, 1, 0x9D}] << 8 | this->memory_.memory[{3, 1, 0x9E}]; }
 
@@ -137,8 +136,7 @@ TEST_F(SettingTest, StartsAgainAfterAPowerFailure) {
   this->pair_();
   this->lock_->set(1);
   this->memory_.not_stored.clear();
-  while (this->memory_.not_stored.empty())
-    this->run_(1);
+  this->run_until_([this] { return !this->memory_.not_stored.empty(); });
   this->memory_.is_configured = this->memory_.knows_counter = false;
   this->memory_.not_stored.clear();
   this->memory_.report(this->memory_.status(), this->radio_.now + 2000);
