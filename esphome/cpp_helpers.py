@@ -98,10 +98,6 @@ class ComponentRegistration:
             raise ValueError(
                 f"Component ID {id_} was not declared to inherit from Component, or was registered twice. Please create a bug report with your configuration."
             )
-        if _get_registered_components().emitted:
-            raise ValueError(
-                f"Component ID {id_} was registered after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
-            )
         CORE.component_ids.remove(id_)
         self.var = var
         _emit_registrations()
@@ -640,6 +636,11 @@ def _emit_registrations() -> None:
 
 def reserve_component_registration() -> ComponentRegistration:
     """Keep the current registration place for a component declared later."""
+    if _get_registered_components().emitted:
+        # The unfilled-place check in add_component_counts has already run
+        raise ValueError(
+            "A component registration place was reserved after ESPHOME_COMPONENT_COUNT was emitted. Please create a bug report with your configuration."
+        )
     name = _component_source()
     # Now, not when the place is filled: the source table may be out by then
     source = None if name is None else register_component_source(name)
