@@ -10,6 +10,9 @@ DEPENDENCIES = ["uart"]
 DOMAIN = "duco"
 MULTI_CONF = True
 
+# The ventilation box's own node address
+BOX_NODE = 1
+
 CONF_DISABLE_CRC = "disable_crc"
 CONF_DUCO_ID = "duco_id"
 
@@ -79,6 +82,5 @@ async def to_code(config: ConfigType) -> None:
 
     if (time_config := config.get(CONF_TIME)) is not None:
         clock = await cg.get_variable(time_config[CONF_TIME_ID])
-        time_var = cg.new_Pvariable(time_config[CONF_ID], clock)
-        await cg.register_component(time_var, time_config)
+        time_var = await cg.new_component(time_config, clock)
         await cg.register_parented(time_var, var)

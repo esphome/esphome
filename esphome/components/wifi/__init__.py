@@ -11,6 +11,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     const,
     get_esp32_variant,
+    idf_version,
     only_on_variant,
     request_wifi,
     require_idf_version,
@@ -1117,6 +1118,10 @@ async def to_code(config):
         set_idf_sdkconfig_default(
             "CONFIG_ESP_WIFI_ENABLE_SAE_PK", config[CONF_ENABLE_SAE_PK]
         )
+        if idf_version() >= cv.Version(6, 0, 0):
+            # A station in WPA3 compatible mode is refused by an access point that only
+            # has an RSNE Override 2 element. ESP-IDF 5 has no such mode.
+            set_idf_sdkconfig_default("CONFIG_ESP_WIFI_WPA3_COMPATIBLE_SUPPORT", False)
         cg.add_optional(var.set_band_mode, config.get(CONF_BAND_MODE))
 
     if config.get(CONF_USE_PSRAM):
@@ -1184,22 +1189,12 @@ async def to_code(config):
     for conf_key, define, setter in (
         (CONF_ON_AP_START, "USE_WIFI_AP_START_TRIGGER", var.set_on_ap_start),
         (CONF_ON_AP_STOP, "USE_WIFI_AP_STOP_TRIGGER", var.set_on_ap_stop),
+        (CONF_ON_CONNECT, "USE_WIFI_CONNECT_TRIGGER", var.set_on_connect),
+        (CONF_ON_DISCONNECT, "USE_WIFI_DISCONNECT_TRIGGER", var.set_on_disconnect),
     ):
         if (conf := config.get(conf_key)) is not None:
             cg.add_define(define)
             cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
-
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        cg.add_define("USE_WIFI_CONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-
-    if on_disconnect_config := config.get(CONF_ON_DISCONNECT):
-        cg.add_define("USE_WIFI_DISCONNECT_TRIGGER")
-        await automation.build_automation(
-            var.get_disconnect_trigger(), [], on_disconnect_config
-        )
 
     if (on_dpp_uri := config.get(CONF_ON_DPP_URI)) is not None:
         cg.add_define("USE_WIFI_DPP_URI_TRIGGER")
@@ -1248,11 +1243,6 @@ class WifiData:
 _get_data = core_data_accessor(DOMAIN, WifiData)
 
 
-# Keys for listener counts
-IP_STATE_LISTENERS_KEY = "wifi_ip_state_listeners"
-SCAN_RESULTS_LISTENERS_KEY = "wifi_scan_results_listeners"
-CONNECT_STATE_LISTENERS_KEY = "wifi_connect_state_listeners"
-POWER_SAVE_LISTENERS_KEY = "wifi_power_save_listeners"
 SCAN_RESULTS_LOCK_KEY = "wifi_scan_results_lock"
 
 # Size of the station list: one slot per YAML network plus the slots components
@@ -1262,6 +1252,11 @@ NETWORK_COUNT_DEFINE = "WIFI_NETWORK_COUNT"
 _NETWORKS_KEY = "networks"
 _MINIMUM_KEY = "minimum"
 _request_network_slot = cg.slot_counter(NETWORK_COUNT_DEFINE)
+
+_request_ip_state_slot = cg.slot_counter("ESPHOME_WIFI_IP_STATE_LISTENERS")
+_request_scan_results_slot = cg.slot_counter("ESPHOME_WIFI_SCAN_RESULTS_LISTENERS")
+_request_connect_state_slot = cg.slot_counter("ESPHOME_WIFI_CONNECT_STATE_LISTENERS")
+_request_power_save_slot = cg.slot_counter("ESPHOME_WIFI_POWER_SAVE_LISTENERS")
 
 
 def request_wifi_scan_results():
@@ -1343,28 +1338,64 @@ def enable_runtime_roaming_suppression() -> None:
     CORE.data[RUNTIME_ROAMING_SUPPRESSION_KEY] = True
 
 
+def request_ip_state_listener() -> None:
+    """Reserve an IP state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_WIFI_IP_STATE_LISTENERS")
+    _request_ip_state_slot()
+
+
+def request_scan_results_listener() -> None:
+    """Reserve a scan results callback slot; call once per callback from to_code."""
+    cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")
+    _request_scan_results_slot()
+
+
+def request_connect_state_listener() -> None:
+    """Reserve a connect state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_WIFI_CONNECT_STATE_LISTENERS")
+    _request_connect_state_slot()
+
+
+def request_power_save_listener() -> None:
+    """Reserve a power save callback slot; call once per callback from to_code."""
+    cg.add_define("USE_WIFI_POWER_SAVE_LISTENERS")
+    _request_power_save_slot()
+
+
 def request_wifi_ip_state_listener() -> None:
-    """Request an IP state listener slot."""
-    CORE.data[IP_STATE_LISTENERS_KEY] = CORE.data.get(IP_STATE_LISTENERS_KEY, 0) + 1
+    """Deprecated alias of request_ip_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_ip_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_ip_state_listener()"
+    )
+    request_ip_state_listener()
 
 
 def request_wifi_scan_results_listener() -> None:
-    """Request a scan results listener slot."""
-    CORE.data[SCAN_RESULTS_LISTENERS_KEY] = (
-        CORE.data.get(SCAN_RESULTS_LISTENERS_KEY, 0) + 1
+    """Deprecated alias of request_scan_results_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_scan_results_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_scan_results_listener()"
     )
+    request_scan_results_listener()
 
 
 def request_wifi_connect_state_listener() -> None:
-    """Request a connect state listener slot."""
-    CORE.data[CONNECT_STATE_LISTENERS_KEY] = (
-        CORE.data.get(CONNECT_STATE_LISTENERS_KEY, 0) + 1
+    """Deprecated alias of request_connect_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_connect_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_connect_state_listener()"
     )
+    request_connect_state_listener()
 
 
 def request_wifi_power_save_listener() -> None:
-    """Request a power save listener slot."""
-    CORE.data[POWER_SAVE_LISTENERS_KEY] = CORE.data.get(POWER_SAVE_LISTENERS_KEY, 0) + 1
+    """Deprecated alias of request_power_save_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "wifi.request_wifi_power_save_listener() is deprecated and will be removed in 2027.7.0; "
+        "use wifi.request_power_save_listener()"
+    )
+    request_power_save_listener()
 
 
 def request_wifi_network_slots(count: int) -> None:
@@ -1405,25 +1436,6 @@ async def final_step():
             f"more than the {MAX_WIFI_NETWORKS} allowed"
         )
 
-    # Generate listener defines - each listener type has its own #ifdef
-    ip_state_count = CORE.data.get(IP_STATE_LISTENERS_KEY, 0)
-    scan_results_count = CORE.data.get(SCAN_RESULTS_LISTENERS_KEY, 0)
-    connect_state_count = CORE.data.get(CONNECT_STATE_LISTENERS_KEY, 0)
-    power_save_count = CORE.data.get(POWER_SAVE_LISTENERS_KEY, 0)
-
-    if ip_state_count:
-        cg.add_define("USE_WIFI_IP_STATE_LISTENERS")
-        cg.add_define("ESPHOME_WIFI_IP_STATE_LISTENERS", ip_state_count)
-    if scan_results_count:
-        cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")
-        cg.add_define("ESPHOME_WIFI_SCAN_RESULTS_LISTENERS", scan_results_count)
-    if connect_state_count:
-        cg.add_define("USE_WIFI_CONNECT_STATE_LISTENERS")
-        cg.add_define("ESPHOME_WIFI_CONNECT_STATE_LISTENERS", connect_state_count)
-    if power_save_count:
-        cg.add_define("USE_WIFI_POWER_SAVE_LISTENERS")
-        cg.add_define("ESPHOME_WIFI_POWER_SAVE_LISTENERS", power_save_count)
-
 
 @automation.register_action(
     "wifi.configure",
@@ -1452,12 +1464,12 @@ async def wifi_set_sta_to_code(config, action_id, template_arg, args):
     cg.add(var.set_password(password))
     cg.add(var.set_save(save))
     cg.add(var.set_connection_timeout(timeout))
-    if on_connect_config := config.get(CONF_ON_CONNECT):
-        await automation.build_automation(
-            var.get_connect_trigger(), [], on_connect_config
-        )
-    if on_error_config := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), [], on_error_config)
+    for conf_key, setter in (
+        (CONF_ON_CONNECT, var.set_on_connect),
+        (CONF_ON_ERROR, var.set_on_error),
+    ):
+        if (conf := config.get(conf_key)) is not None:
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
     await cg.register_component(var, config)
     return var
 

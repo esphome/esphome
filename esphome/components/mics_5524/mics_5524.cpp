@@ -10,8 +10,10 @@ namespace esphome::mics_5524 {
 
 ESPHOME_LOG_TAG(TAG, "mics_5524");
 
+#ifdef USE_MICS_5524_PREFERENCES
 /// Added to the conversion model, so a value stored for one model is never loaded by the other.
 static constexpr uint32_t REFERENCE_PREFERENCE_VERSION = 0x00000010;
+#endif
 
 /// Log strings of one conversion model.
 struct ModelStrings {
@@ -40,11 +42,13 @@ void MiCS5524GasSensor::publish_ratio(float ratio, micsmath::ConversionModel mod
 }
 
 void MiCS5524Component::setup() {
+#ifdef USE_MICS_5524_PREFERENCES
   if (this->persist_) {
     // Written once per calibration, so flash rather than the RTC memory an ESP8266 loses at power off
     this->reference_pref_ = global_preferences->make_preference<float>(
         this->preference_key_ ^ (REFERENCE_PREFERENCE_VERSION + this->conversion_), true);
   }
+#endif
 
   // EN of the breakout is active low; `inverted: true` makes this write switch the module on.
   setup_output_pin(this->enable_pin_, true);
@@ -325,6 +329,7 @@ void MiCS5524Component::schedule_calibration_retry_() {
 }
 
 bool MiCS5524Component::save_reference_() {
+#ifdef USE_MICS_5524_PREFERENCES
   if (!this->reference_pref_.save(&this->reference_)) {
     ESP_LOGW(TAG, "could not store the %s in flash", LOG_STR_ARG(model_strings(this->conversion_).reference));
     return false;
@@ -333,9 +338,13 @@ bool MiCS5524Component::save_reference_() {
   this->reference_pref_.sync();
   ESP_LOGD(TAG, "%s %.4f saved", LOG_STR_ARG(model_strings(this->conversion_).reference), this->reference_);
   return true;
+#else
+  return false;
+#endif
 }
 
 bool MiCS5524Component::load_reference_() {
+#ifdef USE_MICS_5524_PREFERENCES
   float stored = 0.0f;
   if (!this->reference_pref_.load(&stored))
     return false;
@@ -346,6 +355,9 @@ bool MiCS5524Component::load_reference_() {
   }
   this->reference_ = stored;
   return true;
+#else
+  return false;
+#endif
 }
 
 }  // namespace esphome::mics_5524

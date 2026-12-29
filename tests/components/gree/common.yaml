@@ -41,6 +41,15 @@ climate:
     model: yaa1fb8
     transmitter_id: xmitr
 
+  - platform: gree
+    name: GREE YAG1FB3
+    id: my_gree_yag1fb3
+    model: yag1fb3
+    sensor: room_temperature
+    ifeel: true
+    transmitter_id: xmitr
+    receiver_id: rcvr
+
 switch:
   - platform: gree
     gree_id: my_gree_ac
@@ -77,3 +86,14 @@ switch:
       name: "YAA1FB8 Health"
     xfan:
       name: "YAA1FB8 X-Fan"
+
+  - platform: gree
+    gree_id: my_gree_yag1fb3
+    light:
+      name: "YAG1FB3 Lights"
+    turbo:
+      name: "YAG1FB3 Turbo"
+    health:
+      name: "YAG1FB3 Health"
+    xfan:
+      name: "YAG1FB3 X-Fan"

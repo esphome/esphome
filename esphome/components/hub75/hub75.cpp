@@ -4,9 +4,26 @@
 
 #ifdef USE_ESP32
 
+#include <esp_idf_version.h>
+
+#if (defined(USE_ESP32_VARIANT_ESP32) || defined(USE_ESP32_VARIANT_ESP32S2)) && \
+    ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+#define HUB75_I2S_BUS_CLOCK_FIX
+#include <esp_private/periph_ctrl.h>
+#include <hal/i2s_ll.h>
+#endif
+
 namespace esphome::hub75 {
 
 ESPHOME_LOG_TAG(TAG, "hub75");
+
+#ifdef HUB75_I2S_BUS_CLOCK_FIX
+#ifdef USE_ESP32_VARIANT_ESP32S2
+static constexpr int I2S_PORT = 0;
+#else
+static constexpr int I2S_PORT = 1;
+#endif
+#endif
 
 // ========================================
 // Constructor
@@ -24,6 +41,14 @@ HUB75Display::HUB75Display(const Hub75Config &config) : config_(config) {
 
 void HUB75Display::setup() {
   ESP_LOGCONFIG(TAG, "Setting up HUB75Display...");
+
+#ifdef HUB75_I2S_BUS_CLOCK_FIX
+  // esp-hub75 before 0.4.0 leaves the I2S bus clock off on ESP-IDF 6
+  PERIPH_RCC_ATOMIC() {
+    i2s_ll_enable_bus_clock(I2S_PORT, true);
+    i2s_ll_reset_register(I2S_PORT);
+  }
+#endif
 
   // Create driver with pre-configured config
   driver_ = new Hub75Driver(config_);

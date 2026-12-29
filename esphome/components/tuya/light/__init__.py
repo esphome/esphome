@@ -77,8 +77,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, id_key=CONF_OUTPUT_ID)
     await light.register_light(var, config)
 
     cg.add_optional(var.set_dimmer_id, config.get(CONF_DIMMER_DATAPOINT))
