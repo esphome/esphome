@@ -1273,6 +1273,10 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsTheColo
 
   move_brightness(&state, false, 2000, 0.01f, 1.0f);
   EXPECT_NEAR(state.remote_values.get_color_temperature(), mireds, 0.5f);
+  // All the way, not only at the end, as the light reports it on the way
+  wait_a_little(state);
+  EXPECT_TRUE(state.is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS));
+  EXPECT_NEAR(state.current_values.get_color_temperature(), mireds, 0.5f);
 }
 
 // An interlocked light that still shows its color, on its way to white, is not a light with a color temperature yet

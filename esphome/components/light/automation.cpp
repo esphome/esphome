@@ -167,8 +167,9 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
     if ((mode & ColorCapability::COLOR_TEMPERATURE) || (mode & ColorCapability::COLD_WARM_WHITE)) {
       // The one the channels show: between two color temperatures the stored one is another
       auto traits = state->get_traits();
-      call.set_color_temperature(
+      start.set_color_temperature(
           state->get_shown_color_temperature(start, traits.get_min_mireds(), traits.get_max_mireds()));
+      call.set_color_temperature(start.get_color_temperature());
       if (!(mode & ColorCapability::COLOR_TEMPERATURE))
         call.set_cold_white(start.get_cold_white() * white_scale).set_warm_white(start.get_warm_white() * white_scale);
     }
