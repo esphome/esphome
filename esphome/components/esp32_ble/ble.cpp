@@ -141,10 +141,9 @@ static void patch_terminate_until_acked() {
 // over the hosted HCI transport.
 static constexpr uint32_t HOSTED_BT_WDT_TIMEOUT_MS = 60000;
 #else
-// With a link still open, esp_bluedroid_disable() takes about 1 s with the bluedroid_dm_disable.c wraps. Without
-// them (PlatformIO), or when the link-down never comes (a peer out of range, a lost acknowledgement on a link with a
-// supervision timeout of 8 s or more), it blocks 5 s, then up to 1.5 s more after it forces the link down. The
-// default task watchdog is 5 s.
+// With a link still open, esp_bluedroid_disable() takes about 1 s with the bluedroid_dm_disable.c wraps, also when
+// the peer is out of range. Without them (PlatformIO) it blocks 5 s, then up to 1.5 s more after it forces the link
+// down. The default task watchdog is 5 s, too short for that.
 static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 #endif
 
