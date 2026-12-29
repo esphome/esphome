@@ -200,12 +200,9 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   }
 
 #ifdef USE_OTA_ROLLBACK
-  // Confirm now, before anything is written or unloaded: nothing confirms after the unload (see
-  // partitions_unloaded()), so this keeps the app confirmed if the update fails after that point. On success,
-  // esp_ota_set_boot_partition() leaves the selected slot pending until it boots and is confirmed again.
+  // Confirm before anything is written or unloaded: nothing can confirm after the unload
   if (!confirm_running_app()) {
     ESP_LOGE(TAG, "Cannot confirm the running app; partition table not changed");
-    // Nothing was written, so answer with the code that tells the user so.
     return OTA_RESPONSE_ERROR_PARTITION_TABLE_VERIFY;
   }
 #endif
@@ -225,10 +222,9 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   const esp_partition_info_t *new_partition_table = reinterpret_cast<const esp_partition_info_t *>(this->buf_);
 
   if (plan.copy_dest_part != nullptr) {
-    // Resolve the source via running_app_offset rather than esp_ota_get_running_partition(): after
-    // a prior aborted partition-table OTA called esp_partition_unload_all() in this boot, that
-    // returns its cached descriptor, which was freed.
-    const esp_partition_t *running_app_part = find_app_partition_at(running_app_offset, running_app_size);
+    // Not esp_ota_get_running_partition(): after a prior aborted partition-table OTA called
+    // esp_partition_unload_all() in this boot, that returns its cached descriptor, which was freed.
+    const esp_partition_t *running_app_part = get_running_app_partition();
     if (running_app_part == nullptr) {
       ESP_LOGE(TAG, "Cannot resolve running app partition at address 0x%" PRIX32, running_app_offset);
       return OTA_RESPONSE_ERROR_PARTITION_TABLE_UPDATE;
@@ -384,7 +380,8 @@ bool confirm_running_app() {
   if (s_partitions_unloaded) {
     return true;
   }
-  const esp_partition_t *running = get_running_app_partition();
+  // Nothing has unloaded the partition list yet, so IDF's running descriptor is still valid
+  const esp_partition_t *running = esp_ota_get_running_partition();
   if (running == nullptr || running != esp_ota_get_boot_partition()) {
     return true;
   }
