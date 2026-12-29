@@ -3,10 +3,15 @@
 #include "esphome/components/canbus/canbus.h"
 #include "esphome/components/spi/spi.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "mcp2515_defs.h"
 
 namespace esphome::mcp2515 {
 static const uint32_t SPI_CLOCK = 10000000;  // 10MHz
+
+// The loop runs continuously from a received frame until this long after the last one: the two hardware buffers
+// overflow within one default 16 ms loop interval on a busy bus.
+static constexpr uint32_t RX_DRAIN_IDLE_MS = 50;
 
 static const int N_TXBUFFERS = 3;
 static const int N_RXBUFFERS = 2;
@@ -46,7 +51,13 @@ enum EFLG : uint8_t {
   EFLG_EWARN = (1 << 0)
 };
 
-enum STAT : uint8_t { STAT_RX0IF = (1 << 0), STAT_RX1IF = (1 << 1) };
+enum STAT : uint8_t {
+  STAT_RX0IF = (1 << 0),
+  STAT_RX1IF = (1 << 1),
+  STAT_TX0REQ = (1 << 2),
+  STAT_TX1REQ = (1 << 4),
+  STAT_TX2REQ = (1 << 6)
+};
 
 static const uint8_t STAT_RXIF_MASK = STAT_RX0IF | STAT_RX1IF;
 static const uint8_t EFLG_ERRORMASK = EFLG_RX1OVR | EFLG_RX0OVR | EFLG_TXBO | EFLG_TXEP | EFLG_RXEP;
@@ -73,10 +84,12 @@ class MCP2515 final : public canbus::Canbus,
   } RXB[N_RXBUFFERS];
 
  protected:
+  uint32_t last_rx_time_{0};
   CanClock mcp_clock_{MCP_8MHZ};
   CanctrlReqopMode mcp_mode_ = CANCTRL_REQOP_NORMAL;
 
   uint8_t last_error_flags_{0};
+  HighFrequencyLoopRequester high_freq_;
 
   bool setup_internal() override;
   canbus::CanEventFlags get_events() override;

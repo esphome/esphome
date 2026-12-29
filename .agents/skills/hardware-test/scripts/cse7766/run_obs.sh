@@ -10,7 +10,7 @@ setopt pipefail
 ping -i 1 -c $SECS $IP > $S/ping-$L.txt 2>&1 &
 P=$!
 if ! timeout $((SECS + 40)) $PY $D/observe.py $IP $SECS $S/obs-$L.txt "$F" 2>&1 | sed "s/$IP/<ip>/g"; then
-  echo "observe.py failed or timed out, no summary"; wait $P; exit 1
+  echo "observe.py failed or timed out, no summary"; kill $P 2>/dev/null; exit 1
 fi
 wait $P
 echo "ping: $(tail -2 $S/ping-$L.txt | head -1 | sed "s/$IP/<ip>/g") $(tail -1 $S/ping-$L.txt)"

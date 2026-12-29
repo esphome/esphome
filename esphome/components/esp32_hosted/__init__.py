@@ -18,7 +18,7 @@ from esphome.const import (
     CONF_TYPE,
     CONF_VARIANT,
 )
-from esphome.core import CORE
+from esphome.core import core_data_accessor
 from esphome.cpp_generator import add_build_flag, add_define
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -39,10 +39,7 @@ class ESP32HostedData:
     variant: str | None = None
 
 
-def _get_data() -> ESP32HostedData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = ESP32HostedData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, ESP32HostedData)
 
 
 def get_coprocessor_variant() -> str | None:
@@ -360,7 +357,7 @@ async def to_code(config: ConfigType) -> None:
     os.environ["ESP_IDF_VERSION"] = f"{idf_ver.major}.{idf_ver.minor}"
     esp32.add_idf_component(name="espressif/esp_wifi_remote", ref="1.6.5")
     esp32.add_idf_component(name="espressif/wifi_remote_over_eppp", ref="0.3.3")
-    esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.5")
+    esp32.add_idf_component(name="espressif/eppp_link", ref="1.1.6")
     esp32.add_idf_component(name="espressif/esp_hosted", ref="3.1.0")
     esp32.add_extra_script(
         "post",

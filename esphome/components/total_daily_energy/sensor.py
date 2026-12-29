@@ -86,4 +86,6 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_parented(var, config[CONF_POWER_ID])
     await cg.add_variable(var.set_time, config[CONF_TIME_ID])
     cg.add(var.set_restore(config[CONF_RESTORE]))
+    if config[CONF_RESTORE]:
+        cg.add_define("USE_TOTAL_DAILY_ENERGY_PREFERENCES")
     cg.add(var.set_method(config[CONF_METHOD]))

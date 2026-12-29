@@ -1,7 +1,7 @@
 #include <cinttypes>
 #include "mqtt_sensor.h"
+#include "esphome/components/json/json_util.h"
 #include "esphome/core/log.h"
-#include "esphome/core/progmem.h"
 
 #include "mqtt_const.h"
 
@@ -59,7 +59,7 @@ void MQTTSensorComponent::send_discovery(JsonObject root, mqtt::SendDiscoveryCon
     root[MQTT_FORCE_UPDATE] = true;
 
   if (this->sensor_->get_state_class() != STATE_CLASS_NONE) {
-    root[MQTT_STATE_CLASS] = reinterpret_cast<ProgmemStr>(state_class_to_string(this->sensor_->get_state_class()));
+    root[MQTT_STATE_CLASS] = json::linked(state_class_to_string(this->sensor_->get_state_class()));
   }
 
   config.command_topic = false;

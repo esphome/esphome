@@ -205,3 +205,25 @@ then prints a `SUMMARY` line per step (on_touch, on_update and on_release counts
 - Capture 60 s from a reset over USB_SERIAL_JTAG. Before #22435 the all 0xFF frame, counts 3 and 5, and 0xFFF on X or
   Y were reported as touches (at 239/319); after it none are. Real, two-point and out-of-range (clamped) touches are
   the same on both builds.
+
+## Fake touch and keypad hubs with RDM6300 frames ([#22634](https://github.com/esphome/esphome/pull/22634))
+
+`scripts/i2c_sim/touch_hubs/touchfake.hpp` is an in-firmware `I2CBus` with register-file chips and an
+auto-increment pointer: MPR121 at 0x5A and 0x5B plus an idle one at 0x5C, CAP1188 at 0x29 plus an idle one at 0x28
+(product and manufacturer ID 0x50 and 0x5D), SX1509 at 0x3E (reset values, so the 0xFF00 check in setup passes;
+RegKeyData1 and 2 hold the active-low column and row) and TTP229-LSF at 0x57 (a raw 2 byte read, bit reversed big
+endian). RDM6300 frames (STX, 10 ASCII hex digits, XOR checksum, ETX) go into a `virtual_uart`. `th-common.yaml`
+moves every hub onto the fake bus from `on_boot` priority 950 (after the bus at 1000, before IO hubs at 900) and
+tracks 11 binary sensors, `on_key` and `on_tag`. `tick()` starts 4 s after boot: a BOOT snapshot, the MPR121
+per-channel threshold registers (values and write counts; the idle hub must stay untouched), then 27 steps (press
+and release each channel and key, distractor channels, everything at once, card A three times, an unknown tag twice,
+card B once). Each step checks every entity's state and exact number of state changes (two per RDM6300 frame) plus
+the `on_key` and `on_tag` counts. Grep `CHECK BAD`, `mismatch`, `SUMMARY` and `DONE`; a run takes about 15 s, so
+capture 25 s with `serial_capture.py --reset`. `th32p.yaml` is the ESP32-S3 file (USB_SERIAL_JTAG logger) and
+`th66p.yaml` the ESP8266 one. On #22634 the PR and dev passed every check on both.
+
+`ttp229_bsf` (a GPIO bit-bang driver) is not modelled there. The older single-board file covers it: `touch.yaml`
+with `touchsim.hpp` on a D1 mini puts cap1188, mpr121, ttp229_lsf and sx1509 on a fake I2C bus, drives ttp229_bsf
+through fake GPIO pins and feeds rdm6300 through a UART0 loopback (the logger is off; the log goes over the API).
+`gen.py` writes the `binary_sensors.yaml` it includes, and `run.sh LABEL PORT` (env `TREE`, `PY`) flashes it, reads
+the API log and writes `LABEL.ev`; diff the `.ev` files of a PR and a dev run.

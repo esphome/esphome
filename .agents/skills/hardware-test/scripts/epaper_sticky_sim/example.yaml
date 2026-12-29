@@ -1,0 +1,14 @@
+# Per-run file: copy, set the name and the substitutions, then build with the matching tree.
+# modes: one digit per boot case, run in order across software resets (1 v1/SSD1677, 2 v2/SSD2677, 3 busy stuck
+# high, 4 stuck low, 5 floating, 6 v1 busy 25 ms after reset, 7 floating with pull-up). version_expr is an
+# expression for the version the driver picked, or "-1" on a tree from before #23693, where the model only speaks v1
+# and mode 2 fails (busy timeouts, fails > 0).
+substitutions:
+  name: epaper-sticky-sim
+  model: seeed-reterminal-sticky
+  modes: "12"
+  version_expr: "id(disp).is_version_2() ? 2 : 1"
+  full_every: "30"
+
+packages:
+  sim: !include common.yaml

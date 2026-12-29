@@ -137,7 +137,7 @@ class LTRAlsPsComponent : public PollingComponent, public i2c::I2CDevice {
   SUB_SENSOR(infrared_counts)          // direct reading CH1, infrared only
   SUB_SENSOR(actual_gain)              // actual gain of reading
   SUB_SENSOR(actual_integration_time)  // actual integration time
-  SUB_SENSOR(proximity_counts)         // proximity sensor
+  SUB_SENSOR(ps_counts)                // proximity sensor
 
  protected:
   bool is_any_als_sensor_enabled_() const {
@@ -145,7 +145,7 @@ class LTRAlsPsComponent : public PollingComponent, public i2c::I2CDevice {
            this->infrared_counts_sensor_ != nullptr || this->actual_gain_sensor_ != nullptr ||
            this->actual_integration_time_sensor_ != nullptr;
   }
-  bool is_any_ps_sensor_enabled_() const { return this->proximity_counts_sensor_ != nullptr; }
+  bool is_any_ps_sensor_enabled_() const { return this->ps_counts_sensor_ != nullptr; }
 
   CallbackManager<void()> on_ps_high_trigger_callback_;
   CallbackManager<void()> on_ps_low_trigger_callback_;

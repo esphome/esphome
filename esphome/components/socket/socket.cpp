@@ -8,6 +8,7 @@
 #include <string>
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #ifdef USE_HOST
 #include "esphome/core/wake.h"
@@ -98,9 +99,11 @@ bool sockaddr_to_ipv4(const struct sockaddr *addr, uint32_t *out) {
 #if USE_NETWORK_IPV6
   if (addr->sa_family == AF_INET6) {
     // ::ffff:a.b.c.d; s6_addr is the portable byte view on every stack.
-    static constexpr uint8_t V4_MAPPED_PREFIX[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    static constexpr uint8_t V4_MAPPED_PREFIX[12] PROGMEM = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
     const uint8_t *bytes = reinterpret_cast<const struct sockaddr_in6 *>(addr)->sin6_addr.s6_addr;
-    if (memcmp(bytes, V4_MAPPED_PREFIX, sizeof(V4_MAPPED_PREFIX)) == 0) {
+    uint8_t prefix[sizeof(V4_MAPPED_PREFIX)];
+    progmem_memcpy(prefix, V4_MAPPED_PREFIX, sizeof(prefix));
+    if (memcmp(bytes, prefix, sizeof(prefix)) == 0) {
       memcpy(out, bytes + sizeof(V4_MAPPED_PREFIX), sizeof(*out));
       return true;
     }

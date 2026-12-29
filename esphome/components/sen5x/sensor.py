@@ -5,6 +5,7 @@ from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
 from esphome.components.const import CONF_NOX_INDEX, CONF_VOC_INDEX
+from esphome.components.sensirion_common import auto_cleaning_interval
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ALGORITHM_TUNING,
@@ -129,7 +130,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PM_10_0): sensor.sensor_schema(
                 kind=sensor.PM10, accuracy_decimals=2
             ),
-            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): cv.update_interval,
+            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): auto_cleaning_interval,
             cv.Optional(CONF_VOC_INDEX): _gas_sensor(
                 index_offset=100,
                 learning_time_offset=12,
@@ -170,19 +171,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(i2c.i2c_device_schema(0x69)),
 )
 
-SENSOR_MAP = {
-    CONF_PM_1_0: "set_pm_1_0_sensor",
-    CONF_PM_2_5: "set_pm_2_5_sensor",
-    CONF_PM_4_0: "set_pm_4_0_sensor",
-    CONF_PM_10_0: "set_pm_10_0_sensor",
-    CONF_VOC_INDEX: "set_voc_sensor",
-    CONF_NOX_INDEX: "set_nox_sensor",
-    CONF_TEMPERATURE: "set_temperature_sensor",
-    CONF_HUMIDITY: "set_humidity_sensor",
-}
-
 SETTING_MAP = {
-    CONF_AUTO_CLEANING_INTERVAL: "set_auto_cleaning_interval",
     CONF_ACCELERATION_MODE: "set_acceleration_mode",
     CONF_STORE_BASELINE: "set_store_baseline",
 }
@@ -195,12 +184,23 @@ async def to_code(config: ConfigType) -> None:
         if cfg := config.get(key):
             cg.add(getattr(var, funcName)(cfg))
 
+    cg.add_optional(
+        var.set_auto_cleaning_interval, config.get(CONF_AUTO_CLEANING_INTERVAL)
+    )
     cg.add_optional(var.set_model, config.get(CONF_MODEL))
+    if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
+        cg.add_define("USE_SEN5X_PREFERENCES")
 
-    for key, funcName in SENSOR_MAP.items():
-        if cfg := config.get(key):
-            sens = await sensor.new_sensor(cfg)
-            cg.add(getattr(var, funcName)(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_4_0,
+        CONF_PM_10_0,
+        CONF_VOC_INDEX,
+        CONF_NOX_INDEX,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+    )
 
     if cfg := config.get(CONF_VOC_INDEX, {}).get(CONF_ALGORITHM_TUNING):
         cg.add(

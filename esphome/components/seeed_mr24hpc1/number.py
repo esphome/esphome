@@ -61,7 +61,6 @@ async def to_code(config: ConfigType) -> None:
     numbers = number.sub_numbers(config, parent=hub)
     await numbers(
         CONF_SENSITIVITY,
-        hub.set_sensitivity_number,
         min_value=0,
         max_value=3,
         step=1,
@@ -69,7 +68,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_CUSTOM_MODE,
-        hub.set_custom_mode_number,
         min_value=0,
         max_value=4,
         step=1,
@@ -78,7 +76,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_EXISTENCE_THRESHOLD,
-        hub.set_existence_threshold_number,
         min_value=0,
         max_value=250,
         step=1,
@@ -86,7 +83,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_MOTION_THRESHOLD,
-        hub.set_motion_threshold_number,
         min_value=0,
         max_value=250,
         step=1,
@@ -94,7 +90,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_MOTION_TRIGGER,
-        hub.set_motion_trigger_number,
         min_value=0,
         max_value=150,
         step=1,
@@ -102,7 +97,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_MOTION_TO_REST,
-        hub.set_motion_to_rest_number,
         min_value=0,
         max_value=3000,
         step=1,
@@ -110,7 +104,6 @@ async def to_code(config: ConfigType) -> None:
     )
     await numbers(
         CONF_CUSTOM_UNMAN_TIME,
-        hub.set_custom_unman_time_number,
         min_value=0,
         max_value=3600,
         step=1,

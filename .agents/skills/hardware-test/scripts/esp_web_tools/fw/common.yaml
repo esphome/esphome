@@ -1,0 +1,22 @@
+esphome:
+  name: ${name}
+  on_boot:
+    - priority: 800
+      then:
+        # Every boot starts unprovisioned, so a reset gives a clean run.
+        - lambda: |-
+            if (${wipe}) {
+              global_preferences->reset();
+              ESP_LOGW("ewt", "prefs wiped");
+            }
+
+wifi:
+  power_save_mode: none
+
+improv_serial:
+  next_url: https://example.com/?device_name={{device_name}}&ip_address={{ip_address}}
+
+interval:
+  - interval: 5s
+    then:
+      - logger.log: "ALIVE"

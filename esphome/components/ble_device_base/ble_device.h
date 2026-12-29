@@ -14,6 +14,7 @@
 
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 #include "esphome/core/string_ref.h"
 
 #include <cstdint>
@@ -207,6 +208,13 @@ inline void uint64_to_mac_msb_first(uint64_t address, uint8_t out[6]) {
     out[i] = (address >> ((5 - i) * 8)) & 0xFF;
 }
 
+/// Print a uint64 BLE address as "AA:BB:CC:DD:EE:FF" into the caller's buffer.
+inline const char *format_address_to(std::span<char, MAC_ADDRESS_PRETTY_BUFFER_SIZE> buf, uint64_t address) {
+  uint8_t mac[MAC_ADDRESS_SIZE];
+  uint64_to_mac_msb_first(address, mac);
+  return format_mac_addr_upper(mac, buf.data());
+}
+
 // ---------------------------------------------------------------------------
 // ESPBTDevice — parsed BLE advertisement
 // ---------------------------------------------------------------------------
@@ -272,6 +280,10 @@ class ESPBTDevice {
 
  protected:
   void parse_adv_(const uint8_t *payload, uint16_t len);
+#ifdef ESPHOME_LOG_HAS_VERY_VERBOSE
+  // Kept out of line so its log buffers are not on the stack of every from_scan_result() call
+  void __attribute__((noinline)) dump_parse_result_(const uint8_t *data, uint16_t data_len) const;
+#endif
 
   // Max name bytes in a legacy advertisement AD element (31-byte PDU minus
   // the 2-byte element header); every in-tree tracker scans legacy PDUs only.

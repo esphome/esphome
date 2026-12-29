@@ -28,7 +28,7 @@ from esphome.components.zephyr.sdk_install import (
 )
 from esphome.components.zephyr.variants import NRF_CONNECT_SDK
 import esphome.config_validation as cv
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, EsphomeError, core_data_accessor
 from esphome.framework_helpers import (
     create_venv,
     download_with_resume,
@@ -341,10 +341,7 @@ class _Nrf52Data:
     board: str = ""
 
 
-def _get_data() -> _Nrf52Data:
-    if _KEY_NRF52 not in CORE.data:
-        CORE.data[_KEY_NRF52] = _Nrf52Data()
-    return CORE.data[_KEY_NRF52]
+_get_data = core_data_accessor(_KEY_NRF52, _Nrf52Data)
 
 
 def set_nrf52_variant(variant: str) -> None:

@@ -30,6 +30,11 @@ JsonString linked(std::string &&) = delete;  // a temporary dies before the docu
 #ifdef USE_ESP8266
 // A PROGMEM string is copied out of flash
 inline ProgmemStr linked(ProgmemStr s) { return s; }
+// A LogString is in flash on ESP8266, so it is copied out like a PROGMEM string
+inline ProgmemStr linked(const LogString *s) { return reinterpret_cast<ProgmemStr>(s); }
+#else
+// Elsewhere a LogString is a plain string literal
+inline JsonString linked(const LogString *s) { return linked(reinterpret_cast<const char *>(s)); }
 #endif
 
 /// Buffer for JSON serialization that uses stack allocation for small payloads.
@@ -201,6 +206,18 @@ bool parse_json(const uint8_t *data, size_t len, const json_parse_t &f);
 JsonDocument parse_json(const uint8_t *data, size_t len);
 /// Parse a JSON string and return the root JsonDocument (or an unbound object on error)
 inline JsonDocument parse_json(const std::string &data) {
+  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size());
+}
+// The StringRef overloads take exactly a StringRef: a JsonVariant or a braced list converts to both
+// StringRef and std::string, and must keep resolving to the std::string overloads.
+/// Parse a JSON string in place, without copying it into a std::string.
+template<typename T, std::enable_if_t<std::is_same_v<T, StringRef>, int> = 0>
+bool parse_json(const T &data, const json_parse_t &f) {
+  return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size(), f);
+}
+/// Parse a JSON string in place, without copying it into a std::string. The document copies the
+/// strings it holds, so it stays valid after the memory data points to is freed.
+template<typename T, std::enable_if_t<std::is_same_v<T, StringRef>, int> = 0> JsonDocument parse_json(const T &data) {
   return parse_json(reinterpret_cast<const uint8_t *>(data.c_str()), data.size());
 }
 

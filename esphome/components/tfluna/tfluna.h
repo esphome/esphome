@@ -26,7 +26,7 @@ class TFLuna : public i2c::I2CDevice, public PollingComponent {
   SUB_TEXT_SENSOR(version)
 #endif
 #ifdef USE_BUTTON
-  SUB_BUTTON(reset)
+  SUB_BUTTON(factory_reset)
   SUB_BUTTON(restart)
 #endif
  public:

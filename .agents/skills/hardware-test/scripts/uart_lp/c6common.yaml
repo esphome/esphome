@@ -1,0 +1,36 @@
+# ESP32-C6 base: set name, lp_baud and step (lpt::step(id(lp), id(hp)), lpt::sweep(id(lp)) or lpt::retest(id(lp)))
+esphome:
+  name: ${name}
+  includes:
+    - lpt.hpp
+    - sweep.hpp
+    - retest.hpp
+esp32:
+  board: esp32-c6-devkitc-1
+  framework:
+    type: esp-idf
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+interval:
+  - interval: 3s
+    startup_delay: 8s
+    then:
+      - lambda: |-
+          static bool more = true;
+          if (more) more = ${step};
+uart:
+  - id: hp0
+    tx_pin: 22
+    rx_pin: 23
+    baud_rate: 115200
+  - id: hp
+    tx_pin: 18
+    rx_pin: 19
+    baud_rate: 115200
+    rx_buffer_size: 2048
+  - id: lp
+    tx_pin: 5
+    rx_pin: 4
+    baud_rate: ${lp_baud}
+    rx_buffer_size: 2048

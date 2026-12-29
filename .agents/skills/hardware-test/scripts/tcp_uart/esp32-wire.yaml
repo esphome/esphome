@@ -1,0 +1,22 @@
+# ESP32: two UARTs crossed through the GPIO matrix (A TX and B RX on GPIO25, B TX and A RX on GPIO26), no jumper.
+substitutions: {name: tu32, turns: "true"}
+packages: {base: !include base.yaml}
+tcp_uart:
+  - id: !extend tcpu
+    max_connections: 4
+esp32:
+  board: pico32
+  framework:
+    type: esp-idf
+uart:
+  - id: dev_uart
+    baud_rate: 115200
+    tx_pin: {number: GPIO25, allow_other_uses: true}
+    rx_pin: {number: GPIO26, allow_other_uses: true}
+  - id: resp_uart
+    baud_rate: 115200
+    tx_pin: {number: GPIO26, allow_other_uses: true}
+    rx_pin: {number: GPIO25, allow_other_uses: true}
+tcpbridge:
+  dev_uart: dev_uart
+  resp_uart: resp_uart

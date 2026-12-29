@@ -18,9 +18,9 @@
 
 namespace esphome::deep_sleep {
 
-#if defined(USE_ESP32) || defined(USE_BK72XX)
+#if defined(USE_ESP32) || defined(USE_BK72XX) || defined(USE_NRF52)
 
-/** The values of this enum define what should be done if deep sleep is set up with a wakeup pin on the ESP32
+/** The values of this enum define what should be done if deep sleep is set up with a wakeup pin
  * and the scenario occurs that the wakeup pin is already in the wakeup state.
  */
 enum WakeupPinMode {
@@ -78,6 +78,11 @@ enum WakeupCause : uint8_t {
 /// Return why the device woke from deep sleep. Implemented per platform.
 WakeupCause get_wakeup_cause();
 
+#ifdef USE_ESP32
+/// The single wakeup source of this boot, in the priority order of IDF 5's esp_sleep_get_wakeup_cause().
+esp_sleep_wakeup_cause_t primary_wakeup_cause();
+#endif
+
 /// Return true when this boot is a wake from deep sleep.
 inline bool woke_from_deep_sleep() { return get_wakeup_cause() != WAKEUP_CAUSE_NONE; }
 
@@ -100,7 +105,7 @@ template<auto Fn, uint32_t PRIORITY_BITS, uint8_t PIN>
 class Ext1WakeCallback final : public PriorityComponent<PRIORITY_BITS> {
  public:
   void setup() override {
-    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 && (esp_sleep_get_ext1_wakeup_status() & (1ULL << PIN))) {
+    if (primary_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 && (esp_sleep_get_ext1_wakeup_status() & (1ULL << PIN))) {
       Fn();
     }
   }
@@ -123,14 +128,14 @@ class DeepSleepComponent final : public Component {
   /// Set the sleep duration to end at the next hour:minute:second local time on the clock.
   void set_sleep_until(time::RealTimeClock *clock, uint8_t hour, uint8_t minute, uint8_t second);
 #endif
-#if defined(USE_ESP32)
-  /** Set the pin to wake up to on the ESP32 once it's in deep sleep mode.
+#if defined(USE_ESP32) || defined(USE_NRF52)
+  /** Set the pin to wake up to once it's in deep sleep mode.
    * Use the inverted property to set the wakeup level.
    */
   void set_wakeup_pin(InternalGPIOPin *pin) { this->wakeup_pin_ = pin; }
 
   void set_wakeup_pin_mode(WakeupPinMode wakeup_pin_mode) { this->wakeup_pin_mode_ = wakeup_pin_mode; }
-#endif  // USE_ESP32
+#endif  // USE_ESP32 || USE_NRF52
 
 #if defined(USE_BK72XX)
   SLOT_LIST_REQUIRES(DEEP_SLEEP_WAKEUP_PIN_COUNT)
@@ -185,6 +190,10 @@ class DeepSleepComponent final : public Component {
     this->enable_loop();
   }
 
+#ifdef USE_NRF52
+  void setup_wakeup_pin_();
+#endif  // USE_NRF52
+
 #ifdef USE_BK72XX
   void setup_wakeup_pins_();
   bool pin_prevents_sleep_(WakeUpPinItem &pin_item) const;
@@ -193,10 +202,12 @@ class DeepSleepComponent final : public Component {
 
   optional<uint64_t> sleep_duration_;
 
-#ifdef USE_ESP32
+#if defined(USE_ESP32) || defined(USE_NRF52)
   InternalGPIOPin *wakeup_pin_{nullptr};
   WakeupPinMode wakeup_pin_mode_{WAKEUP_PIN_MODE_IGNORE};
+#endif  // USE_ESP32 || USE_NRF52
 
+#ifdef USE_ESP32
 #if SOC_PM_SUPPORT_EXT1_WAKEUP
   optional<Ext1Wakeup> ext1_wakeup_;
 #endif

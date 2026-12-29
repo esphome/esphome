@@ -2,6 +2,7 @@
 
 #ifdef USE_LIBRETINY
 
+#include <sys/cdefs.h>
 #include <cstdint>
 
 // For the inline millis() fast paths (xTaskGetTickCount, portTICK_PERIOD_MS).
@@ -13,16 +14,17 @@
 
 // IRAM_ATTR places a function in executable RAM so it is callable from an
 // ISR even while flash is busy (XIP stall, OTA, logger flash write). All
-// LibreTiny families that need it share the same .sram.text input section
-// name; how that section is routed into RAM differs per family:
+// LibreTiny families that need it give each function its own input section,
+// .sram.text.<n>, so --gc-sections drops unused ones; how *(.sram.text*) is
+// routed into RAM differs per family:
 //   RTL8720C: stock linker consumes *(.sram.text*) into .ram.code_text.
-//   RTL8710B: patch_linker.py.script injects KEEP(*(.sram.text*)) at the
+//   RTL8710B: patch_linker.py.script injects *(.sram.text*) at the
 //             top of .ram_image2.data (which IS in ltchiptool's
 //             sections_ram). The stock linker has KEEP(*(.image2.ram.text*))
 //             in .ram_image2.text but that output section is NOT in
 //             ltchiptool's AmebaZ elf2bin sections_ram list, so code routed
 //             there is dropped from the flashed binary.
-//   LN882H:   patch_linker.py.script injects KEEP(*(.sram.text*)) into
+//   LN882H:   patch_linker.py.script injects *(.sram.text*) into
 //             .flash_copysection (> RAM0 AT> FLASH), after KEEP(*(.vectors))
 //             so the Cortex-M4 vector table stays 512-byte-aligned for VTOR.
 //
@@ -36,7 +38,7 @@
 #if defined(USE_BK72XX)
 #define IRAM_ATTR
 #else
-#define IRAM_ATTR __attribute__((noinline, section(".sram.text")))
+#define IRAM_ATTR __attribute__((noinline, section(".sram.text." __XSTRING(__COUNTER__))))
 #endif
 #define PROGMEM
 
@@ -67,7 +69,12 @@ extern "C" uint32_t lt_cpu_get_cycle_count(void);
 extern "C" uint32_t lt_cpu_get_freq(void);
 // NOLINTEND(readability-redundant-declaration)
 
-namespace esphome::libretiny {}
+namespace esphome::libretiny {
+/// Hardware watchdog timeout set by arch_init()
+static constexpr uint32_t WDT_TIMEOUT_MS = 10000;
+/// Longest watchdog period BK72xx (16-bit register) and LN882x (conversion overflows above twice this) can hold
+static constexpr uint32_t WDT_MAX_MS = 0xFFFF;
+}  // namespace esphome::libretiny
 
 namespace esphome {
 

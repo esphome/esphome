@@ -2,7 +2,7 @@ from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
-from esphome.components.const import CONF_NOX_INDEX, CONF_VOC_INDEX
+from esphome.components.const import CONF_NOX_INDEX, CONF_P, CONF_VOC_INDEX
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ALGORITHM_TUNING,
@@ -33,6 +33,7 @@ from esphome.const import (
     CONF_PMC_10_0,
     CONF_STARTUP_DELAY,
     CONF_STD_INITIAL,
+    CONF_STORE_BASELINE,
     CONF_TEMPERATURE,
     CONF_TEMPERATURE_COMPENSATION,
     CONF_TIME_CONSTANT,
@@ -51,7 +52,6 @@ from esphome.types import ConfigType
 
 CONF_TEMPERATURE_ACCELERATION = "temperature_acceleration"
 CONF_K = "k"
-CONF_P = "p"
 CONF_T1 = "t1"
 CONF_T2 = "t2"
 
@@ -193,10 +193,10 @@ CONFIG_SCHEMA = cv.All(
                 accuracy_decimals=0,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
-            cv.Optional(CONF_STARTUP_DELAY, default="60s"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(max=cv.TimePeriod(hours=1)),
+            cv.Optional(CONF_STARTUP_DELAY, default="60s"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, max="1h"
             ),
+            cv.Optional(CONF_STORE_BASELINE, default=True): cv.boolean,
             cv.Optional(CONF_TEMPERATURE_COMPENSATION): cv.Schema(
                 {
                     cv.Optional(CONF_OFFSET, default=0): cv.float_range(
@@ -222,24 +222,6 @@ CONFIG_SCHEMA = cv.All(
     .extend(i2c.i2c_device_schema(0x6B)),
 )
 
-SENSOR_MAP = {
-    CONF_PM_1_0: "set_pm_1_0_sensor",
-    CONF_PM_2_5: "set_pm_2_5_sensor",
-    CONF_PM_4_0: "set_pm_4_0_sensor",
-    CONF_PM_10_0: "set_pm_10_0_sensor",
-    CONF_PMC_0_5: "set_pmc_0_5_sensor",
-    CONF_PMC_1_0: "set_pmc_1_0_sensor",
-    CONF_PMC_2_5: "set_pmc_2_5_sensor",
-    CONF_PMC_4_0: "set_pmc_4_0_sensor",
-    CONF_PMC_10_0: "set_pmc_10_0_sensor",
-    CONF_TEMPERATURE: "set_temperature_sensor",
-    CONF_HUMIDITY: "set_humidity_sensor",
-    CONF_VOC_INDEX: "set_voc_sensor",
-    CONF_NOX_INDEX: "set_nox_sensor",
-    CONF_CO2: "set_co2_sensor",
-    CONF_FORMALDEHYDE: "set_hcho_sensor",
-}
-
 
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
@@ -250,6 +232,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_SEN6X_NUMBER_CONCENTRATION")
 
     cg.add(var.set_startup_delay(config[CONF_STARTUP_DELAY]))
+    # Only the VOC algorithm has a state the device can hand out and take back
+    if config[CONF_STORE_BASELINE] and CONF_VOC_INDEX in config:
+        cg.add_define("USE_SEN6X_PREFERENCES")
+        cg.add(var.set_store_baseline(True))
 
     if (comp := config.get(CONF_TEMPERATURE_COMPENSATION)) is not None:
         cg.add(
@@ -269,10 +255,23 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    for key, func_name in SENSOR_MAP.items():
-        if cfg := config.get(key):
-            sens = await sensor.new_sensor(cfg)
-            cg.add(getattr(var, func_name)(sens))
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_4_0,
+        CONF_PM_10_0,
+        CONF_PMC_0_5,
+        CONF_PMC_1_0,
+        CONF_PMC_2_5,
+        CONF_PMC_4_0,
+        CONF_PMC_10_0,
+        CONF_TEMPERATURE,
+        CONF_HUMIDITY,
+        CONF_VOC_INDEX,
+        CONF_NOX_INDEX,
+        CONF_CO2,
+        CONF_FORMALDEHYDE,
+    )
 
     for key, setter in (
         (CONF_VOC_INDEX, "set_voc_algorithm_tuning"),

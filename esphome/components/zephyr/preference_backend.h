@@ -23,6 +23,9 @@ class ZephyrPreferenceBackend final {
 
   bool save(const uint8_t *data, size_t len);
   bool load(uint8_t *data, size_t len);
+  bool sync();
+  /// Hands the setting to cb (settings_save_one or a settings export callback); logs a failure
+  int export_to(int (*cb)(const char *name, const void *value, size_t val_len));
 
   uint32_t get_type() const { return this->type_; }
   void format_key(char *buf, size_t size) const {
@@ -35,13 +38,28 @@ class ZephyrPreferenceBackend final {
   uint32_t type_ = 0;
 };
 
+// ZephyrPreferences owns each backend (its data is exported on sync), so preference objects hold this handle.
+class ZephyrPreferenceHandle final {
+ public:
+  ZephyrPreferenceHandle() = default;
+  explicit ZephyrPreferenceHandle(ZephyrPreferenceBackend *backend) : backend_(backend) {}
+
+  bool save(const uint8_t *data, size_t len);
+  bool load(uint8_t *data, size_t len);
+  bool sync();
+  bool is_valid() const { return this->backend_ != nullptr; }
+
+ protected:
+  ZephyrPreferenceBackend *backend_{nullptr};
+};
+
 class ZephyrPreferences;
 ZephyrPreferences *get_preferences();
 
 }  // namespace esphome::zephyr
 
 namespace esphome {
-using PreferenceBackend = zephyr::ZephyrPreferenceBackend;
+using PreferenceBackend = zephyr::ZephyrPreferenceHandle;
 }  // namespace esphome
 
 #endif  // CONFIG_SETTINGS

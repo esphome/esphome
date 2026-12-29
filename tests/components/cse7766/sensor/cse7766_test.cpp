@@ -1,10 +1,13 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <vector>
 
 #include "esphome/components/cse7766/cse7766.h"
 #include "esphome/components/sensor/sensor.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "../common.h"
 
@@ -124,6 +127,50 @@ TEST_F(CSE7766Test, ErrorFramesKeepTheWarningUntilAValidFrame) {
 TEST_F(CSE7766Test, PowerCycleExceedsRangeIsNotAWarning) {
   this->feed_(HEADER_POWER_CYCLE_EXCEEDS_RANGE, 9000000, ADJ_NO_NEW_POWER);
   EXPECT_FALSE(this->sut_.status_has_warning());
+}
+
+// A first header byte from before a gap must not start a frame whose own first byte was lost
+TEST_F(CSE7766Test, HeaderByteBeforeGapIsDropped) {
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, 1000};
+    this->uart_.push_rx({HEADER_OK});
+    this->sut_.loop();
+  }
+  const auto frame = make_frame(HEADER_OK, LOW_LOAD_CYCLE, ADJ_NEW_POWER);
+  LoopBlockingGuard clock{nullptr, nullptr, 1600};
+  this->uart_.push_rx({frame.begin() + 1, frame.end()});
+  this->sut_.loop();
+  EXPECT_TRUE(std::isnan(this->power_.state));
+}
+
+// Bytes before a frame that look like the start of one must not cost the frame
+class CSE7766PrefixTest : public CSE7766Test, public ::testing::WithParamInterface<std::vector<uint8_t>> {};
+
+TEST_P(CSE7766PrefixTest, FrameAfterPrefixIsReported) {
+  this->uart_.push_rx(GetParam());
+  EXPECT_NEAR(this->feed_(HEADER_OK, LOW_LOAD_CYCLE, ADJ_NEW_POWER), 2.163f, 0.001f);
+}
+
+INSTANTIATE_TEST_SUITE_P(Prefixes, CSE7766PrefixTest,
+                         ::testing::Values(
+                             // A repeated first header byte
+                             std::vector<uint8_t>{HEADER_OK},
+                             // The start of a frame cut short, so the real one begins inside a rejected frame
+                             std::vector<uint8_t>{HEADER_OK, 0x5A, 0x03, 0x0B, 0xB0, 0x00, 0x03, 0x52},
+                             // The same with another status, which must not stick to the recovered frame
+                             std::vector<uint8_t>{HEADER_NOT_CALIBRATED, 0x5A, 0x03, 0x0B, 0xB0, 0x00, 0x03, 0x52}));
+
+// A checksum of 0x55 must not stand in for the first header byte of a frame that lost it
+TEST_F(CSE7766Test, ChecksumIsNotTheNextHeader) {
+  uint32_t cycle = LOW_LOAD_CYCLE;
+  while (make_frame(HEADER_OK, cycle, ADJ_NEW_POWER)[23] != HEADER_OK)
+    cycle++;
+  const float first = this->feed_(HEADER_OK, cycle, ADJ_NEW_POWER);
+  ASSERT_FALSE(std::isnan(first));
+  const auto frame = make_frame(HEADER_NOT_CALIBRATED, SHORT_CYCLE, ADJ_NEW_POWER);
+  this->uart_.push_rx({frame.begin() + 1, frame.end()});
+  this->sut_.loop();
+  EXPECT_EQ(this->power_.state, first);
 }
 
 }  // namespace esphome::cse7766::testing

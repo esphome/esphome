@@ -2,10 +2,16 @@
 // features are in their own files, see canopen.h.
 #include "canopen.h"
 
+#include <algorithm>
 #include <array>
+
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+#include "301/crc16-ccitt.h"
+#endif
 
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
@@ -141,6 +147,9 @@ void CANopenComponent::setup() {
 #ifdef USE_CANOPEN_NODE_MONITOR
     this->init_node_monitor_();
 #endif
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+    this->sdo_block_timeout_us_ = this->co_->SDOserver[0].block_SDOtimeoutTime_us;
+#endif
     this->last_us_ = micros();
   }
 #endif
@@ -189,6 +198,9 @@ void CANopenComponent::dump_config() {
                 "  NMT startup: %s",
                 this->node_id_, this->hb_producer_ms_,
                 this->start_operational_ ? LOG_STR_LITERAL("operational") : LOG_STR_LITERAL("pre-operational"));
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+  ESP_LOGCONFIG(TAG, "  SDO server: block transfer, download block size %u", CANOPEN_SDO_BLOCK_SIZE);
+#endif
   this->dump_device_info_config_();
   this->od_.dump_usage(TAG);
 #ifdef USE_CANOPEN_PDO
@@ -251,9 +263,41 @@ void CANopenComponent::loop() {
   if (!this->is_client_only()) {
     this->hold_flush_ = true;
     this->process_node_();
+#if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
+    // here only, not per received frame: one burst, and one time budget, per loop pass; an NMT command a send's
+    // callback issues waits for the next pass, as during processing
+    this->processing_ = true;
+    this->send_upload_block_();
+    this->processing_ = false;
+#endif
     this->hold_flush_ = false;
   }
 }
+
+#if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
+// CANopenNode resets the SDO server's sub-block timer when it queues a block acknowledgement, right after writing the
+// block to the OD, and the next pass charges the whole of this one to it, the write included. A slow write (a flash
+// erase) then ended the next sub-block at once: an early acknowledgement a client may take for the next block's, and a
+// block the server takes twice. So the next pass runs with the sub-block timeout lengthened by the time this pass spent
+// in CO_process(), and takes that time off the timer again afterwards: the rest of the sub-block (a lost last segment)
+// runs on the normal timeout. Every other timer keeps the wall-clock time, so a pass of 1 s or more still ends the
+// download on the SDO server's own 1 s timeout (an abort, not corrupted data).
+void CANopenComponent::compensate_sdo_block_timer_(uint32_t pass_start_us) {
+  CO_SDOserver_t &srv = this->co_->SDOserver[0];
+  // A zero timer here means CO_process() just reset it: it adds dt on every pass in this state, and segments are only
+  // received on this thread, before CO_process(). A CANopenNode update must keep both true.
+  const bool fresh = srv.state == CO_SDO_ST_DOWNLOAD_BLK_SUBBLOCK_REQ && srv.block_timeoutTimer == 0;
+  if (this->sdo_block_extension_us_ != 0) {
+    srv.block_timeoutTimer -= std::min(srv.block_timeoutTimer, this->sdo_block_extension_us_);
+    srv.block_SDOtimeoutTime_us = this->sdo_block_timeout_us_;
+    this->sdo_block_extension_us_ = 0;
+  }
+  if (fresh) {
+    this->sdo_block_extension_us_ = micros() - pass_start_us;
+    srv.block_SDOtimeoutTime_us = this->sdo_block_timeout_us_ + this->sdo_block_extension_us_;
+  }
+}
+#endif
 
 void CANopenComponent::process_node_() {
 #ifdef USE_CANOPEN_NODE
@@ -262,6 +306,9 @@ void CANopenComponent::process_node_() {
   uint32_t dt = now - this->last_us_;
   this->last_us_ = now;
   CO_NMT_reset_cmd_t reset = CO_process(this->co_, false, dt, nullptr);
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+  this->compensate_sdo_block_timer_(now);
+#endif
 #ifdef USE_CANOPEN_NODE_MONITOR
   this->process_node_monitor_(dt);
   this->dispatch_node_events_();
@@ -301,6 +348,39 @@ void CANopenComponent::process_node_() {
   this->processing_ = false;
 #endif  // USE_CANOPEN_NODE
 }
+
+#if defined(USE_CANOPEN_NODE) && defined(CANOPEN_SDO_BLOCK_SIZE)
+void CANopenComponent::send_upload_block_() {
+  // CANopenNode sends one upload segment per call and nothing arrives mid-block: send the rest now, while the bus
+  // takes frames (a segment left queued stops it), the other local nodes' queues are under half full (they can't
+  // drain meanwhile), and for at most UPLOAD_BURST_US (a send may block, e.g. esp32_can's tx_enqueue_timeout)
+  CO_SDOserver_t *srv = this->co_->SDOserver;
+  if (srv->state != CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ)
+    return;
+  const CO_NMT_internalState_t nmt = CO_NMT_getInternalState(this->co_->NMT);
+  const bool pre_or_operational = nmt == CO_NMT_PRE_OPERATIONAL || nmt == CO_NMT_OPERATIONAL;
+  const uint32_t start = micros();
+  while (srv->state == CO_SDO_ST_UPLOAD_BLK_SUBBLOCK_SREQ && !srv->CANtxBuff->bufferFull) {
+#ifdef USE_CANOPEN_LOCAL_NODES
+    if (this->local_queues_busy_())
+      break;
+#endif
+    if (micros() - start >= UPLOAD_BURST_US)
+      break;
+    CO_SDOserver_process(srv, pre_or_operational, 0, nullptr);
+  }
+}
+#endif
+
+#if defined(USE_CANOPEN_LOCAL_NODES) && defined(CANOPEN_SDO_BLOCK_SIZE)
+bool CANopenComponent::local_queues_busy_() const {
+  for (CANopenComponent *node = this->next_local_; node != nullptr && node != this; node = node->next_local_) {
+    if (node->local_queue_.capacity() != 0 && node->local_queue_.size() >= LOCAL_QUEUE_SIZE / 2)
+      return true;
+  }
+  return false;
+}
+#endif
 
 #ifdef USE_CANOPEN_NODE
 bool CANopenComponent::nmt_command_pending_() const { return this->co_->NMT->internalCommand != CO_NMT_NO_COMMAND; }
@@ -348,3 +428,13 @@ bool CANopenComponent::set_nmt_state(NMTState state) {
 }
 
 }  // namespace esphome::canopen
+
+#ifdef CANOPEN_SDO_BLOCK_SIZE
+// CO_CONFIG_CRC16_EXTERNAL: CRC-16-CCITT through crc16be(), without CANopenNode's 512-byte table (RAM on ESP8266).
+// CANopenNode only checksums its server buffer, so the length fits crc16be()'s 16 bits.
+static_assert(CO_CONFIG_SDO_SRV_BUFFER_SIZE <= UINT16_MAX);
+// NOLINTNEXTLINE(readability-identifier-naming): the parameter names of CANopenNode's declaration
+extern "C" uint16_t crc16_ccitt(const uint8_t block[], size_t blockLength, uint16_t crc) {
+  return esphome::crc16be(block, static_cast<uint16_t>(blockLength), crc);
+}
+#endif

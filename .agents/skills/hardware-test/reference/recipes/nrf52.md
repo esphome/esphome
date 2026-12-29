@@ -185,3 +185,55 @@ https://github.com/esphome/esphome/pull/22482#issuecomment-7111857310
 - ESP32 auto endpoints merge different clusters into endpoint 1 (Analog Input, Analog Output, Binary Output, Time),
   unlike the nRF (one endpoint per entity). A `copy` number shows the #23051 trait bug: dev exposes
   Min/Max/Resolution 0/0/0.
+
+## Adafruit BLE OTA and manual bootloader entry (#22790)
+
+- Serial commands without extra hardware: an `interval:` (100 ms) lambda calling `uart_poll_in()` on
+  `DEVICE_DT_GET(DT_NODELABEL(cdc_acm_uart0))` reads bytes sent to the logger port.
+- `esphome upload` over BLE needs the pinned bleak (3.1.0); an older bleak in the venv fails with a
+  `BleakGATTProtocolError` import error. `pip install --no-deps --target <dir> bleak==3.1.0` and that directory on
+  PYTHONPATH works without touching the venv.
+- In BLE DFU mode the bootloader advertises as `AdaDFU` with service 00001530-...; on macOS it gets its own UUID. Pass
+  that UUID as `--device` to upload from the bootloader, or the app's UUID to go through the trigger. About 100 s for
+  218 KB. The bootloader has no timeout in BLE DFU mode (still waiting after 140 s) and drops off USB; leave it only by
+  uploading or resetting.
+- An upload right after a reboot can miss the app (boot to advertising took up to about 25 s). Wait 30 s.
+- USB recovery: after a nordicsemi serial DFU reported `Device programmed`, the board stayed in the bootloader and the
+  next serial DFU failed. Copying `zephyr.uf2` to the UF2 volume (an I/O error at the end is normal) booted the app
+  about 15 s later.
+
+## nRF52 hardware UART same-pin loopback (#23375)
+
+- No wire is needed: put `tx_pin` and `rx_pin` of `uart:` on the same GPIO (both `allow_other_uses: true`). The pin
+  stays an input with the buffer connected (PIN_CNF 0) after pinctrl, and UARTE1 still drives it while sending, so RX
+  reads back TX at every rate up to 1 Mbaud. Parity and framing errors cannot be produced this way (one UARTE, same
+  settings; a GPIO pulse does not reach the line while the UARTE owns it).
+- Cases worth a test component: a pseudo-random stream, 1-byte latency probes, 16-byte frames, 256 B and 4 KB bursts,
+  an overflow with 10,000 B into an 8192 B buffer, `load_settings()` changes and a soak. The 1 Mbaud loop moves about
+  40 KB/s; RX wake latency is one byte time plus under 0.4 ms.
+- Results: https://github.com/esphome/esphome/pull/23375#issuecomment-7228396362
+
+## debug_scheduler USB CDC port that dies on open (follow-up to #23420)
+
+- Symptom: a Zephyr nRF52840 build with `debug_scheduler: true` and `dfu: true` enumerates and runs while the port is
+  closed, but every open fails at once ("Device not configured"), the port goes for about 1 s (a reboot) and no byte
+  arrives. Release builds do not.
+- Cause, measured with `scripts/nrf_rescue` on the ItsyBitsy: opening the port makes the host send SET_LINE_CODING
+  (9600 then 115200). The legacy USB stack runs the DTE rate callback on the nrfx driver's work queue `usbd_workq`
+  (`CONFIG_USB_NRFX_WORK_QUEUE_STACK_SIZE`, 1024 B). `CdcAcm::rate_changed()` -> `post_rate()` ->
+  `App.scheduler.set_timeout()` runs there; with debug_scheduler that call logs, so the logger's other-thread path
+  runs newlib `vsnprintf` on that stack with 312 B left. Peak use is 1252 to 1260 B (measured with the stack at
+  2048). The overflow lands in the top of the stack placed just below it, `usbworkq`, which then crashes on its next
+  return: fatal reason 35 (K_ERR_ARM_USAGE_ILLEGAL_EPSR), PC 0x00000000. The logger's fatal handler reboots, the
+  host's open has already failed, and the next open does it again.
+- Neither the MPU stack guard nor `CONFIG_STACK_SENTINEL` fires: the overflowing frames skip the bottom ~127 B of
+  usbd_workq's stack (its `unused_min` stays 123 to 135 B) and the 32 B guard below it, writing further down.
+- Bisect (one-shot no-touch runs with the rescue): logger level INFO, no `dfu:` (no rate callback), or usbd_workq at
+  2048 B all work; usbworkq at 2048 B still crashes (same victim). The fix raises
+  `USB_NRFX_WORK_QUEUE_STACK_SIZE` to at least 2048 when debug_scheduler is on. sdk-nrf 3.4.1 (new USB stack) does not
+  crash: the rate message runs on `sysworkq`, which peaks at 888 B of 1024 with debug_scheduler.
+- `scripts/nrf_rescue` is the no-touch rescue for any risky nRF52 flash on the Adafruit bootloader (deadline timer on
+  RTC2, watchdog and lockup check at EARLY init, fatal hook, max_boots, a record kept in flash at 0xF1000 and printed
+  by the next build). Prove it on its `reader.yaml` before flashing anything that may lose USB. Reading
+  `CURRENT.UF2` from the UF2 volume works even where writing is blocked, so `tools/uf2tohex.py` plus
+  `dfu genpkg --dev-type 0x0052 --sd-req 0x00B6` turns it into a serial DFU backup of whatever the board runs.

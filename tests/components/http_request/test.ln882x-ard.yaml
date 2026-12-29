@@ -1,0 +1,2 @@
+packages:
+  http_request: !include common.yaml

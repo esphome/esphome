@@ -28,7 +28,6 @@ esp32_rmt_led_strip_ns = cg.esphome_ns.namespace("esp32_rmt_led_strip")
 ESP32RMTLEDStripLightOutput = esp32_rmt_led_strip_ns.class_(
     "ESP32RMTLEDStripLightOutput", light.AddressableLight
 )
-RmtBuffer = esp32_rmt_led_strip_ns.class_("RmtBuffer")
 
 
 @dataclass
@@ -62,9 +61,9 @@ CONFIG_SCHEMA = cv.All(
         unsupported=list(esp32_rmt.VARIANTS_NO_RMT),
         msg_prefix="ESP32 RMT LED strip",
     ),
-    light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+    light.light_schema(ESP32RMTLEDStripLightOutput, light.LightType.ADDRESSABLE)
+    .extend(
         {
-            cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(ESP32RMTLEDStripLightOutput),
             cv.Required(CONF_PIN): pins.internal_gpio_output_pin_schema,
             cv.Required(CONF_NUM_LEDS): cv.positive_not_null_int,
             cv.Optional(CONF_CHANNEL_COLORS): light.validate_channel_colors,
@@ -120,7 +119,8 @@ CONFIG_SCHEMA = cv.All(
                 default="0 us",
             ): cv.positive_time_period_nanoseconds,
         }
-    ).extend(cv.COMPONENT_SCHEMA),
+    )
+    .extend(cv.COMPONENT_SCHEMA),
     cv.has_exactly_one_key(CONF_CHIPSET, CONF_BIT0_HIGH),
     light.migrate_channel_colors(
         removed_in="2027.3.0", component="esp32_rmt_led_strip"
@@ -136,12 +136,16 @@ async def to_code(config: ConfigType) -> None:
     # Re-enable ESP-IDF's RMT driver (excluded by default to save compile time)
     include_builtin_idf_component("esp_driver_rmt")
 
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
+    num_leds = config[CONF_NUM_LEDS]
+    var = cg.new_Pvariable(
+        config[CONF_OUTPUT_ID],
+        num_leds,
+        light.channel_colors_struct(config[CONF_CHANNEL_COLORS]),
+    )
     await light.register_light(var, config)
     await cg.register_component(var, config)
     esp32_rmt.register_rmt_channel(config)
 
-    cg.add(var.set_num_leds(config[CONF_NUM_LEDS]))
     cg.add(var.set_pin(config[CONF_PIN][CONF_NUMBER]))
     if config[CONF_PIN][CONF_INVERTED]:
         cg.add(var.set_inverted(True))
@@ -172,10 +176,6 @@ async def to_code(config: ConfigType) -> None:
             )
         )
 
-    cg.add(
-        var.set_channel_colors(light.channel_colors_struct(config[CONF_CHANNEL_COLORS]))
-    )
-    num_leds = config[CONF_NUM_LEDS]
     psram = config[CONF_USE_PSRAM]
     bytes_per_led = len(config[CONF_CHANNEL_COLORS])
     led_data = light.static_led_buffer(
@@ -184,8 +184,8 @@ async def to_code(config: ConfigType) -> None:
     color_bytes = num_leds * bytes_per_led
     rmt_buf = cg.static_buffer(
         config[CONF_OUTPUT_ID],
-        RmtBuffer,
-        esp32_rmt_led_strip_ns.rmt_buffer_size(color_bytes),
+        cg.uint8,
+        color_bytes,
         psram=psram,
     )
     cg.add(var.set_buffers(led_data, rmt_buf))

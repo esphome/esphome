@@ -3,15 +3,11 @@ import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.const import CONF_DESTINATION
 from esphome.components.esp32 import include_builtin_idf_component
-from esphome.components.logger import UART1
+from esphome.components.logger import UART1, serial_hardware_uart
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADDRESS,
-    CONF_BAUD_RATE,
     CONF_DATA,
-    CONF_HARDWARE_UART,
-    CONF_ID,
-    CONF_LOGGER,
     CONF_NUMBER,
     CONF_ON_MESSAGE,
     CONF_PIN,
@@ -42,6 +38,7 @@ CONF_MONITOR_MODE = "monitor_mode"
 CONF_OPCODE = "opcode"
 CONF_PHYSICAL_ADDRESS = "physical_address"
 CONF_OSD_NAME = "osd_name"
+CONF_DECODE_MESSAGES = "decode_messages"
 # The CEC device type of each logical address, for <Report Physical Address>: 0 TV, 1 recording
 # device, 3 tuner, 4 playback device, 5 audio system; reserved, specific use and unregistered count
 # as playback
@@ -122,6 +119,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_UART_ID): cv.use_id(uart.UARTComponent),
             cv.Optional(CONF_PROMISCUOUS_MODE, default=False): cv.boolean,
             cv.Optional(CONF_MONITOR_MODE, default=False): cv.boolean,
+            cv.Optional(CONF_DECODE_MESSAGES, default=False): cv.boolean,
             cv.Optional(CONF_ON_MESSAGE): automation.validate_automation(
                 {
                     cv.Optional(CONF_SOURCE): logical_address,
@@ -160,22 +158,19 @@ def _esp8266_uart1(hub_config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             f"{DOMAIN} needs the hardware UART1 on the ESP8266: tx_pin GPIO2 and no rx_pin"
         )
-    logger = fv.full_config.get().get(CONF_LOGGER, {})
-    if logger.get(CONF_HARDWARE_UART) == UART1 and logger.get(CONF_BAUD_RATE) != 0:
+    if serial_hardware_uart() == UART1:
         raise cv.Invalid(f"{DOMAIN} needs UART1 on the ESP8266, which the logger uses")
     return hub_config
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     if CONF_UART_ID in config:
         # The UART only drives the line, through a diode; its settings make one CEC bit of five UART bits
         uart.final_validate_device_schema(
             DOMAIN,
             baud_rate=UART_BAUD_RATE,
             require_tx=True,
-            data_bits=8,
-            parity="NONE",
-            stop_bits=1,
+            framing=uart.Framing.F_8N1,
         )(config)
         if CORE.is_esp8266:
             cv.Schema(
@@ -186,7 +181,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
                 },
                 extra=cv.ALLOW_EXTRA,
             )(config)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -203,8 +197,7 @@ async def to_code(config: ConfigType) -> None:
         include_builtin_idf_component("esp_driver_gptimer")
     cec_pin = await cg.gpio_pin_expression(config[CONF_PIN])
     address = config[CONF_ADDRESS]
-    var = cg.new_Pvariable(config[CONF_ID], cec_pin, address, _DEVICE_TYPES[address])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, cec_pin, address, _DEVICE_TYPES[address])
     if config[CONF_PROMISCUOUS_MODE]:
         cg.add(var.set_promiscuous_mode(True))
     if config[CONF_MONITOR_MODE]:
@@ -217,6 +210,8 @@ async def to_code(config: ConfigType) -> None:
             _OPCODE_SET_OSD_NAME + osd_name,
         )
         cg.add_define("HDMI_CEC_OSD_NAME_LENGTH", len(osd_name))
+    if config[CONF_DECODE_MESSAGES]:
+        cg.add_define("USE_HDMI_CEC_DECODER")
     if (uart_id := config.get(CONF_UART_ID)) is not None:
         cg.add_define("USE_HDMI_CEC_UART")
         cg.add(var.set_uart(await cg.get_variable(uart_id)))

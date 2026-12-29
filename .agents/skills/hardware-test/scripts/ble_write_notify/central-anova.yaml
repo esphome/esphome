@@ -1,0 +1,6 @@
+# Run file: central-common.yaml plus pkg-anova.yaml
+substitutions:
+  name: blwnanova
+packages:
+  common: !include central-common.yaml
+  anova: !include pkg-anova.yaml

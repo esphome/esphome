@@ -75,9 +75,18 @@ static void log_percent(const LogString *param, float value) {
 
 void LightCall::perform() {
   const char *name = LOG_STR_ARG(this->parent_->get_log_name());
+#ifdef USE_LIGHT_MOVE
+  // A move ends as with light.stop, which also saves where it got; the flash comes back to that. Before the
+  // validation, which takes the values the flash does not set from remote_values: the move's target until then
+  if (this->has_flash_() && this->flash_length_ > 0)
+    this->parent_->stop_move();
+#endif
   LightColorValues v = this->validate_();
   // Any call counts as newer, even one that changes nothing
   this->parent_->called_ = true;
+#ifdef USE_LIGHT_CALLER_ID
+  LightState::CallerIdScope caller_id_scope(*this->parent_, this->caller_id_);
+#endif
   const bool publish = this->get_publish_();
 
   if (publish) {
@@ -129,6 +138,7 @@ void LightCall::perform() {
     }
 
     this->parent_->start_flash_(v, this->flash_length_, publish);
+#ifdef USE_LIGHT_BRIGHTNESS
   } else if (this->has_transition_()) {
     // TRANSITION
     if (publish) {
@@ -143,8 +153,12 @@ void LightCall::perform() {
       this->parent_->stop_effect_();
     }
 
+#ifdef USE_LIGHT_MOVE
+    this->parent_->start_transition_(v, this->transition_length_, publish, this->move_);
+#else
     this->parent_->start_transition_(v, this->transition_length_, publish);
-
+#endif
+#endif
   } else if (this->has_effect_()) {
     // EFFECT
     StringRef effect_s;
@@ -175,9 +189,11 @@ void LightCall::perform() {
   if (publish) {
     this->parent_->publish_state();
   }
+#ifdef USE_LIGHT_PREFERENCES
   if (this->get_save_()) {
     this->parent_->save_remote_values_();
   }
+#endif
 }
 
 void LightCall::log_and_clear_unsupported_(FieldFlags flag, const LogString *feature, bool use_color_mode_log) {
@@ -204,6 +220,7 @@ LightColorValues LightCall::validate_() {
     this->clear_flag_(FLAG_HAS_COLOR_MODE);
   }
 
+#ifdef USE_LIGHT_BRIGHTNESS
   // Ensure there is always a color mode set
   if (!this->has_color_mode()) {
     this->color_mode_ = this->compute_color_mode_(traits);
@@ -213,6 +230,12 @@ LightColorValues LightCall::validate_() {
 
   // Transform calls that use non-native parameters for the current mode.
   this->transform_parameters_(traits);
+#else
+  // Every light in this build is on/off only, so the checks below that need more fold away
+  this->color_mode_ = ColorMode::ON_OFF;
+  this->set_flag_(FLAG_HAS_COLOR_MODE);
+  constexpr ColorMode color_mode = ColorMode::ON_OFF;
+#endif
 
   // Business logic adjustments before validation
   // Flag whether an explicit turn off was requested, in which case we'll also stop the effect.
@@ -450,13 +473,8 @@ void LightCall::transform_parameters_(const LightTraits &traits) {
     // This is important for state restoration, where both color_temperature and cold_white/warm_white
     // are restored from flash - we want to preserve the saved cold_white/warm_white values.
     if (this->has_color_temperature() && !this->has_cold_white() && !this->has_warm_white()) {
-      const float color_temp = clamp(this->color_temperature_, min_mireds, max_mireds);
-      const float range = max_mireds - min_mireds;
-      const float ww_fraction = (color_temp - min_mireds) / range;
-      const float cw_fraction = 1.0f - ww_fraction;
-      const float max_cw_ww = std::max(ww_fraction, cw_fraction);
-      this->cold_white_ = this->parent_->gamma_uncorrect_lut(cw_fraction / max_cw_ww);
-      this->warm_white_ = this->parent_->gamma_uncorrect_lut(ww_fraction / max_cw_ww);
+      this->parent_->color_temperature_to_cwww(this->color_temperature_, min_mireds, max_mireds, &this->cold_white_,
+                                               &this->warm_white_);
       this->set_flag_(FLAG_HAS_COLD_WHITE);
       this->set_flag_(FLAG_HAS_WARM_WHITE);
     }
@@ -571,7 +589,7 @@ color_mode_bitmask_t LightCall::get_suitable_color_modes_mask_() {
 }
 
 LightCall &LightCall::set_effect(const char *effect, size_t len) {
-  if (len == 4 && strncasecmp(effect, "none", 4) == 0) {
+  if (len == 4 && ESPHOME_strncasecmp_P(effect, ESPHOME_PSTR("none"), 4) == 0) {
     this->set_effect(uint32_t{0});
     return *this;
   }

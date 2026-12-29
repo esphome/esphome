@@ -37,7 +37,7 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_AMBIENT, var.set_ambient_sensor)
-    if await sensors(CONF_OBJECT, var.set_object_sensor):
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors(CONF_AMBIENT)
+    if await sensors(CONF_OBJECT):
         cg.add(var.set_emissivity(config[CONF_OBJECT][CONF_EMISSIVITY]))

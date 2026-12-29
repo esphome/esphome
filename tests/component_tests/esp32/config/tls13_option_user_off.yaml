@@ -1,0 +1,18 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    advanced:
+      enable_mbedtls_tls13: true
+    sdkconfig_options:
+      CONFIG_MBEDTLS_SSL_PROTO_TLS1_3: n
+
+wifi:
+  ssid: "test_ssid"
+  password: "test_password"
+
+http_request:
+  verify_ssl: true

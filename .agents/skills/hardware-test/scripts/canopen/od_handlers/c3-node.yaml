@@ -1,0 +1,27 @@
+# Shared part of node-a.yaml and node-b.yaml: the C3 CAN board from ../c3-can.yaml with deeper TWAI queues, the test
+# components, and a 10 s bus and heap status line.
+packages:
+  c3: !include ../c3-can.yaml
+esphome:
+  name: ${name}
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [proftest, odtest]
+logger:
+  baud_rate: 460800
+  logs:
+    canbus: INFO
+canbus:
+  - id: !extend can_bus
+    rx_queue_len: 64
+    tx_queue_len: 32
+interval:
+  - interval: 10s
+    then:
+      - lambda: |-
+          auto s = id(can_bus).get_status();
+          ESP_LOGI("stat", "STAT up %u s | tec %u rec %u bus_off %d bus_err %u rx_missed %u | heap %u",
+                   (unsigned) (millis() / 1000), s.tx_error_counter, s.rx_error_counter, s.bus_off,
+                   (unsigned) s.bus_error_count, (unsigned) s.rx_missed_count, (unsigned) esp_get_free_heap_size());
