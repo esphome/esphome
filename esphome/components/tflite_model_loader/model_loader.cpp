@@ -143,7 +143,10 @@ bool ModelLoader::load_with_arena_(const uint8_t *model_data, size_t model_size,
   // GetBuiltinCode() is used because builtin_code() still reports PLACEHOLDER for models
   // converted with the newer schema.
   tflite_op_processor::RequiredOps required_ops;
-  required_ops.init(operator_codes->size());
+  if (!required_ops.try_init(operator_codes->size())) {
+    ESP_LOGE(TAG, "Failed to allocate the operator list");
+    return false;
+  }
   bool has_delegate = false;
   for (uint32_t i = 0; i < operator_codes->size(); i++) {
     const auto *op_code = operator_codes->Get(i);

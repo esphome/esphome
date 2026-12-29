@@ -112,10 +112,11 @@ class ModelLoader final {
 
   const tflite::Model *tflite_model_{nullptr};
   size_t model_length_{0};
-  std::unique_ptr<tflite::MicroInterpreter> interpreter_;
-  std::unique_ptr<tflite::MicroMutableOpResolver<TFLITE_MICRO_MAX_OPERATORS>> resolver_;
+  // Destroyed in reverse order: the interpreter's destructor still uses the resolver and the arena.
   /// Arena owned by load_model(); empty when the caller supplies the arena.
   tflite_memory_handler::MemoryManager::AllocationResult tensor_arena_allocation_;
+  std::unique_ptr<tflite::MicroMutableOpResolver<TFLITE_MICRO_MAX_OPERATORS>> resolver_;
+  std::unique_ptr<tflite::MicroInterpreter> interpreter_;
   uint8_t *tensor_arena_{nullptr};
   size_t tensor_arena_size_{0};
   size_t tensor_arena_size_requested_{0};
