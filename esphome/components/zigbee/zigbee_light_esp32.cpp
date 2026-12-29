@@ -168,8 +168,6 @@ void ZigbeeLight::make_call_() {
   this->call_pending_ = false;
 #ifdef USE_LIGHT_BRIGHTNESS
   this->next_call_.set_transition_length_if_supported(100);  // Zigbee sends a new state every 100 ms
-#endif
-  this->next_call_.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
   if (this->ct_forwarder_) {
     if (!this->next_call_.has_cold_white() && !this->next_call_.has_warm_white() &&
         !this->next_call_.has_color_temperature() && this->next_call_.has_brightness()) {
@@ -181,6 +179,8 @@ void ZigbeeLight::make_call_() {
       }
     }
   }
+#endif
+  this->next_call_.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
   this->next_call_.perform();
   this->next_call_ = this->light_state_->make_call();
 }
