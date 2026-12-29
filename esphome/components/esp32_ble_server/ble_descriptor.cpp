@@ -31,7 +31,6 @@ BLEDescriptor::~BLEDescriptor() {
 }
 
 void BLEDescriptor::do_create(BLECharacteristic *characteristic) {
-  this->characteristic_ = characteristic;
   esp_attr_control_t control;
   control.auto_rsp = ESP_GATT_AUTO_RSP;
 
@@ -41,8 +40,8 @@ void BLEDescriptor::do_create(BLECharacteristic *characteristic) {
   ESP_LOGV(TAG, "Creating descriptor - %s", uuid_buf);
 #endif
   esp_bt_uuid_t uuid = this->uuid_.get_uuid();
-  esp_err_t err = esp_ble_gatts_add_char_descr(this->characteristic_->get_service()->get_handle(), &uuid,
-                                               this->permissions_, &this->value_, &control);
+  esp_err_t err = esp_ble_gatts_add_char_descr(characteristic->get_service()->get_handle(), &uuid, this->permissions_,
+                                               &this->value_, &control);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gatts_add_char_descr failed: %d", err);
     this->state_ = FAILED;
@@ -83,14 +82,13 @@ void BLEDescriptor::publish_value_() {
 #endif
 }
 
-void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
-                                        esp_ble_gatts_cb_param_t *param) {
+void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_ble_gatts_cb_param_t *param,
+                                        BLECharacteristic *characteristic) {
   switch (event) {
     case ESP_GATTS_ADD_CHAR_DESCR_EVT: {
-      if (this->is_creating() && this->characteristic_ != nullptr &&
-          this->uuid_ == ESPBTUUID::from_uuid(param->add_char_descr.descr_uuid) &&
-          this->characteristic_->get_service()->get_handle() == param->add_char_descr.service_handle &&
-          this->characteristic_ == this->characteristic_->get_service()->get_last_created_characteristic()) {
+      if (this->is_creating() && this->uuid_ == ESPBTUUID::from_uuid(param->add_char_descr.descr_uuid) &&
+          characteristic->get_service()->get_handle() == param->add_char_descr.service_handle &&
+          characteristic == characteristic->get_service()->get_last_created_characteristic()) {
         this->handle_ = param->add_char_descr.attr_handle;
         const bool changed = this->state_ == CREATING_CHANGED;
         this->state_ = CREATED;

@@ -82,7 +82,7 @@ class BLECharacteristic final {
   static constexpr uint16_t NO_CONNECTION = 0xFFFF;
   /// Lets the read callback update the value before a notify, unless no client is subscribed.
   void refresh_value() {
-    if (!this->clients_to_notify_.empty())
+    if (this->subscribed_clients_ != 0)
       this->call_on_read_(NO_CONNECTION);
   }
 
@@ -90,19 +90,19 @@ class BLECharacteristic final {
   BLEService *service_{};
   ESPBTUUID uuid_;
   esp_gatt_char_prop_t properties_;
+
+  enum State : uint8_t {
+    FAILED = 0x00,
+    INIT,
+    CREATING,
+    CREATING_DEPENDENTS,
+    CREATED,
+  } state_{INIT};
+
   uint16_t handle_{0xFFFF};
 
   std::vector<uint8_t> value_;
-  std::vector<BLEDescriptor *> descriptors_;
-
-  struct ClientNotificationEntry {
-    uint16_t conn_id;
-    bool indicate;  // true = indicate, false = notify
-  };
-  std::vector<ClientNotificationEntry> clients_to_notify_;
-
-  void remove_client_from_notify_list_(uint16_t conn_id);
-  ClientNotificationEntry *find_client_in_notify_list_(uint16_t conn_id);
+  BLEDescriptor *descriptors_{nullptr};
 
   void set_property_bit_(esp_gatt_char_prop_t bit, bool value);
 
@@ -125,15 +125,9 @@ class BLECharacteristic final {
   // Allocated when one is set, as most characteristics use neither
   std::unique_ptr<Callbacks> callbacks_;
 
+  // One bit per connection id, the stack's link index (at most 10 links)
+  uint16_t subscribed_clients_{0};
   esp_gatt_perm_t permissions_;
-
-  enum State : uint8_t {
-    FAILED = 0x00,
-    INIT,
-    CREATING,
-    CREATING_DEPENDENTS,
-    CREATED,
-  } state_{INIT};
 };
 
 }  // namespace esphome::esp32_ble_server

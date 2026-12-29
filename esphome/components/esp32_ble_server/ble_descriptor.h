@@ -45,7 +45,8 @@ class BLEDescriptor {
   void set_value(std::initializer_list<uint8_t> data);
   void set_value(ByteBuffer buffer) { this->set_value(buffer.get_data()); }
 
-  void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
+  void gatts_event_handler(esp_gatts_cb_event_t event, esp_ble_gatts_cb_param_t *param,
+                           BLECharacteristic *characteristic);
 
   bool is_created() { return this->state_ == CREATED; }
   bool is_creating() const { return this->state_ == CREATING || this->state_ == CREATING_CHANGED; }
@@ -59,7 +60,8 @@ class BLEDescriptor {
   /// Give the value to the Bluetooth stack, which answers reads from its own copy. Empty without the set_value action.
   void publish_value_();
 
-  BLECharacteristic *characteristic_{nullptr};
+  friend class BLECharacteristic;
+  BLEDescriptor *next_{nullptr};  // In the characteristic's list
   ESPBTUUID uuid_;
   uint16_t handle_{0xFFFF};
 
