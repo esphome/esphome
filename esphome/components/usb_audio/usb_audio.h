@@ -83,6 +83,8 @@ struct USBAudioEvent {
   bool ignored{false};
   // OPENED: closing the ignored device failed, so the main loop has to retry that.
   bool close_failed{false};
+  // OPENED: reading the vid and pid of the ignored device failed, so it may still be the configured device.
+  bool id_unread{false};
 };
 
 class USBAudioComponent : public Component {

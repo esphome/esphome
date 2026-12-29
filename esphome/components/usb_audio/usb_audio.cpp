@@ -411,6 +411,10 @@ void USBAudioComponent::on_opened_(const USBAudioEvent &event, uint32_t now) {
     this->lost_while_opening_.fill(nullptr);
   }
   if (event.ignored) {
+    if (event.id_unread) {
+      // Retried and reported like a failed open
+      ep.failed.add({event.addr, event.iface_num});
+    }
     if (event.close_failed) {
       // The interface may still be held, so finish_closes_() closes it first; on_closed_() goes on from there.
       ep.closing = event.handle;
@@ -714,6 +718,7 @@ void USBAudioComponent::run_op_(const Op &op) {
           result.type = USBAudioEvent::Type::OPENED;
           result.ok = false;
           result.ignored = true;
+          result.id_unread = info_err != ESP_OK;
           // Closed already; on_opened_() uses it to drop a disconnect of this device
           result.handle = handle;
           result.addr = op.addr;
