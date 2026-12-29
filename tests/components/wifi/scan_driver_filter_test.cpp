@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "esphome/components/wifi/wifi_component.h"
+#include "esphome/core/hal.h"
 #include "host_hooks.h"
 
 namespace esphome::wifi::testing {
@@ -42,6 +43,29 @@ TEST_P(WiFiScanDriverFilterTest, FiltersOnlyWhenOneUsableSsidIsWanted) {
   EXPECT_EQ(host_hooks.scans, 1);
   EXPECT_EQ(host_hooks.scan_filter, param.filter);
 }
+
+class WiFiLateFullScanTest : public WiFiScanDriverFilterTest {};
+
+TEST_P(WiFiLateFullScanTest, FilteredScanWithoutResultsIsRepeatedInFull) {
+  const FilterCase &param = GetParam();
+  this->wifi_.add_sta(make_ap("home"));
+  this->wifi_.start_scanning();
+  this->wifi_.check_scanning_finished(millis());  // nothing found, scans again
+  ASSERT_EQ(host_hooks.scans, 2);
+  ASSERT_EQ(host_hooks.scan_filter, "home");
+
+  this->wifi_.set_keep_scan_results(param.keep_scan_results);  // as when the portal opens during the scan
+  this->wifi_.check_scanning_finished(millis());
+
+  EXPECT_EQ(host_hooks.scans, param.keep_scan_results ? 3 : 2);
+  EXPECT_EQ(host_hooks.connects, param.keep_scan_results ? 0 : 1);  // the join as a hidden network
+  EXPECT_EQ(host_hooks.scan_filter, param.filter);
+}
+
+INSTANTIATE_TEST_SUITE_P(Wanted, WiFiLateFullScanTest,
+                         ::testing::Values(FilterCase{"FullListWanted", {}, true, ""},
+                                           FilterCase{"FullListNotWanted", {}, false, "home"}),
+                         [](const ::testing::TestParamInfo<FilterCase> &info) { return info.param.name; });
 
 INSTANTIATE_TEST_SUITE_P(
     Networks, WiFiScanDriverFilterTest,
