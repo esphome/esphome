@@ -1,8 +1,0 @@
-packages:
-  base: !include test.esp32-idf.yaml
-
-event:
-  - platform: homematicip
-    homematicip_device_id: homematicip_light
-    channel: 1
-    name: Office light button 1

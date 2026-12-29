@@ -148,6 +148,7 @@ class HomematicIP final : public Component {
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, uint32_t now);
   void handle_message_(Device &device, const Frame &frame, uint32_t now);
+  void log_ignored_press_(const Device &device);
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
 

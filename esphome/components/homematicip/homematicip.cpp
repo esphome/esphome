@@ -333,22 +333,34 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
   }
   if (!device.verified_) {
     // Someone else could send an older press again, and after a restart, nobody knows which ones are older
-    if (is_press(frame) && device.counter_ != 0 && counter > device.counter_ && counter != device.unverified_counter_) {
-      std::copy_n(payload.begin(), device.unverified_press_.size(), device.unverified_press_.begin());
-      device.unverified_counter_ = counter;
-      device.unverified_at_ = now;
+    if (is_press(frame) && counter != device.unverified_counter_) {
+      if (device.counter_ != 0 && counter > device.counter_) {
+        std::copy_n(payload.begin(), device.unverified_press_.size(), device.unverified_press_.begin());
+        device.unverified_counter_ = counter;
+        device.unverified_at_ = now;
+      } else {
+        this->log_ignored_press_(device);
+      }
     }
     return;
   }
   device.counter_ = counter;
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
-  if (const auto press = std::exchange(device.unverified_press_, {});
-      press[0] != 0 && counter - device.unverified_counter_ <= MAX_UNVERIFIED_FRAMES &&
-      now - device.unverified_at_ < MAX_UNVERIFIED_MS)
-    this->receive_application_(device, press, now);  // The device sent it just before
+  if (const auto press = std::exchange(device.unverified_press_, {}); press[0] != 0) {
+    if (counter - device.unverified_counter_ <= MAX_UNVERIFIED_FRAMES &&
+        now - device.unverified_at_ < MAX_UNVERIFIED_MS) {
+      this->receive_application_(device, press, now);  // The device sent it just before
+    } else {
+      this->log_ignored_press_(device);
+    }
+  }
   if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2)
     this->receive_application_(device, payload, now);
+}
+
+void HomematicIP::log_ignored_press_(const Device &device) {
+  ESP_LOGD(TAG, "Device %" PRIu32 ": press ignored, as it may be a recording", this->number_(device));
 }
 
 void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now) {
