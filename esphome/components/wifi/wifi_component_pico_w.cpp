@@ -21,8 +21,9 @@ namespace esphome::wifi {
 ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 
 // How far the station's join is; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
+// NONE includes a join that is still running.
 // A roam leaves the old AP first: the radio drops a join that starts before it has reported that link as down.
-enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_LEFT, STA_JOIN_STARTED, STA_JOIN_DONE };
+enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_LEFT, STA_JOIN_DONE };
 // About 1.4 s was seen when the old AP was gone
 static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
 // Also written in the driver's context.
@@ -124,7 +125,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
 
   // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
   // returns while the join is still running; s_sta_join tells when it is done.
-  s_sta_join = StaJoin::STA_JOIN_STARTED;
+  s_sta_join = StaJoin::STA_JOIN_NONE;
   // wifi_loop_() passes the configured network, so the roam target comes from its own member
   const bssid_t &bssid = roaming ? this->roaming_target_bssid_ : ap.get_bssid();
   auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), bssid.data());
@@ -344,6 +345,9 @@ bool WiFiComponent::wifi_loop_() {
   if (s_sta_join == StaJoin::STA_JOIN_LEFT ||
       (s_sta_join == StaJoin::STA_JOIN_LEAVING &&
        App.get_loop_component_start_time() - this->action_started_ > LEAVE_TIMEOUT_MS)) {
+    if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
+      ESP_LOGD(TAG, "Link still up after leaving, joining anyway");
+    }
     s_sta_join = StaJoin::STA_JOIN_NONE;
     this->action_started_ = App.get_loop_component_start_time();  // the join gets its whole timeout
     const WiFiAP *selected = this->get_selected_sta_();
@@ -409,12 +413,11 @@ void WiFiComponent::wifi_pre_setup_() {}
 
 }  // namespace esphome::wifi
 
-#ifdef USE_WIFI_AP
-// Firmware event ids the driver header leaves out
-static constexpr uint32_t AP_STATION_ASSOC_IND = 8;
-#endif
-// cyw43_state.wifi_join_state: the low bits hold the kind, the others the join steps seen so far
-static constexpr uint32_t JOIN_STATE_KIND_MASK = 0x000f;
+using esphome::wifi::s_sta_join;
+using esphome::wifi::s_sta_open;
+using esphome::wifi::StaJoin;
+
+// cyw43_state.wifi_join_state while joining and joined; the join steps seen so far are added as higher bits
 static constexpr uint32_t JOIN_STATE_ACTIVE = 0x0001;
 static constexpr uint32_t JOIN_STATE_KEYED = 0x0800;
 
@@ -426,6 +429,8 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
 #ifdef USE_WIFI_AP
   // The driver ignores the AP station events, so they are counted here before it sees them. Verified with
   // arduino-pico 6.1.1 on a Pico 2W: a join gives AUTH_IND then ASSOC_IND, a leave gives DISASSOC_IND.
+  // Firmware event id the driver header leaves out
+  static constexpr uint32_t AP_STATION_ASSOC_IND = 8;
   if (ev->interface == CYW43_ITF_AP) {
     switch (ev->event_type) {
       case AP_STATION_ASSOC_IND:
@@ -444,27 +449,24 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
 #endif
   // Open networks have no key exchange. The step is marked as done here and not at the start of the join, because
   // CYW43::begin() returns early only while no step is done.
-  if (esphome::wifi::s_sta_open && ev->interface == CYW43_ITF_STA && ev->event_type == CYW43_EV_AUTH &&
+  if (s_sta_open && ev->interface == CYW43_ITF_STA && ev->event_type == CYW43_EV_AUTH &&
       ev->status == CYW43_STATUS_SUCCESS) {
     cyw43_state.wifi_join_state |= JOIN_STATE_KEYED;
   }
-  using esphome::wifi::s_sta_join;
-  using esphome::wifi::StaJoin;
   const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
-  if (s_sta_join == StaJoin::STA_JOIN_LEAVING) {
+  if (s_sta_join == StaJoin::STA_JOIN_LEAVING || s_sta_join == StaJoin::STA_JOIN_LEFT) {
     // Link down is the last event of the old link
     if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA && (ev->flags & 1) == 0)
       s_sta_join = StaJoin::STA_JOIN_LEFT;
     return;
   }
+  if (cyw43_state.pend_rejoin_wpa)
+    s_sta_open = false;  // the AP asked for encryption
   const uint32_t state = cyw43_state.wifi_join_state;
-  if (cyw43_state.pend_rejoin) {
-    // The driver is about to join again on its own, with encryption if the AP asked for it
-    s_sta_join = StaJoin::STA_JOIN_STARTED;
-    if (cyw43_state.pend_rejoin_wpa)
-      esphome::wifi::s_sta_open = false;
-  } else if (state != before && (state & JOIN_STATE_KIND_MASK) != JOIN_STATE_ACTIVE) {
+  if (cyw43_state.pend_rejoin ||
+      (state != before && cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) != CYW43_LINK_JOIN)) {
+    // Failed, or the driver is about to join again on its own
     s_sta_join = StaJoin::STA_JOIN_NONE;
   } else if (before != JOIN_STATE_ACTIVE && state == JOIN_STATE_ACTIVE) {
     // The event that completes the last step clears the steps again
@@ -484,8 +486,8 @@ extern "C" int __wrap_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, cons
     auth_type = CYW43_AUTH_OPEN;
   const int ret = __real_cyw43_ll_wifi_join(self, ssid_len, ssid, key_len, key, auth_type, bssid, channel);
   // Not before the call: it also handles events, which can still finish the previous join
-  esphome::wifi::s_sta_open = key_len == 0;
-  esphome::wifi::s_sta_join = esphome::wifi::StaJoin::STA_JOIN_STARTED;
+  s_sta_open = key_len == 0;
+  s_sta_join = StaJoin::STA_JOIN_NONE;
   return ret;
 }
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
