@@ -165,7 +165,6 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
 @pytest.mark.parametrize(
     ("platform", "model", "match"),
     [
-        (button, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
         (cover, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
         (switch, SHUTTER_MODEL, f"needs a relay, but '{SHUTTER_MODEL}' is a shutter"),
     ],
@@ -180,6 +179,17 @@ def test_an_entity_needs_a_device_of_its_kind(
     fv.full_config.set(full_config)
     with pytest.raises(cv.Invalid, match=match) as error:
         platform.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("device")})
+    assert error.value.path == ["homematicip_device_id"]
+
+
+def test_a_calibration_needs_a_cover_for_the_same_device() -> None:
+    entry = {"platform": "homematicip", "homematicip_device_id": ID("shutter")}
+    full_config = Config()
+    full_config["cover"] = [entry]
+    fv.full_config.set(full_config)
+    button.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("shutter")})
+    with pytest.raises(cv.Invalid, match="needs a cover") as error:
+        button.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("other_shutter")})
     assert error.value.path == ["homematicip_device_id"]
 
 
