@@ -77,6 +77,48 @@ TEST_P(WiFiLateFullScanTest, FilteredScanIsRepeatedInFullOnlyWhenWanted) {
   EXPECT_EQ(host_hooks.scan_filter, param.full_list_wanted ? "" : "home");
 }
 
+struct FallbackApCase {
+  const char *name;
+  uint32_t ap_timeout;
+  bool connected;
+  std::string filter;
+};
+
+class WiFiFallbackApFilterTest : public ::testing::TestWithParam<FallbackApCase> {
+ protected:
+  void SetUp() override { host_hooks = HostHooks{}; }
+  void TearDown() override { global_wifi_component = this->previous_global_; }
+
+  WiFiComponent *previous_global_{global_wifi_component};
+  WiFiComponent wifi_;
+};
+
+TEST_P(WiFiFallbackApFilterTest, ScansInFullJustBeforeTheApOpens) {
+  const FallbackApCase &param = GetParam();
+  this->wifi_.add_sta(make_ap("home"));
+  this->wifi_.set_ap(make_ap("fallback"));
+  this->wifi_.set_ap_timeout(param.ap_timeout);
+  if (param.connected) {
+    host_hooks.scan_results = {make_result("home", BSSID_A)};
+    this->wifi_.start_scanning();
+    this->wifi_.check_scanning_finished(millis());
+    host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+    this->wifi_.check_connecting_finished(millis());
+    ASSERT_TRUE(this->wifi_.is_connected());
+  }
+
+  this->wifi_.start_scanning();
+
+  EXPECT_EQ(host_hooks.scan_filter, param.filter);
+}
+
+INSTANTIATE_TEST_SUITE_P(Timeouts, WiFiFallbackApFilterTest,
+                         ::testing::Values(FallbackApCase{"Due", 5000, false, ""},
+                                           FallbackApCase{"NotYetDue", 90000, false, "home"},
+                                           FallbackApCase{"Disabled", 0, false, "home"},
+                                           FallbackApCase{"Connected", 5000, true, "home"}),
+                         [](const ::testing::TestParamInfo<FallbackApCase> &info) { return info.param.name; });
+
 TEST(WiFiFallbackApDueTest, OnlyWhenAScanWouldStillRun) {
   EXPECT_FALSE(fallback_ap_due_during_scan(90000, 0));
   EXPECT_FALSE(fallback_ap_due_during_scan(90000, 79999));
