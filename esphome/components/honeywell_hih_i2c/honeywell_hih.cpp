@@ -19,9 +19,10 @@ void HoneywellHIComponent::read_sensor_data_() {
   uint8_t data[4];
 
   if (this->read(data, sizeof(data)) != i2c::ERROR_OK) {
-    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+    this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
     return;
   }
+  this->status_clear_warning();
 
   const uint16_t raw_humidity = encode_uint16(data[0] & 0x3F, data[1]);
   float humidity = (static_cast<float>(raw_humidity) / MAX_COUNT) * 100;
@@ -36,7 +37,8 @@ void HoneywellHIComponent::read_sensor_data_() {
 
 void HoneywellHIComponent::start_measurement_() {
   if (this->write(REQUEST_CMD, sizeof(REQUEST_CMD)) != i2c::ERROR_OK) {
-    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+    this->measurement_running_ = false;
+    this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
     return;
   }
 
@@ -47,7 +49,7 @@ bool HoneywellHIComponent::is_measurement_ready_() {
   uint8_t data[1];
 
   if (this->read(data, sizeof(data)) != i2c::ERROR_OK) {
-    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+    // Keep polling; the measurement timeout reports a device that stays silent.
     return false;
   }
 
@@ -57,13 +59,15 @@ bool HoneywellHIComponent::is_measurement_ready_() {
 
 void HoneywellHIComponent::measurement_timeout_() {
   this->measurement_running_ = false;
-  this->mark_failed(LOG_STR("Measurement timeout"));
+  this->status_set_warning(LOG_STR("Measurement timeout"));
 }
 
 void HoneywellHIComponent::update() {
   ESP_LOGV(TAG, "Update Honeywell HIH Sensor");
 
   this->start_measurement_();
+  if (!this->measurement_running_)
+    return;
   // The measurement cycle duration is typically 36.65 ms for temperature and humidity readings.
   this->set_timeout(MEASUREMENT_TIMEOUT_ID, 100, [this] { this->measurement_timeout_(); });
 }
