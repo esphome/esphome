@@ -25,7 +25,7 @@ static constexpr uint8_t MAX_OPEN_ATTEMPTS = 3;
 static constexpr int NUMBER_OF_URBS = 3;
 static constexpr size_t MAX_LOGGED_FORMATS = 24;
 // Lines logged from a task wait in a small buffer until the main loop prints them; a long list would lose its end
-static constexpr uint32_t FORMAT_LOG_INTERVAL_MS = 25;
+static constexpr uint32_t FORMAT_LOG_INTERVAL_MS = 50;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
 // A stream that delivers no frame asked for in this time is reported. Some cameras need 8 s for the first frame.
 static constexpr uint32_t STALL_TIMEOUT_MS = 12000;
