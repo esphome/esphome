@@ -4,7 +4,13 @@ import logging
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import esp32, i2c, logger, network
-from esphome.components.const import CONF_PIXEL_FORMAT
+from esphome.components.const import (
+    CONF_FRAME_BUFFER_COUNT,
+    CONF_FRAMERATE,
+    CONF_IDLE_FRAMERATE,
+    CONF_JPEG_QUALITY,
+    CONF_PIXEL_FORMAT,
+)
 from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.esp32.const import VARIANT_ESP32P4
@@ -28,11 +34,7 @@ from esphome.types import ConfigType
 
 from .const import (
     CONF_EXTERNAL_CLOCK,
-    CONF_FRAME_BUFFER_COUNT,
-    CONF_FRAMERATE,
     CONF_HORIZONTAL_FLIP,
-    CONF_IDLE_FRAMERATE,
-    CONF_JPEG_QUALITY,
     CONF_ON_IMAGE,
     CONF_ON_STREAM_START,
     CONF_ON_STREAM_STOP,
@@ -168,7 +170,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     """With a MIPI-DSI display, require the firmware to run from PSRAM.
 
     From flash, mipi_dsi makes the DSI interrupt cache safe, and the shared DW-GDMA driver then
@@ -180,7 +182,7 @@ def _final_validate(config: ConfigType) -> ConfigType:
     https://github.com/espressif/esp-video-components/pull/106
     """
     if not platform_entries(domain=DISPLAY_DOMAIN, platform="mipi_dsi"):
-        return config
+        return
     if not esp32.execute_from_psram():
         raise cv.Invalid(
             "A MIPI-CSI camera with a MIPI-DSI display requires the firmware to run from PSRAM. "
@@ -192,7 +194,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             "'CONFIG_LCD_DSI_ISR_CACHE_SAFE' to be disabled. "
             "Remove it from 'esp32: framework: sdkconfig_options:'"
         )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

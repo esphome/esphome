@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include "defines.h"
 #include "string_ref.h"
 #include "helpers.h"
@@ -349,6 +351,9 @@ template<typename E, typename V> inline void publish_optional(E *entity, const o
  * @tparam T The type of the state value
  */
 template<typename T> class StatefulEntityBase : public EntityBase {
+  // set_new_state() copies old_state on every change and keeps a constexpr empty optional<T>; both need a trivial T
+  static_assert(std::is_trivially_copyable_v<T>, "StatefulEntityBase requires a trivially copyable T");
+
  public:
   /// Return the current state value. Only valid when has_state() is true.
   virtual const T &get_state() const = 0;
@@ -387,8 +392,9 @@ template<typename T> class StatefulEntityBase : public EntityBase {
     }
     // Capture old_state before set_state_value — current pointer aliases subclass storage
     bool has_full_cbs = !this->full_state_callbacks_.empty();
-    // Initialized in one step: assigning it later trips a GCC 10 -Wmaybe-uninitialized false positive
-    const optional<T> old_state = has_full_cbs && current != nullptr ? optional<T>(*current) : nullopt;
+    // Copying an empty local optional trips GCC -Wmaybe-uninitialized, so an empty old state is copied from a constant
+    static constexpr optional<T> NO_STATE{};
+    const optional<T> old_state = has_full_cbs ? (current != nullptr ? optional<T>(*current) : NO_STATE) : NO_STATE;
     // Update storage before firing callbacks so callback code can inspect current state
     this->flags_.has_state = new_state.has_value();
     if (new_state.has_value()) {

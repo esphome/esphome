@@ -1,0 +1,33 @@
+# One-pin loopback on GPIO25 (transmitter irtx and the receiver); the receivers send through a second transmitter on a
+# spare pin, since haier_tundra rejects two climates on the same transmitter. `idle: 15ms` keeps both Panasonic
+# packets in one frame.
+substitutions:
+  baud: "115200"
+packages:
+  base: !include base.yaml
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+remote_transmitter:
+  - id: irtx
+    pin:
+      number: GPIO25
+      allow_other_uses: true
+    carrier_duty_percent: 100%
+    rmt_symbols: 64
+    non_blocking: true
+  - id: irtx2
+    pin: GPIO23
+    carrier_duty_percent: 100%
+    rmt_symbols: 64
+    non_blocking: true
+remote_receiver:
+  id: irrx
+  pin:
+    number: GPIO25
+    allow_other_uses: true
+  dump: raw
+  rmt_symbols: 384
+  receive_symbols: 384
+  idle: 15ms

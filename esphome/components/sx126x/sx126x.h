@@ -2,7 +2,6 @@
 
 #include "sx126x_radio.h"
 #include "esphome/components/spi/spi.h"
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -74,10 +73,14 @@ class SX126x final : public Component {
   void set_pa_power(int8_t power) { this->requested_profile_.pa_power = power; }
   void set_pa_ramp(uint8_t ramp) { this->requested_profile_.pa_ramp = ramp; }
   void set_payload_length(uint8_t payload_length) { this->requested_profile_.payload_length = payload_length; }
+#ifdef USE_SX126X_CC1101_FRAMING
+  void set_cc1101_framing(bool cc1101_framing) { this->requested_profile_.cc1101_framing = cc1101_framing; }
+#endif
   void set_preamble_detect(uint16_t preamble_detect) { this->requested_profile_.preamble_detect = preamble_detect; }
   void set_preamble_size(uint16_t preamble_size) { this->requested_profile_.preamble_size = preamble_size; }
   void set_rst_pin(GPIOPin *rst_pin) { this->radio_.set_rst_pin(rst_pin); }
   void set_rx_start(bool rx_start) { this->requested_profile_.rx_start = rx_start; }
+  void set_rx_boosted_gain(bool rx_boosted_gain) { this->requested_profile_.rx_boosted_gain = rx_boosted_gain; }
   void set_rf_switch(bool rf_switch) { this->requested_profile_.rf_switch = rf_switch; }
   void set_shaping(uint8_t shaping) { this->requested_profile_.shaping = shaping; }
   void set_spreading_factor(uint8_t spreading_factor) { this->requested_profile_.spreading_factor = spreading_factor; }
@@ -113,7 +116,14 @@ class SX126x final : public Component {
   void register_listener(SX126xListener *listener) { this->listeners_.push_back(listener); }
   // True while a packet is being received, or has been received and not yet read; sending would lose it.
   bool is_receiving() { return this->radio_.is_receiving(); }
-  Trigger<ByteView, float, float> *get_packet_trigger() { return &this->packet_trigger_; }
+  // The power on the channel, in dBm, while the radio listens with no packet arriving, which is the noise floor;
+  // NAN while it sends, sleeps or receives a packet
+  float get_rssi_instant();
+#ifdef USE_SX126X_PACKET_TRIGGER
+  // Runs the on_packet automation after the listeners
+  using PacketCallback = void (*)(const ByteView &, const float &, const float &);
+  void set_on_packet(PacketCallback callback) { this->on_packet_ = callback; }
+#endif
 
  private:
   void change_mode_(ModeCommand command, uint8_t arg = 0);
@@ -125,7 +135,9 @@ class SX126x final : public Component {
   SX126xRadio radio_;
   RadioProfile requested_profile_;
   char version_[16]{};
-  Trigger<ByteView, float, float> packet_trigger_;
+#ifdef USE_SX126X_PACKET_TRIGGER
+  PacketCallback on_packet_{nullptr};
+#endif
   std::vector<SX126xListener *> listeners_;
   std::array<uint8_t, SX126X_MAX_PACKET_SIZE> packet_;
   bool rx_dispatching_{false};

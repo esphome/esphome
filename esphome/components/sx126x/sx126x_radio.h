@@ -109,6 +109,9 @@ class SX126xRadio {
   // True while a packet is being received, or has been received and not yet read, so a send would lose it.
   // Reads the chip only when the radio is idle and listening; any other state reports false, a failed read true.
   bool is_receiving();
+  // The power on the channel, in dBm, while the radio listens with no packet arriving: the noise floor. NAN at any
+  // other time, or if the read fails.
+  float read_rssi_instant(uint32_t now);
 
   // Requires can_configure(). Resets the chip and applies the requested profile.
   RadioEffects configure(const RadioProfile &requested, std::span<char, 16> version);
@@ -139,21 +142,31 @@ class SX126xRadio {
   }
   static RadioEffects comm_report(bool ok);
   const LogString *apply_configuration_(const RadioProfile &requested, std::span<char, 16> version);
-  bool restore_();
+  // Reads the length of a CC1101 packet that has started to arrive, and lets the chip stop there. False if there is
+  // something for receive_() instead, such as a packet that is already complete.
+  bool read_packet_start_(uint32_t now);
+  // Receives after a CC1101 packet may have shortened the length.
+  void receive_any_length_();
+  // Ends a send or a reception, then receives packets of any length or sleeps.
+  bool restore_(bool listen);
   // A received packet that passed its CRC is in the FIFO
   bool packet_waiting_();
+  size_t cc1101_raw_size_(uint8_t received);
   RadioEffects finish_transmit_(SX126xError result);
   RadioEffects receive_(bool holding, uint32_t now, std::span<uint8_t, SX126X_MAX_PACKET_SIZE> packet);
   SX126xCommands commands_;
   AppliedProfile applied_;
   TxOperation tx_;
   uint32_t rx_retry_started_ms_{0};
-  uint16_t pending_irq_{0};  // flags of a received packet whose read failed after they were cleared
+  uint32_t preamble_seen_ms_{0};  // when read_rssi_instant() first saw the current preamble flag
+  uint16_t pending_irq_{0};       // flags of a received packet that are not set in the chip, or no longer
+  bool arriving_{false};          // a CC1101 packet whose sync word flag was cleared
   GPIOPin *dio1_pin_{nullptr};
   GPIOPin *rst_pin_{nullptr};
   RadioState state_{RadioState::RADIO_STATE_NEEDS_CONFIGURATION};
   bool busy_{false};
   bool rx_retry_pending_{false};
+  bool preamble_seen_{false};
 };
 
 }  // namespace esphome::sx126x

@@ -1,0 +1,45 @@
+# Node A (0x10): the proftest driver on the 0x20 instance runs the SDO, cancel, NMT, EMCY, boot-up, hold-b and
+# reset-node timeline against node-b.yaml; 0x21 has a shorter heartbeat_clients timeout than its register_node one,
+# 0x22 is absent. Heartbeat client 0x30 is pico-third.yaml when it is on the bus.
+substitutions:
+  name: canopen-od-a
+packages:
+  node: !include c3-node.yaml
+canopen:
+  - id: node_a
+    canbus_id: can_bus
+    node_id: 0x10
+    heartbeat_interval: 1s
+    device_name: node a
+    heartbeat_clients:
+      - node_id: 0x20
+        timeout: 3s
+      - node_id: 0x21
+        timeout: 1s
+      - node_id: 0x30
+        timeout: 2s
+    on_node_event:
+      - lambda: |-
+          ESP_LOGI("pa", "EV t=%u node=0x%02x event=%s state=%s", (unsigned) millis(), node_id,
+                   LOG_STR_ARG(canopen::node_event_to_string(event)), LOG_STR_ARG(canopen::nmt_state_to_string(state)));
+    on_heartbeat:
+      - lambda: proftest::note_hb(node_id, millis());
+    on_emcy:
+      - lambda: ESP_LOGI("pa", "EMCY t=%u node=0x%02x code=0x%04x", (unsigned) millis(), node_id, emergency.error_code);
+odtest:
+  - canopen_id: node_a
+    full: false
+    value_2100: 0x10101010
+proftest:
+  - id: p20
+    canopen_id: node_a
+    node_id: 0x20
+    heartbeat_timeout: 1500ms
+    driver: true
+  - id: p21
+    canopen_id: node_a
+    node_id: 0x21
+    heartbeat_timeout: 2500ms
+  - id: p22
+    canopen_id: node_a
+    node_id: 0x22

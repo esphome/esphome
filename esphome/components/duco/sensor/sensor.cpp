@@ -31,15 +31,14 @@ static constexpr ReadingLayout READINGS[] PROGMEM = {
     {FUNCTION_NODE_DATA, 6, DucoValueFormat::DUCO_VALUE_FORMAT_UINT16, 100, 0, 10000},  // humidity
     {FUNCTION_PARAMETER, 3, DucoValueFormat::DUCO_VALUE_FORMAT_UINT8, 1, 0, 255},       // filter remaining
     {FUNCTION_NODE, 2, DucoValueFormat::DUCO_VALUE_FORMAT_UINT8, 1, 0, 255},            // flow level
+    {FUNCTION_NODE, 5, DucoValueFormat::DUCO_VALUE_FORMAT_UINT8, 1, 0, 100},            // flow level request
     {FUNCTION_NODE, 12, DucoValueFormat::DUCO_VALUE_FORMAT_UINT16, 1, 0, 65535},        // time remaining
     {FUNCTION_PARAMETER, 3, DucoValueFormat::DUCO_VALUE_FORMAT_INT16, 10, -999, 1000},  // box temperature
     {FUNCTION_PARAMETER, 3, DucoValueFormat::DUCO_VALUE_FORMAT_UINT8, 1, 0, 100},       // bypass
 };
 
-static ReadingLayout layout_of(DucoReading reading) {
-  ReadingLayout layout;
-  progmem_memcpy(&layout, &READINGS[static_cast<uint8_t>(reading)], sizeof(layout));
-  return layout;
+static progmem_ref_t<ReadingLayout> layout_of(DucoReading reading) {
+  return progmem_load(&READINGS[static_cast<uint8_t>(reading)]);
 }
 
 void DucoSensor::update() {
@@ -57,7 +56,7 @@ void DucoSensor::update() {
 }
 
 void DucoSensor::receive_response(const DucoMessage &message) {
-  const ReadingLayout layout = layout_of(this->reading_);
+  const auto &layout = layout_of(this->reading_);
   const bool wide = layout.format != DucoValueFormat::DUCO_VALUE_FORMAT_UINT8;
   if (message.size < layout.offset + (wide ? 2 : 1)) {
     ESP_LOGV(TAG, "Answer of %u bytes is too short", message.size);

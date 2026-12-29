@@ -1,4 +1,4 @@
-"""Exercise the I2S speaker keep_alive validation and the drain setting."""
+"""Exercise the I2S speaker keep_alive validation, the drain setting and the DMA buffer sizes."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -55,3 +55,39 @@ def test_drain_keeps_running_only_without_timeout_on_own_bus(
 ) -> None:
     source = generate_main(component_config_path(config_file))
     assert ("set_drain_keeps_running(true)" in source) == keeps_running
+
+
+@pytest.mark.parametrize(
+    ("config_file", "expected"),
+    [
+        pytest.param(
+            "drain_never_two_speakers.yaml",
+            {
+                "I2S_AUDIO_SPEAKER_DMA_BUFFER_DURATION_MS": 10,
+                "I2S_AUDIO_SPEAKER_DMA_BUFFERS_COUNT": 5,
+                "I2S_AUDIO_SPDIF_DMA_BUFFERS_COUNT": 15,
+            },
+            id="from_flash",
+        ),
+        pytest.param(
+            "dma_from_psram.yaml",
+            {
+                "I2S_AUDIO_SPEAKER_DMA_BUFFER_DURATION_MS": 8,
+                "I2S_AUDIO_SPEAKER_DMA_BUFFERS_COUNT": 3,
+                "I2S_AUDIO_SPDIF_DMA_BUFFERS_COUNT": 6,
+            },
+            id="from_psram",
+        ),
+    ],
+)
+def test_dma_buffer_sizes(
+    generate_main: Callable[[Path], str],
+    component_config_path: Callable[[str], Path],
+    config_file: str,
+    expected: dict[str, int],
+) -> None:
+    """Code run from PSRAM gets the shorter DMA queue, set once however many speakers there are."""
+    generate_main(component_config_path(config_file))
+    defines = [d for d in CORE.defines if d.name in expected]
+    assert {d.name: int(str(d.value)) for d in defines} == expected
+    assert len(defines) == len(expected)

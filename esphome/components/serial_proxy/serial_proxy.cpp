@@ -41,6 +41,7 @@ void SerialProxy::setup() {
   if (this->usb_channel_ != nullptr) {
     this->usb_channel_->get_parent()->add_on_connection_callback(
         [this](bool connected) { this->on_usb_connection_changed_(connected); });
+    this->usb_channel_->add_on_settings_applied_callback([this](bool ok) { this->on_usb_settings_applied_(ok); });
   }
 #endif
 #ifdef USE_SERIAL_PROXY_TAP
@@ -66,26 +67,109 @@ void SerialProxy::reset_mode_() {
   if (this->mode_ == api::enums::SERIAL_PROXY_MODE_RAW) {
     return;
   }
-  ESP_LOGD(TAG, "Session ended, returning serial proxy [%" PRIu32 "] to RAW mode", this->instance_index_);
   this->mode_ = api::enums::SERIAL_PROXY_MODE_RAW;
+  ESP_LOGD(TAG, "Session ended, returned serial proxy [%" PRIu32 "] to RAW mode", this->instance_index_);
+}
+#endif
+
+void SerialProxy::end_session_() {
+  this->api_connection_ = nullptr;
+#ifdef USE_SERIAL_PROXY_USB_IDENTITY
+  // Answers owed to the departed client must not reach the next one
+  this->configure_acks_pending_ = 0;
+#endif
+  // Last: it logs, and a log callback can start the next session
+  this->reset_mode_();
+}
+
+bool SerialProxy::drop_dead_subscriber_() {
+#ifdef USE_API
+  if (this->api_connection_ == nullptr) {
+    return true;
+  }
+  // A living subscriber keeps exclusive access. A request can come before loop() noticed
+  // the connection died (e.g. the client crashed and reconnected quickly); the newcomer
+  // then takes over instead of being locked out.
+  if (!this->api_connection_->is_marked_for_removal() && this->api_connection_->is_authenticated() &&
+      api_is_connected()) {
+    return false;
+  }
+  // End the dead client's session before the warning: its callbacks may subscribe a new client
+  // or take a hold, and that must survive
+  this->end_session_();
+  ESP_LOGW(TAG, "Subscriber of serial proxy [%" PRIu32 "] disconnected; ended its session", this->instance_index_);
+  return this->api_connection_ == nullptr;
+#else
+  return true;
+#endif
+}
+
+#ifdef USE_SERIAL_PROXY_HOLD
+static constexpr uint32_t HOLD_WARNING_INTERVAL_MS = 5 * 60 * 1000;
+static constexpr uint32_t HOLD_WARNING_INTERVAL_ID = 0;
+
+void SerialProxyHold::release() {
+  if (this->proxy_ != nullptr) {
+    std::exchange(this->proxy_, nullptr)->release_hold_();
+  }
+}
+
+SerialProxyHold SerialProxy::try_hold(const char *holder) {
+  // Before setup() the modem lines are not set up yet, and setup() would change them under the holder.
+  // The dead subscriber goes first: its warning can run callbacks, which could take a hold meanwhile.
+  if (!this->is_ready() || !this->drop_dead_subscriber_() || this->is_held()) {
+    return SerialProxyHold();
+  }
+  this->holder_ = holder;
+  ESP_LOGD(TAG, "Serial proxy [%" PRIu32 "] held by %s", this->instance_index_, holder);
+  // A hold that outlives its purpose locks every client out until reboot; say so
+  const uint32_t since = millis();
+  this->set_interval(HOLD_WARNING_INTERVAL_ID, HOLD_WARNING_INTERVAL_MS, [this, since]() {
+    // The first run comes within a few seconds (the scheduler spreads intervals), not after one period
+    if (millis() - since < HOLD_WARNING_INTERVAL_MS) {
+      return;
+    }
+    ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] held by %s for %" PRIu32 " min", this->instance_index_, this->holder_,
+             (millis() - since) / 60000);
+  });
+  // The holder reads the UART now. loop() stops itself while the port is held, which it must do
+  // anyway: tap_request_port() can enable the loop again during a hold.
+  return SerialProxyHold(this);
+}
+
+void SerialProxy::release_hold_() {
+  ESP_LOGD(TAG, "Serial proxy [%" PRIu32 "] released by %s", this->instance_index_, this->holder_);
+  this->cancel_interval(HOLD_WARNING_INTERVAL_ID);
+  // Whatever the holder's exchange left behind must not reach the next client. Only what is
+  // waiting now: chasing bytes that keep arriving could hold the main loop forever.
+  // Still held while draining: a UART read can run automations, which could take a hold.
+  if (!this->read_available_chunks<SERIAL_PROXY_MAX_READ_SIZE>([](const uint8_t *, size_t) {})) {
+    ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] could not drain the port; the next client may see stale bytes",
+             this->instance_index_);
+  }
+  this->holder_ = nullptr;
+#ifdef USE_SERIAL_PROXY_TAP
+  if (this->tap_ != nullptr && this->tap_->tap_needs_port()) {
+    this->enable_loop();
+  }
+#endif
 }
 #endif
 
 void SerialProxy::loop() {
 #ifdef USE_API
-  // Detect subscriber disconnect
-  if (this->api_connection_ != nullptr && (this->api_connection_->is_marked_for_removal() ||
-                                           !this->api_connection_->is_authenticated() || !api_is_connected())) {
-    ESP_LOGW(TAG, "Subscriber disconnected");
-    this->api_connection_ = nullptr;
-    this->reset_mode_();
-  }
-
+  this->drop_dead_subscriber_();
   // With no subscriber there is normally nothing to do, but a tap may still need the port
   // read -- it does its protocol work precisely while nobody else is listening.
+  // A hold implies no subscriber, so it is checked here, after the disconnect warning:
+  // that can run callbacks, which could take a hold meanwhile.
   if (this->api_connection_ == nullptr) [[unlikely]] {
 #ifdef USE_SERIAL_PROXY_TAP
-    if (this->tap_ == nullptr || !this->tap_->tap_needs_port()) {
+    if (this->tap_ == nullptr || !this->tap_->tap_needs_port()
+#ifdef USE_SERIAL_PROXY_HOLD
+        || this->is_held()
+#endif
+    ) {
       this->disable_loop();
       return;
     }
@@ -145,6 +229,12 @@ bool SerialProxy::tap_observing_() const {
   if (this->tap_ == nullptr) {
     return false;
   }
+#ifdef USE_SERIAL_PROXY_HOLD
+  // A component on the device has the wire; the tap would eat its replies or inject into its exchange
+  if (this->is_held()) {
+    return false;
+  }
+#endif
   // With no subscriber, a tap doing its own protocol work (the boot-time handshake with
   // the device, say) is served regardless of mode -- nobody has chosen one yet. Once a
   // subscriber holds the port, the mode alone decides, so RAW stays inert.
@@ -159,7 +249,8 @@ bool SerialProxy::tap_observing_() const {
 
 void SerialProxy::tap_pump() {
 #ifdef USE_API
-  // Nothing would consume the bytes; leave them in the FIFO
+  // Nothing would consume the bytes; leave them in the FIFO. This includes a hold: it
+  // implies no subscriber, and the tap is not observing then.
   if (!this->tap_observing_() && this->api_connection_ == nullptr) {
     return;
   }
@@ -185,15 +276,21 @@ void SerialProxy::dump_config() {
                                                                                     : LOG_STR_LITERAL("TTL"),
                 this->rts_pin_ != nullptr ? LOG_STR_LITERAL("configured") : LOG_STR_LITERAL("not configured"),
                 this->dtr_pin_ != nullptr ? LOG_STR_LITERAL("configured") : LOG_STR_LITERAL("not configured"));
+#ifdef USE_SERIAL_PROXY_HOLD
+  if (this->is_held()) {
+    ESP_LOGCONFIG(TAG, "  Held by: %s", this->holder_);
+  }
+#endif
 }
 
-SerialProxyResult SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrate, bool flow_control,
-                                         uint8_t parity, uint8_t stop_bits, uint8_t data_size) {
+void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrate, bool flow_control, uint8_t parity,
+                            uint8_t stop_bits, uint8_t data_size) {
 #ifdef USE_API
   if (!this->is_subscriber_(api_connection)) {
     ESP_LOGW(TAG, "Ignoring configure request from client without port subscription [%" PRIu32 "]",
              this->instance_index_);
-    return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE);
+    return;
   }
 #endif
   ESP_LOGD(TAG,
@@ -204,25 +301,30 @@ SerialProxyResult SerialProxy::configure(api::APIConnection *api_connection, uin
   auto *uart_comp = this->parent_;
   if (uart_comp == nullptr) {
     ESP_LOGE(TAG, "UART component not available");
-    return SerialProxyResult::SERIAL_PROXY_RESULT_ERROR;
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_ERROR);
+    return;
   }
 
   // Validate all parameters before applying any (values come from a remote client)
   if (baudrate == 0) {
     ESP_LOGW(TAG, "Invalid baud rate: 0");
-    return SerialProxyResult::SERIAL_PROXY_RESULT_INVALID_ARGUMENT;
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_INVALID_ARGUMENT);
+    return;
   }
   if (stop_bits < 1 || stop_bits > 2) {
     ESP_LOGW(TAG, "Invalid stop bits: %u (must be 1 or 2)", stop_bits);
-    return SerialProxyResult::SERIAL_PROXY_RESULT_INVALID_ARGUMENT;
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_INVALID_ARGUMENT);
+    return;
   }
   if (data_size < 5 || data_size > 8) {
     ESP_LOGW(TAG, "Invalid data bits: %u (must be 5-8)", data_size);
-    return SerialProxyResult::SERIAL_PROXY_RESULT_INVALID_ARGUMENT;
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_INVALID_ARGUMENT);
+    return;
   }
   if (parity > 2) {
     ESP_LOGW(TAG, "Invalid parity: %u (must be 0-2)", parity);
-    return SerialProxyResult::SERIAL_PROXY_RESULT_INVALID_ARGUMENT;
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_INVALID_ARGUMENT);
+    return;
   }
   // The API carries only RTS/CTS, as CRTSCTS does
   const uart::UARTFlowControl uart_flow_control =
@@ -237,12 +339,33 @@ SerialProxyResult SerialProxy::configure(api::APIConnection *api_connection, uin
       uart::UART_CONFIG_PARITY_EVEN,
       uart::UART_CONFIG_PARITY_ODD,
   };
-  if (uart_comp->get_baud_rate() == baudrate && uart_comp->get_stop_bits() == stop_bits &&
-      uart_comp->get_data_bits() == data_size && uart_comp->get_parity() == PARITY_MAP[parity] &&
-      uart_comp->get_flow_control() == uart_flow_control) {
-    ESP_LOGV(TAG, "Settings unchanged, skipping reconfigure [%" PRIu32 "]", this->instance_index_);
-    return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
+  bool unchanged = uart_comp->get_baud_rate() == baudrate && uart_comp->get_stop_bits() == stop_bits &&
+                   uart_comp->get_data_bits() == data_size && uart_comp->get_parity() == PARITY_MAP[parity] &&
+                   uart_comp->get_flow_control() == uart_flow_control;
+#ifdef USE_SERIAL_PROXY_USB_IDENTITY
+  // The same settings may still be on their way to the device
+  if (unchanged && this->configure_acks_pending_ > 0) {
+    this->configure_acks_pending_++;
+    return;
   }
+  // The stored settings may not have reached the device yet, or a run that sent them failed
+  if (this->usb_channel_ != nullptr && !this->usb_channel_->settings_applied())
+    unchanged = false;
+#endif
+  if (unchanged) {
+    ESP_LOGV(TAG, "Settings unchanged, skipping reconfigure [%" PRIu32 "]", this->instance_index_);
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_OK);
+    return;
+  }
+
+#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LIBRETINY)
+  // Put back if the core cannot use the requested framing, so a refused request changes nothing
+  const uint32_t old_baudrate = uart_comp->get_baud_rate();
+  const uint8_t old_stop_bits = uart_comp->get_stop_bits();
+  const uint8_t old_data_size = uart_comp->get_data_bits();
+  const uart::UARTParityOptions old_parity = uart_comp->get_parity();
+  const uart::UARTFlowControl old_flow_control = uart_comp->get_flow_control();
+#endif
 
   // Apply validated parameters
   uart_comp->set_baud_rate(baudrate);
@@ -252,11 +375,51 @@ SerialProxyResult SerialProxy::configure(api::APIConnection *api_connection, uin
   uart_comp->set_parity(PARITY_MAP[parity]);
   uart_comp->set_flow_control(uart_flow_control);
 
+#ifdef USE_SERIAL_PROXY_USB_IDENTITY
+  // A USB UART sends the settings to the device later, from its loop. Answer once they
+  // are there, so bytes the client writes after the answer use them
+  if (this->usb_channel_ != nullptr) {
+    this->configure_acks_pending_++;
+    uart_comp->load_settings(true);
+    return;
+  }
+#endif
 #ifdef USE_UART_LOAD_SETTINGS
   uart_comp->load_settings(true);
+#ifdef USE_LIBRETINY
+  // A LibreTiny UART puts back the framing it cannot use (LN882x runs only 8N1)
+  if (uart_comp->get_data_bits() != data_size || uart_comp->get_parity() != PARITY_MAP[parity] ||
+      uart_comp->get_stop_bits() != stop_bits) {
+    uart_comp->set_baud_rate(old_baudrate);
+    uart_comp->set_stop_bits(old_stop_bits);
+    uart_comp->set_data_bits(old_data_size);
+    uart_comp->set_parity(old_parity);
+    uart_comp->set_flow_control(old_flow_control);
+    uart_comp->load_settings(false);
+    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_NOT_SUPPORTED);
+    return;
+  }
 #endif
-  return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
+#endif
+  this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_OK);
 }
+
+void SerialProxy::send_configure_result_(api::APIConnection *api_connection, SerialProxyResult result) {
+#ifdef USE_API
+  api_connection->send_serial_proxy_configure_result(this->instance_index_, result);
+#endif
+}
+
+#ifdef USE_SERIAL_PROXY_USB_IDENTITY
+void SerialProxy::on_usb_settings_applied_(bool ok) {
+  const SerialProxyResult result =
+      ok ? SerialProxyResult::SERIAL_PROXY_RESULT_OK : SerialProxyResult::SERIAL_PROXY_RESULT_ERROR;
+  while (this->configure_acks_pending_ > 0) {
+    this->configure_acks_pending_--;
+    this->send_configure_result_(this->api_connection_, result);
+  }
+}
+#endif
 
 SerialProxyResult SerialProxy::set_mode_from_client(api::APIConnection *api_connection,
                                                     api::enums::SerialProxyMode mode) {
@@ -522,20 +685,18 @@ SerialProxyResult SerialProxy::serial_proxy_request(api::APIConnection *api_conn
         ESP_LOGV(TAG, "API connection is already subscribed to serial proxy [%" PRIu32 "]", this->instance_index_);
         return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
       }
-      if (this->api_connection_ != nullptr) {
-        // A living subscriber keeps exclusive access. Its connection may be dead without
-        // loop() having noticed yet (e.g. the client crashed and reconnected quickly);
-        // in that case let the new client take over instead of locking it out.
-        if (this->api_connection_->is_authenticated()) {
-          ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
-          return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
-        }
-        ESP_LOGW(TAG, "Previous subscriber disconnected; taking over subscription");
-        // End the dead client's session before starting the new one, so its mode
-        // cannot leak into a session that never asked for it
-        this->api_connection_ = nullptr;
-        this->reset_mode_();
+      if (!this->drop_dead_subscriber_()) {
+        ESP_LOGE(TAG, "Only one API subscription is allowed at a time");
+        return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
       }
+#ifdef USE_SERIAL_PROXY_HOLD
+      // After dropping a dead subscriber: its warning can run callbacks, which could take a hold meanwhile
+      if (this->is_held()) {
+        ESP_LOGW(TAG, "Serial proxy [%" PRIu32 "] is held by %s; refusing subscription", this->instance_index_,
+                 this->holder_);
+        return SerialProxyResult::SERIAL_PROXY_RESULT_PORT_IN_USE;
+      }
+#endif
       this->api_connection_ = api_connection;
       this->enable_loop();
       ESP_LOGV(TAG, "API connection subscribed to serial proxy [%" PRIu32 "]", this->instance_index_);
@@ -546,8 +707,12 @@ SerialProxyResult SerialProxy::serial_proxy_request(api::APIConnection *api_conn
         ESP_LOGV(TAG, "API connection is not subscribed to serial proxy [%" PRIu32 "]", this->instance_index_);
         return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
       }
-      this->api_connection_ = nullptr;
-      this->reset_mode_();
+      this->end_session_();
+      // Before setup(), disable_loop() would mark this component done and setup() would never run.
+      // end_session_() logs, and a log callback may have subscribed the next client, which needs the loop.
+      if (!this->is_ready() || this->api_connection_ != nullptr) {
+        return SerialProxyResult::SERIAL_PROXY_RESULT_OK;
+      }
 #ifdef USE_SERIAL_PROXY_TAP
       // Keep the loop alive for a tap that still needs the port (mirrors loop())
       if (this->tap_ == nullptr || !this->tap_->tap_needs_port()) {

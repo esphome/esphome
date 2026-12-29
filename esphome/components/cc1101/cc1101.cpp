@@ -21,6 +21,8 @@ static constexpr size_t RX_FIFO_SIZE = 64;
 static constexpr uint8_t RX_FIFO_THRESHOLD = 32;
 // The crystal takes about 150 us to start after CSn goes low
 static constexpr uint32_t WAKEUP_DELAY_US = 200;
+// The longest packet takes about 2.5 s at 600 baud with Manchester coding. As packet_interface/radio_link.py assumes.
+static constexpr uint32_t TRANSMIT_TIMEOUT_MS = 4000;
 
 static float freq_offset_hz(uint8_t freqest) { return static_cast<int8_t>(freqest) * (XTAL_FREQUENCY / (1 << 14)); }
 static float rssi_dbm(int8_t rssi) { return (rssi * RSSI_STEP) - RSSI_OFFSET; }
@@ -136,6 +138,7 @@ void CC1101Component::setup() {
 
   // Defer pin mode setup until after all components have completed setup()
   // This handles the case where remote_transmitter runs after CC1101 and changes pin mode
+  // On ESP32 this also hands the output enable to the GPIO register, which begin_tx()/begin_rx() rely on
   if (this->gdo0_pin_ != nullptr) {
     this->defer([this]() {
       this->gdo0_pin_->pin_mode(gpio::FLAG_INPUT);
@@ -196,7 +199,10 @@ void CC1101Component::call_listeners_(const std::vector<uint8_t> &packet, float 
   for (auto &listener : this->listeners_) {
     listener->on_packet(packet, freq_offset, rssi, lqi);
   }
-  this->packet_trigger_.trigger(packet, freq_offset, rssi, lqi);
+#ifdef USE_CC1101_PACKET_TRIGGER
+  if (this->on_packet_ != nullptr)
+    this->on_packet_(packet, freq_offset, rssi, lqi);
+#endif
 }
 
 float CC1101Component::symbol_rate_() const {
@@ -466,18 +472,13 @@ void CC1101Component::loop() {
   float rssi = rssi_dbm(this->state_.RSSI);
   bool crc_ok = (this->state_.LQI & STATUS_CRC_OK_MASK) != 0;
   uint8_t lqi = this->state_.LQI & STATUS_LQI_MASK;
-  if (this->state_.CRC_EN == 0 || crc_ok) {
-    this->call_listeners_(this->packet_, freq_offset, rssi, lqi);
-  }
-  // A listener may have powered the radio down
-  if (this->sleeping_) {
-    return;
-  }
-
-  // Return to rx
+  // Before the listeners, as one may send, and the reply must not be flushed
   this->enter_idle_();
   this->strobe_(Command::FRX);
   this->enter_rx_();
+  if (this->state_.CRC_EN == 0 || crc_ok) {
+    this->call_listeners_(this->packet_, freq_offset, rssi, lqi);
+  }
 }
 
 void CC1101Component::dump_config() {
@@ -521,7 +522,13 @@ void CC1101Component::begin_tx() {
   }
   ESP_LOGV(TAG, "Beginning TX sequence");
   if (this->gdo0_pin_ != nullptr) {
+#ifdef USE_ESP32
+    // pin_mode() would route the plain GPIO output to the pad and cut off the RMT signal of
+    // remote_transmitter, so only switch the output driver on and keep the GPIO matrix routing
+    this->gdo0_pin_->to_isr().pin_mode(gpio::FLAG_INPUT | gpio::FLAG_OUTPUT);
+#else
     this->gdo0_pin_->pin_mode(gpio::FLAG_OUTPUT);
+#endif
   }
   // Transition through IDLE to bypass CCA (Clear Channel Assessment) which can
   // block TX entry when strobing from RX, and to ensure FS_AUTOCAL calibration
@@ -534,7 +541,12 @@ void CC1101Component::begin_tx() {
 void CC1101Component::begin_rx() {
   ESP_LOGV(TAG, "Beginning RX sequence");
   if (this->gdo0_pin_ != nullptr) {
+#ifdef USE_ESP32
+    // Only switch the output driver off, see begin_tx()
+    this->gdo0_pin_->to_isr().pin_mode(gpio::FLAG_INPUT);
+#else
     this->gdo0_pin_->pin_mode(gpio::FLAG_INPUT);
+#endif
   }
   // Transition through IDLE to ensure FS_AUTOCAL calibration occurs
   this->enter_idle_();
@@ -601,6 +613,7 @@ bool CC1101Component::wait_for_state_(State target_state, uint32_t timeout_ms) {
     if (s == target_state) {
       return true;
     }
+    App.feed_wdt();
     delayMicroseconds(100);
   }
   return false;
@@ -696,6 +709,16 @@ void CC1101Component::read_(Register reg, uint8_t *buffer, size_t length) {
   this->read_registers(index | BUS_READ | BUS_BURST, buffer, length);
 }
 
+bool CC1101Component::is_receiving() {
+  if (!this->packet_mode_ || this->sleeping_) {
+    return false;
+  }
+  // One read of both, so that a packet that ends right now is not missed between them. SFD is set from the sync word to
+  // the end of the packet, and GDO0 from then until the FIFO is empty.
+  this->read_(Register::PKTSTATUS);
+  return this->state_.SFD != 0 || this->state_.GDO0 != 0;
+}
+
 CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
   if (this->state_.PKT_FORMAT != static_cast<uint8_t>(PacketFormat::PACKET_FORMAT_FIFO)) {
     ESP_LOGW(TAG, "Cannot transmit packet: packet mode is not FIFO");
@@ -714,6 +737,12 @@ CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
     ESP_LOGW(TAG,
              "Cannot transmit packet: long packet TX is not implemented, payload length %u exceeds TX FIFO limit %u",
              static_cast<unsigned>(len), static_cast<unsigned>(TX_FIFO_SIZE));
+    return CC1101Error::PARAMS;
+  }
+  // A shorter payload stops the chip in TX FIFO underflow, a longer one would be cut to packet_length
+  if (!variable && len != this->state_.PKTLEN) {
+    ESP_LOGW(TAG, "Cannot transmit packet: payload length %u must equal packet_length %u", static_cast<unsigned>(len),
+             static_cast<unsigned>(this->state_.PKTLEN));
     return CC1101Error::PARAMS;
   }
 
@@ -743,7 +772,7 @@ CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
 
   // Transmit packet
   this->strobe_(Command::TX);
-  if (!this->wait_for_state_(State::IDLE, 1000)) {
+  if (!this->wait_for_state_(State::IDLE, TRANSMIT_TIMEOUT_MS)) {
     ESP_LOGW(TAG, "TX timeout");
     this->enter_idle_();
     this->enter_rx_();

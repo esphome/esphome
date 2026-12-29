@@ -71,22 +71,21 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=38400,
     require_rx=True,
     require_tx=True,
-    data_bits=8,
-    parity="EVEN",
-    stop_bits=1,
+    framing=uart.Framing.F_8E1,
 )
 
 
 async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config, config[CONF_CURRENT_INPUT])
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(CONF_POWER_FACTOR_1, var.set_power_factor_1_sensor)
-    await sensors(CONF_CURRENT_1, var.set_current_1_sensor)
-    await sensors(CONF_CURRENT_2, var.set_current_2_sensor)
-    await sensors(CONF_ACTIVE_POWER_1, var.set_active_power_1_sensor)
-    await sensors(CONF_ACTIVE_POWER_2, var.set_active_power_2_sensor)
-    await sensors(CONF_ENERGY_1, var.set_energy_1_sensor)
-    await sensors(CONF_ENERGY_2, var.set_energy_2_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_VOLTAGE,
+        CONF_FREQUENCY,
+        CONF_POWER_FACTOR_1,
+        CONF_CURRENT_1,
+        CONF_CURRENT_2,
+        CONF_ACTIVE_POWER_1,
+        CONF_ACTIVE_POWER_2,
+        CONF_ENERGY_1,
+        CONF_ENERGY_2,
+    )

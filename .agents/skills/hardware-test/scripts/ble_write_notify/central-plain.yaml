@@ -1,0 +1,5 @@
+# Run file: central-common.yaml
+substitutions:
+  name: blwnplain
+packages:
+  common: !include central-common.yaml

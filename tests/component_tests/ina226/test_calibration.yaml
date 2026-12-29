@@ -1,0 +1,30 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+sensor:
+  - platform: ina226
+    id: ina_default
+    address: 0x40
+    current:
+      name: Default Current
+  - platform: ina226
+    id: ina_float_rounding
+    address: 0x41
+    shunt_resistance: 0.002 ohm
+    max_current: 2.6A
+    current:
+      name: Rounding Current
+  - platform: ina226
+    id: ina_high_current
+    address: 0x42
+    shunt_resistance: 0.002 ohm
+    max_current: 20A
+    current:
+      name: High Current

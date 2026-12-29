@@ -1,7 +1,7 @@
 #!/bin/bash
 # scen2.sh IP TAG CASES...: handoff cases for the arbitration fixes; each run is marked "CASE <name> <rep>" in TAG-send.txt
 IP=$1; TAG=$2; shift 2; L="--log $TAG-send.txt"
-S() { timeout 60 python3 sacn_send.py $IP "$@" $L > /dev/null || { echo "sacn_send failed: $*"; F=1; return 1; }; }
+S() { timeout --foreground 60 python3 sacn_send.py $IP "$@" $L > /dev/null || { echo "sacn_send failed: $*"; F=1; return 1; }; }
 mark() { echo "[$(date +%T)] CASE $1 $2" >> $TAG-send.txt; }
 for c in "$@"; do case $c in
 c1) for r in 1 2 3 4 5; do mark c1 $r; S 12 --src name=A,cid=02,prio=100,color=255:0:0,stop=5 --src name=B,cid=05,prio=50,color=0:255:0; sleep 3; done ;;
