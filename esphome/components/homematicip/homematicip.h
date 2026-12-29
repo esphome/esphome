@@ -19,11 +19,14 @@ enum class Task : uint8_t {
   TASK_NONE = 0,
   TASK_COUNTER = 1,
   TASK_ANSWER = 2,
-  TASK_COMMAND = 4,
-  TASK_STATUS = 8,
+  TASK_TIME = 4,
+  // The device answers the following ones
+  TASK_COMMAND = 8,
+  TASK_STATUS = 16,
+  TASK_SETTING = 32,
 };
 
-using Command = StaticVector<uint8_t, 3>;  // Its kind, a channel and a parameter
+using Command = StaticVector<uint8_t, 6>;  // Its kind, a channel and parameters
 
 /// What a device reports: values, each of a type and from a channel.
 struct Status {
@@ -40,6 +43,47 @@ struct Status {
   Command command;
   /// It was sent after the command, so it shows whether that was carried out. Without a message, the command was lost.
   bool is_answer;
+};
+
+class Device;
+
+/// A value of one or two bytes that a device keeps in its memory, such as whether its buttons are locked. The device
+/// gets it again when it was reset.
+class Setting final {
+ public:
+  Setting(Device *device, uint8_t channel, uint8_t list, uint8_t index, uint8_t size);
+
+  /// Sent until another value is set. Without it, nothing is sent before.
+  void set_initial(uint16_t value) { this->stored_ = {.wanted = value, .is_set = true, .is_pending = true}; }
+  void set(uint16_t value);
+  /// Gets the value when the device confirms it, and at the start.
+  HUB_PUBLISHER(value, uint16_t)
+
+ protected:
+  friend class Device;
+  friend class HomematicIP;
+  bool is_(uint16_t value) const { return this->stored_.has_value && this->stored_.value == value; }
+  /// Kept in flash
+  struct Stored {
+    uint16_t value{0};
+    uint16_t wanted{0};
+    bool has_value{false};   // The device confirmed one
+    bool is_set{false};      // Someone wants one
+    bool is_pending{false};  // The device does not have it yet
+  };
+
+  void setup_();
+  void save_();
+  void reset_();
+  /// The device has this value now, or refused the wanted one.
+  void finish_(optional<uint16_t> value);
+  void publish_();
+
+  Device *const device_;
+  Setting *next_;
+  const uint8_t channel_, list_, index_, size_;
+  Stored stored_{};
+  ESPPreferenceObject preference_;
 };
 
 /// The connection to a device. Its entities send commands and get what it reports.
@@ -60,6 +104,13 @@ class Device final {
 
  protected:
   friend class HomematicIP;
+  friend class Setting;
+  Setting *pending_setting_() const {
+    Setting *setting = this->settings_;
+    while (setting != nullptr && !setting->stored_.is_pending)
+      setting = setting->next_;
+    return setting;
+  }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
   void request_(Task task) { this->requested_ |= static_cast<uint8_t>(task); }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
@@ -73,11 +124,17 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
+  Setting *settings_{nullptr};      // The first of a list
+  Setting *sent_setting_{nullptr};  // Each is sent in several steps
+  uint16_t sent_value_{0};
   const uint16_t type_;  // Of the model, which the device sends when it asks to be paired
   const uint8_t channel_;
   uint8_t requested_{0};
   uint8_t sequence_{0};         // Of the last message to the device, which its answer contains
   uint8_t answer_sequence_{0};  // Of the message from the device that has to be answered
+  uint8_t setting_step_{0};
+  uint8_t time_type_{0};  // Of the reply to a request for the time
+  uint8_t time_sequence_{0};
   uint8_t failures_{0};
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
@@ -142,6 +199,7 @@ class HomematicIP final : public Component {
   bool start_exchange_(uint32_t now);
   void continue_exchange_(uint32_t now);
   void finish_exchange_(bool accepted);
+  void finish_setting_step_(Device &device, bool accepted);
   void fail_exchange_();
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);

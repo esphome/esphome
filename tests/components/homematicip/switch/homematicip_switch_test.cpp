@@ -666,11 +666,38 @@ TEST_F(HomematicIPTest, AnswersMessagesThatAskForIt) {
   this->pair_();
   this->switch_.ignored = 1;
   this->control_(true, 500);
-  this->switch_.send(Content::CONTENT_APPLICATION, {0xA3, 100, 1, 0}, 0);  // What time is it?
+  this->switch_.send(Content::CONTENT_APPLICATION, {0xB0, 100, 1, 0}, 0);
   this->run_(500);
   this->replay_(to_packet(this->switch_.last), 1, 500);  // As if it missed the reply
   EXPECT_EQ(this->switch_.answers, std::vector<uint8_t>{100});
   EXPECT_EQ(this->switch_.repeated, 0);
+}
+
+// December 24, 2026, 15:00:04 is 1A 0C 98 4F 00 04
+TEST_F(HomematicIPTest, TellsTheTime) {
+  const time::ParsedTimezone saved = time::get_global_tz();
+  time::set_global_tz({.std_offset_seconds = -3600});
+  this->pair_();
+  this->clock_.timestamp = 1798120804 - (millis() - this->clock_.started) / 1000;
+  for (const uint8_t type : {0x23, 0xA3}) {
+    this->switch_.time_replies.clear();
+    const uint8_t sequence = this->switch_.sequence++;
+    this->switch_.send(Content::CONTENT_APPLICATION, {type, sequence, 1, 0}, 0);
+    this->run_(500);
+    ASSERT_EQ(this->switch_.time_replies.size(), 1u);
+    const Bytes &reply = this->switch_.time_replies[0];
+    EXPECT_EQ(Bytes(reply.begin(), reply.begin() + 8),
+              (Bytes{uint8_t(type == 0x23 ? 0x23 : 0x63), sequence, 0, 0x1A, 0x0C, 0x98, 0x4F, 0}));
+    EXPECT_NEAR(reply[8], 4, 2);
+  }
+  // Not a wrong one
+  this->switch_.time_replies.clear();
+  this->clock_.timestamp = 0;
+  this->switch_.send(Content::CONTENT_APPLICATION, {0xA3, this->switch_.sequence++, 1, 0}, 0);
+  this->run_(500);
+  EXPECT_TRUE(this->switch_.time_replies.empty());
+  EXPECT_TRUE(this->switch_.answers.empty());
+  time::set_global_tz(saved);
 }
 
 // The device sends its message again, so there is no reason to doubt the connection

@@ -2,12 +2,14 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
 
 from esphome import config_validation as cv
 from esphome.components import homematicip
+from esphome.components.homematicip import climate, switch
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
 from esphome.core import ID, Lambda
@@ -68,7 +70,7 @@ def test_the_model_is_required_and_known(device: ConfigType, match: str) -> None
 
 def test_the_models_fit_the_device() -> None:
     """The C++ side keeps the type in 16 bits and the channel in 8."""
-    for type_, channel in homematicip.MODELS.values():
+    for _, type_, channel in homematicip.MODELS.values():
         assert 0 <= type_ <= 0xFFFF
         assert 0 <= channel < 0xFF
 
@@ -157,6 +159,20 @@ def test_a_pairing_code_is_accepted(code: str | Lambda) -> None:
 def test_a_wrong_pairing_code_is_refused(code: str) -> None:
     with pytest.raises(cv.Invalid, match="QR code"):
         homematicip.PAIR_SCHEMA({"id": ID("hub"), "number": 1, "code": code})
+
+
+@pytest.mark.parametrize(
+    ("platform", "model"),
+    [(climate, MODEL), (switch, "bosch-room-thermostat")],
+)
+def test_an_entity_needs_a_device_of_its_kind(platform: ModuleType, model: str) -> None:
+    device = ID("device", is_declaration=True, type=homematicip.Device)
+    full_config = Config()
+    full_config["homematicip"] = {"devices": [{"id": device, "model": model}]}
+    full_config.declare_ids.append((device, ["homematicip", "devices", 0, "id"]))
+    fv.full_config.set(full_config)
+    with pytest.raises(cv.Invalid, match=f"needs a .*, but '{model}' is a"):
+        platform.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("device")})
 
 
 def test_an_update_keeps_the_devices_paired(

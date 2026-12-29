@@ -52,10 +52,12 @@ struct FakeDevice {
   virtual Bytes status() = 0;
   /// Carries out a command. Returns the flags and values of the answer.
   virtual Bytes command(const Bytes &command) = 0;
-  void report(Bytes status) {
+  void report(Bytes status, uint32_t at = 0) {
     status.insert(status.begin(), {0x05, this->sequence++});
-    this->send(Content::CONTENT_APPLICATION, status, 0);
+    this->send(Content::CONTENT_APPLICATION, status, at);
   }
+  /// Changes its memory. The values count only after the last step.
+  void configure(const Bytes &message, uint32_t now);
   void receive(const Bytes &packet, uint32_t now);
   void loop(uint32_t now);
   void request_pairing();
@@ -82,6 +84,7 @@ struct FakeDevice {
   uint32_t next_request{0};
   uint32_t send_again{0};
   uint32_t type;
+  uint8_t state_channel{3};
   uint8_t sequence{1};
   bool paired{false};
   bool knows_counter{false};
@@ -96,6 +99,15 @@ struct FakeDevice {
   int repeated{0};
   Bytes counter_reply;
   std::vector<uint8_t> answers;
+  std::vector<Bytes> time_replies;
+  /// By channel, list and index
+  std::map<std::array<uint8_t, 3>, uint8_t> memory;
+  std::map<std::array<uint8_t, 3>, uint8_t> not_stored;
+  uint8_t list{0};
+  bool is_configured{false};
+  int stored{0};
+  /// Does not answer this step
+  uint8_t deaf_to{0};
   Frame last;
 };
 
@@ -190,6 +202,31 @@ inline void FakeDevice::answer(const Bytes &message, uint32_t now) {
   this->send(Content::CONTENT_APPLICATION, message, now + 10);
   this->last = AcknowledgingFrame(this->last);
   this->radio.waiting.back().second = to_packet(this->last);
+}
+
+inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
+  const uint8_t channel = message[2], kind = message[3];
+  if (kind == this->deaf_to)
+    return;
+  if (kind == 5) {
+    ASSERT_EQ(Bytes(message.begin() + 4, message.begin() + 8), (Bytes{0, 0, 0, 0}));
+    ASSERT_EQ(message.size(), 10u);
+    this->list = message[8];
+    this->not_stored.clear();
+    this->is_configured = true;
+  } else if (kind == 8) {
+    ASSERT_EQ(message.size(), 6u);
+    ASSERT_TRUE(this->is_configured);
+    this->not_stored[{channel, this->list, message[4]}] = message[5];
+  } else {
+    ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 6}));
+    ASSERT_TRUE(this->is_configured);
+    this->is_configured = false;
+    this->stored++;
+    for (const auto &[address, value] : this->not_stored)
+      this->memory[address] = value;
+  }
+  this->send(Content::CONTENT_APPLICATION, {0x02, message[1], uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
 }
 
 inline void FakeDevice::request_pairing() {
@@ -291,6 +328,10 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
       return;
     if (is_command || is_status_request) {
       this->send(Content::CONTENT_APPLICATION, {0x02, number, 0x81}, now + 60);
+    } else if (payload[0] == 0xC1) {
+      this->configure(payload, now);
+    } else if (payload[0] == 0x23 || payload[0] == 0x63) {
+      this->time_replies.push_back(payload);
     } else {
       ASSERT_EQ(payload, (Bytes{0x02, number, 0}));
       this->answers.push_back(number);
@@ -298,7 +339,7 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
     return;
   }
   if (is_status_request) {
-    ASSERT_EQ(payload, (Bytes{0xA1, number, 3}));
+    ASSERT_EQ(payload, (Bytes{0xA1, number, this->state_channel}));
   }
   Bytes status = is_command ? this->command(Bytes(payload.begin() + 2, payload.end())) : this->status();
   if (is_command && this->only_confirms) {
