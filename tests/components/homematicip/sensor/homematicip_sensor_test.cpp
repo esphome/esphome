@@ -8,6 +8,8 @@
 
 namespace esphome::homematicip::testing {
 
+static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
+
 static float read(const Bytes &value, uint8_t first_bit, uint8_t bits, bool is_signed, float step, float offset = 0) {
   sensor::Sensor sensor;
   EXPECT_FALSE(publish_number(&sensor, value, first_bit, bits, is_signed, step, offset));
@@ -37,7 +39,7 @@ TEST(HomematicIPSensor, PublishesNothingWithoutAValue) {
 }
 
 struct FakeMeter : public FakeDevice {
-  explicit FakeMeter(Radio &radio) : FakeDevice(radio, 355) {}
+  explicit FakeMeter(Radio &radio) : FakeDevice(radio, BOSCH_LIGHT_CONTROL) {}
   Bytes status() override { return {0x02, 0x80, 8, 3, 0, 4, 0}; }
   Bytes channel_status(uint8_t channel) override {
     this->asked.push_back(channel);
@@ -58,7 +60,7 @@ class MeterTest : public AccessPointTest {
  protected:
   void create() override {
     this->radio_.devices = {&this->meter_};
-    this->device_ = std::make_unique<Device>(DEVICE, 355, 3);
+    this->device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL, 3);
     this->device_->add_status_channel(7);
     this->device_->set_contact_publisher([](float rssi) { signal = rssi; });
     this->hub_->register_device(this->device_.get());
