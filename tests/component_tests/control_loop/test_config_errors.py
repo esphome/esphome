@@ -221,37 +221,24 @@ def test_suggested_update_interval_is_valid(
     )
 
 
-def test_update_interval_limit_on_a_grid() -> None:
-    """For ti 1..600 s and some kp, with the validator called directly: a quarter of ti in whole milliseconds passes,
-    one millisecond more is rejected with a suggestion that passes."""
-    failed = []
-    for kp in (0.01, 0.1, 0.3, 1.0, 3.0, 10.0):
-        for ti in range(1, 601):
-            for interval_ms, valid in ((ti * 250, True), (ti * 250 + 1, False)):
-                config = {
-                    pid_loop.CONF_KP: kp,
-                    pid_loop.CONF_TI: cv.positive_time_period(f"{ti}s"),
-                    CONF_UPDATE_INTERVAL: cv.positive_time_period_milliseconds(
-                        f"{interval_ms}ms"
-                    ),
-                }
-                try:
-                    pid_loop._validate_pid(config)
-                except cv.Invalid as error:
-                    match = re.search(r"must be at most ([0-9.]+s) ", str(error))
-                    config[CONF_UPDATE_INTERVAL] = cv.positive_time_period_milliseconds(
-                        match[1]
-                    )
-                    try:
-                        pid_loop._validate_pid(config)
-                    except cv.Invalid:
-                        failed.append((kp, ti, interval_ms, match[1]))
-                    if valid:
-                        failed.append((kp, ti, interval_ms, "rejected"))
-                else:
-                    if not valid:
-                        failed.append((kp, ti, interval_ms, "accepted"))
-    assert not failed, failed[:10]
+def _grid_config(kp: float, ti: int, interval: str) -> dict:
+    return {
+        pid_loop.CONF_KP: kp,
+        pid_loop.CONF_TI: cv.positive_time_period(f"{ti}s"),
+        CONF_UPDATE_INTERVAL: cv.positive_time_period_milliseconds(interval),
+    }
+
+
+@pytest.mark.parametrize("kp", [0.01, 0.1, 0.3, 1.0, 3.0, 10.0])
+def test_update_interval_limit_on_a_grid(kp: float) -> None:
+    """For ti 1..600 s, with the validator called directly: a quarter of ti in whole milliseconds passes, one
+    millisecond more is rejected with a suggestion that passes."""
+    for ti in range(1, 601):
+        pid_loop._validate_pid(_grid_config(kp, ti, f"{ti * 250}ms"))
+        with pytest.raises(cv.Invalid, match=r"must be at most ([0-9.]+s) ") as error:
+            pid_loop._validate_pid(_grid_config(kp, ti, f"{ti * 250 + 1}ms"))
+        suggested = re.search(r"must be at most ([0-9.]+s) ", str(error.value))[1]
+        pid_loop._validate_pid(_grid_config(kp, ti, suggested))
 
 
 def _loop(tmp_path: Path, *lines: str) -> dict:
