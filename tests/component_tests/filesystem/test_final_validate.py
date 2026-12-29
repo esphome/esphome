@@ -30,7 +30,7 @@ def entries() -> Iterator[list[ConfigType]]:
 
 def test_one_filesystem_per_device_passes(entries: list[ConfigType]) -> None:
     entries += [_entry("fs_a", "disk_a"), _entry("fs_b", "disk_b")]
-    assert filesystem.final_validate_filesystem(entries[1]) is entries[1]
+    filesystem.final_validate_filesystem(entries[1])
 
 
 def test_two_filesystems_on_one_device_raise(entries: list[ConfigType]) -> None:
@@ -44,7 +44,7 @@ def test_two_filesystems_on_one_device_raise(entries: list[ConfigType]) -> None:
 
 def test_different_mount_points_pass(entries: list[ConfigType]) -> None:
     entries += [_entry("fs_a", "disk_a", "/sd"), _entry("fs_b", "disk_b", "/data")]
-    assert filesystem.final_validate_filesystem(entries[1]) is entries[1]
+    filesystem.final_validate_filesystem(entries[1])
 
 
 def test_two_filesystems_on_one_mount_point_raise(entries: list[ConfigType]) -> None:

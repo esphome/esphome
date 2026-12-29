@@ -232,7 +232,10 @@ SX1231Error SX1231::transmit_packet(const uint8_t *data, size_t len) {
       this->fail_(set_mode_failure());
     }
   }
-  if (result != SX1231Error::SX1231_ERROR_NONE) {
+  // BUSY: another packet, being sent or waiting to be read, has the radio; not a fault
+  if (result == SX1231Error::SX1231_ERROR_BUSY) {
+    ESP_LOGD(TAG, "Packet send failed: %s", LOG_STR_ARG(SX1231ErrorStrings::get_log_str(result)));
+  } else if (result != SX1231Error::SX1231_ERROR_NONE) {
     ESP_LOGW(TAG, "Packet send failed: %s", LOG_STR_ARG(SX1231ErrorStrings::get_log_str(result)));
   }
   return result;

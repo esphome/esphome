@@ -1,7 +1,7 @@
 #pragma once
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/components/output/float_output.h"
 
 namespace esphome::slow_pwm {
@@ -21,23 +21,12 @@ class SlowPWMOutput final : public output::FloatOutput, public Component {
   /// HARDWARE setup_priority
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
-  Trigger<> *get_turn_on_trigger() {
-    // Lazy create
-    if (!this->turn_on_trigger_)
-      this->turn_on_trigger_ = make_unique<Trigger<>>();
-    return this->turn_on_trigger_.get();
+#ifdef USE_SLOW_PWM_STATE_CALLBACK
+  /// Called with the new output state each time it switches
+  template<typename F> void add_on_state_callback(F &&callback) {
+    this->state_callback_.add(std::forward<F>(callback));
   }
-  Trigger<> *get_turn_off_trigger() {
-    if (!this->turn_off_trigger_)
-      this->turn_off_trigger_ = make_unique<Trigger<>>();
-    return this->turn_off_trigger_.get();
-  }
-
-  Trigger<bool> *get_state_change_trigger() {
-    if (!this->state_change_trigger_)
-      this->state_change_trigger_ = make_unique<Trigger<bool>>();
-    return this->state_change_trigger_.get();
-  }
+#endif
 
  protected:
   void loop() override;
@@ -46,9 +35,9 @@ class SlowPWMOutput final : public output::FloatOutput, public Component {
   void set_output_state_(bool state);
 
   GPIOPin *pin_{nullptr};
-  std::unique_ptr<Trigger<>> turn_on_trigger_{nullptr};
-  std::unique_ptr<Trigger<>> turn_off_trigger_{nullptr};
-  std::unique_ptr<Trigger<bool>> state_change_trigger_{nullptr};
+#ifdef USE_SLOW_PWM_STATE_CALLBACK
+  LazyCallbackManager<void(bool)> state_callback_;
+#endif
   float state_{0};
   unsigned int period_start_time_{0};
   unsigned int period_;

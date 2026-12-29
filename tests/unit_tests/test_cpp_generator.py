@@ -11,12 +11,16 @@ from esphome import (
     config_validation as cv,
     cpp_generator as cg,
     cpp_types as ct,
+    word_only_features,
 )
 from esphome.const import (
     KEY_CORE,
+    KEY_ESP32,
     KEY_TARGET_PLATFORM,
+    KEY_VARIANT,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
+    Toolchain,
 )
 from esphome.core import CORE, ID, LINE_DIRECTIVE_RESET, DocumentLocation, EsphomeError
 from esphome.types import ConfigType
@@ -1103,6 +1107,223 @@ class TestStaticBuffer:
             cg.static_buffer(ID("hub"), ct.uint8, 8)
 
 
+_STATIC_HUB_BUFFER = ["static uint32_t uart__hub_buffer__pstorage[8];"]
+
+
+class TestWordOnlyBuffer:
+    @pytest.mark.parametrize(
+        ("platform", "variant", "psram", "config", "expected", "heap", "statics"),
+        [
+            pytest.param(
+                "esp32",
+                "ESP32",
+                False,
+                {},
+                "esphome::word_only_alloc<uint32_t>(8)",
+                True,
+                [],
+                id="esp32",
+            ),
+            pytest.param(
+                "esp32",
+                "ESP32",
+                True,
+                {"psram": {"disabled": True}},
+                "esphome::word_only_alloc<uint32_t>(8)",
+                True,
+                [],
+                id="esp32_psram_disabled",
+            ),
+            pytest.param(
+                "esp32",
+                "ESP32",
+                True,
+                {"psram": {"disabled": False}},
+                "psram_buffer<uint32_t>(8)",
+                False,
+                [],
+                id="esp32_psram",
+            ),
+            pytest.param(
+                "esp32",
+                "ESP32S3",
+                False,
+                {},
+                "uart__hub_buffer__pstorage",
+                False,
+                _STATIC_HUB_BUFFER,
+                id="esp32s3",
+            ),
+            pytest.param(
+                "esp8266",
+                "",
+                False,
+                {},
+                "uart__hub_buffer__pstorage",
+                False,
+                _STATIC_HUB_BUFFER,
+                id="esp8266",
+            ),
+        ],
+    )
+    def test_word_only_heap_on_the_original_esp32(
+        self,
+        platform: str,
+        variant: str,
+        psram: bool,
+        config: ConfigType,
+        expected: str,
+        heap: bool,
+        statics: list[str],
+    ) -> None:
+        hub = ID(
+            "hub",
+            is_declaration=True,
+            type=ct.esphome_ns.namespace("uart").class_("Hub"),
+        )
+        CORE.config = config
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: platform}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+        assert str(cg.word_only_buffer(hub, 8, psram=psram)) == expected
+        assert cg.word_only_heap_used(psram=psram) == heap
+        assert [str(st) for st in CORE.global_statements] == statics
+
+    @pytest.mark.parametrize(
+        ("toolchain", "variant", "psram", "config", "expected"),
+        [
+            # Calls for one define add up; each block rounds to words and adds the heap block header, and an
+            # 8 B block still takes the 12 B smallest payload
+            (Toolchain.ESP_IDF, "ESP32", False, {}, ({"USE_X": 87 * 88 + 16}, 712)),
+            (
+                Toolchain.ESP_IDF,
+                "ESP32",
+                True,
+                {"psram": {"disabled": True}},
+                ({"USE_X": 87 * 88 + 16}, 712),
+            ),
+            (Toolchain.ESP_IDF, "ESP32", True, {"psram": {"disabled": False}}, ({}, 0)),
+            (
+                Toolchain.ESP_IDF,
+                "ESP32",
+                False,
+                {"psram": {"disabled": False}},
+                ({"USE_X": 87 * 88 + 16}, 712),
+            ),
+            (Toolchain.ESP_IDF, "ESP32S3", False, {}, ({}, 0)),
+            (Toolchain.PLATFORMIO, "ESP32", False, {}, ({}, 0)),
+        ],
+    )
+    def test_word_only_features_only_where_the_build_decides(
+        self,
+        toolchain: Toolchain,
+        variant: str,
+        psram: bool,
+        config: ConfigType,
+        expected: tuple[dict[str, int], int],
+    ) -> None:
+        CORE.config = config
+        CORE.toolchain = toolchain
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+        cg.word_only_feature("USE_X", 84, count=87, psram=psram)
+        cg.word_only_feature("USE_X", 8, psram=psram)
+        cg.word_only_reserve(352, count=2, psram=psram)
+        assert word_only_features.costs(32 * 1024) == expected
+
+    _BAD_SIZES = [("84", 1), (84.0, 1), (-4, 1), (84, -1), (True, 1), (84, "2")]
+
+    @pytest.mark.parametrize(
+        "define", ["", "USE X", "USE_X: off", "1USE", "USE-X", None]
+    )
+    def test_word_only_feature_define_is_a_c_identifier(self, define: object) -> None:
+        """It goes through the generated header and must read back unchanged."""
+        with pytest.raises(TypeError, match="C identifier"):
+            cg.word_only_feature(define, 4)
+
+    @pytest.mark.parametrize(("nbytes", "count"), _BAD_SIZES)
+    @pytest.mark.parametrize(
+        "request_",
+        [
+            pytest.param(
+                lambda nbytes, count: cg.word_only_feature(
+                    "USE_X", nbytes, count=count
+                ),
+                id="feature",
+            ),
+            pytest.param(
+                lambda nbytes, count: cg.word_only_reserve(nbytes, count=count),
+                id="reserve",
+            ),
+        ],
+    )
+    def test_word_only_sizes_must_be_non_negative_ints(
+        self, request_: Callable[[object, object], None], nbytes: object, count: object
+    ) -> None:
+        """Checked on every platform, before the build would trip over it after the link."""
+        with pytest.raises(TypeError, match="must be a non-negative int"):
+            request_(nbytes, count)
+
+    @pytest.mark.parametrize("order", [(True, False), (False, True)])
+    def test_a_psram_opt_out_keeps_the_define_off(
+        self, order: tuple[bool, bool]
+    ) -> None:
+        """One request left out for PSRAM keeps the define off, in either request order."""
+        CORE.config = {"psram": {"disabled": False}}
+        CORE.toolchain = Toolchain.ESP_IDF
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
+        for psram in order:
+            cg.word_only_feature("USE_X", 84, psram=psram)
+        assert word_only_features.decide(10**6)[0] == {"USE_X": False}
+
+    def test_word_only_buffer_is_reserved(self) -> None:
+        CORE.config = {}
+        CORE.toolchain = Toolchain.ESP_IDF
+        CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+        CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
+        hub = ID(
+            "hub",
+            is_declaration=True,
+            type=ct.esphome_ns.namespace("uart").class_("Hub"),
+        )
+        cg.word_only_buffer(hub, 8)
+        assert word_only_features.costs(32 * 1024) == ({}, 36)
+
+
+def test_word_only_buffer_needs_an_int_size() -> None:
+    hub = ID(
+        "hub",
+        is_declaration=True,
+        type=ct.esphome_ns.namespace("uart").class_("Hub"),
+    )
+    with pytest.raises(TypeError, match="size in words as an int"):
+        cg.word_only_buffer(hub, "N + 1")
+
+
+@pytest.mark.parametrize("variant", ["ESP32", "ESP32S3"])
+@pytest.mark.parametrize("words", [0, -1])
+def test_word_only_buffer_needs_at_least_one_word(variant: str, words: int) -> None:
+    hub = ID(
+        "hub",
+        is_declaration=True,
+        type=ct.esphome_ns.namespace("uart").class_("Hub"),
+    )
+    CORE.config = {}
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+    CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+    with pytest.raises(ValueError, match="at least one word"):
+        cg.word_only_buffer(hub, words)
+
+
+@pytest.mark.parametrize("variant", ["ESP32", "ESP32S3"])
+def test_word_only_buffer_owner_must_be_an_id(variant: str) -> None:
+    CORE.config = {}
+    CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
+    CORE.data[KEY_ESP32] = {KEY_VARIANT: variant}
+    with pytest.raises(EsphomeError, match="owning component's ID"):
+        cg.word_only_buffer(ID("hub"), 8)
+
+
 class TestStaticStorage:
     def test_is_aligned_raw_storage_passed_as_a_span(self) -> None:
         hub = ID(
@@ -1268,6 +1489,54 @@ def test_static_function_declares_early_and_defines_after_includes() -> None:
     ]
 
 
+def test_new_static_function_declaration_sink() -> None:
+    """A placed declaration goes to the sink only, under a name unique against config ids."""
+    CORE.config = {}
+    cg.new_Pvariable(
+        ID("esphome__s__fn", is_declaration=True, type=ct.esphome_ns.class_("C"))
+    )
+    declarations: list[cg.Statement] = []
+    fn = cg.new_static_function(
+        "esphome__s__fn", ct.void, [], ["return;"], declarations.append
+    )
+    assert str(fn) == "esphome__s__fn_2"
+    assert [str(st) for st in declarations] == ["static void esphome__s__fn_2();"]
+    assert not any("esphome__s__fn_2" in str(st) for st in CORE.global_statements)
+
+
+def test_late_pvariable_is_created_where_declared() -> None:
+    """A late variable is registered at once and emitted in its place, like new_Pvariable."""
+    id_ = ID("late", is_declaration=True, type=ct.esphome_ns.class_("Late"))
+    late = cg.LatePvariable(id_)
+    assert CORE.variables[id_] is late.var
+    CORE.add_global(cg.RawStatement("int after;"))
+    cg.add(cg.RawStatement("after();"))
+    late.global_slot.add(cg.RawStatement("int before_late;"))
+    final = ct.esphome_ns.class_("Final").template(ct.int32)
+    late.define(final, 5)
+    assert id_.type is final
+    globals_ = CORE.cpp_global_section
+    assert globals_.index("int before_late;") < globals_.index(
+        "Final<int32_t> *const late"
+    )
+    assert globals_.index("Final<int32_t> *const late") < globals_.index("int after;")
+    main = CORE.cpp_main_section
+    assert main.index("new(late) Final<int32_t>(5);") < main.index("after();")
+
+
+def test_late_pvariable_is_a_static_pointer_before_define() -> None:
+    """A late variable may go in a constexpr=False table before define() is called."""
+    CORE.config = {}
+    late = cg.LatePvariable(ID("late", is_declaration=True, type=ct.uint8))
+    table = cg.shared_progmem_array(
+        "table",
+        ct.uint8.operator("ptr"),
+        cg.ArrayInitializer(late.var),
+        constexpr=False,
+    )
+    assert str(table) == "table"
+
+
 def test_declare_static_function_defines_the_body_later() -> None:
     """The declaration is emitted at once; the body only when define() is called."""
     define = cg.declare_static_function("esphome__act__fn", ct.void, [])
@@ -1407,3 +1676,90 @@ class TestEnumOptions:
         mode = cg.MockObj("esphome::foo", "::").enum("Mode")
         with pytest.raises(ValueError, match="distinct enumerators"):
             mode.options(*names)
+
+
+def test_progmem_lookup_table_empty() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {}) == ""
+
+
+def test_progmem_lookup_table_inline_strings() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {"b": 2, "a": 1}) == (
+        'static const char *const TBL[] PROGMEM = {"a", "b"};\n'
+        "const char *lookup(uint8_t index) {\n"
+        '  if (index == 0 || index > 2) return "";\n'
+        "  return progmem_read_ptr(&TBL[index - 1]);\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_progmem_strings() -> None:
+    assert cg.progmem_lookup_table("TBL", "lookup", {"a": 1}, progmem_strings=True) == (
+        'static const char TBL_STR_0[] PROGMEM = "a";\n'
+        'static const char TBL_EMPTY[] PROGMEM = "";\n'
+        "static const char *const TBL[] PROGMEM = {TBL_STR_0};\n"
+        "const char *lookup(uint8_t index) {\n"
+        "  if (index == 0 || index > 1) return TBL_EMPTY;\n"
+        "  return progmem_read_ptr(&TBL[index - 1]);\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_log_string() -> None:
+    assert cg.progmem_lookup_table(
+        "TBL",
+        "lookup",
+        {"wifi": 1},
+        return_type="const LogString *",
+        fallback='LOG_STR("<unknown>")',
+        progmem_strings=True,
+    ) == (
+        'static const char TBL_STR_0[] PROGMEM = "wifi";\n'
+        "static const char *const TBL[] PROGMEM = {TBL_STR_0};\n"
+        "const LogString *lookup(uint8_t index) {\n"
+        '  if (index == 0 || index > 1) return LOG_STR("<unknown>");\n'
+        "  return reinterpret_cast<const LogString *>(\n"
+        "    progmem_read_ptr(&TBL[index - 1]));\n"
+        "}\n"
+    )
+
+
+def test_progmem_lookup_table_full_table_skips_upper_bound() -> None:
+    code = cg.progmem_lookup_table(
+        "TBL", "lookup", {f"s{i}": i + 1 for i in range(255)}
+    )
+    assert "  if (index == 0) return" in code
+    assert "index > " not in code
+
+
+def test_register_indexed_string() -> None:
+    table: dict[str, int] = {}
+    assert cg.register_indexed_string("", table, 2, "icon") == 0
+    assert cg.register_indexed_string("a", table, 2, "icon") == 1
+    assert cg.register_indexed_string("b", table, 2, "icon") == 2
+    assert cg.register_indexed_string("a", table, 2, "icon") == 1
+    assert table == {"a": 1, "b": 2}
+
+
+def test_register_indexed_string_overflow_raises() -> None:
+    table = {"a": 1}
+    with pytest.raises(ValueError, match="Too many unique icon values"):
+        cg.register_indexed_string("b", table, 1, "icon")
+    assert table == {"a": 1}
+
+
+def test_register_indexed_string_overflow_handler() -> None:
+    table = {"a": 1}
+    seen: list[str] = []
+
+    def overflow(value: str) -> int:
+        seen.append(value)
+        return 0
+
+    assert cg.register_indexed_string("b", table, 1, "icon", overflow=overflow) == 0
+    assert seen == ["b"]
+    assert table == {"a": 1}
+
+
+def test_register_indexed_string_too_long() -> None:
+    with pytest.raises(ValueError, match="Device class string too long"):
+        cg.register_indexed_string("abc", {}, 5, "device_class", max_len=2)

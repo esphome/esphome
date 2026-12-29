@@ -28,7 +28,9 @@ struct TaskResult {
   bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
 };
 
-class HttpRequestUpdate final : public update::UpdateEntity, public PollingComponent, public ota::OTAStateListener {
+class HttpRequestUpdate final : public update::UpdateEntity,
+                                public PollingComponent,
+                                public ota::OTAGlobalStateListener {
  public:
   void setup() override;
   void update() override;
@@ -54,7 +56,7 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
 
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
-  void on_ota_state(ota::OTAState state, float progress, uint8_t error) override;
+  void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *component) override;
 
  protected:
   HttpRequestComponent *request_parent_;
@@ -68,6 +70,8 @@ class HttpRequestUpdate final : public update::UpdateEntity, public PollingCompo
 
  private:
   friend class testing::HttpRequestUpdateTest;
+  /// Arms the retry that makes the boot check once the network is up, and defers the first poll behind it
+  void arm_boot_check_();
   void release_source_url_();
   // A check reads the URL it started with until it ends, on the update task or inline through an
   // automation it triggers. Ownership of that buffer moves to the check, so a set_source_url in the

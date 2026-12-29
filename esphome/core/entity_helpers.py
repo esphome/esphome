@@ -56,6 +56,8 @@ from esphome.cpp_generator import (
     RawStatement,
     add,
     get_variable,
+    progmem_lookup_table,
+    register_indexed_string,
 )
 from esphome.cpp_types import TEMPERATURE_UNITS
 import esphome.final_validate as fv
@@ -194,62 +196,6 @@ def _ensure_tables_registered() -> None:
     CORE.add_job(_generate_tables_job)
 
 
-def _generate_category_code(
-    table_var: str,
-    lookup_fn: str,
-    strings: dict[str, int],
-    *,
-    progmem_strings: bool = False,
-) -> str:
-    """Generate C++ code for one string category (PROGMEM pointer table + lookup).
-
-    Uses a PROGMEM array of string pointers. On ESP8266, pointers are stored
-    in flash (via PROGMEM) and read with progmem_read_ptr(). String literals
-    themselves remain in RAM but benefit from linker string deduplication.
-    Index 0 means "not set" and returns empty string.
-
-    When progmem_strings=True, each string is declared as a separate PROGMEM
-    char array. This ensures the string data itself is in flash on ESP8266
-    (where .rodata is RAM). On other platforms PROGMEM is a no-op.
-    """
-    if not strings:
-        return ""
-
-    sorted_strings = sorted(strings.items(), key=lambda x: x[1])
-    count = len(sorted_strings)
-
-    if progmem_strings:
-        # Emit individual PROGMEM char arrays so string data lives in flash
-        lines: list[str] = []
-        var_names: list[str] = []
-        for i, (s, _) in enumerate(sorted_strings):
-            var_name = f"{table_var}_STR_{i}"
-            var_names.append(var_name)
-            lines.append(
-                f"static const char {var_name}[] PROGMEM = {cpp_string_escape(s)};"
-            )
-        entries = ", ".join(var_names)
-        # Empty string must also be PROGMEM — on ESP8266, callers use strncpy_P
-        empty_var = f"{table_var}_EMPTY"
-        lines.append(f'static const char {empty_var}[] PROGMEM = "";')
-        lines.append(f"static const char *const {table_var}[] PROGMEM = {{{entries}}};")
-        lines.append(f"const char *{lookup_fn}(uint8_t index) {{")
-        lines.append(f"  if (index == 0 || index > {count}) return {empty_var};")
-        lines.append(f"  return progmem_read_ptr(&{table_var}[index - 1]);")
-        lines.append("}")
-        return "\n".join(lines) + "\n"
-
-    entries = ", ".join(cpp_string_escape(s) for s, _ in sorted_strings)
-
-    return (
-        f"static const char *const {table_var}[] PROGMEM = {{{entries}}};\n"
-        f"const char *{lookup_fn}(uint8_t index) {{\n"
-        f'  if (index == 0 || index > {count}) return "";\n'
-        f"  return progmem_read_ptr(&{table_var}[index - 1]);\n"
-        f"}}\n"
-    )
-
-
 _CATEGORY_CONFIGS = (
     ("ENTITY_DC_TABLE", "entity_device_class_lookup", "device_classes", True),
     ("ENTITY_UOM_TABLE", "entity_uom_lookup", "units", False),
@@ -266,7 +212,7 @@ async def _generate_tables_job() -> None:
     pool = _get_pool()
     parts = ["namespace esphome {"]
     for table_var, lookup_fn, attr, progmem_strs in _CATEGORY_CONFIGS:
-        code = _generate_category_code(
+        code = progmem_lookup_table(
             table_var, lookup_fn, getattr(pool, attr), progmem_strings=progmem_strs
         )
         if code:
@@ -276,57 +222,47 @@ async def _generate_tables_job() -> None:
 
 
 def _register_string(
-    value: str, category: dict[str, int], max_count: int, category_name: str
+    value: str,
+    category: dict[str, int],
+    max_count: int,
+    category_name: str,
+    max_len: int | None = None,
 ) -> int:
-    """Register a string in a category dict and return its 1-based index.
-
-    Returns 0 if value is empty/None (meaning "not set").
-    """
-    if not value:
-        return 0
-    if value in category:
-        return category[value]
-    idx = len(category) + 1
-    if idx > max_count:
-        raise ValueError(
-            f"Too many unique {category_name} values (max {max_count}), got {idx}: '{value}'"
-        )
-    category[value] = idx
-    _ensure_tables_registered()
+    """Register a string in a category and return its 1-based index; 0 when empty."""
+    if idx := register_indexed_string(
+        value, category, max_count, category_name, max_len=max_len
+    ):
+        _ensure_tables_registered()
     return idx
 
 
 def register_device_class(value: str) -> int:
     """Register a device_class string and return its 1-based index."""
-    byte_len = len(value.encode("utf-8")) if value else 0
-    if byte_len > DEVICE_CLASS_MAX_LENGTH:
-        raise ValueError(
-            f"Device class string too long ({byte_len} bytes, max {DEVICE_CLASS_MAX_LENGTH}): '{value}'"
-        )
     return _register_string(
-        value, _get_pool().device_classes, _MAX_DEVICE_CLASSES, "device_class"
+        value,
+        _get_pool().device_classes,
+        _MAX_DEVICE_CLASSES,
+        "device_class",
+        DEVICE_CLASS_MAX_LENGTH,
     )
 
 
 def register_unit_of_measurement(value: str) -> int:
     """Register a unit_of_measurement string and return its 1-based index."""
-    byte_len = len(value.encode("utf-8")) if value else 0
-    if byte_len > UNIT_OF_MEASUREMENT_MAX_LENGTH:
-        raise ValueError(
-            f"Unit of measurement string too long ({byte_len} bytes, "
-            f"max {UNIT_OF_MEASUREMENT_MAX_LENGTH}): '{value}'"
-        )
-    return _register_string(value, _get_pool().units, _MAX_UNITS, "unit_of_measurement")
+    return _register_string(
+        value,
+        _get_pool().units,
+        _MAX_UNITS,
+        "unit_of_measurement",
+        UNIT_OF_MEASUREMENT_MAX_LENGTH,
+    )
 
 
 def register_icon(value: str) -> int:
     """Register an icon string and return its 1-based index."""
-    byte_len = len(value.encode("utf-8")) if value else 0
-    if byte_len > ICON_MAX_LENGTH:
-        raise ValueError(
-            f"Icon string too long ({byte_len} bytes, max {ICON_MAX_LENGTH}): '{value}'"
-        )
-    return _register_string(value, _get_pool().icons, _MAX_ICONS, "icon")
+    return _register_string(
+        value, _get_pool().icons, _MAX_ICONS, "icon", ICON_MAX_LENGTH
+    )
 
 
 def setup_device_class(config: ConfigType) -> None:

@@ -31,6 +31,7 @@ struct SavedOutgoingTarget {
   // Network order, IPv4 in the first four bytes and the rest zero
   uint8_t addr[TARGET_ADDR_LEN];
   // Interface a link-local IPv6 target is reachable on, 0 when it needs none.
+  // ESP32 stores 1 for any interface and dials the current default one.
   // Free in flash: the record still rounds up to the same five words.
   uint8_t scope_id;
 } PACKED;  // NOLINT

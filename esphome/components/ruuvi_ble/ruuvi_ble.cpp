@@ -7,6 +7,8 @@ namespace esphome::ruuvi_ble {
 ESPHOME_LOG_TAG(TAG, "ruuvi_ble");
 
 bool parse_ruuvi_data_byte(const ble_device_base::adv_data_t &adv_data, RuuviParseResult &result) {
+  if (adv_data.size() < 2)
+    return false;
   const uint8_t data_type = adv_data[0];
   const auto *data = &adv_data[1];
   switch (data_type) {
