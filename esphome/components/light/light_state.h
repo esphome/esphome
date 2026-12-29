@@ -6,6 +6,7 @@
 #include "esphome/core/preferences.h"
 #include "esphome/core/string_ref.h"
 #include "light_call.h"
+#include "light_caller_id.h"
 #include "esp_color_correction.h"
 #include "light_color_values.h"
 #include "light_effect.h"
@@ -95,13 +96,21 @@ class LightState : public EntityBase, public Component {
   }
 
   /// True from the call that starts a transition or flash until it reaches its target.
-  bool is_transitioning() const { return this->transformer_ != nullptr; }
+  bool is_transitioning() const { return this->is_transformer_running_(); }
 
   /// True once a call is performed after clear_called(), so an output can tell whether a call came
   /// after something it noted. Every call that changes the light reaches update_state() within a loop pass.
   bool called_since_clear() const { return this->called_; }
   void clear_called() { this->called_ = false; }
   LightCall make_call();
+#ifdef USE_LIGHT_CALLER_ID
+  /// Return the caller ID associated with the current call or active transition.
+  LightCallerId get_caller_id() const {
+    if (this->call_caller_id_ != NO_ACTIVE_CALL)
+      return this->call_caller_id_;
+    return this->is_transitioning() ? this->transformer_caller_id_ : LightCallerId::LIGHT_CALLER_ID_NONE;
+  }
+#endif
 
   /// Take over the state of a light mirrored from elsewhere: current and target values at once,
   /// published but not written or saved; a running effect stops. False while a write is pending or
@@ -359,14 +368,44 @@ class LightState : public EntityBase, public Component {
   friend class AddressableLight;
   friend class LightFlashTransformer;
 
+#ifdef USE_LIGHT_CALLER_ID
+  /// Value of call_caller_id_ while no call or transition end is running
+  static constexpr LightCallerId NO_ACTIVE_CALL = static_cast<LightCallerId>(0xFF);
+
+  class CallerIdScope {
+   public:
+    CallerIdScope(LightState &state, LightCallerId caller_id)
+        : state_(state), previous_caller_id_(state.call_caller_id_) {
+      this->state_.call_caller_id_ = caller_id;
+    }
+    ~CallerIdScope() { this->state_.call_caller_id_ = this->previous_caller_id_; }
+    CallerIdScope(const CallerIdScope &) = delete;
+    CallerIdScope &operator=(const CallerIdScope &) = delete;
+
+   private:
+    LightState &state_;
+    LightCallerId previous_caller_id_;
+  };
+#endif
+
   /// Internal method to start an effect with the given index
   void start_effect_(uint32_t effect_index);
   /// Internal method to get the currently active effect
   LightEffect *get_active_effect_();
   /// Internal method to stop the current effect (if one is active).
   void stop_effect_();
+#ifdef USE_LIGHT_BRIGHTNESS
   /// Internal method to start a transition to the target color with the given length.
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values);
+
+  /// End the running transformer: keep a reusable one in transformer_ for the next transition, free others.
+  void end_transformer_();
+  bool is_transformer_running_() const { return this->transformer_running_; }
+#else
+  // Only flash exists without brightness, and its transformer is freed when it ends
+  void end_transformer_() { this->transformer_ = nullptr; }
+  bool is_transformer_running_() const { return this->transformer_ != nullptr; }
+#endif
 
   /// Internal method to start a flash for the specified amount of time.
   void start_flash_(const LightColorValues &target, uint32_t length, bool set_remote_values);
@@ -402,7 +441,8 @@ class LightState : public EntityBase, public Component {
 
   /// Store the output to allow effects to have more access.
   LightOutput *output_;
-  /// The currently active transformer for this light (transition/flash).
+  /// The running transformer (transition/flash), or the last reusable transition kept for the next one.
+  /// Only valid as the running one while is_transformer_running_() is true.
   std::unique_ptr<LightTransformer> transformer_{nullptr};
 #ifdef USE_LIGHT_EFFECTS
   /// List of effects for this light.
@@ -469,6 +509,10 @@ class LightState : public EntityBase, public Component {
   bool next_write_{true};  // a plain bool: it is the most written flag, and still shares the index's word
   // for effects, true if a transformer (transition) is active.
   bool is_transformer_active_ : 1 {false};
+#ifdef USE_LIGHT_BRIGHTNESS
+  /// True from the call that starts a transition or flash until it ends; transformer_ may outlive it.
+  bool transformer_running_ : 1 {false};
+#endif
   bool called_ : 1 {false};  // see called_since_clear()
   /// Whether this light persists its state to preferences at all.
   bool save_enabled_ : 1 {false};
@@ -484,6 +528,10 @@ class LightState : public EntityBase, public Component {
   /// Whether setup() writes the initial state; the output must be set up before the light.
   bool write_on_setup_ : 1 {false};
 #endif  // USE_LIGHT_WRITE_ON_SETUP
+#ifdef USE_LIGHT_CALLER_ID
+  LightCallerId call_caller_id_{NO_ACTIVE_CALL};
+  LightCallerId transformer_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+#endif
 };
 
 }  // namespace esphome::light

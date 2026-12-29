@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cstring>
 
-#include "esphome/components/ble_device_base/ble_aes_ccm.h"
+#include "esphome/components/aes_ccm/aes_ccm.h"
 
 namespace esphome::xiaomi_ble {
 
@@ -290,9 +290,9 @@ bool decrypt_xiaomi_payload(uint8_t *raw, size_t size, const uint8_t *bindkey, u
   memcpy(vector.iv + 6, v + 2, 3);         // sensor type (2) + packet id (1)
   memcpy(vector.iv + 9, v + size - 7, 3);  // payload counter
 
-  bool decrypt_ok = ble_device_base::aes_ccm_auth_decrypt(vector.key, vector.iv, vector.ivsize, vector.authdata,
-                                                          vector.authsize, vector.ciphertext, vector.datasize,
-                                                          vector.plaintext, vector.tag, vector.tagsize);
+  bool decrypt_ok =
+      aes_ccm::auth_decrypt(vector.key, vector.iv, vector.ivsize, vector.authdata, vector.authsize, vector.ciphertext,
+                            vector.datasize, vector.plaintext, vector.tag, vector.tagsize);
 
   if (!decrypt_ok) {
     ESP_LOGVV(TAG, "decrypt_xiaomi_payload(): authenticated decryption failed.");
