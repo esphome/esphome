@@ -1824,15 +1824,14 @@ TEST_F(GreeIFeelSchedulerTest, IFeelSendsImmediateReportOnRoundedTemperatureChan
   App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 1U);
 
-  // Rounded integer change within the rate-limit window is suppressed
+  // Rounded integer change within the rate-limit window is suppressed and arms a trailing retry
   room_temp.publish_state(22.0f);
   App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 1U);
   EXPECT_EQ(transmitter.last_raw, expected_21);
 
-  // Rounded integer change triggers an immediate report once the rate-limit window elapses
+  // Trailing retry sends the delayed report once the rate-limit window elapses without another publish
   delay(GREE_IFEEL_MIN_REPORT_INTERVAL_MS);
-  room_temp.publish_state(22.0f);
   App.scheduler.call(millis());
   EXPECT_EQ(transmitter.send_count, 2U);
   RawTimings expected_22;
@@ -1922,6 +1921,39 @@ TEST_F(GreeIFeelSchedulerTest, ReentrantSensorUpdateDuringTransmitIsDeferred) {
   append_report(expected_24, 24);
   expected_24.push_back(0);
   EXPECT_EQ(transmitter.last_raw, expected_24);
+}
+
+TEST_F(GreeIFeelSchedulerTest, TrailingIFeelRetryCancelledWhenTurnedOff) {
+  sensor::Sensor room_temp;
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.set_sensor(&room_temp);
+  device.set_ifeel_interval(120);
+  device.setup();
+  // Drain set_interval()'s random initial offset (up to 5 s) while off so the next heartbeat is 120 s away
+  delay(5000);
+  App.scheduler.call(millis());
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.target_temperature = 21;
+
+  // Send an initial report to start the 10 s rate-limit window
+  room_temp.publish_state(21.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // New rounded reading inside the window arms a trailing retry without sending immediately
+  room_temp.publish_state(22.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // Turning OFF cancels the armed retry so no report fires once the rate-limit window elapses
+  device.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
+  EXPECT_EQ(transmitter.send_count, 2U);
+  delay(GREE_IFEEL_MIN_REPORT_INTERVAL_MS);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 2U);
 }
 
 }  // namespace esphome::gree::testing
