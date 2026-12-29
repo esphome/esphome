@@ -44,28 +44,45 @@ TEST_P(WiFiScanDriverFilterTest, FiltersOnlyWhenOneUsableSsidIsWanted) {
   EXPECT_EQ(host_hooks.scan_filter, param.filter);
 }
 
-class WiFiLateFullScanTest : public WiFiScanDriverFilterTest {};
+struct LateFullScanCase {
+  const char *name;
+  bool network_found;
+  bool full_list_wanted;
+};
 
-TEST_P(WiFiLateFullScanTest, FilteredScanWithoutResultsIsRepeatedInFull) {
-  const FilterCase &param = GetParam();
+class WiFiLateFullScanTest : public ::testing::TestWithParam<LateFullScanCase> {
+ protected:
+  void SetUp() override { host_hooks = HostHooks{}; }
+  void TearDown() override { global_wifi_component = this->previous_global_; }
+
+  WiFiComponent *previous_global_{global_wifi_component};
+  WiFiComponent wifi_;
+};
+
+TEST_P(WiFiLateFullScanTest, FilteredScanIsRepeatedInFullOnlyWhenWanted) {
+  const LateFullScanCase &param = GetParam();
   this->wifi_.add_sta(make_ap("home"));
   this->wifi_.start_scanning();
+  if (param.network_found)
+    host_hooks.scan_results = {make_result("home", BSSID_A)};
   this->wifi_.check_scanning_finished(millis());  // nothing found, scans again
   ASSERT_EQ(host_hooks.scans, 2);
   ASSERT_EQ(host_hooks.scan_filter, "home");
 
-  this->wifi_.set_keep_scan_results(param.keep_scan_results);  // as when the portal opens during the scan
+  this->wifi_.set_keep_scan_results(param.full_list_wanted);  // as when the portal opens during the scan
   this->wifi_.check_scanning_finished(millis());
 
-  EXPECT_EQ(host_hooks.scans, param.keep_scan_results ? 3 : 2);
-  EXPECT_EQ(host_hooks.connects, param.keep_scan_results ? 0 : 1);  // the join as a hidden network
-  EXPECT_EQ(host_hooks.scan_filter, param.filter);
+  EXPECT_EQ(host_hooks.scans, param.full_list_wanted ? 3 : 2);
+  EXPECT_EQ(host_hooks.connects, param.full_list_wanted ? 0 : 1);
+  EXPECT_EQ(host_hooks.scan_filter, param.full_list_wanted ? "" : "home");
 }
 
-INSTANTIATE_TEST_SUITE_P(Wanted, WiFiLateFullScanTest,
-                         ::testing::Values(FilterCase{"FullListWanted", {}, true, ""},
-                                           FilterCase{"FullListNotWanted", {}, false, "home"}),
-                         [](const ::testing::TestParamInfo<FilterCase> &info) { return info.param.name; });
+INSTANTIATE_TEST_SUITE_P(Portal, WiFiLateFullScanTest,
+                         ::testing::Values(LateFullScanCase{"OpensNetworkMissing", false, true},
+                                           LateFullScanCase{"OpensNetworkFound", true, true},
+                                           LateFullScanCase{"StaysClosedNetworkMissing", false, false},
+                                           LateFullScanCase{"StaysClosedNetworkFound", true, false}),
+                         [](const ::testing::TestParamInfo<LateFullScanCase> &info) { return info.param.name; });
 
 INSTANTIATE_TEST_SUITE_P(
     Networks, WiFiScanDriverFilterTest,

@@ -1775,12 +1775,13 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
   this->has_completed_scan_after_captive_portal_start_ = !this->is_scan_driver_filtered_();
   this->retry_hidden_mode_ = RetryHiddenMode::SCAN_BASED;
 
+  if (this->is_scan_driver_filtered_() && this->needs_full_scan_results_()) {
+    // The portal or provisioning started during the scan and needs the other networks to list
+    this->start_scanning();
+    return;
+  }
+
   if (this->scan_result_.empty()) {
-    if (this->is_scan_driver_filtered_() && this->needs_full_scan_results_()) {
-      // The portal or provisioning started during the scan and has no networks to list yet
-      this->start_scanning();
-      return;
-    }
     ESP_LOGW(TAG, "No networks found");
     this->retry_connect();
     return;
