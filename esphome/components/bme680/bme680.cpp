@@ -82,9 +82,10 @@ bool BME680Component::setup_registers_() {
   this->calibration_.p9 = encode_value_le<int16_t>(&coeff1[21]);
   this->calibration_.p10 = coeff1[23];
 
-  this->calibration_.gh1 = coeff2[14];
-  this->calibration_.gh2 = encode_value<int16_t>(&coeff2[12]);
-  this->calibration_.gh3 = coeff2[15];
+  // par_g2 is at 0xEB/0xEC (LSB first), par_g1 at 0xED and par_g3 at 0xEE
+  this->calibration_.gh1 = coeff2[12];
+  this->calibration_.gh2 = encode_value_le<int16_t>(&coeff2[10]);
+  this->calibration_.gh3 = coeff2[13];
 
   uint8_t temp_var = 0;
   if (!this->read_byte(0x02, &temp_var)) {
