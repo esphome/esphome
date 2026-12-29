@@ -243,17 +243,20 @@ TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
 // The display has also forgotten an addt it received before the restart. Its waveform is dropped, and the addt does not
 // go out again.
 TEST_F(NextionDisplayRestart, WaveformIsDropped) {
-  RecordingSensor waveform("wave");
-  waveform.set_component_id(1);
-  waveform.set_wave_channel_id(0);
+  WaveformSensor waveform(0);
+  waveform.add_value(10);
+  waveform.add_value(20);
   this->connect_display_();
   this->loop_at_(2000);
+  this->uart_.commands.clear();
   this->nextion_.add_addt_command_to_queue(&waveform);
+  ASSERT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,2"});
   this->uart_.commands.clear();
 
   this->send_startup_();
   this->loop_at_(2010);
   this->loop_at_(2020);
+  this->loop_at_(8000);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "thup=0"}));
 }
 
