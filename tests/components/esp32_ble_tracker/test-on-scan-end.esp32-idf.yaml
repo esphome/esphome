@@ -10,3 +10,8 @@ esp32_ble_tracker:
     connection_scan_window: 30ms
   on_scan_end:
     - logger.log: "Scan ended!"
+  scan_pause:
+    mode: weak_signal
+    scan_time: 8s
+    pause_time: 5s
+    signal_strength: -70

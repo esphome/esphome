@@ -169,6 +169,11 @@ class ESPBTClient : public ESPBTDeviceListener {
   uint8_t *tracker_state_version_{nullptr};
 };
 
+// Restarts that keep the scan period running: the window change and the scan pause.
+#if defined(USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW) || defined(USE_ESP32_BLE_TRACKER_SCAN_PAUSE)
+#define USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+#endif
+
 class ESP32BLETracker final : public Component,
 #ifdef USE_OTA_STATE_LISTENER
                               public ota::OTAGlobalStateListener,
@@ -246,7 +251,20 @@ class ESP32BLETracker final : public Component,
  protected:
   /// Returns true when a stop was issued to the controller.
   bool stop_scan_();
-  /// Fire on_scan_end on every listener unless a window-change restart suppressed it.
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+  /// Stop the scan without ending the scan period: no on_scan_end and no scanner state reports until it runs again.
+  bool stop_scan_same_period_();
+#endif
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+  /// Pause the scan at the end of a scan part, and end the pause on time.
+  void loop_scan_pause_();
+  /// Pause unless a client is busy or the Wi-Fi signal is strong.
+  void try_pause_scan_(uint32_t now);
+  bool scan_paused_() const { return this->paused_; }
+#else
+  bool scan_paused_() const { return false; }
+#endif
+  /// Fire on_scan_end on every listener unless a same-period restart suppressed it.
   void notify_scan_end_();
   /// Start a single scan by setting up the parameters and doing some esp-idf calls.
   void start_scan_(bool first);
@@ -339,6 +357,14 @@ class ESP32BLETracker final : public Component,
                                                                                     : this->scan_window_;
   }
 #endif
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+  /// Loop time the scan period started; a same-period restart scans only for the rest of it.
+  uint32_t scan_period_start_{0};
+#endif
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+  /// Loop time the current scan part or pause ends.
+  uint32_t pause_phase_end_{0};
+#endif
   esp_bt_status_t scan_start_failed_{ESP_BT_STATUS_SUCCESS};
   esp_bt_status_t scan_set_param_failed_{ESP_BT_STATUS_SUCCESS};
 
@@ -364,11 +390,17 @@ class ESP32BLETracker final : public Component,
 #endif
   bool ble_was_disabled_ : 1 {true};
   bool parse_advertisements_ : 1 {false};
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+  /// Suppress the on_scan_end sweeps and state reports of a same-period restart (stop and start).
+  bool same_period_restart_ : 1 {false};
+#endif
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  /// Suppress the window-change restart's on_scan_end sweeps (stop and start).
-  bool skip_next_scan_end_ : 1 {false};
   /// Last seen wifi AP state, polled by loop(); stays false without an AP.
   bool ap_active_ : 1 {false};
+#endif
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+  /// The scan is stopped until pause_phase_end_.
+  bool paused_ : 1 {false};
 #endif
   // Scan timeout state machine
   enum class ScanTimeoutState : uint8_t {
