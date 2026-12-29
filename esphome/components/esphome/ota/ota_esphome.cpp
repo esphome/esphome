@@ -67,10 +67,6 @@ extern "C" void esphome_wake_ota_component_any_context() {
 }
 
 void ESPHomeOTAComponent::setup() {
-#ifdef USE_OTA_PARTITIONS
-  // First, before any early return: the first call fills a cache that other tasks then only read
-  ota::get_running_app_position(this->running_app_offset_, this->running_app_size_);
-#endif
 #ifdef USE_OTA_ENCRYPTION_PROVISIONED
   // Safe mode never constructs the api server, so read the key it saved
   noise::psk_t psk;
@@ -157,12 +153,15 @@ void ESPHomeOTAComponent::dump_config() {
   }
 #endif
 #ifdef USE_OTA_PARTITIONS
+  uint32_t running_app_offset;
+  size_t running_app_size;
+  ota::get_running_app_position(running_app_offset, running_app_size);
   ESP_LOGCONFIG(TAG,
                 "  Partition access allowed\n"
                 "  Running app:\n"
                 "    Partition address: 0x%" PRIX32 "\n"
                 "    Used size: %zu bytes (0x%zX)",
-                this->running_app_offset_, this->running_app_size_, this->running_app_size_);
+                running_app_offset, running_app_size, running_app_size);
 
 #ifdef USE_ESP32
   ESP_LOGCONFIG(TAG,

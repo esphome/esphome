@@ -230,10 +230,6 @@ void WebServerOTAComponent::handleRequest(AsyncWebServerRequest *request) {
 }
 
 void WebServerOTAComponent::setup() {
-#ifdef USE_OTA_PARTITIONS
-  // The upload handler runs in the web server task
-  ota::prime_running_app_position();
-#endif
   // Get the global web server base instance and register our handler
   auto *base = web_server_base::global_web_server_base;
   if (base == nullptr) {

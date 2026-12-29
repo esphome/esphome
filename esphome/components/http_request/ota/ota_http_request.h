@@ -23,10 +23,6 @@ enum OtaHttpRequestError : uint8_t {
 
 class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<HttpRequestComponent> {
  public:
-#ifdef USE_OTA_PARTITIONS
-  // On the main loop, before an update check task can be the first to read it
-  void setup() override { ota::prime_running_app_position(); }
-#endif
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
