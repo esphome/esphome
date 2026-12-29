@@ -1461,15 +1461,15 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Plans a timeout in wait_ms that sends held-back commands and waveforms as loop() does, unless one is planned
   void plan_pacer_wake_(uint32_t wait_ms);
 
-#ifdef USE_ESP8266
+#ifdef USE_NEXTION_RX_QUIET_WAIT
   /// Milliseconds until the display has sent nothing for RX_QUIET_MS, 0 if a command may go out now
   uint32_t rx_quiet_wait_ms_();
   /// millis() when bytes from the display were last read
   uint32_t last_rx_ms_{0};
-#endif  // USE_ESP8266
+#endif  // USE_NEXTION_RX_QUIET_WAIT
 
   /// Whether this display has a spacing above 0. Only then the limit of 16 unanswered commands, the removal of lost
-  /// answers and, on ESP8266, the wait for a quiet line apply.
+  /// answers and, on the software UART of an ESP8266, the wait for a quiet line apply.
   bool spacing_enabled_() const { return this->command_pacer_.get_spacing() > 0; }
 
   /// Milliseconds until the pacer lets the next command out, 0 if it may go out now

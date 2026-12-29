@@ -61,12 +61,12 @@ static constexpr uint32_t MAX_ADDT_WAIT_MS = 5000;
 // The next addt waits this long at most for the 0xFD after the values
 static constexpr uint32_t MAX_TRANSFER_DONE_WAIT_MS = 1000;
 #endif  // USE_NEXTION_WAVEFORM
-#ifdef USE_ESP8266
+#ifdef USE_NEXTION_RX_QUIET_WAIT
 // The software UART of the ESP8266 cannot receive while it sends a byte, so a command sent while the display sends a
 // burst of answers corrupts them. A command waits until the display has sent nothing for this long; 2 ms was too short
 // at 19200 baud.
 static constexpr uint32_t RX_QUIET_MS = 5;
-#endif  // USE_ESP8266
+#endif  // USE_NEXTION_RX_QUIET_WAIT
 #endif  // USE_NEXTION_COMMAND_SPACING
 
 void Nextion::setup() {
@@ -635,11 +635,11 @@ void Nextion::drop_lost_commands_() {
 
 uint32_t Nextion::pacer_wait_ms_(uint32_t now) {
   uint32_t wait_ms = this->command_pacer_.remaining(now);
-#ifdef USE_ESP8266
+#ifdef USE_NEXTION_RX_QUIET_WAIT
   // Only with this display's spacing above 0: another display can enable the feature
   if (this->spacing_enabled_())
     wait_ms = std::max(wait_ms, this->rx_quiet_wait_ms_());
-#endif  // USE_ESP8266
+#endif  // USE_NEXTION_RX_QUIET_WAIT
   return wait_ms;
 }
 
@@ -647,7 +647,7 @@ bool Nextion::unanswered_limit_reached_() const {
   return this->spacing_enabled_() && this->nextion_queue_.size() >= MAX_UNANSWERED_COMMANDS;
 }
 
-#ifdef USE_ESP8266
+#ifdef USE_NEXTION_RX_QUIET_WAIT
 uint32_t Nextion::rx_quiet_wait_ms_() {
   const uint32_t now = millis();
   // A byte not read yet came in after the last read
@@ -656,7 +656,7 @@ uint32_t Nextion::rx_quiet_wait_ms_() {
   const uint32_t quiet_ms = now - this->last_rx_ms_;
   return quiet_ms >= RX_QUIET_MS ? 0 : RX_QUIET_MS - quiet_ms;
 }
-#endif  // USE_ESP8266
+#endif  // USE_NEXTION_RX_QUIET_WAIT
 
 void Nextion::plan_pacer_wake_(uint32_t wait_ms) {
   // A wake-up that is already planned is never late, because the time the next command may go out only moves
@@ -797,9 +797,9 @@ void Nextion::set_string_return_(const std::string &value) {
 void Nextion::process_serial_() {
   this->read_available_chunks([this](const uint8_t *data, size_t len) {
     this->command_data_.append(reinterpret_cast<const char *>(data), len);
-#if defined(USE_ESP8266) && defined(USE_NEXTION_COMMAND_SPACING)
+#ifdef USE_NEXTION_RX_QUIET_WAIT
     this->last_rx_ms_ = millis();
-#endif  // defined(USE_ESP8266) && defined(USE_NEXTION_COMMAND_SPACING)
+#endif  // USE_NEXTION_RX_QUIET_WAIT
   });
 }
 

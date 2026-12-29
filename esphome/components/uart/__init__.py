@@ -557,6 +557,27 @@ def libretiny_uses_software_serial(config: ConfigType) -> bool:
     )
 
 
+def esp8266_uses_software_serial(config: ConfigType) -> bool:
+    """True when the pins, or the port of the logger, make setup() open this bus with SoftwareSerial.
+
+    For final validation. A second bus on the UART0 pins falls back to it at boot too; that is not checked here.
+    """
+    from esphome.components.logger import serial_hardware_uart
+
+    selection = serial_hardware_uart()
+    tx_num, rx_num = (
+        config[pin][CONF_NUMBER] if pin in config else None
+        for pin in (CONF_TX_PIN, CONF_RX_PIN)
+    )
+    # A logger on UART0 keeps it to its own pin pair
+    pairs = ESP8266_SERIAL1_PINS
+    if selection != "UART0_SWAP":
+        pairs += ESP8266_SERIAL_PINS[:1]
+    if selection != "UART0":
+        pairs += ESP8266_SERIAL_PINS[1:]
+    return not esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
+
+
 def _libretiny_logger_port(selection: str) -> int | None:
     """Hardware UART a logger with this hardware_uart writes to; None when the board data does not tell."""
     from esphome.components.libretiny import get_default_uart_port, get_hardware_uarts
