@@ -23,7 +23,7 @@ enum class Task : uint8_t {
   TASK_STATUS = 8,
 };
 
-using Command = StaticVector<uint8_t, 3>;  // Its kind, a channel and a parameter
+using Command = StaticVector<uint8_t, 6>;  // Its kind, a channel and parameters
 
 /// What a device reports: values, each of a type and from a channel.
 struct Status {

@@ -1,0 +1,15 @@
+packages:
+  base: !include test.esp32-idf.yaml
+
+homematicip:
+  devices:
+    - id: homematicip_shutter
+      number: 3
+      model: bosch-shutter-control
+
+cover:
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    name: Office shutter
+    calibrate:
+      name: Calibrate office shutter
