@@ -42,7 +42,8 @@ void LPS22Component::dump_config() {
 static constexpr uint32_t INTERVAL_READ = 0;
 
 void LPS22Component::update() {
-  if (!this->status_comm_result(this->update_register(CTRL_REG2, CTRL_REG2_ONE_SHOT_MASK, CTRL_REG2_ONE_SHOT_MASK)))
+  // The warning is cleared once the outputs have been read in try_read_().
+  if (!this->status_comm_check(this->update_register(CTRL_REG2, CTRL_REG2_ONE_SHOT_MASK, CTRL_REG2_ONE_SHOT_MASK)))
     return;
   this->read_attempts_remaining_ = READ_ATTEMPTS;
   this->set_interval(INTERVAL_READ, READ_INTERVAL, [this]() { this->try_read_(); });
@@ -61,16 +62,23 @@ void LPS22Component::try_read_() {
   }
   this->cancel_interval(INTERVAL_READ);
 
+  // Read every configured output before publishing, so a failed read publishes nothing.
+  uint8_t t_buf[2]{0};
+  uint8_t p_buf[3]{0};
+  bool ok = true;
+  if (this->temperature_sensor_ != nullptr)
+    ok = this->read_register(TEMP_L, t_buf, 2) == i2c::ERROR_OK;
+  if (ok && this->pressure_sensor_ != nullptr)
+    ok = this->read_register(PRES_OUT_XL, p_buf, 3) == i2c::ERROR_OK;
+  if (!this->status_comm_result(ok))
+    return;
+
   if (this->temperature_sensor_ != nullptr) {
-    uint8_t t_buf[2]{0};
-    this->read_register(TEMP_L, t_buf, 2);
     int16_t encoded = encode_value_le<int16_t>(t_buf);
     float temp = TEMPERATURE_SCALE * static_cast<float>(encoded);
     this->temperature_sensor_->publish_state(temp);
   }
   if (this->pressure_sensor_ != nullptr) {
-    uint8_t p_buf[3]{0};
-    this->read_register(PRES_OUT_XL, p_buf, 3);
     uint32_t p_lsb = encode_uint24(p_buf[2], p_buf[1], p_buf[0]);
     this->pressure_sensor_->publish_state(PRESSURE_SCALE * static_cast<float>(p_lsb));
   }
