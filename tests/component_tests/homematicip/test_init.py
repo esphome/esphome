@@ -67,10 +67,10 @@ def test_the_model_is_required_and_known(device: ConfigType, match: str) -> None
 
 
 def test_the_models_fit_the_device() -> None:
-    """The C++ side keeps the type in 16 bits and the channel in 8."""
+    """The C++ side keeps the type in 16 bits and has one bit for each of 16 channels."""
     for type_, channel in homematicip.MODELS.values():
         assert 0 <= type_ <= 0xFFFF
-        assert 0 <= channel < 0xFF
+        assert 0 <= channel < 16
 
 
 def test_a_plain_link_is_accepted(set_full_config: SetFullConfig) -> None:

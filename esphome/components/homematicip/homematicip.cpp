@@ -386,7 +386,8 @@ void HomematicIP::fail_exchange_() {
   }
   // Contact starts again when the device sends something, or with the next command. The rest is dropped.
   this->exchange_.device = nullptr;
-  device.requested_ &= ~static_cast<uint8_t>(Task::TASK_STATUS);  // Of its other channels
+  if (this->exchange_.task == Task::TASK_STATUS)
+    device.requested_ &= ~static_cast<uint8_t>(Task::TASK_STATUS);  // Of its other channels
   device.failures_ = 0;
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;

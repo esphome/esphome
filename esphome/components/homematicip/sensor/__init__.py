@@ -93,10 +93,11 @@ async def to_code(config: ConfigType) -> None:
         CONTACT_PUBLISHER.add(device, parent_ref(var).publish_state(RSSI))
     channel = cg.RawExpression(f"{device.state_channel()} + {METER_CHANNEL}")
     value = STATUS.find(VALUE_TYPE_METER, channel)
+    if any(key in config for key in READINGS):
+        cg.add(device.add_status_channel(channel))
     for key, reading in READINGS.items():
         if (var := await sensors(key, None)) is None:
             continue
-        cg.add(device.add_status_channel(channel))
         STATUS_PUBLISHER.add(
             device,
             homematicip_ns.publish_number(

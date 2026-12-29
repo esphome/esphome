@@ -127,6 +127,25 @@ TEST_F(MeterTest, AsksForAllChannelsWhenThereIsAirtimeAgain) {
   EXPECT_EQ(this->meter_.asked, (Bytes{3, 7}));
 }
 
+// Anyone could have sent its first message
+TEST_F(MeterTest, ShowsNoSignalBeforeTheDeviceIsCertain) {
+  this->pair_(this->meter_);
+  this->restart_();
+  signal = NAN;
+  this->radio_.lose_from_access_point = 1000;
+  this->meter_.report(this->meter_.status());
+  this->run_(1000);
+  EXPECT_TRUE(std::isnan(signal));
+}
+
+TEST_F(MeterTest, ShowsTheSignalOfADeviceThatDoesNotObey) {
+  this->pair_(this->meter_);
+  this->meter_.only_acknowledges = true;
+  this->device_->send_command({2, 4, 200});
+  this->run_(10000);
+  EXPECT_FLOAT_EQ(signal, -60);
+}
+
 TEST_F(MeterTest, ShowsTheSignalWhileTheDeviceReplies) {
   this->pair_(this->meter_);
   EXPECT_FLOAT_EQ(signal, -60);

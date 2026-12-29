@@ -58,7 +58,7 @@ class Device final {
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);
   }
-  /// Gets the strength of each signal from the device, and NAN when it does not reply any more.
+  /// Gets the strength of each signal from the device, and NAN when it does not reply to a request.
   HUB_PUBLISHER(contact, float)
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
