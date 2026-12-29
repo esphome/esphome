@@ -730,7 +730,9 @@ def test_mark_sensitive_user_values_keeps_per_field_secret_name() -> None:
     ap = NamedStr("example-password")
     ap.secret_name = "ap_password"
     user_config: dict[str, Any] = {"password": ap}
-    mark_sensitive_user_values(user_config, {"password": SensitiveStr("example-password")})
+    mark_sensitive_user_values(
+        user_config, {"password": SensitiveStr("example-password")}
+    )
     marked = user_config["password"]
     assert isinstance(marked, SensitiveStr)
     assert secret_name_of(marked) == "ap_password"
