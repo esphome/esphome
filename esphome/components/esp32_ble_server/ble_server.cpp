@@ -172,14 +172,6 @@ BLEService *BLEServer::get_service(ESPBTUUID uuid, uint8_t inst_id) {
   return nullptr;
 }
 
-void BLEServer::dispatch_callbacks_(CallbackType type, uint16_t conn_id) {
-  for (auto &entry : this->callbacks_) {
-    if (entry.type == type) {
-      entry.callback(conn_id);
-    }
-  }
-}
-
 void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
                                     esp_ble_gatts_cb_param_t *param) {
   switch (event) {
@@ -190,14 +182,14 @@ void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t ga
       if (this->client_count_ < this->max_clients_) {
         this->parent_->advertising_refresh();
       }
-      this->dispatch_callbacks_(CallbackType::ON_CONNECT, param->connect.conn_id);
+      this->connect_callbacks_.call(param->connect.conn_id);
       break;
     }
     case ESP_GATTS_DISCONNECT_EVT: {
       ESP_LOGD(TAG, "BLE Client disconnected");
       this->remove_client_(param->disconnect.conn_id);
       this->parent_->advertising_refresh();
-      this->dispatch_callbacks_(CallbackType::ON_DISCONNECT, param->disconnect.conn_id);
+      this->disconnect_callbacks_.call(param->disconnect.conn_id);
       break;
     }
 #ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU

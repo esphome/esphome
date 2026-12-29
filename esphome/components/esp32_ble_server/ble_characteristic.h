@@ -3,11 +3,12 @@
 #include "ble_descriptor.h"
 #include "esphome/components/esp32_ble/ble_uuid.h"
 #include "esphome/components/bytebuffer/bytebuffer.h"
+#include "esphome/core/helpers.h"
 
+#include <memory>
 #include <vector>
 #include <span>
-#include <functional>
-#include <memory>
+#include <utility>
 
 #ifdef USE_ESP32
 
@@ -65,25 +66,24 @@ class BLECharacteristic final {
   bool is_created();
   bool is_failed();
 
-  // Direct callback registration - only allocates when callback is set
-  void on_write(std::function<void(std::span<const uint8_t>, uint16_t)> &&callback) {
-    this->on_write_callback_ =
-        std::make_unique<std::function<void(std::span<const uint8_t>, uint16_t)>>(std::move(callback));
+  template<typename F> void on_write(F &&callback) {
+    replace_callback(this->get_callbacks_().on_write, std::forward<F>(callback));
   }
-  void on_read(std::function<void(uint16_t)> &&callback) {
-    if (this->on_read_callback_ != nullptr) {
-      *this->on_read_callback_ = std::move(callback);
-    } else {
-      this->on_read_callback_ = std::make_unique<std::function<void(uint16_t)>>(std::move(callback));
+  template<typename F> void on_read(F &&callback) {
+    replace_callback(this->get_callbacks_().on_read, std::forward<F>(callback));
+  }
+  void clear_on_read() {
+    if (this->callbacks_ != nullptr) {
+      this->callbacks_->on_read.free_if_boxed();
+      this->callbacks_->on_read = {};
     }
   }
-  void clear_on_read() { this->on_read_callback_ = {}; }
   /// Connection id the read callback gets when no client is reading.
   static constexpr uint16_t NO_CONNECTION = 0xFFFF;
   /// Lets the read callback update the value before a notify, unless no client is subscribed.
   void refresh_value() {
-    if (this->on_read_callback_ != nullptr && !this->clients_to_notify_.empty())
-      (*this->on_read_callback_)(NO_CONNECTION);
+    if (!this->clients_to_notify_.empty())
+      this->call_on_read_(NO_CONNECTION);
   }
 
  protected:
@@ -106,8 +106,24 @@ class BLECharacteristic final {
 
   void set_property_bit_(esp_gatt_char_prop_t bit, bool value);
 
-  std::unique_ptr<std::function<void(std::span<const uint8_t>, uint16_t)>> on_write_callback_;
-  std::unique_ptr<std::function<void(uint16_t)>> on_read_callback_;
+  struct Callbacks {
+    Callback<void(std::span<const uint8_t>, uint16_t)> on_write{};
+    Callback<void(uint16_t)> on_read{};
+    ~Callbacks() {
+      this->on_write.free_if_boxed();
+      this->on_read.free_if_boxed();
+    }
+  };
+  Callbacks &get_callbacks_() {
+    if (this->callbacks_ == nullptr)
+      this->callbacks_ = std::make_unique<Callbacks>();
+    return *this->callbacks_;
+  }
+  void call_on_read_(uint16_t conn_id);
+  void call_on_write_(uint16_t conn_id);
+
+  // Allocated when one is set, as most characteristics use neither
+  std::unique_ptr<Callbacks> callbacks_;
 
   esp_gatt_perm_t permissions_;
 

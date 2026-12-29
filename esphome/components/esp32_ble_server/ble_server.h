@@ -9,10 +9,9 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
-#include <memory>
+#include <utility>
 #include <vector>
 #include <unordered_map>
-#include <functional>
 
 #ifdef USE_ESP32
 
@@ -88,12 +87,8 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   void remove_bond(uint64_t address);
 
   // Direct callback registration - supports multiple callbacks
-  void on_connect(std::function<void(uint16_t)> &&callback) {
-    this->callbacks_.push_back({CallbackType::ON_CONNECT, std::move(callback)});
-  }
-  void on_disconnect(std::function<void(uint16_t)> &&callback) {
-    this->callbacks_.push_back({CallbackType::ON_DISCONNECT, std::move(callback)});
-  }
+  template<typename F> void on_connect(F &&callback) { this->connect_callbacks_.add(std::forward<F>(callback)); }
+  template<typename F> void on_disconnect(F &&callback) { this->disconnect_callbacks_.add(std::forward<F>(callback)); }
 #ifdef USE_ESP32_BLE_SERVER_ON_PASSKEY_REQUEST
   template<typename F> void add_on_passkey_request_callback(F &&callback) {
     this->passkey_request_callback_.add(std::forward<F>(callback));
@@ -111,16 +106,6 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
 #endif
 
  protected:
-  enum class CallbackType : uint8_t {
-    ON_CONNECT,
-    ON_DISCONNECT,
-  };
-
-  struct CallbackEntry {
-    CallbackType type;
-    std::function<void(uint16_t)> callback;
-  };
-
   void restart_advertising_();
   void request_advertising_();
   void release_advertising_();
@@ -131,9 +116,9 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   bool is_client_address_(const esp_bd_addr_t address) const;
 #endif
   void remove_client_(uint16_t conn_id);
-  void dispatch_callbacks_(CallbackType type, uint16_t conn_id);
 
-  std::vector<CallbackEntry> callbacks_;
+  LazyCallbackManager<void(uint16_t)> connect_callbacks_;
+  LazyCallbackManager<void(uint16_t)> disconnect_callbacks_;
 #ifdef USE_ESP32_BLE_SERVER_ON_PASSKEY_REQUEST
   CallbackManager<void(uint64_t)> passkey_request_callback_;
 #endif
