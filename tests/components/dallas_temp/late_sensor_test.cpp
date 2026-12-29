@@ -14,7 +14,6 @@
 
 namespace esphome::dallas_temp::testing {
 
-static constexpr uint32_t SEARCH_INTERVAL_MS = 30000;  // Mirrors the bus
 static constexpr uint32_t WAIT_9_BIT_MS = 94;
 static constexpr uint32_t WAIT_10_BIT_MS = 188;
 static constexpr uint32_t WAIT_12_BIT_MS = 750;
@@ -44,6 +43,8 @@ struct FakeDS18B20 {
 
 class FakeBus final : public one_wire::OneWireBus {
  public:
+  using one_wire::OneWireBus::SEARCH_AGAIN_INTERVAL_MS;
+
   std::vector<FakeDS18B20 *> devices;
   unsigned searches{0};
 
@@ -180,7 +181,7 @@ class LateSensor : public ::testing::Test {
   }
 
   /// One polling cycle of all sensors, \p after_ms later on the loop clock
-  void cycle_(std::initializer_list<TestSensor *> sensors, uint32_t after_ms = SEARCH_INTERVAL_MS) {
+  void cycle_(std::initializer_list<TestSensor *> sensors, uint32_t after_ms = FakeBus::SEARCH_AGAIN_INTERVAL_MS) {
     this->now_ += after_ms;
     {
       LoopBlockingGuard guard{nullptr, nullptr, this->now_};
@@ -189,11 +190,17 @@ class LateSensor : public ::testing::Test {
     }
     for (int loop = 0; this->bus_.is_searching() && loop < 100; loop++)
       App.scheduler.call(millis());
+    EXPECT_FALSE(this->bus_.is_searching());
     for (const uint32_t wait : {EEPROM_WAIT_MS, WAIT_9_BIT_MS}) {
       App.scheduler.call(millis());
-      delay(wait + 10);
-      App.scheduler.call(millis());
+      this->wait_(wait + 10);
     }
+  }
+
+  /// Move the clock on and run what is due
+  void wait_(uint32_t ms) {
+    delay(ms);
+    App.scheduler.call(millis());
   }
 
   /// The first update starts the search, the next one uses its result
@@ -316,8 +323,7 @@ TEST_F(LateSensor, LowerResolutionAfterThePowerWasLostStillGivesAValue) {
   this->boot_({&sensor});
   this->a_.config = 0x1F;
   this->cycle_({&sensor});
-  delay(WAIT_10_BIT_MS - WAIT_9_BIT_MS);
-  App.scheduler.call(millis());
+  this->wait_(WAIT_10_BIT_MS - WAIT_9_BIT_MS);
   EXPECT_EQ(sensor.publications, 1u);
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   this->cycle_({&sensor});
@@ -340,10 +346,8 @@ TEST_P(ResolutionBits, WritesTheConfigurationAndClearsTheUndefinedBits) {
   this->boot_({&sensor});
   EXPECT_EQ(this->a_.config, param.config);
   sensor.sensor.update();
-  for (const uint32_t wait : {EEPROM_WAIT_MS, WAIT_12_BIT_MS}) {
-    delay(wait);
-    App.scheduler.call(millis());
-  }
+  for (const uint32_t wait : {EEPROM_WAIT_MS, WAIT_12_BIT_MS})
+    this->wait_(wait);
   EXPECT_FLOAT_EQ(sensor.sensor.state, param.celsius);
 }
 
@@ -412,8 +416,7 @@ TEST_F(LateSensor, UpdateDoesNotRestartAConversion) {
   for (int i = 0; i < 2; i++) {
     sensor.sensor.update();
     App.scheduler.call(millis());
-    delay(WAIT_12_BIT_MS / 2 + 10);
-    App.scheduler.call(millis());
+    this->wait_(WAIT_12_BIT_MS / 2 + 10);
   }
   EXPECT_EQ(this->a_.conversions, 1u);
   EXPECT_EQ(sensor.publications, 1u);
@@ -429,8 +432,7 @@ TEST_F(LateSensor, SensorThatIgnoresTheResolutionGetsTheTimeItNeeds) {
   this->find_({&sensor});
   this->cycle_({&sensor});
   EXPECT_EQ(sensor.publications, 2u);  // NaN from before it was found and after the first attempt
-  delay(WAIT_12_BIT_MS);
-  App.scheduler.call(millis());
+  this->wait_(WAIT_12_BIT_MS);
   EXPECT_FLOAT_EQ(sensor.sensor.state, 10.0f);
   EXPECT_EQ(this->a_.eeprom_writes, 0u);
 }
@@ -478,7 +480,7 @@ TEST_F(LateSensor, AllSensorsOfABusShareOneSearchPerInterval) {
   this->boot_({&first, &second});
   this->cycle_({&first, &second});
   EXPECT_EQ(this->bus_.searches, 1u);
-  this->cycle_({&first, &second}, SEARCH_INTERVAL_MS - 1);
+  this->cycle_({&first, &second}, FakeBus::SEARCH_AGAIN_INTERVAL_MS - 1);
   EXPECT_EQ(this->bus_.searches, 1u);
   this->cycle_({&first, &second}, 1);
   EXPECT_EQ(this->bus_.searches, 2u);
