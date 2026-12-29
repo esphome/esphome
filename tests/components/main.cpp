@@ -81,7 +81,7 @@ class ResetAppListener : public ::testing::EmptyTestEventListener {
   bool high_frequency_at_start_{false};
 };
 
-static std::atomic<bool> all_tests_ran{false};
+static std::atomic<bool> all_tests_ran{false};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // App.reboot() ends the program with exit code 0 on the host, which would pass as a complete run
 static void fail_early_exit() {
