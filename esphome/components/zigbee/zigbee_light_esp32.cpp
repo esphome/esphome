@@ -170,6 +170,17 @@ void ZigbeeLight::make_call_() {
   this->next_call_.set_transition_length_if_supported(100);  // Zigbee sends a new state every 100 ms
 #endif
   this->next_call_.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+  if (this->ct_forwarder_) {
+    if (!this->next_call_.has_cold_white() && !this->next_call_.has_warm_white() &&
+        !this->next_call_.has_color_temperature() && this->next_call_.has_brightness()) {
+      auto values = this->light_state_->get_reported_values();
+      auto white = std::max(values.get_warm_white(), values.get_cold_white());
+      if (white > 0) {
+        this->next_call_.set_warm_white_if_supported(values.get_warm_white() / white);
+        this->next_call_.set_cold_white_if_supported(values.get_cold_white() / white);
+      }
+    }
+  }
   this->next_call_.perform();
   this->next_call_ = this->light_state_->make_call();
 }
@@ -200,17 +211,6 @@ void ZigbeeLight::apply_on_off_(bool on) {
         this->next_call_.set_brightness(brightness);
         if (this->x_forwarder_)
           this->next_call_.set_color_brightness_if_supported(1.0f);
-        if (this->ct_forwarder_) {
-          if (!this->next_call_.has_cold_white() && !this->next_call_.has_warm_white() &&
-              !this->next_call_.has_color_temperature()) {
-            auto values = this->light_state_->get_reported_values();
-            auto white = std::max(values.get_warm_white(), values.get_cold_white());
-            if (white > 0) {
-              this->next_call_.set_warm_white_if_supported(values.get_warm_white() / white);
-              this->next_call_.set_cold_white_if_supported(values.get_cold_white() / white);
-            }
-          }
-        }
       }
     }
     esp_zigbee_lock_release();
@@ -230,17 +230,6 @@ void ZigbeeLight::apply_level_(uint8_t level) {
   this->next_call_.set_brightness(brightness);
   if (this->x_forwarder_)
     this->next_call_.set_color_brightness_if_supported(1.0f);
-  if (this->ct_forwarder_) {
-    if (!this->next_call_.has_cold_white() && !this->next_call_.has_warm_white() &&
-        !this->next_call_.has_color_temperature()) {
-      auto values = this->light_state_->get_reported_values();
-      auto white = std::max(values.get_warm_white(), values.get_cold_white());
-      if (white > 0) {
-        this->next_call_.set_warm_white_if_supported(values.get_warm_white() / white);
-        this->next_call_.set_cold_white_if_supported(values.get_cold_white() / white);
-      }
-    }
-  }
   this->schedule_call_();
 }
 
@@ -291,11 +280,6 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
     auto color_brightness = values.get_color_brightness();
     if (color_brightness > 0)
       this->next_call_.set_brightness(values.get_brightness() * color_brightness);
-  }
-  if (values.get_color_mode() == light::ColorMode::COLD_WARM_WHITE && !this->next_call_.has_brightness()) {
-    auto white = std::max(values.get_warm_white(), values.get_cold_white());
-    if (white > 0)
-      this->next_call_.set_brightness(values.get_brightness() * white);
   }
   this->next_call_.set_color_temperature(convert_color_temp(ct));
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLD_WARM_WHITE);
