@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 import logging
 from typing import Any
 
@@ -148,25 +149,30 @@ def test_partition_access_rejected_off_esp32(
 
 
 @pytest.mark.parametrize(
-    ("options", "valid"),
+    ("options", "expectation"),
     [
-        ({CONF_DELTA_BASE: "base.bin"}, False),
-        ({CONF_DELTA_BASE: "base.bin", CONF_ALLOW_DELTA: False}, False),
-        ({CONF_DELTA_BASE: "base.bin", CONF_ALLOW_DELTA: True}, True),
+        (
+            {CONF_DELTA_BASE: "base.bin"},
+            pytest.raises(cv.Invalid, match="delta_base needs"),
+        ),
+        (
+            {CONF_DELTA_BASE: "base.bin", CONF_ALLOW_DELTA: False},
+            pytest.raises(cv.Invalid, match="delta_base needs"),
+        ),
+        ({CONF_DELTA_BASE: "base.bin", CONF_ALLOW_DELTA: True}, nullcontext()),
     ],
 )
 def test_delta_base_needs_allow_delta(
-    set_core_config: SetCoreConfigCallable, options: dict[str, Any], valid: bool
+    set_core_config: SetCoreConfigCallable,
+    options: dict[str, Any],
+    expectation: AbstractContextManager[Any],
 ) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
     full_conf = {CONF_OTA: [_make_ota_config(port=3232, **options)]}
     token = fv.full_config.set(full_conf)
     try:
-        if valid:
+        with expectation:
             ota_esphome_final_validate({})
-        else:
-            with pytest.raises(cv.Invalid, match="delta_base needs"):
-                ota_esphome_final_validate({})
     finally:
         fv.full_config.reset(token)
 

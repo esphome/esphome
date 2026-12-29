@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 import hashlib
 import json
@@ -8910,12 +8910,25 @@ def esp32_firmware(tmp_path: Path, mock_get_port_type: Mock) -> Path:
     return firmware
 
 
-@pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])
+@pytest.mark.parametrize(
+    ("outcome", "expectation"),
+    [
+        pytest.param(
+            {"return_value": (0, "192.168.1.100")}, nullcontext(), id="success"
+        ),
+        pytest.param(
+            {"side_effect": EsphomeError("upload failed")},
+            pytest.raises(EsphomeError, match="upload failed"),
+            id="failure",
+        ),
+    ],
+)
 def test_upload_program_delta_sends_a_patch_and_removes_it(
     mock_run_ota: Mock,
     esp32_firmware: Path,
     tmp_path: Path,
-    fails: bool,
+    outcome: dict[str, Any],
+    expectation: AbstractContextManager[Any],
 ) -> None:
     """--delta-from sends the patch as type 0x03 and deletes the temporary patch, also when the upload fails."""
     sent: dict[str, Any] = {}
@@ -8923,15 +8936,13 @@ def test_upload_program_delta_sends_a_patch_and_removes_it(
     def _run_ota(*args: Any, **kwargs: Any) -> tuple[int, str]:
         sent["path"] = args[3]
         sent["bytes"] = args[3].read_bytes()
-        if fails:
-            raise EsphomeError("upload failed")
-        return 0, "192.168.1.100"
+        return Mock(**outcome)()
 
     mock_run_ota.side_effect = _run_ota
     base = tmp_path / "base.bin"
     with (
         patch("esphome.delta_patch.make_patch", return_value=b"PATCH") as make,
-        pytest.raises(EsphomeError, match="upload failed") if fails else nullcontext(),
+        expectation,
     ):
         upload_program(DELTA_CONFIG, MockArgs(delta_from=str(base)), ["192.168.1.100"])
 
@@ -9132,42 +9143,36 @@ def test_upload_program_delta_refused_falls_back_to_the_full_image(
 
 @pytest.mark.usefixtures("esp32_firmware")
 @pytest.mark.parametrize(
-    "error",
-    [EsphomeError("bad base"), ImportError("no bsdiff4"), MemoryError(), OSError()],
-    ids=["bad_base", "import", "memory", "os"],
+    ("target", "error"),
+    [
+        pytest.param(
+            "esphome.delta_patch.make_patch", EsphomeError("bad base"), id="bad_base"
+        ),
+        pytest.param(
+            "esphome.delta_patch.make_patch", ImportError("no bsdiff4"), id="import"
+        ),
+        pytest.param("esphome.delta_patch.make_patch", MemoryError(), id="memory"),
+        pytest.param("esphome.delta_patch.make_patch", OSError(), id="os"),
+        pytest.param(
+            "esphome.delta_upload.tempfile.TemporaryDirectory",
+            OSError("no space left"),
+            id="no_temp_folder",
+        ),
+    ],
 )
 def test_upload_program_delta_unusable_base_falls_back(
     mock_run_ota: Mock,
     tmp_path: Path,
+    target: str,
     error: Exception,
 ) -> None:
-    """A saved base no patch can be made from means a full upload, not an error."""
-    _write_saved_base(tmp_path, b"not an image")
-    mock_run_ota.return_value = (0, "192.168.1.100")
-
-    with patch("esphome.delta_patch.make_patch", side_effect=error):
-        exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
-
-    assert exit_code == 0
-    assert mock_run_ota.call_count == 1
-    assert mock_run_ota.call_args.args[4] == OTA_TYPE_UPDATE_APP
-
-
-@pytest.mark.usefixtures("esp32_firmware")
-def test_upload_program_delta_no_temp_folder_falls_back(
-    mock_run_ota: Mock,
-    tmp_path: Path,
-) -> None:
-    """No temporary folder for the patch means a full upload, not an error."""
+    """A saved base no patch can be made from, or no temporary folder, means a full upload, not an error."""
     _write_saved_base(tmp_path, b"base")
     mock_run_ota.return_value = (0, "192.168.1.100")
 
     with (
         patch("esphome.delta_patch.make_patch", return_value=b"PATCH"),
-        patch(
-            "esphome.delta_upload.tempfile.TemporaryDirectory",
-            side_effect=OSError("no space left"),
-        ),
+        patch(target, side_effect=error),
     ):
         exit_code, _ = upload_program(DELTA_CONFIG, MockArgs(), ["192.168.1.100"])
 

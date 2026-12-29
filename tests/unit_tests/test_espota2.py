@@ -2381,16 +2381,11 @@ def test_perform_ota_delta_sends_type_and_rebuilt_image_md5(
     new_image = b"the new firmware image" * 10
     patch_bytes = _delta_patch(new_image)
     mock_socket.recv.side_effect = [
-        bytes([espota2.RESPONSE_OK]),
-        bytes([espota2.OTA_VERSION_2_0]),
-        bytes([espota2.RESPONSE_FEATURE_FLAGS]),
-        bytes([espota2.SERVER_FEATURE_SUPPORTS_DELTA | extra_features]),
-        bytes([espota2.RESPONSE_AUTH_OK]),
-        bytes([espota2.RESPONSE_UPDATE_PREPARE_OK]),
-        bytes([espota2.RESPONSE_BIN_MD5_OK]),
-        bytes([espota2.RESPONSE_CHUNK_OK]),
-        bytes([espota2.RESPONSE_RECEIVE_OK]),
-        bytes([espota2.RESPONSE_UPDATE_END_OK]),
+        *_no_auth_handshake(
+            espota2.OTA_VERSION_2_0,
+            espota2.SERVER_FEATURE_SUPPORTS_DELTA | extra_features,
+        ),
+        *_UPLOAD_TAIL,
     ]
 
     espota2.perform_ota(
