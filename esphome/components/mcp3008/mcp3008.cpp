@@ -32,7 +32,8 @@ float MCP3008::read_data(uint8_t pin) {
 
   uint16_t data = encode_uint16(data_msb, data_lsb);
 
-  return data / 1023.0f;
+  // DS21295D Equation 4-1: LSB size = VREF / 1024
+  return data / 1024.0f;
 }
 
 }  // namespace esphome::mcp3008
