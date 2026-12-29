@@ -39,6 +39,15 @@ struct RemoteTransmitterComponentStore {
   uint32_t index{0};
 };
 #endif
+
+// A transmit requested before setup(), such as from on_boot; setup() sends it
+struct EarlyTransmit {
+  remote_base::RemoteTransmitData data;
+  uint32_t send_times;
+  uint32_t send_wait;
+  uint16_t seq;
+};
+static constexpr size_t MAX_EARLY_TRANSMITS = 8;
 #endif
 
 class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBase,
@@ -166,8 +175,9 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #if defined(USE_ESP32) && SOC_RMT_SUPPORTED
   // log the failed RMT call and mark the component failed
   void fail_(esp_err_t error, const LogString *reason);
-  // false, after firing both triggers, when the channel is not set up yet or setup failed
-  bool can_send_();
+  // false when the frame cannot be sent now: before setup() it is kept for setup() to send,
+  // after a failed setup both triggers fire
+  bool can_send_(uint32_t send_times, uint32_t send_wait);
   void configure_rmt_();
   void wait_for_rmt_();
 
@@ -177,6 +187,8 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #else
   std::vector<rmt_symbol_word_t> rmt_temp_;
 #endif
+  // allocated by the first transmit before setup(), freed by setup()
+  FixedVector<EarlyTransmit> early_;
   uint32_t current_carrier_frequency_{38000};
   bool initialized_{false};
   bool with_dma_{false};
