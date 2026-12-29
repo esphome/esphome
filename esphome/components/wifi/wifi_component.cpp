@@ -542,9 +542,9 @@ const char *WiFiComponent::scan_driver_filter_() const {
   }
   if (network == nullptr || this->needs_full_scan_results_())
     return nullptr;
-#if defined(USE_CAPTIVE_PORTAL) && defined(USE_WIFI_AP)
-  // The portal is about to open and can then list the networks of this scan
-  if (this->has_ap() && !this->ap_setup_ &&
+#ifdef USE_WIFI_AP
+  // The fallback AP is about to open, and its portal can then list the networks of this scan
+  if (this->has_ap() && !this->ap_setup_ && !this->connected_ && this->ap_timeout_ != 0 &&
       fallback_ap_due_during_scan(this->ap_timeout_, App.get_loop_component_start_time() - this->last_connected_)) {
     return nullptr;
   }
