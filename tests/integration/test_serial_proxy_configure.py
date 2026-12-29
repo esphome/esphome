@@ -6,6 +6,7 @@ so the test reads them back from its own end.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import pathlib
 import sys
@@ -28,6 +29,14 @@ async def test_serial_proxy_configure(
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
     """Settings change on an open port, and get an error on one that isn't open."""
+    refused_lines: list[str] = []
+    refused_logged = asyncio.Event()
+
+    def on_log_line(line: str) -> None:
+        if "The port refused the last settings" in line:
+            refused_lines.append(line)
+            refused_logged.set()
+
     controller_fd, device_fd = os.openpty()
     # uart's validate_port wants a two segment device path; Linux ptys live at
     # /dev/pts/N, so hand the config a /tmp symlink instead.
@@ -36,7 +45,10 @@ async def test_serial_proxy_configure(
         pty_link.unlink(missing_ok=True)
         pty_link.symlink_to(os.ttyname(device_fd))
         async with (
-            run_compiled(yaml_config.replace("PTY_PATH", str(pty_link))),
+            run_compiled(
+                yaml_config.replace("PTY_PATH", str(pty_link)),
+                line_callback=on_log_line,
+            ),
             api_client_connected() as client,
         ):
             attrs = termios.tcgetattr(device_fd)
@@ -81,6 +93,10 @@ async def test_serial_proxy_configure(
             result = await client.serial_proxy_configure_await_response(1, 9600)
             assert result is not None
             assert result.status == SerialProxyStatus.ERROR
+
+            # Only /dev/null opens but refuses its YAML settings, and the config dump says so
+            await asyncio.wait_for(refused_logged.wait(), timeout=5)
+            assert len(refused_lines) == 1
     finally:
         pty_link.unlink(missing_ok=True)
         os.close(controller_fd)

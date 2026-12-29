@@ -15,6 +15,9 @@ uart:
   - id: uart_missing
     port: /dev/no-such-port
     baud_rate: 9600
+  - id: uart_not_a_terminal
+    port: /dev/null
+    baud_rate: 9600
 
 serial_proxy:
   - id: proxy

@@ -216,6 +216,12 @@ void HostUartComponent::dump_config() {
                 : this->parity_ == UART_CONFIG_PARITY_EVEN ? "Even"
                                                            : "Odd",
                 this->stop_bits_);
+  if (!this->settings_applied_) {
+    ESP_LOGW(TAG, "  The port refused the last settings sent to it");
+    if (!this->first_error_.empty()) {
+      ESP_LOGW(TAG, "  First error: %s", this->first_error_.c_str());
+    }
+  }
   this->check_logger_conflict();
 }
 
