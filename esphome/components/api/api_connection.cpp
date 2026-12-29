@@ -1223,7 +1223,6 @@ void APIConnection::try_send_store_yaml_() {
 #ifdef USE_HOMEASSISTANT_TIME
 void APIConnection::on_get_time_response(const GetTimeResponse &value) {
   if (homeassistant::global_homeassistant_time != nullptr) {
-    homeassistant::global_homeassistant_time->set_epoch_time(value.epoch_seconds);
 #if defined(USE_HOMEASSISTANT_TIMEZONE) && defined(USE_TIME_TIMEZONE)
     // Apply only if the sender provided pre-parsed timezone data (Home Assistant 2026.3.0
     // and newer); field presence distinguishes a genuine all-zero UTC timezone from an
@@ -1249,6 +1248,8 @@ void APIConnection::on_get_time_response(const GetTimeResponse &value) {
       time::set_global_tz(tz);
     }
 #endif
+    // Set the time last: it runs the time sync callbacks, which read the local time
+    homeassistant::global_homeassistant_time->set_epoch_time(value.epoch_seconds);
   }
 }
 #endif
