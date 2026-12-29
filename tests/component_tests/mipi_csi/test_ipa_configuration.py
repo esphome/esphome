@@ -15,6 +15,7 @@ from esphome.components.mipi_csi.const import (
     CONF_SENSOR_DRIVER,
 )
 from esphome.components.mipi_csi.sensors import SENSORS
+from esphome.config import read_config
 import esphome.config_validation as cv
 from esphome.const import CONF_SENSOR, KEY_ESP32
 from esphome.core import CORE
@@ -158,6 +159,7 @@ mipi_csi:
 def test_ipa_validated_value(tmp_path: Path) -> None:
     """A preset stays a name, so the config hash does not depend on the install path."""
     CORE.config_path = tmp_path / "camera.yaml"
+    CORE.build_path = tmp_path / "build"
     local_file = tmp_path / "custom.json"
     local_file.write_text(json.dumps({"version": 1, "SC202CS": {}}), encoding="utf-8")
     for source, expected in (
@@ -223,6 +225,68 @@ def test_invalid_ipa_configuration(
     with pytest.raises(cv.Invalid, match=match) as error:
         _validate_ipa_configuration(config)
     assert error.value.path == [CONF_IPA_CONFIGURATION_FILE]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("sc202cs_calibrated", id="bundled_preset"),
+        pytest.param("custom.json", id="local_file"),
+    ],
+)
+def test_ipa_build_path_with_whitespace_rejected(tmp_path: Path, source: str) -> None:
+    """esp_ipa splits its JSON paths on spaces, so presets and local files both break."""
+    CORE.config_path = tmp_path / "camera.yaml"
+    CORE.build_path = tmp_path / "my builds" / "camera"
+    (tmp_path / "custom.json").write_text(
+        json.dumps({"version": 1, "SC202CS": {}}), encoding="utf-8"
+    )
+    config = {CONF_SENSOR: "SC202CS", CONF_IPA_CONFIGURATION_FILE: source}
+    with pytest.raises(cv.Invalid, match="contains whitespace") as error:
+        _validate_ipa_configuration(config)
+    assert error.value.path == [CONF_IPA_CONFIGURATION_FILE]
+    assert "build_path" in str(error.value)
+
+
+def test_ipa_build_path_with_whitespace_in_config_dir(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The default build directory sits under the configuration's own directory."""
+    config_dir = tmp_path / "my device"
+    config_dir.mkdir()
+    yaml = """\
+esphome:
+  name: p4-ipa-test
+
+esp32:
+  board: esp32-p4-evboard
+  framework:
+    type: esp-idf
+
+psram:
+
+i2c:
+  scl: GPIO8
+  sda: GPIO7
+
+mipi_csi:
+  name: Camera
+  sensor: SC202CS
+  sccb_frequency: 100kHz
+"""
+    plain = config_dir / "plain.yaml"
+    plain.write_text(yaml, encoding="utf-8")
+    CORE.config_path = plain
+    assert read_config({}) is not None, "without IPA the path does not matter"
+
+    CORE.reset()
+    with_ipa = config_dir / "camera.yaml"
+    with_ipa.write_text(
+        yaml + "  ipa_configuration_file: sc202cs_calibrated\n", encoding="utf-8"
+    )
+    CORE.config_path = with_ipa
+    assert read_config({}) is None
+    assert "contains whitespace" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("sensor", ["SC2356", "CUSTOM_SENSOR", "OV5647"])
