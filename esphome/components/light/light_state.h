@@ -117,6 +117,18 @@ class LightState : public EntityBase, public Component {
   /// a transition or flash runs.
   bool set_external_state(const LightColorValues &values);
 
+#ifdef USE_LIGHT_MOVE
+  /// The values shown now; differs from current_values during an addressable light's own transition.
+  LightColorValues get_shown_values();
+  /// The values the light is left at once the running transformer ends: a flash's are those it restores.
+  LightColorValues get_end_values() const;
+  /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values().
+  void perform_move(LightCall &call, const LightColorValues &start);
+  /// Freeze a running move's brightness where it is; does nothing when no move runs.
+  void stop_move();
+  bool is_moving() const { return this->moving_; }
+#endif
+
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
   /// Load state from preferences
@@ -396,7 +408,12 @@ class LightState : public EntityBase, public Component {
   void stop_effect_();
 #ifdef USE_LIGHT_BRIGHTNESS
   /// Internal method to start a transition to the target color with the given length.
+#ifdef USE_LIGHT_MOVE
+  /// `move` is a LightCall::MoveKind.
+  void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values, uint8_t move);
+#else
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values);
+#endif
 
   /// End the running transformer: keep a reusable one in transformer_ for the next transition, free others.
   void end_transformer_();
@@ -514,6 +531,9 @@ class LightState : public EntityBase, public Component {
   bool transformer_running_ : 1 {false};
 #endif
   bool called_ : 1 {false};  // see called_since_clear()
+#ifdef USE_LIGHT_MOVE
+  bool moving_ : 1 {false};
+#endif
   /// Whether this light persists its state to preferences at all.
   bool save_enabled_ : 1 {false};
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
