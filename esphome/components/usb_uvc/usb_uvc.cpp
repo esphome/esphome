@@ -24,6 +24,8 @@ static constexpr uint32_t OPEN_RETRY_MS = 2000;
 static constexpr uint8_t MAX_OPEN_ATTEMPTS = 3;
 static constexpr int NUMBER_OF_URBS = 3;
 static constexpr size_t MAX_LOGGED_FORMATS = 24;
+// Lines logged from a task wait in a small buffer until the main loop prints them; a long list would lose its end
+static constexpr uint32_t FORMAT_LOG_INTERVAL_MS = 25;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
 // A stream that delivers no frame asked for in this time is reported. Some cameras need 8 s for the first frame.
 static constexpr uint32_t STALL_TIMEOUT_MS = 12000;
@@ -204,10 +206,16 @@ void UVCCamera::log_formats_(uint8_t address, uint8_t index) {
   if (uvc_host_get_frame_list(address, index, reinterpret_cast<uvc_host_frame_info_t(*)[]>(this->formats_), &size) !=
       ESP_OK)
     return;
+  // The driver has just logged its own errors
+  vTaskDelay(pdMS_TO_TICKS(FORMAT_LOG_INTERVAL_MS));
   // The driver reports a camera with other IDs the same way as one without the format
   ESP_LOGD(TAG, "Camera %u at address %u is not %04X:%04X (0000 is any) with MJPEG %ux%u at %u fps; it offers:", index,
            address, this->vid_, this->pid_, this->width_, this->height_, this->framerate_);
+  if (size == 0) {
+    ESP_LOGD(TAG, "  no format that the driver knows");
+  }
   for (size_t i = 0; i < size; i++) {
+    vTaskDelay(pdMS_TO_TICKS(FORMAT_LOG_INTERVAL_MS));
     const auto &f = this->formats_[i];
     ESP_LOGD(TAG, "  %s %ux%u, default %.1f fps", LOG_STR_ARG(FormatStrings::get_log_str(f.format, 0)), f.h_res,
              f.v_res, f.default_interval != 0 ? 10000000.0f / static_cast<float>(f.default_interval) : 0.0f);
