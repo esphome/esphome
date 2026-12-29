@@ -733,6 +733,28 @@ def test_redacted_fails_closed(
         ),
         pytest.param(
             {
+                "entry.yaml": "substitutions:\n  window_key: 00112233445566778899aabbccddeeff\n"
+                "packages:\n  window: !include window.yaml\n",
+                "window.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n"
+                '    bindkey: "${window_key}"\n',
+            },
+            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            {"entry.yaml": "window_key: !secret 'sensor_bindkey'"},
+            id="lowercase_bind_key_substitution",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n"
+                "    bindkey: 00112233445566778899aabbccddeeff\n"
+                "text_sensor:\n  - platform: template\n"
+                "    name: 00112233445566778899aabbccddeeff\n",
+            },
+            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            {"entry.yaml": "name: !secret 'sensor_bindkey'"},
+            id="lowercase_bind_key_copy_elsewhere",
+        ),
+        pytest.param(
+            {
                 "entry.yaml": _SECRET_VAR,
                 "wifi.yaml": "password: ${pw}\n",
                 "secrets.yaml": _WIFI_SECRET,
