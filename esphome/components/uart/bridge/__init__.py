@@ -44,14 +44,15 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
-def bridged_peers(full: ConfigType, uart_id: str) -> list[ID]:
-    """The UARTs that a uart bridge connects to uart_id."""
+def bridged_peers(full: ConfigType, uart_id: ID) -> list[ID]:
+    """The UARTs that a uart bridge in the full config connects to uart_id."""
+    name = str(uart_id)
     return [
         bridge[other]
         for bridge in full.get(BRIDGE_DOMAIN) or []
         if bridge.get(CONF_PLATFORM) == "uart"
         for key, other in ((CONF_UART_ID, CONF_PEER_ID), (CONF_PEER_ID, CONF_UART_ID))
-        if str(bridge[key]) == uart_id
+        if str(bridge[key]) == name
     ]
 
 

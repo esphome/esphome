@@ -7,7 +7,7 @@ from esphome.components.tcp_uart import CONF_TCP_UART_ID
 from esphome.components.uart.bridge import CONF_PEER_ID, bridged_peers
 import esphome.config_validation as cv
 from esphome.const import CONF_DEBUG, CONF_ID, CONF_UART_ID
-from esphome.core import CORE
+from esphome.core import CORE, ID
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -82,7 +82,7 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
-def _bridged_wire_ms(full: ConfigType, link_id: str, byte_count: int) -> int:
+def _bridged_wire_ms(full: ConfigType, link_id: ID, byte_count: int) -> int:
     """Time byte_count bytes take on the slowest serial line bridged to this link, 0 without one."""
     return math.ceil(
         max(
@@ -95,7 +95,7 @@ def _bridged_wire_ms(full: ConfigType, link_id: str, byte_count: int) -> int:
     )
 
 
-def _reply_timeout_ms(full: ConfigType, link_id: str) -> int:
+def _reply_timeout_ms(full: ConfigType, link_id: ID) -> int:
     """Server: room for one transaction ahead of a forwarded request on a client hub, then its own.
 
     A bridge from this link to a serial line also waits for a whole request and a whole reply on that line.
@@ -122,12 +122,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add_global(uart.uart_ns.using)
         await uart.debug_to_code(debug, var)
     if server:
-        cg.add(
-            var.set_reply_timeout(_reply_timeout_ms(CORE.config, str(config[CONF_ID])))
-        )
+        cg.add(var.set_reply_timeout(_reply_timeout_ms(CORE.config, config[CONF_ID])))
         # The turnaround delay after a broadcast starts once a bridge has sent the whole broadcast.
         if wire_ms := _bridged_wire_ms(
-            CORE.config, str(config[CONF_ID]), MAX_RTU_FRAME_SIZE
+            CORE.config, config[CONF_ID], MAX_RTU_FRAME_SIZE
         ):
             cg.add(var.set_broadcast_line_time(BRIDGE_FRAME_GAP_MS + wire_ms))
         if units := modbus.server_addresses(CORE.config, str(config[CONF_ID])):

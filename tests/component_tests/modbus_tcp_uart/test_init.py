@@ -139,10 +139,10 @@ def test_reply_timeout_outlasts_two_transactions_on_a_client_hub() -> None:
         "modbus": [_client_hub("rtu", "pins"), _hub("tcp", "inbound", "server")],
     }
     # 1 s for the reply, plus 2 x (0.6 s + 2 s): the transaction ahead and this one
-    assert modbus_tcp_uart._reply_timeout_ms(full, "inbound") == 6200
+    assert modbus_tcp_uart._reply_timeout_ms(full, ID("inbound")) == 6200
     assert (
         modbus_tcp_uart._reply_timeout_ms(
-            {"modbus": [_hub("tcp", "inbound", "server")]}, "inbound"
+            {"modbus": [_hub("tcp", "inbound", "server")]}, ID("inbound")
         )
         == 1000
     )
@@ -160,9 +160,9 @@ def test_reply_timeout_skips_a_client_hub_on_a_client_link() -> None:
             _hub("tcp", "inbound", "server"),
         ],
     }
-    assert modbus_tcp_uart._reply_timeout_ms(full, "inbound") == 1000
+    assert modbus_tcp_uart._reply_timeout_ms(full, ID("inbound")) == 1000
     full["modbus"].append(_client_hub("rtu", "pins"))
-    assert modbus_tcp_uart._reply_timeout_ms(full, "inbound") == 6200
+    assert modbus_tcp_uart._reply_timeout_ms(full, ID("inbound")) == 6200
 
 
 def test_served_units_are_kept_in_flash(
