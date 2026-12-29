@@ -10,11 +10,15 @@ declare esphome_fork
 
 if bashio::config.has_value 'esphome_fork'; then
   esphome_fork=$(bashio::config 'esphome_fork')
-  # format: [username][/repository]:ref
+  # format: [username][/repository]:ref, or pull/NUMBER/head for a pull request on esphome/esphome
   if [[ "$esphome_fork" =~ ^(([^/]+)(/([^:]+))?:)?([^:/]+)$ ]]; then
     username="${BASH_REMATCH[2]:-esphome}"
     repository="${BASH_REMATCH[4]:-esphome}"
     ref="${BASH_REMATCH[5]}"
+  elif [[ "$esphome_fork" =~ ^pull/([0-9]+)/head$ ]]; then
+    username="esphome"
+    repository="esphome"
+    ref="pull/${BASH_REMATCH[1]}/head"
   else
     bashio::exit.nok "Invalid esphome_fork format: $esphome_fork"
   fi
@@ -22,7 +26,7 @@ if bashio::config.has_value 'esphome_fork'; then
   bashio::log.info "Checking forked ESPHome"
   dev_version=$(python3 -c "from esphome.const import __version__; print(__version__)")
   bashio::log.info "Downloading ESPHome from fork '${esphome_fork}' (${full_url})..."
-  curl -L -o /tmp/esphome.tar.gz "${full_url}" -qq ||
+  curl -fL -o /tmp/esphome.tar.gz "${full_url}" -qq ||
     bashio::exit.nok "Failed downloading ESPHome fork."
   bashio::log.info "Installing ESPHome from fork '${esphome_fork}' (${full_url})..."
   rm -rf /esphome || bashio::exit.nok "Failed to remove ESPHome."

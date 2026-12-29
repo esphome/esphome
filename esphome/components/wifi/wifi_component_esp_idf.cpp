@@ -222,6 +222,15 @@ void WiFiComponent::wifi_pre_setup_() {
   // This makes enable_on_boot:false genuinely skip the wifi DMA allocation.
 }
 
+static wifi_init_config_t wifi_init_config() {
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  if (global_preferences->nvs_handle == 0) {
+    ESP_LOGW(TAG, "starting wifi without nvs");
+    cfg.nvs_enable = false;
+  }
+  return cfg;
+}
+
 void WiFiComponent::wifi_lazy_init_() {
   if (this->wifi_initialized_)
     return;
@@ -257,6 +266,17 @@ void WiFiComponent::wifi_lazy_init_() {
   wifi_mode_t mode;
   if (esp_wifi_get_mode(&mode) == ESP_OK) {
     ESP_LOGD(TAG, "WiFi driver already started without STA netif; restarting to bind it");
+#ifdef USE_ESP32_HOSTED
+    // esp_wifi_get_mode() asks the co-processor, whose Wi-Fi keeps running when only this chip restarts. The
+    // host library refuses connect until this boot has called esp_wifi_init(); ESP-NOW or a self-retry already
+    // did, and a second call returns ESP_ERR_INVALID_STATE.
+    wifi_init_config_t cfg = wifi_init_config();
+    esp_err_t init_err = esp_wifi_init(&cfg);
+    if (init_err != ESP_OK && init_err != ESP_ERR_INVALID_STATE) {
+      ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(init_err));
+      return;
+    }
+#endif
     esp_err_t err = esp_wifi_stop();
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "esp_wifi_stop failed: %s", esp_err_to_name(err));
@@ -281,11 +301,7 @@ void WiFiComponent::wifi_lazy_init_() {
     return;
   }
 
-  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  if (global_preferences->nvs_handle == 0) {
-    ESP_LOGW(TAG, "starting wifi without nvs");
-    cfg.nvs_enable = false;
-  }
+  wifi_init_config_t cfg = wifi_init_config();
   esp_err_t err = esp_wifi_init(&cfg);
   if (err != ERR_OK) {
     ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(err));

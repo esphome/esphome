@@ -442,7 +442,7 @@ class CommandProtoMessage : public ProtoDecodableMessage {
 class HelloRequest final : public ProtoDecodableMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 1;
-  static constexpr uint8_t ESTIMATED_SIZE = 19;
+  static constexpr uint8_t ESTIMATED_SIZE = 23;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("hello_request"); }
 #endif
@@ -451,6 +451,9 @@ class HelloRequest final : public ProtoDecodableMessage {
   uint32_t api_version_minor{0};
 #ifdef USE_API_OUTGOING_CONNECTION
   bool outgoing_connection_target{false};
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+  uint32_t client_features{0};
 #endif
   void decode(const uint8_t *buffer, size_t length) {
     ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
@@ -3790,6 +3793,62 @@ class UpdateCommandRequest final : public CommandProtoMessage {
   const LogString *message_name() const override { return LOG_STR("update_command_request"); }
 #endif
   enums::UpdateCommand command{};
+  void decode(const uint8_t *buffer, size_t length) {
+    ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
+  }
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const char *dump_to(DumpBuffer &out) const override;
+#endif
+
+ protected:
+  static void decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar);
+};
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+class UpdateCheckRequest final : public ProtoMessage {
+ public:
+  static constexpr uint16_t MESSAGE_TYPE = 165;
+  static constexpr uint8_t ESTIMATED_SIZE = 33;
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const LogString *message_name() const override { return LOG_STR("update_check_request"); }
+#endif
+  uint32_t key{0};
+  StringRef manifest_url{nullptr, 0};  // null until set, encode only
+  ProgmemStringRef chip_family{};
+  bool want_summary{false};
+#ifdef USE_DEVICES
+  uint32_t device_id{0};
+#endif
+  uint32_t request_id{0};
+  static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
+  uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
+    return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
+  }
+  static uint32_t calc_size_msg(const void *self);
+  uint32_t calculate_size() const { return calc_size_msg(this); }
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const char *dump_to(DumpBuffer &out) const override;
+#endif
+
+ protected:
+};
+class UpdateCheckResultRequest final : public ProtoDecodableMessage {
+ public:
+  static constexpr uint16_t MESSAGE_TYPE = 166;
+  static constexpr uint8_t ESTIMATED_SIZE = 58;
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const LogString *message_name() const override { return LOG_STR("update_check_result_request"); }
+#endif
+  uint32_t key{0};
+  StringRef latest_version{};
+  StringRef title{};
+  StringRef release_url{};
+  StringRef release_summary{};
+#ifdef USE_DEVICES
+  uint32_t device_id{0};
+#endif
+  uint32_t request_id{0};
+  StringRef firmware_path{};
   void decode(const uint8_t *buffer, size_t length) {
     ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
   }
