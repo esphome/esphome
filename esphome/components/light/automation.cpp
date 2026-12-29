@@ -80,6 +80,30 @@ static void fold_rgb_dip(LightState *state, LightColorValues &values, bool dim) 
     values.set_brightness(values.get_brightness() * level);
 }
 
+// At the limit already: a running move of `kind` stops, as a move the other way must not go on. Otherwise there is
+// nothing to change unless a fade leads away from the limit, which the caller holds where it is, as a move light.stop
+// can end. Returns whether the caller goes on.
+static bool goes_on_at_limit(LightState *state, LightMoveKind kind, bool fade_leads_away) {
+  if (state->is_moving(kind)) {
+    state->stop_move();
+    return false;
+  }
+  return fade_leads_away;
+}
+
+// Hold the mode, white and RGB that a running transition shows, or the call goes on to its target and a stop jumps
+// there. The shown mode, or a hint of 0 or a compatible mode lets the call keep the transition's target mode.
+static void hold_shown_color(LightCall &call, const LightColorValues &shown) {
+  const ColorMode mode = shown.get_color_mode();
+  call.set_color_mode(mode);
+  if (mode & ColorCapability::WHITE)
+    call.set_white(shown.get_white());
+  if (mode & ColorCapability::RGB) {
+    call.set_color_brightness(shown.get_color_brightness())
+        .set_rgb(shown.get_red(), shown.get_green(), shown.get_blue());
+  }
+}
+
 void move_brightness(LightState *state, bool up, int32_t full_range_ms, float min_brightness, float max_brightness) {
   if (!state->get_traits().supports_color_capability(ColorCapability::BRIGHTNESS)) {
     ESP_LOGW(TAG, "'%s': light.move needs brightness control", LOG_STR_ARG(state->get_log_name()));
@@ -126,28 +150,20 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
   start.set_state(true);
   const float from = start.get_brightness();
   if (at_limit(from)) {
-    // Already at this limit: a move the other way must not go on
-    if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS)) {
-      state->stop_move();
+    // A color fade or a color temperature move at the limit goes on
+    if (!goes_on_at_limit(state, LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS,
+                          state->is_transitioning() && !(wants_on && at_limit(settled.get_brightness()))))
       return;
-    }
-    // Nothing to change, unless a fade leads away from the limit (a color fade or a color temperature move at the
-    // limit goes on)
-    if (!state->is_transitioning() || (wants_on && at_limit(settled.get_brightness())))
-      return;
-    // Hold a fade the other way where it is, as a move light.stop can end
     target = from;
   }
   auto call = state->make_call();
   // A timed move to 0% stays on until it gets there; an instant one turns off explicitly, which stops an effect
   call.set_state(full_range_ms > 0 || target > 0.0f);
   call.set_brightness(target);
-  // Hold what a running transition shows, or a stop jumps to its target; a move's channels keep the scale it started
-  // with
+  // A move's channels keep the scale it started with
   const ColorMode mode = start.get_color_mode();
   if (shown_on && state->is_transitioning()) {
-    // The shown mode, or a hint of 0 or a compatible mode lets the call keep the transition's target mode
-    call.set_color_mode(mode);
+    hold_shown_color(call, start);
     if ((mode & ColorCapability::COLOR_TEMPERATURE) || (mode & ColorCapability::COLD_WARM_WHITE)) {
       // The one the channels show: between two color temperatures the stored one is another
       auto traits = state->get_traits();
@@ -155,12 +171,6 @@ void move_brightness(LightState *state, bool up, int32_t full_range_ms, float mi
           state->get_shown_color_temperature(start, traits.get_min_mireds(), traits.get_max_mireds()));
       if (!(mode & ColorCapability::COLOR_TEMPERATURE))
         call.set_cold_white(start.get_cold_white() * white_scale).set_warm_white(start.get_warm_white() * white_scale);
-    }
-    if (mode & ColorCapability::WHITE)
-      call.set_white(start.get_white());
-    if (mode & ColorCapability::RGB) {
-      call.set_color_brightness(start.get_color_brightness())
-          .set_rgb(start.get_red(), start.get_green(), start.get_blue());
     }
   }
   // Saved when it ends or stops, so a reset on the way does not restore on at 0%
@@ -184,7 +194,7 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   auto traits = state->get_traits();
   const float min_mireds = traits.get_min_mireds();
   const float max_mireds = traits.get_max_mireds();
-  if (!std::isfinite(min_mireds) || !std::isfinite(max_mireds) || min_mireds <= 0.0f || max_mireds <= min_mireds) {
+  if (!(min_mireds > 0.0f && max_mireds > min_mireds)) {
     ESP_LOGW(TAG, "'%s': light.move needs 0 < min_mireds < max_mireds", LOG_STR_ARG(state->get_log_name()));
     return;
   }
@@ -201,20 +211,16 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   start.set_state(true);
   fold_rgb_dip(state, start, true);
   if (up ? from >= target : from <= target) {
-    if (state->is_moving(LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE)) {
-      state->stop_move();
-      return;
-    }
-    // Nothing to change, unless a fade or a flash leads to another color temperature
+    // A fade or a flash that leads to another color temperature goes on. Less than 1 mired is rounding; not a number
+    // changes nothing either
     const LightColorValues end = state->get_end_values();
     const ColorMode end_mode = end.get_color_mode();
-    if (!state->is_transitioning() ||
-        (!(end_mode & ColorCapability::COLOR_TEMPERATURE) && !(end_mode & ColorCapability::COLD_WARM_WHITE)))
+    if (!goes_on_at_limit(
+            state, LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE,
+            state->is_transitioning() &&
+                ((end_mode & ColorCapability::COLOR_TEMPERATURE) || (end_mode & ColorCapability::COLD_WARM_WHITE)) &&
+                std::fabs(state->get_shown_color_temperature(end, min_mireds, max_mireds) - from) >= 1.0f))
       return;
-    // Less than 1 mired is rounding; not a number changes nothing either
-    if (!(std::fabs(state->get_shown_color_temperature(end, min_mireds, max_mireds) - from) >= 1.0f))
-      return;
-    // Hold it where it is, as a move light.stop can end
     target = from;
   }
   auto call = state->make_call();
@@ -223,16 +229,8 @@ void move_color_temperature(LightState *state, bool up, int32_t full_range_ms) {
   call.set_state(true).set_brightness(start.get_brightness()).set_color_temperature(target);
   // A running change of white or of the color would go on to its target through the call, which inherits it: hold what
   // is shown
-  if (state->is_transitioning()) {
-    // The shown mode, or a compatible one lets the call keep the transition's target mode
-    call.set_color_mode(mode);
-    if (mode & ColorCapability::WHITE)
-      call.set_white(start.get_white());
-    if (mode & ColorCapability::RGB) {
-      call.set_color_brightness(start.get_color_brightness())
-          .set_rgb(start.get_red(), start.get_green(), start.get_blue());
-    }
-  }
+  if (state->is_transitioning())
+    hold_shown_color(call, start);
   // Channels set directly, below full, keep their scale (LightState::follow_color_temperature_() does on the way), so
   // the target has it too: the settled one of remote_values, not the shown, which dips halfway through a transition.
   // Dark channels stay dark. Channels of a color temperature are at full: nothing to set. A change to another mode

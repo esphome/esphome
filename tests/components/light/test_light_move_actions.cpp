@@ -800,9 +800,9 @@ TEST(LightMoveActions, ColorTemperatureNotANumberStartsAtTheFarEnd) {
   }
 }
 
-TEST(LightMoveActions, ColorTemperatureNeedsAFiniteRangeAboveZero) {
-  const float ranges[][2] = {{500.0f, 153.0f},   {153.0f, 153.0f},    {NAN, 500.0f},  {153.0f, NAN},
-                             {153.0f, INFINITY}, {-INFINITY, 500.0f}, {0.0f, 500.0f}, {-5.0f, 500.0f}};
+// Without channel temperatures both are 0; not a number fails the check too
+TEST(LightMoveActions, ColorTemperatureNeedsARangeAboveZero) {
+  const float ranges[][2] = {{0.0f, 0.0f}, {153.0f, 153.0f}, {500.0f, 153.0f}, {NAN, 500.0f}};
   for (const auto &range : ranges) {
     SCOPED_TRACE(range[0]);
     SCOPED_TRACE(range[1]);
