@@ -203,7 +203,10 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   // Confirm now, before anything is written or unloaded: nothing confirms after the unload (see
   // partitions_unloaded()), so this keeps the app confirmed if the update fails after that point. On success,
   // esp_ota_set_boot_partition() leaves the selected slot pending until it boots and is confirmed again.
-  confirm_running_app();
+  if (!confirm_running_app()) {
+    ESP_LOGE(TAG, "Cannot confirm the running app; partition table not changed");
+    return OTA_RESPONSE_ERROR_PARTITION_TABLE_UPDATE;
+  }
 #endif
 
   // ERROR severity so the warning shows up in default log filters; any failure past this point
@@ -375,14 +378,26 @@ const esp_partition_t *get_running_app_partition() {
 }
 
 #ifdef USE_OTA_ROLLBACK
-void confirm_running_app() {
+bool confirm_running_app() {
+  // A table update unloads only after its own confirmation succeeded
   if (s_partitions_unloaded) {
-    return;
+    return true;
   }
   const esp_partition_t *running = get_running_app_partition();
-  if (running != nullptr && running == esp_ota_get_boot_partition()) {
-    esp_ota_mark_app_valid_cancel_rollback();
+  if (running == nullptr || running != esp_ota_get_boot_partition()) {
+    return true;
   }
+  esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+  if (err == ESP_OK) {
+    return true;
+  }
+  // Also fails when there is nothing to confirm, such as a factory app or blank otadata
+  esp_ota_img_states_t state;
+  if (esp_ota_get_state_partition(running, &state) != ESP_OK || state != ESP_OTA_IMG_PENDING_VERIFY) {
+    return true;
+  }
+  ESP_LOGW(TAG, "Confirming the running app failed (err=0x%X)", err);
+  return false;
 }
 #endif
 
