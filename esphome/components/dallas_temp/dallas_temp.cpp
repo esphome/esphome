@@ -142,23 +142,6 @@ bool DallasTemperatureSensor::configure_() {
     return true;
   }
 
-  uint8_t res;
-  switch (this->resolution_) {
-    case 12:
-      res = 0x7F;
-      break;
-    case 11:
-      res = 0x5F;
-      break;
-    case 10:
-      res = 0x3F;
-      break;
-    case 9:
-    default:
-      res = 0x1F;
-      break;
-  }
-
   // Only the resolution bits, the other ones differ between models
   if (this->sensor_resolution_() != this->resolution_) {
     if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
@@ -167,7 +150,7 @@ bool DallasTemperatureSensor::configure_() {
     }
     this->bus_->write8(this->scratch_pad_[2]);  // high alarm temp
     this->bus_->write8(this->scratch_pad_[3]);  // low alarm temp
-    this->bus_->write8(res);
+    this->bus_->write8(0x1F | ((this->resolution_ - 9) << 5));
 
     // Only once per boot, the EEPROM would wear out if the sensor loses its resolution again and again
     this->store_pending_ = this->copy_started_ms_ == 0;
@@ -237,20 +220,7 @@ float DallasTemperatureSensor::get_temp_c_() {
     ESP_LOGD(TAG, "dropping invalid reading 0x07FF");
     return NAN;
   }
-  switch (this->sensor_resolution_()) {
-    case 9:
-      temp &= 0xfff8;
-      break;
-    case 10:
-      temp &= 0xfffc;
-      break;
-    case 11:
-      temp &= 0xfffe;
-      break;
-    case 12:
-    default:
-      break;
-  }
+  temp &= ~((1 << (12 - this->sensor_resolution_())) - 1);
   // undocumented test for powerup measurement of 85
   // https://github.com/cpetrich/counterfeit_DS18B20#solution-to-the-85-c-problem
   if ((this->address_ & 0xff) == DALLAS_MODEL_DS18B20) {

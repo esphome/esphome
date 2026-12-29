@@ -324,6 +324,33 @@ TEST_F(LateSensor, LowerResolutionAfterThePowerWasLostStillGivesAValue) {
   EXPECT_EQ(this->a_.config, 0x3F);
 }
 
+struct ResolutionCase {
+  uint8_t resolution;
+  uint8_t config;
+  float celsius;  ///< 0x0AF with the undefined low bits cleared
+};
+
+class ResolutionBits : public LateSensor, public ::testing::WithParamInterface<ResolutionCase> {};
+
+TEST_P(ResolutionBits, WritesTheConfigurationAndClearsTheUndefinedBits) {
+  const auto &param = GetParam();
+  this->a_.present = true;
+  this->a_.raw = 0x0AF;
+  TestSensor sensor(this->bus_, param.resolution);
+  this->boot_({&sensor});
+  EXPECT_EQ(this->a_.config, param.config);
+  sensor.sensor.update();
+  for (const uint32_t wait : {EEPROM_WAIT_MS, WAIT_12_BIT_MS}) {
+    delay(wait);
+    App.scheduler.call(millis());
+  }
+  EXPECT_FLOAT_EQ(sensor.sensor.state, param.celsius);
+}
+
+INSTANTIATE_TEST_SUITE_P(LateSensor, ResolutionBits,
+                         ::testing::Values(ResolutionCase{9, 0x1F, 10.5f}, ResolutionCase{10, 0x3F, 10.75f},
+                                           ResolutionCase{11, 0x5F, 10.875f}, ResolutionCase{12, 0x7F, 10.9375f}));
+
 // The EEPROM wears out
 TEST_F(LateSensor, ResolutionIsStoredOnlyOnceIfItIsLostAgainAndAgain) {
   this->a_.present = true;
