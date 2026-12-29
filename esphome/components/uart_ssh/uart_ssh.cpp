@@ -360,7 +360,9 @@ void UartSsh::run_session_() {
   const char *user = wolfSSH_GetUsername(this->ssh_);
   snprintf(this->user_, sizeof(this->user_), "%s", user != nullptr ? user : "");
   this->task_open_ = true;
+#if !CONFIG_FREERTOS_UNICORE
   vTaskPrioritySet(nullptr, SESSION_TASK_PRIORITY);
+#endif
   // Short slices, so UART output does not wait long behind a read that has nothing to take.
   timeval slice{0, static_cast<suseconds_t>(SESSION_WAIT_SLICE_MS * 1000)};
   int yes = 1;
