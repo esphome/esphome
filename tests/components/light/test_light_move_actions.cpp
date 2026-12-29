@@ -820,6 +820,33 @@ TEST(LightMoveActions, BrightnessMoveOverAColorTemperatureTransitionKeepsLitRgb)
   }
 }
 
+// With RGB lit, a move over a white fade brings the white channels back to full on its way: light.stop holds them
+// where they are shown, as it does the brightness
+TEST(LightMoveActions, StopOfAMoveOverAWhiteFadeWithLitRgbKeepsTheWhiteShown) {
+  for (const bool up : {true, false}) {
+    SCOPED_TRACE(up);
+    ColdWarmWhiteOutput output(ColorMode::RGB_COLD_WARM_WHITE);
+    LightState state(&output);
+    start_white_fade_with_lit_rgb(state, 0.5f);
+    delay(500);
+    state.loop();
+    ASSERT_TRUE(state.is_transitioning());
+    ASSERT_LT(std::max(state.current_values.get_cold_white(), state.current_values.get_warm_white()), 0.9f);
+
+    move_brightness(&state, up, 4000, 0.01f, 1.0f);
+    for (int i = 0; i < 5; i++)
+      wait_a_little(state);
+    ASSERT_TRUE(state.is_moving());
+    const float cold = output.cold;
+    const float warm = output.warm;
+    state.stop_move();
+    state.loop();
+    EXPECT_FALSE(state.is_transitioning());
+    EXPECT_NEAR(output.cold, cold, 0.01f);
+    EXPECT_NEAR(output.warm, warm, 0.01f);
+  }
+}
+
 // ---- Triggers ----
 
 TEST(LightMoveActions, TriggersFromOffAreOnTurnOnAndOnStateOnce) {

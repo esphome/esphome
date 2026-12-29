@@ -270,10 +270,16 @@ void LightState::perform_move(LightCall &call, const LightColorValues &start) {
 void LightState::stop_move() {
   if (!this->moving_)
     return;
-  // Only the brightness is replayed: a call would renormalise mid-transition RGB
-  const float brightness = this->get_shown_values().get_brightness();
+  // Not RGB, which a call would renormalise mid-transition
+  const LightColorValues shown = this->get_shown_values();
+  const float brightness = shown.get_brightness();
   // Brightness 0 is set too, or the light turns on later at the move's target
-  this->make_call().set_transition_length(0).set_state(brightness > 0.0f).set_brightness(brightness).perform();
+  auto call = this->make_call();
+  call.set_transition_length(0).set_state(brightness > 0.0f).set_brightness(brightness);
+  // With RGB lit, the move brings the white channels back to full on its way
+  if (shown.get_color_mode() & ColorCapability::COLD_WARM_WHITE)
+    call.set_cold_white(shown.get_cold_white()).set_warm_white(shown.get_warm_white());
+  call.perform();
 }
 #endif
 
