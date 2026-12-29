@@ -23,13 +23,13 @@ ESPNOW = "espnow:\n  channel: 1\n"
 def test_every_wifi_chip_is_listed() -> None:
     """A chip that is left out would silently keep the table in RAM."""
     chips = {variant for variant in VARIANTS if variant_has_wifi(variant)}
-    assert all(set(hashes) == chips for hashes in esp32_wifi.TESTED_LIBRARIES.values())
+    assert all(set(hashes) == chips for hashes in esp32_wifi.CHECKED_LIBRARIES.values())
 
 
-def test_recommended_idf_is_tested() -> None:
+def test_recommended_idf_is_listed() -> None:
     """A change of the recommended ESP-IDF version needs a test of the settings table on boards."""
     assert (
-        ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"] in esp32_wifi.TESTED_LIBRARIES
+        ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"] in esp32_wifi.CHECKED_LIBRARIES
     )
 
 
@@ -87,7 +87,7 @@ def test_table_used(
     assert all(f'"{script.as_posix()}"' in block for block in blocks)
     # The library of another ESP-IDF source with the same version number is refused
     library = (
-        esp32_wifi.TESTED_LIBRARIES[cv.Version(6, 1, 1)][variant.upper()]
+        esp32_wifi.CHECKED_LIBRARIES[cv.Version(6, 1, 1)][variant.upper()]
         if used
         else ""
     )

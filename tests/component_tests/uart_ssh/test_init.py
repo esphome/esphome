@@ -245,7 +245,8 @@ def test_generates_setup_code(
     assert "console_ssh->set_host_key_hash(" in main_cpp
     assert "console_ssh->set_host_key_text_sensor(ssh_host_key);" in main_cpp
     # The library is set up once, for both entries.
-    assert len(CORE.data[KEY_ESP32][KEY_SRC_CMAKE]) == 1
+    blocks = CORE.data[KEY_ESP32][KEY_SRC_CMAKE]
+    assert sum("esphome_wolfssl_lib" in block for block in blocks) == 1
     # Each library builds from its release tag, through its own component set to that checkout.
     refs = {
         call.kwargs["url"]: call.kwargs["ref"] for call in wolf_checkouts.call_args_list

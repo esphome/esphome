@@ -27,8 +27,8 @@ DOMAIN = "esp32_wifi"
 
 # SHA-256 of libnet80211.a for each ESP-IDF version and chip. The driver must never write to its settings table once that
 # is in flash, and nothing checks this later. So add a version only after a look at every store in the driver functions
-# that use the table, and a test on boards.
-TESTED_LIBRARIES = {
+# that use the table, and a test on a RISC-V and an Xtensa board.
+CHECKED_LIBRARIES = {
     cv.Version(6, 1, 1): {
         VARIANT_ESP32: "8a991d7240eaf03f6025030cff97693b750ad2c4d741750f95aa3d865b5d1e7c",
         VARIANT_ESP32C2: "61515b96a55e57bf50e3998961d6bc606e64d4d4545d9c5c8e1fa4e8cb3aaaff",
@@ -87,7 +87,7 @@ endif()
 
 def _use_flash_nvs_table() -> None:
     """Let the Wi-Fi driver read its settings table of more than 4 kB from flash instead of keeping it in RAM."""
-    library = TESTED_LIBRARIES.get(idf_version(), {}).get(get_esp32_variant())
+    library = CHECKED_LIBRARIES.get(idf_version(), {}).get(get_esp32_variant())
     if not CORE.using_toolchain_esp_idf or library is None:
         return
     script = Path(__file__).parent / "make_nvs_table.py"
