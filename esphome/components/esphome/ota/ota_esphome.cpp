@@ -121,10 +121,6 @@ void ESPHomeOTAComponent::setup() {
   // no wakes fire and loop() falls back to the self-disable safety net.
   esphome_fast_select_set_ota_listener_sock(esphome_lwip_get_sock(this->server_.get_fd()));
 #endif
-
-#ifdef USE_OTA_PARTITIONS
-  ota::get_running_app_position(this->running_app_offset_, this->running_app_size_);
-#endif
 }
 
 void ESPHomeOTAComponent::dump_config() {
@@ -157,12 +153,15 @@ void ESPHomeOTAComponent::dump_config() {
   }
 #endif
 #ifdef USE_OTA_PARTITIONS
+  uint32_t running_app_offset;
+  size_t running_app_size;
+  ota::get_running_app_position(running_app_offset, running_app_size);
   ESP_LOGCONFIG(TAG,
                 "  Partition access allowed\n"
                 "  Running app:\n"
                 "    Partition address: 0x%" PRIX32 "\n"
                 "    Used size: %zu bytes (0x%zX)",
-                this->running_app_offset_, this->running_app_size_, this->running_app_size_);
+                running_app_offset, running_app_size, running_app_size);
 
 #ifdef USE_ESP32
   ESP_LOGCONFIG(TAG,
