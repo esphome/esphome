@@ -419,14 +419,18 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
   using esphome::wifi::s_sta_join;
   using esphome::wifi::StaJoin;
   const uint32_t before = cyw43_state.wifi_join_state;
+  // begin() left the old AP just before the join, and the end of that link can be reported later. Until the new
+  // AP has answered, these events are about the old link and must not touch the new join.
+  const bool unanswered = s_sta_join == StaJoin::STA_JOIN_STARTED && before == JOIN_STATE_ACTIVE;
+  if (unanswered && (ev->event_type == CYW43_EV_PSK_SUP || ev->event_type == CYW43_EV_DEAUTH_IND))
+    return;
   __real_cyw43_cb_process_async_event(cb_data, ev);
-  if (ev->event_type == CYW43_EV_DISASSOC && s_sta_join == StaJoin::STA_JOIN_STARTED && before == JOIN_STATE_ACTIVE) {
-    // begin() left the old AP and the new join has had no answer yet, so this is the old link's end. The
-    // driver has just cleared the new join's state for it.
+  const uint32_t state = cyw43_state.wifi_join_state;
+  if (unanswered && (state & JOIN_STATE_KIND_MASK) == 0) {
+    // Link down or disassociated; a join that fails has a kind of its own
     cyw43_state.wifi_join_state = JOIN_STATE_ACTIVE;
     return;
   }
-  const uint32_t state = cyw43_state.wifi_join_state;
   if (cyw43_state.pend_rejoin) {
     // The driver is about to join again on its own
     s_sta_join = StaJoin::STA_JOIN_STARTED;
