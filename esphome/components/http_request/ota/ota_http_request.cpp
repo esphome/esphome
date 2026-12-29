@@ -42,7 +42,11 @@ void OtaHttpRequestComponent::set_url(const std::string &url) {
   this->get_request_().url = url;
 }
 
+#ifdef USE_OTA_DELTA
+void OtaHttpRequestComponent::flash(std::string delta_url, std::string delta_md5) {
+#else
 void OtaHttpRequestComponent::flash() {
+#endif
 #ifdef USE_OTA_STATE_LISTENER
   const bool started = std::exchange(this->started_, false);
 #endif
@@ -63,15 +67,12 @@ void OtaHttpRequestComponent::flash() {
 
 #ifdef USE_OTA_DELTA
   uint8_t ota_status = ota::OTA_RESPONSE_ERROR_UNKNOWN;
-  if (!this->request_->delta_url.empty() && this->validate_url_(this->request_->delta_url)) {
-    ota_status = this->do_ota_(true);
+  if (!delta_url.empty() && this->validate_url_(delta_url)) {
+    ota_status = this->do_ota_(&delta_url, &delta_md5);
     if (ota_status != ota::OTA_RESPONSE_OK) {
       ESP_LOGW(TAG, "Delta update failed (%u): downloading the full image", ota_status);
     }
   }
-  // Swapped with empty strings to free their buffers
-  std::string().swap(this->request_->delta_url);
-  std::string().swap(this->request_->delta_md5);
   if (ota_status != ota::OTA_RESPONSE_OK)
     ota_status = this->do_ota_();
 #else
@@ -107,7 +108,7 @@ void OtaHttpRequestComponent::cleanup_(ota::OTABackendPtr backend, const std::sh
 };
 
 #ifdef USE_OTA_DELTA
-uint8_t OtaHttpRequestComponent::do_ota_(bool delta) {
+uint8_t OtaHttpRequestComponent::do_ota_(const std::string *delta_url, const std::string *delta_md5) {
 #else
 uint8_t OtaHttpRequestComponent::do_ota_() {
 #endif
@@ -125,8 +126,9 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   ESP_LOGD(TAG, "MD5 expected: %s", this->request_->md5_expected.c_str());
 
 #ifdef USE_OTA_DELTA
-  const std::string &url = delta ? this->request_->delta_url : this->request_->url;
-  const std::string &download_md5 = delta ? this->request_->delta_md5 : this->request_->md5_expected;
+  const bool delta = delta_url != nullptr;
+  const std::string &url = delta ? *delta_url : this->request_->url;
+  const std::string &download_md5 = delta ? *delta_md5 : this->request_->md5_expected;
   if (delta && (download_md5.size() != MD5_SIZE || this->request_->md5_expected.size() != MD5_SIZE)) {
     return OTA_MD5_INVALID;
   }
@@ -140,7 +142,7 @@ uint8_t OtaHttpRequestComponent::do_ota_() {
   }
   ESP_LOGVV(TAG, "url_with_auth: %s", url_with_auth.c_str());
 #ifdef USE_OTA_DELTA
-  ESP_LOGI(TAG, "Connecting to: %s", url.c_str());
+  ESP_LOGI(TAG, "Connecting to: %s%s", url.c_str(), delta ? LOG_STR_LITERAL(" (patch)") : LOG_STR_LITERAL(""));
 #else
   ESP_LOGI(TAG, "Connecting to: %s", this->request_->url.c_str());
 #endif

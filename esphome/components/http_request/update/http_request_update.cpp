@@ -447,12 +447,10 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     this->ota_parent_->set_md5(std::move(this->update_info_.md5));
     this->ota_parent_->set_url(this->update_info_.firmware_url);
 #ifdef USE_OTA_DELTA
-    if (!delta_url.empty()) {
-      ESP_LOGI(TAG, "A patch for the running firmware is available: %s", delta_url.c_str());
-    }
-    this->ota_parent_->set_delta(std::move(delta_url), std::move(delta_md5));
-#endif
+    this->ota_parent_->flash(std::move(delta_url), std::move(delta_md5));
+#else
     this->ota_parent_->flash();
+#endif
     return;
   }
   // A failed fetch, or nothing newer: the entity shows the error and the state before the install, or its real

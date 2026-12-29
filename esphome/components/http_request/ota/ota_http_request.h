@@ -47,18 +47,16 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
   void set_password(const std::string &password);
   void set_url(const std::string &url);
   void set_username(const std::string &username);
-#ifdef USE_OTA_DELTA
-  void set_delta(std::string url, std::string md5) {
-    Request &request = this->get_request_();
-    request.delta_url = std::move(url);
-    request.delta_md5 = std::move(md5);
-  }
-#endif
 
   std::string md5_computed() { return this->request_ != nullptr ? this->request_->md5_computed : std::string(); }
   std::string md5_expected() { return this->request_ != nullptr ? this->request_->md5_expected : std::string(); }
 
+#ifdef USE_OTA_DELTA
+  /// Tries the patch at delta_url (MD5 delta_md5) first when given, then the full image.
+  void flash(std::string delta_url = {}, std::string delta_md5 = {});
+#else
   void flash();
+#endif
   /// Tells the OTA listeners an update starts, so they free memory before the caller fetches what the flash needs;
   /// flash() then does not tell them again. False, telling no one, while another update begun this way has not ended.
   bool begin_flash() {
@@ -88,17 +86,14 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
     std::string password;
     std::string username;
     std::string url;
-#ifdef USE_OTA_DELTA
-    std::string delta_url;
-    std::string delta_md5;
-#endif
   };
   Request &get_request_();
 
   void cleanup_(ota::OTABackendPtr backend, const std::shared_ptr<HttpContainer> &container, bool abort_backend);
   // Only reached from flash(), which returns early while request_ is null
 #ifdef USE_OTA_DELTA
-  uint8_t do_ota_(bool delta = false);
+  // Downloads the patch at delta_url when given, else the full image
+  uint8_t do_ota_(const std::string *delta_url = nullptr, const std::string *delta_md5 = nullptr);
 #else
   uint8_t do_ota_();
 #endif
