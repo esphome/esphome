@@ -11,16 +11,16 @@ light::LightTraits HomematicIPLight::get_traits() {
 }
 
 void HomematicIPLight::update_state(light::LightState * /*state*/) {
-  // The first call only sets the state at the start, which must not switch the relay
-  this->has_command_ = std::exchange(this->is_set_up_, true);
+  // The first call after setup_state() only sets the state at the start, which must not switch the relay
+  this->has_command_ = std::exchange(this->is_set_up_, this->state_ != nullptr);
 }
 
 void HomematicIPLight::write_state(light::LightState *state) {
   if (!this->has_command_)
     return;
-  bool is_on;
-  state->current_values_as_binary(&is_on);
-  set_relay(this->device_, is_on);
+  float brightness;  // The state stays on while a flash turns the light off
+  state->current_values_as_brightness(&brightness);
+  set_relay(this->device_, brightness != 0.0f);
 }
 
 bool HomematicIPLight::on_status(const Status &status) {
