@@ -54,7 +54,7 @@ class Device final {
   uint8_t command_channel() const { return this->channel_ + 1; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
-    this->failures_ = 0;  // Those were of the command before
+    this->failures_ = 0;  // A new command gets all attempts
     this->retry_.reset();
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);

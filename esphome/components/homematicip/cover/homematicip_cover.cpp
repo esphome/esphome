@@ -8,7 +8,7 @@ static constexpr uint8_t COMMAND_STOP = 3;
 static constexpr uint8_t COMMAND_SET_LEVELS = 0x86;
 static constexpr uint8_t PARAMETER_LEVEL = 8;
 static constexpr uint8_t LEVEL_OPEN = 200;      // In steps of 0.5 %
-static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // While the device measures how long it takes to move
+static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // While the shutter first opens to calibrate
 
 // The level, that of the slats, and flags
 static constexpr uint8_t VALUE_TYPE_SHUTTER = 21;
@@ -23,7 +23,7 @@ cover::CoverTraits HomematicIPCover::get_traits() {
 }
 
 void HomematicIPCover::control(const cover::CoverCall &call) {
-  // Published when the device reports it
+  // Publishes nothing, as the device reports what it does
   const uint8_t channel = this->device_->command_channel();
   if (call.get_stop()) {
     this->device_->send_command({COMMAND_STOP, channel});
@@ -47,8 +47,8 @@ bool HomematicIPCover::on_status(const Status &status) {
     return false;
   if (status.command[0] == COMMAND_CALIBRATE)  // Then only the state channel shows that it moves
     return value.empty() ? !status.message.empty() : (value[2] & IS_MOVING) == 0;
-  // Its answer has only the other channel, with the target before the command and maybe the old direction. It says that
-  // the shutter moves even if it is there already.
+  // The answer to a move or a stop has only this channel, with the old target and maybe the old direction. So only the
+  // moving flag counts, which is also set after a move to where the shutter already is.
   const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
   if (target.empty())  // Then it does not confirm the command either
     return !status.message.empty();
