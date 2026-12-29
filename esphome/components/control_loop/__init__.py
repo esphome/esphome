@@ -84,12 +84,11 @@ def _not_boolean(value: object) -> object:
 output_percentage = cv.All(_not_boolean, cv.percentage)
 
 
-def _failure_output(value: object) -> float | str:
-    if isinstance(value, str) and value.strip().lower() == HOLD:
-        return HOLD
-    if isinstance(value, bool):
-        raise cv.Invalid(f"Expected a percentage such as 0% or 100%, or '{HOLD}'")
-    return output_percentage(value)
+failure_output = cv.Any(
+    cv.one_of(HOLD, lower=True),
+    output_percentage,
+    msg=f"Expected a percentage such as 0% or 100%, or '{HOLD}'",
+)
 
 
 def validate_control_loop(config: ConfigType) -> ConfigType:
@@ -107,7 +106,7 @@ CONTROL_LOOP_SCHEMA = cv.Schema(
         cv.Required(CONF_OUTPUT): cv.use_id(output.FloatOutput),
         cv.Optional(CONF_MIN_OUTPUT, default=0.0): output_percentage,
         cv.Optional(CONF_MAX_OUTPUT, default=1.0): output_percentage,
-        cv.Required(CONF_FAILURE_OUTPUT): _failure_output,
+        cv.Required(CONF_FAILURE_OUTPUT): failure_output,
         cv.Optional(CONF_INITIAL_OUTPUT): output_percentage,
         cv.Optional(CONF_SENSOR_TIMEOUT): _period_ms("Timeout"),
         # No "never": the loop steps on its own interval.
