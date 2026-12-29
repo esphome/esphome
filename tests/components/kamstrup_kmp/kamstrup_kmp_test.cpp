@@ -24,6 +24,13 @@ TEST(KamstrupHeatEnergy, MeterUnitIsConvertedToSensorUnit) {
   EXPECT_FLOAT_EQ(convert_heat_energy(2.0f, KMP_GJ_X10, StringRef("GJ")), 20.0f);
 }
 
+TEST(KamstrupHeatEnergy, CaloriesUseTheHomeAssistantSpelling) {
+  EXPECT_FLOAT_EQ(convert_heat_energy(4.184f, KMP_GJ, StringRef("cal")), 1e9f);
+  EXPECT_FLOAT_EQ(convert_heat_energy(4.184f, KMP_GJ, StringRef("kcal")), 1e6f);
+  EXPECT_FLOAT_EQ(convert_heat_energy(4.184f, KMP_GJ, StringRef("Mcal")), 1e3f);
+  EXPECT_FLOAT_EQ(convert_heat_energy(4.184f, KMP_GJ, StringRef("Gcal")), 1.0f);
+}
+
 TEST(KamstrupHeatEnergy, UnknownUnitKeepsRawValue) {
   EXPECT_FLOAT_EQ(convert_heat_energy(12.345f, 0, StringRef("GJ")), 12.345f);
   EXPECT_FLOAT_EQ(convert_heat_energy(12.345f, KMP_M3, StringRef("GJ")), 12.345f);

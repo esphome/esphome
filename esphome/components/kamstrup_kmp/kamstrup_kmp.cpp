@@ -9,7 +9,7 @@ namespace esphome::kamstrup_kmp {
 ESPHOME_LOG_TAG(TAG, "kamstrup_kmp");
 
 // KMP units indexed by unit code; the empty first entry doubles as the fallback for unknown codes
-PROGMEM_STRING_TABLE(KmpUnits, "", "Wh", "kWh", "MWh", "GWh", "J", "kJ", "MJ", "GJ", "Cal", "kCal", "Mcal", "Gcal",
+PROGMEM_STRING_TABLE(KmpUnits, "", "Wh", "kWh", "MWh", "GWh", "J", "kJ", "MJ", "GJ", "cal", "kcal", "Mcal", "Gcal",
                      "varh", "kvarh", "Mvarh", "Gvarh", "VAh", "kVAh", "MVAh", "GVAh", "kW", "kW", "MW", "GW", "kvar",
                      "kvar", "Mvar", "Gvar", "VA", "kVA", "MVA", "GVA", "V", "A", "kV", "kA", "C", "K", "l", "m3",
                      "l/h", "m3/h", "m3xC", "ton", "ton/h", "h", "hh:mm:ss", "yy:mm:dd", "yyyy:mm:dd", "mm:dd", "",
@@ -35,9 +35,9 @@ static float energy_unit_joules(int16_t unit_idx) {
       return 1e6f;
     case 8:  // GJ
       return 1e9f;
-    case 9:  // Cal
+    case 9:  // cal
       return 4.184f;
-    case 10:  // kCal
+    case 10:  // kcal
       return 4.184e3f;
     case 11:  // Mcal
       return 4.184e6f;
