@@ -42,8 +42,13 @@ static void leave_sta() {
 
 // The radio drops a join that starts before it has reported the old link as down, and a scan holds that report back.
 static bool is_sta_leaving() {
-  return s_sta_join == StaJoin::STA_JOIN_LEAVING && s_sta_link_up &&
-         App.get_loop_component_start_time() - s_leave_started <= LEAVE_TIMEOUT_MS;
+  if (s_sta_join != StaJoin::STA_JOIN_LEAVING || !s_sta_link_up)
+    return false;
+  if (App.get_loop_component_start_time() - s_leave_started <= LEAVE_TIMEOUT_MS)
+    return true;
+  ESP_LOGD(TAG, "Link still up after leaving, going on anyway");
+  s_sta_link_up = false;
+  return false;
 }
 
 // Check if STA is fully connected (WiFi joined + has IP address).
@@ -359,9 +364,6 @@ bool WiFiComponent::wifi_loop_() {
   }
 
   if (s_pending_join != nullptr && !is_sta_leaving()) {
-    if (s_sta_link_up) {
-      ESP_LOGD(TAG, "Link still up after leaving, joining anyway");
-    }
     this->action_started_ = App.get_loop_component_start_time();  // the join gets its whole timeout
     const auto ap = std::move(s_pending_join);
     // check_connecting_finished() reports a refused join
