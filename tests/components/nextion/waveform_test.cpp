@@ -141,25 +141,23 @@ TEST_F(NextionWaveform, AddtIsSentOnceAndDroppedAfter5s) {
   EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 1u);
 }
 
-// The addt can wait in the display's buffer behind commands it is still answering, so it is dropped only once the
-// display has also answered nothing for 1 s
-TEST_F(NextionWaveform, AddtWaitsWhileDisplayAnswersEarlierCommands) {
+// The display still answers commands sent before the addt. The addt waits for its 0xFE no longer than 5 s anyway.
+TEST_F(NextionWaveform, AddtWaitsAtMost5sWhileDisplayAnswersEarlierCommands) {
   this->waveform_.add_value(20);
   this->loop_at_(2000);
   this->nextion_.send_command("page 1");
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->nextion_.send_command("vis b0,1");
 
-  // The display answers "page 1" at 6800 ms, so the addt still waits at 7790 ms, 5.79 s after it went out
+  // The display answers "page 1" at 6800 ms, and the addt still waits at 6990 ms
   this->uart_.send_success_answer();
   this->loop_at_(6800);
-  this->loop_at_(7780);
-  this->loop_at_(7790);
+  this->loop_at_(6990);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "addt 1,0,1"}));
 
-  // At 7800 ms the display has answered nothing for 1 s
-  this->loop_at_(7800);
-  this->loop_at_(7810);
+  // At 7000 ms, 5 s after it went out, the addt is dropped, and the command goes out with the next pass
+  this->loop_at_(7000);
+  this->loop_at_(7010);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "addt 1,0,1", "vis b0,1"}));
 }
 
@@ -180,8 +178,8 @@ TEST_F(NextionWaveform, SilentDisplayKeepsTheAddtFor4s) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "vis b0,1"}));
 }
 
-// What the display sends while it builds a page before it runs the addt: the answer to the page command, a late answer
-// to a query, or a touch event
+// What the display sends while it builds a page before it runs the addt: the answer to the page command, also just
+// before the 5 s are up, a late answer to a query, or a touch event
 struct DuringBuildCase {
   const char *name;
   uint32_t at_ms;
@@ -238,6 +236,7 @@ TEST_P(NextionWaveformDuringBuild, LostReadyIsDroppedAfter5s) {
 INSTANTIATE_TEST_SUITE_P(
     Messages, NextionWaveformDuringBuild,
     ::testing::Values(DuringBuildCase{"PageAnswer", 2010, "page 1", false, std::string(1, '\x01')},
+                      DuringBuildCase{"PageAnswerBefore5s", 6800, "page 1", false, std::string(1, '\x01')},
                       DuringBuildCase{"LateQueryAnswer", 2500, nullptr, true, std::string("\x71\x05\x00\x00\x00", 5)},
                       DuringBuildCase{"Touch", 3000, nullptr, false, std::string("\x65\x00\x01\x01", 4)}),
     [](const ::testing::TestParamInfo<DuringBuildCase> &info) { return std::string(info.param.name); });
@@ -251,7 +250,7 @@ TEST_F(NextionWaveform, LateReadyDoesNotSendTheNextWaveform) {
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
 
-  // After 5 s of silence the first addt is dropped, and the second does not go out in the same pass
+  // After 5 s without 0xFE the first addt is dropped, and the second does not go out in the same pass
   this->loop_at_(7000);
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
 

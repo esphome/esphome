@@ -1517,8 +1517,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   }
 
 #ifdef USE_NEXTION_WAVEFORM
-  /// When an answer from the display last removed an entry from nextion_queue_, or the waveform values last went out
-  uint32_t last_answer_time_{0};
+  /// When the waveform values last went out
+  uint32_t values_sent_time_{0};
 
   /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS
   bool must_wait_for_waveform_();

@@ -622,7 +622,7 @@ INSTANTIATE_TEST_SUITE_P(
                       read_answers(nextion);
                       handle_answers(nextion);
                     }},
-        // The display never sends anything and the waveform is dropped after 5 s of silence, at 6000 ms
+        // The display never sends 0xFE, and the waveform is dropped 5 s after the addt, at 6000 ms
         AddtEndCase{"Dropped", 5001, 6100, [](RecordingUART &, Nextion &) {}}),
     [](const ::testing::TestParamInfo<AddtEndCase> &info) { return std::string(info.param.name); });
 
@@ -647,7 +647,7 @@ TEST_F(CommandPacer, UnreadReadyKeepsTheWaveform) {
 
 // 15 commands and an addt go out, and the display answers nothing. The display reaches the addt only after the
 // commands, so the waveform waits until they are taken as lost 1 s after they went out. Then it waits for the rest of
-// its 5 s of silence and is dropped.
+// its 5 s and is dropped.
 TEST_F(CommandPacer, WaveformWaitsForTheCommandsAheadOfIt) {
   this->nextion_.set_command_spacing(1);
   this->send_burst_(1000, 15);
@@ -661,7 +661,7 @@ TEST_F(CommandPacer, WaveformWaitsForTheCommandsAheadOfIt) {
   EXPECT_EQ(this->uart_.commands.size(), 16u);
   EXPECT_EQ(this->nextion_.queue_size(), 2u);
 
-  // At 2014 ms the last of the burst is taken as lost. The display stays silent, so the addt is kept until 6015 ms.
+  // At 2014 ms the last of the burst is taken as lost. The addt is kept until 6015 ms, 5 s after it went out.
   this->run_passes_(2014, 6015);
   EXPECT_EQ(this->uart_.commands.size(), 16u);
   EXPECT_EQ(this->nextion_.queue_size(), 1u);

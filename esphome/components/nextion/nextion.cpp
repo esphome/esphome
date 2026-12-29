@@ -53,13 +53,13 @@ static constexpr size_t MAX_UNANSWERED_COMMANDS = 16;
 // up again. A longer wait keeps the values wrong for good once any query repeats faster than it.
 static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 1000;
 #ifdef USE_NEXTION_WAVEFORM
-// The 0xFE for an addt is taken as lost once the addt went out MAX_ADDT_WAIT_MS ago and the display has answered
-// nothing for MAX_ANSWER_WAIT_MS, and with a spacing above 0, once the commands sent before it are answered or dropped.
-// A page build can keep the display busy for seconds before it runs the addt, and answers or touches can come
-// meanwhile; a command sent after the entry was removed would end up in the waveform. A 0xFE that is really lost holds
-// the queue that long.
+// The 0xFE for an addt is taken as lost once the addt went out MAX_ADDT_WAIT_MS ago, whatever else the display sent
+// meanwhile, and with a spacing above 0, once the commands sent before it are answered or dropped. A page build can
+// keep the display busy for seconds before it runs the addt; a command sent after the entry was removed would end up
+// in the waveform. A 0xFE that is really lost holds the queue that long.
 static constexpr uint32_t MAX_ADDT_WAIT_MS = 5000;
-static constexpr uint32_t MAX_ANSWER_WAIT_MS = 1000;
+// The next addt waits this long at most for the 0xFD after the values
+static constexpr uint32_t MAX_TRANSFER_DONE_WAIT_MS = 1000;
 #endif  // USE_NEXTION_WAVEFORM
 #ifdef USE_ESP8266
 // The software UART of the ESP8266 cannot receive while it sends a byte, so a command sent while the display sends a
@@ -563,8 +563,7 @@ bool Nextion::must_wait_for_waveform_() {
     return true;
   NextionQueue *nb = this->waveform_queue_.front();
   const uint32_t now = App.get_loop_component_start_time();
-  if (now - nb->queue_time < MAX_ADDT_WAIT_MS || now - this->last_answer_time_ < MAX_ANSWER_WAIT_MS ||
-      this->has_unhandled_answers_())
+  if (now - nb->queue_time < MAX_ADDT_WAIT_MS || this->has_unhandled_answers_())
     return true;
 
   // Sent again, the addt could meet a late 0xFE, so its entry is removed. The values stay in the sensor's buffer and
@@ -701,9 +700,6 @@ bool Nextion::remove_from_q_(bool report_empty) {
              this->nextion_queue_.size());
     return false;
   }
-#ifdef USE_NEXTION_WAVEFORM
-  this->last_answer_time_ = App.get_loop_component_start_time();
-#endif  // USE_NEXTION_WAVEFORM
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   ESP_LOGN(TAG, "Removed: %s", component->get_variable_name().c_str());
@@ -775,9 +771,6 @@ void Nextion::deliver_queue_response_(const LogString *response_name, const Next
                qtype);
     }
 
-#if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
-    this->last_answer_time_ = App.get_loop_component_start_time();
-#endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
     this->release_queue_entry_(nb);
     this->nextion_queue_.erase(it);
     return;
@@ -1749,7 +1742,7 @@ void Nextion::send_waveform_values_() {
   this->pop_waveform_entry_();
 #ifdef USE_NEXTION_COMMAND_SPACING
   this->connection_state_.waveform_done_pending_ = true;
-  this->last_answer_time_ = App.get_loop_component_start_time();
+  this->values_sent_time_ = App.get_loop_component_start_time();
 #endif  // USE_NEXTION_COMMAND_SPACING
 }
 
@@ -1757,11 +1750,11 @@ void Nextion::check_pending_waveform_() {
 #ifdef USE_NEXTION_COMMAND_SPACING
   // A second addt would land where the display expects the values, and one sent now would overtake waiting commands.
   // With nothing waiting, every entry is a sent one, so the addt also waits behind 16 unanswered commands. The next
-  // addt also waits up to MAX_ANSWER_WAIT_MS for the 0xFD of the values sent before it: on ESP8266, sending while the
-  // 0xFD comes in can damage it so that it swallows the 0xFE of that addt.
+  // addt also waits up to MAX_TRANSFER_DONE_WAIT_MS for the 0xFD of the values sent before it: on ESP8266, sending
+  // while the 0xFD comes in can damage it so that it swallows the 0xFE of that addt.
   if (this->is_addt_sent_() || this->has_unsent_commands_() || this->unanswered_limit_reached_() ||
       (this->connection_state_.waveform_done_pending_ &&
-       App.get_loop_component_start_time() - this->last_answer_time_ < MAX_ANSWER_WAIT_MS))
+       App.get_loop_component_start_time() - this->values_sent_time_ < MAX_TRANSFER_DONE_WAIT_MS))
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 
