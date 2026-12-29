@@ -342,10 +342,13 @@ bool WiFiComponent::wifi_loop_() {
   }
 
   if (s_sta_join == StaJoin::STA_JOIN_LEFT ||
-      (s_sta_join == StaJoin::STA_JOIN_LEAVING && millis() - this->action_started_ > LEAVE_TIMEOUT_MS)) {
+      (s_sta_join == StaJoin::STA_JOIN_LEAVING &&
+       App.get_loop_component_start_time() - this->action_started_ > LEAVE_TIMEOUT_MS)) {
     s_sta_join = StaJoin::STA_JOIN_NONE;
-    if (const WiFiAP *selected = this->get_selected_sta_())
-      this->wifi_sta_connect_(*selected);
+    this->action_started_ = App.get_loop_component_start_time();  // the join gets its whole timeout
+    const WiFiAP *selected = this->get_selected_sta_();
+    // check_connecting_finished() reports a refused join
+    this->error_from_callback_ = selected == nullptr || !this->wifi_sta_connect_(*selected);
   }
 
   // Poll for connection state changes
