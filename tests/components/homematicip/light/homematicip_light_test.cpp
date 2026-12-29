@@ -44,8 +44,7 @@ TEST_F(LightTest, SwitchesTheRelay) {
 
 TEST_F(LightTest, FollowsTheRelayAndDoesNotSwitchItAfterARestart) {
   this->pair_(this->lamp_);
-  this->lamp_.relay = true;
-  this->lamp_.report(this->lamp_.status());
+  this->lamp_.switch_by_hand(true);
   this->run_(500);
   EXPECT_TRUE(this->is_on_());
   this->restart_();
@@ -178,8 +177,7 @@ TEST_F(LightTest, FollowsTheRelayAfterALostCommand) {
   this->run_(30000);
   this->radio_.loss = 0;
   for (const bool on : {true, false}) {
-    this->lamp_.relay = on;
-    this->lamp_.report(this->lamp_.status());
+    this->lamp_.switch_by_hand(on);
     this->run_(3000);
     EXPECT_EQ(this->is_on_(), on);
   }
@@ -243,7 +241,6 @@ TEST_F(LightTest, ReturnsToWhatWasReportedAfterTheLostCommand) {
   this->lamp_.switch_by_hand(false);
   this->run_(10000);
   EXPECT_FALSE(this->is_on_());
-  this->radio_.lose_from_access_point = 0;
 }
 
 TEST_F(LightTest, IsAnOnOffLight) {
