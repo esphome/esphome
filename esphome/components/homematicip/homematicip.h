@@ -23,7 +23,8 @@ enum class Task : uint8_t {
   TASK_STATUS = 8,
 };
 
-using Command = StaticVector<uint8_t, 6>;  // Its kind, a channel and parameters
+static constexpr size_t MAX_COMMAND_SIZE = 6;
+using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;  // Its kind, a channel and parameters
 
 static constexpr uint8_t COMMAND_CALIBRATE = 0x87;
 static constexpr uint8_t PARAMETER_CALIBRATE = 6;
@@ -60,7 +61,7 @@ class Device final {
     this->request_(Task::TASK_COMMAND);
   }
   /// Opens, closes and opens a shutter to measure how long it takes.
-  void calibrate() { this->send_command({COMMAND_CALIBRATE, this->channel_, PARAMETER_CALIBRATE, 1}); }
+  void calibrate() { this->send_command({COMMAND_CALIBRATE, this->state_channel(), PARAMETER_CALIBRATE, 1}); }
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 

@@ -67,9 +67,9 @@ def final_validate_kind(kind: str) -> Callable[[ConfigType], None]:
 
     def validate(config: ConfigType) -> None:
         model = fv.get_declaring_config(config[CONF_HOMEMATICIP_DEVICE_ID])[CONF_MODEL]
-        if MODELS[model][0] != kind:
+        if (actual := MODELS[model][0]) != kind:
             raise cv.Invalid(
-                f"This needs a {kind}, but '{model}' is a {MODELS[model][0]}",
+                f"This needs a {kind}, but '{model}' is a {actual}",
                 path=[CONF_HOMEMATICIP_DEVICE_ID],
             )
 
