@@ -130,6 +130,8 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
   static constexpr uint8_t MISS_THRESHOLD = 3;
   static constexpr uint32_t FIELD_GUARD_MS = 10;
 
+  static constexpr uint8_t OP_CONTROL_EN = 0x80;
+
   // IRQ_MAIN bit definitions
   static constexpr uint8_t IRQ_RXE = 0x10;
   static constexpr uint8_t IRQ_TXE = 0x08;

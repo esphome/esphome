@@ -43,6 +43,8 @@ class FakeChip final : public i2c::I2CBus {
       this->run_command_(opcode);
     } else if (opcode == st25r::ST25R_REG_TX_DRIVER_CONF) {
       this->tx_driver_conf = data[1];
+    } else if (opcode == st25r::ST25R_REG_OP_CONTROL) {
+      this->op_control_ = data[1];
     }
     return i2c::ERROR_OK;
   }
@@ -55,7 +57,7 @@ class FakeChip final : public i2c::I2CBus {
 
   void unplug() {
     this->offline = true;
-    this->tx_driver_conf = TX_DRIVER_CONF_DEFAULT;
+    this->reset_registers_();
   }
 
   bool offline{false};
@@ -64,10 +66,17 @@ class FakeChip final : public i2c::I2CBus {
   int fail_after{-1};
 
  protected:
+  void reset_registers_() {
+    this->tx_driver_conf = TX_DRIVER_CONF_DEFAULT;
+    this->op_control_ = 0;
+  }
+
   void read_register_(uint8_t reg, uint8_t *out) {
     *out = 0;
     if (reg == st25r::ST25R_REG_IC_IDENTITY) {
       *out = 0x2A;
+    } else if (reg == st25r::ST25R_REG_OP_CONTROL) {
+      *out = this->op_control_;
     } else if (reg == st25r::ST25R_REG_IRQ_MAIN) {
       *out = this->irq_;
       this->irq_ = 0;
@@ -77,7 +86,9 @@ class FakeChip final : public i2c::I2CBus {
   }
 
   void run_command_(uint8_t command) {
-    if (command == st25r::ST25R_CMD_CLEAR_FIFO) {
+    if (command == st25r::ST25R_CMD_SET_DEFAULT) {
+      this->reset_registers_();
+    } else if (command == st25r::ST25R_CMD_CLEAR_FIFO) {
       this->fifo_.clear();
     } else if (command == st25r::ST25R_CMD_TRANSMIT_WUPA) {
       this->irq_ = IRQ_RXE;
@@ -92,6 +103,7 @@ class FakeChip final : public i2c::I2CBus {
 
   std::vector<uint8_t> fifo_;
   uint8_t irq_{0};
+  uint8_t op_control_{0};
 };
 
 class ST25RI2CTest : public ::testing::Test {
@@ -192,6 +204,18 @@ TEST_F(ST25RI2CTest, LostModuleRemovesTagAndRecovers) {
   this->scan_();
   EXPECT_EQ(this->chip_.tx_driver_conf, TX_DRIVER_CONF_RF_POWER);
   EXPECT_EQ(this->tags_.size(), 2u);
+  EXPECT_FALSE(this->reader_.status_has_warning());
+}
+
+TEST_F(ST25RI2CTest, PowerLossBetweenScansRestoresConfiguration) {
+  this->reader_.setup();
+  this->scan_();
+  this->chip_.unplug();
+  this->chip_.offline = false;
+  this->scan_();
+  EXPECT_EQ(this->chip_.tx_driver_conf, TX_DRIVER_CONF_RF_POWER);
+  EXPECT_EQ(this->tags_.size(), 1u);
+  EXPECT_EQ(this->removed_, 0);
   EXPECT_FALSE(this->reader_.status_has_warning());
 }
 

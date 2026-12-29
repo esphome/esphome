@@ -63,8 +63,9 @@ void ST25R::update() {
     return;
 
   this->tag_found_this_scan_ = false;
-  if (!this->transfers_ok_) {
-    // The chip may have lost power, and its registers with it
+  // Configure the chip again if it may have lost power: a transfer failed, or the enable bit,
+  // which stays set between scans, is clear
+  if (!this->transfers_ok_ || !(this->read_register(ST25R_REG_OP_CONTROL) & OP_CONTROL_EN)) {
     this->transfers_ok_ = true;
     this->transfers_ok_ = this->reset_chip_();
     if (!this->transfers_ok_) {
