@@ -19,7 +19,7 @@ void HomematicIPLight::write_state(light::LightState *state) {
   if (!this->has_command_)
     return;
   float brightness;  // The state stays on while a flash turns the light off
-  state->current_values_as_brightness(&brightness);
+  state->current_values.as_brightness(&brightness);
   set_relay(this->device_, brightness != 0.0f);
 }
 
