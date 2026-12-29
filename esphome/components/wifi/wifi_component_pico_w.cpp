@@ -107,7 +107,8 @@ bool WiFiComponent::wifi_apply_power_save_() {
 bool WiFiComponent::wifi_apply_output_power_(float output_power) { return true; }
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
-  if (this->roaming_state_ == RoamingState::CONNECTING && s_sta_join == StaJoin::STA_JOIN_DONE) {
+  const bool roaming = this->roaming_state_ == RoamingState::CONNECTING;
+  if (roaming && s_sta_join == StaJoin::STA_JOIN_DONE) {
     // wifi_loop_() joins the new AP once this link is down
     s_sta_join = StaJoin::STA_JOIN_LEAVING;
     cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
@@ -124,8 +125,9 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
   // returns while the join is still running; s_sta_join tells when it is done.
   s_sta_join = StaJoin::STA_JOIN_STARTED;
-  auto ret =
-      WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.has_bssid() ? ap.get_bssid().data() : nullptr);
+  // wifi_loop_() passes the configured network, so the roam target comes from its own member
+  const bssid_t &bssid = roaming ? this->roaming_target_bssid_ : ap.get_bssid();
+  auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), bssid.data());
   return ret != WL_IDLE_STATUS;
 }
 
@@ -342,11 +344,8 @@ bool WiFiComponent::wifi_loop_() {
   if (s_sta_join == StaJoin::STA_JOIN_LEFT ||
       (s_sta_join == StaJoin::STA_JOIN_LEAVING && millis() - this->action_started_ > LEAVE_TIMEOUT_MS)) {
     s_sta_join = StaJoin::STA_JOIN_NONE;
-    if (const WiFiAP *selected = this->get_selected_sta_()) {
-      WiFiAP params = *selected;
-      params.set_bssid(this->roaming_target_bssid_);
-      this->wifi_sta_connect_(params);
-    }
+    if (const WiFiAP *selected = this->get_selected_sta_())
+      this->wifi_sta_connect_(*selected);
   }
 
   // Poll for connection state changes
