@@ -534,7 +534,7 @@ class WiFiComponent final : public Component {
   esp_netif_t *get_esp_netif_sta();
 #endif
 #ifdef USE_WIFI_TX_REFUSED_COUNT
-  /// Frames the Wi-Fi driver refused to queue while connected, counted since boot.
+  /// Frames the Wi-Fi driver refused to queue (out of memory), counted since boot.
   static uint32_t get_tx_refused_count();
 #endif
 

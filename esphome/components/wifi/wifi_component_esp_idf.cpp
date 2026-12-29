@@ -78,15 +78,17 @@ static bool s_wifi_started = false;           // NOLINT(cppcoreguidelines-avoid-
 static std::atomic<uint32_t> s_tx_refused{0};   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static netif_linkoutput_fn s_sta_linkoutput{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-// Runs on the TCP/IP thread for every frame the station sends; counts every refused send (mostly a full queue)
+// Runs on the TCP/IP thread for every frame the station sends. A full driver queue returns ERR_MEM; a station that
+// is not connected returns ERR_IF, which does not count.
 static err_t counting_linkoutput(struct netif *netif, struct pbuf *p) {
   const err_t err = s_sta_linkoutput(netif, p);
-  if (err != ERR_OK && s_sta_connected)
+  if (err == ERR_MEM)
     s_tx_refused.fetch_add(1, std::memory_order_relaxed);
   return err;
 }
 
-// lwIP sets linkoutput again each time the Wi-Fi driver starts, so this runs on every connect
+// Each Wi-Fi start adds the netif again, which sets linkoutput back, so this runs on every connect. Installing only
+// when it is not ours already keeps the function from wrapping itself.
 static void install_counting_linkoutput() {
   auto *netif = static_cast<struct netif *>(esp_netif_get_netif_impl(s_sta_netif));
   if (netif == nullptr)
