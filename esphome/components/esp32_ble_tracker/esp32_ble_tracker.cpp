@@ -301,6 +301,13 @@ static uint32_t vary_scan_pause_time(uint32_t ms) { return ms - ms * 3 / 10 + ra
 
 void ESP32BLETracker::loop_scan_pause_() {
   const uint32_t now = App.get_loop_component_start_time();
+  if (this->paused_ && this->same_period_restart_ && now - this->scan_period_start_ >= this->scan_duration_ * 1000) {
+    // The period ends during the pause: end it on time and start the next one, still paused.
+    this->same_period_restart_ = false;
+    this->notify_scan_end_();
+    this->same_period_restart_ = true;
+    this->scan_period_start_ = now;
+  }
   if (static_cast<int32_t>(now - this->pause_phase_end_) < 0)
     return;
   if (this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
@@ -324,15 +331,8 @@ void ESP32BLETracker::try_pause_scan_(uint32_t now) {
   }
   this->paused_ = pause;
   // A skipped pause waits for the end of the next scan part.
-  uint32_t phase = vary_scan_pause_time(pause ? ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS
-                                              : ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
-  if (pause) {
-    // End the pause no later than the scan period, so on_scan_end comes on time.
-    const uint32_t elapsed_ms = now - this->scan_period_start_;
-    const uint32_t period_ms = this->scan_duration_ * 1000;
-    phase = std::min(phase, elapsed_ms < period_ms ? period_ms - elapsed_ms : 0);
-  }
-  this->pause_phase_end_ = now + phase;
+  this->pause_phase_end_ = now + vary_scan_pause_time(pause ? ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS
+                                                            : ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
 }
 #endif
 
@@ -369,7 +369,9 @@ void ESP32BLETracker::start_scan_(bool first) {
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   this->paused_ = false;
-  this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
+  // A new period starts within a scan part; only a scan after a pause or a stop starts a new part.
+  if (static_cast<int32_t>(now - this->pause_phase_end_) >= 0)
+    this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
 #endif
 #ifdef USE_ESP32_BLE_DEVICE
   this->discovered_log_.clear();
