@@ -14,6 +14,9 @@
 #include "esphome/core/log.h"
 #include "esp_image_format.h"
 #include "esp_ota_ops.h"
+#ifdef USE_OTA_PARTITIONS
+#include "esphome/components/ota/ota_backend_esp_idf.h"
+#endif
 
 namespace esphome::emontx {
 
@@ -338,7 +341,16 @@ bool EmonTxUpdate::stage_firmware_(http_request::HttpContainer *container, size_
 
   // Stage the image at the end of the spare OTA slot rather than in RAM: a 120 KB contiguous
   // buffer is often unavailable on a fragmented heap. The app image at the start stays for rollback.
+#ifdef USE_OTA_PARTITIONS
+  // By address: after a partition table update the cached running partition is stale
+  const esp_partition_t *running = ota::get_running_app_partition();
+  const esp_partition_t *part = running == nullptr ? nullptr : esp_ota_get_next_update_partition(running);
+  if (part != nullptr && ota::ranges_overlap(part->address, part->size, running->address, running->size)) {
+    part = nullptr;
+  }
+#else
   const esp_partition_t *part = esp_ota_get_next_update_partition(nullptr);
+#endif
   if (part == nullptr) {
     ESP_LOGE(TAG, "No spare OTA partition to stage the firmware");
     return false;
