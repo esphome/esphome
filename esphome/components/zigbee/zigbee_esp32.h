@@ -137,7 +137,11 @@ class ZigbeeComponent final : public Component {
 template<typename T>
 ezb_err_t ZigbeeComponent::add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id,
                                     uint8_t attr_type, uint8_t attr_access, T value) {
-  return this->add_attr<T>(nullptr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value);
+  ezb_err_t ret = this->add_attr<T>(nullptr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value);
+  if (ret != EZB_ERR_NONE) {
+    this->status_set_error(LOG_STR("Could not add attribute"));
+  }
+  return ret;
 }
 
 template<typename T>

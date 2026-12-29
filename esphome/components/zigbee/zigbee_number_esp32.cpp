@@ -33,16 +33,16 @@ void ZigbeeNumber::setup() {
   if (this->zb_->add_attr(this->endpoint_id_, this->cluster_id_, this->role_,
                           EZB_ZCL_ATTR_ANALOG_OUTPUT_MIN_PRESENT_VALUE_ID, EZB_ZCL_ATTR_TYPE_SINGLE, 0,
                           this->number_->traits.get_min_value()) != EZB_ERR_NONE) {
-    this->status_set_error(LOG_STR("Could not add min attribute"))
+    this->mark_failed(LOG_STR("Could not add min attribute"));
   }
   if (this->zb_->add_attr(this->endpoint_id_, this->cluster_id_, this->role_,
                           EZB_ZCL_ATTR_ANALOG_OUTPUT_MAX_PRESENT_VALUE_ID, EZB_ZCL_ATTR_TYPE_SINGLE, 0,
                           this->number_->traits.get_max_value()) != EZB_ERR_NONE) {
-    this->status_set_error(LOG_STR("Could not add max attribute"))
+    this->mark_failed(LOG_STR("Could not add max attribute"));
   }
   if (this->zb_->add_attr(this->endpoint_id_, this->cluster_id_, this->role_, EZB_ZCL_ATTR_ANALOG_OUTPUT_RESOLUTION_ID,
                           EZB_ZCL_ATTR_TYPE_SINGLE, 0, this->number_->traits.get_step()) != EZB_ERR_NONE) {
-    this->status_set_error(LOG_STR("Could not add step attribute"))
+    this->mark_failed(LOG_STR("Could not add step attribute"));
   }
 
   // connect callbacks
