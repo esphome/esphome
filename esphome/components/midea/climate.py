@@ -35,11 +35,15 @@ DEPENDENCIES = ["climate", "uart"]
 AUTO_LOAD = ["sensor"]
 CONF_POWER_USAGE = "power_usage"
 CONF_HUMIDITY_SETPOINT = "humidity_setpoint"
+CONF_REPORT_ACTION = "report_action"
 CONF_DISPLAY_CONTROL = "display_control"
+# Hub reference of the sensor and binary_sensor platforms
+CONF_MIDEA_ID = "midea_id"
 midea_ac_ns = cg.esphome_ns.namespace("midea").namespace("ac")
 AirConditioner = midea_ac_ns.class_("AirConditioner", climate.Climate, cg.Component)
 Capabilities = midea_ac_ns.namespace("Constants")
 DisplayControl = midea_ac_ns.enum("DisplayControl", is_class=True)
+MideaEnergyFormat = midea_ac_ns.enum("MideaEnergyFormat", is_class=True)
 
 
 def templatize(value):
@@ -104,6 +108,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_BEEPER, default=False): cv.boolean,
             cv.Optional(CONF_AUTOCONF, default=True): cv.boolean,
+            cv.Optional(CONF_REPORT_ACTION, default=False): cv.boolean,
             cv.Optional(CONF_DISPLAY_CONTROL, default="AUTO"): validate_display_control,
             cv.Optional(CONF_SUPPORTED_MODES): cv.ensure_list(validate_modes),
             cv.Optional(CONF_SUPPORTED_SWING_MODES): cv.ensure_list(
@@ -196,6 +201,7 @@ async def to_code(config):
         await cg.add_variable(var.set_transmitter, config[CONF_TRANSMITTER_ID])
     cg.add(var.set_beeper_feedback(config[CONF_BEEPER]))
     cg.add(var.set_autoconf(config[CONF_AUTOCONF]))
+    cg.add(var.set_report_action(config[CONF_REPORT_ACTION]))
     cg.add(var.set_display_control(config[CONF_DISPLAY_CONTROL]))
     cg.add_optional(var.set_supported_modes, config.get(CONF_SUPPORTED_MODES))
     cg.add_optional(
