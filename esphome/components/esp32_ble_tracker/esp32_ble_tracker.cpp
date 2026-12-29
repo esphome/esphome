@@ -321,6 +321,8 @@ void ESP32BLETracker::loop_scan_pause_() {
     this->try_pause_scan_(now);
   } else if (this->paused_) {
     this->paused_ = false;
+    // A refusal during the pause is not the scan's
+    this->tx_refused_seen_ = wifi::WiFiComponent::get_tx_refused_count();
     this->scan_period_start_ = now - this->scan_period_start_;  // back to a start time, moved by the pause
     this->state_version_++;                                     // loop() restarts the scan
   }
