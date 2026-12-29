@@ -646,6 +646,15 @@ def test_redacted_inline_value_becomes_secret_ref(
             "embedded inside larger values",
             id="lowercase_bind_key_inside_a_name",
         ),
+        pytest.param(
+            {
+                "entry.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: 00112233445566778899aabbccddeeff\n"
+                "globals:\n  00112233445566778899aabbccddeeff: x\n",
+            },
+            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            "embedded inside larger values or as mapping keys",
+            id="lowercase_bind_key_as_a_mapping_key",
+        ),
     ],
 )
 def test_redacted_fails_closed(

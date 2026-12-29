@@ -310,14 +310,16 @@ def _check_sensitive_usage(
     inside a name (warned); unverifiable credential locations and URL userinfo fail."""
     credential_keys = {sp[-1] for sp in sensitive_paths if sp}
 
+    def lookup(text: str) -> _SensitiveValue | None:
+        # cv.bind_key stores a bindkey uppercase, and prepare() uppercases its copies
+        upper = text.upper()
+        return sensitive.get(upper if _BIND_KEY_RE.fullmatch(upper) else text)
+
     def verified(text: str) -> bool:
         return (
             not text
-            or text in sensitive
+            or lookup(text) is not None
             or yaml_util.is_secret(text) is not None
-            # prepare() uppercases a bindkey, which cv.bind_key stores uppercase
-            or _BIND_KEY_RE.fullmatch(text.upper()) is not None
-            and text.upper() in sensitive
         )
 
     def references_verified(
@@ -387,7 +389,7 @@ def _check_sensitive_usage(
             )
             if verified(text) and not unswapped:
                 # A whole scalar is swapped for its `!secret`; a key never is.
-                if is_key and (info := sensitive.get(text)) is not None:
+                if is_key and (info := lookup(text)) is not None:
                     embedded.append(f"{info.config_path} (as {where} in {rel})")
                 continue
             if not is_key and any(
