@@ -77,6 +77,15 @@ TEST_P(WiFiLateFullScanTest, FilteredScanIsRepeatedInFullOnlyWhenWanted) {
   EXPECT_EQ(host_hooks.scan_filter, param.full_list_wanted ? "" : "home");
 }
 
+TEST(WiFiFallbackApDueTest, OnlyWhenAScanWouldStillRun) {
+  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 0));
+  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 79999));
+  EXPECT_TRUE(fallback_ap_due_during_scan(90000, 80000));
+  EXPECT_TRUE(fallback_ap_due_during_scan(90000, 90000));
+  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 90001));  // overdue: the AP could not start
+  EXPECT_TRUE(fallback_ap_due_during_scan(5000, 0));
+}
+
 INSTANTIATE_TEST_SUITE_P(Portal, WiFiLateFullScanTest,
                          ::testing::Values(LateFullScanCase{"OpensNetworkMissing", false, true},
                                            LateFullScanCase{"OpensNetworkFound", true, true},
