@@ -57,8 +57,6 @@ static constexpr uint32_t COUNTER_BLOCK = 50;
 static bool reached(uint32_t now, uint32_t time) { return static_cast<int32_t>(now - time) >= 0; }
 
 void Device::turn_on_for(uint32_t duration_ms) {
-  static constexpr uint8_t COMMAND_SET_LEVEL = 2;
-  static constexpr uint8_t LEVEL_ON = 200;                // In steps of 0.5 %
   static constexpr uint16_t RAMP = encode_duration(500);  // Until it is on, for a lamp that can be dimmed
   const uint16_t duration = encode_duration(duration_ms);
   this->send_command({COMMAND_SET_LEVEL, this->command_channel(), LEVEL_ON, RAMP >> 8, RAMP & 0xFF,

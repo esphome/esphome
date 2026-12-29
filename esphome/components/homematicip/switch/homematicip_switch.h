@@ -23,8 +23,6 @@ class HomematicIPSwitch final : public switch_::Switch {
   }
 
  protected:
-  static constexpr uint8_t COMMAND_SET_LEVEL = 2;
-  static constexpr uint8_t LEVEL_ON = 200;  // In steps of 0.5 %
   static constexpr uint8_t VALUE_TYPE_BINARY = 8;
   static constexpr uint8_t VALUE_ON_MASK = 0xC0;
 

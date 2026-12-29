@@ -24,6 +24,9 @@ enum class Task : uint8_t {
   TASK_STATUS = 8,
 };
 
+// Goes on with a channel and its level in steps of 0.5 %
+static constexpr uint8_t COMMAND_SET_LEVEL = 2;
+static constexpr uint8_t LEVEL_ON = 200;
 // Its kind, a channel and parameters, such as a level with the time until it is reached and the time it lasts
 using Command = StaticVector<uint8_t, 7>;
 
@@ -67,7 +70,7 @@ class Device final {
     this->request_(Task::TASK_COMMAND);
   }
   /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
-  /// anew.
+  /// anew. If the answer is lost, the command is sent again, so a short time can run twice.
   void turn_on_for(uint32_t duration_ms);
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
