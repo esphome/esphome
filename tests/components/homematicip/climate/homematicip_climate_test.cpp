@@ -1283,5 +1283,27 @@ TEST_F(ClimateTest, AnOldReportDoesNotShowWhetherItCools) {
   EXPECT_EQ(this->thermostat_.target, 36);
 }
 
+// It sends its report again until it gets an answer, also after the connection was lost
+TEST_F(ClimateTest, ARepeatedOldReportDoesNotEndALostChange) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  Bytes report = this->thermostat_.status();
+  report.insert(report.begin(), {0x85, this->thermostat_.sequence++});
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(26.0f).perform();
+  this->run_until_([this] { return this->thermostat_.mode == 0xC0; });
+  this->radio_.waiting.clear();  // The answer is lost
+  this->radio_.loss = 1;
+  this->run_(30000);
+  this->radio_.loss = 0;
+  const int requests = this->thermostat_.counter_requests;
+  this->thermostat_.send(Content::CONTENT_APPLICATION, report, 0);
+  this->run_until_([this, requests] { return this->thermostat_.counter_requests > requests; });
+  this->thermostat_.send(Content::CONTENT_APPLICATION, report, this->radio_.now + 80);
+  this->run_(30000);
+  EXPECT_EQ(this->thermostat_.mode, 0x40);
+  EXPECT_EQ(this->thermostat_.target, 40);
+}
+
 }  // namespace esphome::homematicip::testing
 #endif  // USE_HOST

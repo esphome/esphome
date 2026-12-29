@@ -27,7 +27,7 @@ class HomematicIPClimate final : public climate::Climate, public Component {
   struct Stored {
     Setting setting;
     bool is_changing;
-    bool is_lost;  // The first one, so it only counts if a part of it arrived
+    bool is_lost;  // Nothing was confirmed before it. Only sent again if the thermostat is still off because of it.
     bool operator==(const Stored &) const = default;
   };
 

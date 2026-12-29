@@ -126,23 +126,23 @@ bool HomematicIPClimate::on_status(const Status &status) {
   const auto target = status.find(VALUE_TYPE_TARGET, channel);
   const auto cooling = status.find(VALUE_TYPE_ACTIVE, CHANNEL_COOLING);
   const auto output = status.find(VALUE_TYPE_ACTIVE, CHANNEL_OUTPUT);
-  const bool is_open = !status.command.empty();
+  const bool has_command = !status.command.empty();
   if (measured.empty() || target.empty()) {
-    const bool is_lost = is_open && status.message.empty();
+    const bool is_lost = has_command && status.message.empty();
     if (is_lost) {
       if (this->lost_.target == 0)  // Not on the way back from another lost one
         this->lost_ = this->setting_.value_or(NO_SETTING);
       this->setting_ = this->confirmed_;  // Otherwise the lost one would be sent some time later
       this->save_();
     }
-    return is_open && !is_lost;  // This says nothing about the command
+    return has_command && !is_lost;  // This says nothing about the command
   }
 
   const bool is_cooling = cooling.empty() ? this->is_cooling_.value_or(false) : cooling[0] != 0;
   const uint8_t mode = target[0] & MODE_MASK;
   const bool is_off = mode == MODE_OFF;
-  // A report from before the command does not show what that changes
-  const bool is_certain = !is_open || status.is_answer;
+  // Its own reports can be older than the last command, as it repeats them until they are answered
+  const bool is_certain = status.is_reply() && (!has_command || status.is_answer);
   if (is_certain || this->is_cooling_.has_value())
     this->is_cooling_ = is_cooling;
   const bool follows_program = !is_off && mode != MODE_MANUAL;
@@ -159,12 +159,12 @@ bool HomematicIPClimate::on_status(const Status &status) {
     this->setting_ = this->lost_;  // There is nothing to return to
 
   bool is_ignored = false;
-  if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (is_open || is_half)))) {
+  if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (has_command || is_half)))) {
     // The command for cooling is only sent when it is off
     const bool is_certainly_off = is_off && (is_certain || status.command[0] == COMMAND_SET_COOLING);
     is_ignored = !this->send_next_(status.command, is_certainly_off);
     this->save_();  // It may be turned off for a change
-    if (is_open && (!is_ignored || (is_off && this->is_changing_)))
+    if (has_command && (!is_ignored || (is_off && this->is_changing_)))
       return is_ignored;  // The next answer will show the new state
   } else {
     if (!follows_program)
