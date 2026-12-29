@@ -25,8 +25,8 @@ static constexpr uint8_t MAX_OPEN_ATTEMPTS = 3;
 static constexpr int NUMBER_OF_URBS = 3;
 static constexpr size_t MAX_LOGGED_FORMATS = 24;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
-// A stream that delivers no frame asked for in this time is reported
-static constexpr uint32_t STALL_TIMEOUT_MS = 5000;
+// A stream that delivers no frame asked for in this time is reported. Some cameras need 8 s for the first frame.
+static constexpr uint32_t STALL_TIMEOUT_MS = 12000;
 
 // Indexed by uvc_host_stream_format; UVC_VS_FORMAT_DEFAULT and unknown values log as "other"
 PROGMEM_STRING_TABLE(FormatStrings, "other", "MJPEG", "YUY2", "H264", "H265", "NV12");
