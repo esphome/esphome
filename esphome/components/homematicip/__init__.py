@@ -58,7 +58,10 @@ DEVICE_SCHEMA = {cv.GenerateID(CONF_HOMEMATICIP_DEVICE_ID): cv.use_id(Device)}
 STATUS_PUBLISHER = cg.HubFunction("status", cg.bool_, [(Status.const_ref(), "status")])
 STATUS = STATUS_PUBLISHER.param("status")
 BUTTON_PUBLISHER = cg.HubFunction(
-    "button", cg.void, [(cg.uint8, "channel"), (cg.bool_, "is_long")]
+    "button",
+    cg.void,
+    [(cg.uint8, "channel"), (cg.bool_, "is_long")],
+    define="USE_HOMEMATICIP_BUTTON_PUBLISHER",
 )
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
 

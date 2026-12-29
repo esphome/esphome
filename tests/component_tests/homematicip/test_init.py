@@ -2,12 +2,14 @@
 
 from collections.abc import Callable
 from pathlib import Path
+import re
 from typing import Any
 
 import pytest
 
 from esphome import config_validation as cv
 from esphome.components import homematicip
+from esphome.components.homematicip import event
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
 from esphome.core import ID, Lambda
@@ -172,4 +174,33 @@ def test_an_update_keeps_the_devices_paired(
     assert (
         "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)"
         in generate_main(config)
+    )
+
+
+@pytest.mark.parametrize(
+    ("channel", "match"), [(0, "at least 1"), (3, "at most 2"), (None, "required key")]
+)
+def test_a_device_has_two_buttons(channel: int | None, match: str) -> None:
+    config = {"homematicip_device_id": "device", "name": "Button"}
+    if channel is not None:
+        config["channel"] = channel
+    with pytest.raises(cv.Invalid, match=match):
+        event.CONFIG_SCHEMA(config)
+
+
+def test_a_button_is_linked_and_starts_its_event(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    components = Path(__file__).parents[2] / "components"
+    config = tmp_path / "test.yaml"
+    config.write_text(
+        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
+        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
+    )
+    main = generate_main(config)
+    assert "homematicip_light->add_button(1);" in main
+    assert "homematicip_light->set_button_publisher(" in main
+    assert 'event_types[] PROGMEM = {"press", "long_press"}' in main
+    assert re.search(
+        r"trigger_button\(::\w+, 1, esphome__arg_channel, esphome__arg_is_long\);", main
     )

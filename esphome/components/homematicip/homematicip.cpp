@@ -166,7 +166,7 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 
 Frame HomematicIP::make_reply_(Device &device, const Frame &frame) {
   // After pairing, the device ignores everything else until it knows the counter. For a press, this also works as an
-  // acknowledgement, and the reply proves that it is not a recording.
+  // acknowledgement, and the reply shows whether it is one of the last frames that the device sent.
   if ((confirms_pairing(frame) || (!device.verified_ && is_press(frame))) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REQUEST, frame.counter());
   if (is_counter(frame, COUNTER_REQUEST) && this->has_counter_())
@@ -323,20 +323,26 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
   }
   if (!device.verified_)
     device.request_(Task::TASK_STATUS);  // It may have changed in the meantime
-  if (is_counter(frame, COUNTER_REPLY) && encode_value<uint32_t>(&payload[2]) == device.challenge_) {
+  // The reply to a press can also ask while the hub repeats a request, so the device may answer either of them
+  const bool is_asking = this->current_task_(device) == Task::TASK_COUNTER;
+  if (is_counter(frame, COUNTER_REPLY) &&
+      (encode_value<uint32_t>(&payload[2]) == device.challenge_ ||
+       (is_asking && encode_value<uint32_t>(&payload[2]) == this->exchange_.frame.counter()))) {
     device.challenge_ = 0;  // It counts only once
     device.verified_ = true;
     if (device.unlinked_buttons_ != 0)
       device.request_(Task::TASK_LINK);
-    if (this->current_task_(device) == Task::TASK_COUNTER)
+    if (is_asking)
       this->finish_exchange_(true);
   }
   if (!device.verified_) {
     // Someone else could send an older press again, and after a restart, nobody knows which ones are older
-    if (is_press(frame) && counter != device.unverified_counter_) {
+    if (is_press(frame) && counter > device.unverified_counter_) {
+      if (device.unverified_press_[0] != 0 && device.unverified_press_[1] != payload[1])
+        this->log_ignored_press_(device);  // Only the last one is kept
+      device.unverified_counter_ = counter;
       if (device.counter_ != 0 && counter > device.counter_) {
         std::copy_n(payload.begin(), device.unverified_press_.size(), device.unverified_press_.begin());
-        device.unverified_counter_ = counter;
         device.unverified_at_ = now;
       } else {
         this->log_ignored_press_(device);
@@ -388,6 +394,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   } else if (is_answer) {
     this->finish_exchange_(type == TYPE_STATUS || message[2] < ANSWER_ERROR);
   }
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   if (type == TYPE_BUTTON && device.button_publisher_ != nullptr) {
     // With the same number, it is the same press, as the answer to it was lost
     if (now - device.press_at_ >= PRESS_REPEAT_MS)
@@ -401,8 +408,13 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
       device.button_publisher_(message[2] & BUTTON_CHANNEL_MASK, (message[2] & BUTTON_IS_LONG) != 0);
     }
   }
+#endif
   if ((message[0] & ANSWER_REQUESTED) != 0) {
-    device.answers_.push(message[1]);
+    bool is_waiting = false;
+    for (const uint8_t number : device.answers_)
+      is_waiting |= number == message[1];
+    if (!is_waiting)
+      device.answers_.push(message[1]);  // If there are too many, the device sends its message again
     device.request_(Task::TASK_ANSWER);
   }
 }
@@ -430,7 +442,8 @@ Device &HomematicIP::release_exchange_(bool repeat) {
 
 void HomematicIP::finish_exchange_(bool accepted) {
   Device &device = this->release_exchange_(false);
-  if (this->exchange_.task == Task::TASK_LINK) {
+  const bool is_link = this->exchange_.task == Task::TASK_LINK;
+  if (is_link) {
     device.unlinked_buttons_ &= device.unlinked_buttons_ - 1;  // Without the lowest bit. Not again if it was refused.
     if (device.unlinked_buttons_ != 0)
       device.request_(Task::TASK_LINK);
@@ -439,7 +452,7 @@ void HomematicIP::finish_exchange_(bool accepted) {
   if (device.requested_ == 0)
     device.failures_ = 0;
   if (!accepted)
-    this->report_failure_(device, LOG_STR("it refused a request"));
+    this->report_failure_(device, is_link ? LOG_STR("it refused to report a button") : LOG_STR("it refused a request"));
 }
 
 void HomematicIP::fail_exchange_() {

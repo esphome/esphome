@@ -58,8 +58,10 @@ class Device final {
   }
   /// The device sends a press of this button only when it is linked with it.
   void add_button(uint8_t channel) { this->buttons_ |= 1 << channel; }
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   /// Gets the channel of a pressed button and whether the press was long.
   HUB_PUBLISHER(button, uint8_t, bool)
+#endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 
@@ -78,16 +80,20 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
-  uint32_t unverified_counter_{0};  // Of the last press that came before that was known
+  uint32_t unverified_counter_{0};  // Of the last press that came before the device was verified
   uint32_t unverified_at_{0};
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   uint32_t press_at_{0};
+#endif
   const uint16_t type_;  // Of the model, which the device sends when it asks to be paired
   const uint8_t channel_;
   uint8_t requested_{0};
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
-  std::array<uint8_t, 4> presses_{};      // Those of the last presses, the newest first
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+  std::array<uint8_t, 4> presses_{};  // Those of the last presses, the newest first
   uint8_t press_count_{0};
+#endif
   std::array<uint8_t, 3> unverified_press_{};  // Kept until the counter is known. All 0 if there is none.
   uint8_t buttons_{0};                         // One bit for each channel
   uint8_t unlinked_buttons_{0};
