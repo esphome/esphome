@@ -174,6 +174,7 @@ void ENS210Component::update() {
     if (temperature_status == ENS210_STATUS_OK) {
       // Temperature in Celsius
       PUBLISH_STATE(this->temperature_sensor_, (temperature_data & 0xFFFF) / 64.0 - 27315L / 100.0);
+      this->status_clear_warning();
     } else {
       ESP_LOGW(TAG, "Temperature status failure: %s", LOG_STR_ARG(ens210_status_to_human(temperature_status)));
     }
