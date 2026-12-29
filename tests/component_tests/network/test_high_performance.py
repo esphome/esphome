@@ -78,32 +78,6 @@ def test_lwip_tier(
     )
 
 
-@pytest.mark.parametrize(
-    ("fixture", "window", "tcp_mailbox", "window_scale", "ooseq_max"),
-    [
-        # wifi: use_psram sets the lwip PSRAM option as well
-        ("high_perf_wifi_ethernet_psram_use_psram.yaml", 7180, 512, True, None),
-        # so does setting the option by hand under sdkconfig_options
-        ("high_perf_wifi_ethernet_psram_sdkconfig.yaml", 7180, 512, True, None),
-    ],
-)
-def test_config_key_alone_with_psram(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-    fixture: str,
-    window: int,
-    tcp_mailbox: int,
-    window_scale: bool | None,
-    ooseq_max: int | None,
-) -> None:
-    """The PSRAM tier still applies when the lwip PSRAM option is also set another way."""
-    generate_main(component_config_path(fixture))
-    assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == window
-    assert sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE") == tcp_mailbox
-    assert sdkconfig_option("CONFIG_LWIP_WND_SCALE") is window_scale
-    assert sdkconfig_option("CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS") == ooseq_max
-
-
 def test_wifi_only_request_leaves_lwip_alone(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],

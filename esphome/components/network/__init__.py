@@ -5,11 +5,7 @@ import logging
 from typing import Any
 
 import esphome.codegen as cg
-from esphome.components.esp32 import (
-    DOMAIN as ESP32_DOMAIN,
-    add_idf_sdkconfig_option,
-    user_sdkconfig_bool,
-)
+from esphome.components.esp32 import add_idf_sdkconfig_option
 from esphome.components.psram import is_guaranteed as psram_is_guaranteed
 from esphome.components.socket import needs_tcp
 from esphome.components.zephyr import zephyr_add_prj_conf
@@ -80,7 +76,6 @@ class NetworkData:
     require_ipv6: set[str] = field(default_factory=set)
     request_ipv4_off: set[str] = field(default_factory=set)
     receive_buffer_limit: int | None = None
-    lwip_psram: bool = False
 
 
 # Network priority tracking infrastructure
@@ -338,23 +333,6 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
         data.receive_buffer_limit = size
 
 
-def report_lwip_psram() -> None:
-    """Report that lwip may allocate from PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP).
-
-    Call this during validation from the component that sets the option for a
-    reason of its own, such as ``wifi: use_psram``. The PSRAM tier needs it: ESP-IDF
-    drops window scaling and the large mailboxes without it. A component request
-    for high performance sets it through wifi too.
-    """
-    _get_data().lwip_psram = True
-
-
-def _lwip_uses_psram() -> bool:
-    return _get_data().lwip_psram or (
-        has_high_performance_wifi() and INTERFACE_WIFI_STA in configured_interfaces()
-    )
-
-
 def _cap_tcp_window(window: int, mss: int) -> int:
     if (limit := _get_data().receive_buffer_limit) is None:
         return window
@@ -568,12 +546,6 @@ def _final_validate(config: ConfigType) -> None:
         or CONF_ETHERNET in full_config,
     )
 
-    # esp32 writes the user's sdkconfig_options after this component's to_code
-    if ESP32_DOMAIN in full_config and user_sdkconfig_bool(
-        "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP"
-    ):
-        report_lwip_psram()
-
     if not config[CONF_ENABLE_IPV4] and not config[CONF_ENABLE_IPV6]:
         raise cv.Invalid(
             "'enable_ipv4: false' requires 'enable_ipv6: true' -- disabling both "
@@ -668,10 +640,9 @@ async def to_code(config: ConfigType) -> None:
         # lwip is never sized for PSRAM on an ethernet-only build.
         ethernet_only = configured_interfaces() == {INTERFACE_ETHERNET}
 
-        # Setting CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP here would also change the wifi
-        # driver's buffer defaults and cost about 30KB of internal heap, so without it
-        # a PSRAM build gets the optimized tier.
-        if psram_guaranteed and not ethernet_only and _lwip_uses_psram():
+        # Only wifi lets lwip allocate from PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, set for
+        # high performance); without it ESP-IDF drops window scaling and the large mailboxes.
+        if psram_guaranteed and INTERFACE_WIFI_STA in configured_interfaces():
             tcp_window = _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM)
             _LOGGER.info(
                 "Applying high-performance lwip settings (PSRAM guaranteed): %dKB TCP windows, 512 mailbox sizes",
@@ -726,10 +697,6 @@ async def to_code(config: ConfigType) -> None:
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", tcp_window)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE", 64)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", tcpip_mailbox)
-            if psram_guaranteed and not ethernet_only:
-                # Without lwip in PSRAM, ESP-IDF keeps only 4 out-of-order segments per
-                # connection, which stalls a stream after a lost frame.
-                add_idf_sdkconfig_option("CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS", 12)
     elif (
         CORE.is_esp32 and enable_high_perf is not False and has_high_performance_wifi()
     ):
