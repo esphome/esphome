@@ -78,8 +78,9 @@ OTAResponseTypes IDFOTABackend::delta_flush_() {
   OTAResponseTypes result = this->write_app_(this->delta_buf_.get() + DELTA_IO_SIZE, this->delta_wlen_);
   this->delta_wlen_ = 0;
   App.feed_wdt();
+  // A rebuilt image IDF refuses is a patch error, as an MD5 mismatch in end() is, so the uploader sends the full image
   if (result != OTA_RESPONSE_OK)
-    this->delta_error_ = static_cast<uint8_t>(result);
+    this->delta_error_ = result == OTA_RESPONSE_ERROR_MAGIC ? OTA_RESPONSE_ERROR_DELTA_PATCH : result;
   return result;
 }
 
