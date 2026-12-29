@@ -56,12 +56,12 @@ class ZigbeeComponent final : public Component {
   bool register_device();
 
   template<typename T>
-  void add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T value);
+  ezb_err_t add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
+                     uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T value);
 
   template<typename T>
-  void add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id, uint8_t attr_type,
-                uint8_t attr_access, T value);
+  ezb_err_t add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id, uint8_t attr_type,
+                     uint8_t attr_access, T value);
 
   static bool app_signal_handler(const ezb_app_signal_t *app_signal);
   static void esp_zigbee_alarm_bdb_commissioning(ezb_bdb_comm_mode_mask_t mode);
@@ -103,8 +103,8 @@ class ZigbeeComponent final : public Component {
   void end_parent_link_failures_(uint8_t seq);
   void reset_parent_link_failures_();
   template<typename T>
-  void add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                 uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, const T *value_p);
+  ezb_err_t add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
+                      uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, const T *value_p);
   void handle_attribute_(ezb_zcl_message_info_t info, ezb_zcl_attribute_t attribute);
   // attributes_ will be used during operation in zigbee callbacks to update the attribute values and trigger
   // automations
@@ -136,43 +136,47 @@ class ZigbeeComponent final : public Component {
 };
 
 template<typename T>
-void ZigbeeComponent::add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id,
-                               uint8_t attr_type, uint8_t attr_access, T value) {
-  this->add_attr<T>(nullptr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value);
+ezb_err_t ZigbeeComponent::add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id,
+                                    uint8_t attr_type, uint8_t attr_access, T value) {
+  return this->add_attr<T>(nullptr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, value);
 }
 
 template<typename T>
-void ZigbeeComponent::add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                               uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T value) {
+ezb_err_t ZigbeeComponent::add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id,
+                                    uint8_t role, uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, T value) {
   if constexpr (std::is_same<T, std::string>::value) {
     auto zcl_str = get_zcl_string(value.c_str());
-    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
+    return add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
     delete[] zcl_str;
   } else if constexpr (std::is_convertible<T, const char *>::value) {
     auto zcl_str = get_zcl_string(value);
-    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
+    return add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, zcl_str);
     delete[] zcl_str;
   } else {
-    add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, &value);
+    return add_attr_(attr, endpoint_id, cluster_id, role, attr_id, attr_type, attr_access, &value);
   }
 }
 
 template<typename T>
-void ZigbeeComponent::add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
-                                uint16_t attr_id, uint8_t attr_type, uint8_t attr_access, const T *value_p) {
+ezb_err_t ZigbeeComponent::add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id,
+                                     uint8_t role, uint16_t attr_id, uint8_t attr_type, uint8_t attr_access,
+                                     const T *value_p) {
   ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);
   if (ep_desc == NULL) {
-    return;
+    return EZB_ERR_FAIL;
   }
   ezb_zcl_cluster_desc_t cluster_desc = ezb_af_endpoint_get_cluster_desc(ep_desc, cluster_id, role);
   if (cluster_desc == NULL) {
-    return;
+    return EZB_ERR_FAIL;
   }
-  esphome_zb_cluster_add_or_update_attr(cluster_id, cluster_desc, attr_id, attr_type, attr_access, value_p);
+  ezb_err_t ret =
+      esphome_zb_cluster_add_or_update_attr(cluster_id, cluster_desc, attr_id, attr_type, attr_access, value_p);
 
-  if (attr != nullptr) {
+  if (attr != nullptr && ret == EZB_ERR_NONE) {
     this->attributes_[{endpoint_id, cluster_id, role, attr_id}] = attr;
   }
+
+  return ret;
 }
 
 }  // namespace esphome::zigbee

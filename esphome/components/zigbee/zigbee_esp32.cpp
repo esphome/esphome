@@ -335,8 +335,9 @@ void ZigbeeComponent::add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint
     ESP_LOGE(TAG, "Endpoint %u does not exist, cannot add cluster 0x%04X", endpoint_id, cluster_id);
     return;
   }
-  esphome_zb_add_or_update_cluster(cluster_id, ep_desc, role);
-  ESP_LOGD(TAG, "Endpoint %u: Added cluster 0x%04X with role %u", endpoint_id, cluster_id, role);
+  if (esphome_zb_add_or_update_cluster(cluster_id, ep_desc, role) == EZB_ERR_NONE) {
+    ESP_LOGD(TAG, "Endpoint %u: Added cluster 0x%04X with role %u", endpoint_id, cluster_id, role);
+  }
 }
 
 void ZigbeeComponent::set_basic_cluster(const char *model, const char *manufacturer, const char *location,
