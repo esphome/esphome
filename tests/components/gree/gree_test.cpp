@@ -2100,4 +2100,142 @@ TEST(GreeSelect, ReconcilesPreSetupSelectionsWithRestoredSwingMode) {
     global_preferences->reset();
 }
 
+TEST(GreeSelect, ClimateCallCrossSelectAutomationKeepsStateConsistent) {
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+  // Scenario A: climate sets OFF while vertical on_value enables horizontal Swing
+  {
+    TestSelect v_select{"Off",         "Swing", "Up",       "Middle Up",    "Middle",
+                        "Middle Down", "Down",  "Swing Up", "Swing Middle", "Swing Down"};
+    TestSelect h_select{"Off",          "Swing", "Left",           "Middle Left",  "Middle",
+                        "Middle Right", "Right", "Left and Right", "Swing Outward"};
+    CapturingTransmitter transmitter;
+    GreeClimate device;
+    device.set_transmitter(&transmitter);
+    device.set_model(GREE_YAG1FB3);
+    device.set_vertical_swing_select(&v_select);
+    device.set_horizontal_swing_select(&h_select);
+    device.mode = climate::CLIMATE_MODE_COOL;
+    device.target_temperature = 22.0f;
+    device.fan_mode = climate::CLIMATE_FAN_AUTO;
+    device.call();
+    ASSERT_TRUE(device.is_ready());
+    device.make_call().set_swing_mode(climate::CLIMATE_SWING_VERTICAL).perform();
+    ASSERT_EQ(v_select.active_index(), 1U);
+
+    v_select.add_on_state_callback([&device](size_t index) {
+      if (index == 0U)
+        device.set_horizontal_swing(1);
+    });
+    device.make_call().set_swing_mode(climate::CLIMATE_SWING_OFF).perform();
+    EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_HORIZONTAL);
+    EXPECT_EQ(v_select.active_index(), 0U);
+    EXPECT_EQ(h_select.active_index(), 1U);
+    EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x10);
+    EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0x40);
+  }
+
+  // Scenario B: climate sets BOTH while vertical on_value selects fixed horizontal Left
+  {
+    TestSelect v_select{"Off",         "Swing", "Up",       "Middle Up",    "Middle",
+                        "Middle Down", "Down",  "Swing Up", "Swing Middle", "Swing Down"};
+    TestSelect h_select{"Off",          "Swing", "Left",           "Middle Left",  "Middle",
+                        "Middle Right", "Right", "Left and Right", "Swing Outward"};
+    CapturingTransmitter transmitter;
+    GreeClimate device;
+    device.set_transmitter(&transmitter);
+    device.set_model(GREE_YAG1FB3);
+    device.set_vertical_swing_select(&v_select);
+    device.set_horizontal_swing_select(&h_select);
+    device.mode = climate::CLIMATE_MODE_COOL;
+    device.target_temperature = 22.0f;
+    device.fan_mode = climate::CLIMATE_FAN_AUTO;
+    device.swing_mode = climate::CLIMATE_SWING_OFF;
+    device.call();
+    ASSERT_TRUE(device.is_ready());
+
+    v_select.add_on_state_callback([&device](size_t index) {
+      if (index == 1U)
+        device.set_horizontal_swing(2);
+    });
+    device.make_call().set_swing_mode(climate::CLIMATE_SWING_BOTH).perform();
+    EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_VERTICAL);
+    EXPECT_EQ(v_select.active_index(), 1U);
+    EXPECT_EQ(h_select.active_index(), 2U);
+    EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[4], 0x21);
+    EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[0] & 0x40, 0x40);
+  }
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+}
+
+TEST(GreeSelect, PersistsFixedAndNarrowPositionsAcrossReboot) {
+  auto verify_restore = [](size_t expected_v, size_t expected_h, climate::ClimateSwingMode expected_mode,
+                           uint8_t expected_byte4, uint8_t expected_auto_bit) {
+    TestSelect v_select{"Off",         "Swing", "Up",       "Middle Up",    "Middle",
+                        "Middle Down", "Down",  "Swing Up", "Swing Middle", "Swing Down"};
+    TestSelect h_select{"Off",          "Swing", "Left",           "Middle Left",  "Middle",
+                        "Middle Right", "Right", "Left and Right", "Swing Outward"};
+    CapturingTransmitter tx;
+    GreeClimate restored;
+    restored.set_transmitter(&tx);
+    restored.set_model(GREE_YAG1FB3);
+    restored.set_vertical_swing_select(&v_select);
+    restored.set_horizontal_swing_select(&h_select);
+    restored.call();
+    ASSERT_TRUE(restored.is_ready());
+    EXPECT_EQ(v_select.active_index(), expected_v);
+    EXPECT_EQ(h_select.active_index(), expected_h);
+    EXPECT_EQ(restored.swing_mode, expected_mode);
+
+    restored.make_call().perform();
+    EXPECT_EQ(tx.frame(GREE_YAG1FB3)[4], expected_byte4);
+    EXPECT_EQ(tx.frame(GREE_YAG1FB3)[0] & 0x40, expected_auto_bit);
+  };
+
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+
+  // Fixed positions (Up = 2, Left and Right = 7 -> 0xC2, swing OFF)
+  {
+    CapturingTransmitter tx;
+    GreeClimate saved;
+    saved.set_transmitter(&tx);
+    saved.set_model(GREE_YAG1FB3);
+    saved.call();
+    saved.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(22.0f).perform();
+    saved.set_vertical_swing(2);
+    saved.set_horizontal_swing(7);
+  }
+  verify_restore(2U, 7U, climate::CLIMATE_SWING_OFF, 0xC2, 0x00);
+
+  // Narrow swing modes (Swing Up = 7, Swing Outward = 8 -> 0xDB, swing BOTH)
+  {
+    CapturingTransmitter tx;
+    GreeClimate saved;
+    saved.set_transmitter(&tx);
+    saved.set_model(GREE_YAG1FB3);
+    saved.call();
+    saved.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(22.0f).perform();
+    saved.set_vertical_swing(7);
+    saved.set_horizontal_swing(8);
+  }
+  verify_restore(7U, 8U, climate::CLIMATE_SWING_BOTH, 0xDB, 0x40);
+
+  // Fixed positions received over IR (Down = 6, Right = 6 -> 0x66, swing OFF)
+  {
+    CapturingTransmitter tx;
+    GreeClimate saved;
+    saved.set_transmitter(&tx);
+    saved.set_model(GREE_YAG1FB3);
+    saved.call();
+    const GreeState rx_fixed = with_checksum({0x09, 0x06, 0x20, 0x50, 0x66, 0xC0, 0x00, 0x00});
+    ASSERT_TRUE(receive(saved, GREE_YAG1FB3, rx_fixed));
+  }
+  verify_restore(6U, 6U, climate::CLIMATE_SWING_OFF, 0x66, 0x00);
+
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+}
+
 }  // namespace esphome::gree::testing

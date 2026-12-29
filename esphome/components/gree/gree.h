@@ -9,6 +9,7 @@
 #endif
 #ifdef USE_GREE_SELECT
 #include "esphome/components/select/select.h"
+#include "esphome/core/preferences.h"
 #endif
 
 namespace esphome::gree {
@@ -289,7 +290,10 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void apply_swing_mode_(climate::ClimateSwingMode swing_mode);
   void sync_swing_mode_();
   void publish_swing_selects_();
+  void save_swing_state_();
   void set_swing_(uint8_t &target, const uint8_t *table, size_t count, size_t index);
+
+  ESPPreferenceObject swing_pref_;
 #endif
 
 #ifdef USE_GREE_IFEEL

@@ -30,6 +30,17 @@ static constexpr bool is_horizontal_swing_mode(uint8_t position) {
   return position == GREE_HDIR_SWING || position == GREE_HDIR_SWING_OUTWARD;
 }
 #endif
+#ifdef USE_GREE_SELECT
+// Random 32-bit version; changing it invalidates saved vane positions
+static constexpr uint32_t SWING_RESTORE_VERSION = 0x5A3F1C92UL;
+static constexpr uint16_t HORIZONTAL_FIXED_MASK =
+    (1u << GREE_HDIR_MANUAL) | (1u << GREE_HDIR_LEFT) | (1u << GREE_HDIR_MLEFT) | (1u << GREE_HDIR_MIDDLE) |
+    (1u << GREE_HDIR_MRIGHT) | (1u << GREE_HDIR_RIGHT) | (1u << GREE_HDIR_LEFT_RIGHT);
+
+static constexpr bool is_valid_horizontal_fixed(uint8_t position) {
+  return position < 16 && (HORIZONTAL_FIXED_MASK & (1u << position)) != 0;
+}
+#endif
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8_FAMILY)
 // The fixed message YAW1F sends second and YAA1FB8/YAG1FB3 third: 00 00 00 A0 | 00 00 00 A0.
 static constexpr uint8_t GREE_FIXED_FOLLOWUP_BYTE = 0xA0;
@@ -214,16 +225,6 @@ static bool is_valid_vertical_swing(bool automatic, uint8_t position) {
     return is_vertical_swing_mode(position);
   return position == GREE_VDIR_MANUAL || (position >= GREE_VDIR_UP && position <= GREE_VDIR_DOWN);
 }
-
-#ifdef USE_GREE_SELECT
-static constexpr uint16_t HORIZONTAL_FIXED_MASK =
-    (1u << GREE_HDIR_MANUAL) | (1u << GREE_HDIR_LEFT) | (1u << GREE_HDIR_MLEFT) | (1u << GREE_HDIR_MIDDLE) |
-    (1u << GREE_HDIR_MRIGHT) | (1u << GREE_HDIR_RIGHT) | (1u << GREE_HDIR_LEFT_RIGHT);
-
-static constexpr bool is_valid_horizontal_fixed(uint8_t position) {
-  return position < 16 && (HORIZONTAL_FIXED_MASK & (1u << position)) != 0;
-}
-#endif
 
 static bool is_valid_swing(Model model, const GreeState &state) {
   const bool automatic = state[0] & GREE_SWING_AUTO_MASK;
@@ -778,6 +779,17 @@ void GreeClimate::setup() {
 #endif
   this->setup_(restore);
 #ifdef USE_GREE_SELECT
+  this->swing_pref_ = this->make_entity_preference<uint8_t>(SWING_RESTORE_VERSION);
+  uint8_t saved_swing;
+  if (this->swing_pref_.load(&saved_swing)) {
+    const uint8_t saved_v = low_nibble(saved_swing);
+    const uint8_t saved_h = high_nibble(saved_swing);
+    if (this->vertical_swing_ == GREE_VDIR_MANUAL && (is_vertical_swing_mode(saved_v) || saved_v <= GREE_VDIR_DOWN))
+      this->vertical_swing_ = saved_v;
+    if (this->horizontal_swing_ == GREE_HDIR_MANUAL &&
+        (is_horizontal_swing_mode(saved_h) || is_valid_horizontal_fixed(saved_h)))
+      this->horizontal_swing_ = saved_h;
+  }
   this->apply_swing_mode_(this->swing_mode);
 #endif
 #ifdef USE_GREE_YAG1FB3
@@ -912,11 +924,19 @@ void GreeClimate::publish_swing_selects_() {
                        this->horizontal_swing_);
 }
 
+void GreeClimate::save_swing_state_() {
+  if (!this->is_ready())
+    return;
+  const uint8_t packed = static_cast<uint8_t>((this->vertical_swing_ & 0x0F) | (this->horizontal_swing_ << 4));
+  this->swing_pref_.save(&packed);
+}
+
 void GreeClimate::set_swing_(uint8_t &target, const uint8_t *table, size_t count, size_t index) {
   if (index >= count)
     return;
   target = progmem_read_byte(&table[index]);
   this->sync_swing_mode_();
+  this->save_swing_state_();
   this->publish_swing_selects_();
   if (this->is_ready())
     this->transmit_state();
@@ -943,9 +963,10 @@ void GreeClimate::control(const climate::ClimateCall &call) {
 #endif
   }
 #ifdef USE_GREE_SELECT
-  if (const auto swing_mode = call.get_swing_mode(); swing_mode.has_value()) {
+  const auto swing_mode = call.get_swing_mode();
+  if (swing_mode.has_value()) {
     this->apply_swing_mode_(*swing_mode);
-    this->publish_swing_selects_();
+    this->save_swing_state_();
   }
 #endif
 #ifdef USE_GREE_YAG1FB3
@@ -958,10 +979,15 @@ void GreeClimate::control(const climate::ClimateCall &call) {
     climate::ClimateCall adjusted(call);
     adjusted.set_preset(eco ? climate::CLIMATE_PRESET_ECO : climate::CLIMATE_PRESET_NONE);
     climate_ir::ClimateIR::control(adjusted);
-    return;
-  }
+  } else
 #endif
-  climate_ir::ClimateIR::control(call);
+  {
+    climate_ir::ClimateIR::control(call);
+  }
+#ifdef USE_GREE_SELECT
+  if (swing_mode.has_value())
+    this->publish_swing_selects_();
+#endif
 }
 
 void GreeClimate::transmit_state() {
@@ -1085,6 +1111,7 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
 #ifdef USE_GREE_SELECT
   this->vertical_swing_ = decoded->vertical_swing;
   this->horizontal_swing_ = decoded->horizontal_swing;
+  this->save_swing_state_();
 #endif
   this->preset = decoded->preset;
 #ifdef USE_GREE_YAG1FB3
