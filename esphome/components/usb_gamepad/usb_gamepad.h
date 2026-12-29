@@ -65,9 +65,10 @@ class USBGamepad final : public usb_host::USBClient {
   bool find_interface_();
   void start_controller_();
   void read_();
-  void stop_endpoints_();
+  void stop_endpoint_(uint8_t endpoint);
   void restart_read_();
-  void resume_read_(bool reset_toggle);
+  void claim_again_();
+  void release_controls_();
   void send_(const uint8_t *packet, size_t length);
   void send_(std::initializer_list<uint8_t> packet) { this->send_(packet.begin(), packet.size()); }
   void send_gip_(std::initializer_list<uint8_t> packet);
@@ -90,6 +91,8 @@ class USBGamepad final : public usb_host::USBClient {
   std::atomic<bool> reading_{false};
   std::atomic<bool> read_failed_{false};
   std::atomic<bool> halt_cleared_{false};
+  std::atomic<bool> send_failed_{false};
+  bool claimed_{false};
   std::atomic<uint8_t> read_status_{0};
   RateLimiter<60000> read_error_log_;
 

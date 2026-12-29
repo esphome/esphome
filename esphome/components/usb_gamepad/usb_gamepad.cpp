@@ -35,6 +35,9 @@ static constexpr uint8_t GIP_POWER = 0x05;
 static constexpr uint8_t GIP_AUTHENTICATE = 0x06;
 static constexpr uint8_t GIP_VIRTUAL_KEY = 0x07;
 static constexpr uint8_t GIP_LED = 0x0A;
+static constexpr uint16_t VID_MICROSOFT = 0x045E;
+static constexpr uint16_t PID_XBOX_ONE_S = 0x02EA;
+static constexpr uint16_t PID_XBOX_ELITE_2 = 0x0B00;
 static constexpr uint8_t GIP_OPTION_ACKNOWLEDGE = 0x10;
 static constexpr uint8_t GIP_OPTION_INTERNAL = 0x20;
 
@@ -75,7 +78,12 @@ void USBGamepad::loop() {
                       [this]() { this->restart_read_(); });
   }
   if (this->halt_cleared_.exchange(false))
-    this->resume_read_(true);
+    this->claim_again_();
+  // An error halts the endpoint on this side, which then refuses every transfer
+  if (this->send_failed_.exchange(false) && this->reading_.load()) {
+    this->stop_endpoint_(this->out_endpoint_);
+    usb_host_endpoint_clear(this->device_handle_, this->out_endpoint_);
+  }
   if (!had_usb_event)
     this->disable_loop();
 }
@@ -95,7 +103,8 @@ bool USBGamepad::find_interface_() {
     if (interface->bInterfaceSubClass == SUBCLASS_XBOX_360 && interface->bInterfaceProtocol == PROTOCOL_XBOX_360) {
       type = ControllerType::CONTROLLER_TYPE_XBOX_360;
     } else if (interface->bInterfaceSubClass == SUBCLASS_XBOX_ONE &&
-               interface->bInterfaceProtocol == PROTOCOL_XBOX_ONE) {
+               interface->bInterfaceProtocol == PROTOCOL_XBOX_ONE && interface->bInterfaceNumber == 0) {
+      // The other interfaces of this kind carry sound
       type = ControllerType::CONTROLLER_TYPE_XBOX_ONE;
     } else {
       continue;
@@ -140,6 +149,8 @@ void USBGamepad::on_connected() {
   ESP_LOGI(TAG, "%s controller connected", LOG_STR_ARG(type_name(this->type_)));
   this->read_failed_.store(false);
   this->halt_cleared_.store(false);
+  this->send_failed_.store(false);
+  this->claimed_ = true;
   this->failed_reads_ = 0;
   this->reading_.store(true);
   this->read_();
@@ -150,15 +161,17 @@ void USBGamepad::on_disconnected() {
   this->cancel_timeout(RESTART_READ_ID);
   this->reading_.store(false);
   if (this->type_ != ControllerType::CONTROLLER_TYPE_NONE) {
-    this->stop_endpoints_();
-    usb_host_interface_release(this->handle_, this->device_handle_, this->interface_number_);
+    if (this->claimed_) {
+      this->stop_endpoint_(this->in_endpoint_);
+      this->stop_endpoint_(this->out_endpoint_);
+      usb_host_interface_release(this->handle_, this->device_handle_, this->interface_number_);
+      this->claimed_ = false;
+    }
     ESP_LOGI(TAG, "%s controller disconnected", LOG_STR_ARG(type_name(this->type_)));
     this->type_ = ControllerType::CONTROLLER_TYPE_NONE;
     xQueueReset(this->reports_);
-    // Nothing is pressed any more
-    this->update_buttons_(0);
-    this->gamepad_state_ = {};
-    this->update_axes_(this->gamepad_state_.axes);
+    this->release_controls_();
+    this->status_clear_warning();
   }
   USBClient::on_disconnected();
 }
@@ -179,15 +192,23 @@ void USBGamepad::start_controller_() {
   // The controller sends no reports before these
   this->sequence_ = 0;
   this->send_gip_({GIP_POWER, GIP_OPTION_INTERNAL, 0, 0x01, 0x00});
+  const usb_device_desc_t *device;
+  if (usb_host_get_device_descriptor(this->device_handle_, &device) == ESP_OK && device->idVendor == VID_MICROSOFT &&
+      (device->idProduct == PID_XBOX_ONE_S || device->idProduct == PID_XBOX_ELITE_2)) {
+    // As in xpad: needed by a controller that was used over Bluetooth before
+    this->send_gip_({GIP_POWER, GIP_OPTION_INTERNAL, 0, 0x0F, 0x06});
+  }
   this->send_gip_({GIP_LED, GIP_OPTION_INTERNAL, 0, 0x03, 0x00, 0x01, 0x14});
   this->send_gip_({GIP_AUTHENTICATE, GIP_OPTION_INTERNAL, 0, 0x02, 0x01, 0x00});
 }
 
 void USBGamepad::send_(const uint8_t *packet, size_t length) {
-  const auto done = [](const usb_host::TransferStatus &status) {
-    if (!status.success) {
-      ESP_LOGW(TAG, "Sending to the controller failed, status %u", status.error_code);
-    }
+  const auto done = [this](const usb_host::TransferStatus &status) {
+    if (status.success || !this->reading_.load())
+      return;
+    ESP_LOGD(TAG, "Sending to the controller failed, status %u", status.error_code);
+    this->send_failed_.store(true);
+    this->enable_loop_soon_any_context();
   };
   this->transfer_out(this->out_endpoint_, done, packet, length);
 }
@@ -199,11 +220,9 @@ void USBGamepad::send_gip_(std::initializer_list<uint8_t> packet) {
   this->send_(data.data(), packet.size());
 }
 
-void USBGamepad::stop_endpoints_() {
-  for (uint8_t endpoint : {this->in_endpoint_, this->out_endpoint_}) {
-    usb_host_endpoint_halt(this->device_handle_, endpoint);
-    usb_host_endpoint_flush(this->device_handle_, endpoint);
-  }
+void USBGamepad::stop_endpoint_(uint8_t endpoint) {
+  usb_host_endpoint_halt(this->device_handle_, endpoint);
+  usb_host_endpoint_flush(this->device_handle_, endpoint);
 }
 
 // Main loop and USB task
@@ -235,7 +254,7 @@ void USBGamepad::read_() {
   }
 }
 
-// Tries more each time: only this side after one bad packet, then the endpoint of the controller, then the host channel
+// The first time only this side starts again; after that the endpoints of the controller and the host channels too
 void USBGamepad::restart_read_() {
   if (!this->reading_.load())
     return;
@@ -245,11 +264,20 @@ void USBGamepad::restart_read_() {
   if (this->read_error_log_.allow(App.get_loop_component_start_time())) {
     ESP_LOGW(TAG, "Reading failed with status %u, trying again", this->read_status_.load());
   }
-  this->stop_endpoints_();
+  if (this->claimed_)
+    this->stop_endpoint_(this->in_endpoint_);
   if (attempt == 0) {
-    this->resume_read_(false);
+    usb_host_endpoint_clear(this->device_handle_, this->in_endpoint_);
+    this->read_();
     return;
   }
+  // A held button or stick must not stay on while nothing is known about it
+  this->release_controls_();
+  this->status_set_warning(LOG_STR("no reports from the controller"));
+  const auto clear_halt = [this](uint8_t endpoint, const usb_host::transfer_cb_t &callback) {
+    return this->control_transfer(USB_BM_REQUEST_TYPE_RECIP_ENDPOINT, USB_B_REQUEST_CLEAR_FEATURE, ENDPOINT_HALT,
+                                  endpoint, callback);
+  };
   const auto done = [this](const usb_host::TransferStatus &status) {
     if (status.success) {
       this->halt_cleared_.store(true);
@@ -259,37 +287,52 @@ void USBGamepad::restart_read_() {
     }
     this->enable_loop_soon_any_context();
   };
-  if (!this->control_transfer(USB_BM_REQUEST_TYPE_RECIP_ENDPOINT, USB_B_REQUEST_CLEAR_FEATURE, ENDPOINT_HALT,
-                              this->in_endpoint_, done)) {
+  // The result of the first is not needed; the second waits for it
+  clear_halt(this->out_endpoint_, [](const usb_host::TransferStatus &) {});
+  if (!clear_halt(this->in_endpoint_, done)) {
     this->read_failed_.store(true);
     this->enable_loop_soon_any_context();
   }
 }
 
-void USBGamepad::resume_read_(bool reset_toggle) {
+/// Takes new host channels, whose data toggles match the endpoints that were just cleared.
+void USBGamepad::claim_again_() {
   if (!this->reading_.load())
     return;
-  if (reset_toggle && this->failed_reads_ % 2 == 1) {
-    // Also takes a new host channel
-    esp_err_t err = usb_host_interface_release(this->handle_, this->device_handle_, this->interface_number_);
-    if (err == ESP_OK)
-      err = usb_host_interface_claim(this->handle_, this->device_handle_, this->interface_number_, 0);
-    ESP_LOGD(TAG, "Interface claimed again: %s", esp_err_to_name(err));
-  } else {
-    for (uint8_t endpoint : {this->in_endpoint_, this->out_endpoint_}) {
-      if (reset_toggle && endpoint == this->in_endpoint_)
-        usb_host_endpoint_reset_data_toggle(this->device_handle_, endpoint);
-      usb_host_endpoint_clear(this->device_handle_, endpoint);
-    }
+  esp_err_t err = ESP_OK;
+  if (this->claimed_) {
+    this->stop_endpoint_(this->out_endpoint_);
+    err = usb_host_interface_release(this->handle_, this->device_handle_, this->interface_number_);
+    this->claimed_ = err != ESP_OK;
+  }
+  if (!this->claimed_) {
+    err = usb_host_interface_claim(this->handle_, this->device_handle_, this->interface_number_, 0);
+    this->claimed_ = err == ESP_OK;
+  }
+  if (err != ESP_OK) {
+    ESP_LOGD(TAG, "Claiming the interface again failed: %s", esp_err_to_name(err));
+    this->read_failed_.store(true);
+    this->enable_loop_soon_any_context();
+    return;
   }
   ESP_LOGD(TAG, "Reading again, attempt %u", this->failed_reads_);
   this->read_();
 }
 
+void USBGamepad::release_controls_() {
+  this->update_buttons_(0);
+  this->gamepad_state_ = {};
+  this->update_axes_(this->gamepad_state_.axes);
+}
+
 void USBGamepad::handle_report_(const Report &report) {
+  // Queued by a transfer that finished during the disconnect
+  if (this->type_ == ControllerType::CONTROLLER_TYPE_NONE)
+    return;
   if (this->failed_reads_ != 0) {
     ESP_LOGI(TAG, "Reading works again after attempt %u", this->failed_reads_);
     this->failed_reads_ = 0;
+    this->status_clear_warning();
   }
   const uint8_t *data = report.data.data();
   // The controller repeats the report of the Xbox button until it is acknowledged
