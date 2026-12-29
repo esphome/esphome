@@ -6,8 +6,10 @@ from unittest.mock import patch
 import pytest
 
 from esphome.components import tflite_http_runtime as thr
+from esphome.components.tflite_micro_runtime import DOMAIN as RUNTIME_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import CONF_FILE, CONF_MODEL, CONF_PATH, CONF_TYPE, CONF_URL
+from esphome.core import CORE
 import esphome.final_validate as fv
 
 MODEL = (
@@ -18,7 +20,7 @@ URL = "https://example.com/model.tflite"
 
 @pytest.fixture(autouse=True)
 def _config_path(tmp_path: Path) -> None:
-    thr.CORE.config_path = tmp_path / "test.yaml"
+    CORE.config_path = tmp_path / "test.yaml"
 
 
 def _final_validate(config: dict, full: dict | None = None, psram: bool = True) -> None:
@@ -79,7 +81,7 @@ def test_rejects_an_internal_arena() -> None:
 
 def test_model_is_recorded_for_the_operator_defines() -> None:
     _final_validate({CONF_URL: URL, CONF_FILE: str(MODEL)})
-    assert thr.CORE.data[thr.RUNTIME_DOMAIN].paths == [MODEL]
+    assert CORE.data[RUNTIME_DOMAIN].paths == [MODEL]
 
 
 def test_model_without_estimate_needs_an_arena_size() -> None:

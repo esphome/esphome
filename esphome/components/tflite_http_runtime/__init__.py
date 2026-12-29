@@ -11,10 +11,10 @@ import zlib
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import esp32, psram
+from esphome.components import psram
 from esphome.components.http_request import CONF_HTTP_REQUEST_ID, HttpRequestComponent
 from esphome.components.tflite_micro_runtime import (
-    DOMAIN as RUNTIME_DOMAIN,
+    add_build_settings,
     final_validate as final_validate_model,
 )
 from esphome.components.tflite_model_io.model_reader import estimate_tensor_arena
@@ -23,7 +23,6 @@ from esphome.components.tflite_model_source import (
     resolve_model_source,
 )
 from esphome.components.tflite_model_source.model_source import MODEL_SUFFIX, TYPE_HTTP
-from esphome.components.tflite_op_processor import add_model_operator_defines
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DATA,
@@ -36,7 +35,7 @@ from esphome.const import (
     CONF_URL,
     TYPE_LOCAL,
 )
-from esphome.core import CORE, ID
+from esphome.core import ID
 from esphome.cpp_generator import TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -174,23 +173,10 @@ async def run_action_to_code(
     return var
 
 
-def _add_build_settings() -> None:
-    """What the runtime emits for a model of its own; every call is idempotent."""
-    cg.add_define("USE_TFLITE_MICRO_HELPER")
+async def to_code(config: ConfigType) -> None:
+    add_build_settings()
     # Builds the HTTP(S) loader of tflite_model_loader.
     cg.add_define("USE_TFLITE_MODEL_DOWNLOAD")
-    cg.add_build_flag("-DTF_LITE_STATIC_MEMORY")
-    cg.add_build_flag("-DTF_LITE_DISABLE_X86_NEON")
-    cg.add_build_flag("-DESP_NN")
-    cg.add_build_flag("-DOPTIMIZED_KERNEL=esp_nn")
-    esp32.add_idf_component(name="espressif/esp-tflite-micro", ref="1.4.4")
-    esp32.add_idf_component(name="espressif/esp-nn", ref="1.6.0")
-    # The defines are build-wide, so they cover the models of every TFLite entry.
-    add_model_operator_defines(CORE.data[RUNTIME_DOMAIN].paths)
-
-
-async def to_code(config: ConfigType) -> None:
-    _add_build_settings()
     model_path, model_data = resolve_model_source(_build_model(config))
     var = cg.new_Pvariable(
         config[CONF_ID],
