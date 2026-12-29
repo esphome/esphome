@@ -12,6 +12,10 @@ struct HostHooks {
   /// What the next scan finds.
   std::vector<WiFiScanResult> scan_results;
   int scans{0};
+  /// What the next scan start returns.
+  bool scan_start_ok{true};
+  /// Whether a scan that starts also finishes at once.
+  bool scan_finishes{true};
   int connects{0};
   WiFiAP last_connect{};
   /// What the next join start returns.
@@ -35,6 +39,7 @@ struct HostHooks {
   bool got_ip_event{false};
   /// What the driver reports for the station.
   bssid_t bssid{};
+  int8_t rssi{WIFI_RSSI_DISCONNECTED};
   network::IPAddresses ip_addresses{};
   network::IPAddress dns[2]{};
 };
@@ -48,8 +53,8 @@ inline WiFiAP make_ap(const char *ssid) {
   return ap;
 }
 
-inline WiFiScanResult make_result(const char *ssid, const bssid_t &bssid) {
-  return WiFiScanResult(bssid, ssid, strlen(ssid), 6, -50, true, false);
+inline WiFiScanResult make_result(const char *ssid, const bssid_t &bssid, int8_t rssi = -50) {
+  return WiFiScanResult(bssid, ssid, strlen(ssid), 6, rssi, true, false);
 }
 
 }  // namespace esphome::wifi::testing
