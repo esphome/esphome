@@ -26,6 +26,8 @@ binary_sensor:
         - zigbee.set_attr:
             id: zb_int_attr
             value: 5
+    on_state:
+      then:
         - zigbee.set_attr:
             id: zb_int_attr
             value: !lambda "return x ? 1 : 0;"
