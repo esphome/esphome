@@ -71,7 +71,19 @@ class BLECharacteristic final {
         std::make_unique<std::function<void(std::span<const uint8_t>, uint16_t)>>(std::move(callback));
   }
   void on_read(std::function<void(uint16_t)> &&callback) {
-    this->on_read_callback_ = std::make_unique<std::function<void(uint16_t)>>(std::move(callback));
+    if (this->on_read_callback_ != nullptr) {
+      *this->on_read_callback_ = std::move(callback);
+    } else {
+      this->on_read_callback_ = std::make_unique<std::function<void(uint16_t)>>(std::move(callback));
+    }
+  }
+  void clear_on_read() { this->on_read_callback_ = {}; }
+  /// Connection id the read callback gets when no client is reading.
+  static constexpr uint16_t NO_CONNECTION = 0xFFFF;
+  /// Lets the read callback update the value before a notify, unless no client is subscribed.
+  void refresh_value() {
+    if (this->on_read_callback_ != nullptr && !this->clients_to_notify_.empty())
+      (*this->on_read_callback_)(NO_CONNECTION);
   }
 
  protected:
