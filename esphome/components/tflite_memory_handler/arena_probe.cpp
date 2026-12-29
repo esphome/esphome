@@ -77,7 +77,10 @@ size_t probe_arena_size(const uint8_t *model_start, size_t model_size, size_t in
     return 0;
   }
   tflite_op_processor::RequiredOps required_ops;
-  required_ops.init(operator_codes->size());
+  if (!required_ops.try_init(operator_codes->size())) {
+    ESP_LOGE(TAG, "probe_arena_size: Failed to allocate the operator list");
+    return 0;
+  }
   for (size_t i = 0; i < operator_codes->size(); ++i) {
     tflite_op_processor::add_required_op(required_ops, tflite::micro::GetBuiltinCode(operator_codes->Get(i)));
   }
