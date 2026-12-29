@@ -65,8 +65,7 @@ void DallasTemperatureSensor::update() {
   if (this->address_ == 0) {
     if (!this->find_late_address_()) {
       this->status_set_warning(LOG_STR("no sensor selected"));
-      this->publish_state(NAN);
-      this->updating_ = false;
+      this->abort_update_();
       return;
     }
     char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
@@ -76,8 +75,7 @@ void DallasTemperatureSensor::update() {
 
   // Not configured if the sensor did not answer in setup() or lost its resolution
   if (!this->configured_ && !this->configure_()) {
-    this->publish_state(NAN);
-    this->updating_ = false;
+    this->abort_update_();
     return;
   }
   const uint32_t since_copy = millis() - this->copy_started_ms_;
@@ -86,6 +84,11 @@ void DallasTemperatureSensor::update() {
   } else {
     this->start_conversion_();
   }
+}
+
+void DallasTemperatureSensor::abort_update_() {
+  this->publish_state(NAN);
+  this->updating_ = false;
 }
 
 void DallasTemperatureSensor::start_conversion_() {
@@ -134,6 +137,7 @@ void DallasTemperatureSensor::setup() {
 }
 
 bool DallasTemperatureSensor::configure_() {
+  const LogString *const resolution_failed = LOG_STR("setting resolution failed");
   if (!this->read_scratch_pad_())
     return false;
 
@@ -142,7 +146,7 @@ bool DallasTemperatureSensor::configure_() {
   } else if (this->sensor_resolution_() != this->resolution_) {
     // Only the resolution bits, the other ones differ between models
     if (!this->send_command_(DALLAS_COMMAND_WRITE_SCRATCH_PAD)) {
-      this->status_set_warning(LOG_STR("setting resolution failed"));
+      this->status_set_warning(resolution_failed);
       return false;
     }
     this->bus_->write8(this->scratch_pad_[2]);  // high alarm temp
@@ -159,7 +163,7 @@ bool DallasTemperatureSensor::configure_() {
       if (!this->resolution_refused_) {
         // Maybe the write was only lost, so try once more
         this->resolution_refused_ = true;
-        this->status_set_warning(LOG_STR("setting resolution failed"));
+        this->status_set_warning(resolution_failed);
         return false;
       }
       // It can still measure, but it needs the time for its own resolution

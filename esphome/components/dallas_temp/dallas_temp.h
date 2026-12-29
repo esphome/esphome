@@ -32,6 +32,8 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   uint8_t sensor_resolution_() const;
   /// Set the resolution, as soon as the sensor answers and again if it was lost. Returns false to try again.
   bool configure_();
+  /// Publish NAN for an update that cannot start. The flag is cleared after, so an automation cannot recurse.
+  void abort_update_();
   void start_conversion_();
   /// Read the scratch pad and check its checksum.
   bool read_scratch_pad_();
