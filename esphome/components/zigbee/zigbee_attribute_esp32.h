@@ -56,10 +56,7 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase, public ZigbeeAttribute
 };
 
 template<typename T> void ZigbeeAttribute::add_attr(uint8_t attr_access, T value) {
-  // Attribute type does never change and add_attr is only called once during startup, so this is safe.
-  // For now we need to support only simple numeric/bool types for (binary) sensors.
-  // For strings and arrays we would need to allocate a buffer of the maximum size.
-  this->ZigbeeAttributeBase::add_attr(attr_access, std::move(value), new T, this);
+  this->ZigbeeAttributeBase::add_attr(attr_access, std::move(value), this);
 }
 
 #ifdef USE_SENSOR

@@ -8,16 +8,33 @@ import pytest
 from esphome.core import CORE
 
 
-def test_yaw1f_model_emits_its_define(
+@pytest.mark.parametrize(
+    ("config", "define"),
+    [
+        ("yaw1f.yaml", "USE_GREE_YAW1F"),
+        ("yag1fb3.yaml", "USE_GREE_YAG1FB3"),
+        ("yag1fb3.yaml", "USE_GREE_YAA1FB8_FAMILY"),
+        ("yaa1fb8_ifeel.yaml", "USE_GREE_YAA1FB8_FAMILY"),
+    ],
+)
+def test_model_emits_its_define(
     generate_main: Callable[[Path], str],
     component_config_path: Callable[[str], Path],
+    config: str,
+    define: str,
 ) -> None:
-    generate_main(component_config_path("yaw1f.yaml"))
-    assert "USE_GREE_YAW1F" in {define.name for define in CORE.defines}
+    generate_main(component_config_path(config))
+    assert define in {emitted.name for emitted in CORE.defines}
 
 
 @pytest.mark.parametrize(
-    "define", ["USE_GREE_YAW1F", "USE_GREE_YAA1FB8", "USE_GREE_IFEEL"]
+    "define",
+    [
+        "USE_GREE_YAW1F",
+        "USE_GREE_YAG1FB3",
+        "USE_GREE_YAA1FB8_FAMILY",
+        "USE_GREE_IFEEL",
+    ],
 )
 def test_other_models_leave_the_define_out(
     generate_main: Callable[[Path], str],
