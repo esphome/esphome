@@ -8,6 +8,7 @@ import esphome.codegen as cg
 from esphome.components.const.css_colors import CSS_COLORS
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ATTRIBUTE,
     CONF_BLUE,
     CONF_BRIGHTNESS,
     CONF_BRIGHTNESS_LIMITS,
@@ -448,9 +449,10 @@ _MOVE_BRIGHTNESS_LIMITS_SCHEMA = cv.Schema(
 )
 
 
-def _validate_move(config: ConfigType) -> ConfigType:
-    """Check that the minimum brightness is below the maximum."""
-    limits = config[CONF_BRIGHTNESS_LIMITS]
+def _validate_brightness_limits(config: ConfigType) -> ConfigType:
+    """Check that a brightness move's minimum is below its maximum."""
+    if (limits := config.get(CONF_BRIGHTNESS_LIMITS)) is None:
+        return config  # a color temperature move
     if limits[CONF_MIN_BRIGHTNESS] >= limits[CONF_MAX_BRIGHTNESS]:
         raise cv.Invalid(
             f"'{CONF_MIN_BRIGHTNESS}' must be below '{CONF_MAX_BRIGHTNESS}'",
@@ -459,10 +461,10 @@ def _validate_move(config: ConfigType) -> ConfigType:
     return config
 
 
-LIGHT_MOVE_ACTION_SCHEMA = cv.Schema(
+_MOVE_SCHEMA = cv.Schema(
     {
         cv.Required(CONF_ID): cv.use_id(LightState),
-        # A lambda returns true for UP
+        # A lambda returns true for UP: brightness up, or color temperature warmer (more mireds)
         cv.Required(CONF_DIRECTION): cv.templatable(
             cv.enum(_MOVE_DIRECTIONS, upper=True)
         ),
@@ -474,10 +476,28 @@ LIGHT_MOVE_ACTION_SCHEMA = cv.Schema(
                 cv.positive_time_period_milliseconds,
             )
         ),
-        cv.Optional(CONF_BRIGHTNESS_LIMITS, default={}): _MOVE_BRIGHTNESS_LIMITS_SCHEMA,
     }
 )
-LIGHT_MOVE_ACTION_SCHEMA.add_extra(_validate_move)
+
+LIGHT_MOVE_ACTION_SCHEMA = cv.All(
+    cv.typed_schema(
+        {
+            "BRIGHTNESS": _MOVE_SCHEMA.extend(
+                {
+                    cv.Optional(
+                        CONF_BRIGHTNESS_LIMITS, default={}
+                    ): _MOVE_BRIGHTNESS_LIMITS_SCHEMA,
+                }
+            ),
+            "COLOR_TEMPERATURE": _MOVE_SCHEMA,
+        },
+        key=CONF_ATTRIBUTE,
+        default_type="BRIGHTNESS",
+        upper=True,
+        space="_",
+    ),
+    _validate_brightness_limits,
+)
 
 
 @automation.register_action(
@@ -494,14 +514,19 @@ async def light_move_to_code(
 ) -> MockObj:
     cg.add_define("USE_LIGHT_MOVE")
     light = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
-    limits = config[CONF_BRIGHTNESS_LIMITS]
-    move = light_ns.move_brightness(
+    move_args = [
         light,
         await _called_with_args(config[CONF_DIRECTION], args, cg.bool_),
         await _called_with_args(config[CONF_DURATION], args, cg.int32),
-        limits[CONF_MIN_BRIGHTNESS],
-        limits[CONF_MAX_BRIGHTNESS],
-    )
+    ]
+    if config[CONF_ATTRIBUTE] == "BRIGHTNESS":
+        limits = config[CONF_BRIGHTNESS_LIMITS]
+        move = light_ns.move_brightness(
+            *move_args, limits[CONF_MIN_BRIGHTNESS], limits[CONF_MAX_BRIGHTNESS]
+        )
+    else:
+        cg.add_define("USE_LIGHT_MOVE_COLOR_TEMPERATURE")
+        move = light_ns.move_color_temperature(*move_args)
     return automation.apply_statements_action(
         action_id, template_arg, args, [f"{move};"]
     )

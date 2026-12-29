@@ -122,11 +122,27 @@ class LightState : public EntityBase, public Component {
   LightColorValues get_shown_values();
   /// The values the light is left at once the running transformer ends: a flash's are those it restores.
   LightColorValues get_end_values() const;
-  /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values().
-  void perform_move(LightCall &call, const LightColorValues &start);
-  /// Freeze a running move's brightness where it is; does nothing when no move runs.
+  /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values(). `kind` is the
+  /// attribute it moves; stop_move() freezes only that one.
+  void perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind);
+  /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
+  /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
+  /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
+  /// the stored color temperature when both channels are dark, or without a valid range.
+  float get_shown_color_temperature(const LightColorValues &values, float min_mireds, float max_mireds) const;
+#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
+  /// The level the cold/warm white channels are set to, which a move of color temperature keeps: the stronger one. It
+  /// is read from remote_values, the settled target, so the dip of a normal transition between two color temperatures,
+  /// (0.5, 0.5) halfway, is not taken for a scale. Channels set directly, below full, have their level there; the
+  /// channels of a color temperature are at full.
+  float get_channel_scale() const {
+    return std::max(this->remote_values.get_cold_white(), this->remote_values.get_warm_white());
+  }
+#endif
+  /// Freeze a running move's attribute where it is; does nothing when no move runs.
   void stop_move();
-  bool is_moving() const { return this->moving_; }
+  /// Whether a move of this kind is running.
+  bool is_moving(LightMoveKind kind) const { return this->move_ == kind; }
 #endif
 
   // ========== INTERNAL METHODS ==========
@@ -259,6 +275,18 @@ class LightState : public EntityBase, public Component {
   float gamma_correct_lut(float value) const { return value; }
   float gamma_uncorrect_lut(float value) const { return value; }
 #endif  // USE_LIGHT_GAMMA_LUT
+
+  /// The cold and warm white levels for a color temperature: the stronger one at `scale`, gamma-uncorrected like every
+  /// other channel value. Inline, so a build without light.move pays for no call.
+  void color_temperature_to_cwww(float color_temperature, float min_mireds, float max_mireds, float *cold_white,
+                                 float *warm_white, float scale = 1.0f) const {
+    const float ww_fraction =
+        (clamp(color_temperature, min_mireds, max_mireds) - min_mireds) / (max_mireds - min_mireds);
+    const float cw_fraction = 1.0f - ww_fraction;
+    const float max_cw_ww = std::max(ww_fraction, cw_fraction);
+    *cold_white = this->gamma_uncorrect_lut(cw_fraction / max_cw_ww) * scale;
+    *warm_white = this->gamma_uncorrect_lut(ww_fraction / max_cw_ww) * scale;
+  }
 
   /// Set the callback that resolves the boot-time state, called once during setup then
   /// cleared. `restored` is true only when a persisted state actually loaded, in which
@@ -409,8 +437,7 @@ class LightState : public EntityBase, public Component {
 #ifdef USE_LIGHT_BRIGHTNESS
   /// Internal method to start a transition to the target color with the given length.
 #ifdef USE_LIGHT_MOVE
-  /// `move` is a LightCall::MoveKind.
-  void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values, uint8_t move);
+  void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values, LightMoveKind move);
 #else
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values);
 #endif
@@ -445,6 +472,12 @@ class LightState : public EntityBase, public Component {
 #ifdef USE_LIGHT_PREFERENCES
   /// Internal method to save the current remote_values to the preferences
   void save_remote_values_();
+#endif
+
+#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
+  /// During a move of color temperature on cold/warm white channels, set the channels from the color temperature, at
+  /// the scale the move started with.
+  void follow_color_temperature_();
 #endif
 
   /// Disable loop if neither transformer nor effect is active
@@ -532,7 +565,8 @@ class LightState : public EntityBase, public Component {
 #endif
   bool called_ : 1 {false};  // see called_since_clear()
 #ifdef USE_LIGHT_MOVE
-  bool moving_ : 1 {false};
+  /// The running move
+  LightMoveKind move_ : 2 {LightMoveKind::LIGHT_MOVE_KIND_NONE};
 #endif
   /// Whether this light persists its state to preferences at all.
   bool save_enabled_ : 1 {false};
