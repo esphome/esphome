@@ -156,16 +156,28 @@ async def to_code(config: ConfigType) -> None:
         for char, segments in config.get(CONF_ADD_CHARACTERS, {}).items()
     }
     if glyphs:
-        # One word per entry, code point low and segments high; 0 ends the table
+        # Generate a glyph table. each added character is a single word in the table. The lower 16 bits are the unicode codepoint,
+        #  and the higher 16 bits define the segments to light. A zero ends the table.
+        glyph_table = []
+        for codepoint, segments in glyphs.items():
+            if BOARDS[config[CONF_DEVICE]].is_flipped:
+                # fmt: off
+                glyph_table.append(
+                    codepoint
+                    | ((BOARDS[config[CONF_DEVICE]].flip_glyph(BOARDS[config[CONF_DEVICE]].format_segments(segments)))<< 16)
+                )
+                # fmt: on
+            else:
+                glyph_table.append(
+                    codepoint
+                    | ((BOARDS[config[CONF_DEVICE]].format_segments(segments)) << 16)
+                )
+            glyph_table.append(0)
+
         table = cg.shared_progmem_array(
             "ht16k33_char_glyphs",
             cg.uint32,
-            [
-                codepoint
-                | (BOARDS[config[CONF_DEVICE]].format_segments(segments) << 16)
-                for codepoint, segments in glyphs.items()
-            ]
-            + [0],
+            glyph_table,
         )
         cg.add_define("USE_HT16K33_CHAR_GLYPH_OVERRIDES")
         cg.add(var.set_glyph_overrides(table))

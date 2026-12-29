@@ -76,6 +76,7 @@ class Board:
     # A decimal point after every digit: the offset from the digit's byte and its bits
     decimal_point: tuple[int, int] | None = None
     wide: bool = False
+    is_flipped: bool = False
     wiring_type: int = 0
 
     # converts the segments definition in the font and added character arrays to the correct format for the given board.
@@ -103,19 +104,20 @@ class Board:
         )
         return points + self.marks
 
-    def flipped(self) -> "Board":
-        def flip_glyph(glyph: int) -> int:
-            return sum(1 << to for bit, to in enumerate(self.flip) if glyph >> bit & 1)
+    def flip_glyph(self, glyph: int) -> int:
+        return sum(1 << to for bit, to in enumerate(self.flip) if glyph >> bit & 1)
 
+    def flipped(self) -> "Board":
         return replace(
             self,
-            font=tuple(flip_glyph(glyph) for glyph in self.font),
+            font=tuple(self.flip_glyph(glyph) for glyph in self.font),
             digits=self.digits[::-1],
             marks=tuple(
                 Mark(FLIPPED_MARK[m.char], DIGITS_PER_CHIP - m.position, m.ram, m.bits)
                 for m in self.all_marks()
             ),
             decimal_point=None,
+            is_flipped=True,
         )
 
 
