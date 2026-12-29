@@ -99,7 +99,8 @@ void TFLiteHttpRuntime::request_input_() {
   this->outputs_.reset();
   this->input_ = this->listener_->get_model_input();
   if (this->input_.empty()) {
-    ESP_LOGE(TAG, "No input data");
+    // Also how a stopped action ends its run, so this is not necessarily an error.
+    ESP_LOGW(TAG, "Got no input, ending the run");
     this->phase_.store(Phase::PHASE_ENDED, std::memory_order_release);
     return;
   }
@@ -144,7 +145,9 @@ void TFLiteHttpRuntime::execute_() {
     const uint32_t start = millis();
     if (!this->runtime_.run(this->input_.data(), this->input_.size()))
       return;  // the reason is already logged
-    ESP_LOGD(TAG, "Inference took %" PRIu32 " ms", millis() - start);
+    // The low mark covers the download and the load too, as they ran on this task.
+    ESP_LOGD(TAG, "Inference took %" PRIu32 " ms; at least %u of %" PRIu32 " bytes of stack were free",
+             millis() - start, static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)), TASK_STACK_SIZE);
     this->hand_over_(Phase::PHASE_RESULT);
   }
 }
