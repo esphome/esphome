@@ -220,8 +220,9 @@ void RemoteTransmitterComponent::wait_for_rmt_() {
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
 void RemoteTransmitterComponent::flush_pending_completion() {
-  // a frame still on the wire is waited out, and its completion reported, before the next one
-  if (this->non_blocking_ && this->cancel_timeout(COMPLETE_TIMEOUT_ID)) {
+  // a frame still on the wire is waited out, and its completion reported, before the next one;
+  // on_complete may start another frame, so repeat until none is pending
+  while (this->non_blocking_ && this->cancel_timeout(COMPLETE_TIMEOUT_ID)) {
     this->wait_for_rmt_();
   }
 }
