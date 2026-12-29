@@ -1366,7 +1366,7 @@ async def test_uart_mock_modbus_crc_ends_in_zero(
 ) -> None:
     """Test that a reply whose CRC ends in 0x00 arrives whole.
 
-    Function code 0x49 has no known length, so the reply is taken once the line goes quiet, at its last CRC match.
+    Function code 0x49 has no known length, so the reply ends at its last CRC match.
     The reply 02 49 02 AA 51 has the CRC 0x0055, sent low byte first, so its last byte is 0x00
     and the CRC checks both one byte early and at the end.
     The handler must get the whole PDU: the function code 0x49 and all three data bytes. No byte

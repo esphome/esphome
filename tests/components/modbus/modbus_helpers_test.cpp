@@ -863,34 +863,12 @@ TEST(ModbusServerPduPayload, ExceptionOfWriteYieldsExceptionCode) {
 // --- find_frame_end_by_crc ------------------------------------------------
 
 TEST(ModbusFindFrameEndByCrc, LastMatch) {
-  // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0 and a byte that moves it off: it checks after
-  // 7, 8 and 9 bytes.
-  const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00, 0x03};
-  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame), request_or_response_starts_at, true), 9);
-  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame), request_or_response_starts_at, false),
-            0);  // no whole frame follows, so not settled yet
-  EXPECT_EQ(find_frame_end_by_crc(frame, 7, request_or_response_starts_at, true), 7);
-  EXPECT_EQ(find_frame_end_by_crc(frame, 6, request_or_response_starts_at, true), 0);  // the CRC is not in yet
-  EXPECT_EQ(find_frame_end_by_crc(frame, 3, request_or_response_starts_at, true),
-            0);  // shorter than the shortest frame
-}
-
-TEST(ModbusFindFrameEndByCrc, FirstMatchThatAFrameFollows) {
-  // The same frame, then the broadcast write 00 06 00 01 00 05 19 D8: its 0x00 address keeps the CRC at 0 too.
-  const uint8_t broadcast[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00,
-                               0x06, 0x00, 0x01, 0x00, 0x05, 0x19, 0xD8};
-  // 02 49 02 AA 51 with CRC 55 00 checks one byte early, then a stray 0x00 and the read 02 03 00 10 00 01 85 FC.
-  const uint8_t zero_crc_then_read[] = {0x02, 0x49, 0x02, 0xAA, 0x51, 0x55, 0x00, 0x00,
-                                        0x02, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xFC};
-  for (const bool settled : {false, true}) {
-    EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast), request_or_response_starts_at, settled), 7);
-    EXPECT_EQ(
-        find_frame_end_by_crc(zero_crc_then_read, sizeof(zero_crc_then_read), request_or_response_starts_at, settled),
-        8);
-  }
-  // The last byte of the broadcast still to come: its 0x00 is taken in once settled.
-  EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast) - 1, request_or_response_starts_at, false), 0);
-  EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast) - 1, request_or_response_starts_at, true), 8);
+  // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0: it checks after 7, 8 and 9 bytes.
+  const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
+  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame)), 9);
+  EXPECT_EQ(find_frame_end_by_crc(frame, 7), 7);
+  EXPECT_EQ(find_frame_end_by_crc(frame, 6), 0);  // the CRC is not in yet
+  EXPECT_EQ(find_frame_end_by_crc(frame, 3), 0);  // shorter than the shortest frame
 }
 
 // --- take_rtu_frame ---------------------------------------------------------
@@ -901,131 +879,59 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
   const uint8_t bad_crc[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x34};
   // Exception reply 04 83 02 with CRC D0 F0.
   const uint8_t exception[] = {0x04, 0x83, 0x02, 0xD0, 0xF0};
-  // Function 0x49 has no known length: 02 49 02 AA BB with CRC D4 8F, then two 0x00 and a byte of the next frame.
-  const uint8_t unknown[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00, 0x03};
-  // The unknown frame, then a byte other than 0x00.
-  const uint8_t then_noise[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0xFF};
-  // The unknown frame, then a single 0x00 and a byte of the next frame.
-  const uint8_t then_zero[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x03};
+  // Function 0x49 has no known length: 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0.
+  const uint8_t unknown[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
+  // 01 41 AA BB with CRC 6F 1F, then a byte of the next frame.
+  const uint8_t unknown_then_next[] = {0x01, 0x41, 0xAA, 0xBB, 0x6F, 0x1F, 0x99};
   // With the data 00 10 the CRC is 50 00: it ends in 0x00, so it already checks one byte before the end.
-  // Then a byte of the next frame.
-  const uint8_t zero_crc[] = {0x01, 0x41, 0x00, 0x10, 0x50, 0x00, 0x03};
-  // The unknown frame, then the broadcast write 00 06 00 01 00 05 19 D8, or the read 02 03 00 10 00 01 85 FC.
-  const uint8_t then_broadcast[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00,
-                                    0x06, 0x00, 0x01, 0x00, 0x05, 0x19, 0xD8};
-  const uint8_t then_read[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x02,
-                               0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xFC};
-  // The unknown frame, then the broadcast write of one register 00 10 00 01 00 01 02 12 34 A7 66, longer than its
-  // reply.
-  const uint8_t then_write_multiple[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x10,
-                                         0x00, 0x01, 0x00, 0x01, 0x02, 0x12, 0x34, 0xA7, 0x66};
+  const uint8_t zero_crc[] = {0x01, 0x41, 0x00, 0x10, 0x50, 0x00};
+  // The unknown frame and its two 0x00, then 03 49 01 CC with CRC D0 73, whose address moves the CRC off 0.
+  const uint8_t two[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00, 0x03, 0x49, 0x01, 0xCC, 0xD0, 0x73};
+  // 02 49 C1 with CRC 26 00 checks after 4 bytes, the first length the scan tries, and again after 5 and 6.
+  const uint8_t four[] = {0x02, 0x49, 0xC1, 0x26, 0x00, 0x00};
   // Function 0x41 followed by zeros: the CRC checks at no length up to MAX_FRAME_SIZE.
   uint8_t no_crc[MAX_FRAME_SIZE] = {0x01, 0x41};
   // The length the hub passes for what a server sends, and the one the server role passes for what a client sends.
   static constexpr auto SERVER = server_frame_length;
   static constexpr auto CLIENT = client_frame_length;
-  static constexpr bool BUSY = false;
-  static constexpr bool IDLE = true;
   struct Row {
     const uint8_t *bytes;
     size_t size;
     uint16_t (*length)(const uint8_t *, size_t);
-    bool idle;
     Take take;
     uint16_t frame_length;
   };
   const Row rows[] = {
-      {read_reply, 1, SERVER, IDLE, Take::TAKE_NEED_MORE, 0},  // no function code yet
-      {read_reply, 6, SERVER, BUSY, Take::TAKE_NEED_MORE, 0},
-      {read_reply, 7, SERVER, BUSY, Take::TAKE_FRAME, 7},  // a known length does not wait for the line
-      {read_reply, sizeof(read_reply), SERVER, IDLE, Take::TAKE_FRAME, 7},
-      {read_reply, 7, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
-      {read_reply, sizeof(read_reply), CLIENT, BUSY, Take::TAKE_BAD, 0},  // the CRC fails at 8
-      {bad_crc, sizeof(bad_crc), SERVER, BUSY, Take::TAKE_BAD, 0},
-      {exception, sizeof(exception), SERVER, BUSY, Take::TAKE_FRAME, 5},
-      {unknown, 7, SERVER, BUSY, Take::TAKE_NEED_MORE, 0},  // a length that is not known waits for the line
-      {unknown, 7, CLIENT, IDLE, Take::TAKE_FRAME, 7},
-      {unknown, 8, SERVER, IDLE, Take::TAKE_FRAME, 8},  // a 0x00 keeps the CRC at 0, so it is taken in
-      {unknown, 9, SERVER, IDLE, Take::TAKE_FRAME, 9},
-      {unknown, sizeof(unknown), SERVER, BUSY, Take::TAKE_NEED_MORE, 0},
-      {unknown, sizeof(unknown), SERVER, IDLE, Take::TAKE_FRAME, 9},
-      {unknown, 3, CLIENT, IDLE, Take::TAKE_BAD, 0},        // shorter than the shortest frame
-      {unknown, 6, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},  // no CRC checks yet
-      {unknown, 6, CLIENT, IDLE, Take::TAKE_BAD, 0},
-      {then_noise, sizeof(then_noise), SERVER, IDLE, Take::TAKE_FRAME, 7},
-      {then_zero, sizeof(then_zero), SERVER, IDLE, Take::TAKE_FRAME, 8},
-      {zero_crc, 5, SERVER, BUSY, Take::TAKE_NEED_MORE, 0},  // checks here, but its last byte is still to come
-      {zero_crc, 5, SERVER, IDLE, Take::TAKE_FRAME, 5},
-      {zero_crc, 6, SERVER, IDLE, Take::TAKE_FRAME, 6},
-      {zero_crc, sizeof(zero_crc), SERVER, IDLE, Take::TAKE_FRAME, 6},
-      {then_broadcast, sizeof(then_broadcast), CLIENT, BUSY, Take::TAKE_FRAME, 7},  // a whole frame follows
-      {then_broadcast, sizeof(then_broadcast), CLIENT, IDLE, Take::TAKE_FRAME, 7},
-      {then_broadcast, sizeof(then_broadcast), SERVER, IDLE, Take::TAKE_FRAME, 7},
-      {then_broadcast, sizeof(then_broadcast) - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
-      {then_read, sizeof(then_read), CLIENT, BUSY, Take::TAKE_FRAME, 7},
-      {then_read, sizeof(then_read) - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
-      {then_read, sizeof(then_read), SERVER, BUSY, Take::TAKE_NEED_MORE, 0},  // not a response: wait
-      {then_read, sizeof(then_read), SERVER, IDLE, Take::TAKE_FRAME, 7},
-      {then_write_multiple, sizeof(then_write_multiple), SERVER, BUSY, Take::TAKE_FRAME, 7},
-      {then_write_multiple, sizeof(then_write_multiple), SERVER, IDLE, Take::TAKE_FRAME, 7},
-      {no_crc, MAX_FRAME_SIZE - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
-      {no_crc, MAX_FRAME_SIZE, CLIENT, BUSY, Take::TAKE_BAD, 0},  // a full buffer does not wait for the line
+      {read_reply, 1, SERVER, Take::TAKE_NEED_MORE, 0},  // no function code yet
+      {read_reply, 1, CLIENT, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 6, SERVER, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 7, SERVER, Take::TAKE_FRAME, 7},
+      {read_reply, sizeof(read_reply), SERVER, Take::TAKE_FRAME, 7},
+      {read_reply, 7, CLIENT, Take::TAKE_NEED_MORE, 0},
+      {read_reply, sizeof(read_reply), CLIENT, Take::TAKE_BAD, 0},  // the CRC fails at 8
+      {bad_crc, sizeof(bad_crc), SERVER, Take::TAKE_BAD, 0},
+      {exception, sizeof(exception), SERVER, Take::TAKE_FRAME, 5},
+      {unknown, 3, CLIENT, Take::TAKE_NEED_MORE, 0},  // shorter than the shortest frame
+      {unknown, 6, CLIENT, Take::TAKE_NEED_MORE, 0},  // the CRC is not in yet
+      {unknown, 7, SERVER, Take::TAKE_FRAME, 7},
+      {unknown, sizeof(unknown), CLIENT, Take::TAKE_FRAME, 9},
+      {unknown, sizeof(unknown), SERVER, Take::TAKE_FRAME, 9},
+      {unknown_then_next, 5, CLIENT, Take::TAKE_NEED_MORE, 0},
+      {unknown_then_next, sizeof(unknown_then_next), CLIENT, Take::TAKE_FRAME, 6},
+      {zero_crc, sizeof(zero_crc), SERVER, Take::TAKE_FRAME, 6},  // not the match one byte early
+      {zero_crc, sizeof(zero_crc), CLIENT, Take::TAKE_FRAME, 6},
+      {two, sizeof(two), SERVER, Take::TAKE_FRAME, 9},  // the last match before the next frame
+      {two + 9, sizeof(two) - 9, SERVER, Take::TAKE_FRAME, 6},
+      {four, sizeof(four), SERVER, Take::TAKE_FRAME, 6},
+      {no_crc, MAX_FRAME_SIZE - 1, CLIENT, Take::TAKE_NEED_MORE, 0},
+      {no_crc, MAX_FRAME_SIZE, CLIENT, Take::TAKE_BAD, 0},
   };
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     const Row &row = rows[i];
     uint16_t frame_length = 0xFFFF;
     const uint16_t length = row.length(row.bytes, row.size);
-    // The client hub takes responses only; the server role also takes requests.
-    const FrameStartsAt next = row.length == SERVER ? response_starts_at : request_or_response_starts_at;
-    EXPECT_EQ(take_rtu_frame(row.bytes, row.size, length, next, row.idle, &frame_length), row.take) << "row " << i;
+    EXPECT_EQ(take_rtu_frame(row.bytes, row.size, length, &frame_length), row.take) << "row " << i;
     EXPECT_EQ(frame_length, row.frame_length) << "row " << i;
-  }
-}
-
-// A frame without a known length, then a broadcast write of several registers long enough that the buffer fills
-// before the broadcast is in whole. Its 0x00 address keeps the CRC at 0, but the broadcast can still become a frame,
-// so the first frame ends before it while the line is busy.
-TEST(ModbusTakeRtuFrame, FullBufferWithLongFrameBehind) {
-  struct Case {
-    uint8_t data_bytes;  // of the leading frame with function 0x41
-    uint8_t registers;   // of the broadcast
-  };
-  static constexpr Case CASES[] = {{3, 123}, {96, 75}};  // 7 + 255 and 100 + 159 bytes
-  struct Hub {
-    uint16_t (*length)(const uint8_t *, size_t);
-    FrameStartsAt next;
-  };
-  static constexpr Hub HUBS[] = {{server_frame_length, response_starts_at},
-                                 {client_frame_length, request_or_response_starts_at}};
-  for (const Case &c : CASES) {
-    std::vector<uint8_t> bytes{0x02, 0x41};
-    for (uint8_t i = 0; i < c.data_bytes; i++)
-      bytes.push_back(static_cast<uint8_t>(i * 7 + 1));
-    const uint16_t lead_crc = crc16(bytes.data(), bytes.size());
-    bytes.push_back(lead_crc & 0xFF);
-    bytes.push_back(lead_crc >> 8);
-    const size_t lead = bytes.size();
-    bytes.insert(bytes.end(), {0x00, 0x10, 0x00, 0x00, 0x00, c.registers, static_cast<uint8_t>(c.registers * 2)});
-    for (uint8_t i = 0; i < c.registers * 2; i++)
-      bytes.push_back(static_cast<uint8_t>(i + 0x20));
-    const uint16_t crc = crc16(bytes.data() + lead, bytes.size() - lead);
-    bytes.push_back(crc & 0xFF);
-    bytes.push_back(crc >> 8);
-    for (const Hub &hub : HUBS) {
-      SCOPED_TRACE(lead);
-      uint16_t frame_length = 0;
-      EXPECT_EQ(take_rtu_frame(bytes.data(), MAX_FRAME_SIZE - 1, hub.length(bytes.data(), bytes.size()), hub.next,
-                               false, &frame_length),
-                Take::TAKE_NEED_MORE);
-      EXPECT_EQ(take_rtu_frame(bytes.data(), MAX_FRAME_SIZE, hub.length(bytes.data(), bytes.size()), hub.next, false,
-                               &frame_length),
-                Take::TAKE_FRAME);
-      EXPECT_EQ(frame_length, lead);
-      EXPECT_EQ(take_rtu_frame(bytes.data(), bytes.size(), hub.length(bytes.data(), bytes.size()), hub.next, false,
-                               &frame_length),
-                Take::TAKE_FRAME);
-      EXPECT_EQ(frame_length, lead);
-    }
   }
 }
 

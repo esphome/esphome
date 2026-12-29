@@ -95,7 +95,6 @@ void ModbusClientHub::expire_waiting_() {
 
 bool Modbus::timeout_() {
   // If the response frame is finished (including interframe delay) - we timeout.
-  // A frame without a known length that no whole frame follows is only taken after the same silence (take_rtu_frame).
   // The long_rx_buffer_delay accounts for long responses (larger than the UART rx_full_threshold) to avoid timeouts
   // when the buffer is filling the back half of the response. The latch decides, not the current size:
   // parsing a leading frame can shrink the buffer below the threshold while the rest is still streaming.
@@ -183,7 +182,7 @@ void ModbusClientHub::parse_modbus_frames() {
     size_t size;
     do {
       size = this->rx_buffer_.size();
-      if (!this->parse_modbus_server_frame_(helpers::response_starts_at))
+      if (!this->parse_modbus_server_frame_())
         this->clear_rx_buffer_(LOG_STR("parse failed"), true);
     } while (!this->rx_buffer_.empty() && size > this->rx_buffer_.size());
     if (this->timeout_())
@@ -207,7 +206,7 @@ void ModbusServerHub::parse_modbus_frames() {
     if (is_broadcast)
       this->expecting_peer_response_ = 0;
     if (this->expecting_peer_response_ != 0) {
-      if (!this->parse_modbus_server_frame_(helpers::request_or_response_starts_at)) {
+      if (!this->parse_modbus_server_frame_()) {
         ESP_LOGV(TAG, "Stop expecting peer response from %" PRIu8 " due to parse failure, and retry parse",
                  this->expecting_peer_response_);
         this->expecting_peer_response_ = 0;
@@ -232,12 +231,12 @@ void ModbusServerHub::parse_modbus_frames() {
     this->clear_rx_buffer_(LOG_STR("timeout after partial response"), true);
 }
 
-bool Modbus::parse_modbus_server_frame_(helpers::FrameStartsAt next) {
+bool Modbus::parse_modbus_server_frame_() {
   uint16_t frame_length;
   const uint8_t *rx = this->rx_buffer_.data();
   const size_t rx_size = this->rx_buffer_.size();
-  const helpers::Take take = helpers::take_rtu_frame(rx, rx_size, helpers::server_frame_length(rx, rx_size), next,
-                                                     this->timeout_(), &frame_length);
+  const helpers::Take take =
+      helpers::take_rtu_frame(rx, rx_size, helpers::server_frame_length(rx, rx_size), &frame_length);
   if (take != helpers::Take::TAKE_FRAME)
     return take == helpers::Take::TAKE_NEED_MORE;
 
@@ -263,8 +262,7 @@ bool ModbusServerHub::parse_modbus_client_frame_() {
   const uint8_t *rx = this->rx_buffer_.data();
   const size_t rx_size = this->rx_buffer_.size();
   const helpers::Take take =
-      helpers::take_rtu_frame(rx, rx_size, helpers::client_frame_length(rx, rx_size),
-                              helpers::request_or_response_starts_at, this->timeout_(), &frame_length);
+      helpers::take_rtu_frame(rx, rx_size, helpers::client_frame_length(rx, rx_size), &frame_length);
   if (take != helpers::Take::TAKE_FRAME)
     return take == helpers::Take::TAKE_NEED_MORE;
 

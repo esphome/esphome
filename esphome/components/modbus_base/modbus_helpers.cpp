@@ -100,73 +100,38 @@ uint16_t client_pdu_length(const uint8_t *frame, size_t size) {
   }
 }
 
-// The highest unicast address; 248 to 255 are reserved.
-static constexpr uint8_t MAX_ADDRESS = 247;
-
-// WHOLE when the CRC checks at request_len or response_len, or at any length for a function code without a known
-// one. PENDING when the function code is known and neither length is in yet. The caller has checked that the
-// function code is in.
-static Follower crc_checks_at(const uint8_t *frame, size_t size, uint16_t request_len, uint16_t response_len) {
-  const bool unknown = is_function_code_unknown_length(frame[1]);
-  const uint16_t longest = std::max(request_len, response_len);
-  const size_t end = std::min(size, size_t(unknown ? MAX_FRAME_SIZE : longest));
-  uint16_t crc = 0xFFFF;
-  for (size_t len = 1; len <= end; len++) {
-    crc = crc16(&frame[len - 1], 1, crc);
-    if (crc == 0 && len >= MIN_FRAME_SIZE && (unknown || len == request_len || len == response_len))
-      return Follower::FOLLOWER_WHOLE;
-  }
-  if (!unknown && frame[0] <= MAX_ADDRESS && size < longest)
-    return Follower::FOLLOWER_PENDING;
-  return Follower::FOLLOWER_NONE;
-}
-
-// Function code 0 does not exist, so a run of zeros is never a frame.
-Follower response_starts_at(const uint8_t *frame, size_t size) {
-  if (size < 2 || frame[1] == 0)
-    return Follower::FOLLOWER_NONE;
-  const uint16_t length = server_frame_length(frame, size);
-  // Another master's multiple write, often a broadcast, is longer than its reply: address, function, start (2),
-  // quantity (2), byte count, the data and the CRC.
-  const bool multiple_write = frame[1] == static_cast<uint8_t>(FunctionCode::WRITE_MULTIPLE_COILS) ||
-                              frame[1] == static_cast<uint8_t>(FunctionCode::WRITE_MULTIPLE_REGISTERS);
-  return crc_checks_at(frame, size, length, multiple_write && size > 6 ? 9 + frame[6] : length);
-}
-
-Follower request_or_response_starts_at(const uint8_t *frame, size_t size) {
-  if (size < 2 || frame[1] == 0)
-    return Follower::FOLLOWER_NONE;
-  return crc_checks_at(frame, size, client_frame_length(frame, size), server_frame_length(frame, size));
-}
-
-uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, FrameStartsAt next, bool idle) {
-  const size_t max_len = std::min(size, size_t(MAX_FRAME_SIZE));
+uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size) {
+  const auto max_len = static_cast<uint16_t>(std::min(size, size_t(MAX_FRAME_SIZE)));
   if (max_len < MIN_FRAME_SIZE)
     return 0;
-  // The Modbus CRC keeps its running state in the returned value, so seed once and extend one byte at a time
-  // instead of recomputing the whole prefix for every candidate length.
-  uint16_t crc = crc16(frame, MIN_FRAME_SIZE - 1);
-  uint16_t last = 0;
-  uint16_t pending = 0;
-  for (size_t len = MIN_FRAME_SIZE; len <= max_len; len++) {
-    crc = crc16(&frame[len - 1], 1, crc);
-    if (crc != 0)
-      continue;
-    // A 0x00 behind a frame keeps the CRC at 0, so the first match whose following bytes are a frame wins.
-    const Follower follower = next(frame + len, size - len);
-    if (follower == Follower::FOLLOWER_WHOLE)
-      return static_cast<uint16_t>(len);
-    if (follower == Follower::FOLLOWER_PENDING)
-      pending = static_cast<uint16_t>(len);
-    last = static_cast<uint16_t>(len);
+  // The Modbus CRC keeps its running state in the returned value, so seed once over the first MIN_FRAME_SIZE bytes
+  // and extend one byte at a time instead of recomputing the whole prefix for every candidate length.
+  uint16_t crc = crc16(frame, MIN_FRAME_SIZE);
+  uint16_t last_found = crc == 0 ? MIN_FRAME_SIZE : 0;
+  for (uint16_t len = MIN_FRAME_SIZE; len < max_len; len++) {
+    crc = crc16(&frame[len], 1, crc);
+    if (crc == 0)
+      last_found = len + 1;
   }
-  if (idle)
-    return last;
-  if (size < MAX_FRAME_SIZE)
-    return 0;
-  // A full buffer while the line is busy: a long frame behind may still be arriving. Take the last match it follows,
-  // since a CRC that ends in 0x00 also checks one byte early, and the bytes behind that can look like a frame too.
-  return pending != 0 ? pending : last;
+  return last_found;
+}
+
+Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, uint16_t *frame_length) {
+  *frame_length = 0;
+  if (size < 2)
+    return Take::TAKE_NEED_MORE;
+  if (is_function_code_unknown_length(frame[1])) {
+    *frame_length = find_frame_end_by_crc(frame, size);
+    if (*frame_length != 0)
+      return Take::TAKE_FRAME;
+    return size < MAX_FRAME_SIZE ? Take::TAKE_NEED_MORE : Take::TAKE_BAD;
+  }
+  if (size < length)
+    return Take::TAKE_NEED_MORE;
+  if (crc16(frame, length) != 0)
+    return Take::TAKE_BAD;
+  *frame_length = length;
+  return Take::TAKE_FRAME;
 }
 
 bool is_server_pdu_standard(const uint8_t *pdu, size_t size) {

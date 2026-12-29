@@ -77,8 +77,7 @@ class Modbus : public uart::UARTDevice, public Component {
   bool timeout_();
   virtual int32_t tx_delay_remaining();
   virtual void parse_modbus_frames() = 0;
-  // next tells whether a whole frame starts behind one without a known length.
-  bool parse_modbus_server_frame_(helpers::FrameStartsAt next);
+  bool parse_modbus_server_frame_();
   virtual void process_modbus_server_frame(uint8_t address, std::span<const uint8_t> pdu) = 0;
   void clear_rx_buffer_(const LogString *reason, bool warn = false, size_t bytes_to_clear = 0);
   bool send_frame_(const ModbusFrame &frame);

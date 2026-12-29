@@ -117,55 +117,21 @@ inline uint16_t client_frame_length(const uint8_t *frame, size_t size) {
   return client_pdu_length(frame + 1, size - 1) + 3;
 }
 
+/// Length of the frame at the start of frame whose CRC checks, for a function code without a known length: the
+/// last match from MIN_FRAME_SIZE up to size (at most MAX_FRAME_SIZE), since a CRC that ends in 0x00 also checks one
+/// byte early. 0 if none.
+uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size);
+
 enum class Take : uint8_t {
   TAKE_NEED_MORE,
   TAKE_BAD,
   TAKE_FRAME,
 };
 
-enum class Follower : uint8_t {
-  FOLLOWER_NONE,
-  FOLLOWER_PENDING,  // a known function code from a valid address whose length is not in yet
-  FOLLOWER_WHOLE,
-};
-
-/// Whether a frame with a valid CRC starts at frame: WHOLE when its CRC checks at a known length for its function
-/// code, or at any length for an unknown one. response_starts_at() takes response lengths, plus the request length of
-/// a multiple write; request_or_response_starts_at() takes every request and response length.
-Follower response_starts_at(const uint8_t *frame, size_t size);
-Follower request_or_response_starts_at(const uint8_t *frame, size_t size);
-using FrameStartsAt = Follower (*)(const uint8_t *frame, size_t size);
-
-/// Length of the frame at the start of frame whose CRC checks, from MIN_FRAME_SIZE up to size (at most
-/// MAX_FRAME_SIZE): the first match that a whole frame follows (next). Otherwise, on a quiet line (idle) the last
-/// match, and in a full buffer the last match that a frame still arriving follows, else the last match. 0 if none.
-uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, FrameStartsAt next, bool idle);
-
-/// Finds the RTU frame at the start of frame. A known length comes from server_frame_length() or
-/// client_frame_length(). Without one, see find_frame_end_by_crc(): it waits for a whole frame behind a CRC match, a
-/// quiet line (idle) or a full buffer, since a CRC that ends in 0x00 also checks one byte early. BAD when no CRC
-/// checks by then, or the CRC fails at the known length. *frame_length is set for FRAME.
-/// Always inlined: with two callers a call still costs more flash than the body.
-ESPHOME_ALWAYS_INLINE inline Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, FrameStartsAt next,
-                                                 bool idle, uint16_t *frame_length) {
-  *frame_length = 0;
-  if (size < 2)
-    return Take::TAKE_NEED_MORE;
-  if (is_function_code_unknown_length(frame[1])) {
-    const bool settled = idle || size >= MAX_FRAME_SIZE;
-    length = find_frame_end_by_crc(frame, size, next, idle);
-    if (length == 0)
-      return settled ? Take::TAKE_BAD : Take::TAKE_NEED_MORE;
-    *frame_length = length;
-    return Take::TAKE_FRAME;
-  }
-  if (size < length)
-    return Take::TAKE_NEED_MORE;
-  if (crc16(frame, length) != 0)
-    return Take::TAKE_BAD;
-  *frame_length = length;
-  return Take::TAKE_FRAME;
-}
+/// Finds the RTU frame at the start of frame: by length, which the caller gets from server_frame_length() or
+/// client_frame_length(), else by find_frame_end_by_crc() for a function code without a known length. BAD when the
+/// CRC fails at the known length, or none checks within MAX_FRAME_SIZE. *frame_length is set for FRAME.
+Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, uint16_t *frame_length);
 
 // Returns true if pdu is a complete transaction whose shape is consistent with its function code.
 // Unlike *_pdu_length(), `size` here is the exact PDU length: a size mismatch is non-conformant.
