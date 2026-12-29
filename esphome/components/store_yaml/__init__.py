@@ -311,7 +311,14 @@ def _check_sensitive_usage(
     credential_keys = {sp[-1] for sp in sensitive_paths if sp}
 
     def verified(text: str) -> bool:
-        return not text or text in sensitive or yaml_util.is_secret(text) is not None
+        return (
+            not text
+            or text in sensitive
+            or yaml_util.is_secret(text) is not None
+            # prepare() uppercases a bindkey, which cv.bind_key stores uppercase
+            or _BIND_KEY_RE.fullmatch(text.upper()) is not None
+            and text.upper() in sensitive
+        )
 
     def references_verified(
         text: str, scope: _Scope, seen: frozenset = frozenset()
@@ -406,7 +413,8 @@ def _check_sensitive_usage(
                 # A key the value is sensitive at (`password` for `word`) is structure.
                 if (
                     other.is_int
-                    or value not in text
+                    or value
+                    not in (text.upper() if _BIND_KEY_RE.fullmatch(value) else text)
                     or (is_key and text in other.sensitive_keys)
                 ):
                     continue

@@ -627,6 +627,25 @@ def test_redacted_inline_value_becomes_secret_ref(
             "cannot be confirmed",
             id="second_include_uses_literal_default",
         ),
+        pytest.param(
+            {
+                "entry.yaml": "substitutions:\n  key: 00112233445566778899aabbccddeeff\n"
+                "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: ${key}\n"
+                'text_sensor:\n  - platform: template\n    name: "Key 00112233445566778899aabbccddeeff"\n',
+            },
+            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            "embedded inside larger values",
+            id="lowercase_bind_key_substitution_inside_a_name",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: 00112233445566778899aabbccddeeff\n"
+                'text_sensor:\n  - platform: template\n    name: "Key 00112233445566778899aabbccddeeff"\n',
+            },
+            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            "embedded inside larger values",
+            id="lowercase_bind_key_inside_a_name",
+        ),
     ],
 )
 def test_redacted_fails_closed(
@@ -752,6 +771,15 @@ def test_redacted_fails_closed(
             {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
             {"entry.yaml": "name: !secret 'sensor_bindkey'"},
             id="lowercase_bind_key_copy_elsewhere",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": "sensor: !include {file: sensor.yaml, vars: {key: 00112233445566778899aabbccddeeff}}\n",
+                "sensor.yaml": "- platform: xiaomi_lywsd03mmc\n  bindkey: ${key}\n",
+            },
+            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            {"entry.yaml": "!secret 'sensor_bindkey'"},
+            id="lowercase_bind_key_include_var",
         ),
         pytest.param(
             {
