@@ -36,6 +36,9 @@ homematicip:
     - id: homematicip_other_light
       number: 2
       model: Bosch-Light-Control
+    - id: homematicip_thermostat
+      number: 4
+      model: bosch-room-thermostat
 
 switch:
   - platform: homematicip
@@ -44,6 +47,21 @@ switch:
   - platform: homematicip
     homematicip_device_id: homematicip_other_light
     name: Kitchen light
+
+climate:
+  - platform: homematicip
+    homematicip_device_id: homematicip_thermostat
+    name: Office thermostat
+    heating_type:
+      name: Office thermostat heating type
+      initial_option: Floor heating, low energy
+    valve_type:
+      name: Office thermostat valve type
+      initial_option: Normally closed
+    child_lock:
+      name: Office thermostat child lock
+    temperature_offset:
+      name: Office thermostat temperature offset
 
 button:
   - platform: template

@@ -59,6 +59,10 @@ climate::ClimateTraits HomematicIPClimate::traits() {
 }
 
 void HomematicIPClimate::control(const climate::ClimateCall &call) {
+  const auto target = call.get_target_temperature();
+  const auto mode = call.get_mode();
+  if (!target.has_value() && !mode.has_value())
+    return;  // It was not valid
   // Published when the thermostat confirms it
   Setting setting{DEFAULT_TARGET, climate::CLIMATE_MODE_HEAT};
   if (this->setting_.has_value()) {
@@ -66,9 +70,9 @@ void HomematicIPClimate::control(const climate::ClimateCall &call) {
   } else if (!std::isnan(this->target_temperature)) {  // From its own program
     setting = {static_cast<uint8_t>(lroundf(this->target_temperature * 2)), this->mode};
   }
-  if (const auto target = call.get_target_temperature(); target.has_value())
+  if (target.has_value())
     setting.target = lroundf(clamp(*target, MIN_TARGET, MAX_TARGET) * 2);
-  setting.mode = call.get_mode().value_or(setting.mode);
+  setting.mode = mode.value_or(setting.mode);
   this->is_half_sent_ = false;
   this->save_setting_(setting);
   this->send_setting_(setting);

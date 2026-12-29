@@ -281,6 +281,16 @@ TEST_F(ClimateTest, SendsAnIgnoredSettingAgain) {
 }
 
 // Its own program has the wanted temperature by chance, but would change it again
+TEST_F(ClimateTest, SendsNothingIfTheCallIsNotValid) {
+  this->pair_(this->thermostat_);
+  this->run_(1000);
+  const int commands = this->thermostat_.commands;
+  this->set_(NAN);
+  this->set_(climate::CLIMATE_MODE_DRY);
+  this->run_(5000);
+  EXPECT_EQ(this->thermostat_.commands, commands);
+}
+
 TEST_F(ClimateTest, ItsOwnProgramIsNoConfirmation) {
   this->pair_(this->thermostat_);
   this->thermostat_.ignored = 1;

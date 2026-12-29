@@ -187,6 +187,19 @@ TEST_F(SettingTest, TheSameValueCanBeSetAgain) {
   }
 }
 
+// It forgot the old value, so that is not the one it has either
+TEST_F(SettingTest, AValueThatIsRefusedAfterAResetIsNotConfirmed) {
+  this->pair_();
+  this->run_(5000);
+  EXPECT_EQ(times.size(), 1u);
+  this->memory_.refuses = true;
+  this->pair_again_();
+  this->run_(5000);
+  EXPECT_EQ(times.size(), 1u);
+  this->restart_();
+  EXPECT_TRUE(times.empty());
+}
+
 TEST_F(SettingTest, ARefusedInitialValueIsTriedAgainAfterPairing) {
   this->memory_.refuses = true;
   this->pair_();

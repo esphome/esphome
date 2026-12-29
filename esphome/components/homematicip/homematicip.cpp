@@ -105,6 +105,7 @@ void Setting::set(uint16_t value) {
 
 void Setting::reset_() {
   this->stored_.is_pending = this->stored_.is_set;
+  this->stored_.has_value = false;
   this->save_();
 }
 

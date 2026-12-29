@@ -69,7 +69,7 @@ class Setting final {
     uint16_t value{0};
     uint16_t wanted{0};
     uint16_t initial{0};
-    bool has_value{false};   // The device confirmed one
+    bool has_value{false};   // The device confirmed one since it was paired
     bool is_set{false};      // Someone wants one
     bool is_pending{false};  // The device does not have it yet
   };
