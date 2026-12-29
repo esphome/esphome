@@ -13,6 +13,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_GREE_FEATURE_SWITCH")
         cg.add_define("USE_GREE_IFEEL")
         cg.add_define("USE_GREE_RECEIVER")
+        cg.add_define("USE_GREE_TRANSMIT_DEBOUNCE")
         cg.add_define("USE_GREE_YAA1FB8_FAMILY")
         cg.add_define("USE_GREE_YAG1FB3")
         cg.add_define("USE_GREE_YAW1F")
