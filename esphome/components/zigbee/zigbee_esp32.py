@@ -120,7 +120,7 @@ def get_c_type(attr_type: str) -> Any | None:
         return cg.float_
     if attr_type == "DOUBLE":
         return cg.double
-    if "STRING" in attr_type:
+    if attr_type == "STRING":
         return cg.const_char_ptr
     test = re.match(r"^(DATA|UINT|MAP|ENUM)(\d{1,2})$", attr_type)
     if test:
@@ -136,7 +136,7 @@ def get_cv_by_type(attr_type: str) -> Any | None:
         return cv.boolean
     if attr_type in ["SINGLE", "DOUBLE"]:
         return cv.float_
-    if "STRING" in attr_type:
+    if attr_type == "STRING":
         return cv.string
     test = re.match(r"^(DATA|UINT|MAP|ENUM)(\d{1,2})$", attr_type)
     if test:
