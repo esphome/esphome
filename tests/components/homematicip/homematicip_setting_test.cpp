@@ -247,6 +247,22 @@ TEST_F(SettingTest, AnAutomationCanSetItBeforeTheSetup) {
   EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
 }
 
+TEST_F(SettingTest, WhatAnAutomationSetsBeforeTheSetupIsSaved) {
+  this->pair_();
+  this->run_(15000);
+  this->radio_.loss = 1;
+  this->radio_.forget_listeners();
+  this->create_();
+  this->lock_->set(1);  // For the first time
+  this->start_();
+  this->run_(1000);
+  this->restart_();
+  this->radio_.loss = 0;
+  this->memory_.report(this->memory_.status());
+  this->run_(10000);
+  EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
+}
+
 TEST_F(SettingTest, ANewInitialValueReplacesTheOldOne) {
   this->pair_();
   EXPECT_EQ(this->stored_time_(), 0x40B0);

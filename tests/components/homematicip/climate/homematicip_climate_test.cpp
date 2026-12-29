@@ -782,6 +782,44 @@ TEST_F(ClimateTest, DoesNotAskAThermostatThatIsNotPairedYet) {
   EXPECT_TRUE(this->climate_->has_state());
 }
 
+// It says that it is off, but someone has turned it on since
+TEST_F(ClimateTest, AnOldReportAfterALostCommandDoesNotShowThatItIsOff) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(5000);
+  this->climate_->make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature(26.0f).perform();
+  this->run_until_([this] { return this->thermostat_.is_cooling; });
+  Bytes report = this->thermostat_.status();
+  report.insert(report.begin(), {0x85, this->thermostat_.sequence++});
+  this->radio_.waiting.clear();  // The answer is lost
+  this->radio_.loss = 1;
+  this->run_(30000);
+  this->radio_.loss = 0;
+  this->thermostat_.mode = 0x40;
+  this->thermostat_.target = 54;
+  this->thermostat_.received.clear();
+  const int requests = this->thermostat_.counter_requests;
+  this->thermostat_.send(Content::CONTENT_APPLICATION, report, 0);
+  this->run_until_([this, requests] { return this->thermostat_.counter_requests > requests; });
+  this->thermostat_.send(Content::CONTENT_APPLICATION, report, this->radio_.now + 80);
+  this->run_until_([this] { return !this->thermostat_.received.empty(); });
+  EXPECT_EQ(this->thermostat_.received.front(), (Bytes{0x80, 1, 4, 0xC0}));
+}
+
+TEST_F(ClimateTest, ANewSettingHasAllItsAttemptsAlsoWhileAnotherOneFails) {
+  this->pair_(this->thermostat_);
+  this->set_(20.0f);
+  this->run_(3000);
+  this->radio_.lose_from_access_point = 4;
+  this->set_(21.0f);
+  this->run_(100);
+  this->set_(22.0f);
+  this->thermostat_.ignored = 1;
+  this->run_(10000);
+  EXPECT_EQ(this->thermostat_.ignored, 0);
+  EXPECT_EQ(this->thermostat_.target, 44);
+}
+
 TEST_F(ClimateTest, SendsAnIgnoredSettingAgain) {
   this->pair_(this->thermostat_);
   this->thermostat_.ignored = 1;

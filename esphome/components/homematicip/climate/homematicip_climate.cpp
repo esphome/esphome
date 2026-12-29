@@ -82,7 +82,7 @@ void HomematicIPClimate::control(const climate::ClimateCall &call) {
   setting.mode = mode.value_or(setting.mode);
   this->setting_ = setting;
   this->lost_ = NO_SETTING;
-  this->send_next_({}, false);  // Someone may have turned it on meanwhile
+  this->send_next_(setting, {}, false);  // Someone may have turned it on meanwhile
   this->save_();
 }
 
@@ -105,11 +105,11 @@ void HomematicIPClimate::check_later_() {
 }
 
 /// Sends the next command on the way to the setting. Returns false if it was the last one.
-bool HomematicIPClimate::send_next_(const Command &last, bool is_off) {
+bool HomematicIPClimate::send_next_(const Setting &setting, const Command &last, bool is_off) {
   const uint8_t channel = this->device_->state_channel();
-  const bool is_cooling = this->setting_->mode == climate::CLIMATE_MODE_COOL;
-  Command next{COMMAND_SET_TARGET, channel, PARAMETER_TARGET, this->setting_->target, PARAMETER_MODE, MODE_MANUAL};
-  if (this->setting_->mode == climate::CLIMATE_MODE_OFF) {
+  const bool is_cooling = setting.mode == climate::CLIMATE_MODE_COOL;
+  Command next{COMMAND_SET_TARGET, channel, PARAMETER_TARGET, setting.target, PARAMETER_MODE, MODE_MANUAL};
+  if (setting.mode == climate::CLIMATE_MODE_OFF) {
     next = {COMMAND_SET_TARGET, channel, PARAMETER_MODE, MODE_OFF};
   } else if (this->is_cooling_ != is_cooling) {
     // This and the target are two commands. If the second one is lost, the house must not be heated to the target for
@@ -173,8 +173,8 @@ bool HomematicIPClimate::on_status(const Status &status) {
   bool is_ignored = false;
   if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (has_command || is_half)))) {
     // The command for cooling is only sent when it is off
-    const bool is_certainly_off = is_off && (is_certain || status.command[0] == COMMAND_SET_COOLING);
-    is_ignored = !this->send_next_(status.command, is_certainly_off);
+    const bool is_certainly_off = is_off && (is_certain || (has_command && status.command[0] == COMMAND_SET_COOLING));
+    is_ignored = !this->send_next_(*this->setting_, status.command, is_certainly_off);
     this->save_();  // It may be turned off for a change
     if (has_command && (!is_ignored || (is_off && this->is_changing_)))
       return is_ignored;  // The next answer will show the new state

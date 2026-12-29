@@ -91,6 +91,8 @@ void Setting::setup_() {
     const uint16_t last = this->value_publisher_ == nullptr ? stored.wanted : stored.initial;
     if (this->is_new_ || (configured.is_set && configured.initial != last))
       this->set(configured.wanted);  // An automation can set it before this, or the configuration was changed
+  } else if (this->is_new_) {
+    this->save_();
   }
   this->publish_();
 }
@@ -514,7 +516,7 @@ void HomematicIP::fail_exchange_() {
   device.setting_step_ = 0;  // It may have restarted
   // Without an answer or the time, the device asks again
   const bool repeat = !is_answer_task(this->exchange_.task);
-  if (!repeat || ++device.failures_ < MAX_FAILURES) {
+  if (!repeat || (!device.is_requested_(Task::TASK_COMMAND) && ++device.failures_ < MAX_FAILURES)) {
     this->release_exchange_(repeat);
     return;
   }

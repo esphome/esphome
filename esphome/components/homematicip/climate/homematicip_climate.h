@@ -38,7 +38,7 @@ class HomematicIPClimate final : public climate::Climate, public Component {
 
   climate::ClimateTraits traits() override;
   void control(const climate::ClimateCall &call) override;
-  bool send_next_(const Command &last, bool is_off);
+  bool send_next_(const Setting &setting, const Command &last, bool is_off);
   void save_();
   void check_later_();
 

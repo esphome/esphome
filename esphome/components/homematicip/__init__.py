@@ -28,7 +28,7 @@ from esphome.const import (
     CONF_TEMPERATURE_OFFSET,
     CONF_TIME_ID,
 )
-from esphome.core import ID, HexInt, Lambda, core_data_accessor
+from esphome.core import HexInt, Lambda, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -121,8 +121,9 @@ def get_setting(device: cg.MockObj, key: str) -> cg.MockObj:
     if name not in settings:
         preferences.reserve_preferences(1, 10, in_flash=True)
         cg.add_define("USE_HOMEMATICIP_SETTINGS")
-        setting_id = ID(name, is_declaration=True, type=Setting)
-        settings[name] = cg.new_Pvariable(setting_id, device, *SETTINGS[key])
+        settings[name] = cg.new_Pvariable(
+            cg.unique_global_id(name, Setting), device, *SETTINGS[key]
+        )
     return settings[name]
 
 
