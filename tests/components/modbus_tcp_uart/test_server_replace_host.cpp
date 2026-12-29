@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <vector>
 
 #include "common.h"
 
@@ -582,51 +583,33 @@ TEST(ModbusTcpUartServer, APduLongerThanItsFunctionIsSkipped) {
   EXPECT_EQ(link.available(), 5u + 3);
 }
 
-TEST(ModbusTcpUartServer, AnUnknownFunctionWithACrcInsideGetsAGatewayException) {
-  // A custom request with its CRC, then a register write to unit 2: the hub would read two frames.
-  const uint8_t custom[] = {0x41, 0xAA, 0xBB};
-  const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x05};
-  uint8_t rtu[sizeof(custom) + sizeof(write) + 6];
-  const size_t first = write_rtu(rtu, 1, custom, sizeof(custom));
-  write_rtu(rtu + first, 2, write, sizeof(write));
-  Pipe pipe;
-  ServerLink link(&pipe);
-  link.push(7, 1, rtu + 1, sizeof(rtu) - 1);
-  EXPECT_FALSE(link.pending());
-  EXPECT_EQ(link.available(), 0u);
-  EXPECT_TRUE(link.drop_logged());
-  // Transaction 7, protocol 0, length 3, unit 1, then function 0x41 | 0x80 and exception 0x0A.
-  const uint8_t exception[] = {0x00, 0x07, 0x00, 0x00, 0x00, 0x03, 0x01, 0xC1, 0x0A};
-  ASSERT_EQ(pipe.n_, sizeof(exception));
-  EXPECT_TRUE(std::equal(exception, exception + sizeof(exception), pipe.buf_));
-
-  link.push(8, 1, custom, sizeof(custom));
-  EXPECT_TRUE(link.pending());
-  EXPECT_EQ(link.available(), sizeof(custom) + 3);
-}
-
-TEST(ModbusTcpUartServer, AnUnknownFunctionWhoseCrcEndsInZeroGetsAGatewayException) {
-  // Unit 1 and 41 00 10 have CRC 0x0050: the frame also checks without its last byte, 0x00.
-  const uint8_t custom[] = {0x41, 0x00, 0x10};
-  Pipe pipe;
-  ServerLink link(&pipe);
-  link.push(7, 1, custom, sizeof(custom));
-  EXPECT_FALSE(link.pending());
-  EXPECT_EQ(link.available(), 0u);
-  const uint8_t exception[] = {0x00, 0x07, 0x00, 0x00, 0x00, 0x03, 0x01, 0xC1, 0x0A};
-  ASSERT_EQ(pipe.n_, sizeof(exception));
-  EXPECT_TRUE(std::equal(exception, exception + sizeof(exception), pipe.buf_));
-}
-
-TEST(ModbusTcpUartServer, AOneBytePduWhoseCrcEndsInZeroIsPassedOn) {
-  // Unit 2 and 3E have CRC 0x0081. 02 3E 81 is shorter than any frame the hub checks, so it reads one frame.
-  const uint8_t custom[] = {0x3E};
-  Pipe pipe;
-  ServerLink link(&pipe);
-  link.push(7, 2, custom, sizeof(custom));
-  EXPECT_TRUE(link.pending());
-  EXPECT_EQ(link.available(), sizeof(custom) + 3);
-  EXPECT_EQ(pipe.n_, 0u);
+TEST(ModbusTcpUartServer, AnUnknownFunctionWithAnEarlierCrcMatchReachesTheHubWhole) {
+  struct Case {
+    uint8_t unit;
+    std::vector<uint8_t> pdu;
+  };
+  const Case cases[] = {
+      // A custom request with its CRC, then a register write to unit 2 with its CRC.
+      {1, {0x41, 0xAA, 0xBB, 0x6F, 0x1F, 0x02, 0x06, 0x00, 0x01, 0x00, 0x05, 0x18, 0x3A}},
+      // Unit 1 and 41 00 10 have CRC 0x0050: the frame also checks without its last byte, 0x00.
+      {1, {0x41, 0x00, 0x10}},
+      // Unit 2 and 3E have CRC 0x0081, shorter than any frame the hub checks.
+      {2, {0x3E}},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.pdu.size());
+    Pipe pipe;
+    ServerLink link(&pipe);
+    link.push(7, c.unit, c.pdu.data(), c.pdu.size());
+    EXPECT_TRUE(link.pending());
+    EXPECT_EQ(pipe.n_, 0u);
+    const size_t n = link.available();
+    ASSERT_EQ(n, c.pdu.size() + 3);
+    uint8_t taken[32];
+    ASSERT_TRUE(link.read_array(taken, n));
+    // The hub ends a frame whose function code gives no length at the last CRC that checks.
+    EXPECT_EQ(modbus_base::helpers::find_frame_end_by_crc(taken, n), n);
+  }
 }
 
 }  // namespace

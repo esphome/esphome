@@ -317,21 +317,22 @@ TEST(ModbusTcpUartClient, AResponseForAnotherFunctionIsDropped) {
   EXPECT_FALSE(link.pending());
 }
 
-TEST(ModbusTcpUartClient, AResponseWhoseCrcEndsInZeroIsDropped) {
+TEST(ModbusTcpUartClient, AResponseWhoseCrcEndsInZeroReachesTheHubWhole) {
   Pipe pipe;
   ClientLink link(&pipe);
   const uint8_t request[] = {0x41, 0xAA, 0xBB};
   uint8_t rtu[sizeof(request) + 3];
   link.write_array(rtu, write_rtu(rtu, 1, request, sizeof(request)));
-  // Unit 1 and 41 00 10 have CRC 0x0050: the hub would end the frame before its last byte.
-  const uint8_t split[] = {0x41, 0x00, 0x10};
-  link.push(1, 1, split, sizeof(split));
-  EXPECT_EQ(link.available(), 0u);
-  EXPECT_TRUE(link.pending());
-
-  link.push(1, 1, request, sizeof(request));
-  EXPECT_EQ(link.available(), sizeof(request) + 3);
+  // Unit 1 and 41 00 10 have CRC 0x0050: the frame also checks without its last byte, 0x00.
+  const uint8_t response[] = {0x41, 0x00, 0x10};
+  link.push(1, 1, response, sizeof(response));
   EXPECT_FALSE(link.pending());
+  const size_t n = link.available();
+  ASSERT_EQ(n, sizeof(response) + 3);
+  uint8_t taken[sizeof(response) + 3];
+  ASSERT_TRUE(link.read_array(taken, n));
+  // The hub ends a frame whose function code gives no length at the last CRC that checks.
+  EXPECT_EQ(modbus_base::helpers::find_frame_end_by_crc(taken, n), n);
 }
 
 TEST(ModbusTcpUartClient, AReplyLongerThanItsByteCountIsDropped) {
