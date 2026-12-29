@@ -84,11 +84,8 @@ def _not_boolean(value: object) -> object:
 output_percentage = cv.All(_not_boolean, cv.percentage)
 
 
-failure_output = cv.Any(
-    cv.one_of(HOLD, lower=True),
-    output_percentage,
-    msg=f"Expected a percentage such as 0% or 100%, or '{HOLD}'",
-)
+# The percentage first, so its errors (a missing percent sign, a value out of range) are the ones shown
+failure_output = cv.Any(output_percentage, cv.one_of(HOLD, lower=True))
 
 
 def validate_control_loop(config: ConfigType) -> ConfigType:

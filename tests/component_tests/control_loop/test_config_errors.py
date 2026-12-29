@@ -48,7 +48,7 @@ CASES: dict[str, tuple[list[list[str]], str]] = {
     ),
     "failure_output off": (
         [[*_without(PID, "failure_output"), "failure_output: off"]],
-        "Expected a percentage such as 0% or 100%, or 'hold'",
+        "Expected a percentage such as 0% or 100%",
     ),
     # YAML reads on/off as booleans; they must not pass as 100% and 0%.
     "min_output off": (
