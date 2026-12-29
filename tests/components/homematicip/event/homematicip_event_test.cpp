@@ -1,0 +1,158 @@
+#ifdef USE_HOST
+#include "../fake_device.h"
+
+#include "esphome/components/homematicip/event/homematicip_event.h"
+
+namespace esphome::homematicip::testing {
+
+struct FakeButtons : public FakeDevice {
+  explicit FakeButtons(Radio &radio) : FakeDevice(radio, 355) {}
+  Bytes status() override { return {0x02, 0x80, 8, 3, 0, 4, 0}; }
+  Bytes command(const Bytes & /*command*/) override { return this->status(); }
+};
+
+using Presses = std::vector<std::pair<uint8_t, bool>>;
+static Presses presses;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+class ButtonTest : public AccessPointTest {
+ protected:
+  void create() override {
+    presses.clear();
+    this->radio_.devices = {&this->buttons_};
+    this->device_ = std::make_unique<Device>(DEVICE, 355, 3);
+    this->device_->add_button(1);
+    this->device_->add_button(2);
+    this->device_->set_button_publisher([](uint8_t channel, bool is_long) { presses.emplace_back(channel, is_long); });
+    this->hub_->register_device(this->device_.get());
+  }
+  void pair_() { AccessPointTest::pair_(this->buttons_); }
+
+  FakeButtons buttons_{this->radio_};
+  std::unique_ptr<Device> device_;
+};
+
+TEST_F(ButtonTest, ReportsAndAnswersThem) {
+  this->pair_();
+  EXPECT_EQ(this->buttons_.links, (Bytes{1, 2}));
+  const uint8_t first = this->buttons_.sequence;
+  this->buttons_.press(1);
+  this->run_(500);
+  this->buttons_.press(0x40 | 2);
+  this->run_(500);
+  EXPECT_EQ(presses, (Presses{{1, false}, {2, true}}));
+  EXPECT_EQ(this->buttons_.answers, (Bytes{first, uint8_t(first + 1)}));
+}
+
+TEST_F(ButtonTest, AnswersEachOfTwoQuickPresses) {
+  this->pair_();
+  this->radio_.jammed = true;  // The answers have to wait
+  const uint8_t first = this->buttons_.sequence;
+  for (int i = 0; i < 2; i++) {
+    this->buttons_.press(1);
+    this->buttons_.send_again = 0;
+    this->run_(100);
+  }
+  this->radio_.jammed = false;
+  this->run_(3000);
+  EXPECT_EQ(presses.size(), 2u);
+  EXPECT_EQ(this->buttons_.answers, (Bytes{first, uint8_t(first + 1)}));
+}
+
+// Some may be new in the configuration
+TEST_F(ButtonTest, LinksThemAtEachStartAndAfterPairing) {
+  this->pair_();
+  for (int i = 2; i < 5; i++) {
+    this->buttons_.links.clear();
+    if (i % 2 == 0) {
+      this->restart_();
+      this->run_(3000);
+    } else {
+      this->buttons_.forget();
+      this->hub_->pair(1, QR_CODE);
+      this->buttons_.next_request = this->radio_.now + 1;
+      this->run_(15000);
+    }
+    EXPECT_EQ(this->buttons_.links, (Bytes{1, 2})) << i;
+  }
+}
+
+// It does this if it missed the answer
+TEST_F(ButtonTest, APressThatIsSentAgainCountsOnce) {
+  this->pair_();
+  this->buttons_.press(1);
+  this->run_(500);
+  this->buttons_.sequence--;
+  this->buttons_.press(1);
+  this->run_(500);
+  EXPECT_EQ(presses.size(), 1u);
+  this->buttons_.press(1);
+  this->run_(500);
+  EXPECT_EQ(presses.size(), 2u);
+  this->run_(20000);
+  this->buttons_.sequence--;  // All numbers were used since
+  this->buttons_.press(1);
+  this->run_(500);
+  EXPECT_EQ(presses.size(), 3u);
+}
+
+// The device does not send a press again once it was acknowledged
+TEST_F(ButtonTest, NoPressIsLostWhenContactReturns) {
+  this->pair_();
+  for (int i = 0; i < 5; i++) {
+    this->radio_.loss = 1;
+    this->device_->send_command({2, 4, 200});
+    this->run_(10000);
+    this->radio_.loss = 0;
+    presses.clear();
+    this->buttons_.press(2);
+    this->run_(5000);
+    EXPECT_EQ(presses, (Presses{{2, false}})) << i;
+  }
+}
+
+TEST_F(ButtonTest, ARecordedPressDoesNotCountAgain) {
+  this->pair_();
+  this->buttons_.press(1);
+  const Bytes recorded = to_packet(this->buttons_.last);
+  this->run_(20000);
+  EXPECT_EQ(presses.size(), 1u);
+  for (const bool after_restart : {false, true}) {
+    if (after_restart) {
+      this->restart_();
+      this->radio_.loss = 1;  // So that it is not verified yet
+    } else {
+      this->radio_.loss = 1;
+      this->device_->send_command({2, 4, 200});
+    }
+    this->run_(10000);
+    this->radio_.loss = 0;
+    presses.clear();
+    this->radio_.waiting.emplace_back(0, recorded);
+    this->run_(5000);
+    EXPECT_TRUE(presses.empty()) << after_restart;
+  }
+}
+
+TEST(HomematicIPEvent, TriggersForItsButton) {
+  event::Event event;
+  std::vector<std::string> types;
+  event.set_event_types({"press", "long_press"});
+  event.add_on_event_callback([&types](auto type) { types.emplace_back(type); });
+  trigger_button(&event, 2, 1, false);
+  EXPECT_TRUE(types.empty());
+  trigger_button(&event, 2, 2, false);
+  trigger_button(&event, 2, 2, true);
+  EXPECT_EQ(types, (std::vector<std::string>{"press", "long_press"}));
+}
+
+TEST_F(ButtonTest, DoesNotAskForeverIfLinksAreRefused) {
+  this->buttons_.refuses = true;
+  this->pair_();
+  EXPECT_EQ(this->buttons_.links, (Bytes{1, 2}));
+  const size_t sent = this->radio_.sent.size();
+  this->run_(60000);
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+}
+
+}  // namespace esphome::homematicip::testing
+#endif  // USE_HOST
