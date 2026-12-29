@@ -6,8 +6,6 @@ namespace esphome::homematicip {
 
 // The relay of a device, for the entities that show and switch it
 
-static constexpr uint8_t COMMAND_SET_LEVEL = 2;
-static constexpr uint8_t LEVEL_ON = 200;  // In steps of 0.5 %
 static constexpr uint8_t VALUE_TYPE_BINARY = 8;
 static constexpr uint8_t VALUE_ON_MASK = 0xC0;
 
@@ -23,9 +21,9 @@ inline optional<bool> find_relay_state(const Device *device, const Status &statu
   return value.empty() ? optional<bool>{} : (value[0] & VALUE_ON_MASK) != 0;
 }
 
-/// Whether the device answered, but did not confirm that it switched.
+/// Whether an answer does not confirm that the device switched. It says nothing about any other status.
 inline bool is_command_ignored(const Status &status, optional<bool> state) {
-  return status.is_answer && !status.message.empty() && !status.command.empty() && state != (status.command[2] != 0);
+  return !status.message.empty() && !status.command.empty() && state != (status.command[2] != 0);
 }
 
 }  // namespace esphome::homematicip

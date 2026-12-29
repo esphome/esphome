@@ -82,6 +82,16 @@ TEST_F(LightTest, ReturnsToTheStateOfTheRelayIfACommandIsLost) {
   EXPECT_FALSE(this->lamp_.relay);
 }
 
+TEST_F(LightTest, ReturnsToOnIfTurningOffIsLost) {
+  this->pair_(this->lamp_);
+  this->turn_(true);
+  this->run_(3000);
+  this->radio_.loss = 1;
+  this->turn_(false);
+  this->run_(30000);
+  EXPECT_TRUE(this->is_on_());
+}
+
 TEST_F(LightTest, ReturnsToTheStateOfTheRelayIfACommandIsRefused) {
   this->pair_(this->lamp_);
   this->lamp_.refuses = true;

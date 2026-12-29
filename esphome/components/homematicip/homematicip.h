@@ -23,6 +23,9 @@ enum class Task : uint8_t {
   TASK_STATUS = 8,
 };
 
+// Goes on with a channel and its level in steps of 0.5 %
+static constexpr uint8_t COMMAND_SET_LEVEL = 2;
+static constexpr uint8_t LEVEL_ON = 200;
 using Command = StaticVector<uint8_t, 3>;  // Its kind, a channel and a parameter
 
 /// What a device reports: values, each of a type and from a channel.
