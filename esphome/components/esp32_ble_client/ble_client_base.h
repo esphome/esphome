@@ -62,6 +62,9 @@ class BLEClientBase : public espbt::ESPBTClient, public Component {
   void set_auto_connect(bool auto_connect) { this->auto_connect_ = auto_connect; }
 
   virtual void set_address(uint64_t address) {
+    // The flag belongs to the old peer, and a link that is already up to the new one sends no CONNECT_EVT.
+    if (address != this->address_)
+      this->paired_ = false;
     this->address_ = address;
     ble_device_base::uint64_to_mac_msb_first(address, this->remote_bda_);
     if (address == 0) {

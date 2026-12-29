@@ -419,11 +419,11 @@ TEST(LightStateTransitions, FreesASubclassedTransitionAfterItEnds) {
   EXPECT_EQ(output.transition_creations, 2u);
 }
 
-// The running flag shares the existing flag byte after next_write_, so LightState does not grow.
-TEST(LightStateLayout, FlagsShareOneByteAtTheEnd) {
+// With every option on, the move kind is the ninth flag bit: two flag bytes and the caller IDs follow next_write_.
+TEST(LightStateLayout, FlagsAndCallerIdsArePackedAtTheEnd) {
   BrightnessOutput output;
   ProbeLightState state(&output);
-  const size_t flags_end = state.next_write_offset() + 2;
+  const size_t flags_end = state.next_write_offset() + 3 + 2 * sizeof(LightCallerId);
   const size_t align = alignof(LightState);
   EXPECT_EQ(sizeof(LightState), (flags_end + align - 1) / align * align);
 }
