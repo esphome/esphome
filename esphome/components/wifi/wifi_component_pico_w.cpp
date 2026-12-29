@@ -427,10 +427,10 @@ static constexpr uint32_t JOIN_STATE_KEYED = 0x0800;
 extern "C" void __real_cyw43_cb_process_async_event(void *cb_data, const cyw43_async_event_t *ev);
 extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_async_event_t *ev) {
 #ifdef USE_WIFI_AP
-  // The driver ignores the AP station events, so they are counted here before it sees them. Verified with
-  // arduino-pico 6.1.1 on a Pico 2W: a join gives AUTH_IND then ASSOC_IND, a leave gives DISASSOC_IND.
   // Firmware event id the driver header leaves out
   static constexpr uint32_t AP_STATION_ASSOC_IND = 8;
+  // The driver ignores the AP station events, so they are counted here before it sees them. Verified with
+  // arduino-pico 6.1.1 on a Pico 2W: a join gives AUTH_IND then ASSOC_IND, a leave gives DISASSOC_IND.
   if (ev->interface == CYW43_ITF_AP) {
     switch (ev->event_type) {
       case AP_STATION_ASSOC_IND:
