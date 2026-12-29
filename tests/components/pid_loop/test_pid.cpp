@@ -353,7 +353,7 @@ TEST(PIDTest, DerivativeWithSlowSensorWithoutKp) {
   // I + D without kp: the gap limit is two update intervals (2 s), the sensor publishes every 5 s on a ramp of
   // 0.02 per second. The derivative still sees the ramp.
   TestPID c(0.0f, 0.01f, 2.0f, 2.0f, -1.0f, 1.0f);
-  c.set_max_dt(2.0f);
+  ASSERT_TRUE(c.set_gains(0.0f, 0.01f, 2.0f, 2.0f, 2.0f));
   for (int k = 0; k < 20; k++) {
     float y = 20.0f + 0.1f * static_cast<float>(k);
     for (int s = 0; s < 5; s++)
@@ -640,8 +640,8 @@ TEST(PIDTest, RejectsInvalidConfiguration) {
   EXPECT_TRUE(c.set_gains(0.0f, 0.01f, 1.0f, 2.0f));
   EXPECT_TRUE(!c.set_gains(1e30f, 1e-30f));  // Ti overflows
   EXPECT_TRUE(c.set_gains(-1.0f, -0.01f, -1.0f));
-  EXPECT_TRUE(!c.set_max_dt(-1.0f));
-  EXPECT_TRUE(!c.set_max_dt(NAN));
+  EXPECT_TRUE(!c.set_gains(1.0f, 0.01f, 0.0f, 0.0f, -1.0f));  // max_dt < 0
+  EXPECT_TRUE(!c.set_gains(1.0f, 0.01f, 0.0f, 0.0f, NAN));
 }
 
 TEST(PIDTest, DefaultsFollowTheGains) {
@@ -655,11 +655,10 @@ TEST(PIDTest, DefaultsFollowTheGains) {
   EXPECT_NEAR(c.tt(), 100.0f, 1e-3);
   c.set_gains(-0.5f, -0.005f, -5.0f, 3.0f);
   EXPECT_NEAR(c.tf(), 3.0f, 0.0);
-  EXPECT_TRUE(c.set_max_dt(20.0f));
-  c.set_gains(-1.0f, -0.001f);  // a set max_dt survives a gain change
+  EXPECT_TRUE(c.set_gains(-1.0f, -0.001f, 0.0f, 0.0f, 20.0f));
   EXPECT_NEAR(c.max_dt(), 20.0f, 0.0);
   EXPECT_NEAR(c.tf(), 0.0f, 0.0);
-  EXPECT_TRUE(c.set_max_dt(0.0f));  // back to the default
+  EXPECT_TRUE(c.set_gains(-1.0f, -0.001f));  // max_dt 0: the default
   EXPECT_NEAR(c.tt(), 300.0f, 1e-3);
   EXPECT_NEAR(c.max_dt(), 500.0f, 1e-3);
 }

@@ -17,16 +17,14 @@ class PID : public control_loop::ControlMethod {
   // set_gains() must be called first: the built-in defaults are placeholders, not a usable tuning.
 
   /// kp: output per unit of error, ki: per unit of error and second, kd: seconds, tf: derivative filter time in
-  /// seconds (0 = Td / 10). Returns false and changes nothing if a value is not finite, the signs are mixed, all gains
-  /// are zero, tf < 0, or kd != 0 with kp = 0 and no tf. Call it before the first update().
-  bool set_gains(float kp, float ki, float kd = 0.0f, float tf = 0.0f);
+  /// seconds (0 = Td / 10). max_dt: longest step that is still integrated; a longer one (sensor gap) leaves I
+  /// unchanged. The derivative does not use it. 0 = default: 0.5 * Ti with P and I, otherwise no limit. The caller
+  /// checks the update interval against it. Returns false and changes nothing if a value is not finite, the signs are
+  /// mixed, all gains are zero, tf < 0, max_dt < 0, or kd != 0 with kp = 0 and no tf. Call it before the first
+  /// update().
+  bool set_gains(float kp, float ki, float kd = 0.0f, float tf = 0.0f, float max_dt = 0.0f);
 
   bool set_output_limits(float u_min, float u_max) override;
-
-  /// Longest step that is still integrated; a longer one (sensor gap) leaves I unchanged. The derivative does not use
-  /// it. 0 = default: 0.5 * Ti with P and I, otherwise no limit. The caller checks the update interval against it.
-  /// False if max_dt < 0 or not finite.
-  bool set_max_dt(float max_dt);
 
   /// One step in automatic mode. With fresh = false (a repeated sample) the derivative is held for as long as the last
   /// two fresh samples were apart, then fades in proportion to the time since the last one: a sensor that publishes
@@ -72,10 +70,8 @@ class PID : public control_loop::ControlMethod {
   float kp_{1.0f};
   float ki_{0.0f};
   float kd_{0.0f};
-  float tf_user_{0.0f};  // 0 = default
   float tf_{0.0f};
   float tt_{0.0f};
-  float max_dt_user_{0.0f};  // 0 = default
   float max_dt_{NO_LIMIT};
   float u_min_{0.0f};
   float u_max_{1.0f};

@@ -4,33 +4,22 @@
 
 namespace esphome::pid_loop {
 
-bool PID::set_gains(float kp, float ki, float kd, float tf) {
-  if (!std::isfinite(kp) || !std::isfinite(ki) || !std::isfinite(kd) || !std::isfinite(tf) || tf < 0.0f)
+bool PID::set_gains(float kp, float ki, float kd, float tf, float max_dt) {
+  if (!std::isfinite(kp) || !std::isfinite(ki) || !std::isfinite(kd) || !std::isfinite(tf) || tf < 0.0f ||
+      !std::isfinite(max_dt) || max_dt < 0.0f)
     return false;
   bool all_pos = kp >= 0.0f && ki >= 0.0f && kd >= 0.0f;
   bool all_neg = kp <= 0.0f && ki <= 0.0f && kd <= 0.0f;
   if (!(all_pos || all_neg) || (kp == 0.0f && ki == 0.0f && kd == 0.0f))
     return false;
   float tf_eff, tt_eff, max_dt_eff;
-  if (!derive_timing(kp, ki, kd, tf, this->max_dt_user_, tf_eff, tt_eff, max_dt_eff))
+  if (!derive_timing(kp, ki, kd, tf, max_dt, tf_eff, tt_eff, max_dt_eff))
     return false;
   this->kp_ = kp;
   this->ki_ = ki;
   this->kd_ = kd;
-  this->tf_user_ = tf;
   this->tf_ = tf_eff;
   this->tt_ = tt_eff;
-  this->max_dt_ = max_dt_eff;
-  return true;
-}
-
-bool PID::set_max_dt(float max_dt) {
-  if (!std::isfinite(max_dt) || max_dt < 0.0f)
-    return false;
-  float tf_eff, tt_eff, max_dt_eff;
-  if (!derive_timing(this->kp_, this->ki_, this->kd_, this->tf_user_, max_dt, tf_eff, tt_eff, max_dt_eff))
-    return false;
-  this->max_dt_user_ = max_dt;
   this->max_dt_ = max_dt_eff;
   return true;
 }

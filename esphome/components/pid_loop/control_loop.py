@@ -120,8 +120,9 @@ async def to_code(config: ConfigType) -> None:
         if (f := config.get(CONF_DERIVATIVE_FILTER)) is not None
         else 0.0
     )
-    cg.add(var.set_gains(sign * kp, sign * ki, sign * kd, tf))
+    max_dt = 0.0  # the core derives it from Ti
     if kp == 0 and ki > 0:
         # No Ti to derive the gap limit from: a step much later than planned is a sensor gap, not integrated.
         interval = config[CONF_UPDATE_INTERVAL].total_milliseconds / 1000.0
-        cg.add(var.set_max_dt(max(MAX_DT_PER_INTERVAL * interval, MIN_MAX_DT)))
+        max_dt = max(MAX_DT_PER_INTERVAL * interval, MIN_MAX_DT)
+    cg.add(var.set_gains(sign * kp, sign * ki, sign * kd, tf, max_dt))

@@ -49,7 +49,7 @@ def test_output_effect_sets_the_sign_of_all_gains(
         f"output_effect: {effect}", "failure_output: 0%", "kp: 2", "ki: 0.5", "kd: 4"
     )
     assert ("loop1->set_output_lowers(true);" in main) is lowers
-    assert f"loop1->set_gains({gains}, 0.0f);" in main
+    assert f"loop1->set_gains({gains}, 0.0f, 0.0f);" in main
 
 
 def test_derivative_filter_in_seconds(generate_loop: Callable[..., str]) -> None:
@@ -60,7 +60,7 @@ def test_derivative_filter_in_seconds(generate_loop: Callable[..., str]) -> None
         "td: 3s",
         "derivative_filter: 1500ms",
     )
-    assert "loop1->set_gains(2.0f, 0.0f, 6.0f, 1.5f);" in main
+    assert "loop1->set_gains(2.0f, 0.0f, 6.0f, 1.5f, 0.0f);" in main
 
 
 def test_initial_output_defaults_to_the_failure_output(
@@ -103,11 +103,11 @@ def test_gap_limit_without_kp(
         "kp: 0",
         "ki: 0.1",
     )
-    assert f"loop1->set_max_dt({limit});" in main
+    assert f"loop1->set_gains(0.0f, 0.1f, 0.0f, 0.0f, {limit});" in main
 
 
 def test_no_gap_limit_with_kp(generate_loop: Callable[..., str]) -> None:
     main = generate_loop(
         "output_effect: raises", "failure_output: 0%", "kp: 1", "ki: 0.1"
     )
-    assert "set_max_dt" not in main
+    assert "loop1->set_gains(1.0f, 0.1f, 0.0f, 0.0f, 0.0f);" in main
