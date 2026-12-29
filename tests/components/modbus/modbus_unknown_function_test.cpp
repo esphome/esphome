@@ -349,4 +349,39 @@ TEST(ModbusUnknownFunction, ClientTakesKnownLengthResponseWithoutWaiting) {
   EXPECT_EQ(device.responses, std::vector<std::vector<uint8_t>>{reply});
 }
 
+// The reply without a known length, then another master's broadcast write so long that the buffer fills before it is
+// in whole, read in pieces with no quiet line: the reply ends before the broadcast's 0x00 address.
+TEST(ModbusUnknownFunction, ClientEndsReplyBeforeLongBroadcast) {
+  struct Case {
+    uint8_t data_bytes;
+    uint8_t registers;
+  };
+  static constexpr Case CASES[] = {{3, 123}, {96, 75}};  // 7 + 255 and 100 + 159 bytes
+  for (const Case &c : CASES) {
+    SCOPED_TRACE(c.data_bytes);
+    InjectableUART uart;
+    TestClientHub hub;
+    hub.set_uart_parent(&uart);
+    hub.setup();
+    RawRecordingDevice device(&hub, 0x02);
+    const uint8_t request[] = {0x41, 0x01};
+    ASSERT_TRUE(device.queue_pdu(request));
+    hub.loop();  // transmit
+
+    std::vector<uint8_t> reply{0x41};
+    for (uint8_t i = 0; i < c.data_bytes; i++)
+      reply.push_back(static_cast<uint8_t>(i * 7 + 1));
+    std::vector<uint8_t> write{0x10, 0x00, 0x00, 0x00, c.registers, static_cast<uint8_t>(c.registers * 2)};
+    for (uint8_t i = 0; i < c.registers * 2; i++)
+      write.push_back(static_cast<uint8_t>(i + 0x20));
+    const std::vector<uint8_t> wire = join(rtu_frame(0x02, reply), rtu_frame(BROADCAST_ADDRESS, write));
+    static constexpr size_t PIECE = 16;
+    for (size_t at = 0; at < wire.size(); at += PIECE) {
+      uart.inject_bytes(std::span<const uint8_t>(wire).subspan(at, std::min(PIECE, wire.size() - at)));
+      hub.loop();
+    }
+    EXPECT_EQ(device.responses, std::vector<std::vector<uint8_t>>{reply});
+  }
+}
+
 }  // namespace esphome::modbus::testing

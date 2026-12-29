@@ -982,4 +982,51 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
   }
 }
 
+// A frame without a known length, then a broadcast write of several registers long enough that the buffer fills
+// before the broadcast is in whole. Its 0x00 address keeps the CRC at 0, but the broadcast can still become a frame,
+// so the first frame ends before it while the line is busy.
+TEST(ModbusTakeRtuFrame, FullBufferWithLongFrameBehind) {
+  struct Case {
+    uint8_t data_bytes;  // of the leading frame with function 0x41
+    uint8_t registers;   // of the broadcast
+  };
+  static constexpr Case CASES[] = {{3, 123}, {96, 75}};  // 7 + 255 and 100 + 159 bytes
+  struct Hub {
+    uint16_t (*length)(const uint8_t *, size_t);
+    FrameStartsAt next;
+  };
+  static constexpr Hub HUBS[] = {{server_frame_length, response_starts_at},
+                                 {client_frame_length, request_or_response_starts_at}};
+  for (const Case &c : CASES) {
+    std::vector<uint8_t> bytes{0x02, 0x41};
+    for (uint8_t i = 0; i < c.data_bytes; i++)
+      bytes.push_back(static_cast<uint8_t>(i * 7 + 1));
+    const uint16_t lead_crc = crc16(bytes.data(), bytes.size());
+    bytes.push_back(lead_crc & 0xFF);
+    bytes.push_back(lead_crc >> 8);
+    const size_t lead = bytes.size();
+    bytes.insert(bytes.end(), {0x00, 0x10, 0x00, 0x00, 0x00, c.registers, static_cast<uint8_t>(c.registers * 2)});
+    for (uint8_t i = 0; i < c.registers * 2; i++)
+      bytes.push_back(static_cast<uint8_t>(i + 0x20));
+    const uint16_t crc = crc16(bytes.data() + lead, bytes.size() - lead);
+    bytes.push_back(crc & 0xFF);
+    bytes.push_back(crc >> 8);
+    for (const Hub &hub : HUBS) {
+      SCOPED_TRACE(lead);
+      uint16_t frame_length = 0;
+      EXPECT_EQ(take_rtu_frame(bytes.data(), MAX_FRAME_SIZE - 1, hub.length(bytes.data(), bytes.size()), hub.next,
+                               false, &frame_length),
+                Take::TAKE_NEED_MORE);
+      EXPECT_EQ(take_rtu_frame(bytes.data(), MAX_FRAME_SIZE, hub.length(bytes.data(), bytes.size()), hub.next, false,
+                               &frame_length),
+                Take::TAKE_FRAME);
+      EXPECT_EQ(frame_length, lead);
+      EXPECT_EQ(take_rtu_frame(bytes.data(), bytes.size(), hub.length(bytes.data(), bytes.size()), hub.next, false,
+                               &frame_length),
+                Take::TAKE_FRAME);
+      EXPECT_EQ(frame_length, lead);
+    }
+  }
+}
+
 }  // namespace esphome::modbus_base::helpers

@@ -286,6 +286,38 @@ TEST_F(MonitorServer, RequestsRightAfterUnknownFunctionAreEachAnswered) {
   EXPECT_EQ(this->uart_.written.size(), REQUESTS * LOCAL_READ_REPLY_FRAME);
 }
 
+// A frame without a known length, then a broadcast write so long that the buffer fills before it is in whole, read
+// in pieces with no quiet line: the first frame ends before the broadcast's 0x00 address, and both are seen whole.
+TEST_F(MonitorServer, LongBroadcastAfterUnknownFunctionIsSeenWhole) {
+  struct Case {
+    uint8_t data_bytes;
+    uint8_t registers;
+  };
+  static constexpr Case CASES[] = {{3, 123}, {96, 75}};  // 7 + 255 and 100 + 159 bytes
+  for (const Case &c : CASES) {
+    SCOPED_TRACE(c.data_bytes);
+    this->seen_.clear();
+    std::vector<uint8_t> custom{0x41};
+    for (uint8_t i = 0; i < c.data_bytes; i++)
+      custom.push_back(static_cast<uint8_t>(i * 7 + 1));
+    std::vector<uint8_t> write{0x10, 0x00, 0x00, 0x00, c.registers, static_cast<uint8_t>(c.registers * 2)};
+    for (uint8_t i = 0; i < c.registers * 2; i++)
+      write.push_back(static_cast<uint8_t>(i + 0x20));
+    std::vector<uint8_t> wire = rtu_frame(0x05, custom);
+    const std::vector<uint8_t> broadcast = rtu_frame(BROADCAST_ADDRESS, write);
+    wire.insert(wire.end(), broadcast.begin(), broadcast.end());
+    static constexpr size_t PIECE = 16;
+    for (size_t at = 0; at < wire.size(); at += PIECE) {
+      this->uart_.inject_bytes(std::span<const uint8_t>(wire).subspan(at, std::min(PIECE, wire.size() - at)));
+      this->hub_.loop();
+    }
+    ASSERT_EQ(this->seen_.size(), 2u);
+    EXPECT_EQ(this->seen_[0].pdu, custom);
+    EXPECT_EQ(this->seen_[1].address, BROADCAST_ADDRESS);
+    EXPECT_EQ(this->seen_[1].pdu, write);
+  }
+}
+
 // The reply of another device is reported raw with the request it answers, which holds the start address
 // the reply lacks.
 TEST_F(MonitorServer, PeerResponseIsSeenWithItsRequest) {

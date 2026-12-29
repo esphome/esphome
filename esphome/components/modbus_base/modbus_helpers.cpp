@@ -100,24 +100,31 @@ uint16_t client_pdu_length(const uint8_t *frame, size_t size) {
   }
 }
 
-// True when the CRC checks at request_len or response_len, or at any length for a function code without a known
-// one. The caller has checked that at least a function code is in.
-static bool crc_checks_at(const uint8_t *frame, size_t size, uint16_t request_len, uint16_t response_len) {
+// The highest unicast address; 248 to 255 are reserved.
+static constexpr uint8_t MAX_ADDRESS = 247;
+
+// WHOLE when the CRC checks at request_len or response_len, or at any length for a function code without a known
+// one. PENDING when the function code is known and neither length is in yet. The caller has checked that the
+// function code is in.
+static Follower crc_checks_at(const uint8_t *frame, size_t size, uint16_t request_len, uint16_t response_len) {
   const bool unknown = is_function_code_unknown_length(frame[1]);
-  const size_t end = std::min(size, size_t(unknown ? MAX_FRAME_SIZE : std::max(request_len, response_len)));
-  uint16_t crc = crc16(frame, MIN_FRAME_SIZE - 1);
-  for (size_t len = MIN_FRAME_SIZE; len <= end; len++) {
+  const uint16_t longest = std::max(request_len, response_len);
+  const size_t end = std::min(size, size_t(unknown ? MAX_FRAME_SIZE : longest));
+  uint16_t crc = 0xFFFF;
+  for (size_t len = 1; len <= end; len++) {
     crc = crc16(&frame[len - 1], 1, crc);
-    if (crc == 0 && (unknown || len == request_len || len == response_len))
-      return true;
+    if (crc == 0 && len >= MIN_FRAME_SIZE && (unknown || len == request_len || len == response_len))
+      return Follower::FOLLOWER_WHOLE;
   }
-  return false;
+  if (!unknown && frame[0] <= MAX_ADDRESS && size < longest)
+    return Follower::FOLLOWER_PENDING;
+  return Follower::FOLLOWER_NONE;
 }
 
 // Function code 0 does not exist, so a run of zeros is never a frame.
-bool response_starts_at(const uint8_t *frame, size_t size) {
-  if (size < MIN_FRAME_SIZE || frame[1] == 0)
-    return false;
+Follower response_starts_at(const uint8_t *frame, size_t size) {
+  if (size < 2 || frame[1] == 0)
+    return Follower::FOLLOWER_NONE;
   const uint16_t length = server_frame_length(frame, size);
   // Another master's multiple write, often a broadcast, is longer than its reply: address, function, start (2),
   // quantity (2), byte count, the data and the CRC.
@@ -126,13 +133,13 @@ bool response_starts_at(const uint8_t *frame, size_t size) {
   return crc_checks_at(frame, size, length, multiple_write && size > 6 ? 9 + frame[6] : length);
 }
 
-bool request_or_response_starts_at(const uint8_t *frame, size_t size) {
-  if (size < MIN_FRAME_SIZE || frame[1] == 0)
-    return false;
+Follower request_or_response_starts_at(const uint8_t *frame, size_t size) {
+  if (size < 2 || frame[1] == 0)
+    return Follower::FOLLOWER_NONE;
   return crc_checks_at(frame, size, client_frame_length(frame, size), server_frame_length(frame, size));
 }
 
-uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, FrameStartsAt next, bool settled) {
+uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, FrameStartsAt next, bool idle) {
   const size_t max_len = std::min(size, size_t(MAX_FRAME_SIZE));
   if (max_len < MIN_FRAME_SIZE)
     return 0;
@@ -140,16 +147,26 @@ uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, FrameStartsAt 
   // instead of recomputing the whole prefix for every candidate length.
   uint16_t crc = crc16(frame, MIN_FRAME_SIZE - 1);
   uint16_t last = 0;
+  uint16_t pending = 0;
   for (size_t len = MIN_FRAME_SIZE; len <= max_len; len++) {
     crc = crc16(&frame[len - 1], 1, crc);
     if (crc != 0)
       continue;
     // A 0x00 behind a frame keeps the CRC at 0, so the first match whose following bytes are a frame wins.
-    if (next(frame + len, size - len))
+    const Follower follower = next(frame + len, size - len);
+    if (follower == Follower::FOLLOWER_WHOLE)
       return static_cast<uint16_t>(len);
+    if (follower == Follower::FOLLOWER_PENDING)
+      pending = static_cast<uint16_t>(len);
     last = static_cast<uint16_t>(len);
   }
-  return settled ? last : 0;
+  if (idle)
+    return last;
+  if (size < MAX_FRAME_SIZE)
+    return 0;
+  // A full buffer while the line is busy: a long frame behind may still be arriving. Take the last match it follows,
+  // since a CRC that ends in 0x00 also checks one byte early, and the bytes behind that can look like a frame too.
+  return pending != 0 ? pending : last;
 }
 
 bool is_server_pdu_standard(const uint8_t *pdu, size_t size) {
