@@ -61,7 +61,7 @@ void AQISensor::calculate_aqi_() {
     return;
   }
   // Calculate the final AQI using the configured calculation standard and instantly publish the new state.
-  this->publish_state(calculator->get_aqi(this->pm_2_5_value_, this->pm_10_0_value_));
+  this->publish_state(calculator->get_aqi(this->pm_2_5_value_, this->pm_10_0_value_, false));
 }
 
 }  // namespace esphome::aqi
