@@ -21,12 +21,9 @@ const LogString *fs_error_to_string(FsError error) { return FsErrorStrings::get_
 static constexpr TickType_t LOCK_WAIT_TICKS = pdMS_TO_TICKS(100);
 
 void FsMutex::lock() {
-  if (!is_main_loop_thread()) {
-    xSemaphoreTakeRecursive(this->handle_, portMAX_DELAY);
-    return;
-  }
+  // Not limited to is_main_loop_thread(), which is false for the main task until setup() has finished
   while (xSemaphoreTakeRecursive(this->handle_, LOCK_WAIT_TICKS) != pdTRUE)
-    App.feed_wdt();
+    App.feed_wdt_if_watched();
 }
 #endif
 

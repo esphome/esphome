@@ -63,7 +63,7 @@ class Filesystem;
 #ifdef USE_FILESYSTEM_VFS
 class Vfs;
 
-/// A recursive lock, so a caller that holds mutex() can make calls. On the main loop it feeds the watchdog while it
+/// A recursive lock, so a caller that holds mutex() can make calls. A task that the watchdog watches feeds it while it
 /// waits, as a call on another task, such as format(), can take several seconds.
 class FsMutex {
  public:
