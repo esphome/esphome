@@ -157,7 +157,7 @@ namespace esphome::ring_buffer {
 
 class VoiceAssistantTestRingBuffer {
  public:
-  static std::unique_ptr<VoiceAssistantTestRingBuffer> create(size_t len) {
+  static std::unique_ptr<VoiceAssistantTestRingBuffer> create(size_t len, uint8_t write_alignment) {
     return std::make_unique<VoiceAssistantTestRingBuffer>();
   }
   size_t write(const void *data, size_t len) {
@@ -370,6 +370,11 @@ class VoiceAssistantStateMachine : public ::testing::Test {
   static size_t pipelines(const api::VoiceAssistantTestConnection &connection) {
     return static_cast<size_t>(std::count_if(connection.requests.begin(), connection.requests.end(),
                                              [](const auto &request) { return request.start; }));
+  }
+  /// How many times the device told Home Assistant to abort.
+  std::ptrdiff_t aborts() const {
+    return std::count_if(this->connection_.requests.begin(), this->connection_.requests.end(),
+                         [](const auto &request) { return !request.start; });
   }
   /// Whether the last pipeline the device asked for starts at the wake word stage.
   bool last_pipeline_waits_for_wake_word() const {
@@ -620,6 +625,18 @@ TEST_F(VoiceAssistantStateMachine, StopDuringResponseCancelsTheFollowUp) {
   this->finish_playback();
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, StopWhileTheMicrophoneShutsDownAfterTheCommandAbortsTheRun) {
+  this->start_pipeline();
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
+  // The loop has not run, so the microphone is still shutting down
+  this->va_.request_stop();
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
 }
 
 TEST_F(VoiceAssistantStateMachine, ResponseThatNeverPlaysSkipsTheFollowUp) {

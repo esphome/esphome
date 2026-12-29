@@ -82,7 +82,8 @@ def test_requests_keep_the_largest_packet(
     set_variant(set_core_config, VARIANT_ESP32S3)
     usb_host.request_periodic_fifo(out_bytes=400)
     usb_host.request_periodic_fifo(in_bytes=96, out_bytes=196)
-    assert CORE.data[usb_host.DOMAIN][usb_host.KEY_PERIODIC_FIFO] == [96, 400]
+    data = usb_host._get_data()
+    assert (data.periodic_fifo_in, data.periodic_fifo_out) == (96, 400)
 
 
 @pytest.mark.parametrize(
