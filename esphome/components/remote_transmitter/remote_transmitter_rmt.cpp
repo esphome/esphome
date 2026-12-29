@@ -66,13 +66,20 @@ bool RemoteTransmitterComponent::can_send_(uint32_t send_times, uint32_t send_wa
       return true;
     }
     if (this->early_.capacity() == 0) {
-      this->early_.init(MAX_EARLY_TRANSMITS);
-    } else if (this->early_.full()) {
-      ESP_LOGW(TAG, "Transmit dropped: too many before setup");
+      this->early_.try_init(MAX_EARLY_TRANSMITS);
+    }
+    // the list is full, or there was no memory for it
+    if (this->early_.full()) {
+      ESP_LOGW(TAG, "Transmit before setup dropped");
       return false;
     }
     ESP_LOGD(TAG, "Not set up yet, transmit held until setup");
-    this->early_.push_back(EarlyTransmit{std::move(this->temp_), send_times, send_wait});
+#ifdef USE_IR_RF_TRANSMIT_COMPLETE
+    const uint16_t seq = this->current_seq_;
+#else
+    const uint16_t seq = 0;
+#endif
+    this->early_.push_back(EarlyTransmit{std::move(this->temp_), send_times, send_wait, seq});
     return false;
   }
   // both triggers still fire, so a paced API client or on_complete automation is not left waiting
@@ -86,7 +93,7 @@ void RemoteTransmitterComponent::setup() {
   this->configure_rmt_();
   for (EarlyTransmit &early : this->early_) {
     this->temp_ = std::move(early.data);
-    this->send_(early.send_times, early.send_wait, this->take_seq_());
+    this->send_(early.send_times, early.send_wait, early.seq);
   }
   this->early_.release();
 }

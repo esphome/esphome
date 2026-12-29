@@ -45,6 +45,7 @@ struct EarlyTransmit {
   remote_base::RemoteTransmitData data;
   uint32_t send_times;
   uint32_t send_wait;
+  uint16_t seq;
 };
 static constexpr size_t MAX_EARLY_TRANSMITS = 8;
 #endif
