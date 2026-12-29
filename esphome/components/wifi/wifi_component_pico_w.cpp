@@ -20,9 +20,10 @@ namespace esphome::wifi {
 
 ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 
-// Whether the station is joined; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
-// Set in the driver's context.
-static volatile bool s_sta_joined = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// How far the station's join is; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
+enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_STARTED, STA_JOIN_DONE };
+// Also written in the driver's context.
+static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 // Whether the current network has no password
 static volatile bool s_sta_open = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -33,7 +34,7 @@ static volatile bool s_sta_open = false;  // NOLINT(cppcoreguidelines-avoid-non-
 static bool wifi_sta_connected() {
   int link = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
   IPAddress local = WiFi.localIP();
-  if (link == CYW43_LINK_JOIN && s_sta_joined && local.isSet()) {
+  if (link == CYW43_LINK_JOIN && s_sta_join == StaJoin::STA_JOIN_DONE && local.isSet()) {
     // Verify the IP is a real STA IP, not the AP's IP leaking through
     IPAddress ap_ip = WiFi.softAPIP();
     if (local == ap_ip) {
@@ -112,8 +113,8 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
 #endif
 
   // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
-  // returns while the join is still running; s_sta_joined tells when it is done.
-  s_sta_joined = false;
+  // returns while the join is still running; s_sta_join tells when it is done.
+  s_sta_join = StaJoin::STA_JOIN_STARTED;
   auto ret =
       WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.has_bssid() ? ap.get_bssid().data() : nullptr);
   return ret != WL_IDLE_STATUS;
@@ -265,6 +266,7 @@ bool WiFiComponent::wifi_disconnect_() {
   // beginAP() enters AP-only mode (IP 192.168.42.1) instead of AP_STA mode
   // (IP 192.168.4.1). In AP-only mode, _beginInternal() redirects all subsequent
   // STA connect attempts to beginAP(), creating an infinite loop.
+  s_sta_join = StaJoin::STA_JOIN_NONE;
   cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
   return true;
 }
@@ -417,34 +419,48 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
     }
   }
 #endif
-  // Open networks have no key exchange, so the step is done once the link is up
-  if (esphome::wifi::s_sta_open && ev->interface == CYW43_ITF_STA && ev->event_type == CYW43_EV_LINK &&
-      ev->status == CYW43_STATUS_SUCCESS && (ev->flags & 1) != 0) {
+  // Open networks have no key exchange, so that step is done from the start
+  if (esphome::wifi::s_sta_open && ev->event_type == CYW43_EV_AUTH && ev->status == CYW43_STATUS_SUCCESS)
     cyw43_state.wifi_join_state |= JOIN_STATE_KEYED;
-  }
+  using esphome::wifi::s_sta_join;
+  using esphome::wifi::StaJoin;
   const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
+  if (ev->event_type == CYW43_EV_DISASSOC && s_sta_join == StaJoin::STA_JOIN_STARTED && before == JOIN_STATE_ACTIVE) {
+    // begin() left the old AP and the new join has had no answer yet, so this is the old link's end. The
+    // driver has just cleared the new join's state for it.
+    cyw43_state.wifi_join_state = JOIN_STATE_ACTIVE;
+    return;
+  }
   const uint32_t state = cyw43_state.wifi_join_state;
-  if (cyw43_state.pend_rejoin || (state & JOIN_STATE_KIND_MASK) != JOIN_STATE_ACTIVE) {
-    // Lost, failed, or the driver is about to join again on its own
-    esphome::wifi::s_sta_joined = false;
+  if (cyw43_state.pend_rejoin) {
+    // The driver is about to join again on its own, with encryption if the AP asked for it
+    s_sta_join = StaJoin::STA_JOIN_STARTED;
+    if (cyw43_state.pend_rejoin_wpa)
+      esphome::wifi::s_sta_open = false;
+  } else if (state != before && (state & JOIN_STATE_KIND_MASK) != JOIN_STATE_ACTIVE) {
+    s_sta_join = StaJoin::STA_JOIN_NONE;
   } else if (before != JOIN_STATE_ACTIVE && state == JOIN_STATE_ACTIVE) {
     // The event that completes the last step clears the steps again
-    esphome::wifi::s_sta_joined = true;
+    s_sta_join = StaJoin::STA_JOIN_DONE;
   }
 }
 
 extern "C" int __real_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, const uint8_t *ssid, size_t key_len,
                                          const uint8_t *key, uint32_t auth_type, const uint8_t *bssid,
                                          uint32_t channel);
-// The framework takes an empty password for a WPA2 key. A null password would join without encryption, but then the
-// framework blocks until the join ends, without a time limit, so the choice is made below it.
+// The framework joins with a WPA2 key even when the password is empty. Passing it a null password instead makes
+// CYW43::begin() wait for the join without a time limit.
 extern "C" int __wrap_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, const uint8_t *ssid, size_t key_len,
                                          const uint8_t *key, uint32_t auth_type, const uint8_t *bssid,
                                          uint32_t channel) {
+  if (key_len == 0)
+    auth_type = CYW43_AUTH_OPEN;
+  const int ret = __real_cyw43_ll_wifi_join(self, ssid_len, ssid, key_len, key, auth_type, bssid, channel);
+  // Not before the call: it also handles events, which can still finish the previous join
   esphome::wifi::s_sta_open = key_len == 0;
-  return __real_cyw43_ll_wifi_join(self, ssid_len, ssid, key_len, key, key_len == 0 ? CYW43_AUTH_OPEN : auth_type,
-                                   bssid, channel);
+  esphome::wifi::s_sta_join = esphome::wifi::StaJoin::STA_JOIN_STARTED;
+  return ret;
 }
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 #endif
