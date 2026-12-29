@@ -1,0 +1,109 @@
+# Central (classic ESP32, ESP-IDF): ble_client to the peripheral with write actions, binary outputs and a notify
+# sensor. Run files set `name`; `peri_mac` (the peripheral's Bluetooth address) comes from `-s peri_mac` on the command line.
+esphome:
+  name: ${name}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+api:
+  reboot_timeout: 0s
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [notelog]
+
+esp32_ble_tracker:
+  scan_parameters:
+    active: false
+
+ble_client:
+  - mac_address: ${peri_mac}
+    id: peri
+    on_connect:
+      - logger.log: {format: "CLI on_connect", level: INFO}
+    on_disconnect:
+      - logger.log: {format: "CLI on_disconnect", level: INFO}
+
+notelog:
+  ble_client_id: peri
+
+button:
+  - platform: template
+    name: W Rsp
+    on_press:
+      - ble_client.ble_write:
+          id: peri
+          service_uuid: 5ec30000-0000-1000-8000-00805f9b34fb
+          characteristic_uuid: 5ec30002-0000-1000-8000-00805f9b34fb
+          value: [0xA1, 0xA2]
+      - logger.log: {format: "CLI W Rsp chain done", level: INFO}
+  - platform: template
+    name: W Nr
+    on_press:
+      - ble_client.ble_write:
+          id: peri
+          service_uuid: 5ec30000-0000-1000-8000-00805f9b34fb
+          characteristic_uuid: 5ec30003-0000-1000-8000-00805f9b34fb
+          value: [0xB1, 0xB2, 0xB3]
+      - logger.log: {format: "CLI W Nr chain done", level: INFO}
+  - platform: template
+    name: W Missing
+    on_press:
+      - ble_client.ble_write:
+          id: peri
+          service_uuid: 5ec30000-0000-1000-8000-00805f9b34fb
+          characteristic_uuid: 5ec300ff-0000-1000-8000-00805f9b34fb
+          value: [0xC1]
+      - logger.log: {format: "CLI W Missing chain done", level: INFO}
+
+output:
+  - platform: ble_client
+    ble_client_id: peri
+    id: out_nr
+    service_uuid: 5ec30000-0000-1000-8000-00805f9b34fb
+    characteristic_uuid: 5ec30001-0000-1000-8000-00805f9b34fb
+    require_response: false
+  - platform: ble_client
+    ble_client_id: peri
+    id: out_rsp
+    service_uuid: 5ec30000-0000-1000-8000-00805f9b34fb
+    characteristic_uuid: 5ec30002-0000-1000-8000-00805f9b34fb
+    require_response: true
+  - platform: ble_client
+    ble_client_id: peri
+    id: out_missing
+    service_uuid: 5ec30000-0000-1000-8000-00805f9b34fb
+    characteristic_uuid: 5ec300fe-0000-1000-8000-00805f9b34fb
+
+switch:
+  - {platform: output, output: out_nr, name: O Nr, id: sw_nr}
+  - {platform: output, output: out_rsp, name: O Rsp, id: sw_rsp}
+  - {platform: output, output: out_missing, name: O Missing, id: sw_missing}
+
+sensor:
+  - platform: ble_client
+    type: characteristic
+    ble_client_id: peri
+    id: notif
+    name: Notif
+    service_uuid: 5ec30000-0000-1000-8000-00805f9b34fb
+    characteristic_uuid: 5ec30001-0000-1000-8000-00805f9b34fb
+    notify: true
+    update_interval: never
+    lambda: |-
+      return x.empty() ? -1.0f : (float) x[0];
+    on_value:
+      - logger.log: {format: "CLI notif value %.0f", args: [x], level: INFO}

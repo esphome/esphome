@@ -98,6 +98,9 @@ class SpinboxType(WidgetType):
             SPINBOX_MODIFY_SCHEMA,
         )
 
+    def internal_depth(self, config: dict) -> int:
+        return 1
+
     async def to_code(self, w: Widget, config):
         if CONF_DIGITS in config:
             digits = config[CONF_DIGITS]

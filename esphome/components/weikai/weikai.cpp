@@ -279,6 +279,17 @@ void WeikaiChannel::set_line_param_() {
            this->stop_bits_, LOG_STR_ARG(ParityStrings::get_log_str(this->parity_)), format_bin_to(bin_buf, lcr));
 }
 
+#ifdef USE_UART_LOAD_SETTINGS
+void WeikaiChannel::load_settings(bool dump_config) {
+  if (this->baud_rate_ == 0) {  // set_baudrate_() divides by it
+    ESP_LOGW(TAG, "Baud rate 0 is not valid; settings not changed");
+    return;
+  }
+  this->set_line_param_();
+  this->set_baudrate_();
+}
+#endif
+
 void WeikaiChannel::set_baudrate_() {
   if (this->baud_rate_ > this->parent_->crystal_ / 16) {
     baud_rate_ = this->parent_->crystal_ / 16;

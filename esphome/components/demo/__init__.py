@@ -554,7 +554,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     for conf in config[CONF_ALARM_CONTROL_PANELS]:
-        var = await alarm_control_panel.new_alarm_control_panel(conf)
+        var = await alarm_control_panel.new_alarm_control_panel(conf, preferences=False)
         cg.add(var.set_type(conf[CONF_TYPE]))
         await cg.register_component(var, conf)
 
@@ -566,12 +566,12 @@ async def to_code(config: ConfigType) -> None:
         await button.new_button(conf)
 
     for conf in config[CONF_CLIMATES]:
-        var = await climate.new_climate(conf)
+        var = await climate.new_climate(conf, preferences=False)
         await cg.register_component(var, conf)
         cg.add(var.set_type(conf[CONF_TYPE]))
 
     for conf in config[CONF_COVERS]:
-        var = await cover.new_cover(conf)
+        var = await cover.new_cover(conf, preferences=False)
         await cg.register_component(var, conf)
         cg.add(var.set_type(conf[CONF_TYPE]))
 
@@ -580,7 +580,7 @@ async def to_code(config: ConfigType) -> None:
         await cg.register_component(var, conf)
 
     for conf in config[CONF_FANS]:
-        var = await fan.new_fan(conf)
+        var = await fan.new_fan(conf, preferences=False)
         await cg.register_component(var, conf)
         cg.add(var.set_type(conf[CONF_TYPE]))
 
@@ -629,5 +629,5 @@ async def to_code(config: ConfigType) -> None:
         await cg.register_component(var, conf)
 
     for conf in config[CONF_VALVES]:
-        var = await valve.new_valve(conf)
+        var = await valve.new_valve(conf, preferences=False)
         cg.add(var.set_type(conf[CONF_TYPE]))

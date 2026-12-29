@@ -38,7 +38,7 @@ std::string HttpContainer::get_response_header(const std::string &header_name) {
 
 void PendingRequest::free_buffer() {
   if (this->buf != nullptr)
-    RAMAllocator<uint8_t>().deallocate(this->buf, this->buf_size);
+    RAMAllocator<uint8_t>().deallocate(this->buf, this->buf_size + 1);
   this->buf = nullptr;
 }
 
@@ -176,10 +176,10 @@ bool HttpRequestComponent::advance_(PendingRequest *request) {
     }
     if (!request->capture)
       return true;
-    request->buf = RAMAllocator<uint8_t>().allocate(request->buf_size);
+    request->buf = RAMAllocator<uint8_t>().allocate(request->buf_size + 1);
     if (request->buf == nullptr) {
-      // As before, on_response still fires, with an empty body
-      ESP_LOGW(TAG, "Could not allocate %zu bytes for the response body", request->buf_size);
+      ESP_LOGW(TAG, "Could not allocate %zu bytes for the response body", request->buf_size + 1);
+      request->failed = true;
       return true;
     }
     request->reading = true;

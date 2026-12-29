@@ -13,7 +13,7 @@ using pcf8574_lcd_writer_t = display::DisplayWriter<PCF8574LCDDisplay>;
 
 class PCF8574LCDDisplay final : public lcd_base::LCDDisplay, public i2c::I2CDevice {
  public:
-  void set_writer(pcf8574_lcd_writer_t &&writer) { this->writer_ = std::move(writer); }
+  void set_writer(pcf8574_lcd_writer_t &&writer) { this->writer_ = writer; }
   void setup() override;
   void dump_config() override;
   void backlight();

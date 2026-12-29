@@ -11,6 +11,7 @@ TaskLogBuffer::TaskLogBuffer() {
   // Create a static ring buffer with RINGBUF_TYPE_NOSPLIT for message integrity
   // Storage is a member array (embedded in Logger), no heap allocation needed
   xRingbufferCreateStatic(sizeof(this->storage_), RINGBUF_TYPE_NOSPLIT, this->storage_, &this->structure_);
+  xSemaphoreCreateMutexStatic(&this->writer_lock_structure_);
 }
 
 bool TaskLogBuffer::borrow_message_main_loop(LogMessage *&message, uint16_t &text_length) {
@@ -38,8 +39,7 @@ void TaskLogBuffer::release_message_main_loop() {
   }
   vRingbufferReturnItem(this->handle_(), this->current_token_);
   this->current_token_ = nullptr;
-  // Update counter to mark all messages as processed
-  last_processed_counter_ = message_counter_.load(std::memory_order_relaxed);
+  this->last_processed_counter_++;
 }
 
 bool TaskLogBuffer::send_message_thread_safe(uint8_t level, const char *tag, uint16_t line, const char *thread_name,
@@ -54,12 +54,22 @@ bool TaskLogBuffer::send_message_thread_safe(uint8_t level, const char *tag, uin
   }
   uint16_t text_length = ret;
 
-  // Calculate total size needed (header + text length + null terminator)
-  size_t total_size = sizeof(LogMessage) + text_length + 1;
+  // Wait only where blocking is allowed; on timeout the caller falls back to the console
+  const bool can_block = xPortCanYield() && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING;
+  if (xSemaphoreTake(this->writer_lock_(), can_block ? pdMS_TO_TICKS(WRITER_LOCK_TIMEOUT_MS) : 0) != pdTRUE) {
+    return false;
+  }
+  bool sent = this->send_locked_(level, tag, line, thread_name, format, args, text_length);
+  xSemaphoreGive(this->writer_lock_());
+  return sent;
+}
 
-  // Acquire memory directly from the ring buffer
+bool TaskLogBuffer::send_locked_(uint8_t level, const char *tag, uint16_t line, const char *thread_name,
+                                 const char *format, va_list args, uint16_t text_length) {
+  // Header + text + null terminator, acquired directly from the ring buffer
   void *acquired_memory = nullptr;
-  BaseType_t result = xRingbufferSendAcquire(this->handle_(), &acquired_memory, total_size, 0);
+  BaseType_t result =
+      xRingbufferSendAcquire(this->handle_(), &acquired_memory, sizeof(LogMessage) + text_length + 1, 0);
 
   if (result != pdTRUE || acquired_memory == nullptr) {
     return false;  // Failed to acquire memory
@@ -70,24 +80,19 @@ bool TaskLogBuffer::send_message_thread_safe(uint8_t level, const char *tag, uin
 
   // Format the message text directly into the acquired memory
   char *text_area = msg->text_data();
-  ret = vsnprintf(text_area, text_length + 1, format, args);
+  int ret = vsnprintf(text_area, text_length + 1, format, args);
 
-  // Handle unexpected formatting error
+  // An acquired item can only be completed, not returned; send an empty message on a formatting error
   if (ret <= 0) {
-    vRingbufferReturnItem(this->handle_(), acquired_memory);
+    text_area[0] = '\0';
+    msg->text_length = 0;
+  } else {
+    msg->text_length = trim_trailing_newlines(text_area, text_length);
+  }
+  if (xRingbufferSendComplete(this->handle_(), acquired_memory) != pdTRUE) {
     return false;
   }
-
-  msg->text_length = trim_trailing_newlines(text_area, text_length);
-  // Complete the send operation with the acquired memory
-  result = xRingbufferSendComplete(this->handle_(), acquired_memory);
-
-  if (result != pdTRUE) {
-    return false;  // Failed to complete the message send
-  }
-
-  // Message sent successfully, increment the counter
-  message_counter_.fetch_add(1, std::memory_order_relaxed);
+  this->message_counter_.fetch_add(1, std::memory_order_relaxed);
   return true;
 }
 

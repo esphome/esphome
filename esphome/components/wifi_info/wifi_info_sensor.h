@@ -10,13 +10,13 @@
 
 namespace esphome::wifi_info {
 
-class ChannelWiFiInfo final : public Component, public sensor::Sensor, public wifi::WiFiConnectStateListener {
+class ChannelWiFiInfo final : public Component, public sensor::Sensor {
  public:
   void setup() override;
   void dump_config() override;
 
-  // WiFiConnectStateListener interface
-  void on_wifi_connect_state(StringRef ssid, std::span<const uint8_t, 6> bssid) override;
+ protected:
+  void on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid);
 };
 
 }  // namespace esphome::wifi_info

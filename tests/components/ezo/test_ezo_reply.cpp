@@ -51,7 +51,7 @@ struct CustomRig {
 static std::vector<std::string> run_custom(const std::string &reply) {
   CustomRig rig(reply);
   rig.ezo.send_custom("Status");
-  // The reply is read once its delay has passed on the real clock.
+  // The reply is read once its delay has passed.
   const uint32_t start = millis();
   while (rig.replies.empty() && millis() - start < 2000) {
     rig.loop_at(millis());
