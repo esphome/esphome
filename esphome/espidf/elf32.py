@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+import functools
 from pathlib import Path
 import struct
 from typing import BinaryIO
@@ -16,6 +17,7 @@ SHT_PROGBITS = 1
 SHT_SYMTAB = 2
 SHT_STRTAB = 3
 SHF_ALLOC = 0x2
+SHF_EXECINSTR = 0x4
 _HEADER_SIZE = 52  # sizeof(Elf32_Ehdr)
 _SHDR_SIZE = 40  # sizeof(Elf32_Shdr)
 _SYM_SIZE = 16  # sizeof(Elf32_Sym)
@@ -25,6 +27,7 @@ _SYM_SIZE = 16  # sizeof(Elf32_Sym)
 class Section:
     type: int
     flags: int
+    addr: int
     offset: int
     size: int
     link: int
@@ -58,10 +61,10 @@ def _read_sections(f: BinaryIO, elf: Path, size: int) -> list[Section]:
     table = f.read(e_shnum * e_shentsize)
     sections = []
     for off in range(0, len(table), e_shentsize):
-        _, sh_type, flags, _, offset, sh_size, link, _, _, entsize = struct.unpack_from(
-            "<10I", table, off
+        _, sh_type, flags, addr, offset, sh_size, link, _, _, entsize = (
+            struct.unpack_from("<10I", table, off)
         )
-        sections.append(Section(sh_type, flags, offset, sh_size, link, entsize))
+        sections.append(Section(sh_type, flags, addr, offset, sh_size, link, entsize))
     return sections
 
 
@@ -120,3 +123,17 @@ def symbol_values(elf: Path, names: Iterable[str]) -> dict[str, int]:
                 if found.setdefault(name, st_value) != st_value:
                     raise EsphomeError(f"{elf} defines {name} twice")
     return found
+
+
+@functools.cache
+def code_ranges(elf: Path) -> tuple[tuple[int, int], ...]:
+    """The address ranges of the allocated, executable sections of ``elf``.
+
+    Raises ``OSError``/``ValueError`` for an unreadable or malformed file.
+    """
+    code = SHF_ALLOC | SHF_EXECINSTR
+    return tuple(
+        (section.addr, section.addr + section.size)
+        for section in section_headers(elf)
+        if section.flags & code == code
+    )

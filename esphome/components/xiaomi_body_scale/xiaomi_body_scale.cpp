@@ -1,5 +1,5 @@
 #include "xiaomi_body_scale.h"
-#include "esphome/components/ble_device_base/ble_aes_ccm.h"
+#include "esphome/components/aes_ccm/aes_ccm.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -51,8 +51,8 @@ bool XiaomiBodyScale::decrypt_(const uint8_t *frame, uint8_t *plaintext) const {
   memcpy(nonce + MAC_ADDRESS_SIZE, frame + DEVICE_ID_POS, 3);    // device id + frame count
   memcpy(nonce + MAC_ADDRESS_SIZE + 3, frame + COUNTER_POS, 3);
   static constexpr uint8_t AUTH_DATA[1] = {0x11};
-  return ble_device_base::aes_ccm_auth_decrypt(this->bindkey_, nonce, sizeof(nonce), AUTH_DATA, sizeof(AUTH_DATA),
-                                               frame + CIPHER_POS, CIPHER_SIZE, plaintext, frame + TAG_POS, TAG_SIZE);
+  return aes_ccm::auth_decrypt(this->bindkey_, nonce, sizeof(nonce), AUTH_DATA, sizeof(AUTH_DATA), frame + CIPHER_POS,
+                               CIPHER_SIZE, plaintext, frame + TAG_POS, TAG_SIZE);
 }
 
 void XiaomiBodyScale::publish_stabilized_(bool stabilized) {

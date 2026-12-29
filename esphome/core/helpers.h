@@ -67,7 +67,7 @@ extern "C" uint32_t fdb_calc_crc32(uint32_t crc, const void *buf, size_t size);
 
 /// Declares the `<name>_publisher_` function pointer and `set_<name>_publisher()` that a cg.HubFunction named
 /// `<name>` fills; the pointer stays nullptr when no child added an item, so check it before calling.
-/// Use it in a public section: it ends on `public:`.
+/// Use it in a public section: it ends on `public:`. A hub that exists only once can use `direct=` instead.
 #define HUB_PUBLISHER(name, ...) HUB_PUBLISHER_RETURNING(void, name, __VA_ARGS__)
 /// HUB_PUBLISHER for a cg.HubFunction that returns `ret` (bool: whether any item was true).
 #define HUB_PUBLISHER_RETURNING(ret, name, ...) \
