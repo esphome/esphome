@@ -95,6 +95,28 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerAfterRestartIsReported) {
   EXPECT_EQ(log.count("No answer to 2 setup commands"), 1u);
 }
 
+// With a command_spacing above 0, the setup commands without an answer after a display restart are removed after 1 s
+// and reported once, as setup commands only
+TEST_F(NextionDisplayRestart, LostSetupAnswerAfterRestartWithSpacingIsReportedOnce) {
+  WarningLog log;
+  this->nextion_.set_command_spacing(20);
+  this->nextion_.set_brightness(0.5f);
+  this->connect_display_();
+
+  this->send_startup_();
+  this->loop_at_(2000);
+  ASSERT_EQ(this->nextion_.queue_size(), 3u);
+  // Only bkcmd=3 is answered
+  this->uart_.send_success_answer();
+  this->loop_at_(2010);
+
+  this->loop_at_(3100);
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+  EXPECT_TRUE(this->nextion_.is_setup());
+  EXPECT_EQ(log.count("No answer to 2 setup commands"), 1u);
+  EXPECT_EQ(log.count("dropped"), 0u);
+}
+
 // With max_queue_age 0 nothing expires. An error answer to the last setup command still ends the setup.
 TEST_F(NextionDisplayRestart, ErrorAnswerToLastSetupCommandEndsSetup) {
   this->nextion_.set_max_queue_age(0);

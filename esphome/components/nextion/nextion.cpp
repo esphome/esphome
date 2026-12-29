@@ -616,6 +616,7 @@ void Nextion::drop_lost_commands_() {
   // Entries go out in queue order, so the ones that reached the age are at the front. Answers come in order too, so
   // an entry is dropped with every older one, whether or not other answers came in between.
   size_t dropped = 0;
+  size_t unanswered_setup = 0;
   while (this->is_front_answer_lost_(now)) {
     NextionQueue *lost = this->nextion_queue_.front();
     NextionComponentBase *component = lost->component;
@@ -623,13 +624,17 @@ void Nextion::drop_lost_commands_() {
       ESP_LOGV(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
       if (is_sleep_wake_command(component))
         this->is_sleeping_ = false;
+      if (component->is_setup_command())
+        unanswered_setup++;
     }
     this->release_queue_entry_(lost);
     this->nextion_queue_.pop_front();
     dropped++;
   }
-  ESP_LOGW(TAG, "No answer after 1 s, dropped %zu commands", dropped);
-  this->finish_setup_if_answered_();
+  if (dropped > unanswered_setup) {
+    ESP_LOGW(TAG, "No answer after 1 s, dropped %zu commands", dropped - unanswered_setup);
+  }
+  this->finish_setup_after_lost_(unanswered_setup);
 }
 
 #ifdef USE_ESP8266
@@ -1226,12 +1231,12 @@ void Nextion::process_nextion_commands_() {
 void Nextion::purge_stale_queue_entries_() {
   const uint32_t ms = App.get_loop_component_start_time();
 
+  size_t unanswered_setup = 0;
   // Every entry is checked: after a display restart, bkcmd=3 is put in front of older commands that still wait
   if (this->max_q_age_ms_ > 0) {
 #ifdef USE_NEXTION_COMMAND_SPACING
     size_t unsent = 0;
 #endif  // USE_NEXTION_COMMAND_SPACING
-    size_t unanswered_setup = 0;
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
       if (ms - (*it)->queue_time > this->max_q_age_ms_) {
         NextionComponentBase *component = (*it)->component;
@@ -1260,9 +1265,13 @@ void Nextion::purge_stale_queue_entries_() {
       ESP_LOGW(TAG, "Dropped %zu old commands that were never sent", unsent);
     }
 #endif  // USE_NEXTION_COMMAND_SPACING
-    if (unanswered_setup > 0) {
-      ESP_LOGW(TAG, "No answer to %zu setup commands", unanswered_setup);
-    }
+  }
+  this->finish_setup_after_lost_(unanswered_setup);
+}
+
+void Nextion::finish_setup_after_lost_(size_t unanswered_setup) {
+  if (unanswered_setup > 0) {
+    ESP_LOGW(TAG, "No answer to %zu setup commands", unanswered_setup);
   }
   // A lost or failed answer to the last setup command leaves no 0x01 that would end the setup
   this->finish_setup_if_answered_();
