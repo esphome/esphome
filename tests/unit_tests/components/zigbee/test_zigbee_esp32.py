@@ -6,10 +6,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from esphome.components.const import (
-    CONF_DEVICE_TYPE,
-    CONF_ROLE as CLUSTER_ROLE,
-)
+from esphome.components.const import CONF_DEVICE_TYPE, CONF_ROLE as CLUSTER_ROLE
 from esphome.components.zigbee.const import (
     CONF_ACCESS,
     CONF_ATTRIBUTE_ID,
