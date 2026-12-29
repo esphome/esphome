@@ -13,7 +13,7 @@ bool HttpModel::download(http_request::HttpRequestComponent *http_request, const
   this->reset();
   auto container = http_request->get(url);
   if (container == nullptr) {
-    ESP_LOGE(TAG, "Could not download %s", url);
+    ESP_LOGE(TAG, "Could not download " LOG_SECRET("%s"), url);
     return false;
   }
   const bool complete = this->read_(container.get(), http_request->get_timeout());
