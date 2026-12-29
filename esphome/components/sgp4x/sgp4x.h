@@ -123,6 +123,7 @@ class SGP4xComponent final : public PollingComponent,
   optional<uint32_t> nox_conditioning_start_{};
   bool stop_requested_{false};
   bool stopped_{false};
+  bool interruption_pending_{false};
   bool read_pending_{false};
 #ifdef USE_SGP4X_PREFERENCES
   ESPPreferenceObject pref_;

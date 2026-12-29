@@ -211,8 +211,9 @@ void SGP4xComponent::measure_raw_() {
   }
 
   // Start conditioning and stabilization only after the first successful request.
-  if (this->stopped_) {
+  if (this->interruption_pending_) {
     this->stopped_ = false;
+    this->interruption_pending_ = false;
     this->samples_read_ = 0;
     this->seconds_since_last_store_ = 0;
     this->voc_algorithm_.reset();
@@ -247,6 +248,7 @@ void SGP4xComponent::measure_raw_() {
 
 void SGP4xComponent::stop_measurement() {
   this->stop_requested_ = true;
+  this->interruption_pending_ = true;
   this->take_sample();
 }
 
