@@ -58,9 +58,7 @@ def _run_to_code(
         stack.enter_context(
             patch.object(tflm, "device_model_path", return_value=device_path)
         )
-        stack.enter_context(patch.object(tflm, "_add_build_defines"))
-        stack.enter_context(patch.object(tflm, "add_model_operator_defines"))
-        stack.enter_context(patch.object(tflm, "esp32"))
+        stack.enter_context(patch.object(tflm, "add_build_settings"))
         codegen = stack.enter_context(patch.object(tflm, "cg"))
         if estimate_error is not None:
             estimate_mock = stack.enter_context(
@@ -81,13 +79,27 @@ def _run_to_code(
     return codegen, var, estimate_mock
 
 
-def test_build_defines_emit_the_helper_flag() -> None:
-    with patch("esphome.codegen.add_define") as add_define:
-        tflm._add_build_defines()
+def test_build_settings_cover_the_helper_and_every_model(setup_core: Path) -> None:
+    with (
+        patch.object(tflm, "resolve_model_source", return_value=(MODEL_PATH, b"")),
+        patch.object(tflm, "validate_model_operators"),
+        patch.object(tflm, "read_model_tensor_counts", return_value=(1, 1)),
+    ):
+        tflm.FINAL_VALIDATE_SCHEMA({})
+    with (
+        patch.object(tflm, "cg") as codegen,
+        patch.object(tflm, "esp32") as esp32,
+        patch.object(tflm, "add_model_operator_defines") as operators,
+    ):
+        tflm.add_build_settings()
 
-    assert [call.args[0] for call in add_define.call_args_list] == [
-        "USE_TFLITE_MICRO_HELPER"
+    codegen.add_define.assert_called_once_with("USE_TFLITE_MICRO_HELPER")
+    codegen.add_build_flag.assert_any_call("-DOPTIMIZED_KERNEL=esp_nn")
+    assert [call.kwargs["name"] for call in esp32.add_idf_component.call_args_list] == [
+        "espressif/esp-tflite-micro",
+        "espressif/esp-nn",
     ]
+    operators.assert_called_once_with([MODEL_PATH])
 
 
 def test_final_validate_registers_the_model_path(setup_core: Path) -> None:
