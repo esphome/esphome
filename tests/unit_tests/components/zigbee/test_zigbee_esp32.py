@@ -1,16 +1,17 @@
 """Tests for the ESP32 Zigbee code generation helpers."""
 
 import asyncio
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
 
-from esphome.components.zigbee.const_esp32 import (
-    KEY_ZIGBEE_EP,
+from esphome.components.const import (
+    CONF_DEVICE_TYPE,
+    CONF_REPORT,
+    CONF_ROLE as CLUSTER_ROLE,
+    KEY_ZIGBEE,
 )
-from typing import Any
-
-from esphome.components.const import CONF_DEVICE_TYPE,  CONF_REPORT, KEY_ZIGBEE, CONF_ROLE as CLUSTER_ROLE
 from esphome.components.zigbee.const import (
     CONF_ACCESS,
     CONF_ATTRIBUTE_ID,
@@ -19,6 +20,7 @@ from esphome.components.zigbee.const import (
     CONF_CLUSTERS,
     CONF_REPORT,
 )
+from esphome.components.zigbee.const_esp32 import KEY_ZIGBEE_EP
 from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_clusters_to_first_ep,
     add_ep,
@@ -26,8 +28,8 @@ from esphome.components.zigbee.zigbee_ep_esp32 import (
 )
 from esphome.components.zigbee.zigbee_esp32 import (
     ESP32_ENDPOINT_SCHEMA,
-    _initial_value,
     _add_zigbee_defines,
+    _initial_value,
     register_report,
 )
 import esphome.config_validation as cv
