@@ -91,13 +91,13 @@ CONFIG_SCHEMA = (
     )
 )
 FINAL_VALIDATE_SCHEMA = cv.All(
-    final_validate_kind("thermostat"),
     fv.unique_platform_key(
         domain=climate.DOMAIN,
         platform=DOMAIN,
         keys=(CONF_HOMEMATICIP_DEVICE_ID,),
         message="A thermostat can only have one climate entity",
     ),
+    final_validate_kind("thermostat"),
 )
 
 

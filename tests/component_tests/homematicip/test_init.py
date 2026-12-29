@@ -175,6 +175,13 @@ def test_an_entity_needs_a_device_of_its_kind(platform: ModuleType, model: str) 
         platform.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("device")})
 
 
+def test_a_thermostat_has_one_climate_entity(set_full_config: SetFullConfig) -> None:
+    config = {"platform": "homematicip", "homematicip_device_id": ID("device")}
+    set_full_config({"climate": [config, config]})
+    with pytest.raises(cv.Invalid, match="only have one climate entity"):
+        climate.FINAL_VALIDATE_SCHEMA(config)
+
+
 def test_an_update_keeps_the_devices_paired(
     generate_main: Callable[[str | Path], str], tmp_path: Path
 ) -> None:
