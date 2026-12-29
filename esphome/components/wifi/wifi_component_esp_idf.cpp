@@ -73,9 +73,8 @@ static bool s_sta_connect_not_found = false;  // NOLINT(cppcoreguidelines-avoid-
 static bool s_sta_connect_error = false;      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_sta_connecting = false;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_wifi_started = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_scan_running = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-// The last scan start replaced a running scan, whose end is still to be reported
-static bool s_scan_replaced = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Scans whose end is not reported yet; a new scan replaces a running one, which then reports a failure
+static uint8_t s_scans_pending = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static ExpectedDisconnect s_expected_disconnect;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -1079,6 +1078,7 @@ bool WiFiComponent::wifi_loop_() {
     ESP_LOGW(TAG, "Dropped %u WiFi events due to buffer overflow", dropped);
     // The previous AP's leave event may be among them, so it can no longer be told apart
     s_expected_disconnect.clear();
+    s_scans_pending = 0;
 #ifdef USE_WIFI_AP
     // A dropped join or leave is made up for by reading the list again
     if (this->ap_setup_)
@@ -1306,9 +1306,12 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_SCAN_DONE) {
     const auto &it = data->data.sta_scan_done;
     ESP_LOGV(TAG, "Scan done: status=%" PRIu32 " number=%u scan_id=%u", it.status, it.number, it.scan_id);
-    if (std::exchange(s_scan_replaced, false) && it.status != 0)
-      return;  // the replaced scan failed; the new one is still running
-    s_scan_running = false;
+    // Only while connecting: a roaming scan has no timeout, so it must not wait for an event that was lost
+    if (it.status != 0 && s_scans_pending > 1 && this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING) {
+      s_scans_pending--;
+      return;  // a replaced scan; the new one is still running
+    }
+    s_scans_pending = 0;
 
     uint16_t number = it.number;
     const bool filtered = this->is_scan_driver_filtered_();
@@ -1544,7 +1547,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
   }
 
-  s_scan_replaced = std::exchange(s_scan_running, true);
+  s_scans_pending++;
   this->scan_done_ = false;
   return true;
 }
