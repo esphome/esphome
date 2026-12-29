@@ -184,12 +184,8 @@ TEST_F(RequestTrackingCameraTest, RequestDuringACaptureGoesToTheNextFrame) {
 }
 
 TEST_F(RequestTrackingCameraTest, IdleIntervalAsksOnlyWhileNobodyElseDoes) {
-  // Lives until the end of the process, because its interval stays in the scheduler
-  static TestCamera *camera = nullptr;
-  if (camera == nullptr) {
-    camera = make_camera(IDLE_INTERVAL_MS).release();
-    camera->setup_idle_requests_();
-  }
+  auto camera = make_camera(IDLE_INTERVAL_MS);
+  camera->setup_idle_requests_();
   EXPECT_FALSE(camera->has_requested_image_());
 
   // The interval starts at a random moment within its first half
@@ -197,7 +193,12 @@ TEST_F(RequestTrackingCameraTest, IdleIntervalAsksOnlyWhileNobodyElseDoes) {
   delay(IDLE_INTERVAL_MS + 1);
   run_deferred();
   EXPECT_EQ(camera->single_requesters(), IDLE_BIT);
+
+  // No second request while the frame is on its way
   camera->take_requests_();
+  delay(IDLE_INTERVAL_MS + 1);
+  run_deferred();
+  EXPECT_EQ(camera->single_requesters(), 0);
   EXPECT_EQ(camera->complete_request_(), IDLE_BIT);
 
   // The frames of a stream make an idle request needless
@@ -207,6 +208,12 @@ TEST_F(RequestTrackingCameraTest, IdleIntervalAsksOnlyWhileNobodyElseDoes) {
   EXPECT_EQ(camera->single_requesters(), 0);
   camera->stop_stream(API_REQUESTER);
   run_deferred();
+
+  // The scheduler drops the interval of a failed component, so nothing is left for later tests
+  camera->mark_failed();
+  delay(IDLE_INTERVAL_MS + 1);
+  run_deferred();
+  EXPECT_FALSE(App.scheduler.next_schedule_in(millis()).has_value());
 }
 
 TEST_F(RequestTrackingCameraTest, NoIdleRequestsWithAnIntervalOfZero) {

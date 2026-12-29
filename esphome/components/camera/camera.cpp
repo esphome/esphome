@@ -52,7 +52,8 @@ void RequestTrackingCamera::setup_idle_requests_() {
   if (this->idle_update_interval_ == 0)
     return;
   this->set_interval(this->idle_update_interval_, [this]() {
-    if (!this->has_requested_image_())
+    // Also not while a frame is on its way
+    if (!this->has_requested_image_() && this->pending_requesters_ == 0)
       this->request_image(IDLE);
   });
 }
