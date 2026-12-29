@@ -1,0 +1,87 @@
+"""Tests for when the scan pause defines are emitted."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from esphome import config_validation as cv
+from esphome.components.esp32_ble_tracker import (
+    CONF_PAUSE_TIME,
+    CONF_SCAN_PAUSE,
+    CONFIG_SCHEMA,
+)
+from esphome.const import CONF_MODE, PlatformFramework
+from esphome.core import CORE
+
+from ..types import SetCoreConfigCallable
+
+_WIFI = "wifi:\n  ssid: test\n  password: test12345\n"
+
+
+@pytest.fixture
+def generate_tracker(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> Callable[[str, str], dict[str, str]]:
+    """Generate an ESP-IDF build with the given network and tracker blocks; return its defines."""
+
+    def generate(network: str, tracker: str) -> dict[str, str]:
+        config = tmp_path / "test.yaml"
+        config.write_text(
+            "esphome:\n  name: test\n\nesp32:\n  variant: esp32\n  framework:\n    type: esp-idf\n\n"
+            f"{network}\nesp32_ble_tracker: {tracker}\n"
+        )
+        generate_main(config)
+        return {define.name: str(define.value) for define in CORE.defines}
+
+    return generate
+
+
+@pytest.mark.parametrize(
+    ("network", "tracker", "expected"),
+    [
+        pytest.param(_WIFI, "{}", ("5000", "5000"), id="default"),
+        pytest.param(
+            _WIFI,
+            "\n  scan_pause:\n    scan_time: 8s\n    pause_time: 3s",
+            ("8000", "3000"),
+            id="times",
+        ),
+        pytest.param(_WIFI, "\n  scan_pause:\n    mode: never", None, id="never"),
+        pytest.param("", "{}", None, id="no_wifi"),
+        # A shared package may set it on a board without Wi-Fi
+        pytest.param(
+            "", "\n  scan_pause:\n    pause_time: 3s", None, id="no_wifi_explicit"
+        ),
+    ],
+)
+def test_scan_pause_defines(
+    generate_tracker: Callable[[str, str], dict[str, str]],
+    network: str,
+    tracker: str,
+    expected: tuple[str, str] | None,
+) -> None:
+    defines = generate_tracker(network, tracker)
+    if expected is None:
+        assert not any(
+            "SCAN_PAUSE" in name or name == "USE_WIFI_TX_REFUSED_COUNT"
+            for name in defines
+        )
+        return
+    assert {
+        "USE_ESP32_BLE_TRACKER_SCAN_PAUSE",
+        "USE_WIFI_TX_REFUSED_COUNT",
+    } <= defines.keys()
+    assert (
+        defines["ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS"],
+        defines["ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS"],
+    ) == expected
+
+
+def test_never_rejects_times(set_core_config: SetCoreConfigCallable) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    CORE.loaded_integrations.add("wifi")
+    with pytest.raises(cv.Invalid, match="pause_time"):
+        CONFIG_SCHEMA({CONF_SCAN_PAUSE: {CONF_MODE: "never", CONF_PAUSE_TIME: "3s"}})

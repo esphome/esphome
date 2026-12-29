@@ -220,7 +220,11 @@ void ESP32BLETracker::loop() {
   }
 }
 
-void ESP32BLETracker::start_scan() { this->start_scan_(true); }
+void ESP32BLETracker::start_scan() {
+  // An explicit start begins its own period, also during a pause
+  this->end_same_period_restart_();
+  this->start_scan_(true);
+}
 
 void ESP32BLETracker::stop_scan() {
   // V to match the start log: the mode-switch and OTA callers narrate their
@@ -285,8 +289,11 @@ void ESP32BLETracker::end_same_period_restart_() {
     this->pause_phase_end_ = App.get_loop_component_start_time();  // the next scan starts a full scan part
   }
 #endif
-  if (held_back)
+  if (held_back) {
+    // As in a normal stop, so a start_scan in on_scan_end waits for IDLE; set directly, nothing is reported
+    this->scanner_state_ = ScannerState::STOPPING;
     this->cleanup_scan_state_(true);
+  }
 }
 
 bool ESP32BLETracker::stop_scan_same_period_() {
@@ -396,7 +403,7 @@ void ESP32BLETracker::start_scan_(bool first) {
   // Start timeout monitoring in loop() instead of using scheduler
   // This prevents false reboots when the loop is blocked
   this->scan_start_time_ = now;
-  this->scan_timeout_ms_ = duration * 2000;
+  this->scan_timeout_ms_ = this->scan_duration_ * 2000;  // the full duration, also for a short resumed scan
   this->scan_timeout_state_ = ScanTimeoutState::MONITORING;
 
   esp_err_t err = esp_ble_gap_set_scan_params(&this->scan_params_);

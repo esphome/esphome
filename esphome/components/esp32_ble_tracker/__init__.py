@@ -280,14 +280,21 @@ CONFIG_SCHEMA = cv.All(
             # can stall. When the Wi-Fi driver refuses a frame, the scan pauses for about
             # pause_time, then scans for at least about scan_time before the next pause. Both are
             # varied so a slow advertiser cannot stay in step.
-            cv.OnlyWith(CONF_SCAN_PAUSE, "wifi", default={}): cv.Schema(
+            cv.OnlyWith(CONF_SCAN_PAUSE, "wifi", default={}): cv.typed_schema(
                 {
-                    cv.Optional(CONF_MODE, default=SCAN_PAUSE_CONGESTED): cv.one_of(
-                        SCAN_PAUSE_CONGESTED, SCAN_PAUSE_NEVER, lower=True
+                    SCAN_PAUSE_CONGESTED: cv.Schema(
+                        {
+                            cv.Optional(CONF_SCAN_TIME, default="5s"): _SCAN_PAUSE_TIME,
+                            cv.Optional(
+                                CONF_PAUSE_TIME, default="5s"
+                            ): _SCAN_PAUSE_TIME,
+                        }
                     ),
-                    cv.Optional(CONF_SCAN_TIME, default="5s"): _SCAN_PAUSE_TIME,
-                    cv.Optional(CONF_PAUSE_TIME, default="5s"): _SCAN_PAUSE_TIME,
-                }
+                    SCAN_PAUSE_NEVER: cv.Schema({}),
+                },
+                key=CONF_MODE,
+                default_type=SCAN_PAUSE_CONGESTED,
+                lower=True,
             ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
@@ -364,7 +371,12 @@ async def to_code(config: ConfigType) -> None:
         CORE.add_job(_emit_connection_scan_window)
     cg.add(var.set_scan_active(params[CONF_ACTIVE]))
     cg.add(var.set_scan_continuous(params[CONF_CONTINUOUS]))
-    if (pause := config.get(CONF_SCAN_PAUSE)) and pause[CONF_MODE] != SCAN_PAUSE_NEVER:
+    # Wi-Fi refusals are the trigger; a shared package may set scan_pause on an Ethernet board too.
+    if (
+        (pause := config.get(CONF_SCAN_PAUSE))
+        and pause[CONF_MODE] != SCAN_PAUSE_NEVER
+        and WIFI_DOMAIN in CORE.config
+    ):
         cg.add_define("USE_ESP32_BLE_TRACKER_SCAN_PAUSE")
         cg.add_define("USE_WIFI_TX_REFUSED_COUNT")
         cg.add_define(
