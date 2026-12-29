@@ -3,6 +3,7 @@
 #include <new>
 
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "light_color_values.h"
 #include "light_state.h"
@@ -12,6 +13,11 @@ namespace esphome::light {
 
 class LightTransitionTransformer : public LightTransformer {
  public:
+#ifdef USE_LIGHT_MOVE
+  /// light.move needs a linear transition; the default eases in and out.
+  explicit LightTransitionTransformer(bool linear = false) : linear_(linear) {}
+#endif
+
   void start() override {
     // When turning light on from off state, use target state and only increase brightness from zero.
     if (!this->start_values_.is_on() && this->target_values_.is_on()) {
@@ -50,9 +56,18 @@ class LightTransitionTransformer : public LightTransformer {
       }
     }
 
+#ifdef USE_LIGHT_MOVE
+    float v = this->linear_ ? p : LightTransformer::smoothed_progress(p);
+#else
     float v = LightTransformer::smoothed_progress(p);
+#endif
     return LightColorValues::lerp(*start, *end, v);
   }
+
+#ifdef USE_LIGHT_MOVE
+ protected:
+  bool linear_{false};
+#endif
 };
 
 /// The transition LightOutput creates by default, kept by LightState for the next transition.
@@ -86,7 +101,12 @@ class LightFlashTransformer : public LightTransformer {
     if (this->transformer_ == nullptr && millis() - this->start_time_ > this->length_ - this->transition_length_) {
       // second transition back to start value
       this->transformer_ = this->state_.get_output()->create_default_transition();
+#ifdef USE_LIGHT_MOVE
+      // From the flash target: a strip draws the flash itself and leaves current_values at the values before it
+      this->transformer_->setup(this->get_target_values(), this->get_start_values(), this->transition_length_);
+#else
       this->transformer_->setup(this->state_.current_values, this->get_start_values(), this->transition_length_);
+#endif
       this->begun_lightstate_restore_ = true;
     }
 
@@ -119,6 +139,18 @@ class LightFlashTransformer : public LightTransformer {
   }
 
   bool is_finished() override { return this->begun_lightstate_restore_ && LightTransformer::is_finished(); }
+
+#ifdef USE_LIGHT_MOVE
+  // A strip draws the flash itself and leaves `current` at the values before it
+  LightColorValues get_reached_values(const LightColorValues &current) override {
+    if (this->transformer_ != nullptr)
+      return this->transformer_->get_reached_values(current);
+    return this->begun_lightstate_restore_ ? this->get_start_values() : this->get_target_values();
+  }
+  LightColorValues get_end_values(const LightColorValues & /*remote*/) const override {
+    return this->get_start_values();
+  }
+#endif
 
  protected:
   LightState &state_;

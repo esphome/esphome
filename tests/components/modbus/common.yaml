@@ -3,3 +3,12 @@ modbus:
   flow_control_pin: ${flow_control_pin}
   send_wait_time: 500ms
   turnaround_time: 100ms
+
+esphome:
+  on_boot:
+    then:
+      - lambda: |-
+          // Lambdas written before modbus_base use both forms of the helpers namespace
+          const std::vector<uint8_t> data{0x12, 0x34};
+          ESP_LOGD("modbus_test", "%u %u", helpers::get_data<uint16_t>(data, 0),
+                   modbus::helpers::get_data<uint16_t>(data, 0));
