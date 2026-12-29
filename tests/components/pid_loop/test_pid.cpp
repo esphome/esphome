@@ -527,7 +527,7 @@ INSTANTIATE_TEST_SUITE_P(PIDTest, PIDLateStepTest,
                          [](const ::testing::TestParamInfo<LateStepCase> &info) { return info.param.name; });
 
 TEST_P(PIDLateStepTest, IntegratesAtMostMaxDt) {
-  const LateStepCase &p = this->GetParam();
+  const LateStepCase &p = GetParam();
   TestPID c(1.0f, p.ki, 0.0f, 0.0f, -10.0f, 10.0f);  // wide limits: never saturated, no back-calculation
   EXPECT_NEAR(c.update(19.5f, 20.0f, p.step, true), 0.5f, 1e-6);
   EXPECT_NEAR(c.i(), p.ki * 0.5f * p.integrated, 1e-6);

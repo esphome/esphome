@@ -419,7 +419,7 @@ class ControlLoopFailureTest : public ControlLoopTest, public ::testing::WithPar
  protected:
   void SetUp() override {
     ControlLoopTest::SetUp();
-    this->loop_.set_failure_output(this->GetParam().failure_output);
+    this->loop_.set_failure_output(GetParam().failure_output);
   }
 };
 
@@ -437,8 +437,8 @@ TEST_P(ControlLoopFailureTest, NanThenValueBetweenStepsInAutoIsAFault) {
   this->publish_(41.0f);
   this->loop_.update();
   EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
-  EXPECT_FLOAT_EQ(this->output_.level, this->GetParam().after_auto);
-  EXPECT_FLOAT_EQ(this->loop_.stub.applied, this->GetParam().after_auto);
+  EXPECT_FLOAT_EQ(this->output_.level, GetParam().after_auto);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, GetParam().after_auto);
   EXPECT_EQ(this->loop_.stub.updates, 1);  // only the step of start_auto_()
   this->publish_(41.5f);                   // the second valid value
   this->loop_.update();
@@ -450,8 +450,8 @@ TEST_P(ControlLoopFailureTest, NanBeforeTakeoverIsAFault) {
   this->publish_(NAN);
   this->loop_.update();
   EXPECT_EQ(this->loop_.state(), LoopState::LOOP_STATE_FAULT);
-  EXPECT_FLOAT_EQ(this->output_.level, this->GetParam().before_takeover);
-  EXPECT_FLOAT_EQ(this->loop_.stub.applied, this->GetParam().before_takeover);
+  EXPECT_FLOAT_EQ(this->output_.level, GetParam().before_takeover);
+  EXPECT_FLOAT_EQ(this->loop_.stub.applied, GetParam().before_takeover);
   EXPECT_EQ(this->loop_.stub.updates, 0);
 }
 
@@ -461,7 +461,7 @@ TEST_P(ControlLoopFailureTest, RejectedParametersFailSetup) {
   this->loop_.set_output_limits(0.0f, 1.0f);
   this->loop_.setup();
   EXPECT_TRUE(this->loop_.is_failed());
-  EXPECT_FLOAT_EQ(this->output_.level, this->GetParam().before_takeover);
+  EXPECT_FLOAT_EQ(this->output_.level, GetParam().before_takeover);
   EXPECT_EQ(this->output_.writes, 1);
 }
 
