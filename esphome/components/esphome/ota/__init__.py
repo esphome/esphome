@@ -381,7 +381,7 @@ async def to_code(config: ConfigType) -> None:
 
     if config.get(CONF_ALLOW_PARTITION_ACCESS):
         cg.add_define("USE_OTA_PARTITIONS")
-        # Before App.setup(), so no task that reads the running app position starts before it is cached
+        # Before App.setup(), so other tasks only read the cache
         cg.add(ota_ns.prime_running_app_position())
 
     # ESP8266 and RP2040 inflate gzip at reboot; the rest inflate on the fly

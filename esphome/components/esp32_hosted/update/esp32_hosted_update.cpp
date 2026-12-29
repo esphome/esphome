@@ -568,7 +568,7 @@ void Esp32HostedUpdate::perform(bool force) {
   // Mark the host partition as valid before rebooting, in case the safe mode
   // timer hasn't expired yet.
 #ifdef USE_OTA_PARTITIONS
-  // After a partition table update in this boot it would mark the newly selected boot slot instead
+  // After a partition table update it would mark the new boot slot
   if (!ota::partitions_unloaded())
     esp_ota_mark_app_valid_cancel_rollback();
 #else
