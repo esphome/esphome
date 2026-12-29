@@ -95,6 +95,7 @@ void SpeakerSourceMediaPlayer::setup() {
 // THREAD CONTEXT: Called from the speaker's playback callback task (not main loop)
 void SpeakerSourceMediaPlayer::handle_speaker_playback_callback_(uint32_t frames, int64_t timestamp, uint8_t pipeline) {
   PipelineContext &ps = this->pipelines_[pipeline];
+  ps.speaker_played.store(true, std::memory_order_relaxed);
 
   // Load once so the null check and use below are consistent
   media_source::MediaSource *active_source = ps.active_source.load(std::memory_order_relaxed);
@@ -165,8 +166,13 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
       ps.last_source = ps.active_source;
       ps.active_source = nullptr;
 
-      // Play out the buffer; a speaker that supports it stays running for the next playback
-      ps.speaker->drain();
+      if (was_stopping && !ps.speaker_played) {
+        // The speaker could not start yet; drop its buffer so it doesn't play long after the stop
+        ps.speaker->stop();
+      } else {
+        // Play out the buffer; a speaker that supports it stays running for the next playback
+        ps.speaker->drain();
+      }
 
       // Only advance the playlist if the track finished naturally (not stopped by the orchestrator)
       if (!was_stopping) {
@@ -198,7 +204,7 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
 }
 
 // THREAD CONTEXT: Called from media source decode task thread (not main loop).
-// Reads ps.active_source (atomic), writes ps.pending_frames (atomic), and calls
+// Reads ps.active_source (atomic), writes ps.pending_frames and ps.speaker_played (atomic), and calls
 // ps.speaker methods (speaker pointer is immutable after setup).
 size_t SpeakerSourceMediaPlayer::handle_media_output_(uint8_t pipeline, media_source::MediaSource *source,
                                                       const uint8_t *data, size_t length, uint32_t timeout_ms,
@@ -208,6 +214,9 @@ size_t SpeakerSourceMediaPlayer::handle_media_output_(uint8_t pipeline, media_so
   // Single read; the if-body only uses ps.speaker (immutable after setup) and the source parameter.
   if (ps.active_source == source) {
     // This source is active - play the audio
+    if (ps.speaker->is_stopped()) {
+      ps.speaker_played.store(false, std::memory_order_relaxed);
+    }
     if (ps.speaker->get_audio_stream_info() != stream_info) {
       if (ps.speaker->is_stopped()) {
         // Setup the speaker to play this stream
@@ -708,6 +717,9 @@ void SpeakerSourceMediaPlayer::handle_player_command_(media_player::MediaPlayerC
           if (ps.pending_source == target_source)
             ps.pending_source = nullptr;
           ps.stopping_source = nullptr;
+          // A short track can end by itself before the speaker plays any of it
+          if (!ps.speaker_played)
+            ps.speaker->stop();
         }
       }
       break;

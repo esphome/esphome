@@ -24,7 +24,7 @@ INTERVAL = {CONF_IFEEL_INTERVAL: TimePeriod(minutes=3)}
     [
         (
             {CONF_MODEL: "yac1fb9", CONF_IFEEL: True, **SENSOR},
-            "iFeel is only supported for model yaa1fb8",
+            "iFeel is only supported for models yaa1fb8 and yag1fb3",
         ),
         (
             {CONF_MODEL: "yaa1fb8", CONF_IFEEL: True},
@@ -45,7 +45,9 @@ def test_invalid_ifeel_config_is_rejected(config: ConfigType, message: str) -> N
     "config",
     [
         {CONF_MODEL: "yaa1fb8", CONF_IFEEL: True, **SENSOR, **INTERVAL},
+        {CONF_MODEL: "yag1fb3", CONF_IFEEL: True, **SENSOR, **INTERVAL},
         {CONF_MODEL: "yaa1fb8", CONF_IFEEL: False},
+        {CONF_MODEL: "yag1fb3", CONF_IFEEL: False},
         {CONF_MODEL: "yan", CONF_IFEEL: False},
     ],
 )
@@ -58,7 +60,7 @@ def test_ifeel_emits_its_defines_and_the_default_interval(
     component_config_path: Callable[[str], Path],
 ) -> None:
     main_cpp = generate_main(component_config_path("yaa1fb8_ifeel.yaml"))
-    assert {"USE_GREE_IFEEL", "USE_GREE_YAA1FB8"} <= {
+    assert {"USE_GREE_IFEEL", "USE_GREE_YAA1FB8_FAMILY"} <= {
         define.name for define in CORE.defines
     }
     assert "yaa1fb8_climate->set_ifeel_interval(120);" in main_cpp
