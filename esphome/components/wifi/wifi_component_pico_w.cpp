@@ -20,7 +20,7 @@ namespace esphome::wifi {
 
 ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 
-// Whether the last join finished; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from its start.
+// Whether the station is joined; cyw43_wifi_link_status() reports CYW43_LINK_JOIN from the start of a join.
 // Set in the driver's context.
 static volatile bool s_sta_joined = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -414,11 +414,16 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
     }
   }
 #endif
-  const bool joining = (cyw43_state.wifi_join_state & ~JOIN_STATE_KIND_MASK) != 0;
+  const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
-  // The event that completes the last step clears the steps again
-  if (joining && cyw43_state.wifi_join_state == JOIN_STATE_ACTIVE)
+  const uint32_t state = cyw43_state.wifi_join_state;
+  if (cyw43_state.pend_rejoin || (state & JOIN_STATE_KIND_MASK) != JOIN_STATE_ACTIVE) {
+    // Lost, failed, or the driver is about to join again on its own
+    esphome::wifi::s_sta_joined = false;
+  } else if (before != JOIN_STATE_ACTIVE && state == JOIN_STATE_ACTIVE) {
+    // The event that completes the last step clears the steps again
     esphome::wifi::s_sta_joined = true;
+  }
 }
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 #endif
