@@ -43,6 +43,8 @@ void UFireISEComponent::update_internal_() {
   // Read temperature internal and populate it
   if (this->temperature_sensor_ != nullptr) {
     temperature = this->measure_temperature_();
+    if (!this->status_comm_check(!std::isnan(temperature)))
+      return;
     this->temperature_sensor_->publish_state(temperature);
   }
   // Get temperature from external only for adjustments
@@ -50,7 +52,14 @@ void UFireISEComponent::update_internal_() {
     temperature = this->external_temperature_sensor_->state;
   }
 
-  PUBLISH_STATE(this->ph_sensor_, this->measure_ph_(temperature));
+  if (this->ph_sensor_ != nullptr) {
+    float ph = this->measure_ph_(temperature);
+    if (!this->status_comm_result(!std::isnan(ph)))
+      return;
+    this->ph_sensor_->publish_state(ph);
+  } else {
+    this->status_comm_result(true);
+  }
 }
 
 float UFireISEComponent::measure_temperature_() { return this->read_data_(REGISTER_TEMP); }
@@ -61,6 +70,8 @@ float UFireISEComponent::measure_ph_(float temperature) {
   float mv, ph;
 
   mv = this->measure_mv_();
+  if (std::isnan(mv))
+    return NAN;  // the I2C read failed
   if (mv == -1)
     return -1;
 
@@ -112,11 +123,14 @@ float UFireISEComponent::read_data_(uint8_t reg) {
   float f;
   uint8_t temp[4];
 
-  this->write(&reg, 1);
+  // A failed transfer gives NAN instead of the uninitialized buffer, so the caller can skip it.
+  if (this->write(&reg, 1) != i2c::ERROR_OK)
+    return NAN;
   delay(10);
 
   for (uint8_t i = 0; i < 4; i++) {
-    this->read_bytes_raw(temp + i, 1);
+    if (!this->read_bytes_raw(temp + i, 1))
+      return NAN;
   }
   memcpy(&f, temp, sizeof(f));
 
