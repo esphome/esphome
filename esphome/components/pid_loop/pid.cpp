@@ -39,11 +39,8 @@ bool PID::set_output_limits(float u_min, float u_max) {
 float PID::update(float y, float r, float dt, bool fresh) {
   float h, p, d;
   bool new_prev;
-  if (!this->accept_(y, std::isfinite(r), dt, h) || !this->terms_(y, r, h, fresh, p, d, new_prev)) {
-    // u_ may lie outside the limits after track(); from now on the plant gets the clamped value.
-    this->u_ = this->clamp_(this->u_);
-    return this->u_;
-  }
+  if (!this->accept_(y, std::isfinite(r), dt, h) || !this->terms_(y, r, h, fresh, p, d, new_prev))
+    return this->hold_();
   float base = p + d;
   // First step after track(): choose I so that the output continues from the applied one (only with an integral,
   // which takes the shift back over time).
@@ -54,8 +51,7 @@ float PID::update(float y, float r, float dt, bool fresh) {
   float v = base + i;
   if (!std::isfinite(v)) {
     this->reject_(h);
-    this->u_ = this->clamp_(this->u_);
-    return this->u_;
+    return this->hold_();
   }
   float u = this->clamp_(v);
   if (this->ki_ != 0.0f && h_int <= this->max_dt_) {  // no integration over a sensor gap
@@ -70,8 +66,8 @@ float PID::update(float y, float r, float dt, bool fresh) {
     back = std::clamp(back, -back_max, back_max);
     float i_new = i + (integral + back);
     // Band for I; if I is already outside (see toward_band_()), it may only move towards the band.
-    float i_low = std::fmin(this->u_min_ - 2.0f * span, i);
-    float i_high = std::fmax(this->u_max_ + 2.0f * span, i);
+    float i_low = std::fmin(this->band_low_(), i);
+    float i_high = std::fmax(this->band_high_(), i);
     i_new = std::clamp(i_new, i_low, i_high);
     if (std::isfinite(i_new))
       i = i_new;
@@ -96,8 +92,7 @@ void PID::track(float y, float r, float u_applied, float dt, bool fresh) {
 }
 
 float PID::toward_band_(float i, float base) const {
-  float span = this->u_max_ - this->u_min_;
-  float low = this->u_min_ - 2.0f * span, high = this->u_max_ + 2.0f * span;
+  float low = this->band_low_(), high = this->band_high_();
   float v = base + i;
   if (i < low) {
     if (v >= this->u_max_)
@@ -183,7 +178,7 @@ bool PID::derive_timing(float kp, float ki, float kd, float tf_user, float max_d
   // Anti-windup time constant; without Ti none (no integral, or a pure I controller held exactly at the limit).
   tt = has_ti ? std::fmin(std::fmax(std::sqrt(ti * td), 0.3f * ti), ti) : 0.0f;
   max_dt_out = max_dt_user > 0.0f ? max_dt_user : (has_ti ? 0.5f * ti : NO_LIMIT);
-  return std::isfinite(tf) && std::isfinite(tt);
+  return true;
 }
 
 }  // namespace esphome::pid_loop

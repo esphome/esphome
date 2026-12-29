@@ -58,11 +58,19 @@ class PID : public control_loop::ControlMethod {
   /// The derivative of the last fresh sample, faded after hd seconds without one (see update()).
   float faded_d_(float hd) const { return hd > this->d_span_ ? this->d_ * (this->d_span_ / hd) : this->d_; }
   void commit_(float y, float h, float d, bool new_prev);
-  /// Effective tf, tt and max_dt; false if one of them cannot be computed.
+  /// Effective tf, tt and max_dt; false if Ti or Td is not finite, or kd has no filter.
   static bool derive_timing(float kp, float ki, float kd, float tf_user, float max_dt_user, float &tf, float &tt,
                             float &max_dt_out);
   float clamp_(float u) const { return std::clamp(u, this->u_min_, this->u_max_); }
   float rest_() const { return this->clamp_(0.0f); }
+  /// Holds the output; u_ may lie outside the limits after track(), from now on the plant gets the clamped value.
+  float hold_() {
+    this->u_ = this->clamp_(this->u_);
+    return this->u_;
+  }
+  /// Band for I: two output ranges beyond each limit.
+  float band_low_() const { return this->u_min_ - 2.0f * (this->u_max_ - this->u_min_); }
+  float band_high_() const { return this->u_max_ + 2.0f * (this->u_max_ - this->u_min_); }
   /// I outside its band moved towards it as far as the output stays at the same limit.
   float toward_band_(float i, float base) const;
 
