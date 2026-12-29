@@ -222,9 +222,10 @@ void SGP4xComponent::measure_raw_() {
       this->nox_conditioning_start_ = millis();
     }
   }
-  this->read_pending_ = true;
+  this->pending_response_words_ = response_words;
+  this->measurement_request_ms_ = millis();
   this->set_timeout(this->measure_time_, [this, response_words]() {
-    this->read_pending_ = false;
+    this->pending_response_words_ = 0;
     uint16_t raw_data[2];
     raw_data[1] = 0;
     const bool read_ok = this->read_data(raw_data, response_words);
@@ -252,8 +253,26 @@ void SGP4xComponent::stop_measurement() {
   this->take_sample();
 }
 
+bool SGP4xComponent::teardown() {
+  if (!this->stop_requested_ || this->stopped_ || this->is_failed() || !this->self_test_complete_)
+    return true;
+
+  // The scheduler does not run during teardown. Wait for the measurement
+  // response and drain it here before switching off the heater.
+  if (this->pending_response_words_ != 0) {
+    if (millis() - this->measurement_request_ms_ < this->measure_time_)
+      return false;
+    uint16_t raw_data[2];
+    this->read_data(raw_data, this->pending_response_words_);
+    this->pending_response_words_ = 0;
+  }
+
+  this->stopped_ = this->write_command(SGP4X_CMD_HEATER_OFF);
+  return this->stopped_;
+}
+
 void SGP4xComponent::take_sample() {
-  if (!this->self_test_complete_ || this->read_pending_)
+  if (!this->self_test_complete_ || this->pending_response_words_ != 0)
     return;
   if (this->stop_requested_) {
     if (!this->stopped_) {
@@ -273,7 +292,8 @@ void SGP4xComponent::take_sample() {
 }
 
 void SGP4xComponent::update() {
-  if (this->stop_requested_ || this->stopped_ || this->samples_read_ < this->samples_to_stabilize_) {
+  if (this->stop_requested_ || this->interruption_pending_ || this->stopped_ ||
+      this->samples_read_ < this->samples_to_stabilize_) {
     return;
   }
   if (this->voc_sensor_ != nullptr) {

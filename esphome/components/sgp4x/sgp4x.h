@@ -68,6 +68,7 @@ class SGP4xComponent final : public PollingComponent,
 
   void setup() override;
   void update() override;
+  bool teardown() override;
   void take_sample();
   void stop_measurement();
   void start_measurement() { this->stop_requested_ = false; }
@@ -124,7 +125,8 @@ class SGP4xComponent final : public PollingComponent,
   bool stop_requested_{false};
   bool stopped_{false};
   bool interruption_pending_{false};
-  bool read_pending_{false};
+  uint8_t pending_response_words_{0};
+  uint32_t measurement_request_ms_{0};
 #ifdef USE_SGP4X_PREFERENCES
   ESPPreferenceObject pref_;
 #endif
