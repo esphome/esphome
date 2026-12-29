@@ -22,7 +22,7 @@ class TestImage : public RequestedImage {
 
 class TestCamera : public RequestTrackingCamera {
  public:
-  TestCamera() : RequestTrackingCamera(0) {}
+  explicit TestCamera(uint32_t idle_update_interval) : RequestTrackingCamera(idle_update_interval) {}
   /// The process keeps one camera instance; other tests rely on theirs
   static Camera *swap_global(Camera *camera) {
     Camera *old = global_camera;
@@ -34,6 +34,7 @@ class TestCamera : public RequestTrackingCamera {
   using RequestTrackingCamera::complete_request_;
   using RequestTrackingCamera::has_requested_image_;
   using RequestTrackingCamera::publish_image_;
+  using RequestTrackingCamera::setup_idle_requests_;
   using RequestTrackingCamera::take_requests_;
   uint8_t single_requesters() const { return this->single_requesters_.load(); }
 
@@ -59,16 +60,23 @@ class CountingListener : public CameraListener {
 
 static constexpr uint8_t API_BIT = 1U << API_REQUESTER;
 static constexpr uint8_t WEB_BIT = 1U << WEB_REQUESTER;
+static constexpr uint8_t IDLE_BIT = 1U << IDLE;
+static constexpr uint32_t IDLE_INTERVAL_MS = 1000;
 
 class RequestTrackingCameraTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    // Built while no camera is installed, so it is not marked failed and its deferred work runs
-    Camera *saved = TestCamera::swap_global(nullptr);
-    this->camera_ = std::make_unique<TestCamera>();
-    TestCamera::swap_global(saved);
+    this->camera_ = make_camera(0);
     this->camera_->add_listener(&this->first_);
     this->camera_->add_listener(&this->second_);
+  }
+
+  /// Builds a camera while none is installed, so it is not marked failed and its deferred work runs
+  static std::unique_ptr<TestCamera> make_camera(uint32_t idle_update_interval) {
+    Camera *saved = TestCamera::swap_global(nullptr);
+    auto camera = std::make_unique<TestCamera>(idle_update_interval);
+    TestCamera::swap_global(saved);
+    return camera;
   }
 
   /// Runs the work the camera deferred to the main loop
@@ -148,6 +156,71 @@ TEST_F(RequestTrackingCameraTest, CancelledStreamFrameAsksForNoSingleImage) {
   EXPECT_EQ(this->camera_->single_requesters(), 0);
   this->camera_->stop_stream(API_REQUESTER);
   run_deferred();
+}
+
+TEST_F(RequestTrackingCameraTest, StoppingOneStreamKeepsTheOther) {
+  this->camera_->start_stream(API_REQUESTER);
+  this->camera_->start_stream(WEB_REQUESTER);
+  this->camera_->take_requests_();
+  EXPECT_EQ(this->camera_->complete_request_(), API_BIT | WEB_BIT);
+  this->camera_->stop_stream(API_REQUESTER);
+  this->camera_->take_requests_();
+  EXPECT_EQ(this->camera_->complete_request_(), WEB_BIT);
+  this->camera_->stop_stream(WEB_REQUESTER);
+  run_deferred();
+}
+
+TEST_F(RequestTrackingCameraTest, RequestDuringACaptureGoesToTheNextFrame) {
+  this->camera_->request_image(API_REQUESTER);
+  this->camera_->take_requests_();
+  this->camera_->request_image(WEB_REQUESTER);
+  EXPECT_EQ(this->camera_->complete_request_(), API_BIT);
+  EXPECT_TRUE(this->camera_->has_requested_image_());
+
+  this->camera_->take_requests_();
+  this->camera_->request_image(API_REQUESTER);
+  this->camera_->cancel_request_();
+  EXPECT_EQ(this->camera_->single_requesters(), API_BIT | WEB_BIT);
+}
+
+TEST_F(RequestTrackingCameraTest, IdleIntervalAsksOnlyWhileNobodyElseDoes) {
+  auto camera = make_camera(IDLE_INTERVAL_MS);
+  camera->setup_idle_requests_();
+  EXPECT_FALSE(camera->has_requested_image_());
+
+  // The interval starts at a random moment within its first half
+  App.scheduler.process_to_add();
+  delay(IDLE_INTERVAL_MS + 1);
+  run_deferred();
+  EXPECT_EQ(camera->single_requesters(), IDLE_BIT);
+
+  // No second request while the frame is on its way
+  camera->take_requests_();
+  delay(IDLE_INTERVAL_MS + 1);
+  run_deferred();
+  EXPECT_EQ(camera->single_requesters(), 0);
+  EXPECT_EQ(camera->complete_request_(), IDLE_BIT);
+
+  // The frames of a stream make an idle request needless
+  camera->start_stream(API_REQUESTER);
+  delay(IDLE_INTERVAL_MS + 1);
+  run_deferred();
+  EXPECT_EQ(camera->single_requesters(), 0);
+  camera->stop_stream(API_REQUESTER);
+  run_deferred();
+
+  // The scheduler drops the interval of a failed component, so nothing is left for later tests
+  camera->mark_failed();
+  delay(IDLE_INTERVAL_MS + 1);
+  run_deferred();
+  EXPECT_FALSE(App.scheduler.next_schedule_in(millis()).has_value());
+}
+
+TEST_F(RequestTrackingCameraTest, NoIdleRequestsWithAnIntervalOfZero) {
+  this->camera_->setup_idle_requests_();
+  delay(IDLE_INTERVAL_MS + 1);
+  run_deferred();
+  EXPECT_FALSE(this->camera_->has_requested_image_());
 }
 
 TEST_F(RequestTrackingCameraTest, PublishReachesEveryListener) {

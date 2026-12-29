@@ -58,12 +58,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_RESOLUTION, default="640x480"): cv.All(
                 cv.dimensions, _validate_resolution
             ),
-            cv.Optional(
-                CONF_FRAMERATE, default="15 fps"
-            ): camera.WHOLE_FRAMERATE_SCHEMA,
-            cv.Optional(
-                CONF_IDLE_FRAMERATE, default="0.1 fps"
-            ): camera.IDLE_FRAMERATE_SCHEMA,
+            cv.Optional(CONF_FRAMERATE, default="15 fps"): camera.whole_framerate,
+            cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=2, max=4),
         }
     ).extend(cv.COMPONENT_SCHEMA),
