@@ -29,6 +29,7 @@ extern "C" {
 #include <freertos/FreeRTOSConfig.h>
 #include <freertos/task.h>
 
+#include <atomic>
 #include <cstring>
 
 #ifdef USE_ARDUINO
@@ -78,12 +79,14 @@ static constexpr uint8_t TERMINATE_MAX_EVT = 5;  // the controller gives up once
 
 // Set while esp_bluedroid_disable() runs. The radio is going off, so a terminate whose acknowledgement was lost ends
 // after the controller's 6 events again; waiting for the supervision timeout runs out Bluedroid's disable timers.
-static volatile bool s_terminate_patch_paused = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// uint8_t: atomic<bool> loads are out of line on Xtensa.
+static std::atomic<uint8_t> s_terminate_patch_paused{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static uint8_t IRAM_ATTR terminate_until_acked(uint8_t link_id, uint8_t acked) {
   // Per link: [2] terminate in progress, [3] connection events without an acknowledgement.
   uint8_t *info = r_lld_con_cntl_pkt_info_get() + link_id * 4;
-  if (!s_terminate_patch_paused && !acked && info[2] != 0 && info[3] >= TERMINATE_MAX_EVT)
+  if (s_terminate_patch_paused.load(std::memory_order_relaxed) == 0 && !acked && info[2] != 0 &&
+      info[3] >= TERMINATE_MAX_EVT)
     info[3] = TERMINATE_MAX_EVT - 1;
   return r_lld_con_terminate_max_evt_update(link_id, acked);
 }
@@ -502,11 +505,11 @@ bool ESP32BLE::ble_dismantle_() {
   watchdog::WatchdogManager wdt(DISMANTLE_WDT_TIMEOUT_MS);
 #endif
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
-  s_terminate_patch_paused = true;
+  s_terminate_patch_paused.store(1, std::memory_order_relaxed);
 #endif
   esp_err_t err = esp_bluedroid_disable();
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
-  s_terminate_patch_paused = false;
+  s_terminate_patch_paused.store(0, std::memory_order_relaxed);
 #endif
   if (err != ESP_OK) {
     // ESP_ERR_INVALID_STATE means Bluedroid is already disabled, which is fine
