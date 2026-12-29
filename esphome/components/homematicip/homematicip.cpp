@@ -71,8 +71,11 @@ static bool is_answer_task(Task task) { return task == Task::TASK_ANSWER || task
 static bool reached(uint32_t now, uint32_t time) { return static_cast<int32_t>(now - time) >= 0; }
 
 Setting::Setting(Device *device, uint8_t channel, uint8_t list, uint8_t index, uint8_t size)
-    : device_(device), next_(device->settings_), channel_(channel), list_(list), index_(index), size_(size) {
-  device->settings_ = this;
+    : device_(device), channel_(channel), list_(list), index_(index), size_(size) {
+  Setting **end = &device->settings_;
+  while (*end != nullptr)
+    end = &(*end)->next_;
+  *end = this;  // They are sent in this order, and the required ones are created first
 }
 
 void Setting::setup_() {
@@ -84,7 +87,9 @@ void Setting::setup_() {
   if (this->preference_.load(&stored) && stored.is_set) {
     this->stored_ = stored;
     this->stored_.initial = configured.initial;
-    if (this->is_new_ || (configured.is_set && configured.initial != stored.initial))
+    // Without an entity, only the configuration can change it, also if there was one before
+    const uint16_t last = this->value_publisher_ == nullptr ? stored.wanted : stored.initial;
+    if (this->is_new_ || (configured.is_set && configured.initial != last))
       this->set(configured.wanted);  // An automation can set it before this, or the configuration was changed
   }
   this->publish_();

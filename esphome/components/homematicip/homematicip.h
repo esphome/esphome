@@ -82,7 +82,7 @@ class Setting final {
   void publish_();
 
   Device *const device_;
-  Setting *next_;
+  Setting *next_{nullptr};
   const uint8_t channel_, list_, index_, size_;
   Stored stored_{};
   bool is_new_{false};  // Set since the start

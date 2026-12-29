@@ -247,6 +247,21 @@ TEST_F(SettingTest, ANewInitialValueReplacesTheOldOne) {
   EXPECT_EQ(this->stored_time_(), 0x428A);
 }
 
+TEST_F(SettingTest, WithoutItsEntityTheConfigurationCounts) {
+  this->pair_();
+  this->time_->set(0x428A);
+  this->restart_();
+  this->run_(10000);
+  EXPECT_EQ(this->stored_time_(), 0x428A);
+  this->radio_.forget_listeners();
+  this->create_();
+  this->time_->set_value_publisher(nullptr);
+  this->start_();
+  this->run_(10000);
+  EXPECT_EQ(this->stored_time_(), 0x40B0);
+  EXPECT_EQ(this->memory_.stored, 3);
+}
+
 // At any step
 TEST_F(SettingTest, SendsItAgainIfTheDeviceWasResetMeanwhile) {
   this->pair_();

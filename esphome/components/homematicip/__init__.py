@@ -1,6 +1,7 @@
 """An access point for Homematic IP devices, which are paired with the key on their label."""
 
 from collections.abc import Callable
+from dataclasses import dataclass, field
 import hmac
 import re
 
@@ -24,9 +25,10 @@ from esphome.const import (
     CONF_ID,
     CONF_MODEL,
     CONF_NUMBER,
+    CONF_TEMPERATURE_OFFSET,
     CONF_TIME_ID,
 )
-from esphome.core import HexInt, Lambda
+from esphome.core import ID, HexInt, Lambda, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -35,9 +37,11 @@ CODEOWNERS = ["@RaHehl"]
 DEPENDENCIES = ["packet_interface", "time"]
 DOMAIN = "homematicip"
 
+CONF_CHILD_LOCK = "child_lock"
+CONF_HEATING_TYPE = "heating_type"
 CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
-CONF_SETTING_ID = "setting_id"
+CONF_VALVE_TYPE = "valve_type"
 
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
@@ -48,8 +52,29 @@ _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTAL
 # The kind of a device, its type, which the log shows when it asks to be paired, and the channel that reports its state.
 # The next channel takes the commands. The verbose log shows what a device sends.
 MODELS = {
-    "bosch-room-thermostat": ("thermostat", 397, 1),
+    "bosch-thermostat-230v": ("thermostat", 397, 1),
     "bosch-light-control": ("relay", 355, 3),
+}
+# Channel, list, index and size in bytes of each setting that a device keeps in its memory
+SETTINGS = {
+    CONF_CHILD_LOCK: (0, 0, 13, 1),
+    CONF_HEATING_TYPE: (8, 3, 55, 1),
+    CONF_TEMPERATURE_OFFSET: (1, 1, 49, 1),
+    CONF_VALVE_TYPE: (8, 1, 25, 1),
+}
+# Settings that a kind of device needs, with their options in the order of their values
+REQUIRED_SETTINGS = {
+    "relay": {},
+    "thermostat": {
+        CONF_HEATING_TYPE: (
+            "floor_heating",
+            "floor_heating_low_energy",
+            "radiator",
+            "passive_convector",
+            "active_convector",
+        ),
+        CONF_VALVE_TYPE: ("normally_closed", "normally_open"),
+    },
 }
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
@@ -81,19 +106,43 @@ def final_validate_kind(kind: str) -> Callable[[ConfigType], None]:
     return validate
 
 
-SETTING_SCHEMA = {cv.GenerateID(CONF_SETTING_ID): cv.declare_id(Setting)}
+@dataclass
+class HomematicIPData:
+    settings: dict[str, cg.MockObj] = field(default_factory=dict)
 
 
-def new_setting(config: ConfigType, device: cg.MockObj, *address: int) -> cg.MockObj:
-    """Create a setting. The address is its channel, list, index and size in bytes."""
-    preferences.reserve_preferences(1, 10, in_flash=True)
-    return cg.new_Pvariable(config[CONF_SETTING_ID], device, *address)
+_get_data = core_data_accessor(DOMAIN, HomematicIPData)
+
+
+def get_setting(device: cg.MockObj, key: str) -> cg.MockObj:
+    """Return a setting of a device, and create it for the first who needs it."""
+    settings = _get_data().settings
+    name = f"{device}_{key}_setting"
+    if name not in settings:
+        preferences.reserve_preferences(1, 10, in_flash=True)
+        setting_id = ID(name, is_declaration=True, type=Setting)
+        settings[name] = cg.new_Pvariable(setting_id, device, *SETTINGS[key])
+    return settings[name]
 
 
 def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
     if len({device[CONF_NUMBER] for device in devices}) < len(devices):
         raise cv.Invalid("Each device needs a number of its own")
     return devices
+
+
+def _device_schema(kind: str) -> cv.Schema:
+    return cv.Schema(
+        {
+            cv.GenerateID(): cv.declare_id(Device),
+            cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
+            # Required, as a wrong valve type heats when it should not
+            **{
+                cv.Required(key): cv.one_of(*options, lower=True, space="_")
+                for key, options in REQUIRED_SETTINGS[kind].items()
+            },
+        }
+    )
 
 
 CONFIG_SCHEMA = cv.Schema(
@@ -104,11 +153,14 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_NETWORK_KEY): cv.bind_key(name="Network key"),
         cv.Required(CONF_DEVICES): cv.All(
             cv.ensure_list(
-                {
-                    cv.GenerateID(): cv.declare_id(Device),
-                    cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
-                    cv.Required(CONF_MODEL): cv.one_of(*MODELS, lower=True),
-                }
+                cv.typed_schema(
+                    {
+                        model: _device_schema(kind)
+                        for model, (kind, _, _) in MODELS.items()
+                    },
+                    key=CONF_MODEL,
+                    lower=True,
+                )
             ),
             cv.Length(min=1),
             _validate_unique,
@@ -169,9 +221,11 @@ async def to_code(config: ConfigType) -> None:
     preferences.reserve_preferences(1, 4, in_flash=True)
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
-        _, type_, channel = MODELS[device[CONF_MODEL]]
+        kind, type_, channel = MODELS[device[CONF_MODEL]]
         var = cg.new_Pvariable(device[CONF_ID], device_address, type_, channel)
         cg.add(_register_device(hub, var))
+        for key, options in REQUIRED_SETTINGS[kind].items():
+            cg.add(get_setting(var, key).set_initial(options.index(device[key])))
 
 
 PAIR_SCHEMA = cv.Schema(
