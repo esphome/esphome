@@ -10,6 +10,7 @@ from .. import (
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
     DOMAIN,
+    KIND_THERMOSTAT,
     STATUS,
     STATUS_PUBLISHER,
     final_validate_kind,
@@ -34,7 +35,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
         keys=(CONF_HOMEMATICIP_DEVICE_ID,),
         message="A thermostat can only have one climate entity",
     ),
-    final_validate_kind("thermostat"),
+    final_validate_kind(KIND_THERMOSTAT),
 )
 
 

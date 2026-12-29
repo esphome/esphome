@@ -43,6 +43,8 @@ CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
 CONF_VALVE_TYPE = "valve_type"
 
+KIND_RELAY = "relay"
+KIND_THERMOSTAT = "thermostat"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
@@ -52,8 +54,8 @@ _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTAL
 # The kind of a device, its type, which the log shows when it asks to be paired, and the channel that reports its state.
 # The next channel takes the commands. The verbose log shows what a device sends.
 MODELS = {
-    "bosch-thermostat-230v": ("thermostat", 397, 1),
-    "bosch-light-control": ("relay", 355, 3),
+    "bosch-thermostat-230v": (KIND_THERMOSTAT, 397, 1),
+    "bosch-light-control": (KIND_RELAY, 355, 3),
 }
 # Channel, list, index and size in bytes of each setting that a device keeps in its memory
 SETTINGS = {
@@ -64,8 +66,8 @@ SETTINGS = {
 }
 # Settings that a kind of device needs, with their options in the order of their values
 REQUIRED_SETTINGS = {
-    "relay": {},
-    "thermostat": {
+    KIND_RELAY: {},
+    KIND_THERMOSTAT: {
         CONF_HEATING_TYPE: (
             "floor_heating",
             "floor_heating_low_energy",
@@ -97,9 +99,9 @@ def final_validate_kind(kind: str) -> Callable[[ConfigType], None]:
 
     def validate(config: ConfigType) -> None:
         model = fv.get_declaring_config(config[CONF_HOMEMATICIP_DEVICE_ID])[CONF_MODEL]
-        if MODELS[model][0] != kind:
+        if (actual := MODELS[model][0]) != kind:
             raise cv.Invalid(
-                f"This needs a {kind}, but '{model}' is a {MODELS[model][0]}",
+                f"This needs a {kind}, but '{model}' is a {actual}",
                 path=[CONF_HOMEMATICIP_DEVICE_ID],
             )
 

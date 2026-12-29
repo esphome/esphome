@@ -9,6 +9,8 @@ from .. import (
     CONF_CHILD_LOCK,
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
+    KIND_RELAY,
+    KIND_THERMOSTAT,
     SETTING_PUBLISHER,
     SETTING_VALUE,
     STATUS,
@@ -41,9 +43,11 @@ CONFIG_SCHEMA = cv.typed_schema(
 )
 
 
+_KINDS = {TYPE_RELAY: KIND_RELAY, CONF_CHILD_LOCK: KIND_THERMOSTAT}
+
+
 def _final_validate(config: ConfigType) -> None:
-    kind = "relay" if config[CONF_TYPE] == TYPE_RELAY else "thermostat"
-    final_validate_kind(kind)(config)
+    final_validate_kind(_KINDS[config[CONF_TYPE]])(config)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

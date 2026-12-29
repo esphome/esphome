@@ -13,6 +13,7 @@ from esphome.types import ConfigType
 from . import (
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
+    KIND_THERMOSTAT,
     SETTING_PUBLISHER,
     SETTING_VALUE,
     final_validate_kind,
@@ -31,7 +32,7 @@ CONFIG_SCHEMA = cv.Schema(
         ),
     }
 ).extend(DEVICE_SCHEMA)
-FINAL_VALIDATE_SCHEMA = final_validate_kind("thermostat")
+FINAL_VALIDATE_SCHEMA = final_validate_kind(KIND_THERMOSTAT)
 
 
 async def to_code(config: ConfigType) -> None:

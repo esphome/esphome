@@ -8,6 +8,7 @@ from esphome.types import ConfigType
 from . import (
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
+    KIND_THERMOSTAT,
     REQUIRED_SETTINGS,
     SETTING_PUBLISHER,
     SETTING_VALUE,
@@ -17,8 +18,7 @@ from . import (
 
 DEPENDENCIES = ["homematicip"]
 
-_KIND = "thermostat"
-_SETTINGS = REQUIRED_SETTINGS[_KIND]
+_SETTINGS = REQUIRED_SETTINGS[KIND_THERMOSTAT]
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -31,7 +31,7 @@ CONFIG_SCHEMA = cv.All(
     ).extend(DEVICE_SCHEMA),
     cv.has_at_least_one_key(*_SETTINGS),
 )
-FINAL_VALIDATE_SCHEMA = final_validate_kind(_KIND)
+FINAL_VALIDATE_SCHEMA = final_validate_kind(KIND_THERMOSTAT)
 
 
 async def to_code(config: ConfigType) -> None:
