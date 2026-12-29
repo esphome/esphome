@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
+import hashlib
 import json
 import logging
 import os
@@ -26,13 +27,11 @@ from esphome.__main__ import (
     _get_configured_xtal_freq,
     _make_crystal_freq_callback,
     _read_ota_key,
-    _redact_with_legacy_fallback,
+    _redact_substitutions,
     _resolve_network_devices,
     _should_subscribe_states,
     _split_network_devices,
     _unresolved_default_error,
-    _validate_bootloader_binary,
-    _validate_partition_table_binary,
     _wrap_to_code,
     check_permissions,
     choose_upload_log_host,
@@ -81,7 +80,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32,
     get_esp32_variant,
 )
-from esphome.config import Config
+from esphome.config import Config, mark_sensitive_user_values, read_config
 from esphome.const import (
     CONF_API,
     CONF_AUTH,
@@ -107,7 +106,6 @@ from esphome.const import (
     CONF_TOPIC,
     CONF_USE_ADDRESS,
     CONF_USERNAME,
-    CONF_VERSION,
     CONF_WEB_SERVER,
     CONF_WIFI,
     ENV_NOGITIGNORE,
@@ -133,6 +131,13 @@ from esphome.platformio import toolchain
 from esphome.types import ConfigType
 from esphome.upload_targets import PortType
 from esphome.util import BootselResult, FlashImage
+from esphome.yaml_util import (
+    Sensitive,
+    SensitiveFloat,
+    SensitiveHexInt,
+    SensitiveInt,
+    SensitiveStr,
+)
 from esphome.zeroconf import _await_discovery, discover_mdns_devices
 
 
@@ -208,20 +213,6 @@ def mock_no_serial_ports() -> Generator[Mock]:
 
 
 @pytest.fixture
-def mock_get_port_type() -> Generator[Mock]:
-    """Mock get_port_type for testing."""
-    with patch("esphome.__main__.get_port_type") as mock:
-        yield mock
-
-
-@pytest.fixture
-def mock_check_permissions() -> Generator[Mock]:
-    """Mock check_permissions for testing."""
-    with patch("esphome.__main__.check_permissions") as mock:
-        yield mock
-
-
-@pytest.fixture
 def mock_run_miniterm() -> Generator[Mock]:
     """Mock run_miniterm for testing."""
     with patch("esphome.__main__.run_miniterm") as mock:
@@ -236,13 +227,6 @@ def mock_wait_for_serial_port() -> Generator[Mock]:
 
 
 @pytest.fixture
-def mock_upload_using_esptool() -> Generator[Mock]:
-    """Mock upload_using_esptool for testing."""
-    with patch("esphome.__main__.upload_using_esptool") as mock:
-        yield mock
-
-
-@pytest.fixture
 def mock_upload_using_platformio() -> Generator[Mock]:
     """Mock upload_using_platformio for testing."""
     with patch("esphome.__main__.upload_using_platformio") as mock:
@@ -253,13 +237,6 @@ def mock_upload_using_platformio() -> Generator[Mock]:
 def mock_upload_using_picotool() -> Generator[Mock]:
     """Mock upload_using_picotool for testing."""
     with patch("esphome.__main__.upload_using_picotool") as mock:
-        yield mock
-
-
-@pytest.fixture
-def mock_run_ota() -> Generator[Mock]:
-    """Mock espota2.run_ota for testing."""
-    with patch("esphome.espota2.run_ota") as mock:
         yield mock
 
 
@@ -376,181 +353,80 @@ def mock_ram_strings_analyzer() -> Generator[Mock]:
         yield mock_class
 
 
-def test_redact_with_legacy_fallback__wraps_unmarked_field(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Unmarked sensitive-shaped fields are redacted; a deprecation warning
-    is emitted naming the field."""
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback("password: hunter2\n")
-    assert "password: \\033[8mhunter2\\033[28m" in out
-    assert any(
-        "password" in rec.message and "cv.sensitive" in rec.message
-        for rec in caplog.records
-    )
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "substitutions:\n  ota_password: hunter2\n  wifi_ssid: home\n",
+            "substitutions:\n  ota_password: \\033[8mhunter2\\033[28m\n"
+            "  wifi_ssid: \\033[8mhome\\033[28m\n",
+            id="secret_shaped_substitutions_redacted",
+        ),
+        pytest.param(
+            "substitutions:\n  public_key: abc\n",
+            "substitutions:\n  public_key: \\033[8mabc\\033[28m\n",
+            id="public_substitution_still_redacted",
+        ),
+        pytest.param(
+            "substitutions:\n  hosts:\n    - password: hunter2\n",
+            "substitutions:\n  hosts:\n    - password: \\033[8mhunter2\\033[28m\n",
+            id="list_item_substitution_redacted",
+        ),
+        pytest.param(
+            "substitutions:\n  monkey: 1\n  key_value_pair: 2\n",
+            "substitutions:\n  monkey: 1\n  key_value_pair: 2\n",
+            id="fragment_not_a_whole_name_segment",
+        ),
+        pytest.param(
+            "substitutions:\n  password: !secret wifi_password\n"
+            "  key: \\033[8mx\\033[28m\n  psk: !lambda return x;\n",
+            "substitutions:\n  password: !secret wifi_password\n"
+            "  key: \\033[8mx\\033[28m\n  psk: !lambda return x;\n",
+            id="secret_reference_wrapped_value_and_lambda_unchanged",
+        ),
+        pytest.param(
+            "substitutions:\n  name: x\nmqtt:\n  password: hunter2\n",
+            "substitutions:\n  name: x\nmqtt:\n  password: hunter2\n",
+            id="schema_fields_left_to_cv_sensitive",
+        ),
+        pytest.param(
+            "substitutions:\n  mqtt-password: hunter2\n  wifi.password: pw\n"
+            "  net:\n    - api.key: abc\n",
+            "substitutions:\n  mqtt-password: \\033[8mhunter2\\033[28m\n"
+            "  wifi.password: \\033[8mpw\\033[28m\n"
+            "  net:\n    - api.key: \\033[8mabc\\033[28m\n",
+            id="punctuated_keys_redacted",
+        ),
+        pytest.param(
+            "substitutions:\n  mqtt-monkey: 1\n  wifi.keyring: 2\n",
+            "substitutions:\n  mqtt-monkey: 1\n  wifi.keyring: 2\n",
+            id="punctuated_fragment_not_a_whole_name_segment",
+        ),
+        pytest.param(
+            "substitutions:\n  PASSWORD: debug\n  Wifi_Key: k\n",
+            "substitutions:\n  PASSWORD: \\033[8mdebug\\033[28m\n"
+            "  Wifi_Key: \\033[8mk\\033[28m\n",
+            id="uppercase_keys_redacted",
+        ),
+    ],
+)
+def test_redact_substitutions(text: str, expected: str) -> None:
+    """Only values in the top-level substitutions block are redacted by name;
+    schema fields rely on cv.sensitive."""
+    assert _redact_substitutions(text) == expected
 
 
-def test_redact_with_legacy_fallback__skips_already_wrapped(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Values already wrapped by the SensitiveStr representer don't trigger
-    the heuristic or the warning."""
-    wrapped = "password: \\033[8mhunter2\\033[28m\n"
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback(wrapped)
-    assert out == wrapped
-    assert not any("legacy substring" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__captures_full_field_name(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The warning names the actual field, not just the matched fragment."""
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        _redact_with_legacy_fallback("encryption_key: abc\n")
-    assert any("encryption_key" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__deduplicates_warnings(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """One warning per unique field name even if it appears many times."""
-    text = "password: a\npassword: b\npassword: c\n"
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        _redact_with_legacy_fallback(text)
-    password_warnings = [rec for rec in caplog.records if "'password'" in rec.message]
-    assert len(password_warnings) == 1
-
-
-def test_redact_with_legacy_fallback__skips_lambda_values(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """``!lambda`` first line is structural, body is unreachable by a
-    single-line regex anyway, and tagged fields shouldn't trigger a warning."""
-    text = '          ssid: !lambda |-\n            return "x";\n'
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback(text)
-    assert out == text
-    assert not any("legacy substring" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__skips_secret_references(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """``!secret name`` is the dumper's user-friendly representation; the
-    name isn't the secret, so wrapping it would clobber the round-trip."""
-    text = "          password: !secret wifi_password\n"
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback(text)
-    assert out == text
-    assert not any("legacy substring" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__does_not_match_fragment_in_middle(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Fragment must end the field name; embedded matches like
-    ``key_value_pair`` are unrelated to a sensitive key and must not be
-    redacted (matching the prior regex's scope)."""
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback("key_value_pair: abc\n")
-    assert "\\033[8m" not in out
-    assert not any("legacy substring" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__does_not_match_fragment_as_suffix(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Fragment must start the name or follow ``_``; ``monkey:`` shouldn't
-    fire a 'legacy heuristic' warning because there's no sensitive field
-    here — the user has nothing to migrate."""
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback("monkey: 1234\n")
-    assert "\\033[8m" not in out
-    assert not any("legacy substring" in rec.message for rec in caplog.records)
-
-
-@pytest.mark.parametrize("field", ["public_key", "peer_public_key"])
-def test_redact_with_legacy_fallback__skips_public_key_fields(
-    field: str,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Public keys are not secret; fields with a ``public`` name segment
-    must pass through unredacted and without the migration warning
-    (see issue #17718)."""
-    text = f"{field}: c29tZXB1YmxpY2tleQ==\n"
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback(text)
-    assert out == text
-    assert not any("legacy substring" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__public_substitution_still_redacted(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Substitution keys are user-named with no schema behind them, so the
-    public-key exemption does not apply there; a ``public``-named substitution
-    keeps the conservative silent redaction."""
-    text = "substitutions:\n  public_key: something\nesphome:\n  name: x\n"
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback(text)
-    assert "public_key: \\033[8msomething\\033[28m" in out
-    assert not any("legacy substring" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__public_must_be_a_whole_segment(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The exemption matches ``public`` as an underscore-separated segment,
-    not a substring; an unrelated name like ``republic_key`` keeps the
-    conservative redaction."""
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback("republic_key: abc\n")
-    assert "republic_key: \\033[8mabc\\033[28m" in out
-    assert any("'republic_key'" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__substitutions_redacted_without_warning(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Substitution keys have no schema validator, so their values are still
-    redacted but the unactionable cv.sensitive migration warning is suppressed
-    (see issue #17225)."""
-    text = "substitutions:\n  ota_password: apolloautomation\nesphome:\n  name: x\n"
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback(text)
-    assert "ota_password: \\033[8mapolloautomation\\033[28m" in out
-    assert not any("legacy substring" in rec.message for rec in caplog.records)
-
-
-def test_redact_with_legacy_fallback__warns_after_substitutions_block(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """The suppression ends at the next top-level key; a sensitive-shaped field
-    in a later block (a real schema field) still warns, while the substitution
-    above it does not."""
-    text = (
-        "substitutions:\n  ota_password: apolloautomation\nwifi:\n  password: hunter2\n"
-    )
-    with caplog.at_level(logging.WARNING, logger="esphome.__main__"):
-        out = _redact_with_legacy_fallback(text)
-    assert "ota_password: \\033[8mapolloautomation\\033[28m" in out
-    assert "password: \\033[8mhunter2\\033[28m" in out
-    assert any("'password'" in rec.message for rec in caplog.records)
-    assert not any("ota_password" in rec.message for rec in caplog.records)
-
-
-def test_command_config__invokes_legacy_fallback_when_redacting(
+def test_command_config__redacts_substitutions(
     tmp_path: Path, capfd: CaptureFixture[str]
 ) -> None:
-    """``command_config`` runs the legacy fallback on the dumped output when
+    """``command_config`` redacts secret-shaped substitutions when
     ``--show-secrets`` is off. Cover the wiring (not just the helper).
     """
     setup_core(tmp_path=tmp_path, config={"esphome": {"name": "test"}})
     args = MockArgs()
     args.show_secrets = False
 
-    result = command_config(args, {"wifi": {"password": "hunter2"}})
+    result = command_config(args, {"substitutions": {"wifi_password": "hunter2"}})
 
     assert result == 0
     output = capfd.readouterr().out
@@ -601,6 +477,234 @@ def test_command_config__no_defaults_dumps_user_snapshot(
     # Defaults present on the validated config must not appear.
     assert "reboot_timeout" not in output
     assert "build_path" not in output
+
+
+_NO_DEFAULTS_YAML = """\
+substitutions:
+  creds:
+    mqtt-password: mqttpass99
+esphome:
+  name: test
+esp32:
+  board: esp32dev
+wifi:
+  ssid: MyNet
+  password: wifipass123
+  dpp:
+    private_key: 00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF
+mqtt:
+  broker: 10.0.0.2
+  password: mqttpass99
+api:
+  encryption:
+    key: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
+"""
+
+
+def test_command_config__no_defaults_masks_sensitive_values(
+    tmp_path: Path, capfd: CaptureFixture[str]
+) -> None:
+    """The pre-validation snapshot has no cv.sensitive marks, so values the
+    real schema marks sensitive are masked in it too, including ones a
+    validator moved (wifi's password) or lowercased (dpp private_key)."""
+    (tmp_path / "test.yaml").write_text(_NO_DEFAULTS_YAML)
+    CORE.config_path = tmp_path / "test.yaml"
+    config = read_config({}, snapshot_user_config=True)
+    assert config is not None
+    capfd.readouterr()
+    args = MockArgs()
+    args.show_secrets = False
+    args.no_defaults = True
+
+    assert command_config(args, config) == 0
+
+    output = capfd.readouterr().out
+    for line in (
+        "ssid: \\033[8mMyNet\\033[28m",
+        "password: \\033[8mwifipass123\\033[28m",
+        "private_key: \\033[8m00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF\\033[28m",
+        "  password: \\033[8mmqttpass99\\033[28m",
+        "mqtt-password: \\033[8mmqttpass99\\033[28m",
+        "key: \\033[8ma2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=\\033[28m",
+        "broker: 10.0.0.2",
+        "board: esp32dev",
+    ):
+        assert line in output
+    # No schema defaults are added.
+    assert "reboot_timeout" not in output
+    assert "networks" not in output
+
+
+def _marked(user_config: dict[str, Any], validated: dict[str, Any]) -> list[str]:
+    """Return the dotted paths of leaves marked sensitive in ``user_config``."""
+    mark_sensitive_user_values(user_config, validated)
+    found: list[str] = []
+
+    def walk(conf: Any, path: str) -> None:
+        if isinstance(conf, dict):
+            for k, v in conf.items():
+                walk(v, f"{path}.{k}" if path else k)
+        elif isinstance(conf, list):
+            for i, v in enumerate(conf):
+                walk(v, f"{path}.{i}")
+        elif isinstance(conf, Sensitive):
+            found.append(path)
+
+    walk(user_config, "")
+    return found
+
+
+@pytest.mark.parametrize(
+    ("validated", "user_config", "expected"),
+    [
+        pytest.param(
+            {"fp": {"password": SensitiveInt(0), "channel": 0}, "x": {"min_value": 0}},
+            {"fp": {"password": 0, "channel": 0}, "x": {"min_value": 0}},
+            ["fp.password"],
+            id="sensitive_int_zero_does_not_mask_other_zeros",
+        ),
+        pytest.param(
+            {"ble": {"pin": SensitiveStr("1234")}, "web": {"port": 1234}},
+            {"ble": {"pin": 1234}, "web": {"port": 1234}},
+            ["ble.pin"],
+            id="short_value_matches_only_with_its_key",
+        ),
+        pytest.param(
+            {"a": {"password": SensitiveStr("")}, "b": {"password": ""}},
+            {"a": {"password": ""}, "b": {"password": ""}},
+            [],
+            id="empty_sensitive_value_masks_nothing",
+        ),
+        pytest.param(
+            {"wifi": {"dpp": {"private_key": SensitiveStr("abcdef0123")}}},
+            {"wifi": {"dpp": {"private_key": "ABCDEF0123"}}},
+            ["wifi.dpp.private_key"],
+            id="case_normalized_value_masked",
+        ),
+        pytest.param(
+            {"mqtt": {"password": SensitiveStr("longsecret"), "x": SensitiveStr("pw")}},
+            {
+                "substitutions": {"mqtt_pw": "longsecret", "short": "pw"},
+                "other": {"note": "longsecret"},
+            },
+            ["substitutions.mqtt_pw"],
+            id="long_value_only_match_limited_to_substitutions",
+        ),
+        pytest.param(
+            {"openthread": {"network_key": SensitiveInt(2**100)}},
+            {"substitutions": {"nk": 2**100}},
+            ["substitutions.nk"],
+            id="long_int_substitution_matched_by_value",
+        ),
+        pytest.param(
+            {"fp": {"password": SensitiveInt(0x00123456)}},
+            {"substitutions": {"fp_code": "0x00123456", "n": 1193046}},
+            ["substitutions.fp_code"],
+            id="length_cutoff_applies_to_value_as_written",
+        ),
+        pytest.param(
+            {
+                "wifi": {
+                    "networks": [
+                        {"ssid": SensitiveStr("a"), "password": SensitiveStr("pw1")},
+                        {"ssid": SensitiveStr("b"), "password": SensitiveStr("pw2")},
+                    ]
+                }
+            },
+            {
+                "wifi": {
+                    "networks": [
+                        {"ssid": "a", "password": "pw1", "priority": 1},
+                        {"ssid": "b", "password": "pw2", "hidden": True},
+                    ]
+                },
+                "other": {"password": "pw3"},
+            },
+            [
+                "wifi.networks.0.ssid",
+                "wifi.networks.0.password",
+                "wifi.networks.1.ssid",
+                "wifi.networks.1.password",
+            ],
+            id="list_of_mappings",
+        ),
+        pytest.param(
+            {"x": {"keys": [SensitiveStr("k1"), SensitiveStr("k2")]}},
+            {"x": {"keys": ["k1", "k2"], "names": ["k1"]}},
+            ["x.keys.0", "x.keys.1"],
+            id="list_of_scalars_under_sensitive_key",
+        ),
+        pytest.param(
+            {"openthread": {"network_key": SensitiveHexInt(0x00112233)}},
+            {"openthread": {"network_key": "0x00112233"}},
+            ["openthread.network_key"],
+            id="quoted_hex_string_matches_int",
+        ),
+        pytest.param(
+            {"fp": {"password": SensitiveInt(5), "new_password": SensitiveInt(0)}},
+            {"fp": {"password": "0005", "new_password": 0x00}},
+            ["fp.password", "fp.new_password"],
+            id="zero_padded_and_hex_literal_ints",
+        ),
+        pytest.param(
+            {"mqtt": {"password": SensitiveStr("1234.5")}, "s": {"password": 1.5}},
+            {"mqtt": {"password": 1234.5}, "s": {"password": 1.5}},
+            ["mqtt.password"],
+            id="float_written_password",
+        ),
+        pytest.param(
+            {"mqtt": {"password": SensitiveStr("debug")}},
+            {"substitutions": {"PASSWORD": "debug"}, "mqtt": {"Password": "debug"}},
+            ["substitutions.PASSWORD", "mqtt.Password"],
+            id="key_matched_case_insensitively",
+        ),
+        pytest.param(
+            {"packet_transport": {"encryption": {"key": SensitiveStr("pw")}}},
+            {"packet_transport": {"encryption": "pw"}},
+            ["packet_transport.encryption"],
+            id="shorthand_under_parent_key",
+        ),
+    ],
+)
+def test_mark_sensitive_user_values(
+    validated: dict[str, Any], user_config: dict[str, Any], expected: list[str]
+) -> None:
+    assert _marked(user_config, validated) == expected
+
+
+def test_mark_sensitive_user_values_keeps_spelling_and_type() -> None:
+    user_config = {"mqtt": {"password": 1234.5}, "ot": {"pskc": "0x00FF"}}
+    mark_sensitive_user_values(
+        user_config,
+        {
+            "mqtt": {"password": SensitiveStr("1234.5")},
+            "ot": {"pskc": SensitiveHexInt(0xFF)},
+        },
+    )
+    password = user_config["mqtt"]["password"]
+    assert isinstance(password, SensitiveFloat)
+    assert password == 1234.5
+    pskc = user_config["ot"]["pskc"]
+    assert isinstance(pskc, SensitiveStr)
+    assert pskc == "0x00FF"
+
+
+def test_command_config__no_defaults_show_secrets_skips_marking(
+    tmp_path: Path, capfd: CaptureFixture[str]
+) -> None:
+    setup_core(tmp_path=tmp_path, config={"esphome": {"name": "test"}})
+    args = MockArgs()
+    args.show_secrets = True
+    args.no_defaults = True
+    validated = Config()
+    validated["mqtt"] = {"password": SensitiveStr("mqttpass")}
+    validated.user_config = {"mqtt": {"password": "mqttpass"}}
+
+    with patch("esphome.config.mark_sensitive_user_values") as mock_mark:
+        assert command_config(args, validated) == 0
+
+    mock_mark.assert_not_called()
+    assert "password: mqttpass" in capfd.readouterr().out
 
 
 def test_command_config__no_defaults_warns_when_snapshot_missing(
@@ -1559,6 +1663,7 @@ class MockArgs:
     prompt_ota_key: bool = False
     ota_key: str | None = None
     env_ota_key: str | None = None
+    factory: bool = False
 
 
 # The keyword half of every run_ota call; a test overrides the one it is about
@@ -1566,6 +1671,7 @@ RUN_OTA_DEFAULT_KWARGS = {
     "plaintext_fallback": False,
     "allow_plaintext_upload": False,
     "old_noise_psk": None,
+    "flag_name": None,
 }
 
 
@@ -2897,14 +3003,16 @@ _PARTITION_TABLE_LEN = 0xC00
 
 
 def _make_partition_table_bytes() -> bytes:
-    """Build a minimal partition table image accepted by _validate_partition_table_binary."""
+    """Build a minimal partition table image accepted by validate_partition_table_binary."""
     table = bytearray(b"\xff" * _PARTITION_TABLE_LEN)
     # First entry: ESP_PARTITION_MAGIC (0x50AA) little-endian -> bytes 0xAA, 0x50.
     table[0] = 0xAA
     table[1] = 0x50
-    # MD5 checksum entry at offset 32: ESP_PARTITION_MAGIC_MD5 (0xEBEB) little-endian.
+    # MD5 checksum entry at offset 32: ESP_PARTITION_MAGIC_MD5 (0xEBEB) little-endian,
+    # then 14 bytes of 0xFF and the MD5 of the entries before it, as gen_esp32part.py writes it.
     table[32] = 0xEB
     table[33] = 0xEB
+    table[48:64] = hashlib.md5(bytes(table[:32])).digest()
     return bytes(table)
 
 
@@ -3012,84 +3120,6 @@ def test_upload_program_ota_partition_table_mqttip(
     )
 
 
-def test_validate_partition_table_binary_accepts_valid(tmp_path: Path) -> None:
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(_make_partition_table_bytes())
-    _validate_partition_table_binary(f)
-
-
-_PARTITION_FIXTURE_DIR = Path(__file__).parent / "fixtures" / "partition_tables"
-
-
-@pytest.mark.parametrize(
-    "fixture",
-    [
-        # Stock ESP-IDF gen_esp32part.py output for an ESPHome build.
-        "esphome_default.bin",
-        # ESP-IDF Hello-world example partition table (vendored from espressif/esp-serial-flasher).
-        "esp_idf_hello_world.bin",
-        # Partition table shipped with esphome_dashboard's prebuilt firmware.
-        "esphome_dashboard_firmware.bin",
-    ],
-)
-def test_validate_partition_table_binary_accepts_real_binaries(fixture: str) -> None:
-    """Real-world partition-table binaries from ESP-IDF / ESPHome tooling pass validation."""
-    _validate_partition_table_binary(_PARTITION_FIXTURE_DIR / fixture)
-
-
-def test_validate_partition_table_binary_rejects_wrong_size(tmp_path: Path) -> None:
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(b"\xaa\x50" + b"\xff" * 100)
-    with pytest.raises(EsphomeError, match="wrong size"):
-        _validate_partition_table_binary(f)
-
-
-def test_validate_partition_table_binary_rejects_wrong_magic(tmp_path: Path) -> None:
-    data = bytearray(_make_partition_table_bytes())
-    data[0] = 0x00
-    data[1] = 0x00
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="partition magic"):
-        _validate_partition_table_binary(f)
-
-
-def test_validate_partition_table_binary_rejects_missing_md5(tmp_path: Path) -> None:
-    data = bytearray(_make_partition_table_bytes())
-    data[32] = 0xFF
-    data[33] = 0xFF
-    f = tmp_path / "partitions.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="missing the MD5 checksum entry"):
-        _validate_partition_table_binary(f)
-
-
-def test_validate_partition_table_binary_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(EsphomeError, match="Cannot read partition table file"):
-        _validate_partition_table_binary(tmp_path / "does-not-exist.bin")
-
-
-def test_validate_bootloader_binary_rejects_wrong_magic(tmp_path: Path) -> None:
-    data = bytearray(_make_bootloader_bytes())
-    data[0] = 0x00
-    f = tmp_path / "bootloader.bin"
-    f.write_bytes(bytes(data))
-    with pytest.raises(EsphomeError, match="magic"):
-        _validate_bootloader_binary(f)
-
-
-def test_validate_bootloader_binary_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(EsphomeError, match="Cannot read bootloader file"):
-        _validate_bootloader_binary(tmp_path / "does-not-exist.bin")
-
-
-def test_validate_bootloader_binary_rejects_empty_file(tmp_path: Path) -> None:
-    f = tmp_path / "bootloader.bin"
-    f.write_bytes(b"")
-    with pytest.raises(EsphomeError, match="is empty"):
-        _validate_bootloader_binary(f)
-
-
 def test_upload_program_ota_partition_table_invalid_file(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
@@ -3120,58 +3150,39 @@ def test_upload_program_ota_partition_table_invalid_file(
     mock_run_ota.assert_not_called()
 
 
-def test_upload_program_ota_partition_table_without_allow_flag(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
-    """--partition-table must fail fast when allow_partition_access is not enabled in YAML."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-
-    mock_get_port_type.return_value = "NETWORK"
-
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-            }
-        ]
-    }
-    args = MockArgs(file="partitions.bin", partition_table=True)
-    devices = ["192.168.1.100"]
-
-    with pytest.raises(
-        EsphomeError,
-        match=(
-            r"The option --partition-table requires 'allow_partition_access: true'.*"
-            r"retry --partition-table"
-        ),
-    ):
-        upload_program(config, args, devices)
-    mock_run_ota.assert_not_called()
-
-
 def _make_bootloader_bytes() -> bytes:
-    """Build a minimal bootloader image accepted by _validate_bootloader_binary."""
+    """Build a minimal bootloader image accepted by validate_esp_image."""
     table = bytearray(b"\xff")
     # Starts with: ESP_IMAGE_HEADER_MAGIC (0xE9)
     table[0] = 0xE9
     return bytes(table)
 
 
-def test_upload_program_ota_bootloader_with_file_arg(
+@pytest.mark.parametrize(
+    ("bootloader_path", "file_arg"),
+    [
+        pytest.param(lambda tmp_path: tmp_path / "bootloader.bin", str, id="file_arg"),
+        pytest.param(
+            lambda tmp_path: CORE.bootloader_bin, lambda path: None, id="build_dir"
+        ),
+    ],
+)
+def test_upload_program_ota_bootloader(
+    bootloader_path: Callable[[Path], Path],
+    file_arg: Callable[[Path], str | None],
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
 ) -> None:
-    """Test upload_program with OTA and bootloader."""
+    """OTA --bootloader sends the --file image, or without one the bootloader
+    the last compile left in the build directory."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
 
     mock_get_port_type.return_value = "NETWORK"
     mock_run_ota.return_value = (0, "192.168.1.100")
 
-    bootloader_file = tmp_path / "bootloader.bin"
+    bootloader_file = bootloader_path(tmp_path)
+    bootloader_file.parent.mkdir(parents=True, exist_ok=True)
     bootloader_file.write_bytes(_make_bootloader_bytes())
 
     config = {
@@ -3183,7 +3194,7 @@ def test_upload_program_ota_bootloader_with_file_arg(
             }
         ]
     }
-    args = MockArgs(file=str(bootloader_file), bootloader=True)
+    args = MockArgs(file=file_arg(bootloader_file), bootloader=True)
     devices = ["192.168.1.100"]
 
     exit_code, host = upload_program(config, args, devices)
@@ -3201,80 +3212,105 @@ def test_upload_program_ota_bootloader_with_file_arg(
     )
 
 
-def test_upload_program_ota_partition_table_and_bootloader_options(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
-    """--partition-table and --bootloader can't be used together."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-
-    mock_get_port_type.return_value = "NETWORK"
-
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-                "allow_partition_access": True,
-            }
-        ]
-    }
-    args = MockArgs(file="partitions.bin", partition_table=True, bootloader=True)
-    devices = ["192.168.1.100"]
-
-    with pytest.raises(
-        EsphomeError,
-        match="--partition-table and --bootloader",
-    ):
-        upload_program(config, args, devices)
-    mock_run_ota.assert_not_called()
-
-
-def test_upload_program_ota_bootloader_without_allow_flag(
-    mock_run_ota: Mock,
-    mock_get_port_type: Mock,
-    tmp_path: Path,
-) -> None:
-    """--bootloader must fail fast when allow_partition_access is not enabled in YAML."""
-    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
-
-    mock_get_port_type.return_value = "NETWORK"
-
-    config = {
-        CONF_OTA: [
-            {
-                CONF_PLATFORM: CONF_ESPHOME,
-                CONF_PORT: 3232,
-            }
-        ]
-    }
-    args = MockArgs(file="bootloader.bin", bootloader=True)
-    devices = ["192.168.1.100"]
-
-    with pytest.raises(
-        EsphomeError,
-        match=(
-            r"The option --bootloader requires 'allow_partition_access: true'.*"
-            r"retry --bootloader"
+@pytest.mark.parametrize(
+    ("flags", "error"),
+    [
+        (
+            ["--partition-table", "--bootloader"],
+            "argument --bootloader: not allowed with argument --partition-table",
         ),
+        (
+            ["--bootloader", "--factory"],
+            "argument --factory: not allowed with argument --bootloader",
+        ),
+        (
+            ["--partition-table", "--factory"],
+            "argument --factory: not allowed with argument --partition-table",
+        ),
+    ],
+    ids=["partition_table_bootloader", "bootloader_factory", "partition_table_factory"],
+)
+@pytest.mark.parametrize(
+    "target",
+    [["device.yaml"], ["--file", "fw.bin", "--device", "1.2.3.4"]],
+    ids=["config", "no_config"],
+)
+def test_upload_refuses_more_than_one_image_type(
+    flags: list[str],
+    error: str,
+    target: list[str],
+    mock_run_ota: Mock,
+    capsys: CaptureFixture[str],
+) -> None:
+    """--partition-table, --bootloader and --factory exclude each other on the
+    command line, before any configuration is read."""
+    from esphome.__main__ import run_esphome
+
+    with (
+        patch("esphome.config.read_config") as read_config,
+        pytest.raises(SystemExit) as exit_info,
     ):
-        upload_program(config, args, devices)
+        run_esphome(["esphome", "upload", *target, *flags])
+    assert exit_info.value.code == 2
+    assert error in capsys.readouterr().err
+    read_config.assert_not_called()
     mock_run_ota.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("flags", "option"),
+    [
+        pytest.param(
+            {"file": "partitions.bin", "partition_table": True},
+            "--partition-table",
+            id="partition_table",
+        ),
+        pytest.param(
+            {"file": "bootloader.bin", "bootloader": True},
+            "--bootloader",
+            id="bootloader",
+        ),
+        pytest.param({"factory": True}, "--factory", id="factory"),
+    ],
+)
+def test_upload_program_ota_without_allow_flag(
+    mock_run_ota: Mock,
+    mock_get_port_type: Mock,
+    tmp_path: Path,
+    flags: dict[str, Any],
+    option: str,
+) -> None:
+    """Each partition write fails fast when allow_partition_access is not enabled in YAML."""
+    setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
+    mock_get_port_type.return_value = "NETWORK"
+    config = {CONF_OTA: [{CONF_PLATFORM: CONF_ESPHOME, CONF_PORT: 3232}]}
+
+    with pytest.raises(
+        EsphomeError,
+        match=rf"The option {option} requires 'allow_partition_access: true'.*retry {option}",
+    ):
+        upload_program(config, MockArgs(**flags), ["192.168.1.100"])
+    mock_run_ota.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("flags", "option"),
+    [
+        pytest.param({"bootloader": True}, "--bootloader", id="bootloader"),
+        pytest.param({"factory": True}, "--factory", id="factory"),
+    ],
+)
 def test_upload_program_ota_bootloader_platform_web_server(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
+    flags: dict[str, bool],
+    option: str,
 ) -> None:
-    """Test bootloader upload with web_server OTA."""
+    """The web_server OTA path refuses anything but an app image."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
 
     mock_get_port_type.return_value = "NETWORK"
-
-    bootloader_file = tmp_path / "bootloader.bin"
-    bootloader_file.write_bytes(_make_bootloader_bytes())
 
     config = {
         CONF_OTA: [
@@ -3288,12 +3324,13 @@ def test_upload_program_ota_bootloader_platform_web_server(
             }
         ]
     }
-    args = MockArgs(file=str(bootloader_file), bootloader=True)
+    args = MockArgs(**flags)
     devices = ["192.168.1.100"]
 
     with pytest.raises(
         EsphomeError,
-        match="the web_server OTA path can only update the firmware image",
+        match=f"{option} is only supported with the esphome OTA platform; "
+        "the web_server OTA path can only update the firmware image",
     ):
         upload_program(config, args, devices)
     mock_run_ota.assert_not_called()
@@ -3345,12 +3382,6 @@ def test_has_web_server_logging_default() -> None:
 def test_has_web_server_logging_without_config() -> None:
     """has_web_server_logging is False when web_server is not configured."""
     setup_core(config={CONF_API: {}})
-    assert has_web_server_logging() is False
-
-
-def test_has_web_server_logging_v1_has_no_events_stream() -> None:
-    """has_web_server_logging is False for v1, which has no /events endpoint."""
-    setup_core(config={CONF_WEB_SERVER: {CONF_VERSION: 1}})
     assert has_web_server_logging() is False
 
 
@@ -3590,8 +3621,7 @@ def test_upload_program_unrelated_ota_platform_ignored(
 ) -> None:
     """OTA list entries that are neither esphome nor web_server are ignored.
 
-    Covers the false branch in _choose_ota_platform's filter loop and the
-    no-match branch in _upload_via_native_api's lookup loop.
+    Covers the false branch in _choose_ota_platform's filter loop.
     """
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path)
     mock_get_port_type.return_value = "NETWORK"
@@ -5776,6 +5806,7 @@ def test_command_analyze_memory_success(
         "/path/to/readelf",
         set(),  # No external components
         idedata=mock_get_idedata.return_value,
+        id_labels={},
     )
 
     # Verify analysis was run
@@ -5846,6 +5877,7 @@ def test_command_analyze_memory_with_external_components(
         "/path/to/readelf",
         {"my_custom_component"},  # External component detected
         idedata=mock_get_idedata.return_value,
+        id_labels={},
     )
 
 
@@ -6881,6 +6913,19 @@ def test_run_esphome_bundle_detection(tmp_path: Path) -> None:
     assert result == 2
 
 
+def test_run_esphome_rotate_key_refuses_a_bundle(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The edits would land in an extracted copy that the next run replaces."""
+    bundle_path = tmp_path / f"device{BUNDLE_EXTENSION}"
+    bundle_path.write_bytes(b"fake-bundle")
+    with patch("esphome.bundle.prepare_bundle_for_compile") as mock_prepare:
+        result = run_esphome(["esphome", "rotate-key", str(bundle_path)])
+    mock_prepare.assert_not_called()
+    assert result == 1
+    assert "run it on the source configuration" in caplog.text
+
+
 def test_run_esphome_non_bundle_skips_extraction(tmp_path: Path) -> None:
     """Test run_esphome does not extract for regular .yaml files."""
     yaml_file = tmp_path / "device.yaml"
@@ -7640,12 +7685,20 @@ def test_command_run_rejects_serial_device_with_skip_bootloader(
     mock_write.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "flags",
+    [
+        pytest.param({"bootloader": True}, id="bootloader"),
+        pytest.param({"factory": True}, id="factory"),
+    ],
+)
 def test_upload_program_ota_bootloader_skip_tree_names_the_flag(
     mock_run_ota: Mock,
     mock_get_port_type: Mock,
     tmp_path: Path,
+    flags: dict[str, bool],
 ) -> None:
-    """OTA --bootloader on a skip tree errors before picking the binary."""
+    """OTA --bootloader or --factory on a skip tree errors before picking the binary."""
     setup_core(platform=PLATFORM_ESP32, tmp_path=tmp_path, name="test")
     CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32"}
     CORE.toolchain = Toolchain.ESP_IDF
@@ -7666,9 +7719,8 @@ def test_upload_program_ota_bootloader_skip_tree_names_the_flag(
             }
         ]
     }
-    args = MockArgs(bootloader=True)
     with pytest.raises(EsphomeError, match="compiled with --skip-bootloader"):
-        upload_program(config, args, ["192.168.1.100"])
+        upload_program(config, MockArgs(**flags), ["192.168.1.100"])
     mock_run_ota.assert_not_called()
 
 
@@ -7781,6 +7833,7 @@ def test_command_analyze_memory_native_toolchains(
         str(readelf),
         set(),
         idedata=None,
+        id_labels={},
     )
 
 
@@ -7887,7 +7940,7 @@ def test_compile_program_espidf_idedata_failure_does_not_fail_build(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", side_effect=error),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):
@@ -7908,7 +7961,7 @@ def test_compile_program_espidf_idedata_success_is_silent(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", return_value={"cc_path": "x"}),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):
@@ -7946,7 +7999,7 @@ def test_compile_program_espidf_idedata_none_warns(
         patch("esphome.espidf.toolchain.run_compile", return_value=0),
         patch("esphome.espidf.toolchain.create_factory_bin"),
         patch("esphome.espidf.toolchain.create_ota_bin"),
-        patch("esphome.espidf.toolchain.create_elf_copy"),
+        patch("esphome.espidf.toolchain.check_elf"),
         patch("esphome.espidf.toolchain.get_idedata", return_value=None),
         patch("esphome.__main__._check_and_emit_build_info"),
     ):
@@ -8220,7 +8273,7 @@ def test_command_analyze_memory_native_toolchain(
     ):
         assert command_analyze_memory(MockArgs(), config) == 0
     mock_memory_analyzer_cli.assert_called_once_with(
-        str(elf), str(objdump), str(readelf), set(), idedata=None
+        str(elf), str(objdump), str(readelf), set(), idedata=None, id_labels={}
     )
     mock_ram_strings_analyzer.assert_called_once_with(
         str(elf), objdump_path=str(objdump), platform="host"
@@ -8295,6 +8348,35 @@ def test_command_rename_is_dispatched_to_the_cli_module() -> None:
     with patch("esphome.cli.rename.command_rename", return_value=7) as run:
         assert main.command_rename(args, {}) == 7
     run.assert_called_once_with(args, {})
+
+
+def test_command_rotate_key_is_dispatched_to_the_cli_module() -> None:
+    args = MockArgs()
+    with patch("esphome.cli.rotate_key.command_rotate_key", return_value=7) as run:
+        assert main.command_rotate_key(args, {}) == 7
+    run.assert_called_once_with(args, {})
+
+
+def test_parse_args_rotate_key() -> None:
+    args = parse_args(
+        [
+            "esphome",
+            "rotate-key",
+            "--device",
+            "dev.local",
+            "--prompt-new-key",
+            "-y",
+            "--username",
+            "mqtt-user",
+            "device.yaml",
+        ]
+    )
+    assert args.command == "rotate-key"
+    assert args.device == ["dev.local"]
+    assert args.prompt_new_key is True
+    assert args.yes is True
+    # MQTT device resolution reads these like upload does
+    assert args.username == "mqtt-user"
 
 
 VALID_OTA_KEY = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA="
@@ -8479,15 +8561,8 @@ def test_upload_without_config_sends_a_partition_table_or_bootloader(
             "Cannot read firmware file 'missing.bin'",
         ),
         (
-            [
-                "--file",
-                "fw.bin",
-                "--device",
-                "1.2.3.4",
-                "--partition-table",
-                "--bootloader",
-            ],
-            "can't be used together",
+            ["--factory", "--file", "fw.bin", "--device", "1.2.3.4"],
+            "--factory builds the complete image",
         ),
     ],
     ids=[
@@ -8501,7 +8576,7 @@ def test_upload_without_config_sends_a_partition_table_or_bootloader(
         "web-server",
         "file-missing",
         "partition-table-missing",
-        "partition-table-and-bootloader",
+        "factory",
     ],
 )
 def test_upload_without_config_refuses(

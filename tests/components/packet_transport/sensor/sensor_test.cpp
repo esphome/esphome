@@ -57,20 +57,29 @@ TEST(PacketTransportSensorTest, EncryptedSensorRoundTrip) {
   local_sensor.state = 99.9f;
   encoder.set_sensor_count(1);
   encoder.add_sensor("temp", &local_sensor);
-
   encoder.send_data_(true);
   ASSERT_EQ(encoder.sent_packets.size(), 1u);
+  const auto &packet = encoder.sent_packets[0];
 
   TestablePacketTransport decoder;
   decoder.init_for_test("receiver");
+  // A radio whose current mode sends smaller packets than it can receive, e.g. sx127x in FSK switching to LoRa
+  decoder.max_packet_size = 4;
+  decoder.max_receive_size = 512;
   sensor::Sensor remote_sensor;
-  remote_sensor.state = -999.0f;
   decoder.add_remote_sensor("sender", "temp", &remote_sensor);
   decoder.set_provider_encryption("sender", key);
+  ASSERT_TRUE(decoder.init_decrypt_buffer_());
 
-  auto &packet = encoder.sent_packets[0];
-  decoder.process_({packet.data(), packet.size()});
-  EXPECT_FLOAT_EQ(remote_sensor.state, 99.9f);
+  // Other listeners share the radio's or socket's buffer, so it must stay as received; offset 1 is misaligned
+  alignas(uint32_t) uint8_t shared[600];
+  for (size_t offset : {0u, 1u}) {
+    remote_sensor.state = -999.0f;
+    memcpy(shared + offset, packet.data(), packet.size());
+    decoder.process_({shared + offset, packet.size()});
+    EXPECT_FLOAT_EQ(remote_sensor.state, 99.9f) << offset;
+    EXPECT_EQ(memcmp(shared + offset, packet.data(), packet.size()), 0) << offset;
+  }
 }
 
 TEST(PacketTransportSensorTest, SendDataOnlyUpdated) {
@@ -136,6 +145,7 @@ TEST(PacketTransportSensorTest, PingKeyIncludedInTransmittedPacket) {
   remote_sensor.state = -999.0f;
   requester.add_remote_sensor("responder", "temp", &remote_sensor);
   requester.set_provider_encryption("responder", key);
+  ASSERT_TRUE(requester.init_decrypt_buffer_());
 
   // The requester decrypts the packet and finds its ping key echoed back,
   // which gates the sensor data — if the key is missing, data is blocked.
@@ -167,10 +177,82 @@ TEST(PacketTransportSensorTest, MissingPingKeyBlocksSensorData) {
   remote_sensor.state = -999.0f;
   requester.add_remote_sensor("responder", "temp", &remote_sensor);
   requester.set_provider_encryption("responder", key);
+  ASSERT_TRUE(requester.init_decrypt_buffer_());
 
   auto &packet = responder.sent_packets[0];
   requester.process_({packet.data(), packet.size()});
   EXPECT_FLOAT_EQ(remote_sensor.state, -999.0f);  // blocked — ping key not found
+}
+
+TEST(PacketTransportSensorTest, DecryptBufferCapacity) {
+  std::vector<uint8_t> key(32, 0x5A);
+  TestablePacketTransport encoder;
+  encoder.init_for_test("sender");
+  encoder.set_encryption_key(key);
+  sensor::Sensor s1, s2;
+  s1.state = 1.5f;
+  s2.state = 2.5f;
+  encoder.set_sensor_count(2);
+  encoder.add_sensor("t1", &s1);
+  encoder.add_sensor("t2", &s2);
+  encoder.sensors_[1].updated = false;
+  encoder.send_data_(false);  // t1 only
+  encoder.sensors_[1].updated = true;
+  encoder.send_data_(true);  // t1 and t2, one word or more longer
+  ASSERT_EQ(encoder.sent_packets.size(), 2u);
+  const auto &small = encoder.sent_packets[0];
+  const auto large = encoder.sent_packets[1];
+  const size_t header_len = (encoder.header_.size() + 3) & ~size_t{3};
+  ASSERT_GT(large.size(), small.size());
+
+  TestablePacketTransport decoder;
+  decoder.init_for_test("receiver");
+  decoder.max_receive_size = small.size() - header_len;  // exactly the small payload
+  sensor::Sensor r1;
+  decoder.add_remote_sensor("sender", "t1", &r1);
+  decoder.set_provider_encryption("sender", key);
+  ASSERT_TRUE(decoder.init_decrypt_buffer_());
+  ASSERT_EQ(decoder.decrypt_words_ * 4u, small.size() - header_len);
+
+  r1.state = -999.0f;
+  auto oversized = large;
+  decoder.process_({oversized.data(), oversized.size()});
+  EXPECT_FLOAT_EQ(r1.state, -999.0f);
+  EXPECT_EQ(oversized, large);
+
+  decoder.process_({small.data(), small.size()});
+  EXPECT_FLOAT_EQ(r1.state, 1.5f);
+}
+
+TEST(PacketTransportSensorTest, NoDecryptBufferWithoutEncryptedProvider) {
+  TestablePacketTransport transport;
+  transport.init_for_test("receiver");
+  sensor::Sensor r;
+  transport.add_remote_sensor("sender", "temp", &r);
+  ASSERT_TRUE(transport.init_decrypt_buffer_());
+  EXPECT_EQ(transport.decrypt_buffer_, nullptr);
+  EXPECT_EQ(transport.decrypt_words_, 0u);
+}
+
+TEST(PacketTransportSensorTest, FailedTransportIgnoresPackets) {
+  TestablePacketTransport encoder;
+  encoder.init_for_test("sender");
+  sensor::Sensor local_sensor;
+  local_sensor.state = 3.0f;
+  encoder.set_sensor_count(1);
+  encoder.add_sensor("temp", &local_sensor);
+  encoder.send_data_(true);
+  ASSERT_EQ(encoder.sent_packets.size(), 1u);
+
+  TestablePacketTransport decoder;
+  decoder.init_for_test("receiver");
+  sensor::Sensor remote_sensor;
+  remote_sensor.state = -999.0f;
+  decoder.add_remote_sensor("sender", "temp", &remote_sensor);
+  decoder.mark_failed();
+  const auto &packet = encoder.sent_packets[0];
+  decoder.process_({packet.data(), packet.size()});
+  EXPECT_FLOAT_EQ(remote_sensor.state, -999.0f);
 }
 
 }  // namespace esphome::packet_transport::testing

@@ -17,7 +17,8 @@
 namespace esphome::uart {
 
 ESPHOME_LOG_TAG(TAG, "uart");
-// Edge decoder up to this baud rate; at 38400 WiFi interrupt latency corrupts bytes.
+// Edge decoder up to this baud rate (auto baud validation in __init__.py repeats it); at 38400 WiFi interrupt latency
+// corrupts bytes.
 static constexpr uint32_t SW_SERIAL_EDGE_MODE_MAX_BAUD = 19200;
 // TX locks interrupts per bit up to this baud rate and per byte above it. At 38400 byte locks still trip the Wi-Fi
 // watchdog when every byte is below 0x80, while an interrupt between bits leaves the bytes intact; at 115200 it
@@ -29,8 +30,9 @@ static constexpr uint32_t RX_TICKS_PER_SECOND = 16000000;
 // A byte lock lets pending interrupts run right after an edge when the next edge is at least this far away, so their
 // delay lands inside a run of equal bits. Locks longer than about 6 bits at 57600 trip the Wi-Fi watchdog.
 static constexpr uint32_t TX_UNLOCK_MIN_RUN_CYCLES = F_CPU / 1000000 * 30;
-// Longest per-bit TX interrupt lock; the Wi-Fi interrupt handler asserts (hardware WDT) when held off about 1 ms
-static constexpr uint32_t MAX_TX_LOCK_CYCLES = F_CPU / 1000000 * 200;
+// Longest per-bit TX interrupt lock; 200 us still tripped the Wi-Fi interrupt handler's assert (hardware WDT) at 1200
+// baud under load. Must outlast an interrupt that starts just before it (edges were up to 23 us late with no lock).
+static constexpr uint32_t MAX_TX_LOCK_CYCLES = F_CPU / 1000000 * 50;
 __attribute__((always_inline)) static inline uint32_t rx_now() { return micros() << 4; }
 bool ESP8266UartComponent::serial0_in_use = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -107,7 +109,7 @@ void ESP8266UartComponent::setup() {
 #endif
   ) {
     this->hw_serial_ = &Serial;
-    this->hw_serial_->begin(this->baud_rate_, config);
+    this->hw_serial_->begin(this->baud_rate_, config, this->serial_mode_());
     this->hw_serial_->setRxBufferSize(this->rx_buffer_size_);
     ESP8266UartComponent::serial0_in_use = true;
   } else if (!ESP8266UartComponent::serial0_in_use && (tx_pin_ == nullptr || tx_pin_->get_pin() == 15) &&
@@ -119,7 +121,7 @@ void ESP8266UartComponent::setup() {
 #endif
   ) {
     this->hw_serial_ = &Serial;
-    this->hw_serial_->begin(this->baud_rate_, config);
+    this->hw_serial_->begin(this->baud_rate_, config, this->serial_mode_());
     this->hw_serial_->setRxBufferSize(this->rx_buffer_size_);
     this->hw_serial_->swap();
     ESP8266UartComponent::serial0_in_use = true;
@@ -129,7 +131,7 @@ void ESP8266UartComponent::setup() {
 #ifdef USE_ESP8266_UART_SERIAL1
       if ((tx_pin_ == nullptr || tx_pin_->get_pin() == 2) && (rx_pin_ == nullptr || rx_pin_->get_pin() == 8)) {
     this->hw_serial_ = &Serial1;
-    this->hw_serial_->begin(this->baud_rate_, config);
+    this->hw_serial_->begin(this->baud_rate_, config, this->serial_mode_());
     this->hw_serial_->setRxBufferSize(this->rx_buffer_size_);
   } else
 #endif  // USE_ESP8266_UART_SERIAL1
@@ -140,11 +142,22 @@ void ESP8266UartComponent::setup() {
   }
 }
 
+SerialMode ESP8266UartComponent::serial_mode_() const {
+  if (this->rx_pin_ != nullptr)
+    return SERIAL_FULL;
+#ifdef USE_LOGGER
+  // Shared with the logger, whose console reader (improv_serial) still needs RX
+  if (this->hw_serial_ == logger::global_logger->get_hw_serial())
+    return SERIAL_FULL;
+#endif
+  return SERIAL_TX_ONLY;
+}
+
 void ESP8266UartComponent::load_settings(bool dump_config) {
   ESP_LOGCONFIG(TAG, "Loading UART bus settings");
   if (this->hw_serial_ != nullptr) {
     SerialConfig config = static_cast<SerialConfig>(get_config());
-    this->hw_serial_->begin(this->baud_rate_, config);
+    this->hw_serial_->begin(this->baud_rate_, config, this->serial_mode_());
     this->hw_serial_->setRxBufferSize(this->rx_buffer_size_);
 #ifdef USE_ESP8266_UART_SERIAL
     // begin() puts UART0 back on GPIO1/GPIO3, so swap it again like setup() did for GPIO15/GPIO13
@@ -155,11 +168,40 @@ void ESP8266UartComponent::load_settings(bool dump_config) {
     this->sw_serial_->setup(this->tx_pin_, this->rx_pin_, this->baud_rate_, this->stop_bits_, this->data_bits_,
                             this->parity_, this->rx_buffer_size_);
   }
+#ifdef USE_UART_TX_BREAK
+  // begin() and the software serial setup put TX back to idle
+  if (this->tx_break_)
+    this->set_tx_break(true);
+#endif
   if (dump_config) {
     ESP_LOGCONFIG(TAG, "UART bus was reloaded.");
     this->dump_config();
   }
 }
+
+#ifdef USE_UART_TX_BREAK
+bool ESP8266UartComponent::set_tx_break(bool enable) {
+  if (this->tx_pin_ == nullptr)
+    return false;
+  this->tx_break_ = enable;
+  if (this->hw_serial_ == nullptr) {
+    // software serial drives the pin as a GPIO
+    this->tx_pin_->digital_write(!enable);
+    return true;
+  }
+  int uart_nr = UART1;
+#ifdef USE_ESP8266_UART_SERIAL
+  if (this->hw_serial_ == &Serial)
+    uart_nr = UART0;
+#endif
+  if (enable) {
+    USC0(uart_nr) |= BIT(UCBRK);
+  } else {
+    USC0(uart_nr) &= ~BIT(UCBRK);
+  }
+  return true;
+}
+#endif
 
 void ESP8266UartComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "UART Bus:");
@@ -186,6 +228,11 @@ void ESP8266UartComponent::dump_config() {
       ESP_LOGCONFIG(TAG, "  RX decoder: %s",
                     this->baud_rate_ <= SW_SERIAL_EDGE_MODE_MAX_BAUD ? LOG_STR_LITERAL("edge")
                                                                      : LOG_STR_LITERAL("start bit sampler"));
+#ifdef USE_UART_AUTO_BAUD
+      if (this->baud_rate_ <= SW_SERIAL_EDGE_MODE_MAX_BAUD) {
+        ESP_LOGCONFIG(TAG, "  Auto baud sync byte: 0x%02X", UART_AUTO_BAUD_SYNC_BYTE);
+      }
+#endif
     }
     if (this->tx_pin_ != nullptr && this->baud_rate_ <= SW_SERIAL_TX_BIT_LOCK_MAX_BAUD &&
         this->sw_serial_->locks_whole_frame()) {
@@ -441,7 +488,7 @@ bool IRAM_ATTR ESP8266SoftwareSerial::read_bit_(uint32_t *wait, const uint32_t &
   return this->rx_pin_.digital_read();
 }
 // Locks only from MAX_TX_LOCK_CYCLES before the edge to the edge, so a pending interrupt runs right after it; a bit
-// longer than that (below about 5000 baud) spins with interrupts on first. Nests inside a frame lock.
+// longer than that (up to 19200 baud) spins with interrupts on first. Nests inside a frame lock.
 void IRAM_ATTR ESP8266SoftwareSerial::write_bit_(bool bit, uint32_t *wait, const uint32_t &start, uint32_t bit_time) {
   while (arch_get_cpu_cycle_count() - start + MAX_TX_LOCK_CYCLES < *wait)
     ;

@@ -29,7 +29,7 @@ from esphome.const import (
     CONF_SOURCE,
     CONF_TYPE,
 )
-from esphome.core import CORE, EsphomeError
+from esphome.core import CORE, EsphomeError, core_data_accessor
 from esphome.util import filter_yaml_files
 
 _LOGGER = logging.getLogger(__name__)
@@ -136,10 +136,7 @@ class BundleData:
     original_config_dir_checked: bool = False
 
 
-def _get_data() -> BundleData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = BundleData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, BundleData)
 
 
 def add_bundle_file(path: Path) -> None:

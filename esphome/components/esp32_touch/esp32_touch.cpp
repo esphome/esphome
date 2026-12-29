@@ -15,7 +15,6 @@ template<size_t N> static const char *lookup_str(const char *const (&table)[N], 
 
 ESPHOME_LOG_TAG(TAG, "esp32_touch");
 
-static constexpr uint32_t SETUP_MODE_LOG_INTERVAL_MS = 250;
 static constexpr uint32_t INITIAL_STATE_DELAY_MS = 1500;
 static constexpr uint32_t ONESHOT_SCAN_COUNT = 3;
 static constexpr uint32_t ONESHOT_SCAN_TIMEOUT_MS = 2000;
@@ -460,7 +459,7 @@ void ESP32TouchComponent::configure_wakeup_pads_() {
 }
 
 void ESP32TouchComponent::process_setup_mode_logging_(uint32_t now) {
-  if (this->setup_mode_ && now - this->setup_mode_last_log_print_ > SETUP_MODE_LOG_INTERVAL_MS) {
+  if (this->setup_mode_ && this->setup_mode_log_.allow(now)) {
     for (auto *child : this->children_) {
       if (child->chan_handle_ == nullptr)
         continue;
@@ -483,7 +482,6 @@ void ESP32TouchComponent::process_setup_mode_logging_(uint32_t now) {
                LOG_STR_ARG(child->get_log_name()), child->channel_id_, smooth_value, benchmark, difference, difference);
 #endif
     }
-    this->setup_mode_last_log_print_ = now;
   }
 }
 

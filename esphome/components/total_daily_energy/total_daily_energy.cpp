@@ -1,4 +1,7 @@
 #include "total_daily_energy.h"
+
+#include <cmath>
+
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
@@ -20,10 +23,12 @@ static constexpr uint32_t PRE_MIDNIGHT_SECONDS = 90 * SECONDS_PER_MINUTE;
 void TotalDailyEnergy::setup() {
   float initial_value = 0;
 
+#ifdef USE_TOTAL_DAILY_ENERGY_PREFERENCES
   if (this->restore_) {
     this->pref_ = this->make_entity_preference<float>();
     this->pref_.load(&initial_value);
   }
+#endif
   this->publish_state_and_save(initial_value);
 
   this->last_update_ = App.get_loop_component_start_time();
@@ -80,15 +85,26 @@ void TotalDailyEnergy::schedule_midnight_reset_() {
 void TotalDailyEnergy::publish_state_and_save(float state) {
   this->total_energy_ = state;
   this->publish_state(state);
+#ifdef USE_TOTAL_DAILY_ENERGY_PREFERENCES
   if (this->restore_) {
     this->pref_.save(&state);
   }
+#endif
 }
 
 void TotalDailyEnergy::process_new_state_(float state) {
-  if (std::isnan(state))
+  // No valid reading: drop the time base, so a gap in the source adds nothing.
+  if (std::isnan(state)) {
+    this->last_power_state_ = NAN;
     return;
+  }
   const uint32_t now = App.get_loop_component_start_time();
+  // First valid reading after a gap: only restart the time base.
+  if (std::isnan(this->last_power_state_)) {
+    this->last_power_state_ = state;
+    this->last_update_ = now;
+    return;
+  }
   const float old_state = this->last_power_state_;
   const float new_state = state;
   float delta_hours = (now - this->last_update_) / static_cast<float>(MILLIS_PER_SECOND) / SECONDS_PER_HOUR;

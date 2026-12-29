@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from functools import partial
 import logging
 from typing import Any, NamedTuple
 
@@ -7,6 +8,7 @@ import esphome.codegen as cg
 from esphome.components.const.css_colors import CSS_COLORS
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_ATTRIBUTE,
     CONF_BLUE,
     CONF_BRIGHTNESS,
     CONF_BRIGHTNESS_LIMITS,
@@ -15,6 +17,8 @@ from esphome.const import (
     CONF_COLOR_BRIGHTNESS,
     CONF_COLOR_MODE,
     CONF_COLOR_TEMPERATURE,
+    CONF_DIRECTION,
+    CONF_DURATION,
     CONF_EFFECT,
     CONF_EFFECTS,
     CONF_FLASH_LENGTH,
@@ -32,7 +36,7 @@ from esphome.const import (
     CONF_WHITE,
 )
 from esphome.core import CORE, ID, EsphomeError, Lambda
-from esphome.cpp_generator import MockObj, TemplateArgsType
+from esphome.cpp_generator import MockObj, SafeExpType, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
@@ -43,9 +47,8 @@ from .types import (
     AddressableLightState,
     AddressableSet,
     ColorMode,
-    DimRelativeAction,
-    LightEffectCycleAction,
     LightState,
+    light_ns,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -340,47 +343,29 @@ LIGHT_EFFECT_CYCLE_ACTION_SCHEMA = automation.maybe_simple_id(
 )
 
 
-@automation.register_action(
-    "light.effect.next",
-    LightEffectCycleAction,
-    LIGHT_EFFECT_CYCLE_ACTION_SCHEMA,
-    synchronous=True,
-)
-async def light_effect_next_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    return await _light_effect_cycle_to_code(config, action_id, template_arg, True)
-
-
-@automation.register_action(
-    "light.effect.previous",
-    LightEffectCycleAction,
-    LIGHT_EFFECT_CYCLE_ACTION_SCHEMA,
-    synchronous=True,
-)
-async def light_effect_previous_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    return await _light_effect_cycle_to_code(config, action_id, template_arg, False)
-
-
 async def _light_effect_cycle_to_code(
     config: ConfigType,
     action_id: ID,
     template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
     forward: bool,
 ) -> MockObj:
-    paren = await cg.get_variable(config[CONF_ID])
-    cycle_template_arg = cg.TemplateArguments(forward, *template_arg)
-    var = cg.new_Pvariable(action_id, cycle_template_arg, paren)
-    cg.add(var.set_include_none(config[CONF_INCLUDE_NONE]))
-    return var
+    light = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
+    return automation.apply_statements_action(
+        action_id,
+        template_arg,
+        args,
+        [f"{light_ns.cycle_effect(light, forward, config[CONF_INCLUDE_NONE])};"],
+    )
+
+
+for _name, _forward in (("light.effect.next", True), ("light.effect.previous", False)):
+    automation.register_action(
+        _name,
+        automation.ApplyAction,
+        LIGHT_EFFECT_CYCLE_ACTION_SCHEMA,
+        synchronous=True,
+    )(partial(_light_effect_cycle_to_code, forward=_forward))
 
 
 CONF_RELATIVE_BRIGHTNESS = "relative_brightness"
@@ -406,30 +391,172 @@ LIGHT_DIM_RELATIVE_ACTION_SCHEMA = cv.Schema(
 )
 
 
+async def _called_with_args(
+    value: Any, args: TemplateArgsType, type_: SafeExpType
+) -> SafeExpType:
+    """A constant, or the user's lambda called with the trigger's by-value args (never reduced)."""
+    if not isinstance(value, Lambda):
+        return value
+    return automation.immediate_lambda_call(
+        await cg.process_lambda(value, args, return_type=type_)
+    )
+
+
 @automation.register_action(
     "light.dim_relative",
-    DimRelativeAction,
+    automation.ApplyAction,
     LIGHT_DIM_RELATIVE_ACTION_SCHEMA,
     synchronous=True,
 )
-async def light_dim_relative_to_code(config, action_id, template_arg, args):
-    paren = await cg.get_variable(config[CONF_ID])
-    has_transition_length = CONF_TRANSITION_LENGTH in config
-    dim_template_arg = cg.TemplateArguments(has_transition_length, *template_arg)
-    var = cg.new_Pvariable(action_id, dim_template_arg, paren)
-    templ = await cg.templatable(config[CONF_RELATIVE_BRIGHTNESS], args, cg.float_)
-    cg.add(var.set_relative_brightness(templ))
-    if has_transition_length:
-        templ = await cg.templatable(config[CONF_TRANSITION_LENGTH], args, cg.uint32)
-        cg.add(var.set_transition_length(templ))
-    if conf := config.get(CONF_BRIGHTNESS_LIMITS):
-        cg.add(
-            var.set_min_max_brightness(
-                conf[CONF_MIN_BRIGHTNESS], conf[CONF_MAX_BRIGHTNESS]
-            )
+async def light_dim_relative_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    light = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
+    call = MockObj("esphome__call", ".")
+    dim_args = [
+        light,
+        call,
+        await _called_with_args(config[CONF_RELATIVE_BRIGHTNESS], args, cg.float_),
+    ]
+    if limits := config.get(CONF_BRIGHTNESS_LIMITS):
+        dim_args += [
+            limits[CONF_MIN_BRIGHTNESS],
+            limits[CONF_MAX_BRIGHTNESS],
+            limits[CONF_LIMIT_MODE],
+        ]
+    # The transition length is only read once the limits allow the call
+    statements = [
+        f"auto {call} = {light}->make_call();",
+        f"if ({light_ns.dim_relative(*dim_args)}) {{",
+    ]
+    if (transition := config.get(CONF_TRANSITION_LENGTH)) is not None:
+        transition = await _called_with_args(transition, args, cg.uint32)
+        statements.append(f"  {call.set_transition_length(transition)};")
+    statements += [f"  {call.perform()};", "}"]
+    return automation.apply_statements_action(action_id, template_arg, args, statements)
+
+
+_MOVE_DIRECTIONS = {"UP": True, "DOWN": False}
+_MOVE_BRIGHTNESS_LIMITS_SCHEMA = cv.Schema(
+    {
+        # Not dim_relative's 0%: a move up from off turns the light on at the minimum
+        cv.Optional(CONF_MIN_BRIGHTNESS, default="1%"): cv.percentage,
+        cv.Optional(CONF_MAX_BRIGHTNESS, default="100%"): cv.percentage,
+    }
+)
+
+
+def _validate_brightness_limits(config: ConfigType) -> ConfigType:
+    """Check that a brightness move's minimum is below its maximum."""
+    if (limits := config.get(CONF_BRIGHTNESS_LIMITS)) is None:
+        return config  # a color temperature move
+    if limits[CONF_MIN_BRIGHTNESS] >= limits[CONF_MAX_BRIGHTNESS]:
+        raise cv.Invalid(
+            f"'{CONF_MIN_BRIGHTNESS}' must be below '{CONF_MAX_BRIGHTNESS}'",
+            path=[CONF_BRIGHTNESS_LIMITS],
         )
-        cg.add(var.set_limit_mode(conf[CONF_LIMIT_MODE]))
-    return var
+    return config
+
+
+_MOVE_SCHEMA = cv.Schema(
+    {
+        cv.Required(CONF_ID): cv.use_id(LightState),
+        # A lambda returns true for UP: brightness up, or color temperature warmer (more mireds)
+        cv.Required(CONF_DIRECTION): cv.templatable(
+            cv.enum(_MOVE_DIRECTIONS, upper=True)
+        ),
+        # The time to cross 0-100%, whatever the limits, so a speed; a lambda returns ms, 0 or less changes at once
+        cv.Optional(CONF_DURATION, default="5s"): cv.templatable(
+            cv.All(
+                cv.positive_not_null_time_period,
+                cv.Range(max=cv.TimePeriod(milliseconds=2**31 - 1)),
+                cv.positive_time_period_milliseconds,
+            )
+        ),
+    }
+)
+
+LIGHT_MOVE_ACTION_SCHEMA = cv.All(
+    cv.typed_schema(
+        {
+            "BRIGHTNESS": _MOVE_SCHEMA.extend(
+                {
+                    cv.Optional(
+                        CONF_BRIGHTNESS_LIMITS, default={}
+                    ): _MOVE_BRIGHTNESS_LIMITS_SCHEMA,
+                }
+            ),
+            "COLOR_TEMPERATURE": _MOVE_SCHEMA,
+        },
+        key=CONF_ATTRIBUTE,
+        default_type="BRIGHTNESS",
+        upper=True,
+        space="_",
+    ),
+    _validate_brightness_limits,
+)
+
+
+@automation.register_action(
+    "light.move",
+    automation.ApplyAction,
+    LIGHT_MOVE_ACTION_SCHEMA,
+    synchronous=True,
+)
+async def light_move_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    cg.add_define("USE_LIGHT_MOVE")
+    light = automation.parent_ref(await cg.get_variable(config[CONF_ID]))
+    move_args = [
+        light,
+        await _called_with_args(config[CONF_DIRECTION], args, cg.bool_),
+        await _called_with_args(config[CONF_DURATION], args, cg.int32),
+    ]
+    if config[CONF_ATTRIBUTE] == "BRIGHTNESS":
+        limits = config[CONF_BRIGHTNESS_LIMITS]
+        move = light_ns.move_brightness(
+            *move_args, limits[CONF_MIN_BRIGHTNESS], limits[CONF_MAX_BRIGHTNESS]
+        )
+    else:
+        cg.add_define("USE_LIGHT_MOVE_COLOR_TEMPERATURE")
+        move = light_ns.move_color_temperature(*move_args)
+    return automation.apply_statements_action(
+        action_id, template_arg, args, [f"{move};"]
+    )
+
+
+LIGHT_STOP_ACTION_SCHEMA = automation.maybe_simple_id(
+    {
+        cv.Required(CONF_ID): cv.use_id(LightState),
+    }
+)
+_light_stop_builder = automation.apply_action_builder(
+    "light.stop", LIGHT_STOP_ACTION_SCHEMA, automation.ApplyCall("stop_move()")
+)
+
+
+@automation.register_action(
+    "light.stop",
+    automation.ApplyAction,
+    LIGHT_STOP_ACTION_SCHEMA,
+    synchronous=True,
+)
+async def light_stop_to_code(
+    config: ConfigType,
+    action_id: ID,
+    template_arg: cg.TemplateArguments,
+    args: TemplateArgsType,
+) -> MockObj:
+    # stop_move() is compiled in with USE_LIGHT_MOVE
+    cg.add_define("USE_LIGHT_MOVE")
+    return await _light_stop_builder(config, action_id, template_arg, args)
 
 
 LIGHT_ADDRESSABLE_SET_ACTION_SCHEMA = cv.Schema(

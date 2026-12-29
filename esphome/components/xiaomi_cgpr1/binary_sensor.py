@@ -7,15 +7,11 @@ from esphome.const import (
     CONF_IDLE_TIME,
     CONF_ILLUMINANCE,
     CONF_MAC_ADDRESS,
-    DEVICE_CLASS_BATTERY,
-    DEVICE_CLASS_ILLUMINANCE,
     DEVICE_CLASS_MOTION,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_TIMELAPSE,
     STATE_CLASS_MEASUREMENT,
-    UNIT_LUX,
     UNIT_MINUTE,
-    UNIT_PERCENT,
 )
 from esphome.types import ConfigType
 
@@ -36,11 +32,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_BINDKEY): cv.bind_key,
             cv.Required(CONF_MAC_ADDRESS): cv.mac_address,
             cv.Optional(CONF_BATTERY_LEVEL): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PERCENT,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_BATTERY,
-                state_class=STATE_CLASS_MEASUREMENT,
-                entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+                kind=sensor.BATTERY, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
             ),
             cv.Optional(CONF_IDLE_TIME): sensor.sensor_schema(
                 unit_of_measurement=UNIT_MINUTE,
@@ -50,10 +42,7 @@ CONFIG_SCHEMA = cv.All(
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
             cv.Optional(CONF_ILLUMINANCE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_LUX,
-                accuracy_decimals=0,
-                device_class=DEVICE_CLASS_ILLUMINANCE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.ILLUMINANCE
             ),
         }
     )
@@ -67,7 +56,6 @@ async def to_code(config: ConfigType) -> None:
 
     xiaomi_ble.setup_xiaomi_device(var, config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_IDLE_TIME, var.set_idle_time_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_level_sensor)
-    await sensors(CONF_ILLUMINANCE, var.set_illuminance_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_IDLE_TIME, CONF_BATTERY_LEVEL, CONF_ILLUMINANCE
+    )

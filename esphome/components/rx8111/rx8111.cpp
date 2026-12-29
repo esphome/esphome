@@ -252,21 +252,17 @@ void RX8111Component::boot_config_result_(BootFeature feature, bool success) {
       {RX8111_BOOT_ALARM_RETRY_ID, &RX8111Component::configure_boot_alarm_, WARN_ALARM},
       {RX8111_BOOT_TIMER_RETRY_ID, &RX8111Component::configure_boot_timer_, WARN_TIMER},
   };
-  BootConfig config;
-  progmem_memcpy(&config, &CONFIGS[feature], sizeof(config));
+  const auto &config = progmem_load(&CONFIGS[feature]);
   const auto attempts = ++this->boot_attempts_[feature];
   if (success) {
     this->clear_warning_(config.warning);
     return;
   }
-  this->set_warning_(config.warning, BootFailureNames::get_log_str(feature, BootFailureNames::LAST_INDEX));
+  this->set_warning_(config.warning, BootFailureNames::get_log_str(feature));
   if (attempts < RX8111_BOOT_MAX_ATTEMPTS) {
     // Capture the feature, not the 8-byte member pointer, so the callback fits std::function's inline buffer
-    this->set_timeout(config.retry_id, this->boot_retry_delay_ms_, [this, feature]() {
-      BootConfig retry;
-      progmem_memcpy(&retry, &CONFIGS[feature], sizeof(retry));
-      (this->*retry.configure)();
-    });
+    this->set_timeout(config.retry_id, this->boot_retry_delay_ms_,
+                      [this, feature]() { (this->*progmem_load(&CONFIGS[feature]).configure)(); });
   }
 }
 
@@ -406,8 +402,7 @@ void RX8111Component::dump_config() {
 #ifdef USE_BINARY_SENSOR
   for (uint8_t i = 0; i < STATUS_SENSOR_COUNT; i++) {
     if (this->status_sensors_[i] != nullptr) {
-      log_binary_sensor(TAG, "  ", LOG_STR_ARG(StatusSensorNames::get_log_str(i, StatusSensorNames::LAST_INDEX)),
-                        this->status_sensors_[i]);
+      log_binary_sensor(TAG, "  ", LOG_STR_ARG(StatusSensorNames::get_log_str(i)), this->status_sensors_[i]);
     }
   }
 #endif
@@ -415,7 +410,7 @@ void RX8111Component::dump_config() {
   LOG_TEXT_SENSOR("  ", "Event timestamp", this->timestamp_sensor_);
   if (this->timestamp_sensor_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  Timestamp record mode: %s",
-                  LOG_STR_ARG(TimestampModeNames::get_log_str(this->timestamp_mode_, TimestampModeNames::LAST_INDEX)));
+                  LOG_STR_ARG(TimestampModeNames::get_log_str(this->timestamp_mode_)));
   }
 #endif
   if (this->battery_configured_) {
@@ -423,7 +418,7 @@ void RX8111Component::dump_config() {
                   ONOFF(this->battery_charging_));
   }
   if (this->fout_configured_) {
-    ESP_LOGCONFIG(TAG, "  FOUT: %s", LOG_STR_ARG(FoutNames::get_log_str(this->fout_frequency_, FoutNames::LAST_INDEX)));
+    ESP_LOGCONFIG(TAG, "  FOUT: %s", LOG_STR_ARG(FoutNames::get_log_str(this->fout_frequency_)));
   }
   if (this->event_configured_) {
     ESP_LOGCONFIG(TAG, "  EVIN interrupt: %s", ONOFF(this->event_enabled_));
@@ -432,11 +427,10 @@ void RX8111Component::dump_config() {
     evin_used = evin_used || this->timestamp_sensor_ != nullptr;
 #endif
     if (evin_used) {
-      ESP_LOGCONFIG(
-          TAG, "    EVIN: %s, filter: %u, pull: %s",
-          (this->evin_settings_ & 0x80) ? LOG_STR_LITERAL("high") : LOG_STR_LITERAL("low"),
-          (this->evin_settings_ >> 5) & 3,
-          LOG_STR_ARG(EvinPullNames::get_log_str((this->evin_settings_ >> 2) & 7, EvinPullNames::LAST_INDEX)));
+      ESP_LOGCONFIG(TAG, "    EVIN: %s, filter: %u, pull: %s",
+                    (this->evin_settings_ & 0x80) ? LOG_STR_LITERAL("high") : LOG_STR_LITERAL("low"),
+                    (this->evin_settings_ >> 5) & 3,
+                    LOG_STR_ARG(EvinPullNames::get_log_str((this->evin_settings_ >> 2) & 7)));
     }
   }
   ESP_LOGCONFIG(TAG,
@@ -445,7 +439,7 @@ void RX8111Component::dump_config() {
                 ONOFF(this->alarm_enabled_), ONOFF(this->timer_enabled_));
   if (this->timer_enabled_) {
     ESP_LOGCONFIG(TAG, "    Count: %" PRIu32 ", clock: %s", this->timer_count_,
-                  LOG_STR_ARG(TimerClockNames::get_log_str(this->timer_clock_, TimerClockNames::LAST_INDEX)));
+                  LOG_STR_ARG(TimerClockNames::get_log_str(this->timer_clock_)));
   }
   RealTimeClock::dump_config();
 }
@@ -567,9 +561,12 @@ bool RX8111Component::set_alarm_interrupt_(bool enabled) {
 
 bool RX8111Component::program_alarm_(uint8_t second, uint8_t minute, uint8_t hour, uint8_t weekday, uint8_t day,
                                      bool boot) {
-  uint8_t extension;
-  if (!this->read_byte(RX8111_REG_EXTENSION, &extension))
+  uint8_t regs[3];  // EXTENSION, FLAG and CONTROL are adjacent
+  if (!this->read_bytes(RX8111_REG_EXTENSION, regs, sizeof(regs)))
     return false;
+  uint8_t extension = regs[0];
+  const uint8_t flags = regs[1];
+  const uint8_t control = regs[2];
   if (weekday != ALARM_FIELD_UNSET) {
     extension &= ~RX8111_EXTENSION_WADA;
   } else if (day != ALARM_FIELD_UNSET) {
@@ -584,20 +581,20 @@ bool RX8111Component::program_alarm_(uint8_t second, uint8_t minute, uint8_t hou
       : day != ALARM_FIELD_UNSET   ? uint8_to_bcd(day)
                                    : RX8111_ALARM_DISABLED,
   };
-  // Disable the interrupt during partial programming; keep AF (past events) latched.
-  if (!this->set_alarm_interrupt_(false))
+  // /INT is asserted while AF and AIE are both set, and boards may use it to hold their power. With AF latched, keep
+  // AIE set so /INT stays asserted; a match during the writes changes nothing then. Otherwise disable the interrupt
+  // during partial programming. AF (past events) stays latched either way.
+  const bool keep_aie = (flags & RX8111_FLAG_AF) != 0 && (control & RX8111_CONTROL_AIE) != 0;
+  if (!keep_aie && !this->write_byte(RX8111_REG_CONTROL, control & ~RX8111_CONTROL_AIE))
     return false;
-  this->alarm_armed_ = false;
+  this->alarm_armed_ = keep_aie;
   this->alarm_reprogrammed_ = true;
-  uint8_t flags;
-  if (!this->read_byte(RX8111_REG_FLAG, &flags))
-    return false;
   if (!boot)
     this->alarm_flag_seen_ = (flags & RX8111_FLAG_AF) != 0;
   if (!this->write_byte(RX8111_REG_SEC_ALARM, fields[0]) || !this->write_bytes(RX8111_REG_MIN_ALARM, &fields[1], 3) ||
       !this->write_byte(RX8111_REG_EXTENSION, extension))
     return false;
-  if (!this->set_alarm_interrupt_(this->alarm_enabled_))
+  if (!keep_aie && !this->write_byte(RX8111_REG_CONTROL, control | RX8111_CONTROL_AIE))
     return false;
   this->alarm_armed_ = true;
   return true;

@@ -1,0 +1,61 @@
+esphome:
+  name: api-ha-action-backpressure
+
+host:
+
+api:
+  actions:
+    - action: fill_then_send
+      then:
+        - lambda: |-
+            // The client is not reading: log lines fill the TCP pipe, then the overflow buffer, until
+            // nothing more can be queued with the client's receive window closed
+            auto *client = sndbuf_pin::api_log_client();
+            const std::string padding(250, 'x');
+            const uint32_t start = millis();
+            bool full = false;
+            while (client != nullptr && millis() - start < 5000) {
+              const bool window_closed = sndbuf_pin::api_peer_window_closed();
+              if (client->try_to_clear_buffer(false)) {
+                ESP_LOGD("fill", "fill line %s", padding.c_str());
+              } else if (window_closed) {
+                full = true;
+                break;
+              } else {
+                delay(1);
+              }
+            }
+            if (!full)
+              ESP_LOGE("fill", "fill timed out");
+        # The subscribed client cannot take it, so it is dropped
+        - homeassistant.action:
+            action: test.blocked_action
+            on_success:
+              - logger.log: "Blocked action succeeded"
+            on_error:
+              - logger.log:
+                  format: "Blocked action failed: %s"
+                  args: [error.c_str()]
+    - action: send_again
+      then:
+        # The test starts reading after sending this; wait until the backlog is out
+        - wait_until:
+            condition:
+              lambda: return sndbuf_pin::api_log_client()->try_to_clear_buffer(false);
+        - homeassistant.action:
+            action: test.second_action
+            on_success:
+              - logger.log: "Second action succeeded"
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+    components: [sndbuf_pin_component]
+
+# Pins the device's socket send buffers for deterministic TCP backpressure
+sndbuf_pin_component:
+  buffer_size: SERVER_SNDBUF
+
+logger:
+  level: DEBUG

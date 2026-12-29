@@ -1,0 +1,94 @@
+// ObjectDictionary handlers and access (od.h)
+#include "od.h"
+
+#include "esphome/core/log.h"
+
+namespace esphome::canopen {
+
+ESPHOME_LOG_TAG(TAG, "canopen.od");
+
+void ObjectDictionary::set_extension_(uint16_t index, const OD_extension_t &extension) {
+  const uint16_t slot = this->extensions_used_;
+  if (this->added_after_finalize_(index) || !this->reserve_(this->extensions_used_, 1, this->extensions_cap_))
+    return;
+  this->extension_index_()[slot] = index;
+  this->extensions_()[slot] = extension;
+}
+
+#ifdef USE_CANOPEN_OD_HANDLERS
+bool ObjectDictionary::attach_handlers_() {
+  bool ok = true;
+  for (uint16_t i = 0; i < this->extensions_used_; i++) {
+    const uint16_t index = this->extension_index_()[i];
+    OD_entry_t *entry = OD_find(&this->od_, index);
+    if (entry == nullptr) {
+      ESP_LOGE(TAG, "OD 0x%04x: handler for a missing entry", index);
+      ok = false;
+    } else if (entry->extension != nullptr) {
+      ESP_LOGE(TAG, "OD 0x%04x: a second handler", index);
+      ok = false;
+    } else {
+      entry->extension = &this->extensions_()[i];
+    }
+  }
+  return ok;
+}
+#endif
+
+OdResult ObjectDictionary::get_sub_(uint16_t index, uint8_t sub, OD_IO_t *io) {
+  if (!this->finalized() || this->invalid_)
+    return OdResult::OD_RESULT_DEVICE_STATE;
+  return static_cast<OdResult>(OD_getSub(this->find(index), sub, io, false));
+}
+
+OdResult ObjectDictionary::read(uint16_t index, uint8_t sub, void *data, size_t max_len, size_t *len) {
+  *len = 0;
+  OD_IO_t io;
+  auto ret = this->get_sub_(index, sub, &io);
+  if (ret != OdResult::OD_RESULT_OK)
+    return ret;
+  if ((io.stream.attribute & ODA_SDO_R) == 0)
+    return OdResult::OD_RESULT_WRITE_ONLY;
+  auto *out = static_cast<uint8_t *>(data);
+  while (true) {
+    OD_size_t count = 0;
+    ret = static_cast<OdResult>(io.read(&io.stream, out + *len, max_len - *len, &count));
+    *len += count;
+    if (ret != OdResult::OD_RESULT_PARTIAL)
+      return ret;
+    if (*len >= max_len)
+      return OdResult::OD_RESULT_DATA_LONG;  // more data, no room for it
+    if (count == 0)
+      return OdResult::OD_RESULT_GENERAL;  // PARTIAL without progress
+  }
+}
+
+size_t ObjectDictionary::value_size(uint16_t index, uint8_t sub) {
+  OD_IO_t io;
+  if (this->get_sub_(index, sub, &io) != OdResult::OD_RESULT_OK)
+    return 0;
+  return io.stream.dataLength;
+}
+
+OdResult ObjectDictionary::write(uint16_t index, uint8_t sub, const void *data, size_t len) {
+  OD_IO_t io;
+  auto ret = this->get_sub_(index, sub, &io);
+  if (ret != OdResult::OD_RESULT_OK)
+    return ret;
+  if ((io.stream.attribute & ODA_SDO_W) == 0)
+    return OdResult::OD_RESULT_READ_ONLY;
+  if (io.stream.dataLength == 0) {
+    // a domain takes the whole write
+    io.stream.dataLength = len;
+  } else if (len > io.stream.dataLength) {
+    return OdResult::OD_RESULT_DATA_LONG;
+  } else if (len < io.stream.dataLength) {
+    return OdResult::OD_RESULT_DATA_SHORT;
+  }
+  OD_size_t written = 0;
+  ret = static_cast<OdResult>(io.write(&io.stream, data, len, &written));
+  // all data was given: PARTIAL means too short
+  return ret == OdResult::OD_RESULT_PARTIAL ? OdResult::OD_RESULT_DATA_SHORT : ret;
+}
+
+}  // namespace esphome::canopen

@@ -2,6 +2,7 @@ m5stack_unit_bldc:
   i2c_id: i2c_bus
   id: bldc_hub
   pole_pairs: 7
+  save_to_flash: true
   pid:
     p: 1.0
     i: 0.0

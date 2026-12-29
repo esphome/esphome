@@ -4,6 +4,7 @@
 #define ESPECTRE_SDK_TEST_DOUBLE
 
 // SDK test double: hardware behavior belongs to the SDK; these tests exercise the ESPHome adapter.
+#include <cctype>
 #include <cstdarg>
 #include <cstdint>
 #include <cstring>
@@ -18,6 +19,7 @@ enum class TrafficGeneratorMode { PING, DNS, DNS_TCP, WIFI_RAW, EXTERNAL_HOST };
 enum class TemporalCsiSpacing : uint8_t { HALF_SLOT, DISTINCT };
 enum class WifiBandPolicy { BAND_2G, BAND_5G, AUTO };
 enum class MotionState { IDLE, MOTION };
+enum class CalibrationResult : uint8_t { NONE, RUNNING, SUCCESS, FAILURE, CANCELLED };
 enum class LogLevel { ERROR, WARNING, INFO, DEBUG, VERBOSE };
 
 constexpr uint8_t RUNTIME_MOTION_HITS_MIN = 1;
@@ -89,6 +91,7 @@ struct RuntimeConfig {
   std::string csi_traffic_multicast_group{"239.255.0.1"};
   uint8_t motion_on_hits{4};
   uint8_t motion_off_hits{3};
+  uint8_t motion_hits_max{RUNTIME_MOTION_HITS_MAX};
   uint32_t window_size_ms{1000};
   uint32_t csi_target_pps{100};
   uint32_t evaluation_interval_ms{250};
@@ -114,6 +117,7 @@ struct RuntimeDiagnosticsSample {
 struct RuntimeSnapshot {
   bool ready_to_publish{false};
   bool calibrating{false};
+  CalibrationResult calibration_result{CalibrationResult::NONE};
   MotionState motion_state{MotionState::IDLE};
   float movement_metric{0.0f};
   float threshold{runtime_default_threshold(DetectionAlgorithm::LIGHTWEIGHT)};
@@ -143,6 +147,7 @@ class RuntimeFrontendController {
     setup_calls++;
     this->listener = listener;
     this->config_at_setup_ = this->config_;
+    this->active_target_mac_ = this->config_.traffic_generator_target_mac;
     return setup_result;
   }
   void loop() {
@@ -153,9 +158,26 @@ class RuntimeFrontendController {
     recalibration_calls++;
     return true;
   }
-  void shutdown() { shutdown_called = true; }
+  void shutdown() {
+    shutdown_called = true;
+    this->listener = nullptr;
+  }
   bool set_traffic_generator_mode(TrafficGeneratorMode mode) {
     config_.traffic_generator_mode = mode;
+    return true;
+  }
+  bool set_traffic_generator_target_mac(const std::string &target) {
+    this->last_target_mac = target;
+    std::string canonical = target;
+    for (char &c : canonical)
+      c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (canonical.empty() || canonical == this->rejected_target_mac)
+      return false;
+    if (this->listener == nullptr || this->config_.traffic_generator_target_mac == this->active_target_mac_)
+      this->config_.traffic_generator_target_mac = canonical;
+    this->active_target_mac_ = canonical;
+    if (this->target_mac_hook)
+      this->target_mac_hook();
     return true;
   }
   bool set_threshold(float threshold) {
@@ -165,8 +187,8 @@ class RuntimeFrontendController {
     return true;
   }
   bool set_motion_hits(uint8_t motion_on_hits, uint8_t motion_off_hits) {
-    if (motion_on_hits < RUNTIME_MOTION_HITS_MIN || motion_on_hits > RUNTIME_MOTION_HITS_MAX ||
-        motion_off_hits < RUNTIME_MOTION_HITS_MIN || motion_off_hits > RUNTIME_MOTION_HITS_MAX)
+    if (motion_on_hits < RUNTIME_MOTION_HITS_MIN || motion_on_hits > this->config_at_setup_.motion_hits_max ||
+        motion_off_hits < RUNTIME_MOTION_HITS_MIN || motion_off_hits > this->config_at_setup_.motion_hits_max)
       return false;
     config_.motion_on_hits = motion_on_hits;
     config_.motion_off_hits = motion_off_hits;
@@ -190,11 +212,15 @@ class RuntimeFrontendController {
   inline static RuntimeFrontendController *instance{nullptr};
   RuntimeConfig config_;
   RuntimeConfig config_at_setup_;
+  std::string active_target_mac_;
+  std::string last_target_mac;
+  std::string rejected_target_mac;
   RuntimeSnapshot snapshot_;
   RuntimeDiagnosticsSample diagnostics_sample_;
   bool services_armed_{true};
   IRuntimeListener *listener{nullptr};
   std::function<void()> loop_hook;
+  std::function<void()> target_mac_hook;
   bool setup_result{true};
   bool shutdown_called{false};
   unsigned recalibration_calls{0};

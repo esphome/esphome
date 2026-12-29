@@ -16,7 +16,7 @@ class ATM90E26Component final : public PollingComponent,
   SUB_SENSOR(forward_active_energy)
   SUB_SENSOR(reverse_active_energy)
   SUB_SENSOR(power_factor)
-  SUB_SENSOR(freq)
+  SUB_SENSOR(frequency)
 
  public:
   void setup() override;

@@ -25,9 +25,7 @@ const LogString *valve_command_to_str(float pos) {
 // Valve operation strings indexed by ValveOperation enum (0-2): IDLE, OPENING, CLOSING, plus UNKNOWN
 PROGMEM_STRING_TABLE(ValveOperationStrings, "IDLE", "OPENING", "CLOSING", "UNKNOWN");
 
-const LogString *valve_operation_to_str(ValveOperation op) {
-  return ValveOperationStrings::get_log_str(static_cast<uint8_t>(op), ValveOperationStrings::LAST_INDEX);
-}
+const LogString *valve_operation_to_str(ValveOperation op) { return ValveOperationStrings::get_log_str(op); }
 
 Valve::Valve() : position{VALVE_OPEN} {}
 
@@ -122,7 +120,7 @@ ValveCall &ValveCall::set_stop(bool stop) {
   this->stop_ = stop;
   return *this;
 }
-void Valve::publish_state(bool save) {
+void Valve::publish_state([[maybe_unused]] bool save) {
   this->position = clamp(this->position, 0.0f, 1.0f);
 
   ESP_LOGV(TAG, "'%s' >>", LOG_STR_ARG(this->get_log_name()));
@@ -145,13 +143,16 @@ void Valve::publish_state(bool save) {
   ControllerRegistry::notify_valve_update(this);
 #endif
 
+#ifdef USE_VALVE_PREFERENCES
   if (save) {
     ValveRestoreState restore{};
     memset(&restore, 0, sizeof(restore));
     restore.position = this->position;
     this->rtc_.save(&restore);
   }
+#endif
 }
+#ifdef USE_VALVE_PREFERENCES
 optional<ValveRestoreState> Valve::restore_state_() {
   this->rtc_ = this->make_entity_preference<ValveRestoreState>();
   ValveRestoreState recovered{};
@@ -159,6 +160,7 @@ optional<ValveRestoreState> Valve::restore_state_() {
     return {};
   return recovered;
 }
+#endif
 
 ValveCall ValveRestoreState::to_call(Valve *valve) {
   auto call = valve->make_call();

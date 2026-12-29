@@ -16,9 +16,7 @@ inline uint16_t ESPHOME_ALWAYS_INLINE APIConnection::encode_to_buffer(uint32_t c
                                                                       APIConnection *conn, uint32_t remaining_size) {
 #ifdef HAS_PROTO_MESSAGE_DUMP
   if (conn->flags_.log_only_mode) {
-    auto *proto_msg = static_cast<const ProtoMessage *>(msg);
-    DumpBuffer dump_buf;
-    conn->log_send_message_(proto_msg->message_name(), proto_msg->dump_to(dump_buf));
+    conn->log_send_message_(*static_cast<const ProtoMessage *>(msg));
     return 1;
   }
 #endif

@@ -35,17 +35,14 @@ CONFIG_SCHEMA = (
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Historical mode runs at 1200 baud, standard mode at 9600 baud.
     baud_rate = 1200 if config[CONF_HISTORICAL_MODE] else 9600
     uart.final_validate_device_schema(
         "teleinfo",
         baud_rate=baud_rate,
-        data_bits=7,
-        parity="EVEN",
-        stop_bits=1,
+        framing=uart.Framing.F_7E1,
     )(config)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

@@ -2,6 +2,7 @@ from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
+from esphome.components.sensirion_common import auto_cleaning_interval
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -15,15 +16,11 @@ from esphome.const import (
     CONF_PMC_2_5,
     CONF_PMC_4_0,
     CONF_PMC_10_0,
-    DEVICE_CLASS_PM1,
-    DEVICE_CLASS_PM10,
-    DEVICE_CLASS_PM25,
     ICON_CHEMICAL_WEAPON,
     ICON_COUNTER,
     ICON_RULER,
     STATE_CLASS_MEASUREMENT,
     UNIT_COUNTS_PER_CUBIC_CENTIMETER,
-    UNIT_MICROGRAMS_PER_CUBIC_METER,
     UNIT_MICROMETER,
 )
 from esphome.types import ConfigType
@@ -45,31 +42,18 @@ CONFIG_SCHEMA = (
         {
             cv.GenerateID(): cv.declare_id(SPS30Component),
             cv.Optional(CONF_PM_1_0): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_PM1,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.PM1, accuracy_decimals=2
             ),
             cv.Optional(CONF_PM_2_5): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_PM25,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.PM25, accuracy_decimals=2
             ),
             cv.Optional(CONF_PM_4_0): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
+                kind=sensor.MASS_CONCENTRATION,
                 icon=ICON_CHEMICAL_WEAPON,
                 accuracy_decimals=2,
-                state_class=STATE_CLASS_MEASUREMENT,
             ),
             cv.Optional(CONF_PM_10_0): sensor.sensor_schema(
-                unit_of_measurement=UNIT_MICROGRAMS_PER_CUBIC_METER,
-                icon=ICON_CHEMICAL_WEAPON,
-                accuracy_decimals=2,
-                device_class=DEVICE_CLASS_PM10,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.PM10, accuracy_decimals=2
             ),
             cv.Optional(CONF_PMC_0_5): sensor.sensor_schema(
                 unit_of_measurement=UNIT_COUNTS_PER_CUBIC_CENTIMETER,
@@ -107,7 +91,7 @@ CONFIG_SCHEMA = (
                 accuracy_decimals=0,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
-            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): cv.update_interval,
+            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): auto_cleaning_interval,
             cv.Optional(CONF_IDLE_INTERVAL): cv.update_interval,
         }
     )
@@ -119,20 +103,22 @@ CONFIG_SCHEMA = (
 async def to_code(config: ConfigType) -> None:
     var = await i2c.new_i2c_component(config)
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_PM_1_0, var.set_pm_1_0_sensor)
-    await sensors(CONF_PM_2_5, var.set_pm_2_5_sensor)
-    await sensors(CONF_PM_4_0, var.set_pm_4_0_sensor)
-    await sensors(CONF_PM_10_0, var.set_pm_10_0_sensor)
-    await sensors(CONF_PMC_0_5, var.set_pmc_0_5_sensor)
-    await sensors(CONF_PMC_1_0, var.set_pmc_1_0_sensor)
-    await sensors(CONF_PMC_2_5, var.set_pmc_2_5_sensor)
-    await sensors(CONF_PMC_4_0, var.set_pmc_4_0_sensor)
-    await sensors(CONF_PMC_10_0, var.set_pmc_10_0_sensor)
-    await sensors(CONF_PM_SIZE, var.set_pm_size_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_PM_1_0,
+        CONF_PM_2_5,
+        CONF_PM_4_0,
+        CONF_PM_10_0,
+        CONF_PMC_0_5,
+        CONF_PMC_1_0,
+        CONF_PMC_2_5,
+        CONF_PMC_4_0,
+        CONF_PMC_10_0,
+        CONF_PM_SIZE,
+    )
 
-    if CONF_AUTO_CLEANING_INTERVAL in config:
-        cg.add(var.set_auto_cleaning_interval(config[CONF_AUTO_CLEANING_INTERVAL]))
+    cg.add_optional(
+        var.set_auto_cleaning_interval, config.get(CONF_AUTO_CLEANING_INTERVAL)
+    )
 
     cg.add_optional(var.set_idle_interval, config.get(CONF_IDLE_INTERVAL))
 

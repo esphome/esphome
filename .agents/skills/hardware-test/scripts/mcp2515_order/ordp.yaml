@@ -1,0 +1,21 @@
+# Sender on the Pico: the ord.hpp phases, started by node A's GO frame; counts node A's 0x321 sequence.
+substitutions:
+  name: mcp-order-pico
+packages:
+  pico: !include pico-mcp.yaml
+esphome:
+  includes:
+    - ord.hpp
+canbus:
+  - id: !extend can_bus
+    on_frame:
+      - can_id: 0x321
+        then:
+          - lambda: ord::on_rx(x);
+      - can_id: 0x7F2
+        then:
+          - lambda: ord::go(id(can_bus));
+interval:
+  - interval: 5ms
+    then:
+      - lambda: ord::tick();

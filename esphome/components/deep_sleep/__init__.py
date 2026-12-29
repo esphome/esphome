@@ -17,13 +17,12 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S31,
     get_esp32_variant,
 )
-from esphome.components.zephyr import zephyr_add_prj_conf
+from esphome.components.zephyr import zephyr_add_prj_conf, zephyr_enable_poweroff
 from esphome.config_helpers import filter_source_files_from_platform
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEFAULT,
     CONF_HOUR,
-    CONF_ID,
     CONF_MINUTE,
     CONF_MODE,
     CONF_NUMBER,
@@ -41,8 +40,7 @@ from esphome.const import (
     PLATFORM_NRF52,
     PlatformFramework,
 )
-from esphome.core import CORE, ID
-from esphome.cpp_generator import MockObj, TemplateArgsType
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 WAKEUP_PINS = {
@@ -201,12 +199,18 @@ _WAKEUP_PIN_MODE_BOTH_LEVELS = (
 def validate_config(config: ConfigType) -> ConfigType:
     wakeup_pins = config.get(CONF_WAKEUP_PIN)
     has_pin_mode = CONF_WAKEUP_PIN_MODE in config
+    if CORE.using_zephyr and wakeup_pins and CONF_SLEEP_DURATION in config:
+        raise cv.Invalid(
+            "On nRF52, 'wakeup_pin' only works without 'sleep_duration'. A sleep with a "
+            "duration already ends when a 'gpio' binary sensor changes",
+            path=[CONF_WAKEUP_PIN],
+        )
     multiple_pins = wakeup_pins is not None and len(wakeup_pins) > 1
-    # wakeup_pin is limited to ESP32 and BK72XX, and only BK72XX accepts a list
+    # Only BK72XX accepts a list of wakeup pins
     if not CORE.is_bk72xx:
         if multiple_pins:
             raise cv.Invalid(
-                "ESP32 does not support multiple entries for 'wakeup_pin'",
+                f"{CORE.target_platform.upper()} does not support multiple entries for 'wakeup_pin'",
                 path=[CONF_WAKEUP_PIN],
             )
         if wakeup_pins and CONF_WAKEUP_PIN_MODE in (pin := wakeup_pins[0]):
@@ -215,7 +219,7 @@ def validate_config(config: ConfigType) -> ConfigType:
                     _WAKEUP_PIN_MODE_BOTH_LEVELS,
                     path=[CONF_WAKEUP_PIN, 0, CONF_WAKEUP_PIN_MODE],
                 )
-            # ESP32 has one global mode, which to_code() reads from the top level
+            # ESP32 and nRF52 have one global mode, which to_code() reads from the top level
             config[CONF_WAKEUP_PIN_MODE] = pin.pop(CONF_WAKEUP_PIN_MODE)
     elif has_pin_mode:
         if multiple_pins:
@@ -266,7 +270,6 @@ def _validate_sleep_duration(value: core.TimePeriod) -> core.TimePeriod:
 
 deep_sleep_ns = cg.esphome_ns.namespace("deep_sleep")
 DeepSleepComponent = deep_sleep_ns.class_("DeepSleepComponent", cg.Component)
-EnterDeepSleepAction = deep_sleep_ns.class_("EnterDeepSleepAction", automation.Action)
 
 WakeupPinMode = deep_sleep_ns.enum("WakeupPinMode")
 WAKEUP_PIN_MODES = WakeupPinMode.options(
@@ -281,12 +284,12 @@ EXT1_WAKEUP_MODES = esp_sleep_ext1_wakeup_mode_t.options(
 WakeupCauseToRunDuration = deep_sleep_ns.struct("WakeupCauseToRunDuration")
 
 WakeupCause = deep_sleep_ns.enum("WakeupCause")
-WakeTrigger = deep_sleep_ns.class_(
-    "WakeTrigger", automation.Trigger.template(WakeupCause), cg.Component
-)
-Ext1WakeTrigger = deep_sleep_ns.class_(
-    "Ext1WakeTrigger", automation.Trigger.template(), cg.Component
-)
+WakeCallback = deep_sleep_ns.class_("WakeCallback", cg.Component)
+Ext1WakeCallback = deep_sleep_ns.class_("Ext1WakeCallback", cg.Component)
+
+# Between restoring globals (HARDWARE, 800) and on_boot at its default (600), so on_wake
+# can update state that on_boot then uses
+ON_WAKE_SETUP_PRIORITY = 700.0
 
 CONF_ON_WAKE = "on_wake"
 CONF_WAKEUP_PIN_MODE = "wakeup_pin_mode"
@@ -317,7 +320,7 @@ EXT1_WAKEUP_PIN_SCHEMA = cv.Schema(
             pins.internal_gpio_input_pin_schema, validate_pin_number_esp32
         ),
         cv.Optional(CONF_ON_WAKE): automation.validate_automation(
-            {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Ext1WakeTrigger)}
+            {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Ext1WakeCallback)}
         ),
     }
 )
@@ -340,11 +343,11 @@ CONFIG_SCHEMA = cv.All(
                 _validate_sleep_duration,
             ),
             cv.Optional(CONF_WAKEUP_PIN): cv.All(
-                cv.only_on([PLATFORM_ESP32, PLATFORM_BK72XX]),
+                cv.only_on([PLATFORM_ESP32, PLATFORM_BK72XX, PLATFORM_NRF52]),
                 validate_wakeup_pin,
             ),
             cv.Optional(CONF_WAKEUP_PIN_MODE): cv.All(
-                cv.only_on([PLATFORM_ESP32, PLATFORM_BK72XX]),
+                cv.only_on([PLATFORM_ESP32, PLATFORM_BK72XX, PLATFORM_NRF52]),
                 cv.enum(WAKEUP_PIN_MODES, upper=True),
             ),
             cv.Optional(CONF_ESP32_EXT1_WAKEUP): cv.All(
@@ -368,7 +371,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ON_WAKE): cv.All(
                 cv.only_on([PLATFORM_ESP32, PLATFORM_ESP8266, PLATFORM_BK72XX]),
                 automation.validate_automation(
-                    {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(WakeTrigger)}
+                    {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(WakeCallback)}
                 ),
             ),
             cv.Optional(CONF_TOUCH_WAKEUP): cv.All(
@@ -392,25 +395,40 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _final_validate(config: ConfigType) -> None:
+    # Zigbee builds never power off, so the pin would do nothing
+    if (
+        CORE.using_zephyr
+        and CONF_WAKEUP_PIN in config
+        and "zigbee" in CORE.loaded_integrations
+    ):
+        raise cv.Invalid(
+            "On nRF52, 'wakeup_pin' cannot be used together with 'zigbee'",
+            path=[CONF_WAKEUP_PIN],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add_optional(var.set_sleep_duration, config.get(CONF_SLEEP_DURATION))
-    if (wakeup_pins := config.get(CONF_WAKEUP_PIN)) is not None:
-        if CORE.is_bk72xx:
-            cg.add(var.init_wakeup_pins(len(wakeup_pins)))
-            for item in wakeup_pins:
-                cg.add(
-                    var.add_wakeup_pin(
-                        await cg.gpio_pin_expression(item[CONF_PIN]),
-                        item.get(
-                            CONF_WAKEUP_PIN_MODE, WakeupPinMode.WAKEUP_PIN_MODE_IGNORE
-                        ),
-                    )
+    if CORE.is_bk72xx:
+        wakeup_pins = config.get(CONF_WAKEUP_PIN, [])
+        cg.add_define("DEEP_SLEEP_WAKEUP_PIN_COUNT", len(wakeup_pins))
+        for item in wakeup_pins:
+            cg.add(
+                var.add_wakeup_pin(
+                    await cg.gpio_pin_expression(item[CONF_PIN]),
+                    item.get(
+                        CONF_WAKEUP_PIN_MODE, WakeupPinMode.WAKEUP_PIN_MODE_IGNORE
+                    ),
                 )
-        else:
-            await cg.add_pin(var.set_wakeup_pin, wakeup_pins[0][CONF_PIN])
+            )
+    elif (wakeup_pins := config.get(CONF_WAKEUP_PIN)) is not None:
+        await cg.add_pin(var.set_wakeup_pin, wakeup_pins[0][CONF_PIN])
     cg.add_optional(var.set_wakeup_pin_mode, config.get(CONF_WAKEUP_PIN_MODE))
     if CONF_RUN_DURATION in config:
         run_duration_config = config[CONF_RUN_DURATION]
@@ -442,9 +460,12 @@ async def to_code(config: ConfigType) -> None:
             number = pin_conf[CONF_PIN][CONF_NUMBER]
             mask |= 1 << number
             for wake_conf in pin_conf.get(CONF_ON_WAKE, []):
-                trigger = cg.new_Pvariable(wake_conf[CONF_TRIGGER_ID], number)
-                await cg.register_component(trigger, wake_conf)
-                await automation.build_automation(trigger, [], wake_conf)
+                await automation.build_component_automation(
+                    wake_conf,
+                    Ext1WakeCallback,
+                    ON_WAKE_SETUP_PRIORITY,
+                    template_args=[number],
+                )
                 cg.add_define("USE_DEEP_SLEEP_ON_WAKE")
         struct = cg.StructInitializer(
             Ext1Wakeup, ("mask", mask), ("wakeup_mode", ext1_conf[CONF_MODE])
@@ -452,9 +473,12 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_ext1_wakeup(struct))
 
     for wake_conf in config.get(CONF_ON_WAKE, []):
-        trigger = cg.new_Pvariable(wake_conf[CONF_TRIGGER_ID])
-        await cg.register_component(trigger, wake_conf)
-        await automation.build_automation(trigger, [(WakeupCause, "cause")], wake_conf)
+        await automation.build_component_automation(
+            wake_conf,
+            WakeCallback,
+            ON_WAKE_SETUP_PRIORITY,
+            args=[(WakeupCause, "cause")],
+        )
         cg.add_define("USE_DEEP_SLEEP_ON_WAKE")
 
     cg.add_optional(var.set_touch_wakeup, config.get(CONF_TOUCH_WAKEUP))
@@ -462,8 +486,7 @@ async def to_code(config: ConfigType) -> None:
         # Devices are suspended when CPU is entering a low power state
         # https://github.com/nrfconnect/sdk-zephyr/blob/v3.7.99-ncs2-2/doc/services/pm/device.rst#system-managed-device-power-management
         zephyr_add_prj_conf("PM_DEVICE", True)
-        if "zigbee" not in CORE.loaded_integrations:
-            zephyr_add_prj_conf("POWEROFF", True)
+        zephyr_enable_poweroff()
 
     cg.add_define("USE_DEEP_SLEEP")
 
@@ -498,31 +521,21 @@ DEEP_SLEEP_ENTER_SCHEMA = cv.All(
 )
 
 
-@automation.register_action(
+automation.register_apply_action(
     "deep_sleep.enter",
-    EnterDeepSleepAction,
     DEEP_SLEEP_ENTER_SCHEMA,
-    synchronous=True,
+    automation.ApplyField(CONF_SLEEP_DURATION, "set_sleep_duration", cg.uint32),
+    automation.ApplyCall(
+        "set_sleep_until({}, {}, {}, {})",
+        (
+            (CONF_TIME_ID, time.RealTimeClock),
+            ((CONF_UNTIL, CONF_HOUR), cg.uint8),
+            ((CONF_UNTIL, CONF_MINUTE), cg.uint8),
+            ((CONF_UNTIL, CONF_SECOND), cg.uint8),
+        ),
+    ),
+    automation.ApplyCall("begin_sleep(true)"),
 )
-async def deep_sleep_enter_to_code(
-    config: ConfigType,
-    action_id: ID,
-    template_arg: cg.TemplateArguments,
-    args: TemplateArgsType,
-) -> MockObj:
-    paren = await cg.get_variable(config[CONF_ID])
-    var = cg.new_Pvariable(action_id, template_arg, paren)
-    if CONF_SLEEP_DURATION in config:
-        template_ = await cg.templatable(config[CONF_SLEEP_DURATION], args, cg.uint32)
-        cg.add(var.set_sleep_duration(template_))
-
-    if CONF_UNTIL in config:
-        until = config[CONF_UNTIL]
-        cg.add(var.set_until(until[CONF_HOUR], until[CONF_MINUTE], until[CONF_SECOND]))
-
-        await cg.add_variable(var.set_time, config[CONF_TIME_ID])
-
-    return var
 
 
 for _name, _call in (

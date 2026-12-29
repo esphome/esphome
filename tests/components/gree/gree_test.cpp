@@ -4,6 +4,7 @@
 #include <cmath>
 #include "common.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/preferences.h"
 
 namespace esphome::gree::testing {
 
@@ -58,7 +59,7 @@ TEST(GreeClimateTest, FahrenheitHalfStepsCoverEveryWholeDegreeInRange) {
 }
 
 TEST(GreeClimateTest, FahrenheitHalfStepsHandleNonFiniteTarget) {
-  // transmit_state() can run from setup() via restore_state_(), when the target may still be NaN.
+  // The target can still be NaN, for example before a saved state is restored.
   EXPECT_EQ(0, fahrenheit_half_steps(NAN));
 }
 #endif  // USE_GREE_FAHRENHEIT
@@ -1047,6 +1048,24 @@ static void append_frame(RawTimings &timings, const std::array<uint8_t, 8> &byte
   timings.push_back(620);
 }
 
+// The message YAW1F sends after every command and YAA1FB8/YAG1FB3 third, after its 40 ms gap. byte2 is the YAG1FB3
+// low target temperature.
+static void append_fixed_followup(RawTimings &timings, uint8_t byte2 = 0) {
+  timings.push_back(-40000);
+  append_frame(timings, {0x00, 0x00, byte2, 0xA0, 0x00, 0x00, 0x00, 0xA0}, 4500, 19980);
+}
+
+static void append_report(RawTimings &timings, uint8_t report) {
+  timings.insert(timings.end(), {6000, -3000});
+  for (const uint8_t byte : {report, uint8_t{0xA5}}) {
+    for (int bit = 0; bit < 8; bit++) {
+      timings.push_back(620);
+      timings.push_back(byte & (1 << bit) ? -1600 : -540);
+    }
+  }
+  timings.push_back(620);
+}
+
 // Sends through GreeClimate::transmit_state(), the path a real state change takes.
 class GreeTransmitTest : public ::testing::Test {
  protected:
@@ -1067,8 +1086,7 @@ class GreeTransmitTest : public ::testing::Test {
   RawTimings yaw1f_timings_(const std::array<uint8_t, 8> &command) {
     RawTimings timings;
     append_frame(timings, command, 4500, 19980);
-    timings.push_back(-40000);
-    append_frame(timings, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}, 4500, 19980);
+    append_fixed_followup(timings);
     timings.push_back(0);
     return timings;
   }
@@ -1122,6 +1140,625 @@ TEST_F(GreeTransmitTest, ExistingModelsKeepTheirBytesAndSingleMessageFraming) {
     EXPECT_EQ(this->transmitter_.last_carrier_frequency, 38000U);
   }
   EXPECT_EQ(this->transmitter_.send_count, 7U);
+}
+
+// Frames captured from a YAA1FB8 remote with iFeel on: the command, then the second message.
+struct YAA1FB8Capture {
+  const char *name;
+  GreeClimateData data;
+  GreeState command;
+  GreeState second;
+};
+
+static const YAA1FB8Capture YAA1FB8_CAPTURES[] = {
+    {"cool 26, fan 2 of 5, swing",
+     {climate::CLIMATE_MODE_COOL, 26, climate::CLIMATE_FAN_LOW, climate::CLIMATE_SWING_VERTICAL,
+      climate::CLIMATE_PRESET_NONE, 0x60, false, false, true},
+     {0x69, 0x0A, 0x60, 0x50, 0x01, 0xC4, 0x00, 0x90},
+     {0x69, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x20, 0xF0}},
+    {"auto 25, fan 1 of 5",
+     {climate::CLIMATE_MODE_HEAT_COOL, 25, climate::CLIMATE_FAN_QUIET, climate::CLIMATE_SWING_OFF,
+      climate::CLIMATE_PRESET_NONE, 0x60, false, false, true},
+     {0x18, 0x09, 0x60, 0x50, 0x00, 0xC4, 0x00, 0x70},
+     {0x18, 0x09, 0x60, 0x70, 0x00, 0x00, 0x10, 0xC0}},
+    {"fan only 25, fan auto",
+     {climate::CLIMATE_MODE_FAN_ONLY, 25, climate::CLIMATE_FAN_AUTO, climate::CLIMATE_SWING_OFF,
+      climate::CLIMATE_PRESET_NONE, 0x20, false, false, true},
+     {0x0B, 0x09, 0x20, 0x50, 0x00, 0xC4, 0x00, 0xA0},
+     {0x0B, 0x09, 0x20, 0x70, 0x00, 0x00, 0x00, 0xE0}},
+};
+
+TEST(GreeYAA1FB8, EncodeMatchesCapturedFrames) {
+  for (const auto &capture : YAA1FB8_CAPTURES) {
+    SCOPED_TRACE(capture.name);
+    const GreeState command = GreeClimateCodec::encode(GREE_YAA1FB8, capture.data);
+    EXPECT_EQ(command, capture.command);
+    EXPECT_EQ(GreeClimateCodec::encode_yaa1fb8_second(command, capture.data.fan_mode), capture.second);
+  }
+}
+
+TEST(GreeYAA1FB8, FanSpeedsThreeToFiveShareTheCommandByte) {
+  struct FanVector {
+    climate::ClimateFanMode fan;
+    uint8_t command_fan;
+    uint8_t second_byte6;
+  };
+  // Captured in cool at 26 with the vane at the top
+  static constexpr FanVector VECTORS[] = {
+      {climate::CLIMATE_FAN_AUTO, 0x00, 0x00},   {climate::CLIMATE_FAN_QUIET, 0x10, 0x10},
+      {climate::CLIMATE_FAN_LOW, 0x20, 0x20},    {climate::CLIMATE_FAN_MEDIUM, 0x30, 0x30},
+      {climate::CLIMATE_FAN_MIDDLE, 0x30, 0x40}, {climate::CLIMATE_FAN_HIGH, 0x30, 0x50},
+  };
+  for (const auto &vector : VECTORS) {
+    SCOPED_TRACE(static_cast<int>(vector.fan));
+    GreeClimateData data{climate::CLIMATE_MODE_COOL, 26, vector.fan, climate::CLIMATE_SWING_OFF};
+    const GreeState command = GreeClimateCodec::encode(GREE_YAA1FB8, data);
+    EXPECT_EQ(command[0] & 0x30, vector.command_fan);
+    const GreeState second = GreeClimateCodec::encode_yaa1fb8_second(command, vector.fan);
+    EXPECT_EQ(second[6], vector.second_byte6);
+    EXPECT_EQ(GreeClimateCodec::decode_yaa1fb8_second(second), vector.fan);
+  }
+}
+
+TEST(GreeYAA1FB8, SecondMessageCopiesTheLowNibbleOfByte3) {
+  // Captured with the "outside" function on: 0x51 in the command, 0x71 in the second message
+  const GreeState command{0x3C, 0x04, 0x20, 0x51, 0x06, 0xC4, 0x00, 0x70};
+  EXPECT_EQ(GreeClimateCodec::encode_yaa1fb8_second(command, climate::CLIMATE_FAN_MEDIUM),
+            (GreeState{0x3C, 0x04, 0x20, 0x71, 0x00, 0x00, 0x30, 0xE0}));
+}
+
+TEST(GreeYAA1FB8, DecodeSecondMessageRejectsMismatchedFanSpeed) {
+  // Byte 0 says speed 2 while byte 6 says speed 4
+  EXPECT_FALSE(
+      GreeClimateCodec::decode_yaa1fb8_second(with_checksum({0x29, 0x0A, 0x60, 0x70, 0, 0, 0x40, 0})).has_value());
+  // Speed 6 does not exist
+  EXPECT_FALSE(
+      GreeClimateCodec::decode_yaa1fb8_second(with_checksum({0x39, 0x0A, 0x60, 0x70, 0, 0, 0x60, 0})).has_value());
+  // A command is not a second message
+  EXPECT_FALSE(GreeClimateCodec::decode_yaa1fb8_second(YAA1FB8_CAPTURES[0].command).has_value());
+}
+
+TEST(GreeYAA1FB8, IFeelReportMatchesCapture) {
+  remote_base::RemoteTransmitData data;
+  GreeProtocol::encode_ifeel_report(&data, 19);
+  RawTimings expected;
+  append_report(expected, 19);
+  expected.push_back(0);
+  EXPECT_EQ(data.get_data(), expected);
+  EXPECT_EQ(data.get_carrier_frequency(), 38000U);
+}
+
+class GreeYAA1FB8TransmitTest : public GreeTransmitTest {
+ protected:
+  RawTimings expected_(const GreeState &command, const GreeState &second, uint8_t report, uint8_t third_byte2 = 0) {
+    RawTimings timings;
+    append_frame(timings, command, 4500, 19980);
+    timings.push_back(-40000);
+    append_frame(timings, second, 4500, 19980);
+    append_fixed_followup(timings, third_byte2);
+    if (report != 0) {
+      timings.push_back(-200000);
+      append_report(timings, report);
+    }
+    timings.push_back(0);
+    return timings;
+  }
+};
+
+TEST_F(GreeYAA1FB8TransmitTest, CommandSendsThreeMessagesAndTheIFeelReport) {
+  struct Vector {
+    const char *name;
+    uint16_t ifeel_interval_s;
+    climate::ClimateMode mode;
+    float room;
+    GreeState command;
+    GreeState second;
+    uint8_t report;
+  };
+  const Vector vectors[] = {
+      {"iFeel", 120, climate::CLIMATE_MODE_COOL, 18.6f, YAA1FB8_CAPTURES[0].command, YAA1FB8_CAPTURES[0].second, 19},
+      {"without iFeel the flag and report are left out",
+       0,
+       climate::CLIMATE_MODE_COOL,
+       18.6f,
+       {0x69, 0x0A, 0x60, 0x50, 0x01, 0xC0, 0x00, 0x90},
+       YAA1FB8_CAPTURES[0].second,
+       0},
+      {"iFeel without a temperature sends the flag but no report", 120, climate::CLIMATE_MODE_COOL, NAN,
+       YAA1FB8_CAPTURES[0].command, YAA1FB8_CAPTURES[0].second, 0},
+      {"power off clears iFeel", 120, climate::CLIMATE_MODE_OFF, 18.0f,
+       with_checksum({0x60, 0x0A, 0x60, 0x50, 0x01, 0xC0, 0x00, 0x00}),
+       with_checksum({0x60, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x20, 0x00}), 0},
+  };
+  for (const auto &vector : vectors) {
+    SCOPED_TRACE(vector.name);
+    GreeClimate device;
+    CapturingTransmitter transmitter;
+    device.set_transmitter(&transmitter);
+    device.set_model(GREE_YAA1FB8);
+    device.set_ifeel_interval(vector.ifeel_interval_s);
+    device.current_temperature = vector.room;
+    device.mode = vector.mode;
+    device.target_temperature = 26;
+    device.fan_mode = climate::CLIMATE_FAN_LOW;
+    device.swing_mode = climate::CLIMATE_SWING_VERTICAL;
+    device.set_feature_state(GREE_FEATURE_HEALTH, true);
+    device.make_call().perform();
+    EXPECT_EQ(transmitter.last_raw, this->expected_(vector.command, vector.second, vector.report));
+  }
+}
+
+TEST(GreeYAA1FB8, IFeelReportTemperature) {
+  struct Vector {
+    float room;
+    climate::ClimateMode mode;
+    uint8_t reported;
+  };
+  static constexpr Vector VECTORS[] = {
+      {18.6f, climate::CLIMATE_MODE_HEAT, 19},    {21.5f, climate::CLIMATE_MODE_HEAT, 22},
+      {-5.0f, climate::CLIMATE_MODE_HEAT, 1},     {0.4f, climate::CLIMATE_MODE_HEAT, 1},
+      {80.0f, climate::CLIMATE_MODE_HEAT, 50},    {-INFINITY, climate::CLIMATE_MODE_HEAT, 1},
+      {INFINITY, climate::CLIMATE_MODE_HEAT, 50}, {NAN, climate::CLIMATE_MODE_HEAT, 0},
+      {18.6f, climate::CLIMATE_MODE_OFF, 0},
+  };
+  for (const auto &vector : VECTORS) {
+    SCOPED_TRACE(vector.room);
+    EXPECT_EQ(GreeClimateCodec::ifeel_report_temperature(vector.mode, vector.room), vector.reported);
+  }
+}
+
+TEST(GreeYAA1FB8, ReceiveUsesTheSecondMessageForTheFanSpeed) {
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_model(GREE_YAA1FB8);
+  device.set_transmitter(&transmitter);
+  device.mode = climate::CLIMATE_MODE_OFF;
+
+  // Cool 26, fan 4 of 5: the command caps the speed at 3
+  EXPECT_TRUE(receive(device, GREE_YAA1FB8, {0x39, 0x0A, 0x60, 0x50, 0x02, 0xC4, 0x00, 0x90}));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_EQ(device.target_temperature, 26);
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_MEDIUM);
+  EXPECT_TRUE(device.get_feature_state(GREE_FEATURE_HEALTH));
+
+  EXPECT_TRUE(receive(device, GREE_YAA1FB8, {0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x40, 0x10}));
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_MIDDLE);
+
+  // Byte 0 says speed 3 or more while byte 6 says speed 2: dropped
+  EXPECT_FALSE(receive(device, GREE_YAA1FB8, with_checksum({0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x20, 0x00})));
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_MIDDLE);
+
+  // The fixed third message changes nothing
+  EXPECT_FALSE(receive(device, GREE_YAA1FB8, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_MIDDLE);
+  EXPECT_EQ(transmitter.send_count, 0U);
+}
+
+// A receiver idle longer than the 40 ms gaps captures the three messages together
+static RawTimings yaa1fb8_capture(const GreeState &command, const GreeState &second, Model model = GREE_YAA1FB8,
+                                  uint8_t low_temp_byte = 0) {
+  remote_base::RemoteTransmitData data;
+  GreeProtocol(model).encode(&data, command, second, 0, low_temp_byte);
+  return data.get_data();
+}
+
+TEST(GreeYAA1FB8, ReceiveAllThreeMessagesInOneCapture) {
+  GreeClimate device;
+  device.set_model(GREE_YAA1FB8);
+  device.mode = climate::CLIMATE_MODE_OFF;
+
+  // Cool 26, fan 4 of 5
+  EXPECT_TRUE(receive_raw(device, yaa1fb8_capture({0x39, 0x0A, 0x60, 0x50, 0x02, 0xC4, 0x00, 0x90},
+                                                  {0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x40, 0x10})));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_EQ(device.target_temperature, 26);
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_MIDDLE);
+}
+
+TEST(GreeYAA1FB8, ReceiveRejectsAnInvalidCombinedCapture) {
+  const GreeState command{0x39, 0x0A, 0x60, 0x50, 0x02, 0xC4, 0x00, 0x90};
+  const GreeState second{0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x40, 0x10};
+  struct Vector {
+    const char *name;
+    RawTimings raw;
+  };
+  RawTimings bad_third = yaa1fb8_capture(command, second);
+  // Clear the third message's last data bit, which turns 0xA0 in byte 7 into 0x20
+  bad_third[bad_third.size() - 3] = -540;
+  const Vector vectors[] = {
+      {"second message of another command",
+       yaa1fb8_capture(command, with_checksum({0x39, 0x0B, 0x60, 0x70, 0x00, 0x00, 0x40, 0x00}))},
+      {"fan speed of the second message does not match the command",
+       yaa1fb8_capture(command, with_checksum({0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x20, 0x00}))},
+      {"third message is not the fixed one", bad_third},
+  };
+  for (const auto &vector : vectors) {
+    SCOPED_TRACE(vector.name);
+    GreeClimate device;
+    device.set_model(GREE_YAA1FB8);
+    device.mode = climate::CLIMATE_MODE_OFF;
+    EXPECT_FALSE(receive_raw(device, vector.raw));
+    EXPECT_EQ(device.mode, climate::CLIMATE_MODE_OFF);
+  }
+}
+
+TEST(GreeYAA1FB8, SleepPresetSurvivesReceive) {
+  for (const auto preset : {climate::CLIMATE_PRESET_SLEEP, climate::CLIMATE_PRESET_NONE}) {
+    SCOPED_TRACE(static_cast<int>(preset));
+    const GreeClimateData data{
+        .mode = climate::CLIMATE_MODE_HEAT,
+        .target_temperature = 22,
+        .fan_mode = climate::CLIMATE_FAN_LOW,
+        .swing_mode = climate::CLIMATE_SWING_OFF,
+        .preset = preset,
+    };
+    const auto decoded = GreeClimateCodec::decode(GREE_YAA1FB8, GreeClimateCodec::encode(GREE_YAA1FB8, data));
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->preset, preset);
+  }
+}
+
+TEST(GreeYAA1FB8, ReceiveCapturedSwingPositions) {
+  struct Vector {
+    uint8_t byte0;
+    uint8_t byte4;
+    climate::ClimateSwingMode swing;
+  };
+  // Cool 26, fan 2 of 5, from the remote's swing button
+  static constexpr Vector VECTORS[] = {
+      {0x29, 0x00, climate::CLIMATE_SWING_OFF},      {0x29, 0x02, climate::CLIMATE_SWING_OFF},
+      {0x29, 0x06, climate::CLIMATE_SWING_OFF},      {0x69, 0x01, climate::CLIMATE_SWING_VERTICAL},
+      {0x69, 0x07, climate::CLIMATE_SWING_VERTICAL}, {0x69, 0x0B, climate::CLIMATE_SWING_VERTICAL},
+  };
+  for (const auto &vector : VECTORS) {
+    SCOPED_TRACE(vector.byte4);
+    const auto decoded = GreeClimateCodec::decode(
+        GREE_YAA1FB8, with_checksum({vector.byte0, 0x0A, 0x60, 0x50, vector.byte4, 0xC4, 0x00, 0x00}));
+    ASSERT_TRUE(decoded.has_value());
+    EXPECT_EQ(decoded->swing_mode, vector.swing);
+    EXPECT_EQ(decoded->fan_mode, climate::CLIMATE_FAN_LOW);
+  }
+}
+
+TEST(GreeYAA1FB8, AdvertisesFiveFanSpeedsAndVerticalSwingOnly) {
+  GreeClimate device;
+  device.set_model(GREE_YAA1FB8);
+  const auto traits = device.get_traits();
+  for (const auto fan : {climate::CLIMATE_FAN_AUTO, climate::CLIMATE_FAN_QUIET, climate::CLIMATE_FAN_LOW,
+                         climate::CLIMATE_FAN_MEDIUM, climate::CLIMATE_FAN_MIDDLE, climate::CLIMATE_FAN_HIGH}) {
+    EXPECT_TRUE(traits.supports_fan_mode(fan)) << static_cast<int>(fan);
+  }
+  EXPECT_TRUE(traits.supports_swing_mode(climate::CLIMATE_SWING_VERTICAL));
+  EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_HORIZONTAL));
+  EXPECT_FALSE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
+}
+
+TEST(GreeYAG1FB3, TraitsAdvertiseLowTempSixFansBothSwingAxesAndEco) {
+  GreeClimate device;
+  device.set_model(GREE_YAG1FB3);
+  const auto traits = device.get_traits();
+  EXPECT_FLOAT_EQ(traits.get_visual_min_temperature(), GREE_LOW_TEMP_MIN);
+  for (const auto fan : {climate::CLIMATE_FAN_AUTO, climate::CLIMATE_FAN_QUIET, climate::CLIMATE_FAN_LOW,
+                         climate::CLIMATE_FAN_MEDIUM, climate::CLIMATE_FAN_MIDDLE, climate::CLIMATE_FAN_HIGH}) {
+    EXPECT_TRUE(traits.supports_fan_mode(fan)) << static_cast<int>(fan);
+  }
+  EXPECT_TRUE(traits.supports_swing_mode(climate::CLIMATE_SWING_VERTICAL));
+  EXPECT_TRUE(traits.supports_swing_mode(climate::CLIMATE_SWING_HORIZONTAL));
+  EXPECT_TRUE(traits.supports_swing_mode(climate::CLIMATE_SWING_BOTH));
+  EXPECT_TRUE(traits.supports_preset(climate::CLIMATE_PRESET_NONE));
+  EXPECT_TRUE(traits.supports_preset(climate::CLIMATE_PRESET_ECO));
+}
+
+TEST(GreeYAG1FB3, EncodeFanSpeedsDryClampSwingAndEco) {
+  struct FanVector {
+    climate::ClimateFanMode fan;
+    uint8_t command_fan;
+    uint8_t second_byte6;
+  };
+  static constexpr FanVector VECTORS[] = {
+      {climate::CLIMATE_FAN_AUTO, 0x00, 0x00},   {climate::CLIMATE_FAN_QUIET, 0x10, 0x10},
+      {climate::CLIMATE_FAN_LOW, 0x20, 0x20},    {climate::CLIMATE_FAN_MEDIUM, 0x30, 0x30},
+      {climate::CLIMATE_FAN_MIDDLE, 0x30, 0x40}, {climate::CLIMATE_FAN_HIGH, 0x30, 0x50},
+  };
+  for (const auto &vector : VECTORS) {
+    const GreeClimateData data{
+        .mode = climate::CLIMATE_MODE_COOL,
+        .target_temperature = 22,
+        .fan_mode = vector.fan,
+        .swing_mode = climate::CLIMATE_SWING_BOTH,
+        .preset = climate::CLIMATE_PRESET_ECO,
+        .feature_bits = GREE_MODE_BIT_LIGHT,
+    };
+    const GreeState command = GreeClimateCodec::encode(GREE_YAG1FB3, data);
+    EXPECT_EQ(command[0], vector.command_fan | GREE_MODE_ON | GREE_MODE_COOL | 0x40);
+    EXPECT_EQ(command[4], 0x11);
+    EXPECT_EQ(command[5], 0xC0);
+    EXPECT_EQ(command[7] & GREE_ECO_BIT, GREE_ECO_BIT);
+    const GreeState second = GreeClimateCodec::encode_yaa1fb8_second(command, vector.fan);
+    EXPECT_EQ(second[6], vector.second_byte6);
+  }
+
+  // ECO bit is only set in COOL mode
+  const GreeClimateData heat_eco{
+      .mode = climate::CLIMATE_MODE_HEAT,
+      .target_temperature = 22,
+      .fan_mode = climate::CLIMATE_FAN_HIGH,
+      .swing_mode = climate::CLIMATE_SWING_OFF,
+      .preset = climate::CLIMATE_PRESET_ECO,
+      .feature_bits = GREE_MODE_BIT_LIGHT,
+  };
+  EXPECT_EQ(GreeClimateCodec::encode(GREE_YAG1FB3, heat_eco)[7] & GREE_ECO_BIT, 0);
+
+  // DRY mode forces fan step 1 in both bursts
+  GreeClimate device;
+  CapturingTransmitter transmitter;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAG1FB3);
+  device.mode = climate::CLIMATE_MODE_DRY;
+  device.target_temperature = 24;
+  device.fan_mode = climate::CLIMATE_FAN_HIGH;
+  device.swing_mode = climate::CLIMATE_SWING_OFF;
+  device.make_call().perform();
+  const GreeState expected_cmd = with_checksum({0x1A, 0x08, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
+  const GreeState expected_second = with_checksum({0x1A, 0x08, 0x20, 0x70, 0x00, 0x00, 0x10, 0x00});
+  EXPECT_EQ(transmitter.last_raw, yaa1fb8_capture(expected_cmd, expected_second, GREE_YAG1FB3));
+  // The user's fan speed stays published, so it comes back when leaving DRY
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_HIGH);
+}
+
+TEST_F(GreeYAA1FB8TransmitTest, Yag1fb3SendsLowTargetsRoundedAndClampedInTheThirdMessage) {
+  struct LowTempCase {
+    float target;
+    uint8_t expected_third_byte2;
+  };
+  static constexpr LowTempCase CASES[] = {
+      {5.0f, 0x10},   // clamped to 8 C
+      {8.0f, 0x10},   // 8 C
+      {14.6f, 0x80},  // rounded to 15 C
+      {15.4f, 0x80},  // rounded to 15 C
+      {16.0f, 0x00},  // standard range
+  };
+  this->climate_.set_ifeel_interval(120);
+  this->climate_.current_temperature = 19.6f;
+  this->climate_.mode = climate::CLIMATE_MODE_HEAT;
+  this->climate_.fan_mode = climate::CLIMATE_FAN_MIDDLE;
+  this->climate_.swing_mode = climate::CLIMATE_SWING_HORIZONTAL;
+  // Below 16 C the command carries 16 C; only the third message changes
+  const GreeState cmd = with_checksum({0x7C, 0x00, 0x20, 0x50, 0x10, 0xC4, 0x00, 0x00});
+  const GreeState second = with_checksum({0x7C, 0x00, 0x20, 0x70, 0x00, 0x00, 0x40, 0x00});
+  for (const auto &test : CASES) {
+    SCOPED_TRACE(test.target);
+    this->climate_.target_temperature = test.target;
+    this->transmit_(GREE_YAG1FB3);
+    EXPECT_EQ(this->transmitter_.last_raw, this->expected_(cmd, second, 20, test.expected_third_byte2));
+  }
+}
+
+TEST(GreeYAG1FB3, ReceiveSplitAndCombinedCaptures) {
+  // Split capture: Burst 1 (COOL, 16 C, ECO, both swing), Burst 2 (HIGH), Burst 3 (8 C)
+  GreeClimate device;
+  device.set_model(GREE_YAG1FB3);
+  GreeState cmd = with_checksum({0x79, 0x00, 0x20, 0x50, 0x11, 0xC0, 0x00, 0x00});
+  cmd[7] |= GREE_ECO_BIT;
+  const GreeState second = with_checksum({0x79, 0x00, 0x20, 0x70, 0x00, 0x00, 0x50, 0x00});
+  const GreeState third{0x00, 0x00, 0x10, 0xA0, 0x00, 0x00, 0x00, 0xA0};
+  ASSERT_TRUE(receive(device, GREE_YAG1FB3, cmd));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  EXPECT_EQ(device.swing_mode, climate::CLIMATE_SWING_BOTH);
+  ASSERT_TRUE(receive(device, GREE_YAG1FB3, second));
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_HIGH);
+  ASSERT_TRUE(receive(device, GREE_YAG1FB3, third));
+  EXPECT_FLOAT_EQ(device.target_temperature, 8.0f);
+
+  // Switching to HEAT clears ECO preset; normal fixed third frame is ignored
+  const GreeState heat_cmd = with_checksum({0x3C, 0x06, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
+  const GreeState heat_second = with_checksum({0x3C, 0x06, 0x20, 0x70, 0x00, 0x00, 0x40, 0x00});
+  ASSERT_TRUE(receive_raw(device, yaa1fb8_capture(heat_cmd, heat_second, GREE_YAG1FB3, 0x60)));  // 13 C
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  EXPECT_EQ(device.fan_mode, climate::CLIMATE_FAN_MIDDLE);
+  EXPECT_FLOAT_EQ(device.target_temperature, 13.0f);
+  EXPECT_FALSE(receive(device, GREE_YAG1FB3, {0x00, 0x00, 0x00, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
+
+  // Invalid low-temp nibble (> 8) rejected without overwriting existing state
+  EXPECT_FALSE(GreeClimateCodec::decode_fixed_followup({0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0}).has_value());
+  EXPECT_FALSE(receive(device, GREE_YAG1FB3, {0x00, 0x00, 0x90, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_FLOAT_EQ(device.target_temperature, 13.0f);
+}
+
+// On a shared receiver with a short idle, the YAG1FB3 third message for an 8 C target arrives on its own
+class GreeLowTargetThirdMessageTest : public ::testing::TestWithParam<Model> {};
+
+TEST_P(GreeLowTargetThirdMessageTest, LeavesTheClimateUnchanged) {
+  GreeClimate device;
+  device.set_model(GetParam());
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 26;
+  EXPECT_FALSE(receive(device, GetParam(), {0x00, 0x00, 0x10, 0xA0, 0x00, 0x00, 0x00, 0xA0}));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_FLOAT_EQ(device.target_temperature, 26.0f);
+}
+
+INSTANTIATE_TEST_SUITE_P(GreeFixedMessageModels, GreeLowTargetThirdMessageTest,
+                         ::testing::Values(GREE_YAA1FB8, GREE_YAW1F));
+
+TEST(GreeYAG1FB3, FahrenheitKeepsLowTempEncodingBelowSixteen) {
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAG1FB3);
+  device.set_use_fahrenheit(true);
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.fan_mode = climate::CLIMATE_FAN_AUTO;
+  device.swing_mode = climate::CLIMATE_SWING_OFF;
+
+  // Standard range (>= 16 C): Fahrenheit bit is set in byte 3
+  device.target_temperature = 22.0f;
+  device.make_call().perform();
+  const GreeState std_frame = transmitter.frame(GREE_YAG1FB3);
+  EXPECT_NE(std_frame[3] & GREE_FAHRENHEIT_BIT, 0);
+
+  // Low temp range (10 C): Burst 3 carries 0x30 without Fahrenheit clamping to 16 C
+  device.target_temperature = 10.0f;
+  device.make_call().perform();
+  const GreeState expected_cmd = with_checksum({0x0C, 0x00, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
+  const GreeState expected_second = with_checksum({0x0C, 0x00, 0x20, 0x70, 0x00, 0x00, 0x00, 0x00});
+  EXPECT_EQ(transmitter.last_raw, yaa1fb8_capture(expected_cmd, expected_second, GREE_YAG1FB3, 0x30));
+}
+
+TEST(GreeYAG1FB3, EcoPresetClearedOutsideCoolAndRememberedOnReturn) {
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAG1FB3);
+  device.mode = climate::CLIMATE_MODE_COOL;
+  device.target_temperature = 22.0f;
+  device.fan_mode = climate::CLIMATE_FAN_AUTO;
+  device.swing_mode = climate::CLIMATE_SWING_OFF;
+
+  // Enable ECO in COOL
+  device.make_call().set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+
+  // Switch to HEAT: ECO is cleared in state and remembered
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+
+  // Switch back to COOL: ECO is restored
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+
+  // Explicitly clearing ECO in COOL forgets it
+  device.make_call().set_preset(climate::CLIMATE_PRESET_NONE).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+
+  // RX COOL + NONE clears remembered ECO too
+  GreeClimate rx_device;
+  rx_device.set_model(GREE_YAG1FB3);
+  GreeState eco_cmd = with_checksum({0x09, 0x06, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00});
+  eco_cmd[7] |= GREE_ECO_BIT;
+  ASSERT_TRUE(receive(rx_device, GREE_YAG1FB3, eco_cmd));
+  EXPECT_EQ(rx_device.preset, climate::CLIMATE_PRESET_ECO);
+  ASSERT_TRUE(receive(rx_device, GREE_YAG1FB3, with_checksum({0x09, 0x06, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00})));
+  EXPECT_EQ(rx_device.preset, climate::CLIMATE_PRESET_NONE);
+  rx_device.set_transmitter(&transmitter);
+  rx_device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  rx_device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(rx_device.preset, climate::CLIMATE_PRESET_NONE);
+
+  // Explicit ECO in a combined mode+preset call switching out of COOL normalizes to NONE and remembers ECO
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[7] & GREE_ECO_BIT, 0);
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+
+  // Explicit ECO while already outside COOL publishes NONE and omits the ECO bit, but is remembered
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_preset(climate::CLIMATE_PRESET_NONE).perform();
+  device.make_call().set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[7] & GREE_ECO_BIT, 0);
+  // ... and applied on the next switch to COOL
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  EXPECT_EQ(transmitter.frame(GREE_YAG1FB3)[7] & GREE_ECO_BIT, GREE_ECO_BIT);
+
+  // Explicit NONE while outside COOL clears remembered ECO so returning to COOL stays NONE
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_preset(climate::CLIMATE_PRESET_ECO).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  device.make_call().set_preset(climate::CLIMATE_PRESET_NONE).perform();
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+}
+
+TEST(GreeYAG1FB3, RestoredEcoIsKeptInCoolAndRememberedOutsideIt) {
+  if (global_preferences != nullptr)
+    global_preferences->reset();
+  CapturingTransmitter transmitter;
+  GreeClimate saved;
+  saved.set_transmitter(&transmitter);
+  saved.set_model(GREE_YAG1FB3);
+  static_cast<Component &>(saved).setup();
+  saved.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_preset(climate::CLIMATE_PRESET_ECO).perform();
+
+  // A device booting with the saved COOL + ECO state keeps ECO as the user's choice for COOL
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAG1FB3);
+  static_cast<Component &>(device).setup();
+  ASSERT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  // A HEAT state received from the remote keeps the choice for COOL
+  ASSERT_TRUE(receive(device, GREE_YAG1FB3, with_checksum({0x0C, 0x06, 0x20, 0x50, 0x00, 0xC0, 0x00, 0x00})));
+  ASSERT_EQ(device.mode, climate::CLIMATE_MODE_HEAT);
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  device.make_call().set_target_temperature(23.0f).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+  device.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_NONE);
+  device.make_call().set_mode(climate::CLIMATE_MODE_COOL).perform();
+  EXPECT_EQ(device.preset, climate::CLIMATE_PRESET_ECO);
+}
+
+// YAA1FB8 builds without YAG1FB3 accept any low target step in the third message; a YAG1FB3 climate in the same
+// build must not change that.
+TEST(GreeYAA1FB8, CombinedCaptureAcceptsAnyThirdMessageStepInEveryBuild) {
+  GreeClimate device;
+  device.set_model(GREE_YAA1FB8);
+  device.mode = climate::CLIMATE_MODE_OFF;
+  EXPECT_TRUE(
+      receive_raw(device, yaa1fb8_capture({0x39, 0x0A, 0x60, 0x50, 0x02, 0xC4, 0x00, 0x90},
+                                          {0x39, 0x0A, 0x60, 0x70, 0x00, 0x00, 0x40, 0x10}, GREE_YAA1FB8, 0x90)));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_EQ(device.target_temperature, 26);
+}
+
+// DRY frames carry fan step 1; the fan speed chosen before is kept, as transmit_state() keeps it
+TEST(GreeYAG1FB3, ReceivedDryKeepsTheChosenFanSpeed) {
+  const GreeClimateData dry{
+      .mode = climate::CLIMATE_MODE_DRY, .target_temperature = 24, .fan_mode = climate::CLIMATE_FAN_QUIET};
+  const GreeState cmd = GreeClimateCodec::encode(GREE_YAG1FB3, dry);
+  const GreeState second = GreeClimateCodec::encode_yaa1fb8_second(cmd, climate::CLIMATE_FAN_QUIET);
+
+  GreeClimate split;
+  split.set_model(GREE_YAG1FB3);
+  split.mode = climate::CLIMATE_MODE_COOL;
+  split.fan_mode = climate::CLIMATE_FAN_HIGH;
+  ASSERT_TRUE(receive(split, GREE_YAG1FB3, cmd));
+  ASSERT_TRUE(receive(split, GREE_YAG1FB3, second));
+  EXPECT_EQ(split.mode, climate::CLIMATE_MODE_DRY);
+  EXPECT_EQ(split.fan_mode, climate::CLIMATE_FAN_HIGH);
+
+  GreeClimate combined;
+  combined.set_model(GREE_YAG1FB3);
+  combined.mode = climate::CLIMATE_MODE_COOL;
+  combined.fan_mode = climate::CLIMATE_FAN_HIGH;
+  ASSERT_TRUE(receive_raw(combined, yaa1fb8_capture(cmd, second, GREE_YAG1FB3)));
+  EXPECT_EQ(combined.mode, climate::CLIMATE_MODE_DRY);
+  EXPECT_EQ(combined.fan_mode, climate::CLIMATE_FAN_HIGH);
+
+  // A power-off frame that keeps the DRY mode bits keeps the fan speed too
+  GreeState off_cmd = cmd;
+  off_cmd[0] &= ~GREE_MODE_ON;
+  off_cmd = with_checksum(off_cmd);
+  ASSERT_TRUE(receive(split, GREE_YAG1FB3, off_cmd));
+  ASSERT_TRUE(
+      receive(split, GREE_YAG1FB3, GreeClimateCodec::encode_yaa1fb8_second(off_cmd, climate::CLIMATE_FAN_QUIET)));
+  EXPECT_EQ(split.mode, climate::CLIMATE_MODE_OFF);
+  EXPECT_EQ(split.fan_mode, climate::CLIMATE_FAN_HIGH);
 }
 
 }  // namespace esphome::gree::testing

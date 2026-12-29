@@ -56,7 +56,6 @@ class PCM1863 final : public audio_adc::AudioAdc, public Component, public i2c::
   bool configure_input_();
 
   float mic_gain_{0};
-  bool setup_complete_{false};
   PCM1863BitsPerSample bits_per_sample_{PCM1863_BITS_PER_SAMPLE_24};
   PCM1863Input input_{PCM1863_INPUT_VIN1};
 };

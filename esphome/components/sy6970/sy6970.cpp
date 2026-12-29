@@ -1,25 +1,19 @@
 #include "sy6970.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::sy6970 {
 
 ESPHOME_LOG_TAG(TAG, "sy6970");
 
-static const LogString *i2c_watchdog_timeout_to_string(I2CWatchdogTimeout timeout) {
-  switch (timeout) {
-    case I2C_WATCHDOG_DISABLED:
-      return LOG_STR("Disabled");
-    case I2C_WATCHDOG_40S:
-      return LOG_STR("40s");
-    case I2C_WATCHDOG_80S:
-      return LOG_STR("80s");
-    case I2C_WATCHDOG_160S:
-      return LOG_STR("160s");
-    default:
-      return LOG_STR("Unknown");
-  }
-}
+// Indexed by I2CWatchdogTimeout
+PROGMEM_STRING_TABLE(I2CWatchdogTimeoutStrings, "Disabled", "40s", "80s", "160s", "Unknown");
+
+// REG14 PN[5:3]: 001 on the SY6970, 000 on the register-compatible TI BQ25896
+static constexpr uint8_t PART_NUMBER_MASK = 0x38;
+static constexpr uint8_t PART_NUMBER_SY6970 = 0x08;
+static constexpr uint8_t PART_NUMBER_BQ25896 = 0x00;
 
 static constexpr uint32_t I2C_WATCHDOG_KICK_INTERVAL_ID = 0;
 // Well under the 40 s default, so a failed kick or a timeout the chip did not accept still leaves margin
@@ -27,7 +21,6 @@ static constexpr uint32_t I2C_WATCHDOG_KICK_INTERVAL_MS = 10000;
 
 bool SY6970Component::read_all_registers_() {
   // Read all registers from 0x00 to 0x14 in one transaction (21 bytes)
-  // This includes unused registers 0x0F, 0x10 for performance
   if (!this->read_bytes(SY6970_REG_INPUT_CURRENT_LIMIT, this->data_.registers, 21)) {
     ESP_LOGW(TAG, "Failed to read registers 0x00-0x14");
     return false;
@@ -59,14 +52,14 @@ void SY6970Component::setup() {
   if (!this->setup_check(this->read_byte(SY6970_REG_DEVICE_ID, &reg_value)))
     return;
 
-  uint8_t chip_id = reg_value & 0x03;
-  if (chip_id != 0x00) {
-    ESP_LOGW(TAG, "Unexpected chip ID: 0x%02X (expected 0x00)", chip_id);
+  const uint8_t part = reg_value & PART_NUMBER_MASK;
+  if (part != PART_NUMBER_SY6970 && part != PART_NUMBER_BQ25896) {
+    ESP_LOGW(TAG, "Unexpected part information: 0x%02X", reg_value);
   }
 
   // Service the watchdog first, so the settings below are not reverted while they are written
   ESP_LOGV(TAG, "Setting I2C watchdog timeout to %s",
-           LOG_STR_ARG(i2c_watchdog_timeout_to_string(this->i2c_watchdog_timeout_)));
+           LOG_STR_ARG(I2CWatchdogTimeoutStrings::get_log_str(this->i2c_watchdog_timeout_)));
   this->set_i2c_watchdog_timeout(this->i2c_watchdog_timeout_);
 
   // Apply configuration options (all have defaults now)
@@ -107,7 +100,7 @@ void SY6970Component::dump_config() {
                 "  I2C Watchdog Timeout: %s",
                 ONOFF(this->led_enabled_), this->input_current_limit_, this->charge_voltage_, this->charge_current_,
                 this->precharge_current_, ONOFF(this->charge_enabled_), ONOFF(this->enable_adc_),
-                LOG_STR_ARG(i2c_watchdog_timeout_to_string(this->i2c_watchdog_timeout_)));
+                LOG_STR_ARG(I2CWatchdogTimeoutStrings::get_log_str(this->i2c_watchdog_timeout_)));
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 }
@@ -224,7 +217,8 @@ void SY6970Component::set_i2c_watchdog_timeout(I2CWatchdogTimeout timeout) {
   // REG07 bits 5:4 (WATCHDOG[1:0])
   bool written = this->update_register_(SY6970_REG_TIMER_CONTROL, 0x30, static_cast<uint8_t>(timeout) << 4);
   if (!written) {
-    ESP_LOGW(TAG, "Failed to set I2C watchdog timeout to %s", LOG_STR_ARG(i2c_watchdog_timeout_to_string(timeout)));
+    ESP_LOGW(TAG, "Failed to set I2C watchdog timeout to %s",
+             LOG_STR_ARG(I2CWatchdogTimeoutStrings::get_log_str(timeout)));
   }
 
   if (timeout == I2C_WATCHDOG_DISABLED && written) {

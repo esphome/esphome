@@ -8,14 +8,7 @@ from esphome.const import (
     CONF_SIZE,
     CONF_TEMPERATURE,
     CONF_VOLTAGE,
-    DEVICE_CLASS_BATTERY,
-    DEVICE_CLASS_TEMPERATURE,
-    DEVICE_CLASS_VOLTAGE,
     ENTITY_CATEGORY_DIAGNOSTIC,
-    STATE_CLASS_MEASUREMENT,
-    UNIT_CELSIUS,
-    UNIT_PERCENT,
-    UNIT_VOLT,
 )
 from esphome.types import ConfigType
 
@@ -39,24 +32,18 @@ CONFIG_SCHEMA = (
                 BATTERY_VOLTAGE_OPTIONS, upper=True
             ),
             cv.Optional(CONF_BATTERY_VOLTAGE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_VOLT,
+                kind=sensor.VOLTAGE,
                 accuracy_decimals=3,
-                device_class=DEVICE_CLASS_VOLTAGE,
-                state_class=STATE_CLASS_MEASUREMENT,
                 entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
             ),
             cv.Optional(CONF_BATTERY_LEVEL): sensor.sensor_schema(
-                unit_of_measurement=UNIT_PERCENT,
+                kind=sensor.BATTERY,
                 accuracy_decimals=3,
-                device_class=DEVICE_CLASS_BATTERY,
-                state_class=STATE_CLASS_MEASUREMENT,
                 entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
             ),
             cv.Optional(CONF_TEMPERATURE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_CELSIUS,
+                kind=sensor.TEMPERATURE,
                 accuracy_decimals=2,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                state_class=STATE_CLASS_MEASUREMENT,
                 entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
             ).extend(
                 {
@@ -75,10 +62,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_pack_size(config.get(CONF_SIZE)))
     cg.add(var.set_pack_voltage(BATTERY_VOLTAGE_OPTIONS[config[CONF_VOLTAGE]]))
 
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_BATTERY_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_BATTERY_LEVEL, var.set_battery_remaining_sensor)
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.each(CONF_BATTERY_VOLTAGE, CONF_BATTERY_LEVEL)
 
-    if await sensors(CONF_TEMPERATURE, var.set_temperature_sensor):
+    if await sensors(CONF_TEMPERATURE):
         b_constant = config[CONF_TEMPERATURE][CONF_B_CONSTANT]
         cg.add(var.set_thermistor_b_constant(b_constant))

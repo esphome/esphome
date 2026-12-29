@@ -28,16 +28,13 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=1200,
     require_tx=True,
     require_rx=True,
-    data_bits=8,
-    parity="EVEN",
-    stop_bits=1,
+    framing=uart.Framing.F_8E1,
 )
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await cover.new_cover(config)
-    await cg.register_component(var, config)
-    await uart.register_uart_device(var, config)
+    var = await uart.new_uart_component(config)
+    await cover.register_cover(var, config)
 
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))

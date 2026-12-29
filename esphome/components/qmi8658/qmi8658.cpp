@@ -73,10 +73,8 @@ void QMI8658Component::dump_config() {
   if (this->is_failed())
     return;
 
-  ESP_LOGCONFIG(TAG, "  Accel range : %s",
-                LOG_STR_ARG(AccelRangeStrings::get_log_str(this->accel_range_ >> 4, AccelRangeStrings::LAST_INDEX)));
-  ESP_LOGCONFIG(TAG, "  Gyro  range : %s",
-                LOG_STR_ARG(GyroRangeStrings::get_log_str(this->gyro_range_ >> 4, GyroRangeStrings::LAST_INDEX)));
+  ESP_LOGCONFIG(TAG, "  Accel range : %s", LOG_STR_ARG(AccelRangeStrings::get_log_str(this->accel_range_ >> 4)));
+  ESP_LOGCONFIG(TAG, "  Gyro  range : %s", LOG_STR_ARG(GyroRangeStrings::get_log_str(this->gyro_range_ >> 4)));
   MotionComponent::dump_config();
 }
 
@@ -110,11 +108,13 @@ bool QMI8658Component::update_data(motion::MotionData &data) {
   data.angular_rate[motion::Y_AXIS] = raw_y * scale;
   data.angular_rate[motion::Z_AXIS] = raw_z * scale;
 
-  if (this->temperature_callback_.empty())
+#ifdef USE_MOTION_TEMPERATURE_PUBLISHER
+  if (this->temperature_publisher_ == nullptr)
     return true;
   // Temperature: signed 16-bit, °C = raw / 256
   int16_t raw_t = encode_value_le<int16_t>(&raw_data[TEMP_OFFS]);
-  this->temperature_callback_.call(raw_t / 256.0f);
+  this->temperature_publisher_(raw_t / 256.0f);
+#endif
   return true;
 }
 

@@ -307,7 +307,7 @@ def test_all_predefined_models(
                     pins.extend(pin_value)
                 else:
                     pins.append(pin_value)
-        choose_variant_with_pins(pins)
+        choose_variant_with_pins(pins, model.get_default("variants", None))
 
         # Add required fields that don't have defaults
         if (

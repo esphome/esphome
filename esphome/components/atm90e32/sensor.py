@@ -11,42 +11,18 @@ from esphome.const import (
     CONF_FREQUENCY,
     CONF_ID,
     CONF_LINE_FREQUENCY,
-    CONF_PHASE_A,
     CONF_PHASE_ANGLE,
-    CONF_PHASE_B,
-    CONF_PHASE_C,
     CONF_POWER,
     CONF_POWER_FACTOR,
     CONF_REACTIVE_POWER,
     CONF_REVERSE_ACTIVE_ENERGY,
     CONF_VOLTAGE,
-    DEVICE_CLASS_APPARENT_POWER,
-    DEVICE_CLASS_CURRENT,
-    DEVICE_CLASS_ENERGY,
-    DEVICE_CLASS_FREQUENCY,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_POWER_FACTOR,
-    DEVICE_CLASS_REACTIVE_POWER,
-    DEVICE_CLASS_TEMPERATURE,
-    DEVICE_CLASS_VOLTAGE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     ICON_CURRENT_AC,
-    ICON_LIGHTBULB,
-    STATE_CLASS_MEASUREMENT,
-    STATE_CLASS_TOTAL_INCREASING,
-    UNIT_AMPERE,
-    UNIT_CELSIUS,
-    UNIT_DEGREES,
-    UNIT_HERTZ,
-    UNIT_VOLT,
-    UNIT_VOLT_AMPS,
-    UNIT_VOLT_AMPS_REACTIVE,
-    UNIT_WATT,
-    UNIT_WATT_HOURS,
 )
 from esphome.types import ConfigType
 
-from . import atm90e32_ns
+from . import PHASES, atm90e32_ns
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,69 +81,37 @@ ATM90E32Component = atm90e32_ns.class_(
 ATM90E32_PHASE_SCHEMA = cv.Schema(
     {
         cv.Optional(CONF_VOLTAGE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_VOLT,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_VOLTAGE,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.VOLTAGE, accuracy_decimals=2
         ),
         cv.Optional(CONF_CURRENT): sensor.sensor_schema(
-            unit_of_measurement=UNIT_AMPERE,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_CURRENT,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.CURRENT, accuracy_decimals=2
         ),
         cv.Optional(CONF_POWER): sensor.sensor_schema(
-            unit_of_measurement=UNIT_WATT,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_POWER,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.POWER, accuracy_decimals=2
         ),
         cv.Optional(CONF_REACTIVE_POWER): sensor.sensor_schema(
-            unit_of_measurement=UNIT_VOLT_AMPS_REACTIVE,
-            icon=ICON_LIGHTBULB,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_REACTIVE_POWER,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.REACTIVE_POWER, accuracy_decimals=2
         ),
         cv.Optional(CONF_APPARENT_POWER): sensor.sensor_schema(
-            unit_of_measurement=UNIT_VOLT_AMPS,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_APPARENT_POWER,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.APPARENT_POWER, accuracy_decimals=2
         ),
         cv.Optional(CONF_POWER_FACTOR): sensor.sensor_schema(
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_POWER_FACTOR,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.POWER_FACTOR, accuracy_decimals=2
         ),
         cv.Optional(CONF_FORWARD_ACTIVE_ENERGY): sensor.sensor_schema(
-            unit_of_measurement=UNIT_WATT_HOURS,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_ENERGY,
-            state_class=STATE_CLASS_TOTAL_INCREASING,
+            kind=sensor.ENERGY_WH, accuracy_decimals=2
         ),
         cv.Optional(CONF_REVERSE_ACTIVE_ENERGY): sensor.sensor_schema(
-            unit_of_measurement=UNIT_WATT_HOURS,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_ENERGY,
-            state_class=STATE_CLASS_TOTAL_INCREASING,
+            kind=sensor.ENERGY_WH, accuracy_decimals=2
         ),
         cv.Optional(CONF_PHASE_ANGLE): sensor.sensor_schema(
-            unit_of_measurement=UNIT_DEGREES,
-            accuracy_decimals=2,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.ANGLE, accuracy_decimals=2
         ),
         cv.Optional(CONF_HARMONIC_POWER): sensor.sensor_schema(
-            unit_of_measurement=UNIT_WATT,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_POWER,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.POWER, accuracy_decimals=2
         ),
         cv.Optional(CONF_PEAK_CURRENT): sensor.sensor_schema(
-            unit_of_measurement=UNIT_AMPERE,
-            accuracy_decimals=2,
-            device_class=DEVICE_CLASS_CURRENT,
-            state_class=STATE_CLASS_MEASUREMENT,
+            kind=sensor.CURRENT, accuracy_decimals=2
         ),
         cv.Optional(CONF_GAIN_VOLTAGE, default=7305): cv.uint16_t,
         cv.Optional(CONF_GAIN_CT, default=27961): cv.uint16_t,
@@ -293,11 +237,7 @@ def _validate_thresholds(config: ConfigType) -> ConfigType:
         # A legacy config without current_peak keeps the fixed OITH register value.
         if gain_key == CONF_GAIN_CT and not explicit[CONF_CURRENT_PEAK]:
             continue
-        gains = {
-            config[phase][gain_key]
-            for phase in (CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C)
-            if phase in config
-        }
+        gains = {config[phase][gain_key] for phase in PHASES if phase in config}
         if not gains or 0 in gains:
             if not any(explicit.values()):
                 continue
@@ -333,22 +273,12 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(ATM90E32Component),
-            cv.Optional(CONF_PHASE_A): ATM90E32_PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_B): ATM90E32_PHASE_SCHEMA,
-            cv.Optional(CONF_PHASE_C): ATM90E32_PHASE_SCHEMA,
+            **cv.indexed_keys(PHASES, ATM90E32_PHASE_SCHEMA),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
-                unit_of_measurement=UNIT_HERTZ,
-                icon=ICON_CURRENT_AC,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_FREQUENCY,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=1
             ),
             cv.Optional(CONF_CHIP_TEMPERATURE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_CELSIUS,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_TEMPERATURE,
-                state_class=STATE_CLASS_MEASUREMENT,
-                entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+                kind=sensor.TEMPERATURE, entity_category=ENTITY_CATEGORY_DIAGNOSTIC
             ),
             cv.Required(CONF_LINE_FREQUENCY): cv.enum(LINE_FREQS, upper=True),
             cv.Optional(CONF_CURRENT_PHASES, default="3"): cv.enum(
@@ -368,12 +298,10 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
+    var = await spi.new_spi_component(config)
     cg.add(var.set_instance_id(str(config[CONF_ID])))
-    await cg.register_component(var, config)
-    await spi.register_spi_device(var, config)
 
-    for i, phase in enumerate([CONF_PHASE_A, CONF_PHASE_B, CONF_PHASE_C]):
+    for i, phase in enumerate(PHASES):
         if phase not in config:
             continue
         conf = config[phase]
@@ -383,42 +311,22 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_current_offset(i, conf[CONF_OFFSET_CURRENT]))
         cg.add(var.set_active_power_offset(i, conf[CONF_OFFSET_ACTIVE_POWER]))
         cg.add(var.set_reactive_power_offset(i, conf[CONF_OFFSET_REACTIVE_POWER]))
-        if voltage_config := conf.get(CONF_VOLTAGE):
-            sens = await sensor.new_sensor(voltage_config)
-            cg.add(var.set_voltage_sensor(i, sens))
-        if current_config := conf.get(CONF_CURRENT):
-            sens = await sensor.new_sensor(current_config)
-            cg.add(var.set_current_sensor(i, sens))
-        if power_config := conf.get(CONF_POWER):
-            sens = await sensor.new_sensor(power_config)
-            cg.add(var.set_power_sensor(i, sens))
-        if reactive_power_config := conf.get(CONF_REACTIVE_POWER):
-            sens = await sensor.new_sensor(reactive_power_config)
-            cg.add(var.set_reactive_power_sensor(i, sens))
-        if apparent_power_config := conf.get(CONF_APPARENT_POWER):
-            sens = await sensor.new_sensor(apparent_power_config)
-            cg.add(var.set_apparent_power_sensor(i, sens))
-        if power_factor_config := conf.get(CONF_POWER_FACTOR):
-            sens = await sensor.new_sensor(power_factor_config)
-            cg.add(var.set_power_factor_sensor(i, sens))
-        if forward_active_energy_config := conf.get(CONF_FORWARD_ACTIVE_ENERGY):
-            sens = await sensor.new_sensor(forward_active_energy_config)
-            cg.add(var.set_forward_active_energy_sensor(i, sens))
-        if reverse_active_energy_config := conf.get(CONF_REVERSE_ACTIVE_ENERGY):
-            sens = await sensor.new_sensor(reverse_active_energy_config)
-            cg.add(var.set_reverse_active_energy_sensor(i, sens))
-        if phase_angle_config := conf.get(CONF_PHASE_ANGLE):
-            sens = await sensor.new_sensor(phase_angle_config)
-            cg.add(var.set_phase_angle_sensor(i, sens))
-        if harmonic_active_power_config := conf.get(CONF_HARMONIC_POWER):
-            sens = await sensor.new_sensor(harmonic_active_power_config)
-            cg.add(var.set_harmonic_active_power_sensor(i, sens))
-        if peak_current_config := conf.get(CONF_PEAK_CURRENT):
-            sens = await sensor.new_sensor(peak_current_config)
-            cg.add(var.set_peak_current_sensor(i, sens))
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_FREQUENCY, var.set_freq_sensor)
-    await sensors(CONF_CHIP_TEMPERATURE, var.set_chip_temperature_sensor)
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.indexed(
+        PHASES,
+        CONF_VOLTAGE,
+        CONF_CURRENT,
+        CONF_POWER,
+        CONF_REACTIVE_POWER,
+        CONF_APPARENT_POWER,
+        CONF_POWER_FACTOR,
+        CONF_FORWARD_ACTIVE_ENERGY,
+        CONF_REVERSE_ACTIVE_ENERGY,
+        CONF_PHASE_ANGLE,
+        CONF_HARMONIC_POWER,
+        CONF_PEAK_CURRENT,
+    )
+    await sensors.each(CONF_FREQUENCY, CONF_CHIP_TEMPERATURE)
     cg.add(var.set_line_freq(config[CONF_LINE_FREQUENCY]))
     cg.add(var.set_current_phases(config[CONF_CURRENT_PHASES]))
     cg.add(var.set_pga_gain(config[CONF_GAIN_PGA]))

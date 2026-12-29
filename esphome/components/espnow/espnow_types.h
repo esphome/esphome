@@ -20,6 +20,13 @@ extern "C" {
 
 namespace esphome::espnow {
 
+// PHY rate of frames sent to a peer; the LR rates need long_range on both ends
+enum class ESPNowDataRate : uint8_t {
+  ESPNOW_DATA_RATE_1M = 0,
+  ESPNOW_DATA_RATE_LR_500K,
+  ESPNOW_DATA_RATE_LR_250K,
+};
+
 struct WifiPacketRxControl {
   int8_t rssi;         // Received Signal Strength Indicator (RSSI) of packet, unit: dBm
   uint32_t timestamp;  // Timestamp in microseconds when the packet was received, precise only if modem sleep or

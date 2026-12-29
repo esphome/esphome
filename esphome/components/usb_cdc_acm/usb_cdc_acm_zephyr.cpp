@@ -144,8 +144,8 @@ void USBCDCACMInstance::loop() {
       ESP_LOGV(TAG, "Line state device %s: DTR=%d, RTS=%d", this->uart_dev_->name, dtr, rts);
       this->dtr_ = dtr;
       this->rts_ = rts;
-      if (this->line_state_callback_ != nullptr) {
-        this->line_state_callback_(dtr, rts);
+      if (this->line_state_callback_.fn_ != nullptr) {
+        this->line_state_callback_.call(dtr, rts);
       }
     }
   }
@@ -232,6 +232,17 @@ uart::UARTFlushResult USBCDCACMInstance::flush() {
     delay(1);
   }
 }
+
+size_t USBCDCACMInstance::available_for_write() {
+  // write_array() drops everything while the device is not ready
+  if (!device_is_ready(this->uart_dev_)) {
+    return 0;
+  }
+  // write_array() is the only writer, so the space can only grow before it runs
+  return ring_buf_space_get(&this->tx_ringbuf_);
+}
+
+bool USBCDCACMInstance::is_connected() { return this->dtr_; }
 
 void USBCDCACMInstance::write_array(const uint8_t *data, size_t len) {
   if (!device_is_ready(this->uart_dev_)) {

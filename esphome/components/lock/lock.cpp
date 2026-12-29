@@ -13,9 +13,7 @@ ESPHOME_LOG_TAG(TAG, "lock");
 PROGMEM_STRING_TABLE(LockStateStrings, "UNKNOWN", "LOCKED", "UNLOCKED", "JAMMED", "LOCKING", "UNLOCKING", "OPENING",
                      "OPEN");
 
-const LogString *lock_state_to_string(LockState state) {
-  return LockStateStrings::get_log_str(static_cast<uint8_t>(state), 0);
-}
+const LogString *lock_state_to_string(LockState state) { return LockStateStrings::get_log_str(state, 0); }
 
 Lock::Lock() : state(LOCK_STATE_NONE) {}
 LockCall Lock::make_call() { return LockCall(this); }
@@ -41,7 +39,6 @@ void Lock::publish_state(LockState state) {
     return;
 
   this->state = state;
-  this->rtc_.save(&this->state);
   ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(lock_state_to_string(state)));
   this->state_callback_.call(state);
 #if defined(USE_LOCK) && defined(USE_CONTROLLER_REGISTRY)
