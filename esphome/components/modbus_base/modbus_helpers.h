@@ -123,14 +123,15 @@ enum class Take : uint8_t {
   TAKE_FRAME,
 };
 
-/// Length of the frame at the start of frame whose CRC checks last, from MIN_FRAME_SIZE up to size (at most
-/// MAX_FRAME_SIZE). 0 if none.
-uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size);
+/// Length of the frame at the start of frame whose CRC checks, from MIN_FRAME_SIZE up to size (at most
+/// MAX_FRAME_SIZE): the first match that a whole frame follows, else, once settled, the last match. 0 if none.
+uint16_t find_frame_end_by_crc(const uint8_t *frame, size_t size, bool settled);
 
 /// Finds the RTU frame at the start of frame. A known length comes from server_frame_length() or
-/// client_frame_length(). Without one, it waits for a quiet line (idle) or a full buffer, then takes the last
-/// length whose CRC checks: a CRC that ends in 0x00 also checks one byte early. BAD when no CRC checks by then, or
-/// the CRC fails at the known length. *frame_length is set for FRAME.
+/// client_frame_length(). Without one, it ends at the first length whose CRC checks and that a whole frame follows;
+/// failing that, it waits for a quiet line (idle) or a full buffer and takes the last length whose CRC checks, since
+/// a CRC that ends in 0x00 also checks one byte early. BAD when no CRC checks by then, or the CRC fails at the known
+/// length. *frame_length is set for FRAME.
 /// Always inlined: with two callers a call still costs more flash than the body.
 ESPHOME_ALWAYS_INLINE inline Take take_rtu_frame(const uint8_t *frame, size_t size, uint16_t length, bool idle,
                                                  uint16_t *frame_length) {
@@ -138,11 +139,10 @@ ESPHOME_ALWAYS_INLINE inline Take take_rtu_frame(const uint8_t *frame, size_t si
   if (size < 2)
     return Take::TAKE_NEED_MORE;
   if (is_function_code_unknown_length(frame[1])) {
-    if (!idle && size < MAX_FRAME_SIZE)
-      return Take::TAKE_NEED_MORE;
-    length = find_frame_end_by_crc(frame, size);
+    const bool settled = idle || size >= MAX_FRAME_SIZE;
+    length = find_frame_end_by_crc(frame, size, settled);
     if (length == 0)
-      return Take::TAKE_BAD;
+      return settled ? Take::TAKE_BAD : Take::TAKE_NEED_MORE;
     *frame_length = length;
     return Take::TAKE_FRAME;
   }

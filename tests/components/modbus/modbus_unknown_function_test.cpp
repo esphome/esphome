@@ -219,13 +219,14 @@ TEST(ModbusUnknownFunction, ClientFindsResponseEnd) {
       // The CRC moves off 0 at the next frame's address and does not check again at its end, so the frame from
       // device 3 is parsed on its own (and is unexpected, so it is only logged).
       {"another frame glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x03, OTHER_DEVICE)), {}, {}, {REPLY}},
-      // Known limit: a 0x00 behind a frame keeps the CRC at 0, so stray zeros before the quiet line are taken in, as
-      // is the address of a broadcast right behind the frame.
+      // Known limit: a 0x00 behind a frame keeps the CRC at 0, so stray zeros before the quiet line are taken in.
       {"one zero glued on", join(rtu_frame(0x02, REPLY), ZERO), {}, {}, {REPLY_AND_CRC_LOW}},
       {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), {}, {}, {REPLY_AND_CRC}},
       {"two zeros before the quiet line", rtu_frame(0x02, REPLY), TWO_ZEROS, {}, {REPLY_AND_CRC}},
-      {"broadcast glued on",
-       join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)),
+      // The address of a broadcast keeps the CRC at 0 too, but the whole broadcast behind it ends the frame there.
+      {"broadcast glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)), {}, {}, {REPLY}},
+      {"broadcast after a stray zero",
+       join(join(rtu_frame(0x02, REPLY), ZERO), rtu_frame(0x00, BROADCAST_WRITE)),
        {},
        {},
        {REPLY_AND_CRC_LOW}},

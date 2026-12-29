@@ -866,10 +866,27 @@ TEST(ModbusFindFrameEndByCrc, LastMatch) {
   // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0 and a byte that moves it off: it checks after
   // 7, 8 and 9 bytes.
   const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00, 0x03};
-  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame)), 9);
-  EXPECT_EQ(find_frame_end_by_crc(frame, 7), 7);
-  EXPECT_EQ(find_frame_end_by_crc(frame, 6), 0);  // the CRC is not in yet
-  EXPECT_EQ(find_frame_end_by_crc(frame, 3), 0);  // shorter than the shortest frame
+  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame), true), 9);
+  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame), false), 0);  // no whole frame follows, so not settled yet
+  EXPECT_EQ(find_frame_end_by_crc(frame, 7, true), 7);
+  EXPECT_EQ(find_frame_end_by_crc(frame, 6, true), 0);  // the CRC is not in yet
+  EXPECT_EQ(find_frame_end_by_crc(frame, 3, true), 0);  // shorter than the shortest frame
+}
+
+TEST(ModbusFindFrameEndByCrc, FirstMatchThatAFrameFollows) {
+  // The same frame, then the broadcast write 00 06 00 01 00 05 19 D8: its 0x00 address keeps the CRC at 0 too.
+  const uint8_t broadcast[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00,
+                               0x06, 0x00, 0x01, 0x00, 0x05, 0x19, 0xD8};
+  // 02 49 02 AA 51 with CRC 55 00 checks one byte early, then a stray 0x00 and the read 02 03 00 10 00 01 85 FC.
+  const uint8_t zero_crc_then_read[] = {0x02, 0x49, 0x02, 0xAA, 0x51, 0x55, 0x00, 0x00,
+                                        0x02, 0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xFC};
+  for (const bool settled : {false, true}) {
+    EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast), settled), 7);
+    EXPECT_EQ(find_frame_end_by_crc(zero_crc_then_read, sizeof(zero_crc_then_read), settled), 8);
+  }
+  // The last byte of the broadcast still to come: its 0x00 is taken in once settled.
+  EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast) - 1, false), 0);
+  EXPECT_EQ(find_frame_end_by_crc(broadcast, sizeof(broadcast) - 1, true), 8);
 }
 
 // --- take_rtu_frame ---------------------------------------------------------
@@ -889,6 +906,11 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
   // With the data 00 10 the CRC is 50 00: it ends in 0x00, so it already checks one byte before the end.
   // Then a byte of the next frame.
   const uint8_t zero_crc[] = {0x01, 0x41, 0x00, 0x10, 0x50, 0x00, 0x03};
+  // The unknown frame, then the broadcast write 00 06 00 01 00 05 19 D8, or the read 02 03 00 10 00 01 85 FC.
+  const uint8_t then_broadcast[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00,
+                                    0x06, 0x00, 0x01, 0x00, 0x05, 0x19, 0xD8};
+  const uint8_t then_read[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x02,
+                               0x03, 0x00, 0x10, 0x00, 0x01, 0x85, 0xFC};
   // Function 0x41 followed by zeros: the CRC checks at no length up to MAX_FRAME_SIZE.
   uint8_t no_crc[MAX_FRAME_SIZE] = {0x01, 0x41};
   // The length the hub passes for what a server sends, and the one the server role passes for what a client sends.
@@ -928,6 +950,12 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
       {zero_crc, 5, SERVER, IDLE, Take::TAKE_FRAME, 5},
       {zero_crc, 6, SERVER, IDLE, Take::TAKE_FRAME, 6},
       {zero_crc, sizeof(zero_crc), SERVER, IDLE, Take::TAKE_FRAME, 6},
+      {then_broadcast, sizeof(then_broadcast), CLIENT, BUSY, Take::TAKE_FRAME, 7},  // a whole frame follows
+      {then_broadcast, sizeof(then_broadcast), CLIENT, IDLE, Take::TAKE_FRAME, 7},
+      {then_broadcast, sizeof(then_broadcast), SERVER, IDLE, Take::TAKE_FRAME, 7},
+      {then_broadcast, sizeof(then_broadcast) - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
+      {then_read, sizeof(then_read), CLIENT, BUSY, Take::TAKE_FRAME, 7},
+      {then_read, sizeof(then_read) - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
       {no_crc, MAX_FRAME_SIZE - 1, CLIENT, BUSY, Take::TAKE_NEED_MORE, 0},
       {no_crc, MAX_FRAME_SIZE, CLIENT, BUSY, Take::TAKE_BAD, 0},  // a full buffer does not wait for the line
   };

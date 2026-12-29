@@ -233,8 +233,8 @@ TEST_F(MonitorServer, UnknownFunctionIsSeen) {
 }
 
 // Back-to-back frames on a shared bus after a request without a known length: the request to another device, its
-// reply and a request to a local device arrive in one read with no quiet line between them. Once the line is quiet,
-// each is handled: the last CRC match of the first frame does not reach into the next.
+// reply and a request to a local device arrive in one read with no quiet line between them. Each is handled without
+// waiting for a quiet line, since a whole frame follows each of the first two.
 TEST_F(MonitorServer, BackToBackFramesAfterUnknownFunctionAreHandled) {
   RegisterDevice device(0x02);
   this->hub_.register_device(&device);
@@ -243,8 +243,6 @@ TEST_F(MonitorServer, BackToBackFramesAfterUnknownFunctionAreHandled) {
   this->uart_.inject_frame(0x05, custom);
   this->uart_.inject_frame(0x05, custom_reply);
   this->receive_(0x02, READ);
-  EXPECT_TRUE(this->seen_.empty());
-  this->pause_();
   ASSERT_EQ(this->seen_.size(), 2u);
   EXPECT_EQ(this->seen_[0].pdu, vec(custom));
   EXPECT_EQ(this->seen_[1].pdu, vec(READ));
@@ -252,6 +250,40 @@ TEST_F(MonitorServer, BackToBackFramesAfterUnknownFunctionAreHandled) {
   EXPECT_EQ(this->paired_[0].response, vec(custom_reply));
   EXPECT_EQ(this->paired_[1].response, vec(LOCAL_READ_REPLY));
   EXPECT_EQ(this->uart_.written.size(), LOCAL_READ_REPLY_FRAME);
+}
+
+// A broadcast right behind a frame without a known length, before the line goes quiet: its 0x00 address keeps the
+// CRC of the first frame at 0, but the whole broadcast behind it ends the first frame there, and both are seen.
+TEST_F(MonitorServer, BroadcastRightAfterUnknownFunctionIsSeen) {
+  const uint8_t custom_reply[] = {0x49, 0x02, 0xAA, 0xBB};
+  this->uart_.inject_frame(0x05, custom_reply);
+  this->receive_(BROADCAST_ADDRESS, WRITE_1);
+  ASSERT_EQ(this->seen_.size(), 2u);
+  EXPECT_EQ(this->seen_[0].pdu, vec(custom_reply));
+  EXPECT_EQ(this->seen_[1].address, BROADCAST_ADDRESS);
+  EXPECT_EQ(this->seen_[1].pdu, vec(WRITE_1));
+  EXPECT_TRUE(this->uart_.written.empty());
+}
+
+// A master that sends to a local device every few ms without waiting, right after a frame without a known length:
+// each request ends the frame before it, so each is answered as it arrives, in order, with no quiet line.
+TEST_F(MonitorServer, RequestsRightAfterUnknownFunctionAreEachAnswered) {
+  RegisterDevice device(0x02);
+  this->hub_.register_device(&device);
+  const uint8_t custom_reply[] = {0x49, 0x02, 0xAA, 0xBB};
+  this->uart_.inject_frame(0x05, custom_reply);
+  this->hub_.loop();
+  static constexpr size_t REQUESTS = 6;
+  for (size_t i = 0; i < REQUESTS; i++)
+    this->receive_(0x02, READ);
+  ASSERT_EQ(this->seen_.size(), REQUESTS + 1);
+  EXPECT_EQ(this->seen_[0].pdu, vec(custom_reply));
+  for (size_t i = 0; i < REQUESTS; i++) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(this->seen_[i + 1].pdu, vec(READ));
+    EXPECT_EQ(this->seen_[i + 1].written_before, i * LOCAL_READ_REPLY_FRAME);
+  }
+  EXPECT_EQ(this->uart_.written.size(), REQUESTS * LOCAL_READ_REPLY_FRAME);
 }
 
 // The reply of another device is reported raw with the request it answers, which holds the start address
