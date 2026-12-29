@@ -362,7 +362,9 @@ void UartSsh::run_session_() {
   const char *user = wolfSSH_GetUsername(this->ssh_);
   snprintf(this->user_, sizeof(this->user_), "%s", user != nullptr ? user : "");
   this->task_open_ = true;
-  vTaskPrioritySet(nullptr, SESSION_TASK_PRIORITY);
+#if !CONFIG_FREERTOS_UNICORE
+  vTaskPrioritySet(nullptr, SESSION_TASK_PRIORITY);  // On one core loop() sets it.
+#endif
   // Short slices, so UART output does not wait long behind a read that has nothing to take.
   timeval slice{0, static_cast<suseconds_t>(SESSION_WAIT_SLICE_MS * 1000)};
   int yes = 1;
@@ -444,17 +446,7 @@ void UartSsh::bridge_() {
   bool keying = false;            // A key exchange is under way; only reading the socket moves it on.
   size_t eof_pending = SIZE_MAX;  // After EOF: input still waiting for the UART.
   uint32_t last_progress = millis();
-#if CONFIG_FREERTOS_UNICORE
-  bool fast_loop = false;
-#endif
   while (!this->task_abort_.load(std::memory_order_relaxed)) {
-#if CONFIG_FREERTOS_UNICORE
-    // A main loop held fast only yields, which gives an idle priority task no time: match its priority meanwhile.
-    if (HighFrequencyLoopRequester::is_high_frequency() != fast_loop) {
-      fast_loop = !fast_loop;
-      vTaskPrioritySet(nullptr, fast_loop ? HANDSHAKE_TASK_PRIORITY : SESSION_TASK_PRIORITY);
-    }
-#endif
     bool progress = false;
     bool waited = false;  // A call above waited on the socket, so the loop does not spin.
     size_t space = xStreamBufferSpacesAvailable(this->to_uart_);
@@ -715,6 +707,15 @@ void UartSsh::loop() {
 #endif
   }
   if (this->opened_) {
+#if CONFIG_FREERTOS_UNICORE
+    // Set from here: at idle priority the task gets no time from a main loop held fast, so it could not raise itself.
+    if (!this->task_done_.load(std::memory_order_relaxed)) {
+      UBaseType_t priority =
+          HighFrequencyLoopRequester::is_high_frequency() ? HANDSHAKE_TASK_PRIORITY : SESSION_TASK_PRIORITY;
+      if (uxTaskPriorityGet(this->task_) != priority)
+        vTaskPrioritySet(this->task_, priority);
+    }
+#endif
     this->pump_uart_();
   } else {
     this->discard_uart_();  // The handshake: nothing on the UART is the client's yet.
