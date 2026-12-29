@@ -92,6 +92,8 @@ void RemoteTransmitterComponent::setup() {
   this->inverted_ = this->pin_->is_inverted();
   this->configure_rmt_();
   for (EarlyTransmit &early : this->early_) {
+    // each send waits for the frame before it
+    App.feed_wdt();
     this->temp_ = std::move(early.data);
     this->send_(early.send_times, early.send_wait, early.seq);
   }
