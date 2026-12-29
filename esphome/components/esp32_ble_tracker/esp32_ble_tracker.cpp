@@ -227,10 +227,8 @@ void ESP32BLETracker::stop_scan() {
   // reason at D themselves, and the user-facing stop action is deliberate.
   ESP_LOGV(TAG, "Stopping scan.");
   this->scan_continuous_ = false;
-#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
   // A same-period restart is abandoned with continuous scanning.
-  this->same_period_restart_ = false;
-#endif
+  this->end_same_period_restart_();
   this->stop_scan_();
 }
 
@@ -244,9 +242,7 @@ void ESP32BLETracker::ble_before_disabled_event_handler() {
     client->ble_before_disabled_event_handler();
   }
 #endif
-#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  this->same_period_restart_ = false;
-#endif
+  this->end_same_period_restart_();
   // The stop above never completes (stack torn down, events dropped); settle
   // here so start_scan_() sees IDLE once the stack is back.
   if (this->scanner_state_ != ScannerState::IDLE) {
@@ -279,6 +275,17 @@ bool ESP32BLETracker::stop_scan_() {
 }
 
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+void ESP32BLETracker::end_same_period_restart_() {
+  // Stopped already (a pause): the on_scan_end and IDLE report it held back go out now.
+  const bool held_back = this->same_period_restart_ && this->scanner_state_ == ScannerState::IDLE;
+  this->same_period_restart_ = false;
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+  this->paused_ = false;
+#endif
+  if (held_back)
+    this->cleanup_scan_state_(true);
+}
+
 bool ESP32BLETracker::stop_scan_same_period_() {
   // Set before the stop so its STOPPING report is suppressed too; kept only when the stop was issued.
   this->same_period_restart_ = true;
@@ -693,10 +700,8 @@ void ESP32BLETracker::try_promote_discovered_clients_() {
     }
 
     ESP_LOGD(TAG, "Promoting client to connect");
-#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
     // A connect ends the scan period a same-period restart was continuing.
-    this->same_period_restart_ = false;
-#endif
+    this->end_same_period_restart_();
     client->connect();
     break;
   }

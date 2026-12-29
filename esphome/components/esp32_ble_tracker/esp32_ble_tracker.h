@@ -254,6 +254,10 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
   /// Stop the scan without ending the scan period: no on_scan_end and no scanner state reports until it runs again.
   bool stop_scan_same_period_();
+  /// Give up a same-period restart: its period ends now.
+  void end_same_period_restart_();
+#else
+  void end_same_period_restart_() {}
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// Pause the scan at the end of a scan part, and end the pause on time.
