@@ -5,6 +5,7 @@
 
 #ifdef USE_ESP32
 
+#include <esp_err.h>
 #include <esp_gap_ble_api.h>
 #include <esp_gatt_defs.h>
 #include <esp_gattc_api.h>
