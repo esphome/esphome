@@ -23,7 +23,6 @@ extern uint32_t lmacConfMib[];
 void __real_lmacProcessTXStartData(uint32_t queue);
 void __real_lmacProcessCtsTimeout(uint32_t queue);
 void __real_lmacProcessTxRtsError(uint32_t error, uint32_t queue);
-void lmacProcessAckTimeout();
 
 }  // extern "C"
 
@@ -57,16 +56,12 @@ static bool IRAM_ATTR __attribute__((noinline)) has_unfinished_queue(uint32_t qu
 }
 
 // Returns the queue whose RTS failed: an unfinished one before the given one, which else becomes the current queue.
-// The hardware sends one frame at a time, so an unfinished frame is over and its result is gone: it is sent again.
 static uint32_t IRAM_ATTR __attribute__((noinline)) failed_rts_queue(uint32_t queue) {
   SendState *state = send_state();
   if (queue >= NO_QUEUE)
     return queue;
-  if (has_unfinished_queue(queue)) {
-    if (state->frame == nullptr)
-      return state->current;
-    lmacProcessAckTimeout();
-  }
+  if (has_unfinished_queue(queue) && state->frame == nullptr)
+    return state->current;
   if (state->queues[queue].state == 1)
     state->current = queue;
   return queue;
