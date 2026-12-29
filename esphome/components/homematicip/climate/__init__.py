@@ -43,5 +43,5 @@ async def to_code(config: ConfigType) -> None:
     # It keeps its setting itself
     var = await climate.new_climate(config, device, preferences=False)
     await cg.register_component(var, config)
-    preferences.reserve_preferences(1, 3, in_flash=True)
+    preferences.reserve_preferences(1, 4, in_flash=True)
     STATUS_PUBLISHER.add(device, parent_ref(var).on_status(STATUS))

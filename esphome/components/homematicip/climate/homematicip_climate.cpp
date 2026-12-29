@@ -38,15 +38,14 @@ void HomematicIPClimate::setup() {
   this->preference_ = this->make_entity_preference<Stored>(0, true);
   Stored &stored = this->stored_;
   if (!this->preference_.load(&stored))
-    stored = {NO_SETTING, false};
-  if (stored.setting.target != 0) {
+    stored = {NO_SETTING, false, true};
+  this->is_changing_ |= stored.is_changing;
+  if (!stored.is_lost)
     this->confirmed_ = stored.setting;
-    this->is_changing_ |= stored.is_changing;
-    if (!stored.is_changing && stored.setting.mode != climate::CLIMATE_MODE_OFF)
-      this->is_cooling_ = stored.setting.mode == climate::CLIMATE_MODE_COOL;
-  }
   if (this->setting_.has_value()) {  // An automation can set it before this
     this->save_();
+  } else if (stored.is_lost) {
+    this->lost_ = stored.setting;
   } else {
     this->setting_ = this->confirmed_;
   }
@@ -83,12 +82,12 @@ void HomematicIPClimate::control(const climate::ClimateCall &call) {
   setting.mode = mode.value_or(setting.mode);
   this->setting_ = setting;
   this->lost_ = NO_SETTING;
-  this->send_next_({});
+  this->send_next_({}, false);  // Someone may have turned it on meanwhile
   this->save_();
 }
 
 void HomematicIPClimate::save_() {
-  const Stored stored{this->setting_.value_or(NO_SETTING), this->is_changing_};
+  const Stored stored{this->setting_.value_or(this->lost_), this->is_changing_, !this->setting_.has_value()};
   if (stored == this->stored_)
     return;
   this->stored_ = stored;
@@ -97,7 +96,7 @@ void HomematicIPClimate::save_() {
 }
 
 /// Sends the next command on the way to the setting. Returns false if it was the last one.
-bool HomematicIPClimate::send_next_(const Command &last) {
+bool HomematicIPClimate::send_next_(const Command &last, bool is_off) {
   const uint8_t channel = this->device_->state_channel();
   const bool is_cooling = this->setting_->mode == climate::CLIMATE_MODE_COOL;
   Command next{COMMAND_SET_TARGET, channel, PARAMETER_TARGET, this->setting_->target, PARAMETER_MODE, MODE_MANUAL};
@@ -107,7 +106,7 @@ bool HomematicIPClimate::send_next_(const Command &last) {
     // This and the target are two commands. If the second one is lost, the house must not be heated to the target for
     // cooling, so the thermostat is off in between.
     this->is_changing_ = true;
-    if (this->is_off_) {
+    if (is_off) {
       next = {COMMAND_SET_COOLING, channel, PARAMETER_COOLING, is_cooling ? COOLING_ON : COOLING_OFF};
     } else {
       next = {COMMAND_SET_TARGET, channel, PARAMETER_MODE, MODE_OFF};
@@ -116,12 +115,8 @@ bool HomematicIPClimate::send_next_(const Command &last) {
   if (std::ranges::equal(next, last))
     return false;
   this->device_->send_command(next);
-  // It may arrive while its answer is lost
-  if (next[0] == COMMAND_SET_COOLING) {
-    this->is_cooling_.reset();
-  } else if (next[2] == PARAMETER_TARGET) {
-    this->is_off_ = false;
-  }
+  if (next[0] == COMMAND_SET_COOLING)
+    this->is_cooling_.reset();  // It may arrive while its answer is lost
   return true;
 }
 
@@ -150,28 +145,34 @@ bool HomematicIPClimate::on_status(const Status &status) {
   const bool is_certain = !is_open || status.is_answer;
   if (is_certain || this->is_cooling_.has_value())
     this->is_cooling_ = is_cooling;
-  this->is_off_ = is_off && (is_certain || this->is_off_);
   const bool follows_program = !is_off && mode != MODE_MANUAL;
   Setting reported{static_cast<uint8_t>(target[0] & TARGET_MASK),
                    is_cooling ? climate::CLIMATE_MODE_COOL : climate::CLIMATE_MODE_HEAT};
   if (is_off)  // It has no target then
     reported = {this->setting_.has_value() ? this->setting_->target : DEFAULT_TARGET, climate::CLIMATE_MODE_OFF};
 
-  // Only a part of a setting arrived: it is still off, or got the target in the wrong mode
-  const bool is_half =
-      is_off ? this->is_changing_ : reported.target == this->lost_.target && reported.mode != this->lost_.mode;
+  // Only a part of a setting arrived: it is still off, or got the target for cooling after a power failure
+  const bool is_half = is_off ? this->is_changing_
+                              : mode == MODE_MANUAL && !is_cooling &&
+                                    this->lost_ == Setting{reported.target, climate::CLIMATE_MODE_COOL};
   if (is_half && !this->setting_.has_value() && this->lost_.target != 0)
     this->setting_ = this->lost_;  // There is nothing to return to
 
   bool is_ignored = false;
   if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (is_open || is_half)))) {
-    is_ignored = !this->send_next_(status.command);
-    if (is_open && !is_ignored)
-      return false;  // Its answer will show the new state
-  } else if (!follows_program) {
-    this->setting_ = this->confirmed_ = reported;  // Confirmed, or changed at the thermostat
-    this->lost_ = NO_SETTING;
-    this->is_changing_ = false;
+    // The command for cooling is only sent when it is off
+    const bool is_certainly_off = is_off && (is_certain || status.command[0] == COMMAND_SET_COOLING);
+    is_ignored = !this->send_next_(status.command, is_certainly_off);
+    this->save_();  // It may be turned off for a change
+    if (is_open && (!is_ignored || (is_off && this->is_changing_)))
+      return is_ignored;  // The next answer will show the new state
+  } else {
+    if (!follows_program)
+      this->setting_ = this->confirmed_ = reported;  // Confirmed, or changed at the thermostat
+    if (is_certain) {
+      this->lost_ = NO_SETTING;
+      this->is_changing_ = false;
+    }
     this->save_();
   }
 

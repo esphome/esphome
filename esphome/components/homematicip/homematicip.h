@@ -105,6 +105,7 @@ class Device final {
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   void send_command(const Command &command) {
     this->retry_.reset();
+    this->failures_ = 0;  // A new command gets all attempts
     this->command_ = command;
     this->request_(Task::TASK_COMMAND);
   }

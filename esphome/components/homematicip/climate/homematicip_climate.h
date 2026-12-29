@@ -27,6 +27,7 @@ class HomematicIPClimate final : public climate::Climate, public Component {
   struct Stored {
     Setting setting;
     bool is_changing;
+    bool is_lost;  // The first one, so it only counts if a part of it arrived
     bool operator==(const Stored &) const = default;
   };
 
@@ -34,19 +35,19 @@ class HomematicIPClimate final : public climate::Climate, public Component {
 
   climate::ClimateTraits traits() override;
   void control(const climate::ClimateCall &call) override;
-  bool send_next_(const Command &last);
+  bool send_next_(const Command &last, bool is_off);
   void save_();
 
   Device *const device_;
   ESPPreferenceObject preference_;
-  Stored stored_{NO_SETTING, false};
+  Stored stored_{NO_SETTING, false, true};
   /// Empty if nothing was set yet
   optional<Setting> setting_;
   /// What the thermostat had before, to return to it if a new setting is lost. Not its own program.
   optional<Setting> confirmed_;
+  /// The last one that was lost, as a part of it may have arrived
   Setting lost_{NO_SETTING};
   optional<bool> is_cooling_;  // Empty if that is not certain
-  bool is_off_{false};         // Only if that is certain
   bool is_changing_{false};    // Between heating and cooling. If it is off then, nobody wanted that.
 };
 
