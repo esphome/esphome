@@ -427,16 +427,16 @@ void Nextion::handle_display_restart_() {
   const bool was_sleeping = this->is_sleeping_;
   this->is_sleeping_ = false;
   for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
-    NextionQueue *nb = *it;
+#ifdef USE_NEXTION_COMMAND_SPACING
     // Commands that still wait are kept, except sleep=1: it would go out before dim and thup, and a sleeping display
     // does not run those
-    if (nb != nullptr && !nb->pending_command.empty() && nb->pending_command != "sleep=1") {
+    const std::string &pending = (*it)->pending_command;
+    if (!pending.empty() && pending != "sleep=1") {
       ++it;
       continue;
     }
-    if (nb != nullptr)
-      this->release_queue_entry_(nb);
-    it = this->nextion_queue_.erase(it);
+#endif  // USE_NEXTION_COMMAND_SPACING
+    it = this->erase_queue_entry_(it);
   }
 #ifdef USE_NEXTION_WAVEFORM
   // Nor will it send 0xFE for an addt. The values stay in the sensors' buffers and go out with their next update.
@@ -488,11 +488,12 @@ void Nextion::loop() {
 
 #ifdef USE_NEXTION_COMMAND_SPACING
 void Nextion::process_pending_in_queue_() {
-  if (this->limits_unanswered_()) {
-    this->drop_lost_commands_();
-    // An unread answer kept the lost ones, and a late answer to them would go to the next command sent
-    if (this->is_front_answer_lost_(App.get_loop_component_start_time()))
+  if (this->limits_unanswered_() && this->is_front_answer_lost_(App.get_loop_component_start_time())) {
+    // An answer the display already sent may still wait unread; loop() reads and handles it first. Until then the lost
+    // ones stay, and a late answer to them would go to the next command sent.
+    if (this->has_unhandled_answers_())
       return;
+    this->drop_lost_commands_();
   }
 
 #ifdef USE_NEXTION_WAVEFORM
@@ -549,8 +550,8 @@ bool Nextion::must_wait_for_waveform_() {
 
   // The addt can wait in the display's buffer behind commands it is still answering. With a spacing above 0, the
   // commands sent before it get their MAX_COMMAND_ANSWER_WAIT_MS, and nothing went out after it.
-  const NextionQueue *oldest = this->nextion_queue_.empty() ? nullptr : this->nextion_queue_.front();
-  if (this->limits_unanswered_() && oldest != nullptr && oldest->pending_command.empty())
+  if (this->limits_unanswered_() && !this->nextion_queue_.empty() &&
+      this->nextion_queue_.front()->pending_command.empty())
     return true;
   NextionQueue *nb = this->waveform_queue_.front();
   const uint32_t now = App.get_loop_component_start_time();
@@ -605,30 +606,17 @@ bool Nextion::is_front_answer_lost_(uint32_t now) const {
     return false;
   // Only a sent entry can have lost its answer; one still waiting goes out first, in order
   const NextionQueue *oldest = this->nextion_queue_.front();
-  return oldest != nullptr && oldest->pending_command.empty() && now - oldest->queue_time >= MAX_COMMAND_ANSWER_WAIT_MS;
+  return oldest->pending_command.empty() && now - oldest->queue_time >= MAX_COMMAND_ANSWER_WAIT_MS;
 }
 
 void Nextion::drop_lost_commands_() {
-  // An answer the display already sent may still wait unread; loop() reads and handles it first
-  const uint32_t now = App.get_loop_component_start_time();
-  if (!this->is_front_answer_lost_(now) || this->has_unhandled_answers_())
-    return;
   // Entries go out in queue order, so the ones that reached the age are at the front. Answers come in order too, so
   // an entry is dropped with every older one, whether or not other answers came in between.
+  const uint32_t now = App.get_loop_component_start_time();
   size_t dropped = 0;
   size_t unanswered_setup = 0;
   while (this->is_front_answer_lost_(now)) {
-    NextionQueue *lost = this->nextion_queue_.front();
-    NextionComponentBase *component = lost->component;
-    if (component != nullptr) {
-      ESP_LOGV(TAG, "No answer after 1 s, remove '%s'", component->get_variable_name().c_str());
-      if (is_sleep_wake_command(component))
-        this->is_sleeping_ = false;
-      if (component->is_setup_command())
-        unanswered_setup++;
-    }
-    this->release_queue_entry_(lost);
-    this->nextion_queue_.pop_front();
+    this->drop_queue_entry_(this->nextion_queue_.begin(), unanswered_setup);
     dropped++;
   }
   if (dropped > unanswered_setup) {
@@ -698,13 +686,24 @@ bool Nextion::remove_from_q_(bool report_empty) {
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   ESP_LOGN(TAG, "Removed: %s", component->get_variable_name().c_str());
-
-  if (is_sleep_wake_command(component)) {
-    this->is_sleeping_ = false;
-  }
-  this->release_queue_entry_(nb);
-  this->nextion_queue_.pop_front();
+  this->erase_queue_entry_(this->nextion_queue_.begin());
   return true;
+}
+
+Nextion::QueueIterator Nextion::erase_queue_entry_(QueueIterator it) {
+  if (is_sleep_wake_command((*it)->component))
+    this->is_sleeping_ = false;
+  this->release_queue_entry_(*it);
+  return this->nextion_queue_.erase(it);
+}
+
+Nextion::QueueIterator Nextion::drop_queue_entry_(QueueIterator it, size_t &unanswered_setup) {
+  const NextionComponentBase *component = (*it)->component;
+  ESP_LOGV(TAG, "Remove '%s':'%s'", LOG_STR_ARG(component->get_queue_type_string()),
+           component->get_variable_name().c_str());
+  if (component->is_setup_command())
+    unanswered_setup++;
+  return this->erase_queue_entry_(it);
 }
 
 void Nextion::deliver_queue_response_(const LogString *response_name, const NextionQueueResponse &resp) {
@@ -1239,23 +1238,12 @@ void Nextion::purge_stale_queue_entries_() {
 #endif  // USE_NEXTION_COMMAND_SPACING
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
       if (ms - (*it)->queue_time > this->max_q_age_ms_) {
-        NextionComponentBase *component = (*it)->component;
-        ESP_LOGV(TAG, "Remove old queue '%s':'%s'", LOG_STR_ARG(component->get_queue_type_string()),
-                 component->get_variable_name().c_str());
 #ifdef USE_NEXTION_COMMAND_SPACING
         if (!(*it)->pending_command.empty())
           unsent++;
 #endif  // USE_NEXTION_COMMAND_SPACING
-        // Also after a display restart, when the setup commands are sent again
-        if (component->is_setup_command())
-          unanswered_setup++;
-
-        if (is_sleep_wake_command(component)) {
-          this->is_sleeping_ = false;
-        }
-        this->release_queue_entry_(*it);
-        it = this->nextion_queue_.erase(it);
-
+        // Setup commands count also after a display restart, when they are sent again
+        it = this->drop_queue_entry_(it, unanswered_setup);
       } else {
         ++it;
       }

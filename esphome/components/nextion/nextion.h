@@ -1532,6 +1532,11 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   std::list<NextionQueue *> nextion_queue_;
+  using QueueIterator = std::list<NextionQueue *>::iterator;
+  /// Removes the entry at `it`, answered or dropped, and returns the entry after it
+  QueueIterator erase_queue_entry_(QueueIterator it);
+  /// erase_queue_entry_() for an entry dropped without its answer; a setup command adds 1 to unanswered_setup
+  QueueIterator drop_queue_entry_(QueueIterator it, size_t &unanswered_setup);
 #ifdef USE_NEXTION_WAVEFORM
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
