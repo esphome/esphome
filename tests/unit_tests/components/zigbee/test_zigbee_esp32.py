@@ -8,9 +8,7 @@ import pytest
 
 from esphome.components.const import (
     CONF_DEVICE_TYPE,
-    CONF_REPORT,
     CONF_ROLE as CLUSTER_ROLE,
-    KEY_ZIGBEE,
 )
 from esphome.components.zigbee.const import (
     CONF_ACCESS,
@@ -19,6 +17,7 @@ from esphome.components.zigbee.const import (
     CONF_CLUSTER_ID,
     CONF_CLUSTERS,
     CONF_REPORT,
+    KEY_ZIGBEE,
 )
 from esphome.components.zigbee.const_esp32 import KEY_ZIGBEE_EP
 from esphome.components.zigbee.zigbee_ep_esp32 import (
