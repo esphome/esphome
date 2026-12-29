@@ -65,8 +65,14 @@ bool RemoteTransmitterComponent::can_send_(uint32_t send_times, uint32_t send_wa
     if (this->initialized_) {
       return true;
     }
+    if (this->early_.capacity() == 0) {
+      this->early_.init(MAX_EARLY_TRANSMITS);
+    } else if (this->early_.full()) {
+      ESP_LOGW(TAG, "Transmit dropped: too many before setup");
+      return false;
+    }
     ESP_LOGD(TAG, "Not set up yet, transmit held until setup");
-    this->early_.push_back({std::move(this->temp_), send_times, send_wait});
+    this->early_.push_back(EarlyTransmit{std::move(this->temp_), send_times, send_wait});
     return false;
   }
   // both triggers still fire, so a paced API client or on_complete automation is not left waiting
@@ -78,10 +84,11 @@ bool RemoteTransmitterComponent::can_send_(uint32_t send_times, uint32_t send_wa
 void RemoteTransmitterComponent::setup() {
   this->inverted_ = this->pin_->is_inverted();
   this->configure_rmt_();
-  for (auto &early : std::exchange(this->early_, {})) {
+  for (EarlyTransmit &early : this->early_) {
     this->temp_ = std::move(early.data);
     this->send_(early.send_times, early.send_wait, this->take_seq_());
   }
+  this->early_.release();
 }
 
 void RemoteTransmitterComponent::dump_config() {

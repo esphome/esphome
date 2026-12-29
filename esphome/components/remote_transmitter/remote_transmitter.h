@@ -46,6 +46,7 @@ struct EarlyTransmit {
   uint32_t send_times;
   uint32_t send_wait;
 };
+static constexpr size_t MAX_EARLY_TRANSMITS = 8;
 #endif
 
 class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBase,
@@ -185,7 +186,8 @@ class RemoteTransmitterComponent final : public remote_base::RemoteTransmitterBa
 #else
   std::vector<rmt_symbol_word_t> rmt_temp_;
 #endif
-  std::vector<EarlyTransmit> early_;
+  // allocated by the first transmit before setup(), freed by setup()
+  FixedVector<EarlyTransmit> early_;
   uint32_t current_carrier_frequency_{38000};
   bool initialized_{false};
   bool with_dma_{false};
