@@ -37,6 +37,18 @@ def set_full_config() -> SetFullConfig:
     return setter
 
 
+@pytest.fixture
+def test_main(generate_main: Callable[[str | Path], str], tmp_path: Path) -> str:
+    """The generated code for the build test configuration."""
+    components = Path(__file__).parents[2] / "components"
+    config = tmp_path / "test.yaml"
+    config.write_text(
+        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
+        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
+    )
+    return generate_main(config)
+
+
 def _pair(number: int | Lambda) -> ConfigType:
     return {"homematicip.pair": {"id": ID("hub"), "number": number, "code": CODE}}
 
@@ -161,46 +173,31 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
         homematicip.PAIR_SCHEMA({"id": ID("hub"), "number": 1, "code": code})
 
 
-def test_an_update_keeps_the_devices_paired(
-    generate_main: Callable[[str | Path], str], tmp_path: Path
-) -> None:
+def test_an_update_keeps_the_devices_paired(test_main: str) -> None:
     """They only know this address, and only a device of the right type can be paired."""
-    components = Path(__file__).parents[2] / "components"
-    config = tmp_path / "test.yaml"
-    config.write_text(
-        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
-        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
-    )
-    assert (
-        "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)"
-        in generate_main(config)
-    )
+    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in test_main
 
 
 @pytest.mark.parametrize(
-    ("channel", "match"), [(0, "at least 1"), (3, "at most 2"), (None, "required key")]
+    ("extra", "match"),
+    [
+        ({"channel": 0}, "at least 1"),
+        ({"channel": 3}, "at most 2"),
+        ({}, "required key"),
+    ],
 )
-def test_a_device_has_two_buttons(channel: int | None, match: str) -> None:
-    config = {"homematicip_device_id": "device", "name": "Button"}
-    if channel is not None:
-        config["channel"] = channel
+def test_a_device_has_two_buttons(extra: ConfigType, match: str) -> None:
     with pytest.raises(cv.Invalid, match=match):
-        event.CONFIG_SCHEMA(config)
+        event.CONFIG_SCHEMA(
+            {"homematicip_device_id": "device", "name": "Button", **extra}
+        )
 
 
-def test_a_button_is_linked_and_starts_its_event(
-    generate_main: Callable[[str | Path], str], tmp_path: Path
-) -> None:
-    components = Path(__file__).parents[2] / "components"
-    config = tmp_path / "test.yaml"
-    config.write_text(
-        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
-        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
-    )
-    main = generate_main(config)
-    assert "homematicip_light->add_button(1);" in main
-    assert "homematicip_light->set_button_publisher(" in main
-    assert 'event_types[] PROGMEM = {"press", "long_press"}' in main
+def test_a_button_is_linked_and_starts_its_event(test_main: str) -> None:
+    assert "homematicip_light->add_button(1);" in test_main
+    assert "homematicip_light->set_button_publisher(" in test_main
+    assert 'event_types[] PROGMEM = {"press", "long_press"}' in test_main
     assert re.search(
-        r"trigger_button\(::\w+, 1, esphome__arg_channel, esphome__arg_is_long\);", main
+        r"trigger_button\(::\w+, 1, esphome__arg_channel, esphome__arg_is_long\);",
+        test_main,
     )

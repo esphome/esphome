@@ -46,6 +46,19 @@ class ButtonTest : public AccessPointTest {
     this->device_->send_command({2, 4, 200});
     this->run_(10000);
     this->radio_.loss = 0;
+    presses.clear();
+  }
+  void pair_again_() {
+    this->buttons_.forget();
+    this->hub_->pair(1, QR_CODE);
+    this->buttons_.next_request = this->radio_.now + 1;
+    this->run_(15000);
+  }
+  void use_up_airtime_() {
+    do {
+      this->device_->send_command({2, 4, 200});
+      this->run_(250);
+    } while (this->radio_.now - this->radio_.sent_at.back() < 1000);
   }
 
   FakeButtons buttons_{this->radio_};
@@ -99,19 +112,17 @@ TEST_F(ButtonTest, AnswersAllPressesThatCameDuringACommand) {
 // Some may be new in the configuration
 TEST_F(ButtonTest, LinksThemAtEachStartAndAfterPairing) {
   this->pair_();
-  for (int i = 2; i < 5; i++) {
-    this->buttons_.links.clear();
-    if (i % 2 == 0) {
-      this->restart_();
-      this->run_(3000);
-    } else {
-      this->buttons_.forget();
-      this->hub_->pair(1, QR_CODE);
-      this->buttons_.next_request = this->radio_.now + 1;
-      this->run_(15000);
-    }
-    EXPECT_EQ(this->buttons_.links, (Bytes{1, 2})) << i;
-  }
+  this->buttons_.links.clear();
+  this->restart_();
+  this->run_(3000);
+  EXPECT_EQ(this->buttons_.links, (Bytes{1, 2}));
+  this->buttons_.links.clear();
+  this->pair_again_();
+  EXPECT_EQ(this->buttons_.links, (Bytes{1, 2}));
+  this->buttons_.links.clear();
+  this->restart_();
+  this->run_(3000);
+  EXPECT_EQ(this->buttons_.links, (Bytes{1, 2}));
 }
 
 TEST_F(ButtonTest, TwoPressesThatAreSentAgainCountOnce) {
@@ -163,7 +174,6 @@ TEST_F(ButtonTest, NoPressIsLostWhenContactReturns) {
   this->pair_();
   for (int i = 0; i < 5; i++) {
     this->lose_contact_();
-    presses.clear();
     this->buttons_.press(2);
     this->run_(5000);
     EXPECT_EQ(presses, (Presses{{2, false}})) << i;
@@ -175,7 +185,6 @@ TEST_F(ButtonTest, NoPressIsLostWhenItsProofIsRepeated) {
   this->pair_();
   for (int i = 0; i < 20; i++) {
     this->lose_contact_();
-    presses.clear();
     this->buttons_.press(2);
     this->run_(50);
     this->radio_.lose_from_device = 1;
@@ -210,12 +219,8 @@ TEST_F(ButtonTest, NoPressIsLostAfterANewPairing) {
   this->buttons_.press(1);
   this->run_(1000);
   this->radio_.lose_from_access_point = 0;
-  this->buttons_.forget();
-  this->hub_->pair(1, QR_CODE);
-  this->buttons_.next_request = this->radio_.now + 1;
-  this->run_(15000);
+  this->pair_again_();
   this->lose_contact_();
-  presses.clear();
   this->buttons_.press(1);
   this->run_(500);
   EXPECT_EQ(presses.size(), 1u);
@@ -224,7 +229,6 @@ TEST_F(ButtonTest, NoPressIsLostAfterANewPairing) {
 TEST_F(ButtonTest, AnAnswerToAnAbandonedRequestProvesNothing) {
   this->pair_();
   this->lose_contact_();
-  presses.clear();
   this->radio_.lose_from_device = 1000;
   this->device_->send_command({2, 4, 200});
   this->run_(10000);
@@ -248,10 +252,7 @@ TEST_F(ButtonTest, TheFirstPressAfterANewPairingCounts) {
   const uint8_t number = this->buttons_.sequence;
   this->buttons_.press(1);
   this->run_(500);
-  this->buttons_.forget();
-  this->hub_->pair(1, QR_CODE);
-  this->buttons_.next_request = this->radio_.now + 1;
-  this->run_(15000);
+  this->pair_again_();
   this->buttons_.sequence = number;
   this->buttons_.press(1);
   this->run_(500);
@@ -270,7 +271,6 @@ TEST_F(ButtonTest, NoPressIsLostAfterARecordingFromAnEarlierPairing) {
   this->buttons_.counter = counter;
   this->radio_.lose_from_device = 0;
   this->lose_contact_();
-  presses.clear();
   this->radio_.waiting.emplace_back(0, recorded);
   this->run_(5000);
   EXPECT_TRUE(presses.empty());
@@ -290,7 +290,6 @@ TEST_F(ButtonTest, ARecordedPressDoesNotCountAgain) {
     if (after_restart)
       this->restart_();
     this->lose_contact_();
-    presses.clear();
     this->radio_.waiting.emplace_back(0, recorded);
     this->run_(5000);
     EXPECT_TRUE(presses.empty()) << after_restart;
@@ -305,7 +304,6 @@ TEST_F(ButtonTest, AnOlderRecordedPressDoesNotCount) {
   this->buttons_.press(2);
   this->run_(20000);
   this->lose_contact_();
-  presses.clear();
   this->radio_.waiting.emplace_back(0, recorded);
   this->run_(5000);
   EXPECT_TRUE(presses.empty());
@@ -359,7 +357,6 @@ TEST_F(ButtonTest, APressDoesNotCountMuchLater) {
   this->pair_();
   for (const uint32_t after : {7000, 11000}) {
     this->lose_contact_();
-    presses.clear();
     this->radio_.lose_from_access_point = 1000;
     this->buttons_.press(1);
     this->run_(after);
@@ -379,7 +376,6 @@ TEST_F(ButtonTest, TheReplyToAPressAsksForTheCounter) {
   for (const bool is_verified : {true, false}) {
     if (!is_verified)
       this->lose_contact_();
-    presses.clear();
     const int before = this->buttons_.counter_requests;
     this->buttons_.press(1);
     this->run_(150);  // Too short for a request after an acknowledgement
@@ -394,7 +390,6 @@ TEST_F(ButtonTest, NoPressIsLostWhenTheHubAlreadyAsks) {
   this->pair_();
   for (uint32_t after = 200; after < 300; after += 2) {
     this->lose_contact_();
-    presses.clear();
     this->radio_.lose_from_access_point = 1000;
     this->buttons_.press(1);
     this->run_(after);
@@ -470,15 +465,9 @@ TEST_F(ButtonTest, DoesNotAnswerOldPressesWhenContactReturns) {
 
 TEST_F(ButtonTest, LinksThemWhenThereIsAirtimeAgain) {
   this->pair_();
-  do {
-    this->device_->send_command({2, 4, 200});
-    this->run_(250);
-  } while (this->radio_.now - this->radio_.sent_at.back() < 1000);
+  this->use_up_airtime_();
   this->buttons_.links.clear();
-  this->buttons_.forget();
-  this->hub_->pair(1, QR_CODE);
-  this->buttons_.next_request = this->radio_.now + 1;
-  this->run_(15000);
+  this->pair_again_();
   ASSERT_TRUE(this->buttons_.paired);
   EXPECT_TRUE(this->buttons_.links.empty());
   delay(70 * 60 * 1000);
@@ -556,10 +545,7 @@ TEST_F(ButtonTest, AnswersAPressOnceThatIsSentManyTimes) {
 
 TEST_F(ButtonTest, DoesNotAnswerOldPressesWhenThereIsAirtimeAgain) {
   this->pair_();
-  do {
-    this->device_->send_command({2, 4, 200});
-    this->run_(250);
-  } while (this->radio_.now - this->radio_.sent_at.back() < 1000);
+  this->use_up_airtime_();
   // Until there is no airtime for answers either
   do {
     this->buttons_.answers.clear();
