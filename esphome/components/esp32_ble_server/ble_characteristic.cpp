@@ -65,10 +65,8 @@ void BLECharacteristic::notify() {
       continue;
     esp_err_t err = esp_ble_gatts_send_indicate(this->service_->get_server()->get_gatts_if(), client, this->handle_,
                                                 length, this->value_.data(), false);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "esp_ble_gatts_send_indicate failed %d", err);
+    if (!check_err(err, "Sending notification"))
       return;
-    }
   }
 }
 
@@ -132,11 +130,8 @@ void BLECharacteristic::do_create(BLEService *service) {
   esp_bt_uuid_t uuid = this->uuid_.get_uuid();
   esp_err_t err = esp_ble_gatts_add_char(service->get_handle(), &uuid, static_cast<esp_gatt_perm_t>(this->permissions_),
                                          this->properties_, nullptr, &control);
-
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gatts_add_char failed: %d", err);
+  if (!check_err(err, "Adding characteristic"))
     return;
-  }
 
   this->state_ = CREATING;
 }
@@ -249,11 +244,8 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
       response.attr_value.handle = this->handle_;
       response.attr_value.auth_req = ESP_GATT_AUTH_REQ_NONE;
 
-      esp_err_t err =
-          esp_ble_gatts_send_response(gatts_if, param->read.conn_id, param->read.trans_id, status, &response);
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ble_gatts_send_response failed: %d", err);
-      }
+      check_err(esp_ble_gatts_send_response(gatts_if, param->read.conn_id, param->read.trans_id, status, &response),
+                "Sending response");
       break;
     }
     case ESP_GATTS_WRITE_EVT: {
@@ -294,12 +286,8 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
         response.attr_value.auth_req = ESP_GATT_AUTH_REQ_NONE;
         memcpy(response.attr_value.value, param->write.value, param->write.len);
 
-        esp_err_t err =
-            esp_ble_gatts_send_response(gatts_if, param->write.conn_id, param->write.trans_id, status, &response);
-
-        if (err != ESP_OK) {
-          ESP_LOGE(TAG, "esp_ble_gatts_send_response failed: %d", err);
-        }
+        check_err(esp_ble_gatts_send_response(gatts_if, param->write.conn_id, param->write.trans_id, status, &response),
+                  "Sending response");
       }
 
       if (!param->write.is_prep) {
@@ -316,11 +304,9 @@ void BLECharacteristic::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt
       if (param->exec_write.exec_write_flag == ESP_GATT_PREP_WRITE_EXEC) {
         this->call_on_write_(param->exec_write.conn_id);
       }
-      esp_err_t err = esp_ble_gatts_send_response(gatts_if, param->exec_write.conn_id, param->exec_write.trans_id,
-                                                  ESP_GATT_OK, nullptr);
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ble_gatts_send_response failed: %d", err);
-      }
+      check_err(esp_ble_gatts_send_response(gatts_if, param->exec_write.conn_id, param->exec_write.trans_id,
+                                            ESP_GATT_OK, nullptr),
+                "Sending response");
       break;
     }
     default:

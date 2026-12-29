@@ -24,6 +24,13 @@ namespace esphome::esp32_ble_server {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble_server");
 
+bool check_err(esp_err_t err, const char *operation) {
+  if (err == ESP_OK)
+    return true;
+  ESP_LOGE(TAG, "%s failed: %s", operation, esp_err_to_name(err));
+  return false;
+}
+
 void BLEServer::setup() {
   if (this->parent_->is_failed()) {
     this->mark_failed();
@@ -50,15 +57,10 @@ void BLEServer::loop() {
     case INIT: {
 #ifdef USE_ESP32_BLE_SERVER_STATIC_PASSKEY
       // A stack setting, so it is set again each time BLE is enabled
-      esp_err_t passkey_err =
-          esp_ble_gap_set_security_param(ESP_BLE_SM_SET_STATIC_PASSKEY, &this->passkey_, sizeof(this->passkey_));
-      if (passkey_err != ESP_OK) {
-        ESP_LOGE(TAG, "Setting static passkey failed: %d", passkey_err);
-      }
+      check_err(esp_ble_gap_set_security_param(ESP_BLE_SM_SET_STATIC_PASSKEY, &this->passkey_, sizeof(this->passkey_)),
+                "Setting static passkey");
 #endif
-      esp_err_t err = esp_ble_gatts_app_register(0);
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ble_gatts_app_register failed: %d", err);
+      if (!check_err(esp_ble_gatts_app_register(0), "Registering app")) {
         this->mark_failed();
         return;
       }
@@ -319,7 +321,8 @@ void BLEServer::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
     return;
   switch (event) {
     case ESP_GAP_BLE_SEC_REQ_EVT:
-      esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, this->pairing_enabled_);
+      check_err(esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, this->pairing_enabled_),
+                "Security response");
       break;
     case ESP_GAP_BLE_AUTH_CMPL_EVT: {
       const auto &auth_cmpl = param->ble_security.auth_cmpl;
@@ -356,23 +359,20 @@ void BLEServer::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
 void BLEServer::passkey_reply(uint64_t address, uint32_t passkey) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_ble_passkey_reply(bda, true, passkey);
+  check_err(esp_ble_passkey_reply(bda, true, passkey), "Passkey reply");
 }
 
 void BLEServer::numeric_comparison_reply(uint64_t address, bool accept) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_ble_confirm_reply(bda, accept);
+  check_err(esp_ble_confirm_reply(bda, accept), "Numeric comparison reply");
 }
 #endif  // USE_ESP32_BLE_SERVER_SECURITY
 
 void BLEServer::remove_bond(uint64_t address) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_err_t err = esp_ble_remove_bond_device(bda);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Removing bond failed: %d", err);
-  }
+  check_err(esp_ble_remove_bond_device(bda), "Removing bond");
 }
 
 float BLEServer::get_setup_priority() const { return setup_priority::AFTER_BLUETOOTH + 10; }
