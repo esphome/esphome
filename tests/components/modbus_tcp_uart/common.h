@@ -112,6 +112,8 @@ class ServerLink : public TestLink {
 
   void hold_reply(uint8_t n) { this->tx_len_ = n; }
   void expire() { this->request_ms_ -= this->reply_timeout_ms_; }
+  // ms pass since the last request was handed to the hub or answered.
+  void age(uint32_t ms) { this->request_ms_ -= ms; }
 
   // Writes an RTU frame with its CRC, the way the hub answers.
   void answer(std::initializer_list<uint8_t> body) {

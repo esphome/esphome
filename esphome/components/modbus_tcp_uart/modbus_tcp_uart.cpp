@@ -239,17 +239,23 @@ void ModbusTcpUart::read_parent_() {
           // timeout.
           const bool no_server = this->units_ != nullptr && !this->serves_unit_(frame.unit);
           if (frame.unit != modbus_base::BROADCAST_ADDRESS && (!whole || no_server)) {
-            // The request waits in tcp_uart until its answer fits.
-            if (this->parent_->available_for_write() < EXCEPTION_FRAME_SIZE) {
+            // The request waits in tcp_uart until its answer fits, for a client that reads its replies. One that
+            // reads none would keep the turn, so the request is dropped after a while.
+            const bool room = this->parent_->available_for_write() >= EXCEPTION_FRAME_SIZE;
+            if (!room && now - this->request_ms_ < EXCEPTION_ROOM_WAIT_MS) {
               used = 0;
               break;
             }
             const LogString *why =
                 whole ? LOG_STR("No server for unit") : LOG_STR("Request with a CRC that also checks inside, unit");
-            const bool answered = this->reply_exception_(
-                frame, whole ? modbus_base::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND
-                             : modbus_base::ExceptionCode::GATEWAY_PATH_UNAVAILABLE);
+            const bool answered =
+                room && this->reply_exception_(
+                            frame, whole ? modbus_base::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND
+                                         : modbus_base::ExceptionCode::GATEWAY_PATH_UNAVAILABLE);
             if (answered) {
+              // The wait for room for the next answer starts here. The broadcast turnaround is already over.
+              this->request_ms_ = now;
+              this->broadcast_ = false;
               if (this->drop_log_.allow(now)) {
                 ESP_LOGW(TAG, "%s %u, answered with a gateway exception", LOG_STR_ARG(why), frame.unit);
               }

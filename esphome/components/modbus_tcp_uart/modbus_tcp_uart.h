@@ -17,6 +17,9 @@ static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 // Server: how long a request waits after a broadcast, the top of the serial line turnaround delay (100 to 200 ms).
 // A bridged serial line adds the bridge's frame gap and the time a broadcast takes on it.
 static constexpr uint32_t BROADCAST_TURNAROUND_MS = 200;
+// Server: how long a request for a gateway exception waits for room for it, as long as tcp_uart waits for a stalled
+// send.
+static constexpr uint32_t EXCEPTION_ROOM_WAIT_MS = 5000;
 
 /// RTU toward the reader, Modbus TCP on a tcp_uart. Client: a response must match the request's transaction id.
 /// Server: one request at a time; the reply gets its transaction id.
@@ -69,7 +72,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   // Server: how long the next request waits for the reply.
   uint32_t reply_timeout_ms_{0};
   uint32_t broadcast_line_ms_{0};
-  // Server: when the last request was handed to the hub.
+  // Server: when the last request was handed to the hub or answered with a gateway exception.
   uint32_t request_ms_{0};
   uint16_t txn_{0};
   // tx_[0, tx_len_): written, not sent; a whole frame of tx_frame_len_ bytes at the front waits for room.

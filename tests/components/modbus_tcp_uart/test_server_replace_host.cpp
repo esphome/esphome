@@ -494,6 +494,30 @@ TEST(ModbusTcpUartServer, ARequestWaitsForRoomForItsGatewayException) {
   EXPECT_EQ(pipe.buf_[8], 0x0B);
 }
 
+TEST(ModbusTcpUartServer, ARequestWhoseGatewayExceptionNeverFitsIsDropped) {
+  static const uint8_t UNITS[] = {1};
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.set_units(UNITS, sizeof(UNITS));
+  // Long after the last request, the client stops reading its replies.
+  link.age(EXCEPTION_ROOM_WAIT_MS);
+  link.push(3, 5, PDU, sizeof(PDU));
+  ASSERT_EQ(pipe.n_, MBAP_HEADER_SIZE + 2);
+  pipe.room_ = 0;
+  // The wait starts with the last answer, not the last request handed to the hub.
+  link.push(4, 5, PDU, sizeof(PDU));
+  link.age(EXCEPTION_ROOM_WAIT_MS - 1);
+  link.deliver();
+  EXPECT_NE(pipe.available(), 0u);
+  EXPECT_FALSE(link.fault_logged());
+  link.age(1);
+  link.deliver();
+  // Dropped unanswered: the turn can end, and no partial frame reaches the client.
+  EXPECT_EQ(pipe.available(), 0u);
+  EXPECT_EQ(pipe.n_, MBAP_HEADER_SIZE + 2);
+  EXPECT_TRUE(link.fault_logged());
+}
+
 TEST(ModbusTcpUartServer, ExpectedDropDoesNotHideAFault) {
   Pipe pipe;
   ServerLink link(&pipe);
