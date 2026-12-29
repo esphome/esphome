@@ -106,11 +106,7 @@ bool Nextion::send_command_(const std::string &command) {
   }
 #endif  // USE_NEXTION_COMMAND_SPACING
 
-  ESP_LOGN(TAG, "cmd: %s", command.c_str());
-
-  this->write_str(command.c_str());
-  const uint8_t to_send[3] = {0xFF, 0xFF, 0xFF};
-  this->write_array(to_send, sizeof(to_send));
+  this->write_command_(command.c_str());
 
 #ifdef USE_NEXTION_COMMAND_SPACING
   // Mark sent immediately after writing to UART. The pacer enforces inter-command
@@ -123,6 +119,12 @@ bool Nextion::send_command_(const std::string &command) {
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   return true;
+}
+
+void Nextion::write_command_(const char *command) {
+  ESP_LOGN(TAG, "cmd: %s", command);
+  this->write_str(command);
+  this->write_array(COMMAND_DELIMITER, DELIMITER_SIZE);
 }
 
 bool Nextion::check_connect_() {
@@ -445,7 +447,7 @@ void Nextion::handle_display_restart_() {
   this->waveform_queue_.clear();
 #endif  // USE_NEXTION_WAVEFORM
   // The display can have received part of a command while it started. End it, or bkcmd=3 becomes part of it.
-  this->write_array(COMMAND_DELIMITER, DELIMITER_SIZE);
+  this->write_command_("");
   this->send_setup_commands_();
 
   if (was_sleeping) {

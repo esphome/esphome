@@ -1616,6 +1616,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
    * @param command The command to write, for example "vis b0,0".
    */
   bool send_command_(const std::string &command);
+  /// Writes the command and the three 0xFF that end it, without the checks of send_command_()
+  void write_command_(const char *command);
   void add_no_result_to_queue_(const std::string &variable_name);
   bool add_no_result_to_queue_with_ignore_sleep_printf_(const std::string &variable_name, const char *format, ...)
       __attribute__((format(printf, 3, 4)));
