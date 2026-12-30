@@ -91,6 +91,17 @@ class APITestPeer {
   // Disconnects the client at index, as when its socket closes
   static void remove(APIServer &server, uint8_t index) { server.remove_client_(index); }
 
+  // A message from the client, through the same dispatch as one read from the socket
+  static void receive(APIConnection &conn, uint16_t message_type, const uint8_t *data, size_t size) {
+    conn.read_message_(size, message_type, data);
+  }
+
+  // Queues a message about entity and sends the batch
+  static void send_now(APIConnection &conn, EntityBase *entity, uint16_t message_type) {
+    conn.schedule_message_(entity, message_type, 0);
+    conn.process_batch_();
+  }
+
   // The client's hello with the given client_features, which authenticates it
   static void hello(APIConnection &conn, uint32_t client_features) {
     HelloRequest msg;
