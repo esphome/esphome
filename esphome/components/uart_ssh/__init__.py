@@ -9,7 +9,6 @@ from esphome.components.esp32 import (
     VARIANT_ESP32C2,
     add_idf_component,
     add_idf_sdkconfig_option,
-    add_src_cmake,
     only_on_variant,
     request_tls,
 )
@@ -135,7 +134,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _final_validate(config: ConfigType) -> None:
-    # The C17 build of wolfSSL below needs add_src_cmake(), which only it emits.
+    # Only built and tested with the native ESP-IDF build.
     if not CORE.using_toolchain_esp_idf:
         raise cv.Invalid(f"{DOMAIN} requires the native ESP-IDF build")
     # The session task waits on its socket, which the raw lwIP implementation cannot do.
@@ -199,11 +198,6 @@ def _add_wolfssh() -> None:
     add_idf_component(name="wolfssl/wolfssh", ref=WOLFSSH_VERSION)
     # The wolfSSL component requires esp-tls, which turns mbedTLS TLS on; keep the trim consistent.
     request_tls()
-    # wolfSSL's Espressif port names an enumerator thread_local, a C23 keyword; build it as C17.
-    add_src_cmake(
-        "idf_component_get_property(esphome_wolfssl_lib wolfssl__wolfssl COMPONENT_LIB)\n"
-        'target_compile_options(${esphome_wolfssl_lib} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-std=gnu17>")\n'
-    )
     add_idf_sdkconfig_option("CONFIG_ESP_ENABLE_WOLFSSH", True)
     # The flags reach every source, so they cover the keys of every uart_ssh entry.
     key_types = {"ecdsa-sha2-nistp384"} | {

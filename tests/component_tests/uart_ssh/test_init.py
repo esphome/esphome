@@ -14,7 +14,6 @@ from esphome.components.esp32 import (
     KEY_ESP32,
     KEY_REF,
     KEY_SDKCONFIG_OPTIONS,
-    KEY_SRC_CMAKE,
     KEY_VARIANT,
     VARIANT_ESP32C2,
     VARIANT_ESP32S3,
@@ -218,8 +217,6 @@ def test_generates_setup_code(generate_main: Callable[[str | Path], str]) -> Non
     assert "second_ssh->set_port(2223);" in main_cpp
     assert "console_ssh->set_host_key_hash(" in main_cpp
     assert "console_ssh->set_host_key_text_sensor(ssh_host_key);" in main_cpp
-    # The library is set up once, for both entries.
-    assert len(CORE.data[KEY_ESP32][KEY_SRC_CMAKE]) == 1
     # Both libraries come from the ESP Component Registry.
     components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
     assert components["wolfssl/wolfssl"][KEY_REF] == uart_ssh.WOLFSSL_VERSION
