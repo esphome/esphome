@@ -408,8 +408,8 @@ bool Esp32HostedUpdate::download_manifest_(std::string &best_version) {
   }
   if (container != nullptr)
     container->end();
-  return this->parse_manifest_(received ? reinterpret_cast<const uint8_t *>(json_str.data()) : nullptr,
-                               json_str.size(), best_version);
+  return this->parse_manifest_(received ? reinterpret_cast<const uint8_t *>(json_str.data()) : nullptr, json_str.size(),
+                               best_version);
 }
 
 bool Esp32HostedUpdate::parse_manifest_(const uint8_t *data, size_t len, std::string &best_version) {
