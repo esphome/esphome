@@ -1050,13 +1050,13 @@ bool APIServer::update_summary_needed() const {
 #ifdef USE_UPDATE_SUMMARY
   return true;
 #else
-  // Dropped only while every connected client is a checker, which gets them from its own check; with none
-  // connected, the next client may be one that reads them from the device
+  // Dropped only while the one authenticated client is a checker, which gets them from its own check; other checkers
+  // are not asked. With none connected, the next client may be one that reads them from the device.
   bool checker = false;
   for (const auto &client : this->active_clients()) {
     if (!client->flags_.authenticated)
       continue;
-    if (!client->flags_.update_checks)
+    if (checker || !client->flags_.update_checks)
       return true;
     checker = true;
   }
