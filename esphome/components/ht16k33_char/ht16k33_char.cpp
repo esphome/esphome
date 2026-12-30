@@ -103,8 +103,9 @@ uint16_t HT16K33CharDisplay::find_segments_(const Layout &layout, uint32_t codep
   // The define is global; a display without add_characters has no table
   if (this->glyph_overrides_ != nullptr) {
     for (const uint32_t *entry = this->glyph_overrides_; *entry != 0; entry++) {
-      if ((*entry & 0xFFFF) == codepoint)
+      if ((*entry & 0xFFFF) == codepoint) {
         return *entry >> 16;
+      }
     }
   }
 #endif

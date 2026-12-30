@@ -52,7 +52,6 @@ def _validate(config: ConfigType) -> ConfigType:
         raise cv.Invalid("Every display needs its own address")
 
     board = BOARDS[config[CONF_DEVICE]]
-    marks = {mark.char for mark in board.all_marks()}
     limit = 0xFFFF if board.wide else 0xFF
     # Verify that the added characters are valid for this board.
     for char, segments in config.get(CONF_ADD_CHARACTERS, {}).items():
@@ -162,7 +161,7 @@ async def to_code(config: ConfigType) -> None:
                     ord(codepoint)
                     | ((BOARDS[config[CONF_DEVICE]].format_segments(segments)) << 16)
                 )
-            glyph_table.append(0)
+        glyph_table.append(0)
 
         table = cg.shared_progmem_array(
             "ht16k33_char_glyphs",
