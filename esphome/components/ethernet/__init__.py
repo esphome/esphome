@@ -8,6 +8,7 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     get_priority_interfaces_from_full_config,
+    interface_tcp_window_limit,
     ipv4_enabled,
     limit_tcp_window_to_receive_buffer,
     require_ipv4,
@@ -827,6 +828,7 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
         cg.add(var.set_clock_speed(config[CONF_CLOCK_SPEED]))
 
         cg.add_define("USE_ETHERNET_SPI")
+        _limit_tcp_window()
 
         add_idf_sdkconfig_option("CONFIG_ETH_USE_SPI_ETHERNET", True)
         # CONFIG_ETH_SPI_ETHERNET_{TYPE} Kconfig options were removed in IDF 6.0
@@ -870,6 +872,35 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
         component := _IDF6_ETHERNET_COMPONENTS.get(config[CONF_TYPE])
     ):
         _add_registry_component(component)
+
+
+def _limit_tcp_window() -> None:
+    """Advertise at most the chip's window on TCP connections over this interface.
+
+    lwIP's window is global, and a build with wifi keeps it large for Wi-Fi. lwIP's
+    TCP output hook lowers the window field of segments sent from the chip's address.
+    """
+    if (limit := interface_tcp_window_limit()) is None:
+        return
+    if not CORE.using_toolchain_esp_idf:
+        # add_src_cmake() is only emitted by the native ESP-IDF build
+        _LOGGER.warning(
+            "The TCP window over %s is not limited to the chip's receive buffer on the "
+            "PlatformIO toolchain; fast senders may lose frames",
+            DOMAIN,
+        )
+        return
+    from esphome.components.esp32 import add_src_cmake
+
+    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT", limit)
+    # lwIP includes the file named by ESP_IDF_LWIP_HOOK_FILENAME from its default hooks
+    add_src_cmake(
+        "idf_component_get_property(esphome_lwip_lib lwip COMPONENT_LIB)\n"
+        "target_include_directories(${esphome_lwip_lib} PRIVATE "
+        '"${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/ethernet")\n'
+        "target_compile_definitions(${esphome_lwip_lib} PRIVATE "
+        '"ESP_IDF_LWIP_HOOK_FILENAME=\\"ethernet_lwip_hooks.h\\"")\n'
+    )
 
 
 async def _to_code_rp2040(var: cg.MockObj, config: ConfigType) -> None:

@@ -2,7 +2,8 @@
 
 Ethernet drivers keep received frames in internal RAM, so an ethernet-only
 build must keep lwip off the PSRAM tier even when PSRAM is guaranteed. An SPI
-Ethernet chip also caps the window to what its receive buffer holds.
+Ethernet chip also caps the window to what its receive buffer holds: the global
+window on an ethernet-only build, its own connections' window next to wifi.
 """
 
 from collections.abc import Callable
@@ -10,16 +11,19 @@ from pathlib import Path
 
 import pytest
 
+from esphome.components.esp32.const import KEY_ESP32, KEY_SRC_CMAKE
 from esphome.components.ethernet import SPI_ETHERNET_TYPES, SPI_RX_BUFFER_SIZES
 from esphome.components.network import (
     TCP_MSS_DEFAULT,
     TCP_WND_ETHERNET,
     TCP_WND_OPTIMIZED,
     _cap_tcp_window,
+    interface_tcp_window_limit,
     limit_tcp_window_to_receive_buffer,
     require_high_performance_networking,
     require_high_performance_wifi,
 )
+from esphome.core import CORE
 from tests.component_tests.network import sdkconfig_option
 
 
@@ -39,7 +43,7 @@ from tests.component_tests.network import sdkconfig_option
         ("high_perf_wifi_no_psram.yaml", False, 65534, 64, 64, None, 64),
         # dual builds with PSRAM keep wifi's window and mailboxes despite the W5500
         ("high_perf_wifi_ethernet_psram.yaml", False, 128000, 512, 512, True, 512),
-        # without PSRAM a dual build keeps wifi's window too: the cap is ethernet-only
+        # without PSRAM too; the W5500 limits only its own connections (test_interface_tcp_window_limit)
         ("high_perf_wifi_ethernet_no_psram.yaml", False, 65534, 64, 64, None, 64),
         ("high_perf_ethernet_no_psram.yaml", False, 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
@@ -78,6 +82,32 @@ def test_lwip_tier(
     assert sdkconfig_option("CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP") is (
         True if wifi_rx_buffers else None
     )
+
+
+@pytest.mark.parametrize(
+    ("fixture", "limit"),
+    [
+        ("high_perf_wifi_ethernet_psram.yaml", 5 * TCP_MSS_DEFAULT),
+        ("high_perf_wifi_ethernet_no_psram.yaml", 5 * TCP_MSS_DEFAULT),
+        # the global window is already capped
+        ("high_perf_ethernet_no_psram.yaml", None),
+        ("high_perf_wifi_psram.yaml", None),
+    ],
+)
+def test_interface_tcp_window_limit(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    fixture: str,
+    limit: int | None,
+) -> None:
+    """Next to wifi the W5500 hooks lwIP to limit the window of its own connections."""
+    generate_main(component_config_path(fixture))
+    assert interface_tcp_window_limit() == limit
+    hook_added = any(
+        "ESP_IDF_LWIP_HOOK_FILENAME" in block
+        for block in CORE.data[KEY_ESP32][KEY_SRC_CMAKE]
+    )
+    assert hook_added is (limit is not None)
 
 
 def test_wifi_only_request_leaves_lwip_alone(
