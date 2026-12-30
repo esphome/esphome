@@ -464,8 +464,11 @@ void ZigbeeLight::set_attr_internal() {
                            EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE, &remaining_time, false);
   }
   // the last step of a fade finds the remaining time at 0 and can land just after this local change
-  if (App.get_loop_component_start_time() - this->zigbee_value_ms_ < FADE_STEP_MS) {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (now - this->zigbee_value_ms_ < FADE_STEP_MS) {
     this->start_hold_(false);
+    // each value starts at most one hold, so the light's rewrite after it does not start another
+    this->zigbee_value_ms_ = now - FADE_STEP_MS;
   }
   remaining_time = 0;
   if ((this->has_xy_ || this->has_ct_) &&
