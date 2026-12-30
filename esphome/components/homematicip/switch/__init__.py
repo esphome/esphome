@@ -8,6 +8,7 @@ from .. import (
     DEVICE_SCHEMA,
     STATUS,
     STATUS_PUBLISHER,
+    final_validate_kind,
     homematicip_ns,
 )
 
@@ -19,6 +20,7 @@ HomematicIPSwitch = homematicip_ns.class_("HomematicIPSwitch", switch.Switch)
 CONFIG_SCHEMA = switch.switch_schema(
     HomematicIPSwitch, default_restore_mode="DISABLED"
 ).extend(DEVICE_SCHEMA)
+FINAL_VALIDATE_SCHEMA = final_validate_kind("relay")
 
 
 async def to_code(config: ConfigType) -> None:

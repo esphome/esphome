@@ -36,6 +36,9 @@ homematicip:
     - id: homematicip_other_light
       number: 2
       model: Bosch-Light-Control
+    - id: homematicip_shutter
+      number: 3
+      model: bosch-shutter-control
 
 switch:
   - platform: homematicip
@@ -44,6 +47,11 @@ switch:
   - platform: homematicip
     homematicip_device_id: homematicip_other_light
     name: Kitchen light
+
+cover:
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    name: Office shutter
 
 light:
   - platform: homematicip
@@ -67,6 +75,10 @@ sensor:
       name: Office light frequency
 
 button:
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    calibrate:
+      name: Calibrate office shutter
   - platform: template
     name: Pair office light
     on_press:
