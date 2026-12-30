@@ -37,11 +37,14 @@ static constexpr uint8_t TIME_REPLY = 0;
 static constexpr uint8_t ANSWER_ERROR = 0x80;
 static constexpr uint8_t ANSWER_OK = 0;
 static constexpr uint8_t STAY_AWAKE = 0x40;  // For the next step of a configuration
-// The fourth byte of a configuration message, after the channel. The first step goes on with a linked device and a
-// list.
+// The fourth byte of a configuration message, after the channel. The first step, a request to read and the values go on
+// with a linked device, a list and an index. More values than fit into one answer are not supported.
+static constexpr uint8_t CONFIGURATION_READ = 4;
 static constexpr uint8_t CONFIGURATION_START = 5;
 static constexpr uint8_t CONFIGURATION_COMMIT = 6;
 static constexpr uint8_t CONFIGURATION_SET = 8;
+static constexpr uint8_t CONFIGURATION_VALUES = 11;
+static constexpr size_t CONFIGURATION_HEADER_SIZE = 10;
 static constexpr uint8_t NO_LINK = 0;
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
 static constexpr uint8_t TYPE_BUTTON = 8;
@@ -134,18 +137,41 @@ void Setting::set(uint16_t value) {
   this->device_->request_(Task::TASK_SETTING);
 }
 
-bool Setting::forget_if_calibrated(const Status &status) {
+#ifdef USE_HOMEMATICIP_SETTINGS
+bool Setting::read_if_needed(const Status &status) {
   static constexpr uint8_t VALUE_TYPE_CALIBRATED = 13;
-  const auto value = status.find(VALUE_TYPE_CALIBRATED, this->channel_);
-  // One that is still to be sent replaces what the device measured
-  if (value.empty() || value[0] == 0 || this->stored_.is_pending)
+  // One that is still to be sent replaces what the device measured. After a failed request, there is no message, and
+  // asking again would never end.
+  if (this->stored_.is_pending || status.message.empty())
     return false;
-  this->stored_ = {};
-  this->save_();
-  if (this->value_publisher_ != nullptr)
-    this->value_publisher_(0);
+  if (!status.find(VALUE_TYPE_CALIBRATED, this->channel_).empty()) {  // Also if someone stopped it
+    this->stored_ = {};
+    this->save_();  // Otherwise the device could get the old one after a reset, if it cannot be asked before
+  }
+  if (!this->stored_.has_value || !this->was_read_)
+    this->device_->read_settings(this->channel_, this->list_);
   return false;
 }
+
+void Setting::read_(std::span<const uint8_t> pairs) {
+  if (this->stored_.is_pending)
+    return;
+  this->was_read_ = true;
+  uint16_t value = 0;
+  uint8_t size = 0;
+  for (size_t i = 0; i + 1 < pairs.size() && size < this->size_; i += 2) {
+    if (pairs[i] == this->index_ + size) {
+      value = value << 8 | pairs[i + 1];
+      size++;
+    }
+  }
+  if (size < this->size_ || (this->stored_.has_value && this->stored_.value == value))
+    return;
+  this->stored_.wanted = value;
+  this->stored_.is_set = true;  // The device gets it again after a reset
+  this->finish_(value, true);
+}
+#endif
 
 void Setting::reset_() {
   this->stored_.is_pending = this->stored_.is_set;
@@ -299,6 +325,17 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
     } else {
       message = {kind, sequence, setting.channel_, CONFIGURATION_COMMIT};
     }
+  } else if (task == Task::TASK_READ) {
+    message = {ANSWER_REQUESTED | STAY_AWAKE | TYPE_CONFIGURATION,
+               ++device.sequence_,
+               device.read_channel_,
+               CONFIGURATION_READ,
+               NO_LINK,
+               NO_LINK,
+               NO_LINK,
+               NO_LINK,
+               device.read_list_,
+               0};
 #endif
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   } else if (task == Task::TASK_LINK) {
@@ -557,7 +594,8 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   const uint8_t type = message[0] & TYPE_MASK;
   const Task task = this->current_task_(device);
   const bool is_answer = expects_answer(task) && message[1] == device.sequence_ &&
-                         (type == TYPE_ANSWER || (type == TYPE_STATUS && (message[2] & Status::STATUS_IS_REPLY) != 0));
+                         (type == TYPE_ANSWER || (type == TYPE_CONFIGURATION && task == Task::TASK_READ) ||
+                          (type == TYPE_STATUS && (message[2] & Status::STATUS_IS_REPLY) != 0));
   bool is_ignored = false;
   if (type == TYPE_STATUS) {
     // Not to a command that still waits
@@ -571,7 +609,11 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     this->exchange_.task = Task::TASK_COMMAND;  // Also if only the status after it showed this
     this->fail_exchange_();
   } else if (is_answer) {
-    this->finish_exchange_(type == TYPE_STATUS || message[2] < ANSWER_ERROR);
+#ifdef USE_HOMEMATICIP_SETTINGS
+    if (type == TYPE_CONFIGURATION)
+      this->receive_settings_(device, message);
+#endif
+    this->finish_exchange_(type != TYPE_ANSWER || message[2] < ANSWER_ERROR);
   }
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   if (type == TYPE_BUTTON && device.button_publisher_ != nullptr) {
@@ -664,6 +706,15 @@ void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
   device.requested_ &= ~static_cast<uint8_t>(Task::TASK_SETTING);
   if (device.pending_setting_() != nullptr)
     device.request_(Task::TASK_SETTING);
+}
+
+void HomematicIP::receive_settings_(Device &device, std::span<const uint8_t> message) {
+  if (message.size() < CONFIGURATION_HEADER_SIZE || message[3] != CONFIGURATION_VALUES)
+    return;
+  for (Setting *setting = device.settings_; setting != nullptr; setting = setting->next_) {
+    if (setting->channel_ == message[2] && setting->list_ == message[8])
+      setting->read_(message.subspan(CONFIGURATION_HEADER_SIZE));
+  }
 }
 #endif
 

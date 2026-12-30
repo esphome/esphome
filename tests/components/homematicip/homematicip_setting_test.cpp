@@ -1,6 +1,8 @@
 #ifdef USE_HOST
 #include "fake_device.h"
 
+#include <utility>
+
 namespace esphome::homematicip::testing {
 
 struct ConfigurableDevice : public FakeDevice {
@@ -374,6 +376,70 @@ TEST_F(SettingTest, AValueThatWaitsSurvivesARestart) {
   this->memory_.report(this->memory_.status());
   this->run_(20000);
   EXPECT_EQ(this->stored_time_(), 0x428A);
+}
+
+// The others can have the same index
+TEST_F(SettingTest, ReadsOnlyThoseOfAChannelAndList) {
+  this->pair_();
+  this->memory_.memory = {{{0, 0, 13}, 1}, {{0, 1, 13}, 2}, {{3, 0, 13}, 3}, {{3, 1, 13}, 4}, {{0, 0, 14}, 5}};
+  for (const auto &[channel, list] : {std::pair<uint8_t, uint8_t>{0, 1}, {3, 0}, {3, 1}}) {
+    this->device_->read_settings(channel, list);
+    this->run_(1000);
+  }
+  EXPECT_EQ(this->memory_.reads, 3);
+  EXPECT_TRUE(locks.empty());
+  this->device_->read_settings(0, 0);
+  this->run_(1000);
+  EXPECT_EQ(locks, (std::vector<uint16_t>{1}));
+  EXPECT_EQ(times, (std::vector<uint16_t>{0x40B0}));
+}
+
+TEST_F(SettingTest, IgnoresAnAnswerWithoutValues) {
+  this->pair_();
+  for (const Bytes &answer : {Bytes{0, 0x0B}, {0, 6, 0, 0, 0, 0, 0, 0xFF, 13, 1}}) {
+    this->memory_.only_acknowledges = true;
+    this->device_->read_settings(0, 0);
+    this->run_(1000);
+    Bytes message{0x01, this->memory_.last_number};
+    message.insert(message.end(), answer.begin(), answer.end());
+    this->memory_.send(Content::CONTENT_APPLICATION, message, 0);
+    this->memory_.only_acknowledges = false;
+    this->run_(5000);
+    EXPECT_EQ(this->memory_.reads, 0);  // It is an answer, so the hub does not ask again
+    EXPECT_TRUE(locks.empty());
+  }
+}
+
+TEST_F(SettingTest, OnlyTheAnswerToTheLastRequestCounts) {
+  this->pair_();
+  this->memory_.only_acknowledges = true;
+  this->device_->read_settings(0, 0);
+  this->run_(1000);
+  Bytes answer{0x01, uint8_t(this->memory_.last_number - 1), 0, 0x0B, 0, 0, 0, 0, 0, 0xFF, 13, 0};
+  this->memory_.send(Content::CONTENT_APPLICATION, answer, 0);
+  this->run_(500);
+  EXPECT_TRUE(locks.empty());
+  answer[1]++;
+  this->memory_.send(Content::CONTENT_APPLICATION, answer, 0);
+  this->run_(500);
+  EXPECT_EQ(locks, (std::vector<uint16_t>{0}));
+}
+
+// Devices send this by themselves, as recorded. Its number can be that of any request.
+TEST_F(SettingTest, AnotherMessageDoesNotConfirmASetting) {
+  this->pair_();
+  this->memory_.only_acknowledges = true;
+  this->lock_->set(1);
+  uint8_t last_number = this->memory_.last_number;
+  for (int i = 0; i < 2000; i++) {
+    this->run_(1);
+    if (std::exchange(last_number, this->memory_.last_number) != this->memory_.last_number)
+      this->memory_.send(Content::CONTENT_APPLICATION, {0x81, this->memory_.last_number, 0, 0x0E, 0, 0, 0}, 0);
+  }
+  EXPECT_TRUE(locks.empty());
+  this->memory_.only_acknowledges = false;
+  this->run_(20000);
+  EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
 }
 
 class TwoDevicesSettingTest : public SettingTest {

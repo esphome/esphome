@@ -493,7 +493,7 @@ def test_a_running_time_reaches_the_shutter(
     setting = f"homematicip_shutter_running_time_{direction}_setting"
     expected = (
         f"new({setting}) homematicip::Setting(homematicip_shutter, 3, 1, {index}, 2);",
-        f"{setting}->forget_if_calibrated(esphome__arg_status)",
+        f"{setting}->read_if_needed(esphome__arg_status)",
         "number_range_2[] PROGMEM = {{1.0f, 300.0f, 0.1f}};",
     )
     assert [code for code in expected if code not in test_main] == []

@@ -98,4 +98,4 @@ async def to_code(config: ConfigType) -> None:
         )
         time = homematicip_ns.decode_running_time(SETTING_VALUE)
         SETTING_PUBLISHER.add(setting, parent_ref(var).publish_state(time))
-        STATUS_PUBLISHER.add(device, setting.forget_if_calibrated(STATUS))
+        STATUS_PUBLISHER.add(device, setting.read_if_needed(STATUS))
