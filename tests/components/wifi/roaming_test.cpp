@@ -31,6 +31,15 @@ class WiFiRoamingBase : public ::testing::Test {
     ASSERT_TRUE(this->wifi_.is_connected());
   }
 
+  /// Joins "home" with a second network configured, then starts the roaming scan that only looks for "home".
+  void start_filtered_roam_scan_(bool finishes = true) {
+    this->wifi_.add_sta(make_ap("guest"));
+    this->connect_(false);
+    host_hooks.scan_finishes = finishes;
+    this->wifi_.force_roam_check();
+    ASSERT_EQ(host_hooks.scan_filter, "home");
+  }
+
   WiFiComponent *previous_global_{global_wifi_component};
   WiFiComponent wifi_;
 };
@@ -71,10 +80,7 @@ TEST_P(WiFiRoamScanFilterTest, FiltersByTheCurrentNetwork) {
 INSTANTIATE_TEST_SUITE_P(KeepScanResults, WiFiRoamScanFilterTest, ::testing::Bool());
 
 TEST_F(WiFiRoamingBase, LeftoverRoamScanIsNotUsedToConnect) {
-  this->wifi_.add_sta(make_ap("guest"));
-  this->connect_(false);
-  this->wifi_.force_roam_check();
-  ASSERT_EQ(host_hooks.scan_filter, "home");
+  this->start_filtered_roam_scan_();
 
   // The connection drops and the driver refuses the connect scan, so the roaming results are still pending
   host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
@@ -91,11 +97,7 @@ TEST_F(WiFiRoamingBase, LeftoverRoamScanIsNotUsedToConnect) {
 }
 
 TEST_F(WiFiRoamingBase, LateRoamResultsAreDroppedWhileTheDriverRefusesScans) {
-  this->wifi_.add_sta(make_ap("guest"));
-  this->connect_(false);
-  host_hooks.scan_finishes = false;
-  this->wifi_.force_roam_check();
-  ASSERT_EQ(host_hooks.scan_filter, "home");
+  this->start_filtered_roam_scan_(false);
 
   host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
   host_hooks.scan_start_ok = false;
@@ -111,10 +113,7 @@ TEST_F(WiFiRoamingBase, LateRoamResultsAreDroppedWhileTheDriverRefusesScans) {
 }
 
 TEST_F(WiFiRoamingBase, ConnectScanEndsTheRoam) {
-  this->wifi_.add_sta(make_ap("guest"));
-  this->connect_(false);
-  this->wifi_.force_roam_check();
-  ASSERT_EQ(host_hooks.scan_filter, "home");
+  this->start_filtered_roam_scan_();
 
   this->wifi_.start_scanning();
 
