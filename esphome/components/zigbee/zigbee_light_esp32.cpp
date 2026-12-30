@@ -1,7 +1,8 @@
 #include "zigbee_light_esp32.h"
 #ifdef USE_ESP32
 #ifdef USE_ZIGBEE
-#ifdef USE_LIGHT
+// add_light() enables caller ids, so this is left out when every light is internal
+#ifdef USE_LIGHT_CALLER_ID
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "zigbee_converters.h"
