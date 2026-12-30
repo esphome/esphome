@@ -7,8 +7,7 @@
 namespace esphome::bedjet {
 
 class BedjetSensor final : public BedJetClient {
-  SUB_SENSOR(outlet_temperature)
-  SUB_SENSOR(ambient_temperature)
+  SUB_SENSORS((outlet_temperature, "Outlet Temperature"), (ambient_temperature, "Ambient Temperature"))
 
  public:
   void dump_child_config() override;

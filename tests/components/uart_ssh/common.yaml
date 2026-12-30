@@ -1,0 +1,30 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+uart_ssh:
+  - id: console_ssh
+    uart_id: uart_bus
+    port: 2222
+    authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiU+1WzgdSZIHTn7Le72gp39XeS8Csx7WcObqAYpDkn test-ed25519
+      - ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBGQXJZaE+2cofEwNNc9GpJ02yQNfG5n+tHn0Lk3K98EwbCrj31Srya694BvH0llDVfIfTjV3nfl3c37yt5dPAsRZcw3x7HyHWnsWSC3yki6mer6tirwDZ8yykFn7qknxrQ== test-ecdsa384
+      - ecdsa-sha2-nistp521 AAAAE2VjZHNhLXNoYTItbmlzdHA1MjEAAAAIbmlzdHA1MjEAAACFBABYHY1WRCAQGJZ0QsFwyrP6mnP/xhUiMn06CKDLnohA26dvK8O8iaA69MgzP6iiU1dRsYL0X0PVBJ8UowevB49/SQEXPv9fRAa7EwELqnvAzYQOXkXDEK2XdkJhAEKYnSkk2ET/6K9ECnaNR8D3VG28YLkF0YFhBS7EMjn5liRwMRWIyw== test-ecdsa521
+
+  - id: second_ssh
+    uart_id: uart_bus_2
+    port: 2223
+    authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiU+1WzgdSZIHTn7Le72gp39XeS8Csx7WcObqAYpDkn test-ed25519
+
+binary_sensor:
+  - platform: uart_ssh
+    uart_ssh_id: console_ssh
+    connected:
+      name: SSH Console Connected
+
+text_sensor:
+  - platform: uart_ssh
+    uart_ssh_id: console_ssh
+    host_key:
+      name: SSH Host Key
