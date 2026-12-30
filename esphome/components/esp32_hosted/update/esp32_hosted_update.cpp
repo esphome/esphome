@@ -63,6 +63,8 @@ static void warn_esp32c5_partition_table(const update::UpdateInfo &info) {
 #endif
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
+// The manifest has an entry for each release and was 6 kB with 2026.12
+constexpr size_t MAX_MANIFEST_SIZE = 32768;
 // Interval/timeout IDs (uint32_t to avoid string comparison)
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
 // Armed while a client's answer is awaited; without one the device downloads the manifest itself
@@ -247,6 +249,8 @@ void Esp32HostedUpdate::check() {
     ESP_LOGD(TAG, "Network not connected, skipping update check");
     return;
   }
+  if (this->manifest_requested_)
+    return;
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   if (this->client_requester_.is_pending() || this->ask_client_(0))
     return;
@@ -286,7 +290,7 @@ void Esp32HostedUpdate::ask_next_client_() {
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {
   // A client can connect before setup() has read the version to compare with; the first check asks it then
   if (asked != 0 && !this->update_info_.current_version.empty() && this->state_ == update::UPDATE_STATE_UNKNOWN &&
-      !this->client_requester_.is_pending())
+      !this->client_requester_.is_pending() && !this->manifest_requested_)
     this->ask_client_(asked - 1);
 }
 
@@ -335,19 +339,7 @@ void Esp32HostedUpdate::apply_latest_version_(StringRef version, bool notify) {
   }
 }
 
-void Esp32HostedUpdate::end_checks_() {
-#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-  this->end_client_check_();
-#endif
-  if (this->manifest_requested_)
-    this->http_request_parent_->cancel(this);
-  this->manifest_requested_ = false;
-}
-
 void Esp32HostedUpdate::request_manifest_() {
-  if (this->manifest_requested_)
-    return;
-  this->end_checks_();
   ESP_LOGD(TAG, "Fetching manifest");
   this->manifest_requested_ = true;
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) freed by REQUEST_EVENT_DESTROY
@@ -359,14 +351,22 @@ void Esp32HostedUpdate::handle_request_event(http_request::PendingRequest *reque
   switch (event) {
     case http_request::RequestEvent::REQUEST_EVENT_START:
       request->timeout = self->http_request_parent_->get_timeout();
+      request->capture = true;
+      request->buf_size = MAX_MANIFEST_SIZE;
       request->container = self->http_request_parent_->begin(self->source_url_, "GET", {}, {}, {}, request->timeout);
       break;
     case http_request::RequestEvent::REQUEST_EVENT_FINISH: {
       self->manifest_requested_ = false;
-      std::string version;
-      const bool valid = self->read_manifest_(request->container.get(), version);
-      // Freed before the version is applied: on_update_available may start the install
+      const bool received = !request->failed && request->container->status_code == http_request::HTTP_STATUS_OK &&
+                            request->container->is_read_complete();
+      // The connection is freed before the JSON is parsed, and all of it before the version is applied:
+      // on_update_available may start the install
+      if (request->container != nullptr)
+        request->container->end();
       request->container.reset();
+      std::string version;
+      const bool valid = self->parse_manifest_(received ? request->buf : nullptr, request->read_index, version);
+      request->free_buffer();
       if (valid)
         self->apply_latest_version_(StringRef(version));
       break;
@@ -380,54 +380,49 @@ void Esp32HostedUpdate::handle_request_event(http_request::PendingRequest *reque
   }
 }
 
-bool Esp32HostedUpdate::fetch_manifest_() {
-  this->end_checks_();
+bool Esp32HostedUpdate::fetch_manifest_blocking_() {
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  this->end_client_check_();
+#endif
+  this->http_request_parent_->cancel(this);
+  this->manifest_requested_ = false;
+
   ESP_LOGD(TAG, "Fetching manifest");
   std::string version;
-  if (!this->read_manifest_(this->http_request_parent_->get(this->source_url_).get(), version))
+  if (!this->download_manifest_(version))
     return false;
   // Without on_update_available, whose automation could install a second time
   this->apply_latest_version_(StringRef(version), false);
   return true;
 }
 
-bool Esp32HostedUpdate::read_manifest_(http_request::HttpContainer *container, std::string &best_version) {
-  if (container == nullptr || container->status_code != 200) {
+bool Esp32HostedUpdate::download_manifest_(std::string &best_version) {
+  auto container = this->http_request_parent_->get(this->source_url_);
+  std::string json_str;
+  bool received = container != nullptr && container->status_code == http_request::HTTP_STATUS_OK;
+  if (received) {
+    json_str.resize(container->content_length);
+    received = http_request::http_read_fully(container.get(), reinterpret_cast<uint8_t *>(json_str.data()),
+                                             json_str.size(), 256, this->http_request_parent_->get_timeout())
+                   .status == http_request::HttpReadStatus::OK;
+  }
+  if (container != nullptr)
+    container->end();
+  return this->parse_manifest_(received ? reinterpret_cast<const uint8_t *>(json_str.data()) : nullptr,
+                               json_str.size(), best_version);
+}
+
+bool Esp32HostedUpdate::parse_manifest_(const uint8_t *data, size_t len, std::string &best_version) {
+  if (data == nullptr) {
     ESP_LOGE(TAG, "Failed to fetch manifest from %s", this->source_url_);
-    if (container != nullptr)
-      container->end();
     this->status_set_error(LOG_STR("Failed to fetch manifest"));
     return false;
   }
 
-  // Read manifest JSON into string (manifest is small, ~1KB max)
-  // NOTE: HttpContainer::read() has non-BSD socket semantics - see http_request.h
-  // Use http_read_loop_result() helper instead of checking return values directly
-  std::string json_str;
-  json_str.reserve(container->content_length);
-  uint8_t buf[256];
-  uint32_t last_data_time = millis();
-  const uint32_t read_timeout = this->http_request_parent_->get_timeout();
-  while (container->get_bytes_read() < container->content_length) {
-    int read_or_error = container->read(buf, sizeof(buf));
-    App.feed_wdt();
-    yield();
-    auto result =
-        http_request::http_read_loop_result(read_or_error, last_data_time, read_timeout, container->is_read_complete());
-    if (result == http_request::HttpReadLoopResult::RETRY)
-      continue;
-    // Note: COMPLETE is currently unreachable since the loop condition checks bytes_read < content_length,
-    // but this is defensive code in case chunked transfer encoding support is added in the future.
-    if (result != http_request::HttpReadLoopResult::DATA)
-      break;  // COMPLETE, ERROR, or TIMEOUT
-    json_str.append(reinterpret_cast<char *>(buf), read_or_error);
-  }
-  container->end();
-
   // Parse JSON manifest
   // Format: {"versions": [{"version": "2.7.0", "url": "...", "sha256": "..."}]}
   // Only consider versions <= host library version to avoid compatibility issues
-  bool valid = json::parse_json(json_str, [this, &best_version](JsonObject root) -> bool {
+  bool valid = json::parse_json(data, len, [this, &best_version](JsonObject root) -> bool {
     if (!root["versions"].is<JsonArray>()) {
       ESP_LOGE(TAG, "Manifest does not contain 'versions' array");
       return false;
@@ -653,7 +648,7 @@ void Esp32HostedUpdate::perform(bool force) {
   need_manifest |= this->client_requester_.is_pending() ||
                    (this->firmware_url_.empty() && (force || this->state_ == update::UPDATE_STATE_AVAILABLE));
 #endif
-  if (need_manifest && !this->fetch_manifest_())
+  if (need_manifest && !this->fetch_manifest_blocking_())
     return;
 #endif
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {
