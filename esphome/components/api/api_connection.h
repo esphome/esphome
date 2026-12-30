@@ -467,7 +467,7 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_API_LOOPBACK_CLIENTS
     uint8_t loopback : 1;  // Peer is on the IPv4 loopback address; kept while the network is down
 #endif
-  } flags_{};  // 2 bytes, unless five or more of the six optional flags above are compiled in
+  } flags_{};  // 2 bytes, unless three or more of the six optional flags above are compiled in
 
   // 2-byte type immediately after flags_
   uint16_t batch_message_type_{0};  // Current message type during batch encoding
