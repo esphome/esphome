@@ -38,17 +38,21 @@ class SdMmc final : public storage::BlockDevice, public Component {
   storage::StorageError device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) override;
   storage::StorageError device_sync() override;
 
-  void start_slot_();
+  void start_checks_();
+  bool start_slot_();
   void check_card_();
   void init_card_();
   void drop_card_();
   void power_off_();
+  void switch_power_off_();
   void power_on_();
   bool probe_();
   bool card_present_();
   template<typename F> storage::StorageError transfer_(uint32_t sector, uint32_t count, const char *what, F f);
   storage::StorageError fail_(storage::StorageError error);
   void set_warning_(bool warning);
+  void apply_warning_();
+  uint8_t data_pin_count_() const { return this->bus_width_ == 4 ? 5 : 2; }
 
   sdmmc_card_t card_{};
   GPIOPin *card_detect_pin_{nullptr};
@@ -60,6 +64,8 @@ class SdMmc final : public storage::BlockDevice, public Component {
   uint8_t bus_width_;
   bool init_warned_{false};
   bool powered_{true};
+  bool slot_ready_{false};
+  bool warning_{false};
 };
 
 }  // namespace esphome::sd_mmc

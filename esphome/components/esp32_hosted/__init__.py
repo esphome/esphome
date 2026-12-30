@@ -219,6 +219,12 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def uses_sdmmc_slot(slot: int) -> bool:
+    """Whether the co-processor is on this slot of the SDMMC controller. Call it in final validation."""
+    config = fv.full_config.get().get(DOMAIN)
+    return bool(config) and config[CONF_TYPE] == "sdio" and config[CONF_SLOT] == slot
+
+
 def _configure_sdio(config: ConfigType) -> None:
     esp32.add_idf_sdkconfig_option("CONFIG_ESP_HOSTED_HOST_TRANSPORT_BUS_SDIO", True)
     esp32.add_idf_sdkconfig_option(

@@ -1,8 +1,9 @@
 from esphome import pins
 import esphome.codegen as cg
-from esphome.components import esp32, storage
+from esphome.components import esp32, esp32_hosted, storage
 import esphome.config_validation as cv
 from esphome.const import CONF_FREQUENCY
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@martijnbuts"]
@@ -14,6 +15,19 @@ CONF_POWER_PIN = "power_pin"
 
 sd_mmc_ns = cg.esphome_ns.namespace("sd_mmc")
 SdMmc = sd_mmc_ns.class_("SdMmc", storage.BlockDevice, cg.Component)
+
+# Slot 0 of the ESP32-P4 has fixed pins
+SLOT = 0
+PINS_ONE_LINE = (39, 43, 44)
+PINS_FOUR_LINES = (39, 40, 41, 42, 43, 44)
+
+
+def _claim_pins(config: ConfigType) -> ConfigType:
+    """Record the fixed pins as used, so another use of them is reported."""
+    for number in PINS_FOUR_LINES if config[CONF_BUS_WIDTH] == 4 else PINS_ONE_LINE:
+        pins.internal_gpio_output_pin_schema(number)
+    return config
+
 
 CONFIG_SCHEMA = cv.All(
     storage.block_device_schema(SdMmc).extend(
@@ -27,7 +41,20 @@ CONFIG_SCHEMA = cv.All(
         }
     ),
     esp32.only_on_variant(supported=[esp32.VARIANT_ESP32P4]),
+    _claim_pins,
 )
+
+
+def _final_validate(config: ConfigType) -> None:
+    if len(fv.platform_entries(domain=storage.DOMAIN, platform="sd_mmc")) > 1:
+        raise cv.Invalid("Only one SD card can use the SDMMC slot")
+    if esp32_hosted.uses_sdmmc_slot(SLOT):
+        raise cv.Invalid(
+            f"esp32_hosted uses SDMMC slot {SLOT}, which the SD card needs; the co-processor can use slot 1"
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
