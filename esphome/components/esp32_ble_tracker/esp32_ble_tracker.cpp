@@ -205,7 +205,13 @@ void ESP32BLETracker::loop() {
   // clients do NOT block this branch.
   if (this->scanner_state_ == ScannerState::IDLE && !counts.connecting && !counts.disconnecting && !counts.discovered) {
     if (this->scan_continuous_ && !this->scan_paused_()) {
-      this->start_scan_(false);  // first = false
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+      // A same-period restart whose period ran out reports that end first, as a normal stop does
+      if (this->same_period_restart_ && this->period_scanned_ms_ / 1000 >= this->scan_duration_)
+        this->end_same_period_restart_();
+#endif
+      if (this->scan_continuous_)  // on_scan_end can stop it
+        this->start_scan_(false);
     }
   }
   // Promote discovered clients: reached when a client's state becomes DISCOVERED (via set_state()),
@@ -388,14 +394,12 @@ void ESP32BLETracker::start_scan_(bool first) {
     // Scan only for what is left of the period, so on_scan_end still fires on time.
     duration -= scanned_s;
   } else {
-    this->same_period_restart_ = false;  // a new period, also when one ran out; reported from STARTING on
+    this->same_period_restart_ = false;  // a new period; reported from STARTING on
     this->period_scanned_ms_ = 0;
   }
 #endif
   this->set_scanner_state_(ScannerState::STARTING);
   ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
-  if (!first)
-    this->notify_scan_end_();
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   // A restart keeps the scan part running; a start, or a restart after it ran out (a pause, a connect), begins one.
   // Replacing an old end also keeps the signed compare from wrapping after 24.8 days.

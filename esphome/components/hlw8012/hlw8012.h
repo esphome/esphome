@@ -12,10 +12,7 @@ namespace esphome::hlw8012 {
 enum HLW8012InitialMode { HLW8012_INITIAL_MODE_CURRENT = 0, HLW8012_INITIAL_MODE_VOLTAGE };
 
 class HLW8012Component final : public PollingComponent {
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-  SUB_SENSOR(power)
-  SUB_SENSOR(energy)
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"), (energy, "Energy"))
 
  public:
   /// Power (W), current (A) and voltage (V) per Hz of the CF/CF1 outputs, worked out in codegen.
