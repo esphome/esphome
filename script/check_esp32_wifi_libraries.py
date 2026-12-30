@@ -44,7 +44,7 @@ NOT_DATA = (".text", ".debug", ".xt", ".comment", ".riscv.attributes")
 # The place and bytes of an instruction, the place of a constant, and the address of a target whose name follows.
 # A pointer in the code keeps its place, which decides who loads it.
 PLACE = re.compile(
-    r"^ *\w+:\t(?:[\da-f ]+\t(?=\S))?|^\t+\w+: (?=R_(?!XTENSA_32\b))|\b[\da-f]+ (?=<)"
+    r"^ *\w+:\t(?:[\da-f ]+\t(?=\S))?|^\t+\w+: (?=R_(?!(?:XTENSA|RISCV)_32\b))|\b[\da-f]+ (?=<)"
 )
 POINTER_PLACE = re.compile(r"^\w+: (?=R_)")
 # What objdump makes of an address that the linker has not filled in yet
@@ -78,13 +78,13 @@ def read_sections(dump: str) -> dict[str, list[str]]:
 
 
 def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
-    """Return the settings code and its data by section; raise if another file can write to the table.
+    """Return the settings code and its data by section; raise if another file uses the table.
 
     dump runs objdump on the library with the given options.
     """
     pointers = dump("-r")
-    if "wifi_nvs_cfg_" in OBJECT.sub("", pointers):
-        raise ValueError("another file of the driver sets up the table")
+    if "wifi_nvs_cfg" in OBJECT.sub("", pointers):
+        raise ValueError("another file of the driver uses the table")
     sections = {
         name: plain(lines) for name, lines in read_sections(dump("-dr")).items()
     }

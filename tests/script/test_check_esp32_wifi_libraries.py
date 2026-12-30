@@ -240,16 +240,19 @@ def test_compare_xtensa(new: dict[str, str], changed: str) -> None:
     assert (changed in changes) if changed else not changes
 
 
+@pytest.mark.parametrize("kind", ["R_XTENSA_32", "R_RISCV_32"])
 @pytest.mark.parametrize(
     ("function", "changed"), [("wifi_nvs_set", True), ("wifi_nvs_cfg_init", False)]
 )
-def test_pointer_moved_between_the_instructions(function: str, changed: bool) -> None:
+def test_pointer_moved_between_the_instructions(
+    kind: str, function: str, changed: bool
+) -> None:
     """A pointer that moves is loaded by other code; the function that makes the table may do that."""
     old, new = (
         read(
             dump(XTENSA).replace(
                 f"00000000 <{function}>:",
-                f"00000000 <{function}>:\n\t...\n\t\t\t{place}: R_XTENSA_32\twifi_log",
+                f"00000000 <{function}>:\n\t...\n\t\t\t{place}: {kind}\twifi_log",
             )
         )
         for place in ("0", "4")
@@ -266,10 +269,11 @@ def test_pointer_moved_between_the_instructions(function: str, changed: bool) ->
             "00000000 R_RISCV_CALL_PLT  wifi_nvs_cfg_item_init"
         ),
         dump(other_callback="wifi_nvs_cfg_item_init"),
+        dump(other_callback="g_wifi_nvs_cfg"),
     ],
-    ids=["call", "callback"],
+    ids=["call", "callback", "table"],
 )
-def test_table_set_up_by_another_file(library: str) -> None:
+def test_table_used_by_another_file(library: str) -> None:
     """That would write to the flash after the driver was pointed at it."""
     with pytest.raises(ValueError, match="another file"):
         read(library)
