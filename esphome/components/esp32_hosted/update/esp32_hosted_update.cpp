@@ -251,7 +251,7 @@ void Esp32HostedUpdate::check() {
   if (this->client_requester_.is_pending() || this->ask_client_(0))
     return;
 #endif
-  this->fetch_manifest_();
+  this->request_manifest_();
 #endif
 }
 
@@ -280,7 +280,7 @@ void Esp32HostedUpdate::ask_next_client_() {
     return;
   this->end_client_check_();
   if (network::is_connected())  // else the next check tries again
-    this->fetch_manifest_();
+    this->request_manifest_();
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {
@@ -335,22 +335,63 @@ void Esp32HostedUpdate::apply_latest_version_(StringRef version, bool notify) {
   }
 }
 
-bool Esp32HostedUpdate::fetch_manifest_(bool notify) {
+void Esp32HostedUpdate::end_checks_() {
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   this->end_client_check_();
 #endif
-  // Applied after the download's buffers are freed: on_update_available may start the install
+  if (this->manifest_requested_)
+    this->http_request_parent_->cancel(this);
+  this->manifest_requested_ = false;
+}
+
+void Esp32HostedUpdate::request_manifest_() {
+  if (this->manifest_requested_)
+    return;
+  this->end_checks_();
+  ESP_LOGD(TAG, "Fetching manifest");
+  this->manifest_requested_ = true;
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) freed by REQUEST_EVENT_DESTROY
+  this->http_request_parent_->submit(new http_request::PendingRequest(&Esp32HostedUpdate::handle_request_event, this));
+}
+
+void Esp32HostedUpdate::handle_request_event(http_request::PendingRequest *request, http_request::RequestEvent event) {
+  auto *self = static_cast<Esp32HostedUpdate *>(request->owner);
+  switch (event) {
+    case http_request::RequestEvent::REQUEST_EVENT_START:
+      request->timeout = self->http_request_parent_->get_timeout();
+      request->container = self->http_request_parent_->begin(self->source_url_, "GET", {}, {}, {}, request->timeout);
+      break;
+    case http_request::RequestEvent::REQUEST_EVENT_FINISH: {
+      self->manifest_requested_ = false;
+      std::string version;
+      const bool valid = self->read_manifest_(request->container.get(), version);
+      // Freed before the version is applied: on_update_available may start the install
+      request->container.reset();
+      if (valid)
+        self->apply_latest_version_(StringRef(version));
+      break;
+    }
+    case http_request::RequestEvent::REQUEST_EVENT_DESTROY:
+      delete request;  // NOLINT(cppcoreguidelines-owning-memory)
+      break;
+    case http_request::RequestEvent::REQUEST_EVENT_ABANDON:
+      self->manifest_requested_ = false;
+      break;
+  }
+}
+
+bool Esp32HostedUpdate::fetch_manifest_() {
+  this->end_checks_();
+  ESP_LOGD(TAG, "Fetching manifest");
   std::string version;
-  if (!this->read_manifest_(version))
+  if (!this->read_manifest_(this->http_request_parent_->get(this->source_url_).get(), version))
     return false;
-  this->apply_latest_version_(StringRef(version), notify);
+  // Without on_update_available, whose automation could install a second time
+  this->apply_latest_version_(StringRef(version), false);
   return true;
 }
 
-bool Esp32HostedUpdate::read_manifest_(std::string &best_version) {
-  ESP_LOGD(TAG, "Fetching manifest");
-
-  auto container = this->http_request_parent_->get(this->source_url_);
+bool Esp32HostedUpdate::read_manifest_(http_request::HttpContainer *container, std::string &best_version) {
   if (container == nullptr || container->status_code != 200) {
     ESP_LOGE(TAG, "Failed to fetch manifest from %s", this->source_url_);
     if (container != nullptr)
@@ -605,11 +646,14 @@ bool Esp32HostedUpdate::write_embedded_firmware_to_coprocessor_() {
 #endif
 
 void Esp32HostedUpdate::perform(bool force) {
-#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+#ifdef USE_ESP32_HOSTED_HTTP_UPDATE
   // A check still waiting for its answer ends here, so the install goes by the current manifest
-  const bool need_url = this->firmware_url_.empty() && (force || this->state_ == update::UPDATE_STATE_AVAILABLE);
-  // Without on_update_available, whose automation could install a second time
-  if ((this->client_requester_.is_pending() || need_url) && !this->fetch_manifest_(false))
+  bool need_manifest = this->manifest_requested_;
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  need_manifest |= this->client_requester_.is_pending() ||
+                   (this->firmware_url_.empty() && (force || this->state_ == update::UPDATE_STATE_AVAILABLE));
+#endif
+  if (need_manifest && !this->fetch_manifest_())
     return;
 #endif
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {
