@@ -7,7 +7,6 @@
 
 #include <array>
 #include <atomic>
-#include <initializer_list>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
@@ -21,8 +20,6 @@ namespace esphome::usb_gamepad {
 
 enum class ControllerType : uint8_t {
   CONTROLLER_TYPE_NONE,
-  CONTROLLER_TYPE_XBOX_360,
-  CONTROLLER_TYPE_XBOX_ONE,
   CONTROLLER_TYPE_DUALSHOCK_4,
 };
 
@@ -62,11 +59,10 @@ struct Transfer {
 /// What the control transfer is used for
 enum class ControlRequest : uint8_t {
   CONTROL_REQUEST_START,
-  CONTROL_REQUEST_CLEAR_OUT,
-  CONTROL_REQUEST_CLEAR_IN,
+  CONTROL_REQUEST_CLEAR_HALT,
 };
 
-/// A wired game controller: those that use a protocol of the Xbox, and the DualShock 4.
+/// A wired game controller; for now only the DualShock 4.
 class USBGamepad final : public usb_host::USBClient {
  public:
   USBGamepad(uint16_t vid, uint16_t pid) : usb_host::USBClient(vid, pid) {}
@@ -101,25 +97,19 @@ class USBGamepad final : public usb_host::USBClient {
   void close_();
   bool allocate_(Transfer &transfer, size_t size);
   void start_controller_();
-  bool send_start_step_();
-  void start_step_done_(bool success);
+  void start_done_(bool success);
   bool submit_control_(ControlRequest request, uint8_t type, uint8_t code, uint16_t value, uint16_t index,
                        uint16_t length = 0);
   void handle_control_done_();
-  void handle_send_done_();
-  static void transfer_done(usb_transfer_t *transfer);
+  static void control_done(usb_transfer_t *transfer);
   static void read_done(usb_transfer_t *transfer);
   void read_();
   void stop_endpoint_(uint8_t endpoint);
   void schedule_restart_read_();
   void restart_read_();
-  bool clear_halt_(ControlRequest request, uint8_t endpoint);
   void claim_again_();
   void release_controls_();
   void clear_warning_();
-  bool send_(const uint8_t *packet, size_t length);
-  bool send_(std::initializer_list<uint8_t> packet) { return this->send_(packet.begin(), packet.size()); }
-  bool send_gip_(std::initializer_list<uint8_t> packet);
   void handle_report_(const Report &report);
   void update_buttons_(uint16_t buttons);
   void update_axes_(const std::array<int16_t, AXIS_COUNT> &axes);
@@ -128,7 +118,6 @@ class USBGamepad final : public usb_host::USBClient {
   QueueHandle_t reports_{nullptr};
   // Not from the pool of the USB client: each is reused without the heap, and disconnect() knows what is in flight
   Transfer read_transfer_;
-  Transfer send_transfer_;
   Transfer control_transfer_;
   GamepadState gamepad_state_{};
   /// The axes the automations were last told about
@@ -137,16 +126,11 @@ class USBGamepad final : public usb_host::USBClient {
   ControllerType type_{ControllerType::CONTROLLER_TYPE_NONE};
   uint8_t interface_number_{0};
   uint8_t in_endpoint_{0};
-  uint8_t out_endpoint_{0};
   uint8_t in_packet_size_{0};
-  uint8_t sequence_{0};
   uint8_t failed_reads_{0};
-  /// The step that starts the controller, and how often in a row it failed
-  uint8_t start_step_{0};
+  /// How often in a row starting the controller failed
   uint8_t start_failures_{0};
   ControlRequest control_request_{ControlRequest::CONTROL_REQUEST_START};
-  /// The packet being sent is a start step
-  bool sending_start_{false};
   bool claimed_{false};
   bool closing_{false};
   std::atomic<bool> reading_{false};

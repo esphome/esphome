@@ -1,4 +1,4 @@
-"""Wired game controllers on the USB host port: Xbox 360, Xbox One, Xbox Series and DualShock 4."""
+"""Wired game controllers on the USB host port, for now only the DualShock 4."""
 
 from esphome import automation
 import esphome.codegen as cg
