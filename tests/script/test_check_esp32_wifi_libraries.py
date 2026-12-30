@@ -61,6 +61,7 @@ def dump(
     init_pool: str = "51040000",
     other_callback: str = "wifi_start",
     extra: str = "",
+    anchor: str = ".data.g_wifi_nvs",
     **changed: str,
 ) -> str:
     """Return what objdump prints for a library with the settings code between two other files."""
@@ -73,6 +74,9 @@ def dump(
             section("other", ins("not read")),
             "ieee80211_nvs.o:     file format elf32-little",
             f" 20 {pointer}",
+            "SYMBOL TABLE:",
+            f"00000000 l       {anchor}\t00000000 .LANCHOR5",
+            "00000000 g     O .bss.s_wifi_nvs\t000005cc s_wifi_nvs",
             "Contents of section .text.wifi_nvs_set:",
             " 0000 00000000 not compared",
             "Contents of section .rodata.wifi_nvs_cfg_init.str1.4:",
@@ -116,10 +120,11 @@ TITLES = {
     "-r": "RELOCATION RECORDS",
     "-s": "Contents of",
     "-h": "none",
+    "-t": "SYMBOL TABLE",
 }
 
 
-def objdump(text: str, option: str) -> str:
+def objdump(text: str, option: str, *_: str) -> str:
     """Return the sections that objdump prints with this option."""
     lines = []
     keep = True
@@ -166,6 +171,11 @@ def read(text: str) -> dict[str, list[str]]:
             {"symbol": "R_RISCV_HI20\t.LANCHOR2"},
             "+R_RISCV_HI20\t.LANCHOR2",
             id="variable",
+        ),
+        pytest.param(
+            {"anchor": ".bss.g_wifi_nvs_cfg"},
+            "+00000000 l       .bss.g_wifi_nvs_cfg\t00000000 .LANCHOR5",
+            id="variable-of-the-name",
         ),
         pytest.param(
             {"symbol": "R_RISCV_HI20\t.LC2"}, "+R_RISCV_HI20\t.LC2", id="constant"

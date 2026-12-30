@@ -52,6 +52,8 @@ COMMENT = re.compile(r" # <.*| \(<.*")
 LABEL = re.compile(r"\.L\d+")
 LABEL_PLACE = re.compile(r"<(\.L\d+)>:$")
 NUMBER = re.compile(r"-?\b(0x[\da-f]+|\d+)\b")
+# What a name for a variable in the code stands for
+ANCHOR = re.compile(r"^.*\.LANCHOR\d+$", re.MULTILINE)
 TABLE_POINTER = re.compile(r"\.bss\.g_wifi_nvs_cfg +00000004 ")
 
 
@@ -94,6 +96,9 @@ def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
     sections[init] = sorted(
         {NUMBER.sub("N", POINTER_PLACE.sub("", line)) for line in sections[init]}
     )
+    # objdump leaves these names out unless asked
+    symbols = "".join(OBJECT.findall(dump("-t", "--special-syms")))
+    sections["variables"] = sorted(ANCHOR.findall(symbols))
     for title, text in (("data", dump("-s")), ("pointers", pointers)):
         for name, lines in read_sections(text).items():
             # The names of the settings and the constants of its function are part of the table
