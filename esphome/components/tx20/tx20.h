@@ -24,8 +24,7 @@ struct Tx20ComponentStore {
 
 /// This class implements support for the Tx20 Wind sensor.
 class Tx20Component final : public Component {
-  SUB_SENSOR(wind_speed)
-  SUB_SENSOR(wind_direction_degrees)
+  SUB_SENSORS((wind_speed, "Wind speed:"), (wind_direction_degrees, "Wind direction degrees:"))
 
  public:
   /// Get the textual representation of the wind direction ('N', 'SSE', ..).

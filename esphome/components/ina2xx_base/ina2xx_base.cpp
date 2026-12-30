@@ -192,18 +192,7 @@ void INA2XX::dump_config() {
 
   ESP_LOGCONFIG(TAG, "  Device is %s", LOG_STR_ARG(ModelStrings::get_log_str(this->ina_model_, INA_UNKNOWN)));
 
-  LOG_SENSOR("  ", "Shunt Voltage", this->shunt_voltage_sensor_);
-  LOG_SENSOR("  ", "Bus Voltage", this->bus_voltage_sensor_);
-  LOG_SENSOR("  ", "Die Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
-
-  if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
-    LOG_SENSOR("  ", "Energy J", this->energy_joules_sensor_);
-    LOG_SENSOR("  ", "Energy Wh", this->energy_sensor_);
-    LOG_SENSOR("  ", "Charge C", this->charge_coulombs_sensor_);
-    LOG_SENSOR("  ", "Charge Ah", this->charge_sensor_);
-  }
+  LOG_SUB_SENSORS(this);
 }
 
 bool INA2XX::reset_energy_counters() {
@@ -482,7 +471,7 @@ bool INA2XX::read_energy_(double &joules_out, double &watt_hours_out) {
   ESP_LOGV(TAG, "read_energy_j_ ret=%s, reading_lsb=0x%" PRIX64 ", current_lsb=%f, overflow_cnt=%" PRIu32,
            OKFAILED(ret), joules_reading, this->current_lsb_, this->energy_overflows_count_);
   if (ret) {
-    joules_out = this->cfg_.energy_coeff * this->current_lsb_ * (double) joules_reading + (double) previous_energy;
+    joules_out = this->cfg_.energy_coeff * this->current_lsb_ * (double) (joules_reading + previous_energy);
     watt_hours_out = joules_out / 3600.0;
   }
   return ret;
@@ -498,16 +487,15 @@ bool INA2XX::read_charge_(double &coulombs_out, double &amp_hours_out) {
   }
 
   // and what to do with this? datasheet doesn't tell us what if charge is negative
-  uint64_t previous_charge = this->charge_overflows_count_ * (((uint64_t) 1) << 39);
-  double coulombs_reading = 0;
+  uint64_t previous_charge = (uint64_t) this->charge_overflows_count_ << 39;
   uint64_t raw{0};
   auto ret = this->read_unsigned_((uint8_t) RegisterMap::REG_CHARGE, 5, raw);
-  coulombs_reading = this->two_complement_(raw, 40);
+  int64_t coulombs_reading = this->two_complement_(raw, 40);
 
-  ESP_LOGV(TAG, "read_charge_c_ ret=%d, curr_charge=%f + 39-bit overflow_cnt=%" PRIu32, ret, coulombs_reading,
+  ESP_LOGV(TAG, "read_charge_c_ ret=%d, curr_charge=%" PRId64 " + 39-bit overflow_cnt=%" PRIu32, ret, coulombs_reading,
            this->charge_overflows_count_);
   if (ret) {
-    coulombs_out = this->current_lsb_ * (double) coulombs_reading + (double) previous_charge;
+    coulombs_out = this->current_lsb_ * ((double) coulombs_reading + (double) previous_charge);
     amp_hours_out = coulombs_out / 3600.0;
   }
   return ret;

@@ -18,9 +18,10 @@ namespace esphome::ota {
 
 ESPHOME_LOG_TAG(TAG, "ota");
 
-static inline bool check_overlap(uint32_t a_offset, size_t a_size, uint32_t b_offset, size_t b_size) {
-  return (a_offset + a_size > b_offset && b_offset + b_size > a_offset);
-}
+#ifdef USE_OTA_ROLLBACK
+static bool s_partitions_unloaded = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+bool partitions_unloaded() { return s_partitions_unloaded; }
+#endif
 
 // Wraps esp_partition_find/_get/_next/_release. Returns nullptr if no APP partition at `address`
 // is at least `min_size` bytes.
@@ -85,6 +86,16 @@ OTAResponseTypes IDFOTABackend::validate_new_partition_table_(uint32_t running_a
   for (int i = 0; i < num_partitions; i++) {
     const esp_partition_info_t *new_part = &new_partition_table[i];
     if (new_part->type == ESP_PARTITION_TYPE_APP) {
+      // esp_partition_table_verify() only checks flash bounds
+      for (int j = 0; j < i; j++) {
+        const esp_partition_info_t *other = &new_partition_table[j];
+        if (other->type == ESP_PARTITION_TYPE_APP &&
+            ranges_overlap(new_part->pos.offset, new_part->pos.size, other->pos.offset, other->pos.size)) {
+          ESP_LOGE(TAG, "New app partitions at 0x%" PRIX32 " and 0x%" PRIX32 " overlap", other->pos.offset,
+                   new_part->pos.offset);
+          return OTA_RESPONSE_ERROR_PARTITION_TABLE_VERIFY;
+        }
+      }
       app_partitions_found++;
       if (new_part->pos.size >= running_app_size) {
         if (new_part->pos.offset == running_app_offset) {
@@ -92,7 +103,7 @@ OTAResponseTypes IDFOTABackend::validate_new_partition_table_(uint32_t running_a
             new_app_part_index = i;
           }
         } else if (new_app_part_index_with_copy == -1 &&
-                   !check_overlap(running_app_offset, running_app_size, new_part->pos.offset, running_app_size)) {
+                   !ranges_overlap(running_app_offset, running_app_size, new_part->pos.offset, running_app_size)) {
           // esp_partition_copy writes into a registered partition; need one at this offset in the
           // current table.
           const esp_partition_t *p = find_app_partition_at(new_part->pos.offset, running_app_size);
@@ -105,7 +116,8 @@ OTAResponseTypes IDFOTABackend::validate_new_partition_table_(uint32_t running_a
     } else if (new_part->type == ESP_PARTITION_TYPE_DATA) {
       if (new_part->subtype == ESP_PARTITION_SUBTYPE_DATA_OTA) {
         otadata_partition_found = true;
-        otadata_overlap = check_overlap(running_app_offset, running_app_size, new_part->pos.offset, new_part->pos.size);
+        otadata_overlap =
+            ranges_overlap(running_app_offset, running_app_size, new_part->pos.offset, new_part->pos.size);
       } else if (new_part->subtype == ESP_PARTITION_SUBTYPE_DATA_NVS &&
                  strncmp(reinterpret_cast<const char *>(new_part->label), "nvs", sizeof(new_part->label)) == 0) {
         nvs_partition_found = true;
@@ -171,8 +183,7 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
     return OTA_RESPONSE_ERROR_PARTITION_TABLE_VERIFY;
   }
 
-  // Without a valid running-app size we cannot compute overlap or copy bounds. zero indicates
-  // esp_ota_get_running_partition() failed (e.g. cache unloaded by a previous aborted OTA).
+  // Zero size: the running app could not be read when the position was cached.
   uint32_t running_app_offset;
   size_t running_app_size;
   get_running_app_position(running_app_offset, running_app_size);
@@ -186,6 +197,14 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   if (validate_result != OTA_RESPONSE_OK) {
     return validate_result;
   }
+
+#ifdef USE_OTA_ROLLBACK
+  // Confirm first; nothing can confirm after the unload
+  if (!confirm_running_app()) {
+    ESP_LOGE(TAG, "Cannot confirm the running app; partition table not changed");
+    return OTA_RESPONSE_ERROR_PARTITION_TABLE_VERIFY;
+  }
+#endif
 
   // ERROR severity so the warning shows up in default log filters; any failure past this point
   // can leave the device unbootable until it is recovered with a serial flash.
@@ -202,10 +221,7 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   const esp_partition_info_t *new_partition_table = reinterpret_cast<const esp_partition_info_t *>(this->buf_);
 
   if (plan.copy_dest_part != nullptr) {
-    // Resolve the source via running_app_offset rather than esp_ota_get_running_partition() in
-    // case a prior aborted partition-table OTA called esp_partition_unload_all() in this boot,
-    // which leaves esp_ota_get_running_partition() returning nullptr.
-    const esp_partition_t *running_app_part = find_app_partition_at(running_app_offset, running_app_size);
+    const esp_partition_t *running_app_part = get_running_app_partition();
     if (running_app_part == nullptr) {
       ESP_LOGE(TAG, "Cannot resolve running app partition at address 0x%" PRIX32, running_app_offset);
       return OTA_RESPONSE_ERROR_PARTITION_TABLE_UPDATE;
@@ -224,7 +240,7 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   // (e.g. preferences) will fail with ESP_ERR_NVS_INVALID_HANDLE on success or failure;
   // nvs_flash_init() can re-init the subsystem but cannot revive existing handles. On the
   // success path the device reboots immediately afterwards so this doesn't matter; on the
-  // failure path the user must reboot the device before retrying.
+  // failure path retry the table update before a reboot, which could land on a missing app slot.
   nvs_flash_deinit();
 
   // Update the partition table
@@ -250,6 +266,9 @@ OTAResponseTypes IDFOTABackend::update_partition_table_() {
   }
 #ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
   partition_table_callbacks.call();
+#endif
+#ifdef USE_OTA_ROLLBACK
+  s_partitions_unloaded = true;
 #endif
   // unload first, then null the member pointer; if abort() ran between the two steps it would
   // see a freed pointer. esp_partition_unload_all() invalidates partition_table_part_ too, so
@@ -300,9 +319,7 @@ OTAResponseTypes IDFOTABackend::register_and_validate_partition_table_part_() {
   return OTA_RESPONSE_OK;
 }
 
-// Process-scoped cache. Cannot be a backend member: backends are per-connection but the cache
-// must outlive a connection that called esp_partition_unload_all(), after which
-// esp_ota_get_running_partition() no longer returns valid data.
+// Process-scoped, not a backend member: it must outlive a connection that unloaded the table.
 static bool s_running_app_initialized = false;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static uint32_t s_running_app_cached_offset = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static size_t s_running_app_cached_size = 0;      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -343,6 +360,38 @@ void get_running_app_position(uint32_t &offset, size_t &size) {
   offset = s_running_app_cached_offset;
   size = s_running_app_cached_size;
 }
+
+const esp_partition_t *get_running_app_partition() {
+  uint32_t offset;
+  size_t size;
+  get_running_app_position(offset, size);
+  return size == 0 ? nullptr : find_app_partition_at(offset, size);
+}
+
+#ifdef USE_OTA_ROLLBACK
+bool confirm_running_app() {
+  // The table update confirmed before it unloaded
+  if (s_partitions_unloaded) {
+    return true;
+  }
+  // Not unloaded, so IDF's running descriptor is valid
+  const esp_partition_t *running = esp_ota_get_running_partition();
+  if (running == nullptr || running != esp_ota_get_boot_partition()) {
+    return true;
+  }
+  esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+  if (err == ESP_OK) {
+    return true;
+  }
+  // Also fails with nothing to confirm (factory app, blank otadata)
+  esp_ota_img_states_t state;
+  if (esp_ota_get_state_partition(running, &state) != ESP_OK || state != ESP_OTA_IMG_PENDING_VERIFY) {
+    return true;
+  }
+  ESP_LOGW(TAG, "Confirming the running app failed (err=0x%X)", err);
+  return false;
+}
+#endif
 
 }  // namespace esphome::ota
 

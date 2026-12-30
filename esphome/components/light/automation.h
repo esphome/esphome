@@ -17,12 +17,17 @@ bool dim_relative(LightState *state, LightCall &call, float relative_brightness,
 /// Turn on the next or previous configured effect; with `include_none`, "None" is part of the cycle.
 void cycle_effect(LightState *state, bool forward, bool include_none);
 
-/// Codegen use only: whether the light turned on since the report one on_turn_on automation last saw, kept in `last`.
-inline bool update_turned_on(bool &last, bool now) {
-  const bool turned_on = now && !last;
-  last = now;
-  return turned_on;
-}
+#ifdef USE_LIGHT_MOVE
+/// light.move on brightness, at a speed that crosses 0-100% in full_range_ms. See the light.move docs for behaviour.
+void move_brightness(LightState *state, bool up, int32_t full_range_ms, float min_brightness, float max_brightness);
+#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
+/// light.move on color temperature: UP IS WARMER (more mireds), toward the light's max_mireds, and down is colder,
+/// toward its min_mireds, at a constant speed that crosses the whole range in full_range_ms; 0 or less changes at
+/// once. Only for a light that is on, in a mode with color temperature. It holds the brightness where it is shown, and
+/// stops a running move of color temperature, not of brightness, when the light is at the limit already.
+void move_color_temperature(LightState *state, bool up, int32_t full_range_ms);
+#endif
+#endif
 
 template<typename... Ts> class AddressableSet final : public Action<Ts...> {
  public:

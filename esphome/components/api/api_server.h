@@ -57,6 +57,12 @@ struct SavedNoisePsk {
 bool load_saved_noise_psk(noise::psk_t &out);
 #endif
 
+#ifdef USE_API_HOMEASSISTANT_IMPORTS
+// Bodies generated from the homeassistant component's entities, one line each
+void subscribe_homeassistant_imports();
+void dump_homeassistant_imports();
+#endif
+
 class APIServer final : public Component
 #ifdef USE_CAMERA
     ,
@@ -209,6 +215,17 @@ class APIServer final : public Component
   ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// Whether update checks keep the release notes: false only while the one authenticated client checks update
+  /// manifests and neither MQTT nor an automation reads them. Main loop only.
+  bool update_summary_needed() const;
+  /// Makes the connection an update checker or not, from its hello
+  void set_update_checker(APIConnection *conn, bool checker);
+  /// How many update checkers come before this connection
+  uint8_t update_checker_order(const APIConnection *conn) const;
+  /// Changes whenever the order of update checkers in the client list changes
+  uint8_t update_checkers_moved() const { return this->update_checkers_moved_; }
+#endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES
   struct HomeAssistantStateSubscription {
@@ -284,11 +301,6 @@ class APIServer final : public Component
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);
 #endif
-#ifdef USE_API_HOMEASSISTANT_IMPORTS
-  // Generated: subscribes the imported Home Assistant entities, and prints their dumps
-  HUB_PUBLISHER(homeassistant_subscribe)
-  HUB_PUBLISHER(homeassistant_dump)
-#endif
 #endif
 #ifdef USE_API_USER_DEFINED_ACTIONS
   const std::vector<UserServiceDescriptor *> &get_user_services() const { return this->user_services_; }
@@ -335,6 +347,7 @@ class APIServer final : public Component
   /// checked at_client_limit_() first
   APIConnection *add_client_(std::unique_ptr<socket::Socket> sock);
   bool at_client_limit_() const { return this->api_connection_count_ >= MAX_API_CONNECTIONS; }
+  friend class testing::APITestPeer;
 #ifdef USE_API_OUTGOING_CONNECTION
   // Returns the new connection, or nullptr (socket dropped) when at the limit
   APIConnection *add_outgoing_client_(std::unique_ptr<socket::Socket> sock);
@@ -343,6 +356,10 @@ class APIServer final : public Component
 #endif
   // Remove a disconnected client by index. Swaps with the last populated slot and resets it.
   void __attribute__((noinline)) remove_client_(uint8_t client_index);
+#ifdef USE_API_IDLE_LOOP_OFF
+  // Turns the loop off when nothing is pending, with a timeout for the next timed check
+  void idle_loop_off_(uint32_t now);
+#endif
 
 #ifdef USE_PROVISIONING
   // True while a configured provisioning window is still pending (the device is
@@ -454,6 +471,9 @@ class APIServer final : public Component
   bool action_response_unsent_{false};  // a pending call waits for its "Not sent"
 #endif
   uint8_t api_connection_count_{0};
+#ifdef USE_UPDATE_CLIENT_CHECK
+  uint8_t update_checkers_moved_{0};
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target
   uint8_t outgoing_target_count_{0};

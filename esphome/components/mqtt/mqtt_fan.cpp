@@ -86,7 +86,7 @@ void MQTTFanComponent::setup() {
         return;
       }
       ESP_LOGD(TAG, "'%s': Setting oscillating %s", LOG_STR_ARG(this->log_name_()),
-               *call.get_oscillating() ? LOG_STR_LITERAL("ON") : LOG_STR_LITERAL("OFF"));
+               call.get_oscillating().value_or(false) ? LOG_STR_LITERAL("ON") : LOG_STR_LITERAL("OFF"));
       call.perform();
     });
   }
