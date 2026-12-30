@@ -186,6 +186,9 @@ void ESPNowComponent::setup() {
 #if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
 void ESPNowComponent::on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid) {
   if (ssid.empty()) {
+    // wifi.disable stops the radio ESP-NOW uses; start it again on the last channel
+    if (this->state_ == ESPNOW_STATE_ENABLED)
+      this->start_radio_without_wifi_();
     return;  // Disconnected; the channel is only meaningful while associated
   }
   uint8_t old_channel = this->wifi_channel_;
@@ -210,11 +213,15 @@ void ESPNowComponent::enable() {
   this->enable_();
 }
 
-void ESPNowComponent::enable_() {
+void ESPNowComponent::start_radio_without_wifi_() {
   if (!this->is_wifi_enabled()) {
     platform::init_radio();
     this->apply_wifi_channel();
   }
+}
+
+void ESPNowComponent::enable_() {
+  this->start_radio_without_wifi_();
   this->get_wifi_channel();
 
   esp_err_t err = platform::init();
