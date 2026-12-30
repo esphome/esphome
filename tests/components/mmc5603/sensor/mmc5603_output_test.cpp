@@ -20,7 +20,7 @@ class MMC5603OutputTest : public ::testing::Test {
     this->sut_.set_field_strength_z_sensor(&this->z_);
   }
 
-  void set_axis(uint8_t reg0, uint8_t reg1, uint8_t reg2, uint32_t raw) {
+  void set_axis_(uint8_t reg0, uint8_t reg1, uint8_t reg2, uint32_t raw) {
     this->bus_.registers[reg0] = (raw >> 12) & 0xFF;
     this->bus_.registers[reg1] = (raw >> 4) & 0xFF;
     this->bus_.registers[reg2] = (raw & 0x0F) << 4;
@@ -34,9 +34,9 @@ class MMC5603OutputTest : public ::testing::Test {
 };
 
 TEST_F(MMC5603OutputTest, ZeroField) {
-  this->set_axis(0x00, 0x01, 0x06, 1 << 19);
-  this->set_axis(0x02, 0x03, 0x07, 1 << 19);
-  this->set_axis(0x04, 0x05, 0x08, 1 << 19);
+  this->set_axis_(0x00, 0x01, 0x06, 1 << 19);
+  this->set_axis_(0x02, 0x03, 0x07, 1 << 19);
+  this->set_axis_(0x04, 0x05, 0x08, 1 << 19);
   this->sut_.update();
   EXPECT_FLOAT_EQ(this->x_.state, 0.0f);
   EXPECT_FLOAT_EQ(this->y_.state, 0.0f);
@@ -44,9 +44,9 @@ TEST_F(MMC5603OutputTest, ZeroField) {
 }
 
 TEST_F(MMC5603OutputTest, LowFourBitsComeFromTheUpperNibble) {
-  this->set_axis(0x00, 0x01, 0x06, (1 << 19) + 15);
-  this->set_axis(0x02, 0x03, 0x07, (1 << 19) - 8);
-  this->set_axis(0x04, 0x05, 0x08, (1 << 19) + 1600 + 3);
+  this->set_axis_(0x00, 0x01, 0x06, (1 << 19) + 15);
+  this->set_axis_(0x02, 0x03, 0x07, (1 << 19) - 8);
+  this->set_axis_(0x04, 0x05, 0x08, (1 << 19) + 1600 + 3);
   this->sut_.update();
   EXPECT_FLOAT_EQ(this->x_.state, 15 * 0.00625f);
   EXPECT_FLOAT_EQ(this->y_.state, -8 * 0.00625f);
