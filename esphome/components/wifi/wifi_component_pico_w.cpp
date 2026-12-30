@@ -26,15 +26,28 @@ ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_LEFT, STA_JOIN_DONE };
 // About 1.4 s was seen when the old AP was gone
 static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
-#ifdef USE_WIFI_AP
-// Broadcom's WLC_SET_INTERFERENCE_MODE (212); the driver sends command / 2 and takes the low bit as "write"
-static constexpr uint32_t IOCTL_SET_INTERFERENCE_MODE = 212 * 2 + 1;
-static constexpr uint32_t INTERFERENCE_MODE_WLAN_AUTO = 3;
-#endif
 // Also written in the driver's context.
 static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 // Whether the current network has no password
 static volatile bool s_sta_open = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+#ifdef USE_WIFI_AP
+// How the radio deals with interference from other transmitters
+static constexpr uint32_t INTERFERENCE_MODE_DEFAULT = 4;
+// Unlike the default, keeps hearing the clients of the access point
+static constexpr uint32_t INTERFERENCE_MODE_ACCESS_POINT = 3;
+
+// Applies to the whole radio. It is lost, without an error, when no interface is up, and when the radio restarts.
+static void set_interference_mode(uint32_t mode) {
+  // The driver has no name for command 212; it takes the number times two, plus one to write
+  static constexpr uint32_t SET_INTERFERENCE_MODE = 212 * 2 + 1;
+  const int err =
+      cyw43_ioctl(&cyw43_state, SET_INTERFERENCE_MODE, sizeof(mode), reinterpret_cast<uint8_t *>(&mode), CYW43_ITF_STA);
+  if (err != 0) {
+    ESP_LOGW(TAG, "Setting the interference mode failed: %d", err);
+  }
+}
+#endif
 
 // Check if STA is fully connected (WiFi joined + has IP address).
 // Do NOT use WiFi.status() or WiFi.connected() for this — in AP-only mode they
@@ -81,6 +94,10 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
       WiFi.disconnectAP();
 #endif
       cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, CYW43_COUNTRY_WORLDWIDE);
+#ifdef USE_WIFI_AP
+      if (this->ap_started_)
+        set_interference_mode(INTERFERENCE_MODE_DEFAULT);
+#endif
     }
     this->ap_started_ = ap.value();
   }
@@ -272,14 +289,9 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
     return false;
   }
 
-  // In its default mode (4) the radio can stop hearing a client for minutes, so the setup page does not load.
-  // Starting the radio brings the default back.
-  uint32_t mode = INTERFERENCE_MODE_WLAN_AUTO;
-  int err = cyw43_ioctl(&cyw43_state, IOCTL_SET_INTERFERENCE_MODE, sizeof(mode), reinterpret_cast<uint8_t *>(&mode),
-                        CYW43_ITF_STA);
-  if (err != 0) {
-    ESP_LOGW(TAG, "Setting the interference mode failed: %d", err);
-  }
+  // By default the radio can stop hearing a client for minutes, so the setup page does not load. Only after
+  // beginAP(), which would undo it.
+  set_interference_mode(INTERFERENCE_MODE_ACCESS_POINT);
 
   return true;
 }
