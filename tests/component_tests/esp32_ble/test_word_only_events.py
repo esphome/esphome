@@ -27,7 +27,7 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
         pytest.param(
             "esp32", "", 16, 88, {GATE: (16 * 88, 87 * 88)}, 2 * (352 + 4), id="esp32"
         ),
-        # With PSRAM the events stay put, but the longer queue's slot arrays are still word-only
+        # With PSRAM the events go to PSRAM, but the longer queue's slot arrays are still word-only
         pytest.param("esp32", "psram:\n", 16, 100, {}, 2 * (400 + 4), id="esp32_psram"),
         # Other variants have no word-only heap
         pytest.param("esp32s3", "", 16, 88, {}, 0, id="esp32s3"),
