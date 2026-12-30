@@ -4,6 +4,7 @@
 #ifdef USE_WIFI
 #ifdef USE_ESP8266
 
+#include <esp8266_peri.h>
 #include <user_interface.h>
 
 #include <cassert>
@@ -972,15 +973,20 @@ network::IPAddress WiFiComponent::wifi_gateway_ip_() {
 network::IPAddress WiFiComponent::wifi_dns_ip_(int num) { return network::IPAddress(dns_getserver(num)); }
 // The closed Wi-Fi library (libpp.a) sends from several queues. When a long interrupt lock (an infrared send) hides two
 // whole frames, it never hears that the older one ended: that queue then waits forever, until the board restarts.
-static constexpr uint8_t TX_QUEUE_COUNT = 8;
+#if !defined(NONOSDK221) && !defined(NONOSDK22x_190313) && !defined(NONOSDK22x_190703) && \
+    !defined(NONOSDK22x_191024) && !defined(NONOSDK22x_191105) && !defined(NONOSDK22x_191122) && !defined(NONOSDK305)
+#error "Check the register and the data layout used here against libpp.a of this SDK, then add it to this list"
+#endif
+
+static constexpr uint8_t TX_QUEUE_COUNT = 4;  // the library has more, but never sends a frame from them
 static constexpr uint8_t TX_QUEUE_STATE_IDLE = 0;
 static constexpr uint8_t TX_QUEUE_STATE_WAITING = 1;
-// A healthy queue can look stuck for a few milliseconds, and sending its frame again then ends in a watchdog reset.
-// So the queue must look stuck in every one of these checks, for 2 s; one frame sent in between starts the count again.
-static constexpr uint32_t TX_QUEUE_CHECK_INTERVAL_MS = 50;
+// A healthy queue can look stuck for a few milliseconds, and sending its frame again can then reset the board.
+// So the same frame must look stuck in this many checks in a row, for 2 s.
 static constexpr uint8_t TX_QUEUE_STUCK_CHECKS = 40;
+static constexpr uint32_t TX_QUEUE_CHECK_INTERVAL_MS = 50;
 
-// The library's own data, the same in every SDK version. The library_data fields are not used here.
+// The library's own data, the same in every SDK version
 struct TxQueue {
   void *frame;
   uint8_t radio_queue;
@@ -992,45 +998,50 @@ static_assert(offsetof(TxQueue, state) == 17 && sizeof(TxQueue) == 36);
 
 extern "C" void lmacTxFrame(void *frame, uint32_t queue);
 // These have no public name in the library; lmacConfMib is the nearest one that has
-extern uint8_t library_active_queue asm("lmacConfMib-4");  // the queue that is sending, TX_QUEUE_COUNT or higher: none
+extern uint8_t library_active_queue asm("lmacConfMib-4");  // the queue that is sending, 8: none
 extern TxQueue library_tx_queues[TX_QUEUE_COUNT] asm("lmacConfMib+0x2C");
 
+// Each queue of the radio has a control register, 24 bytes below the one before; the top bit says it is on
 static bool is_radio_queue_enabled(uint8_t radio_queue) {
-  return (*reinterpret_cast<volatile uint32_t *>(0x3FF20DC4 - 24 * radio_queue) & 0x80000000) != 0;
+  return (ESP8266_DREG(0x20DC4 - 24 * radio_queue) & BIT(31)) != 0;
 }
 
-static void resend_stuck_frames() {
-  static RateLimiter<TX_QUEUE_CHECK_INTERVAL_MS> check;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-  static void *last_frame[TX_QUEUE_COUNT];               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-  static uint8_t stuck_checks[TX_QUEUE_COUNT];           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-  if (!check.allow(App.get_loop_component_start_time()))
+// Watches one queue at a time, and moves on to the next as soon as that one looks healthy
+static void resend_stuck_frame(bool wifi_enabled) {
+  static RateLimiter<TX_QUEUE_CHECK_INTERVAL_MS> check_limiter;
+  static void *watched_frame;
+  static uint8_t watched_queue;
+  static uint8_t stuck_checks;
+  if (!check_limiter.allow(App.get_loop_component_start_time()))
     return;
-  for (uint8_t i = 0; i < TX_QUEUE_COUNT; i++) {
-    TxQueue &queue = library_tx_queues[i];
-    bool resent = false;
-    {
-      InterruptLock lock;
-      void *frame = queue.frame;
-      const bool looks_stuck = queue.state == TX_QUEUE_STATE_WAITING && frame != nullptr && library_active_queue != i &&
-                               !is_radio_queue_enabled(queue.radio_queue);
-      stuck_checks[i] = looks_stuck ? (frame == last_frame[i] ? stuck_checks[i] + 1 : 1) : 0;
-      last_frame[i] = frame;
-      if (stuck_checks[i] == TX_QUEUE_STUCK_CHECKS) {
-        stuck_checks[i] = 0;
-        queue.state = TX_QUEUE_STATE_IDLE;  // lmacTxFrame() only takes a frame for an idle queue
-        lmacTxFrame(frame, i);
-        resent = true;
-      }
+  const uint8_t queue_index = watched_queue;
+  TxQueue &queue = library_tx_queues[queue_index];
+  bool resent = false;
+  {
+    InterruptLock lock;
+    void *frame = queue.frame;
+    // All of these must hold: sending a frame that the library still handles resets the board
+    const bool looks_stuck = wifi_enabled && queue.state == TX_QUEUE_STATE_WAITING && frame != nullptr &&
+                             library_active_queue != queue_index && !is_radio_queue_enabled(queue.radio_queue);
+    if (looks_stuck && (stuck_checks == 0 || frame == watched_frame)) {
+      watched_frame = frame;
+      if (++stuck_checks < TX_QUEUE_STUCK_CHECKS)
+        return;
+      queue.state = TX_QUEUE_STATE_IDLE;  // lmacTxFrame() only takes a frame for an idle queue
+      lmacTxFrame(frame, queue_index);
+      resent = true;
     }
-    if (resent) {
-      ESP_LOGW(TAG, "Sending was stuck, sent the frame of queue %u again", i);
-    }
+  }
+  stuck_checks = 0;
+  watched_queue = (queue_index + 1) % TX_QUEUE_COUNT;
+  if (resent) {
+    ESP_LOGW(TAG, "Sending was stuck, sent the frame of queue %u again", queue_index);
   }
 }
 
 bool WiFiComponent::wifi_loop_() {
   this->process_pending_callbacks_();
-  resend_stuck_frames();
+  resend_stuck_frame(!this->is_disabled());
   return true;
 }
 
