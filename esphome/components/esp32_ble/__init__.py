@@ -673,6 +673,12 @@ def final_validation(config: ConfigType) -> None:
     # Validate connection slots usage
     max_connections = config.get(CONF_MAX_CONNECTIONS, DEFAULT_MAX_CONNECTIONS)
     validate_connection_slots(max_connections)
+    # Each connection slot is one registered GATT client
+    _get_queue().reserve = queue_reserve(
+        len(CORE.data.get(DOMAIN, {}).get(KEY_USED_CONNECTION_SLOTS, [])),
+        "esp32_ble_server" in full_config,
+        max_connections,
+    )
 
     # Check if hosted bluetooth is being used
     if ESP32_HOSTED_DOMAIN in full_config:
@@ -751,6 +757,23 @@ FINAL_VALIDATE_SCHEMA = final_validation
 # was larger with PSRAM
 BLE_QUEUE_SIZE = 88
 BLE_QUEUE_SIZE_PSRAM = 100
+# Slots above the advertisement and notification limit, kept for scan and link state changes (ble.cpp). Bluedroid
+# sends each link's disconnect to every GATT client and to the GATT server, so a link going down costs one event per
+# registration plus the CLOSE, and all links can drop at once; 4 more cover a scan stop and restart. Up to 3 clients
+# alone fit in the minimum, and more grow the queue instead of shrinking the advertisement share.
+BLE_QUEUE_MIN_RESERVE = 16
+
+
+def queue_reserve(clients: int, server: bool, max_connections: int) -> int:
+    """Events kept free for state changes with `clients` GATT clients (one link each); a GATT server can take
+    incoming links up to `max_connections`."""
+    clients = min(clients, IDF_MAX_CONNECTIONS)
+    links = (
+        min(max(clients, max_connections), IDF_MAX_CONNECTIONS) if server else clients
+    )
+    return max(BLE_QUEUE_MIN_RESERVE, 4 + links * (clients + server + 1))
+
+
 # Size of one BLEEvent; ble.cpp checks it on the word-only build
 BLE_EVENT_SIZE = 84
 WORD_ONLY_EVENTS = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
@@ -759,6 +782,7 @@ WORD_ONLY_EVENTS = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
 @dataclass
 class _QueueData:
     size: int = BLE_QUEUE_SIZE
+    reserve: int = BLE_QUEUE_MIN_RESERVE
 
 
 _get_queue = core_data_accessor(f"{DOMAIN}_queue", _QueueData)
@@ -789,9 +813,12 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_ESP32_BLE_MAX_CONNECTIONS", max_connections)
 
     request_bluetooth()
-    queue_size = _get_queue().size
+    queue = _get_queue()
+    queue_size = queue.size + queue.reserve - BLE_QUEUE_MIN_RESERVE
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_SIZE", queue_size)
-    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
+    cg.add_define("ESPHOME_ESP32_BLE_QUEUE_RESERVE", queue.reserve)
+    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them. On boards with PSRAM they
+    # go to PSRAM instead (ble.h)
     cg.word_only_feature(
         WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=queue_size - 1, psram=True
     )
@@ -835,7 +862,7 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
 
-    # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link
+    # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link or a waiting open
     # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
     if _has_gatt_client(CORE.config):
         cg.add_define("USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE")

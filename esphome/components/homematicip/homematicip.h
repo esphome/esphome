@@ -23,7 +23,21 @@ enum class Task : uint8_t {
   TASK_STATUS = 8,
 };
 
-using Command = StaticVector<uint8_t, 3>;  // Its kind, a channel and a parameter
+// Goes on with a channel and its level in steps of 0.5 %
+static constexpr uint8_t COMMAND_SET_LEVEL = 2;
+static constexpr uint8_t LEVEL_ON = 200;
+// Its kind, a channel and parameters, such as a level with the time until it is reached and the time it lasts
+static constexpr size_t MAX_COMMAND_SIZE = 7;
+using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;
+
+/// In steps of 0.1 s in the upper 11 bits, times 2 to the power of the lower 5. Never less than the duration.
+constexpr uint16_t encode_duration(uint32_t duration_ms) {
+  uint32_t steps = (duration_ms + 99) / 100;
+  uint8_t exponent = 0;
+  for (; steps >= 1 << 11; exponent++)
+    steps = (steps + 1) / 2;
+  return steps << 5 | exponent;
+}
 
 /// What a device reports: values, each of a type and from a channel.
 struct Status {
@@ -58,6 +72,10 @@ class Device final {
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);
   }
+  /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
+  /// anew. If the answer is lost, the command is sent again, so a short time can run twice, and a longer one can last
+  /// some seconds longer.
+  void turn_on_for(uint32_t duration_ms);
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
   /// Gets the strength of each signal from the device, and NAN when it does not reply to a request.
   HUB_PUBLISHER(contact, float)
