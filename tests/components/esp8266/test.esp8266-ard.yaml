@@ -1,5 +1,6 @@
 esp8266:
   enable_full_printf: false
+  restore_from_flash: true
 
 logger:
   level: VERBOSE
