@@ -733,7 +733,8 @@ void WiFiComponent::setup() {
   // Once, so that wifi.enable does not replace networks that were set since
   SavedWifiSettings save{};
   // Older versions could save an empty name after a failed wifi.configure
-  if (this->pref_.load(&save) && save.ssid[0] != '\0') {
+  // An on_boot action can already try another network with wifi.configure
+  if (!this->configuring_ && this->pref_.load(&save) && save.ssid[0] != '\0') {
     ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
 
     WiFiAP sta{};

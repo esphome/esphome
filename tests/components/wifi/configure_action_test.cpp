@@ -167,6 +167,28 @@ TEST_F(WiFiConfigureSaveTest, WrongPasswordForAConfiguredNetworkIsNotSaved) {
   EXPECT_EQ(rebooted.get_networks().size(), 2u);
 }
 
+// Neither the new nor the old network is in reach.
+TEST_F(WiFiConfigureSaveTest, NoNetworkIsOneError) {
+  this->configure_("new", true);
+  time_out();
+  EXPECT_EQ(errors_reported, 0);  // the old networks are tried first
+  time_out();
+  EXPECT_EQ(errors_reported, 1);
+
+  this->configure_("new", true);
+  EXPECT_EQ(errors_reported, 1);
+  EXPECT_EQ(this->wifi_.get_networks()[0].get_ssid(), "new");
+}
+
+// on_boot can run wifi.configure before the Wi-Fi component is set up.
+TEST_F(WiFiConfigureSaveTest, TheSavedNetworkDoesNotReplaceTheNewOneAtBoot) {
+  this->wifi_.save_wifi_sta("saved", "password1");
+  WiFiComponent booting;
+  this->configure_("new", true);
+  start(booting);
+  EXPECT_EQ(booting.get_networks()[0].get_ssid(), "new");
+}
+
 TEST_F(WiFiConfigureSaveTest, TheOldConnectionIsNoSuccess) {
   this->configure_("new", true);
   this->connect_("new");
