@@ -18,12 +18,8 @@ namespace esphome::sun_gtil2 {
 
 class SunGTIL2 final : public Component, public uart::UARTDevice {
 #ifdef USE_SENSOR
-  SUB_SENSOR(ac_voltage)
-  SUB_SENSOR(dc_voltage)
-  SUB_SENSOR(ac_power)
-  SUB_SENSOR(dc_power)
-  SUB_SENSOR(limiter_power)
-  SUB_SENSOR(temperature)
+  SUB_SENSORS((ac_voltage, "AC Voltage"), (dc_voltage, "DC Voltage"), (ac_power, "AC Power"), (dc_power, "DC Power"),
+              (limiter_power, "Limiter Power"), (temperature, "Temperature"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(state)

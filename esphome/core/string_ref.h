@@ -82,6 +82,8 @@ class StringRef {
   constexpr size_type length() const { return len_; }
   constexpr bool empty() const { return len_ == 0; }
   constexpr const_reference operator[](size_type pos) const { return *(base_ + pos); }
+  /// Not bounds checked: exceptions are off, so like FixedVector::at() the caller keeps pos < size()
+  constexpr const_reference at(size_type pos) const { return *(base_ + pos); }
   /// Undefined on an empty view, as for std::string
   constexpr const_reference front() const { return *base_; }
   constexpr const_reference back() const { return *(base_ + len_ - 1); }
@@ -92,6 +94,16 @@ class StringRef {
   }
   bool starts_with(const char *prefix) const { return this->starts_with(StringRef(prefix)); }
   bool starts_with(const std::string &prefix) const { return this->starts_with(StringRef(prefix)); }
+  bool starts_with(char c) const { return len_ != 0 && *base_ == c; }
+
+  /// True if the view ends with the given suffix (std::string::ends_with-like)
+  bool ends_with(const StringRef &suffix) const {
+    return len_ >= suffix.len_ &&
+           (suffix.len_ == 0 || std::memcmp(base_ + len_ - suffix.len_, suffix.base_, suffix.len_) == 0);
+  }
+  bool ends_with(const char *suffix) const { return this->ends_with(StringRef(suffix)); }
+  bool ends_with(const std::string &suffix) const { return this->ends_with(StringRef(suffix)); }
+  bool ends_with(char c) const { return len_ != 0 && base_[len_ - 1] == c; }
 
   /// Copy characters to destination buffer (std::string::copy-like, but returns 0 instead of throwing on out-of-range)
   size_type copy(char *dest, size_type count, size_type pos = 0) const {
@@ -121,6 +133,25 @@ class StringRef {
   }
   int compare(const char *s) const { return compare(StringRef(s)); }
   int compare(const std::string &s) const { return compare(StringRef(s)); }
+  /// Compare [pos, pos + count) of this view; a pos past the end compares an empty string instead of throwing
+  int compare(size_type pos, size_type count, const StringRef &s) const { return this->sub_(pos, count).compare(s); }
+  int compare(size_type pos, size_type count, const char *s) const {
+    return this->sub_(pos, count).compare(StringRef(s));
+  }
+  int compare(size_type pos, size_type count, const std::string &s) const {
+    return this->sub_(pos, count).compare(StringRef(s));
+  }
+  int compare(size_type pos1, size_type count1, const StringRef &s, size_type pos2,
+              size_type count2 = std::string::npos) const {
+    return this->sub_(pos1, count1).compare(s.sub_(pos2, count2));
+  }
+  int compare(size_type pos1, size_type count1, const std::string &s, size_type pos2,
+              size_type count2 = std::string::npos) const {
+    return this->compare(pos1, count1, StringRef(s), pos2, count2);
+  }
+  int compare(size_type pos1, size_type count1, const char *s, size_type count2) const {
+    return this->sub_(pos1, count1).compare(StringRef(s, count2));
+  }
 
   /// Find first occurrence of a substring, returns std::string::npos if not found.
   /// Bounded by the lengths, so the view does not need a null terminator.
@@ -145,16 +176,114 @@ class StringRef {
     const void *result = std::memchr(base_ + pos, static_cast<unsigned char>(c), len_ - pos);
     return result ? static_cast<size_type>(static_cast<const char *>(result) - base_) : std::string::npos;
   }
+  size_type find(const char *s, size_type pos, size_type count) const { return this->find(StringRef(s, count), pos); }
+
+  /// Find the last occurrence of a substring starting at or before pos, std::string::npos if not found
+  size_type rfind(const StringRef &s, size_type pos = std::string::npos) const {
+    if (s.len_ > len_)
+      return std::string::npos;
+    for (size_type i = std::min(pos, len_ - s.len_);; i--) {
+      if (s.len_ == 0 || std::memcmp(base_ + i, s.base_, s.len_) == 0)
+        return i;
+      if (i == 0)
+        return std::string::npos;
+    }
+  }
+  size_type rfind(const char *s, size_type pos = std::string::npos) const { return this->rfind(StringRef(s), pos); }
+  size_type rfind(const std::string &s, size_type pos = std::string::npos) const {
+    return this->rfind(StringRef(s), pos);
+  }
+  size_type rfind(const char *s, size_type pos, size_type count) const { return this->rfind(StringRef(s, count), pos); }
+  size_type rfind(char c, size_type pos = std::string::npos) const { return this->rfind(StringRef(&c, 1), pos); }
+
+  /// The find_*_of family, with std::string's signatures: the characters of the argument form a set
+  size_type find_first_of(const StringRef &s, size_type pos = 0) const { return this->scan_forward_(s, pos, true); }
+  size_type find_first_of(const char *s, size_type pos = 0) const { return this->find_first_of(StringRef(s), pos); }
+  size_type find_first_of(const std::string &s, size_type pos = 0) const {
+    return this->find_first_of(StringRef(s), pos);
+  }
+  size_type find_first_of(const char *s, size_type pos, size_type count) const {
+    return this->find_first_of(StringRef(s, count), pos);
+  }
+  size_type find_first_of(char c, size_type pos = 0) const { return this->find(c, pos); }
+
+  size_type find_first_not_of(const StringRef &s, size_type pos = 0) const {
+    return this->scan_forward_(s, pos, false);
+  }
+  size_type find_first_not_of(const char *s, size_type pos = 0) const {
+    return this->find_first_not_of(StringRef(s), pos);
+  }
+  size_type find_first_not_of(const std::string &s, size_type pos = 0) const {
+    return this->find_first_not_of(StringRef(s), pos);
+  }
+  size_type find_first_not_of(const char *s, size_type pos, size_type count) const {
+    return this->find_first_not_of(StringRef(s, count), pos);
+  }
+  size_type find_first_not_of(char c, size_type pos = 0) const {
+    return this->find_first_not_of(StringRef(&c, 1), pos);
+  }
+
+  size_type find_last_of(const StringRef &s, size_type pos = std::string::npos) const {
+    return this->scan_backward_(s, pos, true);
+  }
+  size_type find_last_of(const char *s, size_type pos = std::string::npos) const {
+    return this->find_last_of(StringRef(s), pos);
+  }
+  size_type find_last_of(const std::string &s, size_type pos = std::string::npos) const {
+    return this->find_last_of(StringRef(s), pos);
+  }
+  size_type find_last_of(const char *s, size_type pos, size_type count) const {
+    return this->find_last_of(StringRef(s, count), pos);
+  }
+  size_type find_last_of(char c, size_type pos = std::string::npos) const { return this->rfind(c, pos); }
+
+  size_type find_last_not_of(const StringRef &s, size_type pos = std::string::npos) const {
+    return this->scan_backward_(s, pos, false);
+  }
+  size_type find_last_not_of(const char *s, size_type pos = std::string::npos) const {
+    return this->find_last_not_of(StringRef(s), pos);
+  }
+  size_type find_last_not_of(const std::string &s, size_type pos = std::string::npos) const {
+    return this->find_last_not_of(StringRef(s), pos);
+  }
+  size_type find_last_not_of(const char *s, size_type pos, size_type count) const {
+    return this->find_last_not_of(StringRef(s, count), pos);
+  }
+  size_type find_last_not_of(char c, size_type pos = std::string::npos) const {
+    return this->find_last_not_of(StringRef(&c, 1), pos);
+  }
 
   /// Return substring as std::string
   std::string substr(size_type pos = 0, size_type count = std::string::npos) const {
     if (pos >= len_)
       return std::string();
-    size_type actual_count = (count == std::string::npos || pos + count > len_) ? len_ - pos : count;
+    size_type actual_count = count > len_ - pos ? len_ - pos : count;
     return std::string(base_ + pos, actual_count);
   }
 
  private:
+  /// [pos, pos + count) clamped to the view, empty when pos is past the end
+  constexpr StringRef sub_(size_type pos, size_type count) const {
+    return pos >= len_ ? StringRef() : StringRef(base_ + pos, std::min(count, len_ - pos));
+  }
+  size_type scan_forward_(const StringRef &set, size_type pos, bool in_set) const {
+    for (size_type i = pos; i < len_; i++) {
+      if ((set.find(base_[i]) != std::string::npos) == in_set)
+        return i;
+    }
+    return std::string::npos;
+  }
+  size_type scan_backward_(const StringRef &set, size_type pos, bool in_set) const {
+    if (len_ == 0)
+      return std::string::npos;
+    for (size_type i = std::min(pos, len_ - 1);; i--) {
+      if ((set.find(base_[i]) != std::string::npos) == in_set)
+        return i;
+      if (i == 0)
+        return std::string::npos;
+    }
+  }
+
   const char *base_;
   size_type len_;
 };

@@ -17,7 +17,9 @@ class OpenthermNumber final : public number::Number, public Component, public Op
   float initial_value_{NAN};
   bool restore_value_{false};
 
+#ifdef USE_OPENTHERM_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 
  public:
   void set_initial_value(float initial_value) { initial_value_ = initial_value; }

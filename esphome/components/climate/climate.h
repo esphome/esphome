@@ -377,6 +377,7 @@ class Climate : public EntityBase {
    * @param call The ClimateCall instance encoding all attribute changes.
    */
   virtual void control(const ClimateCall &call) = 0;
+#ifdef USE_CLIMATE_PREFERENCES
   /// Restore the state of the climate device, call this from your setup() method.
   optional<ClimateDeviceRestoreState> restore_state_();
   /** Internal method to save the state of the climate device to recover memory. This is automatically
@@ -384,12 +385,15 @@ class Climate : public EntityBase {
    */
   void save_state_(const ClimateTraits &traits);
   void save_state_() { this->save_state_(this->get_traits()); }
+#endif
 
   void dump_traits_(const char *tag);
 
   EntityCallbackManager<void(Climate &)> state_callback_{};
   LazyCallbackManager<void(ClimateCall &)> control_callback_{};
+#ifdef USE_CLIMATE_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
 
 #ifdef USE_CLIMATE_VISUAL_OVERRIDES
   float visual_min_temperature_override_{NAN};

@@ -41,7 +41,9 @@ class TemplateTime final : public datetime::TimeEntity, public PollingComponent 
 #endif
   TemplateLambda<ESPTime> f_;
 
+#ifdef USE_TEMPLATE_TIME_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
 }  // namespace esphome::template_

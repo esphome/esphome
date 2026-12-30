@@ -33,8 +33,7 @@ async def to_code(config):
     async with LambdaContext([(cg.bool_, "v")]) as control:
         widget.set_state(LV_STATE.CHECKED, literal("v"))
         control.add(switch_id.publish_state(v))
-    switch = cg.new_Pvariable(config[CONF_ID], await control.get_lambda())
-    await cg.register_component(switch, config)
+    switch = await cg.new_component(config, await control.get_lambda())
     await register_switch(switch, config)
     async with LambdaContext(EVENT_ARG) as checked_ctx:
         checked_ctx.add(switch.publish_state(widget.get_value()))

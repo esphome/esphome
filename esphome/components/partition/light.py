@@ -107,8 +107,7 @@ async def to_code(config: ConfigType) -> None:
                 conf[CONF_ADDRESSABLE_LIGHT_ID],
                 await cg.get_variable(conf[CONF_SINGLE_LIGHT_ID]),
             )
-            light_state = cg.new_Pvariable(conf[CONF_LIGHT_ID], wrapper)
-            await cg.register_component(light_state, conf)
+            light_state = await cg.new_component(conf, wrapper, id_key=CONF_LIGHT_ID)
             segments.append(AddressableSegment(light_state, 0, 1, False))
 
         else:
@@ -121,6 +120,5 @@ async def to_code(config: ConfigType) -> None:
                 )
             )
 
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID], segments)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, segments, id_key=CONF_OUTPUT_ID)
     await light.register_light(var, config)

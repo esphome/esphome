@@ -6,7 +6,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_BUFFER_SIZE,
-    CONF_ID,
     CONF_NUM_CHANNELS,
     CONF_SAMPLE_RATE,
 )
@@ -135,6 +134,5 @@ async def to_code(config: ConfigType) -> None:
     # idle while the ring buffer still holds audio.
     esp32.set_idf_sdkconfig_default("CONFIG_UAC_NUM_ISOC_URBS", 6)
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
     cg.add_define("USE_USB_AUDIO")

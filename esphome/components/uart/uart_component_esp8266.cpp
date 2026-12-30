@@ -30,8 +30,9 @@ static constexpr uint32_t RX_TICKS_PER_SECOND = 16000000;
 // A byte lock lets pending interrupts run right after an edge when the next edge is at least this far away, so their
 // delay lands inside a run of equal bits. Locks longer than about 6 bits at 57600 trip the Wi-Fi watchdog.
 static constexpr uint32_t TX_UNLOCK_MIN_RUN_CYCLES = F_CPU / 1000000 * 30;
-// Longest per-bit TX interrupt lock; the Wi-Fi interrupt handler asserts (hardware WDT) when held off about 1 ms
-static constexpr uint32_t MAX_TX_LOCK_CYCLES = F_CPU / 1000000 * 200;
+// Longest per-bit TX interrupt lock; 200 us still tripped the Wi-Fi interrupt handler's assert (hardware WDT) at 1200
+// baud under load. Must outlast an interrupt that starts just before it (edges were up to 23 us late with no lock).
+static constexpr uint32_t MAX_TX_LOCK_CYCLES = F_CPU / 1000000 * 50;
 __attribute__((always_inline)) static inline uint32_t rx_now() { return micros() << 4; }
 bool ESP8266UartComponent::serial0_in_use = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -487,7 +488,7 @@ bool IRAM_ATTR ESP8266SoftwareSerial::read_bit_(uint32_t *wait, const uint32_t &
   return this->rx_pin_.digital_read();
 }
 // Locks only from MAX_TX_LOCK_CYCLES before the edge to the edge, so a pending interrupt runs right after it; a bit
-// longer than that (below about 5000 baud) spins with interrupts on first. Nests inside a frame lock.
+// longer than that (up to 19200 baud) spins with interrupts on first. Nests inside a frame lock.
 void IRAM_ATTR ESP8266SoftwareSerial::write_bit_(bool bit, uint32_t *wait, const uint32_t &start, uint32_t bit_time) {
   while (arch_get_cpu_cycle_count() - start + MAX_TX_LOCK_CYCLES < *wait)
     ;

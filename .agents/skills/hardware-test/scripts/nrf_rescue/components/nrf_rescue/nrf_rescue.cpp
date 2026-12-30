@@ -347,7 +347,7 @@ namespace esphome::nrf_rescue {
 ESPHOME_LOG_TAG(TAG, "rescue");
 
 #ifdef NRF_RESCUE_LOG_TAIL
-static void log_tail_cb(void *, uint8_t, const char *tag, const char *msg, size_t len) {
+static void log_tail_cb(uint8_t, const char *tag, const char *msg, size_t len) {
   if (tag != nullptr && strcmp(tag, "rescue") == 0)  // its own reports would crowd out the new run's lines
     return;
   for (size_t i = 0; i < len; i++) {
@@ -368,7 +368,7 @@ static void log_tail_cb(void *, uint8_t, const char *tag, const char *msg, size_
 void NrfRescue::setup() {
   main_tid = k_current_get();
 #ifdef NRF_RESCUE_LOG_TAIL
-  logger::global_logger->add_log_callback(nullptr, log_tail_cb);
+  logger::global_logger->add_log_callback(log_tail_cb);
 #endif
 }
 

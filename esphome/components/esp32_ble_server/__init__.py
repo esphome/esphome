@@ -761,6 +761,11 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
+def request_client_mtu() -> None:
+    """Compile in BLEServer::get_client_mtu() and per-client ATT MTU tracking."""
+    cg.add_define("USE_ESP32_BLE_SERVER_CLIENT_MTU")
+
+
 def _uses_security(config: ConfigType) -> bool:
     """Whether the server config needs the GAP security handler."""
     if (
@@ -787,9 +792,7 @@ async def to_code(config):
     esp32_ble.register_bt_logger(BTLoggers.GATT, BTLoggers.SMP)
     cg.add_define("USE_ESP32_BLE_UUID")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     parent = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
     esp32_ble.register_gatts_event_handler(parent, var)
@@ -862,13 +865,13 @@ async def to_code(config):
         ),
         validate_set_value_action,
     ),
-    synchronous=True,
+    # Keeps the trigger arguments to evaluate the value again on every read and notify
+    synchronous=False,
 )
 async def ble_server_characteristic_set_value(config, action_id, template_arg, args):
     paren = await cg.get_variable(config[CONF_ID])
     var = cg.new_Pvariable(action_id, template_arg, paren)
     await set_value_buffer(var, config[CONF_VALUE], args)
-    cg.add_define("USE_ESP32_BLE_SERVER_SET_VALUE_ACTION")
     return var
 
 

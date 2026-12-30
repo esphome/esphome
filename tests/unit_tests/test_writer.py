@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from esphome import word_only_features
 from esphome.build_helpers.tools_cache import TOOLS_CACHE_SPECS
 from esphome.const import (
     PLATFORM_BK72XX,
@@ -3147,3 +3148,26 @@ def test_update_storage_json_saves_without_cleaning_for_minor_change(
     mock_clean_build.assert_not_called()
     mock_clean_cmake_cache.assert_not_called()
     new_storage.save.assert_called_once_with("/test/path")
+
+
+@patch("esphome.writer.CORE")
+@patch("esphome.writer.iter_components")
+@patch("esphome.writer.walk_files")
+def test_copy_src_tree_writes_word_only_features(
+    mock_walk_files: MagicMock,
+    mock_iter_components: MagicMock,
+    mock_core: MagicMock,
+    tmp_path: Path,
+) -> None:
+    """The writer generates the word-only features header and keeps the last decision."""
+    _setup_build_info_mocks(mock_core, mock_iter_components, mock_walk_files, tmp_path)
+    header = tmp_path / "src" / "esphome" / "core" / "word_only_features.h"
+    _run_copy_src_tree()
+    assert "#define" not in header.read_text()
+
+    word_only_features.add_feature("USE_TEST_FEATURE", 96)
+    _run_copy_src_tree()
+    assert "#define USE_TEST_FEATURE" in header.read_text()
+    header.write_text("// USE_TEST_FEATURE: off\n")
+    _run_copy_src_tree()
+    assert "#define USE_TEST_FEATURE" not in header.read_text()

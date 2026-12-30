@@ -35,7 +35,9 @@ class TemplateNumber final : public number::Number, public PollingComponent {
 #endif
   TemplateLambda<float> f_;
 
+#ifdef USE_TEMPLATE_NUMBER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
 };
 
 }  // namespace esphome::template_

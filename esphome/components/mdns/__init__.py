@@ -79,13 +79,7 @@ def _consume_mdns_sockets(config: ConfigType) -> ConfigType:
 
 
 def _require_network_interface(config: ConfigType) -> None:
-    """Require a network interface for mDNS on Arduino/LEAmDNS platforms.
-
-    On ESP8266 and RP2040 the C++ implementation needs at least one IP state
-    listener (WiFi on ESP8266; WiFi or Ethernet on RP2040) to arm its polling
-    window. Reject at config time rather than silently producing a component
-    that never initializes.
-    """
+    """Reject an ESP8266 or RP2040 config without a network interface; mDNS would never start."""
     if config.get(CONF_DISABLED) or not (CORE.is_esp8266 or CORE.is_rp2):
         return
     full_config = fv.full_config.get()
@@ -240,21 +234,20 @@ async def to_code(config: ConfigType) -> None:
         elif CORE.is_rp2:
             cg.add_library("LEAmDNS", None)
 
-        # Subscribe to the network IP state listener(s) so MDNS.update() is only
-        # scheduled during the probe+announce phase. Same on_ip_state() override
-        # serves both WiFi and Ethernet (signatures match).
-        if CORE.is_esp8266 or CORE.is_rp2:
+        # RP2040 opens the MDNS.update() window from IP state and AP start events; ESP8266 uses the netif callback
+        if CORE.is_rp2:
             if "wifi" in CORE.config:
                 from esphome.components import wifi
 
-                wifi.request_wifi_ip_state_listener()
-            if CORE.is_rp2 and "ethernet" in CORE.config:
+                wifi.request_ip_state_listener()
+                wifi.request_ap_start_listener()
+            if "ethernet" in CORE.config:
                 from esphome.components import ethernet
 
-                ethernet.request_ethernet_ip_state_listener()
+                ethernet.request_ip_state_listener()
 
     if CORE.is_esp32:
-        add_idf_component(name="espressif/mdns", ref="1.15.0")
+        add_idf_component(name="espressif/mdns", ref="1.16.1")
         # ESPHome only advertises; the browse APIs are unused
         add_idf_sdkconfig_option("CONFIG_MDNS_ENABLE_BROWSE", False)
         # The mdns console CLI is never used by ESPHome
@@ -272,8 +265,8 @@ async def to_code(config: ConfigType) -> None:
         add_idf_sdkconfig_option(
             "CONFIG_MDNS_PREDEF_NETIF_ETH", INTERFACE_ETHERNET in interfaces
         )
-        # mdns 1.15.0 reads a second slot in mdns_priv_pcb_check_for_duplicates(), so keep two
-        add_idf_sdkconfig_option("CONFIG_MDNS_MAX_INTERFACES", max(2, len(interfaces)))
+        # At least one slot: an OpenThread-only config has no predefined interface
+        add_idf_sdkconfig_option("CONFIG_MDNS_MAX_INTERFACES", max(1, len(interfaces)))
         # mdns's Kconfig default
         set_idf_task_stack_default("CONFIG_MDNS_TASK_STACK_SIZE", 4096)
 
@@ -313,8 +306,7 @@ async def to_code(config: ConfigType) -> None:
     if get_logger_level() in ("VERBOSE", "VERY_VERBOSE"):
         enable_mdns_storage()
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     # With both wifi and ethernet, the _esphomelib "network" TXT value follows the
     # connected interface. The OpenThread SRP client registers the services once,
@@ -330,8 +322,11 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_MDNS_DYNAMIC_NETWORK_TXT")
         # Where the network component tracks the default route (ESP32), follow
         # it; otherwise mdns checks the connected interface every second.
-        if await network.register_active_interface_listener(var):
+        if (
+            network_component := await network.request_active_interface_listener()
+        ) is not None:
             cg.add_define("USE_MDNS_ACTIVE_INTERFACE_LISTENER")
+            cg.add(var.follow_active_interface(network_component))
 
     for service in config[CONF_SERVICES]:
         txt_records = [
