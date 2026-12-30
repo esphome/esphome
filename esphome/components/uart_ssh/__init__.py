@@ -1,10 +1,8 @@
 import binascii
 from dataclasses import dataclass
-from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 
-from esphome import git
 import esphome.codegen as cg
 from esphome.components import network, socket, uart
 from esphome.components.esp32 import (
@@ -20,7 +18,7 @@ import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PORT, CONF_UART_ID
 from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
-from esphome.helpers import copy_file_if_changed, fnv1_hash, write_file_if_changed
+from esphome.helpers import fnv1_hash
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@candrews"]
@@ -32,14 +30,9 @@ MULTI_CONF = True
 CONF_AUTHORIZED_KEYS = "authorized_keys"
 CONF_UART_SSH_ID = "uart_ssh_id"
 
-# The ESP Component Registry stops at wolfSSL 5.8.2 and wolfSSH 1.4.20, so the releases come from git.
-WOLFSSL_URL = "https://github.com/wolfSSL/wolfssl"
-WOLFSSL_REF = "v5.9.6-stable"
-WOLFSSH_URL = "https://github.com/wolfSSL/wolfssh"
-WOLFSSH_REF = "v1.6.0-stable"
-# Each release's ESP-IDF component, which builds the sources from the root it is given.
-WOLFSSL_STUB = "IDE/Espressif/ESP-IDF/examples/template/components/wolfssl"
-WOLFSSH_STUB = "ide/Espressif/ESP-IDF/examples/wolfssh_template/components/wolfssh"
+# Keep in sync with esphome/idf_component.yml. wolfSSL's registry release is 5.9.6 with two ESP32 fixes.
+WOLFSSL_VERSION = "5.9.6~1"
+WOLFSSH_VERSION = "1.6.0"
 
 uart_ssh_ns = cg.esphome_ns.namespace("uart_ssh")
 UartSsh = uart_ssh_ns.class_("UartSsh", cg.Component, uart.UARTDevice)
@@ -201,34 +194,14 @@ def crypto_build_flags(key_types: set[str]) -> list[str]:
     return flags
 
 
-def _add_wolf_component(name: str, url: str, ref: str, stub: str) -> None:
-    """Add a library's own ESP-IDF component, set to build a release checked out from git."""
-    root, _ = git.clone_or_update(
-        url=url, ref=ref, refresh=git.NEVER_REFRESH, domain=DOMAIN
-    )
-    stub_dir = root / stub
-    component = CORE.relative_build_path(DOMAIN, name)
-    for src in stub_dir.rglob("*"):
-        if src.is_file() and src.name != "CMakeLists.txt":
-            copy_file_if_changed(src, component / src.relative_to(stub_dir))
-    # The component reads its source root from this variable before it searches for one.
-    root_var = f"{name.upper()}_ROOT"
-    cmake = (stub_dir / "CMakeLists.txt").read_text(encoding="utf-8")
-    write_file_if_changed(
-        component / "CMakeLists.txt",
-        f'set({root_var} "{Path(root).as_posix()}")\n{cmake}',
-    )
-    add_idf_component(name=name, path=str(component))
-
-
 def _add_wolfssh() -> None:
-    _add_wolf_component("wolfssl", WOLFSSL_URL, WOLFSSL_REF, WOLFSSL_STUB)
-    _add_wolf_component("wolfssh", WOLFSSH_URL, WOLFSSH_REF, WOLFSSH_STUB)
+    add_idf_component(name="wolfssl/wolfssl", ref=WOLFSSL_VERSION)
+    add_idf_component(name="wolfssl/wolfssh", ref=WOLFSSH_VERSION)
     # The wolfSSL component requires esp-tls, which turns mbedTLS TLS on; keep the trim consistent.
     request_tls()
     # wolfSSL's Espressif port names an enumerator thread_local, a C23 keyword; build it as C17.
     add_src_cmake(
-        "idf_component_get_property(esphome_wolfssl_lib wolfssl COMPONENT_LIB)\n"
+        "idf_component_get_property(esphome_wolfssl_lib wolfssl__wolfssl COMPONENT_LIB)\n"
         'target_compile_options(${esphome_wolfssl_lib} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-std=gnu17>")\n'
     )
     add_idf_sdkconfig_option("CONFIG_ESP_ENABLE_WOLFSSH", True)
