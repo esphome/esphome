@@ -137,7 +137,7 @@ class BL0939 final : public PollingComponent, public uart::UARTDevice {
 
   static bool validate_checksum(const DataPacket *data);
 
-  void received_package_(const DataPacket *data);
+  bool received_package_(const DataPacket *data);
   bool read_packet_();
   bool read_corner_(uint8_t reg, uint8_t channel_bit, sensor::Sensor *phase_angle_sensor);
   void request_register_(uint8_t reg, BL0939ReadState next_state);

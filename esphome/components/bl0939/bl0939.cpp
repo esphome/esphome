@@ -109,10 +109,7 @@ void BL0939::finish_read_(bool ok) {
 bool BL0939::read_packet_() {
   DataPacket buffer;
   this->read_array(buffer.raw, sizeof(buffer.raw));
-  if (!validate_checksum(&buffer))
-    return false;
-  this->received_package_(&buffer);
-  return true;
+  return validate_checksum(&buffer) && this->received_package_(&buffer);
 }
 
 // Reads a register answer: data low, middle, high, checksum.
@@ -187,11 +184,11 @@ void BL0939::setup() {
   this->flush();
 }
 
-void BL0939::received_package_(const DataPacket *data) {
+bool BL0939::received_package_(const DataPacket *data) {
   // Bad header
   if (data->frame_header != BL0939_PACKET_HEADER) {
     ESP_LOGI(TAG, "Invalid data. Header mismatch: %d", data->frame_header);
-    return;
+    return false;
   }
 
   float v_rms = (float) to_uint32_t(data->v_rms) / voltage_reference_;
@@ -229,6 +226,7 @@ void BL0939::received_package_(const DataPacket *data) {
   ESP_LOGV(TAG,
            "BL0939: U %fV, I1 %fA, I2 %fA, P1 %fW, P2 %fW, CntA %" PRId32 ", CntB %" PRId32 ", ∫P1 %fkWh, ∫P2 %fkWh",
            v_rms, ia_rms, ib_rms, a_watt, b_watt, cfa_cnt, cfb_cnt, a_energy_consumption, b_energy_consumption);
+  return true;
 }
 
 void BL0939::dump_config() {  // NOLINT(readability-function-cognitive-complexity)
