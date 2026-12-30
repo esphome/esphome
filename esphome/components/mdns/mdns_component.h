@@ -6,11 +6,11 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
-// On ESP8266 and RP2040 the MDNS.update() polling window in loop() is armed by
-// IP state listener events on whichever network interface is configured.
-#if (defined(USE_ESP8266) || defined(USE_RP2)) && \
-    ((defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)) || \
-     (defined(USE_ETHERNET) && defined(USE_ETHERNET_IP_STATE_LISTENERS)))
+// The MDNS.update() polling window opens on netif status changes (ESP8266) or IP state and AP start events (RP2040).
+#if defined(USE_ESP8266) && defined(USE_WIFI)
+#define USE_MDNS_EVENT_DRIVEN_POLLING
+#elif defined(USE_RP2) && ((defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)) || \
+                           (defined(USE_ETHERNET) && defined(USE_ETHERNET_IP_STATE_LISTENERS)))
 #include "esphome/components/network/ip_address.h"
 #define USE_MDNS_EVENT_DRIVEN_POLLING
 #if defined(USE_WIFI) && defined(USE_WIFI_IP_STATE_LISTENERS)
@@ -83,20 +83,8 @@ class MDNSComponent final : public Component {
   static constexpr size_t CONFIG_HASH_STR_SIZE = format_hex_size(sizeof(uint32_t));
 
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-  // LEAmDNS has meaningful work only during the probe+announce phase (3×250ms probes +
-  // 8×1000ms announces, ~9s). Afterwards every internal timer is resetToNeverExpires()
-  // and update() becomes pure overhead. We arm a bounded polling window from IP state
-  // listener events so loop() runs update() only during that phase and is disabled outside it.
-  // Must exceed LEAmDNS's longest restart-to-announce-complete path:
-  //   MDNS_PROBE_DELAY (250ms) × MDNS_PROBE_COUNT (3) = 750ms probing
-  // + MDNS_ANNOUNCE_DELAY (1000ms) × MDNS_ANNOUNCE_COUNT (8) = 8000ms announcing
-  // + rand() % MDNS_PROBE_DELAY jitter on first probe (0–250ms)
-  // + debounced schedule_function() hop when statusChangeCB fires on ESP8266
-  // ≈ 9s nominal. 15s gives ~6s margin to absorb main-loop blocking (long
-  // component setup, WiFi scan, flash writes) that could stretch the deadlines
-  // between our polls. If LEAmDNS ever extends its phase (upstream library
-  // update) this constant needs to grow. Constants defined in LEAmDNS_Priv.h
-  // (ESP8266 core 3.1.2 / arduino-pico 5.5.1).
+  // LEAmDNS only has work while it probes and announces after a restart (3x250 ms + 8x1000 ms, ~9 s);
+  // 15 s leaves room for a blocked loop. Grow it if LEAmDNS_Priv.h lengthens that phase.
   static constexpr uint32_t MDNS_POLL_WINDOW_MS = 15000;
 #endif
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
@@ -143,8 +131,12 @@ class MDNSComponent final : public Component {
 #ifdef USE_MDNS_ACTIVE_INTERFACE_LISTENER
   void on_active_interface_(network::NetworkInterface interface);
 #endif
-#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+#if defined(USE_MDNS_WIFI_LISTENER) || defined(USE_MDNS_ETHERNET_LISTENER)
   void on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &dns1, const network::IPAddress &dns2);
+  /// Start LEAmDNS on the first call, restart it after that, and poll while it probes.
+  void begin_or_restart_();
+#endif
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
   /// Arm a fresh MDNS_POLL_WINDOW_MS polling window; re-arming moves the end of the window.
   void start_polling_window_();
   /// Platform-specific: one MDNS.update() pass.
@@ -187,7 +179,7 @@ class MDNSComponent final : public Component {
   StaticVector<MDNSService, MDNS_SERVICE_COUNT> services_{};
 #endif
 #if defined(USE_RP2) && defined(USE_MDNS_EVENT_DRIVEN_POLLING)
-  // RP2040 defers MDNS.begin() until the first IP-up event; this tracks that.
+  // RP2040 defers MDNS.begin() until the first IP or AP start
   bool initialized_{false};
 #endif
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING

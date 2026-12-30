@@ -14,6 +14,31 @@ namespace esphome::ota {
 static constexpr size_t PARTITION_TABLE_BUFFER_SIZE = ESP_PARTITION_TABLE_MAX_LEN;  // 0xC00
 
 void get_running_app_position(uint32_t &offset, size_t &size);
+/// Fills the running app position cache before App.setup(), so other tasks only read it.
+inline void prime_running_app_position() {
+  uint32_t offset;
+  size_t size;
+  get_running_app_position(offset, size);
+}
+#endif
+
+/// The running app partition, or nullptr if the table no longer lists it. Looked up by address because
+/// esp_partition_unload_all() frees the descriptor esp_ota_get_running_partition() caches.
+#ifdef USE_OTA_PARTITIONS
+const esp_partition_t *get_running_app_partition();
+#else
+inline const esp_partition_t *get_running_app_partition() { return esp_ota_get_running_partition(); }
+#endif
+
+#ifdef USE_OTA_ROLLBACK
+#ifdef USE_OTA_PARTITIONS
+/// Marks the running app valid if it is the boot partition. False only if it is still pending verification.
+bool confirm_running_app();
+/// True after a partition table update in this boot; nothing confirms the app until the reboot.
+bool partitions_unloaded();
+#else
+constexpr bool partitions_unloaded() { return false; }
+#endif
 #endif
 
 class IDFOTABackend final {
@@ -26,7 +51,6 @@ class IDFOTABackend final {
   static constexpr bool supports_compression() { return false; }
 
  protected:
-  UpdateLock lock_;
   OTAResponseTypes hold_lock_if_ok_(OTAResponseTypes result) {
     if (result == OTA_RESPONSE_OK)
       this->lock_.hold_until_reboot();
@@ -62,29 +86,58 @@ class IDFOTABackend final {
  private:
   // Erases the partition 64 KiB ahead of the write cursor; esp_ota_resume() gives a handle that never erases.
   OTAResponseTypes erase_ahead_(size_t len);
+#ifdef USE_OTA_DELTA
+  OTAResponseTypes write_app_(const uint8_t *data, size_t len);
+  OTAResponseTypes begin_app_(size_t image_size);
+  OTAResponseTypes end_app_();
+  OTAResponseTypes begin_delta_(size_t image_size);
+  OTAResponseTypes delta_write_(const uint8_t *data, size_t len);
+  OTAResponseTypes delta_end_();
+  OTAResponseTypes delta_flush_();
+  void delta_deinit_();
+  static esp_err_t delta_read_cb(uint8_t *buf, size_t size, int src_offset, void *user_data);
+  static esp_err_t delta_write_cb(const uint8_t *buf, size_t size, void *user_data);
+#endif
 #ifdef USE_OTA_SIGNED_VERIFICATION_MULTI_KEY
   // Accept an image signed by any key the running app trusts (up to 3 blocks),
   // so rotation and backup keys work. Fails closed. Covers app and bootloader.
   bool verify_signed_image_(const esp_partition_t *incoming);
 #endif
-  // Keep md5_ first since its digest_ is alignas(32) on DMA-SHA variants; md5_set_ stays last so buf_ packs tightly.
+  // Largest alignment first (md5_ is alignas(32) on DMA-SHA variants), byte fields before the char arrays.
   md5::MD5Digest md5_{};
   esp_ota_handle_t update_handle_{0};
   const esp_partition_t *partition_{nullptr};
   size_t written_{0};     // Bytes handed to esp_ota_write()
   size_t erased_end_{0};  // Erased up to this partition offset; must stay >= written_
-  char expected_bin_md5_[32];
-  bool md5_set_{false};
+#ifdef USE_OTA_DELTA
+  static constexpr size_t DELTA_HEADER_SIZE = 64;
+  static constexpr size_t DELTA_IO_SIZE = 4096;
+  void *delta_handle_{nullptr};
+  const esp_partition_t *delta_base_{nullptr};  // The running app; set only for a delta update
+  // Read cache of the running app, then the write buffer (at DELTA_IO_SIZE)
+  RAMUniquePtr<uint8_t[]> delta_buf_;
+  size_t delta_rbuf_start_{SIZE_MAX};
+  size_t delta_wlen_{0};
+#endif
 #ifdef USE_OTA_PARTITIONS
-  // Buffer first so it packs tightly after the preceding `bool md5_set_` with no alignment
-  // padding. Only resident during an active OTA: the backend is constructed per connection and
-  // destroyed on cleanup_connection_().
-  uint8_t buf_[PARTITION_TABLE_BUFFER_SIZE];
   size_t buf_written_{0};
   size_t image_size_{0};
   const esp_partition_t *partition_table_part_{nullptr};
   const esp_partition_t *bootloader_part_{nullptr};
+#endif
+  UpdateLock lock_;
+  bool md5_set_{false};
+#ifdef USE_OTA_PARTITIONS
   ota::OTAType ota_type_{ota::OTA_TYPE_UPDATE_APP};
+#endif
+#ifdef USE_OTA_DELTA
+  uint8_t delta_header_len_{0};  // Counts the whole header; only the magic and base SHA-256 are kept
+  uint8_t delta_header_[4 + 32];
+#endif
+  char expected_bin_md5_[32];
+#ifdef USE_OTA_PARTITIONS
+  // Only resident during an OTA. Aligned for the esp_partition_info_t reads.
+  alignas(4) uint8_t buf_[PARTITION_TABLE_BUFFER_SIZE];
 #endif
 };
 

@@ -55,6 +55,7 @@ void SHT4XComponent::dump_config() {
   if (this->serial_number_ == 0) {
     ESP_LOGW(TAG, "Get serial number failed");
   }
+  LOG_SUB_SENSORS(this);
 }
 
 void SHT4XComponent::update() {

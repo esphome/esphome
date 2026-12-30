@@ -8,9 +8,7 @@ namespace esphome::scd30 {
 
 /// This class implements support for the Sensirion scd30 i2c GAS (VOC and CO2eq) sensors.
 class SCD30Component final : public Component, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSOR(co2)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(temperature)
+  SUB_SENSORS((co2, "CO2"), (humidity, "Humidity"), (temperature, "Temperature"))
 
  public:
   void set_automatic_self_calibration(bool asc) { enable_asc_ = asc; }

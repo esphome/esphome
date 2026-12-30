@@ -7,6 +7,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
 
     async def to_code_testing(config: object) -> None:
         cg.add_define("HOMEMATICIP_DEVICE_COUNT", 2)
+        cg.add_define("USE_HOMEMATICIP_SETTINGS")
+        cg.add_define("USE_HOMEMATICIP_BUTTON_PUBLISHER")
+        cg.add_define("USE_HOMEMATICIP_CONTACT_PUBLISHER")
         cg.add_define("USE_SWITCH")
 
     manifest.to_code = to_code_testing

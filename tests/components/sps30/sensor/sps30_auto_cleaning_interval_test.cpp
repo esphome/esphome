@@ -18,4 +18,13 @@ TEST(SPS30AutoCleaningIntervalTest, ReadsIntervalWhenNotConfigured) {
   EXPECT_EQ(f.bus.last_write(0x8004), frame(0x8004, {}));
 }
 
+TEST(SPS30AutoCleaningIntervalTest, FailedWriteLogsWarningWithErrorCode) {
+  Fixture f;
+  f.bus.fail_cmd = 0x8004;
+  f.chip.set_auto_cleaning_interval(604800);
+  LogCapture log;
+  f.run_setup();
+  EXPECT_TRUE(log.contains("Failed to set auto cleaning interval (2)"));  // i2c::ERROR_NOT_ACKNOWLEDGED
+}
+
 }  // namespace esphome::sps30::testing

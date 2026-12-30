@@ -67,7 +67,7 @@ TEST(SEN5XDeviceStatusTest, FailedTransferDoesNotBlockLaterUpdates) {
   Fixture f;
   f.run_setup();
   for (const uint16_t cmd : {0xD206, 0x03C4}) {
-    for (uint16_t *fail : {&f.bus.fail_write, &f.bus.fail_read}) {
+    for (uint16_t *fail : {&f.bus.fail_cmd, &f.bus.fail_read}) {
       *fail = cmd;
       run_update(f);
       *fail = 0xFFFF;
