@@ -126,6 +126,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     s_pending_join = RAMAllocator<WiFiAP>().make_unique(ap);
     return s_pending_join != nullptr;
   }
+  s_pending_join.reset();
 #ifdef USE_WIFI_MANUAL_IP
   if (!this->wifi_sta_ip_config_(ap.get_manual_ip()))
     return false;
@@ -230,13 +231,14 @@ void WiFiComponent::wifi_scan_result_(void *env, const cyw43_ev_scan_result_t *r
 }
 
 bool WiFiComponent::wifi_scan_start_(bool passive) {
+  // Also when refused: old results must not end the new scan
+  this->scan_done_ = false;
   // check_scanning_finished() asks again
   if (is_sta_leaving())
     return false;
   // Compiles to nothing here; kept so every scan_result_ mutation holds the lock
   ScanResultsLock lock(this);
   this->scan_result_.clear();
-  this->scan_done_ = false;
   s_scan_result_count = 0;
   cyw43_wifi_scan_options_t scan_options = {0};
   scan_options.scan_type = passive ? 1 : 0;
@@ -347,8 +349,9 @@ network::IPAddress WiFiComponent::wifi_dns_ip_(int num) {
 bool WiFiComponent::wifi_loop_() {
   // Handle scan completion
   // An OTA hold keeps a finished scan in STA_SCANNING; report it once. A refused scan is not a finished one.
-  const bool scanning = this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING && this->scan_retry_slot_ == 0;
-  if ((scanning || this->is_roaming_scan_active()) && !this->scan_done_ && !cyw43_wifi_scan_active(&cyw43_state)) {
+  const bool scanning =
+      this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING ? this->scan_retry_slot_ == 0 : this->is_roaming_scan_active();
+  if (scanning && !this->scan_done_ && !cyw43_wifi_scan_active(&cyw43_state)) {
     this->scan_done_ = true;
     bool needs_full = this->needs_full_scan_results_();
     ESP_LOGV(TAG, "Scan complete: %zu found, %zu stored%s", s_scan_result_count, this->scan_result_.size(),
