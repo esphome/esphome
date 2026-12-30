@@ -443,6 +443,12 @@ def test_redacted_inline_value_becomes_secret_ref(
             id="password_as_mapping_key",
         ),
         pytest.param(
+            {"wifi.yaml": "wifi:\n  00112233445566778899aabbccddeeff:\n    child: x\n"},
+            {"ota": [{"password": SensitiveStr("00112233445566778899aabbccddeeff")}]},
+            "mapping key under wifi",
+            id="lowercase_hex_password_as_mapping_key",
+        ),
+        pytest.param(
             {
                 "ld.yaml": "ld2410:\n  bluetooth_password: !lambda 'return \"hunter2\";'\n"
             },
