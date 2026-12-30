@@ -40,8 +40,8 @@ static constexpr size_t DELIMITER_SIZE = sizeof(COMMAND_DELIMITER);
 
 #ifdef USE_NEXTION_WAVEFORM
 #ifdef USE_NEXTION_COMMAND_SPACING
-// The most values one addt announces. When its 0xFE is lost, the display takes that many bytes of the commands that
-// follow as values. A sensor with more values keeps its entry, and the rest go out in later addt blocks, one per turn.
+// The most values one addt announces, and so the size of the filler for a lost 0xFE. A sensor with more values keeps
+// its entry, and the rest go out in later addt blocks, one per turn.
 static constexpr size_t MAX_ADDT_VALUES = 32;
 #else
 // The most values one addt can announce
@@ -57,6 +57,7 @@ static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 1000;
 #ifdef USE_NEXTION_WAVEFORM
 // The 0xFE of an addt is taken as lost this long after the addt went out, whatever else the display sent: a page build
 // can keep it busy for seconds, and a command sent after the entry was removed would end up in the waveform.
+// Commands held behind the addt age meanwhile, so a max_queue_age under about 5.1 s can drop them.
 static constexpr uint32_t MAX_ADDT_WAIT_MS = 5000;
 // The next addt waits this long at most for the 0xFD after the values
 static constexpr uint32_t MAX_TRANSFER_DONE_WAIT_MS = 1000;
