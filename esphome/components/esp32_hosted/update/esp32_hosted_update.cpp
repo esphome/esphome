@@ -271,22 +271,23 @@ bool Esp32HostedUpdate::ask_client_(uint8_t asked, uint8_t retries) {
     return false;
   const uint8_t order = api::global_api_server->request_update_check(
       this, this->source_url_, asked, false, ++this->client_check_request_, StringRef(ESP_HOSTED_VERSION_STR));
-  const bool unsent = (order & api::APIServer::UPDATE_CHECK_UNSENT) != 0;
-  if (order == 0 || (unsent && retries == CLIENT_CHECK_MAX_RETRIES))
+  if (order == 0)
     return false;
   if (!this->client_check_running_)
     this->client_check_restarted_ = false;
   this->client_check_running_ = true;
-  if (unsent) {
-    this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, CLIENT_CHECK_RETRY_MS, [this, asked, retries]() {
-      if (!this->ask_client_(asked, retries + 1))
-        this->fetch_manifest_();
-    });
-    return true;
-  }
-  this->clients_asked_ = order;
+  this->clients_asked_ = order & ~api::APIServer::UPDATE_CHECK_UNSENT;
   this->clients_moved_ = api::global_api_server->update_checkers_moved();
-  this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, CLIENT_CHECK_TIMEOUT_MS, [this]() { this->ask_next_client_(); });
+  const bool unsent = (order & api::APIServer::UPDATE_CHECK_UNSENT) != 0;
+  this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, unsent ? CLIENT_CHECK_RETRY_MS : CLIENT_CHECK_TIMEOUT_MS,
+                    [this, unsent, retries]() {
+                      // The same client again, unless it left or moved
+                      if (unsent && retries < CLIENT_CHECK_MAX_RETRIES &&
+                          api::global_api_server->update_checkers_moved() == this->clients_moved_ &&
+                          this->ask_client_(this->clients_asked_ - 1, retries + 1))
+                        return;
+                      this->ask_next_client_();
+                    });
   return true;
 }
 
