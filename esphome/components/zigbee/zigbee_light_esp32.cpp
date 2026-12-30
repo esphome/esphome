@@ -251,9 +251,14 @@ uint16_t ZigbeeLight::ct_from_values_(const light::LightColorValues &values) {
   if (!(values.get_color_mode() & light::ColorCapability::COLD_WARM_WHITE)) {
     return convert_color_temp(values.get_color_temperature());
   }
+  // the mix with the stronger channel at full, so the temperature does not change with the brightness
+  const float scale = white_scale(values);
+  if (!(scale > 0.0f)) {
+    return 0;
+  }
   light::LightTraits traits = this->light_state_->get_traits();
-  return get_color_temp(this->light_state_->gamma_correct_lut(values.get_warm_white()),
-                        this->light_state_->gamma_correct_lut(values.get_cold_white()), traits.get_min_mireds(),
+  return get_color_temp(this->light_state_->gamma_correct_lut(values.get_warm_white() / scale),
+                        this->light_state_->gamma_correct_lut(values.get_cold_white() / scale), traits.get_min_mireds(),
                         traits.get_max_mireds());
 }
 
