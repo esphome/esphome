@@ -621,10 +621,11 @@ void HomematicIP::finish_exchange_(bool accepted) {
   // Only after everything. A device that replies, but never does what it is told, must not get the command forever.
   if (device.requested_ == 0)
     device.failures_ = 0;
-  if (!accepted)
+  if (!accepted) {
     this->report_failure_(device, is_setting ? LOG_STR("it refused a setting")
                                   : is_link  ? LOG_STR("it refused to report a button")
                                              : LOG_STR("it refused a request"));
+  }
 }
 
 void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
