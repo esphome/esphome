@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <string>
 
 #include "esphome/components/packet_interface/packet_interface.h"
@@ -43,6 +44,11 @@ constexpr uint16_t encode_duration(uint32_t duration_ms) {
   return steps << 5 | exponent;
 }
 
+/// The running time of a shutter is in steps of 0.1 s if this bit is set.
+static constexpr uint16_t RUNNING_TIME_100_MS = 0x4000;
+/// NAN for 0, which stands for a time that is not known.
+inline float decode_running_time(uint16_t value) { return value == 0 ? NAN : (value - RUNNING_TIME_100_MS) / 10.0f; }
+
 static constexpr uint8_t COMMAND_CALIBRATE = 0x87;
 static constexpr uint8_t PARAMETER_CALIBRATE = 6;
 
@@ -76,6 +82,14 @@ class Setting final {
     this->stored_ = {.wanted = value, .initial = value, .is_set = true, .is_pending = true};
   }
   void set(uint16_t value);
+  /// It is NAN if an automation increments a time that is not known.
+  void set_running_time(float seconds) {
+    if (!std::isnan(seconds))
+      this->set(RUNNING_TIME_100_MS + lroundf(seconds * 10));
+  }
+  /// For a running time without an initial value. A calibration replaces it in the device, so the old one must not be
+  /// sent again, and 0 is published. Returns false, as no command waits for this.
+  bool forget_if_calibrated(const Status &status);
   /// Gets the value when the device confirms it, and at the start.
   HUB_PUBLISHER(value, uint16_t)
 

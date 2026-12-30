@@ -75,6 +75,12 @@ number:
     homematicip_device_id: homematicip_thermostat
     temperature_offset:
       name: Office thermostat temperature offset
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    running_time_down:
+      name: Office shutter running time down
+    running_time_up:
+      name: Office shutter running time up
 
 cover:
   - platform: homematicip

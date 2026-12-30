@@ -212,12 +212,13 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
 
 _RELAY = "needs a relay, but '{}' is a {}"
 _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
+_SHUTTER = "needs a shutter, but '{}' is a {}"
 
 
 @pytest.mark.parametrize(
     ("platform", "entity", "model", "match"),
     [
-        (cover, {}, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
+        (cover, {}, MODEL, _SHUTTER.format(MODEL, "relay")),
         (
             switch,
             {"type": "relay"},
@@ -226,7 +227,24 @@ _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
         ),
         (light, {}, SHUTTER_MODEL, _RELAY.format(SHUTTER_MODEL, "shutter")),
         (climate, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
-        (number, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
+        (
+            number,
+            {"temperature_offset": {}},
+            SHUTTER_MODEL,
+            _THERMOSTAT.format(SHUTTER_MODEL, "shutter"),
+        ),
+        (
+            number,
+            {"running_time_down": {}},
+            THERMOSTAT,
+            _SHUTTER.format(THERMOSTAT, "thermostat"),
+        ),
+        (
+            number,
+            {"running_time_up": {}},
+            THERMOSTAT,
+            _SHUTTER.format(THERMOSTAT, "thermostat"),
+        ),
         (select, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
         (switch, {"type": "child_lock"}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
         (light, {}, THERMOSTAT, _RELAY.format(THERMOSTAT, "thermostat")),
@@ -461,8 +479,41 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
     assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.
     created = re.findall(r"new\((\w+)\) homematicip::Setting\(", test_main)
-    assert len(created) == len(set(created)) == 4
+    assert len(created) == len(set(created)) == 6
     assert created[:2] == [heating, valve]
+
+
+@pytest.mark.parametrize(
+    ("direction", "index", "entity"),
+    [("down", 157, "number_applynumber_id_2"), ("up", 159, "number_applynumber_id_3")],
+)
+def test_a_running_time_reaches_the_shutter(
+    test_main: str, direction: str, index: int, entity: str
+) -> None:
+    setting = f"homematicip_shutter_running_time_{direction}_setting"
+    expected = (
+        f"new({setting}) homematicip::Setting(homematicip_shutter, 3, 1, {index}, 2);",
+        f"{setting}->forget_if_calibrated(esphome__arg_status)",
+        "number_range_2[] PROGMEM = {{1.0f, 300.0f, 0.1f}};",
+    )
+    assert [code for code in expected if code not in test_main] == []
+    # Each number must set and show its own time
+    assert re.search(
+        rf"{entity}__fn\([^)]*\) {{\s*::{setting}->set_running_time\(value\);",
+        test_main,
+    )
+    assert re.search(
+        rf"{setting}__value_fn\([^)]*\) {{\s*::{entity}->publish_state\("
+        r"homematicip::decode_running_time\(esphome__arg_value\)\);",
+        test_main,
+    )
+    # It would replace the one that the shutter measured
+    assert f"{setting}->set_initial(" not in test_main
+
+
+def test_a_number_entry_needs_a_number() -> None:
+    with pytest.raises(cv.Invalid, match="at least one of"):
+        number.CONFIG_SCHEMA({"homematicip_device_id": "device"})
 
 
 def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:

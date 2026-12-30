@@ -134,6 +134,19 @@ void Setting::set(uint16_t value) {
   this->device_->request_(Task::TASK_SETTING);
 }
 
+bool Setting::forget_if_calibrated(const Status &status) {
+  static constexpr uint8_t VALUE_TYPE_CALIBRATED = 13;
+  const auto value = status.find(VALUE_TYPE_CALIBRATED, this->channel_);
+  // One that is still to be sent replaces what the device measured
+  if (value.empty() || value[0] == 0 || this->stored_.is_pending)
+    return false;
+  this->stored_ = {};
+  this->save_();
+  if (this->value_publisher_ != nullptr)
+    this->value_publisher_(0);
+  return false;
+}
+
 void Setting::reset_() {
   this->stored_.is_pending = this->stored_.is_set;
   this->stored_.has_value = false;
@@ -645,6 +658,7 @@ void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
   } else {
     device.setting_step_ = 0;
     setting.finish_(device.sent_value_, accepted);
+    device.request_(Task::TASK_STATUS);  // It can change the state, as a shutter does not know its position then
   }
   // It was requested as well if someone set the value again that was just stored
   device.requested_ &= ~static_cast<uint8_t>(Task::TASK_SETTING);

@@ -42,6 +42,8 @@ struct FakeShutter : public FakeDevice {
       status[1] = 0x40;
       return status;
     }
+    if (this->calibration != 0)
+      this->report({0, 0x80, 13, 3, 0, 0x15, 3, 0xFF, 0xFF, 0x0F}, 0x85);
     this->is_lost |= std::exchange(this->calibration, 0) == 1;
     if (command == Bytes{3, 4}) {
       this->direction = 0;
@@ -66,6 +68,8 @@ struct FakeShutter : public FakeDevice {
     this->direction = this->level == to ? 0 : this->level < to ? 0x90 : 0xA0;
   }
   void act(uint32_t now) override {
+    if (std::exchange(this->last_stored, this->stored) != this->stored)
+      this->is_lost = true;  // As recorded
     if (this->report_at != 0 && now >= this->report_at && this->send_again == 0) {
       this->report_at = 0;
       this->report(this->status(), 0x85);  // It wants an answer to these
@@ -87,6 +91,8 @@ struct FakeShutter : public FakeDevice {
       this->direction = 0;
     } else if (this->calibration == 3) {
       this->calibration = this->direction = 0;
+      this->memory[{3, 1, 0x9D}] = 0x06;  // 17.59 s, in steps of 10 ms
+      this->memory[{3, 1, 0x9E}] = 0xDF;
       this->report({0, 0x80, 13, 3, 1, 0x15, 3, 200, 0xC8, 0x3F}, 0x85);
     } else {
       this->calibration++;
@@ -100,6 +106,7 @@ struct FakeShutter : public FakeDevice {
   uint8_t direction{0};
   uint32_t report_at{0};
   uint32_t turn_at{0};
+  int last_stored{0};
   int calibration{0};   // It moves up, down, and up again
   bool is_lost{false};  // After a stopped calibration, the next move closes it first, to find out its level
   int ignored{0};
@@ -481,6 +488,126 @@ TEST_F(CoverTest, FollowsACalibrationThroughARestart) {
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
   EXPECT_FLOAT_EQ(this->cover_->position, 1);
   EXPECT_EQ(this->shutter_.commands, 1);
+}
+
+// The generated publishers are plain functions
+static std::vector<float> times;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+class RunningTimeTest : public CoverTest {
+ public:
+  bool on_status(const Status &status) { return this->time_->forget_if_calibrated(status); }
+
+ protected:
+  void create() override {
+    CoverTest::create();
+    times.clear();
+    this->time_ = std::make_unique<Setting>(this->device_.get(), 3, 1, 0x9D, 2);
+    this->time_->set_value_publisher([](uint16_t value) { times.push_back(decode_running_time(value)); });
+    this->add_entity_(this->device_.get(), this);
+  }
+  void set_time_(float seconds) {
+    this->time_->set_running_time(seconds);
+    this->run_(3000);
+  }
+  uint16_t stored_time_() { return this->shutter_.memory[{3, 1, 0x9D}] << 8 | this->shutter_.memory[{3, 1, 0x9E}]; }
+  void reset_and_pair_() {
+    this->shutter_.forget();
+    this->shutter_.memory.clear();
+    this->hub_->pair(1, QR_CODE);
+    this->shutter_.next_request = this->radio_.now + 1;
+    this->run_(15000);
+    ASSERT_TRUE(this->shutter_.paired);
+  }
+
+  std::unique_ptr<Setting> time_;
+};
+
+// The shutter may have measured its times already
+TEST_F(RunningTimeTest, SendsNoneThatNobodySet) {
+  this->pair_(this->shutter_);
+  EXPECT_EQ(this->shutter_.stored, 0);
+  EXPECT_TRUE(times.empty());
+  this->set_time_(20);
+  EXPECT_EQ(this->stored_time_(), 0x40C8);
+  EXPECT_EQ(times, (std::vector<float>{20}));
+}
+
+TEST_F(RunningTimeTest, ACalibrationReplacesATimeForever) {
+  this->pair_(this->shutter_);
+  this->set_time_(20);
+  this->device_->calibrate();
+  this->run_(3000);
+  this->restart_(0);  // The hub does not have to see the start
+  EXPECT_EQ(times, (std::vector<float>{20}));
+  this->run_(60000);
+  ASSERT_EQ(this->shutter_.calibration, 0);
+  ASSERT_EQ(times.size(), 2u);
+  EXPECT_TRUE(std::isnan(times.back()));
+  this->restart_();
+  EXPECT_TRUE(times.empty());
+  this->run_(10000);
+  EXPECT_EQ(this->stored_time_(), 0x06DF);
+  this->reset_and_pair_();
+  EXPECT_EQ(this->shutter_.stored, 1);
+  this->set_time_(20);  // Works as before
+  EXPECT_EQ(this->stored_time_(), 0x40C8);
+}
+
+TEST_F(RunningTimeTest, IsSentAgainAfterAStoppedCalibration) {
+  this->pair_(this->shutter_);
+  this->set_time_(20);
+  this->device_->calibrate();
+  this->run_(5000);
+  this->stop_();
+  this->run_(5000);
+  this->reset_and_pair_();
+  EXPECT_EQ(this->stored_time_(), 0x40C8);
+}
+
+// The shutter gets it after the calibration, so it has it then
+TEST_F(RunningTimeTest, OneThatWaitsIsNotForgotten) {
+  this->pair_(this->shutter_);
+  this->shutter_.only_acknowledges = true;
+  this->set_time_(20);
+  this->shutter_.only_acknowledges = false;
+  this->shutter_.report({0, 0x80, 13, 3, 1, 0x15, 3, 200, 0xC8, 0x3F}, 0x85);
+  this->run_(20000);
+  EXPECT_EQ(this->stored_time_(), 0x40C8);
+  EXPECT_EQ(times, (std::vector<float>{20}));
+}
+
+TEST_F(RunningTimeTest, OnlyAFinishedCalibrationOfItsChannelCounts) {
+  this->pair_(this->shutter_);
+  this->set_time_(20);
+  EXPECT_FALSE(this->on_status({Bytes{5, 1, 0, 0x80, 13, 3, 0}, {}, false}));
+  EXPECT_FALSE(this->on_status({Bytes{5, 1, 0, 0x80, 13, 1, 1}, {}, false}));
+  EXPECT_FALSE(this->on_status({Bytes{5, 1, 0, 0x80, 0x15, 3, 200, 0xC8, 0x3F}, {}, false}));
+  EXPECT_EQ(times, (std::vector<float>{20}));
+  this->time_->set_value_publisher(nullptr);
+  EXPECT_FALSE(this->on_status({Bytes{5, 1, 0, 0x80, 13, 3, 1}, {}, false}));
+}
+
+TEST_F(RunningTimeTest, IsConverted) {
+  this->pair_(this->shutter_);
+  for (const auto &[seconds, value] : {std::pair{17.6f, 0x40B0}, {65.0f, 0x428A}, {300.0f, 0x4BB8}, {17.58f, 0x40B0}}) {
+    this->set_time_(seconds);
+    EXPECT_EQ(this->stored_time_(), value) << seconds;
+  }
+  EXPECT_FLOAT_EQ(times.back(), 17.6f);
+}
+
+// number.increment does that after a calibration
+TEST_F(RunningTimeTest, IgnoresAnUnknownTime) {
+  this->pair_(this->shutter_);
+  this->set_time_(NAN);
+  EXPECT_EQ(this->shutter_.stored, 0);
+}
+
+TEST_F(RunningTimeTest, ShowsThatTheShutterForgetsItsPosition) {
+  this->pair_(this->shutter_);
+  EXPECT_FLOAT_EQ(this->cover_->position, 1);
+  this->set_time_(20);
+  EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);
 }
 
 class TwoCoversTest : public CoverTest {
