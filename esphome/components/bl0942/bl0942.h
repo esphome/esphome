@@ -89,15 +89,10 @@ enum LineFrequency : uint8_t {
 
 class BL0942 final : public PollingComponent, public uart::UARTDevice {
  public:
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-  // NB This may be negative as the circuits is seemingly able to measure
-  // power in both directions
-  SUB_SENSOR(power)
-  SUB_SENSOR(energy)
-  SUB_SENSOR(import_active_energy)
-  SUB_SENSOR(export_active_energy)
-  SUB_SENSOR(frequency)
+  // Power may be negative: the chip measures both directions
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"), (energy, "Energy"),
+              (import_active_energy, "Import active energy"), (export_active_energy, "Export active energy"),
+              (frequency, "Frequency"))
   void set_line_freq(LineFrequency freq) { this->line_freq_ = freq; }
   void set_address(uint8_t address) { this->address_ = address; }
   void set_reset(bool reset) { this->reset_ = reset; }
