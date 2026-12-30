@@ -360,8 +360,40 @@ INSTANTIATE_TEST_SUITE_P(
         // Without an error for the filler, the error for the first query is not taken as the filler's
         FillerCase{"WaitingWithoutError", {"\xFD"}, 7110, {"\x1A", THREE_ANSWERS[1], THREE_ANSWERS[2]}, {-1, 2, 3}},
         // A reply damaged while the filler went out (a software UART) leaves a byte that would shift every answer
-        FillerCase{"DamagedReplyLeavesARest", {}, 7110, THREE_ANSWERS, {1, 2, 3}, "\xFF"}),
+        FillerCase{"DamagedReplyLeavesARest", {}, 7130, THREE_ANSWERS, {1, 2, 3}, "\xFF"}),
     [](const ::testing::TestParamInfo<FillerCase> &info) { return std::string(info.param.name); });
+
+// A touch event half received when the wait after the filler ends is not cut: its rest would read as a success answer
+// and take the first query's entry
+TEST_F(NextionWaveform, TouchArrivingAtTheEndOfTheFillerWaitIsKept) {
+  this->nextion_.set_command_spacing(10);
+  this->waveform_.add_values(32, 20);
+  MockComponent first("n0.val");
+  MockComponent second("n1.val");
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  for (auto *queried : {&first, &second})
+    this->nextion_.add_to_get_queue(queried);
+  this->loop_at_(7000);
+  this->uart_.send_from_display("\xFD");
+  for (uint32_t now = 7010; now < 7110; now += 10)
+    this->loop_at_(now);
+
+  this->uart_.send_raw_from_display(std::string("\x65\x00\x05", 3));
+  this->loop_at_(7110);
+  this->uart_.send_from_display("\x01");
+  for (uint32_t now = 7120; now < 7170; now += 10)
+    this->loop_at_(now);
+  EXPECT_EQ(this->uart_.commands,
+            (std::vector<std::string>{"addt 1,0,32", std::string(32, 20), "get n0.val", "get n1.val"}));
+
+  this->uart_.send_from_display(THREE_ANSWERS[0]);
+  this->uart_.send_from_display(THREE_ANSWERS[1]);
+  this->loop_at_(7170);
+  EXPECT_TRUE(first.received);
+  EXPECT_EQ(first.int_value, 1);
+  EXPECT_EQ(second.int_value, 2);
+}
 
 // Without a spacing nothing paces the commands that waited behind an addt: all 200 go out in one pass, none before the
 // values and in the order they were queued. Only max_commands_per_loop or a spacing spreads them, see the next test.

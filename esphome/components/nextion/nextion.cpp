@@ -58,6 +58,8 @@ static constexpr uint32_t MAX_TRANSFER_DONE_WAIT_MS = 1000;
 // After the filler for a lost 0xFE, nothing else goes out for this long plus its wire time, so an error that comes
 // meanwhile answers the filler
 static constexpr uint32_t FILLER_REPLY_WAIT_MS = 100;
+// Longer than one loop pass, so a message that was still arriving when the wait ended is complete
+static constexpr uint32_t FILLER_REST_SETTLE_MS = 20;
 #endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
 
 void Nextion::setup() {
@@ -482,12 +484,15 @@ bool Nextion::has_unhandled_answers_() {
 bool Nextion::must_wait_for_waveform_() {
   const uint32_t now = App.get_loop_component_start_time();
   if (this->connection_state_.waveform_filler_pending_) {
-    if (now - this->values_sent_time_ <
-            FILLER_REPLY_WAIT_MS + this->parent_->wire_time_us(this->addt_count_ + DELIMITER_SIZE) / 1000 ||
-        this->has_unhandled_answers_())
+    const uint32_t wait_ms =
+        FILLER_REPLY_WAIT_MS + this->parent_->wire_time_us(this->addt_count_ + DELIMITER_SIZE) / 1000;
+    // bytes without an end get one more loop pass: a message still arriving (a touch) completes and is handled
+    const uint32_t elapsed = now - this->values_sent_time_;
+    if (elapsed < wait_ms || this->has_unhandled_answers_() ||
+        (!this->command_data_.empty() && elapsed < wait_ms + FILLER_REST_SETTLE_MS))
       return true;
     this->connection_state_.waveform_filler_pending_ = false;
-    // a reply damaged while the filler went out leaves bytes without an end, which would come before the next answer
+    // a reply damaged while the filler went out leaves bytes that never end, which would come before the next answer
     this->command_data_.clear();
   }
 
