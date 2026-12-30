@@ -490,10 +490,6 @@ void ZigbeeLight::report_internal(bool has_lock) {
   if (this->has_level_) {
     this->send_report_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID);
   }
-  if (this->has_xy_ || this->has_ct_) {
-    // before the color values, so a coordinator applies them in the new mode
-    this->send_report_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID);
-  }
   if (this->has_xy_) {
     this->send_report_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID);
     this->send_report_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_Y_ID);
