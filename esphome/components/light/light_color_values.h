@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "color_mode.h"
 #include <cmath>
@@ -50,6 +51,19 @@ inline float clamp_unit_float(float x) {
     float unit_fields_[8]; \
   }
 
+#ifndef USE_LIGHT_BRIGHTNESS
+/// Stands in for a level no light in this build can show: takes no space, always reads as full, ignores writes.
+struct AlwaysFullLevel {
+  constexpr operator float() const { return 1.0f; }
+  const AlwaysFullLevel &operator=(float) const { return *this; }
+};
+/// The same for the color temperature, which reads as 0 (not set).
+struct NoColorTemperature {
+  constexpr operator float() const { return 0.0f; }
+  const NoColorTemperature &operator=(float) const { return *this; }
+};
+#endif
+
 /** This class represents the color state for a light object.
  *
  * The representation of the color state is dependent on the active color mode. A color mode consists of multiple
@@ -82,10 +96,13 @@ inline float clamp_unit_float(float x) {
  * All values (except color temperature) are represented using floats in the range 0.0 (off) to 1.0 (on), and are
  * automatically clamped to this range. Properties not used in the current color mode can still have (invalid) values
  * and must not be accessed by the light output.
+ *
+ * When every light in the build is on/off only, just the state and color mode are stored; see AlwaysFullLevel.
  */
 class LightColorValues {
  public:
   /// Construct the LightColorValues with all attributes enabled, but state set to off.
+#ifdef USE_LIGHT_BRIGHTNESS
   LightColorValues()
       : state_(0.0f),
         brightness_(1.0f),
@@ -98,6 +115,9 @@ class LightColorValues {
         warm_white_{1.0f},
         color_temperature_{0.0f},
         color_mode_(ColorMode::UNKNOWN) {}
+#else
+  LightColorValues() : state_(0.0f), color_mode_(ColorMode::UNKNOWN) {}
+#endif
 
   LightColorValues(ColorMode color_mode, float state, float brightness, float color_brightness, float red, float green,
                    float blue, float white, float color_temperature, float cold_white, float warm_white) {
@@ -136,6 +156,7 @@ class LightColorValues {
    * @param traits Used for determining which attributes to consider.
    */
   void normalize_color() {
+#ifdef USE_LIGHT_BRIGHTNESS
     if (this->color_mode_ & ColorCapability::RGB) {
       float max_value = fmaxf(this->red_, fmaxf(this->green_, this->blue_));
       // Assign directly to avoid redundant clamp in set_red/green/blue.
@@ -152,6 +173,7 @@ class LightColorValues {
         this->blue_ *= inv;
       }
     }
+#endif
   }
 
   /// Convert these light color values to a binary representation and write them to binary.
@@ -330,8 +352,14 @@ class LightColorValues {
 
  protected:
   float state_;  ///< ON / OFF, float for transition
+#ifdef USE_LIGHT_BRIGHTNESS
   ESPHOME_LIGHT_UNIT_FIELDS_UNION();
   float color_temperature_;  ///< Color Temperature in Mired
+#else
+  static constexpr AlwaysFullLevel brightness_{}, color_brightness_{}, red_{}, green_{}, blue_{}, white_{},
+      cold_white_{}, warm_white_{};
+  static constexpr NoColorTemperature color_temperature_{};
+#endif
   ColorMode color_mode_;
 };
 
