@@ -822,7 +822,7 @@ void WebServer::handle_light_request(AsyncWebServerRequest *request, const UrlMa
         parse_light_param_(request, ESPHOME_F("white_value"), call, &decltype(call)::set_white, 255.0f);
         parse_light_param_(request, ESPHOME_F("color_temp"), call, &decltype(call)::set_color_temperature);
 #else
-        // Zero brightness turns an on/off light off
+        // Zero brightness turns an on/off light off. A whole number, as reading a float needs up to 6 kB of flash
         if (parse_number<uint32_t>(request->arg(ESPHOME_F("brightness")).c_str()) == 0u)
           call.set_brightness(0.0f);
 #endif

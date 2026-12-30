@@ -9,6 +9,7 @@ namespace esphome::light {
 
 // See https://www.home-assistant.io/integrations/light.mqtt/#json-schema for documentation on the schema
 
+#ifdef USE_LIGHT_BRIGHTNESS
 // Color mode JSON strings - packed into flash with compile-time generated offsets.
 // Indexed by ColorModeBitPolicy bit index (1-9), so index 0 maps to bit 1 ("onoff").
 PROGMEM_STRING_TABLE(ColorModeStrings, "onoff", "brightness", "white", "color_temp", "cwww", "rgb", "rgbw", "rgbct",
@@ -23,6 +24,7 @@ static ProgmemStr get_color_mode_json_str(ColorMode mode) {
   // bit is 1-9 for valid modes, so bit-1 is always valid (0-8)
   return ColorModeStrings::get_progmem_str(bit - 1);
 }
+#endif
 
 void LightJSONSchema::dump_json(LightState &state, JsonObject root) {
   // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
@@ -35,10 +37,15 @@ void LightJSONSchema::dump_json(LightState &state, JsonObject root) {
   auto values = state.get_reported_values();
 
   const auto color_mode = values.get_color_mode();
+#ifdef USE_LIGHT_BRIGHTNESS
   const auto *mode_str = get_color_mode_json_str(color_mode);
   if (mode_str != nullptr) {
     root[ESPHOME_F("color_mode")] = json::linked(mode_str);
   }
+#else
+  if (color_mode & ColorCapability::ON_OFF)
+    root[ESPHOME_F("color_mode")] = ESPHOME_F("onoff");
+#endif
 
   if (color_mode & ColorCapability::ON_OFF)
     root[ESPHOME_F("state")] = (values.get_state() != 0.0f) ? ESPHOME_F("ON") : ESPHOME_F("OFF");

@@ -11,7 +11,7 @@ CONFIG_SCHEMA = cv.Schema({})
 
 
 async def to_code(config: ConfigType) -> None:
-    # What light's FILTER_SOURCE_FILES keeps light_json_schema.cpp for
+    # light_json_schema.cpp is only compiled with MQTT or a web server
     cg.add_define("USE_WEBSERVER")
     # api_connection.cpp reports the port whenever USE_WEBSERVER is set
     cg.add_define("USE_WEBSERVER_PORT", 80)
