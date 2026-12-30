@@ -23,6 +23,7 @@ enum class ControllerType : uint8_t {
   CONTROLLER_TYPE_NONE,
   CONTROLLER_TYPE_XBOX_360,
   CONTROLLER_TYPE_XBOX_ONE,
+  CONTROLLER_TYPE_DUALSHOCK_4,
 };
 
 /// Every report of a controller is an interrupt packet of a full speed device
@@ -33,7 +34,7 @@ struct Report {
   uint8_t length;
 };
 
-/// A wired game controller; for now those that use a protocol of the Xbox.
+/// A wired game controller: those that use a protocol of the Xbox, and the DualShock 4.
 class USBGamepad final : public usb_host::USBClient {
  public:
   USBGamepad(uint16_t vid, uint16_t pid) : usb_host::USBClient(vid, pid) {}
@@ -64,6 +65,7 @@ class USBGamepad final : public usb_host::USBClient {
 
   bool find_interface_();
   void start_controller_();
+  void read_report_descriptor_();
   void read_();
   void stop_endpoint_(uint8_t endpoint);
   void restart_read_();
@@ -78,9 +80,12 @@ class USBGamepad final : public usb_host::USBClient {
 
   /// From the USB task to the main loop
   QueueHandle_t reports_{nullptr};
+  /// Larger than the packet-sized buffers of the USB client
+  usb_transfer_t *descriptor_transfer_{nullptr};
   GamepadState gamepad_state_{};
   /// The axes the automations were last told about
   std::array<int16_t, AXIS_COUNT> reported_axes_{};
+  uint16_t report_descriptor_size_{0};
   ControllerType type_{ControllerType::CONTROLLER_TYPE_NONE};
   uint8_t interface_number_{0};
   uint8_t in_endpoint_{0};

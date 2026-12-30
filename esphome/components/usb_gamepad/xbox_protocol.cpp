@@ -7,23 +7,12 @@ static constexpr uint8_t GIP_INPUT = 0x20;
 static constexpr size_t XBOX_360_REPORT_SIZE = 14;
 static constexpr size_t XBOX_ONE_REPORT_SIZE = 18;
 
-static constexpr uint16_t button_mask(Button button) { return 1U << static_cast<uint8_t>(button); }
 static constexpr uint16_t GUIDE_BUTTON = button_mask(Button::BUTTON_GUIDE);
 
 static uint16_t read_u16(const uint8_t *data) { return data[0] | (data[1] << 8); }
 static int16_t read_i16(const uint8_t *data) { return static_cast<int16_t>(read_u16(data)); }
 /// The controllers count up as positive. ~x is -x - 1, so -32768 does not overflow.
 static int16_t read_down(const uint8_t *data) { return static_cast<int16_t>(~read_i16(data)); }
-
-/// Bit n of the report byte is the button at index n; 0 for a bit without a button
-static uint16_t map_buttons(uint8_t value, const std::array<uint16_t, 8> &map) {
-  uint16_t buttons = 0;
-  for (size_t i = 0; i < map.size(); i++) {
-    if ((value & (1U << i)) != 0)
-      buttons |= map[i];
-  }
-  return buttons;
-}
 
 bool parse_xbox_360(const uint8_t *data, size_t length, GamepadState &state) {
   static constexpr std::array<uint16_t, 8> BYTE_2 = {
@@ -42,10 +31,8 @@ bool parse_xbox_360(const uint8_t *data, size_t length, GamepadState &state) {
   if (length < XBOX_360_REPORT_SIZE || data[0] != 0x00)
     return false;
   state.buttons = map_buttons(data[2], BYTE_2) | map_buttons(data[3], BYTE_3);
-  // 8 bits, scaled to the 10 bits of the later controllers
-  const auto trigger = [](uint8_t value) { return static_cast<int16_t>(value * 1023 / 255); };
-  state.axes = {read_i16(data + 6),   read_down(data + 8), read_i16(data + 10),
-                read_down(data + 12), trigger(data[4]),    trigger(data[5])};
+  state.axes = {read_i16(data + 6),   read_down(data + 8),    read_i16(data + 10),
+                read_down(data + 12), scale_trigger(data[4]), scale_trigger(data[5])};
   return true;
 }
 
