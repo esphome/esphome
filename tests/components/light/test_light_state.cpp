@@ -23,6 +23,16 @@ class BrightnessOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
+class MultiModeOutput final : public LightOutput {
+ public:
+  LightTraits get_traits() override {
+    LightTraits traits;
+    traits.set_supported_color_modes({ColorMode::RGB, ColorMode::COLD_WARM_WHITE});
+    return traits;
+  }
+  void write_state(LightState *state) override {}
+};
+
 class OnOffOutput final : public LightOutput {
  public:
   LightTraits get_traits() override {
@@ -329,6 +339,31 @@ TEST(LightStateFlash, SwitchesAnOnOffLightBothWays) {
     EXPECT_EQ(output.is_on, is_on);
     EXPECT_EQ(state.remote_values.is_on(), is_on);
   }
+}
+
+// Until it is first turned on, such a light has no color mode, which is not the same as being an on/off light
+TEST(LightStateFlash, FadesBackToALightThatWasNeverOn) {
+  MultiModeOutput output;
+  LightState state(&output);
+  state.set_flash_transition_length(200);
+  state.setup();
+  state.loop();
+  ASSERT_EQ(state.remote_values.get_color_mode(), ColorMode::UNKNOWN);
+
+  state.make_call().set_state(true).set_flash_length(400).perform();
+  bool was_full = false;
+  bool faded_back = false;
+  while (state.is_transitioning()) {
+    state.loop();
+    float brightness;
+    state.current_values.as_brightness(&brightness);
+    was_full |= brightness == 1.0f;
+    faded_back |= was_full && brightness > 0.0f && brightness < 1.0f;
+    delay(5);
+  }
+  EXPECT_TRUE(was_full);
+  EXPECT_TRUE(faded_back);
+  EXPECT_FALSE(state.current_values.is_on());
 }
 
 struct ReuseCase {

@@ -29,7 +29,7 @@ class LightTransitionTransformer : public LightTransformer {
   // The end and halfway values are built here from the stored start and target, which keeps the transformer small.
   optional<LightColorValues> apply() override {
     // An on/off light has no brightness to fade
-    if (!(this->target_values_.get_color_mode() & ColorCapability::BRIGHTNESS))
+    if (this->target_values_.get_color_mode() == ColorMode::ON_OFF)
       return this->target_values_;
 
     float p = this->get_progress_();
