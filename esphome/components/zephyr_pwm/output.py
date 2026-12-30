@@ -188,14 +188,13 @@ async def to_code(config: ConfigType) -> None:
     zephyr_add_overlay_builder(_overlay_pwm)
 
     pin_inverted = pin.get(CONF_INVERTED, False)
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         cg.RawExpression(f"DEVICE_DT_GET_OR_NULL(DT_NODELABEL({pwm_block.label}))"),
         channel_id,
         pin_inverted,
         pwm_block.period_ns,
     )
-    await cg.register_component(var, config)
     await output.register_output(var, config)
 
 

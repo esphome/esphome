@@ -95,16 +95,11 @@ void SunGTIL2::handle_char_(uint8_t c) {
 
 void SunGTIL2::dump_config() {
 #ifdef USE_SENSOR
-  LOG_SENSOR("", "AC Voltage", this->ac_voltage_sensor_);
-  LOG_SENSOR("", "DC Voltage", this->dc_voltage_sensor_);
-  LOG_SENSOR("", "AC Power", this->ac_power_sensor_);
-  LOG_SENSOR("", "DC Power", this->dc_power_sensor_);
-  LOG_SENSOR("", "Limiter Power", this->limiter_power_sensor_);
-  LOG_SENSOR("", "Temperature", this->temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_TEXT_SENSOR
-  LOG_TEXT_SENSOR("", "State", this->state_text_sensor_);
-  LOG_TEXT_SENSOR("", "Serial Number", this->serial_number_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "State", this->state_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Serial Number", this->serial_number_text_sensor_);
 #endif
 }
 

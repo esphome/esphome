@@ -15,11 +15,21 @@
 #endif
 #include <freertos/task.h>
 #include <esp_gap_ble_api.h>
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+#include <esp_gatt_common_api.h>
+#endif
 #include <cstring>
 
 namespace esphome::esp32_ble_server {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble_server");
+
+bool check_err(esp_err_t err, const char *operation) {
+  if (err == ESP_OK)
+    return true;
+  ESP_LOGE(TAG, "%s failed: %s", operation, esp_err_to_name(err));
+  return false;
+}
 
 void BLEServer::setup() {
   if (this->parent_->is_failed()) {
@@ -47,15 +57,10 @@ void BLEServer::loop() {
     case INIT: {
 #ifdef USE_ESP32_BLE_SERVER_STATIC_PASSKEY
       // A stack setting, so it is set again each time BLE is enabled
-      esp_err_t passkey_err =
-          esp_ble_gap_set_security_param(ESP_BLE_SM_SET_STATIC_PASSKEY, &this->passkey_, sizeof(this->passkey_));
-      if (passkey_err != ESP_OK) {
-        ESP_LOGE(TAG, "Setting static passkey failed: %d", passkey_err);
-      }
+      check_err(esp_ble_gap_set_security_param(ESP_BLE_SM_SET_STATIC_PASSKEY, &this->passkey_, sizeof(this->passkey_)),
+                "Setting static passkey");
 #endif
-      esp_err_t err = esp_ble_gatts_app_register(0);
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ble_gatts_app_register failed: %d", err);
+      if (!check_err(esp_ble_gatts_app_register(0), "Registering app")) {
         this->mark_failed();
         return;
       }
@@ -169,14 +174,6 @@ BLEService *BLEServer::get_service(ESPBTUUID uuid, uint8_t inst_id) {
   return nullptr;
 }
 
-void BLEServer::dispatch_callbacks_(CallbackType type, uint16_t conn_id) {
-  for (auto &entry : this->callbacks_) {
-    if (entry.type == type) {
-      entry.callback(conn_id);
-    }
-  }
-}
-
 void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
                                     esp_ble_gatts_cb_param_t *param) {
   switch (event) {
@@ -187,16 +184,25 @@ void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t ga
       if (this->client_count_ < this->max_clients_) {
         this->parent_->advertising_refresh();
       }
-      this->dispatch_callbacks_(CallbackType::ON_CONNECT, param->connect.conn_id);
+      this->connect_callbacks_.call(param->connect.conn_id);
       break;
     }
     case ESP_GATTS_DISCONNECT_EVT: {
       ESP_LOGD(TAG, "BLE Client disconnected");
       this->remove_client_(param->disconnect.conn_id);
       this->parent_->advertising_refresh();
-      this->dispatch_callbacks_(CallbackType::ON_DISCONNECT, param->disconnect.conn_id);
+      this->disconnect_callbacks_.call(param->disconnect.conn_id);
       break;
     }
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+    case ESP_GATTS_MTU_EVT: {
+      int8_t index = this->find_client_index_(param->mtu.conn_id);
+      if (index >= 0) {
+        this->client_mtus_[index] = param->mtu.mtu;
+      }
+      break;
+    }
+#endif
     case ESP_GATTS_REG_EVT: {
       this->gatts_if_ = gatts_if;
       this->registered_ = true;
@@ -225,6 +231,13 @@ int8_t BLEServer::find_client_index_(uint16_t conn_id) const {
   return -1;
 }
 
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+uint16_t BLEServer::get_client_mtu(uint16_t conn_id) const {
+  int8_t index = this->find_client_index_(conn_id);
+  return index >= 0 ? this->client_mtus_[index] : ESP_GATT_DEF_BLE_MTU_SIZE;
+}
+#endif
+
 void BLEServer::add_client_(const esp_ble_gatts_cb_param_t::gatts_connect_evt_param &connect) {
   // Check if already in list
   if (this->find_client_index_(connect.conn_id) >= 0)
@@ -241,6 +254,9 @@ void BLEServer::add_client_(const esp_ble_gatts_cb_param_t::gatts_connect_evt_pa
       memset(address, 0, sizeof(esp_bd_addr_t));
     }
 #endif
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+    this->client_mtus_[this->client_count_] = ESP_GATT_DEF_BLE_MTU_SIZE;
+#endif
     this->clients_[this->client_count_++] = connect.conn_id;
   } else {
     // This should never happen since max clients is known at compile time
@@ -253,6 +269,9 @@ void BLEServer::remove_client_(uint16_t conn_id) {
   if (index >= 0) {
     // Replace with last element and decrement count (client order not preserved)
     this->clients_[index] = this->clients_[--this->client_count_];
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+    this->client_mtus_[index] = this->client_mtus_[this->client_count_];
+#endif
 #ifdef USE_ESP32_BLE_SERVER_SECURITY
     memcpy(this->client_addresses_[index], this->client_addresses_[this->client_count_], sizeof(esp_bd_addr_t));
 #endif
@@ -302,7 +321,8 @@ void BLEServer::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
     return;
   switch (event) {
     case ESP_GAP_BLE_SEC_REQ_EVT:
-      esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, this->pairing_enabled_);
+      check_err(esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, this->pairing_enabled_),
+                "Security response");
       break;
     case ESP_GAP_BLE_AUTH_CMPL_EVT: {
       const auto &auth_cmpl = param->ble_security.auth_cmpl;
@@ -339,23 +359,20 @@ void BLEServer::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
 void BLEServer::passkey_reply(uint64_t address, uint32_t passkey) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_ble_passkey_reply(bda, true, passkey);
+  check_err(esp_ble_passkey_reply(bda, true, passkey), "Passkey reply");
 }
 
 void BLEServer::numeric_comparison_reply(uint64_t address, bool accept) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_ble_confirm_reply(bda, accept);
+  check_err(esp_ble_confirm_reply(bda, accept), "Numeric comparison reply");
 }
 #endif  // USE_ESP32_BLE_SERVER_SECURITY
 
 void BLEServer::remove_bond(uint64_t address) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_err_t err = esp_ble_remove_bond_device(bda);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Removing bond failed: %d", err);
-  }
+  check_err(esp_ble_remove_bond_device(bda), "Removing bond");
 }
 
 float BLEServer::get_setup_priority() const { return setup_priority::AFTER_BLUETOOTH + 10; }

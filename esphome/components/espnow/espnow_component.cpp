@@ -168,7 +168,8 @@ bool ESPNowComponent::is_wifi_enabled() {
 void ESPNowComponent::setup() {
 #if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
   if (wifi::global_wifi_component != nullptr) {
-    wifi::global_wifi_component->add_connect_state_listener(this);
+    wifi::global_wifi_component->add_connect_state_callback(
+        bind_method<&ESPNowComponent::on_wifi_connect_state_>(this));
   }
 #endif
   if (this->enable_on_boot_) {
@@ -179,7 +180,7 @@ void ESPNowComponent::setup() {
 }
 
 #if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
-void ESPNowComponent::on_wifi_connect_state(StringRef ssid, std::span<const uint8_t, 6> bssid) {
+void ESPNowComponent::on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid) {
   if (ssid.empty()) {
     return;  // Disconnected; the channel is only meaningful while associated
   }
