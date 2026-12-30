@@ -49,7 +49,7 @@ class BMI160TemperatureTest : public ::testing::Test {
     ASSERT_FALSE(this->component_.is_failed());
   }
 
-  float read_temperature(int16_t raw) {
+  float read_temperature_(int16_t raw) {
     this->bus_.set_temperature(raw);
     this->component_.update();
     return this->temperature_.state;
@@ -63,12 +63,12 @@ class BMI160TemperatureTest : public ::testing::Test {
 // BST-BMI160-DS000-09, section 2.11.8: the resolution is 1/2^9 K/LSB around 23 °C,
 // with 0x7FFF at 87 - 1/2^9 °C and 0x8001 at -41 + 1/2^9 °C.
 TEST_F(BMI160TemperatureTest, ScalesByTheDatasheetResolution) {
-  EXPECT_FLOAT_EQ(this->read_temperature(0x0000), 23.0f);
-  EXPECT_FLOAT_EQ(this->read_temperature(512), 24.0f);
-  EXPECT_FLOAT_EQ(this->read_temperature(-512), 22.0f);
-  EXPECT_FLOAT_EQ(this->read_temperature(3584), 30.0f);
-  EXPECT_FLOAT_EQ(this->read_temperature(0x7FFF), 87.0f - 1.0f / 512);
-  EXPECT_FLOAT_EQ(this->read_temperature(-0x7FFF), -41.0f + 1.0f / 512);
+  EXPECT_FLOAT_EQ(this->read_temperature_(0x0000), 23.0f);
+  EXPECT_FLOAT_EQ(this->read_temperature_(512), 24.0f);
+  EXPECT_FLOAT_EQ(this->read_temperature_(-512), 22.0f);
+  EXPECT_FLOAT_EQ(this->read_temperature_(3584), 30.0f);
+  EXPECT_FLOAT_EQ(this->read_temperature_(0x7FFF), 87.0f - 1.0f / 512);
+  EXPECT_FLOAT_EQ(this->read_temperature_(-0x7FFF), -41.0f + 1.0f / 512);
 }
 
 }  // namespace esphome::bmi160::testing
