@@ -28,6 +28,12 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   float get_setup_priority() const override { return setup_priority::AFTER_BLUETOOTH; }
 
  protected:
+  // Zigbee writes this soon after the light stopped a timed off are taken as late events of its own off or on; they
+  // come more than once and up to tens of ms later, and each gets the light's state written again
+  static constexpr uint32_t TIMER_STOP_HOLD_MS = 400;
+  // The same after stopping a fade, for steps queued before the stop, which arrive within a loop pass or two. Short and
+  // not restarted by a fade the hub starts during it, so a stream of hub commands (a dragged slider) is not overwritten
+  static constexpr uint32_t FADE_STOP_HOLD_MS = 100;
   void schedule_call_();
   void make_call_();
   void set_attr_internal() override;
@@ -35,8 +41,11 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   /// True while a local change is written or shortly after a timed off or a fade was stopped; the pending write then
   /// overwrites the Zigbee value.
   bool blocked_();
-  void start_hold_(uint32_t hold_ms);
-  bool holding_(uint32_t now) const { return static_cast<int32_t>(this->hold_until_ - now) > 0; }
+  void start_hold_(bool after_timer);
+  bool holding_(uint32_t now) const {
+    return this->hold_active_ &&
+           now - this->hold_start_ < (this->hold_after_timer_ ? TIMER_STOP_HOLD_MS : FADE_STOP_HOLD_MS);
+  }
   void apply_on_off_(bool on);
 #ifdef USE_LIGHT_BRIGHTNESS
   /// Add the Options (execute if off) and RemainingTime attributes of the level or color cluster.
@@ -53,14 +62,16 @@ class ZigbeeLight final : public ZigbeeEntityBase,
 #endif
   light::LightState *light_state_;
   light::LightCall next_call_ = light::LightCall(nullptr);
-  // Until when Zigbee writes after set_attr_internal() stopped a timed off or a fade count as blocked
-  uint32_t hold_until_{0};
+  // When set_attr_internal() stopped a timed off or a fade; Zigbee writes soon after count as blocked
+  uint32_t hold_start_{0};
 #ifdef USE_LIGHT_BRIGHTNESS
   uint16_t x_{0xFFFF};
   uint16_t y_{0xFFFF};
 #endif
   bool call_pending_{false};
   bool block_zigbee_{false};
+  bool hold_active_ : 1 {false};
+  bool hold_after_timer_ : 1 {false};
 #ifdef USE_LIGHT_BRIGHTNESS
   // Clusters exposed by setup()
   bool has_level_ : 1 {false};
