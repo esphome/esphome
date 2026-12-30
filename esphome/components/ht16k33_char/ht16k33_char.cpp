@@ -26,14 +26,11 @@ static constexpr uint8_t MAX_BLINK = 3;
 static constexpr uint8_t MAX_INTENSITY = 15;
 
 // MAX_BUFFER_LENGTH in display.py plus the terminator. This is the size of the buffer used for printf type functions.
-//    TODO: Should this ever be bigger than this->capacity?
-//    TODO: Can the printf functions write directly to the message buffer to remove the need for this?
 static constexpr size_t FORMAT_BUFFER_SIZE = 64 + 1;
 
 // A frame consists of:
 //  - One byte for the address of the first byte in display memory to write (typically 0)
 //  - 16 bytes of display memory
-// static constexpr uint8_t DISPLAY_RAM_SIZE = 16;
 static constexpr uint8_t FRAME_SIZE = 16 + 1;
 
 void HT16K33CharDisplay::setup() {
@@ -45,14 +42,12 @@ void HT16K33CharDisplay::setup() {
 }
 
 // Called at update interval to update the message on the display
-// TODO: if the display message is static, don't do anything here.
 void HT16K33CharDisplay::update() {
   if (this->writer_.has_value()) {
     this->clear();
     (*this->writer_)(*this);
   }
   this->status_comm_result(this->write_frames_(this->length_));
-  // ESP_LOGD("ht16k33_dev", "in update");
 }
 
 void HT16K33CharDisplay::dump_config() {
@@ -115,7 +110,6 @@ uint16_t HT16K33CharDisplay::find_segments_(const Layout &layout, uint32_t codep
 #endif
   if (codepoint < ' ' || codepoint > '~')
     return 0;
-  // return progmem_read_byte(&FONT[codepoint - ' ']);
   const uint8_t *glyph = layout.font + (codepoint - ' ');
 #ifdef USE_HT16K33_CHAR_WIDE_FONT
   // The define is global; a narrow board in the same configuration takes the other path
@@ -124,7 +118,6 @@ uint16_t HT16K33CharDisplay::find_segments_(const Layout &layout, uint32_t codep
     return encode_uint16(progmem_read_byte(glyph + 1), progmem_read_byte(glyph));
   }
 #endif
-  // ESP_LOGD("ht16k33_dev", "not wide");
   return progmem_read_byte(glyph);
 }
 
@@ -153,8 +146,6 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
   progmem_memcpy(&layout, this->layout_,
                  sizeof(layout));  // In order to use the layout struct, we need to copy it into ram.
 
-  // ESP_LOGD("ht16k33_dev", "in write frames");
-
   this->for_each_chip_([&](uint8_t address) {
     uint8_t frame[FRAME_SIZE] = {COMMAND_DISPLAY_DATA};
     uint8_t *ram = frame + 1;
@@ -179,17 +170,16 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
       } else if (digit == DIGITS_PER_CHIP) {
         // We have reached the end of the chip. This character will be displayed on the next display if present.
         // Note: this occurs after the check for mark. This is because the mark is displayed before the digit
-        //       That means that a period mark at the last position would be at digit=4 (the 5th position).k
+        //       That means that a period mark at the last position would be at digit=4 (the 5th position).
         break;
-      } else {  // if (mark == 0) {
+      } else {
         // Extracted character is a normal character, display it at this digit location and increase digit location.
+        //  Also handles the case where the mark is defined, but not valid at this location. Falls back to the mark
+        //  definition in the font table, typically that means the digit is blank.
         uint16_t segments = this->find_segments_(layout, codepoint);
-        // ESP_LOGD("ht16k33_dev", "character %c: %d", (char)codepoint, segments);
 
         if (layout.wiring_type == 0) {
-          // Adafruit wiring. TODO: make these defines?
-          // ESP_LOGD("ht16k33_dev", "Adafruit wiring");
-          // ESP_LOGD("ht16k33_dev", "character %c: %d at digit %d", (char) codepoint, segments, digit);
+          // Adafruit wiring.
           const uint8_t at = layout.digits[digit++];
           ram[at] |= segments;
 #ifdef USE_HT16K33_CHAR_WIDE_FONT
@@ -200,8 +190,6 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
 
         else if (layout.wiring_type == 1) {
           // Sparkfun wiring (Sparkfun only makes wide devices)
-          // ESP_LOGD("ht16k33_dev", "Sparkfun wiring");
-          // ESP_LOGD("ht16k33_dev", "character %c: %d at digit %u", (char)codepoint, segments, digit);
           const uint8_t at = layout.digits[digit];
           for (uint8_t i = 0; i < 7; i++) {
             // i counts through the com positions

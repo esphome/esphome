@@ -14,14 +14,15 @@ namespace esphome::ht16k33_char {
 static constexpr uint8_t DIGITS_PER_CHIP = 4;
 
 /// Defines how the board is wired to the chip. This is written by the python code and stored in flash.
-///   `font`: Defines which segments to light for ASCII characters from ' ' to '~'.
-///           One byte each for 7-segment displays, two bytes for 14-segment devices.
-///   'marks': Marks are characters that light a separate LED instead of taking a digit. Each word holds, from the low
-///   byte up:
-///            the mark character, the digit it sits in front of (0 to DIGITS_PER_CHIP),
-///            the RAM byte and the bits to set; 0 ends the table.
+///   `font`:   Defines which segments to light for ASCII characters from ' ' to '~'.
+///             One byte each for 7-segment displays, two bytes for 14-segment devices.
+///   'marks':  Marks are characters that light a separate LED instead of taking a digit.
+///             Each word holds, from the low byte up: the mark character, the digit it sits in front
+///             of (0 to DIGITS_PER_CHIP), the RAM byte and the bits to set; 0 ends the table.
 ///   `digits`: defines which ram address controls which digit. The first digit is the leftmost.
-///   `wide`: set to `true` to use a 16-bit font table. 14 segment displays are wide.
+///   `wide`:   set to `true` to use a 16-bit font table. 14 segment displays are wide.
+///   'wiring_type': Used to identify different types of devices. Changes how the segments of the font are
+///                  written to the display buffer.
 struct Layout {
   const uint8_t *font;
   const uint32_t *marks;
@@ -54,7 +55,7 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
   void add_secondary_display(uint8_t address) { this->secondary_addresses_.push_back(address); }
 #endif
 #ifdef USE_HT16K33_CHAR_GLYPH_OVERRIDES
-  /// Adds a character to the override list. If not overrides are defined in Python, this function is removed.
+  /// Adds a character to the override list. If no overrides are defined in Python, this function is removed.
   ///   The low two bytes of `glyphs` is the character to add.
   //    The high two bytes of `glyphs` is the segments definition
   /// The override list is stored in flash on every platform.
@@ -62,7 +63,6 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
 #endif
 
   /// Clears the message by setting its length to 0. This is called before executing the lambda code.
-  ///   TODO: This means that the message is cleared before running the lambda code. Do I want that?
   void clear() { this->length_ = 0; }
 
   /// Write string `str` to position `pos` in the message buffer. All other write functions eventually use this one.
