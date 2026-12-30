@@ -23,6 +23,27 @@ class BrightnessOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
+class MultiModeOutput final : public LightOutput {
+ public:
+  LightTraits get_traits() override {
+    LightTraits traits;
+    traits.set_supported_color_modes({ColorMode::RGB, ColorMode::COLD_WARM_WHITE});
+    return traits;
+  }
+  void write_state(LightState *state) override {}
+};
+
+class OnOffOutput final : public LightOutput {
+ public:
+  LightTraits get_traits() override {
+    LightTraits traits;
+    traits.set_supported_color_modes({ColorMode::ON_OFF});
+    return traits;
+  }
+  void write_state(LightState *state) override { state->current_values_as_binary(&this->is_on); }
+  bool is_on{false};
+};
+
 class NoopEffect : public LightEffect {
  public:
   using LightEffect::LightEffect;
@@ -298,6 +319,49 @@ TEST(LightCall, UntaggedTurnOnDoesNotInheritTransitionCallerId) {
   ASSERT_FALSE(published_caller_ids.empty());
   EXPECT_EQ(published_caller_ids.back(), LightCallerId::LIGHT_CALLER_ID_NONE);
   EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+}
+
+// The build has dimmable lights too; test_light_binary_drops_unsupported_values covers a build without them
+TEST(LightStateFlash, SwitchesAnOnOffLightBothWays) {
+  OnOffOutput output;
+  LightState state(&output);
+  state.setup();
+  for (const bool is_on : {false, true}) {
+    state.make_call().set_state(is_on).perform();
+    state.loop();
+    ASSERT_EQ(output.is_on, is_on);
+    state.make_call().set_state(!is_on).set_flash_length(20).perform();
+    state.loop();
+    EXPECT_EQ(output.is_on, !is_on);
+    run_to_end(state);
+    EXPECT_EQ(output.is_on, is_on);
+    EXPECT_EQ(state.remote_values.is_on(), is_on);
+  }
+}
+
+// Until it is first turned on, such a light has no color mode, which is not the same as being an on/off light
+TEST(LightStateFlash, FadesBackToALightThatWasNeverOn) {
+  MultiModeOutput output;
+  LightState state(&output);
+  state.set_flash_transition_length(200);
+  state.setup();
+  state.loop();
+  ASSERT_EQ(state.remote_values.get_color_mode(), ColorMode::UNKNOWN);
+
+  state.make_call().set_state(true).set_flash_length(400).perform();
+  bool was_full = false;
+  bool faded_back = false;
+  while (state.is_transitioning()) {
+    state.loop();
+    float brightness;
+    state.current_values.as_brightness(&brightness);
+    was_full |= brightness == 1.0f;
+    faded_back |= was_full && brightness > 0.0f && brightness < 1.0f;
+    delay(5);
+  }
+  EXPECT_TRUE(was_full);
+  EXPECT_TRUE(faded_back);
+  EXPECT_FALSE(state.current_values.is_on());
 }
 
 struct ReuseCase {

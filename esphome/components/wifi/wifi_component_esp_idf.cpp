@@ -723,8 +723,9 @@ void WiFiComponent::renew_cached_lease_() {
 
 bool WiFiComponent::lease_valid_for_apply_() const {
   const SavedWifiLeaseSettings &lease = this->cached_lease_;
-  if (lease.version != SAVED_WIFI_LEASE_VERSION || this->selected_sta_index_ < 0 ||
-      lease.ap_index != this->selected_sta_index_)
+  const WiFiAP *config = this->get_selected_sta_();
+  if (lease.version != SAVED_WIFI_LEASE_VERSION || config == nullptr || lease.ap_index != this->selected_sta_index_ ||
+      lease.ssid_hash != fnv1a_hash(config->get_ssid().c_str()))
     return false;
   // The age is only known when the RTC clock survived the reset (deep sleep or software reboot).
   esp_reset_reason_t reason = esp_reset_reason();
@@ -850,8 +851,11 @@ void WiFiComponent::save_lease_settings_() {
   if (s_sta_netif == nullptr || this->applied_cached_lease_)
     return;
 
+  const WiFiAP *config = this->get_selected_sta_();
+  if (config == nullptr)
+    return;
 #ifdef USE_WIFI_MANUAL_IP
-  if (const WiFiAP *config = this->get_selected_sta_(); config && config->has_manual_ip())
+  if (config->has_manual_ip())
     return;
 #endif
 
@@ -862,6 +866,7 @@ void WiFiComponent::save_lease_settings_() {
   SavedWifiLeaseSettings lease{};
   lease.version = SAVED_WIFI_LEASE_VERSION;
   lease.ap_index = this->selected_sta_index_;
+  lease.ssid_hash = fnv1a_hash(config->get_ssid().c_str());
   lease.ip = info.ip.addr;
   lease.netmask = info.netmask.addr;
   lease.gateway = info.gw.addr;
@@ -1512,18 +1517,8 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
 
   wifi_scan_config_t config{};
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
-#ifndef USE_WIFI_MULTI_SSID
-  // One configured network with an SSID: let the driver keep only its APs, so the WiFi library
-  // holds fewer records during the scan. Full results (portal, provisioning, listeners) and a
-  // network configured by BSSID alone still scan everything
-  this->scan_driver_filtered_ =
-      !this->needs_full_scan_results_() && this->sta_.size() == 1 && !this->sta_[0].get_ssid().empty();
-  if (this->scan_driver_filtered_) {
-    config.ssid = const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(this->sta_[0].get_ssid().c_str()));
-  }
-#endif
   config.channel = 0;
   config.show_hidden = true;
   config.scan_type = passive ? WIFI_SCAN_TYPE_PASSIVE : WIFI_SCAN_TYPE_ACTIVE;
@@ -1547,6 +1542,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
   }
 
+  this->scan_driver_filtered_ = config.ssid != nullptr;
   s_scans_pending++;
   this->scan_done_ = false;
   return true;
