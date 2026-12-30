@@ -2,14 +2,15 @@
 """List the Wi-Fi driver libraries of a new ESP-IDF version, so that its settings table is read from flash.
 
 The table saves more than 4 kB of RAM, but a driver that writes to it would crash. This compares the driver's settings
-code with the newest version that is already listed. Only when nothing but the number of settings changed, on every
-chip, does it add the version. In every other case, errors included, it changes nothing and the new version keeps the
-table in RAM.
+code with the newest version that is already listed. Only when nothing but the function that makes the table changed, on
+every chip, does it add the version. In every other case, errors included, it changes nothing and the new version keeps
+the table in RAM.
 
 Usage: script/check_esp32_wifi_libraries.py 6.1.2
 """
 
 import argparse
+from collections.abc import Callable
 import difflib
 from functools import partial
 import hashlib
@@ -34,49 +35,69 @@ LIBRARIES_FILE = (
 )
 OBJECT = re.compile(r"^ieee80211_nvs\.o:.*?(?=^\S+\.o:|\Z)", re.MULTILINE | re.DOTALL)
 SECTION = re.compile(
-    r"^Disassembly of section (\S+):\n(.*?)(?=^Disassembly of section|\Z)",
+    r"^(?:Disassembly of section |Contents of section |RELOCATION RECORDS FOR \[)([^\s:\]]+)\]?:\n"
+    r"(.*?)(?=^(?:Disassembly of|Contents of|RELOCATION RECORDS FOR) |\Z)",
     re.MULTILINE | re.DOTALL,
 )
-# The place and bytes of an instruction, and the address of a target whose name follows
-PLACE = re.compile(r"^ *\w+:\t[\da-f ]+\t|^\t+\w+: (?=R_)|\b[\da-f]+ (?=<)")
+# Notes for debuggers and tools, and the code, which is compared as instructions
+NOT_DATA = (".text", ".literal", ".debug", ".xt", ".comment", ".riscv.attributes")
+# The place and bytes of an instruction, the place of a constant, and the address of a target whose name follows
+PLACE = re.compile(r"^ *\w+:\t(?:[\da-f ]+\t(?=\S))?|^\t+\w+: (?=R_)|\b[\da-f]+ (?=<)")
 # What objdump makes of an address that the linker has not filled in yet
 COMMENT = re.compile(r" # <.*| \(<.*")
-LABEL = re.compile(r"\.LC?\d+")  # A .LANCHORn is a variable and keeps its number
+LABEL = re.compile(r"\.L\d+")
+LABEL_PLACE = re.compile(r"<(\.L\d+)>:$")
 NUMBER = re.compile(r"-?\b(0x[\da-f]+|\d+)\b")
-# How the number of settings is loaded. Any other number can decide whether the table is written to.
-LOAD_NUMBER = re.compile(r"^(li\t\w+,|movi(?:\.n)?\t\w+, )-?\w+$")
 TABLE_POINTER = re.compile(r"\.bss\.g_wifi_nvs_cfg +00000004 ")
 
 
 def plain(lines: list[str]) -> list[str]:
-    """Return the lines without what may differ: places, the numbering of labels, and numbers that are only loaded."""
-    labels = {}
-    result = []
-    for line in lines:
-        line = COMMENT.sub("", PLACE.sub("", line)).strip()
-        # Numbered in the order they are used, so a jump to another place is a change
-        line = LABEL.sub(lambda m: f".L#{labels.setdefault(m[0], len(labels))}", line)
-        result.append(LOAD_NUMBER.sub(r"\1N", line))
-    return result
+    """Return the lines without the places and the numbering of the labels in them."""
+    labels = {m[1]: None for line in lines if (m := LABEL_PLACE.search(line))}
+    # Numbered in the order they stand in the code, so a jump to another place is a change
+    numbers = {label: f".L#{i}" for i, label in enumerate(labels)}
+    return [
+        LABEL.sub(
+            lambda m: numbers.get(m[0], m[0]),
+            COMMENT.sub("", PLACE.sub("", line)).strip(),
+        )
+        for line in lines
+    ]
 
 
-def read_code(dump: str) -> dict[str, list[str]]:
-    """Return the settings code by section; raise if it is not there or if another file can write to the table."""
-    if "wifi_nvs_cfg_" in OBJECT.sub("", dump):
+def read_sections(dump: str) -> dict[str, list[str]]:
+    """Return what objdump prints for each section of the file with the settings code."""
+    return {
+        name: body.splitlines()
+        for name, body in SECTION.findall("".join(OBJECT.findall(dump)))
+    }
+
+
+def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
+    """Return the settings code and its data by section; raise if another file can write to the table.
+
+    dump runs objdump on the library with the given options.
+    """
+    pointers = dump("-r")
+    if "wifi_nvs_cfg_" in OBJECT.sub("", pointers):
         raise ValueError("another file of the driver sets up the table")
-    sections = {}
-    for name, body in SECTION.findall("".join(OBJECT.findall(dump))):
-        sections.setdefault(name, []).extend(body.splitlines())
-    sections = {name: plain(lines) for name, lines in sections.items()}
+    sections = {
+        name: plain(lines) for name, lines in read_sections(dump("-dr")).items()
+    }
     # It makes the table in RAM with the same few lines for each setting, before the driver is pointed at the flash.
-    # A new setting is no change.
+    # A new setting is no change here.
     init = f".text.{INIT}"
     sections[init] = sorted({NUMBER.sub("N", line) for line in sections[init]})
+    for title, text in (("data", dump("-s")), ("pointers", pointers)):
+        for name, lines in read_sections(text).items():
+            # The names of the settings are part of the table
+            if not name.startswith((*NOT_DATA, f".rodata.{INIT}.")):
+                sections[f"{name} ({title})"] = lines
     return sections
 
 
 def compare(old: dict[str, list[str]], new: dict[str, list[str]]) -> list[str]:
-    """Return the lines that differ in more than the number of settings."""
+    """Return the lines that differ."""
     changes = []
     for name in sorted(old.keys() | new.keys()):
         changes += difflib.unified_diff(
@@ -113,14 +134,14 @@ def check_chip(old: Path, new: Path, target: str, listed: str | None) -> list[st
     for softap in (True, False):
         make_source(partial(objdump, new_library), softap)
     # The linker fragment names this section, and its first word is replaced
-    if not TABLE_POINTER.search(objdump(new_library, "-h")):
+    if not TABLE_POINTER.search("".join(OBJECT.findall(objdump(new_library, "-h")))):
         raise ValueError(f"{new_library} does not have the table pointer in its place")
     old_code = {}  # All code of a new chip is a change
     if listed is not None:
         if library_hash(old_library) != listed:
             raise ValueError(f"{old_library} is not the library that was checked")
-        old_code = read_code(objdump(old_library, "-dr"))
-    return compare(old_code, read_code(objdump(new_library, "-dr")))
+        old_code = read_code(partial(objdump, old_library))
+    return compare(old_code, read_code(partial(objdump, new_library)))
 
 
 def render(libraries: dict[str, dict[str, str]]) -> str:
@@ -149,7 +170,7 @@ def check_version(version: cv.Version, reviewed: bool) -> bool:
     for changes, variants in chips.items():
         print(
             f"{', '.join(variants)}:",
-            *(changes or ["only the number of settings changed"]),
+            *(changes or ["nothing changed outside the function that makes the table"]),
             sep="\n    ",
         )
     if any(chips) and not reviewed:

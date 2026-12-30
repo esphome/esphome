@@ -1,6 +1,7 @@
 """Tests for script/check_esp32_wifi_libraries.py."""
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 import sys
 
@@ -30,85 +31,215 @@ def reloc(text: str) -> str:
     return f"\t\t\t4: {text}"
 
 
+RISCV = {
+    "init": "li\ta1,88",
+    "load": "lw\ta5,0(a4)",
+    "count": "li\ta5,88",
+    "jump": "beq\ta0,a1,1c <.L1>",
+    "symbol": "R_RISCV_HI20\t.LANCHOR5",
+}
+XTENSA = {
+    "init": "movi.n\ta11, 88",
+    "load": "l32i.n\ta8, a9, 0",
+    "count": "movi.n\ta8, 88",
+    "jump": "beq\ta10, a11, 1c <wifi_nvs_set+0x1c>",
+    "symbol": "R_XTENSA_SLOT0_OP\t.literal.wifi_nvs_load",
+}
+POINTER = ".bss.g_wifi_nvs_cfg 00000004  00000000"
+
+
 def dump(
-    count: int = 88,
-    init: str = "li\ta1,88",
-    load: str = "lw\ta5,0(a4)",
-    symbol: str = ".LANCHOR5",
-    jump: str = "beq\ta0,a1,1c <.L1>",
-    pointer: str = ".bss.g_wifi_nvs_cfg 00000004  00000000",
+    code: dict[str, str] = RISCV,
+    labels: tuple[str, str] = (".L1", ".L2"),
+    pointer: str = POINTER,
+    other_pointer: str = "",
+    limits: str = "58000000",
+    names: str = "6f706d6f",
+    callback: str = "wifi_nvs_check",
+    other_callback: str = "wifi_start",
     extra: str = "",
+    **changed: str,
 ) -> str:
     """Return what objdump prints for a library with the settings code between two other files."""
+    code = code | changed
     return "\n".join(
         [
             "In archive libnet80211.a:",
-            f" 20 {pointer}",
-            "ieee80211.o:     file format elf32-littleriscv",
+            "ieee80211.o:     file format elf32-little",
+            f" 20 {other_pointer}",
             section("other", ins("not read")),
-            "ieee80211_nvs.o:     file format elf32-littleriscv",
-            section("wifi_nvs_cfg_init", ins(f"li\ta1,{count}"), ins(init)),
+            "ieee80211_nvs.o:     file format elf32-little",
+            f" 20 {pointer}",
+            "Contents of section .text.wifi_nvs_set:",
+            " 0000 00000000 not compared",
+            "Contents of section .rodata.wifi_nvs_cfg_init.str1.4:",
+            f" 0000 {names}",
+            "Contents of section .rodata.wifi_nvs_set:",
+            f" 0000 {limits}",
+            "RELOCATION RECORDS FOR [.data.g_wifi_nvs]:",
+            f"00000000 R_32  {callback}",
+            section("wifi_nvs_cfg_init", ins(code["count"]), ins(code["init"])),
             section(
                 "wifi_nvs_load",
-                ins("lui\ta4,0x0"),
-                reloc(f"R_RISCV_HI20\t{symbol}"),
-                ins(load),
+                ins("ret"),
+                reloc(code["symbol"]),
+                ins(code["load"]),
             ),
             section(
                 "wifi_nvs_set",
-                ins(f"li\ta5,{count}"),
-                ins(jump),
-                "0000001c <.L1>:",
-                "00000020 <.L2>:",
+                ins(code["count"]),
+                ins(code["jump"]),
+                f"0000001c <{labels[0]}>:",
+                f"00000020 <{labels[1]}>:",
                 "\t...",
             ),
             extra,
-            "ieee80211_output.o:     file format elf32-littleriscv",
+            "ieee80211_output.o:     file format elf32-little",
+            "RELOCATION RECORDS FOR [.data.callbacks]:",
+            f"00000000 R_32  {other_callback}",
             section("last", ins("not read")),
         ]
     )
+
+
+TITLES = {
+    "-dr": "Disassembly of",
+    "-r": "RELOCATION RECORDS",
+    "-s": "Contents of",
+    "-h": "none",
+}
+
+
+def objdump(text: str, option: str) -> str:
+    """Return the sections that objdump prints with this option."""
+    lines = []
+    keep = True
+    for line in text.splitlines():
+        if line.startswith(tuple(TITLES.values())):
+            keep = line.startswith(TITLES[option])
+        elif "file format" in line:
+            keep = True
+        if keep:
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def read(text: str) -> dict[str, list[str]]:
+    return check.read_code(partial(objdump, text))
 
 
 @pytest.mark.parametrize(
     ("new", "changed"),
     [
         pytest.param({}, "", id="same"),
-        pytest.param({"count": 90}, "", id="number"),
         pytest.param({"load": "lw\ta5,0(a4) # 90 <.L9>"}, "", id="comment"),
-        pytest.param({"symbol": ".L8"}, "", id="label"),
         pytest.param({"jump": "beq\ta0,a1,2c <.L1>"}, "", id="moved-target"),
-        pytest.param({"jump": "beq\ta0,a1,1c <.L2>"}, "+<.L#1>:", id="other-target"),
+        pytest.param(
+            {"jump": "beq\ta0,a1,1c <.L8>", "labels": (".L8", ".L9")},
+            "",
+            id="renumbered-labels",
+        ),
+        pytest.param({"init": "li\ta1,88\n" + ins("li\ta1,89")}, "", id="setting"),
+        pytest.param({"names": "6f706d6f64650000"}, "", id="setting-name"),
+        pytest.param(
+            {"jump": "beq\ta0,a1,1c <.L2>"}, "+beq\ta0,a1,<.L#1>", id="other-target"
+        ),
         pytest.param(
             {"jump": "call8\t1c <write>"}, "+call8\t<write>", id="named-target"
         ),
+        pytest.param({"count": "li\ta5,90"}, "+li\ta5,90", id="number"),
         pytest.param({"load": "lw\ta5,44(a4)"}, "+lw\ta5,44(a4)", id="offset"),
         pytest.param({"load": ".word\t0x7"}, "+.word\t0x7", id="unknown-code"),
-        pytest.param({"init": "li\ta1,88\n" + ins("li\ta1,89")}, "", id="setting"),
         pytest.param({"init": "sw\ta1,0(a2)"}, "+sw\ta1,N(a2)", id="init"),
         pytest.param({"load": "sw\ta5,0(a4)"}, "+sw\ta5,0(a4)", id="store"),
         pytest.param({"load": "lw\ta5,0(a3)"}, "+lw\ta5,0(a3)", id="register"),
         pytest.param(
-            {"symbol": ".LANCHOR2"}, "+R_RISCV_HI20\t.LANCHOR2", id="variable"
+            {"symbol": "R_RISCV_HI20\t.LANCHOR2"},
+            "+R_RISCV_HI20\t.LANCHOR2",
+            id="variable",
         ),
-        pytest.param({"symbol": "table+0x4"}, "+R_RISCV_HI20\ttable+0x4", id="address"),
+        pytest.param(
+            {"symbol": "R_RISCV_HI20\t.LC2"}, "+R_RISCV_HI20\t.LC2", id="constant"
+        ),
+        pytest.param({"limits": "5a000000"}, "+ 0000 5a000000", id="data"),
+        pytest.param(
+            {"callback": "wifi_nvs_write"},
+            "+00000000 R_32  wifi_nvs_write",
+            id="callback",
+        ),
         pytest.param(
             {"extra": section("wifi_nvs_new", ins("ret"))}, "+ret", id="function"
         ),
         pytest.param({"extra": "something new"}, "+something new", id="unknown-line"),
     ],
 )
-def test_compare(new: dict[str, int | str], changed: str) -> None:
-    """Only places, the numbering of local labels and numbers that are only loaded may differ."""
-    old = dump(symbol=".L7") if new.get("symbol") == ".L8" else dump()
-    changes = check.compare(check.read_code(old), check.read_code(dump(**new)))
+def test_compare(new: dict[str, str | tuple[str, str]], changed: str) -> None:
+    """Outside the function that makes the table, only places and the numbering of labels may differ."""
+    changes = check.compare(read(dump()), read(dump(**new)))
     assert (changed in changes) if changed else not changes
 
 
-def test_table_set_up_by_another_file() -> None:
+@pytest.mark.parametrize(
+    ("new", "changed"),
+    [
+        pytest.param({}, "", id="same"),
+        pytest.param(
+            {"init": "movi.n\ta11, 88\n" + ins("movi\ta11, 0x100")},
+            "+movi\ta11, N",
+            id="longer-number",
+        ),
+        pytest.param(
+            {"init": "movi.n\ta11, 88\n" + ins("movi.n\ta11, 89")}, "", id="setting"
+        ),
+        pytest.param({"count": "movi.n\ta8, 90"}, "+movi.n\ta8, 90", id="number"),
+        pytest.param({"load": "l32i.n\ta8, a9, 4"}, "+l32i.n\ta8, a9, 4", id="offset"),
+        pytest.param({"load": "s32i.n\ta8, a9, 0"}, "+s32i.n\ta8, a9, 0", id="store"),
+        pytest.param(
+            {
+                "load": "l32r\ta8, 4 <wifi_nvs_load-0x8> (1203130 <wifi_nvs_cfg_init+0x12>)"
+            },
+            "+l32r\ta8, <wifi_nvs_load-0x8>",
+            id="literal",
+        ),
+        pytest.param(
+            {"extra": section("wifi_nvs_x", "   4:\t0120313c \t")},
+            "+0120313c",
+            id="literal-value",
+        ),
+        pytest.param(
+            {"jump": "beq\ta10, a11, 20 <wifi_nvs_set+0x20>"},
+            "+beq\ta10, a11, <wifi_nvs_set+0x20>",
+            id="other-target",
+        ),
+        pytest.param(
+            {"symbol": "R_XTENSA_SLOT0_OP\twifi_nvs_write"},
+            "+R_XTENSA_SLOT0_OP\twifi_nvs_write",
+            id="call",
+        ),
+    ],
+)
+def test_compare_xtensa(new: dict[str, str], changed: str) -> None:
+    """The same for the other instruction set, which has no labels in the code."""
+    changes = check.compare(read(dump(XTENSA)), read(dump(XTENSA, **new)))
+    assert (changed in changes) if changed else not changes
+
+
+@pytest.mark.parametrize(
+    "library",
+    [
+        dump(
+            extra="other.o:     file format elf32-little\n"
+            "RELOCATION RECORDS FOR [.text.other]:\n"
+            "00000000 R_RISCV_CALL_PLT  wifi_nvs_cfg_item_init"
+        ),
+        dump(other_callback="wifi_nvs_cfg_item_init"),
+    ],
+    ids=["call", "callback"],
+)
+def test_table_set_up_by_another_file(library: str) -> None:
     """That would write to the flash after the driver was pointed at it."""
-    call = section("last", reloc("R_RISCV_CALL_PLT\twifi_nvs_cfg_item_init"))
     with pytest.raises(ValueError, match="another file"):
-        check.read_code(dump() + call)
+        read(library)
 
 
 CHIPS = ("esp32", "esp32c3")
@@ -144,7 +275,9 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )
     monkeypatch.setattr(check, "find_objdump", lambda idf, target: "objdump")
     monkeypatch.setattr(
-        check, "run_objdump", lambda tool, library, *args: library.read_text("utf-8")
+        check,
+        "run_objdump",
+        lambda tool, library, *args: objdump(library.read_text("utf-8"), *args),
     )
     monkeypatch.setattr(check, "make_source", lambda dump, softap: "")
     return file
@@ -161,9 +294,9 @@ def listed(output: Path) -> dict[str, dict[str, str]]:
     return names["CHECKED_LIBRARIES"]
 
 
-def test_version_with_other_numbers_is_added(output: Path) -> None:
+def test_version_with_more_settings_is_added(output: Path) -> None:
     """The new version is listed with its own hashes, next to the older one."""
-    replace_library(output, NEW, dump(count=90))
+    replace_library(output, NEW, dump(names="6f706d6f64650000"))
     assert check.check_version(cv.Version.parse(NEW), reviewed=False)
     assert listed(output) == {
         **check.CHECKED_LIBRARIES,
@@ -179,7 +312,7 @@ def test_changed_code_needs_a_review(
     assert not check.check_version(cv.Version.parse(NEW), reviewed=False)
     assert output.read_text(encoding="utf-8") == UNTOUCHED
     assert (
-        "ESP32:\n    only the number of settings changed\nESP32C3:\n    --- "
+        "ESP32:\n    nothing changed outside the function that makes the table\nESP32C3:\n    --- "
         in capsys.readouterr().out
     )
     assert check.check_version(cv.Version.parse(NEW), reviewed=True)
@@ -199,7 +332,7 @@ def test_chips_with_the_same_changes_are_printed_together(
 ) -> None:
     """Most chips have the same driver code."""
     assert check.check_version(cv.Version.parse(NEW), reviewed=False)
-    assert "ESP32, ESP32C3:\n    only the number" in capsys.readouterr().out
+    assert "ESP32, ESP32C3:\n    nothing changed" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -213,7 +346,15 @@ def test_chips_with_the_same_changes_are_printed_together(
             "table pointer",
             id="other-pointer",
         ),
-        pytest.param(OLD, dump(count=90), "is not the library", id="other-old-library"),
+        pytest.param(
+            NEW,
+            dump(pointer="", other_pointer=POINTER),
+            "table pointer",
+            id="pointer-in-another-file",
+        ),
+        pytest.param(
+            OLD, dump(count="li\ta5,90"), "is not the library", id="other-old-library"
+        ),
     ],
 )
 def test_unsafe_library_is_never_added(
@@ -228,7 +369,7 @@ def test_unsafe_library_is_never_added(
 
 def test_library_without_the_settings_code() -> None:
     with pytest.raises(KeyError):
-        check.read_code("")
+        read("")
 
 
 def test_table_that_cannot_be_made_is_never_added(
