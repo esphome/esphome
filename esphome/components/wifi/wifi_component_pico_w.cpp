@@ -84,7 +84,7 @@ bool WiFiComponent::wifi_apply_power_save_() {
   uint32_t pm;
   switch (this->power_save_) {
     case WIFI_POWER_SAVE_NONE:
-      pm = CYW43_PERFORMANCE_PM;
+      pm = CYW43_NONE_PM;
       break;
     case WIFI_POWER_SAVE_LIGHT:
       pm = CYW43_DEFAULT_PM;
