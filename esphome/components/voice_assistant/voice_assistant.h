@@ -210,9 +210,9 @@ class VoiceAssistant final : public Component {
   }
 
   void request_start(bool continuous, bool silence_detection);
-  /// With keep_wake_word, a start within a second of the detection still sends the wake word audio and the command that
-  /// follows it, so a wake word can interrupt a response.
-  void request_stop(bool keep_wake_word = false);
+  void request_stop();
+  /// Stop the current pipeline, if any, and start a new one after it has ended
+  void request_restart(bool silence_detection);
 
   void on_event(const api::VoiceAssistantEventResponse &msg);
   void on_audio(const api::VoiceAssistantAudio &msg);
@@ -224,8 +224,10 @@ class VoiceAssistant final : public Component {
   bool is_running() const { return this->state_ != State::IDLE; }
   void set_continuous(bool continuous) { this->continuous_ = continuous; }
   bool is_continuous() const { return this->continuous_; }
-  /// The voice_assistant.is_running condition: a pipeline is running or continuous mode keeps one coming.
-  bool is_running_or_continuous() const { return this->is_running() || this->is_continuous(); }
+  /// The voice_assistant.is_running condition: a pipeline is running, or continuous mode or a restart keeps one coming.
+  bool is_running_or_continuous() const {
+    return this->is_running() || this->is_continuous() || this->restart_pending_;
+  }
 
   void set_use_wake_word(bool use_wake_word) { this->use_wake_word_ = use_wake_word; }
 
@@ -487,6 +489,8 @@ class VoiceAssistant final : public Component {
   bool end_pending_{false};
   // Set on RUN_START; cleared by RUN_END, the next start or an unsubscribe
   bool run_active_{false};
+  // Start a pipeline once the current one has ended
+  bool restart_pending_{false};
   // Set by each local start; a conversation that Home Assistant starts first uses the default
   bool silence_detection_{true};
   bool continue_conversation_{false};

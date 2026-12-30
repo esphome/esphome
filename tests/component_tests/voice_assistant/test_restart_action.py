@@ -1,4 +1,4 @@
-"""Test the C++ generated for voice_assistant.stop."""
+"""Test the C++ generated for voice_assistant.restart."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -7,20 +7,20 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    ("option", "expected"),
+    ("options", "wake_word", "restart"),
     [
-        ("", "request_stop();"),
-        ("keep_wake_word: false", "request_stop();"),
-        ("keep_wake_word: true", "request_stop(true);"),
+        ("{}", 'set_wake_word("");', "request_restart(true);"),
         (
-            "keep_wake_word: !lambda return millis() > 5;",
-            "request_stop(static_cast<bool>(millis() > 5));",
+            "{wake_word: okay_nabu, silence_detection: false}",
+            'set_wake_word("okay_nabu");',
+            "request_restart(false);",
         ),
     ],
 )
-def test_stop_codegen(
-    option: str,
-    expected: str,
+def test_restart_codegen(
+    options: str,
+    wake_word: str,
+    restart: str,
     tmp_path: Path,
     generate_main: Callable[[Path], str],
 ) -> None:
@@ -29,8 +29,7 @@ def test_stop_codegen(
         f"""esphome:
   name: test-voice-assistant
   on_boot:
-    - voice_assistant.stop:
-        {option}
+    - voice_assistant.restart: {options}
 esp32:
   board: esp32dev
   framework:
@@ -50,4 +49,6 @@ voice_assistant:
   microphone: test_mic
 """
     )
-    assert expected in generate_main(config)
+    main = generate_main(config)
+    assert wake_word in main
+    assert restart in main

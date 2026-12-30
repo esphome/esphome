@@ -415,7 +415,15 @@ void VoiceAssistant::loop() {
   }
   switch (this->state_) {
     case State::IDLE: {
-      if (this->continuous_ && this->desired_state_ == State::IDLE) {
+      if (this->restart_pending_ && !this->end_pending_) {
+        // Deferred, so an on_end that is still queued runs first
+        this->defer([this]() {
+          if (this->restart_pending_) {
+            this->restart_pending_ = false;
+            this->request_start(false, this->silence_detection_);
+          }
+        });
+      } else if (this->continuous_ && this->desired_state_ == State::IDLE) {
         this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_IDLE);
         this->set_state_(State::START_MICROPHONE, State::START_PIPELINE);
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -527,6 +535,8 @@ void VoiceAssistant::loop() {
       }
 #endif
 
+      // Another start came first, so the restart that waits has nothing left to do
+      this->restart_pending_ = false;
       // No client: on_client_connected re-arms instead. A start during the RUN_END wait shares one on_end.
       this->end_pending_ = this->api_client_ != nullptr;
       this->end_run_();
@@ -771,6 +781,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
     this->client_connected_pending_ = false;
     // on_client_connected re-arms the wake word, so a pipeline cut off by the disconnect fires no on_end
     this->end_pending_ = false;
+    this->restart_pending_ = false;
     this->end_run_();
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
     this->wake_word_audio_requested_ = false;
@@ -835,9 +846,10 @@ void VoiceAssistant::set_state_(State state) {
     this->end_wake_word_audio_stream_();
   }
 #endif
-  // Fire on_end now, or once RUN_END or its timeout arrives if Home Assistant's run is still open
+  // Fire on_end now, or once RUN_END or its timeout arrives if Home Assistant's run is still open. A restart also
+  // waits when RUN_START has not arrived, because a late RUN_START/RUN_END would end the new pipeline.
   if (state == State::IDLE && this->end_pending_) {
-    if (this->run_active_) {
+    if (this->run_active_ || this->restart_pending_) {
       this->set_timeout(RUN_END_TIMEOUT_ID, RUN_END_TIMEOUT_MS, [this]() { this->end_session_(); });
     } else {
       this->end_session_();
@@ -968,14 +980,13 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
   }
 }
 
-void VoiceAssistant::request_stop(bool keep_wake_word) {
+void VoiceAssistant::request_stop() {
   this->continuous_ = false;
+  this->restart_pending_ = false;
   this->continue_conversation_ = false;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   this->start_with_detection_ = false;
-  if (!keep_wake_word) {
-    this->detection_.detected_at = 0;
-  }
+  this->detection_.detected_at = 0;
   this->clear_wake_word_verdict_();
 #endif
 
@@ -1026,6 +1037,23 @@ void VoiceAssistant::request_stop(bool keep_wake_word) {
 #endif
       break;  // Let the incoming audio stream finish then it will go to idle.
   }
+}
+
+void VoiceAssistant::request_restart(bool silence_detection) {
+  if ((this->state_ == State::IDLE) && !this->end_pending_) {
+    this->request_start(false, silence_detection);
+    return;
+  }
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  // The new pipeline uses the detection that asks for it
+  const uint32_t detected_at = this->detection_.detected_at;
+#endif
+  this->request_stop();
+#ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
+  this->detection_.detected_at = detected_at;
+#endif
+  this->silence_detection_ = silence_detection;
+  this->restart_pending_ = true;
 }
 
 void VoiceAssistant::cancel_response_() {

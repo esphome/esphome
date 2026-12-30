@@ -37,7 +37,6 @@ CONF_ON_TTS_STREAM_END = "on_tts_stream_end"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_ON_WAKE_WORD_REJECTED = "on_wake_word_rejected"
 
-CONF_KEEP_WAKE_WORD = "keep_wake_word"
 CONF_SILENCE_DETECTION = "silence_detection"
 CONF_USE_WAKE_WORD = "use_wake_word"
 CONF_VAD_THRESHOLD = "vad_threshold"
@@ -344,28 +343,30 @@ automation.register_apply_action(
 )
 # wake_word defaults to "" so a start without one clears the previous wake word,
 # as the old action did.
+VOICE_ASSISTANT_START_ACTION_SCHEMA = VOICE_ASSISTANT_ACTION_SCHEMA.extend(
+    {
+        cv.Optional(CONF_SILENCE_DETECTION, default=True): cv.boolean,
+        cv.Optional(CONF_WAKE_WORD, default=""): cv.templatable(cv.string),
+    }
+)
 automation.register_apply_action(
     "voice_assistant.start",
-    VOICE_ASSISTANT_ACTION_SCHEMA.extend(
-        {
-            cv.Optional(CONF_SILENCE_DETECTION, default=True): cv.boolean,
-            cv.Optional(CONF_WAKE_WORD, default=""): cv.templatable(cv.string),
-        }
-    ),
+    VOICE_ASSISTANT_START_ACTION_SCHEMA,
     automation.ApplyField(CONF_WAKE_WORD, "set_wake_word", cg.std_string),
     automation.ApplyCall(
         "request_start(false, {})", ((CONF_SILENCE_DETECTION, cg.bool_),)
     ),
 )
 automation.register_apply_action(
+    "voice_assistant.restart",
+    VOICE_ASSISTANT_START_ACTION_SCHEMA,
+    automation.ApplyField(CONF_WAKE_WORD, "set_wake_word", cg.std_string),
+    automation.ApplyCall("request_restart({})", ((CONF_SILENCE_DETECTION, cg.bool_),)),
+)
+automation.register_apply_action(
     "voice_assistant.stop",
-    VOICE_ASSISTANT_ACTION_SCHEMA.extend(
-        {cv.Optional(CONF_KEEP_WAKE_WORD, default=False): cv.templatable(cv.boolean)}
-    ),
-    automation.ApplyCall(
-        "request_stop({})",
-        ((CONF_KEEP_WAKE_WORD, cg.bool_, lambda _, keep: "true" if keep else ""),),
-    ),
+    VOICE_ASSISTANT_ACTION_SCHEMA,
+    automation.ApplyCall("request_stop()"),
 )
 
 

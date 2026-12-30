@@ -7,10 +7,10 @@ esphome:
           silence_detection: false
       - voice_assistant.start_continuous
       - voice_assistant.stop
-      - voice_assistant.stop:
-          keep_wake_word: true
-      - voice_assistant.stop:
-          keep_wake_word: !lambda return id(va_speaker_id).is_running();
+      - voice_assistant.restart
+      - voice_assistant.restart:
+          wake_word: !lambda return "okay_nabu";
+          silence_detection: false
 
 wifi:
   ssid: MySSID

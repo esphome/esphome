@@ -114,7 +114,8 @@ struct VoiceAssistantAnnounceFinished {
 class VoiceAssistantTestConnection {
  public:
   bool send_message(const VoiceAssistantRequest &msg) {
-    this->requests.push_back({msg.start, msg.flags, msg.wake_word_id.str(), msg.wake_word_audio_bytes});
+    this->requests.push_back(
+        {msg.start, msg.flags, msg.wake_word_phrase.str(), msg.wake_word_id.str(), msg.wake_word_audio_bytes});
     return true;
   }
   bool send_message(const VoiceAssistantAudio &msg) {
@@ -131,6 +132,7 @@ class VoiceAssistantTestConnection {
   struct Request {
     bool start;
     uint32_t flags;
+    std::string wake_word_phrase;
     std::string wake_word_id;
     uint32_t wake_word_audio_bytes;
   };
@@ -956,67 +958,272 @@ TEST_F(VoiceAssistantStateMachine, RepeatedSubscriptionKeepsTheRun) {
   EXPECT_EQ(this->va_.get_api_connection(), &this->connection_);
 }
 
-/// Home Assistant verifies wake words, and one interrupts a response.
-class WakeWordDuringResponse : public VoiceAssistantStateMachine {
+/// Home Assistant verifies wake words, and a detected one restarts the voice assistant.
+class VoiceAssistantRestart : public VoiceAssistantStateMachine {
  protected:
   void SetUp() override {
     VoiceAssistantStateMachine::SetUp();
     this->va_.client_subscription(&this->connection_, false);
     this->va_.client_subscription(&this->connection_, true, api::enums::VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO);
     this->run_loop();
-    this->start_pipeline();
-    this->respond(false);
-    this->start_playback();
-    this->connection_.audio.clear();
-
-    this->speak(WAKE_WORD, WAKE_WORD_AUDIO_MS);
-    this->wake_word_.detect("okay_nabu");
+    this->va_.add_on_event_callback([this](TriggerEvent event) {
+      if (event == TriggerEvent::VOICE_ASSISTANT_EVENT_END) {
+        this->pipelines_at_end_ = this->pipelines();
+        this->running_at_end_ = this->va_.is_running();
+      }
+    });
   }
   /// The microphone captures 16 kHz, 16-bit audio in which every byte is value.
   void speak(uint8_t value, uint32_t duration_ms) {
     this->mic_.capture(std::vector<uint8_t>(duration_ms * BYTES_PER_MS, value));
   }
-  /// The user says the start of the command while the response stops, then the next pipeline starts.
-  void stop_and_start(bool keep_wake_word, uint32_t stop_duration_ms) {
-    this->va_.request_stop(keep_wake_word);
+  /// The user says the wake word, and its automation restarts the voice assistant.
+  void say_wake_word(const std::string &wake_word = "okay_nabu") {
+    this->speak(WAKE_WORD, WAKE_WORD_AUDIO_MS);
     this->run_loop();
-    delay(stop_duration_ms);
-    this->speak(COMMAND, stop_duration_ms);
-    this->finish_playback();
-    ASSERT_FALSE(this->va_.is_running());
-    this->va_.request_start(false, true);
+    this->connection_.audio.clear();
+    this->wake_word_.detect(wake_word);
+    this->va_.set_wake_word(wake_word);
+    this->va_.request_restart(true);
+  }
+  /// The user says a part of the command that takes this long.
+  void say_command(uint32_t duration_ms) {
+    delay(duration_ms);
+    this->speak(COMMAND, duration_ms);
     this->run_loop();
-    ASSERT_EQ(this->pipelines(), 2);
+  }
+  void start_response() {
+    this->start_pipeline();
+    this->respond(false);
+    this->start_playback();
+  }
+  /// Home Assistant listens in a run that it has started.
+  void start_listening() {
+    this->start_pipeline();
+    this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+    this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_START);
+  }
+  /// How many bytes of the wake word and of the command Home Assistant got since the wake word.
+  std::ptrdiff_t wake_word_bytes() const { return this->count_audio(WAKE_WORD); }
+  std::ptrdiff_t command_bytes() const { return this->count_audio(COMMAND); }
+  std::ptrdiff_t count_audio(uint8_t value) const {
+    return std::count(this->connection_.audio.begin(), this->connection_.audio.end(), value);
   }
 
   static constexpr size_t BYTES_PER_MS = 32;
   static constexpr uint8_t WAKE_WORD = 1;
   static constexpr uint8_t COMMAND = 2;
+
+  size_t pipelines_at_end_{0};
+  bool running_at_end_{false};
 };
 
-TEST_F(WakeWordDuringResponse, StopThatKeepsTheWakeWordSendsItWithTheCommand) {
-  this->stop_and_start(true, 500);
+TEST_F(VoiceAssistantRestart, IdleStartsAtOnce) {
+  this->say_wake_word();
+  EXPECT_TRUE(this->va_.is_running());
+  this->say_command(100);
+  ASSERT_EQ(this->pipelines(), 1);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "okay_nabu");
+  EXPECT_EQ(this->wake_word_bytes(), WAKE_WORD_AUDIO_MS * BYTES_PER_MS);
+  EXPECT_EQ(this->command_bytes(), 100 * BYTES_PER_MS);
+}
+
+TEST_F(VoiceAssistantRestart, ResponseIsStoppedAndTheWholeCommandIsSent) {
+  this->start_response();
+  this->say_wake_word();
+  this->say_command(500);
+  EXPECT_EQ(this->player_.stops, 1);
+  EXPECT_EQ(this->pipelines(), 1);
+
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 2);
   EXPECT_EQ(this->connection_.requests.back().wake_word_id, "okay_nabu");
   EXPECT_GT(this->connection_.requests.back().wake_word_audio_bytes, 0);
+  this->say_command(100);
+  EXPECT_EQ(this->wake_word_bytes(), WAKE_WORD_AUDIO_MS * BYTES_PER_MS);
+  EXPECT_EQ(this->command_bytes(), 600 * BYTES_PER_MS);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
+}
 
-  // The command goes on after the pipeline started
-  this->speak(COMMAND, 100);
+TEST_F(VoiceAssistantRestart, ThinkingIsAbortedAndTheWholeCommandIsSent) {
+  this->start_pipeline();
+  this->hear_command();
+  this->say_wake_word();
+  this->say_command(200);
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_EQ(this->pipelines(), 1);
+
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "okay_nabu");
+  EXPECT_EQ(this->wake_word_bytes(), WAKE_WORD_AUDIO_MS * BYTES_PER_MS);
+  EXPECT_EQ(this->command_bytes(), 200 * BYTES_PER_MS);
+}
+
+TEST_F(VoiceAssistantRestart, ListeningIsAbortedAndTheWholeCommandIsSent) {
+  this->start_listening();
+  this->say_wake_word();
   this->run_loop();
-  std::vector<uint8_t> expected(WAKE_WORD_AUDIO_MS * BYTES_PER_MS, WAKE_WORD);
-  expected.insert(expected.end(), 600 * BYTES_PER_MS, COMMAND);
-  EXPECT_TRUE(this->connection_.audio == expected);
+  EXPECT_EQ(this->aborts(), 1);
+  // The old run would take the new pipeline with it when it ends
+  this->say_command(100);
+  EXPECT_EQ(this->pipelines(), 1);
+
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "okay_nabu");
+  EXPECT_EQ(this->command_bytes(), 100 * BYTES_PER_MS);
 }
 
-TEST_F(WakeWordDuringResponse, StopClearsTheWakeWord) {
-  this->stop_and_start(false, 500);
-  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "");
-  EXPECT_TRUE(this->connection_.audio.empty());
+TEST_F(VoiceAssistantRestart, WaitsForARunThatHomeAssistantStartsLate) {
+  this->start_pipeline();
+  this->say_wake_word();
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 1);
+
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_EQ(this->pipelines(), 2);
+  EXPECT_TRUE(this->streams_microphone());
 }
 
-TEST_F(WakeWordDuringResponse, StopThatTakesTooLongDropsTheWakeWord) {
-  this->stop_and_start(true, WAKE_WORD_DETECTION_MAX_AGE_MS + 1);
+TEST_F(VoiceAssistantRestart, StartsAlsoWhenHomeAssistantNeverEndsItsRun) {
+  this->start_listening();
+  this->say_wake_word();
+  this->run_loop();
+  delay(RUN_END_TIMEOUT_MS);
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
+}
+
+TEST_F(VoiceAssistantRestart, OnEndFiresOnceBeforeTheNewPipeline) {
+  this->start_listening();
+  this->say_wake_word();
+  this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
+
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
+  EXPECT_EQ(this->pipelines_at_end_, 1);
+  EXPECT_FALSE(this->running_at_end_);
+}
+
+TEST_F(VoiceAssistantRestart, CountsAsRunningWhileItWaits) {
+  this->start_listening();
+  this->say_wake_word();
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_TRUE(this->va_.is_running_or_continuous());
+
+  this->va_.request_stop();
+  EXPECT_FALSE(this->va_.is_running_or_continuous());
+}
+
+TEST_F(VoiceAssistantRestart, StopCancelsIt) {
+  this->start_response();
+  this->say_wake_word();
+  this->run_loop();
+  this->va_.request_stop();
+  this->finish_playback();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantRestart, ClientLossCancelsIt) {
+  this->start_response();
+  this->say_wake_word();
+  this->run_loop();
+  // The client is back before the loop runs
+  this->va_.client_subscription(&this->connection_, false);
+  this->va_.client_subscription(&this->connection_, true);
+  this->finish_playback();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 1);
+}
+
+TEST_F(VoiceAssistantRestart, UsesItsOwnSilenceDetection) {
+  this->start_response();
+  EXPECT_NE(this->connection_.requests.back().flags & api::enums::VOICE_ASSISTANT_REQUEST_USE_VAD, 0);
+  this->va_.request_restart(false);
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->connection_.requests.back().flags & api::enums::VOICE_ASSISTANT_REQUEST_USE_VAD, 0);
+}
+
+TEST_F(VoiceAssistantRestart, NewestWakeWordWinsWithOneStart) {
+  this->start_response();
+  this->say_wake_word("okay_nabu");
+  this->run_loop();
+  this->say_wake_word("hey_jarvis");
+  this->run_loop();
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "hey_jarvis");
+  EXPECT_EQ(this->connection_.requests.back().wake_word_phrase, "hey_jarvis");
+
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 2);
+}
+
+/// Another start comes while the restart waits: from on_end, or before Home Assistant ends its run.
+class StartDuringRestart : public VoiceAssistantRestart, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(StartDuringRestart, StartsOnce) {
+  const bool from_on_end = GetParam();
+  bool started = false;
+  this->va_.add_on_event_callback([this, from_on_end, &started](TriggerEvent event) {
+    if (event == TriggerEvent::VOICE_ASSISTANT_EVENT_END && from_on_end && !started) {
+      started = true;
+      this->va_.request_start(false, true);
+    }
+  });
+  this->start_listening();
+  this->say_wake_word();
+  this->run_loop();
+  if (from_on_end) {
+    this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  } else {
+    this->va_.request_start(false, true);
+    this->run_loop();
+  }
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "okay_nabu");
+
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->pipelines(), 2);
+}
+
+INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, StartDuringRestart, ::testing::Bool());
+
+TEST_F(VoiceAssistantRestart, LongWaitStartsWithoutTheWakeWord) {
+  this->start_response();
+  this->say_wake_word();
+  this->say_command(WAKE_WORD_DETECTION_MAX_AGE_MS + 1);
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 2);
   EXPECT_EQ(this->connection_.requests.back().wake_word_id, "");
+  EXPECT_EQ(this->connection_.requests.back().wake_word_phrase, "okay_nabu");
   EXPECT_TRUE(this->connection_.audio.empty());
+  this->va_.start_streaming();
+  EXPECT_TRUE(this->streams_microphone());
+}
+
+TEST_F(VoiceAssistantRestart, StopClearsTheWakeWord) {
+  this->start_response();
+  this->speak(WAKE_WORD, WAKE_WORD_AUDIO_MS);
+  this->wake_word_.detect("okay_nabu");
+  this->va_.request_stop();
+  this->finish_playback();
+  this->va_.request_start(false, true);
+  this->run_loop();
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "");
 }
 
 }  // namespace esphome::voice_assistant::testing
