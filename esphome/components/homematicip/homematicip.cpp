@@ -145,10 +145,11 @@ bool Setting::read_if_needed(const Status &status) {
   if (this->stored_.is_pending || status.message.empty())
     return false;
   if (!status.find(VALUE_TYPE_CALIBRATED, this->channel_).empty()) {  // Also if someone stopped it
+    this->was_read_ = false;
     this->stored_ = {};
     this->save_();  // Otherwise the device could get the old one after a reset, if it cannot be asked before
   }
-  if (!this->stored_.has_value || !this->was_read_)
+  if (!this->was_read_)
     this->device_->read_settings(this->channel_, this->list_);
   return false;
 }
@@ -174,6 +175,7 @@ void Setting::read_(std::span<const uint8_t> pairs) {
 #endif
 
 void Setting::reset_() {
+  this->was_read_ = false;
   this->stored_.is_pending = this->stored_.is_set;
   this->stored_.has_value = false;
   this->preference_.save(&this->stored_);  // The caller writes all of them to flash at once
@@ -593,9 +595,12 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
 #endif
   const uint8_t type = message[0] & TYPE_MASK;
   const Task task = this->current_task_(device);
-  const bool is_answer = expects_answer(task) && message[1] == device.sequence_ &&
-                         (type == TYPE_ANSWER || (type == TYPE_CONFIGURATION && task == Task::TASK_READ) ||
-                          (type == TYPE_STATUS && (message[2] & Status::STATUS_IS_REPLY) != 0));
+  // Devices also send other messages of this type by themselves
+  const bool has_values = task == Task::TASK_READ && type == TYPE_CONFIGURATION &&
+                          message.size() >= CONFIGURATION_HEADER_SIZE && message[3] == CONFIGURATION_VALUES;
+  const bool is_answer =
+      expects_answer(task) && message[1] == device.sequence_ &&
+      (type == TYPE_ANSWER || has_values || (type == TYPE_STATUS && (message[2] & Status::STATUS_IS_REPLY) != 0));
   bool is_ignored = false;
   if (type == TYPE_STATUS) {
     // Not to a command that still waits
@@ -610,7 +615,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     this->fail_exchange_();
   } else if (is_answer) {
 #ifdef USE_HOMEMATICIP_SETTINGS
-    if (type == TYPE_CONFIGURATION)
+    if (has_values)
       this->receive_settings_(device, message);
 #endif
     this->finish_exchange_(type != TYPE_ANSWER || message[2] < ANSWER_ERROR);
@@ -709,8 +714,6 @@ void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
 }
 
 void HomematicIP::receive_settings_(Device &device, std::span<const uint8_t> message) {
-  if (message.size() < CONFIGURATION_HEADER_SIZE || message[3] != CONFIGURATION_VALUES)
-    return;
   for (Setting *setting = device.settings_; setting != nullptr; setting = setting->next_) {
     if (setting->channel_ == message[2] && setting->list_ == message[8])
       setting->read_(message.subspan(CONFIGURATION_HEADER_SIZE));

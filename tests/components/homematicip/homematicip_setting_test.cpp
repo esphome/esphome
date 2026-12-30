@@ -394,20 +394,23 @@ TEST_F(SettingTest, ReadsOnlyThoseOfAChannelAndList) {
   EXPECT_EQ(times, (std::vector<uint16_t>{0x40B0}));
 }
 
-TEST_F(SettingTest, IgnoresAnAnswerWithoutValues) {
+// The last answer is as recorded. Devices send it by themselves, and its number can be that of any request.
+TEST_F(SettingTest, OnlyValuesEndARead) {
   this->pair_();
-  for (const Bytes &answer : {Bytes{0, 0x0B}, {0, 6, 0, 0, 0, 0, 0, 0xFF, 13, 1}}) {
+  this->memory_.memory[this->lock_address_] = 1;
+  int reads = 0;
+  for (Bytes answer :
+       {Bytes{0x01, 0, 0, 0x0B}, {0x01, 0, 0, 6, 0, 0, 0, 0, 0, 0xFF, 13, 5}, {0x81, 0, 0, 0x0E, 0, 0, 0}}) {
     this->memory_.only_acknowledges = true;
     this->device_->read_settings(0, 0);
     this->run_(1000);
-    Bytes message{0x01, this->memory_.last_number};
-    message.insert(message.end(), answer.begin(), answer.end());
-    this->memory_.send(Content::CONTENT_APPLICATION, message, 0);
+    answer[1] = this->memory_.last_number;
+    this->memory_.send(Content::CONTENT_APPLICATION, answer, 0);
     this->memory_.only_acknowledges = false;
     this->run_(5000);
-    EXPECT_EQ(this->memory_.reads, 0);  // It is an answer, so the hub does not ask again
-    EXPECT_TRUE(locks.empty());
+    EXPECT_EQ(this->memory_.reads, ++reads);  // The hub asks again
   }
+  EXPECT_EQ(locks, (std::vector<uint16_t>{1}));
 }
 
 TEST_F(SettingTest, OnlyTheAnswerToTheLastRequestCounts) {
@@ -425,7 +428,6 @@ TEST_F(SettingTest, OnlyTheAnswerToTheLastRequestCounts) {
   EXPECT_EQ(locks, (std::vector<uint16_t>{0}));
 }
 
-// Devices send this by themselves, as recorded. Its number can be that of any request.
 TEST_F(SettingTest, AnotherMessageDoesNotConfirmASetting) {
   this->pair_();
   this->memory_.only_acknowledges = true;
@@ -433,8 +435,8 @@ TEST_F(SettingTest, AnotherMessageDoesNotConfirmASetting) {
   uint8_t last_number = this->memory_.last_number;
   for (int i = 0; i < 2000; i++) {
     this->run_(1);
-    if (std::exchange(last_number, this->memory_.last_number) != this->memory_.last_number)
-      this->memory_.send(Content::CONTENT_APPLICATION, {0x81, this->memory_.last_number, 0, 0x0E, 0, 0, 0}, 0);
+    if (std::exchange(last_number, this->memory_.last_number) != this->memory_.last_number)  // Without a value
+      this->memory_.send(Content::CONTENT_APPLICATION, {0x01, last_number, 0, 0x0B, 0, 0, 0, 0, 0, 0xFF}, 0);
   }
   EXPECT_TRUE(locks.empty());
   this->memory_.only_acknowledges = false;

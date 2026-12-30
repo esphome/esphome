@@ -526,8 +526,11 @@ class RunningTimeTest : public CoverTest {
     return this->shutter_.memory[{3, 1, index}] << 8 | this->shutter_.memory[{3, 1, uint8_t(index + 1)}];
   }
   void reset_and_pair_() {
-    this->shutter_.forget();
     this->shutter_.memory.clear();
+    this->pair_again_();
+  }
+  void pair_again_() {
+    this->shutter_.forget();
     this->hub_->pair(1, QR_CODE);
     this->shutter_.next_request = this->radio_.now + 1;
     this->run_(15000);
@@ -584,8 +587,21 @@ TEST_F(RunningTimeTest, HalfATimeDoesNotCount) {
   this->shutter_.finish_calibration();
   this->shutter_.memory.erase({3, 1, 0x9E});
   this->pair_(this->shutter_);
+  this->shutter_.report(this->shutter_.status());
+  this->run_(10000);
   EXPECT_TRUE(times.empty());
   EXPECT_EQ(times_up, (std::vector<float>{18.26f}));
+  EXPECT_EQ(this->shutter_.reads, 1);  // It would be the same again
+}
+
+// It can be another shutter
+TEST_F(RunningTimeTest, IsReadAgainAfterPairing) {
+  this->pair_(this->shutter_);
+  EXPECT_EQ(this->shutter_.reads, 1);
+  EXPECT_TRUE(times.empty());
+  this->shutter_.memory = {{{3, 1, 0x9D}, 0x06}, {{3, 1, 0x9E}, 0xDE}};
+  this->pair_again_();
+  EXPECT_EQ(times, (std::vector<float>{17.58f}));
 }
 
 TEST_F(RunningTimeTest, ACalibrationReplacesATimeForever) {
@@ -736,6 +752,36 @@ TEST_F(RunningTimeTest, DoesNotAskForeverIfItIsRefused) {
   this->run_(60000);
   EXPECT_EQ(this->radio_.sent.size(), sent);
   EXPECT_TRUE(times.empty());
+}
+
+TEST_F(RunningTimeTest, AsksTwiceIfTheAnswerIsAnother) {
+  this->pair_(this->shutter_);
+  this->shutter_.reads = 0;
+  this->shutter_.read_answer = 0x0E;
+  this->shutter_.finish_calibration();
+  this->run_(10000);
+  const size_t sent = this->radio_.sent.size();
+  this->run_(60000);
+  EXPECT_EQ(this->shutter_.reads, 2);
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+}
+
+// Whenever the shutter refuses the new one
+TEST_F(RunningTimeTest, ShowsTheRealOneIfAnotherIsRefused) {
+  this->pair_(this->shutter_);
+  for (uint32_t pause = 0; pause < 700; pause += 10) {
+    delay(60 * 60 * 1000);
+    this->set_time_(20);
+    this->shutter_.finish_calibration();
+    this->run_(pause);
+    this->time_->set_running_time(30);
+    this->shutter_.refuses = true;
+    this->run_(5000);
+    this->shutter_.refuses = false;
+    this->shutter_.report(this->shutter_.status());
+    this->run_(5000);
+    ASSERT_EQ(times.back(), 17.58f) << pause;
+  }
 }
 
 TEST_F(RunningTimeTest, OnlyACalibrationOfItsChannelCounts) {

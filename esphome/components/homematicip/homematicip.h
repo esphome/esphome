@@ -87,7 +87,7 @@ class Setting final {
   void set(uint16_t value);
   void set_running_time(float seconds) { this->set(RUNNING_TIME_100_MS + lroundf(seconds * 10)); }
   /// For a running time without an initial value. A calibration replaces it, so the device is then asked for it, and
-  /// also after each start, as the hub can have missed one. Returns false, as no command waits for this.
+  /// also after each start and reset, as the hub can have missed one. Returns false, as no command waits for this.
   bool read_if_needed(const Status &status);
   /// Gets the value when the device confirms it, and at the start.
   HUB_PUBLISHER(value, uint16_t)
@@ -120,7 +120,7 @@ class Setting final {
   const uint8_t channel_, list_, index_, size_;
   Stored stored_{};
   bool is_new_{false};    // Set since the start
-  bool was_read_{false};  // Since the start
+  bool was_read_{false};  // Since the start, a calibration or a reset
   ESPPreferenceObject preference_;
 };
 

@@ -117,6 +117,7 @@ struct FakeDevice {
   bool is_configured{false};
   int stored{0};
   int reads{0};
+  uint8_t read_answer{0x0B};  // Its kind
   /// Does not answer this step
   uint8_t deaf_to{0};
   std::vector<uint8_t> links;
@@ -242,7 +243,7 @@ inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
   } else if (kind == 4 && !this->refuses) {
     ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 4, 0, 0, 0, 0, message[8], 0}));
     this->reads++;
-    Bytes reply{0x01, message[1], channel, 0x0B, 0, 0, 0, 0, message[8], 0xFF};
+    Bytes reply{0x01, message[1], channel, this->read_answer, 0, 0, 0, 0, message[8], 0xFF};
     for (const auto &[address, value] : this->memory) {
       if (address[0] == channel && address[1] == message[8])
         reply.insert(reply.end(), {address[2], value});
