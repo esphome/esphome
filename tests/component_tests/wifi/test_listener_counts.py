@@ -20,8 +20,8 @@ def test_every_subscriber_gets_a_slot(
     defines = {d.name for d in CORE.defines}
     # ssid, bssid, wifi_signal and the channel sensor follow connect state
     assert get_define_value("ESPHOME_WIFI_CONNECT_STATE_LISTENERS") == "4"
-    # ip_address, dns_address and mDNS on ESP8266
-    assert get_define_value("ESPHOME_WIFI_IP_STATE_LISTENERS") == "3"
+    # ip_address and dns_address; mDNS on ESP8266 follows the netif callback instead
+    assert get_define_value("ESPHOME_WIFI_IP_STATE_LISTENERS") == "2"
     assert get_define_value("ESPHOME_WIFI_SCAN_RESULTS_LISTENERS") == "1"
     assert get_define_value("ESPHOME_WIFI_POWER_SAVE_LISTENERS") == "1"
     assert {

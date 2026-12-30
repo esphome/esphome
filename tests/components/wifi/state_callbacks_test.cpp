@@ -241,7 +241,7 @@ TEST_F(WiFiStateCallbacksTest, ScanSendsTheResults) {
 TEST_F(WiFiStateCallbacksTest, FullScanResultsAreFreedOnConnect) {
   this->wifi_.set_full_scan_results(true);
   this->start_joining_();
-  EXPECT_TRUE(host_hooks.scan_full);
+  EXPECT_EQ(host_hooks.scan_filter, "");
   EXPECT_FALSE(this->wifi_.get_scan_result().empty());
 
   host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
@@ -256,7 +256,7 @@ TEST_F(WiFiStateCallbacksTest, FullScanResultsAreFreedOnConnect) {
 TEST_F(WiFiStateCallbacksTest, KeptScanResultsStayAfterConnect) {
   this->wifi_.set_keep_scan_results(true);
   this->start_joining_();
-  EXPECT_TRUE(host_hooks.scan_full);
+  EXPECT_EQ(host_hooks.scan_filter, "");
 
   host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
   this->loop_();

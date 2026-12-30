@@ -450,13 +450,19 @@ void I2SAudioMicrophone::loop() {
     this->state_ = microphone::STATE_STOPPED;
   }
 
+  // Read once, as other tasks start() and stop() the microphone
   const uint8_t listeners = this->active_listeners_.load();
   if ((listeners > 0) && (this->state_ == microphone::STATE_STOPPED)) {
     this->state_ = microphone::STATE_STARTING;
   }
 
-  if ((listeners == 0) && (this->state_ == microphone::STATE_RUNNING)) {
-    this->state_ = microphone::STATE_STOPPING;
+  if (listeners == 0) {
+    if (this->state_ == microphone::STATE_RUNNING) {
+      this->state_ = microphone::STATE_STOPPING;
+    } else if (this->state_ == microphone::STATE_STARTING && this->task_handle_ == nullptr) {
+      // A start waiting to retry after a failure; the failed attempt already stopped the driver
+      this->state_ = microphone::STATE_STOPPED;
+    }
   }
 
   switch (this->state_) {
