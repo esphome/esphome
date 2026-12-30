@@ -194,8 +194,7 @@ void Esp32HostedUpdate::setup() {
   if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->update_available_trigger_) {
     this->defer([this]() { this->update_available_trigger_->trigger(this->update_info_); });
   }
-#else
-#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+#elif defined(USE_UPDATE_CLIENT_CHECK_MAX_VERSION)
   // begin_client_check() asks a client when it connects; without one by then, check here
   const uint32_t interval = this->get_update_interval();
   // The first poll comes seconds after boot and would download before Home Assistant can connect
@@ -224,7 +223,6 @@ void Esp32HostedUpdate::setup() {
       }
     });
   }
-#endif
 #endif
 }
 
