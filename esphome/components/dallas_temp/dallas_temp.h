@@ -30,7 +30,7 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   bool updating_ : 1 {false};  ///< From update() until the conversion is read, also stops an automation from recursing
   bool resolution_refused_ : 1 {false};  ///< A write did not change the resolution, the next time it is given up
   bool retry_scheduled_ : 1 {false};
-  bool copy_spu_active_ : 1 {false};  ///< Strong pull-up and bus reservation are held for Copy Scratchpad
+  bool copy_spu_active_ : 1 {false};         ///< Strong pull-up and bus reservation are held for Copy Scratchpad
   bool strong_pullup_cooldown_ : 1 {false};  ///< Wait before this sensor may reserve the bus again
   /// -1: not queried yet, 0: external supply, 1: parasite powered
   int8_t parasite_powered_{-1};
