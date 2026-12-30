@@ -394,8 +394,8 @@ TEST_F(NextionWaveform, ValuesBeyond255GoOutWithTheNextAddt) {
   EXPECT_EQ(this->uart_.commands.back(), std::string(200, 20) + std::string(55, 40) + "addt 1,0,45");
 }
 
-// An addt that is out takes the values it announced. Values added meanwhile keep its entry for one more addt; a sensor
-// never takes more than one of the four waveform slots.
+// An addt that is out takes the values it announced. Values added meanwhile keep its entry for one more addt, behind
+// the sensors that wait; a sensor never takes more than one of the four waveform slots.
 TEST_F(NextionWaveform, ValuesAddedWhileAddtIsOutKeepTheEntry) {
   WaveformSensor third(2);
   this->nextion_.set_command_spacing(10);
@@ -416,13 +416,64 @@ TEST_F(NextionWaveform, ValuesAddedWhileAddtIsOutKeepTheEntry) {
 
   this->send_ready_and_done_();
   this->loop_at_(2020);
-  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,0,2");
+  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,1,1");
   this->send_ready_and_done_();
   this->loop_at_(2030);
-  EXPECT_EQ(this->uart_.commands.back(), std::string("\x1E\x28") + "addt 1,1,1");
+  EXPECT_EQ(this->uart_.commands.back(), std::string("\x32") + "addt 1,2,1");
   this->send_ready_and_done_();
   this->loop_at_(2040);
-  EXPECT_EQ(this->uart_.commands.back(), std::string("\x32") + "addt 1,2,1");
+  EXPECT_EQ(this->uart_.commands.back(), std::string("\x3C") + "addt 1,0,2");
+  this->send_ready_and_done_();
+  this->loop_at_(2050);
+  EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 0u);
+}
+
+// Two sensors that both get new values before every 0xFE take turns: the entry of a sensor with values left goes
+// behind the other one, so neither waits until the other stops getting values, and no value is lost.
+TEST_F(NextionWaveform, BusySensorsTakeTurns) {
+  static constexpr size_t VALUES_PER_UPDATE = 4;
+  static constexpr int BUSY_ROUNDS = 6;
+  WaveformSensor *sensors[] = {&this->waveform_, &this->other_waveform_};
+  static constexpr uint8_t VALUES[] = {20, 40};
+  auto update_both = [&]() {
+    for (size_t i = 0; i < 2; i++) {
+      sensors[i]->add_values(VALUES_PER_UPDATE, VALUES[i]);
+      this->nextion_.add_addt_command_to_queue(sensors[i]);
+    }
+  };
+  this->nextion_.set_command_spacing(10);
+  this->loop_at_(2000);
+  update_both();
+  uint32_t now = 2010;
+  this->loop_at_(now);
+  for (int round = 0; round < BUSY_ROUNDS; round++) {
+    update_both();
+    this->send_ready_and_done_();
+    this->loop_at_(now += 10);
+  }
+  for (int round = 0; round < 10; round++) {
+    this->send_ready_and_done_();
+    this->loop_at_(now += 10);
+  }
+  // A command ends the last values for the recorder
+  this->nextion_.send_command("vis b0,1");
+  this->loop_at_(now += 10);
+  ASSERT_EQ(this->uart_.commands.back().substr(this->uart_.commands.back().size() - 8), "vis b0,1");
+
+  std::string channels;
+  std::string written;
+  for (const auto &command : this->uart_.commands) {
+    const size_t addt = command.find("addt 1,");
+    if (addt != std::string::npos)
+      channels += command[addt + 7];
+    written += command.substr(0, addt);
+  }
+  EXPECT_EQ(channels.substr(0, BUSY_ROUNDS + 1), "0101010");
+  for (size_t i = 0; i < 2; i++) {
+    EXPECT_EQ(std::count(written.begin(), written.end(), static_cast<char>(VALUES[i])),
+              static_cast<std::ptrdiff_t>(VALUES_PER_UPDATE * (BUSY_ROUNDS + 1)));
+    EXPECT_EQ(sensors[i]->get_wave_buffer_size(), 0u);
+  }
 }
 
 // An addt that gets no 0xFE in 5 s, here with only a touch event meanwhile, or that the display refuses with 0x12 is
