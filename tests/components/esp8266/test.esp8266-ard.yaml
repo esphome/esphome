@@ -20,3 +20,8 @@ esphome:
     - lambda: |-
         float value = 0.0f;
         sscanf("3.14", "%f", &value);
+    # Links the IRAM tail allocator (and its _text_end/_lit4_end references)
+    - lambda: |-
+        static uint32_t *words = esphome::word_only_alloc<uint32_t>(4);
+        if (words != nullptr)
+          esphome::word_store(words, esphome::word_only_iram_free());
