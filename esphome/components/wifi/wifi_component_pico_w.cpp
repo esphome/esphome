@@ -364,6 +364,10 @@ bool WiFiComponent::wifi_loop_() {
     // Just connected
     s_sta_was_connected = true;
     ESP_LOGV(TAG, "Connected");
+    // The framework turns power saving off at the start of every join
+    if (this->power_save_ != WIFI_POWER_SAVE_NONE && !this->wifi_apply_power_save_()) {
+      ESP_LOGV(TAG, "Setting Power Save Option failed");
+    }
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
     // Defer listener notification until state machine reaches STA_CONNECTED
     // This ensures wifi.connected condition returns true in listener automations
