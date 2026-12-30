@@ -53,6 +53,9 @@ using web_server_base::write_stream_head;
 #ifndef HTTPD_403
 #define HTTPD_403 "403 Forbidden"
 #endif
+#ifndef HTTPD_405
+#define HTTPD_405 "405 Method Not Allowed"
+#endif
 #ifndef HTTPD_409
 #define HTTPD_409 "409 Conflict"
 #endif
@@ -568,6 +571,9 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
       break;
     case 404:
       status = HTTPD_404;
+      break;
+    case 405:
+      status = HTTPD_405;
       break;
     case 409:
       status = HTTPD_409;
