@@ -1754,6 +1754,13 @@ void Nextion::check_pending_waveform_() {
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 
+  // Without command_spacing a sensor can have more entries, and an earlier addt can take their values along. Such an
+  // entry would send an addt for no values.
+  while (!this->waveform_queue_.empty() && this->waveform_queue_.front()->component->get_wave_buffer_size() == 0)
+    this->pop_waveform_entry_();
+  if (this->waveform_queue_.empty())
+    return;
+
   auto *nb = this->waveform_queue_.front();
   auto *component = nb->component;
   const uint8_t buffer_to_send = std::min(component->get_wave_buffer_size(), MAX_ADDT_VALUES);

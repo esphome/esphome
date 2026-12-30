@@ -500,4 +500,15 @@ TEST_F(NextionWaveform, ValueAddedDuringHandshakeWaitsForTheNextAddt) {
             (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,0,1", std::string{40} + "vis b0,1"}));
 }
 
+// Without command_spacing a sensor can have more than one entry, and an earlier addt can take all its values along. An
+// entry left with no values sends nothing, and the next one goes out.
+TEST_F(NextionWaveform, EntryWithoutValuesSendsNoAddt) {
+  this->other_waveform_.add_value(40);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,1,1"});
+}
+
 }  // namespace esphome::nextion::testing
