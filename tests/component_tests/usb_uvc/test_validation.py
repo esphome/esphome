@@ -78,6 +78,7 @@ def test_requires_high_performance_networking(
         (CONF_FRAME_BUFFER_COUNT, 1),
         (CONF_RESOLUTION, "65536x480"),
         (CONF_RESOLUTION, "640x65536"),
+        (CONF_RESOLUTION, "automatic"),
     ],
 )
 def test_rejects(
@@ -94,6 +95,15 @@ def test_accepts_the_largest_resolution(set_core_config: SetCoreConfigCallable) 
         {CONF_NAME: "Camera", CONF_RESOLUTION: "65535x65535"}
     )
     assert config[CONF_RESOLUTION] == [65535, 65535]
+
+
+@pytest.mark.parametrize("value", ["auto", "AUTO"])
+def test_accepts_auto_resolution(
+    set_core_config: SetCoreConfigCallable, value: str
+) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4)
+    config = usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera", CONF_RESOLUTION: value})
+    assert config[CONF_RESOLUTION] == usb_uvc.RESOLUTION_AUTO
 
 
 def test_accepts_enabled_psram(set_core_config: SetCoreConfigCallable) -> None:

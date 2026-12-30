@@ -39,3 +39,17 @@ def test_keeps_an_explicit_end_of_header_check(
     ]
     assert isinstance(value, RawSdkconfigValue)
     assert value.value == "y"
+
+
+def test_auto_resolution_passes_zero_size(
+    generate_main: Callable[[str], str],
+) -> None:
+    main_cpp = generate_main("tests/component_tests/usb_uvc/usb_uvc_auto.yaml")
+    assert "usb_uvc::UVCCamera(0x00, 0x00, 0, 0, 15, 2, 10000)" in main_cpp
+
+
+def test_fixed_resolution_passes_its_size(
+    generate_main: Callable[[str], str],
+) -> None:
+    main_cpp = generate_main("tests/component_tests/usb_uvc/usb_uvc.yaml")
+    assert "usb_uvc::UVCCamera(0x00, 0x00, 640, 480, 15, 2, 10000)" in main_cpp

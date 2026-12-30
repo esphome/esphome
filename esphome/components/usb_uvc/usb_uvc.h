@@ -72,6 +72,8 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   bool open_stream_(uint8_t address, uint8_t index);
   void close_stream_();
   void restart_stream_();
+  bool read_formats_(uint8_t address, uint8_t index, size_t &count);
+  void take_first_mjpeg_size_(uint8_t address, uint8_t index, uvc_host_stream_format_t &format);
   void log_formats_(uint8_t address, uint8_t index);
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   void log_stats_();

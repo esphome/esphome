@@ -28,6 +28,8 @@ CONTROL_TRANSFER_SIZE = 4096
 # The largest packet the driver takes from a camera on the S2 and S3 (MAX_MPS_IN). On the high-speed port of the
 # ESP32-P4 the FIFO still leaves room for the 1024 bytes of a high-speed packet.
 MAX_PACKET_SIZE = 596
+# Opens the stream at the first MJPEG frame size the camera lists
+RESOLUTION_AUTO = "auto"
 
 usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
@@ -55,8 +57,9 @@ CONFIG_SCHEMA = cv.All(
             # 0 takes the first camera that is plugged in
             cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
             cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
-            cv.Optional(CONF_RESOLUTION, default="640x480"): cv.All(
-                cv.dimensions, _validate_resolution
+            cv.Optional(CONF_RESOLUTION, default="640x480"): cv.Any(
+                cv.one_of(RESOLUTION_AUTO, lower=True),
+                cv.All(cv.dimensions, _validate_resolution),
             ),
             cv.Optional(CONF_FRAMERATE, default="15 fps"): camera.whole_framerate,
             cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
@@ -91,7 +94,9 @@ async def to_code(config: ConfigType) -> None:
     esp32.set_idf_sdkconfig_default("CONFIG_UVC_CHECK_PAYLOAD_HEADER_EOH", False)
     # The worker task's stack is in PSRAM
     psram.request_external_task_stack()
-    width, height = config[CONF_RESOLUTION]
+    # 0x0 tells the camera to take its first MJPEG frame size
+    resolution = config[CONF_RESOLUTION]
+    width, height = (0, 0) if resolution == RESOLUTION_AUTO else resolution
     var = await cg.new_component(
         config,
         config[usb_host.CONF_VID],
