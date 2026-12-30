@@ -45,6 +45,9 @@ static constexpr uint8_t DS248X_POINTER_CONFIG = 0xC3;
 
 // DS248x Configuration Bits
 static constexpr uint8_t DS248X_CONFIG_ACTIVE_PULLUP = 0x01;
+// Strong pull-up: after the next 1-Wire Write Byte the DS248x holds PCTLZ low (and keeps the internal
+// low-impedance pull-up on) until the next 1-Wire command or until SPU is written back to 0.
+static constexpr uint8_t DS248X_CONFIG_STRONG_PULLUP = 0x04;
 
 /**
  * @brief DS248x I2C-to-1-Wire Bridge Component.
@@ -96,11 +99,23 @@ class DS248xComponent : public Component, public i2c::I2CDevice {
   /// True while a failed recovery waits to be retried before the next command
   bool is_recovery_pending() const { return this->needs_recovery_; }
 
+  // --- Bus reservation, shared by every channel of this chip (any 1-Wire command ends the strong pull-up) ---
+  bool try_reserve() {
+    if (this->reserved_)
+      return false;
+    this->reserved_ = true;
+    return true;
+  }
+  void release_reservation() { this->reserved_ = false; }
+  bool is_reserved() const { return this->reserved_; }
+
   // --- Core 1-Wire API (used by DS248xOneWireBus) ---
   bool select_channel(uint8_t channel);
   bool ow_reset(bool &presence);
   bool ow_write_byte(uint8_t byte);
   bool ow_read_byte(uint8_t &byte);
+  /// Set or clear the SPU bit in the configuration register (strong pull-up after the next Write Byte).
+  bool ow_set_strong_pullup(bool enabled);
 
   // --- Search support (used by DS248xOneWireBus) ---
   bool search_triplet(bool search_direction, uint8_t &status);
@@ -111,6 +126,7 @@ class DS248xComponent : public Component, public i2c::I2CDevice {
   bool bus_sleep_{false};
   bool hub_sleep_{false};
   bool active_pullup_ = false;
+  bool reserved_ = false;
 
   // DS2484 Config
   bool ds2484_mode_ = false;
@@ -132,7 +148,7 @@ class DS248xComponent : public Component, public i2c::I2CDevice {
   bool device_reset_();
   bool device_configure_();
   bool configure_ds2484_port_(uint8_t param, uint8_t val);
-  bool write_config_();
+  bool write_config_(uint8_t extra_bits = 0);
   bool recover_();
 };
 

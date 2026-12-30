@@ -28,6 +28,28 @@ class OneWireBus {
   /// Select a specific address on the bus for the following command.
   bool select(uint64_t address);
 
+  /// Whether the bus can hold the 1-Wire line high with a strong pull-up during high-current operations.
+  virtual bool supports_strong_pullup() const { return false; }
+
+  /// Enable or disable the strong pull-up. Returns true when the bus supports it and applied the request.
+  virtual bool enable_strong_pullup(bool enabled) { return false; }
+
+  /// Try to reserve the bus for an operation that needs exclusive access, for example a conversion that
+  /// needs the strong pull-up. Any other 1-Wire traffic would cancel the strong pull-up, so it has to wait.
+  /// Buses that share a 1-Wire master (the channels of a DS2482-800, for example) share one reservation.
+  virtual bool try_reserve() {
+    if (this->reserved_)
+      return false;
+    this->reserved_ = true;
+    return true;
+  }
+
+  /// Release a reservation made with try_reserve().
+  virtual void release_reservation() { this->reserved_ = false; }
+
+  /// True while the bus (or the 1-Wire master it shares) is reserved.
+  virtual bool is_reserved() const { return this->reserved_; }
+
   /// Return the list of found devices.
   const std::vector<uint64_t> &get_devices();
 
@@ -63,6 +85,8 @@ class OneWireBus {
   enum class SearchResult : uint8_t { SEARCH_RESULT_MORE, SEARCH_RESULT_DONE, SEARCH_RESULT_FAILED };
 
   static constexpr uint32_t SEARCH_AGAIN_INTERVAL_MS = 30000;
+
+  bool reserved_{false};
 
   std::vector<uint64_t> devices_;
   RateLimiter<SEARCH_AGAIN_INTERVAL_MS> search_again_limit_;

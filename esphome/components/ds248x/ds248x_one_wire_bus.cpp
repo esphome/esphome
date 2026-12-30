@@ -71,6 +71,27 @@ void DS248xOneWireBus::write8(uint8_t val) {
   }
 }
 
+bool DS248xOneWireBus::supports_strong_pullup() const { return this->parent_ != nullptr && !this->hub_failed_(); }
+
+bool DS248xOneWireBus::enable_strong_pullup(bool enabled) {
+  if (!this->ensure_channel_())
+    return false;
+  if (!this->parent_->ow_set_strong_pullup(enabled)) {
+    ESP_LOGW(TAG, "Failed to change strong pullup on channel %d", this->channel_);
+    return false;
+  }
+  return true;
+}
+
+bool DS248xOneWireBus::try_reserve() { return this->parent_ != nullptr && this->parent_->try_reserve(); }
+
+void DS248xOneWireBus::release_reservation() {
+  if (this->parent_ != nullptr)
+    this->parent_->release_reservation();
+}
+
+bool DS248xOneWireBus::is_reserved() const { return this->parent_ != nullptr && this->parent_->is_reserved(); }
+
 void DS248xOneWireBus::write64(uint64_t val) {
   if (!this->ensure_channel_()) {
     return;
