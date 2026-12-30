@@ -427,7 +427,10 @@ async def test_component_count_register_after_emit_raises() -> None:
     ch.CORE.component_ids.add("too_late")
     ch.CORE.add_job(ch.add_component_counts)
     ch.CORE.flush_tasks()
-    with pytest.raises(ValueError, match="after ESPHOME_COMPONENT_COUNT"):
+    with pytest.raises(
+        ValueError,
+        match=r"after ESPHOME_COMPONENT_COUNT was emitted \(by __main__\)",
+    ):
         await ch.register_component(_component_var("too_late"), {})
     assert "too_late" in ch.CORE.component_ids
 
