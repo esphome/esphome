@@ -39,6 +39,7 @@ homematicip:
     - id: homematicip_shutter
       number: 3
       model: bosch-shutter-control
+      slat_time: 1505ms
     - id: homematicip_thermostat
       number: 4
       model: bosch-thermostat-230v
