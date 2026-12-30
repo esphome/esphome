@@ -2,9 +2,8 @@
 """List the Wi-Fi driver libraries of a new ESP-IDF version, so that its settings table is read from flash.
 
 The table saves more than 4 kB of RAM, but a driver that writes to it would crash. This compares the driver's settings
-code with the newest version that is already listed. Only when nothing but the function that makes the table changed, on
-every chip, does it add the version. In every other case, errors included, it changes nothing and the new version keeps
-the table in RAM.
+code with the newest version that is already listed. Only when nothing changed, on every chip, does it add the version.
+In every other case, errors included, it changes nothing and the new version keeps the table in RAM.
 
 Usage: script/check_esp32_wifi_libraries.py 6.1.2
 """
@@ -54,6 +53,8 @@ LABEL_PLACE = re.compile(r"<(\.L\d+)>:$")
 NUMBER = re.compile(r"-?\b(0x[\da-f]+|\d+)\b")
 # What a name for a variable in the code stands for
 ANCHOR = re.compile(r"^.*\.LANCHOR\d+$", re.MULTILINE)
+# A name that other files can use for the table or for a function that fills it
+EXPORTED = re.compile(r"^\w+ [^l].*wifi_nvs_cfg\S*\t.* (\S+)$", re.MULTILINE)
 TABLE_POINTER = re.compile(r"\.bss\.g_wifi_nvs_cfg +00000004 ")
 
 
@@ -79,31 +80,39 @@ def read_sections(dump: str) -> dict[str, list[str]]:
     }
 
 
+def table_names(symbols: str) -> set[str]:
+    """Return the names under which other files can use the table; symbols is what objdump prints for them."""
+    return {"wifi_nvs_cfg", *EXPORTED.findall(symbols)}
+
+
 def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
     """Return the settings code and its data by section; raise if another file uses the table.
 
     dump runs objdump on the library with the given options.
     """
     pointers = dump("-r")
-    if "wifi_nvs_cfg" in OBJECT.sub("", pointers):
+    # objdump leaves out some names unless asked
+    symbols = "".join(OBJECT.findall(dump("-t", "--special-syms")))
+    others = OBJECT.sub("", pointers)
+    if any(name in others for name in table_names(symbols)):
         raise ValueError("another file of the driver uses the table")
     sections = {
         name: plain(lines) for name, lines in read_sections(dump("-dr")).items()
     }
-    # It makes the table in RAM with the same few lines for each setting, before the driver is pointed at the flash.
-    # A new setting is no change here.
-    init = f".text.{INIT}"
-    sections[init] = sorted(
-        {NUMBER.sub("N", POINTER_PLACE.sub("", line)) for line in sections[init]}
-    )
-    # objdump leaves these names out unless asked
-    symbols = "".join(OBJECT.findall(dump("-t", "--special-syms")))
     sections["variables"] = sorted(ANCHOR.findall(symbols))
     for title, text in (("data", dump("-s")), ("pointers", pointers)):
         for name, lines in read_sections(text).items():
-            # The names of the settings and the constants of its function are part of the table
-            if not name.startswith((*NOT_DATA, f".rodata.{INIT}.", f".literal.{INIT}")):
+            if not name.startswith(NOT_DATA):
                 sections[f"{name} ({title})"] = lines
+    # One new setting moves most lines of the function that makes the table. A person gets its distinct lines, without
+    # numbers; the hash of all its code and data shows that something else in it changed.
+    init = f".text.{INIT}"
+    distinct = {NUMBER.sub("N", POINTER_PLACE.sub("", line)) for line in sections[init]}
+    digest = hashlib.sha256()
+    for name in [n for n in sections if INIT in n]:
+        digest.update("\n".join([name, *sections.pop(name), ""]).encode())
+    sections[init] = sorted(distinct)
+    sections[f"all of {INIT}"] = [digest.hexdigest()]
     return sections
 
 
@@ -147,6 +156,12 @@ def check_chip(old: Path, new: Path, target: str, listed: str | None) -> list[st
     # The linker fragment names this section, and its first word is replaced
     if not TABLE_POINTER.search("".join(OBJECT.findall(objdump(new_library, "-h")))):
         raise ValueError(f"{new_library} does not have the table pointer in its place")
+    # The other libraries of the driver are not compared, so they must not know the table
+    names = table_names("".join(OBJECT.findall(objdump(new_library, "-t"))))
+    for library in new_library.parent.glob("*.a"):
+        content = b"" if library == new_library else library.read_bytes()
+        if any(name.encode() in content for name in names):
+            raise ValueError(f"{library} uses the table")
     old_code = {}  # All code of a new chip is a change
     if listed is not None:
         if library_hash(old_library) != listed:
@@ -181,13 +196,14 @@ def check_version(version: cv.Version, reviewed: bool) -> bool:
     for changes, variants in chips.items():
         print(
             f"{', '.join(variants)}:",
-            *(changes or ["nothing changed outside the function that makes the table"]),
+            *(changes or ["nothing changed"]),
             sep="\n    ",
         )
     if any(chips) and not reviewed:
         print(
             f"\nNothing was written, ESP-IDF {version} keeps the table in RAM. Make sure that no changed line stores "
-            "to the table or passes it to a function that does, then run this again with --reviewed."
+            "to the table or passes it to a function that does, and that the function that makes the table still only fills "
+            "it, then run this again with --reviewed."
         )
         return False
     write_file_if_changed(

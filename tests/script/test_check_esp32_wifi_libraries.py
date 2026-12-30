@@ -45,6 +45,7 @@ XTENSA = {
     "jump": "beq\ta10, a11, 1c <wifi_nvs_set+0x1c>",
     "symbol": "R_XTENSA_SLOT0_OP\t.literal.wifi_nvs_load",
 }
+HASH_CHANGED = "+++ all of wifi_nvs_cfg_init"
 POINTER = ".bss.g_wifi_nvs_cfg 00000004  00000000"
 
 
@@ -153,8 +154,10 @@ def read(text: str) -> dict[str, list[str]]:
             "",
             id="renumbered-labels",
         ),
-        pytest.param({"init": "li\ta1,88\n" + ins("li\ta1,89")}, "", id="setting"),
-        pytest.param({"names": "6f706d6f64650000"}, "", id="setting-name"),
+        pytest.param(
+            {"init": "li\ta1,88\n" + ins("li\ta1,89")}, HASH_CHANGED, id="setting"
+        ),
+        pytest.param({"names": "6f706d6f64650000"}, HASH_CHANGED, id="setting-name"),
         pytest.param(
             {"jump": "beq\ta0,a1,1c <.L2>"}, "+beq\ta0,a1,<.L#1>", id="other-target"
         ),
@@ -193,7 +196,7 @@ def read(text: str) -> dict[str, list[str]]:
     ],
 )
 def test_compare(new: dict[str, str | tuple[str, str]], changed: str) -> None:
-    """Outside the function that makes the table, only places and the numbering of labels may differ."""
+    """Only places and the numbering of labels may differ."""
     changes = check.compare(read(dump()), read(dump(**new)))
     assert (changed in changes) if changed else not changes
 
@@ -208,7 +211,9 @@ def test_compare(new: dict[str, str | tuple[str, str]], changed: str) -> None:
             id="longer-number",
         ),
         pytest.param(
-            {"init": "movi.n\ta11, 88\n" + ins("movi.n\ta11, 89")}, "", id="setting"
+            {"init": "movi.n\ta11, 88\n" + ins("movi.n\ta11, 89")},
+            HASH_CHANGED,
+            id="setting",
         ),
         pytest.param({"count": "movi.n\ta8, 90"}, "+movi.n\ta8, 90", id="number"),
         pytest.param({"load": "l32i.n\ta8, a9, 4"}, "+l32i.n\ta8, a9, 4", id="offset"),
@@ -231,7 +236,7 @@ def test_compare(new: dict[str, str | tuple[str, str]], changed: str) -> None:
             "+00000004 R_XTENSA_32  wifi_nvs_write",
             id="pool-pointer",
         ),
-        pytest.param({"init_pool": "7d040000"}, "", id="init-pool"),
+        pytest.param({"init_pool": "7d040000"}, HASH_CHANGED, id="init-pool"),
         pytest.param(
             {"jump": "beq\ta10, a11, 20 <wifi_nvs_set+0x20>"},
             "+beq\ta10, a11, <wifi_nvs_set+0x20>",
@@ -251,13 +256,9 @@ def test_compare_xtensa(new: dict[str, str], changed: str) -> None:
 
 
 @pytest.mark.parametrize("kind", ["R_XTENSA_32", "R_RISCV_32"])
-@pytest.mark.parametrize(
-    ("function", "changed"), [("wifi_nvs_set", True), ("wifi_nvs_cfg_init", False)]
-)
-def test_pointer_moved_between_the_instructions(
-    kind: str, function: str, changed: bool
-) -> None:
-    """A pointer that moves is loaded by other code; the function that makes the table may do that."""
+@pytest.mark.parametrize("function", ["wifi_nvs_set", "wifi_nvs_cfg_init"])
+def test_pointer_moved_between_the_instructions(kind: str, function: str) -> None:
+    """A pointer that moves is loaded by other code."""
     old, new = (
         read(
             dump(XTENSA).replace(
@@ -267,7 +268,32 @@ def test_pointer_moved_between_the_instructions(
         )
         for place in ("0", "4")
     )
-    assert bool(check.compare(old, new)) is changed
+    assert check.compare(old, new)
+
+
+@pytest.mark.parametrize("target", ["1c <.L1>", "20 <.L2>"])
+def test_order_in_the_function_that_makes_the_table(target: str) -> None:
+    """The same lines in another order, or with another jump target, are a change."""
+    labels = "\n0000001c <.L1>:\n00000020 <.L2>:"
+    code = [ins("li\ta1,88"), ins("bnez\ta0,1c <.L1>"), ins("ret")]
+    old = dump(init="\n".join(code)[len(ins("")) :] + labels)
+    code[1] = ins(f"bnez\ta0,{target}")
+    new = dump(init="\n".join(reversed(code))[len(ins("")) :] + labels)
+    assert HASH_CHANGED in check.compare(read(old), read(new))
+
+
+def test_function_with_a_longer_name_is_compared() -> None:
+    """Only the names of its sections start the same."""
+    old, new = (
+        read(
+            dump(
+                extra="RELOCATION RECORDS FOR [.literal.wifi_nvs_cfg_init_by_mode]:\n"
+                f"00000000 R_XTENSA_32  {callback}"
+            )
+        )
+        for callback in ("wifi_nvs_check", "wifi_nvs_write")
+    )
+    assert check.compare(old, new)
 
 
 @pytest.mark.parametrize(
@@ -280,8 +306,13 @@ def test_pointer_moved_between_the_instructions(
         ),
         dump(other_callback="wifi_nvs_cfg_item_init"),
         dump(other_callback="g_wifi_nvs_cfg"),
+        dump(other_callback="wifi_settings").replace(
+            "SYMBOL TABLE:",
+            "SYMBOL TABLE:\n"
+            "00000000 g     O .bss.g_wifi_nvs_cfg\t00000004 .hidden wifi_settings",
+        ),
     ],
-    ids=["call", "callback", "table"],
+    ids=["call", "callback", "table", "other-name"],
 )
 def test_table_used_by_another_file(library: str) -> None:
     """That would write to the flash after the driver was pointed at it."""
@@ -341,9 +372,9 @@ def listed(output: Path) -> dict[str, dict[str, str]]:
     return names["CHECKED_LIBRARIES"]
 
 
-def test_version_with_more_settings_is_added(output: Path) -> None:
+def test_version_with_the_same_code_is_added(output: Path) -> None:
     """The new version is listed with its own hashes, next to the older one."""
-    replace_library(output, NEW, dump(names="6f706d6f64650000"))
+    replace_library(output, NEW, dump(jump="beq\ta0,a1,2c <.L1>"))
     assert check.check_version(cv.Version.parse(NEW), reviewed=False)
     assert listed(output) == {
         **check.CHECKED_LIBRARIES,
@@ -358,10 +389,7 @@ def test_changed_code_needs_a_review(
     replace_library(output, NEW, dump(load="sw\ta5,0(a4)"))
     assert not check.check_version(cv.Version.parse(NEW), reviewed=False)
     assert output.read_text(encoding="utf-8") == UNTOUCHED
-    assert (
-        "ESP32:\n    nothing changed outside the function that makes the table\nESP32C3:\n    --- "
-        in capsys.readouterr().out
-    )
+    assert "ESP32:\n    nothing changed\nESP32C3:\n    --- " in capsys.readouterr().out
     assert check.check_version(cv.Version.parse(NEW), reviewed=True)
     assert set(listed(output)) == {OLD, NEW}
 
@@ -417,6 +445,26 @@ def test_unsafe_library_is_never_added(
 def test_library_without_the_settings_code() -> None:
     with pytest.raises(KeyError):
         read("")
+
+
+@pytest.mark.parametrize("name", ["wifi_nvs_cfg_item_init", "wifi_settings"])
+def test_table_used_by_another_library(output: Path, name: str) -> None:
+    """The driver has more libraries, which are not compared."""
+    replace_library(
+        output,
+        NEW,
+        dump().replace(
+            "SYMBOL TABLE:",
+            "SYMBOL TABLE:\n00000000  w    O .bss.g_wifi_nvs_cfg\t00000004 wifi_settings",
+        ),
+    )
+    library = check.library_path(output.parent / NEW, "esp32c3").with_name("libpp.a")
+    library.write_bytes(b"\x7fELF\0wifi_start\0")
+    assert check.check_chip(output.parent / NEW, output.parent / NEW, "esp32c3", None)
+    library.write_bytes(b"\x7fELF\0" + name.encode() + b"\0")
+    with pytest.raises(ValueError, match="libpp.a uses the table"):
+        check.check_version(cv.Version.parse(NEW), reviewed=True)
+    assert output.read_text(encoding="utf-8") == UNTOUCHED
 
 
 def test_table_that_cannot_be_made_is_never_added(
