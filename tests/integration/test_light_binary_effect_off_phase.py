@@ -120,18 +120,20 @@ async def test_light_binary_effect_off_phase(
         )
 
         # A plain turn-on resumes the effect, but not one that names a color mode, as Home Assistant's does
-        for color_mode, effect in (
+        # Values that the light doesn't support make no difference
+        for values, effect in (
             ({}, "Fast Strobe"),
+            ({"rgb": (1.0, 0.0, 0.0)}, "Fast Strobe"),
+            ({"transition_length": 1.0}, "Fast Strobe"),
             ({"color_mode": ColorMode.ON_OFF}, "None"),
+            ({"color_mode": ColorMode.ON_OFF, "rgb": (1.0, 0.0, 0.0)}, "None"),
         ):
             await send_and_wait(
                 client, sub, light.key, state=True, effect="Fast Strobe"
             )
             await send_and_wait(client, sub, light.key, state=False)
-            state = await send_and_wait(
-                client, sub, light.key, state=True, **color_mode
-            )
-            assert state.effect == effect
+            state = await send_and_wait(client, sub, light.key, state=True, **values)
+            assert state.effect == effect, values
 
 
 @pytest.mark.shared_yaml("light_binary_only")
