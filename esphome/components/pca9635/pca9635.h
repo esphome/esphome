@@ -19,7 +19,6 @@ class PCA9635Component final : public Component, public i2c::I2CDevice {
   /// Requested duty values (0..255) and the values last successfully written to the chip.
   uint8_t pwm_values_[16] = {0};
   uint8_t pwm_written_[16] = {0};
-  bool update_{false};
 };
 
 }  // namespace esphome::pca9635

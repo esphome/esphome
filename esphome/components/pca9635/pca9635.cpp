@@ -17,8 +17,8 @@ static constexpr uint8_t PCA9635_MODE1_NORMAL = 0x00;
 static constexpr uint8_t PCA9635_MODE2_TOTEM_POLE = 0x04;
 // LEDOUT: LDRx = 10 for every channel -> individual PWM control through PWMx.
 static constexpr uint8_t PCA9635_LEDOUT_PWM = 0xAA;
-// Top bits of the register address enable auto-increment: 0x80 starts at PWM0 and wraps
-// through all 16 PWM registers (PWM0..PWM15) in one transfer.
+// Top bits of the register address enable auto-increment. 0x80 increments through all registers, and
+// exactly 16 bytes starting at PWM0 stay within PWM0..PWM15.
 static constexpr uint8_t PCA9635_PWM_AUTOINC = 0x80 | PCA9635_REGISTER_PWM0;
 
 void PCA9635Component::setup() {
@@ -33,10 +33,9 @@ void PCA9635Component::setup() {
                          LOG_STR("PCA9635: MODE2 write failed")))
     return;
 
-  // Clear all PWM registers before enabling the outputs. The chip keeps its registers over an
+  // Write the cache (all zero at setup) before enabling the outputs. The chip keeps its registers over an
   // MCU-only reset, so without this a channel could stay on while the cache believes it is 0.
-  static constexpr uint8_t ZERO_PWM[16] = {};
-  if (!this->setup_check(this->write_bytes(PCA9635_PWM_AUTOINC, ZERO_PWM, sizeof(ZERO_PWM)),
+  if (!this->setup_check(this->write_bytes(PCA9635_PWM_AUTOINC, this->pwm_written_, sizeof(this->pwm_written_)),
                          LOG_STR("PCA9635: PWM clear failed")))
     return;
 
@@ -52,9 +51,6 @@ void PCA9635Component::dump_config() {
 }
 
 void PCA9635Component::loop() {
-  if (!this->update_ || this->is_failed())
-    return;
-
   for (uint8_t channel = 0; channel < 16; channel++) {
     if (this->pwm_values_[channel] == this->pwm_written_[channel])
       continue;
@@ -65,7 +61,7 @@ void PCA9635Component::loop() {
   }
 
   this->status_clear_warning();
-  this->update_ = false;
+  this->disable_loop();
 }
 
 void PCA9635Component::write_channel(uint8_t channel, float state) {
@@ -76,7 +72,7 @@ void PCA9635Component::write_channel(uint8_t channel, float state) {
   if (this->pwm_values_[channel] == value)
     return;
   this->pwm_values_[channel] = value;
-  this->update_ = true;
+  this->enable_loop();
 }
 
 }  // namespace esphome::pca9635

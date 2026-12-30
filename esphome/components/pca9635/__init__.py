@@ -4,7 +4,6 @@ import esphome.config_validation as cv
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["i2c"]
-DOMAIN = "pca9635"
 MULTI_CONF = True
 CODEOWNERS = ["@mrangics"]
 
