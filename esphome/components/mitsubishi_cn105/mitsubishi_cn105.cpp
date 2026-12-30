@@ -86,8 +86,7 @@ bool MitsubishiCN105::request_installer_operation_() {
 }
 
 optional<uint8_t> MitsubishiCN105::installer_setting(uint8_t code) const {
-  if (this->installer_result_ != InstallerResult::INSTALLER_RESULT_READ &&
-      this->installer_result_ != InstallerResult::INSTALLER_RESULT_VERIFIED)
+  if (!this->installer_pages_valid_ || this->installer_result_ == InstallerResult::INSTALLER_RESULT_PENDING)
     return nullopt;
   const uint8_t offset = find_installer_setting(this->installer_pages_, code);
   if (offset == 0)
@@ -177,7 +176,7 @@ bool MitsubishiCN105::update() {
         if (!this->installer_verify_ && climate_command_pending) {
           ESP_LOGW(TAG, "Installer operation cancelled: climate command pending");
           if (this->installer_pages_valid_)
-            this->installer_result_ = InstallerResult::INSTALLER_RESULT_READ;
+            this->installer_result_ = InstallerResult::INSTALLER_RESULT_REFUSED;
           this->finish_installer_operation_();
           return false;
         }
@@ -211,7 +210,7 @@ bool MitsubishiCN105::update() {
         ESP_LOGW(TAG,
                  "Installer write refused: missing or duplicate function, incomplete read, or pending climate command");
         if (pages_valid)
-          this->installer_result_ = InstallerResult::INSTALLER_RESULT_READ;
+          this->installer_result_ = InstallerResult::INSTALLER_RESULT_REFUSED;
         this->finish_installer_operation_();
         return false;
       }
@@ -628,6 +627,12 @@ bool MitsubishiCN105::process_rx_packet_(uint8_t type, const uint8_t *payload, s
           return false;
         }
       }
+      // A later acknowledged climate write can supersede a failed restoration. A remote
+      // temperature ACK or a partial restore ACK does not confirm recovery.
+      if (this->state_ == State::APPLYING_SETTINGS && this->installer_recovery_write_ && len == REQUEST_PAYLOAD_LEN &&
+          payload[0] == 0) {
+        this->installer_restore_failed_ = false;
+      }
 #endif
       this->set_state_(State::SETTINGS_APPLIED);
       return false;
@@ -840,7 +845,12 @@ void MitsubishiCN105::apply_settings_() {
   this->update_run_direction_(this->status_.operating);
 
   // Apply all other pending settings first; handle REMOTE_TEMPERATURE last
-  if (payload[0] == 0 && this->pending_updates_.contains_only(Property::Temperature::Remote::ID)) {
+  const bool remote_only = payload[0] == 0 && this->pending_updates_.contains_only(Property::Temperature::Remote::ID);
+#ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
+  this->installer_recovery_write_ =
+      this->installer_restore_failed_ && this->installer_restore_attempt_ == 0 && !remote_only;
+#endif
+  if (remote_only) {
     encoder.encode_remote_temperature(this->remote_temperature_half_deg_);
   } else {
     encoder.encode_settings(this->status_);

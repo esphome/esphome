@@ -328,7 +328,7 @@ TEST_P(MitsubishiCN105InstallerWriteTests, FreshReadModifyWriteAndVerify) {
   const bool refused =
       param.fault == InstallerFault::INSTALLER_FAULT_ABSENT || param.fault == InstallerFault::INSTALLER_FAULT_DUPLICATE;
   if (refused) {
-    EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_READ);
+    EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_REFUSED);
     EXPECT_TRUE(ctx.uart.tx.empty());
     EXPECT_EQ(send_deferred_status_request(ctx, 114), 0x02);
     return;

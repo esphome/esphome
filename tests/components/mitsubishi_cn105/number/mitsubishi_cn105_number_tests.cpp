@@ -327,7 +327,8 @@ TEST_F(MitsubishiCN105InstallerNumberTests, OptInRecoveryCannotWriteAFunctionMis
   auto fresh = INSTALLER_PAGES;
   fresh[1][11] = 0;  // Previously discovered function is now absent.
   this->pages_(fresh);
-  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_READ);
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_REFUSED);
+  EXPECT_TRUE(this->hub_.status_has_warning());
   EXPECT_TRUE(this->uart_.tx.empty());
   this->finish_();
 }
@@ -343,13 +344,45 @@ TEST_F(MitsubishiCN105InstallerNumberTests, CancelledWriteRetainsPreviouslyReadV
   push_installer_page(this->uart_, fresh[0]);
   this->tick_();
   this->tick_();
-  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_READ);
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_REFUSED);
   EXPECT_EQ(this->setting_.state, 2);
   EXPECT_EQ(this->zero_.state, 0);
+  EXPECT_TRUE(this->hub_.status_has_warning());
   EXPECT_TRUE(this->uart_.tx.empty());
   this->finish_();
   this->tick_();
   this->expect_request_(0x01, 0x41);
+}
+
+TEST_F(MitsubishiCN105InstallerNumberTests, ClimateWriteAcknowledgementClearsRestoreWarning) {
+  this->connect_();
+  this->start_installer_read_();
+  this->pages_();
+  this->finish_(false);
+  this->tick_();
+  this->expect_request_(0x01, 0x41);
+  push_frame(this->uart_, std::array<uint8_t, 21>{0xFC, 0x61, 1, 0x30, 0x10, 0x01});
+  this->tick_();
+  ASSERT_TRUE(this->hub_.status_has_warning());
+  this->tick_();
+  this->expect_request_(0x02);
+  push_settings_response(this->uart_, false, RAW_MODE_HEAT);
+  this->tick_();
+
+  this->hub_.set_remote_temperature(23);
+  this->tick_();
+  this->expect_request_(0x07, 0x41);
+  push_write_settings_response(this->uart_);
+  this->tick_();
+  EXPECT_TRUE(this->hub_.status_has_warning());
+
+  this->hub_.set_power(true);
+  this->tick_();
+  this->expect_request_(0x01, 0x41);
+  push_write_settings_response(this->uart_);
+  this->tick_();
+  EXPECT_FALSE(this->hub_.status_has_warning());
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_READ);
 }
 
 TEST_F(MitsubishiCN105InstallerNumberTests, NonzeroWriteResponseStartsReadbackWithoutWaitingOrRetrying) {

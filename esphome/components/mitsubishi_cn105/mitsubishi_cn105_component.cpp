@@ -65,7 +65,8 @@ void MitsubishiCN105Component::update_installer_numbers_() {
     this->installer_discovery_request_ms_ = get_loop_time_ms();
   }
   const auto result = this->hp_.installer_result();
-  const bool warn = result == Result::INSTALLER_RESULT_FAILED || this->hp_.installer_restore_failed();
+  const bool warn = result == Result::INSTALLER_RESULT_FAILED || result == Result::INSTALLER_RESULT_REFUSED ||
+                    this->hp_.installer_restore_failed();
   if (warn && !this->status_has_warning()) {
     this->status_set_warning();
   } else if (!warn && result != Result::INSTALLER_RESULT_PENDING && this->status_has_warning()) {
@@ -74,12 +75,12 @@ void MitsubishiCN105Component::update_installer_numbers_() {
   if (result == this->last_installer_result_)
     return;
   this->last_installer_result_ = result;
-  if (result == Result::INSTALLER_RESULT_READ || result == Result::INSTALLER_RESULT_VERIFIED)
+  const bool has_pages = result == Result::INSTALLER_RESULT_READ || result == Result::INSTALLER_RESULT_VERIFIED ||
+                         result == Result::INSTALLER_RESULT_REFUSED;
+  if (has_pages)
     this->installer_discovery_attempts_ = INSTALLER_DISCOVERY_MAX_ATTEMPTS;
-  if (result == Result::INSTALLER_RESULT_READ || result == Result::INSTALLER_RESULT_VERIFIED ||
-      result == Result::INSTALLER_RESULT_FAILED) {
+  if (has_pages || result == Result::INSTALLER_RESULT_FAILED)
     this->installer_publisher_();
-  }
 }
 #endif
 

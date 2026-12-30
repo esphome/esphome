@@ -145,6 +145,7 @@ class MitsubishiCN105 {
     INSTALLER_RESULT_PENDING,
     INSTALLER_RESULT_READ,
     INSTALLER_RESULT_VERIFIED,
+    INSTALLER_RESULT_REFUSED,
     INSTALLER_RESULT_FAILED
   };
   InstallerResult installer_result() const { return this->installer_result_; }
@@ -273,6 +274,7 @@ class MitsubishiCN105 {
   uint8_t installer_restore_attempt_{0};
   bool installer_restore_pending_ : 1 {false};
   bool installer_restore_failed_ : 1 {false};
+  bool installer_recovery_write_ : 1 {false};
   bool installer_pages_valid_ : 1 {false};
   bool installer_read_received_ : 1 {false};  // Also used for the write acknowledgement.
   bool installer_verify_ : 1 {false};
