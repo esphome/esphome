@@ -12,9 +12,9 @@
 #include <cinttypes>
 #include "esp_event.h"
 #include <esp_task.h>
-#if USE_NETWORK_IPV6
 #include <esp_netif_net_stack.h>
 #include <lwip/netif.h>
+#if USE_NETWORK_IPV6
 #if !USE_NETWORK_IPV4
 #include <lwip/dhcp6.h>
 #endif
@@ -73,8 +73,6 @@
 #endif
 
 #ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
-#include <esp_netif_net_stack.h>
-#include <lwip/netif.h>
 #include <lwip/prot/tcp.h>
 #include <lwip/tcp.h>
 #include "ethernet_lwip_hooks.h"
