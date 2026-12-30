@@ -77,6 +77,7 @@ class SX126x final : public Component {
   void set_preamble_size(uint16_t preamble_size) { this->requested_profile_.preamble_size = preamble_size; }
   void set_rst_pin(GPIOPin *rst_pin) { this->radio_.set_rst_pin(rst_pin); }
   void set_rx_start(bool rx_start) { this->requested_profile_.rx_start = rx_start; }
+  void set_rx_boosted_gain(bool rx_boosted_gain) { this->requested_profile_.rx_boosted_gain = rx_boosted_gain; }
   void set_rf_switch(bool rf_switch) { this->requested_profile_.rf_switch = rf_switch; }
   void set_shaping(uint8_t shaping) { this->requested_profile_.shaping = shaping; }
   void set_spreading_factor(uint8_t spreading_factor) { this->requested_profile_.spreading_factor = spreading_factor; }

@@ -20,11 +20,7 @@ class VBusLogCapture {
   VBusLogCapture() {
     this->logger_.pre_setup();
     this->logger_.set_log_level(ESPHOME_LOG_LEVEL_INFO);
-    this->logger_.add_log_callback(this,
-                                   [](void *instance, uint8_t level, const char *, const char *message, size_t length) {
-                                     if (level == ESPHOME_LOG_LEVEL_WARN)
-                                       static_cast<VBusLogCapture *>(instance)->messages_.emplace_back(message, length);
-                                   });
+    this->logger_.add_log_callback(bind_method<&VBusLogCapture::on_log_>(this));
   }
   ~VBusLogCapture() { logger::global_logger = this->previous_; }
   size_t count(const char *text) const {
@@ -33,6 +29,11 @@ class VBusLogCapture {
   }
 
  protected:
+  void on_log_(uint8_t level, const char *, const char *message, size_t length) {
+    if (level == ESPHOME_LOG_LEVEL_WARN)
+      this->messages_.emplace_back(message, length);
+  }
+
   logger::Logger logger_{0};
   logger::Logger *previous_{logger::global_logger};
   std::vector<std::string> messages_;

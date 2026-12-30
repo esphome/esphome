@@ -68,6 +68,7 @@ struct RadioProfile {
   bool crc_inverted{false};
   bool whitening_enable{false};
   bool rx_start{false};
+  bool rx_boosted_gain{false};
   bool rf_switch{false};
   std::array<uint8_t, 8> sync_value{};
   uint8_t sync_size{0};

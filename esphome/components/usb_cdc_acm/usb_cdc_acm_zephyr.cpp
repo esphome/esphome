@@ -242,6 +242,8 @@ size_t USBCDCACMInstance::available_for_write() {
   return ring_buf_space_get(&this->tx_ringbuf_);
 }
 
+bool USBCDCACMInstance::is_connected() { return this->dtr_; }
+
 void USBCDCACMInstance::write_array(const uint8_t *data, size_t len) {
   if (!device_is_ready(this->uart_dev_)) {
     return;

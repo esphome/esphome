@@ -233,11 +233,13 @@ void SX126x::dump_config() {
                 "  PA Ramp: %" PRIu16 " us\n"
                 "  Payload Length: %" PRIu8 "\n"
                 "  CRC Enable: %s\n"
-                "  Rx Start: %s",
+                "  Rx Start: %s\n"
+                "  Rx Boosted Gain: %s",
                 this->version_, this->requested_profile_.frequency,
                 SX126xCommands::bandwidth_hz(this->requested_profile_.bandwidth), this->requested_profile_.pa_power,
                 SX126xCommands::ramp_us(this->requested_profile_.pa_ramp), this->requested_profile_.payload_length,
-                TRUEFALSE(this->requested_profile_.crc_enable), TRUEFALSE(this->requested_profile_.rx_start));
+                TRUEFALSE(this->requested_profile_.crc_enable), TRUEFALSE(this->requested_profile_.rx_start),
+                TRUEFALSE(this->requested_profile_.rx_boosted_gain));
   if (this->requested_profile_.modulation == PACKET_TYPE_GFSK) {
     const char *shaping = "NONE";
     if (this->requested_profile_.shaping == GAUSSIAN_BT_0_3) {

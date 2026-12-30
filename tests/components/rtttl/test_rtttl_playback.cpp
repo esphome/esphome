@@ -2,10 +2,12 @@
 #include <gtest/gtest.h>
 
 #include "rtttl_with_speaker.h"
-// Same Speaker layout as the speaker tests, which share the test binary
+// Same Rtttl layout in every test file, which share the test binary
 #define USE_ESP32
 #define USE_SPEAKER
-// The tests' only build of rtttl.cpp, from the component folder, with speaker support
+#define USE_OUTPUT
+#define USE_RTTTL_FINISHED_PLAYBACK_CALLBACK
+// The tests' only build of rtttl.cpp, from the component folder, with speaker and output support
 // NOLINTNEXTLINE(bugprone-suspicious-include)
 #include "rtttl.cpp"
 
@@ -122,6 +124,53 @@ TEST(RtttlSpeaker, RestartsASpeakerThatStopsBeforeTheFirstWrite) {
   player.loop();
   EXPECT_GT(speaker.written, 0u);
   EXPECT_TRUE(player.is_playing());
+}
+
+class RtttlFakeOutput : public output::FloatOutput {
+ public:
+  void write_state(float state) override { this->level = state; }
+  float level{0.0f};
+};
+
+// No notes, so the first loop() after the 1 ms start delay finishes the song
+static const char EMPTY_SONG[] = "empty:d=4,o=5,b=100:";
+
+// Every finished playback starts SONG again, as an on_finished_playback automation that calls play() does
+class RtttlOutputReplay : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    this->player.set_output(&this->output);
+    this->player.add_on_finished_playback_callback([this]() {
+      this->finished++;
+      this->player.play(StaticSong{SONG});
+    });
+  }
+  // The replayed song reaches its first note instead of finishing again
+  void expect_replay_plays() {
+    EXPECT_EQ(this->finished, 1);
+    EXPECT_TRUE(this->player.is_playing());
+    delay(2);
+    this->player.loop();
+    EXPECT_EQ(this->finished, 1);
+    EXPECT_GT(this->output.level, 0.0f);
+  }
+
+  RtttlFakeOutput output;
+  Rtttl player;
+  int finished{0};
+};
+
+TEST_F(RtttlOutputReplay, AfterTheSongFinishes) {
+  this->player.play(StaticSong{EMPTY_SONG});
+  delay(2);
+  this->player.loop();
+  this->expect_replay_plays();
+}
+
+TEST_F(RtttlOutputReplay, AfterStop) {
+  this->player.play(StaticSong{SONG});
+  this->player.stop();
+  this->expect_replay_plays();
 }
 
 }  // namespace esphome::rtttl::testing

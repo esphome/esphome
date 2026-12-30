@@ -38,8 +38,9 @@ void ThermostatClimate::setup() {
     this->current_humidity = this->humidity_sensor_->state;
   }
 
-  auto use_default_preset = true;
+  [[maybe_unused]] bool use_default_preset = true;
 
+#ifdef USE_CLIMATE_PREFERENCES
   if (this->on_boot_restore_from_ == thermostat::OnBootRestoreFrom::MEMORY) {
     // restore all climate data, if possible
     auto restore = this->restore_state_();
@@ -48,7 +49,9 @@ void ThermostatClimate::setup() {
       restore->to_call(this).perform();
     }
   }
+#endif
 
+#ifdef USE_THERMOSTAT_PRESETS
   // Either we failed to restore state or the user has requested we always apply the default preset
   if (use_default_preset) {
     if (this->default_preset_ != climate::ClimatePreset::CLIMATE_PRESET_NONE) {
@@ -57,6 +60,7 @@ void ThermostatClimate::setup() {
       this->change_custom_preset_(this->default_custom_preset_);
     }
   }
+#endif
 
   // refresh the climate action based on the restored settings, we'll publish_state() later
   this->switch_to_action_(this->compute_action_(), false);
@@ -90,8 +94,12 @@ void ThermostatClimate::refresh() {
   this->switch_to_fan_mode_(this->fan_mode.value_or(climate::CLIMATE_FAN_ON), false);
   this->switch_to_swing_mode_(this->swing_mode, false);
   this->switch_to_humidity_control_action_(this->compute_humidity_control_action_());
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
   this->check_humidity_change_trigger_();
+#endif
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
   this->check_temperature_change_trigger_();
+#endif
   this->publish_state();
 }
 
@@ -212,6 +220,7 @@ void ThermostatClimate::validate_target_humidity() {
 void ThermostatClimate::control(const climate::ClimateCall &call) {
   bool target_temperature_high_changed = false;
 
+#ifdef USE_THERMOSTAT_PRESETS
   auto preset = call.get_preset();
   if (preset.has_value()) {
     // setup_complete_ blocks modifying/resetting the temps immediately after boot
@@ -230,6 +239,7 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
       this->set_custom_preset_(call.get_custom_preset());
     }
   }
+#endif
 
   auto mode = call.get_mode();
   if (mode.has_value()) {
@@ -329,9 +339,11 @@ climate::ClimateTraits ThermostatClimate::traits() {
   if (this->supports_swing_mode_vertical_)
     traits.add_supported_swing_mode(climate::CLIMATE_SWING_VERTICAL);
 
+#ifdef USE_THERMOSTAT_PRESETS
   for (uint8_t i = 0; i < this->preset_count_; i++) {
     traits.add_supported_preset(this->preset_entry_(i).preset);
   }
+#endif
 
   // Custom presets are stored on Climate base class and wired via get_traits()
 
@@ -500,7 +512,7 @@ void ThermostatClimate::switch_to_action_(climate::ClimateAction action, bool pu
   }
 
   bool action_ready = false;
-  Trigger<> *trig = &this->idle_action_trigger_, *trig_fan = nullptr;
+  TriggerTarget<> *trig = &this->idle_action_trigger_, *trig_fan = nullptr;
   switch (action) {
     case climate::CLIMATE_ACTION_OFF:
     case climate::CLIMATE_ACTION_IDLE:
@@ -631,29 +643,23 @@ void ThermostatClimate::switch_to_supplemental_action_(climate::ClimateAction ac
 }
 
 void ThermostatClimate::trigger_supplemental_action_() {
-  Trigger<> *trig = nullptr;
-
   switch (this->supplemental_action_) {
     case climate::CLIMATE_ACTION_COOLING:
       if (!this->timer_active_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME)) {
         this->start_timer_(thermostat::THERMOSTAT_TIMER_COOLING_MAX_RUN_TIME);
       }
-      trig = &this->supplemental_cool_action_trigger_;
       ESP_LOGVV(TAG, "Calling supplemental COOLING action");
+      this->supplemental_cool_action_trigger_.trigger();
       break;
     case climate::CLIMATE_ACTION_HEATING:
       if (!this->timer_active_(thermostat::THERMOSTAT_TIMER_HEATING_MAX_RUN_TIME)) {
         this->start_timer_(thermostat::THERMOSTAT_TIMER_HEATING_MAX_RUN_TIME);
       }
-      trig = &this->supplemental_heat_action_trigger_;
       ESP_LOGVV(TAG, "Calling supplemental HEATING action");
+      this->supplemental_heat_action_trigger_.trigger();
       break;
     default:
       break;
-  }
-
-  if (trig != nullptr) {
-    trig->trigger();
   }
 }
 
@@ -664,7 +670,7 @@ void ThermostatClimate::switch_to_humidity_control_action_(HumidificationAction 
     return;
   }
 
-  Trigger<> *trig = &this->humidity_control_off_action_trigger_;
+  TriggerTarget<> *trig = &this->humidity_control_off_action_trigger_;
   switch (action) {
     case THERMOSTAT_HUMIDITY_CONTROL_ACTION_OFF:
       // trig = &this->humidity_control_off_action_trigger_;
@@ -705,7 +711,7 @@ void ThermostatClimate::switch_to_fan_mode_(climate::ClimateFanMode fan_mode, bo
     this->publish_state();
 
   if (this->fan_mode_ready_()) {
-    Trigger<> *trig = &this->fan_mode_auto_trigger_;
+    TriggerTarget<> *trig = &this->fan_mode_auto_trigger_;
     switch (fan_mode) {
       case climate::CLIMATE_FAN_ON:
         trig = &this->fan_mode_on_trigger_;
@@ -775,7 +781,7 @@ void ThermostatClimate::switch_to_mode_(climate::ClimateMode mode, bool publish_
     this->prev_mode_trigger_->stop_action();
     this->prev_mode_trigger_ = nullptr;
   }
-  Trigger<> *trig = &this->off_mode_trigger_;
+  TriggerTarget<> *trig = &this->off_mode_trigger_;
   switch (mode) {
     case climate::CLIMATE_MODE_AUTO:
       trig = &this->auto_mode_trigger_;
@@ -822,7 +828,7 @@ void ThermostatClimate::switch_to_swing_mode_(climate::ClimateSwingMode swing_mo
     this->prev_swing_mode_trigger_->stop_action();
     this->prev_swing_mode_trigger_ = nullptr;
   }
-  Trigger<> *trig = &this->swing_mode_off_trigger_;
+  TriggerTarget<> *trig = &this->swing_mode_off_trigger_;
   switch (swing_mode) {
     case climate::CLIMATE_SWING_BOTH:
       trig = &this->swing_mode_both_trigger_;
@@ -1014,6 +1020,7 @@ void ThermostatClimate::idle_on_timer_callback_() {
   this->switch_to_supplemental_action_(this->compute_supplemental_action_());
 }
 
+#ifdef USE_THERMOSTAT_HUMIDITY_CHANGE_TRIGGER
 void ThermostatClimate::check_humidity_change_trigger_() {
   if ((this->prev_target_humidity_ == this->target_humidity) && this->setup_complete_) {
     return;  // nothing changed, no reason to trigger
@@ -1021,11 +1028,12 @@ void ThermostatClimate::check_humidity_change_trigger_() {
     // save the new temperature so we can check it again later; the trigger will fire below
     this->prev_target_humidity_ = this->target_humidity;
   }
-  // trigger the action
-  Trigger<> *trig = &this->humidity_change_trigger_;
-  trig->trigger();
+  if (this->on_humidity_change_ != nullptr)
+    this->on_humidity_change_();
 }
+#endif
 
+#ifdef USE_THERMOSTAT_TEMPERATURE_CHANGE_TRIGGER
 void ThermostatClimate::check_temperature_change_trigger_() {
   if (this->supports_two_points_) {
     // setup_complete_ helps us ensure an action is called immediately after boot
@@ -1045,10 +1053,10 @@ void ThermostatClimate::check_temperature_change_trigger_() {
       this->prev_target_temperature_ = this->target_temperature;
     }
   }
-  // trigger the action
-  Trigger<> *trig = &this->temperature_change_trigger_;
-  trig->trigger();
+  if (this->on_temperature_change_ != nullptr)
+    this->on_temperature_change_();
 }
+#endif
 
 bool ThermostatClimate::cooling_required_() {
   auto temperature = this->supports_two_points_ ? this->target_temperature_high : this->target_temperature;
@@ -1160,6 +1168,9 @@ bool ThermostatClimate::humidification_required_() {
   return this->humidification_action == THERMOSTAT_HUMIDITY_CONTROL_ACTION_HUMIDIFY;
 }
 
+ThermostatClimate::ThermostatClimate() = default;
+
+#ifdef USE_THERMOSTAT_PRESETS
 void ThermostatClimate::dump_preset_config_(const char *preset_name, const ThermostatClimateTargetTempConfig &config) {
   if (this->supports_heat_) {
     ESP_LOGCONFIG(TAG, "      Default Target Temperature Low: %.1f°C",
@@ -1205,10 +1216,8 @@ void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
   if (config.has_value()) {
     ESP_LOGV(TAG, "Preset %s requested", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
     if (this->change_preset_internal_(*config) || (!this->preset.has_value()) || this->preset.value() != preset) {
-      // Fire preset changed trigger
-      Trigger<> *trig = &this->preset_change_trigger_;
       this->set_preset_(preset);
-      trig->trigger();
+      this->notify_preset_change_();
 
       this->refresh();
       ESP_LOGI(TAG, "Preset %s applied", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
@@ -1236,11 +1245,9 @@ void ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t 
     ESP_LOGV(TAG, "Custom preset %s requested", custom_preset);
     if (this->change_preset_internal_(*config) || !this->has_custom_preset() ||
         this->get_custom_preset() != custom_preset) {
-      // Fire preset changed trigger
-      Trigger<> *trig = &this->preset_change_trigger_;
       // Use the base class method which handles pointer lookup and preset reset internally
       this->set_custom_preset_(custom_preset);
-      trig->trigger();
+      this->notify_preset_change_();
 
       this->refresh();
       ESP_LOGI(TAG, "Custom preset %s applied", custom_preset);
@@ -1297,8 +1304,6 @@ bool ThermostatClimate::change_preset_internal_(const ThermostatClimateTargetTem
   return something_changed;
 }
 
-ThermostatClimate::ThermostatClimate() = default;
-
 void ThermostatClimate::set_default_preset(const char *custom_preset) {
   // Find the preset in custom_preset_config_ and store pointer from there
   for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
@@ -1311,6 +1316,7 @@ void ThermostatClimate::set_default_preset(const char *custom_preset) {
   // If not found, it will be caught during validation
   this->default_custom_preset_ = nullptr;
 }
+#endif
 
 void ThermostatClimate::set_timer_duration_in_sec_(ThermostatClimateTimerIndex timer_index, uint32_t time) {
   uint32_t new_duration_ms = 1000 * (time < this->min_timer_duration_ ? this->min_timer_duration_ : time);
@@ -1385,51 +1391,6 @@ void ThermostatClimate::set_supports_humidification(bool supports_humidification
   if (supports_humidification) {
     this->supports_dehumidification_ = false;
   }
-}
-
-Trigger<> *ThermostatClimate::get_cool_action_trigger() { return &this->cool_action_trigger_; }
-Trigger<> *ThermostatClimate::get_supplemental_cool_action_trigger() {
-  return &this->supplemental_cool_action_trigger_;
-}
-Trigger<> *ThermostatClimate::get_dry_action_trigger() { return &this->dry_action_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_only_action_trigger() { return &this->fan_only_action_trigger_; }
-Trigger<> *ThermostatClimate::get_heat_action_trigger() { return &this->heat_action_trigger_; }
-Trigger<> *ThermostatClimate::get_supplemental_heat_action_trigger() {
-  return &this->supplemental_heat_action_trigger_;
-}
-Trigger<> *ThermostatClimate::get_idle_action_trigger() { return &this->idle_action_trigger_; }
-Trigger<> *ThermostatClimate::get_auto_mode_trigger() { return &this->auto_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_cool_mode_trigger() { return &this->cool_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_dry_mode_trigger() { return &this->dry_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_only_mode_trigger() { return &this->fan_only_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_heat_mode_trigger() { return &this->heat_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_heat_cool_mode_trigger() { return &this->heat_cool_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_off_mode_trigger() { return &this->off_mode_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_on_trigger() { return &this->fan_mode_on_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_off_trigger() { return &this->fan_mode_off_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_auto_trigger() { return &this->fan_mode_auto_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_low_trigger() { return &this->fan_mode_low_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_medium_trigger() { return &this->fan_mode_medium_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_high_trigger() { return &this->fan_mode_high_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_middle_trigger() { return &this->fan_mode_middle_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_focus_trigger() { return &this->fan_mode_focus_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_diffuse_trigger() { return &this->fan_mode_diffuse_trigger_; }
-Trigger<> *ThermostatClimate::get_fan_mode_quiet_trigger() { return &this->fan_mode_quiet_trigger_; }
-Trigger<> *ThermostatClimate::get_swing_mode_both_trigger() { return &this->swing_mode_both_trigger_; }
-Trigger<> *ThermostatClimate::get_swing_mode_off_trigger() { return &this->swing_mode_off_trigger_; }
-Trigger<> *ThermostatClimate::get_swing_mode_horizontal_trigger() { return &this->swing_mode_horizontal_trigger_; }
-Trigger<> *ThermostatClimate::get_swing_mode_vertical_trigger() { return &this->swing_mode_vertical_trigger_; }
-Trigger<> *ThermostatClimate::get_humidity_change_trigger() { return &this->humidity_change_trigger_; }
-Trigger<> *ThermostatClimate::get_temperature_change_trigger() { return &this->temperature_change_trigger_; }
-Trigger<> *ThermostatClimate::get_preset_change_trigger() { return &this->preset_change_trigger_; }
-Trigger<> *ThermostatClimate::get_humidity_control_dehumidify_action_trigger() {
-  return &this->humidity_control_dehumidify_action_trigger_;
-}
-Trigger<> *ThermostatClimate::get_humidity_control_humidify_action_trigger() {
-  return &this->humidity_control_humidify_action_trigger_;
-}
-Trigger<> *ThermostatClimate::get_humidity_control_off_action_trigger() {
-  return &this->humidity_control_off_action_trigger_;
 }
 
 void ThermostatClimate::dump_config() {
@@ -1553,6 +1514,7 @@ void ThermostatClimate::dump_config() {
                 YESNO(this->supports_dehumidification_ || this->supports_humidification_),
                 YESNO(this->supports_dehumidification_), YESNO(this->supports_humidification_));
 
+#ifdef USE_THERMOSTAT_PRESETS
   if (this->preset_count_ > 0) {
     ESP_LOGCONFIG(TAG, "  Supported PRESETS:");
     for (uint8_t i = 0; i < this->preset_count_; i++) {
@@ -1576,6 +1538,7 @@ void ThermostatClimate::dump_config() {
       this->dump_preset_config_(preset_name, entry.config);
     }
   }
+#endif
 }
 
 }  // namespace esphome::thermostat

@@ -93,7 +93,9 @@ class RotaryEncoderSensor final : public sensor::Sensor, public Component {
   InternalGPIOPin *pin_a_;
   InternalGPIOPin *pin_b_;
   GPIOPin *pin_i_{nullptr};  /// Index pin, if this is not nullptr, the counter will reset to 0 once this pin is HIGH.
+#ifdef USE_ROTARY_ENCODER_PREFERENCES
   ESPPreferenceObject rtc_;
+#endif
   bool publish_initial_value_;
   RotaryEncoderRestoreMode restore_mode_{ROTARY_ENCODER_RESTORE_DEFAULT_ZERO};
 

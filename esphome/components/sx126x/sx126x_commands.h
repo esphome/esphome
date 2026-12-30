@@ -57,5 +57,6 @@ class SX126xCommands {
   static void encode_packet_params(const RadioProfile &profile, AppliedProfile &applied);
   SX126xSpiDevice spi_device_;
   bool receiving_{false};
+  bool rx_boosted_gain_{false};
 };
 }  // namespace esphome::sx126x
