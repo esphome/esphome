@@ -9,6 +9,7 @@ from esphome.core import CORE
 
 AES_WRAP = "-Wl,--wrap=rijndaelKeySetupEnc"
 CYW43_EVENT_WRAP = "-Wl,--wrap=cyw43_cb_process_async_event"
+CYW43_JOIN_WRAP = "-Wl,--wrap=cyw43_ll_wifi_join"
 
 
 @pytest.mark.parametrize(
@@ -25,6 +26,8 @@ CYW43_EVENT_WRAP = "-Wl,--wrap=cyw43_cb_process_async_event"
         (CYW43_EVENT_WRAP, "bare_rp2040.yaml", True),
         (CYW43_EVENT_WRAP, "ap_rp2040.yaml", True),
         (CYW43_EVENT_WRAP, "bare.yaml", False),
+        (CYW43_JOIN_WRAP, "bare_rp2040.yaml", True),
+        (CYW43_JOIN_WRAP, "bare.yaml", False),
     ],
 )
 def test_wrap_flag(

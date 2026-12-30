@@ -985,8 +985,10 @@ async def to_code(config):
             cg.add_define("USE_WIFI_AP_EXCLUSIVE")
 
     # wifi_component_pico_w.cpp takes the end of a join and the AP's stations from the driver's events
+    # and joins open networks without a key
     if CORE.is_rp2:
         cg.add_build_flag("-Wl,--wrap=cyw43_cb_process_async_event")
+        cg.add_build_flag("-Wl,--wrap=cyw43_ll_wifi_join")
 
     # ESP32: register the WiFi stack with the esp32 sdkconfig reconciler, which
     # drops SoftAP support / the LWIP DHCP server when AP mode is unused.
@@ -1299,6 +1301,11 @@ def force_power_save_off(reason: str) -> None:
     reasons: list[str] = CORE.data.setdefault(POWER_SAVE_OFF_REASONS_KEY, [])
     if reason not in reasons:
         reasons.append(reason)
+
+
+def request_network_list_scan() -> None:
+    """Compile in WiFiComponent::start_network_list_scan(), a full scan while connected."""
+    cg.add_define("USE_WIFI_NETWORK_LIST_SCAN")
 
 
 def request_long_range() -> None:

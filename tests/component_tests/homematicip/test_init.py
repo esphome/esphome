@@ -117,6 +117,28 @@ def test_only_a_thermostat_needs_its_settings(
         homematicip.CONFIG_SCHEMA({"network_key": KEY, "devices": devices})
 
 
+@pytest.mark.parametrize(
+    ("model", "slat_time", "match"),
+    [
+        (MODEL, "2s", "extra keys not allowed"),
+        # The two highest bits of the value are its unit
+        (SHUTTER_MODEL, "61s", "at most 60s"),
+    ],
+)
+def test_the_slats_need_a_shutter_control_and_not_too_long(
+    model: str, slat_time: str, match: str
+) -> None:
+    devices = [{"number": 1, "model": model, "slat_time": slat_time}]
+    with pytest.raises(cv.Invalid, match=match):
+        homematicip.CONFIG_SCHEMA({"network_key": KEY, "devices": devices})
+
+
+def test_a_shutter_has_no_slats_by_default() -> None:
+    devices = [{"number": 1, "model": SHUTTER_MODEL}]
+    config = homematicip.CONFIG_SCHEMA({"network_key": KEY, "devices": devices})
+    assert config["devices"][0]["slat_time"].total_milliseconds == 0
+
+
 def test_the_models_fit_the_device() -> None:
     """The C++ side keeps the type in 16 bits and has one bit for each of 16 channels."""
     for _, type_, channel in homematicip.MODELS.values():
@@ -461,17 +483,28 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
     assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.
     created = re.findall(r"new\((\w+)\) homematicip::Setting\(", test_main)
-    assert len(created) == len(set(created)) == 4
-    assert created[:2] == [heating, valve]
+    assert len(created) == len(set(created)) == 5
+    assert [name for name in created if "thermostat" in name][:2] == [heating, valve]
+
+
+def test_the_time_for_the_slats_reaches_the_shutter(test_main: str) -> None:
+    setting = "homematicip_shutter_slat_time_setting"
+    expected = (
+        f"new({setting}) homematicip::Setting(homematicip_shutter, 3, 1, 163, 2);",
+        f"{setting}->set_initial(151);",
+    )
+    assert [code for code in expected if code not in test_main] == []
 
 
 def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:
     channel = "(homematicip_light->state_channel() + 4)"
     assert f"homematicip_light->add_status_channel({channel});" in test_main
     assert (
-        f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in test_main
+        f"esphome__arg_status.find(9, {channel}), 26, 14, 2, false, 0.01f, 0)"
+        in test_main
     )
     assert (
-        f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in test_main
+        f"esphome__arg_status.find(9, {channel}), 68, 12, 0, true, 0.01f, 50)"
+        in test_main
     )
     assert "homematicip_light->set_contact_publisher(" in test_main

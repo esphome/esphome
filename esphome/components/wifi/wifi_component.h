@@ -651,6 +651,15 @@ class WiFiComponent final : public Component {
    */
   void force_roam_check();
 
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  /// Scan for every network in range while staying connected. Returns true while such a scan is wanted or
+  /// running, false when none can start now.
+  bool start_network_list_scan();
+  /// Whether that scan has ended; read get_scan_result(), then call end_network_list_scan() to free it.
+  bool is_network_list_ready() const { return this->network_list_scan_ && !this->is_roaming_scan_active(); }
+  void end_network_list_scan();
+#endif
+
 #ifdef USE_WIFI_CONNECT_TRIGGER
   void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
 #endif
@@ -977,6 +986,8 @@ class WiFiComponent final : public Component {
   // Post-connect roaming methods
   void check_roaming_(uint32_t now);
   void process_roaming_scan_();
+  /// Start a scan without leaving the network; the roaming state is SCANNING until it ends.
+  bool start_connected_scan_();
   void clear_roaming_state_();
 #ifdef USE_ESP32
   /// Redo post-connect bookkeeping after a driver-initiated roam (e.g. 802.11v BTM)
@@ -1269,6 +1280,9 @@ class WiFiComponent final : public Component {
   bool got_ipv4_address_{false};
   bool full_scan_results_ : 1 {false};
   bool keep_scan_results_ : 1 {false};
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  bool network_list_scan_{false};
+#endif
   bool portal_needs_scan_{false};  // No scan has started, or ended with results, since the portal opened
   bool skip_cooldown_next_cycle_{false};
   bool connected_{false};
