@@ -50,6 +50,11 @@ struct FakeDevice {
   virtual ~FakeDevice() = default;
   /// The flags and values of a status, without its number.
   virtual Bytes status() = 0;
+  /// The one that it sends when this channel is asked for.
+  virtual Bytes channel_status(uint8_t channel) {
+    EXPECT_EQ(channel, this->state_channel);
+    return this->status();
+  }
   /// Carries out a command. Returns the flags and values of the answer.
   virtual Bytes command(const Bytes &command) = 0;
   /// What it does by itself as time goes by.
@@ -163,7 +168,7 @@ struct Radio : public packet_interface::PacketInterface {
         for (FakeDevice *device : this->devices)
           device->receive(frame.packet, this->now);
       } else {
-        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {});
+        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {.rssi = -60});
       }
     }
   }
@@ -342,9 +347,10 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
     return;
   }
   if (is_status_request) {
-    ASSERT_EQ(payload, (Bytes{0xA1, number, this->state_channel}));
+    ASSERT_EQ(payload.size(), 3u);
   }
-  Bytes status = is_command ? this->command(Bytes(payload.begin() + 2, payload.end())) : this->status();
+  Bytes status =
+      is_command ? this->command(Bytes(payload.begin() + 2, payload.end())) : this->channel_status(payload[2]);
   if (is_command && this->only_confirms) {
     this->answer({0x02, number, 0}, now);
     return;

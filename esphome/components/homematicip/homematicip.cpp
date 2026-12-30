@@ -1,7 +1,9 @@
 #include "homematicip.h"
 
 #include <algorithm>
+#include <bit>
 #include <cinttypes>
+#include <cmath>
 #include <numeric>
 #include <utility>
 
@@ -164,10 +166,10 @@ void HomematicIP::setup() {
   this->preference_ = global_preferences->make_preference<uint32_t>(PREF_HASH ^ this->address_, true);
   if (this->preference_.load(&this->counter_limit_))
     this->counter_ = this->counter_limit_;
-  this->interface_->add_packet_interface_listener(
-      [this](const packet_interface::PacketBuffer &data, const packet_interface::PacketMetaData & /*meta_data*/) {
-        this->receive_(data.as_span());  // Final validation allows no layers, which would add other parts
-      });
+  this->interface_->add_packet_interface_listener([this](const packet_interface::PacketBuffer &data,
+                                                         const packet_interface::PacketMetaData &meta_data) {
+    this->receive_(data.as_span(), meta_data.rssi);  // Final validation allows no layers, which would add other parts
+  });
   for (Device *device : this->devices_) {
     for (Setting *setting = device->first_setting_(); setting != nullptr; setting = setting->next_)
       setting->setup_();
@@ -260,7 +262,11 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
     for (const uint8_t byte : device.command_)
       message.push_back(byte);
   } else {
-    message = {ANSWER_REQUESTED | TYPE_STATUS_REQUEST, ++device.sequence_, device.channel_};
+    message = {ANSWER_REQUESTED | TYPE_STATUS_REQUEST, ++device.sequence_,
+               static_cast<uint8_t>(std::countr_zero(device.unasked_channels_))};
+    device.unasked_channels_ &= device.unasked_channels_ - 1;  // Without the lowest bit
+    if (device.unasked_channels_ != 0)
+      device.requested_ |= static_cast<uint8_t>(Task::TASK_STATUS);
   }
   return this->seal_(device, Content::CONTENT_APPLICATION, message);
 }
@@ -313,7 +319,7 @@ bool HomematicIP::send_(const Frame &frame, Airtime &airtime) {
   return true;
 }
 
-void HomematicIP::receive_(std::span<const uint8_t> packet) {
+void HomematicIP::receive_(std::span<const uint8_t> packet, float rssi) {
   Frame frame;
   if (!frame.decode(packet))
     return;
@@ -328,7 +334,7 @@ void HomematicIP::receive_(std::span<const uint8_t> packet) {
   if (frame.is_acknowledgement()) {
     this->receive_acknowledgement_(**device, now);
   } else {
-    this->receive_from_device_(**device, frame, now);
+    this->receive_from_device_(**device, frame, rssi, now);
   }
 }
 
@@ -380,7 +386,7 @@ void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &requ
   this->pairing_reply_at_ = now + PAIRING_DELAY_MS;
 }
 
-void HomematicIP::receive_from_device_(Device &device, Frame &frame, uint32_t now) {
+void HomematicIP::receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now) {
   if (!frame.decrypt(this->network_key_))
     return;
   const uint32_t counter = frame.counter();
@@ -402,10 +408,10 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, uint32_t no
     ESP_LOGW(TAG, "No reply sent, as the airtime for replies is used up");
   }
   if (!repeated)
-    this->handle_message_(device, frame, now);
+    this->handle_message_(device, frame, rssi, now);
 }
 
-void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t now) {
+void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now) {
   const uint32_t counter = frame.counter();
   const auto payload = frame.payload();
   // A lower counter is that of a recording from an earlier pairing
@@ -437,6 +443,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, uint32_t n
   if (!device.verified_)
     return;
   device.counter_ = counter;
+  device.publish_contact_(rssi);
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
   if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2)
@@ -539,11 +546,18 @@ void HomematicIP::fail_exchange_() {
   }
   // Contact starts again when the device sends something, or with the next command. The rest is dropped.
   this->exchange_.device = nullptr;
+  if (this->exchange_.task == Task::TASK_STATUS)
+    device.requested_ &= ~static_cast<uint8_t>(Task::TASK_STATUS);  // Of its other channels
   device.failures_ = 0;
-  if (device.verified_ && device.pending_setting_() != nullptr)  // It only ignored a command
-    device.request_(Task::TASK_SETTING);
+  if (device.verified_) {  // It only ignored a command
+    device.requested_ |= this->exchange_.others;
+    if (device.pending_setting_() != nullptr)
+      device.request_(Task::TASK_SETTING);
+  }
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
+  if (!has_received)
+    device.publish_contact_(NAN);
   this->report_failure_(
       device, has_received ? LOG_STR("it did not carry out a request") : LOG_STR("no reply, or the channel was busy"));
 }
@@ -578,8 +592,10 @@ bool HomematicIP::start_exchange_(uint32_t now) {
       }
       continue;
     }
-    this->exchange_ = {.device = device, .frame = this->make_task_(*device, task), .at = now, .task = task};
-    this->exchange_.others = std::exchange(device->requested_, 0) & ~static_cast<uint8_t>(task);
+    const uint8_t others = std::exchange(device->requested_, 0) & ~static_cast<uint8_t>(task);
+    // Making the frame can request the task again
+    this->exchange_ = {
+        .device = device, .frame = this->make_task_(*device, task), .at = now, .task = task, .others = others};
     return true;
   }
   return false;

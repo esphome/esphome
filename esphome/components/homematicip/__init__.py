@@ -93,6 +93,13 @@ STATUS = STATUS_PUBLISHER.param("status")
 # Entities of a setting add a call that takes its value
 SETTING_PUBLISHER = cg.HubFunction("value", cg.void, [(cg.uint16, "value")])
 SETTING_VALUE = SETTING_PUBLISHER.param("value")
+CONTACT_PUBLISHER = cg.HubFunction(
+    "contact",
+    cg.void,
+    [(cg.float_, "rssi")],
+    define="USE_HOMEMATICIP_CONTACT_PUBLISHER",
+)
+RSSI = CONTACT_PUBLISHER.param("rssi")
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
 
 

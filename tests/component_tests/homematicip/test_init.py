@@ -12,7 +12,7 @@ import pytest
 from esphome import config_validation as cv
 from esphome.automation import ACTION_REGISTRY
 from esphome.components import homematicip
-from esphome.components.homematicip import climate, number, select, switch
+from esphome.components.homematicip import climate, number, select, sensor, switch
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
 from esphome.core import CORE, ID, Lambda
@@ -91,10 +91,10 @@ def test_only_a_thermostat_needs_its_settings(
 
 
 def test_the_models_fit_the_device() -> None:
-    """The C++ side keeps the type in 16 bits and the channel in 8."""
+    """The C++ side keeps the type in 16 bits and has one bit for each of 16 channels."""
     for _, type_, channel in homematicip.MODELS.values():
         assert 0 <= type_ <= 0xFFFF
-        assert 0 <= channel < 0xFF
+        assert 0 <= channel < 16 - sensor.METER_CHANNEL
 
 
 def test_a_plain_link_is_accepted(set_full_config: SetFullConfig) -> None:
@@ -228,6 +228,30 @@ def test_turning_on_for_some_time_needs_a_switch(
 
 
 @pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("energy", 28.3),
+        ("power", 36.47),
+        ("current", 0.167),
+        ("voltage", 224.0),
+        ("frequency", 49.98),
+    ],
+)
+def test_the_readings_fit_a_recorded_value(key: str, expected: float) -> None:
+    reading = sensor.READINGS[key]
+    value = int.from_bytes(bytes.fromhex("00011B0E3F00A78C0FFE"), "big")
+    number = value >> (80 - reading.first_bit - reading.bits) & (1 << reading.bits) - 1
+    if reading.is_signed and number >> reading.bits - 1:
+        number -= 1 << reading.bits
+    assert number * reading.step + reading.offset == pytest.approx(expected)
+
+
+def test_a_sensor_entry_needs_a_sensor() -> None:
+    with pytest.raises(cv.Invalid, match="at least one of"):
+        sensor.CONFIG_SCHEMA({"homematicip_device_id": "device"})
+
+
+@pytest.mark.parametrize(
     ("platform", "entity", "model"),
     [
         (climate, {}, MODEL),
@@ -325,3 +349,15 @@ def test_the_settings_reach_the_thermostat(main_cpp: str) -> None:
     created = re.findall(r"new\((\w+)\) homematicip::Setting\(", main_cpp)
     assert len(created) == len(set(created)) == 4
     assert created[:2] == [heating, valve]
+
+
+def test_the_sensors_get_the_meter_and_the_signal(main_cpp: str) -> None:
+    channel = "(homematicip_light->state_channel() + 4)"
+    assert f"homematicip_light->add_status_channel({channel});" in main_cpp
+    assert (
+        f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in main_cpp
+    )
+    assert (
+        f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in main_cpp
+    )
+    assert "homematicip_light->set_contact_publisher(" in main_cpp
