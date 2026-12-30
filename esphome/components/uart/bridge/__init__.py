@@ -33,8 +33,7 @@ def _final_validate(config: ConfigType) -> None:
         # longer batch gap and joins it to the next frame. The largest batch makes that rare.
         uart.request_rx_full_threshold(config[key], uart.MAX_RX_FULL_THRESHOLD)
         # The bridge does not read the protocol, so a reply could go to another client than the one that asked.
-        # A UART that passes on another one's bytes serves the clients of that one.
-        if uart.is_multi_client(_settings_source(config[key]) or config[key]):
+        if uart.is_multi_client(config[key]):
             raise cv.Invalid(
                 "A bridge cannot tell which client a reply is for; set this UART to serve one client.",
                 [key],

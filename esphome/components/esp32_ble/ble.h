@@ -32,8 +32,8 @@ namespace esphome::esp32_ble {
 
 // Set by esp32_ble/__init__.py
 static constexpr uint8_t MAX_BLE_QUEUE_SIZE = ESPHOME_ESP32_BLE_QUEUE_SIZE;
-#ifdef USE_ESP32_VARIANT_ESP32
-// The queue and pool slot arrays go to the 32-bit-only IRAM heap when it has room
+#if defined(USE_ESP32_VARIANT_ESP32) || defined(USE_PSRAM)
+// Queue and pool slot arrays: 32-bit-only IRAM (or DRAM) on the original ESP32, PSRAM on the other variants
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
 #else
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
@@ -248,6 +248,8 @@ class ESP32BLE final : public Component {
   template<typename... Args> friend void enqueue_ble_event(Args... args);
   // Out of line: the atomic add is a compare-and-swap loop on Xtensa, shared by every enqueue path
   static void count_dropped_event() __attribute__((noinline));
+  // An advertisement or notification that finds the queue at its bulk limit is dropped and counted
+  static bool bulk_event_dropped(size_t queued);
 
 #ifdef ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT
   StaticCallbackManager<ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT,
@@ -280,7 +282,9 @@ class ESP32BLE final : public Component {
   //  1. Prevents leaking a pool slot (the Nth allocate succeeds but push fails)
   //  2. Avoids needing release() on the producer path after a failed push(),
   //     preserving the SPSC contract on the pool's internal free list
-  esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE> ble_event_pool_;
+  // Up to 8 KB of events, in PSRAM when there is some; no interrupt touches them.
+  esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE, RAMAllocator<PooledBLEEvent>::NONE>
+      ble_event_pool_;
 
   // 4-byte aligned members
 #ifdef USE_ESP32_BLE_ADVERTISING

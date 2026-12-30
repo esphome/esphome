@@ -12,6 +12,10 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 
+#ifdef USE_OTA_PARTITIONS
+#include "esphome/components/ota/ota_backend_esp_idf.h"
+#endif
+
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
 #include "esphome/components/http_request/http_request.h"
 #include "esphome/components/json/json_util.h"
@@ -563,7 +567,13 @@ void Esp32HostedUpdate::perform(bool force) {
 #ifdef USE_OTA_ROLLBACK
   // Mark the host partition as valid before rebooting, in case the safe mode
   // timer hasn't expired yet.
+#ifdef USE_OTA_PARTITIONS
+  // After a partition table update it would mark the new boot slot
+  if (!ota::partitions_unloaded())
+    esp_ota_mark_app_valid_cancel_rollback();
+#else
   esp_ota_mark_app_valid_cancel_rollback();
+#endif
 #endif
 
   // Give the state publish time to reach the API clients, then restart both sides
