@@ -400,7 +400,8 @@ void ESP32BLETracker::start_scan_() {
   this->set_scanner_state_(ScannerState::STARTING);
   ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  // Any other restart keeps the scan part, so a scan that ends on its own still pauses on time.
+  // A start, stop, connect or pause end begins a new scan part; any other restart keeps it, so a scan that ends on
+  // its own still pauses on time.
   if (this->new_scan_part_) {
     this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
   } else if (static_cast<int32_t>(now - this->pause_phase_end_) > 0) {
