@@ -216,8 +216,9 @@ bool ZigbeeLight::blocked_() {
   if (!this->block_zigbee_ && App.get_loop_component_start_time() - this->timer_stop_ms_ >= TIMER_STOP_HOLD_MS) {
     return false;
   }
-  // write the local state again over the Zigbee value
+  // write the local state again over the Zigbee value; the block keeps the loop running until it is lifted
   this->set_attr_requested_ = true;
+  this->block_zigbee_ = true;
   this->enable_loop();
   return true;
 }
