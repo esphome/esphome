@@ -76,7 +76,7 @@ void EmonTxUpdate::setup() {
 void EmonTxUpdate::dump_config() {
   // Before a manifest has been read, latest_version only mirrors the installed version
   const char *latest =
-      this->update_info_.firmware_url.empty() ? "(not checked yet)" : this->update_info_.latest_version.c_str();
+      this->update_info_.firmware_url.empty() ? "(no manifest read yet)" : this->update_info_.latest_version.c_str();
   ESP_LOGCONFIG(TAG,
                 "emonTx Update:\n"
                 "  Current Version: %s\n"
