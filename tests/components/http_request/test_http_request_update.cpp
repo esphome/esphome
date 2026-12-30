@@ -486,7 +486,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestSentInsteadOfDownload) {
   EXPECT_EQ(type, UPDATE_CHECK_REQUEST_TYPE);
   EXPECT_NE(payload.find("http://example.invalid/firmware/manifest.json"), std::string::npos);
   EXPECT_NE(payload.find(ESPHOME_VARIANT), std::string::npos);
-  EXPECT_EQ(payload.find('\x3a'), payload.find("://"));  // no field 7
+  EXPECT_EQ(payload.rfind('\x3a'), payload.find("://"));  // no field 7 after the URL
 #ifndef USE_UPDATE_SUMMARY
   EXPECT_EQ(payload.find(WANT_SUMMARY), std::string::npos);  // nothing on the device reads the notes
 #endif
