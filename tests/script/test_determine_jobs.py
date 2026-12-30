@@ -1559,6 +1559,11 @@ def test_count_changed_cpp_files_with_branch() -> None:
         (["esphome/core/helpers.cpp"], (True, [])),
         # Core Python change runs everything too
         (["esphome/core/config.py"], (True, [])),
+        # Shared by every C++ test build
+        (["script/build_helpers.py"], (True, [])),
+        (["script/cpp_unit_test.py"], (True, [])),
+        (["tests/components/main.cpp"], (True, [])),
+        (["tests/testing_helpers.py", "README.md"], (True, [])),
         # Component C++ change: component plus dependents with C++ tests
         (["esphome/components/time/posix_tz.cpp"], (False, ["sntp", "time"])),
         # Component Python change shapes the host build (defines, source
@@ -2968,7 +2973,16 @@ def test_python_import_benchmarked_components_imports_real_components() -> None:
     """The set is what importing the real benchmark's components loads."""
     loaded = determine_jobs.python_import_benchmarked_components()
     # What else they pull in changes as imports are deferred, so only the listed ones are pinned
-    assert {"binary_sensor", "sensor", "logger"} <= loaded
+    assert {
+        "binary_sensor",
+        "sensor",
+        "logger",
+        "esp32",
+        "esp8266",
+        "rp2",
+        "bk72xx",
+        "libretiny",
+    } <= loaded
 
 
 def test_should_run_benchmarks_python_import_benchmarked_component() -> None:

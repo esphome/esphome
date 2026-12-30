@@ -24,6 +24,18 @@
 #include <algorithm>
 #include <utility>
 
+#ifdef USE_API_IDLE_LOOP_OFF
+#ifdef USE_WIFI
+#include "esphome/components/wifi/wifi_component.h"
+#endif
+#ifdef USE_ETHERNET
+#include "esphome/components/ethernet/ethernet_component.h"
+#endif
+#ifdef USE_OPENTHREAD
+#include "esphome/components/openthread/openthread.h"
+#endif
+#endif
+
 namespace esphome::api {
 
 ESPHOME_LOG_TAG(TAG, "api");
@@ -68,9 +80,21 @@ void APIServer::socket_failed_(const LogString *msg) {
 }
 
 void APIServer::setup() {
+#ifdef USE_API_IDLE_LOOP_OFF
+  // loop() drops the clients when the network is lost and refills the spare key when it is back
+  [[maybe_unused]] auto wake = [this](auto &&...) { this->enable_loop(); };
+#ifdef USE_WIFI
+  wifi::global_wifi_component->add_connect_state_callback(wake);
+#endif
+#ifdef USE_ETHERNET
+  ethernet::global_eth_component->add_connect_state_callback(wake);
+#endif
+#ifdef USE_OPENTHREAD
+  openthread::global_openthread_component->add_connect_state_callback(wake);
+#endif
+#endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
-  if (this->homeassistant_subscribe_publisher_ != nullptr)
-    this->homeassistant_subscribe_publisher_();
+  subscribe_homeassistant_imports();
 #endif
 #ifdef USE_API_NOISE
   // Always reserve the slot: flash preferences are positional on esp8266, so
@@ -120,6 +144,9 @@ void APIServer::setup() {
         // Close it even if the client ignores the request
         c->flags_.next_close = true;
       }
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->enable_loop();
+#endif
     });
   }
 #endif
@@ -172,9 +199,12 @@ void APIServer::setup() {
 }
 
 void APIServer::loop() {
+  // Every branch that does work sets it; the loop turns off after a pass that did none
+  [[maybe_unused]] bool did_work = false;
   // Accept new clients only if the socket exists and has incoming connections
   if (this->socket_.is_open() && this->socket_.ready()) {
     this->accept_new_connections_();
+    did_work = true;
   }
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
@@ -182,6 +212,7 @@ void APIServer::loop() {
     // A retry from on_error that is dropped again sets it for the next pass
     this->action_response_unsent_ = false;
     this->fail_pending_action_responses_(false, StringRef("Not sent"));
+    did_work = true;
   }
 #endif
 
@@ -189,6 +220,7 @@ void APIServer::loop() {
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   if (connected && !noise::has_spare_ephemeral()) {
     this->refill_spare_ephemeral_();
+    did_work = true;
   }
 #endif
 
@@ -210,7 +242,9 @@ void APIServer::loop() {
         App.reboot();
       }
     }
-    return;
+#ifndef USE_API_IDLE_LOOP_OFF
+    return;  // nothing below runs without clients
+#endif
   }
 
   // Process clients and remove disconnected ones in a single pass
@@ -235,18 +269,55 @@ void APIServer::loop() {
 
     // Common case: process active client
     if (!client->flags_.remove) {
-      client->loop();
+      did_work |= client->loop();
     }
     // Handle disconnection promptly - close socket to free LWIP PCB
     // resources and prevent retransmit crashes on ESP8266.
     if (client->flags_.remove) {
       // Rare case: handle disconnection (don't increment - swapped element needs processing)
       this->remove_client_(client_index);
+      did_work = true;
     } else {
       client_index++;
     }
   }
+#ifdef USE_API_IDLE_LOOP_OFF
+  // teardown() calls loop() every 1 ms with the scheduler stopped, so a wake timer per pass would pile up
+  if (!did_work && !this->shutting_down_)
+    this->idle_loop_off_(App.get_loop_component_start_time());
+#endif
 }
+
+#ifdef USE_API_IDLE_LOOP_OFF
+void APIServer::idle_loop_off_(uint32_t now) {
+  uint32_t wait_ms = UINT32_MAX;  // no timed check
+  if (this->api_connection_count_ == 0 && this->reboot_timeout_ != 0) {
+    // Provisioning can end without a wake, and an overdue deadline reboots on the next pass
+    if (this->provisioning_pending_())
+      return;
+    const uint32_t elapsed = now - this->last_connected_;
+    if (elapsed > this->reboot_timeout_)
+      return;
+    wait_ms = this->reboot_timeout_ - elapsed + 1;
+  }
+  for (auto &client : this->active_clients()) {
+    const uint32_t client_ms = client->idle_ms_(now);
+    if (client_ms == 0)
+      return;
+    wait_ms = std::min(wait_ms, client_ms);
+  }
+  // Self-keyed: every numeric id may be taken by an action call or the camera stream timer
+  if (wait_ms != UINT32_MAX)
+    App.scheduler.set_timeout(this, wait_ms, [this]() { this->enable_loop(); });
+  this->disable_loop();
+}
+
+// Called from the LwIP TCP/IP task when a socket receives data
+extern "C" void esphome_wake_api_component_any_context() {
+  if (global_api_server != nullptr)
+    global_api_server->enable_loop_soon_any_context();
+}
+#endif
 
 #ifdef USE_NOISE_SPARE_EPHEMERAL
 // An OTA handshake is not visible here and just pays the refill it triggered
@@ -281,6 +352,13 @@ void APIServer::remove_client_(uint8_t client_index) {
 
   // Read before the swap-and-reset below destroys the connection
   const bool was_authenticated = client->is_authenticated();
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // A checker leaving, or the swap below moving one, changes the order of checkers: a pending check asks from the
+  // first again
+  const uint8_t last = this->api_connection_count_ - 1;
+  if (client->flags_.update_checks || (client_index < last && this->clients_[last]->flags_.update_checks))
+    this->update_checkers_moved_++;
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   if (client->flags_.outgoing_connection_target) {
     this->outgoing_target_count_--;
@@ -422,8 +500,7 @@ void APIServer::dump_config() {
   this->outgoing_conn_.dump_config();
 #endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
-  if (this->homeassistant_dump_publisher_ != nullptr)
-    this->homeassistant_dump_publisher_();
+  dump_homeassistant_imports();
 #endif
 }
 
@@ -514,8 +591,12 @@ bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
 void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
   this->action_response_callbacks_.push_back({call_id, sent, std::move(callback)});
   // Failed on the next loop pass, so an on_error that sends the action again does not recurse
-  if (!sent)
+  if (!sent) {
     this->action_response_unsent_ = true;
+#ifdef USE_API_IDLE_LOOP_OFF
+    this->enable_loop();
+#endif
+  }
 }
 
 void APIServer::fail_pending_action_responses_(bool sent, StringRef error_message) {
@@ -681,6 +762,9 @@ bool APIServer::update_noise_psk_(const SavedNoisePsk &new_psk, const LogString 
         // Force it: a session from before the key was active must not survive
         c->flags_.next_close = true;
       }
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->enable_loop();
+#endif
     });
   }
   return true;
@@ -915,6 +999,51 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 }
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
+
+#ifdef USE_UPDATE_CLIENT_CHECK
+void APIServer::set_update_checker(APIConnection *conn, bool checker) {
+  if (conn->flags_.update_checks == checker)
+    return;
+  conn->flags_.update_checks = checker;
+  // The checkers behind it change place: a pending check asks from the first again
+  bool behind = false;
+  for (const auto &client : this->active_clients()) {
+    if (behind && client->flags_.update_checks) {
+      this->update_checkers_moved_++;
+      return;
+    }
+    behind = behind || client.get() == conn;
+  }
+}
+
+uint8_t APIServer::update_checker_order(const APIConnection *conn) const {
+  uint8_t order = 0;
+  for (const auto &client : this->active_clients()) {
+    if (client.get() == conn)
+      break;
+    order += client->is_update_checker();
+  }
+  return order;
+}
+
+bool APIServer::update_summary_needed() const {
+#ifdef USE_UPDATE_SUMMARY
+  return true;
+#else
+  // Dropped only while the one authenticated client is a checker, which gets them from its own check; other checkers
+  // are not asked. With none connected, the next client may be one that reads them from the device.
+  bool checker = false;
+  for (const auto &client : this->active_clients()) {
+    if (!client->flags_.authenticated)
+      continue;
+    if (checker || !client->flags_.update_checks)
+      return true;
+    checker = true;
+  }
+  return !checker;
+#endif
+}
+#endif
 
 }  // namespace esphome::api
 #endif

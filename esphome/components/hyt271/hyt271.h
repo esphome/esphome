@@ -7,8 +7,7 @@
 namespace esphome::hyt271 {
 
 class HYT271Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"))
 
  public:
   void dump_config() override;

@@ -18,6 +18,7 @@ from esphome.components.zephyr import (
     HexValue,
     zephyr_add_overlay,
     zephyr_add_prj_conf,
+    zephyr_add_prj_conf_min,
     zephyr_claim_cdc_acm,
     zephyr_data,
 )
@@ -208,6 +209,8 @@ async def to_code(config: ConfigType) -> None:
         if not transport[CONF_BLE]:
             # BLE sets its own buffer size; UDP needs only room for one frame
             zephyr_add_prj_conf("MCUMGR_TRANSPORT_NETBUF_SIZE", udp_mtu)
+        # The default of 512 B overflows at boot with OpenThread, which needs 640 B
+        zephyr_add_prj_conf_min("MCUMGR_TRANSPORT_UDP_STACK_SIZE", 1024)
     if CONF_HARDWARE_UART in transport:
         zephyr_add_prj_conf("SERIAL", True)
         uart_name = UARTS[transport[CONF_HARDWARE_UART]][0]

@@ -183,7 +183,7 @@ class TPS65185Test : public ::testing::Test {
       this->now_ += 200;
   }
 
-  // Runs loop() passes, moving the loop clock on by step_ms each time; a real 1 ms passes too, for the wake wait
+  // Runs loop() passes, moving the loop clock on by step_ms each time; millis() moves on 1 ms too, for the wake wait
   void run_(int passes, uint32_t step_ms = 1) {
     for (int i = 0; i != passes; i++) {
       this->now_ += step_ms;
