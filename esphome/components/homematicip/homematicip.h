@@ -129,6 +129,18 @@ class Device final {
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
     this->send_command(Command(StaticVector<uint8_t, N>(std::begin(command), std::end(command))));  // It has to fit
   }
+#ifdef USE_HOMEMATICIP_LEVELS
+  /// For a device that controls something with each of its first 8 channels. Replaces only a level for the same channel
+  /// that was not sent yet. With a duration, as encode_duration() returns it, the device goes back to 0 after that
+  /// time.
+  void set_level(uint8_t channel, uint8_t level, uint16_t duration) {
+    const uint8_t index = channel - 1;
+    this->levels_[index] = {.duration = duration, .level = level};
+    this->unsent_levels_ |= 1 << index;
+    this->failures_ = 0;  // As with a command
+    this->request_(Task::TASK_COMMAND);
+  }
+#endif
   /// Opens, closes and opens a shutter to measure how long it takes.
   void calibrate() { this->send_command({COMMAND_CALIBRATE, this->state_channel(), PARAMETER_CALIBRATE, 1}); }
   /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
@@ -186,6 +198,15 @@ class Device final {
     this->requested_ |= static_cast<uint8_t>(task);
   }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
+  /// If a level was not sent yet, it becomes the command.
+  void take_level_();
+  /// The device has the command, so the next level can follow.
+  void finish_level_();
+  void drop_levels_() {
+#ifdef USE_HOMEMATICIP_LEVELS
+    this->unsent_levels_ = 0;
+#endif
+  }
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void request_links_() {
     if (this->unlinked_buttons_ != 0)
@@ -230,6 +251,14 @@ class Device final {
   uint8_t press_count_{0};
   uint8_t buttons_{0};  // One bit for each channel
   uint8_t unlinked_buttons_{0};
+#endif
+#ifdef USE_HOMEMATICIP_LEVELS
+  struct Level {
+    uint16_t duration;
+    uint8_t level;
+  };
+  std::array<Level, 8> levels_{};
+  uint8_t unsent_levels_{0};  // One bit for each, until the device has it
 #endif
   uint8_t failures_{0};
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.

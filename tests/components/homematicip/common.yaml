@@ -44,6 +44,9 @@ homematicip:
       model: bosch-thermostat-230v
       heating_type: floor_heating_low_energy
       valve_type: normally_closed
+    - id: homematicip_floor_heating
+      number: 6
+      model: hmip-falmot-c8
 
 switch:
   - platform: homematicip
