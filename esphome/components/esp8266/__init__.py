@@ -528,6 +528,8 @@ async def to_code(config: ConfigType) -> None:
         "lmacProcessTXStartData",
         "lmacProcessCtsTimeout",
         "lmacProcessTxRtsError",
+        "lmacProcessTxSuccess",
+        "lmacProcessAckTimeout",
     ):
         cg.add_build_flag(f"-Wl,--wrap={symbol}")
 

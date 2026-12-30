@@ -39,4 +39,6 @@ def test_esp8266_wraps_wifi_transmit_interrupt(
         "-Wl,--wrap=lmacProcessTXStartData",
         "-Wl,--wrap=lmacProcessCtsTimeout",
         "-Wl,--wrap=lmacProcessTxRtsError",
+        "-Wl,--wrap=lmacProcessTxSuccess",
+        "-Wl,--wrap=lmacProcessAckTimeout",
     } <= CORE.build_flags

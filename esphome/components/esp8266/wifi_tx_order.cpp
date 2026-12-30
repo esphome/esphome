@@ -33,7 +33,8 @@
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 extern "C" {
 
-void lmacProcessAckTimeout();
+void __real_lmacProcessAckTimeout();
+void __real_lmacProcessTxSuccess(uint32_t queue, uint32_t rssi);
 void __real_lmacProcessTXStartData(uint32_t queue);
 void __real_lmacProcessCtsTimeout(uint32_t queue);
 void __real_lmacProcessTxRtsError(uint32_t error, uint32_t queue);
@@ -75,14 +76,30 @@ extern TxState tx_state asm("lmacConfMib-4");
 // The queue whose RTS has no result yet, TX_QUEUE_COUNT: none
 static uint8_t open_rts_queue = TX_QUEUE_COUNT;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-#ifdef CLANG_TIDY  // clang does not know the register
+// The queue whose data start was handled together with its end, TX_QUEUE_COUNT: none
+static uint8_t early_started_queue = TX_QUEUE_COUNT;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+#ifdef CLANG_TIDY  // clang does not know the registers
 static bool is_end_pending() { return true; }
+static bool is_data_start_pending() { return true; }
+static uint32_t get_ended_queue() { return 0; }
 #else
+static constexpr uint32_t INTERRUPT_DATA_START = 1 << 18;
 static constexpr uint32_t INTERRUPT_TX_END = 1 << 19;
 // The library's interrupt handler, which calls the wraps, keeps the interrupt status here
 register uint32_t interrupt_status asm("a12");
 
 static inline ESPHOME_ALWAYS_INLINE bool is_end_pending() { return (interrupt_status & INTERRUPT_TX_END) != 0; }
+static inline ESPHOME_ALWAYS_INLINE bool is_data_start_pending() {
+  return (interrupt_status & INTERRUPT_DATA_START) != 0;
+}
+#if defined(NONOSDK221) || defined(NONOSDK305)
+static constexpr uint32_t get_ended_queue() { return TX_QUEUE_COUNT; }  // unknown: these keep no transmit status
+#else
+// The handler keeps the transmit status here, bits 8 to 11 are the queue whose end came last
+register uint32_t transmit_status asm("a15");
+static inline ESPHOME_ALWAYS_INLINE uint32_t get_ended_queue() { return (transmit_status >> 8) & 0xF; }
+#endif
 #endif
 
 // Returns the older queue that must be finished first, else new_queue: the queue of the frame on air, or the one whose
@@ -107,7 +124,7 @@ static uint32_t IRAM_ATTR activate_queue_to_finish(uint32_t new_queue) {
     if (queue != new_queue && tx_state.frame_on_air != nullptr) {
       // The result of the older frame was overwritten by the new event or lost.
       // Handle that frame as not acknowledged, so that it is sent again.
-      lmacProcessAckTimeout();
+      __real_lmacProcessAckTimeout();
       queue = new_queue;
     }
     // Also needed without a pending end: completes the switch that the RTS start put off
@@ -119,7 +136,31 @@ static uint32_t IRAM_ATTR activate_queue_to_finish(uint32_t new_queue) {
   return queue;
 }
 
+// Called before the end of a frame is handled. If a whole newer frame came and went before this interrupt, the end is
+// that of the newer frame: ends the older one as not acknowledged and handles the start of the newer one.
+static void IRAM_ATTR activate_ended_queue() {
+  const uint32_t queue = get_ended_queue();
+  if (tx_state.frame_on_air == nullptr || queue == tx_state.active_queue || queue >= TX_QUEUE_COUNT ||
+      !is_data_start_pending() || tx_state.queues[queue].state != TxQueueState::TX_QUEUE_STATE_WAITING)
+    return;
+  __real_lmacProcessAckTimeout();
+  __real_lmacProcessTXStartData(queue);
+  early_started_queue = queue;
+}
+
 extern "C" {
+
+// A frame was acknowledged.
+void IRAM_ATTR __wrap_lmacProcessTxSuccess(uint32_t queue, uint32_t rssi) {
+  activate_ended_queue();
+  __real_lmacProcessTxSuccess(queue, rssi);
+}
+
+// A frame was not acknowledged.
+void IRAM_ATTR __wrap_lmacProcessAckTimeout() {
+  activate_ended_queue();
+  __real_lmacProcessAckTimeout();
+}
 
 // An RTS was sent. The library's own version always makes new_queue active.
 void IRAM_ATTR __wrap_lmacProcessRtsStart(uint32_t new_queue) {
@@ -132,8 +173,12 @@ void IRAM_ATTR __wrap_lmacProcessRtsStart(uint32_t new_queue) {
 
 // A frame is being sent. If an older queue got no answer to its RTS, handle that first.
 void IRAM_ATTR __wrap_lmacProcessTXStartData(uint32_t new_queue) {
-  const uint32_t queue = activate_queue_to_finish(new_queue);
+  const bool is_handled = new_queue == early_started_queue;
+  early_started_queue = TX_QUEUE_COUNT;
+  const uint32_t queue = is_handled ? new_queue : activate_queue_to_finish(new_queue);
   open_rts_queue = TX_QUEUE_COUNT;
+  if (is_handled)
+    return;
   if (queue != new_queue)
     __real_lmacProcessCtsTimeout(queue);
   __real_lmacProcessTXStartData(new_queue);
