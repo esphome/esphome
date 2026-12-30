@@ -46,7 +46,7 @@ class RegisterBus final : public i2c::I2CBus {
 struct Fixture {
   RegisterBus bus;
   sensor::Sensor temperature;
-  DPS310Component chip;
+  DPS310Component chip{};
 
   Fixture() {
     this->chip.set_i2c_bus(&this->bus);
