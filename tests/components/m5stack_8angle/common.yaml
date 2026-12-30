@@ -5,6 +5,9 @@ m5stack_8angle:
     id: angle8_virtual_test
     address: 0x44
     virtual_lights: {}
+  - i2c_id: i2c_bus
+    id: angle8_channel_test
+    address: 0x45
 
 light:
   - platform: m5stack_8angle
@@ -53,6 +56,51 @@ light:
     name: Lights
     effects:
       - addressable_scan:
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 1
+    name: RGB 1
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 2
+    name: RGB 2
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 3
+    name: RGB 3
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 4
+    name: RGB 4
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 5
+    name: RGB 5
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 6
+    name: RGB 6
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 7
+    name: RGB 7
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 8
+    name: RGB 8
+  - platform: m5stack_8angle
+    type: rgb_channel
+    m5stack_8angle_id: angle8_channel_test
+    led: 9
+    name: RGB 9
 
 sensor:
   - platform: m5stack_8angle

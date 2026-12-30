@@ -1,4 +1,4 @@
-"""Virtual-light validation, including interactions with existing platforms."""
+"""Validation for virtual lights and RGB channel lights."""
 
 from pathlib import Path
 
@@ -97,3 +97,95 @@ def test_controller_without_lights() -> None:
     config = base_config()
     del config["light"]
     assert "at least one virtual light" in errors(config)
+
+
+def channel_config() -> ConfigType:
+    return {
+        "esphome": {"name": "angle-test"},
+        "esp32": {"variant": "esp32s3", "framework": {"type": "esp-idf"}},
+        "i2c": {"sda": 13, "scl": 15},
+        "m5stack_8angle": {"id": "angle"},
+        "light": [
+            {
+                "platform": "m5stack_8angle",
+                "type": "rgb_channel",
+                "m5stack_8angle_id": "angle",
+                "led": 1,
+                "name": "RGB 1",
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("led", range(1, 10))
+def test_valid_rgb_channel(led: int) -> None:
+    config = channel_config()
+    config["light"][0]["led"] = led
+    assert errors(config) == "[]"
+
+
+@pytest.mark.parametrize("led", [0, 10])
+def test_invalid_rgb_channel(led: int) -> None:
+    config = channel_config()
+    config["light"][0]["led"] = led
+    assert errors(config) != "[]"
+
+
+def test_duplicate_rgb_channel() -> None:
+    config = channel_config()
+    config["light"].append(dict(config["light"][0], name="Duplicate"))
+    assert "one RGB channel light" in errors(config)
+
+
+def test_nine_rgb_channels() -> None:
+    config = channel_config()
+    config["light"] = [
+        dict(config["light"][0], led=led, name=f"RGB {led}") for led in range(1, 10)
+    ]
+    assert errors(config) == "[]"
+
+
+def test_rgb_channel_and_rgb_light_exclusive() -> None:
+    config = channel_config()
+    config["light"].append(
+        {
+            "platform": "m5stack_8angle",
+            "m5stack_8angle_id": "angle",
+            "name": "Grouped",
+        }
+    )
+    assert "cannot be used together" in errors(config)
+
+
+def test_rgb_channel_with_direct_entities() -> None:
+    config = channel_config()
+    config["sensor"] = [
+        {
+            "platform": "m5stack_8angle",
+            "m5stack_8angle_id": "angle",
+            "channel": 1,
+            "name": "Knob 1",
+        }
+    ]
+    config["binary_sensor"] = [
+        {
+            "platform": "m5stack_8angle",
+            "m5stack_8angle_id": "angle",
+            "name": "Switch",
+        }
+    ]
+    assert errors(config) == "[]"
+
+
+def test_rgb_channel_and_virtual_mode_exclusive() -> None:
+    config = base_config()
+    config["light"].append(
+        {
+            "platform": "m5stack_8angle",
+            "type": "rgb_channel",
+            "m5stack_8angle_id": "angle",
+            "led": 1,
+            "name": "RGB 1",
+        }
+    )
+    assert "exclusive access" in errors(config)
