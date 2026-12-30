@@ -22,6 +22,7 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_CODE,
     CONF_DEVICES,
+    CONF_DURATION,
     CONF_ID,
     CONF_MODEL,
     CONF_NUMBER,
@@ -48,6 +49,7 @@ KIND_THERMOSTAT = "thermostat"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
+TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
@@ -195,8 +197,17 @@ def _final_validate(config: ConfigType) -> None:
         )
     numbers = {device[CONF_NUMBER] for device in config[CONF_DEVICES]}
     full_config = fv.full_config.get()
-    for _, path in iter_ids(full_config):
-        if path[-2:] != [PAIR_ACTION, CONF_ID]:
+    for id_, path in iter_ids(full_config):
+        tail = path[-2:]
+        # Only the switch notices when the device ignores the command
+        if tail == [TURN_ON_FOR_ACTION, CONF_ID] and not fv.platform_entries(
+            domain="switch", platform=DOMAIN, match={CONF_HOMEMATICIP_DEVICE_ID: id_}
+        ):
+            raise cv.Invalid(
+                f"'{TURN_ON_FOR_ACTION}' needs a switch for the same device",
+                path=[cv.ROOT_CONFIG_PATH, *path],
+            )
+        if tail != [PAIR_ACTION, CONF_ID]:
             continue
         action = full_config.get_config_for_path(path[:-1])
         number = action[CONF_NUMBER]
@@ -245,4 +256,19 @@ automation.register_apply_action(
     automation.ApplyCall(
         "pair({}, {})", ((CONF_NUMBER, cg.uint32), (CONF_CODE, cg.std_string))
     ),
+)
+
+automation.register_apply_action(
+    TURN_ON_FOR_ACTION,
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(Device),
+            cv.Required(CONF_DURATION): cv.templatable(
+                cv.time_period_range(
+                    cv.positive_time_period_milliseconds, min="1s", max="24h"
+                )
+            ),
+        }
+    ),
+    automation.ApplyCall("turn_on_for({})", ((CONF_DURATION, cg.uint32),)),
 )

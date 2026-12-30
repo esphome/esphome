@@ -52,6 +52,8 @@ struct FakeDevice {
   virtual Bytes status() = 0;
   /// Carries out a command. Returns the flags and values of the answer.
   virtual Bytes command(const Bytes &command) = 0;
+  /// What it does by itself as time goes by.
+  virtual void act(uint32_t now) {}
   void report(Bytes status, uint32_t at = 0) {
     status.insert(status.begin(), {0x05, this->sequence++});
     this->send(Content::CONTENT_APPLICATION, status, at);
@@ -246,6 +248,7 @@ inline void FakeDevice::loop(uint32_t now) {
     }
     return;
   }
+  this->act(now);
   if (this->send_again != 0 && now >= this->send_again) {
     this->radio.waiting.emplace_back(now, to_packet(this->last));
     this->send_again = now + 150 + this->radio.random() % 100;

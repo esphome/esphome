@@ -862,30 +862,18 @@ TEST(ModbusServerPduPayload, ExceptionOfWriteYieldsExceptionCode) {
 
 // --- find_frame_end_by_crc ------------------------------------------------
 
-TEST(ModbusFindFrameEndByCrc, FirstOrLastMatch) {
+TEST(ModbusFindFrameEndByCrc, LastMatch) {
   // 02 49 02 AA BB with CRC D4 8F, then two 0x00 that keep the CRC at 0: it checks after 7, 8 and 9 bytes.
   const uint8_t frame[] = {0x02, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F, 0x00, 0x00};
-  struct Row {
-    size_t size;
-    CrcMatch match;
-    uint16_t length;
-  };
-  const Row rows[] = {
-      {sizeof(frame), CrcMatch::CRC_MATCH_FIRST, 7},
-      {sizeof(frame), CrcMatch::CRC_MATCH_LAST, 9},
-      {6, CrcMatch::CRC_MATCH_FIRST, 0},  // the CRC is not in yet
-      {6, CrcMatch::CRC_MATCH_LAST, 0},
-      {3, CrcMatch::CRC_MATCH_FIRST, 0},  // shorter than the shortest frame
-  };
-  for (const Row &row : rows) {
-    EXPECT_EQ(find_frame_end_by_crc(frame, row.size, row.match), row.length)
-        << "size " << row.size << " last " << (row.match == CrcMatch::CRC_MATCH_LAST);
-  }
+  EXPECT_EQ(find_frame_end_by_crc(frame, sizeof(frame)), 9);
+  EXPECT_EQ(find_frame_end_by_crc(frame, 7), 7);
+  EXPECT_EQ(find_frame_end_by_crc(frame, 6), 0);  // the CRC is not in yet
+  EXPECT_EQ(find_frame_end_by_crc(frame, 3), 0);  // shorter than the shortest frame
 }
 
 // --- take_rtu_frame ---------------------------------------------------------
 
-TEST(ModbusTakeRtuFrame, KnownLengthOrCrcScan) {
+TEST(ModbusTakeRtuFrame, KnownLengthOrLastCrcMatch) {
   // 01 03 02 12 34 B5 33: a reply to a one-register read; as a request, function 3 asks for 8 bytes.
   const uint8_t read_reply[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x33, 0x01, 0x03};
   const uint8_t bad_crc[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x34};
@@ -903,8 +891,6 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrCrcScan) {
   const uint8_t four[] = {0x02, 0x49, 0xC1, 0x26, 0x00, 0x00};
   // Function 0x41 followed by zeros: the CRC checks at no length up to MAX_FRAME_SIZE.
   uint8_t no_crc[MAX_FRAME_SIZE] = {0x01, 0x41};
-  static constexpr auto FIRST = CrcMatch::CRC_MATCH_FIRST;
-  static constexpr auto LAST = CrcMatch::CRC_MATCH_LAST;
   // The length the hub passes for what a server sends, and the one the server role passes for what a client sends.
   static constexpr auto SERVER = server_frame_length;
   static constexpr auto CLIENT = client_frame_length;
@@ -912,45 +898,39 @@ TEST(ModbusTakeRtuFrame, KnownLengthOrCrcScan) {
     const uint8_t *bytes;
     size_t size;
     uint16_t (*length)(const uint8_t *, size_t);
-    CrcMatch match;
     Take take;
     uint16_t frame_length;
   };
   const Row rows[] = {
-      {read_reply, 1, SERVER, FIRST, Take::TAKE_NEED_MORE, 0},  // no function code yet
-      {read_reply, 1, CLIENT, LAST, Take::TAKE_NEED_MORE, 0},
-      {read_reply, 1, SERVER, LAST, Take::TAKE_NEED_MORE, 0},
-      {read_reply, 6, SERVER, FIRST, Take::TAKE_NEED_MORE, 0},
-      {read_reply, 6, SERVER, LAST, Take::TAKE_NEED_MORE, 0},
-      {read_reply, 7, SERVER, FIRST, Take::TAKE_FRAME, 7},
-      {read_reply, sizeof(read_reply), SERVER, LAST, Take::TAKE_FRAME, 7},  // a known length ignores the match
-      {read_reply, 7, CLIENT, FIRST, Take::TAKE_NEED_MORE, 0},
-      {read_reply, sizeof(read_reply), CLIENT, FIRST, Take::TAKE_BAD, 0},  // the CRC fails at 8
-      {read_reply, sizeof(read_reply), CLIENT, LAST, Take::TAKE_BAD, 0},
-      {bad_crc, sizeof(bad_crc), SERVER, FIRST, Take::TAKE_BAD, 0},
-      {exception, sizeof(exception), SERVER, FIRST, Take::TAKE_FRAME, 5},
-      {exception, sizeof(exception), SERVER, LAST, Take::TAKE_FRAME, 5},
-      {unknown, 3, CLIENT, FIRST, Take::TAKE_NEED_MORE, 0},  // shorter than the shortest frame
-      {unknown, 6, CLIENT, FIRST, Take::TAKE_NEED_MORE, 0},  // the CRC is not in yet
-      {unknown, sizeof(unknown), SERVER, FIRST, Take::TAKE_FRAME, 7},
-      {unknown, sizeof(unknown), CLIENT, LAST, Take::TAKE_FRAME, 9},
-      {unknown, sizeof(unknown), SERVER, LAST, Take::TAKE_FRAME, 9},
-      {unknown_then_next, 5, CLIENT, LAST, Take::TAKE_NEED_MORE, 0},
-      {unknown_then_next, sizeof(unknown_then_next), CLIENT, LAST, Take::TAKE_FRAME, 6},
-      {zero_crc, sizeof(zero_crc), SERVER, LAST, Take::TAKE_FRAME, 6},
-      {zero_crc, sizeof(zero_crc), CLIENT, LAST, Take::TAKE_FRAME, 6},
-      {two, sizeof(two), SERVER, LAST, Take::TAKE_FRAME, 9},  // the last match before the next frame
-      {two + 9, sizeof(two) - 9, SERVER, LAST, Take::TAKE_FRAME, 6},
-      {four, sizeof(four), SERVER, LAST, Take::TAKE_FRAME, 6},
-      {no_crc, MAX_FRAME_SIZE - 1, CLIENT, FIRST, Take::TAKE_NEED_MORE, 0},
-      {no_crc, MAX_FRAME_SIZE, CLIENT, FIRST, Take::TAKE_BAD, 0},
-      {no_crc, MAX_FRAME_SIZE, SERVER, LAST, Take::TAKE_BAD, 0},
+      {read_reply, 1, SERVER, Take::TAKE_NEED_MORE, 0},  // no function code yet
+      {read_reply, 1, CLIENT, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 6, SERVER, Take::TAKE_NEED_MORE, 0},
+      {read_reply, 7, SERVER, Take::TAKE_FRAME, 7},
+      {read_reply, sizeof(read_reply), SERVER, Take::TAKE_FRAME, 7},
+      {read_reply, 7, CLIENT, Take::TAKE_NEED_MORE, 0},
+      {read_reply, sizeof(read_reply), CLIENT, Take::TAKE_BAD, 0},  // the CRC fails at 8
+      {bad_crc, sizeof(bad_crc), SERVER, Take::TAKE_BAD, 0},
+      {exception, sizeof(exception), SERVER, Take::TAKE_FRAME, 5},
+      {unknown, 3, CLIENT, Take::TAKE_NEED_MORE, 0},  // shorter than the shortest frame
+      {unknown, 6, CLIENT, Take::TAKE_NEED_MORE, 0},  // the CRC is not in yet
+      {unknown, 7, SERVER, Take::TAKE_FRAME, 7},
+      {unknown, sizeof(unknown), CLIENT, Take::TAKE_FRAME, 9},
+      {unknown, sizeof(unknown), SERVER, Take::TAKE_FRAME, 9},
+      {unknown_then_next, 5, CLIENT, Take::TAKE_NEED_MORE, 0},
+      {unknown_then_next, sizeof(unknown_then_next), CLIENT, Take::TAKE_FRAME, 6},
+      {zero_crc, sizeof(zero_crc), SERVER, Take::TAKE_FRAME, 6},  // not the match one byte early
+      {zero_crc, sizeof(zero_crc), CLIENT, Take::TAKE_FRAME, 6},
+      {two, sizeof(two), SERVER, Take::TAKE_FRAME, 9},  // the last match before the next frame
+      {two + 9, sizeof(two) - 9, SERVER, Take::TAKE_FRAME, 6},
+      {four, sizeof(four), SERVER, Take::TAKE_FRAME, 6},
+      {no_crc, MAX_FRAME_SIZE - 1, CLIENT, Take::TAKE_NEED_MORE, 0},
+      {no_crc, MAX_FRAME_SIZE, CLIENT, Take::TAKE_BAD, 0},
   };
   for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
     const Row &row = rows[i];
     uint16_t frame_length = 0xFFFF;
     const uint16_t length = row.length(row.bytes, row.size);
-    EXPECT_EQ(take_rtu_frame(row.bytes, row.size, length, row.match, &frame_length), row.take) << "row " << i;
+    EXPECT_EQ(take_rtu_frame(row.bytes, row.size, length, &frame_length), row.take) << "row " << i;
     EXPECT_EQ(frame_length, row.frame_length) << "row " << i;
   }
 }

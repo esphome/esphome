@@ -140,6 +140,15 @@ void Setting::publish_() {
     this->value_publisher_(this->stored_.value);
 }
 
+void Device::turn_on_for(uint32_t duration_ms) {
+  static constexpr uint16_t RAMP = encode_duration(500);  // Until it is on, for a lamp that can be dimmed
+  // The limits of the configuration, also for a lambda
+  duration_ms = std::clamp<uint32_t>(duration_ms, 1000, 24 * 60 * 60 * 1000);
+  uint8_t command[MAX_COMMAND_SIZE] = {COMMAND_SET_LEVEL, this->command_channel(), LEVEL_ON};
+  put_be16(put_be16(&command[3], RAMP), encode_duration(duration_ms));
+  this->send_command(command);
+}
+
 bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {
   const Status status{message, this->command_, is_answer};
   if (is_answer)
