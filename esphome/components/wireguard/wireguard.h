@@ -36,7 +36,7 @@ class Wireguard final : public PollingComponent {
   SUB_BINARY_SENSOR(enabled)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR(latest_handshake)
+  SUB_SENSORS((latest_handshake, "Latest Handshake"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(address)

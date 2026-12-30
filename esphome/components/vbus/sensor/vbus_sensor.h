@@ -8,17 +8,10 @@ namespace esphome::vbus {
 class DeltaSolBSPlusSensor : public VBusListener {
  public:
   void dump_child_config() override;
-  SUB_SENSOR(temperature1)
-  SUB_SENSOR(temperature2)
-  SUB_SENSOR(temperature3)
-  SUB_SENSOR(temperature4)
-  SUB_SENSOR(pump_speed1)
-  SUB_SENSOR(pump_speed2)
-  SUB_SENSOR(operating_hours1)
-  SUB_SENSOR(operating_hours2)
-  SUB_SENSOR(heat_quantity)
-  SUB_SENSOR(time)
-  SUB_SENSOR(version)
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed1, "Pump Speed 1"), (pump_speed2, "Pump Speed 2"),
+              (operating_hours1, "Operating Hours 1"), (operating_hours2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (time, "System Time"), (version, "FW Version"))
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
@@ -27,17 +20,10 @@ class DeltaSolBSPlusSensor : public VBusListener {
 class DeltaSolBS2009Sensor : public VBusListener {
  public:
   void dump_child_config() override;
-  SUB_SENSOR(temperature1)
-  SUB_SENSOR(temperature2)
-  SUB_SENSOR(temperature3)
-  SUB_SENSOR(temperature4)
-  SUB_SENSOR(pump_speed1)
-  SUB_SENSOR(pump_speed2)
-  SUB_SENSOR(operating_hours1)
-  SUB_SENSOR(operating_hours2)
-  SUB_SENSOR(heat_quantity)
-  SUB_SENSOR(time)
-  SUB_SENSOR(version)
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed1, "Pump Speed 1"), (pump_speed2, "Pump Speed 2"),
+              (operating_hours1, "Operating Hours 1"), (operating_hours2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (time, "System Time"), (version, "FW Version"))
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
@@ -46,16 +32,10 @@ class DeltaSolBS2009Sensor : public VBusListener {
 class DeltaSolCSensor : public VBusListener {
  public:
   void dump_child_config() override;
-  SUB_SENSOR(temperature1)
-  SUB_SENSOR(temperature2)
-  SUB_SENSOR(temperature3)
-  SUB_SENSOR(temperature4)
-  SUB_SENSOR(pump_speed1)
-  SUB_SENSOR(pump_speed2)
-  SUB_SENSOR(operating_hours1)
-  SUB_SENSOR(operating_hours2)
-  SUB_SENSOR(heat_quantity)
-  SUB_SENSOR(time)
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed1, "Pump Speed 1"), (pump_speed2, "Pump Speed 2"),
+              (operating_hours1, "Operating Hours 1"), (operating_hours2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (time, "System Time"))
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
@@ -64,14 +44,9 @@ class DeltaSolCSensor : public VBusListener {
 class DeltaSolCS2Sensor : public VBusListener {
  public:
   void dump_child_config() override;
-  SUB_SENSOR(temperature1)
-  SUB_SENSOR(temperature2)
-  SUB_SENSOR(temperature3)
-  SUB_SENSOR(temperature4)
-  SUB_SENSOR(pump_speed)
-  SUB_SENSOR(operating_hours)
-  SUB_SENSOR(heat_quantity)
-  SUB_SENSOR(version)
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed, "Pump Speed"), (operating_hours, "Operating Hours"),
+              (heat_quantity, "Heat Quantity"), (version, "FW Version"))
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
@@ -80,19 +55,11 @@ class DeltaSolCS2Sensor : public VBusListener {
 class DeltaSolCS4Sensor : public VBusListener {
  public:
   void dump_child_config() override;
-  SUB_SENSOR(temperature1)
-  SUB_SENSOR(temperature2)
-  SUB_SENSOR(temperature3)
-  SUB_SENSOR(temperature4)
-  SUB_SENSOR(temperature5)
-  SUB_SENSOR(pump_speed1)
-  SUB_SENSOR(pump_speed2)
-  SUB_SENSOR(operating_hours1)
-  SUB_SENSOR(operating_hours2)
-  SUB_SENSOR(heat_quantity)
-  SUB_SENSOR(time)
-  SUB_SENSOR(version)
-  SUB_SENSOR(flow_rate)
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (temperature5, "Temperature 5"), (pump_speed1, "Pump Speed 1"),
+              (pump_speed2, "Pump Speed 2"), (operating_hours1, "Operating Hours 1"),
+              (operating_hours2, "Operating Hours 2"), (heat_quantity, "Heat Quantity"), (time, "System Time"),
+              (version, "FW Version"), (flow_rate, "Flow Rate"))
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
@@ -101,19 +68,11 @@ class DeltaSolCS4Sensor : public VBusListener {
 class DeltaSolCSPlusSensor : public VBusListener {
  public:
   void dump_child_config() override;
-  SUB_SENSOR(temperature1)
-  SUB_SENSOR(temperature2)
-  SUB_SENSOR(temperature3)
-  SUB_SENSOR(temperature4)
-  SUB_SENSOR(temperature5)
-  SUB_SENSOR(pump_speed1)
-  SUB_SENSOR(pump_speed2)
-  SUB_SENSOR(operating_hours1)
-  SUB_SENSOR(operating_hours2)
-  SUB_SENSOR(heat_quantity)
-  SUB_SENSOR(time)
-  SUB_SENSOR(version)
-  SUB_SENSOR(flow_rate)
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (temperature5, "Temperature 5"), (pump_speed1, "Pump Speed 1"),
+              (pump_speed2, "Pump Speed 2"), (operating_hours1, "Operating Hours 1"),
+              (operating_hours2, "Operating Hours 2"), (heat_quantity, "Heat Quantity"), (time, "System Time"),
+              (version, "FW Version"), (flow_rate, "Flow Rate"))
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
@@ -122,16 +81,10 @@ class DeltaSolCSPlusSensor : public VBusListener {
 class DeltaSolBS2Sensor : public VBusListener {
  public:
   void dump_child_config() override;
-  SUB_SENSOR(temperature1)
-  SUB_SENSOR(temperature2)
-  SUB_SENSOR(temperature3)
-  SUB_SENSOR(temperature4)
-  SUB_SENSOR(pump_speed1)
-  SUB_SENSOR(pump_speed2)
-  SUB_SENSOR(operating_hours1)
-  SUB_SENSOR(operating_hours2)
-  SUB_SENSOR(heat_quantity)
-  SUB_SENSOR(version)
+  SUB_SENSORS((temperature1, "Temperature 1"), (temperature2, "Temperature 2"), (temperature3, "Temperature 3"),
+              (temperature4, "Temperature 4"), (pump_speed1, "Pump Speed 1"), (pump_speed2, "Pump Speed 2"),
+              (operating_hours1, "Operating Hours 1"), (operating_hours2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (version, "FW Version"))
 
  protected:
   void handle_message(std::vector<uint8_t> &message) override;
