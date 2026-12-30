@@ -162,6 +162,11 @@ void SEN5XComponent::setup() {
         const uint32_t interval = this->auto_cleaning_interval_.value();
         const uint16_t data[2] = {static_cast<uint16_t>(interval >> 16), static_cast<uint16_t>(interval)};
         result = this->write_command(SEN5X_CMD_AUTO_CLEANING_INTERVAL, data, 2);
+        if (!result) {
+          // Not applied, so dump_config must not show the configured value
+          this->auto_cleaning_interval_.reset();
+          this->status_set_warning(LOG_STR("Failed to set auto cleaning interval"));
+        }
       } else {
         result = this->write_command(SEN5X_CMD_AUTO_CLEANING_INTERVAL);
       }

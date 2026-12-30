@@ -31,4 +31,6 @@ def test_pending_handler_define(
     defines = {define.name for define in CORE.defines}
 
     assert "USE_WEBSERVER_OTA" in defines
+    # Web uploads carry no MD5, so the ESP8266 backend checks the image structure
+    assert "USE_OTA_WITHOUT_MD5" in defines
     assert (_PENDING in defines) is pending
