@@ -11,6 +11,7 @@
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_wifi.h>
+#include <algorithm>
 
 #ifdef USE_OTA_PARTITIONS
 #include "esphome/components/ota/ota_backend_esp_idf.h"
@@ -71,6 +72,9 @@ constexpr uint32_t INITIAL_CHECK_ID = 0;
 // Armed while a client's answer is awaited; without one the device downloads the manifest itself
 constexpr uint32_t CLIENT_CHECK_TIMEOUT_ID = 1;
 constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
+// A client whose send buffer is full is asked again
+constexpr uint32_t CLIENT_CHECK_RETRY_MS = 2000;
+constexpr uint8_t CLIENT_CHECK_MAX_RETRIES = 5;
 constexpr uint32_t INITIAL_CHECK_DELAY_MS = 60000;
 #endif
 #endif
@@ -193,10 +197,13 @@ void Esp32HostedUpdate::setup() {
 #else
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   // begin_client_check() asks a client when it connects; without one by then, check here
-  if (this->get_update_interval() > INITIAL_CHECK_DELAY_MS) {
-    // The first poll comes seconds after boot and would download before Home Assistant can connect
-    if (this->is_poller_armed_())
-      this->arm_poller_(App.get_loop_component_start_time() + poll_deadline_interval(this->get_update_interval()));
+  const uint32_t interval = this->get_update_interval();
+  // The first poll comes seconds after boot and would download before Home Assistant can connect
+  if (this->is_poller_armed_()) {
+    this->arm_poller_(App.get_loop_component_start_time() +
+                      std::max(poll_deadline_interval(interval), INITIAL_CHECK_DELAY_MS));
+  }
+  if (interval > INITIAL_CHECK_DELAY_MS) {
     this->set_timeout(INITIAL_CHECK_ID, INITIAL_CHECK_DELAY_MS, [this]() {
       if (this->state_ == update::UPDATE_STATE_UNKNOWN)
         this->check();
@@ -249,7 +256,7 @@ void Esp32HostedUpdate::check() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-  if (this->ask_client_(0))
+  if (this->client_check_running_ || this->ask_client_(0))
     return;
 #endif
   this->fetch_manifest_();
@@ -258,38 +265,49 @@ void Esp32HostedUpdate::check() {
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-bool Esp32HostedUpdate::ask_client_(uint8_t asked) {
+bool Esp32HostedUpdate::ask_client_(uint8_t asked, uint8_t retries) {
   // The answer goes to the entity by key, which skips internal entities
   if (this->is_internal())
     return false;
   const uint8_t order = api::global_api_server->request_update_check(
       this, this->source_url_, asked, false, ++this->client_check_request_, StringRef(ESP_HOSTED_VERSION_STR));
-  if (order == 0 || (order & api::APIServer::UPDATE_CHECK_UNSENT) != 0)
+  const bool unsent = (order & api::APIServer::UPDATE_CHECK_UNSENT) != 0;
+  if (order == 0 || (unsent && retries == CLIENT_CHECK_MAX_RETRIES))
     return false;
+  this->client_check_running_ = true;
+  if (unsent) {
+    this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, CLIENT_CHECK_RETRY_MS, [this, asked, retries]() {
+      if (!this->ask_client_(asked, retries + 1))
+        this->fetch_manifest_();
+    });
+    return true;
+  }
   this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, CLIENT_CHECK_TIMEOUT_MS, [this]() { this->fetch_manifest_(); });
   return true;
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {
-  if (asked != 0 && this->state_ == update::UPDATE_STATE_UNKNOWN)
+  if (asked != 0 && this->state_ == update::UPDATE_STATE_UNKNOWN && !this->client_check_running_)
     this->ask_client_(asked - 1);
 }
 
 void Esp32HostedUpdate::on_client_check(const update::ClientCheckResult &result) {
-  if (result.request_id != this->client_check_request_ || !this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID))
+  if (!this->client_check_running_ || result.request_id != this->client_check_request_)
     return;
   if (result.latest_version.empty()) {
     // The client could not check; download out of the API connection's handler
     this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, 0, [this]() { this->fetch_manifest_(); });
     return;
   }
+  this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
+  this->client_check_running_ = false;
   // The client sends no URL or checksum, so an install downloads the manifest
   this->firmware_url_.clear();
   this->apply_latest_version_(result.latest_version);
 }
 #endif
 
-void Esp32HostedUpdate::apply_latest_version_(StringRef version) {
+void Esp32HostedUpdate::apply_latest_version_(StringRef version, bool notify) {
 #ifdef CONFIG_ESP_HOSTED_CP_TARGET_ESP32C5
   // update_info_ still holds the offer from the last check
   const bool was_warned = esp32c5_partition_table_at_risk(this->update_info_);
@@ -314,20 +332,21 @@ void Esp32HostedUpdate::apply_latest_version_(StringRef version) {
   this->update_info_.progress = 0.0f;
   this->status_clear_error();
   this->publish_state();
-  if (this->state_ == update::UPDATE_STATE_AVAILABLE && !was_available && this->update_available_trigger_) {
+  if (notify && this->state_ == update::UPDATE_STATE_AVAILABLE && !was_available && this->update_available_trigger_) {
     this->update_available_trigger_->trigger(this->update_info_);
   }
 }
 
-bool Esp32HostedUpdate::fetch_manifest_() {
+bool Esp32HostedUpdate::fetch_manifest_(bool notify) {
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
+  this->client_check_running_ = false;
 #endif
   // Applied after the download's buffers are freed: on_update_available may start the install
   std::string version;
   if (!this->read_manifest_(version))
     return false;
-  this->apply_latest_version_(StringRef(version));
+  this->apply_latest_version_(StringRef(version), notify);
   return true;
 }
 
@@ -591,9 +610,9 @@ bool Esp32HostedUpdate::write_embedded_firmware_to_coprocessor_() {
 void Esp32HostedUpdate::perform(bool force) {
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   // A check still waiting for its answer ends here, so the install goes by the current manifest
-  const bool checking = this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
   const bool need_url = this->firmware_url_.empty() && (force || this->state_ == update::UPDATE_STATE_AVAILABLE);
-  if ((checking || need_url) && !this->fetch_manifest_())
+  // Without on_update_available, whose automation could install a second time
+  if ((this->client_check_running_ || need_url) && !this->fetch_manifest_(false))
     return;
 #endif
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {

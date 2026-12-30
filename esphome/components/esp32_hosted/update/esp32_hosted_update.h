@@ -3,6 +3,7 @@
 #if defined(USE_ESP32_VARIANT_ESP32H2) || defined(USE_ESP32_VARIANT_ESP32P4)
 
 #include "esphome/core/component.h"
+#include "esphome/core/string_ref.h"
 #include "esphome/components/update/update_entity.h"
 #include <array>
 #include <string>
@@ -47,14 +48,15 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
 
   // HTTP mode helpers
   /// Downloads the manifest on the device and applies its version
-  bool fetch_manifest_();
+  bool fetch_manifest_(bool notify = true);
   /// Stores the URL and checksum of the newest usable version, and returns that version in best_version
   bool read_manifest_(std::string &best_version);
-  /// Compares with the version that runs, then publishes and triggers
-  void apply_latest_version_(StringRef version);
+  /// Compares with the version that runs, then publishes; with notify, on_update_available may fire
+  void apply_latest_version_(StringRef version, bool notify = true);
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   /// Asks an API client to read the manifest, which saves this device the memory of an HTTPS download
-  bool ask_client_(uint8_t asked);
+  bool ask_client_(uint8_t asked, uint8_t retries = 0);
+  bool client_check_running_{false};
   uint8_t client_check_request_{0};  // request_id of the latest request; an answer to another is ignored
 #else
   uint8_t initial_check_remaining_{0};
