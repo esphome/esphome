@@ -490,13 +490,20 @@ bool BMP581Component::write_oversampling_settings_(Oversampling temperature_over
 }
 
 bool BMP581Component::write_power_mode_(OperationMode mode) {
-  // - updates the component's internal power mode
+  // - updates the component's internal power mode only if the write succeeds, so a failed write is retried
   // - returns success or failure of write to Output Data Rate register
 
-  this->odr_config_.bit.pwr_mode = mode;
+  auto odr_config = this->odr_config_;
+  odr_config.bit.pwr_mode = mode;
 
   // write odr register
-  return this->bmp_write_byte(BMP581_ODR, this->odr_config_.reg);
+  if (!this->bmp_write_byte(BMP581_ODR, odr_config.reg)) {
+    return false;
+  }
+
+  this->odr_config_ = odr_config;
+
+  return true;
 }
 
 }  // namespace esphome::bmp581_base
