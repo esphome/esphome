@@ -16,7 +16,7 @@ void MT6701Sensor::update() {
 void MT6701Sensor::dump_config() {
   LOG_SENSOR("", "MT6701 Sensor", this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Raw Count", this->raw_count_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::mt6701

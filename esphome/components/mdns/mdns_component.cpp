@@ -101,7 +101,10 @@ void MDNSComponent::on_active_interface_(network::NetworkInterface interface) {
 void MDNSComponent::start_polling_window_() {
   static_assert(MDNS_POLL_WINDOW_MS < INT16_MAX, "poll_window_end_ holds 16 bits of millis()");
   this->poll_window_end_ = static_cast<uint16_t>(millis() + MDNS_POLL_WINDOW_MS);
-  this->enable_loop();
+  // ESP8266 also calls this from lwIP, outside the main loop. A request made while the loop runs would stay
+  // pending and re-enable it after the window, where the 16-bit deadline can read as open again
+  if (!this->is_in_loop_state())
+    this->enable_loop_soon_any_context();
 }
 
 void MDNSComponent::loop() {
