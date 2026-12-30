@@ -9,8 +9,12 @@ namespace esphome::openthread_rest {
 
 /** Read-only part of the OpenThread Border Router REST API that Home Assistant uses.
  *
- * Paths and JSON follow version 0.6.0 of the API of ot-br-posix:
+ * The API was defined by ot-br-posix, the OpenThread project's border router for Linux. Paths and JSON follow
+ * version 0.6.0 of its description:
  * https://github.com/openthread/ot-br-posix/blob/main/src/rest/openapi.yaml
+ * Espressif's ESP-IDF border router, esp-thread-br, serves a compatible API:
+ * https://github.com/espressif/esp-thread-br/blob/main/components/esp_ot_br_server/src/openapi.yaml
+ *
  * Requests are answered on the HTTP server's task; OpenThread is only read under its lock.
  */
 class OpenThreadRest final : public Component, public AsyncWebHandler {
