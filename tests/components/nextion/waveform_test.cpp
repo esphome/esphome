@@ -457,7 +457,7 @@ TEST_F(NextionWaveform, BusySensorsTakeTurns) {
   }
   // A command ends the last values for the recorder
   this->nextion_.send_command("vis b0,1");
-  this->loop_at_(now += 10);
+  this->loop_at_(now + 10);
   ASSERT_EQ(this->uart_.commands.back().substr(this->uart_.commands.back().size() - 8), "vis b0,1");
 
   std::string channels;
