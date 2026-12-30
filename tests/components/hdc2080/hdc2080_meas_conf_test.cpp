@@ -41,7 +41,7 @@ class HDC2080MeasConfTest : public ::testing::Test {
   }
 
   // update() reads the result from a 5 ms timeout; run the scheduler past it.
-  void run_update() {
+  void run_update_() {
     this->hdc_.update();
     delay(10);  // NOLINT
     App.scheduler.call(millis());
@@ -58,7 +58,7 @@ class HDC2080MeasConfTest : public ::testing::Test {
 TEST_F(HDC2080MeasConfTest, BothSensorsMeasureHumidityAndTemperature) {
   this->hdc_.set_temperature_sensor(&this->temperature_);
   this->hdc_.set_humidity_sensor(&this->humidity_);
-  this->run_update();
+  this->run_update_();
   EXPECT_EQ(this->bus_.meas_conf, 0x01);  // MEAS_CONF 00, MEAS_TRIG
   EXPECT_NEAR(this->temperature_.state, 25.5f, 0.01f);
   EXPECT_NEAR(this->humidity_.state, 50.0f, 0.01f);
@@ -66,7 +66,7 @@ TEST_F(HDC2080MeasConfTest, BothSensorsMeasureHumidityAndTemperature) {
 
 TEST_F(HDC2080MeasConfTest, TemperatureOnlyMeasuresTemperature) {
   this->hdc_.set_temperature_sensor(&this->temperature_);
-  this->run_update();
+  this->run_update_();
   EXPECT_EQ(this->bus_.meas_conf, 0x03);  // MEAS_CONF 01, MEAS_TRIG
   EXPECT_NEAR(this->temperature_.state, 25.5f, 0.01f);
 }
@@ -75,7 +75,7 @@ TEST_F(HDC2080MeasConfTest, TemperatureOnlyMeasuresTemperature) {
 // with the humidity + temperature setting.
 TEST_F(HDC2080MeasConfTest, HumidityOnlyUsesHumidityAndTemperatureSetting) {
   this->hdc_.set_humidity_sensor(&this->humidity_);
-  this->run_update();
+  this->run_update_();
   EXPECT_EQ(this->bus_.meas_conf & 0x06, 0x00);
   EXPECT_EQ(this->bus_.meas_conf, 0x01);
   EXPECT_NEAR(this->humidity_.state, 50.0f, 0.01f);
