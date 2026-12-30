@@ -28,6 +28,7 @@ class CodecBus final : public i2c::I2CBus {
   std::array<std::array<uint8_t, 128>, PAGES> regs{};
   std::vector<uint8_t> pages;  // The page of each write to a register other than the page register
   bool clock{true};
+  bool clock_starts_after_read{false};
   bool fail{false};
   bool buffer_b{false};
   bool locked_write{false};
@@ -78,6 +79,8 @@ class CodecBus final : public i2c::I2CBus {
       out[i] = this->regs[this->page_][reg + i];
     if (out_size == 1 && this->page_ == AIC3204_PAGE_DAC_BUFFER_A && reg == AIC3204_DAC_ADAPTIVE)
       out[0] = (out[0] & ~AIC3204_DAC_ADAPTIVE_BUFFER_B) | (this->buffer_b ? AIC3204_DAC_ADAPTIVE_BUFFER_B : 0);
+    if (out_size != 0 && this->clock_starts_after_read)
+      this->clock = true;
     this->run();
     return i2c::ERROR_OK;
   }
@@ -173,6 +176,21 @@ TEST_F(AIC3204EqualizerTest, LastStateWinsWhileTheClockIsStopped) {
   this->bus_.clock = true;
   this->bus_.run();
   this->expect_playing_(false);
+}
+
+TEST_F(AIC3204EqualizerTest, ClockStartsDuringASwitch) {
+  this->dac_.set_equalizer_filters(FILTERS, 2);
+  this->dac_.setup();
+  this->power_up_();
+  for (bool enabled : {true, false}) {
+    this->dac_.set_equalizer(enabled);
+    this->bus_.clock = false;
+    this->dac_.set_equalizer(!enabled);
+    this->bus_.clock_starts_after_read = true;
+    this->dac_.set_equalizer(enabled);
+    this->bus_.clock_starts_after_read = false;
+    this->expect_playing_(enabled);
+  }
 }
 
 TEST_F(AIC3204EqualizerTest, FailedSwitchSetsAWarningAndCanBeRepeated) {

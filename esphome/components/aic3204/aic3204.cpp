@@ -169,18 +169,17 @@ bool AIC3204::set_equalizer(bool enabled) {
   this->equalizer_enabled_ = enabled;
   if (!this->equalizer_loaded_)
     return true;
+  // The chip switches at the next sample, so a switch waits while the clock is stopped. A write without the switch
+  // bit cancels it. Without a waiting switch, the buffer cannot change after the read.
   uint8_t control;
-  bool ok =
-      this->write_byte(AIC3204_PAGE_CTRL, AIC3204_PAGE_DAC_BUFFER_A) && this->read_byte(AIC3204_DAC_ADAPTIVE, &control);
+  bool ok = this->write_byte(AIC3204_PAGE_CTRL, AIC3204_PAGE_DAC_BUFFER_A) &&
+            this->write_byte(AIC3204_DAC_ADAPTIVE, AIC3204_DAC_ADAPTIVE_ENABLE) &&
+            this->read_byte(AIC3204_DAC_ADAPTIVE, &control);
   if (ok) {
     const bool in_buffer_b = (control & AIC3204_DAC_ADAPTIVE_BUFFER_B) != 0;
     const bool want_buffer_b = enabled == this->equalizer_in_buffer_b_;
-    // The chip switches at the next sample, so a switch waits while the clock is stopped. A write without the
-    // switch bit cancels it.
-    control = AIC3204_DAC_ADAPTIVE_ENABLE;
     if (in_buffer_b != want_buffer_b)
-      control |= AIC3204_DAC_ADAPTIVE_SWITCH;
-    ok = this->write_byte(AIC3204_DAC_ADAPTIVE, control);
+      ok = this->write_byte(AIC3204_DAC_ADAPTIVE, AIC3204_DAC_ADAPTIVE_ENABLE | AIC3204_DAC_ADAPTIVE_SWITCH);
   }
   return this->status_comm_result(ok);
 }
