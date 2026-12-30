@@ -54,10 +54,10 @@ struct TxQueue {
 struct TxState {
   uint8_t active_queue;    // TX_QUEUE_COUNT or higher: none
   uint32_t statistics[8];  // lmacConfMib
-  void *next_burst_frame;  // the active queue may send several frames in a row
+  uint8_t library_data_before_frame[4];
   void *frame_on_air;
-  uint8_t library_data;
-  alignas(4) TxQueue queues[TX_QUEUE_COUNT];
+  uint8_t library_data_after_frame[4];
+  TxQueue queues[TX_QUEUE_COUNT];
 };
 static_assert(offsetof(TxState, statistics) == 4);
 static_assert(offsetof(TxState, frame_on_air) == 0x28);
@@ -68,6 +68,9 @@ extern "C" {
 // The library's transmit state has no public name of its own, only its second field has
 extern TxState tx_state asm("lmacConfMib-4");
 }
+
+// The queue whose RTS has no result yet, or TX_QUEUE_COUNT or higher
+static uint8_t open_rts_queue = TX_QUEUE_COUNT;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 #ifdef CLANG_TIDY  // clang does not know the register
 static bool is_end_pending() { return true; }
@@ -84,32 +87,33 @@ static uint32_t IRAM_ATTR get_queue_to_finish(uint32_t new_queue) {
   const uint32_t active_queue = tx_state.active_queue;
   if (!is_end_pending() || active_queue >= TX_QUEUE_COUNT)
     return new_queue;
-  TxQueueState unfinished_state = TxQueueState::TX_QUEUE_STATE_SENDING;
-  if (tx_state.frame_on_air == nullptr) {
-    // Between two frames of a burst the active queue has nothing to finish
-    if (tx_state.next_burst_frame != nullptr)
-      return new_queue;
-    // Otherwise it can only be waiting for the answer to its RTS
-    unfinished_state = TxQueueState::TX_QUEUE_STATE_WAITING;
-  }
+  const bool sending = tx_state.frame_on_air != nullptr;
+  // During a burst the library also keeps a queue active that has nothing to finish
+  if (!sending && open_rts_queue != active_queue)
+    return new_queue;
+  const TxQueueState unfinished_state =
+      sending ? TxQueueState::TX_QUEUE_STATE_SENDING : TxQueueState::TX_QUEUE_STATE_WAITING;
   return tx_state.queues[active_queue].state == unfinished_state ? active_queue : new_queue;
 }
 
-// The library takes every event for one of new_queue. Returns the queue it really belongs to and makes that one active.
-static uint32_t IRAM_ATTR activate_queue_of_event(uint32_t new_queue) {
+// Called when new_queue has the result of its RTS. Returns the older queue if the result of its RTS is still open, else
+// new_queue. Makes the returned queue active if it is waiting. If an older frame was on air, ends that first.
+static uint32_t IRAM_ATTR activate_queue_to_finish(uint32_t new_queue) {
+  uint32_t queue = new_queue;
   // The library passes a higher number to mean the active queue
-  if (new_queue >= TX_QUEUE_COUNT)
-    return new_queue;
-  uint32_t queue = get_queue_to_finish(new_queue);
-  if (queue != new_queue && tx_state.frame_on_air != nullptr) {
-    // The older queue was sending its frame, so the event is about new_queue, but it overwrote the older result.
-    // Handle the older frame as not acknowledged, so that it is sent again.
-    lmacProcessAckTimeout();
-    queue = new_queue;
+  if (new_queue < TX_QUEUE_COUNT) {
+    queue = get_queue_to_finish(new_queue);
+    if (queue != new_queue && tx_state.frame_on_air != nullptr) {
+      // The new event overwrote the result of the older frame.
+      // Handle that frame as not acknowledged, so that it is sent again.
+      lmacProcessAckTimeout();
+      queue = new_queue;
+    }
+    // Also needed without a pending end: completes the switch that the RTS start put off
+    if (tx_state.queues[queue].state == TxQueueState::TX_QUEUE_STATE_WAITING)
+      tx_state.active_queue = queue;
   }
-  // Also needed without a pending end: completes the switch that the RTS start put off
-  if (tx_state.queues[queue].state == TxQueueState::TX_QUEUE_STATE_WAITING)
-    tx_state.active_queue = queue;
+  open_rts_queue = TX_QUEUE_COUNT;
   return queue;
 }
 
@@ -117,12 +121,15 @@ extern "C" {
 
 // An RTS was sent. The library's own version always makes new_queue active.
 void IRAM_ATTR __wrap_lmacProcessRtsStart(uint32_t new_queue) {
-  tx_state.active_queue = get_queue_to_finish(new_queue);
+  const uint32_t queue = get_queue_to_finish(new_queue);
+  tx_state.active_queue = queue;
+  if (queue == new_queue)
+    open_rts_queue = new_queue;
 }
 
 // A frame is being sent. If an older queue got no answer to its RTS, handle that first.
 void IRAM_ATTR __wrap_lmacProcessTXStartData(uint32_t new_queue) {
-  const uint32_t queue = activate_queue_of_event(new_queue);
+  const uint32_t queue = activate_queue_to_finish(new_queue);
   if (queue != new_queue)
     __real_lmacProcessCtsTimeout(queue);
   __real_lmacProcessTXStartData(new_queue);
@@ -130,12 +137,12 @@ void IRAM_ATTR __wrap_lmacProcessTXStartData(uint32_t new_queue) {
 
 // An RTS got no answer.
 void IRAM_ATTR __wrap_lmacProcessCtsTimeout(uint32_t new_queue) {
-  __real_lmacProcessCtsTimeout(activate_queue_of_event(new_queue));
+  __real_lmacProcessCtsTimeout(activate_queue_to_finish(new_queue));
 }
 
 // An RTS could not be sent.
 void IRAM_ATTR __wrap_lmacProcessTxRtsError(uint32_t error, uint32_t new_queue) {
-  __real_lmacProcessTxRtsError(error, activate_queue_of_event(new_queue));
+  __real_lmacProcessTxRtsError(error, activate_queue_to_finish(new_queue));
 }
 
 }  // extern "C"
