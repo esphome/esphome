@@ -97,20 +97,16 @@ template<int VALUE> struct FixedLevel {
 class LightColorValues {
  public:
   /// Construct the LightColorValues with all attributes enabled, but state set to off.
-  LightColorValues()
-      : state_(0.0f),
-#ifdef USE_LIGHT_BRIGHTNESS
-        brightness_(1.0f),
-        color_brightness_(1.0f),
-        red_(1.0f),
-        green_(1.0f),
-        blue_(1.0f),
-        white_(1.0f),
-        cold_white_{1.0f},
-        warm_white_{1.0f},
-        color_temperature_{0.0f},
-#endif
-        color_mode_(ColorMode::UNKNOWN) {
+  LightColorValues() : state_(0.0f), color_mode_(ColorMode::UNKNOWN) {
+    this->brightness_ = 1.0f;
+    this->color_brightness_ = 1.0f;
+    this->red_ = 1.0f;
+    this->green_ = 1.0f;
+    this->blue_ = 1.0f;
+    this->white_ = 1.0f;
+    this->cold_white_ = 1.0f;
+    this->warm_white_ = 1.0f;
+    this->color_temperature_ = 0.0f;
   }
 
   LightColorValues(ColorMode color_mode, float state, float brightness, float color_brightness, float red, float green,
@@ -150,7 +146,6 @@ class LightColorValues {
    * @param traits Used for determining which attributes to consider.
    */
   void normalize_color() {
-#ifdef USE_LIGHT_BRIGHTNESS
     if (this->color_mode_ & ColorCapability::RGB) {
       float max_value = fmaxf(this->red_, fmaxf(this->green_, this->blue_));
       // Assign directly to avoid redundant clamp in set_red/green/blue.
@@ -162,12 +157,11 @@ class LightColorValues {
         this->blue_ = 1.0f;
       } else {
         float inv = 1.0f / max_value;
-        this->red_ *= inv;
-        this->green_ *= inv;
-        this->blue_ *= inv;
+        this->red_ = this->red_ * inv;
+        this->green_ = this->green_ * inv;
+        this->blue_ = this->blue_ * inv;
       }
     }
-#endif
   }
 
   /// Convert these light color values to a binary representation and write them to binary.
