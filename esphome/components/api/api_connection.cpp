@@ -277,6 +277,9 @@ bool APIConnection::loop() {
         }
 #endif
         this->fatal_error_with_log_(LOG_STR("Reading failed"), err);
+        // The client closed its side and still acknowledges, so close it gracefully
+        if (err == APIError::CONNECTION_CLOSED)
+          this->flags_.next_close = true;
         return LOOP_REPORTS_WORK;
       } else {
         // Only update last_traffic_ after authentication to ensure the
@@ -501,7 +504,9 @@ void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
 
 void APIConnection::on_disconnect_response() {
   // Don't close socket here, let APIServer::loop() do it
-  // so getpeername() still works for the disconnect trigger
+  // so getpeername() still works for the disconnect trigger.
+  // next_close marks the close graceful; remove still ends the read loop at once
+  this->flags_.next_close = true;
   this->flags_.remove = true;
 }
 
