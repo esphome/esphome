@@ -25,12 +25,12 @@ class HomematicIPValve final : public valve::Valve {
   static constexpr float POSITION_UNKNOWN = 0.5f;  // So that it can be opened and closed
 
   Device *const device_;
+  uint32_t set_at_{0};    // Or when a command to the device was lost
+  uint16_t duration_{0};  // 0 if it stays open
   const uint8_t channel_;
   uint8_t level_{0xFF};          // The last one that was set, none yet
   bool is_out_of_reach_{false};  // The last command or request to the device was lost
-  uint16_t duration_{0};         // 0 if it stays open
-  uint32_t set_at_{0};           // Or when a command to the device was lost
-  uint32_t pause_{0};            // From then on until the same level is sent again
+  bool is_retry_{false};         // The same level is sent again after RETRY_MS instead of REPEAT_MS
 };
 
 }  // namespace esphome::homematicip
