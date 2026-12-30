@@ -288,7 +288,9 @@ bool Esp32HostedUpdate::ask_client_(uint8_t asked, uint8_t retries) {
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {
-  if (asked != 0 && this->state_ == update::UPDATE_STATE_UNKNOWN && !this->client_check_running_)
+  // A client can connect before setup() has read the version to compare with; the first check asks it then
+  if (asked != 0 && !this->update_info_.current_version.empty() && this->state_ == update::UPDATE_STATE_UNKNOWN &&
+      !this->client_check_running_)
     this->ask_client_(asked - 1);
 }
 
