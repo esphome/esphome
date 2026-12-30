@@ -73,8 +73,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
             cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
             cv.Optional(CONF_RESOLUTION, default="640x480"): cv.Any(
-                cv.one_of(RESOLUTION_AUTO, lower=True),
+                # Dimensions first, so that a mistyped size gets their error and not the list of options
                 cv.All(cv.dimensions, _validate_resolution),
+                cv.one_of(RESOLUTION_AUTO, lower=True),
             ),
             cv.Optional(CONF_FRAMERATE, default="15 fps"): camera.whole_framerate,
             # Passes on fewer frames than the camera sends

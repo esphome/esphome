@@ -100,6 +100,14 @@ def test_accepts_the_largest_resolution(set_core_config: SetCoreConfigCallable) 
     assert config[CONF_RESOLUTION] == [65535, 65535]
 
 
+def test_mistyped_resolution_gets_the_dimensions_error(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_variant(set_core_config, VARIANT_ESP32P4)
+    with pytest.raises(cv.Invalid, match="WIDTHxHEIGHT"):
+        usb_uvc.CONFIG_SCHEMA({CONF_NAME: "Camera", CONF_RESOLUTION: "640x"})
+
+
 @pytest.mark.parametrize("value", ["auto", "AUTO"])
 def test_accepts_auto_resolution(
     set_core_config: SetCoreConfigCallable, value: str
