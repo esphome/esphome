@@ -469,9 +469,11 @@ def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:
     channel = "(homematicip_light->state_channel() + 4)"
     assert f"homematicip_light->add_status_channel({channel});" in test_main
     assert (
-        f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in test_main
+        f"esphome__arg_status.find(9, {channel}), 26, 14, 2, false, 0.01f, 0)"
+        in test_main
     )
     assert (
-        f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in test_main
+        f"esphome__arg_status.find(9, {channel}), 68, 12, 0, true, 0.01f, 50)"
+        in test_main
     )
     assert "homematicip_light->set_contact_publisher(" in test_main
