@@ -47,20 +47,32 @@ using web_server_base::advance_iovecs;
 using web_server_base::write_stream_head;
 
 // Status strings not provided by esp_http_server.h
+#ifndef HTTPD_201
+#define HTTPD_201 "201 Created"
+#endif
 #ifndef HTTPD_401
 #define HTTPD_401 "401 Unauthorized"
 #endif
 #ifndef HTTPD_403
 #define HTTPD_403 "403 Forbidden"
 #endif
+#ifndef HTTPD_405
+#define HTTPD_405 "405 Method Not Allowed"
+#endif
 #ifndef HTTPD_409
 #define HTTPD_409 "409 Conflict"
+#endif
+#ifndef HTTPD_412
+#define HTTPD_412 "412 Precondition Failed"
 #endif
 #ifndef HTTPD_422
 #define HTTPD_422 "422 Unprocessable Entity"
 #endif
 #ifndef HTTPD_503
 #define HTTPD_503 "503 Service Unavailable"
+#endif
+#ifndef HTTPD_504
+#define HTTPD_504 "504 Gateway Timeout"
 #endif
 
 ESPHOME_LOG_TAG(TAG, "web_server_idf");
@@ -361,43 +373,40 @@ void AsyncWebServer::begin() {
 #ifdef USE_WEBSERVER_SSL
     this->running_port_ = this->port_;
 #endif
-    const httpd_uri_t handler_get = {
-        .uri = "",
-        .method = HTTP_GET,
-        .handler = AsyncWebServer::request_handler,
-        .user_ctx = this,
+    static constexpr struct {
+      httpd_method_t method;
+      esp_err_t (*handler)(httpd_req_t *);
+    } ROUTES[] = {
+        {HTTP_GET, AsyncWebServer::request_handler},      {HTTP_POST, AsyncWebServer::request_body_handler},
+        {HTTP_PUT, AsyncWebServer::request_body_handler}, {HTTP_DELETE, AsyncWebServer::request_body_handler},
+        {HTTP_OPTIONS, AsyncWebServer::request_handler},
     };
-    httpd_register_uri_handler(this->server_, &handler_get);
-
-    const httpd_uri_t handler_post = {
-        .uri = "",
-        .method = HTTP_POST,
-        .handler = AsyncWebServer::request_post_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_post);
-
-    const httpd_uri_t handler_options = {
-        .uri = "",
-        .method = HTTP_OPTIONS,
-        .handler = AsyncWebServer::request_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_options);
+    for (const auto &route : ROUTES) {
+      const httpd_uri_t uri_handler = {
+          .uri = "",
+          .method = route.method,
+          .handler = route.handler,
+          .user_ctx = this,
+      };
+      httpd_register_uri_handler(this->server_, &uri_handler);
+    }
   }
 }
 
-esp_err_t AsyncWebServer::request_post_handler(httpd_req_t *r) {
-  ESP_LOGVV(TAG, "Enter AsyncWebServer::request_post_handler. uri=%s", r->uri);
-  auto content_type = request_get_header(r, "Content-Type");
+esp_err_t AsyncWebServer::request_body_handler(httpd_req_t *r) {
+  ESP_LOGVV(TAG, "Enter AsyncWebServer::request_body_handler. method=%d, uri=%s", r->method, r->uri);
 
   if (!request_has_header(r, "Content-Length")) {
-    ESP_LOGW(TAG, "Content length is required for post: %s", r->uri);
+    // A DELETE normally has no body, so only a chunked one is refused
+    if (r->method == HTTP_DELETE && !request_has_header(r, "Transfer-Encoding"))
+      return AsyncWebServer::request_handler(r);
+    ESP_LOGW(TAG, "Content length is required: %s", r->uri);
     httpd_resp_send_err(r, HTTPD_411_LENGTH_REQUIRED, nullptr);
     // Close the session; an unread chunked body would otherwise be parsed as the next request
     return ESP_FAIL;
   }
 
+  auto content_type = request_get_header(r, "Content-Type");
   if (content_type.has_value()) {
     const char *content_type_char = content_type.value().c_str();
 
@@ -476,7 +485,7 @@ esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_t
   }
 
   if (handler == nullptr) {
-    ESP_LOGW(TAG, "Unsupported content type for POST: %s", content_type);
+    ESP_LOGW(TAG, "No handler for content type: %s", content_type);
     // fallback to get handler to support backward compatibility
     return this->request_handler_(&req);
   }
@@ -554,6 +563,9 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
     case 200:
       status = HTTPD_200;
       break;
+    case 201:
+      status = HTTPD_201;
+      break;
     case 204:
       status = HTTPD_204;
       break;
@@ -569,14 +581,23 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
     case 404:
       status = HTTPD_404;
       break;
+    case 405:
+      status = HTTPD_405;
+      break;
     case 409:
       status = HTTPD_409;
+      break;
+    case 412:
+      status = HTTPD_412;
       break;
     case 422:
       status = HTTPD_422;
       break;
     case 503:
       status = HTTPD_503;
+      break;
+    case 504:
+      status = HTTPD_504;
       break;
     default:
       status = HTTPD_500;
