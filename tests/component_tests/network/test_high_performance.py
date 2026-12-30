@@ -40,7 +40,7 @@ from tests.component_tests.network import sdkconfig_option
         # dual builds with PSRAM keep wifi's window and mailboxes despite the W5500
         ("high_perf_wifi_ethernet_psram.yaml", False, 128000, 512, 512, True, 512),
         # without PSRAM the W5500 caps the window of a dual build, wifi included
-        ("high_perf_wifi_ethernet_no_psram.yaml", False, 7200, 64, 64, None, 64),
+        ("high_perf_wifi_ethernet_no_psram.yaml", False, 65534, 64, 64, None, 64),
         ("high_perf_ethernet_no_psram.yaml", False, 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
         ("high_perf_ethernet_psram.yaml", False, 7200, 64, 32, None, None),

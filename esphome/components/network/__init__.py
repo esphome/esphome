@@ -260,8 +260,7 @@ def require_high_performance_networking() -> None:
     - Otherwise: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF
       ethernet drivers keep received frames in internal RAM
-    - SPI Ethernet chip configured: TCP windows that fit the chip's receive buffer, except
-      with PSRAM and wifi
+    - Ethernet only with an SPI chip: TCP windows that fit the chip's receive buffer
 
     Example:
         from esphome.components import network
@@ -325,9 +324,9 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
     drained more slowly than the wire fills it, so the window is capped to the
     full segments that fit in half the buffer; a full-buffer window still dropped
     frames on a W5500. The cap never goes below ESP-IDF's stock 4 segments, so a
-    buffer under about 12 KB gets more than half of it. The window is global, so
-    the cap also applies to the other interfaces of the build; the smallest buffer
-    wins. Builds with PSRAM and wifi keep their window.
+    buffer under about 12 KB gets more than half of it, and the smallest buffer wins.
+    Only ethernet-only builds are capped: the window is global, and on a build with
+    wifi the cap slowed Wi-Fi far more than it helped the chip.
     """
     data = _get_data()
     if data.receive_buffer_limit is None or size < data.receive_buffer_limit:
@@ -683,10 +682,11 @@ async def to_code(config: ConfigType) -> None:
             # Every queued byte is internal RAM on ethernet and a LAN round trip needs
             # little window; wifi keeps the larger sizes.
             if ethernet_only:
-                tcp_window, tcpip_mailbox = TCP_WND_ETHERNET, TCPIP_RECVMBOX_ETHERNET
+                tcp_window = _cap_tcp_window(TCP_WND_ETHERNET)
+                tcpip_mailbox = TCPIP_RECVMBOX_ETHERNET
             else:
+                # Not capped: the window is global, and the cap slowed Wi-Fi far more than it helped the chip
                 tcp_window, tcpip_mailbox = TCP_WND_OPTIMIZED, TCPIP_RECVMBOX_OPTIMIZED
-            tcp_window = _cap_tcp_window(tcp_window)
             _LOGGER.info(
                 "Applying optimized lwip settings: %dKB TCP windows, %d entry input mailbox",
                 tcp_window // 1000,
