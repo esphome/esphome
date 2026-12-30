@@ -46,6 +46,7 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   /// Sets the ventilation mode of a VMC (0 = auto, 1 = heat recovery, 2 = bypass).
   /// Returns false when the command was not sent.
   bool set_ventilation_mode(uint8_t mode);
+  bool is_vmc_mode() const { return this->vmc_mode_; }
   void add_on_ventilation_mode_callback(std::function<void(uint8_t)> &&callback) {
     this->ventilation_mode_callback_.add(std::move(callback));
   }

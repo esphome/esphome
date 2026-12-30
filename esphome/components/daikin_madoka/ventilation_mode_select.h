@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef USE_ESP32
+#ifdef USE_SELECT
 
 #include "esphome/components/select/select.h"
 #include "esphome/core/component.h"
@@ -22,4 +23,5 @@ class VentilationModeSelect : public select::Select, public Component, public Pa
 
 }  // namespace esphome::daikin_madoka
 
-#endif
+#endif  // USE_SELECT
+#endif  // USE_ESP32

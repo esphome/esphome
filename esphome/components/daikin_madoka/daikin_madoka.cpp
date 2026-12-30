@@ -108,35 +108,28 @@ void DaikinMadoka::control(const ClimateCall &call) {
   if (!setpoint_args.empty()) {
     this->enqueue_query_(CMD_SET_SETPOINT, setpoint_args);
   }
-  auto fan_mode_opt = call.get_fan_mode();
-  if (fan_mode_opt.has_value()) {
-    uint8_t fan_mode = fan_mode_opt.value();
-    uint8_t fan_mode_out = 255;
-    switch (fan_mode) {
-      case climate::CLIMATE_FAN_AUTO:
-        fan_mode_out = 0;
-        break;
-      case climate::CLIMATE_FAN_LOW:
-        fan_mode_out = 1;
-        break;
-      case climate::CLIMATE_FAN_MEDIUM:
-        fan_mode_out = 3;
-        break;
-      case climate::CLIMATE_FAN_HIGH:
-        fan_mode_out = 5;
-        break;
-      default:
-        ESP_LOGW(TAG, "Unsupported fan mode: %d", fan_mode);
-        break;
-    }
-    if (fan_mode_out != 255) {
-      if (this->vmc_mode_) {
-        // Only the airflow argument, so the ventilation mode keeps its value
-        this->enqueue_query_(CMD_SET_VENTILATION, std::array<uint8_t, 3>{VENTILATION_ARG_FAN, 0x01, fan_mode_out});
+  auto mode_opt = call.get_mode();
+  if (mode_opt.has_value()) {
+    if (this->vmc_mode_) {
+      // A VMC has no operation mode: only off and on are meaningful
+      if (mode_opt.value() == CLIMATE_MODE_OFF) {
+        this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 0});
       } else {
-        // Sets the cooling (0x20) and heating (0x21) fan speeds together
-        this->enqueue_query_(CMD_SET_FAN_SPEED,
-                             std::array<uint8_t, 6>{0x20, 0x01, fan_mode_out, 0x21, 0x01, fan_mode_out});
+        this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
+      }
+    } else {
+      const ClimateMode mode = mode_opt.value();
+      if (mode == CLIMATE_MODE_OFF) {
+        this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 0});
+      } else {
+        const auto *it = std::find(DEVICE_MODES.begin(), DEVICE_MODES.end(), mode);
+        if (it == DEVICE_MODES.end()) {
+          ESP_LOGW(TAG, "Unsupported mode: %d", mode);
+        } else {
+          const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
+          this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode});
+          this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
+        }
       }
     }
   }
