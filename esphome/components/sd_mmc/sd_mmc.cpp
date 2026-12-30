@@ -6,6 +6,7 @@
 #include <cinttypes>
 #include <mutex>
 
+#include <driver/gpio.h>
 #include <driver/sdmmc_default_configs.h>
 #include <esp_heap_caps.h>
 #include <sd_protocol_defs.h>
@@ -21,6 +22,9 @@ using storage::StorageError;
 
 static constexpr uint32_t SECTOR_SIZE = 512;
 static constexpr uint32_t CHECK_INTERVAL_MS = 1000;
+// Long enough for the capacitors on the supply of the card to drain
+static constexpr uint32_t POWER_OFF_MS = 200;
+static constexpr uint32_t POWER_UP_MS = 5;
 // The driver of ESP-IDF 6.1.1 links the wrong DMA descriptor when it refills its ring of four 4 KiB descriptors
 // (espressif/esp-idf#19585), so a transfer never needs more than the ring. It also gives the other slot its turn.
 static constexpr uint32_t MAX_TRANSFER_SECTORS = 32;
@@ -29,6 +33,7 @@ static constexpr uint32_t COMMAND_TIMEOUT_MS = 1000;
 static constexpr uint8_t MAX_ATTEMPTS = 3;
 static constexpr uint32_t ACMD_BUS_WIDTH_4 = 2;
 static constexpr int SLOT = SDMMC_HOST_SLOT_0;
+static constexpr gpio_num_t DATA_PINS[] = {GPIO_NUM_39, GPIO_NUM_40, GPIO_NUM_41, GPIO_NUM_42, GPIO_NUM_44};
 
 static bool send_command(uint32_t opcode, uint32_t arg, uint32_t flags, uint32_t *response = nullptr) {
   sdmmc_command_t cmd{};
@@ -62,6 +67,8 @@ void SdMmc::setup() {
   this->geometry_.flags = storage::BLOCK_FLAG_REMOVABLE;
   if (this->card_detect_pin_ != nullptr)
     this->card_detect_pin_->setup();
+  if (this->power_pin_ != nullptr)
+    this->power_pin_->setup();
 
   this->bounce_ = static_cast<uint8_t *>(heap_caps_malloc(BOUNCE_SECTORS * SECTOR_SIZE, MALLOC_CAP_DMA));
   if (this->bounce_ == nullptr) {
@@ -77,7 +84,12 @@ void SdMmc::setup() {
     this->mark_failed(LOG_STR("Setting up the SDMMC slot failed"));
     return;
   }
-  this->check_card_();
+  if (this->power_pin_ != nullptr) {
+    this->power_off_();
+    this->set_timeout(POWER_TIMEOUT_ID, POWER_OFF_MS, [this]() { this->check_card_(); });
+  } else {
+    this->check_card_();
+  }
   this->set_interval(CHECK_INTERVAL_ID, CHECK_INTERVAL_MS, [this]() { this->check_card_(); });
 }
 
@@ -88,6 +100,7 @@ void SdMmc::dump_config() {
                 "  Maximum frequency: %" PRIu32 " kHz",
                 this->bus_width_, this->max_freq_khz_);
   LOG_PIN("  Card Detect Pin: ", this->card_detect_pin_);
+  LOG_PIN("  Power Pin: ", this->power_pin_);
   if (this->has_media()) {
     ESP_LOGCONFIG(TAG,
                   "  Card: %s\n"
@@ -102,6 +115,8 @@ void SdMmc::check_card_() {
   const std::unique_lock lock{this->mutex_, std::try_to_lock};
   if (!lock.owns_lock())
     return;
+  if (!this->powered_)
+    this->power_on_();
   const bool detected = this->card_detect_pin_ == nullptr || this->card_detect_pin_->digital_read();
   if (this->has_media()) {
     if (!detected || !this->card_present_()) {
@@ -174,6 +189,24 @@ void SdMmc::drop_card_() {
   this->media_changed_();
 }
 
+// The pull-ups would keep feeding the card through its data lines
+void SdMmc::power_off_() {
+  if (this->power_pin_ == nullptr)
+    return;
+  for (const gpio_num_t pin : DATA_PINS)
+    gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY);
+  this->power_pin_->digital_write(false);
+  this->powered_ = false;
+}
+
+void SdMmc::power_on_() {
+  for (const gpio_num_t pin : DATA_PINS)
+    gpio_set_pull_mode(pin, GPIO_PULLUP_ONLY);
+  this->power_pin_->digital_write(true);
+  this->powered_ = true;
+  delay(POWER_UP_MS);
+}
+
 void SdMmc::set_warning_(bool warning) {
   // The status flags share a field with the loop state, which only the main loop may change
   if (!is_main_loop_thread())
@@ -190,6 +223,7 @@ StorageError SdMmc::fail_(StorageError error) {
   if (error == StorageError::STORAGE_ERROR_TIMEOUT) {
     ESP_LOGW(TAG, "Card not responding");
     this->drop_card_();
+    this->power_off_();
   }
   return error;
 }

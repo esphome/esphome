@@ -26,9 +26,13 @@ class SdMmc final : public storage::BlockDevice, public Component {
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 
   void set_card_detect_pin(GPIOPin *pin) { this->card_detect_pin_ = pin; }
+  /// Set the pin that switches the supply of the card. The card is then powered off and on again after a boot and after
+  /// an error, which gets it out of any state, such as the SPI mode another firmware left it in.
+  void set_power_pin(GPIOPin *pin) { this->power_pin_ = pin; }
 
  protected:
   static constexpr uint32_t CHECK_INTERVAL_ID = 0;
+  static constexpr uint32_t POWER_TIMEOUT_ID = 1;
 
   storage::StorageError device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) override;
   storage::StorageError device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) override;
@@ -37,6 +41,8 @@ class SdMmc final : public storage::BlockDevice, public Component {
   void check_card_();
   void init_card_();
   void drop_card_();
+  void power_off_();
+  void power_on_();
   bool probe_();
   bool card_present_();
   template<typename F> storage::StorageError transfer_(uint32_t sector, uint32_t count, const char *what, F f);
@@ -45,10 +51,12 @@ class SdMmc final : public storage::BlockDevice, public Component {
 
   sdmmc_card_t card_{};
   GPIOPin *card_detect_pin_{nullptr};
+  GPIOPin *power_pin_{nullptr};
   uint8_t *bounce_{nullptr};  // For buffers the controller cannot reach or that are not aligned to a cache line
   uint32_t max_freq_khz_;
   uint8_t bus_width_;
   bool init_warned_{false};
+  bool powered_{true};
 };
 
 }  // namespace esphome::sd_mmc
