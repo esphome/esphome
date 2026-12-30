@@ -1,5 +1,6 @@
 // Linker wrap for a failed LE connection: Bluedroid ends the link with the event's handle, which means nothing on a
-// failure, so a live link with that handle is dropped by the host but kept by the controller (esphome#23840).
+// failure, so a live link with that handle is dropped by the host but kept by the controller (esphome#23840), and
+// after a cancel the classic ESP32's 0xFFFF matches the next waiting open, which never completes (esp-idf#19777).
 // Drop once an ESP-IDF release has the fix (esphome/backlog#205).
 
 #include "esphome/core/defines.h"
