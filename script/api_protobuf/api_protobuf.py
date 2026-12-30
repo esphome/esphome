@@ -2171,8 +2171,7 @@ class RepeatedTypeInfo(TypeInfo):
             return None
         if isinstance(self._ti, MessageType):
             return self.decode_case(
-                f"this->{self.field_name}.emplace_back();\n"
-                f"value.decode_to_message(this->{self.field_name}.back());"
+                f"value.decode_to_message(this->{self.field_name}.emplace_back());"
             )
         return super().decode_content
 
@@ -2659,20 +2658,21 @@ def build_message_type(
                 f"since we cannot trust or control the number of items received from clients."
             )
 
-        # Collect fixed_vector repeated fields for custom decode generation
-        if (
-            needs_decode
-            and field.label == FieldDescriptorProto.LABEL_REPEATED
-            and get_field_opt(field, pb.fixed_vector, False)
-        ):
-            fixed_vector_fields.append((field.name, field.number))
-
         if needs_decode and get_field_opt(field, pb.progmem, False):
             raise ValueError(
                 f"progmem on field '{field.name}' of {desc.name} requires a message "
                 "that is only encoded; received data is never in flash"
             )
         ti = create_field_type_info(field, needs_decode, needs_encode)
+
+        # Collect fixed_vector repeated fields for custom decode generation. The count matches the exact tag the
+        # decode accepts, so an entry with the wrong wire type reserves nothing.
+        if (
+            needs_decode
+            and field.label == FieldDescriptorProto.LABEL_REPEATED
+            and get_field_opt(field, pb.fixed_vector, False)
+        ):
+            fixed_vector_fields.append((field.name, field.number, ti.wire_type))
 
         # Skip field declarations for fields that are in the base class
         # but include their encode/decode logic
@@ -2746,10 +2746,17 @@ def build_message_type(
     if fixed_vector_fields:
         # Generate the decode() implementation in cpp
         o = f"void {desc.name}::decode(const uint8_t *buffer, size_t length) {{\n"
-        # Count and init each FixedVector field
-        for field_name, field_number in fixed_vector_fields:
-            o += f"  uint32_t count_{field_name} = ProtoDecodableMessage::count_repeated_field(buffer, length, {field_number});\n"
-            o += f"  this->{field_name}.init(count_{field_name});\n"
+        # Count every FixedVector field in one pass, then size each one
+        tags = ", ".join(
+            f"proto_tag({number}, {wire_type.cpp_name})"
+            for _, number, wire_type in fixed_vector_fields
+        )
+        num_fields = len(fixed_vector_fields)
+        o += f"  static constexpr uint16_t TAGS[] PROGMEM = {{{tags}}};\n"
+        o += f"  uint32_t counts[{num_fields}];\n"
+        o += f"  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, {num_fields});\n"
+        for i, (field_name, _, _) in enumerate(fixed_vector_fields):
+            o += f"  this->{field_name}.init(counts[{i}]);\n"
         # Then the shared loop fills them
         o += "  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);\n"
         o += "}\n"
