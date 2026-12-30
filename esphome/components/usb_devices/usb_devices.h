@@ -42,7 +42,7 @@ class USBDevices final : public PollingComponent {
   void dump_config() override;
 
 #ifdef USE_SENSOR
-  SUB_SENSOR(count)
+  SUB_SENSORS((count, "Count"))
 #endif
 #ifdef USE_TEXT_SENSOR
   // Device slots, in the order they were configured: devices first, hubs last, each by address

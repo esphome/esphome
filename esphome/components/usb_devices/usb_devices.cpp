@@ -84,7 +84,7 @@ void USBDevices::dump_config() {
                 static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
   LOG_UPDATE_INTERVAL(this);
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Count", this->count_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_TEXT_SENSOR
   for (auto *sensor : this->device_text_sensors_) {
