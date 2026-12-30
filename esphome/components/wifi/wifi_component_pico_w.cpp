@@ -89,15 +89,14 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
       cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, true, CYW43_COUNTRY_WORLDWIDE);
     } else {
 #ifdef USE_WIFI_AP
+      // While the access point is still up, as it may be the only interface
+      if (this->ap_started_)
+        set_interference_mode(INTERFERENCE_MODE_DEFAULT);
       // Takes down the Arduino AP interface and its DHCP server; a later beginAP() is refused
       // while they are still up
       WiFi.disconnectAP();
 #endif
       cyw43_wifi_set_up(&cyw43_state, CYW43_ITF_AP, false, CYW43_COUNTRY_WORLDWIDE);
-#ifdef USE_WIFI_AP
-      if (this->ap_started_)
-        set_interference_mode(INTERFERENCE_MODE_DEFAULT);
-#endif
     }
     this->ap_started_ = ap.value();
   }
