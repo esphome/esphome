@@ -1782,11 +1782,11 @@ void Nextion::check_pending_waveform_() {
   // With nothing waiting, every entry is a sent one, so the addt also waits behind 16 unanswered commands. The next
   // addt also waits up to MAX_TRANSFER_DONE_WAIT_MS for the 0xFD of the values sent before it: on ESP8266, sending
   // while the 0xFD comes in can damage it so that it swallows the 0xFE of that addt. The wait starts once the values
-  // are on the wire: 255 values take about 1.06 s at 2400 baud, 10 bits each.
+  // are on the wire: 255 values take about 1.06 s at 2400 baud with 10 bits each.
   if (this->is_addt_sent_() || this->has_unsent_commands_() || this->unanswered_limit_reached_() ||
       (this->connection_state_.waveform_done_pending_ &&
        App.get_loop_component_start_time() - this->values_sent_time_ <
-           MAX_TRANSFER_DONE_WAIT_MS + this->addt_count_ * 10000u / this->parent_->get_baud_rate()))
+           MAX_TRANSFER_DONE_WAIT_MS + this->parent_->wire_time_us(this->addt_count_) / 1000))
     return;
 #endif  // USE_NEXTION_COMMAND_SPACING
 
