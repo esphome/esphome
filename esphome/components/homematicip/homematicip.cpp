@@ -135,7 +135,7 @@ void Setting::set(uint16_t value) {
 void Setting::reset_() {
   this->stored_.is_pending = this->stored_.is_set;
   this->stored_.has_value = false;
-  this->save_();
+  this->preference_.save(&this->stored_);  // The caller writes all of them to flash at once
 }
 
 void Setting::finish_(uint16_t value, bool accepted) {
@@ -453,6 +453,8 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     // It was reset
     for (Setting *setting = device.first_setting_(); setting != nullptr; setting = setting->next_)
       setting->reset_();
+    if (device.first_setting_() != nullptr)
+      global_preferences->sync();  // Once, as each write can take longer than the device waits for a reply
     device.setting_step_ = 0;
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
     device.unlinked_buttons_ = device.buttons_;

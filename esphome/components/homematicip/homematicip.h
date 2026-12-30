@@ -97,6 +97,7 @@ class Setting final {
 
   void setup_();
   void save_();
+  /// After a reset of the device. Not yet written to flash.
   void reset_();
   /// The device has this value now, or refused it.
   void finish_(uint16_t value, bool accepted);
