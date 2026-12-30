@@ -22,9 +22,11 @@ using storage::StorageError;
 
 static constexpr uint32_t SECTOR_SIZE = 512;
 static constexpr uint32_t CHECK_INTERVAL_MS = 1000;
-// Long enough for the capacitors on the supply of the card to drain
-static constexpr uint32_t POWER_OFF_MS = 200;
-static constexpr uint32_t POWER_UP_MS = 5;
+// The capacitors on the supply of the card drain through the pull-ups of its data lines. That takes longer while the
+// controller owns the lines, as they can then only be pulled down.
+static constexpr uint32_t BOOT_POWER_OFF_MS = 500;
+static constexpr uint32_t POWER_OFF_MS = 1500;
+static constexpr uint32_t POWER_UP_MS = 50;
 // The driver of ESP-IDF 6.1.1 links the wrong DMA descriptor when it refills its ring of four 4 KiB descriptors
 // (espressif/esp-idf#19585), so a transfer never needs more than the ring. It also gives the other slot its turn.
 static constexpr uint32_t MAX_TRANSFER_SECTORS = 32;
@@ -34,6 +36,7 @@ static constexpr uint8_t MAX_ATTEMPTS = 3;
 static constexpr uint32_t ACMD_BUS_WIDTH_4 = 2;
 static constexpr int SLOT = SDMMC_HOST_SLOT_0;
 static constexpr gpio_num_t DATA_PINS[] = {GPIO_NUM_39, GPIO_NUM_40, GPIO_NUM_41, GPIO_NUM_42, GPIO_NUM_44};
+static constexpr gpio_num_t CLOCK_PIN = GPIO_NUM_43;
 
 static bool send_command(uint32_t opcode, uint32_t arg, uint32_t flags, uint32_t *response = nullptr) {
   sdmmc_command_t cmd{};
@@ -60,6 +63,13 @@ static esp_err_t do_transaction_four_lines(int slot, sdmmc_command_t *cmd) {
   return err;
 }
 
+static void hold_low(gpio_num_t pin) {
+  gpio_reset_pin(pin);
+  gpio_pullup_dis(pin);
+  gpio_set_level(pin, 0);
+  gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+}
+
 void SdMmc::setup() {
   this->geometry_.block_size = SECTOR_SIZE;
   this->geometry_.read_size = SECTOR_SIZE;
@@ -67,29 +77,44 @@ void SdMmc::setup() {
   this->geometry_.flags = storage::BLOCK_FLAG_REMOVABLE;
   if (this->card_detect_pin_ != nullptr)
     this->card_detect_pin_->setup();
-  if (this->power_pin_ != nullptr)
-    this->power_pin_->setup();
-
   this->bounce_ = static_cast<uint8_t *>(heap_caps_malloc(BOUNCE_SECTORS * SECTOR_SIZE, MALLOC_CAP_DMA));
   if (this->bounce_ == nullptr) {
     this->mark_failed(LOG_STR("No memory for the transfer buffer"));
     return;
   }
+  // Returns the controller that is already there when the co-processor started first
+  if (sdmmc_host_init() != ESP_OK) {
+    this->mark_failed(LOG_STR("Setting up the SDMMC controller failed"));
+    return;
+  }
+  if (this->power_pin_ == nullptr) {
+    this->start_slot_();
+    return;
+  }
+  this->power_pin_->setup();
+  this->power_pin_->digital_write(false);
+  for (const gpio_num_t pin : DATA_PINS)
+    hold_low(pin);
+  hold_low(CLOCK_PIN);
+  this->set_timeout(POWER_TIMEOUT_ID, BOOT_POWER_OFF_MS, [this]() {
+    for (const gpio_num_t pin : DATA_PINS)
+      gpio_reset_pin(pin);
+    gpio_reset_pin(CLOCK_PIN);
+    this->power_pin_->digital_write(true);
+    this->set_timeout(POWER_TIMEOUT_ID, POWER_UP_MS, [this]() { this->start_slot_(); });
+  });
+}
+
+void SdMmc::start_slot_() {
   sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
   slot.width = this->bus_width_;
   slot.flags = SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-  // Returns the controller that is already there when the co-processor started first
-  if (sdmmc_host_init() != ESP_OK || sdmmc_host_init_slot(SLOT, &slot) != ESP_OK ||
-      sdmmc_host_set_bus_width(SLOT, this->bus_width_) != ESP_OK) {
-    this->mark_failed(LOG_STR("Setting up the SDMMC slot failed"));
+  if (sdmmc_host_init_slot(SLOT, &slot) != ESP_OK || sdmmc_host_set_bus_width(SLOT, this->bus_width_) != ESP_OK) {
+    ESP_LOGE(TAG, "Setting up the SDMMC slot failed");
+    this->status_set_error(LOG_STR("Setting up the SDMMC slot failed"));
     return;
   }
-  if (this->power_pin_ != nullptr) {
-    this->power_off_();
-    this->set_timeout(POWER_TIMEOUT_ID, POWER_OFF_MS, [this]() { this->check_card_(); });
-  } else {
-    this->check_card_();
-  }
+  this->check_card_();
   this->set_interval(CHECK_INTERVAL_ID, CHECK_INTERVAL_MS, [this]() { this->check_card_(); });
 }
 
@@ -115,8 +140,11 @@ void SdMmc::check_card_() {
   const std::unique_lock lock{this->mutex_, std::try_to_lock};
   if (!lock.owns_lock())
     return;
-  if (!this->powered_)
+  if (!this->powered_) {
+    if (millis() - this->powered_off_at_ < POWER_OFF_MS)
+      return;
     this->power_on_();
+  }
   const bool detected = this->card_detect_pin_ == nullptr || this->card_detect_pin_->digital_read();
   if (this->has_media()) {
     if (!detected || !this->card_present_()) {
@@ -199,6 +227,7 @@ void SdMmc::power_off_() {
     gpio_set_pull_mode(pin, GPIO_PULLDOWN_ONLY);
   this->power_pin_->digital_write(false);
   this->powered_ = false;
+  this->powered_off_at_ = millis();
 }
 
 void SdMmc::power_on_() {

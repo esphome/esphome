@@ -38,6 +38,7 @@ class SdMmc final : public storage::BlockDevice, public Component {
   storage::StorageError device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) override;
   storage::StorageError device_sync() override;
 
+  void start_slot_();
   void check_card_();
   void init_card_();
   void drop_card_();
@@ -54,6 +55,7 @@ class SdMmc final : public storage::BlockDevice, public Component {
   GPIOPin *power_pin_{nullptr};
   uint8_t *bounce_{nullptr};  // For buffers the controller cannot reach or that are not aligned to a cache line
   uint32_t max_freq_khz_;
+  uint32_t powered_off_at_{0};
   uint8_t bus_width_;
   bool init_warned_{false};
   bool powered_{true};
