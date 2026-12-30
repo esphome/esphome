@@ -270,17 +270,22 @@ def test_an_entity_needs_a_device_of_its_kind(
 
 
 @pytest.mark.parametrize(
-    ("platform", "entity"),
+    ("platform", "entity", "model"),
     [
-        (switch, {"type": "relay"}),
-        (switch, {"type": "turn_on_after_power_failure"}),
-        (light, {}),
+        (switch, {"type": "relay"}, PLUG),
+        (switch, {"type": "turn_on_after_power_failure"}, PLUG),
+        (light, {}, PLUG),
+        (event, {"channel": 2}, MODEL),
+        (event, {"channel": 2}, SHUTTER_MODEL),
     ],
 )
-def test_a_plug_has_a_relay_and_its_setting(
-    set_full_config: SetFullConfig, platform: ModuleType, entity: ConfigType
+def test_an_entity_fits_its_device(
+    set_full_config: SetFullConfig,
+    platform: ModuleType,
+    entity: ConfigType,
+    model: str,
 ) -> None:
-    _set_device(set_full_config, PLUG)
+    _set_device(set_full_config, model)
     platform.FINAL_VALIDATE_SCHEMA({**entity, "homematicip_device_id": ID("device")})
 
 
@@ -399,27 +404,18 @@ def test_a_device_has_two_buttons(extra: ConfigType, match: str) -> None:
         )
 
 
-@pytest.mark.parametrize(
-    ("model", "channel", "expectation"),
-    [
-        (MODEL, 2, contextlib.nullcontext()),
-        (SHUTTER_MODEL, 2, contextlib.nullcontext()),
-        (PLUG, 1, pytest.raises(cv.Invalid, match=f"'{PLUG}' does not report")),
-        (THERMOSTAT, 1, pytest.raises(cv.Invalid, match="does not report button 1")),
-    ],
-)
+@pytest.mark.parametrize("model", [PLUG, THERMOSTAT])
 def test_the_device_must_report_the_button(
-    set_full_config: SetFullConfig,
-    model: str,
-    channel: int,
-    expectation: contextlib.AbstractContextManager[Any],
+    set_full_config: SetFullConfig, model: str
 ) -> None:
     _set_device(set_full_config, model)
-    with expectation as error:
+    with pytest.raises(
+        cv.Invalid, match=f"'{model}' does not report button 1"
+    ) as error:
         event.FINAL_VALIDATE_SCHEMA(
-            {"channel": channel, "homematicip_device_id": ID("device")}
+            {"channel": 1, "homematicip_device_id": ID("device")}
         )
-    assert error is None or error.value.path == ["channel"]
+    assert error.value.path == ["channel"]
 
 
 def test_a_button_is_linked_and_starts_its_event(test_main: str) -> None:
