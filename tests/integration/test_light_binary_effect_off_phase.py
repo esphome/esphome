@@ -233,15 +233,29 @@ async def test_light_binary_drops_unsupported_values(
 
         # A flash needs no brightness: switched for a moment, then back
         start = len(waiter.lines)
-        for flash_state in (True, False):
+        for flash_state in (False, True):
             output = waiter.expect(OUTPUT_PATTERN)
             client.light_command(key=light.key, state=not flash_state)
             assert await output_on(waiter, output) is not flash_state
             flashed = waiter.expect(f"BINARY_OUTPUT:{'YES' if flash_state else 'NO'}")
             restored = waiter.expect(f"BINARY_OUTPUT:{'NO' if flash_state else 'YES'}")
+            reported = [
+                sub.waiter.expect(lambda s, on=on: s.key == light.key and s.state is on)
+                for on in (flash_state, not flash_state)
+            ]
             client.light_command(key=light.key, state=flash_state, flash_length=0.2)
             await waiter.wait(flashed, 5.0, f"No flash to {flash_state}")
             await waiter.wait(
                 restored, 5.0, f"No return from the flash to {flash_state}"
             )
+            for report in reported:
+                await report
+        # The light is off here; a second flash ends the first one and returns to off too, as does a plain call
+        for ending in ({"state": True, "flash_length": 0.2}, {"state": False}):
+            flashed = waiter.expect("BINARY_OUTPUT:YES")
+            client.light_command(key=light.key, state=True, flash_length=30.0)
+            await waiter.wait(flashed, 5.0, "The long flash did not start")
+            restored = waiter.expect("BINARY_OUTPUT:NO")
+            client.light_command(key=light.key, **ending)
+            await waiter.wait(restored, 5.0, f"The flash did not end with {ending}")
         assert not any("not supported" in line for line in waiter.lines[start:])
