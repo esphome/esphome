@@ -19,7 +19,6 @@ constexpr int8_t quantize_feature(uint16_t value) {
   return static_cast<int8_t>(scaled < INT8_MIN ? INT8_MIN : (scaled > INT8_MAX ? INT8_MAX : scaled));
 }
 
-#ifdef USE_TFLITE_AUDIO_ENGINE_LUT
 // Every frontend value from 0 up to the first one that saturates at INT8_MAX (663). The table is built at compile
 // time, so it lives in flash and every engine shares it.
 constexpr size_t FEATURE_LUT_SIZE = 663;
@@ -31,7 +30,6 @@ struct FeatureLut {
   }
 };
 constexpr FeatureLut FEATURE_LUT{};
-#endif
 
 }  // namespace
 
@@ -278,12 +276,8 @@ bool AudioEngine::generate_features_(const int16_t *samples, size_t count, int8_
   if (output.size == 0)
     return false;
   for (size_t i = 0; i < output.size; i++) {
-#ifdef USE_TFLITE_AUDIO_ENGINE_LUT
     // The table covers every value below the one that already saturates at INT8_MAX.
     features[i] = output.values[i] < FEATURE_LUT_SIZE ? FEATURE_LUT.values[output.values[i]] : INT8_MAX;
-#else
-    features[i] = quantize_feature(output.values[i]);
-#endif
   }
   return true;
 }
