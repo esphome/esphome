@@ -575,4 +575,31 @@ TEST_F(NextionWaveform, EntryWithoutValuesSendsNoAddt) {
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,1,1"});
 }
 
+// A waveform that waits while the display goes to sleep stays queued: a sleeping display may not answer its addt, and
+// the sleep=0 would wait 5 s behind it. The sleep=0 goes out at once, and the waveform after the display wakes.
+TEST_F(NextionWaveform, WaitingWaveformGoesOutAfterWake) {
+  this->nextion_.set_command_spacing(10);
+  this->queue_two_addts_();
+  this->send_first_values_();
+
+  this->nextion_.sleep(true);
+  this->uart_.send_from_display("\xFD");
+  this->loop_at_(2020);
+  this->uart_.send_success_answer();
+  this->loop_at_(2030);
+  this->loop_at_(2040);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "sleep=1"}));
+
+  this->nextion_.sleep(false);
+  this->loop_at_(2050);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "sleep=1", "sleep=0"}));
+
+  this->uart_.send_success_answer();
+  this->loop_at_(2060);
+  this->loop_at_(2070);
+  EXPECT_FALSE(this->nextion_.is_sleeping());
+  EXPECT_EQ(this->uart_.commands,
+            (std::vector<std::string>{"addt 1,0,1", std::string{20} + "sleep=1", "sleep=0", "addt 1,1,1"}));
+}
+
 }  // namespace esphome::nextion::testing
