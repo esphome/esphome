@@ -8,13 +8,11 @@
 #include <array>
 #include <atomic>
 
-#include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
-
 #include "esphome/components/usb_host/usb_host.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/helpers.h"
 #include "gamepad.h"
+#include "state_queue.h"
 
 namespace esphome::usb_gamepad {
 
@@ -100,6 +98,9 @@ class USBGamepad final : public usb_host::USBClient {
   static void read_done(usb_transfer_t *transfer);
   void read_();
   void queue_report_(const uint8_t *data, size_t length);
+  bool next_report_(GamepadState &state);
+  bool has_reports_();
+  void clear_reports_();
   void check_silence_();
   void stop_endpoint_(uint8_t endpoint);
   void schedule_restart_read_();
@@ -111,8 +112,9 @@ class USBGamepad final : public usb_host::USBClient {
   void update_buttons_(uint16_t buttons);
   void update_axes_(const std::array<int16_t, AXIS_COUNT> &axes);
 
-  /// From the USB task to the main loop
-  QueueHandle_t reports_{nullptr};
+  /// From the USB task to the main loop; only used with the lock
+  StateQueue reports_;
+  Mutex reports_lock_;
   // Not from the pool of the USB client: each is reused without the heap, and disconnect() knows what is in flight
   Transfer read_transfer_;
   Transfer control_transfer_;

@@ -41,3 +41,31 @@ def test_defaults_take_any_controller(set_core_config: SetCoreConfigCallable) ->
     )
     config = CONFIG_SCHEMA({})
     assert config[CONF_VID] == config[CONF_PID] == 0
+
+
+@pytest.mark.parametrize(
+    ("vid", "pid", "supported"),
+    [
+        (0x054C, 0x05C4, True),
+        (0x054C, 0x09CC, True),
+        (0x054C, 0, True),
+        (0, 0x09CC, True),
+        (0x045E, 0x02DD, False),
+        (0x054C, 0x1234, False),
+        (0x045E, 0, False),
+        (0, 0x1234, False),
+    ],
+)
+def test_only_ids_of_supported_controllers(
+    set_core_config: SetCoreConfigCallable, vid: int, pid: int, supported: bool
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        core_data={KEY_FRAMEWORK_VERSION: cv.Version(6, 1, 0)},
+    )
+    ids = {CONF_VID: vid, CONF_PID: pid}
+    if supported:
+        assert CONFIG_SCHEMA(ids)[CONF_PID] == pid
+    else:
+        with pytest.raises(cv.Invalid, match="054C:05C4, 054C:09CC"):
+            CONFIG_SCHEMA(ids)

@@ -16,7 +16,6 @@ namespace esphome::usb_gamepad {
 
 ESPHOME_LOG_TAG(TAG, "usb_gamepad");
 
-static constexpr UBaseType_t REPORT_QUEUE_SIZE = 16;
 // The automations of a report can take longer than the next report needs to arrive
 static constexpr uint8_t MAX_REPORTS_PER_LOOP = 4;
 static constexpr uint32_t RESTART_READ_ID = 0;
@@ -51,11 +50,6 @@ static const LogString *type_name(ControllerType type) {
 }
 
 void USBGamepad::setup() {
-  this->reports_ = xQueueCreate(REPORT_QUEUE_SIZE, sizeof(GamepadState));
-  if (this->reports_ == nullptr) {
-    this->mark_failed(LOG_STR("Failed to create the report queue"));
-    return;
-  }
   if (!this->allocate_(this->read_transfer_, REPORT_SIZE) ||
       !this->allocate_(this->control_transfer_, usb_host::SETUP_PACKET_SIZE + REPORT_DESCRIPTOR_SIZE)) {
     this->mark_failed(LOG_STR("Failed to allocate the transfers"));
@@ -84,13 +78,13 @@ void USBGamepad::loop() {
     return;
   }
   GamepadState state;
-  for (uint8_t i = 0; i < MAX_REPORTS_PER_LOOP && xQueueReceive(this->reports_, &state, 0) == pdTRUE; i++)
+  for (uint8_t i = 0; i < MAX_REPORTS_PER_LOOP && this->next_report_(state); i++)
     this->handle_report_(state);
   if (this->read_transfer_.take_done())
     this->schedule_restart_read_();
   if (this->control_transfer_.take_done())
     this->handle_control_done_();
-  if (!had_usb_event && uxQueueMessagesWaiting(this->reports_) == 0)
+  if (!had_usb_event && !this->has_reports_())
     this->disable_loop();
 }
 
@@ -194,7 +188,7 @@ void USBGamepad::close_() {
 void USBGamepad::on_disconnected() {
   this->read_transfer_.take_done();
   this->control_transfer_.take_done();
-  xQueueReset(this->reports_);
+  this->clear_reports_();
   if (this->type_ != ControllerType::CONTROLLER_TYPE_NONE) {
     ESP_LOGI(TAG, "%s controller disconnected", LOG_STR_ARG(type_name(this->type_)));
     this->type_ = ControllerType::CONTROLLER_TYPE_NONE;
@@ -313,13 +307,26 @@ void USBGamepad::queue_report_(const uint8_t *data, size_t length) {
   }
   this->first_report_ = false;
   this->queued_state_ = state;
-  // Without room the oldest report goes, since the last one says what is pressed now
-  if (xQueueSend(this->reports_, &state, 0) != pdTRUE) {
-    GamepadState oldest;
-    xQueueReceive(this->reports_, &oldest, 0);
-    xQueueSend(this->reports_, &state, 0);
+  {
+    LockGuard lock(this->reports_lock_);
+    this->reports_.push(state);
   }
   this->enable_loop_soon_any_context();
+}
+
+bool USBGamepad::next_report_(GamepadState &state) {
+  LockGuard lock(this->reports_lock_);
+  return this->reports_.pop(state);
+}
+
+bool USBGamepad::has_reports_() {
+  LockGuard lock(this->reports_lock_);
+  return !this->reports_.empty();
+}
+
+void USBGamepad::clear_reports_() {
+  LockGuard lock(this->reports_lock_);
+  this->reports_.clear();
 }
 
 /// Starts reading; after that read_done() keeps it going until a read fails.
@@ -374,7 +381,7 @@ void USBGamepad::restart_read_() {
     return;
   }
   // Reports from before the failure say nothing about the controls now
-  xQueueReset(this->reports_);
+  this->clear_reports_();
   // A held button or stick must not stay on while nothing is known about it
   this->release_controls_();
   this->status_set_warning(LOG_STR("no reports from the controller"));
