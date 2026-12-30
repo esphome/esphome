@@ -32,6 +32,7 @@ from esphome.types import ConfigType
 KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
 MODEL = "bosch-light-control"
 SHUTTER_MODEL = "bosch-shutter-control"
+PLUG = "bosch-smart-plug"
 THERMOSTAT = "bosch-thermostat-230v"
 THERMOSTAT_SETTINGS = {"heating_type": "radiator", "valve_type": "normally_open"}
 CODE = "XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF"
@@ -67,6 +68,14 @@ def test_main(generate_main: Callable[[str | Path], str], tmp_path: Path) -> str
         f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
     )
     return generate_main(config)
+
+
+def _set_device(set_full_config: SetFullConfig, model: str) -> None:
+    device = ID("device", is_declaration=True, type=homematicip.Device)
+    set_full_config(
+        {"homematicip": {"devices": [{"id": device, "model": model}]}},
+        [(device, ["homematicip", "devices", 0, "id"])],
+    )
 
 
 def _pair(number: int | Lambda) -> ConfigType:
@@ -141,7 +150,7 @@ def test_a_shutter_has_no_slats_by_default() -> None:
 
 def test_the_models_fit_the_device() -> None:
     """The C++ side keeps the type in 16 bits and has one bit for each of 16 channels."""
-    for _, type_, channel in homematicip.MODELS.values():
+    for _, type_, channel, _ in homematicip.MODELS.values():
         assert 0 <= type_ <= 0xFFFF
         assert 0 <= channel < 16 - sensor.METER_CHANNEL
 
@@ -251,6 +260,13 @@ _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
         (number, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
         (select, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
         (switch, {"type": "child_lock"}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
+        (switch, {"type": "child_lock"}, PLUG, _THERMOSTAT.format(PLUG, "relay")),
+        (
+            switch,
+            {"type": "turn_on_after_power_failure"},
+            MODEL,
+            f"needs a '{PLUG}', but the device is a '{MODEL}'",
+        ),
         (light, {}, THERMOSTAT, _RELAY.format(THERMOSTAT, "thermostat")),
         (
             switch,
@@ -267,16 +283,32 @@ def test_an_entity_needs_a_device_of_its_kind(
     model: str,
     match: str,
 ) -> None:
-    device = ID("device", is_declaration=True, type=homematicip.Device)
-    set_full_config(
-        {"homematicip": {"devices": [{"id": device, "model": model}]}},
-        [(device, ["homematicip", "devices", 0, "id"])],
-    )
+    _set_device(set_full_config, model)
     with pytest.raises(cv.Invalid, match=match) as error:
         platform.FINAL_VALIDATE_SCHEMA(
             {**entity, "homematicip_device_id": ID("device")}
         )
     assert error.value.path == ["homematicip_device_id"]
+
+
+@pytest.mark.parametrize(
+    ("platform", "entity", "model"),
+    [
+        (switch, {"type": "relay"}, PLUG),
+        (switch, {"type": "turn_on_after_power_failure"}, PLUG),
+        (light, {}, PLUG),
+        (event, {"channel": 2}, MODEL),
+        (event, {"channel": 2}, SHUTTER_MODEL),
+    ],
+)
+def test_an_entity_fits_its_device(
+    set_full_config: SetFullConfig,
+    platform: ModuleType,
+    entity: ConfigType,
+    model: str,
+) -> None:
+    _set_device(set_full_config, model)
+    platform.FINAL_VALIDATE_SCHEMA({**entity, "homematicip_device_id": ID("device")})
 
 
 def test_a_calibration_needs_a_cover_for_the_same_device(
@@ -394,6 +426,20 @@ def test_a_device_has_two_buttons(extra: ConfigType, match: str) -> None:
         )
 
 
+@pytest.mark.parametrize("model", [PLUG, THERMOSTAT])
+def test_the_device_must_report_the_button(
+    set_full_config: SetFullConfig, model: str
+) -> None:
+    _set_device(set_full_config, model)
+    with pytest.raises(
+        cv.Invalid, match=f"'{model}' does not report button 1"
+    ) as error:
+        event.FINAL_VALIDATE_SCHEMA(
+            {"channel": 1, "homematicip_device_id": ID("device")}
+        )
+    assert error.value.path == ["channel"]
+
+
 def test_a_button_is_linked_and_starts_its_event(test_main: str) -> None:
     assert "homematicip_light->add_button(1);" in test_main
     assert "homematicip_light->set_button_publisher(" in test_main
@@ -483,7 +529,7 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
     assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.
     created = re.findall(r"new\((\w+)\) homematicip::Setting\(", test_main)
-    assert len(created) == len(set(created)) == 5
+    assert len(created) == len(set(created)) == 6
     assert [name for name in created if "thermostat" in name][:2] == [heating, valve]
 
 
@@ -492,6 +538,17 @@ def test_the_time_for_the_slats_reaches_the_shutter(test_main: str) -> None:
     expected = (
         f"new({setting}) homematicip::Setting(homematicip_shutter, 3, 1, 163, 2);",
         f"{setting}->set_initial(151);",
+    )
+    assert [code for code in expected if code not in test_main] == []
+
+
+def test_the_setting_reaches_the_plug(test_main: str) -> None:
+    setting = "homematicip_plug_turn_on_after_power_failure_setting"
+    expected = (
+        "homematicip::Device(0x16AF71, 273, 2)",
+        f"new({setting}) homematicip::Setting(homematicip_plug, 3, 1, 145, 1);",
+        f"{setting}->set(state ? 2 : 0);",
+        "switch__applyswitch_id_2->publish_state((esphome__arg_value != 0));",
     )
     assert [code for code in expected if code not in test_main] == []
 
