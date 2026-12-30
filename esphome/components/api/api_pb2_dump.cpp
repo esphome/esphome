@@ -2958,6 +2958,9 @@ const char *UpdateCheckRequest::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
   dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  dump_field(out, ESPHOME_PSTR("max_version"), this->max_version);
+#endif
   return out.c_str();
 }
 const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {

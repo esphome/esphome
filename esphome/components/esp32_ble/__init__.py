@@ -19,7 +19,6 @@ from esphome.components.ble_device_base import (  # noqa: F401  # pylint: disabl
 from esphome.components.const import CONF_USE_PSRAM
 from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
-    XTENSA_VARIANTS,
     add_idf_sdkconfig_option,
     add_src_cmake,
     ble_feature_sets,
@@ -32,7 +31,7 @@ from esphome.components.esp32 import (
     request_bluetooth,
     set_idf_sdkconfig_default,
     set_idf_task_stack_default,
-    uses_picolibc,
+    uses_riscv_picolibc,
 )
 from esphome.components.esp32.const import (
     VARIANT_ESP32,
@@ -377,16 +376,11 @@ TRACKER_BTU_TASK_STACK_SIZE = 8192  # Matches arduino CONFIG_BTU_TASK_STACK_SIZE
 RISCV_TRACKER_BTU_TASK_STACK_SIZE = 4864  # peak 3,148 B
 
 
-def _riscv_picolibc() -> bool:
-    """RISC-V picolibc builds, where the RISC-V sizes were measured."""
-    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
-
-
 def tracker_btu_task_stack_kconfig() -> int:
     """CONFIG_BT_BTU_TASK_STACK_SIZE for scanning builds, less IDF's picolibc allowance."""
     size = (
         RISCV_TRACKER_BTU_TASK_STACK_SIZE
-        if _riscv_picolibc()
+        if uses_riscv_picolibc()
         else TRACKER_BTU_TASK_STACK_SIZE
     )
     return size - picolibc_task_stack_trim()
@@ -700,7 +694,7 @@ def final_validation(config: ConfigType) -> None:
     add_idf_sdkconfig_option("CONFIG_BT_GATTS_ENABLE", has_ble_server or has_ble_client)
     add_idf_sdkconfig_option("CONFIG_BT_GATTC_ENABLE", has_ble_client)
     # Bluedroid's Kconfig defaults, RISC-V BTC set outright; esp32_ble_tracker raises BTU
-    if _riscv_picolibc():
+    if uses_riscv_picolibc():
         set_idf_sdkconfig_default(
             "CONFIG_BT_BTC_TASK_STACK_SIZE",
             RISCV_BTC_TASK_STACK_SIZE - picolibc_task_stack_trim(),
