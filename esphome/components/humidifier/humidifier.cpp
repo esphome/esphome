@@ -60,34 +60,24 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
   bool rejected = false;
 
   if (state.on) {
-    HumidifierCommand on_command;
-    on_command.on = state.on;
-    if (this->model_.apply(on_command)) {
-      applied = true;
-    } else {
-      log_rejected(this->get_log_name(), LOG_STR("confirmed on/off"), state);
-      rejected = true;
-    }
+    this->model_.set_on(*state.on);
+    // Only a confirmed on/off value makes the power state known; humidity-only updates must not
+    // report an unknown humidifier as off to API clients.
+    this->set_has_state(true);
+    applied = true;
   }
   if (state.target_humidity) {
-    HumidifierCommand target_command;
-    target_command.target_humidity = state.target_humidity;
-    if (this->model_.apply(target_command)) {
+    if (this->model_.set_target_humidity(*state.target_humidity)) {
       applied = true;
     } else {
-      // Do not keep an old setpoint as if the device had confirmed it.
-      this->model_.clear_target_humidity();
       log_rejected(this->get_log_name(), LOG_STR("confirmed target humidity"), state);
       rejected = true;
     }
   }
   if (state.mode) {
-    HumidifierCommand mode_command;
-    mode_command.mode = state.mode;
-    if (this->model_.apply(mode_command)) {
+    if (this->model_.set_mode(*state.mode)) {
       applied = true;
     } else {
-      this->model_.clear_mode();
       log_rejected(this->get_log_name(), LOG_STR("confirmed mode"), state);
       rejected = true;
     }
@@ -96,11 +86,6 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
   if (!applied && !rejected) {
     ESP_LOGW(TAG, "%s: Ignoring empty confirmed state", LOG_STR_ARG(this->get_log_name()));
     return HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_NONE;
-  }
-  // Only a confirmed on/off value makes the power state known; humidity-only updates must not
-  // report an unknown humidifier as off to API clients.
-  if (state.on) {
-    this->set_has_state(true);
   }
   this->publish_state();
   if (rejected) {

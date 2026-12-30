@@ -91,9 +91,25 @@ class HumidifierModel {
     this->current_humidity_ = value;
     return true;
   }
-  // A confirmed field can be invalid independently of command validation.
-  void clear_target_humidity() { this->target_humidity_ = std::numeric_limits<float>::quiet_NaN(); }
-  void clear_mode() { this->mode_index_ = NO_MODE; }
+  // Confirmed values from the device. The step and range limit commands only, so a confirmed target
+  // only has to be a humidity. A rejected value clears the field instead of keeping the old one.
+  void set_on(bool on) { this->on_ = on; }
+  bool set_target_humidity(float value) {
+    if (!valid_humidity(value)) {
+      this->target_humidity_ = std::numeric_limits<float>::quiet_NaN();
+      return false;
+    }
+    this->target_humidity_ = value;
+    return true;
+  }
+  bool set_mode(uint16_t mode) {
+    if (mode >= this->modes_.size()) {
+      this->mode_index_ = NO_MODE;
+      return false;
+    }
+    this->mode_index_ = mode;
+    return true;
+  }
   void set_active(bool active) { this->active_ = active; }
   bool is_on() const { return this->on_; }
   bool is_active() const { return this->active_; }
