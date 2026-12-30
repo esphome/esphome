@@ -1036,5 +1036,78 @@ TEST_P(HomematicIPLossTest, WorksWhenOneFrameInTenIsLost) {
 
 INSTANTIATE_TEST_SUITE_P(Seeds, HomematicIPLossTest, ::testing::Range(1u, 11u));
 
+TEST_F(HomematicIPTest, TurnsItselfOffAfterSomeTime) {
+  this->pair_();
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 4, 200, 0x00, 0xA0, 0x06, 0x40}));  // As sent to a real device
+  EXPECT_TRUE(this->relay_->state);
+  this->run_(3500);
+  EXPECT_TRUE(this->switch_.relay);
+  this->run_(1000);
+  EXPECT_FALSE(this->switch_.relay);
+  this->run_(4000);
+  EXPECT_FALSE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 1);
+}
+
+// If it is on already, only the timer shows whether a command was carried out
+TEST_F(HomematicIPTest, RepeatsATimeThatWasIgnored) {
+  this->pair_();
+  this->control_(true);
+  this->switch_.ignored = 1;
+  this->device_->turn_on_for(5000);
+  this->run_(4000);
+  EXPECT_EQ(this->switch_.state(), 0xC2);
+  this->switch_.ignored = 1;
+  this->control_(true, 15000);
+  EXPECT_EQ(this->switch_.state(), 0x42);
+  EXPECT_EQ(this->switch_.commands, 5);
+}
+
+TEST_F(HomematicIPTest, ALambdaCannotExceedTheLimits) {
+  this->pair_();
+  for (const auto &[duration, expected] : {std::pair{0u, 1000u}, {UINT32_MAX, 86425600u}}) {
+    this->device_->turn_on_for(duration);
+    this->run_(500);
+    EXPECT_EQ(decode_duration(this->switch_.last_command[5] << 8 | this->switch_.last_command[6]), expected);
+  }
+}
+
+TEST_F(HomematicIPTest, AShortTimeRunsTwiceIfTheAnswersAreLost) {
+  this->pair_();
+  this->radio_.lose_from_device = 1000;
+  this->device_->turn_on_for(1000);
+  this->run_until_([this] { return this->switch_.commands == 1; });
+  this->run_until_([this] { return !this->switch_.relay; });  // The first time is over
+  EXPECT_EQ(this->switch_.commands, 1);
+  this->radio_.lose_from_device = 0;
+  this->switch_.send_again = 0;  // It gave up repeating its answer
+  this->run_until_([this] { return this->switch_.commands == 2; });
+  EXPECT_TRUE(this->switch_.relay);
+  this->run_(10000);
+  EXPECT_FALSE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 2);
+}
+
+TEST_F(HomematicIPTest, StaysOnIfItIsTurnedOnMeanwhile) {
+  this->pair_();
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  this->relay_->turn_on();
+  this->run_(10000);
+  EXPECT_TRUE(this->switch_.relay);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 2);
+}
+
+TEST(HomematicIPDuration, IsNeverShorterAndHardlyLonger) {
+  EXPECT_EQ(encode_duration(3600 * 1000), 0x8CA5);
+  for (const uint32_t duration : {1000u, 1001u, 204700u, 204701u, 409400u, 409500u, 86400000u}) {
+    EXPECT_GE(decode_duration(encode_duration(duration)), duration);
+    EXPECT_LE(decode_duration(encode_duration(duration)), duration + 100 + duration / 500) << duration;
+  }
+}
+
 }  // namespace esphome::homematicip::testing
 #endif  // USE_HOST

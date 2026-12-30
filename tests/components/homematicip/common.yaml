@@ -63,3 +63,15 @@ button:
       - homematicip.pair:
           number: !lambda return 2;
           code: !lambda return "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";
+
+script:
+  - id: homematicip_stairs
+    parameters:
+      minutes: int
+    then:
+      - homematicip.turn_on_for:
+          id: homematicip_light
+          duration: 5min
+      - homematicip.turn_on_for:
+          id: homematicip_other_light
+          duration: !lambda return minutes * 60000;

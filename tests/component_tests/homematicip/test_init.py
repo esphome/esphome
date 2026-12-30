@@ -1,12 +1,14 @@
 """Tests for the configuration of the homematicip component."""
 
 from collections.abc import Callable
+import contextlib
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from esphome import config_validation as cv
+from esphome.automation import ACTION_REGISTRY
 from esphome.components import homematicip
 from esphome.components.homematicip import light
 from esphome.components.tcp.packet_interface import TcpPacketInterface
@@ -176,6 +178,50 @@ def test_an_option_that_a_light_cannot_use_is_refused(
     light.CONFIG_SCHEMA(config)
     with pytest.raises(cv.Invalid, match=match):
         light.CONFIG_SCHEMA({**config, **option})
+
+
+def test_a_time_within_the_limits_is_accepted() -> None:
+    schema = ACTION_REGISTRY[homematicip.TURN_ON_FOR_ACTION].schema
+    assert (
+        schema({"id": "light", "duration": "1s"})["duration"].total_milliseconds == 1000
+    )
+
+
+@pytest.mark.parametrize(
+    ("duration", "match"), [("999ms", "at least 1s"), ("86401s", "at most 24h")]
+)
+def test_a_time_beyond_the_limits_is_refused(duration: str, match: str) -> None:
+    schema = ACTION_REGISTRY[homematicip.TURN_ON_FOR_ACTION].schema
+    with pytest.raises(cv.Invalid, match=match):
+        schema({"id": "light", "duration": duration})
+
+
+@pytest.mark.parametrize(
+    ("switches", "expectation"),
+    [
+        (
+            [{"platform": "homematicip", "homematicip_device_id": ID("light")}],
+            contextlib.nullcontext(),
+        ),
+        ([], pytest.raises(cv.Invalid, match="needs a switch")),
+    ],
+)
+def test_turning_on_for_some_time_needs_a_switch(
+    set_full_config: SetFullConfig,
+    switches: list[ConfigType],
+    expectation: contextlib.AbstractContextManager[Any],
+) -> None:
+    action = {homematicip.TURN_ON_FOR_ACTION: {"id": ID("light"), "duration": "5min"}}
+    set_full_config(
+        {
+            "packet_interface": [LINK],
+            "homematicip": HUB,
+            "switch": switches,
+            "button": [{"on_press": {"then": [action]}}],
+        }
+    )
+    with expectation:
+        homematicip.FINAL_VALIDATE_SCHEMA(HUB)
 
 
 def test_an_update_keeps_the_devices_paired(

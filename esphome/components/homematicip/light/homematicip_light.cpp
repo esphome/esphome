@@ -25,7 +25,8 @@ void HomematicIPLight::write_state(light::LightState *state) {
 
 bool HomematicIPLight::on_status(const Status &status) {
   const auto state = find_relay_state(this->device_, status);
-  this->relay_state_ = state.value_or(this->relay_state_);
+  if (state.has_value())
+    this->relay_state_ = *state != 0;
   const bool is_ignored = is_command_ignored(status, state);
   if (status.command.empty() || (status.is_answer && !is_ignored)) {
     light::LightColorValues values = this->state_->remote_values;

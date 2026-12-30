@@ -13,7 +13,7 @@ class HomematicIPSwitch final : public switch_::Switch {
   bool on_status(const Status &status) {
     const auto state = find_relay_state(this->device_, status);
     if (state.has_value())
-      this->publish_state(*state);
+      this->publish_state(*state != 0);
     return is_command_ignored(status, state);
   }
 

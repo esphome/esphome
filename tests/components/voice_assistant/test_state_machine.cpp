@@ -157,7 +157,7 @@ namespace esphome::ring_buffer {
 
 class VoiceAssistantTestRingBuffer {
  public:
-  static std::unique_ptr<VoiceAssistantTestRingBuffer> create(size_t len) {
+  static std::unique_ptr<VoiceAssistantTestRingBuffer> create(size_t len, uint8_t write_alignment) {
     return std::make_unique<VoiceAssistantTestRingBuffer>();
   }
   size_t write(const void *data, size_t len) {
