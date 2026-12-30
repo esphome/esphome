@@ -1610,8 +1610,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Status flags for Nextion display state management
    *
-   * Uses bitfields to pack multiple boolean states into a single byte,
-   * saving 6 bytes of RAM compared to individual bool variables.
+   * Uses bitfields to pack the boolean states into two bytes instead of one byte per flag.
    */
   struct {
     uint8_t is_connected_ : 1;              ///< Connection established with Nextion display
