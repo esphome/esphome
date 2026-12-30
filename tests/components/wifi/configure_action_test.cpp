@@ -39,6 +39,8 @@ class WiFiConfigureSameNetworkTest : public ::testing::TestWithParam<ConfigureCa
 TEST_P(WiFiConfigureSameNetworkTest, OnlyAWorkingConnectionIsKept) {
   const ConfigureCase &param = GetParam();
   this->wifi_.add_sta(make_ap("home"));
+  this->wifi_.set_reboot_timeout(0);
+  this->wifi_.call();
   host_hooks.scan_results = {make_result("home", BSSID_A)};
   this->wifi_.start_scanning();
   this->wifi_.check_scanning_finished(millis());
@@ -98,7 +100,7 @@ class WiFiConfigureSaveTest : public ::testing::TestWithParam<std::tuple<bool, b
     wifi.add_sta(make_ap("first"));
     wifi.add_sta(make_ap("second"));
     wifi.set_reboot_timeout(0);
-    wifi.setup();
+    wifi.call();
   }
   void configure_(const char *ssid, bool save) {
     this->action_.set_ssid(ssid);
@@ -181,12 +183,16 @@ TEST_F(WiFiConfigureSaveTest, NoNetworkIsOneError) {
 }
 
 // on_boot can run wifi.configure before the Wi-Fi component is set up.
-TEST_F(WiFiConfigureSaveTest, TheSavedNetworkDoesNotReplaceTheNewOneAtBoot) {
+TEST_F(WiFiConfigureSaveTest, WaitsForTheSavedNetworkAtBoot) {
   this->wifi_.save_wifi_sta("saved", "password1");
   WiFiComponent booting;
   this->configure_("new", true);
   start(booting);
+  EXPECT_EQ(booting.get_networks()[0].get_ssid(), "saved");
+  App.scheduler.call(millis());
   EXPECT_EQ(booting.get_networks()[0].get_ssid(), "new");
+  time_out();
+  EXPECT_EQ(booting.get_networks()[0].get_ssid(), "saved");
 }
 
 TEST_F(WiFiConfigureSaveTest, TheOldConnectionIsNoSuccess) {

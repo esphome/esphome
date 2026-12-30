@@ -14,6 +14,11 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
   TEMPLATABLE_VALUE(uint32_t, connection_timeout)
 
   void play(const Ts &...x) override {
+    // From on_boot: wait for setup() to load the saved network, which is the one to go back to
+    if (!global_wifi_component->is_ready()) {
+      this->defer([this, x...]() { this->play(x...); });
+      return;
+    }
     auto ssid = this->ssid_.value(x...);
     auto password = this->password_.value(x...);
     // Avoid multiple calls
