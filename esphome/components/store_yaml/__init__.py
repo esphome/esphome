@@ -83,6 +83,9 @@ _SENSITIVE_KEYS = frozenset(
 _DECLARATIONS = frozenset({"variables", "parameters"})
 # cv.bind_key's normalised output: 32 uppercase hex digits.
 _BIND_KEY_RE = re.compile(r"[0-9A-F]{32}")
+# Every key validated with cv.bind_key (a test keeps this complete). Its value is
+# stored uppercase, so a copy in any case is that key; other credentials keep case.
+_BIND_KEY_KEYS = frozenset({"bindkey", "decryption_key", "auth_key", "network_key"})
 # A quoted string or a number: a lambda without one cannot spell a credential.
 _LITERAL_RE = re.compile(r"""["']|(?<![\w.])\d""")
 # The font shorthand `gfonts://Family@weight` has the shape of URL userinfo but holds none.
@@ -237,6 +240,17 @@ class _SensitiveValue:
     sensitive_keys: set[str]
     # Integers skip the substring scan; short PINs would match unrelated text.
     is_int: bool = True
+    # Uppercased by cv.bind_key, so matched in any case.
+    bind_key: bool = False
+
+
+def _as_stored(text: str, sensitive: dict[str, _SensitiveValue]) -> str:
+    """`text` as the validated config holds it: a bindkey in any case is uppercased,
+    unless the exact text is itself a credential or a registered secret."""
+    if text in sensitive or yaml_util.is_secret(text) is not None:
+        return text
+    upper = text.upper()
+    return upper if (info := sensitive.get(upper)) and info.bind_key else text
 
 
 def _include_scopes(
@@ -311,9 +325,7 @@ def _check_sensitive_usage(
     credential_keys = {sp[-1] for sp in sensitive_paths if sp}
 
     def lookup(text: str) -> _SensitiveValue | None:
-        # cv.bind_key stores a bindkey uppercase, and prepare() uppercases its copies
-        upper = text.upper()
-        return sensitive.get(upper if _BIND_KEY_RE.fullmatch(upper) else text)
+        return sensitive.get(_as_stored(text, sensitive))
 
     def verified(text: str) -> bool:
         return (
@@ -359,7 +371,7 @@ def _check_sensitive_usage(
     def shown(path: tuple[str, ...]) -> str:
         """`path` for messages, credential segments masked."""
         return ".".join(
-            f"<!secret {sensitive[seg].secret_name}>" if seg in sensitive else seg
+            f"<!secret {info.secret_name}>" if (info := lookup(seg)) else seg
             for seg in path
         )
 
@@ -415,8 +427,7 @@ def _check_sensitive_usage(
                 # A key the value is sensitive at (`password` for `word`) is structure.
                 if (
                     other.is_int
-                    or value
-                    not in (text.upper() if _BIND_KEY_RE.fullmatch(value) else text)
+                    or value not in (text.upper() if other.bind_key else text)
                     or (is_key and text in other.sensitive_keys)
                 ):
                     continue
@@ -469,9 +480,12 @@ def _collect_sensitive_values() -> tuple[
             continue
         # Decimal for ints, to match the raw tree's parsed scalars, not HexInt's hex.
         value = str(int(node)) if isinstance(node, int) else str(node)
+        bind_key = bool(
+            _BIND_KEY_KEYS.intersection(path[-1:]) and _BIND_KEY_RE.fullmatch(value)
+        )
         if (entry := result.get(value)) is None:
             name = yaml_util.is_secret(value)
-            if name is None and _BIND_KEY_RE.fullmatch(value):
+            if name is None and bind_key:
                 # cv.bind_key uppercases the key; its secret keeps the user's spelling
                 secrets = yaml_util.registered_secret_values().items()
                 name = next((n for v, n in secrets if v.upper() == value), None)
@@ -483,6 +497,7 @@ def _collect_sensitive_values() -> tuple[
                 name, ".".join(path), from_secret, set()
             )
         entry.is_int = entry.is_int and isinstance(node, int)
+        entry.bind_key = entry.bind_key or bind_key
         entry.sensitive_keys.update(path[-1:])
     # A quoted secret such as "0x12345678" is registered as written. Its name fits
     # only if every use is an integer: a string credential with the same decimal
@@ -589,11 +604,14 @@ def _generate_redacted_files(
         elif isinstance(node, list):
             for i, item in enumerate(node):
                 node[i] = prepare(item, source, rel, path, in_vars)
-        elif isinstance(node, Remove):
-            # `id: !remove x` drops the whole list item, not just its id.
-            removed.setdefault(rel, set()).add(
-                path[:-1] if path[-1:] == (CONF_ID,) else path
-            )
+        elif isinstance(node, (Extend, Remove)):
+            if isinstance(node, Remove):
+                # `id: !remove x` drops the whole list item, not just its id.
+                removed.setdefault(rel, set()).add(
+                    path[:-1] if path[-1:] == (CONF_ID,) else path
+                )
+            if isinstance(node.value, str):
+                node = type(node)(_as_stored(node.value, sensitive))
         elif isinstance(node, (int, str)) and not isinstance(node, bool):
             # An integer credential, quoted or not, at its own keys or as a variable
             # definition a credential may reference.
@@ -604,10 +622,11 @@ def _generate_redacted_files(
             )
             if info and info.is_int and (at_key or definition):
                 return yaml_util.make_data_base(_INT_MARK + info.secret_name)
-            # cv.bind_key uppercases the key; match every whole scalar that way
-            upper = node.upper() if isinstance(node, str) else ""
-            if _BIND_KEY_RE.fullmatch(upper) and upper in sensitive:
-                return yaml_util.make_data_base(upper)
+            if (
+                isinstance(node, str)
+                and (stored := _as_stored(node, sensitive)) != node
+            ):
+                return yaml_util.make_data_base(stored)
         elif isinstance(node, yaml_util.IncludeFile):
             vars = _str_keys(node.vars)
             if yaml_util.is_secret(node.vars) is not None:

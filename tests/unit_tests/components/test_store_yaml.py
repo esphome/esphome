@@ -655,6 +655,16 @@ def test_redacted_inline_value_becomes_secret_ref(
             "embedded inside larger values or as mapping keys",
             id="lowercase_bind_key_as_a_mapping_key",
         ),
+        pytest.param(
+            {
+                "entry.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: 00112233445566778899aabbccddeeff\n"
+                "packages:\n  00112233445566778899aabbccddeeff:\n    text_sensor:\n"
+                '      - platform: template\n        name: "Key 00112233445566778899aabbccddeeff"\n',
+            },
+            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            "embedded inside larger values or as mapping keys",
+            id="lowercase_bind_key_as_a_package_name",
+        ),
     ],
 )
 def test_redacted_fails_closed(
@@ -664,7 +674,7 @@ def test_redacted_fails_closed(
     with pytest.raises(EsphomeError, match=match) as err:
         _redact(project, files, config)
     assert not any(
-        str(node) in str(err.value)
+        str(node).casefold() in str(err.value).casefold()
         for _, node, is_key in _iter_nodes(config)
         if not is_key and isinstance(node, yaml_util.Sensitive) and node
     )
@@ -1117,6 +1127,91 @@ def test_redacted_hides_credentials(
         assert text in out[rel].decode()
 
 
+_KEY_LOWER = "00112233445566778899aabbccddeeff"
+_KEY_UPPER = _KEY_LOWER.upper()
+_XIAOMI = "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: "
+_MQTT_SECRET = "mqtt:\n  password: !secret mqtt_password\n"
+_NAME = "text_sensor:\n  - platform: template\n    name: "
+
+
+@pytest.mark.parametrize(
+    ("files", "config", "expect", "absent"),
+    [
+        pytest.param(
+            {"entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\n  - id: !extend {_KEY_LOWER}\n"},
+            {"sensor": [{"bindkey": SensitiveStr(_KEY_UPPER)}]},
+            ("id: !secret 'sensor_bindkey'",),
+            (_KEY_LOWER,),
+            id="lowercase_bind_key_extend_payload",
+        ),
+        pytest.param(
+            {"entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\n  - id: !remove {_KEY_LOWER}\n"},
+            {"sensor": [{"bindkey": SensitiveStr(_KEY_UPPER)}]},
+            ("id: !secret 'sensor_bindkey'",),
+            (_KEY_LOWER,),
+            id="lowercase_bind_key_remove_payload",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": f"{_MQTT_SECRET}{_XIAOMI}!secret device_key\n",
+                "secrets.yaml": f"mqtt_password: {_KEY_LOWER}\ndevice_key: {_KEY_UPPER}\n",
+            },
+            {
+                "mqtt": {"password": SensitiveStr(_KEY_LOWER)},
+                "sensor": [{"bindkey": SensitiveStr(_KEY_UPPER)}],
+            },
+            ("password: !secret 'mqtt_password'", "bindkey: !secret 'device_key'"),
+            (_KEY_LOWER, _KEY_UPPER),
+            id="password_with_the_digits_of_a_bind_key",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": f"{_MQTT_SECRET}{_NAME}{_KEY_LOWER}\n",
+                "secrets.yaml": f"mqtt_password: {_KEY_UPPER}\n",
+            },
+            {"mqtt": {"password": SensitiveStr(_KEY_UPPER)}},
+            (f"name: {_KEY_LOWER}",),
+            (_KEY_UPPER,),
+            id="uppercase_password_is_case_sensitive",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": f"{_MQTT_SECRET}{_NAME}Key {_KEY_LOWER}\n",
+                "secrets.yaml": f"mqtt_password: {_KEY_UPPER}\n",
+            },
+            {"mqtt": {"password": SensitiveStr(_KEY_UPPER)}},
+            (f"name: Key {_KEY_LOWER}",),
+            (_KEY_UPPER,),
+            id="uppercase_password_is_case_sensitive_inside_a_name",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": f"mqtt:\n  password: {_KEY_UPPER}\n{_NAME}!secret label\n",
+                "secrets.yaml": f"label: {_KEY_LOWER}\n",
+            },
+            {"mqtt": {"password": SensitiveStr(_KEY_UPPER)}},
+            ("password: !secret 'mqtt_password'", "name: !secret 'label'"),
+            (_KEY_LOWER, _KEY_UPPER),
+            id="inline_uppercase_password_keeps_its_own_secret",
+        ),
+    ],
+)
+def test_redacted_bind_key_case_folding(
+    project: Path,
+    files: dict[str, str],
+    config: dict,
+    expect: tuple[str, ...],
+    absent: tuple[str, ...],
+) -> None:
+    """Only a bindkey matches in any case; other credentials keep their exact spelling."""
+    out = _redact(project, files, config)
+    entry = out["entry.yaml"].decode()
+    for text in expect:
+        assert text in entry
+    for text in absent:
+        assert text not in entry
+
+
 @pytest.mark.parametrize("int_first", [True, False])
 def test_redacted_shared_text_keeps_substring_scan(
     project: Path, int_first: bool
@@ -1459,18 +1554,22 @@ def test_credential_words_cover_every_sensitive_key() -> None:
         for text in sources
         for m in re.finditer(r'^(CONF_\w+) = "([^"]+)"', text, re.MULTILINE)
     }
-    keys = {
-        consts.get(m.group(1), m.group(1))
+    uses = {
+        (consts.get(m.group(1), m.group(1)), m.group(2))
         for text in sources
         for m in re.finditer(
-            r"cv\.(?:Optional|Required|Exclusive|Inclusive)\((CONF_\w+)[^:]*:\s*cv\.(?:sensitive\(|bind_key)",
+            r"cv\.(?:Optional|Required|Exclusive|Inclusive)\((CONF_\w+)[^:]*:\s*cv\.(sensitive\(|bind_key)",
             text,
         )
     }
+    keys = {key for key, _ in uses}
     assert {"password", "tlv", "static_pairing_code", "bindkey", "auth_key"} <= keys
     # A broadcast SSID is not secret, and a bare `key` also names keypad keys.
     missing = keys - {"ssid", "key"} - store_yaml._SENSITIVE_KEYS
     assert not missing, f"add {sorted(missing)} to _SENSITIVE_KEYS"
+    assert {
+        key for key, kind in uses if kind == "bind_key"
+    } == store_yaml._BIND_KEY_KEYS
     unnamed = {
         k
         for k in keys - {"ssid"}
