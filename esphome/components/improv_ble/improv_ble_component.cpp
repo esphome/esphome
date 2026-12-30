@@ -524,11 +524,22 @@ void ImprovBLEComponent::on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wi
 }
 
 void ImprovBLEComponent::send_wifi_list_() {
-  // A notification goes to every subscribed client, so it has to fit the smallest MTU. The server does not tell which
-  // clients are subscribed, so all connected ones count.
-  uint16_t mtu = UINT16_MAX;
-  for (uint16_t conn_id : std::span(global_ble_server->get_clients(), global_ble_server->get_client_count()))
-    mtu = std::min(mtu, global_ble_server->get_client_mtu(conn_id));
+  // Only RPC Result subscribers receive the notification; check them when the reply is ready.
+  uint16_t subscribed_mtu = UINT16_MAX;
+  uint16_t connected_mtu = UINT16_MAX;
+  for (uint16_t conn_id : std::span(global_ble_server->get_clients(), global_ble_server->get_client_count())) {
+    const uint16_t client_mtu = global_ble_server->get_client_mtu(conn_id);
+    connected_mtu = std::min(connected_mtu, client_mtu);
+    if (this->rpc_response_->is_subscribed(conn_id))
+      subscribed_mtu = std::min(subscribed_mtu, client_mtu);
+  }
+  // Without subscribers, retain the previous connected-client limit for read-back.
+  // With no connections, use the default ATT MTU.
+  uint16_t mtu = subscribed_mtu;
+  if (mtu == UINT16_MAX)
+    mtu = connected_mtu;
+  if (mtu == UINT16_MAX)
+    mtu = 23;  // Default ATT MTU.
 
   std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
   const auto list = build_wifi_network_list(wifi::global_wifi_component->get_scan_result(), mtu, buf);
