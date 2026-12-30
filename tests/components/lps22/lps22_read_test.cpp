@@ -74,7 +74,7 @@ class LPS22ReadTest : public ::testing::Test {
 
   // update() starts the one-shot conversion and polls STATUS from a 5 ms interval; run the
   // scheduler until that interval has read the outputs and cancelled itself.
-  void run_update() {
+  void run_update_() {
     this->lps_.update();
     for (int i = 0; i < 10; i++) {
       delay(10);  // NOLINT
@@ -91,7 +91,7 @@ class LPS22ReadTest : public ::testing::Test {
 }  // namespace
 
 TEST_F(LPS22ReadTest, ValuesArePublished) {
-  this->run_update();
+  this->run_update_();
   EXPECT_FLOAT_EQ(this->pressure_.state, 1013.25f);
   EXPECT_FLOAT_EQ(this->temperature_.state, 25.5f);
   EXPECT_FALSE(this->lps_.status_has_warning());
@@ -100,7 +100,7 @@ TEST_F(LPS22ReadTest, ValuesArePublished) {
 // A failed read of the output registers must not publish the buffer, and must raise the warning.
 TEST_F(LPS22ReadTest, FailedReadIsNotPublished) {
   this->bus_.fail_data = true;
-  this->run_update();
+  this->run_update_();
   EXPECT_FALSE(this->pressure_.has_state());
   EXPECT_FALSE(this->temperature_.has_state());
   EXPECT_TRUE(this->lps_.status_has_warning());
@@ -108,10 +108,10 @@ TEST_F(LPS22ReadTest, FailedReadIsNotPublished) {
 
 TEST_F(LPS22ReadTest, WarningClearsOnceReadsWorkAgain) {
   this->bus_.fail_data = true;
-  this->run_update();
+  this->run_update_();
   EXPECT_TRUE(this->lps_.status_has_warning());
   this->bus_.fail_data = false;
-  this->run_update();
+  this->run_update_();
   EXPECT_FLOAT_EQ(this->pressure_.state, 1013.25f);
   EXPECT_FLOAT_EQ(this->temperature_.state, 25.5f);
   EXPECT_FALSE(this->lps_.status_has_warning());
