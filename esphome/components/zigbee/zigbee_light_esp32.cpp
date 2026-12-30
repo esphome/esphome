@@ -20,14 +20,19 @@ static float white_scale(const light::LightColorValues &values) {
   return std::max(values.get_warm_white(), values.get_cold_white());
 }
 
+// What the channels scale the brightness by: the color brightness in RGB mode, the stronger white channel in cold/warm
+// white mode; NAN in the other modes, whose brightness is already the whole level
+static float channel_scale(const light::LightColorValues &values) {
+  if (values.get_color_mode() == light::ColorMode::RGB)
+    return values.get_color_brightness();
+  if (values.get_color_mode() == light::ColorMode::COLD_WARM_WHITE)
+    return white_scale(values);
+  return NAN;
+}
+
 static uint8_t level_from_values(const light::LightColorValues &values) {
-  float brightness = values.get_brightness();
-  if (values.get_color_mode() == light::ColorMode::RGB) {
-    brightness *= values.get_color_brightness();
-  } else if (values.get_color_mode() == light::ColorMode::COLD_WARM_WHITE) {
-    brightness *= white_scale(values);
-  }
-  return brightness_to_level(brightness);
+  const float scale = channel_scale(values);
+  return brightness_to_level(std::isnan(scale) ? values.get_brightness() : values.get_brightness() * scale);
 }
 #endif
 
@@ -364,16 +369,10 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
     }
   }
   const auto &values = this->light_state_->get_reported_values();
-  if (values.get_color_mode() == light::ColorMode::RGB && !this->next_call_.has_brightness()) {
-    auto color_brightness = values.get_color_brightness();
-    if (color_brightness > 0)
-      this->next_call_.set_brightness(values.get_brightness() * color_brightness);
-  }
-  if (values.get_color_mode() == light::ColorMode::COLD_WARM_WHITE && !this->next_call_.has_brightness()) {
-    auto white = white_scale(values);
-    if (white > 0)
-      this->next_call_.set_brightness(values.get_brightness() * white);
-  }
+  // the level the light shows stays when it moves to white; a dark scale (or none) keeps the brightness as it is
+  const float scale = channel_scale(values);
+  if (scale > 0 && !this->next_call_.has_brightness())
+    this->next_call_.set_brightness(values.get_brightness() * scale);
   this->next_call_.set_color_temperature(convert_color_temp(ct));
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLD_WARM_WHITE);
   this->next_call_.set_color_mode_if_supported(light::ColorMode::COLOR_TEMPERATURE);
