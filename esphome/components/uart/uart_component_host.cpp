@@ -10,6 +10,7 @@
 #endif
 
 #include <cerrno>
+#include <cinttypes>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
@@ -138,8 +139,9 @@ void HostUartComponent::load_settings(bool dump_config) {
 bool HostUartComponent::apply_settings_() {
   speed_t baud = get_baud(this->baud_rate_);
   if (baud == B0) {
-    ESP_LOGE(TAG, "Unsupported baud rate: %d", this->baud_rate_);
-    return false;
+    char error[32];
+    snprintf(error, sizeof(error), "unsupported baud rate %" PRIu32, this->baud_rate_);
+    return this->settings_error_(error);
   }
   struct termios options;
   if (tcgetattr(this->file_descriptor_, &options) == -1) {
