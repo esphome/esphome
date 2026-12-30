@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include <array>
-#include <atomic>
 #include <optional>
 #include <tuple>
 #include <type_traits>
@@ -11,14 +10,7 @@
 #include "esphome/components/host/preferences.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 
-#ifndef __has_feature
-#define __has_feature(x) 0
-#endif
-#if defined(__SANITIZE_ADDRESS__) || __has_feature(address_sanitizer)
-#define ATM90E32_TEST_ASAN
-extern "C" int __sanitizer_install_malloc_and_free_hooks(void (*malloc_hook)(const volatile void *, size_t),
-                                                         void (*free_hook)(const volatile void *));
-#endif
+#include "heap_probe.h"
 
 namespace esphome::atm90e32 {
 
@@ -361,12 +353,8 @@ TEST_F(ATM90E32ThresholdRegisters, ReportsConfiguredCurrentFlagBelowRmsLimit) {
 }
 
 TEST_F(ATM90E32ThresholdRegisters, RepeatedCombinedAlarmsDoNotAllocate) {
-#ifdef ATM90E32_TEST_ASAN
-  static std::atomic<size_t> allocations{0};
-  static const int hooks_installed = __sanitizer_install_malloc_and_free_hooks(
-      [](const volatile void *, size_t) { allocations.fetch_add(1, std::memory_order_relaxed); },
-      [](const volatile void *) {});
-  ASSERT_NE(hooks_installed, 0);
+#ifdef HEAP_PROBE_HAS_ASAN
+  ASSERT_TRUE(esphome::testing::heap_probe::install());
   text_sensor::TextSensor status;
   this->component_.set_ct_gain(1, 27961);
   this->component_.set_phase_status_text_sensor(1, &status);
@@ -378,10 +366,10 @@ TEST_F(ATM90E32ThresholdRegisters, RepeatedCombinedAlarmsDoNotAllocate) {
       ATM90E32_STATUS_S1_SAGPHASEBST | ATM90E32_STATUS_S1_PHASELOSSBST;
   this->component_.check_phase_status();
   ASSERT_EQ(status.state, "Over Current; Over Voltage; Voltage Sag; Phase Loss");
-  const size_t before = allocations.load(std::memory_order_relaxed);
+  const size_t before = esphome::testing::heap_probe::allocations();
   for (unsigned i = 0; i < 10; i++)
     this->component_.check_phase_status();
-  const size_t after = allocations.load(std::memory_order_relaxed);
+  const size_t after = esphome::testing::heap_probe::allocations();
   EXPECT_EQ(after - before, 0u);
 #else
   GTEST_SKIP() << "Allocation counting requires AddressSanitizer";
