@@ -278,6 +278,15 @@ void ZigbeeLight::add_transition_attrs_(uint16_t cluster_id, uint16_t options_id
 
 uint16_t ZigbeeLight::ct_from_values_(const light::LightColorValues &values) {
   light::LightTraits traits = this->light_state_->get_traits();
+  const auto mode = values.get_color_mode();
+  // without a white mode yet (no saved state), a light with only cold/warm white channels starts from them
+  if (!(mode & light::ColorCapability::COLD_WARM_WHITE) && !(mode & light::ColorCapability::COLOR_TEMPERATURE) &&
+      !traits.supports_color_capability(light::ColorCapability::COLOR_TEMPERATURE)) {
+    light::LightColorValues white = values;
+    white.set_color_mode(light::ColorMode::COLD_WARM_WHITE);
+    return convert_color_temp(
+        this->light_state_->get_shown_color_temperature(white, traits.get_min_mireds(), traits.get_max_mireds()));
+  }
   return convert_color_temp(
       this->light_state_->get_shown_color_temperature(values, traits.get_min_mireds(), traits.get_max_mireds()));
 }
