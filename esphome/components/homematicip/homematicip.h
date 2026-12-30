@@ -135,7 +135,8 @@ class Device final {
   /// time.
   void set_level(uint8_t channel, uint8_t level, uint16_t duration) {
     const uint8_t index = channel - 1;
-    this->levels_[index] = {.duration = duration, .level = level};
+    this->level_durations_[index] = duration;
+    this->levels_[index] = level;
     this->unsent_levels_ |= 1 << index;
     this->failures_ = 0;  // As with a command
     this->request_(Task::TASK_COMMAND);
@@ -253,11 +254,8 @@ class Device final {
   uint8_t unlinked_buttons_{0};
 #endif
 #ifdef USE_HOMEMATICIP_LEVELS
-  struct Level {
-    uint16_t duration;
-    uint8_t level;
-  };
-  std::array<Level, 8> levels_{};
+  std::array<uint16_t, 8> level_durations_{};
+  std::array<uint8_t, 8> levels_{};
   uint8_t unsent_levels_{0};  // One bit for each, until the device has it
 #endif
   uint8_t failures_{0};

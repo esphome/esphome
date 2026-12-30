@@ -178,8 +178,7 @@ void Device::take_level_() {
   if (this->unsent_levels_ == 0)
     return;
   const uint8_t index = std::countr_zero(this->unsent_levels_);
-  const auto [duration, level] = this->levels_[index];
-  this->command_ = make_level_command(index + 1, level, duration);
+  this->command_ = make_level_command(index + 1, this->levels_[index], this->level_durations_[index]);
 #endif
 }
 
@@ -188,7 +187,7 @@ void Device::finish_level_() {
   if (this->unsent_levels_ == 0)
     return;
   const uint8_t index = this->command_[1] - 1;
-  if (this->levels_[index].level == this->command_[2])  // Else it was set again meanwhile
+  if (this->levels_[index] == this->command_[2])  // Else it was set again meanwhile
     this->unsent_levels_ &= ~(1 << index);
   this->failures_ = 0;  // The next one gets all attempts
   if (this->unsent_levels_ != 0)
