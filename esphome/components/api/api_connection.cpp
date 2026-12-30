@@ -690,8 +690,10 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
   ENTITY_COMMAND_MAKE_CALL(light::LightState, light, light)
   if (msg.has_state)
     call.set_state(msg.state);
+  // Also for an on/off light, which zero brightness turns off
   if (msg.has_brightness)
     call.set_brightness(msg.brightness);
+#ifdef USE_LIGHT_BRIGHTNESS
   if (msg.has_color_mode)
     call.set_color_mode(static_cast<light::ColorMode>(msg.color_mode));
   if (msg.has_color_brightness)
@@ -711,6 +713,7 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
     call.set_warm_white(msg.warm_white);
   if (msg.has_transition_length)
     call.set_transition_length(msg.transition_length);
+#endif
   if (msg.has_flash_length)
     call.set_flash_length(msg.flash_length);
   if (msg.has_effect)

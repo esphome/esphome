@@ -176,7 +176,7 @@ async def test_light_binary_drops_unsupported_values(
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
-    """An ON/OFF light warns about a value it cannot show, drops it and still switches."""
+    """An ON/OFF light drops the values it cannot show and still switches."""
     waiter = LineWaiter()
 
     async with (
@@ -190,8 +190,13 @@ async def test_light_binary_drops_unsupported_values(
         # The state from restore_mode; an on/off light restores nothing else
         assert sub.initial_states[light.key].state is True
         assert sub.initial_states[light.key].color_mode == ColorMode.ON_OFF
-        # The fixture asks for an effect on boot, but no light in this build has one
-        assert any("invalid effect index 1" in line for line in waiter.lines)
+        # The fixture asks for seven values, a color mode, a transition and an effect on boot
+        for warning, count in (
+            ("brightness and color not supported", 8),
+            ("transitions not supported", 1),
+            ("invalid effect index 1", 1),
+        ):
+            assert sum(warning in line for line in waiter.lines) == count, warning
         # A lambda can still set levels, which on/off lights read back as full, or 0 for a color temperature
         assert any("VALUES: 1.00 1.00 1.00 0.00" in line for line in waiter.lines)
 
@@ -213,8 +218,13 @@ async def test_light_binary_drops_unsupported_values(
         assert plain.color_mode == ColorMode.ON_OFF
         assert not warnings
 
+        state, warnings = await turn_on(brightness=0.5)
+        assert state == plain
+        assert len(warnings) == 1
+        assert "brightness and color not supported" in warnings[0]
+
+        # The API reads no other value in a build with only on/off lights
         for values in (
-            {"brightness": 0.5},
             {"color_brightness": 0.5},
             {"rgb": (1.0, 0.0, 0.0)},
             {"white": 0.5},
@@ -222,16 +232,11 @@ async def test_light_binary_drops_unsupported_values(
             {"cold_white": 0.5},
             {"warm_white": 0.5},
             {"color_mode": ColorMode.RGB},
+            {"transition_length": 1.0},
         ):
             state, warnings = await turn_on(**values)
             assert state == plain, values
-            assert len(warnings) == 1, values
-            assert "brightness and color not supported" in warnings[0]
-
-        state, warnings = await turn_on(transition_length=1.0)
-        assert state == plain
-        assert len(warnings) == 1
-        assert "transitions not supported" in warnings[0]
+            assert not warnings, values
 
         # A flash needs no brightness: switched for a moment, then back
         start = len(waiter.lines)
