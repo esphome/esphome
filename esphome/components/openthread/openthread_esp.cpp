@@ -490,14 +490,16 @@ void OpenThreadComponent::retry_border_router_later_(const LogString *reason) {
 otInstance *OpenThreadComponent::get_openthread_instance_() { return esp_openthread_get_instance(); }
 
 InstanceLock InstanceLock::try_acquire(int delay) {
-  if (global_openthread_component == nullptr || !global_openthread_component->is_lock_initialized()) {
+  // Read once: teardown() clears the pointer while a caller on another task waits for the lock
+  const OpenThreadComponent *component = global_openthread_component;
+  if (component == nullptr || !component->is_lock_initialized()) {
     return InstanceLock(false);
   }
   if (!esp_openthread_lock_acquire(delay)) {
     return InstanceLock(false);
   }
   // The clean-up may have released the lock to a waiter just before deinit destroys it
-  if (global_openthread_component->is_task_exited()) {
+  if (component->is_task_exited()) {
     esp_openthread_lock_release();
     return InstanceLock(false);
   }
