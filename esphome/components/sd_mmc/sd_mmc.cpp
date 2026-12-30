@@ -33,6 +33,8 @@ static constexpr uint32_t MAX_TRANSFER_SECTORS = 32;
 static constexpr uint32_t BOUNCE_SECTORS = 16;
 static constexpr uint32_t COMMAND_TIMEOUT_MS = 1000;
 static constexpr uint8_t MAX_ATTEMPTS = 3;
+// A card that finished a transfer this recently is still there, so a run of transfers skips the check
+static constexpr uint32_t PRESENT_MS = 10;
 static constexpr uint32_t ACMD_BUS_WIDTH_4 = 2;
 static constexpr int SLOT = SDMMC_HOST_SLOT_0;
 static constexpr gpio_num_t DATA_PINS[] = {GPIO_NUM_39, GPIO_NUM_40, GPIO_NUM_41, GPIO_NUM_42, GPIO_NUM_44};
@@ -267,11 +269,13 @@ template<typename F> StorageError SdMmc::transfer_(uint32_t sector, uint32_t cou
     for (uint8_t attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       // A data command without a card can leave the controller, and with it the other slot, stuck
       // (espressif/esp-idf#19553); a command without data cannot
-      if (!this->card_present_())
+      if ((attempt != 1 || millis() - this->last_transfer_ > PRESENT_MS) && !this->card_present_())
         return this->fail_(StorageError::STORAGE_ERROR_TIMEOUT);
       err = f(sector + done, done, part);
-      if (err == ESP_OK)
+      if (err == ESP_OK) {
+        this->last_transfer_ = millis();
         break;
+      }
       ESP_LOGW(TAG, "%s %" PRIu32 " sectors at %" PRIu32 " failed (attempt %u): %s", what, part, sector + done, attempt,
                esp_err_to_name(err));
     }

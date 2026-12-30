@@ -56,6 +56,7 @@ class SdMmc final : public storage::BlockDevice, public Component {
   uint8_t *bounce_{nullptr};  // For buffers the controller cannot reach or that are not aligned to a cache line
   uint32_t max_freq_khz_;
   uint32_t powered_off_at_{0};
+  uint32_t last_transfer_{0};
   uint8_t bus_width_;
   bool init_warned_{false};
   bool powered_{true};
