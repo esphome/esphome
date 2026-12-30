@@ -85,15 +85,15 @@ register uint32_t interrupt_status asm("a12");
 static inline ESPHOME_ALWAYS_INLINE bool is_end_pending() { return (interrupt_status & INTERRUPT_TX_END) != 0; }
 #endif
 
-// Returns the older queue that the pending end belongs to (of its frame or its RTS), else new_queue.
+// Returns the older queue that must be finished first, else new_queue: the queue of the frame on air, or the one whose
+// RTS the pending end belongs to. Only one frame can be on air, so without a pending end the end of that frame was
+// lost.
 static uint32_t IRAM_ATTR get_queue_to_finish(uint32_t new_queue) {
-  if (is_end_pending()) {
-    if (tx_state.frame_on_air != nullptr)
-      return tx_state.active_queue;
-    if (open_rts_queue < TX_QUEUE_COUNT &&
-        tx_state.queues[open_rts_queue].state == TxQueueState::TX_QUEUE_STATE_WAITING)
-      return open_rts_queue;
-  }
+  if (tx_state.frame_on_air != nullptr)
+    return tx_state.active_queue;
+  if (is_end_pending() && open_rts_queue < TX_QUEUE_COUNT &&
+      tx_state.queues[open_rts_queue].state == TxQueueState::TX_QUEUE_STATE_WAITING)
+    return open_rts_queue;
   return new_queue;
 }
 
@@ -105,7 +105,7 @@ static uint32_t IRAM_ATTR activate_queue_to_finish(uint32_t new_queue) {
   if (new_queue < TX_QUEUE_COUNT) {
     queue = get_queue_to_finish(new_queue);
     if (queue != new_queue && tx_state.frame_on_air != nullptr) {
-      // The new event overwrote the result of the older frame.
+      // The result of the older frame was overwritten by the new event or lost.
       // Handle that frame as not acknowledged, so that it is sent again.
       lmacProcessAckTimeout();
       queue = new_queue;
