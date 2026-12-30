@@ -56,7 +56,13 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   /// Asks an API client to read the manifest, which saves this device the memory of an HTTPS download
   bool ask_client_(uint8_t asked, uint8_t retries = 0);
+  /// Asks the client after the one that had no answer; without another the device downloads
+  void ask_next_client_() {
+    if (!this->ask_client_(this->clients_asked_))
+      this->fetch_manifest_();
+  }
   bool client_check_running_{false};
+  uint8_t clients_asked_{0};
   uint8_t client_check_request_{0};  // request_id of the latest request; an answer to another is ignored
 #else
   uint8_t initial_check_remaining_{0};

@@ -282,7 +282,8 @@ bool Esp32HostedUpdate::ask_client_(uint8_t asked, uint8_t retries) {
     });
     return true;
   }
-  this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, CLIENT_CHECK_TIMEOUT_MS, [this]() { this->fetch_manifest_(); });
+  this->clients_asked_ = order;
+  this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, CLIENT_CHECK_TIMEOUT_MS, [this]() { this->ask_next_client_(); });
   return true;
 }
 
@@ -295,8 +296,8 @@ void Esp32HostedUpdate::on_client_check(const update::ClientCheckResult &result)
   if (!this->client_check_running_ || result.request_id != this->client_check_request_)
     return;
   if (result.latest_version.empty()) {
-    // The client could not check; download out of the API connection's handler
-    this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, 0, [this]() { this->fetch_manifest_(); });
+    // The client could not check; go on out of the API connection's handler
+    this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, 0, [this]() { this->ask_next_client_(); });
     return;
   }
   this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
