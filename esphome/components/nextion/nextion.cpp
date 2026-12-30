@@ -98,6 +98,9 @@ bool Nextion::send_command_(const std::string &command) {
   // ignore_is_setup_ commands (setup/init sequence) bypass spacing intentionally.
   if (!this->connection_state_.ignore_is_setup_) {
     this->command_pacer_.mark_sent(now);
+  } else if (this->spacing_enabled_()) {
+    // The spacing of the next command counts from when these bytes are out: a burst can outlast it
+    this->command_pacer_.add_wire_time(now, this->parent_->wire_time_us(command.size() + DELIMITER_SIZE));
   }
 #endif  // USE_NEXTION_COMMAND_SPACING
 

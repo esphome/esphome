@@ -412,6 +412,27 @@ TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0", "vis b1,1"}));
 }
 
+// At 19200 baud the setup commands take about 21 ms on the wire. A command that waits for command_spacing goes out
+// 20 ms after they end, not 20 ms after the pass that sent them, so it does not start while the display answers them.
+TEST_F(NextionDisplayRestart, WaitingCommandWaitsForTheSetupCommandsOnTheWire) {
+  this->uart_.set_baud_rate(19200);
+  this->nextion_.set_command_spacing(20);
+  this->nextion_.set_brightness(0.5f);
+  this->nextion_.set_start_up_page(2);
+  this->connect_display_();
+  this->uart_.commands.clear();
+  this->loop_at_(2000);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.send_command("vis b1,1");
+
+  this->send_startup_();
+  this->loop_at_(2010);
+  this->loop_at_(2040);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "dim=50", "page 2", "thup=0"}));
+  this->loop_at_(2060);
+  EXPECT_EQ(this->uart_.commands.back(), "vis b1,1");
+}
+
 // The display opens the page of its own program when it restarts. The start page goes out before the commands that
 // still wait, so these run on the start page.
 TEST_F(NextionDisplayRestart, WaitingCommandsGoOutOnTheStartPage) {

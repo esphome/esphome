@@ -60,7 +60,8 @@ class NextionCommandPacer {
    */
   uint32_t remaining(uint32_t now) const {
     const uint32_t elapsed = now - this->last_command_time_;
-    return elapsed >= this->spacing_ms_ ? 0 : this->spacing_ms_ - elapsed;
+    const uint32_t wait = this->spacing_ms_ + this->wire_ms_;
+    return elapsed >= wait ? 0 : wait - elapsed;
   }
 
   /**
@@ -69,7 +70,18 @@ class NextionCommandPacer {
    *            App.get_loop_component_start_time(). Must use the same clock
    *            source as remaining() to avoid unsigned underflow.
    */
-  void mark_sent(uint32_t now) { last_command_time_ = now; }
+  void mark_sent(uint32_t now) {
+    this->last_command_time_ = now;
+    this->wire_ms_ = 0;
+  }
+
+  /// Adds the time on the wire of a command sent past the spacing, such as a setup command. The spacing then counts
+  /// from the end of the commands sent so in this loop pass.
+  void add_wire_time(uint32_t now, uint32_t wire_us) {
+    if (this->last_command_time_ != now)
+      this->mark_sent(now);
+    this->wire_ms_ += (wire_us + 999) / 1000;
+  }
 
   /// Whether a timeout to send held-back commands is planned, see Nextion::plan_pacer_wake_()
   bool is_wake_planned() const { return this->wake_planned_; }
@@ -78,6 +90,7 @@ class NextionCommandPacer {
  private:
   uint8_t spacing_ms_;
   bool wake_planned_{false};
+  uint16_t wire_ms_{0};  ///< Time on the wire of the commands sent past the spacing since last_command_time_
   uint32_t last_command_time_{0};
 };
 #endif  // USE_NEXTION_COMMAND_SPACING
