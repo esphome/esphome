@@ -8,10 +8,11 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components import uart
+from esphome.components.bridge import DOMAIN as BRIDGE_DOMAIN
 from esphome.components.uart import bridge
 from esphome.components.uart.bridge import CONF_PEER_ID
 from esphome.config import Config, read_config
-from esphome.const import CONF_ID, CONF_UART_ID, PlatformFramework
+from esphome.const import CONF_ID, CONF_PLATFORM, CONF_UART_ID, PlatformFramework
 from esphome.core import CORE, ID
 from esphome.types import ConfigType
 from tests.component_tests.helpers import uart_full_config
@@ -67,16 +68,32 @@ def test_rejects_a_uart_that_serves_several_clients(
     assert err.value.path == [key]
 
 
+@pytest.mark.parametrize("hops", [1, 2])
 def test_rejects_a_uart_that_passes_on_one_that_serves_several_clients(
-    set_core_config: SetCoreConfigCallable,
+    set_core_config: SetCoreConfigCallable, hops: int
 ) -> None:
     _set_config(set_core_config, uart_full_config(_THREE_UARTS))
-    uart.mark_multi_client(ID("uart_2"))
+    uart.mark_multi_client(ID("tcp_line"))
     # As uart_split does for its outputs.
-    uart.inherit_settings(ID("uart_1"), ID("uart_2"))
+    uart.inherit_settings(ID("uart_2"), ID("tcp_line"))
+    uart.inherit_settings(ID("uart_1"), ID("uart_2") if hops == 2 else ID("tcp_line"))
     with pytest.raises(cv.Invalid, match="serve one client") as err:
         _final_validate(_bridge_config("uart_0", "uart_1"))
     assert err.value.path == [CONF_PEER_ID]
+
+
+@pytest.mark.parametrize("router", ["uart_1", "uart_2"])
+def test_accepts_a_uart_that_routes_the_replies_of_one_that_serves_several_clients(
+    set_core_config: SetCoreConfigCallable, router: str
+) -> None:
+    _set_config(set_core_config, uart_full_config(_THREE_UARTS))
+    uart.mark_multi_client(ID("tcp_line"))
+    # As a Modbus TCP gateway does: it sends each reply to the client that asked.
+    uart.inherit_settings(
+        ID("uart_2"), ID("tcp_line"), routes_replies=router == "uart_2"
+    )
+    uart.inherit_settings(ID("uart_1"), ID("uart_2"), routes_replies=router == "uart_1")
+    _final_validate(_bridge_config("uart_0", "uart_1"))
 
 
 _CDC_ACM_YAML = """
@@ -268,3 +285,49 @@ async def _run_to_code(
             }
         )
     return var, add_define, new_component
+
+
+def _uart_bridge(uart_id: str, peer_id: str) -> ConfigType:
+    return {CONF_PLATFORM: "uart", **_bridge_config(uart_id, peer_id)}
+
+
+@pytest.mark.parametrize(
+    ("full", "expected"),
+    [
+        pytest.param(
+            {BRIDGE_DOMAIN: [_uart_bridge("tcp_link", "rs485")]},
+            ["rs485"],
+            id="link_as_uart_id",
+        ),
+        pytest.param(
+            {BRIDGE_DOMAIN: [_uart_bridge("rs485", "tcp_link")]},
+            ["rs485"],
+            id="link_as_peer_id",
+        ),
+        pytest.param(
+            {
+                BRIDGE_DOMAIN: [
+                    _uart_bridge("rs485", "tcp_link"),
+                    _uart_bridge("tcp_link", "rs232"),
+                    _uart_bridge("uart_0", "uart_1"),
+                ]
+            },
+            ["rs485", "rs232"],
+            id="several_bridges",
+        ),
+        pytest.param(
+            {
+                BRIDGE_DOMAIN: [
+                    {CONF_PLATFORM: "other", **_bridge_config("tcp_link", "rs485")}
+                ]
+            },
+            [],
+            id="other_platform_ignored",
+        ),
+        pytest.param({}, [], id="no_bridge"),
+    ],
+)
+def test_bridged_peers(full: ConfigType, expected: list[str]) -> None:
+    assert [
+        str(peer) for peer in bridge.bridged_peers(full, ID("tcp_link"))
+    ] == expected

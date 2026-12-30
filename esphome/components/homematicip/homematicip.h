@@ -21,9 +21,27 @@ enum class Task : uint8_t {
   TASK_ANSWER = 2,
   TASK_COMMAND = 4,
   TASK_STATUS = 8,
+  TASK_LINK = 16,
 };
 
-using Command = StaticVector<uint8_t, 3>;  // Its kind, a channel and a parameter
+// Goes on with a channel and its level in steps of 0.5 %
+static constexpr uint8_t COMMAND_SET_LEVEL = 2;
+static constexpr uint8_t LEVEL_ON = 200;
+// Its kind, a channel and parameters, such as a level with the time until it is reached and the time it lasts
+static constexpr size_t MAX_COMMAND_SIZE = 7;
+using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;
+
+/// In steps of 0.1 s in the upper 11 bits, times 2 to the power of the lower 5. Never less than the duration.
+constexpr uint16_t encode_duration(uint32_t duration_ms) {
+  uint32_t steps = (duration_ms + 99) / 100;
+  uint8_t exponent = 0;
+  for (; steps >= 1 << 11; exponent++)
+    steps = (steps + 1) / 2;
+  return steps << 5 | exponent;
+}
+
+static constexpr uint8_t COMMAND_CALIBRATE = 0x87;
+static constexpr uint8_t PARAMETER_CALIBRATE = 6;
 
 /// What a device reports: values, each of a type and from a channel.
 struct Status {
@@ -45,24 +63,63 @@ struct Status {
 /// The connection to a device. Its entities send commands and get what it reports.
 class Device final {
  public:
-  Device(uint32_t address, uint16_t type, uint8_t channel) : address_(address), type_(type), channel_(channel) {}
+  Device(uint32_t address, uint16_t type, uint8_t channel)
+      : address_(address), type_(type), status_channels_(1 << channel), channel_(channel) {}
 
   uint8_t state_channel() const { return this->channel_; }
   uint8_t command_channel() const { return this->channel_ + 1; }
+  /// Also asks for the values of this channel, as an answer has only those of similar channels.
+  void add_status_channel(uint8_t channel) { this->status_channels_ |= 1 << channel; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
+    this->failures_ = 0;  // A new command gets all attempts
     this->retry_.reset();
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);
   }
+  /// Opens, closes and opens a shutter to measure how long it takes.
+  void calibrate() { this->send_command({COMMAND_CALIBRATE, this->state_channel(), PARAMETER_CALIBRATE, 1}); }
+  /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
+  /// anew. If the answer is lost, the command is sent again, so a short time can run twice, and a longer one can last
+  /// some seconds longer.
+  void turn_on_for(uint32_t duration_ms);
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+  /// The device sends a press of this button only when it is linked with it.
+  void add_button(uint8_t channel) {
+    this->buttons_ |= 1 << channel;
+    this->unlinked_buttons_ = this->buttons_;  // Some may be new in the configuration
+  }
+  /// Gets the channel of a pressed button and whether the press was long.
+  HUB_PUBLISHER(button, uint8_t, bool)
+#endif
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  /// Gets the strength of each signal from the device, and NAN when it does not reply to a request.
+  HUB_PUBLISHER(contact, float)
+#endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 
  protected:
   friend class HomematicIP;
   bool publish_(std::span<const uint8_t> message, bool is_answer);
-  void request_(Task task) { this->requested_ |= static_cast<uint8_t>(task); }
+  void publish_contact_(float rssi) {
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+    if (this->contact_publisher_ != nullptr)
+      this->contact_publisher_(rssi);
+#endif
+  }
+  void request_(Task task) {
+    if (task == Task::TASK_STATUS)
+      this->unasked_channels_ = this->status_channels_;
+    this->requested_ |= static_cast<uint8_t>(task);
+  }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+  void request_links_() {
+    if (this->unlinked_buttons_ != 0)
+      this->request_(Task::TASK_LINK);
+  }
+#endif
   Task next_task_() const {
     const uint8_t most_urgent = this->requested_ & -this->requested_;  // The lowest bit
     return this->requested_ != 0 && !this->verified_ ? Task::TASK_COUNTER : static_cast<Task>(most_urgent);
@@ -73,11 +130,25 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
-  const uint16_t type_;  // Of the model, which the device sends when it asks to be paired
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+  uint32_t unverified_counter_{0};  // Of the last press that came before the device was verified
+  uint32_t unverified_at_{0};
+  uint32_t press_at_{0};
+#endif
+  const uint16_t type_;       // Of the model, which the device sends when it asks to be paired
+  uint16_t status_channels_;  // One bit for each channel
+  uint16_t unasked_channels_{0};
   const uint8_t channel_;
   uint8_t requested_{0};
-  uint8_t sequence_{0};         // Of the last message to the device, which its answer contains
-  uint8_t answer_sequence_{0};  // Of the message from the device that has to be answered
+  uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
+  StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+  std::array<uint8_t, 8> presses_{};           // Those of the last presses, the newest first
+  std::array<uint8_t, 3> unverified_press_{};  // Kept until the counter is known. All 0 if there is none.
+  uint8_t press_count_{0};
+  uint8_t buttons_{0};  // One bit for each channel
+  uint8_t unlinked_buttons_{0};
+#endif
   uint8_t failures_{0};
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
@@ -131,10 +202,13 @@ class HomematicIP final : public Component {
     uint32_t counter{UINT32_MAX};  // The lowest one that it was given to count from
   };
 
-  void receive_(std::span<const uint8_t> packet);
+  void receive_(std::span<const uint8_t> packet, float rssi);
   void receive_pairing_request_(const Frame &frame, uint32_t now);
-  void receive_from_device_(Device &device, Frame &frame, uint32_t now);
-  void handle_message_(Device &device, const Frame &frame, uint32_t now);
+  void receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now);
+  void handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now);
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+  void log_ignored_press_(const Device &device);
+#endif
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
 

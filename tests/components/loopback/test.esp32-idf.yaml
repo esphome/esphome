@@ -1,0 +1,7 @@
+substitutions:
+  dout_pin: GPIO21
+  task_stack_in_psram: "false"
+
+packages:
+  i2s_audio: !include ../../test_build_components/common/i2s_audio/esp32-idf.yaml
+  loopback: !include common.yaml
