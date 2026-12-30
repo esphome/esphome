@@ -1,0 +1,12 @@
+packages:
+  openthread: !include ../openthread/common.yaml
+  dataset: !include ../openthread/border_router_network.yaml
+
+wifi:
+  ssid: "OTBR Test"
+  password: "test-password"
+
+openthread:
+  border_router: {}
+
+openthread_rest:

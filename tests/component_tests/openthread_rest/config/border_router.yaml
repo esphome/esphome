@@ -1,0 +1,20 @@
+esphome:
+  name: otbr-rest
+
+esp32:
+  variant: esp32c6
+  framework:
+    type: esp-idf
+
+network:
+  enable_ipv6: true
+
+wifi:
+  ssid: "OTBR Test"
+  password: "test-password"
+
+openthread:
+  border_router: {}
+  network_key: 0x00112233445566778899AABBCCDDEEFF
+
+openthread_rest:
