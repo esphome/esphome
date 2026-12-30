@@ -1,6 +1,7 @@
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import esp32, esp32_hosted, storage
+from esphome.components.const import CONF_POWER_PIN
 import esphome.config_validation as cv
 from esphome.const import CONF_FREQUENCY
 import esphome.final_validate as fv
@@ -11,7 +12,6 @@ DEPENDENCIES = ["esp32"]
 
 CONF_BUS_WIDTH = "bus_width"
 CONF_CARD_DETECT_PIN = "card_detect_pin"
-CONF_POWER_PIN = "power_pin"
 
 sd_mmc_ns = cg.esphome_ns.namespace("sd_mmc")
 SdMmc = sd_mmc_ns.class_("SdMmc", storage.BlockDevice, cg.Component)
