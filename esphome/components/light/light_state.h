@@ -98,6 +98,14 @@ class LightState : public EntityBase, public Component {
   /// True from the call that starts a transition or flash until it reaches its target.
   bool is_transitioning() const { return this->is_transformer_running_(); }
 
+#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
+  uint32_t get_transition_start_time() {
+    if (this->transformer_running_)
+      return this->transformer_->get_start_time();
+    return 0;
+  }
+#endif
+
   /// True once a call is performed after clear_called(), so an output can tell whether a call came
   /// after something it noted. Every call that changes the light reaches update_state() within a loop pass.
   bool called_since_clear() const { return this->called_; }

@@ -84,6 +84,7 @@ class ZigbeeLight final : public ZigbeeEntityBase,
 #endif
   bool call_pending_{false};
   bool block_zigbee_{false};
+  bool set_values_{false};
   bool hold_active_ : 1 {false};
   bool hold_after_timer_ : 1 {false};
 #ifdef USE_LIGHT_BRIGHTNESS

@@ -78,6 +78,17 @@ void ZigbeeLight::on_light_remote_values_update() {
     }
     return;
   }
+#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
+  // block zigbee calls only for new local transitions.
+  if (!this->light_state_->is_transitioning() ||
+      (this->light_state_->get_transition_start_time() + 100 > App.get_loop_component_start_time())) {
+    this->block_zigbee_ = true;
+  } else {
+    this->set_values_ = true;
+  }
+#else
+  this->block_zigbee_ = true;
+#endif
   this->call_pending_ = false;
   this->next_call_ = this->light_state_->make_call();
   this->cancel_timeout(RECOVER_LEVEL_RETRY_TIMEOUT_ID);
@@ -201,6 +212,11 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
 void ZigbeeLight::loop() {
   if (this->call_pending_) {
     this->make_call_();
+    // if local values were just set write them again
+    if (this->set_values_)
+      this->set_attr_requested_ = true;
+  } else {
+    this->set_values_ = false;
   }
   if (!this->set_attr_requested_ && this->block_zigbee_) {
     this->block_zigbee_ = false;
