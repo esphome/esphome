@@ -2,7 +2,6 @@
 
 #include <cinttypes>
 #include <cstring>
-#include <iterator>
 #include <new>
 
 #include "esphome/core/application.h"
@@ -203,12 +202,18 @@ void Nextion::reset_(bool reset_nextion) {
   }
   this->nextion_queue_.clear();
 #ifdef USE_NEXTION_WAVEFORM
+  this->clear_waveform_queue_();
+#endif  // USE_NEXTION_WAVEFORM
+}
+
+#ifdef USE_NEXTION_WAVEFORM
+void Nextion::clear_waveform_queue_() {
   for (auto *entry : this->waveform_queue_) {
     this->release_queue_entry_(entry);
   }
   this->waveform_queue_.clear();
-#endif  // USE_NEXTION_WAVEFORM
 }
+#endif  // USE_NEXTION_WAVEFORM
 
 void Nextion::dump_config() {
   ESP_LOGCONFIG(TAG, "Nextion:");
@@ -349,9 +354,8 @@ void Nextion::print_queue_members_() {
 void Nextion::send_setup_commands_() {
   this->connection_state_.ignore_is_setup_ = true;
   this->connection_state_.sent_setup_commands_ = true;
-  this->send_command_("bkcmd=3");  // Always, returns 0x00 to 0x23 result of serial command.
-  // The display answers it too
-  this->add_no_result_to_queue_("bkcmd");
+  // Always, returns 0x00 to 0x23 result of serial command. The display answers it too.
+  this->add_no_result_to_queue_with_command_("bkcmd", "bkcmd=3");
 
   if (this->brightness_.has_value()) {
     this->set_backlight_brightness(this->brightness_.value());
@@ -381,40 +385,41 @@ void Nextion::handle_display_restart_() {
   // It starts awake, and it will not answer the commands sent before
   const bool was_sleeping = this->is_sleeping_;
   this->is_sleeping_ = false;
-  // Commands that still wait are kept and go out after the setup commands, on the start page
-  std::list<NextionQueue *> waiting;
+  // Commands that still wait go out after the setup commands, on the start page. Their age starts again, so the queue
+  // stays in time order.
+  const uint32_t now = App.get_loop_component_start_time();
   size_t dropped = 0;
-  for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
-    NextionQueue *nb = *it;
-    auto next = std::next(it);
+  this->nextion_queue_.remove_if([this, now, &dropped](NextionQueue *nb) {
     // Except sleep=1: is_sleeping_ is cleared here, and sending it later would not set it again
-    if (nb != nullptr && !nb->pending_command.empty() && nb->pending_command != "sleep=1") {
-      waiting.splice(waiting.end(), this->nextion_queue_, it);
-    } else {
-      if (nb != nullptr)
-        this->release_queue_entry_(nb);
-      this->nextion_queue_.erase(it);
-      dropped++;
+    if (!nb->pending_command.empty() && nb->pending_command != "sleep=1") {
+      nb->queue_time = now;
+      return false;
     }
-    it = next;
-  }
+    this->release_queue_entry_(nb);
+    dropped++;
+    return true;
+  });
+  std::list<NextionQueue *> waiting;
+  waiting.swap(this->nextion_queue_);
   ESP_LOGW(TAG, "Display restarted, %zu queued commands dropped", dropped);
 #ifdef USE_NEXTION_WAVEFORM
   // Nor will it send 0xFE for an addt. The values stay in the sensors' buffers and go out with their next update.
-  for (auto *nb : this->waveform_queue_)
-    this->release_queue_entry_(nb);
-  this->waveform_queue_.clear();
+  this->clear_waveform_queue_();
 #endif  // USE_NEXTION_WAVEFORM
   // The display can have received part of a command while it started. End it, or bkcmd=3 becomes part of it.
   this->write_command_("");
   this->send_setup_commands_();
   this->nextion_queue_.splice(this->nextion_queue_.end(), waiting);
 
-  if (was_sleeping) {
-    // As after 0x87: values that changed while it slept go out now
-    this->wake_callback_.call();
-    this->all_components_send_state_(false);
-  }
+  if (was_sleeping)
+    this->woke_up_();
+}
+
+void Nextion::woke_up_() {
+  this->is_sleeping_ = false;
+  this->wake_callback_.call();
+  // Values that changed while it slept go out now
+  this->all_components_send_state_(false);
 }
 
 void Nextion::loop() {
@@ -644,13 +649,17 @@ void Nextion::process_nextion_commands_() {
       ESP_LOGN(TAG, "Add 0xFF");
     }
 
+    const uint8_t nextion_event = this->command_data_[0];
+    // A startup message that 0x88 does not follow was a damaged answer
+    const bool after_startup_message = this->connection_state_.startup_message_seen_;
+    this->connection_state_.startup_message_seen_ = false;
+    if (after_startup_message && nextion_event != 0x88) {
+      ESP_LOGW(TAG, "Damaged message");
+    }
+
     if (is_startup_message(this->command_data_.data(), to_process_length)) {
       // The display restarted if 0x88 comes next. A damaged value can end like this too, but 0x88 does not follow it.
       ESP_LOGV(TAG, "Startup message: %zu", to_process_length);
-      if (this->connection_state_.startup_message_seen_) {
-        // Two in a row: the earlier one was a damaged answer
-        ESP_LOGW(TAG, "Damaged message");
-      }
       if (this->connection_state_.sent_setup_commands_) {
         // A damaged answer belongs to the oldest query, and a restart drops all sent queries anyway
         this->remove_from_q_(false);
@@ -658,13 +667,6 @@ void Nextion::process_nextion_commands_() {
       }
       this->command_data_.erase(0, to_process_length + DELIMITER_SIZE);
       continue;
-    }
-
-    const uint8_t nextion_event = this->command_data_[0];
-    const bool after_startup_message = this->connection_state_.startup_message_seen_;
-    this->connection_state_.startup_message_seen_ = false;
-    if (after_startup_message && nextion_event != 0x88) {
-      ESP_LOGW(TAG, "Damaged message");
     }
 
     to_process_length -= 1;
@@ -854,9 +856,7 @@ void Nextion::process_nextion_commands_() {
       case 0x87:  // device automatically wakes up
       {
         ESP_LOGVV(TAG, "Auto wake");
-        this->is_sleeping_ = false;
-        this->wake_callback_.call();
-        this->all_components_send_state_(false);
+        this->woke_up_();
         break;
       }
       case 0x88:  // system successful start up
@@ -1050,9 +1050,8 @@ void Nextion::process_nextion_commands_() {
 void Nextion::purge_stale_queue_entries_() {
   const uint32_t ms = App.get_loop_component_start_time();
 
-  // Every entry is checked: after a display restart, the setup commands are put in front of older commands that still
-  // wait
-  if (this->max_q_age_ms_ > 0) {
+  if (this->max_q_age_ms_ > 0 && !this->nextion_queue_.empty() &&
+      ms - this->nextion_queue_.front()->queue_time > this->max_q_age_ms_) {
     size_t unanswered_setup = 0;
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
       if (ms - (*it)->queue_time > this->max_q_age_ms_) {
@@ -1070,7 +1069,7 @@ void Nextion::purge_stale_queue_entries_() {
         it = this->nextion_queue_.erase(it);
 
       } else {
-        ++it;
+        break;
       }
     }
     if (unanswered_setup > 0) {

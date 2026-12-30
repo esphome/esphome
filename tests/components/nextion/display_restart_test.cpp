@@ -1,18 +1,8 @@
 #include "common.h"
 
+#include <memory>
+
 namespace esphome::nextion::testing {
-
-/// A sensor the component asks for its value with "get"
-class RecordingSensor : public NextionComponentBase {
- public:
-  explicit RecordingSensor(const std::string &name) { this->set_variable_name(name); }
-  NextionQueueType get_queue_type() const override { return NextionQueueType::SENSOR; }
-  void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
-    this->values.push_back(state_value);
-  }
-
-  std::vector<int> values;
-};
 
 class NextionDisplayRestart : public NextionTest {
  protected:
@@ -22,20 +12,21 @@ class NextionDisplayRestart : public NextionTest {
     this->uart_.send_display_ready();
   }
 
-  /// The display sends `message` while a query waits for its answer. It sends no setup commands, and the message
-  /// answers the query.
-  void expect_no_restart_(const std::string &message) {
-    RecordingSensor waiting("n0.val");
+  /// The display connects and is set up, and at 2000 ms nothing has gone out since, with this command_spacing
+  void connect_with_spacing_(uint8_t spacing_ms) {
+    this->nextion_.set_command_spacing(spacing_ms);
     this->connect_display_();
-    this->loop_at_(2000);
-    this->nextion_.add_to_get_queue(&waiting);
     this->uart_.commands.clear();
+    this->loop_at_(2000);
+  }
 
-    this->uart_.send_from_display(message);
-    this->loop_at_(2010);
-    this->loop_at_(2020);
-    EXPECT_TRUE(this->uart_.commands.empty());
-    EXPECT_EQ(this->nextion_.queue_size(), 0u);
+  /// The display starts with a brightness set, and answers all setup commands but the last
+  void answer_setup_commands_but_last_() {
+    this->nextion_.set_brightness(0.5f);
+    this->start_display_();
+    ASSERT_GT(this->nextion_.queue_size(), 1u);
+    for (size_t i = this->nextion_.queue_size(); i > 1; i--)
+      this->uart_.send_success_answer();
   }
 };
 
@@ -45,11 +36,7 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
   WarningLog log;
   bool setup_done = false;
   this->nextion_.add_setup_state_callback([&setup_done]() { setup_done = true; });
-  this->nextion_.set_brightness(0.5f);
-  this->start_display_();
-  ASSERT_GT(this->nextion_.queue_size(), 1u);
-  for (size_t i = this->nextion_.queue_size(); i > 1; i--)
-    this->uart_.send_success_answer();
+  this->answer_setup_commands_but_last_();
   this->loop_at_(1630);
   EXPECT_FALSE(this->nextion_.is_setup());
 
@@ -92,11 +79,7 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerAfterRestartIsReported) {
 // With max_queue_age 0 nothing expires. An error answer to the last setup command still ends the setup.
 TEST_F(NextionDisplayRestart, ErrorAnswerToLastSetupCommandEndsSetup) {
   this->nextion_.set_max_queue_age(0);
-  this->nextion_.set_brightness(0.5f);
-  this->start_display_();
-  ASSERT_GT(this->nextion_.queue_size(), 1u);
-  for (size_t i = this->nextion_.queue_size(); i > 1; i--)
-    this->uart_.send_success_answer();
+  this->answer_setup_commands_but_last_();
   this->uart_.send_from_display(std::string(1, '\x00'));
   this->loop_at_(1630);
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
@@ -120,10 +103,7 @@ TEST_F(NextionDisplayRestart, SetupCommandsAreSentAgain) {
 
 // soft_reset() restarts the display. It ignores command_spacing: a "rest" that is held back would be lost.
 TEST_F(NextionDisplayRestart, SoftResetIsNotHeldBack) {
-  this->nextion_.set_command_spacing(100);
-  this->connect_display_();
-  this->uart_.commands.clear();
-  this->loop_at_(2000);
+  this->connect_with_spacing_(100);
   this->nextion_.send_command("page 1");
   this->nextion_.soft_reset();
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "rest"}));
@@ -153,62 +133,67 @@ TEST_F(NextionDisplayRestart, BytesBeforeStartupBytesAreAccepted) {
   }
 }
 
-// A value whose 0x71 was lost ends with 0x00 0x00 0x00 too. Without 0x88 right after it, it is no restart.
-TEST_F(NextionDisplayRestart, ValueWithoutHeaderIsNoRestart) {
-  this->expect_no_restart_(std::string("\x05\x00\x00\x00", 4));
-}
+// A value whose 0x71 was lost ends with 0x00 0x00 0x00 too, and so does a value that ran into a damaged end of the
+// message before it. Without 0x88 right after it, it is no restart: no setup commands go out, and it answers the query.
+struct NoRestartCase {
+  const char *name;
+  std::string message;
+};
 
-// So does a value that ran into a damaged end of the message before it
-TEST_F(NextionDisplayRestart, ValueAfterDamagedEndIsNoRestart) {
-  this->expect_no_restart_(std::string("\x01\xFF\x00\xFF\x71\x05\x00\x00\x00", 9));
-}
+class NextionNoRestart : public NextionDisplayRestart, public ::testing::WithParamInterface<NoRestartCase> {};
 
-// The value for the first query lost its 0x71. The value for the second query must still reach the second sensor.
-TEST_F(NextionDisplayRestart, ValueWithoutHeaderAnswersItsQuery) {
-  RecordingSensor damaged("n0.val");
-  RecordingSensor next("n1.val");
-  WarningLog log;
+TEST_P(NextionNoRestart, MessageAnswersTheQuery) {
+  MockComponent waiting("n0.val");
   this->connect_display_();
   this->loop_at_(2000);
-  this->nextion_.add_to_get_queue(&damaged);
-  this->nextion_.add_to_get_queue(&next);
+  this->nextion_.add_to_get_queue(&waiting);
+  this->uart_.commands.clear();
 
-  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
-  this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
+  this->uart_.send_from_display(GetParam().message);
   this->loop_at_(2010);
-  EXPECT_EQ(log.count("Damaged message"), 1u);
-  EXPECT_TRUE(damaged.values.empty());
-  EXPECT_EQ(next.values, std::vector<int>{7});
+  this->loop_at_(2020);
+  EXPECT_TRUE(this->uart_.commands.empty());
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
-// Two values in a row lost their 0x71. Each removes its own query, so the third value reaches the third sensor.
-TEST_F(NextionDisplayRestart, TwoValuesWithoutHeaderAnswerTheirQueries) {
-  RecordingSensor first("n0.val");
-  RecordingSensor second("n1.val");
-  RecordingSensor third("n2.val");
+INSTANTIATE_TEST_SUITE_P(
+    Messages, NextionNoRestart,
+    ::testing::Values(NoRestartCase{"ValueWithoutHeader", std::string("\x05\x00\x00\x00", 4)},
+                      NoRestartCase{"ValueAfterDamagedEnd", std::string("\x01\xFF\x00\xFF\x71\x05\x00\x00\x00", 9)}),
+    [](const ::testing::TestParamInfo<NoRestartCase> &info) { return std::string(info.param.name); });
+
+// One or two values in a row lost their 0x71. Each removes its own query, so the value after them reaches the sensor
+// that asked for it.
+class NextionValuesWithoutHeader : public NextionDisplayRestart, public ::testing::WithParamInterface<int> {};
+
+TEST_P(NextionValuesWithoutHeader, ValueAfterThemAnswersItsQuery) {
+  const int damaged = GetParam();
+  std::vector<std::unique_ptr<MockComponent>> sensors;
   WarningLog log;
   this->connect_display_();
   this->loop_at_(2000);
-  this->nextion_.add_to_get_queue(&first);
-  this->nextion_.add_to_get_queue(&second);
-  this->nextion_.add_to_get_queue(&third);
+  for (int i = 0; i <= damaged; i++) {
+    sensors.push_back(std::make_unique<MockComponent>(std::string("n") + static_cast<char>('0' + i) + ".val"));
+    this->nextion_.add_to_get_queue(sensors.back().get());
+  }
 
-  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
-  this->uart_.send_from_display(std::string("\x06\x00\x00\x00", 4));
+  for (int i = 0; i < damaged; i++)
+    this->uart_.send_from_display(std::string{static_cast<char>(5 + i), '\0', '\0', '\0'});
   this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
   this->loop_at_(2010);
-  EXPECT_EQ(log.count("Damaged message"), 2u);
-  EXPECT_TRUE(first.values.empty());
-  EXPECT_TRUE(second.values.empty());
-  EXPECT_EQ(third.values, std::vector<int>{7});
+  EXPECT_EQ(log.count("Damaged message"), static_cast<size_t>(damaged));
+  for (int i = 0; i < damaged; i++)
+    EXPECT_FALSE(sensors[i]->received);
+  EXPECT_EQ(sensors.back()->int_value, 7);
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
+
+INSTANTIATE_TEST_SUITE_P(Counts, NextionValuesWithoutHeader, ::testing::Values(1, 2));
 
 // A value lost its 0x71 and came in after its query expired. The next query still gets its answer.
 TEST_F(NextionDisplayRestart, LateDamagedAnswerKeepsTheNextQuery) {
-  RecordingSensor damaged("n0.val");
-  RecordingSensor next("n1.val");
+  MockComponent damaged("n0.val");
+  MockComponent next("n1.val");
   this->nextion_.set_max_queue_age(200);
   this->connect_display_();
   this->loop_at_(2000);
@@ -221,14 +206,14 @@ TEST_F(NextionDisplayRestart, LateDamagedAnswerKeepsTheNextQuery) {
   this->nextion_.add_to_get_queue(&next);
   this->uart_.send_from_display(std::string("\x71\x08\x00\x00\x00", 5));
   this->loop_at_(2320);
-  EXPECT_TRUE(damaged.values.empty());
-  EXPECT_EQ(next.values, std::vector<int>{8});
+  EXPECT_FALSE(damaged.received);
+  EXPECT_EQ(next.int_value, 8);
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
 // A value, a touch event and a custom sensor can end with 0x00 0x00 0x00 too
 TEST_F(NextionDisplayRestart, DataThatEndsWithZerosIsNoRestart) {
-  RecordingSensor zero("n0.val");
+  MockComponent zero("n0.val");
   this->connect_display_();
   this->loop_at_(2000);
   this->nextion_.add_to_get_queue(&zero);
@@ -238,7 +223,8 @@ TEST_F(NextionDisplayRestart, DataThatEndsWithZerosIsNoRestart) {
   this->uart_.send_from_display(std::string("\x65\x00\x00\x00", 4));
   this->uart_.send_from_display(std::string("\x91temp\x00\x05\x00\x00\x00", 10));
   this->loop_at_(2010);
-  EXPECT_EQ(zero.values, std::vector<int>{0});
+  EXPECT_TRUE(zero.received);
+  EXPECT_EQ(zero.int_value, 0);
   EXPECT_TRUE(this->uart_.commands.empty());
 }
 
@@ -282,9 +268,9 @@ TEST_F(NextionDisplayRestart, ReadyAloneSendsNothing) {
 // The display never answers the queries it received before the restart. The value it sends for a later query must
 // reach the sensor that asked for it.
 TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
-  RecordingSensor lost("n0.val");
-  RecordingSensor also_lost("n1.val");
-  RecordingSensor after("n2.val");
+  MockComponent lost("n0.val");
+  MockComponent also_lost("n1.val");
+  MockComponent after("n2.val");
   WarningLog log;
   this->connect_display_();
   this->loop_at_(2000);
@@ -301,20 +287,21 @@ TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
   this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
   this->loop_at_(2020);
   EXPECT_EQ(log.count("Display restarted, 1 queued commands dropped"), 1u);
-  EXPECT_TRUE(lost.values.empty());
-  EXPECT_TRUE(also_lost.values.empty());
-  EXPECT_EQ(after.values, std::vector<int>{7});
+  EXPECT_FALSE(lost.received);
+  EXPECT_FALSE(also_lost.received);
+  EXPECT_EQ(after.int_value, 7);
 }
 
 // The display has also forgotten an addt it received before the restart. Its waveform is dropped, and the addt does not
 // go out again.
 TEST_F(NextionDisplayRestart, WaveformIsDropped) {
-  RecordingSensor waveform("wave");
-  waveform.set_component_id(1);
-  waveform.set_wave_channel_id(0);
+  WaveformSensor waveform(0);
+  waveform.add_value(20);
   this->connect_display_();
   this->loop_at_(2000);
+  this->uart_.commands.clear();
   this->nextion_.add_addt_command_to_queue(&waveform);
+  ASSERT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
   this->uart_.commands.clear();
 
   this->send_startup_();
@@ -323,69 +310,47 @@ TEST_F(NextionDisplayRestart, WaveformIsDropped) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "thup=0"}));
 }
 
-// A command that still waits for command_spacing has not reached the display, so it stays queued and goes out after
-// the setup commands
-TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
-  this->nextion_.set_command_spacing(100);
-  this->connect_display_();
-  this->uart_.commands.clear();
-  this->loop_at_(2000);
+// A command that still waits for command_spacing has not reached the display, so it stays queued. The display opens
+// the page of its own program when it restarts, so the setup commands and the start page go out before it.
+TEST_F(NextionDisplayRestart, WaitingCommandsGoOutOnTheStartPage) {
+  WarningLog log;
+  this->nextion_.set_start_up_page(2);
+  this->connect_with_spacing_(100);
   this->nextion_.send_command("vis b0,1");
   this->nextion_.send_command("vis b1,1");
 
   this->send_startup_();
   this->loop_at_(2010);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "page 2", "thup=0"}));
+  EXPECT_EQ(log.count("Display restarted, 0 queued commands dropped"), 1u);
 
   this->loop_at_(2100);
   this->loop_at_(2200);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0", "vis b1,1"}));
-}
-
-// The display opens the page of its own program when it restarts. The start page goes out before the commands that
-// still wait, so these run on the start page.
-TEST_F(NextionDisplayRestart, WaitingCommandsGoOutOnTheStartPage) {
-  this->nextion_.set_command_spacing(100);
-  this->nextion_.set_start_up_page(2);
-  this->connect_display_();
-  this->uart_.commands.clear();
-  this->loop_at_(2000);
-  this->nextion_.send_command("vis b0,1");
-  this->nextion_.send_command("vis b1,1");
-
-  this->send_startup_();
-  for (uint32_t now = 2010; now <= 2300; now += 10)
-    this->loop_at_(now);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "page 2", "thup=0", "vis b1,1"}));
 }
 
-// bkcmd=3 goes in front of a command that still waits. Once that command is older than max_queue_age it is dropped,
-// although bkcmd=3 in front of it is not old yet.
-TEST_F(NextionDisplayRestart, OldCommandBehindSetupCommandIsDropped) {
-  this->nextion_.set_command_spacing(250);
+// The setup commands go in front of a command that still waits, and its age for max_queue_age starts again at the
+// restart, so it is not dropped for the time it waited before
+TEST_F(NextionDisplayRestart, WaitingCommandAgesFromTheRestart) {
   this->nextion_.set_max_queue_age(200);
-  this->connect_display_();
-  this->uart_.commands.clear();
-  this->loop_at_(2000);
+  this->connect_with_spacing_(250);
   this->nextion_.send_command("vis b0,1");
   this->nextion_.send_command("vis b1,1");
 
-  // The display restarts at 2100 ms. At 2210 ms "vis b1,1" is 210 ms old, and at 2250 ms the spacing would let it out.
+  // The display restarts at 2100 ms. At 2210 ms "vis b1,1" was queued 210 ms ago, and at 2250 ms the spacing lets it
+  // out.
   this->send_startup_();
   this->loop_at_(2100);
   this->loop_at_(2210);
   this->loop_at_(2250);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0", "vis b1,1"}));
 }
 
 // The setup commands go out even when commands that wait for command_spacing fill the queue up to max_queue_size
 TEST_F(NextionDisplayRestart, FullQueueKeepsTheSetupCommands) {
-  this->nextion_.set_command_spacing(100);
   this->nextion_.set_max_queue_size(2);
   this->nextion_.set_brightness(0.5f);
-  this->connect_display_();
-  this->uart_.commands.clear();
-  this->loop_at_(2000);
+  this->connect_with_spacing_(100);
   this->nextion_.send_command("vis b0,1");
   this->nextion_.send_command("vis b1,1");
   this->uart_.send_success_answer();
@@ -402,10 +367,7 @@ TEST_F(NextionDisplayRestart, FullQueueKeepsTheSetupCommands) {
 
 // A sleep=1 that still waits when the display restarts is dropped, so the display stays awake and gets its settings
 TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
-  this->nextion_.set_command_spacing(100);
-  this->connect_display_();
-  this->uart_.commands.clear();
-  this->loop_at_(2000);
+  this->connect_with_spacing_(100);
   this->nextion_.send_command("vis b0,1");
   this->nextion_.sleep(true);
 
@@ -417,8 +379,9 @@ TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
 }
 
-// A value that changed while the display slept waits until it is awake. A restart wakes it too.
-TEST_F(NextionDisplayRestart, SleepingDisplayGetsTheValuesThatWaited) {
+// A display that slept before the restart is awake after it: it gets its settings, and the values that changed while
+// it slept
+TEST_F(NextionDisplayRestart, SleepingDisplayIsAwakeAfterRestart) {
   class WaitingSensor : public NextionComponentBase {
    public:
     WaitingSensor() { this->needs_to_send_update_ = true; }
@@ -428,17 +391,6 @@ TEST_F(NextionDisplayRestart, SleepingDisplayGetsTheValuesThatWaited) {
   int wakes = 0;
   this->nextion_.register_sensor_component(&waiting);
   this->nextion_.add_wake_state_callback([&wakes]() { wakes++; });
-  this->connect_display_();
-  this->nextion_.sleep(true);
-
-  this->send_startup_();
-  this->loop_at_(2000);
-  EXPECT_EQ(waiting.sent, 1);
-  EXPECT_EQ(wakes, 1);
-}
-
-// A display that slept before the restart is awake after it, so commands go out again
-TEST_F(NextionDisplayRestart, DisplayIsAwakeAfterRestart) {
   this->nextion_.set_brightness(0.5f);
   this->connect_display_();
   this->nextion_.sleep(true);
@@ -448,6 +400,8 @@ TEST_F(NextionDisplayRestart, DisplayIsAwakeAfterRestart) {
   this->loop_at_(2000);
   EXPECT_FALSE(this->nextion_.is_sleeping());
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "dim=50", "thup=0"}));
+  EXPECT_EQ(waiting.sent, 1);
+  EXPECT_EQ(wakes, 1);
 }
 
 }  // namespace esphome::nextion::testing

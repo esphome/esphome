@@ -1484,6 +1484,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
   StaticRingBuffer<NextionQueue *, 4> waveform_queue_;
+  /// Releases every entry of waveform_queue_ and empties it
+  void clear_waveform_queue_();
 #endif  // USE_NEXTION_WAVEFORM
   uint16_t recv_ret_string_(std::string &response, uint32_t timeout, bool recv_flag);
   void all_components_send_state_(bool force_update = false);
@@ -1528,6 +1530,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   void send_setup_commands_();
   /// The display restarted while this device kept running and has lost those settings
   void handle_display_restart_();
+  /// The display is awake again: the wake callbacks run, and values that changed meanwhile go out
+  void woke_up_();
   void process_nextion_commands_();
   void process_serial_();
   /// Drop queue entries older than max_q_age_ms_. Called from loop() so it also runs when the
