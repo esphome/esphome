@@ -236,7 +236,7 @@ class ESP32BLETracker final : public Component,
   void start_scan_if_idle() {
     this->end_same_period_restart_();
     if (this->scanner_state_ == ScannerState::IDLE)
-      this->start_scan_(true);
+      this->start_scan_();
   }
   void stop_scan();
 
@@ -283,7 +283,7 @@ class ESP32BLETracker final : public Component,
   /// Fire on_scan_end on every listener unless a same-period restart suppressed it.
   void notify_scan_end_();
   /// Start a single scan by setting up the parameters and doing some esp-idf calls.
-  void start_scan_(bool first);
+  void start_scan_();
   /// Called when a `ESP_GAP_BLE_SCAN_RESULT_EVT` event is received.
   void gap_scan_result_(const esp_ble_gap_cb_param_t::ble_scan_result_evt_param &param);
   /// Called when a `ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT` event is received.
@@ -429,6 +429,8 @@ class ESP32BLETracker final : public Component,
   bool backlog_high_ : 1 {false};
   /// Wi-Fi is congested: the scan pauses after each scan part.
   bool congested_ : 1 {false};
+  /// The next scan start begins a new scan part.
+  bool new_scan_part_ : 1 {true};
 #endif
   // Scan timeout state machine
   enum class ScanTimeoutState : uint8_t {

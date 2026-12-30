@@ -211,7 +211,7 @@ void ESP32BLETracker::loop() {
         this->end_same_period_restart_();
 #endif
       if (this->scan_continuous_)  // on_scan_end can stop it
-        this->start_scan_(false);
+        this->start_scan_();
     }
   }
   // Promote discovered clients: reached when a client's state becomes DISCOVERED (via set_state()),
@@ -229,7 +229,7 @@ void ESP32BLETracker::loop() {
 void ESP32BLETracker::start_scan() {
   // An explicit start begins its own period, also during a pause
   this->end_same_period_restart_();
-  this->start_scan_(true);
+  this->start_scan_();
 }
 
 void ESP32BLETracker::stop_scan() {
@@ -292,10 +292,8 @@ void ESP32BLETracker::end_same_period_restart_() {
   const bool held_back = this->same_period_restart_ && this->scanner_state_ == ScannerState::IDLE;
   this->same_period_restart_ = false;
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  if (this->paused_) {
-    this->paused_ = false;
-    this->pause_phase_end_ = App.get_loop_component_start_time();  // cut short: the resumed scan gets a full part
-  }
+  this->paused_ = false;
+  this->new_scan_part_ = true;  // a start, a stop or a connect: the next scan gets a full part
 #endif
   if (held_back) {
     // As in a normal stop, so a start_scan in on_scan_end waits for IDLE; set directly, nothing is reported
@@ -359,6 +357,7 @@ void ESP32BLETracker::loop_scan_pause_() {
     this->try_pause_scan_(now);
   } else if (this->paused_) {
     this->paused_ = false;
+    this->new_scan_part_ = true;
     this->state_version_++;  // loop() restarts the scan
   }
 }
@@ -377,7 +376,7 @@ void ESP32BLETracker::try_pause_scan_(uint32_t now) {
 }
 #endif
 
-void ESP32BLETracker::start_scan_(bool first) {
+void ESP32BLETracker::start_scan_() {
   if (!this->parent_->is_active()) {
     ESP_LOGW(TAG, "Cannot start scan while ESP32BLE is disabled.");
     return;
@@ -401,10 +400,13 @@ void ESP32BLETracker::start_scan_(bool first) {
   this->set_scanner_state_(ScannerState::STARTING);
   ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  // A restart keeps the scan part running; a start, or a restart after it ran out (a pause, a connect), begins one.
-  // Replacing an old end also keeps the signed compare from wrapping after 24.8 days.
-  if (first || static_cast<int32_t>(now - this->pause_phase_end_) >= 0)
+  // Any other restart keeps the scan part, so a scan that ends on its own still pauses on time.
+  if (this->new_scan_part_) {
     this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
+  } else if (static_cast<int32_t>(now - this->pause_phase_end_) > 0) {
+    this->pause_phase_end_ = now;  // overdue: clamp so the signed compare cannot wrap after 24.8 days
+  }
+  this->new_scan_part_ = false;
 #endif
 #ifdef USE_ESP32_BLE_DEVICE
   this->discovered_log_.clear();
