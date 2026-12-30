@@ -19,3 +19,10 @@ audio_dac:
   - platform: aic3204
     id: plain_dac
     address: 0x19
+
+interval:
+  - interval: 1s
+    then:
+      - aic3204.set_equalizer:
+          id: dac
+          enabled: false

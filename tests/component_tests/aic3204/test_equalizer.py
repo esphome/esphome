@@ -8,11 +8,7 @@ from typing import Any
 
 import pytest
 
-from esphome.components.aic3204.audio_dac import (
-    CONFIG_SCHEMA,
-    EQUALIZER_SCHEMA,
-    _filter_coefficients,
-)
+from esphome.components.aic3204.audio_dac import EQUALIZER_SCHEMA, _filter_coefficients
 import esphome.config_validation as cv
 from esphome.core import CORE, EsphomeError
 
@@ -84,10 +80,6 @@ def test_invalid(config: dict[str, Any], match: str) -> None:
         EQUALIZER_SCHEMA(config)
 
 
-def test_equalizer_is_optional() -> None:
-    assert "equalizer" not in CONFIG_SCHEMA({"id": "dac"})
-
-
 def test_code_generation(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
@@ -96,24 +88,13 @@ def test_code_generation(
     assert "USE_AIC3204_EQUALIZER" in {define.name for define in CORE.defines}
     assert "dac->set_equalizer_filters(dac_equalizer, 1);" in main_cpp
     assert "dac->set_equalizer(true);" in main_cpp
+    assert "dac->set_equalizer(false);" in main_cpp
     assert "plain_dac->set_equalizer" not in main_cpp
 
 
-@pytest.mark.parametrize("dac", ["dac", "plain_dac"])
 def test_action_needs_an_equalizer(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
-    tmp_path: Path,
-    dac: str,
 ) -> None:
-    path = tmp_path / "test.yaml"
-    path.write_text(
-        component_config_path("equalizer.yaml").read_text()
-        + "\ninterval:\n  - interval: 1s\n    then:\n"
-        + f"      - aic3204.set_equalizer:\n          id: {dac}\n          enabled: false\n"
-    )
-    if dac == "dac":
-        assert "dac->set_equalizer(false);" in generate_main(path)
-    else:
-        with pytest.raises(EsphomeError, match="'plain_dac' has no 'equalizer'"):
-            generate_main(path)
+    with pytest.raises(EsphomeError, match="'plain_dac' has no 'equalizer'"):
+        generate_main(component_config_path("action_without_equalizer.yaml"))
