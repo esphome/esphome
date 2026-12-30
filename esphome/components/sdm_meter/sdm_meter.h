@@ -38,12 +38,9 @@ class SDMMeter final : public PollingComponent, public modbus::ModbusClientDevic
     this->phases_[phase].setup = true;
     this->phases_[phase].phase_angle_sensor_ = phase_angle_sensor;
   }
-  SUB_SENSOR(total_power)
-  SUB_SENSOR(frequency)
-  SUB_SENSOR(import_active_energy)
-  SUB_SENSOR(export_active_energy)
-  SUB_SENSOR(import_reactive_energy)
-  SUB_SENSOR(export_reactive_energy)
+  SUB_SENSORS((total_power, "Total Power"), (frequency, "Frequency"), (import_active_energy, "Import Active Energy"),
+              (export_active_energy, "Export Active Energy"), (import_reactive_energy, "Import Reactive Energy"),
+              (export_reactive_energy, "Export Reactive Energy"))
 
   void update() override;
 
