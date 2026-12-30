@@ -76,13 +76,14 @@ def humidifier_schema(class_: type[cg.MockObjClass]) -> cv.Schema:
 @setup_entity(DOMAIN)
 async def setup_humidifier_core_(var: cg.MockObj, config: ConfigType) -> None:
     entity_helpers.setup_device_class(config)
-    cg.add(
-        var.set_humidity_range(
-            config[CONF_MIN_HUMIDITY],
-            config[CONF_MAX_HUMIDITY],
-            config[CONF_HUMIDITY_STEP],
-        )
+    humidity_range = (
+        config[CONF_MIN_HUMIDITY],
+        config[CONF_MAX_HUMIDITY],
+        config[CONF_HUMIDITY_STEP],
     )
+    # The model already defaults to 0-100 in steps of 1.
+    if humidity_range != (0, 100, 1):
+        cg.add(var.set_humidity_range(*humidity_range))
     await entity_helpers.setup_entity_integrations(var, config)
 
 
