@@ -24,7 +24,7 @@ class MMC5603MeasurementTest : public ::testing::Test {
 
   void TearDown() override { App.scheduler.cancel_timeout(&this->sut_, uint32_t{0}); }
 
-  void run_scheduler() {
+  void run_scheduler_() {
     delay(30);  // NOLINT
     App.scheduler.call(millis());
   }
@@ -40,7 +40,7 @@ TEST_F(MMC5603MeasurementTest, ReadsTheDataAfterTheMeasurementIsDone) {
   this->sut_.update();
   EXPECT_FALSE(this->x_.has_state());
 
-  this->run_scheduler();
+  this->run_scheduler_();
   ASSERT_TRUE(this->x_.has_state());
   EXPECT_FLOAT_EQ(this->x_.state, 10.0f);
   EXPECT_FLOAT_EQ(this->y_.state, -20.0f);
@@ -51,7 +51,7 @@ TEST_F(MMC5603MeasurementTest, ReadsTheDataAfterTheMeasurementIsDone) {
 TEST_F(MMC5603MeasurementTest, NothingIsPublishedWhenTheMeasurementIsNotDone) {
   this->bus_.completes = false;
   this->sut_.update();
-  this->run_scheduler();
+  this->run_scheduler_();
   EXPECT_FALSE(this->x_.has_state());
   EXPECT_FALSE(this->y_.has_state());
   EXPECT_FALSE(this->z_.has_state());
@@ -64,7 +64,7 @@ TEST_F(MMC5603MeasurementTest, UpdateWhileTheReadIsPendingDoesNotRestartTheMeasu
   this->sut_.update();
   EXPECT_EQ(this->bus_.measurements_started, 1u);
 
-  this->run_scheduler();
+  this->run_scheduler_();
   ASSERT_TRUE(this->x_.has_state());
   EXPECT_FLOAT_EQ(this->x_.state, 10.0f);
   EXPECT_FALSE(this->sut_.status_has_warning());
@@ -72,7 +72,7 @@ TEST_F(MMC5603MeasurementTest, UpdateWhileTheReadIsPendingDoesNotRestartTheMeasu
   // Once the read has run, the next update starts a new measurement
   this->sut_.update();
   EXPECT_EQ(this->bus_.measurements_started, 2u);
-  this->run_scheduler();
+  this->run_scheduler_();
 }
 
 }  // namespace
