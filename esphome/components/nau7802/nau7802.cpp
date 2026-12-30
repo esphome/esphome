@@ -300,7 +300,7 @@ void NAU7802Sensor::update() {
   }
 
   // Get the most recent sample to publish
-  int32_t result;
+  int32_t result = 0;
   if (!this->status_comm_result(this->read_value_(ADCO_B2_REG, 3, result)))
     return;
 
