@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address, IPv6Network
 from typing import Any
 
@@ -5,7 +6,7 @@ from esphome import automation
 from esphome.automation import Trigger
 import esphome.codegen as cg
 from esphome.components import network
-from esphome.components.const import CONF_ON_RECEIVE
+from esphome.components.const import CONF_MAX_PACKET_SIZE, CONF_ON_RECEIVE
 from esphome.components.packet_transport import (
     CONF_BINARY_SENSORS,
     CONF_ENCRYPTION,
@@ -16,7 +17,7 @@ from esphome.components.packet_transport import (
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_ID, CONF_PORT, CONF_TRIGGER_ID
-from esphome.core import CORE, ID
+from esphome.core import CORE, ID, core_data_accessor
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -42,6 +43,21 @@ CONF_LISTEN_ADDRESS = "listen_address"
 CONF_UDP_ID = "udp_id"
 CONF_LISTEN_PORT = "listen_port"
 CONF_BROADCAST_PORT = "broadcast_port"
+# The default listen address, which means listen on any address
+_LISTEN_ANY = "255.255.255.255"
+
+# Packets that ESPHome nodes send each other are never larger than this
+DEFAULT_MAX_PACKET_SIZE = 508
+# The largest payload of an unfragmented IPv4 datagram in a 1500-byte MTU; ESP-IDF drops fragmented datagrams
+MAX_RECEIVE_SIZE = 1472
+
+
+@dataclass
+class UDPData:
+    max_packet_size_define_added: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, UDPData)
 
 UDP_SCHEMA = cv.Schema(
     {
@@ -145,6 +161,22 @@ def _has_ipv4_address(config: ConfigType) -> bool:
     return any(addr.version == 4 for addr in config[CONF_ADDRESSES])
 
 
+def _require_ipv4_for_ipv4_addresses(config: ConfigType) -> ConfigType:
+    listen = config[CONF_LISTEN_ADDRESS]
+    # Listening on any address needs no IPv4 when IPv4 is off; an IPv4-mapped
+    # destination is sent as IPv4, so it does
+    if (
+        _has_ipv4_address(config)
+        or any(
+            addr.version == 6 and addr.ipv4_mapped is not None
+            for addr in config[CONF_ADDRESSES]
+        )
+        or (listen.version == 4 and str(listen) != _LISTEN_ANY)
+    ):
+        network.require_ipv4("udp")(config)
+    return config
+
+
 def _consume_udp_sockets(config: ConfigType) -> ConfigType:
     """Reserve the listen socket plus one send socket per address family in use."""
     from esphome.components import socket
@@ -167,12 +199,13 @@ CONFIG_SCHEMA = cv.All(
                     }
                 ),
             ),
-            cv.Optional(
-                CONF_LISTEN_ADDRESS, default="255.255.255.255"
-            ): _listen_address,
+            cv.Optional(CONF_LISTEN_ADDRESS, default=_LISTEN_ANY): _listen_address,
             cv.Optional(CONF_ADDRESSES, default=["255.255.255.255"]): cv.ensure_list(
                 _address
             ),
+            cv.Optional(
+                CONF_MAX_PACKET_SIZE, default=DEFAULT_MAX_PACKET_SIZE
+            ): cv.int_range(min=DEFAULT_MAX_PACKET_SIZE, max=MAX_RECEIVE_SIZE),
             cv.Optional(CONF_ON_RECEIVE): automation.validate_automation(
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
@@ -183,7 +216,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(RELOCATED),
     _consume_udp_sockets,
-    network.require_ipv4("udp"),
+    _require_ipv4_for_ipv4_addresses,
     _require_ipv6_for_ipv6_addresses,
 )
 
@@ -198,6 +231,14 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_UDP")
     cg.add_global(udp_ns.using)
     var = await cg.new_component(config)
+    if not (data := _get_data()).max_packet_size_define_added:
+        data.max_packet_size_define_added = True
+        # All instances share one receive buffer; without the define it is MAX_PACKET_SIZE
+        largest = max(c[CONF_MAX_PACKET_SIZE] for c in CORE.config[DOMAIN])
+        if largest > DEFAULT_MAX_PACKET_SIZE:
+            cg.add_define("UDP_MAX_PACKET_SIZE", largest)
+    if (max_packet_size := config[CONF_MAX_PACKET_SIZE]) != DEFAULT_MAX_PACKET_SIZE:
+        cg.add(var.set_max_packet_size(max_packet_size))
     conf_port = config[CONF_PORT]
     if isinstance(conf_port, int):
         cg.add(var.set_listen_port(conf_port))
@@ -205,7 +246,7 @@ async def to_code(config: ConfigType) -> None:
     else:
         cg.add(var.set_listen_port(conf_port[CONF_LISTEN_PORT]))
         cg.add(var.set_broadcast_port(conf_port[CONF_BROADCAST_PORT]))
-    if (listen_address := str(config[CONF_LISTEN_ADDRESS])) != "255.255.255.255":
+    if (listen_address := str(config[CONF_LISTEN_ADDRESS])) != _LISTEN_ANY:
         cg.add(var.set_listen_address(listen_address))
     if ipv6_addresses := _ipv6_addresses(config):
         cg.add_define("USE_UDP_IPV6_SEND")
