@@ -7,22 +7,56 @@
 #include "esp_log.h"
 static const char *TAG = "zigbee.helpers";
 
+static ezb_err_t check_attr_type(ezb_zcl_attr_desc_t attr_desc, uint16_t cluster_id, uint16_t attr_id,
+                                 uint8_t attr_type) {
+  uint8_t type = ezb_zcl_attr_desc_get_type(attr_desc);
+  if (type != attr_type) {
+    ESP_LOGE(TAG, "Attribute 0x%04X in cluster 0x%04X has different type (0x%04X) than specified (0x%04X)", attr_id,
+             cluster_id, type, attr_type);
+    return EZB_ERR_FAIL;
+  }
+  return EZB_ERR_NONE;
+}
+
 ezb_err_t esphome_zb_cluster_add_or_update_attr(uint16_t cluster_id, ezb_zcl_cluster_desc_t cluster_desc,
                                                 uint16_t attr_id, uint8_t attr_type, uint8_t attr_access,
                                                 void *value_p) {
   ezb_zcl_attr_desc_t attr_desc = ezb_zcl_cluster_get_attr_desc(cluster_desc, attr_id, EZB_ZCL_STD_MANUF_CODE);
+  ezb_err_t ret;
   if (attr_desc != NULL) {
-    ezb_err_t ret;
-    ret = ezb_zcl_attr_desc_set_value(attr_desc, value_p);
-    if (ret == EZB_ERR_NONE && attr_access > 0) {
-      ret = ezb_zcl_attr_desc_set_access(attr_desc, attr_access);
+    ret = check_attr_type(attr_desc, cluster_id, attr_id, attr_type);
+    if (ret == EZB_ERR_NONE) {
+      ret = ezb_zcl_attr_desc_set_value(attr_desc, value_p);
+      if (ret == EZB_ERR_NONE && attr_access > 0) {
+        ret = ezb_zcl_attr_desc_set_access(attr_desc, attr_access);
+      }
+      if (ret != EZB_ERR_NONE) {
+        ESP_LOGE(TAG, "Error during setup of attribute 0x%04X in cluster 0x%04X (error %d)", attr_id, cluster_id, ret);
+      }
     }
     return ret;
   }
-  if (attr_access > 0)
-    return ezb_zcl_cluster_desc_add_manuf_attr(cluster_desc, attr_id, attr_type, attr_access, EZB_ZCL_STD_MANUF_CODE,
-                                               value_p);
-  return esphome_zb_cluster_add_attr(cluster_id, cluster_desc, attr_id, value_p);
+  if (attr_access > 0) {
+    ret = ezb_zcl_cluster_desc_add_manuf_attr(cluster_desc, attr_id, attr_type, attr_access, EZB_ZCL_STD_MANUF_CODE,
+                                              value_p);
+    if (ret != EZB_ERR_NONE) {
+      ESP_LOGE(TAG, "Attribute 0x%04X not added to cluster 0x%04X (error %d)", attr_id, cluster_id, ret);
+    }
+    return ret;
+  }
+  ret = esphome_zb_cluster_add_attr(cluster_id, cluster_desc, attr_id, value_p);
+  if (ret != EZB_ERR_NONE) {
+    // the cluster helpers only add attributes from the ZCL definition of the cluster
+    ESP_LOGE(TAG, "Attribute 0x%04X not added to cluster 0x%04X (error %d); a custom attribute needs 'access'", attr_id,
+             cluster_id, ret);
+  } else {
+    attr_desc = ezb_zcl_cluster_get_attr_desc(cluster_desc, attr_id, EZB_ZCL_STD_MANUF_CODE);
+  }
+
+  if (attr_desc != NULL) {
+    ret = check_attr_type(attr_desc, cluster_id, attr_id, attr_type);
+  }
+  return ret;
 }
 
 ezb_err_t esphome_zb_add_or_update_cluster(uint16_t cluster_id, ezb_af_ep_desc_t ep_desc, uint8_t role_mask) {

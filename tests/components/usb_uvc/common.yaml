@@ -1,0 +1,9 @@
+usb_uvc:
+  name: USB Camera
+  vid: 0x046D
+  pid: 0x0990
+  resolution: auto
+  framerate: 30 fps
+  max_framerate: 10 fps
+  idle_framerate: 0 fps
+  frame_buffer_count: 3
