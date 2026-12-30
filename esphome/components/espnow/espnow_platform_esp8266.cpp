@@ -21,6 +21,12 @@ static void on_send_report(uint8_t *mac_addr, uint8_t status) {
 }
 
 void init_radio() {
+  // The Arduino core puts the radio to sleep at boot, and only its WiFi.mode(), which is not used here, wakes it.
+  // While asleep it sends but receives nothing.
+  if (wifi_fpm_get_sleep_type() != NONE_SLEEP_T) {
+    wifi_fpm_do_wakeup();
+    wifi_fpm_close();
+  }
   // The NONOS SDK only delivers broadcast frames to ESP-NOW while the station is associated or the
   // soft-AP interface is up. Without Wi-Fi, run a hidden, open soft-AP that accepts no clients so
   // broadcasts (for example from a WizMote style remote) are received.
