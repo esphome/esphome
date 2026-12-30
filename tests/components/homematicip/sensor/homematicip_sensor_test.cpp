@@ -8,8 +8,6 @@
 
 namespace esphome::homematicip::testing {
 
-static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
-
 static float read(const Bytes &value, uint8_t first_bit, uint8_t bits, bool is_signed, float step, float offset = 0) {
   sensor::Sensor sensor;
   EXPECT_FALSE(publish_number(&sensor, value, first_bit, bits, is_signed, step, offset));
