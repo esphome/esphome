@@ -232,16 +232,20 @@ bool UVCCamera::read_formats_(uint8_t address, uint8_t index, size_t &count) {
 // Worker task. Sets the first MJPEG frame size the camera lists, or leaves 0x0, which fails to open.
 void UVCCamera::take_first_mjpeg_size_(uint8_t address, uint8_t index, uvc_host_stream_format_t &format) {
   size_t size;
-  if (!this->read_formats_(address, index, size))
+  if (!this->read_formats_(address, index, size)) {
+    ESP_LOGW(TAG, "Reading the frame sizes of camera %u at address %u failed", index, address);
     return;
+  }
   for (size_t i = 0; i < size; i++) {
     const auto &f = this->formats_[i];
     if (f.format == UVC_VS_FORMAT_MJPEG) {
       format.h_res = f.h_res;
       format.v_res = f.v_res;
+      ESP_LOGD(TAG, "Trying MJPEG %ux%u, the first size of camera %u at address %u", f.h_res, f.v_res, index, address);
       return;
     }
   }
+  ESP_LOGW(TAG, "Camera %u at address %u lists no MJPEG size", index, address);
 }
 
 void UVCCamera::log_formats_(uint8_t address, uint8_t index) {
