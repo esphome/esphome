@@ -313,3 +313,13 @@ def test_request_client_mtu_adds_define(
     request_client_mtu()
 
     assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" in {d.name for d in CORE.defines}
+
+
+def test_characteristic_set_value_owns_its_arguments(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """It evaluates the value again on later reads, so a StringRef would point at freed text."""
+    main_cpp = generate_main(component_config_path("set_value_api_string.yaml"))
+
+    assert "BLECharacteristicSetValueAction<std::string>" in main_cpp

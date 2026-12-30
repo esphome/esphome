@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "uart_component.h"
 
@@ -28,11 +29,14 @@ class HostUartComponent final : public UARTComponent, public Component {
   void set_name(std::string port_name) { this->port_name_ = std::move(port_name); }
 
  protected:
+  /// A removed USB device fails every call on its descriptor, once per loop pass while a reader polls it.
+  static constexpr uint32_t PORT_ERROR_LOG_INTERVAL_MS = 60000;
   void update_error_(const std::string &error);
   int get_modem_bits_() const;
   void check_logger_conflict() override {}
   std::string port_name_;
   std::string first_error_;
+  RateLimiter<PORT_ERROR_LOG_INTERVAL_MS> error_log_;
   int file_descriptor_ = -1;
   bool has_peek_{false};
   uint8_t peek_byte_;
