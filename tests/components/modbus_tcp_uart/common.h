@@ -122,7 +122,7 @@ class ServerLink : public TestLink {
   bool hub_reads() {
     uint8_t taken[16];
     const size_t n = this->available();
-    return n <= sizeof(taken) && this->read_array(taken, n);
+    return n != 0 && n <= sizeof(taken) && this->read_array(taken, n);
   }
 
   // Writes an RTU frame with its CRC, the way the hub answers.
