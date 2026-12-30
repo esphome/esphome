@@ -972,7 +972,8 @@ network::IPAddress WiFiComponent::wifi_gateway_ip_() {
 }
 network::IPAddress WiFiComponent::wifi_dns_ip_(int num) { return network::IPAddress(dns_getserver(num)); }
 // The closed Wi-Fi library (libpp.a) sends from several queues. When a long interrupt lock (an infrared send) hides two
-// whole frames, it never hears that the older one ended: that queue then waits forever, until the board restarts.
+// whole frames, it never hears that the older one ended: that queue then waits forever, until the board restarts. A
+// later lock can do the same to the frame on air; then nothing is sent any more.
 #if !defined(NONOSDK221) && !defined(NONOSDK22x_190313) && !defined(NONOSDK22x_190703) && \
     !defined(NONOSDK22x_191024) && !defined(NONOSDK22x_191105) && !defined(NONOSDK22x_191122) && !defined(NONOSDK305)
 #error "Check the register and the data layout used here against libpp.a of this SDK, then add it to this list"
@@ -981,6 +982,7 @@ network::IPAddress WiFiComponent::wifi_dns_ip_(int num) { return network::IPAddr
 static constexpr uint8_t TX_QUEUE_COUNT = 4;  // the library has more, but never sends a frame from them
 static constexpr uint8_t TX_QUEUE_STATE_IDLE = 0;
 static constexpr uint8_t TX_QUEUE_STATE_WAITING = 1;
+static constexpr uint8_t TX_QUEUE_STATE_ON_AIR = 2;
 // A healthy queue can look stuck for a few milliseconds, and sending its frame again can then reset the board.
 // So the same frame must look stuck in this many checks in a row, for 2 s.
 static constexpr uint8_t TX_QUEUE_STUCK_CHECKS = 40;
@@ -996,7 +998,10 @@ struct TxQueue {
 };
 static_assert(offsetof(TxQueue, state) == 17 && sizeof(TxQueue) == 36);
 
-extern "C" void lmacTxFrame(void *frame, uint32_t queue);
+void library_send_frame(void *frame, uint32_t queue) asm("lmacTxFrame");  // only takes a frame for an idle queue
+// What the library does when nobody answered the frame on air: sends it again, or gives it up
+void library_end_unanswered_frame() asm("lmacProcessAckTimeout");
+extern void *library_frame_on_air asm("our_tx_eb");
 // These have no public name in the library; lmacConfMib is the nearest one that has
 extern uint8_t library_active_queue asm("lmacConfMib-4");  // the queue that is sending, 8: none
 extern TxQueue library_tx_queues[TX_QUEUE_COUNT] asm("lmacConfMib+0x2C");
@@ -1007,7 +1012,7 @@ static bool is_radio_queue_enabled(uint8_t radio_queue) {
 }
 
 // Watches one queue at a time, and moves on to the next as soon as that one looks healthy
-static void resend_stuck_frame(bool wifi_enabled) {
+static void repair_stuck_queue(bool wifi_enabled) {
   static RateLimiter<TX_QUEUE_CHECK_INTERVAL_MS> check_limiter;
   static void *watched_frame;
   static uint8_t watched_queue;
@@ -1016,32 +1021,38 @@ static void resend_stuck_frame(bool wifi_enabled) {
     return;
   const uint8_t queue_index = watched_queue;
   TxQueue &queue = library_tx_queues[queue_index];
-  bool resent = false;
+  bool repaired = false;
   {
     InterruptLock lock;
-    void *frame = queue.frame;
+    const bool on_air = library_active_queue == queue_index;
+    void *frame = on_air ? library_frame_on_air : queue.frame;
     // All of these must hold: sending a frame that the library still handles resets the board
-    const bool looks_stuck = wifi_enabled && queue.state == TX_QUEUE_STATE_WAITING && frame != nullptr &&
-                             library_active_queue != queue_index && !is_radio_queue_enabled(queue.radio_queue);
+    const bool looks_stuck = wifi_enabled && frame != nullptr &&
+                             queue.state == (on_air ? TX_QUEUE_STATE_ON_AIR : TX_QUEUE_STATE_WAITING) &&
+                             !is_radio_queue_enabled(queue.radio_queue);
     if (looks_stuck && (stuck_checks == 0 || frame == watched_frame)) {
       watched_frame = frame;
       if (++stuck_checks < TX_QUEUE_STUCK_CHECKS)
         return;
-      queue.state = TX_QUEUE_STATE_IDLE;  // lmacTxFrame() only takes a frame for an idle queue
-      lmacTxFrame(frame, queue_index);
-      resent = true;
+      if (on_air) {
+        library_end_unanswered_frame();
+      } else {
+        queue.state = TX_QUEUE_STATE_IDLE;
+        library_send_frame(frame, queue_index);
+      }
+      repaired = true;
     }
   }
   stuck_checks = 0;
   watched_queue = (queue_index + 1) % TX_QUEUE_COUNT;
-  if (resent) {
-    ESP_LOGW(TAG, "Sending was stuck, sent the frame of queue %u again", queue_index);
+  if (repaired) {
+    ESP_LOGW(TAG, "Sending was stuck, repaired queue %u", queue_index);
   }
 }
 
 bool WiFiComponent::wifi_loop_() {
   this->process_pending_callbacks_();
-  resend_stuck_frame(!this->is_disabled());
+  repair_stuck_queue(!this->is_disabled());
   return true;
 }
 
