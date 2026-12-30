@@ -24,25 +24,28 @@ def _ms(value: str) -> cv.TimePeriodMilliseconds:
     return cv.positive_time_period_milliseconds(value)
 
 
-def test_model_timings_reach_the_setter(
+def _config(model: str, **times: str) -> dict:
+    power_key = {CONF_PIN: 32} | {key: _ms(t) for key, t in times.items()}
+    return {CONF_MODEL: model, CONF_POWER_KEY: power_key}
+
+
+@pytest.mark.parametrize(
+    ("config_file", "expected_args"),
+    [
+        ("power_key_model.yaml", ", 1000, 2000, 5000);"),
+        ("power_key_generic.yaml", ", 150, 3000, 12000);"),
+    ],
+)
+def test_timings_reach_the_setter(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    config_file: str,
+    expected_args: str,
 ) -> None:
-    """A bare pin takes the model's times from its hardware design guide."""
-    main_cpp = generate_main(component_config_path("power_key_model.yaml"))
+    main_cpp = generate_main(component_config_path(config_file))
 
     assert "set_power_key(" in main_cpp
-    assert ", 1000, 2000, 5000);" in main_cpp
-
-
-def test_configured_timings_reach_the_setter(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    """A model without known timings takes the configured ones."""
-    main_cpp = generate_main(component_config_path("power_key_generic.yaml"))
-
-    assert ", 150, 3000, 12000);" in main_cpp
+    assert expected_args in main_cpp
 
 
 def test_no_power_key_no_setter(
@@ -54,79 +57,92 @@ def test_no_power_key_no_setter(
     assert "set_power_key(" not in main_cpp
 
 
-def test_model_timings_fill_only_what_is_missing() -> None:
-    config = {
-        CONF_MODEL: "SIM7600",
-        CONF_POWER_KEY: {CONF_PIN: 32, CONF_BOOT_TIME: _ms("20s")},
-    }
+def test_no_power_key_is_left_alone() -> None:
+    assert _power_key_timings({CONF_MODEL: "GENERIC"}) == {CONF_MODEL: "GENERIC"}
 
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        (
+            _config("SIM7600", boot_time="20s"),
+            ("500ms", "3s", "20s"),
+        ),
+        (_config("SIM7670"), ("100ms", "3s", "15s")),
+        (
+            _config("SIM7070", switch_on_time="200ms"),
+            ("200ms", "2s", "5s"),
+        ),
+        (
+            _config(
+                "SIM7070",
+                switch_on_time="200ms",
+                switch_off_time="1200ms",
+            ),
+            ("200ms", "1200ms", "5s"),
+        ),
+    ],
+    ids=["fills_missing", "sim7670_a7670_guide", "shorter_press", "hold_at_minimum"],
+)
+def test_model_timings_fill_what_is_missing(
+    config: dict, expected: tuple[str, str, str]
+) -> None:
     power_key = _power_key_timings(config)[CONF_POWER_KEY]
 
-    assert power_key[CONF_SWITCH_ON_TIME] == _ms("500ms")
-    assert power_key[CONF_SWITCH_OFF_TIME] == _ms("3s")
-    assert power_key[CONF_BOOT_TIME] == _ms("20s")
+    assert (
+        power_key[CONF_SWITCH_ON_TIME],
+        power_key[CONF_SWITCH_OFF_TIME],
+        power_key[CONF_BOOT_TIME],
+    ) == tuple(_ms(value) for value in expected)
 
 
-def test_model_without_timings_needs_all_three() -> None:
-    config = {
-        CONF_MODEL: "GENERIC",
-        CONF_POWER_KEY: {
-            CONF_PIN: 32,
-            CONF_SWITCH_ON_TIME: _ms("100ms"),
-            CONF_SWITCH_OFF_TIME: _ms("3s"),
-        },
-    }
-
-    with pytest.raises(Invalid, match="no known power key timings"):
+@pytest.mark.parametrize(
+    ("config", "match"),
+    [
+        (
+            _config(
+                "GENERIC",
+                switch_on_time="100ms",
+                switch_off_time="3s",
+            ),
+            "no known power key timings",
+        ),
+        (
+            _config(
+                "GENERIC",
+                switch_on_time="3s",
+                switch_off_time="2s",
+                boot_time="5s",
+            ),
+            "must be shorter than switch_off_time",
+        ),
+        (
+            _config("SIM7070", switch_on_time="1500ms"),
+            "SIM7070's shortest hold that switches it off",
+        ),
+        (
+            _config(
+                "SIM7070",
+                switch_on_time="200ms",
+                switch_off_time="1199ms",
+            ),
+            "switch_off_time must be at least 1200ms",
+        ),
+    ],
+    ids=[
+        "generic_needs_all_three",
+        "press_shorter_than_hold",
+        "press_below_model_minimum",
+        "hold_below_model_minimum",
+    ],
+)
+def test_invalid_timings_are_refused(config: dict, match: str) -> None:
+    with pytest.raises(Invalid, match=match):
         _power_key_timings(config)
-
-
-def test_press_must_be_shorter_than_the_hold() -> None:
-    config = {
-        CONF_MODEL: "GENERIC",
-        CONF_POWER_KEY: {
-            CONF_PIN: 32,
-            CONF_SWITCH_ON_TIME: _ms("3s"),
-            CONF_SWITCH_OFF_TIME: _ms("2s"),
-            CONF_BOOT_TIME: _ms("5s"),
-        },
-    }
-
-    with pytest.raises(Invalid, match="must be shorter than switch_off_time"):
-        _power_key_timings(config)
-
-
-def test_no_power_key_is_left_alone() -> None:
-    config = {CONF_MODEL: "GENERIC"}
-
-    assert _power_key_timings(config) == {CONF_MODEL: "GENERIC"}
-
-
-def test_press_must_stay_below_the_models_switch_off_minimum() -> None:
-    """The SIM7070 switches off after 1.2 s, even with a longer configured hold."""
-    config = {
-        CONF_MODEL: "SIM7070",
-        CONF_POWER_KEY: {CONF_PIN: 32, CONF_SWITCH_ON_TIME: _ms("1500ms")},
-    }
-
-    with pytest.raises(Invalid, match="SIM7070's shortest hold that switches it off"):
-        _power_key_timings(config)
-
-
-def test_a_shorter_press_than_the_default_is_accepted() -> None:
-    config = {
-        CONF_MODEL: "SIM7070",
-        CONF_POWER_KEY: {CONF_PIN: 32, CONF_SWITCH_ON_TIME: _ms("200ms")},
-    }
-
-    assert _power_key_timings(config)[CONF_POWER_KEY][CONF_SWITCH_ON_TIME] == _ms(
-        "200ms"
-    )
 
 
 @pytest.mark.parametrize("model", sorted(POWER_KEY_TIMINGS))
 def test_model_timings_are_valid(model: str) -> None:
-    """Each model's press switches it on without switching it off, within the schema's ranges."""
     assert model in MODEM_MODELS
     switch_on, switch_off, boot, switch_off_minimum = (
         _ms(value) for value in POWER_KEY_TIMINGS[model]
@@ -135,46 +151,11 @@ def test_model_timings_are_valid(model: str) -> None:
     assert boot <= _ms("60s")
 
 
-def test_sim7670_takes_the_a7670_guides_times() -> None:
-    config = {CONF_MODEL: "SIM7670", CONF_POWER_KEY: {CONF_PIN: 32}}
-
-    power_key = _power_key_timings(config)[CONF_POWER_KEY]
-
-    assert power_key[CONF_SWITCH_ON_TIME] == _ms("100ms")
-    assert power_key[CONF_SWITCH_OFF_TIME] == _ms("3s")
-    assert power_key[CONF_BOOT_TIME] == _ms("15s")
+@pytest.mark.parametrize("boot_time", ["1s", "60s"])
+def test_boot_time_in_range(boot_time: str) -> None:
+    assert _validate_boot_time(boot_time) == _ms(boot_time)
 
 
-@pytest.mark.parametrize(
-    ("boot_time", "valid"), [("999ms", False), ("1s", True), ("60s", True)]
-)
-def test_boot_time_range(boot_time: str, valid: bool) -> None:
-    """A boot wait under a second would send bytes to a modem that is still booting."""
-    if valid:
-        assert _validate_boot_time(boot_time) == _ms(boot_time)
-    else:
-        with pytest.raises(Invalid, match="must be at least"):
-            _validate_boot_time(boot_time)
-
-
-def _sim7070_hold(switch_off_time: str) -> dict:
-    return {
-        CONF_MODEL: "SIM7070",
-        CONF_POWER_KEY: {
-            CONF_PIN: 32,
-            CONF_SWITCH_ON_TIME: _ms("200ms"),
-            CONF_SWITCH_OFF_TIME: _ms(switch_off_time),
-        },
-    }
-
-
-def test_hold_below_the_models_switch_off_minimum_is_refused() -> None:
-    """A hold shorter than the SIM7070's 1.2 s never switches off a hung modem."""
-    with pytest.raises(Invalid, match="switch_off_time must be at least 1200ms"):
-        _power_key_timings(_sim7070_hold("1199ms"))
-
-
-def test_hold_at_the_models_switch_off_minimum_is_accepted() -> None:
-    power_key = _power_key_timings(_sim7070_hold("1200ms"))[CONF_POWER_KEY]
-
-    assert power_key[CONF_SWITCH_OFF_TIME] == _ms("1200ms")
+def test_boot_time_below_a_second_is_refused() -> None:
+    with pytest.raises(Invalid, match="must be at least"):
+        _validate_boot_time("999ms")
