@@ -52,13 +52,13 @@ def _validate(config: ConfigType) -> ConfigType:
         raise cv.Invalid("Every display needs its own address")
 
     board = BOARDS[config[CONF_DEVICE]]
-    limit = 0xFFFF if board.wide else 0xFF
+    limit = 0x3FFF if board.wide else 0x7F
     # Verify that the added characters are valid for this board.
     for char, segments in config.get(CONF_ADD_CHARACTERS, {}).items():
         if segments > limit:
             # The added character is too long.
             raise cv.Invalid(
-                f"This board takes segments up to size {limit:#x}",
+                f"Definition of added character '{char}' is too long. This board takes segments up to size {limit:#x}",
                 [CONF_ADD_CHARACTERS, char],
             )
     return config
