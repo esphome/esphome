@@ -10,11 +10,14 @@
 
 namespace esphome::mqtt::testing {
 
+// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
 TEST(MQTTDiscoveryEntityID, DeviceNameUsesDefaultEntityId) {
   const auto payload = json::build_json(
       [](JsonObject root) { add_default_entity_id<128>(root, true, "switch", "boiler", "temperature"); });
   EXPECT_EQ(std::string(payload), R"({"default_entity_id":"switch.boiler_temperature"})");
 }
+
+// NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 
 TEST(MQTTDiscoveryEntityID, NoObjectIdGeneratorOmitsDefaultEntityId) {
   const auto payload = json::build_json(
