@@ -381,6 +381,10 @@ file does, and it is the authority when they disagree. The most useful starting 
         sets, `is_failed()` in `loop()` (core stops calling it), a value the config validation already limits, a
         `default:` in a `switch` over every value of an `enum class` the component sets itself (keep it when the
         value is cast from bus data).
+    *   **No code or tests for hypothetical log listeners:** do not handle or test a `logger` `on_message` automation
+        or log callback that calls back into the component that is logging, such as one that saves a preference while
+        it is written. This does not cover a listener the code registers itself or checks that already exist (as in
+        `filesystem` and `storage`), and it is only about log listeners; judge other unlikely cases on their own.
     *   **Entities belong to the main loop:** almost everything, including `setup()`, `loop()` and every entity,
         runs only on the main loop and is not thread-safe. Code on another task or in a network callback gets work
         onto the loop through the scheduler (`defer()`, `set_timeout()`), including RP2's lwIP callbacks, which run in a
@@ -472,7 +476,8 @@ file does, and it is the authority when they disagree. The most useful starting 
         shared packages from `tests/test_build_components/common/` with dict-style `packages:`. Test file naming,
         `validate.*.yaml` config-only tests, CI grouping, C++ unit tests and integration tests are in the
         `component-tests` skill. Tests that differ only in their inputs are one `pytest.mark.parametrize` test
-        or a table-driven gtest.
+        or a table-driven gtest. In a C++ unit test `delay()` moves the clock on and returns at once: wait with
+        it, never with a real sleep, unless the test waits for a socket or another thread.
     *   **On a real board:** a change to what a device does (a driver, a bus, a platform, a fix for a fault seen on a
         device) is tested with the `hardware-test` skill on a board it targets, and once the PR is open its results are
         posted on it as a comment, not in the description. "It compiles and runs on my board" does not show that the

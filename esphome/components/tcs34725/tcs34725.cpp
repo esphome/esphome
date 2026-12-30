@@ -38,13 +38,7 @@ void TCS34725Component::dump_config() {
   ESP_LOGCONFIG(TAG, "TCS34725:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-
-  LOG_SENSOR("  ", "Clear Channel", this->clear_channel_sensor_);
-  LOG_SENSOR("  ", "Red Channel", this->red_channel_sensor_);
-  LOG_SENSOR("  ", "Green Channel", this->green_channel_sensor_);
-  LOG_SENSOR("  ", "Blue Channel", this->blue_channel_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
-  LOG_SENSOR("  ", "Color Temperature", this->color_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 /*!

@@ -19,6 +19,9 @@ from esphome.const import (
     PLATFORM_RTL87XX,
 )
 
+# Keep in sync with platformio.ini and esphome/idf_component.yml.
+WIREGUARD_VERSION = "0.4.9"
+
 CONF_NETMASK = "netmask"
 CONF_PRIVATE_KEY = "private_key"
 CONF_PEER_ENDPOINT = "peer_endpoint"
@@ -151,11 +154,12 @@ async def to_code(config):
     # the '+1' modifier is relative to the device's own address that will
     # be automatically added to the provided list.
     cg.add_build_flag(f"-DCONFIG_WIREGUARD_MAX_SRC_IPS={len(allowed_ips) + 1}")
-    cg.add_library("esphome/wireguard", "0.4.8")
-    # Same rule as noise: the wireguard library then uses the registry libsodium
-    # instead of its own copy
+    # Same rule as noise, so every libsodium consumer shares one copy
     if use_registry_libsodium():
+        add_idf_component(name="esphome/wireguard", ref=WIREGUARD_VERSION)
         add_idf_component(name="esphome/libsodium", ref=LIBSODIUM_VERSION)
+    else:
+        cg.add_library("esphome/wireguard", WIREGUARD_VERSION)
 
     await cg.register_component(var, config)
 

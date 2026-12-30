@@ -8,6 +8,7 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     get_priority_interfaces_from_full_config,
+    ipv4_enabled,
     require_ipv4,
 )
 from esphome.config_helpers import (
@@ -52,6 +53,7 @@ from esphome.const import (
 from esphome.core import (
     CORE,
     CoroPriority,
+    EsphomeError,
     TimePeriodMilliseconds,
     coroutine_with_priority,
 )
@@ -272,6 +274,20 @@ MANUAL_IP_SCHEMA = cv.Schema(
 )
 
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
+
+
+def request_manual_ip_setter() -> None:
+    """Compile in EthernetComponent::set_manual_ip() for addresses chosen at runtime.
+
+    Call from to_code(); the caller sets the address before Ethernet setup.
+    """
+    if (config := CORE.config.get(DOMAIN)) is None:
+        raise EsphomeError("set_manual_ip() requires ethernet")
+    if CONF_MANUAL_IP in config:
+        raise EsphomeError("set_manual_ip() cannot be combined with ethernet.manual_ip")
+    if not ipv4_enabled():
+        raise EsphomeError("set_manual_ip() requires IPv4")
+    cg.add_define("USE_ETHERNET_MANUAL_IP_SETTER")
 
 
 # Options that come from the referenced spi bus when spi_id is set
