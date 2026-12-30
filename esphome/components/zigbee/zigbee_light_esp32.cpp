@@ -47,6 +47,10 @@ static ezb_zcl_cluster_cmd_ctrl_t local_cmd_ctrl(uint8_t endpoint_id) {
 
 void ZigbeeLight::on_light_remote_values_update() {
   if (this->light_state_->get_caller_id() == light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE) {
+#ifdef USE_LIGHT_BRIGHTNESS
+    // the light can pick another mode than the one Zigbee set, e.g. white without a saved state
+    this->sync_color_mode_();
+#endif
     if (this->force_report_) {
       this->report();
     }
@@ -271,6 +275,26 @@ uint16_t ZigbeeLight::ct_from_values_(const light::LightColorValues &values) {
   return get_color_temp(this->light_state_->gamma_correct_lut(values.get_warm_white() / scale),
                         this->light_state_->gamma_correct_lut(values.get_cold_white() / scale), traits.get_min_mireds(),
                         traits.get_max_mireds());
+}
+
+void ZigbeeLight::sync_color_mode_() {
+  if (!(this->has_xy_ || this->has_ct_) || !this->zb_->is_started()) {
+    return;
+  }
+  uint8_t mode =
+      get_color_mode(this->light_state_->get_reported_values().get_color_mode(), this->has_xy_, this->has_ct_);
+  // skipped if the lock is busy; the next change writes it
+  if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
+    return;
+  }
+  uint8_t current;
+  if (ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
+                                 EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, current) &&
+      current != mode) {
+    ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
+                           EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &mode, false);
+  }
+  esp_zigbee_lock_release();
 }
 
 void ZigbeeLight::apply_level_(uint8_t level) {

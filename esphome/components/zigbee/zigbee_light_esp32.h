@@ -43,6 +43,8 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   void add_transition_attrs_(uint16_t cluster_id, uint16_t options_id, uint16_t remaining_time_id);
   /// Zigbee color temperature of the values: from the cold/warm white mix in that mode, else the stored one.
   uint16_t ct_from_values_(const light::LightColorValues &values);
+  /// Write only ColorMode when the light's mode differs from it, after a change that came from Zigbee.
+  void sync_color_mode_();
   void apply_level_(uint8_t level);
   void apply_x_(uint16_t x);
   void apply_y_(uint16_t y);
