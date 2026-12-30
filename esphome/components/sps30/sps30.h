@@ -9,16 +9,11 @@ namespace esphome::sps30 {
 /// This class implements support for the Sensirion SPS30 i2c/UART Particulate Matter
 /// PM1.0, PM2.5, PM4, PM10 Air Quality sensors.
 class SPS30Component final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSOR(pm_1_0)
-  SUB_SENSOR(pm_2_5)
-  SUB_SENSOR(pm_4_0)
-  SUB_SENSOR(pm_10_0)
-  SUB_SENSOR(pmc_0_5)
-  SUB_SENSOR(pmc_1_0)
-  SUB_SENSOR(pmc_2_5)
-  SUB_SENSOR(pmc_4_0)
-  SUB_SENSOR(pmc_10_0)
-  SUB_SENSOR(pm_size)
+  SUB_SENSORS((pm_1_0, "PM1.0 Weight Concentration"), (pm_2_5, "PM2.5 Weight Concentration"),
+              (pm_4_0, "PM4 Weight Concentration"), (pm_10_0, "PM10 Weight Concentration"),
+              (pmc_0_5, "PM0.5 Number Concentration"), (pmc_1_0, "PM1.0 Number Concentration"),
+              (pmc_2_5, "PM2.5 Number Concentration"), (pmc_4_0, "PM4 Number Concentration"),
+              (pmc_10_0, "PM10 Number Concentration"), (pm_size, "PM typical size"))
 
  public:
   void set_auto_cleaning_interval(uint32_t auto_cleaning_interval) { fan_interval_ = auto_cleaning_interval; }

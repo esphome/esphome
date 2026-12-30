@@ -43,6 +43,7 @@ DEFAULT_OTA_PORTS: dict[str, int] = {
 OTA_TYPE_UPDATE_APP = 0x00
 OTA_TYPE_UPDATE_PARTITION_TABLE = 0x01
 OTA_TYPE_UPDATE_BOOTLOADER = 0x02
+OTA_TYPE_UPDATE_APP_DELTA = 0x03
 
 RESPONSE_OK = 0x00
 RESPONSE_REQUEST_AUTH = 0x01
@@ -80,6 +81,8 @@ RESPONSE_ERROR_BOOTLOADER_UPDATE = 0x92
 RESPONSE_ERROR_VERSION_DOWNGRADE = 0x93
 RESPONSE_ERROR_ENCRYPTION_REQUIRED = 0x94
 RESPONSE_ERROR_UPDATE_BUSY = 0x95
+RESPONSE_ERROR_DELTA_BASE_MISMATCH = 0x96
+RESPONSE_ERROR_DELTA_PATCH = 0x97
 RESPONSE_ERROR_UNKNOWN = 0xFF
 
 OTA_VERSION_1_0 = 1
@@ -99,6 +102,7 @@ SERVER_FEATURE_SUPPORTS_NOISE = 0x04
 # Binding once offered: the device then expects the image size and a deflate stream
 SERVER_FEATURE_SUPPORTS_DEFLATE = 0x08
 SERVER_FEATURE_SUPPORTS_UDP = 0x10
+SERVER_FEATURE_SUPPORTS_DELTA = 0x20
 
 # Wire constant: the deflate bit promises a 4 KB window (OTA_INFLATE_WINDOW_SIZE)
 DEFLATE_WINDOW_BITS = 12
@@ -144,7 +148,12 @@ NOISE_PROLOGUE_INIT = b"NoiseOTAInit"
 # updates extend this set. Anything outside the set is rejected up front so callers
 # of perform_ota/run_ota get a clear error instead of a post-auth 0x8E from the device.
 _SUPPORTED_OTA_TYPES: frozenset[int] = frozenset(
-    {OTA_TYPE_UPDATE_APP, OTA_TYPE_UPDATE_PARTITION_TABLE, OTA_TYPE_UPDATE_BOOTLOADER}
+    {
+        OTA_TYPE_UPDATE_APP,
+        OTA_TYPE_UPDATE_PARTITION_TABLE,
+        OTA_TYPE_UPDATE_BOOTLOADER,
+        OTA_TYPE_UPDATE_APP_DELTA,
+    }
 )
 
 UPLOAD_BLOCK_SIZE = 8192
@@ -260,8 +269,10 @@ _ERROR_MESSAGES: dict[int, str] = {
         "over the air."
     ),
     RESPONSE_ERROR_NO_UPDATE_PARTITION: (
-        "The OTA partition on the ESP couldn't be found. ESPHome needs to "
-        "create this partition, please flash over USB."
+        "The device could not find a partition to update. If a partition "
+        "table update failed since the device last started, do not restart "
+        "it: retry that update first. Otherwise restart the device and try "
+        "again; if that does not help, flash it over USB."
     ),
     RESPONSE_ERROR_MD5_MISMATCH: (
         "Application MD5 code mismatch. Please try again "
@@ -307,6 +318,13 @@ _ERROR_MESSAGES: dict[int, str] = {
         "uploading without one, or update your esphome installation if it "
         "predates OTA encryption."
     ),
+    RESPONSE_ERROR_DELTA_BASE_MISMATCH: (
+        "The delta patch was made for another firmware than the one the device runs. "
+        "Upload the full image, or make the patch from the firmware the device runs."
+    ),
+    RESPONSE_ERROR_DELTA_PATCH: (
+        "The device could not apply the delta patch. Nothing was switched; upload the full image."
+    ),
     RESPONSE_ERROR_UPDATE_BUSY: (
         "The device is busy with another update that writes to its flash. "
         "Wait for it to finish, then retry."
@@ -317,6 +335,10 @@ _ERROR_MESSAGES: dict[int, str] = {
 
 class OTAError(EsphomeError):
     pass
+
+
+class OTADeltaRefused(OTAError):
+    """The device cannot take this delta patch; the full image can still be sent."""
 
 
 class OTANetworkError(OTAError):
@@ -365,6 +387,9 @@ def esphome_ota_items(config: ConfigType) -> list[ConfigType]:
 # the names so the upload path never loads the component module
 CONF_ALLOW_PLAINTEXT_UPLOAD = "allow_plaintext_upload"
 CONF_OLD_KEY = "old_key"
+# Read by the delta upload
+CONF_ALLOW_DELTA = "allow_delta"
+CONF_DELTA_BASE = "delta_base"
 ENCRYPTION_NOT_OFFERED_ADVICE = (
     "Refusing to send the image in plaintext. The running firmware predates "
     "ESPHome 2026.9.0 or has no 'api: encryption: key'. With an api key, install "
@@ -559,6 +584,8 @@ def check_error(data: list[int] | bytes, expect: int | list[int] | None) -> None
         )
     dat = data[0]
     error_msg = _ERROR_MESSAGES.get(dat)
+    if dat in (RESPONSE_ERROR_DELTA_BASE_MISMATCH, RESPONSE_ERROR_DELTA_PATCH):
+        raise OTADeltaRefused(error_msg)
     if dat == RESPONSE_ERROR_UNKNOWN:
         raise OTAUnknownDeviceError(error_msg)
     if error_msg is not None:
@@ -1175,7 +1202,10 @@ def perform_ota(
     allow_plaintext_upload: bool = False,
     on_upload_start: Callable[[], None] | None = None,
     last_failed: Literal["tcp", "udp"] | None = None,
+    flag_name: str | None = None,
 ) -> None:
+    """``flag_name`` is the command line flag a capability error names; by
+    default the one that sends ``ota_type`` alone."""
     # Validate up front; an out-of-range value would only surface as a
     # ValueError deep inside send_check, bypassing OTAError handling
     if not isinstance(ota_type, int) or not 0 <= ota_type <= 0xFF:
@@ -1207,14 +1237,21 @@ def perform_ota(
     if isinstance(sock, NoiseSocketWrapper):
         _LOGGER.info("Encrypted connection established")
 
-    if ota_type != OTA_TYPE_UPDATE_APP:
+    if ota_type == OTA_TYPE_UPDATE_APP_DELTA:
+        if not (extended_proto and features & SERVER_FEATURE_SUPPORTS_DELTA):
+            raise OTADeltaRefused(
+                "The running firmware was built without 'allow_delta: true', so it "
+                "cannot take a delta patch."
+            )
+    elif ota_type != OTA_TYPE_UPDATE_APP:
         # Any non-app OTA type requires the extended protocol and the
         # partition-access server feature. Reject up front so the user gets
         # a clear capability error instead of a post-auth 0x8E from the device.
-        flag_name = {
-            OTA_TYPE_UPDATE_PARTITION_TABLE: "--partition-table",
-            OTA_TYPE_UPDATE_BOOTLOADER: "--bootloader",
-        }.get(ota_type, f"OTA type 0x{ota_type:02X}")
+        if flag_name is None:
+            flag_name = {
+                OTA_TYPE_UPDATE_PARTITION_TABLE: "--partition-table",
+                OTA_TYPE_UPDATE_BOOTLOADER: "--bootloader",
+            }.get(ota_type, f"OTA type 0x{ota_type:02X}")
         if not extended_proto:
             raise OTAError(
                 f"Device does not support the extended OTA protocol that "
@@ -1325,10 +1362,16 @@ def perform_ota(
         prepare_duration = time.perf_counter() - prepare_start
         _LOGGER.info("Preparing for upload took %.2f seconds", prepare_duration)
 
-        # The device hashes what it writes: the inflated image, else the received bytes
-        upload_md5 = hashlib.md5(
-            file_contents if deflate else upload_contents
-        ).hexdigest()
+        # The device hashes what it writes: the rebuilt image of a patch, the
+        # inflated image, else the received bytes
+        if ota_type == OTA_TYPE_UPDATE_APP_DELTA:
+            from esphome.cli.delta_patch import new_image_md5
+
+            upload_md5 = new_image_md5(file_contents)
+        else:
+            upload_md5 = hashlib.md5(
+                file_contents if deflate else upload_contents
+            ).hexdigest()
         _LOGGER.debug("MD5 of upload is %s", upload_md5)
 
         send_check(sock, upload_md5, "file checksum")
@@ -1611,6 +1654,7 @@ def run_ota_impl_(
     allow_plaintext_upload: bool = False,
     old_noise_psk: str | None = None,
     on_upload_start: Callable[[], None] | None = None,
+    flag_name: str | None = None,
 ) -> tuple[int, str | None]:
     from esphome.core import CORE
 
@@ -1696,6 +1740,7 @@ def run_ota_impl_(
                     allow_plaintext_upload=allow_plaintext_upload,
                     on_upload_start=upload_started,
                     last_failed=last_failed.get(sa),
+                    flag_name=flag_name,
                 )
             except OTAKeyRejected as err:
                 # The device sent a reject and closed on its own, so reconnect
@@ -1712,6 +1757,8 @@ def run_ota_impl_(
                     raise OTAKeyRejected(
                         f"The device rejected both 'key' and '{CONF_OLD_KEY}'"
                     ) from err
+                raise
+            except OTADeltaRefused:
                 raise
             except OTAHandshakeNetworkError as err:
                 last_error = str(err)
@@ -1761,10 +1808,12 @@ def run_ota(
     allow_plaintext_upload: bool = False,
     old_noise_psk: str | None = None,
     on_upload_start: Callable[[], None] | None = None,
+    flag_name: str | None = None,
 ) -> tuple[int, str | None]:
     """``on_upload_start`` runs once, when the device first accepted the
     session and the image is about to go out: the point from which it may
-    commit, which a later retry or failure does not undo."""
+    commit, which a later retry or failure does not undo. ``flag_name`` is the
+    command line flag that errors about the device's capabilities name."""
     try:
         return run_ota_impl_(
             remote_host,
@@ -1777,7 +1826,10 @@ def run_ota(
             allow_plaintext_upload,
             old_noise_psk,
             on_upload_start,
+            flag_name,
         )
+    except OTADeltaRefused:
+        raise
     except OTAError as err:
         _LOGGER.error(err)
         return 1, None

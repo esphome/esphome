@@ -46,6 +46,28 @@ def test_udp_prj_conf(
 
 
 @pytest.mark.parametrize(
+    ("fixture", "expected"),
+    [
+        ("udp_ipv6.yaml", 1024),
+        ("udp_ipv4.yaml", 1024),
+        ("ble_only.yaml", None),
+        ("uart_only.yaml", None),
+    ],
+)
+def test_udp_stack_size(
+    fixture: str,
+    expected: int | None,
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """UDP raises its stack, which overflows with the default; BLE and UART keep it."""
+    generate_main(component_config_path(fixture))
+    prj_conf = zephyr_data()[KEY_PRJ_CONF][""]
+    value, _ = prj_conf.get("CONFIG_MCUMGR_TRANSPORT_UDP_STACK_SIZE", (None, False))
+    assert value == expected
+
+
+@pytest.mark.parametrize(
     ("fixture", "message"),
     [
         (

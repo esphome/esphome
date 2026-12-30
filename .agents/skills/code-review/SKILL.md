@@ -289,8 +289,9 @@ leave alone.
   its callback and holds an extra scheduler item each time, to save almost no CPU.
 - Asking to handle a hypothetical log listener, one the code under review does not register, that reacts to a
   component's own log or debug lines by calling back into it: a raw logger callback, an API log subscriber, or a
-  `logger` `on_message` automation (including a `logger.log` action in it) that schedules or cancels timers, changes
-  the entity whose update is being logged, or logs again. `on_message` skips the scheduler's own tag, debug output
+  `logger` `on_message` automation (including a `logger.log` action in it) that schedules or cancels timers, saves or
+  syncs a preference, changes the entity whose update is being logged, logs again, or calls back in any other way. Do
+  not list it as a suggestion, caveat or checklist item either. `on_message` skips the scheduler's own tag, debug output
   such as `debug_scheduler` is a diagnostic aid, and real configurations do not use one.
 
 ## Python conventions
@@ -333,6 +334,8 @@ leave alone.
   the default combination is never built.
 - No `!extend` or `!remove` in a `test.*.yaml`; add a standalone entity with its own id instead
   (`component-tests` skill).
+- No real sleep in a C++ unit test (`sleep_for()`, `usleep()`, a `steady_clock` deadline) unless it waits for a socket
+  or another thread: `delay()` returns at once there, so a long one is fine.
 - No `#ifdef USE_HOST` test hooks in production headers, and an `__init__.py` in every new
   `tests/component_tests/<c>/`.
 - Python tests pass on Linux, macOS and Windows: expected paths built with `Path`, not typed with `/`, and no

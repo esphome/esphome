@@ -30,19 +30,30 @@ CONF_VOLTAGE_HPF = "voltage_hpf"
 CONF_PULSE_ENERGY = "pulse_energy"
 
 
-def validate_config(config: ConfigType) -> ConfigType:
-    current_gain = abs(config[CONF_CURRENT_GAIN]) * (
-        1.0 if config[CONF_PGA_GAIN] == "10X" else 5.0
+# Full-scale inputs in V: +-250 mV, or +-50 mV on the current channel with the 50x PGA (DS487F5 3.6)
+CURRENT_FULL_SCALE = {"10X": 0.25, "50X": 0.05}
+VOLTAGE_FULL_SCALE = 0.25
+
+
+def _full_scale_power(config: ConfigType) -> float:
+    """Power in W at full scale on both channels, positive whatever the sign of the current gain."""
+    return (
+        CURRENT_FULL_SCALE[config[CONF_PGA_GAIN]]
+        * VOLTAGE_FULL_SCALE
+        / (abs(config[CONF_CURRENT_GAIN]) * config[CONF_VOLTAGE_GAIN])
     )
-    voltage_gain = config[CONF_VOLTAGE_GAIN]
+
+
+def validate_config(config: ConfigType) -> ConfigType:
     pulse_energy = config[CONF_PULSE_ENERGY]
 
-    if current_gain == 0.0 or voltage_gain == 0.0:
+    if config[CONF_CURRENT_GAIN] == 0.0 or config[CONF_VOLTAGE_GAIN] == 0.0:
         raise cv.Invalid("The gains can't be zero")
 
-    max_energy = (0.25 * 0.25 / 3600 / (2**-4)) / (voltage_gain * current_gain)
-    min_energy = (0.25 * 0.25 / 3600 / (2**18)) / (voltage_gain * current_gain)
-    mech_min_energy = (0.25 * 0.25 / 3600 / 7.8) / (voltage_gain * current_gain)
+    full_scale_energy = _full_scale_power(config) / 3600
+    max_energy = full_scale_energy / (2**-4)
+    min_energy = full_scale_energy / (2**18)
+    mech_min_energy = full_scale_energy / 7.8
     if pulse_energy < min_energy or pulse_energy > max_energy:
         raise cv.Invalid(
             "For given current&voltage gains, the pulse energy must be between "
@@ -86,6 +97,28 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _scaling(config: ConfigType) -> tuple[float, float, float, int]:
+    """Current, voltage and power per raw register count, and the PULSE_RATE register value.
+
+    Power is read from the Energy register, accumulated over the cycle of `samples`
+    conversions, and keeps the sign of the current gain. The Power register holds instantaneous
+    power, which swings within each AC cycle; the Energy register averages over the cycle, so
+    `samples` should cover a whole number of AC cycles.
+    """
+    current_gain = config[CONF_CURRENT_GAIN]
+    voltage_gain = config[CONF_VOLTAGE_GAIN]
+    current_full_scale = CURRENT_FULL_SCALE[config[CONF_PGA_GAIN]]
+    power = current_full_scale * VOLTAGE_FULL_SCALE / (current_gain * voltage_gain)
+    # EOUT pulses per second at full scale, the register counts in 1/32 Hz
+    pulse_freq = _full_scale_power(config) / (config[CONF_PULSE_ENERGY] * 3600)
+    return (
+        current_full_scale / (abs(current_gain) * 0x1000000),
+        VOLTAGE_FULL_SCALE / (voltage_gain * 0x1000000),
+        power * 4096 / (config[CONF_SAMPLES] * 0x800000),
+        int(pulse_freq * 32 + 0.5),
+    )
+
+
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
 
@@ -95,6 +128,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_gains(config[CONF_CURRENT_GAIN], config[CONF_VOLTAGE_GAIN]))
     cg.add(var.set_hpf_enable(config[CONF_CURRENT_HPF], config[CONF_VOLTAGE_HPF]))
     cg.add(var.set_pulse_energy_wh(config[CONF_PULSE_ENERGY]))
+    cg.add(var.set_scaling(*_scaling(config)))
 
     await sensor.sub_sensors(config, hub=var).each(
         CONF_VOLTAGE, CONF_CURRENT, CONF_POWER
