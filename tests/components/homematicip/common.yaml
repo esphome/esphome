@@ -45,6 +45,9 @@ homematicip:
       model: bosch-thermostat-230v
       heating_type: floor_heating_low_energy
       valve_type: normally_closed
+    - id: homematicip_plug
+      number: 5
+      model: bosch-smart-plug
 
 switch:
   - platform: homematicip
@@ -57,6 +60,13 @@ switch:
     homematicip_device_id: homematicip_thermostat
     type: child_lock
     name: Office thermostat child lock
+  - platform: homematicip
+    homematicip_device_id: homematicip_plug
+    name: Office plug
+  - platform: homematicip
+    homematicip_device_id: homematicip_plug
+    type: turn_on_after_power_failure
+    name: Office plug on after a power failure
 
 climate:
   - platform: homematicip
@@ -76,6 +86,12 @@ number:
     homematicip_device_id: homematicip_thermostat
     temperature_offset:
       name: Office thermostat temperature offset
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    running_time_down:
+      name: Office shutter running time down
+    running_time_up:
+      name: Office shutter running time up
 
 cover:
   - platform: homematicip

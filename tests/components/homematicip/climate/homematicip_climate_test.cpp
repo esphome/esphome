@@ -215,6 +215,29 @@ TEST_F(ClimateTest, UnderstandsRecordedMessages) {
   EXPECT_EQ(this->thermostat_.commands, 0);
 }
 
+// As recorded. The report after a turn has a second flag, but replies do not.
+TEST_F(ClimateTest, TurningTheDialDoesNotChangeTheMode) {
+  this->pair_(this->thermostat_);
+  this->set_(23.0f);
+  this->run_(5000);
+  this->thermostat_.target = 42;
+  this->report_({1, 1, 0, 0xEB, 0x28, 4, 1, 0x6A, 0, 0, 13, 1, 2, 13, 8, 0});
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_FLOAT_EQ(this->climate_->target_temperature, 21);
+  this->report_({1, 1, 0, 0xEB, 0x28, 4, 1, 0x6A, 0, 0, 13, 1, 2, 13, 8, 2});
+  EXPECT_EQ(this->climate_->action, climate::CLIMATE_ACTION_IDLE);
+  this->set_(22.0f);
+  this->run_(5000);
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_HEAT);
+  EXPECT_FALSE(this->thermostat_.is_cooling);
+  this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+  this->run_(5000);
+  this->thermostat_.target = 54;
+  this->report_({1, 1, 0, 0xED, 0x2A, 4, 1, 0x76, 0x60, 0, 13, 1, 3, 13, 8, 0});
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_FLOAT_EQ(this->climate_->target_temperature, 27);
+}
+
 TEST_F(ClimateTest, SwitchesBetweenTheModes) {
   this->pair_(this->thermostat_);
   this->set_(22.0f);

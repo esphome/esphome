@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <string>
 
 #include "esphome/components/packet_interface/packet_interface.h"
@@ -25,6 +26,7 @@ enum class Task : uint8_t {
   TASK_STATUS = 16,
   TASK_SETTING = 32,
   TASK_LINK = 64,
+  TASK_READ = 128,
 };
 
 // Goes on with a channel and its level in steps of 0.5 %
@@ -41,6 +43,13 @@ constexpr uint16_t encode_duration(uint32_t duration_ms) {
   for (; steps >= 1 << 11; exponent++)
     steps = (steps + 1) / 2;
   return steps << 5 | exponent;
+}
+
+/// The first two bits of a running time are its unit: 10 ms, which a shutter measures in, 100 ms or 1 s.
+static constexpr uint16_t RUNNING_TIME_100_MS = 0x4000;
+constexpr float decode_running_time(uint16_t value) {
+  const uint16_t unit = value & 0xC000, steps = value & 0x3FFF;
+  return unit == 0 ? steps / 100.0f : unit == RUNNING_TIME_100_MS ? steps / 10.0f : steps;
 }
 
 static constexpr uint8_t COMMAND_CALIBRATE = 0x87;
@@ -76,6 +85,10 @@ class Setting final {
     this->stored_ = {.wanted = value, .initial = value, .is_set = true, .is_pending = true};
   }
   void set(uint16_t value);
+  void set_running_time(float seconds) { this->set(RUNNING_TIME_100_MS + lroundf(seconds * 10)); }
+  /// For a running time without an initial value. A calibration replaces it, so the device is then asked for it, and
+  /// also after each start and reset, as the hub can have missed one. Returns false, as no command waits for this.
+  bool read_if_needed(const Status &status);
   /// Gets the value when the device confirms it, and at the start.
   HUB_PUBLISHER(value, uint16_t)
 
@@ -98,13 +111,16 @@ class Setting final {
   void reset_();
   /// The device has this value now, or refused it.
   void finish_(uint16_t value, bool accepted);
+  /// Takes its value from pairs of an index and a byte, unless another one is still to be sent.
+  void read_(std::span<const uint8_t> pairs);
   void publish_();
 
   Device *const device_;
   Setting *next_{nullptr};
   const uint8_t channel_, list_, index_, size_;
   Stored stored_{};
-  bool is_new_{false};  // Set since the start
+  bool is_new_{false};    // Set since the start
+  bool was_read_{false};  // Since the start, a calibration or a reset
   ESPPreferenceObject preference_;
 };
 
@@ -126,6 +142,14 @@ class Device final {
     this->request_(Task::TASK_COMMAND);
   }
   void request_status() { this->request_(Task::TASK_STATUS); }
+#ifdef USE_HOMEMATICIP_SETTINGS
+  /// Asks for the settings of a channel. Those in the configuration get their values.
+  void read_settings(uint8_t channel, uint8_t list) {
+    this->read_channel_ = channel;
+    this->read_list_ = list;
+    this->request_(Task::TASK_READ);
+  }
+#endif
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
     this->send_command(Command(StaticVector<uint8_t, N>(std::begin(command), std::end(command))));  // It has to fit
   }
@@ -223,6 +247,8 @@ class Device final {
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
 #ifdef USE_HOMEMATICIP_SETTINGS
   uint8_t setting_step_{0};
+  uint8_t read_channel_{0};
+  uint8_t read_list_{0};
 #endif
   uint8_t time_type_{0};  // Of the reply to a request for the time
   uint8_t time_sequence_{0};
@@ -307,6 +333,7 @@ class HomematicIP final : public Component {
   void finish_exchange_(bool accepted);
 #ifdef USE_HOMEMATICIP_SETTINGS
   void finish_setting_step_(Device &device, bool accepted);
+  void receive_settings_(Device &device, std::span<const uint8_t> message);
 #endif
   void fail_exchange_(uint32_t now);
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
