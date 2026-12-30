@@ -297,14 +297,20 @@ const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer
   buffer[len] = '\0';
   return buffer.data();
 }
+// WiFi.RSSI() and WiFi.channel() ignore a failed read and return an uninitialized value, so ask the driver instead
 int8_t WiFiComponent::wifi_rssi() {
-  // Not WiFi.RSSI(): it hides a failed read and then returns a random value
   int32_t rssi;
   if (!this->is_connected_() || cyw43_wifi_get_rssi(&cyw43_state, &rssi) != 0)
     return WIFI_RSSI_DISCONNECTED;
   return rssi;
 }
-int32_t WiFiComponent::get_wifi_channel() { return WiFi.channel(); }
+int32_t WiFiComponent::get_wifi_channel() {
+  int32_t channel;
+  if (!wifi_sta_connected() || cyw43_ioctl(&cyw43_state, CYW43_IOCTL_GET_CHANNEL, sizeof(channel),
+                                           reinterpret_cast<uint8_t *>(&channel), CYW43_ITF_STA) != 0)
+    return 0;
+  return channel;
+}
 
 network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() {
   network::IPAddresses addresses;
