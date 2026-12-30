@@ -84,8 +84,8 @@ OTAResponseTypes ArduinoLibreTinyOTABackend::end() {
   }
   if (this->has_pending_ && !this->feed_(&this->pending_, 1))
     return OTA_RESPONSE_ERROR_WRITING_FLASH;
-  // The size comes from the UF2 header. Update.end() reports success for a cut-off
-  // image without activating it, so the device would reboot into the old firmware.
+  // The size comes from the UF2 header. Checked here too, to refuse an empty image and log the byte counts.
+  // Never use Update.end(true): it reports success for a cut-off image without activating it.
   if (Update.progress() == 0 || Update.remaining() != 0) {
     ESP_LOGE(TAG, "Image incomplete: %zu of %zu bytes", Update.progress(), Update.size());
     return OTA_RESPONSE_ERROR_UPDATE_END;
