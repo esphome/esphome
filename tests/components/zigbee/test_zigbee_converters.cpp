@@ -84,9 +84,26 @@ TEST(ZigbeeConverters, GetColorTemperature) {
 }
 
 TEST(ZigbeeConverters, GetColorMode) {
-  EXPECT_EQ(get_color_mode(light::ColorMode::RGB, true, true), ZB_COLOR_MODE_XY);
-  EXPECT_EQ(get_color_mode(light::ColorMode::COLOR_TEMPERATURE, true, true), ZB_COLOR_MODE_COLOR_TEMPERATURE);
-  EXPECT_EQ(get_color_mode(light::ColorMode::COLD_WARM_WHITE, true, true), ZB_COLOR_MODE_COLOR_TEMPERATURE);
+  struct TestCase {
+    light::ColorMode mode;
+    bool has_xy;
+    bool has_ct;
+    uint8_t expected;
+  };
+  for (const TestCase test : {
+           TestCase{light::ColorMode::RGB, true, true, ZB_COLOR_MODE_XY},
+           TestCase{light::ColorMode::COLOR_TEMPERATURE, true, true, ZB_COLOR_MODE_COLOR_TEMPERATURE},
+           TestCase{light::ColorMode::COLD_WARM_WHITE, true, true, ZB_COLOR_MODE_COLOR_TEMPERATURE},
+           // a mode that uses color and white reports color temperature, like the attribute writes after a change
+           TestCase{light::ColorMode::RGB_COLOR_TEMPERATURE, true, true, ZB_COLOR_MODE_COLOR_TEMPERATURE},
+           TestCase{light::ColorMode::RGB_COLD_WARM_WHITE, true, true, ZB_COLOR_MODE_COLOR_TEMPERATURE},
+           TestCase{light::ColorMode::BRIGHTNESS, true, true, ZB_COLOR_MODE_XY},
+           // only the exposed attributes count
+           TestCase{light::ColorMode::COLD_WARM_WHITE, true, false, ZB_COLOR_MODE_XY},
+           TestCase{light::ColorMode::BRIGHTNESS, false, true, ZB_COLOR_MODE_COLOR_TEMPERATURE},
+       }) {
+    EXPECT_EQ(get_color_mode(test.mode, test.has_xy, test.has_ct), test.expected) << static_cast<int>(test.mode);
+  }
 }
 
 TEST(ZigbeeConverters, RgbToXy) {
