@@ -54,7 +54,11 @@ using Ota = ProgramDownload<FakeBackend, make_fake_backend>;
 // the state notifications, as global OTA listeners (BLE trackers, media players) get them
 struct StateLog : ota::OTAStateListener {
   std::vector<ota::OTAState> states;
-  void on_ota_state(ota::OTAState state, float, uint8_t) override { this->states.push_back(state); }
+  uint8_t last_error{0};
+  void on_ota_state(ota::OTAState state, float, uint8_t error) override {
+    this->states.push_back(state);
+    this->last_error = error;
+  }
 };
 
 // an automation writing program control from a state callback, through the OD as a lambda would
@@ -405,7 +409,9 @@ TEST_F(ProgramDownloadTest, AbandonedSessionTimesOut) {
   EXPECT_EQ(this->ota_.backend().aborts, 1);
   EXPECT_EQ(this->status_(), Ota::CONTROL_STOP);
   EXPECT_EQ(this->flash_(), uint32_t(Ota::FLASH_UNSPECIFIED) << 1);
-  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ABORT}));
+  // an error, not an abort: micro_wake_word and the speaker media player resume only on OTA_ERROR
+  EXPECT_EQ(this->log_.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  EXPECT_EQ(this->log_.last_error, uint8_t(ota::OTA_RESPONSE_ERROR_UNKNOWN));
   // a new session works
   EXPECT_EQ(this->control_(Ota::CONTROL_CLEAR), OdResult::OD_RESULT_OK);
   EXPECT_EQ(this->chunks_(this->image_, 4), OdResult::OD_RESULT_OK);
@@ -424,6 +430,7 @@ TEST_F(ProgramDownloadTest, DownloadedImageTimesOut) {
   this->ota_.loop();
   EXPECT_EQ(this->ota_.backend().aborts, 1);
   EXPECT_EQ(this->crc_(), 0u);
+  EXPECT_EQ(this->log_.states.back(), ota::OTA_ERROR);
 }
 
 TEST_F(ProgramDownloadTest, ClearAgainRestarts) {

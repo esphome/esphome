@@ -30,8 +30,10 @@ void ProgramDownload<Backend, MAKE_BACKEND>::loop() {
   if (!this->finishing_()) {
     if (now - this->phase_ms_ >= SESSION_TIMEOUT_MS) {
       ESP_LOGW(TAG, "Update abandoned: no write for %" PRIu32 " s", SESSION_TIMEOUT_MS / 1000);
+      this->end_session_();
       this->set_error_(FLASH_UNSPECIFIED, ota::OTA_RESPONSE_OK);
-      this->stop_();
+      // an error, as the native OTA sends when the data stops: the listeners resume on OTA_ERROR, not on OTA_ABORT
+      this->notify_(ota::OTA_ERROR, static_cast<uint8_t>(ota::OTA_RESPONSE_ERROR_UNKNOWN));
     }
     return;
   }
