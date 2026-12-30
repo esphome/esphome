@@ -181,6 +181,20 @@ def test_served_units_are_kept_in_flash(
     assert "set_broadcast_wait" not in main_cpp
 
 
+def _generate_edited(
+    generate_main: Callable[[str | Path], str],
+    config_path: Path,
+    tmp_path: Path,
+    replacements: tuple[tuple[str, str], ...],
+) -> str:
+    config = config_path.read_text(encoding="utf-8")
+    for old, new in replacements:
+        config = config.replace(old, new)
+    path = tmp_path / config_path.name
+    path.write_text(config, encoding="utf-8")
+    return generate_main(path)
+
+
 @pytest.mark.parametrize(
     ("baud_rate", "timeout_ms"),
     [
@@ -197,12 +211,12 @@ def test_reply_timeout_waits_for_the_previous_reply_of_the_hub(
     timeout_ms: int,
 ) -> None:
     # The hub holds a reply until its previous one has crossed the link, so a long reply delays the next one.
-    config = component_config_path("served_units.yaml").read_text()
-    path = tmp_path / "served_units.yaml"
-    path.write_text(
-        config.replace("port: 1502", f"port: 1502\n    baud_rate: {baud_rate}")
+    main_cpp = _generate_edited(
+        generate_main,
+        component_config_path("served_units.yaml"),
+        tmp_path,
+        (("port: 1502", f"port: 1502\n    baud_rate: {baud_rate}"),),
     )
-    main_cpp = generate_main(path)
 
     assert f"set_reply_timeout({timeout_ms})" in main_cpp
 
@@ -218,80 +232,74 @@ def test_a_link_without_a_hub_creates_no_hub(
     assert "modbus::Modbus" not in main_cpp
 
 
-def test_a_server_link_with_several_connections_can_be_bridged(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-) -> None:
-    # The link sends each reply to the client that asked, so a bridge to RS485 may serve several clients.
-    main_cpp = generate_main(component_config_path("bridge_several_clients.yaml"))
-
-    assert "uart::UARTBridge" in main_cpp
-
-
 @pytest.mark.parametrize(
-    ("baud_rate", "timeout_ms", "broadcast_ms"),
+    ("replacements", "classes", "timeout_ms", "broadcast_waits"),
     [
         # 1 s, plus 2 x 256 bytes of 10 bits: 2133.3 ms at 2400 baud, 533.3 ms at 9600 baud.
         # A broadcast of 256 bytes takes half of that, after the 200 ms turnaround delay and the bridge's 50 ms
         # frame gap.
-        (2400, 3134, 1317),
-        (9600, 1534, 517),
+        pytest.param(
+            (("baud_rate: 9600", "baud_rate: 2400"),),
+            ("uart::UARTBridge",),
+            3134,
+            ["1317"],
+            id="2400-baud",
+        ),
+        # The link sends each reply to the client that asked, so a bridge to RS485 may serve several clients.
+        pytest.param((), ("uart::UARTBridge",), 1534, ["517"], id="9600-baud"),
+        # The bytes cross USB without a serial line's timing, but the adapter still sends them at its baud rate.
+        pytest.param(
+            (
+                ("board: esp32dev", "board: esp32-s3-devkitc-1"),
+                (
+                    "uart:\n  - id: rs485\n    tx_pin: 17\n    rx_pin: 16\n    baud_rate: 9600\n",
+                    (
+                        "usb_host:\n\nusb_uart:\n  - type: ch34x\n    channels:\n"
+                        "      - id: rs485\n        baud_rate: 2400\n"
+                    ),
+                ),
+            ),
+            ("uart::UARTBridge", "usb_uart::USBUartChannel"),
+            3134,
+            ["1317"],
+            id="usb-adapter",
+        ),
+        # The client link only has the nominal baud rate of its tcp_uart; nothing paces it as a serial line.
+        pytest.param(
+            (
+                (
+                    "modbus_tcp_uart:\n",
+                    (
+                        "  - id: outbound\n    host: 192.0.2.10\n    port: 502\n\n"
+                        "modbus_tcp_uart:\n  - id: outbound_uart\n    tcp_uart_id: outbound\n"
+                    ),
+                ),
+                ("uart_id: rs485", "uart_id: outbound_uart"),
+            ),
+            ("uart::UARTBridge",),
+            1000,
+            [],
+            id="tcp-link",
+        ),
     ],
 )
 def test_reply_timeout_waits_for_the_bridged_serial_line(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
     tmp_path: Path,
-    baud_rate: int,
+    replacements: tuple[tuple[str, str], ...],
+    classes: tuple[str, ...],
     timeout_ms: int,
-    broadcast_ms: int,
+    broadcast_waits: list[str],
 ) -> None:
     # A slow line behind a bridge: a reply that ends after the timeout would go to the next client.
-    config = component_config_path("bridge_several_clients.yaml").read_text()
-    path = tmp_path / "bridge.yaml"
-    path.write_text(config.replace("baud_rate: 9600", f"baud_rate: {baud_rate}"))
-    main_cpp = generate_main(path)
-
-    assert f"set_reply_timeout({timeout_ms})" in main_cpp
-    assert f"set_broadcast_wait({broadcast_ms})" in main_cpp
-
-
-def test_reply_timeout_waits_for_a_serial_line_behind_a_usb_adapter(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-    tmp_path: Path,
-) -> None:
-    # The bytes cross USB without a serial line's timing, but the adapter still sends them at its baud rate.
-    config = component_config_path("bridge_several_clients.yaml").read_text()
-    config = config.replace("board: esp32dev", "board: esp32-s3-devkitc-1").replace(
-        "uart:\n  - id: rs485\n    tx_pin: 17\n    rx_pin: 16\n    baud_rate: 9600\n",
-        "usb_host:\n\nusb_uart:\n  - type: ch34x\n    channels:\n"
-        "      - id: rs485\n        baud_rate: 2400\n",
+    main_cpp = _generate_edited(
+        generate_main,
+        component_config_path("bridge_several_clients.yaml"),
+        tmp_path,
+        replacements,
     )
-    path = tmp_path / "bridge.yaml"
-    path.write_text(config)
-    main_cpp = generate_main(path)
 
-    assert "usb_uart::USBUartChannel" in main_cpp
-    assert "set_reply_timeout(3134)" in main_cpp
-    assert "set_broadcast_wait(1317)" in main_cpp
-
-
-def test_a_bridge_to_another_tcp_link_adds_no_wire_time(
-    generate_main: Callable[[str | Path], str],
-    component_config_path: Callable[[str], Path],
-    tmp_path: Path,
-) -> None:
-    # The client link only has the nominal baud rate of its tcp_uart; nothing paces it as a serial line.
-    config = component_config_path("bridge_several_clients.yaml").read_text()
-    config = config.replace(
-        "modbus_tcp_uart:\n",
-        "  - id: outbound\n    host: 192.0.2.10\n    port: 502\n\n"
-        "modbus_tcp_uart:\n  - id: outbound_uart\n    tcp_uart_id: outbound\n",
-    ).replace("uart_id: rs485", "uart_id: outbound_uart")
-    path = tmp_path / "bridge.yaml"
-    path.write_text(config)
-    main_cpp = generate_main(path)
-
-    assert "set_reply_timeout(1000)" in main_cpp
-    assert "set_broadcast_wait" not in main_cpp
+    assert all(cls in main_cpp for cls in classes)
+    assert f"set_reply_timeout({timeout_ms})" in main_cpp
+    assert re.findall(r"set_broadcast_wait\((\d+)\)", main_cpp) == broadcast_waits
