@@ -53,15 +53,21 @@ static bool send_command(uint32_t opcode, uint32_t arg, uint32_t flags, uint32_t
   return true;
 }
 
-// The slot cannot go back to one data line while it stays registered (espressif/esp-idf#19586), but a card that starts
-// uses one. So the card is switched to four lines as soon as it is selected, before its first data transfer.
-static esp_err_t do_transaction_four_lines(int slot, sdmmc_command_t *cmd) {
+// Set when a write command failed. sdmmc_write_sectors() of ESP-IDF 6.1.1 can lose that error
+// (espressif/esp-idf#19524).
+static bool write_failed = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static esp_err_t do_transaction(int slot, sdmmc_command_t *cmd) {
   const esp_err_t err = sdmmc_host_do_transaction(slot, cmd);
-  if (cmd->opcode == MMC_SELECT_CARD && err == ESP_OK && cmd->error == ESP_OK && cmd->arg != 0) {
-    if (!send_command(MMC_APP_CMD, cmd->arg, SCF_CMD_AC | SCF_RSP_R1) ||
-        !send_command(SD_APP_SET_BUS_WIDTH, ACMD_BUS_WIDTH_4, SCF_CMD_AC | SCF_RSP_R1))
-      return ESP_ERR_TIMEOUT;
-  }
+  const bool ok = err == ESP_OK && cmd->error == ESP_OK;
+  if (!ok && cmd->data != nullptr && (cmd->flags & SCF_CMD_READ) == 0)
+    write_failed = true;
+  // The slot cannot go back to one data line while it stays registered (espressif/esp-idf#19586), but a card that
+  // starts uses one. So the card is switched to four lines as soon as it is selected, before its first data transfer.
+  if (ok && cmd->opcode == MMC_SELECT_CARD && cmd->arg != 0 && sdmmc_host_get_slot_width(slot) == 4 &&
+      (!send_command(MMC_APP_CMD, cmd->arg, SCF_CMD_AC | SCF_RSP_R1) ||
+       !send_command(SD_APP_SET_BUS_WIDTH, ACMD_BUS_WIDTH_4, SCF_CMD_AC | SCF_RSP_R1)))
+    return ESP_ERR_TIMEOUT;
   return err;
 }
 
@@ -164,7 +170,7 @@ void SdMmc::check_card_() {
 // Every SD card answers CMD55 after a reset. sdmmc_card_init() logs errors when there is no card.
 bool SdMmc::probe_() {
   // The slot still has the speed of the last card. A new slot starts at the probing speed by itself, and ESP-IDF 6.1.1
-  // aborts when a speed is set before the first command.
+  // aborts when a speed is set before the first command (espressif/esp-idf#19587).
   if (this->card_.max_freq_khz != 0 && sdmmc_host_set_card_clk(SLOT, SDMMC_FREQ_PROBING) != ESP_OK)
     return false;
   if (!send_command(MMC_GO_IDLE_STATE, 0, SCF_CMD_BC | SCF_RSP_R0))
@@ -193,8 +199,7 @@ void SdMmc::init_card_() {
   host.dma_aligned_buffer = this->bounce_;
   host.unaligned_multi_block_rw_max_chunk_size = BOUNCE_SECTORS;
   host.flags = this->bus_width_ == 4 ? SDMMC_HOST_FLAG_4BIT : SDMMC_HOST_FLAG_1BIT;
-  if (this->bus_width_ == 4)
-    host.do_transaction = do_transaction_four_lines;
+  host.do_transaction = do_transaction;
   const uint32_t start = millis();
   const esp_err_t err = sdmmc_card_init(&host, &this->card_);
   if (err != ESP_OK || this->card_.csd.sector_size != SECTOR_SIZE) {
@@ -299,7 +304,10 @@ StorageError SdMmc::device_program(uint32_t block, uint32_t offset, const void *
   const auto *src = static_cast<const uint8_t *>(buf);
   return this->transfer_(block + offset / SECTOR_SIZE, len / SECTOR_SIZE, "Writing",
                          [this, src](uint32_t sector, uint32_t at, uint32_t count) {
-                           return sdmmc_write_sectors(&this->card_, src + at * SECTOR_SIZE, sector, count);
+                           write_failed = false;
+                           const esp_err_t err =
+                               sdmmc_write_sectors(&this->card_, src + at * SECTOR_SIZE, sector, count);
+                           return err == ESP_OK && write_failed ? ESP_FAIL : err;
                          });
 }
 
