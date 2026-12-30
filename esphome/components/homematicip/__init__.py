@@ -161,7 +161,7 @@ def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
 
 
 # By default, the device allows two seconds to turn the slats of a blind. So it moves a shutter up too far and back
-# again, and never opens it completely.
+# again, and never opens it completely. The time is sent in steps of 10 ms. The two highest of its 16 bits are the unit.
 _SLAT_SCHEMA = {
     cv.Optional(CONF_SLAT_TIME, default="0s"): cv.time_period_range(
         cv.positive_time_period_milliseconds, max="60s"
