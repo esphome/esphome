@@ -1760,6 +1760,8 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
     const int32_t elapsed = static_cast<int32_t>(now - this->action_started_);
     if (elapsed > static_cast<int32_t>(WIFI_SCAN_TIMEOUT_MS)) {
       ESP_LOGE(TAG, "Scan timeout");
+      // It brought nothing for the portal to list either
+      this->portal_needs_scan_ = this->is_captive_portal_active_();
       this->retry_connect();
     } else if (this->scan_retry_slot_ != 0 &&
                elapsed >= static_cast<int32_t>(this->scan_retry_slot_ * WIFI_SCAN_RETRY_INTERVAL_MS) &&
