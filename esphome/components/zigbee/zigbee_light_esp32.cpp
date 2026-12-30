@@ -214,7 +214,8 @@ void ZigbeeLight::make_call_() {
 
 void ZigbeeLight::start_hold_(bool after_timer) {
   const uint32_t now = App.get_loop_component_start_time();
-  if (this->holding_(now))
+  // a timed off replaces a fade hold, whose 100 ms is too short for the late events of its off or on
+  if (this->holding_(now) && (this->hold_after_timer_ || !after_timer))
     return;
   this->hold_start_ = now;
   this->hold_active_ = true;
