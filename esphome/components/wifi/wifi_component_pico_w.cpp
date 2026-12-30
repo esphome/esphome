@@ -29,8 +29,7 @@ static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
 static volatile StaJoin s_sta_join{};       // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static volatile bool s_sta_link_up{false};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static uint32_t s_leave_started = 0;        // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-// Join that waits for the old link to end
-static RAMUniquePtr<WiFiAP> s_pending_join;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_join_pending = false;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static void leave_sta() {
   if (s_sta_join != StaJoin::STA_JOIN_LEAVING) {
@@ -129,11 +128,10 @@ bool WiFiComponent::wifi_apply_output_power_(float output_power) { return true; 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   if (s_sta_link_up && s_sta_join != StaJoin::STA_JOIN_LEAVING)
     leave_sta();
-  if (is_sta_leaving()) {
-    // wifi_loop_() joins once the old link is down
-    s_pending_join = RAMAllocator<WiFiAP>().make_unique(ap);
-    return s_pending_join != nullptr;
-  }
+  // wifi_loop_() joins once the old link is down
+  s_join_pending = is_sta_leaving();
+  if (s_join_pending)
+    return true;
 #ifdef USE_WIFI_MANUAL_IP
   if (!this->wifi_sta_ip_config_(ap.get_manual_ip()))
     return false;
@@ -181,7 +179,7 @@ const char *get_disconnect_reason_str(uint8_t reason) {
 }
 
 WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const {
-  if (s_pending_join != nullptr)
+  if (s_join_pending)
     return WiFiSTAConnectStatus::CONNECTING;
   // Use cyw43_wifi_link_status instead of cyw43_tcpip_link_status because the Arduino
   // framework's __wrap_cyw43_cb_tcpip_init is a no-op — the SDK's internal netif
@@ -301,7 +299,7 @@ bool WiFiComponent::wifi_disconnect_() {
   // beginAP() enters AP-only mode (IP 192.168.42.1) instead of AP_STA mode
   // (IP 192.168.4.1). In AP-only mode, _beginInternal() redirects all subsequent
   // STA connect attempts to beginAP(), creating an infinite loop.
-  s_pending_join.reset();
+  s_join_pending = false;
   leave_sta();
   return true;
 }
@@ -363,11 +361,13 @@ bool WiFiComponent::wifi_loop_() {
 #endif
   }
 
-  if (s_pending_join != nullptr && !is_sta_leaving()) {
+  if (s_join_pending && !is_sta_leaving()) {
     this->action_started_ = App.get_loop_component_start_time();  // the join gets its whole timeout
-    const auto ap = std::move(s_pending_join);
+    WiFiAP params = this->build_params_for_current_phase_();
+    if (this->roaming_state_ == RoamingState::CONNECTING)
+      params.set_bssid(this->roaming_target_bssid_);
     // check_connecting_finished() reports a refused join
-    this->error_from_callback_ = !this->wifi_sta_connect_(*ap);
+    this->error_from_callback_ = !this->wifi_sta_connect_(params);
   }
 
   // Poll for connection state changes
