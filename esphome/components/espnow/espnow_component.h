@@ -104,7 +104,7 @@ static constexpr EventPoolStorage ESPNOW_SEND_STORAGE = EventPoolStorage::EVENT_
 #endif
 #ifdef USE_ESPNOW_WORD_ONLY_PACKETS
 static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
-static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 29 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
+static_assert(sizeof(ESPNowPacket) <= ESPNOW_MAX_DATA_LEN + 25 && MAX_ESP_NOW_RECEIVE_QUEUE_SIZE == 16,
               "update ESPNOW_PACKET_OVERHEAD and ESPNOW_RECEIVE_PACKETS in __init__.py");
 #else
 static constexpr EventPoolStorage ESPNOW_RECEIVE_STORAGE = ESPNOW_SEND_STORAGE;
