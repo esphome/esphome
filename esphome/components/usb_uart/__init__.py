@@ -8,7 +8,7 @@ from esphome.components.uart import (
     CONF_FLUSH_TIMEOUT,
     UARTComponent,
     UARTParityOptions,
-    mark_unclocked,
+    mark_serial_adapter,
 )
 from esphome.components.usb_host import (
     CONF_INTERFACE_DESCRIPTION,
@@ -174,7 +174,7 @@ def channel_schema(type_: "Type") -> cv.Schema:
                     cv.Schema(
                         {
                             cv.GenerateID(): cv.All(
-                                cv.declare_id(USBUartChannel), mark_unclocked
+                                cv.declare_id(USBUartChannel), mark_serial_adapter
                             ),
                             cv.Optional(CONF_BUFFER_SIZE, default=256): cv.int_range(
                                 min=64, max=8192
