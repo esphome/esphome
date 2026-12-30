@@ -108,6 +108,9 @@ void ZigbeeLight::setup() {
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                         EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, 0, EZB_ZCL_ATTR_TYPE_ENUM8,
                         EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING, mode);
+    // EnhancedColorMode uses the same values for XY and color temperature
+    this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
+                        EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID, 0, EZB_ZCL_ATTR_TYPE_ENUM8, 0, mode);
     uint16_t capabilities =
         (this->has_xy_ ? ZB_COLOR_CAPABILITY_XY : 0) | (this->has_ct_ ? ZB_COLOR_CAPABILITY_COLOR_TEMPERATURE : 0);
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
@@ -296,6 +299,8 @@ void ZigbeeLight::sync_color_mode_() {
       current != mode) {
     ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                            EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &mode, false);
+    ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
+                           EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &mode, false);
   }
   esp_zigbee_lock_release();
 }
@@ -464,6 +469,9 @@ void ZigbeeLight::set_attr_internal() {
   if (write_xy || write_ct) {
     ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                            EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &zb_color_mode, false);
+    ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
+                           EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &zb_color_mode,
+                           false);
   }
 #endif
   // cleared before report_() so it can disable the loop
