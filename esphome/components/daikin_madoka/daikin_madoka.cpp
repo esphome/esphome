@@ -83,33 +83,6 @@ void DaikinMadoka::control(const ClimateCall &call) {
 
   auto mode_opt = call.get_mode();
   if (mode_opt.has_value()) {
-    const ClimateMode mode = mode_opt.value();
-    if (mode == CLIMATE_MODE_OFF) {
-      this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 0});
-    } else {
-      const auto *it = std::find(DEVICE_MODES.begin(), DEVICE_MODES.end(), mode);
-      if (it == DEVICE_MODES.end()) {
-        ESP_LOGW(TAG, "Unsupported mode: %d", mode);
-      } else {
-        const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
-
-        this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode});
-        this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
-      }
-    }
-  }
-  QueryArgs setpoint_args;
-  if (auto high = call.get_target_temperature_high(); high.has_value()) {
-    append_setpoint(setpoint_args, 0x20, *high);
-  }
-  if (auto low = call.get_target_temperature_low(); low.has_value()) {
-    append_setpoint(setpoint_args, 0x21, *low);
-  }
-  if (!setpoint_args.empty()) {
-    this->enqueue_query_(CMD_SET_SETPOINT, setpoint_args);
-  }
-  auto mode_opt = call.get_mode();
-  if (mode_opt.has_value()) {
     if (this->vmc_mode_) {
       // A VMC has no operation mode: only off and on are meaningful
       if (mode_opt.value() == CLIMATE_MODE_OFF) {
@@ -132,8 +105,7 @@ void DaikinMadoka::control(const ClimateCall &call) {
         }
       }
     }
-  }
-  this->update();
+  }  this->update();
 }
 
 void DaikinMadoka::fail_connection_(const LogString *reason) {
