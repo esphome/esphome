@@ -63,7 +63,11 @@ template<typename T, typename F> void ZigbeeAttribute::connect(sensor::Sensor *s
 #endif
 #ifdef USE_BINARY_SENSOR
 template<typename T> void ZigbeeAttribute::connect(binary_sensor::BinarySensor *sensor) {
-  sensor->add_on_state_callback([this](bool value) { this->set_attr((T) (this->scale_ * value)); });
+  // The on_state callback skips the first state unless trigger_on_initial_state is set
+  sensor->add_full_state_callback([this](optional<bool> /*previous*/, optional<bool> value) {
+    if (value.has_value())
+      this->set_attr((T) (this->scale_ * *value));
+  });
 }
 #endif
 #ifdef USE_SWITCH

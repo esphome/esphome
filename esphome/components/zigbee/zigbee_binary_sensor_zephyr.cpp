@@ -15,8 +15,11 @@ ESPHOME_LOG_TAG(TAG, "zigbee.binary_sensor");
 ZigbeeBinarySensor::ZigbeeBinarySensor(binary_sensor::BinarySensor *binary_sensor) : binary_sensor_(binary_sensor) {}
 
 void ZigbeeBinarySensor::setup() {
-  this->binary_sensor_->add_on_state_callback([this](bool state) {
-    this->cluster_attributes_->present_value = state ? ZB_TRUE : ZB_FALSE;
+  // The on_state callback skips the first state unless trigger_on_initial_state is set
+  this->binary_sensor_->add_full_state_callback([this](optional<bool> /*previous*/, optional<bool> state) {
+    if (!state.has_value())
+      return;
+    this->cluster_attributes_->present_value = *state ? ZB_TRUE : ZB_FALSE;
     ESP_LOGD(TAG, "Set attribute endpoint: %d, present_value %d", this->endpoint_,
              this->cluster_attributes_->present_value);
     ZB_ZCL_SET_ATTRIBUTE(this->endpoint_, ZB_ZCL_CLUSTER_ID_BINARY_INPUT, ZB_ZCL_CLUSTER_SERVER_ROLE,
