@@ -98,7 +98,7 @@ class ModemComponent : public Component {
   void loop() override;
   void dump_config() override;
 #ifdef USE_MODEM_POWER_KEY
-  // A restart in the middle of a press or hold must not leave the key held through the next boot
+  // Never leave the key held through a restart
   void on_shutdown() override {
     this->shutting_down_.store(1);
     this->power_key_pin_->digital_write(false);
@@ -122,8 +122,7 @@ class ModemComponent : public Component {
     this->init_at_count_ = count;
   }
 #ifdef USE_MODEM_POWER_KEY
-  /// The pin is active while the key is held; the times are how long it is held to switch the modem on and off, and
-  /// how long nothing is sent after switching it on
+  /// The pin is active while the key is held; boot_ms is how long nothing is sent after switching on
   void set_power_key(InternalGPIOPin *pin, uint16_t on_ms, uint16_t off_ms, uint16_t boot_ms) {
     this->power_key_pin_ = pin;
     this->power_key_on_ms_ = on_ms;
@@ -247,7 +246,7 @@ class ModemComponent : public Component {
   }
 #ifdef USE_MODEM_POWER_KEY
   void hold_power_key_(uint32_t ms);
-  /// The modem is to be disabled or the device is shutting down, so the key is not pressed
+  /// Disabling or shutting down, so the key is not pressed
   bool power_key_stopping_() const;
   /// Press the key to switch the modem on, after a hold that switches it off every POWER_KEY_OFF_EVERY presses
   void press_power_key_();
@@ -344,7 +343,7 @@ class ModemComponent : public Component {
   std::atomic<uint8_t> urc_pending_{0};
 #endif
 #ifdef USE_MODEM_POWER_KEY
-  // Set by on_shutdown(); the task holds the key no more after it
+  // Set by on_shutdown(); no hold starts after it
   std::atomic<uint8_t> shutting_down_{0};
 #endif
 #ifdef USE_MODEM_POLL

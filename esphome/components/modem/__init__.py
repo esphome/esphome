@@ -61,16 +61,9 @@ MODEM_MODELS = {
     "SIM7670": esp_modem_ns.create_SIM7600_dce,
     "GENERIC": esp_modem_ns.create_generic_dce,
 }
-# How long the power key is held low to switch the modem on and off, and how long until its UART answers after
-# switching on, from each model's hardware design guide: BG96 V1.4 (on >= 500 ms, off >= 650 ms, UART >= 4.9 s),
-# SIM800 V1.10 (on >= 1.2 s, off >= 1.5 s), SIM7000 V1.04 (on >= 1 s, off >= 1.2 s, UART >= 4.5 s), SIM7070
-# V1.03 (on >= 1 s, off >= 1.2 s, UART >= 1.8 s), SIM7080G V1.03 (on >= 1 s, off >= 1.2 s, UART >= 2.5 s), SIM7600
-# V1.06 (on 500 ms typical, off 2.5 s to 5 s, UART 11 to 12 s) and A7670 V1.00 for the SIM7670 model (on 50 ms
-# typical, off >= 2.5 s, UART 11.2 s typical).
-# The default off hold has a margin over the minimum, and each model's default boot wait is at least 5 s, since a
-# modem sent bytes while it still booted (SIM7070G) stayed silent until switched off; a config may set its own. Models
-# missing here need all three times in the config. The last value is the guide's switch-off minimum, which a press
-# must stay below whatever the config sets.
+# (switch_on_time, switch_off_time, boot_time, guide's shortest switch-off hold) from the hardware design guides
+# (BG96 V1.4, SIM800 V1.10, SIM7000 V1.04, SIM7070 V1.03, SIM7080G V1.03, SIM7600 V1.06, A7670 V1.00 for SIM7670),
+# with boot_time at least 5 s: bytes sent while it boots can leave a modem silent until switched off (SIM7070G)
 POWER_KEY_TIMINGS = {
     "BG96": ("500ms", "1s", "5s", "650ms"),
     "SIM800": ("1200ms", "2s", "5s", "1500ms"),
@@ -122,7 +115,7 @@ _validate_pin_code = cv.All(
 # The IDF UART driver needs more than its 128 byte FIFO; the setters take uint16_t
 _UART_BUFFER_SIZE = cv.int_range(min=129, max=65535)
 
-# Bytes sent to a modem that is still booting can leave it silent until switched off
+# A shorter wait sends bytes to a modem that is still booting
 _validate_boot_time = cv.All(
     cv.positive_time_period_milliseconds,
     cv.Range(min=cv.TimePeriod(seconds=1), max=cv.TimePeriod(seconds=60)),
@@ -130,7 +123,7 @@ _validate_boot_time = cv.All(
 # The setter takes uint16_t milliseconds
 _POWER_KEY_SCHEMA = cv.maybe_simple_value(
     {
-        # Pin expanders are driven from the main loop only; the modem task holds this pin
+        # Internal only: the modem task drives it, and pin expanders belong to the main loop
         cv.Required(CONF_PIN): pins.internal_gpio_output_pin_schema,
         cv.Optional(CONF_SWITCH_ON_TIME): cv.All(
             cv.positive_time_period_milliseconds,
@@ -149,7 +142,7 @@ _POWER_KEY_SCHEMA = cv.maybe_simple_value(
 
 
 def _power_key_timings(config: ConfigType) -> ConfigType:
-    """Fill the power key times the config leaves out from the model's, and check the press stays below the hold."""
+    """Fill unset power key times from the model and check the press stays below the hold."""
     if (power_key := config.get(CONF_POWER_KEY)) is None:
         return config
     keys = (CONF_SWITCH_ON_TIME, CONF_SWITCH_OFF_TIME, CONF_BOOT_TIME)
@@ -160,19 +153,18 @@ def _power_key_timings(config: ConfigType) -> ConfigType:
             f"{CONF_SWITCH_ON_TIME}, {CONF_SWITCH_OFF_TIME} and {CONF_BOOT_TIME} from its hardware design guide",
             path=[CONF_POWER_KEY],
         )
-    # A press that switches the modem on must not switch off a modem that is only slow to boot
     if defaults is not None:
         *model_times, switch_off_minimum = defaults
         for key, default in zip(keys, model_times, strict=True):
             power_key.setdefault(key, cv.positive_time_period_milliseconds(default))
         off_minimum = cv.positive_time_period_milliseconds(switch_off_minimum)
-        # A shorter hold never switches off a hung modem
         if power_key[CONF_SWITCH_OFF_TIME] < off_minimum:
             raise cv.Invalid(
                 f"{CONF_SWITCH_OFF_TIME} must be at least {switch_off_minimum}, the "
                 f"{config[CONF_MODEL]}'s shortest hold that switches it off",
                 path=[CONF_POWER_KEY, CONF_SWITCH_OFF_TIME],
             )
+        # A press must not switch off a modem that is only slow to boot
         if power_key[CONF_SWITCH_ON_TIME] >= off_minimum:
             raise cv.Invalid(
                 f"{CONF_SWITCH_ON_TIME} must be shorter than {switch_off_minimum}, the "

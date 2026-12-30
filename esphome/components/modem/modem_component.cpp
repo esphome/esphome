@@ -80,7 +80,7 @@ static constexpr uint8_t SIM_RESTART_MAX_BACKOFF = 5;  // 60 s << 5 = 32 min
 // longer wait only delayed the resync on a SIM7080G
 static constexpr uint16_t MODEM_RESTART_WAIT_MS = 10000;
 #ifdef USE_MODEM_POWER_KEY
-// After the hold that switches it off, the hardware design guides ask for 2 s (SIM7000, SIM7080) before the next press
+// The guides ask for 2 s between the switch-off hold and the next press (SIM7000, SIM7080)
 static constexpr uint32_t POWER_KEY_OFF_WAIT_MS = 3000;
 #endif
 // SIM status polls that fail at CFUN=4 before CFUN=1 is tried: some modems (SIM7070) power the SIM down at CFUN=0 and
@@ -333,9 +333,7 @@ void ModemComponent::loop() {
 
 void ModemComponent::setup() {
 #ifdef USE_MODEM_POWER_KEY
-  // Released before anything else, so a failed setup does not leave the key held
-  this->power_key_pin_->setup();
-  this->power_key_pin_->digital_write(false);
+  setup_output_pin(this->power_key_pin_, false);  // first, so a failed setup leaves the key released
 #endif
   this->pref_ = global_preferences->make_preference<int>(BAUD_PREF_HASH);
   this->pref_.load(&this->restored_baud_);
@@ -551,8 +549,7 @@ void ModemComponent::task_entry(void *arg) { static_cast<ModemComponent *>(arg)-
 
 void ModemComponent::run_task_() {
   while (true) {
-    // A modem that is restarting or booting gets nothing, not even send_at(), until the wait is over; disable() too,
-    // since a modem the power key has just switched on still has its radio turned off once it answers
+    // A restarting or booting modem gets nothing, not even send_at() or disable()'s teardown, until the wait ends
     if (this->quiet_ms_ != 0) {
       const uint32_t since = millis() - this->quiet_started_ms_;
       if (since < this->quiet_ms_) {
@@ -634,7 +631,6 @@ ModemState ModemComponent::compute_next_state_() {
       // A new attempt starts its SIM wait afresh, with the shortest wait
       this->reset_sim_wait_();
 #ifdef USE_MODEM_POWER_KEY
-      // and its presses afresh, probing before it presses in case the modem was switched on meanwhile
       this->power_key_presses_ = 0;
 #endif
 #ifdef USE_MODEM_PIN_CODE
@@ -739,8 +735,7 @@ ModemState ModemComponent::handle_state_enabling_() {
           this->answered_ = false;  // silent for minutes, so the wiring hint applies again
         }
 #ifdef USE_MODEM_POWER_KEY
-        // This pass found it silent at every rate, as a modem that is switched off is at boot, so the press goes out
-        // now; the boot wait runs alongside the probe backoff, so the next pass comes no earlier than without the key
+        // Silent at every rate; the boot wait overlaps the backoff, so the next pass comes no later
         this->press_power_key_();
 #endif
         return this->retry_(ModemState::MODEM_STATE_ENABLING, delay_ms);
@@ -771,7 +766,6 @@ ModemState ModemComponent::handle_state_enabling_() {
   }
 
 #ifdef USE_MODEM_POWER_KEY
-  // It answered, so the next silence starts the presses over
   this->power_key_presses_ = 0;
 #endif
   if (exited && this->dce_->sync() != command_result::OK) {
@@ -1066,12 +1060,12 @@ ModemState ModemComponent::handle_state_disconnecting_() {
   // Each teardown command holds the task for up to 20 s, so a modem that never answered is skipped
   if (!this->modem_synced_) {
 #ifdef USE_MODEM_POWER_KEY
-    // unless a press may have switched it on since: one that answers now has its radio turned off like any other
+    // unless a press may have switched it on since
     if (this->power_key_presses_ == 0 || this->dce_->sync() != command_result::OK) {
       return ModemState::MODEM_STATE_DISABLED;
     }
     this->power_key_presses_ = 0;
-    // The sync leaves esp_modem's mode unknown, which would make the step below exit data mode for nothing
+    // sync() leaves esp_modem's mode unknown, so the step below would exit data mode for nothing
     this->dce_->set_mode(modem_mode::RESUME_COMMAND_MODE);
 #else
     return ModemState::MODEM_STATE_DISABLED;
@@ -1226,7 +1220,7 @@ int ModemComponent::read_registration_() {
 
 void ModemComponent::not_responding_(int baud) {
 #ifdef USE_MODEM_POWER_KEY
-  // Before the first press, a silent modem is most likely switched off, which the press is for
+  // Before the first press, silence most likely means the modem is switched off
   if (this->power_key_presses_ == 0) {
     ESP_LOGD(TAG, "Modem not responding at %d baud; it may be switched off", baud);
     return;
@@ -1271,14 +1265,13 @@ ModemState ModemComponent::restart_for_sim_(uint32_t now) {
 
 #ifdef USE_MODEM_POWER_KEY
 void ModemComponent::hold_power_key_(uint32_t ms) {
-  // Once on_shutdown() released the key it stays released, or a press would be held through the restart
   if (this->shutting_down_.load()) {
     return;
   }
   this->power_key_pin_->digital_write(true);
   // on_shutdown() may have run between the check and the write
   if (!this->shutting_down_.load()) {
-    delay(ms);  // NOLINT: at least ms, on the modem task
+    delay(ms);  // NOLINT: on the modem task
   }
   this->power_key_pin_->digital_write(false);
 }
@@ -1288,11 +1281,8 @@ bool ModemComponent::power_key_stopping_() const {
 }
 
 void ModemComponent::press_power_key_() {
-  // A press that switches a modem on is shorter than the hold that switches it off, so it cannot switch off a modem
-  // that is only slow to boot
   const uint8_t press = next_power_key_press(this->power_key_presses_);
   const PowerKeyAction action = power_key_action(press, this->power_key_stopping_());
-  // A disable() during the probe pass leaves a switched-off modem off; DISCONNECTING handles the rest
   if (action == PowerKeyAction::POWER_KEY_ACTION_NONE) {
     return;
   }
@@ -1301,8 +1291,7 @@ void ModemComponent::press_power_key_() {
     ESP_LOGW(TAG, "Modem still not responding; holding the power key %u ms to switch it off", this->power_key_off_ms_);
     this->hold_power_key_(this->power_key_off_ms_);
     delay(POWER_KEY_OFF_WAIT_MS);  // NOLINT
-    // A disable() during the hold or the wait after it sends no press, but still waits for the boot the hold may
-    // have started, so DISCONNECTING sends nothing to a booting modem
+    // A disable() during the hold skips the press but still waits for the boot the hold may have started
     if (power_key_action_after_hold(this->power_key_stopping_()) == PowerKeyAction::POWER_KEY_ACTION_BOOT_WAIT) {
       this->keep_quiet_(this->power_key_boot_ms_);
       return;
