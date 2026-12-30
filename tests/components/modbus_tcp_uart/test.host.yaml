@@ -1,8 +1,6 @@
 packages:
   modbus_tcp_uart: !include common.yaml
 
-wifi: !remove
-
 tcp_uart:
   - id: debug_inbound
     role: server
