@@ -15,6 +15,7 @@ from .. import (
     DEVICE_SCHEMA,
     STATUS,
     STATUS_PUBLISHER,
+    final_validate_kind,
     homematicip_ns,
 )
 
@@ -41,6 +42,7 @@ CONFIG_SCHEMA = (
         }
     )
 )
+FINAL_VALIDATE_SCHEMA = final_validate_kind("relay")
 
 
 async def to_code(config: ConfigType) -> None:

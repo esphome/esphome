@@ -3,6 +3,8 @@
 from collections.abc import Callable
 import contextlib
 from pathlib import Path
+import re
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -10,7 +12,7 @@ import pytest
 from esphome import config_validation as cv
 from esphome.automation import ACTION_REGISTRY
 from esphome.components import homematicip
-from esphome.components.homematicip import light, sensor
+from esphome.components.homematicip import button, cover, event, light, sensor, switch
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
 from esphome.core import ID, Lambda
@@ -19,23 +21,40 @@ from esphome.types import ConfigType
 
 KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
 MODEL = "bosch-light-control"
+SHUTTER_MODEL = "bosch-shutter-control"
 CODE = "XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF"
 LINK = {"id": ID("link"), "max_packet_size": 61}
 HUB = {"id": ID("hub"), "packet_interface": ID("link"), "devices": [{"number": 1}]}
 
-SetFullConfig = Callable[[dict[str, Any]], None]
+SetFullConfig = Callable[..., None]
 
 
 @pytest.fixture
 def set_full_config() -> SetFullConfig:
     """Sets the configuration that final validation sees; the autouse fixture restores it."""
 
-    def setter(full_config: dict[str, Any]) -> None:
+    def setter(
+        full_config: dict[str, Any],
+        declare_ids: list[tuple[ID, list[str | int]]] | None = None,
+    ) -> None:
         config = Config()
         config.update(full_config)
+        config.declare_ids.extend(declare_ids or [])
         fv.full_config.set(config)
 
     return setter
+
+
+@pytest.fixture
+def test_main(generate_main: Callable[[str | Path], str], tmp_path: Path) -> str:
+    """The generated code for the build test configuration."""
+    components = Path(__file__).parents[2] / "components"
+    config = tmp_path / "test.yaml"
+    config.write_text(
+        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
+        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
+    )
+    return generate_main(config)
 
 
 def _pair(number: int | Lambda) -> ConfigType:
@@ -71,7 +90,7 @@ def test_the_model_is_required_and_known(device: ConfigType, match: str) -> None
 
 def test_the_models_fit_the_device() -> None:
     """The C++ side keeps the type in 16 bits and has one bit for each of 16 channels."""
-    for type_, channel in homematicip.MODELS.values():
+    for _, type_, channel in homematicip.MODELS.values():
         assert 0 <= type_ <= 0xFFFF
         assert 0 <= channel < 16 - sensor.METER_CHANNEL
 
@@ -163,6 +182,47 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("platform", "model", "match"),
+    [
+        (cover, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
+        (switch, SHUTTER_MODEL, f"needs a relay, but '{SHUTTER_MODEL}' is a shutter"),
+        (light, SHUTTER_MODEL, f"needs a relay, but '{SHUTTER_MODEL}' is a shutter"),
+    ],
+)
+def test_an_entity_needs_a_device_of_its_kind(
+    set_full_config: SetFullConfig, platform: ModuleType, model: str, match: str
+) -> None:
+    device = ID("device", is_declaration=True, type=homematicip.Device)
+    set_full_config(
+        {"homematicip": {"devices": [{"id": device, "model": model}]}},
+        [(device, ["homematicip", "devices", 0, "id"])],
+    )
+    with pytest.raises(cv.Invalid, match=match) as error:
+        platform.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("device")})
+    assert error.value.path == ["homematicip_device_id"]
+
+
+def test_a_calibration_needs_a_cover_for_the_same_device(
+    set_full_config: SetFullConfig,
+) -> None:
+    entry = {"platform": "homematicip", "homematicip_device_id": ID("shutter")}
+    set_full_config({"cover": [entry]})
+    button.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("shutter")})
+    with pytest.raises(cv.Invalid, match="needs a cover") as error:
+        button.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("other_shutter")})
+    assert error.value.path == ["homematicip_device_id"]
+
+
+def test_a_shutter_is_shown_as_one_and_its_button_among_the_settings() -> None:
+    config = cover.CONFIG_SCHEMA({"homematicip_device_id": "device", "name": "Shutter"})
+    assert config["device_class"] == "shutter"
+    config = button.CONFIG_SCHEMA(
+        {"homematicip_device_id": "device", "calibrate": {"name": "Calibrate"}}
+    )
+    assert str(config["calibrate"]["entity_category"]) == "config"
+
+
+@pytest.mark.parametrize(
     ("option", "match"),
     [
         ({"effects": [{"strobe": {}}]}, "airtime"),
@@ -228,6 +288,40 @@ def test_turning_on_for_some_time_needs_a_switch_or_light(
         homematicip.FINAL_VALIDATE_SCHEMA(HUB)
 
 
+def test_an_update_keeps_the_devices_paired(test_main: str) -> None:
+    """They only know this address, and only a device of the right type can be paired."""
+    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in test_main
+    assert "new(homematicip_shutter) homematicip::Device(0x16AF6F, 354, 3)" in test_main
+    # The shutter gets its reports and its button
+    assert "homematicip_homematicipcover_id->on_status(" in test_main
+    assert "homematicip_shutter->calibrate();" in test_main
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"channel": 0}, "at least 1"),
+        ({"channel": 3}, "at most 2"),
+        ({}, "required key"),
+    ],
+)
+def test_a_device_has_two_buttons(extra: ConfigType, match: str) -> None:
+    with pytest.raises(cv.Invalid, match=match):
+        event.CONFIG_SCHEMA(
+            {"homematicip_device_id": "device", "name": "Button", **extra}
+        )
+
+
+def test_a_button_is_linked_and_starts_its_event(test_main: str) -> None:
+    assert "homematicip_light->add_button(1);" in test_main
+    assert "homematicip_light->set_button_publisher(" in test_main
+    assert 'event_types[] PROGMEM = {"press", "long_press"}' in test_main
+    assert re.search(
+        r"trigger_button\(::\w+, 1, esphome__arg_channel, esphome__arg_is_long\);",
+        test_main,
+    )
+
+
 @pytest.mark.parametrize(
     ("key", "expected"),
     [
@@ -252,30 +346,13 @@ def test_a_sensor_entry_needs_a_sensor() -> None:
         sensor.CONFIG_SCHEMA({"homematicip_device_id": "device"})
 
 
-def _generate(generate_main: Callable[[str | Path], str], folder: Path) -> str:
-    components = Path(__file__).parents[2] / "components"
-    config = folder / "test.yaml"
-    config.write_text(
-        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
-        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
-    )
-    return generate_main(config)
-
-
-def test_an_update_keeps_the_devices_paired(
-    generate_main: Callable[[str | Path], str], tmp_path: Path
-) -> None:
-    """They only know this address, and only a device of the right type can be paired."""
-    main = _generate(generate_main, tmp_path)
-    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in main
-
-
-def test_the_sensors_get_the_meter_and_the_signal(
-    generate_main: Callable[[str | Path], str], tmp_path: Path
-) -> None:
-    main = _generate(generate_main, tmp_path)
+def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:
     channel = "(homematicip_light->state_channel() + 4)"
-    assert f"homematicip_light->add_status_channel({channel});" in main
-    assert f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in main
-    assert f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in main
-    assert "homematicip_light->set_contact_publisher(" in main
+    assert f"homematicip_light->add_status_channel({channel});" in test_main
+    assert (
+        f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in test_main
+    )
+    assert (
+        f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in test_main
+    )
+    assert "homematicip_light->set_contact_publisher(" in test_main

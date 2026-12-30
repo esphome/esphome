@@ -59,10 +59,13 @@ struct FakeDevice {
   virtual Bytes command(const Bytes &command) = 0;
   /// What it does by itself as time goes by.
   virtual void act(uint32_t now) {}
-  void report(Bytes status) {
-    status.insert(status.begin(), {0x05, this->sequence++});
+  /// Sends a status by itself, of type 0x85 if it wants an answer.
+  void report(Bytes status, uint8_t type = 0x05) {
+    status.insert(status.begin(), {type, this->sequence++});
     this->send(Content::CONTENT_APPLICATION, status, 0);
   }
+  /// The channel of the button, plus 0x40 for a long press.
+  void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
   void receive(const Bytes &packet, uint32_t now);
   void loop(uint32_t now);
   void request_pairing();
@@ -103,6 +106,7 @@ struct FakeDevice {
   int repeated{0};
   Bytes counter_reply;
   std::vector<uint8_t> answers;
+  std::vector<uint8_t> links;
   Frame last;
 };
 
@@ -139,8 +143,17 @@ struct Radio : public packet_interface::PacketInterface {
     this->on_air.push_back({end, packet, from_access_point, lost});
   }
   void step() {
+    // A device cannot send two frames at once, so its next one waits
+    const auto source = [](const Bytes &packet) {
+      Frame frame;
+      return frame.decode(packet) ? frame.source() : 0;
+    };
+    const auto is_sending = [&](uint32_t from) {
+      return std::ranges::any_of(
+          this->on_air, [&](const OnAir &frame) { return !this->is_over(frame.end) && source(frame.packet) == from; });
+    };
     for (size_t i = 0; i < this->waiting.size();) {
-      if (this->waiting[i].first <= this->now) {
+      if (this->waiting[i].first <= this->now && !is_sending(source(this->waiting[i].second))) {
         this->transmit(false, this->waiting[i].second);
         this->waiting.erase(this->waiting.begin() + i);
       } else {
@@ -299,6 +312,10 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
       return;
     if (is_command || is_status_request) {
       this->send(Content::CONTENT_APPLICATION, {0x02, number, 0x81}, now + 60);
+    } else if (payload[0] == 0x81) {
+      ASSERT_EQ(Bytes(payload.begin() + 3, payload.end()), (Bytes{1, 0x12, 0x34, 0x56, 0, 0, 0x80}));
+      this->links.push_back(payload[2]);
+      this->send(Content::CONTENT_APPLICATION, {0x02, number, uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
     } else {
       ASSERT_EQ(payload, (Bytes{0x02, number, 0}));
       this->answers.push_back(number);
