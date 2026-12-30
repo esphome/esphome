@@ -2,12 +2,15 @@
 #ifdef USE_ESP32
 #ifdef USE_ZIGBEE
 #ifdef USE_LIGHT
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "zigbee_converters.h"
 
 namespace esphome::zigbee {
 
 static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
+// Zigbee writes that arrive this soon after a local write are taken as late events of its stop commands
+static constexpr uint32_t LOCAL_WRITE_HOLD_MS = 100;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 #ifdef USE_LIGHT_BRIGHTNESS
@@ -205,10 +208,13 @@ void ZigbeeLight::make_call_() {
 }
 
 bool ZigbeeLight::blocked_() {
-  if (this->block_zigbee_) {
-    this->set_attr_requested_ = true;
+  if (!this->block_zigbee_ && App.get_loop_component_start_time() - this->last_write_ms_ >= LOCAL_WRITE_HOLD_MS) {
+    return false;
   }
-  return this->block_zigbee_;
+  // write the local state again over the Zigbee value
+  this->set_attr_requested_ = true;
+  this->enable_loop();
+  return true;
 }
 
 void ZigbeeLight::apply_on_off_(bool on) {
@@ -430,6 +436,7 @@ void ZigbeeLight::set_attr_internal() {
   // cleared before report_() so it can disable the loop
   // when the report has to wait for join
   this->set_attr_requested_ = false;
+  this->last_write_ms_ = App.get_loop_component_start_time();
   if (this->force_report_) {
     this->report_internal(true);
   }
