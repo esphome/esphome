@@ -32,8 +32,9 @@ CONF_ENERGY_REFERENCE = "energy_reference"
 CONF_POWER_REFERENCE = "power_reference"
 CONF_VOLTAGE_REFERENCE = "voltage_reference"
 
+# Frame identification bytes, BL0940 datasheet V1.1 sections 3.2.3 and 3.2.4
 DEFAULT_BL0940_READ_COMMAND = 0x58
-DEFAULT_BL0940_WRITE_COMMAND = 0xA1
+DEFAULT_BL0940_WRITE_COMMAND = 0xA8
 
 # Values according to BL0940 application note:
 # https://www.belling.com.cn/media/file_object/bel_product/BL0940/guide/BL0940_APPNote_TSSOP14_V1.04_EN.pdf

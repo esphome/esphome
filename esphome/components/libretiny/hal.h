@@ -69,7 +69,12 @@ extern "C" uint32_t lt_cpu_get_cycle_count(void);
 extern "C" uint32_t lt_cpu_get_freq(void);
 // NOLINTEND(readability-redundant-declaration)
 
-namespace esphome::libretiny {}
+namespace esphome::libretiny {
+/// Hardware watchdog timeout set by arch_init()
+static constexpr uint32_t WDT_TIMEOUT_MS = 10000;
+/// Longest watchdog period BK72xx (16-bit register) and LN882x (conversion overflows above twice this) can hold
+static constexpr uint32_t WDT_MAX_MS = 0xFFFF;
+}  // namespace esphome::libretiny
 
 namespace esphome {
 
@@ -87,7 +92,7 @@ __attribute__((always_inline)) inline bool in_isr_context() {
 #endif
 }
 
-/// Before setup() stores the handle every task counts as background; the wake is a no-op until then.
+/// arch_init() stores the handle before any component's setup(). Until then every task counts as background.
 __attribute__((always_inline)) inline bool is_main_loop_thread() {
   return xTaskGetCurrentTaskHandle() == esphome_main_task_handle;
 }

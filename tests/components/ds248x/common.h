@@ -54,6 +54,18 @@ class FakeDS2482 final : public i2c::I2CBus {
   uint8_t wire_bytes[8]{};
 
   uint8_t config() const { return this->config_; }
+  // Where the last 1-Wire command went, and with which configuration
+  int one_wire_channel{-1};
+  uint8_t one_wire_config{0};
+
+  // What a power-on reset leaves behind. Only Write Configuration clears RST.
+  void power_on_reset() {
+    this->status_ = DS248X_STATUS_RST;
+    this->busy_ = false;
+    this->config_ = 0;
+    this->channel = 0;
+    this->pointer_ = DS248X_POINTER_STATUS;
+  }
   // The next 1-Wire command keeps 1WB set until a device reset; cleared once used
   bool stick_busy{false};
   // The first status read after the next 1-Wire command shows 1WB and returns this much later, as if another task ran
@@ -69,11 +81,7 @@ class FakeDS2482 final : public i2c::I2CBus {
     const uint8_t arg = size > 1 ? data[1] : 0;
     switch (data[0]) {
       case DS248X_COMMAND_RESET:
-        this->status_ = DS248X_STATUS_RST;
-        this->busy_ = false;
-        this->config_ = 0;
-        this->channel = 0;
-        this->pointer_ = DS248X_POINTER_STATUS;
+        this->power_on_reset();
         break;
       case DS248X_COMMAND_SETREADPTR:
         this->pointer_ = arg;
@@ -96,15 +104,18 @@ class FakeDS2482 final : public i2c::I2CBus {
       case DS248X_COMMAND_READBYTE:
       case DS248X_COMMAND_TRIPLET:
         this->one_wire_commands++;
+        this->one_wire_channel = this->channel;
+        this->one_wire_config = this->config_;
         if (data[0] == DS248X_COMMAND_READBYTE)
           this->data_ = this->wire_bytes[this->byte_reads++ % 8];
-        this->status_ = 0;
+        // Only Write Configuration clears RST
+        this->status_ &= DS248X_STATUS_RST;
         if (data[0] == DS248X_COMMAND_RESETWIRE) {
           this->searching_ = this->devices;
           this->search_bit_ = 0;
-          this->status_ = this->devices.empty() ? 0 : DS248X_STATUS_PPD;
+          this->status_ |= this->devices.empty() ? 0 : DS248X_STATUS_PPD;
         } else if (data[0] == DS248X_COMMAND_TRIPLET) {
-          this->status_ = this->triplet_((arg & 0x80) != 0);
+          this->status_ |= this->triplet_((arg & 0x80) != 0);
         }
         this->busy_reads_left_ = this->busy_reads;
         this->pending_hold_up_ms_ = std::exchange(this->hold_up_ms, 0);
