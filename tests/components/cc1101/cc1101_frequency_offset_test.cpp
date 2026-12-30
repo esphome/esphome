@@ -31,6 +31,23 @@ TEST(CC1101FrequencyOffset, IsKeptIfTheNewOneIsNotANumber) {
   EXPECT_EQ(offset(hw), 37);
 }
 
+TEST(CC1101FrequencyOffset, IsWrittenDuringTheSetup) {
+  RadioHardware hw;
+  hw.radio.set_frequency_offset(58000);
+  hw.radio.call();
+  EXPECT_EQ(offset(hw), 37);
+}
+
+TEST(CC1101FrequencyOffset, DoesNotWakeTheRadio) {
+  RadioHardware hw;
+  hw.radio.call();
+  hw.radio.power_down();
+  hw.radio.set_frequency_offset(58000);
+  EXPECT_EQ(hw.state, State::SLEEP);
+  hw.radio.wake_up();
+  EXPECT_EQ(offset(hw), 37);
+}
+
 TEST(CC1101FrequencyOffset, StaysWhenTheFrequencyChanges) {
   RadioHardware hw;
   hw.radio.call();
