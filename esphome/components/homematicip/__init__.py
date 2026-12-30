@@ -67,6 +67,13 @@ BUTTON_PUBLISHER = cg.HubFunction(
 )
 BUTTON_CHANNEL = BUTTON_PUBLISHER.param("channel")
 IS_LONG = BUTTON_PUBLISHER.param("is_long")
+CONTACT_PUBLISHER = cg.HubFunction(
+    "contact",
+    cg.void,
+    [(cg.float_, "rssi")],
+    define="USE_HOMEMATICIP_CONTACT_PUBLISHER",
+)
+RSSI = CONTACT_PUBLISHER.param("rssi")
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
 
 

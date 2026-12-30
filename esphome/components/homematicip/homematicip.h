@@ -60,10 +60,13 @@ struct Status {
 /// The connection to a device. Its entities send commands and get what it reports.
 class Device final {
  public:
-  Device(uint32_t address, uint16_t type, uint8_t channel) : address_(address), type_(type), channel_(channel) {}
+  Device(uint32_t address, uint16_t type, uint8_t channel)
+      : address_(address), type_(type), status_channels_(1 << channel), channel_(channel) {}
 
   uint8_t state_channel() const { return this->channel_; }
   uint8_t command_channel() const { return this->channel_ + 1; }
+  /// Also asks for the values of this channel, as an answer has only those of similar channels.
+  void add_status_channel(uint8_t channel) { this->status_channels_ |= 1 << channel; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
     this->retry_.reset();
@@ -83,13 +86,27 @@ class Device final {
   /// Gets the channel of a pressed button and whether the press was long.
   HUB_PUBLISHER(button, uint8_t, bool)
 #endif
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  /// Gets the strength of each signal from the device, and NAN when it does not reply to a request.
+  HUB_PUBLISHER(contact, float)
+#endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 
  protected:
   friend class HomematicIP;
   bool publish_(std::span<const uint8_t> message, bool is_answer);
-  void request_(Task task) { this->requested_ |= static_cast<uint8_t>(task); }
+  void publish_contact_(float rssi) {
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+    if (this->contact_publisher_ != nullptr)
+      this->contact_publisher_(rssi);
+#endif
+  }
+  void request_(Task task) {
+    if (task == Task::TASK_STATUS)
+      this->unasked_channels_ = this->status_channels_;
+    this->requested_ |= static_cast<uint8_t>(task);
+  }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void request_links_() {
@@ -112,7 +129,9 @@ class Device final {
   uint32_t unverified_at_{0};
   uint32_t press_at_{0};
 #endif
-  const uint16_t type_;  // Of the model, which the device sends when it asks to be paired
+  const uint16_t type_;       // Of the model, which the device sends when it asks to be paired
+  uint16_t status_channels_;  // One bit for each channel
+  uint16_t unasked_channels_{0};
   const uint8_t channel_;
   uint8_t requested_{0};
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
@@ -177,10 +196,10 @@ class HomematicIP final : public Component {
     uint32_t counter{UINT32_MAX};  // The lowest one that it was given to count from
   };
 
-  void receive_(std::span<const uint8_t> packet);
+  void receive_(std::span<const uint8_t> packet, float rssi);
   void receive_pairing_request_(const Frame &frame, uint32_t now);
-  void receive_from_device_(Device &device, Frame &frame, uint32_t now);
-  void handle_message_(Device &device, const Frame &frame, uint32_t now);
+  void receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now);
+  void handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void log_ignored_press_(const Device &device);
 #endif
