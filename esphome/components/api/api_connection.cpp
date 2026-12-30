@@ -277,14 +277,14 @@ bool APIConnection::loop() {
         }
 #endif
         this->fatal_error_with_log_(LOG_STR("Reading failed"), err);
-        // The client closed its side: close gracefully, but a logged-in client that does not acknowledge what is
-        // still in flight within PEER_CLOSE_DRAIN_MS is reset (APIServer::loop())
+        // The client closed its side: close gracefully; a logged-in client's socket is reset if it does not
+        // acknowledge what is still in flight within APIServer::PEER_CLOSE_DRAIN_MS
         if (err == APIError::CONNECTION_CLOSED) {
-          this->flags_.next_close = true;
-#if defined(USE_LWIP_FAST_SELECT) && defined(CONFIG_LWIP_TCPIP_CORE_LOCKING)
-          // Only where Socket::all_sent_acked() can tell; elsewhere the wait would always run out
-          this->start_peer_close_drain_();
+#ifdef USE_API_PEER_CLOSE_DRAIN
+          // Not after a DisconnectRequest in the same read, which keeps its plain close
+          this->flags_.peer_closed = !this->flags_.next_close && this->is_authenticated();
 #endif
+          this->flags_.next_close = true;
         }
         return LOOP_REPORTS_WORK;
       } else {

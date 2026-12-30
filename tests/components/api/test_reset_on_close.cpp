@@ -28,6 +28,23 @@ class ResetOnCloseTest : public ::testing::TestWithParam<ResetCase> {
       ::close(this->peer_fd_);
     global_api_server = nullptr;
   }
+  void close_peer_side_(APIConnection *conn) {
+    ASSERT_EQ(::shutdown(this->peer_fd_, SHUT_WR), 0);
+    for (int i = 0; i < 100 && !conn->is_marked_for_removal(); i++) {
+      conn->loop();
+      ::usleep(1000);
+    }
+  }
+  // Reads what the device sent; then -1 with ECONNRESET for a reset, 0 for a graceful close, -1 with EAGAIN when the
+  // socket is still open (nonblocking)
+  ssize_t read_to_end_(int flags = 0) {
+    char buf[256];
+    ssize_t n;
+    do {
+      n = ::recv(this->peer_fd_, buf, sizeof(buf), flags);
+    } while (n > 0);
+    return n;
+  }
   int peer_fd_{-1};
 };
 
@@ -51,22 +68,13 @@ TEST_P(ResetOnCloseTest, ResetsOnlyAfterLoginOnError) {
       conn->on_disconnect_response();
       break;
     case Drop::DROP_PEER_CLOSED:
-      ASSERT_EQ(::shutdown(this->peer_fd_, SHUT_WR), 0);
-      for (int i = 0; i < 100 && !conn->is_marked_for_removal(); i++) {
-        conn->loop();
-        ::usleep(1000);
-      }
+      this->close_peer_side_(conn);
       break;
   }
   ASSERT_TRUE(conn->is_marked_for_removal());
   APITestPeer::remove(server, 0);
 
-  // Whatever the device sent before closing is read first; then a reset gives ECONNRESET and a graceful close EOF
-  char buf[256];
-  ssize_t n;
-  do {
-    n = ::recv(this->peer_fd_, buf, sizeof(buf), 0);
-  } while (n > 0);
+  const ssize_t n = this->read_to_end_();
   if (param.reset) {
     EXPECT_EQ(n, -1);
     EXPECT_EQ(errno, ECONNRESET);
@@ -75,40 +83,46 @@ TEST_P(ResetOnCloseTest, ResetsOnlyAfterLoginOnError) {
   }
 }
 
-// A logged-in client that closed its side waits for its ACKs, then is reset if they do not come
-TEST_F(ResetOnCloseTest, PeerClosedResetAfterDrainTimeout) {
-  APIServer server;
-  APIConnection *conn = APITestPeer::connect(server, true, false, &this->peer_fd_, true);
-  ASSERT_NE(conn, nullptr);
-  ASSERT_EQ(::shutdown(this->peer_fd_, SHUT_WR), 0);
-  for (int i = 0; i < 100 && !conn->is_marked_for_removal(); i++) {
-    conn->loop();
-    ::usleep(1000);
-  }
-  ASSERT_TRUE(conn->is_marked_for_removal());
-  // Started where ACKs can be checked; the host socket cannot tell, so start it here and the full wait runs
-  APITestPeer::start_peer_close_drain(*conn);
-  const uint32_t closed_at = App.get_loop_component_start_time();
-  EXPECT_TRUE(conn->peer_close_draining(closed_at + APIConnection::PEER_CLOSE_DRAIN_MS - 1));
-  EXPECT_FALSE(conn->peer_close_draining(closed_at + APIConnection::PEER_CLOSE_DRAIN_MS));
-  APITestPeer::remove(server, 0);
-
-  char buf[256];
-  ssize_t n;
-  do {
-    n = ::recv(this->peer_fd_, buf, sizeof(buf), 0);
-  } while (n > 0);
-  EXPECT_EQ(n, -1);
-  EXPECT_EQ(errno, ECONNRESET);
-}
-
 INSTANTIATE_TEST_SUITE_P(Drops, ResetOnCloseTest,
                          ::testing::Values(ResetCase{"FatalErrorAfterLogin", true, Drop::DROP_FATAL_ERROR, true},
                                            ResetCase{"FatalErrorBeforeLogin", false, Drop::DROP_FATAL_ERROR, false},
                                            ResetCase{"DisconnectRequest", true, Drop::DROP_DISCONNECT_REQUEST, false},
                                            ResetCase{"DisconnectResponse", true, Drop::DROP_DISCONNECT_RESPONSE, false},
-                                           ResetCase{"PeerClosed", true, Drop::DROP_PEER_CLOSED, false}),
+                                           ResetCase{"PeerClosedBeforeLogin", false, Drop::DROP_PEER_CLOSED, false}),
                          [](const ::testing::TestParamInfo<ResetCase> &info) { return info.param.name; });
+
+// A logged-in client that closed first is removed at once; its socket waits for ACKs, then is reset. The host socket
+// cannot tell whether its data was acknowledged, so the full wait runs.
+TEST_F(ResetOnCloseTest, PeerClosedSocketIsResetAfterTheDrain) {
+  APIServer server;
+  APIConnection *conn = APITestPeer::connect(server, true, false, &this->peer_fd_, true);
+  ASSERT_NE(conn, nullptr);
+  this->close_peer_side_(conn);
+  ASSERT_TRUE(conn->is_marked_for_removal());
+  const uint32_t removed_at = App.get_loop_component_start_time();
+  APITestPeer::remove(server, 0);
+  EXPECT_EQ(server.active_clients().begin(), server.active_clients().end());  // the slot is free while it drains
+
+  EXPECT_TRUE(APITestPeer::drain(server, removed_at + APITestPeer::PEER_CLOSE_DRAIN_MS - 1));
+  EXPECT_EQ(this->read_to_end_(MSG_DONTWAIT), -1);
+  EXPECT_EQ(errno, EAGAIN);
+
+  EXPECT_FALSE(APITestPeer::drain(server, removed_at + APITestPeer::PEER_CLOSE_DRAIN_MS));
+  EXPECT_EQ(this->read_to_end_(), -1);
+  EXPECT_EQ(errno, ECONNRESET);
+}
+
+// Shutdown and a lost network reset a draining socket at once
+TEST_F(ResetOnCloseTest, ResetAllEndsTheDrain) {
+  APIServer server;
+  APIConnection *conn = APITestPeer::connect(server, true, false, &this->peer_fd_, true);
+  ASSERT_NE(conn, nullptr);
+  this->close_peer_side_(conn);
+  APITestPeer::remove(server, 0);
+  EXPECT_FALSE(APITestPeer::drain(server, App.get_loop_component_start_time(), true));
+  EXPECT_EQ(this->read_to_end_(), -1);
+  EXPECT_EQ(errno, ECONNRESET);
+}
 
 }  // namespace esphome::api::testing
 #endif  // USE_HOST

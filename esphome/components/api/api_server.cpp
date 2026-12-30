@@ -217,6 +217,9 @@ void APIServer::loop() {
 #endif
 
   const bool connected = network::is_connected();
+#ifdef USE_API_PEER_CLOSE_DRAIN
+  did_work |= this->drain_closed_sockets_(App.get_loop_component_start_time(), !connected);
+#endif
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   if (connected && !noise::has_spare_ephemeral()) {
     this->refill_spare_ephemeral_();
@@ -273,13 +276,11 @@ void APIServer::loop() {
     }
     // Handle disconnection promptly - close socket to free LWIP PCB
     // resources and prevent retransmit crashes on ESP8266.
-    if (client->flags_.remove &&
-        (this->shutting_down_ || !client->peer_close_draining(App.get_loop_component_start_time()))) {
+    if (client->flags_.remove) {
       // Rare case: handle disconnection (don't increment - swapped element needs processing)
       this->remove_client_(client_index);
       did_work = true;
     } else {
-      did_work |= client->flags_.remove;  // keeps the loop on while a closed client drains
       client_index++;
     }
   }
@@ -371,7 +372,11 @@ void APIServer::remove_client_(uint8_t client_index) {
   // Close socket now (was deferred from on_fatal_error to allow getpeername)
   // A client dropped on an error after login is reset, which frees its unsent and unacknowledged data at once; a FIN
   // would keep it waiting for ACKs that may never come. Before login a plain close keeps a refusal's reason readable.
-  client->helper_->close(was_authenticated && !client->flags_.next_close);
+#ifdef USE_API_PEER_CLOSE_DRAIN
+  if (!client->flags_.peer_closed || this->shutting_down_ || client->helper_->all_sent_acked() ||
+      !this->hold_for_drain_(*client->helper_))
+#endif
+    client->helper_->close(was_authenticated && !client->flags_.next_close);
 
   // Swap-and-reset: move the removed client to the trailing slot and null it out so slots
   // [api_connection_count_, N) remain nullptr.
@@ -903,7 +908,41 @@ void APIServer::on_shutdown() {
 
   for (auto &c : this->active_clients())
     c->send_shutdown_disconnect_();
+#ifdef USE_API_PEER_CLOSE_DRAIN
+  this->drain_closed_sockets_(App.get_loop_component_start_time(), true);
+#endif
 }
+
+#ifdef USE_API_PEER_CLOSE_DRAIN
+bool APIServer::hold_for_drain_(APIFrameHelper &helper) {
+  for (auto &slot : this->draining_) {
+    if (slot.socket == nullptr) {
+      slot.socket = helper.release_socket();
+      slot.since = App.get_loop_component_start_time();
+      return true;
+    }
+  }
+  return false;
+}
+
+bool APIServer::drain_closed_sockets_(uint32_t now, bool reset_all) {
+  bool pending = false;
+  for (auto &slot : this->draining_) {
+    if (slot.socket == nullptr)
+      continue;
+    if (reset_all || now - slot.since >= PEER_CLOSE_DRAIN_MS) {
+      slot.socket->abort();
+    } else if (slot.socket->all_sent_acked()) {
+      slot.socket->close();
+    } else {
+      pending = true;
+      continue;
+    }
+    slot.socket.reset();
+  }
+  return pending;
+}
+#endif
 
 bool APIServer::teardown() {
   // If network is disconnected, no point trying to flush buffers
