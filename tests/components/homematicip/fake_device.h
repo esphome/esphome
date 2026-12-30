@@ -424,6 +424,7 @@ template<size_t N> bool publish(const Status &status) {
 }
 
 static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
+static constexpr uint16_t BOSCH_SMART_PLUG = 273;
 
 constexpr uint32_t decode_duration(uint16_t value) { return (value >> 5) * 100 << (value & 0x1F); }
 
@@ -431,9 +432,15 @@ constexpr uint32_t decode_duration(uint16_t value) { return (value >> 5) * 100 <
 struct FakeSwitch : public FakeDevice {
   explicit FakeSwitch(Radio &radio) : FakeDevice(radio, BOSCH_LIGHT_CONTROL) {}
   uint8_t state() const { return !this->relay ? 0 : this->off_at != 0 ? 0xC2 : 0x42; }
-  Bytes status() override { return {0x02, 0x80, 8, 3, this->state(), 4, this->state(), 5, 0, 6, 0}; }
+  uint8_t command_channel() const { return this->state_channel + 1; }
+  Bytes status() override {
+    const uint8_t first = this->state_channel;
+    const uint8_t state = this->state();
+    return {0x02, 0x80, 8, first, state, uint8_t(first + 1), state, uint8_t(first + 2), 0, uint8_t(first + 3), 0};
+  }
   Bytes command(const Bytes &command) override {
-    EXPECT_TRUE(command == (Bytes{2, 4, 0}) || command == (Bytes{2, 4, 200}) || command.size() == 7);
+    const uint8_t channel = this->command_channel();
+    EXPECT_TRUE(command == (Bytes{2, channel, 0}) || command == (Bytes{2, channel, 200}) || command.size() == 7);
     this->last_command = command;
     if (this->ignored > 0) {
       this->ignored--;
@@ -446,7 +453,7 @@ struct FakeSwitch : public FakeDevice {
       this->hidden--;
       return {0x01, 0x80, 5, 8, 0};
     }
-    return {0x01, 0x80, 4, 8, this->state()};
+    return {0x01, 0x80, this->command_channel(), 8, this->state()};
   }
   void act(uint32_t now) override {
     if (this->off_at != 0 && now >= this->off_at) {

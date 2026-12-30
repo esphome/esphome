@@ -10,6 +10,7 @@ namespace {
 
 constexpr bssid_t BSSID_A = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0A};
 constexpr bssid_t BSSID_B = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0B};
+constexpr bssid_t BSSID_C = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0C};
 
 class WiFiRoamingBase : public ::testing::Test {
  protected:
@@ -60,6 +61,69 @@ TEST_P(WiFiRoamingTest, RoamCheckScansOnlyWhenTheBssidIsNotPinned) {
 
 INSTANTIATE_TEST_SUITE_P(Pinned, WiFiRoamingTest, ::testing::Bool(),
                          [](const ::testing::TestParamInfo<bool> &info) { return info.param ? "Pinned" : "Unpinned"; });
+
+TEST_F(WiFiRoamingBase, NetworkListScanKeepsTheConnectionAndTheResults) {
+  this->connect_(false);
+  const int connects = host_hooks.connects;
+  // The stronger access point must not cause a roam
+  host_hooks.rssi = -80;
+  host_hooks.events_processed = true;
+  host_hooks.scan_results = {make_result("home", BSSID_A, -80), make_result("home", BSSID_B, -40),
+                             make_result("other", BSSID_C, -60)};
+
+  ASSERT_TRUE(this->wifi_.start_network_list_scan());
+  EXPECT_FALSE(this->wifi_.is_network_list_ready());
+  const int scans = host_hooks.scans;
+  EXPECT_TRUE(this->wifi_.start_network_list_scan());
+  EXPECT_EQ(host_hooks.scans, scans);
+  this->wifi_.loop();
+
+  EXPECT_TRUE(this->wifi_.is_network_list_ready());
+  EXPECT_TRUE(this->wifi_.is_connected());
+  EXPECT_EQ(host_hooks.connects, connects);
+  EXPECT_EQ(this->wifi_.get_scan_result().size(), 3u);  // also the network that is not configured
+
+  this->wifi_.end_network_list_scan();
+  EXPECT_FALSE(this->wifi_.is_network_list_ready());
+  EXPECT_TRUE(this->wifi_.get_scan_result().empty());
+}
+
+TEST_F(WiFiRoamingBase, NetworkListScanNeedsAConnectionAndADriverThatStarts) {
+  EXPECT_FALSE(this->wifi_.start_network_list_scan());
+  this->connect_(false);
+  host_hooks.scan_start_ok = false;
+  EXPECT_FALSE(this->wifi_.start_network_list_scan());
+  EXPECT_FALSE(this->wifi_.is_roaming_scan_active());
+}
+
+TEST_F(WiFiRoamingBase, DisablingEndsTheNetworkListScan) {
+  this->connect_(false);
+  host_hooks.scan_finishes = false;
+  ASSERT_TRUE(this->wifi_.start_network_list_scan());
+
+  this->wifi_.disable();
+
+  EXPECT_TRUE(this->wifi_.is_network_list_ready());
+  this->wifi_.end_network_list_scan();
+  EXPECT_FALSE(this->wifi_.start_network_list_scan());
+}
+
+TEST_F(WiFiRoamingBase, LostConnectionEndsTheNetworkListScanAndKeepsTheReconnectResults) {
+  this->connect_(false);
+  this->wifi_.set_reboot_timeout(0);
+  host_hooks.scan_finishes = false;
+  ASSERT_TRUE(this->wifi_.start_network_list_scan());
+
+  host_hooks.scan_finishes = true;  // the scan of the reconnect
+  host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
+  host_hooks.events_processed = true;
+  this->wifi_.loop();
+
+  EXPECT_FALSE(this->wifi_.is_connected());
+  EXPECT_TRUE(this->wifi_.is_network_list_ready());
+  this->wifi_.end_network_list_scan();
+  EXPECT_FALSE(this->wifi_.get_scan_result().empty());
+}
 
 class WiFiRoamScanFilterTest : public WiFiRoamingBase, public ::testing::WithParamInterface<bool> {};
 
