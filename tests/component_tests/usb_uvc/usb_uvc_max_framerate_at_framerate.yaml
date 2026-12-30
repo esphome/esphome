@@ -1,0 +1,16 @@
+esphome:
+  name: test
+
+esp32:
+  variant: esp32s3
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+
+usb_host:
+
+usb_uvc:
+  name: USB Camera
+  max_framerate: 15 fps

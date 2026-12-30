@@ -29,6 +29,7 @@ extern "C" {
 #include <freertos/FreeRTOSConfig.h>
 #include <freertos/task.h>
 
+#include <atomic>
 #include <cstring>
 
 #ifdef USE_ARDUINO
@@ -56,8 +57,15 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
-// Scan results stop here, about to overflow, so scan complete, connection and GATT events still fit
-static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
+// Advertisements and notifications arrive unasked and stop here, so the last slots keep room for state changes and
+// replies; losing one of those (a scan stop, a link open or close) leaves the scanner or a client stuck until reboot.
+// The reserve grows with the number of GATT clients (queue_reserve() in __init__.py); one more slot is for the
+// event being handled, which keeps its pool entry until its callbacks return.
+static constexpr uint8_t BULK_EVENT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 2 - ESPHOME_ESP32_BLE_QUEUE_RESERVE;
+#ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
+static_assert(BULK_EVENT_QUEUE_LIMIT > ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD,
+              "scan wake must fire below the bulk limit");
+#endif
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
 // The controller ends its terminate procedure after 6 connection events without an acknowledgement and reports
@@ -69,10 +77,16 @@ static constexpr uint8_t SCAN_RESULT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 1 - 4;
 static constexpr size_t TERMINATE_MAX_EVT_SLOT = 0x7dc / sizeof(void *);
 static constexpr uint8_t TERMINATE_MAX_EVT = 5;  // the controller gives up once its count exceeds this
 
+// Set while esp_bluedroid_disable() runs. The radio is going off, so a terminate whose acknowledgement was lost ends
+// after the controller's 6 events again; waiting for the supervision timeout runs out Bluedroid's disable timers.
+// uint8_t: atomic<bool> loads are out of line on Xtensa.
+static std::atomic<uint8_t> s_terminate_patch_paused{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 static uint8_t IRAM_ATTR terminate_until_acked(uint8_t link_id, uint8_t acked) {
   // Per link: [2] terminate in progress, [3] connection events without an acknowledgement.
   uint8_t *info = r_lld_con_cntl_pkt_info_get() + link_id * 4;
-  if (!acked && info[2] != 0 && info[3] >= TERMINATE_MAX_EVT)
+  if (s_terminate_patch_paused.load(std::memory_order_relaxed) == 0 && !acked && info[2] != 0 &&
+      info[3] >= TERMINATE_MAX_EVT)
     info[3] = TERMINATE_MAX_EVT - 1;
   return r_lld_con_terminate_max_evt_update(link_id, acked);
 }
@@ -127,8 +141,9 @@ static void patch_terminate_until_acked() {
 // over the hosted HCI transport.
 static constexpr uint32_t HOSTED_BT_WDT_TIMEOUT_MS = 60000;
 #else
-// With a link still open, esp_bluedroid_disable() blocks for 5 s while Bluedroid waits for it to close, then up
-// to 1.5 s more after it forces the link down; the default task watchdog is 5 s.
+// With a link still open, esp_bluedroid_disable() takes about 1 s with the bluedroid_dm_disable.c wraps, also when
+// the peer is out of range. Without them (PlatformIO) it blocks 5 s, then up to 1.5 s more after it forces the link
+// down. The default task watchdog is 5 s, too short for that.
 static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 #endif
 
@@ -166,6 +181,14 @@ void ESP32BLE::setup() {
     this->mark_failed();
     return;
   }
+
+#if defined(USE_ESP32_VARIANT_ESP32) && !defined(CONFIG_BT_CONTROLLER_DISABLED)
+  // Frees the 15 KB reserved for Bluetooth Classic; ESP-IDF refuses once the controller is initialized
+  esp_err_t err = esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Releasing Bluetooth Classic memory failed: %s", esp_err_to_name(err));
+  }
+#endif
 
   this->state_ = BLE_COMPONENT_STATE_DISABLED;
 #ifdef USE_ESP32_BLE_SWITCH
@@ -351,8 +374,6 @@ bool ESP32BLE::ble_setup_() {
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
   patch_terminate_until_acked();
 #endif
-
-  esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
 #else
   if (esp_hosted_connect_to_slave() != ESP_OK) {  // NOLINT
     ESP_LOGE(TAG, "Co-processor transport failed; BLE disabled");
@@ -482,7 +503,13 @@ bool ESP32BLE::ble_dismantle_() {
 #else
   watchdog::WatchdogManager wdt(DISMANTLE_WDT_TIMEOUT_MS);
 #endif
+#ifdef USE_ESP32_BLE_TERMINATE_PATCH
+  s_terminate_patch_paused.store(1, std::memory_order_relaxed);
+#endif
   esp_err_t err = esp_bluedroid_disable();
+#ifdef USE_ESP32_BLE_TERMINATE_PATCH
+  s_terminate_patch_paused.store(0, std::memory_order_relaxed);
+#endif
   if (err != ESP_OK) {
     // ESP_ERR_INVALID_STATE means Bluedroid is already disabled, which is fine
     if (err != ESP_ERR_INVALID_STATE) {
@@ -751,6 +778,15 @@ void load_ble_event(BLEEventWords *event, esp_gatts_cb_event_t e, esp_gatt_if_t 
 
 void ESP32BLE::count_dropped_event() { global_ble->ble_events_.increment_dropped_count(); }
 
+bool ESP32BLE::bulk_event_dropped(size_t queued) {
+  if (queued < BULK_EVENT_QUEUE_LIMIT)
+    return false;
+  ESP32BLE::count_dropped_event();
+  // The queue is near full: make sure a sleeping loop drains it
+  App.wake_loop_threadsafe();
+  return true;
+}
+
 template<typename... Args> void enqueue_ble_event(Args... args) {
   // Allocate an event from the pool
   PooledBLEEvent *event = global_ble->ble_event_pool_.allocate();
@@ -789,10 +825,8 @@ void ESP32BLE::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_pa
         return;
       }
       const size_t queued = global_ble->ble_events_.size();
-      if (queued >= SCAN_RESULT_QUEUE_LIMIT) {
-        ESP32BLE::count_dropped_event();
+      if (bulk_event_dropped(queued))
         return;
-      }
       enqueue_ble_event(event, param);
 #ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
       // A consumer's batch is full: wake the loop instead of waiting out its sleep
@@ -883,8 +917,12 @@ void ESP32BLE::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gat
 #ifdef USE_ESP32_BLE_CLIENT
 void ESP32BLE::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                    esp_ble_gattc_cb_param_t *param) {
-  if (event == ESP_GATTC_DISCONNECT_EVT)
+  if (event == ESP_GATTC_DISCONNECT_EVT) {
     global_ble->forget_conn_param_failure_(param->disconnect.remote_bda);
+  } else if (event == ESP_GATTC_NOTIFY_EVT && bulk_event_dropped(global_ble->ble_events_.size())) {
+    // Indications too: Bluedroid confirms them before this callback, so a slow loop never holds the peer back
+    return;
+  }
   enqueue_ble_event(event, gattc_if, param);
   // Wake up main loop to process GATT event immediately
   App.wake_loop_threadsafe();

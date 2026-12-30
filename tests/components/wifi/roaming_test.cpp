@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "esphome/components/wifi/wifi_component.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "host_hooks.h"
 
@@ -30,6 +31,15 @@ class WiFiRoamingBase : public ::testing::Test {
     ASSERT_TRUE(this->wifi_.is_connected());
   }
 
+  /// Joins "home" with a second network configured, then starts the roaming scan that only looks for "home".
+  void start_filtered_roam_scan_(bool finishes = true) {
+    this->wifi_.add_sta(make_ap("guest"));
+    this->connect_(false);
+    host_hooks.scan_finishes = finishes;
+    this->wifi_.force_roam_check();
+    ASSERT_EQ(host_hooks.scan_filter, "home");
+  }
+
   WiFiComponent *previous_global_{global_wifi_component};
   WiFiComponent wifi_;
 };
@@ -50,6 +60,66 @@ TEST_P(WiFiRoamingTest, RoamCheckScansOnlyWhenTheBssidIsNotPinned) {
 
 INSTANTIATE_TEST_SUITE_P(Pinned, WiFiRoamingTest, ::testing::Bool(),
                          [](const ::testing::TestParamInfo<bool> &info) { return info.param ? "Pinned" : "Unpinned"; });
+
+class WiFiRoamScanFilterTest : public WiFiRoamingBase, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(WiFiRoamScanFilterTest, FiltersByTheCurrentNetwork) {
+  const bool keep_scan_results = GetParam();
+  this->wifi_.add_sta(make_ap("guest"));
+  this->wifi_.set_keep_scan_results(keep_scan_results);
+  this->connect_(false);
+  // Any configured network could have been joined
+  EXPECT_EQ(host_hooks.scan_filter, "");
+
+  this->wifi_.force_roam_check();
+
+  ASSERT_TRUE(this->wifi_.is_roaming_scan_active());
+  EXPECT_EQ(host_hooks.scan_filter, keep_scan_results ? "" : "home");
+}
+
+INSTANTIATE_TEST_SUITE_P(KeepScanResults, WiFiRoamScanFilterTest, ::testing::Bool());
+
+TEST_F(WiFiRoamingBase, LeftoverRoamScanIsNotUsedToConnect) {
+  this->start_filtered_roam_scan_();
+
+  // The connection drops and the driver refuses the connect scan, so the roaming results are still pending
+  host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
+  host_hooks.scan_start_ok = false;
+  this->wifi_.retry_connect();
+  host_hooks.scan_start_ok = true;
+  const int scans = host_hooks.scans;
+  const int connects = host_hooks.connects;
+  this->wifi_.check_scanning_finished(millis());
+
+  EXPECT_EQ(host_hooks.scans, scans + 1);
+  EXPECT_EQ(host_hooks.scan_filter, "");
+  EXPECT_EQ(host_hooks.connects, connects);
+}
+
+TEST_F(WiFiRoamingBase, LateRoamResultsAreDroppedWhileTheDriverRefusesScans) {
+  this->start_filtered_roam_scan_(false);
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::IDLE;
+  host_hooks.scan_start_ok = false;
+  this->wifi_.retry_connect();
+  const int scans = host_hooks.scans;
+  host_hooks.scan_done_event = true;
+  LoopBlockingGuard clock{nullptr, nullptr, millis()};
+  this->wifi_.loop();
+
+  // Kept results would mark "home" as visible, and the hidden retry would skip it
+  EXPECT_EQ(host_hooks.scans, scans + 1);
+  EXPECT_TRUE(this->wifi_.get_scan_result().empty());
+}
+
+TEST_F(WiFiRoamingBase, ConnectScanEndsTheRoam) {
+  this->start_filtered_roam_scan_();
+
+  this->wifi_.start_scanning();
+
+  EXPECT_FALSE(this->wifi_.is_roaming_scan_active());
+  EXPECT_EQ(host_hooks.scan_filter, "");
+}
 
 struct RoamCase {
   const char *name;

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <atomic>
+#include <memory>
+
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
@@ -62,6 +65,19 @@ class CameraImage {
   virtual ~CameraImage() {}
 };
 
+/// A camera image that records which requesters asked for it.
+class RequestedImage : public CameraImage {
+ public:
+  bool was_requested_by(CameraRequester requester) const override {
+    return (this->requesters_ & (1U << requester)) != 0;
+  }
+
+ protected:
+  RequestedImage() = default;
+  explicit RequestedImage(uint8_t requesters) : requesters_(requesters) {}
+  uint8_t requesters_{0};
+};
+
 /** Abstract image reader base class.
  *  Keeps track of the data offset of the camera image and
  *  how many bytes are remaining to read. When the image
@@ -76,6 +92,20 @@ class CameraImageReader {
   virtual void consume_data(size_t consumed) = 0;
   virtual void return_image() = 0;
   virtual ~CameraImageReader() {}
+};
+
+/// Reads an image whose data is one buffer.
+class SharedImageReader final : public CameraImageReader {
+ public:
+  void set_image(std::shared_ptr<CameraImage> image) override;
+  size_t available() const override;
+  uint8_t *peek_data_buffer() override;
+  void consume_data(size_t consumed) override;
+  void return_image() override;
+
+ protected:
+  std::shared_ptr<CameraImage> image_;
+  size_t offset_{0};
 };
 
 /// Specification of a captured camera image.
@@ -133,6 +163,61 @@ class Camera : public EntityBase, public Component {
  protected:
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
   static Camera *global_camera;
+};
+
+/** A camera that keeps the listeners and who asked for images.
+ *  request_image() and start_stream() may be called from other tasks; they wake the main loop. The listeners hear of
+ *  a stream starting or stopping on the main loop.
+ */
+class RequestTrackingCamera : public Camera {
+ public:
+  void add_listener(CameraListener *listener) override;
+  CameraImageReader *create_image_reader() override { return new SharedImageReader(); }  // NOLINT
+  void request_image(CameraRequester requester) override;
+  void start_stream(CameraRequester requester) override;
+  void stop_stream(CameraRequester requester) override;
+
+ protected:
+  /// @param idle_update_interval How often to ask for an image while nobody does, in ms; 0 for never.
+  explicit RequestTrackingCamera(uint32_t idle_update_interval) : idle_update_interval_(idle_update_interval) {}
+  /// Call from setup(): starts the idle requests.
+  void setup_idle_requests_();
+  bool has_requested_image_() const { return this->single_requesters_ != 0 || this->stream_requesters_ != 0; }
+  void publish_image_(const std::shared_ptr<CameraImage> &image) {
+    for (uint8_t i = 0; i < this->listener_count_; i++)
+      this->listeners_[i]->on_camera_image(image);
+  }
+  /// Called on the main loop after the listeners heard that a stream started or stopped.
+  virtual void on_stream_change(bool started) {}
+
+  /// Main loop: records who the frame about to be asked for is for.
+  void take_requests_() {
+    this->pending_single_requesters_ = this->single_requesters_.exchange(0);
+    this->pending_requesters_ = this->pending_single_requesters_ | this->stream_requesters_.load();
+  }
+  /// Main loop: the frame asked for arrived; returns who it is for.
+  uint8_t complete_request_() {
+    const uint8_t requesters = this->pending_requesters_;
+    this->pending_requesters_ = 0;
+    this->pending_single_requesters_ = 0;
+    return requesters;
+  }
+  /// Main loop: the frame asked for will not come. The single images go to the next frame, also for a requester
+  /// that streams too; streams ask again by themselves.
+  void cancel_request_() {
+    this->single_requesters_ |= this->pending_single_requesters_;
+    this->pending_requesters_ = 0;
+    this->pending_single_requesters_ = 0;
+  }
+
+  CameraListener **listeners_{nullptr};
+  uint32_t idle_update_interval_;
+  std::atomic<uint8_t> single_requesters_{0};
+  std::atomic<uint8_t> stream_requesters_{0};
+  uint8_t listener_count_{0};
+  /// Who the frame asked for is for, and which of them asked for a single image
+  uint8_t pending_requesters_{0};
+  uint8_t pending_single_requesters_{0};
 };
 
 }  // namespace esphome::camera

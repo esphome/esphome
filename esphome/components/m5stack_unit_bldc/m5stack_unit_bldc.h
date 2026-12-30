@@ -64,8 +64,7 @@ class M5StackUnitBldc : public i2c::I2CDevice, public PollingComponent {
   }
 
 #ifdef USE_SENSOR
-  SUB_SENSOR(rpm)
-  SUB_SENSOR(frequency)
+  SUB_SENSORS((rpm, "RPM"), (frequency, "Frequency"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(status)
