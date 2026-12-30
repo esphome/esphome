@@ -536,6 +536,13 @@ def _model_config_to_manifest_data(model_config):
     return _load_model_data(file)
 
 
+def _set_class_and_interval(model: cg.MockObj, model_parameters: ConfigType) -> None:
+    if (output_index := model_parameters.get(CONF_OUTPUT_INDEX)) is not None:
+        cg.add(model.set_output_index(output_index))
+    if (interval := model_parameters.get(CONF_INFERENCE_INTERVAL)) is not None:
+        cg.add(model.set_inference_interval(interval))
+
+
 def _validate_playback_model(config: ConfigType) -> ConfigType:
     if not (rejection := config.get(CONF_PLAYBACK_REJECTION)):
         return config
@@ -707,10 +714,7 @@ async def to_code(config):
                 model_parameters[CONF_INTERNAL],
             )
 
-            if (output_index := model_parameters.get(CONF_OUTPUT_INDEX)) is not None:
-                cg.add(wake_word_model.set_output_index(output_index))
-            if (interval := model_parameters.get(CONF_INFERENCE_INTERVAL)) is not None:
-                cg.add(wake_word_model.set_inference_interval(interval))
+            _set_class_and_interval(wake_word_model, model_parameters)
 
             for lang in manifest[KEY_TRAINED_LANGUAGES]:
                 cg.add(wake_word_model.add_trained_language(lang))
@@ -727,6 +731,8 @@ async def to_code(config):
                     True,
                     True,
                 )
+                # The reference must score the same class over the same windows as its target
+                _set_class_and_interval(reference, model_parameters)
                 cg.add(
                     var.set_playback_rejection(
                         playback_mic,

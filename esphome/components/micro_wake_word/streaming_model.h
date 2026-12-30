@@ -183,6 +183,9 @@ class WakeWordModel final : public StreamingModel {
       this->unload_model();
     this->reset_probabilities();
     this->current_stride_step_ = 0;
+    // A windowed model must not score slices from before the pause
+    this->window_slices_ = 0;
+    this->slices_since_inference_ = 0;
     this->unprocessed_probability_status_ = false;
   }
   bool playback_detected() {
