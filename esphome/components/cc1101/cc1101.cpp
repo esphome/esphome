@@ -831,22 +831,26 @@ void CC1101Component::set_dc_blocking_filter(bool value) {
   }
 }
 
+// Writes the registers first to last, which the synthesizer takes only while it is off. While asleep the writes wait
+// for wake_up() and the radio stays asleep.
+void CC1101Component::write_tuner_(Register first, Register last) {
+  if (!this->initialized_)
+    return;
+  const bool awake = !this->sleeping_;
+  if (awake)
+    this->enter_idle_();
+  for (auto reg = static_cast<uint8_t>(first); reg <= static_cast<uint8_t>(last); reg++)
+    this->write_(static_cast<Register>(reg));
+  if (awake)
+    this->enter_rx_();
+}
+
 void CC1101Component::set_frequency(float value) {
   int32_t freq = static_cast<int32_t>(value * (1 << 16) / XTAL_FREQUENCY);
   this->state_.FREQ2 = static_cast<uint8_t>(freq >> 16);
   this->state_.FREQ1 = static_cast<uint8_t>(freq >> 8);
   this->state_.FREQ0 = static_cast<uint8_t>(freq);
-  if (this->initialized_) {
-    // While asleep the writes wait for wake_up() and the radio stays asleep
-    const bool awake = !this->sleeping_;
-    if (awake)
-      this->enter_idle_();
-    this->write_(Register::FREQ2);
-    this->write_(Register::FREQ1);
-    this->write_(Register::FREQ0);
-    if (awake)
-      this->enter_rx_();
-  }
+  this->write_tuner_(Register::FREQ2, Register::FREQ0);
 }
 
 void CC1101Component::set_frequency_offset(float value) {
@@ -856,14 +860,7 @@ void CC1101Component::set_frequency_offset(float value) {
   }
   const float steps = std::clamp<float>(value / FREQ_OFFSET_STEP_HZ, INT8_MIN, INT8_MAX);
   this->state_.FSCTRL0 = static_cast<uint8_t>(std::lround(steps));
-  if (this->initialized_) {
-    const bool awake = !this->sleeping_;
-    if (awake)
-      this->enter_idle_();
-    this->write_(Register::FSCTRL0);
-    if (awake)
-      this->enter_rx_();
-  }
+  this->write_tuner_(Register::FSCTRL0, Register::FSCTRL0);
 }
 
 void CC1101Component::set_if_frequency(float value) {
@@ -886,14 +883,7 @@ void CC1101Component::set_filter_bandwidth(float value) {
 
 void CC1101Component::set_channel(uint8_t value) {
   this->state_.CHANNR = value;
-  if (this->initialized_) {
-    const bool awake = !this->sleeping_;
-    if (awake)
-      this->enter_idle_();
-    this->write_(Register::CHANNR);
-    if (awake)
-      this->enter_rx_();
-  }
+  this->write_tuner_(Register::CHANNR, Register::CHANNR);
 }
 
 void CC1101Component::set_channel_spacing(float value) {
