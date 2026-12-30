@@ -26,6 +26,7 @@ namespace esphome {
 // inlined in components/libretiny/hal.h.
 
 void arch_init() {
+  esphome_main_task_handle = xTaskGetCurrentTaskHandle();
   libretiny::setup_preferences();
   lt_wdt_enable(libretiny::WDT_TIMEOUT_MS);
 #ifdef USE_LIBRETINY_CRASH_HANDLER_VECTOR_PATCH

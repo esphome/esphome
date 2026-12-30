@@ -92,7 +92,7 @@ __attribute__((always_inline)) inline bool in_isr_context() {
 #endif
 }
 
-/// Before setup() stores the handle every task counts as background; the wake is a no-op until then.
+/// arch_init() stores the handle before any component's setup(). Until then every task counts as background.
 __attribute__((always_inline)) inline bool is_main_loop_thread() {
   return xTaskGetCurrentTaskHandle() == esphome_main_task_handle;
 }

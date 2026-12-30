@@ -136,6 +136,11 @@ dependencies:
     version: "1.5.1"
     rules:
       - if: "target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]"
+  # Keep in sync with esphome/components/usb_uvc/__init__.py
+  espressif/usb_host_uvc:
+    version: "2.6.1"
+    rules:
+      - if: "target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]"
   # For clang-tidy's headers only: uart_ssh builds wolfSSL 5.9.6 and wolfSSH 1.6.0 from their git
   # tags (esphome/components/uart_ssh/__init__.py), and these are the newest on the registry.
   # uart_ssh is ESP-IDF only: wolfSSL's settings stop an Arduino build

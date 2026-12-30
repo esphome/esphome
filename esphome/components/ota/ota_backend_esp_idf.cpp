@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
+#include <cinttypes>
 #include <esp_idf_version.h>
 #include <esp_ota_ops.h>
 #include <sdkconfig.h>
@@ -55,13 +56,33 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
   // If we're starting an OTA, the current boot is good enough - mark it valid
   // to prevent rollback and allow the OTA to proceed even if the safe mode
   // timer hasn't expired yet.
-  esp_ota_mark_app_valid_cancel_rollback();
+  if (!partitions_unloaded()) {
+    esp_ota_mark_app_valid_cancel_rollback();
+  }
 #endif
 
+#ifdef USE_OTA_PARTITIONS
+  // Not nullptr, see get_running_app_partition()
+  const esp_partition_t *running = get_running_app_partition();
+  if (running == nullptr) {
+    ESP_LOGE(TAG, "Running app partition not found");
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+  this->partition_ = esp_ota_get_next_update_partition(running);
+  if (this->partition_ == nullptr) {
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+  if (ranges_overlap(this->partition_->address, this->partition_->size, running->address, running->size)) {
+    ESP_LOGE(TAG, "Update partition at 0x%" PRIX32 " overlaps the running app at 0x%" PRIX32, this->partition_->address,
+             running->address);
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+#else
   this->partition_ = esp_ota_get_next_update_partition(nullptr);
   if (this->partition_ == nullptr) {
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
+#endif
 
   // esp_ota_resume() plus erase_ahead_() replaces esp_ota_begin()'s blocking full erase.
   // Size check replaces the one that erase performed (0 = unknown size,

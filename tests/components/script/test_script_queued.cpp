@@ -86,4 +86,68 @@ TEST_F(QueuedScriptIntTest, QueuedRunsGetTheirArgumentsInOrder) {
   EXPECT_EQ(this->hold_.runs, (std::vector<std::tuple<int>>{{1}, {2}, {3}, {4}}));
 }
 
+// Counts copies; a move is free, like a std::string parameter
+struct CopyCounter {
+  static inline int copies = 0;
+  CopyCounter() = default;
+  CopyCounter(const CopyCounter & /*other*/) { copies++; }
+  CopyCounter(CopyCounter &&) noexcept = default;
+  CopyCounter &operator=(const CopyCounter &) = default;
+  CopyCounter &operator=(CopyCounter &&) noexcept = default;
+  ~CopyCounter() = default;
+};
+
+template<typename T> class CountHoldAction : public Action<T> {
+ public:
+  void play_complex(const T & /*x*/) override {
+    this->num_running_++;
+    this->runs++;
+  }
+  void release() {
+    CopyCounter arg;
+    this->play_next_(arg);
+  }
+  int runs{0};
+
+ protected:
+  void play(const T & /*x*/) override {}
+};
+
+TEST(QueuedScriptCopyTest, QueuedArgumentIsMovedNotCopied) {
+  QueueingScript<CopyCounter> script;
+  script.set_max_runs(2);
+  Automation<CopyCounter> automation{&script};
+  CountHoldAction<CopyCounter> hold;
+  automation.add_action(&hold);
+
+  CopyCounter::copies = 0;
+  script.execute(CopyCounter{});
+  script.execute(CopyCounter{});  // queued
+  hold.release();
+  script.loop();
+
+  EXPECT_EQ(hold.runs, 2);
+  EXPECT_EQ(CopyCounter::copies, 0);
+}
+
+// A non-const reference parameter is queued as a reference; moving it would not compile
+TEST(QueuedScriptCopyTest, QueuedReferenceArgumentIsKept) {
+  QueueingScript<CopyCounter &> script;
+  script.set_max_runs(2);
+  Automation<CopyCounter &> automation{&script};
+  CountHoldAction<CopyCounter &> hold;
+  automation.add_action(&hold);
+
+  CopyCounter first;
+  CopyCounter second;
+  CopyCounter::copies = 0;
+  script.execute(first);
+  script.execute(second);  // queued
+  hold.release();
+  script.loop();
+
+  EXPECT_EQ(hold.runs, 2);
+  EXPECT_EQ(CopyCounter::copies, 0);
+}
+
 }  // namespace esphome::script::testing
