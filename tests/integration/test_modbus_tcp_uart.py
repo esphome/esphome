@@ -8,6 +8,7 @@ it reads a register the firmware serves.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from aioesphomeapi import SensorInfo, SensorState
 import pytest
@@ -70,7 +71,7 @@ async def test_modbus_tcp_uart_client(
     yaml_config: str,
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
-    unused_tcp_port_factory,
+    unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     """The firmware polls a holding register from pytest's Modbus TCP server.
 
@@ -117,7 +118,7 @@ async def test_modbus_tcp_uart_server(
     yaml_config: str,
     run_compiled: RunCompiledFunction,
     api_client_connected: APIClientConnectedFactory,
-    unused_tcp_port_factory,
+    unused_tcp_port_factory: Callable[[], int],
 ) -> None:
     """Pytest reads a register the firmware serves, as a Modbus TCP client.
 
