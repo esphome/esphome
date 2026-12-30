@@ -150,7 +150,7 @@ if(lwip IN_LIST esphome_build_components)
     endif()
     set(esphome_tcp_out_src ${{esphome_lwip_srcs}})
     list(FILTER esphome_tcp_out_src INCLUDE REGEX "/core/tcp_out[.]c$")
-    if(esphome_tcp_out_src AND NOT DEFINED ENV{{{LWIP_STOCK_TCP_OUT_ENV}}})
+    if(esphome_tcp_out_src AND NOT @STOCK_TCP_OUT@)
         # An IDF update changes the source, which reconfigures and makes the copy again
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${{esphome_tcp_out_src}}")
         file(READ "${{esphome_tcp_out_src}}" esphome_tcp_out)
@@ -203,6 +203,11 @@ def _lwip_sources_edit() -> str:
         .replace("@OLD@", LWIP_TCP_OUT_OLD)
         .replace("@REPLACE@", lwip_tcp_out_replace())
         .replace("@SEVERITY@", "FATAL_ERROR" if pinned else "WARNING")
+        # Read here, so setting it changes the CMakeLists and reconfigures an existing build
+        .replace(
+            "@STOCK_TCP_OUT@",
+            "TRUE" if get_bool_env(LWIP_STOCK_TCP_OUT_ENV) else "FALSE",
+        )
     )
 
 

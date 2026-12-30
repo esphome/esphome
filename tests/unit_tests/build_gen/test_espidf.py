@@ -1095,15 +1095,16 @@ def test_idf_macro_mismatch_detected(tmp_path: Path) -> None:
     ],
 )
 def test_get_project_cmakelists_swaps_in_the_fixed_tcp_out(
-    version: cv.Version, severity: str
+    version: cv.Version, severity: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The swap runs after project(); a tcp_out.c that does not match fails the build only on the pinned IDF."""
     from esphome.build_gen.espidf import LWIP_STOCK_TCP_OUT_ENV, lwip_tcp_out_replace
 
+    monkeypatch.delenv(LWIP_STOCK_TCP_OUT_ENV, raising=False)
     with patch("esphome.build_gen.espidf.idf_version", return_value=version):
         content = _render()
     assert content.index(lwip_tcp_out_replace()) > content.index("project(")
-    assert f"NOT DEFINED ENV{{{LWIP_STOCK_TCP_OUT_ENV}}}" in content
+    assert "if(esphome_tcp_out_src AND NOT FALSE)" in content
     assert f'message({severity} "ESPHome: lwIP tcp_out.c does not match' in content
     assert not re.search(r"@[A-Z]+@", content)
 
@@ -1129,3 +1130,13 @@ def test_lwip_tcp_out_replace_matches_python(tmp_path: Path) -> None:
     out = (tmp_path / "out.c").read_text()
     assert out == source.replace(LWIP_TCP_OUT_OLD, LWIP_TCP_OUT_NEW)
     assert LWIP_TCP_OUT_FIXED_MARKER in out
+
+
+def test_get_project_cmakelists_stock_tcp_out_opt_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The opt-out is written into the CMakeLists, so setting it reconfigures an existing build."""
+    from esphome.build_gen.espidf import LWIP_STOCK_TCP_OUT_ENV
+
+    monkeypatch.setenv(LWIP_STOCK_TCP_OUT_ENV, "1")
+    assert "if(esphome_tcp_out_src AND NOT TRUE)" in _render()
