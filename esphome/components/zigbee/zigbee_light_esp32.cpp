@@ -46,6 +46,25 @@ static ezb_zcl_cluster_cmd_ctrl_t local_cmd_ctrl(uint8_t endpoint_id) {
   return cmd_ctrl;
 }
 
+void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_message_t *message) {
+  if (this->has_ct_ && message->in.old_mode == ZB_COLOR_MODE_XY &&
+      message->in.new_mode == ZB_COLOR_MODE_COLOR_TEMPERATURE) {
+    uint16_t x, y, ct_min, ct_max;
+    if (ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
+                                   EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID, x) &&
+        ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
+                                   EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_Y_ID, y) &&
+        ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
+                                   EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMP_PHYSICAL_MIN_MIREDS_ID, ct_min) &&
+        ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
+                                   EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMP_PHYSICAL_MAX_MIREDS_ID, ct_max)) {
+      message->out.color.mode = ZB_COLOR_MODE_COLOR_TEMPERATURE;
+      message->out.color.color_temperature = xy_to_ct(x, y, ct_min, ct_max);
+      message->out.result = EZB_ZCL_STATUS_SUCCESS;
+    }
+  }
+}
+
 void ZigbeeLight::on_light_remote_values_update() {
   if (this->light_state_->get_caller_id() == light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE) {
 #ifdef USE_LIGHT_BRIGHTNESS
@@ -371,19 +390,6 @@ void ZigbeeLight::apply_color_() {
 void ZigbeeLight::apply_ct_(uint16_t ct) {
   if (this->step_blocked_()) {
     return;
-  }
-  light::LightTraits traits = this->light_state_->get_traits();
-  if ((ct < traits.get_min_mireds() || ct > traits.get_max_mireds()) &&
-      esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
-    // a fade the stack runs from XY starts far outside the range; skip those steps instead of clamping each one
-    uint16_t remaining_time = 0;
-    const bool fading = ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
-                                                   EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID, remaining_time) &&
-                        remaining_time > 0;
-    esp_zigbee_lock_release();
-    if (fading) {
-      return;
-    }
   }
   const auto &values = this->light_state_->get_reported_values();
   // the level the light shows stays when it moves to white; a dark scale (or none) keeps the brightness as it is

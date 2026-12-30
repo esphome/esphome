@@ -35,5 +35,8 @@ void rgb_to_xy(float red, float green, float blue, uint16_t &x, uint16_t &y);
 // This follows Home Assistant's color_xy_to_RGB() conversion. Zigbee provides
 // CIE xy as 16-bit values while ESPHome expects normalized RGB channels. False when y is 0.
 bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &blue);
+
+// Get closest color temp from xy. Zigbee provides CIE xy and ct as 16-bit values.
+uint16_t xy_to_ct(uint16_t zb_x, uint16_t zb_y, uint16_t ct_min, uint16_t ct_max);
 }  // namespace esphome::zigbee
 #endif

@@ -9,6 +9,7 @@
 #include "esp_check.h"
 #include "zigbee_attribute_esp32.h"
 #include "zigbee_esp32.h"
+#include "zigbee_light_esp32.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -288,17 +289,43 @@ static void zb_attribute_handler(ezb_zcl_set_attr_value_message_t *message) {
   enqueue_zb_event(message->info, message->in.attribute);
 }
 
+#ifdef USE_LIGHT_CALLER_ID
+ZigbeeLight *ZigbeeComponent::find_light(uint8_t endpoint_id) {
+  auto it = this->attributes_.find({endpoint_id, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
+                                    EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID});
+  // Only ZigbeeLight registers this attribute
+  return it == this->attributes_.end() ? nullptr : static_cast<ZigbeeLight *>(it->second);
+}
+
+static void zb_color_mode_handler(ezb_zcl_color_control_color_mode_change_message_t *message) {
+  ESP_RETURN_ON_FALSE(message && message->in.header, , TAG, "Empty message");
+
+  // Only cover endpoints have the window covering cluster
+  ZigbeeLight *light = global_zigbee->find_light(message->info.dst_ep);
+  if (light == nullptr) {
+    return;
+  }
+  light->handle_mode_change(message);
+}
+#endif
+
 static void zb_action_handler(ezb_zcl_core_action_callback_id_t callback_id, void *message) {
   switch (callback_id) {
     case EZB_ZCL_CORE_SET_ATTR_VALUE_CB_ID:
       zb_attribute_handler((ezb_zcl_set_attr_value_message_t *) message);
       break;
+#ifdef USE_LIGHT_CALLER_ID
+    case EZB_ZCL_CORE_COLOR_CONTROL_COLOR_MODE_CHANGE_CB_ID:
+      zb_color_mode_handler((ezb_zcl_color_control_color_mode_change_message_t *) message);
+      break;
+#endif
     case EZB_ZCL_CORE_DEFAULT_RSP_CB_ID: {
 #ifdef ESPHOME_LOG_HAS_VERBOSE
       ezb_zcl_cmd_default_rsp_message_t *default_rsp = (ezb_zcl_cmd_default_rsp_message_t *) message;
       ESP_LOGV(TAG, "Received ZCL Default Response: 0x%02x", default_rsp->in.status_code);
 #endif
-    } break;
+      break;
+    }
     default:
       ESP_LOGD(TAG, "Receive Zigbee action(0x%04x) callback", static_cast<unsigned>(callback_id));
       break;

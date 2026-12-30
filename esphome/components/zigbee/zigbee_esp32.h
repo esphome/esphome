@@ -32,6 +32,10 @@ static constexpr uint8_t MAX_ZB_QUEUE_SIZE = 32;
 
 uint8_t *get_zcl_string(const char *str, uint8_t max_size, bool use_max_size = false);
 
+#ifdef USE_LIGHT_CALLER_ID
+class ZigbeeLight;
+#endif
+
 class ZigbeeAttributeInterface {
  public:
   virtual void on_value(ezb_zcl_attribute_t attribute) = 0;
@@ -74,6 +78,9 @@ class ZigbeeComponent final : public Component {
   void add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id, uint8_t max_size,
                 uint8_t attr_type, uint8_t attr_access, T value);
 
+#ifdef USE_LIGHT_CALLER_ID
+  ZigbeeLight *find_light(uint8_t endpoint_id);
+#endif
   static bool app_signal_handler(const ezb_app_signal_t *app_signal);
   static void esp_zigbee_alarm_bdb_commissioning(ezb_bdb_comm_mode_mask_t mode);
 

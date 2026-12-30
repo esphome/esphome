@@ -128,6 +128,16 @@ TEST(ZigbeeConverters, XyToRgbRejectsZeroY) {
   EXPECT_FLOAT_EQ(blue, 0.75f);
 }
 
+TEST(ZigbeeConverters, XyToColorTemperature) {
+  const auto to_zigbee = [](float value) { return static_cast<uint16_t>(std::lroundf(value * 65536.0f)); };
+
+  EXPECT_NEAR(xy_to_ct(to_zigbee(0.3127f), to_zigbee(0.3290f), 1, 65279), 154, 2);
+  EXPECT_NEAR(xy_to_ct(to_zigbee(0.4476f), to_zigbee(0.4074f), 1, 65279), 350, 8);
+  EXPECT_EQ(xy_to_ct(to_zigbee(0.3127f), to_zigbee(0.3290f), 200, 300), 200);
+  EXPECT_EQ(xy_to_ct(to_zigbee(0.4476f), to_zigbee(0.4074f), 200, 300), 300);
+  EXPECT_EQ(xy_to_ct(32768, 0, 200, 300), 200);
+}
+
 TEST(ZigbeeConverters, RgbXyRoundTrip) {
   uint16_t x = 0;
   uint16_t y = 0;

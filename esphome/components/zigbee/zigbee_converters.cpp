@@ -99,5 +99,26 @@ bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &bl
   return true;
 }
 
+uint16_t xy_to_ct(uint16_t zb_x, uint16_t zb_y, uint16_t ct_min, uint16_t ct_max) {
+  const uint16_t min_ct = std::min(ct_min, ct_max);
+  const uint16_t max_ct = std::max(ct_min, ct_max);
+  const float x = zb_x / 65536.0f;
+  const float y = zb_y / 65536.0f;
+  if (y == 0.0f)
+    return min_ct;
+
+  const float denominator = 0.1858f - y;
+  if (std::abs(denominator) < 1e-4f)
+    return min_ct;
+
+  const float n = (x - 0.3320f) / denominator;
+  const float cct = ((437.0f * n + 3601.0f) * n + 6861.0f) * n + 5517.0f;
+  if (cct <= 0.0f)
+    return min_ct;
+
+  const float mireds = std::clamp(1000000.0f / cct, static_cast<float>(min_ct), static_cast<float>(max_ct));
+  return static_cast<uint16_t>(std::lroundf(mireds));
+}
+
 }  // namespace esphome::zigbee
 #endif
