@@ -538,8 +538,7 @@ def _libretiny_hardware_uart(config: ConfigType) -> "HardwareUart | None":
         for flag in (CONF_OPEN_DRAIN, CONF_PULLUP, CONF_PULLDOWN)
     ):
         return None
-    tx = config[CONF_TX_PIN][CONF_NUMBER] if CONF_TX_PIN in config else None
-    rx = config[CONF_RX_PIN][CONF_NUMBER] if CONF_RX_PIN in config else None
+    tx, rx = _pin_numbers(config)
     return next(
         (
             uart
@@ -561,6 +560,41 @@ def libretiny_uses_software_serial(config: ConfigType) -> bool:
     )
 
 
+def _pin_numbers(config: ConfigType) -> tuple[int | None, ...]:
+    """The tx and rx pin numbers of this bus, None for one it does not have."""
+    return tuple(
+        config[pin][CONF_NUMBER] if pin in config else None
+        for pin in (CONF_TX_PIN, CONF_RX_PIN)
+    )
+
+
+# The pins of the hardware UART that a logger with this hardware_uart writes to
+_ESP8266_LOGGER_PINS = {
+    "UART0": ESP8266_SERIAL_PINS[:1],
+    "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
+    "UART1": ESP8266_SERIAL1_PINS,
+}
+
+
+def esp8266_uses_software_serial(config: ConfigType) -> bool:
+    """True when the pins, or the port of the logger, make setup() open this bus with SoftwareSerial.
+
+    For final validation. A second bus on UART0 pins falls back to it at boot too; this returns False for that bus.
+    """
+    from esphome.components.logger import serial_hardware_uart
+
+    # A logger on UART0 keeps it to its own pin pair
+    selection = serial_hardware_uart()
+    uart0 = (
+        _ESP8266_LOGGER_PINS[selection]
+        if selection in ("UART0", "UART0_SWAP")
+        else ESP8266_SERIAL_PINS
+    )
+    return not esp8266_hardware_uart_pins(
+        *_pin_numbers(config), uart0 + ESP8266_SERIAL1_PINS
+    )
+
+
 def _libretiny_logger_port(selection: str) -> int | None:
     """Hardware UART a logger with this hardware_uart writes to; None when the board data does not tell."""
     from esphome.components.libretiny import get_default_uart_port, get_hardware_uarts
@@ -578,17 +612,10 @@ def esp8266_logger_shares_port(config: ConfigType) -> bool:
 
     if (selection := serial_hardware_uart()) is None:
         return False
-    tx_num, rx_num = (
-        config[pin][CONF_NUMBER] if pin in config else None
-        for pin in (CONF_TX_PIN, CONF_RX_PIN)
-    )
     # setup() skips the UART0 pins that the logger does not use, so only the logger's own pins share
-    pairs = {
-        "UART0": ESP8266_SERIAL_PINS[:1],
-        "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
-        "UART1": ESP8266_SERIAL1_PINS,
-    }.get(selection, ())
-    return esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
+    return esp8266_hardware_uart_pins(
+        *_pin_numbers(config), _ESP8266_LOGGER_PINS.get(selection, ())
+    )
 
 
 def libretiny_logger_shares_port(config: ConfigType) -> bool | None:
@@ -1003,6 +1030,30 @@ def is_multi_client(uart_id: ID) -> bool:
             return False
         name = str(source)
     return True
+
+
+@dataclass(frozen=True)
+class HardwareUARTSettings:
+    """Settings of a UART declared under uart:, as hardware_uart_settings() returns them."""
+
+    rx_buffer_size: int
+    has_tx_pin: bool
+    has_debug: bool
+
+
+def hardware_uart_settings(uart_id: ID) -> HardwareUARTSettings | None:
+    """Return the settings of the UART declared under uart: as uart_id, for final validation.
+
+    None when uart_id is declared elsewhere, such as a USB UART channel.
+    """
+    for conf in fv.full_config.get().get(DOMAIN) or []:
+        if conf[CONF_ID] == uart_id:
+            return HardwareUARTSettings(
+                rx_buffer_size=conf[CONF_RX_BUFFER_SIZE],
+                has_tx_pin=CONF_TX_PIN in conf,
+                has_debug=CONF_DEBUG in conf,
+            )
+    return None
 
 
 class Framing(Enum):

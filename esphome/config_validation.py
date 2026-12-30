@@ -124,6 +124,7 @@ from esphome.yaml_util import (
     SensitiveInt,
     SensitiveStr,
     make_data_base,
+    secret_name_of,
 )
 
 if typing.TYPE_CHECKING:
@@ -616,15 +617,21 @@ class SensitiveValidator:
         if isinstance(validated, (Sensitive, bool)):
             return validated
         if isinstance(validated, str):
-            return SensitiveStr(validated)
-        if isinstance(validated, int):
-            return (SensitiveHexInt if isinstance(validated, HexInt) else SensitiveInt)(
-                validated
-            )
-        if isinstance(validated, Lambda):
+            wrapped = SensitiveStr(validated)
+        elif isinstance(validated, int):
+            wrapped = (
+                SensitiveHexInt if isinstance(validated, HexInt) else SensitiveInt
+            )(validated)
+        elif isinstance(validated, Lambda):
             # Marked, not masked: the dumper keeps the lambda representer.
-            return add_class_to_obj(validated, Sensitive)
-        return validated
+            wrapped = add_class_to_obj(validated, Sensitive)
+        else:
+            return validated
+        # The inner validator returns a fresh value, so carry the per-field
+        # !secret name across the re-wrap; without it, secrets sharing a
+        # value collide in the value-keyed _SECRET_VALUES on dump.
+        wrapped.secret_name = secret_name_of(value)
+        return wrapped
 
     def __repr__(self) -> str:
         # Mirror the inner validator's repr so ``build_language_schema``'s
