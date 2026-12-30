@@ -29,7 +29,9 @@ void HomematicIPCover::control(const cover::CoverCall &call) {
     this->device_->send_command({COMMAND_STOP, channel});
   } else if (const auto position = call.get_position(); position.has_value()) {
     const auto level = static_cast<uint8_t>(lroundf(*position * LEVEL_OPEN));
-    this->device_->send_command({COMMAND_SET_LEVELS, channel, PARAMETER_LEVEL, level, PARAMETER_LEVEL, 0});
+    // To close the slats, the device would move down again
+    const uint8_t slats = level == LEVEL_OPEN ? LEVEL_OPEN : 0;
+    this->device_->send_command({COMMAND_SET_LEVELS, channel, PARAMETER_LEVEL, level, PARAMETER_LEVEL, slats});
   }
 }
 

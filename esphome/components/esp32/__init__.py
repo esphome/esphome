@@ -3074,6 +3074,11 @@ def uses_picolibc() -> bool:
     )
 
 
+def uses_riscv_picolibc() -> bool:
+    """Whether this is a RISC-V picolibc build, where tasks need less stack than on Xtensa."""
+    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
+
+
 def picolibc_task_stack_trim() -> int:
     """Bytes to take off a Kconfig stack size that IDF adds TASK_EXTRA_STACK_SIZE to.
 
