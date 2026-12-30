@@ -60,8 +60,7 @@ void ModbusTcpUart::consume_tx_(size_t len) {
 void ModbusTcpUart::loop() {
   // The last frame put into rx_ came on a turn that is over. The reader keeps it only once it has started it, so it
   // never holds a part of a frame that the next one would join.
-  const size_t left = this->available();
-  if (this->turn_ != this->parent_->turn() && left != 0 && left == this->rx_last_len_) {
+  if (this->turn_ != this->parent_->turn() && this->rx_last_len_ != 0 && this->available() == this->rx_last_len_) {
     note(this->drop_log_, LOG_STR("Connection changed, dropped an unread Modbus frame"));
     this->rx_.clear();
     this->end_server_request_();
@@ -70,7 +69,7 @@ void ModbusTcpUart::loop() {
     this->send_tx_(0);
   }
   // Bytes of a closed session stay in tcp_uart until the next one starts. They are no requests to answer.
-  if (this->is_connected()) {
+  if (!this->parent_->unread().empty() && this->is_connected()) {
     this->read_parent_();
   }
   // Server: a turn that waits for no reply and no unread broadcast, or for an overdue one, goes to the next client.
@@ -252,28 +251,27 @@ void ModbusTcpUart::read_parent_() {
               !this->serves_unit_(frame.unit)) {
             // The request waits in tcp_uart until its answer fits, for a client that reads its replies. One that
             // reads none would keep the turn, so the request is dropped after a while.
-            const bool room = this->parent_->available_for_write() >= EXCEPTION_FRAME_SIZE;
-            if (!room && now - this->request_ms_ < EXCEPTION_ROOM_WAIT_MS) {
-              used = 0;
+            if (this->parent_->available_for_write() < EXCEPTION_FRAME_SIZE) {
+              if (now - this->request_ms_ < EXCEPTION_ROOM_WAIT_MS) {
+                used = 0;
+              } else if (this->fault_log_.allow(now)) {
+                ESP_LOGW(TAG, "No server for unit %u, could not answer, request dropped", frame.unit);
+              }
               break;
             }
-            const bool answered =
-                room &&
-                this->reply_exception_(frame, modbus_base::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND);
-            if (answered) {
-              // The wait for room for the next answer starts here. The broadcast turnaround is already over.
-              this->request_ms_ = now;
-              this->broadcast_ = false;
-              if (this->drop_log_.allow(now)) {
-                ESP_LOGW(TAG, "No server for unit %u, answered with a gateway exception", frame.unit);
+            if (!this->reply_exception_(frame, modbus_base::ExceptionCode::GATEWAY_TARGET_DEVICE_FAILED_TO_RESPOND)) {
+              if (this->fault_log_.allow(now)) {
+                ESP_LOGW(TAG, "No server for unit %u, could not answer, request dropped", frame.unit);
               }
-            } else if (this->fault_log_.allow(now)) {
-              ESP_LOGW(TAG, "No server for unit %u, could not answer, request dropped", frame.unit);
-            }
-            // A send fails when its connection closed. The requests behind this one came on it too, so none is run.
-            if (room && !answered) {
+              // A send fails when its connection closed. The requests behind this one came on it too, so none is run.
               this->parent_->consume(unread.size());
               return;
+            }
+            // The wait for room for the next answer starts here. The broadcast turnaround is already over.
+            this->request_ms_ = now;
+            this->broadcast_ = false;
+            if (this->drop_log_.allow(now)) {
+              ESP_LOGW(TAG, "No server for unit %u, answered with a gateway exception", frame.unit);
             }
             break;
           }
