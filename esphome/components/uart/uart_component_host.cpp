@@ -342,9 +342,6 @@ int HostUartComponent::get_modem_bits_() const {
 }
 
 bool HostUartComponent::settings_error_(const char *error) {
-  if (this->first_error_.empty()) {
-    this->first_error_ = error;
-  }
   ESP_LOGE(TAG, "Port %s refused the settings: %s", this->port_name_.c_str(), error);
   return false;
 }
