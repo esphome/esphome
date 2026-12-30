@@ -173,9 +173,9 @@ if(lwip IN_LIST esphome_build_components)
         else()
             string(FIND "${{esphome_tcp_out}}" [==[{LWIP_TCP_OUT_FIXED_MARKER}]==] esphome_tcp_out_at)
             if(esphome_tcp_out_at EQUAL -1)
-                message(@SEVERITY@ "ESPHome: lwIP tcp_out.c does not match the TX pbuf size fix; without it "
-                    "each small TCP write holds a full-size buffer. Set {LWIP_STOCK_TCP_OUT_ENV}=1 to build "
-                    "lwIP's own file.")
+                message(@SEVERITY@ "ESPHome: lwIP tcp_out.c does not match the TX pbuf size fix, so each small TCP "
+                    "write would hold a full-size buffer. Update the fix in esphome/build_gen/espidf.py for this "
+                    "ESP-IDF version, or set {LWIP_STOCK_TCP_OUT_ENV}=1 to build lwIP's own file.")
             endif()
         endif()
     endif()
