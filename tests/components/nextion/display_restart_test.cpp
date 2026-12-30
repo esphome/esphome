@@ -20,6 +20,21 @@ class NextionDisplayRestart : public NextionTest {
     this->uart_.send_from_display(std::string(3, '\0'));
     this->uart_.send_display_ready();
   }
+
+  /// The display sends `message` while a query waits for its answer. It sends no setup commands and keeps the query.
+  void expect_no_restart_(const std::string &message) {
+    RecordingSensor waiting("n0.val");
+    this->connect_display_();
+    this->loop_at_(2000);
+    this->nextion_.add_to_get_queue(&waiting);
+    this->uart_.commands.clear();
+
+    this->uart_.send_from_display(message);
+    this->loop_at_(2010);
+    this->loop_at_(2020);
+    EXPECT_TRUE(this->uart_.commands.empty());
+    EXPECT_EQ(this->nextion_.queue_size(), 1u);
+  }
 };
 
 // When the entry of a setup command whose answer was lost is dropped
@@ -156,6 +171,14 @@ TEST_F(NextionDisplayRestart, SoftResetIsNotHeldBack) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"page 1", "rest"}));
 }
 
+// Before the setup, soft_reset() sends nothing, and says so
+TEST_F(NextionDisplayRestart, SoftResetBeforeSetupIsLogged) {
+  WarningLog log;
+  this->nextion_.soft_reset();
+  EXPECT_TRUE(this->uart_.commands.empty());
+  EXPECT_EQ(log.count("Not set up, reset ignored"), 1u);
+}
+
 // When the power of the display is switched, other bytes reach the line before its startup bytes. The first one can
 // look like an event, here 0xFE.
 TEST_F(NextionDisplayRestart, BytesBeforeStartupBytesAreAccepted) {
@@ -166,9 +189,20 @@ TEST_F(NextionDisplayRestart, BytesBeforeStartupBytesAreAccepted) {
     SCOPED_TRACE(::testing::PrintToString(noise));
     this->uart_.commands.clear();
     this->uart_.send_from_display(noise + std::string(3, '\0'));
+    this->uart_.send_display_ready();
     this->loop_at_(now++);
     EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "thup=0"}));
   }
+}
+
+// A value whose 0x71 was lost ends with 0x00 0x00 0x00 too. Without 0x88 right after it, it is no restart.
+TEST_F(NextionDisplayRestart, ValueWithoutHeaderIsNoRestart) {
+  this->expect_no_restart_(std::string("\x05\x00\x00\x00", 4));
+}
+
+// So does a value that ran into a damaged end of the message before it
+TEST_F(NextionDisplayRestart, ValueAfterDamagedEndIsNoRestart) {
+  this->expect_no_restart_(std::string("\x01\xFF\x00\xFF\x71\x05\x00\x00\x00", 9));
 }
 
 // A value, a touch event and a custom sensor can end with 0x00 0x00 0x00 too
@@ -230,6 +264,7 @@ TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
   RecordingSensor lost("n0.val");
   RecordingSensor also_lost("n1.val");
   RecordingSensor after("n2.val");
+  WarningLog log;
   this->connect_display_();
   this->loop_at_(2000);
   this->nextion_.add_to_get_queue(&lost);
@@ -244,6 +279,7 @@ TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
   this->uart_.send_success_answer();
   this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
   this->loop_at_(2020);
+  EXPECT_EQ(log.count("Display restarted, 2 queued commands dropped"), 1u);
   EXPECT_TRUE(lost.values.empty());
   EXPECT_TRUE(also_lost.values.empty());
   EXPECT_EQ(after.values, std::vector<int>{7});
@@ -270,7 +306,7 @@ TEST_F(NextionDisplayRestart, WaveformIsDropped) {
 }
 
 // A command that still waits for command_spacing has not reached the display, so it stays queued and goes out after
-// bkcmd=3. Only the command sent before the restart is dropped.
+// the setup commands. Only the command sent before the restart is dropped.
 TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
   WarningLog log;
   this->nextion_.set_command_spacing(100);
@@ -282,12 +318,29 @@ TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
 
   this->send_startup_();
   this->loop_at_(2010);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3"}));
-  EXPECT_EQ(log.count("Display restarted, dropped 1 commands"), 1u);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
+  EXPECT_EQ(log.count("Display restarted, 1 queued commands dropped"), 1u);
 
   this->loop_at_(2100);
   this->loop_at_(2200);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "vis b1,1", "thup=0"}));
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0", "vis b1,1"}));
+}
+
+// The display opens the page of its own program when it restarts. The start page goes out before the commands that
+// still wait, so these run on the start page.
+TEST_F(NextionDisplayRestart, WaitingCommandsGoOutOnTheStartPage) {
+  this->nextion_.set_command_spacing(100);
+  this->nextion_.set_start_up_page(2);
+  this->connect_display_();
+  this->uart_.commands.clear();
+  this->loop_at_(2000);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.send_command("vis b1,1");
+
+  this->send_startup_();
+  for (uint32_t now = 2010; now <= 2300; now += 10)
+    this->loop_at_(now);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "page 2", "thup=0", "vis b1,1"}));
 }
 
 // bkcmd=3 goes in front of a command that still waits. Once that command is older than max_queue_age it is dropped,
@@ -328,7 +381,7 @@ TEST_F(NextionDisplayRestart, FullQueueKeepsTheSetupCommands) {
   for (uint32_t now = 2020; now <= 2500; now += 10)
     this->loop_at_(now);
   EXPECT_EQ(this->uart_.commands,
-            (std::vector<std::string>{"vis b0,1", "bkcmd=3", "vis b1,1", "vis b2,1", "dim=50", "thup=0"}));
+            (std::vector<std::string>{"vis b0,1", "bkcmd=3", "dim=50", "thup=0", "vis b1,1", "vis b2,1"}));
 }
 
 // A sleep=1 that still waits when the display restarts is dropped, so the display stays awake and gets its settings
@@ -348,7 +401,7 @@ TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
   EXPECT_FALSE(this->nextion_.is_sleeping());
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
   // vis b0,1 that went out and the waiting sleep=1
-  EXPECT_EQ(log.count("Display restarted, dropped 2 commands"), 1u);
+  EXPECT_EQ(log.count("Display restarted, 2 queued commands dropped"), 1u);
 }
 
 // A value that changed while the display slept waits until it is awake. A restart wakes it too.

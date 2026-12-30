@@ -1584,8 +1584,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Status flags for Nextion display state management
    *
-   * Uses bitfields to pack multiple boolean states into a single byte,
-   * saving 6 bytes of RAM compared to individual bool variables.
+   * Uses bitfields to pack multiple boolean states into two bytes,
+   * saving 7 bytes of RAM compared to individual bool variables.
    */
   struct {
     uint8_t is_connected_ : 1;              ///< Connection established with Nextion display
@@ -1596,6 +1596,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
     uint8_t pacer_wake_planned_ : 1;        ///< A timeout to send held-back commands is planned, see plan_pacer_wake_()
     uint8_t waveform_done_pending_ : 1;     ///< Waveform values went out and their 0xFD has not come yet
+    uint8_t startup_message_seen_ : 1;      ///< The last message was 0x00 0x00 0x00, after the first setup
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
 #ifdef USE_NEXTION_WAVEFORM
   /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out. After its 0xFE,

@@ -9,8 +9,10 @@ ESPHOME_LOG_TAG(TAG, "nextion");
 
 // Sleep safe commands
 void Nextion::soft_reset() {
-  if (!this->is_setup())
+  if (!this->is_setup()) {
+    ESP_LOGW(TAG, "Not set up, reset ignored");
     return;
+  }
 #ifdef USE_NEXTION_COMMAND_SPACING
   // The display would take it as waveform values, so it goes out in order with the commands that wait behind the addt
   if (this->is_addt_sent_()) {

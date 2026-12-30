@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
+#include <iterator>
 #include <new>
 
 #include "esphome/core/application.h"
@@ -397,7 +398,7 @@ void Nextion::send_setup_commands_() {
   this->connection_state_.ignore_is_setup_ = true;
   this->connection_state_.sent_setup_commands_ = true;
   this->send_command_("bkcmd=3");  // Always, returns 0x00 to 0x23 result of serial command.
-  // The display answers it too. Its entry goes ahead of commands that still wait to be sent.
+  // The display answers it too
   NextionQueue *entry = this->make_no_result_entry_("bkcmd");
   if (entry != nullptr)
     this->nextion_queue_.push_front(entry);
@@ -430,23 +431,26 @@ void Nextion::handle_display_restart_() {
   // It starts awake, and it will not answer the commands sent before
   const bool was_sleeping = this->is_sleeping_;
   this->is_sleeping_ = false;
+  // Commands that still wait are kept and go out after the setup commands, on the start page
+  std::list<NextionQueue *> waiting;
   size_t dropped = 0;
   // The setup commands are sent again below, so a dropped one is not reported as unanswered
   size_t unanswered_setup = 0;
   for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
 #ifdef USE_NEXTION_COMMAND_SPACING
-    // Commands that still wait are kept, except sleep=1: it would go out before dim and thup, and a sleeping display
-    // does not run those
     const NextionQueue *nb = *it;
+    // Except sleep=1: is_sleeping_ is cleared here, and sending it later would not set it again
     if (nb != nullptr && !nb->pending_command.empty() && nb->pending_command != "sleep=1") {
-      ++it;
+      auto next = std::next(it);
+      waiting.splice(waiting.end(), this->nextion_queue_, it);
+      it = next;
       continue;
     }
 #endif  // USE_NEXTION_COMMAND_SPACING
     it = this->drop_queue_entry_(it, unanswered_setup);
     dropped++;
   }
-  ESP_LOGW(TAG, "Display restarted, dropped %zu commands", dropped);
+  ESP_LOGW(TAG, "Display restarted, %zu queued commands dropped", dropped);
 #ifdef USE_NEXTION_WAVEFORM
   // Nor will it send 0xFE for an addt. The values stay in the sensors' buffers and go out with their next update.
   this->clear_waveform_queue_();
@@ -454,6 +458,7 @@ void Nextion::handle_display_restart_() {
   // The display can have received part of a command while it started. End it, or bkcmd=3 becomes part of it.
   this->write_command_("");
   this->send_setup_commands_();
+  this->nextion_queue_.splice(this->nextion_queue_.end(), waiting);
 
   if (was_sleeping) {
     // As after 0x87: values that changed while it slept go out now
@@ -867,13 +872,15 @@ void Nextion::process_nextion_commands_() {
     }
 
     if (is_startup_message(this->command_data_.data(), to_process_length)) {
-      if (this->connection_state_.sent_setup_commands_)
-        this->handle_display_restart_();
+      // The display restarted if 0x88 comes next. A damaged value can end like this too, but 0x88 does not follow it.
+      this->connection_state_.startup_message_seen_ = this->connection_state_.sent_setup_commands_;
       this->command_data_.erase(0, to_process_length + DELIMITER_SIZE);
       continue;
     }
 
     const uint8_t nextion_event = this->command_data_[0];
+    const bool after_startup_message = this->connection_state_.startup_message_seen_;
+    this->connection_state_.startup_message_seen_ = false;
 
     to_process_length -= 1;
     to_process = this->command_data_.substr(1, to_process_length);
@@ -1078,6 +1085,8 @@ void Nextion::process_nextion_commands_() {
       case 0x88:  // system successful start up
       {
         ESP_LOGV(TAG, "System start: %zu", to_process_length);
+        if (after_startup_message)
+          this->handle_display_restart_();
         this->connection_state_.nextion_reports_is_setup_ = true;
         break;
       }
