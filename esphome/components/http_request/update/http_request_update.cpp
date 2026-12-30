@@ -11,26 +11,15 @@
 #ifdef USE_OTA_DELTA
 #include "esphome/components/ota/ota_backend_esp_idf.h"
 
+#include <esp_image_format.h>
 #include <esp_partition.h>
 #endif
 
 namespace esphome::http_request {
 
-// The update function runs in a task only on ESP32s.
-#ifdef USE_ESP32
-// vTaskDelete doesn't return, but clang-tidy doesn't know that
-#define UPDATE_RETURN \
-  do { \
-    vTaskDelete(nullptr); \
-    __builtin_unreachable(); \
-  } while (0)
-#else
-#define UPDATE_RETURN return
-#endif
-
 ESPHOME_LOG_TAG(TAG, "http_request.update");
 
-static const size_t MAX_READ_SIZE = 256;
+static constexpr size_t MAX_MANIFEST_SIZE = 32768;
 static constexpr uint32_t INITIAL_CHECK_INTERVAL_MS = 10000;
 #ifdef USE_UPDATE_CLIENT_CHECK
 // Counted once the network is up: 5 minutes for Home Assistant to connect and check before the device downloads
@@ -39,20 +28,19 @@ static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 30;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 #endif
 
-#ifndef USE_UPDATE_CLIENT_CHECK
-// Whether a check keeps the release notes; with client checks, see APIServer::update_summary_needed()
-static bool summary_needed() {
+// Whether the device's own download keeps the release notes; for a client's check, see
+// APIServer::update_summary_needed(). With a client that checks connected, the device downloads only after that check
+// failed, which also cleared the client's copy of the notes.
+static constexpr bool KEEP_SUMMARY =
 #if defined(USE_UPDATE_SUMMARY) || defined(USE_API)
-  return true;  // with api but no client checks, as with a custom CA, API clients read the notes from the device
+    true;
 #else
-  return false;
-#endif
-}
+    false;
 #endif
 
 // Ends the manifest parse for a field it lacks; one string for every field
-static bool missing_field(TaskResult *result) {
-  result->error_str = LOG_STR("Manifest is missing a required field");
+static bool missing_field(ManifestResult &result) {
+  result.error_str = LOG_STR("Manifest is missing a required field");
   return false;
 }
 
@@ -161,30 +149,18 @@ void HttpRequestUpdate::set_source_url(const char *source_url, size_t len) {
   this->end_client_check_();  // an answer would be for the old manifest
   this->result_stale_ = true;
 #endif
+  if (this->fetching_) {
+    // The download, and any install that waits for it, continues with the new manifest
+    this->request_parent_->cancel(this);
+    this->fetching_ = false;
+    this->fetch_();
+  }
 }
 
 void HttpRequestUpdate::release_source_url_() {
   if (this->source_url_owned_)
     delete[] this->source_url_;
   this->source_url_owned_ = false;
-}
-
-void HttpRequestUpdate::begin_check_(TaskResult *result) {
-  result->update = this;
-  result->source_url = this->source_url_;
-  result->owns_source_url = this->source_url_owned_;
-#ifndef USE_UPDATE_CLIENT_CHECK
-  result->keep_summary = summary_needed();
-#endif
-  this->source_url_owned_ = false;
-}
-
-void HttpRequestUpdate::end_check_(TaskResult *result) {
-  if (this->source_url_ == result->source_url) {
-    this->source_url_owned_ = result->owns_source_url;
-  } else if (result->owns_source_url) {
-    delete[] result->source_url;  // replaced while the check ran
-  }
 }
 
 void HttpRequestUpdate::update() {
@@ -215,9 +191,7 @@ void HttpRequestUpdate::check_(bool requested) {
     if (this->client_check_ != ClientCheck::CLIENT_CHECK_IDLE)
       this->client_check_requested_ |= requested;
 #endif
-#ifdef USE_ESP32
     ESP_LOGW(TAG, "Update check already in progress");
-#endif
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
@@ -238,209 +212,152 @@ void HttpRequestUpdate::stop_initial_check_() {
 }
 
 void HttpRequestUpdate::fetch_() {
-  // Allocated once per check; every path in the task returns via its single defer, which frees it.
-  auto *result = new TaskResult();
-  this->begin_check_(result);
-#ifdef USE_ESP32
-  this->task_result_ = result;
-  if (xTaskCreate(HttpRequestUpdate::update_task, "update_task", 8192, result, 1, nullptr) != pdPASS) {
-    // Ends the check as a failed fetch does, so a pending install resumes the OTA listeners. The task's stack is what
-    // could not be allocated.
-    result->error_str = LOG_STR("Failed to allocate memory for manifest");
-    ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(result->error_str), result->source_url);
-    this->apply_check_(result);
-  }
-#else
-  this->update_task(result);
-  this->end_check_(result);
-#endif
+  this->fetching_ = true;
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) freed by REQUEST_EVENT_DESTROY
+  this->request_parent_->submit(new PendingRequest(&HttpRequestUpdate::handle_request_event, this));
 }
 
-void HttpRequestUpdate::update_task(void *params) {
-  auto *result = static_cast<TaskResult *>(params);
-  HttpRequestUpdate *this_update = result->update;
-  auto *info = &result->info;
-  const char *source_url = result->source_url;
-
-  auto container = this_update->request_parent_->get(source_url);
-
-  if (container == nullptr || container->status_code != HTTP_STATUS_OK) {
-    if (container != nullptr)
-      container->end();
-    result->error_str = LOG_STR("Failed to fetch manifest");
-    goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
+void HttpRequestUpdate::handle_request_event(PendingRequest *request, RequestEvent event) {
+  auto *self = static_cast<HttpRequestUpdate *>(request->owner);
+  switch (event) {
+    case RequestEvent::REQUEST_EVENT_START:
+      request->timeout = self->request_parent_->get_timeout();
+      request->capture = true;
+      request->buf_size = MAX_MANIFEST_SIZE;
+      request->container = self->request_parent_->begin(self->source_url_, "GET", {}, {}, {}, request->timeout);
+      break;
+    case RequestEvent::REQUEST_EVENT_FINISH:
+      self->finish_fetch_(request);
+      break;
+    case RequestEvent::REQUEST_EVENT_DESTROY:
+      delete request;  // NOLINT(cppcoreguidelines-owning-memory)
+      break;
+    case RequestEvent::REQUEST_EVENT_ABANDON:
+      self->fetching_ = false;
+      break;
   }
+}
 
-  {
-    RAMAllocator<uint8_t> allocator;
-    uint8_t *data = allocator.allocate(container->content_length);
-    if (data == nullptr) {
-      ESP_LOGE(TAG, "Failed to allocate %zu bytes for manifest", container->content_length);
-      container->end();
-      result->error_str = LOG_STR("Failed to allocate memory for manifest");
-      goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
-    }
+void HttpRequestUpdate::finish_fetch_(PendingRequest *request) {
+  this->fetching_ = false;
+  const bool received =
+      !request->failed && request->container->status_code == HTTP_STATUS_OK && request->container->is_read_complete();
+  // The connection is freed before the JSON is parsed, and the body before the manifest is applied: an install may
+  // follow
+  if (request->container != nullptr)
+    request->container->end();
+  request->container.reset();
+  ManifestResult result;
+  if (!received) {
+    result.error_str = LOG_STR("Failed to fetch manifest");
+  } else if (!this->parse_manifest_(request->buf, request->read_index, result) && result.error_str == nullptr) {
+    result.error_str = LOG_STR("Failed to parse manifest JSON");
+  }
+  request->free_buffer();
+  if (result.error_str != nullptr) {
+    ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(result.error_str), this->source_url_);  // one line for every failure
+  }
+  this->apply_check_(result);
+}
 
-    auto read_result = http_read_fully(container.get(), data, container->content_length, MAX_READ_SIZE,
-                                       this_update->request_parent_->get_timeout());
-    if (read_result.status != HttpReadStatus::OK) {
-      if (read_result.status == HttpReadStatus::TIMEOUT) {
-        ESP_LOGE(TAG, "Timeout reading manifest");
-      } else {
-        ESP_LOGE(TAG, "Error reading manifest: %d", read_result.error_code);
-      }
-      allocator.deallocate(data, container->content_length);
-      container->end();
-      result->error_str = LOG_STR("Failed to read manifest");
-      goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
-    }
-    size_t read_index = container->get_bytes_read();
-    size_t content_length = container->content_length;
+bool HttpRequestUpdate::parse_manifest_(const uint8_t *data, size_t len, ManifestResult &result) {
+  const bool valid = json::parse_json(data, len, [this, &result](JsonObject root) -> bool {
+    // A missing field fails the parse, which the caller logs
+    const char *name = root[ESPHOME_F("name")].as<const char *>();
+    const char *version = root[ESPHOME_F("version")].as<const char *>();
+    JsonArray builds = root[ESPHOME_F("builds")].as<JsonArray>();
+    if (name == nullptr || version == nullptr || builds.isNull())
+      return missing_field(result);
+    result.info.title = name;
+    result.info.latest_version = version;
 
-    container->end();
-    container.reset();  // Release ownership of the container's shared_ptr
-
-    bool valid = false;
-    {  // Scope to ensure JsonDocument is destroyed before deallocating buffer
-      // One pointer, so std::function keeps the lambda inline instead of on the heap
-      valid = json::parse_json(data, read_index, [result](JsonObject root) -> bool {
-        // A missing field fails the parse, which the caller logs
-        auto *info = &result->info;
-        const char *name = root[ESPHOME_F("name")].as<const char *>();
-        const char *version = root[ESPHOME_F("version")].as<const char *>();
-        JsonArray builds = root[ESPHOME_F("builds")].as<JsonArray>();
-        if (name == nullptr || version == nullptr || builds.isNull())
+    for (auto build : builds) {
+      // A build without a string chipFamily is for another device, as in the client's check
+      const char *chip_family = build[ESPHOME_F("chipFamily")].as<const char *>();
+      if (chip_family != nullptr && strcmp(chip_family, ESPHOME_VARIANT) == 0) {
+        JsonObject ota = build[ESPHOME_F("ota")].as<JsonObject>();
+        const char *path = ota[ESPHOME_F("path")].as<const char *>();
+        const char *md5 = ota[ESPHOME_F("md5")].as<const char *>();
+        if (path == nullptr || path[0] == '\0' || md5 == nullptr || md5[0] == '\0')
           return missing_field(result);
-        info->title = name;
-        info->latest_version = version;
-
-        for (auto build : builds) {
-          // A build without a string chipFamily is for another device, as in the client's check
-          const char *chip_family = build[ESPHOME_F("chipFamily")].as<const char *>();
-          if (chip_family != nullptr && strcmp(chip_family, ESPHOME_VARIANT) == 0) {
-            JsonObject ota = build[ESPHOME_F("ota")].as<JsonObject>();
-            const char *path = ota[ESPHOME_F("path")].as<const char *>();
-            const char *md5 = ota[ESPHOME_F("md5")].as<const char *>();
-            if (path == nullptr || path[0] == '\0' || md5 == nullptr || md5[0] == '\0')
-              return missing_field(result);
-            info->firmware_url = path;
-            info->md5 = md5;
-            const char *summary = ota[ESPHOME_F("summary")].as<const char *>();
-#ifdef USE_UPDATE_CLIENT_CHECK
-            // With a checker connected the device downloads only after its check failed, which also cleared that
-            // client's copy of the notes, so it keeps them
-            if (summary != nullptr) {
-#else
-            if (result->keep_summary && summary != nullptr) {
-#endif
-              info->summary = summary;
-            }
-            if (const char *release_url = ota[ESPHOME_F("release_url")].as<const char *>())
-              info->release_url = release_url;
+        result.info.firmware_url = path;
+        result.info.md5 = md5;
+        const char *summary = ota[ESPHOME_F("summary")].as<const char *>();
+        if (KEEP_SUMMARY && summary != nullptr)
+          result.info.summary = summary;
+        if (const char *release_url = ota[ESPHOME_F("release_url")].as<const char *>())
+          result.info.release_url = release_url;
 #ifdef USE_OTA_DELTA
-            // Null when missing or not an array; named so the loop does not iterate a temporary
-            JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
-            HttpRequestUpdate *self = result->update;
-            if (!deltas.isNull() && !self->running_sha256_read_) {
-              // Read once per boot; the lock keeps a partition table update from freeing the descriptor
-              ota::UpdateLock lock;
-              const esp_partition_t *running_part = lock.try_acquire() ? ota::get_running_app_partition() : nullptr;
-              esp_err_t err = running_part == nullptr ? ESP_ERR_INVALID_STATE
-                                                      : esp_partition_get_sha256(running_part, self->running_sha256_);
-              if (err != ESP_OK) {
-                ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)",
-                         esp_err_to_name(err));
-              } else {
-                self->running_sha256_read_ = true;
-              }
-            }
-            if (!deltas.isNull() && self->running_sha256_read_) {
-              for (JsonObject d : deltas) {
-                const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
-                // as<std::string>() would pull in the JSON serializer
-                const char *path = d[ESPHOME_F("path")].as<const char *>();
-                const char *md5 = d[ESPHOME_F("md5")].as<const char *>();
-                uint8_t from[sizeof(self->running_sha256_)];
-                if (from_hex == nullptr || path == nullptr || md5 == nullptr || strlen(from_hex) != 2 * sizeof(from) ||
-                    !parse_hex(from_hex, from, sizeof(from))) {
-                  ESP_LOGW(TAG, "Skipping a malformed delta entry");
-                  continue;
-                }
-                if (memcmp(from, self->running_sha256_, sizeof(from)) == 0) {
-                  result->delta_url = path;
-                  result->delta_md5 = md5;
-                  break;
-                }
-              }
-            }
-#endif
-            return true;
+        // Null when missing or not an array; named so the loop does not iterate a temporary
+        JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
+        if (!deltas.isNull() && !this->running_sha256_read_) {
+          // Read once per boot; the lock keeps a partition table update from freeing the descriptor. The hash is not
+          // compared with the whole image here, which takes long; the patch is only applied after that check.
+          ota::UpdateLock lock;
+          const esp_partition_t *running_part = lock.try_acquire() ? ota::get_running_app_partition() : nullptr;
+          esp_image_metadata_t metadata{};
+          esp_err_t err = ESP_ERR_INVALID_STATE;
+          if (running_part != nullptr) {
+            const esp_partition_pos_t pos{.offset = running_part->address, .size = running_part->size};
+            err = esp_image_get_metadata(&pos, &metadata);
+          }
+          if (err == ESP_OK && !metadata.image.hash_appended)
+            err = ESP_ERR_NOT_FOUND;
+          if (err != ESP_OK) {
+            ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)", esp_err_to_name(err));
+          } else {
+            memcpy(this->running_sha256_, metadata.image_digest, sizeof(this->running_sha256_));
+            this->running_sha256_read_ = true;
           }
         }
-        result->error_str = LOG_STR("Manifest has no build for this chip");
-        return false;
-      });
-    }
-    allocator.deallocate(data, content_length);
-
-    if (!valid) {
-      // A missing field, or JSON the parser rejected and logged
-      if (result->error_str == nullptr)
-        result->error_str = LOG_STR("Failed to parse manifest JSON");
-      goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
-    }
-
-#ifdef USE_OTA_DELTA
-    {
-      // The patch URL is relative to the manifest too
-      update::UpdateInfo patch;
-      patch.firmware_url = std::move(result->delta_url);
-      finish_info(patch, source_url);
-      result->delta_url = std::move(patch.firmware_url);
-    }
+        if (!deltas.isNull() && this->running_sha256_read_) {
+          for (JsonObject d : deltas) {
+            const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
+            // as<std::string>() would pull in the JSON serializer
+            const char *path = d[ESPHOME_F("path")].as<const char *>();
+            const char *md5 = d[ESPHOME_F("md5")].as<const char *>();
+            uint8_t from[sizeof(this->running_sha256_)];
+            if (from_hex == nullptr || path == nullptr || md5 == nullptr || strlen(from_hex) != 2 * sizeof(from) ||
+                !parse_hex(from_hex, from, sizeof(from))) {
+              ESP_LOGW(TAG, "Skipping a malformed delta entry");
+              continue;
+            }
+            if (memcmp(from, this->running_sha256_, sizeof(from)) == 0) {
+              result.delta_url = path;
+              result.delta_md5 = md5;
+              break;
+            }
+          }
+        }
 #endif
-    finish_info(*info, source_url);
+        return true;
+      }
+    }
+    result.error_str = LOG_STR("Manifest has no build for this chip");
+    return false;
+  });
+  if (!valid)
+    return false;
+#ifdef USE_OTA_DELTA
+  {
+    // The patch URL is relative to the manifest too
+    update::UpdateInfo patch;
+    patch.firmware_url = std::move(result.delta_url);
+    finish_info(patch, this->source_url_);
+    result.delta_url = std::move(patch.firmware_url);
   }
-
-defer:
-  // Release container before vTaskDelete (which doesn't call destructors)
-  container.reset();
-  if (result->error_str != nullptr) {
-    ESP_LOGE(TAG, "%s: %s", LOG_STR_ARG(result->error_str), source_url);  // one line for every failure
-  }
-
-  // Defer to the main loop so all update_info_ and state_ writes happen on the
-  // same thread as readers (API, MQTT, web server). This is a single defer for
-  // both success and error paths to avoid multiple std::function instantiations.
-  // Lambda captures only 2 pointers (8 bytes) — fits in std::function SBO on supported toolchains.
-  this_update->defer([this_update, result]() { this_update->apply_check_(result); });
-
-  UPDATE_RETURN;
+#endif
+  finish_info(result.info, this->source_url_);
+  return true;
 }
 
-void HttpRequestUpdate::apply_check_(TaskResult *result) {
-#ifdef USE_ESP32
-  const bool old_source = this->source_url_ != result->source_url;
-  this->task_result_ = nullptr;
-  this->end_check_(result);
-  if (old_source) {
-    // set_source_url ran during the fetch: its result, and any install waiting on it, is for the old manifest
-    delete result;
-    this->fetch_();
-    return;
-  }
-#endif
+void HttpRequestUpdate::apply_check_(ManifestResult &result) {
   const Install install = std::exchange(this->install_, Install::INSTALL_NONE);
   // A check that ran while an install started is dropped; that install's own fetch decides
   const bool dropped = install == Install::INSTALL_NONE && this->state_ == update::UPDATE_STATE_INSTALLING;
-  const LogString *error = result->error_str;
+  const LogString *error = result.error_str;
   if (error == nullptr && !dropped)
-    this->update_info_ = std::move(result->info);
-#ifdef USE_OTA_DELTA
-  std::string delta_url = std::move(result->delta_url);
-  std::string delta_md5 = std::move(result->delta_md5);
-#endif
-  delete result;  // Safe: moved-from state is valid for destruction
+    this->update_info_ = std::move(result.info);
   if (error != nullptr)
     this->status_set_error(error);
   if (dropped)
@@ -452,7 +369,7 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     this->ota_parent_->set_md5(std::move(this->update_info_.md5));
     this->ota_parent_->set_url(this->update_info_.firmware_url);
 #ifdef USE_OTA_DELTA
-    this->ota_parent_->flash(delta_url, delta_md5);
+    this->ota_parent_->flash(result.delta_url, result.delta_md5);
 #else
     this->ota_parent_->flash();
 #endif
@@ -486,7 +403,6 @@ void HttpRequestUpdate::apply_() {
 #ifdef USE_UPDATE_CLIENT_CHECK
   this->result_stale_ = false;
 #endif
-  // Determine new state on main loop (avoids extra lambda captures from task)
   bool trigger_update_available = false;
   update::UpdateState new_state;
   if (!this->update_offered_()) {
@@ -563,7 +479,7 @@ void HttpRequestUpdate::perform(bool force) {
   this->end_client_check_();  // an answer would not be installed
 #endif
   if (this->check_running_())
-    return;  // the fetch that is running ends the same way
+    return;  // the download that waits or runs ends the same way
   this->fetch_();
 }
 
