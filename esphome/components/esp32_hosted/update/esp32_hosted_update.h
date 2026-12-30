@@ -3,12 +3,16 @@
 #if defined(USE_ESP32_VARIANT_ESP32H2) || defined(USE_ESP32_VARIANT_ESP32P4)
 
 #include "esphome/core/component.h"
+#include "esphome/core/string_ref.h"
 #include "esphome/components/update/update_entity.h"
 #include <array>
 #include <string>
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
 #include "esphome/components/http_request/http_request.h"
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+#include "esphome/components/api/update_check_requester.h"
 #endif
 
 namespace esphome::esp32_hosted {
@@ -22,6 +26,10 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   void update() override { this->check(); }  // PollingComponent - delegates to check()
   void perform(bool force) override;
   void check() override;
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  void on_client_check(const update::ClientCheckResult &result) override;
+  void begin_client_check(uint8_t asked) override;
+#endif
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
   // HTTP mode setters
@@ -42,9 +50,25 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   std::string firmware_url_;
 
   // HTTP mode helpers
-  bool fetch_manifest_();
-  bool stream_firmware_to_coprocessor_();
+  /// Downloads the manifest on the device and applies its version
+  bool fetch_manifest_(bool notify = true);
+  /// Stores the URL and checksum of the newest usable version, and returns that version in best_version
+  bool read_manifest_(std::string &best_version);
+  /// Compares with the version that runs, then publishes; with notify, on_update_available may fire
+  void apply_latest_version_(StringRef version, bool notify = true);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  /// Asks an API client to read the manifest, which saves this device the memory of an HTTPS download
+  bool ask_client_(uint8_t asked);
+  /// Arms the timer for the client just asked; false when wait_ms is 0, as none was
+  bool wait_for_client_(uint32_t wait_ms);
+  /// Asks the client after the one that had no answer; without another the device downloads
+  void ask_next_client_();
+  void end_client_check_();
+  api::UpdateCheckRequester client_requester_;
+#else
   uint8_t initial_check_remaining_{0};
+#endif
+  bool stream_firmware_to_coprocessor_();
 #else
   // Embedded mode members
   const uint8_t *firmware_data_{nullptr};

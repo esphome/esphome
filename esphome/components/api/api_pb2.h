@@ -3800,7 +3800,7 @@ class UpdateCommandRequest final : public CommandProtoMessage {
 class UpdateCheckRequest final : public ProtoMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 165;
-  static constexpr uint8_t ESTIMATED_SIZE = 33;
+  static constexpr uint8_t ESTIMATED_SIZE = 42;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_request"); }
 #endif
@@ -3812,6 +3812,9 @@ class UpdateCheckRequest final : public ProtoMessage {
   uint32_t device_id{0};
 #endif
   uint32_t request_id{0};
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  StringRef max_version{nullptr, 0};  // null until set, encode only
+#endif
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);

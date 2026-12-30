@@ -623,6 +623,7 @@
 #define USE_UFM01_SOFTWARE_VERSION
 #define USE_UPDATE
 #define USE_UPDATE_CLIENT_CHECK
+#define USE_UPDATE_CLIENT_CHECK_MAX_VERSION
 #define USE_UPDATE_CLIENT_CHECK_PLAINTEXT
 #define USE_UPDATE_SUMMARY
 #define USE_UPTIME_TIMESTAMP
@@ -730,8 +731,6 @@
 #ifdef USE_ARDUINO
 #define USE_PROMETHEUS
 #define USE_WIFI_WPA2_EAP
-// Kept in the Arduino block so clang-tidy sees both scan storage paths
-#define USE_WIFI_MULTI_SSID
 #endif
 
 // Platforms with native 64-bit time sources (no rollover tracking needed)
