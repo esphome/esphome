@@ -360,6 +360,11 @@ class APIServer final : public Component
   // Turns the loop off when nothing is pending, with a timeout for the next timed check
   void idle_loop_off_(uint32_t now);
 #endif
+#ifdef USE_CAMERA
+  // How long a loop() pass may take before it stops sending camera images
+  static constexpr uint32_t CAMERA_SEND_BUDGET_MS = 10;
+  void send_camera_images_();
+#endif
 
 #ifdef USE_PROVISIONING
   // True while a configured provisioning window is still pending (the device is

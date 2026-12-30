@@ -32,15 +32,18 @@ class MockCameraImage : public camera::CameraImage {
   uint8_t requesters_;
 };
 
+class MockCamera;
+
 class MockCameraImageReader : public camera::CameraImageReader {
  public:
+  explicit MockCameraImageReader(MockCamera *parent) : parent_(parent) {}
   void set_image(std::shared_ptr<camera::CameraImage> image) override {
     this->image_ = std::move(image);
     this->offset_ = 0;
   }
   size_t available() const override { return this->image_ ? this->image_->get_data_length() - this->offset_ : 0; }
   uint8_t *peek_data_buffer() override { return this->image_->get_data_buffer() + this->offset_; }
-  void consume_data(size_t consumed) override { this->offset_ += consumed; }
+  void consume_data(size_t consumed) override;
   void return_image() override {
     this->image_.reset();
     this->offset_ = 0;
@@ -48,6 +51,7 @@ class MockCameraImageReader : public camera::CameraImageReader {
 
  protected:
   std::shared_ptr<camera::CameraImage> image_;
+  MockCamera *parent_;
   size_t offset_{0};
 };
 
@@ -58,12 +62,15 @@ class MockCamera : public camera::Camera {
   void dump_config() override;
 
   void add_listener(camera::CameraListener *listener) override { this->listeners_.push_back(listener); }
-  camera::CameraImageReader *create_image_reader() override { return new MockCameraImageReader(); }
+  camera::CameraImageReader *create_image_reader() override { return new MockCameraImageReader(this); }
   void request_image(camera::CameraRequester requester) override { this->single_requesters_ |= (1 << requester); }
   void start_stream(camera::CameraRequester requester) override { this->stream_requesters_ |= (1 << requester); }
   void stop_stream(camera::CameraRequester requester) override { this->stream_requesters_ &= ~(1 << requester); }
 
   void set_image_size(uint32_t size) { this->image_size_ = size; }
+  void set_chunk_delay_ms(uint32_t chunk_delay_ms) { this->chunk_delay_ms_ = chunk_delay_ms; }
+  /// A reader gave a chunk to the API: counts it and waits chunk_delay, the time a device needs to send one
+  void on_chunk_sent();
 
  protected:
   static constexpr uint32_t FRAME_INTERVAL_MS = 50;
@@ -72,6 +79,9 @@ class MockCamera : public camera::Camera {
   std::vector<camera::CameraListener *> listeners_;
   uint32_t image_size_{1024};
   uint32_t last_frame_ms_{0};
+  uint32_t chunk_delay_ms_{0};
+  uint32_t pass_chunks_{0};
+  uint32_t most_pass_chunks_{0};
   uint8_t frame_counter_{0};
   uint8_t single_requesters_{0};
   uint8_t stream_requesters_{0};

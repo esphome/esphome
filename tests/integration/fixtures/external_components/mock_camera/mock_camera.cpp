@@ -6,7 +6,25 @@ namespace esphome::mock_camera {
 
 static const char *const TAG = "mock_camera";
 
+void MockCameraImageReader::consume_data(size_t consumed) {
+  this->offset_ += consumed;
+  this->parent_->on_chunk_sent();
+}
+
+void MockCamera::on_chunk_sent() {
+  this->pass_chunks_++;
+  if (this->chunk_delay_ms_ != 0)
+    delay(this->chunk_delay_ms_);
+}
+
 void MockCamera::loop() {
+  // Called once per main loop pass, so the chunks counted since the last call went out in one pass
+  if (this->pass_chunks_ > this->most_pass_chunks_) {
+    this->most_pass_chunks_ = this->pass_chunks_;
+    ESP_LOGI(TAG, "Most chunks sent in one loop pass: %u", this->most_pass_chunks_);
+  }
+  this->pass_chunks_ = 0;
+
   uint8_t requesters = this->single_requesters_ | this->stream_requesters_;
   if (requesters == 0)
     return;

@@ -255,7 +255,8 @@ class APIConnection final : public APIServerConnectionBase {
   bool send_message_or_fatal_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn, const void *msg);
 
 #ifdef USE_CAMERA
-  void try_send_camera_image_();
+  // Sends the next chunk of the image; false when there is none or the socket takes no more
+  bool try_send_camera_image_();
 #endif
 
 #ifdef USE_STORE_YAML

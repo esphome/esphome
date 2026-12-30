@@ -281,6 +281,10 @@ void APIServer::loop() {
       client_index++;
     }
   }
+#ifdef USE_CAMERA
+  // Last: a state update must not wait for an image, and a late image is fine
+  this->send_camera_images_();
+#endif
 #ifdef USE_API_IDLE_LOOP_OFF
   // teardown() calls loop() every 1 ms with the scheduler stopped, so a wake timer per pass would pile up
   if (!did_work && !this->shutting_down_)
@@ -859,6 +863,24 @@ void APIServer::on_camera_image(const std::shared_ptr<camera::CameraImage> &imag
   for (auto &c : this->active_clients()) {
     if (!c->flags_.remove)
       c->set_camera_state(image);
+  }
+}
+
+// The clients take turns, one chunk each, so every client makes progress in every pass. Sending stops once this
+// loop() pass has taken CAMERA_SEND_BUDGET_MS, so a large image does not hold the main loop until every client has it.
+void APIServer::send_camera_images_() {
+  const uint32_t pass_start = App.get_loop_component_start_time();
+  while (true) {
+    bool sent = false;
+    for (auto &c : this->active_clients())
+      sent |= c->try_send_camera_image_();
+    if (!sent)
+      return;  // nothing left to send, or no socket takes more
+    if (millis() - pass_start >= CAMERA_SEND_BUDGET_MS) {
+      // The other components get their turn, then the next pass goes on at once, not a loop interval later
+      App.wake_loop_threadsafe();
+      return;
+    }
   }
 }
 #endif

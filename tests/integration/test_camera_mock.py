@@ -3,23 +3,33 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack
+import re
 
-from aioesphomeapi import CameraInfo, CameraState, EntityState
+from aioesphomeapi import APIClient, CameraInfo, CameraState, EntityState
 import pytest
 
 from .state_utils import require_entity
 from .types import APIClientConnectedFactory, RunCompiledFunction
+from .wait_utils import wait_or_fail
 
 # Must match image_size in fixtures/camera_mock.yaml
 IMAGE_SIZE = 4096
 STREAM_FRAMES = 3
 
+# Must match image_size and chunk_delay in fixtures/camera_send_budget.yaml
+SLOW_IMAGE_SIZE = 65536
+CHUNK_DELAY_MS = 1
+# CAMERA_SEND_BUDGET_MS in esphome/components/api/api_server.h
+SEND_BUDGET_MS = 10
+MOST_CHUNKS_LOG = re.compile(r"Most chunks sent in one loop pass: (\d+)")
 
-def _verify_frame(data: bytes) -> int:
+
+def _verify_frame(data: bytes, size: int = IMAGE_SIZE) -> int:
     """Verify the deterministic frame pattern and return the frame counter."""
-    assert len(data) == IMAGE_SIZE, f"expected {IMAGE_SIZE} bytes, got {len(data)}"
+    assert len(data) == size, f"expected {size} bytes, got {len(data)}"
     counter = data[0]
-    assert data == bytes((counter + i) & 0xFF for i in range(IMAGE_SIZE)), (
+    assert data == bytes((counter + i) & 0xFF for i in range(size)), (
         "frame pattern mismatch"
     )
     return counter
@@ -71,3 +81,85 @@ async def test_camera_mock(
             assert cur != prev, f"duplicate frames: {counters}"
             assert ((cur - prev) & 0xFF) < 16, f"frames out of order: {counters}"
         assert counters[0] != first_counter, "stream should produce new frames"
+
+
+@pytest.mark.shared_yaml("camera_send_budget")
+@pytest.mark.parametrize("client_count", [1, 3])
+@pytest.mark.asyncio
+async def test_camera_send_budget(
+    yaml_config: str,
+    run_compiled: RunCompiledFunction,
+    api_client_connected: APIClientConnectedFactory,
+    client_count: int,
+) -> None:
+    """One loop pass sends images for about the budget, and every client gets its images.
+
+    An image takes 48 ms per client here. The mock camera delivers a new one every
+    50 ms, also while clients still send the last one, so a client that always went
+    first would use the whole budget and keep the others waiting.
+    """
+    most_chunks = 0
+
+    def on_log_line(line: str) -> None:
+        nonlocal most_chunks
+        if match := MOST_CHUNKS_LOG.search(line):
+            most_chunks = int(match[1])
+
+    async with AsyncExitStack() as stack:
+        await stack.enter_async_context(
+            run_compiled(yaml_config, line_callback=on_log_line)
+        )
+        clients: list[APIClient] = [
+            await stack.enter_async_context(api_client_connected())
+            for _ in range(client_count)
+        ]
+
+        images: list[list[bytes]] = [[] for _ in clients]
+        # How many images each client had when the last one reached STREAM_FRAMES
+        counts_when_done: asyncio.Future[list[int]] = (
+            asyncio.get_running_loop().create_future()
+        )
+
+        def subscribe(client: APIClient, received: list[bytes]) -> None:
+            def on_state(state: EntityState) -> None:
+                if not isinstance(state, CameraState):
+                    return
+                received.append(bytes(state.data))
+                counts = [len(client_images) for client_images in images]
+                if min(counts) >= STREAM_FRAMES and not counts_when_done.done():
+                    counts_when_done.set_result(counts)
+
+            client.subscribe_states(on_state)
+
+        for client, received in zip(clients, images, strict=True):
+            subscribe(client, received)
+            # The answer comes after the subscription was handled, so every
+            # client is subscribed before the first image
+            await client.device_info()
+
+        clients[0].request_image_stream()
+        counts = await wait_or_fail(
+            counts_when_done,
+            15,
+            "not every client got its images",
+            images_per_client=lambda: [len(client_images) for client_images in images],
+        )
+
+    for received in images:
+        for image in received:
+            _verify_frame(image, SLOW_IMAGE_SIZE)
+
+    # No client is served far more often than the others. Up to 2 apart is fine:
+    # a client can fall one pass behind and take a different image from then on
+    assert max(counts) - min(counts) <= 2, f"images per client: {counts}"
+
+    # A chunk takes at least CHUNK_DELAY_MS, the clients take turns, and millis()
+    # can be 1 ms behind, so a pass ends at most client_count + 1 chunks late
+    budget_chunks = SEND_BUDGET_MS // CHUNK_DELAY_MS
+    assert most_chunks <= budget_chunks + client_count + 1, (
+        f"{most_chunks} chunks ({most_chunks * CHUNK_DELAY_MS} ms) in one loop pass"
+    )
+    # The limit is not far below the budget either
+    assert most_chunks >= budget_chunks // 2, (
+        f"only {most_chunks} chunks in the fullest loop pass"
+    )
