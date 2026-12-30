@@ -250,6 +250,15 @@ def set_framework(config: ConfigType) -> ConfigType:
     minimum = MIN_SDK_NRF_VERSIONS.get(get_nrf52_variant())
     if minimum is not None:
         _check_min_sdk_version(config, minimum)
+    # The PlatformIO build looks the board up by its ESPHome name
+    if (
+        CORE.using_toolchain_platformio
+        and zephyr_data()[KEY_BOARD] != config[CONF_BOARD]
+    ):
+        raise cv.Invalid(
+            f"Board {config[CONF_BOARD]} is not supported by PlatformIO",
+            path=[CONF_TOOLCHAIN],
+        )
     if CONF_VERSION not in config[CONF_FRAMEWORK]:
         if CORE.using_toolchain_platformio:
             default_version = RECOMMENDED_PLATFORMIO_VERSION
@@ -1422,6 +1431,8 @@ def run_compile(args, config: ConfigType) -> bool:
     # build so it is never packaged or offered for download.
     for stale_hex in (build_dir / "merged.hex", build_dir / "zephyr" / "merged.hex"):
         stale_hex.unlink(missing_ok=True)
+    # Drop the last build's copy so a missing image fails packaging.
+    (build_dir / "firmware.bin").unlink(missing_ok=True)
 
     if pch_on:
         pch.log_pch_in_use()
@@ -1466,15 +1477,26 @@ def run_compile(args, config: ConfigType) -> bool:
     # copy files to match get_download_types layout.
     if framework_ver < cv.Version(2, 9, 2):
         west_out = zephyr_dir
+        # The MCUboot child image build writes the signed image as app_update.bin
+        app_image = west_out / (
+            "app_update.bin"
+            if "zephyr_mcumgr" in CORE.loaded_integrations
+            else "zephyr.bin"
+        )
     else:
         west_out = zephyr_dir / "zephyr"
-        if zephyr_data().get(KEY_SYSBUILD):
+        sysbuild = zephyr_data().get(KEY_SYSBUILD)
+        if sysbuild:
             # Before the copies, so a failed check leaves no oversized app_update.bin
             _check_mcuboot_swap_limit(build_dir, west_out / "zephyr.signed.bin")
         _copy_if_exists(west_out / "zephyr.uf2", zephyr_dir / "zephyr.uf2")
         _copy_if_exists(west_out / "zephyr.signed.bin", zephyr_dir / "app_update.bin")
+        # Without sysbuild there is no signed image, so use the plain app binary.
+        app_image = west_out / ("zephyr.signed.bin" if sysbuild else "zephyr.bin")
         _copy_if_exists(west_out / "zephyr.hex", zephyr_dir / "zephyr.hex")
         _copy_if_exists(build_dir / "merged.hex", zephyr_dir / "merged.hex")
+    # The remote build packager only ships .pioenvs/<name>/firmware.bin; Zephyr never writes it.
+    _copy_if_exists(app_image, build_dir / "firmware.bin")
 
     # For Adafruit bootloader builds, regenerate the UF2 from a hex file.
     # merged.hex carries the correct flash addresses; SDK 3.4.0+ no longer
