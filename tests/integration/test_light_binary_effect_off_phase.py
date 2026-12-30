@@ -119,6 +119,20 @@ async def test_light_binary_effect_off_phase(
             "Turn-off did not switch the output off"
         )
 
+        # A plain turn-on resumes the effect, but not one that names a color mode, as Home Assistant's does
+        for color_mode, effect in (
+            ({}, "Fast Strobe"),
+            ({"color_mode": ColorMode.ON_OFF}, "None"),
+        ):
+            await send_and_wait(
+                client, sub, light.key, state=True, effect="Fast Strobe"
+            )
+            await send_and_wait(client, sub, light.key, state=False)
+            state = await send_and_wait(
+                client, sub, light.key, state=True, **color_mode
+            )
+            assert state.effect == effect
+
 
 @pytest.mark.shared_yaml("light_binary_only")
 @pytest.mark.asyncio
@@ -196,7 +210,7 @@ async def test_light_binary_drops_unsupported_values(
             ("transitions not supported", 1),
             ("invalid effect index 1", 1),
         ):
-            assert sum(warning in line for line in waiter.lines) == count, warning
+            assert waiter.count(warning) == count, warning
         # A lambda can still set levels, which on/off lights read back as full, or 0 for a color temperature
         assert any("VALUES: 1.00 1.00 1.00 0.00" in line for line in waiter.lines)
 
@@ -218,10 +232,11 @@ async def test_light_binary_drops_unsupported_values(
         assert plain.color_mode == ColorMode.ON_OFF
         assert not warnings
 
-        state, warnings = await turn_on(brightness=0.5)
-        assert state == plain
-        assert len(warnings) == 1
-        assert "brightness and color not supported" in warnings[0]
+        for values in ({"brightness": 0.5}, {"color_mode": ColorMode.RGB}):
+            state, warnings = await turn_on(**values)
+            assert state == plain, values
+            assert len(warnings) == 1, values
+            assert "brightness and color not supported" in warnings[0]
 
         # The API reads no other value in a build with only on/off lights
         for values in (
@@ -231,7 +246,6 @@ async def test_light_binary_drops_unsupported_values(
             {"color_temperature": 200.0},
             {"cold_white": 0.5},
             {"warm_white": 0.5},
-            {"color_mode": ColorMode.RGB},
             {"transition_length": 1.0},
         ):
             state, warnings = await turn_on(**values)
