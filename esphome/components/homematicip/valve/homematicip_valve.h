@@ -14,7 +14,8 @@ class HomematicIPValve final : public valve::Valve {
   }
 
   /// The device closes the valve when no position came for so long, also if this board is gone by then. The board does
-  /// not send it again by itself, as the valve would then stay open if whatever controls it fails.
+  /// not send it again by itself, as the valve would then stay open if whatever controls it fails. It sends the same
+  /// position only every 4 minutes, so the time should be that much longer than the longest gap between positions.
   void set_close_after(uint32_t duration_ms) { this->duration_ = encode_duration(duration_ms); }
   valve::ValveTraits get_traits() override;
   bool on_status(const Status &status);
