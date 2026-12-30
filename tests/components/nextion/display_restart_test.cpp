@@ -22,7 +22,8 @@ class NextionDisplayRestart : public NextionTest {
     this->uart_.send_display_ready();
   }
 
-  /// The display sends `message` while a query waits for its answer. It sends no setup commands and keeps the query.
+  /// The display sends `message` while a query waits for its answer. It sends no setup commands, and the message
+  /// answers the query.
   void expect_no_restart_(const std::string &message) {
     RecordingSensor waiting("n0.val");
     this->connect_display_();
@@ -34,7 +35,7 @@ class NextionDisplayRestart : public NextionTest {
     this->loop_at_(2010);
     this->loop_at_(2020);
     EXPECT_TRUE(this->uart_.commands.empty());
-    EXPECT_EQ(this->nextion_.queue_size(), 1u);
+    EXPECT_EQ(this->nextion_.queue_size(), 0u);
   }
 };
 
@@ -204,23 +205,22 @@ TEST_F(NextionDisplayRestart, TwoValuesWithoutHeaderAnswerTheirQueries) {
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
-// A value lost its 0x71 and its query expired before the next message. The next query still gets its answer.
-TEST_F(NextionDisplayRestart, ExpiredDamagedAnswerKeepsTheNextQuery) {
+// A value lost its 0x71 and came in after its query expired. The next query still gets its answer.
+TEST_F(NextionDisplayRestart, LateDamagedAnswerKeepsTheNextQuery) {
   RecordingSensor damaged("n0.val");
   RecordingSensor next("n1.val");
   this->nextion_.set_max_queue_age(200);
   this->connect_display_();
   this->loop_at_(2000);
   this->nextion_.add_to_get_queue(&damaged);
-
-  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
-  this->loop_at_(2010);
   this->loop_at_(2300);
   ASSERT_EQ(this->nextion_.queue_size(), 0u);
 
+  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
+  this->loop_at_(2310);
   this->nextion_.add_to_get_queue(&next);
   this->uart_.send_from_display(std::string("\x71\x08\x00\x00\x00", 5));
-  this->loop_at_(2310);
+  this->loop_at_(2320);
   EXPECT_TRUE(damaged.values.empty());
   EXPECT_EQ(next.values, std::vector<int>{8});
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
@@ -300,7 +300,7 @@ TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
   this->uart_.send_success_answer();
   this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
   this->loop_at_(2020);
-  EXPECT_EQ(log.count("Display restarted, 2 queued commands dropped"), 1u);
+  EXPECT_EQ(log.count("Display restarted, 1 queued commands dropped"), 1u);
   EXPECT_TRUE(lost.values.empty());
   EXPECT_TRUE(also_lost.values.empty());
   EXPECT_EQ(after.values, std::vector<int>{7});
