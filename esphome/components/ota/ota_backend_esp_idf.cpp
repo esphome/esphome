@@ -239,6 +239,7 @@ OTAResponseTypes IDFOTABackend::end() {
   if (result == OTA_RESPONSE_OK || result == OTA_RESPONSE_ERROR_SIGNATURE_INVALID ||
       result == OTA_RESPONSE_ERROR_VERSION_DOWNGRADE)
     return result;
+  ESP_LOGW(TAG, "Delta update failed (error 0x%02X)", result);
   return OTA_RESPONSE_ERROR_DELTA_PATCH;
 }
 
