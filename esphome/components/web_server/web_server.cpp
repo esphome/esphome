@@ -491,7 +491,7 @@ static void set_json_icon_state_value(JsonObject root, EntityBase *obj, ProgmemS
 // Helper to get request detail parameter; out of line, since inlining it grows the ESP8266 handlers
 [[maybe_unused]] static JsonDetail __attribute__((noinline)) get_request_detail(AsyncWebServerRequest *request) {
   const web_server_base::RequestArg detail(request, ESPHOME_F("detail"));
-  return detail.ref() == "all" ? DETAIL_ALL : DETAIL_STATE;
+  return detail.ref() == ESPHOME_F("all") ? DETAIL_ALL : DETAIL_STATE;
 }
 
 #if defined(USE_DATETIME_DATE) || defined(USE_DATETIME_TIME)
