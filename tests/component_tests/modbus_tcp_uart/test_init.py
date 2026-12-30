@@ -255,6 +255,27 @@ def test_reply_timeout_waits_for_the_bridged_serial_line(
     assert f"set_broadcast_line_time({broadcast_ms})" in main_cpp
 
 
+def test_reply_timeout_waits_for_a_serial_line_behind_a_usb_adapter(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    tmp_path: Path,
+) -> None:
+    # The bytes cross USB without a serial line's timing, but the adapter still sends them at its baud rate.
+    config = component_config_path("bridge_several_clients.yaml").read_text()
+    config = config.replace("board: esp32dev", "board: esp32-s3-devkitc-1").replace(
+        "uart:\n  - id: rs485\n    tx_pin: 17\n    rx_pin: 16\n    baud_rate: 9600\n",
+        "usb_host:\n\nusb_uart:\n  - type: ch34x\n    channels:\n"
+        "      - id: rs485\n        baud_rate: 2400\n",
+    )
+    path = tmp_path / "bridge.yaml"
+    path.write_text(config)
+    main_cpp = generate_main(path)
+
+    assert "usb_uart::USBUartChannel" in main_cpp
+    assert "set_reply_timeout(3134)" in main_cpp
+    assert "set_broadcast_line_time(1117)" in main_cpp
+
+
 def test_a_bridge_to_another_tcp_link_adds_no_wire_time(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],

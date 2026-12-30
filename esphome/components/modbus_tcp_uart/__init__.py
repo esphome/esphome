@@ -84,13 +84,18 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 def _bridged_wire_ms(full: ConfigType, link_id: ID, byte_count: int) -> int:
     """Time byte_count bytes take on the slowest serial line bridged to this link, 0 without one."""
-    # A peer over TCP or USB only has a nominal baud rate, which no wire paces.
+    # A TCP peer only has a nominal baud rate; a USB adapter's baud rate is that of its serial line.
+    network_links = {
+        str(link[CONF_ID])
+        for domain in (tcp_uart.DOMAIN, DOMAIN)
+        for link in full.get(domain) or []
+    }
     return math.ceil(
         max(
             (
                 uart.wire_time_ms(peer, byte_count) or 0
                 for peer in bridged_peers(full, link_id)
-                if not uart.is_unclocked(peer)
+                if str(peer) not in network_links
             ),
             default=0,
         )
