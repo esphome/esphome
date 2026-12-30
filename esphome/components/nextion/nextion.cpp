@@ -44,28 +44,20 @@ static constexpr size_t MAX_ADDT_VALUES = 255;
 #endif  // USE_NEXTION_WAVEFORM
 
 #ifdef USE_NEXTION_COMMAND_SPACING
-// While the display builds a page it reads nothing, so every command sent then waits in its serial buffer of about
-// 1 KB. With a command_spacing above 0, sending pauses at this many unanswered commands and each answer lets the next
-// one out. It counts commands, not bytes: 16 commands of a typical 30 bytes fill about half of the buffer, but 16 long
-// texts can still overflow it.
+// Sending pauses at this many unanswered commands, so that a page build does not overflow the display's 1 KB buffer
 static constexpr size_t MAX_UNANSWERED_COMMANDS = 16;
-// A sent command still unanswered this long after it went out is taken as lost and dropped with the older ones. An
-// answer cannot be told from a later one, so an answer later than this goes to the next command until the queue lines
-// up again. A longer wait keeps the values wrong for good once any query repeats faster than it.
+// A sent command still unanswered this long after it went out is taken as lost and dropped with the older ones
 static constexpr uint32_t MAX_COMMAND_ANSWER_WAIT_MS = 1000;
 #ifdef USE_NEXTION_WAVEFORM
 // The 0xFE for an addt is taken as lost once the addt went out MAX_ADDT_WAIT_MS ago, whatever else the display sent
-// meanwhile, and with a spacing above 0, once the commands sent before it are answered or dropped. A page build can
-// keep the display busy for seconds before it runs the addt; a command sent after the entry was removed would end up
-// in the waveform. A 0xFE that is really lost holds the queue that long.
+// meanwhile. A page build can keep the display busy for seconds before it runs the addt; a command sent after the entry
+// was removed would end up in the waveform. A 0xFE that is really lost holds the queue that long.
 static constexpr uint32_t MAX_ADDT_WAIT_MS = 5000;
 // The next addt waits this long at most for the 0xFD after the values
 static constexpr uint32_t MAX_TRANSFER_DONE_WAIT_MS = 1000;
 #endif  // USE_NEXTION_WAVEFORM
 #ifdef USE_NEXTION_RX_QUIET_WAIT
-// The software UART of the ESP8266 cannot receive while it sends a byte, so a command sent while the display sends a
-// burst of answers corrupts them. A command waits until the display has sent nothing for this long; 2 ms was too short
-// at 19200 baud.
+// The ESP8266 software UART cannot receive while it sends; a command waits this long after the last byte received
 static constexpr uint32_t RX_QUIET_MS = 5;
 #endif  // USE_NEXTION_RX_QUIET_WAIT
 #endif  // USE_NEXTION_COMMAND_SPACING
@@ -91,14 +83,9 @@ bool Nextion::send_command_(const std::string &command) {
 
 #ifdef USE_NEXTION_COMMAND_SPACING
   const uint32_t now = App.get_loop_component_start_time();
-  if (!this->connection_state_.ignore_is_setup_) {
-    // The next loop pass can be up to loop_interval away; a timeout sends the command once the spacing has elapsed
-    const uint32_t wait_ms = this->pacer_wait_ms_(now);
-    if (wait_ms > 0) {
-      ESP_LOGN(TAG, "Command spacing: delaying '%s'", command.c_str());
-      this->plan_pacer_wake_(wait_ms);
-      return false;
-    }
+  if (!this->connection_state_.ignore_is_setup_ && this->hold_for_pacer_(now)) {
+    ESP_LOGN(TAG, "Command spacing: delaying '%s'", command.c_str());
+    return false;
   }
 #endif  // USE_NEXTION_COMMAND_SPACING
 
@@ -432,21 +419,17 @@ void Nextion::handle_display_restart_() {
   // Commands that still wait are kept and go out after the setup commands, on the start page
   std::list<NextionQueue *> waiting;
   size_t dropped = 0;
-  // The setup commands are sent again below, so a dropped one is not reported as unanswered
-  size_t unanswered_setup = 0;
   for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
-#ifdef USE_NEXTION_COMMAND_SPACING
     const NextionQueue *nb = *it;
     // Except sleep=1: is_sleeping_ is cleared here, and sending it later would not set it again
-    if (nb != nullptr && !nb->pending_command.empty() && nb->pending_command != "sleep=1") {
+    if (!nb->pending_command.empty() && nb->pending_command != "sleep=1") {
       auto next = std::next(it);
       waiting.splice(waiting.end(), this->nextion_queue_, it);
       it = next;
-      continue;
+    } else {
+      this->drop_queue_entry_(it);
+      dropped++;
     }
-#endif  // USE_NEXTION_COMMAND_SPACING
-    it = this->drop_queue_entry_(it, unanswered_setup);
-    dropped++;
   }
   ESP_LOGW(TAG, "Display restarted, %zu queued commands dropped", dropped);
 #ifdef USE_NEXTION_WAVEFORM
@@ -511,44 +494,38 @@ void Nextion::process_pending_in_queue_() {
     return;
 #endif  // USE_NEXTION_WAVEFORM
 
-  // Walks the queue only when a command waits to be sent
-  if (this->has_unsent_commands_()) {
 #ifdef USE_NEXTION_MAX_COMMANDS_PER_LOOP
-    size_t commands_sent = 0;
+  size_t commands_sent = 0;
 #endif  // USE_NEXTION_MAX_COMMANDS_PER_LOOP
 
-    size_t unanswered = 0;
-    for (auto *item : this->nextion_queue_) {
-      if (item == nullptr || item->pending_command.empty()) {
-        unanswered++;
-        continue;  // Already sent, waiting for ACK — skip, don't stop
-      }
-
-#ifdef USE_NEXTION_MAX_COMMANDS_PER_LOOP
-      if (++commands_sent > this->max_commands_per_loop_) {
-        ESP_LOGV(TAG, "Pending cmds: loop limit reached, deferring");
-        // The next one waits for the spacing, as if send_command_() had held it back
-        const uint32_t wait_ms = this->pacer_wait_ms_(App.get_loop_component_start_time());
-        if (wait_ms > 0)
-          this->plan_pacer_wake_(wait_ms);
-        break;
-      }
-#endif  // USE_NEXTION_MAX_COMMANDS_PER_LOOP
-
-      // No wake-up: loop() calls this on each pass, so an answer or the drop of lost ones lets the next one out
-      if (this->spacing_enabled_() && unanswered >= MAX_UNANSWERED_COMMANDS) {
-        break;
-      }
-
-      if (!this->send_command_(item->pending_command)) {
-        break;  // Spacing not elapsed, so a wake-up is planned, or not set up: stop
-      }
-      // From now on its age counts toward MAX_COMMAND_ANSWER_WAIT_MS and max_queue_age
-      item->queue_time = App.get_loop_component_start_time();
-      item->pending_command.clear();
+  size_t unanswered = 0;
+  for (auto *item : this->nextion_queue_) {
+    if (item == nullptr || item->pending_command.empty()) {
       unanswered++;
-      ESP_LOGVV(TAG, "Pending cmd sent: %s", item->component->get_variable_name().c_str());
+      continue;  // Already sent, waiting for ACK — skip, don't stop
     }
+
+#ifdef USE_NEXTION_MAX_COMMANDS_PER_LOOP
+    // With a spacing above 0 the pacer already holds back every command after the first of a pass
+    if (!this->spacing_enabled_() && ++commands_sent > this->max_commands_per_loop_) {
+      ESP_LOGV(TAG, "Pending cmds: loop limit reached, deferring");
+      break;
+    }
+#endif  // USE_NEXTION_MAX_COMMANDS_PER_LOOP
+
+    // No wake-up: loop() calls this on each pass, so an answer or the drop of lost ones lets the next one out
+    if (this->spacing_enabled_() && unanswered >= MAX_UNANSWERED_COMMANDS) {
+      break;
+    }
+
+    if (!this->send_command_(item->pending_command)) {
+      break;  // Spacing not elapsed, so a wake-up is planned, or not set up: stop
+    }
+    // From now on its age counts toward MAX_COMMAND_ANSWER_WAIT_MS and max_queue_age
+    item->queue_time = App.get_loop_component_start_time();
+    item->pending_command.clear();
+    unanswered++;
+    ESP_LOGVV(TAG, "Pending cmd sent: %s", item->component->get_variable_name().c_str());
   }
 
 #ifdef USE_NEXTION_WAVEFORM
@@ -563,8 +540,7 @@ bool Nextion::must_wait_for_waveform_() {
 
   // The addt can wait in the display's buffer behind commands it is still answering. With a spacing above 0, the
   // commands sent before it get their MAX_COMMAND_ANSWER_WAIT_MS, and nothing went out after it.
-  if (this->spacing_enabled_() && !this->nextion_queue_.empty() && this->nextion_queue_.front() != nullptr &&
-      this->nextion_queue_.front()->pending_command.empty())
+  if (this->spacing_enabled_() && this->front_is_sent_())
     return true;
   NextionQueue *nb = this->waveform_queue_.front();
   const uint32_t now = App.get_loop_component_start_time();
@@ -607,8 +583,8 @@ size_t Nextion::waiting_addt_capacity_(const NextionComponentBase *component) co
 
 bool Nextion::must_hold_new_command_() const {
   // Sending now would overtake commands that are still waiting or end up in a waveform; with a spacing above 0, it
-  // also waits behind 16 queued commands, or until the lost commands ahead of it are dropped, so their late answers
-  // cannot go to it. process_pending_in_queue_() counts sent entries only.
+  // also waits behind MAX_UNANSWERED_COMMANDS queued commands, or until the lost commands ahead of it are dropped, so
+  // their late answers cannot go to it
   return this->has_unsent_commands_() || this->is_addt_sent_() || this->unanswered_limit_reached_() ||
          (this->spacing_enabled_() && this->is_front_answer_lost_(App.get_loop_component_start_time()));
 }
@@ -619,11 +595,7 @@ bool Nextion::has_unhandled_answers_() {
 }
 
 bool Nextion::is_front_answer_lost_(uint32_t now) const {
-  if (this->nextion_queue_.empty())
-    return false;
-  // Only a sent entry can have lost its answer; one still waiting goes out first, in order
-  const NextionQueue *oldest = this->nextion_queue_.front();
-  return oldest != nullptr && oldest->pending_command.empty() && now - oldest->queue_time >= MAX_COMMAND_ANSWER_WAIT_MS;
+  return this->front_is_sent_() && now - this->nextion_queue_.front()->queue_time >= MAX_COMMAND_ANSWER_WAIT_MS;
 }
 
 void Nextion::drop_lost_commands_() {
@@ -633,13 +605,23 @@ void Nextion::drop_lost_commands_() {
   size_t dropped = 0;
   size_t unanswered_setup = 0;
   while (this->is_front_answer_lost_(now)) {
-    this->drop_queue_entry_(this->nextion_queue_.begin(), unanswered_setup);
+    auto it = this->nextion_queue_.begin();
+    unanswered_setup += this->drop_queue_entry_(it);
     dropped++;
   }
   if (dropped > unanswered_setup) {
     ESP_LOGW(TAG, "No answer after 1 s, dropped %zu commands", dropped - unanswered_setup);
   }
   this->finish_setup_after_lost_(unanswered_setup);
+}
+
+bool Nextion::hold_for_pacer_(uint32_t now) {
+  // The next loop pass can be up to loop_interval away; a timeout sends the command once the spacing has elapsed
+  const uint32_t wait_ms = this->pacer_wait_ms_(now);
+  if (wait_ms == 0)
+    return false;
+  this->plan_pacer_wake_(wait_ms);
+  return true;
 }
 
 uint32_t Nextion::pacer_wait_ms_(uint32_t now) {
@@ -658,7 +640,7 @@ bool Nextion::unanswered_limit_reached_() const {
 
 #ifdef USE_NEXTION_RX_QUIET_WAIT
 uint32_t Nextion::rx_quiet_wait_ms_() {
-  const uint32_t now = millis();
+  const uint32_t now = App.get_loop_component_start_time();
   // A byte not read yet came in after the last read
   if (this->available() > 0)
     this->last_rx_ms_ = now;
@@ -671,12 +653,12 @@ void Nextion::plan_pacer_wake_(uint32_t wait_ms) {
   // A wake-up that is already planned is never late, because the time the next command may go out only moves
   // later; if it comes early, it plans again. A flag instead of a named timeout: replacing that timeout on every held
   // send would queue a new scheduler item each loop pass.
-  if (this->connection_state_.pacer_wake_planned_) {
+  if (this->command_pacer_.is_wake_planned()) {
     return;
   }
-  this->connection_state_.pacer_wake_planned_ = true;
+  this->command_pacer_.set_wake_planned(true);
   this->set_timeout(wait_ms, [this]() {
-    this->connection_state_.pacer_wake_planned_ = false;
+    this->command_pacer_.set_wake_planned(false);
     // As in loop(), a TFT upload has the UART for itself. A wake-up is only planned once the display is connected.
     if (this->connection_state_.is_updating_)
       return;
@@ -723,23 +705,19 @@ bool Nextion::remove_from_q_(bool report_empty) {
 
 Nextion::QueueIterator Nextion::erase_queue_entry_(QueueIterator it) {
   NextionQueue *nb = *it;
-  if (nb != nullptr) {
-    if (nb->component != nullptr && is_sleep_wake_command(nb->component))
-      this->is_sleeping_ = false;
-    this->release_queue_entry_(nb);
-  }
+  if (is_sleep_wake_command(nb->component))
+    this->is_sleeping_ = false;
+  this->release_queue_entry_(nb);
   return this->nextion_queue_.erase(it);
 }
 
-Nextion::QueueIterator Nextion::drop_queue_entry_(QueueIterator it, size_t &unanswered_setup) {
-  const NextionQueue *nb = *it;
-  if (nb != nullptr && nb->component != nullptr) {
-    ESP_LOGV(TAG, "Remove '%s':'%s'", LOG_STR_ARG(nb->component->get_queue_type_string()),
-             nb->component->get_variable_name().c_str());
-    if (nb->component->is_setup_command())
-      unanswered_setup++;
-  }
-  return this->erase_queue_entry_(it);
+bool Nextion::drop_queue_entry_(QueueIterator &it) {
+  const NextionComponentBase *component = (*it)->component;
+  ESP_LOGV(TAG, "Remove '%s':'%s'", LOG_STR_ARG(component->get_queue_type_string()),
+           component->get_variable_name().c_str());
+  const bool setup_command = component->is_setup_command();
+  it = this->erase_queue_entry_(it);
+  return setup_command;
 }
 
 void Nextion::deliver_queue_response_(const LogString *response_name, const NextionQueueResponse &resp) {
@@ -815,7 +793,7 @@ void Nextion::process_serial_() {
   this->read_available_chunks([this](const uint8_t *data, size_t len) {
     this->command_data_.append(reinterpret_cast<const char *>(data), len);
 #ifdef USE_NEXTION_RX_QUIET_WAIT
-    this->last_rx_ms_ = millis();
+    this->last_rx_ms_ = App.get_loop_component_start_time();
 #endif  // USE_NEXTION_RX_QUIET_WAIT
   });
 }
@@ -1285,13 +1263,13 @@ void Nextion::purge_stale_queue_entries_() {
 #endif  // USE_NEXTION_COMMAND_SPACING
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
       const NextionQueue *nb = *it;
-      if (nb == nullptr || ms - nb->queue_time > this->max_q_age_ms_) {
+      if (ms - nb->queue_time > this->max_q_age_ms_) {
 #ifdef USE_NEXTION_COMMAND_SPACING
-        if (nb != nullptr && !nb->pending_command.empty())
+        if (!nb->pending_command.empty())
           unsent++;
 #endif  // USE_NEXTION_COMMAND_SPACING
         // Setup commands count also after a display restart, when they are sent again
-        it = this->drop_queue_entry_(it, unanswered_setup);
+        unanswered_setup += this->drop_queue_entry_(it);
       } else {
         ++it;
       }
@@ -1519,9 +1497,8 @@ void Nextion::add_no_result_to_queue_(const std::string &variable_name) {
  * (e.g. add_no_result_to_queue_with_ignore_sleep_printf_()) are explicitly
  * sleep-safe and must bypass it.
  *
- * If USE_NEXTION_COMMAND_SPACING is enabled and the command cannot go out right away (the pacer
- * is not ready, older commands or a waveform are still waiting or, with a spacing above 0, 16 commands
- * are queued), it is saved in the queue entry for retry rather than dropped.
+ * If USE_NEXTION_COMMAND_SPACING is enabled and the command cannot go out right away (see
+ * must_hold_new_command_()), it is saved in the queue entry for retry rather than dropped.
  *
  * @param variable_name Name of the variable or component associated with the command.
  * @param command       The raw command string to send.
@@ -1784,10 +1761,10 @@ void Nextion::send_waveform_values_() {
 void Nextion::check_pending_waveform_() {
 #ifdef USE_NEXTION_COMMAND_SPACING
   // A second addt would land where the display expects the values, and one sent now would overtake waiting commands.
-  // With nothing waiting, every entry is a sent one, so the addt also waits behind 16 unanswered commands. The next
-  // addt also waits up to MAX_TRANSFER_DONE_WAIT_MS for the 0xFD of the values sent before it: on ESP8266, sending
-  // while the 0xFD comes in can damage it so that it swallows the 0xFE of that addt. The wait starts once the values
-  // are on the wire: 255 values take about 1.06 s at 2400 baud with 10 bits each.
+  // It also waits behind MAX_UNANSWERED_COMMANDS unanswered commands. The next addt also waits up to
+  // MAX_TRANSFER_DONE_WAIT_MS for the 0xFD of the values sent before it: on ESP8266, sending while the 0xFD comes in
+  // can damage it so that it swallows the 0xFE of that addt. The wait starts once the values are on the wire: 255
+  // values take about 1.06 s at 2400 baud with 10 bits each.
   if (this->is_addt_sent_() || this->has_unsent_commands_() || this->unanswered_limit_reached_() ||
       (this->connection_state_.waveform_done_pending_ &&
        App.get_loop_component_start_time() - this->values_sent_time_ <

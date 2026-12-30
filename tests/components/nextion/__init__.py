@@ -23,10 +23,10 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("NEXTION_SENSOR_COUNT", 1)
         cg.add_define("USE_NEXTION_CONF_START_UP_PAGE")
         cg.add_define("USE_NEXTION_MAX_QUEUE_SIZE")
+        cg.add_define("USE_NEXTION_WAVEFORM")
         cg.add_define("USE_NEXTION_COMMAND_SPACING")
         # The waveform tests need wave_channel_id and max_commands_per_loop
         cg.add_define("USE_NEXTION_MAX_COMMANDS_PER_LOOP")
-        cg.add_define("USE_NEXTION_WAVEFORM")
         # The tests read the warnings the component logs
         request_log_listener()
 

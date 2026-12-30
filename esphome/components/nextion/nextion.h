@@ -71,8 +71,13 @@ class NextionCommandPacer {
    */
   void mark_sent(uint32_t now) { last_command_time_ = now; }
 
+  /// Whether a timeout to send held-back commands is planned, see Nextion::plan_pacer_wake_()
+  bool is_wake_planned() const { return this->wake_planned_; }
+  void set_wake_planned(bool planned) { this->wake_planned_ = planned; }
+
  private:
   uint8_t spacing_ms_;
+  bool wake_planned_{false};
   uint32_t last_command_time_{0};
 };
 #endif  // USE_NEXTION_COMMAND_SPACING
@@ -1460,6 +1465,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 
   /// Plans a timeout in wait_ms that sends held-back commands and waveforms as loop() does, unless one is planned
   void plan_pacer_wake_(uint32_t wait_ms);
+  /// Whether the pacer holds the next command back now; if so, a wake-up is planned for when it may go out
+  bool hold_for_pacer_(uint32_t now);
 
 #ifdef USE_NEXTION_RX_QUIET_WAIT
   /// Milliseconds until the display has sent nothing for RX_QUIET_MS, 0 if a command may go out now
@@ -1468,8 +1475,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   uint32_t last_rx_ms_{0};
 #endif  // USE_NEXTION_RX_QUIET_WAIT
 
-  /// Whether this display has a spacing above 0. Only then the limit of 16 unanswered commands, the removal of lost
-  /// answers and, on the software UART of an ESP8266, the wait for a quiet line apply.
+  /// Whether this display has a spacing above 0, which turns on the limits in must_hold_new_command_()
   bool spacing_enabled_() const { return this->command_pacer_.get_spacing() > 0; }
 
   /// Milliseconds until the pacer lets the next command out, 0 if it may go out now
@@ -1477,6 +1483,11 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 
   /// Whether, with a spacing above 0, the queue holds MAX_UNANSWERED_COMMANDS entries
   bool unanswered_limit_reached_() const;
+
+  /// Whether the front entry of the queue went out and waits for its answer
+  bool front_is_sent_() const {
+    return !this->nextion_queue_.empty() && this->nextion_queue_.front()->pending_command.empty();
+  }
 
   /// Whether the front entry went out at least MAX_COMMAND_ANSWER_WAIT_MS ago and is still unanswered
   bool is_front_answer_lost_(uint32_t now) const;
@@ -1491,17 +1502,15 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   bool has_unhandled_answers_();
 
   /**
-   * @brief Process any commands in the queue that are pending due to command spacing, unanswered commands or a
-   * waveform transfer
+   * @brief Process any commands in the queue that are pending due to command spacing or a waveform transfer
    *
    * This method checks if the first item in the nextion_queue_ has a pending command
    * that was previously blocked by command spacing. If spacing now allows and a
    * pending command exists, it attempts to send the command. Once successfully sent,
    * the pending command is cleared and the queue item continues normal processing.
    *
-   * Called from loop() to retry sending commands that were delayed by spacing or, with a spacing above 0, by the
-   * limit of 16 commands, then the addt of a waiting waveform. A timeout calls it too when the spacing has elapsed
-   * before the next loop pass.
+   * Called from loop() to retry sending commands that were held back (see must_hold_new_command_()), then the addt
+   * of a waiting waveform. A timeout calls it too when the spacing has elapsed before the next loop pass.
    */
   void process_pending_in_queue_();
 
@@ -1546,8 +1555,9 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   using QueueIterator = std::list<NextionQueue *>::iterator;
   /// Removes the entry at `it`, answered or dropped, and returns the entry after it
   QueueIterator erase_queue_entry_(QueueIterator it);
-  /// erase_queue_entry_() for an entry dropped without its answer; a setup command adds 1 to unanswered_setup
-  QueueIterator drop_queue_entry_(QueueIterator it, size_t &unanswered_setup);
+  /// erase_queue_entry_() for an entry dropped without its answer; moves `it` to the next entry and returns whether
+  /// the dropped one was a setup command
+  bool drop_queue_entry_(QueueIterator &it);
 #ifdef USE_NEXTION_WAVEFORM
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
@@ -1584,8 +1594,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Status flags for Nextion display state management
    *
-   * Uses bitfields to pack multiple boolean states into two bytes,
-   * saving 7 bytes of RAM compared to individual bool variables.
+   * Uses bitfields to pack multiple boolean states into a single byte,
+   * saving 6 bytes of RAM compared to individual bool variables.
    */
   struct {
     uint8_t is_connected_ : 1;              ///< Connection established with Nextion display
@@ -1594,7 +1604,6 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t nextion_reports_is_setup_ : 1;  ///< Nextion has reported successful initialization
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
-    uint8_t pacer_wake_planned_ : 1;        ///< A timeout to send held-back commands is planned, see plan_pacer_wake_()
     uint8_t waveform_done_pending_ : 1;     ///< Waveform values went out and their 0xFD has not come yet
     uint8_t startup_message_seen_ : 1;      ///< The last message was 0x00 0x00 0x00, after the first setup
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
@@ -1644,8 +1653,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Add a command to the Nextion queue with a pending command for retry
    *
-   * This method creates a queue entry for a command that was blocked by command spacing, a waveform transfer or,
-   * with a spacing above 0, by 16 queued commands.
+   * This method creates a queue entry for a command that must_hold_new_command_() or the pacer held back.
    * The command string is stored in the queue item's pending_command field so it can
    * be retried later when spacing allows. This ensures commands are not lost when
    * sent too quickly.
