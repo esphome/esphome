@@ -56,6 +56,15 @@ static constexpr uint32_t COUNTER_BLOCK = 50;
 
 static bool reached(uint32_t now, uint32_t time) { return static_cast<int32_t>(now - time) >= 0; }
 
+void Device::turn_on_for(uint32_t duration_ms) {
+  static constexpr uint16_t RAMP = encode_duration(500);  // Until it is on, for a lamp that can be dimmed
+  // The limits of the configuration, also for a lambda
+  duration_ms = std::clamp<uint32_t>(duration_ms, 1000, 24 * 60 * 60 * 1000);
+  uint8_t command[MAX_COMMAND_SIZE] = {COMMAND_SET_LEVEL, this->command_channel(), LEVEL_ON};
+  put_be16(put_be16(&command[3], RAMP), encode_duration(duration_ms));
+  this->send_command(command);
+}
+
 bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {
   const Status status{message, this->command_, is_answer};
   if (is_answer)
@@ -123,7 +132,7 @@ Frame HomematicIP::make_counter_(Device &device, uint8_t kind, uint32_t last_cou
 Frame HomematicIP::make_task_(Device &device, Task task) {
   if (task == Task::TASK_COUNTER)
     return this->make_counter_(device, COUNTER_REQUEST, device.counter_);
-  StaticVector<uint8_t, 8> message;
+  StaticVector<uint8_t, 2 + MAX_COMMAND_SIZE> message;
   if (task == Task::TASK_ANSWER) {
     message = {TYPE_ANSWER, device.answer_sequence_, ANSWER_OK};
   } else if (task == Task::TASK_COMMAND) {

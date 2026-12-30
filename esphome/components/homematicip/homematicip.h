@@ -23,8 +23,21 @@ enum class Task : uint8_t {
   TASK_STATUS = 8,
 };
 
-static constexpr size_t MAX_COMMAND_SIZE = 6;
-using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;  // Its kind, a channel and parameters
+// Goes on with a channel and its level in steps of 0.5 %
+static constexpr uint8_t COMMAND_SET_LEVEL = 2;
+static constexpr uint8_t LEVEL_ON = 200;
+// Its kind, a channel and parameters, such as a level with the time until it is reached and the time it lasts
+static constexpr size_t MAX_COMMAND_SIZE = 7;
+using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;
+
+/// In steps of 0.1 s in the upper 11 bits, times 2 to the power of the lower 5. Never less than the duration.
+constexpr uint16_t encode_duration(uint32_t duration_ms) {
+  uint32_t steps = (duration_ms + 99) / 100;
+  uint8_t exponent = 0;
+  for (; steps >= 1 << 11; exponent++)
+    steps = (steps + 1) / 2;
+  return steps << 5 | exponent;
+}
 
 static constexpr uint8_t COMMAND_CALIBRATE = 0x87;
 static constexpr uint8_t PARAMETER_CALIBRATE = 6;
@@ -62,6 +75,10 @@ class Device final {
   }
   /// Opens, closes and opens a shutter to measure how long it takes.
   void calibrate() { this->send_command({COMMAND_CALIBRATE, this->state_channel(), PARAMETER_CALIBRATE, 1}); }
+  /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
+  /// anew. If the answer is lost, the command is sent again, so a short time can run twice, and a longer one can last
+  /// some seconds longer.
+  void turn_on_for(uint32_t duration_ms);
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 
