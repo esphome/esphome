@@ -103,6 +103,12 @@ light:
     homematicip_device_id: homematicip_light
     name: Office lamp
 
+binary_sensor:
+  - platform: homematicip
+    homematicip_device_id: homematicip_other_light
+    connected:
+      name: Kitchen light connected
+
 sensor:
   - platform: homematicip
     homematicip_device_id: homematicip_light

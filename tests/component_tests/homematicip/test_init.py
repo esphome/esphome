@@ -616,3 +616,12 @@ def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:
         in test_main
     )
     assert "homematicip_light->set_contact_publisher(" in test_main
+
+
+def test_a_device_that_does_not_reply_is_not_connected(test_main: str) -> None:
+    """The hub says whether the device replied, apart from the signal strength."""
+    assert "homematicip_other_light->set_contact_publisher(" in test_main
+    assert (
+        "binary_sensor_binarysensor_id->publish_state(esphome__arg_connected);"
+        in test_main
+    )

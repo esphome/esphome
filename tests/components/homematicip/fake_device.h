@@ -66,6 +66,8 @@ struct FakeDevice {
   }
   /// Changes its memory, or reads it. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
+  /// Looks for routers, as some devices do every 10 minutes.
+  void look_for_routers(const Key &key);
   /// A two-byte value in its memory, high byte first.
   uint16_t stored_value(uint8_t channel, uint8_t list, uint8_t index) {
     return this->memory[{channel, list, index}] << 8 | this->memory[{channel, list, uint8_t(index + 1)}];
@@ -187,7 +189,7 @@ struct Radio : public packet_interface::PacketInterface {
         for (FakeDevice *device : this->devices)
           device->receive(frame.packet, this->now);
       } else {
-        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {.rssi = -60});
+        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {.rssi = this->rssi});
       }
     }
   }
@@ -214,6 +216,7 @@ struct Radio : public packet_interface::PacketInterface {
   int lose_from_device{0};
   std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed) reproducible
   double loss{0};
+  float rssi{-60};
   uint32_t now{0};
 };
 
@@ -222,6 +225,12 @@ inline void FakeDevice::send(Content content, const Bytes &payload, uint32_t at)
       Frame::encrypted(this->address, this->access_point, content, payload, this->counter++, this->network_key);
   this->send_again = std::max(at, this->radio.now) + 150;
   this->radio.waiting.emplace_back(at, to_packet(this->last));
+}
+
+inline void FakeDevice::look_for_routers(const Key &key) {
+  const Bytes payload{0x88, 0};
+  this->radio.waiting.emplace_back(
+      0, to_packet(Frame::encrypted(this->address, 0xF00001, static_cast<Content>(2), payload, this->counter++, key)));
 }
 
 inline void FakeDevice::answer(const Bytes &message, uint32_t now) {

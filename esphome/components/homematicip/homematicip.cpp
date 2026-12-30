@@ -86,6 +86,9 @@ static constexpr uint32_t AIRTIME_SLOT_MS = 5 * 60 * 1000;
 // The counter limit is written to flash once for so many frames, when half of them are left. A restart skips the rest.
 static constexpr uint32_t COUNTER_BLOCK = 50;
 
+// Some devices send a frame to this address every 10 minutes
+static constexpr uint32_t ALL_ROUTERS = 0xF00001;
+
 static bool expects_answer(Task task) { return task >= Task::TASK_COMMAND; }
 // Replies to the device, which it does not answer
 static bool is_answer_task(Task task) { return task > Task::TASK_COUNTER && !expects_answer(task); }
@@ -424,7 +427,16 @@ void HomematicIP::receive_(std::span<const uint8_t> packet, float rssi) {
     return;
   }
   auto *const device = std::ranges::find(this->devices_, frame.source(), &Device::address_);
-  if (device == this->devices_.end() || frame.destination() != this->address_)
+  if (device == this->devices_.end())
+    return;
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  // The device may be back, but its next message to the hub could take almost two hours. The hub only asks, as this can
+  // also be a recording.
+  if (frame.destination() == ALL_ROUTERS && (*device)->contact_publisher_ != nullptr && !(*device)->verified_ &&
+      frame.decrypt(this->network_key_))
+    (*device)->request_(Task::TASK_STATUS);
+#endif
+  if (frame.destination() != this->address_)
     return;
   if (frame.is_acknowledgement()) {
     this->receive_acknowledgement_(**device, now);
@@ -569,7 +581,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     return;
   }
   device.counter_ = counter;
-  device.publish_contact_(rssi);
+  device.publish_contact_(true, rssi, now);
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -618,7 +630,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     device.retry_.mark(now);  // Meanwhile, the others get their turn
     this->exchange_.step = Step::STEP_ANSWER;
     this->exchange_.task = Task::TASK_COMMAND;  // Also if only the status after it showed this
-    this->fail_exchange_();
+    this->fail_exchange_(now);
   } else if (is_answer) {
 #ifdef USE_HOMEMATICIP_SETTINGS
     if (has_values)
@@ -727,7 +739,7 @@ void HomematicIP::receive_settings_(Device &device, std::span<const uint8_t> mes
 }
 #endif
 
-void HomematicIP::fail_exchange_() {
+void HomematicIP::fail_exchange_(uint32_t now) {
   Device &device = *this->exchange_.device;
   device.restart_setting_();  // It may have restarted
   // Without an answer or the time, the device asks again
@@ -757,7 +769,7 @@ void HomematicIP::fail_exchange_() {
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
   if (!has_received)
-    device.publish_contact_(NAN);
+    device.publish_contact_(false, NAN, now);
   this->report_failure_(
       device, has_received ? LOG_STR("it did not carry out a request") : LOG_STR("no reply, or the channel was busy"));
 }
@@ -799,6 +811,15 @@ bool HomematicIP::start_exchange_(uint32_t now) {
         .device = device, .frame = this->make_task_(*device, task), .at = now, .task = task, .others = others};
     return true;
   }
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  // One at a time, so that a command does not have to wait for all that are gone
+  for (Device *device : this->devices_) {
+    if (device->contact_publisher_ != nullptr && device->status_check_.allow(now)) {
+      device->request_(Task::TASK_STATUS);
+      break;
+    }
+  }
+#endif
   return false;
 }
 
@@ -820,7 +841,7 @@ void HomematicIP::continue_exchange_(uint32_t now) {
   } else {
     if (!is_answer_task(exchange.task))
       exchange.device->verified_ = false;  // It may have forgotten the counter
-    this->fail_exchange_();
+    this->fail_exchange_(now);
   }
 }
 
