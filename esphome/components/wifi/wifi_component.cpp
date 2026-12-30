@@ -533,7 +533,14 @@ bool WiFiComponent::needs_full_scan_results_() const {
 
 const char *WiFiComponent::scan_driver_filter_() const {
   // Filtering keeps the WiFi library from holding a record of every AP in range during the scan
-  if (this->sta_.size() != 1 || this->needs_full_scan_results_())
+  // The driver takes one SSID: that of the current network while roaming, else that of the only network
+  const WiFiAP *network = nullptr;
+  if (this->is_roaming_scan_active()) {
+    network = this->get_selected_sta_();
+  } else if (this->sta_.size() == 1) {
+    network = &this->sta_[0];
+  }
+  if (network == nullptr || this->needs_full_scan_results_())
     return nullptr;
 #if defined(USE_WIFI_AP) && (defined(USE_CAPTIVE_PORTAL) || defined(USE_HOST))  // host: unit tests
   // The portal is about to open on the fallback AP and can then list the networks of this scan
@@ -542,7 +549,7 @@ const char *WiFiComponent::scan_driver_filter_() const {
     return nullptr;
   }
 #endif
-  const CompactString &ssid = this->sta_[0].ssid_;
+  const CompactString &ssid = network->ssid_;
   // The ESP8266 SDK copies the SSID into 32 bytes without checking its length
   if (ssid.empty() || ssid.size() >= SSID_BUFFER_SIZE)
     return nullptr;
@@ -748,6 +755,18 @@ void WiFiComponent::setup() {
       global_preferences->make_preference<wifi::SavedWifiLeaseSettings>(hash + 2, lease_cache_in_flash);
 #endif
 
+  // Once, so that wifi.enable does not replace networks that were set since
+  SavedWifiSettings save{};
+  // Older versions could save an empty name after a failed wifi.configure
+  if (this->pref_.load(&save) && save.ssid[0] != '\0') {
+    ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
+
+    WiFiAP sta{};
+    sta.set_ssid(save.ssid);
+    sta.set_password(save.password);
+    this->set_sta(sta);
+  }
+
   if (this->enable_on_boot_) {
 #ifdef USE_ESP32
     this->wifi_lazy_init_();
@@ -778,17 +797,7 @@ void WiFiComponent::start() {
   // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
   this->set_last_connected_(App.get_loop_component_start_time());
 
-  SavedWifiSettings save{};
-  if (this->pref_.load(&save)) {
-    ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
-
-    WiFiAP sta{};
-    sta.set_ssid(save.ssid);
-    sta.set_password(save.password);
-    this->set_sta(sta);
-  }
 #ifdef USE_WIFI_LEASE_CACHE
-  // After the saved credentials: set_sta() clears the cache, and the lease belongs to that same network
   this->load_lease_settings_();
 #endif
 
@@ -903,19 +912,21 @@ void WiFiComponent::loop() {
 
   if (this->has_sta()) {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
-    if (this->is_connected() != this->handled_connected_state_) {
+    const bool connected = this->is_connected();
+    if (connected != this->handled_connected_state_) {
+      // Before the triggers, so a change that one of them makes is seen in the next loop
+      this->handled_connected_state_ = connected;
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
       // Safe mode skips the setters, so the slots can be null
-      if (this->handled_connected_state_ && this->on_disconnect_ != nullptr) {
+      if (!connected && this->on_disconnect_ != nullptr) {
         this->on_disconnect_();
       }
 #endif
 #ifdef USE_WIFI_CONNECT_TRIGGER
-      if (!this->handled_connected_state_ && this->on_connect_ != nullptr) {
+      if (connected && this->on_connect_ != nullptr) {
         this->on_connect_();
       }
 #endif
-      this->handled_connected_state_ = this->is_connected();
     }
 #endif  // USE_WIFI_CONNECT_TRIGGER || USE_WIFI_DISCONNECT_TRIGGER
 
@@ -1297,6 +1308,23 @@ void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_lease_settings_();
 #endif
 }
+RAMUniquePtr<WiFiComponent::NetworkList> WiFiComponent::begin_configure() {
+  RAMUniquePtr<NetworkList> old_networks;
+  if (!this->configuring_)
+    old_networks = RAMAllocator<NetworkList>().make_unique(this->sta_);
+  if (old_networks == nullptr) {
+    ESP_LOGW(TAG, "wifi.configure not started: %s",
+             this->configuring_ ? LOG_STR_LITERAL("another one is running") : LOG_STR_LITERAL("out of memory"));
+  } else {
+    this->configuring_ = true;
+  }
+  return old_networks;
+}
+void WiFiComponent::set_networks(const NetworkList &networks) {
+  this->set_sta({});  // Resets what belonged to the old networks
+  this->sta_ = networks;
+  this->selected_sta_index_ = -1;
+}
 
 WiFiAP WiFiComponent::build_params_for_current_phase_() {
   const WiFiAP *config = this->get_selected_sta_();
@@ -1346,13 +1374,17 @@ WiFiAP WiFiComponent::get_sta() const {
 void WiFiComponent::save_wifi_sta(const std::string &ssid, const std::string &password) {
   this->save_wifi_sta(ssid.c_str(), password.c_str());
 }
-void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
+void WiFiComponent::store_wifi_sta(const char *ssid, const char *password) {
   SavedWifiSettings save{};  // zero-initialized - all bytes set to \0, guaranteeing null termination
   strncpy(save.ssid, ssid, sizeof(save.ssid) - 1);              // max 32 chars, byte 32 remains \0
   strncpy(save.password, password, sizeof(save.password) - 1);  // max 64 chars, byte 64 remains \0
   // ensure it's written immediately
-  if (this->pref_.save(&save))
-    this->pref_.sync();
+  if (!this->pref_.save(&save) || !this->pref_.sync()) {
+    ESP_LOGW(TAG, "Saving the network failed");
+  }
+}
+void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
+  this->store_wifi_sta(ssid, password);
 
   WiFiAP sta{};
   sta.set_ssid(ssid);
@@ -1609,6 +1641,8 @@ void WiFiComponent::disable() {
   this->forget_ap_();
 #endif
   this->wifi_mode_(false, false);
+  // The connection ends now; the driver's disconnect event can come later
+  this->connected_ = false;
 #ifdef USE_WIFI_AP_PERSISTENT
   this->ap_changed_ = 0;  // at once, not after ap_timeout
 #endif
@@ -1617,6 +1651,12 @@ void WiFiComponent::disable() {
 void WiFiComponent::start_scanning() {
   this->action_started_ = millis();
   ESP_LOGD(TAG, "Starting scan");
+  // A connect scan replaces a roaming scan, which only looks for the current network
+  if (this->is_roaming_scan_active())
+    this->roaming_state_ = RoamingState::IDLE;
+  // The retry logic would take the networks missing from its results for hidden ones
+  if (this->is_scan_driver_filtered_() && this->sta_.size() > 1)
+    this->release_scan_results_();
   this->scan_retry_slot_ = 1;
   if (this->wifi_scan_start_(this->passive_scan_)) {
     this->scan_retry_slot_ = 0;
@@ -1789,8 +1829,9 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
     return;
   this->scan_done_ = false;
   if ((this->portal_needs_scan_ && this->scan_result_.empty()) ||
-      (this->is_scan_driver_filtered_() && this->needs_full_scan_results_())) {
-    // The AP cut the scan off, or the portal or provisioning started meanwhile and needs the other networks to list
+      (this->is_scan_driver_filtered_() && (this->sta_.size() > 1 || this->needs_full_scan_results_()))) {
+    // Left over from a roaming scan, cut off by the AP, or the portal or provisioning started meanwhile: the other
+    // networks are missing
     this->start_scanning();
     return;
   }

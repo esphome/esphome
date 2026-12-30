@@ -101,7 +101,7 @@ struct SavedWifiFastConnectSettings {
 
 #ifdef USE_WIFI_LEASE_CACHE
 // Checked on load; a zeroed record (version 0) means no cached lease.
-static constexpr uint8_t SAVED_WIFI_LEASE_VERSION = 1;
+static constexpr uint8_t SAVED_WIFI_LEASE_VERSION = 2;
 
 // Cached DHCP lease. IPv4 fields in network byte order, times in seconds.
 struct SavedWifiLeaseSettings {
@@ -114,8 +114,9 @@ struct SavedWifiLeaseSettings {
   uint32_t dns2;
   uint32_t lease_secs;
   uint32_t t1_renew;
-  uint32_t saved_at;  // RTC-domain clock at capture
-} PACKED;             // NOLINT
+  uint32_t ssid_hash;  // wifi.configure can put another network at the same index
+  uint32_t saved_at;   // RTC-domain clock at capture; last, since flash writes ignore a change of it
+} PACKED;              // NOLINT
 #endif
 
 enum WiFiComponentState : uint8_t {
@@ -481,6 +482,14 @@ class WiFiComponent final : public Component {
   // add_sta kept out of line: inlining it into the generated setup() grows flash
   void add_sta(const WiFiAP &ap);
   void clear_sta();
+  using NetworkList = StaticVector<WiFiAP, WIFI_NETWORK_COUNT>;
+  const NetworkList &get_networks() const { return this->sta_; }
+  /// Replaces all networks, without saving them
+  void set_networks(const NetworkList &networks);
+  /// Starts a wifi.configure and returns a copy of the networks to go back to; null when out of memory or while
+  /// another one runs, since each replaces the networks. end_configure() ends it.
+  RAMUniquePtr<NetworkList> begin_configure();
+  void end_configure() { this->configuring_ = false; }
 
 #ifdef USE_WIFI_AP
   /** Setup an Access Point that should be created if no connection to a station can be made.
@@ -560,6 +569,8 @@ class WiFiComponent final : public Component {
 
   void save_wifi_sta(const std::string &ssid, const std::string &password);
   void save_wifi_sta(const char *ssid, const char *password);
+  /// Saves the network for the next boot, without setting it now
+  void store_wifi_sta(const char *ssid, const char *password);
   void save_wifi_sta(StringRef ssid, StringRef password) { this->save_wifi_sta(ssid.c_str(), password.c_str()); }
 
   // ========== INTERNAL METHODS ==========
@@ -1240,6 +1251,7 @@ class WiFiComponent final : public Component {
   bool passive_scan_ : 1 {false};
   bool scan_driver_filtered_ : 1 {false};
   bool has_saved_wifi_settings_{false};
+  bool configuring_{false};
 #ifdef USE_WIFI_11KV_SUPPORT
   bool btm_{false};
   bool rrm_{false};
@@ -1281,7 +1293,7 @@ class WiFiComponent final : public Component {
 #endif
 #endif
   // Last, so the inline network slots do not push the other members past short load offsets
-  StaticVector<WiFiAP, WIFI_NETWORK_COUNT> sta_;
+  NetworkList sta_;
 
  private:
   // Stores a pointer to a string literal (static storage duration).

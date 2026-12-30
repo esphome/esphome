@@ -86,6 +86,18 @@ class IDFOTABackend final {
  private:
   // Erases the partition 64 KiB ahead of the write cursor; esp_ota_resume() gives a handle that never erases.
   OTAResponseTypes erase_ahead_(size_t len);
+#ifdef USE_OTA_DELTA
+  OTAResponseTypes write_app_(const uint8_t *data, size_t len);
+  OTAResponseTypes begin_app_(size_t image_size);
+  OTAResponseTypes end_app_();
+  OTAResponseTypes begin_delta_(size_t image_size);
+  OTAResponseTypes delta_write_(const uint8_t *data, size_t len);
+  OTAResponseTypes delta_end_();
+  OTAResponseTypes delta_flush_();
+  void delta_deinit_();
+  static esp_err_t delta_read_cb(uint8_t *buf, size_t size, int src_offset, void *user_data);
+  static esp_err_t delta_write_cb(const uint8_t *buf, size_t size, void *user_data);
+#endif
 #ifdef USE_OTA_SIGNED_VERIFICATION_MULTI_KEY
   // Accept an image signed by any key the running app trusts (up to 3 blocks),
   // so rotation and backup keys work. Fails closed. Covers app and bootloader.
@@ -97,6 +109,16 @@ class IDFOTABackend final {
   const esp_partition_t *partition_{nullptr};
   size_t written_{0};     // Bytes handed to esp_ota_write()
   size_t erased_end_{0};  // Erased up to this partition offset; must stay >= written_
+#ifdef USE_OTA_DELTA
+  static constexpr size_t DELTA_HEADER_SIZE = 64;
+  static constexpr size_t DELTA_IO_SIZE = 4096;
+  void *delta_handle_{nullptr};
+  const esp_partition_t *delta_base_{nullptr};  // The running app; set only for a delta update
+  // Read cache of the running app, then the write buffer (at DELTA_IO_SIZE)
+  RAMUniquePtr<uint8_t[]> delta_buf_;
+  size_t delta_rbuf_start_{SIZE_MAX};
+  size_t delta_wlen_{0};
+#endif
 #ifdef USE_OTA_PARTITIONS
   size_t buf_written_{0};
   size_t image_size_{0};
@@ -107,6 +129,10 @@ class IDFOTABackend final {
   bool md5_set_{false};
 #ifdef USE_OTA_PARTITIONS
   ota::OTAType ota_type_{ota::OTA_TYPE_UPDATE_APP};
+#endif
+#ifdef USE_OTA_DELTA
+  uint8_t delta_header_len_{0};  // Counts the whole header; only the magic and base SHA-256 are kept
+  uint8_t delta_header_[4 + 32];
 #endif
   char expected_bin_md5_[32];
 #ifdef USE_OTA_PARTITIONS

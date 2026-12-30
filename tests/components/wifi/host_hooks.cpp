@@ -96,12 +96,9 @@ network::IPAddress WiFiComponent::wifi_soft_ap_ip() { return {}; }
 
 network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() { return host_hooks.ip_addresses; }
 const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer) {
-  // Report the network the component last asked to join, once the station is connected
-  buffer[0] = '\0';
+  // Report the network the component last asked to join, also when that failed, as ESP8266 and the Pico W do
   const StringRef ssid = host_hooks.last_connect.get_ssid();
-  if (host_hooks.connect_status == WiFiSTAConnectStatus::CONNECTED) {
-    snprintf(buffer.data(), buffer.size(), "%.*s", static_cast<int>(ssid.size()), ssid.data());
-  }
+  snprintf(buffer.data(), buffer.size(), "%.*s", static_cast<int>(ssid.size()), ssid.data());
   return buffer.data();
 }
 bssid_t WiFiComponent::wifi_bssid() { return host_hooks.bssid; }
