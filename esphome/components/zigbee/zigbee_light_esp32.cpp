@@ -407,7 +407,6 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
 
 void ZigbeeLight::set_attr_internal() {
   this->set_attr_requested_ = true;
-  this->block_zigbee_ = true;  // prevent race conditions
   this->enable_loop();
   if (!this->zb_->is_started()) {
     return;
