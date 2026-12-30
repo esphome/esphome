@@ -647,6 +647,11 @@ void Nextion::process_nextion_commands_() {
     if (is_startup_message(this->command_data_.data(), to_process_length)) {
       // The display restarted if 0x88 comes next. A damaged value can end like this too, but 0x88 does not follow it.
       ESP_LOGV(TAG, "Startup message: %zu", to_process_length);
+      if (this->connection_state_.startup_message_seen_) {
+        // Two in a row: the earlier one was a damaged answer
+        ESP_LOGW(TAG, "Damaged message");
+        this->remove_from_q_(false);
+      }
       this->connection_state_.startup_message_seen_ = this->connection_state_.sent_setup_commands_;
       this->command_data_.erase(0, to_process_length + DELIMITER_SIZE);
       continue;
@@ -1060,6 +1065,14 @@ void Nextion::purge_stale_queue_entries_() {
         if (is_sleep_wake_command(component)) {
           this->is_sleeping_ = false;
         }
+#ifdef USE_NEXTION_COMMAND_SPACING
+        const bool sent = (*it)->pending_command.empty();
+#else
+        const bool sent = true;
+#endif  // USE_NEXTION_COMMAND_SPACING
+        // A damaged answer that waits for the next message answered this entry, not the next query
+        if (sent)
+          this->connection_state_.startup_message_seen_ = false;
         this->release_queue_entry_(*it);
         it = this->nextion_queue_.erase(it);
 
