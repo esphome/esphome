@@ -136,8 +136,8 @@ TEST_F(NextionWaveform, TouchAfterReadyIsNotTransferDone) {
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
 }
 
-// At 2400 baud 255 values take about 1.06 s on the wire with 10 bits each, and about 1.28 s with parity and 2 stop
-// bits. The next addt waits 1 s for the 0xFD after that.
+// At 2400 baud 32 values take about 133 ms on the wire with 10 bits each, and 160 ms with parity and 2 stop bits.
+// The next addt waits 1 s for the 0xFD after that.
 struct SlowValuesCase {
   const char *name;
   uart::UARTParityOptions parity;
@@ -153,23 +153,23 @@ TEST_P(NextionWaveformSlowValues, NextAddtWaitsForValuesToGoOut) {
   this->uart_.set_parity(GetParam().parity);
   this->uart_.set_stop_bits(GetParam().stop_bits);
   this->loop_at_(2000);
-  this->waveform_.add_values(255, 20);
+  this->waveform_.add_values(32, 20);
   this->other_waveform_.add_value(40);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
 
   this->send_first_values_();
   this->loop_at_(GetParam().still_waiting_ms);
-  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,255"});
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,32"});
 
   this->loop_at_(GetParam().sent_ms);
-  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,1,1");
+  EXPECT_EQ(this->uart_.commands.back(), std::string(32, 20) + "addt 1,1,1");
 }
 
 INSTANTIATE_TEST_SUITE_P(
     Framing, NextionWaveformSlowValues,
-    ::testing::Values(SlowValuesCase{"TenBits", uart::UART_CONFIG_PARITY_NONE, 1, 3500, 4080},
-                      SlowValuesCase{"ParityAndStopBits", uart::UART_CONFIG_PARITY_EVEN, 2, 4200, 4290}),
+    ::testing::Values(SlowValuesCase{"TenBits", uart::UART_CONFIG_PARITY_NONE, 1, 3140, 3150},
+                      SlowValuesCase{"ParityAndStopBits", uart::UART_CONFIG_PARITY_EVEN, 2, 3160, 3170}),
     [](const ::testing::TestParamInfo<SlowValuesCase> &info) { return std::string(info.param.name); });
 
 // On ESP8266 the 0xFD can lose some of its 0xFF when a byte goes out while it comes in, and then the 0xFE of the next
@@ -376,22 +376,67 @@ TEST_F(NextionWaveform, WaitingAddtTakesLaterValuesAlong) {
   EXPECT_EQ(this->uart_.commands.size(), 3u);
 }
 
-// One addt announces at most 255 values. With wave_max_length above 255, the entry stays for the values left, and
-// they go out with the next addt.
-TEST_F(NextionWaveform, ValuesBeyond255GoOutWithTheNextAddt) {
+// One addt announces at most 32 values. The entry stays for the values left, and they go out with the next addt.
+TEST_F(NextionWaveform, ValuesBeyond32GoOutWithTheNextAddt) {
   this->nextion_.set_command_spacing(10);
   this->loop_at_(2000);
   this->nextion_.send_command("vis b0,1");
-  this->waveform_.add_values(200, 20);
+  this->waveform_.add_values(20, 20);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
-  this->waveform_.add_values(100, 40);
+  this->waveform_.add_values(20, 40);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
 
   this->loop_at_(2010);
-  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,32");
   this->send_ready_and_done_();
   this->loop_at_(2020);
-  EXPECT_EQ(this->uart_.commands.back(), std::string(200, 20) + std::string(55, 40) + "addt 1,0,45");
+  EXPECT_EQ(this->uart_.commands.back(), std::string(20, 20) + std::string(12, 40) + "addt 1,0,8");
+}
+
+// A lost 0xFE makes the display take the bytes that follow as values. Values kept after several lost 0xFE in a row
+// go out in addt blocks of at most 32 values, one per turn, so the next lost 0xFE costs no more. None is lost.
+TEST_F(NextionWaveform, ValuesKeptAfterLostReadiesGoOutInSmallBlocks) {
+  static constexpr size_t BLOCK = 32;
+  this->nextion_.set_command_spacing(10);
+  std::string added;
+  auto update = [&](size_t count) {
+    for (size_t i = 0; i < count; i++) {
+      const auto value = static_cast<uint8_t>(added.size() % 200);
+      this->waveform_.add_value(value);
+      added += static_cast<char>(value);
+    }
+    this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  };
+  uint32_t now = 2000;
+  this->loop_at_(now);
+  for (int lost = 0; lost < 3; lost++) {
+    update(70);
+    this->loop_at_(now += 5000);
+    this->loop_at_(now += 10);
+  }
+  this->uart_.commands.clear();
+  update(70);
+  const size_t blocks = (added.size() + BLOCK - 1) / BLOCK;
+  for (size_t turn = 0; turn < blocks; turn++) {
+    this->send_ready_and_done_();
+    this->loop_at_(now += 10);
+  }
+  // A command ends the last values for the recorder
+  this->nextion_.send_command("vis b0,1");
+  this->loop_at_(now + 10);
+
+  std::vector<std::string> expected;
+  std::string values;
+  for (size_t sent = 0; sent < added.size(); sent += BLOCK) {
+    const size_t count = std::min(BLOCK, added.size() - sent);
+    char addt[24];
+    snprintf(addt, sizeof(addt), "addt 1,0,%zu", count);
+    expected.push_back(values + addt);
+    values = added.substr(sent, count);
+  }
+  expected.push_back(values + "vis b0,1");
+  EXPECT_EQ(this->uart_.commands, expected);
+  EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 0u);
 }
 
 // An addt that is out takes the values it announced. Values added meanwhile keep its entry for one more addt, behind
@@ -400,10 +445,10 @@ TEST_F(NextionWaveform, ValuesAddedWhileAddtIsOutKeepTheEntry) {
   WaveformSensor third(2);
   this->nextion_.set_command_spacing(10);
   this->loop_at_(2000);
-  this->waveform_.add_values(255, 20);
+  this->waveform_.add_values(32, 20);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->loop_at_(2010);
-  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,32");
 
   this->waveform_.add_value(30);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
@@ -416,7 +461,7 @@ TEST_F(NextionWaveform, ValuesAddedWhileAddtIsOutKeepTheEntry) {
 
   this->send_ready_and_done_();
   this->loop_at_(2020);
-  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,1,1");
+  EXPECT_EQ(this->uart_.commands.back(), std::string(32, 20) + "addt 1,1,1");
   this->send_ready_and_done_();
   this->loop_at_(2030);
   EXPECT_EQ(this->uart_.commands.back(), std::string("\x32") + "addt 1,2,1");
@@ -489,10 +534,10 @@ class NextionWaveformDroppedAddt : public NextionWaveform, public ::testing::Wit
 TEST_P(NextionWaveformDroppedAddt, ValuesWaitForTheNextUpdate) {
   this->nextion_.set_command_spacing(10);
   this->loop_at_(2000);
-  this->waveform_.add_values(255, 20);
+  this->waveform_.add_values(32, 20);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
   this->loop_at_(2010);
-  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,32");
   this->waveform_.add_values(45, 40);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
 
@@ -501,10 +546,10 @@ TEST_P(NextionWaveformDroppedAddt, ValuesWaitForTheNextUpdate) {
   this->loop_at_(GetParam().dropped_ms);
   this->loop_at_(GetParam().dropped_ms + 10);
   EXPECT_TRUE(this->uart_.commands.empty());
-  EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 300u);
+  EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 77u);
 
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
-  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,255"});
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,32"});
 }
 
 INSTANTIATE_TEST_SUITE_P(Drops, NextionWaveformDroppedAddt,
