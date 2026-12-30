@@ -35,3 +35,16 @@ def test_relocated_option_rejected(option: str) -> None:
         f"The '{option}' option should now be configured in the 'packet_transport' component"
         in str(exc_info.value)
     )
+
+
+@pytest.mark.parametrize("size", [508, 1472])
+def test_max_packet_size_accepted(size: int) -> None:
+    """max_packet_size accepts the default up to the largest unfragmented IPv4 payload."""
+    assert udp.CONFIG_SCHEMA({"max_packet_size": size})["max_packet_size"] == size
+
+
+@pytest.mark.parametrize("size", [507, 1473])
+def test_max_packet_size_out_of_range_rejected(size: int) -> None:
+    """max_packet_size outside 508 to 1472 is refused."""
+    with pytest.raises(cv.Invalid):
+        udp.CONFIG_SCHEMA({"max_packet_size": size})

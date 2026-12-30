@@ -251,7 +251,7 @@ template<typename... Ts> class BLEClientPasskeyReplyAction final : public Action
       return;
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    esp_ble_passkey_reply(remote_bda, true, passkey);
+    this->parent_->check_err(esp_ble_passkey_reply(remote_bda, true, passkey), "esp_ble_passkey_reply");
   }
 
   void set_value_template(uint32_t (*func)(Ts...)) {
@@ -280,11 +280,8 @@ template<typename... Ts> class BLEClientNumericComparisonReplyAction final : pub
   void play(const Ts &...x) override {
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    if (has_simple_value_) {
-      esp_ble_confirm_reply(remote_bda, this->value_.simple);
-    } else {
-      esp_ble_confirm_reply(remote_bda, this->value_.template_func(x...));
-    }
+    const bool accept = this->has_simple_value_ ? this->value_.simple : this->value_.template_func(x...);
+    this->parent_->check_err(esp_ble_confirm_reply(remote_bda, accept), "esp_ble_confirm_reply");
   }
 
   void set_value_template(bool (*func)(Ts...)) {
@@ -313,7 +310,7 @@ template<typename... Ts> class BLEClientRemoveBondAction final : public Action<T
   void play(const Ts &...x) override {
     esp_bd_addr_t remote_bda;
     memcpy(remote_bda, parent_->get_remote_bda(), sizeof(esp_bd_addr_t));
-    esp_ble_remove_bond_device(remote_bda);
+    this->parent_->check_err(esp_ble_remove_bond_device(remote_bda), "esp_ble_remove_bond_device");
   }
 
  private:
@@ -329,16 +326,26 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
   void on_gattc_event(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t *param) override {
     if (this->num_running_ == 0)
       return;
-    switch (event) {
-      case ESP_GATTC_SEARCH_CMPL_EVT:
-        this->parent()->run_later([this]() { this->play_next_tuple_(this->var_); });
-        break;
-      // if the connection is closed, terminate the automation chain.
-      case ESP_GATTC_DISCONNECT_EVT:
-        this->stop_complex();
-        break;
-      default:
-        break;
+    if (event == ESP_GATTC_SEARCH_CMPL_EVT) {
+      this->parent()->run_later([this]() {
+        // The link may have closed before this runs
+        if (this->node_state == espbt::ClientState::ESTABLISHED)
+          this->play_next_tuple_(this->var_);
+      });
+    } else if (event == ESP_GATTC_CLOSE_EVT && this->waiting_) {
+      // Not waiting yet: on_disconnect started this run from the same event
+      this->stop_complex();
+    }
+  }
+
+  // Some failures send no event. INIT (Bluetooth disabled), DISCONNECTING and IDLE all mean no attempt is running.
+  void loop() override {
+    if (this->num_running_ == 0)
+      return;
+    if (this->node_state <= espbt::ClientState::IDLE) {
+      this->stop_complex();
+    } else {
+      this->waiting_ = true;
     }
   }
 
@@ -351,20 +358,25 @@ template<typename... Ts> class BLEClientConnectAction final : public Action<Ts..
     // running. So just cancel the second chain if this is detected.
     if (this->num_running_ != 0) {
       this->stop_complex();
-      return;
+      // When idle, the earlier attempt is over and loop() has not stopped it yet, so this run may connect.
+      if (this->node_state != espbt::ClientState::IDLE)
+        return;
     }
     this->num_running_++;
+    // A connect while closing is refused, so that run ends with the closing link
+    this->waiting_ = this->node_state == espbt::ClientState::DISCONNECTING;
     if (this->node_state == espbt::ClientState::ESTABLISHED) {
       this->play_next_(x...);
     } else {
       this->var_ = std::make_tuple(x...);
-      this->ble_client_->connect();
+      this->ble_client_->request_connect();
     }
   }
 
  private:
   BLEClient *ble_client_;
   std::tuple<Ts...> var_{};
+  bool waiting_{false};  // The next CLOSE_EVT ends the current run
 };
 
 template<typename... Ts> class BLEClientDisconnectAction final : public Action<Ts...>, public BLEClientServicelessNode {
