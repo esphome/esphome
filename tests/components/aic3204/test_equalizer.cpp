@@ -18,6 +18,10 @@ static constexpr AIC3204EqualizerFilter FILTERS[] = {
     {100.0f, -3.0f, 1.0f, {21, 22, 23, 0, 25, 26, 27, 0, 29, 30, 31, 0, 33, 34, 35, 0, 37, 38, 39}},
 };
 
+static uint8_t biquad_reg(bool right, uint8_t biquad) {
+  return (right ? AIC3204_DACR_BIQUAD_A : AIC3204_DACL_BIQUAD_A) + biquad * AIC3204_BIQUAD_SIZE;
+}
+
 // The register file of the chip with the double-buffered DAC coefficients of section 2.4.5.3 of the TI manual
 class CodecBus final : public i2c::I2CBus {
  public:
@@ -35,9 +39,10 @@ class CodecBus final : public i2c::I2CBus {
     this->buffer_b = false;
     for (uint8_t page : {AIC3204_PAGE_DAC_BUFFER_A, AIC3204_PAGE_DAC_BUFFER_B}) {
       for (uint8_t biquad = 0; biquad < 3; biquad++) {
-        for (uint8_t i = 0; i < 3; i++) {
-          this->regs[page][AIC3204_DACL_BIQUAD_A + biquad * AIC3204_BIQUAD_SIZE + i] = i == 0 ? 0x7F : 0xFF;
-          this->regs[page + 1][AIC3204_DACR_BIQUAD_A + biquad * AIC3204_BIQUAD_SIZE + i] = i == 0 ? 0x7F : 0xFF;
+        for (uint8_t right = 0; right < 2; right++) {
+          uint8_t *first = &this->regs[page + right][biquad_reg(right, biquad)];
+          first[0] = 0x7F;
+          first[1] = first[2] = 0xFF;
         }
       }
     }
@@ -48,17 +53,18 @@ class CodecBus final : public i2c::I2CBus {
   // Play one sample: a waiting switch happens now
   void run() {
     uint8_t &control = this->regs[AIC3204_PAGE_DAC_BUFFER_A][AIC3204_DAC_ADAPTIVE];
-    if (!this->clock || !this->powered() || (control & 0x05) != 0x05)
+    constexpr uint8_t switching = AIC3204_DAC_ADAPTIVE_ENABLE | AIC3204_DAC_ADAPTIVE_SWITCH;
+    if (!this->clock || !this->powered() || (control & switching) != switching)
       return;
     this->buffer_b = !this->buffer_b;
-    control &= ~0x01;
+    control &= ~AIC3204_DAC_ADAPTIVE_SWITCH;
   }
 
   // The registers of one biquad in the buffer that plays
   std::vector<uint8_t> playing(bool right, uint8_t biquad) const {
     const uint8_t page = (this->buffer_b ? AIC3204_PAGE_DAC_BUFFER_B : AIC3204_PAGE_DAC_BUFFER_A) + right;
-    const auto *first = &this->regs[page][(right ? 20 : 12) + biquad * 20];
-    return {first, first + 19};
+    const auto *first = &this->regs[page][biquad_reg(right, biquad)];
+    return {first, first + sizeof(AIC3204EqualizerFilter::coefficients)};
   }
 
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
@@ -71,7 +77,7 @@ class CodecBus final : public i2c::I2CBus {
     for (size_t i = 0; i < out_size; i++)
       out[i] = this->regs[this->page_][reg + i];
     if (out_size == 1 && this->page_ == AIC3204_PAGE_DAC_BUFFER_A && reg == AIC3204_DAC_ADAPTIVE)
-      out[0] = (out[0] & ~0x02) | (this->buffer_b ? 0x02 : 0x00);
+      out[0] = (out[0] & ~AIC3204_DAC_ADAPTIVE_BUFFER_B) | (this->buffer_b ? AIC3204_DAC_ADAPTIVE_BUFFER_B : 0);
     this->run();
     return i2c::ERROR_OK;
   }
