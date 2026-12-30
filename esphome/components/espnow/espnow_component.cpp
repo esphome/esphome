@@ -266,7 +266,7 @@ void ESPNowComponent::apply_wifi_channel() {
 }
 
 void ESPNowComponent::handle_received_(ESPNowPacket &packet) {
-  const ESPNowRecvInfo &info = packet.get_info();
+  const ESPNowRecvInfo info = packet.get_info();
   if (!platform::peer_exists(info.src_addr)) {
     bool handled = false;
     for (auto *handler : this->unknown_peer_handlers_) {

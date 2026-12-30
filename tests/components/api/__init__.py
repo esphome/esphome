@@ -44,7 +44,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             # The tests build at DEBUG, so turn the message dumps on for test_proto_dump.cpp
             cg.add_define("HAS_PROTO_MESSAGE_DUMP")
             # test_entity_iterator.cpp lists user services and these entities; the test
-            # constructs the entities in place, since main.cpp's setup() never runs
+            # constructs the entities in place, since main.cpp's setup() never runs.
+            # test_proto_repeated_field_count.cpp decodes a user action's array arguments
             cg.add_define("USE_API_USER_DEFINED_ACTIONS")
             # Its state is the message above the packet limit; the test holds the entity itself
             cg.add_define("USE_TEXT_SENSOR")
