@@ -423,11 +423,12 @@ def _check_sensitive_usage(
             ):
                 unverified.append(f"{where} in {rel}")
                 continue
+            folded = text.upper()
             for value, other in sensitive.items():
                 # A key the value is sensitive at (`password` for `word`) is structure.
                 if (
                     other.is_int
-                    or value not in (text.upper() if other.bind_key else text)
+                    or value not in (folded if other.bind_key else text)
                     or (is_key and text in other.sensitive_keys)
                 ):
                     continue
@@ -611,7 +612,7 @@ def _generate_redacted_files(
                     path[:-1] if path[-1:] == (CONF_ID,) else path
                 )
             if isinstance(node.value, str):
-                node = type(node)(_as_stored(node.value, sensitive))
+                node.value = _as_stored(node.value, sensitive)
         elif isinstance(node, (int, str)) and not isinstance(node, bool):
             # An integer credential, quoted or not, at its own keys or as a variable
             # definition a credential may reference.

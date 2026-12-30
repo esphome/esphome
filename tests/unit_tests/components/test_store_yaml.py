@@ -49,6 +49,12 @@ _PKG_PW = "packages:\n  common: !include pkg/common.yaml\n"
 _SECRET_VAR = "wifi: !include {file: wifi.yaml, vars: {pw: !secret wifi_password}}\n"
 _OUTER_VAR = "packages:\n  outer: !include {file: outer.yaml, vars: {pw: !secret wifi_password}}\n"
 _WIFI_SECRET = "wifi_password: hunter2\n"
+_KEY_LOWER = "00112233445566778899aabbccddeeff"
+_KEY_UPPER = _KEY_LOWER.upper()
+BIND_KEY = {"sensor": [{"bindkey": SensitiveStr(_KEY_UPPER)}]}
+_XIAOMI = "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: "
+_MQTT_SECRET = "mqtt:\n  password: !secret mqtt_password\n"
+_NAME = "text_sensor:\n  - platform: template\n    name: "
 
 
 @pytest.fixture
@@ -443,8 +449,8 @@ def test_redacted_inline_value_becomes_secret_ref(
             id="password_as_mapping_key",
         ),
         pytest.param(
-            {"wifi.yaml": "wifi:\n  00112233445566778899aabbccddeeff:\n    child: x\n"},
-            {"ota": [{"password": SensitiveStr("00112233445566778899aabbccddeeff")}]},
+            {"wifi.yaml": f"wifi:\n  {_KEY_LOWER}:\n    child: x\n"},
+            {"ota": [{"password": SensitiveStr(_KEY_LOWER)}]},
             "mapping key under wifi",
             id="lowercase_hex_password_as_mapping_key",
         ),
@@ -635,39 +641,35 @@ def test_redacted_inline_value_becomes_secret_ref(
         ),
         pytest.param(
             {
-                "entry.yaml": "substitutions:\n  key: 00112233445566778899aabbccddeeff\n"
-                "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: ${key}\n"
-                'text_sensor:\n  - platform: template\n    name: "Key 00112233445566778899aabbccddeeff"\n',
+                "entry.yaml": f"substitutions:\n  key: {_KEY_LOWER}\n"
+                f'{_XIAOMI}${{key}}\n{_NAME}"Key {_KEY_LOWER}"\n',
             },
-            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            BIND_KEY,
             "embedded inside larger values",
             id="lowercase_bind_key_substitution_inside_a_name",
         ),
         pytest.param(
             {
-                "entry.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: 00112233445566778899aabbccddeeff\n"
-                'text_sensor:\n  - platform: template\n    name: "Key 00112233445566778899aabbccddeeff"\n',
+                "entry.yaml": f'{_XIAOMI}{_KEY_LOWER}\n{_NAME}"Key {_KEY_LOWER}"\n',
             },
-            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            BIND_KEY,
             "embedded inside larger values",
             id="lowercase_bind_key_inside_a_name",
         ),
         pytest.param(
             {
-                "entry.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: 00112233445566778899aabbccddeeff\n"
-                "globals:\n  00112233445566778899aabbccddeeff: x\n",
+                "entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\nglobals:\n  {_KEY_LOWER}: x\n",
             },
-            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            BIND_KEY,
             "embedded inside larger values or as mapping keys",
             id="lowercase_bind_key_as_a_mapping_key",
         ),
         pytest.param(
             {
-                "entry.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: 00112233445566778899aabbccddeeff\n"
-                "packages:\n  00112233445566778899aabbccddeeff:\n    text_sensor:\n"
-                '      - platform: template\n        name: "Key 00112233445566778899aabbccddeeff"\n',
+                "entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\npackages:\n  {_KEY_LOWER}:\n"
+                f'    text_sensor:\n      - platform: template\n        name: "Key {_KEY_LOWER}"\n',
             },
-            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            BIND_KEY,
             "embedded inside larger values or as mapping keys",
             id="lowercase_bind_key_as_a_package_name",
         ),
@@ -777,32 +779,29 @@ def test_redacted_fails_closed(
         ),
         pytest.param(
             {
-                "entry.yaml": "substitutions:\n  window_key: 00112233445566778899aabbccddeeff\n"
+                "entry.yaml": f"substitutions:\n  window_key: {_KEY_LOWER}\n"
                 "packages:\n  window: !include window.yaml\n",
-                "window.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n"
-                '    bindkey: "${window_key}"\n',
+                "window.yaml": f'{_XIAOMI}"${{window_key}}"\n',
             },
-            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            BIND_KEY,
             {"entry.yaml": "window_key: !secret 'sensor_bindkey'"},
             id="lowercase_bind_key_substitution",
         ),
         pytest.param(
             {
-                "entry.yaml": "sensor:\n  - platform: xiaomi_lywsd03mmc\n"
-                "    bindkey: 00112233445566778899aabbccddeeff\n"
-                "text_sensor:\n  - platform: template\n"
-                "    name: 00112233445566778899aabbccddeeff\n",
+                "entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\n{_NAME}{_KEY_LOWER}\n",
             },
-            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            BIND_KEY,
             {"entry.yaml": "name: !secret 'sensor_bindkey'"},
             id="lowercase_bind_key_copy_elsewhere",
         ),
         pytest.param(
             {
-                "entry.yaml": "sensor: !include {file: sensor.yaml, vars: {key: 00112233445566778899aabbccddeeff}}\n",
+                "entry.yaml": "sensor: !include {file: sensor.yaml, vars: {key: "
+                f"{_KEY_LOWER}}}}}\n",
                 "sensor.yaml": "- platform: xiaomi_lywsd03mmc\n  bindkey: ${key}\n",
             },
-            {"sensor": [{"bindkey": SensitiveStr("00112233445566778899AABBCCDDEEFF")}]},
+            BIND_KEY,
             {"entry.yaml": "!secret 'sensor_bindkey'"},
             id="lowercase_bind_key_include_var",
         ),
@@ -1133,26 +1132,19 @@ def test_redacted_hides_credentials(
         assert text in out[rel].decode()
 
 
-_KEY_LOWER = "00112233445566778899aabbccddeeff"
-_KEY_UPPER = _KEY_LOWER.upper()
-_XIAOMI = "sensor:\n  - platform: xiaomi_lywsd03mmc\n    bindkey: "
-_MQTT_SECRET = "mqtt:\n  password: !secret mqtt_password\n"
-_NAME = "text_sensor:\n  - platform: template\n    name: "
-
-
 @pytest.mark.parametrize(
     ("files", "config", "expect", "absent"),
     [
         pytest.param(
             {"entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\n  - id: !extend {_KEY_LOWER}\n"},
-            {"sensor": [{"bindkey": SensitiveStr(_KEY_UPPER)}]},
+            BIND_KEY,
             ("id: !secret 'sensor_bindkey'",),
             (_KEY_LOWER,),
             id="lowercase_bind_key_extend_payload",
         ),
         pytest.param(
             {"entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\n  - id: !remove {_KEY_LOWER}\n"},
-            {"sensor": [{"bindkey": SensitiveStr(_KEY_UPPER)}]},
+            BIND_KEY,
             ("id: !secret 'sensor_bindkey'",),
             (_KEY_LOWER,),
             id="lowercase_bind_key_remove_payload",
