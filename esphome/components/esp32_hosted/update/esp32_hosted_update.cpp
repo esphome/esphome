@@ -268,6 +268,8 @@ bool Esp32HostedUpdate::fetch_manifest_() {
   auto container = this->http_request_parent_->get(this->source_url_);
   if (container == nullptr || container->status_code != 200) {
     ESP_LOGE(TAG, "Failed to fetch manifest from %s", this->source_url_);
+    if (container != nullptr)
+      container->end();
     this->status_set_error(LOG_STR("Failed to fetch manifest"));
     return false;
   }
@@ -382,6 +384,8 @@ bool Esp32HostedUpdate::stream_firmware_to_coprocessor_() {
   auto container = this->http_request_parent_->get(this->firmware_url_);
   if (container == nullptr || container->status_code != 200) {
     ESP_LOGE(TAG, "Failed to fetch firmware");
+    if (container != nullptr)
+      container->end();
     this->status_set_error(LOG_STR("Failed to fetch firmware"));
     return false;
   }

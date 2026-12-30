@@ -90,7 +90,7 @@ ESPNOW_PAYLOAD_V1 = 250
 ESPNOW_PAYLOAD_V2 = 1470
 
 # Most that ESPNowPacket adds to the payload, and MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1 on ESP32
-ESPNOW_PACKET_OVERHEAD = 29
+ESPNOW_PACKET_OVERHEAD = 25
 ESPNOW_RECEIVE_PACKETS = 15
 # Of each of the two queues and the two pools' free lists
 ESPNOW_QUEUE_SLOTS = 16
