@@ -165,6 +165,9 @@ class RadioHardware {
   uint16_t irq{0};
   // The IRQs routed to DIO1
   uint16_t dio1_mask{0xFFFF};
+  // Where the packet starts in the FIFO, and how much of an arriving one is there
+  uint8_t fifo_start{7};
+  uint8_t received_bytes{0};
   // The channel power the chip reports, in -0.5 dBm steps
   uint8_t rssi_inst{0};
   // Called as each command ends, with its opcode
@@ -182,6 +185,8 @@ class RadioHardware {
     switch (command[0]) {
       case RADIO_READ_REGISTER:
         if (pos >= 4) {
+          if (((command[1] << 8) | command[2]) == REG_RX_ADDRESS_POINTER)
+            return this->received_bytes;
           static constexpr char VERSION[16] = "SX1262";
           return this->supported_version ? VERSION[pos - 4] : 0;
         }
@@ -215,13 +220,13 @@ class RadioHardware {
           return this->packet.size();
         }
         if (pos == 3) {
-          return 7;
+          return this->fifo_start;
         }
         break;
       case RADIO_READ_BUFFER:
         if (pos >= 3) {
-          EXPECT_EQ(command[1], 7);
-          return this->packet[pos - 3];
+          EXPECT_EQ(command[1], this->fifo_start);
+          return pos - 3 < this->packet.size() ? this->packet[pos - 3] : 0;
         }
         break;
       default:

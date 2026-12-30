@@ -7,8 +7,7 @@
 namespace esphome::lps22 {
 
 class LPS22Component final : public sensor::Sensor, public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"))
 
  public:
   void setup() override;

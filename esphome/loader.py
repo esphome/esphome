@@ -254,7 +254,9 @@ class ComponentMetaFinder(importlib.abc.MetaPathFinder):
 
         for finder in self._finders:
             spec = finder.find_spec(fullname, target=target)
-            if spec is not None:
+            # A directory without __init__.py comes back as a namespace spec with
+            # no loader; it is not a component and must not shadow a core one
+            if spec is not None and spec.loader is not None:
                 return spec
         return None
 

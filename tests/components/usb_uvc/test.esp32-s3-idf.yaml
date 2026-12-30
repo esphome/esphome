@@ -1,0 +1,5 @@
+psram:
+  mode: octal
+
+packages:
+  usb_uvc: !include common.yaml

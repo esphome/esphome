@@ -62,23 +62,12 @@ class ADE7953 : public PollingComponent, public sensor::Sensor {
 
   void set_use_acc_energy_regs(bool use_acc_energy_regs) { use_acc_energy_regs_ = use_acc_energy_regs; }
 
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(frequency)
-
-  SUB_SENSOR(power_factor_a)
-  SUB_SENSOR(power_factor_b)
-
-  SUB_SENSOR(current_a)
-  SUB_SENSOR(current_b)
-
-  SUB_SENSOR(apparent_power_a)
-  SUB_SENSOR(apparent_power_b)
-
-  SUB_SENSOR(active_power_a)
-  SUB_SENSOR(active_power_b)
-
-  SUB_SENSOR(reactive_power_a)
-  SUB_SENSOR(reactive_power_b)
+  SUB_SENSORS((voltage, "Voltage Sensor"), (power_factor_a, "Power Factor A Sensor"),
+              (power_factor_b, "Power Factor B Sensor"), (current_a, "Current A Sensor"),
+              (current_b, "Current B Sensor"), (apparent_power_a, "Apparent Power A Sensor"),
+              (apparent_power_b, "Apparent Power B Sensor"), (active_power_a, "Active Power A Sensor"),
+              (active_power_b, "Active Power B Sensor"), (reactive_power_a, "Reactive Power A Sensor"),
+              (reactive_power_b, "Reactive Power B Sensor"), (frequency, "Frequency Sensor"))
 
   void setup() override;
 
