@@ -34,7 +34,7 @@ class FakeBus final : public i2c::I2CBus {
 
 class FS3000ReadTest : public ::testing::Test {
  protected:
-  void start(FS3000Model model) {
+  void start_(FS3000Model model) {
     this->fs_.set_i2c_bus(&this->bus_);
     this->fs_.set_i2c_address(ADDRESS);
     this->fs_.set_model(model);
@@ -49,7 +49,7 @@ class FS3000ReadTest : public ::testing::Test {
 
 // 2066 counts is the 3.00 m/s point of the FS3000-1005 table.
 TEST_F(FS3000ReadTest, ReadingIsConverted) {
-  this->start(FIVE);
+  this->start_(FIVE);
   this->bus_.set_flow_bytes(0x08, 0x12);
   this->fs_.update();
   EXPECT_FLOAT_EQ(this->fs_.state, 3.0f);
@@ -59,7 +59,7 @@ TEST_F(FS3000ReadTest, ReadingIsConverted) {
 // Only the low four bits of the high byte are flow data (datasheet section 5.2), so the upper
 // four bits must not turn 2066 counts into a reading past the top of the table.
 TEST_F(FS3000ReadTest, UpperBitsOfHighByteAreIgnored1005) {
-  this->start(FIVE);
+  this->start_(FIVE);
   this->bus_.set_flow_bytes(0xF8, 0x12);
   this->fs_.update();
   EXPECT_FLOAT_EQ(this->fs_.state, 3.0f);
@@ -67,7 +67,7 @@ TEST_F(FS3000ReadTest, UpperBitsOfHighByteAreIgnored1005) {
 
 // 2187 counts is the 5.00 m/s point of the FS3000-1015 table.
 TEST_F(FS3000ReadTest, UpperBitsOfHighByteAreIgnored1015) {
-  this->start(FIFTEEN);
+  this->start_(FIFTEEN);
   this->bus_.set_flow_bytes(0x58, 0x8B);
   this->fs_.update();
   EXPECT_FLOAT_EQ(this->fs_.state, 5.0f);
