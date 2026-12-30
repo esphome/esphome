@@ -141,16 +141,21 @@ void Setting::set(uint16_t value) {
 #ifdef USE_HOMEMATICIP_SETTINGS
 bool Setting::read_if_needed(const Status &status) {
   static constexpr uint8_t VALUE_TYPE_CALIBRATED = 13;
-  // One that is still to be sent replaces what the device measured. After a failed request, there is no message, and
-  // asking again would never end.
-  if (this->stored_.is_pending || status.message.empty())
+  // After a failed request, there is no message, and asking again would never end
+  if (status.message.empty())
     return false;
   if (!status.find(VALUE_TYPE_CALIBRATED, this->channel_).empty()) {  // Also if someone stopped it
     this->was_read_ = false;
-    this->stored_ = {};
+    // One that is still to be sent replaces what the device measured, unless the device refuses it
+    if (this->stored_.is_pending) {
+      this->stored_.has_value = false;
+    } else {
+      this->stored_ = {};
+    }
     this->save_();  // Otherwise the device could get the old one after a reset, if it cannot be asked before
   }
-  if (!this->was_read_)
+  // The status after the setting asks for it then
+  if (!this->was_read_ && !this->stored_.is_pending)
     this->device_->read_settings(this->channel_, this->list_);
   return false;
 }

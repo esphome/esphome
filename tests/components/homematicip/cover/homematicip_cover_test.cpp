@@ -782,6 +782,24 @@ TEST_F(RunningTimeTest, ShowsTheRealOneIfAnotherIsRefused) {
   }
 }
 
+// Then the calibration arrives while no read can replace the old one
+TEST_F(RunningTimeTest, ShowsTheRealOnesIfBothNewOnesAreRefused) {
+  this->pair_(this->shutter_);
+  this->set_time_(20);
+  this->shutter_.refuses = true;
+  this->time_->set_running_time(30);
+  this->time_up_->set_running_time(30);
+  this->shutter_.finish_calibration();
+  this->run_(10000);
+  this->shutter_.refuses = false;
+  this->shutter_.report(this->shutter_.status());
+  this->run_(10000);
+  EXPECT_EQ(times.back(), 17.58f);
+  EXPECT_EQ(times_up, (std::vector<float>{18.26f}));
+  this->reset_and_pair_();
+  EXPECT_EQ(this->stored_time_(), 0x06DE);
+}
+
 TEST_F(RunningTimeTest, OnlyACalibrationOfItsChannelCounts) {
   this->pair_(this->shutter_);
   this->shutter_.finish_calibration();
