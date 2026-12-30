@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "../common.h"
+#include "esphome/core/application.h"
 
 namespace esphome::ektf2232::testing {
 namespace {
@@ -10,6 +11,12 @@ class EKTF2232ReadTest : public ::testing::Test {
   void SetUp() override {
     this->touch_.set_i2c_bus(&this->bus_);
     this->touch_.set_i2c_address(ADDRESS);
+  }
+
+  // A touch loop defers work on the touchscreen; a fresh App drops it before the touchscreen goes away
+  void TearDown() override {
+    App.~Application();
+    new (&App) Application();
   }
 
   // Without an interrupt pin update() marks the screen as touched and loop() reads the report.
