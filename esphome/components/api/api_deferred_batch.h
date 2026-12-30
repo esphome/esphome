@@ -51,14 +51,14 @@ struct DeferredBatch {
       if (this->contains(entity, message_type))
         return true;  // Already queued
     }
-    if (!this->ensure_room_())
-      return false;
+    if (this->size_ == this->capacity_) [[unlikely]]
+      return this->grow_and_add_(entity, message_type, estimated_size, aux_data_index);
     this->items_[this->size_++] = {entity, message_type, estimated_size, aux_data_index};
     return true;
   }
   // Add item to the front of the batch (for high priority messages like ping)
   bool add_item_front(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
-    if (!this->ensure_room_())
+    if (this->size_ == this->capacity_ && !this->grow_())
       return false;
     // Shift rather than swap, so the queued items keep their order (two events of one entity must not swap)
     memmove(this->items_ + 1, this->items_, this->size_ * sizeof(BatchItem));
@@ -97,7 +97,14 @@ struct DeferredBatch {
  protected:
   // No pre-allocation - log connections never use batching, and for
   // connections that do, the storage is released after initial sync anyway
-  bool ensure_room_() { return this->size_ != this->capacity_ || this->grow_(); }
+  // The append's growth path, kept out of line like std::vector's, so add_item stays small enough to inline
+  bool grow_and_add_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index)
+      __attribute__((noinline)) {
+    if (!this->grow_())
+      return false;
+    this->items_[this->size_++] = {entity, message_type, estimated_size, aux_data_index};
+    return true;
+  }
   // RAMAllocator, as APIBuffer: it reports failure where a failed std::vector growth aborts (exceptions off)
   bool grow_() __attribute__((noinline)) {
     if (this->capacity_ > UINT16_MAX / 2)
