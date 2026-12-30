@@ -41,7 +41,7 @@ struct DeferredBatch {
   }
 
   // Add item to the batch (with deduplication). False when the batch could not grow; the caller drops the connection.
-  // always_inline: the dedup loop stays in schedule_message_'s body, as with std::vector (GCC -Os outlined it)
+  // always_inline: keeps the dedup loop in schedule_message_'s body, one call per queued message (GCC -Os)
   bool __attribute__((always_inline)) add_item(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
                                                uint8_t aux_data_index = AUX_DATA_UNUSED) {
     // Skip deduplication for events - they are edge-triggered, every occurrence matters
