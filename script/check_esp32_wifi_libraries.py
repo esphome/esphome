@@ -55,14 +55,15 @@ INIT_SECTION = re.compile(
 )
 LABEL_PLACE = re.compile(r"<(\.L\d+)>:$")
 NUMBER = re.compile(r"-?\b(0x[\da-f]+|\d+)\b")
-# What a name in the code stands for, except the places to jump to and the strings of that function
-SYMBOL = re.compile(
-    rf"^\w+ (?!.*\.rodata\.{INIT}\.str).*\t.* (?!\.L\d)\S+$", re.MULTILINE
-)
+# What a name in the code stands for, except the places to jump to
+SYMBOL = re.compile(r"^\w+ (?!.* \.text\S*\t.* \.L\d).*\t.* \S+$", re.MULTILINE)
+INIT_STRING = f".rodata.{INIT}.str"
 # A name that other files can use for the table or for a function that fills it
 EXPORTED = re.compile(r"^\w+ [^l].*wifi_nvs_cfg\S*\t.* (\S+)$", re.MULTILINE)
 # Written by make_source
 TABLE_SIZE = re.compile(r"NVS_TABLE_SIZE = (\d+);")
+# The highest number that the driver accepts: loaded into a register that is then used to refuse higher ones
+LAST_SETTING = r"\t(?:li|movi(?:\.n)?)\t(\w+), ?%d\n(?:(?!.*\b\1\b).*\n)*.*\tb\w*u(?:\.\w+)?\t.*\b\1\b"
 TABLE_POINTER = re.compile(r"\.bss\.g_wifi_nvs_cfg +00000004 ")
 
 
@@ -107,7 +108,9 @@ def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
     sections = {
         name: plain(lines) for name, lines in read_sections(dump("-dr")).items()
     }
-    sections["names"] = sorted(SYMBOL.findall(symbols))
+    names = sorted(SYMBOL.findall(symbols))
+    # One new setting moves the strings of that function too
+    sections["names"] = [name for name in names if INIT_STRING not in name]
     for title, text in (("data", dump("-s")), ("pointers", pointers)):
         for name, lines in read_sections(text).items():
             if not name.startswith(NOT_DATA):
@@ -116,7 +119,7 @@ def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
     # numbers; the hash of all its code and data shows that something else in it changed.
     init = f".text.{INIT}"
     distinct = {NUMBER.sub("N", POINTER_PLACE.sub("", line)) for line in sections[init]}
-    digest = hashlib.sha256()
+    digest = hashlib.sha256("\n".join(n for n in names if INIT_STRING in n).encode())
     for name in [n for n in sections if INIT_SECTION.match(n)]:
         digest.update("\n".join([name, *sections.pop(name), ""]).encode())
     sections[init] = sorted(distinct)
@@ -169,14 +172,14 @@ def check_chip(old: Path, new: Path, target: str, listed: str | None) -> list[st
         source = make_source(partial(objdump, new_library), softap)
         # The driver refuses higher numbers than its last entry has
         last = int(TABLE_SIZE.search(source)[1]) - 1
-        if not re.search(rf"\t(?:li|movi(?:\.n)?)\ta\d+, ?{last}$", code, re.MULTILINE):
+        if not re.search(LAST_SETTING % last, code):
             raise ValueError(
                 f"{new_library} has another number of settings than were read"
             )
     # The other libraries and the source files of the driver are not compared, so they must not know the table
     names = table_names("".join(OBJECT.findall(objdump(new_library, "-t"))))
     component = new / "components" / "esp_wifi"
-    for file in (*new_library.parent.glob("*.a"), *component.rglob("*.[chS]")):
+    for file in (*new_library.parent.glob("*.a"), *component.rglob("*.[chsS]*")):
         content = b"" if file == new_library else file.read_bytes()
         if any(name.encode() in content for name in names):
             raise ValueError(f"{file} uses the table")

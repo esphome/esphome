@@ -63,6 +63,9 @@ def dump(
     other_callback: str = "wifi_start",
     extra: str = "",
     last: str = "li\ta3,2",
+    limit: str = "bltu\ta3,s1,1c <.L1>",
+    init_string: str = "00000008",
+    label: str = ".text.wifi_nvs_set",
     string: str = "00000008",
     anchor: str = ".data.g_wifi_nvs",
     **changed: str,
@@ -81,7 +84,8 @@ def dump(
             f"00000000 l       {anchor}\t00000000 .LANCHOR5",
             "00000000 g     O .bss.s_wifi_nvs\t000005cc s_wifi_nvs",
             f"{string} l       .rodata.wifi_nvs_set.str1.4\t00000000 .LC91",
-            "00000008 l       .rodata.wifi_nvs_cfg_init.str1.4\t00000000 .LC1",
+            f"{init_string} l       .rodata.wifi_nvs_cfg_init.str1.4\t00000000 .LC1",
+            f"{string} l       {label}\t00000000 .L1",
             "Contents of section .text.wifi_nvs_set:",
             " 0000 00000000 not compared",
             "Contents of section .rodata.wifi_nvs_cfg_init.str1.4:",
@@ -97,7 +101,7 @@ def dump(
             "RELOCATION RECORDS FOR [.literal.wifi_nvs_set]:",
             f"00000004 R_XTENSA_32  {pool_pointer}",
             section("wifi_nvs_cfg_init", ins(code["count"]), ins(code["init"])),
-            section("wifi_nvs_cfg_item_init", ins(last)),
+            section("wifi_nvs_cfg_item_init", ins(last), ins("mv\ts0,a1"), ins(limit)),
             section(
                 "wifi_nvs_load",
                 ins("ret"),
@@ -292,6 +296,20 @@ def test_order_in_the_function_that_makes_the_table(target: str) -> None:
     assert HASH_CHANGED in check.compare(read(old), read(new))
 
 
+def test_other_place_of_a_name() -> None:
+    """A name for data, also a numbered one, and a string of the function that makes the table; no jump target."""
+    same = {"string": "00000010"}
+    assert ".L1" not in "".join(check.compare(read(dump()), read(dump(**same))))
+    old, new = (
+        read(dump(label=".rodata.wifi_nvs_set", string=place))
+        for place in ("00000008", "00000010")
+    )
+    assert any(line.endswith(" .L1") for line in check.compare(old, new))
+    assert HASH_CHANGED in check.compare(
+        read(dump()), read(dump(init_string="00000004"))
+    )
+
+
 def test_function_with_a_longer_name_is_compared() -> None:
     """Only the names of its sections start the same, and a person has to see the lines."""
     old, new = (
@@ -443,6 +461,12 @@ def test_chips_with_the_same_changes_are_printed_together(
             NEW, dump(last="li\ta3,3"), "number of settings", id="setting-not-read"
         ),
         pytest.param(
+            NEW,
+            dump(limit="li\ta3,3\n" + ins("bltu\ta3,s1,1c <.L1>")),
+            "number of settings",
+            id="same-number-for-something-else",
+        ),
+        pytest.param(
             OLD, dump(count="li\ta5,90"), "is not the library", id="other-old-library"
         ),
     ],
@@ -482,12 +506,13 @@ def test_table_used_by_another_library(output: Path, name: str) -> None:
     assert output.read_text(encoding="utf-8") == UNTOUCHED
 
 
-def test_table_used_by_a_source_file(output: Path) -> None:
+@pytest.mark.parametrize("name", ["wifi_init.c", "wifi_init.cpp", "wifi_init.s"])
+def test_table_used_by_a_source_file(output: Path, name: str) -> None:
     """ESP-IDF builds a part of the driver from source."""
-    source = output.parent / NEW / "components" / "esp_wifi" / "src" / "wifi_init.c"
+    source = output.parent / NEW / "components" / "esp_wifi" / "src" / name
     source.parent.mkdir()
     source.write_text("wifi_nvs_cfg_item_init();", encoding="utf-8")
-    with pytest.raises(ValueError, match="wifi_init.c uses the table"):
+    with pytest.raises(ValueError, match=f"{name} uses the table"):
         check.check_version(cv.Version.parse(NEW), reviewed=True)
     assert output.read_text(encoding="utf-8") == UNTOUCHED
 
