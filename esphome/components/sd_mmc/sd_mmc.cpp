@@ -117,8 +117,9 @@ void SdMmc::check_card_() {
 
 // Every SD card answers CMD55 after a reset. sdmmc_card_init() logs errors when there is no card.
 bool SdMmc::probe_() {
-  // The slot still has the speed of the last card
-  if (sdmmc_host_set_card_clk(SLOT, SDMMC_FREQ_PROBING) != ESP_OK)
+  // The slot still has the speed of the last card. A new slot starts at the probing speed by itself, and ESP-IDF 6.1.1
+  // aborts when a speed is set before the first command.
+  if (this->card_.max_freq_khz != 0 && sdmmc_host_set_card_clk(SLOT, SDMMC_FREQ_PROBING) != ESP_OK)
     return false;
   if (!send_command(MMC_GO_IDLE_STATE, 0, SCF_CMD_BC | SCF_RSP_R0))
     return false;
