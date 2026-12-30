@@ -135,6 +135,8 @@ class ModemComponent : public Component {
 
   network::IPAddresses get_ip_addresses();
   const char *get_use_address() const { return this->use_address_; }
+  /// The PPP netif, created in setup() and kept for the lifetime of the component.
+  esp_netif_t *get_esp_netif() const { return this->ppp_netif_; }
 
 #ifdef USE_MODEM_POLL
   void set_update_interval(uint32_t update_interval) { this->update_interval_ = update_interval; }
