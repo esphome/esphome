@@ -22,6 +22,10 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   void update() override { this->check(); }  // PollingComponent - delegates to check()
   void perform(bool force) override;
   void check() override;
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  void on_client_check(const update::ClientCheckResult &result) override;
+  void begin_client_check(uint8_t asked) override;
+#endif
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
   // HTTP mode setters
@@ -42,7 +46,15 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   std::string firmware_url_;
 
   // HTTP mode helpers
+  /// Downloads the manifest on the device and applies its version
   bool fetch_manifest_();
+  /// Compares with the version that runs, then publishes and triggers
+  void apply_latest_version_(std::string &&version);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  /// Asks an API client to read the manifest, which saves this device the memory of an HTTPS download
+  bool ask_client_(uint8_t asked);
+  uint8_t client_check_request_{0};  // request_id of the latest request; an answer to another is ignored
+#endif
   bool stream_firmware_to_coprocessor_();
   uint8_t initial_check_remaining_{0};
 #else

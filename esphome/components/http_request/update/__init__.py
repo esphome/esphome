@@ -38,6 +38,23 @@ CONFIG_SCHEMA = (
 )
 
 
+def request_update_client_check() -> bool:
+    """Let an API client that offers it read update manifests for the device; False when none may.
+
+    Not when the device trusts only its own CA, which the client's download would not enforce. A checker can hold
+    back an update, so it must be a client that could install firmware anyway: on an encrypted connection, or on
+    plaintext while an open OTA already accepts any firmware.
+    """
+    if "api" not in CORE.loaded_integrations or custom_ca_configured():
+        return False
+    if unprotected_ota_configured():
+        cg.add_define("USE_UPDATE_CLIENT_CHECK_PLAINTEXT")
+    elif not api.encryption_configured():
+        return False
+    cg.add_define("USE_UPDATE_CLIENT_CHECK")
+    return True
+
+
 async def to_code(config: ConfigType) -> None:
     var = await update.new_update(config)
     await cg.add_variable(var.set_ota_parent, config[CONF_OTA_ID])
@@ -46,16 +63,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_source_url_static(config[CONF_SOURCE]))
 
     ota.request_ota_global_state_listener()
-    # An API client that asks for it reads the manifest instead of the device, unless the device trusts only its own
-    # CA, which the client's download would not enforce. A checker can hold back an update, so it must be a client
-    # that could install firmware anyway: on an encrypted connection, or on plaintext while an open OTA already
-    # accepts any firmware. Without either no client can be one, and the feature is left out.
-    if "api" in CORE.loaded_integrations and not custom_ca_configured():
-        if unprotected_ota_configured():
-            cg.add_define("USE_UPDATE_CLIENT_CHECK")
-            cg.add_define("USE_UPDATE_CLIENT_CHECK_PLAINTEXT")
-        elif api.encryption_configured():
-            cg.add_define("USE_UPDATE_CLIENT_CHECK")
+    request_update_client_check()
 
     await cg.register_component(var, config)
 

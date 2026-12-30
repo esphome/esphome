@@ -11,6 +11,7 @@ from esphome import external_files
 import esphome.codegen as cg
 from esphome.components import esp32, update
 from esphome.components.const import CONF_SHA256
+from esphome.components.http_request.update import request_update_client_check
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PATH, CONF_SOURCE, CONF_TYPE, CONF_URL
 from esphome.core import CORE, ID, HexInt
@@ -172,5 +173,7 @@ async def to_code(config: dict[str, Any]) -> None:
         await cg.add_variable(var.set_http_request_parent, config[CONF_HTTP_REQUEST_ID])
         cg.add(var.set_source_url(config[CONF_SOURCE]))
         cg.add_define("USE_ESP32_HOSTED_HTTP_UPDATE")
+        if request_update_client_check():
+            cg.add_define("USE_UPDATE_CLIENT_CHECK_MAX_VERSION")
 
     await cg.register_component(var, config)

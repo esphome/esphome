@@ -1002,7 +1002,8 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked,
-                                        bool want_summary, uint32_t request_id) {
+                                        bool want_summary, uint32_t request_id,
+                                        [[maybe_unused]] StringRef max_version) {
   uint8_t order = 0;
   for (const auto &client : this->active_clients()) {
     if (client->is_update_checker() && order++ >= asked) {
@@ -1012,6 +1013,9 @@ uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char
       msg.chip_family = ProgmemStringRef(ESPHOME_PSTR(ESPHOME_VARIANT), sizeof(ESPHOME_VARIANT) - 1);
       msg.want_summary = want_summary;
       msg.request_id = request_id;
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+      msg.max_version = max_version;
+#endif
 #ifdef USE_DEVICES
       msg.device_id = update->get_device_id();
 #endif
