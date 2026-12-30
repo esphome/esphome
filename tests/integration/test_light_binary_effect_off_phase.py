@@ -192,6 +192,8 @@ async def test_light_binary_drops_unsupported_values(
         assert sub.initial_states[light.key].color_mode == ColorMode.ON_OFF
         # The fixture asks for an effect on boot, but no light in this build has one
         assert any("invalid effect index 1" in line for line in waiter.lines)
+        # A lambda can still set levels, which on/off lights read back as full, or 0 for a color temperature
+        assert any("VALUES: 1.00 1.00 1.00 0.00" in line for line in waiter.lines)
 
         async def turn_on(**kwargs: Any) -> tuple[LightState, list[str]]:
             """Turn the light on from off; return its state and the warnings it logged."""

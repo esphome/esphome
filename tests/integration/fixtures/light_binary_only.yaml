@@ -2,6 +2,15 @@ esphome:
   name: light-binary-only
   on_boot:
     - lambda: id(test_binary_light).turn_on().set_effect(1u).perform();
+    - lambda: |-
+        static_assert(sizeof(light::LightColorValues) == 2, "only the state and color mode are stored");
+        light::LightColorValues values;
+        values.set_state(true);
+        values.set_brightness(0.25f);
+        values.set_red(0.25f);
+        values.set_color_temperature(200.0f);
+        ESP_LOGI("test", "VALUES: %.2f %.2f %.2f %.2f", values.get_state(), values.get_brightness(), values.get_red(),
+                 values.get_color_temperature());
 host:
 api:  # Port will be automatically injected
 logger:
