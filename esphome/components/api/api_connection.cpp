@@ -277,9 +277,13 @@ bool APIConnection::loop() {
         }
 #endif
         this->fatal_error_with_log_(LOG_STR("Reading failed"), err);
-        // The client closed its side and still acknowledges, so close it gracefully
-        if (err == APIError::CONNECTION_CLOSED)
+        // The client closed its side: close gracefully, but a logged-in client that does not acknowledge what is
+        // still in flight within PEER_CLOSE_DRAIN_MS is reset (APIServer::loop())
+        if (err == APIError::CONNECTION_CLOSED) {
           this->flags_.next_close = true;
+          this->flags_.peer_closed = this->is_authenticated();
+          this->last_traffic_ = App.get_loop_component_start_time();
+        }
         return LOOP_REPORTS_WORK;
       } else {
         // Only update last_traffic_ after authentication to ensure the

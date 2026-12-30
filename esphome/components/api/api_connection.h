@@ -172,6 +172,18 @@ class APIConnection final : public APIServerConnectionBase {
 
   // How long a new connection holds off the spare ephemeral refill
   static constexpr uint32_t CONNECT_GRACE_MS = 1000;
+  static constexpr uint32_t PEER_CLOSE_DRAIN_MS = 5000;
+
+  // True while a client that closed its side may still acknowledge what was sent; once the wait ends unacknowledged,
+  // next_close is cleared so remove_client_() resets it
+  bool peer_close_draining(uint32_t now) {
+    if (!this->flags_.peer_closed || this->helper_->all_sent_acked())
+      return false;
+    if (now - this->last_traffic_ < PEER_CLOSE_DRAIN_MS)
+      return true;
+    this->flags_.next_close = false;
+    return false;
+  }
   bool is_authenticated() const { return this->flags_.authenticated; }
   // An older unauthenticated connection is a stale half open client and does not count
   bool is_still_connecting(uint32_t now) {
@@ -433,6 +445,7 @@ class APIConnection final : public APIServerConnectionBase {
 
     uint8_t service_call_subscription : 1;
     uint8_t next_close : 1;
+    uint8_t peer_closed : 1;                  // Logged-in client closed its side; waits for its ACKs before the close
     uint8_t batch_first_message : 1;          // For batch buffer allocation
     uint8_t should_try_send_immediately : 1;  // True after initial states are sent
     uint8_t may_have_remaining_data : 1;      // Read loop hit limit, retry without ready check

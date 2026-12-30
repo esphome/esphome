@@ -273,11 +273,13 @@ void APIServer::loop() {
     }
     // Handle disconnection promptly - close socket to free LWIP PCB
     // resources and prevent retransmit crashes on ESP8266.
-    if (client->flags_.remove) {
+    if (client->flags_.remove &&
+        (this->shutting_down_ || !client->peer_close_draining(App.get_loop_component_start_time()))) {
       // Rare case: handle disconnection (don't increment - swapped element needs processing)
       this->remove_client_(client_index);
       did_work = true;
     } else {
+      did_work |= client->flags_.remove;  // keeps the loop on while a closed client drains
       client_index++;
     }
   }

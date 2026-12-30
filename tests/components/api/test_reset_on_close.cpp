@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "api_test_peer.h"
+#include "esphome/core/application.h"
 
 namespace esphome::api::testing {
 
@@ -72,6 +73,32 @@ TEST_P(ResetOnCloseTest, ResetsOnlyAfterLoginOnError) {
   } else {
     EXPECT_EQ(n, 0);
   }
+}
+
+// A logged-in client that closed its side waits for its ACKs, then is reset if they do not come
+TEST_F(ResetOnCloseTest, PeerClosedResetAfterDrainTimeout) {
+  APIServer server;
+  APIConnection *conn = APITestPeer::connect(server, true, false, &this->peer_fd_, true);
+  ASSERT_NE(conn, nullptr);
+  ASSERT_EQ(::shutdown(this->peer_fd_, SHUT_WR), 0);
+  for (int i = 0; i < 100 && !conn->is_marked_for_removal(); i++) {
+    conn->loop();
+    ::usleep(1000);
+  }
+  ASSERT_TRUE(conn->is_marked_for_removal());
+  // The host socket cannot tell whether its data was acknowledged, so the full wait runs
+  const uint32_t closed_at = App.get_loop_component_start_time();
+  EXPECT_TRUE(conn->peer_close_draining(closed_at + APIConnection::PEER_CLOSE_DRAIN_MS - 1));
+  EXPECT_FALSE(conn->peer_close_draining(closed_at + APIConnection::PEER_CLOSE_DRAIN_MS));
+  APITestPeer::remove(server, 0);
+
+  char buf[256];
+  ssize_t n;
+  do {
+    n = ::recv(this->peer_fd_, buf, sizeof(buf), 0);
+  } while (n > 0);
+  EXPECT_EQ(n, -1);
+  EXPECT_EQ(errno, ECONNRESET);
 }
 
 INSTANTIATE_TEST_SUITE_P(Drops, ResetOnCloseTest,
