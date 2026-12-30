@@ -200,6 +200,21 @@ TEST_F(VL53L1XLoopTest, RangingTimeoutsCountAsFailures) {
   EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
 }
 
+// A sensor that answers but never finishes ranging is recovered once per update(), not once per ranging timeout
+TEST_F(VL53L1XLoopTest, FailedRecoveryRangingWaitsForTheNextUpdate) {
+  this->sensor_.set_max_timeouts(1);
+  this->bus_.chip.registers[GPIO_TIO_HV_STATUS] = 0x00;  // never ready
+  this->measure_(TIMED_OUT_MS);
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
+  // The ranging the recovery started times out too
+  this->now_ += TIMED_OUT_MS;
+  set_loop_time(this->now_);
+  this->sensor_.loop();
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
+  this->sensor_.update();
+  EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 2);
+}
+
 class VL53L1XResultFailureTest : public VL53L1XLoopTest, public ::testing::WithParamInterface<uint16_t> {};
 
 TEST_P(VL53L1XResultFailureTest, FailedResultCountsAsAFailure) {

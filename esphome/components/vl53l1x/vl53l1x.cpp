@@ -322,6 +322,13 @@ void VL53L1XSensor::update() {
     ESP_LOGD(TAG, "Measurement still running");
     return;
   }
+  this->recovery_ranging_ = false;
+  // A failed ranging started by a recovery waits for update(), so recoveries follow the update interval
+  if (this->failed_measurements_ >= this->max_timeouts_) {
+    this->failed_measurements_ = 0;
+    this->recover_();
+    return;
+  }
   // If a recovery stopped before the configuration was written, write it again before measuring.
   // With an enable pin the sensor is held in reset until the next recovery powers it up.
   if (!this->configured_) {
@@ -385,7 +392,7 @@ void VL53L1XSensor::measurement_failed_() {
   this->status_set_warning();
   this->publish_state(NAN);
   this->disable_loop();
-  if (++this->failed_measurements_ >= this->max_timeouts_) {
+  if (++this->failed_measurements_ >= this->max_timeouts_ && !this->recovery_ranging_) {
     this->failed_measurements_ = 0;
     this->recover_();
   }
@@ -413,6 +420,7 @@ void VL53L1XSensor::recover_() {
     return;
   }
   this->recoveries_++;
+  this->recovery_ranging_ = true;
   // loop() reads the init result and finishes the ULD (VHV) calibration started by start_ranging_().
   this->enable_loop();
 }

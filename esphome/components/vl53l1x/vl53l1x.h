@@ -64,7 +64,8 @@ class VL53L1XSensor : public sensor::Sensor, public PollingComponent, public i2c
   uint8_t failed_measurements_{0};                  // In a row; the sensor is recovered at max_timeouts_
   uint8_t max_timeouts_{5};                         // Must match the YAML default
   bool first_result_{true};
-  bool configured_{true};  // False after a recovery that failed before the configuration was complete
+  bool configured_{true};         // False after a recovery that failed before the configuration was complete
+  bool recovery_ranging_{false};  // The running ranging was started by a recovery, not by update()
 };
 
 }  // namespace esphome::vl53l1x
