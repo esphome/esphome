@@ -101,7 +101,7 @@ struct SavedWifiFastConnectSettings {
 
 #ifdef USE_WIFI_LEASE_CACHE
 // Checked on load; a zeroed record (version 0) means no cached lease.
-static constexpr uint8_t SAVED_WIFI_LEASE_VERSION = 1;
+static constexpr uint8_t SAVED_WIFI_LEASE_VERSION = 2;
 
 // Cached DHCP lease. IPv4 fields in network byte order, times in seconds.
 struct SavedWifiLeaseSettings {
@@ -114,8 +114,9 @@ struct SavedWifiLeaseSettings {
   uint32_t dns2;
   uint32_t lease_secs;
   uint32_t t1_renew;
-  uint32_t saved_at;  // RTC-domain clock at capture
-} PACKED;             // NOLINT
+  uint32_t saved_at;   // RTC-domain clock at capture
+  uint32_t ssid_hash;  // wifi.configure can put another network at the same index
+} PACKED;              // NOLINT
 #endif
 
 enum WiFiComponentState : uint8_t {
