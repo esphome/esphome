@@ -13,6 +13,7 @@ def test_state_triggers_run_on_entering_their_state(
 ) -> None:
     main_cpp = generate_main(component_config_path("state_triggers.yaml"))
 
+    assert main_cpp.count("tap->add_on_state_callback(") == 1
     assert "tap->add_on_state_callback(esphome__tap__on_state_callback);" in main_cpp
     body = static_function_body(main_cpp, "esphome__tap__on_state_callback")
     for check in ("::tap->is_fully_open()", "::tap->is_fully_closed()"):
