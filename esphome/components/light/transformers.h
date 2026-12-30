@@ -11,7 +11,6 @@
 
 namespace esphome::light {
 
-#ifdef USE_LIGHT_BRIGHTNESS
 class LightTransitionTransformer : public LightTransformer {
  public:
 #ifdef USE_LIGHT_MOVE
@@ -79,9 +78,12 @@ class LightTransitionTransformer : public LightTransformer {
 /// Subclasses of LightTransitionTransformer are not reused, so their own state starts fresh each time.
 class DefaultLightTransitionTransformer final : public LightTransitionTransformer {
  public:
+#ifdef USE_LIGHT_BRIGHTNESS
   bool can_reuse() const override { return true; }
+#endif
 };
 
+#ifdef USE_LIGHT_BRIGHTNESS
 class LightFlashTransformer : public LightTransformer {
  public:
   LightFlashTransformer(LightState &state) : state_(state) {}
