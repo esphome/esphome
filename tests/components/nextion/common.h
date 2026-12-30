@@ -99,10 +99,29 @@ class RecordingUART : public uart::UARTComponent {
   std::string received_;
 };
 
-/// A sensor the component asks for its value with "get"
-class QueriedSensor : public NextionComponentBase {
+/// Stands in for a sensor, switch or text sensor and records the value it receives
+class MockComponent : public NextionComponentBase {
  public:
-  NextionQueueType get_queue_type() const override { return NextionQueueType::SENSOR; }
+  explicit MockComponent(const std::string &name, NextionQueueType type = NextionQueueType::SENSOR) : type_(type) {
+    this->set_variable_name(name);
+  }
+
+  NextionQueueType get_queue_type() const override { return this->type_; }
+  void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
+    this->received = true;
+    this->int_value = state_value;
+  }
+  void set_state_from_string(const std::string &state_value, bool publish, bool send_to_nextion) override {
+    this->received = true;
+    this->str_value = state_value;
+  }
+
+  bool received{false};
+  int int_value{0};
+  std::string str_value;
+
+ protected:
+  NextionQueueType type_;
 };
 
 /// A sensor that draws a waveform; its values go out after the display has answered the addt command with 0xFE
@@ -113,7 +132,8 @@ class WaveformSensor : public NextionComponentBase {
     this->set_wave_channel_id(channel);
   }
   NextionQueueType get_queue_type() const override { return NextionQueueType::WAVEFORM_SENSOR; }
-  void add_value(uint8_t value) { this->wave_buffer_.push_back(value); }
+  void add_values(size_t count, uint8_t value) { this->wave_buffer_.insert(this->wave_buffer_.end(), count, value); }
+  void add_value(uint8_t value) { this->add_values(1, value); }
 };
 
 /// Collects what the component logs at warning level and above

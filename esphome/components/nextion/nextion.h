@@ -1538,19 +1538,12 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #endif  // USE_NEXTION_WAVEFORM
   }
 
+  /// Whether older commands still wait to go out, or an addt waits for its 0xFE
+  bool must_queue_commands_() const { return this->has_unsent_commands_() || this->is_addt_sent_(); }
+
 #ifdef USE_NEXTION_WAVEFORM
   /// When the waveform values last went out
   uint32_t values_sent_time_{0};
-
-  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS
-  bool must_wait_for_waveform_();
-
-  /// Removes the entry of the addt that is out, or puts it back to wait when the entries behind it cannot carry the
-  /// values of its sensor
-  void drop_sent_addt_();
-
-  /// How many values the entries of this sensor that wait in waveform_queue_ can announce, 255 each
-  size_t waiting_addt_capacity_(const NextionComponentBase *component) const;
 #endif  // USE_NEXTION_WAVEFORM
 
   /**
@@ -1579,8 +1572,14 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   void pop_waveform_entry_();
   /// Releases every entry of waveform_queue_ and empties it
   void clear_waveform_queue_();
+  /// pop_waveform_entry_() for an addt that sent no values; they stay in the sensor's buffer
+  void drop_waveform_entry_();
   /// The display sent 0xFE: the values the addt announced go out
   void send_waveform_values_();
+#ifdef USE_NEXTION_COMMAND_SPACING
+  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS
+  bool must_wait_for_waveform_();
+#endif  // USE_NEXTION_COMMAND_SPACING
 #endif  // USE_NEXTION_WAVEFORM
   uint16_t recv_ret_string_(std::string &response, uint32_t timeout, bool recv_flag);
   void all_components_send_state_(bool force_update = false);

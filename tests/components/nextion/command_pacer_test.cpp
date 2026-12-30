@@ -7,11 +7,9 @@
 namespace esphome::nextion::testing {
 
 /// A sensor whose value the display sends back as its own number, which records every value it gets
-class NumberedSensor : public QueriedSensor {
+class NumberedSensor : public MockComponent {
  public:
-  explicit NumberedSensor(int number) : number_(number) {
-    this->set_variable_name(std::string{"n"} + char('0' + number));
-  }
+  explicit NumberedSensor(int number) : MockComponent(std::string{"n"} + char('0' + number)), number_(number) {}
   void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
     if (state_value == this->number_) {
       this->right++;

@@ -6,29 +6,6 @@
 
 namespace esphome::nextion::testing {
 
-/// Stands in for a sensor, switch or text sensor and records the value it receives
-class MockComponent : public NextionComponentBase {
- public:
-  MockComponent(const std::string &name, NextionQueueType type) : type_(type) { this->set_variable_name(name); }
-
-  NextionQueueType get_queue_type() const override { return this->type_; }
-  void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
-    this->received = true;
-    this->int_value = state_value;
-  }
-  void set_state_from_string(const std::string &state_value, bool publish, bool send_to_nextion) override {
-    this->received = true;
-    this->str_value = state_value;
-  }
-
-  bool received{false};
-  int int_value{0};
-  std::string str_value;
-
- protected:
-  NextionQueueType type_;
-};
-
 class DeliverQueueResponse : public NextionTest {
  protected:
   void SetUp() override {

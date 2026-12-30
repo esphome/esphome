@@ -3,9 +3,9 @@
 namespace esphome::nextion::testing {
 
 /// A queried sensor that records every value it gets
-class RecordingSensor : public QueriedSensor {
+class RecordingSensor : public MockComponent {
  public:
-  explicit RecordingSensor(const std::string &name) { this->set_variable_name(name); }
+  explicit RecordingSensor(const std::string &name) : MockComponent(name) {}
   void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
     this->values.push_back(state_value);
   }
