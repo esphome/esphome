@@ -123,6 +123,10 @@ POWER_ESTIMATION_SCHEMA = cv.Schema(
 )
 
 
+def enable_caller_id() -> None:
+    cg.add_define("USE_LIGHT_CALLER_ID")
+
+
 @dataclass
 class EffectRef:
     """A pending effect name reference from a light action to validate."""
@@ -684,7 +688,7 @@ _TRIGGER_AUTOMATIONS = (
     auto.GroupedAutomation(
         CONF_ON_TURN_ON,
         lambda light: light.remote_values.is_on(),
-        auto.CHANGE_TRIGGER.entered,
+        auto.ENTERED,
     ),
     auto.GroupedAutomation(
         CONF_ON_TURN_OFF,

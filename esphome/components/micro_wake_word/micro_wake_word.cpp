@@ -172,7 +172,8 @@ void MicroWakeWord::inference_task(void *params) {
       // Round ring buffer size down to a frame multiple so the wrap boundary never splits an int16 sample.
       const size_t ring_buffer_size =
           (stream_info.ms_to_bytes(this_mww->ring_buffer_duration_ms_) / bytes_per_frame) * bytes_per_frame;
-      std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+      std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+          ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
       if (temp_ring_buffer == nullptr) {
         xEventGroupSetBits(this_mww->event_group_, EventGroupBits::ERROR_MEMORY);
       } else {

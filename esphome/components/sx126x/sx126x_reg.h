@@ -53,10 +53,13 @@ enum SX126xOpCode : uint8_t {
 enum SX126xRegister : uint16_t {
   REG_VERSION_STRING = 0x0320,
   REG_WHITENING_INITIAL = 0x06B8,
+  // Not in the data sheet, but in Semtech's driver (sx126x_regs.h), like the address pointer below
+  REG_RXTX_PAYLOAD_LENGTH = 0x06BB,
   REG_CRC_INITIAL = 0x06BC,
   REG_CRC_POLYNOMIAL = 0x06BE,
   REG_GFSK_SYNCWORD = 0x06C0,
   REG_LORA_SYNCWORD = 0x0740,
+  REG_RX_ADDRESS_POINTER = 0x0803,
   REG_RX_GAIN = 0x08AC,
   REG_OCP = 0x08E7,
 };
