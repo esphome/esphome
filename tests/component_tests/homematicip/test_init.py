@@ -1,13 +1,16 @@
 """Tests for the configuration of the homematicip component."""
 
 from collections.abc import Callable
+import contextlib
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from esphome import config_validation as cv
+from esphome.automation import ACTION_REGISTRY
 from esphome.components import homematicip
+from esphome.components.homematicip import light, sensor
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
 from esphome.core import ID, Lambda
@@ -67,10 +70,10 @@ def test_the_model_is_required_and_known(device: ConfigType, match: str) -> None
 
 
 def test_the_models_fit_the_device() -> None:
-    """The C++ side keeps the type in 16 bits and the channel in 8."""
+    """The C++ side keeps the type in 16 bits and has one bit for each of 16 channels."""
     for type_, channel in homematicip.MODELS.values():
         assert 0 <= type_ <= 0xFFFF
-        assert 0 <= channel < 0xFF
+        assert 0 <= channel < 16 - sensor.METER_CHANNEL
 
 
 def test_a_plain_link_is_accepted(set_full_config: SetFullConfig) -> None:
@@ -159,17 +162,120 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
         homematicip.PAIR_SCHEMA({"id": ID("hub"), "number": 1, "code": code})
 
 
-def test_an_update_keeps_the_devices_paired(
-    generate_main: Callable[[str | Path], str], tmp_path: Path
+@pytest.mark.parametrize(
+    ("option", "match"),
+    [
+        ({"effects": [{"strobe": {}}]}, "airtime"),
+        ({"restore_mode": "ALWAYS_ON"}, "keeps its state"),
+        ({"restore_state": "all"}, "keeps its state"),
+        ({"initial_state": {"state": True}}, "keeps its state"),
+    ],
+)
+def test_an_option_that_a_light_cannot_use_is_refused(
+    option: ConfigType, match: str
 ) -> None:
-    """They only know this address, and only a device of the right type can be paired."""
+    config = {"name": "Office light", "homematicip_device_id": ID("device")}
+    light.CONFIG_SCHEMA(config)
+    with pytest.raises(cv.Invalid, match=match):
+        light.CONFIG_SCHEMA({**config, **option})
+
+
+def test_a_time_within_the_limits_is_accepted() -> None:
+    schema = ACTION_REGISTRY[homematicip.TURN_ON_FOR_ACTION].schema
+    assert (
+        schema({"id": "light", "duration": "1s"})["duration"].total_milliseconds == 1000
+    )
+
+
+@pytest.mark.parametrize(
+    ("duration", "match"), [("999ms", "at least 1s"), ("86401s", "at most 24h")]
+)
+def test_a_time_beyond_the_limits_is_refused(duration: str, match: str) -> None:
+    schema = ACTION_REGISTRY[homematicip.TURN_ON_FOR_ACTION].schema
+    with pytest.raises(cv.Invalid, match=match):
+        schema({"id": "light", "duration": duration})
+
+
+_ENTITY = [{"platform": "homematicip", "homematicip_device_id": ID("light")}]
+
+
+@pytest.mark.parametrize(
+    ("switches", "lights", "expectation"),
+    [
+        (_ENTITY, [], contextlib.nullcontext()),
+        ([], _ENTITY, contextlib.nullcontext()),
+        ([], [], pytest.raises(cv.Invalid, match="needs a switch or light")),
+    ],
+    ids=["switch", "light", "neither"],
+)
+def test_turning_on_for_some_time_needs_a_switch_or_light(
+    set_full_config: SetFullConfig,
+    switches: list[ConfigType],
+    lights: list[ConfigType],
+    expectation: contextlib.AbstractContextManager[Any],
+) -> None:
+    action = {homematicip.TURN_ON_FOR_ACTION: {"id": ID("light"), "duration": "5min"}}
+    set_full_config(
+        {
+            "packet_interface": [LINK],
+            "homematicip": HUB,
+            "switch": switches,
+            "light": lights,
+            "button": [{"on_press": {"then": [action]}}],
+        }
+    )
+    with expectation:
+        homematicip.FINAL_VALIDATE_SCHEMA(HUB)
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("energy", 28.3),
+        ("power", 36.47),
+        ("current", 0.167),
+        ("voltage", 224.0),
+        ("frequency", 49.98),
+    ],
+)
+def test_the_readings_fit_a_recorded_value(key: str, expected: float) -> None:
+    reading = sensor.READINGS[key]
+    value = int.from_bytes(bytes.fromhex("00011B0E3F00A78C0FFE"), "big")
+    number = value >> (80 - reading.first_bit - reading.bits) & (1 << reading.bits) - 1
+    if reading.is_signed and number >> reading.bits - 1:
+        number -= 1 << reading.bits
+    assert number * reading.step + reading.offset == pytest.approx(expected)
+
+
+def test_a_sensor_entry_needs_a_sensor() -> None:
+    with pytest.raises(cv.Invalid, match="at least one of"):
+        sensor.CONFIG_SCHEMA({"homematicip_device_id": "device"})
+
+
+def _generate(generate_main: Callable[[str | Path], str], folder: Path) -> str:
     components = Path(__file__).parents[2] / "components"
-    config = tmp_path / "test.yaml"
+    config = folder / "test.yaml"
     config.write_text(
         "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
         f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
     )
-    assert (
-        "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)"
-        in generate_main(config)
-    )
+    return generate_main(config)
+
+
+def test_an_update_keeps_the_devices_paired(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    """They only know this address, and only a device of the right type can be paired."""
+    main = _generate(generate_main, tmp_path)
+    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in main
+
+
+def test_the_sensors_get_the_meter_and_the_signal(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    main = _generate(generate_main, tmp_path)
+    channel = "(homematicip_light->state_channel() + 4)"
+    assert f"homematicip_light->add_status_channel({channel});" in main
+    assert f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in main
+    assert f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in main
+    assert "homematicip_light->set_contact_publisher(" in main
