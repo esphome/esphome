@@ -63,7 +63,10 @@ class RecordingUART : public uart::UARTComponent {
 /// Runs Nextion::loop() at chosen times against a RecordingUART
 class NextionTest : public ::testing::Test {
  protected:
-  void SetUp() override { this->nextion_.set_uart_parent(&this->uart_); }
+  void SetUp() override {
+    this->uart_.set_baud_rate(115200);
+    this->nextion_.set_uart_parent(&this->uart_);
+  }
 
   /// One loop pass of the component at the given time
   void loop_at_(uint32_t now_ms) {
