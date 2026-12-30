@@ -13,6 +13,7 @@ from esphome.types import ConfigType
 from .. import (
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
+    KIND_RELAY,
     STATUS,
     STATUS_PUBLISHER,
     final_validate_kind,
@@ -42,7 +43,7 @@ CONFIG_SCHEMA = (
         }
     )
 )
-FINAL_VALIDATE_SCHEMA = final_validate_kind("relay")
+FINAL_VALIDATE_SCHEMA = final_validate_kind(KIND_RELAY)
 
 
 async def to_code(config: ConfigType) -> None:
