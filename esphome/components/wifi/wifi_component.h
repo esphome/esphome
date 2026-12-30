@@ -690,6 +690,10 @@ class WiFiComponent final : public Component {
     this->add_power_save_callback(bind_method<&WiFiPowerSaveListener::on_wifi_power_save>(listener));
   }
 #endif  // USE_WIFI_POWER_SAVE_LISTENERS
+#ifdef USE_WIFI_AP_START_LISTENERS
+  /// Add a callback run from loop() once the AP is up; needs wifi.request_ap_start_listener() in to_code.
+  template<typename F> void add_ap_start_callback(F &&cb) { this->ap_start_callbacks_.add(std::forward<F>(cb)); }
+#endif  // USE_WIFI_AP_START_LISTENERS
 
 #ifdef USE_WIFI_RUNTIME_POWER_SAVE
   /** Request high-performance mode (no power saving) for improved WiFi latency.
@@ -1039,6 +1043,9 @@ class WiFiComponent final : public Component {
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
   StaticCallbackManager<ESPHOME_WIFI_POWER_SAVE_LISTENERS, void(WiFiPowerSaveMode)> power_save_callbacks_;
 #endif
+#ifdef USE_WIFI_AP_START_LISTENERS
+  StaticCallbackManager<ESPHOME_WIFI_AP_START_LISTENERS, void()> ap_start_callbacks_;
+#endif
   ESPPreferenceObject pref_;
 #ifdef USE_WIFI_FAST_CONNECT
   ESPPreferenceObject fast_connect_pref_;
@@ -1195,7 +1202,7 @@ class WiFiComponent final : public Component {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
   bool handled_connected_state_{false};
 #endif
-#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER)
+#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER) || defined(USE_WIFI_AP_START_LISTENERS)
   bool handled_ap_state_{false};
 #endif
   bool scan_done_{false};

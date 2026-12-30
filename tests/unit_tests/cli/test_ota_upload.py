@@ -432,7 +432,7 @@ def test_upload_program_factory_resolves_mqtt_devices(
     _write_factory_artifacts(tmp_path)
     mock_get_port_type.return_value = "MQTTIP"
     with (
-        patch("esphome.__main__._resolve_network_devices", return_value=["10.0.0.5"]),
+        patch("esphome.cli.upload._resolve_network_devices", return_value=["10.0.0.5"]),
         patch("esphome.espota2.run_ota", return_value=(0, "10.0.0.5")) as run_ota,
         patch("time.sleep"),
     ):

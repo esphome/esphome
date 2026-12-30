@@ -752,6 +752,7 @@ esphome/components/uart/event/* @eoasmxd
 esphome/components/uart/packet_interface/* @clydebarrow
 esphome/components/uart/packet_transport/* @clydebarrow
 esphome/components/uart_mux/* @kbx81
+esphome/components/uart_ssh/* @candrews
 esphome/components/uart_tcp/* @Bascht74
 esphome/components/udp/* @clydebarrow
 esphome/components/udp/packet_interface/* @clydebarrow
@@ -767,6 +768,7 @@ esphome/components/usb_cdc_acm/* @kbx81
 esphome/components/usb_devices/* @martijnbuts
 esphome/components/usb_host/* @clydebarrow
 esphome/components/usb_uart/* @clydebarrow
+esphome/components/usb_uvc/* @martijnbuts
 esphome/components/valve/* @esphome/core
 esphome/components/vbus/* @labodj @ssieb
 esphome/components/veml3235/* @kbx81
