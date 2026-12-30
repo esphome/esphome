@@ -1499,9 +1499,13 @@ void Nextion::send_waveform_values_() {
 #ifdef USE_NEXTION_COMMAND_SPACING
   this->connection_state_.waveform_done_pending_ = true;
   this->values_sent_time_ = App.get_loop_component_start_time();
-  // Values added after the addt went out keep the entry at the front for the next addt
+  // Values added after the addt went out keep the entry for the next addt, behind the other waiting sensors so they
+  // take turns. The pop frees the slot the push takes.
   if (component->get_wave_buffer_size() > 0) {
-    nb->queue_time = 0;
+    NextionQueue *entry = nb;
+    this->waveform_queue_.pop();
+    entry->queue_time = 0;
+    this->waveform_queue_.push(entry);
     return;
   }
 #endif  // USE_NEXTION_COMMAND_SPACING
