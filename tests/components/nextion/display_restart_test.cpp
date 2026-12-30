@@ -224,6 +224,51 @@ TEST_F(NextionDisplayRestart, ValueWithoutHeaderAnswersItsQuery) {
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
+// Two values in a row lost their 0x71. Each removes its own query, so the third value reaches the third sensor.
+TEST_F(NextionDisplayRestart, TwoValuesWithoutHeaderAnswerTheirQueries) {
+  RecordingSensor first("n0.val");
+  RecordingSensor second("n1.val");
+  RecordingSensor third("n2.val");
+  WarningLog log;
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->nextion_.add_to_get_queue(&first);
+  this->nextion_.add_to_get_queue(&second);
+  this->nextion_.add_to_get_queue(&third);
+
+  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
+  this->uart_.send_from_display(std::string("\x06\x00\x00\x00", 4));
+  this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
+  this->loop_at_(2010);
+  EXPECT_EQ(log.count("Damaged message"), 2u);
+  EXPECT_TRUE(first.values.empty());
+  EXPECT_TRUE(second.values.empty());
+  EXPECT_EQ(third.values, std::vector<int>{7});
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+}
+
+// A value lost its 0x71 and its query expired before the next message. The next query still gets its answer.
+TEST_F(NextionDisplayRestart, ExpiredDamagedAnswerKeepsTheNextQuery) {
+  RecordingSensor damaged("n0.val");
+  RecordingSensor next("n1.val");
+  this->nextion_.set_max_queue_age(200);
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->nextion_.add_to_get_queue(&damaged);
+
+  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
+  this->loop_at_(2010);
+  this->loop_at_(2300);
+  ASSERT_EQ(this->nextion_.queue_size(), 0u);
+
+  this->nextion_.add_to_get_queue(&next);
+  this->uart_.send_from_display(std::string("\x71\x08\x00\x00\x00", 5));
+  this->loop_at_(2310);
+  EXPECT_TRUE(damaged.values.empty());
+  EXPECT_EQ(next.values, std::vector<int>{8});
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+}
+
 // A value, a touch event and a custom sensor can end with 0x00 0x00 0x00 too
 TEST_F(NextionDisplayRestart, DataThatEndsWithZerosIsNoRestart) {
   RecordingSensor zero("n0.val");
