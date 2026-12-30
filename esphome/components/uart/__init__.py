@@ -1011,13 +1011,17 @@ def mark_serial_adapter(uart_id: ID) -> ID:
 def line_time_ms(uart_id: ID, byte_count: int) -> float | None:
     """wire_time_ms() for a UART whose bytes cross a serial line; None for an unclocked one without a line (TCP, BLE, virtual).
 
-    A UART that is not marked itself is judged by the UART it inherits settings from.
+    A UART that is not marked itself is judged by the nearest marked UART it inherits settings from.
     """
-    for hop in (uart_id, _settings_source(uart_id)):
-        if hop is not None and is_unclocked(hop):
-            if not _is_listed(hop, _get_data().serial_adapters):
-                return None
-            break
+    data = _get_data()
+    sources = {str(uart): source for uart, source in data.settings_sources}
+    hop = uart_id
+    # pop() ends the walk on a loop.
+    while not is_unclocked(hop):
+        if (hop := sources.pop(str(hop), None)) is None:
+            return wire_time_ms(uart_id, byte_count)
+    if not _is_listed(hop, data.serial_adapters):
+        return None
     return wire_time_ms(uart_id, byte_count)
 
 
