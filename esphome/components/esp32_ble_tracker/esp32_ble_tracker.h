@@ -235,7 +235,7 @@ class ESP32BLETracker final : public Component,
   void start_scan_if_idle() {
     this->end_same_period_restart_();
     if (this->scanner_state_ == ScannerState::IDLE)
-      this->start_scan();
+      this->start_scan_(true);
   }
   void stop_scan();
 
@@ -271,6 +271,7 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// Pause the scan at the end of a scan part, and end the pause on time.
   void loop_scan_pause_();
+  void end_pause_();
   /// Pause unless a client is busy.
   void try_pause_scan_(uint32_t now);
   bool scan_paused_() const { return this->paused_; }
@@ -378,8 +379,6 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// Loop time the current scan part or pause ends.
   uint32_t pause_phase_end_{0};
-  /// Wi-Fi refused sends already acted on; a newer one pauses the scan at pause_phase_end_.
-  uint32_t tx_refused_seen_{0};
 #endif
   esp_bt_status_t scan_start_failed_{ESP_BT_STATUS_SUCCESS};
   esp_bt_status_t scan_set_param_failed_{ESP_BT_STATUS_SUCCESS};
@@ -401,6 +400,10 @@ class ESP32BLETracker final : public Component,
   /// Last state_version_ value when loop() did full processing. Compared against
   /// state_version_ to detect if any state changed since last iteration.
   uint8_t last_processed_version_{0};
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+  /// Low byte of the Wi-Fi refused-send count already acted on; a change pauses the scan at pause_phase_end_.
+  uint8_t tx_refused_seen_{0};
+#endif
   ScannerState scanner_state_{ScannerState::IDLE};
   // Packed 1-bit flags.
   bool scan_continuous_ : 1;

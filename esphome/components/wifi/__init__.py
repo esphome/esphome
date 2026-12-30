@@ -1345,6 +1345,11 @@ def request_ip_state_listener() -> None:
     _request_ip_state_slot()
 
 
+def request_tx_refused_count() -> None:
+    """Count the frames the station driver refuses to queue, read with WiFiComponent::get_tx_refused_count()."""
+    cg.add_define("USE_WIFI_TX_REFUSED_COUNT")
+
+
 def request_scan_results_listener() -> None:
     """Reserve a scan results callback slot; call once per callback from to_code."""
     cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")

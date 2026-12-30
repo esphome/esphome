@@ -6,7 +6,7 @@ import logging
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import ble_device_base, esp32_ble, ota
+from esphome.components import ble_device_base, esp32_ble, ota, wifi
 from esphome.components.ble_device_base import (
     CONF_CONNECTION_SCAN_WINDOW,
     automation as ble_automation,
@@ -378,7 +378,7 @@ async def to_code(config: ConfigType) -> None:
         and WIFI_DOMAIN in CORE.config
     ):
         cg.add_define("USE_ESP32_BLE_TRACKER_SCAN_PAUSE")
-        cg.add_define("USE_WIFI_TX_REFUSED_COUNT")
+        wifi.request_tx_refused_count()
         cg.add_define(
             "ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS",
             pause[CONF_SCAN_TIME].total_milliseconds,

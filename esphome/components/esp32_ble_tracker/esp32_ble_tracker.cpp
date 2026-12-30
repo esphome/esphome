@@ -287,9 +287,8 @@ void ESP32BLETracker::end_same_period_restart_() {
   this->same_period_restart_ = false;
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   if (this->paused_) {
-    this->paused_ = false;
-    this->pause_phase_end_ = App.get_loop_component_start_time();          // the next scan starts a full scan part
-    this->tx_refused_seen_ = wifi::WiFiComponent::get_tx_refused_count();  // as at a pause's normal end
+    this->end_pause_();
+    this->pause_phase_end_ = App.get_loop_component_start_time();  // the next scan starts a full scan part
   }
 #endif
   if (held_back) {
@@ -312,8 +311,16 @@ bool ESP32BLETracker::stop_scan_same_period_() {
 // Spread a time over +-30 % so the scan cannot stay in step with an advertiser's period.
 static uint32_t vary_scan_pause_time(uint32_t ms) { return ms - ms * 3 / 10 + random_uint32() % (ms * 6 / 10 + 1); }
 
+// Low byte only: the count is compared for a change, and 256 refusals between two loop passes do not happen.
+static uint8_t tx_refused_now() { return static_cast<uint8_t>(wifi::WiFiComponent::get_tx_refused_count()); }
+
+void ESP32BLETracker::end_pause_() {
+  this->paused_ = false;
+  this->tx_refused_seen_ = tx_refused_now();  // a refusal during the pause is not the scan's
+}
+
 void ESP32BLETracker::loop_scan_pause_() {
-  const bool refused = wifi::WiFiComponent::get_tx_refused_count() != this->tx_refused_seen_;
+  const bool refused = tx_refused_now() != this->tx_refused_seen_;
   if (!this->paused_ && !refused)
     return;
   const uint32_t now = App.get_loop_component_start_time();
@@ -323,16 +330,14 @@ void ESP32BLETracker::loop_scan_pause_() {
   if (refused && this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
     this->try_pause_scan_(now);
   } else if (this->paused_) {
-    this->paused_ = false;
-    // A refusal during the pause is not the scan's
-    this->tx_refused_seen_ = wifi::WiFiComponent::get_tx_refused_count();
+    this->end_pause_();
     this->scan_period_start_ = now - this->scan_period_start_;  // back to a start time, moved by the pause
     this->state_version_++;                                     // loop() restarts the scan
   }
 }
 
 void ESP32BLETracker::try_pause_scan_(uint32_t now) {
-  this->tx_refused_seen_ = wifi::WiFiComponent::get_tx_refused_count();
+  this->tx_refused_seen_ = tx_refused_now();
   const ClientStateCounts counts = this->count_client_states_();
   const bool pause =
       !counts.connecting && !counts.discovered && !counts.disconnecting && this->stop_scan_same_period_();
@@ -362,28 +367,24 @@ void ESP32BLETracker::start_scan_(bool first) {
   const uint32_t now = App.get_loop_component_start_time();
   uint32_t duration = this->scan_duration_;
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  if (this->same_period_restart_) {
-    const uint32_t elapsed_s = (now - this->scan_period_start_) / 1000;
-    if (elapsed_s < duration) {
-      // Scan only for what is left of the period, so on_scan_end still fires on time.
-      duration -= elapsed_s;
-    } else {
-      this->same_period_restart_ = false;  // the period ran out while stopped
-    }
+  const uint32_t elapsed_s = (now - this->scan_period_start_) / 1000;
+  if (this->same_period_restart_ && elapsed_s < duration) {
+    // Scan only for what is left of the period, so on_scan_end still fires on time.
+    duration -= elapsed_s;
+  } else {
+    this->same_period_restart_ = false;  // a new period, also when one ran out while stopped
+    this->scan_period_start_ = now;
   }
 #endif
   if (!first)
     this->notify_scan_end_();
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  if (!this->same_period_restart_)
-    this->scan_period_start_ = now;
   this->same_period_restart_ = false;
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  this->paused_ = false;
   // Only an explicit start forgets refusals from before; a period restart keeps one still waiting
   if (first)
-    this->tx_refused_seen_ = wifi::WiFiComponent::get_tx_refused_count();
+    this->tx_refused_seen_ = tx_refused_now();
   // An explicit start or the end of a pause or stop begins a new scan part; a period restart continues it
   if (first || static_cast<int32_t>(now - this->pause_phase_end_) >= 0)
     this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
