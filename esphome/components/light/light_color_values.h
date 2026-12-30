@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "color_mode.h"
 #include <cmath>
@@ -34,7 +35,7 @@ inline float clamp_unit_float(float x) {
 }
 
 // Shared anonymous union: eight unit-range floats alias unit_fields_[8] so
-// LightCall::validate_() can iterate them as a real array. GCC/Clang ext.
+// LightCall::validate_values_() can iterate them as a real array. GCC/Clang ext.
 #define ESPHOME_LIGHT_UNIT_FIELDS_UNION() \
   union { \
     struct { \
@@ -49,6 +50,14 @@ inline float clamp_unit_float(float x) {
     }; \
     float unit_fields_[8]; \
   }
+
+#ifndef USE_LIGHT_BRIGHTNESS
+/// Stands in for a value that on/off lights do not have: takes no space, always reads as VALUE, ignores writes.
+template<int VALUE> struct FixedLevel {
+  constexpr operator float() const { return VALUE; }
+  const FixedLevel &operator=(float) const { return *this; }
+};
+#endif
 
 /** This class represents the color state for a light object.
  *
@@ -82,22 +91,23 @@ inline float clamp_unit_float(float x) {
  * All values (except color temperature) are represented using floats in the range 0.0 (off) to 1.0 (on), and are
  * automatically clamped to this range. Properties not used in the current color mode can still have (invalid) values
  * and must not be accessed by the light output.
+ *
+ * When every light in the build is on/off only, just the state and color mode are stored; see FixedLevel.
  */
 class LightColorValues {
  public:
   /// Construct the LightColorValues with all attributes enabled, but state set to off.
-  LightColorValues()
-      : state_(0.0f),
-        brightness_(1.0f),
-        color_brightness_(1.0f),
-        red_(1.0f),
-        green_(1.0f),
-        blue_(1.0f),
-        white_(1.0f),
-        cold_white_{1.0f},
-        warm_white_{1.0f},
-        color_temperature_{0.0f},
-        color_mode_(ColorMode::UNKNOWN) {}
+  LightColorValues() : state_(0.0f), color_mode_(ColorMode::UNKNOWN) {
+    this->brightness_ = 1.0f;
+    this->color_brightness_ = 1.0f;
+    this->red_ = 1.0f;
+    this->green_ = 1.0f;
+    this->blue_ = 1.0f;
+    this->white_ = 1.0f;
+    this->cold_white_ = 1.0f;
+    this->warm_white_ = 1.0f;
+    this->color_temperature_ = 0.0f;
+  }
 
   LightColorValues(ColorMode color_mode, float state, float brightness, float color_brightness, float red, float green,
                    float blue, float white, float color_temperature, float cold_white, float warm_white) {
@@ -147,9 +157,9 @@ class LightColorValues {
         this->blue_ = 1.0f;
       } else {
         float inv = 1.0f / max_value;
-        this->red_ *= inv;
-        this->green_ *= inv;
-        this->blue_ *= inv;
+        this->red_ = this->red_ * inv;
+        this->green_ = this->green_ * inv;
+        this->blue_ = this->blue_ * inv;
       }
     }
   }
@@ -329,9 +339,16 @@ class LightColorValues {
   friend class LightCall;
 
  protected:
+#ifdef USE_LIGHT_BRIGHTNESS
   float state_;  ///< ON / OFF, float for transition
   ESPHOME_LIGHT_UNIT_FIELDS_UNION();
   float color_temperature_;  ///< Color Temperature in Mired
+#else
+  bool state_;  ///< ON / OFF, never in between as there are no transitions
+  static constexpr FixedLevel<1> brightness_{}, color_brightness_{}, red_{}, green_{}, blue_{}, white_{}, cold_white_{},
+      warm_white_{};
+  static constexpr FixedLevel<0> color_temperature_{};  // 0 is not set
+#endif
   ColorMode color_mode_;
 };
 

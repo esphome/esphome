@@ -4033,6 +4033,9 @@ uint8_t *UpdateCheckRequest::encode_msg(const void *self, uint8_t *__restrict__ 
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.device_id);
 #endif
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.request_id);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 7, msg.max_version);
+#endif
   return pos;
 }
 uint32_t UpdateCheckRequest::calc_size_msg(const void *self) {
@@ -4046,6 +4049,9 @@ uint32_t UpdateCheckRequest::calc_size_msg(const void *self) {
   size += ProtoSize::calc_uint32(1, msg.device_id);
 #endif
   size += ProtoSize::calc_uint32(1, msg.request_id);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  size += ProtoSize::calc_length(1, msg.max_version.size());
+#endif
   return size;
 }
 void UpdateCheckResultRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,

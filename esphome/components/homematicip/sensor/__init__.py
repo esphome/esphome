@@ -39,6 +39,7 @@ class _Reading:
     decimals: int
     first_bit: int
     bits: int
+    exponent_bits: int = 0  # Just before the number
     is_signed: bool = False
     offset: float = 0
 
@@ -49,7 +50,9 @@ class _Reading:
 
 READINGS = {
     CONF_ENERGY: _Reading(kind=sensor.ENERGY_WH, decimals=1, first_bit=0, bits=24),
-    CONF_POWER: _Reading(kind=sensor.POWER, decimals=2, first_bit=24, bits=16),
+    CONF_POWER: _Reading(
+        kind=sensor.POWER, decimals=2, first_bit=26, bits=14, exponent_bits=2
+    ),
     CONF_CURRENT: _Reading(kind=sensor.CURRENT, decimals=3, first_bit=40, bits=16),
     CONF_VOLTAGE: _Reading(kind=sensor.VOLTAGE, decimals=1, first_bit=56, bits=12),
     CONF_FREQUENCY: _Reading(
@@ -104,6 +107,7 @@ async def to_code(config: ConfigType) -> None:
                 value,
                 reading.first_bit,
                 reading.bits,
+                reading.exponent_bits,
                 reading.is_signed,
                 reading.step,
                 reading.offset,

@@ -49,7 +49,7 @@ struct FakeShutter : public FakeDevice {
       this->direction = 0;
       return this->answer_(0x34);
     }
-    EXPECT_EQ(command, (Bytes{0x86, 4, 8, command[3], 8, 0}));
+    EXPECT_EQ(command, (Bytes{0x86, 4, 8, command[3], 8, uint8_t(command[3] == 200 ? 200 : 0)}));
     this->move(command[3]);
     if (this->is_lost)
       this->direction = 0xA0;
@@ -387,6 +387,21 @@ TEST_F(CoverTest, FindsItsPositionAfterAStoppedCalibration) {
 TEST_F(CoverTest, CanMoveBothWaysUntilItsPositionIsKnown) {
   EXPECT_FALSE(this->cover_->is_fully_open());
   EXPECT_FALSE(this->cover_->is_fully_closed());
+}
+
+// The shutter reports nothing by itself then
+TEST_F(CoverTest, ShowsThatASettingMadeItForgetItsPosition) {
+  this->pair_(this->shutter_);
+  EXPECT_FLOAT_EQ(this->cover_->position, 1);
+  Setting slat_time{this->device_.get(), 3, 1, 163, 2};
+  slat_time.set(0);
+  this->run_(3000);
+  EXPECT_EQ(this->shutter_.stored, 1);
+  EXPECT_FLOAT_EQ(this->cover_->position, 0.5f);
+  this->move_(1);
+  this->run_(60000);
+  EXPECT_FLOAT_EQ(this->cover_->position, 1);
+  EXPECT_EQ(this->shutter_.received.back(), (Bytes{0x86, 4, 8, 200, 8, 200}));
 }
 
 // Other devices only see this, not the members
