@@ -48,6 +48,7 @@ class CC1101Component final : public Component,
 
   // Tuner settings
   void set_frequency(float value);
+  void set_frequency_offset(float value);
   void set_if_frequency(float value);
   void set_filter_bandwidth(float value);
   void set_channel(uint8_t value);
