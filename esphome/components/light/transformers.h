@@ -18,7 +18,6 @@ class LightTransitionTransformer : public LightTransformer {
   explicit LightTransitionTransformer(bool linear = false) : linear_(linear) {}
 #endif
 
-#ifdef USE_LIGHT_BRIGHTNESS
   void start() override {
     // When turning light on from off state, use target state and only increase brightness from zero.
     if (!this->start_values_.is_on() && this->target_values_.is_on()) {
@@ -29,6 +28,10 @@ class LightTransitionTransformer : public LightTransformer {
 
   // The end and halfway values are built here from the stored start and target, which keeps the transformer small.
   optional<LightColorValues> apply() override {
+    // An on/off light has no brightness to fade
+    if (this->target_values_.get_color_mode() == ColorMode::ON_OFF)
+      return this->target_values_;
+
     float p = this->get_progress_();
     const LightColorValues *start = &this->start_values_;
     const LightColorValues *end = &this->target_values_;
@@ -64,10 +67,6 @@ class LightTransitionTransformer : public LightTransformer {
 #endif
     return LightColorValues::lerp(*start, *end, v);
   }
-#else
-  // On/off lights have nothing to fade
-  optional<LightColorValues> apply() override { return this->target_values_; }
-#endif
 
 #ifdef USE_LIGHT_MOVE
  protected:

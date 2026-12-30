@@ -47,16 +47,6 @@ void LightState::setup() {
   // Start with loop disabled if idle - respects any effects/transitions set up during initialization
   this->disable_loop_if_idle_();
 
-#ifdef USE_LIGHT_BRIGHTNESS
-  // When supported color temperature range is known, initialize color temperature setting within bounds.
-  auto traits = this->get_traits();
-  float min_mireds = traits.get_min_mireds();
-  if (min_mireds > 0) {
-    this->remote_values.set_color_temperature(min_mireds);
-    this->current_values.set_color_temperature(min_mireds);
-  }
-#endif
-
   auto call = this->make_call();
   LightStateRTCState recovered{};
   bool restored = false;
@@ -73,6 +63,14 @@ void LightState::setup() {
 
   call.set_state(recovered.state);
 #ifdef USE_LIGHT_BRIGHTNESS
+  // When supported color temperature range is known, initialize color temperature setting within bounds.
+  auto traits = this->get_traits();
+  float min_mireds = traits.get_min_mireds();
+  if (min_mireds > 0) {
+    this->remote_values.set_color_temperature(min_mireds);
+    this->current_values.set_color_temperature(min_mireds);
+  }
+
   // A light coming up on boot must never end up on-but-invisible: if the resolved restore
   // state is on but its brightness is zero (e.g. a stale/persisted value from before a
   // forced-on restore mode, or an inverted restore flipping a dim-to-0 off state to on),
