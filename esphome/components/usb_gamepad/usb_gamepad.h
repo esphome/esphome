@@ -34,6 +34,38 @@ struct Report {
   uint8_t length;
 };
 
+/// A transfer the component owns. The USB task has it while it is in flight, the main loop otherwise.
+enum class TransferPhase : uint8_t {
+  TRANSFER_PHASE_IDLE,
+  TRANSFER_PHASE_IN_FLIGHT,
+  /// Finished, and the main loop has not looked at the result yet
+  TRANSFER_PHASE_DONE,
+};
+
+struct Transfer {
+  usb_transfer_t *transfer{nullptr};
+  std::atomic<TransferPhase> phase{TransferPhase::TRANSFER_PHASE_IDLE};
+
+  bool in_flight() const {
+    return this->phase.load(std::memory_order_acquire) == TransferPhase::TRANSFER_PHASE_IN_FLIGHT;
+  }
+  /// True once for each transfer that finished
+  bool take_done() {
+    if (this->phase.load(std::memory_order_acquire) != TransferPhase::TRANSFER_PHASE_DONE)
+      return false;
+    this->phase.store(TransferPhase::TRANSFER_PHASE_IDLE);
+    return true;
+  }
+  bool succeeded() const { return this->transfer->status == USB_TRANSFER_STATUS_COMPLETED; }
+};
+
+/// What the control transfer is used for
+enum class ControlRequest : uint8_t {
+  CONTROL_REQUEST_START,
+  CONTROL_REQUEST_CLEAR_OUT,
+  CONTROL_REQUEST_CLEAR_IN,
+};
+
 /// A wired game controller: those that use a protocol of the Xbox, and the DualShock 4.
 class USBGamepad final : public usb_host::USBClient {
  public:
@@ -61,27 +93,43 @@ class USBGamepad final : public usb_host::USBClient {
 
  protected:
   void on_connected() override;
+  /// Closes the device once no transfer is in flight, which can be in a later loop
+  void disconnect() override;
   void on_disconnected() override;
 
   bool find_interface_();
+  void close_();
+  bool allocate_(Transfer &transfer, size_t size);
   void start_controller_();
-  void read_report_descriptor_();
+  bool send_start_step_();
+  void start_step_done_(bool success);
+  bool submit_control_(ControlRequest request, uint8_t type, uint8_t code, uint16_t value, uint16_t index,
+                       uint16_t length = 0);
+  void handle_control_done_();
+  void handle_send_done_();
+  static void transfer_done(usb_transfer_t *transfer);
+  static void read_done(usb_transfer_t *transfer);
   void read_();
   void stop_endpoint_(uint8_t endpoint);
+  void schedule_restart_read_();
   void restart_read_();
+  bool clear_halt_(ControlRequest request, uint8_t endpoint);
   void claim_again_();
   void release_controls_();
-  void send_(const uint8_t *packet, size_t length);
-  void send_(std::initializer_list<uint8_t> packet) { this->send_(packet.begin(), packet.size()); }
-  void send_gip_(std::initializer_list<uint8_t> packet);
+  void clear_warning_();
+  bool send_(const uint8_t *packet, size_t length);
+  bool send_(std::initializer_list<uint8_t> packet) { return this->send_(packet.begin(), packet.size()); }
+  bool send_gip_(std::initializer_list<uint8_t> packet);
   void handle_report_(const Report &report);
   void update_buttons_(uint16_t buttons);
   void update_axes_(const std::array<int16_t, AXIS_COUNT> &axes);
 
   /// From the USB task to the main loop
   QueueHandle_t reports_{nullptr};
-  /// Larger than the packet-sized buffers of the USB client
-  usb_transfer_t *descriptor_transfer_{nullptr};
+  // Not from the pool of the USB client: each is reused without the heap, and disconnect() knows what is in flight
+  Transfer read_transfer_;
+  Transfer send_transfer_;
+  Transfer control_transfer_;
   GamepadState gamepad_state_{};
   /// The axes the automations were last told about
   std::array<int16_t, AXIS_COUNT> reported_axes_{};
@@ -93,12 +141,15 @@ class USBGamepad final : public usb_host::USBClient {
   uint8_t in_packet_size_{0};
   uint8_t sequence_{0};
   uint8_t failed_reads_{0};
-  std::atomic<bool> reading_{false};
-  std::atomic<bool> read_failed_{false};
-  std::atomic<bool> halt_cleared_{false};
-  std::atomic<bool> send_failed_{false};
+  /// The step that starts the controller, and how often in a row it failed
+  uint8_t start_step_{0};
+  uint8_t start_failures_{0};
+  ControlRequest control_request_{ControlRequest::CONTROL_REQUEST_START};
+  /// The packet being sent is a start step
+  bool sending_start_{false};
   bool claimed_{false};
-  std::atomic<uint8_t> read_status_{0};
+  bool closing_{false};
+  std::atomic<bool> reading_{false};
   RateLimiter<60000> read_error_log_;
 
 #ifdef USB_GAMEPAD_ON_BUTTON_PRESS_COUNT
