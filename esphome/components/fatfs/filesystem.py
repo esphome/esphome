@@ -38,7 +38,18 @@ CONFIG_SCHEMA = cv.All(
     cv.only_on_esp32,
     _validate_exfat,
 )
-FINAL_VALIDATE_SCHEMA = filesystem.final_validate_filesystem
+
+
+def _final_validate(config: ConfigType) -> None:
+    filesystem.final_validate_filesystem(config)
+    if config[CONF_EXFAT] and esp32.configured_idf_component(DOMAIN) is not None:
+        raise cv.Invalid(
+            "exFAT needs the 'fatfs' component of ESP-IDF; remove it from 'components' of the framework",
+            path=[CONF_EXFAT],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 @dataclass
@@ -72,6 +83,8 @@ async def to_code(config: ConfigType) -> None:
     cg.add_build_flag("-Wl,--wrap=get_fattime")
     var = await filesystem.new_filesystem(config)
     await cg.register_component(var, config)
+    if config[CONF_EXFAT]:
+        cg.add(var.set_exfat(True))
     data = _get_data()
     if not data.filesystems:
         CORE.add_job(_set_lock_count)

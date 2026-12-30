@@ -23,6 +23,7 @@ from esphome.components.fatfs.filesystem import (
     _check_long_file_names,
     _validate_exfat,
 )
+from esphome.config import read_config
 import esphome.config_validation as cv
 from esphome.const import Toolchain
 from esphome.core import CORE, EsphomeError
@@ -41,8 +42,14 @@ FFCONF_EXFAT = """#define FF_USE_TRIM\t\t1
 #define FF_FS_EXFAT\t\t1
 /* FF_FS_EXFAT == 0; */
 """
-FF_C = "\tLBA_t sz_drv;\n\tLBA_t sz_vol, b_vol;\n"
-FF_C_EXFAT = "\tLBA_t sz_drv = 0;\n\tLBA_t sz_vol = 0, b_vol;\n"
+DISKIO = """return s_impls[pdrv]->read(pdrv, buff, sector, count);
+return s_impls[pdrv]->write(pdrv, buff, sector, count);
+return s_impls[pdrv]->ioctl(pdrv, cmd, buff);
+"""
+DISKIO_EXFAT = """return sector > 0x100000000ULL - count ? RES_PARERR : s_impls[pdrv]->read(pdrv, buff, sector, count);
+return sector > 0x100000000ULL - count ? RES_PARERR : s_impls[pdrv]->write(pdrv, buff, sector, count);
+return (cmd == GET_SECTOR_COUNT ? *(LBA_t*)buff = 0 : 0), s_impls[pdrv]->ioctl(pdrv, cmd, buff);
+"""
 SDMMC = "*((DWORD*) buff) = capacity;\ntrim(*((DWORD*)buff), *((DWORD*)buff + 1));\n"
 SDMMC_EXFAT = (
     "*((DWORD*) buff) = capacity;\ntrim(*((LBA_t*)buff), *((LBA_t*)buff + 1));\n"
@@ -71,11 +78,11 @@ def source(tmp_path: Path) -> Path:
     for name, content in {
         "CMakeLists.txt": "idf_component_register(SRCS src/ff.c)\n",
         "Kconfig": "",
-        "diskio/diskio.c": "disk",
+        "diskio/diskio.c": DISKIO,
         "diskio/diskio_bdl.c": BDL,
         "diskio/diskio_sdmmc.c": SDMMC,
         "port/freertos/ffsystem.c": "system",
-        "src/ff.c": FF_C,
+        "src/ff.c": "fatfs",
         "src/ff.h": "header",
         "src/ffconf.h": FFCONF,
         "test_apps/main.c": "",
@@ -110,12 +117,12 @@ def test_cmake_builds_a_changed_copy(source: Path, tmp_path: Path) -> None:
     dest = tmp_path / "exfat" / "fatfs"
     for name, content in {
         "src/ffconf.h": FFCONF_EXFAT,
-        "src/ff.c": FF_C_EXFAT,
+        "diskio/diskio.c": DISKIO_EXFAT,
         "diskio/diskio_bdl.c": BDL_EXFAT,
         "diskio/diskio_sdmmc.c": SDMMC_EXFAT,
     }.items():
         assert (dest / name).read_text(encoding="utf-8") == content
-    for name in ("diskio/diskio.c", "port/freertos/ffsystem.c", "vfs/vfs_fat.c"):
+    for name in ("src/ff.c", "port/freertos/ffsystem.c", "vfs/vfs_fat.c"):
         assert (dest / name).read_text(encoding="utf-8") == (source / name).read_text(
             encoding="utf-8"
         )
@@ -147,8 +154,9 @@ def test_cmake_follows_the_source(source: Path, tmp_path: Path) -> None:
         ("src/ffconf.h", "FF_FS_EXFAT\t\t0"),
         ("src/ffconf.h", "FF_LBA64\t\t0"),
         ("src/ffconf.h", "FF_MIN_GPT\t\t0x10000000"),
-        ("src/ff.c", "sz_drv"),
-        ("src/ff.c", "sz_vol"),
+        ("diskio/diskio.c", "->read"),
+        ("diskio/diskio.c", "->write"),
+        ("diskio/diskio.c", "->ioctl"),
         ("diskio/diskio_bdl.c", "_sector = *((DWORD"),
         ("diskio/diskio_sdmmc.c", "(DWORD*)buff"),
     ],
@@ -210,3 +218,36 @@ def test_exfat_needs_long_file_names() -> None:
     CORE.data[KEY_ESP32] = {KEY_SDKCONFIG_OPTIONS: {"CONFIG_FATFS_LFN_NONE": True}}
     with pytest.raises(EsphomeError, match="needs long file names"):
         asyncio.run(_check_long_file_names())
+
+
+@pytest.mark.parametrize("exfat", [True, False])
+def test_exfat_is_set_per_filesystem(
+    generate_main: Callable[[str], str], tmp_path: Path, exfat: bool
+) -> None:
+    """format() must not make exFAT on a filesystem that does not ask for it."""
+    config = Path("tests/component_tests/fatfs/exfat.yaml").read_text(encoding="utf-8")
+    path = tmp_path / "exfat.yaml"
+    path.write_text(
+        config.replace("exfat: true", f"exfat: {str(exfat).lower()}"), encoding="utf-8"
+    )
+    assert ("->set_exfat(true)" in generate_main(path)) is exfat
+
+
+@pytest.mark.parametrize("exfat", [True, False])
+def test_exfat_refuses_another_fatfs_component(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], exfat: bool
+) -> None:
+    """It would replace the changed copy, and leave exFAT off without a message."""
+    config = Path("tests/component_tests/fatfs/exfat.yaml").read_text(encoding="utf-8")
+    components = "    components:\n      - name: fatfs\n        path: my_fatfs\n"
+    CORE.config_path = tmp_path / "exfat.yaml"
+    CORE.config_path.write_text(
+        config.replace("\nstorage:", f"{components}\nstorage:").replace(
+            "exfat: true", f"exfat: {str(exfat).lower()}"
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "my_fatfs").mkdir()
+    assert (read_config({}) is None) is exfat
+    output = capsys.readouterr().out
+    assert ("exFAT needs the 'fatfs' component of ESP-IDF" in output) is exfat

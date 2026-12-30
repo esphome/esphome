@@ -32,7 +32,7 @@ endfunction()
 
 file(GLOB_RECURSE exfat_files RELATIVE "${exfat_source}"
   "${exfat_source}/diskio/*" "${exfat_source}/port/*" "${exfat_source}/src/*" "${exfat_source}/vfs/*")
-list(REMOVE_ITEM exfat_files "src/ff.c" "src/ffconf.h" "diskio/diskio_sdmmc.c" "diskio/diskio_bdl.c")
+list(REMOVE_ITEM exfat_files "src/ffconf.h" "diskio/diskio.c" "diskio/diskio_sdmmc.c" "diskio/diskio_bdl.c")
 foreach(exfat_file IN LISTS exfat_files)
   # Copies only a file that differs
   configure_file("${exfat_source}/${exfat_file}" "${CMAKE_CURRENT_LIST_DIR}/${exfat_file}" COPYONLY)
@@ -45,10 +45,12 @@ exfat_patch("src/ffconf.h" "src/ffconf.h"
   "(#define[ \t]+FF_LBA64[ \t]+)0" "\\11"
   "(#define[ \t]+FF_MIN_GPT[ \t]+)0x10000000" "\\10x100000000")
 
-# The disk drivers of ESP-IDF fill in only the lower half of a 64-bit number of blocks
-exfat_patch("src/ff.c" "src/ff.c"
-  "\tLBA_t sz_drv" "\tLBA_t sz_drv = 0"
-  "\tLBA_t sz_vol" "\tLBA_t sz_vol = 0")
+# Disk drivers take a 32-bit block number: refuse a larger one, which would otherwise end up at a lower block. Those of
+# ESP-IDF also fill in only the lower half of a 64-bit number of blocks, so it is set to zero first.
+exfat_patch("diskio/diskio.c" "diskio/diskio.c"
+  "return (s_impls\\[pdrv\\]->read)" "return sector > 0x100000000ULL - count ? RES_PARERR : \\1"
+  "return (s_impls\\[pdrv\\]->write)" "return sector > 0x100000000ULL - count ? RES_PARERR : \\1"
+  "return (s_impls\\[pdrv\\]->ioctl)" "return (cmd == GET_SECTOR_COUNT ? *(LBA_t*)buff = 0 : 0), \\1")
 
 # They also read the first and last block of a TRIM as 32-bit numbers
 exfat_patch("diskio/diskio_sdmmc.c" "diskio/diskio_sdmmc.c"

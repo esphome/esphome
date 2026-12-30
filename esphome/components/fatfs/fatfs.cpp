@@ -228,7 +228,8 @@ FsError FatFs::fs_format() {
   uint8_t *work = allocator.allocate(FORMAT_BUFFER_SIZE);
   if (work == nullptr)
     return FsError::FS_ERROR_IO;
-  const MKFS_PARM options = {FM_ANY, 0, 0, 0, 0};
+  const BYTE formats = this->exfat_ ? FM_ANY : FM_FAT | FM_FAT32;
+  const MKFS_PARM options = {formats, 0, 0, 0, 0};
   ESP_LOGI(TAG, "Formatting");
   const FRESULT res = f_mkfs(drive, &options, work, FORMAT_BUFFER_SIZE);
   allocator.deallocate(work, FORMAT_BUFFER_SIZE);
