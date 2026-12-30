@@ -8,6 +8,12 @@
 #include "esphome/components/json/json_util.h"
 #include "esphome/components/network/util.h"
 
+#ifdef USE_OTA_DELTA
+#include "esphome/components/ota/ota_backend_esp_idf.h"
+
+#include <esp_partition.h>
+#endif
+
 namespace esphome::http_request {
 
 // The update function runs in a task only on ESP32s.
@@ -331,6 +337,43 @@ void HttpRequestUpdate::update_task(void *params) {
             }
             if (const char *release_url = ota[ESPHOME_F("release_url")].as<const char *>())
               info->release_url = release_url;
+#ifdef USE_OTA_DELTA
+            // Null when missing or not an array; named so the loop does not iterate a temporary
+            JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
+            HttpRequestUpdate *self = result->update;
+            if (!deltas.isNull() && !self->running_sha256_read_) {
+              // Read once per boot; the lock keeps a partition table update from freeing the descriptor
+              ota::UpdateLock lock;
+              const esp_partition_t *running_part = lock.try_acquire() ? ota::get_running_app_partition() : nullptr;
+              esp_err_t err = running_part == nullptr ? ESP_ERR_INVALID_STATE
+                                                      : esp_partition_get_sha256(running_part, self->running_sha256_);
+              if (err != ESP_OK) {
+                ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)",
+                         esp_err_to_name(err));
+              } else {
+                self->running_sha256_read_ = true;
+              }
+            }
+            if (!deltas.isNull() && self->running_sha256_read_) {
+              for (JsonObject d : deltas) {
+                const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
+                // as<std::string>() would pull in the JSON serializer
+                const char *path = d[ESPHOME_F("path")].as<const char *>();
+                const char *md5 = d[ESPHOME_F("md5")].as<const char *>();
+                uint8_t from[sizeof(self->running_sha256_)];
+                if (from_hex == nullptr || path == nullptr || md5 == nullptr || strlen(from_hex) != 2 * sizeof(from) ||
+                    !parse_hex(from_hex, from, sizeof(from))) {
+                  ESP_LOGW(TAG, "Skipping a malformed delta entry");
+                  continue;
+                }
+                if (memcmp(from, self->running_sha256_, sizeof(from)) == 0) {
+                  result->delta_url = path;
+                  result->delta_md5 = md5;
+                  break;
+                }
+              }
+            }
+#endif
             return true;
           }
         }
@@ -347,6 +390,15 @@ void HttpRequestUpdate::update_task(void *params) {
       goto defer;  // NOLINT(cppcoreguidelines-avoid-goto)
     }
 
+#ifdef USE_OTA_DELTA
+    {
+      // The patch URL is relative to the manifest too
+      update::UpdateInfo patch;
+      patch.firmware_url = std::move(result->delta_url);
+      finish_info(patch, source_url);
+      result->delta_url = std::move(patch.firmware_url);
+    }
+#endif
     finish_info(*info, source_url);
   }
 
@@ -384,6 +436,10 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
   const LogString *error = result->error_str;
   if (error == nullptr && !dropped)
     this->update_info_ = std::move(result->info);
+#ifdef USE_OTA_DELTA
+  std::string delta_url = std::move(result->delta_url);
+  std::string delta_md5 = std::move(result->delta_md5);
+#endif
   delete result;  // Safe: moved-from state is valid for destruction
   if (error != nullptr)
     this->status_set_error(error);
@@ -395,7 +451,11 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     this->install_from_ = this->update_offered_() ? update::UPDATE_STATE_AVAILABLE : update::UPDATE_STATE_NO_UPDATE;
     this->ota_parent_->set_md5(std::move(this->update_info_.md5));
     this->ota_parent_->set_url(this->update_info_.firmware_url);
+#ifdef USE_OTA_DELTA
+    this->ota_parent_->flash(delta_url, delta_md5);
+#else
     this->ota_parent_->flash();
+#endif
     return;
   }
   // A failed fetch, or nothing newer: the entity shows the error and the state before the install, or its real
@@ -452,7 +512,8 @@ void HttpRequestUpdate::apply_() {
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
-  if (this->client_check_ == ClientCheck::CLIENT_CHECK_IDLE || result.request_id != this->client_check_request_)
+  if (this->client_check_ == ClientCheck::CLIENT_CHECK_IDLE ||
+      result.request_id != this->client_requester_.latest_request_id())
     return;  // already answered, never asked, or for an earlier request
   // The client could not check: the device downloads the manifest, out of the API connection's handler, unless only
   // the notes were asked for and the state is known. An answer would undo an install that started.
@@ -460,7 +521,6 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   const bool failed = result.latest_version.empty();
   if (failed && !installing && this->client_check_ != ClientCheck::CLIENT_CHECK_NOTES_ONLY) {
     this->client_check_ = ClientCheck::CLIENT_CHECK_FAILED;
-    this->client_check_unsent_ = false;
     this->wait_for_answer_(0);
     return;
   }

@@ -14,9 +14,10 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config):
         cg.add_define("USE_OTA_STATE_LISTENER")
         # Emitted by ota's final step, which the host build does not run
-        # The ota unit tests register one global listener, the http_request ones two
-        cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 3)
+        # The ota unit tests register one global listener, the http_request ones three
+        cg.add_define("ESPHOME_OTA_GLOBAL_LISTENER_COUNT", 4)
         cg.add_define("USE_UPDATE_CLIENT_CHECK")
+        cg.add_define("USE_UPDATE_CLIENT_CHECK_MAX_VERSION")
         # The client check tests use api's test peer, whose folder is copied only when api's tests run too
         copy_file_if_changed(
             API_TEST_PEER, CORE.relative_src_path("api", API_TEST_PEER.name)

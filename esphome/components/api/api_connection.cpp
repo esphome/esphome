@@ -690,10 +690,12 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
   ENTITY_COMMAND_MAKE_CALL(light::LightState, light, light)
   if (msg.has_state)
     call.set_state(msg.state);
+  // On/off lights need these two too: zero brightness turns them off, and a color mode keeps an effect from resuming
   if (msg.has_brightness)
     call.set_brightness(msg.brightness);
   if (msg.has_color_mode)
     call.set_color_mode(static_cast<light::ColorMode>(msg.color_mode));
+#ifdef USE_LIGHT_BRIGHTNESS
   if (msg.has_color_brightness)
     call.set_color_brightness(msg.color_brightness);
   if (msg.has_rgb) {
@@ -711,6 +713,7 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
     call.set_warm_white(msg.warm_white);
   if (msg.has_transition_length)
     call.set_transition_length(msg.transition_length);
+#endif
   if (msg.has_flash_length)
     call.set_flash_length(msg.flash_length);
   if (msg.has_effect)
@@ -1096,9 +1099,10 @@ uint16_t APIConnection::try_send_media_player_info(EntityBase *entity, APIConnec
   ListEntitiesMediaPlayerResponse msg;
   auto traits = media_player->get_traits();
   msg.feature_flags = traits.get_feature_flags();
-  for (auto &supported_format : traits.get_supported_formats()) {
-    msg.supported_formats.emplace_back();
-    auto &media_format = msg.supported_formats.back();
+  auto &supported_formats = traits.get_supported_formats();
+  msg.supported_formats.init(supported_formats.size());
+  for (auto &supported_format : supported_formats) {
+    auto &media_format = msg.supported_formats.emplace_back();
     media_format.format = StringRef(supported_format.format);
     media_format.sample_rate = supported_format.sample_rate;
     media_format.num_channels = supported_format.num_channels;
@@ -1339,14 +1343,12 @@ void APIConnection::on_voice_assistant_configuration_request(const VoiceAssistan
   }
 
   auto &config = voice_assistant::global_voice_assistant->get_configuration();
+  resp.available_wake_words.init(config.available_wake_words.size());
   for (auto &wake_word : config.available_wake_words) {
-    resp.available_wake_words.emplace_back();
-    auto &resp_wake_word = resp.available_wake_words.back();
+    auto &resp_wake_word = resp.available_wake_words.emplace_back();
     resp_wake_word.id = StringRef(wake_word.id);
     resp_wake_word.wake_word = StringRef(wake_word.wake_word);
-    for (const auto &lang : wake_word.trained_languages) {
-      resp_wake_word.trained_languages.push_back(lang);
-    }
+    resp_wake_word.trained_languages = &wake_word.trained_languages;
   }
 
   resp.active_wake_words = &config.active_wake_words;

@@ -53,9 +53,8 @@ class UpdateEntity : public EntityBase {
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Main loop: an API client's answer to a manifest check; ignored unless this entity waits for one
   virtual void on_client_check(const ClientCheckResult &result) {}
-  /// Main loop: a client connected. A new checker, the `asked`-th, is asked about an entity not checked since boot or
-  /// with an update available; with `asked` 0 a client that reads the notes from the device connected, and a checker
-  /// is asked for notes a check dropped.
+  /// Main loop: a client connected. `asked` is the position of a new checker, counted from 1, or 0 for a client that
+  /// reads the notes from the device. The entity decides whether it needs a check, or notes that a check dropped.
   virtual void begin_client_check(uint8_t asked) {}
 #endif
 
