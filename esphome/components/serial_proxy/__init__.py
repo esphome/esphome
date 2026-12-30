@@ -112,12 +112,8 @@ def proxy_on_uart(uart_id: ID, full_config: ConfigType) -> ID | None:
 def claim_tap(proxy_id: ID, user: str) -> None:
     """Reserve the tap of serial proxy `proxy_id` for `user`. Call from FINAL_VALIDATE_SCHEMA.
 
-    A proxy serves one tap: SerialProxy::set_tap() keeps only the tap set last, so a second
-    one would silently take the port's traffic from the first. `user` names the claiming
-    component instance in the error, e.g. f"{DOMAIN} {config[CONF_ID]}".
-
-    to_code() later compiles the tap interface in (USE_SERIAL_PROXY_TAP) when any proxy is
-    tapped, so the tap component does not add the define itself.
+    SerialProxy::set_tap() keeps only the tap set last, so a second one would silently take
+    the port's traffic from the first. A claim also compiles in the tap interface.
     """
     if (other := _get_data().tap_users.setdefault(proxy_id.id, user)) != user:
         raise cv.Invalid(
