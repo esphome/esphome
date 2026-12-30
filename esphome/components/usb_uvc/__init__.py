@@ -13,7 +13,7 @@ from esphome.const import CONF_RESOLUTION
 from esphome.core.entity_helpers import setup_entity
 from esphome.types import ConfigType
 
-CODEOWNERS = ["@martijnbuts"]
+CODEOWNERS = ["@martijnbuts", "@youkorr"]
 # Frame buffers hold whole JPEG frames, so they go to PSRAM
 DEPENDENCIES = ["esp32", "psram"]
 # usb_host installs the USB host library, services its events and limits the variants
