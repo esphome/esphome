@@ -437,6 +437,19 @@ TEST_F(HttpRequestSendActionTest, BufferIsNoLargerThanTheResponse) {
   EXPECT_TRUE(results().c_str_terminated);
 }
 
+TEST_F(HttpRequestSendActionTest, ResponseWithoutABodyNeedsNoBuffer) {
+  this->capture_response_();
+  // Could not be allocated
+  this->action_.set_max_response_buffer_size(SIZE_MAX - 1);
+  this->body_ = "not set";
+  this->trigger_.trigger();
+  this->run_until_idle_();
+  EXPECT_EQ(this->responses_, 1);
+  EXPECT_EQ(this->errors_, 0);
+  EXPECT_EQ(this->body_, "");
+  EXPECT_TRUE(results().c_str_terminated);
+}
+
 TEST_F(HttpRequestSendActionTest, UnknownLengthUsesTheWholeBuffer) {
   this->capture_response_();
   this->http_.pending_polls = 0;
@@ -534,7 +547,8 @@ TEST_F(HttpRequestSendActionTest, BufferThatCannotBeAllocatedFiresOnError) {
   this->http_.response_body = "unread";
   this->body_ = "not set";
   this->trigger_.trigger();
-  this->http_.containers[0]->content_length = 0;
+  // An unknown length leaves the buffer at its full size
+  this->http_.containers[0]->content_length = SIZE_MAX;
   this->run_until_idle_();
   EXPECT_EQ(this->responses_, 0);
   EXPECT_EQ(this->errors_, 1);
