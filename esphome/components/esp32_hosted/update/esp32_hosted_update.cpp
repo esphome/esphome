@@ -274,6 +274,8 @@ bool Esp32HostedUpdate::ask_client_(uint8_t asked, uint8_t retries) {
   const bool unsent = (order & api::APIServer::UPDATE_CHECK_UNSENT) != 0;
   if (order == 0 || (unsent && retries == CLIENT_CHECK_MAX_RETRIES))
     return false;
+  if (!this->client_check_running_)
+    this->client_check_restarted_ = false;
   this->client_check_running_ = true;
   if (unsent) {
     this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, CLIENT_CHECK_RETRY_MS, [this, asked, retries]() {
@@ -283,8 +285,21 @@ bool Esp32HostedUpdate::ask_client_(uint8_t asked, uint8_t retries) {
     return true;
   }
   this->clients_asked_ = order;
+  this->clients_moved_ = api::global_api_server->update_checkers_moved();
   this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, CLIENT_CHECK_TIMEOUT_MS, [this]() { this->ask_next_client_(); });
   return true;
+}
+
+void Esp32HostedUpdate::ask_next_client_() {
+  // A client that left moves the others to a new place, so ask from the first again; once per check, so clients that
+  // come and go cannot hold it open
+  uint8_t asked = this->clients_asked_;
+  if (!this->client_check_restarted_ && api::global_api_server->update_checkers_moved() != this->clients_moved_) {
+    this->client_check_restarted_ = true;
+    asked = 0;
+  }
+  if (!this->ask_client_(asked))
+    this->fetch_manifest_();
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {
