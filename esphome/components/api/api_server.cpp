@@ -372,14 +372,14 @@ void APIServer::remove_client_(uint8_t client_index) {
   // Close socket now (was deferred from on_fatal_error to allow getpeername)
   // A client dropped on an error after login is reset, which frees its unsent and unacknowledged data at once; a FIN
   // would keep it waiting for ACKs that may never come. Before login a plain close keeps a refusal's reason readable.
+  bool abort = was_authenticated && !client->flags_.next_close;
 #ifdef USE_API_PEER_CLOSE_DRAIN
-  // A client that closed first: a plain close once acknowledged, else its socket waits in a drain slot, else a reset
-  if (client->flags_.peer_closed && !this->shutting_down_ && !client->helper_->all_sent_acked()) {
-    if (!this->hold_for_drain_(*client->helper_))
-      client->helper_->close(true);
-  } else
+  // A client that closed first: a plain close once acknowledged, else its socket waits in a drain slot, else a reset.
+  // A held socket leaves the helper closed, so the close below does nothing
+  if (client->flags_.peer_closed && !this->shutting_down_ && !client->helper_->all_sent_acked())
+    abort = !this->hold_for_drain_(*client->helper_, App.get_loop_component_start_time());
 #endif
-    client->helper_->close(was_authenticated && !client->flags_.next_close);
+  client->helper_->close(abort);
 
   // Swap-and-reset: move the removed client to the trailing slot and null it out so slots
   // [api_connection_count_, N) remain nullptr.
@@ -923,11 +923,11 @@ void APIServer::on_shutdown() {
 }
 
 #ifdef USE_API_PEER_CLOSE_DRAIN
-bool APIServer::hold_for_drain_(APIFrameHelper &helper) {
+bool APIServer::hold_for_drain_(APIFrameHelper &helper, uint32_t now) {
   for (auto &slot : this->draining_) {
     if (slot.socket == nullptr) {
       slot.socket = helper.release_socket();
-      slot.since = App.get_loop_component_start_time();
+      slot.since = now;
       return true;
     }
   }
@@ -941,13 +941,11 @@ bool APIServer::drain_closed_sockets_(uint32_t now, bool reset_all) {
       continue;
     if (reset_all || now - slot.since >= PEER_CLOSE_DRAIN_MS) {
       slot.socket->abort();
-    } else if (slot.socket->all_sent_acked()) {
-      slot.socket->close();
-    } else {
+    } else if (!slot.socket->all_sent_acked()) {
       pending = true;
       continue;
     }
-    slot.socket.reset();
+    slot.socket.reset();  // the destructor closes an acknowledged one
   }
   return pending;
 }

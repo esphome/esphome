@@ -364,7 +364,7 @@ class APIServer final : public Component
 #ifdef USE_API_PEER_CLOSE_DRAIN
   static constexpr uint32_t PEER_CLOSE_DRAIN_MS = 5000;
   // False when every drain slot is taken; the caller then closes the socket itself
-  bool hold_for_drain_(APIFrameHelper &helper);
+  bool hold_for_drain_(APIFrameHelper &helper, uint32_t now);
   // Closes drained sockets and resets late ones; true while any still waits
   bool drain_closed_sockets_(uint32_t now, bool reset_all);
 #endif

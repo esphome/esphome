@@ -440,7 +440,9 @@ class APIConnection final : public APIServerConnectionBase {
 
     uint8_t service_call_subscription : 1;
     uint8_t next_close : 1;
-    uint8_t peer_closed : 1;                  // Logged-in client closed its side; its socket drains (APIServer)
+#ifdef USE_API_PEER_CLOSE_DRAIN
+    uint8_t peer_closed : 1;  // Logged-in client closed its side; its socket drains (APIServer)
+#endif
     uint8_t batch_first_message : 1;          // For batch buffer allocation
     uint8_t should_try_send_immediately : 1;  // True after initial states are sent
     uint8_t may_have_remaining_data : 1;      // Read loop hit limit, retry without ready check
@@ -462,7 +464,7 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_API_LOOPBACK_CLIENTS
     uint8_t loopback : 1;  // Peer is on the IPv4 loopback address; kept while the network is down
 #endif
-  } flags_{};  // 2 bytes, unless four or more of the six optional flags above are compiled in
+  } flags_{};  // 2 bytes, unless five or more of the seven optional flags above are compiled in
 
   // 2-byte type immediately after flags_
   uint16_t batch_message_type_{0};  // Current message type during batch encoding

@@ -221,7 +221,7 @@ void APIConnection::upgrade_helper_to_noise_() {
   auto *plaintext = static_cast<APIPlaintextFrameHelper *>(this->helper_.get());
   uint8_t header[3];
   uint8_t header_len = plaintext->get_consumed_header(header);
-  auto *noise = new APINoiseFrameHelper(plaintext->release_socket_for_switch(), this->parent_->get_noise_ctx());
+  auto *noise = new APINoiseFrameHelper(plaintext->release_socket(), this->parent_->get_noise_ctx());
   // Carry over the peername-based client name (Hello has not arrived yet)
   const char *name = plaintext->get_client_name();
   noise->set_client_name(name, strlen(name));
@@ -510,8 +510,7 @@ void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
 
 void APIConnection::on_disconnect_response() {
   // Don't close socket here, let APIServer::loop() do it
-  // so getpeername() still works for the disconnect trigger.
-  // next_close marks the close graceful; remove still ends the read loop at once
+  // so getpeername() still works for the disconnect trigger. next_close marks the close graceful
   this->flags_.next_close = true;
   this->flags_.remove = true;
 }
