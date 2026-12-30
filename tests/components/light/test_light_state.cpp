@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <vector>
 
 #include "esphome/components/light/light_effect.h"
@@ -419,11 +420,11 @@ TEST(LightStateTransitions, FreesASubclassedTransitionAfterItEnds) {
   EXPECT_EQ(output.transition_creations, 2u);
 }
 
-// The running flag shares the existing flag byte after next_write_, so LightState does not grow.
-TEST(LightStateLayout, FlagsShareOneByteAtTheEnd) {
+// With every option on, the move kind is the ninth flag bit: two flag bytes and the caller IDs follow next_write_.
+TEST(LightStateLayout, FlagsAndCallerIdsArePackedAtTheEnd) {
   BrightnessOutput output;
   ProbeLightState state(&output);
-  const size_t flags_end = state.next_write_offset() + 2;
+  const size_t flags_end = state.next_write_offset() + 3 + 2 * sizeof(LightCallerId);
   const size_t align = alignof(LightState);
   EXPECT_EQ(sizeof(LightState), (flags_end + align - 1) / align * align);
 }
@@ -518,5 +519,52 @@ INSTANTIATE_TEST_SUITE_P(
             "PlainQuarter", RGB_LOW, RGB_HIGH, 250, {ColorMode::RGB, 1.0f, 0.24140625f, 0.5517578125f, 210.3515625f}},
         TransitionCase{"PlainHalf", RGB_LOW, RGB_HIGH, 500, {ColorMode::RGB, 1.0f, 0.4f, 0.75f, 250.0f}}),
     [](const ::testing::TestParamInfo<TransitionCase> &info) { return info.param.name; });
+
+struct ShownColorTemperatureCase {
+  const char *name;
+  ColorMode mode;
+  float cold;
+  float warm;
+  float stored;
+  float min_mireds;
+  float max_mireds;
+  float expected;
+};
+
+class LightShownColorTemperature : public ::testing::TestWithParam<ShownColorTemperatureCase> {};
+
+// Not only for moves: other components read the color temperature of cold/warm white channels set directly
+TEST_P(LightShownColorTemperature, ComesFromTheChannelMix) {
+  const auto &c = GetParam();
+  BrightnessOutput output;
+  LightState state(&output);
+  LightColorValues values;
+  values.set_color_mode(c.mode);
+  values.set_state(true);
+  values.set_brightness(1.0f);
+  values.set_color_temperature(c.stored);
+  values.set_cold_white(c.cold);
+  values.set_warm_white(c.warm);
+  EXPECT_NEAR(state.get_shown_color_temperature(values, c.min_mireds, c.max_mireds), c.expected, 0.01f);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    LightShownColorTemperatures, LightShownColorTemperature,
+    ::testing::Values(
+        ShownColorTemperatureCase{"AllCold", ColorMode::COLD_WARM_WHITE, 1.0f, 0.0f, NAN, 153.0f, 500.0f, 153.0f},
+        ShownColorTemperatureCase{"AllWarm", ColorMode::COLD_WARM_WHITE, 0.0f, 1.0f, NAN, 153.0f, 500.0f, 500.0f},
+        ShownColorTemperatureCase{"EvenMix", ColorMode::COLD_WARM_WHITE, 1.0f, 1.0f, NAN, 153.0f, 500.0f, 326.5f},
+        // The stronger channel counts as full, so a dimmed mix shows the same color temperature
+        ShownColorTemperatureCase{"DimmedEvenMix", ColorMode::COLD_WARM_WHITE, 0.5f, 0.5f, NAN, 153.0f, 500.0f, 326.5f},
+        ShownColorTemperatureCase{"DimmedColdMix", ColorMode::COLD_WARM_WHITE, 0.5f, 0.25f, NAN, 153.0f, 500.0f,
+                                  153.0f + 347.0f / 3.0f},
+        // The channels win over a stored color temperature they do not match
+        ShownColorTemperatureCase{"ChannelsOverStored", ColorMode::COLD_WARM_WHITE, 0.0f, 1.0f, 200.0f, 153.0f, 500.0f,
+                                  500.0f},
+        ShownColorTemperatureCase{"BothDark", ColorMode::COLD_WARM_WHITE, 0.0f, 0.0f, 250.0f, 153.0f, 500.0f, 250.0f},
+        ShownColorTemperatureCase{"NoRange", ColorMode::COLD_WARM_WHITE, 1.0f, 0.0f, 250.0f, 0.0f, 0.0f, 250.0f},
+        ShownColorTemperatureCase{"NoChannels", ColorMode::COLOR_TEMPERATURE, 1.0f, 0.0f, 250.0f, 153.0f, 500.0f,
+                                  250.0f}),
+    [](const ::testing::TestParamInfo<ShownColorTemperatureCase> &info) { return info.param.name; });
 
 }  // namespace esphome::light::testing

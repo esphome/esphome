@@ -14,6 +14,9 @@ using Nonce = std::array<uint8_t, 13>;
 
 static constexpr size_t MIC_SIZE = 4;
 
+/// How long the radio sends a packet: 0.8 ms per byte, with 15 more bytes for preamble, sync word, length and CRC.
+constexpr uint32_t airtime_us(size_t packet_size) { return (packet_size + 15) * 800; }
+
 /// The kinds of frames that devices and access points exchange directly.
 enum class Content : uint8_t {
   CONTENT_APPLICATION = 0,
@@ -48,6 +51,8 @@ class Frame {
   /// that someone recorded and sent again passes, so compare its counter with the last one as well.
   bool decrypt(const Key &network_key);
 
+  /// No frame, as made by the default constructor.
+  bool empty() const { return this->size_ == 0; }
   bool is_acknowledgement() const { return this->size_ == ACKNOWLEDGEMENT_SIZE; }
   // An acknowledgement has no flags, and so no content or counter either
   bool is_encrypted() const { return !this->is_acknowledgement() && (this->data_[0] & SECURITY_MASK) != 0; }

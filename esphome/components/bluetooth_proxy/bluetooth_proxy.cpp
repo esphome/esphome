@@ -358,6 +358,9 @@ void BluetoothProxy::bluetooth_device_request(const api::BluetoothDeviceRequest 
   switch (msg.request_type) {
     case api::enums::BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITH_CACHE:
     case api::enums::BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE: {
+      const bool with_cache = msg.request_type == api::enums::BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITH_CACHE;
+      const auto type = with_cache ? ble_device_base::ConnectionType::V3_WITH_CACHE
+                                   : ble_device_base::ConnectionType::V3_WITHOUT_CACHE;
       auto *connection = this->get_connection_(msg.address, true);
       if (connection == nullptr) {
         ESP_LOGW(TAG, "No free connections available");
@@ -375,7 +378,7 @@ void BluetoothProxy::bluetooth_device_request(const api::BluetoothDeviceRequest 
         connection->send_connected_reply_();
         this->send_connections_free();
         return;
-      } else if (connection->state() == ClientState::DISCONNECTING && connection->cancel_teardown()) {
+      } else if (connection->state() == ClientState::DISCONNECTING && connection->cancel_teardown(type)) {
         ESP_LOGW(TAG, "[%d] [%s] Connection request while pending disconnect, cancelling pending disconnect",
                  connection->get_connection_index(), connection->address_str());
         return;
@@ -385,13 +388,8 @@ void BluetoothProxy::bluetooth_device_request(const api::BluetoothDeviceRequest 
         this->log_connection_request_ignored_(connection, connection->state());
         return;
       }
-      if (msg.request_type == api::enums::BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITH_CACHE) {
-        connection->set_connection_type(ble_device_base::ConnectionType::V3_WITH_CACHE);
-        this->log_connection_info_(connection, "v3 with cache");
-      } else {  // BLUETOOTH_DEVICE_REQUEST_TYPE_CONNECT_V3_WITHOUT_CACHE
-        connection->set_connection_type(ble_device_base::ConnectionType::V3_WITHOUT_CACHE);
-        this->log_connection_info_(connection, "v3 without cache");
-      }
+      connection->set_connection_type(type);
+      this->log_connection_info_(connection, with_cache ? "v3 with cache" : "v3 without cache");
       connection->initiate_connection(static_cast<uint8_t>(msg.address_type));
       this->send_connections_free();
       break;

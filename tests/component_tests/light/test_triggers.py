@@ -32,31 +32,26 @@ def _calls(body: str) -> list[str]:
     return re.findall(r"^\s*(\w+)\(\);$", body, re.MULTILINE)
 
 
-def test_each_on_turn_on_has_its_own_flag_and_filter(main_cpp: str) -> None:
+def test_on_turn_on_automations_share_one_previous_value(main_cpp: str) -> None:
     body = _body(main_cpp, "esphome__lamp__remote_values_callback")
-    for index in (0, 1):
-        assert main_cpp.count(f"static bool lamp_on_turn_on_{index}_last;") == 1
-        assert f"static bool lamp_on_turn_on_{index}_last;" in body
+    assert body.count("static bool lamp_last;") == 1
+    assert "bool lamp_now = ::lamp->remote_values.is_on();" in body
 
 
 def test_remote_values_callback_runs_the_automations_in_order(main_cpp: str) -> None:
     body = _body(main_cpp, "esphome__lamp__remote_values_callback")
     filtered = re.findall(
-        r"^  if \(esphome::internal::change_trigger::entered\((\w+), ::lamp->remote_values\.is_on\(\)\)\)\n"
-        r"    (\w+)\(\);$",
+        r"^  if \(\(\(lamp_last == lamp_now\) && \(lamp_now && \(!lamp_was\)\)\)\)\n    (\w+)\(\);$",
         body,
         re.MULTILINE,
     )
-    assert [flag for flag, _ in filtered] == [
-        "lamp_on_turn_on_0_last",
-        "lamp_on_turn_on_1_last",
-    ]
-    assert "first on" in _body(main_cpp, filtered[0][1])
-    assert "second on" in _body(main_cpp, filtered[1][1])
+    assert len(filtered) == 2
+    assert "first on" in _body(main_cpp, filtered[0])
+    assert "second on" in _body(main_cpp, filtered[1])
     # Then the on_state one, which has no filter
     unfiltered = re.findall(r"^  (\w+)\(\);$", body, re.MULTILINE)
     assert len(unfiltered) == 1
-    assert body.rindex(filtered[1][1]) < body.rindex(unfiltered[0])
+    assert body.rindex(filtered[1]) < body.rindex(unfiltered[0])
     assert "state" in _body(main_cpp, unfiltered[0])
 
 
