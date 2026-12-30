@@ -132,7 +132,8 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
 }
 
 bool WiFiComponent::wifi_apply_hostname_() {
-  // wifi_pre_setup_() did it; setHostname() renews a DHCP lease, and a join that has none yet would never get one
+  // Set in wifi_pre_setup_(): setHostname() renews DHCP on running interfaces, which breaks a DHCP client that is
+  // still waiting for its first address
   return true;
 }
 const char *get_auth_mode_str(uint8_t mode) {
@@ -378,7 +379,7 @@ bool WiFiComponent::wifi_loop_() {
 }
 
 void WiFiComponent::wifi_pre_setup_() {
-  // Every interface started later uses it
+  // Before any interface starts, see wifi_apply_hostname_()
   WiFi.setHostname(App.get_name().c_str());
 }
 
