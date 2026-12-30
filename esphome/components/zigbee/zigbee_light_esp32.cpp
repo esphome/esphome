@@ -154,12 +154,14 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
   }
 #ifdef USE_LIGHT_BRIGHTNESS
   if (attribute.id == EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID && attribute.data.type == EZB_ZCL_ATTR_TYPE_UINT8) {
+    this->zigbee_value_ms_ = App.get_loop_component_start_time();
     this->apply_level_(*static_cast<const uint8_t *>(value));
     return;
   }
   if (attribute.data.type != EZB_ZCL_ATTR_TYPE_UINT16) {
     return;
   }
+  this->zigbee_value_ms_ = App.get_loop_component_start_time();
   const uint16_t value16 = *static_cast<const uint16_t *>(value);
   switch (attribute.id) {
     case EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID:
@@ -441,6 +443,14 @@ void ZigbeeLight::set_attr_internal() {
     if (ret != EZB_ERR_NONE) {
       ESP_LOGW(TAG, "Could not send stop command: Error %u", ret);
     }
+    // the stack's Stop leaves this above 0, which would make every later local change stop a fade that is not running
+    remaining_time = 0;
+    ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
+                           EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE, &remaining_time, false);
+  }
+  // the last step of a fade finds the remaining time at 0 and can land just after this local change
+  if (App.get_loop_component_start_time() - this->zigbee_value_ms_ < FADE_STEP_MS) {
+    this->start_hold_(false);
   }
   remaining_time = 0;
   if ((this->has_xy_ || this->has_ct_) &&
