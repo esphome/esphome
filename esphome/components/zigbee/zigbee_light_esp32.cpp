@@ -10,10 +10,12 @@
 namespace esphome::zigbee {
 
 static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
-// Zigbee writes this soon after the light stopped a timed off or a fade are taken as late events of its own off or
-// on, or as fade steps queued before the stop; they come more than once and up to tens of ms later, and each gets
-// the light's state written again
-static constexpr uint32_t STOP_HOLD_MS = 400;
+// Zigbee writes this soon after the light stopped a timed off are taken as late events of its own off or on; they
+// come more than once and up to tens of ms later, and each gets the light's state written again
+static constexpr uint32_t TIMER_STOP_HOLD_MS = 400;
+// The same after stopping a fade, for steps queued before the stop, which arrive within a loop pass or two. Short and
+// not restarted by a fade the hub starts during it, so a stream of hub commands (a dragged slider) is not overwritten
+static constexpr uint32_t FADE_STOP_HOLD_MS = 100;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 #ifdef USE_LIGHT_BRIGHTNESS
@@ -218,8 +220,14 @@ void ZigbeeLight::make_call_() {
   this->next_call_ = this->light_state_->make_call();
 }
 
+void ZigbeeLight::start_hold_(uint32_t hold_ms) {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (!this->holding_(now))
+    this->hold_until_ = now + hold_ms;
+}
+
 bool ZigbeeLight::blocked_() {
-  if (!this->block_zigbee_ && App.get_loop_component_start_time() - this->stop_ms_ >= STOP_HOLD_MS) {
+  if (!this->block_zigbee_ && !this->holding_(App.get_loop_component_start_time())) {
     return false;
   }
   // write the local state again over the Zigbee value; the block keeps the loop running until it is lifted
@@ -427,7 +435,7 @@ void ZigbeeLight::set_attr_internal() {
     cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
     ezb_err_t ret = on_time > 0 ? ezb_zcl_on_off_off_cmd_req(&cmd_req) : ezb_zcl_on_off_on_cmd_req(&cmd_req);
     esp_zigbee_lock_release();
-    this->stop_ms_ = App.get_loop_component_start_time();
+    this->start_hold_(TIMER_STOP_HOLD_MS);
     if (ret != EZB_ERR_NONE) {
       ESP_LOGW(TAG, "Could not send %s command: Error %u", on_time > 0 ? LOG_STR_LITERAL("off") : LOG_STR_LITERAL("on"),
                ret);
@@ -442,7 +450,7 @@ void ZigbeeLight::set_attr_internal() {
                                  remaining_time) &&
       remaining_time > 0) {
     // level transition in progress, send stop
-    this->stop_ms_ = App.get_loop_component_start_time();
+    this->start_hold_(FADE_STOP_HOLD_MS);
     ezb_zcl_level_stop_cmd_t cmd_req = {};
     cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
     ezb_err_t ret = ezb_zcl_level_stop_cmd_req(&cmd_req);
@@ -456,7 +464,7 @@ void ZigbeeLight::set_attr_internal() {
                                  EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID, remaining_time) &&
       remaining_time > 0) {
     // color transition in progress, send stop
-    this->stop_ms_ = App.get_loop_component_start_time();
+    this->start_hold_(FADE_STOP_HOLD_MS);
     ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
     cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
     ezb_err_t ret = ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);

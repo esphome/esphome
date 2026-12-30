@@ -37,6 +37,8 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   /// True while a local change is written or shortly after a timed off or a fade was stopped; the pending write then
   /// overwrites the Zigbee value.
   bool blocked_();
+  void start_hold_(uint32_t hold_ms);
+  bool holding_(uint32_t now) const { return static_cast<int32_t>(this->hold_until_ - now) > 0; }
   void apply_on_off_(bool on);
 #ifdef USE_LIGHT_BRIGHTNESS
   /// Add the Options (execute if off) and RemainingTime attributes of the level or color cluster.
@@ -53,8 +55,8 @@ class ZigbeeLight final : public ZigbeeEntityBase,
 #endif
   light::LightState *light_state_;
   light::LightCall next_call_ = light::LightCall(nullptr);
-  // When set_attr_internal() last stopped a timed off or a fade
-  uint32_t stop_ms_{0};
+  // Until when Zigbee writes after set_attr_internal() stopped a timed off or a fade count as blocked
+  uint32_t hold_until_{0};
 #ifdef USE_LIGHT_BRIGHTNESS
   uint16_t x_{0xFFFF};
   uint16_t y_{0xFFFF};
