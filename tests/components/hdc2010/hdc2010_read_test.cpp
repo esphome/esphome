@@ -47,7 +47,7 @@ class HDC2010ReadTest : public ::testing::Test {
   }
 
   // update() reads the result from a 1 ms timeout; run the scheduler past it.
-  void run_update() {
+  void run_update_() {
     this->hdc_.update();
     delay(5);  // NOLINT
     App.scheduler.call(millis());
@@ -62,7 +62,7 @@ class HDC2010ReadTest : public ::testing::Test {
 }  // namespace
 
 TEST_F(HDC2010ReadTest, ValuesArePublished) {
-  this->run_update();
+  this->run_update_();
   EXPECT_NEAR(this->temperature_.state, 26.0f, 0.01f);
   EXPECT_NEAR(this->humidity_.state, 50.0f, 0.01f);
   EXPECT_FALSE(this->hdc_.status_has_warning());
@@ -71,7 +71,7 @@ TEST_F(HDC2010ReadTest, ValuesArePublished) {
 // A failed read must not publish whatever was left in the buffer, and must raise the warning.
 TEST_F(HDC2010ReadTest, FailedReadIsNotPublished) {
   this->bus_.fail = true;
-  this->run_update();
+  this->run_update_();
   EXPECT_FALSE(this->temperature_.has_state());
   EXPECT_FALSE(this->humidity_.has_state());
   EXPECT_TRUE(this->hdc_.status_has_warning());
@@ -80,7 +80,7 @@ TEST_F(HDC2010ReadTest, FailedReadIsNotPublished) {
 // The trigger works but reading the result fails: still nothing is published.
 TEST_F(HDC2010ReadTest, FailedDataReadIsNotPublished) {
   this->bus_.fail_data = true;
-  this->run_update();
+  this->run_update_();
   EXPECT_FALSE(this->temperature_.has_state());
   EXPECT_FALSE(this->humidity_.has_state());
   EXPECT_TRUE(this->hdc_.status_has_warning());
@@ -88,10 +88,10 @@ TEST_F(HDC2010ReadTest, FailedDataReadIsNotPublished) {
 
 TEST_F(HDC2010ReadTest, WarningClearsOnceReadsWorkAgain) {
   this->bus_.fail = true;
-  this->run_update();
+  this->run_update_();
   EXPECT_TRUE(this->hdc_.status_has_warning());
   this->bus_.fail = false;
-  this->run_update();
+  this->run_update_();
   EXPECT_NEAR(this->temperature_.state, 26.0f, 0.01f);
   EXPECT_NEAR(this->humidity_.state, 50.0f, 0.01f);
   EXPECT_FALSE(this->hdc_.status_has_warning());
