@@ -164,14 +164,19 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
 #endif
 }
 
-bool ZigbeeLight::loop_internal() {
+void ZigbeeLight::loop() {
   if (this->call_pending_) {
     this->make_call_();
   }
   if (!this->set_attr_requested_ && this->block_zigbee_) {
     this->block_zigbee_ = false;
   }
-  return !this->block_zigbee_;
+  if (this->block_zigbee_) {
+    // keep the loop running, so the block is lifted one pass after the write and its echoes are skipped
+    this->process_pending_();
+    return;
+  }
+  ZigbeeEntityBase::loop();
 }
 
 void ZigbeeLight::schedule_call_() {

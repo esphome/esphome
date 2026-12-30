@@ -21,6 +21,7 @@ class ZigbeeLight final : public ZigbeeEntityBase,
       : ZigbeeEntityBase(parent, endpoint_id), light_state_(light_state) {}
 
   void setup() override;
+  void loop() override;
   /// Dispatch a Zigbee write by attribute id and type, which are unique among the light's attributes.
   void on_value(ezb_zcl_attribute_t attribute) override;
   void on_light_remote_values_update() override;
@@ -31,7 +32,6 @@ class ZigbeeLight final : public ZigbeeEntityBase,
  protected:
   void schedule_call_();
   void make_call_();
-  bool loop_internal() override;
   void set_attr_internal() override;
   void report_internal(bool has_lock) override;
   /// True while a local change is written; the pending write then overwrites the Zigbee value.

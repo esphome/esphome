@@ -48,9 +48,7 @@ void ZigbeeEntityBase::send_report_(uint16_t cluster_id, uint16_t attr_id) {
   ezb_zcl_report_attr_cmd_req(&cmd);
 }
 
-void ZigbeeEntityBase::loop() {
-  bool can_disable = this->loop_internal();
-
+void ZigbeeEntityBase::process_pending_() {
   if (this->set_attr_requested_) {
     this->set_attr_internal();
   }
@@ -58,8 +56,12 @@ void ZigbeeEntityBase::loop() {
   if (this->report_requested_ && this->zb_->is_joined()) {
     this->report_internal(false);
   }
+}
 
-  if ((!this->report_requested_ || !this->zb_->is_joined()) && !this->set_attr_requested_ && can_disable) {
+void ZigbeeEntityBase::loop() {
+  this->process_pending_();
+
+  if ((!this->report_requested_ || !this->zb_->is_joined()) && !this->set_attr_requested_) {
     this->disable_loop();
   }
 }
