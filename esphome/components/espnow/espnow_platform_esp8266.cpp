@@ -38,6 +38,7 @@ void init_radio(uint8_t channel) {
   wifi_set_ip_info(SOFTAP_IF, &no_ip);
   wifi_set_opmode_current(STATIONAP_MODE);
   wifi_softap_set_config_current(&ap);
+  wifi_softap_dhcps_stop();  // again: with the station only, the SDK refuses it and the empty address above
   wifi_set_sleep_type(NONE_SLEEP_T);
   wifi_station_disconnect();
 }

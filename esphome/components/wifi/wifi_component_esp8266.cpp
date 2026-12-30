@@ -93,6 +93,8 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     ESP_LOGV(TAG, "Disabling AP");
 #ifdef USE_WIFI_AP
     stop_ap_igmp();
+    // While the soft-AP is up; with it off the SDK refuses this, and ESP-NOW's soft-AP could not clear the address
+    wifi_softap_dhcps_stop();
 #endif
   }
 
