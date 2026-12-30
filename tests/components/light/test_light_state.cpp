@@ -23,6 +23,17 @@ class BrightnessOutput : public LightOutput {
   void write_state(LightState *state) override {}
 };
 
+class OnOffOutput final : public LightOutput {
+ public:
+  LightTraits get_traits() override {
+    LightTraits traits;
+    traits.set_supported_color_modes({ColorMode::ON_OFF});
+    return traits;
+  }
+  void write_state(LightState *state) override { state->current_values_as_binary(&this->is_on); }
+  bool is_on{false};
+};
+
 class NoopEffect : public LightEffect {
  public:
   using LightEffect::LightEffect;
@@ -298,6 +309,26 @@ TEST(LightCall, UntaggedTurnOnDoesNotInheritTransitionCallerId) {
   ASSERT_FALSE(published_caller_ids.empty());
   EXPECT_EQ(published_caller_ids.back(), LightCallerId::LIGHT_CALLER_ID_NONE);
   EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+}
+
+// The build has dimmable lights too; test_light_binary_drops_unsupported_values covers a build without them
+TEST(LightStateFlash, SwitchesAnOnOffLightBothWays) {
+  OnOffOutput output;
+  LightState state(&output);
+  state.setup();
+  for (const bool is_on : {false, true}) {
+    state.make_call().set_state(is_on).perform();
+    state.loop();
+    ASSERT_EQ(output.is_on, is_on);
+    state.make_call().set_state(!is_on).set_flash_length(20).perform();
+    state.loop();
+    EXPECT_EQ(output.is_on, !is_on);
+    delay(25);
+    state.loop();
+    state.loop();
+    EXPECT_EQ(output.is_on, is_on);
+    EXPECT_EQ(state.remote_values.is_on(), is_on);
+  }
 }
 
 struct ReuseCase {
