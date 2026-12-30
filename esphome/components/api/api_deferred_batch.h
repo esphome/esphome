@@ -39,23 +39,24 @@ struct DeferredBatch {
     }
     return false;
   }
-
-  // Add item to the batch (with deduplication). False when the batch could not grow; the caller drops the connection.
-  // always_inline: keeps the dedup loop in schedule_message_'s body, one call per queued message (GCC -Os)
-  bool __attribute__((always_inline)) add_item(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
-                                               uint8_t aux_data_index = AUX_DATA_UNUSED) {
-    // Skip deduplication for events - they are edge-triggered, every occurrence matters
+  // Whether an item is already queued; events are never deduplicated, every occurrence matters
+  bool is_queued(EntityBase *entity, uint16_t message_type) const {
 #ifdef USE_EVENT
-    if (message_type != EventResponse::MESSAGE_TYPE)
+    if (message_type == EventResponse::MESSAGE_TYPE)
+      return false;
 #endif
-    {
-      if (this->contains(entity, message_type))
-        return true;  // Already queued
-    }
+    return this->contains(entity, message_type);
+  }
+  // Appends without growing; false when full
+  bool try_append(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index) {
     if (this->size_ == this->capacity_) [[unlikely]]
-      return this->grow_and_add_(entity, message_type, estimated_size, aux_data_index);
+      return false;
     this->items_[this->size_++] = {entity, message_type, estimated_size, aux_data_index};
     return true;
+  }
+  // The slow path when try_append() finds the batch full; false when the batch could not grow
+  bool grow_and_append(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index) {
+    return this->grow_() && this->try_append(entity, message_type, estimated_size, aux_data_index);
   }
   // Add item to the front of the batch (for high priority messages like ping)
   bool add_item_front(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
@@ -96,16 +97,6 @@ struct DeferredBatch {
   }
 
  protected:
-  // No pre-allocation - log connections never use batching, and for
-  // connections that do, the storage is released after initial sync anyway
-  // The append's growth path, kept out of line like std::vector's, so add_item stays small enough to inline
-  bool grow_and_add_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index)
-      __attribute__((noinline)) {
-    if (!this->grow_())
-      return false;
-    this->items_[this->size_++] = {entity, message_type, estimated_size, aux_data_index};
-    return true;
-  }
   // RAMAllocator, as APIBuffer: it reports failure where a failed std::vector growth aborts (exceptions off)
   bool grow_() __attribute__((noinline)) {
     if (this->capacity_ > UINT16_MAX / 2)
@@ -119,6 +110,8 @@ struct DeferredBatch {
     return true;
   }
 
+  // No pre-allocation - log connections never use batching, and for
+  // connections that do, the storage is released after initial sync anyway
   BatchItem *items_{nullptr};
   uint16_t size_{0};
   uint16_t capacity_{0};

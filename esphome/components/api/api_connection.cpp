@@ -2390,6 +2390,14 @@ void APIConnection::on_fatal_error() {
 #endif
 }
 
+bool APIConnection::schedule_grow_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+                                   uint8_t aux_data_index) {
+  if (this->deferred_batch_.grow_and_append(entity, message_type, estimated_size, aux_data_index))
+    return true;
+  this->fatal_out_of_memory_();
+  return false;
+}
+
 void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
   this->start_batch_timer_if_empty_();
   if (!this->deferred_batch_.add_item_front(entity, message_type, estimated_size)) [[unlikely]]

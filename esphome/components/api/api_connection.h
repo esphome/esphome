@@ -546,13 +546,16 @@ class APIConnection final : public APIServerConnectionBase {
   // False when the batch could not grow; the client is then marked for removal
   bool schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
                          uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED) {
+    // A queued item means the batch timer already runs
+    if (this->deferred_batch_.is_queued(entity, message_type))
+      return true;
     this->start_batch_timer_if_empty_();
-    if (!this->deferred_batch_.add_item(entity, message_type, estimated_size, aux_data_index)) [[unlikely]] {
-      this->fatal_out_of_memory_();
-      return false;
-    }
-    return true;
+    if (this->deferred_batch_.try_append(entity, message_type, estimated_size, aux_data_index)) [[likely]]
+      return true;
+    return this->schedule_grow_(entity, message_type, estimated_size, aux_data_index);
   }
+  // The batch is full: grow it, or drop the client when that fails
+  bool schedule_grow_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index);
 
   // Helper function to schedule a high priority message at the front of the batch
   // Out-of-line: callers (send_shutdown_disconnect_, check_keepalive_) are cold paths
