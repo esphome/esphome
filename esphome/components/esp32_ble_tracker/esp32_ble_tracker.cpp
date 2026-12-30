@@ -201,7 +201,7 @@ void ESP32BLETracker::loop() {
   // clients do NOT block this branch.
   if (this->scanner_state_ == ScannerState::IDLE && !counts.connecting && !counts.disconnecting && !counts.discovered) {
     if (this->scan_continuous_) {
-      this->start_scan_(false);  // first = false
+      this->start_scan_();
     }
   }
   // Promote discovered clients: reached when a client's state becomes DISCOVERED (via set_state()),
@@ -216,7 +216,7 @@ void ESP32BLETracker::loop() {
   }
 }
 
-void ESP32BLETracker::start_scan() { this->start_scan_(true); }
+void ESP32BLETracker::start_scan() { this->start_scan_(); }
 
 void ESP32BLETracker::stop_scan() {
   // V to match the start log: the mode-switch and OTA callers narrate their
@@ -274,7 +274,7 @@ bool ESP32BLETracker::stop_scan_() {
   return true;
 }
 
-void ESP32BLETracker::start_scan_(bool first) {
+void ESP32BLETracker::start_scan_() {
   if (!this->parent_->is_active()) {
     ESP_LOGW(TAG, "Cannot start scan while ESP32BLE is disabled.");
     return;
@@ -285,8 +285,6 @@ void ESP32BLETracker::start_scan_(bool first) {
   }
   this->set_scanner_state_(ScannerState::STARTING);
   ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
-  if (!first)
-    this->notify_scan_end_();
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
   this->skip_next_scan_end_ = false;
 #endif
