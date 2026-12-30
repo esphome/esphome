@@ -174,7 +174,7 @@ bool HttpRequestComponent::advance_(PendingRequest *request) {
       request->failed = true;
       return true;
     }
-    if (!request->capture)
+    if (!request->capture || (request->capture_only_ok && request->container->status_code != HTTP_STATUS_OK))
       return true;
     // The base class check, as the ESP-IDF one is also true for a chunked body that waits in the client's buffer
     if (request->container->HttpContainer::is_read_complete()) {

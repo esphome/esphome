@@ -372,6 +372,8 @@ struct PendingRequest {
   uint32_t timeout{0};
   uint32_t start_time{0};
   bool capture{false};
+  // Capture only the body of a 200 response, for an owner that has no use for an error page
+  bool capture_only_ok{false};
   bool reading{false};
   bool failed{false};
   bool finished{false};

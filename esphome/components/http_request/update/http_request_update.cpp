@@ -228,6 +228,7 @@ void HttpRequestUpdate::handle_request_event(PendingRequest *request, RequestEve
     case RequestEvent::REQUEST_EVENT_START:
       request->timeout = self->request_parent_->get_timeout();
       request->capture = true;
+      request->capture_only_ok = true;
       request->buf_size = MAX_MANIFEST_SIZE;
       request->container = self->request_parent_->begin(self->source_url_, "GET", {}, {}, {}, request->timeout);
       break;
