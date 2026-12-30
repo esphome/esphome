@@ -36,6 +36,7 @@ from esphome.types import ConfigType
 from .const import (  # noqa: F401
     CONF_CLUSTER,
     CONF_ENDPOINT,
+    CONF_ENDPOINTS,
     CONF_MAX_EP_NUMBER,
     CONF_ON_JOIN,
     CONF_POWER_SOURCE,
@@ -67,6 +68,7 @@ from .const_zephyr import (
 )
 from .endpoints_zephyr import endpoint_ids
 from .zigbee_esp32 import (
+    ESP32_ENDPOINT_SCHEMA,
     final_validate_esp32,
     validate_binary_sensor_esp32,
     validate_light_esp32,
@@ -157,6 +159,10 @@ CONFIG_SCHEMA = cv.All(
                 cv.time_period_range(
                     cv.positive_time_period_milliseconds, min="200ms", max="60min"
                 ),
+            ),
+            cv.Optional(CONF_ENDPOINTS): cv.All(
+                cv.requires_component(ESP32_DOMAIN),
+                cv.ensure_list(ESP32_ENDPOINT_SCHEMA),
             ),
         }
     ).extend(cv.COMPONENT_SCHEMA),

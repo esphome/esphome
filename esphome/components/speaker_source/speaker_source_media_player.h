@@ -36,12 +36,12 @@ namespace esphome::speaker_source {
 //
 // - Media source task(s): handle_media_output_() via SourceBinding::write_audio().
 //   Called from each source's decode task thread when streaming audio data.
-//   Reads ps.active_source (atomic), writes ps.pending_frames (atomic), and calls
+//   Reads ps.active_source (atomic), writes ps.pending_frames and ps.speaker_played (atomic), and calls
 //   ps.speaker methods (speaker pointer is immutable after setup).
 //
 // - Speaker callback task: handle_speaker_playback_callback_() via speaker's
 //   add_audio_output_callback(). Called when the speaker finishes writing frames to the DAC.
-//   Reads ps.active_source (atomic), writes ps.pending_frames (atomic), and calls
+//   Reads ps.active_source (atomic), writes ps.pending_frames and ps.speaker_played (atomic), and calls
 //   active_source->notify_audio_played().
 //
 // control() is only called from the main loop (HA/automation commands).
@@ -50,7 +50,7 @@ namespace esphome::speaker_source {
 // Thread-safe communication:
 // - FreeRTOS queue (media_control_command_queue_): control() -> loop() for play/command dispatch
 // - defer(): SourceBinding::request_volume/request_mute/request_play_uri -> main loop
-// - Atomic fields (active_source, pending_frames): shared between all three thread contexts
+// - Atomic fields (active_source, pending_frames, speaker_played): shared between all three thread contexts
 //
 // Non-atomic pipeline fields (last_source, stopping_source, pending_source, playlist,
 // playlist_index, repeat_mode) are only accessed from the main loop thread.
@@ -111,6 +111,8 @@ struct PipelineContext {
   std::vector<std::string> playlist;
   size_t playlist_index{0};
   RepeatMode repeat_mode{REPEAT_OFF};
+  // Whether the speaker has played audio since it last started
+  std::atomic<uint8_t> speaker_played{0};
   uint32_t playlist_delay_ms{0};
 
   // When non-empty, playlist_index indexes into these vectors
