@@ -1,0 +1,40 @@
+---
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+wifi:
+  ssid: SomeNetwork
+  password: SomePassword
+
+uart:
+  - id: console_uart
+    tx_pin: GPIO17
+    rx_pin: GPIO16
+    baud_rate: 115200
+  - id: second_uart
+    tx_pin: GPIO4
+    rx_pin: GPIO5
+    baud_rate: 115200
+
+uart_ssh:
+  - id: console_ssh
+    uart_id: console_uart
+    port: 2222
+    authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiU+1WzgdSZIHTn7Le72gp39XeS8Csx7WcObqAYpDkn test-ed25519
+      - ecdsa-sha2-nistp384 AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBGQXJZaE+2cofEwNNc9GpJ02yQNfG5n+tHn0Lk3K98EwbCrj31Srya694BvH0llDVfIfTjV3nfl3c37yt5dPAsRZcw3x7HyHWnsWSC3yki6mer6tirwDZ8yykFn7qknxrQ== test-ecdsa384
+  - id: second_ssh
+    uart_id: second_uart
+    port: 2223
+    authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiU+1WzgdSZIHTn7Le72gp39XeS8Csx7WcObqAYpDkn test-ed25519
+
+text_sensor:
+  - platform: uart_ssh
+    uart_ssh_id: console_ssh
+    host_key:
+      id: ssh_host_key
+      name: SSH Host Key

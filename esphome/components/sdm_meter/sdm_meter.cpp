@@ -64,12 +64,7 @@ void SDMMeter::dump_config() {
     LOG_SENSOR("    ", "Power Factor", phase.power_factor_sensor_);
     LOG_SENSOR("    ", "Phase Angle", phase.phase_angle_sensor_);
   }
-  LOG_SENSOR("  ", "Total Power", this->total_power_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("  ", "Import Active Energy", this->import_active_energy_sensor_);
-  LOG_SENSOR("  ", "Export Active Energy", this->export_active_energy_sensor_);
-  LOG_SENSOR("  ", "Import Reactive Energy", this->import_reactive_energy_sensor_);
-  LOG_SENSOR("  ", "Export Reactive Energy", this->export_reactive_energy_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::sdm_meter
