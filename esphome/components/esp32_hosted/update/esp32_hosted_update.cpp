@@ -66,11 +66,12 @@ static void warn_esp32c5_partition_table(const update::UpdateInfo &info) {
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
 // Interval/timeout IDs (uint32_t to avoid string comparison)
-constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
+constexpr uint32_t INITIAL_CHECK_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
 // Armed while a client's answer is awaited; without one the device downloads the manifest itself
 constexpr uint32_t CLIENT_CHECK_TIMEOUT_ID = 1;
 constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
+constexpr uint32_t INITIAL_CHECK_DELAY_MS = 60000;
 #endif
 #endif
 
@@ -190,26 +191,33 @@ void Esp32HostedUpdate::setup() {
     this->defer([this]() { this->update_available_trigger_->trigger(this->update_info_); });
   }
 #else
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  // begin_client_check() asks a client when it connects; without one by then, check here
+  if (this->get_update_interval() > INITIAL_CHECK_DELAY_MS) {
+    // The first poll comes seconds after boot and would download before Home Assistant can connect
+    if (this->is_poller_armed_())
+      this->arm_poller_(App.get_loop_component_start_time() + poll_deadline_interval(this->get_update_interval()));
+    this->set_timeout(INITIAL_CHECK_ID, INITIAL_CHECK_DELAY_MS, [this]() {
+      if (this->state_ == update::UPDATE_STATE_UNKNOWN)
+        this->check();
+    });
+  }
+#else
   // HTTP mode: check every 10s until network is ready (max 6 attempts)
   // Only if update interval is > 1 minute to avoid redundant checks
   if (this->get_update_interval() > 60000) {
     this->initial_check_remaining_ = 6;
-    this->set_interval(INITIAL_CHECK_INTERVAL_ID, 10000, [this]() {
-      const bool connected = network::is_connected();
-      const bool last = --this->initial_check_remaining_ == 0;
-#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-      // begin_client_check() asks a client as soon as it connects; give Home Assistant time to do so
-      const bool done = last || this->state_ != update::UPDATE_STATE_UNKNOWN;
-#else
-      const bool done = last || connected;
-#endif
-      if (done) {
-        this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
-        if (connected && this->state_ == update::UPDATE_STATE_UNKNOWN)
+    this->set_interval(INITIAL_CHECK_ID, 10000, [this]() {
+      bool connected = network::is_connected();
+      if (--this->initial_check_remaining_ == 0 || connected) {
+        this->cancel_interval(INITIAL_CHECK_ID);
+        if (connected) {
           this->check();
+        }
       }
     });
   }
+#endif
 #endif
 }
 
@@ -263,7 +271,7 @@ bool Esp32HostedUpdate::ask_client_(uint8_t asked) {
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {
-  if (asked != 0 && this->state_ == update::UPDATE_STATE_UNKNOWN && this->get_update_interval() != SCHEDULER_DONT_RUN)
+  if (asked != 0 && this->state_ == update::UPDATE_STATE_UNKNOWN)
     this->ask_client_(asked - 1);
 }
 
@@ -275,16 +283,18 @@ void Esp32HostedUpdate::on_client_check(const update::ClientCheckResult &result)
     this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, 0, [this]() { this->fetch_manifest_(); });
     return;
   }
-  this->apply_latest_version_(result.latest_version.str());
+  // The client sends no URL or checksum, so an install downloads the manifest
+  this->firmware_url_.clear();
+  this->apply_latest_version_(result.latest_version);
 }
 #endif
 
-void Esp32HostedUpdate::apply_latest_version_(std::string &&version) {
+void Esp32HostedUpdate::apply_latest_version_(StringRef version) {
 #ifdef CONFIG_ESP_HOSTED_CP_TARGET_ESP32C5
   // update_info_ still holds the offer from the last check
   const bool was_warned = esp32c5_partition_table_at_risk(this->update_info_);
 #endif
-  this->update_info_.latest_version = std::move(version);
+  this->update_info_.latest_version.assign(version.c_str(), version.size());
   const bool was_available = this->state_ == update::UPDATE_STATE_AVAILABLE;
 
   // Compare versions
@@ -310,6 +320,18 @@ void Esp32HostedUpdate::apply_latest_version_(std::string &&version) {
 }
 
 bool Esp32HostedUpdate::fetch_manifest_() {
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
+#endif
+  // Applied after the download's buffers are freed: on_update_available may start the install
+  std::string version;
+  if (!this->read_manifest_(version))
+    return false;
+  this->apply_latest_version_(StringRef(version));
+  return true;
+}
+
+bool Esp32HostedUpdate::read_manifest_(std::string &best_version) {
   ESP_LOGD(TAG, "Fetching manifest");
 
   auto container = this->http_request_parent_->get(this->source_url_);
@@ -348,7 +370,6 @@ bool Esp32HostedUpdate::fetch_manifest_() {
   // Parse JSON manifest
   // Format: {"versions": [{"version": "2.7.0", "url": "...", "sha256": "..."}]}
   // Only consider versions <= host library version to avoid compatibility issues
-  std::string best_version;
   bool valid = json::parse_json(json_str, [this, &best_version](JsonObject root) -> bool {
     if (!root["versions"].is<JsonArray>()) {
       ESP_LOGE(TAG, "Manifest does not contain 'versions' array");
@@ -422,7 +443,6 @@ bool Esp32HostedUpdate::fetch_manifest_() {
     return false;
   }
 
-  this->apply_latest_version_(std::move(best_version));
   return true;
 }
 
@@ -570,10 +590,10 @@ bool Esp32HostedUpdate::write_embedded_firmware_to_coprocessor_() {
 
 void Esp32HostedUpdate::perform(bool force) {
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-  // An API client sends only the version, so the device fetches the manifest for the URL and the checksum. A check
-  // still waiting for its answer ends here too, so its result decides, as in update.check then update.perform.
+  // A check still waiting for its answer ends here, so the install goes by the current manifest
   const bool checking = this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
-  if ((checking || force || this->state_ == update::UPDATE_STATE_AVAILABLE) && !this->fetch_manifest_())
+  const bool need_url = this->firmware_url_.empty() && (force || this->state_ == update::UPDATE_STATE_AVAILABLE);
+  if ((checking || need_url) && !this->fetch_manifest_())
     return;
 #endif
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {
@@ -581,7 +601,7 @@ void Esp32HostedUpdate::perform(bool force) {
     return;
   }
 
-#if defined(USE_ESP32_HOSTED_HTTP_UPDATE) && !defined(USE_UPDATE_CLIENT_CHECK_MAX_VERSION)
+#ifdef USE_ESP32_HOSTED_HTTP_UPDATE
   if (this->firmware_url_.empty()) {
     ESP_LOGW(TAG, "No firmware URL available, run check first");
     return;

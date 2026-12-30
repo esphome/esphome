@@ -36,13 +36,14 @@ update:
     type: http
     source: https://example.com/esp32c6.json
 """
-EMBEDDED = """
+FIRMWARE = Path(__file__).parents[2] / "components/esp32_hosted/test_firmware.bin"
+EMBEDDED = f"""
 update:
   - platform: esp32_hosted
     name: Coprocessor
     type: embedded
-    path: {path}
-    sha256: {sha256}
+    path: {FIRMWARE.as_posix()}
+    sha256: {hashlib.sha256(FIRMWARE.read_bytes()).hexdigest()}
 """
 API = "api:\n"
 ENCRYPTED = """
@@ -73,16 +74,8 @@ def test_client_check_defines(
     client_check: bool,
     plaintext: bool,
 ) -> None:
-    firmware = (
-        Path(__file__).parents[2] / "components" / "esp32_hosted" / "test_firmware.bin"
-    )
     path = tmp_path / "test.yaml"
-    path.write_text(
-        BASE
-        + config.replace("{path}", firmware.as_posix()).replace(
-            "{sha256}", hashlib.sha256(firmware.read_bytes()).hexdigest()
-        )
-    )
+    path.write_text(BASE + config)
     generate_main(path)
     names = {define.name for define in CORE.defines}
     assert ("USE_UPDATE_CLIENT_CHECK" in names) is client_check

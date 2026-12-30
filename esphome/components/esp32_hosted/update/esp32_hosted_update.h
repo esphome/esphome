@@ -48,15 +48,18 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   // HTTP mode helpers
   /// Downloads the manifest on the device and applies its version
   bool fetch_manifest_();
+  /// Stores the URL and checksum of the newest usable version, and returns that version in best_version
+  bool read_manifest_(std::string &best_version);
   /// Compares with the version that runs, then publishes and triggers
-  void apply_latest_version_(std::string &&version);
+  void apply_latest_version_(StringRef version);
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   /// Asks an API client to read the manifest, which saves this device the memory of an HTTPS download
   bool ask_client_(uint8_t asked);
   uint8_t client_check_request_{0};  // request_id of the latest request; an answer to another is ignored
+#else
+  uint8_t initial_check_remaining_{0};
 #endif
   bool stream_firmware_to_coprocessor_();
-  uint8_t initial_check_remaining_{0};
 #else
   // Embedded mode members
   const uint8_t *firmware_data_{nullptr};
