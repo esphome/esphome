@@ -46,6 +46,7 @@ static ezb_zcl_cluster_cmd_ctrl_t local_cmd_ctrl(uint8_t endpoint_id) {
   return cmd_ctrl;
 }
 
+#ifdef USE_LIGHT_BRIGHTNESS
 void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_message_t *message) {
   if (this->has_ct_ && message->in.old_mode == ZB_COLOR_MODE_XY &&
       message->in.new_mode == ZB_COLOR_MODE_COLOR_TEMPERATURE) {
@@ -64,6 +65,7 @@ void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_mes
     }
   }
 }
+#endif
 
 void ZigbeeLight::on_light_remote_values_update() {
   if (this->light_state_->get_caller_id() == light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE) {

@@ -78,7 +78,7 @@ class ZigbeeComponent final : public Component {
   void add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id, uint8_t max_size,
                 uint8_t attr_type, uint8_t attr_access, T value);
 
-#ifdef USE_LIGHT_CALLER_ID
+#if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
   ZigbeeLight *find_light(uint8_t endpoint_id);
 #endif
   static bool app_signal_handler(const ezb_app_signal_t *app_signal);

@@ -23,8 +23,10 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   /// Dispatch a Zigbee write by attribute id and type, which are unique among the light's attributes.
   void on_value(ezb_zcl_attribute_t attribute) override;
   void on_light_remote_values_update() override;
+#ifdef USE_LIGHT_BRIGHTNESS
   /// handle color_mode_change message. Called from zigbee task
   void handle_mode_change(ezb_zcl_color_control_color_mode_change_message_t *message);
+#endif
 
   // After light setup (traits), before zigbee (WIFI)
   float get_setup_priority() const override { return setup_priority::AFTER_BLUETOOTH; }

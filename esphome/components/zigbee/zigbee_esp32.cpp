@@ -289,7 +289,7 @@ static void zb_attribute_handler(ezb_zcl_set_attr_value_message_t *message) {
   enqueue_zb_event(message->info, message->in.attribute);
 }
 
-#ifdef USE_LIGHT_CALLER_ID
+#if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
 ZigbeeLight *ZigbeeComponent::find_light(uint8_t endpoint_id) {
   auto it = this->attributes_.find({endpoint_id, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                                     EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID});
@@ -300,7 +300,6 @@ ZigbeeLight *ZigbeeComponent::find_light(uint8_t endpoint_id) {
 static void zb_color_mode_handler(ezb_zcl_color_control_color_mode_change_message_t *message) {
   ESP_RETURN_ON_FALSE(message && message->in.header, , TAG, "Empty message");
 
-  // Only cover endpoints have the window covering cluster
   ZigbeeLight *light = global_zigbee->find_light(message->info.dst_ep);
   if (light == nullptr) {
     return;
@@ -314,7 +313,7 @@ static void zb_action_handler(ezb_zcl_core_action_callback_id_t callback_id, voi
     case EZB_ZCL_CORE_SET_ATTR_VALUE_CB_ID:
       zb_attribute_handler((ezb_zcl_set_attr_value_message_t *) message);
       break;
-#ifdef USE_LIGHT_CALLER_ID
+#if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
     case EZB_ZCL_CORE_COLOR_CONTROL_COLOR_MODE_CHANGE_CB_ID:
       zb_color_mode_handler((ezb_zcl_color_control_color_mode_change_message_t *) message);
       break;
