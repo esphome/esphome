@@ -136,6 +136,14 @@ TEST(ZigbeeConverters, XyToColorTemperature) {
   EXPECT_EQ(xy_to_ct(to_zigbee(0.3127f), to_zigbee(0.3290f), 200, 300), 200);
   EXPECT_EQ(xy_to_ct(to_zigbee(0.4476f), to_zigbee(0.4074f), 200, 300), 300);
   EXPECT_EQ(xy_to_ct(32768, 0, 200, 300), 200);
+
+  uint16_t x = 0;
+  uint16_t y = 0;
+  rgb_to_xy(1.0f, 0.0f, 0.0f, x, y);
+  EXPECT_EQ(xy_to_ct(x, y, 153, 500), 500);
+
+  rgb_to_xy(0.0f, 0.0f, 1.0f, x, y);
+  EXPECT_EQ(xy_to_ct(x, y, 153, 500), 153);
 }
 
 TEST(ZigbeeConverters, RgbXyRoundTrip) {
