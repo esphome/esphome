@@ -293,14 +293,14 @@ void ZigbeeLight::sync_color_mode_() {
   if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
     return;
   }
-  uint8_t current;
-  if (ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
-                                 EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, current) &&
-      current != mode) {
-    ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                           EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &mode, false);
-    ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                           EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID, EZB_ZCL_STD_MANUF_CODE, &mode, false);
+  // checked one by one: the stack can change ColorMode on a command and leave EnhancedColorMode alone
+  for (uint16_t attr : {EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID}) {
+    uint8_t current;
+    if (ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, attr, current) &&
+        current != mode) {
+      ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER, attr,
+                             EZB_ZCL_STD_MANUF_CODE, &mode, false);
+    }
   }
   esp_zigbee_lock_release();
 }
