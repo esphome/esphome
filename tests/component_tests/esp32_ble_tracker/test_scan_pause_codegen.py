@@ -66,13 +66,12 @@ def test_scan_pause_defines(
     defines = generate_tracker(network, tracker)
     if expected is None:
         assert not any(
-            "SCAN_PAUSE" in name or name == "USE_WIFI_TX_REFUSED_COUNT"
-            for name in defines
+            "SCAN_PAUSE" in name or name == "USE_WIFI_TX_BACKLOG" for name in defines
         )
         return
     assert {
         "USE_ESP32_BLE_TRACKER_SCAN_PAUSE",
-        "USE_WIFI_TX_REFUSED_COUNT",
+        "USE_WIFI_TX_BACKLOG",
     } <= defines.keys()
     assert (
         defines["ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS"],

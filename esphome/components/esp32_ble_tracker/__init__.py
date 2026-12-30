@@ -277,9 +277,9 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.OnlyWith(CONF_SOFTWARE_COEXISTENCE, "wifi", default=True): bool,
             # Scanning takes about 40 % of the radio's time from Wi-Fi; on a weak link Wi-Fi sends
-            # can stall. When the Wi-Fi driver refuses a frame, the scan pauses for about
-            # pause_time, then scans for at least about scan_time before the next pause. Both are
-            # varied so a slow advertiser cannot stay in step.
+            # can stall. Once frames have waited in the Wi-Fi driver for a second, the scan pauses
+            # for about pause_time after each scan part of about scan_time, until Wi-Fi has been
+            # clear for 30 s. Both times are varied so a slow advertiser cannot stay in step.
             cv.OnlyWith(CONF_SCAN_PAUSE, "wifi", default={}): cv.typed_schema(
                 {
                     SCAN_PAUSE_CONGESTED: cv.Schema(
@@ -371,14 +371,16 @@ async def to_code(config: ConfigType) -> None:
         CORE.add_job(_emit_connection_scan_window)
     cg.add(var.set_scan_active(params[CONF_ACTIVE]))
     cg.add(var.set_scan_continuous(params[CONF_CONTINUOUS]))
-    # Wi-Fi refusals are the trigger; a shared package may set scan_pause on an Ethernet board too.
+    # The Wi-Fi send backlog is the trigger; a shared package may set scan_pause on an Ethernet board too.
+    # A hosted Wi-Fi coprocessor has no send-done callback to count with.
     if (
         (pause := config.get(CONF_SCAN_PAUSE))
         and pause[CONF_MODE] != SCAN_PAUSE_NEVER
         and WIFI_DOMAIN in CORE.config
+        and "esp32_hosted" not in CORE.config
     ):
         cg.add_define("USE_ESP32_BLE_TRACKER_SCAN_PAUSE")
-        wifi.request_tx_refused_count()
+        wifi.request_tx_backlog()
         cg.add_define(
             "ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS",
             pause[CONF_SCAN_TIME].total_milliseconds,

@@ -533,9 +533,9 @@ class WiFiComponent final : public Component {
   /// arbitration. nullptr until wifi_lazy_init_() has run.
   esp_netif_t *get_esp_netif_sta();
 #endif
-#ifdef USE_WIFI_TX_REFUSED_COUNT
-  /// Frames the Wi-Fi driver refused to queue (out of memory), counted since boot.
-  static uint32_t get_tx_refused_count();
+#ifdef USE_WIFI_TX_BACKLOG
+  /// Station frames waiting in the Wi-Fi driver; 0 while not connected. Main loop only.
+  static uint32_t get_tx_backlog();
 #endif
 
   void set_power_save_mode(WiFiPowerSaveMode power_save);

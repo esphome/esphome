@@ -276,6 +276,8 @@ class ESP32BLETracker final : public Component,
   void end_pause_();
   /// Pause unless a client is busy.
   void try_pause_scan_(uint32_t now);
+  /// Follow the Wi-Fi send backlog into and out of congested_.
+  void update_congested_(uint32_t now);
   bool scan_paused_() const { return this->paused_; }
 #else
   bool scan_paused_() const { return false; }
@@ -380,6 +382,10 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// Loop time the current scan part or pause ends.
   uint32_t pause_phase_end_{0};
+  /// Loop time the send backlog reached CONGESTED_TX_BACKLOG; valid while backlog_high_.
+  uint32_t backlog_high_since_{0};
+  /// Loop time congestion ends without a new high backlog; valid while congested_.
+  uint32_t congested_until_{0};
 #endif
   esp_bt_status_t scan_start_failed_{ESP_BT_STATUS_SUCCESS};
   esp_bt_status_t scan_set_param_failed_{ESP_BT_STATUS_SUCCESS};
@@ -401,10 +407,6 @@ class ESP32BLETracker final : public Component,
   /// Last state_version_ value when loop() did full processing. Compared against
   /// state_version_ to detect if any state changed since last iteration.
   uint8_t last_processed_version_{0};
-#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  /// Low byte of the Wi-Fi refused-send count already acted on; a change pauses the scan at pause_phase_end_.
-  uint8_t tx_refused_seen_{0};
-#endif
   ScannerState scanner_state_{ScannerState::IDLE};
   // Packed 1-bit flags.
   bool scan_continuous_ : 1;
@@ -425,6 +427,10 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// The scan is stopped until pause_phase_end_.
   bool paused_ : 1 {false};
+  /// The Wi-Fi send backlog is at CONGESTED_TX_BACKLOG or more.
+  bool backlog_high_ : 1 {false};
+  /// Wi-Fi is congested: the scan pauses after each scan part.
+  bool congested_ : 1 {false};
 #endif
   // Scan timeout state machine
   enum class ScanTimeoutState : uint8_t {

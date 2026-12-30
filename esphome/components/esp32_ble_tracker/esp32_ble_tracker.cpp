@@ -311,26 +311,47 @@ bool ESP32BLETracker::stop_scan_same_period_() {
 // Spread a time over +-30 % so the scan cannot stay in step with an advertiser's period.
 static uint32_t vary_scan_pause_time(uint32_t ms) { return ms - ms * 3 / 10 + random_uint32() % (ms * 6 / 10 + 1); }
 
-// Low byte only: the count is compared for a change. If it moved by exactly a multiple of 256 since it was last
-// stored, the next pause waits for one more refusal.
-static uint8_t tx_refused_now() { return static_cast<uint8_t>(wifi::WiFiComponent::get_tx_refused_count()); }
+// Wi-Fi is congested once this many frames have waited in its driver for CONGESTED_AFTER_MS; the scan then pauses
+// after each scan part until CONGESTED_HOLD_MS pass without that.
+static constexpr uint32_t CONGESTED_TX_BACKLOG = 12;
+static constexpr uint32_t CONGESTED_AFTER_MS = 1000;
+static constexpr uint32_t CONGESTED_HOLD_MS = 30000;
 
 void ESP32BLETracker::end_pause_() {
   this->paused_ = false;
-  this->tx_refused_seen_ = tx_refused_now();  // a refusal during the pause is not the scan's
   this->pause_phase_end_ =
       App.get_loop_component_start_time() + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
 }
 
+void ESP32BLETracker::update_congested_(uint32_t now) {
+  if (wifi::WiFiComponent::get_tx_backlog() < CONGESTED_TX_BACKLOG) {
+    this->backlog_high_ = false;
+  } else if (!this->backlog_high_) {
+    this->backlog_high_ = true;
+    this->backlog_high_since_ = now;
+  } else if (now - this->backlog_high_since_ >= CONGESTED_AFTER_MS) {
+    if (!this->congested_) {
+      ESP_LOGV(TAG, "Wi-Fi congested");
+    }
+    this->congested_ = true;
+    this->congested_until_ = now + CONGESTED_HOLD_MS;
+  }
+  // Cleared once over, so an old time cannot look ahead after the clock wraps
+  if (this->congested_ && static_cast<int32_t>(now - this->congested_until_) >= 0) {
+    this->congested_ = false;
+    ESP_LOGV(TAG, "Wi-Fi congestion over");
+  }
+}
+
 void ESP32BLETracker::loop_scan_pause_() {
-  const bool refused = tx_refused_now() != this->tx_refused_seen_;
-  if (!this->paused_ && !refused)
-    return;
   const uint32_t now = App.get_loop_component_start_time();
+  this->update_congested_(now);
+  if (!this->paused_ && !this->congested_)
+    return;
   // While scanning, the phase end is the earliest time for the next pause.
   if (static_cast<int32_t>(now - this->pause_phase_end_) < 0)
     return;
-  if (refused && this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
+  if (this->congested_ && this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
     this->try_pause_scan_(now);
   } else if (this->paused_) {
     this->end_pause_();
@@ -339,7 +360,6 @@ void ESP32BLETracker::loop_scan_pause_() {
 }
 
 void ESP32BLETracker::try_pause_scan_(uint32_t now) {
-  this->tx_refused_seen_ = tx_refused_now();
   const ClientStateCounts counts = this->count_client_states_();
   const bool pause =
       !counts.connecting && !counts.discovered && !counts.disconnecting && this->stop_scan_same_period_();
@@ -379,9 +399,8 @@ void ESP32BLETracker::start_scan_(bool first) {
   if (!first)
     this->notify_scan_end_();
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  // An explicit start forgets refusals from before and begins a scan part; a restart keeps both
+  // An explicit start begins a scan part; a restart keeps the one running
   if (first) {
-    this->tx_refused_seen_ = tx_refused_now();
     this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
   } else if (static_cast<int32_t>(now - this->pause_phase_end_) > 0) {
     this->pause_phase_end_ = now;  // overdue: clamp to now so the signed compare cannot wrap after 24.8 days
