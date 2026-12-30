@@ -85,9 +85,10 @@ static uint8_t s_scans_pending = 0;  // NOLINT(cppcoreguidelines-avoid-non-const
 static std::atomic<uint32_t> s_tx_accepted{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static std::atomic<uint32_t> s_tx_done{0};      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 // Main loop only. Set at each connect: frames lost in a disconnect never finish.
-static uint32_t s_tx_baseline{0};               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_tx_backlog_installed = false;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static netif_linkoutput_fn s_sta_linkoutput{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static uint32_t s_tx_baseline{0};                       // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_tx_backlog_installed = false;             // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static netif_linkoutput_fn s_sta_linkoutput{};          // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static constexpr uint32_t TX_BACKLOG_IMPOSSIBLE = 512;  // twice ESP-IDF's most TX plus cache buffers (128 + 128)
 
 // TCP/IP thread, every frame the station sends. Counted before the call: the frame can finish before it returns.
 static err_t counting_linkoutput(struct netif *netif, struct pbuf *p) {
@@ -139,7 +140,14 @@ uint32_t WiFiComponent::get_tx_backlog() {
   // Frames that bypass lwIP (EAPOL rekeys) and join frames finishing after the baseline only count as done
   if (static_cast<int32_t>(in_driver - s_tx_baseline) < 0)
     s_tx_baseline = in_driver;
-  return in_driver - s_tx_baseline;
+  const uint32_t backlog = in_driver - s_tx_baseline;
+  // More than the driver can hold: finished frames stopped counting, so another user took the callback
+  if (backlog > TX_BACKLOG_IMPOSSIBLE) {
+    ESP_LOGW(TAG, "Send backlog counter stopped; off until the next connect");
+    s_tx_backlog_installed = false;
+    return 0;
+  }
+  return backlog;
 }
 #endif
 
