@@ -58,7 +58,7 @@ class HitachiSwingTest : public ::testing::Test {
   }
 
   // Feed the frame the way a remote sends it: after the 3 header bytes every second byte inverts the one before it.
-  static std::array<uint8_t, HITACHI_AC344_STATE_LENGTH> with_inverted_pairs_(
+  static std::array<uint8_t, HITACHI_AC344_STATE_LENGTH> with_inverted_pairs(
       std::array<uint8_t, HITACHI_AC344_STATE_LENGTH> frame) {
     for (size_t pos = 4; pos < frame.size(); pos += 2)
       frame[pos] = ~frame[pos - 1];
@@ -66,7 +66,7 @@ class HitachiSwingTest : public ::testing::Test {
   }
 
   void receive_(const std::array<uint8_t, HITACHI_AC344_STATE_LENGTH> &frame) {
-    ASSERT_TRUE(this->feed_(with_inverted_pairs_(frame)));
+    ASSERT_TRUE(this->feed_(with_inverted_pairs(frame)));
   }
 
   HitachiClimate climate_;
@@ -148,7 +148,7 @@ TEST_F(HitachiSwingTest, FrameWithABrokenInvertedPairIsRejected) {
   frame[HITACHI_AC344_MODE_BYTE] = HITACHI_AC344_MODE_COOL | (HITACHI_AC344_FAN_AUTO << 4);
   frame[HITACHI_AC344_TEMP_BYTE] = 24 << HITACHI_AC344_TEMP_OFFSET;
   frame[HITACHI_AC344_SWINGH_BYTE] = HITACHI_AC344_SWINGH_MIDDLE;
-  frame = with_inverted_pairs_(frame);
+  frame = with_inverted_pairs(frame);
   ASSERT_TRUE(this->feed_(frame));
   EXPECT_EQ(this->climate_.target_temperature, 24);
 
