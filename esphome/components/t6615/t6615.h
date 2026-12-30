@@ -20,7 +20,7 @@ enum class T6615Command : uint8_t {
 };
 
 class T6615Component final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSOR(co2)
+  SUB_SENSORS((co2, "CO2"))
 
  public:
   void loop() override;
