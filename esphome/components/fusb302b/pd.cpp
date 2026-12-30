@@ -39,6 +39,8 @@ static constexpr uint16_t FIXED_SUPPLY_VOLTAGES[] = {50, 90, 120, 150, 200};
 
 #ifdef USE_FUSB302B_SOURCE_INFO
 static constexpr uint32_t SOURCE_LOSS_WINDOW_MS = 5000;
+// USB PD 6.4.1.2.4.1 PPS APDO, PPS Power Limited: the maximum voltage and current may not be available together
+static constexpr uint32_t PPS_POWER_LIMITED = 1u << 27;
 static constexpr uint8_t GET_SOURCE_CAP_EXTENDED = 0x11;
 static constexpr uint8_t SOURCE_CAP_EXTENDED = 0x01;
 static constexpr uint8_t GET_MANUFACTURER_INFO = 0x06;
@@ -73,7 +75,8 @@ static SourceOffer parse_source_offer(uint32_t pdo) {
     offer.max_mv = ((pdo >> 17) & 0xFF) * 100;
     offer.max_ma = (pdo & 0x7F) * 50;
   }
-  if (offer.type != PD_PDO_TYPE_BATTERY)
+  // The power limit of the source is not part of the offer, so the power of a limited PPS offer stays unknown (0)
+  if (offer.type != PD_PDO_TYPE_BATTERY && !(offer.pps && (pdo & PPS_POWER_LIMITED)))
     offer.max_uw = offer.max_mv * offer.max_ma;
   return offer;
 }
@@ -299,7 +302,8 @@ void PowerDelivery::store_source_capabilities_(const PdMsg &msg) {
       this->pending_power_sharing_ = PowerSharing::POWER_SHARING_INTERRUPTS_POWER;
       ESP_LOGD(TAG, "Changed source capabilities %lu ms after power loss",
                static_cast<unsigned long>(millis() - this->source_loss_ms_));
-    } else if (!this->source_loss_pending_ && this->state_ == PdState::PD_STATE_EXPLICIT_CONTRACT) {
+    } else if (!this->source_loss_pending_ && this->source_info_.explicit_contract) {
+      // Also during a transition to another voltage, which keeps the power on
       this->pending_power_sharing_ = PowerSharing::POWER_SHARING_SEAMLESS;
     }
   }
@@ -520,10 +524,12 @@ void PowerDelivery::reset_protocol_(bool reset_revision) {
 }
 
 void PowerDelivery::set_state_(PdState state) {
+  const bool state_changed = this->state_.exchange(state) != state;
 #ifdef USE_FUSB302B_SOURCE_INFO
+  // Wakes the main loop, so the new state is stored first
   this->update_source_info_state_(state);
 #endif
-  if (this->state_.exchange(state) != state)
+  if (state_changed)
     this->on_state_changed();
 }
 
@@ -541,14 +547,15 @@ void PowerDelivery::clear_contract_() {
 }
 
 void PowerDelivery::set_state_and_contract_(PdState state, const PdContract &contract) {
-#ifdef USE_FUSB302B_SOURCE_INFO
-  this->update_source_info_state_(state);
-#endif
   this->accepted_contract_ = contract;
   const uint32_t packed = PackedContract::from(contract).value;
   // The contract is stored first, so a reader that sees the new state also sees the new contract
   const bool contract_changed = this->contract_.exchange(packed) != packed;
   const bool state_changed = this->state_.exchange(state) != state;
+#ifdef USE_FUSB302B_SOURCE_INFO
+  // Wakes the main loop, so the new contract and state are stored first
+  this->update_source_info_state_(state);
+#endif
   if (contract_changed || state_changed)
     this->on_state_changed();
 }

@@ -90,6 +90,9 @@ class FakePhy : public PowerDelivery {
   // What the main loop saw at the last on_source_info_changed(), and at the last one that raised `changes`
   SourceInfo notified_info;
   SourceInfo notified_info_at_change;
+  // State and contract the main loop could read at the last on_source_info_changed()
+  PdState notified_state{PdState::PD_STATE_DISCONNECTED};
+  uint32_t notified_contract{0};
   bool send_ok{true};
   int send_attempts{0};
   int state_changes{0};
@@ -212,6 +215,8 @@ class FakePhy : public PowerDelivery {
   void on_source_info_changed() override {
     this->source_info_changes++;
     this->notified_info = this->source_info_;
+    this->notified_state = this->get_state();
+    this->notified_contract = this->contract().value;
     if (this->source_info_.changes != this->notified_info_at_change.changes)
       this->notified_info_at_change = this->source_info_;
   }
@@ -2124,6 +2129,11 @@ TEST(FUSB302BPd, SourceCapabilityMaxima) {
        24.0f},
       {{fixed_pdo(5000, 1000), BAT_5_20V_60W}, "battery gives power, not current", 20.0f, 1.0f, 60.0f},
       {{PDO_5V_3A, PPS_3V3_11V_5A}, "PPS uses maximum voltage and current", 11.0f, 5.0f, 55.0f},
+      {{PDO_5V_3A, PDO_20V_3A25, pps_apdo(33, 210, 100) | (1u << 27)},
+       "power limited PPS gives voltage and current, not power",
+       21.0f,
+       5.0f,
+       65.0f},
       {{PDO_5V_3A, EPR_AVS_APDO, SPR_AVS_APDO}, "other APDOs are not offers", 5.0f, 3.0f, 15.0f},
       {{PDO_5V_3A, PDO_9V_3A, fixed_pdo(15000, 3000), PDO_20V_3A25, PPS_3V3_11V_5A, PPS_3V3_21V_3A25, BAT_5_20V_60W},
        "seven objects",
@@ -2214,6 +2224,8 @@ TEST(FUSB302BPd, ChargerText) {
        [](SourceInfo &info) { info.caps = make_caps({PDO_5V_3A, fixed_pdo(9000, 2220)}); }},
       {"rated power of a PPS offer", "PD 3.0, 105W",
        [](SourceInfo &info) { info.caps = make_caps({PDO_5V_3A, pps_apdo(33, 210, 100)}); }},
+      {"power limited PPS offer", "PD 3.0, 65W",
+       [](SourceInfo &info) { info.caps = make_caps({PDO_5V_3A, PDO_20V_3A25, pps_apdo(33, 210, 100) | (1u << 27)}); }},
       {"rated power from the extended block", "VID 0x2B01 PID 0x1234, PD 3.0, 45W, FW 3 HW 1",
        [](SourceInfo &info) { set_extended(info, 0x2B01, 0, 45); }},
       {"extended block without a rating", "VID 0x2B01 PID 0x1234, PD 3.0, 65W, FW 3 HW 1",
@@ -2925,6 +2937,15 @@ TEST(FUSB302BPd, PowerSharing) {
          return 6;
        },
        1, PowerSharing::POWER_SHARING_SEAMLESS, true, true, false},
+      {"different offer during a transition",
+       [](FakePhy &pd) -> uint8_t {
+         pd.set_request_voltage(9);
+         pd.receive_source_caps(3, PD_SPEC_REV_3);
+         pd.receive(PD_CNTRL_ACCEPT, 4);
+         EXPECT_EQ(pd.get_state(), PdState::PD_STATE_TRANSITION);
+         return 5;
+       },
+       1, PowerSharing::POWER_SHARING_SEAMLESS, true, true, false},
       {"different offer without a contract", [](FakePhy &) -> uint8_t { return 2; }, 0,
        PowerSharing::POWER_SHARING_UNKNOWN, false, true, false},
       {"VBUS lost, different offer within 5 s",
@@ -3080,6 +3101,24 @@ TEST(FUSB302BPd, PowerSharing) {
     EXPECT_EQ(pd.notified_info_at_change.power_sharing, c.sharing);
     EXPECT_NE(charger_text(pd.notified_info_at_change), "");
   }
+}
+
+TEST(FUSB302BPd, SourceInfoIsNotifiedAfterStateAndContract) {
+  FakePhy pd;
+  pd.negotiate_pps(7.4f);
+  ASSERT_TRUE(pd.contract().is_pps());
+  // The PPS contract is no longer offered and the 5 V request is rejected, so the source is at default power
+  pd.receive(PD_DATA_SOURCE_CAP, 3, {fixed_pdo(5000, 3000)}, PD_SPEC_REV_3);
+  pd.receive(PD_CNTRL_REJECT, 4);
+  ASSERT_EQ(pd.get_state(), PdState::PD_STATE_PD_TIMEOUT);
+  EXPECT_EQ(pd.notified_info.changes, 1u);
+  EXPECT_EQ(pd.notified_state, PdState::PD_STATE_PD_TIMEOUT);
+  EXPECT_EQ(pd.notified_contract, PackedContract::from(DEFAULT_CONTRACT).value);
+
+  pd.detach();
+  EXPECT_FALSE(pd.notified_info.connected);
+  EXPECT_EQ(pd.notified_state, PdState::PD_STATE_DISCONNECTED);
+  EXPECT_EQ(pd.notified_contract, 0u);
 }
 
 TEST(FUSB302BPd, SeamlessChangeCompletesWhenRequestFails) {

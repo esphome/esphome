@@ -1,0 +1,25 @@
+# Entities and trigger that compile in the source information code
+fusb302b:
+  i2c_id: i2c_bus
+  on_source_capabilities_change:
+    - logger.log: "Source capabilities changed"
+
+sensor:
+  - platform: fusb302b
+    fusb302b_id: pd
+    max_voltage:
+      name: PD Maximum Voltage
+    max_current:
+      name: PD Maximum Current
+    max_power:
+      name: PD Maximum Power
+
+text_sensor:
+  - platform: fusb302b
+    fusb302b_id: pd
+    source_capabilities:
+      name: PD Source Capabilities
+    charger:
+      name: PD Charger
+    power_sharing:
+      name: PD Power Sharing
