@@ -64,6 +64,18 @@ TEST_F(DaikinBrcReceiveTest, DryFrameKeepsTheTargetTemperature) {
   EXPECT_FLOAT_EQ(this->climate_.target_temperature, 24.0f);
 }
 
+TEST_F(DaikinBrcReceiveTest, OffFrameFromDryOrFanKeepsTheTargetTemperature) {
+  for (uint8_t mode_bits : {DAIKIN_BRC_MODE_DRY, DAIKIN_BRC_MODE_FAN}) {
+    SCOPED_TRACE(mode_bits);
+    this->receive_(frame(COOL, celsius(24)));
+    this->receive_(frame(DAIKIN_BRC_MODE_ON | mode_bits, DAIKIN_BRC_IR_DRY_FAN_TEMP_C));
+    // Turning the unit off keeps the mode bits and the placeholder temperature, only the power bit is cleared
+    this->receive_(frame(mode_bits, DAIKIN_BRC_IR_DRY_FAN_TEMP_C));
+    EXPECT_EQ(this->climate_.mode, climate::CLIMATE_MODE_OFF);
+    EXPECT_FLOAT_EQ(this->climate_.target_temperature, 24.0f);
+  }
+}
+
 TEST_F(DaikinBrcReceiveTest, FahrenheitFanFrameKeepsTheTargetTemperature) {
   this->climate_.set_fahrenheit(true);
   this->receive_(frame(COOL, 77));

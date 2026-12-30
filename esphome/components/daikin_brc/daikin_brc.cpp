@@ -158,8 +158,10 @@ bool DaikinBrcClimate::parse_state_frame_(const uint8_t frame[]) {
     this->mode = from_ir_code(MODES, mode & (0xF0 | DAIKIN_BRC_MODE_ON), this->mode);
   }
 
-  // Dry and fan frames carry a fixed temperature (17 C or 72 F), not the setpoint, so it is not a new target
-  if (this->mode != climate::CLIMATE_MODE_DRY && this->mode != climate::CLIMATE_MODE_FAN_ONLY) {
+  // Dry and fan frames carry a fixed temperature (17 C or 72 F), not the setpoint, so it is not a new target.
+  // The mode bits stay when the remote turns the unit off, so check them rather than this->mode.
+  const uint8_t mode_bits = mode & 0xF0;
+  if (mode_bits != DAIKIN_BRC_MODE_DRY && mode_bits != DAIKIN_BRC_MODE_FAN) {
     uint8_t temperature = frame[10];
     float temperature_c;
     if (this->fahrenheit_) {
