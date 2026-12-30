@@ -25,10 +25,15 @@ ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_DONE };
 // About 1.4 s was seen when the old AP was gone
 static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
-// Both are also written in the driver's context.
+// After a leave during a scan the radio still takes an early join for a roam of the old link, which then fails. On a
+// Pico 2 W 100 ms was too short in 2 of 8 tries, 500 ms in none.
+static constexpr uint32_t JOIN_DELAY_MS = 500;
+// All three are also written in the driver's context.
 static volatile StaJoin s_sta_join{};       // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static volatile bool s_sta_link_up{false};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static volatile uint32_t s_link_down_at{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static uint32_t s_leave_started = 0;        // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_left_during_scan = false;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 // Join that waits for the old link to end
 static RAMUniquePtr<WiFiAP> s_pending_join;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -41,6 +46,13 @@ static bool is_sta_leaving() {
   ESP_LOGD(TAG, "Link still up, going on");
   s_sta_link_up = false;
   return false;
+}
+
+static bool must_join_wait() {
+  if (is_sta_leaving())
+    return true;
+  const uint32_t link_down_at = s_link_down_at;  // read before the clock, the driver can write it at any time
+  return s_left_during_scan && s_sta_join == StaJoin::STA_JOIN_LEAVING && millis() - link_down_at < JOIN_DELAY_MS;
 }
 
 // Check if STA is fully connected (WiFi joined + has IP address).
@@ -121,8 +133,8 @@ bool WiFiComponent::wifi_apply_output_power_(float output_power) { return true; 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   if (s_sta_link_up && s_sta_join != StaJoin::STA_JOIN_LEAVING)
     this->wifi_disconnect_();
-  if (is_sta_leaving()) {
-    // wifi_loop_() joins once the old link is down
+  if (must_join_wait()) {
+    // wifi_loop_() joins once the radio is ready for it
     s_pending_join = RAMAllocator<WiFiAP>().make_unique(ap);
     return s_pending_join != nullptr;
   }
@@ -298,6 +310,7 @@ bool WiFiComponent::wifi_disconnect_() {
   if (s_sta_join != StaJoin::STA_JOIN_LEAVING) {
     s_sta_join = StaJoin::STA_JOIN_LEAVING;
     s_leave_started = App.get_loop_component_start_time();
+    s_left_during_scan = cyw43_wifi_scan_active(&cyw43_state);
   }
   cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
   return true;
@@ -361,7 +374,7 @@ bool WiFiComponent::wifi_loop_() {
 #endif
   }
 
-  if (s_pending_join != nullptr && !is_sta_leaving()) {
+  if (s_pending_join != nullptr && !must_join_wait()) {
     this->action_started_ = App.get_loop_component_start_time();  // the join gets its whole timeout
     const auto ap = std::move(s_pending_join);
     // check_connecting_finished() reports a refused join
@@ -426,6 +439,7 @@ void WiFiComponent::wifi_pre_setup_() {}
 
 }  // namespace esphome::wifi
 
+using esphome::wifi::s_link_down_at;
 using esphome::wifi::s_sta_join;
 using esphome::wifi::s_sta_link_up;
 using esphome::wifi::StaJoin;
@@ -462,8 +476,11 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
   const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
   // Link down is the last event of a link
-  if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA)
+  if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA) {
     s_sta_link_up = (ev->flags & 1) != 0;
+    if (!s_sta_link_up)
+      s_link_down_at = esphome::millis();
+  }
   if (s_sta_join == StaJoin::STA_JOIN_LEAVING)
     return;
   const uint32_t state = cyw43_state.wifi_join_state;
