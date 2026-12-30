@@ -11,7 +11,7 @@ import pytest
 from esphome import config_validation as cv
 from esphome.automation import ACTION_REGISTRY
 from esphome.components import homematicip
-from esphome.components.homematicip import button, cover, sensor, switch
+from esphome.components.homematicip import button, cover, light, sensor, switch
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
 from esphome.core import ID, Lambda
@@ -208,6 +208,24 @@ def test_a_shutter_is_shown_as_one_and_its_button_among_the_settings() -> None:
     assert str(config["calibrate"]["entity_category"]) == "config"
 
 
+@pytest.mark.parametrize(
+    ("option", "match"),
+    [
+        ({"effects": [{"strobe": {}}]}, "airtime"),
+        ({"restore_mode": "ALWAYS_ON"}, "keeps its state"),
+        ({"restore_state": "all"}, "keeps its state"),
+        ({"initial_state": {"state": True}}, "keeps its state"),
+    ],
+)
+def test_an_option_that_a_light_cannot_use_is_refused(
+    option: ConfigType, match: str
+) -> None:
+    config = {"name": "Office light", "homematicip_device_id": ID("device")}
+    light.CONFIG_SCHEMA(config)
+    with pytest.raises(cv.Invalid, match=match):
+        light.CONFIG_SCHEMA({**config, **option})
+
+
 def test_a_time_within_the_limits_is_accepted() -> None:
     schema = ACTION_REGISTRY[homematicip.TURN_ON_FOR_ACTION].schema
     assert (
@@ -224,19 +242,22 @@ def test_a_time_beyond_the_limits_is_refused(duration: str, match: str) -> None:
         schema({"id": "light", "duration": duration})
 
 
+_ENTITY = [{"platform": "homematicip", "homematicip_device_id": ID("light")}]
+
+
 @pytest.mark.parametrize(
-    ("switches", "expectation"),
+    ("switches", "lights", "expectation"),
     [
-        (
-            [{"platform": "homematicip", "homematicip_device_id": ID("light")}],
-            contextlib.nullcontext(),
-        ),
-        ([], pytest.raises(cv.Invalid, match="needs a switch")),
+        (_ENTITY, [], contextlib.nullcontext()),
+        ([], _ENTITY, contextlib.nullcontext()),
+        ([], [], pytest.raises(cv.Invalid, match="needs a switch or light")),
     ],
+    ids=["switch", "light", "neither"],
 )
-def test_turning_on_for_some_time_needs_a_switch(
+def test_turning_on_for_some_time_needs_a_switch_or_light(
     set_full_config: SetFullConfig,
     switches: list[ConfigType],
+    lights: list[ConfigType],
     expectation: contextlib.AbstractContextManager[Any],
 ) -> None:
     action = {homematicip.TURN_ON_FOR_ACTION: {"id": ID("light"), "duration": "5min"}}
@@ -245,6 +266,7 @@ def test_turning_on_for_some_time_needs_a_switch(
             "packet_interface": [LINK],
             "homematicip": HUB,
             "switch": switches,
+            "light": lights,
             "button": [{"on_press": {"then": [action]}}],
         }
     )

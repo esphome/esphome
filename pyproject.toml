@@ -117,8 +117,8 @@ include = ["esphome"]
 # Imported only when running inside the ESP-IDF tools environment or by
 # developer scripts, so they are not installed in the venv.
 allowed-unresolved-imports = ["idf_tools", "_tool_resolution", "black", "ltchiptool.**"]
-# Members are generated at run time, so ty cannot see them.
-replace-imports-with-any = ["freetype", "aioesphomeapi.api_pb2"]
+# Members are generated at run time, or come from a compiled module with no stub, so ty cannot see them.
+replace-imports-with-any = ["freetype", "aioesphomeapi.api_pb2", "bsdiff4.core"]
 
 [tool.ty.rules]
 all = "ignore"

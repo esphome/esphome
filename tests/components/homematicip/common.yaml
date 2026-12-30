@@ -53,6 +53,11 @@ cover:
     homematicip_device_id: homematicip_shutter
     name: Office shutter
 
+light:
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    name: Office lamp
+
 sensor:
   - platform: homematicip
     homematicip_device_id: homematicip_light
