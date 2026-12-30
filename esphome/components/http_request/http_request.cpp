@@ -176,6 +176,9 @@ bool HttpRequestComponent::advance_(PendingRequest *request) {
     }
     if (!request->capture)
       return true;
+    // Not known for a chunked response
+    if (const size_t length = request->container->content_length; length != 0 && length < request->buf_size)
+      request->buf_size = length;
     request->buf = RAMAllocator<uint8_t>().allocate(request->buf_size + 1);
     if (request->buf == nullptr) {
       ESP_LOGW(TAG, "Could not allocate %zu bytes for the response body", request->buf_size + 1);
