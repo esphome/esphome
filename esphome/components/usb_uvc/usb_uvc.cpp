@@ -28,7 +28,6 @@ static constexpr int NUMBER_OF_URBS = 3;
 static constexpr size_t MAX_FORMATS = 24;
 // Lines logged from a task wait in a small buffer until the main loop prints them; a long list would lose its end
 static constexpr uint32_t FORMAT_LOG_INTERVAL_MS = 50;
-static constexpr uint32_t FRAME_GATE_RESTART_INTERVALS = 4;
 static constexpr uint32_t STATS_INTERVAL_MS = 10000;
 // A stream that delivers no frame asked for in this time is reported. Some cameras need 8 s for the first frame.
 static constexpr uint32_t STALL_TIMEOUT_MS = 12000;
@@ -392,13 +391,11 @@ void UVCCamera::loop() {
       this->current_image_ = this->reusable_image_;
       this->frames_published_++;
       // Advanced by one interval, not set to now: the gate opens just after a camera frame arrives, and restarting
-      // it from each publish would skip a camera frame every time. The loop sees the gate only every 16 ms or so,
-      // so a frame can be missed; only a longer pause starts it again from now.
-      if (now - this->frame_published_at_ < FRAME_GATE_RESTART_INTERVALS * this->min_frame_interval_ms_) {
-        this->frame_published_at_ += this->min_frame_interval_ms_;
-      } else {
-        this->frame_published_at_ = now;
-      }
+      // it from each publish would skip a camera frame every time. It never falls more than one interval behind,
+      // which absorbs a frame missed to the 16 ms loop but lets at most one early frame out after a pause.
+      this->frame_published_at_ += this->min_frame_interval_ms_;
+      if (now - this->frame_published_at_ > this->min_frame_interval_ms_)
+        this->frame_published_at_ = now - this->min_frame_interval_ms_;
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
       this->bytes_published_ += frame->data_len;
 #endif
