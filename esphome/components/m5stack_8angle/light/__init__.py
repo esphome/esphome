@@ -81,7 +81,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(lights.set_parent(hub))
 
 
-def _validate_light_mode(config: ConfigType) -> ConfigType:
+def _validate_light_mode(config: ConfigType) -> None:
     if config[CONF_TYPE] == "virtual":
         hub = fv.get_declaring_config(config[CONF_M5STACK_8ANGLE_ID])
         if CONF_VIRTUAL_LIGHTS not in hub:
@@ -98,7 +98,7 @@ def _validate_light_mode(config: ConfigType) -> ConfigType:
             raise cv.Invalid(
                 "Each channel can only be assigned to one virtual light per Unit 8Angle"
             )
-        return config
+        return
 
     entries = fv.platform_entries(
         domain="light",
@@ -123,7 +123,6 @@ def _validate_light_mode(config: ConfigType) -> ConfigType:
             raise cv.Invalid(
                 "Each LED can only be assigned to one RGB channel light per Unit 8Angle"
             )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _validate_light_mode
