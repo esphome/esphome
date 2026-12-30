@@ -23,7 +23,7 @@
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 extern "C" {
 
-// The library's transmit state starts 4 bytes before this symbol
+// Part of the library's transmit state, see TxState
 extern uint32_t lmacConfMib[];
 
 void lmacProcessAckTimeout();
@@ -43,19 +43,22 @@ enum class TxQueueState : uint8_t {
   TX_QUEUE_STATE_SENDING = 2,
 };
 
-// The layout is the same in every version of the library that a build can use
+// The library's own data, the same in every version that a build can use. Only the queue states, the active queue and
+// the frame on air are used here; the other fields put them at the right place.
 struct TxQueue {
-  uint8_t unused1[17];
+  uint8_t library_data_before_state[17];
   TxQueueState state;
-  uint8_t unused2[18];
+  uint8_t library_data_after_state[18];
 };
 struct TxState {
   uint8_t active_queue;
-  uint8_t unused1[39];
+  uint32_t statistics[8];  // lmacConfMib, the only part with a public name
+  void *waiting_frame;
   void *frame_on_air;
-  uint8_t unused2[4];
-  TxQueue queues[TX_QUEUE_COUNT];
+  uint8_t clear_type;
+  alignas(4) TxQueue queues[TX_QUEUE_COUNT];
 };
+static_assert(offsetof(TxState, statistics) == 4);
 static_assert(offsetof(TxState, frame_on_air) == 0x28);
 static_assert(offsetof(TxState, queues) == 0x30);
 static_assert(sizeof(TxQueue) == 36);
