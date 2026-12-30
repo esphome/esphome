@@ -336,8 +336,9 @@ void ESP32BLETracker::update_congested_(uint32_t now) {
     this->congested_ = true;
     this->congested_until_ = now + CONGESTED_HOLD_MS;
   }
-  // Cleared once over, so an old time cannot look ahead after the clock wraps
-  if (this->congested_ && static_cast<int32_t>(now - this->congested_until_) >= 0) {
+  // Cleared once over, so an old time cannot look ahead after the clock wraps; a dropped link sends nothing, so stop
+  if (this->congested_ &&
+      (static_cast<int32_t>(now - this->congested_until_) >= 0 || !wifi::global_wifi_component->is_connected())) {
     this->congested_ = false;
     ESP_LOGV(TAG, "Wi-Fi congestion over");
   }
