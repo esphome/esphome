@@ -644,8 +644,8 @@ async def to_code(config: ConfigType) -> None:
         # Only wifi lets lwip allocate from PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, set for
         # high performance); without it ESP-IDF drops window scaling and the large mailboxes.
         if psram_guaranteed and INTERFACE_WIFI_STA in configured_interfaces():
-            # Not capped: with lwip in PSRAM a W5500 drops nothing at this window, and the
-            # cap, which is global, slowed downloads over both Ethernet and Wi-Fi
+            # Not capped: with lwip in PSRAM the full window is faster even though a W5500
+            # retransmits some frames, and the cap, which is global, also slowed Wi-Fi
             tcp_window = TCP_WND_PSRAM
             _LOGGER.info(
                 "Applying high-performance lwip settings (PSRAM guaranteed): %dKB TCP windows, 512 mailbox sizes",
