@@ -1,9 +1,7 @@
+#include "esphome/core/hal.h"
 #include "../common.h"
 
 #include <gtest/gtest.h>
-
-#include <chrono>
-#include <thread>
 
 namespace esphome::xiaomi_body_scale::testing {
 
@@ -45,7 +43,7 @@ TEST(XiaomiBodyScale, StabilizedClearsAfterOneSecond) {
   const uint32_t start = millis();
   while (h.stabilized.state && millis() - start < 2000) {
     App.scheduler.call(millis());
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    delay(10);
   }
   EXPECT_FALSE(h.stabilized.state);
   EXPECT_GE(millis() - start, 900u);
