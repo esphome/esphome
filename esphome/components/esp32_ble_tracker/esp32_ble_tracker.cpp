@@ -282,7 +282,7 @@ bool ESP32BLETracker::stop_scan_() {
 
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
 void ESP32BLETracker::end_same_period_restart_() {
-  // Stopped already (a pause): the on_scan_end and IDLE report it held back go out now.
+  // Stopped already (a pause, a window change): the on_scan_end and IDLE report it held back go out now.
   const bool held_back = this->same_period_restart_ && this->scanner_state_ == ScannerState::IDLE;
   this->same_period_restart_ = false;
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
@@ -303,6 +303,8 @@ bool ESP32BLETracker::stop_scan_same_period_() {
   this->same_period_restart_ = true;
   const bool issued = this->stop_scan_();
   this->same_period_restart_ = issued;
+  if (issued)
+    this->period_scanned_ms_ += App.get_loop_component_start_time() - this->scan_start_time_;
   return issued;
 }
 #endif
@@ -332,8 +334,7 @@ void ESP32BLETracker::loop_scan_pause_() {
     this->try_pause_scan_(now);
   } else if (this->paused_) {
     this->end_pause_();
-    this->scan_period_start_ = now - this->scan_period_start_;  // back to a start time, moved by the pause
-    this->state_version_++;                                     // loop() restarts the scan
+    this->state_version_++;  // loop() restarts the scan
   }
 }
 
@@ -344,8 +345,6 @@ void ESP32BLETracker::try_pause_scan_(uint32_t now) {
       !counts.connecting && !counts.discovered && !counts.disconnecting && this->stop_scan_same_period_();
   if (pause) {
     ESP_LOGV(TAG, "Pausing scan");
-    // A period counts scan time: hold the time scanned so far until the pause ends.
-    this->scan_period_start_ = now - this->scan_period_start_;
   }
   this->paused_ = pause;
   // A skipped pause waits for the end of the next scan part.
@@ -363,20 +362,20 @@ void ESP32BLETracker::start_scan_(bool first) {
     this->log_unexpected_state_("start scan", ScannerState::IDLE);
     return;
   }
-  this->set_scanner_state_(ScannerState::STARTING);
-  ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
   const uint32_t now = App.get_loop_component_start_time();
   uint32_t duration = this->scan_duration_;
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  const uint32_t elapsed_s = (now - this->scan_period_start_) / 1000;
-  if (this->same_period_restart_ && elapsed_s < duration) {
+  const uint32_t scanned_s = this->period_scanned_ms_ / 1000;
+  if (this->same_period_restart_ && scanned_s < duration) {
     // Scan only for what is left of the period, so on_scan_end still fires on time.
-    duration -= elapsed_s;
+    duration -= scanned_s;
   } else {
-    this->same_period_restart_ = false;  // a new period, also when one ran out while stopped
-    this->scan_period_start_ = now;
+    this->same_period_restart_ = false;  // a new period, also when one ran out; reported from STARTING on
+    this->period_scanned_ms_ = 0;
   }
 #endif
+  this->set_scanner_state_(ScannerState::STARTING);
+  ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
   if (!first)
     this->notify_scan_end_();
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
@@ -549,12 +548,8 @@ void ESP32BLETracker::set_scanner_state_(ScannerState state) {
   this->scanner_state_ = state;
   this->state_version_++;
 #ifdef USE_BLE_SCANNER_STATE_CALLBACK
-#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  // A same-period restart keeps reporting RUNNING.
-  if (this->same_period_restart_)
-    return;
-#endif
-  if (this->scanner_state_callback_.is_set()) {
+  // The reported state: the stop and start inside a scan period that goes on stay RUNNING.
+  if (this->get_scanner_state() == state && this->scanner_state_callback_.is_set()) {
     this->scanner_state_callback_.invoke(state);
   }
 #endif
@@ -673,8 +668,7 @@ void ESP32BLETracker::cleanup_scan_state_(bool is_stop_complete) {
 
 void ESP32BLETracker::notify_scan_end_() {
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  // A window change or scan pause continues the same scan period; the flag stays set
-  // across the stop and is cleared by the restart in start_scan_.
+  // A stop inside a scan period that goes on.
   if (this->same_period_restart_)
     return;
 #endif

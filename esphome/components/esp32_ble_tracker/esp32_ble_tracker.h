@@ -169,7 +169,8 @@ class ESPBTClient : public ESPBTDeviceListener {
   uint8_t *tracker_state_version_{nullptr};
 };
 
-// Restarts that keep the scan period running: the window change and the scan pause.
+// A scan period can be split into parts by a stop that keeps it going (the window change, the scan pause): its
+// on_scan_end and scanner state reports wait for the period's real end, and its parts add up to scan_duration_.
 #if defined(USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW) || defined(USE_ESP32_BLE_TRACKER_SCAN_PAUSE)
 #define USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
 #endif
@@ -372,9 +373,8 @@ class ESP32BLETracker final : public Component,
   }
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  /// Loop time the scan period started; a same-period restart scans only for the rest of it. While paused, the
-  /// time already scanned in the period, so a pause does not count toward it.
-  uint32_t scan_period_start_{0};
+  /// Scan time of the period's earlier parts; a same-period restart scans only for the rest of the period.
+  uint32_t period_scanned_ms_{0};
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// Loop time the current scan part or pause ends.
@@ -414,7 +414,7 @@ class ESP32BLETracker final : public Component,
   bool ble_was_disabled_ : 1 {true};
   bool parse_advertisements_ : 1 {false};
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  /// Suppress the on_scan_end sweeps and state reports of a same-period restart (stop and start).
+  /// The scan is stopped or restarting inside a scan period that goes on.
   bool same_period_restart_ : 1 {false};
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
@@ -433,6 +433,7 @@ class ESP32BLETracker final : public Component,
   };
   ScanTimeoutState scan_timeout_state_{ScanTimeoutState::INACTIVE};
   uint8_t scan_timeout_grace_passes_{0};
+  /// Loop time the current scan part was started: the timeout base, and where period_scanned_ms_ counts from.
   uint32_t scan_start_time_{0};
   /// Precomputed timeout value: scan_duration_ * 2000
   uint32_t scan_timeout_ms_{0};
