@@ -912,19 +912,21 @@ void WiFiComponent::loop() {
 
   if (this->has_sta()) {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
-    if (this->is_connected() != this->handled_connected_state_) {
+    const bool connected = this->is_connected();
+    if (connected != this->handled_connected_state_) {
+      // Before the triggers, so a change that one of them makes is seen in the next loop
+      this->handled_connected_state_ = connected;
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
       // Safe mode skips the setters, so the slots can be null
-      if (this->handled_connected_state_ && this->on_disconnect_ != nullptr) {
+      if (!connected && this->on_disconnect_ != nullptr) {
         this->on_disconnect_();
       }
 #endif
 #ifdef USE_WIFI_CONNECT_TRIGGER
-      if (!this->handled_connected_state_ && this->on_connect_ != nullptr) {
+      if (connected && this->on_connect_ != nullptr) {
         this->on_connect_();
       }
 #endif
-      this->handled_connected_state_ = this->is_connected();
     }
 #endif  // USE_WIFI_CONNECT_TRIGGER || USE_WIFI_DISCONNECT_TRIGGER
 
@@ -1636,6 +1638,8 @@ void WiFiComponent::disable() {
   this->forget_ap_();
 #endif
   this->wifi_mode_(false, false);
+  // The connection ends now; the driver's disconnect event can come later
+  this->connected_ = false;
 #ifdef USE_WIFI_AP_PERSISTENT
   this->ap_changed_ = 0;  // at once, not after ap_timeout
 #endif
