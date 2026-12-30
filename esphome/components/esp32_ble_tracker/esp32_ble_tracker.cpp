@@ -324,7 +324,9 @@ void ESP32BLETracker::end_pause_() {
 }
 
 void ESP32BLETracker::update_congested_(uint32_t now) {
-  if (wifi::WiFiComponent::get_tx_backlog() < CONGESTED_TX_BACKLOG) {
+  // A dropped link sends nothing; the 1 s starts over once it is back
+  const bool connected = wifi::global_wifi_component->is_connected();
+  if (!connected || wifi::WiFiComponent::get_tx_backlog() < CONGESTED_TX_BACKLOG) {
     this->backlog_high_ = false;
   } else if (!this->backlog_high_) {
     this->backlog_high_ = true;
@@ -336,9 +338,8 @@ void ESP32BLETracker::update_congested_(uint32_t now) {
     this->congested_ = true;
     this->congested_until_ = now + CONGESTED_HOLD_MS;
   }
-  // Cleared once over, so an old time cannot look ahead after the clock wraps; a dropped link sends nothing, so stop
-  if (this->congested_ &&
-      (static_cast<int32_t>(now - this->congested_until_) >= 0 || !wifi::global_wifi_component->is_connected())) {
+  // Cleared once over, so an old time cannot look ahead after the clock wraps
+  if (this->congested_ && (!connected || static_cast<int32_t>(now - this->congested_until_) >= 0)) {
     this->congested_ = false;
     ESP_LOGV(TAG, "Wi-Fi congestion over");
   }
