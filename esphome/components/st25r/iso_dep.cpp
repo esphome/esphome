@@ -1,4 +1,5 @@
 #include "iso_dep.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -35,14 +36,14 @@ IsoDep::Result IsoDep::transceive_(std::span<const uint8_t> frame, uint32_t time
   size_t len = 0;
   this->rx_len_ = 0;
   if (!this->iso_dep_transceive(frame, this->rx_, len, timeout_ms))
-    return Result::SILENT;
+    return Result::RESULT_SILENT;
   if (len <= CRC_SIZE)
-    return Result::DAMAGED;
+    return Result::RESULT_DAMAGED;
   len -= CRC_SIZE;
   if (crc16(this->rx_, len, 0x6363, 0x8408) != encode_uint16(this->rx_[len + 1], this->rx_[len]))
-    return Result::DAMAGED;
+    return Result::RESULT_DAMAGED;
   this->rx_len_ = len;
-  return Result::OK;
+  return Result::RESULT_OK;
 }
 
 bool IsoDep::activate_() {
@@ -51,7 +52,7 @@ bool IsoDep::activate_() {
   static constexpr uint8_t FRAME_SIZES[] = {16, 24, 32, 40, 48, 64};
 
   this->block_number_ = 0;
-  if (this->transceive_(RATS, MIN_FRAME_WAIT_MS) != Result::OK || this->rx_[0] != this->rx_len_)
+  if (this->transceive_(RATS, MIN_FRAME_WAIT_MS) != Result::RESULT_OK || this->rx_[0] != this->rx_len_)
     return false;
 
   // Answer: length, format byte, then the interface bytes the format byte announces
@@ -72,8 +73,15 @@ bool IsoDep::activate_() {
   }
   this->max_info_ = frame_size - 1 - CRC_SIZE;
   // Both times are 302 us * 2^exponent. The guard time is what the tag needs before the first block.
-  if (guard_exponent != 0)
-    delay((302UL << guard_exponent) / 1000 + 1);
+  if (guard_exponent != 0) {
+    const uint32_t guard_ms = (302UL << guard_exponent) / 1000 + 1;
+    const uint32_t start = millis();
+    // In steps, because the longest guard time is close to the watchdog timeout
+    for (uint32_t waited = 0; waited < guard_ms; waited = millis() - start) {
+      App.feed_wdt();
+      delay(std::min<uint32_t>(guard_ms - waited, 100));
+    }
+  }
   this->frame_wait_ms_ = std::max<uint32_t>(MIN_FRAME_WAIT_MS, (302UL << wait_exponent) / 1000 + 1);
   ESP_LOGV(TAG, "Activated: frame size %u, waiting time %u ms", frame_size, this->frame_wait_ms_);
   return true;
@@ -94,9 +102,14 @@ bool IsoDep::send_block_(std::span<const uint8_t> block, uint32_t start) {
     const Result result = this->transceive_(frame, timeout_ms);
     timeout_ms = this->frame_wait_ms_;
 
-    if (result != Result::OK) {
-      if (++recoveries > MAX_RECOVERIES || (result == Result::SILENT && ++silent_recoveries > MAX_SILENT_RECOVERIES))
+    if (result != Result::RESULT_OK) {
+      if (++recoveries > MAX_RECOVERIES ||
+          (result == Result::RESULT_SILENT && ++silent_recoveries > MAX_SILENT_RECOVERIES)) {
+        ESP_LOGW(TAG, "%s",
+                 result == Result::RESULT_SILENT ? LOG_STR_LITERAL("Tag stopped answering")
+                                                 : LOG_STR_LITERAL("Answers arrive damaged"));
         return false;
+      }
       control[0] = (acknowledging ? PCB_R_ACK : PCB_R_NAK) | number;
       frame = {control, 1};
       continue;
@@ -104,8 +117,10 @@ bool IsoDep::send_block_(std::span<const uint8_t> block, uint32_t start) {
 
     const uint8_t pcb = this->rx_[0];
     if (pcb == PCB_S_WTX && this->rx_len_ == 2) {
-      if (millis() - start >= WAIT_BUDGET_MS)
+      if (millis() - start >= WAIT_BUDGET_MS) {
+        ESP_LOGW(TAG, "Tag needs more than %u ms", static_cast<unsigned>(WAIT_BUDGET_MS));
         return false;
+      }
       const uint8_t multiplier = this->rx_[1] & 0x3F;
       timeout_ms = std::min<uint32_t>(this->frame_wait_ms_ * std::max<uint8_t>(multiplier, 1), MAX_FRAME_WAIT_MS);
       control[0] = PCB_S_WTX;
@@ -116,12 +131,17 @@ bool IsoDep::send_block_(std::span<const uint8_t> block, uint32_t start) {
 
     // An acknowledgement with the other block number means the tag never received the block
     if (is_r_ack(pcb) && !acknowledging && (pcb & PCB_BLOCK_NUMBER) != number) {
-      if (++recoveries > MAX_RECOVERIES)
+      if (++recoveries > MAX_RECOVERIES) {
+        ESP_LOGW(TAG, "Tag does not receive the command");
         return false;
+      }
       frame = block;
       continue;
     }
-    return is_i_block(pcb) || is_r_ack(pcb);
+    if (is_i_block(pcb) || is_r_ack(pcb))
+      return true;
+    ESP_LOGW(TAG, "Unexpected block 0x%02X", pcb);
+    return false;
   }
 }
 
@@ -141,8 +161,10 @@ size_t IsoDep::exchange_(std::span<const uint8_t> apdu, std::span<uint8_t> respo
     apdu = apdu.subspan(info_len);
     if (!more)
       break;
-    if (!is_r_ack(this->rx_[0]))
+    if (!is_r_ack(this->rx_[0])) {
+      ESP_LOGW(TAG, "Tag answered before the end of the command");
       return 0;
+    }
     this->block_number_ ^= 1;
   }
 
@@ -165,6 +187,7 @@ size_t IsoDep::exchange_(std::span<const uint8_t> apdu, std::span<uint8_t> respo
     if (!this->send_block_({block, 1}, start))
       return 0;
   }
+  ESP_LOGW(TAG, "Tag acknowledged but sent no answer");
   return 0;
 }
 

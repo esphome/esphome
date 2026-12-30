@@ -28,7 +28,7 @@ class IsoDep {
   size_t exchange_(std::span<const uint8_t> apdu, std::span<uint8_t> response);
 
  private:
-  enum class Result : uint8_t { OK, DAMAGED, SILENT };
+  enum class Result : uint8_t { RESULT_OK, RESULT_DAMAGED, RESULT_SILENT };
 
   Result transceive_(std::span<const uint8_t> frame, uint32_t timeout_ms);
   bool send_block_(std::span<const uint8_t> block, uint32_t start);

@@ -96,7 +96,8 @@ class ST25R : public PollingComponent, public nfc::Nfcc, protected IsoDep {
   /// Exchange one APDU with an ISO 14443-4 tag. Only valid inside `on_iso_dep_tag`, while the field is on.
   /// Blocks until the tag answers. Long commands and responses are chained.
   /// @param response buffer for the answer, including the status word
-  /// @return the length of the answer, or 0 if the exchange failed or the answer does not fit
+  /// @return the length of the answer, or 0 if the exchange failed or the answer does not fit. After a failure
+  /// every further call returns 0 until the tag is activated again.
   size_t send_apdu(std::span<const uint8_t> apdu, std::span<uint8_t> response);
 
  protected:
@@ -129,6 +130,8 @@ class ST25R : public PollingComponent, public nfc::Nfcc, protected IsoDep {
   // Consecutive empty polls before a tag counts as removed
   static constexpr uint8_t MISS_THRESHOLD = 3;
   static constexpr uint32_t FIELD_GUARD_MS = 10;
+  // Polls in which a tag may fail to activate: one that is still approaching often needs a second try
+  static constexpr uint8_t ISO_DEP_ATTEMPTS = 3;
 
   // IRQ_MAIN bit definitions
   static constexpr uint8_t IRQ_RXE = 0x10;
@@ -145,6 +148,7 @@ class ST25R : public PollingComponent, public nfc::Nfcc, protected IsoDep {
   uint8_t cascade_level_{0};
   bool tag_found_this_scan_{false};
   bool iso_dep_active_{false};
+  uint8_t iso_dep_attempts_left_{0};
   volatile bool irq_fired_{false};
 
   LazyCallbackManager<void(const std::string &, const nfc::NfcTag &)> on_iso_dep_tag_callback_;
