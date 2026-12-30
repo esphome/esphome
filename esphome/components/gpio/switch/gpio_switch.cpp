@@ -1,12 +1,10 @@
 #include "gpio_switch.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 namespace esphome::gpio {
 
 ESPHOME_LOG_TAG(TAG, "switch.gpio");
-#ifdef USE_GPIO_SWITCH_INTERLOCK
-static constexpr uint32_t INTERLOCK_TIMEOUT_ID = 0;
-#endif
 
 float GPIOSwitch::get_setup_priority() const { return setup_priority::HARDWARE; }
 void GPIOSwitch::setup() {
@@ -35,6 +33,8 @@ void GPIOSwitch::dump_config() {
 }
 void GPIOSwitch::write_state(bool state) {
 #ifdef USE_GPIO_SWITCH_INTERLOCK
+  // The wait is keyed by the Switch pointer, so that another member of the group can cancel it
+  Switch *const self = this;
   if (state != this->inverted_) {
     // Turning ON, check interlocking
 
@@ -43,13 +43,18 @@ void GPIOSwitch::write_state(bool state) {
       if (lock == this)
         continue;
 
+      // This switch was turned on last, so a lock that still waits must not turn on
+      App.scheduler.cancel_timeout(lock);
       if (lock->state) {
         lock->turn_off();
         found = true;
       }
     }
     if (found && this->interlock_wait_time_ != 0) {
-      this->set_timeout(INTERLOCK_TIMEOUT_ID, this->interlock_wait_time_, [this, state] {
+      App.scheduler.set_timeout(self, this->interlock_wait_time_, [this, state] {
+        // A timeout keyed by a pointer also runs for a failed component
+        if (this->is_failed())
+          return;
         // Don't write directly, call the function again
         // (some other switch may have changed state while we were waiting)
         this->write_state(state);
@@ -59,7 +64,7 @@ void GPIOSwitch::write_state(bool state) {
   } else if (this->interlock_wait_time_ != 0) {
     // If we are switched off during the interlock wait time, cancel any pending
     // re-activations
-    this->cancel_timeout(INTERLOCK_TIMEOUT_ID);
+    App.scheduler.cancel_timeout(self);
   }
 #endif
 

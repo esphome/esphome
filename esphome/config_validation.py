@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 from collections.abc import Callable
 from contextlib import contextmanager, suppress
 import copy
@@ -123,6 +124,7 @@ from esphome.yaml_util import (
     SensitiveInt,
     SensitiveStr,
     make_data_base,
+    secret_name_of,
 )
 
 if typing.TYPE_CHECKING:
@@ -615,15 +617,21 @@ class SensitiveValidator:
         if isinstance(validated, (Sensitive, bool)):
             return validated
         if isinstance(validated, str):
-            return SensitiveStr(validated)
-        if isinstance(validated, int):
-            return (SensitiveHexInt if isinstance(validated, HexInt) else SensitiveInt)(
-                validated
-            )
-        if isinstance(validated, Lambda):
+            wrapped = SensitiveStr(validated)
+        elif isinstance(validated, int):
+            wrapped = (
+                SensitiveHexInt if isinstance(validated, HexInt) else SensitiveInt
+            )(validated)
+        elif isinstance(validated, Lambda):
             # Marked, not masked: the dumper keeps the lambda representer.
-            return add_class_to_obj(validated, Sensitive)
-        return validated
+            wrapped = add_class_to_obj(validated, Sensitive)
+        else:
+            return validated
+        # The inner validator returns a fresh value, so carry the per-field
+        # !secret name across the re-wrap; without it, secrets sharing a
+        # value collide in the value-keyed _SECRET_VALUES on dump.
+        wrapped.secret_name = secret_name_of(value)
+        return wrapped
 
     def __repr__(self) -> str:
         # Mirror the inner validator's repr so ``build_language_schema``'s
@@ -1483,7 +1491,14 @@ def date_time(date: bool, time: bool):
 
     def validator(value):
         if isinstance(value, dict):
-            return schema(value)
+            value = schema(value)
+            if (
+                date
+                and value[CONF_DAY]
+                > calendar.monthrange(value[CONF_YEAR], value[CONF_MONTH])[1]
+            ):
+                raise Invalid(f"Invalid {exc_message}: day is out of range for month")
+            return value
         value = string(value)
 
         match = pattern.match(value)

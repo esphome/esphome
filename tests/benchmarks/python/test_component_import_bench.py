@@ -1,10 +1,10 @@
-"""CodSpeed benchmarks for importing entity components.
+"""CodSpeed benchmarks for importing entity and target platform components.
 
 Every ``esphome config`` or ``esphome compile`` imports the Python module of
-each component the YAML uses. A component that imports its optional
-integrations (mqtt, web_server, zigbee) at module scope drags their whole
-import chains in for every user, so the cost of a fresh import is what these
-benchmarks pin down.
+each component the YAML uses, and always the module of its target platform. A
+component that imports its optional integrations (mqtt, web_server, zigbee) or
+the upload code at module scope drags their whole import chains in for every
+user, so the cost of a fresh import is what these benchmarks pin down.
 
 The core of esphome is imported once up front and stays loaded; each run
 drops only the component modules from ``sys.modules`` and imports the
@@ -33,7 +33,15 @@ from esphome import automation, pins  # noqa: E402
 import esphome.codegen  # noqa: E402, F401
 import esphome.config_validation  # noqa: E402, F401
 
-COMPONENTS = ("binary_sensor", "sensor", "logger")
+COMPONENTS = (
+    "binary_sensor",
+    "sensor",
+    "logger",
+    "esp32",
+    "esp8266",
+    "rp2",
+    "bk72xx",
+)
 COMPONENT_PACKAGE = "esphome.components"
 COMPONENT_PREFIX = COMPONENT_PACKAGE + "."
 # Core registries that component module bodies write to when they are imported
