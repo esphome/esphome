@@ -6,7 +6,12 @@ with this platform: nothing here is compiled for a node without it.
 
 import esphome.codegen as cg
 from esphome.components import canopen
-from esphome.components.ota import BASE_OTA_SCHEMA, OTAComponent, ota_to_code
+from esphome.components.ota import (
+    BASE_OTA_SCHEMA,
+    OTAComponent,
+    ota_to_code,
+    request_image_check_without_md5,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -98,8 +103,7 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await ota_to_code(var, config)
     await cg.register_component(var, config)
-    # no MD5: the ESP8266 backend checks the image by its structure instead
-    cg.add_define("USE_OTA_WITHOUT_MD5")
+    request_image_check_without_md5()
 
     hub = await cg.get_variable(config[canopen.CONF_CANOPEN_ID])
     canopen.enable_sdo_block(DEFAULT_SDO_BLOCK_SIZE)
