@@ -67,7 +67,7 @@ def dump(
         pytest.param({"count": 90}, "", id="number"),
         pytest.param({"load": "lw\ta5,44(a4)"}, "", id="offset"),
         pytest.param({"symbol": ".L8"}, "", id="label"),
-        pytest.param({"init": "li\ta1,90"}, "", id="setting"),
+        pytest.param({"init": "li\ta1,88\n" + ins("li\ta1,89")}, "", id="setting"),
         pytest.param({"init": "sw\ta1,0(a2)"}, "+sw\ta1,N(a2)", id="init"),
         pytest.param({"load": "sw\ta5,0(a4)"}, "+sw\ta5,N(a4)", id="store"),
         pytest.param({"load": "lw\ta5,0(a3)"}, "+lw\ta5,N(a3)", id="register"),
@@ -86,6 +86,13 @@ def test_compare(new: dict[str, int | str], changed: str) -> None:
     old = dump(symbol=".L7") if new.get("symbol") == ".L8" else dump()
     changes = check.compare(check.read_code(old), check.read_code(dump(**new)))
     assert (changed in changes) if changed else not changes
+
+
+def test_table_set_up_by_another_file() -> None:
+    """That would write to the flash after the driver was pointed at it."""
+    call = section("last", reloc("R_RISCV_CALL_PLT\twifi_nvs_cfg_item_init"))
+    with pytest.raises(ValueError, match="another file"):
+        check.read_code(dump() + call)
 
 
 CHIPS = ("esp32", "esp32c3")

@@ -8,8 +8,6 @@ the version. In every other case, errors included, it changes nothing and the ne
 Usage: script/check_esp32_wifi_libraries.py 6.1.2
 """
 
-from __future__ import annotations
-
 import argparse
 import difflib
 from functools import partial
@@ -18,7 +16,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -27,7 +24,7 @@ sys.path.insert(0, str(REPO_ROOT))
 from esphome import config_validation as cv  # noqa: E402
 from esphome.components.esp32 import VARIANTS, variant_has_wifi  # noqa: E402
 from esphome.components.esp32_wifi.checked_libraries import CHECKED_LIBRARIES  # noqa: E402
-from esphome.components.esp32_wifi.make_nvs_table import INIT, make_source  # noqa: E402
+from esphome.components.esp32_wifi.make_nvs_table import INIT, make_source, run_objdump  # noqa: E402
 from esphome.espidf import framework, variant_to_idf_target  # noqa: E402
 from esphome.helpers import write_file_if_changed  # noqa: E402
 
@@ -39,22 +36,22 @@ SECTION = re.compile(
     r"^Disassembly of section (\S+):\n(.*?)(?=^Disassembly of section|\Z)",
     re.MULTILINE | re.DOTALL,
 )
-# The place and bytes of an instruction, and the jump target and constant that are also in a relocation
-NOISE = re.compile(r"^ *\w+:\t[\da-f ]+\t|^\t+\w+: (?=R_)|\b[\da-f]+ <.*|\(\w+ <.*")
+# The place and bytes of an instruction, the jump target and constant that are also in a relocation, and the number of
+# a local label. A .LANCHORn is a variable and stays.
+NOISE = re.compile(r"^ *\w+:\t[\da-f ]+\t|^\t+\w+: (?=R_)|\b[\da-f]+ <.*|(?<=\.L)C?\d+")
 NUMBER = re.compile(r"-?\b(0x[\da-f]+|\d+)\b")
 
 
 def plain(line: str) -> str:
     """Return the line without what may differ; a line of an unknown kind is compared too."""
     line = NOISE.sub("", line).strip()
-    if line.startswith("R_"):
-        # Local labels are renumbered, but .LANCHORn is a variable and stays
-        return re.sub(r"\.LC?\d+", ".L", line)
-    return NUMBER.sub("N", line)
+    return line if line.startswith("R_") else NUMBER.sub("N", line)
 
 
 def read_code(dump: str) -> dict[str, list[str]]:
-    """Return the settings code by section; raise if it is not there."""
+    """Return the settings code by section; raise if it is not there or if another file can write to the table."""
+    if "wifi_nvs_cfg_" in OBJECT.sub("", dump):
+        raise ValueError("another file of the driver sets up the table")
     sections = {}
     for name, body in SECTION.findall("".join(OBJECT.findall(dump))):
         sections.setdefault(name, []).extend(map(plain, body.splitlines()))
@@ -88,12 +85,6 @@ def find_objdump(idf: Path, target: str) -> str:
     if tool := shutil.which(f"{prefix}-elf-objdump", path=os.pathsep.join(paths)):
         return tool
     raise ValueError(f"{idf} has no objdump for {target}")
-
-
-def run_objdump(tool: str, library: Path, *args: str) -> str:
-    return subprocess.run(
-        [tool, *args, str(library)], check=True, stdout=subprocess.PIPE, text=True
-    ).stdout
 
 
 def library_hash(library: Path) -> str:
@@ -141,8 +132,8 @@ def check_version(version: cv.Version, reviewed: bool) -> bool:
         hashes[variant] = library_hash(library_path(new, target))
     if changed and not reviewed:
         print(
-            f"\nNothing was written, ESP-IDF {version} keeps the table in RAM. Make sure that no changed line stores to "
-            "the table or passes it to a function that does, then run this again with --reviewed."
+            f"\nNothing was written, ESP-IDF {version} keeps the table in RAM. Make sure that no changed line stores "
+            "to the table or passes it to a function that does, then run this again with --reviewed."
         )
         return False
     write_file_if_changed(

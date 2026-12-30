@@ -6,6 +6,7 @@ here is harmless: at boot the table is used only when it is the same as the driv
 """
 
 from collections.abc import Callable
+from functools import partial
 import re
 import subprocess
 import sys
@@ -28,7 +29,7 @@ extern const size_t NVS_TABLE_SIZE = {count};
 """
 # An instruction, or the symbol the linker puts in the one before it
 LINE = re.compile(
-    r"^ *(?P<at>\w+):\t[\da-f ]+\t(?P<op>[\w.]+)\t(?P<args>[^#\n]*)"
+    r"^ *\w+:\t[\da-f ]+\t(?P<op>[\w.]+)\t(?P<args>[^#\n]*)"
     r"|^\t+(?P<place>\w+): (?P<kind>R_\w+)\t(?P<symbol>\w+)(?:\+0x(?P<offset>\w+))?",
     re.MULTILINE,
 )
@@ -85,27 +86,25 @@ def make_source(dump: Callable[..., str], softap: bool) -> str:
     rows = dump("-s", "-j", f".rodata.{INIT}.str1.{1 if xtensa else 4}")
     text = "".join(re.findall(r"^ \w+ (.{35})", rows, re.MULTILINE))
     names = bytes.fromhex(text).decode("ascii").replace("\0", " ").split()
-    if len(names) != len(entries):
-        raise ValueError(f"{len(names)} names for {len(entries)} entries")
     # The names are stored in the order of the calls, the table is in the order of the numbers
     lines = [
         f'    {{"{name}", {number}, {", ".join(map(str, numbers))}, s_wifi_nvs + {value}}},'
         for (number, (*numbers, value)), name in sorted(
-            zip(entries.items(), names)  # noqa: B905
+            zip(entries.items(), names, strict=True)
         )
     ]
     return SOURCE.format(entries="\n".join(lines), count=len(lines))
 
 
+def run_objdump(tool: str, library: str, *args: str) -> str:
+    return subprocess.run(
+        [tool, *args, library], check=True, stdout=subprocess.PIPE, text=True
+    ).stdout
+
+
 def main() -> None:
     objdump, library, softap = sys.argv[1:]
-
-    def dump(*args: str) -> str:
-        return subprocess.run(
-            [objdump, *args, library], check=True, stdout=subprocess.PIPE, text=True
-        ).stdout
-
-    print(make_source(dump, softap == "y"))
+    print(make_source(partial(run_objdump, objdump, library), softap == "y"))
 
 
 if __name__ == "__main__":

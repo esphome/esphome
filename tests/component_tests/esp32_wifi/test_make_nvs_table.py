@@ -8,8 +8,8 @@ import pytest
 
 from esphome.components.esp32_wifi import make_nvs_table as nvs
 
-# Shortened objdump output, with ~ for a tab. The driver sets the mode, then again when there is no access point support, then an entry
-# with a number that the names are not sorted by.
+# Shortened objdump output, with ~ for a tab. The driver sets the mode, then again when there is no access point support,
+# then an entry with a number that the names are not sorted by.
 RISCV = """
 ieee80211_nvs.o:     file format elf32-littleriscv
 
@@ -155,7 +155,7 @@ def test_table(code: str, rows: list[str], softap: bool, mode: int) -> None:
 def test_names_must_match() -> None:
     """A name that is missing would give all entries after it a wrong one."""
     names = NAMES.replace("0010 00000000", "0010 5f5f5f5f")
-    with pytest.raises(ValueError, match="2 names for 3 entries"):
+    with pytest.raises(ValueError, match="zip"):
         nvs.make_source(fake_dump(RISCV, names), True)
 
 
