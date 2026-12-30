@@ -237,7 +237,7 @@ async def test_light_binary_drops_unsupported_values(
         start = len(waiter.lines)
         for flash_state in (False, True):
             output = waiter.expect(OUTPUT_PATTERN)
-            client.light_command(key=light.key, state=not flash_state)
+            await send_and_wait(client, sub, light.key, state=not flash_state)
             assert await output_on(waiter, output) is not flash_state
             flashed = waiter.expect(f"BINARY_OUTPUT:{'YES' if flash_state else 'NO'}")
             restored = waiter.expect(f"BINARY_OUTPUT:{'NO' if flash_state else 'YES'}")

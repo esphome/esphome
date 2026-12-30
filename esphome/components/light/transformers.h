@@ -184,7 +184,7 @@ class LightFlashTransformer : public LightTransformer {
     this->state_.publish_state();
   }
 
-  // Not the time alone: the end must not pass before apply() has returned the start values
+  // Not by time: it could run out between apply() and this call, before the start values were written
   bool is_finished() override { return this->is_restored_; }
 
  protected:
