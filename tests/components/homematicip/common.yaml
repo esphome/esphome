@@ -45,6 +45,11 @@ switch:
     homematicip_device_id: homematicip_other_light
     name: Kitchen light
 
+light:
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    name: Office lamp
+
 sensor:
   - platform: homematicip
     homematicip_device_id: homematicip_light
