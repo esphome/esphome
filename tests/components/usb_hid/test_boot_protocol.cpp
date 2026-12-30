@@ -90,6 +90,7 @@ TEST(BootProtocol, CompareKeyboardReports) {
       {{}, {LEFT_SHIFT, 0, 4}, "+225 +4 "},  // The modifier before its key
       {{LEFT_SHIFT, 0, 4}, {}, "-4 -225 "},  // And after it
       {{LEFT_SHIFT}, {RIGHT_SHIFT}, "-225 +229 "},
+      {{RIGHT_SHIFT}, {LEFT_SHIFT}, "-229 +225 "},
       {{}, {0, 9, 4, 5, 6, 7, 8, 9}, "+4 +5 +6 +7 +8 +9 "},  // The second byte is reserved
   };
   for (const auto &c : cases)
@@ -100,6 +101,18 @@ TEST(BootProtocol, RolloverError) {
   EXPECT_TRUE(is_rollover_error({0, 0, 1, 1, 1, 1, 1, 1}));
   EXPECT_FALSE(is_rollover_error({0, 0, 4}));
   EXPECT_FALSE(is_rollover_error({}));
+}
+
+TEST(BootProtocol, RolloverKeepsKeysAndChangesModifiers) {
+  const Report last{LEFT_SHIFT, 0, 4, 5, 6, 7, 8, 9};
+  Report report{RIGHT_ALT, 0, 1, 1, 1, 1, 1, 1};
+  replace_rollover_error(last, report);
+  EXPECT_EQ(report, (Report{RIGHT_ALT, 0, 4, 5, 6, 7, 8, 9}));
+  EXPECT_EQ(changes(last, report), "-225 +230 ");
+
+  report = {0, 0, 4};
+  replace_rollover_error(last, report);
+  EXPECT_EQ(report, (Report{0, 0, 4}));
 }
 
 }  // namespace esphome::usb_hid::testing

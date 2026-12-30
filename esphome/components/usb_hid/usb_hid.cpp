@@ -317,11 +317,11 @@ void USBHID::keep_loop_fast_() {
   this->high_freq_.set(true);
 }
 
-void USBHID::handle_report_(HIDInterface &interface, const Report &report) {
+void USBHID::handle_report_(HIDInterface &interface, Report report) {
   const bool keyboard = interface.protocol == HID_PROTOCOL_KEYBOARD;
-  if (keyboard && is_rollover_error(report))
-    return;
   const Report last = interface.report;
+  if (keyboard)
+    replace_rollover_error(last, report);
   interface.report = report;
   if (keyboard) {
     compare_keyboard_reports(

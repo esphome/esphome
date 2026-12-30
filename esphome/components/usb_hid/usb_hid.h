@@ -109,7 +109,7 @@ class USBHID final : public Component, public key_provider::KeyProvider {
   bool queue_request_(HIDRequestType type, HIDInterface &interface);
   void disconnected_(HIDInterface &interface);
 
-  void handle_report_(HIDInterface &interface, const Report &report);
+  void handle_report_(HIDInterface &interface, Report report);
   void toggle_lock_(uint8_t lock);
   void handle_mouse_(const Report &last, const Report &report);
   void key_changed_(uint8_t key, uint8_t modifiers, bool pressed);
