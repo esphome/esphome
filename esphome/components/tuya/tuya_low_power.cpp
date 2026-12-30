@@ -229,10 +229,7 @@ void TuyaLowPowerUART::poll_low_power_product_probe_() {
 }
 
 void TuyaLowPowerUART::send_product_query_now_(bool direct_probe) {
-  if (direct_probe)
-    this->send_low_power_direct_(0x01, {});
-  else
-    this->send_empty_command_(TuyaCommandType::PRODUCT_QUERY);
+  direct_probe ? this->send_low_power_direct_(0x01, {}) : this->send_empty_command_(TuyaCommandType::PRODUCT_QUERY);
 }
 
 void TuyaLowPowerUART::begin_low_power_product_retry_(uint32_t now) {
@@ -362,10 +359,11 @@ void TuyaLowPowerUART::send_low_power_network_() {
       return;
     }
   }
-  if (this->lp_v3_ && !v3_state)
+  if (this->lp_v3_ && !v3_state) {
     this->send_empty_command_(LP_NETWORK_CMD);
-  else
+  } else {
     this->send_command_({.cmd = cmd, .payload = {status}});
+  }
 }
 
 void TuyaLowPowerUART::send_low_power_time_(uint8_t command) {

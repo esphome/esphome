@@ -919,11 +919,16 @@ TEST_F(TuyaLowPowerLatePoll, WriteBackAfterTheLatePollAnswerGoesOut) {
 }
 
 TEST_F(TuyaLowPowerLatePoll, WriteBackFromAListenerOfTheLatePollAnswerGoesOut) {
-  bool armed = false, written_back = false;
-  this->tuya_.register_listener(2, [this, &armed, &written_back](const TuyaDatapoint &datapoint) {
+  // One captured reference, so the listener fits the callback without a heap allocation
+  struct {
+    TuyaLowPowerUART *tuya;
+    bool armed;
+    bool written_back;
+  } state{&this->tuya_, false, false};
+  this->tuya_.register_listener(2, [&state](const TuyaDatapoint &datapoint) {
     // An automation puts the value back as soon as the late answer reports the old one
-    if (armed && datapoint.value_int == 5 && !std::exchange(written_back, true))
-      this->tuya_.set_integer_datapoint_value(2, 5);
+    if (state.armed && datapoint.value_int == 5 && !std::exchange(state.written_back, true))
+      state.tuya->set_integer_datapoint_value(2, 5);
   });
   this->synchronize_v3_();
   this->step_(200 + 60000);
@@ -934,9 +939,9 @@ TEST_F(TuyaLowPowerLatePoll, WriteBackFromAListenerOfTheLatePollAnswerGoesOut) {
   this->step_(61700);
   this->step_(61800);
   ASSERT_EQ(this->uart_.sent().size(), 1u);  // CMD06
-  armed = true;
+  state.armed = true;
   this->receive_(62000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
-  ASSERT_TRUE(written_back);
+  ASSERT_TRUE(state.written_back);
   this->step_(63400);
   this->step_(63500);
   auto sent = this->uart_.sent();
