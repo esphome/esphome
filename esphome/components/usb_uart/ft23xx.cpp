@@ -273,8 +273,9 @@ std::vector<CdcEps> USBUartTypeFT23XX::parse_descriptors(usb_device_handle_t dev
 }
 
 void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
-  // Without room for the data, loop() restarts the input once it has drained the queue
-  if (!channel->initialised_.load() || !this->has_input_room_(channel))
+  // Without room for the data, loop() restarts the input once it has drained the queue.
+  // A channel with a transfer already pending needs no restart, so it is not marked paused.
+  if (!channel->initialised_.load() || channel->input_started_.load() || !this->has_input_room_(channel))
     return;
 
   // Use compare_exchange_strong to avoid a check-then-act race: start_input() is called
@@ -302,11 +303,11 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
         UsbDataChunk *chunk = this->chunk_pool_.allocate();
         if (chunk == nullptr) {
           this->usb_data_queue_.increment_dropped_count();
-          channel->input_started_.store(false);
-          // Out of memory — wake the main loop to release chunks, then let read_array()
-          // retrigger start_input() rather than spinning here in the USB task.
+          // Out of memory: wake the main loop to report the drop, and restart the input after a delay
+          // rather than spinning here in the USB task
           this->enable_loop_soon_any_context();
           App.wake_loop_threadsafe();
+          this->retry_input_later_(channel);
           return;
         }
         // Strip the 2-byte FTDI header before queuing.
@@ -327,8 +328,10 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
   };
 
   if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
-    ESP_LOGE(TAG, "RX transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
-    channel->input_started_.store(false);
+    if (this->input_fail_log_.allow(millis())) {
+      ESP_LOGE(TAG, "RX transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
+    }
+    this->retry_input_later_(channel);
   }
 }
 

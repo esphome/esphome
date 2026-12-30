@@ -10,6 +10,10 @@
 
 namespace esphome::usb_uart {
 
+// One timeout per channel, at this id plus the channel index
+static constexpr uint32_t INPUT_RETRY_TIMEOUT_ID = 0;
+static constexpr uint32_t INPUT_RETRY_DELAY_MS = 100;
+
 /**
  *
  * Given a configuration, look for the required interfaces defining a CDC-ACM device
@@ -186,9 +190,11 @@ void USBUartComponent::loop() {
   bool had_work = this->process_usb_events_();
   had_work |= this->run_config_machine_();
 
-  // Process USB data from the lock-free queue
+  // Process USB data from the lock-free queue. At most one queue's worth per pass, so a channel that
+  // keeps the queue busy does not hold back the restart of the paused channels below.
   UsbDataChunk *chunk;
-  while ((chunk = this->usb_data_queue_.pop()) != nullptr) {
+  for (int drained = 0; drained < USB_DATA_QUEUE_SIZE - 1 && (chunk = this->usb_data_queue_.pop()) != nullptr;
+       drained++) {
     had_work = true;
     auto *channel = chunk->channel;
 
@@ -220,9 +226,11 @@ void USBUartComponent::loop() {
   }
 
   // Restart the channels that were paused because the queue was full. The queue is shared, so that
-  // may be a channel other than the ones just read. Channels stopped by an error are left alone.
+  // may be a channel other than the ones just read. Channels stopped by a transfer error are left alone.
   for (auto *channel : this->channels_) {
-    if (channel->input_paused_.exchange(false)) {
+    // A load first: pauses are rare, and a one-byte exchange is a compare-and-swap loop on Xtensa
+    if (channel->input_paused_.load()) {
+      channel->input_paused_.store(false);
       this->start_input(channel);
     }
   }
@@ -268,10 +276,18 @@ bool USBUartComponent::has_input_room_(USBUartChannelBase *channel) {
   return false;
 }
 
+void USBUartComponent::retry_input_later_(USBUartChannelBase *channel) {
+  channel->input_started_.store(false);
+  // Safe from the USB task: the scheduler takes timeouts from other threads
+  this->set_timeout(INPUT_RETRY_TIMEOUT_ID + channel->index_, INPUT_RETRY_DELAY_MS,
+                    [this, channel]() { this->start_input(channel); });
+}
+
 void USBUartComponent::start_input(USBUartChannelBase *channel) {
   // Without room for the data, leave the transfer unsubmitted: the device then holds its data (NAK)
   // instead of it being dropped here. loop() restarts the input once it has drained the queue.
-  if (!channel->initialised_.load() || !this->has_input_room_(channel))
+  // A channel with a transfer already pending needs no restart, so it is not marked paused.
+  if (!channel->initialised_.load() || channel->input_started_.load() || !this->has_input_room_(channel))
     return;
   // THREAD CONTEXT: Called from both USB task and main loop threads
   // - USB task: Immediate restart after successful transfer for continuous data flow
@@ -306,8 +322,8 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
       if (chunk == nullptr) {
         // No chunks available - out of memory, as has_input_room_() reserved a slot for this transfer
         this->usb_data_queue_.increment_dropped_count();
-        // Mark input as not started so we can retry
-        channel->input_started_.store(false);
+        this->enable_loop_soon_any_context();
+        this->retry_input_later_(channel);
         return;
       }
 
@@ -334,8 +350,10 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
     this->start_input(channel);
   };
   if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
-    ESP_LOGE(TAG, "IN transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
-    channel->input_started_.store(false);
+    if (this->input_fail_log_.allow(millis())) {
+      ESP_LOGE(TAG, "IN transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
+    }
+    this->retry_input_later_(channel);
   }
 }
 
