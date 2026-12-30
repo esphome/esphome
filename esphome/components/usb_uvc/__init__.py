@@ -1,5 +1,7 @@
 """USB webcams (USB Video Class, MJPEG) as a camera entity."""
 
+import math
+
 import esphome.codegen as cg
 from esphome.components import camera, esp32, network, psram, usb_host
 from esphome.components.const import (
@@ -31,6 +33,8 @@ MAX_PACKET_SIZE = 596
 # Opens the stream at the first MJPEG frame size the camera lists
 RESOLUTION_AUTO = "auto"
 
+CONF_MAX_FRAMERATE = "max_framerate"
+
 usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
 
@@ -40,6 +44,17 @@ def _validate_resolution(value: list[int]) -> list[int]:
     if max(value) > 0xFFFF:
         raise cv.Invalid("width and height must be at most 65535")
     return value
+
+
+def _validate_max_framerate(config: ConfigType) -> ConfigType:
+    if (max_framerate := config.get(CONF_MAX_FRAMERATE)) is not None and (
+        max_framerate > config[CONF_FRAMERATE]
+    ):
+        raise cv.Invalid(
+            f"{CONF_MAX_FRAMERATE} must not be above {CONF_FRAMERATE}",
+            path=[CONF_MAX_FRAMERATE],
+        )
+    return config
 
 
 def _request_usb_resources(config: ConfigType) -> ConfigType:
@@ -62,10 +77,15 @@ CONFIG_SCHEMA = cv.All(
                 cv.All(cv.dimensions, _validate_resolution),
             ),
             cv.Optional(CONF_FRAMERATE, default="15 fps"): camera.whole_framerate,
+            # Passes on fewer frames than the camera sends
+            cv.Optional(CONF_MAX_FRAMERATE): cv.All(
+                cv.framerate, cv.Range(min=1, max=60)
+            ),
             cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=2, max=4),
         }
     ).extend(cv.COMPONENT_SCHEMA),
+    _validate_max_framerate,
     _request_usb_resources,
 )
 
@@ -108,4 +128,6 @@ async def to_code(config: ConfigType) -> None:
         camera.idle_update_interval(config[CONF_IDLE_FRAMERATE]),
     )
     await setup_entity(var, config, "camera")
+    if (max_framerate := config.get(CONF_MAX_FRAMERATE)) is not None:
+        cg.add(var.set_min_frame_interval_ms(math.ceil(1000 / max_framerate)))
     cg.add_define("USE_USB_UVC")

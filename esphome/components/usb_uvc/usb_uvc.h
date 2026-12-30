@@ -59,6 +59,7 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   void setup() override;
   void loop() override;
   void dump_config() override;
+  void set_min_frame_interval_ms(uint32_t interval) { this->min_frame_interval_ms_ = interval; }
   // After usb_host has installed the USB Host Library
   float get_setup_priority() const override { return setup_priority::BUS - 1.0f; }
 
@@ -104,6 +105,10 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   uint32_t frames_published_{0};
   /// When the main loop last set frame_wanted_
   uint32_t frame_requested_at_{0};
+  /// When the main loop last published a frame
+  uint32_t frame_published_at_{0};
+  /// From max_framerate; 0 is no limit
+  uint32_t min_frame_interval_ms_{0};
   std::atomic<uint32_t> transfer_errors_{0};
   /// One bit for each camera (address and index in the device) that arrived and was not tried yet
   std::array<std::atomic<uint32_t>, MAX_ADDRESSES / ADDRESSES_PER_WORD> connected_cameras_{};

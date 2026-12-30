@@ -92,6 +92,9 @@ void UVCCamera::dump_config() {
                 "  Frame buffers: %u",
                 LOG_STR_ARG(this->get_log_name()), this->vid_, this->pid_, this->width_, this->height_,
                 this->framerate_, this->frame_buffers_);
+  if (this->min_frame_interval_ms_ != 0) {
+    ESP_LOGCONFIG(TAG, "  Max frame rate: %.1f fps", 1000.0f / static_cast<float>(this->min_frame_interval_ms_));
+  }
 }
 
 // Driver task: only record the camera; the worker opens the stream
@@ -386,6 +389,7 @@ void UVCCamera::loop() {
       this->reusable_image_->set_frame(frame, requesters);
       this->current_image_ = this->reusable_image_;
       this->frames_published_++;
+      this->frame_published_at_ = now;
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
       this->bytes_published_ += frame->data_len;
 #endif
@@ -394,8 +398,9 @@ void UVCCamera::loop() {
     }
   }
 
+  // Until max_framerate allows the next frame, the frame callback hands every frame back to the driver
   if (this->current_image_ || this->frame_wanted_.load() != 0 || this->held_frame_.load() != nullptr ||
-      !this->has_requested_image_())
+      !this->has_requested_image_() || now - this->frame_published_at_ < this->min_frame_interval_ms_)
     return;
   this->take_requests_();
   this->frame_requested_at_ = now;
