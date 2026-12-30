@@ -36,6 +36,7 @@ from esphome.const import (
     TYPE_LOCAL,
 )
 from esphome.core import CORE
+from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
 from .. import microphone, psram
@@ -335,16 +336,19 @@ _TYPED_SOURCE_SCHEMA = cv.typed_schema(
 )
 
 
+@schema_extractor("schema")
 def MODEL_SOURCE_SCHEMA(value):
     """A shorthand string or a mapping with a type. Not cv.Any, which would hide why it is rejected."""
+    if value is SCHEMA_EXTRACT:
+        return _TYPED_SOURCE_SCHEMA
     if isinstance(value, str):
         return _validate_source_shorthand(value)
     return _TYPED_SOURCE_SCHEMA(value)
 
 
+# Without the model key: each schema below declares its own, so the language schema keeps the source type
 _BASE_MODEL_SCHEMA = cv.Schema(
     {
-        cv.Optional(CONF_MODEL): MODEL_SOURCE_SCHEMA,
         cv.Optional(CONF_PROBABILITY_CUTOFF): cv.percentage,
         cv.Optional(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
         cv.Optional(CONF_INTERNAL, default=False): cv.boolean,
@@ -380,7 +384,10 @@ VAD_MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
 )
 
 
+@schema_extractor("schema")
 def _maybe_empty_vad_schema(value):
+    if value is SCHEMA_EXTRACT:
+        return VAD_MODEL_SCHEMA
     # A default VAD model, with nothing overridden
     if value is None:
         value = {}
@@ -448,6 +455,18 @@ def _download_http_models(config: ConfigType) -> ConfigType:
     return config
 
 
+def _reject_vad_wake_words(config: ConfigType) -> ConfigType:
+    """The voice activity model gates the wake words, so it cannot be one of them."""
+    for index, model_parameters in enumerate(config[CONF_MODELS]):
+        manifest, _ = _model_config_to_manifest_data(model_parameters[CONF_MODEL])
+        if manifest[KEY_WAKE_WORD] == "vad":
+            raise cv.Invalid(
+                f"A voice activity model goes under {CONF_VAD}, not under {CONF_MODELS}",
+                path=[CONF_MODELS, index],
+            )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -487,6 +506,7 @@ CONFIG_SCHEMA = cv.All(
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
     _download_http_models,
+    _reject_vad_wake_words,
 )
 
 
@@ -684,10 +704,16 @@ async def to_code(config):
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
 
     if on_wake_word_detection_config := config.get(CONF_ON_WAKE_WORD_DETECTED):
-        await automation.build_automation(
-            var.get_wake_word_detected_trigger(),
-            [(cg.std_string, "wake_word")],
-            on_wake_word_detection_config,
+        cg.add(
+            var.set_on_wake_word_detected(
+                await automation.build_trigger_callback(
+                    [(cg.std_string, "wake_word")],
+                    on_wake_word_detection_config,
+                    params=[
+                        (cg.std_string.operator("const").operator("ref"), "wake_word")
+                    ],
+                )
+            )
         )
 
 

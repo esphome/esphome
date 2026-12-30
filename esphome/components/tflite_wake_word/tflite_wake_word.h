@@ -7,10 +7,10 @@
 
 #include "esphome/components/tflite_audio/tflite_audio.h"
 
-#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
+#include "esphome/core/string_ref.h"
 
 #include <string>
 #include <vector>
@@ -21,13 +21,14 @@ namespace esphome::tflite_wake_word {
 /// One wake word, on top of the detector that runs its model.
 class WakeWordModel {
  public:
+  /// @param id, wake_word String literals from code generation; they are referenced, not copied.
   /// @param default_enabled The enabled state on first boot; later boots restore the saved state.
   /// @param internal_only Left out of get_wake_words(); its enabled state is not saved.
-  WakeWordModel(const std::string &id, tflite_audio::TFLiteAudio *detector, const std::string &wake_word,
-                bool default_enabled, bool internal_only);
+  WakeWordModel(const char *id, tflite_audio::TFLiteAudio *detector, const char *wake_word, bool default_enabled,
+                bool internal_only);
 
-  const std::string &get_id() const { return this->id_; }
-  const std::string &get_wake_word() const { return this->wake_word_; }
+  const StringRef &get_id() const { return this->id_; }
+  const StringRef &get_wake_word() const { return this->wake_word_; }
 
   /// Enable the model and save the state to flash. It listens while detection runs.
   void enable();
@@ -47,8 +48,8 @@ class WakeWordModel {
   friend class TFLiteWakeWord;
 
   tflite_audio::TFLiteAudio *detector_;
-  std::string id_;
-  std::string wake_word_;
+  StringRef id_;
+  StringRef wake_word_;
   ESPPreferenceObject pref_;
   bool enabled_;
   bool internal_only_;
@@ -70,7 +71,8 @@ class TFLiteWakeWord final : public Component {
 
   void set_stop_after_detection(bool stop_after_detection) { this->stop_after_detection_ = stop_after_detection; }
 
-  Trigger<std::string> *get_wake_word_detected_trigger() { return &this->wake_word_detected_trigger_; }
+  /// Sets the on_wake_word_detected automation
+  void set_on_wake_word_detected(void (*callback)(const std::string &)) { this->on_wake_word_detected_ = callback; }
 
   /// Code generation calls this once, before adding the models.
   void init_wake_word_models(size_t count) { this->wake_word_models_.init(count); }
@@ -85,7 +87,7 @@ class TFLiteWakeWord final : public Component {
   void sync_detectors_();
   void on_detection_(WakeWordModel *model);
 
-  Trigger<std::string> wake_word_detected_trigger_;
+  void (*on_wake_word_detected_)(const std::string &){nullptr};
   FixedVector<WakeWordModel *> wake_word_models_;
   tflite_audio::TFLiteAudio *vad_model_{nullptr};
   bool vad_listening_{false};

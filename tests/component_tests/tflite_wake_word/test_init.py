@@ -22,6 +22,7 @@ from esphome.components.tflite_wake_word import (
 import esphome.config_validation as cv
 from esphome.const import PlatformFramework
 from esphome.core import CORE
+from esphome.schema_extractors import SCHEMA_EXTRACT
 from tests.component_tests.types import SetCoreConfigCallable
 
 MANIFEST: dict[str, Any] = {
@@ -97,6 +98,27 @@ def config_dir(tmp_path: Path) -> Path:
 def _local_model(config_dir: Path) -> str:
     """A wake word model that validates without a download."""
     return str(config_dir / "models" / "hey_jarvis.json")
+
+
+def test_model_source_and_vad_validators_expose_their_schemas() -> None:
+    """The language schema dumper reads these, so editors can complete their options."""
+    assert (
+        tflite_wake_word.MODEL_SOURCE_SCHEMA(SCHEMA_EXTRACT)
+        is tflite_wake_word._TYPED_SOURCE_SCHEMA
+    )
+    assert tflite_wake_word._maybe_empty_vad_schema(SCHEMA_EXTRACT) is VAD_MODEL_SCHEMA
+
+
+def test_a_voice_activity_model_is_rejected_as_a_wake_word(
+    config_dir: Path, set_core_config: SetCoreConfigCallable
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    (config_dir / "models" / "hey_jarvis.json").write_text(
+        json.dumps({**MANIFEST, "wake_word": "vad"})
+    )
+
+    with pytest.raises(cv.Invalid, match="goes under vad"):
+        CONFIG_SCHEMA({"models": [_local_model(config_dir)]})
 
 
 def test_local_schema_registers_model_file(config_dir: Path) -> None:

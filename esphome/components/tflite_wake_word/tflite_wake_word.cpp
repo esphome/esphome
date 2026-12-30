@@ -8,7 +8,7 @@ namespace esphome::tflite_wake_word {
 
 ESPHOME_LOG_TAG(TAG, "tflite_wake_word");
 
-WakeWordModel::WakeWordModel(const std::string &id, tflite_audio::TFLiteAudio *detector, const std::string &wake_word,
+WakeWordModel::WakeWordModel(const char *id, tflite_audio::TFLiteAudio *detector, const char *wake_word,
                              bool default_enabled, bool internal_only)
     : detector_(detector), id_(id), wake_word_(wake_word), enabled_(default_enabled), internal_only_(internal_only) {
   // The same key as ESPHome's micro_wake_word, so a saved choice survives moving a model from it.
@@ -145,7 +145,8 @@ void TFLiteWakeWord::on_detection_(WakeWordModel *model) {
   // Before the automation, so that it can start detection again.
   if (this->stop_after_detection_)
     this->stop();
-  this->wake_word_detected_trigger_.trigger(model->get_wake_word());
+  if (this->on_wake_word_detected_ != nullptr)
+    this->on_wake_word_detected_(model->get_wake_word().str());
 }
 
 std::vector<WakeWordModel *> TFLiteWakeWord::get_wake_words() {
