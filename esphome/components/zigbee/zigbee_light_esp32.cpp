@@ -29,6 +29,7 @@ static uint8_t level_from_values(const light::LightColorValues &values) {
   }
   return brightness_to_level(brightness);
 }
+#endif
 
 static ezb_zcl_cluster_cmd_ctrl_t local_cmd_ctrl(uint8_t endpoint_id) {
   ezb_zcl_cluster_cmd_ctrl_t cmd_ctrl = {};
@@ -39,7 +40,6 @@ static ezb_zcl_cluster_cmd_ctrl_t local_cmd_ctrl(uint8_t endpoint_id) {
   cmd_ctrl.dis_default_rsp = true;
   return cmd_ctrl;
 }
-#endif
 
 void ZigbeeLight::on_light_remote_values_update() {
   if (this->light_state_->get_caller_id() == light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE) {
