@@ -64,11 +64,12 @@ static void warn_esp32c5_partition_table(const update::UpdateInfo &info) {
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
 // Interval/timeout IDs (uint32_t to avoid string comparison)
-constexpr uint32_t INITIAL_CHECK_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
 // Armed while a client's answer is awaited; without one the device downloads the manifest itself
-constexpr uint32_t CLIENT_CHECK_TIMEOUT_ID = 1;
+constexpr uint32_t CLIENT_CHECK_TIMEOUT_ID = 0;
 constexpr uint32_t INITIAL_CHECK_DELAY_MS = 60000;
+#else
+constexpr uint32_t INITIAL_CHECK_INTERVAL_ID = 0;
 #endif
 #endif
 
@@ -196,7 +197,7 @@ void Esp32HostedUpdate::setup() {
                       std::max(poll_deadline_interval(interval), INITIAL_CHECK_DELAY_MS));
   }
   if (interval > INITIAL_CHECK_DELAY_MS) {
-    this->set_timeout(INITIAL_CHECK_ID, INITIAL_CHECK_DELAY_MS, [this]() {
+    this->set_timeout(INITIAL_CHECK_DELAY_MS, [this]() {
       if (this->state_ == update::UPDATE_STATE_UNKNOWN)
         this->check();
     });
@@ -206,10 +207,10 @@ void Esp32HostedUpdate::setup() {
   // Only if update interval is > 1 minute to avoid redundant checks
   if (this->get_update_interval() > 60000) {
     this->initial_check_remaining_ = 6;
-    this->set_interval(INITIAL_CHECK_ID, 10000, [this]() {
+    this->set_interval(INITIAL_CHECK_INTERVAL_ID, 10000, [this]() {
       bool connected = network::is_connected();
       if (--this->initial_check_remaining_ == 0 || connected) {
-        this->cancel_interval(INITIAL_CHECK_ID);
+        this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
         if (connected) {
           this->check();
         }
@@ -265,7 +266,7 @@ bool Esp32HostedUpdate::wait_for_client_(uint32_t wait_ms) {
 
 bool Esp32HostedUpdate::ask_client_(uint8_t asked) {
   return this->wait_for_client_(
-      this->client_requester_.ask(this, this->source_url_, asked, false, ESP_HOSTED_VERSION_STR));
+      this->client_requester_.ask(this, this->source_url_, asked, /* want_summary= */ false, ESP_HOSTED_VERSION_STR));
 }
 
 void Esp32HostedUpdate::end_client_check_() {
@@ -274,14 +275,12 @@ void Esp32HostedUpdate::end_client_check_() {
 }
 
 void Esp32HostedUpdate::ask_next_client_() {
-  if (this->wait_for_client_(this->client_requester_.ask_next(this, this->source_url_, false, /* retry_only= */ false,
-                                                              ESP_HOSTED_VERSION_STR)))
+  if (this->wait_for_client_(this->client_requester_.ask_next(this, this->source_url_, /* want_summary= */ false,
+                                                              /* retry_only= */ false, ESP_HOSTED_VERSION_STR)))
     return;
-  if (network::is_connected()) {
+  this->end_client_check_();
+  if (network::is_connected())  // else the next check tries again
     this->fetch_manifest_();
-  } else {
-    this->end_client_check_();  // the network went away meanwhile; the next check tries again
-  }
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {

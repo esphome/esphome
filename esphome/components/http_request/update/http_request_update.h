@@ -156,7 +156,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #ifdef USE_OTA_DELTA
   bool running_sha256_read_{false};  // running_sha256_ holds the hash; set on the update task, so not a bit-field
 #endif
-  bool source_url_owned_ : 1 {false};  // source_url_ was copied by a run-time setter; sits in the padding above
+  bool source_url_owned_ : 1 {false};  // source_url_ was copied by a run-time setter
 #ifdef USE_UPDATE_CLIENT_CHECK
   // The pending check; client_check_requested_ is meaningful only while it is not idle
   ClientCheck client_check_ : 2 {ClientCheck::CLIENT_CHECK_IDLE};

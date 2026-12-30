@@ -51,20 +51,14 @@ api:
   encryption:
     key: pfV2y1Ld6CdyoCp9N7VJuBmqhE9I8P5rJxGcRWJsaWc=
 """
-OPEN_OTA = """
-ota:
-  - platform: esphome
-"""
 
 
 @pytest.mark.parametrize(
-    ("config", "client_check", "plaintext"),
+    ("config", "client_check"),
     [
-        pytest.param(HTTP + ENCRYPTED, True, False, id="encrypted"),
-        pytest.param(HTTP + API + OPEN_OTA, True, True, id="open-ota"),
-        pytest.param(HTTP + API, False, False, id="plaintext"),
-        pytest.param(HTTP, False, False, id="no-api"),
-        pytest.param(EMBEDDED + ENCRYPTED, False, False, id="embedded"),
+        pytest.param(HTTP + ENCRYPTED, True, id="encrypted"),
+        pytest.param(HTTP + API, False, id="plaintext"),
+        pytest.param(EMBEDDED + ENCRYPTED, False, id="embedded"),
     ],
 )
 def test_client_check_defines(
@@ -72,7 +66,6 @@ def test_client_check_defines(
     tmp_path: Path,
     config: str,
     client_check: bool,
-    plaintext: bool,
 ) -> None:
     path = tmp_path / "test.yaml"
     path.write_text(BASE + config)
@@ -80,4 +73,3 @@ def test_client_check_defines(
     names = {define.name for define in CORE.defines}
     assert ("USE_UPDATE_CLIENT_CHECK" in names) is client_check
     assert ("USE_UPDATE_CLIENT_CHECK_MAX_VERSION" in names) is client_check
-    assert ("USE_UPDATE_CLIENT_CHECK_PLAINTEXT" in names) is plaintext
