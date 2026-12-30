@@ -28,6 +28,8 @@ class M5Stack8AngleComponent final : public i2c::I2CDevice, public Component {
   int8_t read_switch();
 
  protected:
+  i2c::ErrorCode read_register_with_stop_(uint8_t a_register, uint8_t *data, size_t len);
+
   uint8_t fw_version_{0};
 #ifdef USE_M5STACK_8ANGLE_VIRTUAL_LIGHTS
   bool virtual_lights_enabled_{false};
