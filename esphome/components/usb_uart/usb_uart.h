@@ -297,6 +297,8 @@ class USBUartComponent : public usb_host::USBClient {
   EventPool<UsbDataChunk, USB_DATA_QUEUE_SIZE - 1> chunk_pool_;
 
  protected:
+  // True when the data of one more IN transfer is sure to get a chunk. Safe from any thread.
+  bool has_input_room_() const;
   // Issue one control transfer as part of the setup state machine. The completion
   // callback (USB-task context) records the result/IN data, marks the step done and
   // wakes the loop so run_config_machine_() advances on the loop thread. Call exactly

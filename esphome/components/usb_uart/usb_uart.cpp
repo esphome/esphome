@@ -188,8 +188,9 @@ void USBUartComponent::loop() {
 
   // Process USB data from the lock-free queue
   UsbDataChunk *chunk;
+  bool had_data = false;
   while ((chunk = this->usb_data_queue_.pop()) != nullptr) {
-    had_work = true;
+    had_data = true;
     auto *channel = chunk->channel;
 
 #ifdef USE_UART_DEBUGGER
@@ -216,6 +217,15 @@ void USBUartComponent::loop() {
     // in the same loop iteration they are delivered, avoiding an extra wakeup cycle.
     if (channel->rx_callback_.fn_ != nullptr) {
       channel->rx_callback_.call();
+    }
+  }
+
+  if (had_data) {
+    had_work = true;
+    // Restart any channel that start_input() left stopped because the queue was full. The queue is
+    // shared, so that may be a channel other than the ones just read. No-op for running channels.
+    for (auto *channel : this->channels_) {
+      this->start_input(channel);
     }
   }
 
@@ -248,8 +258,16 @@ void USBUartComponent::dump_config() {
                   YESNO(channel->debug_), YESNO(channel->dummy_receiver_));
   }
 }
+bool USBUartComponent::has_input_room_() const {
+  // Chunks that may be in use on top of the queued ones: one per channel for a transfer in flight
+  // (including the one about to be submitted), and one that loop() has popped but not yet released.
+  return this->usb_data_queue_.size() + this->channels_.size() + 1 <= USB_DATA_QUEUE_SIZE - 1;
+}
+
 void USBUartComponent::start_input(USBUartChannelBase *channel) {
-  if (!channel->initialised_.load())
+  // Without room for the data, leave the transfer unsubmitted: the device then holds its data (NAK)
+  // instead of it being dropped here. loop() restarts the input once it has drained the queue.
+  if (!channel->initialised_.load() || !this->has_input_room_())
     return;
   // THREAD CONTEXT: Called from both USB task and main loop threads
   // - USB task: Immediate restart after successful transfer for continuous data flow
@@ -282,7 +300,7 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
       // Allocate a chunk from the pool
       UsbDataChunk *chunk = this->chunk_pool_.allocate();
       if (chunk == nullptr) {
-        // No chunks available - queue is full or we're out of memory
+        // No chunks available - out of memory, as has_input_room_() reserved a slot for this transfer
         this->usb_data_queue_.increment_dropped_count();
         // Mark input as not started so we can retry
         channel->input_started_.store(false);
@@ -307,7 +325,7 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
     }
 
     // On success, restart input immediately from USB task for performance
-    // The lock-free queue will handle backpressure
+    // start_input() handles backpressure: it does not submit a transfer while the queue is full
     channel->input_started_.store(false);
     this->start_input(channel);
   };
