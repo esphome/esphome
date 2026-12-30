@@ -231,14 +231,17 @@ async def test_light_binary_drops_unsupported_values(
         assert len(warnings) == 1
         assert "transitions not supported" in warnings[0]
 
-        # A flash needs no brightness: on for a moment, then back off
-        output = waiter.expect(OUTPUT_PATTERN)
-        client.light_command(key=light.key, state=False)
-        assert await output_on(waiter, output) is False
+        # A flash needs no brightness: switched for a moment, then back
         start = len(waiter.lines)
-        flash_on = waiter.expect("BINARY_OUTPUT:YES")
-        flash_off = waiter.expect("BINARY_OUTPUT:NO")
-        client.light_command(key=light.key, state=True, flash_length=0.2)
-        await waiter.wait(flash_on, 5.0, "The flash did not switch the output on")
-        await waiter.wait(flash_off, 5.0, "The light did not go off after the flash")
+        for flash_state in (True, False):
+            output = waiter.expect(OUTPUT_PATTERN)
+            client.light_command(key=light.key, state=not flash_state)
+            assert await output_on(waiter, output) is not flash_state
+            flashed = waiter.expect(f"BINARY_OUTPUT:{'YES' if flash_state else 'NO'}")
+            restored = waiter.expect(f"BINARY_OUTPUT:{'NO' if flash_state else 'YES'}")
+            client.light_command(key=light.key, state=flash_state, flash_length=0.2)
+            await waiter.wait(flashed, 5.0, f"No flash to {flash_state}")
+            await waiter.wait(
+                restored, 5.0, f"No return from the flash to {flash_state}"
+            )
         assert not any("not supported" in line for line in waiter.lines[start:])
