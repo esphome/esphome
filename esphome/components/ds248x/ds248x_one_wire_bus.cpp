@@ -108,16 +108,20 @@ void DS248xOneWireBus::write64(uint64_t val) {
 // Failed reads return the idle bus level 0xFF. All-zero bytes would pass the Dallas CRC check (crc8 of zeros is 0).
 static constexpr uint8_t IDLE_BYTE = 0xFF;
 
-uint8_t DS248xOneWireBus::read8() {
+bool DS248xOneWireBus::read8_checked(uint8_t &value) {
   if (!this->ensure_channel_()) {
-    return IDLE_BYTE;
+    return false;
   }
-  uint8_t value = 0;
   if (!this->parent_->ow_read_byte(value)) {
     ESP_LOGE(TAG, "Failed to read byte on channel %d", this->channel_);
-    return IDLE_BYTE;
+    return false;
   }
-  return value;
+  return true;
+}
+
+uint8_t DS248xOneWireBus::read8() {
+  uint8_t value = 0;
+  return this->read8_checked(value) ? value : IDLE_BYTE;
 }
 
 uint64_t DS248xOneWireBus::read64() {

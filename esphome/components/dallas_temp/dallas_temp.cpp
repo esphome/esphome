@@ -16,6 +16,8 @@ ESPHOME_LOG_TAG(TAG, "dallas.temp.sensor");
 static constexpr uint32_t CONVERSION_TIMEOUT_ID = 0;
 static constexpr uint32_t CONVERSION_RETRY_ID = 1;
 static constexpr uint32_t CONVERSION_RETRY_MS = 50;
+// Longer than CONVERSION_RETRY_MS so waiting sensors get the bus before the same sensor reserves it again.
+static constexpr uint32_t STRONG_PULLUP_COOLDOWN_MS = CONVERSION_RETRY_MS + 10;
 
 // Copying the scratch pad to the EEPROM takes up to 10 ms, the sensor must not be disturbed meanwhile
 static constexpr uint32_t EEPROM_WRITE_MS = 20;
@@ -60,30 +62,32 @@ void DallasTemperatureSensor::dump_config() {
   }
   LOG_ONE_WIRE_DEVICE(this);
   ESP_LOGCONFIG(TAG, "  Resolution: %u bits", this->resolution_);
-  if (this->parasite_powered_ < 0) {
-    ESP_LOGCONFIG(TAG, "  Parasite powered: unknown");
-  } else {
+  if (this->parasite_powered_ >= 0) {
     ESP_LOGCONFIG(TAG, "  Parasite powered: %s", YESNO(this->parasite_powered_ != 0));
   }
   LOG_UPDATE_INTERVAL(this);
 }
 
-void DallasTemperatureSensor::schedule_retry_() {
+void DallasTemperatureSensor::schedule_retry_(uint32_t delay_ms) {
   this->retry_scheduled_ = true;
-  this->set_timeout(CONVERSION_RETRY_ID, CONVERSION_RETRY_MS, [this]() {
+  this->set_timeout(CONVERSION_RETRY_ID, delay_ms, [this]() {
     this->retry_scheduled_ = false;
     this->update();
   });
 }
 
 bool DallasTemperatureSensor::read_power_supply_(bool &parasite) {
-  // Read Power Supply: the sensor answers 0 in a read slot when it is parasite powered and 1 when it
-  // has an external supply. A failed transfer reads as 0xFF, so the caller asks again next cycle.
+  // Read Power Supply: the sensor answers 0 in the read slot when it is parasite powered and 1 when it
+  // has an external supply. Only bit 0 is the answer. A failed read returns false instead of looking
+  // like an external supply, so a transient bus error cannot skip the strong pull-up for a conversion.
   if (!this->bus_->select(this->address_)) {
     return false;
   }
   this->bus_->write8(DALLAS_COMMAND_READ_POWER_SUPPLY);
-  parasite = this->bus_->read8() == 0x00;
+  uint8_t answer;
+  if (!this->bus_->read8_checked(answer))
+    return false;
+  parasite = (answer & 0x01) == 0;
   return true;
 }
 
@@ -103,7 +107,9 @@ void DallasTemperatureSensor::finish_copy_() {
 void DallasTemperatureSensor::wait_for_copy_() {
   this->set_timeout(CONVERSION_TIMEOUT_ID, EEPROM_WRITE_MS, [this]() {
     this->finish_copy_();
-    this->start_conversion_();
+    // Run update() again so the power mode is queried after the wait before a conversion starts.
+    this->updating_ = false;
+    this->update();
   });
 }
 
@@ -172,9 +178,18 @@ void DallasTemperatureSensor::update() {
     return;
   if (this->bus_ == nullptr)
     return;
+  // A sensor that just converted with the strong pull-up lets waiting sensors take the bus first.
+  if (this->strong_pullup_ready_ms_ != 0) {
+    const uint32_t now = millis();
+    if (static_cast<int32_t>(now - this->strong_pullup_ready_ms_) < 0) {
+      this->schedule_retry_(this->strong_pullup_ready_ms_ - now);
+      return;
+    }
+    this->strong_pullup_ready_ms_ = 0;
+  }
   // Any 1-Wire traffic would cancel a strong pull-up conversion or EEPROM copy in progress; wait.
   if (this->bus_->is_reserved()) {
-    this->schedule_retry_();
+    this->schedule_retry_(CONVERSION_RETRY_MS);
     return;
   }
 
@@ -202,7 +217,8 @@ void DallasTemperatureSensor::update() {
     bool parasite = false;
     if (!this->read_power_supply_(parasite)) {
       this->status_set_warning(LOG_STR("bus reset failed"));
-      ESP_LOGW(TAG, "'%s': 1-Wire reset failed, not starting conversion", LOG_STR_ARG(this->get_log_name()));
+      ESP_LOGW(TAG, "'%s': 1-Wire power query failed, not starting conversion",
+               LOG_STR_ARG(this->get_log_name()));
       this->abort_update_();
       return;
     }
@@ -233,7 +249,7 @@ void DallasTemperatureSensor::start_conversion_() {
   if (need_spu && !this->bus_->try_reserve()) {
     // Another conversion or EEPROM copy is using the strong pull-up; try again shortly.
     this->updating_ = false;
-    this->schedule_retry_();
+    this->schedule_retry_(CONVERSION_RETRY_MS);
     return;
   }
 
@@ -259,7 +275,6 @@ void DallasTemperatureSensor::start_conversion_() {
   this->bus_->write8(DALLAS_COMMAND_START_CONVERSION);
   this->status_clear_warning();
 
-  this->readout_pending_ = true;
   this->set_timeout(CONVERSION_TIMEOUT_ID, this->millis_to_wait_for_conversion_(),
                     [this, need_spu]() { this->complete_conversion_(need_spu); });
 }
@@ -269,7 +284,7 @@ void DallasTemperatureSensor::complete_conversion_(bool need_strong_pullup) {
     // The next 1-Wire command ends the strong pull-up as well; switch it off explicitly first.
     if (!this->bus_->enable_strong_pullup(false)) {
       this->bus_->release_reservation();
-      this->readout_pending_ = false;
+      this->strong_pullup_ready_ms_ = millis() + STRONG_PULLUP_COOLDOWN_MS;
       this->updating_ = false;
       this->status_set_warning(LOG_STR("strong pull-up failed"));
       ESP_LOGW(TAG, "'%s': Failed to switch off the strong pull-up", LOG_STR_ARG(this->get_log_name()));
@@ -285,10 +300,10 @@ void DallasTemperatureSensor::complete_conversion_(bool need_strong_pullup) {
     return;
   }
 
-  this->readout_pending_ = false;
   const bool success = this->read_scratch_pad_();
   if (need_strong_pullup) {
     this->bus_->release_reservation();
+    this->strong_pullup_ready_ms_ = millis() + STRONG_PULLUP_COOLDOWN_MS;
   }
   this->updating_ = false;
   if (!success) {

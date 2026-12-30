@@ -45,8 +45,9 @@ static constexpr uint8_t DS248X_POINTER_CONFIG = 0xC3;
 
 // DS248x Configuration Bits
 static constexpr uint8_t DS248X_CONFIG_ACTIVE_PULLUP = 0x01;
-// Strong pull-up: after the next 1-Wire Write Byte the DS248x holds PCTLZ low (and keeps the internal
-// low-impedance pull-up on) until the next 1-Wire command or until SPU is written back to 0.
+// Strong pull-up: after the next 1-Wire Write Byte the DS248x keeps its low-impedance pull-up on
+// until the next 1-Wire command or until SPU is written back to 0. On the DS2482-100 and DS2482-101
+// (the parts with a PCTLZ pin) it also holds PCTLZ low to drive an external p-channel MOSFET.
 static constexpr uint8_t DS248X_CONFIG_STRONG_PULLUP = 0x04;
 
 /**

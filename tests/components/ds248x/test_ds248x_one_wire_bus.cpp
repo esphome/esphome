@@ -97,6 +97,8 @@ TEST_F(DS248xOneWireBusTest, ReadsReturnAllOnesWithoutTrafficDuringBackoff) {
 TEST_F(DS248xOneWireBusTest, Read8ReturnsIdleByteOnI2CFailure) {
   this->setup_hub();
   this->bus_.nack_byte_read = 0;
+  uint8_t value = 0;
+  EXPECT_FALSE(this->wire_.read8_checked(value));
   EXPECT_EQ(this->wire_.read8(), 0xFF);
 }
 
@@ -163,6 +165,27 @@ TEST_F(DS248xOneWireBusTest, StrongPullupKeepsActivePullupSetting) {
   EXPECT_EQ(this->bus_.config(), DS248X_CONFIG_ACTIVE_PULLUP | DS248X_CONFIG_STRONG_PULLUP);
   ASSERT_TRUE(this->wire_.enable_strong_pullup(false));
   EXPECT_EQ(this->bus_.config(), DS248X_CONFIG_ACTIVE_PULLUP);
+}
+
+TEST_F(DS248xOneWireBusTest, StrongPullupOffDetectsResetAndRecoversChannel) {
+  this->hub_.set_active_pullup(true);
+  this->setup_hub();
+  ASSERT_EQ(this->wire_.reset_int(), 0);
+  ASSERT_EQ(this->bus_.channel, 4);
+  ASSERT_TRUE(this->wire_.enable_strong_pullup(true));
+
+  // The chip resets during the conversion: RST is set and the channel is back at 0.
+  this->bus_.power_on_reset();
+  EXPECT_FALSE(this->wire_.enable_strong_pullup(false));
+  EXPECT_FALSE(this->hub_.is_recovery_pending());
+  EXPECT_EQ(this->bus_.config(), DS248X_CONFIG_ACTIVE_PULLUP);
+  EXPECT_EQ(this->wire_.reset_int(), 0);
+  EXPECT_EQ(this->bus_.channel, 4);
+
+  // The recovered chip still accepts the strong pull-up afterwards.
+  EXPECT_TRUE(this->wire_.enable_strong_pullup(true));
+  EXPECT_EQ(this->bus_.config(), DS248X_CONFIG_ACTIVE_PULLUP | DS248X_CONFIG_STRONG_PULLUP);
+  EXPECT_TRUE(this->wire_.enable_strong_pullup(false));
 }
 
 TEST_F(DS248xOneWireBusTest, ReservationIsSharedByAllChannelsOfTheHub) {

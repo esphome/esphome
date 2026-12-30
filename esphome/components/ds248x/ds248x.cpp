@@ -329,6 +329,15 @@ bool DS248xComponent::ow_read_byte(uint8_t &byte) {
 }
 
 bool DS248xComponent::ow_set_strong_pullup(bool enabled) {
+  // Write Configuration clears RST, so check it first. A reset during the conversion also lost the
+  // channel (and on DS2484 the port timing); recover instead of hiding it in the configuration write.
+  uint8_t status;
+  if (this->set_read_pointer_(DS248X_POINTER_STATUS) && this->read(&status, 1) == i2c::ERROR_OK &&
+      (status & DS248X_STATUS_RST)) {
+    ESP_LOGW(TAG, "Chip was reset unexpectedly, recovering before changing the strong pull-up");
+    this->recover_();
+    return false;
+  }
   if (this->write_config_(enabled ? DS248X_CONFIG_STRONG_PULLUP : 0))
     return true;
   if (enabled) {

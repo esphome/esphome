@@ -22,6 +22,13 @@ class OneWireBus {
   /// Read an 8 bit word from the bus.
   virtual uint8_t read8() = 0;
 
+  /// Read one byte, returning false when the bus could not deliver it. Buses that can tell a failed read
+  /// from an idle-high byte override this; the default keeps read8()'s behavior.
+  virtual bool read8_checked(uint8_t &value) {
+    value = this->read8();
+    return true;
+  }
+
   /// Read an 64-bit unsigned integer from the bus.
   virtual uint64_t read64() = 0;
 

@@ -63,11 +63,23 @@ class RecordingBus final : public one_wire::OneWireBus {
     this->expect_address_ = false;
     this->pads_.try_emplace(val, this->default_pad_);
   }
+  bool read8_checked(uint8_t &value) override {
+    if (this->last_command == 0xB4 && this->fail_power_read_once) {
+      this->fail_power_read_once = false;
+      return false;
+    }
+    value = this->read8();
+    return true;
+  }
   uint8_t read8() override {
-    if (this->last_command == 0xB4) {  // Read Power Supply: 0 = parasite, 1 = external supply
+    if (this->last_command == 0xB4) {  // Read Power Supply: bit 0 = 0 parasite, 1 external supply
+      if (this->report_external_once) {
+        this->report_external_once = false;
+        return 0xFF;
+      }
       const bool external = std::find(this->external_roms.begin(), this->external_roms.end(), this->last_address_) !=
                             this->external_roms.end();
-      return external ? 0xFF : 0x00;
+      return external ? 0xFF : 0xFE;
     }
     return this->pads_[this->last_address_][this->position_++ % 9];
   }
@@ -77,6 +89,8 @@ class RecordingBus final : public one_wire::OneWireBus {
   bool fail_strong_pullup{false};
   bool strong_pullup_active{false};
   bool fail_reset{false};
+  bool report_external_once{false};
+  bool fail_power_read_once{false};
   std::vector<uint64_t> external_roms;
   uint64_t last_address_{0};
   uint8_t last_command{0};
@@ -178,6 +192,7 @@ TEST_F(StrongPullup, ParasiteSensorsConvertOneAtATimeWithStrongPullup) {
 
   EXPECT_EQ(this->bus_.conversions, 2);
   EXPECT_EQ(this->bus_.conversions_with_pullup, 2);
+  EXPECT_EQ(this->bus_.resets_while_pullup, 0);
   EXPECT_FALSE(this->bus_.strong_pullup_active);
   EXPECT_FALSE(this->bus_.is_reserved());
   ASSERT_TRUE(this->sensor_a_.has_state());
@@ -339,6 +354,75 @@ TEST_F(StrongPullup, ParasiteCopyScratchpadDuringUpdateUsesStrongPullupAndConver
   EXPECT_FALSE(this->bus_.is_reserved());
   ASSERT_TRUE(this->sensor_a_.has_state());
   EXPECT_FLOAT_EQ(this->sensor_a_.state, 25.0f);
+}
+
+TEST_F(StrongPullup, FailedPowerReadPublishesNanAndDoesNotConvert) {
+  this->setup_sensor_(this->sensor_a_, ROM_A, 9);
+  this->bus_.fail_power_read_once = true;
+
+  this->sensor_a_.update();
+  ASSERT_TRUE(this->sensor_a_.has_state());
+  EXPECT_TRUE(std::isnan(this->sensor_a_.state));
+  EXPECT_TRUE(this->sensor_a_.status_has_warning());
+  EXPECT_EQ(this->bus_.conversions, 0);
+
+  // The error was not cached: the next update detects parasite power and uses the strong pull-up.
+  this->sensor_a_.update();
+  EXPECT_EQ(this->bus_.conversions, 1);
+  EXPECT_EQ(this->bus_.conversions_with_pullup, 1);
+  EXPECT_TRUE(this->bus_.strong_pullup_active);
+  this->wait_ms_(120);
+  EXPECT_FLOAT_EQ(this->sensor_a_.state, 25.0f);
+  EXPECT_FALSE(this->bus_.strong_pullup_active);
+  EXPECT_FALSE(this->bus_.is_reserved());
+}
+
+TEST_F(StrongPullup, FirstUpdateAfterSetupCopyQueriesPowerAgain) {
+  // The power query during setup reports external once, so the setup copy runs without strong pull-up.
+  this->bus_.report_external_once = true;
+  this->setup_sensor_(this->sensor_a_, ROM_A, 12);
+  EXPECT_EQ(this->bus_.eeprom_copies, 1);
+  EXPECT_EQ(this->bus_.eeprom_copies_with_pullup, 0);
+  EXPECT_FALSE(this->bus_.strong_pullup_active);
+
+  // The first update waits for the copy, then asks again and converts with the strong pull-up.
+  this->sensor_a_.update();
+  EXPECT_EQ(this->bus_.conversions, 0);
+  this->wait_ms_(25);
+  EXPECT_EQ(this->bus_.conversions, 1);
+  EXPECT_EQ(this->bus_.conversions_with_pullup, 1);
+  EXPECT_TRUE(this->bus_.strong_pullup_active);
+  EXPECT_TRUE(this->bus_.is_reserved());
+
+  this->wait_ms_(800);
+  EXPECT_EQ(this->bus_.resets_while_pullup, 0);
+  EXPECT_FALSE(this->bus_.strong_pullup_active);
+  EXPECT_FALSE(this->bus_.is_reserved());
+  ASSERT_TRUE(this->sensor_a_.has_state());
+  EXPECT_FLOAT_EQ(this->sensor_a_.state, 25.0f);
+}
+
+TEST_F(StrongPullup, ParasiteSensorWithOnValueUpdateDoesNotStarveOthers) {
+  this->setup_sensor_(this->sensor_a_, ROM_A, 9);
+  this->setup_sensor_(this->sensor_b_, ROM_B, 9);
+  int a_publications = 0;
+  int b_publications = 0;
+  this->sensor_a_.add_on_state_callback([&](float) {
+    a_publications++;
+    this->sensor_a_.update();
+  });
+  this->sensor_b_.add_on_state_callback([&](float) { b_publications++; });
+
+  this->sensor_a_.update();
+  // B polls every 20 ms, and A asks for a new conversion as soon as its value arrives.
+  for (int i = 0; i < 100; i++) {
+    this->sensor_b_.update();
+    this->wait_ms_(20);
+  }
+
+  EXPECT_GE(a_publications, 5);
+  EXPECT_GE(b_publications, 5);
+  EXPECT_EQ(this->bus_.resets_while_pullup, 0);
 }
 
 }  // namespace esphome::dallas_temp::testing

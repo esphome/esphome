@@ -32,8 +32,10 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   /// -1: not queried yet, 0: external supply, 1: parasite powered
   int8_t parasite_powered_{-1};
   bool retry_scheduled_ : 1 {false};
-  bool readout_pending_ : 1 {false};
   bool copy_spu_active_ : 1 {false};  ///< Strong pull-up and bus reservation are held for Copy Scratchpad
+  /// After a conversion with the strong pull-up, give waiting sensors time to take the bus before this sensor
+  /// reserves it again. Zero when no cooldown is pending.
+  uint32_t strong_pullup_ready_ms_{0};
   uint8_t scratch_pad_[9] = {0};
 
   /// Get the number of milliseconds we have to wait for the conversion phase.
@@ -47,7 +49,7 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   /// Ask the sensor whether it is parasite powered (Read Power Supply, 0xB4). Returns false when the bus reset fails.
   bool read_power_supply_(bool &parasite);
   /// Try this update again shortly (the bus was reserved by another conversion or EEPROM copy).
-  void schedule_retry_();
+  void schedule_retry_(uint32_t delay_ms);
   /// Publish NAN for an update that cannot start. The flag is cleared after, so an automation cannot recurse.
   void abort_update_();
   void start_conversion_();
@@ -55,7 +57,7 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   bool store_resolution_();
   /// Finish the EEPROM copy: switch off the strong pull-up used for it and release the reservation.
   void finish_copy_();
-  /// Wait for the EEPROM copy to finish without touching the bus, then start the conversion.
+  /// Wait for the EEPROM copy to finish without touching the bus, then run update() again.
   void wait_for_copy_();
   /// Read the scratch pad once the conversion is done; waits while another sensor holds the bus.
   void complete_conversion_(bool need_strong_pullup);
