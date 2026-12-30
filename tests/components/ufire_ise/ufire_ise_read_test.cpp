@@ -68,7 +68,7 @@ class UFireISEReadTest : public ::testing::Test {
 
   // update() starts both measurements and reads them from a 1500 ms timeout; run the scheduler
   // until that timeout has fired.
-  void run_update() {
+  void run_update_() {
     this->ise_.update();
     for (int i = 0; i < 40; i++) {
       delay(50);  // NOLINT
@@ -85,7 +85,7 @@ class UFireISEReadTest : public ::testing::Test {
 }  // namespace
 
 TEST_F(UFireISEReadTest, ValuesArePublished) {
-  this->run_update();
+  this->run_update_();
   EXPECT_FLOAT_EQ(this->temperature_.state, 25.0f);
   EXPECT_NEAR(this->ph_.state, 8.0f, 0.001f);
   EXPECT_FALSE(this->ise_.status_has_warning());
@@ -94,7 +94,7 @@ TEST_F(UFireISEReadTest, ValuesArePublished) {
 // A failed read must not publish the buffer, and must raise the warning.
 TEST_F(UFireISEReadTest, FailedReadIsNotPublished) {
   this->bus_.fail = true;
-  this->run_update();
+  this->run_update_();
   EXPECT_FALSE(this->temperature_.has_state());
   EXPECT_FALSE(this->ph_.has_state());
   EXPECT_TRUE(this->ise_.status_has_warning());
@@ -102,10 +102,10 @@ TEST_F(UFireISEReadTest, FailedReadIsNotPublished) {
 
 TEST_F(UFireISEReadTest, WarningClearsOnceReadsWorkAgain) {
   this->bus_.fail = true;
-  this->run_update();
+  this->run_update_();
   EXPECT_TRUE(this->ise_.status_has_warning());
   this->bus_.fail = false;
-  this->run_update();
+  this->run_update_();
   EXPECT_FLOAT_EQ(this->temperature_.state, 25.0f);
   EXPECT_NEAR(this->ph_.state, 8.0f, 0.001f);
   EXPECT_FALSE(this->ise_.status_has_warning());
