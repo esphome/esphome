@@ -1,7 +1,11 @@
-"""Build what the state machine test needs: the media player that plays the responses."""
+"""Build what the state machine test needs: the media player that plays the responses and the wake word header."""
 
 from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    manifest.dependencies = [*manifest.dependencies, "media_player"]
+    manifest.dependencies = [
+        *manifest.dependencies,
+        "media_player",
+        "micro_wake_word",
+    ]

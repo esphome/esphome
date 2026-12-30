@@ -37,6 +37,7 @@ CONF_ON_TTS_STREAM_END = "on_tts_stream_end"
 CONF_ON_WAKE_WORD_DETECTED = "on_wake_word_detected"
 CONF_ON_WAKE_WORD_REJECTED = "on_wake_word_rejected"
 
+CONF_KEEP_WAKE_WORD = "keep_wake_word"
 CONF_SILENCE_DETECTION = "silence_detection"
 CONF_USE_WAKE_WORD = "use_wake_word"
 CONF_VAD_THRESHOLD = "vad_threshold"
@@ -358,8 +359,13 @@ automation.register_apply_action(
 )
 automation.register_apply_action(
     "voice_assistant.stop",
-    VOICE_ASSISTANT_ACTION_SCHEMA,
-    automation.ApplyCall("request_stop()"),
+    VOICE_ASSISTANT_ACTION_SCHEMA.extend(
+        {cv.Optional(CONF_KEEP_WAKE_WORD, default=False): cv.templatable(cv.boolean)}
+    ),
+    automation.ApplyCall(
+        "request_stop({})",
+        ((CONF_KEEP_WAKE_WORD, cg.bool_, lambda _, keep: "true" if keep else ""),),
+    ),
 )
 
 

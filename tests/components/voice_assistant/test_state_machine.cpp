@@ -71,6 +71,11 @@ struct VoiceAssistantRequest {
   uint32_t flags{0};
   VoiceAssistantAudioSettings audio_settings{};
   StringRef wake_word_phrase{};
+  StringRef wake_word_id{};
+  uint32_t wake_word_audio_bytes{0};
+  float wake_word_probability{0.0f};
+  float wake_word_probability_cutoff{0.0f};
+  uint32_t wake_word_audio_bytes2{0};
 };
 struct VoiceAssistantEventData {
   StringRef name{};
@@ -109,11 +114,11 @@ struct VoiceAssistantAnnounceFinished {
 class VoiceAssistantTestConnection {
  public:
   bool send_message(const VoiceAssistantRequest &msg) {
-    this->requests.push_back({msg.start, msg.flags});
+    this->requests.push_back({msg.start, msg.flags, msg.wake_word_id.str(), msg.wake_word_audio_bytes});
     return true;
   }
   bool send_message(const VoiceAssistantAudio &msg) {
-    this->audio_bytes += msg.data_len;
+    this->audio.insert(this->audio.end(), msg.data, msg.data + msg.data_len);
     return true;
   }
   bool send_message(const VoiceAssistantAnnounceFinished &msg) {
@@ -126,9 +131,11 @@ class VoiceAssistantTestConnection {
   struct Request {
     bool start;
     uint32_t flags;
+    std::string wake_word_id;
+    uint32_t wake_word_audio_bytes;
   };
   std::vector<Request> requests;
-  size_t audio_bytes{0};
+  std::vector<uint8_t> audio;
   int announcements_finished{0};
 };
 
@@ -165,6 +172,8 @@ class VoiceAssistantTestRingBuffer {
     this->bytes.insert(this->bytes.end(), bytes, bytes + len);
     return len;
   }
+
+  size_t available() const { return this->bytes.size(); }
 
   std::vector<uint8_t> bytes;
 };
@@ -203,7 +212,48 @@ class VoiceAssistantTestAudioSource {
 
 }  // namespace esphome::audio
 
+// The real header is empty on the host
+namespace esphome::micro_wake_word {
+
+struct DetectionEvent {
+  const std::string *id;
+  uint8_t average_probability;
+  uint8_t probability_cutoff;
+};
+
+class WakeWordModel {
+ public:
+  void enable() {}
+  void disable() {}
+  bool is_enabled() const { return true; }
+  const std::string &get_id() const { return this->id_; }
+  const std::string &get_wake_word() const { return this->id_; }
+  const std::vector<std::string> &get_trained_languages() const { return this->languages_; }
+
+ protected:
+  std::string id_;
+  std::vector<std::string> languages_;
+};
+
+class MicroWakeWord {
+ public:
+  template<typename F> void add_on_wake_word_detected_callback(F &&callback) {
+    this->callback_ = std::forward<F>(callback);
+  }
+  bool is_running() const { return true; }
+  std::vector<WakeWordModel *> get_wake_words() { return {}; }
+
+  void detect(const std::string &id) { this->callback_(DetectionEvent{&id, 204, 102}); }
+
+ protected:
+  std::function<void(const DetectionEvent &)> callback_;
+};
+
+}  // namespace esphome::micro_wake_word
+
+#define USE_MICRO_WAKE_WORD
 #define USE_VOICE_ASSISTANT
+#define USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
 #define USE_VOICE_ASSISTANT_EVENT_CALLBACK
 #define USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
 #ifndef USE_MEDIA_PLAYER
@@ -228,6 +278,7 @@ using media_player::MediaPlayerState;
 
 // Short, so that a test can wait for it.
 static constexpr uint32_t PLAYBACK_START_TIMEOUT_MS = 20;
+static constexpr uint32_t WAKE_WORD_AUDIO_MS = 1500;
 
 /// A media player that records what it is asked to play; the test decides when it reports a state.
 class FakeMediaPlayer : public media_player::MediaPlayer {
@@ -253,6 +304,8 @@ class VoiceAssistantStateMachine : public ::testing::Test {
   void SetUp() override {
     this->va_.set_microphone_source(&this->mic_);
     this->va_.set_media_player(&this->player_);
+    this->va_.set_micro_wake_word(&this->wake_word_);
+    this->va_.set_wake_word_audio(WAKE_WORD_AUDIO_MS, 2000);
     this->va_.set_use_wake_word(true);
     this->va_.set_noise_suppression_level(0);
     this->va_.set_auto_gain(0);
@@ -388,15 +441,16 @@ class VoiceAssistantStateMachine : public ::testing::Test {
   /// Whether microphone audio captured now reaches Home Assistant.
   bool streams_microphone() { return this->streams_microphone(this->connection_); }
   bool streams_microphone(const api::VoiceAssistantTestConnection &connection) {
-    const size_t before = connection.audio_bytes;
+    const size_t before = connection.audio.size();
     this->mic_.capture(std::vector<uint8_t>(64, 1));
     this->run_loop();
-    return connection.audio_bytes > before;
+    return connection.audio.size() > before;
   }
 
   api::VoiceAssistantTestConnection connection_;
   microphone::VoiceAssistantTestMicrophoneSource mic_;
   FakeMediaPlayer player_;
+  micro_wake_word::MicroWakeWord wake_word_;
   VoiceAssistant va_;
   std::vector<TriggerEvent> events_;
   std::vector<TriggerEvent> text_events_;
@@ -900,6 +954,69 @@ TEST_F(VoiceAssistantStateMachine, RepeatedSubscriptionKeepsTheRun) {
   EXPECT_TRUE(this->va_.is_running());
   EXPECT_TRUE(this->streams_microphone());
   EXPECT_EQ(this->va_.get_api_connection(), &this->connection_);
+}
+
+/// Home Assistant verifies wake words, and one interrupts a response.
+class WakeWordDuringResponse : public VoiceAssistantStateMachine {
+ protected:
+  void SetUp() override {
+    VoiceAssistantStateMachine::SetUp();
+    this->va_.client_subscription(&this->connection_, false);
+    this->va_.client_subscription(&this->connection_, true, api::enums::VOICE_ASSISTANT_SUBSCRIBE_WAKE_WORD_AUDIO);
+    this->run_loop();
+    this->start_pipeline();
+    this->respond(false);
+    this->start_playback();
+    this->connection_.audio.clear();
+
+    this->speak(WAKE_WORD, WAKE_WORD_AUDIO_MS);
+    this->wake_word_.detect("okay_nabu");
+  }
+  /// The microphone captures 16 kHz, 16-bit audio in which every byte is value.
+  void speak(uint8_t value, uint32_t duration_ms) {
+    this->mic_.capture(std::vector<uint8_t>(duration_ms * BYTES_PER_MS, value));
+  }
+  /// The user says the start of the command while the response stops, then the next pipeline starts.
+  void stop_and_start(bool keep_wake_word, uint32_t stop_duration_ms) {
+    this->va_.request_stop(keep_wake_word);
+    this->run_loop();
+    delay(stop_duration_ms);
+    this->speak(COMMAND, stop_duration_ms);
+    this->finish_playback();
+    ASSERT_FALSE(this->va_.is_running());
+    this->va_.request_start(false, true);
+    this->run_loop();
+    ASSERT_EQ(this->pipelines(), 2);
+  }
+
+  static constexpr size_t BYTES_PER_MS = 32;
+  static constexpr uint8_t WAKE_WORD = 1;
+  static constexpr uint8_t COMMAND = 2;
+};
+
+TEST_F(WakeWordDuringResponse, StopThatKeepsTheWakeWordSendsItWithTheCommand) {
+  this->stop_and_start(true, 500);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "okay_nabu");
+  EXPECT_GT(this->connection_.requests.back().wake_word_audio_bytes, 0);
+
+  // The command goes on after the pipeline started
+  this->speak(COMMAND, 100);
+  this->run_loop();
+  std::vector<uint8_t> expected(WAKE_WORD_AUDIO_MS * BYTES_PER_MS, WAKE_WORD);
+  expected.insert(expected.end(), 600 * BYTES_PER_MS, COMMAND);
+  EXPECT_TRUE(this->connection_.audio == expected);
+}
+
+TEST_F(WakeWordDuringResponse, StopClearsTheWakeWord) {
+  this->stop_and_start(false, 500);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "");
+  EXPECT_TRUE(this->connection_.audio.empty());
+}
+
+TEST_F(WakeWordDuringResponse, StopThatTakesTooLongDropsTheWakeWord) {
+  this->stop_and_start(true, WAKE_WORD_DETECTION_MAX_AGE_MS + 1);
+  EXPECT_EQ(this->connection_.requests.back().wake_word_id, "");
+  EXPECT_TRUE(this->connection_.audio.empty());
 }
 
 }  // namespace esphome::voice_assistant::testing

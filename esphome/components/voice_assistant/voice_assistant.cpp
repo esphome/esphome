@@ -968,12 +968,14 @@ void VoiceAssistant::request_start(bool continuous, bool silence_detection) {
   }
 }
 
-void VoiceAssistant::request_stop() {
+void VoiceAssistant::request_stop(bool keep_wake_word) {
   this->continuous_ = false;
   this->continue_conversation_ = false;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
   this->start_with_detection_ = false;
-  this->detection_.detected_at = 0;
+  if (!keep_wake_word) {
+    this->detection_.detected_at = 0;
+  }
   this->clear_wake_word_verdict_();
 #endif
 

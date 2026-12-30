@@ -210,7 +210,9 @@ class VoiceAssistant final : public Component {
   }
 
   void request_start(bool continuous, bool silence_detection);
-  void request_stop();
+  /// With keep_wake_word, a start within a second of the detection still sends the wake word audio and the command that
+  /// follows it, so a wake word can interrupt a response.
+  void request_stop(bool keep_wake_word = false);
 
   void on_event(const api::VoiceAssistantEventResponse &msg);
   void on_audio(const api::VoiceAssistantAudio &msg);
