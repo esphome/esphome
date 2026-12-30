@@ -9,8 +9,9 @@
 namespace esphome::zigbee {
 
 static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
-// Zigbee writes that arrive this soon after a local write are taken as late events of its stop commands
-static constexpr uint32_t LOCAL_WRITE_HOLD_MS = 100;
+// Zigbee writes this soon after the light stopped a timed off are taken as late events of its own off or on,
+// which come more than once and up to tens of ms later; each gets the light's state written again
+static constexpr uint32_t TIMER_STOP_HOLD_MS = 400;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 #ifdef USE_LIGHT_BRIGHTNESS
@@ -208,7 +209,7 @@ void ZigbeeLight::make_call_() {
 }
 
 bool ZigbeeLight::blocked_() {
-  if (!this->block_zigbee_ && App.get_loop_component_start_time() - this->last_write_ms_ >= LOCAL_WRITE_HOLD_MS) {
+  if (!this->block_zigbee_ && App.get_loop_component_start_time() - this->timer_stop_ms_ >= TIMER_STOP_HOLD_MS) {
     return false;
   }
   // write the local state again over the Zigbee value
@@ -380,6 +381,7 @@ void ZigbeeLight::set_attr_internal() {
     cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
     ezb_err_t ret = on_time > 0 ? ezb_zcl_on_off_off_cmd_req(&cmd_req) : ezb_zcl_on_off_on_cmd_req(&cmd_req);
     esp_zigbee_lock_release();
+    this->timer_stop_ms_ = App.get_loop_component_start_time();
     if (ret != EZB_ERR_NONE) {
       ESP_LOGW(TAG, "Could not send %s command: Error %u", on_time > 0 ? LOG_STR_LITERAL("off") : LOG_STR_LITERAL("on"),
                ret);
@@ -440,7 +442,6 @@ void ZigbeeLight::set_attr_internal() {
   // cleared before report_() so it can disable the loop
   // when the report has to wait for join
   this->set_attr_requested_ = false;
-  this->last_write_ms_ = App.get_loop_component_start_time();
   if (this->force_report_) {
     this->report_internal(true);
   }
