@@ -204,8 +204,9 @@ void SdMmc::init_card_() {
   const esp_err_t err = sdmmc_card_init(&host, &this->card_);
   if (err != ESP_OK || this->card_.csd.sector_size != SECTOR_SIZE) {
     // The card is tried again on each check; only its first failure is a warning
-    if (!this->init_warned_)
+    if (!this->init_warned_) {
       ESP_LOGW(TAG, "Card set up failed: %s", esp_err_to_name(err));
+    }
     this->init_warned_ = true;
     this->power_off_();
     return;

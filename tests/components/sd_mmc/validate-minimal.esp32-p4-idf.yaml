@@ -1,0 +1,4 @@
+storage:
+  - platform: sd_mmc
+    id: sd_mmc_card
+    bus_width: 1
