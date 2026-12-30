@@ -75,8 +75,11 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   bool current_ap = current_mode & 0b10;
   bool target_sta = sta.value_or(current_sta);
   bool target_ap = ap.value_or(current_ap);
-  if (current_sta == target_sta && current_ap == target_ap)
+  if (current_sta == target_sta && current_ap == target_ap) {
+    if (ap.has_value())
+      this->ap_started_ = *ap;
     return true;
+  }
 
   if (target_sta && !current_sta) {
     ESP_LOGV(TAG, "Enabling STA");
@@ -112,7 +115,9 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     return false;
   }
 
-  this->ap_started_ = target_ap;
+  // Only what the caller asked: ESP-NOW's hidden soft-AP can hold the AP bit without being Wi-Fi's AP
+  if (ap.has_value())
+    this->ap_started_ = *ap;
 
   return ret;
 }
