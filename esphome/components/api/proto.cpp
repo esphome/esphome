@@ -57,65 +57,29 @@ ProtoVarIntResult ProtoVarInt::parse_wide(const uint8_t *buffer, uint32_t len, u
 }
 #endif
 
-uint32_t ProtoDecodableMessage::count_repeated_field(const uint8_t *buffer, size_t length, uint32_t target_field_id) {
-  uint32_t count = 0;
-  const uint8_t *ptr = buffer;
-  const uint8_t *end = buffer + length;
+namespace {
+struct RepeatedFieldCounts {
+  const uint16_t *tags;
+  uint32_t *counts;
+  uint8_t num_fields;
+};
 
-  while (ptr < end) {
-    // Parse field header (tag) - ptr < end guarantees len >= 1
-    auto res = ProtoVarInt::parse_non_empty(ptr, end - ptr);
-    if (!res.has_value()) {
-      break;  // Invalid data, stop counting
-    }
-
-    uint32_t tag = static_cast<uint32_t>(res.value);
-    uint32_t field_type = tag & WIRE_TYPE_MASK;
-    uint32_t field_id = tag >> 3;
-    ptr += res.consumed;
-
-    // Count if this is the target field
-    if (field_id == target_field_id) {
-      count++;
-    }
-
-    // Skip field data based on wire type
-    switch (field_type) {
-      case WIRE_TYPE_VARINT: {  // VarInt - parse and skip
-        res = ProtoVarInt::parse(ptr, end - ptr);
-        if (!res.has_value()) {
-          return count;  // Invalid data, return what we have
-        }
-        ptr += res.consumed;
-        break;
-      }
-      case WIRE_TYPE_LENGTH_DELIMITED: {  // Length-delimited - parse length and skip data
-        res = ProtoVarInt::parse(ptr, end - ptr);
-        if (!res.has_value()) {
-          return count;
-        }
-        uint32_t field_length = static_cast<uint32_t>(res.value);
-        ptr += res.consumed;
-        if (field_length > static_cast<size_t>(end - ptr)) {
-          return count;  // Out of bounds
-        }
-        ptr += field_length;
-        break;
-      }
-      case WIRE_TYPE_FIXED32: {  // 32-bit - skip 4 bytes
-        if (end - ptr < 4) {
-          return count;
-        }
-        ptr += 4;
-        break;
-      }
-      default:
-        // Unknown wire type, can't continue
-        return count;
+void count_field(void *self, uint32_t tag, const uint8_t * /*data*/, proto_varint_value_t /*scalar*/) {
+  const auto &state = *static_cast<const RepeatedFieldCounts *>(self);
+  for (uint8_t i = 0; i < state.num_fields; i++) {
+    if (progmem_read_uint16(&state.tags[i]) == tag) {
+      state.counts[i]++;
+      return;
     }
   }
+}
+}  // namespace
 
-  return count;
+void ProtoDecodableMessage::count_repeated_fields(const uint8_t *buffer, size_t length, const uint16_t *tags,
+                                                  uint32_t *counts, uint8_t num_fields) {
+  memset(counts, 0, num_fields * sizeof(uint32_t));
+  RepeatedFieldCounts state{tags, counts, num_fields};
+  decode_fields(&state, buffer, length, &count_field);
 }
 
 // Single-pass encode for repeated submessage elements (non-template core).

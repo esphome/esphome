@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+import re
 
 
 def test_state_triggers_share_one_callback(
@@ -22,13 +23,21 @@ def test_state_triggers_share_one_callback(
         "::door->current_operation == cover::COVER_OPERATION_OPENING",
         "::door->current_operation == cover::COVER_OPERATION_IDLE",
     ]
-    keys = ["on_opened", "on_closed", "on_closing", "on_opening", "on_idle"]
-    for key, check in zip(keys, checks, strict=True):
-        assert f"static bool door_{key}_0_last;" in body
+    # Each state watches its own value, with its own last, was and now, stored before its edge test
+    suffixes = set()
+    for check in checks:
+        match = re.search(rf"bool door_now(\w*) = \({re.escape(check)}\);", body)
+        assert match is not None, check
+        n = match.group(1)
+        suffixes.add(n)
+        assert f"static bool door_last{n};" in body
+        assert f"bool door_was{n} = door_last{n};" in body
+        assert f"door_last{n} = door_now{n};" in body
         assert (
-            f"if (esphome::internal::change_trigger::entered(door_{key}_0_last, ({check})))"
+            f"if (((door_last{n} == door_now{n}) && (door_now{n} && (!door_was{n}))))"
             in body
         )
+    assert len(suffixes) == len(checks)
     positions = [body.index(f"({check})") for check in checks]
     assert positions == sorted(positions)
     assert "Trigger" not in main_cpp
