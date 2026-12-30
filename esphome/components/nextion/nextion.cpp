@@ -234,6 +234,10 @@ void Nextion::clear_waveform_queue_() {
   for (auto *entry : this->waveform_queue_)
     this->release_queue_entry_(entry);
   this->waveform_queue_.clear();
+#ifdef USE_NEXTION_COMMAND_SPACING
+  // Nor will a 0xFD come for values sent before
+  this->connection_state_.waveform_done_pending_ = false;
+#endif  // USE_NEXTION_COMMAND_SPACING
 }
 #endif  // USE_NEXTION_WAVEFORM
 

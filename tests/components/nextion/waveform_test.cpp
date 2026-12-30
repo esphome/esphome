@@ -120,6 +120,22 @@ TEST_F(NextionWaveform, NextAddtGoesOutWithoutTransferDoneAfter1s) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,1,1"}));
 }
 
+// After a display restart no 0xFD comes for the values sent before it, so the next addt does not wait for one
+TEST_F(NextionWaveform, AddtAfterRestartDoesNotWaitForTransferDone) {
+  this->queue_two_addts_();
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+
+  this->uart_.send_from_display(std::string(3, '\0'));
+  this->uart_.send_display_ready();
+  this->loop_at_(2100);
+  this->uart_.commands.clear();
+  this->waveform_.add_value(30);
+  this->loop_at_(2200);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+}
+
 // A touch event read in the same pass as the 0xFE came in before the values went out, so it is not taken as their 0xFD
 TEST_F(NextionWaveform, TouchAfterReadyIsNotTransferDone) {
   this->queue_two_addts_();
