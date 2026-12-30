@@ -40,9 +40,13 @@ SECTION = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 # Notes for debuggers and tools, and the code, which is compared as instructions
-NOT_DATA = (".text", ".literal", ".debug", ".xt", ".comment", ".riscv.attributes")
-# The place and bytes of an instruction, the place of a constant, and the address of a target whose name follows
-PLACE = re.compile(r"^ *\w+:\t(?:[\da-f ]+\t(?=\S))?|^\t+\w+: (?=R_)|\b[\da-f]+ (?=<)")
+NOT_DATA = (".text", ".debug", ".xt", ".comment", ".riscv.attributes")
+# The place and bytes of an instruction, the place of a constant, and the address of a target whose name follows.
+# A pointer in the code keeps its place, which decides who loads it.
+PLACE = re.compile(
+    r"^ *\w+:\t(?:[\da-f ]+\t(?=\S))?|^\t+\w+: (?=R_(?!XTENSA_32\b))|\b[\da-f]+ (?=<)"
+)
+POINTER_PLACE = re.compile(r"^\w+: (?=R_)")
 # What objdump makes of an address that the linker has not filled in yet
 COMMENT = re.compile(r" # <.*| \(<.*")
 LABEL = re.compile(r"\.L\d+")
@@ -87,11 +91,13 @@ def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
     # It makes the table in RAM with the same few lines for each setting, before the driver is pointed at the flash.
     # A new setting is no change here.
     init = f".text.{INIT}"
-    sections[init] = sorted({NUMBER.sub("N", line) for line in sections[init]})
+    sections[init] = sorted(
+        {NUMBER.sub("N", POINTER_PLACE.sub("", line)) for line in sections[init]}
+    )
     for title, text in (("data", dump("-s")), ("pointers", pointers)):
         for name, lines in read_sections(text).items():
-            # The names of the settings are part of the table
-            if not name.startswith((*NOT_DATA, f".rodata.{INIT}.")):
+            # The names of the settings and the constants of its function are part of the table
+            if not name.startswith((*NOT_DATA, f".rodata.{INIT}.", f".literal.{INIT}")):
                 sections[f"{name} ({title})"] = lines
     return sections
 

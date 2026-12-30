@@ -56,6 +56,9 @@ def dump(
     limits: str = "58000000",
     names: str = "6f706d6f",
     callback: str = "wifi_nvs_check",
+    pool: str = "44040000",
+    pool_pointer: str = "wifi_nvs_commit",
+    init_pool: str = "51040000",
     other_callback: str = "wifi_start",
     extra: str = "",
     **changed: str,
@@ -76,8 +79,14 @@ def dump(
             f" 0000 {names}",
             "Contents of section .rodata.wifi_nvs_set:",
             f" 0000 {limits}",
+            "Contents of section .literal.wifi_nvs_set:",
+            f" 0000 {pool} 00000000",
+            "Contents of section .literal.wifi_nvs_cfg_init:",
+            f" 0000 {init_pool}",
             "RELOCATION RECORDS FOR [.data.g_wifi_nvs]:",
             f"00000000 R_32  {callback}",
+            "RELOCATION RECORDS FOR [.literal.wifi_nvs_set]:",
+            f"00000004 R_XTENSA_32  {pool_pointer}",
             section("wifi_nvs_cfg_init", ins(code["count"]), ins(code["init"])),
             section(
                 "wifi_nvs_load",
@@ -206,6 +215,13 @@ def test_compare(new: dict[str, str | tuple[str, str]], changed: str) -> None:
             "+0120313c",
             id="literal-value",
         ),
+        pytest.param({"pool": "45040000"}, "+ 0000 45040000 00000000", id="pool-value"),
+        pytest.param(
+            {"pool_pointer": "wifi_nvs_write"},
+            "+00000004 R_XTENSA_32  wifi_nvs_write",
+            id="pool-pointer",
+        ),
+        pytest.param({"init_pool": "7d040000"}, "", id="init-pool"),
         pytest.param(
             {"jump": "beq\ta10, a11, 20 <wifi_nvs_set+0x20>"},
             "+beq\ta10, a11, <wifi_nvs_set+0x20>",
@@ -222,6 +238,23 @@ def test_compare_xtensa(new: dict[str, str], changed: str) -> None:
     """The same for the other instruction set, which has no labels in the code."""
     changes = check.compare(read(dump(XTENSA)), read(dump(XTENSA, **new)))
     assert (changed in changes) if changed else not changes
+
+
+@pytest.mark.parametrize(
+    ("function", "changed"), [("wifi_nvs_set", True), ("wifi_nvs_cfg_init", False)]
+)
+def test_pointer_moved_between_the_instructions(function: str, changed: bool) -> None:
+    """A pointer that moves is loaded by other code; the function that makes the table may do that."""
+    old, new = (
+        read(
+            dump(XTENSA).replace(
+                f"00000000 <{function}>:",
+                f"00000000 <{function}>:\n\t...\n\t\t\t{place}: R_XTENSA_32\twifi_log",
+            )
+        )
+        for place in ("0", "4")
+    )
+    assert bool(check.compare(old, new)) is changed
 
 
 @pytest.mark.parametrize(
