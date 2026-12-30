@@ -848,8 +848,11 @@ void Nextion::process_nextion_commands_() {
       // The display restarted if 0x88 comes next. A damaged value can end like this too, but 0x88 does not follow it.
       ESP_LOGV(TAG, "Startup message: %zu", to_process_length);
       if (this->connection_state_.sent_setup_commands_) {
-        // A damaged answer belongs to the oldest query, and a restart drops all sent queries anyway
-        this->remove_from_q_(false);
+        // A damaged answer belongs to the oldest query, and a restart drops all sent queries anyway. A sleep=0 is never
+        // answered with a value, and removing it would hide from the restart that the display slept.
+        const NextionQueue *oldest = this->nextion_queue_.empty() ? nullptr : this->nextion_queue_.front();
+        if (oldest == nullptr || oldest->component == nullptr || !is_sleep_wake_command(oldest->component))
+          this->remove_from_q_(false);
         this->connection_state_.startup_message_seen_ = true;
       }
       this->command_data_.erase(0, to_process_length + DELIMITER_SIZE);

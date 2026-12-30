@@ -493,4 +493,32 @@ TEST_F(NextionDisplayRestart, SleepingDisplayIsAwakeAfterRestart) {
   EXPECT_EQ(wakes, 1);
 }
 
+// The display restarts after sleep=0 went out and before its answer. It slept, so it gets the values that changed
+// meanwhile and on_wake runs.
+TEST_F(NextionDisplayRestart, DisplayWakingUpGetsTheValuesThatWaited) {
+  class WaitingSensor : public NextionComponentBase {
+   public:
+    WaitingSensor() { this->needs_to_send_update_ = true; }
+    void send_state_to_nextion() override { this->sent++; }
+    int sent{0};
+  } waiting;
+  int wakes = 0;
+  this->nextion_.register_sensor_component(&waiting);
+  this->nextion_.add_wake_state_callback([&wakes]() { wakes++; });
+  this->connect_display_();
+  this->nextion_.sleep(true);
+  this->uart_.send_success_answer();
+  this->loop_at_(1700);
+  ASSERT_EQ(this->nextion_.queue_size(), 0u);
+  this->nextion_.sleep(false);
+  this->uart_.commands.clear();
+
+  this->send_startup_();
+  this->loop_at_(2000);
+  EXPECT_FALSE(this->nextion_.is_sleeping());
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "thup=0"}));
+  EXPECT_EQ(waiting.sent, 1);
+  EXPECT_EQ(wakes, 1);
+}
+
 }  // namespace esphome::nextion::testing
