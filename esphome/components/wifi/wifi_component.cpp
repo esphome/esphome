@@ -934,9 +934,12 @@ void WiFiComponent::loop() {
           this->retry_connect();
           break;
         }
-        // Use longer cooldown when a portal/improv is active to avoid disrupting a user on the AP
-        bool portal_active = this->is_provisioning_active_();
-        uint32_t cooldown_duration = portal_active ? WIFI_COOLDOWN_WITH_AP_ACTIVE_MS : WIFI_COOLDOWN_DURATION_MS;
+        // Use longer cooldown when a portal/improv is active to avoid disrupting a user on the AP,
+        // except before the scan that a portal without a list of networks waits for
+        bool portal_scan_next = this->portal_needs_scan_ && this->retry_phase_ == WiFiRetryPhase::RESTARTING_ADAPTER &&
+                                this->determine_next_phase_() == WiFiRetryPhase::SCAN_CONNECTING;
+        bool long_cooldown = !portal_scan_next && this->is_provisioning_active_();
+        uint32_t cooldown_duration = long_cooldown ? WIFI_COOLDOWN_WITH_AP_ACTIVE_MS : WIFI_COOLDOWN_DURATION_MS;
         if (now - this->action_started_ > cooldown_duration) {
           // After cooldown we either restarted the adapter because of
           // a failure, or something tried to connect over and over
