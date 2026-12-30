@@ -56,7 +56,6 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   /// Ends the checks still running, then downloads the manifest while the main loop waits, for an install, and
   /// applies its version without on_update_available
   bool fetch_manifest_blocking_();
-  bool download_manifest_(std::string &best_version);
   /// Stores the URL and checksum of the newest usable version, and returns that version in best_version; data is
   /// nullptr when the download failed
   bool parse_manifest_(const uint8_t *data, size_t len, std::string &best_version);

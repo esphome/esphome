@@ -388,28 +388,35 @@ bool Esp32HostedUpdate::fetch_manifest_blocking_() {
   this->manifest_requested_ = false;
 
   ESP_LOGD(TAG, "Fetching manifest");
-  std::string version;
-  if (!this->download_manifest_(version))
-    return false;
-  // Without on_update_available, whose automation could install a second time
-  this->apply_latest_version_(StringRef(version), false);
-  return true;
-}
-
-bool Esp32HostedUpdate::download_manifest_(std::string &best_version) {
+  RAMAllocator<uint8_t> allocator;
+  uint8_t *data = nullptr;
+  size_t size = MAX_MANIFEST_SIZE;
+  size_t len = 0;
+  bool received = false;
   auto container = this->http_request_parent_->get(this->source_url_);
-  std::string json_str;
-  bool received = container != nullptr && container->status_code == http_request::HTTP_STATUS_OK;
-  if (received) {
-    json_str.resize(container->content_length);
-    received = http_request::http_read_fully(container.get(), reinterpret_cast<uint8_t *>(json_str.data()),
-                                             json_str.size(), 256, this->http_request_parent_->get_timeout())
-                   .status == http_request::HttpReadStatus::OK;
-  }
-  if (container != nullptr)
+  if (container != nullptr) {
+    // A chunked response has no known length
+    if (container->content_length != 0)
+      size = std::min(size, container->content_length);
+    if (container->status_code == http_request::HTTP_STATUS_OK)
+      data = allocator.allocate(size);
+    received = data != nullptr &&
+               http_request::http_read_fully(container.get(), data, size, CHUNK_SIZE,
+                                             this->http_request_parent_->get_timeout())
+                       .status == http_request::HttpReadStatus::OK &&
+               container->is_read_complete();
+    len = container->get_bytes_read();
     container->end();
-  return this->parse_manifest_(received ? reinterpret_cast<const uint8_t *>(json_str.data()) : nullptr, json_str.size(),
-                               best_version);
+    container.reset();
+  }
+  std::string version;
+  const bool valid = this->parse_manifest_(received ? data : nullptr, len, version);
+  if (data != nullptr)
+    allocator.deallocate(data, size);
+  // Without on_update_available, whose automation could install a second time
+  if (valid)
+    this->apply_latest_version_(StringRef(version), false);
+  return valid;
 }
 
 bool Esp32HostedUpdate::parse_manifest_(const uint8_t *data, size_t len, std::string &best_version) {
@@ -645,6 +652,7 @@ void Esp32HostedUpdate::perform(bool force) {
   // A check still waiting for its answer ends here, so the install goes by the current manifest
   bool need_manifest = this->manifest_requested_;
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  // An offer that came from a client has no URL
   need_manifest |= this->client_requester_.is_pending() ||
                    (this->firmware_url_.empty() && (force || this->state_ == update::UPDATE_STATE_AVAILABLE));
 #endif
