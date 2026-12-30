@@ -523,7 +523,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     return;
   }
   device.counter_ = counter;
-  device.publish_contact_(rssi, now);
+  device.publish_contact_(true, rssi, now);
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -695,7 +695,7 @@ void HomematicIP::fail_exchange_(uint32_t now) {
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
   if (!has_received)
-    device.publish_contact_(NAN, now);
+    device.publish_contact_(false, NAN, now);
   this->report_failure_(
       device, has_received ? LOG_STR("it did not carry out a request") : LOG_STR("no reply, or the channel was busy"));
 }

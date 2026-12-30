@@ -47,7 +47,8 @@ struct FakeMeter : public FakeDevice {
   std::vector<uint8_t> asked;
 };
 
-static float signal;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static float signal;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool connected;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 class MeterTest : public AccessPointTest {
  public:
@@ -60,7 +61,10 @@ class MeterTest : public AccessPointTest {
     this->radio_.devices = {&this->meter_};
     this->device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL, 3);
     this->device_->add_status_channel(7);
-    this->device_->set_contact_publisher([](float rssi) { signal = rssi; });
+    this->device_->set_contact_publisher([](bool is_connected, float rssi) {
+      connected = is_connected;
+      signal = rssi;
+    });
     this->hub_->register_device(this->device_.get());
     this->power_.state = NAN;
     this->add_entity_(this->device_.get(), this);
@@ -208,6 +212,19 @@ TEST_F(MeterTest, ShowsTheSignalWhileTheDeviceReplies) {
   EXPECT_FLOAT_EQ(signal, -60);
 }
 
+// A UART or UDP interface does not measure the signal strength
+TEST_F(MeterTest, ShowsADeviceAsConnectedWithoutASignalStrength) {
+  this->radio_.rssi = NAN;
+  this->pair_(this->meter_);
+  EXPECT_TRUE(connected);
+  EXPECT_TRUE(std::isnan(signal));
+  this->lose_contact_();
+  EXPECT_FALSE(connected);
+  this->meter_.report(this->meter_.status());
+  this->run_(1000);
+  EXPECT_TRUE(connected);
+}
+
 TEST_F(MeterTest, NoticesThatASilentDeviceIsGone) {
   this->pair_(this->meter_);
   this->radio_.loss = 1;
@@ -272,7 +289,7 @@ TEST_F(MeterTest, DevicesThatAreGoneDoNotHoldUpACommand) {
   this->pair_(this->meter_);
   for (uint32_t i = 2; i < 10; i++) {
     this->gone_.push_back(std::make_unique<Device>(ACCESS_POINT + i, BOSCH_LIGHT_CONTROL, 3));
-    this->gone_.back()->set_contact_publisher([](float /*rssi*/) {});
+    this->gone_.back()->set_contact_publisher([](bool /*connected*/, float /*rssi*/) {});
     this->hub_->register_device(this->gone_.back().get());
   }
   this->run_(30000);

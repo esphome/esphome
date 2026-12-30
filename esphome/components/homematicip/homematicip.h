@@ -145,8 +145,9 @@ class Device final {
   HUB_PUBLISHER(button, uint8_t, bool)
 #endif
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
-  /// Gets the strength of each signal from the device, and NAN when it does not reply to a request.
-  HUB_PUBLISHER(contact, float)
+  /// Gets whether the device replied, and the strength of its signal. The strength is NAN when it does not reply,
+  /// or when the interface does not measure it (UART, UDP).
+  HUB_PUBLISHER(contact, bool, float)
 #endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
@@ -174,11 +175,11 @@ class Device final {
     return setting;
   }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
-  void publish_contact_(float rssi, [[maybe_unused]] uint32_t now) {
+  void publish_contact_(bool connected, float rssi, [[maybe_unused]] uint32_t now) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
     this->status_check_.mark(now);
     if (this->contact_publisher_ != nullptr)
-      this->contact_publisher_(rssi);
+      this->contact_publisher_(connected, rssi);
 #endif
   }
   void request_(Task task) {

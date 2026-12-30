@@ -183,7 +183,7 @@ struct Radio : public packet_interface::PacketInterface {
         for (FakeDevice *device : this->devices)
           device->receive(frame.packet, this->now);
       } else {
-        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {.rssi = -60});
+        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {.rssi = this->rssi});
       }
     }
   }
@@ -210,6 +210,7 @@ struct Radio : public packet_interface::PacketInterface {
   int lose_from_device{0};
   std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed) reproducible
   double loss{0};
+  float rssi{-60};
   uint32_t now{0};
 };
 
