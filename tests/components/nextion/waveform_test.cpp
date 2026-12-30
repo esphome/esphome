@@ -285,6 +285,16 @@ TEST_F(NextionWaveform, FillerLetsTheNextAddtThroughAfterALostReady) {
   EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 32u);
 }
 
+// A value of 255 would make the filler a row of 0xFF, which a display that was not waiting reads as many empty
+// commands, each answered with its own error
+TEST_F(NextionWaveform, FillerNeverUsesTheTerminatorByte) {
+  this->waveform_.add_values(4, 255);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->loop_at_(7000);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,4", std::string(4, '\xFE')}));
+}
+
 // What the display answers to the filler after a lost 0xFE, and to the queries that waited behind the addt
 struct FillerCase {
   const char *name;

@@ -502,9 +502,12 @@ bool Nextion::must_wait_for_waveform_() {
   ESP_LOGW(TAG, "No 0xFE after %" PRIu32 " ms for waveform ID %d/ch %d", MAX_ADDT_WAIT_MS,
            component->get_component_id(), component->get_wave_channel_id());
   // A display that still waits for the values would take the next commands as values. The filler finishes them, and
-  // draws the oldest waiting value again; a display that was not waiting answers it as a broken command.
+  // draws the oldest waiting value again; a display that was not waiting answers it as a broken command. Never 0xFF,
+  // which a display that was not waiting would take as many empty commands, each with its own error.
+  const auto &waiting = component->get_wave_buffer();
+  const uint8_t fill = waiting.empty() ? 0 : std::min<uint8_t>(waiting[0], 0xFE);
   std::array<uint8_t, MAX_ADDT_VALUES + DELIMITER_SIZE> filler;
-  std::fill_n(filler.begin(), this->addt_count_, component->get_wave_buffer()[0]);
+  std::fill_n(filler.begin(), this->addt_count_, fill);
   std::memcpy(filler.data() + this->addt_count_, COMMAND_DELIMITER, DELIMITER_SIZE);
   this->write_array(filler.data(), this->addt_count_ + DELIMITER_SIZE);
   this->command_pacer_.mark_sent(now);
