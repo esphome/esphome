@@ -377,11 +377,11 @@ void Esp32HostedUpdate::handle_request_event(http_request::PendingRequest *reque
       std::string version;
       const bool valid = self->parse_manifest_(received ? request->buf : nullptr, request->read_index, version);
       request->free_buffer();
-      if (!valid)
-        break;
-      // An install goes on without on_update_available, whose automation could install a second time
       const bool installs = reason >= ManifestRequest::MANIFEST_REQUEST_INSTALL;
-      self->apply_latest_version_(StringRef(version), !installs);
+      // Not on_update_available before an install, as its automation could install a second time
+      if (valid)
+        self->apply_latest_version_(StringRef(version), !installs);
+      // Without a new manifest, a version found earlier is installed
       if (installs)
         self->install_firmware_(reason == ManifestRequest::MANIFEST_REQUEST_INSTALL_FORCED);
       break;
