@@ -386,7 +386,13 @@ void UVCCamera::loop() {
       this->reusable_image_->set_frame(frame, requesters);
       this->current_image_ = this->reusable_image_;
       this->frames_published_++;
-      this->frame_published_at_ = now;
+      // Advanced by one interval, not set to now: the gate opens just after a camera frame arrives, and restarting
+      // it from each publish would skip a camera frame every time. After a pause it starts again from now.
+      if (now - this->frame_published_at_ < 2 * this->min_frame_interval_ms_) {
+        this->frame_published_at_ += this->min_frame_interval_ms_;
+      } else {
+        this->frame_published_at_ = now;
+      }
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
       this->bytes_published_ += frame->data_len;
 #endif

@@ -105,7 +105,7 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   uint32_t frames_published_{0};
   /// When the main loop last set frame_wanted_
   uint32_t frame_requested_at_{0};
-  /// When the main loop last published a frame
+  /// When the last published frame was due under max_framerate
   uint32_t frame_published_at_{0};
   /// From max_framerate; 0 is no limit
   uint32_t min_frame_interval_ms_{0};
