@@ -73,10 +73,11 @@ void ModbusTcpUart::loop() {
   if (this->is_connected()) {
     this->read_parent_();
   }
-  // Server: a turn that waits for no reply, or for an overdue one, goes to the next client. Released again each pass,
-  // so the rest names what a request started in the unread bytes still lacks as they come in.
-  if (this->server_ &&
-      (!this->txn_pending_ || App.get_loop_component_start_time() - this->request_ms_ >= this->reply_timeout_ms_)) {
+  // Server: a turn that waits for no reply and no unread broadcast, or for an overdue one, goes to the next client.
+  // Released again each pass, so the rest names what a request started in the unread bytes still lacks as they come in.
+  // A broadcast the reader has not taken would be dropped once the turn changes.
+  const bool waits = this->txn_pending_ || (this->broadcast_ && this->available() != 0);
+  if (this->server_ && (!waits || App.get_loop_component_start_time() - this->request_ms_ >= this->reply_timeout_ms_)) {
     this->release_turn_();
   }
 }
@@ -277,8 +278,8 @@ void ModbusTcpUart::read_parent_() {
           if (!this->inject_rtu_(frame.unit, frame.pdu, frame.pdu_len)) {
             this->txn_pending_ = false;
             note(this->fault_log_, LOG_STR("RX buffer full, dropped the request"));
-          } else if (this->txn_pending_) {
-            // The reply goes to this connection, so the turn stays with it.
+          } else if (this->txn_pending_ || this->broadcast_) {
+            // The reply goes to this connection, so the turn stays with it. A broadcast keeps it until it is read.
             this->parent_->hold_turn();
           }
           break;

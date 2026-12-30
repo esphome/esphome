@@ -202,12 +202,30 @@ INSTANTIATE_TEST_SUITE_P(HoldEnds, ModbusTcpUartHold,
                          ::testing::Values(HoldEnd::HOLD_END_REPLY, HoldEnd::HOLD_END_BAD_REPLY,
                                            HoldEnd::HOLD_END_REPLY_TIMEOUT));
 
-TEST(ModbusTcpUartServer, BroadcastTakesNoHold) {
+// A broadcast the hub has not read yet keeps its connection's turn.
+TEST(ModbusTcpUartServer, ABroadcastHoldsTheTurnUntilTheHubReadsIt) {
   Pipe pipe;
   ServerLink link(&pipe);
   pipe.feed_mbap(5, 0, PDU, sizeof(PDU));
   link.loop();
   EXPECT_EQ(link.available(), sizeof(PDU) + 3);
+  EXPECT_FALSE(link.pending());
+  link.loop();
+  EXPECT_TRUE(pipe.held());
+  uint8_t taken[16];
+  ASSERT_TRUE(link.read_array(taken, link.available()));
+  link.loop();
+  EXPECT_FALSE(pipe.held());
+}
+
+TEST(ModbusTcpUartServer, AnUnreadBroadcastReleasesTheTurnAfterTheReplyTimeout) {
+  Pipe pipe;
+  ServerLink link(&pipe);
+  pipe.feed_mbap(5, 0, PDU, sizeof(PDU));
+  link.loop();
+  EXPECT_TRUE(pipe.held());
+  link.expire();
+  link.loop();
   EXPECT_FALSE(pipe.held());
 }
 

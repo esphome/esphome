@@ -170,6 +170,28 @@ TEST_F(ModbusTcpUartSharedPort, ARequestBehindABroadcastOutlastsASlowLoop) {
   EXPECT_EQ(reply_txn(this->a_), 2);
 }
 
+TEST_F(ModbusTcpUartSharedPort, ABroadcastTheHubHasNotReadKeepsItsTurn) {
+  uint8_t frame[16];
+  const size_t n = write_mbap(frame, 1, 0, PDU, sizeof(PDU));
+  ASSERT_EQ(::write(this->a_, frame, n), static_cast<ssize_t>(n));
+  this->passes(1);
+  ASSERT_EQ(this->link_.available(), sizeof(PDU) + 3);
+  ask(this->b_, 2);
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  // The hub reads nothing for a few passes. The broadcast stays, and B waits.
+  this->passes(3);
+  uint8_t taken[16];
+  ASSERT_EQ(this->link_.available(), sizeof(PDU) + 3);
+  ASSERT_TRUE(this->link_.read_array(taken, sizeof(PDU) + 3));
+  EXPECT_EQ(taken[0], 0);
+
+  this->at(1300);
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->b_), 2);
+}
+
 TEST_F(ModbusTcpUartSharedPort, AFirstRequestThatStopsHalfwayPassesTheTurnOn) {
   uint8_t frame[16];
   write_mbap(frame, 1, 1, PDU, sizeof(PDU));
