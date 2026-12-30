@@ -81,9 +81,18 @@ static SourceOffer parse_source_offer(uint32_t pdo) {
   return offer;
 }
 
+// USB PD 6.4.1.2.3: only the type, voltage and current of a fixed supply are the offer, not its flags and peak current
+static uint32_t offer_bits(uint32_t pdo) { return (pdo >> 30) == PD_PDO_TYPE_FIXED_SUPPLY ? pdo & 0xC00FFFFF : pdo; }
+
 bool SourceCapabilities::operator==(const SourceCapabilities &other) const {
   // A revision change alone does not change the offer.
-  return this->count == other.count && memcmp(this->objects, other.objects, this->count * sizeof(uint32_t)) == 0;
+  if (this->count != other.count)
+    return false;
+  for (uint8_t i = 0; i < this->count; i++) {
+    if (offer_bits(this->objects[i]) != offer_bits(other.objects[i]))
+      return false;
+  }
+  return true;
 }
 
 SourceCapabilityMaxima source_capability_maxima(const SourceCapabilities &caps) {

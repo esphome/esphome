@@ -2168,6 +2168,8 @@ TEST(FUSB302BPd, SourceCapabilitiesEquality) {
       {"one object less", [](SourceCapabilities &caps) { caps.count--; }, false},
       // The revision is in the message header, not in the offer
       {"other revision", [](SourceCapabilities &caps) { caps.revision = PD_SPEC_REV_2; }, true},
+      {"other flags", [](SourceCapabilities &caps) { caps.objects[0] ^= ALL_FLAGS; }, true},
+      {"other peak current", [](SourceCapabilities &caps) { caps.objects[1] |= 3u << 20; }, true},
       {"unused objects differ", [](SourceCapabilities &caps) { caps.objects[6] = PDO_9V_3A; }, true},
   };
   for (const auto &c : CASES) {
@@ -3101,6 +3103,23 @@ TEST(FUSB302BPd, PowerSharing) {
     EXPECT_EQ(pd.notified_info_at_change.power_sharing, c.sharing);
     EXPECT_NE(charger_text(pd.notified_info_at_change), "");
   }
+}
+
+TEST(FUSB302BPd, ChangedFlagsAreNotAChangedOffer) {
+  FakePhy pd;
+  pd.attach();
+  pd.receive_shared_caps(0);
+  pd.receive(PD_CNTRL_ACCEPT, 1);
+  pd.receive(PD_CNTRL_PS_RDY, 2);
+  EXPECT_EQ(charger_text(pd.notified_info), "PD 3.0, 18W");
+  pd.receive(PD_DATA_SOURCE_CAP, 3, {fixed_pdo(5000, 3000) | UNCONSTRAINED_POWER, fixed_pdo(9000, 2000)},
+             PD_SPEC_REV_3);
+  pd.receive(PD_CNTRL_ACCEPT, 4);
+  pd.receive(PD_CNTRL_PS_RDY, 5);
+  EXPECT_EQ(pd.source_info_.changes, 0u);
+  EXPECT_EQ(pd.source_info_.power_sharing, PowerSharing::POWER_SHARING_UNKNOWN);
+  // The charger description still shows the new flag
+  EXPECT_EQ(charger_text(pd.notified_info), "PD 3.0, 18W, unconstrained power");
 }
 
 TEST(FUSB302BPd, SourceInfoIsNotifiedAfterStateAndContract) {

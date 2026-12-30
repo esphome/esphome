@@ -357,9 +357,6 @@ void FUSB302B::run_task_() {
         vTaskSuspend(nullptr);
     }
     if (bits & NOTIFY_REQUEST) {
-#ifdef USE_FUSB302B_SOURCE_INFO
-      this->skip_source_info_queries_();
-#endif
       // When unattached, the new voltage is simply used at the next attach
       this->request_pending_ = this->attached_;
     }
@@ -372,6 +369,9 @@ void FUSB302B::run_task_() {
       this->handle_interrupt_();
 
 #ifdef USE_FUSB302B_SOURCE_INFO
+    // Only after reading the chip, so an answer that already arrived is still used
+    if (bits & NOTIFY_REQUEST)
+      this->skip_source_info_queries_();
     this->check_source_info_();
 #endif
     if (!this->attached_) {
