@@ -521,8 +521,8 @@ async def to_code(config: ConfigType) -> None:
     # ESPHome never sets TZ, so the reload is skipped. See tzset_stubs.cpp.
     cg.add_build_flag("-Wl,--wrap=_tzset_unlocked")
 
-    # Keeps the SDK's Wi-Fi send interrupt from booking the end of a frame on the
-    # wrong send queue. See lmac_overlap_stubs.cpp.
+    # The Wi-Fi library can mix up two frames when its interrupt is late, which resets
+    # the board or stops a transmit queue. See wifi_tx_order.cpp.
     for symbol in (
         "lmacProcessRtsStart",
         "lmacProcessTXStartData",

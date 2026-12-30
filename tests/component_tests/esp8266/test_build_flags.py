@@ -29,14 +29,14 @@ def test_esp8266_skips_libc_tz_reload(
     assert "-Wl,--wrap=_tzset_unlocked" in CORE.build_flags
 
 
-def test_esp8266_wraps_wifi_send_interrupt(
+def test_esp8266_wraps_wifi_transmit_interrupt(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Every wrap in lmac_overlap_stubs.cpp needs its linker flag, or the fix is not linked."""
+    """Every wrap in wifi_tx_order.cpp needs its linker flag, or the fix is not linked."""
     generate_main(component_config_path("minimal.yaml"))
 
-    source = Path(esp8266.__file__).with_name("lmac_overlap_stubs.cpp")
+    source = Path(esp8266.__file__).with_name("wifi_tx_order.cpp")
     wraps = re.findall(
         r"^void IRAM_ATTR __wrap_(\w+)", source.read_text("utf-8"), re.MULTILINE
     )
