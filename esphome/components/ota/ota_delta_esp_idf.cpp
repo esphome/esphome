@@ -79,6 +79,9 @@ OTAResponseTypes IDFOTABackend::delta_flush_() {
   if (this->delta_wlen_ == 0)
     return OTA_RESPONSE_OK;
   OTAResponseTypes result = this->write_app_(this->delta_buf_.get() + DELTA_IO_SIZE, this->delta_wlen_);
+  if (result != OTA_RESPONSE_OK) {
+    ESP_LOGE(TAG, "Writing the rebuilt image failed (error 0x%02X)", result);
+  }
   this->delta_wlen_ = 0;
   App.feed_wdt();
   return result;
