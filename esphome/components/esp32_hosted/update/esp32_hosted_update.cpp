@@ -3,6 +3,7 @@
 #include "esphome/components/watchdog/watchdog.h"
 #include "esphome/components/sha256/sha256.h"
 #include "esphome/core/application.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include <esp_image_format.h>
 #include <esp_app_desc.h>
