@@ -12,3 +12,7 @@ cover:
       - delay: 15s
       - logger.log: close_action done
     close_duration: 4.5min
+    position_calibration:
+      - 10% -> 2%
+      - 50% -> 30%
+      - 75% -> 58%

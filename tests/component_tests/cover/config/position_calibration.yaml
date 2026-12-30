@@ -1,0 +1,48 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+cover:
+  - platform: time_based
+    id: shutter
+    name: Shutter
+    open_action: []
+    open_duration: 20s
+    close_action: []
+    close_duration: 18s
+    stop_action: []
+    position_calibration:
+      - 10% -> 2%
+      - 50% -> 30%
+  - platform: time_based
+    id: twin_shutter
+    name: Twin Shutter
+    open_action: []
+    open_duration: 25s
+    close_action: []
+    close_duration: 22s
+    stop_action: []
+    position_calibration:
+      - 10% -> 2%
+      - 50% -> 30%
+  - platform: time_based
+    id: drum_shutter
+    name: Drum Shutter
+    open_action: []
+    open_duration: 25s
+    close_action: []
+    close_duration: 22s
+    stop_action: []
+    position_calibration: 50% -> 37%
+  - platform: time_based
+    id: awning
+    name: Awning
+    open_action: []
+    open_duration: 10s
+    close_action: []
+    close_duration: 10s
+    stop_action: []
+
+logger:
