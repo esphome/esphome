@@ -723,8 +723,9 @@ void WiFiComponent::renew_cached_lease_() {
 
 bool WiFiComponent::lease_valid_for_apply_() const {
   const SavedWifiLeaseSettings &lease = this->cached_lease_;
-  if (lease.version != SAVED_WIFI_LEASE_VERSION || this->selected_sta_index_ < 0 ||
-      lease.ap_index != this->selected_sta_index_)
+  const WiFiAP *config = this->get_selected_sta_();
+  if (lease.version != SAVED_WIFI_LEASE_VERSION || config == nullptr || lease.ap_index != this->selected_sta_index_ ||
+      lease.ssid_hash != fnv1a_hash(config->get_ssid().c_str()))
     return false;
   // The age is only known when the RTC clock survived the reset (deep sleep or software reboot).
   esp_reset_reason_t reason = esp_reset_reason();
@@ -850,8 +851,11 @@ void WiFiComponent::save_lease_settings_() {
   if (s_sta_netif == nullptr || this->applied_cached_lease_)
     return;
 
+  const WiFiAP *config = this->get_selected_sta_();
+  if (config == nullptr)
+    return;
 #ifdef USE_WIFI_MANUAL_IP
-  if (const WiFiAP *config = this->get_selected_sta_(); config && config->has_manual_ip())
+  if (config->has_manual_ip())
     return;
 #endif
 
@@ -862,6 +866,7 @@ void WiFiComponent::save_lease_settings_() {
   SavedWifiLeaseSettings lease{};
   lease.version = SAVED_WIFI_LEASE_VERSION;
   lease.ap_index = this->selected_sta_index_;
+  lease.ssid_hash = fnv1a_hash(config->get_ssid().c_str());
   lease.ip = info.ip.addr;
   lease.netmask = info.netmask.addr;
   lease.gateway = info.gw.addr;
