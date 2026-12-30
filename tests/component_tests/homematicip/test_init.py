@@ -14,6 +14,7 @@ from esphome.automation import ACTION_REGISTRY
 from esphome.components import homematicip
 from esphome.components.homematicip import (
     climate,
+    event,
     light,
     number,
     select,
@@ -47,6 +48,18 @@ def set_full_config() -> SetFullConfig:
         fv.full_config.set(config)
 
     return setter
+
+
+@pytest.fixture
+def test_main(generate_main: Callable[[str | Path], str], tmp_path: Path) -> str:
+    """The generated code for the build test configuration."""
+    components = Path(__file__).parents[2] / "components"
+    config = tmp_path / "test.yaml"
+    config.write_text(
+        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
+        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
+    )
+    return generate_main(config)
 
 
 def _pair(number: int | Lambda) -> ConfigType:
@@ -256,6 +269,36 @@ def test_turning_on_for_some_time_needs_a_switch_or_light(
         homematicip.FINAL_VALIDATE_SCHEMA(HUB)
 
 
+def test_an_update_keeps_the_devices_paired(test_main: str) -> None:
+    """They only know this address, and only a device of the right type can be paired."""
+    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in test_main
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"channel": 0}, "at least 1"),
+        ({"channel": 3}, "at most 2"),
+        ({}, "required key"),
+    ],
+)
+def test_a_device_has_two_buttons(extra: ConfigType, match: str) -> None:
+    with pytest.raises(cv.Invalid, match=match):
+        event.CONFIG_SCHEMA(
+            {"homematicip_device_id": "device", "name": "Button", **extra}
+        )
+
+
+def test_a_button_is_linked_and_starts_its_event(test_main: str) -> None:
+    assert "homematicip_light->add_button(1);" in test_main
+    assert "homematicip_light->set_button_publisher(" in test_main
+    assert 'event_types[] PROGMEM = {"press", "long_press"}' in test_main
+    assert re.search(
+        r"trigger_button\(::\w+, 1, esphome__arg_channel, esphome__arg_is_long\);",
+        test_main,
+    )
+
+
 @pytest.mark.parametrize(
     ("key", "expected"),
     [
@@ -323,24 +366,7 @@ def test_a_thermostat_has_one_climate_entity(set_full_config: SetFullConfig) -> 
         climate.FINAL_VALIDATE_SCHEMA(configs[1])
 
 
-@pytest.fixture
-def main_cpp(generate_main: Callable[[str | Path], str], tmp_path: Path) -> str:
-    """The code of the configuration that is also compiled."""
-    components = Path(__file__).parents[2] / "components"
-    config = tmp_path / "test.yaml"
-    config.write_text(
-        "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
-        f"  homematicip: !include {components.as_posix()}/homematicip/test.esp8266-ard.yaml\n"
-    )
-    return generate_main(config)
-
-
-def test_an_update_keeps_the_devices_paired(main_cpp: str) -> None:
-    """They only know this address, and only a device of the right type can be paired."""
-    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in main_cpp
-
-
-def test_the_settings_reach_the_thermostat(main_cpp: str) -> None:
+def test_the_settings_reach_the_thermostat(test_main: str) -> None:
     """With a wrong one the house heats when it should not, and the thermostat cannot tell."""
     heating, valve, lock, offset = (
         f"homematicip_thermostat_{key}_setting"
@@ -372,22 +398,22 @@ def test_the_settings_reach_the_thermostat(main_cpp: str) -> None:
         "number_applynumber_id->publish_state(((esphome__arg_value - 128) / 10.0f));",
         "number_range[] PROGMEM = {{-3.5f, 3.5f, 0.1f}};",
     )
-    assert [code for code in expected if code not in main_cpp] == []
+    assert [code for code in expected if code not in test_main] == []
     # Without it, the hub never sends them
     assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.
-    created = re.findall(r"new\((\w+)\) homematicip::Setting\(", main_cpp)
+    created = re.findall(r"new\((\w+)\) homematicip::Setting\(", test_main)
     assert len(created) == len(set(created)) == 4
     assert created[:2] == [heating, valve]
 
 
-def test_the_sensors_get_the_meter_and_the_signal(main_cpp: str) -> None:
+def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:
     channel = "(homematicip_light->state_channel() + 4)"
-    assert f"homematicip_light->add_status_channel({channel});" in main_cpp
+    assert f"homematicip_light->add_status_channel({channel});" in test_main
     assert (
-        f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in main_cpp
+        f"esphome__arg_status.find(9, {channel}), 24, 16, false, 0.01f, 0)" in test_main
     )
     assert (
-        f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in main_cpp
+        f"esphome__arg_status.find(9, {channel}), 68, 12, true, 0.01f, 50)" in test_main
     )
-    assert "homematicip_light->set_contact_publisher(" in main_cpp
+    assert "homematicip_light->set_contact_publisher(" in test_main

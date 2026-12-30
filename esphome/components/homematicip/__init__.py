@@ -93,6 +93,14 @@ STATUS = STATUS_PUBLISHER.param("status")
 # Entities of a setting add a call that takes its value
 SETTING_PUBLISHER = cg.HubFunction("value", cg.void, [(cg.uint16, "value")])
 SETTING_VALUE = SETTING_PUBLISHER.param("value")
+BUTTON_PUBLISHER = cg.HubFunction(
+    "button",
+    cg.void,
+    [(cg.uint8, "channel"), (cg.bool_, "is_long")],
+    define="USE_HOMEMATICIP_BUTTON_PUBLISHER",
+)
+BUTTON_CHANNEL = BUTTON_PUBLISHER.param("channel")
+IS_LONG = BUTTON_PUBLISHER.param("is_long")
 CONTACT_PUBLISHER = cg.HubFunction(
     "contact",
     cg.void,

@@ -30,34 +30,12 @@ static constexpr uint16_t APC1_OPERATING_MODE_IDLE = 0x0000;
 static constexpr uint16_t APC1_OPERATING_MODE_STANDARD = 0x0001;
 
 class APC1Component final : public uart::UARTDevice, public Component {
-  SUB_SENSOR(pm_1_0)
-  SUB_SENSOR(pm_2_5)
-  SUB_SENSOR(pm_10_0)
-  SUB_SENSOR(pm_1_0_std)
-  SUB_SENSOR(pm_2_5_std)
-  SUB_SENSOR(pm_10_0_std)
-
-  SUB_SENSOR(pm_0_3um)
-  SUB_SENSOR(pm_0_5um)
-  SUB_SENSOR(pm_1_0um)
-  SUB_SENSOR(pm_2_5um)
-  SUB_SENSOR(pm_5_0um)
-  SUB_SENSOR(pm_10_0um)
-
-  SUB_SENSOR(tvoc)
-  SUB_SENSOR(eco2)
-  SUB_SENSOR(aqi)
-
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(raw_temperature)
-  SUB_SENSOR(raw_humidity)
-
-  SUB_SENSOR(rs0)
-  SUB_SENSOR(rs2)
-  SUB_SENSOR(rs3)
-
-  SUB_SENSOR(error_code)
+  SUB_SENSORS((pm_1_0, "PM1.0"), (pm_2_5, "PM2.5"), (pm_10_0, "PM10.0"), (pm_1_0_std, "PM1.0 Standard"),
+              (pm_2_5_std, "PM2.5 Standard"), (pm_10_0_std, "PM10.0 Standard"), (pm_0_3um, "PM >0.3um"),
+              (pm_0_5um, "PM >0.5um"), (pm_1_0um, "PM >1.0um"), (pm_2_5um, "PM >2.5um"), (pm_5_0um, "PM >5.0um"),
+              (pm_10_0um, "PM >10.0um"), (tvoc, "TVOC"), (eco2, "eCO2"), (aqi, "AQI"), (temperature, "Temperature"),
+              (humidity, "Humidity"), (raw_temperature, "Raw Temperature"), (raw_humidity, "Raw Humidity"),
+              (rs0, "RS0"), (rs2, "RS2"), (rs3, "RS3"), (error_code, "Error Code"))
 
  public:
   void setup() override;

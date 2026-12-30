@@ -117,6 +117,12 @@ class LightState : public EntityBase, public Component {
   /// a transition or flash runs.
   bool set_external_state(const LightColorValues &values);
 
+  /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
+  /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
+  /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
+  /// the stored color temperature when both channels are dark, or without a valid range.
+  float get_shown_color_temperature(const LightColorValues &values, float min_mireds, float max_mireds) const;
+
 #ifdef USE_LIGHT_MOVE
   /// The values shown now; differs from current_values during an addressable light's own transition.
   LightColorValues get_shown_values();
@@ -125,11 +131,6 @@ class LightState : public EntityBase, public Component {
   /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values(). `kind` is the
   /// attribute it moves; stop_move() freezes only that one.
   void perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind);
-  /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
-  /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
-  /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
-  /// the stored color temperature when both channels are dark, or without a valid range.
-  float get_shown_color_temperature(const LightColorValues &values, float min_mireds, float max_mireds) const;
 #ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
   /// The level the cold/warm white channels are set to, which a move of color temperature keeps: the stronger one. It
   /// is read from remote_values, the settled target, so the dip of a normal transition between two color temperatures,

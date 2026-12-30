@@ -65,6 +65,8 @@ struct FakeDevice {
   }
   /// Changes its memory. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
+  /// The channel of the button, plus 0x40 for a long press.
+  void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
   void receive(const Bytes &packet, uint32_t now);
   void loop(uint32_t now);
   void request_pairing();
@@ -115,6 +117,7 @@ struct FakeDevice {
   int stored{0};
   /// Does not answer this step
   uint8_t deaf_to{0};
+  std::vector<uint8_t> links;
   Frame last;
 };
 
@@ -340,6 +343,10 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
       this->configure(payload, now);
     } else if (payload[0] == 0x23 || payload[0] == 0x63) {
       this->time_replies.push_back(payload);
+    } else if (payload[0] == 0x81) {
+      ASSERT_EQ(Bytes(payload.begin() + 3, payload.end()), (Bytes{1, 0x12, 0x34, 0x56, 0, 0, 0x80}));
+      this->links.push_back(payload[2]);
+      this->send(Content::CONTENT_APPLICATION, {0x02, number, uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
     } else {
       ASSERT_EQ(payload, (Bytes{0x02, number, 0}));
       this->answers.push_back(number);
