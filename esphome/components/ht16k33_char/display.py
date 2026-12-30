@@ -13,12 +13,12 @@ CONF_MAX_BUFFER_LENGTH = "max_buffer_length"
 CONF_SECONDARY_DISPLAYS = "secondary_displays"
 CONF_ADD_CHARACTERS = "add_characters"
 
-# Addresses 0x70 to 0x77: the primary plus seven
+# The HT16k33 device can be set to 8 possible addresses: 0x70 to 0x77
 MAX_SECONDARY_DISPLAYS = 7
 
 # Defines the maximum allowable message length.
 #  This is also used to size the buffer for printf type functions in the .cpp.
-#  FORMAT_BUFFER_SIZE in ht16k33_char.cpp is one more
+#  FORMAT_BUFFER_SIZE in ht16k33_char.cpp is one more to account for the string terminator
 MAX_BUFFER_LENGTH = 64
 
 ht16k33_char_ns = cg.esphome_ns.namespace("ht16k33_char")
@@ -33,7 +33,7 @@ _request_secondary_slot = cg.slot_counter("HT16K33_CHAR_SECONDARY_COUNT")
 
 
 def glyph_character(value: object) -> str:
-    """One character the glyph table can hold; a plain function, as the schema builder needs for a key."""
+    """One character the added character table can hold; a plain function, as the schema builder needs for a key."""
     value = cv.string_strict(value)
     # 0 ends the table and can never be printed
     if len(value) != 1 or not 0 < ord(value) <= 0xFFFF:
@@ -56,12 +56,6 @@ def _validate(config: ConfigType) -> ConfigType:
     limit = 0xFFFF if board.wide else 0xFF
     # Verify that the added characters are valid for this board.
     for char, segments in config.get(CONF_ADD_CHARACTERS, {}).items():
-        if char in marks:
-            # The added character conflicts with a mark (typically '.', ':', or ''')
-            raise cv.Invalid(
-                f'"{char}" lights a dot on this board and cannot be redefined',
-                [CONF_ADD_CHARACTERS, char],
-            )
         if segments > limit:
             # The added character is too long.
             raise cv.Invalid(
@@ -76,9 +70,9 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(HT16K33CharDisplay),
             cv.Required(CONF_DEVICE): cv.one_of(*BOARDS, upper=True),
-            cv.Optional(CONF_MAX_BUFFER_LENGTH, default=8): cv.int_range(
+            cv.Optional(CONF_MAX_BUFFER_LENGTH, default=40): cv.int_range(
                 min=4, max=MAX_BUFFER_LENGTH
-            ),  # TODO: set default max buffer length to 4*number of chips? 8 is only really good for one or two chips
+            ),
             cv.Optional(CONF_INTENSITY, default=15): cv.int_range(min=0, max=15),
             cv.Optional(CONF_SECONDARY_DISPLAYS): cv.All(
                 cv.ensure_list(SECONDARY_DISPLAY_SCHEMA),
@@ -94,7 +88,7 @@ CONFIG_SCHEMA = cv.All(
     _validate,
 )
 
-"""Emit the flash tables for one board; displays with the same board share them."""
+"""Generate the flash tables for one board; displays with the same board share them."""
 
 
 def board_layout(board: Board) -> cg.MockObj:
@@ -139,7 +133,7 @@ async def to_code(config: ConfigType) -> None:
     message = cg.static_buffer(config[CONF_ID], cg.char, capacity + 1)
     var = cg.new_Pvariable(
         config[CONF_ID],
-        message,  # TODO: Put cg.RawExpression around this? what does that do?
+        message,
         capacity,
         config[CONF_INTENSITY],
         board_layout(BOARDS[config[CONF_DEVICE]]),
