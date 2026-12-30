@@ -145,6 +145,9 @@ idf_build_get_property(esphome_build_components BUILD_COMPONENTS)
 if(lwip IN_LIST esphome_build_components)
     idf_component_get_property(esphome_lwip_lib lwip COMPONENT_LIB)
     get_target_property(esphome_lwip_srcs ${{esphome_lwip_lib}} SOURCES)
+endif()
+# CONFIG_LWIP_ENABLE=n leaves the target without sources (NOTFOUND), so there is nothing to edit
+if(esphome_lwip_srcs)
     if(NOT DEFINED ENV{{{LWIP_FULL_SOURCES_ENV}}})
 @FILTERS@
     endif()
