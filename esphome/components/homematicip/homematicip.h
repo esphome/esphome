@@ -119,6 +119,7 @@ class Device final {
   /// Also asks for the values of this channel, as an answer has only those of similar channels.
   void add_status_channel(uint8_t channel) { this->status_channels_ |= 1 << channel; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
+  /// On a device with levels, a level that waits, or that has to be sent again, replaces it instead.
   void send_command(const Command &command) {
     this->retry_.reset();
     this->failures_ = 0;  // A new command gets all attempts
