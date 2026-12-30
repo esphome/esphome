@@ -12,6 +12,8 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/version.h"
+
+#include "body_container.h"
 #if defined(USE_UPDATE_CLIENT_CHECK) && defined(USE_HOST)
 #include <poll.h>
 #include <sys/socket.h>
@@ -276,6 +278,17 @@ TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
   EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
 }
 
+// A patch fetched with the full image's credentials must come from the same scheme, host and port
+TEST(HttpRequestOtaSameOrigin, ComparesSchemeHostAndPort) {
+  EXPECT_TRUE(same_origin("https://example.com/p.bin", "https://example.com/dir/fw.bin"));
+  EXPECT_TRUE(same_origin("HTTPS://Example.com:8443/p.bin", "https://example.com:8443/fw.bin"));
+  EXPECT_TRUE(same_origin("https://example.com?x=1", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("http://example.com/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://cdn.example.com/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://example.com:8443/p.bin", "https://example.com/fw.bin"));
+  EXPECT_FALSE(same_origin("https://example.com.evil.net/p.bin", "https://example.com/fw.bin"));
+}
+
 // A check without notes frees the buffer an earlier check kept them in
 TEST_F(HttpRequestUpdateTest, EmptyNotesFreeTheEarlierBuffer) {
   HttpRequestUpdate update;
@@ -287,19 +300,6 @@ TEST_F(HttpRequestUpdateTest, EmptyNotesFreeTheEarlierBuffer) {
   EXPECT_LT(update.update_info.summary.capacity(), 679u);
   expect_freed(kept);
 }
-
-// Serves one manifest body
-class ManifestContainer : public HttpContainer {
- public:
-  int read(uint8_t *buf, size_t max_len) override {
-    size_t len = std::min(max_len, this->body.size() - this->bytes_read_);
-    std::memcpy(buf, this->body.data() + this->bytes_read_, len);
-    this->bytes_read_ += len;
-    return static_cast<int>(len);
-  }
-  void end() override {}
-  std::string body;
-};
 
 // The device's own manifest downloads: counts them, and serves body, or fails without one
 class ManifestServer : public HttpRequestComponent {
@@ -315,7 +315,7 @@ class ManifestServer : public HttpRequestComponent {
     this->fetches++;
     if (this->body.empty())
       return nullptr;
-    auto container = std::make_shared<ManifestContainer>();
+    auto container = std::make_shared<BodyContainer>();
     container->status_code = 200;
     container->body = this->body;
     container->content_length = this->body.size();
@@ -400,6 +400,7 @@ TEST_F(HttpRequestUpdateManifestTest, FirmwareUrlAbsoluteOnlyWithAScheme) {
       {"https://cdn.invalid/fw.bin", "https://cdn.invalid/fw.bin"},
       {"http://cdn.invalid/fw.bin", "http://cdn.invalid/fw.bin"},
       {"/root/fw.bin", "http://example.invalid/root/fw.bin"},
+      {"patches/fw.delta.bin", "http://example.invalid/firmware/patches/fw.delta.bin"},
   };
   for (const auto &c : CASES) {
     this->download_(manifest(host_build(c.path, "ff")));
