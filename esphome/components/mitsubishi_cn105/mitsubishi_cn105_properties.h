@@ -78,6 +78,8 @@ struct Property {
 
       static void encode(uint8_t *payload, const Status &status, const PropertyContext &ctx) {
         payload[1] |= 0x04;
+        // A restore retry can overlay a new setpoint onto an existing payload.
+        payload[5] = payload[14] = 0;
         if (ctx.use_temperature_encoding_b) {
           payload[14] = static_cast<uint8_t>(std::round(status.target_temperature * 2.0f) + 128);
         } else {

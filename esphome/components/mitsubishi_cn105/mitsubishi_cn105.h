@@ -148,6 +148,7 @@ class MitsubishiCN105 {
     INSTALLER_RESULT_FAILED
   };
   InstallerResult installer_result() const { return this->installer_result_; }
+  bool installer_restore_failed() const { return this->installer_restore_failed_; }
 #endif
   RunDirection run_direction() const { return this->run_direction_; }
 
@@ -254,7 +255,7 @@ class MitsubishiCN105 {
 #ifdef USE_MITSUBISHI_CN105_INSTALLER_NUMBER
   bool request_installer_operation_();
   bool prepare_installer_write_();
-  void finish_installer_operation_(bool pages_valid);
+  void finish_installer_operation_();
   void restore_installer_status_();
   bool has_pending_climate_settings_() const {
     return this->pending_updates_.any() && !this->pending_updates_.contains_only(PropertyId::REMOTE_TEMPERATURE);
@@ -271,6 +272,8 @@ class MitsubishiCN105 {
   // Nonzero after a restore has been queued and until the write ends or the connection resets.
   uint8_t installer_restore_attempt_{0};
   bool installer_restore_pending_ : 1 {false};
+  bool installer_restore_failed_ : 1 {false};
+  bool installer_pages_valid_ : 1 {false};
   bool installer_read_received_ : 1 {false};  // Also used for the write acknowledgement.
   bool installer_verify_ : 1 {false};
   bool installer_page1_valid_ : 1 {false};

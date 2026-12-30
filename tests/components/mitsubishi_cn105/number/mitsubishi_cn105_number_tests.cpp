@@ -327,9 +327,29 @@ TEST_F(MitsubishiCN105InstallerNumberTests, OptInRecoveryCannotWriteAFunctionMis
   auto fresh = INSTALLER_PAGES;
   fresh[1][11] = 0;  // Previously discovered function is now absent.
   this->pages_(fresh);
-  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_READ);
   EXPECT_TRUE(this->uart_.tx.empty());
   this->finish_();
+}
+
+TEST_F(MitsubishiCN105InstallerNumberTests, CancelledWriteRetainsPreviouslyReadValues) {
+  this->discover_();
+  this->setting_.make_call().set_value(1).perform();
+  this->start_installer_read_();
+  this->hub_.set_target_temperature(23);
+  auto fresh = INSTALLER_PAGES;
+  fresh[0].fill(0);
+  fresh[0][0] = 0x20;
+  push_installer_page(this->uart_, fresh[0]);
+  this->tick_();
+  this->tick_();
+  EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_READ);
+  EXPECT_EQ(this->setting_.state, 2);
+  EXPECT_EQ(this->zero_.state, 0);
+  EXPECT_TRUE(this->uart_.tx.empty());
+  this->finish_();
+  this->tick_();
+  this->expect_request_(0x01, 0x41);
 }
 
 TEST_F(MitsubishiCN105InstallerNumberTests, NonzeroWriteResponseStartsReadbackWithoutWaitingOrRetrying) {
@@ -389,11 +409,7 @@ TEST_F(MitsubishiCN105InstallerNumberTests, DiscoveryRetriesAreBoundedAndRestore
     this->expect_request_(0x22);
     this->tick_(2000);
     EXPECT_EQ(this->hub_.installer_result(), Result::INSTALLER_RESULT_FAILED);
-    ASSERT_EQ(this->uart_.tx.size(), 8);
-    EXPECT_EQ(this->uart_.tx[1], 0x5A);
-    this->uart_.tx.clear();
-    this->uart_.push_rx({0xFC, 0x7A, 1, 0x30, 0, 0x55});
-    this->tick_();
+    EXPECT_TRUE(this->uart_.tx.empty());
     this->finish_(false);
     EXPECT_TRUE(this->hub_.status().power_on);
     this->tick_();

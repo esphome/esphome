@@ -232,8 +232,12 @@ static void test_installer_read(bool page2_received, bool status_received, bool 
     }
     ctx.sut.set_current_time(2114);
   } else {
-    // Missing page 2 response must not block climate control indefinitely.
     ctx.sut.set_current_time(2111);
+    EXPECT_FALSE(ctx.sut.update());
+    EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
+    ASSERT_EQ(send_deferred_status_request(ctx, 2112), 0x02);
+    ctx.uart.tx.clear();
+    ctx.sut.set_current_time(4112);
   }
   EXPECT_FALSE(ctx.sut.update());
   EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::CONNECTING);
@@ -324,7 +328,7 @@ TEST_P(MitsubishiCN105InstallerWriteTests, FreshReadModifyWriteAndVerify) {
   const bool refused =
       param.fault == InstallerFault::INSTALLER_FAULT_ABSENT || param.fault == InstallerFault::INSTALLER_FAULT_DUPLICATE;
   if (refused) {
-    EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
+    EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_READ);
     EXPECT_TRUE(ctx.uart.tx.empty());
     EXPECT_EQ(send_deferred_status_request(ctx, 114), 0x02);
     return;
@@ -376,26 +380,20 @@ TEST_P(MitsubishiCN105InstallerWriteTests, FreshReadModifyWriteAndVerify) {
   } else {
     EXPECT_EQ(ctx.sut.installer_setting(param.code), nullopt);
   }
-  if (param.fault == InstallerFault::INSTALLER_FAULT_PAGE1_TIMEOUT ||
-      param.fault == InstallerFault::INSTALLER_FAULT_PAGE2_TIMEOUT) {
-    ASSERT_EQ(ctx.uart.tx.size(), 8);
-    EXPECT_EQ(ctx.uart.tx[1], 0x5A);
-  } else {
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  EXPECT_EQ(send_deferred_status_request(ctx, readback_start + 4001), 0x02);
+  if (param.remote_temperature_update) {
+    ctx.uart.tx.clear();
+    push_settings_response(ctx.uart, true, param.mode);
+    ctx.sut.set_current_time(readback_start + 4002);
+    ctx.sut.update();
     EXPECT_TRUE(ctx.uart.tx.empty());
-    EXPECT_EQ(send_deferred_status_request(ctx, readback_start + 4001), 0x02);
-    if (param.remote_temperature_update) {
-      ctx.uart.tx.clear();
-      push_settings_response(ctx.uart, true, param.mode);
-      ctx.sut.set_current_time(readback_start + 4002);
-      ctx.sut.update();
-      EXPECT_TRUE(ctx.uart.tx.empty());
-      ctx.sut.set_current_time(readback_start + 4003);
-      ctx.sut.update();
-      ASSERT_EQ(ctx.uart.tx.size(), 22);
-      EXPECT_EQ(ctx.uart.tx[1], 0x41);
-      EXPECT_EQ(ctx.uart.tx[5], 0x07);  // Send the remote temperature after installer readback.
-      EXPECT_EQ(ctx.uart.tx[8], 0xB9);  // 28.5 °C.
-    }
+    ctx.sut.set_current_time(readback_start + 4003);
+    ctx.sut.update();
+    ASSERT_EQ(ctx.uart.tx.size(), 22);
+    EXPECT_EQ(ctx.uart.tx[1], 0x41);
+    EXPECT_EQ(ctx.uart.tx[5], 0x07);  // Send the remote temperature after installer readback.
+    EXPECT_EQ(ctx.uart.tx[8], 0xB9);  // 28.5 °C.
   }
 }
 
@@ -479,8 +477,8 @@ TEST(MitsubishiCN105Tests, InstallerWriteReadTimeoutDoesNotWrite) {
   ctx.sut.set_current_time(4107);
   EXPECT_FALSE(ctx.sut.update());
   EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
-  EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::CONNECTING);
-  EXPECT_THAT(ctx.uart.tx, ::testing::ElementsAre(0xFC, 0x5A, 0x01, 0x30, 0x02, 0xCA, 0x01, 0xA8));
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  EXPECT_EQ(send_deferred_status_request(ctx, 4108), 0x02);
 }
 
 class MitsubishiCN105InstallerModeTests : public ::testing::TestWithParam<uint8_t> {};
@@ -618,8 +616,8 @@ TEST_P(MitsubishiCN105InstallerMalformedTests, InvalidRepliesCannotAuthorizeAWri
   ctx.sut.update();
   EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
   EXPECT_EQ(ctx.sut.installer_setting(125), nullopt);
-  ASSERT_EQ(ctx.uart.tx.size(), 8);
-  EXPECT_EQ(ctx.uart.tx[1], 0x5A);
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  EXPECT_EQ(send_deferred_status_request(ctx, 2110), 0x02);
 }
 
 INSTANTIATE_TEST_SUITE_P(ProtocolValidation, MitsubishiCN105InstallerMalformedTests, ::testing::Range(0u, 8u));
@@ -713,6 +711,9 @@ TEST(MitsubishiCN105Tests, InstallerSnapshotIsDiscardedOnConnectionRecovery) {
   ctx.uart.tx.clear();
   tick(4107);
   EXPECT_EQ(ctx.sut.installer_result(), MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED);
+  ASSERT_EQ(send_deferred_status_request(ctx, 4108), 0x02);
+  ctx.uart.tx.clear();
+  tick(6108);
   EXPECT_EQ(ctx.sut.state_, TestableMitsubishiCN105::State::CONNECTING);
   ctx.uart.tx.clear();
   tick(30108);
@@ -730,7 +731,13 @@ TEST(MitsubishiCN105Tests, InstallerSnapshotIsDiscardedOnConnectionRecovery) {
   EXPECT_EQ(ctx.uart.tx[1], 0x42);  // A status poll rather than a write from the old snapshot.
 }
 
-enum class RestoreOutcome : uint8_t { RESTORE_ACK, RESTORE_TIMEOUT, RESTORE_SUPERSEDED };
+enum class RestoreOutcome : uint8_t {
+  RESTORE_ACK,
+  RESTORE_TIMEOUT,
+  RESTORE_SUPERSEDED,
+  RESTORE_WITH_FAN,
+  RESTORE_REJECTED
+};
 
 class MitsubishiCN105RestoreTests : public ::testing::TestWithParam<RestoreOutcome> {};
 
@@ -762,51 +769,68 @@ TEST_P(MitsubishiCN105RestoreTests, RetryOnlyWhileTheRestoreIsCurrent) {
   ASSERT_EQ(restore_packet[8], 1);  // Restore power.
   ctx.uart.tx.clear();
 
-  tick(2113);
-  EXPECT_TRUE(ctx.uart.tx.empty());
-  if (GetParam() == RestoreOutcome::RESTORE_SUPERSEDED) {
-    ctx.sut.set_power(false);
-  } else {
-    tick(2114);
-    EXPECT_EQ(ctx.uart.tx, restore_packet);
-    ctx.uart.tx.clear();
-    if (GetParam() == RestoreOutcome::RESTORE_ACK) {
-      push_write_settings_response(ctx.uart);
-      tick(2115);
-      tick(4114);
-      ASSERT_EQ(ctx.uart.tx.size(), 22);
-      EXPECT_EQ(ctx.uart.tx[1], 0x42);  // Poll after ACK instead of retrying again.
-      return;
-    }
-    tick(4114);
-    EXPECT_EQ(ctx.uart.tx, restore_packet);
-    ctx.uart.tx.clear();
+  if (GetParam() == RestoreOutcome::RESTORE_REJECTED) {
+    push_frame(ctx.uart, std::array<uint8_t, 21>{0xFC, 0x61, 1, 0x30, 0x10, 0x01});
+    tick(115);
+    EXPECT_TRUE(ctx.sut.installer_restore_failed());
+    EXPECT_EQ(send_deferred_status_request(ctx, 116), 0x02);
+    return;
   }
 
-  const uint32_t reconnect = GetParam() == RestoreOutcome::RESTORE_SUPERSEDED ? 2114 : 6114;
-  tick(reconnect);
+  tick(2113);
+  EXPECT_TRUE(ctx.uart.tx.empty());
+  if (GetParam() == RestoreOutcome::RESTORE_SUPERSEDED)
+    ctx.sut.set_power(false);
+  if (GetParam() == RestoreOutcome::RESTORE_WITH_FAN)
+    ctx.sut.set_fan_mode(MitsubishiCN105::FanMode::SPEED_1);
+  tick(2114);
+  ASSERT_EQ(ctx.uart.tx.size(), 22);
+  ASSERT_EQ(ctx.uart.tx[1], 0x41);
+  if (GetParam() == RestoreOutcome::RESTORE_SUPERSEDED) {
+    EXPECT_EQ(ctx.uart.tx[6], 0x01);
+    EXPECT_EQ(ctx.uart.tx[8], 0);
+  } else if (GetParam() == RestoreOutcome::RESTORE_WITH_FAN) {
+    EXPECT_EQ(ctx.uart.tx[6], 0x09);
+    EXPECT_EQ(ctx.uart.tx[8], 1);
+    EXPECT_EQ(ctx.uart.tx[11], 0x02);
+  } else {
+    EXPECT_EQ(ctx.uart.tx, restore_packet);
+  }
+  ctx.uart.tx.clear();
+
+  if (GetParam() != RestoreOutcome::RESTORE_TIMEOUT) {
+    push_write_settings_response(ctx.uart);
+    tick(2115);
+    EXPECT_FALSE(ctx.sut.installer_restore_failed());
+    tick(4114);
+    ASSERT_EQ(ctx.uart.tx.size(), 22);
+    EXPECT_EQ(ctx.uart.tx[1], 0x42);
+    EXPECT_EQ(ctx.uart.tx[5], 0x02);
+    return;
+  }
+
+  tick(4114);
+  EXPECT_EQ(ctx.uart.tx, restore_packet);
+  ctx.uart.tx.clear();
+  tick(6114);
   ASSERT_EQ(ctx.uart.tx.size(), 8);
   EXPECT_EQ(ctx.uart.tx[1], 0x5A);
+  EXPECT_TRUE(ctx.sut.installer_restore_failed());
   ctx.uart.push_rx({0xFC, 0x7A, 0x01, 0x30, 0x00, 0x55});
-  tick(reconnect + 1);
-  ASSERT_EQ(send_deferred_status_request(ctx, reconnect + 2), 0x02);
+  tick(6115);
+  ASSERT_EQ(send_deferred_status_request(ctx, 6116), 0x02);
   ctx.uart.tx.clear();
   push_settings_response(ctx.uart, false);
-  tick(reconnect + 3);
+  tick(6117);
   EXPECT_FALSE(ctx.sut.status().power_on);
-  tick(reconnect + 4);
-  if (GetParam() == RestoreOutcome::RESTORE_SUPERSEDED) {
-    ASSERT_EQ(ctx.uart.tx.size(), 22);
-    EXPECT_EQ(ctx.uart.tx[1], 0x41);
-    EXPECT_EQ(ctx.uart.tx[8], 0);  // Only the newer power-off command can be sent.
-  } else {
-    EXPECT_TRUE(ctx.uart.tx.empty());
-  }
+  tick(6118);
+  EXPECT_TRUE(ctx.uart.tx.empty());
 }
 
 INSTANTIATE_TEST_SUITE_P(ClimateRestore, MitsubishiCN105RestoreTests,
                          ::testing::Values(RestoreOutcome::RESTORE_ACK, RestoreOutcome::RESTORE_TIMEOUT,
-                                           RestoreOutcome::RESTORE_SUPERSEDED));
+                                           RestoreOutcome::RESTORE_SUPERSEDED, RestoreOutcome::RESTORE_WITH_FAN,
+                                           RestoreOutcome::RESTORE_REJECTED));
 
 TEST(MitsubishiCN105Tests, InstallerRequestDuringClimateWritePreservesLocalStateWithoutPreflightRead) {
   MitsubishiCN105TestsContext ctx;

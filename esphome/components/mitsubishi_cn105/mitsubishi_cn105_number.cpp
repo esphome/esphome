@@ -23,12 +23,21 @@ void InstallerNumber::publish_installer_setting() {
 }
 
 void InstallerNumber::control(float value) {
-  const auto current = this->parent_->installer_setting(this->code_);
-  const bool recover = this->recover_on_write_ &&
-                       this->parent_->installer_result() == MitsubishiCN105::InstallerResult::INSTALLER_RESULT_FAILED;
   if (!std::isfinite(value) || value < MIN_INSTALLER_SETTING || value > MAX_INSTALLER_SETTING ||
-      std::floor(value) != value || (!current.has_value() && !recover)) {
-    ESP_LOGW(TAG, "Function %u: invalid or unavailable setting", this->code_);
+      std::floor(value) != value) {
+    ESP_LOGW(TAG, "Function %u: invalid setting value", this->code_);
+    return;
+  }
+  using Result = MitsubishiCN105::InstallerResult;
+  const auto result = this->parent_->installer_result();
+  if (result == Result::INSTALLER_RESULT_PENDING) {
+    ESP_LOGW(TAG, "Function %u: another installer operation is pending", this->code_);
+    return;
+  }
+  const auto current = this->parent_->installer_setting(this->code_);
+  const bool recover = this->recover_on_write_ && result == Result::INSTALLER_RESULT_FAILED;
+  if (!current.has_value() && !recover) {
+    ESP_LOGW(TAG, "Function %u: setting is unavailable", this->code_);
     return;
   }
   if (current.has_value() && *current == value)
