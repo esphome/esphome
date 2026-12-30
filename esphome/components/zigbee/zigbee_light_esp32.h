@@ -34,8 +34,8 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   void make_call_();
   void set_attr_internal() override;
   void report_internal(bool has_lock) override;
-  /// True while a local change is written or shortly after a timed off was stopped; the pending write then overwrites
-  /// the Zigbee value.
+  /// True while a local change is written or shortly after a timed off or a fade was stopped; the pending write then
+  /// overwrites the Zigbee value.
   bool blocked_();
   void apply_on_off_(bool on);
 #ifdef USE_LIGHT_BRIGHTNESS
@@ -53,8 +53,8 @@ class ZigbeeLight final : public ZigbeeEntityBase,
 #endif
   light::LightState *light_state_;
   light::LightCall next_call_ = light::LightCall(nullptr);
-  // When set_attr_internal() last sent its own off or on to stop a timed off
-  uint32_t timer_stop_ms_{0};
+  // When set_attr_internal() last stopped a timed off or a fade
+  uint32_t stop_ms_{0};
 #ifdef USE_LIGHT_BRIGHTNESS
   uint16_t x_{0xFFFF};
   uint16_t y_{0xFFFF};
