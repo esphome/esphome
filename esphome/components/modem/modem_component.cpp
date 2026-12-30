@@ -735,7 +735,7 @@ ModemState ModemComponent::handle_state_enabling_() {
           this->answered_ = false;  // silent for minutes, so the wiring hint applies again
         }
 #ifdef USE_MODEM_POWER_KEY
-        // Silent at every rate; the boot wait overlaps the backoff, so the next pass comes no later
+        // Silent at every rate; the boot wait overlaps the backoff, so the key never brings the next pass forward
         this->press_power_key_();
 #endif
         return this->retry_(ModemState::MODEM_STATE_ENABLING, delay_ms);
