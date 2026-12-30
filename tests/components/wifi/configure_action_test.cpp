@@ -52,6 +52,14 @@ TEST_P(WiFiConfigureSameNetworkTest, OnlyAWorkingConnectionIsKept) {
 
   EXPECT_EQ(this->wifi_.get_sta().get_password(), param.joins ? "password2" : "password1");
   EXPECT_EQ(connects_reported, param.joins ? 0 : 1);
+
+  // The new password works; this also ends the action's timeout before the action goes away
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->wifi_.start_scanning();
+  this->wifi_.check_scanning_finished(millis());
+  this->wifi_.check_connecting_finished(millis());
+  action.loop();
+  EXPECT_EQ(connects_reported, 1);
 }
 
 INSTANTIATE_TEST_SUITE_P(Status, WiFiConfigureSameNetworkTest,
