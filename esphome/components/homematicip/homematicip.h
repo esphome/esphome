@@ -40,6 +40,9 @@ constexpr uint16_t encode_duration(uint32_t duration_ms) {
   return steps << 5 | exponent;
 }
 
+static constexpr uint8_t COMMAND_CALIBRATE = 0x87;
+static constexpr uint8_t PARAMETER_CALIBRATE = 6;
+
 /// What a device reports: values, each of a type and from a channel.
 struct Status {
   /// The bytes of a value. Empty if it is not included.
@@ -69,10 +72,13 @@ class Device final {
   void add_status_channel(uint8_t channel) { this->status_channels_ |= 1 << channel; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
+    this->failures_ = 0;  // A new command gets all attempts
     this->retry_.reset();
     this->command_ = StaticVector<uint8_t, N>(std::begin(command), std::end(command));  // It has to fit
     this->request_(Task::TASK_COMMAND);
   }
+  /// Opens, closes and opens a shutter to measure how long it takes.
+  void calibrate() { this->send_command({COMMAND_CALIBRATE, this->state_channel(), PARAMETER_CALIBRATE, 1}); }
   /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
   /// anew. If the answer is lost, the command is sent again, so a short time can run twice, and a longer one can last
   /// some seconds longer.

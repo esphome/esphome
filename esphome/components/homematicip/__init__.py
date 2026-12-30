@@ -1,5 +1,6 @@
 """An access point for Homematic IP devices, which are paired with the key on their label."""
 
+from collections.abc import Callable
 import hmac
 import re
 
@@ -45,10 +46,11 @@ TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
-# The type of a device, which the log shows when it asks to be paired, and the channel that reports its state. The next
-# channel takes the commands. The verbose log shows what a device sends.
+# Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, and a
+# channel that reports its state. The next channel takes the commands. The verbose log shows what a device sends.
 MODELS = {
-    "bosch-light-control": (355, 3),
+    "bosch-light-control": ("relay", 355, 3),
+    "bosch-shutter-control": ("shutter", 354, 3),
 }
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
@@ -75,6 +77,20 @@ CONTACT_PUBLISHER = cg.HubFunction(
 )
 RSSI = CONTACT_PUBLISHER.param("rssi")
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
+
+
+def final_validate_kind(kind: str) -> Callable[[ConfigType], None]:
+    """Final validation for an entity that needs a device of this kind."""
+
+    def validate(config: ConfigType) -> None:
+        model = fv.get_declaring_config(config[CONF_HOMEMATICIP_DEVICE_ID])[CONF_MODEL]
+        if (actual := MODELS[model][0]) != kind:
+            raise cv.Invalid(
+                f"This needs a {kind}, but '{model}' is a {actual}",
+                path=[CONF_HOMEMATICIP_DEVICE_ID],
+            )
+
+    return validate
 
 
 def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
@@ -168,7 +184,7 @@ async def to_code(config: ConfigType) -> None:
     preferences.reserve_preferences(1, 4, in_flash=True)
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
-        type_, channel = MODELS[device[CONF_MODEL]]
+        _, type_, channel = MODELS[device[CONF_MODEL]]
         var = cg.new_Pvariable(device[CONF_ID], device_address, type_, channel)
         cg.add(_register_device(hub, var))
 
