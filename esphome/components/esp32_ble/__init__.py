@@ -817,7 +817,8 @@ async def to_code(config: ConfigType) -> None:
     queue_size = queue.size + queue.reserve - BLE_QUEUE_MIN_RESERVE
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_SIZE", queue_size)
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_RESERVE", queue.reserve)
-    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
+    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them. On boards with PSRAM they
+    # go to PSRAM instead (ble.h)
     cg.word_only_feature(
         WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=queue_size - 1, psram=True
     )
@@ -860,6 +861,13 @@ async def to_code(config: ConfigType) -> None:
     if _has_gatt_client(CORE.config) and _has_strict_handle_order(idf_version()):
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
+
+    # esp_bluedroid_disable() with a link up takes 5 s and leaks about 1 KB (see bluedroid_dm_disable.c);
+    # every ESP-IDF release so far. Private headers, as above.
+    if idf_private_headers_supported():
+        cg.add_define("USE_ESP32_BLE_BLUEDROID_DM_DISABLE")
+        _wrap_bluedroid_symbols("bta_sys_hw_register", "bta_dm_sm_disable")
+        add_src_cmake(bluedroid_headers_cmake("bluedroid_dm_disable.c"))
 
     # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link or a waiting open
     # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
@@ -976,6 +984,7 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "bluedroid_bond_keys.c": "USE_ESP32_BLE_BLUEDROID_BOND_KEYS",
         "bluedroid_gattc_queue.c": "USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE",
         "bluedroid_gattc_order.cpp": "USE_ESP32_BLE_GATTC_HANDLE_ORDER",
+        "bluedroid_dm_disable.c": "USE_ESP32_BLE_BLUEDROID_DM_DISABLE",
         "bluedroid_conn_fail_handle.cpp": "USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE",
     }
 )

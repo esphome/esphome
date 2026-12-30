@@ -187,7 +187,7 @@ bool VoiceAssistant::allocate_buffers_() {
 
   if (this->audio_source_ == nullptr) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
-        ring_buffer::RingBuffer::create(this->ring_buffer_size_());
+        ring_buffer::RingBuffer::create(this->ring_buffer_size_(), sizeof(int16_t));
     if (temp_ring_buffer == nullptr) {
       ESP_LOGE(TAG, "Could not allocate ring buffer");
       return false;
@@ -204,7 +204,7 @@ bool VoiceAssistant::allocate_buffers_() {
   // Second microphone channel
   if ((this->mic_source2_ != nullptr) && (this->audio_source2_ == nullptr)) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
-        ring_buffer::RingBuffer::create(this->ring_buffer_size_());
+        ring_buffer::RingBuffer::create(this->ring_buffer_size_(), sizeof(int16_t));
     if (temp_ring_buffer == nullptr) {
       ESP_LOGE(TAG, "Could not allocate second ring buffer");
       return false;
@@ -1462,7 +1462,7 @@ void VoiceAssistant::on_announce(const api::VoiceAssistantAnnounceRequest &msg) 
 #endif
 }
 
-void VoiceAssistant::on_set_configuration(const std::vector<std::string> &active_wake_words) {
+void VoiceAssistant::on_set_configuration(const FixedVector<std::string> &active_wake_words) {
 #ifdef USE_MICRO_WAKE_WORD
   if (this->micro_wake_word_) {
     // Disable all wake words first

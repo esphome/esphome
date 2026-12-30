@@ -1,5 +1,7 @@
 """An access point for Homematic IP devices, which are paired with the key on their label."""
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
 import hmac
 import re
 
@@ -20,12 +22,15 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_CODE,
     CONF_DEVICES,
+    CONF_DURATION,
     CONF_ID,
     CONF_MODEL,
     CONF_NUMBER,
+    CONF_TEMPERATURE_OFFSET,
     CONF_TIME_ID,
+    CONF_TYPE,
 )
-from esphome.core import HexInt, Lambda
+from esphome.core import HexInt, Lambda, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -34,36 +39,136 @@ CODEOWNERS = ["@RaHehl"]
 DEPENDENCIES = ["packet_interface", "time"]
 DOMAIN = "homematicip"
 
+CONF_CHILD_LOCK = "child_lock"
+CONF_HEATING_TYPE = "heating_type"
 CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
+CONF_VALVE_TYPE = "valve_type"
 
+KIND_RELAY = "relay"
+KIND_SHUTTER = "shutter"
+KIND_THERMOSTAT = "thermostat"
+TYPE_RELAY = "relay"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
+TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
-# The type of a device, which the log shows when it asks to be paired, and the channel that reports its state. The next
-# channel takes the commands. The verbose log shows what a device sends.
+# Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, and a
+# channel that reports its state. The next channel takes the commands. The verbose log shows what a device sends.
 MODELS = {
-    "bosch-light-control": (355, 3),
+    "bosch-thermostat-230v": (KIND_THERMOSTAT, 397, 1),
+    "bosch-light-control": (KIND_RELAY, 355, 3),
+    "bosch-shutter-control": (KIND_SHUTTER, 354, 3),
+}
+# Channel, list, index and size in bytes of each setting that a device keeps in its memory
+SETTINGS = {
+    CONF_CHILD_LOCK: (0, 0, 13, 1),
+    CONF_HEATING_TYPE: (8, 3, 55, 1),
+    CONF_TEMPERATURE_OFFSET: (1, 1, 49, 1),
+    CONF_VALVE_TYPE: (8, 1, 25, 1),
+}
+# Settings that a kind of device needs, with their options in the order of their values
+REQUIRED_SETTINGS = {
+    KIND_RELAY: {},
+    KIND_SHUTTER: {},
+    KIND_THERMOSTAT: {
+        CONF_HEATING_TYPE: (
+            "floor_heating",
+            "floor_heating_low_energy",
+            "radiator",
+            "passive_convector",
+            "active_convector",
+        ),
+        CONF_VALVE_TYPE: ("normally_closed", "normally_open"),
+    },
 }
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
 HomematicIP = homematicip_ns.class_("HomematicIP", cg.Component)
 Device = homematicip_ns.class_("Device")
+Setting = homematicip_ns.class_("Setting")
 Status = homematicip_ns.struct("Status")
 
 DEVICE_SCHEMA = {cv.GenerateID(CONF_HOMEMATICIP_DEVICE_ID): cv.use_id(Device)}
 STATUS_PUBLISHER = cg.HubFunction("status", cg.bool_, [(Status.const_ref(), "status")])
 STATUS = STATUS_PUBLISHER.param("status")
+# Entities of a setting add a call that takes its value
+SETTING_PUBLISHER = cg.HubFunction("value", cg.void, [(cg.uint16, "value")])
+SETTING_VALUE = SETTING_PUBLISHER.param("value")
+BUTTON_PUBLISHER = cg.HubFunction(
+    "button",
+    cg.void,
+    [(cg.uint8, "channel"), (cg.bool_, "is_long")],
+    define="USE_HOMEMATICIP_BUTTON_PUBLISHER",
+)
+BUTTON_CHANNEL = BUTTON_PUBLISHER.param("channel")
+IS_LONG = BUTTON_PUBLISHER.param("is_long")
+CONTACT_PUBLISHER = cg.HubFunction(
+    "contact",
+    cg.void,
+    [(cg.float_, "rssi")],
+    define="USE_HOMEMATICIP_CONTACT_PUBLISHER",
+)
+RSSI = CONTACT_PUBLISHER.param("rssi")
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
+
+
+def final_validate_kind(kind: str) -> Callable[[ConfigType], None]:
+    """Final validation for an entity that needs a device of this kind."""
+
+    def validate(config: ConfigType) -> None:
+        model = fv.get_declaring_config(config[CONF_HOMEMATICIP_DEVICE_ID])[CONF_MODEL]
+        if (actual := MODELS[model][0]) != kind:
+            raise cv.Invalid(
+                f"This needs a {kind}, but '{model}' is a {actual}",
+                path=[CONF_HOMEMATICIP_DEVICE_ID],
+            )
+
+    return validate
+
+
+@dataclass
+class HomematicIPData:
+    settings: dict[str, cg.MockObj] = field(default_factory=dict)
+
+
+_get_data = core_data_accessor(DOMAIN, HomematicIPData)
+
+
+def get_setting(device: cg.MockObj, key: str) -> cg.MockObj:
+    """Return a setting of a device, and create it for the first who needs it."""
+    settings = _get_data().settings
+    name = f"{device}_{key}_setting"
+    if name not in settings:
+        preferences.reserve_preferences(1, 10, in_flash=True)
+        cg.add_define("USE_HOMEMATICIP_SETTINGS")
+        settings[name] = cg.new_Pvariable(
+            cg.unique_global_id(name, Setting), device, *SETTINGS[key]
+        )
+    return settings[name]
 
 
 def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
     if len({device[CONF_NUMBER] for device in devices}) < len(devices):
         raise cv.Invalid("Each device needs a number of its own")
     return devices
+
+
+def _device_schema(kind: str) -> cv.Schema:
+    return cv.Schema(
+        {
+            cv.GenerateID(): cv.declare_id(Device),
+            cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
+            # Required, as a wrong valve type heats when it should not
+            **{
+                cv.Required(key): cv.one_of(*options, lower=True, space="_")
+                for key, options in REQUIRED_SETTINGS[kind].items()
+            },
+        }
+    )
 
 
 CONFIG_SCHEMA = cv.Schema(
@@ -74,11 +179,14 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Required(CONF_NETWORK_KEY): cv.bind_key(name="Network key"),
         cv.Required(CONF_DEVICES): cv.All(
             cv.ensure_list(
-                {
-                    cv.GenerateID(): cv.declare_id(Device),
-                    cv.Required(CONF_NUMBER): cv.int_range(1, MAX_DEVICES),
-                    cv.Required(CONF_MODEL): cv.one_of(*MODELS, lower=True),
-                }
+                cv.typed_schema(
+                    {
+                        model: _device_schema(kind)
+                        for model, (kind, _, _) in MODELS.items()
+                    },
+                    key=CONF_MODEL,
+                    lower=True,
+                )
             ),
             cv.Length(min=1),
             _validate_unique,
@@ -109,8 +217,24 @@ def _final_validate(config: ConfigType) -> None:
         )
     numbers = {device[CONF_NUMBER] for device in config[CONF_DEVICES]}
     full_config = fv.full_config.get()
-    for _, path in iter_ids(full_config):
-        if path[-2:] != [PAIR_ACTION, CONF_ID]:
+    for id_, path in iter_ids(full_config):
+        tail = path[-2:]
+        # Only the relay's switch or light notices when the device ignores the command
+        if tail == [TURN_ON_FOR_ACTION, CONF_ID] and not (
+            fv.platform_entries(
+                domain="switch",
+                platform=DOMAIN,
+                match={CONF_HOMEMATICIP_DEVICE_ID: id_, CONF_TYPE: TYPE_RELAY},
+            )
+            or fv.platform_entries(
+                domain="light", platform=DOMAIN, match={CONF_HOMEMATICIP_DEVICE_ID: id_}
+            )
+        ):
+            raise cv.Invalid(
+                f"'{TURN_ON_FOR_ACTION}' needs a relay switch or a light for the same device",
+                path=[cv.ROOT_CONFIG_PATH, *path],
+            )
+        if tail != [PAIR_ACTION, CONF_ID]:
             continue
         action = full_config.get_config_for_path(path[:-1])
         number = action[CONF_NUMBER]
@@ -139,9 +263,11 @@ async def to_code(config: ConfigType) -> None:
     preferences.reserve_preferences(1, 4, in_flash=True)
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
-        type_, channel = MODELS[device[CONF_MODEL]]
+        kind, type_, channel = MODELS[device[CONF_MODEL]]
         var = cg.new_Pvariable(device[CONF_ID], device_address, type_, channel)
         cg.add(_register_device(hub, var))
+        for key, options in REQUIRED_SETTINGS[kind].items():
+            cg.add(get_setting(var, key).set_initial(options.index(device[key])))
 
 
 PAIR_SCHEMA = cv.Schema(
@@ -157,4 +283,19 @@ automation.register_apply_action(
     automation.ApplyCall(
         "pair({}, {})", ((CONF_NUMBER, cg.uint32), (CONF_CODE, cg.std_string))
     ),
+)
+
+automation.register_apply_action(
+    TURN_ON_FOR_ACTION,
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(Device),
+            cv.Required(CONF_DURATION): cv.templatable(
+                cv.time_period_range(
+                    cv.positive_time_period_milliseconds, min="1s", max="24h"
+                )
+            ),
+        }
+    ),
+    automation.ApplyCall("turn_on_for({})", ((CONF_DURATION, cg.uint32),)),
 )

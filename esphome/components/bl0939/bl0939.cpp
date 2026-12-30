@@ -131,15 +131,7 @@ void BL0939::dump_config() {  // NOLINT(readability-function-cognitive-complexit
                 this->mode_ == BL0939Mode::BL0939_MODE_CURRENT_TRANSFORMER ? LOG_STR_LITERAL("current_transformer")
                                                                            : LOG_STR_LITERAL("direct"),
                 this->anti_creep_threshold_);
-  LOG_SENSOR("", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("", "Current 1", this->current_1_sensor_);
-  LOG_SENSOR("", "Current 2", this->current_2_sensor_);
-  LOG_SENSOR("", "Power 1", this->active_power_1_sensor_);
-  LOG_SENSOR("", "Power 2", this->active_power_2_sensor_);
-  LOG_SENSOR("", "Energy 1", this->energy_1_sensor_);
-  LOG_SENSOR("", "Energy 2", this->energy_2_sensor_);
-  LOG_SENSOR("", "Energy sum", this->energy_total_sensor_);
-  LOG_SENSOR("", "Internal Temperature", this->internal_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 uint32_t BL0939::to_uint32_t(ube24_t input) { return encode_uint24(input.h, input.m, input.l); }

@@ -183,6 +183,8 @@ class AsyncWebServerRequest {
   /// Called when the request ends, including early returns.
   // NOLINTNEXTLINE(readability-identifier-naming)
   void onDisconnect(std::function<void()> fn) { this->on_disconnect_ = std::move(fn); }
+  /// Call fn(arg) on the httpd task when this request's connection closes. Watches one connection at a time.
+  void on_connection_close(void (*fn)(void *), void *arg);
 #endif
 
   /// sess_ctx is reserved for AsyncStreamResponse: the server's close_fn treats any session context as one.
