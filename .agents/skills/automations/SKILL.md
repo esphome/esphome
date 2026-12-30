@@ -90,8 +90,8 @@ the method name, and declare `ESPHOME_FRIEND_GENERATED_SETUP;` in the entity cla
 ```python
 PRESS_LISTENERS = cg.EntityListeners(Button, "press_callback_", [])
 CALLBACKS = (automation.CallbackAutomation(CONF_ON_PRESS, PRESS_LISTENERS),)
-# May run before the listening component's setup(), so the method checks is_ready()
-PRESS_LISTENERS.register(button, method=(var, MyComponent, "on_press_"), follower=True)
+# The method must be public, and checks is_ready() as it may run before the listening component's setup()
+PRESS_LISTENERS.register(button, method=(var, MyComponent, "on_press"), follower=True)
 ```
 Other components call the entity's wrapper instead, such as `button.register_press_listener()`. A new entity type
 needs the wrapper but no `add_on_*_callback()`.

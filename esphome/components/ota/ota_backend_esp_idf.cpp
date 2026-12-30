@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 
+#include <cinttypes>
 #include <esp_idf_version.h>
 #include <esp_ota_ops.h>
 #include <sdkconfig.h>
@@ -23,6 +24,16 @@ std::unique_ptr<IDFOTABackend> make_ota_backend() { return make_unique<IDFOTABac
 OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) {
   if (!this->lock_.try_acquire())
     return OTA_RESPONSE_ERROR_UPDATE_BUSY;
+#ifdef USE_OTA_DELTA
+  // No reset needed: the backend is made new for each update
+  if (ota_type == ota::OTA_TYPE_UPDATE_APP_DELTA) {
+    this->delta_base_ = get_running_app_partition();
+    // The table no longer lists the running app: refuse, so the sender sends the full image
+    if (this->delta_base_ == nullptr)
+      return OTA_RESPONSE_ERROR_DELTA_PATCH;
+    ota_type = ota::OTA_TYPE_UPDATE_APP;
+  }
+#endif
 #ifdef USE_OTA_PARTITIONS
   this->ota_type_ = ota_type;
   if (this->ota_type_ == ota::OTA_TYPE_UPDATE_PARTITION_TABLE) {
@@ -51,17 +62,46 @@ OTAResponseTypes IDFOTABackend::begin(size_t image_size, ota::OTAType ota_type) 
     return OTA_RESPONSE_ERROR_UNSUPPORTED_OTA_TYPE;
   }
 #endif
+#ifdef USE_OTA_DELTA
+  if (this->delta_base_ != nullptr)
+    return this->begin_delta_(image_size);
+  return this->begin_app_(image_size);
+}
+
+// Without delta this body is the rest of begin(), so builds without allow_delta keep their size.
+OTAResponseTypes IDFOTABackend::begin_app_(size_t image_size) {
+#endif
 #ifdef USE_OTA_ROLLBACK
   // If we're starting an OTA, the current boot is good enough - mark it valid
   // to prevent rollback and allow the OTA to proceed even if the safe mode
   // timer hasn't expired yet.
-  esp_ota_mark_app_valid_cancel_rollback();
+  if (!partitions_unloaded()) {
+    esp_ota_mark_app_valid_cancel_rollback();
+  }
 #endif
 
+#ifdef USE_OTA_PARTITIONS
+  // Not nullptr, see get_running_app_partition()
+  const esp_partition_t *running = get_running_app_partition();
+  if (running == nullptr) {
+    ESP_LOGE(TAG, "Running app partition not found");
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+  this->partition_ = esp_ota_get_next_update_partition(running);
+  if (this->partition_ == nullptr) {
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+  if (ranges_overlap(this->partition_->address, this->partition_->size, running->address, running->size)) {
+    ESP_LOGE(TAG, "Update partition at 0x%" PRIX32 " overlaps the running app at 0x%" PRIX32, this->partition_->address,
+             running->address);
+    return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
+  }
+#else
   this->partition_ = esp_ota_get_next_update_partition(nullptr);
   if (this->partition_ == nullptr) {
     return OTA_RESPONSE_ERROR_NO_UPDATE_PARTITION;
   }
+#endif
 
   // esp_ota_resume() plus erase_ahead_() replaces esp_ota_begin()'s blocking full erase.
   // Size check replaces the one that erase performed (0 = unknown size,
@@ -130,6 +170,15 @@ OTAResponseTypes IDFOTABackend::write(uint8_t *data, size_t len) {
     return OTA_RESPONSE_ERROR_UNSUPPORTED_OTA_TYPE;
   }
 #endif
+#ifdef USE_OTA_DELTA
+  if (this->delta_base_ != nullptr)
+    return this->delta_write_(data, len);
+  return this->write_app_(data, len);
+}
+
+// Without delta, the rest of write() (see begin_app_()).
+OTAResponseTypes IDFOTABackend::write_app_(const uint8_t *data, size_t len) {
+#endif
   // Overflow can only happen on unknown-size uploads (web_server); known
   // sizes were rejected in begin().
   if (this->written_ + len > this->partition_->size) {
@@ -178,6 +227,25 @@ OTAResponseTypes IDFOTABackend::erase_ahead_(size_t len) {
 }
 
 OTAResponseTypes IDFOTABackend::end() {
+#ifdef USE_OTA_DELTA
+  if (this->delta_base_ == nullptr)
+    return this->end_app_();
+  OTAResponseTypes result = this->delta_end_();
+  if (result == OTA_RESPONSE_OK)
+    result = this->end_app_();
+  // A failure while rebuilding or checking the image (another MD5, an image IDF refuses) is a patch error, so the
+  // uploader sends the full image. A rebuilt image that matched the MD5 is the full image, so its signature or
+  // downgrade refusal would come back again and is reported as it is.
+  if (result == OTA_RESPONSE_OK || result == OTA_RESPONSE_ERROR_SIGNATURE_INVALID ||
+      result == OTA_RESPONSE_ERROR_VERSION_DOWNGRADE)
+    return result;
+  ESP_LOGW(TAG, "Delta update failed (error 0x%02X)", result);
+  return OTA_RESPONSE_ERROR_DELTA_PATCH;
+}
+
+// Without delta, the rest of end() (see begin_app_()).
+OTAResponseTypes IDFOTABackend::end_app_() {
+#endif
   if (this->md5_set_) {
     this->md5_.calculate();
     if (!this->md5_.equals_hex(this->expected_bin_md5_)) {
@@ -256,6 +324,9 @@ OTAResponseTypes IDFOTABackend::end() {
 void IDFOTABackend::abort() {
   if (!this->lock_.is_held())  // refused in begin()
     return;
+#ifdef USE_OTA_DELTA
+  this->delta_deinit_();
+#endif
 #ifdef USE_OTA_PARTITIONS
   if (this->partition_table_part_ != nullptr) {
     esp_partition_deregister_external(this->partition_table_part_);

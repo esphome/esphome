@@ -2326,8 +2326,8 @@ struct alignas(void *) CallbackBlockHeader {
   uint32_t size() const { return this->size_and_flag & ~FLASH; }
   bool is_flash() const { return this->size_and_flag & FLASH; }
 };
-/// Append `count` callbacks to a LazyCallbackManager block (may be null), reallocating it.
-void callback_block_append(CallbackBlockHeader *&block, const void *callbacks, size_t count);
+/// Append a callback, which must not be part of `block`, to a LazyCallbackManager block (may be null), reallocating it.
+void callback_block_append(CallbackBlockHeader *&block, const void *callback);
 
 template<typename... X> class LazyCallbackManager;
 /// A LazyCallbackManager and its flash block, laid out like a heap block.
@@ -2342,8 +2342,10 @@ struct FlashCallbackRecordHead {
   void *manager;
   CallbackBlockHeader header;
 };
+// install_flash_callbacks() steps over a record's callbacks to the next one
+static_assert(sizeof(FlashCallbackRecord<void(), 3>) == sizeof(FlashCallbackRecordHead) + 3 * sizeof(Callback<void()>));
 
-/// Install the blocks of `count` consecutive records on their managers.
+/// Install the blocks of `count` (at least one) consecutive records on their managers.
 void install_flash_callbacks(const void *records, size_t count);
 
 /// A generated listener function's parameter: a reference as it is, a value by const reference.
@@ -2533,7 +2535,7 @@ template<typename... Ts> class LazyCallbackManager<void(Ts...)> {
 
  protected:
   /// Non-template core to avoid code duplication per lambda type.
-  void add_(CbType cb) { callback_block_append(this->block_, &cb, 1); }
+  void add_(CbType cb) { callback_block_append(this->block_, &cb); }
   /// Callbacks are never removed, so a set block is never empty.
   CallbackBlockHeader *block_{nullptr};
 

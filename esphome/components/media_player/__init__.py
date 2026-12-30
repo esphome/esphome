@@ -241,37 +241,30 @@ _STATE_CONDITIONS = (
 MediaPlayerCommand = media_player_ns.enum("MediaPlayerCommand", is_class=True)
 
 
-def _on_state_enter(conf_key: str, state: cg.MockObj) -> automation.CallbackAutomation:
-    return automation.CallbackAutomation(
+# Each state automation runs once, on the publish that enters its state, not again on a volume or mute change. They
+# share one previous state, and read it from the player, as the callback's argument is stale after a nested publish.
+_STATE_AUTOMATIONS = tuple(
+    automation.GroupedAutomation(conf_key)
+    if state is None
+    else automation.GroupedAutomation(
         conf_key,
-        "add_on_state_callback",
-        params=[(MediaPlayerState, "state")],
-        forward=[],
-        when=f"state == {state}",
+        lambda player: player.state,
+        automation.enters(state),
+        last_type=MediaPlayerState,
     )
-
-
-_CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(
-        CONF_ON_STATE,
-        "add_on_state_callback",
-        params=[(MediaPlayerState, "state")],
-        forward=[],
-    ),
-    _on_state_enter(CONF_ON_IDLE, MediaPlayerState.MEDIA_PLAYER_STATE_IDLE),
-    _on_state_enter(CONF_ON_PLAY, MediaPlayerState.MEDIA_PLAYER_STATE_PLAYING),
-    _on_state_enter(CONF_ON_PAUSE, MediaPlayerState.MEDIA_PLAYER_STATE_PAUSED),
-    _on_state_enter(
-        CONF_ON_ANNOUNCEMENT, MediaPlayerState.MEDIA_PLAYER_STATE_ANNOUNCING
-    ),
-    _on_state_enter(CONF_ON_TURN_ON, MediaPlayerState.MEDIA_PLAYER_STATE_ON),
-    _on_state_enter(CONF_ON_TURN_OFF, MediaPlayerState.MEDIA_PLAYER_STATE_OFF),
+    for conf_key, state in _STATE_TRIGGERS
 )
 
 
 @setup_entity("media_player")
 async def setup_media_player_core_(var, config):
-    await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
+    await automation.build_grouped_callback_automations(
+        var,
+        config,
+        "add_on_state_callback",
+        _STATE_AUTOMATIONS,
+        params=[(MediaPlayerState, "state")],
+    )
 
 
 async def register_media_player(var, config):

@@ -8,7 +8,7 @@ testing binaries that combine many components. By convention, this unique namesp
 (where "component" is the component under test), for example: `esphome::uart::testing`.
 
 Headers directly in `tests/components/` (such as `listener_block_testing.h`) are part of every test build;
-include them by name.
+include them with a relative path (`#include "../listener_block_testing.h"`), which clang-tidy needs.
 
 ### Platform components
 
