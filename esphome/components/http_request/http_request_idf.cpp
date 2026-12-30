@@ -8,6 +8,7 @@
 
 #include <fcntl.h>
 #include <sys/select.h>
+#include <sys/socket.h>
 
 #include "esphome/components/network/util.h"
 #include "esphome/components/watchdog/watchdog.h"
@@ -125,8 +126,7 @@ std::shared_ptr<HttpContainerIDF> HttpRequestIDF::create_container_(
 
   config.event_handler = http_event_handler;
 #ifdef USE_HTTP_REQUEST_IDF_SOCKET_POLL
-  // Only TLS has a non-blocking connect worth having: the handshake. A plain connection waits for
-  // the TCP connection either way.
+  // Only TLS: for a plain connection esp-tls does not say when the TCP connection is up
   config.is_async = async && secure;
 #endif
 
@@ -244,10 +244,9 @@ bool HttpContainerIDF::socket_ready_(bool write) {
 #endif
 }
 
-// Each stage either finishes, or returns PENDING after a call that did not wait. The waits left are
-// the name lookup and TCP connection in the first esp_http_client_open() of each hop: a non-blocking
-// esp-tls connect that times out once never completes, as select() clears the sets it keeps. The TLS
-// handshake also runs inside whichever connect call finds the TCP connection up, and its crypto can take seconds.
+// Each stage either finishes, or returns PENDING after a call that did not wait. The waits left are the name lookup
+// in the first esp_http_client_open() of each hop, for HTTP without TLS also the TCP connection, and the crypto of the
+// TLS handshake, which can take seconds.
 HttpRequestProgress HttpContainerIDF::poll() {
   while (true) {
     switch (this->stage_) {
@@ -258,28 +257,30 @@ HttpRequestProgress HttpContainerIDF::poll() {
         return HttpRequestProgress::HTTP_REQUEST_PROGRESS_FAILED;
 
       case Stage::STAGE_CONNECT: {
-        // Only the first call of a hop waits for the network, but the TLS handshake runs inside whichever
-        // call finds the TCP connection up, and its crypto can take seconds
         watchdog::WatchdogManager wdm(this->get_watchdog_timeout());
-        esp_http_client_set_timeout_ms(this->client_, this->connecting_ ? 1 : this->timeout_ms_);
+        // 1 ms, as 0 means no limit. wait_() applies the request's own timeout.
+        esp_http_client_set_timeout_ms(this->client_, this->async_ ? 1 : this->timeout_ms_);
         this->feed_wdt();
         esp_err_t err = esp_http_client_open(this->client_, this->send_body_->size());
         this->feed_wdt();
         if (err == ESP_ERR_HTTP_EAGAIN) {
-          this->connecting_ = true;
           return this->wait_();
         }
-        this->connecting_ = false;
         if (err != ESP_OK) {
           return this->fail_(err);
         }
 #ifdef USE_HTTP_REQUEST_IDF_SOCKET_POLL
         if (this->async_) {
           // Back to a blocking socket, so that mbedtls waits for the rest of a record instead of
-          // failing; reads only start once the socket is readable
+          // failing; reads only start once the socket is readable. The socket also still has the 1 ms of the connect
+          // as its timeouts.
           const int fd = esp_http_client_get_socket(this->client_);
           const int flags = fd < 0 ? -1 : fcntl(fd, F_GETFL, 0);
-          if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+          const timeval timeout{.tv_sec = static_cast<time_t>(this->timeout_ms_ / 1000),
+                                .tv_usec = static_cast<suseconds_t>(this->timeout_ms_ % 1000 * 1000)};
+          if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0 ||
+              setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) < 0 ||
+              setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)) < 0) {
             ESP_LOGE(TAG, "Could not make the socket blocking: fd %d, errno %d", fd, errno);
             return this->fail_(ESP_FAIL);
           }

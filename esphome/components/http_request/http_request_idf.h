@@ -64,8 +64,6 @@ class HttpContainerIDF : public HttpContainer {
   uint32_t start_time_{0};
   uint16_t redirects_left_{0};
   Stage stage_{Stage::STAGE_DONE};
-  // An esp_http_client_open() of a non-blocking client returned ESP_ERR_HTTP_EAGAIN
-  bool connecting_{false};
   bool async_{false};
 };
 
