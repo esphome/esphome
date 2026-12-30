@@ -20,12 +20,13 @@ static void on_send_report(uint8_t *mac_addr, uint8_t status) {
   global_esp_now->send_reported(status == 0 ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
 }
 
-void init_radio() {
+void init_radio(uint8_t channel) {
   // The NONOS SDK only delivers broadcast frames to ESP-NOW while the station is associated or the
   // soft-AP interface is up. Without Wi-Fi, run a hidden, open soft-AP that accepts no clients so
   // broadcasts (for example from a WizMote style remote) are received.
   softap_config ap{};
-  ap.channel = 1;
+  // On its final channel: moving it later with another config breaks station handshakes after a few times
+  ap.channel = channel != 0 ? channel : 1;
   ap.authmode = AUTH_OPEN;
   ap.ssid_hidden = 1;
   ap.max_connection = 0;

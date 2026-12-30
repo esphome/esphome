@@ -36,7 +36,7 @@ static void on_send_report(const uint8_t *mac_addr, esp_now_send_status_t status
 }
 #endif
 
-void init_radio() {
+void init_radio(uint8_t /*channel*/) {
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
 #ifdef USE_ESP32_HOSTED
   // esp_wifi_get_mode() asks the co-processor, whose Wi-Fi keeps running when only this chip restarts, but the host
