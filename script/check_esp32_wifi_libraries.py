@@ -49,12 +49,20 @@ POINTER_PLACE = re.compile(r"^\w+: (?=R_)")
 # What objdump makes of an address that the linker has not filled in yet
 COMMENT = re.compile(r" # <.*| \(<.*")
 LABEL = re.compile(r"\.L\d+")
+# The sections of the function that makes the table: its code, constants and strings
+INIT_SECTION = re.compile(
+    rf"\.(?:text|literal|rodata)\.{INIT}(?:\.str[\d.]+)?(?: \(|$)"
+)
 LABEL_PLACE = re.compile(r"<(\.L\d+)>:$")
 NUMBER = re.compile(r"-?\b(0x[\da-f]+|\d+)\b")
-# What a name for a variable in the code stands for
-ANCHOR = re.compile(r"^.*\.LANCHOR\d+$", re.MULTILINE)
+# What a name in the code stands for, except the places to jump to and the strings of that function
+SYMBOL = re.compile(
+    rf"^\w+ (?!.*\.rodata\.{INIT}\.str).*\t.* (?!\.L\d)\S+$", re.MULTILINE
+)
 # A name that other files can use for the table or for a function that fills it
 EXPORTED = re.compile(r"^\w+ [^l].*wifi_nvs_cfg\S*\t.* (\S+)$", re.MULTILINE)
+# Written by make_source
+TABLE_SIZE = re.compile(r"NVS_TABLE_SIZE = (\d+);")
 TABLE_POINTER = re.compile(r"\.bss\.g_wifi_nvs_cfg +00000004 ")
 
 
@@ -99,7 +107,7 @@ def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
     sections = {
         name: plain(lines) for name, lines in read_sections(dump("-dr")).items()
     }
-    sections["variables"] = sorted(ANCHOR.findall(symbols))
+    sections["names"] = sorted(SYMBOL.findall(symbols))
     for title, text in (("data", dump("-s")), ("pointers", pointers)):
         for name, lines in read_sections(text).items():
             if not name.startswith(NOT_DATA):
@@ -109,7 +117,7 @@ def read_code(dump: Callable[..., str]) -> dict[str, list[str]]:
     init = f".text.{INIT}"
     distinct = {NUMBER.sub("N", POINTER_PLACE.sub("", line)) for line in sections[init]}
     digest = hashlib.sha256()
-    for name in [n for n in sections if INIT in n]:
+    for name in [n for n in sections if INIT_SECTION.match(n)]:
         digest.update("\n".join([name, *sections.pop(name), ""]).encode())
     sections[init] = sorted(distinct)
     sections[f"all of {INIT}"] = [digest.hexdigest()]
@@ -150,18 +158,28 @@ def check_chip(old: Path, new: Path, target: str, listed: str | None) -> list[st
     """Return the changes that a person has to look at; raise if the library cannot be checked."""
     objdump = partial(run_objdump, find_objdump(new, target))
     old_library, new_library = (library_path(idf, target) for idf in (old, new))
-    # The build has to be able to read the table too
-    for softap in (True, False):
-        make_source(partial(objdump, new_library), softap)
     # The linker fragment names this section, and its first word is replaced
     if not TABLE_POINTER.search("".join(OBJECT.findall(objdump(new_library, "-h")))):
         raise ValueError(f"{new_library} does not have the table pointer in its place")
-    # The other libraries of the driver are not compared, so they must not know the table
+    # The build has to be able to read the table too
+    code = "\n".join(
+        read_sections(objdump(new_library, "-dr"))[".text.wifi_nvs_cfg_item_init"]
+    )
+    for softap in (True, False):
+        source = make_source(partial(objdump, new_library), softap)
+        # The driver refuses higher numbers than its last entry has
+        last = int(TABLE_SIZE.search(source)[1]) - 1
+        if not re.search(rf"\t(?:li|movi(?:\.n)?)\ta\d+, ?{last}$", code, re.MULTILINE):
+            raise ValueError(
+                f"{new_library} has another number of settings than were read"
+            )
+    # The other libraries and the source files of the driver are not compared, so they must not know the table
     names = table_names("".join(OBJECT.findall(objdump(new_library, "-t"))))
-    for library in new_library.parent.glob("*.a"):
-        content = b"" if library == new_library else library.read_bytes()
+    component = new / "components" / "esp_wifi"
+    for file in (*new_library.parent.glob("*.a"), *component.rglob("*.[chS]")):
+        content = b"" if file == new_library else file.read_bytes()
         if any(name.encode() in content for name in names):
-            raise ValueError(f"{library} uses the table")
+            raise ValueError(f"{file} uses the table")
     old_code = {}  # All code of a new chip is a change
     if listed is not None:
         if library_hash(old_library) != listed:

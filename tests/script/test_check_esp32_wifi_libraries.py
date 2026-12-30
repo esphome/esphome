@@ -62,6 +62,8 @@ def dump(
     init_pool: str = "51040000",
     other_callback: str = "wifi_start",
     extra: str = "",
+    last: str = "li\ta3,2",
+    string: str = "00000008",
     anchor: str = ".data.g_wifi_nvs",
     **changed: str,
 ) -> str:
@@ -78,6 +80,8 @@ def dump(
             "SYMBOL TABLE:",
             f"00000000 l       {anchor}\t00000000 .LANCHOR5",
             "00000000 g     O .bss.s_wifi_nvs\t000005cc s_wifi_nvs",
+            f"{string} l       .rodata.wifi_nvs_set.str1.4\t00000000 .LC91",
+            "00000008 l       .rodata.wifi_nvs_cfg_init.str1.4\t00000000 .LC1",
             "Contents of section .text.wifi_nvs_set:",
             " 0000 00000000 not compared",
             "Contents of section .rodata.wifi_nvs_cfg_init.str1.4:",
@@ -93,6 +97,7 @@ def dump(
             "RELOCATION RECORDS FOR [.literal.wifi_nvs_set]:",
             f"00000004 R_XTENSA_32  {pool_pointer}",
             section("wifi_nvs_cfg_init", ins(code["count"]), ins(code["init"])),
+            section("wifi_nvs_cfg_item_init", ins(last)),
             section(
                 "wifi_nvs_load",
                 ins("ret"),
@@ -182,6 +187,11 @@ def read(text: str) -> dict[str, list[str]]:
         ),
         pytest.param(
             {"symbol": "R_RISCV_HI20\t.LC2"}, "+R_RISCV_HI20\t.LC2", id="constant"
+        ),
+        pytest.param(
+            {"string": "0000000c"},
+            "+0000000c l       .rodata.wifi_nvs_set.str1.4\t00000000 .LC91",
+            id="place-of-a-name",
         ),
         pytest.param({"limits": "5a000000"}, "+ 0000 5a000000", id="data"),
         pytest.param(
@@ -283,7 +293,7 @@ def test_order_in_the_function_that_makes_the_table(target: str) -> None:
 
 
 def test_function_with_a_longer_name_is_compared() -> None:
-    """Only the names of its sections start the same."""
+    """Only the names of its sections start the same, and a person has to see the lines."""
     old, new = (
         read(
             dump(
@@ -293,7 +303,7 @@ def test_function_with_a_longer_name_is_compared() -> None:
         )
         for callback in ("wifi_nvs_check", "wifi_nvs_write")
     )
-    assert check.compare(old, new)
+    assert "+00000000 R_XTENSA_32  wifi_nvs_write" in check.compare(old, new)
 
 
 @pytest.mark.parametrize(
@@ -357,7 +367,9 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "run_objdump",
         lambda tool, library, *args: objdump(library.read_text("utf-8"), *args),
     )
-    monkeypatch.setattr(check, "make_source", lambda dump, softap: "")
+    monkeypatch.setattr(
+        check, "make_source", lambda dump, softap: "NVS_TABLE_SIZE = 3;"
+    )
     return file
 
 
@@ -428,6 +440,9 @@ def test_chips_with_the_same_changes_are_printed_together(
             id="pointer-in-another-file",
         ),
         pytest.param(
+            NEW, dump(last="li\ta3,3"), "number of settings", id="setting-not-read"
+        ),
+        pytest.param(
             OLD, dump(count="li\ta5,90"), "is not the library", id="other-old-library"
         ),
     ],
@@ -463,6 +478,16 @@ def test_table_used_by_another_library(output: Path, name: str) -> None:
     assert check.check_chip(output.parent / NEW, output.parent / NEW, "esp32c3", None)
     library.write_bytes(b"\x7fELF\0" + name.encode() + b"\0")
     with pytest.raises(ValueError, match="libpp.a uses the table"):
+        check.check_version(cv.Version.parse(NEW), reviewed=True)
+    assert output.read_text(encoding="utf-8") == UNTOUCHED
+
+
+def test_table_used_by_a_source_file(output: Path) -> None:
+    """ESP-IDF builds a part of the driver from source."""
+    source = output.parent / NEW / "components" / "esp_wifi" / "src" / "wifi_init.c"
+    source.parent.mkdir()
+    source.write_text("wifi_nvs_cfg_item_init();", encoding="utf-8")
+    with pytest.raises(ValueError, match="wifi_init.c uses the table"):
         check.check_version(cv.Version.parse(NEW), reviewed=True)
     assert output.read_text(encoding="utf-8") == UNTOUCHED
 
