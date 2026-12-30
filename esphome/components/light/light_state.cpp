@@ -14,6 +14,7 @@ namespace esphome::light {
 
 ESPHOME_LOG_TAG(TAG, "light");
 
+#ifdef USE_LIGHT_BRIGHTNESS
 // Colour modes are bitmasks of capabilities. A mode the light doesn't support may be a bare set of
 // required capabilities (see restore_state.py's colour mode inference): use the first supported
 // mode that provides all of them, or leave it unchanged if there is none.
@@ -27,6 +28,7 @@ static ColorMode resolve_color_mode(const LightTraits &traits, ColorMode request
   }
   return requested;
 }
+#endif
 
 LightState::LightState(LightOutput *output) : output_(output) {}
 
@@ -45,14 +47,6 @@ void LightState::setup() {
   // Start with loop disabled if idle - respects any effects/transitions set up during initialization
   this->disable_loop_if_idle_();
 
-  // When supported color temperature range is known, initialize color temperature setting within bounds.
-  auto traits = this->get_traits();
-  float min_mireds = traits.get_min_mireds();
-  if (min_mireds > 0) {
-    this->remote_values.set_color_temperature(min_mireds);
-    this->current_values.set_color_temperature(min_mireds);
-  }
-
   auto call = this->make_call();
   LightStateRTCState recovered{};
   bool restored = false;
@@ -67,6 +61,16 @@ void LightState::setup() {
     this->state_callback_ = nullptr;  // One-shot — no longer needed
   }
 
+  call.set_state(recovered.state);
+#ifdef USE_LIGHT_BRIGHTNESS
+  // When supported color temperature range is known, initialize color temperature setting within bounds.
+  auto traits = this->get_traits();
+  float min_mireds = traits.get_min_mireds();
+  if (min_mireds > 0) {
+    this->remote_values.set_color_temperature(min_mireds);
+    this->current_values.set_color_temperature(min_mireds);
+  }
+
   // A light coming up on boot must never end up on-but-invisible: if the resolved restore
   // state is on but its brightness is zero (e.g. a stale/persisted value from before a
   // forced-on restore mode, or an inverted restore flipping a dim-to-0 off state to on),
@@ -76,7 +80,6 @@ void LightState::setup() {
   }
 
   call.set_color_mode_if_supported(resolve_color_mode(traits, recovered.color_mode));
-  call.set_state(recovered.state);
   call.set_brightness_if_supported(recovered.brightness);
   call.set_color_brightness_if_supported(recovered.color_brightness);
   call.set_red_if_supported(recovered.red);
@@ -86,6 +89,7 @@ void LightState::setup() {
   call.set_color_temperature_if_supported(recovered.color_temp);
   call.set_cold_white_if_supported(recovered.cold_white);
   call.set_warm_white_if_supported(recovered.warm_white);
+#endif
   if (recovered.state && recovered.effect != 0 && this->supports_effects()) {
     call.set_effect(recovered.effect);
   } else {

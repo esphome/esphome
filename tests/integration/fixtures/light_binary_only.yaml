@@ -1,5 +1,7 @@
 esphome:
-  name: light-binary-zero-bright
+  name: light-binary-only
+  on_boot:
+    - lambda: id(test_binary_light).turn_on().set_effect(1u).perform();
 host:
 api:  # Port will be automatically injected
 logger:
@@ -19,3 +21,4 @@ light:
     name: "Test Binary Light"
     id: test_binary_light
     output: binary_output
+    restore_mode: ALWAYS_ON
