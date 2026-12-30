@@ -434,10 +434,9 @@ struct FakeSwitch : public FakeDevice {
   uint8_t state() const { return !this->relay ? 0 : this->off_at != 0 ? 0xC2 : 0x42; }
   uint8_t command_channel() const { return this->state_channel + 1; }
   Bytes status() override {
-    Bytes status{0x02, 0x80, 8};
-    for (uint8_t i = 0; i < 4; i++)
-      status.insert(status.end(), {uint8_t(this->state_channel + i), i < 2 ? this->state() : uint8_t{0}});
-    return status;
+    const uint8_t first = this->state_channel;
+    const uint8_t state = this->state();
+    return {0x02, 0x80, 8, first, state, uint8_t(first + 1), state, uint8_t(first + 2), 0, uint8_t(first + 3), 0};
   }
   Bytes command(const Bytes &command) override {
     const uint8_t channel = this->command_channel();
