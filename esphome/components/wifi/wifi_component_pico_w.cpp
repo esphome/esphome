@@ -28,6 +28,8 @@ enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_LEFT, S
 static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
 // Also written in the driver's context.
 static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Whether the current network has no password
+static volatile bool s_sta_open = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // Check if STA is fully connected (WiFi joined + has IP address).
 // Do NOT use WiFi.status() or WiFi.connected() for this — in AP-only mode they
@@ -416,10 +418,12 @@ void WiFiComponent::wifi_pre_setup_() {
 }  // namespace esphome::wifi
 
 using esphome::wifi::s_sta_join;
+using esphome::wifi::s_sta_open;
 using esphome::wifi::StaJoin;
 
 // cyw43_state.wifi_join_state while joining and joined; the join steps seen so far are added as higher bits
 static constexpr uint32_t JOIN_STATE_ACTIVE = 0x0001;
+static constexpr uint32_t JOIN_STATE_KEYED = 0x0800;
 
 // The driver hands every firmware event to cyw43_cb_process_async_event. Runs in the driver's context.
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
@@ -447,6 +451,12 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
     }
   }
 #endif
+  // Open networks have no key exchange. The step is marked as done here and not at the start of the join, because
+  // CYW43::begin() returns early only while no step is done.
+  if (s_sta_open && ev->interface == CYW43_ITF_STA && ev->event_type == CYW43_EV_AUTH &&
+      ev->status == CYW43_STATUS_SUCCESS) {
+    cyw43_state.wifi_join_state |= JOIN_STATE_KEYED;
+  }
   const uint32_t before = cyw43_state.wifi_join_state;
   __real_cyw43_cb_process_async_event(cb_data, ev);
   if (s_sta_join == StaJoin::STA_JOIN_LEAVING || s_sta_join == StaJoin::STA_JOIN_LEFT) {
@@ -455,6 +465,8 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
       s_sta_join = StaJoin::STA_JOIN_LEFT;
     return;
   }
+  if (cyw43_state.pend_rejoin_wpa)
+    s_sta_open = false;  // the AP asked for encryption
   const uint32_t state = cyw43_state.wifi_join_state;
   if (cyw43_state.pend_rejoin ||
       (state != before && cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA) != CYW43_LINK_JOIN)) {
@@ -464,6 +476,23 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
     // The event that completes the last step clears the steps again
     s_sta_join = StaJoin::STA_JOIN_DONE;
   }
+}
+
+extern "C" int __real_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, const uint8_t *ssid, size_t key_len,
+                                         const uint8_t *key, uint32_t auth_type, const uint8_t *bssid,
+                                         uint32_t channel);
+// The framework joins with a WPA2 key even when the password is empty. Passing it a null password instead makes
+// CYW43::begin() wait for the join without a time limit.
+extern "C" int __wrap_cyw43_ll_wifi_join(cyw43_ll_t *self, size_t ssid_len, const uint8_t *ssid, size_t key_len,
+                                         const uint8_t *key, uint32_t auth_type, const uint8_t *bssid,
+                                         uint32_t channel) {
+  if (key_len == 0)
+    auth_type = CYW43_AUTH_OPEN;
+  const int ret = __real_cyw43_ll_wifi_join(self, ssid_len, ssid, key_len, key, auth_type, bssid, channel);
+  // Not before the call: it also handles events, which can still finish the previous join
+  s_sta_open = key_len == 0;
+  s_sta_join = StaJoin::STA_JOIN_NONE;
+  return ret;
 }
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 #endif
