@@ -65,7 +65,8 @@ async def test_serial_proxy_configure(
             attrs = termios.tcgetattr(device_fd)
             assert attrs[ISPEED] == attrs[OSPEED] == termios.B57600
             assert attrs[CFLAG] & termios.CSTOPB
-            assert attrs[CFLAG] & termios.CRTSCTS
+            # RTS/CTS stays off on host, even when a client asks for it
+            assert not attrs[CFLAG] & termios.CRTSCTS
 
             # And back again
             result = await client.serial_proxy_configure_await_response(0, 9600)

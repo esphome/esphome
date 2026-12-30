@@ -1,14 +1,17 @@
 {
-  "recommendations": [
-    // python
-    "ms-python.python",
-    "ms-python.pylint",
-    "charliermarsh.ruff",
-    // yaml
-    "redhat.vscode-yaml",
-    // cpp
-    "ms-vscode.cpptools",
-    // editorconfig
-    "editorconfig.editorconfig"
-  ]
+    // See http://go.microsoft.com/fwlink/?LinkId=827846
+    // for the documentation about the extensions.json format
+    "recommendations": [
+        "charliermarsh.ruff",
+        "editorconfig.editorconfig",
+        "ms-python.pylint",
+        "ms-python.python",
+        "ms-vscode.cpptools",
+        "platformio.platformio-ide",
+        "redhat.vscode-yaml"
+    ],
+    "unwantedRecommendations": [
+        "ms-vscode.cpptools-extension-pack",
+        "pioarduino.pioarduino-ide"
+    ]
 }

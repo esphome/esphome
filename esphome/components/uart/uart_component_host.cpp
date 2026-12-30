@@ -147,7 +147,8 @@ bool HostUartComponent::apply_settings_() {
     return this->settings_error_(strerror(errno));
   }
   cfmakeraw(&options);
-  assign_bits(options.c_cflag, CRTSCTS, this->flow_control_ == UART_FLOW_CONTROL_RTS_CTS);
+  // Always off: write_array() blocks, so a device that holds CTS off would stop the main loop
+  options.c_cflag &= ~CRTSCTS;
   options.c_cflag |= CREAD | CLOCAL;
   options.c_iflag &= ~(IXOFF | IXANY);
   // Set data bits

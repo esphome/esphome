@@ -22,7 +22,7 @@ class HostUartComponent final : public UARTComponent, public Component {
   bool read_array(uint8_t *data, size_t len) override;
   size_t available() override;
   UARTFlushResult flush() override;
-  /// Apply the current baud rate, data bits, parity, stop bits and flow control to the open port.
+  /// Apply the current baud rate, data bits, parity and stop bits to the open port. Flow control is ignored.
   void load_settings(bool dump_config) override;
   using UARTComponent::load_settings;  // also bring in the no-arg overload for convenience
   bool settings_applied() const override { return this->settings_applied_; }
