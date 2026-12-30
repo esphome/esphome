@@ -34,7 +34,7 @@ inline float clamp_unit_float(float x) {
 }
 
 // Shared anonymous union: eight unit-range floats alias unit_fields_[8] so
-// LightCall::validate_() can iterate them as a real array. GCC/Clang ext.
+// LightCall::validate_values_() can iterate them as a real array. GCC/Clang ext.
 #define ESPHOME_LIGHT_UNIT_FIELDS_UNION() \
   union { \
     struct { \

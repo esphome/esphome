@@ -103,6 +103,29 @@ TEST(LightCallOnOff, TurnOffTurnsOutputOff) {
   EXPECT_FALSE(as_binary(values));
 }
 
+// Twin of test_light_binary_drops_unsupported_values, which runs a build with on/off lights only
+TEST(LightCallOnOff, UnsupportedValuesAreDropped) {
+  OnOffOutput output;
+  LightState state(&output);
+  TestableLightCall plain(&state);
+  plain.set_state(true);
+  const auto expected = plain.validate_();
+  auto check = [&](auto &&set) {
+    TestableLightCall call(&state);
+    call.set_state(true);
+    set(call);
+    EXPECT_TRUE(call.validate_() == expected);
+  };
+  check([](LightCall &c) { c.set_brightness(0.5f); });
+  check([](LightCall &c) { c.set_color_brightness(0.5f); });
+  check([](LightCall &c) { c.set_rgb(1.0f, 0.0f, 0.0f); });
+  check([](LightCall &c) { c.set_white(0.5f); });
+  check([](LightCall &c) { c.set_color_temperature(200.0f); });
+  check([](LightCall &c) { c.set_cold_white(0.5f); });
+  check([](LightCall &c) { c.set_warm_white(0.5f); });
+  check([](LightCall &c) { c.set_color_mode(ColorMode::RGB); });
+}
+
 // A dimmable light can represent "on but dark", so zero brightness must be kept as-is and
 // must not be rewritten into a turn-off.
 TEST(LightCallBrightness, ZeroBrightnessStaysOnButDark) {

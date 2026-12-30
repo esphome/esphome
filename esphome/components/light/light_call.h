@@ -212,6 +212,8 @@ class LightCall {
 
   /// Validate all properties and return the target light color values.
   LightColorValues validate_();
+  /// First part of validate_(): apply state, brightness, color and color mode, dropping what the light cannot show.
+  LightColorValues validate_values_();
 
   //// Compute the color mode that should be used for this call.
   ColorMode compute_color_mode_(const LightTraits &traits);
@@ -220,7 +222,7 @@ class LightCall {
   /// Some color modes also can be set using non-native parameters, transform those calls.
   void transform_parameters_(const LightTraits &traits);
 
-  // Bits 0-7 index unit_fields_[] in validate_(); don't reorder (asserts in light_call.cpp).
+  // Bits 0-7 index unit_fields_[] in validate_values_(); don't reorder (asserts in light_call.cpp).
   enum FieldFlags : uint16_t {
     FLAG_HAS_BRIGHTNESS = 1 << 0,
     FLAG_HAS_COLOR_BRIGHTNESS = 1 << 1,
