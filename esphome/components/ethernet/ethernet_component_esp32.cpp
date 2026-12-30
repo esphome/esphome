@@ -120,7 +120,7 @@ static esp_err_t eth_input_to_psram(esp_eth_handle_t handle, uint8_t *buffer, ui
 #endif
 
 #ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
-// Set in setup() before the interface starts, then only read by lwIP's TCP/IP task
+// Written and read only on lwIP's TCP/IP task
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static struct netif *tcp_window_limited_netif = nullptr;
 
