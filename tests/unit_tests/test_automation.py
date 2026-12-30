@@ -14,8 +14,10 @@ from esphome.automation import (
     CONDITION_REGISTRY,
     CONF_CHOICE_ID,
     CONF_CHOOSE,
+    ENTERED,
     IN_RANGE_CHECK,
     IN_RANGE_DEFAULTS,
+    LEFT,
     WHOLE_CONFIG,
     Action,
     AndCondition,
@@ -67,6 +69,7 @@ from esphome.automation import (
     build_value_range_automation,
     call_user_lambda,
     choose_action_to_code,
+    enters,
     has_non_synchronous_actions,
     if_action_to_code,
     literal_with_length,
@@ -1988,7 +1991,7 @@ def _parent(parent: str, **keys: list[ConfigType]) -> ConfigType:
 
 LIGHT = MockObj("light", "->")
 ON_TURN_ON = GroupedAutomation(
-    "on_turn_on", lambda light: light.remote_values.is_on(), CHANGE_TRIGGER.entered
+    "on_turn_on", lambda light: light.remote_values.is_on(), ENTERED
 )
 
 
@@ -2011,10 +2014,10 @@ async def test_grouped_automations_single_unfiltered_registers_its_function(
 
 
 @pytest.mark.asyncio
-async def test_grouped_automations_run_in_order_with_their_own_statics(
+async def test_grouped_automations_run_in_order_sharing_one_static(
     mock_cg: MockCodegen,
 ) -> None:
-    """Each filtered automation gets its own zero-initialised static; one function runs them in order."""
+    """Edges on one watched value share a zero-initialised static, stored first; one function runs them in order."""
     await build_grouped_callback_automations(
         LIGHT,
         _parent("light", on_state=[_conf(3)], on_turn_on=[_conf(1), _conf(2)]),
@@ -2027,11 +2030,9 @@ async def test_grouped_automations_run_in_order_with_their_own_statics(
     )
     assert definition == (
         "static void esphome__light__remote_values_callback() { "
-        "static bool light_on_turn_on_0_last; static bool light_on_turn_on_1_last; "
-        "if (esphome::internal::change_trigger::entered(light_on_turn_on_0_last, ::light->remote_values.is_on())) "
-        "esphome__automation_1__fn(); "
-        "if (esphome::internal::change_trigger::entered(light_on_turn_on_1_last, ::light->remote_values.is_on())) "
-        "esphome__automation_2__fn(); "
+        "static bool light_last; bool light_was = light_last; bool light_now = ::light->remote_values.is_on(); light_last = light_now; "
+        "if (((light_last == light_now) && (light_now && (!light_was)))) esphome__automation_1__fn(); "
+        "if (((light_last == light_now) && (light_now && (!light_was)))) esphome__automation_2__fn(); "
         "esphome__automation_3__fn(); }"
     )
 
@@ -2045,7 +2046,7 @@ async def test_grouped_automations_single_filtered_gets_a_function(
     entry = GroupedAutomation(
         "on_turn_on",
         lambda light: light.remote_values.is_on(),
-        CHANGE_TRIGGER.entered,
+        ENTERED,
         last_type,
     )
     await build_grouped_callback_automations(
@@ -2058,7 +2059,7 @@ async def test_grouped_automations_single_filtered_gets_a_function(
     assert registration == (
         "light->add_remote_values_callback(esphome__light__remote_values_callback)"
     )
-    assert "static bool light_on_turn_on_0_last;" in definition
+    assert "static bool light_last;" in definition
 
 
 @pytest.mark.asyncio
@@ -2087,7 +2088,7 @@ async def test_grouped_automations_filter_then_when(mock_cg: MockCodegen) -> Non
     entry = GroupedAutomation(
         "on_turn_on",
         lambda light: light.remote_values.is_on(),
-        CHANGE_TRIGGER.entered,
+        ENTERED,
         when="{parent}->is_ready()",
     )
     await build_grouped_callback_automations(
@@ -2098,8 +2099,7 @@ async def test_grouped_automations_filter_then_when(mock_cg: MockCodegen) -> Non
     )
     _, definition = _registered_function(mock_cg)
     assert (
-        "if (esphome::internal::change_trigger::entered(light_on_turn_on_0_last, ::light->remote_values.is_on())) "
-        "esphome__automation_1__fn();"
+        "if (((light_last == light_now) && (light_now && (!light_was)))) esphome__automation_1__fn();"
     ) in definition
     assert "if (!(::light->is_ready())) return;" in _definition(
         mock_cg, "esphome__automation_1__fn"
@@ -2130,7 +2130,7 @@ async def test_grouped_automations_statics_avoid_taken_names(
     mock_cg: MockCodegen,
 ) -> None:
     """A copy's name is unique against ids already taken, so it cannot hide a config ID."""
-    CORE.register_variable(ID("light_on_turn_on_0_last"), MockObj("taken"))
+    CORE.register_variable(ID("light_last"), MockObj("taken"))
     await build_grouped_callback_automations(
         LIGHT,
         _parent("light", on_turn_on=[_conf(1)]),
@@ -2138,8 +2138,8 @@ async def test_grouped_automations_statics_avoid_taken_names(
         (ON_TURN_ON,),
     )
     _, definition = _registered_function(mock_cg)
-    assert "static bool light_on_turn_on_0_last;" not in definition
-    assert "static bool light_on_turn_on_0_last_" in definition
+    assert "static bool light_last;" not in definition
+    assert "static bool light_last_" in definition
 
 
 @pytest.mark.asyncio
@@ -2179,6 +2179,46 @@ async def test_grouped_automations_build_in_entry_order_across_lists(
 
 
 @pytest.mark.asyncio
+async def test_grouped_automations_edges_on_one_value_share_it(
+    mock_cg: MockCodegen,
+) -> None:
+    """Entered, left and enters on one watched value and type share one previous value; other values get their own."""
+    fan = MockObj("fan", "->")
+    entries = (
+        GroupedAutomation("on_turn_on", lambda f: f.state, ENTERED),
+        GroupedAutomation("on_turn_off", lambda f: f.state, LEFT),
+        GroupedAutomation(
+            "on_slow", lambda f: f.mode, enters(MockObj("SLOW")), last_type=cg.uint8
+        ),
+        GroupedAutomation(
+            "on_fast", lambda f: f.mode, enters(MockObj("FAST")), last_type=cg.uint8
+        ),
+    )
+    config = _parent(
+        "fan",
+        on_turn_on=[_conf(1)],
+        on_turn_off=[_conf(2)],
+        on_slow=[_conf(3)],
+        on_fast=[_conf(4)],
+    )
+    await build_grouped_callback_automations(
+        fan, config, "add_on_state_callback", entries
+    )
+    assert _definition(mock_cg, "esphome__fan__on_state_callback") == (
+        "static void esphome__fan__on_state_callback() { "
+        "static bool fan_last; bool fan_was = fan_last; bool fan_now = ::fan->state; fan_last = fan_now; "
+        "static uint8_t fan_last_2; uint8_t fan_was_2 = fan_last_2; uint8_t fan_now_2 = ::fan->mode; "
+        "fan_last_2 = fan_now_2; "
+        "if (((fan_last == fan_now) && (fan_now && (!fan_was)))) esphome__automation_1__fn(); "
+        "if (((fan_last == fan_now) && ((!fan_now) && fan_was))) esphome__automation_2__fn(); "
+        "if (((fan_last_2 == fan_now_2) && ((fan_now_2 == SLOW) && (fan_was_2 != SLOW)))) "
+        "esphome__automation_3__fn(); "
+        "if (((fan_last_2 == fan_now_2) && ((fan_now_2 == FAST) && (fan_was_2 != FAST)))) "
+        "esphome__automation_4__fn(); }"
+    )
+
+
+@pytest.mark.asyncio
 async def test_grouped_automations_take_the_callback_params(
     mock_cg: MockCodegen,
 ) -> None:
@@ -2188,7 +2228,7 @@ async def test_grouped_automations_take_the_callback_params(
         GroupedAutomation(
             "on_play",
             lambda player: player.state == MockObj("PLAYING"),
-            CHANGE_TRIGGER.entered,
+            ENTERED,
         ),
         GroupedAutomation("on_end", callback_method="add_on_end_callback"),
     )
@@ -2209,10 +2249,10 @@ async def test_grouped_automations_take_the_callback_params(
     ]
     assert _definition(mock_cg, "esphome__player__on_state_callback") == (
         "static void esphome__player__on_state_callback(const std::remove_cvref_t<uint8_t> & state) { "
-        "static bool player_on_play_0_last; "
+        "static bool player_last; bool player_was = player_last; "
+        "bool player_now = (::player->state == PLAYING); player_last = player_now; "
         "esphome__automation_1__fn(); "
-        "if (esphome::internal::change_trigger::entered(player_on_play_0_last, (::player->state == PLAYING))) "
-        "esphome__automation_2__fn(); }"
+        "if (((player_last == player_now) && (player_now && (!player_was)))) esphome__automation_2__fn(); }"
     )
 
 
@@ -2251,6 +2291,18 @@ async def test_grouped_automations_lone_automation_with_callback_params(
         (
             {"watched": lambda parent: parent.speed, "filter": CHANGE_TRIGGER.changed},
             "on_x: this filter needs args or last_type",
+        ),
+        (
+            {"watched": lambda parent: parent.mode, "filter": enters(MockObj("SLOW"))},
+            "on_x: this filter needs args or last_type",
+        ),
+        (
+            {
+                "watched": lambda parent: parent.name,
+                "filter": enters(MockObj("NAME")),
+                "last_type": cg.const_char_ptr,
+            },
+            "on_x: enters needs a value type",
         ),
         (
             {"watched": lambda parent: parent.speed},
