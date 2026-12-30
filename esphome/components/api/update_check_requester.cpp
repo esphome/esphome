@@ -2,6 +2,7 @@
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 #include "api_server.h"
+#include "esphome/components/update/update_entity.h"
 
 namespace esphome::api {
 
