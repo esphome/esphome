@@ -19,9 +19,10 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
     // Avoid multiple calls
     if (this->connecting_)
       return;
-    // If already connected to the same AP, do nothing
+    // If already connected to the same AP, do nothing. The SSID alone can be from a failed attempt
     char ssid_buf[SSID_BUFFER_SIZE];
-    if (strcmp(global_wifi_component->wifi_ssid_to(ssid_buf), ssid.c_str()) == 0) {
+    if (global_wifi_component->is_connected() &&
+        strcmp(global_wifi_component->wifi_ssid_to(ssid_buf), ssid.c_str()) == 0) {
       // Callback to notify the user that the connection was successful
       if (this->on_connect_ != nullptr)
         this->on_connect_();
