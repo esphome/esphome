@@ -1,0 +1,34 @@
+psram:
+  mode: octal
+
+packages:
+  spi: !include ../../test_build_components/common/qspi/esp32-s3-idf.yaml
+
+display:
+  - platform: mipi_spi
+    id: lcd
+    spi_id: quad_spi
+    model: ES3C35P
+    show_test_card: true
+
+script:
+  - id: test_modes
+    then:
+      - mipi_spi.set_power_mode:
+          id: lcd
+          mode: display_off
+      - mipi_spi.set_power_mode:
+          id: lcd
+          mode: sleep
+      - delay: 250ms
+      - mipi_spi.set_power_mode:
+          id: lcd
+          mode: "on"
+      # Waking from sleep is deferred by the panel's wake delay, so the mode is
+      # polled until it settles rather than read once.
+      - wait_until:
+          condition:
+            mipi_spi.is_power_mode:
+              id: lcd
+              mode: "on"
+          timeout: 500ms

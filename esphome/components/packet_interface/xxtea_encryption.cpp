@@ -11,7 +11,9 @@ namespace esphome::packet_interface {
 
 ESPHOME_LOG_TAG(TAG, "packet_interface.xxtea");
 
+#ifdef USE_PACKET_INTERFACE_XXTEA_PREFERENCES
 static constexpr uint32_t PREF_HASH = fnv1a_hash("packet_interface.xxtea");
+#endif
 // Different for each mode, so devices set up differently drop each other's packets
 static constexpr uint8_t CHECK_BYTES[3] PROGMEM = {0x58, 0x54, 0x45};
 static constexpr uint8_t ROLLING_CHECK_BYTES[3] PROGMEM = {0x58, 0x54, 0x52};
@@ -40,11 +42,13 @@ void XxteaEncryption::setup() {
   if (!this->setup_check(this->rx_buffer_ != nullptr, LOG_STR("Not enough memory for the packet buffers")))
     return;
   this->tx_buffer_ = this->rx_buffer_ + this->lower_->get_max_packet_size() / 4;
+#ifdef USE_PACKET_INTERFACE_XXTEA_PREFERENCES
   if (this->rolling_code_) {
     this->pref_ = global_preferences->make_preference<uint32_t>(fnv1a_hash_extend(PREF_HASH, this->name_), true);
     this->pref_.load(&this->boot_);
     this->next_boot_();
   }
+#endif
   this->lower_->add_packet_interface_listener(
       [this](const PacketBuffer &data, const PacketMetaData &meta_data) { this->receive_(data, meta_data); });
 }
@@ -64,9 +68,11 @@ void XxteaEncryption::dump_config() {
 void XxteaEncryption::next_boot_() {
   this->boot_++;
   this->counter_ = 0;
+#ifdef USE_PACKET_INTERFACE_XXTEA_PREFERENCES
   if (!this->pref_.save(&this->boot_) || !this->pref_.sync()) {
     ESP_LOGW(TAG, "%s: Could not save the boot number, so a restart could reuse it", this->name_);
   }
+#endif
 }
 
 bool XxteaEncryption::send_to_interface(const PacketBuffer &data, const PacketMetaData &meta_data) {

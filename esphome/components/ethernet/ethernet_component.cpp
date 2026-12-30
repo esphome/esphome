@@ -21,12 +21,7 @@ ManualIP load_manual_ip() {
 
 #ifdef USE_ETHERNET_IP_STATE_LISTENERS
 void EthernetComponent::notify_ip_state_listeners_() {
-  auto ips = this->get_ip_addresses();
-  auto dns1 = this->get_dns_address(0);
-  auto dns2 = this->get_dns_address(1);
-  for (auto *listener : this->ip_state_listeners_) {
-    listener->on_ip_state(ips, dns1, dns2);
-  }
+  this->ip_state_callbacks_.call(this->get_ip_addresses(), this->get_dns_address(0), this->get_dns_address(1));
 }
 #endif  // USE_ETHERNET_IP_STATE_LISTENERS
 

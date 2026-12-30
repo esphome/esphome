@@ -267,41 +267,7 @@ void PZEM6L24::dump_config() {
                 "  Address: 0x%02X",
                 this->address_);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Voltage A", this->voltage_a_sensor_);
-  LOG_SENSOR("  ", "Voltage B", this->voltage_b_sensor_);
-  LOG_SENSOR("  ", "Voltage C", this->voltage_c_sensor_);
-  LOG_SENSOR("  ", "Current A", this->current_a_sensor_);
-  LOG_SENSOR("  ", "Current B", this->current_b_sensor_);
-  LOG_SENSOR("  ", "Current C", this->current_c_sensor_);
-  LOG_SENSOR("  ", "Active Power A", this->active_power_a_sensor_);
-  LOG_SENSOR("  ", "Active Power B", this->active_power_b_sensor_);
-  LOG_SENSOR("  ", "Active Power C", this->active_power_c_sensor_);
-  LOG_SENSOR("  ", "Reactive Power A", this->reactive_power_a_sensor_);
-  LOG_SENSOR("  ", "Reactive Power B", this->reactive_power_b_sensor_);
-  LOG_SENSOR("  ", "Reactive Power C", this->reactive_power_c_sensor_);
-  LOG_SENSOR("  ", "Apparent Power A", this->apparent_power_a_sensor_);
-  LOG_SENSOR("  ", "Apparent Power B", this->apparent_power_b_sensor_);
-  LOG_SENSOR("  ", "Apparent Power C", this->apparent_power_c_sensor_);
-  LOG_SENSOR("  ", "Power Factor A", this->power_factor_a_sensor_);
-  LOG_SENSOR("  ", "Power Factor B", this->power_factor_b_sensor_);
-  LOG_SENSOR("  ", "Power Factor C", this->power_factor_c_sensor_);
-  LOG_SENSOR("  ", "Active Energy A", this->active_energy_a_sensor_);
-  LOG_SENSOR("  ", "Active Energy B", this->active_energy_b_sensor_);
-  LOG_SENSOR("  ", "Active Energy C", this->active_energy_c_sensor_);
-  LOG_SENSOR("  ", "Reactive Energy A", this->reactive_energy_a_sensor_);
-  LOG_SENSOR("  ", "Reactive Energy B", this->reactive_energy_b_sensor_);
-  LOG_SENSOR("  ", "Reactive Energy C", this->reactive_energy_c_sensor_);
-  LOG_SENSOR("  ", "Apparent Energy A", this->apparent_energy_a_sensor_);
-  LOG_SENSOR("  ", "Apparent Energy B", this->apparent_energy_b_sensor_);
-  LOG_SENSOR("  ", "Apparent Energy C", this->apparent_energy_c_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("  ", "Total Active Power", this->total_active_power_sensor_);
-  LOG_SENSOR("  ", "Total Reactive Power", this->total_reactive_power_sensor_);
-  LOG_SENSOR("  ", "Total Apparent Power", this->total_apparent_power_sensor_);
-  LOG_SENSOR("  ", "Total Power Factor", this->total_power_factor_sensor_);
-  LOG_SENSOR("  ", "Total Active Energy", this->total_active_energy_sensor_);
-  LOG_SENSOR("  ", "Total Reactive Energy", this->total_reactive_energy_sensor_);
-  LOG_SENSOR("  ", "Total Apparent Energy", this->total_apparent_energy_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 // Blank after MAX_CONSECUTIVE_READ_FAILURES; stays blanked until a poll succeeds.
