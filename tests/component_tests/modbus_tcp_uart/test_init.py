@@ -176,8 +176,35 @@ def test_served_units_are_kept_in_flash(
         r"static constexpr uint8_t modbus_tcp_uart_units\w*\[\] PROGMEM = \{0x05\};",
         main_cpp,
     )
-    assert "set_reply_timeout(1000)" in main_cpp
+    # 1 s, plus the hub's previous reply of 256 bytes of 10 bits at 9600 baud: 266.7 ms
+    assert "set_reply_timeout(1267)" in main_cpp
     assert "set_broadcast_line_time" not in main_cpp
+
+
+@pytest.mark.parametrize(
+    ("baud_rate", "timeout_ms"),
+    [
+        # 1 s, plus 256 bytes of 10 bits: 1066.7 ms at 2400 baud, 26.7 ms at 96000 baud.
+        (2400, 2067),
+        (96000, 1027),
+    ],
+)
+def test_reply_timeout_waits_for_the_previous_reply_of_the_hub(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    tmp_path: Path,
+    baud_rate: int,
+    timeout_ms: int,
+) -> None:
+    # The hub holds a reply until its previous one has crossed the link, so a long reply delays the next one.
+    config = component_config_path("served_units.yaml").read_text()
+    path = tmp_path / "served_units.yaml"
+    path.write_text(
+        config.replace("port: 1502", f"port: 1502\n    baud_rate: {baud_rate}")
+    )
+    main_cpp = generate_main(path)
+
+    assert f"set_reply_timeout({timeout_ms})" in main_cpp
 
 
 def test_a_link_without_a_hub_creates_no_hub(

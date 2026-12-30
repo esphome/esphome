@@ -114,6 +114,16 @@ def _reply_timeout_ms(full: ConfigType, link_id: ID) -> int:
     )
 
 
+def _local_hub_wire_ms(full: ConfigType, link_id: ID) -> int:
+    """Time the longest reply of a hub on this link takes at the link's baud rate, 0 without a hub.
+
+    The hub sends a reply only once the previous one has had that time to cross the link.
+    """
+    if not modbus.hub_roles(full, str(link_id)):
+        return 0
+    return math.ceil(uart.wire_time_ms(link_id, MAX_RTU_FRAME_SIZE) or 0)
+
+
 async def to_code(config: ConfigType) -> None:
     parent = await cg.get_variable(config[CONF_TCP_UART_ID])
     server = config[CONF_ROLE] == "server"
@@ -122,7 +132,12 @@ async def to_code(config: ConfigType) -> None:
         cg.add_global(uart.uart_ns.using)
         await uart.debug_to_code(debug, var)
     if server:
-        cg.add(var.set_reply_timeout(_reply_timeout_ms(CORE.config, config[CONF_ID])))
+        cg.add(
+            var.set_reply_timeout(
+                _reply_timeout_ms(CORE.config, config[CONF_ID])
+                + _local_hub_wire_ms(CORE.config, config[CONF_ID])
+            )
+        )
         # The turnaround delay after a broadcast starts once a bridge has sent the whole broadcast.
         if wire_ms := _bridged_wire_ms(
             CORE.config, config[CONF_ID], MAX_RTU_FRAME_SIZE
