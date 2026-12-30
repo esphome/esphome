@@ -132,7 +132,7 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
 }
 
 bool WiFiComponent::wifi_apply_hostname_() {
-  WiFi.setHostname(App.get_name().c_str());
+  // wifi_pre_setup_() did it; setHostname() renews a DHCP lease, and a join that has none yet would never get one
   return true;
 }
 const char *get_auth_mode_str(uint8_t mode) {
@@ -377,7 +377,10 @@ bool WiFiComponent::wifi_loop_() {
   return true;
 }
 
-void WiFiComponent::wifi_pre_setup_() {}
+void WiFiComponent::wifi_pre_setup_() {
+  // Every interface started later uses it
+  WiFi.setHostname(App.get_name().c_str());
+}
 
 }  // namespace esphome::wifi
 
