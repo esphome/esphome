@@ -299,8 +299,13 @@ void Esp32HostedUpdate::ask_next_client_() {
     this->client_check_restarted_ = true;
     asked = 0;
   }
-  if (!this->ask_client_(asked))
+  if (this->ask_client_(asked))
+    return;
+  if (network::is_connected()) {
     this->fetch_manifest_();
+  } else {
+    this->client_check_running_ = false;  // the network went away meanwhile; the next check tries again
+  }
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {

@@ -410,7 +410,8 @@ TEST_F(HttpRequestUpdateManifestTest, FirmwareUrlAbsoluteOnlyWithAScheme) {
 
 #if defined(USE_UPDATE_CLIENT_CHECK) && defined(USE_HOST)  // loopback sockets
 constexpr uint16_t UPDATE_CHECK_REQUEST_TYPE = 165;
-constexpr char WANT_SUMMARY[] = "\x20\x01";  // field 4, varint 1
+constexpr char WANT_SUMMARY[] = "\x20\x01";         // field 4, varint 1
+constexpr char MAX_VERSION[] = "\x3a\x05\x32.3.4";  // field 7, "2.3.4"
 
 class HttpRequestUpdateClientCheckTest : public HttpRequestUpdateManifestTest {
  protected:
@@ -485,6 +486,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestSentInsteadOfDownload) {
   EXPECT_EQ(type, UPDATE_CHECK_REQUEST_TYPE);
   EXPECT_NE(payload.find("http://example.invalid/firmware/manifest.json"), std::string::npos);
   EXPECT_NE(payload.find(ESPHOME_VARIANT), std::string::npos);
+  EXPECT_EQ(payload.find('\x3a'), payload.find("://"));  // no field 7
 #ifndef USE_UPDATE_SUMMARY
   EXPECT_EQ(payload.find(WANT_SUMMARY), std::string::npos);  // nothing on the device reads the notes
 #endif
@@ -494,6 +496,14 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestSentInsteadOfDownload) {
   EXPECT_EQ(this->received_(0).first, 0);
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_TRUE(cancel_client_check(this->update_));  // the fallback waits
+}
+
+// Only a manifest that lists versions needs the newest one this device can use
+TEST_F(HttpRequestUpdateClientCheckTest, RequestNamesTheNewestUsableVersion) {
+  this->connect_();
+  api::global_api_server->request_update_check(&this->update_, "http://example.invalid/versions.json", 0, false, 1,
+                                               StringRef("2.3.4"));
+  EXPECT_NE(this->received_(0).second.find(MAX_VERSION), std::string::npos);
 }
 
 // A client that does not check reads the notes from the device, so the request asks for them

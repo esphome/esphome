@@ -58,8 +58,8 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   bool ask_client_(uint8_t asked, uint8_t retries = 0);
   /// Asks the client after the one that had no answer; without another the device downloads
   void ask_next_client_();
-  bool client_check_running_{false};
-  bool client_check_restarted_{false};  // this check already asked from the first client again
+  bool client_check_running_ : 1 {false};
+  bool client_check_restarted_ : 1 {false};  // this check already asked from the first client again
   uint8_t clients_asked_{0};
   uint8_t clients_moved_{0};         // APIServer::update_checkers_moved() when the last client was asked
   uint8_t client_check_request_{0};  // request_id of the latest request; an answer to another is ignored
