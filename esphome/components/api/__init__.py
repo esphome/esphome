@@ -409,6 +409,9 @@ def _consume_api_sockets(config: ConfigType) -> ConfigType:
     # (not max_connections, which is the upper limit rarely reached)
     socket.consume_sockets(3, "api")(config)
     socket.consume_sockets(1, "api", socket.SocketType.TCP_LISTEN)(config)
+    if CORE.is_esp32:
+        # The two sockets of clients that closed first, held until their ACKs arrive (APIServer::draining_)
+        socket.consume_sockets(2, "api_peer_close_drain")(config)
     if CONF_OUTGOING_CONNECTION in config:
         socket.consume_sockets(1, "api_outgoing_connection")(config)
     return config
