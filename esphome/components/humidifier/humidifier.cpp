@@ -15,8 +15,8 @@ static void log_rejected(const LogString *name, const LogString *kind, const Hum
     ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=%u", LOG_STR_ARG(name), LOG_STR_ARG(kind), LOG_STR_ARG(on),
              target, static_cast<unsigned>(*command.mode));
   } else {
-    ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=none", LOG_STR_ARG(name), LOG_STR_ARG(kind), LOG_STR_ARG(on),
-             target);
+    ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=none", LOG_STR_ARG(name), LOG_STR_ARG(kind),
+             LOG_STR_ARG(on), target);
   }
 }
 
