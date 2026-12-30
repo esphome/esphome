@@ -8,6 +8,7 @@ from esphome import config, config_validation as cv, yaml_util
 from esphome.components.tuya import (
     AUTO_LOAD,
     CONF_DATAPOINT_ACK,
+    CONF_DATAPOINT_QUERY,
     CONF_FORCE_TIME_SYNC,
     CONF_MCU_WATCHDOG,
     CONF_MISSED_HEARTBEATS,
@@ -95,11 +96,18 @@ def test_mcu_watchdog_requires_action() -> None:
         CONFIG_SCHEMA({CONF_MCU_WATCHDOG: {}})
 
 
-def test_heartbeat_and_datapoint_ack_defaults() -> None:
+def test_option_defaults() -> None:
     config = CONFIG_SCHEMA({})
 
     assert config[CONF_HEARTBEAT] is True
     assert config[CONF_DATAPOINT_ACK] is False
+    assert config[CONF_DATAPOINT_QUERY] is True
+
+
+def test_datapoint_query_can_be_disabled() -> None:
+    config = CONFIG_SCHEMA({CONF_DATAPOINT_QUERY: False})
+
+    assert config[CONF_DATAPOINT_QUERY] is False
 
 
 def test_heartbeat_can_be_disabled() -> None:
