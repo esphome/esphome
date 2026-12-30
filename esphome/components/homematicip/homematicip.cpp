@@ -88,6 +88,7 @@ static bool is_answer_task(Task task) { return task > Task::TASK_COUNTER && !exp
 
 static bool reached(uint32_t now, uint32_t time) { return static_cast<int32_t>(now - time) >= 0; }
 
+#ifdef USE_HOMEMATICIP_SETTINGS
 Setting::Setting(Device *device, uint8_t channel, uint8_t list, uint8_t index, uint8_t size)
     : device_(device), channel_(channel), list_(list), index_(index), size_(size) {
   Setting **end = &device->settings_;
@@ -95,6 +96,7 @@ Setting::Setting(Device *device, uint8_t channel, uint8_t list, uint8_t index, u
     end = &(*end)->next_;
   *end = this;  // They are sent in this order, and the required ones are created first
 }
+#endif
 
 void Setting::setup_() {
   uint32_t hash = fnv1a_hash_extend(SETTING_PREF_HASH, this->device_->address_);
@@ -261,7 +263,8 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
                static_cast<uint8_t>((time.is_dst ? 2 : 1) << 6 | time.hour),
                time.minute,
                time.second};
-  } else if (HAS_SETTINGS && task == Task::TASK_SETTING) {
+#ifdef USE_HOMEMATICIP_SETTINGS
+  } else if (task == Task::TASK_SETTING) {
     if (device.setting_step_ == 0) {
       device.sent_setting_ = device.pending_setting_();
       device.sent_value_ = device.sent_setting_->stored_.wanted;
@@ -283,6 +286,7 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
     } else {
       message = {kind, sequence, setting.channel_, CONFIGURATION_COMMIT};
     }
+#endif
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   } else if (task == Task::TASK_LINK) {
     const auto channel = static_cast<uint8_t>(std::countr_zero(device.unlinked_buttons_));
@@ -455,7 +459,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
       setting->reset_();
     if (device.first_setting_() != nullptr)
       global_preferences->sync();  // Once, as each write can take longer than the device waits for a reply
-    device.setting_step_ = 0;
+    device.restart_setting_();
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
     device.unlinked_buttons_ = device.buttons_;
 #endif
@@ -610,9 +614,11 @@ Device &HomematicIP::release_exchange_(bool repeat) {
 
 void HomematicIP::finish_exchange_(bool accepted) {
   Device &device = this->release_exchange_(false);
-  const bool is_setting = HAS_SETTINGS && this->exchange_.task == Task::TASK_SETTING;
+  const bool is_setting = this->exchange_.task == Task::TASK_SETTING;
+#ifdef USE_HOMEMATICIP_SETTINGS
   if (is_setting)
     this->finish_setting_step_(device, accepted);
+#endif
   const bool is_link = this->exchange_.task == Task::TASK_LINK;
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   if (is_link) {
@@ -630,6 +636,7 @@ void HomematicIP::finish_exchange_(bool accepted) {
   }
 }
 
+#ifdef USE_HOMEMATICIP_SETTINGS
 void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
   Setting &setting = *device.sent_setting_;
   const uint8_t last_step = setting.size_ + 1;  // One step starts, one for each byte, and one commits all
@@ -644,10 +651,11 @@ void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
   if (device.pending_setting_() != nullptr)
     device.request_(Task::TASK_SETTING);
 }
+#endif
 
 void HomematicIP::fail_exchange_() {
   Device &device = *this->exchange_.device;
-  device.setting_step_ = 0;  // It may have restarted
+  device.restart_setting_();  // It may have restarted
   // Without an answer or the time, the device asks again
   const bool repeat = !is_answer_task(this->exchange_.task);
   if (!repeat || (!device.is_requested_(Task::TASK_COMMAND) && ++device.failures_ < MAX_FAILURES)) {
@@ -703,7 +711,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
       device->requested_ &= static_cast<uint8_t>(Task::TASK_SETTING) | static_cast<uint8_t>(Task::TASK_LINK);
       device->request_(Task::TASK_STATUS);
       device->answers_.clear();
-      device->setting_step_ = 0;  // The device does not wait that long for the next step
+      device->restart_setting_();  // The device does not wait that long for the next step
       if (is_command) {
         this->report_failure_(
             *device, LOG_STR("command dropped, as the time or a saved counter is missing, or the airtime used up"));

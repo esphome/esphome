@@ -60,12 +60,6 @@ struct Status {
   bool is_answer;
 };
 
-#ifdef USE_HOMEMATICIP_SETTINGS
-static constexpr bool HAS_SETTINGS = true;
-#else
-static constexpr bool HAS_SETTINGS = false;  // Leaves out the code that sends them
-#endif
-
 class Device;
 
 /// A value of one or two bytes that a device keeps in its memory, such as whether its buttons are locked. The device
@@ -155,7 +149,19 @@ class Device final {
  protected:
   friend class HomematicIP;
   friend class Setting;
-  Setting *first_setting_() const { return HAS_SETTINGS ? this->settings_ : nullptr; }
+  Setting *first_setting_() const {
+#ifdef USE_HOMEMATICIP_SETTINGS
+    return this->settings_;
+#else
+    return nullptr;
+#endif
+  }
+  /// The device does not wait for the next step of a setting.
+  void restart_setting_() {
+#ifdef USE_HOMEMATICIP_SETTINGS
+    this->setting_step_ = 0;
+#endif
+  }
   Setting *pending_setting_() const {
     Setting *setting = this->first_setting_();
     while (setting != nullptr && !setting->stored_.is_pending)
@@ -196,9 +202,11 @@ class Device final {
   uint32_t unverified_at_{0};
   uint32_t press_at_{0};
 #endif
+#ifdef USE_HOMEMATICIP_SETTINGS
   Setting *settings_{nullptr};      // The first of a list
   Setting *sent_setting_{nullptr};  // Each is sent in several steps
   uint16_t sent_value_{0};
+#endif
   const uint16_t type_;       // Of the model, which the device sends when it asks to be paired
   uint16_t status_channels_;  // One bit for each channel
   uint16_t unasked_channels_{0};
@@ -206,7 +214,9 @@ class Device final {
   uint8_t requested_{0};
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
+#ifdef USE_HOMEMATICIP_SETTINGS
   uint8_t setting_step_{0};
+#endif
   uint8_t time_type_{0};  // Of the reply to a request for the time
   uint8_t time_sequence_{0};
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -283,7 +293,9 @@ class HomematicIP final : public Component {
   bool start_exchange_(uint32_t now);
   void continue_exchange_(uint32_t now);
   void finish_exchange_(bool accepted);
+#ifdef USE_HOMEMATICIP_SETTINGS
   void finish_setting_step_(Device &device, bool accepted);
+#endif
   void fail_exchange_();
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
