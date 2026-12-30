@@ -38,8 +38,14 @@ static constexpr uint8_t COMMAND_DELIMITER[3] = {0xFF, 0xFF, 0xFF};
 static constexpr size_t DELIMITER_SIZE = sizeof(COMMAND_DELIMITER);
 
 #ifdef USE_NEXTION_WAVEFORM
+#ifdef USE_NEXTION_COMMAND_SPACING
+// The most values one addt announces. When its 0xFE is lost, the display takes that many bytes of the commands that
+// follow as values. A sensor with more values keeps its entry, and the rest go out in later addt blocks, one per turn.
+static constexpr size_t MAX_ADDT_VALUES = 32;
+#else
 // The most values one addt can announce
 static constexpr size_t MAX_ADDT_VALUES = 255;
+#endif  // USE_NEXTION_COMMAND_SPACING
 #endif  // USE_NEXTION_WAVEFORM
 
 #if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
