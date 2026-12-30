@@ -2,9 +2,7 @@
 
 #include <string>
 
-#include "esphome/components/current_based/current_based_cover.h"
-#include "esphome/core/application.h"
-#include "esphome/core/hal.h"
+#include "common.h"
 
 namespace esphome::current_based::testing {
 
@@ -83,12 +81,7 @@ TEST(CurrentBasedCoverTest, StopsThePreviousActionBeforeTheNextOne) {
   // A change of direction runs the stop action first, and the close action after a pause
   cover.make_call().set_command_close().perform();
   EXPECT_EQ(events, "O-OS");
-  const uint32_t start = millis();
-  while (millis() - start < 400) {
-    App.scheduler.call(millis());
-    delay(5);
-  }
-  App.scheduler.call(millis());
+  run_scheduler(400);
   EXPECT_EQ(events, "O-OS-SC");
   cover.make_call().set_command_stop().perform();
   EXPECT_EQ(events, "O-OS-SC-CS");

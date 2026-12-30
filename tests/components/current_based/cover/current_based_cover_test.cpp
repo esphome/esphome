@@ -17,7 +17,7 @@ class CurrentBasedCoverDirectionTest : public CurrentBasedCoverRunTest,
     this->opening_() ? this->set_currents_(own, other) : this->set_currents_(other, own);
   }
 
-  bool relay_on_() const { return this->opening_() ? this->relays_.open : this->relays_.close; }
+  bool relay_on_() const { return this->opening_() ? relays.open : relays.close; }
 };
 
 TEST_P(CurrentBasedCoverDirectionTest, EndIsReachedWhenTheCurrentDrops) {
@@ -52,7 +52,7 @@ TEST_P(CurrentBasedCoverDirectionTest, CurrentInTheOtherCircuitIsAMalfunction) {
   this->set_motor_currents_(0.6f, 0.6f);
   this->tick_(1000);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  EXPECT_EQ(this->relays_.malfunctions, 1);
+  EXPECT_EQ(relays.malfunctions, 1);
   EXPECT_NEAR(this->cover_.position, this->opening_() ? 0.6f : 0.4f, 0.01f);
 }
 
@@ -66,11 +66,11 @@ TEST_P(CurrentBasedCoverDirectionTest, CurrentIsNotCheckedDuringStartSensingDela
   this->set_motor_currents_(0.6f, 0.6f);  // current in the other circuit
   this->tick_(100);
   EXPECT_EQ(this->cover_.current_operation, GetParam());
-  EXPECT_EQ(this->relays_.malfunctions, 0);
+  EXPECT_EQ(relays.malfunctions, 0);
 
   this->tick_(400);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  EXPECT_EQ(this->relays_.malfunctions, 1);
+  EXPECT_EQ(relays.malfunctions, 1);
 }
 
 TEST_P(CurrentBasedCoverDirectionTest, ObstacleStopsAndSchedulesRollback) {
@@ -87,16 +87,16 @@ TEST_P(CurrentBasedCoverDirectionTest, ChangeOfDirectionRunsTheStopActionFirst) 
   EXPECT_TRUE(this->relay_on_());
 
   this->start_(this->reverse_());
-  EXPECT_EQ(this->relays_.stops, 1);
+  EXPECT_EQ(relays.stops, 1);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  EXPECT_FALSE(this->relays_.open || this->relays_.close);
+  EXPECT_FALSE(relays.open || relays.close);
 
-  this->run_scheduler_(400);
+  run_scheduler(400);
   EXPECT_EQ(this->cover_.current_operation, this->reverse_());
   EXPECT_FALSE(this->relay_on_());
-  EXPECT_TRUE(this->relays_.open || this->relays_.close);
-  EXPECT_EQ(this->relays_.stops, 1);
-  EXPECT_FALSE(this->relays_.both_on);
+  EXPECT_TRUE(relays.open || relays.close);
+  EXPECT_EQ(relays.stops, 1);
+  EXPECT_FALSE(relays.both_on);
 }
 
 TEST_P(CurrentBasedCoverDirectionTest, StopCancelsAWaitingChangeOfDirection) {
@@ -105,7 +105,7 @@ TEST_P(CurrentBasedCoverDirectionTest, StopCancelsAWaitingChangeOfDirection) {
   this->cover_.make_call().set_command_stop().perform();
   EXPECT_FALSE(this->cancel_start_());
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  EXPECT_FALSE(this->relays_.open || this->relays_.close);
+  EXPECT_FALSE(relays.open || relays.close);
 }
 
 // A command for the current position replaces the waiting start and starts nothing itself
@@ -128,7 +128,7 @@ TEST_P(CurrentBasedCoverDirectionTest, OnlyTheOtherDirectionWaitsAfterAStop) {
   this->start_(GetParam());
   this->cover_.make_call().set_command_stop().perform();
   this->start_(this->reverse_());
-  EXPECT_FALSE(this->relays_.open || this->relays_.close);
+  EXPECT_FALSE(relays.open || relays.close);
   EXPECT_TRUE(this->cancel_start_());
 
   this->start_(GetParam());
@@ -143,7 +143,7 @@ TEST_P(CurrentBasedCoverDirectionTest, RepeatedCommandDoesNotExtendTheWait) {
   CoverClockAccess::age(this->cover_, 200);
   this->start_(this->reverse_());
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  this->run_scheduler_(200);
+  run_scheduler(200);
   EXPECT_EQ(this->cover_.current_operation, this->reverse_());
 }
 
@@ -165,8 +165,8 @@ TEST_P(CurrentBasedCoverDirectionTest, NoWaitTimeReversesAtOnce) {
   this->start_(GetParam());
   this->start_(this->reverse_());
   EXPECT_EQ(this->cover_.current_operation, this->reverse_());
-  EXPECT_EQ(this->relays_.stops, 1);
-  EXPECT_FALSE(this->relays_.both_on);
+  EXPECT_EQ(relays.stops, 1);
+  EXPECT_FALSE(relays.both_on);
 }
 
 INSTANTIATE_TEST_SUITE_P(BothDirections, CurrentBasedCoverDirectionTest,
@@ -216,7 +216,7 @@ TEST_F(CurrentBasedCoverRunTest, BlockingStopActionDoesNotShortenTheWait) {
   stop_blocks_ms = 20;
   this->start_(COVER_OPERATION_CLOSING);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  EXPECT_FALSE(this->relays_.close);
+  EXPECT_FALSE(relays.close);
   EXPECT_TRUE(this->cancel_start_());
 }
 
@@ -249,7 +249,7 @@ TEST_F(CurrentBasedCoverRunTest, ToggleStopsAWaitingChangeOfDirection) {
   this->start_(COVER_OPERATION_CLOSING);
   this->cover_.make_call().set_command_toggle().perform();
   EXPECT_FALSE(this->cancel_start_());
-  EXPECT_FALSE(this->relays_.close);
+  EXPECT_FALSE(relays.close);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   // The next one moves again
   this->cover_.make_call().set_command_toggle().perform();
@@ -280,7 +280,7 @@ TEST_F(CurrentBasedCoverRunTest, RollbackWaitsForTheConfiguredTime) {
   this->set_currents_(1.0f, 0.0f);
   this->tick_(600);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  this->run_scheduler_(400);
+  run_scheduler(400);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   EXPECT_TRUE(this->cancel_start_());
 }
@@ -294,9 +294,9 @@ TEST_F(CurrentBasedCoverRunTest, StopActionMayCommandDuringChangeOfDirection) {
   this->start_(COVER_OPERATION_OPENING);
   stop_closes = nullptr;
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
-  EXPECT_EQ(this->relays_.stops, 1);
-  EXPECT_TRUE(this->relays_.close);
-  EXPECT_FALSE(this->relays_.both_on);
+  EXPECT_EQ(relays.stops, 1);
+  EXPECT_TRUE(relays.close);
+  EXPECT_FALSE(relays.both_on);
   EXPECT_FALSE(this->cancel_start_());
 }
 
@@ -306,11 +306,11 @@ TEST_F(CurrentBasedCoverRunTest, CommandFromTheStopActionOwnsTheMovement) {
   stop_closes = &this->cover_;
   this->start_(COVER_OPERATION_OPENING);
   stop_closes = nullptr;
-  EXPECT_EQ(this->relays_.close_stopped, 1);  // the first closing movement
+  EXPECT_EQ(relays.close_stopped, 1);  // the first closing movement
 
   this->cover_.make_call().set_command_stop().perform();
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  EXPECT_EQ(this->relays_.close_stopped, 2);
+  EXPECT_EQ(relays.close_stopped, 2);
 }
 
 // A stop from the open action measures the run from its start, not from the end of the previous run
@@ -337,7 +337,7 @@ TEST_F(CurrentBasedCoverRunTest, StopFromTheStopActionCancelsTheChangeOfDirectio
   stop_stops = nullptr;
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   EXPECT_FALSE(this->cancel_start_());
-  EXPECT_FALSE(this->relays_.close);
+  EXPECT_FALSE(relays.close);
 }
 
 // Every start and stop is published when it happens, not with the next update after up to a second
@@ -346,7 +346,7 @@ TEST_F(CurrentBasedCoverRunTest, ChangeOfDirectionIsPublishedAtOnce) {
   this->cover_.add_on_state_callback([this, &published]() { published.push_back(this->cover_.current_operation); });
   this->start_(COVER_OPERATION_OPENING);
   this->start_(COVER_OPERATION_CLOSING);
-  this->run_scheduler_(400);
+  run_scheduler(400);
   EXPECT_EQ(published,
             (std::vector<CoverOperation>{COVER_OPERATION_OPENING, COVER_OPERATION_IDLE, COVER_OPERATION_CLOSING}));
 }
@@ -359,7 +359,7 @@ TEST_F(CurrentBasedCoverRunTest, CommandFromTheStopActionCancelsTheRollback) {
   this->tick_(1000);
   stop_closes = nullptr;
   this->set_currents_(0.0f, 0.6f);
-  this->run_scheduler_(400);
+  run_scheduler(400);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
   EXPECT_FALSE(this->cancel_start_());
   this->tick_(2000);
@@ -374,9 +374,9 @@ TEST_F(CurrentBasedCoverRunTest, CommandCancelsPendingRollback) {
 
   this->cover_.make_call().set_command_stop().perform();
   this->set_currents_(0.0f, 0.0f);
-  this->run_scheduler_(400);
+  run_scheduler(400);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-  EXPECT_FALSE(this->relays_.close);
+  EXPECT_FALSE(relays.close);
 }
 
 // If the way back is blocked too, rolling back again would reverse the motor without end
@@ -387,9 +387,9 @@ TEST_F(CurrentBasedCoverRunTest, RollbackRunsOnlyOnce) {
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
 
   this->set_currents_(0.0f, 0.0f);
-  this->run_scheduler_(400);
+  run_scheduler(400);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
-  EXPECT_TRUE(this->relays_.close);
+  EXPECT_TRUE(relays.close);
 
   this->set_currents_(0.0f, 1.0f);
   this->tick_(600);
@@ -398,7 +398,7 @@ TEST_F(CurrentBasedCoverRunTest, RollbackRunsOnlyOnce) {
 
   // A new command allows a rollback again
   this->start_(COVER_OPERATION_OPENING);
-  this->run_scheduler_(400);
+  run_scheduler(400);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
   this->set_currents_(1.0f, 0.0f);
   this->tick_(600);

@@ -16,9 +16,6 @@ using cover::COVER_OPERATION_IDLE;
 using cover::COVER_OPERATION_OPENING;
 using cover::CoverOperation;
 
-// The id the cover uses for a movement that waits for its start (rollback or change of direction)
-static constexpr uint32_t START_TIMEOUT_ID = 0;
-
 // The two motor relays switched by the cover's actions, and what else the actions saw
 struct Relays {
   bool open{false};
@@ -76,6 +73,17 @@ inline void relay_stop(TriggerTargetOp op) {
 
 inline void malfunction() { relays.malfunctions++; }
 
+// A timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
+// so the test waits for it. The scheduler also sets the loop clock to millis().
+inline void run_scheduler(uint32_t ms) {
+  const uint32_t start = millis();
+  while (millis() - start < ms) {
+    App.scheduler.call(millis());
+    delay(5);
+  }
+  App.scheduler.call(millis());  // a sleep past the end must not skip a timeout that is due
+}
+
 // Lets time pass without waiting for it: the clock stays the real one, the times the cover has stored move back
 class CoverClockAccess {
  public:
@@ -83,6 +91,9 @@ class CoverClockAccess {
     cover.start_dir_time_ -= ms;
     cover.last_recompute_time_ -= ms;
     cover.last_publish_time_ -= ms;
+  }
+  static bool cancel_start(CurrentBasedCover &cover) {
+    return cover.cancel_timeout(CurrentBasedCover::START_TIMEOUT_ID);
   }
 };
 
@@ -140,24 +151,12 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     call.perform();
   }
 
-  // The timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
-  // so the test waits for it. The scheduler also sets the loop clock to millis().
-  void run_scheduler_(uint32_t ms) {
-    const uint32_t start = millis();
-    while (millis() - start < ms) {
-      App.scheduler.call(millis());
-      delay(5);
-    }
-    App.scheduler.call(millis());  // a sleep past the end must not skip a timeout that is due
-  }
-
   // Cancels a movement that waits for its start; returns whether one was waiting
-  bool cancel_start_() { return App.scheduler.cancel_timeout(&this->cover_, START_TIMEOUT_ID); }
+  bool cancel_start_() { return CoverClockAccess::cancel_start(this->cover_); }
 
   CurrentBasedCover cover_;
   sensor::Sensor open_sensor_;
   sensor::Sensor close_sensor_;
-  Relays &relays_ = relays;
 };
 
 }  // namespace esphome::current_based::testing
