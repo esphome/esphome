@@ -21,7 +21,7 @@ class HomematicIPTest : public AccessPointTest {
     this->radio_.devices = {&this->switch_};
     this->states_.clear();
     this->statuses_.clear();
-    this->device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL, CHANNEL);
+    this->device_ = std::make_unique<Device>(DEVICE, this->switch_.type, this->switch_.state_channel);
     this->relay_ = this->make_relay_(this->device_.get());
     this->add_entity_(this->device_.get(), this);
     this->relay_->add_on_state_callback([this](bool state) { this->states_.push_back(state); });
@@ -1143,6 +1143,30 @@ TEST_F(HomematicIPTest, StaysOnIfItIsTurnedOnMeanwhile) {
   this->relay_->turn_on();
   this->run_(10000);
   EXPECT_TRUE(this->switch_.relay);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 2);
+}
+
+/// The channels of its relay are one lower than those of a light control.
+class HomematicIPPlugTest : public HomematicIPTest {
+ protected:
+  HomematicIPPlugTest() {
+    this->switch_.type = BOSCH_SMART_PLUG;
+    this->switch_.state_channel = 2;
+  }
+};
+
+TEST_F(HomematicIPPlugTest, SwitchesItsRelay) {
+  this->pair_();
+  EXPECT_EQ(this->states_, std::vector<bool>{false});
+  this->control_(true);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 3, 200}));
+  EXPECT_TRUE(this->relay_->state);
+  this->report_({0x02, 0x80, 8, 2, 0, 3, 0x42});  // Only the first one is the relay
+  EXPECT_FALSE(this->relay_->state);
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 3, 200, 0x00, 0xA0, 0x06, 0x40}));
   EXPECT_TRUE(this->relay_->state);
   EXPECT_EQ(this->switch_.commands, 2);
 }

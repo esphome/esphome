@@ -65,8 +65,12 @@ struct FakeDevice {
     status.insert(status.begin(), {type, this->sequence++});
     this->send(Content::CONTENT_APPLICATION, status, at);
   }
-  /// Changes its memory. The values count only after the last step.
+  /// Changes its memory, or reads it. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
+  /// A two-byte value in its memory, high byte first.
+  uint16_t stored_value(uint8_t channel, uint8_t list, uint8_t index) {
+    return this->memory[{channel, list, index}] << 8 | this->memory[{channel, list, uint8_t(index + 1)}];
+  }
   /// The channel of the button, plus 0x40 for a long press.
   void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
   void receive(const Bytes &packet, uint32_t now);
@@ -127,6 +131,8 @@ struct FakeDevice {
   uint8_t list{0};
   bool is_configured{false};
   int stored{0};
+  int reads{0};
+  uint8_t read_answer{0x0B};  // Its kind
   /// Does not answer this step
   uint8_t deaf_to{0};
   std::vector<uint8_t> links;
@@ -253,6 +259,18 @@ inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
     ASSERT_EQ(message.size(), 6u);
     ASSERT_TRUE(this->is_configured);
     this->not_stored[{channel, this->list, message[4]}] = message[5];
+  } else if (kind == 4) {
+    if (!this->refuses) {
+      ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 4, 0, 0, 0, 0, message[8], 0}));
+      this->reads++;
+      Bytes reply{0x01, message[1], channel, this->read_answer, 0, 0, 0, 0, message[8], 0xFF};
+      for (const auto &[address, value] : this->memory) {
+        if (address[0] == channel && address[1] == message[8])
+          reply.insert(reply.end(), {address[2], value});
+      }
+      this->send(Content::CONTENT_APPLICATION, reply, now + 60);
+      return;
+    }
   } else {
     ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 6}));
     ASSERT_TRUE(this->is_configured);
@@ -460,6 +478,7 @@ template<size_t N> bool publish(const Status &status) {
 }
 
 static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
+static constexpr uint16_t BOSCH_SMART_PLUG = 273;
 
 constexpr uint32_t decode_duration(uint16_t value) { return (value >> 5) * 100 << (value & 0x1F); }
 
@@ -467,9 +486,15 @@ constexpr uint32_t decode_duration(uint16_t value) { return (value >> 5) * 100 <
 struct FakeSwitch : public FakeDevice {
   explicit FakeSwitch(Radio &radio) : FakeDevice(radio, BOSCH_LIGHT_CONTROL) {}
   uint8_t state() const { return !this->relay ? 0 : this->off_at != 0 ? 0xC2 : 0x42; }
-  Bytes status() override { return {0x02, 0x80, 8, 3, this->state(), 4, this->state(), 5, 0, 6, 0}; }
+  uint8_t command_channel() const { return this->state_channel + 1; }
+  Bytes status() override {
+    const uint8_t first = this->state_channel;
+    const uint8_t state = this->state();
+    return {0x02, 0x80, 8, first, state, uint8_t(first + 1), state, uint8_t(first + 2), 0, uint8_t(first + 3), 0};
+  }
   Bytes command(const Bytes &command) override {
-    EXPECT_TRUE(command == (Bytes{2, 4, 0}) || command == (Bytes{2, 4, 200}) || command.size() == 7);
+    const uint8_t channel = this->command_channel();
+    EXPECT_TRUE(command == (Bytes{2, channel, 0}) || command == (Bytes{2, channel, 200}) || command.size() == 7);
     this->last_command = command;
     if (this->ignored > 0) {
       this->ignored--;
@@ -482,7 +507,7 @@ struct FakeSwitch : public FakeDevice {
       this->hidden--;
       return {0x01, 0x80, 5, 8, 0};
     }
-    return {0x01, 0x80, 4, 8, this->state()};
+    return {0x01, 0x80, this->command_channel(), 8, this->state()};
   }
   void act(uint32_t now) override {
     if (this->off_at != 0 && now >= this->off_at) {

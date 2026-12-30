@@ -2,8 +2,7 @@ from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components import event
 import esphome.config_validation as cv
-from esphome.const import CONF_CHANNEL, CONF_MODEL, DEVICE_CLASS_BUTTON
-import esphome.final_validate as fv
+from esphome.const import CONF_CHANNEL, DEVICE_CLASS_BUTTON
 from esphome.types import ConfigType
 
 from .. import (
@@ -12,8 +11,8 @@ from .. import (
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
     IS_LONG,
-    KIND_VALVES,
     MODELS,
+    final_model,
     homematicip_ns,
 )
 
@@ -27,9 +26,12 @@ CONFIG_SCHEMA = (
 
 
 def _final_validate(config: ConfigType) -> None:
-    model = fv.get_declaring_config(config[CONF_HOMEMATICIP_DEVICE_ID])[CONF_MODEL]
-    if MODELS[model][0] == KIND_VALVES:  # Its first channels are valves
-        raise cv.Invalid(f"'{model}' has no buttons", path=[CONF_HOMEMATICIP_DEVICE_ID])
+    model = final_model(config)
+    *_, buttons = MODELS[model]
+    if (channel := config[CONF_CHANNEL]) > buttons:
+        raise cv.Invalid(
+            f"'{model}' does not report button {channel}", path=[CONF_CHANNEL]
+        )
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
