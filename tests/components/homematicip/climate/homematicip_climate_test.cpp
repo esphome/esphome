@@ -44,7 +44,7 @@ struct FakeThermostat : public FakeDevice {
   void lose_power() {
     this->lose_setting();
     this->knows_counter = false;
-    this->report(this->status(), this->radio.now + 2000);
+    this->report(this->status(), 0x05, this->radio.now + 2000);
   }
   int ignored{0};
   uint8_t target{34};

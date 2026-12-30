@@ -46,6 +46,7 @@ CONF_NETWORK_KEY = "network_key"
 CONF_VALVE_TYPE = "valve_type"
 
 KIND_RELAY = "relay"
+KIND_SHUTTER = "shutter"
 KIND_THERMOSTAT = "thermostat"
 TYPE_RELAY = "relay"
 MAX_DEVICES = 255
@@ -55,11 +56,12 @@ TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
-# The kind of a device, its type, which the log shows when it asks to be paired, and the channel that reports its state.
-# The next channel takes the commands. The verbose log shows what a device sends.
+# Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, and a
+# channel that reports its state. The next channel takes the commands. The verbose log shows what a device sends.
 MODELS = {
     "bosch-thermostat-230v": (KIND_THERMOSTAT, 397, 1),
     "bosch-light-control": (KIND_RELAY, 355, 3),
+    "bosch-shutter-control": (KIND_SHUTTER, 354, 3),
 }
 # Channel, list, index and size in bytes of each setting that a device keeps in its memory
 SETTINGS = {
@@ -71,6 +73,7 @@ SETTINGS = {
 # Settings that a kind of device needs, with their options in the order of their values
 REQUIRED_SETTINGS = {
     KIND_RELAY: {},
+    KIND_SHUTTER: {},
     KIND_THERMOSTAT: {
         CONF_HEATING_TYPE: (
             "floor_heating",

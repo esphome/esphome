@@ -13,7 +13,9 @@ from esphome import config_validation as cv
 from esphome.automation import ACTION_REGISTRY
 from esphome.components import homematicip
 from esphome.components.homematicip import (
+    button,
     climate,
+    cover,
     event,
     light,
     number,
@@ -29,22 +31,27 @@ from esphome.types import ConfigType
 
 KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
 MODEL = "bosch-light-control"
+SHUTTER_MODEL = "bosch-shutter-control"
 THERMOSTAT = "bosch-thermostat-230v"
 THERMOSTAT_SETTINGS = {"heating_type": "radiator", "valve_type": "normally_open"}
 CODE = "XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF"
 LINK = {"id": ID("link"), "max_packet_size": 61}
 HUB = {"id": ID("hub"), "packet_interface": ID("link"), "devices": [{"number": 1}]}
 
-SetFullConfig = Callable[[dict[str, Any]], None]
+SetFullConfig = Callable[..., None]
 
 
 @pytest.fixture
 def set_full_config() -> SetFullConfig:
     """Sets the configuration that final validation sees; the autouse fixture restores it."""
 
-    def setter(full_config: dict[str, Any]) -> None:
+    def setter(
+        full_config: dict[str, Any],
+        declare_ids: list[tuple[ID, list[str | int]]] | None = None,
+    ) -> None:
         config = Config()
         config.update(full_config)
+        config.declare_ids.extend(declare_ids or [])
         fv.full_config.set(config)
 
     return setter
@@ -203,6 +210,73 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
         homematicip.PAIR_SCHEMA({"id": ID("hub"), "number": 1, "code": code})
 
 
+_RELAY = "needs a relay, but '{}' is a {}"
+_THERMOSTAT = "needs a thermostat, but '{}' is a {}"
+
+
+@pytest.mark.parametrize(
+    ("platform", "entity", "model", "match"),
+    [
+        (cover, {}, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
+        (
+            switch,
+            {"type": "relay"},
+            SHUTTER_MODEL,
+            _RELAY.format(SHUTTER_MODEL, "shutter"),
+        ),
+        (light, {}, SHUTTER_MODEL, _RELAY.format(SHUTTER_MODEL, "shutter")),
+        (climate, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
+        (number, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
+        (select, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
+        (switch, {"type": "child_lock"}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
+        (light, {}, THERMOSTAT, _RELAY.format(THERMOSTAT, "thermostat")),
+        (
+            switch,
+            {"type": "relay"},
+            THERMOSTAT,
+            _RELAY.format(THERMOSTAT, "thermostat"),
+        ),
+    ],
+)
+def test_an_entity_needs_a_device_of_its_kind(
+    set_full_config: SetFullConfig,
+    platform: ModuleType,
+    entity: ConfigType,
+    model: str,
+    match: str,
+) -> None:
+    device = ID("device", is_declaration=True, type=homematicip.Device)
+    set_full_config(
+        {"homematicip": {"devices": [{"id": device, "model": model}]}},
+        [(device, ["homematicip", "devices", 0, "id"])],
+    )
+    with pytest.raises(cv.Invalid, match=match) as error:
+        platform.FINAL_VALIDATE_SCHEMA(
+            {**entity, "homematicip_device_id": ID("device")}
+        )
+    assert error.value.path == ["homematicip_device_id"]
+
+
+def test_a_calibration_needs_a_cover_for_the_same_device(
+    set_full_config: SetFullConfig,
+) -> None:
+    entry = {"platform": "homematicip", "homematicip_device_id": ID("shutter")}
+    set_full_config({"cover": [entry]})
+    button.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("shutter")})
+    with pytest.raises(cv.Invalid, match="needs a cover") as error:
+        button.FINAL_VALIDATE_SCHEMA({"homematicip_device_id": ID("other_shutter")})
+    assert error.value.path == ["homematicip_device_id"]
+
+
+def test_a_shutter_is_shown_as_one_and_its_button_among_the_settings() -> None:
+    config = cover.CONFIG_SCHEMA({"homematicip_device_id": "device", "name": "Shutter"})
+    assert config["device_class"] == "shutter"
+    config = button.CONFIG_SCHEMA(
+        {"homematicip_device_id": "device", "calibrate": {"name": "Calibrate"}}
+    )
+    assert str(config["calibrate"]["entity_category"]) == "config"
+
+
 @pytest.mark.parametrize(
     ("option", "match"),
     [
@@ -277,6 +351,10 @@ def test_turning_on_for_some_time_needs_a_relay_switch_or_light(
 def test_an_update_keeps_the_devices_paired(test_main: str) -> None:
     """They only know this address, and only a device of the right type can be paired."""
     assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in test_main
+    assert "new(homematicip_shutter) homematicip::Device(0x16AF6F, 354, 3)" in test_main
+    # The shutter gets its reports and its button
+    assert "homematicip_homematicipcover_id->on_status(" in test_main
+    assert "homematicip_shutter->calibrate();" in test_main
 
 
 @pytest.mark.parametrize(
@@ -326,31 +404,6 @@ def test_the_readings_fit_a_recorded_value(key: str, expected: float) -> None:
 def test_a_sensor_entry_needs_a_sensor() -> None:
     with pytest.raises(cv.Invalid, match="at least one of"):
         sensor.CONFIG_SCHEMA({"homematicip_device_id": "device"})
-
-
-@pytest.mark.parametrize(
-    ("platform", "entity", "model"),
-    [
-        (climate, {}, MODEL),
-        (number, {}, MODEL),
-        (select, {}, MODEL),
-        (switch, {"type": "child_lock"}, MODEL),
-        (light, {}, THERMOSTAT),
-        (switch, {"type": "relay"}, THERMOSTAT),
-    ],
-)
-def test_an_entity_needs_a_device_of_its_kind(
-    platform: ModuleType, entity: ConfigType, model: str
-) -> None:
-    device = ID("device", is_declaration=True, type=homematicip.Device)
-    full_config = Config()
-    full_config["homematicip"] = {"devices": [{"id": device, "model": model}]}
-    full_config.declare_ids.append((device, ["homematicip", "devices", 0, "id"]))
-    fv.full_config.set(full_config)
-    with pytest.raises(cv.Invalid, match=f"needs a .*, but '{model}' is a"):
-        platform.FINAL_VALIDATE_SCHEMA(
-            {**entity, "homematicip_device_id": ID("device")}
-        )
 
 
 def test_a_switch_is_a_relay_without_a_type() -> None:

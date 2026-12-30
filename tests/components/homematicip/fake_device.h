@@ -59,8 +59,9 @@ struct FakeDevice {
   virtual Bytes command(const Bytes &command) = 0;
   /// What it does by itself as time goes by.
   virtual void act(uint32_t now) {}
-  void report(Bytes status, uint32_t at = 0) {
-    status.insert(status.begin(), {0x05, this->sequence++});
+  /// Sends a status by itself, of type 0x85 if it wants an answer.
+  void report(Bytes status, uint8_t type = 0x05, uint32_t at = 0) {
+    status.insert(status.begin(), {type, this->sequence++});
     this->send(Content::CONTENT_APPLICATION, status, at);
   }
   /// Changes its memory. The values count only after the last step.
@@ -154,8 +155,17 @@ struct Radio : public packet_interface::PacketInterface {
     this->on_air.push_back({end, packet, from_access_point, lost});
   }
   void step() {
+    // A device cannot send two frames at once, so its next one waits
+    const auto source = [](const Bytes &packet) {
+      Frame frame;
+      return frame.decode(packet) ? frame.source() : 0;
+    };
+    const auto is_sending = [&](uint32_t from) {
+      return std::ranges::any_of(
+          this->on_air, [&](const OnAir &frame) { return !this->is_over(frame.end) && source(frame.packet) == from; });
+    };
     for (size_t i = 0; i < this->waiting.size();) {
-      if (this->waiting[i].first <= this->now) {
+      if (this->waiting[i].first <= this->now && !is_sending(source(this->waiting[i].second))) {
         this->transmit(false, this->waiting[i].second);
         this->waiting.erase(this->waiting.begin() + i);
       } else {

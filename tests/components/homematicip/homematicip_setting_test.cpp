@@ -139,7 +139,7 @@ TEST_F(SettingTest, StartsAgainAfterAPowerFailure) {
   this->run_until_([this] { return !this->memory_.not_stored.empty(); });
   this->memory_.is_configured = this->memory_.knows_counter = false;
   this->memory_.not_stored.clear();
-  this->memory_.report(this->memory_.status(), this->radio_.now + 2000);
+  this->memory_.report(this->memory_.status(), 0x05, this->radio_.now + 2000);
   this->run_(20000);
   EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
 }

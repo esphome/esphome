@@ -36,6 +36,9 @@ homematicip:
     - id: homematicip_other_light
       number: 2
       model: Bosch-Light-Control
+    - id: homematicip_shutter
+      number: 3
+      model: bosch-shutter-control
     - id: homematicip_thermostat
       number: 4
       model: bosch-thermostat-230v
@@ -73,6 +76,11 @@ number:
     temperature_offset:
       name: Office thermostat temperature offset
 
+cover:
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    name: Office shutter
+
 light:
   - platform: homematicip
     homematicip_device_id: homematicip_light
@@ -95,6 +103,10 @@ sensor:
       name: Office light frequency
 
 button:
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    calibrate:
+      name: Calibrate office shutter
   - platform: template
     name: Pair office light
     on_press:
