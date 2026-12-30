@@ -460,10 +460,13 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
 
-/// Whether the fallback AP opens before a scan started now would end; false once it is overdue.
+/// Whether the fallback AP can open before a scan started now would end. Still true for as long after it was due, as
+/// the AP starts later in the loop pass than the scan; then false, so that an AP that cannot start does not stop
+/// filtering.
 constexpr bool fallback_ap_due_during_scan(uint32_t ap_timeout, uint32_t since_connected) {
   constexpr uint32_t longest_scan_ms = 10 * 1000;
-  return ap_timeout - since_connected <= longest_scan_ms;
+  // Before that time the subtraction wraps to a large number
+  return since_connected + longest_scan_ms - ap_timeout <= 2 * longest_scan_ms;
 }
 
 /// This component is responsible for managing the ESP WiFi interface.

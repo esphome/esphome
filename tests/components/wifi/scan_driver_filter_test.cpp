@@ -131,7 +131,9 @@ TEST(WiFiFallbackApDueTest, OnlyWhenAScanWouldStillRun) {
   EXPECT_FALSE(fallback_ap_due_during_scan(90000, 79999));
   EXPECT_TRUE(fallback_ap_due_during_scan(90000, 80000));
   EXPECT_TRUE(fallback_ap_due_during_scan(90000, 90000));
-  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 90001));  // overdue: the AP could not start
+  EXPECT_TRUE(fallback_ap_due_during_scan(90000, 90001));  // the AP starts later in the same loop pass
+  EXPECT_TRUE(fallback_ap_due_during_scan(90000, 100000));
+  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 100001));  // the AP could not start
   EXPECT_TRUE(fallback_ap_due_during_scan(5000, 0));
 }
 
