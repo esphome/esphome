@@ -376,7 +376,7 @@ void ZigbeeLight::apply_color_() {
   if (!xy_to_rgb(this->x_, this->y_, r, g, b)) {
     return;
   }
-  const auto &values = this->light_state_->get_reported_values();
+  const auto &values = this->light_state_->remote_values;
   if (values.get_color_mode() != light::ColorMode::RGB)
     this->next_call_.set_color_brightness(1.0f);
   if (values.get_color_mode() == light::ColorMode::COLD_WARM_WHITE && !this->next_call_.has_brightness()) {
@@ -393,7 +393,7 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
   if (this->step_blocked_()) {
     return;
   }
-  const auto &values = this->light_state_->get_reported_values();
+  const auto &values = this->light_state_->remote_values;
   // the level the light shows stays when it moves to white; a dark scale (or none) keeps the brightness as it is
   const float scale = channel_scale(values);
   if (scale > 0 && !this->next_call_.has_brightness())
