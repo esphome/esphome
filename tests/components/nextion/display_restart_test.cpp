@@ -247,27 +247,49 @@ TEST_F(NextionDisplayRestart, TwoValuesWithoutHeaderAnswerTheirQueries) {
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
-// A value lost its 0x71 and its query expired before the next message. The next query still gets its answer.
-TEST_F(NextionDisplayRestart, ExpiredDamagedAnswerKeepsTheNextQuery) {
+// When the query of a value that lost its 0x71 is dropped before the next message comes
+struct ExpiredDamagedAnswerCase {
+  const char *name;
+  uint16_t command_spacing_ms;
+  uint32_t max_queue_age_ms;
+  uint32_t dropped_ms;
+};
+
+class NextionExpiredDamagedAnswer : public NextionDisplayRestart,
+                                    public ::testing::WithParamInterface<ExpiredDamagedAnswerCase> {};
+
+// A value lost its 0x71 and its query was dropped before the next message. The next query still gets its answer.
+TEST_P(NextionExpiredDamagedAnswer, ExpiredDamagedAnswerKeepsTheNextQuery) {
   RecordingSensor damaged("n0.val");
   RecordingSensor next("n1.val");
-  this->nextion_.set_max_queue_age(200);
+  this->nextion_.set_command_spacing(GetParam().command_spacing_ms);
+  this->nextion_.set_max_queue_age(GetParam().max_queue_age_ms);
   this->connect_display_();
   this->loop_at_(2000);
   this->nextion_.add_to_get_queue(&damaged);
 
   this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
   this->loop_at_(2010);
-  this->loop_at_(2300);
+  this->loop_at_(GetParam().dropped_ms);
   ASSERT_EQ(this->nextion_.queue_size(), 0u);
 
   this->nextion_.add_to_get_queue(&next);
   this->uart_.send_from_display(std::string("\x71\x08\x00\x00\x00", 5));
-  this->loop_at_(2310);
+  this->loop_at_(GetParam().dropped_ms + 10);
   EXPECT_TRUE(damaged.values.empty());
   EXPECT_EQ(next.values, std::vector<int>{8});
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
+
+INSTANTIATE_TEST_SUITE_P(Drops, NextionExpiredDamagedAnswer,
+                         ::testing::Values(
+                             // Without command_spacing the query is dropped once it is older than max_queue_age
+                             ExpiredDamagedAnswerCase{"MaxQueueAge", 0, 200, 2300},
+                             // With a command_spacing above 0 it is dropped 1 s after it went out at 2000 ms
+                             ExpiredDamagedAnswerCase{"After1s", 10, 8000, 3010}),
+                         [](const ::testing::TestParamInfo<ExpiredDamagedAnswerCase> &info) {
+                           return std::string(info.param.name);
+                         });
 
 // A value, a touch event and a custom sensor can end with 0x00 0x00 0x00 too
 TEST_F(NextionDisplayRestart, DataThatEndsWithZerosIsNoRestart) {
