@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <strings.h>
 #include <utility>
 
 #include "../http_request.h"
@@ -20,6 +21,20 @@ enum OtaHttpRequestError : uint8_t {
   OTA_BAD_URL = 0x11,
   OTA_CONNECTION_ERROR = 0x12,
 };
+
+/// True when both URLs have the same scheme, host and port, ignoring case. Inline so only delta builds and
+/// tests compile it.
+inline bool same_origin(const std::string &a, const std::string &b) {
+  auto origin_len = [](const std::string &url) {
+    const size_t scheme_end = url.find("://");
+    if (scheme_end == std::string::npos)
+      return url.size();
+    const size_t end = url.find_first_of("/?#", scheme_end + 3);
+    return end == std::string::npos ? url.size() : end;
+  };
+  const size_t len = origin_len(a);
+  return len == origin_len(b) && strncasecmp(a.c_str(), b.c_str(), len) == 0;
+}
 
 class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<HttpRequestComponent> {
  public:
@@ -36,7 +51,12 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
   std::string md5_computed() { return this->request_ != nullptr ? this->request_->md5_computed : std::string(); }
   std::string md5_expected() { return this->request_ != nullptr ? this->request_->md5_expected : std::string(); }
 
+#ifdef USE_OTA_DELTA
+  /// Tries the patch at delta_url (MD5 delta_md5) first when given, then the full image.
+  void flash(const std::string &delta_url = {}, const std::string &delta_md5 = {});
+#else
   void flash();
+#endif
   /// Tells the OTA listeners an update starts, so they free memory before the caller fetches what the flash needs;
   /// flash() then does not tell them again. False, telling no one, while another update begun this way has not ended.
   bool begin_flash() {
@@ -71,7 +91,12 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 
   void cleanup_(ota::OTABackendPtr backend, const std::shared_ptr<HttpContainer> &container, bool abort_backend);
   // Only reached from flash(), which returns early while request_ is null
+#ifdef USE_OTA_DELTA
+  // Downloads the patch at delta_url when given, else the full image
+  uint8_t do_ota_(const std::string *delta_url = nullptr, const std::string *delta_md5 = nullptr);
+#else
   uint8_t do_ota_();
+#endif
   std::string get_url_with_auth_(const std::string &url);
   bool http_get_md5_();
   bool validate_url_(const std::string &url);

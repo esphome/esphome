@@ -29,6 +29,7 @@ extern "C" {
 #include <freertos/FreeRTOSConfig.h>
 #include <freertos/task.h>
 
+#include <atomic>
 #include <cstring>
 
 #ifdef USE_ARDUINO
@@ -76,10 +77,16 @@ static_assert(BULK_EVENT_QUEUE_LIMIT > ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD,
 static constexpr size_t TERMINATE_MAX_EVT_SLOT = 0x7dc / sizeof(void *);
 static constexpr uint8_t TERMINATE_MAX_EVT = 5;  // the controller gives up once its count exceeds this
 
+// Set while esp_bluedroid_disable() runs. The radio is going off, so a terminate whose acknowledgement was lost ends
+// after the controller's 6 events again; waiting for the supervision timeout runs out Bluedroid's disable timers.
+// uint8_t: atomic<bool> loads are out of line on Xtensa.
+static std::atomic<uint8_t> s_terminate_patch_paused{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 static uint8_t IRAM_ATTR terminate_until_acked(uint8_t link_id, uint8_t acked) {
   // Per link: [2] terminate in progress, [3] connection events without an acknowledgement.
   uint8_t *info = r_lld_con_cntl_pkt_info_get() + link_id * 4;
-  if (!acked && info[2] != 0 && info[3] >= TERMINATE_MAX_EVT)
+  if (s_terminate_patch_paused.load(std::memory_order_relaxed) == 0 && !acked && info[2] != 0 &&
+      info[3] >= TERMINATE_MAX_EVT)
     info[3] = TERMINATE_MAX_EVT - 1;
   return r_lld_con_terminate_max_evt_update(link_id, acked);
 }
@@ -134,8 +141,9 @@ static void patch_terminate_until_acked() {
 // over the hosted HCI transport.
 static constexpr uint32_t HOSTED_BT_WDT_TIMEOUT_MS = 60000;
 #else
-// With a link still open, esp_bluedroid_disable() blocks for 5 s while Bluedroid waits for it to close, then up
-// to 1.5 s more after it forces the link down; the default task watchdog is 5 s.
+// With a link still open, esp_bluedroid_disable() takes about 1 s with the bluedroid_dm_disable.c wraps, also when
+// the peer is out of range. Without them (PlatformIO) it blocks 5 s, then up to 1.5 s more after it forces the link
+// down. The default task watchdog is 5 s, too short for that.
 static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 #endif
 
@@ -495,7 +503,13 @@ bool ESP32BLE::ble_dismantle_() {
 #else
   watchdog::WatchdogManager wdt(DISMANTLE_WDT_TIMEOUT_MS);
 #endif
+#ifdef USE_ESP32_BLE_TERMINATE_PATCH
+  s_terminate_patch_paused.store(1, std::memory_order_relaxed);
+#endif
   esp_err_t err = esp_bluedroid_disable();
+#ifdef USE_ESP32_BLE_TERMINATE_PATCH
+  s_terminate_patch_paused.store(0, std::memory_order_relaxed);
+#endif
   if (err != ESP_OK) {
     // ESP_ERR_INVALID_STATE means Bluedroid is already disabled, which is fine
     if (err != ESP_ERR_INVALID_STATE) {

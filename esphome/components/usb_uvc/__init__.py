@@ -1,0 +1,104 @@
+"""USB webcams (USB Video Class, MJPEG) as a camera entity."""
+
+import esphome.codegen as cg
+from esphome.components import camera, esp32, network, psram, usb_host
+from esphome.components.const import (
+    CONF_FRAME_BUFFER_COUNT,
+    CONF_FRAMERATE,
+    CONF_IDLE_FRAMERATE,
+    CONF_PID,
+)
+import esphome.config_validation as cv
+from esphome.const import CONF_RESOLUTION
+from esphome.core.entity_helpers import setup_entity
+from esphome.types import ConfigType
+
+CODEOWNERS = ["@martijnbuts"]
+# Frame buffers hold whole JPEG frames, so they go to PSRAM
+DEPENDENCIES = ["esp32", "psram"]
+# usb_host installs the USB host library, services its events and limits the variants
+AUTO_LOAD = ["camera", "usb_host"]
+DOMAIN = "usb_uvc"
+
+# Keep in sync with esphome/idf_component.yml
+USB_HOST_UVC_VERSION = "2.6.1"
+# The configuration descriptor of a webcam is about 1 to 3 KB; a device whose descriptor does not fit is not
+# enumerated at all
+CONTROL_TRANSFER_SIZE = 4096
+# The largest packet the driver takes from a camera on the S2 and S3 (MAX_MPS_IN). On the high-speed port of the
+# ESP32-P4 the FIFO still leaves room for the 1024 bytes of a high-speed packet.
+MAX_PACKET_SIZE = 596
+
+usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
+UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
+
+
+def _validate_resolution(value: list[int]) -> list[int]:
+    """The camera stores each dimension in 16 bits."""
+    if max(value) > 0xFFFF:
+        raise cv.Invalid("width and height must be at most 65535")
+    return value
+
+
+def _request_usb_resources(config: ConfigType) -> ConfigType:
+    usb_host.request_control_transfer_size(CONTROL_TRANSFER_SIZE)
+    usb_host.request_periodic_fifo(in_bytes=MAX_PACKET_SIZE)
+    # Streams send whole frames; the default lwIP buffers cap them well below the frame rate
+    network.require_high_performance_networking()
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
+    cv.ENTITY_BASE_SCHEMA.extend(
+        {
+            cv.GenerateID(): cv.declare_id(UVCCamera),
+            # 0 takes the first camera that is plugged in
+            cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
+            cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
+            cv.Optional(CONF_RESOLUTION, default="640x480"): cv.All(
+                cv.dimensions, _validate_resolution
+            ),
+            cv.Optional(CONF_FRAMERATE, default="15 fps"): camera.whole_framerate,
+            cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
+            cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=2, max=4),
+        }
+    ).extend(cv.COMPONENT_SCHEMA),
+    _request_usb_resources,
+)
+
+
+def _final_validate(config: ConfigType) -> None:
+    if not psram.is_enabled():
+        raise cv.Invalid(
+            "usb_uvc needs PSRAM for its frame buffers, but psram is disabled"
+        )
+    # On the P4 the driver takes packets of up to 4096 bytes, sized for the high-speed port, and has no setting to
+    # limit them; a full-speed webcam would get its 1023-byte packets, which do not fit the full-speed controller.
+    if usb_host.uses_jtag_port():
+        raise cv.Invalid(
+            f"usb_uvc does not work on the full-speed port; remove "
+            f"'{usb_host.CONF_JTAG_PORT}' from usb_host"
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+async def to_code(config: ConfigType) -> None:
+    cg.add_define("USE_CAMERA")
+    esp32.add_idf_component(name="espressif/usb_host_uvc", ref=USB_HOST_UVC_VERSION)
+    # The worker task's stack is in PSRAM
+    psram.request_external_task_stack()
+    width, height = config[CONF_RESOLUTION]
+    var = await cg.new_component(
+        config,
+        config[usb_host.CONF_VID],
+        config[CONF_PID],
+        width,
+        height,
+        config[CONF_FRAMERATE],
+        config[CONF_FRAME_BUFFER_COUNT],
+        camera.idle_update_interval(config[CONF_IDLE_FRAMERATE]),
+    )
+    await setup_entity(var, config, "camera")
+    cg.add_define("USE_USB_UVC")

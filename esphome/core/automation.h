@@ -921,20 +921,6 @@ static_assert(std::is_trivially_copyable_v<TriggerTarget<>>);
 // Codegen use only. Under internal, so no YAML id has to be reserved for them.
 namespace internal::change_trigger {
 
-/// Codegen use only: whether `now` is true and `last` was not. Stores `now` in `last`, the copy one automation keeps.
-inline bool entered(bool &last, bool now) {
-  const bool result = now && !last;
-  last = now;
-  return result;
-}
-
-/// Codegen use only: whether `now` is false and `last` was true. Stores `now` in `last`.
-inline bool left(bool &last, bool now) {
-  const bool result = last && !now;
-  last = now;
-  return result;
-}
-
 /// Codegen use only: whether `now` differs from `last`; NaN counts as equal to NaN. Stores `now` in `last`.
 /// `now` may be any type that converts to the copy's type without narrowing. A `last` that does not own its value
 /// (StringRef) points at `now`'s bytes, which must stay valid and unchanged until the next call replaces `last`:
