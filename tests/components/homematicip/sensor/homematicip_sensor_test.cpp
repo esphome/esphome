@@ -247,6 +247,10 @@ TEST_F(MeterTest, DoesNotAskADeviceWithoutASensor) {
   delay(3 * 60 * 60 * 1000);
   this->run_(10000);
   EXPECT_TRUE(this->meter_.asked.empty());
+  this->lose_contact_();
+  this->meter_.look_for_routers(NETWORK_KEY);
+  this->run_(10000);
+  EXPECT_TRUE(this->meter_.asked.empty());
 }
 
 TEST_F(MeterTest, AsksADeviceThatIsGoneOnlyEveryTwoHours) {

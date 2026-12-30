@@ -374,7 +374,8 @@ void HomematicIP::receive_(std::span<const uint8_t> packet, float rssi) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
   // The device may be back, but its next message to the hub could take almost two hours. The hub only asks, as this can
   // also be a recording.
-  if (frame.destination() == ALL_ROUTERS && !(*device)->verified_ && frame.decrypt(this->network_key_))
+  if (frame.destination() == ALL_ROUTERS && (*device)->contact_publisher_ != nullptr && !(*device)->verified_ &&
+      frame.decrypt(this->network_key_))
     (*device)->request_(Task::TASK_STATUS);
 #endif
   if (frame.destination() != this->address_)
