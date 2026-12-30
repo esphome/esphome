@@ -73,6 +73,8 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_POLE_PAIRS],
         config[CONF_SAVE_TO_FLASH],
     )
+    if config[CONF_SAVE_TO_FLASH]:
+        cg.add_define("USE_M5STACK_UNIT_BLDC_PREFERENCES")
     if pid := config.get(CONF_PID):
         p, i, d = (round(pid[key] * 100) for key in (CONF_P, CONF_I, CONF_D))
         cg.add(var.set_pid(p, i, d))

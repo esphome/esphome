@@ -3,6 +3,9 @@
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+#include "esphome/core/preferences_rtc.h"
+#endif
 #include "esphome/core/util.h"
 
 #include <cerrno>
@@ -16,6 +19,9 @@
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <esp_image_format.h>
+#ifdef USE_OTA_PARTITIONS
+#include "esphome/components/ota/ota_backend_esp_idf.h"
+#endif
 #endif
 #endif
 
@@ -126,9 +132,13 @@ void SafeModeComponent::confirm_app_image_() {
   // for the next boot, not the running one. After an OTA update those differ:
   // the new image is already selected, and marking it valid before it has ever
   // booted would disable rollback protection for that update.
+#ifdef USE_OTA_PARTITIONS
+  ota::confirm_running_app();
+#else
   if (esp_ota_get_running_partition() == esp_ota_get_boot_partition()) {
     esp_ota_mark_app_valid_cancel_rollback();
   }
+#endif
 #endif
 }
 #endif
@@ -238,6 +248,9 @@ bool SafeModeComponent::should_enter_safe_mode(uint8_t num_attempts, uint32_t en
 #endif
 
   this->status_set_error();
+#ifdef USE_PREFERENCE_SLOT_SEARCH
+  rtc_pref_set_safe_mode(true);
+#endif
   this->set_timeout(enable_time, []() {
     ESP_LOGW(TAG, "Timeout, restarting");
     App.reboot();

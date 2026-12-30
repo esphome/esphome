@@ -23,8 +23,8 @@ static constexpr uint8_t STATUS_BUSY = 0x01;
 // The block protect bits of most chips
 static constexpr uint8_t STATUS_PROTECT_MASK = 0x3C;
 
-static constexpr uint32_t SECTOR_SIZE = 4096;
-static constexpr uint32_t PAGE_SIZE = 256;
+static constexpr uint32_t ERASE_SECTOR_SIZE = 4096;
+static constexpr uint32_t PROGRAM_PAGE_SIZE = 256;
 // Three address bytes reach 16 MiB
 static constexpr uint8_t MAX_CAPACITY_CODE = 24;
 static constexpr uint8_t MIN_CAPACITY_CODE = 16;
@@ -73,8 +73,8 @@ void NorFlash::setup() {
     code = MAX_CAPACITY_CODE;
   }
   this->status_ = this->read_status_();
-  this->geometry_.block_size = SECTOR_SIZE;
-  this->geometry_.block_count = (1UL << code) / SECTOR_SIZE;
+  this->geometry_.block_size = ERASE_SECTOR_SIZE;
+  this->geometry_.block_count = (1UL << code) / ERASE_SECTOR_SIZE;
   this->geometry_.flags = storage::BLOCK_FLAG_NEEDS_ERASE;
   // The chip ignores writes to protected blocks, which would otherwise look successful
   if (this->status_ & STATUS_PROTECT_MASK)
@@ -152,7 +152,7 @@ storage::StorageError NorFlash::finish_write_() {
 storage::StorageError NorFlash::device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) {
   if (auto err = this->finish_write_(); err != storage::StorageError::STORAGE_ERROR_NONE)
     return err;
-  uint32_t address = block * SECTOR_SIZE + offset;
+  uint32_t address = block * ERASE_SECTOR_SIZE + offset;
   auto *dst = static_cast<uint8_t *>(buf);
   while (len != 0) {
     const uint32_t chunk = std::min(len, READ_CHUNK);
@@ -170,13 +170,13 @@ storage::StorageError NorFlash::device_read(uint32_t block, uint32_t offset, voi
 }
 
 storage::StorageError NorFlash::device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) {
-  uint32_t address = block * SECTOR_SIZE + offset;
+  uint32_t address = block * ERASE_SECTOR_SIZE + offset;
   const auto *src = static_cast<const uint8_t *>(buf);
   while (len != 0) {
     if (auto err = this->finish_write_(); err != storage::StorageError::STORAGE_ERROR_NONE)
       return err;
     // A page program wraps at the end of its page
-    const uint32_t chunk = std::min(len, PAGE_SIZE - address % PAGE_SIZE);
+    const uint32_t chunk = std::min(len, PROGRAM_PAGE_SIZE - address % PROGRAM_PAGE_SIZE);
     this->command_(CMD_WRITE_ENABLE);
     this->enable();
     this->command_addr_(CMD_PAGE_PROGRAM, address);
@@ -194,7 +194,7 @@ storage::StorageError NorFlash::device_erase(uint32_t block, uint32_t count) {
   for (uint32_t i = 0; i != count; i++) {
     if (auto err = this->finish_write_(); err != storage::StorageError::STORAGE_ERROR_NONE)
       return err;
-    const uint32_t address = (block + i) * SECTOR_SIZE;
+    const uint32_t address = (block + i) * ERASE_SECTOR_SIZE;
     this->command_(CMD_WRITE_ENABLE);
     this->enable();
     this->command_addr_(CMD_SECTOR_ERASE, address);
@@ -213,7 +213,7 @@ void NorFlashPartition::attach(const storage::BlockGeometry &chip_geometry) {
     count = chip_blocks - this->first_block_;
   if (count == 0 || this->first_block_ > chip_blocks || count > chip_blocks - this->first_block_) {
     ESP_LOGE(TAG, "Partition at 0x%06" PRIX32 " does not fit in the %" PRIu32 " KiB chip",
-             this->first_block_ * SECTOR_SIZE, chip_blocks * (SECTOR_SIZE / 1024));
+             this->first_block_ * ERASE_SECTOR_SIZE, chip_blocks * (ERASE_SECTOR_SIZE / 1024));
     return;
   }
   this->geometry_ = chip_geometry;
@@ -223,11 +223,11 @@ void NorFlashPartition::attach(const storage::BlockGeometry &chip_geometry) {
 
 void NorFlashPartition::dump_config() const {
   if (!this->has_media()) {
-    ESP_LOGCONFIG(TAG, "  Partition: offset 0x%06" PRIX32 ", not usable", this->first_block_ * SECTOR_SIZE);
+    ESP_LOGCONFIG(TAG, "  Partition: offset 0x%06" PRIX32 ", not usable", this->first_block_ * ERASE_SECTOR_SIZE);
     return;
   }
-  ESP_LOGCONFIG(TAG, "  Partition: offset 0x%06" PRIX32 ", %" PRIu32 " KiB", this->first_block_ * SECTOR_SIZE,
-                this->geometry_.block_count * (SECTOR_SIZE / 1024));
+  ESP_LOGCONFIG(TAG, "  Partition: offset 0x%06" PRIX32 ", %" PRIu32 " KiB", this->first_block_ * ERASE_SECTOR_SIZE,
+                this->geometry_.block_count * (ERASE_SECTOR_SIZE / 1024));
 }
 
 storage::StorageError NorFlashPartition::device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) {

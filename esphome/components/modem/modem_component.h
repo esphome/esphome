@@ -140,8 +140,7 @@ class ModemComponent : public Component {
   void set_update_interval(uint32_t update_interval) { this->update_interval_ = update_interval; }
 #endif
 #ifdef USE_MODEM_SIGNAL
-  SUB_SENSOR(rssi)
-  SUB_SENSOR(ber)
+  SUB_SENSORS((rssi, "RSSI"), (ber, "BER"))
 #endif
 #ifdef USE_MODEM_NETWORK_TYPE
   SUB_TEXT_SENSOR(network_type)

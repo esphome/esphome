@@ -9,10 +9,9 @@
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
-#include <memory>
+#include <utility>
 #include <vector>
 #include <unordered_map>
-#include <functional>
 
 #ifdef USE_ESP32
 
@@ -22,6 +21,9 @@ namespace esphome::esp32_ble_server {
 
 using namespace esp32_ble;
 using namespace bytebuffer;
+
+/// Logs an error if a Bluetooth stack call failed. Returns true if it succeeded.
+bool check_err(esp_err_t err, const char *operation);
 
 class BLEServer final : public Component, public Parented<ESP32BLE> {
  public:
@@ -61,6 +63,13 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   uint32_t get_connected_client_count() { return this->client_count_; }
   const uint16_t *get_clients() const { return this->clients_; }
   uint8_t get_client_count() const { return this->client_count_; }
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+  /// ATT MTU negotiated with the client on `conn_id`, or the default 23 if the client is unknown or has not negotiated.
+  /// Always 23 inside on_connect (the exchange comes later) and on_disconnect (the client is already removed).
+  /// Only tracks exchanges started by the client; if this device started the exchange as a ble_client, the value is
+  /// not updated. Needs esp32_ble_server.request_client_mtu() in codegen.
+  uint16_t get_client_mtu(uint16_t conn_id) const;
+#endif
 
   void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
@@ -81,12 +90,8 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   void remove_bond(uint64_t address);
 
   // Direct callback registration - supports multiple callbacks
-  void on_connect(std::function<void(uint16_t)> &&callback) {
-    this->callbacks_.push_back({CallbackType::ON_CONNECT, std::move(callback)});
-  }
-  void on_disconnect(std::function<void(uint16_t)> &&callback) {
-    this->callbacks_.push_back({CallbackType::ON_DISCONNECT, std::move(callback)});
-  }
+  template<typename F> void on_connect(F &&callback) { this->connect_callbacks_.add(std::forward<F>(callback)); }
+  template<typename F> void on_disconnect(F &&callback) { this->disconnect_callbacks_.add(std::forward<F>(callback)); }
 #ifdef USE_ESP32_BLE_SERVER_ON_PASSKEY_REQUEST
   template<typename F> void add_on_passkey_request_callback(F &&callback) {
     this->passkey_request_callback_.add(std::forward<F>(callback));
@@ -104,16 +109,6 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
 #endif
 
  protected:
-  enum class CallbackType : uint8_t {
-    ON_CONNECT,
-    ON_DISCONNECT,
-  };
-
-  struct CallbackEntry {
-    CallbackType type;
-    std::function<void(uint16_t)> callback;
-  };
-
   void restart_advertising_();
   void request_advertising_();
   void release_advertising_();
@@ -124,9 +119,9 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   bool is_client_address_(const esp_bd_addr_t address) const;
 #endif
   void remove_client_(uint16_t conn_id);
-  void dispatch_callbacks_(CallbackType type, uint16_t conn_id);
 
-  std::vector<CallbackEntry> callbacks_;
+  LazyCallbackManager<void(uint16_t)> connect_callbacks_;
+  LazyCallbackManager<void(uint16_t)> disconnect_callbacks_;
 #ifdef USE_ESP32_BLE_SERVER_ON_PASSKEY_REQUEST
   CallbackManager<void(uint64_t)> passkey_request_callback_;
 #endif
@@ -150,6 +145,10 @@ class BLEServer final : public Component, public Parented<ESP32BLE> {
   bool advertising_requested_{false};
 
   uint16_t clients_[USE_ESP32_BLE_MAX_CONNECTIONS]{};
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+  // ATT MTU of each entry in clients_, kept in the same order
+  uint16_t client_mtus_[USE_ESP32_BLE_MAX_CONNECTIONS]{};
+#endif
 #ifdef USE_ESP32_BLE_SERVER_SECURITY
   // Peer address of each entry in clients_, kept in the same order
   esp_bd_addr_t client_addresses_[USE_ESP32_BLE_MAX_CONNECTIONS]{};

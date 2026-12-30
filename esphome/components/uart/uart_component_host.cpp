@@ -122,7 +122,8 @@ void HostUartComponent::setup() {
     return;
   }
   fcntl(this->file_descriptor_, F_SETFL, 0);
-  struct termios options;
+  // Zeroed, since tcgetattr() leaves it untouched for a path that is not a terminal
+  struct termios options{};
   tcgetattr(this->file_descriptor_, &options);
   cfmakeraw(&options);
   options.c_cflag &= ~CRTSCTS;
@@ -315,7 +316,9 @@ void HostUartComponent::update_error_(const std::string &error) {
   if (this->first_error_.empty()) {
     this->first_error_ = error;
   }
-  ESP_LOGE(TAG, "Port error: %s", error.c_str());
+  if (this->error_log_.allow(App.get_loop_component_start_time())) {
+    ESP_LOGE(TAG, "Port %s error: %s", this->port_name_.c_str(), error.c_str());
+  }
 }
 
 }  // namespace esphome::uart
