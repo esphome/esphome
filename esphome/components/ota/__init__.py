@@ -139,6 +139,11 @@ def request_ota_state_listeners() -> None:
     request_ota_global_state_listener()
 
 
+def request_image_check_without_md5() -> None:
+    """For an OTA platform whose uploads carry no MD5: the ESP8266 backend checks the image by its structure."""
+    cg.add_define("USE_OTA_WITHOUT_MD5")
+
+
 def request_partition_table_callback() -> None:
     """Reserve one slot for ota::add_partition_table_callback().
 
