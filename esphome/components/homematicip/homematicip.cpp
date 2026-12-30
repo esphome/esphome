@@ -37,6 +37,7 @@ static constexpr uint8_t TIME_REPLY = 0;
 static constexpr uint8_t ANSWER_ERROR = 0x80;
 static constexpr uint8_t ANSWER_OK = 0;
 static constexpr uint8_t STAY_AWAKE = 0x40;  // For the next step of a configuration
+static constexpr uint8_t CONFIGURATION_REQUEST = ANSWER_REQUESTED | STAY_AWAKE | TYPE_CONFIGURATION;
 // The fourth byte of a configuration message, after the channel. The first step, a request to read and the values go on
 // with a linked device, a list and an index. More values than fit into one answer are not supported.
 static constexpr uint8_t CONFIGURATION_READ = 4;
@@ -311,7 +312,7 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
       device.sent_value_ = device.sent_setting_->stored_.wanted;
     }
     const Setting &setting = *device.sent_setting_;
-    const uint8_t kind = ANSWER_REQUESTED | STAY_AWAKE | TYPE_CONFIGURATION;
+    const uint8_t kind = CONFIGURATION_REQUEST;
     const uint8_t sequence = ++device.sequence_;
     if (device.setting_step_ == 0) {
       message = {kind,    sequence, setting.channel_, CONFIGURATION_START, NO_LINK,
@@ -328,7 +329,7 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
       message = {kind, sequence, setting.channel_, CONFIGURATION_COMMIT};
     }
   } else if (task == Task::TASK_READ) {
-    message = {ANSWER_REQUESTED | STAY_AWAKE | TYPE_CONFIGURATION,
+    message = {CONFIGURATION_REQUEST,
                ++device.sequence_,
                device.read_channel_,
                CONFIGURATION_READ,
