@@ -51,9 +51,9 @@ STOCK_WINDOW_SEGMENTS = 4
 # Ethernet drivers keep every queued frame in internal RAM, so ethernet-only builds
 # get a window sized for a LAN round trip and the stock lwip input mailbox. Dual
 # wifi + ethernet builds keep wifi's sizes; the ethernet component moves their
-# received frames to PSRAM instead. The optimized tier's windows are capped further
-# when an interface reports its receive buffer with limit_tcp_window_to_receive_buffer();
-# the PSRAM tier keeps its window.
+# received frames to PSRAM instead. The ethernet-only window is capped further when
+# the interface reports its receive buffer with limit_tcp_window_to_receive_buffer();
+# builds with wifi keep their window.
 TCP_WND_ETHERNET = 16384
 TCPIP_RECVMBOX_ETHERNET = 32
 TCPIP_RECVMBOX_OPTIMIZED = 64
