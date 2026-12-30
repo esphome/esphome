@@ -167,7 +167,8 @@ bool SoundLevelComponent::start_() {
   // of bytes_per_frame so the wrap boundary stays frame-aligned and avoids unnecessary single-frame splices.
   const size_t ring_buffer_size =
       (stream_info.ms_to_bytes(RING_BUFFER_DURATION_MS) / bytes_per_frame) * bytes_per_frame;
-  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+      ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
   if (temp_ring_buffer == nullptr) {
     this->status_momentary_error(15000);
     return false;

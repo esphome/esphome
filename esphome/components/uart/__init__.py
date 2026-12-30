@@ -383,6 +383,8 @@ UART_PARITY_OPTIONS = UARTParityOptions.options(
 
 CONF_FLUSH_TIMEOUT = "flush_timeout"
 CONF_RX_FULL_THRESHOLD = "rx_full_threshold"
+# The 128-byte hardware FIFO less the driver's headroom; the 16-byte LP UART clamps it at run time.
+MAX_RX_FULL_THRESHOLD = 120
 CONF_RX_TIMEOUT = "rx_timeout"
 CONF_CLOCK_SOURCE = "clock_source"
 
@@ -490,7 +492,9 @@ CONFIG_SCHEMA = cv.All(
                 cv.only_on_esp32, cv.validate_bytes, cv.int_range(min=129)
             ),
             cv.Optional(CONF_RX_FULL_THRESHOLD): cv.All(
-                cv.only_on_esp32, cv.validate_bytes, cv.int_range(min=1, max=120)
+                cv.only_on_esp32,
+                cv.validate_bytes,
+                cv.int_range(min=1, max=MAX_RX_FULL_THRESHOLD),
             ),
             cv.SplitDefault(CONF_RX_TIMEOUT, esp32=2): cv.All(
                 cv.only_on_esp32, cv.validate_bytes, cv.int_range(min=0, max=92)
@@ -534,8 +538,7 @@ def _libretiny_hardware_uart(config: ConfigType) -> "HardwareUart | None":
         for flag in (CONF_OPEN_DRAIN, CONF_PULLUP, CONF_PULLDOWN)
     ):
         return None
-    tx = config[CONF_TX_PIN][CONF_NUMBER] if CONF_TX_PIN in config else None
-    rx = config[CONF_RX_PIN][CONF_NUMBER] if CONF_RX_PIN in config else None
+    tx, rx = _pin_numbers(config)
     return next(
         (
             uart
@@ -557,6 +560,41 @@ def libretiny_uses_software_serial(config: ConfigType) -> bool:
     )
 
 
+def _pin_numbers(config: ConfigType) -> tuple[int | None, ...]:
+    """The tx and rx pin numbers of this bus, None for one it does not have."""
+    return tuple(
+        config[pin][CONF_NUMBER] if pin in config else None
+        for pin in (CONF_TX_PIN, CONF_RX_PIN)
+    )
+
+
+# The pins of the hardware UART that a logger with this hardware_uart writes to
+_ESP8266_LOGGER_PINS = {
+    "UART0": ESP8266_SERIAL_PINS[:1],
+    "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
+    "UART1": ESP8266_SERIAL1_PINS,
+}
+
+
+def esp8266_uses_software_serial(config: ConfigType) -> bool:
+    """True when the pins, or the port of the logger, make setup() open this bus with SoftwareSerial.
+
+    For final validation. A second bus on UART0 pins falls back to it at boot too; this returns False for that bus.
+    """
+    from esphome.components.logger import serial_hardware_uart
+
+    # A logger on UART0 keeps it to its own pin pair
+    selection = serial_hardware_uart()
+    uart0 = (
+        _ESP8266_LOGGER_PINS[selection]
+        if selection in ("UART0", "UART0_SWAP")
+        else ESP8266_SERIAL_PINS
+    )
+    return not esp8266_hardware_uart_pins(
+        *_pin_numbers(config), uart0 + ESP8266_SERIAL1_PINS
+    )
+
+
 def _libretiny_logger_port(selection: str) -> int | None:
     """Hardware UART a logger with this hardware_uart writes to; None when the board data does not tell."""
     from esphome.components.libretiny import get_default_uart_port, get_hardware_uarts
@@ -574,17 +612,10 @@ def esp8266_logger_shares_port(config: ConfigType) -> bool:
 
     if (selection := serial_hardware_uart()) is None:
         return False
-    tx_num, rx_num = (
-        config[pin][CONF_NUMBER] if pin in config else None
-        for pin in (CONF_TX_PIN, CONF_RX_PIN)
-    )
     # setup() skips the UART0 pins that the logger does not use, so only the logger's own pins share
-    pairs = {
-        "UART0": ESP8266_SERIAL_PINS[:1],
-        "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
-        "UART1": ESP8266_SERIAL1_PINS,
-    }.get(selection, ())
-    return esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
+    return esp8266_hardware_uart_pins(
+        *_pin_numbers(config), _ESP8266_LOGGER_PINS.get(selection, ())
+    )
 
 
 def libretiny_logger_shares_port(config: ConfigType) -> bool | None:
@@ -788,17 +819,23 @@ async def to_code(config):
     cg.add(var.set_rx_buffer_size(config[CONF_RX_BUFFER_SIZE]))
     if CORE.is_esp32:
         if CONF_RX_FULL_THRESHOLD not in config:
-            # Calculate rx_full_threshold to be 10ms
+            # A threshold requested with request_rx_full_threshold(), else one of about 10ms. Without the RX timeout
+            # a short frame leaves the FIFO only at the threshold, so a request is not used then.
             bytelength = config[CONF_DATA_BITS] + config[CONF_STOP_BITS] + 1
             if config[CONF_PARITY] != "NONE":
                 bytelength += 1
-            config[CONF_RX_FULL_THRESHOLD] = max(
+            threshold = max(
                 1,
                 min(
-                    120,
+                    MAX_RX_FULL_THRESHOLD,
                     math.floor((config[CONF_BAUD_RATE] / (bytelength * 1000 / 10)) - 1),
                 ),
             )
+            if config[CONF_RX_TIMEOUT] != 0:
+                threshold = _get_data().rx_full_thresholds.get(
+                    str(config[CONF_ID]), threshold
+                )
+            config[CONF_RX_FULL_THRESHOLD] = threshold
         cg.add(var.set_rx_full_threshold(config[CONF_RX_FULL_THRESHOLD]))
         cg.add(var.set_rx_timeout(config[CONF_RX_TIMEOUT]))
         cg.add_optional(var.set_flush_timeout, config.get(CONF_FLUSH_TIMEOUT))
@@ -875,18 +912,28 @@ class UARTData:
     unclocked: list[ID] = field(default_factory=list)
     # UARTs that serve several clients at once, e.g. a tcp_uart server with max_connections above 1.
     multi_client: list[ID] = field(default_factory=list)
+    # UARTs that inherit settings but send each reply to the client that asked, e.g. a protocol gateway.
+    reply_routers: list[ID] = field(default_factory=list)
+    # RX full thresholds that replace the default of a UART whose config sets none, by UART name.
+    rx_full_thresholds: dict[str, int] = field(default_factory=dict)
 
 
 _get_data = core_data_accessor(DOMAIN, UARTData)
 
 
-def inherit_settings(uart_id: ID, source_id: ID) -> None:
+def inherit_settings(
+    uart_id: ID, source_id: ID, *, routes_replies: bool = False
+) -> None:
     """Check the devices on a UART against the baud rate, data bits, parity and stop bits of another one.
 
     For a UART without settings of its own that passes on the bytes of source_id. Call it from
-    CONFIG_SCHEMA: the devices' final validation can run before that of the caller.
+    CONFIG_SCHEMA: the devices' final validation can run before that of the caller. Such a UART serves the
+    clients of source_id, unless routes_replies: it sends each reply to the client that asked by itself.
     """
-    _get_data().settings_sources.append((uart_id, source_id))
+    data = _get_data()
+    data.settings_sources.append((uart_id, source_id))
+    if routes_replies:
+        data.reply_routers.append(uart_id)
 
 
 def _settings_source(uart_id: ID) -> ID | None:
@@ -915,6 +962,24 @@ def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
     cg.add(var.set_parity(source[CONF_PARITY]))
 
 
+def wire_time_ms(uart_id: ID, byte_count: int) -> float | None:
+    """Time byte_count bytes take on the line of uart_id, or of the UART it inherits settings from.
+
+    None for a UART without a baud rate. For to_code, where CORE.config holds every UART.
+    """
+    source_id = _settings_source(uart_id) or uart_id
+    config = CORE.config.get_config_for_path(
+        CORE.config.get_path_for_id(source_id)[:-1]
+    )
+    if not (baud_rate := config.get(CONF_BAUD_RATE)):
+        return None
+    # Start bit, data bits, parity bit and stop bits
+    bits = 1 + config.get(CONF_DATA_BITS, 8) + float(config.get(CONF_STOP_BITS, 1))
+    if config.get(CONF_PARITY, "NONE") != "NONE":
+        bits += 1
+    return byte_count * bits * 1000 / baud_rate
+
+
 def mark_unclocked(uart_id: ID) -> ID:
     """Record that the bytes of uart_id do not arrive with the timing of a serial line, e.g. over TCP or USB.
 
@@ -936,13 +1001,59 @@ def mark_multi_client(uart_id: ID) -> None:
     _get_data().multi_client.append(uart_id)
 
 
-def is_multi_client(uart_id: ID) -> bool:
-    """Return True if uart_id was passed to mark_multi_client().
+def request_rx_full_threshold(uart_id: ID, threshold: int) -> None:
+    """Use threshold as the RX full threshold of uart_id when its config sets none.
 
-    Marks are recorded while the marking component's CONFIG_SCHEMA is validated, so call this from
+    Only ESP32 hardware UARTs have the option; on other UARTs, and on one with rx_timeout: 0, where a
+    short frame would wait in the FIFO for the threshold, the request does nothing. Call it
+    before code generation, e.g. from FINAL_VALIDATE_SCHEMA. The highest request wins.
+    """
+    thresholds = _get_data().rx_full_thresholds
+    thresholds[str(uart_id)] = max(threshold, thresholds.get(str(uart_id), 0))
+
+
+def is_multi_client(uart_id: ID) -> bool:
+    """Return True if uart_id, or a UART whose bytes it passes on, was passed to mark_multi_client().
+
+    The walk stops at a UART that routes its replies (inherit_settings(routes_replies=True)). Marks are
+    recorded while the marking component's CONFIG_SCHEMA is validated, so call this from
     FINAL_VALIDATE_SCHEMA, where every mark is in place.
     """
-    return any(str(uart) == str(uart_id) for uart in _get_data().multi_client)
+    data = _get_data()
+    marked = {str(uart) for uart in data.multi_client}
+    routers = {str(uart) for uart in data.reply_routers}
+    sources = {str(uart): source for uart, source in data.settings_sources}
+    name = str(uart_id)
+    # pop() ends the walk on a loop.
+    while name not in marked:
+        if name in routers or (source := sources.pop(name, None)) is None:
+            return False
+        name = str(source)
+    return True
+
+
+@dataclass(frozen=True)
+class HardwareUARTSettings:
+    """Settings of a UART declared under uart:, as hardware_uart_settings() returns them."""
+
+    rx_buffer_size: int
+    has_tx_pin: bool
+    has_debug: bool
+
+
+def hardware_uart_settings(uart_id: ID) -> HardwareUARTSettings | None:
+    """Return the settings of the UART declared under uart: as uart_id, for final validation.
+
+    None when uart_id is declared elsewhere, such as a USB UART channel.
+    """
+    for conf in fv.full_config.get().get(DOMAIN) or []:
+        if conf[CONF_ID] == uart_id:
+            return HardwareUARTSettings(
+                rx_buffer_size=conf[CONF_RX_BUFFER_SIZE],
+                has_tx_pin=CONF_TX_PIN in conf,
+                has_debug=CONF_DEBUG in conf,
+            )
+    return None
 
 
 class Framing(Enum):
@@ -1177,6 +1288,16 @@ automation.register_apply_action(
 def request_tx_break() -> None:
     """Compile in UARTComponent::set_tx_break() for a component that holds the TX line low."""
     cg.add_define("USE_UART_TX_BREAK")
+
+
+def request_load_settings() -> None:
+    """Compile in UARTComponent::load_settings() on LibreTiny for a component that calls it.
+
+    ESP8266, ESP32 and nRF52 always have it. On LibreTiny it costs flash on every
+    UART, so only the configs with a caller get it.
+    """
+    if CORE.is_libretiny:
+        cg.add_define("USE_UART_LOAD_SETTINGS")
 
 
 def validate_tx_break(bus: ConfigType, path: list[str], what: str) -> None:
