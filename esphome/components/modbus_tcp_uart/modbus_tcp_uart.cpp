@@ -257,6 +257,11 @@ void ModbusTcpUart::read_parent_() {
             } else if (this->fault_log_.allow(now)) {
               ESP_LOGW(TAG, "No server for unit %u, could not answer, request dropped", frame.unit);
             }
+            // A send fails when its connection closed. The requests behind this one came on it too, so none is run.
+            if (room && !answered) {
+              this->parent_->consume(unread.size());
+              return;
+            }
             break;
           }
           this->request_ms_ = now;
