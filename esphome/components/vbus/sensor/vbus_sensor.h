@@ -10,24 +10,13 @@ namespace esphome::vbus {
 // the rest stay null and are skipped when publishing and logging.
 class DeltaSolSensorBase : public VBusListener {
  public:
-  SUB_SENSOR(temperature_1)
-  SUB_SENSOR(temperature_2)
-  SUB_SENSOR(temperature_3)
-  SUB_SENSOR(temperature_4)
-  SUB_SENSOR(pump_speed_1)
-  SUB_SENSOR(pump_speed_2)
-  SUB_SENSOR(operating_hours_1)
-  SUB_SENSOR(operating_hours_2)
-  // Single relay models (CS2) use the unnumbered names of the first pump / hour counter.
-  void set_pump_speed_sensor(sensor::Sensor *sensor) { this->pump_speed_1_sensor_ = sensor; }
-  void set_operating_hours_sensor(sensor::Sensor *sensor) { this->operating_hours_1_sensor_ = sensor; }
-  SUB_SENSOR(heat_quantity)
-  SUB_SENSOR(time)
-  SUB_SENSOR(version)
+  SUB_SENSORS((temperature_1, "Temperature 1"), (temperature_2, "Temperature 2"), (temperature_3, "Temperature 3"),
+              (temperature_4, "Temperature 4"), (pump_speed_1, "Pump Speed 1"), (pump_speed_2, "Pump Speed 2"),
+              (operating_hours_1, "Operating Hours 1"), (operating_hours_2, "Operating Hours 2"),
+              (heat_quantity, "Heat Quantity"), (time, "System Time"), (version, "FW Version"))
 
  protected:
-  // Single relay models label the first pump / hour counter without a number, matching their config keys.
-  void dump_sensors_(const LogString *model, bool single_relay = false);
+  void dump_sensors_(const LogString *model);
   // Every model reports temperatures 1 to 4 as the first four words of the payload.
   void publish_temperatures_(const std::vector<uint8_t> &message);
 };
@@ -58,7 +47,9 @@ class DeltaSolCSensor final : public DeltaSolSensorBase {
 
 class DeltaSolCS2Sensor final : public DeltaSolSensorBase {
  public:
-  void dump_child_config() override { this->dump_sensors_(LOG_STR("Deltasol CS2"), true); }
+  void dump_child_config() override;
+  // Single relay model: its pump and hour counter have no number.
+  SUB_SENSORS((pump_speed, "Pump Speed"), (operating_hours, "Operating Hours"))
 
  protected:
   void handle_message(const std::vector<uint8_t> &message) override;
@@ -68,8 +59,7 @@ class DeltaSolCS4Sensor : public DeltaSolSensorBase {
  public:
   void dump_child_config() override { this->dump_cs4_sensors_(LOG_STR("Deltasol CS4")); }
   // Only the CS4 family has these fields.
-  SUB_SENSOR(temperature_5)
-  SUB_SENSOR(flow_rate)
+  SUB_SENSORS((temperature_5, "Temperature 5"), (flow_rate, "Flow Rate"))
 
  protected:
   void dump_cs4_sensors_(const LogString *model);

@@ -15,12 +15,12 @@
 
 namespace esphome::selec_meter {
 
-#define SELEC_METER_SENSOR(name) \
- protected: \
-  sensor::Sensor *name##_sensor_{nullptr}; \
-\
- public: \
-  void set_##name##_sensor(sensor::Sensor *(name)) { this->name##_sensor_ = name; }
+// SUB_SENSORS entries that only EM4M builds have.
+#ifdef USE_SELEC_METER_EM4M
+#define SELEC_METER_EM4M(...) __VA_ARGS__
+#else
+#define SELEC_METER_EM4M(...)
+#endif
 
 // Per-phase sensor in the Phase struct, setter indexed by phase (0 = L1/A, 1 = L2/B, 2 = L3/C)
 #define SELEC_METER_PHASE_SENSOR(name) \
@@ -48,25 +48,23 @@ class SelecMeter final : public PollingComponent, public modbus::ModbusClientDev
   SUB_BINARY_SENSOR(dg_sensing)
 #endif
 
- public:
-  SELEC_METER_SENSOR(total_active_energy)
-  SELEC_METER_SENSOR(import_active_energy)
-  SELEC_METER_SENSOR(export_active_energy)
-  SELEC_METER_SENSOR(total_reactive_energy)
-  SELEC_METER_SENSOR(import_reactive_energy)
-  SELEC_METER_SENSOR(export_reactive_energy)
-  SELEC_METER_SENSOR(apparent_energy)
-  SELEC_METER_SENSOR(active_power)
-  SELEC_METER_SENSOR(reactive_power)
-  SELEC_METER_SENSOR(apparent_power)
-  SELEC_METER_SENSOR(voltage)
-  SELEC_METER_SENSOR(current)
-  SELEC_METER_SENSOR(power_factor)
-  SELEC_METER_SENSOR(frequency)
-  SELEC_METER_SENSOR(maximum_demand_active_power)
-  SELEC_METER_SENSOR(maximum_demand_reactive_power)
-  SELEC_METER_SENSOR(maximum_demand_apparent_power)
-
+  SUB_SENSORS((total_active_energy, "Total Active Energy"), (import_active_energy, "Import Active Energy"),
+              (export_active_energy, "Export Active Energy"), (total_reactive_energy, "Total Reactive Energy"),
+              (import_reactive_energy, "Import Reactive Energy"), (export_reactive_energy, "Export Reactive Energy"),
+              (apparent_energy, "Apparent Energy"), (active_power, "Active Power"), (reactive_power, "Reactive Power"),
+              (apparent_power, "Apparent Power"), (voltage, "Voltage"), (current, "Current"),
+              (power_factor, "Power Factor"), (frequency, "Frequency"),
+              (maximum_demand_active_power, "Maximum Demand Active Power"),
+              (maximum_demand_reactive_power, "Maximum Demand Reactive Power"),
+              (maximum_demand_apparent_power, "Maximum Demand Apparent Power"),
+              SELEC_METER_EM4M((voltage_l12, "Voltage L1-L2"), (voltage_l23, "Voltage L2-L3"),
+                               (voltage_l31, "Voltage L3-L1"), (average_voltage_ll, "Average Voltage LL"),
+                               (net_active_energy_mains, "Net Active Energy (Mains)"),
+                               (net_reactive_energy_mains, "Net Reactive Energy (Mains)"),
+                               (net_apparent_energy_mains, "Net Apparent Energy (Mains)"),
+                               (net_active_energy_dg, "Net Active Energy (DG)"),
+                               (net_reactive_energy_dg, "Net Reactive Energy (DG)"),
+                               (net_apparent_energy_dg, "Net Apparent Energy (DG)")))
 #ifdef USE_SELEC_METER_EM4M
   // EM4M per-phase sensors, indexed by phase (see Phase below)
   SELEC_METER_PHASE_SENSOR(voltage)
@@ -80,18 +78,6 @@ class SelecMeter final : public PollingComponent, public modbus::ModbusClientDev
   SELEC_METER_PHASE_SENSOR(import_reactive_energy)
   SELEC_METER_PHASE_SENSOR(export_reactive_energy)
   SELEC_METER_PHASE_SENSOR(apparent_energy)
-
-  // Line-to-line and aggregate sensors, not tied to one phase
-  SELEC_METER_SENSOR(voltage_l12)
-  SELEC_METER_SENSOR(voltage_l23)
-  SELEC_METER_SENSOR(voltage_l31)
-  SELEC_METER_SENSOR(average_voltage_ll)
-  SELEC_METER_SENSOR(net_active_energy_mains)
-  SELEC_METER_SENSOR(net_reactive_energy_mains)
-  SELEC_METER_SENSOR(net_apparent_energy_mains)
-  SELEC_METER_SENSOR(net_active_energy_dg)
-  SELEC_METER_SENSOR(net_reactive_energy_dg)
-  SELEC_METER_SENSOR(net_apparent_energy_dg)
 #endif
 
   void set_model(Model model) { this->model_ = model; }

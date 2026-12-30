@@ -24,24 +24,9 @@ static inline float get_heat_quantity32(const std::vector<uint8_t> &message, siz
   return (static_cast<uint32_t>(get_u16(message, start + 2)) << 16) | get_u16(message, start);
 }
 
-void DeltaSolSensorBase::dump_sensors_(const LogString *model, bool single_relay) {
+void DeltaSolSensorBase::dump_sensors_(const LogString *model) {
   ESP_LOGCONFIG(TAG, "%s:", LOG_STR_ARG(model));
-  LOG_SENSOR("  ", "Temperature 1", this->temperature_1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temperature_2_sensor_);
-  LOG_SENSOR("  ", "Temperature 3", this->temperature_3_sensor_);
-  LOG_SENSOR("  ", "Temperature 4", this->temperature_4_sensor_);
-  if (single_relay) {
-    LOG_SENSOR("  ", "Pump Speed", this->pump_speed_1_sensor_);
-    LOG_SENSOR("  ", "Operating Hours", this->operating_hours_1_sensor_);
-  } else {
-    LOG_SENSOR("  ", "Pump Speed 1", this->pump_speed_1_sensor_);
-    LOG_SENSOR("  ", "Pump Speed 2", this->pump_speed_2_sensor_);
-    LOG_SENSOR("  ", "Operating Hours 1", this->operating_hours_1_sensor_);
-    LOG_SENSOR("  ", "Operating Hours 2", this->operating_hours_2_sensor_);
-  }
-  LOG_SENSOR("  ", "Heat Quantity", this->heat_quantity_sensor_);
-  LOG_SENSOR("  ", "System Time", this->time_sensor_);
-  LOG_SENSOR("  ", "FW Version", this->version_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 // Keep each model's publish order stable: an on_value automation may read the state of another
@@ -55,8 +40,7 @@ void DeltaSolSensorBase::publish_temperatures_(const std::vector<uint8_t> &messa
 
 void DeltaSolCS4Sensor::dump_cs4_sensors_(const LogString *model) {
   this->dump_sensors_(model);
-  LOG_SENSOR("  ", "Temperature 5", this->temperature_5_sensor_);
-  LOG_SENSOR("  ", "Flow Rate", this->flow_rate_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolBSPlusSensor::handle_message(const std::vector<uint8_t> &message) {
@@ -97,12 +81,17 @@ void DeltaSolCSensor::handle_message(const std::vector<uint8_t> &message) {
   PUBLISH_STATE(this->time_sensor_, get_u16(message, 22));
 }
 
+void DeltaSolCS2Sensor::dump_child_config() {
+  this->dump_sensors_(LOG_STR("Deltasol CS2"));
+  LOG_SUB_SENSORS(this);
+}
+
 void DeltaSolCS2Sensor::handle_message(const std::vector<uint8_t> &message) {
   if (!this->check_payload_size_(message.size(), 30))
     return;
   this->publish_temperatures_(message);
-  PUBLISH_STATE(this->pump_speed_1_sensor_, message[12]);
-  PUBLISH_STATE(this->operating_hours_1_sensor_, get_u16(message, 14));
+  PUBLISH_STATE(this->pump_speed_sensor_, message[12]);
+  PUBLISH_STATE(this->operating_hours_sensor_, get_u16(message, 14));
   PUBLISH_STATE(this->heat_quantity_sensor_, get_heat_quantity32(message, 24));
   PUBLISH_STATE(this->version_sensor_, get_u16(message, 28) * 0.01f);
 }

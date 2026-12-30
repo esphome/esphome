@@ -73,6 +73,8 @@ static bool s_sta_connect_not_found = false;  // NOLINT(cppcoreguidelines-avoid-
 static bool s_sta_connect_error = false;      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_sta_connecting = false;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_wifi_started = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Scans whose end is not reported yet; a new scan replaces a running one, which then reports a failure
+static uint8_t s_scans_pending = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static ExpectedDisconnect s_expected_disconnect;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -222,6 +224,15 @@ void WiFiComponent::wifi_pre_setup_() {
   // This makes enable_on_boot:false genuinely skip the wifi DMA allocation.
 }
 
+static wifi_init_config_t wifi_init_config() {
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  if (global_preferences->nvs_handle == 0) {
+    ESP_LOGW(TAG, "starting wifi without nvs");
+    cfg.nvs_enable = false;
+  }
+  return cfg;
+}
+
 void WiFiComponent::wifi_lazy_init_() {
   if (this->wifi_initialized_)
     return;
@@ -257,6 +268,17 @@ void WiFiComponent::wifi_lazy_init_() {
   wifi_mode_t mode;
   if (esp_wifi_get_mode(&mode) == ESP_OK) {
     ESP_LOGD(TAG, "WiFi driver already started without STA netif; restarting to bind it");
+#ifdef USE_ESP32_HOSTED
+    // esp_wifi_get_mode() asks the co-processor, whose Wi-Fi keeps running when only this chip restarts. The
+    // host library refuses connect until this boot has called esp_wifi_init(); ESP-NOW or a self-retry already
+    // did, and a second call returns ESP_ERR_INVALID_STATE.
+    wifi_init_config_t cfg = wifi_init_config();
+    esp_err_t init_err = esp_wifi_init(&cfg);
+    if (init_err != ESP_OK && init_err != ESP_ERR_INVALID_STATE) {
+      ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(init_err));
+      return;
+    }
+#endif
     esp_err_t err = esp_wifi_stop();
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "esp_wifi_stop failed: %s", esp_err_to_name(err));
@@ -281,11 +303,7 @@ void WiFiComponent::wifi_lazy_init_() {
     return;
   }
 
-  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  if (global_preferences->nvs_handle == 0) {
-    ESP_LOGW(TAG, "starting wifi without nvs");
-    cfg.nvs_enable = false;
-  }
+  wifi_init_config_t cfg = wifi_init_config();
   esp_err_t err = esp_wifi_init(&cfg);
   if (err != ERR_OK) {
     ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(err));
@@ -1060,6 +1078,7 @@ bool WiFiComponent::wifi_loop_() {
     ESP_LOGW(TAG, "Dropped %u WiFi events due to buffer overflow", dropped);
     // The previous AP's leave event may be among them, so it can no longer be told apart
     s_expected_disconnect.clear();
+    s_scans_pending = 0;
 #ifdef USE_WIFI_AP
     // A dropped join or leave is made up for by reading the list again
     if (this->ap_setup_)
@@ -1287,6 +1306,12 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_SCAN_DONE) {
     const auto &it = data->data.sta_scan_done;
     ESP_LOGV(TAG, "Scan done: status=%" PRIu32 " number=%u scan_id=%u", it.status, it.number, it.scan_id);
+    // Only while connecting: a roaming scan has no timeout, so it must not wait for an event that was lost
+    if (it.status != 0 && s_scans_pending > 1 && this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING) {
+      s_scans_pending--;
+      return;  // a replaced scan; the new one is still running
+    }
+    s_scans_pending = 0;
 
     uint16_t number = it.number;
     const bool filtered = this->is_scan_driver_filtered_();
@@ -1522,6 +1547,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
   }
 
+  s_scans_pending++;
   this->scan_done_ = false;
   return true;
 }

@@ -48,15 +48,10 @@ class BME680BSECComponent final : public Component, public i2c::I2CDevice {
   void set_pressure_sample_rate(SampleRate sample_rate) { this->pressure_sample_rate_ = sample_rate; }
   void set_humidity_sample_rate(SampleRate sample_rate) { this->humidity_sample_rate_ = sample_rate; }
 
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(gas_resistance)
-  SUB_SENSOR(iaq)
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"), (humidity, "Humidity"),
+              (gas_resistance, "Gas Resistance"), (iaq, "IAQ"), (iaq_accuracy, "Numeric IAQ Accuracy"),
+              (co2_equivalent, "CO2 Equivalent"), (breath_voc_equivalent, "Breath VOC Equivalent"))
   SUB_TEXT_SENSOR(iaq_accuracy)
-  SUB_SENSOR(iaq_accuracy)
-  SUB_SENSOR(co2_equivalent)
-  SUB_SENSOR(breath_voc_equivalent)
 
   static std::vector<BME680BSECComponent *> instances;
   static int8_t read_bytes_wrapper(uint8_t devid, uint8_t a_register, uint8_t *data, uint16_t len);

@@ -127,7 +127,15 @@ class MQTTBackendESP32 final : public MQTTBackend {
   static constexpr size_t TASK_STACK_SIZE = 3072;
   static constexpr size_t TASK_STACK_SIZE_TLS = 4096;  // Larger stack for TLS operations
   static constexpr ssize_t TASK_PRIORITY = 5;
-  static constexpr uint8_t MQTT_QUEUE_LENGTH = 30;        // 30*12 bytes = 360
+#ifdef MQTT_PUBLISH_QUEUE_SIZE
+  // publish_queue_size operations can be outstanding, counting the one being sent and queued subscribes;
+  // the ring keeps one slot empty, so it is one longer.
+  // About 24 bytes a slot: a ring pointer, a pool pointer and a 12-byte QueueElement on the heap
+  // (16 bytes with allocator overhead).
+  static constexpr uint8_t MQTT_QUEUE_LENGTH = MQTT_PUBLISH_QUEUE_SIZE + 1;
+#else
+  static constexpr uint8_t MQTT_QUEUE_LENGTH = 30;
+#endif
   static constexpr uint8_t MQTT_EVENT_QUEUE_LENGTH = 32;  // Inbound events from broker
   static constexpr uint32_t EVENT_DRAIN_BUDGET_MS = 10;
   static constexpr uint8_t MQTT_EVENT_POOL_SIZE = MQTT_EVENT_QUEUE_LENGTH - 1;
