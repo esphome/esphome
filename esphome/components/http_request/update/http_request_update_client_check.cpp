@@ -5,29 +5,13 @@
 
 namespace esphome::http_request {
 
-static constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
-// A busy checker's send buffer fills up; the same checker is tried again this often within the timeout
-static constexpr uint32_t CLIENT_CHECK_RETRY_MS = 2000;
-static constexpr uint8_t CLIENT_CHECK_MAX_RETRIES = CLIENT_CHECK_TIMEOUT_MS / CLIENT_CHECK_RETRY_MS;
-static_assert(CLIENT_CHECK_MAX_RETRIES < 32 && MAX_API_CONNECTIONS < 32, "client check counts are 5 bit fields");
-
 bool HttpRequestUpdate::ask_checker_(ClientCheck check, uint8_t asked) {
-  // A client checks the manifest, which saves this device the memory of an HTTPS download. Its answer goes to the
-  // entity by key, which skips internal entities.
-  if (this->is_internal())
+  // A client checks the manifest, which saves this device the memory of an HTTPS download
+  const uint32_t wait_ms = this->client_requester_.ask(this, this->source_url_, asked, this->keep_client_summary_());
+  if (wait_ms == 0)
     return false;
-  const uint8_t order = api::global_api_server->request_update_check(
-      this, this->source_url_, asked, this->keep_client_summary_(), ++this->client_check_request_);
-  if (order == 0)
-    return false;
-  const bool sent = (order & api::APIServer::UPDATE_CHECK_UNSENT) == 0;
   this->client_check_ = check;
-  this->client_check_asked_ = order & ~api::APIServer::UPDATE_CHECK_UNSENT;  // at most MAX_API_CONNECTIONS
-  // A checker whose send buffer was full is tried again in a moment
-  this->client_check_unsent_ = !sent;
-  if (sent)
-    this->client_check_retries_ = 0;
-  this->wait_for_answer_(sent ? CLIENT_CHECK_TIMEOUT_MS : CLIENT_CHECK_RETRY_MS);
+  this->wait_for_answer_(wait_ms);
   return true;
 }
 
@@ -70,7 +54,6 @@ bool HttpRequestUpdate::keep_client_summary_() const {
 }
 
 void HttpRequestUpdate::wait_for_answer_(uint32_t delay_ms) {
-  this->client_check_moved_ = api::global_api_server->update_checkers_moved();
   this->set_timeout(CLIENT_CHECK_ID, delay_ms, [this]() { this->client_check_timed_out_(); });
 }
 
@@ -78,33 +61,24 @@ void HttpRequestUpdate::client_check_timed_out_() {
   const ClientCheck check = this->client_check_;
   if (check == ClientCheck::CLIENT_CHECK_IDLE)
     return;  // the check ended; its timer was left to run out
-  const bool installing = this->state_ == update::UPDATE_STATE_INSTALLING;
-  const bool moved = api::global_api_server->update_checkers_moved() != this->client_check_moved_;
-  // A checker whose send buffer was full, still connected and in its place, is sent the request again until the
-  // timeout; one that left counts as asked
-  if (this->client_check_unsent_ && !installing && !moved && ++this->client_check_retries_ < CLIENT_CHECK_MAX_RETRIES &&
-      this->ask_checker_(check, this->client_check_asked_ - 1))
-    return;
-  this->client_check_retries_ = 0;
-  // A notes-only refresh downloads nothing, and an install that started needs no check
-  if (check == ClientCheck::CLIENT_CHECK_NOTES_ONLY || installing) {
-    this->end_client_check_();
+  if (this->state_ == update::UPDATE_STATE_INSTALLING) {
+    this->end_client_check_();  // an install that started needs no check
     return;
   }
-  // The next checker not asked yet for this check; once all were asked, or one could not check, the device downloads
-  // the manifest. After a checker left or moved in the client list the count starts again, once per check, so churn
-  // cannot hold it open.
-  uint8_t asked = this->client_check_asked_;
-  if (!this->client_check_restarted_ && moved) {
-    this->client_check_restarted_ = true;
-    asked = 0;
+  const bool notes_only = check == ClientCheck::CLIENT_CHECK_NOTES_ONLY;
+  // Once a checker could not check, no other is asked
+  if (check != ClientCheck::CLIENT_CHECK_FAILED) {
+    const uint32_t wait_ms = this->client_requester_.ask_next(this, this->source_url_, this->keep_client_summary_(),
+                                                              /* retry_only= */ notes_only);
+    if (wait_ms != 0) {
+      this->wait_for_answer_(wait_ms);
+      return;
+    }
   }
-  if (check == ClientCheck::CLIENT_CHECK_FAILED || !this->ask_checker_(ClientCheck::CLIENT_CHECK_FULL, asked)) {
-    const bool requested = this->client_check_requested_;
-    this->end_client_check_();
-    if (requested || this->own_check_wanted_())
-      this->fetch_();
-  }
+  const bool download = !notes_only && (this->client_check_requested_ || this->own_check_wanted_());
+  this->end_client_check_();
+  if (download)
+    this->fetch_();
 }
 
 }  // namespace esphome::http_request

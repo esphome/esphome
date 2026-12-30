@@ -512,7 +512,8 @@ void HttpRequestUpdate::apply_() {
 
 #ifdef USE_UPDATE_CLIENT_CHECK
 void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result) {
-  if (this->client_check_ == ClientCheck::CLIENT_CHECK_IDLE || result.request_id != this->client_check_request_)
+  if (this->client_check_ == ClientCheck::CLIENT_CHECK_IDLE ||
+      result.request_id != this->client_requester_.latest_request_id())
     return;  // already answered, never asked, or for an earlier request
   // The client could not check: the device downloads the manifest, out of the API connection's handler, unless only
   // the notes were asked for and the state is known. An answer would undo an install that started.
@@ -520,7 +521,6 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
   const bool failed = result.latest_version.empty();
   if (failed && !installing && this->client_check_ != ClientCheck::CLIENT_CHECK_NOTES_ONLY) {
     this->client_check_ = ClientCheck::CLIENT_CHECK_FAILED;
-    this->client_check_unsent_ = false;
     this->wait_for_answer_(0);
     return;
   }

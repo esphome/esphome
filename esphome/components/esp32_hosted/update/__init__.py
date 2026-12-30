@@ -11,6 +11,8 @@ from esphome import external_files
 import esphome.codegen as cg
 from esphome.components import esp32, update
 from esphome.components.const import CONF_SHA256
+from esphome.components.http_request import CONF_HTTP_REQUEST_ID, HttpRequestComponent
+from esphome.components.http_request.update import request_update_client_check
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PATH, CONF_SOURCE, CONF_TYPE, CONF_URL
 from esphome.core import CORE, ID, HexInt
@@ -22,14 +24,10 @@ CODEOWNERS = ["@swoboda1337"]
 AUTO_LOAD = ["sha256", "watchdog", "json"]
 DEPENDENCIES = ["esp32_hosted"]
 
-CONF_HTTP_REQUEST_ID = "http_request_id"
-
 TYPE_EMBEDDED = "embedded"
 TYPE_HTTP = "http"
 
 esp32_hosted_ns = cg.esphome_ns.namespace("esp32_hosted")
-http_request_ns = cg.esphome_ns.namespace("http_request")
-HttpRequestComponent = http_request_ns.class_("HttpRequestComponent", cg.Component)
 Esp32HostedUpdate = esp32_hosted_ns.class_(
     "Esp32HostedUpdate", update.UpdateEntity, cg.PollingComponent
 )
@@ -172,5 +170,7 @@ async def to_code(config: dict[str, Any]) -> None:
         await cg.add_variable(var.set_http_request_parent, config[CONF_HTTP_REQUEST_ID])
         cg.add(var.set_source_url(config[CONF_SOURCE]))
         cg.add_define("USE_ESP32_HOSTED_HTTP_UPDATE")
+        if request_update_client_check():
+            cg.add_define("USE_UPDATE_CLIENT_CHECK_MAX_VERSION")
 
     await cg.register_component(var, config)
