@@ -50,8 +50,15 @@ struct FakeDevice {
   virtual ~FakeDevice() = default;
   /// The flags and values of a status, without its number.
   virtual Bytes status() = 0;
+  /// The one that it sends when this channel is asked for.
+  virtual Bytes channel_status(uint8_t channel) {
+    EXPECT_EQ(channel, 3);
+    return this->status();
+  }
   /// Carries out a command. Returns the flags and values of the answer.
   virtual Bytes command(const Bytes &command) = 0;
+  /// What it does by itself as time goes by.
+  virtual void act(uint32_t now) {}
   void report(Bytes status) {
     status.insert(status.begin(), {0x05, this->sequence++});
     this->send(Content::CONTENT_APPLICATION, status, 0);
@@ -149,7 +156,7 @@ struct Radio : public packet_interface::PacketInterface {
         for (FakeDevice *device : this->devices)
           device->receive(frame.packet, this->now);
       } else {
-        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {});
+        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {.rssi = -60});
       }
     }
   }
@@ -209,6 +216,7 @@ inline void FakeDevice::loop(uint32_t now) {
     }
     return;
   }
+  this->act(now);
   if (this->send_again != 0 && now >= this->send_again) {
     this->radio.waiting.emplace_back(now, to_packet(this->last));
     this->send_again = now + 150 + this->radio.random() % 100;
@@ -298,9 +306,10 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
     return;
   }
   if (is_status_request) {
-    ASSERT_EQ(payload, (Bytes{0xA1, number, 3}));
+    ASSERT_EQ(payload.size(), 3u);
   }
-  Bytes status = is_command ? this->command(Bytes(payload.begin() + 2, payload.end())) : this->status();
+  Bytes status =
+      is_command ? this->command(Bytes(payload.begin() + 2, payload.end())) : this->channel_status(payload[2]);
   if (is_command && this->only_confirms) {
     this->answer({0x02, number, 0}, now);
     return;
@@ -356,11 +365,63 @@ template<size_t N> bool publish(const Status &status) {
   return is_ignored;
 }
 
+static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
+
+constexpr uint32_t decode_duration(uint16_t value) { return (value >> 5) * 100 << (value & 0x1F); }
+
+/// A device with a relay and a button.
+struct FakeSwitch : public FakeDevice {
+  explicit FakeSwitch(Radio &radio) : FakeDevice(radio, BOSCH_LIGHT_CONTROL) {}
+  uint8_t state() const { return !this->relay ? 0 : this->off_at != 0 ? 0xC2 : 0x42; }
+  Bytes status() override { return {0x02, 0x80, 8, 3, this->state(), 4, this->state(), 5, 0, 6, 0}; }
+  Bytes command(const Bytes &command) override {
+    EXPECT_TRUE(command == (Bytes{2, 4, 0}) || command == (Bytes{2, 4, 200}) || command.size() == 7);
+    this->last_command = command;
+    if (this->ignored > 0) {
+      this->ignored--;
+    } else {
+      this->relay = command[2] != 0;
+      this->off_at = command.size() == 7 ? this->radio.now + decode_duration(command[5] << 8 | command[6]) : 0;
+      this->report_at = 0;
+    }
+    if (this->hidden > 0) {
+      this->hidden--;
+      return {0x01, 0x80, 5, 8, 0};
+    }
+    return {0x01, 0x80, 4, 8, this->state()};
+  }
+  void act(uint32_t now) override {
+    if (this->off_at != 0 && now >= this->off_at) {
+      this->off_at = 0;
+      this->relay = false;
+      this->report_at = now + 3500;  // As recorded, it reports this 3 to 4 seconds later
+    }
+    if (this->report_at != 0 && now >= this->report_at) {
+      this->report_at = 0;
+      this->report(this->status());
+    }
+  }
+  // Someone presses a button on the device, which it reports
+  Bytes switch_by_hand(bool on) {
+    this->relay = on;
+    this->report(this->status());
+    return to_packet(this->last);
+  }
+
+  Bytes last_command;
+  uint32_t off_at{0};
+  uint32_t report_at{0};
+  bool relay{false};
+  int ignored{0};
+  int hidden{0};  // Answers that do not include the relay
+};
+
 /// An access point with devices around it.
 class AccessPointTest : public ::testing::Test {
  protected:
   /// Creates the devices and entities, also after a restart.
   virtual void create() = 0;
+  virtual void loop_entities() {}
   void SetUp() override { this->create_(); }
   void create_() {
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
@@ -393,8 +454,10 @@ class AccessPointTest : public ::testing::Test {
       for (FakeDevice *device : this->radio_.devices)
         device->loop(this->radio_.now);
       const LoopBlockingGuard guard{nullptr, nullptr, millis()};  // As in the main loop, after the radio's one
-      if (with_main_loop)
+      if (with_main_loop) {
         this->hub_->loop();
+        this->loop_entities();
+      }
     }
   }
   // Fails instead of waiting forever
