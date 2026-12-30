@@ -36,12 +36,12 @@ TEST_P(UpdateSummaryNeededTest, NeededWhileAClientDoesNotCheck) {
 #endif
 }
 
-// A checker gets the notes from its own check; a connection still in its hello reads nothing yet. With no client
-// connected the device keeps them for whoever connects next.
+// Only the checker asked gets the notes from its own check; a connection still in its hello reads nothing yet.
+// With no client connected the device keeps them for whoever connects next.
 INSTANTIATE_TEST_SUITE_P(
     Clients, UpdateSummaryNeededTest,
-    ::testing::Values(SummaryCase{"NoClients", {}, true},
-                      SummaryCase{"Checkers", {Client::CLIENT_CHECKER, Client::CLIENT_CHECKER}, false},
+    ::testing::Values(SummaryCase{"NoClients", {}, true}, SummaryCase{"Checker", {Client::CLIENT_CHECKER}, false},
+                      SummaryCase{"TwoCheckers", {Client::CLIENT_CHECKER, Client::CLIENT_CHECKER}, true},
                       SummaryCase{"Plain", {Client::CLIENT_PLAIN}, true},
                       SummaryCase{"PlainLast", {Client::CLIENT_CHECKER, Client::CLIENT_PLAIN}, true},
                       SummaryCase{"PlainFirst", {Client::CLIENT_PLAIN, Client::CLIENT_CHECKER}, true},
