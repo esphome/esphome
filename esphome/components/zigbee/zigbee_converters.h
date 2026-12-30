@@ -23,8 +23,6 @@ uint16_t convert_color_temp(float ct);
 
 float convert_color_temp(uint16_t ct);
 
-uint16_t get_color_temp(float ww, float cw, float min_mireds, float max_mireds);
-
 // Color temperature (when the light exposes it and either uses white or color temperature now or has no XY),
 // otherwise XY.
 uint8_t get_color_mode(light::ColorMode mode, bool has_xy, bool has_ct);

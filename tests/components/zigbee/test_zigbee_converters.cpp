@@ -75,14 +75,6 @@ TEST(ZigbeeConverters, ZigbeeColorTemperature) {
   EXPECT_FLOAT_EQ(convert_color_temp(static_cast<uint16_t>(65279)), 65279.0f);
 }
 
-TEST(ZigbeeConverters, GetColorTemperature) {
-  EXPECT_EQ(get_color_temp(0.0f, 0.0f, 150.0f, 500.0f), 0);
-  EXPECT_EQ(get_color_temp(-1.0f, 1.0f, 150.0f, 500.0f), 0);
-  EXPECT_EQ(get_color_temp(1.0f, 0.0f, 150.0f, 500.0f), 500);
-  EXPECT_EQ(get_color_temp(0.0f, 1.0f, 150.0f, 500.0f), 150);
-  EXPECT_EQ(get_color_temp(1.0f, 1.0f, 150.0f, 500.0f), 325);
-}
-
 TEST(ZigbeeConverters, GetColorMode) {
   struct TestCase {
     light::ColorMode mode;

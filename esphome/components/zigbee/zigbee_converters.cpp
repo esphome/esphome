@@ -32,13 +32,6 @@ float convert_color_temp(uint16_t ct) {
   return static_cast<float>(ct);
 }
 
-uint16_t get_color_temp(float ww, float cw, float min_mireds, float max_mireds) {
-  float sum = ww + cw;
-  if (sum <= 0.0f)
-    return 0;  // caller skips the write on 0
-  return convert_color_temp(ww / sum * (max_mireds - min_mireds) + min_mireds);
-}
-
 uint8_t get_color_mode(light::ColorMode mode, bool has_xy, bool has_ct) {
   if (has_ct && (!has_xy || (mode & light::ColorCapability::COLOR_TEMPERATURE) ||
                  (mode & light::ColorCapability::COLD_WARM_WHITE))) {
