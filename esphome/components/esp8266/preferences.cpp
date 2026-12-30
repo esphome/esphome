@@ -3,6 +3,10 @@
 #include <c_types.h>
 extern "C" {
 #include "spi_flash.h"
+#include <user_interface.h>
+
+// Reset info the Arduino core copies from the SDK at boot
+extern struct rst_info resetInfo;
 }
 
 #include "preferences.h"
@@ -11,6 +15,7 @@ extern "C" {
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences_rtc.h"
+#include "esphome/core/word_access.h"
 
 #include <cstring>
 
@@ -40,10 +45,12 @@ static constexpr uint32_t MAX_PREFERENCE_WORDS = 255;
 // Smaller without restore_from_flash, when only explicit flash preferences live here
 static constexpr uint32_t ESP8266_FLASH_STORAGE_SIZE = ESP8266_PREFERENCES_FLASH_WORDS;
 
-static uint32_t
-    s_flash_storage[ESP8266_FLASH_STORAGE_SIZE];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_prevent_write = false;              // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static bool s_flash_dirty = false;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// From word_only_calloc() in setup(), so usually in the IRAM left after the code: every access is
+// word_load()/word_store(). Both SDK flash calls move the buffer in 32-bit words only, so it is passed to them
+// directly. Never freed.
+static uint32_t *s_flash_storage;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_prevent_write = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_flash_dirty = false;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static inline bool esp_rtc_user_mem_read(uint32_t index, uint32_t *dest) {
   if (index >= ESP_RTC_USER_MEM_SIZE_WORDS) {
@@ -81,25 +88,29 @@ static uint32_t get_esp8266_flash_sector() {
 static uint32_t get_esp8266_flash_address() { return get_esp8266_flash_sector() * SPI_FLASH_SEC_SIZE; }
 
 static bool save_to_flash(size_t offset, const uint32_t *data, size_t len) {
+  if (s_flash_storage == nullptr)
+    return false;
   for (uint32_t i = 0; i < len; i++) {
     uint32_t j = offset + i;
     if (j >= ESP8266_FLASH_STORAGE_SIZE)
       return false;
     uint32_t v = data[i];
     uint32_t *ptr = &s_flash_storage[j];
-    if (*ptr != v)
+    if (word_load(ptr) != v)
       s_flash_dirty = true;
-    *ptr = v;
+    word_store(ptr, v);
   }
   return true;
 }
 
 static bool load_from_flash(size_t offset, uint32_t *data, size_t len) {
+  if (s_flash_storage == nullptr)
+    return false;
   for (size_t i = 0; i < len; i++) {
     uint32_t j = offset + i;
     if (j >= ESP8266_FLASH_STORAGE_SIZE)
       return false;
-    data[i] = s_flash_storage[j];
+    data[i] = word_load(&s_flash_storage[j]);
   }
   return true;
 }
@@ -126,35 +137,72 @@ static bool load_from_rtc(size_t offset, uint32_t *data, size_t len) {
 static constexpr size_t PREF_MAX_BUFFER_WORDS =
     ESP8266_FLASH_STORAGE_SIZE > RTC_NORMAL_REGION_WORDS ? ESP8266_FLASH_STORAGE_SIZE : RTC_NORMAL_REGION_WORDS;
 
+// No search after a power-on (garbage). A deep sleep wake keeps RTC memory and can run new firmware (ota.on_end can
+// enter deep sleep), so it is searched like a reset.
+static bool rtc_kept() { return resetInfo.reason != REASON_DEFAULT_RST; }
+
+// The snapshot holds the flash sector, then RTC memory when kept
+static constexpr size_t FLASH_BYTES = ESP8266_FLASH_STORAGE_SIZE * 4;
+static constexpr size_t RTC_BYTES = PREF_TOTAL_WORDS * 4;
+
+static void fill_snapshot(uint32_t *words) {
+  load_from_flash(0, words, ESP8266_FLASH_STORAGE_SIZE);
+  if (rtc_kept())
+    load_from_rtc(0, words + ESP8266_FLASH_STORAGE_SIZE, PREF_TOTAL_WORDS);
+}
+
+// rtc_pref_load() and rtc_pref_save() pass word-aligned buffers
+struct Store {
+  static constexpr size_t STEP = 4;
+  static constexpr size_t MAX_RECORD = PREF_MAX_BUFFER_WORDS * 4;
+  bool in_flash;
+  size_t size() const { return this->in_flash ? FLASH_BYTES : RTC_BYTES; }
+  // Flash without its buffer keeps nothing, so no search reads the snapshot's unfilled flash half
+  bool kept() const { return this->in_flash ? s_flash_storage != nullptr : rtc_kept(); }
+  bool read(size_t at, uint8_t *dest, size_t n) const {
+    // Zeroed only for clang-analyzer, which cannot see the loads fill it
+    memset(dest, 0, n);
+    auto *words = reinterpret_cast<uint32_t *>(dest);
+    return this->in_flash ? load_from_flash(at / 4, words, n / 4) : load_from_rtc(at / 4, words, n / 4);
+  }
+  bool write(size_t at, const uint8_t *src, size_t n) const {
+    const auto *words = reinterpret_cast<const uint32_t *>(src);
+    return this->in_flash ? save_to_flash(at / 4, words, n / 4) : save_to_rtc(at / 4, words, n / 4);
+  }
+  const uint8_t *snapshot(bool take) const {
+    const uint8_t *old = rtc_pref_snapshot(take, (FLASH_BYTES + (rtc_kept() ? RTC_BYTES : 0)) / 4, fill_snapshot);
+    return old == nullptr || this->in_flash ? old : old + FLASH_BYTES;
+  }
+};
+
 bool ESP8266PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (rtc_pref_bytes_to_words(len) != this->length_words)
+  if (!this->is_valid())
     return false;
-  const size_t buffer_size = static_cast<size_t>(this->length_words) + 1;
-  if (buffer_size > PREF_MAX_BUFFER_WORDS)
-    return false;
-  uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  rtc_pref_encode(buffer, this->type, this->length_words, data, len);
-  return this->in_flash ? save_to_flash(this->offset, buffer, buffer_size)
-                        : save_to_rtc(this->offset, buffer, buffer_size);
+  return rtc_pref_save(Store{this->is_flash()}, this->offset, this->type, this->length_words * 4u, data, len);
 }
 
 bool ESP8266PreferenceBackend::load(uint8_t *data, size_t len) {
-  if (rtc_pref_bytes_to_words(len) != this->length_words)
+  // A zero-length load of a default backend would read RTC word 0, which can match the type 0 checksum
+  if (!this->is_valid())
     return false;
-  const size_t buffer_size = static_cast<size_t>(this->length_words) + 1;
-  if (buffer_size > PREF_MAX_BUFFER_WORDS)
-    return false;
-  uint32_t buffer[PREF_MAX_BUFFER_WORDS];
-  bool ret = this->in_flash ? load_from_flash(this->offset, buffer, buffer_size)
-                            : load_from_rtc(this->offset, buffer, buffer_size);
-  if (!ret)
-    return false;
-  return rtc_pref_decode(buffer, this->type, this->length_words, data, len);
+  return rtc_pref_load(Store{this->is_flash()}, this->offset, this->type, this->length_words * 4u, data, len);
 }
 
 void ESP8266Preferences::setup() {
   ESP_LOGVV(TAG, "Loading preferences from flash");
-
+  // Before global_preferences is set, so nothing reads or writes it earlier; never freed
+  s_flash_storage = word_only_alloc<uint32_t>(ESP8266_FLASH_STORAGE_SIZE);
+  if (s_flash_storage == nullptr) {
+    // Flash preferences then load and save nothing; RTC ones are unaffected
+    ESP_LOGE(TAG, "Buffer allocation failed; flash preferences disabled");
+    return;
+  }
+  // The logger is up (its pre_setup() runs first); once, at boot
+  const auto addr = reinterpret_cast<uintptr_t>(s_flash_storage);
+  ESP_LOGCONFIG(TAG, "IRAM word data: %u B at 0x%08X %s, %u B IRAM free",
+                static_cast<unsigned>(ESP8266_FLASH_STORAGE_SIZE * 4), static_cast<unsigned>(addr),
+                addr >= 0x40100000 ? LOG_STR_LITERAL("in IRAM") : LOG_STR_LITERAL("in DRAM"),
+                static_cast<unsigned>(word_only_iram_free()));
   {
     InterruptLock lock;
     spi_flash_read(get_esp8266_flash_address(), s_flash_storage, ESP8266_FLASH_STORAGE_SIZE * 4);
@@ -193,11 +241,11 @@ ESPPreferenceObject ESP8266Preferences::make_preference(size_t length, uint32_t 
     this->current_offset = start + total_words;
   }
 
-  auto *pref = new ESP8266PreferenceBackend();  // NOLINT(cppcoreguidelines-owning-memory)
-  pref->offset = offset;
-  pref->type = type;
-  pref->length_words = static_cast<uint8_t>(length_words);
-  pref->in_flash = in_flash;
+  ESP8266PreferenceBackend pref;
+  pref.offset = static_cast<uint16_t>(offset * 4);
+  pref.type = type;
+  pref.length_words = static_cast<uint8_t>(length_words);
+  pref.storage = in_flash ? PreferenceStorage::PREFERENCE_STORAGE_FLASH : PreferenceStorage::PREFERENCE_STORAGE_RTC;
   return ESPPreferenceObject(pref);
 }
 
@@ -245,7 +293,7 @@ bool ESP8266Preferences::reset() {
 static ESP8266Preferences s_preferences;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 // RTC memory does not survive a power loss
-bool ESP8266PreferenceBackend::sync() { return this->in_flash && get_preferences()->sync(); }
+bool ESP8266PreferenceBackend::sync() { return this->is_flash() && get_preferences()->sync(); }
 
 ESP8266Preferences *get_preferences() { return &s_preferences; }
 
