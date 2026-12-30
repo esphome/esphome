@@ -68,11 +68,10 @@
 // Shared state and safety rationale:
 //
 //   esphome_main_task_handle (TaskHandle_t, 4 bytes, defined in main_task.c):
-//     Written once by main loop in Application::setup(). Read by TCP/IP thread
+//     Written once by the main task in arch_init(). Read by TCP/IP thread
 //     (in callback) and background tasks (in wake).
-//     Safe: write-once-then-read pattern. Socket hooks may run before setup(),
-//     but the NULL check on esphome_main_task_handle in the callback provides correct
-//     degraded behavior — notifications are simply skipped until setup() completes.
+//     Safe: write-once-then-read pattern. The write comes before any component's setup(),
+//     so before any socket is hooked.
 //
 //   s_original_callback (netconn_callback, 4-byte function pointer):
 //     Written by main loop in hook_socket() (only when NULL — set once).
@@ -171,6 +170,10 @@ static netconn_callback s_original_callback = NULL;
 
 extern void esphome_wake_loop_threadsafe(void);
 
+#ifdef USE_API_IDLE_LOOP_OFF
+extern void esphome_wake_api_component_any_context(void);
+#endif
+
 #ifdef USE_OTA_PLATFORM_ESPHOME
 static struct netconn *s_ota_listener_conn = NULL;
 extern void esphome_wake_ota_component_any_context(void);
@@ -209,6 +212,10 @@ static void esphome_socket_event_callback(struct netconn *conn, enum netconn_evt
     if (conn == s_ota_listener_conn) {
       esphome_wake_ota_component_any_context();
     }
+#endif
+#ifdef USE_API_IDLE_LOOP_OFF
+    // Not filtered by socket: another component's socket only costs one idle API pass
+    esphome_wake_api_component_any_context();
 #endif
     esphome_wake_loop_threadsafe();
   }

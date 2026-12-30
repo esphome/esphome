@@ -389,23 +389,11 @@ TEST_F(HomeAssistantStatesTest, StdStringOverloadsCopyTheirStrings) {
   EXPECT_EQ(seen, (std::vector<std::string>{"sub:C", "get:5"}));
 }
 
-TEST_F(HomeAssistantStatesTest, LegacyStdStringCallbackGetsACopy) {
-  std::string seen;
-  this->server_->subscribe_home_assistant_state(
-      "sensor.a", nullopt, std::function<void(const std::string &)>([&](const std::string &state) { seen = state; }));
-  this->deliver_("sensor.a", "", "on");
-  EXPECT_EQ(seen, "on");
-}
-
 class TestDevice : public CustomAPIDevice {
  public:
   void on_state(StringRef state) { this->seen.push_back("state:" + state.str()); }
   void on_entity_state(const std::string &entity_id, StringRef state) {
     this->seen.push_back(entity_id + ":" + state.str());
-  }
-  void on_legacy_state(std::string state) { this->seen.push_back("legacy:" + state); }
-  void on_legacy_entity_state(std::string entity_id, std::string state) {
-    this->seen.push_back("legacy " + entity_id + ":" + state);
   }
   std::vector<std::string> seen;
 };
@@ -414,25 +402,16 @@ TEST_F(HomeAssistantStatesTest, CustomAPIDeviceSubscriptions) {
   TestDevice device;
   device.subscribe_homeassistant_state(&TestDevice::on_state, "sensor.a");
   device.subscribe_homeassistant_state(&TestDevice::on_entity_state, std::string("sensor.b"), "unit");
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-  device.subscribe_homeassistant_state(&TestDevice::on_legacy_state, "sensor.c", "unit");
-  device.subscribe_homeassistant_state(&TestDevice::on_legacy_entity_state, "sensor.d");
-#pragma GCC diagnostic pop
 
   this->deliver_("sensor.a", "", "1");
   this->deliver_("sensor.b", "unit", "2");
-  this->deliver_("sensor.c", "unit", "3");
-  this->deliver_("sensor.d", "", "4");
   // An empty attribute is no attribute
   this->deliver_("sensor.b", "", "ignored");
-  EXPECT_EQ(device.seen, (std::vector<std::string>{"state:1", "sensor.b:2", "legacy:3", "legacy sensor.d:4"}));
+  EXPECT_EQ(device.seen, (std::vector<std::string>{"state:1", "sensor.b:2"}));
 
   EXPECT_EQ(this->request_subscriptions_(), (std::vector<SentSubscription>{
                                                 {"sensor.a", "", false},
                                                 {"sensor.b", "unit", false},
-                                                {"sensor.c", "unit", false},
-                                                {"sensor.d", "", false},
                                             }));
 }
 

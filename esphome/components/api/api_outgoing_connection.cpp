@@ -8,6 +8,10 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
+#if !defined(API_OUTGOING_CONNECTION_HOST) && defined(USE_ESP32) && USE_NETWORK_IPV6
+#include "lwip/netif.h"
+#endif
+
 #include <cerrno>
 #include <cinttypes>
 #include <cstdint>
@@ -42,6 +46,10 @@ static bool peer_to_target(APIConnection *conn, SavedOutgoingTarget &target) {
 #if USE_NETWORK_IPV6
   if (peer_addr->sa_family == AF_INET6) {
     const auto *addr6 = reinterpret_cast<const struct sockaddr_in6 *>(&peer);
+#ifdef USE_ESP32
+    // Only whether it needs one, so a renumbered netif does not rewrite flash
+    target.scope_id = addr6->sin6_scope_id != 0;
+#else
     // A link-local target is only reachable through the interface it came in
     // on. Device platforms number interfaces from one; a host build can hand
     // out an index too large to store, and a truncated one dials the wrong
@@ -49,9 +57,10 @@ static bool peer_to_target(APIConnection *conn, SavedOutgoingTarget &target) {
     if (addr6->sin6_scope_id > UINT8_MAX) {
       return false;
     }
+    target.scope_id = static_cast<uint8_t>(addr6->sin6_scope_id);
+#endif
     target.family = AF_INET6;
     memcpy(target.addr, &addr6->sin6_addr, sizeof(target.addr));
-    target.scope_id = static_cast<uint8_t>(addr6->sin6_scope_id);
     return true;
   }
 #endif
@@ -74,6 +83,16 @@ socklen_t OutgoingConnectionManager::target_sockaddr_(struct sockaddr_storage *a
     addr6->sin6_port = htons(API_OUTGOING_CONNECTION_PORT);
     memcpy(&addr6->sin6_addr, this->saved_.addr, sizeof(this->saved_.addr));
     addr6->sin6_scope_id = this->saved_.scope_id;
+#ifdef USE_ESP32
+    // lwIP gives a netif a new index each time it is added (a reboot, or a
+    // Wi-Fi adapter restart), so a link-local target, the only kind with a
+    // scope, is dialed on the current default interface
+    if (addr6->sin6_scope_id != 0) {
+      LwIPLock lock;  // the TCP/IP task can replace netif_default
+      struct netif *netif = netif_default;
+      addr6->sin6_scope_id = netif != nullptr ? netif_get_index(netif) : 0;
+    }
+#endif
     return sizeof(*addr6);
   }
 #endif

@@ -363,6 +363,17 @@ class MeterType(WidgetType):
     def validate(self, value):
         return cv.has_at_most_one_key(CONF_INDICATOR, CONF_PIVOT)(value)
 
+    def internal_depth(self, config: dict) -> int:
+        # Each scale is an object, which holds the line and image indicators
+        scales = config.get(CONF_SCALES, ())
+        if any(
+            CONF_LINE in indicator or CONF_IMAGE in indicator
+            for scale in scales
+            for indicator in scale.get(CONF_INDICATORS, ())
+        ):
+            return 2
+        return 1 if scales else 0
+
     async def on_create(self, var: MockObj, config: dict):
         # Remove theme styling from outer container
         lv.obj_add_style(var, await LIGHT_STYLE.get_var(), LV_PART.MAIN)

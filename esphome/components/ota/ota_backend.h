@@ -15,6 +15,18 @@
 
 namespace esphome::ota {
 
+#ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+extern StaticCallbackManager<OTA_PARTITION_TABLE_CALLBACK_COUNT, void()> partition_table_callbacks;
+
+/// Run a callback just before an OTA update replaces the partition table, on the task that runs the update.
+/// ESP-IDF then frees every esp_partition_t, so a component that keeps one stops using it. Each callback needs one
+/// ota.request_partition_table_callback() in code generation.
+template<typename F> void add_partition_table_callback(F &&callback) {
+  partition_table_callbacks.add(std::forward<F>(callback));
+}
+#endif
+
 enum OTAResponseTypes {
   OTA_RESPONSE_OK = 0x00,
   OTA_RESPONSE_REQUEST_AUTH = 0x01,
@@ -80,6 +92,12 @@ static constexpr size_t OTA_BLOCK_ERASE_SIZE = 64 * 1024;
 constexpr size_t next_erase_end(size_t write_end, size_t partition_size) {
   const size_t rounded = (write_end + OTA_BLOCK_ERASE_SIZE - 1) & ~(OTA_BLOCK_ERASE_SIZE - 1);
   return rounded < partition_size ? rounded : partition_size;
+}
+
+/// True if [a_offset, a_offset + a_size) and [b_offset, b_offset + b_size) share at least one byte.
+constexpr bool ranges_overlap(uint32_t a_offset, uint32_t a_size, uint32_t b_offset, uint32_t b_size) {
+  return a_size != 0 && b_size != 0 &&
+         (a_offset >= b_offset ? a_offset - b_offset < b_size : b_offset - a_offset < a_size);
 }
 
 enum OTAState {

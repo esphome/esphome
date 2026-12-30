@@ -167,7 +167,9 @@ def validate_sha256(value: Any) -> str:
     return value
 
 
-def validate_version(value: str) -> str:
+def validate_version(value: Any) -> str:
+    # Not cv.string: an unquoted 51.10 would become "51.1"
+    value = cv.string_strict(value)
     parse_firmware_version(value)
     return value
 
@@ -229,8 +231,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_SHD_FIRMWARE_MAJOR_VERSION", fw_major)
     cg.add_define("USE_SHD_FIRMWARE_MINOR_VERSION", fw_minor)
 
-    var = cg.new_Pvariable(config[CONF_OUTPUT_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, id_key=CONF_OUTPUT_ID)
     config.pop(
         CONF_UPDATE_INTERVAL
     )  # drop UPDATE_INTERVAL as it does not apply to the light component

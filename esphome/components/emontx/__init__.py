@@ -1,16 +1,8 @@
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import uart
-from esphome.components.uart import DOMAIN as UART_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_COMMAND,
-    CONF_ID,
-    CONF_ON_DATA,
-    CONF_RX_BUFFER_SIZE,
-    CONF_UART_ID,
-)
-import esphome.final_validate as fv
+from esphome.const import CONF_COMMAND, CONF_ON_DATA, CONF_UART_ID
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["json"]
@@ -64,21 +56,16 @@ CONFIG_SCHEMA = (
 
 
 def final_validate(config: ConfigType) -> None:
-    full_config = fv.full_config.get()
-
     # Ensure UART RX buffer size is large enough to handle data bursts from firmware
-    for uart_conf in full_config[UART_DOMAIN]:
-        if uart_conf[CONF_ID] == config[CONF_UART_ID]:
-            current_buffer_size = uart_conf[CONF_RX_BUFFER_SIZE]
-            if current_buffer_size < MINIMUM_RX_BUFFER_SIZE:
-                raise cv.Invalid(
-                    f"Component emontx requires UART '{config[CONF_UART_ID]}' to have "
-                    f"rx_buffer_size of at least {MINIMUM_RX_BUFFER_SIZE} bytes "
-                    f"(currently set to {current_buffer_size} bytes). "
-                    f"Please add 'rx_buffer_size: {MINIMUM_RX_BUFFER_SIZE}' to your uart configuration.",
-                    path=[CONF_UART_ID],
-                )
-            break
+    settings = uart.hardware_uart_settings(config[CONF_UART_ID])
+    if settings is not None and settings.rx_buffer_size < MINIMUM_RX_BUFFER_SIZE:
+        raise cv.Invalid(
+            f"Component emontx requires UART '{config[CONF_UART_ID]}' to have "
+            f"rx_buffer_size of at least {MINIMUM_RX_BUFFER_SIZE} bytes "
+            f"(currently set to {settings.rx_buffer_size} bytes). "
+            f"Please add 'rx_buffer_size: {MINIMUM_RX_BUFFER_SIZE}' to your uart configuration.",
+            path=[CONF_UART_ID],
+        )
 
     # Validate UART settings
     schema = uart.final_validate_device_schema(
