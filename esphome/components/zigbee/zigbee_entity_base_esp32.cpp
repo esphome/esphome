@@ -45,7 +45,10 @@ void ZigbeeEntityBase::send_report_(uint16_t cluster_id, uint16_t attr_id) {
   cmd.cmd_ctrl.src_ep = this->endpoint_id_;
   cmd.cmd_ctrl.cluster_id = cluster_id;
   cmd.payload.attr_id = attr_id;
-  ezb_zcl_report_attr_cmd_req(&cmd);
+  ezb_err_t ret = ezb_zcl_report_attr_cmd_req(&cmd);
+  if (ret != EZB_ERR_NONE) {
+    ESP_LOGV(TAG, "Report of attribute 0x%04X in cluster 0x%04X failed (error %d)", attr_id, cluster_id, ret);
+  }
 }
 
 void ZigbeeEntityBase::process_pending_() {

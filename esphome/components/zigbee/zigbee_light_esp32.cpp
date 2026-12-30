@@ -106,7 +106,8 @@ void ZigbeeLight::setup() {
                                 EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID);
     uint8_t mode = get_color_mode(values.get_color_mode(), this->has_xy_, this->has_ct_);
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                        EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, 0, EZB_ZCL_ATTR_TYPE_ENUM8, 0, mode);
+                        EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, 0, EZB_ZCL_ATTR_TYPE_ENUM8,
+                        EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING, mode);
     uint16_t capabilities =
         (this->has_xy_ ? ZB_COLOR_CAPABILITY_XY : 0) | (this->has_ct_ ? ZB_COLOR_CAPABILITY_COLOR_TEMPERATURE : 0);
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
@@ -489,6 +490,10 @@ void ZigbeeLight::report_internal(bool has_lock) {
 #ifdef USE_LIGHT_BRIGHTNESS
   if (this->has_level_) {
     this->send_report_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID);
+  }
+  if (this->has_xy_ || this->has_ct_) {
+    // before the color values, so a coordinator applies them in the new mode
+    this->send_report_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID);
   }
   if (this->has_xy_) {
     this->send_report_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID);
