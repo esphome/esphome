@@ -393,6 +393,7 @@ esphome/components/ln882x_spi_led_strip/* @sebo-b
 esphome/components/lock/* @esphome/core
 esphome/components/logger/* @esphome/core
 esphome/components/logger/select/* @clydebarrow
+esphome/components/loopback/* @synesthesiam
 esphome/components/lp5562/* @DennisGaida
 esphome/components/lps22/* @nagisa
 esphome/components/lr1110/* @venglin
@@ -769,6 +770,7 @@ esphome/components/usb_devices/* @martijnbuts
 esphome/components/usb_gamepad/* @martijnbuts @p1ngb4ck
 esphome/components/usb_host/* @clydebarrow
 esphome/components/usb_uart/* @clydebarrow
+esphome/components/usb_uvc/* @martijnbuts
 esphome/components/valve/* @esphome/core
 esphome/components/vbus/* @labodj @ssieb
 esphome/components/veml3235/* @kbx81

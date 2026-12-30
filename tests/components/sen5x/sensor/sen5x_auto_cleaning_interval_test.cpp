@@ -18,4 +18,24 @@ TEST(SEN5XAutoCleaningIntervalTest, ReadsIntervalWhenNotConfigured) {
   EXPECT_EQ(f.bus.last_write(0x8004), frame(0x8004, {}));
 }
 
+TEST(SEN5XAutoCleaningIntervalTest, FailedWriteSetsWarning) {
+  Fixture f;
+  f.bus.fail_cmd = 0x8004;
+  f.chip.set_auto_cleaning_interval(604800);
+  f.run_setup();
+  EXPECT_TRUE(f.chip.status_has_warning());
+}
+
+// The interval was not applied, so dump_config must not show it
+TEST(SEN5XAutoCleaningIntervalTest, FailedWriteOmitsIntervalFromDumpConfig) {
+  Fixture f;
+  f.bus.fail_cmd = 0x8004;
+  f.chip.set_auto_cleaning_interval(604800);
+  f.run_setup();
+  LogCapture log;
+  f.chip.dump_config();
+  EXPECT_TRUE(log.contains("SEN5X:"));
+  EXPECT_FALSE(log.contains("Auto cleaning interval"));
+}
+
 }  // namespace esphome::sen5x::testing

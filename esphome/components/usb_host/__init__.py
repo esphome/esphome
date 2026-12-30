@@ -348,6 +348,11 @@ def get_max_packet_size() -> int:
     return _get_data().max_packet_size
 
 
+def uses_jtag_port() -> bool:
+    """Whether usb_host drives the ESP32-P4's full-speed controller on the USB JTAG pins."""
+    return _get_data().jtag_port
+
+
 CONFIG_SCHEMA = cv.All(
     cv.COMPONENT_SCHEMA.extend(
         {
