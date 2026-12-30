@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from esphome.components.esp32 import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
+from esphome.components.esp32 import KEY_ESP32, KEY_SDKCONFIG_OPTIONS, RawSdkconfigValue
 from esphome.core import CORE
 
 
@@ -16,3 +16,26 @@ def test_allows_the_worker_stack_in_psram(
         ]
         is True
     )
+
+
+def test_skips_the_end_of_header_check(
+    generate_main: Callable[[str], str],
+) -> None:
+    generate_main("tests/component_tests/usb_uvc/usb_uvc.yaml")
+    assert (
+        CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+            "CONFIG_UVC_CHECK_PAYLOAD_HEADER_EOH"
+        ]
+        is False
+    )
+
+
+def test_keeps_an_explicit_end_of_header_check(
+    generate_main: Callable[[str], str],
+) -> None:
+    generate_main("tests/component_tests/usb_uvc/usb_uvc_eoh_check.yaml")
+    value = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
+        "CONFIG_UVC_CHECK_PAYLOAD_HEADER_EOH"
+    ]
+    assert isinstance(value, RawSdkconfigValue)
+    assert value.value == "y"

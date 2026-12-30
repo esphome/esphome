@@ -87,6 +87,8 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
     esp32.add_idf_component(name="espressif/usb_host_uvc", ref=USB_HOST_UVC_VERSION)
+    # Some webcams leave the end-of-header bit clear, and the driver would drop all of their packets
+    esp32.set_idf_sdkconfig_default("CONFIG_UVC_CHECK_PAYLOAD_HEADER_EOH", False)
     # The worker task's stack is in PSRAM
     psram.request_external_task_stack()
     width, height = config[CONF_RESOLUTION]
