@@ -254,7 +254,12 @@ void ZigbeeLight::add_transition_attrs_(uint16_t cluster_id, uint16_t options_id
 }
 
 uint16_t ZigbeeLight::ct_from_values_(const light::LightColorValues &values) {
-  if (!(values.get_color_mode() & light::ColorCapability::COLD_WARM_WHITE)) {
+  const auto mode = values.get_color_mode();
+  light::LightTraits traits = this->light_state_->get_traits();
+  // without a white mode yet (no saved state), a light with only cold/warm white channels starts from them
+  if (!(mode & light::ColorCapability::COLD_WARM_WHITE) &&
+      ((mode & light::ColorCapability::COLOR_TEMPERATURE) ||
+       traits.supports_color_capability(light::ColorCapability::COLOR_TEMPERATURE))) {
     return convert_color_temp(values.get_color_temperature());
   }
   // the mix with the stronger channel at full, so the temperature does not change with the brightness
@@ -262,7 +267,6 @@ uint16_t ZigbeeLight::ct_from_values_(const light::LightColorValues &values) {
   if (!(scale > 0.0f)) {
     return 0;
   }
-  light::LightTraits traits = this->light_state_->get_traits();
   return get_color_temp(this->light_state_->gamma_correct_lut(values.get_warm_white() / scale),
                         this->light_state_->gamma_correct_lut(values.get_cold_white() / scale), traits.get_min_mireds(),
                         traits.get_max_mireds());
