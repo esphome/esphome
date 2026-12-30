@@ -13,10 +13,8 @@ import pytest
 from esphome.components.ethernet import SPI_ETHERNET_TYPES, SPI_RX_BUFFER_SIZES
 from esphome.components.network import (
     TCP_MSS_DEFAULT,
-    TCP_MSS_PSRAM,
     TCP_WND_ETHERNET,
     TCP_WND_OPTIMIZED,
-    TCP_WND_PSRAM,
     _cap_tcp_window,
     limit_tcp_window_to_receive_buffer,
     require_high_performance_networking,
@@ -39,8 +37,8 @@ from tests.component_tests.network import sdkconfig_option
         # the config key alone
         ("high_perf_wifi_psram.yaml", False, 128000, 512, 512, True, 512),
         ("high_perf_wifi_no_psram.yaml", False, 65534, 64, 64, None, 64),
-        # dual builds keep wifi's mailboxes, but the W5500 caps the window
-        ("high_perf_wifi_ethernet_psram.yaml", False, 7180, 512, 512, True, 512),
+        # dual builds with PSRAM keep wifi's window and mailboxes despite the W5500
+        ("high_perf_wifi_ethernet_psram.yaml", False, 128000, 512, 512, True, 512),
         ("high_perf_ethernet_no_psram.yaml", False, 16384, 64, 32, None, None),
         # ethernet only with PSRAM guaranteed: the cell the guard exists for
         ("high_perf_ethernet_psram.yaml", False, 7200, 64, 32, None, None),
@@ -102,7 +100,6 @@ def test_every_spi_chip_has_a_receive_buffer_size() -> None:
 )
 def test_window_fits_spi_chip_receive_buffer(chip: str, segments: int) -> None:
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES[chip])
-    assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == segments * TCP_MSS_PSRAM
     assert (
         _cap_tcp_window(TCP_WND_OPTIMIZED, TCP_MSS_DEFAULT)
         == segments * TCP_MSS_DEFAULT
@@ -113,7 +110,7 @@ def test_window_fits_spi_chip_receive_buffer(chip: str, segments: int) -> None:
 
 
 def test_smallest_receive_buffer_wins() -> None:
-    assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == TCP_WND_PSRAM
+    assert _cap_tcp_window(TCP_WND_OPTIMIZED, TCP_MSS_DEFAULT) == TCP_WND_OPTIMIZED
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES["ENC28J60"])
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES["W5500"])
-    assert _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM) == 4 * TCP_MSS_PSRAM
+    assert _cap_tcp_window(TCP_WND_OPTIMIZED, TCP_MSS_DEFAULT) == 4 * TCP_MSS_DEFAULT

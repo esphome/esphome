@@ -260,7 +260,8 @@ def require_high_performance_networking() -> None:
     - Otherwise: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF
       ethernet drivers keep received frames in internal RAM
-    - SPI Ethernet chip configured: TCP windows that fit the chip's receive buffer
+    - SPI Ethernet chip configured: TCP windows that fit the chip's receive buffer, except
+      with PSRAM and wifi
 
     Example:
         from esphome.components import network
@@ -326,7 +327,7 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
     frames on a W5500. The cap never goes below ESP-IDF's stock 4 segments, so a
     buffer under about 12 KB gets more than half of it. The window is global, so
     the cap also applies to the other interfaces of the build; the smallest buffer
-    wins.
+    wins. Builds with PSRAM and wifi keep their window.
     """
     data = _get_data()
     if data.receive_buffer_limit is None or size < data.receive_buffer_limit:
@@ -643,7 +644,9 @@ async def to_code(config: ConfigType) -> None:
         # Only wifi lets lwip allocate from PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, set for
         # high performance); without it ESP-IDF drops window scaling and the large mailboxes.
         if psram_guaranteed and INTERFACE_WIFI_STA in configured_interfaces():
-            tcp_window = _cap_tcp_window(TCP_WND_PSRAM, TCP_MSS_PSRAM)
+            # Not capped: with lwip in PSRAM a W5500 drops nothing at this window, and the
+            # cap, which is global, slowed downloads over both Ethernet and Wi-Fi
+            tcp_window = TCP_WND_PSRAM
             _LOGGER.info(
                 "Applying high-performance lwip settings (PSRAM guaranteed): %dKB TCP windows, 512 mailbox sizes",
                 tcp_window // 1000,
