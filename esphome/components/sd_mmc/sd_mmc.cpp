@@ -174,7 +174,7 @@ void SdMmc::check_card_() {
     if (!this->slot_ready_)
       return;
   }
-  if (!this->powered_) {
+  if (this->power_pin_ != nullptr && !this->powered_) {
     if (millis() - this->powered_off_at_ >= POWER_OFF_MS)
       this->power_on_();
     return;
