@@ -217,8 +217,7 @@ void DallasTemperatureSensor::update() {
     bool parasite = false;
     if (!this->read_power_supply_(parasite)) {
       this->status_set_warning(LOG_STR("bus reset failed"));
-      ESP_LOGW(TAG, "'%s': 1-Wire power query failed, not starting conversion",
-               LOG_STR_ARG(this->get_log_name()));
+      ESP_LOGW(TAG, "'%s': 1-Wire power query failed, not starting conversion", LOG_STR_ARG(this->get_log_name()));
       this->abort_update_();
       return;
     }
