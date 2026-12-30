@@ -178,7 +178,7 @@ def test_served_units_are_kept_in_flash(
     )
     # 1 s, plus the hub's previous reply of 256 bytes of 10 bits at 9600 baud: 266.7 ms
     assert "set_reply_timeout(1267)" in main_cpp
-    assert "set_broadcast_line_time" not in main_cpp
+    assert "set_broadcast_wait" not in main_cpp
 
 
 @pytest.mark.parametrize(
@@ -232,9 +232,10 @@ def test_a_server_link_with_several_connections_can_be_bridged(
     ("baud_rate", "timeout_ms", "broadcast_ms"),
     [
         # 1 s, plus 2 x 256 bytes of 10 bits: 2133.3 ms at 2400 baud, 533.3 ms at 9600 baud.
-        # A broadcast of 256 bytes takes half of that, after the bridge's 50 ms frame gap.
-        (2400, 3134, 1117),
-        (9600, 1534, 317),
+        # A broadcast of 256 bytes takes half of that, after the 200 ms turnaround delay and the bridge's 50 ms
+        # frame gap.
+        (2400, 3134, 1317),
+        (9600, 1534, 517),
     ],
 )
 def test_reply_timeout_waits_for_the_bridged_serial_line(
@@ -252,7 +253,7 @@ def test_reply_timeout_waits_for_the_bridged_serial_line(
     main_cpp = generate_main(path)
 
     assert f"set_reply_timeout({timeout_ms})" in main_cpp
-    assert f"set_broadcast_line_time({broadcast_ms})" in main_cpp
+    assert f"set_broadcast_wait({broadcast_ms})" in main_cpp
 
 
 def test_reply_timeout_waits_for_a_serial_line_behind_a_usb_adapter(
@@ -273,7 +274,7 @@ def test_reply_timeout_waits_for_a_serial_line_behind_a_usb_adapter(
 
     assert "usb_uart::USBUartChannel" in main_cpp
     assert "set_reply_timeout(3134)" in main_cpp
-    assert "set_broadcast_line_time(1117)" in main_cpp
+    assert "set_broadcast_wait(1317)" in main_cpp
 
 
 def test_a_bridge_to_another_tcp_link_adds_no_wire_time(
@@ -293,4 +294,4 @@ def test_a_bridge_to_another_tcp_link_adds_no_wire_time(
     main_cpp = generate_main(path)
 
     assert "set_reply_timeout(1000)" in main_cpp
-    assert "set_broadcast_line_time" not in main_cpp
+    assert "set_broadcast_wait" not in main_cpp

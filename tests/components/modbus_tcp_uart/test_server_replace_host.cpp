@@ -456,7 +456,7 @@ TEST(ModbusTcpUartServer, ARequestAfterABroadcastWaitsForTheTurnaroundDelay) {
 TEST(ModbusTcpUartServer, ARequestAfterABroadcastAlsoWaitsForTheBridgedLine) {
   Pipe pipe;
   ServerLink link(&pipe);
-  link.set_broadcast_line_time(1000);
+  link.set_broadcast_wait(BROADCAST_TURNAROUND_MS + 1000);
   link.push(5, 0, PDU, sizeof(PDU));
   uint8_t taken[16];
   ASSERT_TRUE(link.read_array(taken, link.available()));

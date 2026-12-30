@@ -15,7 +15,7 @@ namespace esphome::modbus_tcp_uart {
 
 static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
 // Server: how long a request waits after a broadcast, the top of the serial line turnaround delay (100 to 200 ms).
-// A bridged serial line adds the bridge's frame gap and the time a broadcast takes on it.
+// Without a bridged serial line; code generation adds the bridge's frame gap and the time a broadcast takes on it.
 static constexpr uint32_t BROADCAST_TURNAROUND_MS = 200;
 // Server: how long a request for a gateway exception waits for room for it, as long as tcp_uart waits for a stalled
 // send.
@@ -28,8 +28,8 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   ModbusTcpUart(tcp_uart::TcpUart *parent, bool server) : parent_(parent), server_(server) {}
 
   void set_reply_timeout(uint32_t ms) { this->reply_timeout_ms_ = ms; }
-  // Server: how long a broadcast takes to cross a bridge onto the slowest serial line bridged to this link.
-  void set_broadcast_line_time(uint32_t ms) { this->broadcast_line_ms_ = ms; }
+  // Server: how long a request waits after a broadcast, with a serial line bridged to this link.
+  void set_broadcast_wait(uint32_t ms) { this->broadcast_wait_ms_ = ms; }
   // Server: the units that the server devices on the hub answer. The array is in PROGMEM.
   void set_units(const uint8_t *units, uint8_t count) {
     this->units_ = units;
@@ -77,7 +77,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   RateLimiter<DROP_LOG_INTERVAL_MS> fault_log_;
   // Server: how long the next request waits for the reply.
   uint32_t reply_timeout_ms_{0};
-  uint32_t broadcast_line_ms_{0};
+  uint32_t broadcast_wait_ms_{BROADCAST_TURNAROUND_MS};
   // Server: when the last request was handed to the hub or answered with a gateway exception, or when the hub read
   // the last broadcast.
   uint32_t request_ms_{0};
