@@ -90,6 +90,7 @@ static void get_coprocessor_version(AsyncWebServerRequest *request) {
 }
 
 static void add_dataset(JsonObject root, const otOperationalDataset &dataset) {
+  // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
   const otOperationalDatasetComponents &has = dataset.mComponents;
   if (has.mIsActiveTimestampPresent) {
     JsonObject timestamp = root["activeTimestamp"].to<JsonObject>();
@@ -134,6 +135,7 @@ static void add_dataset(JsonObject root, const otOperationalDataset &dataset) {
   }
   if (has.mIsChannelMaskPresent)
     root["channelMask"] = dataset.mChannelMask;
+  // NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
 }
 
 static void send_dataset_tlvs(AsyncWebServerRequest *request) {
@@ -165,6 +167,7 @@ static void get_active_dataset(AsyncWebServerRequest *request) {
     request->send(204);
     return;
   }
+  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
   auto body = json::build_json([&dataset](JsonObject root) { add_dataset(root, dataset); });
   request->send(200, JSON_TYPE, body.c_str());
 }
