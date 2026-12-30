@@ -18,8 +18,8 @@ from .. import (
     STATUS,
     STATUS_PUBLISHER,
     TYPE_RELAY,
-    final_model,
     final_validate_kind,
+    final_validate_model,
     get_setting,
     homematicip_ns,
 )
@@ -45,25 +45,22 @@ CONFIG_SCHEMA = cv.typed_schema(
         TYPE_RELAY: switch.switch_schema(
             HomematicIPSwitch, default_restore_mode="DISABLED"
         ).extend(DEVICE_SCHEMA),
-        CONF_CHILD_LOCK: _SETTING_SCHEMA,
-        CONF_TURN_ON_AFTER_POWER_FAILURE: _SETTING_SCHEMA,
+        **dict.fromkeys(_SETTING_CALLS, _SETTING_SCHEMA),
     },
     default_type=TYPE_RELAY,
     lower=True,
 )
 
 
-_KINDS = {TYPE_RELAY: KIND_RELAY, CONF_CHILD_LOCK: KIND_THERMOSTAT}
+_VALIDATORS = {
+    TYPE_RELAY: final_validate_kind(KIND_RELAY),
+    CONF_CHILD_LOCK: final_validate_kind(KIND_THERMOSTAT),
+    CONF_TURN_ON_AFTER_POWER_FAILURE: final_validate_model(MODEL_PLUG),
+}
 
 
 def _final_validate(config: ConfigType) -> None:
-    if config[CONF_TYPE] != CONF_TURN_ON_AFTER_POWER_FAILURE:
-        final_validate_kind(_KINDS[config[CONF_TYPE]])(config)
-    elif (model := final_model(config)) != MODEL_PLUG:
-        raise cv.Invalid(
-            f"This needs a '{MODEL_PLUG}', but the device is a '{model}'",
-            path=[CONF_HOMEMATICIP_DEVICE_ID],
-        )
+    _VALIDATORS[config[CONF_TYPE]](config)
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

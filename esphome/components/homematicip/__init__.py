@@ -140,6 +140,19 @@ def final_validate_kind(kind: str) -> Callable[[ConfigType], None]:
     return validate
 
 
+def final_validate_model(model: str) -> Callable[[ConfigType], None]:
+    """Final validation for an entity that only this model has."""
+
+    def validate(config: ConfigType) -> None:
+        if (actual := final_model(config)) != model:
+            raise cv.Invalid(
+                f"This needs a '{model}', but the device is a '{actual}'",
+                path=[CONF_HOMEMATICIP_DEVICE_ID],
+            )
+
+    return validate
+
+
 @dataclass
 class HomematicIPData:
     settings: dict[str, cg.MockObj] = field(default_factory=dict)
