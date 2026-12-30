@@ -63,6 +63,8 @@ struct FakeDevice {
     status.insert(status.begin(), {0x05, this->sequence++});
     this->send(Content::CONTENT_APPLICATION, status, 0);
   }
+  /// The channel of the button, plus 0x40 for a long press.
+  void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
   void receive(const Bytes &packet, uint32_t now);
   void loop(uint32_t now);
   void request_pairing();
@@ -103,6 +105,7 @@ struct FakeDevice {
   int repeated{0};
   Bytes counter_reply;
   std::vector<uint8_t> answers;
+  std::vector<uint8_t> links;
   Frame last;
 };
 
@@ -299,6 +302,10 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
       return;
     if (is_command || is_status_request) {
       this->send(Content::CONTENT_APPLICATION, {0x02, number, 0x81}, now + 60);
+    } else if (payload[0] == 0x81) {
+      ASSERT_EQ(Bytes(payload.begin() + 3, payload.end()), (Bytes{1, 0x12, 0x34, 0x56, 0, 0, 0x80}));
+      this->links.push_back(payload[2]);
+      this->send(Content::CONTENT_APPLICATION, {0x02, number, uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
     } else {
       ASSERT_EQ(payload, (Bytes{0x02, number, 0}));
       this->answers.push_back(number);

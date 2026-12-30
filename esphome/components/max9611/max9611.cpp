@@ -49,6 +49,7 @@ void MAX9611Component::dump_config() {
                 "    CSA Gain Register: %x",
                 gain_);
   LOG_I2C_DEVICE(this);
+  LOG_SUB_SENSORS(this);
 }
 void MAX9611Component::update() {
   // Setup read from 0x0 register base

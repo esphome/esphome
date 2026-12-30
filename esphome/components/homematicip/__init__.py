@@ -59,6 +59,14 @@ Status = homematicip_ns.struct("Status")
 DEVICE_SCHEMA = {cv.GenerateID(CONF_HOMEMATICIP_DEVICE_ID): cv.use_id(Device)}
 STATUS_PUBLISHER = cg.HubFunction("status", cg.bool_, [(Status.const_ref(), "status")])
 STATUS = STATUS_PUBLISHER.param("status")
+BUTTON_PUBLISHER = cg.HubFunction(
+    "button",
+    cg.void,
+    [(cg.uint8, "channel"), (cg.bool_, "is_long")],
+    define="USE_HOMEMATICIP_BUTTON_PUBLISHER",
+)
+BUTTON_CHANNEL = BUTTON_PUBLISHER.param("channel")
+IS_LONG = BUTTON_PUBLISHER.param("is_long")
 CONTACT_PUBLISHER = cg.HubFunction(
     "contact",
     cg.void,
