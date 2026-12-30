@@ -159,7 +159,7 @@ bool DallasTemperatureSensor::store_resolution_() {
   this->copy_spu_active_ = true;
   this->eeprom_state_ = EepromState::EEPROM_STATE_BUSY;
 
-  if (!this->updating_ && this->copy_spu_active_) {
+  if (!this->updating_) {
     // Called from setup() while the bus is reserved: wait here so the copy finishes before the next setup.
     delay(EEPROM_WRITE_MS);
     this->finish_copy_();
@@ -210,9 +210,8 @@ void DallasTemperatureSensor::update() {
              format_hex_prefixed_to(address_buf, this->address_));
   }
 
-  // Only buses with strong pull-up support need the power mode. Ask the sensor every cycle:
-  // read8() returns 0xFF on a failed transfer, which looks like "externally powered", so the
-  // answer must not be cached across cycles.
+  // Only buses with strong pull-up support need the power mode. Ask the sensor every cycle: the wiring
+  // can change at runtime, and a disturbed read slot can return a wrong bit even when the transfer succeeds.
   if (this->bus_->supports_strong_pullup()) {
     bool parasite = false;
     if (!this->read_power_supply_(parasite)) {
@@ -239,13 +238,7 @@ void DallasTemperatureSensor::update() {
 
 void DallasTemperatureSensor::start_conversion_() {
   const bool need_spu = this->parasite_powered_ == 1;
-  if (!need_spu && this->bus_->is_reserved()) {
-    // Another sensor's strong-pull-up operation holds the bus (it may have started while this sensor waited
-    // for its EEPROM copy). Try again once it has finished.
-    this->set_timeout(CONVERSION_TIMEOUT_ID, CONVERSION_RETRY_MS, [this]() { this->start_conversion_(); });
-    return;
-  }
-  if (need_spu && !this->bus_->try_reserve()) {
+  if (need_spu ? !this->bus_->try_reserve() : this->bus_->is_reserved()) {
     // Another conversion or EEPROM copy is using the strong pull-up; try again shortly.
     this->updating_ = false;
     this->schedule_retry_(CONVERSION_RETRY_MS);
@@ -340,7 +333,9 @@ bool DallasTemperatureSensor::read_scratch_pad_() {
 }
 
 void DallasTemperatureSensor::setup() {
-  if (this->check_address_or_index_(true))
+  // Another sensor's strong-pull-up conversion may already hold the bus during setup; configure on the first
+  // update instead.
+  if (this->check_address_or_index_(true) && (this->bus_ == nullptr || !this->bus_->is_reserved()))
     this->configure_();
 }
 

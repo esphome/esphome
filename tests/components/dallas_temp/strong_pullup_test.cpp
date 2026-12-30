@@ -445,4 +445,28 @@ TEST_F(StrongPullup, CooldownSurvivesLongGapAndMillisWrap) {
   EXPECT_FALSE(this->bus_.is_reserved());
 }
 
+TEST_F(StrongPullup, SetupWaitsWhileBusReserved) {
+  ASSERT_TRUE(this->bus_.try_reserve());
+  this->setup_sensor_(this->sensor_a_, ROM_A, 12);
+  EXPECT_EQ(this->bus_.eeprom_copies, 0);
+  EXPECT_EQ(this->bus_.conversions, 0);
+  EXPECT_TRUE(this->bus_.is_reserved());
+
+  this->bus_.release_reservation();
+  this->sensor_a_.update();
+  EXPECT_EQ(this->bus_.eeprom_copies, 1);
+  EXPECT_EQ(this->bus_.eeprom_copies_with_pullup, 1);
+  EXPECT_TRUE(this->bus_.is_reserved());
+
+  this->wait_ms_(25);
+  EXPECT_EQ(this->bus_.conversions, 1);
+  EXPECT_EQ(this->bus_.conversions_with_pullup, 1);
+  this->wait_ms_(800);
+  EXPECT_EQ(this->bus_.resets_while_pullup, 0);
+  EXPECT_FALSE(this->bus_.is_reserved());
+  EXPECT_FALSE(this->bus_.strong_pullup_active);
+  ASSERT_TRUE(this->sensor_a_.has_state());
+  EXPECT_FLOAT_EQ(this->sensor_a_.state, 25.0f);
+}
+
 }  // namespace esphome::dallas_temp::testing
