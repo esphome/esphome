@@ -50,6 +50,8 @@ class AudioEngine final : public Component
   /// Code generation calls this once, with static storage for every model, before adding the models.
   void set_model_storage(std::span<AudioConsumer *> storage) { this->models_.init(storage); }
   void add_model(AudioConsumer *model) { this->models_.push_back(model); }
+  /// Main loop only. True until the task is gone and the microphone source is stopped.
+  bool is_task_running() const { return this->task_exists_; }
   void set_microphone_source(microphone::MicrophoneSource *source) { this->microphone_source_ = source; }
   void set_features_step_size(uint8_t ms) { this->features_step_size_ = ms; }
   void set_task_stack_in_psram(bool in_psram) { this->task_stack_in_psram_ = in_psram; }
