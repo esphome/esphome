@@ -13,6 +13,7 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <algorithm>
+#include <utility>
 
 #ifdef USE_OTA_PARTITIONS
 #include "esphome/components/ota/ota_backend_esp_idf.h"
@@ -250,13 +251,13 @@ void Esp32HostedUpdate::check() {
     ESP_LOGD(TAG, "Network not connected, skipping update check");
     return;
   }
-  if (this->manifest_requested_)
+  if (this->manifest_request_ != ManifestRequest::MANIFEST_REQUEST_NONE)
     return;
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   if (this->client_requester_.is_pending() || this->ask_client_(0))
     return;
 #endif
-  this->request_manifest_();
+  this->request_manifest_(ManifestRequest::MANIFEST_REQUEST_CHECK);
 #endif
 }
 
@@ -285,14 +286,18 @@ void Esp32HostedUpdate::ask_next_client_() {
     return;
   this->end_client_check_();
   if (network::is_connected())  // else the next check tries again
-    this->request_manifest_();
+    this->request_manifest_(ManifestRequest::MANIFEST_REQUEST_CHECK);
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {
   // A client can connect before setup() has read the version to compare with; the first check asks it then
   if (asked != 0 && !this->update_info_.current_version.empty() && this->state_ == update::UPDATE_STATE_UNKNOWN &&
-      !this->client_requester_.is_pending() && !this->manifest_requested_)
-    this->ask_client_(asked - 1);
+      !this->client_requester_.is_pending() && this->manifest_request_ <= ManifestRequest::MANIFEST_REQUEST_CHECK &&
+      this->ask_client_(asked - 1)) {
+    // The client takes over from a download that is still running
+    this->http_request_parent_->cancel(this);
+    this->manifest_request_ = ManifestRequest::MANIFEST_REQUEST_NONE;
+  }
 }
 
 void Esp32HostedUpdate::on_client_check(const update::ClientCheckResult &result) {
@@ -340,9 +345,13 @@ void Esp32HostedUpdate::apply_latest_version_(StringRef version, bool notify) {
   }
 }
 
-void Esp32HostedUpdate::request_manifest_() {
+void Esp32HostedUpdate::request_manifest_(ManifestRequest reason) {
+  const bool requested = this->manifest_request_ != ManifestRequest::MANIFEST_REQUEST_NONE;
+  // A forced install stays forced when a plain one follows
+  this->manifest_request_ = std::max(this->manifest_request_, reason);
+  if (requested)
+    return;
   ESP_LOGD(TAG, "Fetching manifest");
-  this->manifest_requested_ = true;
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) freed by REQUEST_EVENT_DESTROY
   this->http_request_parent_->submit(new http_request::PendingRequest(&Esp32HostedUpdate::handle_request_event, this));
 }
@@ -357,67 +366,33 @@ void Esp32HostedUpdate::handle_request_event(http_request::PendingRequest *reque
       request->container = self->http_request_parent_->begin(self->source_url_, "GET", {}, {}, {}, request->timeout);
       break;
     case http_request::RequestEvent::REQUEST_EVENT_FINISH: {
-      self->manifest_requested_ = false;
+      const ManifestRequest reason = std::exchange(self->manifest_request_, ManifestRequest::MANIFEST_REQUEST_NONE);
       const bool received = !request->failed && request->container->status_code == http_request::HTTP_STATUS_OK &&
                             request->container->is_read_complete();
       // The connection is freed before the JSON is parsed, and all of it before the version is applied:
-      // on_update_available may start the install
+      // an install may follow
       if (request->container != nullptr)
         request->container->end();
       request->container.reset();
       std::string version;
       const bool valid = self->parse_manifest_(received ? request->buf : nullptr, request->read_index, version);
       request->free_buffer();
-      if (valid)
-        self->apply_latest_version_(StringRef(version));
+      if (!valid)
+        break;
+      // An install goes on without on_update_available, whose automation could install a second time
+      const bool installs = reason >= ManifestRequest::MANIFEST_REQUEST_INSTALL;
+      self->apply_latest_version_(StringRef(version), !installs);
+      if (installs)
+        self->install_firmware_(reason == ManifestRequest::MANIFEST_REQUEST_INSTALL_FORCED);
       break;
     }
     case http_request::RequestEvent::REQUEST_EVENT_DESTROY:
       delete request;  // NOLINT(cppcoreguidelines-owning-memory)
       break;
     case http_request::RequestEvent::REQUEST_EVENT_ABANDON:
-      self->manifest_requested_ = false;
+      self->manifest_request_ = ManifestRequest::MANIFEST_REQUEST_NONE;
       break;
   }
-}
-
-bool Esp32HostedUpdate::fetch_manifest_blocking_() {
-#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-  this->end_client_check_();
-#endif
-  this->http_request_parent_->cancel(this);
-  this->manifest_requested_ = false;
-
-  ESP_LOGD(TAG, "Fetching manifest");
-  RAMAllocator<uint8_t> allocator;
-  uint8_t *data = nullptr;
-  size_t size = MAX_MANIFEST_SIZE;
-  size_t len = 0;
-  bool received = false;
-  auto container = this->http_request_parent_->get(this->source_url_);
-  if (container != nullptr) {
-    // A chunked response has no known length
-    if (container->content_length != 0)
-      size = std::min(size, container->content_length);
-    if (container->status_code == http_request::HTTP_STATUS_OK)
-      data = allocator.allocate(size);
-    received = data != nullptr &&
-               http_request::http_read_fully(container.get(), data, size, CHUNK_SIZE,
-                                             this->http_request_parent_->get_timeout())
-                       .status == http_request::HttpReadStatus::OK &&
-               container->is_read_complete();
-    len = container->get_bytes_read();
-    container->end();
-    container.reset();
-  }
-  std::string version;
-  const bool valid = this->parse_manifest_(received ? data : nullptr, len, version);
-  if (data != nullptr)
-    allocator.deallocate(data, size);
-  // Without on_update_available, whose automation could install a second time
-  if (valid)
-    this->apply_latest_version_(StringRef(version), false);
-  return valid;
 }
 
 bool Esp32HostedUpdate::parse_manifest_(const uint8_t *data, size_t len, std::string &best_version) {
@@ -650,16 +625,24 @@ bool Esp32HostedUpdate::write_embedded_firmware_to_coprocessor_() {
 
 void Esp32HostedUpdate::perform(bool force) {
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
-  // A check still waiting for its answer ends here, so the install goes by the current manifest
-  bool need_manifest = this->manifest_requested_;
+  bool need_manifest = this->manifest_request_ != ManifestRequest::MANIFEST_REQUEST_NONE;
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   // An offer that came from a client has no URL
   need_manifest |= this->client_requester_.is_pending() ||
                    (this->firmware_url_.empty() && (force || this->state_ == update::UPDATE_STATE_AVAILABLE));
+  this->end_client_check_();
 #endif
-  if (need_manifest && !this->fetch_manifest_blocking_())
+  if (need_manifest) {
+    // The install goes by the current manifest, once it is here
+    this->request_manifest_(force ? ManifestRequest::MANIFEST_REQUEST_INSTALL_FORCED
+                                  : ManifestRequest::MANIFEST_REQUEST_INSTALL);
     return;
+  }
 #endif
+  this->install_firmware_(force);
+}
+
+void Esp32HostedUpdate::install_firmware_(bool force) {
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {
     ESP_LOGW(TAG, "Update not available");
     return;

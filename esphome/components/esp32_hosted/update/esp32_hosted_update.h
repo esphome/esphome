@@ -17,6 +17,16 @@
 
 namespace esphome::esp32_hosted {
 
+#ifdef USE_ESP32_HOSTED_HTTP_UPDATE
+/// What the manifest on its way is for; a later value replaces an earlier one
+enum class ManifestRequest : uint8_t {
+  MANIFEST_REQUEST_NONE,
+  MANIFEST_REQUEST_CHECK,
+  MANIFEST_REQUEST_INSTALL,
+  MANIFEST_REQUEST_INSTALL_FORCED,
+};
+#endif
+
 class Esp32HostedUpdate final : public update::UpdateEntity, public PollingComponent {
  public:
   void setup() override;
@@ -43,6 +53,8 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
 #endif
 
  protected:
+  /// Writes the offered firmware to the coprocessor, then restarts both
+  void install_firmware_(bool force);
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
   // HTTP mode members
   http_request::HttpRequestComponent *http_request_parent_{nullptr};
@@ -50,12 +62,10 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   std::string firmware_url_;
 
   // HTTP mode helpers
-  /// Requests the manifest from the http_request component's loop; its version is applied once it is here
-  void request_manifest_();
+  /// Requests the manifest from the http_request component's loop, unless it is on its way already; its version is
+  /// applied, and an install goes on, once it is here
+  void request_manifest_(ManifestRequest reason);
   static void handle_request_event(http_request::PendingRequest *request, http_request::RequestEvent event);
-  /// Ends the checks still running, then downloads the manifest while the main loop waits, for an install, and
-  /// applies its version without on_update_available
-  bool fetch_manifest_blocking_();
   /// Stores the URL and checksum of the newest usable version, and returns that version in best_version; data is
   /// nullptr when the download failed
   bool parse_manifest_(const uint8_t *data, size_t len, std::string &best_version);
@@ -73,7 +83,7 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
 #else
   uint8_t initial_check_remaining_{0};
 #endif
-  bool manifest_requested_{false};
+  ManifestRequest manifest_request_{ManifestRequest::MANIFEST_REQUEST_NONE};
   bool stream_firmware_to_coprocessor_();
 #else
   // Embedded mode members
