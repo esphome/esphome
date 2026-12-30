@@ -105,7 +105,8 @@ void DaikinMadoka::control(const ClimateCall &call) {
         }
       }
     }
-  }  this->update();
+  }
+  this->update();
 }
 
 void DaikinMadoka::fail_connection_(const LogString *reason) {
