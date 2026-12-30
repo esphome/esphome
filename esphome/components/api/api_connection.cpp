@@ -221,7 +221,7 @@ void APIConnection::upgrade_helper_to_noise_() {
   auto *plaintext = static_cast<APIPlaintextFrameHelper *>(this->helper_.get());
   uint8_t header[3];
   uint8_t header_len = plaintext->get_consumed_header(header);
-  auto *noise = new APINoiseFrameHelper(plaintext->release_socket(), this->parent_->get_noise_ctx());
+  auto *noise = new APINoiseFrameHelper(plaintext->release_socket_for_switch(), this->parent_->get_noise_ctx());
   // Carry over the peername-based client name (Hello has not arrived yet)
   const char *name = plaintext->get_client_name();
   noise->set_client_name(name, strlen(name));
@@ -277,15 +277,6 @@ bool APIConnection::loop() {
         }
 #endif
         this->fatal_error_with_log_(LOG_STR("Reading failed"), err);
-        // The client closed its side: close gracefully; a logged-in client's socket is reset if it does not
-        // acknowledge what is still in flight within APIServer::PEER_CLOSE_DRAIN_MS
-        if (err == APIError::CONNECTION_CLOSED) {
-#ifdef USE_API_PEER_CLOSE_DRAIN
-          // Not after a DisconnectRequest in the same read, which keeps its plain close
-          this->flags_.peer_closed = !this->flags_.next_close && this->is_authenticated();
-#endif
-          this->flags_.next_close = true;
-        }
         return LOOP_REPORTS_WORK;
       } else {
         // Only update last_traffic_ after authentication to ensure the

@@ -361,13 +361,6 @@ class APIServer final : public Component
 #endif
   // Remove a disconnected client by index. Swaps with the last populated slot and resets it.
   void __attribute__((noinline)) remove_client_(uint8_t client_index);
-#ifdef USE_API_PEER_CLOSE_DRAIN
-  static constexpr uint32_t PEER_CLOSE_DRAIN_MS = 5000;
-  // False when every drain slot is taken; the caller then closes the socket itself
-  bool hold_for_drain_(APIFrameHelper &helper, uint32_t now);
-  // Closes drained sockets and resets late ones; true while any still waits
-  bool drain_closed_sockets_(uint32_t now, bool reset_all);
-#endif
 #ifdef USE_API_IDLE_LOOP_OFF
   // Turns the loop off when nothing is pending, with a timeout for the next timed check
   void idle_loop_off_(uint32_t now);
@@ -431,14 +424,6 @@ class APIServer final : public Component
 
   // Slots [0, api_connection_count_) are populated; trailing slots are always nullptr.
   std::array<APIConnectionPtr, MAX_API_CONNECTIONS> clients_{};
-#ifdef USE_API_PEER_CLOSE_DRAIN
-  struct DrainingSocket {
-    std::unique_ptr<socket::Socket> socket;
-    uint32_t since;
-  };
-  // Two: each still holds one of the shared lwIP sockets
-  std::array<DrainingSocket, 2> draining_{};
-#endif
   // Vectors and strings (12 bytes each on 32-bit)
   // Shared proto write buffer for all connections.
   // Not pre-allocated: all send paths call prepare_first_message_buffer() which

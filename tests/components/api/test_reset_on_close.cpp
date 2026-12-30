@@ -7,7 +7,6 @@
 #include <unistd.h>
 
 #include "api_test_peer.h"
-#include "esphome/core/application.h"
 
 namespace esphome::api::testing {
 
@@ -88,67 +87,9 @@ INSTANTIATE_TEST_SUITE_P(Drops, ResetOnCloseTest,
                                            ResetCase{"FatalErrorBeforeLogin", false, Drop::DROP_FATAL_ERROR, false},
                                            ResetCase{"DisconnectRequest", true, Drop::DROP_DISCONNECT_REQUEST, false},
                                            ResetCase{"DisconnectResponse", true, Drop::DROP_DISCONNECT_RESPONSE, false},
+                                           ResetCase{"PeerClosedAfterLogin", true, Drop::DROP_PEER_CLOSED, true},
                                            ResetCase{"PeerClosedBeforeLogin", false, Drop::DROP_PEER_CLOSED, false}),
                          [](const ::testing::TestParamInfo<ResetCase> &info) { return info.param.name; });
-
-// A logged-in client that closed first is removed at once; its socket waits for ACKs, then is reset. The host socket
-// cannot tell whether its data was acknowledged, so the full wait runs.
-TEST_F(ResetOnCloseTest, PeerClosedSocketIsResetAfterTheDrain) {
-  APIServer server;
-  APIConnection *conn = APITestPeer::connect(server, true, false, &this->peer_fd_, true);
-  ASSERT_NE(conn, nullptr);
-  this->close_peer_side_(conn);
-  ASSERT_TRUE(conn->is_marked_for_removal());
-  const uint32_t removed_at = App.get_loop_component_start_time();
-  APITestPeer::remove(server, 0);
-  EXPECT_EQ(server.active_clients().begin(), server.active_clients().end());  // the slot is free while it drains
-
-  EXPECT_TRUE(APITestPeer::drain(server, removed_at + APITestPeer::PEER_CLOSE_DRAIN_MS - 1));
-  EXPECT_EQ(this->read_to_end_(MSG_DONTWAIT), -1);
-  EXPECT_EQ(errno, EAGAIN);
-
-  EXPECT_FALSE(APITestPeer::drain(server, removed_at + APITestPeer::PEER_CLOSE_DRAIN_MS));
-  EXPECT_EQ(this->read_to_end_(), -1);
-  EXPECT_EQ(errno, ECONNRESET);
-}
-
-// With both drain slots taken, a further client that closed first is reset at once
-TEST_F(ResetOnCloseTest, PeerClosedIsResetWhenDrainSlotsAreFull) {
-  APIServer server;
-  int fds[3] = {-1, -1, -1};
-  for (int &fd : fds) {
-    APIConnection *conn = APITestPeer::connect(server, true, false, &fd, true);
-    ASSERT_NE(conn, nullptr);
-    ASSERT_EQ(::shutdown(fd, SHUT_WR), 0);
-    for (int i = 0; i < 100 && !conn->is_marked_for_removal(); i++) {
-      conn->loop();
-      ::usleep(1000);
-    }
-    ASSERT_TRUE(conn->is_marked_for_removal());
-    APITestPeer::remove(server, 0);
-  }
-  int resets = 0;
-  for (int fd : fds) {
-    this->peer_fd_ = fd;
-    if (this->read_to_end_(MSG_DONTWAIT) == -1 && errno == ECONNRESET)
-      resets++;
-    ::close(fd);
-  }
-  this->peer_fd_ = -1;
-  EXPECT_EQ(resets, 1);
-}
-
-// Shutdown and a lost network reset a draining socket at once
-TEST_F(ResetOnCloseTest, ResetAllEndsTheDrain) {
-  APIServer server;
-  APIConnection *conn = APITestPeer::connect(server, true, false, &this->peer_fd_, true);
-  ASSERT_NE(conn, nullptr);
-  this->close_peer_side_(conn);
-  APITestPeer::remove(server, 0);
-  EXPECT_FALSE(APITestPeer::drain(server, App.get_loop_component_start_time(), true));
-  EXPECT_EQ(this->read_to_end_(), -1);
-  EXPECT_EQ(errno, ECONNRESET);
-}
 
 }  // namespace esphome::api::testing
 #endif  // USE_HOST

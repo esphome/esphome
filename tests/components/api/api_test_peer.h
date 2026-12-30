@@ -90,12 +90,6 @@ class APITestPeer {
 
   // Disconnects the client at index, as when its socket closes
   static void remove(APIServer &server, uint8_t index) { server.remove_client_(index); }
-#ifdef USE_API_PEER_CLOSE_DRAIN
-  static bool drain(APIServer &server, uint32_t now, bool reset_all = false) {
-    return server.drain_closed_sockets_(now, reset_all);
-  }
-  static constexpr uint32_t PEER_CLOSE_DRAIN_MS = APIServer::PEER_CLOSE_DRAIN_MS;
-#endif
 
   // The client's hello with the given client_features, which authenticates it
   static void hello(APIConnection &conn, uint32_t client_features) {

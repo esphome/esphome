@@ -217,9 +217,6 @@ void APIServer::loop() {
 #endif
 
   const bool connected = network::is_connected();
-#ifdef USE_API_PEER_CLOSE_DRAIN
-  did_work |= this->drain_closed_sockets_(App.get_loop_component_start_time(), !connected);
-#endif
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   if (connected && !noise::has_spare_ephemeral()) {
     this->refill_spare_ephemeral_();
@@ -370,16 +367,10 @@ void APIServer::remove_client_(uint8_t client_index) {
 #endif
 
   // Close socket now (was deferred from on_fatal_error to allow getpeername)
-  // A client dropped on an error after login is reset, which frees its unsent and unacknowledged data at once; a FIN
-  // would keep it waiting for ACKs that may never come. Before login a plain close keeps a refusal's reason readable.
-  bool abort = was_authenticated && !client->flags_.next_close;
-#ifdef USE_API_PEER_CLOSE_DRAIN
-  // A client that closed first: a plain close once acknowledged, else its socket waits in a drain slot, else a reset.
-  // A held socket leaves the helper closed, so the close below does nothing
-  if (client->flags_.peer_closed && !this->shutting_down_ && !client->helper_->all_sent_acked())
-    abort = !this->hold_for_drain_(*client->helper_, App.get_loop_component_start_time());
-#endif
-  client->helper_->close(abort);
+  // A client dropped after login is reset, which frees its unsent and unacknowledged data at once; a FIN would keep it
+  // waiting for ACKs that may never come. That includes one that closed first: no wait for its ACKs, since
+  // aioesphomeapi closes fully and reads nothing after. Before login a plain close keeps a refusal's reason readable.
+  client->helper_->close(was_authenticated && !client->flags_.next_close);
 
   // Swap-and-reset: move the removed client to the trailing slot and null it out so slots
   // [api_connection_count_, N) remain nullptr.
@@ -429,14 +420,8 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
     socklen_t addr_len = sizeof(source_addr);
 
     auto sock = this->socket_.accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
-    if (!sock) {
-#ifdef USE_API_PEER_CLOSE_DRAIN
-      // Out of sockets: the draining ones give theirs back, so the client's retry gets in
-      if (errno == ENFILE)
-        this->drain_closed_sockets_(App.get_loop_component_start_time(), true);
-#endif
+    if (!sock)
       break;
-    }
 
     char peername[socket::SOCKADDR_STR_LEN];
     sock->getpeername_to(peername);
@@ -917,39 +902,7 @@ void APIServer::on_shutdown() {
 
   for (auto &c : this->active_clients())
     c->send_shutdown_disconnect_();
-#ifdef USE_API_PEER_CLOSE_DRAIN
-  this->drain_closed_sockets_(App.get_loop_component_start_time(), true);
-#endif
 }
-
-#ifdef USE_API_PEER_CLOSE_DRAIN
-bool APIServer::hold_for_drain_(APIFrameHelper &helper, uint32_t now) {
-  for (auto &slot : this->draining_) {
-    if (slot.socket == nullptr) {
-      slot.socket = helper.release_socket();
-      slot.since = now;
-      return true;
-    }
-  }
-  return false;
-}
-
-bool APIServer::drain_closed_sockets_(uint32_t now, bool reset_all) {
-  bool pending = false;
-  for (auto &slot : this->draining_) {
-    if (slot.socket == nullptr)
-      continue;
-    if (reset_all || now - slot.since >= PEER_CLOSE_DRAIN_MS) {
-      slot.socket->abort();
-    } else if (!slot.socket->all_sent_acked()) {
-      pending = true;
-      continue;
-    }
-    slot.socket.reset();  // the destructor closes an acknowledged one
-  }
-  return pending;
-}
-#endif
 
 bool APIServer::teardown() {
   // If network is disconnected, no point trying to flush buffers

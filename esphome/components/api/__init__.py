@@ -632,18 +632,11 @@ def _action_strings(
     return strings
 
 
-def _final_validate(config: ConfigType) -> None:
+def _validate_wizard(config: ConfigType) -> None:
     wizard.final_validate(config)
-    if CORE.is_esp32:
-        from esphome.components import esp32, socket
-
-        # The drain compiles in only with fast select and core locking (USE_API_PEER_CLOSE_DRAIN); it holds the
-        # sockets of two clients that closed first until their ACKs arrive
-        if socket.fast_select_enabled() and esp32.lwip_tcpip_core_locking_enabled():
-            socket.consume_sockets(2, "api_peer_close_drain")(config)
 
 
-FINAL_VALIDATE_SCHEMA = _final_validate
+FINAL_VALIDATE_SCHEMA = _validate_wizard
 
 
 def _add_action_strings(index: int, strings: list[str | None]) -> MockObj:

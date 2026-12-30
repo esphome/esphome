@@ -117,12 +117,6 @@ class APIFrameHelper {
   virtual APIError read_packet(ReadPacketBuffer *buffer) = 0;
   bool can_write_without_blocking() { return this->state_ == State::DATA && this->overflow_buf_.empty(); }
   int getpeername(struct sockaddr *addr, socklen_t *addrlen) { return socket_->getpeername(addr, addrlen); }
-  bool all_sent_acked() const { return this->socket_->all_sent_acked(); }
-  // Hands the open socket to the caller (a peer-closed drain, or the plaintext to Noise switch) and closes the helper
-  std::unique_ptr<socket::Socket> release_socket() {
-    this->state_ = State::CLOSED;
-    return std::move(this->socket_);
-  }
   // abort closes with a TCP reset (Socket::abort()) instead of a graceful close
   void close(bool abort) {
     if (this->state_ == State::CLOSED)
@@ -202,6 +196,12 @@ class APIFrameHelper {
   // or track that they stopped early and retry without this check.
   // See Socket::ready() for details.
   bool is_socket_ready() const { return socket_ != nullptr && socket_->ready(); }
+#if defined(USE_API_NOISE) && defined(USE_API_PLAINTEXT)
+  // Move the socket out of this helper so a replacement helper can take it
+  // over (plaintext to Noise handoff on unprovisioned devices). The drained
+  // helper must be destroyed right after.
+  std::unique_ptr<socket::Socket> release_socket_for_switch() { return std::move(this->socket_); }
+#endif
   // Release excess memory from internal buffers after initial sync
   void release_buffers() {
     // rx_buf_: Safe to clear only if no partial read in progress.
