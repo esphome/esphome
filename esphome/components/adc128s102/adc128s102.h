@@ -6,11 +6,9 @@
 
 namespace esphome::adc128s102 {
 
-#ifdef USE_HOST
 namespace testing {
 class ADC128S102Read;
-}
-#endif
+}  // namespace testing
 
 class ADC128S102 final : public Component,
                          public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW,
@@ -23,10 +21,9 @@ class ADC128S102 final : public Component,
   float get_setup_priority() const override;
   uint16_t read_data(uint8_t channel);
 
-#ifdef USE_HOST
  protected:
+  // clang-tidy compiles the host tests without USE_HOST, so the friend is unconditional
   friend class testing::ADC128S102Read;
-#endif
 };
 
 }  // namespace esphome::adc128s102
