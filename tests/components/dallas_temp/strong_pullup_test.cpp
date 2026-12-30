@@ -425,4 +425,24 @@ TEST_F(StrongPullup, ParasiteSensorWithOnValueUpdateDoesNotStarveOthers) {
   EXPECT_EQ(this->bus_.resets_while_pullup, 0);
 }
 
+TEST_F(StrongPullup, CooldownSurvivesLongGapAndMillisWrap) {
+  this->setup_sensor_(this->sensor_a_, ROM_A, 9);
+  this->sensor_a_.update();
+  this->wait_ms_(120);
+  ASSERT_TRUE(this->sensor_a_.has_state());
+  EXPECT_FLOAT_EQ(this->sensor_a_.state, 25.0f);
+  EXPECT_FALSE(this->bus_.is_reserved());
+
+  // A poll that is very late (for example update_interval: never) must not turn the unsigned cooldown
+  // into a signed negative delay. Past the signed 32-bit boundary used to delay the next reading by days.
+  delay(0x80000000u);
+
+  this->sensor_a_.update();
+  EXPECT_EQ(this->bus_.conversions, 2);
+  EXPECT_TRUE(this->bus_.strong_pullup_active);
+  this->wait_ms_(120);
+  EXPECT_FLOAT_EQ(this->sensor_a_.state, 25.0f);
+  EXPECT_FALSE(this->bus_.is_reserved());
+}
+
 }  // namespace esphome::dallas_temp::testing

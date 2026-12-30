@@ -179,13 +179,13 @@ void DallasTemperatureSensor::update() {
   if (this->bus_ == nullptr)
     return;
   // A sensor that just converted with the strong pull-up lets waiting sensors take the bus first.
-  if (this->strong_pullup_ready_ms_ != 0) {
-    const uint32_t now = millis();
-    if (static_cast<int32_t>(now - this->strong_pullup_ready_ms_) < 0) {
-      this->schedule_retry_(this->strong_pullup_ready_ms_ - now);
+  if (this->strong_pullup_cooldown_) {
+    const uint32_t elapsed = millis() - this->strong_pullup_ended_ms_;
+    if (elapsed < STRONG_PULLUP_COOLDOWN_MS) {
+      this->schedule_retry_(STRONG_PULLUP_COOLDOWN_MS - elapsed);
       return;
     }
-    this->strong_pullup_ready_ms_ = 0;
+    this->strong_pullup_cooldown_ = false;
   }
   // Any 1-Wire traffic would cancel a strong pull-up conversion or EEPROM copy in progress; wait.
   if (this->bus_->is_reserved()) {
@@ -283,7 +283,8 @@ void DallasTemperatureSensor::complete_conversion_(bool need_strong_pullup) {
     // The next 1-Wire command ends the strong pull-up as well; switch it off explicitly first.
     if (!this->bus_->enable_strong_pullup(false)) {
       this->bus_->release_reservation();
-      this->strong_pullup_ready_ms_ = millis() + STRONG_PULLUP_COOLDOWN_MS;
+      this->strong_pullup_ended_ms_ = millis();
+      this->strong_pullup_cooldown_ = true;
       this->updating_ = false;
       this->status_set_warning(LOG_STR("strong pull-up failed"));
       ESP_LOGW(TAG, "'%s': Failed to switch off the strong pull-up", LOG_STR_ARG(this->get_log_name()));
@@ -302,7 +303,8 @@ void DallasTemperatureSensor::complete_conversion_(bool need_strong_pullup) {
   const bool success = this->read_scratch_pad_();
   if (need_strong_pullup) {
     this->bus_->release_reservation();
-    this->strong_pullup_ready_ms_ = millis() + STRONG_PULLUP_COOLDOWN_MS;
+    this->strong_pullup_ended_ms_ = millis();
+    this->strong_pullup_cooldown_ = true;
   }
   this->updating_ = false;
   if (!success) {

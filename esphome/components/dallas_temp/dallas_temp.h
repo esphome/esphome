@@ -34,8 +34,9 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   bool retry_scheduled_ : 1 {false};
   bool copy_spu_active_ : 1 {false};  ///< Strong pull-up and bus reservation are held for Copy Scratchpad
   /// After a conversion with the strong pull-up, give waiting sensors time to take the bus before this sensor
-  /// reserves it again. Zero when no cooldown is pending.
-  uint32_t strong_pullup_ready_ms_{0};
+  /// reserves it again. Kept as the end time and a flag so the unsigned elapsed time stays correct across wrap.
+  uint32_t strong_pullup_ended_ms_{0};
+  bool strong_pullup_cooldown_ : 1 {false};
   uint8_t scratch_pad_[9] = {0};
 
   /// Get the number of milliseconds we have to wait for the conversion phase.
