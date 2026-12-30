@@ -86,7 +86,8 @@ TEST_F(ResetOnCloseTest, PeerClosedResetAfterDrainTimeout) {
     ::usleep(1000);
   }
   ASSERT_TRUE(conn->is_marked_for_removal());
-  // The host socket cannot tell whether its data was acknowledged, so the full wait runs
+  // Started where ACKs can be checked; the host socket cannot tell, so start it here and the full wait runs
+  APITestPeer::start_peer_close_drain(*conn);
   const uint32_t closed_at = App.get_loop_component_start_time();
   EXPECT_TRUE(conn->peer_close_draining(closed_at + APIConnection::PEER_CLOSE_DRAIN_MS - 1));
   EXPECT_FALSE(conn->peer_close_draining(closed_at + APIConnection::PEER_CLOSE_DRAIN_MS));

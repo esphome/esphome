@@ -90,6 +90,7 @@ class APITestPeer {
 
   // Disconnects the client at index, as when its socket closes
   static void remove(APIServer &server, uint8_t index) { server.remove_client_(index); }
+  static void start_peer_close_drain(APIConnection &conn) { conn.start_peer_close_drain_(); }
 
   // The client's hello with the given client_features, which authenticates it
   static void hello(APIConnection &conn, uint32_t client_features) {

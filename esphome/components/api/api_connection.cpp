@@ -281,8 +281,10 @@ bool APIConnection::loop() {
         // still in flight within PEER_CLOSE_DRAIN_MS is reset (APIServer::loop())
         if (err == APIError::CONNECTION_CLOSED) {
           this->flags_.next_close = true;
-          this->flags_.peer_closed = this->is_authenticated();
-          this->last_traffic_ = App.get_loop_component_start_time();
+#if defined(USE_LWIP_FAST_SELECT) && defined(CONFIG_LWIP_TCPIP_CORE_LOCKING)
+          // Only where Socket::all_sent_acked() can tell; elsewhere the wait would always run out
+          this->start_peer_close_drain_();
+#endif
         }
         return LOOP_REPORTS_WORK;
       } else {

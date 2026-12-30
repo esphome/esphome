@@ -579,6 +579,10 @@ class APIConnection final : public APIServerConnectionBase {
   // Shared cold path for buffer allocation failures — noinline keeps the
   // OOM handling out of the hot send paths
   void __attribute__((noinline)) fatal_out_of_memory_();
+  void start_peer_close_drain_() {
+    this->flags_.peer_closed = this->is_authenticated();
+    this->last_traffic_ = App.get_loop_component_start_time();
+  }
 };
 
 // Handlers short enough to inline into read_message_()
