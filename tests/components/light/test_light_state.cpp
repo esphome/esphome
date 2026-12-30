@@ -333,9 +333,7 @@ TEST(LightStateFlash, SwitchesAnOnOffLightBothWays) {
     state.make_call().set_state(!is_on).set_flash_length(20).perform();
     state.loop();
     EXPECT_EQ(output.is_on, !is_on);
-    delay(25);
-    state.loop();
-    state.loop();
+    run_to_end(state);
     EXPECT_EQ(output.is_on, is_on);
     EXPECT_EQ(state.remote_values.is_on(), is_on);
   }
