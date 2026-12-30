@@ -110,9 +110,7 @@ void UFireECComponent::dump_config() {
                 this->temperature_compensation_, this->temperature_coefficient_);
   LOG_I2C_DEVICE(this)
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "EC Sensor", this->ec_sensor_);
-  LOG_SENSOR("  ", "Temperature Sensor", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Temperature Sensor external", this->external_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::ufire_ec

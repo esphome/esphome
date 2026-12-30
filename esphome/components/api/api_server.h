@@ -216,7 +216,7 @@ class APIServer final : public Component
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// Whether update checks keep the release notes: false only while every authenticated client checks update
+  /// Whether update checks keep the release notes: false only while the one authenticated client checks update
   /// manifests and neither MQTT nor an automation reads them. Main loop only.
   bool update_summary_needed() const;
   /// Asks the update checker after the first `asked` ones to check this entity's manifest. Returns how many checkers

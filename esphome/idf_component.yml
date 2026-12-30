@@ -29,6 +29,8 @@ dependencies:
     version: 1.6.0
   espressif/esp32-camera:
     version: 2.2.0
+  espressif/esp_delta_ota:
+    version: 1.1.4
   espressif/esp_modem:
     version: 2.1.0
   espressif/mdns:

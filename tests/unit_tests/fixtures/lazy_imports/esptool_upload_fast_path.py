@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from _leak_report import print_leaked_modules
 
-from esphome.__main__ import upload_using_esptool
+from esphome.cli.upload import upload_using_esptool
 from esphome.const import (
     CONF_ESPHOME,
     KEY_CORE,
@@ -29,7 +29,7 @@ os.environ.pop("ESPHOME_USE_SUBPROCESS", None)
 CORE.data[KEY_CORE] = {KEY_TARGET_PLATFORM: "esp32"}
 CORE.data[KEY_ESP32] = {KEY_VARIANT: "ESP32S3"}
 
-with patch("esphome.__main__.run_external_command", return_value=0) as mock_run:
+with patch("esphome.cli.upload.run_external_command", return_value=0) as mock_run:
     rc = upload_using_esptool(
         {CONF_ESPHOME: {"platformio_options": {}}}, "/dev/ttyUSB0", "firmware.bin", None
     )

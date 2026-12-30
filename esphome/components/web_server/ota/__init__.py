@@ -7,6 +7,7 @@ from esphome.components.ota import (
     DOMAIN as OTA_DOMAIN,
     OTAComponent,
     ota_to_code,
+    request_image_check_without_md5,
 )
 from esphome.config_helpers import merge_platform_entries
 import esphome.config_validation as cv
@@ -80,6 +81,7 @@ async def to_code(config: ConfigType) -> None:
     await ota_to_code(var, config)
     await cg.register_component(var, config)
     cg.add_define("USE_WEBSERVER_OTA")
+    request_image_check_without_md5()
     # web_server and prometheus create the server in an earlier setup(); without them
     # the handler waits until captive_portal starts it
     if not {"web_server", "prometheus"} & CORE.config.keys():

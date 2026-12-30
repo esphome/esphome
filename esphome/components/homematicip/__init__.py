@@ -120,12 +120,15 @@ def _final_validate(config: ConfigType) -> None:
     full_config = fv.full_config.get()
     for id_, path in iter_ids(full_config):
         tail = path[-2:]
-        # Only the switch notices when the device ignores the command
-        if tail == [TURN_ON_FOR_ACTION, CONF_ID] and not fv.platform_entries(
-            domain="switch", platform=DOMAIN, match={CONF_HOMEMATICIP_DEVICE_ID: id_}
+        # Only the switch or light notices when the device ignores the command
+        if tail == [TURN_ON_FOR_ACTION, CONF_ID] and not any(
+            fv.platform_entries(
+                domain=domain, platform=DOMAIN, match={CONF_HOMEMATICIP_DEVICE_ID: id_}
+            )
+            for domain in ("switch", "light")
         ):
             raise cv.Invalid(
-                f"'{TURN_ON_FOR_ACTION}' needs a switch for the same device",
+                f"'{TURN_ON_FOR_ACTION}' needs a switch or light for the same device",
                 path=[cv.ROOT_CONFIG_PATH, *path],
             )
         if tail != [PAIR_ACTION, CONF_ID]:
