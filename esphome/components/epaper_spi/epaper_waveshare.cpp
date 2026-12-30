@@ -14,7 +14,8 @@ bool EpaperWaveshare::initialise(bool partial) {
     this->command(0x20);
     this->next_delay_ = 100;
   } else {
-    this->cmd_data(0x32, this->lut_, this->lut_length_);
+    if (this->lut_length_ != 0)
+      this->cmd_data(0x32, this->lut_, this->lut_length_);
     this->send_init_sequence_(this->full_sequence_, this->full_sequence_length_);
     this->cmd_data(0x3C, {0x05});
   }
@@ -42,7 +43,8 @@ void EpaperWaveshare::refresh_screen(bool partial) {
   if (partial) {
     this->cmd_data(0x22, {0x0F});
   } else {
-    this->cmd_data(0x22, {0xC7});
+    // Without a full LUT, also load the temperature and the waveform stored in the panel
+    this->cmd_data(0x22, {this->lut_length_ != 0 ? (uint8_t) 0xC7 : (uint8_t) 0xF7});
   }
   this->command(0x20);
   this->next_delay_ = partial ? 100 : 3000;

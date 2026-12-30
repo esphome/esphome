@@ -486,6 +486,36 @@ def test_gdey0213b74_needs_reset_pin(
         run_schema_validation({"id": "test_display", "model": name, "dc_pin": 21})
 
 
+def test_ttgo_t5_dke_model(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The TTGO T5 DKE panel has no full LUT, updates partially against a base image and needs its reset pin."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: VARIANT_ESP32},
+    )
+
+    set_component_config("spi", {"id": "spi_bus", "clk_pin": 18, "mosi_pin": 23})
+
+    model = MODELS["TTGO-T5-2.13IN-DKE"]
+    assert model.class_name == "EpaperWaveshare"
+    assert model.get_dimensions({}) == (122, 250)
+    assert model.lut is None
+    assert len(model.lut_partial) == 153
+    assert model.base_image_required
+
+    config = {
+        "id": "test_display",
+        "model": "ttgo-t5-2.13in-dke",
+        "dc_pin": 17,
+        "full_update_every": 30,
+    }
+    with pytest.raises(cv.Invalid, match="reset_pin"):
+        run_schema_validation(dict(config))
+    run_schema_validation({**config, "reset_pin": 16})
+
+
 def test_ssd1683_without_reset_pin_still_accepted(
     set_core_config: SetCoreConfigCallable,
     set_component_config: Callable[[str, Any], None],
