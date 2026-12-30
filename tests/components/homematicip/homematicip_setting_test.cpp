@@ -46,7 +46,7 @@ class SettingTest : public AccessPointTest {
     this->memory_.next_request = this->radio_.now + 1;
     this->run_until_([this] { return this->memory_.paired; });
   }
-  uint16_t stored_time_() { return this->memory_.memory[{3, 1, 0x9D}] << 8 | this->memory_.memory[{3, 1, 0x9E}]; }
+  uint16_t stored_time_() { return this->memory_.stored_value(3, 1, 0x9D); }
 
   ConfigurableDevice memory_{this->radio_};
   std::unique_ptr<Device> device_;

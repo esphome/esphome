@@ -522,9 +522,7 @@ class RunningTimeTest : public CoverTest {
     this->time_->set_running_time(seconds);
     this->run_(3000);
   }
-  uint16_t stored_time_(uint8_t index = 0x9D) {
-    return this->shutter_.memory[{3, 1, index}] << 8 | this->shutter_.memory[{3, 1, uint8_t(index + 1)}];
-  }
+  uint16_t stored_time_(uint8_t index = 0x9D) { return this->shutter_.stored_value(3, 1, index); }
   void reset_and_pair_() {
     this->shutter_.memory.clear();
     this->pair_again_();

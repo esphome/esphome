@@ -66,6 +66,10 @@ struct FakeDevice {
   }
   /// Changes its memory, or reads it. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
+  /// A two-byte value in its memory, high byte first.
+  uint16_t stored_value(uint8_t channel, uint8_t list, uint8_t index) {
+    return this->memory[{channel, list, index}] << 8 | this->memory[{channel, list, uint8_t(index + 1)}];
+  }
   /// The channel of the button, plus 0x40 for a long press.
   void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
   void receive(const Bytes &packet, uint32_t now);
@@ -240,17 +244,19 @@ inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
     ASSERT_EQ(message.size(), 6u);
     ASSERT_TRUE(this->is_configured);
     this->not_stored[{channel, this->list, message[4]}] = message[5];
-  } else if (kind == 4 && !this->refuses) {
-    ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 4, 0, 0, 0, 0, message[8], 0}));
-    this->reads++;
-    Bytes reply{0x01, message[1], channel, this->read_answer, 0, 0, 0, 0, message[8], 0xFF};
-    for (const auto &[address, value] : this->memory) {
-      if (address[0] == channel && address[1] == message[8])
-        reply.insert(reply.end(), {address[2], value});
+  } else if (kind == 4) {
+    if (!this->refuses) {
+      ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 4, 0, 0, 0, 0, message[8], 0}));
+      this->reads++;
+      Bytes reply{0x01, message[1], channel, this->read_answer, 0, 0, 0, 0, message[8], 0xFF};
+      for (const auto &[address, value] : this->memory) {
+        if (address[0] == channel && address[1] == message[8])
+          reply.insert(reply.end(), {address[2], value});
+      }
+      this->send(Content::CONTENT_APPLICATION, reply, now + 60);
+      return;
     }
-    this->send(Content::CONTENT_APPLICATION, reply, now + 60);
-    return;
-  } else if (kind != 4) {
+  } else {
     ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 6}));
     ASSERT_TRUE(this->is_configured);
     this->is_configured = false;
