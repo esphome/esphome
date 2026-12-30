@@ -4,10 +4,38 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <set>
+#include <thread>
 #include <type_traits>
+
+namespace esphome {
+
+namespace core::testing {
+struct FlagsItem {
+  uint32_t value;
+  void release() {}
+};
+static int last_ram_flags;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+}  // namespace core::testing
+
+// Records the flags a pool of FlagsItem asks for
+template<> class RAMAllocator<core::testing::FlagsItem> {
+ public:
+  static constexpr uint8_t NONE = 0;
+  static constexpr uint8_t ALLOC_INTERNAL = 1 << 1;
+  RAMAllocator(uint8_t flags) { core::testing::last_ram_flags = flags; }
+  core::testing::FlagsItem *allocate(size_t n) {
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
+    return static_cast<core::testing::FlagsItem *>(malloc(n * sizeof(core::testing::FlagsItem)));
+  }
+  void deallocate(core::testing::FlagsItem *p, size_t n) { free(p); }  // NOLINT(cppcoreguidelines-no-malloc)
+};
+
+}  // namespace esphome
 
 namespace esphome::core::testing {
 
@@ -42,6 +70,53 @@ TYPED_TEST(EventPool, AllocateUpToCapacityThenNull) {
   EXPECT_EQ(pool.allocate(), nullptr);
 }
 
+TYPED_TEST(EventPool, KeepsNoMoreThanItsFreeList) {
+  using Pool = typename TestFixture::template Pool<4>;
+  constexpr bool heap_slots = TypeParam::value != EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+  EXPECT_EQ(sizeof(Pool), sizeof(LockFreeQueue<PoolItem, 5, heap_slots>));
+}
+
+TYPED_TEST(EventPool, ReusesEveryObjectAcrossThreads) {
+  static constexpr int CYCLES = 20000;  // Wraps the free list thousands of times
+  typename TestFixture::template Pool<4> pool;
+  LockFreeQueue<PoolItem, 5> handed_over;
+  // Ends the loops if an object is lost
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  const auto running = [&]() { return std::chrono::steady_clock::now() < deadline; };
+
+  int released = 0;
+  std::thread consumer([&]() {
+    while (released < CYCLES && running()) {
+      PoolItem *item = handed_over.pop();
+      pool.release(item);
+      released += item != nullptr;
+      if (item == nullptr)
+        std::this_thread::yield();
+    }
+  });
+  std::set<PoolItem *> seen;
+  int allocated = 0;
+  while (allocated < CYCLES && running()) {
+    PoolItem *item = pool.allocate();
+    allocated += handed_over.push(item);
+    seen.insert(item);
+    if (item == nullptr)
+      std::this_thread::yield();
+  }
+  consumer.join();
+  EXPECT_EQ(released, CYCLES);
+
+  seen.erase(nullptr);
+  std::set<PoolItem *> reused;
+  for (int i = 0; i < 4; i++)
+    reused.insert(pool.allocate());
+  EXPECT_EQ(reused.count(nullptr), 0u);
+  EXPECT_EQ(reused.size(), 4u);
+  EXPECT_EQ(pool.allocate(), nullptr);
+  seen.insert(reused.begin(), reused.end());
+  EXPECT_EQ(seen.size(), 4u);
+}
+
 TYPED_TEST(EventPool, FullDrainRetainsEveryObject) {
   // Pins the SIZE + 1 free-list sizing: a fully returned pool must hold all
   // SIZE objects. With a SIZE-slot ring (capacity SIZE - 1) the last release()
@@ -54,7 +129,7 @@ TYPED_TEST(EventPool, FullDrainRetainsEveryObject) {
     pool.release(item);
 
   // Every object must be allocatable again — no orphan, no new creation
-  // (total_created_ is already at SIZE, so a lost object would surface as a
+  // (the created count is already at SIZE, so a lost object would surface as a
   // nullptr on the fourth allocation).
   std::set<PoolItem *> seen;
   for (int i = 0; i < 4; i++) {
@@ -257,6 +332,29 @@ TYPED_TEST(EventPoolLifecycle, ConstructsOnceReleasesEachReturnDestroysAtTheEnd)
     EXPECT_EQ(lifecycle_counts().destroyed, 0);
   }
   EXPECT_EQ(lifecycle_counts().destroyed, 2);
+}
+
+// Flags the pool's allocation passed to RAMAllocator, or -1 if it did not use one
+template<EventPoolStorage STORAGE, uint8_t... FLAGS> int flags_used() {
+  esphome::EventPool<FlagsItem, 2, STORAGE, FLAGS...> pool;
+  last_ram_flags = -1;
+  EXPECT_TRUE(pool.warm());
+  return last_ram_flags;
+}
+
+TEST(EventPoolRamFlags, ReachTheAllocator) {
+  constexpr uint8_t internal = RAMAllocator<FlagsItem>::ALLOC_INTERNAL;
+  constexpr uint8_t none = RAMAllocator<FlagsItem>::NONE;
+  constexpr auto inline_slots = EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+  constexpr auto word_only_slots = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS;
+  EXPECT_EQ(flags_used<inline_slots>(), internal);
+  EXPECT_EQ((flags_used<inline_slots, none>()), none);
+  EXPECT_EQ(flags_used<word_only_slots>(), internal);
+  EXPECT_EQ((flags_used<word_only_slots, none>()), none);
+}
+
+TEST(EventPoolRamFlags, WordOnlyObjectsBypassTheAllocator) {
+  EXPECT_EQ((flags_used<EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY, RAMAllocator<FlagsItem>::NONE>()), -1);
 }
 
 TEST(LockFreeQueueWordSlots, FifoAcrossWrapAround) {

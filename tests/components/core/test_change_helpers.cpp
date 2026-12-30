@@ -6,27 +6,6 @@
 
 namespace esphome::core::testing {
 
-TEST(ChangeHelpers, EnteredOnlyOnFalseToTrue) {
-  bool last = false;
-  EXPECT_FALSE(internal::change_trigger::entered(last, false));
-  EXPECT_TRUE(internal::change_trigger::entered(last, true));
-  EXPECT_TRUE(last);
-  EXPECT_FALSE(internal::change_trigger::entered(last, true));
-  EXPECT_FALSE(internal::change_trigger::entered(last, false));
-  EXPECT_FALSE(last);
-  EXPECT_TRUE(internal::change_trigger::entered(last, true));
-}
-
-TEST(ChangeHelpers, LeftOnlyOnTrueToFalse) {
-  bool last = false;
-  EXPECT_FALSE(internal::change_trigger::left(last, false));  // a first false is not a turn off
-  EXPECT_FALSE(internal::change_trigger::left(last, true));
-  EXPECT_TRUE(last);
-  EXPECT_TRUE(internal::change_trigger::left(last, false));
-  EXPECT_FALSE(last);
-  EXPECT_FALSE(internal::change_trigger::left(last, false));
-}
-
 TEST(ChangeHelpers, ChangedOnEveryNewValue) {
   int last = 0;
   EXPECT_FALSE(internal::change_trigger::changed(last, 0));

@@ -5,3 +5,6 @@ packages:
 
 esp32_camera:
   pixel_format: RGB565
+  # The other variant builds continuous autofocus
+  autofocus:
+    mode: MANUAL

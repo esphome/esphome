@@ -35,9 +35,7 @@ void EE895Component::dump_config() {
   ESP_LOGCONFIG(TAG, "EE895:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void EE895Component::update() {
