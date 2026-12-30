@@ -286,10 +286,8 @@ void ESP32BLETracker::end_same_period_restart_() {
   const bool held_back = this->same_period_restart_ && this->scanner_state_ == ScannerState::IDLE;
   this->same_period_restart_ = false;
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  if (this->paused_) {
+  if (this->paused_)
     this->end_pause_();
-    this->pause_phase_end_ = App.get_loop_component_start_time();  // the next scan starts a full scan part
-  }
 #endif
   if (held_back) {
     // As in a normal stop, so a start_scan in on_scan_end waits for IDLE; set directly, nothing is reported
@@ -320,6 +318,8 @@ static uint8_t tx_refused_now() { return static_cast<uint8_t>(wifi::WiFiComponen
 void ESP32BLETracker::end_pause_() {
   this->paused_ = false;
   this->tx_refused_seen_ = tx_refused_now();  // a refusal during the pause is not the scan's
+  this->pause_phase_end_ =
+      App.get_loop_component_start_time() + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
 }
 
 void ESP32BLETracker::loop_scan_pause_() {
@@ -378,16 +378,12 @@ void ESP32BLETracker::start_scan_(bool first) {
   ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
   if (!first)
     this->notify_scan_end_();
-#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  this->same_period_restart_ = false;
-#endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  // Only an explicit start forgets refusals from before; a period restart keeps one still waiting
-  if (first)
+  // An explicit start forgets refusals from before and begins a scan part; a restart keeps both
+  if (first) {
     this->tx_refused_seen_ = tx_refused_now();
-  // An explicit start or the end of a pause or stop begins a new scan part; a period restart continues it
-  if (first || static_cast<int32_t>(now - this->pause_phase_end_) >= 0)
     this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
+  }
 #endif
 #ifdef USE_ESP32_BLE_DEVICE
   this->discovered_log_.clear();
@@ -417,13 +413,16 @@ void ESP32BLETracker::start_scan_(bool first) {
   esp_err_t err = esp_ble_gap_set_scan_params(&this->scan_params_);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gap_set_scan_params failed: %d", err);
-    return;
+  } else {
+    err = esp_ble_gap_start_scanning(duration);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "esp_ble_gap_start_scanning failed: %d", err);
+    }
   }
-  err = esp_ble_gap_start_scanning(duration);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gap_start_scanning failed: %d", err);
-    return;
-  }
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+  if (err != ESP_OK)
+    this->same_period_restart_ = false;  // no start complete will come to end the restart
+#endif
 }
 
 void ESP32BLETracker::register_client(ESPBTClient *client) {
@@ -512,6 +511,9 @@ void ESP32BLETracker::gap_scan_start_complete_(const esp_ble_gap_cb_param_t::ble
   if (this->scanner_state_ != ScannerState::STARTING) {
     this->log_unexpected_state_("start complete", ScannerState::STARTING);
   }
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+  this->same_period_restart_ = false;  // the restarted part runs, or failed: reports go out again
+#endif
   if (param.status == ESP_BT_STATUS_SUCCESS) {
     this->scan_start_fail_count_ = 0;
     this->set_scanner_state_(ScannerState::RUNNING);
