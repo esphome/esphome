@@ -388,12 +388,6 @@ LightColorValues LightCall::validate_() {
     this->clear_flag_(FLAG_HAS_FLASH);
   }
 
-  // validate effect index
-  if (this->has_effect_() && this->effect_ > this->parent_->effects_.size()) {
-    ESP_LOGW(TAG, "'%s': invalid effect index %" PRIu32, name, this->effect_);
-    this->clear_flag_(FLAG_HAS_EFFECT);
-  }
-
 #ifdef USE_LIGHT_EFFECTS
 #ifdef USE_LIGHT_RESUME_EFFECT
   // A plain turn-on from off brings back the effect that was running when the light was turned off
@@ -424,7 +418,15 @@ LightColorValues LightCall::validate_() {
       this->clear_flag_(FLAG_HAS_TRANSITION);
     }
   }
+#endif  // USE_LIGHT_EFFECTS
 
+  // validate effect index, also one that was resumed above: it can be of an effect that no longer exists
+  if (this->has_effect_() && this->effect_ > this->parent_->effects_.size()) {
+    ESP_LOGW(TAG, "'%s': invalid effect index %" PRIu32, name, this->effect_);
+    this->clear_flag_(FLAG_HAS_EFFECT);
+  }
+
+#ifdef USE_LIGHT_EFFECTS
   if (this->has_effect_() && (this->has_transition_() || this->has_flash_())) {
     log_invalid_parameter(name, LOG_STR("effect cannot be used with transition/flash"));
     this->clear_flag_(FLAG_HAS_TRANSITION);

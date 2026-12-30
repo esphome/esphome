@@ -233,9 +233,9 @@ async def test_light_binary_drops_unsupported_values(
         client.light_command(key=light.key, state=False)
         assert await output_on(waiter, output) is False
         start = len(waiter.lines)
-        output = waiter.expect("BINARY_OUTPUT:YES")
+        flash_on = waiter.expect("BINARY_OUTPUT:YES")
+        flash_off = waiter.expect("BINARY_OUTPUT:NO")
         client.light_command(key=light.key, state=True, flash_length=0.2)
-        await waiter.wait(output, 5.0, "The flash did not switch the output on")
-        output = waiter.expect("BINARY_OUTPUT:NO")
-        await waiter.wait(output, 5.0, "The light did not go off after the flash")
+        await waiter.wait(flash_on, 5.0, "The flash did not switch the output on")
+        await waiter.wait(flash_off, 5.0, "The light did not go off after the flash")
         assert not any("not supported" in line for line in waiter.lines[start:])
