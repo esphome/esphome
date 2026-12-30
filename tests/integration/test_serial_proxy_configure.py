@@ -6,7 +6,6 @@ so the test reads them back from its own end.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import pathlib
 import sys
@@ -15,11 +14,20 @@ import termios
 from aioesphomeapi import SerialProxyStatus
 import pytest
 
+from .log_utils import LineWaiter
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
 CFLAG = 2
 ISPEED = 4
 OSPEED = 5
+
+
+def assert_port(fd: int, speed: int, two_stop_bits: bool) -> None:
+    """Check the speed and stop bits the device applied; RTS/CTS stays off on host."""
+    attrs = termios.tcgetattr(fd)
+    assert attrs[ISPEED] == attrs[OSPEED] == speed
+    assert bool(attrs[CFLAG] & termios.CSTOPB) is two_stop_bits
+    assert not attrs[CFLAG] & termios.CRTSCTS
 
 
 @pytest.mark.asyncio
@@ -29,14 +37,7 @@ async def test_serial_proxy_configure(
     api_client_connected: APIClientConnectedFactory,
 ) -> None:
     """Settings change on an open port, and get an error on one that isn't open."""
-    refused_lines: list[str] = []
-    refused_logged = asyncio.Event()
-
-    def on_log_line(line: str) -> None:
-        if "refused the last settings" in line:
-            refused_lines.append(line)
-            refused_logged.set()
-
+    lines = LineWaiter()
     controller_fd, device_fd = os.openpty()
     # uart's validate_port wants a two segment device path; Linux ptys live at
     # /dev/pts/N, so hand the config a /tmp symlink instead.
@@ -47,58 +48,53 @@ async def test_serial_proxy_configure(
         async with (
             run_compiled(
                 yaml_config.replace("PTY_PATH", str(pty_link)),
-                line_callback=on_log_line,
+                line_callback=lines.callback,
             ),
             api_client_connected() as client,
         ):
-            attrs = termios.tcgetattr(device_fd)
-            assert attrs[ISPEED] == attrs[OSPEED] == termios.B9600
-            assert not attrs[CFLAG] & (termios.CSTOPB | termios.CRTSCTS)
+
+            async def configure(
+                instance: int, baudrate: int, **kwargs: int | bool
+            ) -> SerialProxyStatus:
+                result = await client.serial_proxy_configure_await_response(
+                    instance, baudrate, **kwargs
+                )
+                assert result is not None
+                return result.status
+
+            assert_port(device_fd, termios.B9600, two_stop_bits=False)
 
             await client.serial_proxy_subscribe_await_response(0)
             # A Linux pty always reports 8 data bits and no parity, so those are not checked
-            result = await client.serial_proxy_configure_await_response(
-                0, 57600, flow_control=True, stop_bits=2
-            )
-            assert result is not None
-            assert result.status == SerialProxyStatus.OK
-            attrs = termios.tcgetattr(device_fd)
-            assert attrs[ISPEED] == attrs[OSPEED] == termios.B57600
-            assert attrs[CFLAG] & termios.CSTOPB
             # RTS/CTS stays off on host, even when a client asks for it
-            assert not attrs[CFLAG] & termios.CRTSCTS
+            assert (
+                await configure(0, 57600, flow_control=True, stop_bits=2)
+                == SerialProxyStatus.OK
+            )
+            assert_port(device_fd, termios.B57600, two_stop_bits=True)
 
             # And back again
-            result = await client.serial_proxy_configure_await_response(0, 9600)
-            assert result is not None
-            assert result.status == SerialProxyStatus.OK
-            attrs = termios.tcgetattr(device_fd)
-            assert attrs[ISPEED] == attrs[OSPEED] == termios.B9600
-            assert not attrs[CFLAG] & (termios.CSTOPB | termios.CRTSCTS)
+            assert await configure(0, 9600) == SerialProxyStatus.OK
+            assert_port(device_fd, termios.B9600, two_stop_bits=False)
 
             # Linux has no 250000 baud, macOS takes any number. Asking twice checks
             # that the refused settings aren't taken for the current ones.
             if sys.platform == "linux":
                 for _ in range(2):
-                    result = await client.serial_proxy_configure_await_response(
-                        0, 250000, stop_bits=2
+                    assert (
+                        await configure(0, 250000, stop_bits=2)
+                        == SerialProxyStatus.ERROR
                     )
-                    assert result is not None
-                    assert result.status == SerialProxyStatus.ERROR
-                attrs = termios.tcgetattr(device_fd)
-                assert attrs[ISPEED] == attrs[OSPEED] == termios.B9600
-                assert not attrs[CFLAG] & termios.CSTOPB
+                assert_port(device_fd, termios.B9600, two_stop_bits=False)
 
             # The second port doesn't exist, so even its YAML settings aren't applied
             await client.serial_proxy_subscribe_await_response(1)
-            result = await client.serial_proxy_configure_await_response(1, 9600)
-            assert result is not None
-            assert result.status == SerialProxyStatus.ERROR
+            assert await configure(1, 9600) == SerialProxyStatus.ERROR
 
             # Only /dev/null opens but refuses its YAML settings, and the config dump says so
-            await asyncio.wait_for(refused_logged.wait(), timeout=5)
-            assert len(refused_lines) == 1
-            assert "/dev/null refused" in refused_lines[0]
+            line = await lines.wait_for("refused the last settings", timeout=5)
+            assert lines.count("refused the last settings") == 1
+            assert "/dev/null refused" in line
     finally:
         pty_link.unlink(missing_ok=True)
         os.close(controller_fd)
