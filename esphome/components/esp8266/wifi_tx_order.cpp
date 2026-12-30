@@ -64,8 +64,10 @@ static_assert(offsetof(TxState, frame_on_air) == 0x28);
 static_assert(offsetof(TxState, queues) == 0x30);
 static_assert(sizeof(TxQueue) == 36);
 
+extern "C" {
 // The library's transmit state has no public name of its own, only its second field has
 extern TxState tx_state asm("lmacConfMib-4");
+}
 
 #ifdef CLANG_TIDY  // clang does not know the register
 static bool is_end_pending() { return true; }
