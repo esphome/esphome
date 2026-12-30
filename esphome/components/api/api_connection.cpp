@@ -2377,6 +2377,8 @@ void APIConnection::on_no_setup_connection() {
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("no connection setup"));
 }
 void APIConnection::fatal_out_of_memory_() {
+  if (this->flags_.remove)
+    return;  // already being dropped, and logged
   this->fatal_error_with_log_(LOG_STR("Out of memory"), APIError::OUT_OF_MEMORY);
 }
 void APIConnection::on_fatal_error() {
@@ -2413,7 +2415,7 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
       return true;
     }
     // An OOM during the immediate attempt marks the connection for removal;
-    // don't queue more work (schedule_message_'s push_back may allocate again)
+    // don't queue more work (schedule_message_ may allocate again)
     if (this->flags_.remove) [[unlikely]]
       return false;
   }

@@ -100,6 +100,8 @@ struct DeferredBatch {
   bool ensure_room_() { return this->size_ != this->capacity_ || this->grow_(); }
   // RAMAllocator, as APIBuffer: it reports failure where a failed std::vector growth aborts (exceptions off)
   bool grow_() __attribute__((noinline)) {
+    if (this->capacity_ > UINT16_MAX / 2)
+      return false;
     const uint16_t capacity = this->capacity_ == 0 ? 4 : this->capacity_ * 2;
     BatchItem *items = RAMAllocator<BatchItem>().reallocate(this->items_, capacity);
     if (items == nullptr)

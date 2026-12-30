@@ -21,8 +21,8 @@ TEST_F(DeferredBatchTest, FrontItemKeepsTheQueuedOrder) {
   // A swap would have moved the oldest item to the back
   std::vector<EntityBase *> order;
   order.reserve(this->batch_.size());
-  for (size_t i = 0; i < this->batch_.size(); i++)
-    order.push_back(this->batch_[i].entity);
+  for (const auto &item : this->batch_)
+    order.push_back(item.entity);
   EXPECT_EQ(order, (std::vector<EntityBase *>{nullptr, &this->entities_[0], &this->entities_[1], &this->entities_[2]}));
   EXPECT_EQ(this->batch_[0].message_type, PING);
 }
@@ -53,8 +53,9 @@ TEST_F(DeferredBatchTest, GrowsAndKeepsOrderAcrossRemoveFront) {
   ASSERT_EQ(this->batch_.size(), 40u);
   this->batch_.remove_front(15);
   ASSERT_EQ(this->batch_.size(), 25u);
-  for (size_t i = 0; i < this->batch_.size(); i++)
-    EXPECT_EQ(this->batch_[i].entity, &entities[i + 15]);
+  const EntityBase *expected = &entities[15];
+  for (const auto &item : this->batch_)
+    EXPECT_EQ(item.entity, expected++);
   this->batch_.clear();
   this->batch_.release_buffer();
   EXPECT_TRUE(this->batch_.empty());
