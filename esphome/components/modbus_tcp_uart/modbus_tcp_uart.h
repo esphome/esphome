@@ -58,6 +58,11 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
       this->txn_pending_ = false;
     }
   }
+  // Server: the frame at the front of tx_ is from the open request's unit and function, an exception included.
+  bool answers_request_() const {
+    return this->txn_pending_ && this->tx_[0] == this->unit_ &&
+           (this->tx_[1] & modbus_base::FUNCTION_CODE_MASK) == this->function_;
+  }
   bool serves_unit_(uint8_t unit) const;
   // Answers the request with an exception PDU, for a request no device on the hub can answer.
   bool reply_exception_(const Mbap &request, modbus_base::ExceptionCode code);

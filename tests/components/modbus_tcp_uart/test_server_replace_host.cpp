@@ -304,6 +304,25 @@ TEST(ModbusTcpUartServer, OnlyAFrameFromTheRequestUnitAndFunctionIsTheReply) {
   EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
 }
 
+TEST(ModbusTcpUartServer, ABadFrameFromAnotherUnitDoesNotEndTheRequest) {
+  Pipe pipe;
+  ServerLink link(&pipe);
+  link.push(0x0C02, 4, PDU_REG1, sizeof(PDU_REG1));
+  uint8_t taken[16];
+  ASSERT_TRUE(link.read_array(taken, link.available()));
+  link.loop();
+  ASSERT_TRUE(pipe.held());
+  // A late reply from unit 3 whose CRC does not check.
+  const uint8_t bad[] = {0x03, 0x03, 0x02, 0x12, 0x34, 0x00, 0x00};
+  link.write_array(bad, sizeof(bad));
+  EXPECT_TRUE(link.pending());
+  EXPECT_TRUE(pipe.held());
+  link.answer({0x04, 0x03, 0x02, 0x12, 0x34});
+  const uint8_t want[] = {0x0C, 0x02, 0, 0, 0, 5, 4, 0x03, 0x02, 0x12, 0x34};
+  ASSERT_EQ(pipe.n_, sizeof(want));
+  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+}
+
 // 01 03 02 12 34 B5 33, the reply to a one-register read.
 const uint8_t REPLY_1234[] = {0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x33};
 

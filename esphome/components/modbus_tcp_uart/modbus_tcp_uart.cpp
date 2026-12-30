@@ -140,8 +140,9 @@ void ModbusTcpUart::send_tx_(size_t held) {
       if (take == Take::TAKE_BAD) {
         note(this->drop_log_, LOG_STR("Not a Modbus frame, dropped"));
         this->tx_len_ = 0;
-        // Server: the hub has answered, so the next client need not wait out the reply timeout.
-        if (this->server_) {
+        // Server: the hub has answered, so the next client need not wait out the reply timeout. A frame from another
+        // unit or for another function is no answer to it.
+        if (this->server_ && this->answers_request_()) {
           this->txn_pending_ = false;
           this->release_turn_();
         }
@@ -346,8 +347,7 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
   uint16_t txn;
   if (this->server_) {
     // A late reply to an earlier request, or one from another unit, must not take this request's id.
-    if (!this->txn_pending_ || this->tx_[0] != this->unit_ ||
-        (this->tx_[1] & modbus_base::FUNCTION_CODE_MASK) != this->function_) {
+    if (!this->answers_request_()) {
       note(this->drop_log_, LOG_STR("Reply without a matching request, dropped"));
       this->consume_tx_(this->tx_frame_len_);
       return;
