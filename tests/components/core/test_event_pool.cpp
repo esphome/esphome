@@ -5,9 +5,35 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 #include <type_traits>
+
+namespace esphome {
+
+namespace core::testing {
+struct FlagsItem {
+  uint32_t value;
+  void release() {}
+};
+static int last_ram_flags;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+}  // namespace core::testing
+
+// Records the flags a pool of FlagsItem asks for
+template<> class RAMAllocator<core::testing::FlagsItem> {
+ public:
+  static constexpr uint8_t NONE = 0;
+  static constexpr uint8_t ALLOC_INTERNAL = 1 << 1;
+  RAMAllocator(uint8_t flags) { core::testing::last_ram_flags = flags; }
+  core::testing::FlagsItem *allocate(size_t n) {
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc)
+    return static_cast<core::testing::FlagsItem *>(malloc(n * sizeof(core::testing::FlagsItem)));
+  }
+  void deallocate(core::testing::FlagsItem *p, size_t n) { free(p); }  // NOLINT(cppcoreguidelines-no-malloc)
+};
+
+}  // namespace esphome
 
 namespace esphome::core::testing {
 
@@ -257,6 +283,29 @@ TYPED_TEST(EventPoolLifecycle, ConstructsOnceReleasesEachReturnDestroysAtTheEnd)
     EXPECT_EQ(lifecycle_counts().destroyed, 0);
   }
   EXPECT_EQ(lifecycle_counts().destroyed, 2);
+}
+
+// Flags the pool's allocation passed to RAMAllocator, or -1 if it did not use one
+template<EventPoolStorage STORAGE, uint8_t... FLAGS> int flags_used() {
+  esphome::EventPool<FlagsItem, 2, STORAGE, FLAGS...> pool;
+  last_ram_flags = -1;
+  EXPECT_TRUE(pool.warm());
+  return last_ram_flags;
+}
+
+TEST(EventPoolRamFlags, ReachTheAllocator) {
+  constexpr uint8_t internal = RAMAllocator<FlagsItem>::ALLOC_INTERNAL;
+  constexpr uint8_t none = RAMAllocator<FlagsItem>::NONE;
+  constexpr auto inline_slots = EventPoolStorage::EVENT_POOL_STORAGE_INLINE;
+  constexpr auto word_only_slots = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY_SLOTS;
+  EXPECT_EQ(flags_used<inline_slots>(), internal);
+  EXPECT_EQ((flags_used<inline_slots, none>()), none);
+  EXPECT_EQ(flags_used<word_only_slots>(), internal);
+  EXPECT_EQ((flags_used<word_only_slots, none>()), none);
+}
+
+TEST(EventPoolRamFlags, WordOnlyObjectsBypassTheAllocator) {
+  EXPECT_EQ((flags_used<EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY, RAMAllocator<FlagsItem>::NONE>()), -1);
 }
 
 TEST(LockFreeQueueWordSlots, FifoAcrossWrapAround) {

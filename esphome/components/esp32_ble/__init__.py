@@ -817,7 +817,8 @@ async def to_code(config: ConfigType) -> None:
     queue_size = queue.size + queue.reserve - BLE_QUEUE_MIN_RESERVE
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_SIZE", queue_size)
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_RESERVE", queue.reserve)
-    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
+    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them. On boards with PSRAM they
+    # go to PSRAM instead (ble.h)
     cg.word_only_feature(
         WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=queue_size - 1, psram=True
     )
