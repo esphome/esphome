@@ -146,7 +146,10 @@ class WarningLog {
 /// Runs Nextion::loop() at chosen times against a RecordingUART
 class NextionTest : public ::testing::Test {
  protected:
-  void SetUp() override { this->nextion_.set_uart_parent(&this->uart_); }
+  void SetUp() override {
+    this->uart_.set_baud_rate(115200);
+    this->nextion_.set_uart_parent(&this->uart_);
+  }
   void TearDown() override {
     // Drops the timer a held-back command planned for this display; later tests use App too
     App.~Application();

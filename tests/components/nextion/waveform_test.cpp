@@ -120,6 +120,36 @@ TEST_F(NextionWaveform, NextAddtGoesOutWithoutTransferDoneAfter1s) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20} + "addt 1,1,1"}));
 }
 
+// A touch event read in the same pass as the 0xFE came in before the values went out, so it is not taken as their 0xFD
+TEST_F(NextionWaveform, TouchAfterReadyIsNotTransferDone) {
+  this->queue_two_addts_();
+
+  this->send_ready_for_data_();
+  this->uart_.send_from_display(std::string("\x65\x00\x01\x01", 4));
+  this->loop_at_(2010);
+  this->loop_at_(2500);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+}
+
+// At 2400 baud 255 values take about 1.06 s on the wire. The next addt waits 1 s for the 0xFD after that.
+TEST_F(NextionWaveform, NextAddtWaitsForSlowValuesToGoOut) {
+  this->uart_.set_baud_rate(2400);
+  this->loop_at_(2000);
+  for (int i = 0; i < 255; i++)
+    this->waveform_.add_value(20);
+  this->other_waveform_.add_value(40);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  this->loop_at_(3500);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,255"});
+
+  this->loop_at_(4080);
+  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,1,1");
+}
+
 // On ESP8266 the 0xFD can lose some of its 0xFF when a byte goes out while it comes in, and then the 0xFE of the next
 // addt follows it in the same message. That 0xFE is taken, the values go out, and the next command is not eaten.
 TEST_F(NextionWaveform, ReadyAfterDamagedTransferDoneIsTaken) {
@@ -425,6 +455,29 @@ TEST_F(NextionWaveform, DroppedAddtLeavesAnEntryForTheValuesAddedMeanwhile) {
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,255"});
   this->send_ready_and_done_();
   this->loop_at_(7030);
+  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,0,45");
+}
+
+// The display refuses the addt with 0x12. Its entry waits again behind the one that carries only 255 of the 300 values,
+// as after a lost 0xFE.
+TEST_F(NextionWaveform, RefusedAddtLeavesAnEntryForTheValuesAddedMeanwhile) {
+  this->nextion_.set_command_spacing(10);
+  this->loop_at_(2000);
+  for (int i = 0; i < 255; i++)
+    this->waveform_.add_value(20);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->loop_at_(2010);
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,255");
+  for (int i = 0; i < 45; i++)
+    this->waveform_.add_value(40);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+
+  this->uart_.commands.clear();
+  this->uart_.send_from_display("\x12");
+  this->loop_at_(2020);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,255"});
+  this->send_ready_and_done_();
+  this->loop_at_(2030);
   EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,0,45");
 }
 
