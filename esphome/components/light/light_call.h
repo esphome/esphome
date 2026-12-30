@@ -248,7 +248,12 @@ class LightCall {
 
   inline bool has_transition_() { return (this->flags_ & FLAG_HAS_TRANSITION) != 0; }
   inline bool has_flash_() { return (this->flags_ & FLAG_HAS_FLASH) != 0; }
+#ifdef USE_LIGHT_EFFECTS
   inline bool has_effect_() { return (this->flags_ & FLAG_HAS_EFFECT) != 0; }
+#else
+  // No light in this build has effects, so everything that starts, keeps or stops one is left out
+  static constexpr bool has_effect_() { return false; }
+#endif
   inline bool get_publish_() { return (this->flags_ & FLAG_PUBLISH) != 0; }
   inline bool get_save_() { return (this->flags_ & FLAG_SAVE) != 0; }
 

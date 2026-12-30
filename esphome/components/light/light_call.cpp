@@ -145,7 +145,6 @@ void LightCall::perform() {
       ESP_LOGV(TAG, "  Transition length: %.1fs", this->transition_length_ / 1e3f);
     }
 
-#ifdef USE_LIGHT_EFFECTS
     // Special case: Transition and effect can be set when turning off
     if (this->has_effect_()) {
       if (publish) {
@@ -153,7 +152,6 @@ void LightCall::perform() {
       }
       this->parent_->stop_effect_();
     }
-#endif
 
 #ifdef USE_LIGHT_MOVE
     this->parent_->start_transition_(v, this->transition_length_, publish, this->move_);
@@ -161,7 +159,6 @@ void LightCall::perform() {
     this->parent_->start_transition_(v, this->transition_length_, publish);
 #endif
 #endif
-#ifdef USE_LIGHT_EFFECTS
   } else if (this->has_effect_()) {
     // EFFECT
     StringRef effect_s;
@@ -182,7 +179,6 @@ void LightCall::perform() {
       // For example to turn off the light
       this->parent_->set_immediately_(v, true);
     }
-#endif
   } else {
     // INSTANT CHANGE
     this->parent_->set_immediately_(v, publish);
@@ -348,6 +344,7 @@ LightColorValues LightCall::validate_values_() {
 #else
 // Every light in this build is on/off only, so no value but the state can be shown
 LightColorValues LightCall::validate_values_() {
+  auto *name = LOG_STR_ARG(this->parent_->get_log_name());
   // Zero brightness is how effects encode their dark phase
   if (this->has_brightness() && this->brightness_ == 0.0f) {
     this->state_ = false;
@@ -356,10 +353,10 @@ LightColorValues LightCall::validate_values_() {
   }
   if ((this->flags_ & (CLAMP_FLAGS_MASK | FLAG_HAS_COLOR_TEMPERATURE)) != 0 ||
       (this->has_color_mode() && this->color_mode_ != ColorMode::ON_OFF)) {
-    log_feature_not_supported(LOG_STR_ARG(this->parent_->get_log_name()), LOG_STR("brightness and color"));
+    log_feature_not_supported(name, LOG_STR("brightness and color"));
   }
   if (this->has_transition_() && this->transition_length_ != 0) {
-    log_feature_not_supported(LOG_STR_ARG(this->parent_->get_log_name()), LOG_STR("transitions"));
+    log_feature_not_supported(name, LOG_STR("transitions"));
   }
   this->flags_ &= ~(VALUE_FLAGS_MASK | FLAG_HAS_TRANSITION);
 
@@ -373,13 +370,11 @@ LightColorValues LightCall::validate_values_() {
 
 LightColorValues LightCall::validate_() {
   auto *name = LOG_STR_ARG(this->parent_->get_log_name());
-#ifdef USE_LIGHT_EFFECTS
   // Snapshots before validate_values_() changes the flags
   const bool sets_values = (this->flags_ & VALUE_FLAGS_MASK) != 0;
   const bool plain_turn_on = this->has_state() && this->state_ && (this->flags_ & ~STATE_ONLY_FLAGS_MASK) == 0;
   // An explicit turn off also stops the effect
   const bool explicit_turn_off_request = this->has_state() && !this->state_;
-#endif
   auto v = this->validate_values_();
 
   // Flash length check
@@ -388,7 +383,6 @@ LightColorValues LightCall::validate_() {
     this->clear_flag_(FLAG_HAS_FLASH);
   }
 
-#ifdef USE_LIGHT_EFFECTS
 #ifdef USE_LIGHT_RESUME_EFFECT
   // A plain turn-on from off brings back the effect that was running when the light was turned off
   if (this->parent_->resume_effect_ && plain_turn_on && !this->parent_->remote_values.is_on() &&
@@ -418,21 +412,18 @@ LightColorValues LightCall::validate_() {
       this->clear_flag_(FLAG_HAS_TRANSITION);
     }
   }
-#endif  // USE_LIGHT_EFFECTS
 
   // validate effect index, also one that was resumed above: it can be of an effect that no longer exists
-  if (this->has_effect_() && this->effect_ > this->parent_->effects_.size()) {
+  if ((this->flags_ & FLAG_HAS_EFFECT) != 0 && this->effect_ > this->parent_->effects_.size()) {
     ESP_LOGW(TAG, "'%s': invalid effect index %" PRIu32, name, this->effect_);
     this->clear_flag_(FLAG_HAS_EFFECT);
   }
 
-#ifdef USE_LIGHT_EFFECTS
   if (this->has_effect_() && (this->has_transition_() || this->has_flash_())) {
     log_invalid_parameter(name, LOG_STR("effect cannot be used with transition/flash"));
     this->clear_flag_(FLAG_HAS_TRANSITION);
     this->clear_flag_(FLAG_HAS_FLASH);
   }
-#endif
 
 #ifdef USE_LIGHT_BRIGHTNESS
   if (this->has_flash_() && this->has_transition_()) {
@@ -453,7 +444,6 @@ LightColorValues LightCall::validate_() {
   }
 #endif
 
-#ifdef USE_LIGHT_EFFECTS
   // If not a flash and turning the light off, then disable the light
   // Do not use light color values directly, so that effects can set 0% brightness
   // Reason: When user turns off the light in frontend, the effect should also stop
@@ -473,7 +463,6 @@ LightColorValues LightCall::validate_() {
       this->set_flag_(FLAG_HAS_EFFECT);
     }
   }
-#endif
 
   // Disable saving for flashes
   if (this->has_flash_())
