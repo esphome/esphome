@@ -315,6 +315,8 @@ TEST_F(NextionDisplayRestart, NegativeValueReadInTwoPartsIsNoRestart) {
   this->loop_at_(2010);
   this->uart_.send_from_display(std::string("\xFF\xFF\x71\x05\x00\x00\x00", 7));
   this->loop_at_(2020);
+  this->uart_.send_display_ready();
+  this->loop_at_(2030);
   EXPECT_TRUE(this->uart_.commands.empty());
 }
 
@@ -427,6 +429,10 @@ TEST_F(NextionDisplayRestart, WaitingCommandAgesFromTheRestart) {
   // commands lets it out.
   this->send_startup_();
   this->loop_at_(2100);
+  // With the setup commands answered, the waiting command is at the front, where the purge checks its age
+  this->uart_.send_success_answer();
+  this->uart_.send_success_answer();
+  this->loop_at_(2150);
   this->loop_at_(2310);
   this->loop_at_(2360);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0", "vis b1,1"}));
