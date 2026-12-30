@@ -223,10 +223,7 @@ void ESP32BLETracker::stop_scan() {
   // reason at D themselves, and the user-facing stop action is deliberate.
   ESP_LOGV(TAG, "Stopping scan.");
   this->scan_continuous_ = false;
-#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  // The window-change restart is abandoned with continuous scanning.
-  this->skip_next_scan_end_ = false;
-#endif
+  this->end_window_change_restart_();  // abandoned with continuous scanning
   this->stop_scan_();
 }
 
@@ -240,9 +237,7 @@ void ESP32BLETracker::ble_before_disabled_event_handler() {
     client->ble_before_disabled_event_handler();
   }
 #endif
-#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  this->skip_next_scan_end_ = false;
-#endif
+  this->end_window_change_restart_();
   // The stop above never completes (stack torn down, events dropped); settle
   // here so start_scan_() sees IDLE once the stack is back.
   if (this->scanner_state_ != ScannerState::IDLE) {
@@ -560,10 +555,20 @@ void ESP32BLETracker::cleanup_scan_state_(bool is_stop_complete) {
   this->set_scanner_state_(ScannerState::IDLE);
 }
 
+#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
+void ESP32BLETracker::end_window_change_restart_() {
+  // Already idle: the stop's scan end was held back for the restart and nothing else will report it.
+  const bool held_back = this->skip_next_scan_end_ && this->scanner_state_ == ScannerState::IDLE;
+  this->skip_next_scan_end_ = false;
+  if (held_back)
+    this->notify_scan_end_();
+}
+#endif
+
 void ESP32BLETracker::notify_scan_end_() {
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  // Window-change restart continues the same scan period; the flag stays set
-  // across the stop and is cleared by the restart in start_scan_.
+  // Window-change restart continues the same scan period; the flag stays set across the stop and is
+  // cleared by the restart in start_scan_, or by end_window_change_restart_() if the restart is given up.
   if (this->skip_next_scan_end_)
     return;
 #endif
@@ -617,10 +622,8 @@ void ESP32BLETracker::try_promote_discovered_clients_() {
     }
 
     ESP_LOGD(TAG, "Promoting client to connect");
-#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
     // A connect ends the scan period a window-change restart was continuing.
-    this->skip_next_scan_end_ = false;
-#endif
+    this->end_window_change_restart_();
     client->connect();
     break;
   }

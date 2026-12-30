@@ -248,6 +248,12 @@ class ESP32BLETracker final : public Component,
   bool stop_scan_();
   /// Fire on_scan_end on every listener unless a window-change restart suppressed it.
   void notify_scan_end_();
+#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
+  /// Give up a window-change restart, reporting the scan end it held back.
+  void end_window_change_restart_();
+#else
+  void end_window_change_restart_() {}
+#endif
   /// Start a single scan by setting up the parameters and doing some esp-idf calls.
   void start_scan_();
   /// Called when a `ESP_GAP_BLE_SCAN_RESULT_EVT` event is received.
