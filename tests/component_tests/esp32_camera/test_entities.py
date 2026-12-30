@@ -214,3 +214,26 @@ def test_one_platform_block_per_camera(
     assert f"Only one esp32_camera {domain} platform is allowed per camera" in (
         capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize(
+    ("camera", "configured"),
+    [("", False), ("  agc_gain_ceiling: 2X\n", True)],
+)
+def test_gain_ceiling_left_to_sensor_unless_set(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    camera: str,
+    configured: bool,
+) -> None:
+    path = tmp_path / "test.yaml"
+    path.write_text(
+        BASE
+        + camera
+        + "select:\n  - platform: esp32_camera\n"
+        + "    agc_gain_ceiling:\n      id: ceiling\n      name: Ceiling\n"
+    )
+    main_cpp = generate_main(path)
+
+    assert ("->set_agc_gain_ceiling(" in main_cpp) == configured
+    assert ("publish_initial_state(::ceiling," in main_cpp) == configured

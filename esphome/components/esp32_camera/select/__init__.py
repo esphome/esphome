@@ -99,7 +99,8 @@ async def to_code(config: ConfigType) -> None:
             apply=apply_setting(f"set_{key}", StaticCastExpression(enum, index)),
             publish="after",
         )
-        if var is None:
+        # A setting left to the sensor has no start state
+        if var is None or key not in camera:
             continue
         # A size_t picks the index overload; a bare 0 could also be a null option name
         initial = StaticCastExpression(cg.size_t, list(table).index(camera[key]))

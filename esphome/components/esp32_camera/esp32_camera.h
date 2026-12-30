@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <optional>
 #include <type_traits>
 #include <esp_camera.h>
 #include <freertos/FreeRTOS.h>
@@ -354,7 +355,8 @@ class ESP32Camera final : public camera::Camera {
   /* -- gains */
   ESP32GainControlMode agc_mode_{ESP32_GC_MODE_AUTO};
   uint8_t agc_value_{0};
-  ESP32AgcGainCeiling agc_gain_ceiling_{ESP32_GAINCEILING_2X};
+  std::optional<ESP32AgcGainCeiling> agc_gain_ceiling_;
+  bool manual_gain_applied_{false};
   /* -- white balance */
   ESP32WhiteBalanceMode wb_mode_{ESP32_WB_MODE_AUTO};
 #ifdef USE_ESP32_CAMERA_SENSOR_OPTIONS

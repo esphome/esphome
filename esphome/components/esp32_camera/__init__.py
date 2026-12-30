@@ -432,9 +432,7 @@ CONFIG_SCHEMA = cv.All(
                 ENUM_GAIN_CONTROL_MODE, upper=True
             ),
             cv.Optional(CONF_AGC_VALUE, default=0): cv.int_range(*AGC_VALUE_RANGE),
-            cv.Optional(CONF_AGC_GAIN_CEILING, default="2X"): cv.enum(
-                ENUM_GAIN_CEILING, upper=True
-            ),
+            cv.Optional(CONF_AGC_GAIN_CEILING): cv.enum(ENUM_GAIN_CEILING, upper=True),
             # white balance
             cv.Optional(CONF_WB_MODE, default="AUTO"): cv.enum(
                 ENUM_WB_MODE, upper=True
