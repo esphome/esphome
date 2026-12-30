@@ -41,7 +41,7 @@ def _inherit_settings(config: ConfigType) -> ConfigType:
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
-            cv.GenerateID(): cv.declare_id(ModbusTcpUart),
+            cv.GenerateID(): cv.All(cv.declare_id(ModbusTcpUart), uart.mark_unclocked),
             cv.Required(CONF_TCP_UART_ID): cv.use_id(tcp_uart.TcpUart),
             cv.Optional(CONF_ROLE, default="client"): cv.one_of(
                 *modbus.MODBUS_ROLES, lower=True
@@ -84,11 +84,13 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 def _bridged_wire_ms(full: ConfigType, link_id: ID, byte_count: int) -> int:
     """Time byte_count bytes take on the slowest serial line bridged to this link, 0 without one."""
+    # A peer over TCP or USB only has a nominal baud rate, which no wire paces.
     return math.ceil(
         max(
             (
                 uart.wire_time_ms(peer, byte_count) or 0
                 for peer in bridged_peers(full, link_id)
+                if not uart.is_unclocked(peer)
             ),
             default=0,
         )

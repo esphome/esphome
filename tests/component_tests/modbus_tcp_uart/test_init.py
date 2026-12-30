@@ -253,3 +253,23 @@ def test_reply_timeout_waits_for_the_bridged_serial_line(
 
     assert f"set_reply_timeout({timeout_ms})" in main_cpp
     assert f"set_broadcast_line_time({broadcast_ms})" in main_cpp
+
+
+def test_a_bridge_to_another_tcp_link_adds_no_wire_time(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    tmp_path: Path,
+) -> None:
+    # The client link only has the nominal baud rate of its tcp_uart; nothing paces it as a serial line.
+    config = component_config_path("bridge_several_clients.yaml").read_text()
+    config = config.replace(
+        "modbus_tcp_uart:\n",
+        "  - id: outbound\n    host: 192.0.2.10\n    port: 502\n\n"
+        "modbus_tcp_uart:\n  - id: outbound_uart\n    tcp_uart_id: outbound\n",
+    ).replace("uart_id: rs485", "uart_id: outbound_uart")
+    path = tmp_path / "bridge.yaml"
+    path.write_text(config)
+    main_cpp = generate_main(path)
+
+    assert "set_reply_timeout(1000)" in main_cpp
+    assert "set_broadcast_line_time" not in main_cpp
