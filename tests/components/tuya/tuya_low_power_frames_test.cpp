@@ -827,6 +827,130 @@ TEST_F(TuyaLowPowerFrames, UnansweredPollDoesNotHoldWritesBack) {
   EXPECT_EQ(sent[0].command, 0x06);
 }
 
+// The write goes out after the unanswered poll was given up on, then the poll's late full status arrives
+class TuyaLowPowerLatePoll : public TuyaLowPowerFrames {
+ protected:
+  void write_after_abandoned_poll_() {
+    this->synchronize_v3_();
+    this->step_(200 + 60000);
+    this->step_(200 + 60010);
+    ASSERT_EQ(this->uart_.sent().size(), 1u);  // CMD08
+    this->tuya_.set_integer_datapoint_value(2, 7);
+    this->step_(60300);
+    this->step_(61700);
+    this->step_(61800);
+    auto sent = this->uart_.sent();
+    ASSERT_EQ(sent.size(), 1u);
+    ASSERT_EQ(sent[0].command, 0x06);
+    // Datapoint 2 still holds 5: the status from before the write
+    this->receive_(62000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  }
+};
+
+TEST_F(TuyaLowPowerLatePoll, LateAnswerToAnAbandonedPollDoesNotConfirmAWrite) {
+  this->write_after_abandoned_poll_();
+  this->step_(63200);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  // The write is not taken as confirmed: once it is overdue the module asks for the status
+  this->step_(63400);
+  this->step_(63500);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+}
+
+TEST_F(TuyaLowPowerLatePoll, LateStatusInSeveralFramesDoesNotConfirmAWrite) {
+  this->synchronize_v3_();
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  this->uart_.sent();
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->step_(60300);
+  this->step_(61700);
+  this->step_(61800);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);  // CMD06
+  // The poll's late status in two frames: the second one holds datapoint 2 with its old value
+  this->receive_(62000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->receive_(62050, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(63400);
+  this->step_(63500);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+}
+
+TEST_F(TuyaLowPowerLatePoll, LateAnswerWhenTheWriteIsOverdueStillAsksForTheStatus) {
+  this->synchronize_v3_();
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  this->uart_.sent();
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->step_(60300);
+  this->step_(61700);
+  this->step_(61800);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);  // CMD06
+  // The late status arrives in the first loop pass after the write's timeout
+  this->receive_(63400, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(63500);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
+}
+
+TEST_F(TuyaLowPowerLatePoll, WriteBackAfterTheLatePollAnswerGoesOut) {
+  this->write_after_abandoned_poll_();
+  // Back to the value the late answer reported, while the first write still waits
+  this->tuya_.set_integer_datapoint_value(2, 5);
+  this->step_(62100);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  this->step_(63400);
+  this->step_(63500);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  ASSERT_EQ(sent[0].command, 0x08);
+  // The MCU took the first write; once its status is quiet, the write back goes out
+  this->receive_(63600, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07}});
+  this->step_(64200);
+  this->step_(64300);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}));
+}
+
+TEST_F(TuyaLowPowerLatePoll, WriteBackFromAListenerOfTheLatePollAnswerGoesOut) {
+  bool armed = false, written_back = false;
+  this->tuya_.register_listener(2, [this, &armed, &written_back](const TuyaDatapoint &datapoint) {
+    // An automation puts the value back as soon as the late answer reports the old one
+    if (armed && datapoint.value_int == 5 && !std::exchange(written_back, true))
+      this->tuya_.set_integer_datapoint_value(2, 5);
+  });
+  this->synchronize_v3_();
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  this->uart_.sent();
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->step_(60300);
+  this->step_(61700);
+  this->step_(61800);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);  // CMD06
+  armed = true;
+  this->receive_(62000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  ASSERT_TRUE(written_back);
+  this->step_(63400);
+  this->step_(63500);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  ASSERT_EQ(sent[0].command, 0x08);
+  this->receive_(63600, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07}});
+  this->step_(64200);
+  this->step_(64300);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}));
+}
+
 TEST_F(TuyaLowPowerFrames, StatusIsNotCompleteWhileAReportIsReceived) {
   this->handshake_(3);
   this->uart_.sent();
