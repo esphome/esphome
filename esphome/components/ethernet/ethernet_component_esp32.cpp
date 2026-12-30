@@ -674,12 +674,15 @@ void EthernetComponent::ethernet_lazy_init_() {
   ESPHL_ERROR_CHECK(err, "ETH netif attach error");
 #ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
   // Set on lwIP's task, which reads it in the hook; Wi-Fi traffic may already run when ethernet starts late
-  esp_netif_tcpip_exec(
+  err = esp_netif_tcpip_exec(
       [](void *ctx) -> esp_err_t {
         tcp_window_limited_netif = static_cast<struct netif *>(ctx);
         return ESP_OK;
       },
       esp_netif_get_netif_impl(this->eth_netif_));
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "TCP window not limited: %s", esp_err_to_name(err));
+  }
 #endif
 #ifdef USE_ETHERNET_RX_PSRAM
   // The glue frees every receive buffer with free(), so the replacement buffer must come from the heap
