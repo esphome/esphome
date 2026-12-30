@@ -193,10 +193,10 @@ def _set_automation(
 # Run in this order, each key's automations in config order. The last values start at zero, as the fan's own do.
 _CHANGE_AUTOMATIONS = (
     automation.GroupedAutomation(
-        CONF_ON_TURN_ON, lambda fan: fan.state, automation.CHANGE_TRIGGER.entered
+        CONF_ON_TURN_ON, lambda fan: fan.state, automation.ENTERED
     ),
     automation.GroupedAutomation(
-        CONF_ON_TURN_OFF, lambda fan: fan.state, automation.CHANGE_TRIGGER.left
+        CONF_ON_TURN_OFF, lambda fan: fan.state, automation.LEFT
     ),
     _set_automation(CONF_ON_DIRECTION_SET, FanDirection, lambda fan: fan.direction),
     _set_automation(CONF_ON_OSCILLATING_SET, cg.bool_, lambda fan: fan.oscillating),

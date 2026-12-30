@@ -144,8 +144,7 @@ bool HostUartComponent::apply_settings_() {
   }
   struct termios options;
   if (tcgetattr(this->file_descriptor_, &options) == -1) {
-    this->update_error_(strerror(errno));
-    return false;
+    return this->settings_error_(strerror(errno));
   }
   cfmakeraw(&options);
   assign_bits(options.c_cflag, CRTSCTS, this->flow_control_ == UART_FLOW_CONTROL_RTS_CTS);
@@ -189,8 +188,7 @@ bool HostUartComponent::apply_settings_() {
   cfsetispeed(&options, baud);
   cfsetospeed(&options, baud);
   if (tcsetattr(this->file_descriptor_, TCSANOW, &options) == -1) {
-    this->update_error_(strerror(errno));
-    return false;
+    return this->settings_error_(strerror(errno));
   }
   return true;
 }
@@ -344,11 +342,21 @@ int HostUartComponent::get_modem_bits_() const {
   return bits;
 }
 
+bool HostUartComponent::settings_error_(const char *error) {
+  if (this->first_error_.empty()) {
+    this->first_error_ = error;
+  }
+  ESP_LOGE(TAG, "Port %s refused the settings: %s", this->port_name_.c_str(), error);
+  return false;
+}
+
 void HostUartComponent::update_error_(const std::string &error) {
   if (this->first_error_.empty()) {
     this->first_error_ = error;
   }
-  ESP_LOGE(TAG, "Port error: %s", error.c_str());
+  if (this->error_log_.allow(App.get_loop_component_start_time())) {
+    ESP_LOGE(TAG, "Port %s error: %s", this->port_name_.c_str(), error.c_str());
+  }
 }
 
 }  // namespace esphome::uart
