@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import display, esp32, uart
@@ -10,11 +12,11 @@ from esphome.const import (
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
 )
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import Nextion, nextion_ref
+from . import DOMAIN, Nextion, nextion_ref
 from .base_component import (
     CONF_AUTO_WAKE_ON_TOUCH,
     CONF_COMMAND_SPACING,
@@ -47,8 +49,14 @@ from .base_component import (
 CODEOWNERS = ["@senexcrenshaw", "@edwardtfn"]
 DEPENDENCIES = ["uart"]
 
-# Set in CORE.data when a display with command_spacing is on the software UART of an ESP8266
-KEY_RX_QUIET_WAIT = "nextion_rx_quiet_wait"
+
+@dataclass
+class NextionData:
+    # A display with command_spacing is on the software UART of an ESP8266
+    rx_quiet_wait: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, NextionData)
 
 
 def AUTO_LOAD() -> list[str]:
@@ -152,7 +160,7 @@ def _final_validate(config: ConfigType) -> None:
             fv.get_declaring_config(config[CONF_UART_ID])
         )
     ):
-        CORE.data[KEY_RX_QUIET_WAIT] = True
+        _get_data().rx_quiet_wait = True
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -239,7 +247,7 @@ async def to_code(config):
     if command_spacing := config.get(CONF_COMMAND_SPACING):
         cg.add_define("USE_NEXTION_COMMAND_SPACING")
         cg.add(var.set_command_spacing(command_spacing.total_milliseconds))
-        if KEY_RX_QUIET_WAIT in CORE.data:
+        if _get_data().rx_quiet_wait:
             cg.add_define("USE_NEXTION_RX_QUIET_WAIT")
 
     cg.add(var.set_startup_override_ms(config[CONF_STARTUP_OVERRIDE_MS]))

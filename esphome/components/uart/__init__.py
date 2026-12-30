@@ -557,6 +557,22 @@ def libretiny_uses_software_serial(config: ConfigType) -> bool:
     )
 
 
+def _pin_numbers(config: ConfigType) -> tuple[int | None, ...]:
+    """The tx and rx pin numbers of this bus, None for one it does not have."""
+    return tuple(
+        config[pin][CONF_NUMBER] if pin in config else None
+        for pin in (CONF_TX_PIN, CONF_RX_PIN)
+    )
+
+
+# The pins of the hardware UART that a logger with this hardware_uart writes to
+_ESP8266_LOGGER_PINS = {
+    "UART0": ESP8266_SERIAL_PINS[:1],
+    "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
+    "UART1": ESP8266_SERIAL1_PINS,
+}
+
+
 def esp8266_uses_software_serial(config: ConfigType) -> bool:
     """True when the pins, or the port of the logger, make setup() open this bus with SoftwareSerial.
 
@@ -564,18 +580,16 @@ def esp8266_uses_software_serial(config: ConfigType) -> bool:
     """
     from esphome.components.logger import serial_hardware_uart
 
-    selection = serial_hardware_uart()
-    tx_num, rx_num = (
-        config[pin][CONF_NUMBER] if pin in config else None
-        for pin in (CONF_TX_PIN, CONF_RX_PIN)
-    )
     # A logger on UART0 keeps it to its own pin pair
-    pairs = ESP8266_SERIAL1_PINS
-    if selection != "UART0_SWAP":
-        pairs += ESP8266_SERIAL_PINS[:1]
-    if selection != "UART0":
-        pairs += ESP8266_SERIAL_PINS[1:]
-    return not esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
+    selection = serial_hardware_uart()
+    uart0 = (
+        _ESP8266_LOGGER_PINS[selection]
+        if selection in ("UART0", "UART0_SWAP")
+        else ESP8266_SERIAL_PINS
+    )
+    return not esp8266_hardware_uart_pins(
+        *_pin_numbers(config), uart0 + ESP8266_SERIAL1_PINS
+    )
 
 
 def _libretiny_logger_port(selection: str) -> int | None:
@@ -595,17 +609,10 @@ def esp8266_logger_shares_port(config: ConfigType) -> bool:
 
     if (selection := serial_hardware_uart()) is None:
         return False
-    tx_num, rx_num = (
-        config[pin][CONF_NUMBER] if pin in config else None
-        for pin in (CONF_TX_PIN, CONF_RX_PIN)
-    )
     # setup() skips the UART0 pins that the logger does not use, so only the logger's own pins share
-    pairs = {
-        "UART0": ESP8266_SERIAL_PINS[:1],
-        "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
-        "UART1": ESP8266_SERIAL1_PINS,
-    }.get(selection, ())
-    return esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
+    return esp8266_hardware_uart_pins(
+        *_pin_numbers(config), _ESP8266_LOGGER_PINS.get(selection, ())
+    )
 
 
 def libretiny_logger_shares_port(config: ConfigType) -> bool | None:
