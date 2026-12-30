@@ -1,2 +1,9 @@
+substitutions:
+  cs_pin: GPIO15
+  rst_pin: GPIO16
+  busy_pin: GPIO4
+  dio1_pin: GPIO5
+
 packages:
-  homematicip: !include ../../test_build_components/common/homematicip/homematicip.yaml
+  spi: !include ../../test_build_components/common/spi/esp8266-ard.yaml
+  homematicip: !include common.yaml

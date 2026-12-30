@@ -342,10 +342,6 @@ class ESPHomeOTAComponent final : public ota::OTAComponent {
   static constexpr uint8_t MAGIC_BYTES[5] PROGMEM = {0x6C, 0x26, 0xF7, 0x5C, 0x45};
   // Derived from the feature byte; storing it would pad the trailing bytes
   bool extended_proto_() const;
-#ifdef USE_OTA_PARTITIONS
-  uint32_t running_app_offset_{0};
-  size_t running_app_size_{0};
-#endif
   uint16_t port_;
   uint8_t handshake_buf_[HANDSHAKE_BUF_SIZE];
   OTAState ota_state_{OTAState::IDLE};

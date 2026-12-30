@@ -289,8 +289,9 @@ leave alone.
   its callback and holds an extra scheduler item each time, to save almost no CPU.
 - Asking to handle a hypothetical log listener, one the code under review does not register, that reacts to a
   component's own log or debug lines by calling back into it: a raw logger callback, an API log subscriber, or a
-  `logger` `on_message` automation (including a `logger.log` action in it) that schedules or cancels timers, changes
-  the entity whose update is being logged, or logs again. `on_message` skips the scheduler's own tag, debug output
+  `logger` `on_message` automation (including a `logger.log` action in it) that schedules or cancels timers, saves or
+  syncs a preference, changes the entity whose update is being logged, logs again, or calls back in any other way. Do
+  not list it as a suggestion, caveat or checklist item either. `on_message` skips the scheduler's own tag, debug output
   such as `debug_scheduler` is a diagnostic aid, and real configurations do not use one.
 
 ## Python conventions

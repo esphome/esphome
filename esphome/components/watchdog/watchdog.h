@@ -15,7 +15,7 @@ class WatchdogManager {
   WatchdogManager &operator=(const WatchdogManager &) = delete;
 
  private:
-#if defined(USE_ESP32_TASK_WDT) || defined(USE_RP2)
+#if defined(USE_ESP32_TASK_WDT) || defined(USE_RP2) || defined(USE_LIBRETINY)
   uint32_t saved_timeout_ms_{0};
 #endif
 };
