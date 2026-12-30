@@ -223,7 +223,10 @@ void ZigbeeComponent::on_parent_link_failure_() {
     this->joined_ = true;  // still joined, so later failures can start a rejoin again
     return;
   }
-  this->set_timeout(REJOIN_TIMEOUT_ID, REJOIN_TIMEOUT_MS, [this]() { this->joined_ = true; });
+  this->set_timeout(REJOIN_TIMEOUT_ID, REJOIN_TIMEOUT_MS, [this]() {
+    this->joined_ = true;
+    this->report();  // entities stop their loop while not joined; send what changed meanwhile
+  });
 }
 
 // Runs on the main loop when no failure was counted for two poll intervals
