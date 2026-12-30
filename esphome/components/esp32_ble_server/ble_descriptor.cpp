@@ -1,5 +1,6 @@
 #include "ble_descriptor.h"
 #include "ble_characteristic.h"
+#include "ble_server.h"
 #include "ble_service.h"
 #include "esphome/core/log.h"
 
@@ -25,10 +26,12 @@ BLEDescriptor::BLEDescriptor(ESPBTUUID uuid, uint16_t max_len, esp_gatt_perm_t p
   this->value_.attr_value = descriptor_allocator.allocate(max_len);
 }
 
-BLEDescriptor::~BLEDescriptor() { free(this->value_.attr_value); }  // NOLINT
+BLEDescriptor::~BLEDescriptor() {
+  this->on_write_callback_.free_if_boxed();
+  free(this->value_.attr_value);  // NOLINT
+}
 
 void BLEDescriptor::do_create(BLECharacteristic *characteristic) {
-  this->characteristic_ = characteristic;
   esp_attr_control_t control;
   control.auto_rsp = ESP_GATT_AUTO_RSP;
 
@@ -38,10 +41,9 @@ void BLEDescriptor::do_create(BLECharacteristic *characteristic) {
   ESP_LOGV(TAG, "Creating descriptor - %s", uuid_buf);
 #endif
   esp_bt_uuid_t uuid = this->uuid_.get_uuid();
-  esp_err_t err = esp_ble_gatts_add_char_descr(this->characteristic_->get_service()->get_handle(), &uuid,
-                                               this->permissions_, &this->value_, &control);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_ble_gatts_add_char_descr failed: %d", err);
+  esp_err_t err = esp_ble_gatts_add_char_descr(characteristic->get_service()->get_handle(), &uuid, this->permissions_,
+                                               &this->value_, &control);
+  if (!check_err(err, "Adding descriptor")) {
     this->state_ = FAILED;
     return;
   }
@@ -60,17 +62,36 @@ void BLEDescriptor::set_value(const uint8_t *data, size_t length) {
   this->value_.attr_len = length;
   if (length != 0)  // An empty constant is a nullptr table
     memcpy(this->value_.attr_value, data, length);
+  if (this->state_ == CREATED) {
+    this->publish_value_();
+  } else if (this->state_ == CREATING) {
+    this->state_ = CREATING_CHANGED;
+  }
 }
 
-void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
-                                        esp_ble_gatts_cb_param_t *param) {
+void BLEDescriptor::publish_value_() {
+#ifdef USE_ESP32_BLE_SERVER_DESCRIPTOR_SET_VALUE_ACTION
+  if (this->value_.attr_len == 0) {
+    ESP_LOGW(TAG, "The Bluetooth stack cannot change a value to empty; clients keep the old one");
+    return;
+  }
+  check_err(esp_ble_gatts_set_attr_value(this->handle_, this->value_.attr_len, this->value_.attr_value),
+            "Setting descriptor value");
+#endif
+}
+
+void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_ble_gatts_cb_param_t *param,
+                                        BLECharacteristic *characteristic) {
   switch (event) {
     case ESP_GATTS_ADD_CHAR_DESCR_EVT: {
-      if (this->characteristic_ != nullptr && this->uuid_ == ESPBTUUID::from_uuid(param->add_char_descr.descr_uuid) &&
-          this->characteristic_->get_service()->get_handle() == param->add_char_descr.service_handle &&
-          this->characteristic_ == this->characteristic_->get_service()->get_last_created_characteristic()) {
+      if (this->is_creating() && this->uuid_ == ESPBTUUID::from_uuid(param->add_char_descr.descr_uuid) &&
+          characteristic->get_service()->get_handle() == param->add_char_descr.service_handle &&
+          characteristic == characteristic->get_service()->get_last_created_characteristic()) {
         this->handle_ = param->add_char_descr.attr_handle;
+        const bool changed = this->state_ == CREATING_CHANGED;
         this->state_ = CREATED;
+        if (changed)
+          this->publish_value_();
       }
       break;
     }
@@ -83,9 +104,9 @@ void BLEDescriptor::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_
       }
       this->value_.attr_len = param->write.len;
       memcpy(this->value_.attr_value, param->write.value, param->write.len);
-      if (this->on_write_callback_) {
-        (*this->on_write_callback_)(std::span<const uint8_t>(param->write.value, param->write.len),
-                                    param->write.conn_id);
+      if (this->on_write_callback_.fn_ != nullptr) {
+        this->on_write_callback_.call(std::span<const uint8_t>(param->write.value, param->write.len),
+                                      param->write.conn_id);
       }
       break;
     }
