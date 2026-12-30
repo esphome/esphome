@@ -473,6 +473,10 @@ class WiFiComponent final : public Component {
   // add_sta kept out of line: inlining it into the generated setup() grows flash
   void add_sta(const WiFiAP &ap);
   void clear_sta();
+  using NetworkList = StaticVector<WiFiAP, WIFI_NETWORK_COUNT>;
+  const NetworkList &get_networks() const { return this->sta_; }
+  /// Replaces all networks, without saving them
+  void set_networks(const NetworkList &networks);
 
 #ifdef USE_WIFI_AP
   /** Setup an Access Point that should be created if no connection to a station can be made.
@@ -502,7 +506,8 @@ class WiFiComponent final : public Component {
   const char *get_dpp_uri() const { return this->dpp_uri_.get(); }
 #endif
 
-  void enable();
+  /// With load_saved false, the networks that are set now are tried instead of the saved one
+  void enable(bool load_saved = true);
   void disable();
   bool is_disabled() { return this->state_ == WIFI_COMPONENT_STATE_DISABLED; }
   void start_scanning();
@@ -561,7 +566,7 @@ class WiFiComponent final : public Component {
 #if defined(USE_ESP32) || defined(USE_LN882X) || defined(USE_BK72XX)
   void on_powerdown() override;
 #endif
-  void start();
+  void start(bool load_saved = true);
   void dump_config() override;
   void restart_adapter();
   /// WIFI setup_priority.
@@ -839,6 +844,8 @@ class WiFiComponent final : public Component {
   void advance_to_next_target_or_increment_retry_();
   /// Start initial connection - either scan or connect directly to hidden networks
   void start_initial_connection_();
+  /// Forgets what belonged to the networks that were there before
+  void networks_replaced_();
   const WiFiAP *get_selected_sta_() const {
     if (this->selected_sta_index_ >= 0 && static_cast<size_t>(this->selected_sta_index_) < this->sta_.size()) {
       return &this->sta_[this->selected_sta_index_];
@@ -1270,7 +1277,7 @@ class WiFiComponent final : public Component {
 #endif
 #endif
   // Last, so the inline network slots do not push the other members past short load offsets
-  StaticVector<WiFiAP, WIFI_NETWORK_COUNT> sta_;
+  NetworkList sta_;
 
  private:
   // Stores a pointer to a string literal (static storage duration).

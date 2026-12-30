@@ -755,13 +755,13 @@ void WiFiComponent::apply_radio_settings_() {
   }
 }
 
-void WiFiComponent::start() {
+void WiFiComponent::start(bool load_saved) {
   ESP_LOGCONFIG(TAG, "Starting");
   // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
   this->set_last_connected_(App.get_loop_component_start_time());
 
   SavedWifiSettings save{};
-  if (this->pref_.load(&save)) {
+  if (load_saved && this->pref_.load(&save)) {
     ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
 
     WiFiAP sta{};
@@ -771,7 +771,8 @@ void WiFiComponent::start() {
   }
 #ifdef USE_WIFI_LEASE_CACHE
   // After the saved credentials: set_sta() clears the cache, and the lease belongs to that same network
-  this->load_lease_settings_();
+  if (load_saved)
+    this->load_lease_settings_();
 #endif
 
   if (this->has_sta()) {
@@ -1268,6 +1269,14 @@ void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_sta();  // Also clears roaming state
   this->add_sta(ap);
   this->selected_sta_index_ = 0;
+  this->networks_replaced_();
+}
+void WiFiComponent::set_networks(const NetworkList &networks) {
+  this->clear_sta();
+  this->sta_ = networks;
+  this->networks_replaced_();
+}
+void WiFiComponent::networks_replaced_() {
   this->connect_attempts_ = 0;
   // New credentials end the next cooldown early; start_connecting() clears this once they are tried
   this->skip_cooldown_next_cycle_ = true;
@@ -1556,7 +1565,7 @@ void WiFiComponent::print_connect_params_() {
 #endif
 }
 
-void WiFiComponent::enable() {
+void WiFiComponent::enable(bool load_saved) {
   if (this->state_ != WIFI_COMPONENT_STATE_DISABLED)
     return;
 
@@ -1567,7 +1576,7 @@ void WiFiComponent::enable() {
   // start() can safely run.
   this->wifi_lazy_init_();
 #endif
-  this->start();
+  this->start(load_saved);
 }
 
 void WiFiComponent::disable() {
