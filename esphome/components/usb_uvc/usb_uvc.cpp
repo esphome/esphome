@@ -10,6 +10,8 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 
+#include "jpeg_frame.h"
+
 namespace esphome::usb_uvc {
 
 ESPHOME_LOG_TAG(TAG, "usb_uvc");
@@ -131,11 +133,6 @@ void UVCCamera::stream_event_cb(const uvc_host_stream_event_data_t *event, void 
     default:
       break;
   }
-}
-
-// A frame that lost packets on the bus, or that the camera cut short, lacks the JPEG start or end marker
-static bool is_complete_jpeg(const uint8_t *data, size_t length) {
-  return length >= 4 && data[0] == 0xFF && data[1] == 0xD8 && data[length - 2] == 0xFF && data[length - 1] == 0xD9;
 }
 
 // Driver task: keep a frame only when the main loop asked for one; the others go straight back to the driver
