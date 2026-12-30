@@ -34,7 +34,7 @@ static constexpr uint8_t GZIP_MAGIC_1 = 0x1F;
 static constexpr uint8_t GZIP_MAGIC_2 = 0x8B;
 
 #ifdef USE_OTA_WITHOUT_MD5
-// Image structure checks, for the OTA platforms that upload without an MD5 (web_server, canopen)
+// An OTA platform that uploads without an MD5 asked for the image structure check
 static constexpr uint8_t MAX_IMAGE_SEGMENTS = 16;
 static constexpr uint8_t IMAGE_CHECKSUM_SEED = 0xEF;
 // elf2bin's add_crc() writes the image length and CRC here

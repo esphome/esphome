@@ -2,7 +2,7 @@ from esphome import pins
 import esphome.codegen as cg
 from esphome.components import sensor
 import esphome.config_validation as cv
-from esphome.const import CONF_HUMIDITY, CONF_ID, CONF_MODEL, CONF_PIN, CONF_TEMPERATURE
+from esphome.const import CONF_HUMIDITY, CONF_MODEL, CONF_PIN, CONF_TEMPERATURE
 from esphome.types import ConfigType
 
 dht_ns = cg.esphome_ns.namespace("dht")
@@ -36,8 +36,7 @@ CONFIG_SCHEMA = cv.Schema(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     await cg.add_pin(var.set_pin, config[CONF_PIN])
 

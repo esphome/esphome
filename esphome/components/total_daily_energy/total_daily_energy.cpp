@@ -23,10 +23,12 @@ static constexpr uint32_t PRE_MIDNIGHT_SECONDS = 90 * SECONDS_PER_MINUTE;
 void TotalDailyEnergy::setup() {
   float initial_value = 0;
 
+#ifdef USE_TOTAL_DAILY_ENERGY_PREFERENCES
   if (this->restore_) {
     this->pref_ = this->make_entity_preference<float>();
     this->pref_.load(&initial_value);
   }
+#endif
   this->publish_state_and_save(initial_value);
 
   this->last_update_ = App.get_loop_component_start_time();
@@ -83,9 +85,11 @@ void TotalDailyEnergy::schedule_midnight_reset_() {
 void TotalDailyEnergy::publish_state_and_save(float state) {
   this->total_energy_ = state;
   this->publish_state(state);
+#ifdef USE_TOTAL_DAILY_ENERGY_PREFERENCES
   if (this->restore_) {
     this->pref_.save(&state);
   }
+#endif
 }
 
 void TotalDailyEnergy::process_new_state_(float state) {

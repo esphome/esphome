@@ -8,12 +8,16 @@ import esphome.codegen as cg
 from esphome.components import logger, network, socket
 from esphome.components.const import CONF_VERIFY_SSL
 from esphome.components.esp32 import (
+    TASK_WDT_MAX_MS,
     add_idf_component,
     allow_insecure_tls,
+    effective_task_wdt_timeout_ms,
     idf_version,
     include_builtin_idf_component,
+    raise_task_wdt_timeout_ms,
     request_tls,
     require_certificate_bundle,
+    task_wdt_loop_limits_ms,
 )
 from esphome.config import iter_ids
 from esphome.config_helpers import (
@@ -87,6 +91,7 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE, ID, CoroPriority, HexInt, Lambda, coroutine_with_priority
+from esphome.core.config import get_loop_interval
 from esphome.cpp_generator import MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.helpers import sanitize, snake_case
@@ -114,12 +119,20 @@ def AUTO_LOAD():
 CONF_TLS = "tls"
 CONF_SSL_FINGERPRINTS = "ssl_fingerprints"
 CONF_IDF_SEND_ASYNC = "idf_send_async"
+CONF_PUBLISH_QUEUE_SIZE = "publish_queue_size"
 CONF_SUB_DEVICE_TOPICS = "sub_device_topics"
 CONF_WAIT_FOR_CONNECTION = "wait_for_connection"
 CONF_PERSIST_SUBSCRIPTIONS = "persist_subscriptions"
 CONF_TRANSPORT = "transport"
 CONF_WS_PATH = "ws_path"
 CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
+
+# esp-mqtt's default network timeout (MQTT_NETWORK_TIMEOUT_MS)
+SYNC_NETWORK_TIMEOUT_MS = 10000
+# A main loop call can wait for the MQTT task's own timed-out write (it holds the
+# client lock), then make two writes (WebSocket sends header and payload apart),
+# plus a margin
+SYNC_CALL_BLOCK_MS = 3 * SYNC_NETWORK_TIMEOUT_MS + 2000
 
 MQTT_TRANSPORT_TCP = "tcp"
 MQTT_TRANSPORT_WS = "ws"
@@ -321,6 +334,10 @@ def validate_config(value):
         raise cv.Invalid(
             f"'{CONF_PERSIST_SUBSCRIPTIONS}' requires '{CONF_CLEAN_SESSION}: false'"
         )
+    if CONF_PUBLISH_QUEUE_SIZE in value and not value.get(CONF_IDF_SEND_ASYNC):
+        raise cv.Invalid(
+            f"'{CONF_PUBLISH_QUEUE_SIZE}' requires '{CONF_IDF_SEND_ASYNC}: true'"
+        )
 
     # Populate default fields
     out = value.copy()
@@ -440,6 +457,10 @@ CONFIG_SCHEMA = cv.All(
             ): cv.All(cv.validate_bytes, cv.int_range(min=512, max=65535)),
             cv.SplitDefault(CONF_IDF_SEND_ASYNC, esp32=False): cv.All(
                 cv.boolean, cv.only_on_esp32
+            ),
+            # How many idf_send_async operations can be outstanding at once, including the one being sent
+            cv.Optional(CONF_PUBLISH_QUEUE_SIZE): cv.All(
+                cv.int_range(min=8, max=254), cv.only_on_esp32
             ),
             cv.Optional(CONF_TLS): cv.All(cv.boolean, cv.only_on_esp32),
             cv.Optional(CONF_VERIFY_SSL): cv.All(cv.boolean, cv.only_on_esp32),
@@ -817,7 +838,60 @@ def _final_validate(config: ConfigType) -> ConfigType:
     return config
 
 
-FINAL_VALIDATE_SCHEMA = cv.All(_validate_topic_lengths, _final_validate)
+def _sync_call_budget_ms(wdt_ms: int, loop_ms: int) -> int:
+    """Return how long a main loop call can block under a task watchdog of ``wdt_ms``."""
+    feed_ms, max_sleep_ms = task_wdt_loop_limits_ms(wdt_ms)
+    return wdt_ms - feed_ms - min(loop_ms, max_sleep_ms)
+
+
+def _sync_call_task_wdt_ms() -> int | None:
+    """Return the shortest task watchdog in ms, a whole number of seconds, that outlasts one stalled call.
+
+    Returns None when even the 60 s maximum is too short.
+
+    The loop feeds at most every feed interval, then sleeps up to its loop interval (capped at
+    the maximum sleep) and runs scheduler callbacks before the next feed, so a call can start
+    that long after the last feed.
+    """
+    loop_ms = get_loop_interval().total_milliseconds
+    for wdt_ms in range(1000, TASK_WDT_MAX_MS + 1, 1000):
+        if _sync_call_budget_ms(wdt_ms, loop_ms) >= SYNC_CALL_BLOCK_MS:
+            return wdt_ms
+    return None
+
+
+def _raise_task_wdt_for_sync_publish(config: ConfigType) -> ConfigType:
+    """Let the task watchdog outlast a synchronous ESP32 publish on a stalled link."""
+    if not CORE.is_esp32 or config.get(CONF_IDF_SEND_ASYNC):
+        return config
+    needed_ms = _sync_call_task_wdt_ms()
+    raise_task_wdt_timeout_ms(needed_ms or TASK_WDT_MAX_MS)
+    wdt_ms = effective_task_wdt_timeout_ms()
+    if wdt_ms and (needed_ms is None or wdt_ms < needed_ms):
+        # The loop sleep that still leaves a stalled call its budget at the maximum
+        max_loop_s = (
+            _sync_call_budget_ms(TASK_WDT_MAX_MS, 0) - SYNC_CALL_BLOCK_MS
+        ) // 1000
+        fix = (
+            f"set loop_interval to {max_loop_s}s or less"
+            if needed_ms is None
+            else f"raise it to {needed_ms // 1000}s"
+        )
+        _LOGGER.warning(
+            "MQTT publishes on the main loop can block for %ss on a stalled link, but "
+            "CONFIG_ESP_TASK_WDT_TIMEOUT_S is %ss, so the task watchdog can reset the "
+            "device; %s or set '%s: true'",
+            SYNC_CALL_BLOCK_MS // 1000,
+            wdt_ms // 1000,
+            fix,
+            CONF_IDF_SEND_ASYNC,
+        )
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = cv.All(
+    _validate_topic_lengths, _final_validate, _raise_task_wdt_for_sync_publish
+)
 
 
 _CALLBACK_AUTOMATIONS = (
@@ -834,13 +908,15 @@ _CALLBACK_AUTOMATIONS = (
 
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config):
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     # Add required libraries for ESP8266 and LibreTiny
     if CORE.is_libretiny:
         # https://github.com/heman/async-mqtt-client/blob/master/library.json
-        cg.add_library("heman/AsyncMqttClient-esphome", "2.0.0")
+        cg.add_library("heman/AsyncMqttClient-esphome", "2.1.0")
+        # 2.1.0 also depends on the old AsyncTCP-esphome fork on LibreTiny, whose AsyncTCP.h would
+        # shadow the one from ESP32Async/AsyncTCP that async_tcp adds
+        CORE.add_platformio_option("lib_ignore", ["AsyncTCP-esphome"])
     elif CORE.is_esp8266:
         # https://github.com/esphome-libs/async-mqtt-client, with BearSSL support
         cg.add_library("esphome/AsyncMqttClient-esphome", "2.3.0")
@@ -849,7 +925,7 @@ async def to_code(config):
         # Re-enable ESP-IDF's mqtt component (excluded by default to save compile time)
         # IDF 6.0 moved esp-mqtt to an external component
         if idf_version() >= cv.Version(6, 0, 0):
-            add_idf_component(name="espressif/mqtt", ref="1.0.0")
+            add_idf_component(name="espressif/mqtt", ref="1.2.0")
         else:
             include_builtin_idf_component("mqtt")
         # esp-mqtt links transport_ssl.c (esp_tls) even for plain MQTT
@@ -970,6 +1046,8 @@ async def to_code(config):
 
     if CONF_IDF_SEND_ASYNC in config and config[CONF_IDF_SEND_ASYNC]:
         cg.add_define("USE_MQTT_IDF_ENQUEUE")
+        if (queue_size := config.get(CONF_PUBLISH_QUEUE_SIZE)) is not None:
+            cg.add_define("MQTT_PUBLISH_QUEUE_SIZE", queue_size)
     # end esp-idf
 
     if fingerprints := config.get(CONF_SSL_FINGERPRINTS):

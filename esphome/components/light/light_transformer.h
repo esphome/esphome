@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "light_color_values.h"
@@ -31,6 +32,19 @@ class LightTransformer {
 
   /// This will be called after transition is finished.
   virtual void stop() {}
+
+#ifdef USE_LIGHT_MOVE
+  /// Where the transformation has got to; `current` is right unless apply() writes the output itself.
+  virtual LightColorValues get_reached_values(const LightColorValues &current) { return current; }
+  /// Where the light is left once this ends; `remote` is right unless it restores other values.
+  virtual LightColorValues get_end_values(const LightColorValues &remote) const { return remote; }
+#endif
+
+#ifdef USE_LIGHT_BRIGHTNESS
+  /// Whether this transformer can be set up again after it has started.
+  /// Subclasses returning true must reset all state in setup() or start().
+  virtual bool can_reuse() const { return false; }
+#endif
 
   const LightColorValues &get_start_values() const { return this->start_values_; }
 

@@ -21,6 +21,7 @@ class RP2Preferences final : public PreferencesMixin<RP2Preferences> {
 
  protected:
   uint8_t *eeprom_sector_;
+  uint16_t old_flash_offset_{0};
 };
 
 void setup_preferences();

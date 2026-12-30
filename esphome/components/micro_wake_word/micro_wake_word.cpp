@@ -32,6 +32,9 @@ static const size_t DATA_TIMEOUT_MS = 50;
 // ESP32-P4 PIE-optimized esp-nn kernels (e.g. depthwise_conv_s8_ch1_pie) require
 // significantly more stack than other variants, causing stack protection faults at 3072.
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
+#elif defined(CONFIG_IDF_TARGET_ESP32S3)
+// esp-nn 1.6.0 kernels peak at about 2.9 KB of stack on ESP32-S3 with five models, too close to 3072.
+static const uint32_t INFERENCE_TASK_STACK_SIZE = 3584;
 #else
 static const uint32_t INFERENCE_TASK_STACK_SIZE = 3072;
 #endif
@@ -169,7 +172,8 @@ void MicroWakeWord::inference_task(void *params) {
       // Round ring buffer size down to a frame multiple so the wrap boundary never splits an int16 sample.
       const size_t ring_buffer_size =
           (stream_info.ms_to_bytes(this_mww->ring_buffer_duration_ms_) / bytes_per_frame) * bytes_per_frame;
-      std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+      std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+          ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
       if (temp_ring_buffer == nullptr) {
         xEventGroupSetBits(this_mww->event_group_, EventGroupBits::ERROR_MEMORY);
       } else {
