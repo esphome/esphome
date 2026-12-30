@@ -20,6 +20,7 @@ extern "C" {
 // Second member of the SDK's send state in lmac.o .bss
 extern uint32_t lmacConfMib[];
 
+void lmacProcessAckTimeout();
 void __real_lmacProcessTXStartData(uint32_t queue);
 void __real_lmacProcessCtsTimeout(uint32_t queue);
 void __real_lmacProcessTxRtsError(uint32_t error, uint32_t queue);
@@ -30,6 +31,14 @@ namespace esphome::esp8266 {
 
 static constexpr uint32_t NO_QUEUE = 8;
 
+// wDev_ProcessFiq() keeps the interrupt status in this register; the wraps are called from there
+static constexpr uint32_t FRAME_ENDED = 1 << 19;
+#ifdef CLANG_TIDY
+static uint32_t fiq_status;
+#else
+register uint32_t fiq_status asm("a12");
+#endif
+
 struct SendQueue {
   uint8_t data[17];
   uint8_t state;  // 1: enabled or RTS sent, 2: sending
@@ -39,7 +48,7 @@ struct SendState {
   uint8_t current;  // 8 or more: none
   uint8_t data[39];
   void *frame;  // in the air
-  uint32_t wait_frame;
+  uint8_t more[4];
   SendQueue queues[NO_QUEUE];
 };
 static_assert(sizeof(SendQueue) == 36 && offsetof(SendState, frame) == 0x28 && offsetof(SendState, queues) == 0x30);
@@ -48,35 +57,41 @@ static inline __attribute__((always_inline)) SendState *send_state() {
   return reinterpret_cast<SendState *>(lmacConfMib - 1);
 }
 
-// The current queue is another one and its frame or its RTS has not ended yet
-static bool IRAM_ATTR __attribute__((noinline)) has_unfinished_queue(uint32_t queue) {
+// Returns the current queue when it has not ended yet and an end is pending, else the given one
+static inline __attribute__((always_inline)) uint32_t next_to_end(uint32_t queue) {
   const SendState *state = send_state();
   const uint32_t current = state->current;
-  return current != queue && current < NO_QUEUE && state->queues[current].state == (state->frame != nullptr ? 2 : 1);
+  if ((fiq_status & FRAME_ENDED) != 0 && current < NO_QUEUE &&
+      state->queues[current].state == (state->frame != nullptr ? 2 : 1))
+    return current;
+  return queue;
 }
 
-// Returns the queue whose RTS failed: an unfinished one before the given one, which else becomes the current queue.
+// Returns the queue whose RTS failed and makes it the current one
 static uint32_t IRAM_ATTR __attribute__((noinline)) failed_rts_queue(uint32_t queue) {
-  SendState *state = send_state();
-  // With a frame in the air the current queue is right
-  if (queue >= NO_QUEUE || state->frame != nullptr)
+  // The SDK also passes 10 for the current queue
+  if (queue >= NO_QUEUE)
     return queue;
-  if (has_unfinished_queue(queue))
-    return state->current;
-  if (state->queues[queue].state == 1)
-    state->current = queue;
-  return queue;
+  SendState *state = send_state();
+  uint32_t failed = next_to_end(queue);
+  if (failed != queue && state->frame != nullptr) {
+    // An RTS can not fail during a frame: the result of that frame was overwritten, so send it again
+    lmacProcessAckTimeout();
+    failed = queue;
+  }
+  if (state->queues[failed].state == 1)
+    state->current = failed;
+  return failed;
 }
 
 }  // namespace esphome::esp8266
 
 extern "C" {
 
-// The SDK function only does the assignment. When it is skipped, the end that follows is for the current queue.
+// The SDK function always makes the given queue the current one
 void IRAM_ATTR __wrap_lmacProcessRtsStart(uint32_t queue) {
   using namespace esphome::esp8266;
-  if (!has_unfinished_queue(queue))
-    send_state()->current = queue;
+  send_state()->current = next_to_end(queue);
 }
 
 void IRAM_ATTR __wrap_lmacProcessTXStartData(uint32_t queue) {
