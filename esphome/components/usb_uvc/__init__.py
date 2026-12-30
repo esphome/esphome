@@ -30,7 +30,7 @@ CONTROL_TRANSFER_SIZE = 4096
 # The largest packet the driver takes from a camera on the S2 and S3 (MAX_MPS_IN). On the high-speed port of the
 # ESP32-P4 the FIFO still leaves room for the 1024 bytes of a high-speed packet.
 MAX_PACKET_SIZE = 596
-# Opens the stream at the first MJPEG frame size the camera lists
+# The resolution value that takes the first MJPEG frame size the camera lists
 RESOLUTION_AUTO = "auto"
 
 CONF_MAX_FRAMERATE = "max_framerate"
@@ -114,7 +114,7 @@ async def to_code(config: ConfigType) -> None:
     esp32.set_idf_sdkconfig_default("CONFIG_UVC_CHECK_PAYLOAD_HEADER_EOH", False)
     # The worker task's stack is in PSRAM
     psram.request_external_task_stack()
-    # 0x0 tells the camera to take its first MJPEG frame size
+    # 0x0 opens the stream at the first MJPEG frame size the camera lists
     resolution = config[CONF_RESOLUTION]
     width, height = (0, 0) if resolution == RESOLUTION_AUTO else resolution
     var = await cg.new_component(
