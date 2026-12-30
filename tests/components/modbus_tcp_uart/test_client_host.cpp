@@ -257,6 +257,21 @@ TEST(ModbusTcpUartClient, LateReplyToTheOldRequestIsDroppedWhileTheNextWaitsForR
   EXPECT_FALSE(link.pending());
 }
 
+TEST(ModbusTcpUartClient, LateReplyToTheOldRequestIsDroppedWhileTheNextIsIncomplete) {
+  Pipe pipe;
+  ClientLink link(&pipe);
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
+  ASSERT_TRUE(link.pending());
+  ASSERT_EQ(link.txn(), 1);
+
+  link.write_array(RTU_READ_REG0, 3);
+  ASSERT_EQ(link.held(), 3u);
+
+  link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
+  EXPECT_EQ(link.available(), 0u);
+  EXPECT_FALSE(link.pending());
+}
+
 TEST(ModbusTcpUartClient, AResponseTheReaderHasStartedIsReadWholeAfterADisconnect) {
   // No hub: the reader takes 3 of the 7 response bytes, then the link drops.
   Pipe pipe;

@@ -104,6 +104,11 @@ void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
     return;
   }
   this->debug_bytes_(uart::UART_DIRECTION_TX, data, len);
+  // Client: a write starts or continues a new request, so the previous one is over, also while this one is incomplete
+  // or waits for room. A late reply to it is dropped.
+  if (!this->server_) {
+    this->txn_pending_ = false;
+  }
   // The new request is still buffered, so this write answers the previous one.
   if (this->server_ && this->available() != 0) {
     note(this->drop_log_, LOG_STR("Reply to the previous request, dropped"));
@@ -370,8 +375,6 @@ void ModbusTcpUart::send_rtu_as_mbap_() {
     }
     txn = this->txn_;
   } else {
-    // A new request ends the previous one, also while it waits for room.
-    this->txn_pending_ = false;
     txn = this->txn_ == 0xFFFF ? 1 : static_cast<uint16_t>(this->txn_ + 1);
   }
   // The frame comes from take_rtu(): 4 to modbus_base::MAX_FRAME_SIZE bytes, so its PDU fits one MBAP frame.
