@@ -677,17 +677,13 @@ async def to_code(config):
     cg.add(var.set_stop_after_detection(config[CONF_STOP_AFTER_DETECTION]))
 
     if on_wake_word_detection_config := config.get(CONF_ON_WAKE_WORD_DETECTED):
-        cg.add(
-            var.set_on_wake_word_detected(
-                await automation.build_trigger_callback(
-                    [(cg.std_string, "wake_word")],
-                    on_wake_word_detection_config,
-                    params=[
-                        (cg.std_string.operator("const").operator("ref"), "wake_word")
-                    ],
-                )
-            )
+        args = [(cg.StringRef, "wake_word")]
+        callback = await automation.build_trigger_callback(
+            automation.owning_args(args, on_wake_word_detection_config),
+            on_wake_word_detection_config,
+            params=args,
         )
+        cg.add(var.set_on_wake_word_detected(callback))
 
 
 ACTION_SCHEMA = cv.Schema({cv.GenerateID(): cv.use_id(TFLiteWakeWord)})

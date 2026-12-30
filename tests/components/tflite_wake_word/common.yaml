@@ -26,6 +26,7 @@ tflite_wake_word:
   vad:
   on_wake_word_detected:
     - logger.log: "Wake word detected"
+    - lambda: 'ESP_LOGD("test", "%s", wake_word.c_str());'
     - tflite_wake_word.stop:
     - if:
         condition:

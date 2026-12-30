@@ -66,7 +66,7 @@ class TFLiteWakeWord final : public Component {
 
   void set_stop_after_detection(bool stop_after_detection) { this->stop_after_detection_ = stop_after_detection; }
 
-  void set_on_wake_word_detected(void (*callback)(const std::string &)) { this->on_wake_word_detected_ = callback; }
+  void set_on_wake_word_detected(void (*callback)(const StringRef &)) { this->on_wake_word_detected_ = callback; }
 
   /// Call once, before adding the models.
   void init_wake_word_models(size_t count) { this->wake_word_models_.init(count); }
@@ -80,7 +80,7 @@ class TFLiteWakeWord final : public Component {
   void sync_detectors_();
   void on_detection_(WakeWordModel *model);
 
-  void (*on_wake_word_detected_)(const std::string &){nullptr};
+  void (*on_wake_word_detected_)(const StringRef &){nullptr};
   FixedVector<WakeWordModel *> wake_word_models_;
   tflite_audio::TFLiteAudio *vad_model_{nullptr};
   bool vad_listening_{false};

@@ -85,11 +85,13 @@ void TFLiteWakeWord::stop() {
 bool TFLiteWakeWord::is_running() const {
   if (this->want_running_)
     return true;
+  // A stopped detector's model stays in memory until the engine's task unloads it
+  const auto busy = [](const auto *detector) { return detector->is_running() || detector->is_model_loaded(); };
   for (const WakeWordModel *model : this->wake_word_models_) {
-    if (model->get_detector()->is_running())
+    if (busy(model->get_detector()))
       return true;
   }
-  return this->vad_model_ != nullptr && this->vad_model_->is_running();
+  return this->vad_model_ != nullptr && busy(this->vad_model_);
 }
 
 // Requests are only recorded elsewhere; the detectors follow here, on the main loop.
@@ -145,7 +147,7 @@ void TFLiteWakeWord::on_detection_(WakeWordModel *model) {
   if (this->stop_after_detection_)
     this->stop();
   if (this->on_wake_word_detected_ != nullptr)
-    this->on_wake_word_detected_(model->get_wake_word().str());
+    this->on_wake_word_detected_(model->get_wake_word());
 }
 
 std::vector<WakeWordModel *> TFLiteWakeWord::get_wake_words() {
