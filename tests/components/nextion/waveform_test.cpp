@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace esphome::nextion::testing {
 
@@ -228,13 +229,15 @@ TEST_P(NextionWaveformDuringBuild, AddtWaitsForItsReady) {
 }
 
 // A 0xFE that never comes still holds the command only for 5 s. A second addt would end up where the display expects
-// the values, so the addt goes out once.
+// the values, so the addt goes out once. Filler for the value goes out instead, and the command 100 ms after it.
 TEST_P(NextionWaveformDuringBuild, LostReadyIsDroppedAfter5s) {
   this->send_addt_and_build_until_(7000);
   this->loop_at_(7000);
-  EXPECT_NE(this->uart_.commands.back().find("addt"), std::string::npos);
+  EXPECT_EQ(this->uart_.commands.back(), std::string{20});
 
-  this->loop_at_(7010);
+  this->loop_at_(7090);
+  EXPECT_EQ(this->uart_.commands.back(), std::string{20});
+  this->loop_at_(7100);
   EXPECT_EQ(this->uart_.commands.back(), "vis b0,1");
   EXPECT_EQ(std::count(this->uart_.commands.begin(), this->uart_.commands.end(), "addt 1,0,1"), 1);
   // The value stays in the sensor's buffer for its next update
@@ -255,34 +258,128 @@ INSTANTIATE_TEST_SUITE_P(
         DuringBuildCase{"Touch", [](Nextion &, MockComponent &) {}, 3000, std::string("\x65\x00\x01\x01", 4)}),
     [](const ::testing::TestParamInfo<DuringBuildCase> &info) { return std::string(info.param.name); });
 
-// The display can still answer a dropped addt late, with 0xFE or a refusal with 0x12. The next addt waits one pass, and
-// such an answer that comes before it is out neither sends its values nor drops it.
-class NextionWaveformLateAnswer : public NextionWaveform, public ::testing::WithParamInterface<const char *> {};
+// The display can still answer a dropped addt late, with 0xFE or a refusal with 0x12, and then answers the filler: with
+// 0xFD when it took it as the values, or as a broken command. Such an answer that comes before the next addt is out
+// neither sends its values nor drops it.
+class NextionWaveformLateAnswer : public NextionWaveform,
+                                  public ::testing::WithParamInterface<std::pair<const char *, const char *>> {};
 
 TEST_P(NextionWaveformLateAnswer, NextWaveformIsKept) {
   WarningLog log;
   this->queue_two_addts_();
 
-  // After 5 s without 0xFE the first addt is dropped, and the second does not go out in the same pass
+  // After 5 s without 0xFE the first addt is dropped and its filler goes out, and the second addt waits
   this->loop_at_(7000);
-  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20}}));
 
   // The second addt goes out, and its value waits for its own 0xFE
-  this->uart_.send_from_display(GetParam());
+  this->uart_.send_from_display(GetParam().first);
+  this->uart_.send_from_display(GetParam().second);
   this->loop_at_(7010);
-  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", "addt 1,1,1"}));
+  this->loop_at_(7100);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,1", std::string{20}, "addt 1,1,1"}));
   EXPECT_EQ(log.count("ignored"), 1u);
   EXPECT_EQ(this->other_waveform_.get_wave_buffer_size(), 1u);
 
   this->send_ready_for_data_();
-  this->loop_at_(7020);
+  this->loop_at_(7110);
   EXPECT_EQ(this->other_waveform_.get_wave_buffer_size(), 0u);
 }
 
-INSTANTIATE_TEST_SUITE_P(Answers, NextionWaveformLateAnswer, ::testing::Values("\xFE", "\x12"),
-                         [](const ::testing::TestParamInfo<const char *> &info) {
-                           return std::string(info.param[0] == '\xFE' ? "Ready" : "Refusal");
+INSTANTIATE_TEST_SUITE_P(Answers, NextionWaveformLateAnswer,
+                         ::testing::Values(std::make_pair("\xFE", "\xFD"), std::make_pair("\x12", "\x1A")),
+                         [](const ::testing::TestParamInfo<std::pair<const char *, const char *>> &info) {
+                           return std::string(info.param.first[0] == '\xFE' ? "Ready" : "Refusal");
                          });
+
+// After a lost 0xFE the filler goes out at once, even when no other command waits. A display that still waits takes it
+// as the values and answers with 0xFD, and the next addt is answered normally instead of being taken as values too.
+TEST_F(NextionWaveform, FillerLetsTheNextAddtThroughAfterALostReady) {
+  this->waveform_.add_values(32, 20);
+  this->other_waveform_.add_value(40);
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+
+  this->loop_at_(7000);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,32", std::string(32, 20)}));
+
+  // The next addt waits 100 ms and the filler's wire time
+  this->uart_.send_from_display("\xFD");
+  this->loop_at_(7010);
+  this->loop_at_(7110);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,32", std::string(32, 20), "addt 1,1,1"}));
+
+  this->send_ready_and_done_();
+  this->loop_at_(7120);
+  EXPECT_EQ(this->other_waveform_.get_wave_buffer_size(), 0u);
+  // The values the filler stood in for go out with the next addt
+  EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 32u);
+}
+
+// What the display answers to the filler after a lost 0xFE, and to the queries that waited behind the addt
+struct FillerCase {
+  const char *name;
+  std::vector<std::string> filler_answers;
+  uint32_t first_get_ms;  // the queries wait for the filler's error, or 100 ms and its wire time without one
+  std::vector<std::string> get_answers;
+  std::vector<int> expected;  // the value each query receives, -1 for none
+};
+
+class NextionWaveformFiller : public NextionWaveform, public ::testing::WithParamInterface<FillerCase> {};
+
+// The display takes the bytes after a lost 0xFE as the values the addt announced. The filler for them goes out before
+// the queries that waited, so they reach the display whole, and at most one error that answers the filler is ignored.
+TEST_P(NextionWaveformFiller, QueriesGetTheirOwnAnswers) {
+  this->nextion_.set_command_spacing(10);
+  this->waveform_.add_values(32, 20);
+  MockComponent first("n0.val");
+  MockComponent second("n1.val");
+  MockComponent third("n2.val");
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  for (auto *queried : {&first, &second, &third})
+    this->nextion_.add_to_get_queue(queried);
+
+  this->loop_at_(6990);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,32"});
+  this->loop_at_(7000);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"addt 1,0,32", std::string(32, 20)}));
+
+  for (const auto &answer : GetParam().filler_answers)
+    this->uart_.send_from_display(answer);
+  for (uint32_t now = 7010; now < GetParam().first_get_ms; now += 10)
+    this->loop_at_(now);
+  EXPECT_EQ(this->uart_.commands.size(), 2u);
+  for (uint32_t now = GetParam().first_get_ms; now < GetParam().first_get_ms + 30; now += 10)
+    this->loop_at_(now);
+  EXPECT_EQ(this->uart_.commands,
+            (std::vector<std::string>{"addt 1,0,32", std::string(32, 20), "get n0.val", "get n1.val", "get n2.val"}));
+
+  for (const auto &answer : GetParam().get_answers)
+    this->uart_.send_from_display(answer);
+  this->loop_at_(GetParam().first_get_ms + 30);
+  std::vector<int> received;
+  for (const auto *queried : {&first, &second, &third})
+    received.push_back(queried->received ? queried->int_value : -1);
+  EXPECT_EQ(received, GetParam().expected);
+}
+
+static const std::vector<std::string> THREE_ANSWERS{std::string("\x71\x01\x00\x00\x00", 5),
+                                                    std::string("\x71\x02\x00\x00\x00", 5),
+                                                    std::string("\x71\x03\x00\x00\x00", 5)};
+
+INSTANTIATE_TEST_SUITE_P(
+    Answers, NextionWaveformFiller,
+    ::testing::Values(
+        // The display still waited for the values: it reports them done and refuses the empty command after them
+        FillerCase{"WaitingWithError", {"\xFD", "\x1A"}, 7010, THREE_ANSWERS, {1, 2, 3}},
+        // The addt was lost too: the filler is a broken command
+        FillerCase{"NotWaiting", {"\x1A"}, 7010, THREE_ANSWERS, {1, 2, 3}},
+        FillerCase{"NotWaitingInvalidInstruction", {std::string(1, '\x00')}, 7010, THREE_ANSWERS, {1, 2, 3}},
+        // Without an error for the filler, the error for the first query is not taken as the filler's
+        FillerCase{"WaitingWithoutError", {"\xFD"}, 7110, {"\x1A", THREE_ANSWERS[1], THREE_ANSWERS[2]}, {-1, 2, 3}}),
+    [](const ::testing::TestParamInfo<FillerCase> &info) { return std::string(info.param.name); });
 
 // Without a spacing nothing paces the commands that waited behind an addt: all 200 go out in one pass, none before the
 // values and in the order they were queued. Only max_commands_per_loop or a spacing spreads them, see the next test.
@@ -414,6 +511,8 @@ TEST_F(NextionWaveform, ValuesKeptAfterLostReadiesGoOutInSmallBlocks) {
     this->loop_at_(now += 5000);
     this->loop_at_(now += 10);
   }
+  // The next addt waits for the 0xFD after the last filler, at most 1 s
+  this->loop_at_(now += 1100);
   this->uart_.commands.clear();
   update(70);
   const size_t blocks = (added.size() + BLOCK - 1) / BLOCK;
@@ -527,6 +626,8 @@ struct DroppedAddtCase {
   const char *name;
   std::string message;  // what the display sends at 2020 ms
   uint32_t dropped_ms;
+  std::vector<std::string> sent_on_drop;
+  uint32_t next_addt_ms;
 };
 
 class NextionWaveformDroppedAddt : public NextionWaveform, public ::testing::WithParamInterface<DroppedAddtCase> {};
@@ -545,19 +646,21 @@ TEST_P(NextionWaveformDroppedAddt, ValuesWaitForTheNextUpdate) {
   this->uart_.send_from_display(GetParam().message);
   this->loop_at_(GetParam().dropped_ms);
   this->loop_at_(GetParam().dropped_ms + 10);
-  EXPECT_TRUE(this->uart_.commands.empty());
+  EXPECT_EQ(this->uart_.commands, GetParam().sent_on_drop);
   EXPECT_EQ(this->waveform_.get_wave_buffer_size(), 77u);
 
+  this->loop_at_(GetParam().next_addt_ms);
   this->nextion_.add_addt_command_to_queue(&this->waveform_);
-  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,32"});
+  EXPECT_EQ(this->uart_.commands.back(), "addt 1,0,32");
 }
 
-INSTANTIATE_TEST_SUITE_P(Drops, NextionWaveformDroppedAddt,
-                         ::testing::Values(DroppedAddtCase{"LostReady", std::string("\x65\x00\x01\x01", 4), 7010},
-                                           DroppedAddtCase{"Refused", "\x12", 2020}),
-                         [](const ::testing::TestParamInfo<DroppedAddtCase> &info) {
-                           return std::string(info.param.name);
-                         });
+// After a lost 0xFE, its filler goes out, and the next addt waits 1 s and its wire time for the 0xFD after it
+INSTANTIATE_TEST_SUITE_P(
+    Drops, NextionWaveformDroppedAddt,
+    ::testing::Values(
+        DroppedAddtCase{"LostReady", std::string("\x65\x00\x01\x01", 4), 7010, {std::string(32, 20)}, 8020},
+        DroppedAddtCase{"Refused", "\x12", 2020, {}, 2030}),
+    [](const ::testing::TestParamInfo<DroppedAddtCase> &info) { return std::string(info.param.name); });
 
 // After about 49.7 days the millisecond clock wraps to 0. An addt that goes out at 0 ms still holds the next command
 // back until the display sends 0xFE.

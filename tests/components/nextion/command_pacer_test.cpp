@@ -532,6 +532,7 @@ struct AddtEndCase {
   uint32_t first_pass_ms;
   uint32_t end_ms;
   void (*end_waveform)(RecordingUART &uart, Nextion &nextion);
+  size_t waveform_commands;  // the addt, and the filler for its values when the waveform is dropped
 };
 
 class CommandPacerBehindAddt : public CommandPacer, public ::testing::WithParamInterface<AddtEndCase> {};
@@ -547,7 +548,7 @@ TEST_P(CommandPacerBehindAddt, CommandsGetTheirFull1s) {
   this->run_passes_(GetParam().first_pass_ms, GetParam().end_ms);
 
   // The first query went out about 0.1 s ago, so all 20 are still queued
-  EXPECT_EQ(this->uart_.commands.size(), 1u + 16u);
+  EXPECT_EQ(this->uart_.commands.size(), GetParam().waveform_commands + 16u);
   EXPECT_EQ(this->nextion_.queue_size(), 20u);
 }
 
@@ -561,9 +562,11 @@ INSTANTIATE_TEST_SUITE_P(
                       uart.send_from_display("\xFE");
                       read_answers(nextion);
                       handle_answers(nextion);
-                    }},
-        // The display never sends 0xFE, and the waveform is dropped 5 s after the addt, at 6000 ms
-        AddtEndCase{"Dropped", 5001, 6100, [](RecordingUART &, Nextion &) {}}),
+                    },
+                    1},
+        // The display never sends 0xFE, and the waveform is dropped 5 s after the addt, at 6000 ms. Its filler goes
+        // out then, and the queries 100 ms later.
+        AddtEndCase{"Dropped", 5001, 6200, [](RecordingUART &, Nextion &) {}, 2}),
     [](const ::testing::TestParamInfo<AddtEndCase> &info) { return std::string(info.param.name); });
 
 // The display sent its 0xFE, but an ESP that was busy for more than 5 s has not read it yet. The waveform is kept, and
