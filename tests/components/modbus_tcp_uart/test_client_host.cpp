@@ -6,15 +6,13 @@ namespace esphome::modbus_tcp_uart::testing {
 namespace {
 
 const uint8_t RESPONSE_PDU[] = {0x03, 0x02, 0x12, 0x34};
-// 01 03 00 00 00 01 84 0A
-const uint8_t RTU[] = {0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A};
 
 TEST(ModbusTcpUartClient, MatchingResponseBecomesRtuWithTheRequestUnit) {
   // A device addressed directly may answer with unit 0xFF.
   for (const uint8_t unit : {0x01, 0xFF}) {
     Pipe pipe;
     ClientLink link(&pipe);
-    link.write_array(RTU, sizeof(RTU));
+    link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
     link.push(1, unit, RESPONSE_PDU, sizeof(RESPONSE_PDU));
 
     uint8_t taken[16];
@@ -42,7 +40,7 @@ TEST(ModbusTcpUartClient, HeldFrameIsReplaced) {
   Pipe pipe;
   pipe.room_ = 0;
   ClientLink link(&pipe);
-  link.preload(RTU, sizeof(RTU));
+  link.preload(RTU_READ_REG0, sizeof(RTU_READ_REG0));
 
   const uint8_t pdu[] = {0x03, 0x00, 0x01, 0x00, 0x02};
   uint8_t next[8];
@@ -58,7 +56,7 @@ TEST(ModbusTcpUartClient, TransactionWrapsToOne) {
   Pipe pipe;
   ClientLink link(&pipe);
   link.set_txn(0xFFFF);
-  link.write_array(RTU, sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
 
   ASSERT_GE(pipe.n_, 2u);
   EXPECT_EQ(pipe.buf_[0], 0x00);
@@ -71,7 +69,7 @@ TEST(ModbusTcpUartClient, FlushTimeoutKeepsTheTransaction) {
   Pipe pipe;
   pipe.flushed_ = uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT;
   ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
   EXPECT_TRUE(link.pending());
   EXPECT_EQ(link.txn(), 1);
   link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
@@ -94,7 +92,7 @@ TEST(ModbusTcpUartClient, FlushReportsAHeldPart) {
       pipe.set_up(false);
     }
     ClientLink link(&pipe);
-    link.write_array(RTU, 5);
+    link.write_array(RTU_READ_REG0, 5);
     ASSERT_EQ(link.held(), 5u) << "up " << row.up;
     EXPECT_EQ(link.flush(), row.result) << "up " << row.up;
     EXPECT_EQ(pipe.n_, 0u) << "up " << row.up;
@@ -105,11 +103,11 @@ TEST(ModbusTcpUartClient, FlushReportsTimeoutWhileAFrameWaitsForRoom) {
   Pipe pipe;
   pipe.room_ = 0;
   ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
   EXPECT_EQ(link.flush(), uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT);
   pipe.room_ = 1024;
   EXPECT_EQ(link.flush(), uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS);
-  EXPECT_EQ(pipe.n_, MBAP_HEADER_SIZE + sizeof(RTU) - 3);
+  EXPECT_EQ(pipe.n_, MBAP_HEADER_SIZE + sizeof(RTU_READ_REG0) - 3);
 }
 
 TEST(ModbusTcpUartClient, BadProtocolIdSkipsOnlyThatFrame) {
@@ -137,14 +135,13 @@ const uint8_t RTU_UNIT2[] = {0x02, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x39};
 TEST(ModbusTcpUartClient, PiecesOfARequestAreJoined) {
   Pipe pipe;
   ClientLink link(&pipe);
-  link.write_array(RTU, 3);
+  link.write_array(RTU_READ_REG0, 3);
   EXPECT_EQ(link.held(), 3u);
   EXPECT_EQ(link.available_for_write(), 256u - 3u);
   EXPECT_EQ(pipe.n_, 0u);
-  link.write_array(RTU + 3, sizeof(RTU) - 3);
+  link.write_array(RTU_READ_REG0 + 3, sizeof(RTU_READ_REG0) - 3);
   const uint8_t want[] = {0x00, 0x01, 0, 0, 0, 6, 1, 0x03, 0x00, 0x00, 0x00, 0x01};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
   EXPECT_EQ(link.held(), 0u);
   EXPECT_TRUE(link.pending());
 }
@@ -152,21 +149,20 @@ TEST(ModbusTcpUartClient, PiecesOfARequestAreJoined) {
 TEST(ModbusTcpUartClient, TwoRequestsInOneWriteAreSplit) {
   Pipe pipe;
   ClientLink link(&pipe);
-  uint8_t both[sizeof(RTU) + sizeof(RTU_UNIT2)];
-  std::memcpy(both, RTU, sizeof(RTU));
-  std::memcpy(both + sizeof(RTU), RTU_UNIT2, sizeof(RTU_UNIT2));
+  uint8_t both[sizeof(RTU_READ_REG0) + sizeof(RTU_UNIT2)];
+  std::memcpy(both, RTU_READ_REG0, sizeof(RTU_READ_REG0));
+  std::memcpy(both + sizeof(RTU_READ_REG0), RTU_UNIT2, sizeof(RTU_UNIT2));
   link.write_array(both, sizeof(both));
   const uint8_t want[] = {0x00, 0x01, 0, 0, 0, 6, 1, 0x03, 0x00, 0x00, 0x00, 0x01,
                           0x00, 0x02, 0, 0, 0, 6, 2, 0x03, 0x00, 0x00, 0x00, 0x01};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
   EXPECT_EQ(link.held(), 0u);
 }
 
 TEST(ModbusTcpUartClient, PartThatTheNextWriteCannotContinueIsDropped) {
   Pipe pipe;
   ClientLink link(&pipe);
-  link.write_array(RTU, 5);
+  link.write_array(RTU_READ_REG0, 5);
   link.write_array(RTU_UNIT2, sizeof(RTU_UNIT2));
   ASSERT_EQ(pipe.n_, 12u);
   EXPECT_EQ(pipe.buf_[6], 2);
@@ -191,14 +187,14 @@ TEST(ModbusTcpUartClient, PartIsJoinedEvenWhenTheNextWriteLooksLikeAFrame) {
 TEST(ModbusTcpUartClient, WriteThatIsNotAFrameIsDropped) {
   Pipe pipe;
   ClientLink link(&pipe);
-  uint8_t bad[sizeof(RTU)];
-  std::memcpy(bad, RTU, sizeof(RTU));
+  uint8_t bad[sizeof(RTU_READ_REG0)];
+  std::memcpy(bad, RTU_READ_REG0, sizeof(RTU_READ_REG0));
   bad[sizeof(bad) - 1] ^= 0xFF;
   link.write_array(bad, sizeof(bad));
   EXPECT_EQ(link.held(), 0u);
   EXPECT_EQ(pipe.n_, 0u);
   EXPECT_FALSE(link.pending());
-  link.write_array(RTU, sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
   EXPECT_EQ(pipe.n_, 12u);
 }
 
@@ -212,8 +208,7 @@ TEST(ModbusTcpUartClient, UnknownFunctionCodeIsFramedByItsCrc) {
   EXPECT_EQ(pipe.n_, 0u);
   link.write_array(custom + 3, 3);
   const uint8_t want[] = {0x00, 0x01, 0, 0, 0, 4, 1, 0x41, 0xAA, 0xBB};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
 }
 
 TEST(ModbusTcpUartClient, FrameInTwoPiecesTakesTheStrayZerosBehindIt) {
@@ -229,8 +224,7 @@ TEST(ModbusTcpUartClient, FrameInTwoPiecesTakesTheStrayZerosBehindIt) {
   // Both 0x00 keep the CRC at 0, so they end the frame: the PDU carries both CRC bytes, and no byte stays held.
   // MBAP header: transaction 1, protocol 0, length 7 for unit 2 and the 6 PDU bytes 49 02 AA BB D4 8F.
   const uint8_t want[] = {0x00, 0x01, 0, 0, 0, 7, 2, 0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
   EXPECT_EQ(link.held(), 0u);
 }
 
@@ -238,8 +232,8 @@ TEST(ModbusTcpUartClient, NoRoomWhileAWholeFrameWaitsForTheTransport) {
   Pipe pipe;
   pipe.room_ = 0;
   ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
-  EXPECT_EQ(link.held(), sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
+  EXPECT_EQ(link.held(), sizeof(RTU_READ_REG0));
   EXPECT_EQ(link.available_for_write(), 0u);
   pipe.room_ = 1024;
   link.loop();
@@ -250,13 +244,13 @@ TEST(ModbusTcpUartClient, NoRoomWhileAWholeFrameWaitsForTheTransport) {
 TEST(ModbusTcpUartClient, LateReplyToTheOldRequestIsDroppedWhileTheNextWaitsForRoom) {
   Pipe pipe;
   ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
   ASSERT_TRUE(link.pending());
   ASSERT_EQ(link.txn(), 1);
 
   pipe.room_ = 0;
-  link.write_array(RTU, sizeof(RTU));
-  ASSERT_EQ(link.held(), sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
+  ASSERT_EQ(link.held(), sizeof(RTU_READ_REG0));
 
   link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
   EXPECT_EQ(link.available(), 0u);
@@ -267,7 +261,7 @@ TEST(ModbusTcpUartClient, AResponseTheReaderHasStartedIsReadWholeAfterADisconnec
   // No hub: the reader takes 3 of the 7 response bytes, then the link drops.
   Pipe pipe;
   ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
   link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
   uint8_t taken[16];
   ASSERT_TRUE(link.read_array(taken, 3));
@@ -283,7 +277,7 @@ TEST(ModbusTcpUartClient, AResponseTheReaderHasStartedIsReadWholeAfterADisconnec
 TEST(ModbusTcpUartClient, AResponseTheReaderHasNotStartedIsDroppedAfterADisconnect) {
   Pipe pipe;
   ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
   link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
   ASSERT_EQ(link.available(), sizeof(RESPONSE_PDU) + 3);
   pipe.set_up(false);
@@ -295,16 +289,16 @@ TEST(ModbusTcpUartClient, AnEmptyWriteKeepsTheFrameThatWaitsForRoom) {
   Pipe pipe;
   pipe.room_ = 0;
   ClientLink link(&pipe);
-  link.preload(RTU, sizeof(RTU));
-  link.write_array(RTU, 0);
-  EXPECT_EQ(link.held(), sizeof(RTU));
+  link.preload(RTU_READ_REG0, sizeof(RTU_READ_REG0));
+  link.write_array(RTU_READ_REG0, 0);
+  EXPECT_EQ(link.held(), sizeof(RTU_READ_REG0));
 }
 
 TEST(ModbusTcpUartClient, AResponseForAnotherFunctionIsDropped) {
   // The request reads holding registers (0x03).
   Pipe pipe;
   ClientLink link(&pipe);
-  link.write_array(RTU, sizeof(RTU));
+  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
 
   const uint8_t input_registers[] = {0x04, 0x02, 0x12, 0x34};
   link.push(1, 1, input_registers, sizeof(input_registers));

@@ -10,6 +10,12 @@ namespace {
 
 const uint8_t PDU[] = {0x03, 0x00, 0x00, 0x00, 0x01};
 const uint8_t PDU_REG1[] = {0x03, 0x00, 0x01, 0x00, 0x01};
+// PDU_REG1 as an RTU frame for unit 1.
+const uint8_t RTU_READ_REG1[] = {0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA};
+// A server for unit 1 is on the hub.
+constexpr uint8_t SERVED_UNITS[] = {1};
+// An MBAP header with length 0x0100, over 254.
+const uint8_t BAD_LENGTH_HEADER[] = {0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03};
 
 TEST(ModbusTcpUartServer, UnansweredRequestIsReplacedWhenOverdue) {
   Pipe pipe;
@@ -37,8 +43,7 @@ TEST(ModbusTcpUartServer, RequestWithNoReplyIsLoggedWhenReplaced) {
   Pipe pipe;
   ServerLink link(&pipe);
   link.push(7, 1, PDU, sizeof(PDU));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   // The hub never answers, not even in part.
   EXPECT_EQ(link.held(), 0);
   link.expire();
@@ -87,16 +92,14 @@ TEST(ModbusTcpUartServer, ARequestTheReaderHasStartedIsReadWholeBeforeItIsReplac
   // The reader gets the other 5 bytes of request 7, not request 1 behind its first 3 bytes.
   ASSERT_EQ(link.available(), 5u);
   ASSERT_TRUE(link.read_array(taken + 3, 5));
-  const uint8_t request_7[] = {0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A};
-  EXPECT_EQ(std::memcmp(taken, request_7, sizeof(request_7)), 0);
+  EXPECT_EQ(std::memcmp(taken, RTU_READ_REG0, sizeof(RTU_READ_REG0)), 0);
 
   // Then request 1 replaces it and comes whole.
   link.deliver();
   EXPECT_EQ(link.txn(), 1);
   ASSERT_EQ(link.available(), 8u);
   ASSERT_TRUE(link.read_array(taken, 8));
-  const uint8_t request_1[] = {0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA};
-  EXPECT_EQ(std::memcmp(taken, request_1, sizeof(request_1)), 0);
+  EXPECT_EQ(std::memcmp(taken, RTU_READ_REG1, sizeof(RTU_READ_REG1)), 0);
 }
 
 TEST(ModbusTcpUartServer, PipelinedRequestsAreAnsweredInOrder) {
@@ -119,8 +122,7 @@ TEST(ModbusTcpUartServer, PipelinedRequestsAreAnsweredInOrder) {
 
   const uint8_t want[] = {0x0B, 0x01, 0, 0, 0, 5, 1, 0x03, 0x02, 0x12, 0x34,
                           0x0B, 0x02, 0, 0, 0, 5, 1, 0x03, 0x02, 0xBE, 0xEF};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
 }
 
 // How the turn passes between a request and the hub's late reply.
@@ -134,8 +136,7 @@ TEST_P(ModbusTcpUartLateReply, ReplyAfterTheTurnChangedIsDropped) {
   ServerLink link(&pipe);
   pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
   link.loop();
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
 
   // Before the hub answers, the client reconnects or another connection gets the turn.
   if (GetParam() == TurnChange::TURN_CHANGE_RECONNECT) {
@@ -157,11 +158,10 @@ TEST_P(ModbusTcpUartLateReply, ReplyAfterTheTurnChangedIsDropped) {
 
   link.loop();
   ASSERT_EQ(link.available(), sizeof(PDU) + 3);
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.answer({0x01, 0x03, 0x02, 0xBE, 0xEF});
   const uint8_t want[] = {0x00, 0x01, 0, 0, 0, 5, 1, 0x03, 0x02, 0xBE, 0xEF};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
 }
 
 INSTANTIATE_TEST_SUITE_P(TurnChanges, ModbusTcpUartLateReply,
@@ -179,8 +179,7 @@ TEST_P(ModbusTcpUartHold, ARequestHoldsTheTurnUntilItsReplyOrItsTimeout) {
   pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
   link.loop();
   EXPECT_TRUE(pipe.held());
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.loop();
   EXPECT_TRUE(pipe.held());
   if (GetParam() == HoldEnd::HOLD_END_REPLY) {
@@ -212,8 +211,7 @@ TEST(ModbusTcpUartServer, ABroadcastHoldsTheTurnUntilTheHubReadsIt) {
   EXPECT_FALSE(link.pending());
   link.loop();
   EXPECT_TRUE(pipe.held());
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.loop();
   EXPECT_FALSE(pipe.held());
 }
@@ -248,8 +246,7 @@ TEST(ModbusTcpUartServer, ARequestTheReaderHasStartedIsReadWholeAfterTheConnecti
   // The reader gets the other 5 bytes of request 7, not request 1 behind its first 3 bytes.
   ASSERT_EQ(link.available(), 5u);
   ASSERT_TRUE(link.read_array(taken + 3, 5));
-  const uint8_t request_7[] = {0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A};
-  EXPECT_EQ(std::memcmp(taken, request_7, sizeof(request_7)), 0);
+  EXPECT_EQ(std::memcmp(taken, RTU_READ_REG0, sizeof(RTU_READ_REG0)), 0);
 
   // The reply to 7 is dropped, then request 1 comes whole.
   link.answer({0x01, 0x03, 0x02, 0x12, 0x34});
@@ -257,8 +254,7 @@ TEST(ModbusTcpUartServer, ARequestTheReaderHasStartedIsReadWholeAfterTheConnecti
   link.loop();
   ASSERT_EQ(link.available(), 8u);
   ASSERT_TRUE(link.read_array(taken, 8));
-  const uint8_t request_1[] = {0x01, 0x03, 0x00, 0x01, 0x00, 0x01, 0xD5, 0xCA};
-  EXPECT_EQ(std::memcmp(taken, request_1, sizeof(request_1)), 0);
+  EXPECT_EQ(std::memcmp(taken, RTU_READ_REG1, sizeof(RTU_READ_REG1)), 0);
 }
 
 TEST(ModbusTcpUartServer, RequestTheHubHasNotReadIsForgottenWhenTheConnectionCloses) {
@@ -285,8 +281,7 @@ TEST(ModbusTcpUartServer, AReplyHeldWhenTheConnectionClosesDoesNotHoldUpTheNextC
   ServerLink link(&pipe);
   pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
   link.loop();
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
 
   // The socket has no room, so the hub's reply to 7 waits in the link.
   pipe.room_ = 0;
@@ -308,8 +303,7 @@ TEST(ModbusTcpUartServer, OnlyAFrameFromTheRequestUnitAndFunctionIsTheReply) {
   Pipe pipe;
   ServerLink link(&pipe);
   link.push(0x0C02, 4, PDU_REG1, sizeof(PDU_REG1));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   // A late reply from unit 3, then a frame from unit 4 with another function.
   link.answer({0x03, 0x03, 0x02, 0x12, 0x34});
   link.answer({0x04, 0x06, 0x00, 0x01, 0x00, 0x55});
@@ -318,16 +312,14 @@ TEST(ModbusTcpUartServer, OnlyAFrameFromTheRequestUnitAndFunctionIsTheReply) {
   // An exception reply keeps the function with its top bit set.
   link.answer({0x04, 0x83, 0x02});
   const uint8_t want[] = {0x0C, 0x02, 0, 0, 0, 3, 4, 0x83, 0x02};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
 }
 
 TEST(ModbusTcpUartServer, ABadFrameFromAnotherUnitDoesNotEndTheRequest) {
   Pipe pipe;
   ServerLink link(&pipe);
   link.push(0x0C02, 4, PDU_REG1, sizeof(PDU_REG1));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.loop();
   ASSERT_TRUE(pipe.held());
   // A late reply from unit 3 whose CRC does not check.
@@ -337,8 +329,7 @@ TEST(ModbusTcpUartServer, ABadFrameFromAnotherUnitDoesNotEndTheRequest) {
   EXPECT_TRUE(pipe.held());
   link.answer({0x04, 0x03, 0x02, 0x12, 0x34});
   const uint8_t want[] = {0x0C, 0x02, 0, 0, 0, 5, 4, 0x03, 0x02, 0x12, 0x34};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
 }
 
 // 01 03 02 12 34 B5 33, the reply to a one-register read.
@@ -348,8 +339,7 @@ TEST(ModbusTcpUartServer, ReplyWhileTheNewRequestIsBufferedIsDropped) {
   Pipe pipe;
   ServerLink link(&pipe);
   link.push(7, 1, PDU, sizeof(PDU));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.expire();
   link.push(8, 1, PDU, sizeof(PDU));
   ASSERT_GT(link.available(), 0u);
@@ -361,11 +351,10 @@ TEST(ModbusTcpUartServer, ReplyWhileTheNewRequestIsBufferedIsDropped) {
   EXPECT_EQ(link.txn(), 8);
   EXPECT_EQ(link.held(), 0);
 
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.write_array(REPLY_1234, sizeof(REPLY_1234));
   const uint8_t want[] = {0x00, 0x08, 0, 0, 0, 5, 1, 0x03, 0x02, 0x12, 0x34};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
   EXPECT_FALSE(link.pending());
 }
 
@@ -373,16 +362,14 @@ TEST(ModbusTcpUartServer, PiecesOfAReplyAreJoined) {
   Pipe pipe;
   ServerLink link(&pipe);
   link.push(7, 1, PDU, sizeof(PDU));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
 
   link.write_array(REPLY_1234, 4);
   EXPECT_EQ(pipe.n_, 0u);
   EXPECT_TRUE(link.pending());
   link.write_array(REPLY_1234 + 4, sizeof(REPLY_1234) - 4);
   const uint8_t want[] = {0x00, 0x07, 0, 0, 0, 5, 1, 0x03, 0x02, 0x12, 0x34};
-  ASSERT_EQ(pipe.n_, sizeof(want));
-  EXPECT_EQ(std::memcmp(pipe.buf_, want, sizeof(want)), 0);
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(want));
   EXPECT_FALSE(link.pending());
 }
 
@@ -392,8 +379,7 @@ TEST(ModbusTcpUartServer, LongReplyFromAWriterThatKeepsToTheRoom) {
   ServerLink link(&pipe);
   const uint8_t read_125[] = {0x03, 0x00, 0x00, 0x00, 125};
   link.push(9, 1, read_125, sizeof(read_125));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
 
   uint8_t reply[255] = {0x01, 0x03, 250};
   for (size_t i = 3; i < 253; i++) {
@@ -416,8 +402,7 @@ TEST(ModbusTcpUartServer, ReplyUsesTheRequestTransaction) {
   Pipe pipe;
   ServerLink link(&pipe);
   link.push(0x1234, 1, PDU, sizeof(PDU));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.write_array(REPLY_1234, sizeof(REPLY_1234));
   ASSERT_GE(pipe.n_, 7u);
   EXPECT_EQ(pipe.buf_[0], 0x12);
@@ -430,8 +415,7 @@ TEST(ModbusTcpUartServer, BroadcastIsNotAnswered) {
   Pipe pipe;
   ServerLink link(&pipe);
   link.push(5, 0, PDU, sizeof(PDU));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.write_array(REPLY_1234, sizeof(REPLY_1234));
   EXPECT_EQ(pipe.n_, 0u);
   EXPECT_FALSE(link.pending());
@@ -441,8 +425,7 @@ TEST(ModbusTcpUartServer, ARequestAfterABroadcastWaitsForTheTurnaroundDelay) {
   Pipe pipe;
   ServerLink link(&pipe);
   link.push(5, 0, PDU, sizeof(PDU));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   // A bridge would still be collecting the broadcast and send both as one frame.
   link.push(6, 1, PDU_REG1, sizeof(PDU_REG1));
   EXPECT_EQ(link.available(), 0u);
@@ -458,8 +441,7 @@ TEST(ModbusTcpUartServer, ARequestAfterABroadcastAlsoWaitsForTheBridgedLine) {
   ServerLink link(&pipe);
   link.set_broadcast_wait(BROADCAST_TURNAROUND_MS + 1000);
   link.push(5, 0, PDU, sizeof(PDU));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   // 1000 ms on: the bridge is still sending the broadcast.
   link.push(6, 1, PDU_REG1, sizeof(PDU_REG1));
   link.expire();
@@ -479,8 +461,7 @@ TEST(ModbusTcpUartServer, ARequestAfterABroadcastReadLateWaitsFromTheRead) {
   link.push(5, 0, PDU, sizeof(PDU));
   // The hub reads the broadcast only after the turnaround delay; a bridge sends it on from then.
   link.age(BROADCAST_TURNAROUND_MS);
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   link.push(6, 1, PDU_REG1, sizeof(PDU_REG1));
   EXPECT_EQ(link.available(), 0u);
   EXPECT_FALSE(link.pending());
@@ -491,15 +472,13 @@ TEST(ModbusTcpUartServer, ARequestAfterABroadcastReadLateWaitsFromTheRead) {
 }
 
 TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersGetsAGatewayException) {
-  static const uint8_t UNITS[] = {1};
   const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x55};
   Pipe pipe;
   ServerLink link(&pipe);
-  link.set_units(UNITS, sizeof(UNITS));
+  link.set_units(SERVED_UNITS, sizeof(SERVED_UNITS));
   // A broadcast still reaches the hub.
   link.push(3, 0, write, sizeof(write));
-  uint8_t taken[16];
-  ASSERT_TRUE(link.read_array(taken, link.available()));
+  ASSERT_TRUE(link.hub_reads());
   EXPECT_FALSE(link.drop_logged());
   EXPECT_EQ(pipe.n_, 0u);
   link.expire();
@@ -509,19 +488,17 @@ TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersGetsAGatewayException) {
   EXPECT_TRUE(link.drop_logged());
   // Transaction 4, protocol 0, length 3, unit 5, then function 0x03 | 0x80 and exception 0x0B.
   const uint8_t exception[] = {0x00, 0x04, 0x00, 0x00, 0x00, 0x03, 0x05, 0x83, 0x0B};
-  ASSERT_EQ(pipe.n_, sizeof(exception));
-  EXPECT_TRUE(std::equal(exception, exception + sizeof(exception), pipe.buf_));
+  EXPECT_THAT(pipe.sent(), ::testing::ElementsAreArray(exception));
   link.push(5, 1, write, sizeof(write));
   EXPECT_EQ(link.txn(), 5);
   EXPECT_EQ(link.available(), sizeof(write) + 3);
 }
 
 TEST(ModbusTcpUartServer, AGatewayExceptionThatFailsToSendIsLoggedAsAFault) {
-  static const uint8_t UNITS[] = {1};
   Pipe pipe;
   pipe.flushed_ = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
   ServerLink link(&pipe);
-  link.set_units(UNITS, sizeof(UNITS));
+  link.set_units(SERVED_UNITS, sizeof(SERVED_UNITS));
   link.push(4, 5, PDU, sizeof(PDU));
   EXPECT_EQ(link.available(), 0u);
   EXPECT_FALSE(link.pending());
@@ -530,12 +507,11 @@ TEST(ModbusTcpUartServer, AGatewayExceptionThatFailsToSendIsLoggedAsAFault) {
 }
 
 TEST(ModbusTcpUartServer, RequestsBehindAGatewayExceptionThatFailsToSendAreDropped) {
-  static const uint8_t UNITS[] = {1};
   const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x55};
   Pipe pipe;
   pipe.flushed_ = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
   ServerLink link(&pipe);
-  link.set_units(UNITS, sizeof(UNITS));
+  link.set_units(SERVED_UNITS, sizeof(SERVED_UNITS));
   // A write to a served unit comes behind the request on the same, now closed, connection.
   pipe.feed_mbap(4, 5, PDU, sizeof(PDU));
   pipe.feed_mbap(5, 1, write, sizeof(write));
@@ -546,11 +522,10 @@ TEST(ModbusTcpUartServer, RequestsBehindAGatewayExceptionThatFailsToSendAreDropp
 }
 
 TEST(ModbusTcpUartServer, ARequestWaitsForRoomForItsGatewayException) {
-  static const uint8_t UNITS[] = {1};
   Pipe pipe;
   pipe.room_ = 0;
   ServerLink link(&pipe);
-  link.set_units(UNITS, sizeof(UNITS));
+  link.set_units(SERVED_UNITS, sizeof(SERVED_UNITS));
   link.push(4, 5, PDU, sizeof(PDU));
   EXPECT_EQ(pipe.n_, 0u);
   EXPECT_NE(pipe.available(), 0u);
@@ -566,10 +541,9 @@ TEST(ModbusTcpUartServer, ARequestWaitsForRoomForItsGatewayException) {
 }
 
 TEST(ModbusTcpUartServer, ARequestWhoseGatewayExceptionNeverFitsIsDropped) {
-  static const uint8_t UNITS[] = {1};
   Pipe pipe;
   ServerLink link(&pipe);
-  link.set_units(UNITS, sizeof(UNITS));
+  link.set_units(SERVED_UNITS, sizeof(SERVED_UNITS));
   // Long after the last request, the client stops reading its replies.
   link.age(EXCEPTION_ROOM_WAIT_MS);
   link.push(3, 5, PDU, sizeof(PDU));
@@ -592,14 +566,11 @@ TEST(ModbusTcpUartServer, ARequestWhoseGatewayExceptionNeverFitsIsDropped) {
 TEST(ModbusTcpUartServer, ExpectedDropDoesNotHideAFault) {
   Pipe pipe;
   ServerLink link(&pipe);
-  static const uint8_t UNITS[] = {1};
-  link.set_units(UNITS, sizeof(UNITS));
+  link.set_units(SERVED_UNITS, sizeof(SERVED_UNITS));
   link.push(4, 5, PDU, sizeof(PDU));
   ASSERT_TRUE(link.drop_logged());
   ASSERT_FALSE(link.fault_logged());
-  // Length 0x0100 is over 254.
-  const uint8_t bad[] = {0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03};
-  pipe.feed(bad, sizeof(bad));
+  pipe.feed(BAD_LENGTH_HEADER, sizeof(BAD_LENGTH_HEADER));
   link.loop();
   EXPECT_TRUE(link.fault_logged());
 }
@@ -619,9 +590,8 @@ TEST(ModbusTcpUartServer, BadProtocolIdSkipsOnlyThatFrame) {
 TEST(ModbusTcpUartServer, BadLengthDropsTheConnection) {
   Pipe pipe;
   ServerLink link(&pipe);
-  // Length 0x0100 is over 254, so nothing says where the frame ends.
-  const uint8_t bad[] = {0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03};
-  pipe.feed(bad, sizeof(bad));
+  // Nothing says where the frame ends.
+  pipe.feed(BAD_LENGTH_HEADER, sizeof(BAD_LENGTH_HEADER));
   pipe.feed_mbap(7, 1, PDU, sizeof(PDU));
   link.loop();
   // The bytes read with the bad header go with the closed connection.

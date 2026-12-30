@@ -2,7 +2,6 @@
 #include <csignal>
 #include <memory>
 #include <thread>
-#include <vector>
 
 #include "common.h"
 #include "esphome/core/wake.h"
@@ -73,10 +72,15 @@ class ModbusTcpUartSharedPort : public ::testing::Test {
       this->link_.loop();
     }
   }
-  static void ask(int fd, uint16_t txn) {
+  static void ask(int fd, uint16_t txn, uint8_t unit = 1) {
     uint8_t frame[16];
-    const size_t n = write_mbap(frame, txn, 1, PDU, sizeof(PDU));
+    const size_t n = write_mbap(frame, txn, unit, PDU, sizeof(PDU));
     ASSERT_EQ(::write(fd, frame, n), static_cast<ssize_t>(n));
+  }
+  // A request that the next pass finds in the socket.
+  static void ask_and_settle(int fd, uint16_t txn) {
+    ask(fd, txn);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
   // The hub takes the request waiting in the link, if any.
   bool hub_takes() {
@@ -117,8 +121,7 @@ TEST_P(ModbusTcpUartSecondRequest, AReplyLaterThanTheTurnTimeoutReachesItsClient
   ASSERT_TRUE(this->hub_takes());
   this->at(1500);
   this->passes(1);
-  ask(second, 2);
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  ask_and_settle(second, 2);
   this->passes(3);
   // The second request waits for the reply to the first.
   EXPECT_EQ(this->link_.available(), 0u);
@@ -138,8 +141,7 @@ TEST_F(ModbusTcpUartSharedPort, AnUnansweredRequestReleasesTheTurnAfterTheReplyT
   ask(this->a_, 1);
   this->passes(3);
   ASSERT_TRUE(this->hub_takes());
-  ask(this->b_, 2);
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  ask_and_settle(this->b_, 2);
   this->at(1500);
   this->passes(3);
   EXPECT_EQ(this->link_.available(), 0u);
@@ -171,13 +173,10 @@ TEST_F(ModbusTcpUartSharedPort, ARequestBehindABroadcastOutlastsASlowLoop) {
 }
 
 TEST_F(ModbusTcpUartSharedPort, ABroadcastTheHubHasNotReadKeepsItsTurn) {
-  uint8_t frame[16];
-  const size_t n = write_mbap(frame, 1, 0, PDU, sizeof(PDU));
-  ASSERT_EQ(::write(this->a_, frame, n), static_cast<ssize_t>(n));
+  ask(this->a_, 1, 0);
   this->passes(1);
   ASSERT_EQ(this->link_.available(), sizeof(PDU) + 3);
-  ask(this->b_, 2);
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  ask_and_settle(this->b_, 2);
   // The hub reads nothing for a few passes. The broadcast stays, and B waits.
   this->passes(3);
   uint8_t taken[16];
@@ -197,8 +196,7 @@ TEST_F(ModbusTcpUartSharedPort, AFirstRequestThatStopsHalfwayPassesTheTurnOn) {
   write_mbap(frame, 1, 1, PDU, sizeof(PDU));
   ASSERT_EQ(::write(this->a_, frame, 3), 3);
   this->passes(3);
-  ask(this->b_, 2);
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  ask_and_settle(this->b_, 2);
 
   // A sends nothing more. After the turn timeout B gets the turn.
   this->at(1150);
