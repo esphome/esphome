@@ -533,7 +533,14 @@ bool WiFiComponent::needs_full_scan_results_() const {
 
 const char *WiFiComponent::scan_driver_filter_() const {
   // Filtering keeps the WiFi library from holding a record of every AP in range during the scan
-  if (this->sta_.size() != 1 || this->needs_full_scan_results_())
+  // The driver takes one SSID: that of the current network while roaming, else that of the only network
+  const WiFiAP *network = nullptr;
+  if (this->is_roaming_scan_active()) {
+    network = this->get_selected_sta_();
+  } else if (this->sta_.size() == 1) {
+    network = &this->sta_[0];
+  }
+  if (network == nullptr || this->needs_full_scan_results_())
     return nullptr;
 #if defined(USE_WIFI_AP) && (defined(USE_CAPTIVE_PORTAL) || defined(USE_HOST))  // host: unit tests
   // The portal is about to open on the fallback AP and can then list the networks of this scan
@@ -542,7 +549,7 @@ const char *WiFiComponent::scan_driver_filter_() const {
     return nullptr;
   }
 #endif
-  const CompactString &ssid = this->sta_[0].ssid_;
+  const CompactString &ssid = network->ssid_;
   // The ESP8266 SDK copies the SSID into 32 bytes without checking its length
   if (ssid.empty() || ssid.size() >= SSID_BUFFER_SIZE)
     return nullptr;
@@ -1637,6 +1644,12 @@ void WiFiComponent::disable() {
 void WiFiComponent::start_scanning() {
   this->action_started_ = millis();
   ESP_LOGD(TAG, "Starting scan");
+  // A connect scan replaces a roaming scan, which only looks for the current network
+  if (this->is_roaming_scan_active())
+    this->roaming_state_ = RoamingState::IDLE;
+  // The retry logic would take the networks missing from its results for hidden ones
+  if (this->is_scan_driver_filtered_() && this->sta_.size() > 1)
+    this->release_scan_results_();
   this->scan_retry_slot_ = 1;
   if (this->wifi_scan_start_(this->passive_scan_)) {
     this->scan_retry_slot_ = 0;
@@ -1809,8 +1822,9 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
     return;
   this->scan_done_ = false;
   if ((this->portal_needs_scan_ && this->scan_result_.empty()) ||
-      (this->is_scan_driver_filtered_() && this->needs_full_scan_results_())) {
-    // The AP cut the scan off, or the portal or provisioning started meanwhile and needs the other networks to list
+      (this->is_scan_driver_filtered_() && (this->sta_.size() > 1 || this->needs_full_scan_results_()))) {
+    // Left over from a roaming scan, cut off by the AP, or the portal or provisioning started meanwhile: the other
+    // networks are missing
     this->start_scanning();
     return;
   }
