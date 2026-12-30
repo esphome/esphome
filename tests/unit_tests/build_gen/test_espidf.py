@@ -6,12 +6,15 @@ import json
 import logging
 import os
 from pathlib import Path
+import shutil
+import subprocess
 from unittest.mock import Mock, patch
 
 import pytest
 
 from esphome.build_helpers import pch
 from esphome.components.esp32 import (
+    ESP_IDF_FRAMEWORK_VERSION_LOOKUP,
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
@@ -1081,3 +1084,55 @@ def test_idf_macro_mismatch_detected(tmp_path: Path) -> None:
         "include(${sdkconfig_cmake})", "include(${sdkconfig_cmake} NEW_ARG)"
     )
     assert idf_macro_matches(_write_idf_build_cmake(tmp_path, changed)) is False
+
+
+@pytest.mark.parametrize(
+    ("version", "severity"),
+    [
+        (ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"], "FATAL_ERROR"),
+        (cv.Version(5, 5, 6), "WARNING"),
+    ],
+)
+def test_lwip_tx_pbuf_fix_fails_only_on_the_pinned_idf(
+    version: cv.Version, severity: str
+) -> None:
+    """A tcp_out.c that no longer matches fails the build on the pinned IDF, so CI catches it at the bump."""
+    from esphome.build_gen.espidf import _lwip_tx_pbuf_fix
+
+    with patch("esphome.build_gen.espidf.idf_version", return_value=version):
+        content = _lwip_tx_pbuf_fix()
+    assert f'message({severity} "ESPHome: lwIP tcp_out.c does not match' in content
+    assert "@" not in content.replace("@SEVERITY@", "")
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="needs cmake")
+def test_lwip_tx_pbuf_fix_cmake_replaces_like_python(tmp_path: Path) -> None:
+    """The bracket-quoted CMake replacement gives the same text as a plain replace, and the result reads as fixed."""
+    from esphome.build_gen.espidf import (
+        _LWIP_TX_PBUF_FIX_STEP,
+        LWIP_TX_PBUF_FIX,
+        LWIP_TX_PBUF_FIX_MARKER,
+    )
+
+    source = "static int x; /* ${not_a_var} ; */\n" + "\n...\n".join(
+        old for old, _ in LWIP_TX_PBUF_FIX
+    )
+    expected = source
+    for old, new in LWIP_TX_PBUF_FIX:
+        expected = expected.replace(old, new)
+    (tmp_path / "in.c").write_text(source)
+    steps = "\n".join(
+        _LWIP_TX_PBUF_FIX_STEP.format(old=old, new=new) for old, new in LWIP_TX_PBUF_FIX
+    )
+    (tmp_path / "fix.cmake").write_text(
+        f'file(READ "{tmp_path}/in.c" esphome_tcp_out)\n'
+        "set(esphome_tcp_out_matched TRUE)\n"
+        f"{steps}\n"
+        'if(NOT esphome_tcp_out_matched)\n  message(FATAL_ERROR "no match")\nendif()\n'
+        f'file(WRITE "{tmp_path}/out.c" "${{esphome_tcp_out}}")\n'
+    )
+    subprocess.run(["cmake", "-P", str(tmp_path / "fix.cmake")], check=True)
+    out = (tmp_path / "out.c").read_text()
+    assert out == expected
+    assert LWIP_TX_PBUF_FIX_MARKER in out
+    assert all(old not in out for old, _ in LWIP_TX_PBUF_FIX)

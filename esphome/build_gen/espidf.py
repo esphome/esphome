@@ -9,6 +9,7 @@ import textwrap
 from esphome.build_helpers import pch
 from esphome.build_helpers.ccache import CCACHE_PCH_MIN_VERSION
 from esphome.components.esp32 import (
+    ESP_IDF_FRAMEWORK_VERSION_LOOKUP,
     KEY_SRC_CMAKE,
     get_esp32_variant,
     get_excluded_builtin_components,
@@ -93,6 +94,95 @@ if(lwip IN_LIST esphome_build_components AND NOT DEFINED ENV{{{LWIP_FULL_SOURCES
 @FILTERS@
     set_property(TARGET ${{esphome_lwip_lib}} PROPERTY SOURCES ${{esphome_lwip_srcs}})
 endif()"""
+
+
+# esp-lwip PR 104 (espressif/esp-idf#19706): with LWIP_NETIF_TX_SINGLE_PBUF every tcp_write() takes a full-MSS
+# pbuf, so a few bytes hold about 1.5 KB until acknowledged. Builds a patched copy of tcp_out.c in the build
+# directory that sizes the pbuf to the write, as lwIP does without the option. The shared IDF install is not touched.
+LWIP_TX_PBUF_FIX_MARKER = "(LWIP_NETIF_TX_SINGLE_PBUF && (pcb->unsent != NULL))"
+LWIP_TX_PBUF_FIX: tuple[tuple[str, str], ...] = (
+    (
+        """#if LWIP_NETIF_TX_SINGLE_PBUF
+  LWIP_UNUSED_ARG(max_length);
+  LWIP_UNUSED_ARG(pcb);
+  LWIP_UNUSED_ARG(apiflags);
+  LWIP_UNUSED_ARG(first_seg);
+  alloc = max_length;
+#else /* LWIP_NETIF_TX_SINGLE_PBUF */
+  if (length < max_length) {""",
+        "  if (length < max_length) {",
+    ),
+    (
+        """          pcb->unacked != NULL))) {
+      alloc = LWIP_MIN(max_length, LWIP_MEM_ALIGN_SIZE(TCP_OVERSIZE_CALC_LENGTH(length)));
+    }
+  }
+#endif /* LWIP_NETIF_TX_SINGLE_PBUF */""",
+        f"""          pcb->unacked != NULL)) ||
+        /* ESPHome: without phase 2 a write queued behind unsent data can only use this oversize */
+        {LWIP_TX_PBUF_FIX_MARKER}) {{
+      alloc = LWIP_MIN(max_length, LWIP_MEM_ALIGN_SIZE(TCP_OVERSIZE_CALC_LENGTH(length)));
+    }}
+  }}""",
+    ),
+)
+
+_LWIP_TX_PBUF_FIX_CMAKE = """\
+idf_build_get_property(esphome_build_components BUILD_COMPONENTS)
+if(lwip IN_LIST esphome_build_components)
+    idf_component_get_property(esphome_lwip_lib lwip COMPONENT_LIB)
+    get_target_property(esphome_lwip_srcs ${esphome_lwip_lib} SOURCES)
+    list(FILTER esphome_lwip_srcs INCLUDE REGEX "/core/tcp_out[.]c$")
+    if(esphome_lwip_srcs)
+        list(GET esphome_lwip_srcs 0 esphome_tcp_out_src)
+        # A changed source (an IDF update) reconfigures, so the copy is made again
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${esphome_tcp_out_src}")
+        file(READ "${esphome_tcp_out_src}" esphome_tcp_out)
+        string(FIND "${esphome_tcp_out}" [==[@MARKER@]==] esphome_tcp_out_fixed)
+        set(esphome_tcp_out_matched TRUE)
+@REPLACEMENTS@
+        if(esphome_tcp_out_fixed GREATER -1)
+            message(STATUS "ESPHome: lwIP tcp_out.c already sizes TX pbufs to the write")
+        elseif(esphome_tcp_out_matched)
+            set(esphome_tcp_out_copy "${CMAKE_BINARY_DIR}/esphome_lwip/tcp_out.c")
+            set(esphome_tcp_out_old "")
+            if(EXISTS "${esphome_tcp_out_copy}")
+                file(READ "${esphome_tcp_out_copy}" esphome_tcp_out_old)
+            endif()
+            if(NOT esphome_tcp_out_old STREQUAL esphome_tcp_out)
+                file(WRITE "${esphome_tcp_out_copy}" "${esphome_tcp_out}")
+            endif()
+            get_target_property(esphome_lwip_all_srcs ${esphome_lwip_lib} SOURCES)
+            list(REMOVE_ITEM esphome_lwip_all_srcs "${esphome_tcp_out_src}")
+            list(APPEND esphome_lwip_all_srcs "${esphome_tcp_out_copy}")
+            set_property(TARGET ${esphome_lwip_lib} PROPERTY SOURCES ${esphome_lwip_all_srcs})
+        else()
+            message(@SEVERITY@ "ESPHome: lwIP tcp_out.c does not match the TX pbuf size fix; "
+                "it is built unpatched and small TCP writes each hold a full-size buffer")
+        endif()
+    endif()
+endif()"""
+
+_LWIP_TX_PBUF_FIX_STEP = """\
+        string(FIND "${{esphome_tcp_out}}" [==[{old}]==] esphome_tcp_out_at)
+        if(esphome_tcp_out_at EQUAL -1)
+            set(esphome_tcp_out_matched FALSE)
+        else()
+            string(REPLACE [==[{old}]==] [==[{new}]==] esphome_tcp_out "${{esphome_tcp_out}}")
+        endif()"""
+
+
+def _lwip_tx_pbuf_fix() -> str:
+    """CMake that swaps lwIP's tcp_out.c for the patched copy; a mismatch fails the build on the pinned IDF."""
+    steps = "\n".join(
+        _LWIP_TX_PBUF_FIX_STEP.format(old=old, new=new) for old, new in LWIP_TX_PBUF_FIX
+    )
+    pinned = idf_version() == ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"]
+    return (
+        _LWIP_TX_PBUF_FIX_CMAKE.replace("@MARKER@", LWIP_TX_PBUF_FIX_MARKER)
+        .replace("@REPLACEMENTS@", steps)
+        .replace("@SEVERITY@", "FATAL_ERROR" if pinned else "WARNING")
+    )
 
 
 def lwip_empty_source_gate(option: str, regex: str) -> str:
@@ -426,6 +516,8 @@ project({CORE.name})
 {ldgen_override_check}
 
 {_lwip_empty_sources_filter()}
+
+{_lwip_tx_pbuf_fix()}
 
 # Emit per-memory-type JSON size data for ESPHome to read post-build.
 # json2 stays small; raw dumps every symbol (~2s on a large map) and
