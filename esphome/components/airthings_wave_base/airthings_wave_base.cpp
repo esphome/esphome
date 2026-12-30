@@ -86,7 +86,7 @@ void AirthingsWaveBase::update() {
     if (!this->parent()->enabled) {
       ESP_LOGW(TAG, "Reconnecting to device");
       this->parent()->set_enabled(true);
-      this->parent()->connect();
+      this->parent()->request_connect();
     } else {
       ESP_LOGW(TAG, "Connection in progress");
     }

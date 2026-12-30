@@ -66,12 +66,12 @@ _STATE_AUTOMATIONS = (
     automation.GroupedAutomation(
         CONF_ON_OPEN,
         lambda valve: valve.is_fully_open(),
-        automation.CHANGE_TRIGGER.entered,
+        automation.ENTERED,
     ),
     automation.GroupedAutomation(
         CONF_ON_CLOSED,
         lambda valve: valve.is_fully_closed(),
-        automation.CHANGE_TRIGGER.entered,
+        automation.ENTERED,
     ),
 )
 

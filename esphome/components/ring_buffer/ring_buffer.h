@@ -4,6 +4,7 @@
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/ringbuf.h>
+#include <freertos/task.h>
 
 #include <cinttypes>
 #include <memory>
@@ -66,8 +67,8 @@ class RingBuffer {
    *
    * The provided data is written to the ring buffer. If not enough space is available,
    * the function will wait up to `ticks_to_wait` FreeRTOS ticks before writing as much as possible.
-   * With partial writes enabled, a block larger than the capacity is handled as one of the capacity: it waits
-   * until the whole capacity is free or the wait runs out, then writes what fits.
+   * Partial writes go in chunks of whole frames (see create()), all within the one wait; once it runs out, what fits
+   * is written.
    *
    * @param data Pointer to data for writing
    * @param len Number of bytes to write
@@ -109,7 +110,20 @@ class RingBuffer {
     INTERNAL_FIRST,  // Internal RAM preferred, fall back to external
   };
 
-  static std::unique_ptr<RingBuffer> create(size_t len, MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
+  /// Largest single send, as ESP-IDF copies it with interrupts off; a whole number of 1 to 4, 6 and 8-byte frames
+  static constexpr size_t MAX_SEND_CHUNK = 3840;
+
+  uint8_t get_write_alignment() const { return this->write_alignment_; }
+
+  /**
+   * @brief Creates a ring buffer.
+   *
+   * @param len Capacity in bytes
+   * @param write_alignment Frame size in bytes that partial writes keep whole (1 for any byte)
+   * @param preference Which RAM to allocate the storage from first
+   */
+  static std::unique_ptr<RingBuffer> create(size_t len, uint8_t write_alignment = 1,
+                                            MemoryPreference preference = MemoryPreference::EXTERNAL_FIRST);
 
  protected:
   /// @brief Discards data from the ring buffer.
@@ -120,9 +134,11 @@ class RingBuffer {
   // xRingbufferCreateStatic() returns the static structure itself as the handle
   RingbufHandle_t handle_() const { return const_cast<StaticRingbuffer_t *>(&this->structure_); }
 
+  size_t capacity_() const { return xRingbufferGetMaxItemSize(this->handle_()); }
+
   StaticRingbuffer_t structure_;
   uint8_t *storage_{nullptr};
-  size_t size_{0};
+  uint8_t write_alignment_{1};
 };
 
 }  // namespace esphome::ring_buffer

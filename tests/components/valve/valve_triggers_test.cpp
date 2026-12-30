@@ -1,7 +1,6 @@
 #include <gtest/gtest.h>
 
 #include "esphome/components/valve/valve.h"
-#include "esphome/core/automation.h"
 
 namespace esphome::valve::testing {
 
@@ -22,6 +21,13 @@ class TestValve final : public Valve {
   void control(const ValveCall & /*call*/) override {}
 };
 
+// The edge test codegen emits for each end
+static bool entered(bool &last, bool now) {
+  const bool was = last;
+  last = now;
+  return now && !was;
+}
+
 // Each end runs once per arrival, not on every publish while the valve stays there.
 TEST(ValveTriggersTest, EachEndRunsOncePerArrival) {
   TestValve valve;
@@ -30,9 +36,9 @@ TEST(ValveTriggersTest, EachEndRunsOncePerArrival) {
   bool open_last = false;
   bool closed_last = false;
   valve.add_on_state_callback([&]() {
-    if (internal::change_trigger::entered(open_last, valve.is_fully_open()))
+    if (entered(open_last, valve.is_fully_open()))
       ++opened;
-    if (internal::change_trigger::entered(closed_last, valve.is_fully_closed()))
+    if (entered(closed_last, valve.is_fully_closed()))
       ++closed;
   });
 

@@ -1,0 +1,14 @@
+esphome:
+  name: test
+  suspend_loop: true
+
+esp32:
+  board: esp32dev
+
+api:
+
+modem:
+  rx_pin: GPIO26
+  tx_pin: GPIO27
+  model: SIM7600
+  apn: orange
