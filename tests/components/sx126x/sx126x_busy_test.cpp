@@ -497,7 +497,7 @@ TEST(SX126xBusy, ColdSleepIsWokenByAModeCommandAndWarmSleepRetainsIt) {
   EXPECT_EQ(hw.radio.transmit_packet(hw.packet), SX126xError::SX126X_ERROR_NONE);
 }
 
-// Runs the scheduler for ms milliseconds of real time, as the main loop would
+// Runs the scheduler for ms milliseconds, as the main loop would
 static void run_scheduler(uint32_t ms) {
   const uint32_t start = millis();
   while (millis() - start < ms) {

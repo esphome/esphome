@@ -1,0 +1,12 @@
+esphome:
+  name: test
+  suspend_loop: true
+
+esp32:
+  board: esp32dev
+
+wifi:
+  ssid: SomeNetwork
+  password: SomePassword
+
+api:
