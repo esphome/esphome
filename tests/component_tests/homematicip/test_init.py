@@ -243,13 +243,18 @@ _ENTITY = [{"platform": "homematicip", "homematicip_device_id": ID("light")}]
 @pytest.mark.parametrize(
     ("switches", "lights", "expectation"),
     [
-        (_ENTITY, [], contextlib.nullcontext()),
+        ([{**_ENTITY[0], "type": "relay"}], [], contextlib.nullcontext()),
         ([], _ENTITY, contextlib.nullcontext()),
-        ([], [], pytest.raises(cv.Invalid, match="needs a switch or light")),
+        ([], [], pytest.raises(cv.Invalid, match="needs a relay switch or a light")),
+        (
+            [{**_ENTITY[0], "type": "child_lock"}],
+            [],
+            pytest.raises(cv.Invalid, match="needs a relay switch or a light"),
+        ),
     ],
-    ids=["switch", "light", "neither"],
+    ids=["switch", "light", "neither", "child_lock"],
 )
-def test_turning_on_for_some_time_needs_a_switch_or_light(
+def test_turning_on_for_some_time_needs_a_relay_switch_or_light(
     set_full_config: SetFullConfig,
     switches: list[ConfigType],
     lights: list[ConfigType],

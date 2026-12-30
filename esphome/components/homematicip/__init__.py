@@ -28,6 +28,7 @@ from esphome.const import (
     CONF_NUMBER,
     CONF_TEMPERATURE_OFFSET,
     CONF_TIME_ID,
+    CONF_TYPE,
 )
 from esphome.core import HexInt, Lambda, core_data_accessor
 import esphome.final_validate as fv
@@ -46,6 +47,7 @@ CONF_VALVE_TYPE = "valve_type"
 
 KIND_RELAY = "relay"
 KIND_THERMOSTAT = "thermostat"
+TYPE_RELAY = "relay"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
@@ -214,15 +216,19 @@ def _final_validate(config: ConfigType) -> None:
     full_config = fv.full_config.get()
     for id_, path in iter_ids(full_config):
         tail = path[-2:]
-        # Only the switch or light notices when the device ignores the command
-        if tail == [TURN_ON_FOR_ACTION, CONF_ID] and not any(
+        # Only the relay's switch or light notices when the device ignores the command
+        if tail == [TURN_ON_FOR_ACTION, CONF_ID] and not (
             fv.platform_entries(
-                domain=domain, platform=DOMAIN, match={CONF_HOMEMATICIP_DEVICE_ID: id_}
+                domain="switch",
+                platform=DOMAIN,
+                match={CONF_HOMEMATICIP_DEVICE_ID: id_, CONF_TYPE: TYPE_RELAY},
             )
-            for domain in ("switch", "light")
+            or fv.platform_entries(
+                domain="light", platform=DOMAIN, match={CONF_HOMEMATICIP_DEVICE_ID: id_}
+            )
         ):
             raise cv.Invalid(
-                f"'{TURN_ON_FOR_ACTION}' needs a switch or light for the same device",
+                f"'{TURN_ON_FOR_ACTION}' needs a relay switch or a light for the same device",
                 path=[cv.ROOT_CONFIG_PATH, *path],
             )
         if tail != [PAIR_ACTION, CONF_ID]:

@@ -15,14 +15,13 @@ from .. import (
     SETTING_VALUE,
     STATUS,
     STATUS_PUBLISHER,
+    TYPE_RELAY,
     final_validate_kind,
     get_setting,
     homematicip_ns,
 )
 
 DEPENDENCIES = ["homematicip"]
-
-TYPE_RELAY = "relay"
 
 HomematicIPSwitch = homematicip_ns.class_("HomematicIPSwitch", switch.Switch)
 
