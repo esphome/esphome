@@ -281,6 +281,19 @@ def test_a_link_without_a_hub_creates_no_hub(
             [],
             id="tcp-link",
         ),
+        # A virtual UART has no serial line either, whatever its baud rate.
+        pytest.param(
+            (
+                (
+                    "uart:\n  - id: rs485\n    tx_pin: 17\n    rx_pin: 16\n    baud_rate: 9600\n",
+                    "virtual_uart:\n  - id: rs485\n    baud_rate: 2400\n",
+                ),
+            ),
+            ("uart::UARTBridge", "virtual_uart::VirtualUART"),
+            1000,
+            [],
+            id="virtual-uart",
+        ),
     ],
 )
 def test_reply_timeout_waits_for_the_bridged_serial_line(
