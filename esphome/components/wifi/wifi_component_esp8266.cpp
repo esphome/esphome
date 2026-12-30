@@ -971,24 +971,26 @@ network::IPAddress WiFiComponent::wifi_gateway_ip_() {
   return network::IPAddress(&ip.gw);
 }
 network::IPAddress WiFiComponent::wifi_dns_ip_(int num) { return network::IPAddress(dns_getserver(num)); }
+
 // The closed Wi-Fi library (libpp.a) sends from several queues. When a long interrupt lock (an infrared send) hides two
 // whole frames, it never hears that the older one ended: that queue then waits forever, until the board restarts. A
-// later lock can do the same to the frame on air; then nothing is sent any more.
+// later lock can also hide the end of the frame on air; then nothing is sent any more.
 #if !defined(NONOSDK221) && !defined(NONOSDK22x_190313) && !defined(NONOSDK22x_190703) && \
     !defined(NONOSDK22x_191024) && !defined(NONOSDK22x_191105) && !defined(NONOSDK22x_191122) && !defined(NONOSDK305)
-#error "Check the register and the data layout used here against libpp.a of this SDK, then add it to this list"
+#error \
+    "New ESP8266 SDK: compare lmac.o in its libpp.a with a listed SDK (functions, data layout, register), then list it"
 #endif
 
 static constexpr uint8_t TX_QUEUE_COUNT = 4;  // the library has more, but never sends a frame from them
 static constexpr uint8_t TX_QUEUE_STATE_IDLE = 0;
 static constexpr uint8_t TX_QUEUE_STATE_WAITING = 1;
 static constexpr uint8_t TX_QUEUE_STATE_ON_AIR = 2;
-// A healthy queue can look stuck for a few milliseconds, and sending its frame again can then reset the board.
-// So the same frame must look stuck in this many checks in a row, for 2 s.
+// Repairing a healthy queue can reset the board, and one looked stuck in up to 4 checks in a row in tests. So the same
+// frame must look stuck in this many checks, for 2 s.
 static constexpr uint8_t TX_QUEUE_STUCK_CHECKS = 40;
 static constexpr uint32_t TX_QUEUE_CHECK_INTERVAL_MS = 50;
 
-// The library's own data, the same in every SDK version
+// The library's own data, the same in every SDK version listed above
 struct TxQueue {
   void *frame;
   uint8_t radio_queue;
@@ -1001,17 +1003,20 @@ static_assert(offsetof(TxQueue, state) == 17 && sizeof(TxQueue) == 36);
 void library_send_frame(void *frame, uint32_t queue) asm("lmacTxFrame");  // only takes a frame for an idle queue
 // What the library does when nobody answered the frame on air: sends it again, or gives it up
 void library_end_unanswered_frame() asm("lmacProcessAckTimeout");
-extern void *library_frame_on_air asm("our_tx_eb");
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+extern void *library_frame_on_air asm("our_tx_eb");  // moved here from its queue while it is sent
 // These have no public name in the library; lmacConfMib is the nearest one that has
 extern uint8_t library_active_queue asm("lmacConfMib-4");  // the queue that is sending, 8: none
 extern TxQueue library_tx_queues[TX_QUEUE_COUNT] asm("lmacConfMib+0x2C");
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 // Each queue of the radio has a control register, 24 bytes below the one before; the top bit says it is on
 static bool is_radio_queue_enabled(uint8_t radio_queue) {
   return (ESP8266_DREG(0x20DC4 - 24 * radio_queue) & BIT(31)) != 0;
 }
 
-// Watches one queue at a time, and moves on to the next as soon as that one looks healthy
+// Watches one queue at a time, and stays on it only while the same frame looks stuck. Not while Wi-Fi is disabled, as
+// the radio is off then.
 static void repair_stuck_queue(bool wifi_enabled) {
   static RateLimiter<TX_QUEUE_CHECK_INTERVAL_MS> check_limiter;
   static void *watched_frame;
@@ -1026,7 +1031,7 @@ static void repair_stuck_queue(bool wifi_enabled) {
     InterruptLock lock;
     const bool on_air = library_active_queue == queue_index;
     void *frame = on_air ? library_frame_on_air : queue.frame;
-    // All of these must hold: sending a frame that the library still handles resets the board
+    // All of these must hold: repairing a queue that the library still handles can reset the board
     const bool looks_stuck = wifi_enabled && frame != nullptr &&
                              queue.state == (on_air ? TX_QUEUE_STATE_ON_AIR : TX_QUEUE_STATE_WAITING) &&
                              !is_radio_queue_enabled(queue.radio_queue);
