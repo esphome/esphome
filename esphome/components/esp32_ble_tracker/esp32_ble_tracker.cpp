@@ -383,6 +383,8 @@ void ESP32BLETracker::start_scan_(bool first) {
   if (first) {
     this->tx_refused_seen_ = tx_refused_now();
     this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
+  } else if (static_cast<int32_t>(now - this->pause_phase_end_) > 0) {
+    this->pause_phase_end_ = now;  // overdue: clamp to now so the signed compare cannot wrap after 24.8 days
   }
 #endif
 #ifdef USE_ESP32_BLE_DEVICE
