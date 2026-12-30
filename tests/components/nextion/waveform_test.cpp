@@ -153,6 +153,27 @@ TEST_F(NextionWaveform, NextAddtWaitsForSlowValuesToGoOut) {
   EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,1,1");
 }
 
+// With parity and 2 stop bits each value takes 12 bits, so 255 values take about 1.28 s at 2400 baud
+TEST_F(NextionWaveform, NextAddtWaitsForParityAndStopBits) {
+  this->uart_.set_baud_rate(2400);
+  this->uart_.set_parity(uart::UART_CONFIG_PARITY_EVEN);
+  this->uart_.set_stop_bits(2);
+  this->loop_at_(2000);
+  for (int i = 0; i < 255; i++)
+    this->waveform_.add_value(20);
+  this->other_waveform_.add_value(40);
+  this->nextion_.add_addt_command_to_queue(&this->waveform_);
+  this->nextion_.add_addt_command_to_queue(&this->other_waveform_);
+
+  this->send_ready_for_data_();
+  this->loop_at_(2010);
+  this->loop_at_(4200);
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,255"});
+
+  this->loop_at_(4290);
+  EXPECT_EQ(this->uart_.commands.back(), std::string(255, 20) + "addt 1,1,1");
+}
+
 // On ESP8266 the 0xFD can lose some of its 0xFF when a byte goes out while it comes in, and then the 0xFE of the next
 // addt follows it in the same message. That 0xFE is taken, the values go out, and the next command is not eaten.
 TEST_F(NextionWaveform, ReadyAfterDamagedTransferDoneIsTaken) {
