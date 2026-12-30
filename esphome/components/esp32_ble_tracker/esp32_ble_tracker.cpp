@@ -311,7 +311,8 @@ bool ESP32BLETracker::stop_scan_same_period_() {
 // Spread a time over +-30 % so the scan cannot stay in step with an advertiser's period.
 static uint32_t vary_scan_pause_time(uint32_t ms) { return ms - ms * 3 / 10 + random_uint32() % (ms * 6 / 10 + 1); }
 
-// Low byte only: the count is compared for a change, and 256 refusals between two loop passes do not happen.
+// Low byte only: the count is compared for a change. If it moved by exactly a multiple of 256 since it was last
+// stored, the next pause waits for one more refusal.
 static uint8_t tx_refused_now() { return static_cast<uint8_t>(wifi::WiFiComponent::get_tx_refused_count()); }
 
 void ESP32BLETracker::end_pause_() {
