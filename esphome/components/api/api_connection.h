@@ -58,9 +58,16 @@ static constexpr size_t MAX_INITIAL_BATCH_SIZE = 34;
 static_assert(MAX_MESSAGES_PER_BATCH >= MAX_INITIAL_BATCH_SIZE,
               "MAX_MESSAGES_PER_BATCH must be >= MAX_INITIAL_BATCH_SIZE");
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+/// HelloRequest.client_features: the client answers UpdateCheckRequest
+static constexpr uint32_t CLIENT_FEATURE_UPDATE_CHECKS = 1 << 0;
+#endif
+
 namespace testing {
 class EmptyMessageBatchTest;
+class APITestPeer;
 class EntityIteratorTest;
+class PingResponseTest;
 }  // namespace testing
 
 #ifdef USE_BENCHMARK
@@ -76,7 +83,9 @@ class APIConnection final : public APIServerConnectionBase {
   friend class APIServer;
   friend class EntityIterator;
   friend class testing::EmptyMessageBatchTest;
+  friend class testing::APITestPeer;
   friend class testing::EntityIteratorTest;
+  friend class testing::PingResponseTest;
 #ifdef USE_BENCHMARK
   friend void bench_enable_immediate_send(APIConnection *conn);
   friend void bench_clear_batch(APIConnection *conn);
@@ -87,7 +96,8 @@ class APIConnection final : public APIServerConnectionBase {
   ~APIConnection();
 
   void start();
-  void loop();
+  // Returns true when the pass did work; the server turns its loop off only after a pass where no client did
+  bool loop();
 
  protected:
   // read_message_ is defined here (instead of in APIServerConnectionBase) so the
@@ -138,6 +148,11 @@ class APIConnection final : public APIServerConnectionBase {
   void send_event(event::Event *event);
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// A client whose hello set CLIENT_FEATURE_UPDATE_CHECKS checks update manifests for the device; the hello
+  /// authenticates it
+  bool is_update_checker() const { return this->flags_.update_checks; }
+#endif
 #ifdef USE_API_HOMEASSISTANT_STATES
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Tell this client about the subscriptions whose entity id is stored in the given buffer, as the buffer changed
@@ -250,6 +265,11 @@ class APIConnection final : public APIServerConnectionBase {
   size_t store_yaml_pos_{STORE_YAML_IDLE};
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// A new checker is asked about each update entity not checked since boot or with an update available; a new
+  /// client that reads the release notes from the device gets them back where a check dropped them
+  void ask_update_checks_();
+#endif
 #ifdef USE_API_HOMEASSISTANT_STATES
   void process_state_subscriptions_();
   bool send_state_subscription_(const char *entity_id, const char *attribute, bool once);
@@ -315,6 +335,14 @@ class APIConnection final : public APIServerConnectionBase {
   // Send keepalive ping or disconnect unresponsive client.
   // Cold path — extracted from loop() to reduce instruction cache pressure.
   void __attribute__((noinline)) check_keepalive_(uint32_t now);
+#ifdef USE_API_IDLE_LOOP_OFF
+  // Milliseconds until loop() has timed work, 0 while it has work now
+  uint32_t idle_ms_(uint32_t now);
+  // Deferred form: a direct enable_loop() logs, and that log can come back here through a log subscription
+  void wake_server_loop_();
+  // Main loop only; forces no extra pass
+  void enable_server_loop_();
+#endif
 
   // Process active iterator (list_entities/initial_state) during connection setup.
   // Extracted from loop() — only runs during initial handshake, NONE in steady state.
@@ -337,7 +365,7 @@ class APIConnection final : public APIServerConnectionBase {
                                           uint32_t remaining_size);
 #endif
 
-  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest and PingRequest (all defaults, empty payload)
+  // Batch encoder for ListEntitiesDoneResponse, DisconnectRequest, PingRequest and PingResponse (empty payload)
   static uint16_t try_send_empty_message(EntityBase *entity, APIConnection *conn, uint32_t remaining_size);
 
   // === Optimal member ordering for 32-bit systems ===
@@ -420,7 +448,13 @@ class APIConnection final : public APIServerConnectionBase {
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
     uint8_t serial_proxy_identity_subscription : 1;
 #endif
-  } flags_{};  // 2 bytes, even with all four optional flags above
+#ifdef USE_UPDATE_CLIENT_CHECK
+    uint8_t update_checks : 1;  // Hello set CLIENT_FEATURE_UPDATE_CHECKS
+#endif
+#ifdef USE_API_LOOPBACK_CLIENTS
+    uint8_t loopback : 1;  // Peer is on the IPv4 loopback address; kept while the network is down
+#endif
+  } flags_{};  // 2 bytes, unless five or more of the six optional flags above are compiled in
 
   // 2-byte type immediately after flags_
   uint16_t batch_message_type_{0};  // Current message type during batch encoding
@@ -453,12 +487,19 @@ class APIConnection final : public APIServerConnectionBase {
 
   // Starts the batch_delay timer when the first item is queued; call before adding the item
   void start_batch_timer_if_empty_() {
-    if (this->deferred_batch_.empty())
+    if (this->deferred_batch_.empty()) {
       this->deferred_batch_.batch_start_time = App.get_loop_component_start_time();
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->enable_server_loop_();
+#endif
+    }
   }
   // Sends the batch on the next loop, so a queued event does not wait for batch_delay; queued states go with it
   void make_batch_due_now_() {
     this->deferred_batch_.batch_start_time = App.get_loop_component_start_time() - this->get_batch_delay_ms_();
+#ifdef USE_API_IDLE_LOOP_OFF
+    this->enable_server_loop_();
+#endif
   }
   // Only called with a non-empty batch
   void process_batch_();

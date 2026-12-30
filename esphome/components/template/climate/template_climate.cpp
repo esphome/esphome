@@ -6,12 +6,14 @@ namespace esphome::template_ {
 ESPHOME_LOG_TAG(TAG, "template.climate");
 
 void TemplateClimate::setup() {
+#ifdef USE_CLIMATE_PREFERENCES
   if (this->restore_mode_ == TemplateClimateRestoreMode::TEMPLATE_CLIMATE_RESTORE_MODE_RESTORE) {
     auto restore = this->restore_state_();
     if (restore.has_value()) {
       restore->apply(this);
     }
   }
+#endif
 
   // Sensors publish every reading, not just changes, so only re-publish when the value moved.
   // NAN means the sensor went unavailable and is passed through rather than dropped; the second

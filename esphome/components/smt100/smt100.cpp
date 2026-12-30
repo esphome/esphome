@@ -118,11 +118,7 @@ void SMT100Component::finish_request_(const char *answer) {
 
 void SMT100Component::dump_config() {
   ESP_LOGCONFIG(TAG, "SMT100:");
-  LOG_SENSOR("  ", "Counts", this->counts_sensor_);
-  LOG_SENSOR("  ", "Permittivity", this->permittivity_sensor_);
-  LOG_SENSOR("  ", "Moisture", this->moisture_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
+  LOG_SUB_SENSORS(this);
   LOG_UPDATE_INTERVAL(this);
 }
 

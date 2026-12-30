@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from _leak_report import print_leaked_modules
 
-from esphome.__main__ import upload_using_esptool
+from esphome.cli.upload import upload_using_esptool
 from esphome.const import (
     CONF_ESPHOME,
     KEY_CORE,
@@ -51,7 +51,9 @@ with tempfile.TemporaryDirectory() as build_dir:
         image.parent.mkdir(parents=True, exist_ok=True)
         image.write_bytes(b"\x00")
 
-        with patch("esphome.__main__.run_external_command", return_value=0) as mock_run:
+        with patch(
+            "esphome.cli.upload.run_external_command", return_value=0
+        ) as mock_run:
             rc = upload_using_esptool(config, "/dev/ttyUSB0", None, None)
 
         # Fail loudly if the upload path stopped doing its work; otherwise

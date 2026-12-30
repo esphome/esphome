@@ -1,5 +1,59 @@
 esphome:
   name: sched-interval-resched
+  on_boot:
+    priority: 600
+    then:
+      # Plain scheduler intervals; interval: polls from the loop deadline instead
+      - lambda: |-
+          App.scheduler.set_interval(&id(fast_count), 50, []() {
+            id(fast_count) += 1;
+            if (id(fast_count) == 10) {
+              ESP_LOGI("test", "FAST_10_REACHED");
+            }
+          });
+          App.scheduler.set_interval(&id(medium_count), 100, []() {
+            id(medium_count) += 1;
+            if (id(medium_count) == 5) {
+              ESP_LOGI("test", "MEDIUM_5_REACHED fast_count=%d", id(fast_count));
+            }
+          });
+          App.scheduler.set_interval(&id(slow_count), 200, []() {
+            id(slow_count) += 1;
+            if (id(slow_count) == 3) {
+              ESP_LOGI("test", "SLOW_3_REACHED fast_count=%d medium_count=%d", id(fast_count), id(medium_count));
+            }
+          });
+          // Cancels itself after 3 fires
+          App.scheduler.set_interval(&id(self_cancel_count), 75, []() {
+            id(self_cancel_count) += 1;
+            ESP_LOGI("test", "SELF_CANCEL_FIRE count=%d", id(self_cancel_count));
+            if (id(self_cancel_count) >= 3) {
+              App.scheduler.cancel_interval(&id(self_cancel_count));
+              ESP_LOGI("test", "SELF_CANCEL_STOPPED");
+            }
+          });
+          // Schedules a one-shot timeout from its callback, which goes through to_add_
+          App.scheduler.set_interval(&id(callback_timeout_fired), 150, []() {
+            App.scheduler.set_timeout(&id(replaced_count), 10, []() {
+              id(callback_timeout_fired) = true;
+              ESP_LOGI("test", "CALLBACK_TIMEOUT_FIRED");
+            });
+            App.scheduler.cancel_interval(&id(callback_timeout_fired));
+          });
+          // Replaces itself from its callback: the old item, marked removed, must not be
+          // rescheduled, and the new one goes through to_add_
+          App.scheduler.set_interval(&id(replace_count), 60, []() {
+            id(replace_count) += 1;
+            ESP_LOGI("test", "REPLACE_ORIGINAL_FIRE");
+            App.scheduler.set_interval(&id(replace_count), 80, []() {
+              id(replaced_count) += 1;
+              ESP_LOGI("test", "REPLACED_FIRE count=%d", id(replaced_count));
+              if (id(replaced_count) >= 3) {
+                App.scheduler.cancel_interval(&id(replace_count));
+                ESP_LOGI("test", "REPLACED_STOPPED");
+              }
+            });
+          });
 
 host:
 api:
@@ -32,82 +86,3 @@ globals:
   - id: replaced_count
     type: int
     initial_value: "0"
-
-interval:
-  # Fast interval: 50ms
-  - interval: 50ms
-    then:
-      - lambda: |-
-          id(fast_count) += 1;
-          if (id(fast_count) == 10) {
-            ESP_LOGI("test", "FAST_10_REACHED");
-          }
-
-  # Medium interval: 100ms
-  - interval: 100ms
-    then:
-      - lambda: |-
-          id(medium_count) += 1;
-          if (id(medium_count) == 5) {
-            ESP_LOGI("test", "MEDIUM_5_REACHED fast_count=%d", id(fast_count));
-          }
-
-  # Slow interval: 200ms
-  - interval: 200ms
-    then:
-      - lambda: |-
-          id(slow_count) += 1;
-          if (id(slow_count) == 3) {
-            ESP_LOGI("test", "SLOW_3_REACHED fast_count=%d medium_count=%d", id(fast_count), id(medium_count));
-          }
-
-  # Interval that cancels itself after 3 fires
-  - interval: 75ms
-    id: self_cancelling
-    then:
-      - lambda: |-
-          id(self_cancel_count) += 1;
-          ESP_LOGI("test", "SELF_CANCEL_FIRE count=%d", id(self_cancel_count));
-          if (id(self_cancel_count) >= 3) {
-            id(self_cancelling)->stop_poller();
-            ESP_LOGI("test", "SELF_CANCEL_STOPPED");
-          }
-
-  # Interval that schedules a timeout from its callback (tests to_add_ path)
-  - interval: 150ms
-    id: timeout_creator
-    then:
-      - lambda: |-
-          if (!id(callback_timeout_fired)) {
-            // Schedule a one-shot timeout from within an interval callback
-            // This goes through to_add_ (not the direct push_heap path)
-            App.scheduler.set_timeout(id(timeout_creator), "test_timeout", 10, []() {
-              id(callback_timeout_fired) = true;
-              ESP_LOGI("test", "CALLBACK_TIMEOUT_FIRED");
-            });
-            // Stop this interval after scheduling the timeout
-            id(timeout_creator)->stop_poller();
-          }
-
-  # Interval that calls set_interval with the same name from within its callback,
-  # replacing itself. Tests that the old item (marked removed) is not rescheduled
-  # via push_heap, and the new item goes through to_add_ correctly.
-  - interval: 60ms
-    id: replace_test
-    then:
-      - lambda: |-
-          id(replace_count) += 1;
-          if (id(replace_count) == 1) {
-            ESP_LOGI("test", "REPLACE_ORIGINAL_FIRE");
-            // Replace the polling interval with a named interval on the same component
-            App.scheduler.set_interval(id(replace_test), "replaced_interval", 80, []() {
-              id(replaced_count) += 1;
-              ESP_LOGI("test", "REPLACED_FIRE count=%d", id(replaced_count));
-              if (id(replaced_count) >= 3) {
-                App.scheduler.cancel_interval(id(replace_test), "replaced_interval");
-                ESP_LOGI("test", "REPLACED_STOPPED");
-              }
-            });
-            // Stop the original polling interval
-            id(replace_test)->stop_poller();
-          }

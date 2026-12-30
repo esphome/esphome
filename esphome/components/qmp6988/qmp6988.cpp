@@ -267,14 +267,12 @@ void QMP6988Component::dump_config() {
   ESP_LOGCONFIG(TAG, "QMP6988:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  ESP_LOGCONFIG(TAG, "    Temperature Oversampling: %s",
-                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)));
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
+  LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG,
-                "    Pressure Oversampling: %s\n"
+                "  Temperature Oversampling: %s\n"
+                "  Pressure Oversampling: %s\n"
                 "  IIR Filter: %s",
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)),
                 LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)),
                 LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_filter_)));
 }

@@ -68,7 +68,7 @@ void CurrentBasedCover::loop() {
   if (this->current_operation == COVER_OPERATION_OPENING) {
     if (this->malfunction_detection_ && this->is_closing_()) {  // Malfunction
       this->direction_idle_();
-      this->malfunction_trigger_.trigger();
+      this->notify_malfunction_();
       ESP_LOGI(TAG, "'%s' - Malfunction detected during opening. Current flow detected in close circuit",
                LOG_STR_ARG(this->get_log_name()));
     } else if (this->is_opening_blocked_()) {  // Blocked
@@ -89,7 +89,7 @@ void CurrentBasedCover::loop() {
   } else if (this->current_operation == COVER_OPERATION_CLOSING) {
     if (this->malfunction_detection_ && this->is_opening_()) {  // Malfunction
       this->direction_idle_();
-      this->malfunction_trigger_.trigger();
+      this->notify_malfunction_();
       ESP_LOGI(TAG, "'%s' - Malfunction detected during closing. Current flow detected in open circuit",
                LOG_STR_ARG(this->get_log_name()));
     } else if (this->is_closing_blocked_()) {  // Blocked
@@ -137,14 +137,15 @@ void CurrentBasedCover::direction_idle_(float new_position) {
 
 void CurrentBasedCover::dump_config() {
   LOG_COVER("", "Endstop Cover", this);
-  LOG_SENSOR("  ", "Open Sensor", this->open_sensor_);
+  LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG, "  Open moving current threshold: %.11fA", this->open_moving_current_threshold_);
   if (this->open_obstacle_current_threshold_ != FLT_MAX) {
     ESP_LOGCONFIG(TAG, "  Open obstacle current threshold: %.11fA", this->open_obstacle_current_threshold_);
   }
-  ESP_LOGCONFIG(TAG, "  Open Duration: %.1fs", this->open_duration_ / 1e3f);
-  LOG_SENSOR("  ", "Close Sensor", this->close_sensor_);
-  ESP_LOGCONFIG(TAG, "  Close moving current threshold: %.11fA", this->close_moving_current_threshold_);
+  ESP_LOGCONFIG(TAG,
+                "  Open Duration: %.1fs\n"
+                "  Close moving current threshold: %.11fA",
+                this->open_duration_ / 1e3f, this->close_moving_current_threshold_);
   if (this->close_obstacle_current_threshold_ != FLT_MAX) {
     ESP_LOGCONFIG(TAG, "  Close obstacle current threshold: %.11fA", this->close_obstacle_current_threshold_);
   }
@@ -161,11 +162,9 @@ void CurrentBasedCover::dump_config() {
                 this->start_sensing_delay_ / 1e3f, YESNO(this->malfunction_detection_));
 }
 
-void CurrentBasedCover::stop_prev_trigger_() {
-  if (this->prev_command_trigger_ != nullptr) {
-    this->prev_command_trigger_->stop_action();
-    this->prev_command_trigger_ = nullptr;
-  }
+void CurrentBasedCover::stop_prev_action_() {
+  this->prev_command_action_.stop_action();
+  this->prev_command_action_ = {};
 }
 
 bool CurrentBasedCover::is_opening_() const {
@@ -219,18 +218,18 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     return;
 
   this->recompute_position_();
-  Trigger<> *trig;
+  TriggerTarget<> action;
   switch (dir) {
     case COVER_OPERATION_IDLE:
-      trig = &this->stop_trigger_;
+      action = this->stop_action_;
       break;
     case COVER_OPERATION_OPENING:
       this->last_operation_ = dir;
-      trig = &this->open_trigger_;
+      action = this->open_action_;
       break;
     case COVER_OPERATION_CLOSING:
       this->last_operation_ = dir;
-      trig = &this->close_trigger_;
+      action = this->close_action_;
       break;
     default:
       return;
@@ -238,9 +237,9 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
 
   this->current_operation = dir;
 
-  this->stop_prev_trigger_();
-  trig->trigger();
-  this->prev_command_trigger_ = trig;
+  this->stop_prev_action_();
+  action.trigger();
+  this->prev_command_action_ = action;
 
   const auto now = millis();
   this->start_dir_time_ = now;
