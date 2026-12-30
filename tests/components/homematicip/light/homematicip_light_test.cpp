@@ -97,6 +97,29 @@ TEST_F(LightTest, RepeatsACommandThatChangedNothing) {
   EXPECT_EQ(this->lamp_.commands, 2);
 }
 
+// The answer shows the timer, so it confirms the command. A lamp that is on already shows only that without it.
+TEST_F(LightTest, TurnsOnForSomeTimeAndRepeatsATimeThatWasIgnored) {
+  this->pair_(this->lamp_);
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  EXPECT_EQ(this->lamp_.last_command, (Bytes{2, 4, 200, 0x00, 0xA0, 0x06, 0x40}));
+  EXPECT_TRUE(this->is_on_());
+  this->run_(10000);
+  EXPECT_FALSE(this->lamp_.relay);
+  EXPECT_FALSE(this->is_on_());
+  EXPECT_EQ(this->lamp_.commands, 1);
+  this->turn_(true);
+  this->run_(3000);
+  this->lamp_.ignored = 1;
+  this->device_->turn_on_for(5000);
+  this->run_(4000);
+  EXPECT_EQ(this->lamp_.state(), 0xC2);
+  EXPECT_EQ(this->lamp_.commands, 4);
+  this->run_(10000);
+  EXPECT_FALSE(this->is_on_());
+  EXPECT_EQ(this->lamp_.commands, 4);
+}
+
 TEST_F(LightTest, IgnoresTheOldStateWhileACommandIsOnItsWay) {
   this->pair_(this->lamp_);
   this->turn_(true);
