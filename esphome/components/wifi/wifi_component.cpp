@@ -1588,6 +1588,8 @@ void WiFiComponent::disable() {
   this->forget_ap_();
 #endif
   this->wifi_mode_(false, false);
+  // The connection ends now; the driver's disconnect event can come later
+  this->connected_ = false;
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
   this->notify_disconnect_state_listeners_();  // disabling while not associated posts no disconnect event
 #endif
