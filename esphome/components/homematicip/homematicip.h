@@ -185,8 +185,9 @@ class Device final {
   HUB_PUBLISHER(button, uint8_t, bool)
 #endif
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
-  /// Gets the strength of each signal from the device, and NAN when it does not reply to a request.
-  HUB_PUBLISHER(contact, float)
+  /// Gets whether the device replied, and the strength of its signal. The strength is NAN when it does not reply,
+  /// or when the interface does not measure it (UART, UDP).
+  HUB_PUBLISHER(contact, bool, float)
 #endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
@@ -214,10 +215,11 @@ class Device final {
     return setting;
   }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
-  void publish_contact_(float rssi) {
+  void publish_contact_(bool connected, float rssi, [[maybe_unused]] uint32_t now) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+    this->status_check_.mark(now);
     if (this->contact_publisher_ != nullptr)
-      this->contact_publisher_(rssi);
+      this->contact_publisher_(connected, rssi);
 #endif
   }
   void request_(Task task) {
@@ -293,6 +295,11 @@ class Device final {
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
   RateLimiter<2500> retry_;  // Of a command that it ignored, as it may be busy
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  /// Starts anew with each message, and when the device does not reply. In all recordings, a device sends one at least
+  /// every 108 minutes.
+  RateLimiter<2 * 60 * 60 * 1000> status_check_;
+#endif
 };
 
 /// How long the radio sent in the last hour, in slots of 5 minutes: the current one and all that are partly in the hour
@@ -360,7 +367,7 @@ class HomematicIP final : public Component {
   void finish_setting_step_(Device &device, bool accepted);
   void receive_settings_(Device &device, std::span<const uint8_t> message);
 #endif
-  void fail_exchange_();
+  void fail_exchange_(uint32_t now);
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);
