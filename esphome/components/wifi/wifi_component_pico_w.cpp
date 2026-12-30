@@ -38,7 +38,7 @@ static bool is_sta_leaving() {
     return false;
   if (App.get_loop_component_start_time() - s_leave_started <= LEAVE_TIMEOUT_MS)
     return true;
-  ESP_LOGD(TAG, "Link still up after leaving, going on anyway");
+  ESP_LOGD(TAG, "Link still up, going on");
   s_sta_link_up = false;
   return false;
 }
