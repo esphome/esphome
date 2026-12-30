@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import hmac
+import math
 import re
 
 from esphome import automation, preferences
@@ -43,6 +44,7 @@ CONF_CHILD_LOCK = "child_lock"
 CONF_HEATING_TYPE = "heating_type"
 CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
+CONF_SLAT_TIME = "slat_time"
 CONF_VALVE_TYPE = "valve_type"
 
 KIND_RELAY = "relay"
@@ -69,6 +71,7 @@ SETTINGS = {
     CONF_HEATING_TYPE: (8, 3, 55, 1),
     CONF_TEMPERATURE_OFFSET: (1, 1, 49, 1),
     CONF_VALVE_TYPE: (8, 1, 25, 1),
+    CONF_SLAT_TIME: (3, 1, 163, 2),
 }
 # Settings that a kind of device needs, with their options in the order of their values
 REQUIRED_SETTINGS = {
@@ -157,6 +160,15 @@ def _validate_unique(devices: list[ConfigType]) -> list[ConfigType]:
     return devices
 
 
+# By default, the device allows two seconds to turn the slats of a blind. So it moves a shutter up too far and back
+# again, and never opens it completely. The time is sent in steps of 10 ms. The two highest of its 16 bits are the unit.
+_SLAT_SCHEMA = {
+    cv.Optional(CONF_SLAT_TIME, default="0s"): cv.time_period_range(
+        cv.positive_time_period_milliseconds, max="60s"
+    )
+}
+
+
 def _device_schema(kind: str) -> cv.Schema:
     return cv.Schema(
         {
@@ -167,6 +179,7 @@ def _device_schema(kind: str) -> cv.Schema:
                 cv.Required(key): cv.one_of(*options, lower=True, space="_")
                 for key, options in REQUIRED_SETTINGS[kind].items()
             },
+            **(_SLAT_SCHEMA if kind == KIND_SHUTTER else {}),
         }
     )
 
@@ -268,6 +281,9 @@ async def to_code(config: ConfigType) -> None:
         cg.add(_register_device(hub, var))
         for key, options in REQUIRED_SETTINGS[kind].items():
             cg.add(get_setting(var, key).set_initial(options.index(device[key])))
+        if (slat_time := device.get(CONF_SLAT_TIME)) is not None:
+            steps = math.ceil(slat_time.total_milliseconds / 10)
+            cg.add(get_setting(var, CONF_SLAT_TIME).set_initial(steps))
 
 
 PAIR_SCHEMA = cv.Schema(

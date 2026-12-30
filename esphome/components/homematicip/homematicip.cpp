@@ -645,6 +645,7 @@ void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
   } else {
     device.setting_step_ = 0;
     setting.finish_(device.sent_value_, accepted);
+    device.request_(Task::TASK_STATUS);  // It can change the state, as a shutter does not know its position then
   }
   // It was requested as well if someone set the value again that was just stored
   device.requested_ &= ~static_cast<uint8_t>(Task::TASK_SETTING);
