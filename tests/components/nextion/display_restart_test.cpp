@@ -21,7 +21,8 @@ class NextionDisplayRestart : public NextionTest {
     this->uart_.send_display_ready();
   }
 
-  /// The display sends `message` while a query waits for its answer. It sends no setup commands and keeps the query.
+  /// The display sends `message` while a query waits for its answer. It sends no setup commands, and the message
+  /// answers the query.
   void expect_no_restart_(const std::string &message) {
     RecordingSensor waiting("n0.val");
     this->connect_display_();
@@ -33,7 +34,7 @@ class NextionDisplayRestart : public NextionTest {
     this->loop_at_(2010);
     this->loop_at_(2020);
     EXPECT_TRUE(this->uart_.commands.empty());
-    EXPECT_EQ(this->nextion_.queue_size(), 1u);
+    EXPECT_EQ(this->nextion_.queue_size(), 0u);
   }
 };
 
@@ -247,19 +248,19 @@ TEST_F(NextionDisplayRestart, TwoValuesWithoutHeaderAnswerTheirQueries) {
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
-// When the query of a value that lost its 0x71 is dropped before the next message comes
-struct ExpiredDamagedAnswerCase {
+// When the query of a value that lost its 0x71 is dropped before the value comes
+struct LateDamagedAnswerCase {
   const char *name;
   uint16_t command_spacing_ms;
   uint32_t max_queue_age_ms;
   uint32_t dropped_ms;
 };
 
-class NextionExpiredDamagedAnswer : public NextionDisplayRestart,
-                                    public ::testing::WithParamInterface<ExpiredDamagedAnswerCase> {};
+class NextionLateDamagedAnswer : public NextionDisplayRestart,
+                                 public ::testing::WithParamInterface<LateDamagedAnswerCase> {};
 
-// A value lost its 0x71 and its query was dropped before the next message. The next query still gets its answer.
-TEST_P(NextionExpiredDamagedAnswer, ExpiredDamagedAnswerKeepsTheNextQuery) {
+// A value lost its 0x71 and came in after its query was dropped. The next query still gets its answer.
+TEST_P(NextionLateDamagedAnswer, LateDamagedAnswerKeepsTheNextQuery) {
   RecordingSensor damaged("n0.val");
   RecordingSensor next("n1.val");
   this->nextion_.set_command_spacing(GetParam().command_spacing_ms);
@@ -267,27 +268,26 @@ TEST_P(NextionExpiredDamagedAnswer, ExpiredDamagedAnswerKeepsTheNextQuery) {
   this->connect_display_();
   this->loop_at_(2000);
   this->nextion_.add_to_get_queue(&damaged);
-
-  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
-  this->loop_at_(2010);
   this->loop_at_(GetParam().dropped_ms);
   ASSERT_EQ(this->nextion_.queue_size(), 0u);
 
+  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
+  this->loop_at_(GetParam().dropped_ms + 10);
   this->nextion_.add_to_get_queue(&next);
   this->uart_.send_from_display(std::string("\x71\x08\x00\x00\x00", 5));
-  this->loop_at_(GetParam().dropped_ms + 10);
+  this->loop_at_(GetParam().dropped_ms + 20);
   EXPECT_TRUE(damaged.values.empty());
   EXPECT_EQ(next.values, std::vector<int>{8});
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
-INSTANTIATE_TEST_SUITE_P(Drops, NextionExpiredDamagedAnswer,
+INSTANTIATE_TEST_SUITE_P(Drops, NextionLateDamagedAnswer,
                          ::testing::Values(
                              // Without command_spacing the query is dropped once it is older than max_queue_age
-                             ExpiredDamagedAnswerCase{"MaxQueueAge", 0, 200, 2300},
+                             LateDamagedAnswerCase{"MaxQueueAge", 0, 200, 2300},
                              // With a command_spacing above 0 it is dropped 1 s after it went out at 2000 ms
-                             ExpiredDamagedAnswerCase{"After1s", 10, 8000, 3010}),
-                         [](const ::testing::TestParamInfo<ExpiredDamagedAnswerCase> &info) {
+                             LateDamagedAnswerCase{"After1s", 10, 8000, 3010}),
+                         [](const ::testing::TestParamInfo<LateDamagedAnswerCase> &info) {
                            return std::string(info.param.name);
                          });
 
@@ -365,7 +365,7 @@ TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
   this->uart_.send_success_answer();
   this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
   this->loop_at_(2020);
-  EXPECT_EQ(log.count("Display restarted, 2 queued commands dropped"), 1u);
+  EXPECT_EQ(log.count("Display restarted, 1 queued commands dropped"), 1u);
   EXPECT_TRUE(lost.values.empty());
   EXPECT_TRUE(also_lost.values.empty());
   EXPECT_EQ(after.values, std::vector<int>{7});
@@ -392,7 +392,7 @@ TEST_F(NextionDisplayRestart, WaveformIsDropped) {
 }
 
 // A command that still waits for command_spacing has not reached the display, so it stays queued and goes out after
-// the setup commands. Only the command sent before the restart is dropped.
+// the setup commands. Only the command sent before the restart is removed, by the startup bytes.
 TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
   WarningLog log;
   this->nextion_.set_command_spacing(100);
@@ -405,7 +405,7 @@ TEST_F(NextionDisplayRestart, UnsentCommandIsKept) {
   this->send_startup_();
   this->loop_at_(2010);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
-  EXPECT_EQ(log.count("Display restarted, 1 queued commands dropped"), 1u);
+  EXPECT_EQ(log.count("Display restarted, 0 queued commands dropped"), 1u);
 
   this->loop_at_(2100);
   this->loop_at_(2200);
@@ -486,8 +486,8 @@ TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
   this->loop_at_(2200);
   EXPECT_FALSE(this->nextion_.is_sleeping());
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
-  // vis b0,1 that went out and the waiting sleep=1
-  EXPECT_EQ(log.count("Display restarted, 2 queued commands dropped"), 1u);
+  // The waiting sleep=1; the startup bytes already removed vis b0,1 that went out
+  EXPECT_EQ(log.count("Display restarted, 1 queued commands dropped"), 1u);
 }
 
 // A value that changed while the display slept waits until it is awake. A restart wakes it too.

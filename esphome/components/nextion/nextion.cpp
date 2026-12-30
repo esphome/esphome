@@ -716,9 +716,6 @@ bool Nextion::drop_queue_entry_(QueueIterator &it) {
   ESP_LOGV(TAG, "Remove '%s':'%s'", LOG_STR_ARG(component->get_queue_type_string()),
            component->get_variable_name().c_str());
   const bool setup_command = component->is_setup_command();
-  // A damaged answer that waits for the next message answered this entry, not the next query
-  if ((*it)->pending_command.empty())
-    this->connection_state_.startup_message_seen_ = false;
   it = this->erase_queue_entry_(it);
   return setup_command;
 }
@@ -856,9 +853,12 @@ void Nextion::process_nextion_commands_() {
       if (this->connection_state_.startup_message_seen_) {
         // Two in a row: the earlier one was a damaged answer
         ESP_LOGW(TAG, "Damaged message");
-        this->remove_from_q_(false);
       }
-      this->connection_state_.startup_message_seen_ = this->connection_state_.sent_setup_commands_;
+      if (this->connection_state_.sent_setup_commands_) {
+        // A damaged answer belongs to the oldest query, and a restart drops all sent queries anyway
+        this->remove_from_q_(false);
+        this->connection_state_.startup_message_seen_ = true;
+      }
       this->command_data_.erase(0, to_process_length + DELIMITER_SIZE);
       continue;
     }
@@ -867,9 +867,7 @@ void Nextion::process_nextion_commands_() {
     const bool after_startup_message = this->connection_state_.startup_message_seen_;
     this->connection_state_.startup_message_seen_ = false;
     if (after_startup_message && nextion_event != 0x88) {
-      // Most likely an answer that lost its first byte. It answered the oldest query, so later answers stay in step.
       ESP_LOGW(TAG, "Damaged message");
-      this->remove_from_q_(false);
     }
 
     to_process_length -= 1;
