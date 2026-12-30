@@ -10,8 +10,6 @@
 
 namespace esphome::usb_uart {
 
-// One timeout per channel, at this id plus the channel index
-static constexpr uint32_t INPUT_RETRY_TIMEOUT_ID = 0;
 static constexpr uint32_t INPUT_RETRY_DELAY_MS = 100;
 
 /**
@@ -227,11 +225,22 @@ void USBUartComponent::loop() {
 
   // Restart the channels that were paused because the queue was full. The queue is shared, so that
   // may be a channel other than the ones just read. Channels stopped by a transfer error are left alone.
+  const uint32_t now = App.get_loop_component_start_time();
   for (auto *channel : this->channels_) {
     // A load first: pauses are rare, and a one-byte exchange is a compare-and-swap loop on Xtensa
     if (channel->input_paused_.load()) {
       channel->input_paused_.store(false);
       this->start_input(channel);
+    }
+    // Keep the loop running until a pending retry is due
+    const uint32_t retry_at = channel->input_retry_at_.load();
+    if (retry_at != 0) {
+      if (static_cast<int32_t>(now - retry_at) >= 0) {
+        channel->input_retry_at_.store(0);
+        this->start_input(channel);
+      } else {
+        had_work = true;
+      }
     }
   }
 
@@ -278,9 +287,10 @@ bool USBUartComponent::has_input_room_(USBUartChannelBase *channel) {
 
 void USBUartComponent::retry_input_later_(USBUartChannelBase *channel) {
   channel->input_started_.store(false);
-  // Safe from the USB task: the scheduler takes timeouts from other threads
-  this->set_timeout(INPUT_RETRY_TIMEOUT_ID + channel->index_, INPUT_RETRY_DELAY_MS,
-                    [this, channel]() { this->start_input(channel); });
+  // Not set_timeout(): with no free scheduler item it allocates, which aborts when the heap is exhausted
+  const uint32_t retry_at = millis() + INPUT_RETRY_DELAY_MS;
+  channel->input_retry_at_.store(retry_at != 0 ? retry_at : 1);
+  this->enable_loop_soon_any_context();
 }
 
 void USBUartComponent::start_input(USBUartChannelBase *channel) {
@@ -515,6 +525,7 @@ void USBUartTypeCdcAcm::on_disconnected() {
     // Reset the input and output started flags to their initial state to avoid the possibility of spurious restarts
     channel->input_started_.store(true);
     channel->output_started_.store(true);
+    channel->input_retry_at_.store(0);
     channel->input_buffer_.clear();
     // Drain any pending output chunks and return them to the pool
     {

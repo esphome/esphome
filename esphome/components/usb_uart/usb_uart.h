@@ -241,6 +241,8 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   StringRef debug_prefix_{};
   // 4-byte fields
   uint32_t flush_timeout_ms_{100};
+  // millis() at which loop() restarts the input after a failed submit or chunk allocation, 0 when none
+  std::atomic<uint32_t> input_retry_at_{0};
   // 1-byte fields (no padding between groups)
   std::atomic<bool> input_started_{true};
   std::atomic<bool> input_paused_{false};  // stopped because the queue was full, loop() restarts it
@@ -301,8 +303,8 @@ class USBUartComponent : public usb_host::USBClient {
   // True when the data of one more IN transfer is sure to get a chunk. Otherwise marks the channel
   // as paused, for loop() to restart. Safe from any thread.
   bool has_input_room_(USBUartChannelBase *channel);
-  // Restart the input after a delay, when its transfer could not be submitted or its data got no
-  // chunk. Safe from any thread.
+  // Have loop() restart the input after a delay, when its transfer could not be submitted or its data
+  // got no chunk. Allocates nothing, since it runs when memory may be exhausted. Safe from any thread.
   void retry_input_later_(USBUartChannelBase *channel);
   // Issue one control transfer as part of the setup state machine. The completion
   // callback (USB-task context) records the result/IN data, marks the step done and
