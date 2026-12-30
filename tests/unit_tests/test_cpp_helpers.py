@@ -421,15 +421,18 @@ def test_component_count_reads_the_type_after_define() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_component_codegen")
-async def test_component_count_register_after_emit_raises() -> None:
+async def test_component_count_register_after_emit_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A registration after the counts were emitted would be dropped from
     App.components_ at run time, so it fails loudly and leaves the id alone."""
+    monkeypatch.setattr(ch, "_component_source", lambda: "late_component")
     ch.CORE.component_ids.add("too_late")
     ch.CORE.add_job(ch.add_component_counts)
     ch.CORE.flush_tasks()
     with pytest.raises(
         ValueError,
-        match=r"after ESPHOME_COMPONENT_COUNT was emitted \(by __main__\)",
+        match=r"after ESPHOME_COMPONENT_COUNT was emitted \(by late_component\)",
     ):
         await ch.register_component(_component_var("too_late"), {})
     assert "too_late" in ch.CORE.component_ids
