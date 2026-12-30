@@ -173,6 +173,7 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
     [
         (cover, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
         (switch, SHUTTER_MODEL, f"needs a relay, but '{SHUTTER_MODEL}' is a shutter"),
+        (light, SHUTTER_MODEL, f"needs a relay, but '{SHUTTER_MODEL}' is a shutter"),
     ],
 )
 def test_an_entity_needs_a_device_of_its_kind(
