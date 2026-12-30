@@ -406,7 +406,7 @@ void ZigbeeLight::set_attr_internal() {
     return;
   }
   // the sdk internal state machine can only be stopped by sending local zigbee commands. We need to check
-  // if a transition is active and send the appropiate commands. Those are applied before set_attr_value.
+  // if a transition is active and send the appropriate commands. Those are applied before set_attr_value.
   uint16_t on_time = 0;
   uint16_t off_wait_time = 0;
   if (ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_ATTR_ON_OFF_ON_TIME_ID,
