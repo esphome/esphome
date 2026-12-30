@@ -356,6 +356,19 @@ void ZigbeeLight::apply_ct_(uint16_t ct) {
   if (this->blocked_()) {
     return;
   }
+  light::LightTraits traits = this->light_state_->get_traits();
+  if ((ct < traits.get_min_mireds() || ct > traits.get_max_mireds()) &&
+      esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
+    // a fade the stack runs from XY starts far outside the range; skip those steps instead of clamping each one
+    uint16_t remaining_time = 0;
+    const bool fading = ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
+                                                   EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID, remaining_time) &&
+                        remaining_time > 0;
+    esp_zigbee_lock_release();
+    if (fading) {
+      return;
+    }
+  }
   const auto &values = this->light_state_->get_reported_values();
   if (values.get_color_mode() == light::ColorMode::RGB && !this->next_call_.has_brightness()) {
     auto color_brightness = values.get_color_brightness();
