@@ -156,6 +156,14 @@ TEST_F(WiFiConfigureSaveTest, WrongPasswordForAConfiguredNetworkIsNotSaved) {
   EXPECT_EQ(rebooted.get_networks().size(), 2u);
 }
 
+TEST_F(WiFiConfigureSaveTest, SavedEmptyNameIsIgnored) {
+  this->wifi_.save_wifi_sta("", "");
+  WiFiComponent rebooted;
+  start(rebooted);
+  ASSERT_EQ(rebooted.get_networks().size(), 2u);
+  EXPECT_EQ(rebooted.get_networks()[0].get_ssid(), "first");
+}
+
 INSTANTIATE_TEST_SUITE_P(Save, WiFiConfigureSaveTest,
                          ::testing::Combine(::testing::Bool(), ::testing::Bool(), ::testing::Bool()));
 
