@@ -44,6 +44,8 @@ CONF_CHILD_LOCK = "child_lock"
 CONF_HEATING_TYPE = "heating_type"
 CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
+CONF_RUNNING_TIME_DOWN = "running_time_down"
+CONF_RUNNING_TIME_UP = "running_time_up"
 CONF_SLAT_TIME = "slat_time"
 CONF_TURN_ON_AFTER_POWER_FAILURE = "turn_on_after_power_failure"
 CONF_VALVE_TYPE = "valve_type"
@@ -73,6 +75,8 @@ MODELS = {
 SETTINGS = {
     CONF_CHILD_LOCK: (0, 0, 13, 1),
     CONF_HEATING_TYPE: (8, 3, 55, 1),
+    CONF_RUNNING_TIME_DOWN: (3, 1, 157, 2),
+    CONF_RUNNING_TIME_UP: (3, 1, 159, 2),
     CONF_TEMPERATURE_OFFSET: (1, 1, 49, 1),
     CONF_TURN_ON_AFTER_POWER_FAILURE: (3, 1, 145, 1),
     CONF_VALVE_TYPE: (8, 1, 25, 1),
@@ -117,9 +121,10 @@ IS_LONG = BUTTON_PUBLISHER.param("is_long")
 CONTACT_PUBLISHER = cg.HubFunction(
     "contact",
     cg.void,
-    [(cg.float_, "rssi")],
+    [(cg.bool_, "connected"), (cg.float_, "rssi")],
     define="USE_HOMEMATICIP_CONTACT_PUBLISHER",
 )
+CONNECTED = CONTACT_PUBLISHER.param("connected")
 RSSI = CONTACT_PUBLISHER.param("rssi")
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
 
