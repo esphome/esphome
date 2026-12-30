@@ -139,7 +139,7 @@ void HostUartComponent::load_settings(bool dump_config) {
 bool HostUartComponent::apply_settings_() {
   speed_t baud = get_baud(this->baud_rate_);
   if (baud == B0) {
-    char error[32];
+    char error[40];
     snprintf(error, sizeof(error), "unsupported baud rate %" PRIu32, this->baud_rate_);
     return this->settings_error_(error);
   }
@@ -218,9 +218,6 @@ void HostUartComponent::dump_config() {
                 this->stop_bits_);
   if (!this->settings_applied_) {
     ESP_LOGW(TAG, "  %s refused the last settings sent to it", this->port_name_.c_str());
-    if (!this->first_error_.empty()) {
-      ESP_LOGW(TAG, "  First error: %s", this->first_error_.c_str());
-    }
   }
   this->check_logger_conflict();
 }
