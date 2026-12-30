@@ -2,7 +2,7 @@ import esphome.codegen as cg
 from esphome.components.const import CONF_MAX_HUMIDITY, CONF_MIN_HUMIDITY
 import esphome.config_validation as cv
 from esphome.const import CONF_DEVICE_CLASS, CONF_ID
-from esphome.core import CORE, entity_helpers
+from esphome.core import CORE, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.entity_helpers import (
     entity_duplicate_validator,
     queue_entity_register,
@@ -94,5 +94,6 @@ async def new_humidifier(config: ConfigType) -> cg.MockObj:
     return var
 
 
+@coroutine_with_priority(CoroPriority.CORE)
 async def to_code(config: ConfigType) -> None:
     cg.add_global(humidifier_ns.using)

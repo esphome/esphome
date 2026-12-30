@@ -8,21 +8,22 @@ namespace esphome::humidifier {
 
 ESPHOME_LOG_TAG(TAG, "humidifier");
 
-static void log_rejected(const LogString *name, const char *kind, const HumidifierCommand &command) {
+static void log_rejected(const LogString *name, const LogString *kind, const HumidifierCommand &command) {
   float target = command.target_humidity.value_or(std::numeric_limits<float>::quiet_NaN());
-  const char *on = command.on.has_value() ? (*command.on ? "on" : "off") : "none";
+  const LogString *on = command.on.has_value() ? (*command.on ? LOG_STR("on") : LOG_STR("off")) : LOG_STR("none");
   if (command.mode.has_value()) {
-    ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=%u", LOG_STR_ARG(name), kind, on, target,
-             static_cast<unsigned>(*command.mode));
+    ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=%u", LOG_STR_ARG(name), LOG_STR_ARG(kind), LOG_STR_ARG(on),
+             target, static_cast<unsigned>(*command.mode));
   } else {
-    ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=none", LOG_STR_ARG(name), kind, on, target);
+    ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=none", LOG_STR_ARG(name), LOG_STR_ARG(kind), LOG_STR_ARG(on),
+             target);
   }
 }
 
-bool Humidifier::set_humidity_range(float min, float max, float step) {
+bool Humidifier::set_humidity_range(uint8_t min, uint8_t max, uint8_t step) {
   if (!this->model_.set_humidity_range(min, max, step)) {
-    ESP_LOGW(TAG, "%s: Ignoring invalid humidity range: min=%.1f max=%.1f step=%.1f", LOG_STR_ARG(this->get_log_name()),
-             min, max, step);
+    ESP_LOGW(TAG, "%s: Ignoring invalid humidity range: min=%u max=%u step=%u", LOG_STR_ARG(this->get_log_name()),
+             static_cast<unsigned>(min), static_cast<unsigned>(max), static_cast<unsigned>(step));
     return false;
   }
   return true;
@@ -31,7 +32,7 @@ bool Humidifier::set_humidity_range(float min, float max, float step) {
 bool Humidifier::set_current_humidity(float value) {
   bool valid = this->model_.set_current_humidity(value);
   if (!valid) {
-    ESP_LOGW(TAG, "%s: Ignoring invalid current humidity %.1f%%", LOG_STR_ARG(this->get_log_name()), value);
+    ESP_LOGW(TAG, "%s: Invalid current humidity %.1f%%, reporting unknown", LOG_STR_ARG(this->get_log_name()), value);
   }
   this->publish_state();
   return valid;
@@ -43,7 +44,7 @@ bool Humidifier::apply(const HumidifierCommand &command) {
     return false;
   }
   if (!this->model_.validate(command)) {
-    log_rejected(this->get_log_name(), "invalid command", command);
+    log_rejected(this->get_log_name(), LOG_STR("invalid command"), command);
     return false;
   }
   if (!this->can_control()) {
@@ -64,7 +65,7 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
     if (this->model_.apply(on_command)) {
       applied = true;
     } else {
-      log_rejected(this->get_log_name(), "confirmed on/off", state);
+      log_rejected(this->get_log_name(), LOG_STR("confirmed on/off"), state);
       rejected = true;
     }
   }
@@ -76,7 +77,7 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
     } else {
       // Do not keep an old setpoint as if the device had confirmed it.
       this->model_.clear_target_humidity();
-      log_rejected(this->get_log_name(), "confirmed target humidity", state);
+      log_rejected(this->get_log_name(), LOG_STR("confirmed target humidity"), state);
       rejected = true;
     }
   }
@@ -87,7 +88,7 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
       applied = true;
     } else {
       this->model_.clear_mode();
-      log_rejected(this->get_log_name(), "confirmed mode", state);
+      log_rejected(this->get_log_name(), LOG_STR("confirmed mode"), state);
       rejected = true;
     }
   }

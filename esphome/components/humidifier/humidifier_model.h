@@ -23,13 +23,11 @@ class HumidifierModel {
   HumidifierModel() = default;
   // Points at a codegen table that outlives the model; no heap allocation.
   void set_modes(const char *const *modes, size_t count) { this->modes_.assign_static(modes, count); }
-  bool set_humidity_range(float min, float max, float step) {
-    if (!std::isfinite(min) || !std::isfinite(max) || !std::isfinite(step) || min < 0 || max > 100 || min >= max ||
-        step <= 0 || step > max - min) {
+  bool set_humidity_range(uint8_t min, uint8_t max, uint8_t step) {
+    if (max > 100 || min >= max || step == 0 || step > max - min) {
       return false;
     }
-    float steps = (max - min) / step;
-    if (std::fabs(steps - std::round(steps)) > 1e-4f) {
+    if ((max - min) % step != 0) {
       return false;
     }
     this->min_ = min;
@@ -82,6 +80,10 @@ class HumidifierModel {
   }
 
   bool set_current_humidity(float value) {
+    if (std::isnan(value)) {
+      this->current_humidity_ = value;
+      return true;
+    }
     if (!valid_humidity(value)) {
       this->current_humidity_ = std::numeric_limits<float>::quiet_NaN();
       return false;
@@ -109,7 +111,7 @@ class HumidifierModel {
     float steps = (value - this->min_) / this->step_;
     return std::fabs(steps - std::round(steps)) <= 1e-4f;
   }
-  float min_{0}, max_{100}, step_{1};
+  uint8_t min_{0}, max_{100}, step_{1};
   float current_humidity_{std::numeric_limits<float>::quiet_NaN()};
   float target_humidity_{std::numeric_limits<float>::quiet_NaN()};
   ConstVector<const char *, true> modes_;

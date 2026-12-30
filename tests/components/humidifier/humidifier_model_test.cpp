@@ -70,7 +70,7 @@ TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
   EXPECT_TRUE(std::isnan(model.current_humidity()));
   EXPECT_TRUE(model.set_current_humidity(45));
   EXPECT_EQ(model.current_humidity(), 45);
-  EXPECT_FALSE(model.set_current_humidity(std::numeric_limits<float>::quiet_NaN()));
+  EXPECT_TRUE(model.set_current_humidity(std::numeric_limits<float>::quiet_NaN()));
   EXPECT_TRUE(std::isnan(model.current_humidity()));
   EXPECT_TRUE(model.set_current_humidity(45));
   EXPECT_FALSE(model.set_current_humidity(101));
@@ -79,16 +79,14 @@ TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
 
 TEST(HumidifierModel, InvalidRangeKeepsTheConfiguredRange) {
   HumidifierModel model;
-  ASSERT_TRUE(model.set_humidity_range(30, 70, 5.0f));
+  ASSERT_TRUE(model.set_humidity_range(30, 70, 5));
 
-  EXPECT_FALSE(model.set_humidity_range(70, 30, 1.0f));
-  EXPECT_FALSE(model.set_humidity_range(0, 100, 0.0f));
-  EXPECT_FALSE(model.set_humidity_range(0, 100, 101.0f));
-  EXPECT_FALSE(model.set_humidity_range(-1, 50, 1.0f));
-  EXPECT_FALSE(model.set_humidity_range(0, 101, 1.0f));
-  EXPECT_FALSE(model.set_humidity_range(0, 100, 7.0f));
-  EXPECT_FALSE(model.set_humidity_range(30, 70, 3.0f));
-  EXPECT_FALSE(model.set_humidity_range(0, 100, std::numeric_limits<float>::quiet_NaN()));
+  EXPECT_FALSE(model.set_humidity_range(70, 30, 1));
+  EXPECT_FALSE(model.set_humidity_range(0, 100, 0));
+  EXPECT_FALSE(model.set_humidity_range(0, 100, 101));
+  EXPECT_FALSE(model.set_humidity_range(0, 101, 1));
+  EXPECT_FALSE(model.set_humidity_range(0, 100, 7));
+  EXPECT_FALSE(model.set_humidity_range(30, 70, 3));
 
   EXPECT_EQ(model.min_humidity(), 30);
   EXPECT_EQ(model.max_humidity(), 70);
@@ -98,7 +96,7 @@ TEST(HumidifierModel, InvalidRangeKeepsTheConfiguredRange) {
 TEST(HumidifierModel, ValidatesTargetAgainstConfiguredRange) {
   HumidifierModel model;
   model.set_modes(MODES, 2);
-  model.set_humidity_range(30, 70, 5.0f);
+  model.set_humidity_range(30, 70, 5);
   EXPECT_EQ(model.min_humidity(), 30);
   EXPECT_EQ(model.max_humidity(), 70);
   EXPECT_EQ(model.humidity_step(), 5.0f);

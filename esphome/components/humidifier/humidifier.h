@@ -20,7 +20,7 @@ class Humidifier : public EntityBase {
   void set_modes(const char *const *modes, size_t count) { this->model_.set_modes(modes, count); }
   template<size_t N> void set_modes(const char *const (&modes)[N]) { this->model_.set_modes(modes, N); }
   // Returns false and keeps the previous range when the new range is invalid.
-  bool set_humidity_range(float min, float max, float step);
+  bool set_humidity_range(uint8_t min, uint8_t max, uint8_t step);
   float min_humidity() const { return this->model_.min_humidity(); }
   float max_humidity() const { return this->model_.max_humidity(); }
   float humidity_step() const { return this->model_.humidity_step(); }
