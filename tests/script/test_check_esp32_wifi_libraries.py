@@ -35,13 +35,15 @@ def dump(
     init: str = "li\ta1,88",
     load: str = "lw\ta5,0(a4)",
     symbol: str = ".LANCHOR5",
+    jump: str = "beq\ta0,a1,1c <.L1>",
+    pointer: str = ".bss.g_wifi_nvs_cfg 00000004  00000000",
     extra: str = "",
 ) -> str:
     """Return what objdump prints for a library with the settings code between two other files."""
     return "\n".join(
         [
             "In archive libnet80211.a:",
-            "",
+            f" 20 {pointer}",
             "ieee80211.o:     file format elf32-littleriscv",
             section("other", ins("not read")),
             "ieee80211_nvs.o:     file format elf32-littleriscv",
@@ -52,7 +54,14 @@ def dump(
                 reloc(f"R_RISCV_HI20\t{symbol}"),
                 ins(load),
             ),
-            section("wifi_nvs_set", ins(f"beq\ta0,a1,{count} <.L{count}>"), "\t..."),
+            section(
+                "wifi_nvs_set",
+                ins(f"li\ta5,{count}"),
+                ins(jump),
+                "0000001c <.L1>:",
+                "00000020 <.L2>:",
+                "\t...",
+            ),
             extra,
             "ieee80211_output.o:     file format elf32-littleriscv",
             section("last", ins("not read")),
@@ -65,12 +74,19 @@ def dump(
     [
         pytest.param({}, "", id="same"),
         pytest.param({"count": 90}, "", id="number"),
-        pytest.param({"load": "lw\ta5,44(a4)"}, "", id="offset"),
+        pytest.param({"load": "lw\ta5,0(a4) # 90 <.L9>"}, "", id="comment"),
         pytest.param({"symbol": ".L8"}, "", id="label"),
+        pytest.param({"jump": "beq\ta0,a1,2c <.L1>"}, "", id="moved-target"),
+        pytest.param({"jump": "beq\ta0,a1,1c <.L2>"}, "+<.L#1>:", id="other-target"),
+        pytest.param(
+            {"jump": "call8\t1c <write>"}, "+call8\t<write>", id="named-target"
+        ),
+        pytest.param({"load": "lw\ta5,44(a4)"}, "+lw\ta5,44(a4)", id="offset"),
+        pytest.param({"load": ".word\t0x7"}, "+.word\t0x7", id="unknown-code"),
         pytest.param({"init": "li\ta1,88\n" + ins("li\ta1,89")}, "", id="setting"),
         pytest.param({"init": "sw\ta1,0(a2)"}, "+sw\ta1,N(a2)", id="init"),
-        pytest.param({"load": "sw\ta5,0(a4)"}, "+sw\ta5,N(a4)", id="store"),
-        pytest.param({"load": "lw\ta5,0(a3)"}, "+lw\ta5,N(a3)", id="register"),
+        pytest.param({"load": "sw\ta5,0(a4)"}, "+sw\ta5,0(a4)", id="store"),
+        pytest.param({"load": "lw\ta5,0(a3)"}, "+lw\ta5,0(a3)", id="register"),
         pytest.param(
             {"symbol": ".LANCHOR2"}, "+R_RISCV_HI20\t.LANCHOR2", id="variable"
         ),
@@ -82,7 +98,7 @@ def dump(
     ],
 )
 def test_compare(new: dict[str, int | str], changed: str) -> None:
-    """Only the numbers of instructions and local labels may differ."""
+    """Only places, the numbering of local labels and numbers that are only loaded may differ."""
     old = dump(symbol=".L7") if new.get("symbol") == ".L8" else dump()
     changes = check.compare(check.read_code(old), check.read_code(dump(**new)))
     assert (changed in changes) if changed else not changes
@@ -99,6 +115,13 @@ CHIPS = ("esp32", "esp32c3")
 UNTOUCHED = "CHECKED_LIBRARIES = {\n}\n"
 
 
+def library_hashes(root: Path, version: str) -> dict[str, str]:
+    return {
+        c.upper(): check.library_hash(check.library_path(root / version, c))
+        for c in CHIPS
+    }
+
+
 @pytest.fixture
 def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Set up two ESP-IDF versions with the same libraries, the older one listed."""
@@ -107,13 +130,11 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             path = check.library_path(tmp_path / version, chip)
             path.parent.mkdir(parents=True)
             path.write_text(dump(), encoding="utf-8")
-    hashes = {
-        c.upper(): check.library_hash(check.library_path(tmp_path / OLD, c))
-        for c in CHIPS
-    }
     file = tmp_path / "checked_libraries.py"
     file.write_text(UNTOUCHED, encoding="utf-8")
-    monkeypatch.setattr(check, "CHECKED_LIBRARIES", {OLD: hashes})
+    monkeypatch.setattr(
+        check, "CHECKED_LIBRARIES", {OLD: library_hashes(tmp_path, OLD)}
+    )
     monkeypatch.setattr(check, "LIBRARIES_FILE", file)
     monkeypatch.setattr(check, "VARIANTS", ["ESP32", "ESP32C3", "ESP32H2"])
     monkeypatch.setattr(
@@ -144,11 +165,10 @@ def test_version_with_other_numbers_is_added(output: Path) -> None:
     """The new version is listed with its own hashes, next to the older one."""
     replace_library(output, NEW, dump(count=90))
     assert check.check_version(cv.Version.parse(NEW), reviewed=False)
-    new = {
-        c.upper(): check.library_hash(check.library_path(output.parent / NEW, c))
-        for c in CHIPS
+    assert listed(output) == {
+        **check.CHECKED_LIBRARIES,
+        NEW: library_hashes(output.parent, NEW),
     }
-    assert listed(output) == {**check.CHECKED_LIBRARIES, NEW: new}
 
 
 def test_changed_code_needs_a_review(
@@ -159,7 +179,7 @@ def test_changed_code_needs_a_review(
     assert not check.check_version(cv.Version.parse(NEW), reviewed=False)
     assert output.read_text(encoding="utf-8") == UNTOUCHED
     assert (
-        "ESP32:\n    only numbers changed\nESP32C3:\n    --- "
+        "ESP32:\n    only the number of settings changed\nESP32C3:\n    --- "
         in capsys.readouterr().out
     )
     assert check.check_version(cv.Version.parse(NEW), reviewed=True)
@@ -174,13 +194,41 @@ def test_new_chip_needs_a_review(output: Path) -> None:
     assert check.check_version(cv.Version.parse(NEW), reviewed=True)
 
 
-@pytest.mark.parametrize("version", [OLD, NEW])
-def test_unreadable_library_is_never_added(output: Path, version: str) -> None:
-    """--reviewed does not cover a library that was not read, or an older one that is not the listed one."""
-    replace_library(output, version, "")
-    with pytest.raises((KeyError, ValueError)):
+def test_chips_with_the_same_changes_are_printed_together(
+    output: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Most chips have the same driver code."""
+    assert check.check_version(cv.Version.parse(NEW), reviewed=False)
+    assert "ESP32, ESP32C3:\n    only the number" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("version", "library", "error"),
+    [
+        pytest.param(NEW, "", "table pointer", id="unreadable"),
+        pytest.param(NEW, dump(pointer=""), "table pointer", id="no-pointer"),
+        pytest.param(
+            NEW,
+            dump(pointer=".bss.g_wifi_nvs_cfg 00000008  00000000"),
+            "table pointer",
+            id="other-pointer",
+        ),
+        pytest.param(OLD, dump(count=90), "is not the library", id="other-old-library"),
+    ],
+)
+def test_unsafe_library_is_never_added(
+    output: Path, version: str, library: str, error: str
+) -> None:
+    """--reviewed does not cover these."""
+    replace_library(output, version, library)
+    with pytest.raises(ValueError, match=error):
         check.check_version(cv.Version.parse(NEW), reviewed=True)
     assert output.read_text(encoding="utf-8") == UNTOUCHED
+
+
+def test_library_without_the_settings_code() -> None:
+    with pytest.raises(KeyError):
+        check.read_code("")
 
 
 def test_table_that_cannot_be_made_is_never_added(

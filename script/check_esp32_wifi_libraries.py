@@ -2,8 +2,9 @@
 """List the Wi-Fi driver libraries of a new ESP-IDF version, so that its settings table is read from flash.
 
 The table saves more than 4 kB of RAM, but a driver that writes to it would crash. This compares the driver's settings
-code with the newest version that is already listed. Only when nothing but numbers changed, on every chip, does it add
-the version. In every other case, errors included, it changes nothing and the new version keeps the table in RAM.
+code with the newest version that is already listed. Only when nothing but the number of settings changed, on every
+chip, does it add the version. In every other case, errors included, it changes nothing and the new version keeps the
+table in RAM.
 
 Usage: script/check_esp32_wifi_libraries.py 6.1.2
 """
@@ -36,16 +37,27 @@ SECTION = re.compile(
     r"^Disassembly of section (\S+):\n(.*?)(?=^Disassembly of section|\Z)",
     re.MULTILINE | re.DOTALL,
 )
-# The place and bytes of an instruction, the jump target and constant that are also in a relocation, and the number of
-# a local label. A .LANCHORn is a variable and stays.
-NOISE = re.compile(r"^ *\w+:\t[\da-f ]+\t|^\t+\w+: (?=R_)|\b[\da-f]+ <.*|(?<=\.L)C?\d+")
+# The place and bytes of an instruction, and the address of a target whose name follows
+PLACE = re.compile(r"^ *\w+:\t[\da-f ]+\t|^\t+\w+: (?=R_)|\b[\da-f]+ (?=<)")
+# What objdump makes of an address that the linker has not filled in yet
+COMMENT = re.compile(r" # <.*| \(<.*")
+LABEL = re.compile(r"\.LC?\d+")  # A .LANCHORn is a variable and keeps its number
 NUMBER = re.compile(r"-?\b(0x[\da-f]+|\d+)\b")
+# How the number of settings is loaded. Any other number can decide whether the table is written to.
+LOAD_NUMBER = re.compile(r"^(li\t\w+,|movi(?:\.n)?\t\w+, )-?\w+$")
+TABLE_POINTER = re.compile(r"\.bss\.g_wifi_nvs_cfg +00000004 ")
 
 
-def plain(line: str) -> str:
-    """Return the line without what may differ; a line of an unknown kind is compared too."""
-    line = NOISE.sub("", line).strip()
-    return line if line.startswith("R_") else NUMBER.sub("N", line)
+def plain(lines: list[str]) -> list[str]:
+    """Return the lines without what may differ: places, the numbering of labels, and numbers that are only loaded."""
+    labels = {}
+    result = []
+    for line in lines:
+        line = COMMENT.sub("", PLACE.sub("", line)).strip()
+        # Numbered in the order they are used, so a jump to another place is a change
+        line = LABEL.sub(lambda m: f".L#{labels.setdefault(m[0], len(labels))}", line)
+        result.append(LOAD_NUMBER.sub(r"\1N", line))
+    return result
 
 
 def read_code(dump: str) -> dict[str, list[str]]:
@@ -54,15 +66,17 @@ def read_code(dump: str) -> dict[str, list[str]]:
         raise ValueError("another file of the driver sets up the table")
     sections = {}
     for name, body in SECTION.findall("".join(OBJECT.findall(dump))):
-        sections.setdefault(name, []).extend(map(plain, body.splitlines()))
-    # It makes the table with the same few lines for each setting, so a new setting is no change
+        sections.setdefault(name, []).extend(body.splitlines())
+    sections = {name: plain(lines) for name, lines in sections.items()}
+    # It makes the table in RAM with the same few lines for each setting, before the driver is pointed at the flash.
+    # A new setting is no change.
     init = f".text.{INIT}"
     sections[init] = sorted({NUMBER.sub("N", line) for line in sections[init]})
     return sections
 
 
 def compare(old: dict[str, list[str]], new: dict[str, list[str]]) -> list[str]:
-    """Return the lines that differ in more than a number of an instruction."""
+    """Return the lines that differ in more than the number of settings."""
     changes = []
     for name in sorted(old.keys() | new.keys()):
         changes += difflib.unified_diff(
@@ -98,6 +112,9 @@ def check_chip(old: Path, new: Path, target: str, listed: str | None) -> list[st
     # The build has to be able to read the table too
     for softap in (True, False):
         make_source(partial(objdump, new_library), softap)
+    # The linker fragment names this section, and its first word is replaced
+    if not TABLE_POINTER.search(objdump(new_library, "-h")):
+        raise ValueError(f"{new_library} does not have the table pointer in its place")
     old_code = {}  # All code of a new chip is a change
     if listed is not None:
         if library_hash(old_library) != listed:
@@ -123,14 +140,19 @@ def check_version(version: cv.Version, reviewed: bool) -> bool:
     base = max(CHECKED_LIBRARIES, key=cv.Version.parse)
     old, new = (framework.check_esp_idf_install(v)[0] for v in (base, str(version)))
     hashes = {}
-    changed = False
+    chips = {}  # Chips by their changes, most chips have the same ones
     for variant in sorted(v for v in VARIANTS if variant_has_wifi(v)):
         target = variant_to_idf_target(variant)
         changes = check_chip(old, new, target, CHECKED_LIBRARIES[base].get(variant))
-        print(f"{variant}:", *(changes or ["only numbers changed"]), sep="\n    ")
-        changed |= bool(changes)
+        chips.setdefault(tuple(changes), []).append(variant)
         hashes[variant] = library_hash(library_path(new, target))
-    if changed and not reviewed:
+    for changes, variants in chips.items():
+        print(
+            f"{', '.join(variants)}:",
+            *(changes or ["only the number of settings changed"]),
+            sep="\n    ",
+        )
+    if any(chips) and not reviewed:
         print(
             f"\nNothing was written, ESP-IDF {version} keeps the table in RAM. Make sure that no changed line stores "
             "to the table or passes it to a function that does, then run this again with --reviewed."
