@@ -560,8 +560,12 @@ void ESP32BLETracker::end_window_change_restart_() {
   // Already idle: the stop's scan end was held back for the restart and nothing else will report it.
   const bool held_back = this->skip_next_scan_end_ && this->scanner_state_ == ScannerState::IDLE;
   this->skip_next_scan_end_ = false;
-  if (held_back)
+  if (held_back) {
+    // Reported while STOPPING as a normal stop does, so a start_scan in on_scan_end is refused there too
+    this->scanner_state_ = ScannerState::STOPPING;
     this->notify_scan_end_();
+    this->scanner_state_ = ScannerState::IDLE;
+  }
 }
 #endif
 
