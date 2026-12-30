@@ -83,10 +83,12 @@ def plain(lines: list[str]) -> list[str]:
 
 def read_sections(dump: str) -> dict[str, list[str]]:
     """Return what objdump prints for each section of the file with the settings code."""
-    return {
-        name: body.splitlines()
-        for name, body in SECTION.findall("".join(OBJECT.findall(dump)))
-    }
+    sections = {}
+    for name, body in SECTION.findall("".join(OBJECT.findall(dump))):
+        if name in sections:
+            raise ValueError(f"two sections are called {name}")
+        sections[name] = body.splitlines()
+    return sections
 
 
 def table_names(symbols: str) -> set[str]:

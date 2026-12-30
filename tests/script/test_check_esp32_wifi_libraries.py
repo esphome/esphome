@@ -469,6 +469,12 @@ def test_chips_with_the_same_changes_are_printed_together(
         pytest.param(
             OLD, dump(count="li\ta5,90"), "is not the library", id="other-old-library"
         ),
+        pytest.param(
+            NEW,
+            dump(extra=section("wifi_nvs_load", ins("ret"))),
+            "two sections are called .text.wifi_nvs_load",
+            id="section-twice",
+        ),
     ],
 )
 def test_unsafe_library_is_never_added(
