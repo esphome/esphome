@@ -348,18 +348,18 @@ template<typename F> StorageError SdMmc::transfer_(uint32_t sector, uint32_t cou
 StorageError SdMmc::device_read(uint32_t block, uint32_t offset, void *buf, uint32_t len) {
   auto *dst = static_cast<uint8_t *>(buf);
   return this->transfer_(block + offset / SECTOR_SIZE, len / SECTOR_SIZE, "Reading",
-                         [this, dst](uint32_t sector, uint32_t at, uint32_t count) {
-                           return sdmmc_read_sectors(&this->card_, dst + at * SECTOR_SIZE, sector, count);
+                         [this, dst](uint32_t start_sector, uint32_t at, uint32_t sector_count) {
+                           return sdmmc_read_sectors(&this->card_, dst + at * SECTOR_SIZE, start_sector, sector_count);
                          });
 }
 
 StorageError SdMmc::device_program(uint32_t block, uint32_t offset, const void *buf, uint32_t len) {
   const auto *src = static_cast<const uint8_t *>(buf);
   return this->transfer_(block + offset / SECTOR_SIZE, len / SECTOR_SIZE, "Writing",
-                         [this, src](uint32_t sector, uint32_t at, uint32_t count) {
+                         [this, src](uint32_t start_sector, uint32_t at, uint32_t sector_count) {
                            write_errors = 0;
                            const esp_err_t err =
-                               sdmmc_write_sectors(&this->card_, src + at * SECTOR_SIZE, sector, count);
+                               sdmmc_write_sectors(&this->card_, src + at * SECTOR_SIZE, start_sector, sector_count);
                            if (write_errors & WRITE_PROTECTED)
                              return ESP_ERR_NOT_ALLOWED;
                            return err == ESP_OK && write_errors != 0 ? ESP_FAIL : err;
