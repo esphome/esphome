@@ -5,6 +5,7 @@
 
 #include "esphome/components/vl53l1x/vl53l1x.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::vl53l1x::testing {
@@ -206,9 +207,12 @@ TEST_F(VL53L1XLoopTest, FailedRecoveryRangingWaitsForTheNextUpdate) {
   this->bus_.chip.registers[GPIO_TIO_HV_STATUS] = 0x00;  // never ready
   this->measure_(TIMED_OUT_MS);
   EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
-  // The ranging the recovery started times out too
-  this->now_ += TIMED_OUT_MS;
-  set_loop_time(this->now_);
+  // The ranging the recovery started gets its full time, then times out too; a recovery stamps it with millis()
+  const uint32_t recovered_at = millis();
+  set_loop_time(recovered_at + BUDGET_MS);
+  this->sensor_.loop();
+  EXPECT_TRUE(this->sensor_.is_in_loop_state());
+  set_loop_time(recovered_at + TIMED_OUT_MS);
   this->sensor_.loop();
   EXPECT_EQ(this->bus_.chip.power_offs, this->power_offs_after_setup_ + 1);
   this->sensor_.update();
