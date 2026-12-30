@@ -282,8 +282,7 @@ bool WiFiComponent::wifi_disconnect_() {
   // WiFi.disconnect() sets _wifiHWInitted=false in the Arduino framework. beginAP()
   // uses _wifiHWInitted to determine AP+STA vs AP-only mode — with it false,
   // beginAP() enters AP-only mode (IP 192.168.42.1) instead of AP_STA mode
-  // (IP 192.168.4.1). In AP-only mode, _beginInternal() redirects all subsequent
-  // STA connect attempts to beginAP(), creating an infinite loop.
+  // (IP 192.168.4.1).
   s_sta_join = StaJoin::STA_JOIN_NONE;
   cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
   return true;
