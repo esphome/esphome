@@ -130,10 +130,15 @@ void UVCCamera::stream_event_cb(const uvc_host_stream_event_data_t *event, void 
   }
 }
 
+// A frame that lost packets on the bus, or that the camera cut short, lacks the JPEG start or end marker
+static bool is_complete_jpeg(const uint8_t *data, size_t length) {
+  return length >= 4 && data[0] == 0xFF && data[1] == 0xD8 && data[length - 2] == 0xFF && data[length - 1] == 0xD9;
+}
+
 // Driver task: keep a frame only when the main loop asked for one; the others go straight back to the driver
 bool UVCCamera::frame_cb(const uvc_host_frame_t *frame, void *ctx) {
   auto *self = static_cast<UVCCamera *>(ctx);
-  if (self->frame_wanted_.load() == 0 || frame->data_len == 0)
+  if (self->frame_wanted_.load() == 0 || !is_complete_jpeg(frame->data, frame->data_len))
     return true;
   // Fails while the main loop still has a frame, or once the stream is closing
   uvc_host_frame_t *empty = nullptr;
