@@ -7,9 +7,11 @@ DIGITS_PER_CHIP = 4
 WIRING_TYPE_ADAFRUIT = 0
 WIRING_TYPE_SPARKFUN = 1
 
-# Fonts cover printable ASCII, ' ' to '~', with segment bits from bit 0:
-# 7 segment:  A B C D E F G
-# 14 segment: A B C D E F G1 G2 H J K L M N
+# Defines which segments to light for ASCII characters from ' ' to '~'.
+#  Some characters that do not display correctly are omitted. These are
+#  defined using the Adafruit wiring definition, and are the same for
+#  all devices. Different wiring types are handles by modifying the font
+#  before writing it to the ESP.
 
 # fmt: off
 SEVEN_SEGMENT_FONT = (
@@ -43,18 +45,26 @@ FOURTEEN_SEGMENT_FONT = (
 )
 # fmt: on
 
-# Where each segment bit lands when the board is turned upside down
+# Defines where each bit is mapped to when the board is flipped. The
+#  element index is the bit number in the right-side-up state, and the element value
+#  is what bit it is mapped to in the upside-down state.
 SEVEN_SEGMENT_FLIP = (3, 4, 5, 0, 1, 2, 6)
 FOURTEEN_SEGMENT_FLIP = (3, 4, 5, 0, 1, 2, 7, 6, 13, 12, 11, 10, 9, 8)
-# Upside down, a decimal point reads as an apostrophe and the reverse
+
+# Defines how to convert marks when generating the flipped device.
+#  Ex: a decimal point reads as an apostrophe and the reverse
 FLIPPED_MARK = {".": "'", "'": ".", ":": ":"}
 
 
 @dataclass(frozen=True)
 class Mark:
-    """A character that lights a separate LED instead of taking a digit.
+    """Mark is a character that lights a separate LED instead of the normal segments.
+       This is typically a period or colon.
 
-    `position`: The digit it sits in front of, 0 to DIGITS_PER_CHIP
+    `char`: the character to represent the mark
+    `position`: The digit it sits in front of, 0 to DIGITS_PER_CHIP. Note that this is
+                allowed to be one higher than the number of actual digits on the display.
+                This is to allow for the case where there is a mark after the last digit.
     `ram`: The ram byte that controls the LED
     `bits` The bit(s) that should be set to light the LED.
     """
@@ -67,19 +77,52 @@ class Mark:
 
 @dataclass(frozen=True)
 class Board:
+    # The font table for the device in the right-side-up state. This should be one of
+    #  the two font tables defined above. If the device is wired differently than the
+    #  default, it will be handled later.
     font: tuple[int, ...]
+
+    # An array that defines where each bit is mapped to when the board is flipped. The
+    #  element index is the bit number in the right-side-up state, and the element value
+    #  is what bit it is mapped to in the upside-down state.
+    #    Ex: flip[0]=3 maps the first bit of the right-side-up font to the fourth bit when
+    #        upside-down
     flip: tuple[int, ...]
 
-    # Display RAM byte of each digit, left to right
+    # Defines the display buffer location of each digit on the display. Index 0 is the
+    #  leftmost digit when the device is right-side-up.
+    #   - For devices that use a common drain for each digit (the Adafruit devices), this
+    #     defines the display buffer location of the lower byte of the common drain.
+    #   - For the Sparfun devices, The same display buffer bytes are used for all digits.
+    #     In this case, this variable defines the bit offset of each display buffer address
+    #     for that digit.
     digits: tuple[int, ...]
-    marks: tuple[Mark, ...] = ()
-    # A decimal point after every digit: the offset from the digit's byte and its bits
-    decimal_point: tuple[int, int] | None = None
-    wide: bool = False
-    is_flipped: bool = False
-    wiring_type: int = 0
 
-    # converts the segments definition in the font and added character arrays to the correct format for the given board.
+    # A list of all valid marks on the device
+    marks: tuple[Mark, ...] = ()
+
+    # A shortcut to define a decimal mark in front of each digit.
+    #  - The first value of the tuple is the offset from the display buffer byte address
+    #    defined by `digits` above.
+    #  - The second value of the tuple is the byte of display buffer ram to set.
+    # Note: this is a shortcut only, the decimal points can also be defined directly in
+    # the list of marks.
+    decimal_point: tuple[int, int] | None = None
+
+    # Defines if the device uses wide (16-bit) font definitions. True for 14 segment
+    #  devices, false for 7 segment devices.
+    wide: bool = False
+
+    # Defines if the device is flipped. This should always be set to false when defining
+    #  a new device. It is set automatically and used by the python code to correctly flip
+    #  the font table and added characters.
+    is_flipped: bool = False
+
+    # Defines the wiring type. Used to make a distinction between the different types
+    #  of devices.
+    wiring_type: int = WIRING_TYPE_ADAFRUIT
+
+    # Converts the segments definition in the font and added character arrays to the correct format for the given board.
     def format_segments(self, input_code):
         if self.wiring_type is WIRING_TYPE_SPARKFUN:
             # Sparkfun boards switch segments L and N vs the Adafruit wiring. Since we are using the Adafruit wiring
@@ -94,6 +137,7 @@ class Board:
             return tempval
         return input_code
 
+    # Returns a list of all marks defined for this device.
     def all_marks(self) -> tuple[Mark, ...]:
         if self.decimal_point is None:
             return self.marks
@@ -104,9 +148,12 @@ class Board:
         )
         return points + self.marks
 
+    # Flips the bits of a character defined in the font or added character list. Used to convert
+    #  the font for upside-down devices.
     def flip_glyph(self, glyph: int) -> int:
         return sum(1 << to for bit, to in enumerate(self.flip) if glyph >> bit & 1)
 
+    # Converts the `font`, `digits`, and `marks` variables for the upside-down device.
     def flipped(self) -> "Board":
         return replace(
             self,
@@ -121,6 +168,11 @@ class Board:
         )
 
 
+# Adafruit 7 segment .56" displays
+#  Decimal point after each digit, colon between digit 2 and 3.
+#   - Product Link: https://www.adafruit.com/product/878
+#   - Schematic: https://learn.adafruit.com/assets/108790
+#   - Display Datasheet: https://cdn-shop.adafruit.com/datasheets/865datasheet.pdf
 ADAFRUIT_7_SEG_056IN = Board(
     font=SEVEN_SEGMENT_FONT,
     flip=SEVEN_SEGMENT_FLIP,
@@ -129,7 +181,13 @@ ADAFRUIT_7_SEG_056IN = Board(
     decimal_point=(0, 0x80),
     wiring_type=WIRING_TYPE_ADAFRUIT,
 )
-# No decimal points; byte 4 holds the centre colon and three dots
+
+# Adafruit 7 segment 1.2" displays
+#  Colon before the first digit and between digit 2 and 3. Dot at the top before digit 4.
+#  The two dots of the colon before digit 1 can be lit independently.
+#   - Product Link: https://www.adafruit.com/product/1270
+#   - Schematic: https://learn.adafruit.com/assets/122068
+#   - Display Datasheet: https://cdn-shop.adafruit.com/datasheets/1264datasheet.pdf
 ADAFRUIT_7_SEG_12IN = Board(
     font=SEVEN_SEGMENT_FONT,
     flip=SEVEN_SEGMENT_FLIP,
@@ -143,6 +201,12 @@ ADAFRUIT_7_SEG_12IN = Board(
     ),
     wiring_type=WIRING_TYPE_ADAFRUIT,
 )
+
+# Adafruit 14 segment .56" displays
+#  Period after each digit, no colons.
+#   - Product Link: https://www.adafruit.com/product/1911
+#   - Schematic: https://learn.adafruit.com/assets/114463
+#   - Display Datasheet: https://cdn-shop.adafruit.com/datasheets/CID2379.pdf
 ADAFRUIT_14_SEG = Board(
     font=FOURTEEN_SEGMENT_FONT,
     flip=FOURTEEN_SEGMENT_FLIP,
@@ -152,6 +216,11 @@ ADAFRUIT_14_SEG = Board(
     wiring_type=WIRING_TYPE_ADAFRUIT,
 )
 
+# Sparkfun 14 segment QWIIC displays
+#  Colon between digits 2 and 3, period after digit 3.
+#   - Product Link: https://www.sparkfun.com/sparkfun-qwiic-alphanumeric-display-red.html
+#   - Schematic: https://cdn.sparkfun.com/assets/c/7/2/8/a/Qwiic_Alphanumeric_Display.pdf
+#   - Display Datasheet: https://cdn.sparkfun.com/assets/c/8/7/2/5/VK16K33Datasheet.pdf
 SPARKFUN_14_SEG = Board(
     font=FOURTEEN_SEGMENT_FONT,
     flip=FOURTEEN_SEGMENT_FLIP,
@@ -164,7 +233,10 @@ SPARKFUN_14_SEG = Board(
     wiring_type=WIRING_TYPE_SPARKFUN,
 )
 
-# TODO: Move the name of the board to the class?
+# Note: if another board is added, it will need to be added to the list below. The string
+#  in the dictionary below is the name of the board that the user will use in the YAML
+#  config. A flipped version with '_FLIPPED' appended to the name is automatically added
+#  to the board list also.
 BOARDS: dict[str, Board] = {}
 for _name, _board in {
     "ADAFRUIT_7_SEG_.56IN": ADAFRUIT_7_SEG_056IN,
