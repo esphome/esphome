@@ -274,7 +274,7 @@ std::vector<CdcEps> USBUartTypeFT23XX::parse_descriptors(usb_device_handle_t dev
 
 void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
   // Without room for the data, loop() restarts the input once it has drained the queue
-  if (!channel->initialised_.load() || !this->has_input_room_())
+  if (!channel->initialised_.load() || !this->has_input_room_(channel))
     return;
 
   // Use compare_exchange_strong to avoid a check-then-act race: start_input() is called
@@ -303,7 +303,7 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
         if (chunk == nullptr) {
           this->usb_data_queue_.increment_dropped_count();
           channel->input_started_.store(false);
-          // Out of memory — wake the main loop to release chunks, then let it or read_array()
+          // Out of memory — wake the main loop to release chunks, then let read_array()
           // retrigger start_input() rather than spinning here in the USB task.
           this->enable_loop_soon_any_context();
           App.wake_loop_threadsafe();

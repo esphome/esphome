@@ -243,6 +243,7 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   uint32_t flush_timeout_ms_{100};
   // 1-byte fields (no padding between groups)
   std::atomic<bool> input_started_{true};
+  std::atomic<bool> input_paused_{false};  // stopped because the queue was full, loop() restarts it
   std::atomic<bool> output_started_{true};
   std::atomic<bool> initialised_{false};
   const uint8_t index_;
@@ -297,8 +298,9 @@ class USBUartComponent : public usb_host::USBClient {
   EventPool<UsbDataChunk, USB_DATA_QUEUE_SIZE - 1> chunk_pool_;
 
  protected:
-  // True when the data of one more IN transfer is sure to get a chunk. Safe from any thread.
-  bool has_input_room_() const;
+  // True when the data of one more IN transfer is sure to get a chunk. Otherwise marks the channel
+  // as paused, for loop() to restart. Safe from any thread.
+  bool has_input_room_(USBUartChannelBase *channel);
   // Issue one control transfer as part of the setup state machine. The completion
   // callback (USB-task context) records the result/IN data, marks the step done and
   // wakes the loop so run_config_machine_() advances on the loop thread. Call exactly

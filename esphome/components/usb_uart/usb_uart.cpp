@@ -188,9 +188,8 @@ void USBUartComponent::loop() {
 
   // Process USB data from the lock-free queue
   UsbDataChunk *chunk;
-  bool had_data = false;
   while ((chunk = this->usb_data_queue_.pop()) != nullptr) {
-    had_data = true;
+    had_work = true;
     auto *channel = chunk->channel;
 
 #ifdef USE_UART_DEBUGGER
@@ -220,11 +219,10 @@ void USBUartComponent::loop() {
     }
   }
 
-  if (had_data) {
-    had_work = true;
-    // Restart any channel that start_input() left stopped because the queue was full. The queue is
-    // shared, so that may be a channel other than the ones just read. No-op for running channels.
-    for (auto *channel : this->channels_) {
+  // Restart the channels that were paused because the queue was full. The queue is shared, so that
+  // may be a channel other than the ones just read. Channels stopped by an error are left alone.
+  for (auto *channel : this->channels_) {
+    if (channel->input_paused_.exchange(false)) {
       this->start_input(channel);
     }
   }
@@ -258,16 +256,22 @@ void USBUartComponent::dump_config() {
                   YESNO(channel->debug_), YESNO(channel->dummy_receiver_));
   }
 }
-bool USBUartComponent::has_input_room_() const {
+bool USBUartComponent::has_input_room_(USBUartChannelBase *channel) {
   // Chunks that may be in use on top of the queued ones: one per channel for a transfer in flight
   // (including the one about to be submitted), and one that loop() has popped but not yet released.
-  return this->usb_data_queue_.size() + this->channels_.size() + 1 <= USB_DATA_QUEUE_SIZE - 1;
+  if (this->usb_data_queue_.size() + this->channels_.size() + 1 <= USB_DATA_QUEUE_SIZE - 1)
+    return true;
+  // Wake the loop after setting the flag: it may have drained the queue since the check above
+  channel->input_paused_.store(true);
+  this->enable_loop_soon_any_context();
+  App.wake_loop_threadsafe();
+  return false;
 }
 
 void USBUartComponent::start_input(USBUartChannelBase *channel) {
   // Without room for the data, leave the transfer unsubmitted: the device then holds its data (NAK)
   // instead of it being dropped here. loop() restarts the input once it has drained the queue.
-  if (!channel->initialised_.load() || !this->has_input_room_())
+  if (!channel->initialised_.load() || !this->has_input_room_(channel))
     return;
   // THREAD CONTEXT: Called from both USB task and main loop threads
   // - USB task: Immediate restart after successful transfer for continuous data flow
