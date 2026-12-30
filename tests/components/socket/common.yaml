@@ -9,3 +9,11 @@ wifi:
 
 network:
   enable_ipv6: ${network_enable_ipv6}
+
+interval:
+  - interval: 60s
+    then:
+      - lambda: |-
+          auto sock = socket::socket_loop_monitored(AF_INET, SOCK_STREAM, 0);
+          if (sock != nullptr)
+            ESP_LOGD("socket", "All sent acked: %d", sock->all_sent_acked());

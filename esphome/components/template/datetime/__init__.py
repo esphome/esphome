@@ -19,6 +19,8 @@ from esphome.const import (
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 CODEOWNERS = ["@rfdarter"]
 
 
@@ -98,6 +100,13 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+_PREFERENCES_DEFINES = {
+    "DATE": "USE_TEMPLATE_DATE_PREFERENCES",
+    "TIME": "USE_TEMPLATE_TIME_PREFERENCES",
+    "DATETIME": "USE_TEMPLATE_DATETIME_PREFERENCES",
+}
+
+
 async def to_code(config):
     var = await datetime.new_datetime(config)
 
@@ -109,6 +118,8 @@ async def to_code(config):
 
     else:
         cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
+        if config[CONF_RESTORE_VALUE]:
+            cg.add_define(_PREFERENCES_DEFINES[config[CONF_TYPE]])
         cg.add(var.set_restore_value(config[CONF_RESTORE_VALUE]))
 
         if initial_value := config.get(CONF_INITIAL_VALUE):
@@ -140,11 +151,13 @@ async def to_code(config):
                 )
                 cg.add(var.set_initial_value(datetime_struct))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(),
-            [(cg.ESPTime, "x")],
-            config[CONF_SET_ACTION],
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define(f"USE_TEMPLATE_{config[CONF_TYPE]}_SET_ACTION")
+        args = [(cg.ESPTime, "x")]
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback(args, set_action, args)
+            )
         )
 
     await cg.register_component(var, config)

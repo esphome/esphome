@@ -761,6 +761,11 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
+def request_client_mtu() -> None:
+    """Compile in BLEServer::get_client_mtu() and per-client ATT MTU tracking."""
+    cg.add_define("USE_ESP32_BLE_SERVER_CLIENT_MTU")
+
+
 def _uses_security(config: ConfigType) -> bool:
     """Whether the server config needs the GAP security handler."""
     if (
@@ -787,9 +792,7 @@ async def to_code(config):
     esp32_ble.register_bt_logger(BTLoggers.GATT, BTLoggers.SMP)
     cg.add_define("USE_ESP32_BLE_UUID")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     parent = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
     esp32_ble.register_gatts_event_handler(parent, var)
@@ -807,15 +810,14 @@ async def to_code(config):
     # Only advertise for the server itself when the configuration gives clients something to
     # find. A server that is auto-loaded purely to host a runtime service (improv_ble) stays
     # silent until that service asks for advertising.
-    cg.add(
-        var.set_advertising_required(
-            CONF_MANUFACTURER_DATA in config
-            or any(
-                not uuid_is(service_config[CONF_UUID], DEVICE_INFORMATION_SERVICE_UUID)
-                for service_config in config[CONF_SERVICES]
-            )
-        )
+    advertising_required = CONF_MANUFACTURER_DATA in config or any(
+        not uuid_is(service_config[CONF_UUID], DEVICE_INFORMATION_SERVICE_UUID)
+        for service_config in config[CONF_SERVICES]
     )
+    cg.add(var.set_advertising_required(advertising_required))
+    if advertising_required:
+        # Keeps the connectable standard advertisement in the esp32_ble advertising cycle
+        cg.add_define("USE_ESP32_BLE_SERVER_ADVERTISING")
     cg.add_optional(var.set_manufacturer_data, config.get(CONF_MANUFACTURER_DATA))
     for service_config in config[CONF_SERVICES]:
         # Calculate the optimal number of handles based on the number of characteristics and descriptors
@@ -863,13 +865,13 @@ async def to_code(config):
         ),
         validate_set_value_action,
     ),
-    synchronous=True,
+    # Keeps the trigger arguments to evaluate the value again on every read and notify
+    synchronous=False,
 )
 async def ble_server_characteristic_set_value(config, action_id, template_arg, args):
     paren = await cg.get_variable(config[CONF_ID])
     var = cg.new_Pvariable(action_id, template_arg, paren)
     await set_value_buffer(var, config[CONF_VALUE], args)
-    cg.add_define("USE_ESP32_BLE_SERVER_SET_VALUE_ACTION")
     return var
 
 

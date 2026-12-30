@@ -12,7 +12,8 @@
 #include "esphome/core/automation.h"
 #endif
 
-// Platforms whose UARTs apply changed settings with load_settings()
+// Platforms whose UARTs apply changed settings with load_settings(). On LibreTiny it is compiled in only when a
+// component asks for it in codegen with uart.request_load_settings().
 #if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
 #define USE_UART_LOAD_SETTINGS
 #endif
@@ -36,13 +37,11 @@ enum UARTFlowControl : uint8_t {
   UART_FLOW_CONTROL_XON_XOFF,
 };
 
-#ifdef USE_UART_DEBUGGER
 enum UARTDirection : uint8_t {
   UART_DIRECTION_RX,
   UART_DIRECTION_TX,
   UART_DIRECTION_BOTH,
 };
-#endif
 
 const LogString *parity_to_str(UARTParityOptions parity);
 
@@ -198,6 +197,20 @@ class UARTComponent {
   // @return Parity option.
   UARTParityOptions get_parity() const { return this->parity_; }
 
+  // Start, data, parity and stop bits of one character; 8 data and 1 stop bit where they were never set.
+  uint8_t bits_per_char() const {
+    return static_cast<uint8_t>(1 + (this->data_bits_ != 0 ? this->data_bits_ : 8) +
+                                (this->parity_ != UART_CONFIG_PARITY_NONE ? 1 : 0) +
+                                (this->stop_bits_ != 0 ? this->stop_bits_ : 1));
+  }
+
+  // Microseconds that chars characters take at the baud rate, rounded down and capped at UINT32_MAX. A baud rate
+  // of 0 counts as 1.
+  uint32_t wire_time_us(size_t chars) const;
+
+  // The Modbus RTU frame gap: 3.5 characters, at least 1750 us, rounded up so it never ends early.
+  uint32_t frame_gap_us() const;
+
   // Set the baud rate for UART communication.
   // @param baud_rate Baud rate in bits per second.
   void set_baud_rate(uint32_t baud_rate) { baud_rate_ = baud_rate; }
@@ -227,7 +240,13 @@ class UARTComponent {
    *
    * This will load the current UART interface with the latest settings (baud_rate, parity, etc).
    */
+#ifdef USE_LIBRETINY
+  // Not pure on LibreTiny so UART implementations without it still build. Without an override the settings are
+  // not changed, and a warning says so once.
+  virtual void load_settings(bool dump_config);
+#else
   virtual void load_settings(bool dump_config) = 0;
+#endif
 
   /**
    * Load the UART settings.

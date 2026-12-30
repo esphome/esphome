@@ -2,97 +2,121 @@
 
 #include "esphome/core/defines.h"
 
-#if defined(USE_ESP_IDF) && defined(USE_ESP32_VARIANT_ESP32P4)
+#ifdef USE_USB_UVC
 
+#include <array>
 #include <atomic>
 #include <memory>
 
-#include <freertos/FreeRTOS.h>
-#include <freertos/queue.h>
-#include <freertos/task.h>
-
 #include "esphome/components/camera/camera.h"
+#include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
+#include "esphome/core/static_task.h"
+
+#include "usb/uvc_host.h"
 
 namespace esphome::usb_uvc {
 
-/// The capture task cannot overwrite this buffer while a consumer holds an image.
-class UsbUvcImage final : public camera::CameraImage {
+/// An MJPEG frame held from the driver; the camera hands it back once every reader has released it.
+class UVCImage final : public camera::RequestedImage {
  public:
-  void set_frame(uint8_t *data, size_t length, uint8_t requesters) {
-    this->data_ = data;
-    this->length_ = length;
+  void set_frame(uvc_host_frame_t *frame, uint8_t requesters) {
+    this->frame_ = frame;
     this->requesters_ = requesters;
   }
-  uint8_t *get_data_buffer() override { return this->data_; }
-  size_t get_data_length() override { return this->length_; }
-  bool was_requested_by(camera::CameraRequester requester) const override {
-    return (this->requesters_ & (1U << requester)) != 0;
-  }
+  uvc_host_frame_t *get_frame() const { return this->frame_; }
+
+  uint8_t *get_data_buffer() override { return this->frame_->data; }
+  size_t get_data_length() override { return this->frame_->data_len; }
 
  protected:
-  uint8_t *data_{nullptr};
-  size_t length_{0};
-  uint8_t requesters_{0};
+  uvc_host_frame_t *frame_{nullptr};
 };
 
-class UsbUvcImageReader final : public camera::CameraImageReader {
- public:
-  void set_image(std::shared_ptr<camera::CameraImage> image) override;
-  size_t available() const override;
-  uint8_t *peek_data_buffer() override;
-  void consume_data(size_t consumed) override;
-  void return_image() override;
-
- protected:
-  std::shared_ptr<camera::CameraImage> image_;
-  size_t offset_{0};
+/// What the worker task is doing with the stream. The worker opens a stream from IDLE, moves CLOSING back to IDLE and
+/// RESTARTING back to STREAMING; the main loop moves it from STREAMING to CLOSING or RESTARTING.
+enum class StreamState : uint8_t {
+  STREAM_STATE_IDLE,
+  STREAM_STATE_STREAMING,
+  STREAM_STATE_CLOSING,
+  STREAM_STATE_RESTARTING,
 };
 
-class UsbUvcCamera final : public camera::Camera {
+/// A USB webcam (UVC) streaming MJPEG, as a camera entity.
+class UVCCamera final : public camera::RequestTrackingCamera {
  public:
-  UsbUvcCamera(uint16_t width, uint16_t height, uint32_t interval_ms, unsigned peripheral_map)
-      : width_(width), height_(height), interval_ms_(interval_ms), peripheral_map_(peripheral_map) {}
+  UVCCamera(uint16_t vid, uint16_t pid, uint16_t width, uint16_t height, uint8_t framerate, uint8_t frame_buffers,
+            uint32_t idle_update_interval)
+      : RequestTrackingCamera(idle_update_interval),
+        vid_(vid),
+        pid_(pid),
+        width_(width),
+        height_(height),
+        framerate_(framerate),
+        frame_buffers_(frame_buffers) {}
 
   void setup() override;
   void loop() override;
   void dump_config() override;
-  float get_setup_priority() const override { return setup_priority::LATE; }
-
-  void add_listener(camera::CameraListener *listener) override;
-  camera::CameraImageReader *create_image_reader() override;
-  void request_image(camera::CameraRequester requester) override;
-  void start_stream(camera::CameraRequester requester) override;
-  void stop_stream(camera::CameraRequester requester) override;
+  // After usb_host has installed the USB Host Library
+  float get_setup_priority() const override { return setup_priority::BUS - 1.0f; }
 
  protected:
-  static void capture_task(void *param);
-  void run_capture_();
-  bool copy_frame_(const uint8_t *data, size_t length);
-  bool has_requested_image_() const {
-    return this->single_requesters_.load() != 0 || this->stream_requesters_.load() != 0;
-  }
+  static void driver_event_cb(const uvc_host_driver_event_data_t *event, void *ctx);
+  static void stream_event_cb(const uvc_host_stream_event_data_t *event, void *ctx);
+  static bool frame_cb(const uvc_host_frame_t *frame, void *ctx);
+  static void worker_task(void *param);
 
-  const uint16_t width_;
-  const uint16_t height_;
-  const uint32_t interval_ms_;
-  const unsigned peripheral_map_;
-  QueueHandle_t result_queue_{nullptr};
-  // Written only by the capture task, read by loop after receiving its result.
-  RAMUniquePtr<uint8_t[]> frame_;
-  size_t frame_capacity_{0};
-  std::atomic<bool> frame_wanted_{false};
-  std::atomic<uint8_t> single_requesters_{0};
-  std::atomic<uint8_t> stream_requesters_{0};
-  uint8_t pending_requesters_{0};
-  uint8_t pending_single_requesters_{0};
-  uint32_t last_result_{0};
-  uint32_t retry_delay_{0};
-  uint32_t last_idle_request_{0};
-  std::shared_ptr<UsbUvcImage> reusable_image_;
-  std::shared_ptr<UsbUvcImage> current_image_;
-  camera::CameraListener **listeners_{nullptr};
-  uint16_t listener_count_{0};
+  /// Returns true when opening failed and is worth another attempt.
+  bool open_stream_(uint8_t address, uint8_t index);
+  void close_stream_();
+  void restart_stream_();
+  void log_formats_(uint8_t address, uint8_t index);
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+  void log_stats_();
+  uint32_t stats_frames_{0};
+  uint32_t stats_bytes_{0};
+  uint32_t bytes_published_{0};
+  std::atomic<uint32_t> overflows_{0};
+  std::atomic<uint32_t> underflows_{0};
+#endif
+  /// Never a real frame: the address of the slot itself
+  uvc_host_frame_t *closed_marker_() { return reinterpret_cast<uvc_host_frame_t *>(&this->held_frame_); }
+
+  /// Takes the camera with the lowest address and index that was not tried yet; false when there is none
+  bool take_connected_camera_(uint8_t &address, uint8_t &index);
+
+  // USB addresses are 1 to 127. A webcam for face recognition is two cameras in one device: color and infrared.
+  static constexpr size_t MAX_ADDRESSES = 128;
+  static constexpr uint8_t MAX_CAMERAS_PER_DEVICE = 4;
+  static constexpr uint8_t ADDRESSES_PER_WORD = 32 / MAX_CAMERAS_PER_DEVICE;
+
+  StaticTask worker_;
+  std::shared_ptr<UVCImage> reusable_image_;
+  std::shared_ptr<UVCImage> current_image_;
+  /// The frame the callback kept for the main loop; closed_marker_() while the stream closes, so none is kept then.
+  std::atomic<uvc_host_frame_t *> held_frame_{nullptr};
+  uvc_host_stream_hdl_t stream_{nullptr};
+  uvc_host_frame_info_t *formats_{nullptr};
+  uint32_t frames_published_{0};
+  /// When the main loop last set frame_wanted_
+  uint32_t frame_requested_at_{0};
+  std::atomic<uint32_t> transfer_errors_{0};
+  /// One bit for each camera (address and index in the device) that arrived and was not tried yet
+  std::array<std::atomic<uint32_t>, MAX_ADDRESSES / ADDRESSES_PER_WORD> connected_cameras_{};
+  /// Why the last attempt to open the stream failed, for the main loop to log
+  std::atomic<esp_err_t> open_error_{ESP_OK};
+  uint16_t vid_;
+  uint16_t pid_;
+  uint16_t width_;
+  uint16_t height_;
+  uint8_t framerate_;
+  uint8_t frame_buffers_;
+  std::atomic<StreamState> state_{StreamState::STREAM_STATE_IDLE};
+  /// Set by the main loop to ask for one frame, cleared by the frame callback when it keeps one
+  std::atomic<uint8_t> frame_wanted_{0};
+  std::atomic<uint8_t> disconnected_{0};
 };
 
 }  // namespace esphome::usb_uvc

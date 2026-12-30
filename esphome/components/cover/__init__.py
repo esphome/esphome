@@ -39,14 +39,7 @@ from esphome.core.entity_helpers import (
     setup_device_class,
     setup_entity,
 )
-from esphome.cpp_generator import (
-    AssignmentExpression,
-    MockObj,
-    MockObjClass,
-    Statement,
-    VariableDeclarationExpression,
-    statement,
-)
+from esphome.cpp_generator import MockObj, MockObjClass
 from esphome.types import ConfigType, SafeExpType
 
 IS_PLATFORM_COMPONENT = True
@@ -103,6 +96,23 @@ _STATE_TRIGGERS = {
 }
 
 
+def _state_automation(
+    conf_key: str, member: str, value: SafeExpType
+) -> automation.GroupedAutomation:
+    return automation.GroupedAutomation(
+        conf_key,
+        lambda cover: getattr(cover, member) == value,
+        automation.CHANGE_TRIGGER.entered,
+    )
+
+
+# Each runs once, on the publish that enters its state; a first publish counts as entering.
+_STATE_AUTOMATIONS = tuple(
+    _state_automation(conf_key, member, value)
+    for conf_key, (member, value) in _STATE_TRIGGERS.items()
+)
+
+
 _COVER_SCHEMA = (
     cv.ENTITY_BASE_SCHEMA.extend(entity_helpers.WEBSERVER_SORTING_SCHEMA)
     .extend(cv.MQTT_COMMAND_COMPONENT_SCHEMA)
@@ -129,10 +139,7 @@ _COVER_SCHEMA = (
             cv.Optional(CONF_TILT_STATE_TOPIC): cv.All(
                 cv.requires_component("mqtt"), cv.subscribe_topic
             ),
-            **{
-                cv.Optional(conf): automation.validate_automation({})
-                for conf in _STATE_TRIGGERS
-            },
+            **cv.indexed_keys(_STATE_TRIGGERS, automation.validate_automation({})),
             # Removed in 2026.12.0 - kept to provide helpful error message
             cv.Optional(CONF_ON_OPEN): cv.invalid(
                 "The 'on_open' trigger was removed in ESPHome 2026.12.0, "
@@ -188,7 +195,9 @@ def cover_schema(
 async def setup_cover_core_(var: MockObj, config: ConfigType) -> None:
     setup_device_class(config)
 
-    await _build_state_triggers(var, config)
+    await automation.build_grouped_callback_automations(
+        var, config, "add_on_state_callback", _STATE_AUTOMATIONS
+    )
 
     mqtt_ = await entity_helpers.setup_entity_integrations(var, config)
     if mqtt_ is not None:
@@ -207,33 +216,12 @@ async def setup_cover_core_(var: MockObj, config: ConfigType) -> None:
             cg.add(mqtt_.set_custom_tilt_command_topic(tilt_command_topic))
 
 
-async def _build_state_triggers(var: MockObj, config: ConfigType) -> None:
-    """Register one state callback that runs each state trigger once on entering its state.
-
-    Each automation keeps its own flag of whether it saw its state on the last publish, so a
-    publish from an action is seen the same way as with one callback per trigger.
-    """
-    parent = automation.parent_ref(var)
-    seen: list[Statement] = []
-    checks: list[Statement] = []
-    for conf_key, (member, value) in _STATE_TRIGGERS.items():
-        for conf in config.get(conf_key, []):
-            flag = MockObj(f"seen_{len(seen)}")
-            declaration = VariableDeclarationExpression(cg.bool_, "", flag, static=True)
-            seen.append(statement(AssignmentExpression(None, None, declaration, False)))
-            entered = cover_ns.state_entered(flag, getattr(parent, member) == value)
-            target = await automation.build_trigger_callback([], conf, [])
-            run = statement(MockObj(target)())
-            checks.append(cg.RawStatement(f"if ({entered})\n  {run}"))
-    if not checks:
-        return
-    callback = automation.apply_static_function(
-        config[CONF_ID], cg.void, [], seen + checks, suffix="state_triggers"
-    )
-    cg.add(var.add_on_state_callback(callback))
-
-
-async def register_cover(var: MockObj, config: ConfigType) -> None:
+async def register_cover(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a cover; pass preferences=False when it never calls restore_state_()."""
+    if preferences:
+        cg.add_define("USE_COVER_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("cover", config)
@@ -241,9 +229,11 @@ async def register_cover(var: MockObj, config: ConfigType) -> None:
     await setup_cover_core_(var, config)
 
 
-async def new_cover(config: ConfigType, *args: SafeExpType) -> MockObj:
+async def new_cover(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_cover(var, config)
+    await register_cover(var, config, preferences=preferences)
     return var
 
 

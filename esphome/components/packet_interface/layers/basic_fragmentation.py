@@ -60,6 +60,5 @@ async def build_basic_fragmentation(
         BasicFragmentation.static_("buffer_size")(lower_size, max_packet_size),
         psram=True,
     )
-    var = cg.new_Pvariable(config[CONF_ID], lower, max_packet_size, buffer)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, lower, max_packet_size, buffer)
     return var, max_packet_size

@@ -15,3 +15,4 @@ bridge:
     # unrelated free pins here.
     dtr_pin: 17
     rts_pin: 18
+    line_state_mode: exclusive

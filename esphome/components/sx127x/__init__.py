@@ -7,6 +7,7 @@ from esphome.components import spi
 from esphome.components.const import (
     CONF_BANDWIDTH,
     CONF_BITRATE,
+    CONF_CODING_RATE,
     CONF_CRC_ENABLE,
     CONF_DEVIATION,
     CONF_MODULATION,
@@ -15,10 +16,12 @@ from esphome.components.const import (
     CONF_PA_RAMP,
     CONF_PACKET_MODE,
     CONF_PAYLOAD_LENGTH,
+    CONF_PREAMBLE_DETECT,
     CONF_PREAMBLE_SIZE,
     CONF_RST_PIN,
     CONF_RX_START,
     CONF_SHAPING,
+    CONF_SPREADING_FACTOR,
     CONF_SYNC_VALUE,
 )
 import esphome.config_validation as cv
@@ -36,15 +39,12 @@ CONF_SX127X_ID = "sx127x_id"
 CONF_AFC_BANDWIDTH = "afc_bandwidth"
 CONF_AUTO_CAL = "auto_cal"
 CONF_BITSYNC = "bitsync"
-CONF_CODING_RATE = "coding_rate"
 CONF_DIO0_PIN = "dio0_pin"
 CONF_DIO1_PIN = "dio1_pin"
 CONF_PA_PIN = "pa_pin"
-CONF_PREAMBLE_DETECT = "preamble_detect"
 CONF_PREAMBLE_ERRORS = "preamble_errors"
 CONF_PREAMBLE_POLARITY = "preamble_polarity"
 CONF_RX_FLOOR = "rx_floor"
-CONF_SPREADING_FACTOR = "spreading_factor"
 
 sx127x_ns = cg.esphome_ns.namespace("sx127x")
 SX127x = sx127x_ns.class_("SX127x", cg.Component, spi.SPIDevice)
@@ -285,15 +285,17 @@ _get_data = core_data_accessor(DOMAIN, SX127xData)
 
 async def to_code(config: ConfigType) -> None:
     var = await spi.new_spi_component(config)
-    if CONF_ON_PACKET in config:
-        await automation.build_automation(
-            var.get_packet_trigger(),
-            [
-                (cg.ByteView, "x"),
-                (cg.float_, "rssi"),
-                (cg.float_, "snr"),
-            ],
-            config[CONF_ON_PACKET],
+    if (on_packet := config.get(CONF_ON_PACKET)) is not None:
+        cg.add_define("USE_SX127X_PACKET_TRIGGER")
+        args = [
+            (cg.ByteView, "x"),
+            (cg.float_, "rssi"),
+            (cg.float_, "snr"),
+        ]
+        cg.add(
+            var.set_on_packet(
+                await automation.build_trigger_callback(args, on_packet, params=args)
+            )
         )
     await cg.add_pin(var.set_dio0_pin, config.get(CONF_DIO0_PIN))
     await cg.add_pin(var.set_dio1_pin, config.get(CONF_DIO1_PIN))

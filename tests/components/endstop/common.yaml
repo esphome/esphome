@@ -28,5 +28,7 @@ cover:
     close_endstop: endstop_bin1
     close_action:
       - switch.turn_on: template_switch2
+      - delay: 15s
+      - switch.turn_off: template_switch2
     close_duration: 4.5min
     max_duration: 10min

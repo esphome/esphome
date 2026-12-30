@@ -4,7 +4,6 @@ from esphome.components.esp32 import request_bluetooth
 from esphome.components.esp32_ble import CONF_BLE_ID
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_TX_POWER, CONF_TYPE, CONF_UUID
-from esphome.core import TimePeriod
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["esp32_ble"]
@@ -35,17 +34,11 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_UUID): cv.uuid,
             cv.Optional(CONF_MAJOR, default=10167): cv.uint16_t,
             cv.Optional(CONF_MINOR, default=61958): cv.uint16_t,
-            cv.Optional(CONF_MIN_INTERVAL, default="100ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=TimePeriod(milliseconds=20), max=TimePeriod(milliseconds=10240)
-                ),
+            cv.Optional(CONF_MIN_INTERVAL, default="100ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="20ms", max="10240ms"
             ),
-            cv.Optional(CONF_MAX_INTERVAL, default="100ms"): cv.All(
-                cv.positive_time_period_milliseconds,
-                cv.Range(
-                    min=TimePeriod(milliseconds=20), max=TimePeriod(milliseconds=10240)
-                ),
+            cv.Optional(CONF_MAX_INTERVAL, default="100ms"): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="20ms", max="10240ms"
             ),
             cv.Optional(CONF_MEASURED_POWER, default=-59): cv.int_range(
                 min=-128, max=0

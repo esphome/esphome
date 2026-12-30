@@ -33,12 +33,10 @@ class LD2460Component : public Component, public uart::UARTDevice {
   void loop() override;
 
 #ifdef USE_SENSOR
-  void set_target_x_sensor(uint8_t target, sensor::Sensor *s) { this->target_sensors_[target].x.set_sensor(s); }
-  void set_target_y_sensor(uint8_t target, sensor::Sensor *s) { this->target_sensors_[target].y.set_sensor(s); }
-  void set_target_distance_sensor(uint8_t target, sensor::Sensor *s) {
-    this->target_sensors_[target].distance.set_sensor(s);
-  }
-  void set_target_angle_sensor(uint8_t target, sensor::Sensor *s) { this->target_sensors_[target].angle.set_sensor(s); }
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_x, target_sensors_, x)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_y, target_sensors_, y)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_distance, target_sensors_, distance)
+  SUB_SENSOR_INDEXED_WITH_DEDUP(target_angle, target_sensors_, angle)
 #endif
 
   /// Add a callback that will be called after each successfully processed periodic data frame.

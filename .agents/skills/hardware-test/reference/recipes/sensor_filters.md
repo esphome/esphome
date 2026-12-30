@@ -18,3 +18,17 @@ filter output as float bits (`-` means dropped), then `DONE`.
 - The ESP8266 esptool stub can hit serial noise on a CH340 and the BK7238 link sometimes times out once; the runner
   retries.
 - Results: https://github.com/esphome/esphome/pull/21831#issuecomment-6490999545
+
+## Entity publish_state cost without network (#23289)
+
+`scripts/publish_bench/`: no Wi-Fi or API, logger at INFO. `lcbench.yaml` (a package; copy `example.yaml` to
+`NAME.yaml` per board) times 1000 publishes per entity in an `on_boot` lambda, seven rounds, with the cycle counter
+from `../logger_on_message/lghelp.hpp`: a bare sensor, a sensor with `on_value`, a sensor with a filter and
+`on_value`, a bare binary sensor and one with `on_state`. `lctyp.yaml` is a typical device config for size
+comparisons only.
+
+- `runb.sh NAME PORT BOOTS` (env `TREE`, `PY`) compiles and uploads, then captures each boot after a reset through the
+  serial adapter to `NAME-b<N>.txt`; `ana.py NAME...` prints mean, median, range and the repeated levels per entity,
+  leaving out rounds with the wrong callback count.
+- Without Wi-Fi the ESP8266 per-boot timing levels (about 92 cycles apart in runs with Wi-Fi) disappear: all boots
+  agree within 1 to 5 cycles, so a few boots per build are enough.

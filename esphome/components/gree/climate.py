@@ -23,6 +23,7 @@ MODELS = Model.options(
     "yag",
     "yaw1f",
     "yaa1fb8",
+    "yag1fb3",
     prefix="GREE_",
 )
 
@@ -38,9 +39,12 @@ def _validate_ifeel(config: ConfigType) -> ConfigType:
                 path=[CONF_IFEEL_INTERVAL],
             )
         return config
-    # The only model whose iFeel frames were captured from a real remote
-    if config[CONF_MODEL] != "yaa1fb8":
-        raise cv.Invalid("iFeel is only supported for model yaa1fb8", path=[CONF_IFEEL])
+    # Models whose iFeel frames were captured from a real remote
+    if config[CONF_MODEL] not in ("yaa1fb8", "yag1fb3"):
+        raise cv.Invalid(
+            "iFeel is only supported for models yaa1fb8 and yag1fb3",
+            path=[CONF_IFEEL],
+        )
     if CONF_SENSOR not in config:
         raise cv.Invalid(
             f"'{CONF_IFEEL}' requires '{CONF_SENSOR}', whose temperature it reports",
@@ -56,9 +60,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_USE_FAHRENHEIT, default=False): cv.boolean,
             cv.Optional(CONF_IFEEL, default=False): cv.boolean,
             # The unit goes back to its own sensor after about 10 minutes without a report
-            cv.Optional(CONF_IFEEL_INTERVAL): cv.All(
-                cv.positive_time_period_seconds,
-                cv.Range(min=cv.TimePeriod(seconds=30), max=cv.TimePeriod(minutes=9)),
+            cv.Optional(CONF_IFEEL_INTERVAL): cv.time_period_range(
+                cv.positive_time_period_seconds, min="30s", max="9min"
             ),
         }
     ),
@@ -74,8 +77,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_use_fahrenheit(True))
     if config[CONF_MODEL] == "yaw1f":
         cg.add_define("USE_GREE_YAW1F")
-    if config[CONF_MODEL] == "yaa1fb8":
-        cg.add_define("USE_GREE_YAA1FB8")
+    if config[CONF_MODEL] == "yag1fb3":
+        cg.add_define("USE_GREE_YAG1FB3")
+    if config[CONF_MODEL] in ("yaa1fb8", "yag1fb3"):
+        cg.add_define("USE_GREE_YAA1FB8_FAMILY")
     if config[CONF_IFEEL]:
         cg.add_define("USE_GREE_IFEEL")
         interval = config.get(CONF_IFEEL_INTERVAL, cv.TimePeriod(minutes=2))

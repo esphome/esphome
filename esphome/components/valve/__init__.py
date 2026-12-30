@@ -26,7 +26,8 @@ from esphome.core.entity_helpers import (
     setup_device_class,
     setup_entity,
 )
-from esphome.cpp_generator import MockObjClass
+from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.types import ConfigType, SafeExpType
 
 IS_PLATFORM_COMPONENT = True
 
@@ -137,7 +138,12 @@ async def _setup_valve_core(var, config):
             )
 
 
-async def register_valve(var, config):
+async def register_valve(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a valve; pass preferences=False when it never calls restore_state_()."""
+    if preferences:
+        cg.add_define("USE_VALVE_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("valve", config)
@@ -145,9 +151,11 @@ async def register_valve(var, config):
     await _setup_valve_core(var, config)
 
 
-async def new_valve(config, *args):
+async def new_valve(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_valve(var, config)
+    await register_valve(var, config, preferences=preferences)
     return var
 
 

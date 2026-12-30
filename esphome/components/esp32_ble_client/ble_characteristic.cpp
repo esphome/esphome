@@ -27,6 +27,8 @@ void BLECharacteristic::parse_descriptors() {
   this->parsed = true;
   uint16_t offset = 0;
   esp_gattc_descr_elem_t result;
+  // Bluedroid files characteristics past CONFIG_BT_GATTC_MAX_CACHE_CHAR as descriptors of the last one kept
+  uint16_t dropped = 0;
 
   while (true) {
     uint16_t count = 1;
@@ -50,6 +52,8 @@ void BLECharacteristic::parse_descriptors() {
     desc->handle = result.handle;
     desc->characteristic = this;
     this->descriptors.push_back(desc);
+    if (result.uuid.len == ESP_UUID_LEN_16 && result.uuid.uuid.uuid16 == ESP_GATT_UUID_CHAR_DECLARE)
+      dropped++;
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
     char uuid_buf[espbt::UUID_STR_LEN];
     desc->uuid.to_str(uuid_buf);
@@ -57,6 +61,13 @@ void BLECharacteristic::parse_descriptors() {
              this->service->client->address_str(), uuid_buf, desc->handle);
 #endif
     offset++;
+  }
+  if (dropped > 0) {
+    ESP_LOGW(TAG,
+             "[%d] [%s] %u characteristics after handle 0x%x were dropped during discovery; raise esp32_ble "
+             "max_discovered_characteristics",
+             this->service->client->get_connection_index(), this->service->client->address_str(), dropped,
+             this->handle);
   }
 }
 
@@ -86,10 +97,7 @@ esp_err_t BLECharacteristic::write_value(uint8_t *new_val, int16_t new_val_size,
   auto *client = this->service->client;
   auto status = esp_ble_gattc_write_char(client->get_gattc_if(), client->get_conn_id(), this->handle, new_val_size,
                                          new_val, write_type, ESP_GATT_AUTH_REQ_NONE);
-  if (status) {
-    ESP_LOGW(TAG, "[%d] [%s] Error sending write value to BLE gattc server, status=%d",
-             this->service->client->get_connection_index(), this->service->client->address_str(), status);
-  }
+  client->check_err(status, "esp_ble_gattc_write_char");
   return status;
 }
 

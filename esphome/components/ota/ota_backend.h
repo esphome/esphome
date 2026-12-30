@@ -9,11 +9,23 @@
 #include <cstdint>
 #include <type_traits>
 
-#ifdef USE_OTA_STATE_LISTENER
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
 #include <vector>
 #endif
 
 namespace esphome::ota {
+
+#ifdef OTA_PARTITION_TABLE_CALLBACK_COUNT
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+extern StaticCallbackManager<OTA_PARTITION_TABLE_CALLBACK_COUNT, void()> partition_table_callbacks;
+
+/// Run a callback just before an OTA update replaces the partition table, on the task that runs the update.
+/// ESP-IDF then frees every esp_partition_t, so a component that keeps one stops using it. Each callback needs one
+/// ota.request_partition_table_callback() in code generation.
+template<typename F> void add_partition_table_callback(F &&callback) {
+  partition_table_callbacks.add(std::forward<F>(callback));
+}
+#endif
 
 enum OTAResponseTypes {
   OTA_RESPONSE_OK = 0x00,
@@ -52,6 +64,8 @@ enum OTAResponseTypes {
   OTA_RESPONSE_ERROR_VERSION_DOWNGRADE = 0x93,
   OTA_RESPONSE_ERROR_ENCRYPTION_REQUIRED = 0x94,
   OTA_RESPONSE_ERROR_UPDATE_BUSY = 0x95,
+  OTA_RESPONSE_ERROR_DELTA_BASE_MISMATCH = 0x96,
+  OTA_RESPONSE_ERROR_DELTA_PATCH = 0x97,
   OTA_RESPONSE_ERROR_UNKNOWN = 0xFF,
 };
 
@@ -82,6 +96,12 @@ constexpr size_t next_erase_end(size_t write_end, size_t partition_size) {
   return rounded < partition_size ? rounded : partition_size;
 }
 
+/// True if [a_offset, a_offset + a_size) and [b_offset, b_offset + b_size) share at least one byte.
+constexpr bool ranges_overlap(uint32_t a_offset, uint32_t a_size, uint32_t b_offset, uint32_t b_size) {
+  return a_size != 0 && b_size != 0 &&
+         (a_offset >= b_offset ? a_offset - b_offset < b_size : b_offset - a_offset < a_size);
+}
+
 enum OTAState {
   OTA_COMPLETED = 0,
   OTA_STARTED,
@@ -94,6 +114,7 @@ enum OTAType : uint8_t {
   OTA_TYPE_UPDATE_APP = 0x00,
   OTA_TYPE_UPDATE_PARTITION_TABLE = 0x01,
   OTA_TYPE_UPDATE_BOOTLOADER = 0x02,
+  OTA_TYPE_UPDATE_APP_DELTA = 0x03,
 };
 
 /// Serializes flash updates. Taken in begin(), released when the backend is destroyed, or kept until
@@ -147,11 +168,8 @@ concept OTABackendContract = requires(T backend, size_t image_size, uint8_t *dat
   typename std::bool_constant<T::supports_compression()>;
 };
 
-/** Listener interface for OTA state changes.
- *
- * Components can implement this interface to receive OTA state updates
- * without the overhead of std::function callbacks.
- */
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
+/// Deprecated, use OTAGlobalStateListener. Removed in 2027.7.0.
 class OTAStateListener {
  public:
   virtual void on_ota_state(OTAState state, float progress, uint8_t error) = 0;
@@ -159,13 +177,21 @@ class OTAStateListener {
  protected:
   ~OTAStateListener() = default;
 };
+#endif
 
 class OTAComponent : public Component {
 #ifdef USE_OTA_STATE_LISTENER
  public:
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
+  // Remove before 2027.7.0
+  ESPDEPRECATED("Use get_global_ota_callback()->add_global_state_listener() (ota.request_ota_global_state_listener()) "
+                "instead. Removed in 2027.7.0",
+                "2027.1.0")
   void add_state_listener(OTAStateListener *listener) { this->state_listeners_.push_back(listener); }
+#endif
 #ifdef OTA_STATE_CALLBACK_COUNT
-  /// For the generated on_* automations: codegen sizes the list, so other code should use add_state_listener().
+  /// For the generated on_* automations: codegen sizes the list, so other code should use
+  /// add_global_state_listener() (request_ota_global_state_listener()).
   /// One list serves every OTA component and runs before the listeners; each callback checks component and
   /// is_failed() itself.
   template<typename F> static void add_state_callback(F &&callback) { state_callbacks.add(std::forward<F>(callback)); }
@@ -181,7 +207,9 @@ class OTAComponent : public Component {
    */
   void notify_state_deferred_(OTAState state, float progress, uint8_t error);
 
+#ifdef USE_OTA_COMPONENT_STATE_LISTENER
   std::vector<OTAStateListener *> state_listeners_;
+#endif
 #ifdef OTA_STATE_CALLBACK_COUNT
   static StaticCallbackManager<OTA_STATE_CALLBACK_COUNT, void(OTAState, float, uint8_t, OTAComponent *)>
       state_callbacks;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -210,7 +238,7 @@ class OTAGlobalStateListener {
  */
 class OTAGlobalCallback {
  public:
-  // One slot per ota.request_ota_state_listeners() call
+  // One slot per ota.request_ota_global_state_listener() or request_ota_state_listeners() call
   SLOT_LIST(OTAGlobalStateListener, global_listeners_, add_global_state_listener, ESPHOME_OTA_GLOBAL_LISTENER_COUNT)
 
   void notify_ota_state(OTAState state, float progress, uint8_t error, OTAComponent *component) {

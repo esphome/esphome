@@ -9,9 +9,10 @@ MockAddressableLight = mock_addressable_light_ns.class_(
     "MockAddressableLight", light.AddressableLight
 )
 
-CONFIG_SCHEMA = light.ADDRESSABLE_LIGHT_SCHEMA.extend(
+CONFIG_SCHEMA = light.light_schema(
+    MockAddressableLight, light.LightType.ADDRESSABLE
+).extend(
     {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(MockAddressableLight),
         cv.Optional(CONF_NUM_LEDS, default=4): cv.positive_not_null_int,
     }
 )
