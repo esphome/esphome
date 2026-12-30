@@ -110,16 +110,20 @@ class AIC3204 final : public audio_dac::AudioDac, public Component, public i2c::
   bool write_volume_();
 #ifdef USE_AIC3204_EQUALIZER
   bool load_equalizer_();
-
-  const AIC3204EqualizerFilter *equalizer_filters_{nullptr};
-  uint8_t equalizer_filter_count_{0};
-  bool equalizer_enabled_{true};
-  bool equalizer_loaded_{false};
-  bool equalizer_in_buffer_b_{false};
 #endif
 
+  // The byte members fill the padding after I2CDevice::address_
   uint8_t auto_mute_mode_{0};
+#ifdef USE_AIC3204_EQUALIZER
+  uint8_t equalizer_filter_count_{0};
+  bool equalizer_enabled_ : 1 {true};
+  bool equalizer_loaded_ : 1 {false};
+  bool equalizer_in_buffer_b_ : 1 {false};
+#endif
   float volume_{0};
+#ifdef USE_AIC3204_EQUALIZER
+  const AIC3204EqualizerFilter *equalizer_filters_{nullptr};
+#endif
 };
 
 }  // namespace esphome::aic3204
