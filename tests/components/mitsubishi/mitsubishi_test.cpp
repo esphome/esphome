@@ -123,7 +123,7 @@ class MitsubishiReceiveTest : public ::testing::Test {
     return static_cast<remote_base::RemoteReceiverListener &>(this->climate_).on_receive(data);
   }
 
-  static uint8_t checksum_(const Frame &frame) {
+  static uint8_t checksum(const Frame &frame) {
     uint8_t sum = 0;
     for (size_t i = 0; i < FRAME_SIZE - 1; i++)
       sum += frame[i];
@@ -137,7 +137,7 @@ class MitsubishiReceiveTest : public ::testing::Test {
 TEST_F(MitsubishiReceiveTest, AcceptsAFrameWithAValidChecksum) {
   this->send_(climate::CLIMATE_MODE_COOL, 22, climate::CLIMATE_PRESET_NONE);
   const Frame frame = this->sent_frame_();
-  ASSERT_EQ(frame[FRAME_SIZE - 1], checksum_(frame));
+  ASSERT_EQ(frame[FRAME_SIZE - 1], checksum(frame));
   this->climate_.mode = climate::CLIMATE_MODE_OFF;
   this->climate_.target_temperature = 20;
 
