@@ -82,6 +82,9 @@ static constexpr uint32_t AIRTIME_SLOT_MS = 5 * 60 * 1000;
 // The counter limit is written to flash once for so many frames, when half of them are left. A restart skips the rest.
 static constexpr uint32_t COUNTER_BLOCK = 50;
 
+// Some devices send a frame to this address every 10 minutes
+static constexpr uint32_t ALL_ROUTERS = 0xF00001;
+
 static bool expects_answer(Task task) { return task >= Task::TASK_COMMAND; }
 // Replies to the device, which it does not answer
 static bool is_answer_task(Task task) { return task > Task::TASK_COUNTER && !expects_answer(task); }
@@ -366,7 +369,15 @@ void HomematicIP::receive_(std::span<const uint8_t> packet, float rssi) {
     return;
   }
   auto *const device = std::ranges::find(this->devices_, frame.source(), &Device::address_);
-  if (device == this->devices_.end() || frame.destination() != this->address_)
+  if (device == this->devices_.end())
+    return;
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  // The device may be back, but its next message to the hub could take almost two hours. The hub only asks, as this can
+  // also be a recording.
+  if (frame.destination() == ALL_ROUTERS && !(*device)->verified_ && frame.decrypt(this->network_key_))
+    (*device)->request_(Task::TASK_STATUS);
+#endif
+  if (frame.destination() != this->address_)
     return;
   if (frame.is_acknowledgement()) {
     this->receive_acknowledgement_(**device, now);
@@ -725,6 +736,15 @@ bool HomematicIP::start_exchange_(uint32_t now) {
         .device = device, .frame = this->make_task_(*device, task), .at = now, .task = task, .others = others};
     return true;
   }
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  // One at a time, so that a command does not have to wait for all that are gone
+  for (Device *device : this->devices_) {
+    if (device->contact_publisher_ != nullptr && device->status_check_.allow(now)) {
+      device->request_(Task::TASK_STATUS);
+      break;
+    }
+  }
+#endif
   return false;
 }
 

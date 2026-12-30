@@ -6,6 +6,7 @@
 #include "esphome/components/time/real_time_clock.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 #include "frame.h"
@@ -176,6 +177,7 @@ class Device final {
   bool publish_(std::span<const uint8_t> message, bool is_answer);
   void publish_contact_(float rssi) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+    this->status_check_.mark(millis());
     if (this->contact_publisher_ != nullptr)
       this->contact_publisher_(rssi);
 #endif
@@ -235,6 +237,11 @@ class Device final {
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
   RateLimiter<2500> retry_;  // Of a command that it ignored, as it may be busy
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  /// Starts anew with each message, and when the device does not reply. In all recordings, a device sends one at least
+  /// every 108 minutes.
+  RateLimiter<2 * 60 * 60 * 1000> status_check_;
+#endif
 };
 
 /// How long the radio sent in the last hour, in slots of 5 minutes: the current one and all that are partly in the hour

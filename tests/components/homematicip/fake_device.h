@@ -66,6 +66,8 @@ struct FakeDevice {
   }
   /// Changes its memory. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
+  /// Looks for routers, as some devices do every 10 minutes.
+  void look_for_routers(const Key &key);
   /// The channel of the button, plus 0x40 for a long press.
   void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
   void receive(const Bytes &packet, uint32_t now);
@@ -216,6 +218,12 @@ inline void FakeDevice::send(Content content, const Bytes &payload, uint32_t at)
       Frame::encrypted(this->address, this->access_point, content, payload, this->counter++, this->network_key);
   this->send_again = std::max(at, this->radio.now) + 150;
   this->radio.waiting.emplace_back(at, to_packet(this->last));
+}
+
+inline void FakeDevice::look_for_routers(const Key &key) {
+  const Bytes payload{0x88, 0};
+  this->radio.waiting.emplace_back(
+      0, to_packet(Frame::encrypted(this->address, 0xF00001, static_cast<Content>(2), payload, this->counter++, key)));
 }
 
 inline void FakeDevice::answer(const Bytes &message, uint32_t now) {

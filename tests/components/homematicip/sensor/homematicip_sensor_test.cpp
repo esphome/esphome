@@ -74,6 +74,7 @@ class MeterTest : public AccessPointTest {
 
   FakeMeter meter_{this->radio_};
   std::unique_ptr<Device> device_;
+  std::vector<std::unique_ptr<Device>> gone_;
   sensor::Sensor power_;
 };
 
@@ -203,6 +204,94 @@ TEST_F(MeterTest, ShowsTheSignalWhileTheDeviceReplies) {
   this->lose_contact_();
   EXPECT_TRUE(std::isnan(signal));
   this->meter_.report(this->meter_.status());
+  this->run_(1000);
+  EXPECT_FLOAT_EQ(signal, -60);
+}
+
+TEST_F(MeterTest, NoticesThatASilentDeviceIsGone) {
+  this->pair_(this->meter_);
+  this->radio_.loss = 1;
+  delay(110 * 60 * 1000);
+  this->run_(10000);
+  EXPECT_FLOAT_EQ(signal, -60);
+  delay(10 * 60 * 1000);
+  this->run_(10000);
+  EXPECT_TRUE(std::isnan(signal));
+}
+
+TEST_F(MeterTest, KeepsTheSignalOfASilentDeviceThatReplies) {
+  this->pair_(this->meter_);
+  this->meter_.asked.clear();
+  delay(2 * 60 * 60 * 1000);
+  signal = NAN;
+  this->run_(10000);
+  EXPECT_FLOAT_EQ(signal, -60);
+  EXPECT_EQ(this->meter_.asked, (Bytes{3, 7}));
+}
+
+TEST_F(MeterTest, DoesNotAskADeviceThatReports) {
+  this->pair_(this->meter_);
+  this->meter_.asked.clear();
+  for (int i = 0; i < 10; i++) {
+    delay(108 * 60 * 1000);
+    this->meter_.report(this->meter_.status());
+    this->run_(10000);
+  }
+  EXPECT_TRUE(this->meter_.asked.empty());
+}
+
+TEST_F(MeterTest, DoesNotAskADeviceWithoutASensor) {
+  this->pair_(this->meter_);
+  this->device_->set_contact_publisher(nullptr);
+  this->meter_.asked.clear();
+  delay(3 * 60 * 60 * 1000);
+  this->run_(10000);
+  EXPECT_TRUE(this->meter_.asked.empty());
+}
+
+TEST_F(MeterTest, AsksADeviceThatIsGoneOnlyEveryTwoHours) {
+  this->pair_(this->meter_);
+  this->lose_contact_();
+  this->radio_.loss = 1;
+  delay(2 * 60 * 60 * 1000);
+  this->run_(10000);
+  const size_t sent = this->radio_.sent.size();
+  this->run_(60 * 60 * 1000);
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+  this->radio_.loss = 0;
+  delay(60 * 60 * 1000);
+  this->run_(10000);
+  EXPECT_FLOAT_EQ(signal, -60);
+}
+
+TEST_F(MeterTest, DevicesThatAreGoneDoNotHoldUpACommand) {
+  this->pair_(this->meter_);
+  for (uint32_t i = 2; i < 10; i++) {
+    this->gone_.push_back(std::make_unique<Device>(ACCESS_POINT + i, BOSCH_LIGHT_CONTROL, 3));
+    this->gone_.back()->set_contact_publisher([](float /*rssi*/) {});
+    this->hub_->register_device(this->gone_.back().get());
+  }
+  this->run_(30000);
+  delay(2 * 60 * 60 * 1000);
+  const size_t sent = this->radio_.sent.size();
+  this->run_until_([this, sent] { return this->radio_.sent.size() > sent; });
+  this->device_->send_command({2, 4, 200});
+  this->run_(1500);
+  EXPECT_EQ(this->meter_.commands, 1);
+}
+
+TEST_F(MeterTest, FindsADeviceThatIsBack) {
+  this->pair_(this->meter_);
+  this->meter_.look_for_routers(NETWORK_KEY);
+  const size_t sent = this->radio_.sent.size();
+  this->run_(1000);
+  EXPECT_EQ(this->radio_.sent.size(), sent);  // The hub knows that the device is there
+  this->lose_contact_();
+  EXPECT_TRUE(std::isnan(signal));
+  this->meter_.look_for_routers(LABEL_KEY);  // Someone else with its address
+  this->run_(1000);
+  EXPECT_TRUE(std::isnan(signal));
+  this->meter_.look_for_routers(NETWORK_KEY);
   this->run_(1000);
   EXPECT_FLOAT_EQ(signal, -60);
 }
