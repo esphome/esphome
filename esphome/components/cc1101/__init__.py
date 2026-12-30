@@ -29,6 +29,7 @@ PACKET_TYPE = cg.std_vector.template(cg.uint8)
 RX_FIFO_SIZE = 64
 
 # Config keys
+CONF_CC1101_ID = "cc1101_id"
 CONF_RX_ATTENUATION = "rx_attenuation"
 CONF_DC_BLOCKING_FILTER = "dc_blocking_filter"
 CONF_IF_FREQUENCY = "if_frequency"
@@ -276,6 +277,17 @@ def _validate_packet_mode(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_manchester(config: ConfigType) -> ConfigType:
+    modulation = config[CONF_MODULATION_TYPE]
+    if config[CONF_MANCHESTER] and modulation in ("4-FSK", "MSK"):
+        raise cv.Invalid(
+            f"manchester is not supported with modulation_type {modulation} "
+            "(CC1101 datasheet, section 16)",
+            path=[CONF_MANCHESTER],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -291,6 +303,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(cv.COMPONENT_SCHEMA)
     .extend(spi.spi_device_schema(cs_pin_required=True)),
     _validate_packet_mode,
+    _validate_manchester,
 )
 
 

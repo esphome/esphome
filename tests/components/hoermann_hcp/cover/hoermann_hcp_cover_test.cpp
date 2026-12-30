@@ -23,7 +23,8 @@ TEST(HoermannHcpCoverTest, ClosedDoorPublishesItsInitialPosition) {
   EXPECT_FLOAT_EQ(cover.position, cover::COVER_CLOSED);
 }
 
-// Venting and half-open moves report no direction, so one is only derived once the position has moved.
+// The door state of venting and half-open moves carries no direction, so one is only derived once the
+// position has moved.
 TEST(HoermannHcpCoverTest, DirectionlessMoveHoldsTheOperationUntilThePositionMoves) {
   HoermannHcp door;
   HoermannHcpCover cover(&door);
@@ -44,6 +45,24 @@ TEST(HoermannHcpCoverTest, DirectionlessMoveHoldsTheOperationUntilThePositionMov
   door.update();
   EXPECT_EQ(cover.current_operation, cover::COVER_OPERATION_OPENING);
   EXPECT_FLOAT_EQ(cover.position, 0.6f);
+}
+
+// A vent move from an open door (state 0x0A) is a move, not the resting vent position, so the falling
+// position reports the door closing.
+TEST(HoermannHcpCoverTest, VentMoveFromOpenReportsClosing) {
+  HoermannHcp door;
+  HoermannHcpCover cover(&door);
+  cover.setup();
+
+  // Position 200/200 = 1.0, state 0x20 -> open.
+  door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x00C8, 0x2000}));
+  door.update();
+  ASSERT_EQ(cover.current_operation, cover::COVER_OPERATION_IDLE);
+
+  // Position 180/200 = 0.9 is lower than before.
+  door.on_write_registers(BROADCAST_REG, make_registers({0x0000, 0x00B4, 0x0A00}));
+  door.update();
+  EXPECT_EQ(cover.current_operation, cover::COVER_OPERATION_CLOSING);
 }
 
 // Booting while the door is already mid-move gives no baseline to compare against, so no direction

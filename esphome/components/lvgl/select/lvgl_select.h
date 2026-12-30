@@ -17,12 +17,14 @@ class LVGLSelect final : public select::Select, public Component {
 
   void setup() override {
     this->set_options_();
+#ifdef USE_LVGL_SELECT_PREFERENCES
     if (this->restore_) {
       size_t index;
       this->pref_ = this->make_entity_preference<size_t>();
       if (this->pref_.load(&index))
         this->widget_->set_selected_index(index, LV_ANIM_OFF);
     }
+#endif
     this->publish();
     lv_obj_add_event_cb(
         this->widget_->obj,
@@ -42,9 +44,11 @@ class LVGLSelect final : public select::Select, public Component {
   void publish() {
     auto index = this->widget_->get_selected_index();
     this->publish_state(index);
+#ifdef USE_LVGL_SELECT_PREFERENCES
     if (this->restore_) {
       this->pref_.save(&index);
     }
+#endif
   }
 
  protected:
@@ -58,7 +62,9 @@ class LVGLSelect final : public select::Select, public Component {
   LvSelectable *widget_;
   lv_anim_enable_t anim_;
   bool restore_;
+#ifdef USE_LVGL_SELECT_PREFERENCES
   ESPPreferenceObject pref_{};
+#endif
 };
 
 }  // namespace esphome::lvgl

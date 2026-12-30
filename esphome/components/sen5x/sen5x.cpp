@@ -140,6 +140,7 @@ void SEN5XComponent::setup() {
       this->firmware_version_ >>= 8;
       ESP_LOGV(TAG, "Firmware version %d", this->firmware_version_);
 
+#ifdef USE_SEN5X_PREFERENCES
       if (this->voc_index_sensor_ && this->store_baseline_) {
         // Hash with serial number, serial numbers are unique, so multiple sensors can be used without conflict
         uint32_t hash = fnv1a_hash(this->serial_number_);
@@ -154,10 +155,18 @@ void SEN5XComponent::setup() {
           }
         }
       }
+#endif
       bool result;
       if (this->auto_cleaning_interval_.has_value()) {
-        // override default value
-        result = this->write_command(SEN5X_CMD_AUTO_CLEANING_INTERVAL, this->auto_cleaning_interval_.value());
+        // override the default: a 32-bit value in seconds, sent as two words
+        const uint32_t interval = this->auto_cleaning_interval_.value();
+        const uint16_t data[2] = {static_cast<uint16_t>(interval >> 16), static_cast<uint16_t>(interval)};
+        result = this->write_command(SEN5X_CMD_AUTO_CLEANING_INTERVAL, data, 2);
+        if (!result) {
+          // Not applied, so dump_config must not show the configured value
+          this->auto_cleaning_interval_.reset();
+          this->status_set_warning(LOG_STR("Failed to set auto cleaning interval"));
+        }
       } else {
         result = this->write_command(SEN5X_CMD_AUTO_CLEANING_INTERVAL);
       }
@@ -238,14 +247,7 @@ void SEN5XComponent::dump_config() {
                   TRUEFALSE(this->store_baseline_), hex_buf);
   }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "PM  1.0", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM  2.5", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM  4.0", this->pm_4_0_sensor_);
-  LOG_SENSOR("  ", "PM 10.0", this->pm_10_0_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "VOC", this->voc_index_sensor_);  // SEN54 and SEN55 only
-  LOG_SENSOR("  ", "NOx", this->nox_index_sensor_);  // SEN55 only
+  LOG_SUB_SENSORS(this);
 }
 
 void SEN5XComponent::update() {
@@ -306,10 +308,9 @@ void SEN5XComponent::update() {
     PUBLISH_STATE(this->voc_index_sensor_, voc);
     PUBLISH_STATE(this->nox_index_sensor_, nox);
 
-    if (!this->voc_index_sensor_ || !this->store_baseline_ ||
-        (App.get_loop_component_start_time() - this->voc_baseline_time_) < SHORTEST_BASELINE_STORE_INTERVAL) {
-      this->status_clear_warning();
-    } else {
+#ifdef USE_SEN5X_PREFERENCES
+    if (this->voc_index_sensor_ && this->store_baseline_ &&
+        (App.get_loop_component_start_time() - this->voc_baseline_time_) >= SHORTEST_BASELINE_STORE_INTERVAL) {
       this->voc_baseline_time_ = App.get_loop_component_start_time();
       if (!this->write_command(SEN5X_CMD_VOC_ALGORITHM_STATE)) {
         this->status_set_warning();
@@ -327,7 +328,10 @@ void SEN5XComponent::update() {
           }
         });
       }
+      return;
     }
+#endif
+    this->status_clear_warning();
   });
 }
 
