@@ -287,6 +287,7 @@ def test_a_sensor_entry_needs_a_sensor() -> None:
         (number, {}, MODEL),
         (select, {}, MODEL),
         (switch, {"type": "child_lock"}, MODEL),
+        (light, {}, THERMOSTAT),
         (switch, {"type": "relay"}, THERMOSTAT),
     ],
 )
