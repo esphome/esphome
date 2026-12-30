@@ -13,7 +13,7 @@ class EKTF2232ReadTest : public ::testing::Test {
   }
 
   // Without an interrupt pin update() marks the screen as touched and loop() reads the report.
-  void poll() {
+  void poll_() {
     this->touch_.update();
     this->touch_.loop();
   }
@@ -25,7 +25,7 @@ class EKTF2232ReadTest : public ::testing::Test {
 }  // namespace
 
 TEST_F(EKTF2232ReadTest, TouchIsReported) {
-  this->poll();
+  this->poll_();
   auto touches = this->touch_.get_touches();
   ASSERT_EQ(touches.size(), 1u);
   EXPECT_EQ(touches[0].x_raw, 0x134);
@@ -36,17 +36,17 @@ TEST_F(EKTF2232ReadTest, TouchIsReported) {
 // A failed read must not turn whatever was left in the buffer into touches.
 TEST_F(EKTF2232ReadTest, FailedReadReportsNoTouches) {
   this->bus_.fail = true;
-  this->poll();
+  this->poll_();
   EXPECT_TRUE(this->touch_.get_touches().empty());
   EXPECT_TRUE(this->touch_.status_has_warning());
 }
 
 TEST_F(EKTF2232ReadTest, WarningClearsOnceReadsWorkAgain) {
   this->bus_.fail = true;
-  this->poll();
+  this->poll_();
   EXPECT_TRUE(this->touch_.status_has_warning());
   this->bus_.fail = false;
-  this->poll();
+  this->poll_();
   EXPECT_EQ(this->touch_.get_touches().size(), 1u);
   EXPECT_FALSE(this->touch_.status_has_warning());
 }
