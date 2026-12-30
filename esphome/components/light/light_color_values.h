@@ -52,15 +52,10 @@ inline float clamp_unit_float(float x) {
   }
 
 #ifndef USE_LIGHT_BRIGHTNESS
-/// Stands in for a level no light in this build can show: takes no space, always reads as full, ignores writes.
-struct AlwaysFullLevel {
-  constexpr operator float() const { return 1.0f; }
-  const AlwaysFullLevel &operator=(float) const { return *this; }
-};
-/// The same for the color temperature, which reads as 0 (not set).
-struct NoColorTemperature {
-  constexpr operator float() const { return 0.0f; }
-  const NoColorTemperature &operator=(float) const { return *this; }
+/// Stands in for a value that on/off lights do not have: takes no space, always reads as VALUE, ignores writes.
+template<int VALUE> struct FixedLevel {
+  constexpr operator float() const { return VALUE; }
+  const FixedLevel &operator=(float) const { return *this; }
 };
 #endif
 
@@ -97,14 +92,14 @@ struct NoColorTemperature {
  * automatically clamped to this range. Properties not used in the current color mode can still have (invalid) values
  * and must not be accessed by the light output.
  *
- * When every light in the build is on/off only, just the state and color mode are stored; see AlwaysFullLevel.
+ * When every light in the build is on/off only, just the state and color mode are stored; see FixedLevel.
  */
 class LightColorValues {
  public:
   /// Construct the LightColorValues with all attributes enabled, but state set to off.
-#ifdef USE_LIGHT_BRIGHTNESS
   LightColorValues()
       : state_(0.0f),
+#ifdef USE_LIGHT_BRIGHTNESS
         brightness_(1.0f),
         color_brightness_(1.0f),
         red_(1.0f),
@@ -114,10 +109,9 @@ class LightColorValues {
         cold_white_{1.0f},
         warm_white_{1.0f},
         color_temperature_{0.0f},
-        color_mode_(ColorMode::UNKNOWN) {}
-#else
-  LightColorValues() : state_(0.0f), color_mode_(ColorMode::UNKNOWN) {}
 #endif
+        color_mode_(ColorMode::UNKNOWN) {
+  }
 
   LightColorValues(ColorMode color_mode, float state, float brightness, float color_brightness, float red, float green,
                    float blue, float white, float color_temperature, float cold_white, float warm_white) {
@@ -351,14 +345,15 @@ class LightColorValues {
   friend class LightCall;
 
  protected:
-  float state_;  ///< ON / OFF, float for transition
 #ifdef USE_LIGHT_BRIGHTNESS
+  float state_;  ///< ON / OFF, float for transition
   ESPHOME_LIGHT_UNIT_FIELDS_UNION();
   float color_temperature_;  ///< Color Temperature in Mired
 #else
-  static constexpr AlwaysFullLevel brightness_{}, color_brightness_{}, red_{}, green_{}, blue_{}, white_{},
-      cold_white_{}, warm_white_{};
-  static constexpr NoColorTemperature color_temperature_{};
+  bool state_;  ///< ON / OFF, never in between as there are no transitions
+  static constexpr FixedLevel<1> brightness_{}, color_brightness_{}, red_{}, green_{}, blue_{}, white_{}, cold_white_{},
+      warm_white_{};
+  static constexpr FixedLevel<0> color_temperature_{};  // 0 is not set
 #endif
   ColorMode color_mode_;
 };
