@@ -302,6 +302,7 @@ struct FillerCase {
   uint32_t first_get_ms;  // the queries wait for the filler's error, or 100 ms and its wire time without one
   std::vector<std::string> get_answers;
   std::vector<int> expected;  // the value each query receives, -1 for none
+  std::string rest{};         // bytes without an end after the filler answers
 };
 
 class NextionWaveformFiller : public NextionWaveform, public ::testing::WithParamInterface<FillerCase> {};
@@ -326,6 +327,7 @@ TEST_P(NextionWaveformFiller, QueriesGetTheirOwnAnswers) {
 
   for (const auto &answer : GetParam().filler_answers)
     this->uart_.send_from_display(answer);
+  this->uart_.send_raw_from_display(GetParam().rest);
   for (uint32_t now = 7010; now < GetParam().first_get_ms; now += 10)
     this->loop_at_(now);
   EXPECT_EQ(this->uart_.commands.size(), 2u);
@@ -356,7 +358,9 @@ INSTANTIATE_TEST_SUITE_P(
         FillerCase{"NotWaiting", {"\x1A"}, 7010, THREE_ANSWERS, {1, 2, 3}},
         FillerCase{"NotWaitingInvalidInstruction", {std::string(1, '\x00')}, 7010, THREE_ANSWERS, {1, 2, 3}},
         // Without an error for the filler, the error for the first query is not taken as the filler's
-        FillerCase{"WaitingWithoutError", {"\xFD"}, 7110, {"\x1A", THREE_ANSWERS[1], THREE_ANSWERS[2]}, {-1, 2, 3}}),
+        FillerCase{"WaitingWithoutError", {"\xFD"}, 7110, {"\x1A", THREE_ANSWERS[1], THREE_ANSWERS[2]}, {-1, 2, 3}},
+        // A reply damaged while the filler went out (a software UART) leaves a byte that would shift every answer
+        FillerCase{"DamagedReplyLeavesARest", {}, 7110, THREE_ANSWERS, {1, 2, 3}, "\xFF"}),
     [](const ::testing::TestParamInfo<FillerCase> &info) { return std::string(info.param.name); });
 
 // Without a spacing nothing paces the commands that waited behind an addt: all 200 go out in one pass, none before the

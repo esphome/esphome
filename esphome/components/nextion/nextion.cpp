@@ -487,6 +487,8 @@ bool Nextion::must_wait_for_waveform_() {
         this->has_unhandled_answers_())
       return true;
     this->connection_state_.waveform_filler_pending_ = false;
+    // a reply damaged while the filler went out leaves bytes without an end, which would come before the next answer
+    this->command_data_.clear();
   }
 
   if (!this->is_addt_sent_())
