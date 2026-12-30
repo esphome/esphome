@@ -145,6 +145,7 @@ void ESP32BLETracker::loop() {
   //   counts.active/disconnecting only change on client state changes, and
   //   ap_active_ changes bump state_version_ at the top of loop()
   // - OTA error/abort restoring scan_continuous_ bumps state_version_
+  // - a held-back scan end (end_window_change_restart_()) bumps it, for a start_scan in on_scan_end
   //
   // All conditions that affect the logic below are tied to state changes that increment
   // state_version_, so the fast path is safe.
@@ -565,6 +566,7 @@ void ESP32BLETracker::end_window_change_restart_() {
     this->scanner_state_ = ScannerState::STOPPING;
     this->notify_scan_end_();
     this->scanner_state_ = ScannerState::IDLE;
+    this->state_version_++;  // loop() acts on a start_scan the automation asked for
   }
 }
 #endif
