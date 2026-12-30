@@ -2390,7 +2390,8 @@ void APIConnection::on_fatal_error() {
 
 void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
   this->start_batch_timer_if_empty_();
-  this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
+  if (!this->deferred_batch_.add_item_front(entity, message_type, estimated_size)) [[unlikely]]
+    this->fatal_out_of_memory_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,

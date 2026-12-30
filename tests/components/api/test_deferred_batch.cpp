@@ -46,4 +46,20 @@ TEST_F(DeferredBatchTest, ContainsMatchesEntityAndMessageType) {
   EXPECT_FALSE(this->batch_.contains(&this->entities_[1], STATE));
 }
 
+TEST_F(DeferredBatchTest, GrowsAndKeepsOrderAcrossRemoveFront) {
+  EntityBase entities[40];
+  for (auto &entity : entities)
+    EXPECT_TRUE(this->batch_.add_item(&entity, STATE, 8));
+  ASSERT_EQ(this->batch_.size(), 40u);
+  this->batch_.remove_front(15);
+  ASSERT_EQ(this->batch_.size(), 25u);
+  for (size_t i = 0; i < this->batch_.size(); i++)
+    EXPECT_EQ(this->batch_[i].entity, &entities[i + 15]);
+  this->batch_.clear();
+  this->batch_.release_buffer();
+  EXPECT_TRUE(this->batch_.empty());
+  EXPECT_TRUE(this->batch_.add_item(&entities[0], STATE, 8));
+  EXPECT_EQ(this->batch_[0].entity, &entities[0]);
+}
+
 }  // namespace esphome::api::testing
