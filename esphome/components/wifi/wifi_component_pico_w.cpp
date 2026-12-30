@@ -105,6 +105,11 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     return false;
 #endif
 
+  // With only the access point started, the framework would open another access point with this name instead of
+  // joining. This only sets its mode; the access point keeps running.
+  if (WiFi.getMode() == WIFI_AP)
+    WiFi.mode(WIFI_AP_STA);
+
   // Use beginNoBlock to avoid WiFi.begin()'s additional 2x timeout wait loop on top of
   // CYW43::begin()'s internal blocking join. CYW43::begin() blocks for up to 10 seconds
   // (default timeout) to complete the join - this is required because the LwipIntfDev netif
