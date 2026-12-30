@@ -58,14 +58,14 @@ TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
-# Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, and a
-# channel that reports its state. The next channel takes the commands, and those before it are buttons. The verbose log
-# shows what a device sends.
+# Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, a channel
+# that reports its state, and the number of buttons that it can be linked with. The next channel takes the commands. The
+# verbose log shows what a device sends.
 MODELS = {
-    "bosch-thermostat-230v": (KIND_THERMOSTAT, 397, 1),
-    "bosch-light-control": (KIND_RELAY, 355, 3),
-    "bosch-shutter-control": (KIND_SHUTTER, 354, 3),
-    MODEL_PLUG: (KIND_RELAY, 273, 2),
+    "bosch-thermostat-230v": (KIND_THERMOSTAT, 397, 1, 0),
+    "bosch-light-control": (KIND_RELAY, 355, 3, 2),
+    "bosch-shutter-control": (KIND_SHUTTER, 354, 3, 2),
+    MODEL_PLUG: (KIND_RELAY, 273, 2, 0),
 }
 # Channel, list, index and size in bytes of each setting that a device keeps in its memory
 SETTINGS = {
@@ -192,7 +192,7 @@ CONFIG_SCHEMA = cv.Schema(
                 cv.typed_schema(
                     {
                         model: _device_schema(kind)
-                        for model, (kind, _, _) in MODELS.items()
+                        for model, (kind, *_) in MODELS.items()
                     },
                     key=CONF_MODEL,
                     lower=True,
@@ -273,7 +273,7 @@ async def to_code(config: ConfigType) -> None:
     preferences.reserve_preferences(1, 4, in_flash=True)
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
-        kind, type_, channel = MODELS[device[CONF_MODEL]]
+        kind, type_, channel, _ = MODELS[device[CONF_MODEL]]
         var = cg.new_Pvariable(device[CONF_ID], device_address, type_, channel)
         cg.add(_register_device(hub, var))
         for key, options in REQUIRED_SETTINGS[kind].items():

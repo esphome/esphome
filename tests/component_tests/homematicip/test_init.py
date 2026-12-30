@@ -128,7 +128,7 @@ def test_only_a_thermostat_needs_its_settings(
 
 def test_the_models_fit_the_device() -> None:
     """The C++ side keeps the type in 16 bits and has one bit for each of 16 channels."""
-    for _, type_, channel in homematicip.MODELS.values():
+    for _, type_, channel, _ in homematicip.MODELS.values():
         assert 0 <= type_ <= 0xFFFF
         assert 0 <= channel < 16 - sensor.METER_CHANNEL
 
