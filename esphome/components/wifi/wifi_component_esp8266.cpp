@@ -975,9 +975,10 @@ network::IPAddress WiFiComponent::wifi_dns_ip_(int num) { return network::IPAddr
 static constexpr uint8_t TX_QUEUE_COUNT = 8;
 static constexpr uint8_t TX_QUEUE_STATE_IDLE = 0;
 static constexpr uint8_t TX_QUEUE_STATE_WAITING = 1;
-static constexpr uint32_t TX_QUEUE_CHECK_INTERVAL_MS = 1000;
-// Checks in a row that must find the same frame waiting with its queue off; the library retries within milliseconds
-static constexpr uint8_t TX_QUEUE_STUCK_CHECKS = 3;
+// A healthy queue can look stuck for a few milliseconds, and sending its frame again then ends in a watchdog reset.
+// So the queue must look stuck in every one of these checks, for 2 s; one frame sent in between starts the count again.
+static constexpr uint32_t TX_QUEUE_CHECK_INTERVAL_MS = 50;
+static constexpr uint8_t TX_QUEUE_STUCK_CHECKS = 40;
 
 // The library's own data, the same in every SDK version. The library_data fields are not used here.
 struct TxQueue {
@@ -990,7 +991,8 @@ struct TxQueue {
 static_assert(offsetof(TxQueue, state) == 17 && sizeof(TxQueue) == 36);
 
 extern "C" void lmacTxFrame(void *frame, uint32_t queue);
-// The library's queues have no public name; lmacConfMib is the nearest one that has
+// These have no public name in the library; lmacConfMib is the nearest one that has
+extern uint8_t library_active_queue asm("lmacConfMib-4");  // the queue that is sending, TX_QUEUE_COUNT or higher: none
 extern TxQueue library_tx_queues[TX_QUEUE_COUNT] asm("lmacConfMib+0x2C");
 
 static bool is_radio_queue_enabled(uint8_t radio_queue) {
@@ -1009,9 +1011,9 @@ static void resend_stuck_frames() {
     {
       InterruptLock lock;
       void *frame = queue.frame;
-      const bool is_waiting =
-          queue.state == TX_QUEUE_STATE_WAITING && frame != nullptr && !is_radio_queue_enabled(queue.radio_queue);
-      stuck_checks[i] = is_waiting ? (frame == last_frame[i] ? stuck_checks[i] + 1 : 1) : 0;
+      const bool looks_stuck = queue.state == TX_QUEUE_STATE_WAITING && frame != nullptr && library_active_queue != i &&
+                               !is_radio_queue_enabled(queue.radio_queue);
+      stuck_checks[i] = looks_stuck ? (frame == last_frame[i] ? stuck_checks[i] + 1 : 1) : 0;
       last_frame[i] = frame;
       if (stuck_checks[i] == TX_QUEUE_STUCK_CHECKS) {
         stuck_checks[i] = 0;
