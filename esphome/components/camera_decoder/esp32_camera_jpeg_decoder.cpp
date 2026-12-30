@@ -7,7 +7,6 @@
 #include "jpeg_grayscale.h"
 
 #include <climits>
-#include <utility>
 
 namespace esphome::camera_decoder {
 
@@ -134,18 +133,20 @@ camera::DecoderError ESP32CameraJPEGDecoder::decode(const uint8_t *data, size_t 
   io.inbuf_remain = static_cast<int>(length);
 
   jpeg_dec_header_info_t header{};
-  if (jpeg_dec_parse_header(this->decoder_, &io, &header) != JPEG_ERR_OK) {
-    ESP_LOGE(TAG, "Failed to parse the JPEG header; only baseline JPEG is supported");
-    return camera::DECODER_ERROR_FAILED;
-  }
-  // esp_new_jpeg rotates only when both dimensions are multiples of 8. Report
-  // that here instead of letting the decode fail with a generic error after the
-  // output buffer has been allocated.
+  const jpeg_error_t parsed = jpeg_dec_parse_header(this->decoder_, &io, &header);
+  // The library reports the size after rotation, also for a frame it then refuses to rotate. It rotates only when
+  // both dimensions are multiples of 8, so say that instead of reporting a header that could not be parsed.
   if (this->rotation_degrees_ != 0 &&
       (header.width % JPEG_ROTATION_BLOCK != 0 || header.height % JPEG_ROTATION_BLOCK != 0)) {
+    const bool swapped = this->rotation_degrees_ != 180;
     ESP_LOGE(TAG, "Cannot rotate a %ux%u JPEG: both dimensions must be multiples of %u",
-             static_cast<unsigned>(header.width), static_cast<unsigned>(header.height), JPEG_ROTATION_BLOCK);
+             static_cast<unsigned>(swapped ? header.height : header.width),
+             static_cast<unsigned>(swapped ? header.width : header.height), JPEG_ROTATION_BLOCK);
     return camera::DECODER_ERROR_UNSUPPORTED;
+  }
+  if (parsed != JPEG_ERR_OK) {
+    ESP_LOGE(TAG, "Failed to parse the JPEG header; only baseline JPEG is supported");
+    return camera::DECODER_ERROR_FAILED;
   }
 
   int output_length = 0;
@@ -192,9 +193,6 @@ camera::DecoderError ESP32CameraJPEGDecoder::decode(const uint8_t *data, size_t 
   spec->width = header.width;
   spec->height = header.height;
   spec->format = this->output_format_;
-  if (this->rotation_degrees_ == 90 || this->rotation_degrees_ == 270) {
-    std::swap(spec->width, spec->height);
-  }
 
   return camera::DECODER_ERROR_SUCCESS;
 }
