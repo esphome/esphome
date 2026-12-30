@@ -391,32 +391,30 @@ void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrat
 #endif
 #ifdef USE_UART_LOAD_SETTINGS
   uart_comp->load_settings(true);
+#if defined(USE_LIBRETINY) || defined(USE_HOST)
 #ifdef USE_LIBRETINY
   // A LibreTiny UART puts back the framing it cannot use (LN882x runs only 8N1)
-  if (uart_comp->get_data_bits() != data_size || uart_comp->get_parity() != PARITY_MAP[parity] ||
-      uart_comp->get_stop_bits() != stop_bits) {
+  const bool refused = uart_comp->get_data_bits() != data_size || uart_comp->get_parity() != PARITY_MAP[parity] ||
+                       uart_comp->get_stop_bits() != stop_bits;
+  const SerialProxyResult refused_result = SerialProxyResult::SERIAL_PROXY_RESULT_NOT_SUPPORTED;
+#else
+  // A host port that refuses the settings keeps its old ones
+  const bool refused = !uart_comp->settings_applied();
+  const SerialProxyResult refused_result = SerialProxyResult::SERIAL_PROXY_RESULT_ERROR;
+#endif
+  if (refused) {
     uart_comp->set_baud_rate(old_baudrate);
     uart_comp->set_stop_bits(old_stop_bits);
     uart_comp->set_data_bits(old_data_size);
     uart_comp->set_parity(old_parity);
     uart_comp->set_flow_control(old_flow_control);
+#ifdef USE_LIBRETINY
     uart_comp->load_settings(false);
-    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_NOT_SUPPORTED);
+#endif
+    this->send_configure_result_(api_connection, refused_result);
     return;
   }
 #endif
-#endif
-#ifdef USE_HOST
-  if (!uart_comp->settings_applied()) {
-    // The port still has the old settings. Keep them here too, or a retry would look unchanged and get OK
-    uart_comp->set_baud_rate(old_baudrate);
-    uart_comp->set_stop_bits(old_stop_bits);
-    uart_comp->set_data_bits(old_data_size);
-    uart_comp->set_parity(old_parity);
-    uart_comp->set_flow_control(old_flow_control);
-    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_ERROR);
-    return;
-  }
 #endif
   this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_OK);
 }

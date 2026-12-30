@@ -125,7 +125,6 @@ void HostUartComponent::setup() {
 }
 
 void HostUartComponent::load_settings(bool dump_config) {
-  this->settings_applied_ = false;
   if (this->file_descriptor_ == -1) {
     ESP_LOGW(TAG, "Port not open, settings not applied");
     return;
