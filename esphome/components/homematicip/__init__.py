@@ -43,12 +43,14 @@ CONF_CHILD_LOCK = "child_lock"
 CONF_HEATING_TYPE = "heating_type"
 CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
+CONF_TURN_ON_AFTER_POWER_FAILURE = "turn_on_after_power_failure"
 CONF_VALVE_TYPE = "valve_type"
 
 KIND_RELAY = "relay"
 KIND_SHUTTER = "shutter"
 KIND_THERMOSTAT = "thermostat"
 TYPE_RELAY = "relay"
+MODEL_PLUG = "bosch-smart-plug"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
@@ -57,17 +59,20 @@ TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
 # Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, and a
-# channel that reports its state. The next channel takes the commands. The verbose log shows what a device sends.
+# channel that reports its state. The next channel takes the commands, and those before it are buttons. The verbose log
+# shows what a device sends.
 MODELS = {
     "bosch-thermostat-230v": (KIND_THERMOSTAT, 397, 1),
     "bosch-light-control": (KIND_RELAY, 355, 3),
     "bosch-shutter-control": (KIND_SHUTTER, 354, 3),
+    MODEL_PLUG: (KIND_RELAY, 273, 2),
 }
 # Channel, list, index and size in bytes of each setting that a device keeps in its memory
 SETTINGS = {
     CONF_CHILD_LOCK: (0, 0, 13, 1),
     CONF_HEATING_TYPE: (8, 3, 55, 1),
     CONF_TEMPERATURE_OFFSET: (1, 1, 49, 1),
+    CONF_TURN_ON_AFTER_POWER_FAILURE: (3, 1, 145, 1),
     CONF_VALVE_TYPE: (8, 1, 25, 1),
 }
 # Settings that a kind of device needs, with their options in the order of their values
@@ -116,11 +121,16 @@ RSSI = CONTACT_PUBLISHER.param("rssi")
 _register_device = cg.slot_list("HOMEMATICIP_DEVICE_COUNT", "register_device", DOMAIN)
 
 
+def final_model(config: ConfigType) -> str:
+    """The model of the device that an entity belongs to, for final validation."""
+    return fv.get_declaring_config(config[CONF_HOMEMATICIP_DEVICE_ID])[CONF_MODEL]
+
+
 def final_validate_kind(kind: str) -> Callable[[ConfigType], None]:
     """Final validation for an entity that needs a device of this kind."""
 
     def validate(config: ConfigType) -> None:
-        model = fv.get_declaring_config(config[CONF_HOMEMATICIP_DEVICE_ID])[CONF_MODEL]
+        model = final_model(config)
         if (actual := MODELS[model][0]) != kind:
             raise cv.Invalid(
                 f"This needs a {kind}, but '{model}' is a {actual}",

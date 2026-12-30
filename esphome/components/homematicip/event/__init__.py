@@ -11,6 +11,9 @@ from .. import (
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
     IS_LONG,
+    MODEL_PLUG,
+    MODELS,
+    final_model,
     homematicip_ns,
 )
 
@@ -21,6 +24,20 @@ CONFIG_SCHEMA = (
     .extend(DEVICE_SCHEMA)
     .extend({cv.Required(CONF_CHANNEL): cv.int_range(min=1, max=2)})
 )
+
+
+def _final_validate(config: ConfigType) -> None:
+    model = final_model(config)
+    _, _, state_channel = MODELS[model]
+    channel = config[CONF_CHANNEL]
+    # The plug has a button, but refuses to be linked with it
+    if model == MODEL_PLUG or channel >= state_channel:
+        raise cv.Invalid(
+            f"'{model}' does not report button {channel}", path=[CONF_CHANNEL]
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
