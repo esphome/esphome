@@ -140,7 +140,6 @@
   X(MQTT_MODE_STATE_TOPIC, "mode_stat_t", "mode_state_topic") \
   X(MQTT_MODES, "modes", "modes") \
   X(MQTT_NAME, "name", "name") \
-  X(MQTT_OBJECT_ID, "obj_id", "object_id") \
   X(MQTT_OFF_DELAY, "off_dly", "off_delay") \
   X(MQTT_ON_COMMAND_TYPE, "on_cmd_type", "on_command_type") \
   X(MQTT_OPTIMISTIC, "opt", "optimistic") \
