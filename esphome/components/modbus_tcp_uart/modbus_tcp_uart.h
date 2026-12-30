@@ -40,6 +40,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
+  bool read_array(uint8_t *data, size_t len) override;
   void write_array(const uint8_t *data, size_t len) override;
   size_t available_for_write() override;
   uart::UARTFlushResult flush() override;
@@ -77,7 +78,8 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   // Server: how long the next request waits for the reply.
   uint32_t reply_timeout_ms_{0};
   uint32_t broadcast_line_ms_{0};
-  // Server: when the last request was handed to the hub or answered with a gateway exception.
+  // Server: when the last request was handed to the hub or answered with a gateway exception, or when the hub read
+  // the last broadcast.
   uint32_t request_ms_{0};
   uint16_t txn_{0};
   // tx_[0, tx_len_): written, not sent; a whole frame of tx_frame_len_ bytes at the front waits for room.

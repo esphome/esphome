@@ -88,6 +88,17 @@ void ModbusTcpUart::release_turn_() {
   this->parent_->release_turn(static_cast<uint16_t>(mbap_missing(unread.data(), unread.size())));
 }
 
+bool ModbusTcpUart::read_array(uint8_t *data, size_t len) {
+  if (!VirtualUARTComponent::read_array(data, len)) {
+    return false;
+  }
+  // A bridge sends the broadcast on only once it has read it, so the turnaround delay starts here.
+  if (this->broadcast_ && len != 0 && this->available() == 0) {
+    this->request_ms_ = App.get_loop_component_start_time();
+  }
+  return true;
+}
+
 void ModbusTcpUart::write_array(const uint8_t *data, size_t len) {
   // Nothing to add, and a held frame stays.
   if (len == 0) {
