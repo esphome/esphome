@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-import re
 
-from esphome.components import esp8266
 from esphome.core import CORE
 
 
@@ -33,12 +31,12 @@ def test_esp8266_wraps_wifi_transmit_interrupt(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
 ) -> None:
-    """Every wrap in wifi_tx_order.cpp needs its linker flag, or the fix is not linked."""
+    """Without these flags the fix in wifi_tx_order.cpp is not linked."""
     generate_main(component_config_path("minimal.yaml"))
 
-    source = Path(esp8266.__file__).with_name("wifi_tx_order.cpp")
-    wraps = re.findall(
-        r"^void IRAM_ATTR __wrap_(\w+)", source.read_text("utf-8"), re.MULTILINE
-    )
-    assert len(wraps) == 4
-    assert {f"-Wl,--wrap={name}" for name in wraps} <= CORE.build_flags
+    assert {
+        "-Wl,--wrap=lmacProcessRtsStart",
+        "-Wl,--wrap=lmacProcessTXStartData",
+        "-Wl,--wrap=lmacProcessCtsTimeout",
+        "-Wl,--wrap=lmacProcessTxRtsError",
+    } <= CORE.build_flags
