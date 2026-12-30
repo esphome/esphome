@@ -96,7 +96,7 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
 }
 
 void Humidifier::publish_state() {
-#ifdef USE_CONTROLLER_REGISTRY
+#if defined(USE_HUMIDIFIER) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_humidifier_update(this);
 #endif
 }
