@@ -6,8 +6,7 @@
 namespace esphome::xiaomi_hhccpot002 {
 
 class XiaomiHHCCPOT002 final : public xiaomi_ble::XiaomiDevice {
-  SUB_SENSOR(moisture)
-  SUB_SENSOR(conductivity)
+  SUB_SENSORS((moisture, "Moisture"), (conductivity, "Conductivity"))
 
  public:
   void dump_child_config() override;

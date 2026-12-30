@@ -30,14 +30,10 @@ enum class CSE7761CurrentInput : uint8_t {
 class CSE7761Component final : public PollingComponent, public uart::UARTDevice {
  public:
   explicit CSE7761Component(CSE7761CurrentInput current_input) : current_input_(current_input) {}
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(frequency)
-  SUB_SENSOR(power_factor_1)
-  SUB_SENSOR(active_power_1)
-  SUB_SENSOR(current_1)
+  SUB_SENSORS((voltage, "Voltage"), (frequency, "Frequency"), (power_factor_1, "Power Factor 1"),
+              (active_power_1, "Power 1"), (current_1, "Current 1"), (active_power_2, "Power 2"),
+              (current_2, "Current 2"))
   void set_energy_1_sensor(sensor::Sensor *energy_sensor_1) { this->energy_sensors_[0] = energy_sensor_1; }
-  SUB_SENSOR(active_power_2)
-  SUB_SENSOR(current_2)
   void set_energy_2_sensor(sensor::Sensor *energy_sensor_2) { this->energy_sensors_[1] = energy_sensor_2; }
   void setup() override;
   void dump_config() override;
