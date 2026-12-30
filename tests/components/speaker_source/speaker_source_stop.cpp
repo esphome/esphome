@@ -68,6 +68,7 @@ class FakeSpeaker : public speaker::Speaker {
     }
   }
   bool has_buffered_data() const override { return this->buffered; }
+  void report_played() { this->audio_output_callback_(480, 0); }
 
   int stops{0};
   bool supports_idle{false};
@@ -244,6 +245,64 @@ TEST_F(SpeakerSourceStop, NaturalEndKeepsAnIdleSpeakerRunning) {
   EXPECT_EQ(this->source_.played, (std::vector<std::string>{"http://a", "http://b"}));
 }
 
+TEST_F(SpeakerSourceStop, StopBeforeTheSpeakerPlaysDropsItsAudio) {
+  this->speaker_.supports_idle = true;
+  for (bool idle_on_stop : {false, true}) {
+    SCOPED_TRACE(idle_on_stop ? "IDLE during STOP" : "IDLE after STOP");
+    this->source_.idle_on_stop = idle_on_stop;
+    this->play("http://a");
+    this->report(MediaSourceState::PLAYING);
+    // The speaker holds audio that it can't play yet, for example while the mixer waits for memory
+    this->speaker_.start();
+    this->speaker_.buffered = true;
+
+    this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+    if (!idle_on_stop)
+      this->report(MediaSourceState::IDLE);
+    EXPECT_TRUE(this->speaker_.is_stopped());
+    this->speaker_.buffered = false;
+  }
+}
+
+TEST_F(SpeakerSourceStop, StopAfterAnUnplayedTrackEndedDropsItsAudio) {
+  this->speaker_.supports_idle = true;
+  this->play("http://a");
+  this->report(MediaSourceState::PLAYING);
+  this->speaker_.start();
+  this->speaker_.buffered = true;
+
+  // The whole track fits in the buffer, and it still plays if nothing stops it
+  this->report(MediaSourceState::IDLE);
+  EXPECT_TRUE(this->speaker_.is_running());
+
+  this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+  EXPECT_TRUE(this->speaker_.is_stopped());
+}
+
+TEST_F(SpeakerSourceStop, StopDuringPlaybackKeepsTheSpeakerRunning) {
+  this->speaker_.supports_idle = true;
+  this->play("http://a");
+  this->report(MediaSourceState::PLAYING);
+  this->speaker_.start();
+  this->speaker_.report_played();
+
+  this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+  this->report(MediaSourceState::IDLE);
+  EXPECT_TRUE(this->speaker_.is_played_out());
+  EXPECT_EQ(this->speaker_.stops, 0);
+
+  // After a restart the speaker has to play again before a stop leaves it running
+  this->speaker_.stop();
+  this->play("http://b");
+  this->report(MediaSourceState::PLAYING);
+  const uint8_t data[4]{};
+  this->source_.write_output(data, sizeof(data), 0, this->speaker_.get_audio_stream_info());
+  this->speaker_.start();
+  this->command(media_player::MEDIA_PLAYER_COMMAND_STOP);
+  this->report(MediaSourceState::IDLE);
+  EXPECT_TRUE(this->speaker_.is_stopped());
+}
+
 /// Adds an announcement pipeline with its own speaker and an announcement volume
 class SpeakerSourceAnnouncement : public SpeakerSourceStop {
  protected:
@@ -323,6 +382,33 @@ TEST_F(SpeakerSourceAnnouncement, IdleMediaSpeakerDoesNotCountAsPlaying) {
   // Nothing is audible, so the announcement uses its own volume
   this->announce("http://ann");
   EXPECT_FLOAT_EQ(this->ann_speaker_.get_volume(), ANNOUNCEMENT_VOLUME);
+}
+
+TEST_F(SpeakerSourceAnnouncement, StopOfOnePipelineKeepsTheAudioOfTheOther) {
+  for (bool stop_announcement : {false, true}) {
+    SCOPED_TRACE(stop_announcement ? "stop the announcement" : "stop the media");
+    this->play("http://a");
+    this->report(MediaSourceState::PLAYING);
+    this->announce("http://ann");
+    this->report_announcement(MediaSourceState::PLAYING);
+    // Neither speaker can play yet
+    this->speaker_.start();
+    this->ann_speaker_.start();
+
+    this->player_.make_call()
+        .set_command(media_player::MEDIA_PLAYER_COMMAND_STOP)
+        .set_announcement(stop_announcement)
+        .perform();
+    this->run_loop();
+    (stop_announcement ? this->ann_source_ : this->source_).report(MediaSourceState::IDLE);
+    this->run_loop();
+    EXPECT_EQ(this->speaker_.is_stopped(), !stop_announcement);
+    EXPECT_EQ(this->ann_speaker_.is_stopped(), stop_announcement);
+
+    // Leave both pipelines idle for the next case
+    this->report(MediaSourceState::IDLE);
+    this->report_announcement(MediaSourceState::IDLE);
+  }
 }
 
 TEST_F(SpeakerSourceStop, SourceErrorIsLoggedOnce) {

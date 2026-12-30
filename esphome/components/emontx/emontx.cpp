@@ -8,8 +8,6 @@ namespace esphome::emontx {
 ESPHOME_LOG_TAG(TAG, "emontx");
 
 static constexpr uint32_t UNLOCK_ID = 0;
-// The emonTx joins bytes received while a command is pending into that command, so the next one waits
-static constexpr uint32_t COMMAND_GAP_MS = 250;
 
 #ifdef USE_EMONTX_VERSION
 static constexpr uint32_t VERSION_REQUEST_ID = 1;
@@ -218,12 +216,17 @@ void EmonTx::parse_version_line_(const char *line, size_t len) {
   const char *end = line + len;
   while (version < end && *version == ' ')
     version++;
+  while (end > version && end[-1] == ' ')
+    end--;
   if (version == end)
     return;
   ESP_LOGI(TAG, "emonTx firmware version: %.*s", static_cast<int>(end - version), version);
   this->version_frames_left_ = 0;
 #ifdef USE_EMONTX_VERSION_TEXT_SENSOR
   PUBLISH_STATE(this->version_text_sensor_, version, end - version);
+#endif
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  this->version_callbacks_.call(StringRef(version, end - version));
 #endif
 
   bool supported = supports_lock(version, end);

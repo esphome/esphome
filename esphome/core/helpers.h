@@ -67,7 +67,7 @@ extern "C" uint32_t fdb_calc_crc32(uint32_t crc, const void *buf, size_t size);
 
 /// Declares the `<name>_publisher_` function pointer and `set_<name>_publisher()` that a cg.HubFunction named
 /// `<name>` fills; the pointer stays nullptr when no child added an item, so check it before calling.
-/// Use it in a public section: it ends on `public:`.
+/// Use it in a public section: it ends on `public:`. A hub that exists only once can use `direct=` instead.
 #define HUB_PUBLISHER(name, ...) HUB_PUBLISHER_RETURNING(void, name, __VA_ARGS__)
 /// HUB_PUBLISHER for a cg.HubFunction that returns `ret` (bool: whether any item was true).
 #define HUB_PUBLISHER_RETURNING(ret, name, ...) \
@@ -2648,6 +2648,7 @@ template<typename T> std::shared_ptr<T> locked_lock(Mutex &lock, const std::weak
 }
 
 /// Replace a smart pointer that other tasks copy with locked_copy() or locked_lock().
+/// value is copied before the lock, so a source another task replaces must come from locked_copy() first.
 template<typename T> void locked_replace(Mutex &lock, T &pointer, std::type_identity_t<T> value) {
   LockGuard guard(lock);
   pointer.swap(value);

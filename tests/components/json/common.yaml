@@ -27,6 +27,10 @@ interval:
           });
           ESP_LOGD("test", "Parse result (JSON syntax only): %s", parse_ok ? "success" : "failed");
 
+          // Test parse_json with a StringRef, read in place without a std::string copy
+          JsonDocument ref_doc = esphome::json::parse_json(StringRef(json_buf.c_str(), json_buf.size()));
+          ESP_LOGD("test", "Parsed from StringRef: value=%.1f", ref_doc["value"].as<float>());
+
           // Test JsonBuilder class - returns SerializationBuffer
           esphome::json::JsonBuilder builder;
           JsonObject obj = builder.root();

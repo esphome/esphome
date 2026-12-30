@@ -150,7 +150,7 @@ template<typename... Ts> class QueueingScript : public Script<Ts...>, public Com
         // Ring buffer: write to (front + num_queued_) % queue_capacity
         const size_t queue_capacity = static_cast<size_t>(this->max_runs_ - 1);
         size_t write_pos = (this->queue_.front + this->num_queued_) % queue_capacity;
-        this->queue_.slots[write_pos] = std::make_unique<std::tuple<Ts...>>(x...);
+        this->queue_.slots[write_pos] = std::make_unique<std::tuple<Ts...>>(std::forward<Ts>(x)...);
       }
       this->num_queued_++;
       // Enable loop now that there is something to dequeue - don't call loop()

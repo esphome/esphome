@@ -1254,6 +1254,30 @@ def new_Pvariable(id_: ID, *args: SafeExpType) -> "MockObj":
     return Pvariable(id_, rhs)
 
 
+def _function_signature(
+    name: str, return_type: SafeExpType, parameters: TemplateArgsType
+) -> str:
+    return f"{safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
+
+
+def _add_function_body(signature: str, body: list[str | Statement]) -> None:
+    lines = indent("\n".join(map(str, body)))
+    add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+
+
+def define_function(
+    name: str,
+    return_type: SafeExpType,
+    parameters: TemplateArgsType,
+    body: list[str | Statement],
+) -> None:
+    """Define the declared function ``name`` after the user includes, where every id is in scope.
+
+    A name in a namespace (``my_ns::publish``) must match a header's declaration or the build fails.
+    """
+    _add_function_body(_function_signature(name, return_type, parameters), body)
+
+
 def declare_static_function(
     name: str,
     return_type: SafeExpType,
@@ -1264,14 +1288,11 @@ def declare_static_function(
 
     The body goes after the user includes, where every id is in scope.
     """
-    signature = (
-        f"static {safe_exp(return_type)} {name}({ParameterListExpression(*parameters)})"
-    )
+    signature = f"static {_function_signature(name, return_type, parameters)}"
     (add_global_ or add_global)(RawStatement(f"{signature};"))
 
     def define(body: list[str | Statement]) -> RawExpression:
-        lines = indent("\n".join(map(str, body)))
-        add_global_after_includes(RawStatement(f"{signature} {{\n{lines}\n}}"))
+        _add_function_body(signature, body)
         return RawExpression(name)
 
     return define

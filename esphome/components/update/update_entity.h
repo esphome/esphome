@@ -4,6 +4,9 @@
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
+#ifdef USE_UPDATE_CLIENT_CHECK
+#include "esphome/core/string_ref.h"
+#endif
 
 namespace esphome::update {
 
@@ -28,6 +31,18 @@ enum UpdateState : uint8_t {
 
 const LogString *update_state_to_string(UpdateState state);
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+/// A manifest an API client read for the device, its fields as the manifest has them
+struct ClientCheckResult {
+  StringRef latest_version;
+  StringRef title;
+  StringRef release_url;
+  StringRef summary;
+  StringRef firmware_path;  // ota.path as in the manifest
+  uint32_t request_id;
+};
+#endif
+
 class UpdateEntity : public EntityBase {
  public:
   void publish_state();
@@ -35,6 +50,14 @@ class UpdateEntity : public EntityBase {
   void perform() { this->perform(false); }
   virtual void perform(bool force) = 0;
   virtual void check() = 0;
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// Main loop: an API client's answer to a manifest check; ignored unless this entity waits for one
+  virtual void on_client_check(const ClientCheckResult &result) {}
+  /// Main loop: a client connected. A new checker, the `asked`-th, is asked about an entity not checked since boot or
+  /// with an update available; with `asked` 0 a client that reads the notes from the device connected, and a checker
+  /// is asked for notes a check dropped.
+  virtual void begin_client_check(uint8_t asked) {}
+#endif
 
   const UpdateInfo &update_info = update_info_;
   const UpdateState &state = state_;
