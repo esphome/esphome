@@ -1629,6 +1629,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   void send_setup_commands_();
   /// The display restarted while this device kept running and has lost those settings
   void handle_display_restart_();
+  /// The display is awake again: the wake callbacks run, and values that changed meanwhile go out
+  void woke_up_();
   void process_nextion_commands_();
   void process_serial_();
   /// Reads and handles what the display sent, then drops expired queue entries; loop() and the pacer wake-up do it
