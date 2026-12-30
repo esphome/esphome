@@ -154,14 +154,12 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
   }
 #ifdef USE_LIGHT_BRIGHTNESS
   if (attribute.id == EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID && attribute.data.type == EZB_ZCL_ATTR_TYPE_UINT8) {
-    this->zigbee_value_ms_ = App.get_loop_component_start_time();
     this->apply_level_(*static_cast<const uint8_t *>(value));
     return;
   }
   if (attribute.data.type != EZB_ZCL_ATTR_TYPE_UINT16) {
     return;
   }
-  this->zigbee_value_ms_ = App.get_loop_component_start_time();
   const uint16_t value16 = *static_cast<const uint16_t *>(value);
   switch (attribute.id) {
     case EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID:
@@ -306,8 +304,16 @@ void ZigbeeLight::sync_color_mode_() {
   esp_zigbee_lock_release();
 }
 
+bool ZigbeeLight::step_blocked_() {
+  if (this->blocked_())
+    return true;
+  // only a value that is applied counts: one that is blocked must not start the next hold after the light's rewrite
+  this->zigbee_value_ms_ = App.get_loop_component_start_time();
+  return false;
+}
+
 void ZigbeeLight::apply_level_(uint8_t level) {
-  if (this->blocked_()) {
+  if (this->step_blocked_()) {
     return;
   }
   this->next_call_.set_brightness(level_to_brightness(level));
@@ -317,7 +323,7 @@ void ZigbeeLight::apply_level_(uint8_t level) {
 }
 
 void ZigbeeLight::apply_x_(uint16_t x) {
-  if (this->blocked_()) {
+  if (this->step_blocked_()) {
     return;
   }
   this->x_ = x;
@@ -325,7 +331,7 @@ void ZigbeeLight::apply_x_(uint16_t x) {
 }
 
 void ZigbeeLight::apply_y_(uint16_t y) {
-  if (this->blocked_()) {
+  if (this->step_blocked_()) {
     return;
   }
   this->y_ = y;
@@ -354,7 +360,7 @@ void ZigbeeLight::apply_color_() {
 }
 
 void ZigbeeLight::apply_ct_(uint16_t ct) {
-  if (this->blocked_()) {
+  if (this->step_blocked_()) {
     return;
   }
   light::LightTraits traits = this->light_state_->get_traits();

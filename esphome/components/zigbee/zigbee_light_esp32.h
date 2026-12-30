@@ -43,6 +43,10 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   /// True while a local change is written or shortly after a timed off or a fade was stopped; the pending write then
   /// overwrites the Zigbee value.
   bool blocked_();
+#ifdef USE_LIGHT_BRIGHTNESS
+  /// blocked_() for a level, color or color temperature value, which marks when one was last applied
+  bool step_blocked_();
+#endif
   void start_hold_(bool after_timer);
   bool holding_(uint32_t now) const {
     return this->hold_active_ &&
