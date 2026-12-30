@@ -26,6 +26,11 @@ ESPHOME_LOG_TAG(TAG, "wifi_pico_w");
 enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_LEFT, STA_JOIN_DONE };
 // About 1.4 s was seen when the old AP was gone
 static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
+#ifdef USE_WIFI_AP
+// Broadcom's WLC_SET_INTERFERENCE_MODE (212); the driver sends command / 2 and takes the low bit as "write"
+static constexpr uint32_t IOCTL_SET_INTERFERENCE_MODE = 212 * 2 + 1;
+static constexpr uint32_t INTERFERENCE_MODE_WLAN_AUTO = 3;
+#endif
 // Also written in the driver's context.
 static volatile StaJoin s_sta_join{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -263,6 +268,15 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
   if (WiFi.beginAP(ap.ssid_.c_str(), ap_password, ap.has_channel() ? ap.get_channel() : 1) != WL_CONNECTED) {
     ESP_LOGW(TAG, "beginAP failed");
     return false;
+  }
+
+  // In its default mode (4) the radio can stop hearing a client for minutes, so the setup page does not load.
+  // Starting the radio brings the default back.
+  uint32_t mode = INTERFERENCE_MODE_WLAN_AUTO;
+  int err = cyw43_ioctl(&cyw43_state, IOCTL_SET_INTERFERENCE_MODE, sizeof(mode), reinterpret_cast<uint8_t *>(&mode),
+                        CYW43_ITF_STA);
+  if (err != 0) {
+    ESP_LOGW(TAG, "Setting the interference mode failed: %d", err);
   }
 
   return true;
