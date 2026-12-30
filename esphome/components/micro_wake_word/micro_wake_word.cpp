@@ -149,7 +149,7 @@ void MicroWakeWord::setup() {
 void MicroWakeWord::on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *comp) {
   if (state == ota::OTA_STARTED) {
     this->suspend_task_();
-  } else if (state == ota::OTA_ERROR) {
+  } else if (state == ota::OTA_ERROR || state == ota::OTA_ABORT) {
     this->resume_task_();
   }
 }
