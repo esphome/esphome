@@ -12,6 +12,8 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/version.h"
+
+#include "body_container.h"
 #if defined(USE_UPDATE_CLIENT_CHECK) && defined(USE_HOST)
 #include <poll.h>
 #include <sys/socket.h>
@@ -299,19 +301,6 @@ TEST_F(HttpRequestUpdateTest, EmptyNotesFreeTheEarlierBuffer) {
   expect_freed(kept);
 }
 
-// Serves one manifest body
-class ManifestContainer : public HttpContainer {
- public:
-  int read(uint8_t *buf, size_t max_len) override {
-    size_t len = std::min(max_len, this->body.size() - this->bytes_read_);
-    std::memcpy(buf, this->body.data() + this->bytes_read_, len);
-    this->bytes_read_ += len;
-    return static_cast<int>(len);
-  }
-  void end() override {}
-  std::string body;
-};
-
 // The device's own manifest downloads: counts them, and serves body, or fails without one
 class ManifestServer : public HttpRequestComponent {
  public:
@@ -326,7 +315,7 @@ class ManifestServer : public HttpRequestComponent {
     this->fetches++;
     if (this->body.empty())
       return nullptr;
-    auto container = std::make_shared<ManifestContainer>();
+    auto container = std::make_shared<BodyContainer>();
     container->status_code = 200;
     container->body = this->body;
     container->content_length = this->body.size();
