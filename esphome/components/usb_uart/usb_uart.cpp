@@ -278,6 +278,8 @@ bool USBUartComponent::has_input_room_(USBUartChannelBase *channel) {
   // (including the one about to be submitted), and one that loop() has popped but not yet released.
   if (this->usb_data_queue_.size() + this->channels_.size() + 1 <= USB_DATA_QUEUE_SIZE - 1)
     return true;
+  if (channel->input_paused_.load())
+    return false;
   // Wake the loop after setting the flag: it may have drained the queue since the check above
   channel->input_paused_.store(true);
   this->enable_loop_soon_any_context();
@@ -293,11 +295,20 @@ void USBUartComponent::retry_input_later_(USBUartChannelBase *channel) {
   this->enable_loop_soon_any_context();
 }
 
+bool USBUartComponent::claim_input_(USBUartChannelBase *channel) {
+  // Without room for the data the transfer stays unsubmitted, so the device holds its data (NAK)
+  // instead of it being dropped here. A channel with a transfer pending is not marked paused.
+  if (!channel->initialised_.load() || channel->input_started_.load() || channel->input_retry_at_.load() != 0 ||
+      !this->has_input_room_(channel))
+    return false;
+  // A strong compare-exchange: the USB task and the main loop may both get here, and a spurious
+  // failure would leave the input stopped with no data arriving to restart it
+  auto started = false;
+  return channel->input_started_.compare_exchange_strong(started, true);
+}
+
 void USBUartComponent::start_input(USBUartChannelBase *channel) {
-  // Without room for the data, leave the transfer unsubmitted: the device then holds its data (NAK)
-  // instead of it being dropped here. loop() restarts the input once it has drained the queue.
-  // A channel with a transfer already pending needs no restart, so it is not marked paused.
-  if (!channel->initialised_.load() || channel->input_started_.load() || !this->has_input_room_(channel))
+  if (!this->claim_input_(channel))
     return;
   // THREAD CONTEXT: Called from both USB task and main loop threads
   // - USB task: Immediate restart after successful transfer for continuous data flow
@@ -310,11 +321,6 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
   // The underlying transfer_in() uses lock-free atomic allocation from the
   // TransferRequest pool, making this multi-threaded access safe
 
-  // Use compare_exchange_strong to avoid spurious failures: a missed submit here is
-  // never retried by read_array() because no data will ever arrive to trigger it.
-  auto started = false;
-  if (!channel->input_started_.compare_exchange_strong(started, true))
-    return;
   const auto *ep = channel->cdc_dev_.in_ep;
   // CALLBACK CONTEXT: This lambda is executed in USB task via transfer_callback
   auto callback = [this, channel](const usb_host::TransferStatus &status) {
@@ -330,9 +336,8 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
       // Allocate a chunk from the pool
       UsbDataChunk *chunk = this->chunk_pool_.allocate();
       if (chunk == nullptr) {
-        // No chunks available - out of memory, as has_input_room_() reserved a slot for this transfer
+        // Out of memory, as has_input_room_() reserved a chunk for this transfer
         this->usb_data_queue_.increment_dropped_count();
-        this->enable_loop_soon_any_context();
         this->retry_input_later_(channel);
         return;
       }
@@ -359,12 +364,9 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
     channel->input_started_.store(false);
     this->start_input(channel);
   };
-  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
-    if (this->input_fail_log_.allow(millis())) {
-      ESP_LOGE(TAG, "IN transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
-    }
+  // transfer_in() logs why it failed
+  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize))
     this->retry_input_later_(channel);
-  }
 }
 
 void USBUartComponent::start_output(USBUartChannelBase *channel) {

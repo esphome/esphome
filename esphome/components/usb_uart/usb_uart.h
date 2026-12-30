@@ -303,6 +303,9 @@ class USBUartComponent : public usb_host::USBClient {
   // True when the data of one more IN transfer is sure to get a chunk. Otherwise marks the channel
   // as paused, for loop() to restart. Safe from any thread.
   bool has_input_room_(USBUartChannelBase *channel);
+  // Marks the channel's input as started when it may submit an IN transfer now: initialised, no
+  // transfer or retry pending, and room for the data. Safe from any thread.
+  bool claim_input_(USBUartChannelBase *channel);
   // Have loop() restart the input after a delay, when its transfer could not be submitted or its data
   // got no chunk. Allocates nothing, since it runs when memory may be exhausted. Safe from any thread.
   void retry_input_later_(USBUartChannelBase *channel);
@@ -347,8 +350,6 @@ class USBUartComponent : public usb_host::USBClient {
   USBUartChannelBase *cfg_single_{nullptr};  // non-null: single-channel run (RELOAD or MODEM)
   uint8_t *cfg_read_dest_{nullptr};          // where the step in flight stores its reply, if not cfg_response_
   size_t cfg_read_len_{0};                   // and the exact length it then expects
-  // Limits the log of IN transfers that could not be submitted, which are retried every 100 ms
-  RateLimiter<10000> input_fail_log_;
   // synchronizes cfg_ok_/cfg_response_ across threads; a byte, since atomic<bool> does not inline on Xtensa
   std::atomic<uint8_t> cfg_done_{0};
   uint8_t cfg_response_[8]{};  // last IN transfer payload
