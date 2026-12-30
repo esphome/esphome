@@ -56,8 +56,6 @@ class EventPool {
   static_assert(SIZE < 255, "EventPool SIZE must be at most 254");
 
  public:
-  EventPool() : total_created_(0) {}
-
   ~EventPool() {
     // Clean up any remaining events in the free list
     // IMPORTANT: This destructor assumes no concurrent access. The EventPool must not
@@ -108,7 +106,7 @@ class EventPool {
   // concurrently with allocate()/release().
   bool warm() {
     // NOLINTNEXTLINE(clang-analyzer-unix.Malloc) -- ownership transfers to the free list
-    while (this->total_created_ < SIZE) {
+    while (this->free_list_.created() < SIZE) {
       T *event = this->create_();
       if (event == nullptr)
         return false;
@@ -123,8 +121,10 @@ class EventPool {
  private:
   // Create and count one new object (shared by allocate() and warm()).
   // Returns nullptr at capacity or when the heap is exhausted.
-  T *create_() {
-    if (this->total_created_ >= SIZE) {
+  // Inlined, so allocate() stays one function
+  ESPHOME_ALWAYS_INLINE T *create_() {
+    const uint16_t created = this->free_list_.created();
+    if (created >= SIZE) {
       // Pool is at capacity
       return nullptr;
     }
@@ -160,15 +160,19 @@ class EventPool {
       // Placement new to construct the object
       new (event) T();
     }
-    this->total_created_++;
+    this->free_list_.set_created(created + 1);
     return event;
   }
 
   // SIZE + 1 slots so all SIZE objects fit when the pool is fully drained
   // (the ring reserves one slot); otherwise the last release() of a
   // completely returned pool would drop, permanently orphaning one object.
-  LockFreeQueue<T, static_cast<uint8_t>(SIZE + 1), HEAP_SLOTS> free_list_;  // Free events ready for reuse
-  uint8_t total_created_;  // Total events created (high water mark, max 254)
+  // It therefore never drops one, so its drop count holds the number of objects created (high water mark).
+  struct FreeList : LockFreeQueue<T, static_cast<uint8_t>(SIZE + 1), HEAP_SLOTS> {
+    uint16_t created() const { return this->dropped_count_.load(std::memory_order_relaxed); }
+    void set_created(uint16_t count) { this->dropped_count_.store(count, std::memory_order_relaxed); }
+  };
+  FreeList free_list_;  // Free events ready for reuse
 };
 
 }  // namespace esphome
