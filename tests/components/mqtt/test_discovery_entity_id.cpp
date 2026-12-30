@@ -17,9 +17,8 @@ TEST(MQTTDiscoveryEntityID, DeviceNameUsesDefaultEntityId) {
 }
 
 TEST(MQTTDiscoveryEntityID, NoObjectIdGeneratorOmitsDefaultEntityId) {
-  const auto payload = json::build_json([](JsonObject root) {
-    add_default_entity_id<128>(root, false, "sensor", "boiler", "temperature");
-  });
+  const auto payload = json::build_json(
+      [](JsonObject root) { add_default_entity_id<128>(root, false, "sensor", "boiler", "temperature"); });
   EXPECT_EQ(std::string(payload), R"({})");
 }
 
