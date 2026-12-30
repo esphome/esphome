@@ -110,6 +110,19 @@ def test_interface_tcp_window_limit(
     assert hook_added is (limit is not None)
 
 
+def test_interface_tcp_window_limit_needs_native_esp_idf(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The PlatformIO build cannot add the lwIP hook, so it warns and keeps the full window."""
+    generate_main(component_config_path("high_perf_wifi_ethernet_platformio.yaml"))
+    assert not any(d.name == "USE_ETHERNET_TCP_WINDOW_LIMIT" for d in CORE.defines)
+    assert not CORE.data[KEY_ESP32][KEY_SRC_CMAKE]
+    assert "PlatformIO toolchain; fast senders may lose frames" in caplog.text
+    assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") == TCP_WND_OPTIMIZED
+
+
 def test_wifi_only_request_leaves_lwip_alone(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
