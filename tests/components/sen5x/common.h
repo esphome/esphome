@@ -89,6 +89,15 @@ class LogCapture {
     return false;
   }
 
+  size_t count(const std::string &text) const {
+    size_t n = 0;
+    for (const auto &line : this->lines_) {
+      if (line.find(text) != std::string::npos)
+        n++;
+    }
+    return n;
+  }
+
  private:
   std::vector<std::string> lines_;
   logger::Logger *previous_;

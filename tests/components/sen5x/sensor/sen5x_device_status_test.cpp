@@ -44,6 +44,28 @@ TEST(SEN5XDeviceStatusTest, OtherBitsAreNotFaults) {
   EXPECT_FALSE(f.chip.status_has_warning());
 }
 
+// A fault is logged when it is set. A change in another fault does not log it again
+TEST(SEN5XDeviceStatusTest, EachFaultIsLoggedOnceWhenItIsSet) {
+  Fixture f;
+  f.run_setup();
+  LogCapture log;
+  f.bus.device_status = 1UL << 4;
+  run_update(f);
+  run_update(f);
+  EXPECT_EQ(log.count("Fan failure"), 1u);
+  f.bus.device_status = (1UL << 4) | (1UL << 21);  // the fan speed fault joins
+  run_update(f);
+  EXPECT_EQ(log.count("Fan failure"), 1u);
+  EXPECT_EQ(log.count("Fan speed out of range"), 1u);
+  f.bus.device_status = 1UL << 4;  // the fan speed fault clears
+  run_update(f);
+  EXPECT_EQ(log.count("Fan failure"), 1u);
+  EXPECT_TRUE(f.chip.status_has_warning());
+  f.bus.device_status = (1UL << 4) | (1UL << 21);  // and comes back
+  run_update(f);
+  EXPECT_EQ(log.count("Fan speed out of range"), 2u);
+}
+
 // An update_interval shorter than the sequence: the next update arrives while the measurement read is pending
 TEST(SEN5XDeviceStatusTest, UpdateDuringAnUpdateIsSkipped) {
   Fixture f;

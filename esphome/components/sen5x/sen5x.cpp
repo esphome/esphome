@@ -290,23 +290,21 @@ void SEN5XComponent::check_device_status_(uint32_t status) {
     mask |= SEN5X_STATUS_GAS_ERROR | SEN5X_STATUS_RHT_ERROR;
   }
   const uint32_t faults = status & mask;
-  if (faults == this->device_faults_) {
-    return;  // logged already
-  }
+  const uint32_t raised = faults & ~this->device_faults_;  // only the faults that are new are logged
   this->device_faults_ = faults;
-  if (faults & SEN5X_STATUS_FAN_ERROR) {
+  if (raised & SEN5X_STATUS_FAN_ERROR) {
     ESP_LOGW(TAG, "Fan failure: the fan is blocked or broken");
   }
-  if (faults & SEN5X_STATUS_FAN_SPEED) {
+  if (raised & SEN5X_STATUS_FAN_SPEED) {
     ESP_LOGW(TAG, "Fan speed out of range");
   }
-  if (faults & SEN5X_STATUS_LASER_ERROR) {
+  if (raised & SEN5X_STATUS_LASER_ERROR) {
     ESP_LOGW(TAG, "Laser failure");
   }
-  if (faults & SEN5X_STATUS_GAS_ERROR) {
+  if (raised & SEN5X_STATUS_GAS_ERROR) {
     ESP_LOGW(TAG, "Gas sensor error");
   }
-  if (faults & SEN5X_STATUS_RHT_ERROR) {
+  if (raised & SEN5X_STATUS_RHT_ERROR) {
     ESP_LOGW(TAG, "RH/T sensor communication error");
   }
 }
