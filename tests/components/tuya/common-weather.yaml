@@ -1,0 +1,35 @@
+sensor:
+  - platform: template
+    id: weather_temperature
+    lambda: return 21.4f;
+  - platform: template
+    id: weather_wind_speed
+    lambda: return 2.7f;
+
+text_sensor:
+  - platform: template
+    id: weather_condition
+    lambda: return std::string("120");
+
+tuya:
+  weather:
+    update_interval: 30min
+    temperature: weather_temperature
+    wind_speed: weather_wind_speed
+    condition_code: weather_condition
+    forecast:
+      - day: 1
+        temperature_high: weather_temperature
+    on_weather_request:
+      - then:
+          - tuya.send_weather:
+              humidity: 55
+              wind_direction: "NE"
+              forecast:
+                - day: 1
+                  temperature_low: !lambda "return 3;"
+              on_error:
+                - logger.log: "weather values refused"
+          - logger.log:
+              format: "%u weather keys requested"
+              args: ["(unsigned) x.size()"]
