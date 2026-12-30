@@ -6,7 +6,6 @@
 #include "esphome/components/time/real_time_clock.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
-#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 #include "frame.h"
@@ -175,9 +174,9 @@ class Device final {
     return setting;
   }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
-  void publish_contact_(float rssi) {
+  void publish_contact_(float rssi, [[maybe_unused]] uint32_t now) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
-    this->status_check_.mark(millis());
+    this->status_check_.mark(now);
     if (this->contact_publisher_ != nullptr)
       this->contact_publisher_(rssi);
 #endif
@@ -308,7 +307,7 @@ class HomematicIP final : public Component {
 #ifdef USE_HOMEMATICIP_SETTINGS
   void finish_setting_step_(Device &device, bool accepted);
 #endif
-  void fail_exchange_();
+  void fail_exchange_(uint32_t now);
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);

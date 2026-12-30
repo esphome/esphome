@@ -523,7 +523,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     return;
   }
   device.counter_ = counter;
-  device.publish_contact_(rssi);
+  device.publish_contact_(rssi, now);
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -568,7 +568,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     device.retry_.mark(now);  // Meanwhile, the others get their turn
     this->exchange_.step = Step::STEP_ANSWER;
     this->exchange_.task = Task::TASK_COMMAND;  // Also if only the status after it showed this
-    this->fail_exchange_();
+    this->fail_exchange_(now);
   } else if (is_answer) {
     this->finish_exchange_(type == TYPE_STATUS || message[2] < ANSWER_ERROR);
   }
@@ -665,7 +665,7 @@ void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
 }
 #endif
 
-void HomematicIP::fail_exchange_() {
+void HomematicIP::fail_exchange_(uint32_t now) {
   Device &device = *this->exchange_.device;
   device.restart_setting_();  // It may have restarted
   // Without an answer or the time, the device asks again
@@ -695,7 +695,7 @@ void HomematicIP::fail_exchange_() {
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
   if (!has_received)
-    device.publish_contact_(NAN);
+    device.publish_contact_(NAN, now);
   this->report_failure_(
       device, has_received ? LOG_STR("it did not carry out a request") : LOG_STR("no reply, or the channel was busy"));
 }
@@ -767,7 +767,7 @@ void HomematicIP::continue_exchange_(uint32_t now) {
   } else {
     if (!is_answer_task(exchange.task))
       exchange.device->verified_ = false;  // It may have forgotten the counter
-    this->fail_exchange_();
+    this->fail_exchange_(now);
   }
 }
 
