@@ -14,13 +14,17 @@
  * These linker wraps keep the older queue active until its end is handled.
  *
  * The register and the data layout used here were checked in the disassembly of
- * libpp.a from SDK 2.2.1, all five 2.2.x builds and 3.0.5. Check them again
- * before allowing another SDK: a mismatch still builds.
+ * libpp.a from SDK 2.2.1, all five 2.2.x builds and 3.0.5.
  */
 
 #include "esphome/core/defines.h"
 
 #ifdef USE_ESP8266
+
+#if !defined(NONOSDK221) && !defined(NONOSDK22x_190313) && !defined(NONOSDK22x_190703) && \
+    !defined(NONOSDK22x_191024) && !defined(NONOSDK22x_191105) && !defined(NONOSDK22x_191122) && !defined(NONOSDK305)
+#error "Check the register and the data layout in this file against libpp.a of this SDK, then add it here"
+#endif
 
 #include "esphome/core/helpers.h"
 
@@ -42,7 +46,6 @@ static constexpr uint32_t TX_QUEUE_COUNT = 8;
 
 enum class TxQueueState : uint8_t {
   TX_QUEUE_STATE_WAITING = 1,  // for its turn, or for the answer to its RTS
-  TX_QUEUE_STATE_SENDING = 2,
 };
 
 // The library's own data. The library_data fields are not used here, they only put the others at the right place.
@@ -69,7 +72,7 @@ extern "C" {
 extern TxState tx_state asm("lmacConfMib-4");
 }
 
-// The queue whose RTS has no result yet, or TX_QUEUE_COUNT or higher
+// The queue whose RTS has no result yet, TX_QUEUE_COUNT: none
 static uint8_t open_rts_queue = TX_QUEUE_COUNT;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 #ifdef CLANG_TIDY  // clang does not know the register
@@ -84,15 +87,14 @@ static inline ESPHOME_ALWAYS_INLINE bool is_end_pending() { return (interrupt_st
 
 // Returns the older queue that the pending end belongs to (of its frame or its RTS), else new_queue.
 static uint32_t IRAM_ATTR get_queue_to_finish(uint32_t new_queue) {
-  if (!is_end_pending())
-    return new_queue;
-  uint32_t queue = open_rts_queue;
-  TxQueueState unfinished_state = TxQueueState::TX_QUEUE_STATE_WAITING;
-  if (tx_state.frame_on_air != nullptr) {
-    queue = tx_state.active_queue;
-    unfinished_state = TxQueueState::TX_QUEUE_STATE_SENDING;
+  if (is_end_pending()) {
+    if (tx_state.frame_on_air != nullptr)
+      return tx_state.active_queue;
+    if (open_rts_queue < TX_QUEUE_COUNT &&
+        tx_state.queues[open_rts_queue].state == TxQueueState::TX_QUEUE_STATE_WAITING)
+      return open_rts_queue;
   }
-  return queue < TX_QUEUE_COUNT && tx_state.queues[queue].state == unfinished_state ? queue : new_queue;
+  return new_queue;
 }
 
 // Called when new_queue has the result of its RTS. Returns the older queue if the result of its RTS is still open, else
