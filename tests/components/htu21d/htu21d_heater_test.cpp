@@ -72,7 +72,7 @@ class HTU21DHeaterTest : public ::testing::Test {
   }
 
   // update() reads temperature after 85 ms and humidity and the heater 50 ms later.
-  void run_update() {
+  void run_update_() {
     this->htu_.update();
     delay(90);  // NOLINT
     App.scheduler.call(millis());
@@ -94,7 +94,7 @@ class HTU21DHeaterTest : public ::testing::Test {
 TEST_F(HTU21DHeaterTest, Sht21ReadsHeaterFromUserRegister) {
   this->htu_.set_sensor_model(HTU21D_SENSOR_MODEL_SHT21);
   this->bus_.user_register = 0x06;  // heater on
-  this->run_update();
+  this->run_update_();
   EXPECT_FALSE(this->bus_.sent(CMD_READ_HEATER_REGISTER));
   EXPECT_TRUE(this->bus_.sent(CMD_READ_USER_REGISTER));
   EXPECT_FLOAT_EQ(this->heater_.state, 1.0f);
@@ -104,7 +104,7 @@ TEST_F(HTU21DHeaterTest, Sht21ReadsHeaterFromUserRegister) {
 
 TEST_F(HTU21DHeaterTest, Sht21HeaterOff) {
   this->htu_.set_sensor_model(HTU21D_SENSOR_MODEL_SHT21);
-  this->run_update();
+  this->run_update_();
   EXPECT_FALSE(this->bus_.sent(CMD_READ_HEATER_REGISTER));
   EXPECT_FLOAT_EQ(this->heater_.state, 0.0f);
   EXPECT_FALSE(this->htu_.status_has_warning());
@@ -113,7 +113,7 @@ TEST_F(HTU21DHeaterTest, Sht21HeaterOff) {
 TEST_F(HTU21DHeaterTest, Htu21dReadsHeaterFromUserRegister) {
   this->htu_.set_sensor_model(HTU21D_SENSOR_MODEL_HTU21D);
   this->bus_.user_register = 0x06;
-  this->run_update();
+  this->run_update_();
   EXPECT_FALSE(this->bus_.sent(CMD_READ_HEATER_REGISTER));
   EXPECT_FLOAT_EQ(this->heater_.state, 1.0f);
   EXPECT_FALSE(this->htu_.status_has_warning());
@@ -123,7 +123,7 @@ TEST_F(HTU21DHeaterTest, Si7021ReadsHeaterLevel) {
   this->htu_.set_sensor_model(HTU21D_SENSOR_MODEL_SI7021);
   this->bus_.has_heater_register = true;
   this->bus_.heater_register = 0x05;
-  this->run_update();
+  this->run_update_();
   EXPECT_TRUE(this->bus_.sent(CMD_READ_HEATER_REGISTER));
   EXPECT_FLOAT_EQ(this->heater_.state, 5.0f);
   EXPECT_NEAR(this->temperature_.state, 23.43f, 0.01f);
