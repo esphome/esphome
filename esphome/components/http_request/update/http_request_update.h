@@ -26,7 +26,11 @@ struct TaskResult {
   const char *source_url{nullptr};  // the URL this check reads, fixed before it starts
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
-  bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
+#ifdef USE_OTA_DELTA
+  std::string delta_url;
+  std::string delta_md5;
+#endif
+  bool owns_source_url{false};  // the check holds the buffer until it ends, see begin_check_()
 #ifndef USE_UPDATE_CLIENT_CHECK
   bool keep_summary{false};  // decided on the main loop by summary_needed()
 #endif
@@ -71,6 +75,9 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   OtaHttpRequestComponent *ota_parent_;
 
   static void update_task(void *params);
+#ifdef USE_OTA_DELTA
+  uint8_t running_sha256_[32];  // Read on the update task at the first delta check
+#endif
 #ifdef USE_ESP32
   TaskResult *task_result_{nullptr};  // set while a check runs on the update task
 #endif
@@ -145,6 +152,9 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #endif
 
   bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
+#ifdef USE_OTA_DELTA
+  bool running_sha256_read_{false};  // running_sha256_ holds the hash
+#endif
 #ifdef USE_UPDATE_CLIENT_CHECK
   // The pending check and how far it got; the flags are meaningful only while it is not idle
   ClientCheck client_check_ : 2 {ClientCheck::CLIENT_CHECK_IDLE};
