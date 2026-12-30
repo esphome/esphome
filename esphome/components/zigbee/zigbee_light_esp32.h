@@ -2,9 +2,7 @@
 
 #include "esphome/core/defines.h"
 
-#ifdef USE_ESP32
-#ifdef USE_ZIGBEE
-#ifdef USE_LIGHT
+#if defined(USE_ESP32) && defined(USE_ZIGBEE) && defined(USE_LIGHT)
 
 #include "zigbee_entity_base_esp32.h"
 #include "esphome/components/light/light_state.h"
@@ -73,6 +71,4 @@ class ZigbeeLight final : public ZigbeeEntityBase,
 
 }  // namespace esphome::zigbee
 
-#endif
-#endif
 #endif

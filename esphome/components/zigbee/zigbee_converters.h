@@ -1,10 +1,7 @@
 #pragma once
 
 #include "esphome/core/defines.h"
-#ifdef USE_ZIGBEE
-#ifdef USE_LIGHT
-
-#ifdef USE_LIGHT_BRIGHTNESS
+#if defined(USE_ZIGBEE) && defined(USE_LIGHT_BRIGHTNESS)
 
 #include "esphome/components/light/color_mode.h"
 
@@ -41,6 +38,5 @@ void rgb_to_xy(float red, float green, float blue, uint16_t &x, uint16_t &y);
 // CIE xy as 16-bit values while ESPHome expects normalized RGB channels. False when y is 0.
 bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &blue);
 }  // namespace esphome::zigbee
-#endif
 #endif
 #endif

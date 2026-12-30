@@ -1,8 +1,5 @@
 #include "zigbee_converters.h"
-#ifdef USE_ZIGBEE
-#ifdef USE_LIGHT
-
-#ifdef USE_LIGHT_BRIGHTNESS
+#if defined(USE_ZIGBEE) && defined(USE_LIGHT_BRIGHTNESS)
 
 #include <algorithm>
 #include <cmath>
@@ -110,6 +107,5 @@ bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &bl
 }
 
 }  // namespace esphome::zigbee
-#endif
 #endif
 #endif
