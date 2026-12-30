@@ -19,11 +19,11 @@ enum ZigbeeReportT {
   ZIGBEE_REPORT_FORCE,
 };
 
-class ZigbeeEntityBase : public Component, public ZigbeeReportInterface {
+class ZigbeeEntityBase : public Component {
  public:
   void loop() override;
   void set_report(ZigbeeReportT report);
-  void report() override;
+  void report();
 
   bool report_enabled = false;
 
@@ -34,6 +34,8 @@ class ZigbeeEntityBase : public Component, public ZigbeeReportInterface {
   /// Handle pending reports and clear report_requested_ when complete; leave it set to retry.
   /// Acquire/release the Zigbee lock only when has_lock is false; otherwise the caller owns it.
   virtual void report_internal(bool has_lock) = 0;
+  /// Report one attribute of this endpoint to the coordinator; the caller holds the Zigbee lock.
+  void send_report_(uint16_t cluster_id, uint16_t attr_id);
   /// Run subclass work; return true to allow loop disabling, or false to keep the loop enabled.
   virtual bool loop_internal() { return true; }
   ZigbeeComponent *zb_;

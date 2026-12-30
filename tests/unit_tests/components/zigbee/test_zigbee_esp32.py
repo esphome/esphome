@@ -1,6 +1,5 @@
 """Tests for the ESP32 Zigbee code generation helpers."""
 
-import asyncio
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -14,9 +13,7 @@ from esphome.components.zigbee.const import (
     CONF_CLUSTER_ID,
     CONF_CLUSTERS,
     CONF_REPORT,
-    KEY_ZIGBEE,
 )
-from esphome.components.zigbee.const_esp32 import KEY_ZIGBEE_EP
 from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_clusters_to_first_ep,
     add_ep,
@@ -24,14 +21,15 @@ from esphome.components.zigbee.zigbee_ep_esp32 import (
 )
 from esphome.components.zigbee.zigbee_esp32 import (
     ESP32_ENDPOINT_SCHEMA,
-    _add_zigbee_defines,
     _initial_value,
+    add_zigbee_defines,
     register_report,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_NUMBER, CONF_TYPE, CONF_VALUE
 from esphome.core import CORE
 from esphome.cpp_generator import safe_exp
+from esphome.cpp_helpers import get_slot_count
 
 
 def test_add_zigbee_defines() -> None:
@@ -50,11 +48,8 @@ def test_add_zigbee_defines() -> None:
         },
     }
 
-    with (
-        patch.object(CORE, "data", {KEY_ZIGBEE: {KEY_ZIGBEE_EP: ep_dict}}),
-        patch("esphome.components.zigbee.zigbee_esp32.cg.add_define") as add_define,
-    ):
-        asyncio.run(_add_zigbee_defines())
+    with patch("esphome.components.zigbee.zigbee_esp32.cg.add_define") as add_define:
+        add_zigbee_defines(ep_dict)
 
     assert {call.args[0] for call in add_define.call_args_list} == {
         "USE_ZB_DEVICE_DOOR_LOCK",
@@ -62,28 +57,17 @@ def test_add_zigbee_defines() -> None:
     }
 
 
-def test_add_zigbee_report_define_uses_report_count() -> None:
+def test_register_report_counts_reporting_entities() -> None:
     with (
-        patch.object(CORE, "data", {KEY_ZIGBEE: {}}),
+        patch.object(CORE, "data", {}),
         patch("esphome.components.zigbee.zigbee_esp32.cg.add") as add,
-        patch("esphome.components.zigbee.zigbee_esp32.cg.add_define") as add_define,
     ):
-        for _ in range(3):
-            register_report({CONF_REPORT: "attribute"}, Mock())
-        asyncio.run(_add_zigbee_defines())
+        for report in ("enable", "force", "default", "coordinator", "enable"):
+            register_report({CONF_REPORT: report}, Mock())
+        register_report({}, Mock())
 
-    add_define.assert_called_once_with("ZIGBEE_MAX_REPORTS", 3)
+        assert get_slot_count("ZIGBEE_MAX_REPORTS") == 3
     assert add.call_count == 3
-
-
-def test_add_zigbee_report_define_is_not_emitted_without_reports() -> None:
-    with (
-        patch.object(CORE, "data", {KEY_ZIGBEE: {}}),
-        patch("esphome.components.zigbee.zigbee_esp32.cg.add_define") as add_define,
-    ):
-        asyncio.run(_add_zigbee_defines())
-
-    add_define.assert_not_called()
 
 
 def test_numeric_standard_cluster_id_normalizes_before_endpoint_merge() -> None:

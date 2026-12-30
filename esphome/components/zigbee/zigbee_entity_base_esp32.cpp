@@ -9,16 +9,13 @@ namespace esphome::zigbee {
 ESPHOME_LOG_TAG(TAG, "zigbee.entity_base");
 
 void ZigbeeEntityBase::set_report(ZigbeeReportT report) {
-  if (report == ZigbeeReportT::ZIGBEE_REPORT_DEFAULT || report == ZigbeeReportT::ZIGBEE_REPORT_COORDINATOR) {
-    return;
-  }
   if (report == ZigbeeReportT::ZIGBEE_REPORT_FORCE) {
     this->force_report_ = true;
   }
   if (this->report_enabled) {
     return;
   }
-#if ZIGBEE_MAX_REPORTS
+#ifdef ZIGBEE_MAX_REPORTS
   this->zb_->add_report_entity(this);
 #endif
   this->report_enabled = true;
@@ -35,6 +32,20 @@ void ZigbeeEntityBase::report() {
   }
   this->report_requested_ = true;
   this->enable_loop();
+}
+
+void ZigbeeEntityBase::send_report_(uint16_t cluster_id, uint16_t attr_id) {
+  ezb_zcl_report_attr_cmd_t cmd = {};
+  cmd.cmd_ctrl.fc.direction = EZB_ZCL_CMD_DIRECTION_TO_CLI;
+  cmd.cmd_ctrl.fc.dis_default_rsp = 1;
+  cmd.cmd_ctrl.fc.manuf_specific = 0;
+  cmd.cmd_ctrl.dst_addr.addr_mode = EZB_ADDR_MODE_SHORT;
+  cmd.cmd_ctrl.dst_addr.u.short_addr = 0x0000;
+  cmd.cmd_ctrl.dst_ep = 1;
+  cmd.cmd_ctrl.src_ep = this->endpoint_id_;
+  cmd.cmd_ctrl.cluster_id = cluster_id;
+  cmd.payload.attr_id = attr_id;
+  ezb_zcl_report_attr_cmd_req(&cmd);
 }
 
 void ZigbeeEntityBase::loop() {

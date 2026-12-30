@@ -15,7 +15,7 @@
 
 namespace esphome::zigbee {
 
-class ZigbeeAttributeBase : public ZigbeeEntityBase {
+class ZigbeeAttributeBase : public ZigbeeEntityBase, public ZigbeeAttributeInterface {
  public:
   ZigbeeAttributeBase(ZigbeeComponent *parent, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id,
                       uint8_t attr_type, uint8_t max_size = 0)
@@ -26,9 +26,9 @@ class ZigbeeAttributeBase : public ZigbeeEntityBase {
         attr_type_(attr_type),
         max_size_(max_size) {}
 
-  template<typename T> void add_attr(uint8_t attr_access, T value, ZigbeeAttributeInterface *zb_attr);
+  template<typename T> void add_attr(uint8_t attr_access, T value);
   /// Add the attribute with the value kept in caller-owned storage.
-  template<typename T> void add_attr(uint8_t attr_access, T value, T *storage, ZigbeeAttributeInterface *zb_attr);
+  template<typename T> void add_attr(uint8_t attr_access, T value, T *storage);
   template<typename T> void set_attr(const T &value);
   uint8_t attr_type() { return attr_type_; }
 
@@ -45,18 +45,16 @@ class ZigbeeAttributeBase : public ZigbeeEntityBase {
   template<typename T> T invalid_value_();
 };
 
-template<typename T>
-void ZigbeeAttributeBase::add_attr(uint8_t attr_access, T value, ZigbeeAttributeInterface *zb_attr) {
+template<typename T> void ZigbeeAttributeBase::add_attr(uint8_t attr_access, T value) {
   // Attribute type does never change and add_attr is only called once during startup, so this is safe.
   // For now we need to support only simple numeric/bool types for (binary) sensors.
   // For strings and arrays we would need to allocate a buffer of the maximum size.
-  this->add_attr(attr_access, std::move(value), new T, zb_attr);
+  this->add_attr(attr_access, std::move(value), new T);
 }
 
-template<typename T>
-void ZigbeeAttributeBase::add_attr(uint8_t attr_access, T value, T *storage, ZigbeeAttributeInterface *zb_attr) {
+template<typename T> void ZigbeeAttributeBase::add_attr(uint8_t attr_access, T value, T *storage) {
   this->value_p_ = storage;
-  this->zb_->add_attr(zb_attr, this->endpoint_id_, this->cluster_id_, this->role_, this->attr_id_, this->max_size_,
+  this->zb_->add_attr(this, this->endpoint_id_, this->cluster_id_, this->role_, this->attr_id_, this->max_size_,
                       this->attr_type_, attr_access, std::move(value));
 }
 

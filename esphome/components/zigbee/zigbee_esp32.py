@@ -93,7 +93,6 @@ from .const_esp32 import (
     DEVICE_TYPES_WITH_HELPER_CASES,
     KEY_ZIGBEE_ATTRIBUTES,
     KEY_ZIGBEE_EP,
-    KEY_ZIGBEE_REPORTS,
 )
 from .zigbee_ep_esp32 import (
     ANALOG_INPUT_EP,
@@ -578,10 +577,7 @@ async def _zigbee_add_sdkconfigs(config: ConfigType) -> None:
         add_idf_sdkconfig_option("CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE", 4096)
 
 
-@coroutine_with_priority(CoroPriority.FINAL)
-async def _add_zigbee_defines() -> None:
-    zb_data = CORE.data.get(KEY_ZIGBEE, {})
-    ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
+def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
     for ep in ep_dict.values():
         if (device_type := ep.get(CONF_DEVICE_TYPE)) in DEVICE_TYPES_WITH_HELPER_CASES:
             cg.add_define(f"USE_ZB_DEVICE_{device_type}")
@@ -593,8 +589,9 @@ async def _add_zigbee_defines() -> None:
                 "IDENTIFY",
             ):
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
-    if reports := zb_data.get(KEY_ZIGBEE_REPORTS):
-        cg.add_define("ZIGBEE_MAX_REPORTS", reports)
+
+
+_request_report_slot = cg.slot_counter("ZIGBEE_MAX_REPORTS")
 
 
 def register_report(config: ConfigType, var: cg.Pvariable) -> None:
@@ -603,8 +600,7 @@ def register_report(config: ConfigType, var: cg.Pvariable) -> None:
         "coordinator",
     ):
         cg.add(var.set_report(report))
-        zb_data = CORE.data.setdefault(KEY_ZIGBEE, {})
-        zb_data[KEY_ZIGBEE_REPORTS] = zb_data.get(KEY_ZIGBEE_REPORTS, 0) + 1
+        _request_report_slot()
 
 
 def _initial_value(attr: ConfigType) -> Any:
@@ -675,8 +671,6 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
 
     # add sdkconfigs later so they can overwrite esp32 defaults
     CORE.add_job(_zigbee_add_sdkconfigs, config)
-    # add defines after everything is registered
-    CORE.add_job(_add_zigbee_defines)
 
     # add partitions for zigbee
     add_partition("zb_fct", "data", "fat", 0x1000)  # 4KB, minimum size
@@ -684,6 +678,7 @@ async def esp32_to_code(config: ConfigType) -> "MockObj":
     # create endpoints
     zb_data = CORE.data.get(KEY_ZIGBEE, {})
     ep_dict: dict[int, dict] = zb_data.get(KEY_ZIGBEE_EP, {})
+    add_zigbee_defines(ep_dict)
 
     # setup zigbee components
     var = await cg.new_component(config)

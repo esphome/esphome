@@ -62,9 +62,9 @@ void ZigbeeComponent::factory_reset() {
 }
 
 void ZigbeeComponent::report() {
-#if ZIGBEE_MAX_REPORTS
-  for (const auto &attribute : this->report_list_) {
-    attribute->report();
+#ifdef ZIGBEE_MAX_REPORTS
+  for (auto *entity : this->report_list_) {
+    entity->report();
   }
 #endif
 }

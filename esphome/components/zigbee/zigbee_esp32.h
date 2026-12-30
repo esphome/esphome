@@ -37,10 +37,7 @@ class ZigbeeAttributeInterface {
   virtual void on_value(ezb_zcl_attribute_t attribute) = 0;
 };
 
-class ZigbeeReportInterface {
- public:
-  virtual void report() = 0;
-};
+class ZigbeeEntityBase;
 
 template<typename T, typename Owner> class ZigbeeOnValueForwarder final : public ZigbeeAttributeInterface {
  public:
@@ -76,9 +73,15 @@ class ZigbeeComponent final : public Component {
   void add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role);
   void create_default_cluster(uint8_t endpoint_id, uint16_t device_id);
   void update_device_id(uint8_t endpoint_id, uint16_t device_id);
+  /// Copy a server attribute's value into value; false when the attribute does not exist. Needs the Zigbee lock.
+  template<typename T> static bool read_attr(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, T &value) {
+    ezb_zcl_attr_desc_t desc =
+        ezb_zcl_get_attr_desc(endpoint_id, cluster_id, EZB_ZCL_CLUSTER_SERVER, attr_id, EZB_ZCL_STD_MANUF_CODE);
+    return desc != nullptr && ezb_zcl_attr_desc_get_value(desc, &value) == EZB_ERR_NONE;
+  }
   bool register_device();
-#if ZIGBEE_MAX_REPORTS
-  void add_report_entity(ZigbeeReportInterface *e) { this->report_list_.push_back(e); }
+#ifdef ZIGBEE_MAX_REPORTS
+  void add_report_entity(ZigbeeEntityBase *e) { this->report_list_.push_back(e); }
 #endif
 
   template<typename T>
@@ -136,8 +139,8 @@ class ZigbeeComponent final : public Component {
   // automations
   // key tuple could be replaced by single 64 (48) bit int with bit fields for endpoint, cluster, role and attr_id
   std::map<std::tuple<uint8_t, uint16_t, uint8_t, uint16_t>, ZigbeeAttributeInterface *> attributes_;
-#if ZIGBEE_MAX_REPORTS
-  StaticVector<ZigbeeReportInterface *, ZIGBEE_MAX_REPORTS> report_list_;
+#ifdef ZIGBEE_MAX_REPORTS
+  StaticVector<ZigbeeEntityBase *, ZIGBEE_MAX_REPORTS> report_list_;
 #endif
   ezb_af_device_desc_t dev_desc_ = ezb_af_create_device_desc();
   CallbackManager<void(bool)> join_cb_{};
