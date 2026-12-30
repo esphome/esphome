@@ -1,0 +1,28 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+wifi:
+  ssid: x
+  password: password1
+
+api:
+
+uart:
+  - id: uart_bus
+    rx_pin: GPIO16
+    tx_pin: GPIO17
+    baud_rate: 115200
+
+serial_proxy:
+  - id: ezsp_serial
+    name: Zigbee
+    port_type: TTL
+    uart_id: uart_bus
+
+ezsp_proxy_tap:
+  serial_proxy_id: ezsp_serial
