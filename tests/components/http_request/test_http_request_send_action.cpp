@@ -38,7 +38,10 @@ class FakeContainer : public HttpContainer {
     return static_cast<int>(len);
   }
   void end() override { this->ends++; }
+  // Like ESP-IDF, which is done with a chunked body before anyone has read it
+  bool is_read_complete() const override { return this->received || HttpContainer::is_read_complete(); }
 
+  bool received{false};
   int pending_polls{0};
   // Time each poll() blocks, like the first connect on ESP-IDF
   uint32_t poll_delay_ms{0};
@@ -467,6 +470,20 @@ TEST_F(HttpRequestSendActionTest, UnknownLengthUsesTheWholeBuffer) {
   container.set_chunked(false);
   this->run_until_idle_();
   EXPECT_EQ(this->body_, std::string(300, 'e'));
+}
+
+TEST_F(HttpRequestSendActionTest, ReceivedButUnreadBodyIsKept) {
+  this->capture_response_();
+  this->http_.pending_polls = 0;
+  this->http_.response_body = std::string(300, 'f');
+  this->trigger_.trigger();
+  auto &container = *this->http_.containers[0];
+  container.content_length = 0;
+  container.set_chunked(true);
+  container.received = true;
+  this->run_until_idle_();
+  EXPECT_EQ(this->responses_, 1);
+  EXPECT_EQ(this->body_, std::string(300, 'f'));
 }
 
 TEST_F(HttpRequestSendActionTest, StalledBodyEndsAtTheTimeout) {
