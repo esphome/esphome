@@ -370,12 +370,20 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
         break;
       }
       switch (value[0]) {
-        case 0: this->fan_mode = climate::CLIMATE_FAN_AUTO; break;
-        case 1: this->fan_mode = climate::CLIMATE_FAN_LOW; break;
+        case 0:
+          this->fan_mode = climate::CLIMATE_FAN_AUTO;
+          break;
+        case 1:
+          this->fan_mode = climate::CLIMATE_FAN_LOW;
+          break;
         case 2:
         case 3:
-        case 4: this->fan_mode = climate::CLIMATE_FAN_MEDIUM; break;
-        case 5: this->fan_mode = climate::CLIMATE_FAN_HIGH; break;
+        case 4:
+          this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
+          break;
+        case 5:
+          this->fan_mode = climate::CLIMATE_FAN_HIGH;
+          break;
         default:
           break;
       }
@@ -390,10 +398,18 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
       }
       if (auto value = find_arg(msg, VENTILATION_ARG_FAN); value.size() == 1) {
         switch (value[0]) {
-          case 0: this->fan_mode = climate::CLIMATE_FAN_AUTO; break;
-          case 1: this->fan_mode = climate::CLIMATE_FAN_LOW; break;
-          case 3: this->fan_mode = climate::CLIMATE_FAN_MEDIUM; break;
-          case 5: this->fan_mode = climate::CLIMATE_FAN_HIGH; break;
+          case 0:
+            this->fan_mode = climate::CLIMATE_FAN_AUTO;
+            break;
+          case 1:
+            this->fan_mode = climate::CLIMATE_FAN_LOW;
+            break;
+          case 3:
+            this->fan_mode = climate::CLIMATE_FAN_MEDIUM;
+            break;
+          case 5:
+            this->fan_mode = climate::CLIMATE_FAN_HIGH;
+            break;
           default:
             ESP_LOGW(TAG, "[%s] Unmapped ventilation fan speed: %u", this->parent_->address_str(), value[0]);
             break;
