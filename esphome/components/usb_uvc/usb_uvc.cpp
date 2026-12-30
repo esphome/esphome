@@ -78,9 +78,10 @@ void UVCCamera::log_stats_() {
   const uint32_t frames = this->frames_published_ - this->stats_frames_;
   ESP_LOGV(TAG,
            "Last %" PRIu32 " s: %" PRIu32 " frames, average %" PRIu32 " bytes; since boot %" PRIu32
-           " transfer errors, %" PRIu32 " overflows, %" PRIu32 " underflows",
+           " transfer errors, %" PRIu32 " incomplete JPEG frames, %" PRIu32 " overflows, %" PRIu32 " underflows",
            STATS_INTERVAL_MS / 1000, frames, frames != 0 ? (this->bytes_published_ - this->stats_bytes_) / frames : 0,
-           this->transfer_errors_.load(), this->overflows_.load(), this->underflows_.load());
+           this->transfer_errors_.load(), this->rejected_frames_.load(), this->overflows_.load(),
+           this->underflows_.load());
   this->stats_frames_ = this->frames_published_;
   this->stats_bytes_ = this->bytes_published_;
 }
@@ -138,8 +139,12 @@ void UVCCamera::stream_event_cb(const uvc_host_stream_event_data_t *event, void 
 // Driver task: keep a frame only when the main loop asked for one; the others go straight back to the driver
 bool UVCCamera::frame_cb(const uvc_host_frame_t *frame, void *ctx) {
   auto *self = static_cast<UVCCamera *>(ctx);
-  if (self->frame_wanted_.load() == 0 || !is_complete_jpeg(frame->data, frame->data_len))
+  if (self->frame_wanted_.load() == 0)
     return true;
+  if (!is_complete_jpeg(frame->data, frame->data_len)) {
+    self->rejected_frames_++;
+    return true;
+  }
   // Fails while the main loop still has a frame, or once the stream is closing
   uvc_host_frame_t *empty = nullptr;
   if (!self->held_frame_.compare_exchange_strong(empty, const_cast<uvc_host_frame_t *>(frame)))
@@ -347,8 +352,8 @@ void UVCCamera::loop() {
     if (!this->status_has_warning()) {
       ESP_LOGW(TAG,
                "No frame from the camera for %" PRIu32 " s, restarting the stream; %" PRIu32
-               " transfer errors since boot",
-               STALL_TIMEOUT_MS / 1000, this->transfer_errors_.load());
+               " transfer errors and %" PRIu32 " incomplete JPEG frames since boot",
+               STALL_TIMEOUT_MS / 1000, this->transfer_errors_.load(), this->rejected_frames_.load());
       this->status_set_warning();
     }
     // The main loop holds no frame while one is asked for; the warning stays until a frame arrives

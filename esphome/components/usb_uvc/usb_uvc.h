@@ -110,6 +110,8 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   /// From max_framerate; 0 is no limit
   uint32_t min_frame_interval_ms_{0};
   std::atomic<uint32_t> transfer_errors_{0};
+  /// Frames asked for that failed the JPEG check
+  std::atomic<uint32_t> rejected_frames_{0};
   /// One bit for each camera (address and index in the device) that arrived and was not tried yet
   std::array<std::atomic<uint32_t>, MAX_ADDRESSES / ADDRESSES_PER_WORD> connected_cameras_{};
   /// Why the last attempt to open the stream failed, for the main loop to log
