@@ -26,7 +26,7 @@ enum class StaJoin : uint8_t { STA_JOIN_NONE, STA_JOIN_LEAVING, STA_JOIN_DONE };
 // About 1.4 s was seen when the old AP was gone
 static constexpr uint32_t LEAVE_TIMEOUT_MS = 5000;
 // After a leave during a scan the radio still takes an early join for a roam of the old link, which then fails. On a
-// Pico 2 W 100 ms was too short in 2 of 8 tries, 500 ms in none.
+// Pico W 100 ms was too short in 2 of 8 tries, 500 ms in none.
 static constexpr uint32_t JOIN_DELAY_MS = 500;
 // All three are also written in the driver's context.
 static volatile StaJoin s_sta_join{};       // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
