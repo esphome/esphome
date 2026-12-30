@@ -272,8 +272,6 @@ class ESP32BLETracker final : public Component,
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   /// Pause the scan at the end of a scan part, and end the pause on time.
   void loop_scan_pause_();
-  /// End the pause; a new scan part begins.
-  void end_pause_();
   /// Pause unless a client is busy.
   void try_pause_scan_(uint32_t now);
   /// Follow the Wi-Fi send backlog into and out of congested_.

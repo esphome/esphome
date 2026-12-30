@@ -19,24 +19,38 @@ from esphome.core import CORE
 from ..types import SetCoreConfigCallable
 
 _WIFI = "wifi:\n  ssid: test\n  password: test12345\n"
+_HOSTED = (
+    "\nesp32_hosted:\n  variant: ESP32C6\n  reset_pin: GPIO54\n  cmd_pin: GPIO19\n  clk_pin: GPIO18\n"
+    "  d0_pin: GPIO14\n  d1_pin: GPIO15\n  d2_pin: GPIO16\n  d3_pin: GPIO17\n"
+)
 
 
 @pytest.fixture
 def generate_tracker(
     generate_main: Callable[[str | Path], str], tmp_path: Path
-) -> Callable[[str, str], dict[str, str]]:
+) -> Callable[..., dict[str, str]]:
     """Generate an ESP-IDF build with the given network and tracker blocks; return its defines."""
 
-    def generate(network: str, tracker: str) -> dict[str, str]:
+    def generate(network: str, tracker: str, variant: str = "esp32") -> dict[str, str]:
         config = tmp_path / "test.yaml"
         config.write_text(
-            "esphome:\n  name: test\n\nesp32:\n  variant: esp32\n  framework:\n    type: esp-idf\n\n"
+            f"esphome:\n  name: test\n\nesp32:\n  variant: {variant}\n  framework:\n    type: esp-idf\n\n"
             f"{network}\nesp32_ble_tracker: {tracker}\n"
         )
         generate_main(config)
         return {define.name: str(define.value) for define in CORE.defines}
 
     return generate
+
+
+def test_scan_pause_off_with_hosted_wifi(
+    generate_tracker: Callable[..., dict[str, str]],
+) -> None:
+    """A hosted Wi-Fi coprocessor has no send-done callback, so the pause stays out."""
+    defines = generate_tracker(_WIFI + _HOSTED, "{}", variant="esp32p4")
+    assert not any(
+        "SCAN_PAUSE" in name or name == "USE_WIFI_TX_BACKLOG" for name in defines
+    )
 
 
 @pytest.mark.parametrize(
@@ -58,7 +72,7 @@ def generate_tracker(
     ],
 )
 def test_scan_pause_defines(
-    generate_tracker: Callable[[str, str], dict[str, str]],
+    generate_tracker: Callable[..., dict[str, str]],
     network: str,
     tracker: str,
     expected: tuple[str, str] | None,

@@ -286,8 +286,10 @@ void ESP32BLETracker::end_same_period_restart_() {
   const bool held_back = this->same_period_restart_ && this->scanner_state_ == ScannerState::IDLE;
   this->same_period_restart_ = false;
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  if (this->paused_)
-    this->end_pause_();
+  if (this->paused_) {
+    this->paused_ = false;
+    this->pause_phase_end_ = App.get_loop_component_start_time();  // cut short: the resumed scan gets a full part
+  }
 #endif
   if (held_back) {
     // As in a normal stop, so a start_scan in on_scan_end waits for IDLE; set directly, nothing is reported
@@ -316,12 +318,6 @@ static uint32_t vary_scan_pause_time(uint32_t ms) { return ms - ms * 3 / 10 + ra
 static constexpr uint32_t CONGESTED_TX_BACKLOG = 12;
 static constexpr uint32_t CONGESTED_AFTER_MS = 1000;
 static constexpr uint32_t CONGESTED_HOLD_MS = 30000;
-
-void ESP32BLETracker::end_pause_() {
-  this->paused_ = false;
-  this->pause_phase_end_ =
-      App.get_loop_component_start_time() + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
-}
 
 void ESP32BLETracker::update_congested_(uint32_t now) {
   // A dropped link sends nothing; the 1 s starts over once it is back
@@ -356,7 +352,7 @@ void ESP32BLETracker::loop_scan_pause_() {
   if (this->congested_ && this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
     this->try_pause_scan_(now);
   } else if (this->paused_) {
-    this->end_pause_();
+    this->paused_ = false;
     this->state_version_++;  // loop() restarts the scan
   }
 }
@@ -401,12 +397,10 @@ void ESP32BLETracker::start_scan_(bool first) {
   if (!first)
     this->notify_scan_end_();
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  // An explicit start begins a scan part; a restart keeps the one running
-  if (first) {
+  // A restart keeps the scan part running; a start, or a restart after it ran out (a pause, a connect), begins one.
+  // Replacing an old end also keeps the signed compare from wrapping after 24.8 days.
+  if (first || static_cast<int32_t>(now - this->pause_phase_end_) >= 0)
     this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
-  } else if (static_cast<int32_t>(now - this->pause_phase_end_) > 0) {
-    this->pause_phase_end_ = now;  // overdue: clamp to now so the signed compare cannot wrap after 24.8 days
-  }
 #endif
 #ifdef USE_ESP32_BLE_DEVICE
   this->discovered_log_.clear();
