@@ -4,6 +4,7 @@ wifi:
 
 udp:
   - id: my_udp
+    max_packet_size: 1472
     listen_address: 239.0.60.53
     addresses:
       - "239.0.60.53"
