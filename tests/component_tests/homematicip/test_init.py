@@ -214,6 +214,7 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
 
 _RELAY = "needs a relay, but '{}' is a {}"
 _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
+_VALVES_NOT_RELAY = _RELAY.format(VALVES, "valve actuator")
 
 
 @pytest.mark.parametrize(
@@ -238,9 +239,9 @@ _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
             THERMOSTAT,
             _RELAY.format(THERMOSTAT, "thermostat"),
         ),
-        (light, {}, VALVES, _RELAY.format(VALVES, "valve actuator")),
-        (switch, {"type": "relay"}, VALVES, _RELAY.format(VALVES, "valve actuator")),
-        (sensor, {"power": {}}, VALVES, _RELAY.format(VALVES, "valve actuator")),
+        (light, {}, VALVES, _VALVES_NOT_RELAY),
+        (switch, {"type": "relay"}, VALVES, _VALVES_NOT_RELAY),
+        (sensor, {"power": {}}, VALVES, _VALVES_NOT_RELAY),
         (sensor, {"energy": {}}, THERMOSTAT, _RELAY.format(THERMOSTAT, "thermostat")),
         (cover, {}, VALVES, f"needs a shutter, but '{VALVES}' is a valve actuator"),
         (climate, {}, VALVES, _THERMOSTAT.format(VALVES, "valve actuator")),

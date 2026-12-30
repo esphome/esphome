@@ -38,7 +38,7 @@ struct FakeValves : public FakeDevice {
     this->close_at.at(index).reset();
     if (command.size() > 3) {
       EXPECT_EQ(command.size(), 7u);
-      this->close_at[index] = this->radio.now + decode_duration(command[5] << 8 | command[6]);
+      this->close_at[index] = this->radio.now + decode_duration(encode_uint16(command[5], command[6]));
     }
     return {};
   }
