@@ -544,9 +544,8 @@ class APIConnection final : public APIServerConnectionBase {
 
   // Helper function to schedule a deferred message with known message type
   // False when the batch could not grow; the client is then marked for removal
-  bool __attribute__((always_inline)) schedule_message_(EntityBase *entity, uint16_t message_type,
-                                                        uint8_t estimated_size,
-                                                        uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED) {
+  bool schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+                         uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED) {
     this->start_batch_timer_if_empty_();
     if (!this->deferred_batch_.add_item(entity, message_type, estimated_size, aux_data_index)) [[unlikely]] {
       this->fatal_out_of_memory_();

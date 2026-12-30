@@ -32,7 +32,7 @@ struct DeferredBatch {
   DeferredBatch &operator=(const DeferredBatch &) = delete;
 
   // O(n) scan but optimized for RAM over performance
-  bool contains(EntityBase *entity, uint16_t message_type) const {
+  bool __attribute__((always_inline)) contains(EntityBase *entity, uint16_t message_type) const {
     for (const auto &item : *this) {
       if (item.entity == entity && item.message_type == message_type)
         return true;
@@ -41,8 +41,9 @@ struct DeferredBatch {
   }
 
   // Add item to the batch (with deduplication). False when the batch could not grow; the caller drops the connection.
-  bool add_item(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
-                uint8_t aux_data_index = AUX_DATA_UNUSED) {
+  // always_inline: the dedup loop stays in schedule_message_'s body, as with std::vector (GCC -Os outlined it)
+  bool __attribute__((always_inline)) add_item(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+                                               uint8_t aux_data_index = AUX_DATA_UNUSED) {
     // Skip deduplication for events - they are edge-triggered, every occurrence matters
 #ifdef USE_EVENT
     if (message_type != EventResponse::MESSAGE_TYPE)
