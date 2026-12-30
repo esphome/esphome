@@ -351,9 +351,9 @@ network::IPAddress WiFiComponent::wifi_dns_ip_(int num) {
 // return correct values in automations.
 bool WiFiComponent::wifi_loop_() {
   // Handle scan completion
-  // An OTA hold keeps a finished scan in STA_SCANNING; report it once
-  if ((this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING || this->is_roaming_scan_active()) && !this->scan_done_ &&
-      !cyw43_wifi_scan_active(&cyw43_state)) {
+  // An OTA hold keeps a finished scan in STA_SCANNING; report it once. A refused scan is not a finished one.
+  const bool scanning = this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING && this->scan_retry_slot_ == 0;
+  if ((scanning || this->is_roaming_scan_active()) && !this->scan_done_ && !cyw43_wifi_scan_active(&cyw43_state)) {
     this->scan_done_ = true;
     bool needs_full = this->needs_full_scan_results_();
     ESP_LOGV(TAG, "Scan complete: %zu found, %zu stored%s", s_scan_result_count, this->scan_result_.size(),
