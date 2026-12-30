@@ -3,8 +3,14 @@ import logging
 
 from esphome import automation, pins
 import esphome.codegen as cg
-from esphome.components import esp32, i2c, logger, network
-from esphome.components.const import CONF_JPEG_QUALITY, CONF_PIXEL_FORMAT
+from esphome.components import camera, esp32, i2c, logger, network
+from esphome.components.const import (
+    CONF_FRAME_BUFFER_COUNT,
+    CONF_FRAMERATE,
+    CONF_IDLE_FRAMERATE,
+    CONF_JPEG_QUALITY,
+    CONF_PIXEL_FORMAT,
+)
 from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
 from esphome.components.esp32.const import VARIANT_ESP32P4
@@ -28,10 +34,7 @@ from esphome.types import ConfigType
 
 from .const import (
     CONF_EXTERNAL_CLOCK,
-    CONF_FRAME_BUFFER_COUNT,
-    CONF_FRAMERATE,
     CONF_HORIZONTAL_FLIP,
-    CONF_IDLE_FRAMERATE,
     CONF_ON_IMAGE,
     CONF_ON_STREAM_START,
     CONF_ON_STREAM_STOP,
@@ -109,13 +112,6 @@ def _validate_resolution(config: ConfigType) -> ConfigType:
     return config
 
 
-def _whole_framerate(value: float) -> float:
-    """The capture rate is a whole number of frames per second."""
-    if value != int(value):
-        raise cv.Invalid("framerate must be a whole number of fps")
-    return value
-
-
 def _request_high_performance_networking(config: ConfigType) -> ConfigType:
     """Streams send whole frames; the default lwIP buffers cap them at about a third of the frame rate."""
     network.require_high_performance_networking()
@@ -132,12 +128,8 @@ CONFIG_SCHEMA = cv.All(
                 *PIXEL_FORMATS, upper=True
             ),
             cv.Optional(CONF_JPEG_QUALITY, default=40): cv.int_range(min=10, max=100),
-            cv.Optional(CONF_FRAMERATE, default="10 fps"): cv.All(
-                cv.framerate, cv.Range(min=1, max=60), _whole_framerate
-            ),
-            cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): cv.All(
-                cv.framerate, cv.Range(min=0, max=1)
-            ),
+            cv.Optional(CONF_FRAMERATE, default="10 fps"): camera.whole_framerate,
+            cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=1, max=3),
             cv.Optional(CONF_HORIZONTAL_FLIP): cv.boolean,
             cv.Optional(CONF_VERTICAL_FLIP): cv.boolean,
@@ -218,7 +210,6 @@ async def to_code(config: ConfigType) -> None:
     fourcc, jpeg_input, sub_sample, bytes_per_pixel, sensor_format = PIXEL_FORMATS[
         config[CONF_PIXEL_FORMAT]
     ]
-    idle_framerate = config[CONF_IDLE_FRAMERATE]
     var = cg.new_Pvariable(
         config[CONF_ID],
         config[CONF_SENSOR],
@@ -230,8 +221,8 @@ async def to_code(config: ConfigType) -> None:
         cg.RawExpression(f"JPEG_DOWN_SAMPLING_{sub_sample}"),
         config[CONF_JPEG_QUALITY],
         config[CONF_FRAME_BUFFER_COUNT],
-        int(config[CONF_FRAMERATE]),
-        int(1000 / idle_framerate) if idle_framerate else 0,
+        config[CONF_FRAMERATE],
+        camera.idle_update_interval(config[CONF_IDLE_FRAMERATE]),
         cg.RawExpression(f"ESP_CAM_SENSOR_PIXFORMAT_{sensor_format}"),
     )
     # On a UART logger esp_ipa's per-frame logs starve the main loop

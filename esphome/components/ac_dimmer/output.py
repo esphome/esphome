@@ -60,8 +60,7 @@ async def to_code(config: ConfigType) -> None:
 
         require_waveform()
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     # override default min power to 10%
     if CONF_MIN_POWER not in config:

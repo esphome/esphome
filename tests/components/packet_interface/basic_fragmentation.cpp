@@ -53,9 +53,8 @@ class Warnings {
   Warnings() : previous_(logger::global_logger) {
     this->logger_.pre_setup();
     this->logger_.set_log_level(ESPHOME_LOG_LEVEL_WARN);
-    this->logger_.add_log_callback(this, [](void *instance, uint8_t, const char *, const char *message, size_t len) {
-      static_cast<Warnings *>(instance)->lines.emplace_back(message, len);
-    });
+    this->logger_.add_log_callback(
+        [this](uint8_t, const char *, const char *message, size_t len) { this->lines.emplace_back(message, len); });
   }
   ~Warnings() { logger::global_logger = this->previous_; }
 

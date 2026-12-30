@@ -29,6 +29,33 @@ class CustomRecordingDevice : public ModbusClientDevice {
 // Every handler keeps its ILLEGAL_FUNCTION default; the hub's dispatch is what is under test.
 class SilentServerDevice : public ModbusServerDevice {};
 
+// Keeps the ILLEGAL_FUNCTION default for other codes and counts the register writes routed to it.
+class WriteCountingServerDevice : public ModbusServerDevice {
+ public:
+  ResponseStatus on_write_registers(uint16_t start_address, const RegisterValues &registers) override {
+    this->writes++;
+    return std::nullopt;
+  }
+  int writes{0};
+};
+
+// Records every response PDU, whatever its function code.
+class RawRecordingDevice : public ModbusClientDevice {
+ public:
+  using ModbusClientDevice::ModbusClientDevice;
+  void on_response(std::span<const uint8_t> request_pdu, std::span<const uint8_t> response_pdu) override {
+    this->responses.push_back(vec(response_pdu));
+  }
+  std::vector<std::vector<uint8_t>> responses;
+};
+
+// Moves the last received byte far into the past, so the next loop times out and clears what is left.
+class TestClientHub : public ModbusClientHub {
+ public:
+  void go_quiet() { this->last_modbus_byte_ -= 1000000; }
+  bool rx_buffer_empty() const { return this->rx_buffer_.empty(); }
+};
+
 // Drives full client frames through the server hub's receive path (same shape as the broadcast tests).
 class TestServerHub : public ModbusServerHub {
  public:
@@ -48,6 +75,12 @@ class TestServerHub : public ModbusServerHub {
     this->parse_modbus_frames();
     return this->rx_buffer_.empty();
   }
+};
+
+// Keeps the real tx_blocked(), so a reply waits while stray bytes are still in the receive buffer.
+class QuietServerHub : public ModbusServerHub {
+ public:
+  void go_quiet() { this->last_modbus_byte_ -= 1000000; }
 };
 
 }  // namespace
@@ -109,7 +142,7 @@ TEST(ModbusUnknownFunction, BroadcastableClassification) {
 // scan the parser assumes a 4-byte frame, fails the CRC, and the response never reaches the device.
 TEST(ModbusUnknownFunction, ClientParsesUnknownLengthResponse) {
   InjectableUART uart;
-  ModbusClientHub hub;
+  TestClientHub hub;
   hub.set_uart_parent(&uart);
   hub.setup();  // computes frame timing from the baud rate
   CustomRecordingDevice device(&hub, 0x02);
@@ -144,12 +177,128 @@ TEST(ModbusUnknownFunction, ServerRepliesIllegalFunctionToUnknownLengthRequest) 
   const uint8_t data[] = {0x02, 0xAA, 0xBB};
   ASSERT_TRUE(hub.run_receive_parser_for_test(0x02, 0x49, data));
 
-  // Expected reply: address + FC with exception flag + ILLEGAL_FUNCTION + CRC.
-  std::vector<uint8_t> expected = {0x02, 0xC9, 0x01};
-  uint16_t crc = crc16(expected.data(), expected.size());
-  expected.push_back(crc & 0xFF);
-  expected.push_back(crc >> 8);
-  EXPECT_EQ(uart.written, expected);
+  // Address + FC with exception flag + ILLEGAL_FUNCTION.
+  const uint8_t illegal_function[] = {0xC9, 0x01};
+  EXPECT_EQ(uart.written, rtu_frame(0x02, illegal_function));
+}
+
+// A function code without a known length ends at the last length whose CRC checks over the bytes read so far, so
+// 0x00 bytes right behind it are taken in. Each case is a read, a second read, and a timeout that clears what is
+// left.
+struct ReadCase {
+  const char *name;
+  std::vector<uint8_t> first_read;
+  std::vector<uint8_t> second_read;
+  std::vector<std::vector<uint8_t>> responses;
+};
+
+static std::vector<uint8_t> join(std::vector<uint8_t> a, std::span<const uint8_t> b) {
+  a.insert(a.end(), b.begin(), b.end());
+  return a;
+}
+
+// 02 49 02 AA 51 has CRC 0x0055 and 02 49 C1 has 0x0026, both sent low byte first, so each frame ends in 0x00 and its
+// CRC already checks one byte early. 02 49 02 AA BB has CRC D4 8F. 00 06 00 01 00 05 is a broadcast write.
+static const std::vector<uint8_t> CRC_ENDS_IN_ZERO = {0x49, 0x02, 0xAA, 0x51};
+static const std::vector<uint8_t> ONE_DATA_BYTE = {0x49, 0xC1};
+static const std::vector<uint8_t> REPLY = {0x49, 0x02, 0xAA, 0xBB};
+static const std::vector<uint8_t> REPLY_AND_CRC_LOW = {0x49, 0x02, 0xAA, 0xBB, 0xD4};
+static const std::vector<uint8_t> REPLY_AND_CRC = {0x49, 0x02, 0xAA, 0xBB, 0xD4, 0x8F};
+static const std::vector<uint8_t> BROADCAST_WRITE = {0x06, 0x00, 0x01, 0x00, 0x05};
+static const std::vector<uint8_t> OTHER_DEVICE = {0x49, 0x01, 0xCC};
+static const std::vector<uint8_t> ZERO = {0x00};
+static const std::vector<uint8_t> TWO_ZEROS = {0x00, 0x00};
+static const std::vector<uint8_t> NOISE = {0xFF};
+
+static std::vector<uint8_t> without_last(std::vector<uint8_t> bytes) {
+  bytes.pop_back();
+  return bytes;
+}
+
+TEST(ModbusUnknownFunction, ClientFindsResponseEnd) {
+  const ReadCase cases[] = {
+      {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), {}, {CRC_ENDS_IN_ZERO}},
+      {"one data byte", rtu_frame(0x02, ONE_DATA_BYTE), {}, {ONE_DATA_BYTE}},
+      {"two zeros in a later read", rtu_frame(0x02, REPLY), TWO_ZEROS, {REPLY}},
+      {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}, {REPLY}},
+      // The CRC moves off 0 at the next frame's address and does not check again at its end, so the frame from
+      // device 3 is parsed on its own (and is unexpected, so it is only logged).
+      {"another frame glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x03, OTHER_DEVICE)), {}, {REPLY}},
+      {"crc ends in zero, then one zero",
+       {0x02, 0x49, 0x02, 0xAA, 0x51, 0x55, 0x00, 0x00},
+       {},
+       {{0x49, 0x02, 0xAA, 0x51, 0x55}}},
+      // Known limits: a 0x00 behind a frame keeps the CRC at 0, so zeros in the same read are taken in, a broadcast's
+      // 0x00 address included, and a read that splits right before a trailing 0x00 ends the frame one byte early.
+      {"one zero glued on", join(rtu_frame(0x02, REPLY), ZERO), {}, {REPLY_AND_CRC_LOW}},
+      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), {}, {REPLY_AND_CRC}},
+      {"broadcast glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)), {}, {REPLY_AND_CRC_LOW}},
+      {"read split before the trailing zero",
+       without_last(rtu_frame(0x02, CRC_ENDS_IN_ZERO)),
+       ZERO,
+       {{0x49, 0x02, 0xAA}}},
+  };
+  for (const ReadCase &c : cases) {
+    SCOPED_TRACE(c.name);
+    InjectableUART uart;
+    TestClientHub hub;
+    hub.set_uart_parent(&uart);
+    hub.setup();
+    RawRecordingDevice device(&hub, 0x02);
+    const uint8_t request[] = {0x49, 0x01};
+    ASSERT_TRUE(device.queue_pdu(request));
+    hub.loop();  // transmit
+
+    uart.inject_bytes(c.first_read);
+    hub.loop();
+    uart.inject_bytes(c.second_read);
+    hub.loop();
+    hub.go_quiet();
+    hub.loop();
+
+    EXPECT_EQ(device.responses, c.responses);
+    EXPECT_TRUE(hub.rx_buffer_empty());
+  }
+}
+
+// The same rule for a request to a server hub, which answers ILLEGAL_FUNCTION once it takes the request. Stray zeros
+// in the same read are taken into the request; other stray bytes left behind it drop the reply.
+TEST(ModbusUnknownFunction, ServerFindsRequestEnd) {
+  const uint8_t illegal_function[] = {0xC9, 0x01};
+  const std::vector<uint8_t> reply = rtu_frame(0x02, illegal_function);
+  struct Case {
+    const char *name;
+    std::vector<uint8_t> read;
+    std::vector<uint8_t> written;
+    int writes;
+  };
+  const Case cases[] = {
+      {"crc ends in zero", rtu_frame(0x02, CRC_ENDS_IN_ZERO), reply, 0},
+      {"two zeros glued on", join(rtu_frame(0x02, REPLY), TWO_ZEROS), reply, 0},
+      {"noise glued on", join(rtu_frame(0x02, REPLY), NOISE), {}, 0},
+      {"broadcast alone", rtu_frame(0x00, BROADCAST_WRITE), {}, 1},
+      // Known limit, a change from dev: the broadcast's 0x00 address is taken into the request, so the broadcast is
+      // lost, and the bytes left behind it drop the reply.
+      {"broadcast glued on", join(rtu_frame(0x02, REPLY), rtu_frame(0x00, BROADCAST_WRITE)), {}, 0},
+  };
+  for (const Case &c : cases) {
+    SCOPED_TRACE(c.name);
+    InjectableUART uart;
+    QuietServerHub hub;
+    hub.set_uart_parent(&uart);
+    hub.setup();
+    WriteCountingServerDevice device;
+    device.set_address(0x02);
+    hub.register_device(&device);
+
+    uart.inject_bytes(c.read);
+    hub.loop();
+    hub.go_quiet();
+    hub.loop();
+
+    EXPECT_EQ(uart.written, c.written);
+    EXPECT_EQ(device.writes, c.writes);
+  }
 }
 
 }  // namespace esphome::modbus::testing
