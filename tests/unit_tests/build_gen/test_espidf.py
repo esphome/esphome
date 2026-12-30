@@ -1104,7 +1104,7 @@ def test_get_project_cmakelists_swaps_in_the_fixed_tcp_out(
     with patch("esphome.build_gen.espidf.idf_version", return_value=version):
         content = _render()
     assert content.index(lwip_tcp_out_replace()) > content.index("project(")
-    assert "if(esphome_tcp_out_src AND NOT FALSE)" in content
+    assert "if(NOT FALSE)" in content
     assert f'message({severity} "ESPHome: lwIP tcp_out.c does not match' in content
     assert not re.search(r"@[A-Z]+@", content)
 
@@ -1141,4 +1141,4 @@ def test_get_project_cmakelists_stock_tcp_out_opt_out(
     from esphome.build_gen.espidf import LWIP_STOCK_TCP_OUT_ENV
 
     monkeypatch.setenv(LWIP_STOCK_TCP_OUT_ENV, "1")
-    assert "if(esphome_tcp_out_src AND NOT TRUE)" in _render()
+    assert "if(NOT TRUE)" in _render()

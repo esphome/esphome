@@ -150,10 +150,14 @@ if(lwip IN_LIST esphome_build_components)
     endif()
     set(esphome_tcp_out_src ${{esphome_lwip_srcs}})
     list(FILTER esphome_tcp_out_src INCLUDE REGEX "/core/tcp_out[.]c$")
-    if(esphome_tcp_out_src AND NOT @STOCK_TCP_OUT@)
-        # An IDF update changes the source, which reconfigures and makes the copy again
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${{esphome_tcp_out_src}}")
-        file(READ "${{esphome_tcp_out_src}}" esphome_tcp_out)
+    if(NOT @STOCK_TCP_OUT@)
+        # A moved tcp_out.c reads as empty, which matches neither text and reports below
+        set(esphome_tcp_out "")
+        if(esphome_tcp_out_src)
+            # An IDF update changes the source, which reconfigures and makes the copy again
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${{esphome_tcp_out_src}}")
+            file(READ "${{esphome_tcp_out_src}}" esphome_tcp_out)
+        endif()
         string(FIND "${{esphome_tcp_out}}" [==[@OLD@]==] esphome_tcp_out_at)
         if(esphome_tcp_out_at GREATER -1)
             @REPLACE@
@@ -169,8 +173,9 @@ if(lwip IN_LIST esphome_build_components)
         else()
             string(FIND "${{esphome_tcp_out}}" [==[{LWIP_TCP_OUT_FIXED_MARKER}]==] esphome_tcp_out_at)
             if(esphome_tcp_out_at EQUAL -1)
-                message(@SEVERITY@ "ESPHome: lwIP tcp_out.c does not match the TX pbuf size fix; it is built "
-                    "unpatched and each small TCP write holds a full-size buffer")
+                message(@SEVERITY@ "ESPHome: lwIP tcp_out.c does not match the TX pbuf size fix; without it "
+                    "each small TCP write holds a full-size buffer. Set {LWIP_STOCK_TCP_OUT_ENV}=1 to build "
+                    "lwIP's own file.")
             endif()
         endif()
     endif()
