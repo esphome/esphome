@@ -43,7 +43,6 @@ CONF_TCP_SEND_BUFFER = "tcp_send_buffer"
 # an out-of-order limit alone does not help, unread data holds buffers too.
 TCP_WND_PSRAM = 128000
 TCP_WND_OPTIMIZED = 65534
-TCP_MSS_PSRAM = 1436
 TCP_MSS_DEFAULT = 1440
 # A full Ethernet frame plus the header a MAC chip stores with it (8 bytes at most)
 BUFFERED_FRAME_SIZE = 1526
@@ -52,8 +51,9 @@ STOCK_WINDOW_SEGMENTS = 4
 # Ethernet drivers keep every queued frame in internal RAM, so ethernet-only builds
 # get a window sized for a LAN round trip and the stock lwip input mailbox. Dual
 # wifi + ethernet builds keep wifi's sizes; the ethernet component moves their
-# received frames to PSRAM instead. Every window is capped further when an
-# interface reports its receive buffer with limit_tcp_window_to_receive_buffer().
+# received frames to PSRAM instead. The optimized tier's windows are capped further
+# when an interface reports its receive buffer with limit_tcp_window_to_receive_buffer();
+# the PSRAM tier keeps its window.
 TCP_WND_ETHERNET = 16384
 TCPIP_RECVMBOX_ETHERNET = 32
 TCPIP_RECVMBOX_OPTIMIZED = 64
@@ -334,11 +334,11 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
         data.receive_buffer_limit = size
 
 
-def _cap_tcp_window(window: int, mss: int) -> int:
+def _cap_tcp_window(window: int) -> int:
     if (limit := _get_data().receive_buffer_limit) is None:
         return window
     segments = max(limit // 2 // BUFFERED_FRAME_SIZE, STOCK_WINDOW_SEGMENTS)
-    return min(window, segments * mss)
+    return min(window, segments * TCP_MSS_DEFAULT)
 
 
 def _ip_request(
@@ -675,7 +675,7 @@ async def to_code(config: ConfigType) -> None:
             # TCP optimizations
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_MAXRTX", 12)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_SYNMAXRTX", 6)
-            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_MSS", TCP_MSS_PSRAM)
+            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_MSS", 1436)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_MSL", 60000)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_OVERSIZE_MSS", True)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_QUEUE_OOSEQ", True)
@@ -686,7 +686,7 @@ async def to_code(config: ConfigType) -> None:
                 tcp_window, tcpip_mailbox = TCP_WND_ETHERNET, TCPIP_RECVMBOX_ETHERNET
             else:
                 tcp_window, tcpip_mailbox = TCP_WND_OPTIMIZED, TCPIP_RECVMBOX_OPTIMIZED
-            tcp_window = _cap_tcp_window(tcp_window, TCP_MSS_DEFAULT)
+            tcp_window = _cap_tcp_window(tcp_window)
             _LOGGER.info(
                 "Applying optimized lwip settings: %dKB TCP windows, %d entry input mailbox",
                 tcp_window // 1000,
