@@ -1121,10 +1121,12 @@ def test_lwip_tcp_out_replace_matches_python(tmp_path: Path) -> None:
 
     source = f"/* ${{not_a_var}} ; */\n{LWIP_TCP_OUT_OLD}\n"
     (tmp_path / "in.c").write_text(source)
+    # Forward slashes: CMake reads a backslash in a quoted string as an escape
+    tmp = tmp_path.as_posix()
     (tmp_path / "fix.cmake").write_text(
-        f'file(READ "{tmp_path}/in.c" esphome_tcp_out)\n'
+        f'file(READ "{tmp}/in.c" esphome_tcp_out)\n'
         f"{lwip_tcp_out_replace()}\n"
-        f'file(WRITE "{tmp_path}/out.c" "${{esphome_tcp_out}}")\n'
+        f'file(WRITE "{tmp}/out.c" "${{esphome_tcp_out}}")\n'
     )
     subprocess.run(["cmake", "-P", str(tmp_path / "fix.cmake")], check=True)
     out = (tmp_path / "out.c").read_text()
