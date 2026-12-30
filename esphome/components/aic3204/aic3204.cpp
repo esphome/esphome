@@ -150,14 +150,14 @@ bool AIC3204::load_equalizer_() {
   // The DAC starts with buffer A. The buffer without the filters keeps its reset values, which do not change the sound.
   this->equalizer_in_buffer_b_ = !this->equalizer_enabled_;
   const uint8_t page = this->equalizer_in_buffer_b_ ? AIC3204_PAGE_DAC_BUFFER_B : AIC3204_PAGE_DAC_BUFFER_A;
-  for (uint8_t i = 0; i < this->equalizer_filter_count_; i++) {
-    const auto &filter = progmem_load(&this->equalizer_filters_[i]);
-    const uint8_t offset = i * AIC3204_BIQUAD_SIZE;
-    if (!this->write_byte(AIC3204_PAGE_CTRL, page) ||
-        !this->write_bytes(AIC3204_DACL_BIQUAD_A + offset, filter.coefficients, sizeof(filter.coefficients)) ||
-        !this->write_byte(AIC3204_PAGE_CTRL, page + 1) ||
-        !this->write_bytes(AIC3204_DACR_BIQUAD_A + offset, filter.coefficients, sizeof(filter.coefficients))) {
+  for (uint8_t right = 0; right < 2; right++) {
+    if (!this->write_byte(AIC3204_PAGE_CTRL, page + right))
       return false;
+    const uint8_t first = right ? AIC3204_DACR_BIQUAD_A : AIC3204_DACL_BIQUAD_A;
+    for (uint8_t i = 0; i < this->equalizer_filter_count_; i++) {
+      const auto &filter = progmem_load(&this->equalizer_filters_[i]);
+      if (!this->write_bytes(first + i * AIC3204_BIQUAD_SIZE, filter.coefficients, sizeof(filter.coefficients)))
+        return false;
     }
   }
   this->equalizer_loaded_ = this->write_byte(AIC3204_PAGE_CTRL, AIC3204_PAGE_DAC_BUFFER_A) &&
