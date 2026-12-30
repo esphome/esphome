@@ -219,8 +219,7 @@ struct EAPAuth {
 
 using bssid_t = std::array<uint8_t, 6>;
 
-// ESP32 with one configured network: the driver filters the scan by its SSID and only this many of
-// its BSSIDs are kept, the strongest ones
+// ESP32: a scan the driver filtered by SSID keeps only this many of its BSSIDs, the strongest ones
 static constexpr size_t WIFI_SCAN_RESULT_BOUND = 12;
 
 // RP2040's callback delivers results one at a time with no count, so it needs a growable vector
@@ -461,6 +460,15 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 #if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
+
+/// Whether the fallback AP can open before a scan started now would end. Still true for as long after it was due, as
+/// the AP starts later in the loop pass than the scan; then false, so that an AP that cannot start does not stop
+/// filtering.
+constexpr bool fallback_ap_due_during_scan(uint32_t ap_timeout, uint32_t since_connected) {
+  constexpr uint32_t longest_scan_ms = 10 * 1000;
+  // Before that time the subtraction wraps to a large number
+  return since_connected + longest_scan_ms - ap_timeout <= 2 * longest_scan_ms;
+}
 
 /// This component is responsible for managing the ESP WiFi interface.
 class WiFiComponent final : public Component {
@@ -1162,12 +1170,14 @@ class WiFiComponent final : public Component {
   uint8_t num_ipv6_addresses_{0};
 #endif
   bool error_from_callback_{false};
-#if defined(USE_ESP32) && !defined(USE_WIFI_MULTI_SSID)
-  bool scan_driver_filtered_{false};
-  bool is_scan_driver_filtered_() const { return this->scan_driver_filtered_; }
-#else
+#if defined(USE_RP2) || defined(USE_LIBRETINY)
   constexpr bool is_scan_driver_filtered_() const { return false; }
+#else
+  /// Whether the driver filtered the last scan it accepted.
+  bool is_scan_driver_filtered_() const { return this->scan_driver_filtered_; }
 #endif
+  /// SSID the driver filters the next scan by, or nullptr for a full scan. Only ESP32 and ESP8266 call it.
+  const char *scan_driver_filter_() const;
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
   // Platform-specific STA state enum, defined in platform cpp file.
   // On ESP8266, written from SDK system context (wifi_event_callback) —
@@ -1237,7 +1247,9 @@ class WiFiComponent final : public Component {
   // DHCP offers the AP's own address; apply_ap_dns_() drops the clients whenever that changes
   bool ap_offers_own_dns_{false};
 #endif
-  bool passive_scan_{false};
+  // Share a byte, both are only used on the main loop
+  bool passive_scan_ : 1 {false};
+  bool scan_driver_filtered_ : 1 {false};
   bool has_saved_wifi_settings_{false};
   bool configuring_{false};
 #ifdef USE_WIFI_11KV_SUPPORT
@@ -1253,8 +1265,7 @@ class WiFiComponent final : public Component {
 #endif
   bool got_ipv4_address_{false};
   bool keep_scan_results_{false};
-  bool has_completed_scan_after_captive_portal_start_{
-      false};  // Tracks if we've completed a scan after captive portal started
+  bool portal_needs_scan_{false};  // No scan has started, or ended with results, since the portal opened
   bool skip_cooldown_next_cycle_{false};
   bool connected_{false};
   bool post_connect_roaming_{true};  // Enabled by default

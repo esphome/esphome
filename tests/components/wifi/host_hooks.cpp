@@ -49,6 +49,14 @@ bool WiFiComponent::wifi_loop_() {
   if (std::exchange(host_hooks.got_ip_event, false))
     this->notify_ip_state_listeners_();
 #endif
+  if (std::exchange(host_hooks.scan_done_event, false)) {
+    this->scan_result_.init(host_hooks.scan_results.size());
+    if (!host_hooks.scan_cut_off) {
+      for (const auto &res : host_hooks.scan_results)
+        this->scan_result_.push_back(res);
+    }
+    this->scan_done_ = true;
+  }
   return host_hooks.events_processed;
 }
 
@@ -62,9 +70,12 @@ WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return ho
 // Only completed scans deliver results, as a platform scan-done callback would.
 bool WiFiComponent::wifi_scan_start_(bool passive) {
   host_hooks.scans++;
-  this->scan_done_ = false;
+  const char *filter = this->scan_driver_filter_();
+  host_hooks.scan_filter = filter == nullptr ? "" : filter;
   if (!host_hooks.scan_start_ok)
     return false;
+  this->scan_driver_filtered_ = filter != nullptr;
+  this->scan_done_ = false;
   if (!host_hooks.scan_finishes)
     return true;
   this->scan_result_.init(host_hooks.scan_results.size());

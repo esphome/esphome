@@ -531,6 +531,24 @@ bool WiFiComponent::needs_full_scan_results_() const {
   return false;
 }
 
+const char *WiFiComponent::scan_driver_filter_() const {
+  // Filtering keeps the WiFi library from holding a record of every AP in range during the scan
+  if (this->sta_.size() != 1 || this->needs_full_scan_results_())
+    return nullptr;
+#if defined(USE_WIFI_AP) && (defined(USE_CAPTIVE_PORTAL) || defined(USE_HOST))  // host: unit tests
+  // The portal is about to open on the fallback AP and can then list the networks of this scan
+  if (this->has_ap() && !this->ap_setup_ && !this->connected_ && this->ap_timeout_ != 0 &&
+      fallback_ap_due_during_scan(this->ap_timeout_, App.get_loop_component_start_time() - this->last_connected_)) {
+    return nullptr;
+  }
+#endif
+  const CompactString &ssid = this->sta_[0].ssid_;
+  // The ESP8266 SDK copies the SSID into 32 bytes without checking its length
+  if (ssid.empty() || ssid.size() >= SSID_BUFFER_SIZE)
+    return nullptr;
+  return ssid.c_str();
+}
+
 const WiFiAP *WiFiComponent::find_configured_network_(const char *ssid, const uint8_t *bssid) const {
   // Hidden networks in scan results have empty SSIDs - skip them
   if (ssid[0] == '\0') {
@@ -1619,7 +1637,11 @@ void WiFiComponent::disable() {
 void WiFiComponent::start_scanning() {
   this->action_started_ = millis();
   ESP_LOGD(TAG, "Starting scan");
-  this->scan_retry_slot_ = this->wifi_scan_start_(this->passive_scan_) ? 0 : 1;
+  this->scan_retry_slot_ = 1;
+  if (this->wifi_scan_start_(this->passive_scan_)) {
+    this->scan_retry_slot_ = 0;
+    this->portal_needs_scan_ = false;
+  }
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
 }
 
@@ -1765,6 +1787,8 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
     const int32_t elapsed = static_cast<int32_t>(now - this->action_started_);
     if (elapsed > static_cast<int32_t>(WIFI_SCAN_TIMEOUT_MS)) {
       ESP_LOGE(TAG, "Scan timeout");
+      // It brought nothing for the portal to list either
+      this->portal_needs_scan_ = this->is_captive_portal_active_();
       this->retry_connect();
     } else if (this->scan_retry_slot_ != 0 &&
                elapsed >= static_cast<int32_t>(this->scan_retry_slot_ * WIFI_SCAN_RETRY_INTERVAL_MS) &&
@@ -1774,6 +1798,7 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
       if (this->wifi_scan_start_(this->passive_scan_)) {
         ESP_LOGD(TAG, "Scan started, refused for %" PRId32 " ms", elapsed);
         this->scan_retry_slot_ = 0;
+        this->portal_needs_scan_ = false;
         this->action_started_ = now;  // the scan gets its whole timeout
       }
     }
@@ -1783,8 +1808,13 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
   if (this->ota_hold_())
     return;
   this->scan_done_ = false;
-  // A driver filtered scan saw one SSID; a portal that started during it still needs a full scan
-  this->has_completed_scan_after_captive_portal_start_ = !this->is_scan_driver_filtered_();
+  if ((this->portal_needs_scan_ && this->scan_result_.empty()) ||
+      (this->is_scan_driver_filtered_() && this->needs_full_scan_results_())) {
+    // The AP cut the scan off, or the portal or provisioning started meanwhile and needs the other networks to list
+    this->start_scanning();
+    return;
+  }
+  this->portal_needs_scan_ = false;
   this->retry_hidden_mode_ = RetryHiddenMode::SCAN_BASED;
 
   if (this->scan_result_.empty()) {
@@ -2170,7 +2200,7 @@ WiFiRetryPhase WiFiComponent::determine_next_phase_() {
       // If captive portal is active, only skip scanning if we've done a scan after it started.
       // If only DPP or improv is active (no captive portal), skip scanning since neither needs results.
       if (this->is_captive_portal_active_()) {
-        if (this->has_completed_scan_after_captive_portal_start_) {
+        if (!this->portal_needs_scan_) {
           return WiFiRetryPhase::RETRY_HIDDEN;
         }
         // Need to scan for captive portal
@@ -2561,9 +2591,9 @@ void WiFiComponent::start_ap_portal_() {
   // Only behind an AP that came up; a fallback AP (networks and an ap_timeout) is retried by loop()
   if (!this->ap_setup_)
     return;
+  // A scan that already runs can be filtered, or cut off by the start of the AP
+  this->portal_needs_scan_ = true;
 #ifdef USE_CAPTIVE_PORTAL
-  // Force one full scan now that the portal lists networks (earlier scans were filtered)
-  this->has_completed_scan_after_captive_portal_start_ = false;
   if (captive_portal::global_captive_portal != nullptr)
     captive_portal::global_captive_portal->start();
 #endif
