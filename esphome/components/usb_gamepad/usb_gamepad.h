@@ -26,11 +26,6 @@ enum class ControllerType : uint8_t {
 /// Every report of a controller is an interrupt packet of a full speed device
 static constexpr size_t REPORT_SIZE = 64;
 
-struct Report {
-  std::array<uint8_t, REPORT_SIZE> data;
-  uint8_t length;
-};
-
 /// A transfer the component owns. The USB task has it while it is in flight, the main loop otherwise.
 enum class TransferPhase : uint8_t {
   TRANSFER_PHASE_IDLE,
@@ -104,13 +99,15 @@ class USBGamepad final : public usb_host::USBClient {
   static void control_done(usb_transfer_t *transfer);
   static void read_done(usb_transfer_t *transfer);
   void read_();
+  void queue_report_(const uint8_t *data, size_t length);
+  void check_silence_();
   void stop_endpoint_(uint8_t endpoint);
   void schedule_restart_read_();
   void restart_read_();
   void claim_again_();
   void release_controls_();
   void clear_warning_();
-  void handle_report_(const Report &report);
+  void handle_report_(const GamepadState &state);
   void update_buttons_(uint16_t buttons);
   void update_axes_(const std::array<int16_t, AXIS_COUNT> &axes);
 
@@ -120,6 +117,9 @@ class USBGamepad final : public usb_host::USBClient {
   Transfer read_transfer_;
   Transfer control_transfer_;
   GamepadState gamepad_state_{};
+  /// The last state put in the queue; only the USB task uses it
+  GamepadState queued_state_{};
+  std::atomic<uint32_t> last_report_ms_{0};
   /// The axes the automations were last told about
   std::array<int16_t, AXIS_COUNT> reported_axes_{};
   uint16_t report_descriptor_size_{0};
@@ -134,6 +134,10 @@ class USBGamepad final : public usb_host::USBClient {
   bool claimed_{false};
   bool closing_{false};
   std::atomic<bool> reading_{false};
+  /// The first report after a start is queued even when it changes nothing, as a sign that reading works
+  bool first_report_{false};
+  /// The controller sends reports without a change too, so silence means that reading is stuck
+  std::atomic<bool> repeats_reports_{false};
   RateLimiter<60000> read_error_log_;
 
 #ifdef USB_GAMEPAD_ON_BUTTON_PRESS_COUNT

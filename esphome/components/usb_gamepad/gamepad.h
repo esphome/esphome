@@ -48,6 +48,8 @@ struct GamepadState {
   std::array<int16_t, AXIS_COUNT> axes{};
   /// One bit for each Button
   uint16_t buttons{0};
+
+  bool operator==(const GamepadState &) const = default;
 };
 
 constexpr uint16_t button_mask(Button button) { return 1U << static_cast<uint8_t>(button); }
