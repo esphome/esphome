@@ -413,7 +413,7 @@ LightColorValues LightCall::validate_() {
     }
   }
 
-  // validate effect index, also one that was resumed above: it can be of an effect that no longer exists
+  // A resumed index can be of an effect that no longer exists. Not has_effect_(): it is always false without effects
   if ((this->flags_ & FLAG_HAS_EFFECT) != 0 && this->effect_ > this->parent_->effects_.size()) {
     ESP_LOGW(TAG, "'%s': invalid effect index %" PRIu32, name, this->effect_);
     this->clear_flag_(FLAG_HAS_EFFECT);
