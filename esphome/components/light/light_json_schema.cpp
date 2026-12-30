@@ -42,6 +42,7 @@ void LightJSONSchema::dump_json(LightState &state, JsonObject root) {
 
   if (color_mode & ColorCapability::ON_OFF)
     root[ESPHOME_F("state")] = (values.get_state() != 0.0f) ? ESPHOME_F("ON") : ESPHOME_F("OFF");
+#ifdef USE_LIGHT_BRIGHTNESS
   if (color_mode & ColorCapability::BRIGHTNESS)
     root[ESPHOME_F("brightness")] = to_uint8_scale(values.get_brightness());
 
@@ -65,6 +66,9 @@ void LightJSONSchema::dump_json(LightState &state, JsonObject root) {
     color[ESPHOME_F("c")] = to_uint8_scale(values.get_cold_white());
     color[ESPHOME_F("w")] = to_uint8_scale(values.get_warm_white());
   }
+#else
+  root[ESPHOME_F("color")].to<JsonObject>();  // Empty, as for any light in on/off mode
+#endif
 }
 
 void LightJSONSchema::parse_color_json(LightState &state, LightCall &call, JsonObject root) {
@@ -85,10 +89,12 @@ void LightJSONSchema::parse_color_json(LightState &state, LightCall &call, JsonO
     }
   }
 
+  // Also for an on/off light, which zero brightness turns off
   if (root[ESPHOME_F("brightness")].is<uint8_t>()) {
     call.set_brightness(float(root[ESPHOME_F("brightness")]) / 255.0f);
   }
 
+#ifdef USE_LIGHT_BRIGHTNESS
   if (root[ESPHOME_F("color")].is<JsonObject>()) {
     JsonObject color = root[ESPHOME_F("color")];
     // HA also encodes brightness information in the r, g, b values, so extract that and set it as color brightness.
@@ -141,6 +147,7 @@ void LightJSONSchema::parse_color_json(LightState &state, LightCall &call, JsonO
   if (root[ESPHOME_F("color_temp")].is<uint16_t>()) {
     call.set_color_temperature(float(root[ESPHOME_F("color_temp")]));
   }
+#endif
 }
 
 void LightJSONSchema::parse_json(LightState &state, LightCall &call, JsonObject root) {
@@ -151,10 +158,12 @@ void LightJSONSchema::parse_json(LightState &state, LightCall &call, JsonObject 
     call.set_flash_length(length);
   }
 
+#ifdef USE_LIGHT_BRIGHTNESS
   if (root[ESPHOME_F("transition")].is<uint16_t>()) {
     auto length = uint32_t(float(root[ESPHOME_F("transition")]) * 1000);
     call.set_transition_length(length);
   }
+#endif
 
   if (root[ESPHOME_F("effect")].is<const char *>()) {
     const char *effect = root[ESPHOME_F("effect")];
