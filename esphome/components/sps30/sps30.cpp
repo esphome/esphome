@@ -49,6 +49,9 @@ void SPS30Component::setup() {
       const uint32_t interval = this->fan_interval_.value();
       const uint16_t data[2] = {static_cast<uint16_t>(interval >> 16), static_cast<uint16_t>(interval)};
       result = this->write_command(SPS30_CMD_SET_AUTOMATIC_CLEANING_INTERVAL_SECONDS, data, 2);
+      if (!result) {
+        ESP_LOGW(TAG, "Failed to set auto cleaning interval (%d)", this->last_error_);
+      }
     } else {
       result = this->write_command(SPS30_CMD_SET_AUTOMATIC_CLEANING_INTERVAL_SECONDS);
     }
