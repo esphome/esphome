@@ -11,6 +11,9 @@
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
 #include "esphome/components/http_request/http_request.h"
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+#include "esphome/components/api/update_check_requester.h"
+#endif
 
 namespace esphome::esp32_hosted {
 
@@ -55,14 +58,13 @@ class Esp32HostedUpdate final : public update::UpdateEntity, public PollingCompo
   void apply_latest_version_(StringRef version, bool notify = true);
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
   /// Asks an API client to read the manifest, which saves this device the memory of an HTTPS download
-  bool ask_client_(uint8_t asked, uint8_t retries = 0);
+  bool ask_client_(uint8_t asked);
+  /// Arms the timer for the client just asked; false when wait_ms is 0, as none was
+  bool wait_for_client_(uint32_t wait_ms);
   /// Asks the client after the one that had no answer; without another the device downloads
   void ask_next_client_();
-  bool client_check_running_ : 1 {false};
-  bool client_check_restarted_ : 1 {false};  // this check already asked from the first client again
-  uint8_t clients_asked_{0};
-  uint8_t clients_moved_{0};         // APIServer::update_checkers_moved() when the last client was asked
-  uint8_t client_check_request_{0};  // request_id of the latest request; an answer to another is ignored
+  void end_client_check_();
+  api::UpdateCheckRequester client_requester_;
 #else
   uint8_t initial_check_remaining_{0};
 #endif

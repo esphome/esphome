@@ -22,9 +22,6 @@
 #include "esphome/components/json/json_util.h"
 #include "esphome/components/network/util.h"
 #endif
-#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-#include "esphome/components/api/api_server.h"
-#endif
 
 extern "C" {
 #include <esp_hosted_ota.h>
@@ -71,10 +68,6 @@ constexpr uint32_t INITIAL_CHECK_ID = 0;
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
 // Armed while a client's answer is awaited; without one the device downloads the manifest itself
 constexpr uint32_t CLIENT_CHECK_TIMEOUT_ID = 1;
-constexpr uint32_t CLIENT_CHECK_TIMEOUT_MS = 60000;
-// A client whose send buffer is full is asked again
-constexpr uint32_t CLIENT_CHECK_RETRY_MS = 2000;
-constexpr uint8_t CLIENT_CHECK_MAX_RETRIES = 5;
 constexpr uint32_t INITIAL_CHECK_DELAY_MS = 60000;
 #endif
 #endif
@@ -254,7 +247,7 @@ void Esp32HostedUpdate::check() {
     return;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-  if (this->client_check_running_ || this->ask_client_(0))
+  if (this->client_requester_.is_pending() || this->ask_client_(0))
     return;
 #endif
   this->fetch_manifest_();
@@ -263,66 +256,50 @@ void Esp32HostedUpdate::check() {
 
 #ifdef USE_ESP32_HOSTED_HTTP_UPDATE
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-bool Esp32HostedUpdate::ask_client_(uint8_t asked, uint8_t retries) {
-  // The answer goes to the entity by key, which skips internal entities
-  if (this->is_internal())
+bool Esp32HostedUpdate::wait_for_client_(uint32_t wait_ms) {
+  if (wait_ms == 0)
     return false;
-  const uint8_t order = api::global_api_server->request_update_check(
-      this, this->source_url_, asked, false, ++this->client_check_request_, StringRef(ESP_HOSTED_VERSION_STR));
-  if (order == 0)
-    return false;
-  if (!this->client_check_running_)
-    this->client_check_restarted_ = false;
-  this->client_check_running_ = true;
-  this->clients_asked_ = order & ~api::APIServer::UPDATE_CHECK_UNSENT;
-  this->clients_moved_ = api::global_api_server->update_checkers_moved();
-  const bool unsent = (order & api::APIServer::UPDATE_CHECK_UNSENT) != 0;
-  this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, unsent ? CLIENT_CHECK_RETRY_MS : CLIENT_CHECK_TIMEOUT_MS,
-                    [this, unsent, retries]() {
-                      // The same client again, unless it left or moved
-                      if (unsent && retries < CLIENT_CHECK_MAX_RETRIES &&
-                          api::global_api_server->update_checkers_moved() == this->clients_moved_ &&
-                          this->ask_client_(this->clients_asked_ - 1, retries + 1))
-                        return;
-                      this->ask_next_client_();
-                    });
+  this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, wait_ms, [this]() { this->ask_next_client_(); });
   return true;
 }
 
+bool Esp32HostedUpdate::ask_client_(uint8_t asked) {
+  return this->wait_for_client_(
+      this->client_requester_.ask(this, this->source_url_, asked, false, ESP_HOSTED_VERSION_STR));
+}
+
+void Esp32HostedUpdate::end_client_check_() {
+  this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
+  this->client_requester_.end();
+}
+
 void Esp32HostedUpdate::ask_next_client_() {
-  // A client that left moves the others to a new place, so ask from the first again; once per check, so clients that
-  // come and go cannot hold it open
-  uint8_t asked = this->clients_asked_;
-  if (!this->client_check_restarted_ && api::global_api_server->update_checkers_moved() != this->clients_moved_) {
-    this->client_check_restarted_ = true;
-    asked = 0;
-  }
-  if (this->ask_client_(asked))
+  if (this->wait_for_client_(this->client_requester_.ask_next(this, this->source_url_, false, /* retry_only= */ false,
+                                                              ESP_HOSTED_VERSION_STR)))
     return;
   if (network::is_connected()) {
     this->fetch_manifest_();
   } else {
-    this->client_check_running_ = false;  // the network went away meanwhile; the next check tries again
+    this->end_client_check_();  // the network went away meanwhile; the next check tries again
   }
 }
 
 void Esp32HostedUpdate::begin_client_check(uint8_t asked) {
   // A client can connect before setup() has read the version to compare with; the first check asks it then
   if (asked != 0 && !this->update_info_.current_version.empty() && this->state_ == update::UPDATE_STATE_UNKNOWN &&
-      !this->client_check_running_)
+      !this->client_requester_.is_pending())
     this->ask_client_(asked - 1);
 }
 
 void Esp32HostedUpdate::on_client_check(const update::ClientCheckResult &result) {
-  if (!this->client_check_running_ || result.request_id != this->client_check_request_)
+  if (!this->client_requester_.is_pending() || result.request_id != this->client_requester_.latest_request_id())
     return;
   if (result.latest_version.empty()) {
     // The client could not check; go on out of the API connection's handler
     this->set_timeout(CLIENT_CHECK_TIMEOUT_ID, 0, [this]() { this->ask_next_client_(); });
     return;
   }
-  this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
-  this->client_check_running_ = false;
+  this->end_client_check_();
   // The client sends no URL or checksum, so an install downloads the manifest
   this->firmware_url_.clear();
   this->apply_latest_version_(result.latest_version);
@@ -361,8 +338,7 @@ void Esp32HostedUpdate::apply_latest_version_(StringRef version, bool notify) {
 
 bool Esp32HostedUpdate::fetch_manifest_(bool notify) {
 #ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
-  this->cancel_timeout(CLIENT_CHECK_TIMEOUT_ID);
-  this->client_check_running_ = false;
+  this->end_client_check_();
 #endif
   // Applied after the download's buffers are freed: on_update_available may start the install
   std::string version;
@@ -634,7 +610,7 @@ void Esp32HostedUpdate::perform(bool force) {
   // A check still waiting for its answer ends here, so the install goes by the current manifest
   const bool need_url = this->firmware_url_.empty() && (force || this->state_ == update::UPDATE_STATE_AVAILABLE);
   // Without on_update_available, whose automation could install a second time
-  if ((this->client_check_running_ || need_url) && !this->fetch_manifest_(false))
+  if ((this->client_requester_.is_pending() || need_url) && !this->fetch_manifest_(false))
     return;
 #endif
   if (this->state_ != update::UPDATE_STATE_AVAILABLE && !force) {

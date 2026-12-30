@@ -91,7 +91,7 @@ class HttpRequestUpdateTest : public ::testing::Test {
   static bool client_check_pending(HttpRequestUpdate &update) {
     return update.client_check_ != HttpRequestUpdate::ClientCheck::CLIENT_CHECK_IDLE;
   }
-  static uint32_t latest_request(HttpRequestUpdate &update) { return update.client_check_request_; }
+  static uint32_t latest_request(HttpRequestUpdate &update) { return update.client_requester_.latest_request_id(); }
   // True if the fallback of a client check was armed, which this cancels
   static bool cancel_client_check(HttpRequestUpdate &update) {
     return update.cancel_timeout(HttpRequestUpdate::CLIENT_CHECK_ID);
@@ -498,12 +498,19 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestSentInsteadOfDownload) {
   EXPECT_TRUE(cancel_client_check(this->update_));  // the fallback waits
 }
 
-// Only a manifest that lists versions needs the newest one this device can use
-TEST_F(HttpRequestUpdateClientCheckTest, RequestNamesTheNewestUsableVersion) {
+// As esp32_hosted asks: every checker gets the newest version this device can use, then none is left
+TEST_F(HttpRequestUpdateClientCheckTest, EveryCheckerGetsTheNewestUsableVersion) {
   this->connect_();
-  api::global_api_server->request_update_check(&this->update_, "http://example.invalid/versions.json", 0, false, 1,
-                                               StringRef("2.3.4"));
+  this->connect_();
+  api::UpdateCheckRequester requester;
+  EXPECT_NE(requester.ask(&this->update_, LITERAL, 0, false, "2.3.4"), 0);
+  EXPECT_NE(requester.ask_next(&this->update_, LITERAL, false, false, "2.3.4"), 0);
   EXPECT_NE(this->received_(0).second.find(MAX_VERSION), std::string::npos);
+  EXPECT_NE(this->received_(1).second.find(MAX_VERSION), std::string::npos);
+  EXPECT_EQ(requester.ask_next(&this->update_, LITERAL, false, false, "2.3.4"), 0);
+  EXPECT_TRUE(requester.is_pending());
+  requester.end();
+  EXPECT_FALSE(requester.is_pending());
 }
 
 // A client that does not check reads the notes from the device, so the request asks for them
