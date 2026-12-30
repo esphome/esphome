@@ -27,5 +27,8 @@ button:
            protected:
             size_t received_{0};
           };
-          static TestHandler handler;
-          web_server_base::global_web_server_base->add_handler(&handler);
+          static TestHandler *handler = nullptr;
+          if (handler == nullptr) {
+            handler = new TestHandler();
+            web_server_base::global_web_server_base->add_handler(handler);
+          }
