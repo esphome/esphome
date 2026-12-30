@@ -21,12 +21,12 @@ class SCD4XDataReadyTest : public ::testing::Test {
     this->sut_.set_humidity_sensor(&this->humidity_);
     // setup() waits 1000 ms for the sensor to idle, then 500 ms after stopping measurements
     this->sut_.setup();
-    this->run_scheduler(1010);
-    this->run_scheduler(510);
+    this->run_scheduler_(1010);
+    this->run_scheduler_(510);
     ASSERT_FALSE(this->sut_.is_failed());
   }
 
-  void run_scheduler(uint32_t ms) {
+  void run_scheduler_(uint32_t ms) {
     delay(ms);  // NOLINT
     App.scheduler.call(millis());
   }
@@ -41,7 +41,7 @@ class SCD4XDataReadyTest : public ::testing::Test {
 TEST_F(SCD4XDataReadyTest, ReadsTheMeasurementWhenDataIsReady) {
   this->bus_.data_ready = true;
   this->sut_.update();
-  this->run_scheduler(5);
+  this->run_scheduler_(5);
 
   EXPECT_EQ(this->bus_.read_measurement_commands, 1);
   ASSERT_TRUE(this->co2_.has_state());
@@ -54,7 +54,7 @@ TEST_F(SCD4XDataReadyTest, ReadsTheMeasurementWhenDataIsReady) {
 TEST_F(SCD4XDataReadyTest, Status0x8000MeansNotReady) {
   this->bus_.data_ready = false;
   this->sut_.update();
-  this->run_scheduler(5);
+  this->run_scheduler_(5);
 
   // read_measurement would be NACKed, so it must not be sent
   EXPECT_EQ(this->bus_.read_measurement_commands, 0);
