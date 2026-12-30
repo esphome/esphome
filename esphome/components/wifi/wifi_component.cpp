@@ -730,6 +730,17 @@ void WiFiComponent::setup() {
       global_preferences->make_preference<wifi::SavedWifiLeaseSettings>(hash + 2, lease_cache_in_flash);
 #endif
 
+  // Once, so that wifi.enable does not replace networks that were set since
+  SavedWifiSettings save{};
+  if (this->pref_.load(&save)) {
+    ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
+
+    WiFiAP sta{};
+    sta.set_ssid(save.ssid);
+    sta.set_password(save.password);
+    this->set_sta(sta);
+  }
+
   if (this->enable_on_boot_) {
 #ifdef USE_ESP32
     this->wifi_lazy_init_();
@@ -755,24 +766,13 @@ void WiFiComponent::apply_radio_settings_() {
   }
 }
 
-void WiFiComponent::start(bool load_saved) {
+void WiFiComponent::start() {
   ESP_LOGCONFIG(TAG, "Starting");
   // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
   this->set_last_connected_(App.get_loop_component_start_time());
 
-  SavedWifiSettings save{};
-  if (load_saved && this->pref_.load(&save)) {
-    ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
-
-    WiFiAP sta{};
-    sta.set_ssid(save.ssid);
-    sta.set_password(save.password);
-    this->set_sta(sta);
-  }
 #ifdef USE_WIFI_LEASE_CACHE
-  // After the saved credentials: set_sta() clears the cache, and the lease belongs to that same network
-  if (load_saved)
-    this->load_lease_settings_();
+  this->load_lease_settings_();
 #endif
 
   if (this->has_sta()) {
@@ -1269,14 +1269,6 @@ void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_sta();  // Also clears roaming state
   this->add_sta(ap);
   this->selected_sta_index_ = 0;
-  this->networks_replaced_();
-}
-void WiFiComponent::set_networks(const NetworkList &networks) {
-  this->clear_sta();
-  this->sta_ = networks;
-  this->networks_replaced_();
-}
-void WiFiComponent::networks_replaced_() {
   this->connect_attempts_ = 0;
   // New credentials end the next cooldown early; start_connecting() clears this once they are tried
   this->skip_cooldown_next_cycle_ = true;
@@ -1284,6 +1276,11 @@ void WiFiComponent::networks_replaced_() {
   // Index 0 is a different network now, so its cached lease must not be re-applied
   this->clear_lease_settings_();
 #endif
+}
+void WiFiComponent::set_networks(const NetworkList &networks) {
+  this->set_sta({});  // Resets what belonged to the old networks
+  this->sta_ = networks;
+  this->selected_sta_index_ = -1;
 }
 
 WiFiAP WiFiComponent::build_params_for_current_phase_() {
@@ -1334,13 +1331,16 @@ WiFiAP WiFiComponent::get_sta() const {
 void WiFiComponent::save_wifi_sta(const std::string &ssid, const std::string &password) {
   this->save_wifi_sta(ssid.c_str(), password.c_str());
 }
-void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
+void WiFiComponent::store_wifi_sta(const char *ssid, const char *password) {
   SavedWifiSettings save{};  // zero-initialized - all bytes set to \0, guaranteeing null termination
   strncpy(save.ssid, ssid, sizeof(save.ssid) - 1);              // max 32 chars, byte 32 remains \0
   strncpy(save.password, password, sizeof(save.password) - 1);  // max 64 chars, byte 64 remains \0
   // ensure it's written immediately
   if (this->pref_.save(&save))
     this->pref_.sync();
+}
+void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
+  this->store_wifi_sta(ssid, password);
 
   WiFiAP sta{};
   sta.set_ssid(ssid);
@@ -1565,7 +1565,7 @@ void WiFiComponent::print_connect_params_() {
 #endif
 }
 
-void WiFiComponent::enable(bool load_saved) {
+void WiFiComponent::enable() {
   if (this->state_ != WIFI_COMPONENT_STATE_DISABLED)
     return;
 
@@ -1576,7 +1576,7 @@ void WiFiComponent::enable(bool load_saved) {
   // start() can safely run.
   this->wifi_lazy_init_();
 #endif
-  this->start(load_saved);
+  this->start();
 }
 
 void WiFiComponent::disable() {

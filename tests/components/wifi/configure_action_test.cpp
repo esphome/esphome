@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <tuple>
+
 #include "esphome/components/wifi/automation.h"
 #include "esphome/components/wifi/wifi_component.h"
 #include "esphome/core/application.h"
@@ -13,6 +15,7 @@ namespace {
 constexpr bssid_t BSSID_A = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0A};
 
 int connects_reported = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+int errors_reported = 0;    // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 struct ConfigureCase {
   const char *name;
@@ -62,27 +65,19 @@ INSTANTIATE_TEST_SUITE_P(Status, WiFiConfigureSameNetworkTest,
                                                          true}),
                          [](const ::testing::TestParamInfo<ConfigureCase> &info) { return info.param.name; });
 
-constexpr bssid_t BSSID_B = {0x02, 0x00, 0x00, 0x00, 0x00, 0x0B};
 constexpr uint32_t CONFIGURE_TIMEOUT_MS = 30;
 
-struct SaveCase {
-  const char *name;
-  bool save;
-  bool saved_before;
-  bool new_network_works;
-  /// What the next boot loads, "" for the networks of the configuration.
-  const char *saved_after;
-};
-
-/// Two networks from the configuration, both out of reach, and wifi.configure for a third one.
-class WiFiConfigureSaveTest : public ::testing::TestWithParam<SaveCase> {
+/// Two networks from the configuration, both out of reach.
+class WiFiConfigureSaveTest : public ::testing::TestWithParam<std::tuple<bool, bool, bool>> {
  protected:
   void SetUp() override {
     host_hooks = HostHooks{};
-    this->start(this->wifi_);
+    connects_reported = 0;
+    errors_reported = 0;
+    start(this->wifi_);
   }
   void TearDown() override {
-    // save_wifi_sta() writes the preferences file, which a later run would load
+    // A saved network is in the preferences file, which a later run would load
     global_preferences->reset();
     global_preferences->sync();
     global_wifi_component = this->previous_global_;
@@ -94,57 +89,75 @@ class WiFiConfigureSaveTest : public ::testing::TestWithParam<SaveCase> {
     wifi.set_reboot_timeout(0);
     wifi.setup();
   }
-
-  WiFiComponent *previous_global_{global_wifi_component};
-  WiFiComponent wifi_;
-};
-
-TEST_P(WiFiConfigureSaveTest, OnlyAWorkingNetworkIsSaved) {
-  const SaveCase &param = GetParam();
-  if (param.saved_before)
-    this->wifi_.save_wifi_sta("saved", "password1");
-
-  WiFiConfigureAction<> action;
-  action.set_ssid("new");
-  action.set_password("password2");
-  action.set_save(param.save ? []() { return true; } : []() { return false; });
-  action.set_connection_timeout([]() -> uint32_t { return CONFIGURE_TIMEOUT_MS; });
-  action.play();
-  // Tried in place of the others, also when a network is saved
-  ASSERT_EQ(this->wifi_.get_networks().size(), 1u);
-  EXPECT_EQ(this->wifi_.get_networks()[0].get_ssid(), "new");
-
-  if (param.new_network_works) {
-    host_hooks.scan_results = {make_result("new", BSSID_B)};
+  void configure(const char *ssid, bool save) {
+    this->action_.set_ssid(ssid);
+    this->action_.set_password("password2");
+    this->action_.set_save(save ? []() { return true; } : []() { return false; });
+    this->action_.set_connection_timeout([]() -> uint32_t { return CONFIGURE_TIMEOUT_MS; });
+    this->action_.set_on_connect([]() { connects_reported++; });
+    this->action_.set_on_error([]() { errors_reported++; });
+    this->action_.play();
+  }
+  void connect(const char *ssid) {
+    host_hooks.scan_results = {make_result(ssid, BSSID_A)};
     host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
     this->wifi_.start_scanning();
     this->wifi_.check_scanning_finished(millis());
     this->wifi_.check_connecting_finished(millis());
     ASSERT_TRUE(this->wifi_.is_connected());
-    action.loop();
-  } else {
+    this->action_.loop();
+  }
+  static void time_out() {
     delay(CONFIGURE_TIMEOUT_MS + 5);
     App.scheduler.call(millis());
+  }
+
+  WiFiComponent *previous_global_{global_wifi_component};
+  WiFiComponent wifi_;
+  WiFiConfigureAction<> action_;
+};
+
+TEST_P(WiFiConfigureSaveTest, OnlyAWorkingNetworkIsSaved) {
+  const auto [save, saved_before, works] = GetParam();
+  const char *before = saved_before ? "saved" : "first";
+  if (saved_before)
+    this->wifi_.save_wifi_sta("saved", "password1");
+
+  this->configure("new", save);
+  // Tried in place of the others, also when a network is saved
+  ASSERT_EQ(this->wifi_.get_networks().size(), 1u);
+  EXPECT_EQ(this->wifi_.get_networks()[0].get_ssid(), "new");
+
+  if (works) {
+    this->connect("new");
+    EXPECT_EQ(connects_reported, 1);
+  } else {
+    time_out();
     // Every network from before is back
-    ASSERT_EQ(this->wifi_.get_networks().size(), param.saved_before ? 1u : 2u);
-    EXPECT_EQ(this->wifi_.get_networks()[0].get_ssid(), param.saved_before ? "saved" : "first");
+    ASSERT_EQ(this->wifi_.get_networks().size(), saved_before ? 1u : 2u);
+    EXPECT_EQ(this->wifi_.get_networks()[0].get_ssid(), before);
   }
 
   WiFiComponent rebooted;
-  this->start(rebooted);
-  EXPECT_EQ(rebooted.get_networks()[0].get_ssid(), *param.saved_after != '\0' ? param.saved_after : "first");
+  start(rebooted);
+  EXPECT_EQ(rebooted.get_networks()[0].get_ssid(), save && works ? "new" : before);
+}
+
+// The device joins the same network again with the old password, which is no success for the new one.
+TEST_F(WiFiConfigureSaveTest, WrongPasswordForAConfiguredNetworkIsNotSaved) {
+  this->configure("second", true);
+  time_out();
+  this->connect("second");
+  EXPECT_EQ(connects_reported, 0);
+  EXPECT_EQ(errors_reported, 1);
+
+  WiFiComponent rebooted;
+  start(rebooted);
+  EXPECT_EQ(rebooted.get_networks().size(), 2u);
 }
 
 INSTANTIATE_TEST_SUITE_P(Save, WiFiConfigureSaveTest,
-                         ::testing::Values(SaveCase{"SaveWorks", true, false, true, "new"},
-                                           SaveCase{"SaveOverSaved", true, true, true, "new"},
-                                           SaveCase{"SaveFails", true, false, false, ""},
-                                           SaveCase{"SaveFailsOverSaved", true, true, false, "saved"},
-                                           SaveCase{"NoSaveWorks", false, false, true, ""},
-                                           SaveCase{"NoSaveWorksOverSaved", false, true, true, "saved"},
-                                           SaveCase{"NoSaveFails", false, false, false, ""},
-                                           SaveCase{"NoSaveFailsOverSaved", false, true, false, "saved"}),
-                         [](const ::testing::TestParamInfo<SaveCase> &info) { return info.param.name; });
+                         ::testing::Combine(::testing::Bool(), ::testing::Bool(), ::testing::Bool()));
 
 }  // namespace
 }  // namespace esphome::wifi::testing

@@ -506,8 +506,7 @@ class WiFiComponent final : public Component {
   const char *get_dpp_uri() const { return this->dpp_uri_.get(); }
 #endif
 
-  /// With load_saved false, the networks that are set now are tried instead of the saved one
-  void enable(bool load_saved = true);
+  void enable();
   void disable();
   bool is_disabled() { return this->state_ == WIFI_COMPONENT_STATE_DISABLED; }
   void start_scanning();
@@ -557,6 +556,8 @@ class WiFiComponent final : public Component {
 
   void save_wifi_sta(const std::string &ssid, const std::string &password);
   void save_wifi_sta(const char *ssid, const char *password);
+  /// Saves the network for the next boot, without setting it now
+  void store_wifi_sta(const char *ssid, const char *password);
   void save_wifi_sta(StringRef ssid, StringRef password) { this->save_wifi_sta(ssid.c_str(), password.c_str()); }
 
   // ========== INTERNAL METHODS ==========
@@ -566,7 +567,7 @@ class WiFiComponent final : public Component {
 #if defined(USE_ESP32) || defined(USE_LN882X) || defined(USE_BK72XX)
   void on_powerdown() override;
 #endif
-  void start(bool load_saved = true);
+  void start();
   void dump_config() override;
   void restart_adapter();
   /// WIFI setup_priority.
@@ -844,8 +845,6 @@ class WiFiComponent final : public Component {
   void advance_to_next_target_or_increment_retry_();
   /// Start initial connection - either scan or connect directly to hidden networks
   void start_initial_connection_();
-  /// Forgets what belonged to the networks that were there before
-  void networks_replaced_();
   const WiFiAP *get_selected_sta_() const {
     if (this->selected_sta_index_ >= 0 && static_cast<size_t>(this->selected_sta_index_) < this->sta_.size()) {
       return &this->sta_[this->selected_sta_index_];

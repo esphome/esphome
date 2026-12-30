@@ -28,24 +28,30 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
         this->on_connect_();
       return;
     }
-    // Create a new WiFiAP object with the new SSID and password
-    this->new_sta_.set_ssid(ssid);
-    this->new_sta_.set_password(password);
-    this->old_networks_ = global_wifi_component->get_networks();
+    this->old_networks_ = RAMAllocator<WiFiComponent::NetworkList>().make_unique(global_wifi_component->get_networks());
+    if (this->old_networks_ == nullptr) {
+      if (this->on_error_ != nullptr)
+        this->on_error_();
+      return;
+    }
+    WiFiAP new_sta;
+    new_sta.set_ssid(ssid);
+    new_sta.set_password(password);
     this->save_new_ = this->save_.value(x...);
     // Disable WiFi
     global_wifi_component->disable();
     // Set the state to connecting
     this->connecting_ = true;
     // Saved by loop() once it is connected, so a network that does not work never replaces the saved one
-    global_wifi_component->set_sta(this->new_sta_);
-    global_wifi_component->enable(false);
+    global_wifi_component->set_sta(new_sta);
+    global_wifi_component->enable();
     // Set timeout for the connection
     this->set_timeout(CONNECT_TIMEOUT_ID, this->connection_timeout_.value(x...), [this, x...]() {
       // If the timeout is reached, stop connecting and go back to the old networks
       global_wifi_component->disable();
-      global_wifi_component->set_networks(this->old_networks_);
-      global_wifi_component->enable(false);
+      global_wifi_component->set_networks(*this->old_networks_);
+      this->old_networks_.reset();
+      global_wifi_component->enable();
       // Start a timeout for the fallback if the connection to the old AP fails
       this->set_timeout(FALLBACK_TIMEOUT_ID, this->connection_timeout_.value(x...), [this]() {
         this->connecting_ = false;
@@ -59,25 +65,19 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
   void set_on_error(void (*callback)()) { this->on_error_ = callback; }
 
   void loop() override {
-    if (!this->connecting_)
+    if (!this->connecting_ || !global_wifi_component->is_connected())
       return;
-    if (global_wifi_component->is_connected()) {
-      // The WiFi is connected, stop the timeout and reset the connecting flag
-      this->cancel_timeout(CONNECT_TIMEOUT_ID);
-      this->cancel_timeout(FALLBACK_TIMEOUT_ID);
-      this->connecting_ = false;
+    if (this->old_networks_ != nullptr) {
+      const WiFiAP &new_sta = global_wifi_component->get_networks()[0];
       char ssid_buf[SSID_BUFFER_SIZE];
-      if (strcmp(global_wifi_component->wifi_ssid_to(ssid_buf), this->new_sta_.get_ssid().c_str()) == 0) {
-        if (this->save_new_)
-          global_wifi_component->save_wifi_sta(this->new_sta_.get_ssid(), this->new_sta_.get_password());
-        // Callback to notify the user that the connection was successful
-        if (this->on_connect_ != nullptr)
-          this->on_connect_();
-      } else {
-        // Callback to notify the user that the connection failed
-        if (this->on_error_ != nullptr)
-          this->on_error_();
-      }
+      if (new_sta.get_ssid() != global_wifi_component->wifi_ssid_to(ssid_buf))
+        return;  // Not reported yet, or still the old connection
+      if (this->save_new_)
+        global_wifi_component->store_wifi_sta(new_sta.get_ssid().c_str(), new_sta.get_password().c_str());
+      this->finish_(CONNECT_TIMEOUT_ID, this->on_connect_);
+    } else {
+      // Back on an old network
+      this->finish_(FALLBACK_TIMEOUT_ID, this->on_error_);
     }
   }
 
@@ -85,10 +85,18 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
   static constexpr uint32_t CONNECT_TIMEOUT_ID = 0;
   static constexpr uint32_t FALLBACK_TIMEOUT_ID = 1;
 
+  void finish_(uint32_t timeout_id, void (*callback)()) {
+    this->cancel_timeout(timeout_id);
+    this->old_networks_.reset();
+    this->connecting_ = false;
+    if (callback != nullptr)
+      callback();
+  }
+
   bool connecting_{false};
   bool save_new_{false};
-  WiFiAP new_sta_;
-  WiFiComponent::NetworkList old_networks_;
+  /// Set only while the new network is tried
+  RAMUniquePtr<WiFiComponent::NetworkList> old_networks_;
   void (*on_connect_)(){nullptr};
   void (*on_error_)(){nullptr};
 };
