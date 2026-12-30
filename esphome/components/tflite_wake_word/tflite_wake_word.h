@@ -6,6 +6,7 @@
 #if defined(USE_TFLITE_MICRO_HELPER) && defined(ESP_PLATFORM)
 
 #include "esphome/components/tflite_audio/tflite_audio.h"
+#include "esphome/components/tflite_audio_engine/audio_engine.h"
 
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
@@ -68,6 +69,7 @@ class TFLiteWakeWord final : public Component {
 
   void set_on_wake_word_detected(void (*callback)(const StringRef &)) { this->on_wake_word_detected_ = callback; }
 
+  void set_engine(tflite_audio_engine::AudioEngine *engine) { this->engine_ = engine; }
   /// Call once, before adding the models.
   void init_wake_word_models(size_t count) { this->wake_word_models_.init(count); }
   void add_wake_word_model(WakeWordModel *model) { this->wake_word_models_.push_back(model); }
@@ -83,6 +85,7 @@ class TFLiteWakeWord final : public Component {
   void (*on_wake_word_detected_)(const StringRef &){nullptr};
   FixedVector<WakeWordModel *> wake_word_models_;
   tflite_audio::TFLiteAudio *vad_model_{nullptr};
+  tflite_audio_engine::AudioEngine *engine_{nullptr};
   bool vad_listening_{false};
 
   bool want_running_{false};

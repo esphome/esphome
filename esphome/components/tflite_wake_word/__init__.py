@@ -639,6 +639,7 @@ async def to_code(config):
 
     engine = cg.new_Pvariable(config[CONF_ENGINE_ID])
     await setup_engine(engine, config, config.get(CONF_TASK_STACK_IN_PSRAM, False))
+    cg.add(var.set_engine(engine))
 
     entries = _model_entries(config)
     init_models(engine, config[CONF_ENGINE_ID], len(entries))

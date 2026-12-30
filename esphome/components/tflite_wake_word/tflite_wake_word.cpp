@@ -83,15 +83,8 @@ void TFLiteWakeWord::stop() {
 }
 
 bool TFLiteWakeWord::is_running() const {
-  if (this->want_running_)
-    return true;
-  // A stopped detector's model stays in memory until the engine's task unloads it
-  const auto busy = [](const auto *detector) { return detector->is_running() || detector->is_model_loaded(); };
-  for (const WakeWordModel *model : this->wake_word_models_) {
-    if (busy(model->get_detector()))
-      return true;
-  }
-  return this->vad_model_ != nullptr && busy(this->vad_model_);
+  // After stop(), the engine's task still has to unload the models and release the microphone
+  return this->want_running_ || this->engine_->is_task_running();
 }
 
 // Requests are only recorded elsewhere; the detectors follow here, on the main loop.
