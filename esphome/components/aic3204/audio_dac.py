@@ -136,7 +136,7 @@ async def set_equalizer_to_code(
 
 def _filter_coefficients(
     sample_rate: int, frequency: float, gain: float, q: float
-) -> list[int]:
+) -> list[HexInt]:
     """Register bytes of a peaking filter (Audio EQ Cookbook).
 
     The chip calculates (N0 + 2 N1 z^-1 + N2 z^-2) / (1 - 2 D1 z^-1 - D2 z^-2), so D1 and D2 have the opposite sign
@@ -159,7 +159,7 @@ def _filter_coefficients(
         # 1.0 does not fit: N0 is 1.0 at 0 dB
         fixed = min(round(value * (1 << 23)), (1 << 23) - 1)
         data += fixed.to_bytes(3, "big", signed=True) + b"\0"
-    return list(data[:-1])
+    return [HexInt(value) for value in data[:-1]]
 
 
 async def to_code(config: ConfigType) -> None:
@@ -177,14 +177,11 @@ async def to_code(config: ConfigType) -> None:
             (
                 "coefficients",
                 cg.ArrayInitializer(
-                    *(
-                        HexInt(value)
-                        for value in _filter_coefficients(
-                            equalizer[CONF_SAMPLE_RATE],
-                            conf[CONF_FREQUENCY],
-                            conf[CONF_GAIN],
-                            conf[CONF_Q],
-                        )
+                    *_filter_coefficients(
+                        equalizer[CONF_SAMPLE_RATE],
+                        conf[CONF_FREQUENCY],
+                        conf[CONF_GAIN],
+                        conf[CONF_Q],
                     )
                 ),
             ),
