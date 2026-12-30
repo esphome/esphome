@@ -2419,8 +2419,7 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-  return true;
+  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
 }
 
 void APIConnection::process_batch_() {
