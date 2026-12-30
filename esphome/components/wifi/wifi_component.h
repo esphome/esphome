@@ -460,6 +460,12 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
 
+/// Whether the fallback AP opens before a scan started now would end; false once it is overdue.
+constexpr bool fallback_ap_due_during_scan(uint32_t ap_timeout, uint32_t since_connected) {
+  constexpr uint32_t longest_scan_ms = 10 * 1000;
+  return ap_timeout - since_connected <= longest_scan_ms;
+}
+
 /// This component is responsible for managing the ESP WiFi interface.
 class WiFiComponent final : public Component {
  public:
@@ -1237,7 +1243,7 @@ class WiFiComponent final : public Component {
 #endif
   bool got_ipv4_address_{false};
   bool keep_scan_results_{false};
-  bool portal_needs_scan_{false};  // No scan has started since the portal did
+  bool portal_needs_scan_{false};  // No scan has started, or ended with results, since the portal opened
   bool skip_cooldown_next_cycle_{false};
   bool connected_{false};
   bool post_connect_roaming_{true};  // Enabled by default

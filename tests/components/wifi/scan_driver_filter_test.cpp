@@ -89,6 +89,52 @@ INSTANTIATE_TEST_SUITE_P(Portal, WiFiLateFullScanTest,
                                            LateFullScanCase{"StaysClosedNetworkFound", true, false}),
                          [](const ::testing::TestParamInfo<LateFullScanCase> &info) { return info.param.name; });
 
+struct FallbackApCase {
+  const char *name;
+  uint32_t ap_timeout;
+  bool connected;
+  std::string filter;
+};
+
+class WiFiFallbackApFilterTest : public WiFiScanFilterBase, public ::testing::WithParamInterface<FallbackApCase> {};
+
+TEST_P(WiFiFallbackApFilterTest, ScansInFullJustBeforeTheApOpens) {
+  const FallbackApCase &param = GetParam();
+  this->wifi_.add_sta(make_ap("home"));
+  this->wifi_.set_ap(make_ap("fallback"));
+  this->wifi_.set_ap_timeout(param.ap_timeout);
+  if (param.connected) {
+    // The filter compares with the loop's clock, which stands still here
+    const uint32_t now = App.get_loop_component_start_time();
+    host_hooks.scan_results = {make_result("home", BSSID_A)};
+    this->wifi_.start_scanning();
+    this->wifi_.check_scanning_finished(now);
+    host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+    this->wifi_.check_connecting_finished(now);
+    ASSERT_TRUE(this->wifi_.is_connected());
+  }
+
+  this->wifi_.start_scanning();
+
+  EXPECT_EQ(host_hooks.scan_filter, param.filter);
+}
+
+INSTANTIATE_TEST_SUITE_P(Timeouts, WiFiFallbackApFilterTest,
+                         ::testing::Values(FallbackApCase{"Due", 5000, false, ""},
+                                           FallbackApCase{"NotYetDue", 90000, false, "home"},
+                                           FallbackApCase{"Disabled", 0, false, "home"},
+                                           FallbackApCase{"Connected", 5000, true, "home"}),
+                         [](const ::testing::TestParamInfo<FallbackApCase> &info) { return info.param.name; });
+
+TEST(WiFiFallbackApDueTest, OnlyWhenAScanWouldStillRun) {
+  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 0));
+  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 79999));
+  EXPECT_TRUE(fallback_ap_due_during_scan(90000, 80000));
+  EXPECT_TRUE(fallback_ap_due_during_scan(90000, 90000));
+  EXPECT_FALSE(fallback_ap_due_during_scan(90000, 90001));  // overdue: the AP could not start
+  EXPECT_TRUE(fallback_ap_due_during_scan(5000, 0));
+}
+
 struct PortalScanCase {
   const char *name;
   std::vector<std::string> ssids;
@@ -98,7 +144,7 @@ struct PortalScanCase {
 
 class WiFiPortalScanTest : public WiFiScanFilterBase, public ::testing::WithParamInterface<PortalScanCase> {};
 
-TEST_P(WiFiPortalScanTest, ScanFromBeforeThePortalIsRepeatedOnce) {
+TEST_P(WiFiPortalScanTest, ScanFromBeforeThePortalIsRepeatedWhenCutOff) {
   constexpr uint32_t ap_timeout_ms = 1000;
   const PortalScanCase &param = GetParam();
   for (const std::string &ssid : param.ssids)
@@ -119,11 +165,12 @@ TEST_P(WiFiPortalScanTest, ScanFromBeforeThePortalIsRepeatedOnce) {
 
   host_hooks.scan_done_event = true;
   this->wifi_.loop();
-  EXPECT_EQ(host_hooks.scans, 2);
-  EXPECT_EQ(host_hooks.connects, 0);
-
-  this->wifi_.loop();
-  EXPECT_EQ(host_hooks.scans, 2);
+  if (param.cut_off) {
+    EXPECT_EQ(host_hooks.scans, 2);
+    EXPECT_EQ(host_hooks.connects, 0);
+    this->wifi_.loop();
+  }
+  EXPECT_EQ(host_hooks.scans, param.cut_off ? 2 : 1);
   EXPECT_EQ(host_hooks.connects, 1);
 }
 
