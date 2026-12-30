@@ -178,7 +178,7 @@ button:
       - script.execute:
           id: source_edge
           edge: 4
-          wait: 150
+          wait: 250
       - script.wait: source_edge
       - script.execute:
           id: source_edge

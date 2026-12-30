@@ -1,6 +1,6 @@
 """Pin the output of the binary sensor delay and lambda filters for one input sequence.
 
-The source goes ON, OFF after 30 ms and ON after another 30 ms. Once all delays ended it goes OFF and, after 150 ms,
+The source goes ON, OFF after 30 ms and ON after another 30 ms. Once all delays ended it goes OFF and, after 250 ms,
 ON. Once all delays ended again it goes OFF.
 """
 
@@ -21,7 +21,7 @@ MARK_PATTERN = re.compile(r"MARK (\d)\+(\d+)")
 EXPECTED: dict[str, list[str]] = {
     # Short pulses are swallowed; each edge lands 100 ms late
     "on_off_single": ["ON", "OFF", "ON", "OFF"],
-    # The 300 ms off delay outlasts the 150 ms OFF between, so only the last OFF shows
+    # The 300 ms off delay outlasts the 250 ms OFF between, so only the last OFF shows
     "on_off_split": ["ON", "OFF"],
     "on_off_lambda": ["ON", "OFF"],
     # The delay lambda reads the binary sensor with id `x` (ON, so 100 ms), not the filter input
