@@ -264,6 +264,7 @@ void SEN5XComponent::update() {
     return;
   }
   this->busy_ = true;
+  this->status_read_ = false;
 
   // The status is read first; a failure here does not hold back the measurement
   if (!this->write_command(SEN5X_CMD_READ_DEVICE_STATUS)) {
@@ -274,6 +275,7 @@ void SEN5XComponent::update() {
   this->set_timeout(20, [this]() {
     uint16_t words[2];
     if (this->read_data(words, 2)) {
+      this->status_read_ = true;
       this->check_device_status_((static_cast<uint32_t>(words[0]) << 16) | words[1]);
     } else {
       ESP_LOGD(TAG, "Read device status failed (%d)", this->last_error_);
@@ -309,10 +311,12 @@ void SEN5XComponent::check_device_status_(uint32_t status) {
   }
 }
 
-// A reported fault keeps the warning set although the transfers succeed
+// A reported fault or a failed status read keeps the warning set although the measurement succeeds
 void SEN5XComponent::finish_update_() {
   if (this->device_faults_ != 0) {
     this->status_set_warning(LOG_STR("Sensor reports a fault"));
+  } else if (!this->status_read_) {
+    this->status_set_warning(LOG_STR("Reading the device status failed"));
   } else {
     this->status_clear_warning();
   }

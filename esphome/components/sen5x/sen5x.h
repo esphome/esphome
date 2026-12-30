@@ -94,7 +94,8 @@ class SEN5XComponent final : public PollingComponent, public sensirion_common::S
   uint16_t firmware_version_{0};
   Sen5xType type_{Sen5xType::UNKNOWN};
   bool initialized_{false};
-  bool busy_{false};  // an update is waiting for a read
+  bool busy_{false};         // an update is waiting for a read
+  bool status_read_{false};  // this update has read the device status
   bool store_baseline_{false};
 
   SUB_SENSORS((pm_1_0, "PM  1.0"), (pm_2_5, "PM  2.5"), (pm_4_0, "PM  4.0"), (pm_10_0, "PM 10.0"),

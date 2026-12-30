@@ -62,14 +62,15 @@ TEST(SEN5XDeviceStatusTest, UpdateDuringAnUpdateIsSkipped) {
   App.scheduler.call(millis());
 }
 
-// However a transfer fails, the next update runs again
-TEST(SEN5XDeviceStatusTest, FailedTransferDoesNotBlockLaterUpdates) {
+// However a transfer fails, the warning is set until the next update, which runs again
+TEST(SEN5XDeviceStatusTest, FailedTransferWarnsAndDoesNotBlockLaterUpdates) {
   Fixture f;
   f.run_setup();
   for (const uint16_t cmd : {0xD206, 0x03C4}) {
     for (uint16_t *fail : {&f.bus.fail_cmd, &f.bus.fail_read}) {
       *fail = cmd;
       run_update(f);
+      EXPECT_TRUE(f.chip.status_has_warning()) << "after a failure of command " << cmd;
       *fail = 0xFFFF;
       f.bus.writes.clear();
       run_update(f);
