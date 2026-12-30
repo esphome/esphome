@@ -179,15 +179,16 @@ void Device::take_level_() {
     return;
   const uint8_t index = std::countr_zero(this->unsent_levels_);
   this->command_ = make_level_command(index + 1, this->levels_[index], this->level_durations_[index]);
+  this->sent_level_ = index;
 #endif
 }
 
 void Device::finish_level_() {
 #ifdef USE_HOMEMATICIP_LEVELS
+  const uint8_t index = std::exchange(this->sent_level_, NO_LEVEL);
   if (this->unsent_levels_ == 0)
     return;
-  const uint8_t index = this->command_[1] - 1;
-  if (this->levels_[index] == this->command_[2])  // Else it was set again meanwhile
+  if (index < this->levels_.size())  // Else it was set again meanwhile, or it was another command
     this->unsent_levels_ &= ~(1 << index);
   this->failures_ = 0;  // The next one gets all attempts
   if (this->unsent_levels_ != 0)
@@ -576,8 +577,6 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   const bool is_answer = expects_answer(task) && message[1] == device.sequence_ &&
                          (type == TYPE_ANSWER || (type == TYPE_STATUS && (message[2] & Status::STATUS_IS_REPLY) != 0));
   bool is_ignored = false;
-  if (is_answer && task == Task::TASK_COMMAND)
-    device.finish_level_();
   if (type == TYPE_STATUS) {
     // Not to a command that still waits
     is_ignored = device.publish_(message, is_answer && !device.is_requested_(Task::TASK_COMMAND));
@@ -595,6 +594,8 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   } else if (is_answer) {
     this->finish_exchange_(type == TYPE_STATUS || message[2] < ANSWER_ERROR);
   }
+  if (is_answer && task == Task::TASK_COMMAND)
+    device.finish_level_();  // Only now, as a waiting level would keep a refusal from the entities
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   if (type == TYPE_BUTTON && device.button_publisher_ != nullptr) {
     // With the same number, it is the same press, as the answer to it was lost

@@ -139,6 +139,8 @@ class Device final {
     this->levels_[index] = level;
     this->unsent_levels_ |= 1 << index;
     this->failures_ = 0;  // As with a command
+    if (this->sent_level_ == index)
+      this->sent_level_ = NO_LEVEL;  // The answer to the old one does not count for it
     this->request_(Task::TASK_COMMAND);
   }
 #endif
@@ -256,7 +258,9 @@ class Device final {
 #ifdef USE_HOMEMATICIP_LEVELS
   std::array<uint16_t, 8> level_durations_{};
   std::array<uint8_t, 8> levels_{};
-  uint8_t unsent_levels_{0};  // One bit for each, until the device has it
+  uint8_t unsent_levels_{0};      // One bit for each, until the device has it
+  uint8_t sent_level_{NO_LEVEL};  // Whose bit the answer to the command clears
+  static constexpr uint8_t NO_LEVEL = 0xFF;
 #endif
   uint8_t failures_{0};
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.

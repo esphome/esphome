@@ -266,6 +266,33 @@ TEST_F(ValveTest, AStatusRequestDoesNotEndTheNextCommand) {
   EXPECT_EQ(this->actuator_.levels, (Levels{200, 100}));
 }
 
+// The answer that comes is to the position, so the command follows
+TEST_F(ValveTest, ACommandCanFollowAPositionOnItsWay) {
+  this->pair_();
+  this->move_(0, 1);
+  this->run_until_([this] { return this->actuator_.commands == 1; });
+  this->device_->send_command({COMMAND_SET_LEVEL, 2, 100});
+  this->run_(10000);
+  EXPECT_EQ(this->actuator_.received, (std::vector<Bytes>{{2, 1, 200}, {2, 2, 100}}));
+}
+
+// So that it can be sent again after a minute
+TEST_F(ValveTest, AValveLearnsOfARefusalAlsoWhileAnotherPositionWaits) {
+  this->pair_();
+  this->actuator_.refuses = true;
+  this->move_(0, 1);
+  this->move_(1, 1);
+  this->run_until_([this] { return this->actuator_.commands == 1; });
+  this->actuator_.refuses = false;
+  this->run_(5000);
+  EXPECT_EQ(this->actuator_.levels, (Levels{0, 200}));
+  EXPECT_EQ(this->lost_, 1);
+  delay(MINUTE);
+  this->move_(0, 1);
+  this->run_(5000);
+  EXPECT_EQ(this->actuator_.levels, (Levels{200, 200}));
+}
+
 // Also if more than one of them has to be sent again
 TEST_F(ValveTest, EachOfTheWaitingPositionsGetsAllAttempts) {
   this->pair_();
