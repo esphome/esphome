@@ -43,41 +43,41 @@ def generate_tracker(
     return generate
 
 
-def test_scan_pause_off_with_hosted_wifi(
-    generate_tracker: Callable[..., dict[str, str]],
-) -> None:
-    """A hosted Wi-Fi coprocessor has no send-done callback, so the pause stays out."""
-    defines = generate_tracker(_WIFI + _HOSTED, "{}", variant="esp32p4")
-    assert not any(
-        "SCAN_PAUSE" in name or name == "USE_WIFI_TX_BACKLOG" for name in defines
-    )
-
-
 @pytest.mark.parametrize(
-    ("network", "tracker", "expected"),
+    ("network", "tracker", "variant", "expected"),
     [
-        pytest.param(_WIFI, "{}", ("5000", "5000"), id="default"),
+        pytest.param(_WIFI, "{}", "esp32", ("5000", "5000"), id="default"),
         pytest.param(
             _WIFI,
             "\n  scan_pause:\n    scan_time: 8s\n    pause_time: 3s",
+            "esp32",
             ("8000", "3000"),
             id="times",
         ),
-        pytest.param(_WIFI, "\n  scan_pause:\n    mode: never", None, id="never"),
-        pytest.param("", "{}", None, id="no_wifi"),
+        pytest.param(
+            _WIFI, "\n  scan_pause:\n    mode: never", "esp32", None, id="never"
+        ),
+        pytest.param("", "{}", "esp32", None, id="no_wifi"),
         # A shared package may set it on a board without Wi-Fi
         pytest.param(
-            "", "\n  scan_pause:\n    pause_time: 3s", None, id="no_wifi_explicit"
+            "",
+            "\n  scan_pause:\n    pause_time: 3s",
+            "esp32",
+            None,
+            id="no_wifi_explicit",
         ),
+        # A hosted Wi-Fi coprocessor has no send-done callback
+        pytest.param(_WIFI + _HOSTED, "{}", "esp32p4", None, id="hosted_wifi"),
     ],
 )
 def test_scan_pause_defines(
     generate_tracker: Callable[..., dict[str, str]],
     network: str,
     tracker: str,
+    variant: str,
     expected: tuple[str, str] | None,
 ) -> None:
-    defines = generate_tracker(network, tracker)
+    defines = generate_tracker(network, tracker, variant)
     if expected is None:
         assert not any(
             "SCAN_PAUSE" in name or name == "USE_WIFI_TX_BACKLOG" for name in defines
