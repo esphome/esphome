@@ -458,7 +458,6 @@ void ESP32Camera::stop_stream(camera::CameraRequester requester) {
   this->stream_requesters_ &= ~(1U << requester);
 }
 void ESP32Camera::request_image(camera::CameraRequester requester) { this->single_requesters_ |= (1U << requester); }
-camera::CameraImageReader *ESP32Camera::create_image_reader() { return new ESP32CameraImageReader; }
 void ESP32Camera::update_camera_parameters() {
   // A failed setup() is final, a restart is already on its way and ends by applying everything
   if (this->is_failed() || this->driver_restart_pending_)
@@ -809,31 +808,13 @@ void ESP32Camera::framebuffer_task(void *pv) {
   vTaskDelete(nullptr);
 }
 
-/* ---------------- ESP32CameraImageReader class ----------- */
-void ESP32CameraImageReader::set_image(std::shared_ptr<camera::CameraImage> image) {
-  this->image_ = std::static_pointer_cast<ESP32CameraImage>(image);
-  this->offset_ = 0;
-}
-size_t ESP32CameraImageReader::available() const {
-  if (!this->image_)
-    return 0;
-
-  return this->image_->get_data_length() - this->offset_;
-}
-void ESP32CameraImageReader::return_image() { this->image_.reset(); }
-void ESP32CameraImageReader::consume_data(size_t consumed) { this->offset_ += consumed; }
-uint8_t *ESP32CameraImageReader::peek_data_buffer() { return this->image_->get_data_buffer() + this->offset_; }
-
 /* ---------------- ESP32CameraImage class ----------- */
 ESP32CameraImage::ESP32CameraImage(camera_fb_t *buffer, uint8_t requesters)
-    : buffer_(buffer), requesters_(requesters) {}
+    : RequestedImage(requesters), buffer_(buffer) {}
 
 camera_fb_t *ESP32CameraImage::get_raw_buffer() { return this->buffer_; }
 uint8_t *ESP32CameraImage::get_data_buffer() { return this->buffer_->buf; }
 size_t ESP32CameraImage::get_data_length() { return this->buffer_->len; }
-bool ESP32CameraImage::was_requested_by(camera::CameraRequester requester) const {
-  return (this->requesters_ & (1 << requester)) != 0;
-}
 
 }  // namespace esphome::esp32_camera
 
