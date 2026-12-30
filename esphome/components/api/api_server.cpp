@@ -373,8 +373,11 @@ void APIServer::remove_client_(uint8_t client_index) {
   // A client dropped on an error after login is reset, which frees its unsent and unacknowledged data at once; a FIN
   // would keep it waiting for ACKs that may never come. Before login a plain close keeps a refusal's reason readable.
 #ifdef USE_API_PEER_CLOSE_DRAIN
-  if (!client->flags_.peer_closed || this->shutting_down_ || client->helper_->all_sent_acked() ||
-      !this->hold_for_drain_(*client->helper_))
+  // A client that closed first: a plain close once acknowledged, else its socket waits in a drain slot, else a reset
+  if (client->flags_.peer_closed && !this->shutting_down_ && !client->helper_->all_sent_acked()) {
+    if (!this->hold_for_drain_(*client->helper_))
+      client->helper_->close(true);
+  } else
 #endif
     client->helper_->close(was_authenticated && !client->flags_.next_close);
 
@@ -426,8 +429,14 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
     socklen_t addr_len = sizeof(source_addr);
 
     auto sock = this->socket_.accept_loop_monitored((struct sockaddr *) &source_addr, &addr_len);
-    if (!sock)
+    if (!sock) {
+#ifdef USE_API_PEER_CLOSE_DRAIN
+      // Out of sockets: the draining ones give theirs back, so the client's retry gets in
+      if (errno == ENFILE)
+        this->drain_closed_sockets_(App.get_loop_component_start_time(), true);
+#endif
       break;
+    }
 
     char peername[socket::SOCKADDR_STR_LEN];
     sock->getpeername_to(peername);

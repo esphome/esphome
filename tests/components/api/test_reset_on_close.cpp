@@ -112,6 +112,32 @@ TEST_F(ResetOnCloseTest, PeerClosedSocketIsResetAfterTheDrain) {
   EXPECT_EQ(errno, ECONNRESET);
 }
 
+// With both drain slots taken, a further client that closed first is reset at once
+TEST_F(ResetOnCloseTest, PeerClosedIsResetWhenDrainSlotsAreFull) {
+  APIServer server;
+  int fds[3] = {-1, -1, -1};
+  for (int &fd : fds) {
+    APIConnection *conn = APITestPeer::connect(server, true, false, &fd, true);
+    ASSERT_NE(conn, nullptr);
+    ASSERT_EQ(::shutdown(fd, SHUT_WR), 0);
+    for (int i = 0; i < 100 && !conn->is_marked_for_removal(); i++) {
+      conn->loop();
+      ::usleep(1000);
+    }
+    ASSERT_TRUE(conn->is_marked_for_removal());
+    APITestPeer::remove(server, 0);
+  }
+  int resets = 0;
+  for (int fd : fds) {
+    this->peer_fd_ = fd;
+    if (this->read_to_end_(MSG_DONTWAIT) == -1 && errno == ECONNRESET)
+      resets++;
+    ::close(fd);
+  }
+  this->peer_fd_ = -1;
+  EXPECT_EQ(resets, 1);
+}
+
 // Shutdown and a lost network reset a draining socket at once
 TEST_F(ResetOnCloseTest, ResetAllEndsTheDrain) {
   APIServer server;

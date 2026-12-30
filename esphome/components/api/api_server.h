@@ -436,7 +436,8 @@ class APIServer final : public Component
     std::unique_ptr<socket::Socket> socket;
     uint32_t since;
   };
-  std::array<DrainingSocket, MAX_API_CONNECTIONS> draining_{};
+  // Two: each still holds one of the shared lwIP sockets
+  std::array<DrainingSocket, 2> draining_{};
 #endif
   // Vectors and strings (12 bytes each on 32-bit)
   // Shared proto write buffer for all connections.
