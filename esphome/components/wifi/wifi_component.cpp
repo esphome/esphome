@@ -1278,6 +1278,18 @@ void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_lease_settings_();
 #endif
 }
+RAMUniquePtr<WiFiComponent::NetworkList> WiFiComponent::begin_configure() {
+  RAMUniquePtr<NetworkList> old_networks;
+  if (!this->configuring_)
+    old_networks = RAMAllocator<NetworkList>().make_unique(this->sta_);
+  if (old_networks == nullptr) {
+    ESP_LOGW(TAG, "wifi.configure not started: %s",
+             this->configuring_ ? LOG_STR_LITERAL("another one is running") : LOG_STR_LITERAL("out of memory"));
+  } else {
+    this->configuring_ = true;
+  }
+  return old_networks;
+}
 void WiFiComponent::set_networks(const NetworkList &networks) {
   this->set_sta({});  // Resets what belonged to the old networks
   this->sta_ = networks;
@@ -1337,8 +1349,9 @@ void WiFiComponent::store_wifi_sta(const char *ssid, const char *password) {
   strncpy(save.ssid, ssid, sizeof(save.ssid) - 1);              // max 32 chars, byte 32 remains \0
   strncpy(save.password, password, sizeof(save.password) - 1);  // max 64 chars, byte 64 remains \0
   // ensure it's written immediately
-  if (this->pref_.save(&save))
-    this->pref_.sync();
+  if (!this->pref_.save(&save) || !this->pref_.sync()) {
+    ESP_LOGW(TAG, "Saving the network failed");
+  }
 }
 void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
   this->store_wifi_sta(ssid, password);

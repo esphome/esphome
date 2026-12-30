@@ -57,6 +57,14 @@ TEST_P(WiFiConfigureSameNetworkTest, OnlyAWorkingConnectionIsKept) {
 
   EXPECT_EQ(this->wifi_.get_sta().get_password(), param.joins ? "password2" : "password1");
   EXPECT_EQ(connects_reported, param.joins ? 0 : 1);
+
+  // The new password works; this also ends the action's timeout before the action goes away
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->wifi_.start_scanning();
+  this->wifi_.check_scanning_finished(millis());
+  this->wifi_.check_connecting_finished(millis());
+  action.loop();
+  EXPECT_EQ(connects_reported, 1);
 }
 
 INSTANTIATE_TEST_SUITE_P(Status, WiFiConfigureSameNetworkTest,
@@ -77,6 +85,9 @@ class WiFiConfigureSaveTest : public ::testing::TestWithParam<std::tuple<bool, b
     start(this->wifi_);
   }
   void TearDown() override {
+    // The action's two timeouts, which would otherwise outlive it
+    App.scheduler.cancel_timeout(&this->action_, 0U);
+    App.scheduler.cancel_timeout(&this->action_, 1U);
     // A saved network is in the preferences file, which a later run would load
     global_preferences->reset();
     global_preferences->sync();
@@ -89,7 +100,7 @@ class WiFiConfigureSaveTest : public ::testing::TestWithParam<std::tuple<bool, b
     wifi.set_reboot_timeout(0);
     wifi.setup();
   }
-  void configure(const char *ssid, bool save) {
+  void configure_(const char *ssid, bool save) {
     this->action_.set_ssid(ssid);
     this->action_.set_password("password2");
     this->action_.set_save(save ? []() { return true; } : []() { return false; });
@@ -98,7 +109,7 @@ class WiFiConfigureSaveTest : public ::testing::TestWithParam<std::tuple<bool, b
     this->action_.set_on_error([]() { errors_reported++; });
     this->action_.play();
   }
-  void connect(const char *ssid) {
+  void connect_(const char *ssid) {
     host_hooks.scan_results = {make_result(ssid, BSSID_A)};
     host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
     this->wifi_.start_scanning();
@@ -123,13 +134,13 @@ TEST_P(WiFiConfigureSaveTest, OnlyAWorkingNetworkIsSaved) {
   if (saved_before)
     this->wifi_.save_wifi_sta("saved", "password1");
 
-  this->configure("new", save);
+  this->configure_("new", save);
   // Tried in place of the others, also when a network is saved
   ASSERT_EQ(this->wifi_.get_networks().size(), 1u);
   EXPECT_EQ(this->wifi_.get_networks()[0].get_ssid(), "new");
 
   if (works) {
-    this->connect("new");
+    this->connect_("new");
     EXPECT_EQ(connects_reported, 1);
   } else {
     time_out();
@@ -145,15 +156,56 @@ TEST_P(WiFiConfigureSaveTest, OnlyAWorkingNetworkIsSaved) {
 
 // The device joins the same network again with the old password, which is no success for the new one.
 TEST_F(WiFiConfigureSaveTest, WrongPasswordForAConfiguredNetworkIsNotSaved) {
-  this->configure("second", true);
+  this->configure_("second", true);
   time_out();
-  this->connect("second");
+  this->connect_("second");
   EXPECT_EQ(connects_reported, 0);
   EXPECT_EQ(errors_reported, 1);
 
   WiFiComponent rebooted;
   start(rebooted);
   EXPECT_EQ(rebooted.get_networks().size(), 2u);
+}
+
+TEST_F(WiFiConfigureSaveTest, TheOldConnectionIsNoSuccess) {
+  this->configure_("new", true);
+  this->connect_("new");
+  ASSERT_EQ(connects_reported, 1);
+
+  this->configure_("newer", true);
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->wifi_.start_connecting(make_ap("new"));
+  this->wifi_.check_connecting_finished(millis());
+  ASSERT_TRUE(this->wifi_.is_connected());
+  this->action_.loop();
+  EXPECT_EQ(connects_reported, 1);
+  EXPECT_EQ(errors_reported, 0);
+
+  this->connect_("newer");
+  EXPECT_EQ(connects_reported, 2);
+}
+
+// Each attempt replaces the networks, so a second one would save or bring back those of the first.
+TEST_F(WiFiConfigureSaveTest, OnlyOneActionRunsAtATime) {
+  this->configure_("new", true);
+
+  WiFiConfigureAction<> second;
+  second.set_ssid("second");
+  second.set_password("password2");
+  second.set_save([]() { return false; });
+  second.set_connection_timeout([]() -> uint32_t { return CONFIGURE_TIMEOUT_MS; });
+  second.set_on_error([]() { errors_reported++; });
+  second.play();
+  EXPECT_EQ(errors_reported, 1);
+  EXPECT_EQ(this->wifi_.get_networks()[0].get_ssid(), "new");
+
+  this->connect_("new");
+  EXPECT_EQ(connects_reported, 1);
+  // Free again once the first one is done
+  second.play();
+  EXPECT_EQ(errors_reported, 1);
+  EXPECT_EQ(this->wifi_.get_networks()[0].get_ssid(), "second");
+  App.scheduler.cancel_timeout(&second, 0U);
 }
 
 TEST_F(WiFiConfigureSaveTest, SavedEmptyNameIsIgnored) {

@@ -114,8 +114,8 @@ struct SavedWifiLeaseSettings {
   uint32_t dns2;
   uint32_t lease_secs;
   uint32_t t1_renew;
-  uint32_t saved_at;   // RTC-domain clock at capture
   uint32_t ssid_hash;  // wifi.configure can put another network at the same index
+  uint32_t saved_at;   // RTC-domain clock at capture; last, since flash writes ignore a change of it
 } PACKED;              // NOLINT
 #endif
 
@@ -478,6 +478,10 @@ class WiFiComponent final : public Component {
   const NetworkList &get_networks() const { return this->sta_; }
   /// Replaces all networks, without saving them
   void set_networks(const NetworkList &networks);
+  /// Starts a wifi.configure and returns a copy of the networks to go back to; null when out of memory or while
+  /// another one runs, since each replaces the networks. end_configure() ends it.
+  RAMUniquePtr<NetworkList> begin_configure();
+  void end_configure() { this->configuring_ = false; }
 
 #ifdef USE_WIFI_AP
   /** Setup an Access Point that should be created if no connection to a station can be made.
@@ -1235,6 +1239,7 @@ class WiFiComponent final : public Component {
 #endif
   bool passive_scan_{false};
   bool has_saved_wifi_settings_{false};
+  bool configuring_{false};
 #ifdef USE_WIFI_11KV_SUPPORT
   bool btm_{false};
   bool rrm_{false};

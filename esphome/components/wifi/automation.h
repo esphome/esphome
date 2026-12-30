@@ -28,7 +28,7 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
         this->on_connect_();
       return;
     }
-    this->old_networks_ = RAMAllocator<WiFiComponent::NetworkList>().make_unique(global_wifi_component->get_networks());
+    this->old_networks_ = global_wifi_component->begin_configure();
     if (this->old_networks_ == nullptr) {
       if (this->on_error_ != nullptr)
         this->on_error_();
@@ -53,11 +53,8 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
       this->old_networks_.reset();
       global_wifi_component->enable();
       // Start a timeout for the fallback if the connection to the old AP fails
-      this->set_timeout(FALLBACK_TIMEOUT_ID, this->connection_timeout_.value(x...), [this]() {
-        this->connecting_ = false;
-        if (this->on_error_ != nullptr)
-          this->on_error_();
-      });
+      this->set_timeout(FALLBACK_TIMEOUT_ID, this->connection_timeout_.value(x...),
+                        [this]() { this->finish_(FALLBACK_TIMEOUT_ID, this->on_error_); });
     });
   }
 
@@ -89,6 +86,7 @@ template<typename... Ts> class WiFiConfigureAction final : public Action<Ts...>,
     this->cancel_timeout(timeout_id);
     this->old_networks_.reset();
     this->connecting_ = false;
+    global_wifi_component->end_configure();
     if (callback != nullptr)
       callback();
   }
