@@ -351,9 +351,7 @@ void Nextion::send_setup_commands_() {
   this->connection_state_.sent_setup_commands_ = true;
   this->send_command_("bkcmd=3");  // Always, returns 0x00 to 0x23 result of serial command.
   // The display answers it too
-  NextionQueue *entry = this->make_no_result_entry_("bkcmd");
-  if (entry != nullptr)
-    this->nextion_queue_.push_front(entry);
+  this->add_no_result_to_queue_("bkcmd");
 
   if (this->brightness_.has_value()) {
     this->set_backlight_brightness(this->brightness_.value());
@@ -648,6 +646,7 @@ void Nextion::process_nextion_commands_() {
 
     if (is_startup_message(this->command_data_.data(), to_process_length)) {
       // The display restarted if 0x88 comes next. A damaged value can end like this too, but 0x88 does not follow it.
+      ESP_LOGV(TAG, "Startup message: %zu", to_process_length);
       this->connection_state_.startup_message_seen_ = this->connection_state_.sent_setup_commands_;
       this->command_data_.erase(0, to_process_length + DELIMITER_SIZE);
       continue;
@@ -656,6 +655,11 @@ void Nextion::process_nextion_commands_() {
     const uint8_t nextion_event = this->command_data_[0];
     const bool after_startup_message = this->connection_state_.startup_message_seen_;
     this->connection_state_.startup_message_seen_ = false;
+    if (after_startup_message && nextion_event != 0x88) {
+      // Most likely an answer that lost its first byte. It answered the oldest query, so later answers stay in step.
+      ESP_LOGW(TAG, "Damaged message");
+      this->remove_from_q_(false);
+    }
 
     to_process_length -= 1;
     to_process = this->command_data_.substr(1, to_process_length);
@@ -1040,7 +1044,8 @@ void Nextion::process_nextion_commands_() {
 void Nextion::purge_stale_queue_entries_() {
   const uint32_t ms = App.get_loop_component_start_time();
 
-  // Every entry is checked: after a display restart, bkcmd=3 is put in front of older commands that still wait
+  // Every entry is checked: after a display restart, the setup commands are put in front of older commands that still
+  // wait
   if (this->max_q_age_ms_ > 0) {
     size_t unanswered_setup = 0;
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {

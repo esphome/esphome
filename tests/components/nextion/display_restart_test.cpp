@@ -162,6 +162,25 @@ TEST_F(NextionDisplayRestart, ValueAfterDamagedEndIsNoRestart) {
   this->expect_no_restart_(std::string("\x01\xFF\x00\xFF\x71\x05\x00\x00\x00", 9));
 }
 
+// The value for the first query lost its 0x71. The value for the second query must still reach the second sensor.
+TEST_F(NextionDisplayRestart, ValueWithoutHeaderAnswersItsQuery) {
+  RecordingSensor damaged("n0.val");
+  RecordingSensor next("n1.val");
+  WarningLog log;
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->nextion_.add_to_get_queue(&damaged);
+  this->nextion_.add_to_get_queue(&next);
+
+  this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
+  this->uart_.send_from_display(std::string("\x71\x07\x00\x00\x00", 5));
+  this->loop_at_(2010);
+  EXPECT_EQ(log.count("Damaged message"), 1u);
+  EXPECT_TRUE(damaged.values.empty());
+  EXPECT_EQ(next.values, std::vector<int>{7});
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+}
+
 // A value, a touch event and a custom sensor can end with 0x00 0x00 0x00 too
 TEST_F(NextionDisplayRestart, DataThatEndsWithZerosIsNoRestart) {
   RecordingSensor zero("n0.val");
