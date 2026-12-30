@@ -129,6 +129,9 @@ async def to_code(config: ConfigType) -> None:
         camera.idle_update_interval(config[CONF_IDLE_FRAMERATE]),
     )
     await setup_entity(var, config, "camera")
-    if (max_framerate := config.get(CONF_MAX_FRAMERATE)) is not None:
+    # A cap at the requested framerate holds nothing back, but the gate would still drop frames that come late
+    if (max_framerate := config.get(CONF_MAX_FRAMERATE)) is not None and (
+        max_framerate < config[CONF_FRAMERATE]
+    ):
         cg.add(var.set_min_frame_interval_ms(math.ceil(1000 / max_framerate)))
     cg.add_define("USE_USB_UVC")

@@ -62,6 +62,15 @@ def test_max_framerate_sets_the_frame_interval(
     assert "usb_uvc_uvccamera_id->set_min_frame_interval_ms(143);" in main_cpp
 
 
+def test_max_framerate_at_framerate_leaves_the_frame_interval(
+    generate_main: Callable[[str], str],
+) -> None:
+    main_cpp = generate_main(
+        "tests/component_tests/usb_uvc/usb_uvc_max_framerate_at_framerate.yaml"
+    )
+    assert "set_min_frame_interval_ms" not in main_cpp
+
+
 def test_no_max_framerate_leaves_the_frame_interval(
     generate_main: Callable[[str], str],
 ) -> None:
