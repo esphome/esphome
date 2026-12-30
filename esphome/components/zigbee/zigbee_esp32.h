@@ -39,24 +39,6 @@ class ZigbeeAttributeInterface {
 
 class ZigbeeEntityBase;
 
-template<typename T, typename Owner> class ZigbeeOnValueForwarder final : public ZigbeeAttributeInterface {
- public:
-  using Callback = void (Owner::*)(T);
-  ZigbeeOnValueForwarder(Owner *owner, uint8_t type, Callback callback)
-      : owner_(owner), type_(type), callback_(callback) {}
-
-  void on_value(ezb_zcl_attribute_t attribute) override {
-    if (attribute.data.value && attribute.data.type == this->type_) {
-      (this->owner_->*this->callback_)(*static_cast<T *>(attribute.data.value));
-    }
-  }
-
- protected:
-  Owner *owner_;
-  uint8_t type_;
-  Callback callback_;
-};
-
 class ZigbeeComponent final : public Component {
  public:
   void setup() override;

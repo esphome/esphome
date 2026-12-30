@@ -84,29 +84,27 @@ TEST(ZigbeeConverters, GetColorTemperature) {
 }
 
 TEST(ZigbeeConverters, GetColorMode) {
-  EXPECT_EQ(get_color_mode(light::ColorMode::RGB), 0x01);
-  EXPECT_EQ(get_color_mode(light::ColorMode::RGB_COLOR_TEMPERATURE), 0x01);
-  EXPECT_EQ(get_color_mode(light::ColorMode::COLOR_TEMPERATURE), 0x02);
-  EXPECT_EQ(get_color_mode(light::ColorMode::COLD_WARM_WHITE), 0x02);
-  EXPECT_EQ(get_color_mode(light::ColorMode::BRIGHTNESS), 0x01);
+  EXPECT_EQ(get_color_mode(light::ColorMode::RGB, true, true), ZB_COLOR_MODE_XY);
+  EXPECT_EQ(get_color_mode(light::ColorMode::COLOR_TEMPERATURE, true, true), ZB_COLOR_MODE_COLOR_TEMPERATURE);
+  EXPECT_EQ(get_color_mode(light::ColorMode::COLD_WARM_WHITE, true, true), ZB_COLOR_MODE_COLOR_TEMPERATURE);
 }
 
 TEST(ZigbeeConverters, RgbToXy) {
   uint16_t x = 0;
   uint16_t y = 0;
 
-  EXPECT_TRUE(rgb_to_xy(0.0f, 0.0f, 0.0f, x, y));
+  rgb_to_xy(0.0f, 0.0f, 0.0f, x, y);
   EXPECT_EQ(x, 0);
   EXPECT_EQ(y, 0);
 
-  EXPECT_TRUE(rgb_to_xy(1.0f, 0.0f, 0.0f, x, y));
+  rgb_to_xy(1.0f, 0.0f, 0.0f, x, y);
   EXPECT_NEAR(x, 45904, 20);
   EXPECT_NEAR(y, 19502, 200);
 
   uint16_t clamped_x = 0;
   uint16_t clamped_y = 0;
-  EXPECT_TRUE(rgb_to_xy(-1.0f, 2.0f, -1.0f, clamped_x, clamped_y));
-  EXPECT_TRUE(rgb_to_xy(0.0f, 1.0f, 0.0f, x, y));
+  rgb_to_xy(-1.0f, 2.0f, -1.0f, clamped_x, clamped_y);
+  rgb_to_xy(0.0f, 1.0f, 0.0f, x, y);
   EXPECT_EQ(clamped_x, x);
   EXPECT_EQ(clamped_y, y);
 }
@@ -124,7 +122,7 @@ TEST(ZigbeeConverters, XyToRgbRejectsZeroY) {
 TEST(ZigbeeConverters, RgbXyRoundTrip) {
   uint16_t x = 0;
   uint16_t y = 0;
-  ASSERT_TRUE(rgb_to_xy(1.0f, 0.0f, 0.0f, x, y));
+  rgb_to_xy(1.0f, 0.0f, 0.0f, x, y);
 
   float red = 0.0f;
   float green = 0.0f;

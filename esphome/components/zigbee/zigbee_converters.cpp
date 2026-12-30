@@ -9,9 +9,6 @@
 #include <limits>
 
 namespace esphome::zigbee {
-// convertion between float 0.0 - 1.0 scale and Zigbee uint8_t scale 1 - 254 with 255 = NaN.
-// theoretically 1 should map to the minimum brightness the light can still show, so should
-// set this to 0+eps.
 float level_to_brightness(uint8_t level) {
   if (level == 255)
     return std::numeric_limits<float>::quiet_NaN();
@@ -26,7 +23,6 @@ uint8_t brightness_to_level(float brightness) {
   return static_cast<uint8_t>(roundf(253.0f * brightness) + 1);  // 1 to 254
 }
 
-// Zigbee color temperature in mireds from 1 to 65279.
 uint16_t convert_color_temp(float ct) {
   if (std::isnan(ct) || ct < 1 || ct > 65279)
     return 0;
@@ -46,27 +42,22 @@ uint16_t get_color_temp(float ww, float cw, float min_mireds, float max_mireds) 
   return convert_color_temp(ww / sum * (max_mireds - min_mireds) + min_mireds);
 }
 
-// color temperature or XY
-uint8_t get_color_mode(light::ColorMode mode) {
-  if (!(mode & light::ColorCapability::RGB) &&
-      ((mode & light::ColorCapability::COLOR_TEMPERATURE) || (mode & light::ColorCapability::COLD_WARM_WHITE))) {
-    return 0x02;
+uint8_t get_color_mode(light::ColorMode mode, bool has_xy, bool has_ct) {
+  if (has_ct && (!has_xy || (mode & light::ColorCapability::COLOR_TEMPERATURE) ||
+                 (mode & light::ColorCapability::COLD_WARM_WHITE))) {
+    return ZB_COLOR_MODE_COLOR_TEMPERATURE;
   }
-  // default to XY
-  return 0x01;
+  return ZB_COLOR_MODE_XY;
 }
 
-// This follows Home Assistant's color_RGB_to_xy() conversion. ESPHome uses
-// normalized RGB channel values instead of Home Assistant's 0-255 values, and
-// Zigbee stores each resulting CIE xy component as a 16-bit value.
-bool rgb_to_xy(float red, float green, float blue, uint16_t &x, uint16_t &y) {
+void rgb_to_xy(float red, float green, float blue, uint16_t &x, uint16_t &y) {
   float r = std::clamp(red, 0.0f, 1.0f);
   float g = std::clamp(green, 0.0f, 1.0f);
   float b = std::clamp(blue, 0.0f, 1.0f);
   if (r + g + b == 0.0f) {
     x = 0;
     y = 0;
-    return true;
+    return;
   }
 
   auto gamma_decode = [](float channel) {
@@ -83,11 +74,8 @@ bool rgb_to_xy(float red, float green, float blue, uint16_t &x, uint16_t &y) {
 
   x = static_cast<uint16_t>(std::lroundf(std::clamp(cie_x / sum * 65536.0f, 0.0f, 65279.0f)));
   y = static_cast<uint16_t>(std::lroundf(std::clamp(cie_y / sum * 65536.0f, 0.0f, 65279.0f)));
-  return true;
 }
 
-// This follows Home Assistant's color_xy_to_RGB() conversion. Zigbee provides
-// CIE xy as 16-bit values while ESPHome expects normalized RGB channels.
 bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &blue) {
   float x = zb_x / 65536.0f;
   float y = zb_y / 65536.0f;

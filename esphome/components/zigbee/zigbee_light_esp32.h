@@ -13,14 +13,16 @@
 
 namespace esphome::zigbee {
 
-class ZigbeeLight final : public ZigbeeEntityBase, public light::LightRemoteValuesListener {
+class ZigbeeLight final : public ZigbeeEntityBase,
+                          public ZigbeeAttributeInterface,
+                          public light::LightRemoteValuesListener {
  public:
   ZigbeeLight(ZigbeeComponent *parent, uint8_t endpoint_id, light::LightState *light_state)
-      : ZigbeeEntityBase(parent, endpoint_id),
-        on_off_forwarder_(this, EZB_ZCL_ATTR_TYPE_BOOL, &ZigbeeLight::apply_on_off_),
-        light_state_(light_state) {}
+      : ZigbeeEntityBase(parent, endpoint_id), light_state_(light_state) {}
 
   void setup() override;
+  /// Dispatch a Zigbee write by attribute id and type, which are unique among the light's attributes.
+  void on_value(ezb_zcl_attribute_t attribute) override;
   void on_light_remote_values_update() override;
 
   // After light setup (traits), before zigbee (WIFI)
@@ -32,28 +34,33 @@ class ZigbeeLight final : public ZigbeeEntityBase, public light::LightRemoteValu
   bool loop_internal() override;
   void set_attr_internal() override;
   void report_internal(bool has_lock) override;
+  /// True while a local change is written; the pending write then overwrites the Zigbee value.
+  bool blocked_();
   void apply_on_off_(bool on);
 #ifdef USE_LIGHT_BRIGHTNESS
+  /// Add the Options (execute if off) and RemainingTime attributes of the level or color cluster.
+  void add_transition_attrs_(uint16_t cluster_id, uint16_t options_id, uint16_t remaining_time_id);
+  /// Zigbee color temperature of the values: from the cold/warm white mix in that mode, else the stored one.
+  uint16_t ct_from_values_(const light::LightColorValues &values);
   void apply_level_(uint8_t level);
   void apply_x_(uint16_t x);
   void apply_y_(uint16_t y);
   void apply_ct_(uint16_t ct);
   void apply_color_();
 #endif
-  ZigbeeOnValueForwarder<bool, ZigbeeLight> on_off_forwarder_;
-#ifdef USE_LIGHT_BRIGHTNESS
-  ZigbeeOnValueForwarder<uint8_t, ZigbeeLight> *level_forwarder_{nullptr};
-  ZigbeeOnValueForwarder<uint16_t, ZigbeeLight> *x_forwarder_{nullptr};
-  ZigbeeOnValueForwarder<uint16_t, ZigbeeLight> *y_forwarder_{nullptr};
-  ZigbeeOnValueForwarder<uint16_t, ZigbeeLight> *ct_forwarder_{nullptr};
-#endif
   light::LightState *light_state_;
   light::LightCall next_call_ = light::LightCall(nullptr);
-  bool call_pending_{false};
-  bool block_zigbee_{false};
 #ifdef USE_LIGHT_BRIGHTNESS
   uint16_t x_{0xFFFF};
   uint16_t y_{0xFFFF};
+#endif
+  bool call_pending_{false};
+  bool block_zigbee_{false};
+#ifdef USE_LIGHT_BRIGHTNESS
+  // Clusters exposed by setup()
+  bool has_level_ : 1 {false};
+  bool has_xy_ : 1 {false};
+  bool has_ct_ : 1 {false};
 #endif
 };
 
