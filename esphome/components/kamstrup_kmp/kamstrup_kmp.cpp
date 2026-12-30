@@ -20,13 +20,7 @@ void KamstrupKMPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "kamstrup_kmp:");
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Heat Energy", this->heat_energy_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
-  LOG_SENSOR("  ", "Temperature 1", this->temp1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temp2_sensor_);
-  LOG_SENSOR("  ", "Temperature Difference", this->temp_diff_sensor_);
-  LOG_SENSOR("  ", "Flow", this->flow_sensor_);
-  LOG_SENSOR("  ", "Volume", this->volume_sensor_);
+  LOG_SUB_SENSORS(this);
 
   for (const auto &custom : this->custom_sensors_) {
     LOG_SENSOR("  ", "Custom Sensor", custom.sensor);

@@ -1,0 +1,75 @@
+"""Whether an API client may read the coprocessor's update manifest for the device."""
+
+from collections.abc import Callable
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from esphome.core import CORE
+
+BASE = """
+esphome:
+  name: test
+esp32:
+  variant: esp32p4
+  framework: {type: esp-idf}
+esp32_hosted:
+  variant: ESP32C6
+  reset_pin: GPIO54
+  cmd_pin: GPIO19
+  clk_pin: GPIO18
+  d0_pin: GPIO14
+  d1_pin: GPIO15
+  d2_pin: GPIO16
+  d3_pin: GPIO17
+wifi:
+  ssid: MySSID
+  password: password1
+"""
+HTTP = """
+http_request:
+  verify_ssl: true
+update:
+  - platform: esp32_hosted
+    name: Coprocessor
+    type: http
+    source: https://example.com/esp32c6.json
+"""
+FIRMWARE = Path(__file__).parents[2] / "components/esp32_hosted/test_firmware.bin"
+EMBEDDED = f"""
+update:
+  - platform: esp32_hosted
+    name: Coprocessor
+    type: embedded
+    path: {FIRMWARE.as_posix()}
+    sha256: {hashlib.sha256(FIRMWARE.read_bytes()).hexdigest()}
+"""
+API = "api:\n"
+ENCRYPTED = """
+api:
+  encryption:
+    key: pfV2y1Ld6CdyoCp9N7VJuBmqhE9I8P5rJxGcRWJsaWc=
+"""
+
+
+@pytest.mark.parametrize(
+    ("config", "client_check"),
+    [
+        pytest.param(HTTP + ENCRYPTED, True, id="encrypted"),
+        pytest.param(HTTP + API, False, id="plaintext"),
+        pytest.param(EMBEDDED + ENCRYPTED, False, id="embedded"),
+    ],
+)
+def test_client_check_defines(
+    generate_main: Callable[[str | Path], str],
+    tmp_path: Path,
+    config: str,
+    client_check: bool,
+) -> None:
+    path = tmp_path / "test.yaml"
+    path.write_text(BASE + config)
+    generate_main(path)
+    names = {define.name for define in CORE.defines}
+    assert ("USE_UPDATE_CLIENT_CHECK" in names) is client_check
+    assert ("USE_UPDATE_CLIENT_CHECK_MAX_VERSION" in names) is client_check
