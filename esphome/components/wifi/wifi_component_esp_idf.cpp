@@ -153,7 +153,8 @@ static bool tx_done_callback_lost() {
   // Polls far apart (BLE off) cannot tell when the new frames went in, so the wait starts over
   const bool gap = now - s_tx_last_poll >= TX_LOST_CB_QUIET_MS;
   s_tx_last_poll = now;
-  if (done != s_tx_done_seen || accepted == s_tx_accepted_seen || gap) {
+  // A refused frame is taken back, so the accepted count can also fall between polls
+  if (done != s_tx_done_seen || static_cast<int32_t>(accepted - s_tx_accepted_seen) <= 0 || gap) {
     s_tx_done_seen = done;
     s_tx_accepted_seen = accepted;
     s_tx_unfinished_since = now;
