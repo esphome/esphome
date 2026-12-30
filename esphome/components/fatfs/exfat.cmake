@@ -5,8 +5,8 @@
 # On Windows the variable has backslashes, which a replacement text takes as escapes
 file(TO_CMAKE_PATH "$ENV{IDF_PATH}/components/fatfs" exfat_source)
 
-# Write a file of the original with changes. replacements holds pairs of a regular expression and its replacement,
-# and each of them must match.
+# Write the file name of the original to output, with changes. The other arguments are pairs of a regular expression and
+# its replacement, and each of them must match.
 function(exfat_patch name output)
   file(READ "${exfat_source}/${name}" content)
   while(ARGN)
