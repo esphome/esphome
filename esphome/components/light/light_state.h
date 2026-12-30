@@ -225,10 +225,16 @@ class LightState : public EntityBase, public Component {
   }
 
   /// Set the default transition length, i.e. the transition length when no transition is provided.
+  /// Does nothing in builds with only on/off lights, which have no transitions.
+#ifdef USE_LIGHT_BRIGHTNESS
   void set_default_transition_length(uint32_t default_transition_length) {
     this->default_transition_length_ = default_transition_length;
   }
   uint32_t get_default_transition_length() const { return this->default_transition_length_; }
+#else
+  void set_default_transition_length(uint32_t default_transition_length) {}
+  uint32_t get_default_transition_length() const { return 0; }
+#endif
 
 #ifdef USE_LIGHT_FLASH_TRANSITION_LENGTH
   /// Set the flash transition length; only compiled in when a light configures one
@@ -532,8 +538,10 @@ class LightState : public EntityBase, public Component {
   /// Values live in flash as function body; no per-instance data storage beyond this pointer.
   void (*state_callback_)(LightStateRTCState &, bool restored){nullptr};
 
+#ifdef USE_LIGHT_BRIGHTNESS
   /// Default transition length for all transitions in ms.
   uint32_t default_transition_length_{};
+#endif
 #ifdef USE_LIGHT_FLASH_TRANSITION_LENGTH
   /// Transition length to use for flash transitions.
   uint32_t flash_transition_length_{};  // Keep in sync with DEFAULT_FLASH_TRANSITION_LENGTH in __init__.py

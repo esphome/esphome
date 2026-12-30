@@ -1,0 +1,45 @@
+esphome:
+  name: light-binary-only
+  on_boot:
+    - lambda: |-
+        using Setter = light::LightCall &(light::LightCall::*) (float);
+        static constexpr Setter SETTERS[] = {
+            &light::LightCall::set_brightness, &light::LightCall::set_color_brightness,
+            &light::LightCall::set_red,        &light::LightCall::set_white,
+            &light::LightCall::set_color_temperature, &light::LightCall::set_cold_white,
+            &light::LightCall::set_warm_white,
+        };
+        for (auto setter : SETTERS)
+          (id(test_binary_light).turn_on().*setter)(0.5f).perform();
+        id(test_binary_light).turn_on().set_color_mode(light::ColorMode::RGB).perform();
+        id(test_binary_light).turn_on().set_transition_length(1000).perform();
+        id(test_binary_light).turn_on().set_effect(1u).perform();
+    - lambda: |-
+        static_assert(sizeof(light::LightColorValues) == 2, "only the state and color mode are stored");
+        light::LightColorValues values;
+        values.set_state(true);
+        values.set_brightness(0.25f);
+        values.set_red(0.25f);
+        values.set_color_temperature(200.0f);
+        ESP_LOGI("test", "VALUES: %.2f %.2f %.2f %.2f", values.get_state(), values.get_brightness(), values.get_red(),
+                 values.get_color_temperature());
+host:
+api:  # Port will be automatically injected
+logger:
+  level: DEBUG
+
+output:
+  - platform: template
+    id: binary_output
+    type: binary
+    write_action:
+      - logger.log:
+          format: "BINARY_OUTPUT:%s"
+          args: [YESNO(state)]
+
+light:
+  - platform: binary
+    name: "Test Binary Light"
+    id: test_binary_light
+    output: binary_output
+    restore_mode: ALWAYS_ON
