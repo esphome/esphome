@@ -213,7 +213,10 @@ def _completed(rc: int = 0) -> SimpleNamespace:
     return SimpleNamespace(returncode=rc, stdout="", stderr="")
 
 
-def test_run_compile_builds_and_reports_success(compile_env: SimpleNamespace) -> None:
+def test_run_compile_builds_and_reports_success(
+    compile_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("esphome.helpers.get_usable_cpu_count", lambda: 10)
     elf = compile_env.build_dir / PROGRAM_NAME
 
     def build(cmd: list[str], **kwargs: object) -> SimpleNamespace:

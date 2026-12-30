@@ -29,7 +29,13 @@ from esphome.espidf import variant_to_idf_target
 from esphome.espidf.component_mirror import component_mirror_env, sync_component_mirror
 from esphome.espidf.framework import check_esp_idf_install, get_framework_env
 from esphome.espidf.size_summary import print_summary
-from esphome.helpers import add_git_ceiling_directory, get_bool_env, rmtree, write_file
+from esphome.helpers import (
+    add_git_ceiling_directory,
+    effective_compile_process_limit,
+    get_bool_env,
+    rmtree,
+    write_file,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -492,7 +498,7 @@ def _size_env() -> dict[str, str]:
 def _build_jobs(config) -> int | None:
     """Ninja's -j: compile_process_limit, else IDF_PY_BUILD_JOBS as idf.py read it."""
     if (limit := config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT)) is not None:
-        return limit
+        return effective_compile_process_limit(limit)
     if not (value := os.environ.get("IDF_PY_BUILD_JOBS")):
         return None
     try:

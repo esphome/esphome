@@ -28,6 +28,7 @@ from esphome.build_helpers.ninja import (
 from esphome.build_helpers.tools_cache import HOST_TOOLS_CACHE
 from esphome.const import CONF_COMPILE_PROCESS_LIMIT, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
+from esphome.helpers import effective_compile_process_limit
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -143,7 +144,9 @@ def run_compile(config: ConfigType, verbose: bool) -> int:
     cmd = [str(ninja_path)]
     if verbose:
         cmd.append("-v")
-    if jobs := config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT):
+    if jobs := effective_compile_process_limit(
+        config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT)
+    ):
         cmd += ["-j", str(jobs)]
     # The explicit target, not the default statement: a generator defect
     # that drops it fails loudly with "unknown target" instead of a green

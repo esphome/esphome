@@ -12,6 +12,7 @@ from esphome.build_helpers.native import warn_ignored_platformio_options
 from esphome.build_helpers.ninja import refresh_compile_commands
 from esphome.const import CONF_COMPILE_PROCESS_LIMIT, CONF_ESPHOME
 from esphome.core import CORE
+from esphome.helpers import effective_compile_process_limit
 from esphome.types import ConfigType
 
 if TYPE_CHECKING:
@@ -80,7 +81,9 @@ def run_compile(config: ConfigType, verbose: bool) -> int:
     cmd = [str(paths.ninja)]
     if verbose:
         cmd.append("-v")
-    if jobs := config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT):
+    if jobs := effective_compile_process_limit(
+        config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT)
+    ):
         cmd += ["-j", str(jobs)]
     # Explicit targets: a generator defect that drops them fails loudly
     # instead of a green no-op run leaving stale artifacts in place

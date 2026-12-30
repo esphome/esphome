@@ -176,6 +176,24 @@ def test_is_ip_address__valid(value):
 
 
 @pytest.mark.parametrize(
+    ("limit", "usable", "expected"),
+    [
+        (None, 4, None),
+        (1, 4, 1),
+        (4, 4, 4),
+        # Configured for a larger remote builder, clamped on this machine.
+        (6, 4, 4),
+        # The same configuration uses the full limit on a larger builder.
+        (6, 10, 6),
+        (0, 4, 1),
+    ],
+)
+def test_effective_compile_process_limit(monkeypatch, limit, usable, expected):
+    monkeypatch.setattr(helpers, "get_usable_cpu_count", lambda: usable)
+    assert helpers.effective_compile_process_limit(limit) == expected
+
+
+@pytest.mark.parametrize(
     "var, value, default, expected",
     (
         ("FOO", None, False, False),
