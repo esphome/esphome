@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef USE_ESP32
+#ifdef USE_ESP32_VARIANT_ESP32P4
 
 #include <driver/sdmmc_host.h>
 #include <sdmmc_cmd.h>
@@ -70,4 +70,4 @@ class SdMmc final : public storage::BlockDevice, public Component {
 
 }  // namespace esphome::sd_mmc
 
-#endif  // USE_ESP32
+#endif  // USE_ESP32_VARIANT_ESP32P4

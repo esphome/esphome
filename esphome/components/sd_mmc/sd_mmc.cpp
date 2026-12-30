@@ -1,4 +1,4 @@
-#ifdef USE_ESP32
+#ifdef USE_ESP32_VARIANT_ESP32P4
 
 #include "sd_mmc.h"
 
@@ -373,4 +373,4 @@ StorageError SdMmc::device_sync() {
 
 }  // namespace esphome::sd_mmc
 
-#endif  // USE_ESP32
+#endif  // USE_ESP32_VARIANT_ESP32P4
