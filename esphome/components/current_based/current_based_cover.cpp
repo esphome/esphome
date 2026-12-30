@@ -1,4 +1,5 @@
 #include "current_based_cover.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
 #include <cfloat>
@@ -7,9 +8,6 @@
 namespace esphome::current_based {
 
 ESPHOME_LOG_TAG(TAG, "current_based.cover");
-
-// A movement that waits for its start: a rollback or a change of direction
-static constexpr uint32_t START_TIMEOUT_ID = 0;
 
 // No action blocks longer than this: it is the longest watchdog timeout that can be set
 static constexpr uint32_t MAX_ACTION_MS = 60000;

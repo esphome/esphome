@@ -57,6 +57,9 @@ class CurrentBasedCover final : public cover::Cover, public Component {
  protected:
   friend class testing::CoverClockAccess;
 
+  // A movement that waits for its start: a rollback or a change of direction
+  static constexpr uint32_t START_TIMEOUT_ID = 0;
+
   void control(const cover::CoverCall &call) override;
   void stop_prev_action_();
 
