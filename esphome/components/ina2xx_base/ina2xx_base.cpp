@@ -192,18 +192,7 @@ void INA2XX::dump_config() {
 
   ESP_LOGCONFIG(TAG, "  Device is %s", LOG_STR_ARG(ModelStrings::get_log_str(this->ina_model_, INA_UNKNOWN)));
 
-  LOG_SENSOR("  ", "Shunt Voltage", this->shunt_voltage_sensor_);
-  LOG_SENSOR("  ", "Bus Voltage", this->bus_voltage_sensor_);
-  LOG_SENSOR("  ", "Die Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
-
-  if (this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) {
-    LOG_SENSOR("  ", "Energy J", this->energy_joules_sensor_);
-    LOG_SENSOR("  ", "Energy Wh", this->energy_sensor_);
-    LOG_SENSOR("  ", "Charge C", this->charge_coulombs_sensor_);
-    LOG_SENSOR("  ", "Charge Ah", this->charge_sensor_);
-  }
+  LOG_SUB_SENSORS(this);
 }
 
 bool INA2XX::reset_energy_counters() {

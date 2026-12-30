@@ -15,9 +15,7 @@ enum MeasurementMode : uint8_t {
 };
 
 class SCD4XComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSOR(co2)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((co2, "CO2"), (temperature, "Temperature"), (humidity, "Humidity"))
   // Input sensors for compensation
   SUB_SENSOR(ambient_pressure_source)
 

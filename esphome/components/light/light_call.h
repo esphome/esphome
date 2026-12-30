@@ -2,6 +2,7 @@
 
 #include "light_color_values.h"
 #include "light_caller_id.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/string_ref.h"
 
@@ -14,6 +15,15 @@ namespace light {
 
 class LightState;
 class LightTraits;
+
+#ifdef USE_LIGHT_MOVE
+/// What a light.move changes
+enum class LightMoveKind : uint8_t {
+  LIGHT_MOVE_KIND_NONE,
+  LIGHT_MOVE_KIND_BRIGHTNESS,
+  LIGHT_MOVE_KIND_COLOR_TEMPERATURE,
+};
+#endif
 
 /** This class represents a requested change in a light state.
  *
@@ -194,6 +204,9 @@ class LightCall {
   void perform();
 
  protected:
+#ifdef USE_LIGHT_MOVE
+  friend class LightState;
+#endif
   /// Get the currently targeted, or active if none set, color mode.
   ColorMode get_active_color_mode_();
 
@@ -259,6 +272,10 @@ class LightCall {
   uint16_t flags_{FLAG_PUBLISH | FLAG_SAVE};  // Tracks which values are set
   ColorMode color_mode_;
   bool state_;
+#ifdef USE_LIGHT_MOVE
+  /// On the call, not LightState, so a nested call (a log callback) cannot take it
+  LightMoveKind move_{LightMoveKind::LIGHT_MOVE_KIND_NONE};
+#endif
 #ifdef USE_LIGHT_CALLER_ID
   LightCallerId caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
 #endif
