@@ -2973,7 +2973,16 @@ def test_python_import_benchmarked_components_imports_real_components() -> None:
     """The set is what importing the real benchmark's components loads."""
     loaded = determine_jobs.python_import_benchmarked_components()
     # What else they pull in changes as imports are deferred, so only the listed ones are pinned
-    assert {"binary_sensor", "sensor", "logger"} <= loaded
+    assert {
+        "binary_sensor",
+        "sensor",
+        "logger",
+        "esp32",
+        "esp8266",
+        "rp2",
+        "bk72xx",
+        "libretiny",
+    } <= loaded
 
 
 def test_should_run_benchmarks_python_import_benchmarked_component() -> None:

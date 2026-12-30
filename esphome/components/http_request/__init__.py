@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from esphome.const import (
 )
 from esphome.core import CORE, ID, Lambda, TimePeriodMilliseconds
 from esphome.cpp_generator import MockObj, TemplateArgsType
+import esphome.final_validate as fv
 from esphome.helpers import IS_MACOS
 from esphome.types import ConfigType
 
@@ -68,6 +70,36 @@ CONF_HEADERS = "headers"
 CONF_COLLECT_HEADERS = "collect_headers"
 CONF_BODY = "body"
 CONF_JSON = "json"
+
+
+@dataclass(frozen=True)
+class HttpRequestSettings:
+    """Settings of the http_request component, as http_request_settings() returns them."""
+
+    # None on platforms without a buffer_size_tx option
+    buffer_size_tx: int | None
+    follow_redirects: bool
+    redirect_limit: int
+
+
+def http_request_settings() -> HttpRequestSettings | None:
+    """Return the settings of the http_request component, for final validation.
+
+    None without an http_request component.
+    """
+    if (config := fv.full_config.get().get(DOMAIN)) is None:
+        return None
+    return HttpRequestSettings(
+        buffer_size_tx=config.get(CONF_BUFFER_SIZE_TX),
+        follow_redirects=config[CONF_FOLLOW_REDIRECTS],
+        redirect_limit=config[CONF_REDIRECT_LIMIT],
+    )
+
+
+def custom_ca_configured() -> bool:
+    """True when HTTPS requests trust only a configured CA certificate."""
+    config = CORE.config.get(DOMAIN) or {}
+    return bool(config.get(CONF_VERIFY_SSL) and config.get(CONF_CA_CERTIFICATE_PATH))
 
 
 def validate_url(value: Any) -> str:

@@ -36,19 +36,22 @@ class SourceInfoTextSensor final : public text_sensor::TextSensor {
 };
 #endif
 
+// Sub-sensors that only exist with source information
+#ifdef USE_FUSB302B_SOURCE_INFO
+#define FUSB302B_SOURCE_INFO_SENSORS(...) __VA_ARGS__
+#else
+#define FUSB302B_SOURCE_INFO_SENSORS(...)
+#endif
+
 /// FUSB302B USB Type-C / Power Delivery sink controller.
 ///
 /// A dedicated task owns all I2C traffic to the chip so that PD replies meet the protocol timing
 /// even while the main loop is busy. The main loop only publishes state changes.
 class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
 #ifdef USE_SENSOR
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-#ifdef USE_FUSB302B_SOURCE_INFO
-  SUB_SENSOR(max_voltage)
-  SUB_SENSOR(max_current)
-  SUB_SENSOR(max_power)
-#endif
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"),
+              FUSB302B_SOURCE_INFO_SENSORS((max_voltage, "Maximum Voltage"), (max_current, "Maximum Current"),
+                                           (max_power, "Maximum Power")))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(contract)

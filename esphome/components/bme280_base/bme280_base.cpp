@@ -136,14 +136,13 @@ void BME280Component::dump_config() {
   ESP_LOGCONFIG(TAG, "  IIR Filter: %s", LOG_STR_ARG(IIRFilterStrings::get_log_str(this->iir_filter_)));
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  ESP_LOGCONFIG(TAG, "    Oversampling: %s",
-                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)));
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  ESP_LOGCONFIG(TAG, "    Oversampling: %s",
-                LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)));
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  ESP_LOGCONFIG(TAG, "    Oversampling: %s",
+  LOG_SUB_SENSORS(this);
+  ESP_LOGCONFIG(TAG,
+                "  Temperature Oversampling: %s\n"
+                "  Pressure Oversampling: %s\n"
+                "  Humidity Oversampling: %s",
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->temperature_oversampling_)),
+                LOG_STR_ARG(OversamplingStrings::get_log_str(this->pressure_oversampling_)),
                 LOG_STR_ARG(OversamplingStrings::get_log_str(this->humidity_oversampling_)));
 }
 

@@ -59,7 +59,30 @@ CACHE_HIT_HEAVY_MODULES = ("esphome.yaml_util", "yaml")
 
 # The OTA upload code and the image checks it uses load only for an upload,
 # never from a bare ``import esphome.__main__``.
-UPLOAD_HEAVY_MODULES = ("esphome.cli.ota_upload", "esphome.ota_image")
+UPLOAD_HEAVY_MODULES = (
+    "esphome.cli.delta_patch",
+    "esphome.cli.delta_upload",
+    "esphome.cli.ota_upload",
+    "esphome.cli.upload",
+    "esphome.ota_image",
+)
+
+# Upload, logs and CLI code a target platform must never load: every config
+# and compile run imports its platform. Packages count with their submodules.
+PLATFORM_HEAVY_MODULES = (
+    "aioesphomeapi",
+    "esphome.__main__",
+    "esphome.api_client",
+    "esphome.bundle",
+    "esphome.cli",
+    "esphome.espota2",
+    "esphome.mqtt",
+    "esphome.ota_image",
+    "esphome.upload_targets",
+    "esphome.web_server_logs",
+    "esphome.web_server_ota",
+    "esphome.zeroconf",
+)
 
 # Stdlib modules deferred out of the dispatch fast path: a cache-hit
 # upload/logs run never writes a file (tempfile), spawns a process
@@ -142,6 +165,7 @@ def test_watched_heavy_modules_exist() -> None:
         + CACHE_HIT_HEAVY_MODULES
         + STDLIB_FAST_PATH_MODULES
         + UPLOAD_HEAVY_MODULES
+        + PLATFORM_HEAVY_MODULES
     ):
         assert importlib.util.find_spec(module) is not None, (
             f"{module} no longer resolves; update the heavy-module lists"
@@ -304,6 +328,51 @@ def test_entity_component_does_not_import_integrations(component: str) -> None:
         f"top level: {leaked}. Keep the shared schema fragments in "
         "esphome.core.entity_helpers and import the integration inside "
         "to_code instead."
+    )
+
+
+def _target_platforms() -> list[str]:
+    """Every target platform component, found from source."""
+    components = Path(__file__).parents[2] / "esphome" / "components"
+    return sorted(
+        init.parent.name
+        for init in components.glob("*/__init__.py")
+        if "IS_TARGET_PLATFORM = True" in init.read_text(encoding="utf-8")
+    )
+
+
+def test_target_platform_discovery_finds_esp32() -> None:
+    """A discovery that silently finds nothing would skip every check below."""
+    assert "esp32" in _target_platforms()
+
+
+@pytest.mark.parametrize("platform", _target_platforms())
+def test_target_platform_does_not_import_upload_code(platform: str) -> None:
+    """A target platform must not drag in the upload, logs or CLI code.
+
+    Each config and compile run imports the platform module; constants it
+    shares with the upload code live in ``esphome.const`` or a small module
+    of their own, so the upload chain only loads for an upload.
+    """
+    check = (
+        f"import sys; import esphome.components.{platform}; "
+        f"watched = {PLATFORM_HEAVY_MODULES!r}; "
+        "leaked = [m for m in sys.modules "
+        "if m.startswith(tuple(w + '.' for w in watched)) or m in watched]; "
+        "print(','.join(sorted(leaked)))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", check],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    leaked = result.stdout.strip()
+    assert not leaked, (
+        f"esphome.components.{platform} imports upload or CLI modules at top "
+        f"level: {leaked}. Move the shared constants out of them, or import "
+        "them inside the function that needs them."
     )
 
 
