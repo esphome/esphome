@@ -20,7 +20,7 @@ from esphome.const import (
 )
 
 # Keep in sync with platformio.ini and esphome/idf_component.yml.
-WIREGUARD_VERSION = "0.4.9"
+WIREGUARD_VERSION = "0.5.0"
 
 CONF_NETMASK = "netmask"
 CONF_PRIVATE_KEY = "private_key"
@@ -143,6 +143,12 @@ async def to_code(config):
 
     if config[CONF_REQUIRE_CONNECTION_TO_PROCEED]:
         cg.add(var.disable_auto_proceed())
+
+    # Where the network component arbitrates the default route (ESP32 with more
+    # than one interface in network: priority:), send a keepalive when it moves
+    # so the peer learns the new source address without waiting for the interval.
+    if await network.register_active_interface_listener(var):
+        cg.add_define("USE_WIREGUARD_ACTIVE_INTERFACE_LISTENER")
 
     # Workaround for crash on IDF 5+
     # See https://github.com/trombik/esp_wireguard/issues/33#issuecomment-1568503651
