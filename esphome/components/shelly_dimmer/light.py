@@ -167,7 +167,9 @@ def validate_sha256(value: Any) -> str:
     return value
 
 
-def validate_version(value: str) -> str:
+def validate_version(value: Any) -> str:
+    # Not cv.string: an unquoted 51.10 would become "51.1"
+    value = cv.string_strict(value)
     parse_firmware_version(value)
     return value
 

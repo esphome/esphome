@@ -1,0 +1,15 @@
+esphome:
+  name: test
+  on_boot:
+    - http_request.get:
+        url: http://example.com
+        timeout: 30s
+
+bk72xx:
+  board: generic-bk7231n-qfn32-tuya
+
+wifi:
+  ssid: test
+  password: testtest
+
+http_request:

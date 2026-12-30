@@ -2,6 +2,7 @@ from esphome import automation
 from esphome.automation import maybe_simple_id
 import esphome.codegen as cg
 from esphome.components import i2c, sensirion_common, sensor
+from esphome.components.sensirion_common import auto_cleaning_interval
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -90,7 +91,7 @@ CONFIG_SCHEMA = (
                 accuracy_decimals=0,
                 state_class=STATE_CLASS_MEASUREMENT,
             ),
-            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): cv.update_interval,
+            cv.Optional(CONF_AUTO_CLEANING_INTERVAL): auto_cleaning_interval,
             cv.Optional(CONF_IDLE_INTERVAL): cv.update_interval,
         }
     )

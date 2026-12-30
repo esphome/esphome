@@ -13,9 +13,7 @@
 namespace esphome::shelly_dimmer {
 
 class ShellyDimmer final : public PollingComponent, public light::LightOutput, public uart::UARTDevice {
-  SUB_SENSOR(power)
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
+  SUB_SENSORS((power, "Power"), (voltage, "Voltage"), (current, "Current"))
 
  private:
   // Holds the largest reply, a 24 byte poll

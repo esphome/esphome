@@ -67,7 +67,7 @@ extern "C" uint32_t fdb_calc_crc32(uint32_t crc, const void *buf, size_t size);
 
 /// Declares the `<name>_publisher_` function pointer and `set_<name>_publisher()` that a cg.HubFunction named
 /// `<name>` fills; the pointer stays nullptr when no child added an item, so check it before calling.
-/// Use it in a public section: it ends on `public:`.
+/// Use it in a public section: it ends on `public:`. A hub that exists only once can use `direct=` instead.
 #define HUB_PUBLISHER(name, ...) HUB_PUBLISHER_RETURNING(void, name, __VA_ARGS__)
 /// HUB_PUBLISHER for a cg.HubFunction that returns `ret` (bool: whether any item was true).
 #define HUB_PUBLISHER_RETURNING(ret, name, ...) \
@@ -2218,30 +2218,49 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
     }
   }
 
-  /// Heap home of a callable stored by create_boxed(); the header knows how to free it.
+  /// Heap home of a callable stored by create_boxed(); the header knows how to call and free it.
   struct Box {
     void (*free)(Box *box);
+    R (*invoke)(Box *box, Ts... args);
   };
 
-  /// Store any callable on the heap with a deleter, for an owner that can later free_boxed() it.
+  /// The fn_ of every boxed Callback of this signature, which is how is_boxed() recognises one.
+  static R invoke_boxed(void *ctx, Ts... args) {
+    auto *box = static_cast<Box *>(ctx);
+    return box->invoke(box, std::forward<Ts>(args)...);
+  }
+
+  /// Store any callable on the heap with a deleter, for an owner that can later free it.
   template<typename F> static Callback create_boxed(F &&callable) {
     struct Boxed : Box {
       std::decay_t<F> fn;
     };
-    auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); }},  // NOLINT(cppcoreguidelines-owning-memory)
+    auto *box = new Boxed{{[](Box *b) { delete static_cast<Boxed *>(b); },  // NOLINT(cppcoreguidelines-owning-memory)
+                           [](Box *b, Ts... args) -> R { return invoke_target(static_cast<Boxed *>(b)->fn, args...); }},
                           std::forward<F>(callable)};
-    return {[](void *c, Ts... args) -> R {
-              return invoke_target(static_cast<Boxed *>(static_cast<Box *>(c))->fn, args...);
-            },
-            static_cast<Box *>(box)};
+    return {invoke_boxed, static_cast<Box *>(box)};
   }
 
   // NOLINTEND(performance-unnecessary-value-param)
 
+  /// Whether this Callback was made by create_boxed() and not freed by free_if_boxed().
+  bool is_boxed() const { return this->fn_ == invoke_boxed; }
+
   /// Free the callable of a Callback made by create_boxed(); the Callback must not be called afterwards.
+  /// Leaves is_boxed() true, so prefer free_if_boxed().
   void free_boxed() const {
     auto *box = static_cast<Box *>(this->ctx_);
     box->free(box);
+  }
+
+  /// Free the callable if create_boxed() made it and leave the Callback unset; does nothing otherwise.
+  void free_if_boxed() {
+    if (this->is_boxed()) {
+      // Unset first, so a destructor that reaches this Callback again frees nothing
+      auto *box = static_cast<Box *>(this->ctx_);
+      *this = Callback{};
+      box->free(box);
+    }
   }
 };
 
@@ -2609,6 +2628,41 @@ class LockGuard {
  private:
   Mutex &mutex_;
 };
+
+/** Copy, lock and replace a std::shared_ptr or std::weak_ptr that one task replaces while another copies it.
+ *
+ * Without a lock the copy is undefined: the assignment can free the old control block. Pass the same Mutex at every
+ * access, usually one file-level `static Mutex` per component. A blocking mutex, not std::atomic<std::shared_ptr>
+ * (spins with a yield, starving a preempted lower priority writer) or a spinlock (on chips without atomic
+ * instructions every count change takes a pthread mutex). The old value is released after the lock.
+ */
+template<typename T> T locked_copy(Mutex &lock, const T &pointer) {
+  LockGuard guard(lock);
+  return pointer;
+}
+
+/// Lock a std::weak_ptr that another task may replace with locked_replace(); one count change instead of two.
+template<typename T> std::shared_ptr<T> locked_lock(Mutex &lock, const std::weak_ptr<T> &pointer) {
+  LockGuard guard(lock);
+  return pointer.lock();
+}
+
+/// Replace a smart pointer that other tasks copy with locked_copy() or locked_lock().
+/// value is copied before the lock, so a source another task replaces must come from locked_copy() first.
+template<typename T> void locked_replace(Mutex &lock, T &pointer, std::type_identity_t<T> value) {
+  LockGuard guard(lock);
+  pointer.swap(value);
+}
+
+/// Clear a smart pointer that other tasks replace with locked_replace(), and return what it held.
+template<typename T> T locked_take(Mutex &lock, T &pointer) {
+  T taken;
+  {
+    LockGuard guard(lock);
+    taken.swap(pointer);
+  }
+  return taken;
+}
 
 /** Helper class to disable interrupts.
  *

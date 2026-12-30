@@ -24,6 +24,12 @@ async def test_vbus_dump_listeners(
         await waiter.wait_for_each(
             "Deltasol CS4:",
             "- 'CS4 Temp 1'",
+            "- 'CS4 Temp 5'",
+            "- 'CS4 Flow'",
+            "Deltasol CS2:",
+            "- 'CS2 Temp 1'",
+            "- 'CS2 Pump'",
+            "- 'CS2 Hours'",
             "VBus Custom Sensor:",
             "Source address: 0x1234",
             "Dest address: ANY",
