@@ -1,6 +1,7 @@
 #include "nextion.h"
 
 #include <algorithm>
+#include <array>
 #include <cinttypes>
 #include <cstring>
 #include <new>
@@ -54,6 +55,9 @@ static constexpr size_t MAX_ADDT_VALUES = 255;
 static constexpr uint32_t MAX_ADDT_WAIT_MS = 5000;
 // The next addt waits this long at most for the 0xFD after the values
 static constexpr uint32_t MAX_TRANSFER_DONE_WAIT_MS = 1000;
+// After the filler for a lost 0xFE, nothing else goes out for this long plus its wire time, so an error that comes
+// meanwhile answers the filler
+static constexpr uint32_t FILLER_REPLY_WAIT_MS = 100;
 #endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
 
 void Nextion::setup() {
@@ -476,12 +480,20 @@ bool Nextion::has_unhandled_answers_() {
 }
 
 bool Nextion::must_wait_for_waveform_() {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (this->connection_state_.waveform_filler_pending_) {
+    if (now - this->values_sent_time_ <
+            FILLER_REPLY_WAIT_MS + this->parent_->wire_time_us(this->addt_count_ + DELIMITER_SIZE) / 1000 ||
+        this->has_unhandled_answers_())
+      return true;
+    this->connection_state_.waveform_filler_pending_ = false;
+  }
+
   if (!this->is_addt_sent_())
     return false;
 
   // The addt can wait in the display's buffer behind commands it is still answering
   NextionQueue *nb = this->waveform_queue_.front();
-  const uint32_t now = App.get_loop_component_start_time();
   if (now - nb->queue_time < MAX_ADDT_WAIT_MS || this->has_unhandled_answers_())
     return true;
 
@@ -489,6 +501,16 @@ bool Nextion::must_wait_for_waveform_() {
   NextionComponentBase *component = nb->component;
   ESP_LOGW(TAG, "No 0xFE after %" PRIu32 " ms for waveform ID %d/ch %d", MAX_ADDT_WAIT_MS,
            component->get_component_id(), component->get_wave_channel_id());
+  // A display that still waits for the values would take the next commands as values. The filler finishes them, and
+  // draws the oldest waiting value again; a display that was not waiting answers it as a broken command.
+  std::array<uint8_t, MAX_ADDT_VALUES + DELIMITER_SIZE> filler;
+  std::fill_n(filler.begin(), this->addt_count_, component->get_wave_buffer()[0]);
+  std::memcpy(filler.data() + this->addt_count_, COMMAND_DELIMITER, DELIMITER_SIZE);
+  this->write_array(filler.data(), this->addt_count_ + DELIMITER_SIZE);
+  this->command_pacer_.mark_sent(now);
+  this->values_sent_time_ = now;
+  this->connection_state_.waveform_done_pending_ = true;
+  this->connection_state_.waveform_filler_pending_ = true;
   this->drop_waveform_entry_();
   return true;
 }
@@ -644,6 +666,18 @@ void Nextion::process_nextion_commands_() {
 
     to_process_length -= 1;
     to_process = this->command_data_.substr(1, to_process_length);
+
+#if defined(USE_NEXTION_COMMAND_SPACING) && defined(USE_NEXTION_WAVEFORM)
+    // Nothing else goes out until the filler's error or its time is up, so this is the filler's error. A display that
+    // took the filler as a command was not waiting for values and sends no 0xFD.
+    if ((nextion_event == 0x00 || nextion_event == 0x1A) && this->connection_state_.waveform_filler_pending_) {
+      ESP_LOGV(TAG, "0x%02X after the waveform filler ignored", nextion_event);
+      this->connection_state_.waveform_filler_pending_ = false;
+      this->connection_state_.waveform_done_pending_ = false;
+      this->command_data_.erase(0, to_process_length + DELIMITER_SIZE + 1);
+      continue;
+    }
+#endif  // USE_NEXTION_COMMAND_SPACING && USE_NEXTION_WAVEFORM
 
     switch (nextion_event) {
       case 0x00:  // instruction sent by user has failed

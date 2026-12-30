@@ -1479,8 +1479,11 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #endif  // USE_NEXTION_WAVEFORM
   }
 
-  /// Whether a new command waits in the queue: older ones still wait, or an addt waits for its 0xFE
-  bool must_queue_commands_() const { return this->has_unsent_commands_() || this->is_addt_sent_(); }
+  /// Whether a new command waits in the queue: older ones still wait, an addt waits for its 0xFE, or the filler for a
+  /// lost 0xFE waits for its error
+  bool must_queue_commands_() const {
+    return this->has_unsent_commands_() || this->is_addt_sent_() || this->connection_state_.waveform_filler_pending_;
+  }
 
 #ifdef USE_NEXTION_WAVEFORM
   /// When the waveform values last went out
@@ -1512,7 +1515,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #ifdef USE_NEXTION_COMMAND_SPACING
   /// Whether the display sent something that loop() has not read or handled yet
   bool has_unhandled_answers_();
-  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS
+  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS, and sends
+  /// filler for the values it announced. Also holds the commands while the filler's error may come.
   bool must_wait_for_waveform_();
 #endif  // USE_NEXTION_COMMAND_SPACING
 #endif  // USE_NEXTION_WAVEFORM
@@ -1552,7 +1556,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
     uint8_t waveform_done_pending_ : 1;     ///< Waveform values went out and their 0xFD has not come yet
-    uint8_t reserved_ : 1;                  ///< Reserved bit for future flag additions
+    uint8_t waveform_filler_pending_ : 1;   ///< The filler for a lost 0xFE went out, and its error may still come
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
 #ifdef USE_NEXTION_WAVEFORM
   /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out. After its 0xFE,
