@@ -92,8 +92,11 @@ void DPS310Component::update() {
 
 void DPS310Component::read_() {
   uint8_t reg = 0;
-  if (!this->status_comm_check(this->read_byte(DPS310_REG_MEAS_CFG, &reg)))
+  if (!this->status_comm_check(this->read_byte(DPS310_REG_MEAS_CFG, &reg))) {
+    // Let the next update start a new read instead of skipping every update from now on
+    this->update_in_progress_ = false;
     return;
+  }
 
   if ((!this->got_pres_) && (reg & DPS310_BIT_PRS_RDY)) {
     this->read_pressure_();
