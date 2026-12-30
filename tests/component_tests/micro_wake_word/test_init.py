@@ -19,11 +19,19 @@ from esphome.components.micro_wake_word import (
     LOCAL_SCHEMA,
     TYPE_LOCAL,
     _feature_step_size_validate,
-    _validate_playback_model,
+    _playback_models,
+    _validate_playback_models,
     _warn_playback_task_core,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_MODEL, CONF_PATH, CONF_TYPE, PlatformFramework
+from esphome.const import (
+    CONF_ID,
+    CONF_MICROPHONE,
+    CONF_MODEL,
+    CONF_PATH,
+    CONF_TYPE,
+    PlatformFramework,
+)
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -198,18 +206,63 @@ def test_vad_feature_step_size_must_match_wake_word_models(
 
 
 @pytest.mark.parametrize(
-    ("wake_word", "target", "expectation"),
+    ("models", "expected"),
     [
-        pytest.param("stop", "stop", nullcontext(), id="wake-word"),
+        pytest.param({CONF_MODEL: "stop"}, ["stop"], id="model"),
+        pytest.param({CONF_MODELS: "stop"}, ["stop"], id="models-one"),
+        pytest.param(
+            {CONF_MODELS: ["stop", "okay_nabu"]}, ["stop", "okay_nabu"], id="models-two"
+        ),
+    ],
+)
+def test_playback_rejection_accepts_one_or_more_models(
+    set_core_config: SetCoreConfigCallable,
+    models: dict[str, Any],
+    expected: list[str],
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    config = CONFIG_SCHEMA(
+        {CONF_PLAYBACK_REJECTION: {CONF_MICROPHONE: "mic", **models}}
+    )
+    models_found = _playback_models(config[CONF_PLAYBACK_REJECTION])
+    assert [model.id for model in models_found] == expected
+
+
+@pytest.mark.parametrize(
+    "models",
+    [
+        pytest.param({}, id="none"),
+        pytest.param({CONF_MODELS: []}, id="empty"),
+        pytest.param({CONF_MODEL: "stop", CONF_MODELS: ["okay_nabu"]}, id="both"),
+    ],
+)
+def test_playback_rejection_needs_one_model_option(
+    set_core_config: SetCoreConfigCallable, models: dict[str, Any]
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    with pytest.raises(cv.Invalid):
+        CONFIG_SCHEMA({CONF_PLAYBACK_REJECTION: {CONF_MICROPHONE: "mic", **models}})
+
+
+@pytest.mark.parametrize(
+    ("wake_word", "rejection", "expectation"),
+    [
+        pytest.param("stop", {CONF_MODEL: "stop"}, nullcontext(), id="wake-word"),
+        pytest.param(
+            "stop",
+            {CONF_MODELS: ["stop", "okay_nabu"]},
+            nullcontext(),
+            id="wake-words",
+        ),
         pytest.param(
             "vad",
-            "stop",
+            {CONF_MODELS: ["okay_nabu", "stop"]},
             pytest.raises(cv.Invalid, match="requires a compiled-in wake word model"),
             id="vad",
         ),
         pytest.param(
             "stop",
-            "other",
+            {CONF_MODELS: ["stop", "other"]},
             pytest.raises(cv.Invalid, match="requires a compiled-in wake word model"),
             id="not-compiled-in",
         ),
@@ -218,24 +271,28 @@ def test_vad_feature_step_size_must_match_wake_word_models(
 def test_playback_rejection_needs_a_wake_word_model(
     config_dir: Path,
     wake_word: str,
-    target: str,
+    rejection: dict[str, Any],
     expectation: AbstractContextManager,
 ) -> None:
     """A VAD model never fires a detection, so there is nothing to reject."""
-    path = config_dir / "models" / "hey_jarvis.json"
+    path = config_dir / "models" / "stop.json"
     path.write_text(json.dumps({**MANIFEST, "wake_word": wake_word}))
     config = {
         CONF_MODELS: [
             {
-                CONF_ID: "stop",
-                CONF_MODEL: {CONF_TYPE: TYPE_LOCAL, CONF_PATH: path},
+                CONF_ID: model_id,
+                CONF_MODEL: {CONF_TYPE: TYPE_LOCAL, CONF_PATH: model_path},
             }
+            for model_id, model_path in (
+                ("okay_nabu", config_dir / "models" / "hey_jarvis.json"),
+                ("stop", path),
+            )
         ],
-        CONF_PLAYBACK_REJECTION: {CONF_MODEL: target},
+        CONF_PLAYBACK_REJECTION: rejection,
     }
 
     with expectation:
-        _validate_playback_model(config)
+        _validate_playback_models(config)
 
 
 @pytest.mark.parametrize(

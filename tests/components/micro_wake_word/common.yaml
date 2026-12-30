@@ -38,4 +38,5 @@ micro_wake_word:
       probability_cutoff: 0.7
       id: hey_jarvis_model
     - model: okay_nabu
+      id: okay_nabu_model
       sliding_window_size: 5

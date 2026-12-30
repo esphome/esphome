@@ -22,6 +22,7 @@
 
 #include <freertos/event_groups.h>
 
+#include <algorithm>
 #include <atomic>
 
 #include <frontend.h>
@@ -63,8 +64,13 @@ class MicroWakeWord final : public Component
 #endif
 
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-  void set_playback_rejection(microphone::MicrophoneSource *source, WakeWordModel *target, WakeWordModel *reference,
-                              uint32_t window_ms);
+  void set_playback_rejection(microphone::MicrophoneSource *source, uint32_t window_ms) {
+    this->playback_source_ = source;
+    this->playback_window_ms_ = window_ms;
+  }
+  void add_playback_target(WakeWordModel *model, WakeWordModel *reference) {
+    this->playback_targets_.push_back({model, reference});
+  }
 #endif
   void start();
   void stop();
@@ -168,6 +174,10 @@ class MicroWakeWord final : public Component
   uint8_t features_step_size_;
   uint16_t ring_buffer_duration_ms_{DEFAULT_RING_BUFFER_DURATION_MS};  // at most a second, see the schema
 
+  // Only the inference task uses this buffer, for the microphone and then for the playback. It saves stack in that
+  // task.
+  int8_t features_buffer_[PREPROCESSOR_FEATURE_SIZE];
+
   // Audio frontend handles generating spectrogram features
   struct FrontendConfig frontend_config_;
   struct FrontendState frontend_state_;
@@ -188,14 +198,20 @@ class MicroWakeWord final : public Component
   void receive_playback_(const microphone::AudioCapture &capture);
   void process_playback_(uint32_t microphone_ms);
   void stop_playback_();
-  void reset_playback_frontend_();
-  bool playback_enabled_() const { return this->playback_queue_ != nullptr && this->playback_target_->is_enabled(); }
+  bool playback_enabled_() const {
+    return this->playback_queue_ != nullptr &&
+           std::any_of(this->playback_targets_.begin(), this->playback_targets_.end(),
+                       [](const PlaybackTarget &target) { return target.is_enabled(); });
+  }
+  bool playback_running_() const {
+    return std::any_of(this->playback_targets_.begin(), this->playback_targets_.end(),
+                       [](const PlaybackTarget &target) { return target.is_running(); });
+  }
   Mutex capture_mutex_;
   int64_t microphone_end_us_{};
   uint32_t microphone_ms_{};
   microphone::MicrophoneSource *playback_source_{};
-  WakeWordModel *playback_target_{};
-  WakeWordModel *playback_model_{};
+  StaticVector<PlaybackTarget, MICRO_WAKE_WORD_PLAYBACK_TARGET_COUNT> playback_targets_;
   static constexpr size_t PLAYBACK_QUEUE_LENGTH = 8;
   RAMUniquePtr<uint8_t[]> playback_storage_;
   StaticQueue_t playback_queue_buffer_;
@@ -208,18 +224,13 @@ class MicroWakeWord final : public Component
   PlaybackBlock inference_block_{};
   int64_t next_capture_us_{};
   uint32_t next_sequence_{};
-  uint32_t matched_ms_{};
   uint32_t playback_window_ms_{};
-  PlaybackDetection playback_detection_;
+  // The references have checked the playback up to this time.
+  uint32_t playback_checked_ms_{};
   // End of the newest reference block received, queued or skipped as silence.
   std::atomic<uint32_t> playback_received_ms_{};
   std::atomic<uint32_t> playback_dropped_{};
   uint8_t silent_blocks_{};
-  bool playback_matched_{};
-  bool playback_above_{};
-  bool playback_failed_{};
-  // Whether the reference has caught up with the microphone, so a target detection can be decided.
-  bool playback_current_{};
 #endif
 
   static void inference_task(void *params);

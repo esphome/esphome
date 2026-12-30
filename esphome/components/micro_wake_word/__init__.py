@@ -30,7 +30,7 @@ from esphome.const import (
     TYPE_GIT,
     TYPE_LOCAL,
 )
-from esphome.core import CORE, HexInt
+from esphome.core import CORE, ID, HexInt
 from esphome.types import ConfigType
 
 _LOGGER = logging.getLogger(__name__)
@@ -449,15 +449,23 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MODELS, default=[]): cv.ensure_list(
                 cv.maybe_simple_value(MODEL_SCHEMA, key=CONF_MODEL)
             ),
-            cv.Optional(CONF_PLAYBACK_REJECTION): cv.Schema(
-                {
-                    cv.Required(CONF_MODEL): cv.use_id(WakeWordModel),
-                    cv.Required(CONF_MICROPHONE): microphone.microphone_source_schema(),
-                    cv.Optional(CONF_WINDOW, default="250ms"): cv.All(
-                        cv.positive_time_period_milliseconds,
-                        cv.Range(max=cv.TimePeriod(milliseconds=1000)),
-                    ),
-                }
+            cv.Optional(CONF_PLAYBACK_REJECTION): cv.All(
+                cv.Schema(
+                    {
+                        cv.Optional(CONF_MODEL): cv.use_id(WakeWordModel),
+                        cv.Optional(CONF_MODELS): cv.All(
+                            cv.ensure_list(cv.use_id(WakeWordModel)), cv.Length(min=1)
+                        ),
+                        cv.Required(
+                            CONF_MICROPHONE
+                        ): microphone.microphone_source_schema(),
+                        cv.Optional(CONF_WINDOW, default="250ms"): cv.All(
+                            cv.positive_time_period_milliseconds,
+                            cv.Range(max=cv.TimePeriod(milliseconds=1000)),
+                        ),
+                    }
+                ),
+                cv.has_exactly_one_key(CONF_MODEL, CONF_MODELS),
             ),
             cv.Optional(CONF_ON_WAKE_WORD_DETECTED): automation.validate_automation(
                 single=True
@@ -525,18 +533,24 @@ def _model_config_to_manifest_data(model_config):
     return _load_model_data(file)
 
 
-def _validate_playback_model(config: ConfigType) -> ConfigType:
+def _playback_models(rejection: ConfigType) -> list[ID]:
+    return rejection.get(CONF_MODELS) or [rejection[CONF_MODEL]]
+
+
+def _validate_playback_models(config: ConfigType) -> ConfigType:
     if not (rejection := config.get(CONF_PLAYBACK_REJECTION)):
         return config
-    target = next(
-        (m for m in config[CONF_MODELS] if m[CONF_ID] == rejection[CONF_MODEL]), None
-    )
-    # A VAD model can also be in the list of models
-    if (
-        target is None
-        or _model_config_to_manifest_data(target[CONF_MODEL])[0][KEY_WAKE_WORD] == "vad"
-    ):
-        raise cv.Invalid("Playback rejection requires a compiled-in wake word model")
+    for model_id in _playback_models(rejection):
+        target = next((m for m in config[CONF_MODELS] if m[CONF_ID] == model_id), None)
+        # A VAD model can also be in the list of models
+        if (
+            target is None
+            or _model_config_to_manifest_data(target[CONF_MODEL])[0][KEY_WAKE_WORD]
+            == "vad"
+        ):
+            raise cv.Invalid(
+                f"Playback rejection requires a compiled-in wake word model, not '{model_id}'"
+            )
     return config
 
 
@@ -599,7 +613,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
         extra=cv.ALLOW_EXTRA,
     ),
     _validate_task_core,
-    _validate_playback_model,
+    _validate_playback_models,
     _warn_playback_task_core,
     _feature_step_size_validate,
 )
@@ -644,7 +658,20 @@ async def to_code(config):
 
     # Default feature step size for runtime models
     feature_step_size = 10
-    rejection = config.get(CONF_PLAYBACK_REJECTION)
+
+    playback_models = []
+    if rejection := config.get(CONF_PLAYBACK_REJECTION):
+        playback_models = _playback_models(rejection)
+        cg.add_define("USE_MICRO_WAKE_WORD_PLAYBACK")
+        cg.add_define("MICRO_WAKE_WORD_PLAYBACK_TARGET_COUNT", len(playback_models))
+        playback_mic = await microphone.microphone_source_to_code(
+            rejection[CONF_MICROPHONE]
+        )
+        cg.add(
+            var.set_playback_rejection(
+                playback_mic, rejection[CONF_WINDOW].total_milliseconds
+            )
+        )
 
     for i, model_parameters in enumerate(config[CONF_MODELS]):
         model_config = model_parameters.get(CONF_MODEL)
@@ -700,25 +727,14 @@ async def to_code(config):
                 cg.add(wake_word_model.add_trained_language(lang))
 
             cg.add(var.add_wake_word_model(wake_word_model))
-            if rejection and rejection[CONF_MODEL] == model_parameters[CONF_ID]:
-                cg.add_define("USE_MICRO_WAKE_WORD_PLAYBACK")
-                playback_mic = await microphone.microphone_source_to_code(
-                    rejection[CONF_MICROPHONE]
-                )
+            if model_parameters[CONF_ID] in playback_models:
                 reference = WakeWordModel.new(
                     str(model_parameters[CONF_ID]) + "_playback",
                     *model_args,
                     True,
                     True,
                 )
-                cg.add(
-                    var.set_playback_rejection(
-                        playback_mic,
-                        wake_word_model,
-                        reference,
-                        rejection[CONF_WINDOW].total_milliseconds,
-                    )
-                )
+                cg.add(var.add_playback_target(wake_word_model, reference))
 
     cg.add(var.set_features_step_size(feature_step_size))
     if (ring_buffer_duration := config.get(CONF_RING_BUFFER_DURATION)) is not None:

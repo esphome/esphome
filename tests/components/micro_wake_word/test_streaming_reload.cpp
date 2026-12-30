@@ -9,6 +9,7 @@
 
 // Compile the production model owner; only its external inference engine uses __sdk.
 #define USE_ESP32
+#define USE_MICRO_WAKE_WORD_PLAYBACK
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise the ESP-only owner with the host inference double.
 #include "esphome/components/micro_wake_word/streaming_model.cpp"
 

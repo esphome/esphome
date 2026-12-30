@@ -36,7 +36,7 @@ static const size_t DATA_TIMEOUT_MS = 50;
 // significantly more stack than other variants, causing stack protection faults at 3072.
 static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = 8192;
 #elif defined(USE_MICRO_WAKE_WORD_PLAYBACK)
-// The playback model runs one call frame of about 0.1 KB above the depth of a microphone model.
+// A playback model runs in call frames of about 0.1 KB above the depth of a microphone model.
 static constexpr uint32_t INFERENCE_TASK_STACK_SIZE = 4096;
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
 // esp-nn 1.6.0 kernels peak at about 2.9 KB of stack on ESP32-S3 with five models, too close to 3072.
@@ -204,7 +204,6 @@ void MicroWakeWord::inference_task(void *params) {
     const size_t bytes_per_frame = stream_info.frames_to_bytes(1);
     const size_t max_fill_bytes = stream_info.ms_to_bytes(this_mww->features_step_size_);
     std::unique_ptr<audio::RingBufferAudioSource> audio_source;
-    int8_t features_buffer[PREPROCESSOR_FEATURE_SIZE];
 
     if (!(xEventGroupGetBits(this_mww->event_group_) & ERROR_BITS)) {
       // Round ring buffer size down to a frame multiple so the wrap boundary never splits an int16 sample.
@@ -255,13 +254,17 @@ void MicroWakeWord::inference_task(void *params) {
         int64_t chunk_end_us = 0;
         const bool run_playback = this_mww->playback_enabled_();
         if (run_playback) {
-          if (!this_mww->playback_model_->is_enabled())
-            this_mww->playback_model_->enable();
+          bool started = false;
+          for (auto &target : this_mww->playback_targets_)
+            started |= target.update();
           // Snapshot the producer timestamp and ring occupancy together. The local transfer buffer
           // already holds this chunk, so only the frames still in the ring follow it.
           LockGuard lock(this_mww->capture_mutex_);
           if (auto ring = this_mww->ring_buffer_.lock())
             chunk_end_us = this_mww->microphone_end_us_ - samples_to_us(ring->available() / 2);
+          // Silent blocks load the model of a new reference before the playback starts.
+          if (started)
+            this_mww->silent_blocks_ = 0;
         } else {
           this_mww->stop_playback_();
         }
@@ -276,11 +279,11 @@ void MicroWakeWord::inference_task(void *params) {
 
           size_t processed_samples = 0;
           const bool feature_generated = this_mww->generate_features_(
-              this_mww->frontend_state_, audio_data, samples_available, features_buffer, &processed_samples);
+              this_mww->frontend_state_, audio_data, samples_available, this_mww->features_buffer_, &processed_samples);
           audio_source->consume(processed_samples * sizeof(int16_t));
 
           if (feature_generated) {
-            if (!this_mww->update_model_probabilities_(features_buffer)) {
+            if (!this_mww->update_model_probabilities_(this_mww->features_buffer_)) {
               xEventGroupSetBits(this_mww->event_group_, EventGroupBits::ERROR_INFERENCE);
               break;
             }
@@ -673,11 +676,12 @@ void MicroWakeWord::process_probabilities_() {
       wake_word_state.blocked_by_vad = !vad_state.detected;
 #endif
 #ifdef USE_MICRO_WAKE_WORD_PLAYBACK
-      if (model == this->playback_target_ && this->playback_queue_ != nullptr) {
-        const int32_t age_ms = this->playback_detection_.age_ms(this->microphone_ms_, this->matched_ms_);
-        const bool matched = this->playback_matched_ && age_ms <= static_cast<int32_t>(this->playback_window_ms_);
-        switch (this->playback_detection_.process(wake_word_state, this->microphone_ms_, matched,
-                                                  this->playback_current_)) {
+      auto *target = std::find_if(this->playback_targets_.begin(), this->playback_targets_.end(),
+                                  [model](const PlaybackTarget &item) { return item.get_model() == model; });
+      if (target != this->playback_targets_.end() && this->playback_queue_ != nullptr) {
+        const int32_t age_ms = target->age_ms(this->microphone_ms_);
+        switch (target->process(wake_word_state, this->microphone_ms_, this->playback_checked_ms_,
+                                this->playback_window_ms_)) {
           case PlaybackDetection::Result::RESULT_SKIP:
             continue;
           case PlaybackDetection::Result::RESULT_REJECT:

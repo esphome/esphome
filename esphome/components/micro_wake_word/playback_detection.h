@@ -52,5 +52,44 @@ class PlaybackDetection {
   bool ignoring_{};
 };
 
+/// A wake word and the reference model that looks for the same word in the playback.
+class PlaybackTarget {
+ public:
+  PlaybackTarget() = default;
+  PlaybackTarget(WakeWordModel *model, WakeWordModel *reference) : model_(model), reference_(reference) {
+    this->reference_->disable();
+  }
+
+  WakeWordModel *get_model() const { return this->model_; }
+  bool is_enabled() const { return this->model_->is_enabled(); }
+  bool is_running() const { return this->reference_->is_enabled(); }
+
+  /// @brief Runs the reference while its wake word is enabled, with the current cutoff of the wake word
+  /// @return True if the reference started
+  bool update();
+  /// @brief Stops the reference and forgets its match and a held detection
+  void stop();
+  /// @brief Restarts the reference after a gap in the playback. A match stays valid.
+  void restart_stream();
+  /// @brief Looks for the wake word in the next features of the playback
+  /// @param time_ms (uint32_t) End of the playback block that completed the features
+  void process_playback(const int8_t features[PREPROCESSOR_FEATURE_SIZE], uint32_t time_ms);
+
+  /// @brief Time from the last playback match to the microphone detection
+  int32_t age_ms(uint32_t now_ms) const { return this->detection_.age_ms(now_ms, this->matched_ms_); }
+  /// @brief Decides a microphone score
+  /// @param checked_ms (uint32_t) The references have checked the playback up to this time
+  PlaybackDetection::Result process(DetectionEvent &event, uint32_t now_ms, uint32_t checked_ms, uint32_t window_ms);
+
+ protected:
+  WakeWordModel *model_{};
+  WakeWordModel *reference_{};
+  uint32_t matched_ms_{};
+  PlaybackDetection detection_;
+  bool matched_{};
+  bool above_{};
+  bool failed_{};
+};
+
 }  // namespace esphome::micro_wake_word
 #endif
