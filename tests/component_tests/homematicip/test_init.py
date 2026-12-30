@@ -196,19 +196,22 @@ def test_a_time_beyond_the_limits_is_refused(duration: str, match: str) -> None:
         schema({"id": "light", "duration": duration})
 
 
+_ENTITY = [{"platform": "homematicip", "homematicip_device_id": ID("light")}]
+
+
 @pytest.mark.parametrize(
-    ("switches", "expectation"),
+    ("switches", "lights", "expectation"),
     [
-        (
-            [{"platform": "homematicip", "homematicip_device_id": ID("light")}],
-            contextlib.nullcontext(),
-        ),
-        ([], pytest.raises(cv.Invalid, match="needs a switch")),
+        (_ENTITY, [], contextlib.nullcontext()),
+        ([], _ENTITY, contextlib.nullcontext()),
+        ([], [], pytest.raises(cv.Invalid, match="needs a switch or light")),
     ],
+    ids=["switch", "light", "neither"],
 )
-def test_turning_on_for_some_time_needs_a_switch(
+def test_turning_on_for_some_time_needs_a_switch_or_light(
     set_full_config: SetFullConfig,
     switches: list[ConfigType],
+    lights: list[ConfigType],
     expectation: contextlib.AbstractContextManager[Any],
 ) -> None:
     action = {homematicip.TURN_ON_FOR_ACTION: {"id": ID("light"), "duration": "5min"}}
@@ -217,6 +220,7 @@ def test_turning_on_for_some_time_needs_a_switch(
             "packet_interface": [LINK],
             "homematicip": HUB,
             "switch": switches,
+            "light": lights,
             "button": [{"on_press": {"then": [action]}}],
         }
     )
