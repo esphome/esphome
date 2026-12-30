@@ -120,11 +120,11 @@ std::shared_ptr<esphome::camera::CameraImage> CameraWebServer::wait_for_image_()
   // Keep waiting until a frame really shows up, rather than trusting a single
   // take() to mean one is there.
   //
-  // on_camera_image() gives the semaphore for every frame it accepts, but the
-  // swap above hands frames out without taking it, so as soon as the camera is
-  // faster than this task for one frame the (binary) semaphore is left
+  // on_camera_image() gives the semaphore for every frame it accepts, but
+  // locked_take() above hands frames out without taking it, so as soon as the
+  // camera is faster than this task for one frame the (binary) semaphore is left
   // signalled by a frame that has already been consumed. The next take() then
-  // returns immediately with nothing to swap in, and the caller reports a lost
+  // returns immediately with no frame stored, and the caller reports a lost
   // frame and closes the stream -- after an arbitrary number of good frames,
   // which is exactly when the camera happens to fall behind for one iteration.
   //
