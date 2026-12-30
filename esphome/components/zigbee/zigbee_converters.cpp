@@ -108,4 +108,3 @@ bool xy_to_rgb(uint16_t zb_x, uint16_t zb_y, float &red, float &green, float &bl
 
 }  // namespace esphome::zigbee
 #endif
-#endif
