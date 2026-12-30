@@ -92,8 +92,7 @@ bool TFLiteWakeWord::is_running() const {
   return this->vad_model_ != nullptr && this->vad_model_->is_running();
 }
 
-// Enabling, disabling, start() and stop() only record what is wanted. The detectors follow here, on the main loop,
-// and the engine loads or unloads their models on its task. The loop runs only while detection is wanted.
+// Requests are only recorded elsewhere; the detectors follow here, on the main loop.
 void TFLiteWakeWord::loop() {
   this->sync_detectors_();
   // A failed detector stopped itself. All models need the VAD, so any failure ends this run until the next start().

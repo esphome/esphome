@@ -15,30 +15,25 @@
 #include <string>
 #include <vector>
 
-/// Wake word detection with micro_wake_word's YAML and model manifests, on tflite_audio and the shared runtime.
 namespace esphome::tflite_wake_word {
 
-/// One wake word, on top of the detector that runs its model.
 class WakeWordModel {
  public:
-  /// @param id, wake_word String literals from code generation; they are referenced, not copied.
-  /// @param default_enabled The enabled state on first boot; later boots restore the saved state.
-  /// @param internal_only Left out of get_wake_words(); its enabled state is not saved.
+  /// id and wake_word are referenced, not copied. internal_only models are unlisted and not saved.
   WakeWordModel(const char *id, tflite_audio::TFLiteAudio *detector, const char *wake_word, bool default_enabled,
                 bool internal_only);
 
   const StringRef &get_id() const { return this->id_; }
   const StringRef &get_wake_word() const { return this->wake_word_; }
 
-  /// Enable the model and save the state to flash. It listens while detection runs.
+  /// Both save the state to flash.
   void enable();
-  /// Disable the model and save the state to flash.
   void disable();
   bool is_enabled() const { return this->enabled_; }
 
   bool get_internal_only() const { return this->internal_only_; }
 
-  /// Quantized probability cutoffs, mapping 0.0 - 1.0 to 0 - 255
+  /// Quantized, 0-255
   uint8_t get_probability_cutoff() const { return this->detector_->get_probability_cutoff(); }
   void set_probability_cutoff(uint8_t cutoff) { this->detector_->set_probability_cutoff(cutoff); }
 
@@ -71,10 +66,9 @@ class TFLiteWakeWord final : public Component {
 
   void set_stop_after_detection(bool stop_after_detection) { this->stop_after_detection_ = stop_after_detection; }
 
-  /// Sets the on_wake_word_detected automation
   void set_on_wake_word_detected(void (*callback)(const std::string &)) { this->on_wake_word_detected_ = callback; }
 
-  /// Code generation calls this once, before adding the models.
+  /// Call once, before adding the models.
   void init_wake_word_models(size_t count) { this->wake_word_models_.init(count); }
   void add_wake_word_model(WakeWordModel *model) { this->wake_word_models_.push_back(model); }
   void set_vad_model(tflite_audio::TFLiteAudio *vad_model) { this->vad_model_ = vad_model; }
@@ -83,7 +77,6 @@ class TFLiteWakeWord final : public Component {
   std::vector<WakeWordModel *> get_wake_words();
 
  protected:
-  /// Start or stop each detector to match start()/stop() and the enabled models.
   void sync_detectors_();
   void on_detection_(WakeWordModel *model);
 
@@ -92,7 +85,6 @@ class TFLiteWakeWord final : public Component {
   tflite_audio::TFLiteAudio *vad_model_{nullptr};
   bool vad_listening_{false};
 
-  // The last start() or stop() request
   bool want_running_{false};
   bool stop_after_detection_{true};
 };

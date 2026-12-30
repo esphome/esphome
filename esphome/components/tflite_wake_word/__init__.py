@@ -1,9 +1,4 @@
-"""Wake word detection on tflite_audio, with micro_wake_word's YAML and manifests.
-
-The schema, manifests, voice activity model and actions are those of ESPHome's micro_wake_word, with the
-multi-class and non-streaming models of esphome/esphome#23387. Each model is a tflite_audio detector on the
-shared tflite_micro_runtime, and one tflite_audio engine captures the audio and computes their features.
-"""
+"""micro_wake_word's YAML and model manifests on tflite_audio and the shared tflite_micro_runtime."""
 
 import hashlib
 import json
@@ -200,11 +195,9 @@ def _convert_manifest_v1_to_v2(v1_manifest):
     ]
     del v2_manifest[KEY_MICRO][CONF_SLIDING_WINDOW_AVERAGE_SIZE]
 
-    # Original Inception-based V1 manifest models require a minimum of 45672 bytes
+    # Original Inception-based V1 models: 45672 byte arena, 20 ms feature step, English TTS samples
     v2_manifest[KEY_MICRO][CONF_TENSOR_ARENA_SIZE] = 45672
-    # Original Inception-based V1 manifest models use a 20 ms feature step size
     v2_manifest[KEY_MICRO][CONF_FEATURE_STEP_SIZE] = 20
-    # Original Inception-based V1 manifest models were trained only on TTS English samples
     v2_manifest[KEY_TRAINED_LANGUAGES] = ["en"]
 
     return v2_manifest
@@ -230,25 +223,16 @@ def _validate_manifest_version(manifest_data):
 
 HTTP_SCHEMA = cv.Schema(
     {
-        # validate_url only accepts http(s), so git shorthands ("github://...") are
-        # rejected here and fall through to the git branch.
+        # http(s) only, so git shorthands fall through to the git branch
         cv.Required(CONF_URL): validate_url,
     }
 )
 
 
 def _register_local_model_file(config: ConfigType) -> ConfigType:
-    """Register the model file that the manifest points to, so bundles include it.
+    """Register the manifest's model file, which bundle discovery cannot see.
 
-    The manifest names its model file relative to itself, so that path never appears
-    in the YAML and bundle discovery cannot find it on its own.
-
-    Problems with the manifest are logged and ignored here rather than raised. Loading
-    the manifest later reports them with better messages, and raising would be
-    swallowed by the shorthand validator, which then reports a confusing error about a
-    missing file in a git repository. Logging keeps the skipped registration
-    diagnosable if the manifest is only briefly unreadable, since the bundle would
-    then be built without the model file.
+    Manifest problems are only logged: raising would surface as a misleading git error.
     """
     manifest_path: Path = config[CONF_PATH]
     try:
@@ -304,7 +288,6 @@ def _validate_source_shorthand(value):
     if not isinstance(value, str):
         raise cv.Invalid("Shorthand only for strings")
 
-    # The shape of the value picks one source, so that the reason it is rejected is reported.
     if value.startswith(("http://", "https://")):
         return MODEL_SOURCE_SCHEMA({CONF_TYPE: TYPE_HTTP, CONF_URL: value})
     if "://" not in value:
@@ -353,7 +336,6 @@ _BASE_MODEL_SCHEMA = cv.Schema(
         cv.Optional(CONF_SLIDING_WINDOW_SIZE): SLIDING_WINDOW_RANGE,
         cv.Optional(CONF_INTERNAL, default=False): cv.boolean,
         cv.GenerateID(CONF_RAW_DATA_ID): cv.declare_id(cg.uint8),
-        # The tflite_audio detector that runs the model
         cv.GenerateID(CONF_DETECTOR_ID): cv.declare_id(TFLiteAudio),
     }
 )
@@ -371,7 +353,6 @@ MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
     }
 )
 
-# Provides a default VAD model that could be overridden
 VAD_MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
     cv.Schema(
         {
@@ -388,19 +369,13 @@ VAD_MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
 def _maybe_empty_vad_schema(value):
     if value is SCHEMA_EXTRACT:
         return VAD_MODEL_SCHEMA
-    # A default VAD model, with nothing overridden
     if value is None:
         value = {}
     return VAD_MODEL_SCHEMA(value)
 
 
 def _download_http_models(config: ConfigType) -> ConfigType:
-    """Download every http-sourced manifest and model file in two concurrent
-    batches (all manifests, then all model files).
-
-    The model file's URL only becomes known once its manifest has been
-    fetched and parsed, so the two stages cannot be merged into one batch.
-    """
+    """Download http manifests, then the model files they name, each batch concurrently."""
     model_parameters = [*config[CONF_MODELS]]
     if vad := config.get(CONF_VAD):
         model_parameters.append(vad)
@@ -535,7 +510,6 @@ def _load_model_data(manifest_path: Path):
 
 def _model_config_to_manifest_data(model_config):
     if model_config[CONF_TYPE] == TYPE_GIT:
-        # compute path to model file
         key = f"{model_config[CONF_URL]}@{model_config.get(CONF_REF)}"
         base_dir = Path(CORE.data_dir) / DOMAIN
         h = hashlib.new("sha256")
@@ -640,7 +614,6 @@ async def _declare_detector(
     probability_cutoff = model_parameters.get(
         CONF_PROBABILITY_CUTOFF, manifest[KEY_MICRO][CONF_PROBABILITY_CUTOFF]
     )
-    # The detector compares quantized probabilities, 0-255.
     cg.add(detector.set_probability_cutoff(int(probability_cutoff * 255)))
     cg.add(
         detector.set_sliding_window_size(
