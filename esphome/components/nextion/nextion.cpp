@@ -1759,8 +1759,9 @@ void Nextion::check_pending_waveform_() {
 #ifdef USE_NEXTION_COMMAND_SPACING
   // It waits behind MAX_UNANSWERED_COMMANDS unanswered commands, and for the 0xFD of the values before it, at most
   // MAX_TRANSFER_DONE_WAIT_MS after they are on the wire: on ESP8266, sending while the 0xFD comes in can damage it so
-  // that it swallows the 0xFE of that addt.
-  if (this->must_queue_commands_() || this->unanswered_limit_reached_() ||
+  // that it swallows the 0xFE of that addt. It also waits for the display to wake: a sleeping display may not answer
+  // it, and the sleep=0 would wait behind it.
+  if (this->must_queue_commands_() || this->unanswered_limit_reached_() || this->is_sleeping() ||
       (this->connection_state_.waveform_done_pending_ &&
        App.get_loop_component_start_time() - this->values_sent_time_ <
            MAX_TRANSFER_DONE_WAIT_MS + this->parent_->wire_time_us(this->addt_count_) / 1000))
