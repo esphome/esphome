@@ -179,6 +179,12 @@ class _IncludeName(str):
     __slots__ = ()
 
 
+class _IncludeCondition(str):
+    """An `!include` condition, which prepare() leaves as written."""
+
+    __slots__ = ()
+
+
 def _iter_nodes(
     node: object, path: tuple[str, ...] = ()
 ) -> Generator[tuple[tuple[str, ...], object, bool]]:
@@ -198,7 +204,7 @@ def _iter_nodes(
     elif isinstance(node, yaml_util.IncludeFile):
         yield path, _IncludeName(node.file), False
         if isinstance(node.condition, str):
-            yield path, node.condition, False
+            yield path, _IncludeCondition(node.condition), False
         if node.vars:
             yield from _iter_nodes(node.vars, path)
     elif isinstance(node, (str, int, float)) and not isinstance(node, bool):
@@ -244,13 +250,28 @@ class _SensitiveValue:
     bind_key: bool = False
 
 
-def _as_stored(text: str, sensitive: dict[str, _SensitiveValue]) -> str:
+def _bind_key(
+    text: str, sensitive: dict[str, _SensitiveValue]
+) -> _SensitiveValue | None:
+    """The bindkey `text` spells in any case, or None."""
+    info = sensitive.get(text.upper())
+    return info if info is not None and info.bind_key else None
+
+
+def _as_stored(
+    text: str, sensitive: dict[str, _SensitiveValue], key: tuple[str, ...] = ()
+) -> str:
     """`text` as the validated config holds it: a bindkey in any case is uppercased,
-    unless the exact text is itself a credential or a registered secret."""
-    if text in sensitive or yaml_util.is_secret(text) is not None:
+    unless it is a registered secret, or the exact text is itself a credential and
+    `key` is not a bindkey's own key."""
+    if (
+        yaml_util.is_secret(text) is not None
+        or (info := _bind_key(text, sensitive)) is None
+    ):
         return text
-    upper = text.upper()
-    return upper if (info := sensitive.get(upper)) and info.bind_key else text
+    if text in sensitive and not info.sensitive_keys.intersection(key):
+        return text
+    return text.upper()
 
 
 def _include_scopes(
@@ -325,12 +346,13 @@ def _check_sensitive_usage(
     credential_keys = {sp[-1] for sp in sensitive_paths if sp}
 
     def lookup(text: str) -> _SensitiveValue | None:
-        return sensitive.get(_as_stored(text, sensitive))
+        return sensitive.get(text) or _bind_key(text, sensitive)
 
-    def verified(text: str) -> bool:
+    def verified(text: str, folds: bool = True) -> bool:
+        """`folds`: prepare() uppercased a bindkey in this text, so any case counts."""
         return (
             not text
-            or lookup(text) is not None
+            or (lookup(text) if folds else sensitive.get(text)) is not None
             or yaml_util.is_secret(text) is not None
         )
 
@@ -399,7 +421,9 @@ def _check_sensitive_usage(
                 and (info := sensitive.get(str(int(node)))) is not None
                 and info.is_int
             )
-            if verified(text) and not unswapped:
+            # prepare() leaves these as written; only an exact match is swapped
+            folds = not isinstance(node, (Lambda, _IncludeName, _IncludeCondition))
+            if verified(text, folds) and not unswapped:
                 # A whole scalar is swapped for its `!secret`; a key never is.
                 if is_key and (info := lookup(text)) is not None:
                     embedded.append(f"{info.config_path} (as {where} in {rel})")
@@ -612,7 +636,7 @@ def _generate_redacted_files(
                     path[:-1] if path[-1:] == (CONF_ID,) else path
                 )
             if isinstance(node.value, str):
-                node.value = _as_stored(node.value, sensitive)
+                node.value = _as_stored(node.value, sensitive, path[-1:])
         elif isinstance(node, (int, str)) and not isinstance(node, bool):
             # An integer credential, quoted or not, at its own keys or as a variable
             # definition a credential may reference.
@@ -625,7 +649,7 @@ def _generate_redacted_files(
                 return yaml_util.make_data_base(_INT_MARK + info.secret_name)
             if (
                 isinstance(node, str)
-                and (stored := _as_stored(node, sensitive)) != node
+                and (stored := _as_stored(node, sensitive, path[-1:])) != node
             ):
                 return yaml_util.make_data_base(stored)
         elif isinstance(node, yaml_util.IncludeFile):

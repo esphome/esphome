@@ -673,6 +673,50 @@ def test_redacted_inline_value_becomes_secret_ref(
             "embedded inside larger values or as mapping keys",
             id="lowercase_bind_key_as_a_package_name",
         ),
+        pytest.param(
+            {
+                "entry.yaml": f"{_XIAOMI}!secret device_key\npackages:\n  {_KEY_LOWER}:\n"
+                f'    text_sensor:\n      - platform: template\n        name: "Key {_KEY_LOWER}"\n',
+                "secrets.yaml": f"device_key: {_KEY_LOWER}\n",
+            },
+            BIND_KEY,
+            "embedded inside larger values or as mapping keys",
+            id="lowercase_secret_bind_key_as_a_package_name",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": f"{_XIAOMI}!secret device_key\nglobals:\n  {_KEY_LOWER}: x\n",
+                "secrets.yaml": f"device_key: {_KEY_LOWER}\n",
+            },
+            BIND_KEY,
+            "embedded inside larger values or as mapping keys",
+            id="lowercase_secret_bind_key_as_a_mapping_key",
+        ),
+        pytest.param(
+            {"entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\n{_NAME}!lambda {_KEY_LOWER}\n"},
+            BIND_KEY,
+            "embedded inside larger values",
+            id="lowercase_bind_key_as_a_lambda",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\npackages:\n  p: !include {_KEY_LOWER}\n",
+                _KEY_LOWER: "{}\n",
+            },
+            BIND_KEY,
+            "embedded inside larger values",
+            id="lowercase_bind_key_as_an_include_file_name",
+        ),
+        pytest.param(
+            {
+                "entry.yaml": f"{_XIAOMI}{_KEY_LOWER}\npackages:\n"
+                f"  p: !include {{file: p.yaml, condition: {_KEY_LOWER}}}\n",
+                "p.yaml": "{}\n",
+            },
+            BIND_KEY,
+            "embedded inside larger values",
+            id="lowercase_bind_key_as_an_include_condition",
+        ),
     ],
 )
 def test_redacted_fails_closed(
@@ -1161,6 +1205,16 @@ def test_redacted_hides_credentials(
             ("password: !secret 'mqtt_password'", "bindkey: !secret 'device_key'"),
             (_KEY_LOWER, _KEY_UPPER),
             id="password_with_the_digits_of_a_bind_key",
+        ),
+        pytest.param(
+            {"entry.yaml": f"mqtt:\n  password: {_KEY_LOWER}\n{_XIAOMI}{_KEY_LOWER}\n"},
+            {
+                "mqtt": {"password": SensitiveStr(_KEY_LOWER)},
+                "sensor": [{"bindkey": SensitiveStr(_KEY_UPPER)}],
+            },
+            ("password: !secret 'mqtt_password'", "bindkey: !secret 'sensor_bindkey'"),
+            (_KEY_LOWER, _KEY_UPPER),
+            id="inline_password_with_the_digits_of_an_inline_bind_key",
         ),
         pytest.param(
             {
