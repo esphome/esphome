@@ -325,7 +325,6 @@ inline HttpReadResult http_read_fully(HttpContainer *container, uint8_t *buffer,
   while (read_index < total_size) {
     int read_bytes_or_error = container->read(buffer + read_index, std::min(chunk_size, total_size - read_index));
 
-    // The update check reads on its own task, which the ESP32 task watchdog does not watch
     App.feed_wdt_if_watched();
     yield();
 
@@ -344,16 +343,15 @@ inline HttpReadResult http_read_fully(HttpContainer *container, uint8_t *buffer,
   return {HttpReadStatus::OK, 0};
 }
 
-/// What HttpRequestComponent asks of the action that owns a request
+/// What HttpRequestComponent asks of the owner of a request, an action or an update entity
 enum class RequestEvent : uint8_t {
   REQUEST_EVENT_START,    ///< Build the request and call begin()
-  REQUEST_EVENT_FINISH,   ///< Fire the triggers and continue the action chain
+  REQUEST_EVENT_FINISH,   ///< Use the response; an action fires its triggers and continues
   REQUEST_EVENT_DESTROY,  ///< Free the request
-  REQUEST_EVENT_ABANDON,  ///< Dropped at shutdown: stop the action, so that it can run again
+  REQUEST_EVENT_ABANDON,  ///< Dropped at shutdown: stop waiting for it, so that the owner can make another
 };
 
-/// A request from an HttpRequestSendAction, run from HttpRequestComponent::loop().
-/// The action derives from it to add the trigger arguments.
+/// A request that runs from HttpRequestComponent::loop(). An action derives from it to add the trigger arguments.
 struct PendingRequest {
   using Handler = void (*)(PendingRequest *request, RequestEvent event);
   PendingRequest(Handler handler, void *owner) : handler(handler), owner(owner) {}
@@ -363,7 +361,7 @@ struct PendingRequest {
 
   PendingRequest *next{nullptr};
   Handler handler;
-  // The action, so that a stop of it can find its requests
+  // For cancel(), which drops all requests of one owner
   void *owner;
   // nullptr until the request has started
   std::shared_ptr<HttpContainer> container;
@@ -389,10 +387,10 @@ class HttpRequestComponent : public Component {
   void on_safe_shutdown() override;
   void on_shutdown() override;
 
-  /// For HttpRequestSendAction: queue a request and take ownership of it. Requests start in order, up to
+  /// Queue a request and take ownership of it. Requests start in order, up to
   /// max_concurrent_requests at a time; one that can start at once is started here.
   void submit(PendingRequest *request);
-  /// For HttpRequestSendAction: drop the requests of a stopped action without firing their triggers.
+  /// Drop the requests of an owner without finishing them.
   void cancel(void *owner);
 
   void set_useragent(const char *useragent) { this->useragent_ = useragent; }

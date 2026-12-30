@@ -69,9 +69,15 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   uint8_t running_sha256_[32];  // Read at the first delta check
 #endif
   uint8_t initial_check_remaining_{0};
-  // perform() waits for its manifest fetch, then flashes when it offers a newer version, or whatever it offers
-  enum class Install : uint8_t { INSTALL_NONE, INSTALL_NEWER, INSTALL_FORCED };
-  Install install_{Install::INSTALL_NONE};
+  // Why the manifest is being downloaded, in rising order. An install waits for it, then flashes when it offers a newer
+  // version, or whatever it offers.
+  enum class ManifestRequest : uint8_t {
+    MANIFEST_REQUEST_NONE,
+    MANIFEST_REQUEST_CHECK,
+    MANIFEST_REQUEST_INSTALL,
+    MANIFEST_REQUEST_INSTALL_FORCED,
+  };
+  ManifestRequest manifest_request_{ManifestRequest::MANIFEST_REQUEST_NONE};
   update::UpdateState install_from_{update::UPDATE_STATE_UNKNOWN};  // the state an install started from
 
  private:
@@ -96,23 +102,27 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   void initial_check_();
   static void handle_request_event(PendingRequest *request, RequestEvent event);
   /// Ends the download of the manifest and applies it
-  void finish_fetch_(PendingRequest *request);
-  /// Reads the manifest into result; false when it is not usable
-  bool parse_manifest_(const uint8_t *data, size_t len, ManifestResult &result);
+  void finish_manifest_request_(PendingRequest *request);
+  /// Reads the manifest into result, or why it cannot be used
+  void parse_manifest_(const uint8_t *data, size_t len, ManifestResult &result);
+#ifdef USE_OTA_DELTA
+  /// Reads the running firmware's hash into running_sha256_, once per boot
+  bool read_running_sha256_();
+#endif
   /// Applies a downloaded manifest, or its error, and flashes from it when an install waited for it
   void apply_check_(ManifestResult &result);
   /// Publishes the manifest now in update_info_, read by this device or by a client
   void apply_();
   /// update_info_ offers a version other than the one running
   bool update_offered_() const;
-  /// Queues the device's own download of the manifest
-  void fetch_();
+  /// Queues the device's own download of the manifest, or has the one that is queued serve this reason too
+  void request_manifest_(ManifestRequest reason);
   bool check_running_() const {
 #ifdef USE_UPDATE_CLIENT_CHECK
     if (this->client_check_ != ClientCheck::CLIENT_CHECK_IDLE)
       return true;
 #endif
-    return this->fetching_;
+    return this->manifest_request_ != ManifestRequest::MANIFEST_REQUEST_NONE;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Asks the first update checker after the first `asked` ones to check the manifest, as the given kind of check;
@@ -137,7 +147,6 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #ifdef USE_OTA_DELTA
   bool running_sha256_read_ : 1 {false};  // running_sha256_ holds the hash
 #endif
-  bool fetching_ : 1 {false};          // the download of the manifest waits or runs in http_request
   bool source_url_owned_ : 1 {false};  // source_url_ was copied by a run-time setter
 #ifdef USE_UPDATE_CLIENT_CHECK
   // The pending check; client_check_requested_ is meaningful only while it is not idle

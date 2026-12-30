@@ -78,7 +78,7 @@ void HttpRequestUpdate::client_check_timed_out_() {
   const bool download = !notes_only && (this->client_check_requested_ || this->own_check_wanted_());
   this->end_client_check_();
   if (download)
-    this->fetch_();
+    this->request_manifest_(ManifestRequest::MANIFEST_REQUEST_CHECK);
 }
 
 }  // namespace esphome::http_request

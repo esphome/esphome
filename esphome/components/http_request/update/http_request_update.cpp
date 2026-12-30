@@ -1,5 +1,6 @@
 #include "http_request_update.h"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -28,9 +29,7 @@ static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 30;
 static constexpr uint8_t INITIAL_CHECK_MAX_ATTEMPTS = 6;
 #endif
 
-// Whether the device's own download keeps the release notes; for a client's check, see
-// APIServer::update_summary_needed(). With a client that checks connected, the device downloads only after that check
-// failed, which also cleared the client's copy of the notes.
+// Whether anything reads the release notes of the device's own download: an API client, MQTT or an automation
 static constexpr bool KEEP_SUMMARY =
 #if defined(USE_UPDATE_SUMMARY) || defined(USE_API)
     true;
@@ -47,24 +46,27 @@ static bool missing_field(ManifestResult &result) {
 // One string for an install that failed, or could not start
 static const LogString *install_failed() { return LOG_STR("Failed to install firmware"); }
 
-// Completes a downloaded manifest's fields: the firmware URL relative to the manifest, and this build's version
-static void finish_info(update::UpdateInfo &info, const char *source_url) {
-  const char *url = info.firmware_url.c_str();
-  if (url[0] != '\0' && strncmp(url, "http://", 7) != 0 && strncmp(url, "https://", 8) != 0) {
-    const size_t source_len = strlen(source_url);
-    size_t prefix_len;
-    if (info.firmware_url[0] == '/') {
-      // scheme and host, up to the first slash after "https://"
-      const char *host_end = source_len > 8 ? strchr(source_url + 8, '/') : nullptr;
-      prefix_len = host_end != nullptr ? host_end - source_url : source_len;
-    } else {
-      // directory of the manifest, up to and including its last slash
-      const char *dir_end = strrchr(source_url, '/');
-      prefix_len = dir_end != nullptr ? dir_end - source_url + 1 : 0;
-    }
-    info.firmware_url.insert(0, source_url, prefix_len);
+// Makes a URL from the manifest absolute; one without http:// or https:// is relative to the manifest
+static void resolve_url(std::string &url, const char *source_url) {
+  if (url.empty() || url.starts_with("http://") || url.starts_with("https://"))
+    return;
+  const size_t source_len = strlen(source_url);
+  size_t prefix_len;
+  if (url[0] == '/') {
+    // scheme and host, up to the first slash after "https://"
+    const char *host_end = source_len > 8 ? strchr(source_url + 8, '/') : nullptr;
+    prefix_len = host_end != nullptr ? host_end - source_url : source_len;
+  } else {
+    // directory of the manifest, up to and including its last slash
+    const char *dir_end = strrchr(source_url, '/');
+    prefix_len = dir_end != nullptr ? dir_end - source_url + 1 : 0;
   }
-  // This build's version, for comparing with the manifest's
+  url.insert(0, source_url, prefix_len);
+}
+
+// Completes a manifest's fields: the absolute firmware URL, and this build's version to compare with
+static void finish_info(update::UpdateInfo &info, const char *source_url) {
+  resolve_url(info.firmware_url, source_url);
 #ifdef ESPHOME_PROJECT_VERSION
   info.current_version = ESPHOME_PROJECT_VERSION;
 #else
@@ -149,11 +151,11 @@ void HttpRequestUpdate::set_source_url(const char *source_url, size_t len) {
   this->end_client_check_();  // an answer would be for the old manifest
   this->result_stale_ = true;
 #endif
-  if (this->fetching_) {
-    // The download, and any install that waits for it, continues with the new manifest
+  const auto reason = std::exchange(this->manifest_request_, ManifestRequest::MANIFEST_REQUEST_NONE);
+  if (reason != ManifestRequest::MANIFEST_REQUEST_NONE) {
+    // The check, or the install that waits for it, continues with the new manifest
     this->request_parent_->cancel(this);
-    this->fetching_ = false;
-    this->fetch_();
+    this->request_manifest_(reason);
   }
 }
 
@@ -203,7 +205,7 @@ void HttpRequestUpdate::check_(bool requested) {
   if (!requested && !this->own_check_wanted_())
     return;
 #endif
-  this->fetch_();
+  this->request_manifest_(ManifestRequest::MANIFEST_REQUEST_CHECK);
 }
 
 void HttpRequestUpdate::stop_initial_check_() {
@@ -211,8 +213,11 @@ void HttpRequestUpdate::stop_initial_check_() {
   this->cancel_interval(INITIAL_CHECK_INTERVAL_ID);
 }
 
-void HttpRequestUpdate::fetch_() {
-  this->fetching_ = true;
+void HttpRequestUpdate::request_manifest_(ManifestRequest reason) {
+  const bool requested = this->manifest_request_ != ManifestRequest::MANIFEST_REQUEST_NONE;
+  this->manifest_request_ = std::max(this->manifest_request_, reason);
+  if (requested)
+    return;
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory) freed by REQUEST_EVENT_DESTROY
   this->request_parent_->submit(new PendingRequest(&HttpRequestUpdate::handle_request_event, this));
 }
@@ -227,19 +232,18 @@ void HttpRequestUpdate::handle_request_event(PendingRequest *request, RequestEve
       request->container = self->request_parent_->begin(self->source_url_, "GET", {}, {}, {}, request->timeout);
       break;
     case RequestEvent::REQUEST_EVENT_FINISH:
-      self->finish_fetch_(request);
+      self->finish_manifest_request_(request);
       break;
     case RequestEvent::REQUEST_EVENT_DESTROY:
       delete request;  // NOLINT(cppcoreguidelines-owning-memory)
       break;
     case RequestEvent::REQUEST_EVENT_ABANDON:
-      self->fetching_ = false;
+      self->manifest_request_ = ManifestRequest::MANIFEST_REQUEST_NONE;
       break;
   }
 }
 
-void HttpRequestUpdate::finish_fetch_(PendingRequest *request) {
-  this->fetching_ = false;
+void HttpRequestUpdate::finish_manifest_request_(PendingRequest *request) {
   const bool received =
       !request->failed && request->container->status_code == HTTP_STATUS_OK && request->container->is_read_complete();
   // The connection is freed before the JSON is parsed, and the body before the manifest is applied: an install may
@@ -248,10 +252,10 @@ void HttpRequestUpdate::finish_fetch_(PendingRequest *request) {
     request->container->end();
   request->container.reset();
   ManifestResult result;
-  if (!received) {
+  if (received) {
+    this->parse_manifest_(request->buf, request->read_index, result);
+  } else {
     result.error_str = LOG_STR("Failed to fetch manifest");
-  } else if (!this->parse_manifest_(request->buf, request->read_index, result) && result.error_str == nullptr) {
-    result.error_str = LOG_STR("Failed to parse manifest JSON");
   }
   request->free_buffer();
   if (result.error_str != nullptr) {
@@ -260,7 +264,34 @@ void HttpRequestUpdate::finish_fetch_(PendingRequest *request) {
   this->apply_check_(result);
 }
 
-bool HttpRequestUpdate::parse_manifest_(const uint8_t *data, size_t len, ManifestResult &result) {
+#ifdef USE_OTA_DELTA
+bool HttpRequestUpdate::read_running_sha256_() {
+  if (this->running_sha256_read_)
+    return true;
+  // The lock keeps a partition table update from freeing the descriptor
+  ota::UpdateLock lock;
+  const esp_partition_t *running_part = lock.try_acquire() ? ota::get_running_app_partition() : nullptr;
+  esp_image_metadata_t metadata{};
+  esp_err_t err = ESP_ERR_INVALID_STATE;
+  if (running_part != nullptr) {
+    // Not esp_partition_get_sha256(), which reads the whole image to check the hash; the update does that before it
+    // applies a patch
+    const esp_partition_pos_t pos{.offset = running_part->address, .size = running_part->size};
+    err = esp_image_get_metadata(&pos, &metadata);
+  }
+  if (err == ESP_OK && !metadata.image.hash_appended)
+    err = ESP_ERR_NOT_FOUND;
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)", esp_err_to_name(err));
+    return false;
+  }
+  memcpy(this->running_sha256_, metadata.image_digest, sizeof(this->running_sha256_));
+  this->running_sha256_read_ = true;
+  return true;
+}
+#endif
+
+void HttpRequestUpdate::parse_manifest_(const uint8_t *data, size_t len, ManifestResult &result) {
   const bool valid = json::parse_json(data, len, [this, &result](JsonObject root) -> bool {
     // A missing field fails the parse, which the caller logs
     const char *name = root[ESPHOME_F("name")].as<const char *>();
@@ -290,27 +321,7 @@ bool HttpRequestUpdate::parse_manifest_(const uint8_t *data, size_t len, Manifes
 #ifdef USE_OTA_DELTA
         // Null when missing or not an array; named so the loop does not iterate a temporary
         JsonArray deltas = ota[ESPHOME_F("delta")].as<JsonArray>();
-        if (!deltas.isNull() && !this->running_sha256_read_) {
-          // Read once per boot; the lock keeps a partition table update from freeing the descriptor. The hash is not
-          // compared with the whole image here, which takes long; the patch is only applied after that check.
-          ota::UpdateLock lock;
-          const esp_partition_t *running_part = lock.try_acquire() ? ota::get_running_app_partition() : nullptr;
-          esp_image_metadata_t metadata{};
-          esp_err_t err = ESP_ERR_INVALID_STATE;
-          if (running_part != nullptr) {
-            const esp_partition_pos_t pos{.offset = running_part->address, .size = running_part->size};
-            err = esp_image_get_metadata(&pos, &metadata);
-          }
-          if (err == ESP_OK && !metadata.image.hash_appended)
-            err = ESP_ERR_NOT_FOUND;
-          if (err != ESP_OK) {
-            ESP_LOGW(TAG, "Delta patches skipped: cannot read the running firmware's hash (%s)", esp_err_to_name(err));
-          } else {
-            memcpy(this->running_sha256_, metadata.image_digest, sizeof(this->running_sha256_));
-            this->running_sha256_read_ = true;
-          }
-        }
-        if (!deltas.isNull() && this->running_sha256_read_) {
+        if (!deltas.isNull() && this->read_running_sha256_()) {
           for (JsonObject d : deltas) {
             const char *from_hex = d[ESPHOME_F("from_sha256")].as<const char *>();
             // as<std::string>() would pull in the JSON serializer
@@ -336,25 +347,22 @@ bool HttpRequestUpdate::parse_manifest_(const uint8_t *data, size_t len, Manifes
     result.error_str = LOG_STR("Manifest has no build for this chip");
     return false;
   });
-  if (!valid)
-    return false;
-#ifdef USE_OTA_DELTA
-  {
-    // The patch URL is relative to the manifest too
-    update::UpdateInfo patch;
-    patch.firmware_url = std::move(result.delta_url);
-    finish_info(patch, this->source_url_);
-    result.delta_url = std::move(patch.firmware_url);
+  if (!valid) {
+    if (result.error_str == nullptr)
+      result.error_str = LOG_STR("Failed to parse manifest JSON");
+    return;
   }
+#ifdef USE_OTA_DELTA
+  resolve_url(result.delta_url, this->source_url_);
 #endif
   finish_info(result.info, this->source_url_);
-  return true;
 }
 
 void HttpRequestUpdate::apply_check_(ManifestResult &result) {
-  const Install install = std::exchange(this->install_, Install::INSTALL_NONE);
+  const auto reason = std::exchange(this->manifest_request_, ManifestRequest::MANIFEST_REQUEST_NONE);
+  const bool install = reason >= ManifestRequest::MANIFEST_REQUEST_INSTALL;
   // A check that ran while an install started is dropped; that install's own fetch decides
-  const bool dropped = install == Install::INSTALL_NONE && this->state_ == update::UPDATE_STATE_INSTALLING;
+  const bool dropped = !install && this->state_ == update::UPDATE_STATE_INSTALLING;
   const LogString *error = result.error_str;
   if (error == nullptr && !dropped)
     this->update_info_ = std::move(result.info);
@@ -362,35 +370,39 @@ void HttpRequestUpdate::apply_check_(ManifestResult &result) {
     this->status_set_error(error);
   if (dropped)
     return;
-  if (error == nullptr &&
-      (install == Install::INSTALL_FORCED || (install == Install::INSTALL_NEWER && this->update_offered_()))) {
+  if (error == nullptr && install &&
+      (reason == ManifestRequest::MANIFEST_REQUEST_INSTALL_FORCED || this->update_offered_())) {
     // Flash from the manifest the device just fetched; if that fails, the entity shows what this manifest offers
     this->install_from_ = this->update_offered_() ? update::UPDATE_STATE_AVAILABLE : update::UPDATE_STATE_NO_UPDATE;
     this->ota_parent_->set_md5(std::move(this->update_info_.md5));
     this->ota_parent_->set_url(this->update_info_.firmware_url);
+    // On the next loop, out of the request queue: the reboot after the flash must still send what on_shutdown
+    // automations request, and a reboot that finishes the queue must not start a flash
 #ifdef USE_OTA_DELTA
-    this->ota_parent_->flash(result.delta_url, result.delta_md5);
+    this->defer([this, delta_url = std::move(result.delta_url), delta_md5 = std::move(result.delta_md5)]() {
+      this->ota_parent_->flash(delta_url, delta_md5);
+    });
 #else
-    this->ota_parent_->flash();
+    this->defer([this]() { this->ota_parent_->flash(); });
 #endif
     return;
   }
   // A failed fetch, or nothing newer: the entity shows the error and the state before the install, or its real
   // state, once
   if (error != nullptr) {
-    if (install == Install::INSTALL_NONE)
+    if (!install)
       return;
     this->state_ = this->install_from_;
     this->publish_state();
   } else {
-    if (install != Install::INSTALL_NONE) {
+    if (install) {
       ESP_LOGW(TAG, "Manifest offers no newer version; install skipped");  // explains the OTA_ERROR below
     }
     this->apply_();
   }
   // Then the listeners resume, with OTA_ERROR also when nothing newer was found: the wake word and media player
   // listeners resume only on it. The entity left INSTALLING above, so its own listener changes nothing.
-  if (install != Install::INSTALL_NONE)
+  if (install)
     this->ota_parent_->abort_flash();
 }
 
@@ -459,7 +471,8 @@ void HttpRequestUpdate::on_client_check(const update::ClientCheckResult &result)
 #endif
 
 void HttpRequestUpdate::perform(bool force) {
-  if ((this->state_ != update::UPDATE_STATE_AVAILABLE && !force) || this->install_ != Install::INSTALL_NONE) {
+  if ((this->state_ != update::UPDATE_STATE_AVAILABLE && !force) ||
+      this->manifest_request_ >= ManifestRequest::MANIFEST_REQUEST_INSTALL) {
     return;
   }
 
@@ -474,13 +487,12 @@ void HttpRequestUpdate::perform(bool force) {
   this->install_from_ = this->state_;
   this->state_ = update::UPDATE_STATE_INSTALLING;
   this->publish_state();
-  this->install_ = force ? Install::INSTALL_FORCED : Install::INSTALL_NEWER;
 #ifdef USE_UPDATE_CLIENT_CHECK
   this->end_client_check_();  // an answer would not be installed
 #endif
-  if (this->check_running_())
-    return;  // the download that waits or runs ends the same way
-  this->fetch_();
+  // A download that already waits or runs serves the install too
+  this->request_manifest_(force ? ManifestRequest::MANIFEST_REQUEST_INSTALL_FORCED
+                                : ManifestRequest::MANIFEST_REQUEST_INSTALL);
 }
 
 }  // namespace esphome::http_request

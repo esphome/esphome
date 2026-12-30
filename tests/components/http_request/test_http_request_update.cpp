@@ -64,7 +64,9 @@ class HttpRequestUpdateTest : public ::testing::Test {
   std::unique_ptr<api::APIServer> server_;
 #endif
   // The device's own manifest download, whatever decides whether a check needs one
-  static void fetch(HttpRequestUpdate &update) { update.fetch_(); }
+  static void fetch(HttpRequestUpdate &update) {
+    update.request_manifest_(HttpRequestUpdate::ManifestRequest::MANIFEST_REQUEST_CHECK);
+  }
   // Applies a finished check offering latest_version with the given release notes
   static void apply_check(HttpRequestUpdate &update, const char *latest_version, const std::string &summary) {
     ManifestResult result;
@@ -363,6 +365,24 @@ TEST_F(HttpRequestUpdateManifestTest, UrlReplacedDuringADownloadStartsAgain) {
   EXPECT_EQ(this->http_.last_url, "http://example.invalid/beta/manifest.json");
   EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
   EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/beta/new.bin");
+}
+
+// An install that waits for the old manifest installs from the new one
+TEST_F(HttpRequestUpdateManifestTest, UrlReplacedDuringAnInstallInstallsTheNewManifest) {
+  this->update_.set_ota_parent(&ota_parent);
+  ota_parent.set_parent(&this->http_);
+  auto &ota = ota_parent_states();
+  this->http_.body = manifest(host_build("old.bin", "aa"));
+  this->update_.perform(true);
+  this->http_.body = manifest(host_build("new.bin", "ff"));
+  this->update_.set_source_url("http://example.invalid/beta/manifest.json");
+  this->http_.loop();
+  this->http_.body.clear();  // the firmware download fails
+  this->run_scheduler();
+  EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/beta/new.bin");
+  EXPECT_EQ(this->http_.last_url, "http://example.invalid/beta/new.bin");
+  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  ota_parent.set_parent(nullptr);
 }
 
 // A second check while the first downloads starts no second download
@@ -1071,6 +1091,8 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallFetchesTheManifestFirst) {
   EXPECT_EQ(this->http_.fetches, 1);
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
   this->http_.body.clear();  // the firmware download fails, which ends the flash
+  this->http_.loop();
+  EXPECT_EQ(this->http_.fetches, 1);  // the flash waits until the request queue is done
   this->run_scheduler();
   EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/firmware/fw.bin");
   EXPECT_EQ(this->http_.fetches, 2);
