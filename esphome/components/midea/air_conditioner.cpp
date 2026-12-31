@@ -135,13 +135,11 @@ void AirConditioner::request_appliance_data_() {
 #endif
 }
 
-// NAN is a value the appliance does not report: publish it only once, when it replaces a known reading
-static void publish_known(Sensor *sensor, float value) {
-  if (std::isfinite(value)) {
-    set_sensor(sensor, value);
-  } else if (sensor != nullptr && !std::isnan(sensor->get_raw_state())) {
-    sensor->publish_state(NAN);
-  }
+// Every reading is published, also an unchanged one: filters such as timeout need to see it. NAN is a value the
+// appliance does not report: publish it only once, when it replaces a known reading.
+static void publish_reading(Sensor *sensor, float value) {
+  if (sensor != nullptr && (!std::isnan(value) || !std::isnan(sensor->get_raw_state())))
+    sensor->publish_state(value);
 }
 
 // The entity state is the output of the filters or the inversion, so it is not compared with the raw value here:
@@ -171,58 +169,71 @@ static void publish_number(number::Number *num, float value) {
 }
 #endif
 
+// Publish only what the reply just read reported
 void AirConditioner::publish_appliance_state_() {
   const auto &b = this->base_;
   const auto &e = b.get_appliance_state();
-  if (e.status_valid)
-    set_sensor(this->error_code_sensor_, e.error_code);
-  publish_known(this->compressor_frequency_sensor_, e.compressor_frequency);
-  publish_known(this->compressor_target_frequency_sensor_, e.compressor_target_frequency);
-  publish_known(this->compressor_current_sensor_, e.compressor_current);
-  publish_known(this->compressor_voltage_sensor_, e.compressor_voltage);
-  publish_known(this->indoor_coil_temperature_sensor_, e.indoor_coil_temperature);
-  publish_known(this->outdoor_coil_temperature_sensor_, e.outdoor_coil_temperature);
-  publish_known(this->discharge_temperature_sensor_, e.discharge_temperature);
-  publish_known(this->indoor_fan_speed_sensor_, e.indoor_fan_speed);
-  publish_known(this->indoor_fan_target_speed_sensor_, e.indoor_fan_target_speed);
-  publish_known(this->total_energy_sensor_, e.total_energy);
-  publish_known(this->current_energy_sensor_, e.current_energy);
-  publish_known(this->real_time_power_sensor_, e.real_time_power);
-  publish_known(this->indoor_humidity_sensor_, e.indoor_humidity);
-  publish_known(this->outdoor_fan_speed_sensor_, e.outdoor_fan_speed);
-  publish_known(this->outdoor_unit_power_sensor_, e.outdoor_unit_power);
-  publish_known(this->horizontal_louver_angle_sensor_, e.horizontal_louver_angle);
-  publish_known(this->vertical_louver_angle_sensor_, e.vertical_louver_angle);
+  if (b.is_status_fresh()) {
+    publish_reading(this->error_code_sensor_, e.error_code);
 #ifdef USE_BINARY_SENSOR
-  if (e.defrost >= 0)
-    publish_binary(this->defrost_binary_sensor_, e.defrost);
-  if (e.water_pump >= 0)
-    publish_binary(this->water_pump_binary_sensor_, e.water_pump);
-  if (e.status_valid) {
     publish_binary(this->filter_alert_binary_sensor_, e.filter_alert);
     publish_binary(this->display_binary_sensor_, e.display_on);
     publish_binary(this->follow_me_binary_sensor_, e.follow_me);
-  }
-  if (b.has_property(MideaProperty::MIDEA_PROPERTY_SELF_CLEAN))
-    publish_binary(this->self_cleaning_binary_sensor_, b.get_property(MideaProperty::MIDEA_PROPERTY_SELF_CLEAN));
 #endif
 #ifdef USE_SWITCH
-  if (e.status_valid) {
     publish_switch(this->purifier_switch_, e.purifier);
     publish_switch(this->fahrenheit_switch_, e.fahrenheit);
-  }
-  this->for_each_property_switch_([&b](switch_::Switch *sw, MideaProperty prop) {
-    if (b.has_property(prop))
-      publish_switch(sw, b.get_property(prop) != 0);
-  });
 #endif
 #ifdef USE_NUMBER
-  if (e.status_valid) {
     // 102 is auto; the number only shows a manual speed and is unknown otherwise
     publish_number(this->fan_speed_number_, e.fan_speed >= 1 && e.fan_speed <= 100 ? e.fan_speed : NAN);
     if (e.target_humidity != 0)
       publish_number(this->target_humidity_number_, e.target_humidity);
+#endif
   }
+  if (b.is_fresh(MideaGroup::MIDEA_GROUP_1)) {
+    publish_reading(this->compressor_frequency_sensor_, e.compressor_frequency);
+    publish_reading(this->compressor_target_frequency_sensor_, e.compressor_target_frequency);
+    publish_reading(this->compressor_current_sensor_, e.compressor_current);
+    publish_reading(this->compressor_voltage_sensor_, e.compressor_voltage);
+    publish_reading(this->indoor_coil_temperature_sensor_, e.indoor_coil_temperature);
+    publish_reading(this->outdoor_coil_temperature_sensor_, e.outdoor_coil_temperature);
+    publish_reading(this->discharge_temperature_sensor_, e.discharge_temperature);
+  }
+  if (b.is_fresh(MideaGroup::MIDEA_GROUP_2)) {
+    publish_reading(this->indoor_fan_speed_sensor_, e.indoor_fan_speed);
+    publish_reading(this->indoor_fan_target_speed_sensor_, e.indoor_fan_target_speed);
+#ifdef USE_BINARY_SENSOR
+    publish_binary(this->water_pump_binary_sensor_, e.water_pump);
+#endif
+  }
+  if (b.is_fresh(MideaGroup::MIDEA_GROUP_4)) {
+    publish_reading(this->total_energy_sensor_, e.total_energy);
+    publish_reading(this->current_energy_sensor_, e.current_energy);
+    publish_reading(this->real_time_power_sensor_, e.real_time_power);
+  }
+  if (b.is_fresh(MideaGroup::MIDEA_GROUP_5)) {
+    publish_reading(this->indoor_humidity_sensor_, e.indoor_humidity);
+    publish_reading(this->outdoor_fan_speed_sensor_, e.outdoor_fan_speed);
+#ifdef USE_BINARY_SENSOR
+    publish_binary(this->defrost_binary_sensor_, e.defrost);
+#endif
+  }
+  if (b.is_fresh(MideaGroup::MIDEA_GROUP_7))
+    publish_reading(this->outdoor_unit_power_sensor_, e.outdoor_unit_power);
+  if (b.is_fresh(MideaGroup::MIDEA_GROUP_11)) {
+    publish_reading(this->horizontal_louver_angle_sensor_, e.horizontal_louver_angle);
+    publish_reading(this->vertical_louver_angle_sensor_, e.vertical_louver_angle);
+  }
+#ifdef USE_BINARY_SENSOR
+  if (b.is_fresh(MideaProperty::MIDEA_PROPERTY_SELF_CLEAN))
+    publish_binary(this->self_cleaning_binary_sensor_, b.get_property(MideaProperty::MIDEA_PROPERTY_SELF_CLEAN));
+#endif
+#ifdef USE_SWITCH
+  this->for_each_property_switch_([&b](switch_::Switch *sw, MideaProperty prop) {
+    if (b.is_fresh(prop))
+      publish_switch(sw, b.get_property(prop) != 0);
+  });
 #endif
 }
 
@@ -522,8 +533,10 @@ ResponseStatus Appliance::read_status_(FrameData data) {
     request.set_independent_aux_heat(this->state_.independent_aux_heat);
     this->m_status = std::move(request);
   }
-  if (result == DecodeResult::DECODE_RESULT_CHANGED)
-    this->sendUpdate();
+  if (result == DecodeResult::DECODE_RESULT_OK) {
+    this->fresh_status_ = true;
+    this->publish_fresh_();
+  }
   return status;
 }
 
@@ -572,6 +585,13 @@ void Appliance::on_query_failed_(uint8_t slot) {
 /* ### PARSING ### */
 /* ############### */
 
+void Appliance::publish_fresh_() {
+  this->sendUpdate();
+  this->fresh_status_ = false;
+  this->fresh_groups_ = 0;
+  this->fresh_properties_ = 0;
+}
+
 ResponseStatus Appliance::read_group_(MideaGroup group, const FrameData &data) {
   const uint8_t *d = data.data();
   const uint8_t size = data.size();
@@ -580,23 +600,19 @@ ResponseStatus Appliance::read_group_(MideaGroup group, const FrameData &data) {
   if (size < 4 || !data.hasID(0xC1) || (d[3] & 0x0F) != (id & 0x0F))
     return ResponseStatus::RESPONSE_WRONG;
   this->failed_rounds_[idx] = QUERY_ANSWERED;
-  switch (decode_group(group, d, size, this->energy_format_, this->state_)) {
-    case DecodeResult::DECODE_RESULT_TOO_SHORT:
-      ESP_LOGW(Constants::TAG, "Group %u reply has only %u bytes; its values stay unknown", id, size);
-      this->polled_groups_ &= ~(1U << idx);
-      break;
-    case DecodeResult::DECODE_RESULT_NOT_BCD:
-      // Binary values can pass for BCD by chance, so do not read any more of them
-      ESP_LOGW(Constants::TAG, "Energy data is not BCD; set energy_format: BINARY");
-      this->polled_groups_ &= ~(1U << idx);
-      this->sendUpdate();
-      break;
-    case DecodeResult::DECODE_RESULT_CHANGED:
-      this->sendUpdate();
-      break;
-    case DecodeResult::DECODE_RESULT_UNCHANGED:
-      break;
+  const DecodeResult result = decode_group(group, d, size, this->energy_format_, this->state_);
+  if (result != DecodeResult::DECODE_RESULT_OK)
+    this->polled_groups_ &= ~(1U << idx);
+  if (result == DecodeResult::DECODE_RESULT_TOO_SHORT) {
+    ESP_LOGW(Constants::TAG, "Group %u reply has only %u bytes; its values stay unknown", id, size);
+    return ResponseStatus::RESPONSE_OK;
   }
+  // Binary values can pass for BCD by chance, so do not read any more of them
+  if (result == DecodeResult::DECODE_RESULT_NOT_BCD) {
+    ESP_LOGW(Constants::TAG, "Energy data is not BCD; set energy_format: BINARY");
+  }
+  this->fresh_groups_ = 1U << idx;
+  this->publish_fresh_();
   return ResponseStatus::RESPONSE_OK;
 }
 
@@ -623,7 +639,6 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
     this->failed_rounds_[PROPERTIES_SLOT] = QUERY_ANSWERED;
   uint8_t count = d[1];
   const uint8_t *it = d + 2;
-  bool changed = false;
   PropertyEntry entry;
   for (; count && next_property(it, end, entry); --count) {
     const uint16_t id = entry.id;
@@ -647,18 +662,14 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
       }
       continue;
     }
-    if (!(this->known_properties_ & bit) || this->property_values_[idx] != decoded) {
-      this->known_properties_ |= bit;
-      this->property_values_[idx] = decoded;
-      changed = true;
-    }
+    this->property_values_[idx] = decoded;
+    this->fresh_properties_ |= bit;
   }
   if (count && !this->short_properties_logged_) {
     this->short_properties_logged_ = true;
     ESP_LOGW(Constants::TAG, "Properties reply ends before its last %u entries; they stay unchanged", count);
   }
-  if (changed)
-    this->sendUpdate();
+  this->publish_fresh_();
   return ResponseStatus::RESPONSE_OK;
 }
 

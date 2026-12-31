@@ -5,7 +5,7 @@ import esphome.config_validation as cv
 from esphome.const import DEVICE_CLASS_HUMIDITY, ICON_FAN, UNIT_PERCENT
 from esphome.types import ConfigType
 
-from .climate import CONF_MIDEA_ID, AirConditioner
+from .climate import CONF_MIDEA_ID, AirConditioner, validate_unique_entities
 
 CODEOWNERS = ["@dudanov"]
 
@@ -28,6 +28,8 @@ CONFIG_SCHEMA = cv.Schema(
         ),
     }
 )
+
+FINAL_VALIDATE_SCHEMA = validate_unique_entities("number")
 
 
 async def to_code(config: ConfigType) -> None:

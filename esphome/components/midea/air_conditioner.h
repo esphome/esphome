@@ -68,7 +68,10 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
 
   /* State */
   const ApplianceState &get_appliance_state() const { return this->state_; }
-  bool has_property(MideaProperty prop) const { return this->known_properties_ & (1U << static_cast<uint8_t>(prop)); }
+  /// True in the state callback of the reply that reported the values, so each reading is published once
+  bool is_status_fresh() const { return this->fresh_status_; }
+  bool is_fresh(MideaGroup group) const { return this->fresh_groups_ & (1U << static_cast<uint8_t>(group)); }
+  bool is_fresh(MideaProperty prop) const { return this->fresh_properties_ & (1U << static_cast<uint8_t>(prop)); }
   uint8_t get_property(MideaProperty prop) const { return this->property_values_[static_cast<uint8_t>(prop)]; }
 
   /* Climate controls; use these instead of control() and setPowerState(), so they are sent in order with the
@@ -106,6 +109,8 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   void on_status_control_done_();
   void queue_properties_control_();
 
+  void publish_fresh_();
+
   ApplianceState state_{};
   PendingStatus pending_status_{};
   HeldControl<dudanov::midea::ac::Control> held_control_{};
@@ -114,9 +119,11 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   uint8_t dirty_status_fields_{0};  // pending_status_ fields set since the last 0x40 request was built
   bool control_in_flight_{false};   // a 0x40 or 0xB0 request of these controls is queued or awaiting its reply
   uint8_t property_values_[static_cast<uint8_t>(MideaProperty::MIDEA_PROPERTY_COUNT)]{};
-  uint16_t known_properties_{0};
+  uint16_t fresh_properties_{0};
   uint16_t polled_properties_{0};
   uint16_t failed_properties_{0};  // properties whose failed poll result was already logged
+  uint8_t fresh_groups_{0};
+  bool fresh_status_{false};
   uint8_t polled_groups_{0};
   bool short_properties_logged_{false};  // a properties reply with fewer bytes than its entries need was logged
   bool short_status_logged_{false};      // a status reply too short for the status fields was logged

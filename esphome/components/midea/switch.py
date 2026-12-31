@@ -4,7 +4,12 @@ import esphome.config_validation as cv
 from esphome.const import ENTITY_CATEGORY_CONFIG
 from esphome.types import ConfigType
 
-from .climate import CONF_MIDEA_ID, AirConditioner, MideaProperty
+from .climate import (
+    CONF_MIDEA_ID,
+    AirConditioner,
+    MideaProperty,
+    validate_unique_entities,
+)
 
 CODEOWNERS = ["@dudanov"]
 
@@ -53,6 +58,8 @@ CONFIG_SCHEMA = cv.Schema(
         ),
     }
 )
+
+FINAL_VALIDATE_SCHEMA = validate_unique_entities("switch")
 
 
 def _apply(prop):
