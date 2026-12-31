@@ -9,8 +9,6 @@ namespace esphome::homematicip {
 // First header byte
 static constexpr uint8_t SECURITY_4_BYTE_MIC = 0x10;
 static constexpr uint8_t FRAGMENTED_OR_CYCLIC = 0xC0;
-// Second
-static constexpr uint8_t ROUTED_MASK = 0x78;
 // Third: protocol version 8, up to 7 hops
 static constexpr uint8_t VERSION_AND_HOPS = 0x8E;
 
@@ -38,13 +36,18 @@ std::array<uint8_t, MIC_SIZE> encrypt(const Key &key, std::span<const uint8_t, s
   return mic;
 }
 
-Frame::Frame(uint8_t control, uint32_t source, uint32_t destination, size_t offset, std::span<const uint8_t> payload) {
+Frame::Frame(uint8_t control, uint32_t source, uint32_t destination, uint32_t router,
+             std::span<const uint8_t> payload) {
+  this->data_[0] = control;
+  this->data_[1] = router != 0 ? FLAG_ROUTED : uint8_t{0};
+  this->data_[2] = VERSION_AND_HOPS;
+  const size_t offset = this->header_size_();
   if (payload.empty() || payload.size() > MAX_SIZE - offset)  // A frame without a payload is not received
     return;
-  this->data_[0] = control;
-  this->data_[2] = VERSION_AND_HOPS;
   this->size_ = offset + payload.size();
-  put_be24(put_be24(&this->data_[3], source), destination);
+  put_be24(put_be24(&this->data_[3], source), router != 0 ? router : destination);
+  if (router != 0)
+    put_be24(&this->data_[offset - ADDRESS_SIZE], destination);
   std::ranges::copy(payload, &this->data_[offset]);
 }
 
@@ -56,8 +59,8 @@ Frame Frame::acknowledgement(const Frame &frame) {
 }
 
 Frame Frame::encrypted(uint32_t source, uint32_t destination, Content content, std::span<const uint8_t> payload,
-                       uint32_t counter, const Key &network_key) {
-  Frame frame(SECURITY_4_BYTE_MIC | static_cast<uint8_t>(content), source, destination, SECURED_HEADER_SIZE, payload);
+                       uint32_t counter, const Key &network_key, uint32_t router) {
+  Frame frame(SECURITY_4_BYTE_MIC | static_cast<uint8_t>(content), source, destination, router, payload);
   if (frame.size_ == 0)
     return frame;
   put_be32(&frame.data_[COUNTER_OFFSET], counter);
@@ -75,7 +78,8 @@ bool Frame::decode(std::span<const uint8_t> packet) {
   if (this->is_acknowledgement())
     return true;
   const uint8_t security = this->data_[0] & SECURITY_MASK;
-  if ((this->data_[0] & FRAGMENTED_OR_CYCLIC) != 0 || (this->data_[1] & ROUTED_MASK) != 0 ||
+  if ((this->data_[0] & FRAGMENTED_OR_CYCLIC) != 0 ||
+      ((this->data_[1] & ROUTING_MASK) != 0 && !this->is_forwarded_()) ||
       (security != 0 && security != SECURITY_4_BYTE_MIC))
     return false;
   return this->size_ > this->header_size_();

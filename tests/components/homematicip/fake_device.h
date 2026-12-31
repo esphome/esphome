@@ -46,6 +46,23 @@ struct RepeatedFrame : public Frame {
   explicit RepeatedFrame(const Frame &frame) : Frame(frame) { this->data_[1] &= ~FLAG_ACKNOWLEDGES; }
 };
 
+/// Also reads frames to a router, and makes those that come from one.
+struct RoutedFrame : public Frame {
+  RoutedFrame() = default;
+  RoutedFrame(uint32_t router, uint32_t destination, uint32_t origin, Content content, const Bytes &payload,
+              uint32_t counter, const Key &key)
+      : Frame(0x10 | static_cast<uint8_t>(content), router, origin, destination, payload) {
+    this->data_[1] |= FLAG_FORWARDED;
+    put_be32(&this->data_[COUNTER_OFFSET], counter);
+    const auto data = std::span(this->data_).first(this->size_).subspan(SECURED_HEADER_SIZE);
+    std::ranges::copy(encrypt(key, std::span(this->data_).first<MIC_OFFSET>(), data), &this->data_[MIC_OFFSET]);
+  }
+  explicit RoutedFrame(const Bytes &packet) { this->decode(packet); }  // False if it is for a router
+  bool is_to_router() const { return !this->is_acknowledgement() && (this->data_[1] & ROUTING_MASK) == FLAG_ROUTED; }
+  bool is_forwarded() const { return this->is_forwarded_(); }
+  uint32_t final_destination() const { return this->address_(this->header_size_() - ADDRESS_SIZE); }
+};
+
 struct Radio;
 
 /// Behaves like the devices whose radio traffic was recorded, with their reply times. The first byte of a message is
@@ -80,7 +97,7 @@ struct FakeDevice {
   }
   /// The channel of the button, plus 0x40 for a long press.
   void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
-  void receive(const Bytes &packet, uint32_t now);
+  virtual void receive(const Bytes &packet, uint32_t now);
   /// Answers a command or a status request.
   void carry_out(const Bytes &payload, uint32_t now);
   void loop(uint32_t now);
@@ -120,6 +137,13 @@ struct FakeDevice {
   /// Acknowledges commands and status requests, but nothing follows
   bool only_acknowledges{false};
   uint8_t last_number{0};
+  // Whether this device and the access point reach each other. If not, only the others hear it.
+  bool hears_access_point{true};
+  bool is_heard{true};
+  /// The router that passed on the last message
+  uint32_t via{0};
+  std::map<uint32_t, uint32_t> router_counters;
+  int tries{0};
   int commands{0};
   int counter_requests{0};
   int repeated{0};
@@ -142,6 +166,7 @@ struct FakeDevice {
   uint8_t read_answer{0x0B};  // Its kind
   /// Does not answer this step
   uint8_t deaf_to{0};
+  uint8_t last_kind{0};
   std::vector<uint8_t> links;
   Frame last;
 };
@@ -180,16 +205,15 @@ struct Radio : public packet_interface::PacketInterface {
   }
   void step() {
     // A device cannot send two frames at once, so its next one waits
-    const auto source = [](const Bytes &packet) {
-      Frame frame;
-      return frame.decode(packet) ? frame.source() : 0;
-    };
+    const auto source = [](const Bytes &packet) { return RoutedFrame(packet).source(); };
     const auto is_sending = [&](uint32_t from) {
       return std::ranges::any_of(
           this->on_air, [&](const OnAir &frame) { return !this->is_over(frame.end) && source(frame.packet) == from; });
     };
     for (size_t i = 0; i < this->waiting.size();) {
-      if (this->waiting[i].first <= this->now && !is_sending(source(this->waiting[i].second))) {
+      const bool has_to_wait =
+          this->is_polite && this->is_busy() && !RoutedFrame(this->waiting[i].second).is_acknowledgement();
+      if (this->waiting[i].first <= this->now && !has_to_wait && !is_sending(source(this->waiting[i].second))) {
         this->transmit(false, this->waiting[i].second);
         this->waiting.erase(this->waiting.begin() + i);
       } else {
@@ -201,10 +225,16 @@ struct Radio : public packet_interface::PacketInterface {
       this->on_air.pop_front();
       if (frame.lost)
         continue;
-      if (frame.from_access_point) {
-        for (FakeDevice *device : this->devices)
+      bool is_heard = !frame.from_access_point;
+      for (FakeDevice *device : this->devices) {
+        const bool is_sender = !frame.from_access_point && device->address == source(frame.packet);
+        if (is_sender) {
+          is_heard = device->is_heard;
+        } else if (frame.from_access_point ? device->hears_access_point : this->has_router) {
           device->receive(frame.packet, this->now);
-      } else {
+        }
+      }
+      if (is_heard) {
         this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {.rssi = this->rssi});
       }
     }
@@ -222,6 +252,8 @@ struct Radio : public packet_interface::PacketInterface {
     bool lost;
   };
   std::vector<FakeDevice *> devices;
+  bool has_router{false};  // Then the devices also hear each other
+  bool is_polite{false};   // They wait until the channel is free
   std::deque<OnAir> on_air;
   std::vector<std::pair<uint32_t, Bytes>> waiting;
   std::vector<Bytes> sent;
@@ -239,6 +271,7 @@ struct Radio : public packet_interface::PacketInterface {
 inline void FakeDevice::send(Content content, const Bytes &payload, uint32_t at) {
   this->last =
       Frame::encrypted(this->address, this->access_point, content, payload, this->counter++, this->network_key);
+  this->tries = this->via != 0 ? 3 : 1;
   this->send_again = std::max(at, this->radio.now) + 150;
   if (this->holds_back && content == Content::CONTENT_APPLICATION && (payload[0] & 0x80) != 0) {
     this->unanswered = payload;
@@ -254,13 +287,17 @@ inline void FakeDevice::look_for_routers(const Key &key) {
 }
 
 inline void FakeDevice::answer(const Bytes &message, uint32_t now) {
+  if (this->via != 0) {  // The router got an acknowledgement, and the answer is for the access point
+    this->send(Content::CONTENT_APPLICATION, message, now + 60);
+    return;
+  }
   this->send(Content::CONTENT_APPLICATION, message, now + 10);
   this->last = AcknowledgingFrame(this->last);
   this->radio.waiting.back().second = to_packet(this->last);
 }
 
 inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
-  const uint8_t channel = message[2], kind = message[3];
+  const uint8_t channel = message[2], kind = this->last_kind = message[3];
   if (kind == this->deaf_to)
     return;
   if (kind == 5) {
@@ -320,18 +357,32 @@ inline void FakeDevice::loop(uint32_t now) {
   }
   if (this->send_again != 0 && now >= this->send_again) {
     this->last = RepeatedFrame(this->last);
-    this->radio.waiting.emplace_back(now, to_packet(this->last));
     this->send_again = now + 150 + this->radio.random() % 100;
+    if (this->radio.has_router) {
+      // As recorded, it tries it three times, or once after a message from a router. Then over a router and directly in
+      // turns, until it gives up.
+      static constexpr uint32_t PAUSES_MS[] = {325, 135, 885, 135, 885, 135};
+      if (this->tries > 2) {
+        const uint32_t router = this->tries % 2 == 0 ? 0 : this->via != 0 ? this->via : 0xE00002;
+        Frame plain = this->last;
+        plain.decrypt(this->network_key);
+        const Bytes payload(plain.payload().begin(), plain.payload().end());
+        this->last = Frame::encrypted(this->address, this->access_point, plain.content(), payload, this->counter++,
+                                      this->network_key, router);
+      }
+      this->send_again = this->tries < 7 ? now + PAUSES_MS[this->tries - 1] + this->radio.random() % 50 : 0;
+      this->tries++;
+    }
+    this->radio.waiting.emplace_back(now, to_packet(this->last));
   }
 }
 
 inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
-  Frame frame;
-  ASSERT_TRUE(frame.decode(packet));
-  if (frame.destination() != this->address)
+  RoutedFrame frame(packet);
+  if (frame.destination() != this->address || frame.is_to_router())
     return;
   if (frame.is_acknowledgement()) {
-    if (frame.source() == this->access_point)
+    if (frame.source() == this->access_point || this->radio.has_router)
       this->send_again = 0;
     return;
   }
@@ -367,8 +418,9 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
     this->send(Content::CONTENT_NETWORK_MANAGEMENT, {0x30}, now + 150);
     return;
   }
-  if (!this->paired || frame.source() != this->access_point || !frame.decrypt(this->network_key))
+  if (!this->paired || !frame.decrypt(this->network_key) || frame.origin() != this->access_point)
     return;
+  this->via = frame.is_forwarded() ? frame.source() : 0;
   const Bytes payload(frame.payload().begin(), frame.payload().end());
   if (frame.content() == Content::CONTENT_COUNTER) {
     this->send_again = 0;
@@ -387,11 +439,12 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
     this->counter_reply = to_packet(this->last);
     return;
   }
-  if (!this->knows_counter || frame.counter() < this->other_counter)
+  uint32_t &other_counter = this->via != 0 ? this->router_counters[this->via] : this->other_counter;
+  if ((this->via == 0 && !this->knows_counter) || frame.counter() < other_counter)
     return;
-  const bool is_repeated = frame.counter() == this->other_counter;
+  const bool is_repeated = frame.counter() == other_counter;
   this->repeated += is_repeated;
-  this->other_counter = frame.counter();
+  other_counter = frame.counter();
   const uint8_t number = this->last_number = payload[1];
   const bool is_command = payload[0] == 0x86, is_status_request = payload[0] == 0xA1;
   this->commands += is_command && !is_repeated;
@@ -402,8 +455,11 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
     for (const Bytes &message : std::exchange(this->held_back, {}))
       this->carry_out(message, now);
   }
-  if (is_repeated || is_held_back || this->only_acknowledges || this->refuses || !(is_command || is_status_request)) {
+  const bool only_acknowledged =
+      is_repeated || is_held_back || this->only_acknowledges || this->refuses || !(is_command || is_status_request);
+  if (only_acknowledged || this->via != 0)
     this->radio.waiting.emplace_back(now + 10, to_packet(Frame::acknowledgement(frame)));
+  if (only_acknowledged) {
     if (is_repeated || this->only_acknowledges)
       return;
     if (is_held_back) {
@@ -616,8 +672,7 @@ class AccessPointTest : public ::testing::Test {
   void expect_unique_counters_() {
     std::map<uint32_t, Bytes> frames;
     for (const Bytes &packet : this->radio_.sent) {
-      Frame frame;
-      ASSERT_TRUE(frame.decode(packet));
+      const RoutedFrame frame(packet);
       if (frame.is_acknowledgement() || !frame.is_encrypted())
         continue;
       const auto [entry, is_new] = frames.try_emplace(frame.counter(), packet);

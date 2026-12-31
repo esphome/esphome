@@ -8,6 +8,7 @@ from esphome.types import ConfigType
 from .. import (
     CONF_CHILD_LOCK,
     CONF_HOMEMATICIP_DEVICE_ID,
+    CONF_RANGE_EXTENDER,
     CONF_TURN_ON_AFTER_POWER_FAILURE,
     DEVICE_SCHEMA,
     KIND_RELAY,
@@ -31,6 +32,7 @@ HomematicIPSwitch = homematicip_ns.class_("HomematicIPSwitch", switch.Switch)
 # What each setting stores for on and off
 _SETTING_CALLS = {
     CONF_CHILD_LOCK: "set(state)",
+    CONF_RANGE_EXTENDER: "set(state)",
     CONF_TURN_ON_AFTER_POWER_FAILURE: "set(state ? 2 : 0)",
 }
 _SETTING_SCHEMA = switch.switch_schema(
@@ -55,6 +57,7 @@ CONFIG_SCHEMA = cv.typed_schema(
 _VALIDATORS = {
     TYPE_RELAY: final_validate_kind(KIND_RELAY),
     CONF_CHILD_LOCK: final_validate_kind(KIND_THERMOSTAT),
+    CONF_RANGE_EXTENDER: final_validate_model(MODEL_PLUG),
     CONF_TURN_ON_AFTER_POWER_FAILURE: final_validate_model(MODEL_PLUG),
 }
 
@@ -78,3 +81,9 @@ async def to_code(config: ConfigType) -> None:
         config, None, apply=_SETTING_CALLS[config[CONF_TYPE]]
     )
     SETTING_PUBLISHER.add(setting, parent_ref(var).publish_state(SETTING_VALUE != 0))
+    if config[CONF_TYPE] == CONF_RANGE_EXTENDER:
+        cg.add_define("USE_HOMEMATICIP_ROUTER")
+        # The hub uses it as soon as the plug confirms the setting
+        SETTING_PUBLISHER.add(
+            setting, parent_ref(device).set_router(SETTING_VALUE != 0)
+        )

@@ -1,0 +1,952 @@
+#ifdef USE_HOST
+#include "fake_device.h"
+
+#include "esphome/components/homematicip/switch/homematicip_switch.h"
+
+namespace esphome::homematicip::testing {
+
+/// A plug that passes on messages between the access point and other devices, as recorded.
+struct FakePlug : public FakeSwitch {
+  explicit FakePlug(Radio &radio) : FakeSwitch(radio) {
+    this->type = BOSCH_SMART_PLUG;
+    this->state_channel = 2;
+  }
+  void receive(const Bytes &packet, uint32_t now) override {
+    RoutedFrame frame(packet);
+    if (this->is_unplugged)
+      return;
+    if (!this->messages.empty() && this->messages.front().tries > 0 && frame.destination() == this->address &&
+        frame.source() == this->messages.front().destination && this->is_acknowledged_by(frame)) {
+      this->messages.pop_front();
+      if (frame.is_acknowledgement())
+        return;
+    }
+    if (!this->paired || !frame.is_to_router())
+      return FakeSwitch::receive(packet, now);
+    if ((frame.destination() != this->address && frame.destination() != 0xE00002) || !frame.decrypt(this->network_key))
+      return;
+    this->from_access_point += frame.source() == this->access_point;
+    if (this->memory[{0, 10, 1}] != 1 || !this->knows_counter)
+      return;
+    if (frame.destination() != this->address)
+      now += this->address % 7 * 20;  // Or several plugs would send at the same time
+    this->radio.waiting.emplace_back(now + 10, to_packet(Frame::acknowledgement(frame)));
+    uint32_t &last_counter = this->router_counters[frame.source()];
+    if (frame.counter() <= last_counter)
+      return;
+    last_counter = frame.counter();
+    const uint32_t destination = frame.final_destination();
+    const bool is_unknown = destination != this->access_point && std::exchange(this->is_searching, false);
+    const Bytes payload(frame.payload().begin(), frame.payload().end());
+    const RoutedFrame forwarded(this->address, destination, frame.source(), frame.content(), payload, this->counter++,
+                                this->network_key);
+    this->messages.push_back({destination, to_packet(forwarded), now + (is_unknown ? 2500 : 50)});
+  }
+  // Also with a question for its counter, as recorded with the lamp
+  bool is_acknowledged_by(RoutedFrame frame) const {
+    return frame.is_acknowledgement() || (!frame.is_to_router() && frame.decrypt(this->network_key) &&
+                                          frame.content() == Content::CONTENT_COUNTER && frame.payload()[1] == 3);
+  }
+  void act(uint32_t now) override {
+    FakeSwitch::act(now);
+    if (this->is_unplugged || this->messages.empty() || now < this->messages.front().at)
+      return;
+    Message &message = this->messages.front();
+    if (message.tries++ == 4) {
+      this->messages.pop_front();
+      return;
+    }
+    const bool is_for_device = message.destination != this->access_point;
+    if (!is_for_device)
+      this->last_forwarded = message.packet;
+    if (!is_for_device || !this->reaches_no_device)
+      this->radio.waiting.emplace_back(now, message.packet);
+    // After the last try, it asks other routers for the device
+    message.at = now + (is_for_device && message.tries == 4 ? 2800 : 150 + this->radio.random() % 50);
+  }
+
+  struct Message {
+    uint32_t destination;
+    Bytes packet;
+    uint32_t at;
+    int tries{0};
+  };
+  std::deque<Message> messages;
+  Bytes last_forwarded;
+  bool is_unplugged{false};
+  bool reaches_no_device{false};
+  bool is_searching{false};  // It does not know the device yet
+  int from_access_point{0};
+};
+
+/// A shutter that moves until it gets a stop.
+struct FakeMotor : public FakeDevice {
+  explicit FakeMotor(Radio &radio) : FakeDevice(radio, 354) {}
+  Bytes status() override { return {0x01, 0x80, 4, 8, uint8_t(this->is_moving ? 0x40 : 0)}; }
+  Bytes command(const Bytes &command) override {
+    this->is_moving = command[0] != COMMAND_STOP;
+    if (!this->is_moving)
+      this->stopped_at = this->radio.now;
+    return this->status();
+  }
+  void set_reach(bool is_near) { this->hears_access_point = this->is_heard = is_near; }
+  uint32_t stopped_at{0};
+  bool is_moving{false};
+};
+
+/// What someone near the lamp can record: all that it sends, also what the hub does not hear.
+struct Recorder : public FakeDevice {
+  explicit Recorder(Radio &radio) : FakeDevice(radio, 1) {}
+  Bytes status() override { return {}; }
+  Bytes command(const Bytes &command) override { return {}; }
+  void receive(const Bytes &packet, uint32_t now) override {
+    RoutedFrame frame(packet);
+    if (frame.source() == DEVICE && !frame.is_acknowledgement() && !frame.is_to_router() && frame.decrypt(NETWORK_KEY))
+      this->last[{frame.content(), frame.payload()[frame.content() == Content::CONTENT_COUNTER]}] = packet;
+  }
+  std::map<std::pair<Content, uint8_t>, Bytes> last;  // Of each kind
+};
+
+static const char *const QR_CODE_3 = "XX01SG3014F711A000000000000003DLK00112233445566778899AABBCCDDEEFF";
+static constexpr Sgtin SGTIN_3{0x30, 0x14, 0xF7, 0x11, 0xA0, 0, 0, 0, 0, 0, 0, 3};
+static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 2;
+
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+static bool is_connected;
+static int presses;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+
+class RouterTest : public AccessPointTest {
+ protected:
+  void create() override {
+    this->radio_.devices = {&this->lamp_, &this->plug_};
+    this->radio_.has_router = true;
+    this->plug_.label_key = LABEL_KEY_2;
+    this->plug_.sgtin = SGTIN_2;
+    this->lamp_device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL, 3);
+    this->plug_device_ = std::make_unique<Device>(DEVICE_2, BOSCH_SMART_PLUG, 2);
+    this->range_extender_ = std::make_unique<Setting>(this->plug_device_.get(), 0, 10, 1, 1);
+    this->range_extender_->set_value_publisher([](uint16_t value) { router->set_router(value != 0); });
+    router = this->plug_device_.get();
+    this->lamp_setting_ = std::make_unique<Setting>(this->lamp_device_.get(), 3, 1, 0x91, 1);
+    this->lamp_device_->set_contact_publisher([](bool connected, float /*rssi*/) { is_connected = connected; });
+    this->lamp_device_->set_button_publisher([](uint8_t /*channel*/, bool /*is_long*/) { presses++; });
+    this->hub_->register_device(this->lamp_device_.get());
+    this->hub_->register_device(this->plug_device_.get());
+    this->relay_ = std::make_unique<HomematicIPSwitch>(this->lamp_device_.get());
+    this->add_entity_<0>(this->lamp_device_.get(), this->relay_.get());
+    this->add_entity_<0>(this->lamp_device_.get(), this);
+  }
+  void pair_number_(FakeDevice &device, uint32_t number, const char *code) {
+    this->hub_->pair(number, code);
+    device.next_request = millis() + 1;
+    this->run_(15000);
+    ASSERT_TRUE(device.paired);
+  }
+  void pair_both_() {
+    this->pair_(this->lamp_);
+    this->pair_number_(this->plug_, 255, QR_CODE_2);
+    this->range_extender_->set(1);
+    this->run_(5000);
+    this->lost_ = presses = 0;
+  }
+  // The motor or the other plug
+  void add_third_(FakeDevice &device, uint8_t channel) {
+    device.sgtin = SGTIN_3;
+    this->third_device_ = std::make_unique<Device>(DEVICE_3, device.type, channel);
+    this->hub_->register_device(this->third_device_.get());
+    this->radio_.devices.push_back(&device);
+    this->pair_number_(device, 2, QR_CODE_3);
+  }
+  void set_reach_(bool hears_access_point, bool is_heard) {
+    this->lamp_.hears_access_point = hears_access_point;
+    this->lamp_.is_heard = is_heard;
+  }
+  void go_away_() { this->set_reach_(false, false); }
+  // The way over the plug is known then
+  void go_away_and_report_() {
+    this->go_away_();
+    this->lamp_.report(this->lamp_.status());
+    this->run_(3000);
+    this->plug_.from_access_point = this->lamp_.commands = 0;
+  }
+  void control_(bool on, uint32_t wait) {
+    this->relay_->control(on);
+    this->run_(wait);
+  }
+  void expect_state_(bool on) {
+    EXPECT_EQ(this->lamp_.relay, on);
+    EXPECT_EQ(this->relay_->state, on);
+  }
+  // Until no command has to wait
+  void wait_for_free_commands_() {
+    this->run_(10000);
+    delay(7 * 60 * 1000);
+    this->run_(1);
+  }
+  // How long it takes until the motor stops
+  uint32_t stop_motor_(FakeMotor &motor) {
+    motor.stopped_at = 0;
+    const uint32_t start = this->radio_.now;
+    this->third_device_->send_command({COMMAND_STOP, 4});
+    this->run_until_([&motor] { return motor.stopped_at != 0; });
+    return motor.stopped_at - start;
+  }
+  void replay_(const Bytes &recorded, uint32_t wait) {
+    this->radio_.waiting.emplace_back(0, recorded);
+    this->run_(wait);
+  }
+
+ public:
+  bool on_status(const Status &status) {
+    this->lost_ += status.message.empty() && !status.command.empty();
+    return false;
+  }
+
+ protected:
+  static Device *router;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+  FakeSwitch lamp_{this->radio_};
+  FakePlug plug_{this->radio_};
+  FakeMotor motor_{this->radio_};
+  std::unique_ptr<Device> lamp_device_, plug_device_, third_device_;
+  std::unique_ptr<Setting> range_extender_, lamp_setting_;
+  std::unique_ptr<HomematicIPSwitch> relay_;
+  int lost_{0};
+};
+Device *RouterTest::router{nullptr};
+
+TEST_F(RouterTest, IsNotUsedWithoutNeed) {
+  this->pair_both_();
+  this->plug_.from_access_point = 0;
+  for (const bool on : {true, false}) {
+    this->control_(on, 1000);
+    this->expect_state_(on);
+  }
+  this->run_(3600000);
+  EXPECT_EQ(this->plug_.from_access_point, 0);
+  this->lamp_.only_acknowledges = true;  // So the way is right
+  this->control_(true, 20000);
+  EXPECT_EQ(this->plug_.from_access_point, 0);
+}
+
+// The hub does not try the direct way again for each message
+TEST_F(RouterTest, StaysWithThePlug) {
+  this->pair_both_();
+  this->go_away_();
+  this->radio_.sent.clear();
+  this->plug_.counter_requests = 0;
+  this->lamp_.switch_by_hand(true);
+  this->run_(3000);
+  this->expect_state_(true);
+  this->radio_.jammed = true;  // Which says nothing about the plug
+  this->control_(false, 2200);
+  this->radio_.jammed = false;
+  this->run_(3000);
+  this->expect_state_(false);
+  for (const Bytes &packet : this->radio_.sent)
+    EXPECT_EQ(RoutedFrame(packet).destination(), DEVICE_2);
+  EXPECT_EQ(this->plug_.counter_requests, 0);
+}
+
+// The plug may still look for the device
+TEST_F(RouterTest, ANewerCommandDoesNotWait) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->plug_.reaches_no_device = true;
+  this->control_(true, 1500);
+  this->plug_.from_access_point = 0;
+  this->control_(false, 300);
+  EXPECT_EQ(this->plug_.from_access_point, 1);
+}
+
+// What it replaces is asked again if it was no command, and so is what waited with it
+TEST_F(RouterTest, ANewerCommandReplacesOnlyACommand) {
+  this->pair_both_();
+  for (const bool has_command : {false, true}) {
+    this->go_away_and_report_();
+    this->lamp_.reads = 0;
+    this->plug_.reaches_no_device = true;
+    if (has_command)
+      this->relay_->control(true);
+    this->lamp_device_->read_settings(3, 1);
+    this->run_(1500);
+    this->plug_.reaches_no_device = false;
+    this->control_(false, 5000);
+    this->expect_state_(false);
+    EXPECT_EQ(this->lamp_.reads, 1) << has_command;
+  }
+}
+
+// The plug still has the command, which would be sent again
+TEST_F(RouterTest, AQuestionWaitsForTheAnswerToACommand) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->plug_.is_searching = true;
+  this->lamp_device_->turn_on_for(3000);
+  this->run_(700);
+  this->lamp_device_->request_status();
+  this->run_(300);
+  EXPECT_EQ(this->plug_.from_access_point, 1);
+  this->set_reach_(true, true);
+  this->lamp_.report(this->lamp_.status());  // Not the answer
+  this->run_(20000);
+  EXPECT_EQ(this->lamp_.commands, 1);
+}
+
+// Although there were too many before
+TEST_F(RouterTest, TheFirstCommandOfADeviceThatIsBackDoesNotWait) {
+  this->pair_both_();
+  this->go_away_();
+  this->plug_.reaches_no_device = true;
+  for (int i = 0; i < 40; i++)
+    this->control_(i % 2 == 0, 500);
+  this->run_(40000);
+  this->plug_.reaches_no_device = false;
+  this->lamp_.report(this->lamp_.status());
+  this->run_(3000);
+  this->control_(true, 1000);
+  this->expect_state_(true);
+}
+
+TEST_F(RouterTest, SwitchesADistantDeviceAndRemembersTheWay) {
+  this->pair_both_();
+  this->go_away_();
+  this->control_(true, 3500);
+  this->expect_state_(true);
+  for (const bool on : {false, true}) {
+    this->control_(on, 700);
+    this->expect_state_(on);
+  }
+  EXPECT_EQ(this->lamp_.commands, 3);
+  this->plug_.knows_counter = false;  // It had no power for a moment
+  this->control_(false, 8000);
+  this->expect_state_(false);
+  this->expect_unique_counters_();
+}
+
+TEST_F(RouterTest, GetsTheMessagesOfADistantDevice) {
+  this->pair_both_();
+  this->go_away_();
+  this->plug_device_->set_router(false);  // As with a new board, which does not know the setting
+  for (const bool on : {true, false}) {
+    this->lamp_.switch_by_hand(on);
+    this->run_(3000);
+    EXPECT_EQ(this->relay_->state, on);
+  }
+  this->lamp_.answers.clear();
+  this->lamp_.press(1);
+  this->run_(3000);
+  EXPECT_EQ(presses, 1);
+  EXPECT_EQ(this->lamp_.answers.size(), 1u);
+  this->control_(true, 700);
+  this->expect_state_(true);
+  // The hub hears it, but it does not hear the hub
+  this->lamp_.is_heard = true;
+  this->lamp_.report(this->lamp_.status());
+  this->run_(5000);
+  this->radio_.sent.clear();
+  this->run_(10000);
+  EXPECT_TRUE(this->radio_.sent.empty());
+}
+
+TEST_F(RouterTest, IsNotUsedWhileItIsOff) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->range_extender_->set(0);
+  this->run_(5000);
+  this->control_(true, 20000);  // The hub learns that the lamp is out of reach
+  this->plug_.from_access_point = 0;
+  this->control_(true, 20000);
+  EXPECT_EQ(this->lost_, 2);
+  EXPECT_EQ(this->plug_.from_access_point, 0);
+}
+
+// The device gets the setting then, as it was not there before
+TEST_F(RouterTest, KnowsTheStateOfADistantDeviceAfterARestart) {
+  this->pair_both_();
+  this->go_away_();
+  this->lamp_.relay = true;
+  this->plug_.reaches_no_device = true;
+  this->lamp_setting_->set(2);
+  this->run_(30000);
+  EXPECT_FALSE(is_connected);
+  this->plug_.reaches_no_device = false;
+  this->restart_();
+  this->run_(10000);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_TRUE(is_connected);
+  EXPECT_EQ((this->lamp_.memory[{3, 1, 0x91}]), 2);
+}
+
+TEST_F(RouterTest, GoesDirectlyAgainWhenTheDeviceIsBack) {
+  this->pair_both_();
+  for (const bool reports : {false, true}) {
+    this->go_away_and_report_();
+    this->set_reach_(true, true);
+    if (reports) {
+      this->lamp_.report(this->lamp_.status());
+      this->run_(2000);
+    }
+    this->control_(true, 1500);
+    this->expect_state_(true);
+    EXPECT_EQ(this->lamp_.commands, 1);
+    this->control_(false, 500);
+    this->expect_state_(false);
+    EXPECT_EQ(this->plug_.from_access_point, !reports);  // Only the first command
+  }
+}
+
+TEST_F(RouterTest, GivesUpWhenNoOneReachesTheDevice) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->plug_.reaches_no_device = true;
+  this->radio_.sent.clear();
+  this->control_(true, 20000);
+  EXPECT_EQ(this->lost_, 1);
+  EXPECT_FALSE(is_connected);
+  EXPECT_LE(this->radio_.sent.size(), 10u);  // Twice each way: one for the plug, and four for the lamp
+  this->radio_.sent.clear();
+  this->run_(60 * 60 * 1000);
+  EXPECT_TRUE(this->radio_.sent.empty());
+  // The first message only tells that it is back
+  this->plug_.reaches_no_device = false;
+  this->lamp_.relay = true;
+  this->lamp_.press(1);
+  this->run_(3000);
+  EXPECT_TRUE(this->relay_->state);
+}
+
+// Whether the device is in reach again or not
+TEST_F(RouterTest, AnUnpluggedPlugIsReplaced) {
+  this->pair_both_();
+  for (const bool is_back : {true, false}) {
+    for (uint32_t pause = 0; pause < 300; pause += 20) {
+      this->plug_.is_unplugged = false;
+      this->plug_.look_for_routers(NETWORK_KEY);  // As it does every 10 minutes
+      this->run_(3000);
+      this->go_away_and_report_();
+      this->wait_for_free_commands_();
+      this->lost_ = 0;
+      const bool on = !this->lamp_.relay;
+      this->control_(on, pause);
+      this->plug_.is_unplugged = true;
+      this->plug_.messages.clear();
+      this->set_reach_(is_back, is_back);
+      this->run_(20000);
+      EXPECT_LE(this->lamp_.commands, 1) << pause;
+      EXPECT_EQ(this->lost_, !is_back) << pause;
+      if (is_back)
+        this->expect_state_(on);
+    }
+  }
+}
+
+TEST_F(RouterTest, TriesEachPlug) {
+  this->pair_both_();
+  FakePlug other_plug{this->radio_};
+  this->add_third_(other_plug, 2);
+  other_plug.memory[{0, 10, 1}] = 1;
+  this->third_device_->set_router(true);
+  this->go_away_();
+  for (const bool on : {true, false, true}) {
+    this->plug_.reaches_no_device = on;
+    other_plug.reaches_no_device = !on;
+    this->control_(on, 12000);
+    this->expect_state_(on);
+    EXPECT_EQ(this->lost_, 0);
+  }
+  this->plug_.reaches_no_device = other_plug.reaches_no_device = true;
+  this->control_(false, 60000);
+  EXPECT_EQ(this->lost_, 1);
+  this->plug_.is_unplugged = true;
+  this->plug_device_->request_status();
+  this->wait_for_free_commands_();
+  other_plug.reaches_no_device = false;
+  this->control_(false, 12000);
+  this->expect_state_(false);
+  this->restart_();  // Without the other plug
+}
+
+// While the plug still looks for another device, also if that one gets a stop itself
+TEST_F(RouterTest, StopsAtOnce) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->motor_.hears_access_point = this->motor_.is_heard = false;
+  EXPECT_LT(this->stop_motor_(this->motor_), 1300u);  // Until the hub knows the way
+  this->run_(3000);
+  EXPECT_LT(this->stop_motor_(this->motor_), 200u);
+  this->run_(3000);
+  uint32_t passed = 0;
+  for (int i = 0; i < 20; i++) {
+    this->radio_.jammed = true;  // By the plug that passes on a message
+    this->third_device_->send_command({COMMAND_STOP, 4});
+    this->run_(250);
+    this->radio_.jammed = false;
+    passed += this->stop_motor_(this->motor_);
+    this->run_(3000);
+  }
+  EXPECT_LT(passed / 20, 800u);
+  this->motor_.hears_access_point = this->motor_.is_heard = true;
+  this->motor_.report(this->motor_.status());
+  this->run_(3000);
+  this->go_away_and_report_();
+  this->plug_.reaches_no_device = true;
+  for (const bool is_stop : {false, true}) {
+    this->control_(true, 0);
+    if (is_stop)
+      this->lamp_device_->send_command({COMMAND_STOP, 4});
+    this->run_(100);
+    EXPECT_LT(this->stop_motor_(this->motor_), is_stop ? 1100u : 200u);  // Two stops would collide at the plug
+    this->run_(20000);
+  }
+}
+
+// Its other tasks as well, while it ignores a command
+TEST_F(RouterTest, ChangesASettingOfADistantDevice) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->lamp_.ignored = 1000;
+  this->relay_->control(true);
+  this->lamp_setting_->set(2);
+  this->run_(30000);
+  EXPECT_EQ(this->lost_, 1);
+  EXPECT_EQ((this->lamp_.memory[{3, 1, 0x91}]), 2);
+}
+
+// Without a report of the lamp, whose way is not known then
+TEST_F(RouterTest, FindsThePlugAgain) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->plug_.is_unplugged = true;
+  this->plug_device_->request_status();
+  this->run_(20000);
+  this->set_reach_(true, true);
+  this->control_(true, 1000);  // Not over the plug first
+  this->expect_state_(true);
+  this->go_away_();
+  this->control_(false, 30000);
+  EXPECT_EQ(this->lost_, 1);
+  this->plug_.is_unplugged = false;
+  this->plug_.look_for_routers(NETWORK_KEY);
+  this->run_(5000);
+  EXPECT_TRUE(is_connected);
+  this->control_(false, 5000);
+  this->expect_state_(false);
+}
+
+// The lamp is in reach again, but the plug still has the command. Someone recorded an answer with the same number, or
+// the lamp reports something else with it.
+TEST_F(RouterTest, OnlyItsAnswerConfirmsACommand) {
+  this->pair_both_();
+  for (const bool is_recorded : {true, false}) {
+    this->go_away_and_report_();
+    this->set_reach_(true, true);
+    this->plug_.is_searching = true;
+    this->lamp_device_->turn_on_for(3000);
+    this->run_(500);
+    this->lamp_.sequence = this->lamp_.last_number + 1;
+    const Bytes answer{5, this->lamp_.sequence, 0x21, 0x80, 4, 8, 0xC2};
+    if (is_recorded) {
+      this->replay_(
+          to_packet(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, answer, 5, NETWORK_KEY)), 0);
+    } else {
+      this->lamp_.report(this->lamp_.status());
+    }
+    this->run_(20000);
+    EXPECT_EQ(this->lamp_.commands, 1) << is_recorded;
+  }
+}
+
+// Several shutters, also if the devices do not wait for a free channel, or if the plug had no power for a moment
+TEST_F(RouterTest, StopsAllShuttersAtOnce) {
+  this->pair_both_();
+  std::vector<std::unique_ptr<FakeMotor>> motors;
+  std::vector<std::unique_ptr<Device>> devices;
+  for (uint32_t number = 2; number < 7; number++) {
+    FakeMotor &motor = *motors.emplace_back(std::make_unique<FakeMotor>(this->radio_));
+    motor.sgtin = SGTIN_3;
+    this->hub_->register_device(
+        devices.emplace_back(std::make_unique<Device>(ACCESS_POINT + number, motor.type, 3)).get());
+    this->radio_.devices.push_back(&motor);
+    this->pair_number_(motor, number, QR_CODE_3);
+    motor.set_reach(false);
+    motor.report(motor.status());
+    this->run_(3000);
+  }
+  int late = 0;
+  for (int i = 0; i < 60; i++) {
+    this->radio_.is_polite = i % 2 == 0;
+    delay(70 * 60 * 1000);  // Until all airtime is free again
+    this->run_(5000 + i);
+    if (i % 3 == 0)
+      this->plug_.knows_counter = false;
+    const uint32_t start = this->radio_.now;
+    for (auto &motor : motors)
+      motor->is_moving = true;
+    for (auto &device : devices)
+      device->send_command({COMMAND_STOP, 4});
+    this->run_(20000);
+    for (auto &motor : motors) {
+      EXPECT_FALSE(motor->is_moving) << i;
+      late += motor->stopped_at - start > (i % 3 == 0 ? 6000 : 3000);
+    }
+  }
+  EXPECT_LE(late, 3);  // Of 300
+  this->restart_();    // Without the shutters
+}
+
+// The plug still looks for the shutter, which is in reach again and proves it with a report
+TEST_F(RouterTest, NothingMovesAfterAStop) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  for (uint32_t pause = 0; pause < 2300; pause += 100) {
+    this->motor_.set_reach(false);
+    this->motor_.report(this->motor_.status());
+    this->run_(3000);
+    this->wait_for_free_commands_();
+    this->motor_.set_reach(true);
+    this->plug_.is_searching = true;
+    this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+    this->run_(300);
+    this->motor_.report(this->motor_.status());
+    this->run_(pause);
+    this->third_device_->send_command({COMMAND_STOP, 4});
+    this->run_(20000);
+    EXPECT_FALSE(this->motor_.is_moving) << pause;
+    this->plug_.is_searching = false;
+  }
+}
+
+// Such as a lamp behind a wall switch
+TEST_F(RouterTest, OthersDoNotWaitForADeviceThatIsGone) {
+  this->pair_both_();
+  FakeSwitch other{this->radio_};
+  this->add_third_(other, 3);
+  this->plug_.reaches_no_device = true;
+  std::vector<uint32_t> times;
+  for (uint32_t pause = 0; pause < 12000; pause += 100) {
+    this->set_reach_(true, true);
+    this->lamp_.report(this->lamp_.status());
+    this->run_(3000);
+    this->wait_for_free_commands_();
+    this->go_away_();
+    this->relay_->control(true);
+    this->run_(pause);
+    other.commands = 0;
+    const uint32_t start = this->radio_.now;
+    this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+    this->run_until_([&other] { return other.commands != 0; });
+    times.push_back(this->radio_.now - start);
+    this->run_(30000);
+  }
+  std::ranges::sort(times);
+  EXPECT_LT(times[times.size() / 2], 100u);
+  EXPECT_LT(times.back(), 1300u);
+  this->restart_();  // Without the other one
+}
+
+// Until then, a real device carries out no command
+TEST_F(RouterTest, AnswersAReportWhenTheDeviceIsBack) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->set_reach_(true, true);
+  this->lamp_.holds_back = true;
+  this->lamp_.answers.clear();
+  this->lamp_.report(this->lamp_.status(), 0x85);
+  this->run_(1000);
+  EXPECT_EQ(this->lamp_.answers.size(), 1u);
+  this->control_(true, 500);
+  this->expect_state_(true);
+}
+
+// The hub acknowledges what the plug passes on, so the plug does not send it again
+TEST_F(RouterTest, KeepsAMessageUntilThePlugIsKnown) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  for (const bool is_press : {false, true}) {
+    this->plug_.is_unplugged = true;
+    this->plug_device_->request_status();
+    this->run_(20000);
+    this->plug_.is_unplugged = false;
+    this->lamp_.answers.clear();
+    if (is_press) {
+      this->lamp_.press(1);
+    } else {
+      this->lamp_.switch_by_hand(true);
+    }
+    this->run_(2000);
+    this->expect_state_(true);
+    EXPECT_EQ(presses, is_press);
+    EXPECT_EQ(this->lamp_.answers.size(), is_press ? 1u : 0u);
+    this->run_(20000);
+  }
+}
+
+// The hub only keeps the last message until the plug is known
+TEST_F(RouterTest, AsksForTheOtherMessages) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->go_away_and_report_();
+  this->motor_.set_reach(false);
+  this->plug_.is_unplugged = true;
+  this->plug_device_->request_status();
+  this->run_(20000);
+  this->plug_.is_unplugged = false;
+  this->lamp_.switch_by_hand(true);
+  this->run_(100);
+  this->motor_.report(this->motor_.status());
+  this->run_(10000);
+  this->expect_state_(true);
+}
+
+// The plug needs longer than the board until it is back, and the lamp says nothing by itself. A plug that forgot the
+// counter of the hub, or that was given up, has to be noticed first.
+TEST_F(RouterTest, KnowsTheStateAfterAPowerFailure) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  for (const uint32_t boot : {1000, 3000, 6000, 15000}) {
+    this->plug_.is_unplugged = true;
+    is_connected = this->plug_.knows_counter = false;
+    this->lamp_.relay = !this->lamp_.relay;
+    this->restart_();
+    this->run_(boot);
+    this->plug_.is_unplugged = false;
+    this->plug_.messages.clear();
+    this->run_(20000);
+    if (boot == 3000) {
+      this->plug_device_->send_command({COMMAND_SET_LEVEL, 3, LEVEL_ON});
+    } else if (boot > 3000) {
+      this->plug_.look_for_routers(NETWORK_KEY);  // As it does every 10 minutes
+    }
+    this->run_(10000);
+    EXPECT_EQ(this->relay_->state, this->lamp_.relay) << boot;
+    EXPECT_TRUE(is_connected) << boot;
+  }
+}
+
+// The hub does not hear the lamp, which hears the hub and answers its question
+TEST_F(RouterTest, ARecordedProofDoesNotCount) {
+  this->pair_both_();
+  Recorder recorder{this->radio_};
+  this->set_reach_(true, false);
+  this->restart_();
+  this->radio_.devices.push_back(&recorder);
+  this->run_(20000);
+  this->lamp_.switch_by_hand(true);
+  this->run_(3000);
+  this->lamp_.press(1);
+  this->run_(3000);
+  EXPECT_EQ(presses, 1);
+  const Bytes proof = recorder.last[{Content::CONTENT_COUNTER, 1}];
+  const Bytes on = recorder.last[{Content::CONTENT_APPLICATION, 5}];
+  const Bytes press = recorder.last[{Content::CONTENT_APPLICATION, 0x88}];
+  this->lamp_.switch_by_hand(false);
+  this->run_(60000);
+  this->set_reach_(false, true);  // The radio takes the recordings for the lamp
+  for (const Bytes &packet : {proof, press, on}) {
+    ASSERT_FALSE(packet.empty());
+    this->replay_(packet, 100);
+  }
+  EXPECT_EQ(presses, 1);
+  EXPECT_FALSE(this->relay_->state);
+  this->radio_.devices.pop_back();
+}
+
+// It counts its presses from 0. It was out of reach, or only the plug reached it.
+TEST_F(RouterTest, TheFirstPressAfterAPowerFailureCounts) {
+  this->pair_both_();
+  for (const bool has_plug : {false, true}) {
+    this->plug_.is_unplugged = !has_plug;
+    this->set_reach_(true, true);
+    this->restart_();
+    this->run_(5000);
+    this->go_away_();
+    if (has_plug) {
+      this->lamp_.report(this->lamp_.status());
+    } else {
+      this->relay_->control(true);
+    }
+    this->run_(20000);
+    this->set_reach_(true, true);
+    presses = this->lamp_.sequence = 0;
+    this->lamp_.press(1);
+    this->run_(3000);
+    EXPECT_EQ(presses, 1) << has_plug;
+  }
+}
+
+// The one that came over the plug, or without it but was not heard. Neither the lamp nor the plug sent anything since.
+TEST_F(RouterTest, ARecordedPressDoesNotCountAgain) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->lamp_.press(1);
+  this->run_until_([] { return presses == 1; });
+  this->restart_(0);
+  this->replay_(this->plug_.last_forwarded, 5000);
+  EXPECT_EQ(presses, 1);
+  this->set_reach_(true, true);
+  this->lamp_.report(this->lamp_.status());
+  this->run_(5000);
+  this->go_away_and_report_();
+  this->lamp_.press(1);
+  const Bytes press = to_packet(this->lamp_.last);
+  this->run_(60000);
+  EXPECT_EQ(presses, 2);
+  this->set_reach_(true, true);
+  this->replay_(press, 3000);
+  EXPECT_EQ(presses, 2);
+}
+
+// The plug is no other way to the plug
+TEST_F(RouterTest, GivesUpThePlugItselfAtOnce) {
+  this->pair_both_();
+  this->plug_.is_unplugged = true;
+  this->radio_.sent.clear();
+  this->plug_device_->send_command({COMMAND_SET_LEVEL, 3, LEVEL_ON});
+  this->run_(20000);
+  EXPECT_EQ(this->radio_.sent.size(), 8u);
+}
+
+// The lamp is in reach again just before the last step, so its answer has to be proven
+TEST_F(RouterTest, ARefusedSettingIsNotStored) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->lamp_setting_->set_value_publisher([](uint16_t /*value*/) { ADD_FAILURE(); });
+  this->lamp_setting_->set(2);
+  this->run_until_([this] { return this->lamp_.last_kind == 8; });
+  this->lamp_.refuses = true;
+  this->run_until_([this] { return this->lamp_.last_kind == 6; });
+  this->set_reach_(true, true);
+  this->run_(20000);
+}
+
+// Anyone can record a frame and send it again, also one that did not arrive
+TEST_F(RouterTest, RecordedMessagesChangeNothing) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  std::vector<Bytes> recorded{this->lamp_.switch_by_hand(true)};
+  this->run_(3000);
+  recorded.push_back(this->plug_.last_forwarded);
+  this->lamp_.switch_by_hand(false);
+  this->run_(3000);
+  this->lamp_.press(1);
+  recorded.push_back(to_packet(this->lamp_.last));
+  this->run_(60000);
+  recorded.push_back(this->plug_.last_forwarded);
+  EXPECT_EQ(presses, 1);
+  for (int i = 0; i < 4; i++) {
+    if (i == 1)
+      std::ranges::reverse(recorded);
+    this->set_reach_(i == 1, true);  // Then the lamp proves its counter. The hub always hears the recordings.
+    if (i == 3) {                    // The hub does not know the counter of the plug any more
+      this->plug_.is_unplugged = true;
+      this->plug_device_->request_status();
+      this->run_(20000);
+    }
+    for (const Bytes &packet : recorded) {
+      this->replay_(packet, 5000);
+      EXPECT_FALSE(this->relay_->state);
+      EXPECT_EQ(presses, 1);
+    }
+  }
+}
+
+// Whether only one side hears the other, none or both
+TEST_F(RouterTest, WorksWhenOneFrameInTenIsLost) {
+  this->pair_both_();
+  this->radio_.loss = 0.1;
+  int wrong = 0;
+  for (int i = 0; i < 200; i++) {
+    this->set_reach_((i & 2) != 0, (i & 4) != 0);
+    this->control_(i % 2 == 0, 40000);
+    wrong += this->lamp_.relay != (i % 2 == 0) || this->relay_->state != this->lamp_.relay;
+  }
+  EXPECT_LE(wrong, 2);
+  EXPECT_LE(this->lost_, 2);
+  EXPECT_LE(this->lamp_.commands, 210);
+}
+
+// By an automation that got stuck. The plug does not reach the lamp, is gone, or passes on stops, which are not
+// limited.
+TEST_F(RouterTest, LeavesAirtimeAndKeepsToTheDutyCycle) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->motor_.hears_access_point = this->motor_.is_heard = false;
+  this->go_away_();
+  for (int i = 0; i < 3; i++) {
+    this->plug_.reaches_no_device = i == 0;
+    this->plug_.is_unplugged = i == 1;
+    this->plug_.look_for_routers(NETWORK_KEY);
+    delay(70 * 60 * 1000);
+    this->run_(5000);
+    this->radio_.sent.clear();
+    for (int ms = 0; ms < 40 * 60 * 1000; ms += 333) {
+      if (i == 2)
+        this->third_device_->send_command({COMMAND_STOP, 4});
+      this->control_(ms % 2 == 0, 333);
+    }
+    uint32_t airtime = 0;
+    for (const Bytes &packet : this->radio_.sent)
+      airtime += airtime_us(packet.size());
+    static constexpr uint32_t LIMITS_MS[] = {5000, 9000, 36000};
+    EXPECT_LT(airtime / 1000, LIMITS_MS[i]);
+  }
+}
+
+// The answer can come directly, over the plug, or both. The plug can be slow, and a stop interrupts each of them.
+TEST_F(RouterTest, ATimeDoesNotRunTwice) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  int more = 0, late = 0;
+  for (int i = 0; i < 16; i++) {
+    for (uint32_t pause = 0; pause < 3000; pause += 230) {
+      this->go_away_and_report_();
+      this->wait_for_free_commands_();
+      if ((i & 1) != 0) {  // The hub tries it directly first
+        this->set_reach_(true, true);
+        this->lamp_.report(this->lamp_.status());
+        this->run_(3000);
+      }
+      this->set_reach_((i & 2) != 0, (i & 4) != 0);
+      this->plug_.is_searching = (i & 8) != 0;
+      this->lamp_.commands = 0;
+      this->lamp_device_->turn_on_for(3000);
+      this->run_(pause);
+      late += this->stop_motor_(this->motor_) > 700;
+      this->run_(20000);
+      EXPECT_GE(this->lamp_.commands, 1) << i << ", " << pause;
+      this->expect_state_(false);
+      more += this->lamp_.commands - 1;
+      this->plug_.is_searching = false;
+      this->run_(3000);
+    }
+  }
+  // Of 224. Very rarely, all answers collide until the time is over, or all tries of a stop.
+  EXPECT_LE(more, 3);
+  EXPECT_LE(late, 11);
+}
+
+// Nothing in it counts for the router itself
+TEST(HomematicIPFrame, IsPassedOn) {
+  const auto to_router = [](size_t size) {
+    return Frame::encrypted(ACCESS_POINT, DEVICE, Content::CONTENT_APPLICATION, Bytes(size, 1), 1, NETWORK_KEY,
+                            DEVICE_2);
+  };
+  EXPECT_EQ(to_router(41).destination(), DEVICE_2);
+  EXPECT_EQ(to_packet(to_router(41)).size(), Frame::MAX_SIZE);
+  EXPECT_TRUE(to_router(42).empty());
+  Frame frame;
+  EXPECT_FALSE(frame.decode(to_packet(to_router(3))));  // An access point is no router
+  const Bytes message{0x30, 1, 2};
+  ASSERT_TRUE(frame.decode(to_packet(
+      RoutedFrame(DEVICE_2, ACCESS_POINT, DEVICE, Content::CONTENT_NETWORK_MANAGEMENT, message, 1, NETWORK_KEY))));
+  ASSERT_TRUE(frame.decrypt(NETWORK_KEY));
+  EXPECT_EQ(frame.source(), DEVICE_2);
+  EXPECT_EQ(frame.origin(), DEVICE);
+  EXPECT_TRUE(std::ranges::equal(frame.payload(), message));
+  EXPECT_EQ(frame.forwarded_content(), Content::CONTENT_NETWORK_MANAGEMENT);
+  EXPECT_FALSE(confirms_pairing(frame));
+}
+
+}  // namespace esphome::homematicip::testing
+#endif  // USE_HOST

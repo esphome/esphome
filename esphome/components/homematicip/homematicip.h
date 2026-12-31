@@ -114,6 +114,38 @@ class CommandLimit final {
 
 class Device;
 
+/// An exchange that still waits for its answer while other devices have their turn, as a router can look for a device
+/// for some seconds. The members are those of the exchange.
+struct Waiting {
+  Device *router{nullptr};
+  uint32_t until{0};
+  Task task{Task::TASK_NONE};  // None if there is no such exchange
+  uint8_t others{0};
+};
+
+/// How the hub reaches a device: directly, or over a router that passes on the messages.
+class Way final {
+ public:
+#ifdef USE_HOMEMATICIP_ROUTER
+  /// Null if the way is direct.
+  Device *router() const { return this->router_; }
+  void set_router(Device *router) { this->router_ = router; }
+  const Waiting &waiting() const { return this->waiting_; }
+  void set_waiting(const Waiting &waiting) { this->waiting_ = waiting; }
+  bool is_waiting() const { return this->waiting_.task != Task::TASK_NONE; }
+
+ protected:
+  Device *router_{nullptr};
+  Waiting waiting_;
+#else
+  Device *router() const { return nullptr; }
+  void set_router(Device * /*router*/) {}
+  Waiting waiting() const { return {}; }
+  void set_waiting(const Waiting & /*waiting*/) {}
+  bool is_waiting() const { return false; }
+#endif
+};
+
 /// A value of one or two bytes that a device keeps in its memory, such as whether its buttons are locked. The device
 /// gets it again when it was reset.
 class Setting final {
@@ -220,6 +252,10 @@ class Device final {
     this->is_level_waiting_ = true;
   }
 #endif
+#ifdef USE_HOMEMATICIP_ROUTER
+  /// Whether the hub can reach other devices over this one.
+  void set_router(bool is_router) { this->can_route_ = is_router; }
+#endif
   /// Opens, closes and opens a shutter to measure how long it takes.
   void calibrate() { this->send_command({COMMAND_CALIBRATE, this->state_channel(), PARAMETER_CALIBRATE, 1}); }
   /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
@@ -236,8 +272,8 @@ class Device final {
   HUB_PUBLISHER(button, uint8_t, bool)
 #endif
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
-  /// Gets whether the device replied, and the strength of its signal. The strength is NAN when it does not reply,
-  /// or when the interface does not measure it (UART, UDP).
+  /// Gets whether the device replied, and the strength of its signal, or that of the router between them. The strength
+  /// is NAN when it does not reply, or when the interface does not measure it (UART, UDP).
   HUB_PUBLISHER(contact, bool, float)
 #endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
@@ -264,6 +300,31 @@ class Device final {
     while (setting != nullptr && !setting->stored_.is_pending)
       setting = setting->next_;
     return setting;
+  }
+  /// What the device did not get yet.
+  void request_pending_() {
+    if (this->pending_setting_() != nullptr)
+      this->request_(Task::TASK_SETTING);
+#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
+    this->request_links_();
+#endif
+  }
+  /// It is in contact again, directly or over a router.
+  void start_contact_(uint32_t now) {
+    // If it was given up, it may have been without power, so it gets the next command at once
+    if (this->failures_ == 0 && this->command_.empty())
+      this->limit_.free_one(now);
+    this->request_pending_();
+  }
+  /// To the last message that it got.
+  bool is_reply_(std::span<const uint8_t> message) const;
+  /// Whether a frame to all routers asks for its state, as its next message to the hub could take hours.
+  bool is_missed_() const {
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+    return !this->verified_ && (this->contact_publisher_ != nullptr || this->is_router_());
+#else
+    return !this->verified_ && this->is_router_();
+#endif
   }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
   /// The next command replaces the last one. False if it has to wait, as there were too many.
@@ -314,6 +375,14 @@ class Device final {
 #endif
   }
   bool is_stop_() const { return !this->command_.empty() && this->command_[0] == COMMAND_STOP; }
+  /// Whether it turns itself off again.
+  bool has_timer_() const {
+    return this->command_.size() == MAX_COMMAND_SIZE && this->command_[0] == COMMAND_SET_LEVEL;
+  }
+  /// Whether it does something else when it arrives a second time.
+  bool must_run_once_() const {
+    return this->has_timer_() || (!this->command_.empty() && this->command_[0] == COMMAND_CALIBRATE);
+  }
   /// Whether there is a newer command, so that the last one does not matter any more. A stop still does, as the newer
   /// one may have to wait.
   bool is_replaced_() const {
@@ -330,9 +399,40 @@ class Device final {
       this->request_(Task::TASK_LINK);
   }
 #endif
+  bool is_router_() const {
+#ifdef USE_HOMEMATICIP_ROUTER
+    return this->can_route_;
+#else
+    return false;
+#endif
+  }
+  /// Whether the hub can reach another device over this one now.
+  bool can_pass_on_() const { return this->is_router_() && this->verified_; }
+  /// Directly or over a router.
+  bool has_contact_() const { return this->verified_ || this->way_.router() != nullptr; }
+  /// Goes directly again when the device has proven that it is in reach. But what the router still has must not
+  /// overtake what is sent now, such as a move a stop.
+  void choose_way_() {
+    const Device *const router = this->way_.router();
+    if (router != nullptr && (!router->verified_ || (this->verified_ && !this->way_.is_waiting())))
+      this->way_.set_router(nullptr);
+    if (this->way_.router() != nullptr)
+      this->unrequest_(Task::TASK_COUNTER);  // Only that of the router counts
+  }
+  /// A newer command replaces the message that waits for its answer. If that was no command, it is sent again.
+  void drop_waiting_() {
+    if (!this->way_.is_waiting())
+      return;
+    const Waiting waiting = this->way_.waiting();
+    this->way_.set_waiting({});
+    this->requested_ |= waiting.others;
+    this->request_(waiting.task);
+    this->restart_setting_();
+  }
   Task next_task_() const {
     const uint8_t most_urgent = this->requested_ & -this->requested_;  // The lowest bit
-    return this->requested_ != 0 && !this->verified_ ? Task::TASK_COUNTER : static_cast<Task>(most_urgent);
+    const bool needs_counter = !this->verified_ && this->way_.router() == nullptr;
+    return this->requested_ != 0 && needs_counter ? Task::TASK_COUNTER : static_cast<Task>(most_urgent);
   }
 
   const uint32_t address_;  // The device gets it when it is paired
@@ -352,6 +452,7 @@ class Device final {
   Setting *sent_setting_{nullptr};  // Each is sent in several steps
   uint16_t sent_value_{0};
 #endif
+  Way way_;
   const uint16_t type_;       // Of the model, which the device sends when it asks to be paired
   uint16_t status_channels_;  // One bit for each channel
   uint16_t unasked_channels_{0};
@@ -382,11 +483,15 @@ class Device final {
   bool is_level_waiting_{false};  // Until it can be sent. It gets all attempts then.
   static constexpr uint8_t NO_LEVEL = 0xFF;
 #endif
+#ifdef USE_HOMEMATICIP_ROUTER
+  bool can_route_{false};
+#endif
   bool is_interrupted_{false};  // The answer to the last message may still come
-  uint8_t failures_{0};         // In sends, so that the frames of an interrupted exchange count as well
+  uint16_t failures_{0};        // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
-  RateLimiter<2500> retry_;  // Of a command that it ignored, as it may be busy
+  static constexpr uint32_t RETRY_MS = 2500;
+  RateLimiter<RETRY_MS> retry_;  // Of a command that it ignored, as it may be busy
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
   /// Starts anew with each message, and when the device does not reply. In all recordings, a device sends one at least
   /// every 108 minutes.
@@ -422,16 +527,19 @@ class HomematicIP final : public Component {
   SLOT_LIST(Device, devices_, register_device, HOMEMATICIP_DEVICE_COUNT)
 
  protected:
-  enum class Step : uint8_t { STEP_SEND, STEP_BUSY, STEP_ACKNOWLEDGEMENT, STEP_ANSWER };
-  /// A frame that is sent until the device acknowledges it, and then waits for its answer.
+  enum class Step : uint8_t { STEP_SEND, STEP_BUSY, STEP_ACKNOWLEDGEMENT, STEP_ANSWER, STEP_ROUTER };
+  /// A frame that is sent until the device acknowledges it, and then waits for its answer. A router acknowledges it for
+  /// the device, and then needs the channel to pass on both.
   struct Exchange {
     Device *device{nullptr};
+    Device *router{nullptr};  // Gets the frame for the device. Null if the way is direct.
     Frame frame;
     uint32_t at{0};  // When to go on if nothing arrives
     Task task{Task::TASK_NONE};
     uint8_t others{0};  // What else was requested before it. Dropped if the device does not reply.
     Step step{Step::STEP_SEND};
     uint8_t sends{0};
+    bool was_busy{false};  // At one of them, which says nothing about the device or its router
   };
 
   struct Pairing {
@@ -448,6 +556,9 @@ class HomematicIP final : public Component {
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void log_ignored_press_(const Device &device);
 #endif
+  void receive_content_(Device &device, const Frame &frame, float rssi, uint32_t now);
+  void receive_forwarded_(Device &router, const Frame &frame, float rssi, uint32_t now);
+  void receive_message_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
   /// The answer to an interrupted command came. It is not sent again, also if another exchange with the device holds
@@ -455,10 +566,24 @@ class HomematicIP final : public Component {
   void finish_late_command_(Device &device);
 
   void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
+  Device *find_device_(uint32_t address) const;
+  /// Asks for the states of those without contact, as a router may reach them now. Their next message could take hours.
+  void ask_missing_();
+  /// How many can pass on messages for this device now.
+  uint8_t count_routers_(const Device &device) const;
+  /// How many sends may fail until the device is given up. Each way to it gets the same number.
+  uint16_t max_failures_(const Device &device) const;
+  /// After the direct way, tries one router after the other, and then starts again.
+  void change_way_(Device &device);
   bool has_stop_(uint32_t now) const;
   bool start_exchange_(uint32_t now);
   void interrupt_exchange_(uint32_t now);
   void continue_exchange_(uint32_t now);
+  /// Lets other devices have their turn while the answer can still come.
+  void set_exchange_aside_(uint32_t until);
+  void resume_exchange_(Device &device);
+  /// Those that were set aside and got no answer in time.
+  void fail_waiting_(uint32_t now);
   void finish_exchange_(bool accepted);
 #ifdef USE_HOMEMATICIP_SETTINGS
   void finish_setting_step_(Device &device, bool accepted);
@@ -481,8 +606,9 @@ class HomematicIP final : public Component {
   bool can_request_(uint32_t reserved_ms);  // For what is more urgent
   bool send_(const Frame &frame, Airtime &airtime);
   /// These encrypt, so they require has_counter_().
-  Frame seal_(const Device &device, Content content, std::span<const uint8_t> payload) {
-    return Frame::encrypted(this->address_, device.address_, content, payload, this->counter_++, this->network_key_);
+  Frame seal_(const Device &device, Content content, std::span<const uint8_t> payload, const Device *router = nullptr) {
+    return Frame::encrypted(this->address_, device.address_, content, payload, this->counter_++, this->network_key_,
+                            router != nullptr ? router->address_ : 0);
   }
   Frame make_counter_(Device &device, uint8_t kind, uint32_t last_counter);
   Frame make_task_(Device &device, Task task);
@@ -505,6 +631,7 @@ class HomematicIP final : public Component {
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
+  Frame unverified_;     // The last message of a device that was not verified. Only used if its next frame verifies it.
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;

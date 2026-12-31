@@ -44,6 +44,7 @@ CONF_CHILD_LOCK = "child_lock"
 CONF_HEATING_TYPE = "heating_type"
 CONF_HOMEMATICIP_DEVICE_ID = "homematicip_device_id"
 CONF_NETWORK_KEY = "network_key"
+CONF_RANGE_EXTENDER = "range_extender"
 CONF_RUNNING_TIME_DOWN = "running_time_down"
 CONF_RUNNING_TIME_UP = "running_time_up"
 CONF_SLAT_TIME = "slat_time"
@@ -78,6 +79,7 @@ MODELS = {
 SETTINGS = {
     CONF_CHILD_LOCK: (0, 0, 13, 1),
     CONF_HEATING_TYPE: (8, 3, 55, 1),
+    CONF_RANGE_EXTENDER: (0, 10, 1, 1),
     CONF_RUNNING_TIME_DOWN: (3, 1, 157, 2),
     CONF_RUNNING_TIME_UP: (3, 1, 159, 2),
     CONF_TEMPERATURE_OFFSET: (1, 1, 49, 1),

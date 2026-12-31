@@ -70,6 +70,10 @@ switch:
     homematicip_device_id: homematicip_plug
     type: turn_on_after_power_failure
     name: Office plug on after a power failure
+  - platform: homematicip
+    homematicip_device_id: homematicip_plug
+    type: range_extender
+    name: Office plug range extender
 
 climate:
   - platform: homematicip
