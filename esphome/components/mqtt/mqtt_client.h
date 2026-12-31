@@ -245,7 +245,7 @@ class MQTTClientComponent final : public Component {
   /** Subscribe to an MQTT topic and call callback when a message is received.
    *
    * A callback that fits in a pointer (capture at most `this`) is stored inline; a larger one is
-   * boxed on the heap and freed by unsubscribe().
+   * boxed on the heap and freed by unsubscribe(). With an empty one, messages are ignored.
    *
    * @param topic Where the topic comes from; it is rebuilt when needed instead of stored.
    * @param callback The callback function.
