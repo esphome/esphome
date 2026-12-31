@@ -3,10 +3,6 @@ substitutions:
   fifo_cs_pin: GPIO5
   irq_pin: GPIO16
 
-spi:
-  clk_pin: GPIO18
-  mosi_pin: GPIO23
-  interface: software
-
 packages:
+  spi_software: !include ../../test_build_components/common/spi_software/esp32-idf.yaml
   cmt2300a: !include common-receive-only.yaml

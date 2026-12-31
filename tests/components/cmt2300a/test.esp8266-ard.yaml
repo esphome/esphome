@@ -3,10 +3,6 @@ substitutions:
   fifo_cs_pin: GPIO16
   irq_pin: GPIO4
 
-spi:
-  clk_pin: GPIO14
-  mosi_pin: GPIO13
-  interface: software
-
 packages:
+  spi_software: !include ../../test_build_components/common/spi_software/esp8266-ard.yaml
   cmt2300a: !include common.yaml

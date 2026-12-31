@@ -26,6 +26,10 @@ common/
 │   └── (same platform variants)
 ├── spi/
 │   └── (same platform variants)
+├── spi_software/     # Software SPI, for devices with a single data line
+│   ├── esp32-idf.yaml
+│   ├── esp8266-ard.yaml
+│   └── rp2040-ard.yaml
 ├── uart/
 │   ├── esp32-idf.yaml
 │   ├── esp32-c3-idf.yaml

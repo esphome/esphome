@@ -27,6 +27,19 @@ MINIMAL = {
 }
 
 
+DEFAULTS = {
+    "bitrate": 4800,
+    "crc_enable": False,
+    "crystal_tolerance": 20,
+    "data_rate": 1e6,
+    "deviation": 5000,
+    "payload_length": 0,
+    "preamble_size": 4,
+    "rx_start": True,
+    "whitening": False,
+}
+
+
 @pytest.fixture(autouse=True)
 def esp32(set_core_config: SetCoreConfigCallable) -> None:
     set_core_config(
@@ -41,9 +54,7 @@ def _validate(**options: Any) -> ConfigType:
 
 def test_defaults() -> None:
     config = _validate()
-    assert config["bitrate"] == 4800
-    assert config["deviation"] == 5000
-    assert config["crystal_tolerance"] == 20
+    assert {key: config[key] for key in DEFAULTS} == DEFAULTS
 
 
 @pytest.mark.parametrize(
@@ -102,6 +113,8 @@ def test_irq_pin_needs_an_interrupt(set_core_config: SetCoreConfigCallable) -> N
         ({"payload_length": 64}, "at most 63"),
         ({"sync_value": []}, "at least 1"),
         ({"sync_value": [1] * 9}, "at most 8"),
+        ({"preamble_size": 0}, "at least 1"),
+        ({"preamble_size": 65536}, "at most 65535"),
         ({"data_rate": "8MHz"}, "at most 5 MHz"),
         ({"spi_mode": "MODE3"}, "only has one SPI mode"),
     ],
@@ -119,7 +132,10 @@ def test_refuses_an_empty_or_too_long_packet(data: list[int]) -> None:
         cmt2300a.SEND_PACKET_ACTION_SCHEMA(data)
 
 
-ADD_LINK = {"\ncmt2300a:": "\npacket_interface:\n  - platform: cmt2300a\n\ncmt2300a:"}
+def _add_link(option: str = "") -> dict[str, str]:
+    """The change that adds a packet_interface with this option."""
+    link = f"packet_interface:\n  - platform: cmt2300a\n    {option}\n"
+    return {"\ncmt2300a:": f"\n{link}\ncmt2300a:"}
 
 
 @pytest.mark.parametrize(
@@ -130,16 +146,28 @@ ADD_LINK = {"\ncmt2300a:": "\npacket_interface:\n  - platform: cmt2300a\n\ncmt23
             "'cmt2300a.send_packet' needs 'pa_power'",
         ),
         ({"interface: software": ""}, "needs 'interface: software'"),
-        (ADD_LINK, "'payload_length' must be 0"),
+        (
+            {"      - cmt2300a.set_mode_rx": "      - delay: 1s"},
+            "the packet",
+        ),
+        (_add_link(), "'payload_length' must be 0"),
         (
             {
-                **ADD_LINK,
+                **_add_link(),
                 "868.3MHz": "433.92MHz",
                 "pa_power: 14dBm": "",
                 "payload_length: 8": "",
             },
             "'pa_power', as a link sends packets",
         ),
+        (
+            {
+                **_add_link("reliability:"),
+                "payload_length: 8": "",
+            },
+            "'rx_start' is true",
+        ),
+        (_add_link("max_packet_size: 64"), "at most 63"),
     ],
 )
 def test_refuses_what_does_not_fit_the_rest_of_the_config(
@@ -196,10 +224,17 @@ def test_each_pin_has_its_use(main_cpp: str, use: str, number: int) -> None:
         "set_rx_start(false)",
         "set_pa_power(14)",
         "add_on_packet_callback(",
+        "set_mode_rx()",
+        "set_mode_standby()",
+        "set_mode_sleep()",
     ],
 )
 def test_driver_gets_the_options(main_cpp: str, call: str) -> None:
     assert f"radio->{call}" in main_cpp
+
+
+def test_on_packet_gets_its_variables_in_the_drivers_order(main_cpp: str) -> None:
+    assert re.search(r"ByteView.*& x, .*float.*& rssi, .*float.*& snr\)", main_cpp)
 
 
 def test_registers_get_the_options(main_cpp: str) -> None:

@@ -21,6 +21,7 @@ static constexpr int RSSI_OFFSET = 128;
 // Indexed by CMT2300AError
 PROGMEM_STRING_TABLE(CMT2300AErrorStrings, "none", "timeout", "invalid parameters", "radio not ready", "radio busy");
 
+// Not a constant: on the ESP8266, LOG_STR() only works inside a function
 static const LogString *set_mode_failure() { return LOG_STR("Set mode failure"); }
 
 static CMT2300ACommand command_for(CMT2300AModeStatus mode) {
@@ -78,7 +79,7 @@ const LogString *CMT2300A::configure_() {
   this->write_register_(REG_ENABLE_CONTROL, this->read_register_(REG_ENABLE_CONTROL) | UNLOCK_STOP_ENABLE);
   this->write_register_(REG_IO_SELECT, GPIO2_INT1 | GPIO3_INT2);
   if (!this->is_interrupt_pin_connected_()) {
-    return LOG_STR("irq_pin must be connected to GPIO2 or GPIO3 of the radio");
+    return LOG_STR("irq_pin must be connected to GPIO2 or GPIO3 of the radio, and not inverted");
   }
   this->write_register_(REG_INT_ENABLE, INT_ENABLE_USED);
   if (!this->enter_idle_mode_()) {
@@ -146,7 +147,7 @@ void CMT2300A::change_mode_(CMT2300AModeStatus mode) {
   const bool changed = mode != this->idle_mode_;
   this->idle_mode_ = mode;
   if (!this->configured_) {
-    ESP_LOGW(TAG, "Radio unavailable, mode is set once it is back");
+    ESP_LOGW(TAG, "Radio not ready, mode is set when it is");
     return;
   }
   // Entering receive mode again would drop a packet that is waiting to be read
@@ -204,7 +205,7 @@ void CMT2300A::receive_() {
 }
 
 uint8_t CMT2300A::read_packet_(uint8_t *packet) {
-  // The FIFO too: a packet with a wrong CRC empties it, even if a good one is waiting, whose CRC_OK stays set
+  // A packet with a wrong CRC empties the FIFO, but leaves the CRC_OK of an earlier one set
   if (!this->has_fifo_data_() || (this->crc_enable_ && (this->read_register_(REG_INT_FLAGS) & INT_CRC_OK) == 0)) {
     return 0;
   }
@@ -241,8 +242,11 @@ CMT2300AError CMT2300A::start_transmit_(const uint8_t *data, size_t len) {
     ESP_LOGE(TAG, "Sending needs 'pa_power', which has no default with these radio settings");
     return CMT2300AError::CMT2300A_ERROR_INVALID_PARAMS;
   }
-  if (data == nullptr || len == 0 || len > CMT2300A_MAX_PACKET_SIZE ||
-      (this->payload_length_ != 0 && this->payload_length_ != len)) {
+  if (len == 0 || len > CMT2300A_MAX_PACKET_SIZE) {
+    return CMT2300AError::CMT2300A_ERROR_INVALID_PARAMS;
+  }
+  if (this->payload_length_ != 0 && this->payload_length_ != len) {
+    ESP_LOGE(TAG, "Packet has %zu bytes, but 'payload_length' is %u", len, this->payload_length_);
     return CMT2300AError::CMT2300A_ERROR_INVALID_PARAMS;
   }
   if (!this->has_settings_()) {

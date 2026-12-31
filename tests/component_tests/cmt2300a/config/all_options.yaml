@@ -28,4 +28,7 @@ cmt2300a:
   rx_start: false
   on_packet:
     then:
-      - cmt2300a.send_packet: [0x01, 0x02]
+      - cmt2300a.send_packet: [1, 2, 3, 4, 5, 6, 7, 8]
+      - cmt2300a.set_mode_rx
+      - cmt2300a.set_mode_standby
+      - cmt2300a.set_mode_sleep
