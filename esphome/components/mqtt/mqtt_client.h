@@ -269,7 +269,7 @@ class MQTTClientComponent final : public Component {
 
   /** Subscribe to a MQTT topic and automatically parse JSON payload.
    *
-   * If an invalid JSON payload is received, the callback will not be called.
+   * If an invalid JSON payload is received, the callback will not be called. With an empty one, messages are ignored.
    *
    * @param topic An MQTTTopicSource, or a string that is copied to the heap.
    * @param callback The callback with a parsed JsonObject that will be called when a message with matching topic is
@@ -279,6 +279,11 @@ class MQTTClientComponent final : public Component {
   template<typename T, typename F> void subscribe_json(T &&topic, F &&callback, uint8_t qos = 0) {
     static_assert(std::is_invocable_v<const std::decay_t<F> &, StringRef, JsonObject>,
                   "subscribe_json() needs a callback that does not mutate its captures");
+    // Checked here, since the lambda below is never empty
+    if (is_empty_callable(callback)) {
+      this->subscribe(std::forward<T>(topic), nullptr, qos);
+      return;
+    }
     this->subscribe(
         std::forward<T>(topic),
         [cb = std::forward<F>(callback)](StringRef topic, StringRef payload) { call_json(cb, topic, payload); }, qos);
