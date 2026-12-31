@@ -49,13 +49,20 @@ static constexpr gpio_num_t DATA_PINS[] = {GPIO_NUM_44, GPIO_NUM_39, GPIO_NUM_40
 static constexpr uint32_t WRITE_PROTECTED = 1UL << 26;
 static constexpr uint32_t WRITE_ERRORS = 0xE4380000;
 
+// Every command goes through here: one can keep the main loop busy for seconds
+static esp_err_t run_command(int slot, sdmmc_command_t *cmd) {
+  if (is_main_loop_thread())
+    arch_feed_wdt();
+  return sdmmc_host_do_transaction(slot, cmd);
+}
+
 static bool send_command(uint32_t opcode, uint32_t arg, uint32_t flags, uint32_t *response = nullptr) {
   sdmmc_command_t cmd{};
   cmd.opcode = opcode;
   cmd.arg = arg;
   cmd.flags = flags;
   cmd.timeout_ms = COMMAND_TIMEOUT_MS;
-  if (sdmmc_host_do_transaction(SLOT, &cmd) != ESP_OK || cmd.error != ESP_OK)
+  if (run_command(SLOT, &cmd) != ESP_OK || cmd.error != ESP_OK)
     return false;
   if (response != nullptr)
     *response = MMC_R1(cmd.response);
@@ -67,13 +74,10 @@ static bool send_command(uint32_t opcode, uint32_t arg, uint32_t flags, uint32_t
 static uint32_t write_errors = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static esp_err_t do_transaction(int slot, sdmmc_command_t *cmd) {
-  // A slow card can keep one call busy for longer than the watchdog allows
-  if (is_main_loop_thread())
-    arch_feed_wdt();
   const bool writes = cmd->data != nullptr && (cmd->flags & SCF_CMD_READ) == 0;
   if (writes)
     cmd->timeout_ms = WRITE_TIMEOUT_MS;
-  const esp_err_t err = sdmmc_host_do_transaction(slot, cmd);
+  const esp_err_t err = run_command(slot, cmd);
   const bool ok = err == ESP_OK && cmd->error == ESP_OK;
   if (writes && !ok) {
     write_errors |= WRITE_ERRORS & ~WRITE_PROTECTED;
