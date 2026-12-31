@@ -110,9 +110,15 @@ class ClientLink : public TestLink {
   const uint8_t *held_bytes() const { return this->tx_; }
 };
 
+// The wait after a broadcast that code generation sets on a server link without a bridged serial line.
+static constexpr uint32_t BROADCAST_TURNAROUND_MS = 200;
+
 class ServerLink : public TestLink {
  public:
-  explicit ServerLink(Pipe *pipe) : TestLink(pipe, true) { this->set_reply_timeout(1000); }
+  explicit ServerLink(Pipe *pipe) : TestLink(pipe, true) {
+    this->set_reply_timeout(1000);
+    this->set_broadcast_wait(BROADCAST_TURNAROUND_MS);
+  }
 
   void hold_reply(uint8_t n) { this->tx_len_ = n; }
   // ms pass since the last request was handed to the hub or answered.
@@ -134,7 +140,6 @@ class ServerLink : public TestLink {
 
   void deliver() { this->read_parent_(); }
   bool drop_logged() const { return !this->drop_log_.ready(App.get_loop_component_start_time()); }
-  void clear_drop_log() { this->drop_log_.reset(); }
   bool fault_logged() const { return !this->fault_log_.ready(App.get_loop_component_start_time()); }
 };
 

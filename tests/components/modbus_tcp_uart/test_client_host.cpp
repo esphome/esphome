@@ -10,6 +10,7 @@ const uint8_t RESPONSE_PDU[] = {0x03, 0x02, 0x12, 0x34};
 TEST(ModbusTcpUartClient, MatchingResponseBecomesRtuWithTheRequestUnit) {
   // A device addressed directly may answer with unit 0xFF.
   for (const uint8_t unit : {0x01, 0xFF}) {
+    SCOPED_TRACE(+unit);
     Pipe pipe;
     ClientLink link(&pipe);
     link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
@@ -17,12 +18,12 @@ TEST(ModbusTcpUartClient, MatchingResponseBecomesRtuWithTheRequestUnit) {
 
     uint8_t taken[16];
     const size_t n = link.available();
-    ASSERT_EQ(n, sizeof(RESPONSE_PDU) + 3) << "unit " << +unit;
+    ASSERT_EQ(n, sizeof(RESPONSE_PDU) + 3);
     ASSERT_TRUE(link.read_array(taken, n));
-    EXPECT_EQ(crc16(taken, n), 0) << "unit " << +unit;
-    EXPECT_EQ(taken[0], 1) << "unit " << +unit;
-    EXPECT_EQ(std::memcmp(taken + 1, RESPONSE_PDU, sizeof(RESPONSE_PDU)), 0) << "unit " << +unit;
-    EXPECT_FALSE(link.pending()) << "unit " << +unit;
+    EXPECT_EQ(crc16(taken, n), 0);
+    EXPECT_EQ(taken[0], 1);
+    EXPECT_EQ(std::memcmp(taken + 1, RESPONSE_PDU, sizeof(RESPONSE_PDU)), 0);
+    EXPECT_FALSE(link.pending());
   }
 }
 
@@ -87,15 +88,16 @@ TEST(ModbusTcpUartClient, FlushReportsAHeldPart) {
       {false, uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED},
   };
   for (const Row &row : rows) {
+    SCOPED_TRACE(row.up);
     Pipe pipe;
     if (!row.up) {
       pipe.set_up(false);
     }
     ClientLink link(&pipe);
     link.write_array(RTU_READ_REG0, 5);
-    ASSERT_EQ(link.held(), 5u) << "up " << row.up;
-    EXPECT_EQ(link.flush(), row.result) << "up " << row.up;
-    EXPECT_EQ(pipe.n_, 0u) << "up " << row.up;
+    ASSERT_EQ(link.held(), 5u);
+    EXPECT_EQ(link.flush(), row.result);
+    EXPECT_EQ(pipe.n_, 0u);
   }
 }
 

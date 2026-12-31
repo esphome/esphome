@@ -14,9 +14,6 @@ class TcpUart;
 namespace esphome::modbus_tcp_uart {
 
 static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
-// Server: how long a request waits after a broadcast, the top of the serial line turnaround delay (100 to 200 ms).
-// Without a bridged serial line; code generation adds the bridge's frame gap and the time a broadcast takes on it.
-static constexpr uint32_t BROADCAST_TURNAROUND_MS = 200;
 // Server: how long a request for a gateway exception waits for room for it, as long as tcp_uart waits for a stalled
 // send.
 static constexpr uint32_t EXCEPTION_ROOM_WAIT_MS = 5000;
@@ -77,7 +74,7 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   RateLimiter<DROP_LOG_INTERVAL_MS> fault_log_;
   // Server: how long the next request waits for the reply.
   uint32_t reply_timeout_ms_{0};
-  uint32_t broadcast_wait_ms_{BROADCAST_TURNAROUND_MS};
+  uint32_t broadcast_wait_ms_{0};
   // Server: when the last request was handed to the hub or answered with a gateway exception, or when the hub read
   // the last broadcast.
   uint32_t request_ms_{0};

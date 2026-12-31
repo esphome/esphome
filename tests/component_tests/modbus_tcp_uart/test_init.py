@@ -134,35 +134,33 @@ def _client_hub(hub_id: str, uart_id: str) -> ConfigType:
     )
 
 
-def test_reply_timeout_outlasts_two_transactions_on_a_client_hub() -> None:
-    full = {
-        "modbus": [_client_hub("rtu", "pins"), _hub("tcp", "inbound", "server")],
-    }
-    # 1 s for the reply, plus 2 x (0.6 s + 2 s): the transaction ahead and this one
-    assert modbus_tcp_uart._reply_timeout_ms(full, ID("inbound")) == 6200
-    assert (
-        modbus_tcp_uart._reply_timeout_ms(
-            {"modbus": [_hub("tcp", "inbound", "server")]}, ID("inbound")
-        )
-        == 1000
-    )
-
-
-def test_reply_timeout_skips_a_client_hub_on_a_client_link() -> None:
-    # That hub only talks Modbus TCP, so no forwarded request waits behind it.
+@pytest.mark.parametrize(
+    ("client_hubs", "timeout_ms"),
+    [
+        pytest.param((), 1000, id="server-hub-only"),
+        # 1 s for the reply, plus 2 x (0.6 s + 2 s): the transaction ahead and this one
+        pytest.param((("rtu", "pins"),), 6200, id="client-hub"),
+        # That hub only talks Modbus TCP, so no forwarded request waits behind it.
+        pytest.param((("tcp_client", "outbound"),), 1000, id="client-link-hub"),
+        pytest.param(
+            (("tcp_client", "outbound"), ("rtu", "pins")), 6200, id="both-hubs"
+        ),
+    ],
+)
+def test_reply_timeout_outlasts_two_transactions_on_a_client_hub(
+    client_hubs: tuple[tuple[str, str], ...], timeout_ms: int
+) -> None:
     full = {
         "modbus_tcp_uart": [
             {CONF_ID: ID("outbound"), CONF_ROLE: "client"},
             {CONF_ID: ID("inbound"), CONF_ROLE: "server"},
         ],
         "modbus": [
-            _client_hub("tcp_client", "outbound"),
+            *(_client_hub(hub_id, uart_id) for hub_id, uart_id in client_hubs),
             _hub("tcp", "inbound", "server"),
         ],
     }
-    assert modbus_tcp_uart._reply_timeout_ms(full, ID("inbound")) == 1000
-    full["modbus"].append(_client_hub("rtu", "pins"))
-    assert modbus_tcp_uart._reply_timeout_ms(full, ID("inbound")) == 6200
+    assert modbus_tcp_uart._reply_timeout_ms(full, ID("inbound")) == timeout_ms
 
 
 def test_served_units_are_kept_in_flash(
@@ -176,9 +174,7 @@ def test_served_units_are_kept_in_flash(
         r"static constexpr uint8_t modbus_tcp_uart_units\w*\[\] PROGMEM = \{0x05\};",
         main_cpp,
     )
-    # 1 s, plus the hub's previous reply of 256 bytes of 10 bits at 9600 baud: 266.7 ms
-    assert "set_reply_timeout(1267)" in main_cpp
-    assert "set_broadcast_wait" not in main_cpp
+    assert "set_broadcast_wait(200)" in main_cpp
 
 
 def _generate_edited(
@@ -198,8 +194,9 @@ def _generate_edited(
 @pytest.mark.parametrize(
     ("baud_rate", "timeout_ms"),
     [
-        # 1 s, plus 256 bytes of 10 bits: 1066.7 ms at 2400 baud, 26.7 ms at 96000 baud.
+        # 1 s, plus 256 bytes of 10 bits: 1066.7 ms at 2400 baud, 266.7 ms at 9600, 26.7 ms at 96000.
         (2400, 2067),
+        (9600, 1267),
         (96000, 1027),
     ],
 )
@@ -278,7 +275,7 @@ def test_a_link_without_a_hub_creates_no_hub(
             ),
             ("uart::UARTBridge",),
             1000,
-            [],
+            ["200"],
             id="tcp-link",
         ),
         # A virtual UART has no serial line either, whatever its baud rate.
@@ -291,7 +288,7 @@ def test_a_link_without_a_hub_creates_no_hub(
             ),
             ("uart::UARTBridge", "virtual_uart::VirtualUART"),
             1000,
-            [],
+            ["200"],
             id="virtual-uart",
         ),
     ],

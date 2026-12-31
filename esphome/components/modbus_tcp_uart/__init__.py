@@ -22,7 +22,7 @@ DEFAULT_REPLY_TIMEOUT_MS = 1000
 MAX_RTU_FRAME_SIZE = modbus.MAX_PDU_SIZE + 3
 # A uart bridge sends what it reads from this link after 50 ms of quiet (CHUNKED_FRAME_GAP_US).
 BRIDGE_FRAME_GAP_MS = 50
-# The wait after a broadcast without a bridged serial line, BROADCAST_TURNAROUND_MS in modbus_tcp_uart.h.
+# Server: how long a request waits after a broadcast, the top of the serial line turnaround delay (100 to 200 ms).
 BROADCAST_TURNAROUND_MS = 200
 
 modbus_tcp_uart_ns = cg.esphome_ns.namespace("modbus_tcp_uart")
@@ -141,14 +141,12 @@ async def to_code(config: ConfigType) -> None:
             )
         )
         # The turnaround delay after a broadcast starts once a bridge has sent the whole broadcast.
+        broadcast_wait_ms = BROADCAST_TURNAROUND_MS
         if wire_ms := _bridged_wire_ms(
             CORE.config, config[CONF_ID], MAX_RTU_FRAME_SIZE
         ):
-            cg.add(
-                var.set_broadcast_wait(
-                    BROADCAST_TURNAROUND_MS + BRIDGE_FRAME_GAP_MS + wire_ms
-                )
-            )
+            broadcast_wait_ms += BRIDGE_FRAME_GAP_MS + wire_ms
+        cg.add(var.set_broadcast_wait(broadcast_wait_ms))
         if units := modbus.server_addresses(CORE.config, str(config[CONF_ID])):
             arr = cg.shared_progmem_array(
                 "modbus_tcp_uart_units", cg.uint8, cg.ArrayInitializer(*units)

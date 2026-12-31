@@ -494,18 +494,6 @@ TEST(ModbusTcpUartServer, RequestToAUnitNoServerAnswersGetsAGatewayException) {
   EXPECT_EQ(link.available(), sizeof(write) + 3);
 }
 
-TEST(ModbusTcpUartServer, AGatewayExceptionThatFailsToSendIsLoggedAsAFault) {
-  Pipe pipe;
-  pipe.flushed_ = uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED;
-  ServerLink link(&pipe);
-  link.set_units(SERVED_UNITS, sizeof(SERVED_UNITS));
-  link.push(4, 5, PDU, sizeof(PDU));
-  EXPECT_EQ(link.available(), 0u);
-  EXPECT_FALSE(link.pending());
-  EXPECT_TRUE(link.fault_logged());
-  EXPECT_FALSE(link.drop_logged());
-}
-
 TEST(ModbusTcpUartServer, RequestsBehindAGatewayExceptionThatFailsToSendAreDropped) {
   const uint8_t write[] = {0x06, 0x00, 0x01, 0x00, 0x55};
   Pipe pipe;
@@ -519,6 +507,8 @@ TEST(ModbusTcpUartServer, RequestsBehindAGatewayExceptionThatFailsToSendAreDropp
   EXPECT_EQ(link.available(), 0u);
   EXPECT_FALSE(link.pending());
   EXPECT_EQ(pipe.available(), 0u);
+  EXPECT_TRUE(link.fault_logged());
+  EXPECT_FALSE(link.drop_logged());
 }
 
 TEST(ModbusTcpUartServer, ARequestWaitsForRoomForItsGatewayException) {
