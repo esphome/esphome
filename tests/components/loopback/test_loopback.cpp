@@ -54,7 +54,8 @@ class TestSpeaker : public LoopbackSpeaker {
   ~TestSpeaker() { this->release_reference_(); }
   void render(int16_t (&samples)[160], int64_t start_us) {
     int32_t sum[160];
-    this->render_block_(samples, sum, 160, start_us);
+    uint16_t peak[160];
+    this->render_block_(samples, sum, peak, 160, start_us);
   }
   void fail() { this->status_set_error(); }
   int decimate(int16_t *samples, int count) const { return this->decimate_(samples, count); }
@@ -194,7 +195,51 @@ TEST_F(MergedLoopbackTest, IsWeightedByItsVolume) {
   play_frame(this->merged_, this->merged_output_, -2000);
   int16_t samples[160];
   this->speaker_.render(samples, 10000);
-  EXPECT_EQ(samples[0], 0);
+  // Volume 0.5 plays at -24.5 dB, like the I2S speaker: 1000 - 2000 * 244 / 4096.
+  EXPECT_EQ(samples[0], 880);
+}
+
+TEST_F(MergedLoopbackTest, QuietOutputLosesLevelOnlyWhereALouderOnePlays) {
+  this->speaker_.setup();
+  this->merged_.setup();
+  this->merged_output_.set_volume(0.5f);
+  this->merged_.loop();
+  this->speaker_.loop();
+  this->mic_.start();
+  const uint8_t quiet[] = {0xE8, 0x03, 0xE8, 0x03};
+  ASSERT_EQ(this->merged_.play(quiet, sizeof(quiet)), sizeof(quiet));
+  this->merged_output_.played(2, 10125);
+  const uint8_t loud[] = {0, 0};
+  ASSERT_EQ(this->speaker_.play(loud, sizeof(loud)), sizeof(loud));
+  this->output_.played(1, 10125);
+  int16_t samples[160];
+  this->speaker_.render(samples, 10000);
+  EXPECT_EQ(samples[0], 1000);
+  EXPECT_EQ(samples[1], 1000 * 244 / 4096);
+}
+
+TEST_F(LoopbackTest, AdjacentEventsSharingAFrameAddItOnce) {
+  this->speaker_.setup();
+  this->mic_.start();
+  const uint8_t data[] = {0x20, 0x4E, 0x20, 0x4E, 0x20, 0x4E};
+  ASSERT_EQ(this->speaker_.play(data, sizeof(data)), sizeof(data));
+  // Both events end on rounded timestamps, so the first one's last frame is also the second one's first.
+  this->output_.played(2, 10125);
+  this->output_.played(1, 10125);
+  int16_t samples[160];
+  this->speaker_.render(samples, 10000);
+  EXPECT_EQ(samples[1], 20000);
+}
+
+TEST_F(LoopbackTest, QuietVolumeKeepsAReference) {
+  this->speaker_.setup();
+  this->output_.set_volume(0.0015f);
+  this->speaker_.loop();
+  this->mic_.start();
+  play_frame(this->speaker_, this->output_, 1000);
+  int16_t samples[160];
+  this->speaker_.render(samples, 10000);
+  EXPECT_EQ(samples[0], 1000);
 }
 
 TEST_F(MergedLoopbackTest, StopsWhenItsTargetFailed) {

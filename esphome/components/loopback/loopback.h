@@ -90,10 +90,10 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   /// Averages groups of decimation_ frames in place and returns the frame count left.
   int decimate_(int16_t *mono, int count) const;
   /// Renders this loopback and the merged ones into one block of the microphone and returns its frame count.
-  int render_block_(int16_t *mono, int32_t *sum, int count, int64_t start_us);
-  /// Adds this loopback's playback, weighted by its output gain, to sum. Raises max_gain to the largest gain used.
-  /// Skips decoding when the microphone has no listeners.
-  void render_(int32_t *sum, int count, int64_t start_us, bool listening, uint16_t &max_gain);
+  int render_block_(int16_t *mono, int32_t *sum, uint16_t *peak, int count, int64_t start_us);
+  /// Adds this loopback's playback, weighted by its output gain, to sum. Raises peak to the largest gain used in each
+  /// frame. Skips decoding when the microphone has no listeners.
+  void render_(int32_t *sum, uint16_t *peak, int count, int64_t start_us, bool listening);
   void on_played_(uint32_t frames, int64_t end_us);
   bool sync_stream_();
   void apply_stream_();
@@ -102,7 +102,8 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   size_t stage_(const uint8_t *data, size_t length);
   static constexpr uint32_t RING_SIZE = 131072;
   static constexpr size_t PLAYED_QUEUE_LENGTH = 64;
-  static constexpr uint16_t GAIN_UNITY = 256;
+  // Up to 4 outputs of 32767 at this gain still fit into the int32_t sum.
+  static constexpr uint16_t GAIN_UNITY = 4096;
   speaker::Speaker *output_;
   LoopbackMicrophone *mic_;
   [[no_unique_address]] SlotList<LoopbackSpeaker *, LOOPBACK_MERGED_COUNT> merged_;

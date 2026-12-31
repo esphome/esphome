@@ -102,17 +102,21 @@ def _validate_merge(config: ConfigType) -> ConfigType:
         raise cv.Invalid(
             "merge_into must name a loopback with a microphone", path=[CONF_MERGE_INTO]
         )
-    if (
-        len(
-            fv.platform_entries(
-                domain="speaker", platform="loopback", match={CONF_MERGE_INTO: target}
-            )
-        )
-        > MAX_MERGED
-    ):
+    merged = fv.platform_entries(
+        domain="speaker", platform="loopback", match={CONF_MERGE_INTO: target}
+    )
+    if len(merged) > MAX_MERGED:
         raise cv.Invalid(
             f"At most {MAX_MERGED} loopback speakers can merge into the same microphone",
             path=[CONF_MERGE_INTO],
+        )
+    # Every frame an output reports as played advances the history of each loopback that wraps it, so two loopbacks
+    # of one microphone cannot share an output.
+    outputs = [str(entry[CONF_OUTPUT_SPEAKER]) for entry in [other, *merged]]
+    if outputs.count(str(config[CONF_OUTPUT_SPEAKER])) > 1:
+        raise cv.Invalid(
+            "Loopback speakers merged into the same microphone need different output_speaker",
+            path=[CONF_OUTPUT_SPEAKER],
         )
     if other[CONF_SAMPLE_RATE] != config[CONF_SAMPLE_RATE]:
         raise cv.Invalid(

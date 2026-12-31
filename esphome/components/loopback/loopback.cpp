@@ -7,10 +7,15 @@
 #include "esphome/core/log.h"
 #include <esp_timer.h>
 
+#include <cmath>
+
 namespace esphome::loopback {
 
 ESPHOME_LOG_TAG(TAG, "loopback");
 static constexpr size_t MAX_BLOCK_FRAMES = 480;
+// The I2S speaker maps volume 0 to 1 linearly onto -49 to 0 dB (SOFTWARE_VOLUME_MIN_DB), so the reference uses the same
+// curve. A hardware DAC can use another one; only the balance between merged outputs depends on it.
+static constexpr float VOLUME_RANGE_DB = 49.0f;
 static constexpr int64_t BLOCK_US = 10000;
 // Allow time for the DMA completion to reach the speaker task before publishing silence.
 static constexpr int64_t CALLBACK_MARGIN_US = 30000;
@@ -169,9 +174,17 @@ void LoopbackSpeaker::on_played_(uint32_t frames, int64_t end_us) {
 
 void LoopbackSpeaker::loop() {
   // Outputs merged into one microphone can play at different volumes, so the reference is weighted by them.
-  // Volumes below speaker::SILENT_VOLUME_THRESHOLD round to a gain of 0.
-  const float volume = std::min(this->output_->get_volume(), 1.0f);
-  this->gain_.store(this->output_->get_mute_state() ? 0 : static_cast<uint16_t>(volume * GAIN_UNITY + 0.5f));
+  // Any audible volume keeps a gain of at least 1, so a single quiet output still gives a reference.
+  const float volume = this->output_->get_volume();
+  uint16_t gain = 0;
+  if (!this->output_->get_mute_state() && volume >= speaker::SILENT_VOLUME_THRESHOLD) {
+    gain =
+        volume >= 1.0f
+            ? GAIN_UNITY
+            : std::max<uint16_t>(
+                  1, static_cast<uint16_t>(GAIN_UNITY * powf(10.0f, (volume - 1.0f) * VOLUME_RANGE_DB / 20.0f) + 0.5f));
+  }
+  this->gain_.store(gain);
   if (this->output_->is_played_out()) {
     this->state_ = speaker::STATE_IDLE;
   } else if (this->output_->is_running()) {
@@ -205,6 +218,7 @@ void LoopbackSpeaker::microphone_task(void *arg) {
   auto *self = static_cast<LoopbackSpeaker *>(arg);
   int16_t mono[MAX_BLOCK_FRAMES];
   int32_t sum[MAX_BLOCK_FRAMES];
+  uint16_t peak[MAX_BLOCK_FRAMES];
   const int count = self->rate_ / 100;
   int64_t start = esp_timer_get_time() - CALLBACK_MARGIN_US;
   for (;;) {
@@ -216,23 +230,23 @@ void LoopbackSpeaker::microphone_task(void *arg) {
     // Do not replay old audio in a burst after a stalled consumer.
     if (available > 10 * BLOCK_US)
       start += (available / BLOCK_US - 1) * BLOCK_US;
-    self->mic_->publish(mono, self->render_block_(mono, sum, count, start), start);
+    self->mic_->publish(mono, self->render_block_(mono, sum, peak, count, start), start);
     start += BLOCK_US;
   }
 }
 
-int LoopbackSpeaker::render_block_(int16_t *mono, int32_t *sum, int count, int64_t start_us) {
+int LoopbackSpeaker::render_block_(int16_t *mono, int32_t *sum, uint16_t *peak, int count, int64_t start_us) {
   std::fill_n(sum, count, 0);
-  // Only an output with a gain adds to sum, so with none sum stays 0 and 1 avoids a division by zero.
-  uint16_t max_gain = 1;
+  // Only an output with a gain adds to sum, so where none plays sum stays 0 and 1 avoids a division by zero.
+  std::fill_n(peak, count, 1);
   const bool listening = this->mic_->has_listeners();
-  this->render_(sum, count, start_us, listening, max_gain);
+  this->render_(sum, peak, count, start_us, listening);
   for (auto *merged : this->merged_)
-    merged->render_(sum, count, start_us, listening, max_gain);
-  // The loudest output keeps its level, quieter ones are scaled down against it. Clamp once, after all are added,
-  // so the order of the outputs does not matter.
+    merged->render_(sum, peak, count, start_us, listening);
+  // In each frame the loudest output keeps its level and quieter ones are scaled down against it. Clamp once, after
+  // all are added, so the order of the outputs does not matter.
   for (int i = 0; i < count; ++i)
-    mono[i] = static_cast<int16_t>(std::clamp<int32_t>(sum[i] / max_gain, INT16_MIN, INT16_MAX));
+    mono[i] = static_cast<int16_t>(std::clamp<int32_t>(sum[i] / peak[i], INT16_MIN, INT16_MAX));
   return this->decimate_(mono, count);
 }
 
@@ -250,9 +264,11 @@ int LoopbackSpeaker::decimate_(int16_t *mono, int count) const {
   return frames;
 }
 
-void LoopbackSpeaker::render_(int32_t *sum, int count, int64_t start_us, bool listening, uint16_t &max_gain) {
+void LoopbackSpeaker::render_(int32_t *sum, uint16_t *peak, int count, int64_t start_us, bool listening) {
   if (!this->ready_)
     return;
+  // After rounding, adjacent events can share a frame. Each frame of this output is added only once.
+  int written = 0;
   Played event;
   while (xQueuePeek(this->played_queue_, &event, 0) == pdTRUE) {
     // Map the end of the DMA write to this microphone block's sample clock.
@@ -260,7 +276,7 @@ void LoopbackSpeaker::render_(int32_t *sum, int count, int64_t start_us, bool li
     const int64_t begin = end - event.frames;
     if (begin >= count)
       break;
-    const int first = std::max<int64_t>(0, begin);
+    const int first = std::max<int64_t>(written, begin);
     const int last = std::min<int64_t>(count, end);
     // Keep the normal lookback when a listener starts, but skip decoding while nobody listens.
     if (first < last && event.gain && listening) {
@@ -279,8 +295,9 @@ void LoopbackSpeaker::render_(int32_t *sum, int count, int64_t start_us, bool li
             offset += event.width;
           }
           sum[i] += sample / event.channels * event.gain;
+          peak[i] = std::max(peak[i], event.gain);
         }
-        max_gain = std::max(max_gain, event.gain);
+        written = last;
       } else {
         ++this->lost_;
       }
