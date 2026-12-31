@@ -105,10 +105,7 @@ void ZyAuraSensor::dump_config() {
   LOG_PIN("  Pin Clock: ", this->pin_clock_);
   LOG_PIN("  Pin Data: ", this->pin_data_);
   LOG_UPDATE_INTERVAL(this);
-
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void ZyAuraSensor::update() {

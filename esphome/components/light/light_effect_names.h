@@ -1,11 +1,13 @@
 #pragma once
 
+#include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/string_ref.h"
 #include "light_effect.h"
 
 namespace esphome::light {
 
+#ifdef USE_LIGHT_EFFECTS
 /// Effect names as the native API lists them: "None" first, then each effect; empty without effects.
 /// Reads the light's effect table directly, so listing entities allocates nothing. Holds a reference:
 /// it only lives for one synchronous encode, and by value costs flash on every copy.
@@ -40,5 +42,16 @@ class LightEffectNames {
  protected:
   const ConstVector<LightEffect *> &effects_;
 };
+#else
+/// No light in this build has effects, so the native API's loops over the names are left out
+class LightEffectNames {
+ public:
+  explicit LightEffectNames(const ConstVector<LightEffect *> & /*effects*/) {}
+
+  static constexpr const StringRef *begin() { return nullptr; }
+  static constexpr const StringRef *end() { return nullptr; }
+  static constexpr bool empty() { return true; }
+};
+#endif
 
 }  // namespace esphome::light

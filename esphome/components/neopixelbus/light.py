@@ -1,15 +1,9 @@
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import light
-from esphome.components.esp32 import (
-    VARIANT_ESP32C3,
-    VARIANT_ESP32S3,
-    get_esp32_variant,
-    include_builtin_idf_component,
-)
+from esphome.components.esp8266.const import enable_serial, enable_serial1
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_CHANNEL,
     CONF_CLOCK_PIN,
     CONF_DATA_PIN,
     CONF_INVERT,
@@ -19,15 +13,12 @@ from esphome.const import (
     CONF_PIN,
     CONF_TYPE,
     CONF_VARIANT,
-    Framework,
 )
 from esphome.core import CORE
 from esphome.types import ConfigType
 
 from ._methods import (
     METHOD_BIT_BANG,
-    METHOD_ESP32_I2S,
-    METHOD_ESP32_RMT,
     METHOD_ESP8266_DMA,
     METHOD_ESP8266_UART,
     METHOD_SPI,
@@ -75,31 +66,24 @@ def _choose_default_method(config):
         return config
 
     pin = config[CONF_PIN]
-    if CORE.is_esp8266:
-        if pin == 3:
-            config[CONF_METHOD] = _validate_method(METHOD_ESP8266_DMA)
-        elif pin == 1:
-            config[CONF_METHOD] = _validate_method(
-                {
-                    CONF_TYPE: METHOD_ESP8266_UART,
-                    CONF_BUS: 0,
-                }
-            )
-        elif pin == 2:
-            config[CONF_METHOD] = _validate_method(
-                {
-                    CONF_TYPE: METHOD_ESP8266_UART,
-                    CONF_BUS: 1,
-                }
-            )
-        else:
-            config[CONF_METHOD] = _validate_method(METHOD_BIT_BANG)
-
-    if CORE.is_esp32:
-        if get_esp32_variant() in (VARIANT_ESP32C3, VARIANT_ESP32S3):
-            config[CONF_METHOD] = _validate_method(METHOD_ESP32_RMT)
-        else:
-            config[CONF_METHOD] = _validate_method(METHOD_ESP32_I2S)
+    if pin == 3:
+        config[CONF_METHOD] = _validate_method(METHOD_ESP8266_DMA)
+    elif pin == 1:
+        config[CONF_METHOD] = _validate_method(
+            {
+                CONF_TYPE: METHOD_ESP8266_UART,
+                CONF_BUS: 0,
+            }
+        )
+    elif pin == 2:
+        config[CONF_METHOD] = _validate_method(
+            {
+                CONF_TYPE: METHOD_ESP8266_UART,
+                CONF_BUS: 1,
+            }
+        )
+    else:
+        config[CONF_METHOD] = _validate_method(METHOD_BIT_BANG)
 
     return config
 
@@ -129,8 +113,7 @@ def _validate(config):
     method_desc = METHODS[method_type]
     if variant not in method_desc.supported_chips:
         raise cv.Invalid(f"Method {method_type} does not support {variant}")
-    if method_desc.extra_validate is not None:
-        method_desc.extra_validate(config)
+    method_desc.extra_validate(config)
 
     return config
 
@@ -158,15 +141,6 @@ def _validate_method(value):
                 CONF_BUS: bus,
                 CONF_ASYNC: is_async,
             }
-        compat_methods[f"ESP32_I2S_{bus}"] = {
-            CONF_TYPE: METHOD_ESP32_I2S,
-            CONF_BUS: bus,
-        }
-    for channel in range(8):
-        compat_methods[f"ESP32_RMT_{channel}"] = {
-            CONF_TYPE: METHOD_ESP32_RMT,
-            CONF_CHANNEL: channel,
-        }
 
     if isinstance(value, str):
         if value.upper() in compat_methods:
@@ -179,10 +153,7 @@ def _validate_method(value):
 
 CONFIG_SCHEMA = cv.All(
     _reject_esp32,
-    cv.only_with_framework(frameworks=Framework.ARDUINO),
-    cv.require_framework_version(
-        esp8266_arduino=cv.Version(2, 4, 0),
-    ),
+    cv.only_on_esp8266,
     light.light_schema(NeoPixelBusLightOutputBase, light.LightType.ADDRESSABLE)
     .extend(
         {
@@ -203,21 +174,13 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config):
-    if CORE.is_esp8266:
-        # NeoPixelBus library unconditionally includes NeoEsp8266UartMethod.h
-        # which references Serial and Serial1, so we must enable both
-        from esphome.components.esp8266.const import enable_serial, enable_serial1
-
-        enable_serial()
-        enable_serial1()
+    # NeoPixelBus library unconditionally includes NeoEsp8266UartMethod.h
+    # which references Serial and Serial1, so we must enable both
+    enable_serial()
+    enable_serial1()
 
     has_white = "W" in config[CONF_TYPE]
     method = config[CONF_METHOD]
-
-    # Re-enable ESP-IDF's RMT driver if using RMT method (excluded by default)
-    if CORE.is_esp32 and method[CONF_TYPE] == METHOD_ESP32_RMT:
-        include_builtin_idf_component("esp_driver_rmt")
-
     method_template = METHODS[method[CONF_TYPE]].to_code(
         method, config[CONF_VARIANT], config[CONF_INVERT]
     )
@@ -248,9 +211,4 @@ async def to_code(config):
 
     # https://github.com/Makuna/NeoPixelBus/blob/master/library.json
     # Version Listed Here: https://registry.platformio.org/libraries/makuna/NeoPixelBus/versions
-    if CORE.is_esp32:
-        # disable built in rgb support as it uses the new RMT drivers and will
-        # conflict with NeoPixelBus which uses the legacy drivers
-        cg.add_build_flag("-DESP32_ARDUINO_NO_RGB_BUILTIN")
-        cg.add_library("SPI", None)
     cg.add_library("makuna/NeoPixelBus", "2.8.4")

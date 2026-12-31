@@ -118,8 +118,8 @@ async def to_code(config: ConfigType) -> None:
     else:
         fs_id = config[CONF_FILESYSTEM_ID]
     fs = await cg.get_variable(fs_id)
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         fs,
         config.get(CONF_PATH, cg.nullptr),
         settings.width,
@@ -131,7 +131,6 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_CHUNK_SIZE],
         settings.byte_order_big_endian,
     )
-    await cg.register_component(var, config)
     await cg.add_variable(var.set_file, config.get(CONF_FILE_ID))
     request_open_handles(fs_id, files=1)
     await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)

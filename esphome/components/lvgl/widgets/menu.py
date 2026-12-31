@@ -161,6 +161,14 @@ class MenuType(WidgetType):
     def get_uses(self):
         return CONF_BUTTON, CONF_IMAGE, TYPE_FLEX
 
+    def child_containers(self, config: dict) -> list[tuple[int, dict]]:
+        # A page is shown inside the menu's main container
+        containers = [(0, config)]
+        for page in config[CONF_PAGES]:
+            containers.append((2, page))
+            containers.extend((3, section) for section in page.get(CONF_SECTIONS, ()))
+        return containers
+
     def validate(self, value: ConfigType) -> ConfigType:
         # The sidebar header only exists once a sidebar page has been set.
         if CONF_SIDEBAR_HEADER_STYLE in value and CONF_SIDEBAR_PAGE not in value:

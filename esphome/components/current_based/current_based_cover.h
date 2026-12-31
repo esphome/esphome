@@ -8,18 +8,21 @@
 
 namespace esphome::current_based {
 
+namespace testing {
+class CoverClockAccess;
+}  // namespace testing
+
 class CurrentBasedCover final : public cover::Cover, public Component {
-  SUB_SENSOR(open)
-  SUB_SENSOR(close)
+  SUB_SENSORS((open, "Open Sensor"), (close, "Close Sensor"))
 
  public:
   void setup() override;
   void loop() override;
   void dump_config() override;
 
-  Trigger<> *get_stop_trigger() { return &this->stop_trigger_; }
+  void set_stop_action(TriggerTarget<> target) { this->stop_action_ = target; }
 
-  Trigger<> *get_open_trigger() { return &this->open_trigger_; }
+  void set_open_action(TriggerTarget<> target) { this->open_action_ = target; }
   void set_open_moving_current_threshold(float open_moving_current_threshold) {
     this->open_moving_current_threshold_ = open_moving_current_threshold;
   }
@@ -28,7 +31,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   }
   void set_open_duration(uint32_t open_duration) { this->open_duration_ = open_duration; }
 
-  Trigger<> *get_close_trigger() { return &this->close_trigger_; }
+  void set_close_action(TriggerTarget<> target) { this->close_action_ = target; }
   void set_close_moving_current_threshold(float close_moving_current_threshold) {
     this->close_moving_current_threshold_ = close_moving_current_threshold;
   }
@@ -42,14 +45,22 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 
   void set_malfunction_detection(bool malfunction_detection) { this->malfunction_detection_ = malfunction_detection; }
   void set_start_sensing_delay(uint32_t start_sensing_delay) { this->start_sensing_delay_ = start_sensing_delay; }
+  void set_direction_change_wait_time(uint32_t wait_time) { this->direction_change_wait_time_ = wait_time; }
 
-  Trigger<> *get_malfunction_trigger() { return &this->malfunction_trigger_; }
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+  void set_on_malfunction(void (*callback)()) { this->on_malfunction_ = callback; }
+#endif
 
   cover::CoverTraits get_traits() override;
 
  protected:
+  friend class testing::CoverClockAccess;
+
+  // A movement that waits for its start: a rollback or a change of direction
+  static constexpr uint32_t START_TIMEOUT_ID = 0;
+
   void control(const cover::CoverCall &call) override;
-  void stop_prev_trigger_();
+  void stop_prev_action_();
 
   bool is_at_target_() const;
   bool is_opening_() const;
@@ -59,35 +70,47 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   bool is_initial_delay_finished_() const;
 
   void direction_idle_(float new_position = FLT_MAX);
+  void schedule_rollback_();
   void start_direction_(cover::CoverOperation dir);
 
   void recompute_position_();
+  void notify_malfunction_() {
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+    if (this->on_malfunction_ != nullptr)
+      this->on_malfunction_();
+#endif
+  }
 
-  Trigger<> stop_trigger_;
+  TriggerTarget<> stop_action_;
 
-  Trigger<> open_trigger_;
+  TriggerTarget<> open_action_;
   float open_moving_current_threshold_{0.0f};
   float open_obstacle_current_threshold_{FLT_MAX};
   uint32_t open_duration_{0};
 
-  Trigger<> close_trigger_;
+  TriggerTarget<> close_action_;
   float close_moving_current_threshold_{0.0f};
   float close_obstacle_current_threshold_{FLT_MAX};
   uint32_t close_duration_{0};
 
   uint32_t max_duration_{UINT32_MAX};
-  bool malfunction_detection_{true};
-  Trigger<> malfunction_trigger_;
   uint32_t start_sensing_delay_{0};
+  uint32_t direction_change_wait_time_{0};  // standstill between a movement and one in the other direction
   float obstacle_rollback_{0.0f};
 
-  Trigger<> *prev_command_trigger_{nullptr};
+  TriggerTarget<> prev_command_action_;
+#ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
+  void (*on_malfunction_)(){nullptr};
+#endif
   uint32_t last_recompute_time_{0};
-  uint32_t start_dir_time_{0};
+  uint32_t start_dir_time_{0};  // start of the movement or of the standstill
   uint32_t last_publish_time_{0};
   float target_position_{0};
 
   cover::CoverOperation last_operation_{cover::COVER_OPERATION_OPENING};
+  bool malfunction_detection_{true};
+  bool rollback_done_{false};
+  uint8_t command_count_{0};  // tells whether the stop action has sent a command
 };
 
 }  // namespace esphome::current_based

@@ -63,6 +63,7 @@ from esphome.core import (
     core_data_accessor,
     coroutine_with_priority,
 )
+from esphome.core.config import suspend_loop_enabled
 from esphome.cpp_generator import (
     Expression,
     LambdaExpression,
@@ -85,6 +86,11 @@ _LOGGER = logging.getLogger(__name__)
 DOMAIN = "api"
 DEPENDENCIES = ["network"]
 CODEOWNERS = ["@esphome/core"]
+
+
+def encryption_configured() -> bool:
+    """True when the api has an encryption block, with a key in YAML or provisioned at run time."""
+    return CONF_ENCRYPTION in (CORE.config.get(DOMAIN) or {})
 
 
 @dataclasses.dataclass
@@ -117,6 +123,21 @@ def AUTO_LOAD(config: ConfigType) -> list[str]:
 
 api_ns = cg.esphome_ns.namespace("api")
 APIServer = api_ns.class_("APIServer", cg.Component)
+# The homeassistant component adds an item to both for each imported entity
+SUBSCRIBE_HOMEASSISTANT_IMPORTS = cg.HubFunction(
+    "subscribe_homeassistant_imports",
+    cg.void,
+    [],
+    define="USE_API_HOMEASSISTANT_IMPORTS",
+    direct=api_ns.subscribe_homeassistant_imports,
+)
+DUMP_HOMEASSISTANT_IMPORTS = cg.HubFunction(
+    "dump_homeassistant_imports",
+    cg.void,
+    [],
+    define="USE_API_HOMEASSISTANT_IMPORTS",
+    direct=api_ns.dump_homeassistant_imports,
+)
 HomeAssistantServiceCallAction = api_ns.class_(
     "HomeAssistantServiceCallAction", automation.Action
 )
@@ -626,10 +647,14 @@ def _add_action_strings(index: int, strings: list[str | None]) -> MockObj:
     )
 
 
+def keep_loopback_clients() -> None:
+    """Keep clients on the IPv4 loopback address (127.0.0.0/8) while the network is down; call from to_code."""
+    cg.add_define("USE_API_LOOPBACK_CLIENTS")
+
+
 @coroutine_with_priority(CoroPriority.WEB)
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     CORE.register_controller(var)
 
@@ -784,6 +809,32 @@ async def to_code(config: ConfigType) -> None:
         enable_spare_ephemeral()
     else:
         cg.add_define("USE_API_PLAINTEXT")
+
+    # The loop turns off while idle; socket data, queued work and the next timed check turn it back on.
+    # Camera frames and outgoing connections have no wake, so those configs keep it running.
+    # A connect state listener wakes it when the network is lost; the modem has none, so it keeps it running.
+    from esphome.components import socket
+
+    # Socket data wakes it only through lwIP fast select
+    socket_wake = CORE.is_esp32 and socket.fast_select_enabled()
+    if (
+        suspend_loop_enabled()
+        and socket_wake
+        and CONF_OUTGOING_CONNECTION not in config
+        and "camera" not in CORE.loaded_integrations
+        and "modem" not in CORE.loaded_integrations
+    ):
+        cg.add_build_flag("-DUSE_API_IDLE_LOOP_OFF")
+        from esphome.components import ethernet, openthread, wifi
+
+        # Matches the USE_WIFI, USE_ETHERNET and USE_OPENTHREAD subscriptions in setup()
+        for name, interface in (
+            ("wifi", wifi),
+            ("ethernet", ethernet),
+            ("openthread", openthread),
+        ):
+            if name in CORE.loaded_integrations:
+                interface.request_connect_state_listener()
 
     if (outgoing := config.get(CONF_OUTGOING_CONNECTION)) is not None:
         cg.add_define("USE_API_OUTGOING_CONNECTION")
@@ -1214,6 +1265,7 @@ _define_filter = filter_source_files_from_defines(
         "api_frame_helper_plaintext.cpp": "USE_API_PLAINTEXT",
         "api_wizard.cpp": "USE_API_WIZARD",
         "api_outgoing_connection.cpp": "USE_API_OUTGOING_CONNECTION",
+        "update_check_requester.cpp": "USE_UPDATE_CLIENT_CHECK",
     }
 )
 
