@@ -164,6 +164,9 @@ def test_names_must_match() -> None:
     [
         pytest.param("", "", id="no-settings"),
         pytest.param(RISCV.replace("a7,s1\n", "a7,s5\n"), NAMES, id="unknown-value"),
+        pytest.param(
+            RISCV.replace("li\ta1,1\n", "mv\ta1,s5\n"), NAMES, id="unknown-number"
+        ),
     ],
 )
 def test_unreadable_settings(code: str, names: str) -> None:

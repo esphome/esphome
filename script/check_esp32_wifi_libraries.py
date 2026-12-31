@@ -209,8 +209,12 @@ def render(libraries: dict[str, dict[str, str]]) -> str:
 
 def check_version(version: cv.Version, reviewed: bool) -> bool:
     """Add the version to the list if that is safe on every chip; any error leaves the list as it is."""
+    if version.extra and not version.extra.isdigit():
+        raise ValueError(f"{version} is not a release, its libraries can still change")
     base = max(CHECKED_LIBRARIES, key=cv.Version.parse)
-    old, new = (framework.check_esp_idf_install(v)[0] for v in (base, str(version)))
+    old = framework.check_esp_idf_install(base)[0]
+    # A build with a custom framework source may have left another archive under this version
+    new = framework.check_esp_idf_install(str(version), force=True)[0]
     hashes = {}
     chips = {}  # Chips by their changes, most chips have the same ones
     for variant in sorted(v for v in VARIANTS if variant_has_wifi(v)):

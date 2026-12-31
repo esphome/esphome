@@ -360,7 +360,15 @@ def library_hashes(root: Path, version: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def installs() -> list[tuple[str, bool]]:
+    """The ESP-IDF versions that the script asked for, and whether each had to be downloaded again."""
+    return []
+
+
+@pytest.fixture
+def output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installs: list[tuple[str, bool]]
+) -> Path:
     """Set up two ESP-IDF versions with the same libraries, the older one listed."""
     for version in (OLD, NEW):
         for chip in CHIPS:
@@ -377,7 +385,9 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(
         check.framework,
         "check_esp_idf_install",
-        lambda version: (tmp_path / version, None),
+        lambda version, force=False: (
+            installs.append((version, force)) or (tmp_path / version, None)
+        ),
     )
     monkeypatch.setattr(check, "find_objdump", lambda idf, target: "objdump")
     monkeypatch.setattr(
@@ -585,6 +595,25 @@ def test_table_that_cannot_be_made_is_never_added(
     monkeypatch.setattr(check, "make_source", fail)
     with pytest.raises(KeyError):
         check.check_version(cv.Version.parse(NEW), reviewed=True)
+    assert output.read_text(encoding="utf-8") == UNTOUCHED
+
+
+def test_new_version_is_downloaded_again(
+    output: Path, installs: list[tuple[str, bool]]
+) -> None:
+    """The folder of a version can hold the custom framework source of an earlier build."""
+    check.check_version(cv.Version.parse(NEW), reviewed=False)
+    assert installs == [(OLD, False), (NEW, True)]
+
+
+@pytest.mark.parametrize("extra", ["rc1", "beta2", "dev"])
+def test_prerelease_is_never_added(
+    output: Path, installs: list[tuple[str, bool]], extra: str
+) -> None:
+    """Its libraries differ from those of the release, and it would sort after it."""
+    with pytest.raises(ValueError, match="not a release"):
+        check.check_version(cv.Version.parse(f"{NEW}-{extra}"), reviewed=True)
+    assert not installs
     assert output.read_text(encoding="utf-8") == UNTOUCHED
 
 
