@@ -1255,7 +1255,6 @@ def claim_exclusive(
     if scan_keys is None:
         scan_keys = (CONF_UART_ID, conf_key)
     # Grouped CI builds share buses, like final_validate_device_schema()'s pin check.
-    # An empty scan_keys skips the scan: subtree_references_uart() would fall back to uart_id.
     if not CORE.testing_mode:
         # A claim under a key the scan does not look for, such as a bridge's peer_id
         for other, other_uarts in claims.items():
@@ -1265,16 +1264,17 @@ def claim_exclusive(
                     f"{owner} requires exclusive use of that UART.",
                     [conf_key],
                 )
-    if scan_keys and not CORE.testing_mode:
-        for domain, domain_conf in full_config.items():
-            if domain != owner and subtree_references_uart(
-                domain_conf, uart_id, *scan_keys
-            ):
-                raise cv.Invalid(
-                    f"The UART '{uart_id}' is also used by '{domain}'. "
-                    f"{owner} requires exclusive use of that UART.",
-                    [conf_key],
-                )
+        # An empty scan_keys skips the scan: subtree_references_uart() would fall back to uart_id.
+        if scan_keys:
+            for domain, domain_conf in full_config.items():
+                if domain != owner and subtree_references_uart(
+                    domain_conf, uart_id, *scan_keys
+                ):
+                    raise cv.Invalid(
+                        f"The UART '{uart_id}' is also used by '{domain}'. "
+                        f"{owner} requires exclusive use of that UART.",
+                        [conf_key],
+                    )
 
     def reject_dummy_receiver(uart_conf: ConfigType) -> ConfigType:
         debug = uart_conf.get(CONF_DEBUG)
