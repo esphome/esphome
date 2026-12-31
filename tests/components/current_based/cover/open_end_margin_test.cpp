@@ -16,11 +16,6 @@ class CurrentBasedCoverOpenEndMarginTest : public CurrentBasedCoverRunTest {
     CurrentBasedCoverRunTest::TearDown();
   }
 
-  void open_() {
-    this->start_(COVER_OPERATION_OPENING);
-    this->set_currents_(0.6f, 0.0f);
-  }
-
   void reach_the_end_() {
     this->open_();
     this->tick_(1000);
@@ -31,8 +26,7 @@ class CurrentBasedCoverOpenEndMarginTest : public CurrentBasedCoverRunTest {
   }
 
   void close_for_(uint32_t ms) {
-    this->start_(COVER_OPERATION_CLOSING);
-    this->set_currents_(0.0f, 0.6f);
+    this->close_();
     this->tick_(ms);
     this->cover_.make_call().set_command_stop().perform();
   }
@@ -182,8 +176,7 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, StoppedReferenceRunIsStillDue) {
 
 TEST_F(CurrentBasedCoverOpenEndMarginTest, ClosingStillGoesToTheEndSwitch) {
   this->reach_the_end_();
-  this->start_(COVER_OPERATION_CLOSING);
-  this->set_currents_(0.0f, 0.6f);
+  this->close_();
   this->tick_(11000);
   EXPECT_EQ(this->cover_.position, COVER_CLOSED);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
@@ -194,8 +187,7 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, ClosingStillGoesToTheEndSwitch) {
 
 // Another cover of the same device may use the option
 TEST_F(CurrentBasedCoverRunTest, WithoutMarginEveryRunGoesToTheEndSwitch) {
-  this->start_(COVER_OPERATION_OPENING);
-  this->set_currents_(0.6f, 0.0f);
+  this->open_();
   this->tick_(9000);
   EXPECT_EQ(this->cover_.position, COVER_OPEN);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
@@ -204,8 +196,7 @@ TEST_F(CurrentBasedCoverRunTest, WithoutMarginEveryRunGoesToTheEndSwitch) {
 // At the end switch the cover is still shown as open during the first second of closing
 TEST_F(CurrentBasedCoverOpenEndMarginTest, OpenCommandRightAfterTheStartOfClosingOpensAgain) {
   this->reach_the_end_();
-  this->start_(COVER_OPERATION_CLOSING);
-  this->set_currents_(0.0f, 0.6f);
+  this->close_();
   this->tick_(900);
   EXPECT_EQ(this->cover_.position, COVER_OPEN);
   this->start_(COVER_OPERATION_OPENING);
@@ -253,8 +244,7 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, MaxDurationDuringAReferenceRunLeavesI
 
 TEST_F(CurrentBasedCoverOpenEndMarginTest, PositionCloseToOpenIsReachedFromTheEndSwitch) {
   this->reach_the_end_();
-  this->start_(COVER_OPERATION_CLOSING);
-  this->set_currents_(0.0f, 0.6f);
+  this->close_();
   this->tick_(300);
   this->cover_.make_call().set_position(0.995f).perform();
   this->tick_(300);
@@ -272,12 +262,10 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, PositionCloseToOpenLeavesTheEndSwitch
 
 // The stop action and the state callbacks may send the shown position back, which must not start a movement
 TEST_F(CurrentBasedCoverOpenEndMarginTest, ShownPositionSentBackDoesNotMoveTheCover) {
-  this->cover_.add_on_state_callback(
-      [this]() { this->cover_.make_call().set_position(this->cover_.position).perform(); });
+  this->cover_.add_on_state_callback([this]() { send_position_back(this->cover_); });
   stop_holds = &this->cover_;
   this->reach_the_end_();
-  this->start_(COVER_OPERATION_CLOSING);
-  this->set_currents_(0.0f, 0.6f);
+  this->close_();
   this->tick_(500);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
   this->cover_.make_call().set_command_stop().perform();
@@ -293,19 +281,15 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, RestoredPositionSentBackDoesNotMoveTh
   this->cover_.position = COVER_OPEN;
   this->cover_.publish_state();
   this->cover_.position = 0.5f;
-  this->cover_.add_on_state_callback(
-      [this]() { this->cover_.make_call().set_position(this->cover_.position).perform(); });
+  this->cover_.add_on_state_callback([this]() { send_position_back(this->cover_); });
   this->cover_.setup();
   EXPECT_EQ(this->cover_.position, COVER_OPEN);  // restored
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
 }
 
-inline CurrentBasedCover *malfunction_holds = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-
 TEST_F(CurrentBasedCoverOpenEndMarginTest, ShownPositionSentBackAfterAMalfunctionDoesNotMoveTheCover) {
   malfunction_holds = &this->cover_;
-  this->cover_.set_on_malfunction(
-      []() { malfunction_holds->make_call().set_position(malfunction_holds->position).perform(); });
+  this->cover_.set_on_malfunction([]() { send_position_back(*malfunction_holds); });
   this->reach_the_end_();
   this->start_(COVER_OPERATION_CLOSING);
   this->set_currents_(0.6f, 0.0f);
@@ -342,16 +326,17 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, OpenCommandResumesAStoppedReferenceRu
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
 }
 
-TEST_F(CurrentBasedCoverOpenEndMarginTest, FirstOpeningAfterARestartNearTheOpenEndIsAReference) {
-  for (float restored : {0.995f, 1.0f}) {
-    CurrentBasedCoverOpenEndMarginTest::SetUp();
-    this->cover_.position = restored;
-    this->open_();
-    this->tick_(400);
-    EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
-    this->cover_.make_call().set_command_stop().perform();
-  }
+class CurrentBasedCoverRestoredPositionTest : public CurrentBasedCoverOpenEndMarginTest,
+                                              public ::testing::WithParamInterface<float> {};
+
+TEST_P(CurrentBasedCoverRestoredPositionTest, FirstOpeningAfterARestartNearTheOpenEndIsAReference) {
+  this->cover_.position = GetParam();
+  this->open_();
+  this->tick_(400);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
 }
+
+INSTANTIATE_TEST_SUITE_P(NearTheOpenEnd, CurrentBasedCoverRestoredPositionTest, ::testing::Values(0.995f, 1.0f));
 
 // Without a loop of the component in between, as with a raised loop_interval
 TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopDoesNotWaitForTheLoop) {
@@ -392,29 +377,30 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutStopsAtTheComputedTim
 
 // Close to the closed end, a repeated close command must not end the run before the end switch
 TEST_F(CurrentBasedCoverOpenEndMarginTest, RepeatedCloseCommandKeepsClosing) {
-  this->start_(COVER_OPERATION_CLOSING);
-  this->set_currents_(0.0f, 0.6f);
+  this->close_();
   this->tick_(9900);
   this->start_(COVER_OPERATION_CLOSING);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
 }
 
 // The cover is still shown as open, but it is held by the obstacle below the end switch
-TEST_F(CurrentBasedCoverOpenEndMarginTest, OpenCommandAfterAnObstacleNearTheOpenEndGoesBack) {
-  for (float rollback : {0.1f, 0.0f}) {
-    this->cover_.set_obstacle_rollback(rollback);
-    this->reach_the_end_();
-    this->start_(COVER_OPERATION_CLOSING);
-    this->set_currents_(0.0f, 1.0f);
-    this->tick_(600);
-    EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
-    EXPECT_EQ(this->cover_.position, COVER_OPEN);
-    this->open_();
-    this->tick_(400);
-    EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
-    this->cover_.make_call().set_command_stop().perform();
-  }
+class CurrentBasedCoverObstacleRollbackTest : public CurrentBasedCoverOpenEndMarginTest,
+                                              public ::testing::WithParamInterface<float> {};
+
+TEST_P(CurrentBasedCoverObstacleRollbackTest, OpenCommandAfterAnObstacleNearTheOpenEndGoesBack) {
+  this->cover_.set_obstacle_rollback(GetParam());
+  this->reach_the_end_();
+  this->start_(COVER_OPERATION_CLOSING);
+  this->set_currents_(0.0f, 1.0f);
+  this->tick_(600);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_EQ(this->cover_.position, COVER_OPEN);
+  this->open_();
+  this->tick_(400);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
 }
+
+INSTANTIATE_TEST_SUITE_P(WithAndWithoutRollback, CurrentBasedCoverObstacleRollbackTest, ::testing::Values(0.1f, 0.0f));
 
 // The same just below the early stop, where the position is still within the tolerance of a command
 TEST_F(CurrentBasedCoverOpenEndMarginTest, OpenCommandAfterAnObstacleJustBelowTheEarlyStopGoesBack) {
@@ -502,15 +488,13 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, SlowerClosingKeepsTheRatio) {
 TEST_F(CurrentBasedCoverRunTest, WithoutMarginOpeningIsLinear) {
   this->cover_.set_open_duration(12000);
   this->cover_.position = COVER_CLOSED;
-  this->start_(COVER_OPERATION_OPENING);
-  this->set_currents_(0.6f, 0.0f);
+  this->open_();
   this->tick_(6000);
   EXPECT_NEAR(this->cover_.position, 0.5f, 0.002f);
 }
 
 TEST_F(CurrentBasedCoverSlowerOpeningTest, CompleteRunTakesTheConfiguredTime) {
-  this->start_(COVER_OPERATION_CLOSING);
-  this->set_currents_(0.0f, 0.6f);
+  this->close_();
   this->tick_(9900);
   this->set_currents_(0.0f, 0.0f);
   this->tick_(100);
