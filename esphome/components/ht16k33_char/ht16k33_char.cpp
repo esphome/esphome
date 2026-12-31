@@ -179,6 +179,12 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
         //  definition in the font table, typically that means the digit is blank.
         uint16_t segments = this->find_segments_(layout, codepoint);
 
+        if ((mark != 0) && (segments == 0)) {
+          // If the extracted character is an unsupported mark, and there is not a mark in the font table, skip it.
+          pos += consumed;
+          continue;
+        }
+
         if (layout.wiring_type == 0) {
           // Adafruit wiring.
           const uint8_t at = layout.digits[digit];
