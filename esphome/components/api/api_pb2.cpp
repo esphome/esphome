@@ -25,6 +25,11 @@ void HelloRequest::decode_field(void *self, uint32_t tag, const uint8_t *data, p
       msg.outgoing_connection_target = value.as_bool();
       break;
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+    case proto_tag(5, WIRE_TYPE_VARINT):
+      msg.client_features = value.as_varint();
+      break;
+#endif
     default:
       break;
   }
@@ -1541,14 +1546,15 @@ void ExecuteServiceArgument::decode_field(void *self, uint32_t tag, const uint8_
   }
 }
 void ExecuteServiceArgument::decode(const uint8_t *buffer, size_t length) {
-  uint32_t count_bool_array = ProtoDecodableMessage::count_repeated_field(buffer, length, 6);
-  this->bool_array.init(count_bool_array);
-  uint32_t count_int_array = ProtoDecodableMessage::count_repeated_field(buffer, length, 7);
-  this->int_array.init(count_int_array);
-  uint32_t count_float_array = ProtoDecodableMessage::count_repeated_field(buffer, length, 8);
-  this->float_array.init(count_float_array);
-  uint32_t count_string_array = ProtoDecodableMessage::count_repeated_field(buffer, length, 9);
-  this->string_array.init(count_string_array);
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(6, WIRE_TYPE_VARINT), proto_tag(7, WIRE_TYPE_VARINT),
+                                              proto_tag(8, WIRE_TYPE_FIXED32),
+                                              proto_tag(9, WIRE_TYPE_LENGTH_DELIMITED)};
+  uint32_t counts[4];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 4);
+  this->bool_array.init(counts[0]);
+  this->int_array.init(counts[1]);
+  this->float_array.init(counts[2]);
+  this->string_array.init(counts[3]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 void ExecuteServiceRequest::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {
@@ -1559,8 +1565,7 @@ void ExecuteServiceRequest::decode_field(void *self, uint32_t tag, const uint8_t
       msg.key = value.as_fixed32();
       break;
     case proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED):
-      msg.args.emplace_back();
-      value.decode_to_message(msg.args.back());
+      value.decode_to_message(msg.args.emplace_back());
       break;
 #ifdef USE_API_USER_DEFINED_ACTION_RESPONSES
     case proto_tag(3, WIRE_TYPE_VARINT):
@@ -1577,8 +1582,10 @@ void ExecuteServiceRequest::decode_field(void *self, uint32_t tag, const uint8_t
   }
 }
 void ExecuteServiceRequest::decode(const uint8_t *buffer, size_t length) {
-  uint32_t count_args = ProtoDecodableMessage::count_repeated_field(buffer, length, 2);
-  this->args.init(count_args);
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED)};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
+  this->args.init(counts[0]);
   ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 #endif
@@ -3151,12 +3158,18 @@ void VoiceAssistantEventResponse::decode_field(void *self, uint32_t tag, const u
       msg.event_type = static_cast<enums::VoiceAssistantEvent>(value.as_varint());
       break;
     case proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED):
-      msg.data.emplace_back();
-      value.decode_to_message(msg.data.back());
+      value.decode_to_message(msg.data.emplace_back());
       break;
     default:
       break;
   }
+}
+void VoiceAssistantEventResponse::decode(const uint8_t *buffer, size_t length) {
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED)};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
+  this->data.init(counts[0]);
+  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 void VoiceAssistantAudio::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {
   auto &msg = *static_cast<VoiceAssistantAudio *>(self);
@@ -3256,7 +3269,7 @@ uint8_t *VoiceAssistantWakeWord::encode_msg(const void *self, uint8_t *__restric
   const auto &msg = *static_cast<const VoiceAssistantWakeWord *>(self);
   pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 1, msg.id);
   pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.wake_word);
-  for (auto &it : msg.trained_languages) {
+  for (const auto &it : *msg.trained_languages) {
     pos = ProtoEncode::encode_string_force(pos PROTO_ENCODE_DEBUG_ARG, 3, it);
   }
   return pos;
@@ -3266,8 +3279,8 @@ uint32_t VoiceAssistantWakeWord::calc_size_msg(const void *self) {
   uint32_t size = 0;
   size += ProtoSize::calc_length(1, msg.id.size());
   size += ProtoSize::calc_length(1, msg.wake_word.size());
-  if (!msg.trained_languages.empty()) {
-    for (const auto &it : msg.trained_languages) {
+  if (!msg.trained_languages->empty()) {
+    for (const auto &it : *msg.trained_languages) {
       size += ProtoSize::calc_length_force(1, it.size());
     }
   }
@@ -3303,18 +3316,31 @@ void VoiceAssistantExternalWakeWord::decode_field(void *self, uint32_t tag, cons
       break;
   }
 }
+void VoiceAssistantExternalWakeWord::decode(const uint8_t *buffer, size_t length) {
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(3, WIRE_TYPE_LENGTH_DELIMITED)};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
+  this->trained_languages.init(counts[0]);
+  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
+}
 void VoiceAssistantConfigurationRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,
                                                       proto_varint_value_t scalar) {
   auto &msg = *static_cast<VoiceAssistantConfigurationRequest *>(self);
   const ProtoFieldValue value(data, scalar);
   switch (tag) {
     case proto_tag(1, WIRE_TYPE_LENGTH_DELIMITED):
-      msg.external_wake_words.emplace_back();
-      value.decode_to_message(msg.external_wake_words.back());
+      value.decode_to_message(msg.external_wake_words.emplace_back());
       break;
     default:
       break;
   }
+}
+void VoiceAssistantConfigurationRequest::decode(const uint8_t *buffer, size_t length) {
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(1, WIRE_TYPE_LENGTH_DELIMITED)};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
+  this->external_wake_words.init(counts[0]);
+  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 uint8_t *VoiceAssistantConfigurationResponse::encode_msg(const void *self,
                                                          uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
@@ -3355,6 +3381,13 @@ void VoiceAssistantSetConfiguration::decode_field(void *self, uint32_t tag, cons
     default:
       break;
   }
+}
+void VoiceAssistantSetConfiguration::decode(const uint8_t *buffer, size_t length) {
+  static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(1, WIRE_TYPE_LENGTH_DELIMITED)};
+  uint32_t counts[1];
+  ProtoDecodableMessage::count_repeated_fields(buffer, length, TAGS, counts, 1);
+  this->active_wake_words.init(counts[0]);
+  ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
 }
 #endif
 #ifdef USE_ALARM_CONTROL_PANEL
@@ -3989,6 +4022,74 @@ void UpdateCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t 
   }
 }
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+uint8_t *UpdateCheckRequest::encode_msg(const void *self, uint8_t *__restrict__ pos PROTO_ENCODE_DEBUG_PARAM) {
+  const auto &msg = *static_cast<const UpdateCheckRequest *>(self);
+  pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 13, msg.key);
+  pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 2, msg.manifest_url);
+  pos = ProtoEncode::encode_short_progmem_string_force(pos PROTO_ENCODE_DEBUG_ARG, 26, msg.chip_family);
+  pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 4, msg.want_summary);
+#ifdef USE_DEVICES
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 5, msg.device_id);
+#endif
+  pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 6, msg.request_id);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 7, msg.max_version);
+#endif
+  return pos;
+}
+uint32_t UpdateCheckRequest::calc_size_msg(const void *self) {
+  const auto &msg = *static_cast<const UpdateCheckRequest *>(self);
+  uint32_t size = 0;
+  size += 5;
+  size += ProtoSize::calc_length(1, msg.manifest_url.size());
+  size += 2 + msg.chip_family.size();
+  size += ProtoSize::calc_bool(1, msg.want_summary);
+#ifdef USE_DEVICES
+  size += ProtoSize::calc_uint32(1, msg.device_id);
+#endif
+  size += ProtoSize::calc_uint32(1, msg.request_id);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  size += ProtoSize::calc_length(1, msg.max_version.size());
+#endif
+  return size;
+}
+void UpdateCheckResultRequest::decode_field(void *self, uint32_t tag, const uint8_t *data,
+                                            proto_varint_value_t scalar) {
+  auto &msg = *static_cast<UpdateCheckResultRequest *>(self);
+  const ProtoFieldValue value(data, scalar);
+  switch (tag) {
+    case proto_tag(1, WIRE_TYPE_FIXED32):
+      msg.key = value.as_fixed32();
+      break;
+    case proto_tag(2, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.latest_version = StringRef(value.data(), value.size());
+      break;
+    case proto_tag(3, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.title = StringRef(value.data(), value.size());
+      break;
+    case proto_tag(4, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.release_url = StringRef(value.data(), value.size());
+      break;
+    case proto_tag(5, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.release_summary = StringRef(value.data(), value.size());
+      break;
+#ifdef USE_DEVICES
+    case proto_tag(6, WIRE_TYPE_VARINT):
+      msg.device_id = value.as_varint();
+      break;
+#endif
+    case proto_tag(7, WIRE_TYPE_VARINT):
+      msg.request_id = value.as_varint();
+      break;
+    case proto_tag(8, WIRE_TYPE_LENGTH_DELIMITED):
+      msg.firmware_path = StringRef(value.data(), value.size());
+      break;
+    default:
+      break;
+  }
+}
+#endif
 #ifdef USE_ZWAVE_PROXY
 void ZWaveProxyFrame::decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar) {
   auto &msg = *static_cast<ZWaveProxyFrame *>(self);
@@ -4591,6 +4692,9 @@ static_assert(!std::is_polymorphic_v<DateTimeCommandRequest>, "decodable message
 #endif
 #ifdef USE_UPDATE
 static_assert(!std::is_polymorphic_v<UpdateCommandRequest>, "decodable messages carry no vtable");
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+static_assert(!std::is_polymorphic_v<UpdateCheckResultRequest>, "decodable messages carry no vtable");
 #endif
 #ifdef USE_ZWAVE_PROXY
 static_assert(!std::is_polymorphic_v<ZWaveProxyFrame>, "decodable messages carry no vtable");

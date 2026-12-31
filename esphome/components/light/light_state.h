@@ -117,6 +117,12 @@ class LightState : public EntityBase, public Component {
   /// a transition or flash runs.
   bool set_external_state(const LightColorValues &values);
 
+  /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
+  /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
+  /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
+  /// the stored color temperature when both channels are dark, or without a valid range.
+  float get_shown_color_temperature(const LightColorValues &values, float min_mireds, float max_mireds) const;
+
 #ifdef USE_LIGHT_MOVE
   /// The values shown now; differs from current_values during an addressable light's own transition.
   LightColorValues get_shown_values();
@@ -125,11 +131,6 @@ class LightState : public EntityBase, public Component {
   /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values(). `kind` is the
   /// attribute it moves; stop_move() freezes only that one.
   void perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind);
-  /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
-  /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
-  /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
-  /// the stored color temperature when both channels are dark, or without a valid range.
-  float get_shown_color_temperature(const LightColorValues &values, float min_mireds, float max_mireds) const;
 #ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
   /// The level the cold/warm white channels are set to, which a move of color temperature keeps: the stronger one. It
   /// is read from remote_values, the settled target, so the dip of a normal transition between two color temperatures,
@@ -224,10 +225,16 @@ class LightState : public EntityBase, public Component {
   }
 
   /// Set the default transition length, i.e. the transition length when no transition is provided.
+  /// Does nothing in builds with only on/off lights, which have no transitions.
+#ifdef USE_LIGHT_BRIGHTNESS
   void set_default_transition_length(uint32_t default_transition_length) {
     this->default_transition_length_ = default_transition_length;
   }
   uint32_t get_default_transition_length() const { return this->default_transition_length_; }
+#else
+  void set_default_transition_length(uint32_t default_transition_length) {}
+  uint32_t get_default_transition_length() const { return 0; }
+#endif
 
 #ifdef USE_LIGHT_FLASH_TRANSITION_LENGTH
   /// Set the flash transition length; only compiled in when a light configures one
@@ -531,8 +538,10 @@ class LightState : public EntityBase, public Component {
   /// Values live in flash as function body; no per-instance data storage beyond this pointer.
   void (*state_callback_)(LightStateRTCState &, bool restored){nullptr};
 
+#ifdef USE_LIGHT_BRIGHTNESS
   /// Default transition length for all transitions in ms.
   uint32_t default_transition_length_{};
+#endif
 #ifdef USE_LIGHT_FLASH_TRANSITION_LENGTH
   /// Transition length to use for flash transitions.
   uint32_t flash_transition_length_{};  // Keep in sync with DEFAULT_FLASH_TRANSITION_LENGTH in __init__.py

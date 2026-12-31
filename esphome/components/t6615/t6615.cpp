@@ -80,7 +80,7 @@ void T6615Component::query_ppm_() {
 
 void T6615Component::dump_config() {
   ESP_LOGCONFIG(TAG, "T6615:");
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::t6615

@@ -150,6 +150,8 @@ class RadioHardware {
     if (address == static_cast<uint8_t>(Register::FIFO)) {
       this->tx_fifo.push_back(value);
     } else {
+      if (address >= static_cast<uint8_t>(Register::FSCTRL0) && address <= static_cast<uint8_t>(Register::FREQ0))
+        EXPECT_EQ(this->state, State::IDLE);  // The synthesizer must be off
       this->regs[address] = value;
     }
   }
