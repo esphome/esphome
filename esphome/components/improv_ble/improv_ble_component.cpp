@@ -527,8 +527,10 @@ void ImprovBLEComponent::request_wifi_list_() {
 
 void ImprovBLEComponent::on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wifi::WiFiScanResult> &results) {
   this->cancel_timeout(WIFI_SCAN_TIMEOUT_ID);
-  // wifi keeps only the configured networks from a scan made while Improv is not active
-  if (this->wifi_list_request_.on_results(App.get_loop_component_start_time(), this->is_active()))
+  // wifi keeps only the configured networks from a scan made while Improv is not active, and a scan started before
+  // Improv may be limited to the stored network
+  const bool complete = this->is_active() && !wifi::global_wifi_component->is_scan_filtered();
+  if (this->wifi_list_request_.on_results(App.get_loop_component_start_time(), complete))
     this->send_wifi_list_();
 }
 

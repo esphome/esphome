@@ -609,6 +609,8 @@ class WiFiComponent final : public Component {
   /// hold a ScanResultsLock for the whole iteration and must call
   /// wifi.request_wifi_scan_results_lock() from their code generation.
   const wifi_scan_vector_t<WiFiScanResult> &get_scan_result() const { return scan_result_; }
+  /// Whether the driver limited the last scan to one network, so its results may lack the others.
+  bool is_scan_filtered() const { return this->is_scan_driver_filtered_(); }
 
   network::IPAddress wifi_soft_ap_ip();
 
