@@ -48,6 +48,7 @@ from esphome.components.esp32 import (
     require_idf_version,
     require_mbedtls_curve25519,
     uses_picolibc,
+    uses_riscv_picolibc,
 )
 from esphome.components.esp32.boards import BOARDS, STANDARD_BOARDS
 from esphome.components.esp32.const import (
@@ -3807,6 +3808,25 @@ def test_uses_picolibc(idf: cv.Version, newlib: bool, expected: bool) -> None:
     CORE.data[KEY_ESP32] = {KEY_IDF_VERSION: idf, KEY_LIBC_NEWLIB: newlib}
 
     assert uses_picolibc() is expected
+
+
+@pytest.mark.parametrize(
+    ("variant", "newlib", "expected"),
+    [
+        pytest.param(VARIANT_ESP32C3, False, True, id="riscv"),
+        pytest.param(VARIANT_ESP32C3, True, False, id="riscv_newlib"),
+        pytest.param(VARIANT_ESP32S3, False, False, id="xtensa"),
+    ],
+)
+def test_uses_riscv_picolibc(variant: str, newlib: bool, expected: bool) -> None:
+    """Only a RISC-V chip on picolibc gets the smaller task stacks."""
+    CORE.data[KEY_ESP32] = {
+        KEY_IDF_VERSION: _IDF61,
+        KEY_LIBC_NEWLIB: newlib,
+        KEY_VARIANT: variant,
+    }
+
+    assert uses_riscv_picolibc() is expected
 
 
 def test_xtensa_variants() -> None:

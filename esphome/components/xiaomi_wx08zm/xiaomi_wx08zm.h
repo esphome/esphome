@@ -7,8 +7,7 @@
 namespace esphome::xiaomi_wx08zm {
 
 class XiaomiWX08ZM final : public binary_sensor::BinarySensorInitiallyOff, public xiaomi_ble::XiaomiDevice {
-  SUB_SENSOR(tablet)
-  SUB_SENSOR(battery_level)
+  SUB_SENSORS((tablet, "Tablet Resource"), (battery_level, "Battery Level"))
 
  public:
   void dump_child_config() override;

@@ -1,0 +1,9 @@
+# A fallback AP, so the AP start restart of LEAmDNS is compiled.
+wifi:
+  ssid: MySSID
+  password: password1
+  ap:
+
+api:
+
+mdns:

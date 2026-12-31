@@ -101,7 +101,7 @@ struct SavedWifiFastConnectSettings {
 
 #ifdef USE_WIFI_LEASE_CACHE
 // Checked on load; a zeroed record (version 0) means no cached lease.
-static constexpr uint8_t SAVED_WIFI_LEASE_VERSION = 1;
+static constexpr uint8_t SAVED_WIFI_LEASE_VERSION = 2;
 
 // Cached DHCP lease. IPv4 fields in network byte order, times in seconds.
 struct SavedWifiLeaseSettings {
@@ -114,8 +114,9 @@ struct SavedWifiLeaseSettings {
   uint32_t dns2;
   uint32_t lease_secs;
   uint32_t t1_renew;
-  uint32_t saved_at;  // RTC-domain clock at capture
-} PACKED;             // NOLINT
+  uint32_t ssid_hash;  // wifi.configure can put another network at the same index
+  uint32_t saved_at;   // RTC-domain clock at capture; last, since flash writes ignore a change of it
+} PACKED;              // NOLINT
 #endif
 
 enum WiFiComponentState : uint8_t {
@@ -218,8 +219,7 @@ struct EAPAuth {
 
 using bssid_t = std::array<uint8_t, 6>;
 
-// ESP32 with one configured network: the driver filters the scan by its SSID and only this many of
-// its BSSIDs are kept, the strongest ones
+// ESP32: a scan the driver filtered by SSID keeps only this many of its BSSIDs, the strongest ones
 static constexpr size_t WIFI_SCAN_RESULT_BOUND = 12;
 
 // RP2040's callback delivers results one at a time with no count, so it needs a growable vector
@@ -461,6 +461,15 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
 
+/// Whether the fallback AP can open before a scan started now would end. Still true for as long after it was due, as
+/// the AP starts later in the loop pass than the scan; then false, so that an AP that cannot start does not stop
+/// filtering.
+constexpr bool fallback_ap_due_during_scan(uint32_t ap_timeout, uint32_t since_connected) {
+  constexpr uint32_t longest_scan_ms = 10 * 1000;
+  // Before that time the subtraction wraps to a large number
+  return since_connected + longest_scan_ms - ap_timeout <= 2 * longest_scan_ms;
+}
+
 /// This component is responsible for managing the ESP WiFi interface.
 class WiFiComponent final : public Component {
  public:
@@ -473,6 +482,14 @@ class WiFiComponent final : public Component {
   // add_sta kept out of line: inlining it into the generated setup() grows flash
   void add_sta(const WiFiAP &ap);
   void clear_sta();
+  using NetworkList = StaticVector<WiFiAP, WIFI_NETWORK_COUNT>;
+  const NetworkList &get_networks() const { return this->sta_; }
+  /// Replaces all networks, without saving them
+  void set_networks(const NetworkList &networks);
+  /// Starts a wifi.configure and returns a copy of the networks to go back to; null when out of memory or while
+  /// another one runs, since each replaces the networks. end_configure() ends it.
+  RAMUniquePtr<NetworkList> begin_configure();
+  void end_configure() { this->configuring_ = false; }
 
 #ifdef USE_WIFI_AP
   /** Setup an Access Point that should be created if no connection to a station can be made.
@@ -506,7 +523,7 @@ class WiFiComponent final : public Component {
   void disable();
   bool is_disabled() { return this->state_ == WIFI_COMPONENT_STATE_DISABLED; }
   void start_scanning();
-  void check_scanning_finished();
+  void check_scanning_finished(uint32_t now);
   void start_connecting(const WiFiAP &ap);
   // Backward compatibility overload - ignores 'two' parameter
   void start_connecting(const WiFiAP &ap, bool /* two */) { this->start_connecting(ap); }
@@ -552,6 +569,8 @@ class WiFiComponent final : public Component {
 
   void save_wifi_sta(const std::string &ssid, const std::string &password);
   void save_wifi_sta(const char *ssid, const char *password);
+  /// Saves the network for the next boot, without setting it now
+  void store_wifi_sta(const char *ssid, const char *password);
   void save_wifi_sta(StringRef ssid, StringRef password) { this->save_wifi_sta(ssid.c_str(), password.c_str()); }
 
   // ========== INTERNAL METHODS ==========
@@ -620,6 +639,9 @@ class WiFiComponent final : public Component {
 #ifdef USE_WIFI_LEASE_CACHE
   void set_lease_cache_max_age(uint32_t seconds) { this->lease_cache_max_age_ = seconds; }
 #endif
+  /// Store every network a scan finds; the results are still freed on connect.
+  void set_full_scan_results(bool full_scan_results) { this->full_scan_results_ = full_scan_results; }
+  /// As set_full_scan_results(), and keep the results after connecting.
   void set_keep_scan_results(bool keep_scan_results) { this->keep_scan_results_ = keep_scan_results; }
   void set_post_connect_roaming(bool enabled) { this->post_connect_roaming_ = enabled; }
 
@@ -628,6 +650,15 @@ class WiFiComponent final : public Component {
    * roam scan or connect is already in progress, or if roaming is currently suppressed.
    */
   void force_roam_check();
+
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  /// Scan for every network in range while staying connected. Returns true while such a scan is wanted or
+  /// running, false when none can start now.
+  bool start_network_list_scan();
+  /// Whether that scan has ended; read get_scan_result(), then call end_network_list_scan() to free it.
+  bool is_network_list_ready() const { return this->network_list_scan_ && !this->is_roaming_scan_active(); }
+  void end_network_list_scan();
+#endif
 
 #ifdef USE_WIFI_CONNECT_TRIGGER
   void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
@@ -690,6 +721,10 @@ class WiFiComponent final : public Component {
     this->add_power_save_callback(bind_method<&WiFiPowerSaveListener::on_wifi_power_save>(listener));
   }
 #endif  // USE_WIFI_POWER_SAVE_LISTENERS
+#ifdef USE_WIFI_AP_START_LISTENERS
+  /// Add a callback run from loop() once the AP is up; needs wifi.request_ap_start_listener() in to_code.
+  template<typename F> void add_ap_start_callback(F &&cb) { this->ap_start_callbacks_.add(std::forward<F>(cb)); }
+#endif  // USE_WIFI_AP_START_LISTENERS
 
 #ifdef USE_WIFI_RUNTIME_POWER_SAVE
   /** Request high-performance mode (no power saving) for improved WiFi latency.
@@ -830,8 +865,6 @@ class WiFiComponent final : public Component {
   void log_and_adjust_priority_for_failed_connect_();
   /// Clear all BSSID priority penalties after successful connection (stale after disconnect)
   void clear_all_bssid_priorities_();
-  /// Clear BSSID priority tracking if all priorities are at minimum (saves memory)
-  void clear_priorities_if_all_min_();
   /// Advance to next target (AP/SSID) within current phase, or increment retry counter
   /// Called when staying in the same phase after a failed connection attempt
   void advance_to_next_target_or_increment_retry_();
@@ -953,6 +986,8 @@ class WiFiComponent final : public Component {
   // Post-connect roaming methods
   void check_roaming_(uint32_t now);
   void process_roaming_scan_();
+  /// Start a scan without leaving the network; the roaming state is SCANNING until it ends.
+  bool start_connected_scan_();
   void clear_roaming_state_();
 #ifdef USE_ESP32
   /// Redo post-connect bookkeeping after a driver-initiated roam (e.g. 802.11v BTM)
@@ -1040,6 +1075,9 @@ class WiFiComponent final : public Component {
 #endif
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
   StaticCallbackManager<ESPHOME_WIFI_POWER_SAVE_LISTENERS, void(WiFiPowerSaveMode)> power_save_callbacks_;
+#endif
+#ifdef USE_WIFI_AP_START_LISTENERS
+  StaticCallbackManager<ESPHOME_WIFI_AP_START_LISTENERS, void()> ap_start_callbacks_;
 #endif
   ESPPreferenceObject pref_;
 #ifdef USE_WIFI_FAST_CONNECT
@@ -1133,6 +1171,8 @@ class WiFiComponent final : public Component {
   // int8_t limits to 127 APs (enforced in __init__.py via MAX_WIFI_NETWORKS)
   int8_t selected_sta_index_{-1};
   uint8_t roaming_attempts_{0};
+  // While the driver refuses the scan: the interval since action_started_ of the next ask, else 0
+  uint8_t scan_retry_slot_{0};
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_ROAMING_SUPPRESSION)
   // Count of active roaming-suppression requests. Incremented/decremented from any task
   // (e.g. audio playback), read in loop(). Roaming scans are paused while non-zero.
@@ -1144,12 +1184,14 @@ class WiFiComponent final : public Component {
   uint8_t num_ipv6_addresses_{0};
 #endif
   bool error_from_callback_{false};
-#if defined(USE_ESP32) && !defined(USE_WIFI_MULTI_SSID)
-  bool scan_driver_filtered_{false};
-  bool is_scan_driver_filtered_() const { return this->scan_driver_filtered_; }
-#else
+#if defined(USE_RP2) || defined(USE_LIBRETINY)
   constexpr bool is_scan_driver_filtered_() const { return false; }
+#else
+  /// Whether the driver filtered the last scan it accepted.
+  bool is_scan_driver_filtered_() const { return this->scan_driver_filtered_; }
 #endif
+  /// SSID the driver filters the next scan by, or nullptr for a full scan. Only ESP32 and ESP8266 call it.
+  const char *scan_driver_filter_() const;
 #if defined(USE_ESP8266) || defined(USE_LIBRETINY)
   // Platform-specific STA state enum, defined in platform cpp file.
   // On ESP8266, written from SDK system context (wifi_event_callback) —
@@ -1195,7 +1237,7 @@ class WiFiComponent final : public Component {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
   bool handled_connected_state_{false};
 #endif
-#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER)
+#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER) || defined(USE_WIFI_AP_START_LISTENERS)
   bool handled_ap_state_{false};
 #endif
   bool scan_done_{false};
@@ -1219,8 +1261,11 @@ class WiFiComponent final : public Component {
   // DHCP offers the AP's own address; apply_ap_dns_() drops the clients whenever that changes
   bool ap_offers_own_dns_{false};
 #endif
-  bool passive_scan_{false};
+  // Share a byte, both are only used on the main loop
+  bool passive_scan_ : 1 {false};
+  bool scan_driver_filtered_ : 1 {false};
   bool has_saved_wifi_settings_{false};
+  bool configuring_{false};
 #ifdef USE_WIFI_11KV_SUPPORT
   bool btm_{false};
   bool rrm_{false};
@@ -1233,9 +1278,12 @@ class WiFiComponent final : public Component {
   bool wifi_initialized_{false};
 #endif
   bool got_ipv4_address_{false};
-  bool keep_scan_results_{false};
-  bool has_completed_scan_after_captive_portal_start_{
-      false};  // Tracks if we've completed a scan after captive portal started
+  bool full_scan_results_ : 1 {false};
+  bool keep_scan_results_ : 1 {false};
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  bool network_list_scan_{false};
+#endif
+  bool portal_needs_scan_{false};  // No scan has started, or ended with results, since the portal opened
   bool skip_cooldown_next_cycle_{false};
   bool connected_{false};
   bool post_connect_roaming_{true};  // Enabled by default
@@ -1263,7 +1311,7 @@ class WiFiComponent final : public Component {
 #endif
 #endif
   // Last, so the inline network slots do not push the other members past short load offsets
-  StaticVector<WiFiAP, WIFI_NETWORK_COUNT> sta_;
+  NetworkList sta_;
 
  private:
   // Stores a pointer to a string literal (static storage duration).

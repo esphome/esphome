@@ -16,17 +16,7 @@ static inline int16_t get_i16(std::vector<uint8_t> &message, int start) {
 
 void DeltaSolBSPlusSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol BS Plus:");
-  LOG_SENSOR("  ", "Temperature 1", this->temperature1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temperature2_sensor_);
-  LOG_SENSOR("  ", "Temperature 3", this->temperature3_sensor_);
-  LOG_SENSOR("  ", "Temperature 4", this->temperature4_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 1", this->pump_speed1_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 2", this->pump_speed2_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 1", this->operating_hours1_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 2", this->operating_hours2_sensor_);
-  LOG_SENSOR("  ", "Heat Quantity", this->heat_quantity_sensor_);
-  LOG_SENSOR("  ", "System Time", this->time_sensor_);
-  LOG_SENSOR("  ", "FW Version", this->version_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolBSPlusSensor::handle_message(std::vector<uint8_t> &message) {
@@ -46,17 +36,7 @@ void DeltaSolBSPlusSensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolBS2009Sensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol BS 2009:");
-  LOG_SENSOR("  ", "Temperature 1", this->temperature1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temperature2_sensor_);
-  LOG_SENSOR("  ", "Temperature 3", this->temperature3_sensor_);
-  LOG_SENSOR("  ", "Temperature 4", this->temperature4_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 1", this->pump_speed1_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 2", this->pump_speed2_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 1", this->operating_hours1_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 2", this->operating_hours2_sensor_);
-  LOG_SENSOR("  ", "Heat Quantity", this->heat_quantity_sensor_);
-  LOG_SENSOR("  ", "System Time", this->time_sensor_);
-  LOG_SENSOR("  ", "FW Version", this->version_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolBS2009Sensor::handle_message(std::vector<uint8_t> &message) {
@@ -75,16 +55,7 @@ void DeltaSolBS2009Sensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolCSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol C:");
-  LOG_SENSOR("  ", "Temperature 1", this->temperature1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temperature2_sensor_);
-  LOG_SENSOR("  ", "Temperature 3", this->temperature3_sensor_);
-  LOG_SENSOR("  ", "Temperature 4", this->temperature4_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 1", this->pump_speed1_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 2", this->pump_speed2_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 1", this->operating_hours1_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 2", this->operating_hours2_sensor_);
-  LOG_SENSOR("  ", "Heat Quantity", this->heat_quantity_sensor_);
-  LOG_SENSOR("  ", "System Time", this->time_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolCSensor::handle_message(std::vector<uint8_t> &message) {
@@ -103,14 +74,7 @@ void DeltaSolCSensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolCS2Sensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS2:");
-  LOG_SENSOR("  ", "Temperature 1", this->temperature1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temperature2_sensor_);
-  LOG_SENSOR("  ", "Temperature 3", this->temperature3_sensor_);
-  LOG_SENSOR("  ", "Temperature 4", this->temperature4_sensor_);
-  LOG_SENSOR("  ", "Pump Speed", this->pump_speed_sensor_);
-  LOG_SENSOR("  ", "Operating Hours", this->operating_hours_sensor_);
-  LOG_SENSOR("  ", "Heat Quantity", this->heat_quantity_sensor_);
-  LOG_SENSOR("  ", "FW Version", this->version_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolCS2Sensor::handle_message(std::vector<uint8_t> &message) {
@@ -127,19 +91,7 @@ void DeltaSolCS2Sensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolCS4Sensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS4:");
-  LOG_SENSOR("  ", "Temperature 1", this->temperature1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temperature2_sensor_);
-  LOG_SENSOR("  ", "Temperature 3", this->temperature3_sensor_);
-  LOG_SENSOR("  ", "Temperature 4", this->temperature4_sensor_);
-  LOG_SENSOR("  ", "Temperature 5", this->temperature5_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 1", this->pump_speed1_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 2", this->pump_speed2_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 1", this->operating_hours1_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 2", this->operating_hours2_sensor_);
-  LOG_SENSOR("  ", "Heat Quantity", this->heat_quantity_sensor_);
-  LOG_SENSOR("  ", "System Time", this->time_sensor_);
-  LOG_SENSOR("  ", "FW Version", this->version_sensor_);
-  LOG_SENSOR("  ", "Flow Rate", this->flow_rate_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolCS4Sensor::handle_message(std::vector<uint8_t> &message) {
@@ -161,19 +113,7 @@ void DeltaSolCS4Sensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolCSPlusSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Deltasol CS Plus:");
-  LOG_SENSOR("  ", "Temperature 1", this->temperature1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temperature2_sensor_);
-  LOG_SENSOR("  ", "Temperature 3", this->temperature3_sensor_);
-  LOG_SENSOR("  ", "Temperature 4", this->temperature4_sensor_);
-  LOG_SENSOR("  ", "Temperature 5", this->temperature5_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 1", this->pump_speed1_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 2", this->pump_speed2_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 1", this->operating_hours1_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 2", this->operating_hours2_sensor_);
-  LOG_SENSOR("  ", "Heat Quantity", this->heat_quantity_sensor_);
-  LOG_SENSOR("  ", "System Time", this->time_sensor_);
-  LOG_SENSOR("  ", "FW Version", this->version_sensor_);
-  LOG_SENSOR("  ", "Flow Rate", this->flow_rate_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolCSPlusSensor::handle_message(std::vector<uint8_t> &message) {
@@ -195,16 +135,7 @@ void DeltaSolCSPlusSensor::handle_message(std::vector<uint8_t> &message) {
 
 void DeltaSolBS2Sensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "DeltaSol BS/2 (DrainBack):");
-  LOG_SENSOR("  ", "Temperature 1", this->temperature1_sensor_);
-  LOG_SENSOR("  ", "Temperature 2", this->temperature2_sensor_);
-  LOG_SENSOR("  ", "Temperature 3", this->temperature3_sensor_);
-  LOG_SENSOR("  ", "Temperature 4", this->temperature4_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 1", this->pump_speed1_sensor_);
-  LOG_SENSOR("  ", "Pump Speed 2", this->pump_speed2_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 1", this->operating_hours1_sensor_);
-  LOG_SENSOR("  ", "Operating Hours 2", this->operating_hours2_sensor_);
-  LOG_SENSOR("  ", "Heat Quantity", this->heat_quantity_sensor_);
-  LOG_SENSOR("  ", "FW Version", this->version_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void DeltaSolBS2Sensor::handle_message(std::vector<uint8_t> &message) {

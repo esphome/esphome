@@ -22,8 +22,8 @@ constexpr uint8_t READ_SCRATCH_PAD = 0xBE;
 constexpr uint32_t WAIT_10_BIT_MS = 188;
 
 /// Runs what was submitted when the test says so, like the FIFO of the real bus. Blocking access is an error,
-/// except in setup(), which reads the scratch pad with the blocking calls.
-class FakeBus final : public one_wire::OneWireBus {
+/// except while the sensor is configured, which uses the blocking calls.
+class BackgroundBus final : public one_wire::OneWireBus {
  public:
   std::deque<Transaction *> queue;  ///< Mirror of pending_ that the tests can inspect
   uint8_t scratch_pad[9]{};
@@ -79,7 +79,7 @@ class FakeBus final : public one_wire::OneWireBus {
 
 class DallasAsync : public ::testing::Test {
  protected:
-  FakeBus bus_;
+  BackgroundBus bus_;
   DallasTemperatureSensor sensor_;
   unsigned publications_{0};
 
@@ -89,7 +89,7 @@ class DallasAsync : public ::testing::Test {
     this->sensor_.set_resolution(10);
     this->sensor_.add_on_state_callback([this](float) { ++this->publications_; });
     this->set_scratch_pad_(0x0190, 0x10);  // 25 degrees
-    // setup() reads the scratch pad with the blocking calls and sets the address of the transaction.
+    // setup() reads the scratch pad with the blocking calls.
     // The resolution in the scratch pad already matches, so it writes nothing.
     this->bus_.blocking = true;
     this->sensor_.setup();
@@ -126,10 +126,12 @@ class DallasAsync : public ::testing::Test {
   }
 };
 
-TEST_F(DallasAsync, UpdateWithoutAddressDoesNothing) {
+TEST_F(DallasAsync, UpdateWithoutAddressPublishesNanAndSubmitsNothing) {
   this->sensor_.set_address(0);
   this->sensor_.update();
   EXPECT_EQ(this->bus_.submits, 0u);
+  EXPECT_EQ(this->publications_, 1u);
+  EXPECT_TRUE(std::isnan(this->sensor_.state));
 }
 
 TEST_F(DallasAsync, UpdateClearsTheWarningAndStartsTheConversion) {
@@ -253,20 +255,13 @@ TEST_F(DallasAsync, UpdateDuringTheConversionSkipsTheCycle) {
   EXPECT_EQ(this->publications_, 1u);
 }
 
-TEST_F(DallasAsync, UpdateDuringTheWaitStartsTheWaitAgain) {
+TEST_F(DallasAsync, UpdateDuringTheWaitSkipsTheCycle) {
   this->sensor_.update();
   this->bus_.finish(TransactionStatus::TRANSACTION_STATUS_OK);
-  this->sensor_.update();  // The new conversion is held up on a busy bus
-  ASSERT_EQ(this->bus_.queue.size(), 1u);
+  this->sensor_.update();
+  EXPECT_TRUE(this->bus_.queue.empty()) << "a new conversion would discard the running one";
 
-  run_timers(WAIT_10_BIT_MS + 30);  // Past the wait of the first conversion
-  ASSERT_EQ(this->bus_.queue.size(), 1u) << "no read right behind the new conversion";
-  EXPECT_EQ(*this->bus_.queue.front()->write_data, CONVERT);
-
-  this->bus_.finish(TransactionStatus::TRANSACTION_STATUS_OK);
-  run_timers(WAIT_10_BIT_MS - 30);
-  EXPECT_TRUE(this->bus_.queue.empty()) << "the read waits for the new conversion";
-  run_timers(60);
+  run_timers(WAIT_10_BIT_MS + 30);
   ASSERT_EQ(this->bus_.queue.size(), 1u);
   EXPECT_EQ(*this->bus_.queue.front()->write_data, READ_SCRATCH_PAD);
   this->bus_.finish(TransactionStatus::TRANSACTION_STATUS_OK);
@@ -274,20 +269,25 @@ TEST_F(DallasAsync, UpdateDuringTheWaitStartsTheWaitAgain) {
   EXPECT_FLOAT_EQ(this->sensor_.state, 25.0f);
 }
 
-TEST_F(DallasAsync, AFailedConversionDuringTheWaitEndsTheCycle) {
+// As with on_value and component.update
+TEST_F(DallasAsync, UpdateFromAnAutomationAfterAFailureDoesNotRecurse) {
+  this->bus_.run_at_once = true;
+  this->bus_.run_at_once_status = TransactionStatus::TRANSACTION_STATUS_NO_PRESENCE;
+  this->sensor_.add_on_state_callback([this](float) {
+    if (this->publications_ < 5)
+      this->sensor_.update();
+  });
   this->sensor_.update();
-  this->bus_.finish(TransactionStatus::TRANSACTION_STATUS_OK);
-  this->sensor_.update();
-  const unsigned submits = this->bus_.submits;
-  this->bus_.finish(TransactionStatus::TRANSACTION_STATUS_NO_PRESENCE);
-  EXPECT_TRUE(std::isnan(this->sensor_.state));
-
-  run_timers(WAIT_10_BIT_MS + 30);
-  EXPECT_TRUE(this->bus_.queue.empty()) << "the wait of the first conversion must not read";
-  EXPECT_EQ(this->bus_.submits, submits);
   EXPECT_EQ(this->publications_, 1u);
-  EXPECT_TRUE(std::isnan(this->sensor_.state));
-  EXPECT_TRUE(this->sensor_.status_has_warning());
+  EXPECT_EQ(this->bus_.submits, 1u);
+}
+
+TEST_F(DallasAsync, AddressFoundAfterSetupIsUsed) {
+  constexpr uint64_t late_address = 0x9100000000000228ULL;
+  this->sensor_.set_address(late_address);
+  this->sensor_.update();
+  ASSERT_EQ(this->bus_.queue.size(), 1u);
+  EXPECT_EQ(this->bus_.queue.front()->address, late_address);
 }
 
 TEST_F(DallasAsync, UpdateDuringTheReadSkipsTheCycleAndLeavesTheReadAlone) {
