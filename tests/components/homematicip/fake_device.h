@@ -75,7 +75,7 @@ struct FakeDevice {
   }
   /// The channel of the button, plus 0x40 for a long press.
   void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
-  void receive(const Bytes &packet, uint32_t now);
+  virtual void receive(const Bytes &packet, uint32_t now);
   /// Answers a command or a status request.
   void carry_out(const Bytes &payload, uint32_t now);
   void loop(uint32_t now);
@@ -552,6 +552,7 @@ class AccessPointTest : public ::testing::Test {
   virtual void loop_entities() {}
   void SetUp() override { this->create_(); }
   void create_() {
+    this->forget_timers_();
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
     for (auto &of_device : entities)
       of_device.clear();
@@ -572,6 +573,14 @@ class AccessPointTest : public ::testing::Test {
     this->radio_.loss = 0;
     this->radio_.jammed = false;
     this->run_(30000);  // Until nothing is left to send
+    this->forget_timers_();
+  }
+  // Those of a device that sleeps, as they would call a hub that is gone
+  void forget_timers_() {
+    if (this->hub_ != nullptr) {
+      for (const uint32_t number : {1, 255})
+        App.scheduler.cancel_timeout(this->hub_.get(), number);
+    }
   }
   void start_() { this->hub_->call(); }
   void run_(uint32_t ms, bool with_main_loop = true) {

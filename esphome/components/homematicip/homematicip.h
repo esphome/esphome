@@ -127,8 +127,9 @@ class Setting final {
 /// The connection to a device. Its entities send commands and get what it reports.
 class Device final {
  public:
-  Device(uint32_t address, uint16_t type, uint8_t channel)
-      : address_(address), type_(type), status_channels_(1 << channel), channel_(channel) {}
+  /// One that sleeps runs on a battery and only hears what is sent right after its own messages.
+  Device(uint32_t address, uint16_t type, uint8_t channel, bool is_sleeping = false)
+      : address_(address), type_(type), status_channels_(1 << channel), channel_(channel), is_sleeping_(is_sleeping) {}
 
   uint8_t state_channel() const { return this->channel_; }
   uint8_t command_channel() const { return this->channel_ + 1; }
@@ -223,8 +224,11 @@ class Device final {
 #endif
   }
   void request_(Task task) {
-    if (task == Task::TASK_STATUS)
+    if (task == Task::TASK_STATUS) {
+      if (this->is_sleeping_)
+        return;  // It would not hear this, and reports its state every few minutes
       this->unasked_channels_ = this->status_channels_;
+    }
     this->requested_ |= static_cast<uint8_t>(task);
   }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
@@ -253,6 +257,7 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
+  uint32_t challenged_at_{0};
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   uint32_t unverified_counter_{0};  // Of the last press that came before the device was verified
   uint32_t unverified_at_{0};
@@ -267,6 +272,7 @@ class Device final {
   uint16_t status_channels_;  // One bit for each channel
   uint16_t unasked_channels_{0};
   const uint8_t channel_;
+  const bool is_sleeping_;
   uint8_t requested_{0};
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
@@ -371,6 +377,8 @@ class HomematicIP final : public Component {
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);
+  /// Starts to wait for the next message of a device that sleeps. Only its silence shows that it is gone.
+  void expect_message_(Device &device);
   Task current_task_(const Device &device) const {
     return this->exchange_.device == &device ? this->exchange_.task : Task::TASK_NONE;
   }
@@ -404,6 +412,7 @@ class HomematicIP final : public Component {
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
+  Frame unverified_;     // The last message of a device that sleeps, until it proves that this is no recording
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;

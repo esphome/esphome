@@ -198,6 +198,23 @@ TEST_F(HomematicIPTest, ARecordedRequestDoesNotKeepThePairingOpen) {
   EXPECT_FALSE(this->can_pair_again_());
 }
 
+// Only a device that sleeps has to prove at once that its message is new
+TEST_F(HomematicIPTest, AcknowledgesTheFirstReportAfterARestart) {
+  this->pair_();
+  this->restart_();
+  this->run_(5000);
+  this->radio_.loss = 1;
+  this->control_(true, 10000);
+  this->radio_.loss = 0;
+  this->radio_.sent.clear();
+  this->switch_.report(this->switch_.status());
+  this->run_(60);
+  ASSERT_FALSE(this->radio_.sent.empty());
+  Frame reply;
+  ASSERT_TRUE(reply.decode(this->radio_.sent[0]));
+  EXPECT_TRUE(reply.is_acknowledgement());
+}
+
 // Whether or not commands failed before
 TEST_F(HomematicIPTest, NoCommandIsLostWhilePairing) {
   this->pair_();
