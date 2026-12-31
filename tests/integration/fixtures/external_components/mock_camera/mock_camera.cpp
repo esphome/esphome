@@ -1,5 +1,6 @@
 #include "mock_camera.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 namespace esphome::mock_camera {
