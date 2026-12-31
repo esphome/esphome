@@ -367,7 +367,10 @@ void APIServer::remove_client_(uint8_t client_index) {
 #endif
 
   // Close socket now (was deferred from on_fatal_error to allow getpeername)
-  client->helper_->close();
+  // A client dropped after login is reset, which frees its unsent and unacknowledged data at once; a FIN would keep it
+  // waiting for ACKs that may never come. That includes one that closed first: no wait for its ACKs, since
+  // aioesphomeapi closes fully and reads nothing after. Before login a plain close keeps a refusal's reason readable.
+  client->helper_->close(was_authenticated && !client->flags_.next_close);
 
   // Swap-and-reset: move the removed client to the trailing slot and null it out so slots
   // [api_connection_count_, N) remain nullptr.
@@ -1001,26 +1004,6 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
 
 #ifdef USE_UPDATE_CLIENT_CHECK
-uint8_t APIServer::request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked,
-                                        bool want_summary, uint32_t request_id) {
-  uint8_t order = 0;
-  for (const auto &client : this->active_clients()) {
-    if (client->is_update_checker() && order++ >= asked) {
-      UpdateCheckRequest msg;
-      msg.key = update->get_entity_key();
-      msg.manifest_url = StringRef(manifest_url);
-      msg.chip_family = ProgmemStringRef(ESPHOME_PSTR(ESPHOME_VARIANT), sizeof(ESPHOME_VARIANT) - 1);
-      msg.want_summary = want_summary;
-      msg.request_id = request_id;
-#ifdef USE_DEVICES
-      msg.device_id = update->get_device_id();
-#endif
-      return client->send_message(msg) ? order : order | UPDATE_CHECK_UNSENT;
-    }
-  }
-  return 0;
-}
-
 void APIServer::set_update_checker(APIConnection *conn, bool checker) {
   if (conn->flags_.update_checks == checker)
     return;
@@ -1050,13 +1033,13 @@ bool APIServer::update_summary_needed() const {
 #ifdef USE_UPDATE_SUMMARY
   return true;
 #else
-  // Dropped only while every connected client is a checker, which gets them from its own check; with none
-  // connected, the next client may be one that reads them from the device
+  // Dropped only while the one authenticated client is a checker, which gets them from its own check; other checkers
+  // are not asked. With none connected, the next client may be one that reads them from the device.
   bool checker = false;
   for (const auto &client : this->active_clients()) {
     if (!client->flags_.authenticated)
       continue;
-    if (!client->flags_.update_checks)
+    if (checker || !client->flags_.update_checks)
       return true;
     checker = true;
   }

@@ -24,6 +24,7 @@ ESPHOME_LOG_TAG(TAG, "zigbee");
 static constexpr uint32_t COMMISSIONING_RETRY_TIMEOUT_ID = 0;
 static constexpr uint32_t PARENT_LINK_TIMEOUT_ID = 1;
 static constexpr uint32_t PARENT_LINK_RETRY_TIMEOUT_ID = 2;
+static constexpr uint32_t REJOIN_TIMEOUT_ID = 3;
 
 // Since esp-zigbee-lib 2.0.5 every lost poll or transmission raises PARENT_LINK_FAILURE, even during a short radio
 // outage such as a BLE scan. After a failure the device polls at least every 3 s. It rejoins only after failures in
@@ -32,6 +33,12 @@ static constexpr uint32_t PARENT_LINK_RETRY_TIMEOUT_ID = 2;
 static constexpr uint8_t PARENT_LINK_MISSED_POLLS = 4;
 static constexpr uint32_t PARENT_LINK_POLL_INTERVAL_MS = 3000;
 static constexpr uint32_t PARENT_LINK_MIN_SPAN_MS = 6000;
+// A rejoin that reports nothing by then is lost; joined_ goes back to true so failures retry it
+static constexpr uint32_t REJOIN_TIMEOUT_MS = 30000;
+// Joins with a weak link often fail at the preferred limit (esp-zigbee-sdk issue 960). The first tries prefer a
+// parent with a good link; after that every other try, and every try 10 minutes apart, accepts any parent
+static constexpr uint8_t TRIES_AT_PREFERRED_JOIN_LQI = 3;
+static constexpr uint8_t PREFERRED_JOIN_LQI = 32;
 
 static ZigbeeComponent *global_zigbee = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -91,8 +98,10 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
       break;
     case EZB_BDB_SIGNAL_DEVICE_FIRST_START:
     case EZB_BDB_SIGNAL_DEVICE_REBOOT: {
+      global_zigbee->cancel_timeout(REJOIN_TIMEOUT_ID);  // the commissioning retries own it from here
       ezb_bdb_comm_status_t status = *((ezb_bdb_comm_status_t *) ezb_app_signal_get_params(app_signal));
       if (status == EZB_BDB_STATUS_SUCCESS) {
+        ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
         ESP_LOGD(TAG, "Device started up in %sfactory-reset mode", ezb_bdb_is_factory_new() ? "" : "non ");
         if (ezb_bdb_is_factory_new()) {
           global_zigbee->factory_new_ = true;
@@ -106,6 +115,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
         }
       } else {
         ESP_LOGW(TAG, "The %s failed with status(0x%02x), please retry", ezb_app_signal_to_string(signal_type), status);
+        ezb_nwk_set_min_join_lqi(0);  // a device that has a network needs its parent back, even a weak one
         global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 1000, []() {
           ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_INITIALIZATION);
         });
@@ -115,6 +125,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
       ezb_bdb_comm_status_t status = *((ezb_bdb_comm_status_t *) ezb_app_signal_get_params(app_signal));
       if (status == EZB_BDB_STATUS_SUCCESS) {
         steering_retry_count = 0;
+        ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
         ezb_extpanid_t extended_pan_id;
         ezb_nwk_get_extended_panid(&extended_pan_id);
         ESP_LOGD(TAG, "Joined network successfully: PAN ID(0x%04hx, EXT: 0x%llx), Channel(%d), Short Address(0x%04hx)",
@@ -126,10 +137,13 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
         ESP_LOGD(TAG, "Failed to join network with status(0x%02x)", status);
         if (steering_retry_count < 10) {
           steering_retry_count++;
+          const bool any_parent = steering_retry_count >= TRIES_AT_PREFERRED_JOIN_LQI && steering_retry_count % 2 == 1;
+          ezb_nwk_set_min_join_lqi(any_parent ? 0 : PREFERRED_JOIN_LQI);
           global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 1000, []() {
             ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_NETWORK_STEERING);
           });
         } else {
+          ezb_nwk_set_min_join_lqi(0);
           global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 600 * 1000, []() {
             ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_NETWORK_STEERING);
           });
@@ -217,7 +231,13 @@ void ZigbeeComponent::on_parent_link_failure_() {
   if (ezb_zdo_nwk_mgmt_leave_req(&leave_req) != EZB_ERR_NONE) {
     ESP_LOGW(TAG, "Leave request for rejoin failed");
     this->joined_ = true;  // still joined, so later failures can start a rejoin again
+    return;
   }
+  this->set_timeout(REJOIN_TIMEOUT_ID, REJOIN_TIMEOUT_MS, [this]() {
+    this->joined_ = true;
+    this->join_pending_ = true;  // trigger on_join callback
+    this->enable_loop();
+  });
 }
 
 // Runs on the main loop when no failure was counted for two poll intervals
@@ -455,7 +475,7 @@ void ZigbeeComponent::setup() {
 #endif
 
   ezb_aps_secur_enable_distributed_security(false);
-  ezb_nwk_set_min_join_lqi(32);
+  ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
   if (ezb_app_signal_add_handler(ZigbeeComponent::app_signal_handler) != ESP_OK) {
     ESP_LOGE(TAG, "Could not set application signal handler");
     this->mark_failed();

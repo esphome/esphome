@@ -47,6 +47,8 @@ class BSDSocketImpl {
   bool open(int domain, int type, int protocol, bool monitor_loop);
   bool is_open() const { return this->fd_ >= 0; }
   int close();
+  /// See abort() in socket.h.
+  void abort();
   int shutdown(int how) { return ::shutdown(this->fd_, how); }
 
   int getpeername(struct sockaddr *addr, socklen_t *addrlen) { return ::getpeername(this->fd_, addr, addrlen); }
