@@ -24,10 +24,7 @@ static const uint8_t REGISTER_MAGNITUDE = 0x1B;  // 16 bytes / R
 void AS5600Sensor::dump_config() {
   LOG_SENSOR("", "AS5600 Sensor", this);
   ESP_LOGCONFIG(TAG, "  Out of Range Mode: %u", this->out_of_range_mode_);
-  LOG_SENSOR("  ", "Raw Position Sensor", this->raw_position_sensor_);
-  LOG_SENSOR("  ", "Gain Sensor", this->gain_sensor_);
-  LOG_SENSOR("  ", "Magnitude Sensor", this->magnitude_sensor_);
-  LOG_SENSOR("  ", "Status Sensor", this->status_sensor_);
+  LOG_SUB_SENSORS(this);
   LOG_UPDATE_INTERVAL(this);
 }
 

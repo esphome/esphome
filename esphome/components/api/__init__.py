@@ -88,6 +88,11 @@ DEPENDENCIES = ["network"]
 CODEOWNERS = ["@esphome/core"]
 
 
+def encryption_configured() -> bool:
+    """True when the api has an encryption block, with a key in YAML or provisioned at run time."""
+    return CONF_ENCRYPTION in (CORE.config.get(DOMAIN) or {})
+
+
 @dataclasses.dataclass
 class APIData:
     """Codegen state of the api component, kept in CORE.data."""
@@ -1260,6 +1265,7 @@ _define_filter = filter_source_files_from_defines(
         "api_frame_helper_plaintext.cpp": "USE_API_PLAINTEXT",
         "api_wizard.cpp": "USE_API_WIZARD",
         "api_outgoing_connection.cpp": "USE_API_OUTGOING_CONNECTION",
+        "update_check_requester.cpp": "USE_UPDATE_CLIENT_CHECK",
     }
 )
 

@@ -1,0 +1,7 @@
+# With an encrypted api, Home Assistant reads the manifest for the device
+packages:
+  http: !include test-http.esp32-p4-idf.yaml
+
+api:
+  encryption:
+    key: bOFFzzvfpg5DB94DuBGLXD/hMnhpDKgP9UQyBulwWVU=

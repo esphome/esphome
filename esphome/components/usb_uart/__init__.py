@@ -8,6 +8,7 @@ from esphome.components.uart import (
     CONF_FLUSH_TIMEOUT,
     UARTComponent,
     UARTParityOptions,
+    mark_serial_adapter,
     mark_unclocked,
 )
 from esphome.components.usb_host import (
@@ -72,6 +73,7 @@ class Type:
         baud_rate_required: bool = True,
         max_baud: int = 1_000_000,
         has_comm_interface: bool = False,
+        serial_line: bool = True,
     ) -> None:
         self.name = name
         cls = cls or name
@@ -86,6 +88,8 @@ class Type:
         # True for types that claim the CDC comm (interrupt) interface; only these
         # accept the claim_comm_interface option.
         self.has_comm_interface = has_comm_interface
+        # False for a native USB endpoint, whose baud rate is nominal.
+        self.serial_line = serial_line
 
     @property
     def max_channels(self) -> int:
@@ -115,6 +119,7 @@ uart_types = (
         1,
         baud_rate_required=False,
         has_comm_interface=True,
+        serial_line=False,
     ),
     Type("FT232", 0x0403, 0x6001, "FT23XX", 1, max_baud=3_000_000),
     Type("FT2232", 0x0403, 0x6010, "FT23XX", 2, max_baud=12_000_000),
@@ -174,7 +179,10 @@ def channel_schema(type_: "Type") -> cv.Schema:
                     cv.Schema(
                         {
                             cv.GenerateID(): cv.All(
-                                cv.declare_id(USBUartChannel), mark_unclocked
+                                cv.declare_id(USBUartChannel),
+                                mark_serial_adapter
+                                if type_.serial_line
+                                else mark_unclocked,
                             ),
                             cv.Optional(CONF_BUFFER_SIZE, default=256): cv.int_range(
                                 min=64, max=8192
