@@ -12,13 +12,9 @@ enum class MeasurementMode : uint8_t {
 };
 
 class STCC4Component final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSOR(co2)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
-  // Input sensors for compensation
-  SUB_SENSOR(temperature_source)
-  SUB_SENSOR(humidity_source)
-  SUB_SENSOR(ambient_pressure_source)
+  SUB_SENSORS((co2, "CO2"), (temperature, "Temperature"), (humidity, "Humidity"),
+              (temperature_source, "Temperature source"), (humidity_source, "Humidity source"))
+  SUB_SENSOR(ambient_pressure_source)  // logged with the fixed-pressure setting it replaces
 
  public:
   void setup() override;
