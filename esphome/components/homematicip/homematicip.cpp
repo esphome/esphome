@@ -635,9 +635,10 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     device.failures_ = 0;  // What was requested meanwhile can be sent now
     device.verified_ = false;
   }
-  // It may have changed in the meantime. After a reply, the hub asks again anyway if the proof does not come.
+  // It may have changed in the meantime. But the hub may hear a device behind a router that does not hear the hub. Then
+  // each answer would lead to the next question.
   const bool is_reply = is_message(frame) && !is_forwarded(frame) && device.is_reply_(payload);
-  if (!device.verified_ && !is_reply)
+  if (!device.verified_ && !(is_reply && device.way_.router() != nullptr))
     device.request_(Task::TASK_STATUS);
   // The reply to a press can also ask while the hub repeats a request, so the device may answer either of them
   const bool is_asking = this->current_task_(device) == Task::TASK_COUNTER;
@@ -715,7 +716,7 @@ void HomematicIP::receive_content_(Device &device, const Frame &frame, float rss
 // The counter of the router was checked, so this is no recording
 void HomematicIP::receive_forwarded_(Device &router, const Frame &frame, float rssi, uint32_t now) {
   Device *const device = this->find_device_(frame.origin());
-  if (device == nullptr || device == &router)
+  if (device == nullptr)
     return;
   if (device->way_.router() == nullptr) {
     ESP_LOGD(TAG, "Device %" PRIu32 ": reached over device %" PRIu32, this->number_(*device), this->number_(router));
@@ -860,8 +861,12 @@ void HomematicIP::receive_acknowledgement_(const Device &device, uint32_t now) {
 
 void HomematicIP::set_exchange_aside_(uint32_t until) {
   const Exchange &exchange = this->exchange_;
-  exchange.device->way_.set_waiting(
-      {.router = exchange.router, .until = until, .task = exchange.task, .others = exchange.others});
+  exchange.device->way_.set_waiting({.router = exchange.router,
+                                     .until = until,
+                                     .task = exchange.task,
+                                     .others = exchange.others,
+                                     .step = exchange.step,
+                                     .was_busy = exchange.was_busy});
   this->exchange_.device = nullptr;
 }
 
@@ -872,7 +877,8 @@ void HomematicIP::resume_exchange_(Device &device) {
                      .router = waiting.router,
                      .task = waiting.task,
                      .others = waiting.others,
-                     .step = Step::STEP_ROUTER};
+                     .step = waiting.step,
+                     .was_busy = waiting.was_busy};
 }
 
 void HomematicIP::fail_waiting_(uint32_t now) {
@@ -1009,8 +1015,9 @@ void HomematicIP::change_way_(Device &device) {
     last->verified_ = false;  // So may the router, or it is gone
     last->request_(Task::TASK_STATUS);
   }
-  if (exchange.was_busy || exchange.step == Step::STEP_ANSWER)
-    return;  // Neither says that the way is a wrong one
+  // Neither says that the way is a wrong one, or a message just came over another one
+  if (exchange.was_busy || exchange.step == Step::STEP_ANSWER || device.way_.router() != last)
+    return;
   bool is_next = last == nullptr;
   device.way_.set_router(nullptr);
   for (Device *router : this->devices_) {

@@ -196,6 +196,20 @@ class RouterTest : public AccessPointTest {
     this->radio_.waiting.emplace_back(0, recorded);
     this->run_(wait);
   }
+  // A plug passes on this message of the lamp, once the channel is free
+  void forward_(FakePlug &plug, const Bytes &message, uint32_t wait) {
+    this->radio_.is_polite = true;
+    this->replay_(to_packet(RoutedFrame(plug.address, ACCESS_POINT, DEVICE, Content::CONTENT_APPLICATION, message,
+                                        plug.counter++, NETWORK_KEY)),
+                  wait);
+  }
+  // Of the hub. Empty if it only acknowledged something.
+  Bytes last_message_() const {
+    RoutedFrame frame(this->radio_.sent.back());
+    if (frame.is_acknowledgement() || !frame.decrypt(NETWORK_KEY))
+      return {};
+    return {frame.payload().begin(), frame.payload().end()};
+  }
 
  public:
   bool on_status(const Status &status) {
@@ -441,6 +455,56 @@ TEST_F(RouterTest, AnUnpluggedPlugIsReplaced) {
   }
 }
 
+// Also if the hub only has timers for the lamp
+TEST_F(RouterTest, NoticesThatThePlugIsGoneWithATimer) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->plug_.is_unplugged = true;
+  for (int i = 0; i < 2; i++) {
+    this->lost_ = 0;
+    this->plug_.from_access_point = 0;
+    this->radio_.sent.clear();
+    this->lamp_device_->turn_on_for(3000);
+    this->run_(30000);
+    EXPECT_EQ(this->lost_, 1);
+  }
+  EXPECT_TRUE(
+      std::ranges::none_of(this->radio_.sent, [](const Bytes &packet) { return RoutedFrame(packet).is_to_router(); }));
+}
+
+// The plug did not get the other tries, but the channel was busy at the first one
+TEST_F(RouterTest, ABusyChannelSaysNothingAboutThePlugWithATimer) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->plug_.counter_requests = 0;
+  this->radio_.jammed = true;
+  this->lamp_device_->turn_on_for(3000);
+  this->run_(200);
+  this->radio_.jammed = false;
+  this->radio_.lose_from_access_point = 3;
+  this->run_(8000);
+  EXPECT_EQ(this->lamp_.commands, 1);
+  EXPECT_EQ(this->plug_.counter_requests, 0);
+}
+
+// Its report comes over the second plug while the hub still tries it directly
+TEST_F(RouterTest, TakesTheWayThatItJustLearned) {
+  this->pair_both_();
+  FakePlug other_plug{this->radio_};
+  this->add_third_(other_plug, 2);
+  other_plug.memory[{0, 10, 1}] = 1;
+  this->third_device_->set_router(true);
+  this->go_away_();
+  this->relay_->control(true);
+  this->run_(300);
+  this->forward_(other_plug, {5, 200, 0x01, 0x80, 4, 8, 0}, 0);
+  this->run_until_([this] { return RoutedFrame(this->radio_.sent.back()).is_to_router(); });
+  EXPECT_EQ(RoutedFrame(this->radio_.sent.back()).destination(), DEVICE_3);
+  this->run_(3000);
+  this->expect_state_(true);
+  this->restart_();  // Without the other plug
+}
+
 TEST_F(RouterTest, TriesEachPlug) {
   this->pair_both_();
   FakePlug other_plug{this->radio_};
@@ -617,6 +681,49 @@ TEST_F(RouterTest, NothingMovesAfterAStop) {
   }
 }
 
+// The late answer of the lamp to a question, or its own stop would collide with that of the shutter at the plug
+TEST_F(RouterTest, AnAnswerDoesNotEndTheTurnOfAStop) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->motor_.set_reach(false);
+  this->motor_.report(this->motor_.status());
+  this->run_(3000);
+  this->go_away_and_report_();
+  this->plug_.reaches_no_device = true;
+  this->lamp_device_->request_status();
+  this->run_(1000);
+  const Bytes question = this->last_message_();
+  ASSERT_EQ(question.at(0), 0xA1);
+  this->third_device_->send_command({COMMAND_STOP, 4});
+  this->lamp_device_->send_command({COMMAND_STOP, 4});
+  this->run_(200);
+  ASSERT_EQ(this->last_message_().at(0), 0x86);
+  this->radio_.sent.clear();
+  this->forward_(this->plug_, {5, question[1], 0x21, 0x80, 4, 8, 0}, 250);
+  EXPECT_EQ(this->radio_.sent.size(), 1u);  // Only the acknowledgement
+}
+
+// It comes while the hub answers a report of the lamp, and the newer command waits for that
+TEST_F(RouterTest, AnAnswerDoesNotConfirmANewerCommand) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->plug_.reaches_no_device = true;
+  this->lamp_device_->turn_on_for(3000);
+  this->run_(1000);
+  const Bytes command = this->last_message_();
+  ASSERT_EQ(command.at(0), 0x86);
+  this->forward_(this->plug_, {0x85, 200, 0x02, 0x80, 4, 8, 0}, 60);
+  this->lamp_device_->turn_on_for(60000);
+  this->radio_.lose_from_access_point = 1;
+  this->run_until_([this] { return this->last_message_() == Bytes{2, 200, 0}; });
+  this->forward_(this->plug_, {5, command[1], 0x21, 0x80, 4, 8, 0xC2}, 60);
+  this->plug_.from_access_point = 0;
+  this->run_until_([this] { return this->plug_.from_access_point == 2; });  // The answer again, and the command
+  const Bytes newer = this->last_message_();
+  EXPECT_EQ(newer.at(0), 0x86);
+  EXPECT_NE(newer.back(), command.back());
+}
+
 // Such as a lamp behind a wall switch
 TEST_F(RouterTest, OthersDoNotWaitForADeviceThatIsGone) {
   this->pair_both_();
@@ -688,15 +795,19 @@ TEST_F(RouterTest, AsksForTheOtherMessages) {
   this->add_third_(this->motor_, 3);
   this->go_away_and_report_();
   this->motor_.set_reach(false);
-  this->plug_.is_unplugged = true;
-  this->plug_device_->request_status();
-  this->run_(20000);
-  this->plug_.is_unplugged = false;
-  this->lamp_.switch_by_hand(true);
-  this->run_(100);
-  this->motor_.report(this->motor_.status());
-  this->run_(10000);
-  this->expect_state_(true);
+  this->radio_.is_polite = true;  // Or all tries of both can collide
+  for (uint32_t pause = 0; pause < 300; pause += 25) {
+    const bool on = !this->lamp_.relay;
+    this->plug_.is_unplugged = true;
+    this->plug_device_->request_status();
+    this->run_(20000);
+    this->plug_.is_unplugged = false;
+    this->lamp_.switch_by_hand(on);
+    this->run_(pause);
+    this->motor_.report(this->motor_.status());
+    this->run_(10000);
+    EXPECT_EQ(this->relay_->state, on) << pause;
+  }
 }
 
 // The plug needs longer than the board until it is back, and the lamp says nothing by itself. A plug that forgot the
@@ -805,6 +916,49 @@ TEST_F(RouterTest, GivesUpThePlugItselfAtOnce) {
   this->plug_device_->send_command({COMMAND_SET_LEVEL, 3, LEVEL_ON});
   this->run_(20000);
   EXPECT_EQ(this->radio_.sent.size(), 8u);
+}
+
+// Also when it only ignores a command
+TEST_F(RouterTest, RepeatsACommandForThePlugAsOftenAsForOthers) {
+  this->pair_both_();
+  this->plug_.ignored = 1000;
+  this->plug_.commands = 0;
+  this->plug_device_->set_status_publisher(
+      [](const Status &status) { return is_command_ignored(status, find_relay_state(router, status)); });
+  this->plug_device_->send_command({COMMAND_SET_LEVEL, 3, LEVEL_ON});
+  this->run_(60000);
+  EXPECT_EQ(this->plug_.commands, 2);
+}
+
+// The plug still has the last step of a setting when a command replaces it. The lamp then waits for no other step.
+TEST_F(RouterTest, StartsASettingAgainAfterACommand) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->lamp_setting_->set(2);
+  this->run_until_([this] { return this->lamp_.last_kind == 8; });
+  this->plug_.is_searching = true;
+  this->run_(1000);
+  this->control_(true, 20000);
+  this->expect_state_(true);
+  EXPECT_EQ((this->lamp_.memory[{3, 1, 0x91}]), 2);
+}
+
+// The lamp hears the hub, which does not hear it. So the answer comes over the plug, but not at once.
+TEST_F(RouterTest, WaitsForTheAnswerToATimeOverThePlug) {
+  this->pair_both_();
+  int more = 0;
+  for (int i = 0; i < 30; i++) {
+    this->set_reach_(true, true);
+    this->lamp_.report(this->lamp_.status());
+    this->run_(3000);
+    this->wait_for_free_commands_();
+    this->set_reach_(true, false);
+    this->lamp_.commands = 0;
+    this->lamp_device_->turn_on_for(3000);
+    this->run_(20000);
+    more += this->lamp_.commands - 1;
+  }
+  EXPECT_EQ(more, 0);
 }
 
 // The lamp is in reach again just before the last step, so its answer has to be proven

@@ -785,6 +785,24 @@ TEST_F(HomematicIPTest, KnowsTheStateWhenTheDeviceIsBack) {
   EXPECT_EQ(this->switch_.commands, 0);
 }
 
+// The hub does not hear the answer until it has given up. The device repeats it then, and proves its counter with
+// another frame.
+TEST_F(HomematicIPTest, KnowsTheStateAfterALateAnswer) {
+  this->pair_();
+  for (uint32_t pause = 300; pause < 3000; pause += 50) {
+    this->control_(false, 5000);
+    this->wait_for_free_commands_();
+    this->switch_.is_heard = false;
+    this->relay_->control(true);
+    this->run_until_([this] { return this->switch_.relay; });
+    this->switch_.hears_access_point = false;
+    this->run_(pause);
+    this->switch_.is_heard = this->switch_.hears_access_point = true;
+    this->run_(20000);
+    EXPECT_TRUE(this->relay_->state) << pause;
+  }
+}
+
 TEST_F(HomematicIPTest, TellsADeviceItsCounter) {
   this->pair_();
   this->switch_.knows_counter = false;

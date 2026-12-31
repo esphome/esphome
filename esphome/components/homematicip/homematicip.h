@@ -114,6 +114,9 @@ class CommandLimit final {
 
 class Device;
 
+/// What an exchange does or waits for.
+enum class Step : uint8_t { STEP_SEND, STEP_BUSY, STEP_ACKNOWLEDGEMENT, STEP_ANSWER, STEP_ROUTER };
+
 /// An exchange that still waits for its answer while other devices have their turn, as a router can look for a device
 /// for some seconds. The members are those of the exchange.
 struct Waiting {
@@ -121,6 +124,8 @@ struct Waiting {
   uint32_t until{0};
   Task task{Task::TASK_NONE};  // None if there is no such exchange
   uint8_t others{0};
+  Step step{Step::STEP_SEND};
+  bool was_busy{false};
 };
 
 /// How the hub reaches a device: directly, or over a router that passes on the messages.
@@ -311,7 +316,8 @@ class Device final {
   }
   /// It is in contact again, directly or over a router.
   void start_contact_(uint32_t now) {
-    // If it was given up, it may have been without power, so it gets the next command at once
+    // If it was given up, it may have been without power. Then its next command does not have to wait, unless something
+    // else failed since.
     if (this->failures_ == 0 && this->command_.empty())
       this->limit_.free_one(now);
     this->request_pending_();
@@ -527,7 +533,6 @@ class HomematicIP final : public Component {
   SLOT_LIST(Device, devices_, register_device, HOMEMATICIP_DEVICE_COUNT)
 
  protected:
-  enum class Step : uint8_t { STEP_SEND, STEP_BUSY, STEP_ACKNOWLEDGEMENT, STEP_ANSWER, STEP_ROUTER };
   /// A frame that is sent until the device acknowledges it, and then waits for its answer. A router acknowledges it for
   /// the device, and then needs the channel to pass on both.
   struct Exchange {
