@@ -1,0 +1,88 @@
+#pragma once
+
+#include "esphome/components/i2c/i2c.h"
+#include "esphome/components/motion/motion_component.h"
+#include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
+
+namespace esphome::bhi260ap {
+
+static constexpr uint8_t BHI260AP_REG_CHAN_CMD = 0x00;
+static constexpr uint8_t BHI260AP_REG_CHAN_FIFO_W = 0x01;   // Wakeup FIFO
+static constexpr uint8_t BHI260AP_REG_CHAN_FIFO_NW = 0x02;  // Non-wakeup FIFO
+static constexpr uint8_t BHI260AP_REG_HOST_INTERRUPT_CTRL = 0x07;
+static constexpr uint8_t BHI260AP_REG_RESET_REQ = 0x14;
+static constexpr uint8_t BHI260AP_REG_PRODUCT_ID = 0x1C;
+static constexpr uint8_t BHI260AP_REG_KERNEL_VERSION = 0x20;
+static constexpr uint8_t BHI260AP_REG_BOOT_STATUS = 0x25;
+static constexpr uint8_t BHI260AP_REG_ERROR_VALUE = 0x2E;
+
+static constexpr uint8_t BHI260AP_PRODUCT_ID = 0x89;
+
+static constexpr uint8_t BHI260AP_BOOT_INTERFACE_READY = 0x10;
+static constexpr uint8_t BHI260AP_BOOT_VERIFY_DONE = 0x20;
+static constexpr uint8_t BHI260AP_BOOT_VERIFY_ERROR = 0x40;
+
+static constexpr uint16_t BHI260AP_CMD_UPLOAD_TO_RAM = 0x0002;
+static constexpr uint16_t BHI260AP_CMD_BOOT_RAM = 0x0003;
+static constexpr uint16_t BHI260AP_CMD_CONFIG_SENSOR = 0x000D;
+static constexpr uint16_t BHI260AP_CMD_CHANGE_RANGE = 0x000E;
+
+// Virtual sensors, with the chip's bias correction
+static constexpr uint8_t BHI260AP_SENSOR_ACCEL = 4;
+static constexpr uint8_t BHI260AP_SENSOR_GYRO = 13;
+
+enum BHI260APState : uint8_t {
+  BHI260AP_STATE_RESETTING,
+  BHI260AP_STATE_UPLOADING,
+  BHI260AP_STATE_VERIFYING,
+  BHI260AP_STATE_BOOTING,
+  BHI260AP_STATE_RUNNING,
+};
+
+/// Size of the FIFO event with this ID, including the ID byte, or 0 if it is not known.
+uint8_t event_size(uint8_t id);
+
+class BHI260APComponent : public motion::MotionComponent, public i2c::I2CDevice {
+ public:
+  void setup() override;
+  void loop() override;
+  void dump_config() override;
+
+  void set_accel_range(uint16_t range) { this->accel_range_ = range; }
+  void set_gyro_range(uint16_t range) { this->gyro_range_ = range; }
+  /// `data` is in PROGMEM.
+  void set_firmware(const uint8_t *data, size_t size) {
+    this->firmware_ = data;
+    this->firmware_size_ = size;
+  }
+
+ protected:
+  bool update_data(motion::MotionData &data) override;
+
+  void enter_state_(BHI260APState state);
+  bool send_firmware_chunk_();
+  bool send_command_(uint16_t command, const uint8_t *payload, size_t size);
+  bool configure_sensor_(uint8_t sensor, uint16_t range, float rate);
+  /// Read everything in the FIFO at `reg`, keeping the latest sample of each sensor.
+  bool read_fifo_(uint8_t reg);
+  /// Handle the complete events in `data`; returns the bytes used, or `size` after an unknown event.
+  size_t parse_events_(const uint8_t *data, size_t size);
+
+  const uint8_t *firmware_{nullptr};
+  size_t firmware_size_{0};
+  size_t firmware_sent_{0};
+  uint32_t state_since_{0};
+  uint32_t last_poll_{0};
+  uint32_t last_sample_{0};
+  uint16_t accel_range_{4};
+  uint16_t gyro_range_{2000};
+  int16_t accel_[3]{};
+  int16_t gyro_[3]{};
+  BHI260APState state_{BHI260AP_STATE_RESETTING};
+  bool has_accel_{false};
+  bool has_gyro_{false};
+  HighFrequencyLoopRequester high_freq_;
+};
+
+}  // namespace esphome::bhi260ap
