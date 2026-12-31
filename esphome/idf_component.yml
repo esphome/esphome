@@ -67,6 +67,10 @@ dependencies:
     version: "3.2.3"
     rules:
       - if: "target in [esp32, esp32s2, esp32s3, esp32c3, esp32c5, esp32c6]"
+  nurpech/audiolib:
+    version: 0.5.0
+    rules:
+      - if: "target in [esp32s3, esp32p4]"
   zorxx/multipart-parser:
     version: 1.0.1
   espressif/lan867x:
