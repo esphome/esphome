@@ -22,6 +22,7 @@ from esphome.components.homematicip import (
     select,
     sensor,
     switch,
+    valve,
 )
 from esphome.components.tcp.packet_interface import TcpPacketInterface
 from esphome.config import Config
@@ -34,6 +35,7 @@ MODEL = "bosch-light-control"
 SHUTTER_MODEL = "bosch-shutter-control"
 PLUG = "bosch-smart-plug"
 THERMOSTAT = "bosch-thermostat-230v"
+VALVES = "hmip-falmot-c8"
 THERMOSTAT_SETTINGS = {"heating_type": "radiator", "valve_type": "normally_open"}
 CODE = "XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF"
 LINK = {"id": ID("link"), "max_packet_size": 61}
@@ -243,12 +245,14 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
 
 _RELAY = "needs a relay, but '{}' is a {}"
 _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
+_VALVES_NOT_RELAY = _RELAY.format(VALVES, "valve actuator")
+_SHUTTER = "needs a shutter, but '{}' is a {}"
 
 
 @pytest.mark.parametrize(
     ("platform", "entity", "model", "match"),
     [
-        (cover, {}, MODEL, f"needs a shutter, but '{MODEL}' is a relay"),
+        (cover, {}, MODEL, _SHUTTER.format(MODEL, "relay")),
         (
             switch,
             {"type": "relay"},
@@ -257,7 +261,24 @@ _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
         ),
         (light, {}, SHUTTER_MODEL, _RELAY.format(SHUTTER_MODEL, "shutter")),
         (climate, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
-        (number, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
+        (
+            number,
+            {"temperature_offset": {}},
+            SHUTTER_MODEL,
+            _THERMOSTAT.format(SHUTTER_MODEL, "shutter"),
+        ),
+        (
+            number,
+            {"running_time_down": {}},
+            THERMOSTAT,
+            _SHUTTER.format(THERMOSTAT, "thermostat"),
+        ),
+        (
+            number,
+            {"running_time_up": {}},
+            THERMOSTAT,
+            _SHUTTER.format(THERMOSTAT, "thermostat"),
+        ),
         (select, {}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
         (switch, {"type": "child_lock"}, MODEL, _THERMOSTAT.format(MODEL, "relay")),
         (switch, {"type": "child_lock"}, PLUG, _THERMOSTAT.format(PLUG, "relay")),
@@ -274,6 +295,13 @@ _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
             THERMOSTAT,
             _RELAY.format(THERMOSTAT, "thermostat"),
         ),
+        (light, {}, VALVES, _VALVES_NOT_RELAY),
+        (switch, {"type": "relay"}, VALVES, _VALVES_NOT_RELAY),
+        (sensor, {"power": {}}, VALVES, _VALVES_NOT_RELAY),
+        (sensor, {"energy": {}}, THERMOSTAT, _RELAY.format(THERMOSTAT, "thermostat")),
+        (cover, {}, VALVES, f"needs a shutter, but '{VALVES}' is a valve actuator"),
+        (climate, {}, VALVES, _THERMOSTAT.format(VALVES, "valve actuator")),
+        (valve, {}, MODEL, f"needs a valve actuator, but '{MODEL}' is a relay"),
     ],
 )
 def test_an_entity_needs_a_device_of_its_kind(
@@ -289,6 +317,21 @@ def test_an_entity_needs_a_device_of_its_kind(
             {**entity, "homematicip_device_id": ID("device")}
         )
     assert error.value.path == ["homematicip_device_id"]
+
+
+@pytest.mark.parametrize(
+    ("model", "entity"),
+    [(VALVES, {"signal_strength": {}}), (MODEL, {"signal_strength": {}, "power": {}})],
+)
+def test_every_device_has_a_signal_and_a_relay_also_a_meter(
+    set_full_config: SetFullConfig, model: str, entity: ConfigType
+) -> None:
+    device = ID("device", is_declaration=True, type=homematicip.Device)
+    set_full_config(
+        {"homematicip": {"devices": [{"id": device, "model": model}]}},
+        [(device, ["homematicip", "devices", 0, "id"])],
+    )
+    sensor.FINAL_VALIDATE_SCHEMA({**entity, "homematicip_device_id": ID("device")})
 
 
 @pytest.mark.parametrize(
@@ -426,7 +469,7 @@ def test_a_device_has_two_buttons(extra: ConfigType, match: str) -> None:
         )
 
 
-@pytest.mark.parametrize("model", [PLUG, THERMOSTAT])
+@pytest.mark.parametrize("model", [PLUG, THERMOSTAT, VALVES])
 def test_the_device_must_report_the_button(
     set_full_config: SetFullConfig, model: str
 ) -> None:
@@ -448,6 +491,44 @@ def test_a_button_is_linked_and_starts_its_event(test_main: str) -> None:
         r"trigger_button\(::\w+, 1, esphome__arg_channel, esphome__arg_is_long\);",
         test_main,
     )
+
+
+_VALVE = {"homematicip_device_id": "device", "name": "Valve", "channel": 1}
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"channel": 0}, "at least 1"),
+        ({"channel": 9}, "at most 8"),
+        ({"close_after": "599s"}, "at least 10min"),
+        ({"close_after": "86401s"}, "at most 24h"),
+    ],
+)
+def test_a_valve_option_beyond_the_limits_is_refused(
+    extra: ConfigType, match: str
+) -> None:
+    with pytest.raises(cv.Invalid, match=match):
+        valve.CONFIG_SCHEMA({**_VALVE, **extra})
+
+
+def test_a_valve_can_close_after_ten_minutes() -> None:
+    config = valve.CONFIG_SCHEMA({**_VALVE, "close_after": "10min"})
+    assert config["close_after"].total_milliseconds == 600000
+
+
+def test_the_valves_get_their_channels_and_times(test_main: str) -> None:
+    device = "homematicip_floor_heating"
+    first, second = (f"homematicip_homematicipvalve_id{end}" for end in ("", "_2"))
+    assert f"new({device}) homematicip::Device(0x16AF72, 592, 1)" in test_main
+    assert f"new({first}) homematicip::HomematicIPValve({device}, 1)" in test_main
+    assert f"new({second}) homematicip::HomematicIPValve({device}, 8)" in test_main
+    assert f"{second}->set_close_after(1800000);" in test_main
+    assert test_main.count("->set_close_after(") == 1
+    assert f"{first}->on_status(" in test_main
+    assert f"{second}->on_status(" in test_main
+    # Without it, the hub never sends their positions
+    assert "USE_HOMEMATICIP_LEVELS" in {define.name for define in CORE.defines}
 
 
 @pytest.mark.parametrize(
@@ -529,7 +610,7 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
     assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.
     created = re.findall(r"new\((\w+)\) homematicip::Setting\(", test_main)
-    assert len(created) == len(set(created)) == 6
+    assert len(created) == len(set(created)) == 8
     assert [name for name in created if "thermostat" in name][:2] == [heating, valve]
 
 
@@ -553,6 +634,39 @@ def test_the_setting_reaches_the_plug(test_main: str) -> None:
     assert [code for code in expected if code not in test_main] == []
 
 
+@pytest.mark.parametrize(
+    ("direction", "index", "entity"),
+    [("down", 157, "number_applynumber_id_2"), ("up", 159, "number_applynumber_id_3")],
+)
+def test_a_running_time_reaches_the_shutter(
+    test_main: str, direction: str, index: int, entity: str
+) -> None:
+    setting = f"homematicip_shutter_running_time_{direction}_setting"
+    expected = (
+        f"new({setting}) homematicip::Setting(homematicip_shutter, 3, 1, {index}, 2);",
+        f"{setting}->read_if_needed(esphome__arg_status)",
+        "number_range_2[] PROGMEM = {{1.0f, 300.0f, 0.1f}};",
+    )
+    assert [code for code in expected if code not in test_main] == []
+    # Each number must set and show its own time
+    assert re.search(
+        rf"{entity}__fn\([^)]*\) {{\s*::{setting}->set_running_time\(value\);",
+        test_main,
+    )
+    assert re.search(
+        rf"{setting}__value_fn\([^)]*\) {{\s*::{entity}->publish_state\("
+        r"homematicip::decode_running_time\(esphome__arg_value\)\);",
+        test_main,
+    )
+    # It would replace the one that the shutter measured
+    assert f"{setting}->set_initial(" not in test_main
+
+
+def test_a_number_entry_needs_a_number() -> None:
+    with pytest.raises(cv.Invalid, match="at least one of"):
+        number.CONFIG_SCHEMA({"homematicip_device_id": "device"})
+
+
 def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:
     channel = "(homematicip_light->state_channel() + 4)"
     assert f"homematicip_light->add_status_channel({channel});" in test_main
@@ -565,3 +679,12 @@ def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:
         in test_main
     )
     assert "homematicip_light->set_contact_publisher(" in test_main
+
+
+def test_a_device_that_does_not_reply_is_not_connected(test_main: str) -> None:
+    """The hub says whether the device replied, apart from the signal strength."""
+    assert "homematicip_other_light->set_contact_publisher(" in test_main
+    assert (
+        "binary_sensor_binarysensor_id->publish_state(esphome__arg_connected);"
+        in test_main
+    )
