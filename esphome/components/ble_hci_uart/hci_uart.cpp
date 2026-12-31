@@ -111,8 +111,9 @@ void HCIUART::receive_() {
     while (!this->stop_requested_ && (n = uart_read_bytes(this->port_, chunk, sizeof(chunk), 0)) > 0) {
       for (int i = 0; i < n; i++) {
         const size_t len = this->parser_.feed(chunk[i]);
-        if (len != 0 && this->host_ != nullptr)
-          this->host_->notify_host_recv(this->parser_.data(), len);
+        const esp_bluedroid_hci_driver_callbacks_t *host = this->host_;
+        if (len != 0 && host != nullptr)
+          host->notify_host_recv(this->parser_.data(), len);
       }
     }
     if (this->stop_requested_)

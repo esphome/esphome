@@ -47,7 +47,8 @@ class HCIUART final : public Component {
   void receive_();
 
   H4Parser parser_;
-  const esp_bluedroid_hci_driver_callbacks_t *host_{nullptr};
+  // Set by Bluedroid while the receive task runs
+  std::atomic<const esp_bluedroid_hci_driver_callbacks_t *> host_{nullptr};
   uart::IDFUARTComponent *uart_{nullptr};
   uart_port_t port_{UART_NUM_MAX};
   int rts_pin_{-1};
