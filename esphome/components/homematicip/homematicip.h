@@ -384,6 +384,8 @@ class HomematicIP final : public Component {
 #endif
   /// The sends count toward the limit of the device, and a failed exchange counts as all that it may send.
   void fail_exchange_(uint32_t now, uint8_t lost_sends);
+  /// Drops what the device was to get, and reports it as gone or as not obeying.
+  void give_up_exchange_(uint32_t now);
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);

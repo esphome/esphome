@@ -7,8 +7,33 @@
 
 #include "esphome/components/homematicip/cover/homematicip_cover.h"
 #include "esphome/components/homematicip/switch/homematicip_switch.h"
+#include "esphome/components/logger/logger.h"
 
 namespace esphome::homematicip::testing {
+
+static int lost_contacts;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool has_contact;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+static void count_lost_contact(bool connected, float /*rssi*/) {
+  lost_contacts += !connected;
+  has_contact = connected;
+}
+
+// What the hub logged meanwhile. The test logger only prints while it has a baud rate.
+static std::string logged(const std::function<void()> &run) {
+  const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+  logger::global_logger->set_baud_rate(115200);
+  ::testing::internal::CaptureStdout();
+  run();
+  std::string log = ::testing::internal::GetCapturedStdout();
+  logger::global_logger->set_baud_rate(baud_rate);
+  return log;
+}
+
+static bool reports_failure(const std::string &log) {
+  return log.find("no reply, or the channel was busy") != std::string::npos ||
+         log.find("it did not carry out a request") != std::string::npos;
+}
 
 struct FakeShutter : public FakeDevice {
   explicit FakeShutter(Radio &radio) : FakeDevice(radio, 354) {}
@@ -229,6 +254,25 @@ TEST_F(CoverTest, AStopDoesNotCollide) {
   EXPECT_LE(late, 2);  // Of 150, as the computer can be busy for a moment
   std::ranges::sort(times);
   EXPECT_LT(times[times.size() * 95 / 100], 400u);
+}
+
+// Its stop replaces the move, so the lost frame of the move says nothing about the shutter
+TEST_F(CoverTest, AStopThatInterruptsItsOwnMoveIsNoFailure) {
+  this->pair_(this->shutter_);
+  this->device_->set_contact_publisher(count_lost_contact);
+  for (uint32_t pause = 1; pause < 150; pause += 10) {
+    this->open_(this->shutter_);
+    lost_contacts = 0;
+    this->radio_.lose_from_access_point = 1;
+    this->move_(0);
+    const std::string log = logged([this, pause] {
+      this->run_(pause);
+      this->stop_and_wait_();
+      this->run_(5000);
+    });
+    EXPECT_FALSE(reports_failure(log)) << pause << log;
+    EXPECT_EQ(lost_contacts, 0) << pause;
+  }
 }
 
 TEST_F(CoverTest, ALostMoveIsNotSentAgainAfterAStop) {
@@ -1107,6 +1151,29 @@ TEST_F(TwoCoversTest, StopsAllTheTimeDoNotHoldUpTheOtherShutter) {
   }
 }
 
+// Its move only waits, as one lost frame is far from the limit
+TEST_F(TwoCoversTest, AStopForAnotherShutterIsNoFailure) {
+  this->pair_second_(this->shutter_2_);
+  this->device_2_->set_contact_publisher(count_lost_contact);
+  for (uint32_t pause = 1; pause < 150; pause += 10) {
+    this->open_(this->shutter_);
+    this->open_(this->shutter_2_);
+    this->move_(0);
+    this->run_(3000);
+    lost_contacts = 0;
+    this->radio_.lose_from_access_point = 1;
+    this->cover_2_->make_call().set_position(0).perform();
+    const std::string log = logged([this, pause] {
+      this->run_(pause);
+      this->stop_and_wait_();
+      this->run_(5000);
+    });
+    EXPECT_FALSE(reports_failure(log)) << pause << log;
+    EXPECT_EQ(lost_contacts, 0) << pause;
+    EXPECT_EQ(this->shutter_2_.target, 0) << pause;
+  }
+}
+
 TEST_F(TwoCoversTest, OneThatIgnoresAStopDoesNotHoldUpTheOther) {
   this->pair_second_(this->shutter_2_);
   this->move_(0);
@@ -1333,6 +1400,27 @@ TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotKeepTheCommandOfADeviceThatDoesNotA
   this->run_(15000);
   EXPECT_LE(commands, 8);
   EXPECT_EQ(this->lamp_.commands, commands);
+}
+
+// It is given up through the interrupted frames, and the hub asks for its status as soon as it hears it again
+TEST_F(CoverAndLampTest, ALampThatIsGivenUpThroughStopsIsFoundWhenItIsBack) {
+  this->pair_second_(this->lamp_);
+  this->lamp_device_->set_contact_publisher(count_lost_contact);
+  this->open_(this->shutter_);
+  lost_contacts = 0;
+  this->lamp_.paired = false;
+  this->relay_->turn_on();
+  for (int i = 0; i < 300; i++) {
+    this->stop_();
+    this->run_(100);
+  }
+  this->run_(5000);
+  ASSERT_GE(lost_contacts, 1);
+  ASSERT_FALSE(has_contact);
+  this->lamp_.paired = true;
+  this->lamp_.look_for_routers(NETWORK_KEY);
+  this->run_(2000);
+  EXPECT_TRUE(has_contact);
 }
 
 // Each interrupted attempt counts only as the frames that it sent

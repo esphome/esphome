@@ -813,6 +813,11 @@ void HomematicIP::fail_exchange_(uint32_t now, uint8_t lost_sends) {
     this->release_exchange_(repeat);
     return;
   }
+  this->give_up_exchange_(now);
+}
+
+void HomematicIP::give_up_exchange_(uint32_t now) {
+  Device &device = *this->exchange_.device;
   // Contact starts again when the device sends something, or with the next command. The rest is dropped.
   this->exchange_.device = nullptr;
   if (this->exchange_.task == Task::TASK_STATUS)
@@ -913,18 +918,24 @@ void HomematicIP::interrupt_exchange_(uint32_t now) {
       (exchange.step == Step::STEP_ACKNOWLEDGEMENT && !reached(now, exchange.at)) || !this->has_stop_(now))
     return;
   Device &device = *exchange.device;
-  if (expects_answer(exchange.task) && !device.is_requested_(Task::TASK_COMMAND)) {  // Else a newer one replaces it
+  const bool is_replaced = device.is_requested_(Task::TASK_COMMAND);  // By a newer command, such as this stop
+  if (expects_answer(exchange.task) && !is_replaced) {
     // The answer may still come, and a command must not run twice
     device.is_interrupted_ = true;
     device.retry_.mark(now);
   }
+  device.restart_setting_();
   // Frames without an acknowledgement count, or stops all the time would keep the command of a device that is gone.
-  // A missing answer counts as one, so that a device that never answers cannot keep it either.
-  if (exchange.sends > 0) {
-    this->fail_exchange_(now, exchange.step == Step::STEP_ANSWER ? 1 : exchange.sends);
-  } else {
-    this->release_exchange_(true).restart_setting_();
+  // A missing answer counts as one, so that a device that never answers cannot keep it either. Only reaching the limit
+  // is a failure.
+  if (!is_replaced)
+    device.failures_ += exchange.step == Step::STEP_ANSWER ? 1 : exchange.sends;
+  if (is_replaced || device.failures_ < MAX_FAILURES * MAX_SENDS) {
+    this->release_exchange_(true);
+    return;
   }
+  device.verified_ = false;  // As after its last send, it may have forgotten the counter
+  this->give_up_exchange_(now);
 }
 
 void HomematicIP::continue_exchange_(uint32_t now) {
