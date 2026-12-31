@@ -1,7 +1,9 @@
 #pragma once
 
-#ifdef USE_RP2
+#if defined(USE_RP2) || defined(USE_HOST)
+#include "fixed_palette.h"
 #include <cstdint>
+#include <type_traits>
 
 namespace esphome::mipi_rgb::adaptive {
 
@@ -54,5 +56,31 @@ constexpr Mix match(const uint32_t *palette, uint16_t key) {
   return {first, second, static_cast<uint8_t>((16 * projection + length / 2) / length)};
 }
 
+// One cache per immutable palette. Hash the 16-bit colour into 512 slots.
+// A zero tag means empty. Cache the mix, never the position-dependent pixel.
+template<bool DITHER> class IndexCache {
+ public:
+  uint8_t index(const uint32_t *palette, uint32_t key, int x, int y) {
+    auto &entry = this->entries_[(key * 2654435761u) >> 23];
+    if constexpr (DITHER) {
+      if (entry.tag != key + 1)
+        entry = {key + 1, match(palette, key)};
+      const auto &mix = entry.mix;
+      return fixed::BAYER[y & 3][x & 3] < mix.coverage ? mix.second : mix.first;
+    } else {
+      if ((entry >> 8) != key + 1)
+        entry = ((key + 1) << 8) | nearest(palette, RGB::unpack(key));
+      return static_cast<uint8_t>(entry);
+    }
+  }
+
+ protected:
+  struct Entry {
+    uint32_t tag;
+    Mix mix;
+  };
+  std::conditional_t<DITHER, Entry, uint32_t> entries_[512]{};
+};
+
 }  // namespace esphome::mipi_rgb::adaptive
-#endif  // USE_RP2
+#endif  // USE_RP2 || USE_HOST

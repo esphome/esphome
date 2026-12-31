@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef USE_RP2
+#if defined(USE_RP2) || defined(USE_HOST)
 #include <cstdint>
 
 namespace esphome::mipi_rgb::fixed {
@@ -43,10 +43,11 @@ struct Tables {
         this->green[t][v] = level(v, GREEN, threshold);
     }
     for (unsigned v = 0; v < 64; v++) {
-      // Prefer matching red and blue as they have half the green resolution.
+      // All channels must agree at five bits. Otherwise a missing near-black
+      // shade can match saturated green, which also has zero red and blue.
       for (unsigned i = 0; i < 256; i++) {
         const unsigned c = colour(i);
-        if ((c >> 11) == (v >> 1) && (c & 31) == (v >> 1)) {
+        if ((c >> 11) == (v >> 1) && ((c >> 6) & 31) == (v >> 1) && (c & 31) == (v >> 1)) {
           this->grey[v] = i;
           if (((c >> 5) & 63) == v)
             break;
@@ -70,4 +71,4 @@ template<bool DITHER> constexpr uint8_t index(uint16_t key, unsigned x, unsigned
 }
 
 }  // namespace esphome::mipi_rgb::fixed
-#endif  // USE_RP2
+#endif  // USE_RP2 || USE_HOST

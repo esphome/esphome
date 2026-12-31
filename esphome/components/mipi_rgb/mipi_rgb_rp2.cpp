@@ -16,11 +16,12 @@ namespace esphome::mipi_rgb {
 namespace {
 constexpr int WIDTH = 480;
 constexpr int HEIGHT = 480;
+constexpr uint32_t MAX_WAIT_US = 26000;  // Just over one 40.6 Hz Presto frame.
 constexpr uint TIMING_BITS = 13;
 constexpr uint TIMING_WORDS = (1u << TIMING_BITS) / sizeof(uint32_t);
 
-// One display owns PIO1's line synchronisation flags. Only the CPU touches
-// PSRAM. DMA scans this SRAM image continuously, even during flash writes.
+// PIO1 flag 4 synchronises each line and flag 1 records the first completed frame.
+// Only the CPU touches PSRAM. DMA reads SRAM continuously, even during flash writes.
 alignas(4) uint8_t scan_buffer[WIDTH * HEIGHT];
 alignas(1u << TIMING_BITS) uint32_t timings[TIMING_WORDS];
 alignas(1024) uint32_t palette[256];
@@ -36,26 +37,8 @@ inline uint8_t indexed_colour(uint32_t key, int x, int y) {
 #ifndef USE_MIPI_RGB_LVGL_PALETTE
   return fixed::index<DITHER>(key, x, y);
 #else
-  const unsigned slot = (key * 2654435761u) >> 23;
-#ifdef USE_MIPI_RGB_BAYER
-  // Cache the pair, never the position-dependent output pixel.
-  struct Entry {
-    uint32_t tag;
-    adaptive::Mix mix;
-  };
-  static Entry cache[512];
-  auto &entry = cache[slot];
-  if (entry.tag != key + 1)
-    entry = {key + 1, adaptive::match(palette, key)};
-  const auto &mix = entry.mix;
-  return fixed::BAYER[y & 3][x & 3] < mix.coverage ? mix.second : mix.first;
-#else
-  static uint32_t cache[512];
-  auto &entry = cache[slot];
-  if ((entry >> 8) != key + 1)
-    entry = ((key + 1) << 8) | adaptive::nearest(palette, adaptive::RGB::unpack(key));
-  return static_cast<uint8_t>(entry);
-#endif
+  static adaptive::IndexCache<DITHER> cache;
+  return cache.index(palette, key, x, y);
 #endif
 }
 
@@ -239,15 +222,21 @@ void MipiRgb::flush_dirty_() {
     const uint line_clocks = WIDTH + this->hsync_front_porch_ + this->hsync_pulse_width_ + this->hsync_back_porch_;
     const uint line_us = line_clocks * 1000000ULL / this->pclk_frequency_;
     const int margin = ((this->dirty_end_ - this->dirty_top_) * 35 + 500 + line_us - 1) / line_us;
-    const uint32_t start = time_us_32();
-    // Limit blocking to one Presto frame even on slower panels.
-    while (time_us_32() - start < 26000) {
-      const int row =
-          static_cast<int>((scanout.row_cursor() - reinterpret_cast<uintptr_t>(rows)) / sizeof(rows[0])) - 1;
-      if (row == HEIGHT || (row >= 0 && row + margin < this->dirty_top_) ||
-          (row >= this->dirty_end_ + 3 && HEIGHT - row + this->dirty_top_ > margin))
-        break;
+    const int row = static_cast<int>((scanout.row_cursor() - reinterpret_cast<uintptr_t>(rows)) / sizeof(rows[0])) - 1;
+    // Allow three rows for DMA prefetch. At the end of the row list we are in blanking.
+    const bool safe = row == HEIGHT || (row >= 0 && row + margin < this->dirty_top_) ||
+                      (row >= this->dirty_end_ + 3 && HEIGHT - row + this->dirty_top_ > margin);
+    if (!safe && this->deferred_at_ == 0) {
+      this->deferred_at_ = time_us_32();
+      // A normal 16 ms loop can miss blanking. Let other components run between checks.
+      this->scan_wait_.start();
     }
+    if (!safe && time_us_32() - this->deferred_at_ < MAX_WAIT_US) {
+      return;  // Defer without marking the display idle or losing dirty rows.
+    }
+    // Fall back to copying after the deadline so a missed window cannot starve LVGL.
+    this->scan_wait_.stop();
+    this->deferred_at_ = 0;
   }
   const int offset = this->dirty_top_ * WIDTH;
   memcpy(scan_buffer + offset, this->staging_ + offset, (this->dirty_end_ - this->dirty_top_) * WIDTH);
@@ -327,6 +316,9 @@ void MipiRgb::common_setup_() {
   const uint ticks = (uint64_t(clock_get_hz(clk_sys)) * 64 + this->pclk_frequency_ / 2) / this->pclk_frequency_;
 #ifdef RP2350_PSRAM_CS
   this->staging_ = static_cast<uint8_t *>(pmalloc(sizeof(scan_buffer)));
+#else
+  this->mark_failed(LOG_STR("RP2350 board lacks PSRAM support"));
+  return;
 #endif
   if (this->staging_ == nullptr) {
     this->mark_failed(LOG_STR("Cannot allocate 225 KiB PSRAM for indexed display"));
@@ -383,18 +375,26 @@ void MipiRgb::common_setup_() {
   scanout.start();
   const uint line_clocks = WIDTH + this->hsync_front_porch_ + this->hsync_pulse_width_ + this->hsync_back_porch_;
   const uint32_t frame_ms = 1 + uint64_t(line_clocks) * frame_lines * 1000 / this->pclk_frequency_;
-  this->set_timeout(2 * frame_ms, [this]() {
+  this->set_timeout("frame_sync", 2 * frame_ms, [this]() {
     if (pio_interrupt_get(pio1, 1))
       return;
-    scanout.release();
-    for (auto *pin : this->data_pins_)
-      gpio_init(pin->get_pin());
-    for (auto *pin : {this->hsync_pin_, this->vsync_pin_, this->de_pin_, this->pclk_pin_})
-      gpio_init(pin->get_pin());
-    free(this->staging_);  // NOLINT(cppcoreguidelines-no-malloc): Arduino-Pico pmalloc uses free.
-    this->staging_ = nullptr;
+    this->on_shutdown();
     this->mark_failed(LOG_STR("No RGB frame sync"));
   });
+}
+
+void MipiRgb::on_shutdown() {
+  if (this->staging_ == nullptr)
+    return;
+  this->cancel_timeout("frame_sync");
+  this->scan_wait_.stop();
+  scanout.release();
+  for (auto *pin : this->data_pins_)
+    gpio_init(pin->get_pin());
+  for (auto *pin : {this->hsync_pin_, this->vsync_pin_, this->de_pin_, this->pclk_pin_})
+    gpio_init(pin->get_pin());
+  free(this->staging_);  // NOLINT(cppcoreguidelines-no-malloc): Arduino-Pico pmalloc uses free.
+  this->staging_ = nullptr;
 }
 
 }  // namespace esphome::mipi_rgb
