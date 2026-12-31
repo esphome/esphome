@@ -66,10 +66,31 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 
   // A movement that waits for its start: a rollback or a change of direction
   static constexpr uint32_t START_TIMEOUT_ID = 0;
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  static constexpr uint32_t EARLY_STOP_TIMEOUT_ID = 1;
+#endif
+
+  /// Marks the commands that come from an action or a state callback of this cover, which may send its position back
+  class CallbackGuard {
+   public:
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+    explicit CallbackGuard(CurrentBasedCover &cover) : cover_(cover), outer_(cover.in_callback_) {
+      cover.in_callback_ = true;
+    }
+    ~CallbackGuard() { this->cover_.in_callback_ = this->outer_; }
+
+   protected:
+    CurrentBasedCover &cover_;
+    bool outer_;
+#else
+    explicit CallbackGuard(CurrentBasedCover & /*cover*/) {}
+#endif
+  };
 
   void control(const cover::CoverCall &call) override;
   void stop_prev_action_();
 
+  bool is_at_position_(float pos) const;
   bool is_at_target_() const;
   bool is_opening_() const;
   bool is_opening_blocked_() const;
@@ -77,6 +98,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   bool is_closing_blocked_() const;
   bool is_initial_delay_finished_() const;
 
+  void publish_(bool save = true);
   void direction_idle_(float new_position = FLT_MAX);
   void schedule_rollback_();
   void start_direction_(cover::CoverOperation dir);
@@ -91,6 +113,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 #endif
   }
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  void schedule_early_stop_();
   /// The open end in units of the position, where COVER_OPEN is the early stop
   float open_end_() const {
     if (this->open_end_margin_ == 0)
@@ -100,8 +123,10 @@ class CurrentBasedCover final : public cover::Cover, public Component {
 #endif
   void notify_malfunction_() {
 #ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
-    if (this->on_malfunction_ != nullptr)
+    if (this->on_malfunction_ != nullptr) {
+      CallbackGuard guard(*this);
       this->on_malfunction_();
+    }
 #endif
   }
 
@@ -116,6 +141,8 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   float past_open_{0.0f};       // way past the early stop, in units of the position; only above 0 at COVER_OPEN
   uint8_t max_early_stops_{0};  // between two runs to the open end
   uint8_t early_stops_{0};      // since the last such run; at the maximum, the next opening is one
+  bool opened_{false};          // the last movement was an opening that was not stopped before its end
+  bool in_callback_{false};     // see CallbackGuard
 #endif
 
   TriggerTarget<> close_action_;

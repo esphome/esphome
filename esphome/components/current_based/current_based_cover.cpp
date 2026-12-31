@@ -41,7 +41,7 @@ void CurrentBasedCover::control(const CoverCall &call) {
   if (call.get_toggle().has_value()) {
     if (this->current_operation != COVER_OPERATION_IDLE) {
       this->start_direction_(COVER_OPERATION_IDLE);
-      this->publish_state();
+      this->publish_();
     } else if (!was_waiting) {  // otherwise the toggle has stopped the movement that waited
       if (this->position == COVER_CLOSED || this->last_operation_ == COVER_OPERATION_CLOSING) {
         this->target_position_ = COVER_OPEN;
@@ -55,21 +55,8 @@ void CurrentBasedCover::control(const CoverCall &call) {
   auto opt_pos = call.get_position();
   if (opt_pos.has_value()) {
     auto pos = *opt_pos;
-    if (fabsf(this->position - pos) < 0.01f) {
+    if (this->is_at_position_(pos)) {
       // already at target
-#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-      // Between the open end and the early stop the cover is still shown as open, which must not hide a command
-      if (this->open_end_margin_ != 0) {
-        if (this->current_operation == COVER_OPERATION_CLOSING && pos != COVER_CLOSED) {
-          this->direction_idle_();
-        } else if (this->current_operation == COVER_OPERATION_IDLE && pos == COVER_OPEN &&
-                   this->last_operation_ == COVER_OPERATION_CLOSING) {
-          // Closing was stopped near the open end, maybe by an obstacle: go back
-          this->target_position_ = COVER_OPEN;
-          this->start_direction_(COVER_OPERATION_OPENING);
-        }
-      }
-#endif
     } else {
       auto op = pos < this->position ? COVER_OPERATION_CLOSING : COVER_OPERATION_OPENING;
       this->target_position_ = pos;
@@ -80,6 +67,7 @@ void CurrentBasedCover::control(const CoverCall &call) {
 void CurrentBasedCover::setup() {
   auto restore = this->restore_state_();
   if (restore.has_value()) {
+    CallbackGuard guard(*this);
     restore->apply(this);
   } else {
     this->position = 0.5f;
@@ -134,6 +122,7 @@ void CurrentBasedCover::loop() {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
     if (this->stops_early_()) {
       this->early_stops_++;
+      this->opened_ = true;
       ESP_LOGD(TAG, "'%s' - Stopping before the open end.", LOG_STR_ARG(this->get_log_name()));
     }
 #endif
@@ -142,12 +131,21 @@ void CurrentBasedCover::loop() {
 
   // Send current position every second
   if (this->current_operation != COVER_OPERATION_IDLE && now - this->last_publish_time_ > 1000) {
-    this->publish_state(false);
+    this->publish_(false);
     this->last_publish_time_ = now;
   }
 }
 
+void CurrentBasedCover::publish_(bool save) {
+  CallbackGuard guard(*this);
+  this->publish_state(save);
+}
+
 void CurrentBasedCover::direction_idle_(float new_position) {
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  if (new_position == COVER_OPEN)
+    this->opened_ = true;
+#endif
   this->start_direction_(COVER_OPERATION_IDLE);
   if (new_position != FLT_MAX) {
     this->position = new_position;
@@ -159,7 +157,7 @@ void CurrentBasedCover::direction_idle_(float new_position) {
     }
 #endif
   }
-  this->publish_state();
+  this->publish_();
 }
 
 void CurrentBasedCover::schedule_rollback_() {
@@ -243,6 +241,21 @@ bool CurrentBasedCover::is_initial_delay_finished_() const {
   return time_since(this->start_dir_time_) > this->start_sensing_delay_;
 }
 
+bool CurrentBasedCover::is_at_position_(float pos) const {
+  float position = this->position;
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  if (this->open_end_margin_ != 0) {
+    if (pos != COVER_OPEN) {
+      position += this->past_open_;
+    } else if (!this->opened_ && !this->in_callback_) {
+      // The cover is shown as open from the early stop on, also if the opening was stopped or closing has started
+      return false;
+    }
+  }
+#endif
+  return fabsf(position - pos) < 0.01f;
+}
+
 bool CurrentBasedCover::is_at_target_() const {
   switch (this->current_operation) {
     case COVER_OPERATION_OPENING:
@@ -264,9 +277,28 @@ bool CurrentBasedCover::is_at_target_() const {
       return true;
   }
 }
-void CurrentBasedCover::start_direction_(CoverOperation dir) {
-  if (dir == this->current_operation)
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+void CurrentBasedCover::schedule_early_stop_() {
+  if (this->current_operation != COVER_OPERATION_OPENING || !this->stops_early_())
     return;
+  // The loop may run too seldom (loop_interval) to stop within the margin. 2 ms more, because the position is rounded;
+  // if it is still just below the target then, the next timeout follows at once.
+  const uint32_t left = (COVER_OPEN - this->position) * (this->open_duration_ - this->open_end_margin_) + 2;
+  const uint32_t passed = millis() - this->last_recompute_time_;
+  this->set_timeout(EARLY_STOP_TIMEOUT_ID, left - std::min(left, passed), [this]() {
+    this->loop();
+    this->schedule_early_stop_();
+  });
+}
+#endif
+
+void CurrentBasedCover::start_direction_(CoverOperation dir) {
+  if (dir == this->current_operation) {
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+    this->schedule_early_stop_();  // the target may be new
+#endif
+    return;
+  }
 
   if (dir != COVER_OPERATION_IDLE && this->current_operation != COVER_OPERATION_IDLE) {
     // Change of direction: stop first, so both directions are never driven at once
@@ -276,7 +308,7 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
       // A command from the stop action, also a stop, replaces this movement
       ESP_LOGD(TAG, "'%s' - Change of direction replaced by a command from the stop action",
                LOG_STR_ARG(this->get_log_name()));
-      this->publish_state();
+      this->publish_();
       return;
     }
   }
@@ -288,7 +320,7 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     if (stopped_for < this->direction_change_wait_time_) {
       this->set_timeout(START_TIMEOUT_ID, this->direction_change_wait_time_ - stopped_for,
                         [this, dir]() { this->start_direction_(dir); });
-      this->publish_state();  // a command may replace the waiting start, so show the standstill now
+      this->publish_();  // a command may replace the waiting start, so show the standstill now
       return;
     }
   }
@@ -317,19 +349,29 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
   }
 
   this->current_operation = dir;
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  if (dir != COVER_OPERATION_IDLE)
+    this->opened_ = false;
+#endif
 
   this->stop_prev_action_();
   // Before the trigger: a command from the action starts a newer movement, which must own the action and timing
   this->prev_command_action_ = action;
   this->start_dir_time_ = this->last_recompute_time_ = millis();
-  action.trigger();
+  {
+    CallbackGuard guard(*this);
+    action.trigger();
+  }
   // The movement starts when the action is done, unless a command from the action has started another one
   if (this->current_operation == dir) {
     this->start_dir_time_ = this->last_recompute_time_ = millis();
     if (dir != COVER_OPERATION_IDLE) {
       // Not only with the next periodic update: a short movement could end before it
       this->last_publish_time_ = App.get_loop_component_start_time();
-      this->publish_state(false);
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+      this->schedule_early_stop_();
+#endif
+      this->publish_(false);
     }
   }
 }

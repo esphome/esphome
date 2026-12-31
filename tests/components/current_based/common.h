@@ -95,6 +95,11 @@ class CoverClockAccess {
   static bool cancel_start(CurrentBasedCover &cover) {
     return cover.cancel_timeout(CurrentBasedCover::START_TIMEOUT_ID);
   }
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  static void cancel_early_stop(CurrentBasedCover &cover) {
+    cover.cancel_timeout(CurrentBasedCover::EARLY_STOP_TIMEOUT_ID);
+  }
+#endif
 };
 
 class CurrentBasedCoverRunTest : public ::testing::Test {

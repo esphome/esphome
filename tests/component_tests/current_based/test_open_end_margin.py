@@ -28,7 +28,7 @@ def _config(options: ConfigType) -> ConfigType:
     "options",
     [
         {},
-        {"open_end_margin": "1ms"},
+        {"open_end_margin": "10ms"},
         {"open_end_margin": "5s", "reference_run_every": 2},
         {"open_end_margin": "300ms", "reference_run_every": 255},
     ],
@@ -41,7 +41,7 @@ def test_accepts(options: ConfigType) -> None:
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        ({"open_end_margin": "0ms"}, "at least"),
+        ({"open_end_margin": "9ms"}, "at least"),
         ({"open_end_margin": "5001ms"}, "at most half of open_duration"),
         ({"reference_run_every": 5}, "requires open_end_margin"),
         ({"open_end_margin": "300ms", "reference_run_every": 1}, "at least 2"),

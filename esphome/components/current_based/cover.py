@@ -66,8 +66,9 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Required(CONF_OPEN_ACTION): automation.validate_automation(single=True),
             cv.Required(CONF_OPEN_DURATION): cv.positive_time_period_milliseconds,
+            # Shorter than the scheduler and a relay need to switch off, the margin would have no effect
             cv.Optional(CONF_OPEN_END_MARGIN): cv.time_period_range(
-                cv.positive_time_period_milliseconds, min="1ms"
+                cv.positive_time_period_milliseconds, min="10ms"
             ),
             cv.Optional(CONF_REFERENCE_RUN_EVERY): cv.int_range(min=2, max=255),
             cv.Required(CONF_CLOSE_SENSOR): cv.use_id(sensor.Sensor),
