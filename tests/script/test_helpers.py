@@ -2074,6 +2074,7 @@ def cpp_unit_test_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "audio_http",
         "loopback",
         "ring_buffer",
+        "rtttl",
         "speaker",
         "speaker_source",
     ):
@@ -2108,7 +2109,7 @@ def cpp_unit_test_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (["tests/components/time/test.esp32-idf.yaml"], []),
         (
             ["tests/components/speaker_source/__sdk/freertos/event_groups.h"],
-            ["audio_http", "loopback", "ring_buffer", "speaker", "speaker_source"],
+            ["audio_http", "loopback", "ring_buffer", "rtttl", "speaker", "speaker_source"],
         ),
         (
             ["esphome/components/time/__init__.py", "tests/components/api/api.cpp"],

@@ -1572,11 +1572,13 @@ def base_python_changed(files: list[str]) -> bool:
 
 
 # Shared C++ unit test SDK directories and the component test suites that consume them.
+# Test suites whose manifest override depends on speaker also belong in this list.
 CPP_UNIT_TEST_SHARED_SDK_CONSUMERS = {
     "tests/components/speaker_source/__sdk/": (
         "audio_http",
         "loopback",
         "ring_buffer",
+        "rtttl",
         "speaker",
         "speaker_source",
     ),
