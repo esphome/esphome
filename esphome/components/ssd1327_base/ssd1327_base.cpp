@@ -1,10 +1,14 @@
 #include "ssd1327_base.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::ssd1327_base {
 
 ESPHOME_LOG_TAG(TAG, "ssd1327");
+
+// Indexed by SSD1327Model
+PROGMEM_STRING_TABLE(ModelStrings, "SSD1327 128x128", "Unknown");
 
 static const uint8_t SSD1327_MAX_CONTRAST = 127;
 static const uint8_t SSD1327_COLORMASK = 0x0f;
@@ -161,13 +165,6 @@ void SSD1327::fill(Color color) {
     this->buffer_[i] = fill;
 }
 void SSD1327::init_reset_() { pulse_reset(this->reset_pin_, {.high_before_ms = 1, .low_ms = 10}); }
-const char *SSD1327::model_str_() {
-  switch (this->model_) {
-    case SSD1327_MODEL_128_128:
-      return "SSD1327 128x128";
-    default:
-      return "Unknown";
-  }
-}
+const LogString *SSD1327::model_str_() { return ModelStrings::get_log_str(this->model_); }
 
 }  // namespace esphome::ssd1327_base

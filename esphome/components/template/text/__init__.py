@@ -17,6 +17,8 @@ from esphome.core import ID
 
 from .. import template_ns
 
+# The root package holds the shared set_action.h header.
+AUTO_LOAD = ["template"]
 TemplateText = template_ns.class_("TemplateText", text.Text, cg.PollingComponent)
 
 TextSaverBase = template_ns.class_("TemplateTextSaverBase")
@@ -97,7 +99,11 @@ async def to_code(config):
             saver = cg.Pvariable(saver_id, saver_type.new())
             cg.add(var.set_value_saver(saver))
 
-    if CONF_SET_ACTION in config:
-        await automation.build_automation(
-            var.get_set_trigger(), [(cg.std_string, "x")], config[CONF_SET_ACTION]
+    if (set_action := config.get(CONF_SET_ACTION)) is not None:
+        cg.add_define("USE_TEMPLATE_TEXT_SET_ACTION")
+        args = [(cg.std_string, "x")]
+        cg.add(
+            var.set_set_action(
+                await automation.build_trigger_callback(args, set_action, args)
+            )
         )

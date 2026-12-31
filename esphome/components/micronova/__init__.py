@@ -4,7 +4,7 @@ from esphome import pins
 import esphome.codegen as cg
 from esphome.components import uart
 import esphome.config_validation as cv
-from esphome.core import CORE, coroutine_with_priority
+from esphome.core import CORE, core_data_accessor, coroutine_with_priority
 from esphome.coroutine import CoroPriority
 from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
@@ -24,10 +24,7 @@ class MicronovaData:
     has_writer: bool = False
 
 
-def _get_data() -> MicronovaData:
-    if DOMAIN not in CORE.data:
-        CORE.data[DOMAIN] = MicronovaData()
-    return CORE.data[DOMAIN]
+_get_data = core_data_accessor(DOMAIN, MicronovaData)
 
 
 CONF_MICRONOVA_ID = "micronova_id"
@@ -53,9 +50,7 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=1200,
     require_rx=True,
     require_tx=True,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=2,
+    framing=uart.Framing.F_8N2,
 )
 
 

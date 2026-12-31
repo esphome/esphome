@@ -37,11 +37,8 @@ CONFIG_SCHEMA = cv.All(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_DS3231_ID])
-    binary_sensors = binary_sensor.sub_binary_sensors(config)
-    await binary_sensors(CONF_ALARM_1, hub.set_alarm_1_binary_sensor)
-    await binary_sensors(CONF_ALARM_2, hub.set_alarm_2_binary_sensor)
-    await binary_sensors(
-        CONF_OSCILLATOR_STOPPED, hub.set_oscillator_stopped_binary_sensor
+    await binary_sensor.sub_binary_sensors(config, hub=hub).each(
+        CONF_ALARM_1, CONF_ALARM_2, CONF_OSCILLATOR_STOPPED
     )
     if CONF_ALARM_1 in config or CONF_ALARM_2 in config:
         cg.add(hub.set_monitor_alarms(True))

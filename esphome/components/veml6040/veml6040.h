@@ -29,12 +29,8 @@ class VEML6040Component final : public PollingComponent, public i2c::I2CDevice {
   void dump_config() override;
   void update() override;
 
-  SUB_SENSOR(red)
-  SUB_SENSOR(green)
-  SUB_SENSOR(blue)
-  SUB_SENSOR(white)
-  SUB_SENSOR(illuminance)
-  SUB_SENSOR(color_temperature)
+  SUB_SENSORS((red_channel, "Red channel"), (green_channel, "Green channel"), (blue_channel, "Blue channel"),
+              (white_channel, "White channel"), (illuminance, "Illuminance"), (color_temperature, "Color temperature"))
 
  protected:
   uint32_t integration_time_ms_() const { return 40u << this->integration_time_; }

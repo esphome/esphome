@@ -34,8 +34,25 @@ namespace esphome::deep_sleep {
 
 ESPHOME_LOG_TAG(TAG, "deep_sleep");
 
+esp_sleep_wakeup_cause_t primary_wakeup_cause() {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+  // IDF 6 reports every source at once; pick one in the order the old single-cause call used.
+  // UART is left out: it only wakes from light sleep.
+  static constexpr uint8_t PRIORITY[] = {ESP_SLEEP_WAKEUP_TIMER, ESP_SLEEP_WAKEUP_GPIO, ESP_SLEEP_WAKEUP_EXT0,
+                                         ESP_SLEEP_WAKEUP_EXT1, ESP_SLEEP_WAKEUP_TOUCHPAD};
+  const uint32_t causes = esp_sleep_get_wakeup_causes() & ~BIT(ESP_SLEEP_WAKEUP_UNDEFINED);
+  for (uint8_t cause : PRIORITY) {
+    if (causes & BIT(cause))
+      return static_cast<esp_sleep_wakeup_cause_t>(cause);
+  }
+  return causes == 0 ? ESP_SLEEP_WAKEUP_UNDEFINED : static_cast<esp_sleep_wakeup_cause_t>(__builtin_ctz(causes));
+#else
+  return esp_sleep_get_wakeup_cause();
+#endif
+}
+
 WakeupCause get_wakeup_cause() {
-  switch (esp_sleep_get_wakeup_cause()) {
+  switch (primary_wakeup_cause()) {
     case ESP_SLEEP_WAKEUP_EXT0:
     case ESP_SLEEP_WAKEUP_EXT1:
     case ESP_SLEEP_WAKEUP_GPIO:
@@ -53,13 +70,10 @@ WakeupCause get_wakeup_cause() {
 
 optional<uint32_t> DeepSleepComponent::get_run_duration_() const {
   if (this->wakeup_cause_to_run_duration_.has_value()) {
-    esp_sleep_wakeup_cause_t wakeup_cause = esp_sleep_get_wakeup_cause();
-    switch (wakeup_cause) {
-      case ESP_SLEEP_WAKEUP_EXT0:
-      case ESP_SLEEP_WAKEUP_EXT1:
-      case ESP_SLEEP_WAKEUP_GPIO:
+    switch (get_wakeup_cause()) {
+      case WAKEUP_CAUSE_GPIO:
         return this->wakeup_cause_to_run_duration_->gpio_cause;
-      case ESP_SLEEP_WAKEUP_TOUCHPAD:
+      case WAKEUP_CAUSE_TOUCH:
         return this->wakeup_cause_to_run_duration_->touch_cause;
       default:
         return this->wakeup_cause_to_run_duration_->default_cause;

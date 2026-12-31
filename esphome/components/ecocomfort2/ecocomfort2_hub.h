@@ -83,17 +83,14 @@ struct SettingsChar {
 /** Hub component for Ecocomfort 2.0 VMC via BLE. */
 class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public PollingComponent {
 #ifdef USE_SENSOR
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(voc)
-  SUB_SENSOR(direction)
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"), (voc, "VOC"), (direction, "Direction"))
 #endif
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(connected)
   SUB_BINARY_SENSOR(boost)
 #endif
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(firmware)
+  SUB_TEXT_SENSOR(version)
 #endif
 
  public:
@@ -157,7 +154,6 @@ class Ecocomfort2Hub : public esphome::ble_client::BLEClientNode, public Polling
   void set_connected_(bool connected);
   void publish_unknown_();
   bool read_char_(uint16_t handle);
-  bool write_char_(uint16_t handle, uint8_t *data, uint16_t len);
   bool read_ok_(const esp_ble_gattc_cb_param_t *param);
   void on_oper_(const uint8_t *data, uint16_t len);
   void on_state_(const uint8_t *data, uint16_t len);

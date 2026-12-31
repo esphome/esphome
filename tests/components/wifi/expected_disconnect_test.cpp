@@ -111,6 +111,18 @@ TEST(ExpectedDisconnectTest, DisconnectWithoutApExpectsTheAttemptsLeave) {
   EXPECT_EQ(expected.consume_disconnect(NO_AP, true), ExpectedLeave::EXPECTED_LEAVE_NONE);
 }
 
+TEST(ExpectedDisconnectTest, AttemptLeaveMayCarryTheApItHadPicked) {
+  ExpectedDisconnect expected;
+  Driver driver;
+  driver.has_ap = false;
+
+  EXPECT_TRUE(disconnect(expected, driver));
+  // Torn down while authenticating: the leave names that AP, but a queued connection from it is not kept
+  EXPECT_FALSE(expected.is_previous_ap(OLD_AP));
+  EXPECT_EQ(expected.consume_disconnect(OLD_AP, true), ExpectedLeave::EXPECTED_LEAVE_ATTEMPT);
+  EXPECT_EQ(expected.consume_disconnect(OLD_AP, true), ExpectedLeave::EXPECTED_LEAVE_NONE);
+}
+
 TEST(ExpectedDisconnectTest, AttemptLeaveExpectationEndsOnARealFailure) {
   ExpectedDisconnect expected;
   Driver driver;

@@ -52,13 +52,13 @@ static void LD2450_PeriodicFrameSensors(benchmark::State &state) {
   radar.set_link_timeout(60000);
   sensor::Sensor x, y, speed, distance, angle, count;
   binary_sensor::BinarySensor presence;
-  radar.set_move_x_sensor(0, &x);
-  radar.set_move_y_sensor(0, &y);
-  radar.set_move_speed_sensor(0, &speed);
-  radar.set_move_distance_sensor(0, &distance);
-  radar.set_move_angle_sensor(0, &angle);
+  radar.set_target_x_sensor(0, &x);
+  radar.set_target_y_sensor(0, &y);
+  radar.set_target_speed_sensor(0, &speed);
+  radar.set_target_distance_sensor(0, &distance);
+  radar.set_target_angle_sensor(0, &angle);
   radar.set_target_count_sensor(&count);
-  radar.set_target_binary_sensor(&presence);
+  radar.set_has_target_binary_sensor(&presence);
   uart.load(FRAME_B, FRAME_SIZE);
   radar.loop();
 

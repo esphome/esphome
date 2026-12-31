@@ -45,3 +45,17 @@ complete ones to decode the `bta_gattc_execute (act.c:1352)` cycle.
 
 Results: dev 46844d3631 had 81 rounds, 70 reached the send, and all 70 crashed. PR e51f0b8321 had 151
 rounds, 147 reached the send with exactly one execute line each, and there were 0 crashes and 1 boot.
+
+## Upstream fix as a framework patch (espressif/esp-idf#19336)
+
+`scripts/bluedroid_mtu_recursion/esp-idf-19336.patch` removes the command from `p_cmd_list` before the failure path
+pops again. To test an ESP-IDF fix like this one on the same rig:
+
+- Build from an ESPHome tree with its own workaround forced off (the `USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE` block in
+  `esp32_ble/__init__.py`), or the wraps hide the bug.
+- Give the stock and the patched builds a private ESP-IDF install each: copy ESPHome's IDF cache without `ccache`
+  (`cp -cR` makes copy-on-write clones on macOS), rewrite the old path in `idf-env.json`, apply the patch with
+  `patch -p1` inside `frameworks/<version>`, and build with `ESPHOME_ESP_IDF_PREFIX=<copy>`. Keep the copies outside
+  `/tmp`. The first build in a fresh copy takes about 10 minutes (empty ccache), later ones about 1 minute.
+- On stock 6.1.1 only about 63 % of the rounds crash: in the rest the disconnect arrives before the pop. Count
+  crashes against the rounds that reached the send, as in the execute write variant.

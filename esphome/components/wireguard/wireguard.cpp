@@ -123,8 +123,8 @@ void Wireguard::update() {
 #endif
 
 #ifdef USE_SENSOR
-  if (this->handshake_sensor_ != nullptr && lhs_updated) {
-    this->handshake_sensor_->publish_state((double) this->latest_saved_handshake_);
+  if (this->latest_handshake_sensor_ != nullptr && lhs_updated) {
+    this->latest_handshake_sensor_->publish_state((double) this->latest_saved_handshake_);
   }
 #endif
 }
@@ -161,6 +161,9 @@ void Wireguard::dump_config() {
   ESP_LOGCONFIG(TAG, "  Require Connection to Proceed: %s",
                 (this->proceed_allowed_ ? LOG_STR_LITERAL("NO") : LOG_STR_LITERAL("YES")));
   LOG_UPDATE_INTERVAL(this);
+#ifdef USE_SENSOR
+  LOG_SUB_SENSORS(this);
+#endif
 }
 
 void Wireguard::on_shutdown() { this->stop_connection_(); }

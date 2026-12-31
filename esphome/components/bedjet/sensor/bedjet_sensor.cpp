@@ -3,12 +3,9 @@
 
 namespace esphome::bedjet {
 
-std::string BedjetSensor::describe() { return "BedJet Sensor"; }
-
 void BedjetSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "BedJet Sensor:");
-  LOG_SENSOR("  ", "Outlet Temperature", this->outlet_temperature_sensor_);
-  LOG_SENSOR("  ", "Ambient Temperature", this->ambient_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void BedjetSensor::on_bedjet_state(bool is_ready) {}

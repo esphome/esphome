@@ -276,27 +276,6 @@ template<auto Fn> class ApplyFilter final : public Filter {
   optional<float> new_value(float value) override { return Fn(value); }
 };
 
-/// A simple filter that adds `offset` to each value it receives.
-class OffsetFilter : public Filter {
- public:
-  explicit OffsetFilter(TemplatableFn<float> offset);
-
-  optional<float> new_value(float value) override;
-
- protected:
-  TemplatableFn<float> offset_;
-};
-
-/// A simple filter that multiplies to each value it receives by `multiplier`.
-class MultiplyFilter : public Filter {
- public:
-  explicit MultiplyFilter(TemplatableFn<float> multiplier);
-  optional<float> new_value(float value) override;
-
- protected:
-  TemplatableFn<float> multiplier_;
-};
-
 // Value tables are read in place from flash, which ESP8266 only allows for whole words.
 static_assert(sizeof(TemplatableFn<float>) == sizeof(void *), "TemplatableFn<float> must stay a single pointer");
 
@@ -468,22 +447,40 @@ class HeartbeatFilter : public Filter {
   bool optimistic_{false};
 };
 
+/// Whether value differs from ref by more than min (and at most max); a *_PCT bound is that
+/// fraction of ref. An infinite or NaN ref never passes.
+template<bool MIN_PCT = false> inline bool delta_passes(float value, float ref, float min) {
+  if constexpr (MIN_PCT) {
+    return fabsf(value - ref) > fabsf(ref * min);
+  } else {
+    // Bit test: std::isinf is two soft-float calls on ESP8266
+    return (bit_cast<uint32_t>(ref) & 0x7FFFFFFF) != 0x7F800000 && fabsf(value - ref) > min;
+  }
+}
+template<bool MIN_PCT = false, bool MAX_PCT = false>
+inline bool delta_passes(float value, float ref, float min, float max) {
+  // An infinite ref never passes; a *_PCT min already fails for it, an absolute one with max .inf would not
+  if constexpr (!MIN_PCT) {
+    if ((bit_cast<uint32_t>(ref) & 0x7FFFFFFF) == 0x7F800000)
+      return false;
+  }
+  const float delta = fabsf(value - ref);
+  if constexpr (MIN_PCT)
+    min = fabsf(ref * min);
+  if constexpr (MAX_PCT)
+    max = fabsf(ref * max);
+  return delta > min && delta <= max;
+}
+
 class DeltaFilter : public Filter {
  public:
-  explicit DeltaFilter(float min_a0, float min_a1, float max_a0, float max_a1);
-
-  void set_baseline(float (*fn)(float));
+  /// accept(last, value) is generated from the config with the thresholds and baseline baked in.
+  explicit DeltaFilter(bool (*accept)(float, float)) : accept_(accept) {}
 
   optional<float> new_value(float value) override;
 
  protected:
-  // These values represent linear equations for the min and max values but in practice only one of a0 and a1 will be
-  // non-zero Each limit is calculated as fabs(a0 + value * a1)
-
-  float min_a0_, min_a1_, max_a0_, max_a1_;
-  // default baseline is the previous value
-  float (*baseline_)(float) = [](float last_value) { return last_value; };
-
+  bool (*accept_)(float, float);
   float last_value_{NAN};
 };
 
@@ -550,17 +547,6 @@ class CalibratePolynomialFilter : public Filter {
   const float *coefficients_;  // [count, c0, c1, ...]
 };
 
-class ClampFilter : public Filter {
- public:
-  ClampFilter(float min, float max, bool ignore_out_of_range);
-  optional<float> new_value(float value) override;
-
- protected:
-  float min_{NAN};
-  float max_{NAN};
-  bool ignore_out_of_range_;
-};
-
 class RoundFilter : public Filter {
  public:
   explicit RoundFilter(uint8_t precision);
@@ -592,27 +578,13 @@ template<uint8_t Digits> class RoundSignificantDigitsFilter : public Filter {
   }
 };
 
-class ToNTCResistanceFilter : public Filter {
- public:
-  ToNTCResistanceFilter(double a, double b, double c) : a_(a), b_(b), c_(c) {}
-  optional<float> new_value(float value) override;
+/// Clamp to [min, max] for the clamp filter; a non-finite bound is no bound, and NaN input fails the first set bound.
+/// Out of range gives the bound, or empty to drop the value with `ignore_out_of_range`.
+optional<float> clamp_filter_value(float value, float min, float max, bool ignore_out_of_range);
 
- protected:
-  double a_;
-  double b_;
-  double c_;
-};
-
-class ToNTCTemperatureFilter : public Filter {
- public:
-  ToNTCTemperatureFilter(double a, double b, double c) : a_(a), b_(b), c_(c) {}
-  optional<float> new_value(float value) override;
-
- protected:
-  double a_;
-  double b_;
-  double c_;
-};
+/// Steinhart-Hart conversions in double precision for the to_ntc_* filters; non-finite input gives NaN.
+float steinhart_hart_resistance(float temperature, double a, double b, double c);
+float steinhart_hart_temperature(float resistance, double a, double b, double c);
 
 /** RH Temperature correction filter
  *

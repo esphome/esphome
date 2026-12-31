@@ -2,28 +2,29 @@ from typing import Any
 
 import pytest
 
-from esphome.components.zigbee.const import KEY_ZIGBEE
-from esphome.components.zigbee.const_esp32 import (
+from esphome.components.const import CONF_ROLE
+from esphome.components.zigbee.const import (
     CONF_ATTRIBUTE_ID,
     CONF_ATTRIBUTES,
+    CONF_CLUSTER_ID,
     CONF_CLUSTERS,
-    KEY_ZIGBEE_EP,
-    ROLE,
+    KEY_ZIGBEE,
 )
+from esphome.components.zigbee.const_esp32 import KEY_ZIGBEE_EP
 from esphome.components.zigbee.zigbee_ep_esp32 import (
     add_clusters_to_first_ep,
     add_ep,
     create_ep,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_VALUE
+from esphome.const import CONF_NUMBER, CONF_VALUE
 from esphome.core import CORE
 
 
 def _cluster(attribute_id: int, value: int) -> dict[str, Any]:
     return {
-        CONF_ID: "TIME",
-        ROLE: "SERVER",
+        CONF_CLUSTER_ID: "TIME",
+        CONF_ROLE: "SERVER",
         CONF_ATTRIBUTES: [{CONF_ATTRIBUTE_ID: attribute_id, CONF_VALUE: value}],
     }
 
@@ -94,3 +95,27 @@ def test_create_ep_merges_unnumbered_clusters_with_coexisting_attributes() -> No
         {CONF_ATTRIBUTE_ID: 7, CONF_VALUE: 1},
         {CONF_ATTRIBUTE_ID: 8, CONF_VALUE: 2},
     ]
+
+
+def test_create_ep_sets_ep_ref_number_for_merged_endpoints() -> None:
+    ep_ref_1: dict[str, Any] = {}
+    ep_ref_2: dict[str, Any] = {}
+    add_ep(
+        {CONF_CLUSTERS: [_cluster(7, 1)]},
+        None,
+        None,
+        merge_attributes=True,
+        ep_ref=ep_ref_1,
+    )
+    add_ep(
+        {CONF_CLUSTERS: [_cluster(8, 2)]},
+        None,
+        None,
+        merge_attributes=True,
+        ep_ref=ep_ref_2,
+    )
+
+    create_ep(router=False)
+
+    assert ep_ref_1[CONF_NUMBER] == 1
+    assert ep_ref_2[CONF_NUMBER] == 1

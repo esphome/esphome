@@ -162,18 +162,7 @@ void SGP30Component::send_env_data_() {
     ESP_LOGD(TAG, "External compensation data received: Temperature %0.2f°C", temperature);
   }
 
-  float absolute_humidity;
-  if (temperature < 0) {
-    absolute_humidity =
-        216.67f *
-        ((humidity * 0.061121f * std::exp((23.036f - temperature / 333.7f) * (temperature / (279.82f + temperature)))) /
-         (273.15f + temperature));
-  } else {
-    absolute_humidity =
-        216.67f *
-        ((humidity * 0.061121f * std::exp((18.678f - temperature / 234.5f) * (temperature / (257.14f + temperature)))) /
-         (273.15f + temperature));
-  }
+  const float absolute_humidity = compensation_absolute_humidity(temperature, humidity);
   uint8_t data[4] = {
       SGP30_CMD_SET_ABSOLUTE_HUMIDITY & 0xFF,
       uint8_t(std::floor(absolute_humidity)),                                          // humidity_full
@@ -219,16 +208,9 @@ void SGP30Component::dump_config() {
     ESP_LOGCONFIG(TAG, "  Warm up time: %" PRIu32 "s", this->required_warm_up_time_);
   }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "eCO2 sensor", this->eco2_sensor_);
-  LOG_SENSOR("  ", "TVOC sensor", this->tvoc_sensor_);
-  LOG_SENSOR("  ", "eCO2 baseline sensor", this->eco2_baseline_sensor_);
-  LOG_SENSOR("  ", "TVOC baseline sensor", this->tvoc_baseline_sensor_);
-  ESP_LOGCONFIG(TAG, "Store baseline: %s", YESNO(this->store_baseline_));
-  if (this->humidity_sensor_ != nullptr && this->temperature_sensor_ != nullptr) {
-    ESP_LOGCONFIG(TAG, "  Compensation:");
-    LOG_SENSOR("    ", "Temperature source:", this->temperature_sensor_);
-    LOG_SENSOR("    ", "Humidity source:", this->humidity_sensor_);
-  } else {
+  LOG_SUB_SENSORS(this);
+  ESP_LOGCONFIG(TAG, "  Store baseline: %s", YESNO(this->store_baseline_));
+  if (this->humidity_sensor_ == nullptr && this->temperature_sensor_ == nullptr) {
     ESP_LOGCONFIG(TAG, "  Compensation: No source configured");
   }
 }

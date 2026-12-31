@@ -1,0 +1,13 @@
+tps65185:
+  id: epd_pmic
+  i2c_id: i2c_bus
+  wakeup_pin: GPIO4
+  pwrup_pin: GPIO5
+  vcom_ctrl_pin: GPIO13
+  power_good_pin: GPIO14
+  vcom: -1.56V
+
+sensor:
+  - platform: tps65185
+    tps65185_id: epd_pmic
+    name: Panel temperature

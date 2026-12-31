@@ -21,6 +21,7 @@ from esphome.yaml_util import (
     DiscoveredYamlFiles,
     ESPHomeDataBase,
     ESPLiteralValue,
+    SensitiveFloat,
     SensitiveStr,
     discover_user_yaml_files,
     force_load_include_files,
@@ -2205,11 +2206,18 @@ def test_dump__redacts_sensitive_integer(
     assert f"\\033[8m{rendered}\\033[28m" in out
 
 
+def test_dump__redacts_sensitive_float() -> None:
+    """Mask a float credential and keep it a float."""
+    out = yaml_util.dump({"password": SensitiveFloat(1234.5)})
+    assert "\\033[8m1234.5\\033[28m" in out
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
         (SensitiveStr("hunter2"), "password: hunter2"),
         (cv.sensitive(cv.hex_int)(0x12345678), "password: 0x12345678"),
+        (SensitiveFloat(1234.5), "password: 1234.5"),
     ],
 )
 def test_dump__show_secrets_emits_sensitive_raw(value: object, expected: str) -> None:
@@ -2226,7 +2234,12 @@ def test_dump__plain_str_is_not_redacted() -> None:
 
 
 @pytest.mark.parametrize(
-    "value", [SensitiveStr("hunter2"), cv.sensitive(cv.uint32_t)(305419896)]
+    "value",
+    [
+        SensitiveStr("hunter2"),
+        cv.sensitive(cv.uint32_t)(305419896),
+        SensitiveFloat(1234.5),
+    ],
 )
 def test_dump__secret_reference_wins_over_redaction(
     value: object, monkeypatch: pytest.MonkeyPatch
@@ -2668,6 +2681,16 @@ def test_env_var_tag(
     }
 
 
+def test_env_var_tag_requires_a_name(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """An empty !env_var tag raises a proper yaml error, not an IndexError."""
+    yaml_file = tmp_path / "main.yaml"
+    yaml_file.write_text("a: !env_var\n")
+    with pytest.raises(EsphomeError, match="requires a variable name"):
+        yaml_util_module.load_yaml(yaml_file)
+
+
 def test_construct_secret_missing_file_in_main_config(
     tmp_path: Path, yaml_util_module: ModuleType
 ) -> None:
@@ -2888,3 +2911,125 @@ def test_dump_literal_inside_a_shared_container_keeps_the_container() -> None:
     out = yaml_util.dump({"a": shared, "b": shared})
     loaded = yaml.load(out.replace("!literal", ""), Loader=yaml.SafeLoader)
     assert loaded == {"a": [{"x": "y"}], "b": [{"x": "y"}]}
+
+
+@pytest.fixture
+def shared_value_secrets_config(tmp_path: Path) -> Path:
+    """A device config whose two !secret fields resolve to the same value."""
+    (tmp_path / "secrets.yaml").write_text(
+        "ap_password: example-password\nremote_shell_password: example-password\n"
+    )
+    config = tmp_path / "device.yaml"
+    config.write_text(
+        "wifi:\n"
+        "  ap:\n"
+        "    password: !secret ap_password\n"
+        "remote_shell:\n"
+        "  password: !secret remote_shell_password\n"
+    )
+    return config
+
+
+def test_dump_distinct_secret_names_for_shared_value(
+    shared_value_secrets_config: Path, yaml_util_module: ModuleType
+) -> None:
+    """Two secrets that share a value keep their own names when dumped.
+
+    Regression test for https://github.com/esphome/esphome/issues/22319:
+    _SECRET_VALUES is keyed by resolved value, so the last-loaded name used to
+    overwrite earlier ones and dump() emitted the wrong !secret reference.
+    """
+    with patch.object(core.CORE, "config_path", shared_value_secrets_config):
+        data = yaml_util_module.load_yaml(shared_value_secrets_config)
+        dumped = yaml_util_module.dump(data)
+
+    assert "password: !secret 'ap_password'" in dumped
+    assert "password: !secret 'remote_shell_password'" in dumped
+
+
+def test_construct_secret_handles_unwrappable_value(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """A secret whose value cannot be wrapped still loads.
+
+    make_data_base() cannot wrap a bool (add_class_to_obj() raises TypeError),
+    so the value stays a plain bool and no secret_name is recorded on it.
+    """
+    (tmp_path / "secrets.yaml").write_text("feature_enabled: true\n")
+    config = tmp_path / "device.yaml"
+    config.write_text("feature:\n  enabled: !secret feature_enabled\n")
+
+    with patch.object(core.CORE, "config_path", config):
+        data = yaml_util_module.load_yaml(config)
+
+    assert data["feature"]["enabled"] is True
+
+
+def test_sensitive_rewrap_keeps_secret_name(
+    shared_value_secrets_config: Path, yaml_util_module: ModuleType
+) -> None:
+    """cv.sensitive re-wrapping keeps each field's own !secret name.
+
+    The validate output path runs values through cv.sensitive, which builds
+    a fresh SensitiveStr; the per-field name must survive that re-wrap, or
+    two secrets sharing a value still collide on dump (issue #22319).
+    """
+    with patch.object(core.CORE, "config_path", shared_value_secrets_config):
+        data = yaml_util_module.load_yaml(shared_value_secrets_config)
+        # What cv.sensitive(validate_password) does to the loaded value:
+        # validate, then re-wrap in a fresh SensitiveStr.
+        wrapped = cv.sensitive(cv.string)(data["wifi"]["ap"]["password"])
+        dumped = yaml_util_module.dump({"wifi": {"ap": {"password": wrapped}}})
+
+    assert "password: !secret 'ap_password'" in dumped
+
+
+def test_dump_show_secrets_ignores_per_field_secret_name(
+    shared_value_secrets_config: Path, yaml_util_module: ModuleType
+) -> None:
+    """show_secrets dumps resolved values even when the field keeps its name.
+
+    CORE.config_hash and --show-secrets rely on the resolved content, not on
+    !secret references, so per-field names must not leak into that mode.
+    """
+    with patch.object(core.CORE, "config_path", shared_value_secrets_config):
+        data = yaml_util_module.load_yaml(shared_value_secrets_config)
+        dumped = yaml_util_module.dump(data, show_secrets=True)
+
+    assert "example-password" in dumped
+    assert "!secret" not in dumped
+
+
+def test_dump_tagged_value_uses_per_field_secret_name() -> None:
+    """A tagged value named by its field alone dumps as that !secret.
+
+    The value-keyed registry has no entry, so the tag fallback must not
+    look the name up there.
+    """
+    value = yaml_util.make_data_base("example-password")
+    value.secret_name = "ap_password"
+
+    with patch.dict(yaml_util._SECRET_VALUES, clear=True):
+        dumped = yaml_util.dump({"id": Extend(value)})
+
+    assert "id: !secret 'ap_password'" in dumped
+
+
+def test_dump_distinct_secret_names_for_shared_lambda(
+    tmp_path: Path, yaml_util_module: ModuleType
+) -> None:
+    """Two !lambda secrets with the same body keep their own names when dumped."""
+    (tmp_path / "secrets.yaml").write_text(
+        "first_lambda: !lambda 'return 42;'\nsecond_lambda: !lambda 'return 42;'\n"
+    )
+    config = tmp_path / "device.yaml"
+    config.write_text(
+        "first:\n  value: !secret first_lambda\nsecond:\n  value: !secret second_lambda\n"
+    )
+
+    with patch.object(core.CORE, "config_path", config):
+        data = yaml_util_module.load_yaml(config)
+        dumped = yaml_util_module.dump(data)
+
+    assert "value: !secret 'first_lambda'" in dumped
+    assert "value: !secret 'second_lambda'" in dumped

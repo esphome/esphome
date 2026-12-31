@@ -15,6 +15,7 @@ from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
 
+from hypothesis import settings
 import pytest
 
 from esphome import yaml_util
@@ -26,6 +27,11 @@ here = Path(__file__).parent
 # Configure location of package root
 package_root = here.parent.parent
 sys.path.insert(0, package_root.as_posix())
+
+# No per-example deadline: a loaded CI runner trips it, and HealthCheck.too_slow then
+# allows 30 s of generation instead of 1 s (5 x the deadline, at least 1 s)
+settings.register_profile("esphome", deadline=None)
+settings.load_profile("esphome")
 
 
 @pytest.fixture(autouse=True)
@@ -89,6 +95,54 @@ def setup_core(tmp_path: Path) -> Path:
     """Set up CORE with test paths."""
     CORE.config_path = tmp_path / "test.yaml"
     return tmp_path
+
+
+@pytest.fixture
+def mock_check_permissions() -> Generator[Mock]:
+    """Mock check_permissions for testing."""
+    with (
+        patch("esphome.__main__.check_permissions") as mock,
+        patch("esphome.cli.upload.check_permissions", mock),
+    ):
+        yield mock
+
+
+@pytest.fixture
+def mock_upload_using_esptool() -> Generator[Mock]:
+    """Mock upload_using_esptool for testing."""
+    with patch("esphome.cli.upload.upload_using_esptool") as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_get_port_type() -> Generator[Mock]:
+    """Mock get_port_type for testing."""
+    with (
+        patch("esphome.__main__.get_port_type") as mock,
+        patch("esphome.cli.upload.get_port_type", mock),
+    ):
+        yield mock
+
+
+@pytest.fixture
+def mock_run_ota() -> Generator[Mock]:
+    """Mock espota2.run_ota for testing."""
+    with patch("esphome.espota2.run_ota") as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_run_web_server_ota() -> Generator[Mock]:
+    """Mock web_server_ota.run_ota for testing."""
+    with patch("esphome.web_server_ota.run_ota") as mock:
+        yield mock
+
+
+@pytest.fixture
+def mock_mqtt_get_ip() -> Generator[Mock]:
+    """Mock mqtt_get_ip for testing."""
+    with patch("esphome.__main__.mqtt_get_ip") as mock:
+        yield mock
 
 
 @pytest.fixture

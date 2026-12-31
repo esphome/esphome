@@ -105,11 +105,11 @@ void BL0939::received_package_(const DataPacket *data) const {
   PUBLISH_STATE(this->voltage_sensor_, v_rms);
   PUBLISH_STATE(this->current_1_sensor_, ia_rms);
   PUBLISH_STATE(this->current_2_sensor_, ib_rms);
-  PUBLISH_STATE(this->power_1_sensor_, a_watt);
-  PUBLISH_STATE(this->power_2_sensor_, b_watt);
+  PUBLISH_STATE(this->active_power_1_sensor_, a_watt);
+  PUBLISH_STATE(this->active_power_2_sensor_, b_watt);
   PUBLISH_STATE(this->energy_1_sensor_, a_energy_consumption);
   PUBLISH_STATE(this->energy_2_sensor_, b_energy_consumption);
-  PUBLISH_STATE(this->energy_sum_sensor_, total_energy_consumption);
+  PUBLISH_STATE(this->energy_total_sensor_, total_energy_consumption);
 
   if (this->internal_temperature_sensor_ != nullptr) {
     const uint16_t raw_temperature = encode_uint16(data->tps1.h, data->tps1.l) & 0x3FF;
@@ -131,15 +131,7 @@ void BL0939::dump_config() {  // NOLINT(readability-function-cognitive-complexit
                 this->mode_ == BL0939Mode::BL0939_MODE_CURRENT_TRANSFORMER ? LOG_STR_LITERAL("current_transformer")
                                                                            : LOG_STR_LITERAL("direct"),
                 this->anti_creep_threshold_);
-  LOG_SENSOR("", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("", "Current 1", this->current_1_sensor_);
-  LOG_SENSOR("", "Current 2", this->current_2_sensor_);
-  LOG_SENSOR("", "Power 1", this->power_1_sensor_);
-  LOG_SENSOR("", "Power 2", this->power_2_sensor_);
-  LOG_SENSOR("", "Energy 1", this->energy_1_sensor_);
-  LOG_SENSOR("", "Energy 2", this->energy_2_sensor_);
-  LOG_SENSOR("", "Energy sum", this->energy_sum_sensor_);
-  LOG_SENSOR("", "Internal Temperature", this->internal_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 uint32_t BL0939::to_uint32_t(ube24_t input) { return encode_uint24(input.h, input.m, input.l); }

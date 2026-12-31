@@ -16,7 +16,10 @@
 #define PROGMEM
 #endif
 
-namespace esphome::esp32 {}
+namespace esphome::esp32 {
+/// Log the chip and the build options that would save IRAM or flash on it; part of the boot dump_config.
+void log_boot_hints();
+}  // namespace esphome::esp32
 
 namespace esphome {
 
@@ -32,7 +35,7 @@ __attribute__((always_inline)) inline bool in_isr_context() { return xPortInIsrC
 // NOLINTNEXTLINE(readability-redundant-declaration)
 extern "C" int64_t esp_timer_get_time(void);
 
-/// Before setup() stores the handle every task counts as background; the wake is a no-op until then.
+/// arch_init() stores the handle before any component's setup(). Until then every task counts as background.
 __attribute__((always_inline)) inline bool is_main_loop_thread() {
   return xTaskGetCurrentTaskHandle() == esphome_main_task_handle;
 }

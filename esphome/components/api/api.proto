@@ -5,20 +5,15 @@ import "api_options.proto";
 service APIConnection {
   rpc hello (HelloRequest) returns (HelloResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
   // REMOVED in ESPHome 2026.1.0: rpc authenticate (AuthenticationRequest) returns (AuthenticationResponse)
   rpc disconnect (DisconnectRequest) returns (DisconnectResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
   rpc ping (PingRequest) returns (PingResponse) {
     option (needs_setup_connection) = false;
-    option (needs_authentication) = false;
   }
-  rpc device_info (DeviceInfoRequest) returns (DeviceInfoResponse) {
-    option (needs_authentication) = false;
-  }
+  rpc device_info (DeviceInfoRequest) returns (DeviceInfoResponse) {}
   rpc device_capabilities (DeviceCapabilitiesRequest) returns (DeviceCapabilitiesResponse) {}
   rpc device_wizard (DeviceWizardRequest) returns (DeviceWizardResponse) {}
   rpc wizard_input_set (WizardInputSetRequest) returns (void) {}
@@ -48,6 +43,7 @@ service APIConnection {
   rpc text_command (TextCommandRequest) returns (void) {}
   rpc time_command (TimeCommandRequest) returns (void) {}
   rpc update_command (UpdateCommandRequest) returns (void) {}
+  rpc update_check_result (UpdateCheckResultRequest) returns (void) {}
   rpc valve_command (ValveCommandRequest) returns (void) {}
   rpc water_heater_command (WaterHeaterCommandRequest) returns (void) {}
 
@@ -125,6 +121,10 @@ message HelloRequest {
   // (see api: outgoing_connection:). The device remembers this client's
   // address as the target to dial when no such client is connected.
   bool outgoing_connection_target = 4 [(field_ifdef) = "USE_API_OUTGOING_CONNECTION"];
+
+  // Bit 0, CLIENT_FEATURE_UPDATE_CHECKS: the client answers UpdateCheckRequest; honoured on an encrypted
+  // connection, or on a plaintext one when an esphome OTA without a password or key already accepts any firmware
+  uint32 client_features = 5 [(field_ifdef) = "USE_UPDATE_CLIENT_CHECK"];
 }
 
 // Confirmation of successful connection request.
@@ -149,6 +149,10 @@ message HelloResponse {
   // The name of the server (App.get_name() - device hostname)
   // max_data_length matches ESPHOME_DEVICE_NAME_MAX_LEN (validated by validate_hostname)
   string name = 4 [(max_data_length) = 31, (force) = true];
+
+  // Keepalive interval in seconds when it differs from 60; the device pings after this idle time
+  // and drops a client that has not answered within min(1.5x the interval, 300 s)
+  uint32 keepalive_interval = 5 [(field_ifdef) = "USE_API_KEEPALIVE_INTERVAL"];
 }
 
 // DEPRECATED in ESPHome 2026.1.0 - Password authentication is no longer supported.
@@ -486,8 +490,9 @@ message DeviceWizardRequest {
 // a client matches an entity by platform, device_id and key together. A client that does
 // not know platform ignores it, so the version stays 1.
 // Its role, when set, is a stable name that the device's firmware gives the entity
-// (always <component>.<name>), so a client can recognise it. The user cannot change it,
-// and no two entities of a wizard share one.
+// (always <component>.<name>), so a client can recognise it. It is fixed when the firmware
+// is built, by the component or by the device's configuration, and no two entities of a
+// wizard share one.
 //
 // An input is filled in by the user with the id of a Home Assistant entity. It either
 // stands for one entity of the device's homeassistant platform (sensor, binary_sensor,
@@ -600,7 +605,7 @@ enum EntityCategory {
 }
 
 // Entity field max_data_length values match Python validation constants:
-//   name/object_id = 120 (config_validation.NAME_MAX_LENGTH)
+//   name = 120 (config_validation.NAME_MAX_LENGTH)
 //   icon = 63 (core/config.ICON_MAX_LENGTH)
 //   device_class = 47 (core/config.DEVICE_CLASS_MAX_LENGTH)
 //   unit_of_measurement = 63 (core/config.UNIT_OF_MEASUREMENT_MAX_LENGTH)
@@ -612,7 +617,7 @@ message ListEntitiesBinarySensorResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_BINARY_SENSOR";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -646,7 +651,7 @@ message ListEntitiesCoverResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_COVER";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -734,7 +739,7 @@ message ListEntitiesFanResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_FAN";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -822,7 +827,7 @@ message ListEntitiesLightResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_LIGHT";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -927,7 +932,7 @@ message ListEntitiesSensorResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_SENSOR";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -968,7 +973,7 @@ message ListEntitiesSwitchResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_SWITCH";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1013,7 +1018,7 @@ message ListEntitiesTextSensorResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_TEXT_SENSOR";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1288,7 +1293,7 @@ message ListEntitiesCameraResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_CAMERA";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1380,7 +1385,7 @@ message ListEntitiesClimateResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_CLIMATE";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1495,7 +1500,7 @@ message ListEntitiesWaterHeaterResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_WATER_HEATER";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   string icon = 4 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];
@@ -1575,7 +1580,7 @@ message ListEntitiesNumberResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_NUMBER";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1624,7 +1629,7 @@ message ListEntitiesSelectResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_SELECT";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1668,7 +1673,7 @@ message ListEntitiesSirenResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_SIREN";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1733,7 +1738,7 @@ message ListEntitiesLockResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_LOCK";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1782,7 +1787,7 @@ message ListEntitiesButtonResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_BUTTON";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1851,7 +1856,7 @@ message ListEntitiesMediaPlayerResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_MEDIA_PLAYER";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -1863,7 +1868,7 @@ message ListEntitiesMediaPlayerResponse {
   // Deprecated in ESPHome 2026.9.0; use feature_flags instead.
   bool supports_pause = 8 [deprecated = true];
 
-  repeated MediaPlayerSupportedFormat supported_formats = 9;
+  repeated MediaPlayerSupportedFormat supported_formats = 9 [(fixed_vector) = true];
 
   uint32 device_id = 10 [(field_ifdef) = "USE_DEVICES"];
 
@@ -2327,7 +2332,7 @@ message VoiceAssistantEventResponse {
   option (ifdef) = "USE_VOICE_ASSISTANT";
 
   VoiceAssistantEvent event_type = 1;
-  repeated VoiceAssistantEventData data = 2;
+  repeated VoiceAssistantEventData data = 2 [(fixed_vector) = true];
 }
 
 message VoiceAssistantAudio {
@@ -2382,13 +2387,13 @@ message VoiceAssistantAnnounceFinished {
 message VoiceAssistantWakeWord {
   string id = 1;
   string wake_word = 2;
-  repeated string trained_languages = 3;
+  repeated string trained_languages = 3 [(container_pointer) = "std::vector"];
 }
 
 message VoiceAssistantExternalWakeWord {
   string id = 1;
   string wake_word = 2;
-  repeated string trained_languages = 3;
+  repeated string trained_languages = 3 [(fixed_vector) = true];
   string model_type = 4;
   uint32 model_size = 5;
   string model_hash = 6;
@@ -2400,7 +2405,7 @@ message VoiceAssistantConfigurationRequest {
   option (source) = SOURCE_CLIENT;
   option (ifdef) = "USE_VOICE_ASSISTANT";
 
-  repeated VoiceAssistantExternalWakeWord external_wake_words = 1;
+  repeated VoiceAssistantExternalWakeWord external_wake_words = 1 [(fixed_vector) = true];
 }
 
 message VoiceAssistantConfigurationResponse {
@@ -2408,7 +2413,7 @@ message VoiceAssistantConfigurationResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_VOICE_ASSISTANT";
 
-  repeated VoiceAssistantWakeWord available_wake_words = 1;
+  repeated VoiceAssistantWakeWord available_wake_words = 1 [(fixed_vector) = true];
   repeated string active_wake_words = 2 [(container_pointer) = "std::vector"];
   uint32 max_active_wake_words = 3;
 }
@@ -2418,7 +2423,7 @@ message VoiceAssistantSetConfiguration {
   option (source) = SOURCE_CLIENT;
   option (ifdef) = "USE_VOICE_ASSISTANT";
 
-  repeated string active_wake_words = 1;
+  repeated string active_wake_words = 1 [(fixed_vector) = true];
 }
 
 // ==================== ALARM CONTROL PANEL ====================
@@ -2451,7 +2456,7 @@ message ListEntitiesAlarmControlPanelResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_ALARM_CONTROL_PANEL";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2498,7 +2503,7 @@ message ListEntitiesTextResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_TEXT";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2546,7 +2551,7 @@ message ListEntitiesDateResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_DATETIME_DATE";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2593,7 +2598,7 @@ message ListEntitiesTimeResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_DATETIME_TIME";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2640,7 +2645,7 @@ message ListEntitiesEventResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_EVENT";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2671,7 +2676,7 @@ message ListEntitiesValveResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_VALVE";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2726,7 +2731,7 @@ message ListEntitiesDateTimeResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_DATETIME_DATETIME";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2769,7 +2774,7 @@ message ListEntitiesUpdateResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_UPDATE";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   reserved 4; // Deprecated: was string unique_id
@@ -2814,6 +2819,49 @@ message UpdateCommandRequest {
   fixed32 key = 1 [(force) = true];
   UpdateCommand command = 2;
   uint32 device_id = 3 [(field_ifdef) = "USE_DEVICES"];
+}
+
+// Sent instead of downloading manifest_url to a client whose hello set CLIENT_FEATURE_UPDATE_CHECKS; it answers
+// with UpdateCheckResultRequest, with release_summary only when want_summary is set.
+message UpdateCheckRequest {
+  option (id) = 165;
+  option (source) = SOURCE_SERVER;
+  option (ifdef) = "USE_UPDATE_CLIENT_CHECK";
+  option (no_delay) = true;
+
+  fixed32 key = 1 [(force) = true];
+  string manifest_url = 2;
+  string chip_family = 3 [(progmem) = true, (force) = true, (max_data_length) = 15];
+  bool want_summary = 4;
+  uint32 device_id = 5 [(field_ifdef) = "USE_DEVICES"];
+  // Echoed in the answer, which the device takes only for its latest request
+  uint32 request_id = 6;
+  // Set for a manifest that lists "versions" instead of "builds": the client answers with the newest version that is
+  // not above this one, or empty when that entry has no url or no valid sha256. Versions are compared as the numbers
+  // major.minor[.patch], anything after them is ignored, and the first of equal ones wins. chip_family is not used then.
+  string max_version = 7 [(field_ifdef) = "USE_UPDATE_CLIENT_CHECK_MAX_VERSION"];
+}
+
+// The manifest fields of the build for chip_family, shown as is: an install fetches the manifest on the device.
+// With max_version set in the request, only latest_version is sent.
+// An empty latest_version means the client could not check.
+message UpdateCheckResultRequest {
+  option (id) = 166;
+  option (source) = SOURCE_CLIENT;
+  option (ifdef) = "USE_UPDATE_CLIENT_CHECK";
+  option (no_delay) = true;
+
+  fixed32 key = 1 [(force) = true];
+  string latest_version = 2;
+  string title = 3;
+  string release_url = 4;
+  // ota.summary, only when want_summary was set
+  string release_summary = 5;
+  uint32 device_id = 6 [(field_ifdef) = "USE_DEVICES"];
+  uint32 request_id = 7;
+  // ota.path of the build, as in the manifest; the device resolves it against the manifest URL. Only shown: an
+  // install fetches the manifest on the device.
+  string firmware_path = 8;
 }
 
 // ==================== Z-WAVE ====================
@@ -2869,7 +2917,7 @@ message ListEntitiesInfraredResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_INFRARED";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   string icon = 4 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];
@@ -2938,7 +2986,7 @@ message ListEntitiesRadioFrequencyResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_RADIO_FREQUENCY";
 
-  string object_id = 1 [(max_data_length) = 120, (force) = true];
+  string object_id = 1 [deprecated=true];
   fixed32 key = 2 [(force) = true];
   string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
   string icon = 4 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];

@@ -51,15 +51,6 @@ using BQ25820AdcRegisters = std::array<uint8_t, 1>;
 // CHARGE_STAT codes, then TS_STAT codes; undefined TS codes 5-7 fall back to index 5
 PROGMEM_STRING_TABLE(BQ25820StatusStrings, "Not Charging", "Trickle", "Precharge", "Fast Charge", "Taper", "Unknown",
                      "Top-Off", "Done", "Normal", "Warm", "Cool", "Cold", "Hot");
-
-/// Publishes string `first + (value & 7)`, only on change
-inline void publish_status_text(text_sensor::TextSensor *sensor, uint8_t &last, uint8_t value, uint8_t first) {
-  value &= 0x07;
-  if (value == last)
-    return;
-  last = value;
-  sensor->publish_state(BQ25820StatusStrings::get_progmem_str(first + value, 5));
-}
 #endif
 
 class BQ25820Component final : public PollingComponent, public i2c::I2CDevice {
@@ -73,12 +64,8 @@ class BQ25820Component final : public PollingComponent, public i2c::I2CDevice {
   void update() override;
 
 #ifdef USE_BQ25820_SENSOR
-  SUB_SENSOR(vbat)
-  SUB_SENSOR(vsys)
-  SUB_SENSOR(vac)
-  SUB_SENSOR(ibat)
-  SUB_SENSOR(iac)
-  SUB_SENSOR(temp_in_c)
+  SUB_SENSORS((vbat, "Battery Voltage"), (vsys, "System Voltage"), (vac, "Input Voltage"), (ibat, "Battery Current"),
+              (iac, "Input Current"), (temp_in_c, "Temperature"))
   // TS thermistor B-parameter fit: 1/T = a + b * ln(R_ntc / R_pullup), from code generation
   void set_ntc_calibration(float a, float b) {
     this->ntc_a_ = a;
@@ -91,7 +78,6 @@ class BQ25820Component final : public PollingComponent, public i2c::I2CDevice {
 #endif
 
  protected:
-  BQ25820Config load_config_() const;
   bool watchdog_enabled_() const;
   bool write_config_registers_();
   /// Writes the configuration, then polls again once the ADC has converted

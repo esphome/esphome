@@ -1,16 +1,13 @@
 import esphome.codegen as cg
 from esphome.components import logger
 from esphome.components.zephyr import zephyr_add_prj_conf
-from esphome.config_helpers import filter_source_files_from_platform
+from esphome.config_helpers import filter_source_files_from_platform, get_logger_level
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BLOCK,
     CONF_DEVICE,
     CONF_FRAGMENTATION,
     CONF_FREE,
-    CONF_ID,
-    CONF_LEVEL,
-    CONF_LOGGER,
     CONF_LOOP_TIME,
     PlatformFramework,
 )
@@ -68,14 +65,13 @@ async def to_code(config: ConfigType) -> None:
         zephyr_add_prj_conf("SEGGER_RTT_MODE_BLOCK_IF_FIFO_FULL", True)
         zephyr_add_prj_conf("PRINTK", True)
         # per-thread CPU usage, logged by update_platform_() at verbose level
-        level = CORE.config[CONF_LOGGER][CONF_LEVEL]
+        level = get_logger_level()
         if logger.LOG_LEVEL_SEVERITY.index(level) >= logger.LOG_LEVEL_SEVERITY.index(
             "VERBOSE"
         ):
             zephyr_add_prj_conf("THREAD_RUNTIME_STATS", True)
             zephyr_add_prj_conf("SCHED_THREAD_USAGE_ANALYSIS", True)
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
     cg.add_define("USE_DEBUG")
 
 

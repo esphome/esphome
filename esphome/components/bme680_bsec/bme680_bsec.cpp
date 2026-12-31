@@ -49,36 +49,40 @@ void BME680BSECComponent::setup() {
   this->load_state_();
 }
 
-void BME680BSECComponent::set_config_() {
-  if (this->sample_rate_ == SAMPLE_RATE_ULP) {
-    if (this->supply_voltage_ == SUPPLY_VOLTAGE_3V3) {
-      const uint8_t config[] = {
+// BSEC configuration blobs, kept in flash on ESP8266
+static constexpr uint8_t CONFIG_33V_300S[] PROGMEM = {
 #include "config/generic_33v_300s_28d/bsec_iaq.txt"
-      };
-      this->bsec_status_ =
-          bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
-    } else {  // SUPPLY_VOLTAGE_1V8
-      const uint8_t config[] = {
+};
+static constexpr uint8_t CONFIG_18V_300S[] PROGMEM = {
 #include "config/generic_18v_300s_28d/bsec_iaq.txt"
-      };
-      this->bsec_status_ =
-          bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
-    }
-  } else {  // SAMPLE_RATE_LP
-    if (this->supply_voltage_ == SUPPLY_VOLTAGE_3V3) {
-      const uint8_t config[] = {
+};
+static constexpr uint8_t CONFIG_33V_3S[] PROGMEM = {
 #include "config/generic_33v_3s_28d/bsec_iaq.txt"
-      };
-      this->bsec_status_ =
-          bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
-    } else {  // SUPPLY_VOLTAGE_1V8
-      const uint8_t config[] = {
+};
+static constexpr uint8_t CONFIG_18V_3S[] PROGMEM = {
 #include "config/generic_18v_3s_28d/bsec_iaq.txt"
-      };
-      this->bsec_status_ =
-          bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
-    }
+};
+static_assert(sizeof(CONFIG_33V_300S) <= BSEC_MAX_PROPERTY_BLOB_SIZE &&
+              sizeof(CONFIG_18V_300S) <= BSEC_MAX_PROPERTY_BLOB_SIZE &&
+              sizeof(CONFIG_33V_3S) <= BSEC_MAX_PROPERTY_BLOB_SIZE &&
+              sizeof(CONFIG_18V_3S) <= BSEC_MAX_PROPERTY_BLOB_SIZE);
+
+void BME680BSECComponent::set_config_() {
+  const bool v33 = this->supply_voltage_ == SUPPLY_VOLTAGE_3V3;
+  const uint8_t *source;
+  size_t size;
+  if (this->sample_rate_ == SAMPLE_RATE_ULP) {
+    source = v33 ? CONFIG_33V_300S : CONFIG_18V_300S;
+    size = v33 ? sizeof(CONFIG_33V_300S) : sizeof(CONFIG_18V_300S);
+  } else {  // SAMPLE_RATE_LP
+    source = v33 ? CONFIG_33V_3S : CONFIG_18V_3S;
+    size = v33 ? sizeof(CONFIG_33V_3S) : sizeof(CONFIG_18V_3S);
   }
+  // BSEC reads the blob with plain loads, so copy the selected one to RAM
+  uint8_t config[BSEC_MAX_PROPERTY_BLOB_SIZE]{};
+  progmem_memcpy(config, source, size);
+  this->bsec_status_ =
+      bsec_set_configuration(config, BSEC_MAX_PROPERTY_BLOB_SIZE, this->work_buffer_, sizeof(this->work_buffer_));
 }
 
 float BME680BSECComponent::calc_sensor_sample_rate_(SampleRate sample_rate) {
@@ -163,24 +167,19 @@ void BME680BSECComponent::dump_config() {
                 "  IAQ Mode: %s\n"
                 "  Supply Voltage: %sV\n"
                 "  Sample Rate: %s\n"
-                "  State Save Interval: %" PRIu32 "ms",
+                "  State Save Interval: %" PRIu32 "ms\n"
+                "  Temperature Sample Rate: %s\n"
+                "  Pressure Sample Rate: %s\n"
+                "  Humidity Sample Rate: %s",
                 this->temperature_offset_,
                 this->iaq_mode_ == IAQ_MODE_STATIC ? LOG_STR_LITERAL("Static") : LOG_STR_LITERAL("Mobile"),
                 this->supply_voltage_ == SUPPLY_VOLTAGE_3V3 ? LOG_STR_LITERAL("3.3") : LOG_STR_LITERAL("1.8"),
-                BME680_BSEC_SAMPLE_RATE_LOG(this->sample_rate_), this->state_save_interval_ms_);
-
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  ESP_LOGCONFIG(TAG, "    Sample Rate: %s", BME680_BSEC_SAMPLE_RATE_LOG(this->temperature_sample_rate_));
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  ESP_LOGCONFIG(TAG, "    Sample Rate: %s", BME680_BSEC_SAMPLE_RATE_LOG(this->pressure_sample_rate_));
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  ESP_LOGCONFIG(TAG, "    Sample Rate: %s", BME680_BSEC_SAMPLE_RATE_LOG(this->humidity_sample_rate_));
-  LOG_SENSOR("  ", "Gas Resistance", this->gas_resistance_sensor_);
-  LOG_SENSOR("  ", "IAQ", this->iaq_sensor_);
-  LOG_SENSOR("  ", "Numeric IAQ Accuracy", this->iaq_accuracy_sensor_);
+                BME680_BSEC_SAMPLE_RATE_LOG(this->sample_rate_), this->state_save_interval_ms_,
+                BME680_BSEC_SAMPLE_RATE_LOG(this->temperature_sample_rate_),
+                BME680_BSEC_SAMPLE_RATE_LOG(this->pressure_sample_rate_),
+                BME680_BSEC_SAMPLE_RATE_LOG(this->humidity_sample_rate_));
+  LOG_SUB_SENSORS(this);
   LOG_TEXT_SENSOR("  ", "IAQ Accuracy", this->iaq_accuracy_text_sensor_);
-  LOG_SENSOR("  ", "CO2 Equivalent", this->co2_equivalent_sensor_);
-  LOG_SENSOR("  ", "Breath VOC Equivalent", this->breath_voc_equivalent_sensor_);
 }
 
 void BME680BSECComponent::loop() {

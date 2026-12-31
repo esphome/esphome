@@ -3,15 +3,24 @@ import logging
 import re
 
 from esphome import automation
+from esphome.automation import parent_ref
 import esphome.codegen as cg
 from esphome.components.const import CONF_ON_DOUBLE_TAP, CONF_ON_TAP, CONF_TAP
+from esphome.components.sensor import (
+    TEMPERATURE as TEMPERATURE_KIND,
+    new_sensor,
+    sensor_schema,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
     CONF_ON_ERROR,
     CONF_ON_SUCCESS,
+    CONF_TEMPERATURE,
     CONF_THRESHOLD,
+    CONF_TYPE,
     CONF_UPDATE_INTERVAL,
+    ICON_THERMOMETER,
 )
 from esphome.core import CORE, ID
 from esphome.cpp_generator import MockObj, MockObjClass
@@ -55,6 +64,41 @@ DATA_PUBLISHER = cg.HubFunction(
     define="USE_MOTION_DATA_PUBLISHER",
 )
 DATA = DATA_PUBLISHER.param("data")
+
+# Each IMU's on-chip temperature sensor adds its publish of a new reading
+TEMPERATURE_PUBLISHER = cg.HubFunction(
+    "temperature",
+    cg.void,
+    [(cg.float_, "temperature")],
+    define="USE_MOTION_TEMPERATURE_PUBLISHER",
+)
+TEMPERATURE = TEMPERATURE_PUBLISHER.param("temperature")
+
+
+def temperature_sensor_schema(
+    hub_id_key: str,
+    hub_class: MockObjClass,
+    *,
+    accuracy_decimals: int = 2,
+    type_key: bool = True,
+) -> cv.Schema:
+    """Schema of an IMU temperature sensor; `type_key` adds the optional `type: temperature`."""
+    schema = sensor_schema(
+        kind=TEMPERATURE_KIND,
+        icon=ICON_THERMOMETER,
+        accuracy_decimals=accuracy_decimals,
+    ).extend({cv.GenerateID(hub_id_key): cv.use_id(hub_class)})
+    if type_key:
+        schema = schema.extend({cv.Optional(CONF_TYPE): cv.one_of(CONF_TEMPERATURE)})
+    return schema
+
+
+async def temperature_sensor_to_code(config: ConfigType, hub_id_key: str) -> None:
+    """Create an IMU temperature sensor and publish it from its hub's readings."""
+    var = await new_sensor(config)
+    hub = await cg.get_variable(config[hub_id_key])
+    TEMPERATURE_PUBLISHER.add(hub, parent_ref(var).publish_state(TEMPERATURE))
+
 
 SENSOR_SCHEMA = cv.Schema(
     {
@@ -232,16 +276,30 @@ async def new_motion_component(config: dict) -> MockObj:
 # --- Tap detection ---
 
 _TAP_ARGS = [(cg.uint8, "axis"), (bool, "negative")]
+CONF_ON_TRIPLE_TAP = "on_triple_tap"
 _TAP_CALLBACK_AUTOMATIONS = (
     automation.CallbackAutomation(CONF_ON_TAP, "add_on_tap_callback", _TAP_ARGS),
     automation.CallbackAutomation(
         CONF_ON_DOUBLE_TAP, "add_on_double_tap_callback", _TAP_ARGS
     ),
+    automation.CallbackAutomation(
+        CONF_ON_TRIPLE_TAP, "add_on_triple_tap_callback", _TAP_ARGS
+    ),
 )
 
 
-def tap_schema(default_threshold: str, extra: dict | None = None) -> cv.All:
-    """The `tap:` block for a platform; `extra` adds the chip's timing and pin options."""
+def tap_schema(
+    default_threshold: str,
+    extra: dict | None = None,
+    require_trigger: bool = True,
+    triple_tap: bool = False,
+) -> cv.Schema | cv.All:
+    """The `tap:` block for a platform; `extra` adds the chip's timing and pin options.
+
+    A platform that also reports taps another way (such as tap binary sensors) passes
+    `require_trigger=False`, so the block can set the tap options without an `on_*` trigger.
+    A chip that detects triple taps passes `triple_tap=True` to accept `on_triple_tap`.
+    """
     schema = cv.Schema(
         {
             cv.Optional(CONF_THRESHOLD, default=default_threshold): ACCELERATION_G,
@@ -250,14 +308,24 @@ def tap_schema(default_threshold: str, extra: dict | None = None) -> cv.All:
             cv.Optional(CONF_ON_DOUBLE_TAP): automation.validate_automation({}),
         }
     )
+    triggers = [CONF_ON_TAP, CONF_ON_DOUBLE_TAP]
+    if triple_tap:
+        schema = schema.extend(
+            {cv.Optional(CONF_ON_TRIPLE_TAP): automation.validate_automation({})}
+        )
+        triggers.append(CONF_ON_TRIPLE_TAP)
     if extra:
         schema = schema.extend(extra)
-    return cv.All(schema, cv.has_at_least_one_key(CONF_ON_TAP, CONF_ON_DOUBLE_TAP))
+    if not require_trigger:
+        return schema
+    return cv.All(schema, cv.has_at_least_one_key(*triggers))
 
 
 async def setup_tap(var: MockObj, tap: ConfigType) -> None:
     """Generate the shared part of a validated `tap:` block."""
     cg.add_define("USE_MOTION_TAP")
+    if CONF_ON_TRIPLE_TAP in tap:
+        cg.add_define("USE_MOTION_TRIPLE_TAP")
     cg.add(var.set_tap_threshold(tap[CONF_THRESHOLD]))
     await automation.build_callback_automations(var, tap, _TAP_CALLBACK_AUTOMATIONS)
 
@@ -294,10 +362,13 @@ async def _build_calibrate_action(config, action_id, template_arg, args):
     var = cg.new_Pvariable(action_id, template_arg, parent)
     if config.get(CONF_SAVE):
         cg.add(var.set_save(True))
-    if on_success := config.get(CONF_ON_SUCCESS):
-        await automation.build_automation(var.get_success_trigger(), [], on_success)
-    if on_error := config.get(CONF_ON_ERROR):
-        await automation.build_automation(var.get_error_trigger(), [], on_error)
+    for key, define, setter in (
+        (CONF_ON_SUCCESS, "USE_MOTION_CALIBRATE_ON_SUCCESS", var.set_on_success),
+        (CONF_ON_ERROR, "USE_MOTION_CALIBRATE_ON_ERROR", var.set_on_error),
+    ):
+        if (conf := config.get(key)) is not None:
+            cg.add_define(define)
+            cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
     return var
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 import logging
 from typing import Any
 
@@ -11,6 +12,9 @@ import pytest
 from esphome import config_validation as cv
 from esphome.components.esphome.ota import (
     AUTO_LOAD,
+    CONF_ALLOW_DELTA,
+    CONF_ALLOW_PARTITION_ACCESS,
+    CONF_DELTA_BASE,
     CONFIG_SCHEMA,
     FILTER_SOURCE_FILES,
     _encryption_schema,
@@ -97,6 +101,77 @@ def test_multiple_ports_rejected() -> None:
             cv.Invalid,
             match=r"Only a single port is supported for 'ota' 'platform: esphome'",
         ):
+            ota_esphome_final_validate({})
+    finally:
+        fv.full_config.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("second", "match"),
+    [
+        pytest.param({CONF_VERSION: 1}, "version is inconsistent", id="version"),
+        pytest.param(
+            {CONF_ID: ID("ota_b", is_manual=True)}, "id is inconsistent", id="id"
+        ),
+        pytest.param(
+            {CONF_PASSWORD: "other"}, "password is inconsistent", id="password"
+        ),
+    ],
+)
+def test_same_port_conflict_rejected(second: dict[str, Any], match: str) -> None:
+    """Same-port configs that disagree are refused instead of merged."""
+    first = _make_ota_config(
+        port=3232,
+        **{CONF_ID: ID("ota_a", is_manual=True), CONF_PASSWORD: "pw"},
+    )
+    full_conf = {CONF_OTA: [first, _make_ota_config(port=3232, **second)]}
+    token = fv.full_config.set(full_conf)
+    try:
+        with pytest.raises(cv.Invalid, match=match):
+            ota_esphome_final_validate({})
+    finally:
+        fv.full_config.reset(token)
+
+
+def test_partition_access_rejected_off_esp32(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP8266_ARDUINO)
+    full_conf = {
+        CONF_OTA: [_make_ota_config(port=8266, **{CONF_ALLOW_PARTITION_ACCESS: True})]
+    }
+    token = fv.full_config.set(full_conf)
+    try:
+        with pytest.raises(cv.Invalid, match="only supported on the esp32"):
+            ota_esphome_final_validate({})
+    finally:
+        fv.full_config.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("options", "expectation"),
+    [
+        (
+            {CONF_DELTA_BASE: "base.bin"},
+            pytest.raises(cv.Invalid, match="delta_base needs"),
+        ),
+        (
+            {CONF_DELTA_BASE: "base.bin", CONF_ALLOW_DELTA: False},
+            pytest.raises(cv.Invalid, match="delta_base needs"),
+        ),
+        ({CONF_DELTA_BASE: "base.bin", CONF_ALLOW_DELTA: True}, nullcontext()),
+    ],
+)
+def test_delta_base_needs_allow_delta(
+    set_core_config: SetCoreConfigCallable,
+    options: dict[str, Any],
+    expectation: AbstractContextManager[Any],
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    full_conf = {CONF_OTA: [_make_ota_config(port=3232, **options)]}
+    token = fv.full_config.set(full_conf)
+    try:
+        with expectation:
             ota_esphome_final_validate({})
     finally:
         fv.full_config.reset(token)

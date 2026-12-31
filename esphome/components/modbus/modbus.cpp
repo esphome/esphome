@@ -15,11 +15,7 @@ static constexpr uint32_t DEFERRED_SEND_TIMEOUT_ID = 0;
 
 static constexpr size_t MODBUS_MAX_LOG_BYTES = 64;
 
-static constexpr uint32_t US_PER_SEC = 1000000;
 static constexpr uint32_t US_PER_MS = 1000;
-
-// Minimum interframe delay per the Modbus spec (fixed 1750us above 19200 baud)
-static constexpr uint32_t MODBUS_MIN_FRAME_DELAY_US = 1750;
 
 // Diagnostics only: the backdated byte stamp can precede last_send_ (echo, or noise during our own
 // send), where an unsigned wrap would print ~4.29e9.
@@ -33,17 +29,9 @@ void Modbus::setup() {
     this->flow_control_pin_->setup();
   }
 
-  // RTU specifies 11 bits per character but 8N1 is 10, so derive it from the framing. The schema
-  // forbids a zero, so one here means the hub never set it (weikai): fall back to 8N1 and a 1 baud floor.
-  const uint8_t data_bits = this->parent_->get_data_bits() != 0 ? this->parent_->get_data_bits() : 8;
-  const uint8_t stop_bits = this->parent_->get_stop_bits() != 0 ? this->parent_->get_stop_bits() : 1;
-  const uint32_t baud_rate = std::max<uint32_t>(1u, this->parent_->get_baud_rate());
-  this->bits_per_char_ = static_cast<uint8_t>(
-      1 + data_bits + (this->parent_->get_parity() == uart::UART_CONFIG_PARITY_NONE ? 0 : 1) + stop_bits);
-
-  // 3.5 characters * bits per character * 1e6 us/sec / (bits/sec) (Standard modbus frame delay)
-  this->frame_delay_us_ =
-      std::max(MODBUS_MIN_FRAME_DELAY_US, (uint32_t) (3.5 * this->bits_per_char_ * US_PER_SEC / baud_rate) + 1);
+  // 3.5 characters on the wire (Standard modbus frame delay). RTU specifies 11 bits per character but
+  // 8N1 is 10, so the UART's framing sets the length.
+  this->frame_delay_us_ = this->parent_->frame_gap_us();
 
   // When rx_full_threshold is configured (non-zero), the UART has a hardware FIFO with a
   // meaningful threshold (e.g., ESP32 native UART), so we can calculate a precise delay.
@@ -51,13 +39,12 @@ void Modbus::setup() {
   static constexpr uint32_t DEFAULT_LONG_RX_BUFFER_DELAY_US = 50 * US_PER_MS;
   size_t rx_threshold = this->parent_->get_rx_full_threshold();
   this->long_rx_buffer_delay_us_ = rx_threshold != uart::UARTComponent::RX_FULL_THRESHOLD_UNSET
-                                       ? (uint32_t) (rx_threshold * this->bits_per_char_ * US_PER_SEC / baud_rate) + 1
+                                       ? this->parent_->wire_time_us(rx_threshold) + 1
                                        : DEFAULT_LONG_RX_BUFFER_DELAY_US;
 
   // The idle-timeout interrupt fires rx_timeout characters after the last byte, so that much silence
   // has already passed by the time we read it: backdate so the gap measures silence on the wire.
-  this->rx_detect_latency_us_ =
-      (uint32_t) (this->parent_->get_rx_timeout() * this->bits_per_char_ * US_PER_SEC / baud_rate);
+  this->rx_detect_latency_us_ = this->parent_->wire_time_us(this->parent_->get_rx_timeout());
 }
 
 void Modbus::loop() {
@@ -244,46 +231,19 @@ void ModbusServerHub::parse_modbus_frames() {
     this->clear_rx_buffer_(LOG_STR("timeout after partial response"), true);
 }
 
-// Scans forward from min_length to find a frame boundary by CRC match for unknown-length function codes.
-// Returns the matched frame length, or 0 if no valid CRC was found within MAX_FRAME_SIZE.
-uint16_t Modbus::find_frame_end_by_crc_(uint16_t min_length) const {
-  const uint8_t *raw = &this->rx_buffer_[0];
-  const size_t size = this->rx_buffer_.size();
-  const auto max_len = static_cast<uint16_t>(std::min(size, size_t(MAX_FRAME_SIZE)));
-  if (min_length > max_len)
-    return 0;
-  // The Modbus CRC (poly 0xa001, refin/refout false) keeps its running state in the returned value,
-  // so we seed once over the first min_length bytes and extend one byte at a time instead of
-  // recomputing the whole prefix for every candidate length.
-  uint16_t crc = crc16(raw, min_length);
-  if (crc == 0)
-    return min_length;
-  for (uint16_t len = min_length; len < max_len; len++) {
-    crc = crc16(&raw[len], 1, crc);
-    if (crc == 0)
-      return len + 1;
-  }
-  return 0;
-}
-
 bool Modbus::parse_modbus_server_frame_() {
-  size_t size = this->rx_buffer_.size();
-  uint16_t frame_length = helpers::server_frame_length(this->rx_buffer_.data(), this->rx_buffer_.size());
-
-  if (size < frame_length)
-    return true;
+  uint16_t frame_length;
+  const uint8_t *rx = this->rx_buffer_.data();
+  const size_t rx_size = this->rx_buffer_.size();
+  const helpers::Take take =
+      helpers::take_rtu_frame(rx, rx_size, helpers::server_frame_length(rx, rx_size), &frame_length);
+  if (take != helpers::Take::TAKE_FRAME)
+    return take == helpers::Take::TAKE_NEED_MORE;
 
   uint8_t address = this->rx_buffer_[0];
   uint8_t function_code = this->rx_buffer_[1];
-
   if (helpers::is_function_code_unknown_length(function_code)) {
-    frame_length = this->find_frame_end_by_crc_(frame_length);
-    if (frame_length == 0)
-      return size < MAX_FRAME_SIZE;  // Continue to parse until we hit max size
     ESP_LOGD(TAG, "Unknown-length function %02X found", function_code);
-  } else {
-    if (crc16(&this->rx_buffer_[0], frame_length) != 0)
-      return false;
   }
 
   // Process before clearing: process_modbus_server_frame (receiving a response or peer message) never sends a reply
@@ -298,23 +258,18 @@ bool Modbus::parse_modbus_server_frame_() {
 }
 
 bool ModbusServerHub::parse_modbus_client_frame_() {
-  size_t size = this->rx_buffer_.size();
-  uint16_t frame_length = helpers::client_frame_length(this->rx_buffer_.data(), this->rx_buffer_.size());
-
-  if (size < frame_length)
-    return true;
+  uint16_t frame_length;
+  const uint8_t *rx = this->rx_buffer_.data();
+  const size_t rx_size = this->rx_buffer_.size();
+  const helpers::Take take =
+      helpers::take_rtu_frame(rx, rx_size, helpers::client_frame_length(rx, rx_size), &frame_length);
+  if (take != helpers::Take::TAKE_FRAME)
+    return take == helpers::Take::TAKE_NEED_MORE;
 
   uint8_t address = this->rx_buffer_[0];
   uint8_t function_code = this->rx_buffer_[1];
-
   if (helpers::is_function_code_unknown_length(function_code)) {
-    frame_length = this->find_frame_end_by_crc_(frame_length);
-    if (frame_length == 0)
-      return size < MAX_FRAME_SIZE;  // Continue to parse until we hit max size
     ESP_LOGD(TAG, "Unknown-length function %02X found", function_code);
-  } else {
-    if (crc16(&this->rx_buffer_[0], frame_length) != 0)
-      return false;
   }
 
   // Clear before processing: process_modbus_client_frame_ dispatches to a server device which sends
@@ -828,8 +783,7 @@ bool Modbus::send_frame_(const ModbusFrame &frame) {
     this->last_send_tx_offset_ = 0;
   } else {
     this->write_array(frame.data.data(), frame.size());
-    this->last_send_tx_offset_ =
-        frame.size() * this->bits_per_char_ * US_PER_SEC / std::max<uint32_t>(1u, this->parent_->get_baud_rate()) + 1;
+    this->last_send_tx_offset_ = this->parent_->wire_time_us(frame.size()) + 1;
   }
 
   uint32_t now = micros();
@@ -888,7 +842,7 @@ void ModbusClientHub::dump_config() {
                 "  Bits Per Character: %" PRIu8 "\n"
                 "  Rx Detect Latency: %" PRIu32 " us",
                 this->send_wait_time_us_ / US_PER_MS, this->turnaround_delay_us_ / US_PER_MS, this->frame_delay_us_,
-                this->long_rx_buffer_delay_us_, this->bits_per_char_, this->rx_detect_latency_us_);
+                this->long_rx_buffer_delay_us_, this->parent_->bits_per_char(), this->rx_detect_latency_us_);
   LOG_PIN("  Flow Control Pin: ", this->flow_control_pin_);
 }
 void ModbusServerHub::dump_config() {
@@ -898,7 +852,7 @@ void ModbusServerHub::dump_config() {
                 "  Long Rx Buffer Delay: %" PRIu32 " us\n"
                 "  Bits Per Character: %" PRIu8 "\n"
                 "  Rx Detect Latency: %" PRIu32 " us",
-                this->frame_delay_us_, this->long_rx_buffer_delay_us_, this->bits_per_char_,
+                this->frame_delay_us_, this->long_rx_buffer_delay_us_, this->parent_->bits_per_char(),
                 this->rx_detect_latency_us_);
   LOG_PIN("  Flow Control Pin: ", this->flow_control_pin_);
 }

@@ -372,6 +372,16 @@ def test_uart_debug_lists_its_options(language_schema_dir: Path) -> None:
     assert {"direction", "after", "sequence"} <= set(config_vars)
 
 
+def test_toolchain_lists_its_options(language_schema_dir: Path) -> None:
+    esp32_schema = json.loads((language_schema_dir / "esp32.json").read_text())
+    toolchain = esp32_schema["esp32"]["schemas"]["CONFIG_SCHEMA"]["schema"][
+        "config_vars"
+    ]["toolchain"]
+
+    assert toolchain["type"] == "enum"
+    assert toolchain["values"] == {"platformio": None, "esp-idf": None}
+
+
 def test_automation_with_one_extra_key_keeps_it(language_schema_dir: Path) -> None:
     """A trigger whose only extra key is not trigger_id still lists that key."""
     modbus_schema = json.loads((language_schema_dir / "modbus_client.json").read_text())
@@ -500,6 +510,27 @@ def test_convert_typed_schema_with_an_empty_type(
     assert config_var["typed_key"] == "mode"
     assert "byte" in config_var["types"]["with_keys"]["config_vars"]
     assert config_var["types"]["no_keys"] == {"config_vars": {}}
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"key": "mode", "default_type": "a"}, "a"),
+        ({"key": "mode"}, None),
+    ],
+)
+def test_convert_typed_schema_default_type(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict, expected: str | None
+) -> None:
+    """A typed_schema's default type is dumped, so editors know the type key may be left out."""
+    types = {"a": cv.Schema({}), "b": cv.Schema({})}
+    schema = cv.typed_schema(types, **kwargs)
+    # cv.typed_schema was decorated before the script enabled extraction, so register it by hand
+    monkeypatch.setitem(_bls.ejs.typed_schemas, repr(schema), ((types,), kwargs))
+    config_var: dict = {}
+    _bls.convert(schema, config_var, "/test")
+
+    assert config_var.get("default_type") == expected
 
 
 def _schema(config_vars: dict | None = None, extends: list | None = None) -> dict:
@@ -767,3 +798,29 @@ def test_shrink_enum_collapse_reports_dropped_siblings(
     assert "dropped ['base.B'] beside sibling extends at mod.schemas.CONFIG_SCHEMA" in (
         capsys.readouterr().out
     )
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("lvgl.update", ("lvgl", "update")),
+        ("unknown.do", ("unknown", "do")),
+        ("sensor.template.publish", ("template.sensor", "publish")),
+        ("lvgl.table.update", ("lvgl", "table.update")),
+        ("lvgl.table.cell.update", ("lvgl", "table.cell.update")),
+        ("lvgl.chart.series.append", ("lvgl", "chart.series.append")),
+        ("unknown.thing.do", None),
+    ],
+)
+def test_split_registry_name(name: str, expected: tuple[str, str] | None) -> None:
+    assert _bls.split_registry_name(name, {"sensor"}, {"lvgl", "sensor"}) == expected
+
+
+def test_lvgl_actions_with_long_names_keep_their_own_schemas(
+    lvgl_schema: dict,
+) -> None:
+    """A four-part action name used to overwrite the schema of the action before it."""
+    actions = lvgl_schema["lvgl"]["action"]
+    table_cell = actions["table.cell.update"]["schema"]["config_vars"]
+    assert {"row", "column", "text"} <= set(table_cell)
+    assert "row" not in actions["table.update"]["schema"]["config_vars"]

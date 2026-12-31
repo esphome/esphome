@@ -2,6 +2,12 @@
 
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#ifdef USE_HDMI_CEC_UART
+#include "esphome/components/uart/uart_component.h"
+#endif
+#ifdef USE_HDMI_CEC_DECODER
+#include "cec_decoder.h"
+#endif
 #ifdef USE_ESP8266
 #include <Arduino.h>
 #endif
@@ -33,11 +39,75 @@ static constexpr uint32_t SIGNAL_FREE_TIME_AFTER_XMIT_SUCCESS = TOTAL_BIT_US * 7
 static constexpr uint32_t ABORTED_FRAME_US = TOTAL_BIT_US * 15;  // no edge for this long: our frame was cut short
 static constexpr uint8_t MAX_ATTEMPTS = 8;  // CEC allows 5, but a busy bus counts as an attempt here too
 
+// Opcodes of the built-in replies
+static constexpr uint8_t ABORT_REASON_UNRECOGNIZED_OPCODE = 0x00;
+static constexpr uint8_t ABORT_REASON_REFUSED = 0x04;
+static constexpr uint8_t CEC_VERSION_1_4 = 0x05;
+
+#ifdef USE_HDMI_CEC_FEATURE_ABORT
+/// A directed answer to a request, likely one a lambda sent: never aborted, since Feature Abort is
+/// for requests the device does not support
+static bool is_response(uint8_t opcode) {
+  switch (opcode) {
+    case OPCODE_TUNER_DEVICE_STATUS:
+    case OPCODE_DECK_STATUS:
+    case OPCODE_SET_OSD_NAME:
+    case OPCODE_REPORT_AUDIO_STATUS:
+    case OPCODE_SYSTEM_AUDIO_MODE_STATUS:
+    case OPCODE_MENU_STATUS:
+    case OPCODE_REPORT_POWER_STATUS:
+    case OPCODE_CEC_VERSION:
+    case OPCODE_REPORT_SHORT_AUDIO_DESCRIPTOR:
+    case OPCODE_REPORT_ARC_INITIATED:
+    case OPCODE_REPORT_ARC_TERMINATED:
+      return true;
+    default:
+      return false;
+  }
+}
+#endif
+
+/// An on_message automation with a data prefix answers this opcode itself
+static bool is_claimed(uint8_t opcode) {
+#ifdef HDMI_CEC_CLAIMED_OPCODE_COUNT
+  for (uint8_t i = 0; i < HDMI_CEC_CLAIMED_OPCODE_COUNT; i++) {
+    if (progmem_read_byte(&CLAIMED_OPCODES[i]) == opcode) {
+      return true;
+    }
+  }
+#endif
+  return false;
+}
+
 Frame::Frame(uint8_t initiator_addr, uint8_t destination_addr, std::span<const uint8_t> payload) {
   this->data_[0] = ((initiator_addr & 0xf) << 4) | (destination_addr & 0xf);
+  // No length clamp: send() refuses a payload over MAX_PAYLOAD_LENGTH, and the built-in replies are shorter
   this->size_ = 1 + payload.size();
-  std::copy(payload.begin(), payload.end(), this->data_.begin() + 1);
+  // the payload may be a flash table (hdmi_cec.send); progmem_memcpy reads RAM too. A poll has none,
+  // and memcpy from its null data is undefined even for no bytes
+  if (!payload.empty()) {
+    progmem_memcpy(this->data_.data() + 1, payload.data(), payload.size());
+  }
 }
+
+#ifdef ESPHOME_LOG_HAS_DEBUG
+void Frame::to_text(char (&line)[TEXT_SIZE]) const {
+  format_hex_pretty_to(line, this->bytes().data(), this->size());
+#ifdef USE_HDMI_CEC_DECODER
+  // A frame always has its header byte
+  size_t pos = buf_append_str(line, TEXT_SIZE, format_hex_pretty_size(this->size()) - 1, " \"");
+  // The decoder leaves room for the closing quote
+  pos = Decoder(*this, line, TEXT_SIZE - 1, pos).decode();
+  buf_append_str(line, TEXT_SIZE, pos, "\"");
+#endif
+}
+
+static void log_frame(const LogString *what, const Frame &frame) {
+  char line[Frame::TEXT_SIZE];
+  frame.to_text(line);
+  ESP_LOGD(TAG, "%s: %s", LOG_STR_ARG(what), line);
+}
+#endif
 
 void HDMICEC::setup() {
   // The line is open drain with a weak pull-up: driven low to send, released to read
@@ -63,6 +133,21 @@ void HDMICEC::dump_config() {
                 "  Promiscuous mode: %s",
                 this->address_, YESNO(this->monitor_mode_), YESNO(this->promiscuous_mode_));
   LOG_PIN("  Pin: ", this->pin_);
+  if (this->physical_address_ != UNSET_PHYSICAL_ADDRESS) {
+    const uint8_t high = this->physical_address_ >> 8;
+    const uint8_t low = this->physical_address_;
+    ESP_LOGCONFIG(TAG, "  Physical address: %X.%X.%X.%X", high_nibble(high), low_nibble(high), high_nibble(low),
+                  low_nibble(low));
+  }
+#ifdef HDMI_CEC_OSD_NAME_LENGTH
+  ESP_LOGCONFIG(TAG, "  OSD name: %s", LOG_STR_ARG(OSD_NAME_REPLY + 1));
+#endif
+#ifdef USE_HDMI_CEC_DECODER
+  ESP_LOGCONFIG(TAG, "  Decode messages: YES");
+#endif
+#ifdef USE_HDMI_CEC_UART
+  ESP_LOGCONFIG(TAG, "  Transmit: UART");
+#endif
 }
 
 void HDMICEC::loop() {
@@ -73,14 +158,13 @@ void HDMICEC::loop() {
              count == 1 ? LOG_STR_LITERAL("") : LOG_STR_LITERAL("s"));
     this->reported_dropped_frames_ = dropped;
   }
+
   // One inbound frame per pass keeps the time spent in the automations bounded
   if (const Frame *frame = this->frames_queue_.front()) {
-    ESP_LOGD_HEX(TAG, frame->bytes().data(), frame->size(), Frame::MAX_LENGTH, "Received: %s");
-#ifdef HDMI_CEC_MESSAGE_CALLBACK_COUNT
-    this->message_callbacks_.call(frame->initiator_addr(), frame->destination_addr(), frame->payload());
-#endif
+    this->handle_received_message_(frame);
     this->frames_queue_.pop_front();
   }
+
   // A frame being sent stays at the front of the queue until its attempts are over
   if (!this->send_queue_.is_empty()) {
     this->transmit_message_();
@@ -88,6 +172,61 @@ void HDMICEC::loop() {
   if (this->frames_queue_.is_empty() && this->send_queue_.is_empty()) {
     this->disable_loop();
   }
+}
+
+// Polling frames (header only) never get here: the receive interrupt answers them with the acknowledge
+void HDMICEC::handle_received_message_(const Frame *frame) {
+#ifdef ESPHOME_LOG_HAS_DEBUG
+  log_frame(LOG_STR("Received"), *frame);
+#endif
+#ifdef HDMI_CEC_MESSAGE_CALLBACK_COUNT
+  this->message_callbacks_.call(frame->initiator_addr(), frame->destination_addr(), frame->payload());
+#endif
+  // Only a frame directed at us from a registered device gets a built-in reply: a broadcast is
+  // never answered (so an instance on the unregistered address 0xF answers nothing, though it may
+  // still send), and an unregistered initiator cannot be answered directly
+  if (!this->monitor_mode_ && !frame->is_broadcast() && frame->destination_addr() == this->address_ &&
+      frame->initiator_addr() != Frame::BROADCAST_ADDRESS && !is_claimed(frame->opcode())) {
+    this->reply_builtin_(frame);
+  }
+}
+
+void HDMICEC::reply_builtin_(const Frame *frame) {
+  const uint8_t source = frame->initiator_addr();
+  const uint8_t opcode = frame->opcode();
+  switch (opcode) {
+    case OPCODE_FEATURE_ABORT:
+      return;  // never answered
+    case OPCODE_GET_CEC_VERSION:
+      this->send(source, {OPCODE_CEC_VERSION, CEC_VERSION_1_4});
+      return;
+    case OPCODE_GIVE_PHYSICAL_ADDRESS:
+      if (this->physical_address_ != UNSET_PHYSICAL_ADDRESS) {
+        // Reported to everybody, with the device type the logical address stands for
+        this->send(Frame::BROADCAST_ADDRESS,
+                   {OPCODE_REPORT_PHYSICAL_ADDRESS, static_cast<uint8_t>(this->physical_address_ >> 8),
+                    static_cast<uint8_t>(this->physical_address_), this->device_type_});
+        return;
+      }
+      break;
+#ifdef HDMI_CEC_OSD_NAME_LENGTH
+    case OPCODE_GIVE_OSD_NAME:
+      this->send(source, std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(OSD_NAME_REPLY),
+                                                  1 + HDMI_CEC_OSD_NAME_LENGTH));
+      return;
+#endif
+    default:
+      break;
+  }
+#ifdef USE_HDMI_CEC_FEATURE_ABORT
+  if (is_response(opcode)) {
+    return;
+  }
+  // Nothing here or in an automation answers it: tell the initiator, as the bus expects. <Abort> is a
+  // test message that CEC requires to be refused
+  this->send(source, {OPCODE_FEATURE_ABORT, opcode,
+                      opcode == OPCODE_ABORT ? ABORT_REASON_REFUSED : ABORT_REASON_UNRECOGNIZED_OPCODE});
+#endif
 }
 
 bool HDMICEC::send(uint8_t source, uint8_t destination, std::span<const uint8_t> payload) {
@@ -111,13 +250,17 @@ bool HDMICEC::send(uint8_t source, uint8_t destination, std::span<const uint8_t>
   }
   *frame = Frame(source, destination, payload);
   this->send_queue_.push_back();
+  // Not enable_loop_soon_any_context(): send() is only called on the main loop (automations, lambdas
+  // and the built-in replies), where this re-enables a sleeping loop at once
   this->enable_loop();
   return true;
 }
 
 void HDMICEC::transmit_message_() {
+  // The edge first: an interrupt after micros() would leave it newer than now, and the difference would wrap
+  const uint32_t last_edge = atomic_get(this->last_edge_us_);
   const uint32_t now = micros();
-  const uint32_t since_last_edge = now - atomic_get(this->last_edge_us_);
+  const uint32_t since_last_edge = now - last_edge;
   if (this->transmitting_) {
     // The interrupt sees our own frame; wait for its end of message bit, or give up when the
     // bus went quiet without one
@@ -158,8 +301,7 @@ void HDMICEC::transmit_message_() {
   this->transmit_attempts_++;
 #ifdef ESPHOME_LOG_HAS_DEBUG
   if (this->transmit_attempts_ == 1) {
-    char line[format_hex_pretty_size(Frame::MAX_LENGTH)];
-    ESP_LOGD(TAG, "Sending: %s", format_hex_pretty_to(line, frame->bytes().data(), frame->size()));
+    log_frame(LOG_STR("Sending"), *frame);
   }
 #endif
   // The interrupt counts the bytes and acknowledge bits of our own frame
@@ -172,7 +314,8 @@ void HDMICEC::transmit_message_() {
     this->transmitting_ = false;
     this->finish_attempt_(false);
   }
-  // Otherwise the acknowledge result arrives through the interrupt
+  // Otherwise, a UART transmit can proceed in the background,
+  // and the transmit acknowledge result arrives through the receiver interrupt
 }
 
 void HDMICEC::finish_attempt_(bool sent_ok) {
@@ -191,25 +334,61 @@ bool HDMICEC::transmit_frame_(const Frame *frame) {
   if (!this->send_start_bit_()) {
     return false;
   }
-  const auto bytes = frame->bytes();
-  for (size_t byte_inx = 0; byte_inx < bytes.size(); byte_inx++) {
-    const uint8_t current_byte = bytes[byte_inx];
-    // Most significant bit first. The four initiator address bits watch for a collision with
-    // another initiator that started at the same moment; a lower address wins by holding the line
-    for (int8_t i = 7; i >= 0; i--) {
-      const bool bit_value = (current_byte >> i) & 0x1;
-      if (!this->send_bit_(bit_value) && byte_inx == 0 && i >= 4) {
-        ESP_LOGD(TAG, "Bus collision on sending initiator address 0x%X on attempt %u", frame->initiator_addr(),
-                 this->transmit_attempts_);
-        return false;
-      }
+  // The four initiator address bits, most significant first, watch for a collision with another
+  // initiator that started at the same moment; a lower address wins by holding the line
+  const uint8_t header = frame->bytes()[0];
+  for (int8_t i = 7; i >= 4; i--) {
+    if (!this->send_bit_((header >> i) & 0x1)) {
+      ESP_LOGD(TAG, "Bus collision on sending initiator address 0x%X on attempt %u", frame->initiator_addr(),
+               this->transmit_attempts_);
+      return false;
     }
-    // End of message bit, then the acknowledge bit which the receiver may pull low
-    this->send_bit_(byte_inx == bytes.size() - 1);
-    this->send_bit_(true);
   }
+  this->transmit_body_(frame);
   return true;
 }
+
+/// The bits sent for frame byte i, highest first from bit frame_first_bit(i): the byte, its end of
+/// message bit and the acknowledge bit (sent high, the receiver pulls it low)
+static uint16_t frame_bits(std::span<const uint8_t> bytes, size_t i) {
+  return (static_cast<uint16_t>(bytes[i]) << 2) | (i == bytes.size() - 1 ? 0x2 : 0) | 0x1;
+}
+/// The header starts after its initiator address bits
+static int8_t frame_first_bit(size_t i) { return i == 0 ? 5 : 9; }
+
+// At 2083 baud one UART byte (start bit, 8 data bits, stop bit) spans two CEC bits of five UART
+// bits each. The UART start bit is low and its stop bit high, so a byte always begins the first
+// CEC bit low and ends the second one high; the data bits, sent least significant first, fill in
+// the rest: a logical 0 is low for three UART bits, a logical 1 for one.
+size_t encode_uart_body(const Frame &frame, uint8_t *out) {
+  static constexpr uint8_t TWO_BITS_TO_UART_BYTE[4] PROGMEM = {0x8C, 0xEC, 0x8F, 0xEF};  // 00, 01, 10, 11
+  size_t length = 0;
+  const auto bytes = frame.bytes();
+  for (size_t i = 0; i < bytes.size(); i++) {
+    const uint16_t bits = frame_bits(bytes, i);
+    for (int8_t pair = frame_first_bit(i) / 2; pair >= 0; pair--) {
+      out[length++] = progmem_read_byte(&TWO_BITS_TO_UART_BYTE[(bits >> (2 * pair)) & 0x3]);
+    }
+  }
+  return length;
+}
+
+#ifdef USE_HDMI_CEC_UART
+void HDMICEC::transmit_body_(const Frame *frame) {
+  uint8_t data[MAX_UART_BODY_LENGTH];
+  this->uart_->write_array(data, encode_uart_body(*frame, data));
+}
+#else
+void HDMICEC::transmit_body_(const Frame *frame) {
+  const auto bytes = frame->bytes();
+  for (size_t i = 0; i < bytes.size(); i++) {
+    const uint16_t bits = frame_bits(bytes, i);
+    for (int8_t bit = frame_first_bit(i); bit >= 0; bit--) {
+      this->send_bit_((bits >> bit) & 0x1);
+    }
+  }
+}
+#endif
 
 bool HDMICEC::send_start_bit_() {
   if (!this->isr_pin_.digital_read()) {

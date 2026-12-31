@@ -14,7 +14,7 @@ static constexpr size_t BUFFER_PADDING = 8;
 static constexpr size_t frame_size(uint16_t num_leds) { return num_leds * 4 + BUFFER_PADDING; }
 /// The frame plus one effect byte per LED
 static constexpr size_t buffer_bytes(uint16_t num_leds) { return frame_size(num_leds) + num_leds; }
-class SpiLedStrip final : public light::AddressableLight,
+class SpiLedStrip final : public light::BufferedAddressableLight,
                           public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_HIGH,
                                                 spi::CLOCK_PHASE_TRAILING, spi::DATA_RATE_1MHZ> {
  public:
@@ -24,20 +24,9 @@ class SpiLedStrip final : public light::AddressableLight,
   void setup() override;
   float get_setup_priority() const override { return setup_priority::IO; }
 
-  int32_t size() const override { return this->num_leds_; }
-
-  light::LightTraits get_traits() override;
-
   void dump_config() override;
 
   void write_state(light::LightState *state) override;
-
-  void clear_effect_data() override { this->internal_accessor_.clear_effect_data(this->num_leds_); }
-
- protected:
-  light::CorrectedBufferColorAccessor internal_accessor_{
-      nullptr, nullptr, {2, 1, 0, light::ChannelColors::RESERVED_WHITE}, &this->correction_};
-  uint16_t num_leds_;
 };
 
 }  // namespace esphome::spi_led_strip

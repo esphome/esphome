@@ -4,6 +4,7 @@
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::kamstrup_kmp {
 
@@ -65,25 +66,22 @@ static const uint16_t CMD_VOLUME = 0x0044;
 
 class KamstrupKMPComponent final : public PollingComponent, public uart::UARTDevice {
  public:
-  SUB_SENSOR(heat_energy)
-  SUB_SENSOR(power)
-  SUB_SENSOR(temp1)
-  SUB_SENSOR(temp2)
-  SUB_SENSOR(temp_diff)
-  SUB_SENSOR(flow)
-  SUB_SENSOR(volume)
+  SUB_SENSORS((heat_energy, "Heat Energy"), (power, "Power"), (temp1, "Temperature 1"), (temp2, "Temperature 2"),
+              (temp_diff, "Temperature Difference"), (flow, "Flow"), (volume, "Volume"))
   void dump_config() override;
   void update() override;
   void loop() override;
+  SLOT_LIST_REQUIRES(KAMSTRUP_KMP_CUSTOM_SENSOR_COUNT)
   void add_custom_sensor(sensor::Sensor *sensor, uint16_t command) {
-    this->custom_sensors_.push_back(sensor);
-    this->custom_commands_.push_back(command);
+    this->custom_sensors_.push_back({sensor, command});
   }
 
  protected:
-  // Custom sensors and commands
-  std::vector<sensor::Sensor *> custom_sensors_;
-  std::vector<uint16_t> custom_commands_;
+  struct CustomSensor {
+    sensor::Sensor *sensor;
+    uint16_t command;
+  };
+  [[no_unique_address]] SlotList<CustomSensor, KAMSTRUP_KMP_CUSTOM_SENSOR_COUNT> custom_sensors_;
 
   // Command queue
   std::queue<uint16_t> command_queue_;

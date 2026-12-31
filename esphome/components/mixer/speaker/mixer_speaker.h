@@ -56,6 +56,8 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   void start() override;
   void stop() override;
   void finish() override;
+  /// @brief Goes idle with no timeout, otherwise finishes.
+  void drain() override;
 
   bool has_buffered_data() const override;
 
@@ -88,16 +90,16 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   void set_parent(MixerSpeaker *parent) { this->parent_ = parent; }
   void set_timeout(uint32_t ms) { this->timeout_ms_ = ms; }
 
-  std::weak_ptr<audio::RingBufferAudioSource> get_audio_source() { return this->audio_source_; }
-
  protected:
   friend class MixerSpeaker;
+  bool has_unplayed_audio() const override;
   esp_err_t start_();
   void enter_stopping_state_();
   void send_command_(uint32_t command_bit, bool wake_loop = false);
 
   MixerSpeaker *parent_;
 
+  // Written on the main loop; read by the mixer task (audio_source_) and play()'s task (ring_buffer_), under a lock
   std::shared_ptr<audio::RingBufferAudioSource> audio_source_;
   std::weak_ptr<ring_buffer::RingBuffer> ring_buffer_;
 
@@ -107,12 +109,12 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   bool stop_gracefully_{false};
 
   bool pause_state_{false};
-  std::atomic<bool> has_contributed_{false};  // Tracks if source has contributed during this session
 
   esp_audio_libs::gain::GainRamp ducking_ramp_;
 
   std::atomic<uint32_t> pending_playback_frames_{0};
-  std::atomic<uint32_t> playback_delay_frames_{0};  // Frames in output pipeline when this source started contributing
+  // Other sources' frames ahead of this source's in the output pipeline
+  std::atomic<uint32_t> playback_delay_frames_{0};
 
   EventGroupHandle_t event_group_{nullptr};
   uint32_t stopping_start_ms_{0};

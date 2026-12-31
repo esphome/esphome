@@ -29,8 +29,10 @@ PACKET_TYPE = cg.std_vector.template(cg.uint8)
 RX_FIFO_SIZE = 64
 
 # Config keys
+CONF_CC1101_ID = "cc1101_id"
 CONF_RX_ATTENUATION = "rx_attenuation"
 CONF_DC_BLOCKING_FILTER = "dc_blocking_filter"
+CONF_FREQUENCY_OFFSET = "frequency_offset"
 CONF_IF_FREQUENCY = "if_frequency"
 CONF_FILTER_BANDWIDTH = "filter_bandwidth"
 CONF_CHANNEL_SPACING = "channel_spacing"
@@ -192,6 +194,9 @@ CONFIG_MAP = {
     cv.Optional(CONF_FREQUENCY, default="433.92MHz"): cv.All(
         cv.frequency, cv.float_range(min=300.0e6, max=928.0e6)
     ),
+    cv.Optional(CONF_FREQUENCY_OFFSET): cv.All(
+        cv.frequency, cv.float_range(min=-200000, max=200000)
+    ),
     cv.Optional(CONF_IF_FREQUENCY, default="153kHz"): cv.All(
         cv.frequency, cv.float_range(min=25000, max=788000)
     ),
@@ -276,6 +281,17 @@ def _validate_packet_mode(config: ConfigType) -> ConfigType:
     return config
 
 
+def _validate_manchester(config: ConfigType) -> ConfigType:
+    modulation = config[CONF_MODULATION_TYPE]
+    if config[CONF_MANCHESTER] and modulation in ("4-FSK", "MSK"):
+        raise cv.Invalid(
+            f"manchester is not supported with modulation_type {modulation} "
+            "(CC1101 datasheet, section 16)",
+            path=[CONF_MANCHESTER],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -291,6 +307,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(cv.COMPONENT_SCHEMA)
     .extend(spi.spi_device_schema(cs_pin_required=True)),
     _validate_packet_mode,
+    _validate_manchester,
 )
 
 
@@ -315,16 +332,18 @@ async def to_code(config):
             cg.add(var.set_packet_length_lambda(lambda_))
         else:
             cg.add(var.set_packet_length(packet_length))
-    if CONF_ON_PACKET in config:
-        await automation.build_automation(
-            var.get_packet_trigger(),
-            [
-                (PACKET_TYPE, "x"),
-                (cg.float_, "freq_offset"),
-                (cg.float_, "rssi"),
-                (cg.uint8, "lqi"),
-            ],
-            config[CONF_ON_PACKET],
+    if (on_packet := config.get(CONF_ON_PACKET)) is not None:
+        cg.add_define("USE_CC1101_PACKET_TRIGGER")
+        args = [
+            (PACKET_TYPE, "x"),
+            (cg.float_, "freq_offset"),
+            (cg.float_, "rssi"),
+            (cg.uint8, "lqi"),
+        ]
+        cg.add(
+            var.set_on_packet(
+                await automation.build_trigger_callback(args, on_packet, params=args)
+            )
         )
 
 
@@ -380,6 +399,7 @@ _CONFIG_VALIDATORS = {opt.schema: validator for opt, validator in CONFIG_MAP.ite
 # Each key has a set_<key> action validated exactly like the config option.
 _SETTER_ACTIONS = (
     (CONF_FREQUENCY, cg.float_),
+    (CONF_FREQUENCY_OFFSET, cg.float_),
     (CONF_OUTPUT_POWER, cg.float_),
     (CONF_MODULATION_TYPE, Modulation),
     (CONF_SYMBOL_RATE, cg.float_),

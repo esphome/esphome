@@ -15,11 +15,21 @@
 #endif
 #include <freertos/task.h>
 #include <esp_gap_ble_api.h>
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+#include <esp_gatt_common_api.h>
+#endif
 #include <cstring>
 
 namespace esphome::esp32_ble_server {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble_server");
+
+bool check_err(esp_err_t err, const char *operation) {
+  if (err == ESP_OK)
+    return true;
+  ESP_LOGE(TAG, "%s failed: %s", operation, esp_err_to_name(err));
+  return false;
+}
 
 void BLEServer::setup() {
   if (this->parent_->is_failed()) {
@@ -36,34 +46,21 @@ void BLEServer::loop() {
   }
   switch (this->state_) {
     case RUNNING: {
-      // Start all services that are pending to start
-      if (!this->services_to_start_.empty()) {
-        size_t write_idx = 0;
-        for (auto *service : this->services_to_start_) {
-          if (service->is_created()) {
-            service->start();  // Needs to be called once per characteristic in the service
-          }
-          // Remove services that have started or are starting
-          if (!service->is_starting() && !service->is_running()) {
-            this->services_to_start_[write_idx++] = service;
-          }
-        }
-        this->services_to_start_.erase(this->services_to_start_.begin() + write_idx, this->services_to_start_.end());
+      // start() adds one characteristic per call; the create events wake the loop for the next one
+      for (auto *service : this->services_) {
+        if (service->should_start() && service->is_created())
+          service->start();
       }
+      this->disable_loop();
       break;
     }
     case INIT: {
 #ifdef USE_ESP32_BLE_SERVER_STATIC_PASSKEY
       // A stack setting, so it is set again each time BLE is enabled
-      esp_err_t passkey_err =
-          esp_ble_gap_set_security_param(ESP_BLE_SM_SET_STATIC_PASSKEY, &this->passkey_, sizeof(this->passkey_));
-      if (passkey_err != ESP_OK) {
-        ESP_LOGE(TAG, "Setting static passkey failed: %d", passkey_err);
-      }
+      check_err(esp_ble_gap_set_security_param(ESP_BLE_SM_SET_STATIC_PASSKEY, &this->passkey_, sizeof(this->passkey_)),
+                "Setting static passkey");
 #endif
-      esp_err_t err = esp_ble_gatts_app_register(0);
-      if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ble_gatts_app_register failed: %d", err);
+      if (!check_err(esp_ble_gatts_app_register(0), "Registering app")) {
         this->mark_failed();
         return;
       }
@@ -76,11 +73,11 @@ void BLEServer::loop() {
         // it is at the top of the GATT table
         this->device_information_service_->do_create(this);
         // Create all services previously created
-        for (auto &entry : this->services_) {
-          if (entry.service == this->device_information_service_) {
+        for (auto *service : this->services_) {
+          if (service == this->device_information_service_) {
             continue;
           }
-          entry.service->do_create(this);
+          service->do_create(this);
         }
         this->state_ = STARTING_SERVICE;
       }
@@ -143,7 +140,7 @@ BLEService *BLEServer::create_service(ESPBTUUID uuid, bool advertise, uint16_t n
   }
   BLEService *service =  // NOLINT(cppcoreguidelines-owning-memory)
       new BLEService(uuid, num_handles, inst_id, advertise);
-  this->services_.push_back({uuid, inst_id, service});
+  this->services_.push_back(service);
   if (this->parent_->is_active() && this->registered_) {
     service->do_create(this);
   }
@@ -156,34 +153,25 @@ void BLEServer::remove_service(ESPBTUUID uuid, uint8_t inst_id) {
   uuid.to_str(uuid_buf);
   ESP_LOGV(TAG, "Removing BLE service - %s %d", uuid_buf, inst_id);
 #endif
-  for (auto it = this->services_.begin(); it != this->services_.end(); ++it) {
-    if (it->uuid == uuid && it->inst_id == inst_id) {
-      it->service->do_delete();
-      delete it->service;  // NOLINT(cppcoreguidelines-owning-memory)
-      this->services_.erase(it);
-      return;
-    }
+  BLEService *service = this->get_service(uuid, inst_id);
+  if (service == nullptr) {
+    char warn_uuid_buf[esp32_ble::UUID_STR_LEN];
+    uuid.to_str(warn_uuid_buf);
+    ESP_LOGW(TAG, "BLE service %s %d does not exist", warn_uuid_buf, inst_id);
+    return;
   }
-  char warn_uuid_buf[esp32_ble::UUID_STR_LEN];
-  uuid.to_str(warn_uuid_buf);
-  ESP_LOGW(TAG, "BLE service %s %d does not exist", warn_uuid_buf, inst_id);
+  service->do_delete();
+  std::erase(this->services_, service);
+  delete service;  // NOLINT(cppcoreguidelines-owning-memory)
 }
 
 BLEService *BLEServer::get_service(ESPBTUUID uuid, uint8_t inst_id) {
-  for (auto &entry : this->services_) {
-    if (entry.uuid == uuid && entry.inst_id == inst_id) {
-      return entry.service;
+  for (auto *service : this->services_) {
+    if (service->get_inst_id() == inst_id && service->get_uuid() == uuid) {
+      return service;
     }
   }
   return nullptr;
-}
-
-void BLEServer::dispatch_callbacks_(CallbackType type, uint16_t conn_id) {
-  for (auto &entry : this->callbacks_) {
-    if (entry.type == type) {
-      entry.callback(conn_id);
-    }
-  }
 }
 
 void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if,
@@ -196,28 +184,42 @@ void BLEServer::gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t ga
       if (this->client_count_ < this->max_clients_) {
         this->parent_->advertising_refresh();
       }
-      this->dispatch_callbacks_(CallbackType::ON_CONNECT, param->connect.conn_id);
+      this->connect_callbacks_.call(param->connect.conn_id);
       break;
     }
     case ESP_GATTS_DISCONNECT_EVT: {
       ESP_LOGD(TAG, "BLE Client disconnected");
       this->remove_client_(param->disconnect.conn_id);
       this->parent_->advertising_refresh();
-      this->dispatch_callbacks_(CallbackType::ON_DISCONNECT, param->disconnect.conn_id);
+      this->disconnect_callbacks_.call(param->disconnect.conn_id);
       break;
     }
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+    case ESP_GATTS_MTU_EVT: {
+      int8_t index = this->find_client_index_(param->mtu.conn_id);
+      if (index >= 0) {
+        this->client_mtus_[index] = param->mtu.mtu;
+      }
+      break;
+    }
+#endif
     case ESP_GATTS_REG_EVT: {
       this->gatts_if_ = gatts_if;
       this->registered_ = true;
       break;
     }
+    case ESP_GATTS_CREATE_EVT:
+    case ESP_GATTS_ADD_CHAR_EVT:
+    case ESP_GATTS_ADD_CHAR_DESCR_EVT:
+      this->enable_loop();
+      break;
     default:
       break;
   }
 
   // Indexed: a handler (an on_write lambda) can create a service, and push_back may move the vector.
   for (size_t i = 0; i < this->services_.size(); i++) {  // NOLINT(modernize-loop-convert)
-    this->services_[i].service->gatts_event_handler(event, gatts_if, param);
+    this->services_[i]->gatts_event_handler(event, gatts_if, param);
   }
 }
 
@@ -228,6 +230,13 @@ int8_t BLEServer::find_client_index_(uint16_t conn_id) const {
   }
   return -1;
 }
+
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+uint16_t BLEServer::get_client_mtu(uint16_t conn_id) const {
+  int8_t index = this->find_client_index_(conn_id);
+  return index >= 0 ? this->client_mtus_[index] : ESP_GATT_DEF_BLE_MTU_SIZE;
+}
+#endif
 
 void BLEServer::add_client_(const esp_ble_gatts_cb_param_t::gatts_connect_evt_param &connect) {
   // Check if already in list
@@ -245,6 +254,9 @@ void BLEServer::add_client_(const esp_ble_gatts_cb_param_t::gatts_connect_evt_pa
       memset(address, 0, sizeof(esp_bd_addr_t));
     }
 #endif
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+    this->client_mtus_[this->client_count_] = ESP_GATT_DEF_BLE_MTU_SIZE;
+#endif
     this->clients_[this->client_count_++] = connect.conn_id;
   } else {
     // This should never happen since max clients is known at compile time
@@ -257,6 +269,9 @@ void BLEServer::remove_client_(uint16_t conn_id) {
   if (index >= 0) {
     // Replace with last element and decrement count (client order not preserved)
     this->clients_[index] = this->clients_[--this->client_count_];
+#ifdef USE_ESP32_BLE_SERVER_CLIENT_MTU
+    this->client_mtus_[index] = this->client_mtus_[this->client_count_];
+#endif
 #ifdef USE_ESP32_BLE_SERVER_SECURITY
     memcpy(this->client_addresses_[index], this->client_addresses_[this->client_count_], sizeof(esp_bd_addr_t));
 #endif
@@ -279,11 +294,12 @@ void BLEServer::ble_before_disabled_event_handler() {
   // Delete all clients
   this->client_count_ = 0;
   // Delete all services
-  for (auto &entry : this->services_) {
-    entry.service->do_delete();
+  for (auto *service : this->services_) {
+    service->do_delete();
   }
   this->registered_ = false;
   this->state_ = INIT;
+  this->enable_loop();
 }
 
 #ifdef USE_ESP32_BLE_SERVER_SECURITY
@@ -305,7 +321,8 @@ void BLEServer::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
     return;
   switch (event) {
     case ESP_GAP_BLE_SEC_REQ_EVT:
-      esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, this->pairing_enabled_);
+      check_err(esp_ble_gap_security_rsp(param->ble_security.ble_req.bd_addr, this->pairing_enabled_),
+                "Security response");
       break;
     case ESP_GAP_BLE_AUTH_CMPL_EVT: {
       const auto &auth_cmpl = param->ble_security.auth_cmpl;
@@ -342,23 +359,20 @@ void BLEServer::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_p
 void BLEServer::passkey_reply(uint64_t address, uint32_t passkey) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_ble_passkey_reply(bda, true, passkey);
+  check_err(esp_ble_passkey_reply(bda, true, passkey), "Passkey reply");
 }
 
 void BLEServer::numeric_comparison_reply(uint64_t address, bool accept) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_ble_confirm_reply(bda, accept);
+  check_err(esp_ble_confirm_reply(bda, accept), "Numeric comparison reply");
 }
 #endif  // USE_ESP32_BLE_SERVER_SECURITY
 
 void BLEServer::remove_bond(uint64_t address) {
   esp_bd_addr_t bda;
   ble_device_base::uint64_to_mac_msb_first(address, bda);
-  esp_err_t err = esp_ble_remove_bond_device(bda);
-  if (err != ESP_OK) {
-    ESP_LOGW(TAG, "Removing bond failed: %d", err);
-  }
+  check_err(esp_ble_remove_bond_device(bda), "Removing bond");
 }
 
 float BLEServer::get_setup_priority() const { return setup_priority::AFTER_BLUETOOTH + 10; }

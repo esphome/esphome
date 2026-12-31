@@ -18,7 +18,7 @@ MQTT_COMPONENT_TYPE(MQTTJSONLightComponent, "light")
 const EntityBase *MQTTJSONLightComponent::get_entity() const { return this->state_; }
 
 void MQTTJSONLightComponent::setup() {
-  this->subscribe_json(this->command_topic_source_(), [this](const std::string &topic, JsonObject root) {
+  this->subscribe_json(this->command_topic_source_(), [this](StringRef topic, JsonObject root) {
     LightCall call = this->state_->make_call();
     LightJSONSchema::parse_json(*this->state_, call, root);
     call.perform();
@@ -51,6 +51,7 @@ void MQTTJSONLightComponent::send_discovery(JsonObject root, mqtt::SendDiscovery
   JsonArray color_modes = root[ESPHOME_F("supported_color_modes")].to<JsonArray>();
   if (traits.supports_color_mode(ColorMode::ON_OFF))
     color_modes.add(ESPHOME_F("onoff"));
+#ifdef USE_LIGHT_BRIGHTNESS
   if (traits.supports_color_mode(ColorMode::BRIGHTNESS))
     color_modes.add(ESPHOME_F("brightness"));
   if (traits.supports_color_mode(ColorMode::WHITE))
@@ -75,6 +76,7 @@ void MQTTJSONLightComponent::send_discovery(JsonObject root, mqtt::SendDiscovery
     root[MQTT_MIN_MIREDS] = traits.get_min_mireds();
     root[MQTT_MAX_MIREDS] = traits.get_max_mireds();
   }
+#endif
 
   if (this->state_->supports_effects()) {
     root[ESPHOME_F("effect")] = true;

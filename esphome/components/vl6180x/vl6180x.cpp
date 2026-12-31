@@ -91,8 +91,7 @@ static constexpr RegValue DEFAULT_SETTINGS[] PROGMEM = {
 
 template<size_t N> static bool write_settings(i2c::I2CDevice *device, const RegValue (&table)[N]) {
   for (const auto &entry : table) {
-    RegValue setting;
-    progmem_memcpy(&setting, &entry, sizeof(setting));
+    const auto &setting = progmem_load(&entry);
     if (!device->write_byte_reg16(setting.reg, setting.value))
       return false;
   }
@@ -259,8 +258,7 @@ void VL6180XComponent::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_PIN("  Enable Pin: ", this->enable_pin_);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Distance", this->distance_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::vl6180x

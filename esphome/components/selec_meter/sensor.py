@@ -249,7 +249,7 @@ CONFIG_SCHEMA = cv.typed_schema(
                 ): validate_byte_order,
                 **_optional(COMMON_SENSORS),
                 **_optional(EM4M_SENSORS),
-                **{cv.Optional(phase): PHASE_SCHEMA for phase in PHASES},
+                **cv.indexed_keys(PHASES, PHASE_SCHEMA),
                 cv.Optional(CONF_SERIAL_NUMBER): text_sensor.text_sensor_schema(),
                 cv.Optional(CONF_DG_SENSING): binary_sensor.binary_sensor_schema(),
             }
@@ -275,54 +275,36 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_word_swap(config[CONF_BYTE_ORDER]))
     if config[CONF_MODEL] == MODEL_EM4M:
         cg.add_define("USE_SELEC_METER_EM4M")
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_TOTAL_ACTIVE_ENERGY, var.set_total_active_energy_sensor)
-    await sensors(CONF_IMPORT_ACTIVE_ENERGY, var.set_import_active_energy_sensor)
-    await sensors(CONF_EXPORT_ACTIVE_ENERGY, var.set_export_active_energy_sensor)
-    await sensors(CONF_TOTAL_REACTIVE_ENERGY, var.set_total_reactive_energy_sensor)
-    await sensors(CONF_IMPORT_REACTIVE_ENERGY, var.set_import_reactive_energy_sensor)
-    await sensors(CONF_EXPORT_REACTIVE_ENERGY, var.set_export_reactive_energy_sensor)
-    await sensors(CONF_APPARENT_ENERGY, var.set_apparent_energy_sensor)
-    await sensors(CONF_ACTIVE_POWER, var.set_active_power_sensor)
-    await sensors(CONF_REACTIVE_POWER, var.set_reactive_power_sensor)
-    await sensors(CONF_APPARENT_POWER, var.set_apparent_power_sensor)
-    await sensors(CONF_VOLTAGE, var.set_voltage_sensor)
-    await sensors(CONF_CURRENT, var.set_current_sensor)
-    await sensors(CONF_POWER_FACTOR, var.set_power_factor_sensor)
-    await sensors(CONF_FREQUENCY, var.set_frequency_sensor)
-    await sensors(
-        CONF_MAXIMUM_DEMAND_ACTIVE_POWER, var.set_maximum_demand_active_power_sensor
+    sensors = sensor.sub_sensors(config, hub=var)
+    await sensors.each(
+        CONF_TOTAL_ACTIVE_ENERGY,
+        CONF_IMPORT_ACTIVE_ENERGY,
+        CONF_EXPORT_ACTIVE_ENERGY,
+        CONF_TOTAL_REACTIVE_ENERGY,
+        CONF_IMPORT_REACTIVE_ENERGY,
+        CONF_EXPORT_REACTIVE_ENERGY,
+        CONF_APPARENT_ENERGY,
+        CONF_ACTIVE_POWER,
+        CONF_REACTIVE_POWER,
+        CONF_APPARENT_POWER,
+        CONF_VOLTAGE,
+        CONF_CURRENT,
+        CONF_POWER_FACTOR,
+        CONF_FREQUENCY,
+        CONF_MAXIMUM_DEMAND_ACTIVE_POWER,
+        CONF_MAXIMUM_DEMAND_REACTIVE_POWER,
+        CONF_MAXIMUM_DEMAND_APPARENT_POWER,
+        CONF_VOLTAGE_L12,
+        CONF_VOLTAGE_L23,
+        CONF_VOLTAGE_L31,
+        CONF_AVERAGE_VOLTAGE_LL,
+        CONF_NET_ACTIVE_ENERGY_MAINS,
+        CONF_NET_REACTIVE_ENERGY_MAINS,
+        CONF_NET_APPARENT_ENERGY_MAINS,
+        CONF_NET_ACTIVE_ENERGY_DG,
+        CONF_NET_REACTIVE_ENERGY_DG,
+        CONF_NET_APPARENT_ENERGY_DG,
     )
-    await sensors(
-        CONF_MAXIMUM_DEMAND_REACTIVE_POWER, var.set_maximum_demand_reactive_power_sensor
-    )
-    await sensors(
-        CONF_MAXIMUM_DEMAND_APPARENT_POWER, var.set_maximum_demand_apparent_power_sensor
-    )
-    await sensors(CONF_VOLTAGE_L12, var.set_voltage_l12_sensor)
-    await sensors(CONF_VOLTAGE_L23, var.set_voltage_l23_sensor)
-    await sensors(CONF_VOLTAGE_L31, var.set_voltage_l31_sensor)
-    await sensors(CONF_AVERAGE_VOLTAGE_LL, var.set_average_voltage_ll_sensor)
-    await sensors(CONF_NET_ACTIVE_ENERGY_MAINS, var.set_net_active_energy_mains_sensor)
-    await sensors(
-        CONF_NET_REACTIVE_ENERGY_MAINS, var.set_net_reactive_energy_mains_sensor
-    )
-    await sensors(
-        CONF_NET_APPARENT_ENERGY_MAINS, var.set_net_apparent_energy_mains_sensor
-    )
-    await sensors(CONF_NET_ACTIVE_ENERGY_DG, var.set_net_active_energy_dg_sensor)
-    await sensors(CONF_NET_REACTIVE_ENERGY_DG, var.set_net_reactive_energy_dg_sensor)
-    await sensors(CONF_NET_APPARENT_ENERGY_DG, var.set_net_apparent_energy_dg_sensor)
-    for phase_index, phase in enumerate(PHASES):
-        if (phase_config := config.get(phase)) is None:
-            continue
-        for name in PHASE_SENSORS:
-            if name in phase_config:
-                sens = await sensor.new_sensor(phase_config[name])
-                cg.add(getattr(var, f"set_{name}_sensor")(phase_index, sens))
-    await text_sensor.sub_text_sensors(config)(
-        CONF_SERIAL_NUMBER, var.set_serial_number_text_sensor
-    )
-    await binary_sensor.sub_binary_sensors(config)(
-        CONF_DG_SENSING, var.set_dg_sensing_binary_sensor
-    )
+    await sensors.indexed(PHASES, *PHASE_SENSORS)
+    await text_sensor.sub_text_sensors(config, hub=var)(CONF_SERIAL_NUMBER)
+    await binary_sensor.sub_binary_sensors(config, hub=var)(CONF_DG_SENSING)

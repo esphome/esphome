@@ -10,13 +10,17 @@ ESPHOME_LOG_TAG(TAG, "sy6970");
 // Indexed by I2CWatchdogTimeout
 PROGMEM_STRING_TABLE(I2CWatchdogTimeoutStrings, "Disabled", "40s", "80s", "160s", "Unknown");
 
+// REG14 PN[5:3]: 001 on the SY6970, 000 on the register-compatible TI BQ25896
+static constexpr uint8_t PART_NUMBER_MASK = 0x38;
+static constexpr uint8_t PART_NUMBER_SY6970 = 0x08;
+static constexpr uint8_t PART_NUMBER_BQ25896 = 0x00;
+
 static constexpr uint32_t I2C_WATCHDOG_KICK_INTERVAL_ID = 0;
 // Well under the 40 s default, so a failed kick or a timeout the chip did not accept still leaves margin
 static constexpr uint32_t I2C_WATCHDOG_KICK_INTERVAL_MS = 10000;
 
 bool SY6970Component::read_all_registers_() {
   // Read all registers from 0x00 to 0x14 in one transaction (21 bytes)
-  // This includes unused registers 0x0F, 0x10 for performance
   if (!this->read_bytes(SY6970_REG_INPUT_CURRENT_LIMIT, this->data_.registers, 21)) {
     ESP_LOGW(TAG, "Failed to read registers 0x00-0x14");
     return false;
@@ -48,9 +52,9 @@ void SY6970Component::setup() {
   if (!this->setup_check(this->read_byte(SY6970_REG_DEVICE_ID, &reg_value)))
     return;
 
-  uint8_t chip_id = reg_value & 0x03;
-  if (chip_id != 0x00) {
-    ESP_LOGW(TAG, "Unexpected chip ID: 0x%02X (expected 0x00)", chip_id);
+  const uint8_t part = reg_value & PART_NUMBER_MASK;
+  if (part != PART_NUMBER_SY6970 && part != PART_NUMBER_BQ25896) {
+    ESP_LOGW(TAG, "Unexpected part information: 0x%02X", reg_value);
   }
 
   // Service the watchdog first, so the settings below are not reverted while they are written

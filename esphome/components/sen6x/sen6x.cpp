@@ -1,5 +1,9 @@
 #include "sen6x.h"
+#ifdef USE_SEN6X_PREFERENCES
+#include "esphome/core/application.h"
+#endif
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 #include <cinttypes>
@@ -96,6 +100,11 @@ static constexpr uint16_t SEN6X_CMD_CO2_AUTOMATIC_SELF_CAL = 0x6711;
 static constexpr uint16_t SEN6X_CMD_CO2_FORCED_RECALIBRATION = 0x6707;
 static constexpr uint16_t SEN6X_CMD_AMBIENT_PRESSURE = 0x6720;
 static constexpr uint16_t SEN6X_CMD_SENSOR_ALTITUDE = 0x6736;
+#ifdef USE_SEN6X_PREFERENCES
+static constexpr uint16_t SEN6X_CMD_VOC_ALGORITHM_STATE = 0x6181;
+// The state changes all the time; saving it every 2 hours, as sen5x does, keeps flash wear low
+static constexpr uint32_t VOC_STATE_STORE_INTERVAL = 2 * 60 * 60 * 1000;
+#endif
 
 static inline void set_read_command_and_words(SEN6XComponent::Sen6xType type, uint16_t &read_cmd, uint8_t &read_words) {
   read_cmd = SEN6X_CMD_READ_MEASUREMENT;
@@ -187,21 +196,21 @@ void SEN6XComponent::setup() {
                                   this->sen6x_type_ == SEN68 || this->sen6x_type_ == SEN69C);
         const bool has_co2 = (this->sen6x_type_ == SEN63C || this->sen6x_type_ == SEN66 || this->sen6x_type_ == SEN69C);
         const bool has_hcho = (this->sen6x_type_ == SEN68 || this->sen6x_type_ == SEN69C);
-        if (this->voc_sensor_ && !has_voc_nox) {
+        if (this->voc_index_sensor_ && !has_voc_nox) {
           ESP_LOGE(TAG, "VOC requires SEN65, SEN66, SEN68, or SEN69C");
-          this->voc_sensor_ = nullptr;
+          this->voc_index_sensor_ = nullptr;
         }
-        if (this->nox_sensor_ && !has_voc_nox) {
+        if (this->nox_index_sensor_ && !has_voc_nox) {
           ESP_LOGE(TAG, "NOx requires SEN65, SEN66, SEN68, or SEN69C");
-          this->nox_sensor_ = nullptr;
+          this->nox_index_sensor_ = nullptr;
         }
         if (this->co2_sensor_ && !has_co2) {
           ESP_LOGE(TAG, "CO2 requires SEN63C, SEN66, or SEN69C");
           this->co2_sensor_ = nullptr;
         }
-        if (this->hcho_sensor_ && !has_hcho) {
+        if (this->formaldehyde_sensor_ && !has_hcho) {
           ESP_LOGE(TAG, "Formaldehyde requires SEN68 or SEN69C");
-          this->hcho_sensor_ = nullptr;
+          this->formaldehyde_sensor_ = nullptr;
         }
 #ifdef SEN6X_STATUS_SENSOR_COUNT
         // A status sensor for a feature this variant lacks is dropped like the measurement sensors above, so
@@ -258,12 +267,12 @@ void SEN6XComponent::run_next_setup_step_() {
 bool SEN6XComponent::write_setup_step_(SetupStep step) {
   switch (step) {
     case SETUP_STEP_VOC_TUNING:
-      if (this->voc_sensor_ == nullptr || !this->voc_tuning_params_.has_value())
+      if (this->voc_index_sensor_ == nullptr || !this->voc_tuning_params_.has_value())
         return false;
       this->write_tuning_parameters_(SEN6X_CMD_VOC_ALGORITHM_TUNING, this->voc_tuning_params_.value());
       return true;
     case SETUP_STEP_NOX_TUNING:
-      if (this->nox_sensor_ == nullptr || !this->nox_tuning_params_.has_value())
+      if (this->nox_index_sensor_ == nullptr || !this->nox_tuning_params_.has_value())
         return false;
       this->write_tuning_parameters_(SEN6X_CMD_NOX_ALGORITHM_TUNING, this->nox_tuning_params_.value());
       return true;
@@ -292,6 +301,24 @@ bool SEN6XComponent::write_setup_step_(SetupStep step) {
         return false;
       this->write_ambient_pressure_(this->ambient_pressure_);
       return true;
+    case SETUP_STEP_VOC_STATE:
+#ifdef USE_SEN6X_PREFERENCES
+      // The reset in setup() cleared the learned VOC baseline; the device takes a saved state only while
+      // idle and applies it when the next measurement starts, so this is the last step before the start
+      if (this->voc_index_sensor_ == nullptr || !this->store_baseline_)
+        return false;
+      // Keyed by serial number, so each sensor gets its own state back
+      this->voc_state_pref_ = global_preferences->make_preference<uint16_t[4]>(fnv1a_hash(this->serial_number_), true);
+      if (!this->voc_state_pref_.load(&this->voc_state_))
+        return false;
+      if (this->write_config_words_(SEN6X_CMD_VOC_ALGORITHM_STATE, this->voc_state_, 4)) {
+        ESP_LOGD(TAG, "VOC algorithm state restored: %04X %04X %04X %04X", this->voc_state_[0], this->voc_state_[1],
+                 this->voc_state_[2], this->voc_state_[3]);
+      }
+      return true;
+#else
+      return false;
+#endif
     default:
       return false;
   }
@@ -358,6 +385,12 @@ void SEN6XComponent::dump_config() {
                 LOG_STR_ARG(TypeStrings::get_log_str(this->sen6x_type_)), this->serial_number_,
                 this->firmware_version_major_, this->firmware_version_minor_, this->address_, this->startup_delay_ms_);
   LOG_UPDATE_INTERVAL(this);
+#ifdef USE_SEN6X_PREFERENCES
+  // setup() clears voc_index_sensor_ once it detects a variant without VOC
+  if (this->voc_index_sensor_ != nullptr) {
+    ESP_LOGCONFIG(TAG, "  Store VOC baseline: %s", YESNO(this->store_baseline_));
+  }
+#endif
   if (this->temperature_compensation_.has_value()) {
     const auto &comp = this->temperature_compensation_.value();
     ESP_LOGCONFIG(TAG, "  Temperature compensation: offset=%.2f slope=%.4f time_constant=%us", comp.offset / 200.0f,
@@ -384,23 +417,7 @@ void SEN6XComponent::dump_config() {
                     LOG_STR_ARG(this->ambient_pressure_source_sensor_->get_log_name()));
     }
   }
-  LOG_SENSOR("  ", "PM  1.0", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM  2.5", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM  4.0", this->pm_4_0_sensor_);
-  LOG_SENSOR("  ", "PM 10.0", this->pm_10_0_sensor_);
-#ifdef USE_SEN6X_NUMBER_CONCENTRATION
-  LOG_SENSOR("  ", "PMC  0.5", this->pmc_0_5_sensor_);
-  LOG_SENSOR("  ", "PMC  1.0", this->pmc_1_0_sensor_);
-  LOG_SENSOR("  ", "PMC  2.5", this->pmc_2_5_sensor_);
-  LOG_SENSOR("  ", "PMC  4.0", this->pmc_4_0_sensor_);
-  LOG_SENSOR("  ", "PMC 10.0", this->pmc_10_0_sensor_);
-#endif
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "VOC", this->voc_sensor_);
-  LOG_SENSOR("  ", "NOx", this->nox_sensor_);
-  LOG_SENSOR("  ", "HCHO", this->hcho_sensor_);
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
+  LOG_SUB_SENSORS(this);
 #ifdef SEN6X_STATUS_SENSOR_COUNT
   for (const auto &entry : this->status_sensors_) {
     LOG_BINARY_SENSOR("  ", "Device status", entry.sensor);
@@ -447,6 +464,11 @@ void SEN6XComponent::update() {
   //                               -> write_command (read number concentration)
   //                               -> timeout I2C_READ_DELAY
   //                                 -> parse_and_publish_number_concentration_()
+  //                          -> last, with store_baseline: store_voc_state_if_due_()
+  //                               -> every 2 hours, while measuring and not busy:
+  //                                  write_command (get VOC algorithm state)
+  //                               -> timeout I2C_READ_DELAY
+  //                                 -> read_data, save to flash
   //
   // All timeouts share a single ID (TIMEOUT_POLL) since only one is active
   // at a time. cancel_timeout in update() stops any in-flight chain.
@@ -618,19 +640,23 @@ void SEN6XComponent::parse_and_publish_measurements_() {
   PUBLISH_STATE(this->pm_10_0_sensor_, pm_10_0);
   PUBLISH_STATE(this->temperature_sensor_, temperature);
   PUBLISH_STATE(this->humidity_sensor_, humidity);
-  PUBLISH_STATE(this->voc_sensor_, voc);
-  PUBLISH_STATE(this->nox_sensor_, nox);
-  PUBLISH_STATE(this->hcho_sensor_, hcho);
+  PUBLISH_STATE(this->voc_index_sensor_, voc);
+  PUBLISH_STATE(this->nox_index_sensor_, nox);
+  PUBLISH_STATE(this->formaldehyde_sensor_, hcho);
   PUBLISH_STATE(this->co2_sensor_, co2);
 
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
   // The define says some device in the build has pmc sensors; this one may not
   if (this->has_number_concentration_sensor_()) {
-    this->read_number_concentration_();  // the chain ends there, with the warning cleared
+    // The chain goes on there: that step clears the warning, then reads the VOC state when one is due
+    this->read_number_concentration_();
     return;
   }
 #endif
   this->status_clear_warning();
+#ifdef USE_SEN6X_PREFERENCES
+  this->store_voc_state_if_due_();
+#endif
 }
 
 // Reads the status register first, so the error sensors update even when the measurement read fails, then runs
@@ -697,6 +723,69 @@ void SEN6XComponent::parse_and_publish_number_concentration_() {
   for (size_t i = 0; i < std::size(sensors); i++) {
     PUBLISH_STATE(sensors[i], measurements[i] == 0xFFFF ? NAN : measurements[i] / 10.0f);
   }
+#ifdef USE_SEN6X_PREFERENCES
+  this->store_voc_state_if_due_();
+#endif
+}
+#endif
+
+#ifdef USE_SEN6X_PREFERENCES
+// Last step of the poll chain, so its two transfers never interleave with another command. A failed or skipped
+// read is retried on the next update; only a state that was read is saved.
+void SEN6XComponent::store_voc_state_if_due_() {
+  // A callback of the sensors published just before may have stopped the measurement or started another command
+  if (!this->can_read_voc_state_() ||
+      App.get_loop_component_start_time() - this->voc_state_stored_at_ < VOC_STATE_STORE_INTERVAL)
+    return;
+  if (!this->write_command(SEN6X_CMD_VOC_ALGORITHM_STATE)) {
+    this->status_set_warning();
+    ESP_LOGD(TAG, "Read VOC algorithm state failed (%d)", this->last_error_);
+    return;
+  }
+  this->set_timeout(TIMEOUT_POLL, I2C_READ_DELAY, [this]() {
+    if (!this->status_comm_result(this->read_data(this->voc_state_, 4))) {
+      ESP_LOGD(TAG, "Read VOC algorithm state failed (%d)", this->last_error_);
+      return;
+    }
+    this->voc_state_stored_at_ = App.get_loop_component_start_time();
+    this->save_voc_state_();
+  });
+}
+
+// A safe reboot (OTA, restart) reads the state once more, so the next boot resumes from it rather than from the
+// last 2 hour save. The preferences syncer writes it to flash in on_shutdown(), which runs after every
+// on_safe_shutdown(). Deep sleep runs it on every wake cycle too, so it saves only after 2 hours of uptime: short
+// cycles write nothing and resume from the state restored at boot, and flash sees at most one extra write per
+// 2 hours.
+void SEN6XComponent::on_safe_shutdown() {
+  if (!this->can_read_voc_state_() || millis_64() < VOC_STATE_STORE_INTERVAL)
+    return;
+  // Drop the poll chain, and give a command it may have just sent time to finish
+  this->cancel_timeout(TIMEOUT_POLL);
+  delay(I2C_READ_DELAY);
+  if (!this->write_command(SEN6X_CMD_VOC_ALGORITHM_STATE)) {
+    ESP_LOGD(TAG, "Read VOC algorithm state failed (%d)", this->last_error_);
+    return;
+  }
+  delay(I2C_READ_DELAY);
+  if (!this->read_data(this->voc_state_, 4)) {
+    ESP_LOGD(TAG, "Read VOC algorithm state failed (%d)", this->last_error_);
+    return;
+  }
+  this->save_voc_state_();
+}
+
+bool SEN6XComponent::can_read_voc_state_() const {
+  return this->voc_index_sensor_ != nullptr && this->store_baseline_ && this->measuring_ && !this->command_blocked_();
+}
+
+void SEN6XComponent::save_voc_state_() {
+  if (!this->voc_state_pref_.save(&this->voc_state_)) {
+    ESP_LOGW(TAG, "Saving VOC algorithm state failed");
+    return;
+  }
+  ESP_LOGD(TAG, "VOC algorithm state saved: %04X %04X %04X %04X", this->voc_state_[0], this->voc_state_[1],
+           this->voc_state_[2], this->voc_state_[3]);
 }
 #endif
 

@@ -12,6 +12,7 @@ const {
   detectTests,
   detectApiProto,
   detectPRTemplateCheckboxes,
+  detectPRTemplate,
   detectDeprecatedComponents,
   detectMaintainerAccess,
   detectRequirements
@@ -117,6 +118,7 @@ module.exports = async ({ github, context }) => {
     testLabels,
     apiProtoLabels,
     checkboxLabels,
+    templateLabels,
     deprecatedResult,
     maintainerAccess
   ] = await Promise.all([
@@ -132,6 +134,7 @@ module.exports = async ({ github, context }) => {
     detectTests(changedFiles),
     detectApiProto(changedFiles),
     detectPRTemplateCheckboxes(context),
+    detectPRTemplate(context),
     detectDeprecatedComponents(github, context, changedFiles),
     detectMaintainerAccess(context)
   ]);
@@ -161,6 +164,7 @@ module.exports = async ({ github, context }) => {
     ...testLabels,
     ...apiProtoLabels,
     ...checkboxLabels,
+    ...templateLabels,
     ...deprecatedLabels
   ]);
 

@@ -4,7 +4,6 @@
 #include "usb/usb_host.h"
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
-#include "esphome/components/uart/uart_debugger.h"
 
 #include "esphome/components/bytebuffer/bytebuffer.h"
 #include <cinttypes>
@@ -120,7 +119,7 @@ struct FtdiConfig {
   int best_baud;
 };
 
-static FtdiConfig ftdi_convert_baudrate(int baudrate, uint8_t chip_type, uint8_t channel_index) {
+static FtdiConfig ftdi_convert_baudrate(int baudrate, uint8_t chip_type, uint8_t interface_number) {
   uint32_t encoded_divisor;
 
   FtdiConfig config{};
@@ -148,7 +147,7 @@ static FtdiConfig ftdi_convert_baudrate(int baudrate, uint8_t chip_type, uint8_t
   if (chip_type == TYPE_2232H || chip_type == TYPE_4232H || chip_type == TYPE_232H) {
     config.ftdi_index = (uint16_t) (encoded_divisor >> 8);
     config.ftdi_index &= 0xFF00;
-    config.ftdi_index |= (channel_index + 1);
+    config.ftdi_index |= (interface_number + 1);
   } else {
     config.ftdi_index = (uint16_t) (encoded_divisor >> 16);
   }
@@ -264,7 +263,7 @@ std::vector<CdcEps> USBUartTypeFT23XX::parse_descriptors(usb_device_handle_t dev
   }
 
   ESP_LOGD(TAG, "Found FTDI %s based device", type_string.c_str());
-  for (size_t intf_idx = 0; intf_idx < this->channels_.size(); intf_idx++) {
+  for (size_t intf_idx = 0; intf_idx < config_desc->bNumInterfaces; intf_idx++) {
     if (auto eps = get_uart(config_desc, static_cast<uint8_t>(intf_idx))) {
       cdc_devs.push_back(*eps);
       ESP_LOGD(TAG, "Found CDC interface at USB interface index %zu", intf_idx);
@@ -274,14 +273,7 @@ std::vector<CdcEps> USBUartTypeFT23XX::parse_descriptors(usb_device_handle_t dev
 }
 
 void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
-  if (!channel->initialised_.load())
-    return;
-
-  // Use compare_exchange_strong to avoid a check-then-act race: start_input() is called
-  // from both the USB task (self-restart on success) and the main loop (backpressure
-  // restart), so a plain load()/store() pair can let both threads submit a transfer.
-  auto started = false;
-  if (!channel->input_started_.compare_exchange_strong(started, true))
+  if (!this->claim_input_(channel))
     return;
 
   const auto *ep = channel->cdc_dev_.in_ep;
@@ -289,7 +281,7 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
   auto callback = [this, channel](const usb_host::TransferStatus &status) {
     if (!status.success) {
       ESP_LOGE(TAG, "RX Transfer failed, status=%s", esp_err_to_name(status.error_code));
-      channel->input_started_.store(false);
+      channel->input_started_.store(0);
       return;
     }
 
@@ -301,12 +293,9 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
       if (!channel->dummy_receiver_) {
         UsbDataChunk *chunk = this->chunk_pool_.allocate();
         if (chunk == nullptr) {
+          // Out of memory, as has_input_room_() reserved a chunk for this transfer
           this->usb_data_queue_.increment_dropped_count();
-          channel->input_started_.store(false);
-          // Queue is full — wake the main loop to drain it, then let read_array()
-          // retrigger start_input() rather than spinning here in the USB task.
-          this->enable_loop_soon_any_context();
-          App.wake_loop_threadsafe();
+          this->retry_input_later_(channel);
           return;
         }
         // Strip the 2-byte FTDI header before queuing.
@@ -314,13 +303,6 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
         chunk->length = static_cast<uint16_t>(uart_data_len);
         chunk->channel = channel;
         this->usb_data_queue_.push(chunk);
-#ifdef USE_UART_DEBUGGER
-        if (channel->debug_) {
-          uart::UARTDebug::log_hex(uart::UART_DIRECTION_RX,
-                                   std::vector<uint8_t>(status.data + 2, status.data + 2 + uart_data_len), ',',
-                                   channel->debug_prefix_);
-        }
-#endif
         this->enable_loop_soon_any_context();
         App.wake_loop_threadsafe();
       }
@@ -329,14 +311,13 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
                 channel->index_);
     }
 
-    channel->input_started_.store(false);
+    channel->input_started_.store(0);
     this->start_input(channel);
   };
 
-  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
-    ESP_LOGE(TAG, "RX transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
-    channel->input_started_.store(false);
-  }
+  // transfer_in() logs why it failed
+  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize))
+    this->retry_input_later_(channel);
 }
 
 void USBUartTypeFT23XX::on_rx_overflow(USBUartChannelBase *channel) {
@@ -356,7 +337,8 @@ bool USBUartTypeFT23XX::config_step(USBUartChannelBase *channel, uint8_t step, b
                              channel->cdc_dev_.bulk_interface_number + 1);
       return true;
     case 1: {  // set baudrate
-      auto config = ftdi_convert_baudrate(channel->baud_rate_, this->chip_type_, channel->index_);
+      auto config =
+          ftdi_convert_baudrate(channel->baud_rate_, this->chip_type_, channel->cdc_dev_.bulk_interface_number);
       uint16_t usb_index = (config.ftdi_index & 0xFF00) | (channel->cdc_dev_.bulk_interface_number + 1);
       ESP_LOGD(TAG, "Baudrate: %u, value=0x%04X, ftdi_index=0x%04X", (unsigned) channel->baud_rate_, config.value,
                config.ftdi_index);

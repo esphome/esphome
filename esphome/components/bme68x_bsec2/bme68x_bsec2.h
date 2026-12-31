@@ -67,15 +67,10 @@ class BME68xBSEC2Component : public Component {
   void set_state_save_interval(uint32_t interval) { this->state_save_interval_ms_ = interval; }
 
 #ifdef USE_SENSOR
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(gas_resistance)
-  SUB_SENSOR(iaq)
-  SUB_SENSOR(iaq_static)
-  SUB_SENSOR(iaq_accuracy)
-  SUB_SENSOR(co2_equivalent)
-  SUB_SENSOR(breath_voc_equivalent)
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"), (humidity, "Humidity"),
+              (gas_resistance, "Gas resistance"), (iaq, "IAQ"), (iaq_static, "IAQ static"),
+              (iaq_accuracy, "Numeric IAQ accuracy"), (co2_equivalent, "CO2 equivalent"),
+              (breath_voc_equivalent, "Breath VOC equivalent"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(iaq_accuracy)
@@ -157,8 +152,8 @@ class BME68xBSEC2Component : public Component {
   SampleRate pressure_sample_rate_{SAMPLE_RATE_DEFAULT};
   SampleRate humidity_sample_rate_{SAMPLE_RATE_DEFAULT};
 
-  uint8_t bsec_instance_[BSEC_INSTANCE_SIZE];
-  uint8_t op_mode_;  // operating mode of sensor
+  alignas(4) uint8_t bsec_instance_[BSEC_INSTANCE_SIZE];  // Causes rp2040 to crash when not aligned
+  uint8_t op_mode_;                                       // operating mode of sensor
   int8_t bme68x_status_{BME68X_OK};
   bool bsec2_blob_configured_{false};
 };

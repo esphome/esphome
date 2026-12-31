@@ -291,9 +291,7 @@ void UFM01Component::setup() {
 void UFM01Component::dump_config() {
   ESP_LOGCONFIG(TAG, "UFM-01:");
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Accumulated Flow", this->accumulated_flow_sensor_);
-  LOG_SENSOR("  ", "Flow", this->flow_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "UFC Chip Error", this->ufc_chip_error_binary_sensor_);

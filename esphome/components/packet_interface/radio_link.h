@@ -1,5 +1,6 @@
 #pragma once
 
+#include <span>
 #include <vector>
 
 #include "esphome/components/packet_interface/listen_before_talk.h"
@@ -35,7 +36,7 @@ class RadioLinkBase : public PacketInterface {
   void radio_not_ready_(bool failed);
   /// Ends the busy period when loop() finds the radio free.
   void radio_free_();
-  void receive_(const std::vector<uint8_t> &packet, float rssi, float snr);
+  void receive_(std::span<const uint8_t> packet, float rssi, float snr);
 
   // First, so it fills the spare byte at the end of PacketInterface
   bool failed_warned_{false};
@@ -50,13 +51,29 @@ class RadioLinkBase : public PacketInterface {
  * loop() watches the radio and ends the period as soon as the radio is free, so a later reception starts a new one.
  *
  * Radio provides is_receiving(), register_listener(Listener *) and transmit_packet(const uint8_t *, size_t), which
- * returns an Error whose value 0 means success. Listener declares on_packet(packet, rssi, snr). MaxPacketSize is the
- * radio's limit.
+ * returns an Error whose value 0 means success. Listener declares on_packet(std::span<const uint8_t> packet, rssi,
+ * snr). MaxPacketSize is the radio's limit.
  */
+// While a radio's listener still has the deprecated vector on_packet, a link subclass overriding it would build but
+// never be called: make that a build error. Goes away with the vector form in 2027.6.0.
+template<typename Listener> class RadioLinkListener : public Listener {};
+template<typename Listener>
+  requires requires {
+    static_cast<void (Listener::*)(const std::vector<uint8_t> &, float, float)>(&Listener::on_packet);
+  }
+class RadioLinkListener<Listener> : public Listener {
+ public:
+  // The radios call the span form; a direct vector call still reaches the link through it
+  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) final {
+    static_cast<Listener *>(this)->on_packet(std::span<const uint8_t>(packet), rssi, snr);
+  }
+};
+
 template<typename Radio, typename Listener, typename Error, size_t MaxPacketSize>
-class RadioLink : public RadioLinkBase, public Listener {
+class RadioLink : public RadioLinkBase, public RadioLinkListener<Listener> {
  public:
   RadioLink(Radio *radio, size_t max_packet_size) : RadioLinkBase(max_packet_size), radio_(radio) {}
+  using RadioLinkListener<Listener>::on_packet;
 
   void setup() override {
     this->radio_->register_listener(this);
@@ -90,9 +107,7 @@ class RadioLink : public RadioLinkBase, public Listener {
     return this->sent_(this->radio_->transmit_packet(buf, size) == Error{}, busy);
   }
 
-  void on_packet(const std::vector<uint8_t> &packet, float rssi, float snr) override {
-    this->receive_(packet, rssi, snr);
-  }
+  void on_packet(std::span<const uint8_t> packet, float rssi, float snr) override { this->receive_(packet, rssi, snr); }
 
  protected:
   Radio *radio_;

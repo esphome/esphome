@@ -112,7 +112,7 @@ TEST(SX126xReceiveRetry, ReceiveBackoffDoesNotDelayTransmitCompletion) {
   hw.configure(true, true);
   hw.clear_trace();
   hw.fail_at = 1;
-  hw.irq = IRQ_TX_DONE;  // Failed read of an unrelated stale IRQ starts the RX retry gate.
+  hw.irq = IRQ_RX_TX_TIMEOUT;  // Failed read of an unrelated stale IRQ starts the RX retry gate.
   LoopBlockingGuard clock{nullptr, nullptr, millis()};
   hw.radio.loop();
   EXPECT_TRUE(hw.radio.status_has_warning());
