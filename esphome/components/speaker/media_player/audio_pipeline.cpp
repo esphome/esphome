@@ -63,6 +63,9 @@ void AudioPipeline::start_url(const std::string &uri, bool is_announcement) {
   if (this->is_playing_) {
     xEventGroupSetBits(this->event_group_, PIPELINE_COMMAND_STOP);
   }
+  // Clear completion bits left by a previous run so they cannot end the new playback immediately.
+  xEventGroupClearBits(this->event_group_,
+                       EventGroupBits::READER_MESSAGE_FINISHED | EventGroupBits::DECODER_MESSAGE_FINISHED);
   this->current_uri_ = uri;
   this->pending_is_announcement_ = is_announcement;
   this->pending_url_ = true;
@@ -72,6 +75,9 @@ void AudioPipeline::start_file(const audio::AudioFile *audio_file, bool is_annou
   if (this->is_playing_) {
     xEventGroupSetBits(this->event_group_, PIPELINE_COMMAND_STOP);
   }
+  // Clear completion bits left by a previous run so they cannot end the new playback immediately.
+  xEventGroupClearBits(this->event_group_,
+                       EventGroupBits::READER_MESSAGE_FINISHED | EventGroupBits::DECODER_MESSAGE_FINISHED);
   this->current_audio_file_ = audio_file;
   this->pending_is_announcement_ = is_announcement;
   this->pending_file_ = true;
@@ -190,9 +196,14 @@ AudioPipelineState AudioPipeline::process_state() {
         this->pending_file_ = false;
       }
 
+      // A previous run may leave completion bits set after its tasks are deleted. Clear them before
+      // returning so the next state check does not mistake the new playback for an already finished one.
+      xEventGroupClearBits(this->event_group_,
+                           EventGroupBits::READER_MESSAGE_FINISHED | EventGroupBits::DECODER_MESSAGE_FINISHED);
       // An idle stop or media switch may leave a hard stop pending. Clear it for the new media
       // so its buffered audio can finish at the end.
       this->hard_stop_ = false;
+      this->is_finishing_ = false;
       this->is_playing_ = true;
       return AudioPipelineState::PLAYING;
     }

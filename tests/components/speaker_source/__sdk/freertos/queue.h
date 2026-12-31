@@ -8,11 +8,6 @@
 
 // A single-threaded FIFO with the FreeRTOS queue calls the player uses. It never blocks, and it logs every
 // item sent so a test can see what the player queued for itself.
-inline constexpr BaseType_t pdTRUE = 1;
-inline constexpr BaseType_t pdFALSE = 0;
-inline constexpr TickType_t pdMS_TO_TICKS(uint32_t ms) { return ms; }
-inline void vTaskDelay(TickType_t /*ticks*/) {}
-
 struct QueueDefinition {
   size_t length;
   size_t item_size;
