@@ -121,12 +121,15 @@ LWIP_TCP_OUT_OLD = f"""#if LWIP_NETIF_TX_SINGLE_PBUF
   }}
 #endif /* LWIP_NETIF_TX_SINGLE_PBUF */"""
 # Also how a tcp_out.c that already has the fix is recognised
-LWIP_TCP_OUT_FIXED_MARKER = "(LWIP_NETIF_TX_SINGLE_PBUF && (pcb->unsent != NULL))"
+LWIP_TCP_OUT_FIXED_MARKER = (
+    "(LWIP_NETIF_TX_SINGLE_PBUF && (!first_seg || pcb->unsent != NULL))"
+)
 LWIP_TCP_OUT_NEW = f"""{_LWIP_TCP_OUT_HEURISTIC}
      *
-     * With LWIP_NETIF_TX_SINGLE_PBUF, is data already queued? Then this
-     * segment waits behind it, and as tcp_write cannot chain a pbuf onto
-     * a queued segment (phase 2), only its oversize can take later writes.
+     * With LWIP_NETIF_TX_SINGLE_PBUF, is data already queued, or is this
+     * a later segment of the same write? Then this segment waits behind
+     * it, and as tcp_write cannot chain a pbuf onto a queued segment
+     * (phase 2), only its oversize can take later writes.
      */
     if ((apiflags & TCP_WRITE_FLAG_MORE) ||
         (!(pcb->flags & TF_NODELAY) &&
