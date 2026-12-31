@@ -143,15 +143,14 @@ dependencies:
     version: "2.6.1"
     rules:
       - if: "target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]"
-  # For clang-tidy's headers only: uart_ssh builds wolfSSL 5.9.6 and wolfSSH 1.6.0 from their git
-  # tags (esphome/components/uart_ssh/__init__.py), and these are the newest on the registry.
+  # Keep in sync with esphome/components/uart_ssh/__init__.py
   # uart_ssh is ESP-IDF only: wolfSSL's settings stop an Arduino build
   wolfssl/wolfssl:
-    version: 5.8.2
+    version: "5.9.6~1"
     rules:
       - if: "$ESPHOME_ARDUINO_COMPONENT == 0"
   wolfssl/wolfssh:
-    version: 1.4.20
+    version: 1.6.0
     rules:
       - if: "$ESPHOME_ARDUINO_COMPONENT == 0"
   esp32async/asynctcp:
@@ -170,7 +169,7 @@ dependencies:
       - if: "$ESPHOME_ARDUINO_COMPONENT == 1"
   # noise (api, ota)
   esphome/noise-c:
-    version: 0.1.31
+    version: 0.1.33
   esphome/wireguard:
     version: 0.4.9
   esphome/libsodium:

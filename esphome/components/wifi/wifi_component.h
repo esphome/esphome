@@ -219,8 +219,9 @@ struct EAPAuth {
 
 using bssid_t = std::array<uint8_t, 6>;
 
-// ESP32: a scan the driver filtered by SSID keeps only this many of its BSSIDs, the strongest ones
-static constexpr size_t WIFI_SCAN_RESULT_BOUND = 12;
+// ESP32: unless the whole list is needed, a scan keeps only this many BSSIDs of the configured networks, the
+// strongest ones
+static constexpr size_t WIFI_SCAN_RESULT_LIMIT = 12 * WIFI_NETWORK_COUNT;
 
 // RP2040's callback delivers results one at a time with no count, so it needs a growable vector
 #if defined(USE_RP2)
@@ -639,6 +640,9 @@ class WiFiComponent final : public Component {
 #ifdef USE_WIFI_LEASE_CACHE
   void set_lease_cache_max_age(uint32_t seconds) { this->lease_cache_max_age_ = seconds; }
 #endif
+  /// Store every network a scan finds; the results are still freed on connect.
+  void set_full_scan_results(bool full_scan_results) { this->full_scan_results_ = full_scan_results; }
+  /// As set_full_scan_results(), and keep the results after connecting.
   void set_keep_scan_results(bool keep_scan_results) { this->keep_scan_results_ = keep_scan_results; }
   void set_post_connect_roaming(bool enabled) { this->post_connect_roaming_ = enabled; }
 
@@ -647,6 +651,15 @@ class WiFiComponent final : public Component {
    * roam scan or connect is already in progress, or if roaming is currently suppressed.
    */
   void force_roam_check();
+
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  /// Scan for every network in range while staying connected. Returns true while such a scan is wanted or
+  /// running, false when none can start now.
+  bool start_network_list_scan();
+  /// Whether that scan has ended; read get_scan_result(), then call end_network_list_scan() to free it.
+  bool is_network_list_ready() const { return this->network_list_scan_ && !this->is_roaming_scan_active(); }
+  void end_network_list_scan();
+#endif
 
 #ifdef USE_WIFI_CONNECT_TRIGGER
   void set_on_connect(void (*callback)()) { this->on_connect_ = callback; }
@@ -974,6 +987,8 @@ class WiFiComponent final : public Component {
   // Post-connect roaming methods
   void check_roaming_(uint32_t now);
   void process_roaming_scan_();
+  /// Start a scan without leaving the network; the roaming state is SCANNING until it ends.
+  bool start_connected_scan_();
   void clear_roaming_state_();
 #ifdef USE_ESP32
   /// Redo post-connect bookkeeping after a driver-initiated roam (e.g. 802.11v BTM)
@@ -1264,7 +1279,11 @@ class WiFiComponent final : public Component {
   bool wifi_initialized_{false};
 #endif
   bool got_ipv4_address_{false};
-  bool keep_scan_results_{false};
+  bool full_scan_results_ : 1 {false};
+  bool keep_scan_results_ : 1 {false};
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  bool network_list_scan_{false};
+#endif
   bool portal_needs_scan_{false};  // No scan has started, or ended with results, since the portal opened
   bool skip_cooldown_next_cycle_{false};
   bool connected_{false};
