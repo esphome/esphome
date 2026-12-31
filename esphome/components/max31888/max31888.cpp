@@ -61,6 +61,7 @@ void MAX31888Sensor::update() {
     char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
     ESP_LOGI(TAG, "'%s': Found sensor %s", LOG_STR_ARG(this->get_log_name()),
              format_hex_prefixed_to(address_buf, this->address_));
+    this->status_clear_warning();
   }
 
   // Catch up on the reset when the sensor did not answer in setup()

@@ -8,15 +8,17 @@
 
 #include "esphome/components/max31888/max31888.h"
 #include "esphome/core/application.h"
+#include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::max31888::testing {
 
 static constexpr uint32_t SEARCH_INTERVAL_MS = 30000;  // Mirrors the bus
-static constexpr uint32_t TIMER_WAIT_MS = 30;          // Longer than each wait of the driver
+static constexpr uint32_t CYCLE_MS = 60;               // Longer than the conversion wait of the driver
+static constexpr uint32_t MAX_CONVERSION_MS = 18;      // 17.85 ms in the datasheet
 
-/// One device that can be plugged and unplugged.
+/// One device that can be plugged and unplugged. A conversion takes its full time, a read before that returns 0.
 class FakeBus final : public one_wire::OneWireBus {
  public:
   FakeBus() {
@@ -28,6 +30,8 @@ class FakeBus final : public one_wire::OneWireBus {
   bool present{false};
   bool bad_checksum{false};
   int16_t raw{5000};  // 25 degrees
+  const Component *watched{nullptr};
+  bool warning_at_soft_reset{false};
   unsigned soft_resets{0};
   unsigned conversions{0};
   unsigned searches{0};
@@ -36,13 +40,20 @@ class FakeBus final : public one_wire::OneWireBus {
     if (!this->selected_)
       return;
     this->frame_.push_back(val);
-    if (this->frame_.size() == 1 && val == 0x82)
+    if (this->frame_.size() == 1 && val == 0x82) {
       this->soft_resets++;
-    if (this->frame_.size() == 1 && val == 0x44)
+      if (this->watched != nullptr)
+        this->warning_at_soft_reset = this->watched->status_has_warning();
+    }
+    if (this->frame_.size() == 1 && val == 0x44) {
       this->conversions++;
+      this->converting_ = true;
+      this->conversion_start_ = millis();
+    }
     if (this->frame_.size() == 3) {
-      this->frame_.push_back(static_cast<uint16_t>(this->raw) >> 8);
-      this->frame_.push_back(static_cast<uint16_t>(this->raw) & 0xFF);
+      const uint16_t sample = this->take_sample_();
+      this->frame_.push_back(sample >> 8);
+      this->frame_.push_back(sample & 0xFF);
       this->position_ = 3;
       this->append_crc_();
     } else {
@@ -75,6 +86,12 @@ class FakeBus final : public one_wire::OneWireBus {
     this->search_done_ = true;
     return this->address;
   }
+  int16_t take_sample_() {
+    if (!this->converting_ || millis() - this->conversion_start_ < MAX_CONVERSION_MS)
+      return 0;
+    this->converting_ = false;
+    return this->raw;
+  }
   void append_crc_() {
     const uint16_t crc = crc16(this->frame_.data(), this->frame_.size(), 0, 0xa001, false, true);
     this->frame_.push_back((crc & 0xFF) ^ (this->bad_checksum ? 0xFF : 0));
@@ -82,6 +99,8 @@ class FakeBus final : public one_wire::OneWireBus {
   }
 
   std::vector<uint8_t> frame_;
+  uint32_t conversion_start_{0};
+  bool converting_{false};
   size_t position_{0};
   bool selected_{false};
   bool search_done_{false};
@@ -111,10 +130,9 @@ class LateMAX31888 : public ::testing::Test {
     }
     for (int loop = 0; this->bus_.is_searching() && loop < 100; loop++)
       App.scheduler.call(millis());
-    for (int i = 0; i < 2; i++) {
+    for (uint32_t i = 0; i < CYCLE_MS; i++) {
       App.scheduler.call(millis());
-      delay(TIMER_WAIT_MS);
-      App.scheduler.call(millis());
+      delay(1);
     }
   }
 
@@ -178,6 +196,20 @@ TEST_F(LateMAX31888, FoundLater) {
   EXPECT_EQ(this->bus_.soft_resets, 1u);
 }
 
+// A warning is only logged when it is new, so the old one must be gone before the next failure
+TEST_F(LateMAX31888, FoundLaterClearsTheWarningBeforeTheReset) {
+  this->boot_();
+  this->cycle_();
+  this->bus_.present = true;
+  this->bus_.bad_checksum = true;
+  this->bus_.watched = &this->sensor_;
+  this->cycle_();  // Starts the search
+  this->cycle_(1000);
+  EXPECT_EQ(this->bus_.soft_resets, 1u);
+  EXPECT_FALSE(this->bus_.warning_at_soft_reset);
+  EXPECT_TRUE(this->sensor_.status_has_warning());
+}
+
 TEST_F(LateMAX31888, FixedAddressIsNotGivenUp) {
   this->sensor_.set_address(this->bus_.address);
   this->boot_();
@@ -210,8 +242,9 @@ TEST_F(LateMAX31888, DropoutWhileRunning) {
   this->cycle_();
   EXPECT_TRUE(std::isnan(this->sensor_.state));
   this->bus_.present = true;
+  this->bus_.raw = 6000;
   this->cycle_();
-  EXPECT_FLOAT_EQ(this->sensor_.state, 25.0f);
+  EXPECT_FLOAT_EQ(this->sensor_.state, 30.0f);
 }
 
 }  // namespace esphome::max31888::testing
