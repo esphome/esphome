@@ -669,7 +669,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     device.request_(Task::TASK_STATUS);
     device.retry_.reset();  // Asks now, as a short timer may soon be over
   } else if (is_answer && task == Task::TASK_COMMAND) {
-    if (message[2] < ANSWER_ERROR)
+    if (message[2] < ANSWER_ERROR && !device.is_requested_(Task::TASK_COMMAND))  // Not a newer command
       device.forget_timed_command_();
     device.request_(Task::TASK_STATUS);  // This answer does not show what the command did
   } else if (is_answer && task == Task::TASK_STATUS && message[2] < ANSWER_ERROR &&

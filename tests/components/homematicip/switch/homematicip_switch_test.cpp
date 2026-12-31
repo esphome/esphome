@@ -1135,6 +1135,19 @@ TEST_F(HomematicIPTest, RepeatsATimeThatWasIgnored) {
   EXPECT_EQ(this->switch_.commands, 5);
 }
 
+// The confirmation of the earlier command comes after the timer was sent for
+TEST_F(HomematicIPTest, AConfirmationOfAnEarlierCommandKeepsATimer) {
+  this->pair_();
+  this->switch_.only_confirms = true;
+  this->relay_->turn_on();
+  this->run_until_([this] { return this->switch_.commands == 1; });
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  EXPECT_EQ(this->switch_.commands, 2);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 4, 200, 0x00, 0xA0, 0x06, 0x40}));
+  EXPECT_EQ(this->switch_.state(), 0xC2);
+}
+
 TEST_F(HomematicIPTest, ALambdaCannotExceedTheLimits) {
   this->pair_();
   for (const auto &[duration, expected] : {std::pair{0u, 1000u}, {UINT32_MAX, 86425600u}}) {
