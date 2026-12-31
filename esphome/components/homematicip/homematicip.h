@@ -412,7 +412,9 @@ class HomematicIP final : public Component {
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
-  Frame unverified_;     // The last message of a device that sleeps, until it proves that this is no recording
+  /// The last message of a device that sleeps, until it proves that this is no recording. One is enough, as two devices
+  /// rarely send at the same moment. The state of the first one is then known with its next message.
+  Frame unverified_;
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;
