@@ -326,7 +326,9 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
     chip. A sender may put a whole window on the wire at once, and the chip is
     drained more slowly than the wire fills it, so the window is capped to the
     full segments that fit in half the buffer; a full-buffer window still dropped
-    frames on a W5500. The cap never goes below ESP-IDF's stock 4 segments, so a
+    frames on a W5500 that kept them in internal RAM. Where the received frames
+    move to PSRAM (wifi and guaranteed PSRAM) the chip is drained fast enough for
+    the whole buffer, and half of it slowed a W5500 by 7 to 14 %. The cap never goes below ESP-IDF's stock 4 segments, so a
     buffer under about 12 KB gets more than half of it, and the smallest buffer wins.
     Ethernet-only builds get the cap as their global window. With wifi the global
     window stays large, since the cap slowed Wi-Fi far more than it helped the chip;
@@ -337,10 +339,11 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
         data.receive_buffer_limit = size
 
 
-def _cap_tcp_window(window: int) -> int:
+def _cap_tcp_window(window: int, rx_in_psram: bool = False) -> int:
     if (limit := _get_data().receive_buffer_limit) is None:
         return window
-    segments = max(limit // 2 // BUFFERED_FRAME_SIZE, STOCK_WINDOW_SEGMENTS)
+    share = limit if rx_in_psram else limit // 2
+    segments = max(share // BUFFERED_FRAME_SIZE, STOCK_WINDOW_SEGMENTS)
     return min(window, segments * TCP_MSS_DEFAULT)
 
 
@@ -656,7 +659,9 @@ async def to_code(config: ConfigType) -> None:
 
         # Only wifi lets lwip allocate from PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP, set for
         # high performance); without it ESP-IDF drops window scaling and the large mailboxes.
-        if psram_guaranteed and INTERFACE_WIFI_STA in configured_interfaces():
+        # The ethernet component moves received frames to PSRAM in the same builds
+        rx_in_psram = psram_guaranteed and INTERFACE_WIFI_STA in configured_interfaces()
+        if rx_in_psram:
             tcp_window = TCP_WND_PSRAM
             _LOGGER.info(
                 "Applying high-performance lwip settings (PSRAM guaranteed): %dKB TCP windows, 512 mailbox sizes",
@@ -713,7 +718,7 @@ async def to_code(config: ConfigType) -> None:
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", tcpip_mailbox)
         # The global window is not capped with wifi, where the cap slowed Wi-Fi far more than it
         # helped the chip; the capped interface limits its own connections instead
-        if (cap := _cap_tcp_window(tcp_window)) < tcp_window:
+        if (cap := _cap_tcp_window(tcp_window, rx_in_psram)) < tcp_window:
             _get_data().interface_tcp_window_limit = cap
     elif (
         CORE.is_esp32 and enable_high_perf is not False and has_high_performance_wifi()

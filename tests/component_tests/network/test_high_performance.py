@@ -17,6 +17,7 @@ from esphome.components.network import (
     TCP_MSS_DEFAULT,
     TCP_WND_ETHERNET,
     TCP_WND_OPTIMIZED,
+    TCP_WND_PSRAM,
     _cap_tcp_window,
     interface_tcp_window_limit,
     limit_tcp_window_to_receive_buffer,
@@ -87,7 +88,8 @@ def test_lwip_tier(
 @pytest.mark.parametrize(
     ("fixture", "limit"),
     [
-        ("high_perf_wifi_ethernet_psram.yaml", 5 * TCP_MSS_DEFAULT),
+        # received frames go to PSRAM, so the whole chip buffer is used
+        ("high_perf_wifi_ethernet_psram.yaml", 10 * TCP_MSS_DEFAULT),
         ("high_perf_wifi_ethernet_no_psram.yaml", 5 * TCP_MSS_DEFAULT),
         # the global window is already capped
         ("high_perf_ethernet_no_psram.yaml", None),
@@ -140,13 +142,22 @@ def test_every_spi_chip_has_a_receive_buffer_size() -> None:
 
 
 @pytest.mark.parametrize(
-    ("chip", "segments"),
-    [("W5500", 5), ("DM9051", 4), ("CH390", 4), ("KSZ8851SNL", 4), ("ENC28J60", 4)],
+    ("chip", "segments", "psram_segments"),
+    [
+        ("W5500", 5, 10),
+        ("DM9051", 4, 8),
+        ("CH390", 4, 8),
+        ("KSZ8851SNL", 4, 8),
+        ("ENC28J60", 4, 4),
+    ],
 )
-def test_window_fits_spi_chip_receive_buffer(chip: str, segments: int) -> None:
+def test_window_fits_spi_chip_receive_buffer(
+    chip: str, segments: int, psram_segments: int
+) -> None:
     limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES[chip])
     assert _cap_tcp_window(TCP_WND_OPTIMIZED) == segments * TCP_MSS_DEFAULT
     assert _cap_tcp_window(TCP_WND_ETHERNET) == segments * TCP_MSS_DEFAULT
+    assert _cap_tcp_window(TCP_WND_PSRAM, True) == psram_segments * TCP_MSS_DEFAULT
 
 
 def test_smallest_receive_buffer_wins() -> None:
