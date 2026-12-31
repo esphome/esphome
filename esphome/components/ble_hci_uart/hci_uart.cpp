@@ -6,6 +6,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace esphome::ble_hci_uart {
@@ -14,6 +15,7 @@ ESPHOME_LOG_TAG(TAG, "ble_hci_uart");
 static constexpr int RX_FLOW_THRESHOLD = 100;  // FIFO bytes at which RTS stops the controller
 static constexpr uint32_t PACKET_TIMEOUT_MS = 100;
 static constexpr uint32_t RESET_TIMEOUT_MS = 1000;
+static constexpr uint32_t SEND_TIMEOUT_MS = 1000;
 static constexpr uint32_t TASK_STACK = 2048;  // bytes, about 1 KB is used
 static constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 3;
 
@@ -47,8 +49,10 @@ bool HCIUART::attach() {
 void HCIUART::stop() {
   if (this->task_ == nullptr)
     return;
-  // No more notifications from the interrupt once the task is about to go
+  // No more notifications from the interrupt once the task is about to go; the lock waits out one in flight
+  portENTER_CRITICAL(uart_get_selectlock());
   uart_set_select_notif_callback(this->port_, nullptr);
+  portEXIT_CRITICAL(uart_get_selectlock());
   this->stop_requested_ = true;
   xTaskNotifyGive(this->task_);
   xSemaphoreTake(this->stopped_, portMAX_DELAY);
@@ -59,9 +63,26 @@ void HCIUART::on_shutdown() { this->stop(); }
 
 void HCIUART::detach() { esp_bluedroid_detach_hci_driver(); }
 
-void HCIUART::send(uint8_t *data, uint16_t len) { uart_write_bytes(instance->port_, data, len); }
+void HCIUART::send(uint8_t *data, uint16_t len) {
+  // Only what fits is written, so a controller that holds CTS inactive cannot block Bluedroid's task forever
+  const TickType_t start = xTaskGetTickCount();
+  while (len > 0) {
+    const size_t room = std::min<size_t>(instance->uart_->available_for_write(), len);
+    if (room == 0) {
+      if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(SEND_TIMEOUT_MS)) {
+        ESP_LOGW(TAG, "Controller takes no data; packet dropped");
+        return;
+      }
+      vTaskDelay(1);
+      continue;
+    }
+    uart_write_bytes(instance->port_, data, room);
+    data += room;
+    len -= room;
+  }
+}
 
-bool HCIUART::send_available() { return true; }  // uart_write_bytes() blocks while the FIFO is full
+bool HCIUART::send_available() { return true; }  // send() waits for room
 
 esp_err_t HCIUART::register_host(const esp_bluedroid_hci_driver_callbacks_t *callbacks) {
   instance->host_ = callbacks;
@@ -77,11 +98,17 @@ bool HCIUART::reset_controller_() {
   const TickType_t start = xTaskGetTickCount();
   while (xTaskGetTickCount() - start < pdMS_TO_TICKS(RESET_TIMEOUT_MS)) {
     uint8_t byte;
-    if (uart_read_bytes(this->port_, &byte, 1, pdMS_TO_TICKS(PACKET_TIMEOUT_MS)) != 1)
+    if (uart_read_bytes(this->port_, &byte, 1, pdMS_TO_TICKS(PACKET_TIMEOUT_MS)) != 1) {
+      // A controller that kept scanning while the ESP32 rebooted can leave the parser inside a stale packet that
+      // swallowed the answer; the Reset has silenced it, so start over on a clean stream
+      this->parser_.reset();
+      uart_write_bytes(this->port_, RESET, sizeof(RESET));
       continue;
+    }
     // Command Complete: 04 0E len num_packets opcode_lo opcode_hi status
     const uint8_t *event = this->parser_.data();
-    if (this->parser_.feed(byte) >= 7 && event[1] == 0x0E && memcmp(event + 4, RESET + 1, 2) == 0)
+    if (this->parser_.feed(byte) >= 7 && event[0] == H4Parser::H4_EVENT && event[1] == 0x0E &&
+        memcmp(event + 4, RESET + 1, 2) == 0)
       return event[6] == 0;
   }
   return false;
@@ -150,6 +177,8 @@ bool HCIUART::start_() {
     return false;
   }
   this->stop_requested_ = false;
+  // The host of an earlier attach is gone; register_host() sets the new one
+  this->host_ = nullptr;
   if (xTaskCreate(HCIUART::rx_task, "hci_uart", TASK_STACK, this, TASK_PRIORITY, &this->task_) != pdPASS) {
     this->task_ = nullptr;
     return false;

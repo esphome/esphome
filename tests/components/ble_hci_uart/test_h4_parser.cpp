@@ -50,4 +50,16 @@ TEST(H4Parser, ResetDropsPartialPacket) {
   EXPECT_EQ(feed(parser, {0x04, 0x10, 0x00}), (std::vector<size_t>{3}));
 }
 
+TEST(H4Parser, ResetRecoversFromStaleAdvertisingTail) {
+  H4Parser parser;
+  // The tail of an advertising report (flags, then manufacturer data) reads as an ACL header of 65306 bytes,
+  // which swallows the Command Complete for the Reset
+  const std::vector<uint8_t> reset_complete{0x04, 0x0E, 0x04, 0x01, 0x03, 0x0C, 0x00};
+  EXPECT_EQ(feed(parser, {0x02, 0x01, 0x06, 0x1A, 0xFF}), (std::vector<size_t>{}));
+  EXPECT_EQ(feed(parser, reset_complete), (std::vector<size_t>{}));
+  EXPECT_TRUE(parser.partial());
+  parser.reset();
+  EXPECT_EQ(feed(parser, reset_complete), (std::vector<size_t>{7}));
+}
+
 }  // namespace esphome::ble_hci_uart::testing
