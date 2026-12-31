@@ -309,9 +309,6 @@ class USBUartComponent : public usb_host::USBClient {
   // Have loop() restart the input after a delay, when its transfer could not be submitted or its data
   // got no chunk. Allocates nothing, since it runs when memory may be exhausted. Safe from any thread.
   void retry_input_later_(USBUartChannelBase *channel);
-  // Submit the next IN transfer from a transfer callback. With one transfer slot, that slot is freed only after
-  // the callback returns, so loop() submits it instead. Safe from any thread.
-  void restart_input_after_transfer_(USBUartChannelBase *channel);
   // Issue one control transfer as part of the setup state machine. The completion
   // callback (USB-task context) records the result/IN data, marks the step done and
   // wakes the loop so run_config_machine_() advances on the loop thread. Call exactly

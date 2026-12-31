@@ -223,9 +223,8 @@ void USBUartComponent::loop() {
     }
   }
 
-  // Restart the channels that were paused because the queue was full or their only transfer slot was busy.
-  // The queue is shared, so that may be a channel other than the ones just read. Channels stopped by a
-  // transfer error are left alone.
+  // Restart the channels that were paused because the queue was full. The queue is shared, so that
+  // may be a channel other than the ones just read. Channels stopped by a transfer error are left alone.
   const uint32_t now = App.get_loop_component_start_time();
   for (auto *channel : this->channels_) {
     // A load first: pauses are rare, and a one-byte exchange is a compare-and-swap loop on Xtensa
@@ -297,17 +296,6 @@ void USBUartComponent::retry_input_later_(USBUartChannelBase *channel) {
   this->enable_loop_soon_any_context();
 }
 
-void USBUartComponent::restart_input_after_transfer_(USBUartChannelBase *channel) {
-  channel->input_started_.store(false);
-  if constexpr (usb_host::MAX_REQUESTS == 1) {
-    channel->input_paused_.store(true);
-    this->enable_loop_soon_any_context();
-    App.wake_loop_threadsafe();
-  } else {
-    this->start_input(channel);
-  }
-}
-
 bool USBUartComponent::claim_input_(USBUartChannelBase *channel) {
   // Without room for the data the transfer stays unsubmitted, so the device holds its data (NAK)
   // instead of it being dropped here. A channel with a transfer pending is not marked paused.
@@ -372,8 +360,10 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
       App.wake_loop_threadsafe();
     }
 
-    // On success, start the next transfer; it is not submitted while the queue is full
-    this->restart_input_after_transfer_(channel);
+    // On success, restart input immediately from USB task for performance
+    // start_input() handles backpressure: it does not submit a transfer while the queue is full
+    channel->input_started_.store(false);
+    this->start_input(channel);
   };
   // transfer_in() logs why it failed
   if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize))
