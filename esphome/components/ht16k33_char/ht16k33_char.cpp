@@ -181,12 +181,12 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
 
         if (layout.wiring_type == 0) {
           // Adafruit wiring.
-          const uint8_t at = layout.digits[digit++];
+          const uint8_t at = layout.digits[digit];
+          digit = digit + 1;
           ram[at] |= segments;
 #ifdef USE_HT16K33_CHAR_WIDE_FONT
           if (layout.wide)
             ram[at + 1] |= segments >> 8;
-#endif
         }
 
         else if (layout.wiring_type == 1) {
@@ -199,6 +199,9 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
           }
           digit = digit + 1;
         }
+#else
+        }
+#endif
       }
       // Move to the next position in the message
       pos += consumed;
