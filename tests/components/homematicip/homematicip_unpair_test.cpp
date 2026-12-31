@@ -95,6 +95,31 @@ TEST_F(UnpairTest, NothingIsSentToADeviceThatIsGone) {
   EXPECT_EQ(this->radio_.sent.size(), sent);
 }
 
+// As recorded from a plug, it sends one more message that wants an answer. Only the reply to it is sent.
+TEST_F(UnpairTest, NoAnswerIsSentToADeviceThatIsGone) {
+  this->pair_and_verify_();
+  this->unpair_until_it_is_ready_();
+  this->lamp_.report(this->lamp_.status(), 0x85, this->radio_.now + 300);
+  this->run_until_([this] { return !this->lamp_.paired; });
+  const size_t sent = this->radio_.sent.size();
+  this->run_(60 * 1000);
+  for (size_t i = sent; i < this->radio_.sent.size(); i++) {
+    Frame frame;
+    ASSERT_TRUE(frame.decode(this->radio_.sent[i]));
+    EXPECT_NE(frame.content(), Content::CONTENT_APPLICATION);
+  }
+}
+
+// Someone may open the pairing for it first, as it is already paired
+TEST_F(UnpairTest, IsNotPairedAgainWhenItAsks) {
+  this->pair_and_verify_();
+  this->hub_->pair(1, QR_CODE);
+  this->run_(1000);
+  this->hub_->unpair(1);
+  this->run_(20000);
+  EXPECT_FALSE(this->lamp_.paired);
+}
+
 // The device is ready, but the hub does not know it yet
 TEST_F(UnpairTest, ACommandAtTheEndIsReportedAsLost) {
   this->pair_and_verify_();

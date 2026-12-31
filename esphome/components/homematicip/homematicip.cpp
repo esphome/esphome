@@ -538,6 +538,10 @@ void HomematicIP::unpair(uint32_t number) {
     return;
   }
   ESP_LOGI(TAG, "Device %" PRIu32 ": will be unpaired when it sends something", number);
+  if (this->pairing_.device == *device) {  // Else it would be paired again when it asks next
+    this->pairing_ = {};
+    this->pairing_reply_ = {};
+  }
   (*device)->is_unpairing_ = true;
   (*device)->request_(Task::TASK_STATUS);  // So that it does so now
 }
@@ -759,6 +763,8 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     }
   }
 #endif
+  if (device.is_unpairing_)
+    return;  // The reply acknowledged it, and an answer could still be waiting when another device takes the number
   if (type == TYPE_TIME) {
     if (message[2] != TIME_REQUEST || !this->clock_->utcnow().is_valid())
       return;
