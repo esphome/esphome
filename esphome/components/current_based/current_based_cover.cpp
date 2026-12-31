@@ -283,13 +283,13 @@ bool CurrentBasedCover::is_at_target_() const {
 }
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
 void CurrentBasedCover::schedule_early_stop_() {
-  if (this->current_operation != COVER_OPERATION_OPENING || !this->stops_early_())
+  if (!this->stops_early_())
     return;
   // The loop may run too seldom (loop_interval) to stop within the margin
   const uint32_t left = std::max(this->time_to_end_(this->position) - this->time_to_end_(COVER_OPEN), 0.0f);
   const uint32_t passed = millis() - this->last_recompute_time_;
   this->set_timeout(EARLY_STOP_TIMEOUT_ID, left - std::min(left, passed), [this]() {
-    if (this->current_operation == COVER_OPERATION_OPENING && this->stops_early_())
+    if (this->stops_early_())
       this->early_stop_();  // otherwise stopped, reversed, or no longer stopping early
   });
 }

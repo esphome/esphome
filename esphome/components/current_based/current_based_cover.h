@@ -104,10 +104,11 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void start_direction_(cover::CoverOperation dir);
 
   void recompute_position_();
-  /// Whether opening stops before the open end, and not at the end switch
+  /// Whether the cover is opening and stops before the open end, not at the end switch
   bool stops_early_() const {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-    return this->target_position_ == cover::COVER_OPEN && this->early_stops_ < this->max_early_stops_;
+    return this->current_operation == cover::COVER_OPERATION_OPENING && this->target_position_ == cover::COVER_OPEN &&
+           this->early_stops_ < this->max_early_stops_;
 #else
     return false;
 #endif
