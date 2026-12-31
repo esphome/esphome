@@ -124,6 +124,22 @@ inline bool Socket::all_sent_acked() const {
 #endif
   return false;
 }
+
+/// Closes the socket with a TCP reset, so the stack frees what it still holds to send at once instead of waiting on a
+/// peer that may never acknowledge it. A plain close() where the platform cannot reset.
+inline void Socket::abort() {
+#if defined(USE_LWIP_FAST_SELECT) && defined(CONFIG_LWIP_TCPIP_CORE_LOCKING)
+  // No allocation and no message to the TCP/IP task, so it works with the heap exhausted
+  if (this->cached_sock_ != nullptr) {
+    LwIPLock lock;
+    esphome_lwip_tcp_abort(this->cached_sock_);
+  }
+#elif defined(USE_HOST)
+  const struct linger lin = {1, 0};
+  ::setsockopt(this->fd_, SOL_SOCKET, SO_LINGER, &lin, sizeof(lin));
+#endif
+  this->close();
+}
 #endif
 
 /// Create a socket of the given domain, type and protocol.

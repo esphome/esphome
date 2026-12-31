@@ -28,6 +28,10 @@ namespace esphome::espnow {
 
 ESPHOME_LOG_TAG(TAG, "espnow");
 
+static constexpr uint32_t SEND_RESULT_TIMEOUT_ID = 0;
+// Results for a peer that does not answer were seen up to 1.1 s late. Only a lost result waits this long.
+static constexpr uint32_t SEND_RESULT_TIMEOUT_MS = 2000;
+
 ESPNowComponent *global_esp_now = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 #ifdef USE_ESPNOW_DATA_RATE
@@ -208,8 +212,9 @@ void ESPNowComponent::enable() {
 
 void ESPNowComponent::enable_() {
   if (!this->is_wifi_enabled()) {
-    platform::init_radio();
-    this->apply_wifi_channel();
+    platform::init_radio(this->wifi_channel_);
+    if (this->wifi_channel_ != 0)  // not known yet
+      this->apply_wifi_channel();
   }
   this->get_wifi_channel();
 
@@ -242,6 +247,15 @@ void ESPNowComponent::disable() {
   esp_err_t err = platform::deinit();
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Deinit failed: %s", esp_err_to_name(err));
+  }
+  // loop() sends nothing until the packet in flight is finished. Its result is lost now, or arrives late after a
+  // quick enable(), so fail it only after a wait; otherwise the late result would count for the next packet.
+  if (this->current_send_packet_ != nullptr) {
+    this->send_interrupted_ = true;
+    this->set_timeout(SEND_RESULT_TIMEOUT_ID, SEND_RESULT_TIMEOUT_MS, [this]() {
+      if (this->send_interrupted_ && this->send_report_.load(std::memory_order_relaxed) == 0)
+        this->send_reported(ESP_NOW_SEND_FAIL);
+    });
   }
 }
 
@@ -321,6 +335,7 @@ void ESPNowComponent::finish_send_(esp_err_t status) {
   }
   this->send_packet_pool_.release(packet);
   this->current_send_packet_ = nullptr;  // Reset current packet after sending
+  this->send_interrupted_ = false;       // Last, as the callback may have called disable()
 }
 
 void ESPNowComponent::loop() {
@@ -428,7 +443,9 @@ void ESPNowComponent::send_() {
   }
 
   this->current_send_packet_ = packet;
-  esp_err_t err = platform::send(packet->address_, packet->data_, packet->size_);
+  // esp32_hosted accepts a send while disabled but never reports it
+  esp_err_t err = this->state_ == ESPNOW_STATE_ENABLED ? platform::send(packet->address_, packet->data_, packet->size_)
+                                                       : ESP_ERR_ESPNOW_NOT_INIT;
   if (err != ESP_OK) {
     char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
     format_mac_addr_upper(packet->address_, addr_buf);

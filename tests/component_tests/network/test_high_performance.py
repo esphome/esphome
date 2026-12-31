@@ -5,6 +5,7 @@ build must keep lwip off the PSRAM tier even when PSRAM is guaranteed.
 """
 
 from collections.abc import Callable
+import logging
 from pathlib import Path
 
 import pytest
@@ -79,3 +80,31 @@ def test_wifi_only_request_leaves_lwip_alone(
     assert sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT") is None
     assert sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE") == 64
     assert sdkconfig_option("CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM") == 64
+
+
+@pytest.mark.parametrize(
+    ("fixture", "cache_32kb"),
+    [
+        ("high_perf_wifi_psram.yaml", True),
+        ("high_perf_ethernet_psram.yaml", True),
+        # The bigger cache takes internal RAM, which is scarce without PSRAM
+        ("high_perf_s3_no_psram.yaml", None),
+        ("high_perf_esp32_psram.yaml", None),
+        # `false` in the network configuration also turns this off
+        ("high_perf_wifi_off.yaml", None),
+        # A size set by the user wins
+        ("high_perf_s3_cache_16kb.yaml", None),
+    ],
+)
+def test_s3_instruction_cache(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
+    fixture: str,
+    cache_32kb: bool | None,
+) -> None:
+    require_high_performance_networking()
+    with caplog.at_level(logging.INFO):
+        generate_main(component_config_path(fixture))
+    assert sdkconfig_option("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB") is cache_32kb
+    assert ("32KB instruction cache" in caplog.text) is bool(cache_32kb)
