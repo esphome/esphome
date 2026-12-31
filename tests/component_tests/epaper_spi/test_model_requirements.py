@@ -356,6 +356,27 @@ def test_uc8179_gray4_lut_tables_balanced() -> None:
     assert len(durations) == 1
 
 
+def test_e1001_gray4_matches_mono_board(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The E1001 gray4 model needs no pins and uses the same ones as the mono model."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+
+    mono, gray = (
+        CONFIG_SCHEMA({"id": "test_display", "model": model})
+        for model in ("seeed-reterminal-e1001", "seeed-reterminal-e1001-gray4")
+    )
+
+    for pin in ("cs_pin", "dc_pin", "reset_pin", "busy_pin"):
+        assert gray[pin]["number"] == mono[pin]["number"]
+        assert gray[pin]["inverted"] == mono[pin]["inverted"]
+    model = EpaperModel.models["SEEED-RETERMINAL-E1001-GRAY4"]
+    assert model.class_name == "EPaperUC8179Gray4"
+
+
 # --- check_requirements -------------------------------------------------------
 
 

@@ -11,6 +11,8 @@ Supported models:
   panel, also sold by Seeed as 075BN-T7-D2
 - seeed-reterminal-e1001: Seeed reTerminal E1001, which uses the same
   7.5" 800x480 panel on an integrated ESP32-S3 board
+- seeed-reterminal-e1001-gray4: the same board in four-level grayscale, using
+  waveform tables sent by the driver
 - goodisplay-gdey0583t81-5.83: Good Display GDEY0583T81 5.83" mono display,
   648x480 pixels, also sold by Seeed as 0583BN-T81-D2
 
@@ -168,7 +170,7 @@ waveshare_7_5_v2.extend(
 )
 
 # Four-level grayscale for panels without the OTP waveform
-UC8179Gray4Lut(
+waveshare_7_5_v2_gray4_lut = UC8179Gray4Lut(
     "waveshare-7.5in-v2-gray4-lut",
     width=800,
     height=480,
@@ -194,14 +196,13 @@ goodisplay_gdey0583t81 = uc8179.extend(
 # Name printed on the panel's label as sold by Seeed
 goodisplay_gdey0583t81.extend("0583bn-t81-d2")
 
-# Seeed reTerminal E1001 — 7.5" mono e-paper (800x480), same panel as the
+# Seeed reTerminal E1001: 7.5" mono e-paper (800x480), same panel as the
 # Waveshare 7.5" V2, driven by an integrated ESP32-S3 board
-waveshare_7_5_v2.extend(
-    "seeed-reterminal-e1001",
-    cs_pin=10,
-    dc_pin=11,
-    reset_pin=12,
-    busy_pin={
+RETERMINAL_E1001_PINS = {
+    "cs_pin": 10,
+    "dc_pin": 11,
+    "reset_pin": 12,
+    "busy_pin": {
         "number": 13,
         "inverted": True,
         "mode": {
@@ -209,4 +210,11 @@ waveshare_7_5_v2.extend(
             "pullup": True,
         },
     },
+}
+
+waveshare_7_5_v2.extend("seeed-reterminal-e1001", **RETERMINAL_E1001_PINS)
+
+# Not every E1001 panel has the OTP grayscale waveform, so this uses the driver's tables
+waveshare_7_5_v2_gray4_lut.extend(
+    "seeed-reterminal-e1001-gray4", **RETERMINAL_E1001_PINS
 )
