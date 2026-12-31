@@ -49,6 +49,14 @@ bool WiFiComponent::wifi_loop_() {
   if (std::exchange(host_hooks.got_ip_event, false))
     this->notify_ip_state_listeners_();
 #endif
+  if (std::exchange(host_hooks.scan_done_event, false)) {
+    this->scan_result_.init(host_hooks.scan_results.size());
+    if (!host_hooks.scan_cut_off) {
+      for (const auto &res : host_hooks.scan_results)
+        this->scan_result_.push_back(res);
+    }
+    this->scan_done_ = true;
+  }
   return host_hooks.events_processed;
 }
 
@@ -62,14 +70,20 @@ WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const { return ho
 // Only completed scans deliver results, as a platform scan-done callback would.
 bool WiFiComponent::wifi_scan_start_(bool passive) {
   host_hooks.scans++;
-  this->scan_done_ = false;
+  const char *filter = this->scan_driver_filter_();
+  host_hooks.scan_filter = filter == nullptr ? "" : filter;
   if (!host_hooks.scan_start_ok)
     return false;
+  this->scan_driver_filtered_ = filter != nullptr;
+  this->scan_done_ = false;
   if (!host_hooks.scan_finishes)
     return true;
   this->scan_result_.init(host_hooks.scan_results.size());
-  for (const auto &res : host_hooks.scan_results)
-    this->scan_result_.push_back(res);
+  const bool needs_full = this->needs_full_scan_results_();
+  for (const auto &res : host_hooks.scan_results) {
+    if (needs_full || this->matches_configured_network_(res.get_ssid().c_str(), res.get_bssid().data()))
+      this->scan_result_.push_back(res);
+  }
   this->scan_done_ = true;
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
   this->notify_scan_results_listeners_();
@@ -85,12 +99,9 @@ network::IPAddress WiFiComponent::wifi_soft_ap_ip() { return {}; }
 
 network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() { return host_hooks.ip_addresses; }
 const char *WiFiComponent::wifi_ssid_to(std::span<char, SSID_BUFFER_SIZE> buffer) {
-  // Report the network the component last asked to join, once the station is connected
-  buffer[0] = '\0';
+  // Report the network the component last asked to join, also when that failed, as ESP8266 and the Pico W do
   const StringRef ssid = host_hooks.last_connect.get_ssid();
-  if (host_hooks.connect_status == WiFiSTAConnectStatus::CONNECTED) {
-    snprintf(buffer.data(), buffer.size(), "%.*s", static_cast<int>(ssid.size()), ssid.data());
-  }
+  snprintf(buffer.data(), buffer.size(), "%.*s", static_cast<int>(ssid.size()), ssid.data());
   return buffer.data();
 }
 bssid_t WiFiComponent::wifi_bssid() { return host_hooks.bssid; }

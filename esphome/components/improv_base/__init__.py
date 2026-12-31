@@ -46,4 +46,4 @@ async def setup_improv_core(var: MockObj, config: ConfigType) -> None:
         # configured without next_url: calls add_next_url_ and appends nothing.
         cg.add_define("USE_IMPROV_NEXT_URL")
 
-    cg.add_library("improv/Improv", "1.2.7")
+    cg.add_library("improv/Improv", "1.2.8")

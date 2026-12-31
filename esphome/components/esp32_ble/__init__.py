@@ -19,7 +19,6 @@ from esphome.components.ble_device_base import (  # noqa: F401  # pylint: disabl
 from esphome.components.const import CONF_USE_PSRAM
 from esphome.components.esp32 import (
     ROM_SSCANF_VARIANTS,
-    XTENSA_VARIANTS,
     add_idf_sdkconfig_option,
     add_src_cmake,
     ble_feature_sets,
@@ -32,7 +31,7 @@ from esphome.components.esp32 import (
     request_bluetooth,
     set_idf_sdkconfig_default,
     set_idf_task_stack_default,
-    uses_picolibc,
+    uses_riscv_picolibc,
 )
 from esphome.components.esp32.const import (
     VARIANT_ESP32,
@@ -386,16 +385,11 @@ TRACKER_BTU_TASK_STACK_SIZE = 8192  # Matches arduino CONFIG_BTU_TASK_STACK_SIZE
 RISCV_TRACKER_BTU_TASK_STACK_SIZE = 4864  # peak 3,148 B
 
 
-def _riscv_picolibc() -> bool:
-    """RISC-V picolibc builds, where the RISC-V sizes were measured."""
-    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
-
-
 def tracker_btu_task_stack_kconfig() -> int:
     """CONFIG_BT_BTU_TASK_STACK_SIZE for scanning builds, less IDF's picolibc allowance."""
     size = (
         RISCV_TRACKER_BTU_TASK_STACK_SIZE
-        if _riscv_picolibc()
+        if uses_riscv_picolibc()
         else TRACKER_BTU_TASK_STACK_SIZE
     )
     return size - picolibc_task_stack_trim()
@@ -737,7 +731,7 @@ def final_validation(config: ConfigType) -> None:
     add_idf_sdkconfig_option("CONFIG_BT_GATTS_ENABLE", has_ble_server or has_ble_client)
     add_idf_sdkconfig_option("CONFIG_BT_GATTC_ENABLE", has_ble_client)
     # Bluedroid's Kconfig defaults, RISC-V BTC set outright; esp32_ble_tracker raises BTU
-    if _riscv_picolibc():
+    if uses_riscv_picolibc():
         set_idf_sdkconfig_default(
             "CONFIG_BT_BTC_TASK_STACK_SIZE",
             RISCV_BTC_TASK_STACK_SIZE - picolibc_task_stack_trim(),
@@ -842,7 +836,8 @@ async def _finalize_bluetooth_mode() -> None:
     queue_size = queue.size + queue.reserve - BLE_QUEUE_MIN_RESERVE
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_SIZE", queue_size)
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_RESERVE", queue.reserve)
-    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them; with PSRAM they stay put
+    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them. On boards with PSRAM they
+    # go to PSRAM instead (ble.h)
     cg.word_only_feature(
         WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=queue_size - 1, psram=True
     )
@@ -979,6 +974,13 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_ESP32_BLE_GATTC_HANDLE_ORDER")
         _wrap_bluedroid_symbols("gatt_client_handle_server_rsp")
 
+    # esp_bluedroid_disable() with a link up takes 5 s and leaks about 1 KB (see bluedroid_dm_disable.c);
+    # every ESP-IDF release so far. Private headers, as above.
+    if idf_private_headers_supported():
+        cg.add_define("USE_ESP32_BLE_BLUEDROID_DM_DISABLE")
+        _wrap_bluedroid_symbols("bta_sys_hw_register", "bta_dm_sm_disable")
+        add_src_cmake(bluedroid_headers_cmake("bluedroid_dm_disable.c"))
+
     # Bluedroid ends the link whose handle a failed LE connection reports, which can be a live link or a waiting open
     # (see bluedroid_conn_fail_handle.cpp); every ESP-IDF release so far. It needs no Bluedroid headers.
     if _has_gatt_client(CORE.config):
@@ -1094,6 +1096,7 @@ FILTER_SOURCE_FILES = filter_source_files_from_defines(
         "bluedroid_bond_keys.c": "USE_ESP32_BLE_BLUEDROID_BOND_KEYS",
         "bluedroid_gattc_queue.c": "USE_ESP32_BLE_BLUEDROID_GATTC_QUEUE",
         "bluedroid_gattc_order.cpp": "USE_ESP32_BLE_GATTC_HANDLE_ORDER",
+        "bluedroid_dm_disable.c": "USE_ESP32_BLE_BLUEDROID_DM_DISABLE",
         "bluedroid_conn_fail_handle.cpp": "USE_ESP32_BLE_BLUEDROID_CONN_FAIL_HANDLE",
     }
 )
