@@ -98,11 +98,6 @@ class LightState : public EntityBase, public Component {
   /// True from the call that starts a transition or flash until it reaches its target.
   bool is_transitioning() const { return this->is_transformer_running_(); }
 
-#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  /// True only while publishing an intermediate or final transition state.
-  bool is_transition_publish() const { return this->transition_publish_; }
-#endif
-
   /// True once a call is performed after clear_called(), so an output can tell whether a call came
   /// after something it noted. Every call that changes the light reaches update_state() within a loop pass.
   bool called_since_clear() const { return this->called_; }
@@ -440,23 +435,6 @@ class LightState : public EntityBase, public Component {
   };
 #endif
 
-#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  class TransitionPublishScope {
-   public:
-    TransitionPublishScope(LightState &state, bool transition_publish)
-        : state_(state), previous_transition_publish_(state.transition_publish_) {
-      this->state_.transition_publish_ = transition_publish;
-    }
-    ~TransitionPublishScope() { this->state_.transition_publish_ = this->previous_transition_publish_; }
-    TransitionPublishScope(const TransitionPublishScope &) = delete;
-    TransitionPublishScope &operator=(const TransitionPublishScope &) = delete;
-
-   private:
-    LightState &state_;
-    bool previous_transition_publish_;
-  };
-#endif
-
   /// Internal method to start an effect with the given index
   void start_effect_(uint32_t effect_index);
   /// Internal method to get the currently active effect
@@ -604,7 +582,6 @@ class LightState : public EntityBase, public Component {
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   /// True while the active transformer publishes current_values on an interval from loop().
   bool transition_publish_enabled_ : 1 {false};
-  bool transition_publish_ : 1 {false};
 #endif
 #ifdef USE_LIGHT_RESUME_EFFECT
   /// Whether a plain turn-on restores the effect that was active when the light was turned off.
