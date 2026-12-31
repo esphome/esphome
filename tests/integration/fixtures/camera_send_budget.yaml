@@ -1,5 +1,9 @@
 esphome:
   name: camera-send-budget-test
+  on_boot:
+    # Long, so an image whose sending waits for the next loop interval after
+    # each pass is far too slow. Must match LOOP_INTERVAL_MS in test_camera_mock.py.
+    - lambda: App.set_loop_interval(250);
 
 host:
 api:

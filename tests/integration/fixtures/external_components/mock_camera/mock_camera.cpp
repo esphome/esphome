@@ -7,14 +7,25 @@ namespace esphome::mock_camera {
 static const char *const TAG = "mock_camera";
 
 void MockCameraImageReader::consume_data(size_t consumed) {
+  if (this->offset_ == 0)
+    this->first_chunk_ms_ = millis();
   this->offset_ += consumed;
   this->parent_->on_chunk_sent();
+  if (this->available() == 0)
+    this->parent_->on_image_sent(millis() - this->first_chunk_ms_);
 }
 
 void MockCamera::on_chunk_sent() {
   this->pass_chunks_++;
   if (this->chunk_delay_ms_ != 0)
     delay(this->chunk_delay_ms_);
+}
+
+void MockCamera::on_image_sent(uint32_t send_ms) {
+  if (send_ms > this->longest_send_ms_) {
+    this->longest_send_ms_ = send_ms;
+    ESP_LOGI(TAG, "Longest image send: %u ms", this->longest_send_ms_);
+  }
 }
 
 void MockCamera::loop() {

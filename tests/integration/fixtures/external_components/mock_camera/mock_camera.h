@@ -53,6 +53,7 @@ class MockCameraImageReader : public camera::CameraImageReader {
   std::shared_ptr<camera::CameraImage> image_;
   MockCamera *parent_;
   size_t offset_{0};
+  uint32_t first_chunk_ms_{0};
 };
 
 /** Virtual camera producing deterministic frames on request or stream. */
@@ -71,6 +72,8 @@ class MockCamera : public camera::Camera {
   void set_chunk_delay_ms(uint32_t chunk_delay_ms) { this->chunk_delay_ms_ = chunk_delay_ms; }
   /// A reader gave a chunk to the API: counts it and waits chunk_delay, the time a device needs to send one
   void on_chunk_sent();
+  /// A reader gave the last chunk of an image to the API, send_ms after the first one
+  void on_image_sent(uint32_t send_ms);
 
  protected:
   static constexpr uint32_t FRAME_INTERVAL_MS = 50;
@@ -82,6 +85,7 @@ class MockCamera : public camera::Camera {
   uint32_t chunk_delay_ms_{0};
   uint32_t pass_chunks_{0};
   uint32_t most_pass_chunks_{0};
+  uint32_t longest_send_ms_{0};
   uint8_t frame_counter_{0};
   uint8_t single_requesters_{0};
   uint8_t stream_requesters_{0};

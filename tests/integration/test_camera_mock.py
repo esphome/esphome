@@ -22,7 +22,10 @@ SLOW_IMAGE_SIZE = 65536
 CHUNK_DELAY_MS = 1
 # CAMERA_SEND_BUDGET_MS in esphome/components/api/api_server.h
 SEND_BUDGET_MS = 10
+# Must match the loop interval set in fixtures/camera_send_budget.yaml
+LOOP_INTERVAL_MS = 250
 MOST_CHUNKS_LOG = re.compile(r"Most chunks sent in one loop pass: (\d+)")
+LONGEST_SEND_LOG = re.compile(r"Longest image send: (\d+) ms")
 
 
 def _verify_frame(data: bytes, size: int = IMAGE_SIZE) -> int:
@@ -99,11 +102,14 @@ async def test_camera_send_budget(
     first would use the whole budget and keep the others waiting.
     """
     most_chunks = 0
+    longest_send_ms = 0
 
     def on_log_line(line: str) -> None:
-        nonlocal most_chunks
+        nonlocal most_chunks, longest_send_ms
         if match := MOST_CHUNKS_LOG.search(line):
             most_chunks = int(match[1])
+        elif match := LONGEST_SEND_LOG.search(line):
+            longest_send_ms = int(match[1])
 
     async with AsyncExitStack() as stack:
         await stack.enter_async_context(
@@ -162,4 +168,11 @@ async def test_camera_send_budget(
     # The limit is not far below the budget either
     assert most_chunks >= budget_chunks // 2, (
         f"only {most_chunks} chunks in the fullest loop pass"
+    )
+
+    # When the budget stops the sending, the next pass follows at once. An image
+    # needs at least five passes here, so one that waited for the loop interval
+    # after each pass would take over four intervals
+    assert 0 < longest_send_ms < 2 * LOOP_INTERVAL_MS, (
+        f"an image took {longest_send_ms} ms to send"
     )
