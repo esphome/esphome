@@ -501,9 +501,8 @@ bool WiFiComponent::ssid_was_seen_in_scan_(const CompactString &ssid) const {
 }
 
 bool WiFiComponent::needs_full_scan_results_() const {
-  // Components that require full scan results (for example, scan result listeners)
-  // are expected to call request_wifi_scan_results(), which sets keep_scan_results_.
-  if (this->keep_scan_results_) {
+  // Set by code generation, as the first scan starts before any listener registers
+  if (this->full_scan_results_ || this->keep_scan_results_) {
     return true;
   }
 
@@ -951,9 +950,12 @@ void WiFiComponent::loop() {
           this->retry_connect();
           break;
         }
-        // Use longer cooldown when a portal/improv is active to avoid disrupting a user on the AP
-        bool portal_active = this->is_provisioning_active_();
-        uint32_t cooldown_duration = portal_active ? WIFI_COOLDOWN_WITH_AP_ACTIVE_MS : WIFI_COOLDOWN_DURATION_MS;
+        // Use longer cooldown when a portal/improv is active to avoid disrupting a user on the AP,
+        // except before the scan that a portal without a list of networks waits for
+        bool portal_scan_next = this->portal_needs_scan_ && this->retry_phase_ == WiFiRetryPhase::RESTARTING_ADAPTER &&
+                                this->determine_next_phase_() == WiFiRetryPhase::SCAN_CONNECTING;
+        bool long_cooldown = !portal_scan_next && this->is_provisioning_active_();
+        uint32_t cooldown_duration = long_cooldown ? WIFI_COOLDOWN_WITH_AP_ACTIVE_MS : WIFI_COOLDOWN_DURATION_MS;
         if (now - this->action_started_ > cooldown_duration) {
           // After cooldown we either restarted the adapter because of
           // a failure, or something tried to connect over and over
@@ -1622,6 +1624,12 @@ void WiFiComponent::enable() {
   // Idempotent — only allocates DMA buffers + netifs on the first call. After this,
   // start() can safely run.
   this->wifi_lazy_init_();
+#endif
+#if defined(USE_ESP8266) && defined(USE_ESPNOW)
+  // Stop the hidden soft-AP ESP-NOW ran while Wi-Fi was off, and give the SDK time to finish. Joining with it still up
+  // can time out every handshake until a reboot.
+  this->wifi_mode_(false, false);
+  delay(10);
 #endif
   this->start();
 }
