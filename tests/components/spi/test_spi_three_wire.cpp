@@ -52,6 +52,7 @@ struct SharedLine {
   void sample() {
     if (this->device_drives)
       return;
+    this->conflict |= !this->host_drives;
     if (this->bit_order == BIT_ORDER_MSB_FIRST) {
       this->received = this->received << 1 | this->read();
     } else {
@@ -81,10 +82,11 @@ class LinePin : public GPIOPin {
   void pin_mode(gpio::Flags flags) override {
     if (this->is_clock_)
       return;
+    EXPECT_TRUE(flags == gpio::FLAG_INPUT || flags == this->get_flags());
     this->line_.host_drives = (flags & gpio::FLAG_OUTPUT) != 0;
     this->line_.check();
   }
-  gpio::Flags get_flags() const override { return gpio::FLAG_OUTPUT; }
+  gpio::Flags get_flags() const override { return gpio::FLAG_OUTPUT | gpio::FLAG_OPEN_DRAIN; }
   bool digital_read() override { return this->line_.read(); }
   void digital_write(bool value) override {
     if (this->is_clock_) {
@@ -183,6 +185,25 @@ TEST_P(SPIThreeWire, RefusesToSendAndReceiveAtOnce) {
   this->device_.transfer_array(data, sizeof(data));
   EXPECT_EQ(this->line_.bits, 0);
   this->device_.disable();
+}
+
+TEST_P(SPIThreeWire, LeavesANormalDeviceAlone) {
+  this->line_.header_bits = 17;  // It does not answer
+  ThreeWireDevice normal;
+  normal.set_spi_parent(&this->bus_);
+  normal.set_cs_pin(&this->cs_);
+  normal.set_mode(this->line_.mode);
+  normal.set_bit_order(this->line_.bit_order);
+  normal.spi_setup();
+  uint8_t data[]{0x12, 0x34};
+  this->clk_.digital_write(this->line_.idle_clock());  // Only a three-wire device does this itself
+  normal.enable();
+  normal.transfer_array(data, sizeof(data));
+  EXPECT_TRUE(this->line_.host_drives);
+  normal.disable();
+  normal.spi_teardown();
+  EXPECT_EQ(this->line_.received, this->line_.bit_order == BIT_ORDER_MSB_FIRST ? 0x1234 : 0x3412);
+  EXPECT_EQ(data[0], 0);  // Read from the MISO pin, which this bus does not have
 }
 
 INSTANTIATE_TEST_SUITE_P(Modes, SPIThreeWire,

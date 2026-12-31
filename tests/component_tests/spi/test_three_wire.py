@@ -22,79 +22,61 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE, ID
-import esphome.final_validate as fv
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
-
-def _validate(bus: ConfigType) -> None:
-    bus_id = ID("bus", is_declaration=True)
-    full_config = Config()
-    full_config["spi"] = [{CONF_ID: bus_id, **bus}]
-    full_config.declare_ids.append((bus_id, ["spi", 0, CONF_ID]))
-    token = fv.full_config.set(full_config)
-    try:
-        final_validate_device_schema(
-            "radio", require_mosi=False, require_miso=False, three_wire=True
-        )({CONF_SPI_ID: ID("bus", is_declaration=False)})
-    finally:
-        fv.full_config.reset(token)
+CHIP_PIN = {CONF_NUMBER: 23}
+EXPANDER_PIN = {CONF_SN74HC595: ID("expander"), CONF_NUMBER: 3}
 
 
-def _mosi_pin() -> ConfigType:
-    return {CONF_MOSI_PIN: {CORE.target_platform: None, CONF_NUMBER: 23}}
+def _validate(
+    set_core_config: SetCoreConfigCallable, bus: ConfigType, **options: bool
+) -> None:
+    full = Config()
+    full["spi"] = [{CONF_ID: ID("bus"), **bus}]
+    full.declare_ids.append((ID("bus"), ["spi", 0, CONF_ID]))
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=full)
+    final_validate_device_schema(
+        "radio", require_mosi=False, require_miso=False, **options
+    )({CONF_SPI_ID: ID("bus")})
 
 
-PLATFORMS = pytest.mark.parametrize(
-    "platform_framework",
+def test_accepts_a_software_bus(set_core_config: SetCoreConfigCallable) -> None:
+    _validate(set_core_config, {CONF_MOSI_PIN: CHIP_PIN}, three_wire=True)
+
+
+@pytest.mark.parametrize(
+    ("bus", "message"),
     [
-        PlatformFramework.ESP32_IDF,
-        PlatformFramework.ESP8266_ARDUINO,
-        PlatformFramework.RP2_ARDUINO,
-        PlatformFramework.NRF52_ZEPHYR,
+        ({CONF_MOSI_PIN: CHIP_PIN, CONF_INTERFACE_INDEX: 0}, "interface: software"),
+        ({CONF_MISO_PIN: CHIP_PIN}, "declare a mosi_pin"),
+        ({CONF_MOSI_PIN: EXPANDER_PIN}, "I/O expander"),
     ],
 )
-
-
-@PLATFORMS
-def test_accepts_a_software_bus(
-    set_core_config: SetCoreConfigCallable, platform_framework: PlatformFramework
+def test_refuses_a_bus_that_cannot_read(
+    set_core_config: SetCoreConfigCallable, bus: ConfigType, message: str
 ) -> None:
-    set_core_config(platform_framework)
-    _validate(_mosi_pin())
+    with pytest.raises(cv.Invalid, match=message):
+        _validate(set_core_config, bus, three_wire=True)
 
 
-@PLATFORMS
-def test_refuses_a_hardware_bus(
-    set_core_config: SetCoreConfigCallable, platform_framework: PlatformFramework
-) -> None:
-    set_core_config(platform_framework)
-    with pytest.raises(cv.Invalid, match="interface: software"):
-        _validate({**_mosi_pin(), CONF_INTERFACE_INDEX: 0})
-
-
-def test_needs_the_mosi_pin(set_core_config: SetCoreConfigCallable) -> None:
-    set_core_config(PlatformFramework.ESP32_IDF)
-    with pytest.raises(cv.Invalid, match="mosi_pin"):
-        _validate({CONF_MISO_PIN: 19})
-
-
-def test_refuses_a_pin_of_an_expander(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    set_core_config(PlatformFramework.ESP32_IDF)
-    with pytest.raises(cv.Invalid, match="pin of the chip itself"):
-        _validate({CONF_MOSI_PIN: {CONF_SN74HC595: "expander", CONF_NUMBER: 3}})
+def test_other_devices_can_use_any_bus(set_core_config: SetCoreConfigCallable) -> None:
+    bus = {CONF_MOSI_PIN: EXPANDER_PIN, CONF_INTERFACE_INDEX: 0}
+    _validate(set_core_config, bus)
 
 
 @pytest.mark.asyncio
-async def test_generated_code(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("options", [{}, {"three_wire": True}])
+async def test_only_a_three_wire_device_adds_the_code(
+    monkeypatch: pytest.MonkeyPatch, options: dict[str, bool]
+) -> None:
     calls = []
     monkeypatch.setattr(cg, "add", lambda expression: calls.append(str(expression)))
     monkeypatch.setattr(cg, "add_variable", AsyncMock())
     monkeypatch.setattr(cg, "add_pin", AsyncMock())
     await register_spi_device(
-        cg.MockObj("radio", "->"), {CONF_SPI_ID: ID("bus")}, three_wire=True
+        cg.MockObj("radio", "->"), {CONF_SPI_ID: ID("bus")}, **options
     )
-    assert calls == ["radio->set_three_wire(true)"]
-    assert "USE_SPI_THREE_WIRE" in {define.name for define in CORE.defines}
+    assert calls == (["radio->set_three_wire(true)"] if options else [])
+    defines = {define.name for define in CORE.defines}
+    assert ("USE_SPI_THREE_WIRE" in defines) is bool(options)

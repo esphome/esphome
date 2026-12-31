@@ -1,12 +1,6 @@
-import esphome.codegen as cg
-from esphome.types import ConfigType
-from tests.testing_helpers import ComponentManifestOverride
+from tests.testing_helpers import ComponentManifestOverride, add_defines_to_code
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    async def to_code(config: ConfigType) -> None:
-        cg.add_define("USE_SPI")
-        cg.add_define("USE_SPI_SOFTWARE")
-        cg.add_define("USE_SPI_THREE_WIRE")
-
-    manifest.to_code = to_code
+    # The tests build a software bus and a three-wire device in C++, which no configuration asks for
+    add_defines_to_code(manifest, "USE_SPI_SOFTWARE", "USE_SPI_THREE_WIRE")
