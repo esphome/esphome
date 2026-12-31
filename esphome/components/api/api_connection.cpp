@@ -2377,6 +2377,8 @@ void APIConnection::on_no_setup_connection() {
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("no connection setup"));
 }
 void APIConnection::fatal_out_of_memory_() {
+  if (this->flags_.remove)
+    return;  // already being dropped, and logged
   this->fatal_error_with_log_(LOG_STR("Out of memory"), APIError::OUT_OF_MEMORY);
 }
 void APIConnection::on_fatal_error() {
@@ -2388,9 +2390,18 @@ void APIConnection::on_fatal_error() {
 #endif
 }
 
+bool APIConnection::schedule_grow_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+                                   uint8_t aux_data_index) {
+  if (this->deferred_batch_.grow_and_append(entity, message_type, estimated_size, aux_data_index))
+    return true;
+  this->fatal_out_of_memory_();
+  return false;
+}
+
 void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
   this->start_batch_timer_if_empty_();
-  this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
+  if (!this->deferred_batch_.add_item_front(entity, message_type, estimated_size)) [[unlikely]]
+    this->fatal_out_of_memory_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
@@ -2412,12 +2423,11 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
       return true;
     }
     // An OOM during the immediate attempt marks the connection for removal;
-    // don't queue more work (schedule_message_'s push_back may allocate again)
+    // don't queue more work (schedule_message_ may allocate again)
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-  return true;
+  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
 }
 
 void APIConnection::process_batch_() {
