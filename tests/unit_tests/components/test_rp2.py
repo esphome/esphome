@@ -180,21 +180,3 @@ def test_lwipopts_template_renders_every_sizing_value() -> None:
         assert re.search(
             rf"^#define {re.escape(name)} +{re.escape(value)}$", rendered, re.MULTILINE
         ), f"{name} did not reach the generated header as {value!r}"
-
-
-def test_lwipopts_template_renders_extra_options() -> None:
-    """Options from add_lwip_option() reach the generated header."""
-    from jinja2 import Environment, StrictUndefined
-
-    defines = rp2.build_lwip_defines(tcp_sockets=8, udp_sockets=6, listening_tcp=2)
-    template_text = (Path(rp2.__file__).parent / "lwipopts.h.jinja").read_text(
-        encoding="utf-8"
-    )
-    rendered = (
-        Environment(keep_trailing_newline=True, undefined=StrictUndefined)
-        .from_string(template_text)
-        .render(**defines, extra_options={"SNTP_MAX_SERVERS": "3"})
-    )
-
-    assert re.search(r"^#undef SNTP_MAX_SERVERS$", rendered, re.MULTILINE)
-    assert re.search(r"^#define SNTP_MAX_SERVERS 3$", rendered, re.MULTILINE)

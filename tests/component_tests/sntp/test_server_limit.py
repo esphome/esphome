@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from esphome.components import rp2
 from esphome.components.esp32 import RawSdkconfigValue
 from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
-from esphome.components.rp2.const import KEY_LWIP_EXTRA_OPTS, KEY_RP2
 from esphome.core import CORE
 
 ESP8266_WARNING = "SNTP on ESP8266 uses only the first server"
@@ -19,6 +19,7 @@ ESP8266_WARNING = "SNTP on ESP8266 uses only the first server"
     ("config_file", "expected"),
     [
         ("three_servers_esp32.yaml", 3),
+        ("one_server_esp32.yaml", None),
         # A value from sdkconfig_options is kept
         ("three_servers_esp32_user_limit.yaml", RawSdkconfigValue("2")),
     ],
@@ -27,28 +28,42 @@ def test_esp32_sets_the_sdkconfig_limit(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
     config_file: str,
-    expected: int | RawSdkconfigValue,
+    expected: int | RawSdkconfigValue | None,
 ) -> None:
     generate_main(component_config_path(config_file))
     options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
-    assert options["CONFIG_LWIP_SNTP_MAX_SERVERS"] == expected
+    assert options.get("CONFIG_LWIP_SNTP_MAX_SERVERS") == expected
 
 
+@pytest.mark.parametrize(
+    ("config_file", "expected"),
+    [("three_servers_rp2040.yaml", True), ("one_server_rp2040.yaml", False)],
+)
 def test_rp2_overrides_the_generated_lwipopts(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    config_file: str,
+    expected: bool,
 ) -> None:
-    generate_main(component_config_path("three_servers_rp2040.yaml"))
-    assert CORE.data[KEY_RP2][KEY_LWIP_EXTRA_OPTS] == {"SNTP_MAX_SERVERS": "3"}
+    generate_main(component_config_path(config_file))
+    rp2._generate_lwipopts_h()
+    header = CORE.relative_build_path("lwip_override", "lwipopts.h").read_text()
+    assert ("#define SNTP_MAX_SERVERS 3" in header) is expected
 
 
+@pytest.mark.parametrize(
+    ("config_file", "expected"),
+    [("three_servers_bk72xx.yaml", True), ("one_server_bk72xx.yaml", False)],
+)
 def test_libretiny_adds_to_the_lwip_options(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    config_file: str,
+    expected: bool,
 ) -> None:
-    generate_main(component_config_path("three_servers_bk72xx.yaml"))
+    generate_main(component_config_path(config_file))
     lwip = CORE.platformio_options["custom_options.lwip"]
-    assert "SNTP_MAX_SERVERS=3" in lwip
+    assert ("SNTP_MAX_SERVERS=3" in lwip) is expected
     assert "TCP_MSL=250" in lwip
 
 
