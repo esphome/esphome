@@ -222,7 +222,7 @@ uint8_t HT16K33CharDisplay::print(uint8_t pos, const char *str) {
   if (pos > this->length_)
     memset(this->message_ + this->length_, ' ', pos - this->length_);
   uint8_t len = std::min<size_t>(strlen(str), this->capacity_ - pos);
-  if(len != strlen(str)) {
+  if (len != strlen(str)) {
     ESP_LOGW(TAG, "Message too long for buffer, shortening.");
   }
   // Do not cut a multi-byte character; continuation bytes are 10xxxxxx
