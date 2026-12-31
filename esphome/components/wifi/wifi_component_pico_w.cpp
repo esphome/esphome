@@ -170,6 +170,11 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     return false;
 #endif
 
+  // With only the access point started, the framework would open another access point with this name instead of
+  // joining. This only sets its mode; the access point keeps running.
+  if (WiFi.getMode() == WIFI_AP)
+    WiFi.mode(WIFI_AP_STA);
+
   // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
   // returns while the join is still running; s_sta_join tells when it is done.
   s_sta_join = StaJoin::STA_JOIN_NONE;
@@ -332,8 +337,7 @@ bool WiFiComponent::wifi_disconnect_() {
   // WiFi.disconnect() sets _wifiHWInitted=false in the Arduino framework. beginAP()
   // uses _wifiHWInitted to determine AP+STA vs AP-only mode — with it false,
   // beginAP() enters AP-only mode (IP 192.168.42.1) instead of AP_STA mode
-  // (IP 192.168.4.1). In AP-only mode, _beginInternal() redirects all subsequent
-  // STA connect attempts to beginAP(), creating an infinite loop.
+  // (IP 192.168.4.1).
   s_pending_join.reset();
   if (s_sta_join != StaJoin::STA_JOIN_LEAVING) {
     s_sta_join = StaJoin::STA_JOIN_LEAVING;
