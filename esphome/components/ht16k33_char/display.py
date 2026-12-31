@@ -1,9 +1,10 @@
 import esphome.codegen as cg
-import esphome.config_validation as cv
 from esphome.components import display, i2c
+import esphome.config_validation as cv
 from esphome.const import CONF_ADDRESS, CONF_DEVICE, CONF_ID, CONF_INTENSITY
 from esphome.types import ConfigType
-from .boards import BOARDS, Board, WIRING_TYPE
+
+from .boards import BOARDS, WIRING_TYPE, Board
 
 DEPENDENCIES = ["i2c"]
 AUTO_LOAD = ["unicode"]
