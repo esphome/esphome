@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cstring>
-#include <utility>
 
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
@@ -316,7 +315,7 @@ void ESPNowComponent::finish_send_(esp_err_t status) {
   format_mac_addr_upper(packet->address_, addr_buf);
   ESP_LOGV(TAG, ">>> [%s] %s", addr_buf, LOG_STR_ARG(espnow_error_to_str(status)));
 #endif
-  packet->call_callback(status);
+  packet->callback_.call(status);
   this->send_packet_pool_.release(packet);
   this->current_send_packet_ = nullptr;  // Reset current packet after sending
 }

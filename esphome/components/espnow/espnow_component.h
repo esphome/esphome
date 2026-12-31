@@ -174,7 +174,7 @@ class ESPNowComponent final : public Component {
     esp_err_t err = this->prepare_send_(peer_address, payload, size, packet);
     if (err != ESP_OK)
       return err;
-    packet->set_callback(std::forward<F>(callback));
+    packet->callback_.set(std::forward<F>(callback));
     this->queue_send_(packet);
     return ESP_OK;
   }
