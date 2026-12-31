@@ -46,7 +46,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
     other->mic_ = this->mic_;
     this->merged_.push_back(other);
   }
-  /// Publishes every `factor`-th frame of the averaged playback, for a microphone with a lower rate.
+  /// For a microphone at 1/factor of the playback rate.
   void set_decimation(uint8_t factor) { this->decimation_ = factor; }
   void setup() override;
   void loop() override;
