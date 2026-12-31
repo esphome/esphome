@@ -4,11 +4,17 @@
 #include <cstdint>
 #include <cstring>
 
+#include "esphome/core/defines.h"
+
+#if defined(USE_IMPROV_SERIAL) || defined(USE_IMPROV_BLE)
 #include <improv.h>
 
 #include "esphome/core/helpers.h"
 
 namespace esphome::improv_base {
+
+// command + data length + trailing byte
+static constexpr size_t RPC_RESPONSE_OVERHEAD = 3;
 
 /** One network of a GET_WIFI_NETWORKS response: SSID, RSSI and security text.
  *
@@ -44,3 +50,4 @@ class WiFiNetworkEntry {
 };
 
 }  // namespace esphome::improv_base
+#endif

@@ -106,12 +106,12 @@ TEST(ImprovBLEWiFiNetworkList, CrowdedScanFitsOneResponse) {
     const char digits[] = {static_cast<char>('0' + i / 10), static_cast<char>('0' + i % 10)};
     results.push_back({"Network number " + std::string(digits, 2), static_cast<int8_t>(-90 + i)});
   }
-  for (uint16_t mtu : {DEFAULT_MTU, uint16_t{100}, uint16_t{185}, uint16_t{261}, LARGE_MTU}) {
+  // At the default MTU no name this long fits, which FillsTheNotificationExactly covers
+  for (uint16_t mtu : {uint16_t{100}, uint16_t{185}, uint16_t{261}, LARGE_MTU}) {
     const auto built = build(results, mtu);
     EXPECT_EQ(built.found, 60u);
     EXPECT_EQ(built.strings.size(), built.sent * 3);
-    if (built.sent != 0)
-      EXPECT_EQ(built.strings[0], "Network number 59");
+    EXPECT_EQ(built.strings[0], "Network number 59");
   }
   // 27 bytes each in the 255 a response can hold
   EXPECT_EQ(build(results).sent, 9u);

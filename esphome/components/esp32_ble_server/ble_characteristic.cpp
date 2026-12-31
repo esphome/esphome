@@ -61,7 +61,7 @@ void BLECharacteristic::notify() {
   for (uint8_t i = 0; i < client_count; i++) {
     uint16_t client = clients[i];
     size_t length = this->value_.size();
-    if ((this->subscribed_clients_ & (1 << client)) == 0)
+    if (!this->is_subscribed(client))
       continue;
     esp_err_t err = esp_ble_gatts_send_indicate(this->service_->get_server()->get_gatts_if(), client, this->handle_,
                                                 length, this->value_.data(), false);

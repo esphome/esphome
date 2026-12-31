@@ -127,8 +127,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add_define("USE_IMPROV_BLE")
 
-    # A finished scan answers a network list request, sized to the client's MTU
-    wifi.request_scan_results_listener()
+    # A finished scan answers a network list request, sized to the client's MTU. Wifi keeps every
+    # network only while Improv is active, so other scans stay filtered
+    wifi.request_scan_results_listener(full_results=False)
     esp32_ble_server.request_client_mtu()
 
     await improv_base.setup_improv_core(var, config)

@@ -18,8 +18,7 @@
 
 namespace esphome::improv_ble {
 
-// command + data length + trailing byte
-static constexpr size_t RPC_RESPONSE_OVERHEAD = 3;
+using improv_base::RPC_RESPONSE_OVERHEAD;
 // A notification carries the ATT MTU minus its opcode and attribute handle
 static constexpr uint16_t ATT_NOTIFY_OVERHEAD = 3;
 

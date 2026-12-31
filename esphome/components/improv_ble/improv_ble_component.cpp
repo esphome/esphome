@@ -542,13 +542,8 @@ void ImprovBLEComponent::send_wifi_list_() {
     if (this->rpc_response_->is_subscribed(conn_id))
       subscribed_mtu = std::min(subscribed_mtu, client_mtu);
   }
-  // Without subscribers, retain the previous connected-client limit for read-back.
-  // With no connections, use the default ATT MTU.
-  uint16_t mtu = subscribed_mtu;
-  if (mtu == UINT16_MAX)
-    mtu = connected_mtu;
-  if (mtu == UINT16_MAX)
-    mtu = 23;  // Default ATT MTU.
+  // No subscriber: size it for any client that reads it back
+  const uint16_t mtu = subscribed_mtu != UINT16_MAX ? subscribed_mtu : connected_mtu;
 
   std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
   const auto list = build_wifi_network_list(wifi::global_wifi_component->get_scan_result(), mtu, buf);
