@@ -21,8 +21,9 @@
 
 namespace esphome::tcp_uart {
 
-/// With several clients, how long a send may take no byte before its connection is closed. Longer than a few Wi-Fi
-/// retransmissions, which can stall the send for seconds. A UART on top of tcp_uart can wait as long for room.
+/// How long a send may take no byte before its connection is closed, only while another client waits. Longer than
+/// a few Wi-Fi retransmissions, which can stall the send for seconds. A UART on top of tcp_uart can wait as long for
+/// room.
 static constexpr uint32_t TX_STALL_TIMEOUT_MS = 5000;
 
 /// TCP client or server presented as a UART. Bytes are copied unchanged.
