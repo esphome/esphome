@@ -26,6 +26,16 @@ class VBusTransmitter final : public Component {
   void on_shutdown() override;
   void set_source(uint16_t source) { this->source_ = source; }
   void set_grant_source(uint16_t source) { this->grant_filter_ = source; }
+  uint16_t get_source() const { return this->source_; }
+  uint16_t get_active_grant_source() const { return this->grant_source_; }
+#ifdef USE_VBUS_CS_PLUS
+  uint32_t get_release_count() const { return this->release_count_; }
+  uint32_t get_read_count() const { return this->read_count_; }
+#ifdef USE_VBUS_CS_PLUS_WRITE
+  uint32_t get_write_count() const { return this->write_count_; }
+#endif
+  uint32_t get_last_release_duration() const { return this->last_release_duration_; }
+#endif
   void set_lease_duration(uint32_t duration) { this->lease_duration_ms_ = duration; }
   template<typename F> void add_on_bus_grant_callback(F &&callback) {
     this->grant_callback_.add(std::forward<F>(callback));
@@ -39,8 +49,21 @@ class VBusTransmitter final : public Component {
   bool can_request_bus() const { return !this->stopped_ && this->state_ == State::STATE_IDLE; }
   bool request_bus();
   bool has_bus() const;
+  bool waiting_for_grant() const {
+    return this->state_ == State::STATE_WAIT_GRANT || this->state_ == State::STATE_CHECK_RELEASE_ECHO ||
+           this->state_ == State::STATE_CONTEND;
+  }
+  // A reply can still arrive after the window for sending another request has closed.
+  bool owns_bus(uint32_t grant_id) const;
+  bool has_time(uint32_t grant_id, uint32_t duration) const;
+  bool ready_to_send(uint32_t grant_id) { return grant_id == this->grant_id_ && this->has_bus() && this->can_send_(); }
   bool send_datagram(uint32_t grant_id, uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply = true);
-  void release_bus(uint32_t grant_id);
+  void release_bus(uint32_t grant_id, bool timed_out = false);
+  void cancel_bus() {
+    // Suspending polling deliberately discards the reply.
+    this->reply_state_ = ReplyState::NONE;
+    this->stop_();
+  }
 
   void observe_rx(size_t available);
   void observe_byte(uint8_t byte);
@@ -77,6 +100,14 @@ class VBusTransmitter final : public Component {
   uint32_t sent_at_{0};
   uint32_t grant_id_{0};
   uint32_t frame_value_{0};
+#ifdef USE_VBUS_CS_PLUS
+  uint32_t release_count_{0};
+  uint32_t read_count_{0};
+#ifdef USE_VBUS_CS_PLUS_WRITE
+  uint32_t write_count_{0};
+#endif
+  uint32_t last_release_duration_{0};
+#endif
   uint16_t source_{0x0020};
   uint16_t grant_filter_{0};
   uint16_t grant_source_{0};
@@ -97,7 +128,9 @@ class VBusTransmitter final : public Component {
   bool release_echo_expected_{false};  // The previous release may echo during the next request.
   bool sent_{false};
   bool release_pending_{false};
-  bool awaiting_reply_{false};
+  // An expired transaction still needs to drain a possible reply before releasing the bus.
+  enum class ReplyState : uint8_t { NONE, PENDING, TIMED_OUT };
+  ReplyState reply_state_{ReplyState::NONE};
   bool stopped_{false};
 };
 
