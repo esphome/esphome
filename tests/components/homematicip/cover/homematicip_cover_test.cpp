@@ -1317,6 +1317,24 @@ TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotKeepTheCommandOfADeviceThatIsGone) 
   EXPECT_FALSE(this->lamp_.relay);
 }
 
+// It acknowledges each frame, but its answer never comes, so each attempt is interrupted while the hub waits for it
+TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotKeepTheCommandOfADeviceThatDoesNotAnswer) {
+  this->pair_second_(this->lamp_);
+  this->open_(this->shutter_);
+  this->lamp_.commands = 0;
+  this->lamp_.only_acknowledges = true;
+  this->relay_->turn_on();
+  for (int i = 0; i < 300; i++) {
+    this->stop_();
+    this->run_(100);
+  }
+  const int commands = this->lamp_.commands;
+  this->lamp_.only_acknowledges = false;
+  this->run_(15000);
+  EXPECT_LE(commands, 8);
+  EXPECT_EQ(this->lamp_.commands, commands);
+}
+
 // Each interrupted attempt counts only as the frames that it sent
 TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotDropTheCommandOfADeviceThatIsBackSoon) {
   this->pair_second_(this->lamp_);

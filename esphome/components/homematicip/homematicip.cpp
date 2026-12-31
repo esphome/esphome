@@ -918,9 +918,10 @@ void HomematicIP::interrupt_exchange_(uint32_t now) {
     device.is_interrupted_ = true;
     device.retry_.mark(now);
   }
-  // Frames without an acknowledgement count, or stops all the time would keep the command of a device that is gone
-  if (exchange.sends > 0 && exchange.step != Step::STEP_ANSWER) {
-    this->fail_exchange_(now, exchange.sends);
+  // Frames without an acknowledgement count, or stops all the time would keep the command of a device that is gone.
+  // A missing answer counts as one, so that a device that never answers cannot keep it either.
+  if (exchange.sends > 0) {
+    this->fail_exchange_(now, exchange.step == Step::STEP_ANSWER ? 1 : exchange.sends);
   } else {
     this->release_exchange_(true).restart_setting_();
   }
