@@ -103,6 +103,7 @@ class BME68xBSEC2Component : public Component {
   void set_config_(const uint8_t *config, u_int32_t len);
   float calc_sensor_sample_rate_(SampleRate sample_rate);
   void update_subscription_();
+  bool subscription_status_ok_();
 
   void run_();
   void read_(int64_t trigger_time_ns);

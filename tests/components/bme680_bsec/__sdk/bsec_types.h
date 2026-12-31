@@ -38,6 +38,8 @@ enum {
 enum bsec_library_return_t {
   BSEC_OK = 0,
   BSEC_I_SU_SUBSCRIBEDOUTPUTGATES = 12,
+  BSEC_W_SU_SAMPLERATEMISMATCH = 14,
+  BSEC_E_SU_SAMPLINTVLINTEGERMULT = -16,
 };
 
 struct bsec_version_t {

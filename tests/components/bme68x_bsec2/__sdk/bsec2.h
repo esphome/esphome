@@ -46,6 +46,8 @@ struct bme68x_data {
 namespace bsec2_double {
 // Counts bsec_get_state_m calls, which the component makes only when it saves its state.
 inline int get_state_calls = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+inline bsec_library_return_t subscription_status =
+    BSEC_OK;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 }  // namespace bsec2_double
 
 inline bsec_library_return_t bsec_init_m(void *) { return BSEC_OK; }
@@ -58,7 +60,7 @@ inline bsec_library_return_t bsec_set_configuration_m(void *, const uint8_t *, u
 }
 inline bsec_library_return_t bsec_update_subscription_m(void *, const bsec_sensor_configuration_t *, uint8_t,
                                                         bsec_sensor_configuration_t *, uint8_t *) {
-  return BSEC_OK;
+  return bsec2_double::subscription_status;
 }
 inline bsec_library_return_t bsec_sensor_control_m(void *, int64_t, bsec_bme_settings_t *settings) {
   *settings = {};

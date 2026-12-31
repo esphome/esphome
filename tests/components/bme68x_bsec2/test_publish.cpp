@@ -17,6 +17,9 @@ class TestBSEC2 : public BME68xBSEC2Component {
   uint32_t get_hash() override { return 0; }
   using BME68xBSEC2Component::publish_;
   using BME68xBSEC2Component::PUBLISH_QUEUE_SIZE;
+  using BME68xBSEC2Component::subscription_status_ok_;
+  using BME68xBSEC2Component::update_subscription_;
+  bsec_library_return_t get_bsec_status() const { return this->bsec_status_; }
   // setup() leaves the loop disabled until the first reading.
   void start_idle() { this->disable_loop(); }
 };
@@ -273,6 +276,35 @@ TEST_F(BSEC2PublishTest, FullQueueDropsTheOldestState) {
   EXPECT_EQ(passes.front(), (std::vector<std::string>{"temperature=1"}));
   EXPECT_EQ(passes[size - 1], (std::vector<std::string>{format_state("temperature", size)}));
   EXPECT_TRUE(passes.back().empty());
+}
+
+TEST(BSEC2Subscription, AcceptsSampleRateMismatchWarningWithOverride) {
+  bsec2_double::subscription_status = BSEC_W_SU_SAMPLERATEMISMATCH;
+  TestBSEC2 component;
+  component.set_sample_rate(SAMPLE_RATE_ULP);
+  component.set_temperature_sample_rate(SAMPLE_RATE_LP);
+  component.update_subscription_();
+  EXPECT_TRUE(component.subscription_status_ok_());
+  EXPECT_EQ(component.get_bsec_status(), BSEC_OK);
+}
+
+TEST(BSEC2Subscription, RejectsSampleRateMismatchWarningWithoutOverride) {
+  bsec2_double::subscription_status = BSEC_W_SU_SAMPLERATEMISMATCH;
+  TestBSEC2 component;
+  component.set_sample_rate(SAMPLE_RATE_ULP);
+  component.update_subscription_();
+  EXPECT_FALSE(component.subscription_status_ok_());
+  EXPECT_EQ(component.get_bsec_status(), BSEC_W_SU_SAMPLERATEMISMATCH);
+}
+
+TEST(BSEC2Subscription, RejectsOtherSubscriptionErrorsWithOverride) {
+  bsec2_double::subscription_status = BSEC_E_SU_SAMPLINTVLINTEGERMULT;
+  TestBSEC2 component;
+  component.set_sample_rate(SAMPLE_RATE_ULP);
+  component.set_temperature_sample_rate(SAMPLE_RATE_LP);
+  component.update_subscription_();
+  EXPECT_FALSE(component.subscription_status_ok_());
+  EXPECT_EQ(component.get_bsec_status(), BSEC_E_SU_SAMPLINTVLINTEGERMULT);
 }
 
 }  // namespace
