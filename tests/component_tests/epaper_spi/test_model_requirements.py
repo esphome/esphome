@@ -333,6 +333,21 @@ def test_uc8179_gray4_uses_gray4_driver(
     assert "epaper_spi::EPaperUC8179(" not in main_cpp
 
 
+@pytest.mark.parametrize(
+    ("model", "from_registers"),
+    [
+        ("waveshare-7.5in-v2-gray4", False),
+        ("waveshare-7.5in-v2-gray4-lut", True),
+        ("seeed-reterminal-e1001-gray4", True),
+    ],
+)
+def test_uc8179_gray4_waveform_source(model: str, from_registers: bool) -> None:
+    """The last panel setting selects the waveform from registers only for the table models."""
+    sequence = EpaperModel.models[model.upper()].get_init_sequence({})
+    panel_setting = [data for command, *data in sequence if command == 0x00][-1]
+    assert bool(panel_setting[0] & 0x20) is from_registers
+
+
 def test_uc8179_gray4_lut_tables_balanced() -> None:
     """Every waveform table has the same length and drives black and white for equal times."""
     model = EpaperModel.models["WAVESHARE-7.5IN-V2-GRAY4-LUT"]
