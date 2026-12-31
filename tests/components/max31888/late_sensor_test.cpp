@@ -14,13 +14,14 @@
 
 namespace esphome::max31888::testing {
 
-static constexpr uint32_t SEARCH_INTERVAL_MS = 30000;  // Mirrors the bus
-static constexpr uint32_t CYCLE_MS = 60;               // Longer than the conversion wait of the driver
-static constexpr uint32_t MAX_CONVERSION_MS = 18;      // 17.85 ms in the datasheet
+static constexpr uint32_t CYCLE_MS = 60;           // Longer than the conversion wait of the driver
+static constexpr uint32_t MAX_CONVERSION_MS = 18;  // 17.85 ms in the datasheet
 
 /// One device that can be plugged and unplugged. A conversion takes its full time, a read before that returns 0.
 class FakeBus final : public one_wire::OneWireBus {
  public:
+  using one_wire::OneWireBus::SEARCH_AGAIN_INTERVAL_MS;
+
   FakeBus() {
     const uint8_t rom[7] = {0x54, 0x01};
     this->address = rom[0] | (uint64_t{rom[1]} << 8) | (uint64_t{crc8(rom, 7)} << 56);
@@ -122,7 +123,7 @@ class LateMAX31888 : public ::testing::Test {
     this->sensor_.setup();
     this->bus_.searches = 0;
   }
-  void cycle_(uint32_t after_ms = SEARCH_INTERVAL_MS) {
+  void cycle_(uint32_t after_ms = FakeBus::SEARCH_AGAIN_INTERVAL_MS) {
     this->now_ += after_ms;
     {
       LoopBlockingGuard guard{nullptr, nullptr, this->now_};
