@@ -637,8 +637,9 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   // It may have changed in the meantime. But the hub may hear a device behind a router that does not hear the hub. Then
   // each answer would lead to the next question.
-  const bool is_reply = is_message(frame) && !is_forwarded(frame) && device.is_reply_(payload);
-  if (!device.verified_ && !(is_reply && device.way_.router() != nullptr))
+  const bool is_direct_reply =
+      device.way_.router() != nullptr && is_message(frame) && !is_forwarded(frame) && device.is_reply_(payload);
+  if (!device.verified_ && !is_direct_reply)
     device.request_(Task::TASK_STATUS);
   // The reply to a press can also ask while the hub repeats a request, so the device may answer either of them
   const bool is_asking = this->current_task_(device) == Task::TASK_COUNTER;
