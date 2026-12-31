@@ -19,6 +19,59 @@ void VBus::dump_config() {
     listener->dump_child_config();
 }
 
+#ifdef USE_VBUS_SEND_ACTION
+bool VBus::request_datagram(uint16_t command, uint16_t value_id, uint32_t value, bool expect_reply,
+                            std::optional<uint16_t> destination, DatagramResponseHandler response,
+                            DatagramErrorHandler error) {
+  if (!this->manual_tx_allowed_()) {
+    if (error != nullptr)
+      error("busy");
+    return false;
+  }
+  return this->transmitter_ != nullptr &&
+         this->transmitter_->request_datagram(command, value_id, value, expect_reply, destination, response, error);
+}
+#endif
+
+#ifdef USE_VBUS_TRANSACTION_ACTION
+bool VBus::request_write_value(uint16_t value_id, uint32_t value, uint16_t command) {
+  if (command != 0x0200 && command != 0x0400) {
+    ESP_LOGW(TAG, "Transaction rejected: unsupported write command");
+    return false;
+  }
+  return this->manual_tx_allowed_() && this->transactions_ != nullptr &&
+         this->transactions_->request_value(command, value_id, value);
+}
+#endif
+
+#if defined(USE_VBUS_SEND_ACTION) || defined(USE_VBUS_TRANSACTION_ACTION)
+bool VBus::manual_tx_allowed_() const {
+#ifdef USE_VBUS_POLLING
+  if (this->polling_ != nullptr) {
+    ESP_LOGW(TAG, "Manual request rejected: polling owns the bus");
+    return false;
+  }
+#endif
+#ifdef USE_VBUS_TRANSACTIONS
+  if (this->transaction_pending_()) {
+    ESP_LOGW(TAG, "Manual request rejected: transaction in progress");
+    return false;
+  }
+#endif
+  return true;
+}
+#endif
+
+#ifdef USE_VBUS_POLLING
+bool VBus::manual_queue_allowed_() const {
+  if (this->polling_ == nullptr || !this->polling_->accepts_manual_requests()) {
+    ESP_LOGW(TAG, "Queue action requires a hub with generic polling");
+    return false;
+  }
+  return true;
+}
+#endif
+
 static void septet_spread(uint8_t *data, int start, int count, uint8_t septet) {
   for (int i = 0; i < count; i++, septet >>= 1) {
     if (septet & 1)
@@ -43,6 +96,7 @@ void VBus::loop() {
 #endif
   if (available == 0) {
     if (this->state_ != 0 && now - this->last_rx_ms_ >= VBUS_RX_IDLE_TIMEOUT_MS) {
+      ESP_LOGV(TAG, "Discarding incomplete packet after RX idle timeout");
       this->state_ = 0;
       this->buffer_.clear();
     }
@@ -84,10 +138,16 @@ void VBus::loop() {
       if ((this->protocol_ == 0x20) && (this->buffer_.size() == 15)) {
         this->state_ = 0;
         if (!checksum(this->buffer_.data(), 0, 15)) {
+#ifdef USE_VBUS_RX_DIAGNOSTICS
+          ++this->packet_error_count_;
+#endif
           ESP_LOGE(TAG, "P2 checksum failed");
           return;
         }
         if (this->buffer_[13] & 0x40) {
+#ifdef USE_VBUS_RX_DIAGNOSTICS
+          ++this->packet_error_count_;
+#endif
           ESP_LOGE(TAG, "Invalid P2 septet");
           return;
         }
@@ -105,6 +165,9 @@ void VBus::loop() {
 #endif
       } else if ((this->protocol_ == 0x10) && (this->buffer_.size() == 9)) {
         if (!checksum(this->buffer_.data(), 0, 9)) {
+#ifdef USE_VBUS_RX_DIAGNOSTICS
+          ++this->packet_error_count_;
+#endif
           ESP_LOGE(TAG, "P1 checksum failed");
           this->state_ = 0;
           return;
@@ -132,6 +195,9 @@ void VBus::loop() {
         return;
       this->fbcount_ = 0;
       if (!checksum(this->fbytes_, 0, 6)) {
+#ifdef USE_VBUS_RX_DIAGNOSTICS
+        ++this->packet_error_count_;
+#endif
         ESP_LOGE(TAG, "frame checksum failed");
         this->state_ = 0;
         return;
