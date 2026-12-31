@@ -590,6 +590,7 @@ async def register_spi_device(
     var: cg.MockObj,
     config: ConfigType,
     write_only: bool = False,
+    *,
     three_wire: bool = False,
 ) -> None:
     """Attach a device to its bus.
@@ -622,8 +623,8 @@ def new_spi_component(
 ) -> Coroutine[Any, Any, cg.MockObj]:
     """Create a component on an SPI bus: construct, register, attach to the bus.
 
-    Extra args go to the constructor. Write-only devices call register_spi_device
-    themselves with write_only=True.
+    Extra args go to the constructor. Devices that need write_only or three_wire
+    call register_spi_device themselves.
     """
     return cg.new_bus_component(register_spi_device, config, *args)
 
@@ -635,15 +636,15 @@ def final_validate_device_schema(
     if three_wire:
 
         def validate_mosi(pin: ConfigType) -> ConfigType:
-            # Many expanders cannot turn an output into an input
+            # Some expander pins can only be outputs, such as those of the SN74HC595
             if pins.PIN_SCHEMA_REGISTRY.get_key(pin) != CORE.target_platform:
                 raise cv.Invalid(
-                    f"Component {name} answers on the mosi_pin, so it must be a pin of the chip itself"
+                    f"Component {name} requires a mosi_pin of the chip itself, not of an I/O expander"
                 )
             return pin
 
         hub_schema[cv.Optional(CONF_INTERFACE_INDEX)] = cv.invalid(
-            f"Component {name} answers on the mosi_pin, which needs 'interface: software'"
+            f"Component {name} requires this spi bus to use 'interface: software'"
         )
     if require_miso:
         hub_schema[
