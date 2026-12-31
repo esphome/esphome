@@ -61,6 +61,29 @@ static const uint8_t AIC3204_ADC_PTM = 0x3D;       // Register 61 - ADC Power Tu
 static const uint8_t AIC3204_AN_IN_CHRG = 0x47;    // Register 71 - Analog Input Quick Charging Config
 static const uint8_t AIC3204_REF_STARTUP = 0x7B;   // Register 123 - Reference Power Up Config
 
+#ifdef USE_AIC3204_EQUALIZER
+// Pages of the DAC coefficients for the left channel. The right channel is on the next page.
+static constexpr uint8_t AIC3204_PAGE_DAC_BUFFER_A = 0x2C;  // Page 44
+static constexpr uint8_t AIC3204_PAGE_DAC_BUFFER_B = 0x3E;  // Page 62
+static constexpr uint8_t AIC3204_DACL_BIQUAD_A = 0x0C;      // Register 12 - Left DAC, first coefficient of biquad A
+static constexpr uint8_t AIC3204_DACR_BIQUAD_A = 0x14;      // Register 20 - Right DAC, first coefficient of biquad A
+static constexpr uint8_t AIC3204_BIQUAD_SIZE = 20;          // Registers from one biquad to the next
+// Page 44
+static constexpr uint8_t AIC3204_DAC_ADAPTIVE = 0x01;  // Register 1  - DAC Adaptive Filter Configuration
+static constexpr uint8_t AIC3204_DAC_ADAPTIVE_SWITCH = 0x01;
+static constexpr uint8_t AIC3204_DAC_ADAPTIVE_BUFFER_B = 0x02;
+static constexpr uint8_t AIC3204_DAC_ADAPTIVE_ENABLE = 0x04;
+
+struct AIC3204EqualizerFilter {
+  // Only for dump_config()
+  float frequency;
+  float gain;
+  float q;
+  // Registers of N0, N1, N2, D1 and D2, without the unused one at the end
+  uint8_t coefficients[AIC3204_BIQUAD_SIZE - 1];
+};
+#endif
+
 class AIC3204 final : public audio_dac::AudioDac, public Component, public i2c::I2CDevice {
  public:
   void setup() override;
@@ -70,6 +93,14 @@ class AIC3204 final : public audio_dac::AudioDac, public Component, public i2c::
   bool set_mute_on() override;
   bool set_auto_mute_mode(uint8_t auto_mute_mode);
   bool set_volume(float volume) override;
+#ifdef USE_AIC3204_EQUALIZER
+  void set_equalizer_filters(const AIC3204EqualizerFilter *filters, uint8_t count) {
+    this->equalizer_filters_ = filters;
+    this->equalizer_filter_count_ = count;
+  }
+  /// Before the DAC powers up, this only selects the state that it starts with.
+  bool set_equalizer(bool enabled);
+#endif
 
   bool is_muted() override;
   float volume() override;
@@ -77,9 +108,22 @@ class AIC3204 final : public audio_dac::AudioDac, public Component, public i2c::
  protected:
   bool write_mute_();
   bool write_volume_();
+#ifdef USE_AIC3204_EQUALIZER
+  bool load_equalizer_();
+#endif
 
+  // The byte members fill the padding after I2CDevice::address_
   uint8_t auto_mute_mode_{0};
+#ifdef USE_AIC3204_EQUALIZER
+  uint8_t equalizer_filter_count_{0};
+  bool equalizer_enabled_ : 1 {true};
+  bool equalizer_loaded_ : 1 {false};
+  bool equalizer_in_buffer_b_ : 1 {false};
+#endif
   float volume_{0};
+#ifdef USE_AIC3204_EQUALIZER
+  const AIC3204EqualizerFilter *equalizer_filters_{nullptr};
+#endif
 };
 
 }  // namespace esphome::aic3204

@@ -73,7 +73,10 @@ static constexpr uint8_t FUSB_INTERRUPT_I_VBUSOK = 1 << 7;
 
 // STATUS0 bits
 static constexpr uint8_t FUSB_STATUS0_VBUSOK = 1 << 7;
+static constexpr uint8_t FUSB_STATUS0_ACTIVITY = 1 << 6;
 static constexpr uint8_t FUSB_STATUS0_BC_LVL = 0x03;
+// BC_LVL with Rp at 3 A, which a PD 3.0 source uses to signal SinkTxOk
+static constexpr uint8_t FUSB_STATUS0_BC_LVL_SINK_TX_OK = 0x03;
 
 // STATUS1 bits
 static constexpr uint8_t FUSB_STATUS1_RX_EMPTY = 1 << 5;

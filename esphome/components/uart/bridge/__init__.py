@@ -2,7 +2,8 @@ import esphome.codegen as cg
 from esphome.components import uart
 from esphome.components.bridge import DOMAIN as BRIDGE_DOMAIN
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_UART_ID
+from esphome.const import CONF_ID, CONF_PLATFORM, CONF_UART_ID
+from esphome.core import ID
 from esphome.types import ConfigType
 
 from .. import _settings_source, uart_ns
@@ -33,8 +34,7 @@ def _final_validate(config: ConfigType) -> None:
         # longer batch gap and joins it to the next frame. The largest batch makes that rare.
         uart.request_rx_full_threshold(config[key], uart.MAX_RX_FULL_THRESHOLD)
         # The bridge does not read the protocol, so a reply could go to another client than the one that asked.
-        # A UART that passes on another one's bytes serves the clients of that one.
-        if uart.is_multi_client(_settings_source(config[key]) or config[key]):
+        if uart.is_multi_client(config[key]):
             raise cv.Invalid(
                 "A bridge cannot tell which client a reply is for; set this UART to serve one client.",
                 [key],
@@ -42,6 +42,18 @@ def _final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+def bridged_peers(full: ConfigType, uart_id: ID) -> list[ID]:
+    """The UARTs that a uart bridge in the full config connects to uart_id."""
+    name = str(uart_id)
+    return [
+        bridge[other]
+        for bridge in full.get(BRIDGE_DOMAIN) or []
+        if bridge.get(CONF_PLATFORM) == "uart"
+        for key, other in ((CONF_UART_ID, CONF_PEER_ID), (CONF_PEER_ID, CONF_UART_ID))
+        if str(bridge[key]) == name
+    ]
 
 
 async def to_code(config: ConfigType) -> None:

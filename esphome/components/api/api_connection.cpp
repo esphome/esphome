@@ -690,10 +690,12 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
   ENTITY_COMMAND_MAKE_CALL(light::LightState, light, light)
   if (msg.has_state)
     call.set_state(msg.state);
+  // On/off lights need these two too: zero brightness turns them off, and a color mode keeps an effect from resuming
   if (msg.has_brightness)
     call.set_brightness(msg.brightness);
   if (msg.has_color_mode)
     call.set_color_mode(static_cast<light::ColorMode>(msg.color_mode));
+#ifdef USE_LIGHT_BRIGHTNESS
   if (msg.has_color_brightness)
     call.set_color_brightness(msg.color_brightness);
   if (msg.has_rgb) {
@@ -711,6 +713,7 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
     call.set_warm_white(msg.warm_white);
   if (msg.has_transition_length)
     call.set_transition_length(msg.transition_length);
+#endif
   if (msg.has_flash_length)
     call.set_flash_length(msg.flash_length);
   if (msg.has_effect)
@@ -1096,9 +1099,10 @@ uint16_t APIConnection::try_send_media_player_info(EntityBase *entity, APIConnec
   ListEntitiesMediaPlayerResponse msg;
   auto traits = media_player->get_traits();
   msg.feature_flags = traits.get_feature_flags();
-  for (auto &supported_format : traits.get_supported_formats()) {
-    msg.supported_formats.emplace_back();
-    auto &media_format = msg.supported_formats.back();
+  auto &supported_formats = traits.get_supported_formats();
+  msg.supported_formats.init(supported_formats.size());
+  for (auto &supported_format : supported_formats) {
+    auto &media_format = msg.supported_formats.emplace_back();
     media_format.format = StringRef(supported_format.format);
     media_format.sample_rate = supported_format.sample_rate;
     media_format.num_channels = supported_format.num_channels;
@@ -1339,14 +1343,12 @@ void APIConnection::on_voice_assistant_configuration_request(const VoiceAssistan
   }
 
   auto &config = voice_assistant::global_voice_assistant->get_configuration();
+  resp.available_wake_words.init(config.available_wake_words.size());
   for (auto &wake_word : config.available_wake_words) {
-    resp.available_wake_words.emplace_back();
-    auto &resp_wake_word = resp.available_wake_words.back();
+    auto &resp_wake_word = resp.available_wake_words.emplace_back();
     resp_wake_word.id = StringRef(wake_word.id);
     resp_wake_word.wake_word = StringRef(wake_word.wake_word);
-    for (const auto &lang : wake_word.trained_languages) {
-      resp_wake_word.trained_languages.push_back(lang);
-    }
+    resp_wake_word.trained_languages = &wake_word.trained_languages;
   }
 
   resp.active_wake_words = &config.active_wake_words;
@@ -1835,6 +1837,23 @@ void APIConnection::on_update_command_request(const UpdateCommandRequest &msg) {
   }
 }
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+void APIConnection::ask_update_checks_() {
+  // 0 for a client that reads the release notes from the device: an entity whose notes were dropped asks a checker
+  const uint8_t asked = this->is_update_checker() ? this->parent_->update_checker_order(this) + 1 : 0;
+  for (auto *update : App.get_updates())
+    update->begin_client_check(asked);
+}
+
+void APIConnection::on_update_check_result_request(const UpdateCheckResultRequest &msg) {
+  if (!this->is_update_checker())
+    return;  // only a client that said it answers update checks is asked
+  ENTITY_COMMAND_GET(update::UpdateEntity, update, update)
+  const update::ClientCheckResult result{msg.latest_version,  msg.title,         msg.release_url,
+                                         msg.release_summary, msg.firmware_path, msg.request_id};
+  update->on_client_check(result);
+}
+#endif
 
 void APIConnection::try_send_log_message(int level, const char *line, size_t message_len) {
   SubscribeLogsResponse msg;
@@ -1873,6 +1892,7 @@ void APIConnection::complete_authentication_() {
 
 // A flash string on ESP8266, a mergeable literal elsewhere; #undef after the device info reply
 #define PROGMEM_STRING_REF(s) ProgmemStringRef(ESPHOME_PSTR(s), sizeof(s) - 1)
+
 // One flash copy for the hello and device info replies
 static ProgmemStringRef esphome_version_ref() { return PROGMEM_STRING_REF(ESPHOME_VERSION); }
 
@@ -1889,7 +1909,7 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
 
   HelloResponse resp;
   resp.api_version_major = 1;
-  resp.api_version_minor = 20;
+  resp.api_version_minor = 21;
   // Send only the version string - the client only logs this for debugging and doesn't use it otherwise
   resp.server_info = esphome_version_ref();
   resp.name = StringRef(App.get_name());
@@ -1914,6 +1934,20 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
   }
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // A checker's "no update" answer could hold back an update, so only a client that could install firmware anyway
+  // may be one: a key-verified connection (with a PSK set only those reach the hello), or a plaintext one when an
+  // OTA without a password already accepts any firmware
+  bool may_check = (msg.client_features & CLIENT_FEATURE_UPDATE_CHECKS) != 0;
+#if !defined(USE_UPDATE_CLIENT_CHECK_PLAINTEXT) && defined(USE_API_PLAINTEXT)
+#ifdef USE_API_NOISE
+  may_check = may_check && this->parent_->get_noise_ctx().has_psk();
+#else
+  may_check = false;
+#endif
+#endif
+  this->parent_->set_update_checker(this, may_check);
+#endif
   // Auto-authenticate - password auth was removed in ESPHome 2026.1.0
   this->complete_authentication_();
 
@@ -1930,7 +1964,12 @@ void APIConnection::on_hello_request(const HelloRequest &msg) {
   }
 #endif
 
+#ifdef USE_UPDATE_CLIENT_CHECK
+  if (this->send_or_fatal_(resp))
+    this->ask_update_checks_();  // after the hello reply, which the client reads first
+#else
   this->send_or_fatal_(resp);
+#endif
 }
 
 void APIConnection::on_device_info_request() {
@@ -2338,6 +2377,8 @@ void APIConnection::on_no_setup_connection() {
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("no connection setup"));
 }
 void APIConnection::fatal_out_of_memory_() {
+  if (this->flags_.remove)
+    return;  // already being dropped, and logged
   this->fatal_error_with_log_(LOG_STR("Out of memory"), APIError::OUT_OF_MEMORY);
 }
 void APIConnection::on_fatal_error() {
@@ -2349,9 +2390,18 @@ void APIConnection::on_fatal_error() {
 #endif
 }
 
+bool APIConnection::schedule_grow_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+                                   uint8_t aux_data_index) {
+  if (this->deferred_batch_.grow_and_append(entity, message_type, estimated_size, aux_data_index))
+    return true;
+  this->fatal_out_of_memory_();
+  return false;
+}
+
 void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
   this->start_batch_timer_if_empty_();
-  this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
+  if (!this->deferred_batch_.add_item_front(entity, message_type, estimated_size)) [[unlikely]]
+    this->fatal_out_of_memory_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
@@ -2373,12 +2423,11 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
       return true;
     }
     // An OOM during the immediate attempt marks the connection for removal;
-    // don't queue more work (schedule_message_'s push_back may allocate again)
+    // don't queue more work (schedule_message_ may allocate again)
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-  return true;
+  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
 }
 
 void APIConnection::process_batch_() {
