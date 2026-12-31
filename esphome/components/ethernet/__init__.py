@@ -8,8 +8,7 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     get_priority_interfaces_from_full_config,
-    interface_tcp_window_limit,
-    interface_tcp_window_limit_psram,
+    interface_tcp_window_limits,
     ipv4_enabled,
     limit_tcp_window_to_receive_buffer,
     require_ipv4,
@@ -230,8 +229,8 @@ _ALWAYS_EXTERNAL_IDF_COMPONENTS = {"LAN8670", "ENC28J60", "CH390"}
 
 # ESP32-only SPI ethernet types (W5100 is RP2040-only, no ESP-IDF driver)
 SPI_ETHERNET_TYPES = {"W5500", "DM9051", "ENC28J60", "CH390", "KSZ8851SNL"}
-# Bytes of received frames each of those chips holds, as its ESP-IDF driver sets
-# it up. Flow control is never enabled, so a burst that does not fit is dropped.
+# Receive buffer of each chip as its ESP-IDF driver sets it up; without flow control a
+# burst that does not fit is dropped
 SPI_RX_BUFFER_SIZES = {
     "W5500": 16384,
     "DM9051": 13312,
@@ -876,12 +875,8 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
 
 
 def _limit_tcp_window() -> None:
-    """Advertise at most the chip's window on TCP connections over this interface.
-
-    lwIP's window is global, and a build with wifi keeps it large for Wi-Fi. lwIP's
-    TCP output hook lowers the window field of segments sent from the chip's address.
-    """
-    if (limit := interface_tcp_window_limit()) is None:
+    """Lower the window of TCP segments sent from the chip's address in lwIP's output hook."""
+    if (limits := interface_tcp_window_limits()) is None:
         return
     if not CORE.using_toolchain_esp_idf:
         # add_src_cmake() is only emitted by the native ESP-IDF build
@@ -893,11 +888,8 @@ def _limit_tcp_window() -> None:
         return
     from esphome.components.esp32 import add_src_cmake
 
-    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT", limit)
-    # Used instead when the received frames move to PSRAM, which is known only at boot
-    cg.add_define(
-        "USE_ETHERNET_TCP_WINDOW_LIMIT_PSRAM", interface_tcp_window_limit_psram()
-    )
+    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT", limits[0])
+    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT_PSRAM", limits[1])
     # lwIP includes the file named by ESP_IDF_LWIP_HOOK_FILENAME from its default hooks
     add_src_cmake(
         "idf_component_get_property(esphome_lwip_lib lwip COMPONENT_LIB)\n"

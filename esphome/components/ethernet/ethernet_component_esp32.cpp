@@ -123,9 +123,15 @@ static esp_err_t eth_input_to_psram(esp_eth_handle_t handle, uint8_t *buffer, ui
 // Written and read only on lwIP's TCP/IP task
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static struct netif *tcp_window_limited_netif = nullptr;
-// Set with it, before the driver starts; dump_config reads it afterwards
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-static uint16_t tcp_window_limit = USE_ETHERNET_TCP_WINDOW_LIMIT;
+
+// A chip whose frames move to PSRAM is drained fast enough for its whole buffer
+static uint16_t tcp_window_limit() {
+#ifdef USE_ETHERNET_RX_PSRAM
+  if (rx_psram_installed)
+    return USE_ETHERNET_TCP_WINDOW_LIMIT_PSRAM;
+#endif
+  return USE_ETHERNET_TCP_WINDOW_LIMIT;
+}
 
 static bool tcp_pcb_on_netif(const struct tcp_pcb *pcb, struct netif *netif) {
 #if LWIP_IPV6
@@ -686,14 +692,10 @@ void EthernetComponent::ethernet_lazy_init_() {
   }
 #endif
 #ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
-  // Set on lwIP's task, which reads them in the hook; Wi-Fi traffic may already run when ethernet starts late.
-  // After the RX path is chosen: a chip whose frames move to PSRAM is drained fast enough for its whole buffer.
+  // Set on lwIP's task, after the RX path is chosen; Wi-Fi traffic may already run when ethernet starts late
   err = esp_netif_tcpip_exec(
       [](void *ctx) -> esp_err_t {
         tcp_window_limited_netif = static_cast<struct netif *>(ctx);
-#ifdef USE_ETHERNET_RX_PSRAM
-        tcp_window_limit = rx_psram_installed ? USE_ETHERNET_TCP_WINDOW_LIMIT_PSRAM : USE_ETHERNET_TCP_WINDOW_LIMIT;
-#endif
         return ESP_OK;
       },
       esp_netif_get_netif_impl(this->eth_netif_));
@@ -868,13 +870,13 @@ void EthernetComponent::dump_config() {
 #ifdef USE_ETHERNET_RX_PSRAM
   // Only known once the driver is up; with enable_on_boot: false that is after this dump
   if (this->ethernet_initialized_) {
-#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
-    ESP_LOGCONFIG(TAG, "  RX frames: %s, TCP window limit: %u",
-                  rx_psram_installed ? LOG_STR_LITERAL("PSRAM") : LOG_STR_LITERAL("internal RAM"), tcp_window_limit);
-#else
     ESP_LOGCONFIG(TAG, "  RX frames: %s",
                   rx_psram_installed ? LOG_STR_LITERAL("PSRAM") : LOG_STR_LITERAL("internal RAM"));
+  }
 #endif
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+  if (this->ethernet_initialized_) {
+    ESP_LOGCONFIG(TAG, "  TCP window limit: %u", tcp_window_limit());
   }
 #endif
 }
@@ -1401,9 +1403,8 @@ void EthernetComponent::yt8531_phy_init_() {
 }  // namespace esphome::ethernet
 
 #ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
-// lwIP's window is global and sized for Wi-Fi. Lower the window this chip's connections advertise, so a
-// sender never has more in flight than the chip holds; lwIP keeps its own larger window, so data that
-// arrives is still accepted and the advertised right edge never moves back.
+// lwIP keeps its own larger window, so data that arrives is still accepted and the advertised right edge
+// never moves back
 uint32_t *esphome_ethernet_tcp_out_add_tcpopts(struct pbuf * /*p*/, struct tcp_hdr *hdr, const struct tcp_pcb *pcb,
                                                uint32_t *opts) {
   struct netif *netif = esphome::ethernet::tcp_window_limited_netif;
@@ -1412,7 +1413,7 @@ uint32_t *esphome_ethernet_tcp_out_add_tcpopts(struct pbuf * /*p*/, struct tcp_h
     return opts;
   }
   // The window of a SYN is never scaled
-  const uint16_t window = esphome::ethernet::tcp_window_limit;
+  const uint16_t window = esphome::ethernet::tcp_window_limit();
   const uint16_t limit = (TCPH_FLAGS(hdr) & TCP_SYN) != 0 ? window : RCV_WND_SCALE(pcb, window);
   if (lwip_ntohs(hdr->wnd) > limit) {
     hdr->wnd = lwip_htons(limit);

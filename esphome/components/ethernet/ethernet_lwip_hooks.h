@@ -1,7 +1,6 @@
 #pragma once
 
-// lwIP hooks, included into lwIP's own C sources through ESP_IDF_LWIP_HOOK_FILENAME (see
-// _limit_tcp_window() in __init__.py). Only lwIP's types may be named here.
+// Included into lwIP's own C sources (see _limit_tcp_window() in __init__.py); only lwIP's types may be named here
 
 #include <stdint.h>
 
