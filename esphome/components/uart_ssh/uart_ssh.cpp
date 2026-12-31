@@ -39,6 +39,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cinttypes>
 #include <cstddef>
@@ -76,6 +77,9 @@ constexpr HostKeySpec HOST_KEY_SPECS[] = {
 #undef HOST_KEY_BLOB_PREFIX
 constexpr size_t HOST_KEY_DER_MAX = 232;
 constexpr size_t HOST_KEY_BLOB_MAX = 39 + 1 + 2 * 66;  // P-521's prefix and point.
+static_assert(std::ranges::all_of(HOST_KEY_SPECS, [](const HostKeySpec &spec) {
+  return spec.der_max <= HOST_KEY_DER_MAX && spec.blob_prefix_len + spec.public_size <= HOST_KEY_BLOB_MAX;
+}));
 
 struct HostKeyRecord {
   uint8_t der_len;
