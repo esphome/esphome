@@ -124,6 +124,12 @@ def _final_validate(config: ConfigType) -> None:
     uarts = fv.full_config.get().get("usb_uart") or []
     validate_usb_clients(devices)
     validate_usb_clients(uarts)
+    # A usb_uart input transfer holds its slot while it waits, so with one slot nothing else gets through
+    if uarts and config[CONF_MAX_TRANSFER_REQUESTS] < 2:
+        raise cv.Invalid(
+            f"usb_uart needs {CONF_MAX_TRANSFER_REQUESTS} of at least 2",
+            path=[CONF_MAX_TRANSFER_REQUESTS],
+        )
     # Remove before 2027.10.0, then pool devices and uarts in one validate_usb_clients call
     for device, uart in itertools.product(devices, uarts):
         if not _clients_overlap(device, uart):
