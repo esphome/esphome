@@ -1,3 +1,4 @@
+#ifdef USE_HOST
 #include <gtest/gtest.h>
 #include <cstdlib>
 #include "esphome/components/mipi_rgb/lvgl_palette.h"
@@ -8,9 +9,11 @@ TEST(MipiRgbPalette, FixedColoursStaySolid) {
   for (unsigned i = 0; i < 256; i++) {
     const auto key = fixed::colour(i);
     EXPECT_EQ(fixed::index<false>(key, 0, 0), i);
-    for (int y = 0; y < 4; y++)
-      for (int x = 0; x < 4; x++)
+    for (int y = 0; y < 4; y++) {
+      for (int x = 0; x < 4; x++) {
         EXPECT_EQ(fixed::index<true>(key, x, y), i);
+      }
+    }
   }
 }
 
@@ -56,3 +59,5 @@ TEST(MipiRgbPalette, CacheCollisionsAndEndpoints) {
 }
 
 }  // namespace esphome::mipi_rgb::testing
+
+#endif  // USE_HOST
