@@ -22,20 +22,6 @@ PUBLISHED = [
 ]  # fmt: skip
 
 
-@pytest.mark.parametrize(
-    ("frequency", "bitrate", "deviation", "gain", "expected"), PUBLISHED
-)
-def test_published_sets(
-    frequency: float, bitrate: int, deviation: float, gain: int, expected: str
-) -> None:
-    """The formulas give the published values; the frequency may differ by one step of 12.4 Hz or less."""
-    values = _config(frequency=frequency, bitrate=bitrate, deviation=deviation)
-    assert values[0x04] == gain
-    published = bytes.fromhex(expected)
-    assert abs(values[0x19] - published[1]) <= 1
-    assert values[0x18:0x19] + values[0x1A:0x38] == published[:1] + published[2:]
-
-
 def _config(**options: object) -> bytes:
     return registers.config_registers(
         **{
@@ -54,6 +40,18 @@ def _config(**options: object) -> bytes:
     )
 
 
+@pytest.mark.parametrize(
+    ("frequency", "bitrate", "deviation", "gain", "expected"), PUBLISHED
+)
+def test_published_sets(
+    frequency: float, bitrate: int, deviation: float, gain: int, expected: str
+) -> None:
+    """The formulas give the published values."""
+    values = _config(frequency=frequency, bitrate=bitrate, deviation=deviation)
+    assert values[0x04] == gain
+    assert values[0x18:0x38] == bytes.fromhex(expected)
+
+
 def test_all_registers() -> None:
     """The whole table, so that no value changes unnoticed."""
     assert _config(power=10) == bytes.fromhex(
@@ -63,31 +61,11 @@ def test_all_registers() -> None:
     )
 
 
-def test_packets_of_varying_length() -> None:
-    """The first byte of the sync word is in the last of its registers."""
-    values = _config()
-    assert values[0x38:0x3D] == bytes((0x12, 4, 0, 0xAA, 0x06))
-    assert values[0x3D:0x45] == bytes((0, 0, 0, 0, 0xCB, 0xE9, 0xCA, 0xE9))
-    assert values[0x45:0x47] == bytes((0x01, 63))
-    assert values[0x4C:0x51] == bytes((0x03, 0xFF, 0xFF, 0x4C, 0xFF))
-
-
-def test_packets_of_fixed_length() -> None:
-    """The register holds one less than the length."""
-    values = _config(payload_length=12, crc=False, whitening=False)
-    assert values[0x45:0x47] == bytes((0x00, 11))
-    assert values[0x4C] == values[0x4F] == 0
-
-
 def test_transmit_registers() -> None:
     """As in a published set for 868 MHz, 40 kbit/s and -10 dBm, except for the power."""
     values = _config(frequency=868e6, bitrate=40000, deviation=20e3, power=-10)
     assert values[0x55:] == bytes.fromhex("504d060003300005013f7f")
     assert values[0x03] == 0x1C
-
-
-def test_double_power() -> None:
-    assert _config(frequency=915e6, power=20)[0x03] == 0x1D
 
 
 @pytest.mark.parametrize("band", registers.BANDS)
@@ -124,6 +102,10 @@ def test_values_fit_everywhere(band: registers.Band, bitrate: int) -> None:
         ({"frequency": 315e6}, 0x18, "48d21e5c48b1131b"),
         ({"frequency": 410e6}, 0x18, "3f29ed113f133b61"),
         ({"frequency": 505e6}, 0x18, "4dc7c59b4db1131b"),
+        ({"frequency": 419.9e6}, 0x1B, "1a40999969"),
+        ({"frequency": 420e6}, 0x1B, "1a409dd819"),
+        ({"frequency": 499.9e6}, 0x1B, "1f"),
+        ({"frequency": 500e6}, 0x1B, "9f"),
         # Power ramps
         ({"bitrate": 2400}, 0x59, "42b0"),
         ({"bitrate": 7000}, 0x59, "1f90"),
@@ -135,10 +117,24 @@ def test_values_fit_everywhere(band: registers.Band, bitrate: int) -> None:
         ({"bitrate": 19200}, 0x23, "20"),
         ({"bitrate": 250000, "deviation": 125e3}, 0x23, "102c21130a9f7d"),
         ({"bitrate": 250000, "deviation": 125e3}, 0x04, "30"),
+        ({"bitrate": 100000, "deviation": 55e3, "tolerance_ppm": 2.5}, 0x04, "30"),
         # A narrow signal that may be far off
-        ({"bitrate": 500, "deviation": 4e3, "tolerance_ppm": 40}, 0x24, "c2ef02"),
-        # Packets
-        ({"preamble_size": 1, "sync_value": [1, 2]}, 0x38, "0a0100aa02"),
+        (
+            {
+                "frequency": 915e6,
+                "bitrate": 500,
+                "deviation": 4e3,
+                "tolerance_ppm": 40,
+            },
+            0x24,
+            "c3ff01",
+        ),
+        # Packets; the first byte of the sync word is in the last of its registers, and a fixed length is one less
+        ({"preamble_size": 1}, 0x38, "0a0100"),
+        ({"sync_value": [1, 2]}, 0x3C, "020000000000000201"),
+        ({"payload_length": 12}, 0x45, "000b"),
+        ({"crc": False}, 0x4C, "00"),
+        ({"whitening": False}, 0x4F, "00"),
     ],
 )
 def test_single_settings(
@@ -165,6 +161,20 @@ def test_single_settings(
 def test_output_power(frequency: float, power: int | None, expected: str) -> None:
     values = _config(frequency=frequency, power=power)
     assert values[0x03:0x04] + values[0x5C:0x5E] == bytes.fromhex(expected)
+
+
+@pytest.mark.parametrize("frequency", [419.9e6, 839.9e6, 880.1e6, 901.9e6, 928.1e6])
+def test_output_power_is_not_known_everywhere(frequency: float) -> None:
+    assert not registers.output_powers(frequency)
+
+
+@pytest.mark.parametrize(
+    ("bitrate", "expected"),
+    [(1000, (4000, 15000)), (100000, (25000, 200000)), (200000, (50000, 150000))],
+)
+def test_deviation_range(bitrate: int, expected: tuple[float, float]) -> None:
+    """Each limit counts where it is the closest one."""
+    assert registers.deviation_range(bitrate) == expected
 
 
 def test_bands_exclude_their_upper_edge() -> None:

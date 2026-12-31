@@ -121,7 +121,10 @@ def _validate_modulation(config: ConfigType) -> ConfigType:
         )
     frequency = config[CONF_FREQUENCY]
     offset = registers.largest_offset(frequency, config[CONF_CRYSTAL_TOLERANCE])
-    if bitrate / 2 + deviation + offset > registers.MAX_HALF_WIDTH_WITH_OFFSET:
+    if (
+        registers.filter_half_width(bitrate, deviation, offset)
+        > registers.MAX_HALF_WIDTH
+    ):
         raise cv.Invalid(
             f"The signal is wider than the receiver; reduce this, '{CONF_BITRATE}' or '{CONF_DEVIATION}'",
             path=[CONF_CRYSTAL_TOLERANCE],
