@@ -708,7 +708,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
 
   struct scan_config config{};
   memset(&config, 0, sizeof(config));
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
   config.channel = 0;
   config.show_hidden = 1;
@@ -735,6 +735,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     ESP_LOGV(TAG, "wifi_station_scan failed");
     return false;
   }
+  this->scan_driver_filtered_ = config.ssid != nullptr;
 
   return ret;
 }

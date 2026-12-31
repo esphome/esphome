@@ -63,11 +63,7 @@ bool Nextion::send_command_(const std::string &command) {
   }
 #endif  // USE_NEXTION_COMMAND_SPACING
 
-  ESP_LOGN(TAG, "cmd: %s", command.c_str());
-
-  this->write_str(command.c_str());
-  const uint8_t to_send[3] = {0xFF, 0xFF, 0xFF};
-  this->write_array(to_send, sizeof(to_send));
+  this->write_command_(command.c_str());
 
 #ifdef USE_NEXTION_COMMAND_SPACING
   // Mark sent immediately after writing to UART. The pacer enforces inter-command
@@ -80,6 +76,12 @@ bool Nextion::send_command_(const std::string &command) {
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   return true;
+}
+
+void Nextion::write_command_(const char *command) {
+  ESP_LOGN(TAG, "cmd: %s", command);
+  this->write_str(command);
+  this->write_array(COMMAND_DELIMITER, DELIMITER_SIZE);
 }
 
 bool Nextion::check_connect_() {
@@ -200,12 +202,18 @@ void Nextion::reset_(bool reset_nextion) {
   }
   this->nextion_queue_.clear();
 #ifdef USE_NEXTION_WAVEFORM
+  this->clear_waveform_queue_();
+#endif  // USE_NEXTION_WAVEFORM
+}
+
+#ifdef USE_NEXTION_WAVEFORM
+void Nextion::clear_waveform_queue_() {
   for (auto *entry : this->waveform_queue_) {
     this->release_queue_entry_(entry);
   }
   this->waveform_queue_.clear();
-#endif  // USE_NEXTION_WAVEFORM
 }
+#endif  // USE_NEXTION_WAVEFORM
 
 void Nextion::dump_config() {
   ESP_LOGCONFIG(TAG, "Nextion:");
@@ -343,38 +351,83 @@ void Nextion::print_queue_members_() {
 }
 #endif
 
+void Nextion::send_setup_commands_() {
+  this->connection_state_.ignore_is_setup_ = true;
+  this->connection_state_.sent_setup_commands_ = true;
+  // Always, returns 0x00 to 0x23 result of serial command. The display answers it too.
+  this->add_no_result_to_queue_with_command_("bkcmd", "bkcmd=3");
+
+  if (this->brightness_.has_value()) {
+    this->set_backlight_brightness(this->brightness_.value());
+  }
+
+#ifdef USE_NEXTION_CONF_START_UP_PAGE
+  // Check if a startup page has been set and send the command
+  if (this->start_up_page_ != 255) {
+    this->goto_page(this->start_up_page_);
+  }
+#endif  // USE_NEXTION_CONF_START_UP_PAGE
+
+  if (this->wake_up_page_ != 255) {
+    this->set_wake_up_page(this->wake_up_page_);
+  }
+
+  if (this->touch_sleep_timeout_ != 0) {
+    this->set_touch_sleep_timeout(this->touch_sleep_timeout_);
+  }
+
+  this->set_auto_wake_on_touch(this->connection_state_.auto_wake_on_touch_);
+
+  this->connection_state_.ignore_is_setup_ = false;
+}
+
+void Nextion::handle_display_restart_() {
+  // It starts awake, and it will not answer the commands sent before
+  const bool was_sleeping = this->is_sleeping_;
+  this->is_sleeping_ = false;
+  // Commands that still wait go out after the setup commands, on the start page. Their age starts again, so the queue
+  // stays in time order.
+  const uint32_t now = App.get_loop_component_start_time();
+  size_t dropped = 0;
+  this->nextion_queue_.remove_if([this, now, &dropped](NextionQueue *nb) {
+    // Except sleep=1: is_sleeping_ is cleared here, and sending it later would not set it again
+    if (!nb->pending_command.empty() && nb->pending_command != "sleep=1") {
+      nb->queue_time = now;
+      return false;
+    }
+    this->release_queue_entry_(nb);
+    dropped++;
+    return true;
+  });
+  std::list<NextionQueue *> waiting;
+  waiting.swap(this->nextion_queue_);
+  ESP_LOGW(TAG, "Display restarted, %zu queued commands dropped", dropped);
+#ifdef USE_NEXTION_WAVEFORM
+  // Nor will it send 0xFE for an addt. The values stay in the sensors' buffers and go out with their next update.
+  this->clear_waveform_queue_();
+#endif  // USE_NEXTION_WAVEFORM
+  // The display can have received part of a command while it started. End it, or bkcmd=3 becomes part of it.
+  this->write_command_("");
+  this->send_setup_commands_();
+  this->nextion_queue_.splice(this->nextion_queue_.end(), waiting);
+
+  if (was_sleeping)
+    this->woke_up_();
+}
+
+void Nextion::woke_up_() {
+  this->is_sleeping_ = false;
+  this->wake_callback_.call();
+  // Values that changed while it slept go out now
+  this->all_components_send_state_(false);
+}
+
 void Nextion::loop() {
   if (!this->check_connect_() || this->connection_state_.is_updating_)
     return;
 
-  if (this->connection_state_.nextion_reports_is_setup_ && !this->connection_state_.sent_setup_commands_) {
-    this->connection_state_.ignore_is_setup_ = true;
-    this->connection_state_.sent_setup_commands_ = true;
-    this->send_command_("bkcmd=3");  // Always, returns 0x00 to 0x23 result of serial command.
-
-    if (this->brightness_.has_value()) {
-      this->set_backlight_brightness(this->brightness_.value());
-    }
-
-#ifdef USE_NEXTION_CONF_START_UP_PAGE
-    // Check if a startup page has been set and send the command
-    if (this->start_up_page_ != 255) {
-      this->goto_page(this->start_up_page_);
-    }
-#endif  // USE_NEXTION_CONF_START_UP_PAGE
-
-    if (this->wake_up_page_ != 255) {
-      this->set_wake_up_page(this->wake_up_page_);
-    }
-
-    if (this->touch_sleep_timeout_ != 0) {
-      this->set_touch_sleep_timeout(this->touch_sleep_timeout_);
-    }
-
-    this->set_auto_wake_on_touch(this->connection_state_.auto_wake_on_touch_);
-
-    this->connection_state_.ignore_is_setup_ = false;
-  }
+  if (this->connection_state_.nextion_reports_is_setup_ && !this->connection_state_.sent_setup_commands_)
+    this->send_setup_commands_();
 
   this->process_serial_();             // Receive serial data
   this->process_nextion_commands_();   // Process nextion return commands
@@ -546,6 +599,24 @@ void Nextion::process_serial_() {
     this->command_data_.append(reinterpret_cast<const char *>(data), len);
   });
 }
+
+// The display sends 0x00 0x00 0x00 when it starts. Switching its power can put other bytes on the line before them, so
+// only the end of the message counts. An 0x88 alone does not show a start, because some pages send it when they open.
+static bool is_startup_message(const char *message, size_t length) {
+  // A 0xFF in front is the end of a message that was read in two parts, for example of a negative value
+  while (length > 0 && *message == '\xFF') {
+    message++;
+    length--;
+  }
+  if (length < 3)
+    return false;
+  // Touch events, values and custom components carry data that can end the same way
+  const uint8_t event = message[0];
+  if ((event >= 0x65 && event <= 0x71) || (event >= 0x90 && event <= 0x93))
+    return false;
+  return message[length - 3] == 0 && message[length - 2] == 0 && message[length - 1] == 0;
+}
+
 // nextion.tech/instruction-set/
 void Nextion::process_nextion_commands_() {
   if (this->command_data_.empty()) {
@@ -579,6 +650,27 @@ void Nextion::process_nextion_commands_() {
     }
 
     const uint8_t nextion_event = this->command_data_[0];
+    // A startup message that 0x88 does not follow was a damaged answer
+    const bool after_startup_message = this->connection_state_.startup_message_seen_;
+    this->connection_state_.startup_message_seen_ = false;
+    if (after_startup_message && nextion_event != 0x88) {
+      ESP_LOGW(TAG, "Damaged message");
+    }
+
+    if (is_startup_message(this->command_data_.data(), to_process_length)) {
+      // The display restarted if 0x88 comes next. A damaged value can end like this too, but 0x88 does not follow it.
+      ESP_LOGV(TAG, "Startup message: %zu", to_process_length);
+      if (this->connection_state_.sent_setup_commands_) {
+        // A damaged answer belongs to the oldest query, and a restart drops all sent queries anyway. A sleep=0 is never
+        // answered with a value, and removing it would hide from the restart that the display slept.
+        const NextionQueue *oldest = this->nextion_queue_.empty() ? nullptr : this->nextion_queue_.front();
+        if (oldest == nullptr || oldest->component == nullptr || !is_sleep_wake_command(oldest->component))
+          this->remove_from_q_(false);
+        this->connection_state_.startup_message_seen_ = true;
+      }
+      this->command_data_.erase(0, to_process_length + DELIMITER_SIZE);
+      continue;
+    }
 
     to_process_length -= 1;
     to_process = this->command_data_.substr(1, to_process_length);
@@ -595,12 +687,7 @@ void Nextion::process_nextion_commands_() {
         ESP_LOGN(TAG, "this->nextion_queue_.empty() %s", YESNO(this->nextion_queue_.empty()));
 
         this->remove_from_q_();
-        if (!this->is_setup_) {
-          if (this->nextion_queue_.empty()) {
-            this->is_setup_ = true;
-            this->setup_callback_.call();
-          }
-        }
+        this->finish_setup_if_answered_();
         break;
       case 0x02:  // invalid Component ID or name was used
         ESP_LOGW(TAG, "Invalid component ID/name");
@@ -772,14 +859,14 @@ void Nextion::process_nextion_commands_() {
       case 0x87:  // device automatically wakes up
       {
         ESP_LOGVV(TAG, "Auto wake");
-        this->is_sleeping_ = false;
-        this->wake_callback_.call();
-        this->all_components_send_state_(false);
+        this->woke_up_();
         break;
       }
       case 0x88:  // system successful start up
       {
         ESP_LOGV(TAG, "System start: %zu", to_process_length);
+        if (after_startup_message)
+          this->handle_display_restart_();
         this->connection_state_.nextion_reports_is_setup_ = true;
         break;
       }
@@ -968,11 +1055,15 @@ void Nextion::purge_stale_queue_entries_() {
 
   if (this->max_q_age_ms_ > 0 && !this->nextion_queue_.empty() &&
       ms - this->nextion_queue_.front()->queue_time > this->max_q_age_ms_) {
+    size_t unanswered_setup = 0;
     for (auto it = this->nextion_queue_.begin(); it != this->nextion_queue_.end();) {
       if (ms - (*it)->queue_time > this->max_q_age_ms_) {
         NextionComponentBase *component = (*it)->component;
         ESP_LOGV(TAG, "Remove old queue '%s':'%s'", LOG_STR_ARG(component->get_queue_type_string()),
                  component->get_variable_name().c_str());
+        // Also after a display restart, when the setup commands are sent again
+        if (component->is_setup_command())
+          unanswered_setup++;
 
         if (is_sleep_wake_command(component)) {
           this->is_sleeping_ = false;
@@ -984,6 +1075,18 @@ void Nextion::purge_stale_queue_entries_() {
         break;
       }
     }
+    if (unanswered_setup > 0) {
+      ESP_LOGW(TAG, "No answer to %zu setup commands", unanswered_setup);
+    }
+  }
+  // A lost or failed answer to the last setup command leaves no 0x01 that would end the setup
+  this->finish_setup_if_answered_();
+}
+
+void Nextion::finish_setup_if_answered_() {
+  if (!this->is_setup_ && this->connection_state_.sent_setup_commands_ && this->nextion_queue_.empty()) {
+    this->is_setup_ = true;
+    this->setup_callback_.call();
   }
 }
 
@@ -1132,7 +1235,9 @@ uint16_t Nextion::recv_ret_string_(std::string &response, uint32_t timeout, bool
 // Allocates a queue entry owning a bare NO_RESULT component; nullptr when the queue is full or memory is out
 NextionQueue *Nextion::make_no_result_entry_(const std::string &variable_name) {
 #ifdef USE_NEXTION_MAX_QUEUE_SIZE
-  if (this->max_queue_size_ > 0 && this->nextion_queue_.size() >= this->max_queue_size_) {
+  // The few setup commands are never dropped: after a restart of the display, commands that wait can fill the queue
+  if (this->max_queue_size_ > 0 && this->nextion_queue_.size() >= this->max_queue_size_ &&
+      !this->connection_state_.ignore_is_setup_) {
     ESP_LOGW(TAG, "Queue full (%zu), drop: %s", this->nextion_queue_.size(), variable_name.c_str());
     return nullptr;
   }
@@ -1153,6 +1258,7 @@ NextionQueue *Nextion::make_no_result_entry_(const std::string &variable_name) {
   }
   new (nextion_queue->component) nextion::NextionComponentBase;
   nextion_queue->component->set_variable_name(variable_name);
+  nextion_queue->component->set_setup_command(this->connection_state_.ignore_is_setup_);
   nextion_queue->queue_time = App.get_loop_component_start_time();
   return nextion_queue;
 }

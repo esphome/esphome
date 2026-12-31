@@ -59,6 +59,7 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   void setup() override;
   void loop() override;
   void dump_config() override;
+  void set_min_frame_interval_ms(uint32_t interval) { this->min_frame_interval_ms_ = interval; }
   // After usb_host has installed the USB Host Library
   float get_setup_priority() const override { return setup_priority::BUS - 1.0f; }
 
@@ -72,6 +73,8 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   bool open_stream_(uint8_t address, uint8_t index);
   void close_stream_();
   void restart_stream_();
+  bool read_formats_(uint8_t address, uint8_t index, size_t &count);
+  void take_first_mjpeg_size_(uint8_t address, uint8_t index, uvc_host_stream_format_t &format);
   void log_formats_(uint8_t address, uint8_t index);
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   void log_stats_();
@@ -102,7 +105,13 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   uint32_t frames_published_{0};
   /// When the main loop last set frame_wanted_
   uint32_t frame_requested_at_{0};
+  /// When the last published frame was due under max_framerate
+  uint32_t frame_published_at_{0};
+  /// From max_framerate; 0 is no limit
+  uint32_t min_frame_interval_ms_{0};
   std::atomic<uint32_t> transfer_errors_{0};
+  /// Frames asked for that failed the JPEG check
+  std::atomic<uint32_t> rejected_frames_{0};
   /// One bit for each camera (address and index in the device) that arrived and was not tried yet
   std::array<std::atomic<uint32_t>, MAX_ADDRESSES / ADDRESSES_PER_WORD> connected_cameras_{};
   /// Why the last attempt to open the stream failed, for the main loop to log
