@@ -1,7 +1,7 @@
 substitutions:
   cs_pin: GPIO4
   fifo_cs_pin: GPIO5
-  gpio3_pin: GPIO16
+  irq_pin: GPIO16
 
 spi:
   clk_pin: GPIO18

@@ -1,5 +1,4 @@
 #include "cmt2300a_bus.h"
-#include "cmt2300a_reg.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::cmt2300a {
@@ -12,40 +11,36 @@ static constexpr uint32_t FIFO_LEAD_US = 4;
 static constexpr uint32_t FIFO_HOLD_US = 3;
 static constexpr uint32_t FIFO_PAUSE_US = 5;
 
-void CMT2300ABus::setup() {
+void CMT2300ABus::bus_setup_() {
   // Both chip selects must be high before the first transfer
-  this->registers_.spi_setup();
-  this->fifo_.spi_setup();
+  this->register_device_.spi_setup();
+  this->fifo_device_.spi_setup();
 }
 
-void CMT2300ABus::write_register(uint8_t reg, uint8_t value) { this->registers_.write_register(reg, value); }
-
-uint8_t CMT2300ABus::read_register(uint8_t reg) { return this->registers_.read_register(reg | READ_FLAG); }
-
-void CMT2300ABus::write_fifo(const uint8_t *data, size_t len) {
+void CMT2300ABus::write_fifo_(const uint8_t *data, size_t len) {
   for (size_t i = 0; i < len; i++) {
     this->begin_fifo_byte_();
-    this->fifo_.write_array(&data[i], 1);
+    this->fifo_device_.write_array(&data[i], 1);
     this->end_fifo_byte_();
   }
 }
 
-void CMT2300ABus::read_fifo(uint8_t *data, size_t len) {
+void CMT2300ABus::read_fifo_(uint8_t *data, size_t len) {
   for (size_t i = 0; i < len; i++) {
     this->begin_fifo_byte_();
-    this->fifo_.read_array(&data[i], 1);
+    this->fifo_device_.read_array(&data[i], 1);
     this->end_fifo_byte_();
   }
 }
 
 void CMT2300ABus::begin_fifo_byte_() {
-  this->fifo_.enable();
+  this->fifo_device_.enable();
   delayMicroseconds(FIFO_LEAD_US);
 }
 
 void CMT2300ABus::end_fifo_byte_() {
   delayMicroseconds(FIFO_HOLD_US);
-  this->fifo_.disable();
+  this->fifo_device_.disable();
   delayMicroseconds(FIFO_PAUSE_US);
 }
 

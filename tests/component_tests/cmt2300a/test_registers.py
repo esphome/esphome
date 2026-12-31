@@ -28,14 +28,12 @@ PUBLISHED = [
 def test_published_sets(
     frequency: float, bitrate: int, deviation: float, gain: int, expected: str
 ) -> None:
-    """The formulas give the published values; the frequency may differ by one step of 12 Hz or less."""
-    receiver = registers.receiver_settings(frequency, bitrate, deviation, 40)
-    assert registers.CHANNEL_FILTERS[receiver.channel_filter][1] == gain
-    values = registers.frequency_registers(frequency)
+    """The formulas give the published values; the frequency may differ by one step of 12.4 Hz or less."""
+    values = _config(frequency=frequency, bitrate=bitrate, deviation=deviation)
+    assert values[0x04] == gain
     published = bytes.fromhex(expected)
-    assert abs(values[1] - published[1]) <= 1
-    assert values[:1] + values[2:] == published[:1] + published[2:8]
-    assert registers.data_rate_registers(receiver, bitrate) == published[8:]
+    assert abs(values[0x19] - published[1]) <= 1
+    assert values[0x18:0x19] + values[0x1A:0x38] == published[:1] + published[2:]
 
 
 def _config(**options: object) -> bytes:
@@ -44,16 +42,24 @@ def _config(**options: object) -> bytes:
             "frequency": 868.3e6,
             "bitrate": 9993,
             "deviation": 19e3,
-            "tolerance_ppm": 40,
+            "tolerance_ppm": 20,
             "preamble_size": 4,
             "sync_value": [0xE9, 0xCA, 0xE9, 0xCB],
             "payload_length": 0,
-            "max_payload_length": 63,
             "crc": True,
             "whitening": True,
             "power": None,
             **options,
         }
+    )
+
+
+def test_all_registers() -> None:
+    """The whole table, so that no value changes unnoticed."""
+    assert _config(power=10) == bytes.fromhex(
+        "0066ec1cf080140811020200aee0350000f410e2422012814255068d424aad1c"
+        "c1641033d2690b0a9f392929c0290a530800b40000010000120400aa06000000"
+        "00cbe9cae9013f000000000003ffff4cff00001f1050fc05000f700039063f7f"
     )
 
 
@@ -74,35 +80,92 @@ def test_packets_of_fixed_length() -> None:
 
 
 def test_transmit_registers() -> None:
-    """As in a published set for 868 MHz, 40 kbit/s and -10 dBm."""
-    power = registers.output_powers(868e6)[-10]
-    values = _config(frequency=868e6, bitrate=40000, deviation=20e3, power=power)
-    assert values[0x55:] == bytes.fromhex("504d060003300003013f7f")
+    """As in a published set for 868 MHz, 40 kbit/s and -10 dBm, except for the power."""
+    values = _config(frequency=868e6, bitrate=40000, deviation=20e3, power=-10)
+    assert values[0x55:] == bytes.fromhex("504d060003300005013f7f")
     assert values[0x03] == 0x1C
 
 
-def test_high_power_matching() -> None:
-    power = registers.output_powers(915e6)[20]
-    assert _config(frequency=915e6, power=power)[0x03] == 0x1D
+def test_double_power() -> None:
+    assert _config(frequency=915e6, power=20)[0x03] == 0x1D
 
 
 @pytest.mark.parametrize("band", registers.BANDS)
 @pytest.mark.parametrize("bitrate", [500, 9600, 38400, 250000])
 def test_values_fit_everywhere(band: registers.Band, bitrate: int) -> None:
     """No value overflows its register at the limits of the accepted settings."""
-    low = max(registers.MIN_DEVIATION, bitrate * registers.MIN_DEVIATION_TO_BITRATE)
-    high = min(
-        registers.MAX_DEVIATION,
-        bitrate * registers.MAX_DEVIATION_TO_BITRATE,
-        registers.MAX_HALF_WIDTH - bitrate / 2,
-    )
-    for deviation in (low, high):
+    for deviation in registers.deviation_range(bitrate):
         for tolerance in (registers.MIN_TOLERANCE_PPM, registers.MAX_TOLERANCE_PPM):
-            for frequency in (band.low, band.high - 1):
+            # The oscillator changes its range at 1680 MHz
+            middle = max(band.low, 1680e6 / band.divider)
+            for frequency in (band.low, middle - 1, middle, band.high - 1):
                 values = _config(
                     frequency=frequency,
                     bitrate=bitrate,
                     deviation=deviation,
                     tolerance_ppm=tolerance,
                 )
-                assert len(values) == registers.CONFIG_SIZE
+                assert len(values) == 0x60
+
+
+@pytest.mark.parametrize(
+    ("options", "register", "expected"),
+    [
+        # The offset limits the tracking, or else the next multiple of the crystal below or above
+        ({"tolerance_ppm": 2.5}, 0x27, "01"),
+        ({"tolerance_ppm": 40}, 0x24, "c39b0515"),
+        ({"frequency": 857.75e6}, 0x27, "09"),
+        ({"frequency": 857.69e6}, 0x27, "08"),
+        # Correction of the signal strength
+        ({"frequency": 509.9e6}, 0x08, "910202d0"),
+        ({"frequency": 758e6}, 0x08, "11020200"),
+        # Each divider, both parts of the oscillator's range and the bit for 500 MHz and above
+        ({"frequency": 144e6}, 0x18, "42b8783942766217"),
+        ({"frequency": 315e6}, 0x18, "48d21e5c48b1131b"),
+        ({"frequency": 410e6}, 0x18, "3f29ed113f133b61"),
+        ({"frequency": 505e6}, 0x18, "4dc7c59b4db1131b"),
+        # Power ramps
+        ({"bitrate": 2400}, 0x59, "42b0"),
+        ({"bitrate": 7000}, 0x59, "1f90"),
+        ({"bitrate": 7100}, 0x59, "0f70"),
+        ({"bitrate": 19200}, 0x59, "0770"),
+        ({"bitrate": 100000, "deviation": 25e3}, 0x59, "003000"),
+        ({"bitrate": 100000, "deviation": 25e3}, 0x5E, "7f"),
+        # The clock loop at a rate that leaves no exact filter, and the widest signal
+        ({"bitrate": 19200}, 0x23, "20"),
+        ({"bitrate": 250000, "deviation": 125e3}, 0x23, "102c21130a9f7d"),
+        ({"bitrate": 250000, "deviation": 125e3}, 0x04, "30"),
+        # A narrow signal that may be far off
+        ({"bitrate": 500, "deviation": 4e3, "tolerance_ppm": 40}, 0x24, "c2ef02"),
+        # Packets
+        ({"preamble_size": 1, "sync_value": [1, 2]}, 0x38, "0a0100aa02"),
+    ],
+)
+def test_single_settings(
+    options: dict[str, object], register: int, expected: str
+) -> None:
+    """Settings that the sets above do not cover."""
+    values = _config(**options)[register:]
+    assert values.startswith(bytes.fromhex(expected))
+
+
+@pytest.mark.parametrize(
+    ("frequency", "power", "expected"),
+    [
+        (433.92e6, None, "1c0000"),
+        (433.92e6, 13, "1c370a"),
+        (433.92e6, 20, "1d8a18"),
+        (868.3e6, 0, "1c1002"),
+        (868.3e6, 13, "1c5309"),
+        (840e6, 14, "1c5e0b"),
+        (880e6, 17, "1d4a0c"),
+        (915e6, 20, "1dc810"),
+    ],
+)
+def test_output_power(frequency: float, power: int | None, expected: str) -> None:
+    values = _config(frequency=frequency, power=power)
+    assert values[0x03:0x04] + values[0x5C:0x5E] == bytes.fromhex(expected)
+
+
+def test_bands_exclude_their_upper_edge() -> None:
+    assert registers.find_band(170e6) is None

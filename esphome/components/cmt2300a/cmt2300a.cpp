@@ -9,12 +9,11 @@
 namespace esphome::cmt2300a {
 
 ESPHOME_LOG_TAG(TAG, "cmt2300a");
+// As packet_interface/radio_link.py assumes
 static constexpr uint32_t TRANSMIT_TIMEOUT_MS = 4000;
 static constexpr uint32_t MODE_TIMEOUT_MS = 10;
 static constexpr uint32_t RESET_TIME_MS = 20;
-static constexpr uint32_t CONFIGURE_TIMEOUT_ID = 0;
-static constexpr uint32_t CONFIGURE_RETRY_MS = 1000;
-static constexpr uint32_t MODE_CHECK_INTERVAL_MS = 1000;
+static constexpr uint32_t CHECK_INTERVAL_MS = 1000;
 // Not in the datasheet: a byte written within about 10 us after the FIFO was cleared is lost
 static constexpr uint32_t FIFO_CLEAR_US = 20;
 static constexpr int RSSI_OFFSET = 128;
@@ -24,77 +23,105 @@ PROGMEM_STRING_TABLE(CMT2300AErrorStrings, "none", "timeout", "invalid parameter
 
 static const LogString *set_mode_failure() { return LOG_STR("Set mode failure"); }
 
-void CMT2300A::setup() {
-  this->bus_.setup();
+static CMT2300ACommand command_for(CMT2300AModeStatus mode) {
+  switch (mode) {
+    case MODE_SLEEP:
+      return COMMAND_SLEEP;
+    case MODE_RX:
+      return COMMAND_RX;
+    case MODE_TX:
+      return COMMAND_TX;
+    default:
+      return COMMAND_STANDBY;
+  }
+}
 
-  const LogString *reason = this->configure_radio_();
-  if (reason != nullptr) {
-    this->mark_failed(reason);
+void CMT2300A::setup() {
+  // Before configure_(), which reads it
+  this->interrupt_pin_->setup();
+  this->bus_setup_();
+
+  const LogString *reason = this->configure_();
+  if (!this->setup_check(reason == nullptr, reason)) {
     return;
   }
   // After the radio is known to work: core keeps a loop request from a failed component pending for good
-  setup_wake_interrupt(this->interrupt_pin_, this, gpio::INTERRUPT_RISING_EDGE);
-  this->set_interval(MODE_CHECK_INTERVAL_MS, [this]() { this->check_mode_(); });
+  attach_wake_interrupt(this->interrupt_pin_, this, gpio::INTERRUPT_RISING_EDGE);
+  this->set_interval(CHECK_INTERVAL_MS, [this]() { this->check_radio_(); });
 }
 
-void CMT2300A::configure_() {
-  const LogString *reason = this->configure_radio_();
-  if (reason != nullptr) {
-    this->fail_(reason);
-    return;
-  }
-  this->status_clear_warning();
-  this->enable_loop();
-}
-
-void CMT2300A::fail_(const LogString *reason) {
-  this->configured_ = false;
-  this->receiving_ = false;
-  this->set_timeout(CONFIGURE_TIMEOUT_ID, CONFIGURE_RETRY_MS, [this]() { this->configure_(); });
-  this->status_set_warning(reason);
-}
-
-const LogString *CMT2300A::configure_radio_() {
-  this->bus_.write_register(REG_SOFT_RESET, 0xFF);
+const LogString *CMT2300A::configure_() {
+  this->write_register_(REG_SOFT_RESET, 0xFF);
   delay(RESET_TIME_MS);
-  if (!this->set_mode_(COMMAND_STANDBY, MODE_STANDBY)) {
+  if (!this->set_mode_(MODE_STANDBY)) {
     return LOG_STR("No response from the radio");
   }
-  const uint8_t status = this->bus_.read_register(REG_MODE_STATUS);
-  this->bus_.write_register(REG_MODE_STATUS, (status & ~RESET_PIN_ENABLE) | CONFIG_RETAIN);
+  const uint8_t status = this->read_register_(REG_MODE_STATUS);
+  this->write_register_(REG_MODE_STATUS, (status & ~RESET_PIN_ENABLE) | CONFIG_RETAIN);
 
   for (uint8_t reg = 0; reg < CONFIG_SIZE; reg++) {
-    this->bus_.write_register(reg, progmem_read_byte(&this->registers_[reg]));
+    this->write_register_(reg, progmem_read_byte(&this->registers_[reg]));
   }
   for (uint8_t reg = 0; reg < CONFIG_SIZE; reg++) {
     const uint8_t expected = progmem_read_byte(&this->registers_[reg]);
-    const uint8_t value = this->bus_.read_register(reg);
+    const uint8_t value = this->read_register_(reg);
     if (value != expected) {
       ESP_LOGE(TAG, "Register 0x%02X is 0x%02X, expected 0x%02X", reg, value, expected);
       return LOG_STR("Registers not written");
     }
   }
   // The chip takes the configuration over when it leaves sleep
-  if (!this->set_mode_(COMMAND_SLEEP, MODE_SLEEP) || !this->set_mode_(COMMAND_STANDBY, MODE_STANDBY)) {
+  if (!this->set_mode_(MODE_SLEEP) || !this->set_mode_(MODE_STANDBY)) {
     return set_mode_failure();
   }
 
-  this->bus_.write_register(REG_ENABLE_CONTROL, this->bus_.read_register(REG_ENABLE_CONTROL) | UNLOCK_STOP_ENABLE);
-  this->bus_.write_register(REG_IO_SELECT, GPIO2_INT1 | GPIO3_INT2);
-  this->bus_.write_register(REG_INT_ENABLE, INT_PACKET_DONE | INT_CRC_OK | INT_SYNC_OK | INT_ENABLE_TX_DONE);
-  this->configured_ = true;
-  if (!this->restore_()) {
-    this->configured_ = false;
+  this->write_register_(REG_ENABLE_CONTROL, this->read_register_(REG_ENABLE_CONTROL) | UNLOCK_STOP_ENABLE);
+  this->write_register_(REG_IO_SELECT, GPIO2_INT1 | GPIO3_INT2);
+  if (!this->is_interrupt_pin_connected_()) {
+    return LOG_STR("irq_pin must be connected to GPIO2 or GPIO3 of the radio");
+  }
+  this->write_register_(REG_INT_ENABLE, INT_ENABLE_USED);
+  if (!this->enter_idle_mode_()) {
     return set_mode_failure();
   }
+  this->configured_ = true;
   return nullptr;
 }
 
-bool CMT2300A::set_mode_(CMT2300ACommand command, CMT2300AModeStatus mode) {
-  this->receiving_ = mode == MODE_RX;
-  this->bus_.write_register(REG_MODE_CONTROL, command);
+bool CMT2300A::is_interrupt_pin_connected_() {
+  // No interrupt is active in standby, so the pin follows the polarity
+  for (const bool level : {false, true, false}) {
+    this->set_interrupt_(INT_SOURCE_RX_ACTIVE, level);
+    if (this->interrupt_pin_->digital_read() != level) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void CMT2300A::fail_(const LogString *reason) {
+  this->configured_ = false;
+  this->status_set_warning(reason);
+}
+
+void CMT2300A::check_radio_() {
+  // The chip also leaves receive mode when its synthesizer loses lock, and does not go back by itself
+  if (this->configured_ && (!this->has_settings_() || (this->is_listening_() && this->read_mode_() != MODE_RX))) {
+    ESP_LOGW(TAG, "Radio was reset or stopped receiving, configuring it again");
+    this->configured_ = false;
+  }
+  if (!this->configured_) {
+    const LogString *reason = this->configure_();
+    this->status_comm_result(reason == nullptr, reason);
+  }
+  // In case an interrupt was missed
+  this->enable_loop();
+}
+
+bool CMT2300A::set_mode_(CMT2300AModeStatus mode) {
+  this->write_register_(REG_MODE_CONTROL, command_for(mode));
   const uint32_t start = millis();
-  while ((this->bus_.read_register(REG_MODE_STATUS) & MODE_MASK) != mode) {
+  while (this->read_mode_() != mode) {
     if (millis() - start > MODE_TIMEOUT_MS) {
       return false;
     }
@@ -102,112 +129,100 @@ bool CMT2300A::set_mode_(CMT2300ACommand command, CMT2300AModeStatus mode) {
   return true;
 }
 
-void CMT2300A::set_interrupt_source_(CMT2300AIntSource source) {
-  // Both, so that either pin can be connected
-  this->bus_.write_register(REG_INT1_CONTROL, source);
-  this->bus_.write_register(REG_INT2_CONTROL, source);
-  this->bus_.write_register(REG_INT_CLEAR1, 0xFF);
-  this->bus_.write_register(REG_INT_CLEAR2, 0xFF);
-}
-
-bool CMT2300A::start_rx_() {
-  // Via standby, as the FIFO and the flags can only be set up there
-  if (!this->set_mode_(COMMAND_STANDBY, MODE_STANDBY)) {
+bool CMT2300A::enter_idle_mode_() {
+  // Via standby, which ends a send and is the only mode to set up the FIFO and the flags in
+  if (!this->set_mode_(MODE_STANDBY)) {
     return false;
   }
-  // Sending changes it, and it also limits the length of received packets
-  this->bus_.write_register(REG_PAYLOAD_LENGTH, progmem_read_byte(&this->registers_[REG_PAYLOAD_LENGTH]));
-  this->set_interrupt_source_(INT_SOURCE_PACKET_DONE);
-  this->bus_.write_register(REG_FIFO_CONTROL, FIFO_MERGE);
-  this->bus_.write_register(REG_FIFO_CLEAR, FIFO_CLEAR_RX);
-  return this->set_mode_(COMMAND_RX, MODE_RX);
+  if (this->idle_mode_ == MODE_RX) {
+    // Sending changes it, and it also limits the length of received packets
+    this->write_register_(REG_PAYLOAD_LENGTH, progmem_read_byte(&this->registers_[REG_PAYLOAD_LENGTH]));
+    this->prepare_packet_(INT_SOURCE_PACKET_DONE, FIFO_MERGE, FIFO_CLEAR_RX);
+  }
+  return this->set_mode_(this->idle_mode_);
 }
 
-bool CMT2300A::restore_() {
-  if (this->rx_start_) {
-    return this->start_rx_();
+void CMT2300A::change_mode_(CMT2300AModeStatus mode) {
+  const bool changed = mode != this->idle_mode_;
+  this->idle_mode_ = mode;
+  if (!this->configured_) {
+    ESP_LOGW(TAG, "Radio unavailable, mode is set once it is back");
+    return;
   }
-  return this->set_mode_(COMMAND_SLEEP, MODE_SLEEP);
+  // Entering receive mode again would drop a packet that is waiting to be read
+  if (changed && !this->enter_idle_mode_()) {
+    this->fail_(set_mode_failure());
+  }
 }
 
-// The radio leaves receive mode when its supply drops or its synthesizer loses lock, and does not go back by itself
-void CMT2300A::check_mode_() {
-  if (this->receiving_ && (this->bus_.read_register(REG_MODE_STATUS) & MODE_MASK) != MODE_RX) {
-    ESP_LOGW(TAG, "Radio stopped receiving, configuring it again");
-    this->configure_();
-  }
+void CMT2300A::set_interrupt_(CMT2300AIntSource source, bool active_low) {
+  // Always both: the interrupt pin is connected to GPIO2, which carries INT1, or to GPIO3, which carries INT2
+  this->write_register_(REG_INT1_CONTROL, source | (active_low ? INT_ACTIVE_LOW : 0));
+  this->write_register_(REG_INT2_CONTROL, source);
+}
+
+void CMT2300A::prepare_packet_(CMT2300AIntSource source, uint8_t fifo_control, CMT2300AFifoClear fifo_clear) {
+  this->set_interrupt_(source);
+  this->write_register_(REG_INT_CLEAR1, 0xFF);
+  this->write_register_(REG_INT_CLEAR2, 0xFF);
+  this->write_register_(REG_FIFO_CONTROL, fifo_control);
+  this->write_register_(REG_FIFO_CLEAR, fifo_clear);
+  delayMicroseconds(FIFO_CLEAR_US);
 }
 
 void CMT2300A::loop() {
-  // The interrupt and configure_() wake the loop
+  // The interrupt and check_radio_() wake the loop
   this->disable_loop();
-  if (this->receiving_ && this->interrupt_pin_->digital_read()) {
+  if (this->is_packet_waiting_()) {
     this->receive_();
   }
 }
 
 void CMT2300A::receive_() {
-  const bool crc_ok = (this->bus_.read_register(REG_INT_FLAGS) & INT_CRC_OK) != 0;
-  const float rssi = this->bus_.read_register(REG_RSSI_DBM) - RSSI_OFFSET;
-  uint8_t packet[CMT2300A_MAX_PACKET_SIZE];
-  uint8_t length = 0;
-  if (crc_ok || !this->crc_enable_) {
-    length = this->payload_length_;
-    if (length == 0) {
-      this->bus_.read_fifo(&length, 1);
-    }
-    if (length > CMT2300A_MAX_PACKET_SIZE) {
-      length = 0;
-    }
-    this->bus_.read_fifo(packet, length);
+  // In standby no other packet can change the FIFO
+  if (!this->set_mode_(MODE_STANDBY)) {
+    this->fail_(set_mode_failure());
+    return;
   }
-  // Before the listeners run: the next packet can follow within milliseconds, and a listener may send
-  if (!this->start_rx_()) {
+  const float rssi = this->read_register_(REG_RSSI_DBM) - RSSI_OFFSET;
+  uint8_t packet[CMT2300A_MAX_PACKET_SIZE];
+  const uint8_t length = this->read_packet_(packet);
+  const bool has_more = length != 0 && this->has_fifo_data_();
+  // Before the callbacks run: the next packet can follow within milliseconds, and a callback may send
+  if (!this->enter_idle_mode_()) {
     this->fail_(set_mode_failure());
   }
   if (length == 0) {
-    ESP_LOGV(TAG, "Dropping packet with a wrong %s",
-             crc_ok || !this->crc_enable_ ? LOG_STR_LITERAL("length") : LOG_STR_LITERAL("CRC"));
+    ESP_LOGV(TAG, "Dropped a packet with a wrong CRC or length");
     return;
   }
-#ifdef CMT2300A_LISTENER_COUNT
-  for (auto &listener : this->listeners_) {
-    listener->on_packet(std::span<const uint8_t>(packet, length), rssi, NAN);
+  if (has_more) {
+    // It may be incomplete, and CRC_OK can be from the first one
+    ESP_LOGD(TAG, "Dropped a packet that came before the last one was read");
   }
-#endif
   this->packet_callback_.call(ByteView(packet, length), rssi, NAN);
 }
 
-#ifdef CMT2300A_LISTENER_COUNT
-void CMT2300A::register_listener(CMT2300AListener *listener) {
-  if (this->listeners_.size() == CMT2300A_LISTENER_COUNT) {
-    ESP_LOGE(TAG, "Listener list full; call cmt2300a.request_listener_slot(radio_id) from the component's to_code");
-    return;
+uint8_t CMT2300A::read_packet_(uint8_t *packet) {
+  // The FIFO too: a packet with a wrong CRC empties it, even if a good one is waiting, whose CRC_OK stays set
+  if (!this->has_fifo_data_() || (this->crc_enable_ && (this->read_register_(REG_INT_FLAGS) & INT_CRC_OK) == 0)) {
+    return 0;
   }
-  this->listeners_.push_back(listener);
-}
-#endif
-
-bool CMT2300A::is_receiving() {
-  // Set from the sync word until the packet has been read
-  return this->receiving_ && (this->bus_.read_register(REG_INT_FLAGS) & (INT_SYNC_OK | INT_PACKET_DONE)) != 0;
+  uint8_t length = this->payload_length_;
+  if (length == 0) {
+    this->read_fifo_(&length, 1);
+  }
+  if (length > CMT2300A_MAX_PACKET_SIZE) {
+    return 0;
+  }
+  this->read_fifo_(packet, length);
+  return length;
 }
 
 CMT2300AError CMT2300A::transmit_packet(const uint8_t *data, size_t len) {
   CMT2300AError result = this->start_transmit_(data, len);
   if (result == CMT2300AError::CMT2300A_ERROR_NONE) {
-    const uint32_t start = millis();
-    while (!this->interrupt_pin_->digital_read()) {
-      if (millis() - start >= TRANSMIT_TIMEOUT_MS) {
-        result = CMT2300AError::CMT2300A_ERROR_TIMEOUT;
-        break;
-      }
-      App.feed_wdt();
-    }
-    // Also ends a send that did not finish
-    if (!this->set_mode_(COMMAND_STANDBY, MODE_STANDBY) || !this->restore_()) {
-      this->fail_(set_mode_failure());
-    }
+    result = this->finish_transmit_();
   }
   // BUSY: a received packet that is waiting to be read has the radio; not a fault
   if (result == CMT2300AError::CMT2300A_ERROR_BUSY) {
@@ -219,63 +234,62 @@ CMT2300AError CMT2300A::transmit_packet(const uint8_t *data, size_t len) {
 }
 
 CMT2300AError CMT2300A::start_transmit_(const uint8_t *data, size_t len) {
-  if (!this->is_ready() || !this->configured_) {
+  if (!this->configured_) {
     return CMT2300AError::CMT2300A_ERROR_NOT_READY;
   }
-  if (!this->can_send_) {
-    ESP_LOGE(TAG, "Sending needs 'pa_power'");
+  if (this->pa_power_ == NO_PA_POWER) {
+    ESP_LOGE(TAG, "Sending needs 'pa_power', which has no default with these radio settings");
     return CMT2300AError::CMT2300A_ERROR_INVALID_PARAMS;
   }
   if (data == nullptr || len == 0 || len > CMT2300A_MAX_PACKET_SIZE ||
       (this->payload_length_ != 0 && this->payload_length_ != len)) {
     return CMT2300AError::CMT2300A_ERROR_INVALID_PARAMS;
   }
-  if (this->receiving_ && this->interrupt_pin_->digital_read()) {
+  if (!this->has_settings_()) {
+    this->fail_(LOG_STR("Radio was reset"));
+    return CMT2300AError::CMT2300A_ERROR_NOT_READY;
+  }
+  if (this->is_packet_waiting_()) {
     return CMT2300AError::CMT2300A_ERROR_BUSY;
   }
-  if (!this->set_mode_(COMMAND_STANDBY, MODE_STANDBY)) {
+  if (!this->set_mode_(MODE_STANDBY)) {
     this->fail_(set_mode_failure());
     return CMT2300AError::CMT2300A_ERROR_NOT_READY;
   }
-  this->set_interrupt_source_(INT_SOURCE_TX_DONE);
-  this->bus_.write_register(REG_FIFO_CONTROL, FIFO_SPI_WRITE | FIFO_MERGE | FIFO_FOR_TX);
-  this->bus_.write_register(REG_FIFO_CLEAR, FIFO_CLEAR_TX);
-  delayMicroseconds(FIFO_CLEAR_US);
+  this->prepare_packet_(INT_SOURCE_TX_DONE, FIFO_SPI_WRITE | FIFO_MERGE | FIFO_FOR_TX, FIFO_CLEAR_TX);
   if (this->payload_length_ == 0) {
     // The chip sends this as the length byte, so the FIFO only gets the data
-    this->bus_.write_register(REG_PAYLOAD_LENGTH, len);
+    this->write_register_(REG_PAYLOAD_LENGTH, len);
   }
-  this->bus_.write_fifo(data, len);
-  if (!this->set_mode_(COMMAND_TX, MODE_TX)) {
+  this->write_fifo_(data, len);
+  // A short packet can be sent before the mode is read
+  if (!this->set_mode_(MODE_TX) && !this->interrupt_pin_->digital_read()) {
     this->fail_(set_mode_failure());
     return CMT2300AError::CMT2300A_ERROR_NOT_READY;
   }
   return CMT2300AError::CMT2300A_ERROR_NONE;
 }
 
-void CMT2300A::set_mode_rx() {
-  if (this->configured_ && !this->start_rx_()) {
-    this->fail_(set_mode_failure());
+CMT2300AError CMT2300A::finish_transmit_() {
+  const uint32_t start = millis();
+  while (!this->interrupt_pin_->digital_read() && millis() - start < TRANSMIT_TIMEOUT_MS) {
+    App.feed_wdt();
   }
-}
-
-void CMT2300A::set_mode_standby() {
-  if (this->configured_ && !this->set_mode_(COMMAND_STANDBY, MODE_STANDBY)) {
+  const bool sent = this->interrupt_pin_->digital_read();
+  this->idle_mode_ = this->start_mode_;
+  if (!this->enter_idle_mode_()) {
     this->fail_(set_mode_failure());
+  } else if (!sent) {
+    this->fail_(LOG_STR("Send timeout"));
   }
-}
-
-void CMT2300A::set_mode_sleep() {
-  if (this->configured_ && !this->set_mode_(COMMAND_SLEEP, MODE_SLEEP)) {
-    this->fail_(set_mode_failure());
-  }
+  return sent ? CMT2300AError::CMT2300A_ERROR_NONE : CMT2300AError::CMT2300A_ERROR_TIMEOUT;
 }
 
 void CMT2300A::dump_config() {
   ESP_LOGCONFIG(TAG, "CMT2300A:");
-  LOG_PIN("  CS Pin: ", this->bus_.get_registers().get_cs_pin());
-  LOG_PIN("  FIFO CS Pin: ", this->bus_.get_fifo().get_cs_pin());
-  LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
+  LOG_PIN("  CS Pin: ", this->register_device_.get_cs_pin());
+  LOG_PIN("  FIFO CS Pin: ", this->fifo_device_.get_cs_pin());
+  LOG_PIN("  IRQ Pin: ", this->interrupt_pin_);
   ESP_LOGCONFIG(TAG,
                 "  Frequency: %" PRIu32 " Hz\n"
                 "  Bitrate: %" PRIu32 " b/s\n"
@@ -283,8 +297,10 @@ void CMT2300A::dump_config() {
                 "  CRC Enable: %s\n"
                 "  Rx Start: %s",
                 this->frequency_, this->bitrate_, this->deviation_, TRUEFALSE(this->crc_enable_),
-                TRUEFALSE(this->rx_start_));
-  if (this->can_send_) {
+                TRUEFALSE(this->start_mode_ == MODE_RX));
+  if (this->pa_power_ == NO_PA_POWER) {
+    ESP_LOGCONFIG(TAG, "  PA Power: not set, receive only");
+  } else {
     ESP_LOGCONFIG(TAG, "  PA Power: %d dBm", this->pa_power_);
   }
   if (this->payload_length_ != 0) {

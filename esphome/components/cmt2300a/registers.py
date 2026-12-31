@@ -1,44 +1,23 @@
 """Work out the CMT2300A's configuration registers from the radio settings.
 
-The maker describes only part of these registers. The rest follows from the formulas below, which give the same values
-as published register sets. All settings are in Hz, bits per second and seconds.
+The maker describes only part of these registers. The formulas for the rest were worked out from the maker's
+configuration tool and checked against published register sets. All settings are in Hz, bits per second and seconds.
 """
 
-from dataclasses import dataclass
+from bisect import bisect_left
+import math
+from typing import NamedTuple
 
 XTAL = 26_000_000
 # The receiver mixes the signal down to this intermediate frequency
 INTERMEDIATE_FREQUENCY = XTAL / 92
+# Steps of the synthesizer in one crystal frequency
 FRACTION = 1 << 20
 
-CONFIG_SIZE = 0x60
+# The radio's 64 byte FIFO also holds the length byte
+MAX_PACKET_SIZE = 63
 
-
-@dataclass(frozen=True)
-class Band:
-    """A range that the synthesizer reaches with one oscillator setting and one divider."""
-
-    low: float
-    high: float
-    oscillator: int
-    divider_code: int
-    divider: int
-
-
-BANDS = (
-    Band(126.33e6, 140e6, 6, 3, 12),
-    Band(140e6, 170e6, 1, 3, 12),
-    Band(189.5e6, 210e6, 6, 2, 8),
-    Band(210e6, 252.67e6, 1, 2, 8),
-    Band(252.67e6, 280e6, 6, 5, 6),
-    Band(280e6, 340e6, 1, 5, 6),
-    Band(379e6, 420e6, 6, 1, 4),
-    Band(420e6, 510e6, 1, 1, 4),
-    Band(758e6, 840e6, 6, 0, 2),
-    Band(840e6, 1020e6, 1, 0, 2),
-)
-
-# The ranges in which the formulas were compared with other register sets
+# The ranges in which the formulas were checked
 MIN_BITRATE = 500
 MAX_BITRATE = 250_000
 MIN_DEVIATION = 4_000
@@ -46,319 +25,92 @@ MAX_DEVIATION = 200_000
 MIN_DEVIATION_TO_BITRATE = 0.25
 MAX_DEVIATION_TO_BITRATE = 15
 MAX_HALF_WIDTH = 250_000
-MIN_TOLERANCE_PPM = 5
-MAX_TOLERANCE_PPM = 80
+# With the offset between the two devices
+MAX_HALF_WIDTH_WITH_OFFSET = 1.2 * MAX_HALF_WIDTH
+# Of the crystal of each device
+MIN_TOLERANCE_PPM = 2.5
+MAX_TOLERANCE_PPM = 40
 
-# Half the width of the channel filter for each of its codes, and the gain setting that goes with it
-CHANNEL_FILTERS = ((25_000, 0xF0), (50_000, 0xF0), (100_000, 0x70), (250_000, 0x30))
-# Width of the digital filter for each of its codes, as a part of half the demodulator clock
+
+class Band(NamedTuple):
+    """A range that the synthesizer reaches with one divider."""
+
+    low: float
+    high: float
+    divider: int
+    divider_code: int
+
+    def steps(self, frequency: float) -> int:
+        """A frequency or a difference between two, in steps of the synthesizer."""
+        return int(frequency * self.divider * FRACTION / XTAL)
+
+
+# From the maker's application note AN199
+BANDS = (
+    Band(126.33e6, 170e6, 12, 3),
+    Band(189.5e6, 252.67e6, 8, 2),
+    Band(252.67e6, 340e6, 6, 5),
+    Band(379e6, 510e6, 4, 1),
+    Band(758e6, 1020e6, 2, 0),
+)
+
+# Half the width of the channel filters with codes 0 to 2; code 3 reaches MAX_HALF_WIDTH
+CHANNEL_FILTERS = (25_000, 50_000, 100_000)
+# Register 0x04 for each channel filter
+CHANNEL_GAINS = (0xF0, 0xF0, 0x70, 0x30)
+# The demodulator clocks with codes 0 to 4
+DEMODULATOR_CLOCKS = tuple(XTAL / divider for divider in (256, 128, 64, 32, 16))
+# Width of the digital filters with codes 0 to 6, as a part of half the demodulator clock; code 7 is wider
 DIGITAL_FILTERS = (0.08, 0.1, 0.16, 0.18, 0.25, 0.33, 0.4)
-# Bandwidth of a loop filter for each of its codes, as a part of its clock
-LOOP_FILTERS = (
-    1,
-    7 / 9,
-    3 / 5,
-    5 / 11,
-    1 / 3,
-    7 / 25,
-    3 / 13,
-    5 / 27,
-    1 / 7,
-    7 / 57,
-    11 / 117,
-    1 / 15,
-    3 / 61,
-    1 / 31,
-    1 / 63,
-    1 / 127,
+# Bandwidth of a loop filter for each of its codes, as a part of its clock: that of a first-order filter with this gain
+# in 64ths
+LOOP_FILTERS = tuple(
+    gain / (128 - gain)
+    for gain in (64, 56, 48, 40, 32, 28, 24, 20, 16, 14, 11, 8, 6, 4, 2, 1)
 )
-# Step of the slow frequency tracking and its code, largest step first
-SLOW_TRACKING_STEPS = (
-    (1 / 85, 0x6),
-    (1 / 128, 0x9),
-    (1 / 170, 0x8),
-    (1 / 256, 0xB),
-    (1 / 341, 0xA),
-    (1 / 512, 0xC),
-    (1 / 1024, 0xD),
-    (1 / 2048, 0xE),
-    (1 / 4096, 0xF),
-)
-# Step of the fast frequency tracking for each of its codes
-FAST_TRACKING_STEPS = (
-    2,
-    20 / 13,
-    1,
-    1 / 2,
-    1 / 4,
-    20 / 107,
-    1 / 8,
-    1 / 16,
-    1 / 32,
-    1 / 64,
-    1 / 128,
-    1 / 256,
-    1 / 512,
-    1 / 1024,
-    1 / 2048,
-    1 / 4096,
+# How long the loop that recovers the bit clock takes to settle, completely or roughly, with the widest filter
+CLOCK_LOOP_SETTLE_TIME = 3.9 / (XTAL / 48)
+CLOCK_LOOP_ROUGH_TIME = 2.3 / (XTAL / 48)
+# How many bits the slow frequency tracking averages over, and register 0x29: its low half selects this, its high half
+# the fast tracking, which is about 64 to 85 times faster. Longer averages are never needed.
+TRACKING = (
+    (85, 0x26),
+    (128, 0x39),
+    (170, 0x38),
+    (256, 0x4B),
+    (341, 0x5A),
+    (512, 0x6C),
+    (1024, 0x7D),
 )
 
-
-def find_band(frequency: float) -> Band | None:
-    return next((band for band in BANDS if band.low <= frequency < band.high), None)
-
-
-def _synthesizer(frequency: float, divider: int) -> tuple[int, int]:
-    """The whole and the fractional part of the ratio between the oscillator and the crystal."""
-    return divmod(int(frequency * divider * FRACTION / XTAL), FRACTION)
-
-
-def frequency_registers(frequency: float) -> bytes:
-    """Registers 0x18 to 0x1F."""
-    band = find_band(frequency)
-    rx, rx_fraction = _synthesizer(frequency + INTERMEDIATE_FREQUENCY, band.divider)
-    tx, tx_fraction = _synthesizer(frequency, band.divider)
-    high_band = 0x80 if frequency >= 500e6 else 0
-    return bytes(
-        (
-            rx,
-            *(rx_fraction & 0xFFFF).to_bytes(2, "little"),
-            high_band | band.divider_code << 4 | rx_fraction >> 16,
-            tx,
-            *(tx_fraction & 0xFFFF).to_bytes(2, "little"),
-            band.oscillator << 4 | tx_fraction >> 16,
-        )
-    )
-
-
-def _narrowest_loop(minimum: float) -> int | None:
-    """The code of the narrowest loop filter that is at least minimum wide; code 0 is never needed."""
-    return next(
-        (code for code in range(15, 0, -1) if LOOP_FILTERS[code] >= minimum), None
-    )
-
-
-@dataclass(frozen=True)
-class Receiver:
-    """The demodulator settings for one combination of radio settings."""
-
-    channel_filter: int
-    high_intermediate_frequency: bool
-    decimation: int
-    digital_filter: int
-    first_loop: int
-    second_loop: int
-    second_loop_gain: int
-    deviation: int
-    tracking_limit: int
-    clock_loop: int
-    clock_loop_locked: int
-    slow_tracking: int
-    fast_tracking: int
-    signal_average: int
-
-
-def receiver_settings(
-    frequency: float, bitrate: float, deviation: float, tolerance_ppm: float
-) -> Receiver:
-    """Work out the demodulator; tolerance_ppm is the error of both devices' crystals together."""
-    band = find_band(frequency)
-    offset = frequency * tolerance_ppm / 1e6
-    half_width = bitrate / 2 + deviation
-
-    # The filter must pass the signal, and with a fifth of extra width also a signal that is off by the offset
-    channel_filter = next(
-        (
-            code
-            for code, (width, _) in enumerate(CHANNEL_FILTERS)
-            if width >= half_width and 1.2 * width >= half_width + offset
-        ),
-        len(CHANNEL_FILTERS) - 1,
-    )
-
-    # The slowest demodulator clock that still covers the signal at the largest offset
-    decimation = 0
-    clock = XTAL / 256
-    while decimation < 4 and (
-        0.348 * clock < 1.7 * offset + half_width
-        or 0.288 * clock < 1.7 * offset - half_width
-        or 0.204 * clock < half_width
-        or clock < 8 * bitrate
-    ):
-        decimation += 1
-        clock *= 2
-
-    digital_filter = next(
-        (
-            code
-            for code, width in enumerate(DIGITAL_FILTERS)
-            if width * clock / 2 >= half_width
-        ),
-        len(DIGITAL_FILTERS),
-    )
-
-    # A loop must follow the data, which changes at up to half the bitrate. 6.28 is how the published sets round 2 pi.
-    loop_minimum = 6.28 * bitrate / 2 / clock
-    first_loop = _narrowest_loop(loop_minimum / 0.66) or 0
-    # With the highest gain that leaves a loop filter wide enough
-    second_loop, second_loop_gain = next(
-        (
-            (code, gain)
-            for gain, factor in ((3, 0.348), (2, 0.42), (1, 0.558), (0, 1.04))
-            if (code := _narrowest_loop(loop_minimum / factor)) is not None
-        ),
-        (0, 0),
-    )
-
-    # The synthesizer cannot be moved past a whole multiple of the crystal, so tracking must stop before one
-    _, fraction = _synthesizer(frequency + INTERMEDIATE_FREQUENCY, band.divider)
-    room = min(fraction, FRACTION - fraction) / FRACTION * XTAL / band.divider
-    tracking_limit = int(min(offset, 0.95 * room) * band.divider / XTAL * FRACTION) >> 8
-
-    # The loop that recovers the bit clock has to settle within a sixth of a bit. A fast bitrate leaves no filter
-    # that settles completely, so a less exact one is used, and only until the loop has locked.
-    clock_loop_rate = XTAL / 96 * 2
-    settle_time = 1 / (6 * bitrate)
-    settling = 3.9
-    clock_loop = _narrowest_loop(settling / clock_loop_rate / settle_time)
-    clock_loop_locked = clock_loop or 0
-    if clock_loop is None:
-        settling = 2.3
-        clock_loop = _narrowest_loop(settling / clock_loop_rate / settle_time) or 1
-    clock_loop_time = settling / (clock_loop_rate * LOOP_FILTERS[clock_loop])
-
-    # Slow tracking averages over 64 times the time the demodulator needs for its first bit
-    slow_step, slow_tracking = next(
-        (
-            entry
-            for entry in SLOW_TRACKING_STEPS
-            if entry[0] <= 1 / (64 * (1 + bitrate * (20e-6 + 30 / clock)))
-        ),
-        SLOW_TRACKING_STEPS[-1],
-    )
-    # Fast tracking has to be much faster than that
-    fast_tracking = next(
-        (
-            code
-            for code in range(15, 0, -1)
-            if FAST_TRACKING_STEPS[code] >= 62 * slow_step
-        ),
-        0,
-    )
-
-    # The signal strength is averaged for longer than the clock loop needs, and for at least 91.6 us
-    average_time = max(5 * clock_loop_time, 91.56e-6)
-    signal_average = next(
-        (code for code in range(15) if 0.71875 * 2**code / bitrate >= average_time), 15
-    )
-
-    return Receiver(
-        channel_filter=channel_filter,
-        high_intermediate_frequency=INTERMEDIATE_FREQUENCY + half_width > 1.1e6 / 3,
-        decimation=decimation,
-        digital_filter=digital_filter,
-        first_loop=first_loop,
-        second_loop=second_loop,
-        second_loop_gain=second_loop_gain,
-        deviation=int(256 * deviation / clock),
-        tracking_limit=tracking_limit,
-        clock_loop=clock_loop,
-        clock_loop_locked=clock_loop_locked,
-        slow_tracking=slow_tracking,
-        fast_tracking=fast_tracking,
-        signal_average=signal_average,
-    )
-
-
-def data_rate_registers(receiver: Receiver, bitrate: float) -> bytes:
-    """Registers 0x20 to 0x37."""
-    rate = int(bitrate * (1 << 26) / XTAL)
-    return bytes(
-        (
-            *(rate & 0xFFFF).to_bytes(2, "little"),
-            receiver.high_intermediate_frequency << 6
-            | receiver.channel_filter << 4
-            | rate >> 16,
-            receiver.clock_loop << 4 | receiver.clock_loop_locked,
-            receiver.second_loop_gain << 6
-            | receiver.digital_filter << 3
-            | receiver.decimation,
-            receiver.second_loop << 4 | receiver.first_loop,
-            receiver.deviation,
-            receiver.tracking_limit,
-            0x9F,
-            receiver.fast_tracking << 4 | receiver.slow_tracking,
-            *(0x29, 0x29, 0xC0),
-            *int(XTAL / bitrate).to_bytes(2, "little"),
-            0x53,
-            receiver.signal_average << 3,
-            *(0x00, 0xB4, 0x00, 0x00, 0x01, 0x00, 0x00),
-        )
-    )
-
-
-def packet_registers(
-    preamble_size: int,
-    sync_value: list[int],
-    payload_length: int,
-    max_payload_length: int,
-    crc: bool,
-    whitening: bool,
-) -> bytes:
-    """Registers 0x38 to 0x54. A payload_length of 0 selects packets that start with their length."""
-    # A longer preamble in the detector would only make it miss packets
-    detected_preamble = min(preamble_size, 2)
-    packet_mode = 0x02
-    length = (
-        bytes((0x00, payload_length - 1))
-        if payload_length
-        else bytes((0x01, max_payload_length))
-    )
-    # The first byte sent is in the last of the eight sync word registers
-    sync = bytes(reversed(sync_value)).rjust(8, b"\0")
-    return bytes(
-        (
-            detected_preamble << 3 | packet_mode,
-            *preamble_size.to_bytes(2, "little"),
-            0xAA,
-            (len(sync_value) - 1) << 1,
-            *sync,
-            *length,
-            *bytes(5),  # No node address
-            0x03 if crc else 0x00,  # Polynomial 0x8005, over the length byte too
-            *(0xFF, 0xFF),  # CRC start value
-            0x4C if whitening else 0x00,  # The same PN9 sequence as TI's radios
-            0xFF,  # Low bits of the PN9 start value
-            *(0x00, 0x00),
-            *(0x1F, 0x10),
-        )
-    )
-
-
-@dataclass(frozen=True)
-class OutputPower:
-    """Power amplifier settings, known only for some levels; matching is the kind of antenna circuit they are for."""
-
-    high_power_matching: bool
-    registers: tuple[int, int]
-
-
-# By the lowest and the highest frequency of a band, then by dBm. The published register sets give no formula.
-OUTPUT_POWER = {
+# Registers 0x03, 0x5C and 0x5D by the lowest and the highest frequency of a band, then by dBm. No formula is known.
+# The level also depends on the antenna matching of the module. These are for matching to 20 dBm, except for 13 dBm on
+# 433 MHz, which is for matching to 13 dBm. Those for 868 MHz are the ones that OpenDTU uses.
+OUTPUT_POWERS = {
     (420e6, 510e6): {
-        13: OutputPower(False, (0x37, 0x0A)),
-        20: OutputPower(True, (0x8A, 0x18)),
+        13: (0x1C, 0x37, 0x0A),
+        20: (0x1D, 0x8A, 0x18),
     },
     (840e6, 880e6): {
-        -10: OutputPower(False, (0x03, 0x01)),
-        13: OutputPower(False, (0x42, 0x0C)),
-        14: OutputPower(False, (0x5E, 0x0D)),
+        -10: (0x1C, 0x05, 0x01),
+        0: (0x1C, 0x10, 0x02),
+        5: (0x1C, 0x1F, 0x03),
+        7: (0x1C, 0x28, 0x04),
+        10: (0x1C, 0x39, 0x06),
+        13: (0x1C, 0x53, 0x09),
+        14: (0x1C, 0x5E, 0x0B),
+        16: (0x1C, 0x7D, 0x0C),
+        17: (0x1D, 0x4A, 0x0C),
     },
     (902e6, 928e6): {
-        20: OutputPower(True, (0xC8, 0x10)),
+        20: (0x1D, 0xC8, 0x10),
     },
 }
+LOWEST_POWER = (0x1C, 0x00, 0x00)
+
+# Registers 0x0C to 0x17: standby after sending, stay in receive mode after a packet, and hold the signal strength
+# measured at the sync word, averaged over 8 values
+SYSTEM_BANK = bytes.fromhex("AE E0 35 00 00 F4 10 E2 42 20 12 81")
 
 # Power ramp registers for some bitrates
 POWER_RAMPS = {
@@ -371,32 +123,202 @@ POWER_RAMPS = {
 }
 
 
-def output_powers(frequency: float) -> dict[int, OutputPower]:
-    return next(
-        (
-            powers
-            for (low, high), powers in OUTPUT_POWER.items()
-            if low <= frequency <= high
+def find_band(frequency: float) -> Band | None:
+    return next((band for band in BANDS if band.low <= frequency < band.high), None)
+
+
+def output_powers(frequency: float) -> dict[int, tuple[int, int, int]]:
+    """The registers for each output power in dBm that is known on this frequency."""
+    for (low, high), powers in OUTPUT_POWERS.items():
+        if low <= frequency <= high:
+            return powers
+    return {}
+
+
+def deviation_range(bitrate: float) -> tuple[float, float]:
+    """The lowest and the highest deviation that the receiver handles at this bitrate."""
+    return (
+        max(MIN_DEVIATION, bitrate * MIN_DEVIATION_TO_BITRATE),
+        min(
+            MAX_DEVIATION,
+            bitrate * MAX_DEVIATION_TO_BITRATE,
+            MAX_HALF_WIDTH - bitrate / 2,
         ),
-        {},
     )
 
 
-def transmit_registers(
-    frequency: float, bitrate: float, deviation: float, power: OutputPower | None
+def largest_offset(frequency: float, tolerance_ppm: float) -> float:
+    """How far two devices are apart when their crystals are off in opposite directions."""
+    return 2 * frequency * tolerance_ppm / 1e6
+
+
+def tracking_room(frequency: float) -> float:
+    """How far the receiver can follow a signal that is off its frequency.
+
+    The synthesizer cannot be moved past a whole multiple of the crystal, so tracking must stop before one.
+    """
+    band = find_band(frequency)
+    fraction = band.steps(frequency + INTERMEDIATE_FREQUENCY) % FRACTION
+    return 0.95 * min(fraction, FRACTION - fraction) / FRACTION * XTAL / band.divider
+
+
+def _synthesizer_registers(steps: int, code: int) -> bytes:
+    """Whole multiples of the crystal, then 20 bits for the fraction with a 4 bit code above them."""
+    whole, fraction = divmod(steps, FRACTION)
+    return bytes((whole, *(code << 20 | fraction).to_bytes(3, "little")))
+
+
+def _narrowest_loop(minimum: float) -> int:
+    """The code of the narrowest loop filter that is at least minimum wide, or 0 if there is none."""
+    return max(
+        (code for code, width in enumerate(LOOP_FILTERS) if width >= minimum), default=0
+    )
+
+
+def _channel_filter(half_width: float, offset: float) -> int:
+    """The filter must pass the signal, and with a fifth of extra width also a signal that is off by the offset."""
+    return bisect_left(CHANNEL_FILTERS, max(half_width, (half_width + offset) / 1.2))
+
+
+def _clock_loops(bitrate: float) -> tuple[int, int]:
+    """The filters of the loop that recovers the bit clock, before and after it has locked.
+
+    The loop has to settle within a sixth of a bit. A fast bitrate leaves no filter that settles completely, so a less
+    exact one or else the widest is used, and only until the loop has locked.
+    """
+    locked = _narrowest_loop(6 * bitrate * CLOCK_LOOP_SETTLE_TIME)
+    return locked or _narrowest_loop(6 * bitrate * CLOCK_LOOP_ROUGH_TIME) or 1, locked
+
+
+def _cmt_bank(frequency: float, channel_filter: int, amplifier: int) -> bytes:
+    """Registers 0x00 to 0x0B."""
+    # An offset of 26 on the lower bands and none above; some published sets for 868 MHz differ
+    rssi_correction = "91 02 02 D0" if frequency < 758e6 else "11 02 02 00"
+    return bytes(
+        (0x00, 0x66, 0xEC, amplifier, CHANNEL_GAINS[channel_filter], 0x80, 0x14, 0x08)
+    ) + bytes.fromhex(rssi_correction)
+
+
+def _frequency_bank(frequency: float) -> bytes:
+    """Registers 0x18 to 0x1F: the receive and the transmit frequency."""
+    band = find_band(frequency)
+    amplifier_supply = 0x8 if frequency >= 500e6 else 0
+    # The oscillator runs in the lower or in the upper part of its range
+    oscillator = 6 if frequency * band.divider < 1680e6 else 1
+    return _synthesizer_registers(
+        band.steps(frequency + INTERMEDIATE_FREQUENCY),
+        amplifier_supply | band.divider_code,
+    ) + _synthesizer_registers(band.steps(frequency), oscillator)
+
+
+def _data_rate_bank(
+    frequency: float,
+    bitrate: float,
+    deviation: float,
+    offset: float,
+    channel_filter: int,
 ) -> bytes:
-    """Registers 0x55 to 0x5F. Without a power the amplifier stays at its lowest setting."""
-    step = int(deviation * find_band(frequency).divider * FRACTION / XTAL)
+    """Registers 0x20 to 0x37: the demodulator, for a signal that is up to offset away from the frequency."""
+    half_width = bitrate / 2 + deviation
+
+    # The slowest demodulator clock that still covers the signal at the largest offset, or else the fastest
+    slowest_clock = max(
+        (1.7 * offset + half_width) / 0.348,
+        (1.7 * offset - half_width) / 0.288,
+        half_width / 0.204,
+        8 * bitrate,
+    )
+    clock_code = bisect_left(DEMODULATOR_CLOCKS[:-1], slowest_clock)
+    clock = DEMODULATOR_CLOCKS[clock_code]
+    digital_filter = bisect_left(DIGITAL_FILTERS, half_width / (clock / 2))
+
+    # A loop must follow the data, which changes at up to half the bitrate. 3.14 is how the published sets round pi.
+    loop_minimum = 3.14 * bitrate / clock
+    first_loop = _narrowest_loop(loop_minimum / 0.66)
+    # With the highest gain that leaves a loop filter wide enough
+    second_gain, second_loop = next(
+        (gain, code)
+        for gain, factor in ((3, 0.348), (2, 0.42), (1, 0.558), (0, 1.04))
+        if (code := _narrowest_loop(loop_minimum / factor))
+    )
+
+    clock_loop, locked_loop = _clock_loops(bitrate)
+
+    # Slow tracking averages over 64 times the time the demodulator needs for its first bit
+    first_bit = 1 + bitrate * (20e-6 + 30 / clock)
+    tracking = next(value for bits, value in TRACKING if bits >= 64 * first_bit)
+    tracking_limit = find_band(frequency).steps(min(offset, tracking_room(frequency)))
+
+    # The signal strength is averaged for longer than the clock loop needs, and for at least 91.6 us
+    average_time = max(5 * CLOCK_LOOP_SETTLE_TIME / LOOP_FILTERS[clock_loop], 91.56e-6)
+    signal_average = max(0, math.ceil(math.log2(average_time * bitrate / 0.71875)))
+
+    high_intermediate_frequency = INTERMEDIATE_FREQUENCY + half_width > 1.1e6 / 3
+    rate = int(bitrate * (1 << 26) / XTAL)
+    rate_and_filter = high_intermediate_frequency << 22 | channel_filter << 20 | rate
+    return bytes(
+        (
+            *rate_and_filter.to_bytes(3, "little"),
+            clock_loop << 4 | locked_loop,
+            second_gain << 6 | digital_filter << 3 | clock_code,
+            second_loop << 4 | first_loop,
+            int(256 * deviation / clock),
+            tracking_limit >> 8,
+            0x9F,
+            tracking,
+            *(0x29, 0x29, 0xC0),
+            *int(XTAL / bitrate).to_bytes(2, "little"),
+            0x53,
+            signal_average << 3,
+            *(0x00, 0xB4, 0x00, 0x00, 0x01, 0x00, 0x00),
+        )
+    )
+
+
+def _baseband_bank(
+    preamble_size: int,
+    sync_value: list[int],
+    payload_length: int,
+    crc: bool,
+    whitening: bool,
+) -> bytes:
+    """Registers 0x38 to 0x54: the packets."""
+    # Whether packets start with their length, and the length or its limit
+    length = (0x00, payload_length - 1) if payload_length else (0x01, MAX_PACKET_SIZE)
+    return bytes(
+        (
+            # Packet mode. A longer preamble in the detector would only make it miss packets.
+            min(preamble_size, 2) << 3 | 0x02,
+            *preamble_size.to_bytes(2, "little"),
+            0xAA,
+            (len(sync_value) - 1) << 1,
+            # The first byte sent is in the last of the eight sync word registers
+            *bytes(sync_value[::-1]).rjust(8, b"\0"),
+            *length,
+            *bytes(5),  # No node address
+            0x03 if crc else 0x00,  # Polynomial 0x8005, over the length byte too
+            *(0xFF, 0xFF),  # CRC start value
+            0x4C if whitening else 0x00,  # The same PN9 sequence as TI's radios
+            0xFF,  # Low bits of the PN9 start value
+            *(0x00, 0x00, 0x1F, 0x10),
+        )
+    )
+
+
+def _transmit_bank(
+    frequency: float, bitrate: float, deviation: float, power: tuple[int, int]
+) -> bytes:
+    """Registers 0x55 to 0x5F."""
     ramp = POWER_RAMPS[
-        min(POWER_RAMPS, key=lambda known: max(known / bitrate, bitrate / known))
+        min(POWER_RAMPS, key=lambda known: abs(math.log(known / bitrate)))
     ]
     return bytes(
         (
             0x50,  # FSK without a Gaussian filter
-            *step.to_bytes(3, "little"),
+            *find_band(frequency).steps(deviation).to_bytes(3, "little"),
             *ramp,
             0x00,
-            *(power.registers if power else (0x00, 0x00)),
+            *power,
             0x7F if bitrate >= 100_000 else 0x3F,
             0x7F,
         )
@@ -412,37 +334,27 @@ def config_registers(
     preamble_size: int,
     sync_value: list[int],
     payload_length: int,
-    max_payload_length: int,
     crc: bool,
     whitening: bool,
-    power: OutputPower | None,
+    power: int | None,
 ) -> bytes:
-    """All registers from 0x00 on."""
-    receiver = receiver_settings(frequency, bitrate, deviation, tolerance_ppm)
-    _, gain = CHANNEL_FILTERS[receiver.channel_filter]
-    matching = 0x1D if power and power.high_power_matching else 0x1C
-    low_band = frequency < 758e6
-    registers = b"".join(
+    """Registers 0x00 to 0x5F.
+
+    tolerance_ppm is the error of each device's crystal. A payload_length of 0 selects packets that start with their
+    length. Without a power in dBm the amplifier stays at its lowest setting.
+    """
+    offset = largest_offset(frequency, tolerance_ppm)
+    channel_filter = _channel_filter(bitrate / 2 + deviation, offset)
+    amplifier, *power_registers = (
+        LOWEST_POWER if power is None else output_powers(frequency)[power]
+    )
+    return b"".join(
         (
-            bytes((0x00, 0x66, 0xEC, matching, gain, 0x80, 0x14, 0x08)),
-            # Correction of the signal strength
-            bytes((0x91, 0x02, 0x02, 0xD0) if low_band else (0x11, 0x02, 0x02, 0x50)),
-            # Standby after sending; stay in receive mode after a packet
-            bytes((0xAE, 0xE0, 0x35, 0x00, 0x00, 0xF4, 0x10, 0xE2, 0x42, 0x20)),
-            # Hold the signal strength measured at the sync word, averaged over 8 values
-            bytes((0x12, 0x81)),
-            frequency_registers(frequency),
-            data_rate_registers(receiver, bitrate),
-            packet_registers(
-                preamble_size,
-                sync_value,
-                payload_length,
-                max_payload_length,
-                crc,
-                whitening,
-            ),
-            transmit_registers(frequency, bitrate, deviation, power),
+            _cmt_bank(frequency, channel_filter, amplifier),
+            SYSTEM_BANK,
+            _frequency_bank(frequency),
+            _data_rate_bank(frequency, bitrate, deviation, offset, channel_filter),
+            _baseband_bank(preamble_size, sync_value, payload_length, crc, whitening),
+            _transmit_bank(frequency, bitrate, deviation, power_registers),
         )
     )
-    assert len(registers) == CONFIG_SIZE
-    return registers

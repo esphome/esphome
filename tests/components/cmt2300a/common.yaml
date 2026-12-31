@@ -1,7 +1,7 @@
 cmt2300a:
   cs_pin: ${cs_pin}
   fifo_cs_pin: ${fifo_cs_pin}
-  gpio2_pin: ${gpio2_pin}
+  irq_pin: ${irq_pin}
   frequency: 868.3MHz
   bitrate: 9600
   deviation: 20kHz

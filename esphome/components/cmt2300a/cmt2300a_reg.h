@@ -23,6 +23,7 @@ enum CMT2300AReg : uint8_t {
   REG_INT_CLEAR2 = 0x6B,
   REG_FIFO_CLEAR = 0x6C,
   REG_INT_FLAGS = 0x6D,
+  REG_FIFO_FLAGS = 0x6E,
   REG_RSSI_DBM = 0x70,
   REG_SOFT_RESET = 0x7F,
 };
@@ -54,8 +55,11 @@ enum CMT2300AIoSelect : uint8_t {
 };
 
 enum CMT2300AIntSource : uint8_t {
+  INT_SOURCE_RX_ACTIVE = 0x00,
   INT_SOURCE_TX_DONE = 0x0A,
   INT_SOURCE_PACKET_DONE = 0x19,
+  // In the register of INT1, but for both
+  INT_ACTIVE_LOW = 0x20,
 };
 
 // The same bits in REG_INT_ENABLE and REG_INT_FLAGS, except for TX_DONE
@@ -64,12 +68,17 @@ enum CMT2300AInt : uint8_t {
   INT_CRC_OK = 0x02,
   INT_SYNC_OK = 0x08,
   INT_ENABLE_TX_DONE = 0x20,
+  INT_ENABLE_USED = INT_PACKET_DONE | INT_CRC_OK | INT_SYNC_OK | INT_ENABLE_TX_DONE,
 };
 
 enum CMT2300AFifoControl : uint8_t {
   FIFO_SPI_WRITE = 0x01,
   FIFO_MERGE = 0x02,  // One FIFO of 64 bytes instead of two of 32
   FIFO_FOR_TX = 0x04,
+};
+
+enum CMT2300AFifoFlags : uint8_t {
+  RX_FIFO_NOT_EMPTY = 0x20,
 };
 
 enum CMT2300AFifoClear : uint8_t {
