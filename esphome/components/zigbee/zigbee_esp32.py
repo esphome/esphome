@@ -100,6 +100,7 @@ from .zigbee_ep_esp32 import (
     BINARY_INPUT_EP,
     BINARY_OUTPUT_EP,
     BINARY_SENSOR_EP_CONFIGS,
+    LIGHT_EP,
     SENSOR_EP_CONFIGS,
     SWITCH_EP_CONFIGS,
     add_clusters_to_first_ep,
@@ -432,29 +433,9 @@ def validate_light_esp32(config: ConfigType) -> ConfigType:
             f"'{CONF_USE_DEVICE_TYPE}' cannot be set to false for lights",
             path=[CONF_USE_DEVICE_TYPE],
         )
-    ep = {
-        CONF_DEVICE_TYPE: "CUSTOM_GATEWAY",
-        CONF_CLUSTERS: [
-            {
-                CONF_CLUSTER_ID: "ON_OFF",
-                CONF_ROLE: "SERVER",
-                CONF_ATTRIBUTES: [
-                    {CONF_ATTRIBUTE_ID: 0x4000, CONF_TYPE: "BOOL", CONF_VALUE: True},
-                    {CONF_ATTRIBUTE_ID: 0x4001, CONF_TYPE: "UINT16", CONF_VALUE: 0},
-                    {CONF_ATTRIBUTE_ID: 0x4002, CONF_TYPE: "UINT16", CONF_VALUE: 0},
-                ],
-            },
-            {
-                CONF_CLUSTER_ID: "GROUPS",
-                CONF_ROLE: "SERVER",
-            },
-            {
-                CONF_CLUSTER_ID: "SCENES",
-                CONF_ROLE: "SERVER",
-            },
-        ],
-    }
-    return _register_attribute_ep(config, ep, CONF_ZIGBEE_LIGHT, ZigbeeLight)
+    return _register_attribute_ep(
+        config, copy.deepcopy(LIGHT_EP), CONF_ZIGBEE_LIGHT, ZigbeeLight
+    )
 
 
 def _validate_endpoint(config: ConfigType) -> ConfigType:
@@ -593,10 +574,7 @@ _request_report_slot = cg.slot_counter("ZIGBEE_MAX_REPORTS")
 
 
 def register_report(config: ConfigType, var: cg.Pvariable) -> None:
-    if (report := config.get(CONF_REPORT, "default")) not in (
-        "default",
-        "coordinator",
-    ):
+    if (report := config.get(CONF_REPORT)) in ("enable", "force"):
         cg.add(var.set_report(report))
         _request_report_slot()
 
@@ -729,7 +707,7 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
 
 
 async def _add_attribute_entity(
-    entity: cg.MockObj, config: ConfigType, id_key: str, *args: Any
+    entity: cg.MockObj, config: ConfigType, id_key: str
 ) -> None:
     zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
     var = cg.new_Pvariable(
@@ -737,7 +715,6 @@ async def _add_attribute_entity(
         zb,
         config[KEY_ZIGBEE_EP][CONF_NUMBER],
         entity,
-        *args,
     )
     await cg.register_component(var, {})
     register_report(config, var)
