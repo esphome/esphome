@@ -538,14 +538,15 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
       ev->status == CYW43_STATUS_SUCCESS) {
     cyw43_state.wifi_join_state |= JOIN_STATE_KEYED;
   }
-  const uint32_t before = cyw43_state.wifi_join_state;
-  __real_cyw43_cb_process_async_event(cb_data, ev);
   // Link down is the last event of a link
   if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA) {
     s_sta_link_up = (ev->flags & 1) != 0;
     if (!s_sta_link_up)
       s_link_down_at = esphome::millis();
   }
+  const uint32_t before = cyw43_state.wifi_join_state;
+  // Once the join is done this sends a DHCP request, which overwrites the event: do not read ev after it
+  __real_cyw43_cb_process_async_event(cb_data, ev);
   if (s_sta_join == StaJoin::STA_JOIN_LEAVING)
     return;
   if (cyw43_state.pend_rejoin_wpa)
