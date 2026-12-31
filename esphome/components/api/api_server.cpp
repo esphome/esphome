@@ -367,7 +367,10 @@ void APIServer::remove_client_(uint8_t client_index) {
 #endif
 
   // Close socket now (was deferred from on_fatal_error to allow getpeername)
-  client->helper_->close();
+  // A client dropped after login is reset, which frees its unsent and unacknowledged data at once; a FIN would keep it
+  // waiting for ACKs that may never come. That includes one that closed first: no wait for its ACKs, since
+  // aioesphomeapi closes fully and reads nothing after. Before login a plain close keeps a refusal's reason readable.
+  client->helper_->close(was_authenticated && !client->flags_.next_close);
 
   // Swap-and-reset: move the removed client to the trailing slot and null it out so slots
   // [api_connection_count_, N) remain nullptr.

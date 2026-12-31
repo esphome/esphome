@@ -3,6 +3,7 @@
 #include "list_entities.h"
 
 #include "esphome/components/json/json_util.h"
+#include "esphome/components/web_server_base/url_encoding.h"
 #include "esphome/components/web_server_base/web_server_base.h"
 #include "esphome/components/web_server_base/captive_dns.h"
 // The host only builds sse_chunk.cpp for unit tests, but other tests can define USE_WEBSERVER there
