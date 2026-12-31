@@ -25,7 +25,8 @@ struct Entry {
   const std::string &get_ssid() const { return this->ssid; }
   int8_t get_rssi() const { return this->rssi; }
   bool get_with_auth() const { return this->with_auth; }
-  bool get_is_hidden() const { return this->is_hidden; }
+  // wifi marks a network without a name as hidden
+  bool get_is_hidden() const { return this->is_hidden || this->ssid.empty(); }
 };
 
 struct Built {

@@ -64,7 +64,7 @@ WiFiNetworkList build_wifi_network_list(const Results &results, uint16_t mtu,
 
     const auto &ssid = next->get_ssid();
     bool with_auth = false;
-    if (ssid.size() == 0 || !wifi::should_show_scan_entry(results, *next, with_auth))
+    if (!wifi::should_show_scan_entry(results, *next, with_auth))
       continue;
     list.found++;
 
