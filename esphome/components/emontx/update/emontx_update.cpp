@@ -74,14 +74,16 @@ void EmonTxUpdate::setup() {
 }
 
 void EmonTxUpdate::dump_config() {
+  // Before a manifest has been read, latest_version only mirrors the installed version
+  const char *latest =
+      this->update_info_.firmware_url.empty() ? "(no manifest read yet)" : this->update_info_.latest_version.c_str();
   ESP_LOGCONFIG(TAG,
                 "emonTx Update:\n"
                 "  Current Version: %s\n"
                 "  Latest Version: %s\n"
                 "  Source URL: %s\n"
                 "  Bootloader Timeout: %" PRIu32 " ms",
-                this->update_info_.current_version.c_str(), this->update_info_.latest_version.c_str(),
-                this->source_url_, this->bootloader_timeout_);
+                this->update_info_.current_version.c_str(), latest, this->source_url_, this->bootloader_timeout_);
   ESP_LOGCONFIG(TAG, "  IMPORTANT: OTA flash requires the UART SAM-BA bootloader on the emonTx.\n"
                      "  If this is the first OTA flash, install it once via USB:\n"
                      "  copy change-bootloader-uart.uf2 from the emon32-fw release onto the EMONBOOT drive.");

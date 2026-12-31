@@ -12,6 +12,17 @@ namespace esphome::web_server {
 
 ESPHOME_LOG_TAG(TAG, "web_server.ota");
 
+static constexpr uint32_t REBOOT_TIMEOUT_ID = 0;
+// Time for the network stack to send its last packets after the connection closed.
+static constexpr uint32_t REBOOT_AFTER_CLOSE_MS = 100;
+// Restart anyway when the client keeps the connection open.
+static constexpr uint32_t REBOOT_MAX_WAIT_MS = 5000;
+
+static void reboot_now() {
+  ESP_LOGI(TAG, "Performing OTA reboot now");
+  App.safe_reboot();
+}
+
 bool WebServerOTAComponent::canHandle(AsyncWebServerRequest *request) const {
   if (request->method() != HTTP_POST)
     return false;
@@ -60,12 +71,22 @@ void WebServerOTAComponent::report_ota_progress_(AsyncWebServerRequest *request)
   }
 }
 
-void WebServerOTAComponent::schedule_ota_reboot_() {
+void WebServerOTAComponent::schedule_ota_reboot_(AsyncWebServerRequest *request) {
   ESP_LOGI(TAG, "OTA update successful!");
-  this->set_timeout(100, []() {
-    ESP_LOGI(TAG, "Performing OTA reboot now");
-    App.safe_reboot();
-  });
+  // Restarting before the client has the whole answer makes it wait for its own timeout and report an error.
+  this->set_timeout(REBOOT_TIMEOUT_ID, REBOOT_MAX_WAIT_MS, []() { reboot_now(); });
+#ifdef USE_ESP32
+  // Here onDisconnect() runs when the handler returns, so wait for the connection itself.
+  request->on_connection_close([](void *arg) { static_cast<WebServerOTAComponent *>(arg)->reboot_after_close_(); },
+                               this);
+#else
+  // Runs once the client has acknowledged the whole answer and the server closed, or the client left.
+  request->onDisconnect([this]() { this->reboot_after_close_(); });
+#endif
+}
+
+void WebServerOTAComponent::reboot_after_close_() {
+  this->set_timeout(REBOOT_TIMEOUT_ID, REBOOT_AFTER_CLOSE_MS, []() { reboot_now(); });
 }
 
 void WebServerOTAComponent::ota_init_(const char *filename) {
@@ -171,7 +192,7 @@ void WebServerOTAComponent::handleUpload(AsyncWebServerRequest *request, const P
       // Report completion before reboot - use notify_state_deferred_ since we're in web server task
       this->notify_state_deferred_(ota::OTA_COMPLETED, 100.0f, 0);
 #endif
-      this->schedule_ota_reboot_();
+      this->schedule_ota_reboot_(request);
     } else {
       ESP_LOGE(TAG, "OTA end failed: %d", error_code);
       // Reset the platform updater before the lock is released.

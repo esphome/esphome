@@ -53,26 +53,7 @@ bool CS5460AComponent::softreset_() {
   return true;
 }
 
-void CS5460AComponent::setup() {
-  float current_full_scale = (pga_gain_ == CS5460A_PGA_GAIN_10X) ? 0.25 : 0.10;
-  float voltage_full_scale = 0.25;
-  current_multiplier_ = current_full_scale / (fabsf(current_gain_) * 0x1000000);
-  voltage_multiplier_ = voltage_full_scale / (voltage_gain_ * 0x1000000);
-
-  /*
-   * Calculate power from the Energy register because the Power register
-   * stores instantaneous power which varies a lot in each AC cycle,
-   * while the Energy value is accumulated over the "computation cycle"
-   * which should be an integer number of AC cycles.
-   */
-  power_multiplier_ =
-      (current_full_scale * voltage_full_scale * 4096) / (current_gain_ * voltage_gain_ * samples_ * 0x800000);
-
-  pulse_freq_ =
-      (current_full_scale * voltage_full_scale) / (fabsf(current_gain_) * voltage_gain_ * pulse_energy_wh_ * 3600);
-
-  hw_init_();
-}
+void CS5460AComponent::setup() { hw_init_(); }
 
 void CS5460AComponent::hw_init_() {
   this->spi_setup();
@@ -89,7 +70,7 @@ void CS5460AComponent::hw_init_() {
   ESP_LOGCONFIG(TAG, "  Version: %" PRIx32, (status >> 6) & 7);
 
   this->write_register_(REG_CYCLE_COUNT, samples_);
-  this->write_register_(REG_PULSE_RATE, lroundf(pulse_freq_ * 32.0f));
+  this->write_register_(REG_PULSE_RATE, this->pulse_rate_);
 
   /* Use one of the power saving features (assuming external oscillator), reset other CONTROL bits,
    * sometimes softreset_() is not enough */
@@ -338,9 +319,7 @@ void CS5460AComponent::dump_config() {
                 pga_gain_ == CS5460A_PGA_GAIN_50X ? LOG_STR_LITERAL("50x") : LOG_STR_LITERAL("10x"), current_gain_,
                 voltage_gain_, current_hpf_ ? LOG_STR_LITERAL("enabled") : LOG_STR_LITERAL("disabled"),
                 voltage_hpf_ ? LOG_STR_LITERAL("enabled") : LOG_STR_LITERAL("disabled"), pulse_energy_wh_);
-  LOG_SENSOR("  ", "Voltage", voltage_sensor_);
-  LOG_SENSOR("  ", "Current", current_sensor_);
-  LOG_SENSOR("  ", "Power", power_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::cs5460a

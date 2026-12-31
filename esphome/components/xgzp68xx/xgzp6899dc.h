@@ -14,8 +14,7 @@ class XGZP6899DCComponent final : public PollingComponent, public i2c::I2CDevice
   /// @param pressure_span Rated range of the part in Pa (PMAX - PMIN), for example 1000 for a +/-500 Pa part.
   explicit XGZP6899DCComponent(float pressure_span);
 
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
+  SUB_SENSORS((temperature, "Temperature: "), (pressure, "Pressure: "))
   /// Set the CFG_OSR pressure oversampling code (0 = 256X ... 7 = 32768X). Unset keeps the factory value.
   void set_pressure_oversampling(uint8_t pressure_oversampling) {
     this->pressure_oversampling_ = pressure_oversampling;

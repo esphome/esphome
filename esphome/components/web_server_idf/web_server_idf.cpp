@@ -136,6 +136,24 @@ namespace {
 }
 }  // namespace
 
+#ifdef USE_WEBSERVER_OTA
+namespace {
+// Set and read on the httpd task only.
+struct CloseWatch {
+  httpd_handle_t hd;
+  int fd;
+  void (*fn)(void *);
+  void *arg;
+};
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+CloseWatch close_watch{};
+}  // namespace
+
+void AsyncWebServerRequest::on_connection_close(void (*fn)(void *), void *arg) {
+  close_watch = {this->req_->handle, httpd_req_to_sockfd(this->req_), fn, arg};
+}
+#endif
+
 void AsyncWebServer::safe_close_with_shutdown(httpd_handle_t hd, int sockfd) {
   // CRITICAL: Shut down receive BEFORE closing to prevent lwIP race conditions
   //
@@ -163,6 +181,14 @@ void AsyncWebServer::safe_close_with_shutdown(httpd_handle_t hd, int sockfd) {
 
   // Always close - safe even if socket is already closed by network stack
   close(sockfd);
+
+#ifdef USE_WEBSERVER_OTA
+  if (close_watch.fn != nullptr && close_watch.hd == hd && close_watch.fd == sockfd) {
+    const CloseWatch watch = close_watch;
+    close_watch = {};
+    watch.fn(watch.arg);
+  }
+#endif
 }
 
 #ifdef USE_WEBSERVER_SSL
