@@ -445,6 +445,7 @@ TEST_F(TuyaLowPowerFrames, VersionThreeReportLongAfterAnUnansweredPollIsItsOwn) 
   ASSERT_EQ(this->uart_.sent().size(), 1u);
   // The poll is never answered; much later the MCU reports a change on its own
   this->step_(200 + 61600);
+  this->step_(200 + 61700);  // The loop runs on after the poll is given up on
   this->receive_(200 + 90000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x01}});
   this->uart_.sent();
   // It pushes changes: the status polls stop
@@ -1029,6 +1030,91 @@ TEST_F(TuyaLowPowerFrames, VersionThreeRestartSetsUpTheChildrenAgain) {
   this->restart_v3_();
   EXPECT_EQ(initialized, 2);
   EXPECT_EQ(this->ready_count_, 1);  // on_mcu_ready runs once after boot
+}
+
+TEST_F(TuyaLowPowerFrames, ChildrenRestoreTheirValuesBeforeTheRestartReportsOverwriteThem) {
+  std::vector<int> reported_at_setup;
+  int reported = 0;
+  this->tuya_.register_listener(2, [&reported](const TuyaDatapoint &) { reported++; });
+  // Like a child entity that saves each reported value and writes its saved value back once set up
+  this->tuya_.add_on_initialized_callback([this, &reported, &reported_at_setup]() {
+    reported_at_setup.push_back(reported);
+    this->tuya_.set_integer_datapoint_value(2, 9);
+  });
+  // At boot once the MCU's state is known: the reports have told the children their datapoint types
+  this->handshake_(3);
+  this->receive_(200, {0x03, 0x02, {}});
+  this->receive_(300, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00, 0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  EXPECT_TRUE(reported_at_setup.empty());
+  this->uart_.sent();
+  this->step_(800);
+  this->step_(900);
+  EXPECT_EQ(reported_at_setup, (std::vector<int>{1}));
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x09}));
+  this->receive_(950, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x09}});
+  // After an MCU restart before its first report, which would overwrite the saved value
+  this->restart_v3_();
+  EXPECT_EQ(reported_at_setup, (std::vector<int>{1, 2}));
+}
+
+TEST_F(TuyaLowPowerFrames, RepeatedRestartQueuesOneRestartNotice) {
+  this->synchronize_v3_();
+  this->receive_(1000, {0x03, 0x00, {0x00}});
+  this->receive_(1005, {0x03, 0x00, {0x00}});
+  // The MCU answers every query, so nothing is dropped by a timeout
+  size_t notices = 0;
+  std::vector<Frame> replies;
+  for (uint32_t now = 1010; now <= 4000; now += 50) {
+    this->step_(now);
+    for (const auto &reply : std::exchange(replies, {}))
+      this->receive_(now + 10, reply);
+    for (const auto &frame : this->uart_.sent()) {
+      notices += frame.command == 0x13;
+      if (frame.command == 0x02)
+        replies.push_back({0x03, 0x02, {}});
+      if (frame.command == 0x08)
+        replies.push_back({0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+    }
+  }
+  EXPECT_EQ(notices, 1u);
+}
+
+TEST_F(TuyaLowPowerFrames, RestartDuringAWriteStartsWithTheWorkingModeQuery) {
+  this->synchronize_v3_();
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->step_(1000);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  ASSERT_EQ(sent[0].command, 0x06);
+  // The MCU restarts before it reports the write; the write is given up on
+  this->receive_(1100, {0x03, 0x00, {0x00}});
+  this->step_(2600);
+  this->step_(2700);
+  sent = this->uart_.sent();
+  ASSERT_FALSE(sent.empty());
+  EXPECT_EQ(sent[0].command, 0x02);
+}
+
+TEST_F(TuyaLowPowerFrames, LongStatusSeriesDoesNotStopThePolling) {
+  this->synchronize_v3_();
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  ASSERT_EQ(sent[0].command, 0x08);
+  // The answer to the poll comes as a series of frames that lasts longer than 3 s
+  for (uint32_t now = 60300; now <= 64000; now += 400)
+    this->receive_(now, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(64600);
+  this->uart_.sent();
+  this->step_(200 + 120000);
+  this->step_(200 + 120010);
+  sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x08);
 }
 
 TEST_F(TuyaLowPowerFrames, WriteDroppedOutOfSyncIsRestoredAfterTheResync) {

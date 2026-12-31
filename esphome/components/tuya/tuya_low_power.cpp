@@ -277,7 +277,8 @@ void TuyaLowPowerUART::process_command_queue() {
     // No quarantine: MCU firmware 1.0.9 applies some writes without a CMD07 report. Ask for the state instead.
     this->lp_v3_late_reply_ = true;
     this->expected_response_.reset();
-    if (unreported_write) {
+    // After an MCU restart the working-mode handshake asks for the status itself, and must go out first
+    if (unreported_write && this->lp_v3_mode_acked_) {
       // The full status that follows decides again what is known; until then writes wait
       this->lp_session_.reset_status();
       this->command_queue_.insert(this->command_queue_.begin(), TuyaCommand{.cmd = TuyaCommandType(0x08)});
@@ -431,7 +432,8 @@ void TuyaLowPowerUART::finish_low_power_sync_() {
   if (this->init_state_ == TuyaInitState::INIT_DONE)
     return;
   this->init_state_ = TuyaInitState::INIT_DONE;
-  this->mark_initialized_();
+  if (!std::exchange(this->lp_children_set_up_, true))
+    this->mark_initialized_();  // At boot only now, when the reports have told the children their datapoint types
   if (!std::exchange(this->lp_mcu_ready_, true))
     this->mcu_ready_callback_.call();  // Once per boot
   ESP_LOGI(LP_TAG, "MCU status synchronized");
@@ -451,9 +453,13 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
         this->lp_session_.reset_status();
         this->lp_network_status_ = 0xFF;
         this->lp_v3_mode_acked_ = false;  // A restarted version-3 MCU needs the working-mode handshake again
-        this->init_state_ = TuyaInitState::INIT_DATAPOINT;  // Its children are set up again after the resync
+        this->init_state_ = TuyaInitState::INIT_DATAPOINT;  // Its children are set up again before its first report
+        this->lp_children_set_up_ = false;
         this->send_low_power_network_();
-        this->send_empty_command_(static_cast<TuyaCommandType>(0x13));
+        // A quarantined queue does not drain, so repeated restarts must not pile up CMD13
+        if (std::none_of(this->command_queue_.begin(), this->command_queue_.end(),
+                         [](const TuyaCommand &c) { return c.cmd == static_cast<TuyaCommandType>(0x13); }))
+          this->send_empty_command_(static_cast<TuyaCommandType>(0x13));
       }
       return;
     case 0x01: {  // Product info
@@ -527,12 +533,13 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
       this->lp_session_.observe_report(now);
       if (late) {
         this->lp_v3_last_query_ms_ = now;
-      } else if (!this->lp_v3_pushes_ && this->lp_session_.synchronized() && now - this->lp_v3_last_query_ms_ > 3000) {
+      } else if (!this->lp_v3_pushes_ && this->lp_session_.synchronized() && !this->lp_session_.busy() &&
+                 now - this->lp_v3_last_query_ms_ > 3000) {  // A long status series is still a reply
         this->lp_v3_pushes_ = true;
         ESP_LOGI(LP_TAG, "MCU reports changes on its own; status polling stopped");
       }
       // The full status after CMD08 comes as several frames (firmware 1.0.9: three): the session ends it when quiet
-      this->parse_datapoints_(data, len);
+      this->parse_low_power_datapoints_(data, len);
       return;
     }
     case 0x05: {  // Datapoint reports of a version-0 MCU; each datapoint is acknowledged on its own.
@@ -546,7 +553,7 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
       for (size_t offset = 0; offset < len; offset += 4 + encode_uint16(data[offset + 2], data[offset + 3]))
         this->send_low_power_direct_(0x05, {0x00, data[offset]});
       this->lp_session_.observe_report(App.get_loop_component_start_time());
-      this->parse_datapoints_(data, len);
+      this->parse_low_power_datapoints_(data, len);
       return;
     }
     case 0x06:  // Local time query (version 3: CMD1C)
