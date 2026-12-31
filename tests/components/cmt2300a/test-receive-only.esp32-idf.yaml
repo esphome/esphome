@@ -1,0 +1,12 @@
+substitutions:
+  cs_pin: GPIO4
+  fifo_cs_pin: GPIO5
+  irq_pin: GPIO16
+
+spi:
+  clk_pin: GPIO18
+  mosi_pin: GPIO23
+  interface: software
+
+packages:
+  cmt2300a: !include common-receive-only.yaml

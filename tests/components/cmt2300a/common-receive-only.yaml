@@ -1,0 +1,11 @@
+cmt2300a:
+  cs_pin: ${cs_pin}
+  fifo_cs_pin: ${fifo_cs_pin}
+  irq_pin: ${irq_pin}
+  frequency: 433.92MHz
+  payload_length: 12
+  sync_value: [0x2D, 0xD4]
+  on_packet:
+    then:
+      - lambda: |-
+          ESP_LOGD("test", "%u bytes, %.0f dBm", (unsigned) x.size(), rssi);
