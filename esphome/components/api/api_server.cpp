@@ -867,7 +867,7 @@ void APIServer::on_camera_image(const std::shared_ptr<camera::CameraImage> &imag
   }
   // loop() sends it; a camera that runs after the server in a loop pass does not wait for the next one
   if (taken)
-    App.wake_loop_threadsafe();
+    this->camera_high_freq_.start();
 }
 
 // The clients take turns, one chunk each, so every client makes progress in every pass. Sending stops once this
@@ -878,13 +878,14 @@ void APIServer::send_camera_images_() {
     bool sent = false;
     for (auto &c : this->active_clients())
       sent |= c->try_send_camera_image_();
-    if (!sent)
-      return;
-    if (millis() - pass_start >= CAMERA_SEND_BUDGET_MS) {
-      // The other components get their turn, then the next pass goes on at once, not a loop interval later
-      App.wake_loop_threadsafe();
+    if (!sent) {
+      // Sent, or waiting for room in a socket, which the normal loop interval covers
+      this->camera_high_freq_.stop();
       return;
     }
+    // The other components get their turn, then the next pass goes on at once, not a loop interval later
+    if (millis() - pass_start >= CAMERA_SEND_BUDGET_MS)
+      return;
   }
 }
 #endif

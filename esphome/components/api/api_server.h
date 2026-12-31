@@ -487,6 +487,9 @@ class APIServer final : public Component
   // Index assigned by the provisioning manager for reporting this transport's state.
   uint8_t provisioning_source_{0};
 #endif
+#ifdef USE_CAMERA
+  HighFrequencyLoopRequester camera_high_freq_;  // while a client has image data left
+#endif
 
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   void refill_spare_ephemeral_();
