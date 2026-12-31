@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "esphome/components/bme68x_bsec2/bme68x_bsec2.h"
+#include "esphome/components/host/preferences.h"
 
 // The unit test build defines USE_BSEC2 and builds against the library double in __sdk; clang-tidy does not.
 #ifdef USE_BSEC2
@@ -276,6 +277,48 @@ TEST_F(BSEC2PublishTest, FullQueueDropsTheOldestState) {
   EXPECT_EQ(passes.front(), (std::vector<std::string>{"temperature=1"}));
   EXPECT_EQ(passes[size - 1], (std::vector<std::string>{format_state("temperature", size)}));
   EXPECT_TRUE(passes.back().empty());
+}
+
+TEST(BSEC2Subscription, SetupSucceedsWithSampleRateMismatchOverride) {
+  host::setup_preferences();
+  bsec2_double::subscription_status = BSEC_W_SU_SAMPLERATEMISMATCH;
+  TestBSEC2 component;
+  sensor::Sensor temperature, pressure, humidity;
+  component.set_temperature_sensor(&temperature);
+  component.set_pressure_sensor(&pressure);
+  component.set_humidity_sensor(&humidity);
+  component.set_sample_rate(SAMPLE_RATE_ULP);
+  component.set_temperature_sample_rate(SAMPLE_RATE_LP);
+  component.set_pressure_sample_rate(SAMPLE_RATE_LP);
+  component.set_humidity_sample_rate(SAMPLE_RATE_LP);
+  component.setup();
+  EXPECT_FALSE(component.is_failed());
+  EXPECT_EQ(component.get_bsec_status(), BSEC_OK);
+}
+
+TEST(BSEC2Subscription, SetupFailsOnSampleRateMismatchWithoutOverride) {
+  host::setup_preferences();
+  bsec2_double::subscription_status = BSEC_W_SU_SAMPLERATEMISMATCH;
+  TestBSEC2 component;
+  sensor::Sensor temperature;
+  component.set_temperature_sensor(&temperature);
+  component.set_sample_rate(SAMPLE_RATE_ULP);
+  component.setup();
+  EXPECT_TRUE(component.is_failed());
+  EXPECT_EQ(component.get_bsec_status(), BSEC_W_SU_SAMPLERATEMISMATCH);
+}
+
+TEST(BSEC2Subscription, SetupFailsOnOtherSubscriptionErrorWithOverride) {
+  host::setup_preferences();
+  bsec2_double::subscription_status = BSEC_E_SU_SAMPLINTVLINTEGERMULT;
+  TestBSEC2 component;
+  sensor::Sensor temperature;
+  component.set_temperature_sensor(&temperature);
+  component.set_sample_rate(SAMPLE_RATE_ULP);
+  component.set_temperature_sample_rate(SAMPLE_RATE_LP);
+  component.setup();
+  EXPECT_TRUE(component.is_failed());
+  EXPECT_EQ(component.get_bsec_status(), BSEC_E_SU_SAMPLINTVLINTEGERMULT);
 }
 
 TEST(BSEC2Subscription, AcceptsSampleRateMismatchWarningWithOverride) {
