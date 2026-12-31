@@ -186,6 +186,7 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 async def to_code(config: ConfigType) -> None:
     var = await new_listener(config)
+    # MODELS holds only the built-in models; the `custom` model takes the else branch.
     if (model := MODELS.get(config[CONF_MODEL])) is not None:
         await sensor.sub_sensors(config, hub=var).each(*model[1])
     else:

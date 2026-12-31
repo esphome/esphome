@@ -131,6 +131,7 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 
 async def to_code(config: ConfigType) -> None:
+    # MODELS holds only the built-in models; the `custom` model takes the else branch.
     if (model := MODELS.get(config[CONF_MODEL])) is not None:
         _, errors_offset, fields = model
         name = VBUS_MODELS[config[CONF_MODEL]].name
