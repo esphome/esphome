@@ -48,6 +48,7 @@ class CC1101Component final : public Component,
 
   // Tuner settings
   void set_frequency(float value);
+  void set_frequency_offset(float value);
   void set_if_frequency(float value);
   void set_filter_bandwidth(float value);
   void set_channel(uint8_t value);
@@ -161,6 +162,7 @@ class CC1101Component final : public Component,
   uint8_t strobe_(Command cmd);
   void write_registers_();
   void write_(Register reg);
+  void write_tuner_(Register first, Register last);
   void write_(Register reg, uint8_t value);
   void write_(Register reg, const uint8_t *buffer, size_t length);
   void read_(Register reg);

@@ -5,6 +5,7 @@ from collections.abc import Callable
 import pytest
 
 from esphome.components import rtttl
+from esphome.const import CONF_PLATFORM
 from esphome.core import CORE
 
 CALLBACK_DEFINE = "USE_RTTTL_FINISHED_PLAYBACK_CALLBACK"
@@ -32,3 +33,10 @@ def test_callback_is_compiled_only_for_the_trigger(
 def test_another_component_can_request_the_callback() -> None:
     rtttl.request_finished_playback_listener()
     assert CALLBACK_DEFINE in {define.name for define in CORE.defines}
+
+
+def test_rp2040_pwm_is_accepted_without_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rtttl.validate_parent_output_config({CONF_PLATFORM: "rp2040_pwm"})
+    assert not caplog.records

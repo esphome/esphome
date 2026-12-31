@@ -245,7 +245,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 #endif
 
 #ifdef USE_SERIAL_PROXY_TAP
-  /// Attach a traffic observer. At most one, set once at setup time.
+  /// Attach a traffic observer. At most one, set once at setup time: a later call replaces the
+  /// tap. Code generation reserves the proxy's tap with serial_proxy.claim_tap(), which refuses a second one.
   void set_tap(SerialProxyTap *tap) { this->tap_ = tap; }
 
   /// Write bytes originating from the tap rather than from a client. Bypasses the
