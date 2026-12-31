@@ -90,10 +90,7 @@ void INA226Component::dump_config() {
                 INA226_ADC_TIMES[this->adc_time_voltage_ & 0b111], INA226_ADC_TIMES[this->adc_time_current_ & 0b111],
                 INA226_ADC_AVG_SAMPLES[this->adc_avg_samples_ & 0b111]);
 
-  LOG_SENSOR("  ", "Bus Voltage", this->bus_voltage_sensor_);
-  LOG_SENSOR("  ", "Shunt Voltage", this->shunt_voltage_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
+  LOG_SUB_SENSORS(this);
 
 #ifdef USE_INA226_ALERT
   ESP_LOGCONFIG(TAG, "  Alert: mask 0x%04X, limit 0x%04X", this->alert_mask_, this->alert_limit_);
@@ -135,7 +132,8 @@ void INA226Component::update() {
     uint16_t raw_power;
     if (!this->status_comm_check(this->read_byte_16(INA226_REGISTER_POWER, &raw_power)))
       return;
-    float power_mw = int16_t(raw_power) * (this->calibration_lsb_ * 25.0f / 1000.0f);
+    // Unlike current, power is unsigned: bit 15 is a data bit, not a sign bit
+    float power_mw = raw_power * (this->calibration_lsb_ * 25.0f / 1000.0f);
     this->power_sensor_->publish_state(power_mw / 1000.0f);
   }
 

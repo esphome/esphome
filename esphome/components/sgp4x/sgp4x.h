@@ -61,17 +61,12 @@ class SGP4xComponent final : public PollingComponent,
                              public sensirion_common::SensirionI2CDevice {
  public:
   // SGP4xComponent()  {};
-  // Input sensors for humidity and temperature compensation
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(temperature)
-
   void setup() override;
   void update() override;
   void take_sample();
   void dump_config() override;
   void set_store_baseline(bool store_baseline) { store_baseline_ = store_baseline; }
-  SUB_SENSOR(voc)
-  SUB_SENSOR(nox)
+  SUB_SENSORS((voc, "VOC"), (nox, "NOx"), (temperature, "Temperature source"), (humidity, "Humidity source"))
   void set_voc_algorithm_tuning(uint16_t index_offset, uint16_t learning_time_offset_hours,
                                 uint16_t learning_time_gain_hours, uint16_t gating_max_duration_minutes,
                                 uint16_t std_initial, uint16_t gain_factor) {

@@ -3,7 +3,10 @@ from esphome.components.const import CONF_BORDER_ROUTER
 from esphome.components.esp32 import (
     add_idf_component,
     add_idf_sdkconfig_option,
+    is_idf_sdkconfig_option_enabled,
+    set_idf_sdkconfig_default,
     set_idf_task_stack_default,
+    uses_riscv_picolibc,
 )
 from esphome.components.network import (
     INTERFACE_ETHERNET,
@@ -79,13 +82,7 @@ def _consume_mdns_sockets(config: ConfigType) -> ConfigType:
 
 
 def _require_network_interface(config: ConfigType) -> None:
-    """Require a network interface for mDNS on Arduino/LEAmDNS platforms.
-
-    On ESP8266 and RP2040 the C++ implementation needs at least one IP state
-    listener (WiFi on ESP8266; WiFi or Ethernet on RP2040) to arm its polling
-    window. Reject at config time rather than silently producing a component
-    that never initializes.
-    """
+    """Reject an ESP8266 or RP2040 config without a network interface; mDNS would never start."""
     if config.get(CONF_DISABLED) or not (CORE.is_esp8266 or CORE.is_rp2):
         return
     full_config = fv.full_config.get()
@@ -227,6 +224,20 @@ def request_service_enable_disable() -> bool:
     return True
 
 
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _set_task_stack_size() -> None:
+    """Default the mDNS task stack; at FINAL the compiler optimization level is known."""
+    if uses_riscv_picolibc() and is_idf_sdkconfig_option_enabled(
+        "CONFIG_COMPILER_OPTIMIZATION_SIZE"
+    ):
+        # Measured peak 1,776 B, deepest compiled path 1,984 B. Xtensa reaches 2,320 B, RISC-V
+        # without optimization 2,732 B.
+        set_idf_sdkconfig_default("CONFIG_MDNS_TASK_STACK_SIZE", 3072)
+    else:
+        # mdns's Kconfig default
+        set_idf_task_stack_default("CONFIG_MDNS_TASK_STACK_SIZE", 4096)
+
+
 @coroutine_with_priority(CoroPriority.NETWORK_SERVICES)
 async def to_code(config: ConfigType) -> None:
     if config[CONF_DISABLED] is True:
@@ -240,14 +251,14 @@ async def to_code(config: ConfigType) -> None:
         elif CORE.is_rp2:
             cg.add_library("LEAmDNS", None)
 
-        # Subscribe to the network IP state listener(s) so MDNS.update() is only
-        # scheduled during the probe+announce phase. One handler serves both.
-        if CORE.is_esp8266 or CORE.is_rp2:
+        # RP2040 opens the MDNS.update() window from IP state and AP start events; ESP8266 uses the netif callback
+        if CORE.is_rp2:
             if "wifi" in CORE.config:
                 from esphome.components import wifi
 
                 wifi.request_ip_state_listener()
-            if CORE.is_rp2 and "ethernet" in CORE.config:
+                wifi.request_ap_start_listener()
+            if "ethernet" in CORE.config:
                 from esphome.components import ethernet
 
                 ethernet.request_ip_state_listener()
@@ -273,8 +284,7 @@ async def to_code(config: ConfigType) -> None:
         )
         # At least one slot: an OpenThread-only config has no predefined interface
         add_idf_sdkconfig_option("CONFIG_MDNS_MAX_INTERFACES", max(1, len(interfaces)))
-        # mdns's Kconfig default
-        set_idf_task_stack_default("CONFIG_MDNS_TASK_STACK_SIZE", 4096)
+        CORE.add_job(_set_task_stack_size)
 
     cg.add_define("USE_MDNS")
 

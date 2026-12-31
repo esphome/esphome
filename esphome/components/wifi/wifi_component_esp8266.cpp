@@ -15,6 +15,7 @@
 
 extern "C" {
 #include "lwip/err.h"
+#include "lwip/igmp.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
 #include "lwip/apps/sntp.h"
@@ -43,6 +44,31 @@ enum class ESP8266WiFiSTAState : uint8_t {
   ERROR_FAILED,     // Connection failed (auth, timeout, etc.)
 };
 
+#ifdef USE_WIFI_AP
+// The SDK frees the soft-AP netif when the AP is turned off, but the lwIP glue keeps a pointer to it. Drop the
+// multicast groups first, so no IGMP report that mDNS armed is sent through freed memory.
+static void stop_ap_igmp() {
+  for (netif *intf = netif_list; intf != nullptr; intf = intf->next) {
+    if (intf->num == SOFTAP_IF) {
+      igmp_stop(intf);
+      igmp_start(intf);  // keeps the all-systems group, which must stay the first entry
+    }
+  }
+}
+#endif
+
+// The SDK also frees the station netif when the station is off. Keep its groups (lwIP reports them again on
+// reconnect) and cancel only pending reports and leaves.
+static void quiet_sta_igmp() {
+  netif *intf = netif_get_by_index(STATION_IF + 1);  // lwIP indexes are num + 1
+  if (intf == nullptr)
+    return;
+  for (auto *group = netif_igmp_data(intf); group != nullptr; group = group->next) {
+    group->timer = 0;
+    group->last_reporter_flag = 0;
+  }
+}
+
 bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   uint8_t current_mode = wifi_get_opmode();
   bool current_sta = current_mode & 0b01;
@@ -59,11 +85,15 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     // Stop DHCP client when disabling STA
     // See https://github.com/esp8266/Arduino/pull/5703
     wifi_station_dhcpc_stop();
+    quiet_sta_igmp();
   }
   if (target_ap && !current_ap) {
     ESP_LOGV(TAG, "Enabling AP");
   } else if (!target_ap && current_ap) {
     ESP_LOGV(TAG, "Disabling AP");
+#ifdef USE_WIFI_AP
+    stop_ap_igmp();
+#endif
   }
 
   ETS_UART_INTR_DISABLE();
@@ -678,7 +708,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
 
   struct scan_config config{};
   memset(&config, 0, sizeof(config));
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
   config.channel = 0;
   config.show_hidden = 1;
@@ -705,6 +735,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     ESP_LOGV(TAG, "wifi_station_scan failed");
     return false;
   }
+  this->scan_driver_filtered_ = config.ssid != nullptr;
 
   return ret;
 }
