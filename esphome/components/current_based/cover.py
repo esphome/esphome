@@ -105,7 +105,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(
         var.set_stop_action(
-            await automation.build_trigger_target([], config[CONF_STOP_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_STOP_ACTION], stoppable=True
+            )
         )
     )
 
@@ -126,7 +128,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
     cg.add(
         var.set_open_action(
-            await automation.build_trigger_target([], config[CONF_OPEN_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_OPEN_ACTION], stoppable=True
+            )
         )
     )
 
@@ -149,7 +153,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
     cg.add(
         var.set_close_action(
-            await automation.build_trigger_target([], config[CONF_CLOSE_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_CLOSE_ACTION], stoppable=True
+            )
         )
     )
 

@@ -113,6 +113,25 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, RepeatedOpenCommandDoesNotCount) {
   this->expect_early_stop_(3000);
 }
 
+// A stop at standstill runs the stop action, but the cover still counts as opened
+TEST_F(CurrentBasedCoverOpenEndMarginTest, StopAtStandstillKeepsTheEarlyStop) {
+  this->reach_the_end_();
+  this->close_for_(4000);
+  this->expect_early_stop_(3000);
+  const int stops = relays.stops;
+  this->cover_.make_call().set_command_stop().perform();
+  stop_stops = &this->cover_;
+  this->cover_.make_call().set_command_stop().perform();
+  stop_stops = nullptr;
+  EXPECT_EQ(relays.stops, stops + 2);
+  this->open_();
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_FALSE(relays.open);
+  // One more early stop is left
+  this->close_for_(3000);
+  this->expect_early_stop_(3000);
+}
+
 TEST_F(CurrentBasedCoverOpenEndMarginTest, PartialOpeningDoesNotCount) {
   this->reach_the_end_();
   this->close_for_(7000);

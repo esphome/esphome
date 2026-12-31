@@ -31,6 +31,11 @@ CoverTraits CurrentBasedCover::get_traits() {
   return traits;
 }
 void CurrentBasedCover::control(const CoverCall &call) {
+  auto opt_pos = call.get_position();
+  if (opt_pos.has_value() && std::isnan(*opt_pos)) {
+    ESP_LOGW(TAG, "'%s' - Position is not a number, command ignored", LOG_STR_ARG(this->get_log_name()));
+    return;
+  }
   // A command replaces a movement that waits for its start, and allows a rollback again
   this->command_count_++;
   const bool was_waiting = this->cancel_timeout(START_TIMEOUT_ID);
@@ -52,7 +57,6 @@ void CurrentBasedCover::control(const CoverCall &call) {
       }
     }
   }
-  auto opt_pos = call.get_position();
   if (opt_pos.has_value()) {
     auto pos = *opt_pos;
     if (this->is_at_position_(pos)) {
@@ -295,7 +299,10 @@ void CurrentBasedCover::schedule_early_stop_() {
 #endif
 
 void CurrentBasedCover::start_direction_(CoverOperation dir) {
-  if (dir == this->current_operation) {
+  // A stop at standstill still runs the stop action, as a relay may be on. Not while that action runs: with a
+  // cover.stop in it, it would call itself endlessly.
+  const bool standstill = this->current_operation == COVER_OPERATION_IDLE && dir == COVER_OPERATION_IDLE;
+  if (dir == this->current_operation && (!standstill || this->stop_running_)) {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
     this->schedule_early_stop_();  // the target may be new
 #endif
@@ -356,14 +363,22 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     this->opened_ = false;
 #endif
 
-  this->stop_prev_action_();
+  if (!standstill)
+    this->stop_prev_action_();
   // Before the trigger: a command from the action starts a newer movement, which must own the action and timing
   this->prev_command_action_ = action;
   this->start_dir_time_ = this->last_recompute_time_ = millis();
+  const bool stop_running = this->stop_running_;
+  this->stop_running_ = dir == COVER_OPERATION_IDLE;
   {
     CallbackGuard guard(*this);
-    action.trigger();
+    if (standstill) {
+      action.trigger_if_idle();
+    } else {
+      action.trigger();
+    }
   }
+  this->stop_running_ = stop_running;
   // The movement starts when the action is done, unless a command from the action has started another one
   if (this->current_operation == dir) {
     this->start_dir_time_ = this->last_recompute_time_ = millis();
