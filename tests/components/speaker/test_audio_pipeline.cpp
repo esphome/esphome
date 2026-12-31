@@ -4,14 +4,21 @@
 #include <memory>
 #include <string>
 
-// Compile the production pipeline in this translation unit against the FreeRTOS doubles in __sdk.
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
+
+// Compile the production pipeline in this translation unit against the shared FreeRTOS doubles.
 #define USE_ESP32
 #define USE_SPEAKER
-#include "esphome/components/speaker/media_player/audio_pipeline.h"
-
+// Avoid ODR conflicts with other host test translation units that define their own StaticTask or RingBuffer.
+#define StaticTask AudioPipelineTestStaticTask
+#define RingBuffer AudioPipelineTestRingBuffer
 #include "esphome/components/audio/audio_decoder.h"
 #include "esphome/components/audio/audio_reader.h"
 #include "esphome/components/ring_buffer/ring_buffer.h"
+#include "esphome/components/speaker/media_player/audio_pipeline.h"
 
 namespace esphome {
 
@@ -58,6 +65,9 @@ AudioDecoderState AudioDecoder::decode(bool) { return AudioDecoderState::FINISHE
 // NOLINTNEXTLINE(bugprone-suspicious-include): exercise production code with the host FreeRTOS doubles.
 #include "esphome/components/speaker/media_player/audio_pipeline.cpp"
 
+#undef StaticTask
+#undef RingBuffer
+
 namespace esphome::speaker::testing {
 
 namespace {
@@ -80,13 +90,17 @@ class FakeSpeaker : public Speaker {
   int finish_calls{0};
 };
 
+static constexpr EventBits_t STARTED_BITS =
+    EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED;
+static constexpr EventBits_t FINISHED_BITS =
+    EventGroupBits::READER_MESSAGE_FINISHED | EventGroupBits::DECODER_MESSAGE_FINISHED;
+
 void finish_first_playback(AudioPipeline &pipeline) {
   pipeline.start_url("first");
   ASSERT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
   ASSERT_NE(event_group_test::last_created, nullptr);
-  // The first run ends with its tasks waiting for the next command: both finished bits stay set.
-  event_group_test::last_created->bits =
-      EventGroupBits::READER_MESSAGE_FINISHED | EventGroupBits::DECODER_MESSAGE_FINISHED;
+  // The first run ends with both workers parked after acknowledging the request and finishing it.
+  event_group_test::last_created->bits = STARTED_BITS | FINISHED_BITS;
   ASSERT_EQ(pipeline.process_state(), AudioPipelineState::STOPPED);
   // A second pass deletes the old tasks and calls finish() on the speaker.
   ASSERT_EQ(pipeline.process_state(), AudioPipelineState::STOPPED);
@@ -101,7 +115,7 @@ TEST(AudioPipelineTest, StaleFinishedBitsDoNotStopNextUrl) {
 
   pipeline.start_url("second");
   EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
-  // With the tasks not scheduled yet, stale finished bits from the first run must not end the second one.
+  // With the workers not scheduled yet, stale finished bits from the first run must not end the second one.
   EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
   EXPECT_EQ(speaker.finish_calls, 1);
 }
@@ -116,6 +130,37 @@ TEST(AudioPipelineTest, StaleFinishedBitsDoNotStopNextFile) {
   EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
   EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
   EXPECT_EQ(speaker.finish_calls, 1);
+}
+
+TEST(AudioPipelineTest, ReplacingActivePlaybackKeepsFinishedAcknowledgement) {
+  FakeSpeaker speaker;
+  AudioPipeline pipeline(&speaker, 1024, false, "test", 1);
+  pipeline.start_url("first");
+  ASSERT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
+  ASSERT_NE(event_group_test::last_created, nullptr);
+  auto *group = event_group_test::last_created;
+
+  // The reader reached EOF and is parked waiting for the next command while the decoder is still playing.
+  group->bits = EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED |
+                EventGroupBits::READER_MESSAGE_FINISHED;
+
+  pipeline.start_url("second");
+  EXPECT_TRUE(group->bits & EventGroupBits::READER_MESSAGE_FINISHED);
+  EXPECT_TRUE(group->bits & EventGroupBits::PIPELINE_COMMAND_STOP);
+  // The decoder has not acknowledged the stop yet, so the replacement must wait.
+  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
+
+  // The decoder finishes after seeing the stop command.
+  group->bits |= EventGroupBits::DECODER_MESSAGE_FINISHED;
+  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::STOPPED);
+
+  // The next pass starts the pending replacement on the parked workers and clears their old start acknowledgements.
+  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
+  EXPECT_FALSE(group->bits & (EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED));
+  EXPECT_FALSE(group->bits & EventGroupBits::PIPELINE_COMMAND_STOP);
+  EXPECT_TRUE(group->bits & EventGroupBits::READER_COMMAND_INIT_HTTP);
+  // Old completion bits are present, but without start acknowledgements they must not end the new playback.
+  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
 }
 
 }  // namespace esphome::speaker::testing
