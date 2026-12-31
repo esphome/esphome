@@ -3,6 +3,7 @@
 #ifdef USE_ESP8266
 
 #include "espnow_component.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::espnow::platform {
 
