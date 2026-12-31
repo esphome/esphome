@@ -63,6 +63,10 @@ void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_mes
       message->out.color.color_temperature = xy_to_ct(x, y, ct_min, ct_max);
       message->out.result = EZB_ZCL_STATUS_SUCCESS;
     }
+    // workaround for https://github.com/espressif/esp-zigbee-sdk/issues/966
+    ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
+    cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
+    ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);
   }
 }
 #endif
