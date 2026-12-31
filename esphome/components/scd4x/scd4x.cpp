@@ -289,25 +289,31 @@ bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentrati
   if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
     ESP_LOGE(TAG, "Failed to stop measurements");
     this->status_set_warning();
+    return false;
   }
   this->set_timeout(500, [this, current_co2_concentration]() {
+    bool calibrated = false;
     if (this->write_command(SCD4X_CMD_PERFORM_FORCED_CALIBRATION, current_co2_concentration)) {
       ESP_LOGD(TAG, "Setting forced calibration Co2 level %d ppm", current_co2_concentration);
-      // frc takes 400 ms
-      // because this method will be used very rarly
-      // the simple approach with delay is ok
+      // The sensor returns the calibration result after 400 ms.
       delay(400);  // NOLINT
-      if (!this->start_measurement_()) {
-        return false;
+      uint16_t result;
+      if (!this->read_data(result)) {
+        ESP_LOGE(TAG, "Failed to read forced calibration result");
+      } else if (result == 0xFFFF) {
+        ESP_LOGE(TAG, "Forced calibration failed");
       } else {
-        ESP_LOGD(TAG, "Forced calibration complete");
+        calibrated = true;
+        ESP_LOGD(TAG, "Forced calibration complete, correction: %d ppm", static_cast<int>(result) - 0x8000);
       }
-      return true;
     } else {
-      ESP_LOGE(TAG, "Force calibration failed");
-      this->status_set_warning();
-      return false;
+      ESP_LOGE(TAG, "Failed to send forced calibration command");
     }
+    const bool restarted = this->start_measurement_();
+    ESP_LOGI(TAG, "Measurement restart after forced calibration: %s",
+             restarted ? LOG_STR_LITERAL("succeeded") : LOG_STR_LITERAL("failed"));
+    if (!calibrated || !restarted)
+      this->status_set_warning();
   });
   return true;
 }

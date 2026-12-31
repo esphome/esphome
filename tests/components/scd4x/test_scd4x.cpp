@@ -16,6 +16,10 @@ class SCD4XBus final : public i2c::I2CBus {
   uint16_t command{0};
   uint32_t command_ms{0};
   bool early_read{false};
+  uint16_t calibration_result{500};
+  bool corrupt_calibration_crc{false};
+  bool fail_restart{false};
+  uint32_t calibration_read_ms{0};
   std::vector<uint16_t> commands;
   std::vector<uint32_t> command_times;
 
@@ -32,15 +36,23 @@ class SCD4XBus final : public i2c::I2CBus {
       this->command_ms = millis();
       this->commands.push_back(this->command);
       this->command_times.push_back(this->command_ms);
+      if (this->fail_restart && this->command == 0x21b1)
+        return i2c::ERROR_NOT_ACKNOWLEDGED;
       return i2c::ERROR_OK;
     }
     if (millis() - this->command_ms < 1)
       this->early_read = true;
     for (size_t i = 0; i < out_size; i += 3) {
       uint16_t word = this->command == 0xe4b8 ? this->ready_status : 500;
+      if (this->command == 0x362f) {
+        this->calibration_read_ms = millis();
+        word = this->calibration_result;
+      }
       out[i] = word >> 8;
       out[i + 1] = word;
       out[i + 2] = crc8(out + i, 2, 0xFF, 0x31, true);
+      if (this->command == 0x362f && this->corrupt_calibration_crc)
+        out[i + 2] ^= 1;
     }
     return i2c::ERROR_OK;
   }
@@ -61,6 +73,7 @@ class SCD4XTest : public ::testing::Test {
     this->advance_(1001);
     this->advance_(501);
     this->bus_.commands.clear();
+    this->bus_.command_times.clear();
   }
 
   void advance_(uint32_t ms) {
@@ -108,6 +121,41 @@ TEST(SCD4XStartupTest, WaitsBetweenSettingsAndStart) {
       component.mark_failed();
     }
   }
+}
+
+TEST_F(SCD4XTest, ReadsForcedCalibrationResultBeforeRestarting) {
+  ASSERT_TRUE(this->component_.perform_forced_calibration(500));
+  this->advance_(501);
+  ASSERT_EQ(this->bus_.commands, (std::vector<uint16_t>{0x3f86, 0x362f, 0x21b1}));
+  ASSERT_NE(this->bus_.calibration_read_ms, 0u);
+  EXPECT_GE(this->bus_.calibration_read_ms - this->bus_.command_times[1], 400u);
+  EXPECT_LE(this->bus_.calibration_read_ms, this->bus_.command_times[2]);
+  EXPECT_FALSE(this->component_.status_has_warning());
+}
+
+TEST_F(SCD4XTest, ReportsFailedForcedCalibrationAfterRestart) {
+  this->bus_.calibration_result = 0xFFFF;
+  ASSERT_TRUE(this->component_.perform_forced_calibration(500));
+  this->advance_(501);
+  EXPECT_EQ(this->bus_.last_command(), 0x21b1);
+  EXPECT_TRUE(this->component_.status_has_warning());
+}
+
+TEST_F(SCD4XTest, ReportsInvalidForcedCalibrationCRCAfterRestart) {
+  this->bus_.corrupt_calibration_crc = true;
+  ASSERT_TRUE(this->component_.perform_forced_calibration(500));
+  this->advance_(501);
+  EXPECT_EQ(this->bus_.last_command(), 0x21b1);
+  EXPECT_TRUE(this->component_.status_has_warning());
+}
+
+TEST_F(SCD4XTest, ReportsRestartFailureAfterValidForcedCalibration) {
+  this->bus_.fail_restart = true;
+  ASSERT_TRUE(this->component_.perform_forced_calibration(500));
+  this->advance_(501);
+  EXPECT_NE(this->bus_.calibration_read_ms, 0u);
+  EXPECT_EQ(this->bus_.last_command(), 0x21b1);
+  EXPECT_TRUE(this->component_.status_has_warning());
 }
 
 TEST_F(SCD4XTest, RejectsStatusWithOnlyUpperBitsSet) {
