@@ -79,7 +79,7 @@ class NetworkData:
     require_ipv6: set[str] = field(default_factory=set)
     request_ipv4_off: set[str] = field(default_factory=set)
     receive_buffer_limit: int | None = None
-    # (frames in internal RAM, frames in PSRAM), set when the global window is too large
+    # Window of the interface's own connections, set when the global window is too large
     interface_tcp_window_limit: int | None = None
 
 
@@ -326,8 +326,9 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
 
     Call during validation from an interface that drops the frames its ``size`` byte buffer
     cannot hold, such as an SPI Ethernet chip. The window is capped to the full segments that
-    fit in half the smallest buffer, and never below ESP-IDF's stock 4 segments. Ethernet-only builds get it as the global window; next to
-    wifi the interface limits only its own connections (``interface_tcp_window_limit()``).
+    fit in half the smallest buffer, and never below ESP-IDF's stock 4 segments. Ethernet-only
+    builds get it as the global window; next to wifi the interface limits only its own
+    connections (``interface_tcp_window_limit()``).
     """
     data = _get_data()
     if data.receive_buffer_limit is None or size < data.receive_buffer_limit:
@@ -727,8 +728,8 @@ async def to_code(config: ConfigType) -> None:
         # Next to wifi the cap slowed Wi-Fi far more than it helped the chip. Without guaranteed
         # PSRAM lwip keeps only 4 segments behind a lost one, so a larger window is sent twice.
         if (cap := _cap_tcp_window(tcp_window)) < tcp_window:
-            # The same with guaranteed PSRAM: a window of the whole chip buffer stalled a stream
-            # beside a download for 38 s and more
+            # The same with guaranteed PSRAM: a window of the whole chip buffer starved a stream
+            # beside a download for many seconds
             _get_data().interface_tcp_window_limit = cap
     elif (
         CORE.is_esp32 and enable_high_perf is not False and has_high_performance_wifi()
