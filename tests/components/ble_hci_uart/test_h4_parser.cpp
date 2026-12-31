@@ -1,0 +1,43 @@
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "esphome/components/ble_hci_uart/h4_parser.h"
+
+namespace esphome::ble_hci_uart::testing {
+
+static std::vector<size_t> feed(H4Parser &parser, const std::vector<uint8_t> &bytes) {
+  std::vector<size_t> packets;
+  for (uint8_t byte : bytes) {
+    if (size_t len = parser.feed(byte))
+      packets.push_back(len);
+  }
+  return packets;
+}
+
+TEST(H4Parser, EventAndAcl) {
+  H4Parser parser;
+  EXPECT_EQ(feed(parser, {0x04, 0x0E, 0x01, 0xAA, 0x02, 0x40, 0x00, 0x02, 0x00, 0xBB, 0xCC}),
+            (std::vector<size_t>{4, 7}));
+  EXPECT_FALSE(parser.partial());
+}
+
+TEST(H4Parser, EmptyEvent) {
+  H4Parser parser;
+  EXPECT_EQ(feed(parser, {0x04, 0x10, 0x00}), (std::vector<size_t>{3}));
+}
+
+TEST(H4Parser, SkipsNoiseAndOversizedPackets) {
+  H4Parser parser;
+  EXPECT_EQ(feed(parser, {0x00, 0xFF, 0x02, 0x00, 0x00, 0xFF, 0xFF, 0x04, 0x10, 0x00}), (std::vector<size_t>{3}));
+}
+
+TEST(H4Parser, ResetDropsPartialPacket) {
+  H4Parser parser;
+  feed(parser, {0x04, 0x0E, 0x05, 0x01});
+  EXPECT_TRUE(parser.partial());
+  parser.reset();
+  EXPECT_EQ(feed(parser, {0x04, 0x10, 0x00}), (std::vector<size_t>{3}));
+}
+
+}  // namespace esphome::ble_hci_uart::testing

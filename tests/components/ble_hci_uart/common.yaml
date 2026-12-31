@@ -1,0 +1,15 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+api:
+
+esp32_ble:
+
+esp32_ble_tracker:
+
+bluetooth_proxy:
+
+ble_hci_uart:
+  rts_pin: ${rts_pin}
+  cts_pin: ${cts_pin}

@@ -1,0 +1,8 @@
+substitutions:
+  rts_pin: GPIO6
+  cts_pin: GPIO7
+
+packages:
+  uart: !include ../../test_build_components/common/uart/esp32-c3-idf.yaml
+
+<<: !include common.yaml

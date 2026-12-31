@@ -14,6 +14,8 @@
 #include "esphome/components/watchdog/watchdog.h"
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
 #include <esp_bt.h>
+#elif defined(USE_BLE_HCI_UART)
+#include "esphome/components/ble_hci_uart/hci_uart.h"
 #else
 #include <cinttypes>
 extern "C" {
@@ -374,6 +376,11 @@ bool ESP32BLE::ble_setup_() {
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
   patch_terminate_until_acked();
 #endif
+#elif defined(USE_BLE_HCI_UART)
+  if (!ble_hci_uart::HCIUART::get_instance()->attach()) {
+    ESP_LOGE(TAG, "HCI UART controller failed; BLE disabled");
+    return false;
+  }
 #else
   if (esp_hosted_connect_to_slave() != ESP_OK) {  // NOLINT
     ESP_LOGE(TAG, "Co-processor transport failed; BLE disabled");
@@ -552,6 +559,8 @@ bool ESP32BLE::ble_dismantle_() {
       return false;
     }
   }
+#elif defined(USE_BLE_HCI_UART)
+  ble_hci_uart::HCIUART::get_instance()->detach();
 #else
   if (esp_hosted_bt_host_stack_teardown() != ESP_OK) {
     ESP_LOGE(TAG, "esp_hosted_bt_host_stack_teardown failed");
