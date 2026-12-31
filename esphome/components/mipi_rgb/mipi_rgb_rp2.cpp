@@ -5,7 +5,6 @@
 #ifdef USE_MIPI_RGB_LVGL_PALETTE
 #include "lvgl_palette.h"
 #endif
-#include "pio/rgb_scanout.pio.h"
 #include <hardware/clocks.h>
 #include <hardware/dma.h>
 #include <algorithm>
@@ -20,34 +19,39 @@ constexpr uint32_t MAX_WAIT_US = 26000;  // Just over one 40.6 Hz Presto frame.
 constexpr uint TIMING_BITS = 13;
 constexpr uint TIMING_WORDS = (1u << TIMING_BITS) / sizeof(uint32_t);
 
-// PIO1 flag 4 synchronises each line and flag 1 records the first completed frame.
-// Only the CPU touches PSRAM. DMA reads SRAM continuously, even during flash writes.
-alignas(4) uint8_t scan_buffer[WIDTH * HEIGHT];
-alignas(1u << TIMING_BITS) uint32_t timings[TIMING_WORDS];
-alignas(1024) uint32_t palette[256];
-const uint8_t *rows[HEIGHT + 1];  // A null address stops the chain in vertical blanking.
-const uint8_t **row_start = rows;
 #ifdef USE_MIPI_RGB_BAYER
 constexpr bool DITHER = true;
 #else
 constexpr bool DITHER = false;
 #endif
 
-inline uint8_t indexed_colour(uint32_t key, int x, int y) {
-#ifndef USE_MIPI_RGB_LVGL_PALETTE
-  return fixed::index<DITHER>(key, x, y);
-#else
-  static adaptive::IndexCache<DITHER> cache;
-  return cache.index(palette, key, x, y);
-#endif
-}
+}  // namespace
 
 // Keep all claims together so a partial setup and a missing first frame
 // can use the same cleanup without resetting unrelated PIO or DMA users.
-class Scanout final {
+class MipiRgb::Scanout final {
  public:
+  PioProgram sync{}, colour{}, index{};
+  // PIO1 flag 4 synchronises each line and flag 1 records the first completed frame.
+  // Only the CPU touches PSRAM. DMA reads SRAM continuously, even during flash writes.
+  alignas(4) inline static uint8_t scan_buffer[WIDTH * HEIGHT];
+  alignas(1u << TIMING_BITS) inline static uint32_t timings[TIMING_WORDS];
+  alignas(1024) inline static uint32_t palette[256];
+  inline static const uint8_t *rows[HEIGHT + 1];  // A null address stops the chain in vertical blanking.
+
+  static uint8_t indexed_colour(uint32_t key, int x, int y) {
+#ifndef USE_MIPI_RGB_LVGL_PALETTE
+    return fixed::index<DITHER>(key, x, y);
+#else
+    static adaptive::IndexCache<DITHER> cache;
+    return cache.index(palette, key, x, y);
+#endif
+  }
   bool is_running() const { return this->running_; }
-  uintptr_t row_cursor() const { return dma_hw->ch[this->row_dma_].read_addr; }
+  int current_row() const {
+    const uintptr_t cursor = dma_hw->ch[this->row_dma_].read_addr;
+    return static_cast<int>((cursor - reinterpret_cast<uintptr_t>(rows)) / sizeof(rows[0])) - 1;
+  }
 
   bool initialise(uint data_pin, uint sync_pin, uint de_pin, uint clock_pin, float divider) {
     if (pio_get_gpio_base(pio1) != 0)
@@ -67,13 +71,13 @@ class Scanout final {
         this->colour_dma_ < 0)
       return false;
 
-    this->sync_offset_ = pio_add_program(pio1, &rgb_sync_program);
-    this->pixel_offset_ = pio_add_program(pio1, &rgb_colour_program);
-    this->index_offset_ = pio_add_program(pio1, &rgb_index_program);
+    this->sync_offset_ = pio_add_program(pio1, this->sync.program);
+    this->pixel_offset_ = pio_add_program(pio1, this->colour.program);
+    this->index_offset_ = pio_add_program(pio1, this->index.program);
     if (this->sync_offset_ < 0 || this->pixel_offset_ < 0 || this->index_offset_ < 0)
       return false;
 
-    auto pixel_config = rgb_colour_program_get_default_config(this->pixel_offset_);
+    auto pixel_config = this->colour.get_default_config(this->pixel_offset_);
     sm_config_set_out_pins(&pixel_config, data_pin, 16);
     sm_config_set_sideset_pins(&pixel_config, de_pin);
     sm_config_set_fifo_join(&pixel_config, PIO_FIFO_JOIN_TX);
@@ -83,7 +87,7 @@ class Scanout final {
     if (pio_sm_init(pio1, this->pixel_sm_, this->pixel_offset_, &pixel_config) != PICO_OK)
       return false;
 
-    auto sync_config = rgb_sync_program_get_default_config(this->sync_offset_);
+    auto sync_config = this->sync.get_default_config(this->sync_offset_);
     sm_config_set_out_pins(&sync_config, sync_pin, 2);
     sm_config_set_sideset_pins(&sync_config, clock_pin);
     sm_config_set_fifo_join(&sync_config, PIO_FIFO_JOIN_TX);
@@ -92,7 +96,7 @@ class Scanout final {
     if (pio_sm_init(pio1, this->sync_sm_, this->sync_offset_, &sync_config) != PICO_OK)
       return false;
 
-    auto index_config = rgb_index_program_get_default_config(this->index_offset_);
+    auto index_config = this->index.get_default_config(this->index_offset_);
     sm_config_set_out_shift(&index_config, true, true, 32);
     sm_config_set_in_shift(&index_config, false, true, 10);
     if (pio_sm_init(pio1, this->index_sm_, this->index_offset_, &index_config) != PICO_OK)
@@ -126,11 +130,11 @@ class Scanout final {
       pio_interrupt_clear(pio1, 1);
     }
     if (this->index_offset_ >= 0)
-      pio_remove_program(pio1, &rgb_index_program, this->index_offset_);
+      pio_remove_program(pio1, this->index.program, this->index_offset_);
     if (this->pixel_offset_ >= 0)
-      pio_remove_program(pio1, &rgb_colour_program, this->pixel_offset_);
+      pio_remove_program(pio1, this->colour.program, this->pixel_offset_);
     if (this->sync_offset_ >= 0)
-      pio_remove_program(pio1, &rgb_sync_program, this->sync_offset_);
+      pio_remove_program(pio1, this->sync.program, this->sync_offset_);
     for (int channel : channels) {
       if (channel >= 0)
         dma_channel_unclaim(channel);
@@ -169,8 +173,8 @@ class Scanout final {
     auto restart = dma_channel_get_default_config(this->restart_dma_);
     channel_config_set_read_increment(&restart, false);
     channel_config_set_chain_to(&restart, this->timing_dma_);
-    dma_channel_configure(this->restart_dma_, &restart, &dma_hw->ch[this->row_dma_].al3_read_addr_trig, &row_start, 1,
-                          true);
+    dma_channel_configure(this->restart_dma_, &restart, &dma_hw->ch[this->row_dma_].al3_read_addr_trig,
+                          &this->row_start_, 1, true);
     pio_enable_sm_mask_in_sync(pio1, (1u << this->sync_sm_) | (1u << this->pixel_sm_));
     this->running_ = true;
   }
@@ -194,6 +198,7 @@ class Scanout final {
                           &pio1->rxf[this->index_sm_], 1, true);
     pio_sm_set_enabled(pio1, this->index_sm_, true);
   }
+  const uint8_t **row_start_{rows};
   bool running_{false};
   int sync_sm_{-1}, pixel_sm_{-1};
   int timing_dma_{-1}, restart_dma_{-1}, row_dma_{-1}, pixel_dma_{-1};
@@ -201,8 +206,13 @@ class Scanout final {
   int index_sm_{-1}, index_offset_{-1}, address_dma_{-1}, colour_dma_{-1};
 };
 
-Scanout scanout;
-}  // namespace
+MipiRgb::Scanout MipiRgb::scanout;
+
+void MipiRgb::set_pio_programs(PioProgram sync, PioProgram colour, PioProgram index) {
+  scanout.sync = sync;
+  scanout.colour = colour;
+  scanout.index = index;
+}
 
 void MipiRgb::dirty_rows_(int top, int end) {
   if (this->dirty_end_ == 0)
@@ -222,7 +232,7 @@ void MipiRgb::flush_dirty_() {
     const uint line_clocks = WIDTH + this->hsync_front_porch_ + this->hsync_pulse_width_ + this->hsync_back_porch_;
     const uint line_us = line_clocks * 1000000ULL / this->pclk_frequency_;
     const int margin = ((this->dirty_end_ - this->dirty_top_) * 35 + 500 + line_us - 1) / line_us;
-    const int row = static_cast<int>((scanout.row_cursor() - reinterpret_cast<uintptr_t>(rows)) / sizeof(rows[0])) - 1;
+    const int row = scanout.current_row();
     // Allow three rows for DMA prefetch. At the end of the row list we are in blanking.
     const bool safe = row == HEIGHT || (row >= 0 && row + margin < this->dirty_top_) ||
                       (row >= this->dirty_end_ + 3 && HEIGHT - row + this->dirty_top_ > margin);
@@ -239,7 +249,7 @@ void MipiRgb::flush_dirty_() {
     this->deferred_at_ = 0;
   }
   const int offset = this->dirty_top_ * WIDTH;
-  memcpy(scan_buffer + offset, this->staging_ + offset, (this->dirty_end_ - this->dirty_top_) * WIDTH);
+  memcpy(Scanout::scan_buffer + offset, this->staging_ + offset, (this->dirty_end_ - this->dirty_top_) * WIDTH);
   this->dirty_top_ = HEIGHT;
   this->dirty_end_ = 0;
   this->disable_loop();
@@ -251,7 +261,7 @@ void MipiRgb::draw_pixel_at(int x, int y, Color color) {
   this->rotate_(x, y);
   if (unsigned(x) >= WIDTH || unsigned(y) >= HEIGHT)
     return;
-  this->staging_[y * WIDTH + x] = indexed_colour(display::ColorUtil::color_to_565(color), x, y);
+  this->staging_[y * WIDTH + x] = Scanout::indexed_colour(display::ColorUtil::color_to_565(color), x, y);
   this->dirty_rows_(y, y + 1);
 }
 
@@ -268,7 +278,7 @@ void MipiRgb::fill(Color color) {
   for (int y = 0; y < period; y++) {
     uint8_t line[WIDTH];
     for (int x = 0; x < WIDTH; x++)
-      line[x] = indexed_colour(key, x, y);
+      line[x] = Scanout::indexed_colour(key, x, y);
     for (int row = y; row < HEIGHT; row += period)
       memcpy(this->staging_ + row * WIDTH, line, WIDTH);
   }
@@ -295,7 +305,7 @@ void MipiRgb::draw_pixels_internal(int x, int y, int w, int h, const uint8_t *pt
     for (int col = x; col < x + w; col++, src += 2) {
       const uint32_t key = (uint32_t(src[0]) << 8) | src[1];
       auto &last = previous[col % period];
-      line[col] = key == last ? line[col - period] : indexed_colour(key, col, row);
+      line[col] = key == last ? line[col - period] : Scanout::indexed_colour(key, col, row);
       last = key;
     }
     memcpy(this->staging_ + row * WIDTH + x, line + x, w);
@@ -304,6 +314,17 @@ void MipiRgb::draw_pixels_internal(int x, int y, int w, int h, const uint8_t *pt
 }
 
 void MipiRgb::common_setup_() {
+#ifdef RP2350_PSRAM_CS
+  this->staging_ = static_cast<uint8_t *>(pmalloc(sizeof(Scanout::scan_buffer)));
+#else
+  this->mark_failed(LOG_STR("RP2350 board lacks PSRAM support"));
+  return;
+#endif
+  if (this->staging_ == nullptr) {
+    this->mark_failed(LOG_STR("Cannot allocate 225 KiB PSRAM for indexed display"));
+    return;
+  }
+
   const uint first_line = this->vsync_pulse_width_ + this->vsync_back_porch_;
   const uint frame_lines = first_line + HEIGHT + this->vsync_front_porch_;
   // The shared pin table stores the high byte first, least significant bit first.
@@ -314,16 +335,6 @@ void MipiRgb::common_setup_() {
   // Sync takes two instructions per pixel, colour output takes four.
   // Quantise the two dividers together to keep them in lockstep.
   const uint ticks = (uint64_t(clock_get_hz(clk_sys)) * 64 + this->pclk_frequency_ / 2) / this->pclk_frequency_;
-#ifdef RP2350_PSRAM_CS
-  this->staging_ = static_cast<uint8_t *>(pmalloc(sizeof(scan_buffer)));
-#else
-  this->mark_failed(LOG_STR("RP2350 board lacks PSRAM support"));
-  return;
-#endif
-  if (this->staging_ == nullptr) {
-    this->mark_failed(LOG_STR("Cannot allocate 225 KiB PSRAM for indexed display"));
-    return;
-  }
   if (ticks < 256 || !scanout.initialise(data_pin, sync_pin, de_pin, clock_pin, ticks / 128.0f)) {
     scanout.release();
     free(this->staging_);  // NOLINT(cppcoreguidelines-no-malloc): Arduino-Pico pmalloc uses free.
@@ -333,17 +344,17 @@ void MipiRgb::common_setup_() {
   }
   for (uint i = 0; i < 256; i++) {
 #ifdef USE_MIPI_RGB_LVGL_PALETTE
-    palette[i] = uint32_t(this->palette_[i]) << 16;
+    Scanout::palette[i] = uint32_t(this->palette_[i]) << 16;
 #else
-    palette[i] = uint32_t(fixed::colour(i)) << 16;
+    Scanout::palette[i] = uint32_t(fixed::colour(i)) << 16;
 #endif
   }
   for (int y = 0; y < HEIGHT; y++)
-    rows[y] = scan_buffer + y * WIDTH;
+    Scanout::rows[y] = Scanout::scan_buffer + y * WIDTH;
   // DMA wraps the timing table on an 8 KiB boundary. Split pixel
   // intervals to fill the ring without changing any line length.
   const uint split_lines = TIMING_WORDS - 4 * frame_lines;
-  auto *out = timings;
+  auto *out = Scanout::timings;
   for (uint y = 0; y < frame_lines; y++) {
     const uint32_t vsync = uint32_t(y >= this->vsync_pulse_width_) << 31;
     auto phase = [&](bool hsync, uint clocks, uint instruction = pio_encode_nop()) {

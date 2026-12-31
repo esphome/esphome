@@ -11,6 +11,9 @@
 #ifdef USE_ESP32
 #include <esp_lcd_panel_rgb.h>
 #endif
+#ifdef USE_RP2
+#include <hardware/pio.h>
+#endif
 #ifdef USE_SPI
 #include "esphome/components/spi/spi.h"
 #endif
@@ -39,6 +42,11 @@ class MipiRgb : public display::Display {
   }
 #endif
 #ifdef USE_RP2
+  struct PioProgram {
+    const pio_program_t *program;
+    pio_sm_config (*get_default_config)(uint);
+  };
+  void set_pio_programs(PioProgram sync, PioProgram colour, PioProgram index);
   void loop() override { this->flush_dirty_(); }
   void on_shutdown() override;
 #ifdef USE_MIPI_RGB_LVGL_PALETTE
@@ -130,6 +138,8 @@ class MipiRgb : public display::Display {
   esp_lcd_panel_handle_t handle_{};
   uint16_t *fb_{nullptr};
 #elif defined(USE_RP2)
+  class Scanout;
+  static Scanout scanout;
   uint8_t *staging_{nullptr};
   int dirty_top_{480};
   int dirty_end_{0};

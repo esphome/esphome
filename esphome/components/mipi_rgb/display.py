@@ -318,6 +318,12 @@ async def to_code(config: ConfigType) -> None:
         from .pio import PIO_SOURCE
 
         rp2.add_pio_file(__name__, "rgb_scanout", PIO_SOURCE)
+        # Generated PIO symbols are available in main.cpp only.
+        programs = [
+            cg.RawExpression(f"{{&{name}_program, {name}_program_get_default_config}}")
+            for name in ("rgb_sync", "rgb_colour", "rgb_index")
+        ]
+        cg.add(var.set_pio_programs(*programs))
         if config.get(CONF_DITHER) == "BAYER":
             cg.add_define("USE_MIPI_RGB_BAYER")
         if config.get(CONF_PALETTE) == "LVGL":
