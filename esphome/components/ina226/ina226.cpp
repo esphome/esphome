@@ -135,7 +135,8 @@ void INA226Component::update() {
     uint16_t raw_power;
     if (!this->status_comm_check(this->read_byte_16(INA226_REGISTER_POWER, &raw_power)))
       return;
-    float power_mw = int16_t(raw_power) * (this->calibration_lsb_ * 25.0f / 1000.0f);
+    // Unlike current, power is unsigned: bit 15 is a data bit, not a sign bit
+    float power_mw = raw_power * (this->calibration_lsb_ * 25.0f / 1000.0f);
     this->power_sensor_->publish_state(power_mw / 1000.0f);
   }
 

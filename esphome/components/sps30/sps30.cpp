@@ -45,8 +45,10 @@ void SPS30Component::setup() {
 
     bool result;
     if (this->fan_interval_.has_value()) {
-      // override default value
-      result = this->write_command(SPS30_CMD_SET_AUTOMATIC_CLEANING_INTERVAL_SECONDS, this->fan_interval_.value());
+      // override the default: a 32-bit value in seconds, sent as two words
+      const uint32_t interval = this->fan_interval_.value();
+      const uint16_t data[2] = {static_cast<uint16_t>(interval >> 16), static_cast<uint16_t>(interval)};
+      result = this->write_command(SPS30_CMD_SET_AUTOMATIC_CLEANING_INTERVAL_SECONDS, data, 2);
     } else {
       result = this->write_command(SPS30_CMD_SET_AUTOMATIC_CLEANING_INTERVAL_SECONDS);
     }
