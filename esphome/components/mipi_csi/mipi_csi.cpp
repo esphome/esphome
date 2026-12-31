@@ -70,6 +70,7 @@ void MipiCsiCamera::setup() {
     this->fail_(LOG_STR("Failed to start capture task"));
     return;
   }
+  this->setup_idle_requests_();
 }
 
 bool MipiCsiCamera::start_external_clock_() {
@@ -462,29 +463,17 @@ void MipiCsiCamera::loop() {
       if (length == 0) {
         // Encoding failed. Hand the one-shot requests back so the clients waiting for a still image
         // are served by the next frame instead of waiting forever. Streams ask again on their own.
-        this->single_requesters_ |= static_cast<uint8_t>(this->pending_requesters_ & ~this->stream_requesters_.load());
-        this->pending_requesters_ = 0;
+        this->cancel_request_();
         return;
       }
-      this->reusable_image_->set_frame(this->encoder_.get_output_buffer(), length, this->pending_requesters_);
+      this->reusable_image_->set_frame(this->encoder_.get_output_buffer(), length, this->complete_request_());
       this->current_image_ = this->reusable_image_;
-      this->pending_requesters_ = 0;
-      for (uint8_t i = 0; i < this->listener_count_; i++) {
-        auto *listener = this->listeners_[i];
-        listener->on_camera_image(this->current_image_);
-      }
+      this->publish_image_(this->current_image_);
 #ifdef USE_MIPI_CSI_IMAGE_CALLBACK
       this->image_callback_.call(CameraImageData{this->current_image_->get_data_buffer(), length});
 #endif
       return;
     }
-  }
-
-  // Ask Home Assistant's still image to refresh every so often even when nobody is watching.
-  if (!this->has_requested_image_() && this->idle_update_interval_ != 0 &&
-      now - this->last_idle_request_ >= this->idle_update_interval_) {
-    this->last_idle_request_ = now;
-    this->request_image(camera::IDLE);
   }
 
   // Ask the capture task for the next frame. Not while an image is still in flight, because both
@@ -495,64 +484,10 @@ void MipiCsiCamera::loop() {
   if (now - this->last_request_ < 1000U / this->framerate_)
     return;
 
-  this->pending_requesters_ = this->single_requesters_.exchange(0) | this->stream_requesters_.load();
+  this->take_requests_();
   this->last_request_ = now;
   this->frame_wanted_.store(true);
 }
-
-/* ---------------- MipiCsiCamera: requests ---------------- */
-
-// Called from the web server's task too: wake the loop so a long loop interval does not delay the frame
-void MipiCsiCamera::request_image(camera::CameraRequester requester) {
-  this->single_requesters_ |= (1U << requester);
-  App.wake_loop_threadsafe();
-}
-
-void MipiCsiCamera::start_stream(camera::CameraRequester requester) {
-  this->defer([this]() {
-    for (uint8_t i = 0; i < this->listener_count_; i++) {
-      auto *listener = this->listeners_[i];
-      listener->on_stream_start();
-    }
-#ifdef USE_MIPI_CSI_STREAM_CALLBACK
-    this->stream_callback_.call(true);
-#endif
-  });
-  this->stream_requesters_ |= (1U << requester);
-  App.wake_loop_threadsafe();
-}
-
-void MipiCsiCamera::stop_stream(camera::CameraRequester requester) {
-  this->defer([this]() {
-    for (uint8_t i = 0; i < this->listener_count_; i++) {
-      auto *listener = this->listeners_[i];
-      listener->on_stream_stop();
-    }
-#ifdef USE_MIPI_CSI_STREAM_CALLBACK
-    this->stream_callback_.call(false);
-#endif
-  });
-  this->stream_requesters_ &= ~(1U << requester);
-}
-
-/* ---------------- MipiCsiImageReader ---------------- */
-
-void MipiCsiImageReader::set_image(std::shared_ptr<camera::CameraImage> image) {
-  this->image_ = std::move(image);
-  this->offset_ = 0;
-}
-
-size_t MipiCsiImageReader::available() const {
-  if (!this->image_)
-    return 0;
-  return this->image_->get_data_length() - this->offset_;
-}
-
-uint8_t *MipiCsiImageReader::peek_data_buffer() { return this->image_->get_data_buffer() + this->offset_; }
-
-void MipiCsiImageReader::consume_data(size_t consumed) { this->offset_ += consumed; }
-
-void MipiCsiImageReader::return_image() { this->image_.reset(); }
 
 }  // namespace esphome::mipi_csi
 

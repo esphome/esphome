@@ -1,0 +1,3 @@
+packages:
+  uart: !include ../../test_build_components/common/uart/ln882x-ard.yaml
+  common: !include common.yaml

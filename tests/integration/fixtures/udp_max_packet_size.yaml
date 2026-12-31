@@ -1,0 +1,30 @@
+esphome:
+  name: udp-max-packet-size
+
+host:
+
+api:
+
+logger:
+  level: DEBUG
+
+udp:
+  - id: large_udp
+    max_packet_size: 1000
+    port:
+      listen_port: UDP_LARGE_PORT_PLACEHOLDER
+      broadcast_port: UDP_LARGE_PORT_PLACEHOLDER
+    addresses: ["127.0.0.1"]
+    on_receive:
+      - logger.log:
+          format: "Large received: %zu bytes"
+          args: [data.size()]
+  - id: default_udp
+    port:
+      listen_port: UDP_DEFAULT_PORT_PLACEHOLDER
+      broadcast_port: UDP_DEFAULT_PORT_PLACEHOLDER
+    addresses: ["127.0.0.1"]
+    on_receive:
+      - logger.log:
+          format: "Default received: %zu bytes"
+          args: [data.size()]
