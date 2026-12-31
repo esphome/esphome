@@ -1121,6 +1121,23 @@ TEST_F(TwoCoversTest, OneThatIgnoresAStopDoesNotHoldUpTheOther) {
   EXPECT_NE(this->shutter_.direction, 0);
 }
 
+// Then the hub asks the gone one for the counter before each stop, which takes the place of the stop
+TEST_F(TwoCoversTest, StopsAllTheTimeDoNotHoldUpTheOtherShutterOnceTheirsIsGone) {
+  this->pair_both_();
+  this->shutter_.paired = false;
+  for (int i = 0; i < 5000; i++) {
+    this->stop_();
+    this->run_(1);
+  }
+  this->shutter_2_.received.clear();
+  this->cover_2_->make_call().set_position(0).perform();
+  for (int i = 0; i < 10000; i++) {
+    this->stop_();
+    this->run_(1);
+  }
+  EXPECT_EQ(this->shutter_2_.received.size(), 1u);
+}
+
 // The hub asks for the counter first
 TEST_F(TwoCoversTest, AStopGoesFirstAlsoToAShutterThatWasGone) {
   this->pair_both_();

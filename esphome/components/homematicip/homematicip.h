@@ -350,7 +350,6 @@ class HomematicIP final : public Component {
     uint8_t others{0};  // What else was requested before it. Dropped if the device does not reply.
     Step step{Step::STEP_SEND};
     uint8_t sends{0};
-    bool is_stop{false};  // Or what the device needs before it
   };
 
   struct Pairing {
@@ -425,6 +424,7 @@ class HomematicIP final : public Component {
   RateLimiter<10000> save_retry_;
   uint8_t next_device_{0};
   bool clock_used_{false};
+  bool stop_sent_{false};  // By the exchange, or what the device needs before it
 };
 
 }  // namespace esphome::homematicip

@@ -745,7 +745,7 @@ Device &HomematicIP::release_exchange_(bool repeat) {
 void HomematicIP::finish_exchange_(bool accepted) {
   Device &device = this->release_exchange_(false);
   if (this->exchange_.task != Task::TASK_COMMAND)
-    this->exchange_.is_stop = false;  // It is still to come
+    this->stop_sent_ = false;  // It is still to come
   const bool is_setting = this->exchange_.task == Task::TASK_SETTING;
 #ifdef USE_HOMEMATICIP_SETTINGS
   if (is_setting)
@@ -838,7 +838,7 @@ void HomematicIP::report_failure_(Device &device, const LogString *failure) {
 
 bool HomematicIP::start_exchange_(uint32_t now) {
   // A stop goes first, but not twice in a row, as an automation may send them all the time
-  const bool only_stops = !std::exchange(this->exchange_.is_stop, false) && this->has_stop_(now);
+  const bool only_stops = !std::exchange(this->stop_sent_, false) && this->has_stop_(now);
   for (size_t i = 0; i < this->devices_.size(); i++) {
     // They take turns, so that one that does not reply cannot hold up the others for long
     const size_t turn = (this->next_device_ + i) % this->devices_.size();
@@ -871,12 +871,9 @@ bool HomematicIP::start_exchange_(uint32_t now) {
       this->next_device_ = (turn + 1) % this->devices_.size();
     const uint8_t others = std::exchange(device->requested_, 0) & ~static_cast<uint8_t>(task);
     // Making the frame can request the task again
-    this->exchange_ = {.device = device,
-                       .frame = this->make_task_(*device, task),
-                       .at = now,
-                       .task = task,
-                       .others = others,
-                       .is_stop = is_stop};
+    this->exchange_ = {
+        .device = device, .frame = this->make_task_(*device, task), .at = now, .task = task, .others = others};
+    this->stop_sent_ = is_stop;
     return true;
   }
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
@@ -899,7 +896,7 @@ bool HomematicIP::has_stop_(uint32_t now) const {
 // interrupt each other, or it takes longer until all of them arrive.
 void HomematicIP::interrupt_exchange_(uint32_t now) {
   const Exchange &exchange = this->exchange_;
-  if (exchange.is_stop || is_answer_task(exchange.task) ||
+  if (this->stop_sent_ || is_answer_task(exchange.task) ||
       (exchange.step == Step::STEP_ACKNOWLEDGEMENT && !reached(now, exchange.at)) || !this->has_stop_(now))
     return;
   Device &device = *exchange.device;
@@ -923,7 +920,7 @@ void HomematicIP::continue_exchange_(uint32_t now) {
     // If the channel is busy, this counts as a lost frame, but leaves it more time. A stop tries it once more soon.
     const bool is_sent =
         this->send_(exchange.frame, is_answer_task(exchange.task) ? this->answer_airtime_ : this->request_airtime_);
-    const bool is_soon = is_sent || (exchange.is_stop && exchange.sends == 0);
+    const bool is_soon = is_sent || (this->stop_sent_ && exchange.sends == 0);
     exchange.sends++;
     exchange.step = is_sent ? Step::STEP_ACKNOWLEDGEMENT : Step::STEP_BUSY;
     exchange.at = millis() + (is_soon ? ACKNOWLEDGEMENT_TIMEOUT_MS : BUSY_TIMEOUT_MS);
