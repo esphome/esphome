@@ -252,6 +252,9 @@ void Nextion::clear_waveform_queue_() {
     this->release_queue_entry_(entry);
   }
   this->waveform_queue_.clear();
+  // Nor will a 0xFD or the filler's error come for what was sent before
+  this->connection_state_.waveform_done_pending_ = false;
+  this->connection_state_.waveform_filler_pending_ = false;
 }
 #endif  // USE_NEXTION_WAVEFORM
 

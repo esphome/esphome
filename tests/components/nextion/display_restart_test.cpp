@@ -312,6 +312,27 @@ TEST_F(NextionDisplayRestart, WaveformIsDropped) {
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "thup=0"}));
 }
 
+// A restart also ends the wait for the error that answers a filler sent before it. An error answer to a setup command
+// is then that command's own answer, and the answers after it are not shifted.
+TEST_F(NextionDisplayRestart, ErrorAfterRestartIsNotTakenForTheFillers) {
+  WaveformSensor waveform(0);
+  waveform.add_value(20);
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&waveform);
+  // No 0xFE: after 5 s the addt is dropped and its filler goes out
+  this->loop_at_(7000);
+
+  this->send_startup_();
+  this->loop_at_(7010);
+  ASSERT_EQ(this->nextion_.queue_size(), 2u);
+  // bkcmd=3 is refused, thup=0 succeeds
+  this->uart_.send_from_display("\x1A\xFF\xFF\xFF");
+  this->uart_.send_success_answer();
+  this->loop_at_(7020);
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+}
+
 // A command that still waits for command_spacing has not reached the display, so it stays queued. The display opens
 // the page of its own program when it restarts, so the setup commands and the start page go out before it.
 TEST_F(NextionDisplayRestart, WaitingCommandsGoOutOnTheStartPage) {
