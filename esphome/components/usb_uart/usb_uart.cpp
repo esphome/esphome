@@ -288,10 +288,11 @@ bool USBUartComponent::has_input_room_(USBUartChannelBase *channel) {
 }
 
 void USBUartComponent::retry_input_later_(USBUartChannelBase *channel) {
-  channel->input_started_.store(false);
   // Not set_timeout(): with no free scheduler item it allocates, which aborts when the heap is exhausted
   const uint32_t retry_at = millis() + INPUT_RETRY_DELAY_MS;
   channel->input_retry_at_.store(retry_at != 0 ? retry_at : 1);
+  // Only now, so that another thread cannot claim the input before the retry is pending
+  channel->input_started_.store(false);
   this->enable_loop_soon_any_context();
 }
 
