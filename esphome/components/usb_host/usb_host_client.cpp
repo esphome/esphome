@@ -668,7 +668,7 @@ bool USBClient::control_transfer_(uint8_t type, uint8_t request, uint16_t value,
                                   TransferCallback callback, const std::vector<uint8_t> &data) {
   auto *trq = this->get_trq_();
   if (trq == nullptr) {
-    internal::free_if_boxed(callback);
+    callback.free_if_boxed();
     return false;
   }
   // Set first, so every failure below frees it through release_trq()
@@ -738,7 +738,7 @@ bool USBClient::transfer_in_(uint8_t ep_address, TransferCallback callback, uint
   auto *trq = this->get_trq_();
   if (trq == nullptr) {
     ESP_LOGE(TAG, "Too many requests queued");
-    internal::free_if_boxed(callback);
+    callback.free_if_boxed();
     return false;
   }
   // Set first, so every failure below frees it through release_trq()
@@ -781,7 +781,7 @@ bool USBClient::transfer_out_(uint8_t ep_address, TransferCallback callback, con
   auto *trq = this->get_trq_();
   if (trq == nullptr) {
     ESP_LOGE(TAG, "Too many requests queued");
-    internal::free_if_boxed(callback);
+    callback.free_if_boxed();
     return false;
   }
   // Set first, so every failure below frees it through release_trq()
@@ -838,7 +838,7 @@ void USBClient::release_trq(TransferRequest *trq) {
   }
 
   // The slot is still ours, so its box is freed exactly once
-  internal::free_if_boxed(trq->callback);
+  trq->callback.free_if_boxed();
 
   // Atomically clear the bit to mark slot as available
   // fetch_and with inverted bitmask clears the bit atomically
