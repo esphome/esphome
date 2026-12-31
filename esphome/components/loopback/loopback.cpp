@@ -7,8 +7,6 @@
 #include "esphome/core/log.h"
 #include <esp_timer.h>
 
-#include <cmath>
-
 namespace esphome::loopback {
 
 ESPHOME_LOG_TAG(TAG, "loopback");
@@ -173,9 +171,9 @@ void LoopbackSpeaker::on_played_(uint32_t frames, int64_t end_us) {
 
 void LoopbackSpeaker::loop() {
   // Outputs merged into one microphone can play at different volumes, so the reference is weighted by them.
-  const float volume = this->output_->get_volume();
-  const bool audible = !this->output_->get_mute_state() && volume >= speaker::SILENT_VOLUME_THRESHOLD;
-  this->gain_.store(audible ? static_cast<uint16_t>(std::lround(std::min(volume, 1.0f) * GAIN_UNITY)) : 0);
+  // Volumes below speaker::SILENT_VOLUME_THRESHOLD round to a gain of 0.
+  const float volume = std::min(this->output_->get_volume(), 1.0f);
+  this->gain_.store(this->output_->get_mute_state() ? 0 : static_cast<uint16_t>(volume * GAIN_UNITY + 0.5f));
   if (this->output_->is_played_out()) {
     this->state_ = speaker::STATE_IDLE;
   } else if (this->output_->is_running()) {
