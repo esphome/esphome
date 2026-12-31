@@ -150,6 +150,22 @@ TEST_F(HomematicIPTest, DoesNotReplyToARequestMuchLater) {
   EXPECT_TRUE(this->switch_.paired);
 }
 
+// Also when the main loop runs again only after the reply became too old
+TEST_F(HomematicIPTest, DoesNotSendAReplyThatBecameTooOldWhileTheLoopWasBlocked) {
+  this->start_();
+  this->run_(3000);
+  this->hub_->pair(1, QR_CODE);
+  this->switch_.next_request = millis();
+  this->run_(100);
+  this->radio_.jammed = true;
+  this->run_(500);
+  this->run_(700, false);
+  this->radio_.jammed = false;
+  this->radio_.sent.clear();
+  this->run_(1);
+  EXPECT_TRUE(this->radio_.sent.empty());
+}
+
 TEST_F(HomematicIPTest, PairsOnlyTheRightDeviceAndInTime) {
   this->start_();
   this->switch_.next_request = 1;

@@ -986,7 +986,7 @@ void HomematicIP::loop() {
     this->continue_exchange_(now);
   } else if (reached(now, this->pairing_reply_at_)) {
     // Routers that pass on the request can keep the channel busy, and would do the same when the device asks again
-    if (this->send_(this->pairing_reply_, this->reply_airtime_) || now - this->pairing_reply_at_ >= MAX_PAIRING_BUSY_MS)
+    if (now - this->pairing_reply_at_ >= MAX_PAIRING_BUSY_MS || this->send_(this->pairing_reply_, this->reply_airtime_))
       this->pairing_reply_ = {};
   }
   if (this->pairing_.device != nullptr && reached(now, this->pairing_.deadline)) {
