@@ -388,7 +388,7 @@ async def add_binary_sensor(entity: cg.MockObj, config: ConfigType) -> None:
     )
     from esphome.components import binary_sensor
 
-    binary_sensor.register_state_listener(
+    binary_sensor.FULL_STATE_LISTENERS.register(
         entity,
         method=(var, ZigbeeBinarySensor, "on_binary_sensor_state"),
         follower=True,

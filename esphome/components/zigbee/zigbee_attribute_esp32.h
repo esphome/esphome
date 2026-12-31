@@ -5,6 +5,7 @@
 #include <type_traits>
 
 #include "esphome/core/defines.h"
+#include "esphome/core/optional.h"
 #include "zigbee_attribute_base_esp32.h"
 
 #ifdef USE_ESP32
@@ -38,12 +39,17 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
     this->set_attr(this->scale_value_<T>(value, this->scale_));
   }
 #endif
-#if defined(USE_BINARY_SENSOR) || defined(USE_SWITCH)
-  /// From a binary sensor's or switch's listener block.
-  template<typename T> void set_binary_state(bool value) { this->set_attr((T) (this->scale_ * value)); }
+#ifdef USE_BINARY_SENSOR
+  /// From a binary sensor's full state listener block, which also gets the first state.
+  template<typename T> void set_full_binary_state(optional<bool> /*previous*/, optional<bool> value) {
+    if (value.has_value())
+      this->set_attr((T) (this->scale_ * *value));
+  }
 #endif
 #ifdef USE_SWITCH
   template<typename T> void connect(switch_::Switch *device);
+  /// From the switch's listener block.
+  template<typename T> void set_binary_state(bool value) { this->set_attr((T) (this->scale_ * value)); }
 #endif
  protected:
   float scale_;

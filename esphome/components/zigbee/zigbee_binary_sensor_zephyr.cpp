@@ -12,11 +12,14 @@ namespace esphome::zigbee {
 
 ESPHOME_LOG_TAG(TAG, "zigbee.binary_sensor");
 
-void ZigbeeBinarySensor::on_binary_sensor_state(bool state) {
-  // The listener block also runs before setup()
+void ZigbeeBinarySensor::on_binary_sensor_state(optional<bool> /*previous*/, optional<bool> state) {
+  if (!state.has_value())
+    return;
+  this->cluster_attributes_->present_value = *state ? ZB_TRUE : ZB_FALSE;
+  // Published before setup (gpio sets up earlier). No report: the device has not rejoined yet, so the hub reads this
+  // value
   if (!this->is_ready())
     return;
-  this->cluster_attributes_->present_value = state ? ZB_TRUE : ZB_FALSE;
   ESP_LOGD(TAG, "Set attribute endpoint: %d, present_value %d", this->endpoint_,
            this->cluster_attributes_->present_value);
   ZB_ZCL_SET_ATTRIBUTE(this->endpoint_, ZB_ZCL_CLUSTER_ID_BINARY_INPUT, ZB_ZCL_CLUSTER_SERVER_ROLE,

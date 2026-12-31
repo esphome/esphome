@@ -37,8 +37,9 @@ BINARY_SENSOR_ENDPOINTS = {"door": 7, "window": 3}
         (
             "esp32_binary_sensors.yaml",
             ("door", "window"),
-            "state_callbacks_",
-            "set_binary_state<bool>), bool>",
+            # The full state block, so the first state after boot is sent too
+            "full_state_callbacks_",
+            "set_full_binary_state<bool>), std::optional<bool>, std::optional<bool>>",
         ),
         (
             "esp32_sensors.yaml",
@@ -68,7 +69,7 @@ def test_esp32_listener_sets_its_own_attribute(
         if member == "state_callback_":
             assert ATTRIBUTE.findall(record) == [f"zigbee__{connected[entity]}"]
     # Each binary sensor writes the attribute on its own configured endpoint
-    if member == "state_callbacks_":
+    if member == "full_state_callbacks_":
         endpoint = {
             f"zigbee__{var}": int(ep) for var, ep in ATTRIBUTE_ENDPOINT.findall(cpp)
         }

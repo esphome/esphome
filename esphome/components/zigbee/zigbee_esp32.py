@@ -693,10 +693,11 @@ async def _add_binary_state_listeners(
     entity: cg.MockObj,
     config: ConfigType,
     listeners: cg.EntityListeners,
+    method: str,
     *,
     connect: bool = False,
 ) -> None:
-    """Write ``entity``'s on/off state to each of its Zigbee attributes; with ``connect``, a Zigbee
+    """Pass ``entity``'s on/off state through ``method`` to each of its Zigbee attributes; with ``connect``, a Zigbee
     write to an attribute also controls ``entity``."""
     for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
         zb_attr = await cg.get_variable(attr[CONF_ID])
@@ -705,21 +706,23 @@ async def _add_binary_state_listeners(
             cg.add(zb_attr.connect(cg.TemplateArguments(value_type), entity))
         listeners.register(
             entity,
-            method=(zb_attr, ZigbeeAttribute, f"set_binary_state<{value_type}>"),
+            method=(zb_attr, ZigbeeAttribute, f"{method}<{value_type}>"),
         )
 
 
 async def add_binary_sensor(entity: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import binary_sensor
 
-    await _add_binary_state_listeners(entity, config, binary_sensor.STATE_LISTENERS)
+    await _add_binary_state_listeners(
+        entity, config, binary_sensor.FULL_STATE_LISTENERS, "set_full_binary_state"
+    )
 
 
 async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
     from esphome.components import switch
 
     await _add_binary_state_listeners(
-        entity, config, switch.STATE_LISTENERS, connect=True
+        entity, config, switch.STATE_LISTENERS, "set_binary_state", connect=True
     )
 
 

@@ -333,12 +333,7 @@ void AS734XComponent::dump_config() {
     snprintf(label, sizeof(label), "Basic counts %s", name);
     sensor::log_sensor(TAG, "  ", label, this->basic_counts_sensors_[band]);
   }
-  LOG_SENSOR("  ", "Saturation level", this->saturation_level_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
-  LOG_SENSOR("  ", "Irradiance photopic", this->irradiance_photopic_sensor_);
-  LOG_SENSOR("  ", "Irradiance PAR", this->irradiance_par_sensor_);
-  LOG_SENSOR("  ", "PPFD", this->ppfd_sensor_);
-  LOG_SENSOR("  ", "Color temperature", this->color_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 #ifdef USE_AS734X_RGB
   LOG_TEXT_SENSOR("  ", "RGB hex", this->rgb_hex_text_sensor_);
 #endif

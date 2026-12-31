@@ -323,10 +323,12 @@ bool MQTTComponent::send_discovery_() {
 
         const auto &node_name = App.get_name();
         if (discovery_info.object_id_generator == MQTT_DEVICE_NAME_OBJECT_ID_GENERATOR) {
-          // node_name (max 31) + "_" (1) + discovery object_id + null
-          char object_id_full[ESPHOME_DEVICE_NAME_MAX_LEN + 1 + MQTT_DISCOVERY_OBJECT_ID_MAX_LEN + 1];
-          buf_append_printf(object_id_full, sizeof(object_id_full), 0, "%s_%s", node_name.c_str(), object_id.c_str());
-          root[MQTT_OBJECT_ID] = object_id_full;
+          // component_type (max 20) + "." (1) + node_name (max 31) + "_" (1) + discovery object_id + null
+          char default_entity_id[MQTT_COMPONENT_TYPE_MAX_LEN + 1 + ESPHOME_DEVICE_NAME_MAX_LEN + 1 +
+                                 MQTT_DISCOVERY_OBJECT_ID_MAX_LEN + 1];
+          buf_append_printf(default_entity_id, sizeof(default_entity_id), 0, "%s.%s_%s", this->component_type(),
+                            node_name.c_str(), object_id.c_str());
+          root[MQTT_DEFAULT_ENTITY_ID] = default_entity_id;
         }
 
         const auto &friendly_name_ref = App.get_friendly_name();
