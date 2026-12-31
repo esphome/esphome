@@ -58,6 +58,7 @@ from esphome.const import (
     CONF_DATA_RATE,
     CONF_DC_PIN,
     CONF_DIMENSIONS,
+    CONF_DITHER,
     CONF_ENABLE_PIN,
     CONF_GREEN,
     CONF_HSYNC_PIN,
@@ -76,13 +77,19 @@ from esphome.const import (
     CONF_VSYNC_PIN,
     CONF_WIDTH,
 )
+from esphome.core import CORE
 from esphome.final_validate import full_config
 from esphome.types import ConfigType
 
 from . import models, register_enable_pin
 from .models import RgbDriverChip
 
-DEPENDENCIES = ["esp32"]
+CONF_PALETTE = "palette"
+
+
+def AUTO_LOAD() -> list[str]:
+    return ["rp2_pio"] if CORE.is_rp2 else []
+
 
 mipi_rgb_ns = cg.esphome_ns.namespace("mipi_rgb")
 mipi_rgb = mipi_rgb_ns.class_("MipiRgb", display.Display, cg.Component)
@@ -161,6 +168,12 @@ def model_schema(config: ConfigType) -> cv.Schema:
                 *pixel_modes, lower=True
             ),
             cv.Optional(CONF_TRANSFORM): transform,
+            cv.Optional(CONF_PALETTE): cv.All(
+                cv.only_on_rp2, cv.one_of("FIXED", "LVGL", upper=True)
+            ),
+            cv.Optional(CONF_DITHER): cv.All(
+                cv.only_on_rp2, cv.one_of("NONE", "BAYER", upper=True)
+            ),
             cv.Required(CONF_MODEL): cv.one_of(model.name, upper=True),
             model.option(CONF_INVERT_COLORS, False): cv.boolean,
             model.option(CONF_USE_AXIS_FLIPS, True): cv.boolean,
@@ -224,12 +237,19 @@ def _config_schema(config: ConfigType) -> ConfigType:
         },
         extra=cv.ALLOW_EXTRA,
     )(config)
-    config = cv.All(
-        cv.only_on_esp32,
-        only_on_variant(supported=[VARIANT_ESP32S3, VARIANT_ESP32P4, VARIANT_ESP32S31]),
-    )(config)
+    model = MODELS[config[CONF_MODEL]]
+    if CORE.is_rp2:
+        from .rp2 import validate_model
+
+        validate_model(model, config)
+    else:
+        cv.All(
+            cv.only_on_esp32,
+            only_on_variant(
+                supported=[VARIANT_ESP32S3, VARIANT_ESP32P4, VARIANT_ESP32S31]
+            ),
+        )(config)
     # Check before the schema, which would fail on default pins of a missing expander
-    model = MODELS[config[CONF_MODEL].upper()]
     model.check_requirements()
     config = model_schema(config)(config)
     width, height, _offset_width, _offset_height, _pad_width, _pad_height = (
@@ -252,11 +272,28 @@ def _config_schema(config: ConfigType) -> ConfigType:
 CONFIG_SCHEMA = _config_schema
 
 
+def _lvgl_config(full: ConfigType, config: ConfigType) -> ConfigType | None:
+    return next(
+        (ui for ui in full.get("lvgl", []) if config[CONF_ID] in ui["displays"]), None
+    )
+
+
 def _final_validate(config: ConfigType) -> None:
     global_config = full_config.get()
 
     from esphome.components.lvgl import DOMAIN as LVGL_DOMAIN
 
+    if CORE.is_rp2:
+        from .rp2 import validate_scanout
+
+        validate_scanout(MODELS[config[CONF_MODEL]], config, global_config)
+        if (
+            config.get(CONF_PALETTE) == "LVGL"
+            and _lvgl_config(global_config, config) is None
+        ):
+            raise cv.Invalid(
+                "palette: LVGL requires an LVGL configuration for this display"
+            )
     if not requires_buffer(config) and LVGL_DOMAIN not in global_config:
         # If no drawing methods are configured, and LVGL is not enabled, show a test card
         config[CONF_SHOW_TEST_CARD] = True
@@ -275,6 +312,21 @@ async def to_code(config: ConfigType) -> None:
         model.get_dimensions(config)
     )
     var = cg.new_Pvariable(config[CONF_ID], width, height)
+    if CORE.is_rp2:
+        from esphome.components import rp2
+
+        from .pio import PIO_SOURCE
+
+        rp2.add_pio_file(__name__, "rgb_scanout", PIO_SOURCE)
+        if config.get(CONF_DITHER) == "BAYER":
+            cg.add_define("USE_MIPI_RGB_BAYER")
+        if config.get(CONF_PALETTE) == "LVGL":
+            from .palette import build_palette
+
+            cg.add_define("USE_MIPI_RGB_LVGL_PALETTE")
+            colours = build_palette(_lvgl_config(CORE.config, config))
+            palette = cg.shared_progmem_array("mipi_rgb_palette", cg.uint16, colours)
+            cg.add(var.set_palette(palette))
     cg.add(var.set_model(model.name))
     for pin in config.get(CONF_ENABLE_PIN, ()):
         cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))

@@ -1,4 +1,5 @@
-#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S31)
+#if defined(USE_RP2) || defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4) || \
+    defined(USE_ESP32_VARIANT_ESP32S31)
 #include "mipi_rgb.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/hal.h"
@@ -7,8 +8,10 @@
 
 #include <algorithm>
 #include <cstring>
+#ifdef USE_ESP32
 #include <driver/gpio.h>
 #include <esp_lcd_panel_ops.h>
+#endif
 #include <span>
 
 namespace esphome::mipi_rgb {
@@ -124,6 +127,7 @@ void MipiRgb::setup() {
   this->common_setup_();
 }
 
+#ifdef USE_ESP32
 void MipiRgb::common_setup_() {
   esp_lcd_rgb_panel_config_t config{};
   config.flags.fb_in_psram = 1;
@@ -171,6 +175,8 @@ void MipiRgb::common_setup_() {
   ESP_LOGCONFIG(TAG, "MipiRgb setup complete");
 }
 
+#endif  // USE_ESP32
+
 void MipiRgb::update() {
   if (this->is_failed())
     return;
@@ -191,6 +197,7 @@ void MipiRgb::update() {
   this->flush_dirty_();
 }
 
+#ifdef USE_ESP32
 void MipiRgb::flush_dirty_() {
   // Inside update() the one flush at its end sends everything
   if (this->updating_ || this->buffer_ == nullptr || this->x_low_ > this->x_high_ || this->y_low_ > this->y_high_)
@@ -347,6 +354,8 @@ void MipiRgb::fill(Color color) {
   this->y_high_ = this->height_ - 1;
 }
 
+#endif  // USE_ESP32
+
 int MipiRgb::get_width() {
   switch (this->rotation_) {
     case display::DISPLAY_ROTATION_90_DEGREES:
@@ -426,5 +435,4 @@ void MipiRgb::dump_config() {
 }
 
 }  // namespace esphome::mipi_rgb
-#endif  // defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4) ||
-        // defined(USE_ESP32_VARIANT_ESP32S31)
+#endif

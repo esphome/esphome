@@ -21,6 +21,7 @@ from esphome.components.esp32 import (
 )
 from esphome.components.mipi import DriverChip
 import esphome.components.pca9554  # noqa: F401
+from esphome.components.rp2.const import VARIANT_RP2040, VARIANT_RP2350
 import esphome.components.xl9535  # noqa: F401
 from esphome.const import (
     CONF_BLUE,
@@ -77,6 +78,8 @@ def test_configuration_success(set_core_config: SetCoreConfigCallable) -> None:
     from esphome.components.mipi_rgb.display import CONFIG_SCHEMA, MODELS
 
     for name, model in MODELS.items():
+        if model.get_default("rp2_board"):
+            continue  # Board-specific pins are validated on RP2350 below.
         config = {"model": name, "data_pins": DATA_PINS, "pclk_pin": 21}
         if model.initsequence is None:
             config[CONF_INIT_SEQUENCE] = [[0xA0, 0x01]]
@@ -281,3 +284,116 @@ def test_only_on_variant_rejects_unsupported_variant(
         match=r"This feature is only available on ESP32S3, ESP32P4, ESP32S31",
     ):
         validator({})
+
+
+def test_presto(set_core_config: SetCoreConfigCallable) -> None:
+    """The board supplies its own 16 consecutive data pins and timings."""
+    set_core_config(
+        PlatformFramework.RP2_ARDUINO,
+        platform_data={KEY_BOARD: "pimoroni_pico_plus_2w", KEY_VARIANT: VARIANT_RP2350},
+    )
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
+
+    config = CONFIG_SCHEMA({"model": "PIMORONI_PRESTO"})
+    assert config["pclk_frequency"] == 10714286
+    assert [p["number"] for p in config["data_pins"]["red"]] == [5, 4, 3, 2, 1]
+    with pytest.raises(cv.Invalid, match="fixes pclk_pin"):
+        CONFIG_SCHEMA({"model": "PIMORONI_PRESTO", "pclk_pin": 26})
+
+
+def test_rp2040_rejected(set_core_config: SetCoreConfigCallable) -> None:
+    """The backend requires RP2350 DMA and PIO."""
+    set_core_config(
+        PlatformFramework.RP2_ARDUINO,
+        platform_data={KEY_BOARD: "rpipico", KEY_VARIANT: VARIANT_RP2040},
+    )
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
+
+    with pytest.raises(cv.Invalid, match="RP2350"):
+        CONFIG_SCHEMA({"model": "RPI"})
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("dimensions", "240x240", "native 480x480"),
+        ("pclk_frequency", "12MHz", "at most 11 MHz"),
+        ("hsync_pulse_width", 2, "PIO phase limits"),
+        ("hsync_back_porch", 16387, "PIO phase limits"),
+        ("vsync_back_porch", 0, "positive vertical timings"),
+        ("data_pins", list(range(16)), "consecutive RGB565"),
+        ("de_pin", {"number": 20, "inverted": True}, "non-inverted"),
+        ("vsync_front_porch", 30, "512 total lines"),
+        ("vsync_pin", 22, "immediately follow"),
+        ("byte_order", "little_endian", "big-endian"),
+    ],
+)
+def test_rp2350_scanout_limits(
+    key: str, value: object, message: str, set_core_config: SetCoreConfigCallable
+) -> None:
+    """Reject invalid scanout geometry before configuring PIO and DMA."""
+    set_core_config(
+        PlatformFramework.RP2_ARDUINO,
+        platform_data={KEY_BOARD: "rpipico2", KEY_VARIANT: VARIANT_RP2350},
+    )
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA, MODELS
+    from esphome.components.mipi_rgb.rp2 import validate_scanout
+
+    config = {
+        "model": "RPI",
+        "dimensions": "480x480",
+        "data_pins": [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8],
+        "hsync_pin": 18,
+        "vsync_pin": 19,
+        "de_pin": 20,
+        "pclk_pin": 21,
+        "pclk_frequency": "8MHz",
+        "hsync_front_porch": 4,
+        "hsync_pulse_width": 16,
+        "hsync_back_porch": 30,
+        "vsync_front_porch": 5,
+        "vsync_pulse_width": 8,
+        "vsync_back_porch": 5,
+    }
+    full = {"display": [{"platform": "mipi_rgb"}]}
+    validate_scanout(MODELS["RPI"], CONFIG_SCHEMA(config), full)
+    with pytest.raises(cv.Invalid, match=message):
+        validate_scanout(MODELS["RPI"], CONFIG_SCHEMA({**config, key: value}), full)
+
+
+@pytest.mark.parametrize("palette", ["FIXED", "LVGL"])
+@pytest.mark.parametrize("dither", ["NONE", "BAYER"])
+def test_presto_palette(
+    palette: str, dither: str, set_core_config: SetCoreConfigCallable
+) -> None:
+    """Accept either palette with either dithering setting."""
+    set_core_config(
+        PlatformFramework.RP2_ARDUINO,
+        platform_data={KEY_BOARD: "pimoroni_pico_plus_2w", KEY_VARIANT: VARIANT_RP2350},
+    )
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
+
+    config = CONFIG_SCHEMA(
+        {"model": "PIMORONI_PRESTO", "palette": palette, "dither": dither}
+    )
+    assert config["palette"] == palette
+    assert config["dither"] == dither
+
+
+def test_rp2350_palette_colours() -> None:
+    """Reserve explicit colours before filling gaps, including states and gradient stops."""
+    from esphome.components.mipi_rgb.palette import build_palette
+
+    ui = {
+        "bg_color": 0x101820,
+        "widgets": [
+            {"label": {"text_color": "white"}},
+            {"button": {"pressed": {"bg_color": 0x00FF00}}},
+        ],
+        "gradients": [{"stops": [{"color": 0xFF0000}, {"color": 0xFE0000}]}],
+    }
+    palette = build_palette(ui)
+    assert set(palette[:4]) == {0x10C4, 0xFFFF, 0x07E0, 0xF800}
+    assert len(set(palette)) == len(palette) == 256
+    assert palette == build_palette(ui)
+    assert len(set(build_palette({}))) == 256
