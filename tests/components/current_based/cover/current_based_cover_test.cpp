@@ -2,6 +2,7 @@
 #include <vector>
 
 #include "../common.h"
+#include "esphome/core/base_automation.h"
 
 namespace esphome::current_based::testing {
 
@@ -294,6 +295,60 @@ TEST_F(CurrentBasedCoverRunTest, SetupKeepsTheTimeOfAnEarlierStop) {
   this->cover_.setup();
   this->start_(COVER_OPERATION_CLOSING);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_TRUE(this->cancel_start_());
+}
+
+// A relay may be on although the cover stands still, for example after a restart
+TEST_F(CurrentBasedCoverRunTest, StopAtStandstillRunsTheStopAction) {
+  relays.open = true;
+  this->cover_.make_call().set_command_stop().perform();
+  EXPECT_FALSE(relays.open);
+  EXPECT_EQ(relays.stops, 1);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+}
+
+TEST_F(CurrentBasedCoverRunTest, StopFromTheStopActionDoesNotRepeatIt) {
+  stop_stops = &this->cover_;
+  this->cover_.make_call().set_command_stop().perform();
+  stop_stops = nullptr;
+  EXPECT_EQ(relays.stops, 1);
+}
+
+static Automation<> *stop_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// The same with a delay before the stop, so that the stop comes after the trigger has returned
+TEST_F(CurrentBasedCoverRunTest, DelayedStopFromTheStopActionDoesNotRepeatIt) {
+  int runs = 0;
+  LambdaAction<> count([&runs]() { runs++; });
+  DelayAction<> wait;
+  wait.set_delay([]() -> uint32_t { return 20; });
+  LambdaAction<> stop([this]() { this->cover_.make_call().set_command_stop().perform(); });
+  Automation<> automation;
+  automation.add_actions({&count, &wait, &stop});
+  stop_automation = &automation;
+  this->cover_.set_stop_action(TriggerTarget<>(trigger_target_automation<&stop_automation>));
+
+  this->cover_.make_call().set_command_stop().perform();
+  run_scheduler(200);
+  EXPECT_EQ(runs, 1);
+  EXPECT_FALSE(automation.is_running());
+  // Also after a movement
+  this->start_(COVER_OPERATION_OPENING);
+  this->cover_.make_call().set_command_stop().perform();
+  run_scheduler(200);
+  EXPECT_EQ(runs, 2);
+  automation.stop();
+}
+
+// The stop may have ended a movement the cover did not know of: a change from the last known direction waits again
+TEST_F(CurrentBasedCoverRunTest, StopAtStandstillStartsTheWaitAgain) {
+  this->start_(COVER_OPERATION_OPENING);
+  this->cover_.make_call().set_command_stop().perform();
+  run_scheduler(400);
+  LoopBlockingGuard clock{nullptr, nullptr, millis()};
+  this->cover_.make_call().set_command_stop().perform();
+  this->start_(COVER_OPERATION_CLOSING);
+  EXPECT_FALSE(relays.close);
   EXPECT_TRUE(this->cancel_start_());
 }
 
