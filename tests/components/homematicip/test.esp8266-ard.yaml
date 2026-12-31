@@ -1,0 +1,27 @@
+substitutions:
+  cs_pin: GPIO15
+  rst_pin: GPIO16
+  busy_pin: GPIO4
+  dio1_pin: GPIO5
+
+packages:
+  spi: !include ../../test_build_components/common/spi/esp8266-ard.yaml
+  homematicip: !include common.yaml
+
+# Not in both, so that the hub is also compiled without events and valves
+event:
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    channel: 1
+    name: Office light button 1
+
+valve:
+  - platform: homematicip
+    homematicip_device_id: homematicip_floor_heating
+    channel: 1
+    name: Living room valve
+  - platform: homematicip
+    homematicip_device_id: homematicip_floor_heating
+    channel: 8
+    close_after: 30min
+    name: Kitchen valve

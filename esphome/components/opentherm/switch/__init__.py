@@ -2,6 +2,7 @@ from typing import Any
 
 import esphome.codegen as cg
 from esphome.components import switch
+from esphome.components.const import CONF_RESTORE_ID
 import esphome.config_validation as cv
 
 from .. import const, generate, schema, validate
@@ -13,7 +14,6 @@ OpenthermSwitch = generate.opentherm_ns.class_("OpenthermSwitch", switch.Switch)
 OpenthermSwitchRestore = generate.opentherm_ns.class_(
     "OpenthermSwitchRestore", cg.Component
 )
-CONF_RESTORE_ID = "restore_id"
 
 
 def get_entity_validation_schema(entity: schema.SwitchSchema) -> cv.Schema:

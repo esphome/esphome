@@ -4,6 +4,8 @@ from collections.abc import Callable
 from pathlib import Path
 import re
 
+from esphome.core import CORE
+
 
 def test_presets_shared_progmem_tables(
     generate_main: Callable[[str | Path], str],
@@ -35,3 +37,14 @@ def test_presets_shared_progmem_tables(
             f"{var}->set_supported_custom_presets_static({names[0][0]}, 1);" in main_cpp
         )
     assert "climate::CLIMATE_MODE_HEAT" in main_cpp
+    assert "USE_THERMOSTAT_PRESETS" in {d.name for d in CORE.defines}
+
+
+def test_no_presets_codegen(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """Without presets the preset code is left out."""
+    generate_main(component_config_path("heat_cool_true.yaml"))
+
+    assert "USE_THERMOSTAT_PRESETS" not in {d.name for d in CORE.defines}

@@ -21,7 +21,7 @@ CONF_HEART_RATE = "heart_rate"
 CONF_PROFILE_ID = "profile_id"
 CONF_STABILIZED = "stabilized"
 
-AUTO_LOAD = ["ble_device_base", "binary_sensor"]
+AUTO_LOAD = ["aes_ccm", "ble_device_base", "binary_sensor"]
 
 xiaomi_body_scale_ns = cg.esphome_ns.namespace("xiaomi_body_scale")
 XiaomiBodyScale = xiaomi_body_scale_ns.class_(

@@ -39,7 +39,9 @@ class CounterSensor final : public sensor::Sensor, public Component {
   }
 
  protected:
+#ifdef USE_COUNTER_PREFERENCES
   ESPPreferenceObject pref_;
+#endif
   int64_t value_;
   bool restore_;
 };

@@ -66,9 +66,7 @@ class MS8607HumidityDevice final : public i2c::I2CDevice {};
  - https://github.com/sparkfun/SparkFun_PHT_MS8607_Arduino_Library
  */
 class MS8607Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"), (humidity, "Humidity"))
 
  public:
   ~MS8607Component() = default;

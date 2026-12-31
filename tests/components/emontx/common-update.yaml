@@ -1,0 +1,45 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+http_request:
+  buffer_size_tx: 2048
+
+emontx:
+  id: test_emontx
+
+update:
+  - platform: emontx
+    id: test_emontx_firmware
+    name: emonTx firmware
+    emontx_id: test_emontx
+    source: https://github.com/openenergymonitor/emon32-fw/releases/latest/download/manifest.json
+    update_interval: 12h
+    bootloader_timeout: 5s
+    on_update_available:
+      then:
+        - logger.log: "emonTx update available"
+
+ota:
+  - platform: esphome
+
+api:
+  actions:
+    - action: flash_emontx
+      variables:
+        url: string
+        firmware_sha256: string
+      then:
+        - emontx.flash_firmware:
+            id: test_emontx_firmware
+            url: !lambda return url;
+            sha256: !lambda return firmware_sha256;
+
+button:
+  - platform: template
+    name: Flash pinned firmware
+    on_press:
+      - emontx.flash_firmware:
+          id: test_emontx_firmware
+          url: https://github.com/openenergymonitor/emon32-fw/releases/download/v1.2.0/emon32-v1.2.0-062c777.bin
+          sha256: 638645862096fecf6817738cbb0c694559fcc2506a833845a7a1921c267c7206

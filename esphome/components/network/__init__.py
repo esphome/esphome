@@ -130,23 +130,42 @@ def has_active_interface() -> bool:
     return CORE.is_esp32 and len(CORE.config.get(DOMAIN, {}).get(CONF_PRIORITY, [])) > 1
 
 
-async def register_active_interface_listener(listener: cg.MockObj) -> bool:
-    """Register an ActiveInterfaceListener with the NetworkComponent.
+async def request_active_interface_listener() -> cg.MockObj | None:
+    """Reserve an active interface callback slot; call once per callback from to_code.
 
-    The listener is notified from the main loop when the interface holding the
-    default route changes. Returns False, and registers nothing, when
-    has_active_interface() is False; the caller then needs another way to
-    follow interface changes.
+    Returns the NetworkComponent to pass the callback to with add_active_interface_callback(),
+    called from the main loop when the interface holding the default route changes. Returns
+    None, and reserves nothing, when has_active_interface() is False; the caller then needs
+    another way to follow interface changes.
     """
     if not has_active_interface():
-        return False
+        return None
     _request_active_interface_listener_slot()
-    network = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+    return await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
+
+
+async def register_active_interface_listener(listener: cg.MockObj) -> bool:
+    """Deprecated, removed in 2027.7.0: use request_active_interface_listener() and
+    add_active_interface_callback() instead."""
+    _LOGGER.warning(
+        "network.register_active_interface_listener() is deprecated and will be removed in "
+        "2027.7.0; use network.request_active_interface_listener() and "
+        "add_active_interface_callback() instead"
+    )
+    if (network := await request_active_interface_listener()) is None:
+        return False
     cg.add(network.add_active_interface_listener(listener))
     return True
 
 
 IPAddress = network_ns.class_("IPAddress")
+
+
+def _request_high_performance(config: ConfigType) -> ConfigType:
+    """``enable_high_performance: true`` makes the same request a component makes."""
+    if config.get(CONF_ENABLE_HIGH_PERFORMANCE):
+        require_high_performance_networking()
+    return config
 
 
 def _register_provisioning_source(config: ConfigType) -> ConfigType:
@@ -223,7 +242,7 @@ def require_high_performance_networking() -> None:
     - WiFi: Increased RX/TX buffers, AMPDU aggregation, PSRAM allocation (set by wifi component)
 
     Configuration is PSRAM-aware:
-    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 512KB TCP windows)
+    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 128KB TCP windows)
     - Without PSRAM: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF
       ethernet drivers keep received frames in internal RAM
@@ -252,13 +271,13 @@ def require_high_performance_wifi() -> None:
     lwip input mailbox help every forwarded packet, while the larger TCP windows
     would only serve the device's own connections and cost internal RAM for nothing.
     ``network: enable_high_performance: false`` turns the mailbox part off like the
-    lwip tier; the WiFi driver settings follow the component request alone.
+    lwip tier, but does not undo a component's request for the WiFi driver settings.
     """
     CORE.data[KEY_HIGH_PERFORMANCE_WIFI] = True
 
 
 def has_high_performance_wifi() -> bool:
-    """True when a component asked for the high performance WiFi driver settings."""
+    """True when a component or the config key asked for the WiFi driver settings."""
     return CORE.data.get(KEY_HIGH_PERFORMANCE_WIFI, False)
 
 
@@ -289,6 +308,11 @@ def _ip_request(
         return config
 
     return validator
+
+
+def ipv4_enabled() -> bool:
+    """Return whether IPv4 is enabled after final validation. Call during code generation."""
+    return CORE.config[DOMAIN][CONF_ENABLE_IPV4]
 
 
 def require_ipv4(*path: str) -> Callable[[ConfigType], ConfigType]:
@@ -442,6 +466,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ),
     _register_provisioning_source,
+    _request_high_performance,
 )
 
 
@@ -556,18 +581,14 @@ async def to_code(config: ConfigType) -> None:
             " > ".join(entry["interface"] for entry in priority_list),
         )
 
-    # Apply high performance networking settings
-    # Config can explicitly enable/disable, or default to component-driven behavior
+    # `true` is a request like a component's (see _request_high_performance);
+    # `false` overrides every lwip request; WiFi driver requests stay
     enable_high_perf = config.get(CONF_ENABLE_HIGH_PERFORMANCE)
-    component_requested = CORE.data.get(KEY_HIGH_PERFORMANCE_NETWORKING, False)
-
-    # Explicit config overrides component request
-    should_enable = (
-        enable_high_perf if enable_high_perf is not None else component_requested
-    )
+    requested = has_high_performance_networking()
+    should_enable = enable_high_perf is not False and requested
 
     # Log when user explicitly disables but a component requested it
-    if enable_high_perf is False and component_requested:
+    if enable_high_perf is False and requested:
         _LOGGER.info(
             "High performance networking disabled by user configuration (overriding component request)"
         )
@@ -581,7 +602,7 @@ async def to_code(config: ConfigType) -> None:
 
         if psram_guaranteed and not ethernet_only:
             _LOGGER.info(
-                "Applying high-performance lwip settings (PSRAM guaranteed): 512KB TCP windows, 512 mailbox sizes"
+                "Applying high-performance lwip settings (PSRAM guaranteed): 128KB TCP windows, 512 mailbox sizes"
             )
             # PSRAM is guaranteed - use aggressive settings
             # Higher maximum values are allowed because CONFIG_LWIP_WND_SCALE is set to true
@@ -594,7 +615,11 @@ async def to_code(config: ConfigType) -> None:
 
             # Large TCP buffers and windows (requires PSRAM)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_SND_BUF_DEFAULT", 65534)
-            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", 512000)
+            # Smaller than the esp-adf value on purpose: WiFi lends its 512 RX buffers to
+            # lwip until the app reads the data or the out-of-order timeout frees it. At
+            # about 89 segments per window five busy or paused connections fit, six do not;
+            # an out-of-order limit alone does not help, unread data holds buffers too.
+            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", 128000)
 
             # Large mailboxes for high throughput
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", 512)
@@ -723,5 +748,4 @@ async def to_code(config: ConfigType) -> None:
 
 @coroutine_with_priority(CoroPriority.NETWORK_SERVICES)
 async def network_component_to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
