@@ -43,6 +43,7 @@ class ModbusTcpUartSharedPort : public ::testing::Test {
     this->uart_.set_turn_timeout(100);
     this->uart_.setup();
     this->link_.set_reply_timeout(1000);
+    this->link_.set_broadcast_wait(BROADCAST_TURNAROUND_MS);
     this->a_ = this->uart_.adopt_socket_pair(0);
     this->b_ = this->uart_.adopt_socket_pair(1);
   }
