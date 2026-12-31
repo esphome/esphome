@@ -86,7 +86,7 @@ void ZigbeeLight::on_light_remote_values_update() {
     this->sync_zigbee_ = ZIGBEE_BLOCK;
   } else {
     if (this->sync_zigbee_ != ZIGBEE_BLOCK)
-      this->sync_zigbee_ = ZIGBEE_SET_VALUE;
+      this->sync_zigbee_ = ZIGBEE_SET_VALUE_NO_STOP;
   }
 #else
   this->sync_zigbee_ = ZIGBEE_BLOCK;
@@ -215,9 +215,8 @@ void ZigbeeLight::loop() {
   if (this->call_pending_) {
     this->make_call_();
     // if local values were just set write them again
-    if (this->sync_zigbee_ == ZIGBEE_SET_VALUE) {
+    if (this->sync_zigbee_ == ZIGBEE_SET_VALUE_NO_STOP) {
       this->set_attr_requested_ = true;
-      this->sync_zigbee_ = ZIGBEE_SET_VALUE_NO_STOP;
     }
   }
   if (!this->set_attr_requested_) {
