@@ -14,9 +14,6 @@ class TcpUart;
 namespace esphome::modbus_tcp_uart {
 
 static constexpr uint32_t DROP_LOG_INTERVAL_MS = 5000;
-// Server: how long a request for a gateway exception waits for room for it, as long as tcp_uart waits for a stalled
-// send.
-static constexpr uint32_t EXCEPTION_ROOM_WAIT_MS = 5000;
 
 /// RTU toward the reader, Modbus TCP on a tcp_uart. Client: a response must match the request's transaction id.
 /// Server: one request at a time; the reply gets its transaction id.
