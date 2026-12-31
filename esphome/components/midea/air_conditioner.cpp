@@ -386,8 +386,9 @@ void Appliance::queue_group_query_(MideaGroup group) {
 // A query without a reply holds up everything else until its last attempt times out, so stop sending one the
 // appliance never answers. If the status query before it failed too, the appliance is just disconnected.
 void Appliance::on_query_failed_(uint8_t idx) {
-  if (!this->status_answered_ || this->failed_rounds_[idx] == QUERY_ANSWERED ||
-      ++this->failed_rounds_[idx] < MAX_FAILED_ROUNDS)
+  if (!this->status_answered_ || this->failed_rounds_[idx] == QUERY_ANSWERED)
+    return;
+  if (++this->failed_rounds_[idx] < MAX_FAILED_ROUNDS)
     return;
   ESP_LOGW(Constants::TAG, "No reply to the group %u query, not sending it again; its values stay unknown",
            group_id(idx));
