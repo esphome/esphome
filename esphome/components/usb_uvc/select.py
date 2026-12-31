@@ -32,5 +32,4 @@ async def to_code(config: ConfigType) -> None:
         CONF_POWER_LINE_FREQUENCY,
         options=POWER_LINE_FREQUENCIES,
         apply="set_control(usb_uvc::CONTROL_POWER_LINE_FREQUENCY, index)",
-        publish="before",
     )

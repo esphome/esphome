@@ -69,15 +69,22 @@ class UVCCamera final : public camera::RequestTrackingCamera {
 
 #ifdef USE_USB_UVC_CONTROLS
 #ifdef USE_NUMBER
-  void set_control_number(Control control, number::Number *entity) { this->control_numbers_[control] = entity; }
+  void set_control_number(Control control, number::Number *entity) {
+    this->control_numbers_[control] = entity;
+    this->control_entities_ |= 1UL << control;
+  }
 #endif
 #ifdef USE_SWITCH
   void set_control_switch(Control control, switch_::Switch *entity) {
     this->control_switches_[control - CONTROL_FIRST_SWITCH] = entity;
+    this->control_entities_ |= 1UL << control;
   }
 #endif
 #ifdef USE_SELECT
-  void set_power_line_frequency_select(select::Select *entity) { this->power_line_frequency_select_ = entity; }
+  void set_power_line_frequency_select(select::Select *entity) {
+    this->power_line_frequency_select_ = entity;
+    this->control_entities_ |= 1UL << CONTROL_POWER_LINE_FREQUENCY;
+  }
 #endif
   /// Set a control of the camera, now or as soon as it is connected. The camera gets it again each time it connects.
   void set_control(Control control, float value);
@@ -97,12 +104,17 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   void take_first_mjpeg_size_(uint8_t address, uint8_t index, uvc_host_stream_format_t &format);
   void log_formats_(uint8_t address, uint8_t index);
 #ifdef USE_USB_UVC_CONTROLS
+  void setup_controls_();
   /// Worker task: find the units of the camera, and write the wanted values or read the current ones
   void connect_controls_(uint8_t address, uint8_t index);
   /// Worker task: write the controls that were changed
   void write_controls_();
+  /// Worker task: read these controls after writing the wanted value of some of them. One bit per control.
+  void transfer_controls_(uint32_t read, uint32_t write);
   void transfer_control_(Control control, bool write);
+  void finish_control_(Control control, float value);
   void publish_controls_();
+  void publish_control_(Control control, float value);
 #endif
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   void log_stats_();
@@ -142,6 +154,10 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   std::atomic<uint32_t> wanted_{0};
   std::atomic<uint32_t> changed_{0};
   std::atomic<uint32_t> to_publish_{0};
+  /// One bit per control: has an entity
+  uint32_t control_entities_{0};
+  /// Worker only, one bit per control: automatic modes that are on
+  uint32_t automatic_on_{0};
   uint8_t processing_unit_{0};
   uint8_t camera_terminal_{0};
 #endif

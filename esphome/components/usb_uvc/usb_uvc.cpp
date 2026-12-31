@@ -68,6 +68,9 @@ void UVCCamera::setup() {
     return;
   }
   this->setup_idle_requests_();
+#ifdef USE_USB_UVC_CONTROLS
+  this->setup_controls_();
+#endif
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   this->set_interval(STATS_INTERVAL_MS, [this]() { this->log_stats_(); });
 #endif

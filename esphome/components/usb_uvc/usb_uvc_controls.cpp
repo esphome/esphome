@@ -2,37 +2,19 @@
 
 #ifdef USE_USB_UVC_CONTROLS
 
-#include <algorithm>
-#include <cmath>
+#include <cinttypes>
 
 #include <usb/usb_host.h>
 
 #include "esphome/core/application.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
+
+#include "control_values.h"
 
 namespace esphome::usb_uvc {
 
 ESPHOME_LOG_TAG(TAG, "usb_uvc.controls");
-
-// USB Video Class 1.5, tables 3-4 and 3-6: descriptors of a video control interface
-static constexpr uint8_t DESC_TYPE_CS_INTERFACE = 0x24;
-static constexpr uint8_t VC_INPUT_TERMINAL = 0x02;
-static constexpr uint8_t VC_PROCESSING_UNIT = 0x05;
-static constexpr uint8_t SUBCLASS_VIDEO_CONTROL = 0x01;
-// Bits of the auto-exposure mode control
-static constexpr uint8_t EXPOSURE_MODE_MANUAL = 0x01;
-static constexpr uint8_t EXPOSURE_MODE_AUTO = 0x02;
-static constexpr uint8_t EXPOSURE_MODE_SHUTTER_PRIORITY = 0x04;
-static constexpr uint8_t EXPOSURE_MODE_APERTURE_PRIORITY = 0x08;
-
-/// How the value of an entity relates to the value of the camera.
-enum class ValueType : uint8_t {
-  VALUE_TYPE_PERCENT,        // 0 to 100 % of the range the camera reports
-  VALUE_TYPE_KELVIN,         // the value itself
-  VALUE_TYPE_MILLISECONDS,   // the camera counts in 0.1 ms
-  VALUE_TYPE_INDEX,          // the value itself, also for on and off
-  VALUE_TYPE_EXPOSURE_MODE,  // one bit for each mode
-};
 
 struct ControlInfo {
   bool terminal;     // of the camera terminal; otherwise of the processing unit
@@ -41,131 +23,105 @@ struct ControlInfo {
   uint8_t length;
   bool is_signed;
   ValueType type;
+  Control partner{CONTROL_COUNT};  // the automatic mode that sets this value, or the value that this mode sets
 };
 
 // In the order of Control
 static constexpr ControlInfo CONTROLS[CONTROL_COUNT] = {
-    {false, 0x02, 0, 2, true, ValueType::VALUE_TYPE_PERCENT},        // brightness
-    {false, 0x03, 1, 2, false, ValueType::VALUE_TYPE_PERCENT},       // contrast
-    {false, 0x07, 3, 2, false, ValueType::VALUE_TYPE_PERCENT},       // saturation
-    {false, 0x06, 2, 2, true, ValueType::VALUE_TYPE_PERCENT},        // hue
-    {false, 0x08, 4, 2, false, ValueType::VALUE_TYPE_PERCENT},       // sharpness
-    {false, 0x09, 5, 2, false, ValueType::VALUE_TYPE_PERCENT},       // gamma
-    {false, 0x04, 9, 2, false, ValueType::VALUE_TYPE_PERCENT},       // gain
-    {false, 0x01, 8, 2, false, ValueType::VALUE_TYPE_PERCENT},       // backlight compensation
-    {true, 0x06, 5, 2, false, ValueType::VALUE_TYPE_PERCENT},        // focus
-    {true, 0x0B, 9, 2, false, ValueType::VALUE_TYPE_PERCENT},        // zoom
-    {false, 0x0A, 6, 2, false, ValueType::VALUE_TYPE_KELVIN},        // white balance temperature
-    {true, 0x04, 3, 4, false, ValueType::VALUE_TYPE_MILLISECONDS},   // exposure time
-    {false, 0x0B, 12, 1, false, ValueType::VALUE_TYPE_INDEX},        // automatic white balance
-    {true, 0x02, 1, 1, false, ValueType::VALUE_TYPE_EXPOSURE_MODE},  // automatic exposure
-    {true, 0x08, 17, 1, false, ValueType::VALUE_TYPE_INDEX},         // automatic focus
-    {false, 0x05, 10, 1, false, ValueType::VALUE_TYPE_INDEX},        // power line frequency
+    {false, 0x02, 0, 2, true, ValueType::VALUE_TYPE_PERCENT},                                     // brightness
+    {false, 0x03, 1, 2, false, ValueType::VALUE_TYPE_PERCENT},                                    // contrast
+    {false, 0x07, 3, 2, false, ValueType::VALUE_TYPE_PERCENT},                                    // saturation
+    {false, 0x06, 2, 2, true, ValueType::VALUE_TYPE_PERCENT},                                     // hue
+    {false, 0x08, 4, 2, false, ValueType::VALUE_TYPE_PERCENT},                                    // sharpness
+    {false, 0x09, 5, 2, false, ValueType::VALUE_TYPE_PERCENT},                                    // gamma
+    {false, 0x04, 9, 2, false, ValueType::VALUE_TYPE_PERCENT},                                    // gain
+    {false, 0x01, 8, 2, false, ValueType::VALUE_TYPE_PERCENT},                                    // backlight comp.
+    {true, 0x06, 5, 2, false, ValueType::VALUE_TYPE_PERCENT, CONTROL_AUTO_FOCUS},                 // focus
+    {true, 0x0B, 9, 2, false, ValueType::VALUE_TYPE_PERCENT},                                     // zoom
+    {false, 0x0A, 6, 2, false, ValueType::VALUE_TYPE_KELVIN, CONTROL_AUTO_WHITE_BALANCE},         // white balance
+    {true, 0x04, 3, 4, false, ValueType::VALUE_TYPE_MILLISECONDS, CONTROL_AUTO_EXPOSURE},         // exposure time
+    {false, 0x0B, 12, 1, false, ValueType::VALUE_TYPE_INDEX, CONTROL_WHITE_BALANCE_TEMPERATURE},  // auto white b.
+    {true, 0x02, 1, 1, false, ValueType::VALUE_TYPE_EXPOSURE_MODE, CONTROL_EXPOSURE_TIME},        // auto exposure
+    {true, 0x08, 17, 1, false, ValueType::VALUE_TYPE_INDEX, CONTROL_FOCUS},                       // auto focus
+    {false, 0x05, 10, 1, false, ValueType::VALUE_TYPE_INDEX},                                     // power line freq.
 };
 
-static const LogString *control_name(Control control) {
-  switch (control) {
-    case CONTROL_BRIGHTNESS:
-      return LOG_STR("Brightness");
-    case CONTROL_CONTRAST:
-      return LOG_STR("Contrast");
-    case CONTROL_SATURATION:
-      return LOG_STR("Saturation");
-    case CONTROL_HUE:
-      return LOG_STR("Hue");
-    case CONTROL_SHARPNESS:
-      return LOG_STR("Sharpness");
-    case CONTROL_GAMMA:
-      return LOG_STR("Gamma");
-    case CONTROL_GAIN:
-      return LOG_STR("Gain");
-    case CONTROL_BACKLIGHT_COMPENSATION:
-      return LOG_STR("Backlight compensation");
-    case CONTROL_FOCUS:
-      return LOG_STR("Focus");
-    case CONTROL_ZOOM:
-      return LOG_STR("Zoom");
-    case CONTROL_WHITE_BALANCE_TEMPERATURE:
-      return LOG_STR("White balance temperature");
-    case CONTROL_EXPOSURE_TIME:
-      return LOG_STR("Exposure time");
-    case CONTROL_AUTO_WHITE_BALANCE:
-      return LOG_STR("Automatic white balance");
-    case CONTROL_AUTO_EXPOSURE:
-      return LOG_STR("Automatic exposure");
-    case CONTROL_AUTO_FOCUS:
-      return LOG_STR("Automatic focus");
-    default:
-      return LOG_STR("Power line frequency");
-  }
-}
+PROGMEM_STRING_TABLE(ControlStrings, "Brightness", "Contrast", "Saturation", "Hue", "Sharpness", "Gamma", "Gain",
+                     "Backlight compensation", "Focus", "Zoom", "White balance temperature", "Exposure time",
+                     "Automatic white balance", "Automatic exposure", "Automatic focus", "Power line frequency");
+static_assert(ControlStrings::COUNT == CONTROL_COUNT, "ControlStrings must follow Control");
 
-/// The driver finds units by GUID or terminal type, but not the processing unit, so read the descriptor.
-static void find_units(const usb_config_desc_t *config, uint8_t index, uint8_t *processing_unit,
-                       uint8_t *camera_terminal) {
-  const auto *data = reinterpret_cast<const uint8_t *>(config);
-  int camera = -1;
-  bool in_camera = false;
-  for (size_t pos = 0; pos + 2 < config->wTotalLength;) {
-    const uint8_t *desc = data + pos;
-    if (desc[0] < 2 || pos + desc[0] > config->wTotalLength)
-      return;
-    if (desc[1] == USB_B_DESCRIPTOR_TYPE_INTERFACE && desc[0] >= sizeof(usb_intf_desc_t)) {
-      const auto *intf = reinterpret_cast<const usb_intf_desc_t *>(desc);
-      const bool control =
-          intf->bInterfaceClass == USB_CLASS_VIDEO && intf->bInterfaceSubClass == SUBCLASS_VIDEO_CONTROL;
-      if (control)
-        camera++;
-      in_camera = control && camera == index;
-    } else if (in_camera && desc[1] == DESC_TYPE_CS_INTERFACE && desc[0] >= 6) {
-      if (desc[2] == VC_PROCESSING_UNIT) {
-        *processing_unit = desc[3];
-      } else if (desc[2] == VC_INPUT_TERMINAL && encode_uint16(desc[5], desc[4]) == UVC_HOST_ITT_CAMERA) {
-        *camera_terminal = desc[3];
-      }
-    }
-    pos += desc[0];
-  }
-}
+static const LogString *control_name(Control control) { return ControlStrings::get_log_str(control); }
 
-static int32_t decode_value(const uint8_t *data, const ControlInfo &info) {
-  uint32_t value = 0;
-  for (uint8_t i = 0; i < info.length; i++)
-    value |= static_cast<uint32_t>(data[i]) << (8 * i);
-  return info.is_signed ? static_cast<int16_t>(value) : static_cast<int32_t>(value);
+static constexpr uint32_t control_bit(Control control) { return 1UL << control; }
+
+void UVCCamera::setup_controls_() {
+#ifdef USE_SWITCH
+  for (switch_::Switch *entity : this->control_switches_) {
+    if (entity != nullptr)
+      entity->restore();
+  }
+#endif
 }
 
 void UVCCamera::connect_controls_(uint8_t address, uint8_t index) {
-  this->processing_unit_ = 0;
-  this->camera_terminal_ = 0;
+  ControlUnits units;
   // The driver keeps its device handle private; a client of our own reads the descriptor
   usb_host_client_handle_t client = nullptr;
   usb_host_client_config_t config{};
   config.max_num_event_msg = 1;
   config.async.client_event_callback = [](const usb_host_client_event_msg_t *, void *) {};
-  if (usb_host_client_register(&config, &client) != ESP_OK)
-    return;
-  usb_device_handle_t device;
-  if (usb_host_device_open(client, address, &device) == ESP_OK) {
-    const usb_config_desc_t *desc;
-    if (usb_host_get_active_config_descriptor(device, &desc) == ESP_OK)
-      find_units(desc, index, &this->processing_unit_, &this->camera_terminal_);
-    usb_host_device_close(client, device);
+  esp_err_t err = usb_host_client_register(&config, &client);
+  if (err == ESP_OK) {
+    usb_device_handle_t device;
+    err = usb_host_device_open(client, address, &device);
+    if (err == ESP_OK) {
+      const usb_config_desc_t *desc;
+      err = usb_host_get_active_config_descriptor(device, &desc);
+      if (err == ESP_OK)
+        units = find_control_units(reinterpret_cast<const uint8_t *>(desc), desc->wTotalLength, index);
+      usb_host_device_close(client, device);
+    }
+    usb_host_client_deregister(client);
   }
-  usb_host_client_deregister(client);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Reading the controls of the camera failed: %s", esp_err_to_name(err));
+  }
+  this->processing_unit_ = units.processing_unit;
+  this->camera_terminal_ = units.camera_terminal;
+  this->automatic_on_ = 0;
 
   this->changed_.store(0);
-  const uint32_t wanted = this->wanted_.load();
-  // Backwards, so that an automatic mode is off before its value is written
-  for (int i = CONTROL_COUNT - 1; i >= 0; i--)
-    this->transfer_control_(static_cast<Control>(i), (wanted & (1U << i)) != 0);
+  uint32_t read = this->control_entities_;
+  for (uint8_t i = 0; i != CONTROL_FIRST_SWITCH; i++) {
+    // Whether a value can be written depends on its automatic mode
+    if ((read & control_bit(static_cast<Control>(i))) != 0 && CONTROLS[i].partner != CONTROL_COUNT)
+      read |= control_bit(CONTROLS[i].partner);
+  }
+  this->transfer_controls_(read, this->wanted_.load());
 }
 
 void UVCCamera::write_controls_() {
   const uint32_t changed = this->changed_.exchange(0);
-  for (int i = CONTROL_COUNT - 1; i >= 0; i--) {
-    if ((changed & (1U << i)) != 0)
-      this->transfer_control_(static_cast<Control>(i), true);
+  this->transfer_controls_(changed, changed);
+}
+
+void UVCCamera::transfer_controls_(uint32_t read, uint32_t write) {
+  // Backwards, so that an automatic mode comes before the value it sets
+  for (uint8_t i = CONTROL_COUNT; i-- != 0;) {
+    const auto control = static_cast<Control>(i);
+    const Control partner = CONTROLS[i].partner;
+    const uint32_t bit = control_bit(control);
+    if (((read | write) & bit) == 0)
+      continue;
+    // The camera sets this value itself now. The wanted one is written once the automatic mode goes off.
+    if (partner != CONTROL_COUNT && (this->automatic_on_ & control_bit(partner)) != 0)
+      write &= ~bit;
+    this->transfer_control_(control, (write & bit) != 0);
+    if (i >= CONTROL_FIRST_SWITCH && partner != CONTROL_COUNT && (write & bit) != 0) {
+      read |= this->control_entities_ & control_bit(partner);
+      write |= this->wanted_.load() & control_bit(partner);
+    }
   }
 }
 
@@ -178,6 +134,8 @@ void UVCCamera::transfer_control_(Control control, bool write) {
       !supported) {
     if (write) {
       ESP_LOGW(TAG, "%s: not supported by this camera", LOG_STR_ARG(control_name(control)));
+      this->wanted_ &= ~control_bit(control);
+      this->finish_control_(control, NAN);
     }
     return;
   }
@@ -185,96 +143,102 @@ void UVCCamera::transfer_control_(Control control, bool write) {
     uint8_t data[4]{};
     const esp_err_t err = uvc_host_stream_unit_ctrl(this->stream_, unit, info.selector, code, data, info.length);
     if (err == ESP_OK)
-      *value = decode_value(data, info);
+      *value = decode_control(data, info.length, info.is_signed);
     return err == ESP_OK;
   };
-  int32_t min = 0, max = 0, step = 1;
-  if (info.type != ValueType::VALUE_TYPE_INDEX && info.type != ValueType::VALUE_TYPE_EXPOSURE_MODE &&
-      (!request(UVC_HOST_REQ_GET_MIN, &min) || !request(UVC_HOST_REQ_GET_MAX, &max) || max <= min))
+  ControlRange range;
+  if (has_range(info.type) && (!request(UVC_HOST_REQ_GET_MIN, &range.min) ||
+                               !request(UVC_HOST_REQ_GET_MAX, &range.max) || range.max <= range.min)) {
+    ESP_LOGW(TAG, "%s: the camera reports no range", LOG_STR_ARG(control_name(control)));
     return;
-  // For the exposure mode this is the set of modes that the camera has
+  }
   if (info.type != ValueType::VALUE_TYPE_INDEX)
-    request(UVC_HOST_REQ_GET_RES, &step);
+    request(UVC_HOST_REQ_GET_RES, &range.step);
 
-  int32_t raw = 0;
   if (write) {
-    const float value = this->wanted_values_[control].load();
-    switch (info.type) {
-      case ValueType::VALUE_TYPE_PERCENT:
-        raw = min + lroundf(value * static_cast<float>(max - min) / 100.0f);
-        break;
-      case ValueType::VALUE_TYPE_MILLISECONDS:
-        raw = lroundf(value * 10.0f);
-        break;
-      case ValueType::VALUE_TYPE_EXPOSURE_MODE:
-        if (value != 0.0f) {
-          raw = (step & EXPOSURE_MODE_AUTO) != 0 ? EXPOSURE_MODE_AUTO : EXPOSURE_MODE_APERTURE_PRIORITY;
-        } else {
-          raw = (step & EXPOSURE_MODE_MANUAL) != 0 ? EXPOSURE_MODE_MANUAL : EXPOSURE_MODE_SHUTTER_PRIORITY;
-        }
-        break;
-      default:
-        raw = lroundf(value);
-        break;
-    }
-    if (max > min) {
-      raw = std::clamp(raw, min, max);
-      if (step > 1)
-        raw = min + (raw - min) / step * step;
-    }
+    const int32_t raw = control_to_raw(this->wanted_values_[control].load(), info.type, range);
     uint8_t data[4];
-    for (uint8_t i = 0; i < sizeof(data); i++)
-      data[i] = static_cast<uint32_t>(raw) >> (8 * i);
+    put_le32(data, raw);
     const esp_err_t err =
         uvc_host_stream_unit_ctrl(this->stream_, unit, info.selector, UVC_HOST_REQ_SET_CUR, data, info.length);
-    // A camera refuses a value while the automatic mode for it is on
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "%s: the camera refused the value: %s", LOG_STR_ARG(control_name(control)), esp_err_to_name(err));
     }
   }
-  if (!request(UVC_HOST_REQ_GET_CUR, &raw))
+  int32_t raw = 0;
+  if (!request(UVC_HOST_REQ_GET_CUR, &raw)) {
+    ESP_LOGW(TAG, "%s: reading the value failed", LOG_STR_ARG(control_name(control)));
     return;
-  ESP_LOGD(TAG, "%s: %" PRId32 " (%" PRId32 " to %" PRId32 ")", LOG_STR_ARG(control_name(control)), raw, min, max);
-  float value = raw;
-  if (info.type == ValueType::VALUE_TYPE_PERCENT) {
-    value = roundf(100.0f * static_cast<float>(raw - min) / static_cast<float>(max - min));
-  } else if (info.type == ValueType::VALUE_TYPE_MILLISECONDS) {
-    value /= 10.0f;
-  } else if (info.type == ValueType::VALUE_TYPE_EXPOSURE_MODE) {
-    value = (raw & (EXPOSURE_MODE_AUTO | EXPOSURE_MODE_APERTURE_PRIORITY)) != 0;
   }
+  ESP_LOGV(TAG, "%s: %" PRId32 " (%" PRId32 " to %" PRId32 ")", LOG_STR_ARG(control_name(control)), raw, range.min,
+           range.max);
+  float value = control_from_raw(raw, info.type, range);
+  // Several percentages can be one step of the camera; the one that was asked for stays, so that small increments add
+  // up
+  if (info.type == ValueType::VALUE_TYPE_PERCENT && (this->wanted_.load() & control_bit(control)) != 0) {
+    const float wanted = this->wanted_values_[control].load();
+    if (control_to_raw(wanted, info.type, range) == raw)
+      value = wanted;
+  }
+  if (control >= CONTROL_FIRST_SWITCH) {
+    if (value != 0.0f) {
+      this->automatic_on_ |= control_bit(control);
+    } else {
+      this->automatic_on_ &= ~control_bit(control);
+    }
+  }
+  this->finish_control_(control, value);
+}
+
+void UVCCamera::finish_control_(Control control, float value) {
   this->current_values_[control].store(value);
-  this->to_publish_ |= 1U << control;
+  this->to_publish_ |= control_bit(control);
   App.wake_loop_threadsafe();
 }
 
 void UVCCamera::set_control(Control control, float value) {
+  // The worker does not exist then
+  if (this->is_failed())
+    return;
   this->wanted_values_[control].store(value);
-  this->wanted_ |= 1U << control;
-  this->changed_ |= 1U << control;
+  this->wanted_ |= control_bit(control);
+  this->changed_ |= control_bit(control);
   xTaskNotifyGive(this->worker_.get_handle());
+  // With a camera, the value is published once the camera has it
+  const StreamState state = this->state_.load();
+  if (state == StreamState::STREAM_STATE_IDLE || state == StreamState::STREAM_STATE_CLOSING)
+    this->publish_control_(control, value);
 }
 
 void UVCCamera::publish_controls_() {
-  uint32_t to_publish = this->to_publish_.exchange(0);
-  for (uint8_t i = 0; to_publish != 0; i++, to_publish >>= 1) {
-    if ((to_publish & 1) == 0)
-      continue;
-    const float value = this->current_values_[i].load();
+  if (this->to_publish_.load() == 0)
+    return;
+  // A control that was changed again is published after that change
+  const uint32_t to_publish = this->to_publish_.exchange(0) & ~this->changed_.load();
+  for (uint8_t i = 0; i != CONTROL_COUNT; i++) {
+    const auto control = static_cast<Control>(i);
+    if ((to_publish & control_bit(control)) != 0)
+      this->publish_control_(control, this->current_values_[i].load());
+  }
+}
+
+void UVCCamera::publish_control_(Control control, float value) {
 #ifdef USE_NUMBER
-    if (i < CONTROL_FIRST_SWITCH && this->control_numbers_[i] != nullptr)
-      this->control_numbers_[i]->publish_state(value);
+  if (control < CONTROL_FIRST_SWITCH && this->control_numbers_[control] != nullptr)
+    this->control_numbers_[control]->publish_state(value);
 #endif
+  // Only a number can show that the camera does not have the control
+  if (std::isnan(value))
+    return;
 #ifdef USE_SWITCH
-    if (i >= CONTROL_FIRST_SWITCH && i < CONTROL_POWER_LINE_FREQUENCY &&
-        this->control_switches_[i - CONTROL_FIRST_SWITCH] != nullptr)
-      this->control_switches_[i - CONTROL_FIRST_SWITCH]->publish_state(value != 0.0f);
+  if (control >= CONTROL_FIRST_SWITCH && control < CONTROL_POWER_LINE_FREQUENCY &&
+      this->control_switches_[control - CONTROL_FIRST_SWITCH] != nullptr)
+    this->control_switches_[control - CONTROL_FIRST_SWITCH]->publish_state(value != 0.0f);
 #endif
 #ifdef USE_SELECT
-    if (i == CONTROL_POWER_LINE_FREQUENCY && this->power_line_frequency_select_ != nullptr)
-      this->power_line_frequency_select_->publish_state(static_cast<size_t>(value));
+  if (control == CONTROL_POWER_LINE_FREQUENCY && this->power_line_frequency_select_ != nullptr)
+    this->power_line_frequency_select_->publish_state(static_cast<size_t>(value));
 #endif
-  }
 }
 
 }  // namespace esphome::usb_uvc

@@ -45,5 +45,4 @@ async def to_code(config: ConfigType) -> None:
             key,
             lambda entity, name=name: hub.set_control_switch(name, entity),
             apply=f"set_control({name}, state)",
-            publish="before",
         )

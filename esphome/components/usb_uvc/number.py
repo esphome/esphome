@@ -85,5 +85,4 @@ async def to_code(config: ConfigType) -> None:
             max_value=control.max_value,
             step=control.step,
             apply=f"set_control({name}, value)",
-            publish="before",
         )
