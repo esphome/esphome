@@ -32,7 +32,6 @@ class ApplianceDataTest : public ::testing::Test {
 TEST_F(ApplianceDataTest, StatusFields) {
   const auto data = reply(19, {{8, 0x80}, {13, 0x20}, {14, 0x70}, {16, 7}});
   EXPECT_EQ(decode_status(data.data(), data.size(), this->state_), DecodeResult::DECODE_RESULT_OK);
-  EXPECT_TRUE(this->state_.status_valid);
   EXPECT_TRUE(this->state_.follow_me);
   EXPECT_TRUE(this->state_.filter_alert);
   EXPECT_FALSE(this->state_.display_on);
@@ -42,7 +41,7 @@ TEST_F(ApplianceDataTest, StatusFields) {
 TEST_F(ApplianceDataTest, ShortRepliesLeaveTheStateAlone) {
   const auto data = reply(18, {{16, 7}});
   EXPECT_EQ(decode_status(data.data(), data.size(), this->state_), DecodeResult::DECODE_RESULT_TOO_SHORT);
-  EXPECT_FALSE(this->state_.status_valid);
+  EXPECT_EQ(this->state_.error_code, 0);
   EXPECT_EQ(this->group_(MideaGroup::MIDEA_GROUP_1, 16, {{4, 50}}), DecodeResult::DECODE_RESULT_TOO_SHORT);
   EXPECT_TRUE(std::isnan(this->state_.compressor_frequency));
 }

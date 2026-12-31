@@ -32,7 +32,6 @@ enum class MideaEnergyFormat : uint8_t {
 struct ApplianceState {
   // 0xC0 status
   uint8_t error_code{0};
-  bool status_valid{false};
   bool filter_alert{false};
   bool display_on{false};
   bool follow_me{false};

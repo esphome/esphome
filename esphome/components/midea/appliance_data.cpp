@@ -8,7 +8,6 @@ DecodeResult decode_status(const uint8_t *d, uint8_t size, ApplianceState &state
   // The data ends with the message counter and CRC, so the last field read (d[16]) needs 19 bytes
   if (size < 19)
     return DecodeResult::DECODE_RESULT_TOO_SHORT;
-  state.status_valid = true;
   state.follow_me = d[8] & 0x80;
   state.filter_alert = d[13] & 0x20;
   state.display_on = d[14] != 0x70;
