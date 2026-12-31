@@ -19,6 +19,7 @@ from esphome.components.esp32 import (
     request_software_coexistence,
 )
 from esphome.components.esp32_ble import IDF_MAX_CONNECTIONS, BTLoggers
+from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
 from esphome.components.wifi import DOMAIN as WIFI_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import (
@@ -377,7 +378,7 @@ async def to_code(config: ConfigType) -> None:
         (pause := config.get(CONF_SCAN_PAUSE))
         and pause[CONF_MODE] != SCAN_PAUSE_NEVER
         and WIFI_DOMAIN in CORE.config
-        and "esp32_hosted" not in CORE.config
+        and ESP32_HOSTED_DOMAIN not in CORE.config
     ):
         cg.add_define("USE_ESP32_BLE_TRACKER_SCAN_PAUSE")
         wifi.request_tx_backlog()

@@ -12,13 +12,14 @@
 #include <esp_wifi_types.h>
 #ifdef USE_WIFI_TX_BACKLOG
 #include <esp_private/wifi.h>  // esp_wifi_set_tx_done_cb()
+
+#include <atomic>
 #endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
 #include <freertos/task.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cinttypes>
 #include <memory>
 #include <utility>
@@ -114,12 +115,6 @@ static void count_tx_done(uint8_t ifidx, uint8_t * /*data*/, uint16_t * /*data_l
     s_tx_done.fetch_add(1, std::memory_order_release);
 }
 
-// done first (acquire): a frame accepted and finished between the two reads then shows as +1, never as -1.
-static uint32_t tx_in_driver() {
-  const uint32_t done = s_tx_done.load(std::memory_order_acquire);
-  return s_tx_accepted.load(std::memory_order_relaxed) - done;
-}
-
 // Runs on the TCP/IP thread. Installing only when it is not ours already keeps the function from wrapping itself.
 static esp_err_t swap_linkoutput(void *ctx) {
   auto *netif = static_cast<struct netif *>(ctx);
@@ -139,16 +134,14 @@ static void install_tx_backlog_count() {
     ESP_LOGW(TAG, "Send backlog counter not installed");
     return;
   }
-  s_tx_baseline = tx_in_driver();
-  s_tx_done_seen = s_tx_done.load(std::memory_order_acquire);
+  s_tx_done_seen = s_tx_done.load(std::memory_order_acquire);  // done first, as in get_tx_backlog()
   s_tx_accepted_seen = s_tx_accepted.load(std::memory_order_relaxed);
+  s_tx_baseline = s_tx_accepted_seen - s_tx_done_seen;
   s_tx_unfinished_since = s_tx_last_poll = App.get_loop_component_start_time();
 }
 
 // Finished frames stopped counting while new ones kept going in: something else took the TX-done callback
-static bool tx_done_callback_lost() {
-  const uint32_t done = s_tx_done.load(std::memory_order_acquire);
-  const uint32_t accepted = s_tx_accepted.load(std::memory_order_relaxed);
+static bool tx_done_callback_lost(uint32_t done, uint32_t accepted) {
   const uint32_t now = App.get_loop_component_start_time();
   // Polls far apart (BLE off) cannot tell when the new frames went in, so the wait starts over
   const bool gap = now - s_tx_last_poll >= TX_LOST_CB_QUIET_MS;
@@ -168,12 +161,15 @@ static bool tx_done_callback_lost() {
 uint32_t WiFiComponent::get_tx_backlog() {
   if (!s_sta_connected || !s_tx_backlog_installed)
     return 0;
-  if (tx_done_callback_lost()) {
+  // done first (acquire): a frame accepted and finished between the two reads then shows as +1, never as -1.
+  const uint32_t done = s_tx_done.load(std::memory_order_acquire);
+  const uint32_t accepted = s_tx_accepted.load(std::memory_order_relaxed);
+  if (tx_done_callback_lost(done, accepted)) {
     ESP_LOGW(TAG, "Send backlog counter stopped; off until the next connect");
     s_tx_backlog_installed = false;
     return 0;
   }
-  const uint32_t in_driver = tx_in_driver();
+  const uint32_t in_driver = accepted - done;
   // Frames that bypass lwIP (EAPOL rekeys) and join frames finishing after the baseline only count as done
   if (static_cast<int32_t>(in_driver - s_tx_baseline) < 0)
     s_tx_baseline = in_driver;

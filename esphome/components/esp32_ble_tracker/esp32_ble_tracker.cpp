@@ -575,7 +575,7 @@ void ESP32BLETracker::set_scanner_state_(ScannerState state) {
   this->state_version_++;
 #ifdef USE_BLE_SCANNER_STATE_CALLBACK
   // The reported state: the stop and start inside a scan period that goes on stay RUNNING.
-  if (this->get_scanner_state() == state && this->scanner_state_callback_.is_set()) {
+  if (this->scanner_state_callback_.is_set() && this->get_scanner_state() == state) {
     this->scanner_state_callback_.invoke(state);
   }
 #endif
