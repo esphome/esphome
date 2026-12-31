@@ -22,6 +22,7 @@
 #include "esphome/components/camera/camera.h"
 #endif
 
+#include <cstdlib>
 #include <functional>
 #include <vector>
 
@@ -80,6 +81,9 @@ bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor);
 
 class APIConnection final : public APIServerConnectionBase {
  public:
+  // Non-throwing, so a failed new returns nullptr and the client is refused instead of the device restarting
+  static void *operator new(size_t size) noexcept { return malloc(size); }  // NOLINT(cppcoreguidelines-no-malloc)
+  static void operator delete(void *ptr) { free(ptr); }                     // NOLINT(cppcoreguidelines-no-malloc)
   friend class APIServer;
   friend class EntityIterator;
   friend class testing::EmptyMessageBatchTest;

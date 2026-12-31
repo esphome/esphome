@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <span>
@@ -97,6 +98,9 @@ const LogString *api_error_to_logstr(APIError err);
 
 class APIFrameHelper {
  public:
+  // Non-throwing, so a failed new returns nullptr and the client is refused instead of the device restarting
+  static void *operator new(size_t size) noexcept { return malloc(size); }  // NOLINT(cppcoreguidelines-no-malloc)
+  static void operator delete(void *ptr) { free(ptr); }                     // NOLINT(cppcoreguidelines-no-malloc)
   APIFrameHelper() = default;
   explicit APIFrameHelper(std::unique_ptr<socket::Socket> socket) : socket_(std::move(socket)) {}
 
