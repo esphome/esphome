@@ -304,6 +304,8 @@ using dudanov::midea::ResponseStatus;
 
 static constexpr uint8_t GROUP_IDS[] PROGMEM = {1, 2, 4, 5, 7, 11};
 static_assert(sizeof(GROUP_IDS) == static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT));
+static constexpr uint8_t MAX_FAILED_ROUNDS = 3;
+static constexpr uint8_t QUERY_ANSWERED = 0xFF;
 static uint8_t group_id(uint8_t idx) { return progmem_read_byte(&GROUP_IDS[idx]); }
 
 /* ################## */
@@ -352,14 +354,20 @@ bool Appliance::queue_next_data_query_() {
 }
 
 void Appliance::queue_status_query_() {
+  this->status_answered_ = false;
   dudanov::midea::ac::QueryStateData data{};
   ESP_LOGV(Constants::TAG, "Enqueuing a GET_STATUS(0x41) request");
   this->m_queueRequest(FrameType::DEVICE_QUERY, std::move(data), [this](FrameData data) -> ResponseStatus {
     if (!data.hasStatus())
       return ResponseStatus::RESPONSE_WRONG;
-    const bool changed = this->read_status_fields_(data);
+    this->status_answered_ = true;
+    const DecodeResult result = decode_status(data.data(), data.size(), this->state_);
+    if (result == DecodeResult::DECODE_RESULT_TOO_SHORT && !this->short_status_logged_) {
+      this->short_status_logged_ = true;
+      ESP_LOGW(Constants::TAG, "Status reply has only %u bytes; the status entities stay unknown", data.size());
+    }
     const ResponseStatus status = this->m_readStatus(std::move(data));
-    if (changed)
+    if (result == DecodeResult::DECODE_RESULT_CHANGED)
       this->sendUpdate();
     return status;
   });
@@ -371,140 +379,50 @@ void Appliance::queue_group_query_(MideaGroup group) {
   GroupQueryData data(id);
   this->m_queueRequest(
       FrameType::DEVICE_QUERY, std::move(data),
-      [this, group](const FrameData &data) -> ResponseStatus { return this->read_group_(group, data); });
+      [this, group](const FrameData &data) -> ResponseStatus { return this->read_group_(group, data); }, nullptr,
+      [this, group]() { this->on_query_failed_(static_cast<uint8_t>(group)); });
+}
+
+// A query without a reply holds up everything else until its last attempt times out, so stop sending one the
+// appliance never answers. If the status query before it failed too, the appliance is just disconnected.
+void Appliance::on_query_failed_(uint8_t idx) {
+  if (!this->status_answered_ || this->failed_rounds_[idx] == QUERY_ANSWERED ||
+      ++this->failed_rounds_[idx] < MAX_FAILED_ROUNDS)
+    return;
+  ESP_LOGW(Constants::TAG, "No reply to the group %u query, not sending it again; its values stay unknown",
+           group_id(idx));
+  this->polled_groups_ &= ~(1U << idx);
 }
 
 /* ############### */
 /* ### PARSING ### */
 /* ############### */
 
-template<typename T> static bool same(T a, T b) { return a == b; }
-// NAN marks a value the appliance does not report; it never equals itself, so compare it explicitly
-static bool same(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
-
-template<typename T> static void update(T &property, T value, bool &changed) {
-  if (!same(property, value)) {
-    property = value;
-    changed = true;
-  }
-}
-
-bool Appliance::read_status_fields_(const FrameData &data) {
-  const uint8_t *d = data.data();
-  // The data ends with the message counter and CRC, so the last field read (d[16]) needs 19 bytes
-  if (data.size() < 19) {
-    if (!this->short_status_logged_) {
-      this->short_status_logged_ = true;
-      ESP_LOGW(Constants::TAG, "Status reply has %u bytes, expected 19; the status entities stay unknown", data.size());
-    }
-    return false;
-  }
-  bool changed = false;
-  update(this->state_.status_valid, true, changed);
-  update(this->state_.follow_me, static_cast<bool>(d[8] & 0x80), changed);
-  update(this->state_.filter_alert, static_cast<bool>(d[13] & 0x20), changed);
-  update(this->state_.display_on, d[14] != 0x70, changed);
-  update(this->state_.error_code, d[16], changed);
-  return changed;
-}
-
-static uint8_t bcd(uint8_t value) { return 10 * (value >> 4) + (value & 0x0F); }
-static bool is_bcd(uint8_t value) { return (value >> 4) <= 9 && (value & 0x0F) <= 9; }
-// Louver angles are 0-180 degrees; a larger value (0xF0 seen on a unit without an angle setting) is not an angle
-static float angle(uint8_t value) { return value <= 180 ? static_cast<float>(value) : NAN; }
-// Shortest reply that holds every field read from it, per group
-static constexpr uint8_t GROUP_MIN_SIZES[] PROGMEM = {17, 11, 21, 13, 14, 15};
-static_assert(sizeof(GROUP_MIN_SIZES) == static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT));
-
 ResponseStatus Appliance::read_group_(MideaGroup group, const FrameData &data) {
   const uint8_t *d = data.data();
   const uint8_t size = data.size();
   const uint8_t idx = static_cast<uint8_t>(group);
   const uint8_t id = group_id(idx);
-  if (!data.hasID(0xC1) || size < 4 || (d[3] & 0x0F) != (id & 0x0F))
+  if (size < 4 || !data.hasID(0xC1) || (d[3] & 0x0F) != (id & 0x0F))
     return ResponseStatus::RESPONSE_WRONG;
-  const uint8_t min_size = progmem_read_byte(&GROUP_MIN_SIZES[idx]);
-  if (size < min_size) {
-    // A reply in a layout this code does not know; its entities stay unknown, so say why once
-    if (!(this->short_groups_ & (1U << idx))) {
-      this->short_groups_ |= 1U << idx;
-      ESP_LOGW(Constants::TAG, "Group %u reply has %u bytes, expected %u; its values stay unknown", id, size, min_size);
-    }
-    return ResponseStatus::RESPONSE_OK;
-  }
-  bool changed = false;
-  auto &e = this->state_;
-  switch (group) {
-    case MideaGroup::MIDEA_GROUP_1:
-      update(e.compressor_frequency, static_cast<float>(d[4]), changed);
-      update(e.compressor_target_frequency, static_cast<float>(d[5]), changed);
-      update(e.compressor_current, static_cast<float>(d[7]), changed);
-      update(e.compressor_voltage, static_cast<float>(d[8]), changed);
-      update(e.indoor_coil_temperature, (static_cast<float>(d[11]) - 30.0f) * 0.5f, changed);
-      update(e.outdoor_coil_temperature, (static_cast<float>(d[12]) - 50.0f) * 0.5f, changed);
-      update(e.discharge_temperature, static_cast<float>(d[14]), changed);
+  this->failed_rounds_[idx] = QUERY_ANSWERED;
+  switch (decode_group(group, d, size, this->energy_format_, this->state_)) {
+    case DecodeResult::DECODE_RESULT_TOO_SHORT:
+      ESP_LOGW(Constants::TAG, "Group %u reply has only %u bytes; its values stay unknown", id, size);
+      this->polled_groups_ &= ~(1U << idx);
       break;
-    case MideaGroup::MIDEA_GROUP_2:
-      update(e.indoor_fan_target_speed, static_cast<float>(d[4] * 8), changed);
-      update(e.indoor_fan_speed, static_cast<float>(d[5] * 8), changed);
-      update(e.water_pump, static_cast<int8_t>((d[8] & 0x10) != 0), changed);
+    case DecodeResult::DECODE_RESULT_NOT_BCD:
+      // Binary values can pass for BCD by chance, so do not read any more of them
+      ESP_LOGW(Constants::TAG, "Energy data is not BCD; set energy_format: BINARY");
+      this->polled_groups_ &= ~(1U << idx);
+      this->sendUpdate();
       break;
-    case MideaGroup::MIDEA_GROUP_4: {
-      float total, current, power;
-      if (this->energy_format_ == MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BINARY) {
-        auto u32 = [d](uint8_t i) {
-          return (static_cast<uint32_t>(d[i]) << 24) | (static_cast<uint32_t>(d[i + 1]) << 16) |
-                 (static_cast<uint32_t>(d[i + 2]) << 8) | d[i + 3];
-        };
-        total = static_cast<float>(u32(4)) * 0.1f;
-        current = static_cast<float>(u32(12)) * 0.1f;
-        power = static_cast<float>((static_cast<uint32_t>(d[16]) << 16) | (static_cast<uint32_t>(d[17]) << 8) | d[18]) *
-                0.1f;
-      } else {
-        // A nibble above 9 means the unit reports binary; decoding it as BCD would feed wrong energy totals
-        static constexpr uint8_t ENERGY_BYTES[] = {4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18};
-        for (uint8_t i : ENERGY_BYTES) {
-          if (!is_bcd(d[i])) {
-            if (!this->bad_energy_logged_) {
-              this->bad_energy_logged_ = true;
-              ESP_LOGW(Constants::TAG, "Energy data is not BCD; set energy_format: BINARY");
-            }
-            return ResponseStatus::RESPONSE_OK;
-          }
-        }
-        auto energy = [d](uint8_t i) {
-          return 10000.0f * bcd(d[i]) + 100.0f * bcd(d[i + 1]) + bcd(d[i + 2]) + 0.01f * bcd(d[i + 3]);
-        };
-        total = energy(4);
-        current = energy(12);
-        power = 1000.0f * bcd(d[16]) + 10.0f * bcd(d[17]) + 0.1f * bcd(d[18]);
-      }
-      // All zero means the unit has no energy metering
-      if (total == 0.0f && current == 0.0f && power == 0.0f)
-        break;
-      update(e.total_energy, total, changed);
-      update(e.current_energy, current, changed);
-      update(e.real_time_power, power, changed);
+    case DecodeResult::DECODE_RESULT_CHANGED:
+      this->sendUpdate();
       break;
-    }
-    case MideaGroup::MIDEA_GROUP_5:
-      // 0 means the unit has no humidity sensor
-      update(e.indoor_humidity, d[4] != 0 ? static_cast<float>(d[4]) : NAN, changed);
-      update(e.outdoor_fan_speed, static_cast<float>(d[8] * 8), changed);
-      update(e.defrost, static_cast<int8_t>(d[10] != 0), changed);
-      break;
-    case MideaGroup::MIDEA_GROUP_7:
-      update(e.outdoor_unit_power, static_cast<float>(d[10] | (d[11] << 8)), changed);
-      break;
-    case MideaGroup::MIDEA_GROUP_11:
-      update(e.horizontal_louver_angle, angle(d[9]), changed);
-      update(e.vertical_louver_angle, angle(d[12]), changed);
-      break;
-    default:
+    case DecodeResult::DECODE_RESULT_UNCHANGED:
       break;
   }
-  if (changed)
-    this->sendUpdate();
   return ResponseStatus::RESPONSE_OK;
 }
 

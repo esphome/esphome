@@ -5,10 +5,9 @@
 // MideaUART
 #include <Appliance/AirConditioner/AirConditioner.h>
 
-#include <cmath>
-
 #include "esphome/core/defines.h"
 #include "appliance_base.h"
+#include "appliance_data.h"
 #include "esphome/components/sensor/sensor.h"
 #ifdef USE_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -34,62 +33,6 @@ enum class DisplayControl : uint8_t {
   DISPLAY_CONTROL_IR,    // always the IR remote, needs a transmitter
 };
 
-// Offsets below follow the payload layout documented by mill1000/midea-msmart (msmart/device/AC/command.py):
-// byte 0 is the message ID (0xC0, 0xC1), the last byte is the CRC8 and the one before it the
-// message counter.
-
-/// Optional C1 group data reports. Each is polled only when an entity that needs it is configured.
-enum class MideaGroup : uint8_t {
-  MIDEA_GROUP_1 = 0,   // compressor and refrigerant circuit
-  MIDEA_GROUP_2 = 1,   // indoor fan and condensate pump
-  MIDEA_GROUP_4 = 2,   // energy
-  MIDEA_GROUP_5 = 3,   // indoor humidity, outdoor fan, defrost
-  MIDEA_GROUP_7 = 4,   // outdoor unit power
-  MIDEA_GROUP_11 = 5,  // louver angles
-  MIDEA_GROUP_COUNT = 6,
-};
-
-/// How group 4 encodes energy values; differs between models
-enum class MideaEnergyFormat : uint8_t {
-  MIDEA_ENERGY_FORMAT_BCD = 0,
-  MIDEA_ENERGY_FORMAT_BINARY,
-};
-
-/// Values MideaUART does not track. Floats are NAN and tri-state flags -1 until reported.
-struct ApplianceState {
-  // 0xC0 status
-  uint8_t error_code{0};
-  bool status_valid{false};
-  bool filter_alert{false};
-  bool display_on{false};
-  bool follow_me{false};
-  // Group 1
-  float compressor_frequency{NAN};
-  float compressor_target_frequency{NAN};
-  float compressor_current{NAN};
-  float compressor_voltage{NAN};
-  float indoor_coil_temperature{NAN};
-  float outdoor_coil_temperature{NAN};
-  float discharge_temperature{NAN};
-  // Group 2
-  float indoor_fan_speed{NAN};
-  float indoor_fan_target_speed{NAN};
-  int8_t water_pump{-1};
-  // Group 4
-  float total_energy{NAN};
-  float current_energy{NAN};
-  float real_time_power{NAN};
-  // Group 5
-  float indoor_humidity{NAN};
-  float outdoor_fan_speed{NAN};
-  int8_t defrost{-1};
-  // Group 7
-  float outdoor_unit_power{NAN};
-  // Group 11
-  float horizontal_louver_angle{NAN};
-  float vertical_louver_angle{NAN};
-};
-
 /// MideaUART air conditioner with the group data and status fields of midea-msmart
 class Appliance : public dudanov::midea::ac::AirConditioner {
  public:
@@ -105,18 +48,19 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   void queue_status_query_();
   bool queue_next_data_query_();
   void queue_group_query_(MideaGroup group);
+  void on_query_failed_(uint8_t idx);
 
-  bool read_status_fields_(const dudanov::midea::FrameData &data);
   dudanov::midea::ResponseStatus read_group_(MideaGroup group, const dudanov::midea::FrameData &data);
 
   ApplianceState state_{};
   uint8_t polled_groups_{0};
-  uint8_t short_groups_{0};          // groups whose short reply was already logged
   bool short_status_logged_{false};  // a status reply too short for the status fields was logged
-  bool bad_energy_logged_{false};    // energy bytes that are not BCD were logged
+  // Rounds in which a query got no reply, per group; QUERY_ANSWERED once it got one
+  uint8_t failed_rounds_[static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT)]{};
   // Index of the next group query; group queries alternate with the status query
   uint8_t next_query_{0};
   bool status_turn_{true};
+  bool status_answered_{false};  // the last status query got a reply
   MideaEnergyFormat energy_format_{MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BCD};
 };
 
