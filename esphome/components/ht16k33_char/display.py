@@ -51,6 +51,10 @@ def _validate(config: ConfigType) -> ConfigType:
     if len(set(addresses)) != len(addresses):
         raise cv.Invalid("Every display needs its own address")
 
+    if "max_buffer_length" not in config:
+        # If max_buffer_length is not set, set it to 8 bytes per chip.
+        config["max_buffer_length"] = 8 * len(addresses)
+
     board = BOARDS[config[CONF_DEVICE]]
     limit = 0x3FFF if board.wide else 0x7F
     # Verify that the added characters are valid for this board.
@@ -69,7 +73,7 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.GenerateID(): cv.declare_id(HT16K33CharDisplay),
             cv.Required(CONF_DEVICE): cv.one_of(*BOARDS, upper=True),
-            cv.Optional(CONF_MAX_BUFFER_LENGTH, default=40): cv.int_range(
+            cv.Optional(CONF_MAX_BUFFER_LENGTH): cv.int_range(
                 min=4, max=MAX_BUFFER_LENGTH
             ),
             cv.Optional(CONF_INTENSITY, default=15): cv.int_range(min=0, max=15),
