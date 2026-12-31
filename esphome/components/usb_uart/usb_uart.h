@@ -243,11 +243,11 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   uint32_t flush_timeout_ms_{100};
   // millis() at which loop() restarts the input after a failed submit or chunk allocation, 0 when none
   std::atomic<uint32_t> input_retry_at_{0};
-  // 1-byte fields (no padding between groups)
-  std::atomic<bool> input_started_{true};
-  std::atomic<bool> input_paused_{false};  // stopped because the queue was full, loop() restarts it
-  std::atomic<bool> output_started_{true};
-  std::atomic<bool> initialised_{false};
+  // 1-byte fields (no padding between groups). Flags are bytes: atomic<bool> does not inline on Xtensa
+  std::atomic<uint8_t> input_started_{1};
+  std::atomic<uint8_t> input_paused_{0};  // stopped because the queue was full, loop() restarts it
+  std::atomic<uint8_t> output_started_{1};
+  std::atomic<uint8_t> initialised_{0};
   const uint8_t index_;
   bool debug_{};
   bool dummy_receiver_{};

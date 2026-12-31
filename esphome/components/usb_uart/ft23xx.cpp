@@ -281,7 +281,7 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
   auto callback = [this, channel](const usb_host::TransferStatus &status) {
     if (!status.success) {
       ESP_LOGE(TAG, "RX Transfer failed, status=%s", esp_err_to_name(status.error_code));
-      channel->input_started_.store(false);
+      channel->input_started_.store(0);
       return;
     }
 
@@ -311,7 +311,7 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
                 channel->index_);
     }
 
-    channel->input_started_.store(false);
+    channel->input_started_.store(0);
     this->start_input(channel);
   };
 

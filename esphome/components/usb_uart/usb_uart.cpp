@@ -229,7 +229,7 @@ void USBUartComponent::loop() {
   for (auto *channel : this->channels_) {
     // A load first: pauses are rare, and a one-byte exchange is a compare-and-swap loop on Xtensa
     if (channel->input_paused_.load()) {
-      channel->input_paused_.store(false);
+      channel->input_paused_.store(0);
       this->start_input(channel);
     }
     // Keep the loop running until a pending retry is due
@@ -281,7 +281,7 @@ bool USBUartComponent::has_input_room_(USBUartChannelBase *channel) {
   if (channel->input_paused_.load())
     return false;
   // Wake the loop after setting the flag: it may have drained the queue since the check above
-  channel->input_paused_.store(true);
+  channel->input_paused_.store(1);
   this->enable_loop_soon_any_context();
   App.wake_loop_threadsafe();
   return false;
@@ -292,7 +292,7 @@ void USBUartComponent::retry_input_later_(USBUartChannelBase *channel) {
   const uint32_t retry_at = millis() + INPUT_RETRY_DELAY_MS;
   channel->input_retry_at_.store(retry_at != 0 ? retry_at : 1);
   // Only now, so that another thread cannot claim the input before the retry is pending
-  channel->input_started_.store(false);
+  channel->input_started_.store(0);
   this->enable_loop_soon_any_context();
 }
 
@@ -304,8 +304,8 @@ bool USBUartComponent::claim_input_(USBUartChannelBase *channel) {
     return false;
   // A strong compare-exchange: the USB task and the main loop may both get here, and a spurious
   // failure would leave the input stopped with no data arriving to restart it
-  auto started = false;
-  return channel->input_started_.compare_exchange_strong(started, true);
+  uint8_t started = 0;
+  return channel->input_started_.compare_exchange_strong(started, 1);
 }
 
 void USBUartComponent::start_input(USBUartChannelBase *channel) {
@@ -329,7 +329,7 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
     if (!status.success) {
       ESP_LOGE(TAG, "Input transfer failed, status=%s", esp_err_to_name(status.error_code));
       // On failure, don't restart - let next read_array() trigger it
-      channel->input_started_.store(false);
+      channel->input_started_.store(0);
       return;
     }
 
@@ -362,7 +362,7 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
 
     // On success, restart input immediately from USB task for performance
     // start_input() handles backpressure: it does not submit a transfer while the queue is full
-    channel->input_started_.store(false);
+    channel->input_started_.store(0);
     this->start_input(channel);
   };
   // transfer_in() logs why it failed
@@ -378,15 +378,15 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
 
   // Atomically claim the "output in progress" flag. If already set, another thread
   // is handling the transfer; return immediately.
-  bool expected = false;
-  if (!channel->output_started_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+  uint8_t expected = 0;
+  if (!channel->output_started_.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
     return;
   }
 
   UsbOutputChunk *chunk = channel->output_queue_.pop();
   if (chunk == nullptr) {
     // Nothing to send — release the flag and return.
-    channel->output_started_.store(false, std::memory_order_release);
+    channel->output_started_.store(0, std::memory_order_release);
     return;
   }
 
@@ -401,7 +401,7 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
       ESP_LOGV(TAG, "Output Transfer result: length: %u; status %X", status.data_len, status.error_code);
     }
     channel->output_pool_.release(chunk);
-    channel->output_started_.store(false, std::memory_order_release);
+    channel->output_started_.store(0, std::memory_order_release);
     // Restart directly from USB task — safe because output_queue_ is lock-free
     // and transfer_out() uses thread-safe atomic slot allocation.
     this->start_output(channel);
@@ -411,7 +411,7 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
   if (!this->transfer_out(ep->bEndpointAddress, callback, chunk->data, len)) {
     // Transfer submission failed — return chunk and release flag so callers can retry.
     channel->output_pool_.release(chunk);
-    channel->output_started_.store(false, std::memory_order_release);
+    channel->output_started_.store(0, std::memory_order_release);
     return;
   }
   ESP_LOGV(TAG, "Output %u bytes started", len);
@@ -526,8 +526,8 @@ void USBUartTypeCdcAcm::on_disconnected() {
     }
     usb_host_interface_release(this->handle_, this->device_handle_, channel->cdc_dev_.bulk_interface_number);
     // Reset the input and output started flags to their initial state to avoid the possibility of spurious restarts
-    channel->input_started_.store(true);
-    channel->output_started_.store(true);
+    channel->input_started_.store(1);
+    channel->output_started_.store(1);
     channel->input_retry_at_.store(0);
     channel->input_buffer_.clear();
     // Drain any pending output chunks and return them to the pool
@@ -537,7 +537,7 @@ void USBUartTypeCdcAcm::on_disconnected() {
         channel->output_pool_.release(chunk);
       }
     }
-    channel->initialised_.store(false);
+    channel->initialised_.store(0);
     // The descriptors these point into are freed with the device
     channel->cdc_dev_ = {};
     channel->dtr_ = true;
@@ -608,7 +608,7 @@ void USBUartComponent::read_interface_descriptions_() {
   // modem transfer started during the reads would be cut off by the init config
   for (auto *channel : this->channels_) {
     if (channel->cdc_dev_.in_ep != nullptr)
-      channel->initialised_.store(true);
+      channel->initialised_.store(1);
   }
   this->enable_channels();
 }
@@ -753,7 +753,7 @@ bool USBUartComponent::run_config_machine_() {
       // mark the channel uninitialised so data flow isn't started on a misconfigured channel;
       // otherwise, leave the already-working channel as it was.
       if (init)
-        channel->initialised_.store(false);
+        channel->initialised_.store(0);
     } else if (this->cfg_mode_ == ConfigMode::CONFIG_MODE_MODEM) {
       // A single transfer, so only the first step issues one
       if (this->cfg_step_ == 0) {
@@ -769,8 +769,8 @@ bool USBUartComponent::run_config_machine_() {
 
   // Channel finished (or aborted). On full init, kick off data flow if still initialised.
   if (channel != nullptr && init && channel->initialised_.load()) {
-    channel->input_started_.store(false);
-    channel->output_started_.store(false);
+    channel->input_started_.store(0);
+    channel->output_started_.store(0);
     this->start_input(channel);
     // Send what was written while the channel was being set up
     this->start_output(channel);
