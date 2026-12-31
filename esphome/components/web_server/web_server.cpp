@@ -264,6 +264,15 @@ static UrlMatch match_url(const char *url_ptr, size_t url_len, bool only_domain,
   return match;
 }
 
+// Whether a name in the URL is this entity or device name. ESP32 matches the URL as it was sent, still encoded.
+static bool url_name_equals(const StringRef &url_name, const ProgmemStringRef &name) {
+#ifdef USE_ESP32
+  return web_server_base::encoded_url_equals(url_name, name.ram_ref());
+#else
+  return name.equals(url_name);
+#endif
+}
+
 bool UrlMatch::match_entity(EntityBase *entity) const {
   // Internal entities are unreachable by URL unless include_internal is set, as with the native API and MQTT.
   if (!this->include_internal && entity->is_internal())
@@ -274,11 +283,12 @@ bool UrlMatch::match_entity(EntityBase *entity) const {
   Device *entity_device = entity->get_device();
   if (this->device_name.empty() != (entity_device == nullptr))
     return false;
-  if (entity_device != nullptr && this->device_name != entity_device->get_name())
+  if (entity_device != nullptr &&
+      !url_name_equals(this->device_name, ProgmemStringRef(StringRef(entity_device->get_name()))))
     return false;
 #endif
 
-  return entity->name_equals(this->id);
+  return url_name_equals(this->id, entity->get_name_progmem());
 }
 
 #ifdef USE_WEBSERVER_CAPTIVE
@@ -1763,8 +1773,7 @@ void WebServer::update_json_(update::UpdateEntity *obj, JsonDetail start_config,
 
 bool WebServer::canHandle(AsyncWebServerRequest *request) const {
 #ifdef USE_ESP32
-  char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  StringRef url = request->url_to(url_buf);
+  const StringRef url = request->encoded_url();
 #else
   const auto &url = request->url();
 #endif
@@ -1802,8 +1811,7 @@ bool WebServer::canHandle(AsyncWebServerRequest *request) const {
 }
 void WebServer::handleRequest(AsyncWebServerRequest *request) {
 #ifdef USE_ESP32
-  char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  StringRef url = request->url_to(url_buf);
+  const StringRef url = request->encoded_url();
 #else
   const auto &url = request->url();
 #endif
@@ -1848,7 +1856,7 @@ void WebServer::handleRequest(AsyncWebServerRequest *request) {
     (this->*DOMAIN_HANDLERS[domain])(request, match);
     return;
   }
-  ESP_LOGV(TAG, "Request for unknown URL: %s", url.c_str());
+  ESP_LOGV(TAG, "Request for unknown URL: %.*s", static_cast<int>(url.length()), url.c_str());
   request->send(404, ESPHOME_F("text/plain"), ESPHOME_F("Not Found"));
 }
 

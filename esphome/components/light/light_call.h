@@ -149,7 +149,12 @@ class LightCall {
   /// Set the effect of the light by its name (StringRef overload to resolve ambiguity, zero-copy).
   LightCall &set_effect(StringRef effect) { return this->set_effect(effect.c_str(), effect.size()); }
   /// Set the effect of the light by its name and length (zero-copy from API).
+#ifdef USE_LIGHT_EFFECTS
   LightCall &set_effect(const char *effect, size_t len);
+#else
+  // No light in this build has effects, so there is no name to find
+  LightCall &set_effect(const char * /*effect*/, size_t /*len*/) { return *this; }
+#endif
   /// Set the effect of the light by its internal index number (only for internal use).
   LightCall &set_effect(uint32_t effect_number);
   LightCall &set_effect(optional<uint32_t> effect_number);

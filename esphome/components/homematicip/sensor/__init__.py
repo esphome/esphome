@@ -19,9 +19,11 @@ from .. import (
     CONF_HOMEMATICIP_DEVICE_ID,
     CONTACT_PUBLISHER,
     DEVICE_SCHEMA,
+    KIND_RELAY,
     RSSI,
     STATUS,
     STATUS_PUBLISHER,
+    final_validate_kind,
     homematicip_ns,
 )
 
@@ -81,6 +83,15 @@ CONFIG_SCHEMA = cv.All(
     ).extend(DEVICE_SCHEMA),
     cv.has_at_least_one_key(CONF_SIGNAL_STRENGTH, *READINGS),
 )
+
+
+def _final_validate(config: ConfigType) -> None:
+    # Every device has a signal strength, but only a relay has a meter
+    if any(key in config for key in READINGS):
+        final_validate_kind(KIND_RELAY)(config)
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
