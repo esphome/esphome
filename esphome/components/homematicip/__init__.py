@@ -59,6 +59,7 @@ MODEL_PLUG = "bosch-smart-plug"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
+UNPAIR_ACTION = "homematicip.unpair"
 TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
@@ -279,7 +280,7 @@ def _final_validate(config: ConfigType) -> None:
                 f"'{TURN_ON_FOR_ACTION}' needs a relay switch or a light for the same device",
                 path=[cv.ROOT_CONFIG_PATH, *path],
             )
-        if tail != [PAIR_ACTION, CONF_ID]:
+        if tail not in ([PAIR_ACTION, CONF_ID], [UNPAIR_ACTION, CONF_ID]):
             continue
         action = full_config.get_config_for_path(path[:-1])
         number = action[CONF_NUMBER]
@@ -331,6 +332,17 @@ automation.register_apply_action(
     automation.ApplyCall(
         "pair({}, {})", ((CONF_NUMBER, cg.uint32), (CONF_CODE, cg.std_string))
     ),
+)
+
+automation.register_apply_action(
+    UNPAIR_ACTION,
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(HomematicIP),
+            cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
+        }
+    ),
+    automation.ApplyCall("unpair({})", ((CONF_NUMBER, cg.uint32),)),
 )
 
 automation.register_apply_action(

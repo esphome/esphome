@@ -84,6 +84,10 @@ def _pair(number: int | Lambda) -> ConfigType:
     return {"homematicip.pair": {"id": ID("hub"), "number": number, "code": CODE}}
 
 
+def _unpair(number: int | Lambda) -> ConfigType:
+    return {"homematicip.unpair": {"id": ID("hub"), "number": number}}
+
+
 @pytest.mark.parametrize(
     ("numbers", "match"),
     [
@@ -187,28 +191,32 @@ def test_the_packet_interface_must_pass_plain_packets(
         homematicip.FINAL_VALIDATE_SCHEMA(HUB)
 
 
+@pytest.mark.parametrize("action", [_pair, _unpair])
 @pytest.mark.parametrize("number", [1, Lambda("return 3;")])
 def test_pairing_a_configured_device_is_accepted(
-    set_full_config: SetFullConfig, number: int | Lambda
+    set_full_config: SetFullConfig,
+    action: Callable[[int | Lambda], ConfigType],
+    number: int | Lambda,
 ) -> None:
     set_full_config(
         {
             "packet_interface": [LINK],
             "homematicip": HUB,
-            "button": [{"on_press": {"then": [_pair(number)]}}],
+            "button": [{"on_press": {"then": [action(number)]}}],
         }
     )
     homematicip.FINAL_VALIDATE_SCHEMA(HUB)
 
 
+@pytest.mark.parametrize("action", [_pair, _unpair])
 def test_pairing_a_device_that_is_not_configured_is_refused(
-    set_full_config: SetFullConfig,
+    set_full_config: SetFullConfig, action: Callable[[int | Lambda], ConfigType]
 ) -> None:
     set_full_config(
         {
             "packet_interface": [LINK],
             "homematicip": HUB,
-            "button": [{"on_press": {"then": [_pair(2)]}}],
+            "button": [{"on_press": {"then": [action(2)]}}],
         }
     )
     with pytest.raises(cv.Invalid, match="Device 2 is not in the 'devices'"):

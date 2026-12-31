@@ -291,6 +291,7 @@ class Device final {
   uint8_t sent_level_{NO_LEVEL};  // Whose bit the answer to the command clears
   static constexpr uint8_t NO_LEVEL = 0xFF;
 #endif
+  bool is_unpairing_{false};  // Until it is paired again, as it may miss the end
   uint8_t failures_{0};
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
@@ -326,6 +327,8 @@ class HomematicIP final : public Component {
   void dump_config() override;
   /// Lets a device join in the next minutes, with its number in the configuration and the text of its QR code.
   void pair(uint32_t number, const std::string &code);
+  /// Makes a device forget the network key, so that it can be paired again without a reset by hand.
+  void unpair(uint32_t number);
 
   SLOT_LIST(Device, devices_, register_device, HOMEMATICIP_DEVICE_COUNT)
 

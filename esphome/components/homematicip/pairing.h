@@ -43,4 +43,10 @@ PairingAccept make_pairing_accept(const Label &label, const PairingRequest &requ
 /// The device took over the network key. Only for a frame that decrypt() accepted.
 bool confirms_pairing(const Frame &frame);
 
+// Both are sent one after the other to unpair a device. In between, it replies that it is ready.
+static constexpr uint8_t UNPAIRING_REQUEST = 0xF0;
+static constexpr uint8_t UNPAIRING_CONFIRMATION = 0xF2;
+/// Only for a frame that decrypt() accepted.
+bool is_ready_to_unpair(const Frame &frame);
+
 }  // namespace esphome::homematicip

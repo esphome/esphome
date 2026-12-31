@@ -518,6 +518,26 @@ TEST_F(ValveTest, SendsTheFirstPositionAtOnce) {
   EXPECT_EQ(this->actuator_.levels, Levels{});
 }
 
+// Someone else may use it next
+TEST_F(ValveTest, AWaitingPositionIsNotSentAfterItWasUnpaired) {
+  for (uint32_t pause = 0; pause < 200; pause += 20) {
+    this->pair_();
+    this->hub_->unpair(1);
+    this->run_(pause);
+    this->move_(0, 1);
+    this->move_(1, 1);
+    this->run_until_([this] { return !this->actuator_.paired; });
+    this->run_(3000);
+    this->pair_();
+    this->actuator_.received.clear();
+    this->move_(2, 0.5f);
+    this->run_(3000);
+    EXPECT_EQ(this->actuator_.received, (std::vector<Bytes>{{2, 3, 100}})) << pause;
+    this->move_(2, 0);
+    this->run_(3000);
+  }
+}
+
 /// With the shortest time that the configuration allows.
 class ClosingValveTest : public ValveTest {
  protected:

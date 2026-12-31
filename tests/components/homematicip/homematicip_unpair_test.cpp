@@ -1,0 +1,318 @@
+#ifdef USE_HOST
+#include "fake_device.h"
+
+namespace esphome::homematicip::testing {
+
+static int gone;        // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool connected;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+class UnpairTest : public AccessPointTest {
+ protected:
+  void create() override {
+    this->radio_.devices = {&this->lamp_};
+    this->device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL, 3);
+    this->device_->set_contact_publisher([](bool is_connected, float /*rssi*/) {
+      connected = is_connected;
+      gone += !is_connected;
+    });
+    this->hub_->register_device(this->device_.get());
+    this->hub_->register_device(&this->other_device_);
+  }
+  void pair_and_verify_() {
+    this->pair_(this->lamp_);
+    this->lamp_.next_request = 0;
+    this->lamp_.report(this->lamp_.status());
+    this->run_(1000);
+    gone = 0;
+  }
+  void unpair_until_it_is_ready_() {
+    this->hub_->unpair(1);
+    this->run_until_([this] { return this->lamp_.is_ready; });
+  }
+
+  FakeSwitch lamp_{this->radio_};
+  FakeSwitch other_{this->radio_};
+  Device other_device_{DEVICE_2, BOSCH_LIGHT_CONTROL, 3};
+  std::unique_ptr<Device> device_;
+};
+
+TEST_F(UnpairTest, ADeviceCanBePairedAgain) {
+  this->pair_and_verify_();
+  for (int i = 0; i < 3; i++) {
+    this->hub_->unpair(1);
+    this->run_(2000);
+    EXPECT_FALSE(this->lamp_.paired);
+    EXPECT_EQ(gone, 1);
+    this->hub_->pair(1, QR_CODE);
+    this->run_(20000);
+    EXPECT_TRUE(this->lamp_.paired);
+    gone = 0;
+    this->device_->send_command({2, 4, uint8_t(i % 2 == 0 ? 200 : 0)});
+    this->run_(3000);
+    EXPECT_EQ(this->lamp_.relay, i % 2 == 0);
+    EXPECT_EQ(gone, 0);
+  }
+  this->expect_unique_counters_();
+}
+
+// As recorded from a plug
+TEST_F(UnpairTest, IsNotConnectedAlthoughItSendsOneMoreMessage) {
+  this->pair_and_verify_();
+  this->unpair_until_it_is_ready_();
+  this->lamp_.report(this->lamp_.status(), 0x85, this->radio_.now + 300);
+  this->run_(2000);
+  EXPECT_FALSE(this->lamp_.paired);
+  EXPECT_FALSE(connected);
+  this->hub_->pair(1, QR_CODE);
+  this->run_(20000);
+  EXPECT_TRUE(connected);
+}
+
+// It may sleep all the time in between
+TEST_F(UnpairTest, WaitsForAMessageOfTheDevice) {
+  this->pair_and_verify_();
+  this->radio_.loss = 1;
+  this->hub_->unpair(1);
+  this->run_(60000);
+  this->radio_.loss = 0;
+  this->run_(60000);
+  EXPECT_TRUE(this->lamp_.paired);
+  for (int i = 0; i < 2; i++) {  // After the first one, the hub may ask for the counter
+    this->lamp_.report(this->lamp_.status());
+    this->run_(2000);
+  }
+  EXPECT_FALSE(this->lamp_.paired);
+}
+
+TEST_F(UnpairTest, NothingIsSentToADeviceThatIsGone) {
+  this->pair_and_verify_();
+  this->device_->add_status_channel(7);  // The hub asks for this one after the other
+  this->unpair_until_it_is_ready_();
+  this->run_until_([this] { return !this->lamp_.paired; });
+  this->run_(100);
+  const size_t sent = this->radio_.sent.size();
+  this->run_(60 * 60 * 1000);
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+}
+
+// The device is ready, but the hub does not know it yet
+TEST_F(UnpairTest, ACommandAtTheEndIsReportedAsLost) {
+  this->pair_and_verify_();
+  int lost = 0;
+  entities[0].emplace_back([&lost](const Status &status) {
+    lost += status.message.empty();
+    return false;
+  });
+  this->device_->set_status_publisher(publish<0>);
+  this->unpair_until_it_is_ready_();
+  this->radio_.lose_from_device = 1;
+  this->radio_.lose_from_access_point = 1;
+  this->device_->send_command({2, 4, 200});
+  this->run_until_([this] { return !this->lamp_.paired; });
+  this->run_(100);
+  const size_t sent = this->radio_.sent.size();
+  this->run_(10000);
+  EXPECT_EQ(lost, 1);
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+  entities[0].clear();
+}
+
+TEST_F(UnpairTest, ARecordingDoesNotLookLikeTheEnd) {
+  this->pair_and_verify_();
+  this->unpair_until_it_is_ready_();
+  const Bytes recording = to_packet(this->lamp_.last);
+  this->run_(2000);
+  this->hub_->pair(1, QR_CODE);
+  this->run_(20000);
+  ASSERT_TRUE(this->lamp_.paired);
+  this->restart_();
+  this->radio_.loss = 1;
+  this->run_(5000);
+  this->hub_->unpair(1);
+  this->run_(5000);
+  this->radio_.loss = 0;
+  gone = 0;
+  this->radio_.waiting.emplace_back(0, recording);
+  this->run_(100);
+  EXPECT_EQ(gone, 0);
+  this->run_(5000);
+  EXPECT_FALSE(this->lamp_.paired);  // The question for the counter was enough for the real one
+}
+
+TEST_F(UnpairTest, WorksWithABadConnection) {
+  for (int i = 0; i < 20; i++) {
+    this->radio_.loss = 0;
+    this->pair_and_verify_();
+    this->hub_->unpair(1);
+    this->radio_.loss = 0.4;
+    int messages = 0;
+    for (; this->lamp_.paired && messages < 30; messages++) {
+      this->lamp_.report(this->lamp_.status());
+      this->run_(5000);
+    }
+    EXPECT_LT(messages, 30);
+    EXPECT_GE(gone, 1);
+  }
+}
+
+TEST_F(UnpairTest, RepeatsTheEnd) {
+  this->pair_and_verify_();
+  this->unpair_until_it_is_ready_();
+  this->radio_.lose_from_access_point = 2;
+  this->run_(800);
+  EXPECT_FALSE(this->lamp_.paired);
+  this->run_(3000);
+  EXPECT_EQ(gone, 1);
+}
+
+TEST_F(UnpairTest, IsNotOverBeforeTheEndWasSent) {
+  this->pair_and_verify_();
+  this->unpair_until_it_is_ready_();
+  this->radio_.jammed = true;
+  this->run_(200);
+  EXPECT_EQ(gone, 0);
+  this->radio_.jammed = false;
+  this->run_(3000);
+  EXPECT_FALSE(this->lamp_.paired);
+  EXPECT_EQ(gone, 1);
+}
+
+// An automation can react to the lost connection
+TEST_F(UnpairTest, ACommandAfterTheEndIsNotCutShort) {
+  static Device *device;
+  this->pair_and_verify_();
+  device = this->device_.get();
+  this->device_->set_contact_publisher([](bool is_connected, float /*rssi*/) {
+    if (!is_connected && device != nullptr)
+      std::exchange(device, nullptr)->send_command({2, 4, 200});
+  });
+  std::vector<Bytes> lost;
+  entities[0].emplace_back([&lost](const Status &status) {
+    if (status.message.empty())
+      lost.emplace_back(status.command.begin(), status.command.end());
+    return false;
+  });
+  this->device_->set_status_publisher(publish<0>);
+  this->hub_->unpair(1);
+  this->run_(15000);
+  EXPECT_EQ(lost, (std::vector<Bytes>{{}, {2, 4, 200}}));
+  entities[0].clear();
+}
+
+// It gave up, but is still paired
+TEST_F(UnpairTest, StartsAgainIfTheDeviceMissedTheEnd) {
+  this->pair_and_verify_();
+  this->unpair_until_it_is_ready_();
+  this->radio_.loss = 1;
+  this->run_(3000);
+  this->lamp_.send_again = 0;
+  this->radio_.loss = 0;
+  EXPECT_TRUE(this->lamp_.paired);
+  this->lamp_.report(this->lamp_.status());
+  this->run_(3000);
+  EXPECT_FALSE(this->lamp_.paired);
+}
+
+TEST_F(UnpairTest, WorksAfterARestart) {
+  this->pair_and_verify_();
+  this->restart_();
+  this->run_(1000);
+  this->hub_->unpair(1);
+  this->run_(3000);
+  EXPECT_FALSE(this->lamp_.paired);
+  this->expect_unique_counters_();
+}
+
+TEST_F(UnpairTest, AnotherDeviceCanTakeTheNumberAtOnce) {
+  this->pair_and_verify_();
+  this->other_.label_key = LABEL_KEY_2;
+  this->other_.sgtin = SGTIN_2;
+  this->unpair_until_it_is_ready_();
+  this->hub_->pair(1, QR_CODE_2);
+  this->radio_.devices.push_back(&this->other_);
+  this->other_.next_request = millis() + 100;
+  this->run_(5000);
+  ASSERT_TRUE(this->other_.paired);
+  gone = 0;
+  this->device_->send_command({2, 4, 200});
+  this->run_(20 * 60 * 1000);
+  EXPECT_TRUE(this->other_.paired);
+  EXPECT_TRUE(this->other_.relay);
+  EXPECT_EQ(gone, 0);
+}
+
+// The device wanted an answer to the message that it was unpaired after
+TEST_F(UnpairTest, OldAnswersAreNotSentAfterPairingAgain) {
+  this->pair_and_verify_();
+  this->hub_->unpair(1);
+  this->lamp_.report(this->lamp_.status(), 0x85);
+  this->run_(3000);
+  ASSERT_FALSE(this->lamp_.paired);
+  this->hub_->pair(1, QR_CODE);
+  this->run_(15000);
+  ASSERT_TRUE(this->lamp_.paired);
+  this->lamp_.answers.clear();
+  this->lamp_.report(this->lamp_.status(), 0x85);
+  this->run_(3000);
+  EXPECT_EQ(this->lamp_.answers, std::vector<uint8_t>{uint8_t(this->lamp_.sequence - 1)});
+}
+
+// Each frame needs a counter that was never used before
+TEST_F(UnpairTest, WaitsForASavedCounter) {
+  this->pair_and_verify_();
+  this->preferences_.fail();
+  this->restart_();
+  this->radio_.sent.clear();
+  this->hub_->unpair(1);
+  this->lamp_.report(this->lamp_.status());
+  this->run_(3000);
+  for (const Bytes &packet : this->radio_.sent) {
+    Frame frame;
+    ASSERT_TRUE(frame.decode(packet));
+    EXPECT_TRUE(frame.is_acknowledgement());
+  }
+  EXPECT_TRUE(this->lamp_.paired);
+  this->preferences_.work_again();
+  this->run_(11000);
+  this->lamp_.report(this->lamp_.status());
+  this->run_(3000);
+  EXPECT_FALSE(this->lamp_.paired);
+}
+
+// The last saved counter can be used up at any step. Before it, there is always one for the end, and after it never.
+TEST_F(UnpairTest, IsNotOverWithoutACounterForTheEnd) {
+  int unpaired = 0;
+  for (int requests = 42; requests < 52; requests++) {
+    this->pair_and_verify_();
+    this->preferences_.fail();
+    for (int i = 0; i < requests; i++) {
+      this->device_->request_status();
+      this->run_(300);
+    }
+    gone = 0;
+    this->hub_->unpair(1);
+    this->run_(1500);
+    EXPECT_EQ(gone, this->lamp_.paired ? 0 : 1) << requests;
+    unpaired += gone;
+    this->preferences_.work_again();
+    this->lamp_.forget();
+    this->run_(15 * 60 * 1000);
+  }
+  EXPECT_GT(unpaired, 0);
+  EXPECT_LT(unpaired, 10);
+}
+
+TEST_F(UnpairTest, OnlyWhenAsked) {
+  this->pair_and_verify_();
+  this->hub_->unpair(2);
+  this->hub_->unpair(255);
+  this->lamp_.send(Content::CONTENT_NETWORK_MANAGEMENT, {0xF1}, 0);
+  this->run_(3000);
+  this->lamp_.report(this->lamp_.status());
+  this->run_(3000);
+  EXPECT_TRUE(this->lamp_.paired);
+  EXPECT_EQ(gone, 0);
+}
+
+}  // namespace esphome::homematicip::testing
+#endif  // USE_HOST

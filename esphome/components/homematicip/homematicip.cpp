@@ -401,11 +401,20 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 
 Frame HomematicIP::make_reply_(Device &device, const Frame &frame) {
   // After pairing, the device ignores everything else until it knows the counter. For a press, this also works as an
-  // acknowledgement, and the reply shows whether it is one of the last frames that the device sent.
-  if ((confirms_pairing(frame) || (!device.verified_ && is_press(frame))) && this->has_counter_())
+  // acknowledgement, and the reply shows whether it is one of the last frames that the device sent. Someone could also
+  // have recorded that a device was ready to be unpaired.
+  const bool needs_proof = is_press(frame) || (device.is_unpairing_ && frame.content() != Content::CONTENT_COUNTER);
+  if ((confirms_pairing(frame) || (!device.verified_ && needs_proof)) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REQUEST, frame.counter());
   if (is_counter(frame, COUNTER_REQUEST) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REPLY, frame.counter());
+  if (device.is_unpairing_ && this->has_counter_()) {
+    // In place of the acknowledgement, as a device with a battery sleeps after that
+    const uint8_t message[] = {is_ready_to_unpair(frame) ? UNPAIRING_CONFIRMATION : UNPAIRING_REQUEST};
+    Frame reply = this->seal_(device, Content::CONTENT_NETWORK_MANAGEMENT, message);
+    reply.set_acknowledges();
+    return reply;
+  }
   return Frame::acknowledgement(frame);
 }
 
@@ -504,6 +513,17 @@ void HomematicIP::pair(uint32_t number, const std::string &code) {
   this->pairing_reply_ = {};  // It may be for another device, which would get the same address
 }
 
+void HomematicIP::unpair(uint32_t number) {
+  auto *const device = std::ranges::find(this->devices_, this->address_ + number, &Device::address_);
+  if (device == this->devices_.end()) {
+    ESP_LOGE(TAG, "Device %" PRIu32 " is not in the configuration", number);
+    return;
+  }
+  ESP_LOGI(TAG, "Device %" PRIu32 ": will be unpaired when it sends something", number);
+  (*device)->is_unpairing_ = true;
+  (*device)->request_(Task::TASK_STATUS);  // So that it does so now
+}
+
 void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now) {
   Pairing &pairing = this->pairing_;
   // The device will count from the next counter of this side, which is set to the time first
@@ -520,6 +540,7 @@ void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &requ
   pairing.counter = std::min(pairing.counter, counter);  // The device may confirm any of the replies
   const auto accept =
       make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_, counter, random);
+  pairing.device->is_unpairing_ = false;
   this->pairing_reply_ = Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept);
   this->pairing_reply_at_ = now + PAIRING_DELAY_MS;
 }
@@ -532,6 +553,7 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, float rssi,
     return;  // Recorded and sent again by someone else
   const bool repeated = device.verified_ && counter == device.counter_;
   this->last_received_ = now;
+  bool is_confirmed = false;
   // Also to a repeated frame, as the device missed the first reply. One that cannot be sent would use up a counter.
   if (this->can_reply_()) {
     const Frame reply = this->make_reply_(device, frame);
@@ -541,16 +563,33 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, float rssi,
     if (millis() - now >= REPLY_DELAY_MS + REPLY_WINDOW_MS || !this->send_(reply, this->reply_airtime_)) {
       ESP_LOGW(TAG, "No reply sent in time, as the radio was busy");
       this->reply_airtime_.add(30);  // It may have used up a counter, and these must stay behind the clock
+    } else {
+      is_confirmed = !reply.is_acknowledgement();
     }
   } else if (this->request_log_.allow(now)) {
     ESP_LOGW(TAG, "No reply sent, as the airtime for replies is used up");
   }
+  if (device.is_unpairing_ && is_ready_to_unpair(frame) && !is_confirmed)
+    return;  // It is still paired, so this starts again
   if (!repeated)
     this->handle_message_(device, frame, rssi, now);
 }
 
 void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now) {
   const uint32_t counter = frame.counter();
+  if (device.is_unpairing_ && device.verified_ && is_ready_to_unpair(frame)) {
+    // The confirmation was sent as the reply. If the device missed it, this starts again.
+    ESP_LOGI(TAG, "Device %" PRIu32 ": unpaired", this->number_(device));
+    if (this->exchange_.device == &device)
+      this->exchange_.device = nullptr;
+    device.requested_ = 0;
+    device.drop_levels_();
+    device.answers_.clear();
+    device.counter_ = counter;
+    device.publish_({}, true);
+    device.publish_contact_(false, NAN, now);  // Last, as an automation can send a command then
+    return;
+  }
   const auto payload = frame.payload();
   // A lower counter is that of a recording from an earlier pairing
   const bool is_paired = this->pairing_.device == &device && counter >= this->pairing_.counter;
@@ -612,7 +651,8 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     return;
   }
   device.counter_ = counter;
-  device.publish_contact_(true, rssi, now);
+  if (!device.is_unpairing_)  // It can still send messages until it has forgotten the key
+    device.publish_contact_(true, rssi, now);
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
