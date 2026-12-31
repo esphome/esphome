@@ -192,7 +192,7 @@ class TuyaWatchdogTest : public ::testing::Test {
   // The reply wait is over and a timer runs the queue ahead of the read of the loop
   void timer_after_reply_wait_() {
     this->sut_.last_command_timestamp_ = millis() - REPLY_TIMEOUT_MS - 1;
-    this->sut_.process_command_queue_();
+    this->sut_.process_command_queue();
   }
 
   // A heartbeat without a reply: sent once more, then dropped

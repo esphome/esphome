@@ -46,7 +46,8 @@ ACTION_RESET = "reset"
 tuya_ns = cg.esphome_ns.namespace("tuya")
 TuyaDatapointType = tuya_ns.enum("TuyaDatapointType", is_class=True)
 Tuya = tuya_ns.class_("Tuya", cg.Component)
-TuyaUART = tuya_ns.class_("TuyaUART", Tuya, uart.UARTDevice)
+TuyaUARTTransport = tuya_ns.class_("TuyaUARTTransport", Tuya, uart.UARTDevice)
+TuyaUART = tuya_ns.class_("TuyaUART", TuyaUARTTransport)
 
 TuyaDatapoint = tuya_ns.struct("TuyaDatapoint")
 
