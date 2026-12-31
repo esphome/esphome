@@ -106,6 +106,13 @@ def _reject_bool(value: Any) -> Any:
     return value
 
 
+def _reject_zero_byte(value: str) -> str:
+    """trigger() takes a constant as a C string, which ends at the first zero byte."""
+    if "\0" in value:
+        raise cv.Invalid("A text cannot contain a zero byte")
+    return value
+
+
 _VARIABLE_TYPES: dict[str, _VariableType] = {
     "bool": _VariableType(
         EventVariableType.EVENT_VARIABLE_TYPE_BOOL,
@@ -137,7 +144,7 @@ _VARIABLE_TYPES: dict[str, _VariableType] = {
         cg.StringRef,  # into the data block, which the next event changes
         cg.std_string,
         "get_string",
-        cv.string_strict,
+        cv.All(cv.string_strict, _reject_zero_byte),
         1,  # the terminating zero
     ),
 }

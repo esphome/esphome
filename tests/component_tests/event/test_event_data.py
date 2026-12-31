@@ -141,6 +141,7 @@ button:
         ("steps: -2147483648", "steps: value must be at least -2147483647"),
         ("action: released", "action takes at most 7 bytes"),
         ("action: 7", "action: Must be string"),
+        (r'action: "ab\0cd"', "action: A text cannot contain a zero byte"),
     ],
 )
 def test_trigger_data_is_checked(
