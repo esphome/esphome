@@ -1623,6 +1623,12 @@ void WiFiComponent::enable() {
   // start() can safely run.
   this->wifi_lazy_init_();
 #endif
+#if defined(USE_ESP8266) && defined(USE_ESPNOW)
+  // Stop the hidden soft-AP ESP-NOW ran while Wi-Fi was off, and give the SDK time to finish. Joining with it still up
+  // can time out every handshake until a reboot.
+  this->wifi_mode_(false, false);
+  delay(10);
+#endif
   this->start();
 }
 
