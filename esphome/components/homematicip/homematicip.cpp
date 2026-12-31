@@ -665,6 +665,9 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
       this->finish_late_command_(device);
   } else if (is_late && message[2] < ANSWER_ERROR) {
     this->finish_late_command_(device);  // Or a timer would run twice
+    // A short timer may be over before the status comes, which then looks as if it was ignored
+    if (device.command_.size() == MAX_COMMAND_SIZE && device.command_[0] == COMMAND_SET_LEVEL)
+      device.command_.clear();
     device.request_(Task::TASK_STATUS);
     device.retry_.reset();  // Asks now, as a short timer may soon be over
   } else if (is_answer && task == Task::TASK_COMMAND) {

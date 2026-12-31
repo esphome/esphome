@@ -1161,7 +1161,23 @@ class CoverAndLampTest : public CoverTest {
     this->relay_ = std::make_unique<HomematicIPSwitch>(this->lamp_device_.get());
     this->add_entity_<1>(this->lamp_device_.get(), this->relay_.get());
   }
+  /// Pairs another shutter, which no entity shows.
+  void pair_third_() {
+    static constexpr Key LABEL_KEY_3{0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+                                     0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
+    this->shutter_3_.label_key = LABEL_KEY_3;
+    this->shutter_3_.sgtin[11] = 3;
+    this->third_device_ = std::make_unique<Device>(DEVICE_3, 354, 3);
+    this->hub_->register_device(this->third_device_.get());
+    this->radio_.devices.push_back(&this->shutter_3_);
+    this->hub_->pair(77, "XX01SG3014F711A000000000000003DLK0123456789ABCDEF0123456789ABCDEF");
+    this->shutter_3_.next_request = millis() + 1;
+    this->run_(15000);
+    ASSERT_TRUE(this->shutter_3_.paired);
+  }
+  static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 77;
   FakeSwitch lamp_{this->radio_};
+  FakeShutter shutter_3_{this->radio_};
   std::unique_ptr<Device> lamp_device_;
   std::unique_ptr<Device> third_device_;
   std::unique_ptr<HomematicIPSwitch> relay_;
@@ -1194,22 +1210,26 @@ TEST_F(CoverAndLampTest, AnInterruptedCommandDoesNotRunTwice) {
   EXPECT_LE(more, 14);  // Of 160, as its answer can collide again and again
 }
 
+// Also if it only confirms the command, without its state
 TEST_F(CoverAndLampTest, AnInterruptedCommandIsSentAgainIfItWasLostOrIgnored) {
   this->pair_second_(this->lamp_);
-  for (const bool is_ignored : {false, true}) {
-    this->relay_->turn_off();
-    this->run_(5000);
-    this->lamp_.commands = 0;
-    this->lamp_.ignored = is_ignored;
-    this->radio_.lose_from_device = is_ignored;
-    this->radio_.lose_from_access_point = !is_ignored;
-    this->relay_->turn_on();
-    this->run_(100);
-    EXPECT_LT(this->stop_and_wait_(), 220u);
-    this->run_(5000);
-    EXPECT_TRUE(this->lamp_.relay) << is_ignored;
-    EXPECT_TRUE(this->relay_->state) << is_ignored;
-    EXPECT_EQ(this->lamp_.commands, 1 + is_ignored);
+  for (const bool only_confirms : {false, true}) {
+    this->lamp_.only_confirms = only_confirms;
+    for (const bool is_ignored : {false, true}) {
+      this->relay_->turn_off();
+      this->run_(5000);
+      this->lamp_.commands = 0;
+      this->lamp_.ignored = is_ignored;
+      this->radio_.lose_from_device = is_ignored;
+      this->radio_.lose_from_access_point = !is_ignored;
+      this->relay_->turn_on();
+      this->run_(100);
+      EXPECT_LT(this->stop_and_wait_(), 220u);
+      this->run_(5000);
+      EXPECT_TRUE(this->lamp_.relay) << is_ignored << only_confirms;
+      EXPECT_TRUE(this->relay_->state) << is_ignored << only_confirms;
+      EXPECT_EQ(this->lamp_.commands, 1 + is_ignored) << only_confirms;
+    }
   }
 }
 
@@ -1257,9 +1277,32 @@ TEST_F(CoverAndLampTest, ALateAnswerDuringAnotherExchangeWithTheDeviceCounts) {
   }
 }
 
+// The status that the late answer asks for waits for a shutter that does not answer its stop, until the timer is over
+TEST_F(CoverAndLampTest, ALateAnswerConfirmsATimerThatIsOverBeforeTheStatusComes) {
+  this->pair_second_(this->lamp_);
+  this->pair_third_();
+  this->open_(this->shutter_);
+  this->lamp_.commands = 0;
+  this->lamp_.only_acknowledges = true;
+  this->lamp_device_->turn_on_for(1000);
+  this->run_until_([this] { return this->lamp_.commands == 1; });
+  const uint8_t number = this->lamp_.last_number;
+  this->lamp_.relay = true;  // It carried the command out
+  this->lamp_.off_at = this->radio_.now + 1000;
+  this->run_(100);  // Its acknowledgement arrives
+  EXPECT_LT(this->stop_and_wait_(), 220u);
+  this->lamp_.only_acknowledges = false;
+  this->shutter_3_.only_acknowledges = true;
+  this->third_device_->send_command({COMMAND_STOP, 4});
+  this->lamp_.send(Content::CONTENT_APPLICATION, {0x02, number, 0}, this->radio_.now);
+  this->run_(15000);
+  EXPECT_EQ(this->lamp_.commands, 1);
+  EXPECT_FALSE(this->lamp_.relay);
+  EXPECT_FALSE(this->relay_->state);
+}
+
 // By an automation that got stuck
 TEST_F(CoverAndLampTest, StopsDoNotTakeTheTurnOfAThirdDevice) {
-  static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 77;
   this->pair_second_(this->lamp_);
   this->third_device_ = std::make_unique<Device>(DEVICE_3, BOSCH_LIGHT_CONTROL, 4);
   this->hub_->register_device(this->third_device_.get());
