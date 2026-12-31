@@ -661,15 +661,12 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   if (type == TYPE_STATUS) {
     // Not to a command that still waits, but one that was interrupted may be confirmed late
     is_ignored = device.publish_(message, is_late || (is_answer && !device.is_requested_(Task::TASK_COMMAND)));
-    if (is_late && device.command_.empty()) {  // It was confirmed late
-      device.unrequest_(Task::TASK_COMMAND);
-      device.finish_level_();
-    }
+    if (is_late && device.command_.empty())  // It was confirmed late
+      this->finish_late_command_(device);
   } else if (is_late && message[2] < ANSWER_ERROR) {
-    device.unrequest_(Task::TASK_COMMAND);  // Or a timer would run twice
+    this->finish_late_command_(device);  // Or a timer would run twice
     device.request_(Task::TASK_STATUS);
     device.retry_.reset();  // Asks now, as a short timer may soon be over
-    device.finish_level_();
   } else if (is_answer && task == Task::TASK_COMMAND) {
     device.request_(Task::TASK_STATUS);  // This answer does not show what the command did
   } else if (is_answer && task == Task::TASK_STATUS && message[2] < ANSWER_ERROR &&
@@ -719,6 +716,13 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
       device.answers_.push(message[1]);  // If there are too many, the device sends its message again
     device.request_(Task::TASK_ANSWER);
   }
+}
+
+void HomematicIP::finish_late_command_(Device &device) {
+  device.unrequest_(Task::TASK_COMMAND);
+  if (this->exchange_.device == &device)
+    this->exchange_.others &= ~static_cast<uint8_t>(Task::TASK_COMMAND);
+  device.finish_level_();
 }
 
 void HomematicIP::receive_acknowledgement_(const Device &device, uint32_t now) {

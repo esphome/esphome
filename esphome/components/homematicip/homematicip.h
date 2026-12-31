@@ -368,6 +368,9 @@ class HomematicIP final : public Component {
 #endif
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
+  /// The answer to an interrupted command came. It is not sent again, also if another exchange with the device holds
+  /// it back.
+  void finish_late_command_(Device &device);
 
   void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
   bool has_stop_(uint32_t now) const;

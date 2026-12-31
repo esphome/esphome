@@ -1228,6 +1228,35 @@ TEST_F(CoverAndLampTest, ACommandDoesNotWaitLongIfOnlyTheQuestionBeforeItWasInte
   EXPECT_TRUE(this->lamp_.relay);
 }
 
+// The late answer comes while the hub answers a report of the lamp, which holds the command back
+TEST_F(CoverAndLampTest, ALateAnswerDuringAnotherExchangeWithTheDeviceCounts) {
+  this->pair_second_(this->lamp_);
+  for (const bool with_state : {false, true}) {
+    this->open_(this->shutter_);
+    this->lamp_.commands = 0;
+    this->lamp_.only_acknowledges = true;
+    this->lamp_device_->turn_on_for(10000);
+    this->run_until_([this] { return this->lamp_.commands == 1; });
+    const uint8_t number = this->lamp_.last_number;
+    this->lamp_.relay = true;  // It carried the command out
+    this->lamp_.off_at = this->radio_.now + 10000;
+    this->run_(100);  // Its acknowledgement arrives
+    EXPECT_LT(this->stop_and_wait_(), 220u);
+    this->run_(300);
+    this->lamp_.only_acknowledges = false;
+    this->lamp_.report(this->lamp_.status(), 0x85);
+    const uint8_t report = this->lamp_.sequence - 1;
+    this->run_until_([this, report] { return std::ranges::count(this->lamp_.answers, report) != 0; });
+    Bytes state = this->lamp_.status();
+    state[0] |= 0x20;  // A reply
+    state.insert(state.begin(), {0x05, number});
+    this->lamp_.send(Content::CONTENT_APPLICATION, with_state ? state : Bytes{0x02, number, 0}, this->radio_.now);
+    this->run_(15000);
+    EXPECT_EQ(this->lamp_.commands, 1) << with_state;
+    EXPECT_FALSE(this->lamp_.relay) << with_state;
+  }
+}
+
 // By an automation that got stuck
 TEST_F(CoverAndLampTest, StopsDoNotTakeTheTurnOfAThirdDevice) {
   static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 77;
