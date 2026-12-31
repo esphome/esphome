@@ -1,0 +1,6 @@
+packages:
+  modbus_tcp_uart: !include common.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
