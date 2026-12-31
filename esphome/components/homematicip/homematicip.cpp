@@ -594,7 +594,10 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
         this->finish_exchange_(true);
     }
   }
+  const bool is_message = frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2;
   if (!device.verified_) {
+    if (is_message && !is_press(frame) && counter > device.counter_)
+      this->unverified_ = frame;
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
     // Someone else could send an older press again, and after a restart, nobody knows which ones are older
     if (is_press(frame) && counter > device.unverified_counter_) {
@@ -626,7 +629,11 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   device.unverified_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next press
 #endif
-  if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2)
+  // What the device sent just before this frame, so it is not an older recording. Without an answer, some devices carry
+  // out nothing for 13 s.
+  if (this->unverified_.source() == frame.source() && this->unverified_.counter() + 1 == counter)
+    this->receive_application_(device, this->unverified_.payload(), now);
+  if (is_message)
     this->receive_application_(device, payload, now);
 }
 

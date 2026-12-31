@@ -404,6 +404,7 @@ class HomematicIP final : public Component {
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
+  Frame unverified_;     // The last message of a device that was not verified. Only used if its next frame verifies it.
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;
