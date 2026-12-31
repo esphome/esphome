@@ -179,6 +179,13 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   // returns while the join is still running; s_sta_join tells when it is done.
   s_sta_join = StaJoin::STA_JOIN_NONE;
   auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.get_bssid().data());
+  {
+    // The framework sets the link up too early, so the first DHCP request is lost. The driver sets it up again after
+    // the join, which restarts DHCP.
+    LwIPLock lock;  // the driver must not finish the join between the check and the call
+    if (s_sta_join != StaJoin::STA_JOIN_DONE)
+      netif_set_link_down(CYW43::_netif);
+  }
   return ret != WL_IDLE_STATUS;
 }
 
