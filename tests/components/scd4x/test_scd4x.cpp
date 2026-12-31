@@ -1,9 +1,11 @@
 #ifdef USE_HOST
 
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <vector>
 
 #include "esphome/components/scd4x/scd4x.h"
+#include "esphome/components/logger/logger.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -13,6 +15,8 @@ namespace esphome::scd4x::testing {
 class SCD4XBus final : public i2c::I2CBus {
  public:
   uint16_t ready_status{0x8000};
+  uint16_t sensor_variant{0x1440};
+  bool fail_variant_read{false};
   uint16_t serial_number[3]{0x000a, 0x01bc, 0x00ef};
   uint16_t command{0};
   uint32_t command_ms{0};
@@ -47,10 +51,14 @@ class SCD4XBus final : public i2c::I2CBus {
         return i2c::ERROR_NOT_ACKNOWLEDGED;
       return i2c::ERROR_OK;
     }
+    if (this->fail_variant_read && this->command == 0x202f)
+      return i2c::ERROR_NOT_ACKNOWLEDGED;
     if (millis() - this->command_ms < 1)
       this->early_read = true;
     for (size_t i = 0; i < out_size; i += 3) {
       uint16_t word = this->command == 0xe4b8 ? this->ready_status : 500;
+      if (this->command == 0x202f)
+        word = this->sensor_variant;
       if (this->command == 0x3682)
         word = this->serial_number[i / 3];
       if (this->command == 0x362f) {
@@ -116,6 +124,69 @@ TEST(SCD4XStartupTest, LogsFullSerialNumberWithLeadingZeros) {
   component.mark_failed();
 }
 
+static void run_startup(SCD4XComponent &component) {
+  component.setup();
+  delay(1001);  // NOLINT
+  App.scheduler.call(millis());
+  delay(501);  // NOLINT
+  App.scheduler.call(millis());
+}
+
+TEST(SCD4XStartupTest, ValidatesMeasurementModesForEachVariant) {
+  const struct {
+    uint16_t variant;
+    bool single_shot;
+  } variants[] = {{0x0abc, false}, {0x1abc, true}, {0x5abc, true}};
+  const std::pair<MeasurementMode, uint16_t> modes[] = {
+      {PERIODIC, 0x21b1},
+      {LOW_POWER_PERIODIC, 0x21ac},
+      {SINGLE_SHOT, 0x219d},
+      {SINGLE_SHOT_RHT_ONLY, 0x2196},
+  };
+  for (const auto &variant : variants) {
+    for (const auto &[mode, command] : modes) {
+      SCOPED_TRACE(::testing::Message() << "variant=" << variant.variant << " mode=" << int(mode));
+      SCD4XBus bus;
+      bus.sensor_variant = variant.variant;
+      SCD4XComponent component;
+      component.set_i2c_bus(&bus);
+      component.set_i2c_address(0x62);
+      component.set_temperature_offset(4.0f);
+      component.set_measurement_mode(mode);
+      run_startup(component);
+      const bool supported = mode == PERIODIC || mode == LOW_POWER_PERIODIC || variant.single_shot;
+      EXPECT_EQ(component.is_failed(), !supported);
+      EXPECT_NE(std::find(bus.commands.begin(), bus.commands.end(), 0x202f), bus.commands.end());
+      EXPECT_EQ(std::find(bus.commands.begin(), bus.commands.end(), command) != bus.commands.end(), supported);
+      component.mark_failed();
+    }
+  }
+}
+
+TEST(SCD4XStartupTest, RejectsFailedVariantIdentification) {
+  SCD4XBus bus;
+  bus.fail_variant_read = true;
+  SCD4XComponent component;
+  component.set_i2c_bus(&bus);
+  component.set_i2c_address(0x62);
+  component.set_temperature_offset(4.0f);
+  run_startup(component);
+  EXPECT_TRUE(component.is_failed());
+  EXPECT_EQ(bus.commands, (std::vector<uint16_t>{0x3f86, 0x3682, 0x202f}));
+}
+
+TEST(SCD4XStartupTest, RejectsUnknownVariant) {
+  SCD4XBus bus;
+  bus.sensor_variant = 0x2345;
+  SCD4XComponent component;
+  component.set_i2c_bus(&bus);
+  component.set_i2c_address(0x62);
+  component.set_temperature_offset(4.0f);
+  run_startup(component);
+  EXPECT_TRUE(component.is_failed());
+  EXPECT_EQ(bus.commands, (std::vector<uint16_t>{0x3f86, 0x3682, 0x202f}));
+}
+
 TEST(SCD4XStartupTest, WaitsBetweenSettingsAndStart) {
   for (bool use_target : {false, true}) {
     for (bool use_pressure : {false, true}) {
@@ -136,15 +207,15 @@ TEST(SCD4XStartupTest, WaitsBetweenSettingsAndStart) {
       delay(501);  // NOLINT
       App.scheduler.call(millis());
 
-      std::vector<uint16_t> expected = {0x3f86, 0x3682, 0x241d, static_cast<uint16_t>(use_pressure ? 0xe000 : 0x2427),
-                                        0x2416};
+      std::vector<uint16_t> expected = {
+          0x3f86, 0x3682, 0x202f, 0x241d, static_cast<uint16_t>(use_pressure ? 0xe000 : 0x2427), 0x2416};
       if (use_target)
         expected.push_back(0x243a);
       expected.push_back(0x21b1);
       EXPECT_EQ(bus.commands, expected);
       if (bus.commands == expected) {
         // The serial number read already waits 1 ms. Check every settings write through start.
-        for (size_t i = 2; i + 1 < bus.command_times.size(); i++)
+        for (size_t i = 3; i + 1 < bus.command_times.size(); i++)
           EXPECT_GE(bus.command_times[i + 1] - bus.command_times[i], 1u);
       }
       component.mark_failed();
