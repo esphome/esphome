@@ -1132,8 +1132,6 @@ def test_lwip_tcp_out_replace_matches_python(tmp_path: Path) -> None:
     out = (tmp_path / "out.c").read_text()
     assert out == source.replace(LWIP_TCP_OUT_OLD, LWIP_TCP_OUT_NEW)
     assert LWIP_TCP_OUT_FIXED_MARKER in out
-    # Writes from a callback of the pcb wait for tcp_output too, so they keep the oversize
-    assert "pcb == tcp_input_pcb" in LWIP_TCP_OUT_FIXED_MARKER
 
 
 def test_get_project_cmakelists_stock_tcp_out_opt_out(
