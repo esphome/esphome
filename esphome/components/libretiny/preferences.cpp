@@ -110,7 +110,6 @@ void LibreTinyPreferences::open() {
     LT_E("fdb_kvdb_init(...) failed: %d", err);
     return;
   }
-  this->available_ = true;
   LT_I("Preferences initialized");
 #ifdef USE_LIBRETINY_RTC_PREFERENCES
   if (!boot_kept_rtc_preferences())
@@ -165,8 +164,9 @@ bool LibreTinyPreferences::load_from_key(uint32_t type, uint8_t *data, size_t le
 bool LibreTinyPreferences::sync() {
   if (s_pending_save.empty())
     return true;
-  // No database after reset() or a failed open, both already logged
-  if (!this->available_) {
+  // No database after reset() or a failed open, both already logged. FlashDB sets init_ok only when the open
+  // succeeds and clears it in fdb_kvdb_deinit().
+  if (!this->db.parent.init_ok) {
     s_pending_save.clear();
     return false;
   }
@@ -246,8 +246,6 @@ bool LibreTinyPreferences::reset() {
 
   fdb_kv_set_default(&this->db);
   fdb_kvdb_deinit(&this->db);
-  // Keep the saves of the shutdown that follows out of the closed database
-  this->available_ = false;
   return true;
 }
 
