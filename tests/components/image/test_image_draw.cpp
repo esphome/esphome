@@ -248,7 +248,7 @@ TEST(ImageDraw, GrayscaleAlphaBlendsAllChannelsAtMidAlpha) {
   EXPECT_EQ(display.pixels[0].raw, Color(110, 80, 109, 115).raw_32);
 }
 
-TEST(ImageDraw, OpaqueBlackStaysOnForBinaryDisplay) {
+TEST(ImageDraw, AlphaChannelBlackStaysOnForBinaryDisplay) {
   struct Case {
     ImageType type;
     std::vector<uint8_t> data;
@@ -272,12 +272,36 @@ TEST(ImageDraw, OpaqueBlackStaysOnForBinaryDisplay) {
       EXPECT_EQ(pixel.raw, Color(0, 0, 0, 0xFF).raw_32) << "at " << pixel.x << "," << pixel.y;
     }
 
-    FallbackDisplay color;
-    image.draw(0, 0, &color, Color::WHITE, Color::BLACK);
-    ASSERT_EQ(color.pixels.size(), static_cast<size_t>(c.width));
-    for (const auto &pixel : color.pixels) {
+    FallbackDisplay grayscale(display::DISPLAY_TYPE_GRAYSCALE);
+    image.draw(0, 0, &grayscale, Color::WHITE, Color::BLACK);
+    ASSERT_EQ(grayscale.pixels.size(), static_cast<size_t>(c.width));
+    for (const auto &pixel : grayscale.pixels) {
       EXPECT_EQ(pixel.raw, Color(0, 0, 0).raw_32) << "at " << pixel.x << "," << pixel.y;
     }
+  }
+}
+
+TEST(ImageDraw, OpaqueImagesKeepPlainRgbOnBinaryDisplay) {
+  struct Case {
+    ImageType type;
+    std::vector<uint8_t> data;
+  };
+  const Case cases[] = {
+      // RGB111: one black pixel and one white pixel.
+      {IMAGE_TYPE_RGB111, {0x1C}},
+      // RGB565: one black pixel and one white pixel.
+      {IMAGE_TYPE_RGB565, {0x00, 0x00, 0xFF, 0xFF}},
+      // RGB: one black pixel and one white pixel.
+      {IMAGE_TYPE_RGB, {0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF}},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(static_cast<int>(c.type));
+    Image image(c.data.data(), 2, 1, c.type, TRANSPARENCY_OPAQUE);
+    FallbackDisplay binary(display::DISPLAY_TYPE_BINARY);
+    image.draw(0, 0, &binary, Color::WHITE, Color::BLACK);
+    ASSERT_EQ(binary.pixels.size(), 2u);
+    EXPECT_EQ(binary.pixels[0].raw, Color(0, 0, 0).raw_32);
+    EXPECT_EQ(binary.pixels[1].raw, Color(255, 255, 255).raw_32);
   }
 }
 
