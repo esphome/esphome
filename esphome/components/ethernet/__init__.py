@@ -9,6 +9,7 @@ from esphome.components.network import (
     get_network_priority,
     get_priority_interfaces_from_full_config,
     interface_tcp_window_limit,
+    interface_tcp_window_limit_psram,
     ipv4_enabled,
     limit_tcp_window_to_receive_buffer,
     require_ipv4,
@@ -893,6 +894,10 @@ def _limit_tcp_window() -> None:
     from esphome.components.esp32 import add_src_cmake
 
     cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT", limit)
+    # Used instead when the received frames move to PSRAM, which is known only at boot
+    cg.add_define(
+        "USE_ETHERNET_TCP_WINDOW_LIMIT_PSRAM", interface_tcp_window_limit_psram()
+    )
     # lwIP includes the file named by ESP_IDF_LWIP_HOOK_FILENAME from its default hooks
     add_src_cmake(
         "idf_component_get_property(esphome_lwip_lib lwip COMPONENT_LIB)\n"

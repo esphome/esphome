@@ -20,6 +20,7 @@ from esphome.components.network import (
     TCP_WND_PSRAM,
     _cap_tcp_window,
     interface_tcp_window_limit,
+    interface_tcp_window_limit_psram,
     limit_tcp_window_to_receive_buffer,
     require_high_performance_networking,
     require_high_performance_wifi,
@@ -86,14 +87,28 @@ def test_lwip_tier(
 
 
 @pytest.mark.parametrize(
-    ("fixture", "limit"),
+    ("fixture", "limit", "psram_limit"),
     [
-        # received frames go to PSRAM, so the whole chip buffer is used
-        ("high_perf_wifi_ethernet_psram.yaml", 10 * TCP_MSS_DEFAULT),
-        ("high_perf_wifi_ethernet_no_psram.yaml", 5 * TCP_MSS_DEFAULT),
+        # half the chip buffer, or all of it when the frames move to PSRAM at boot
+        (
+            "high_perf_wifi_ethernet_psram.yaml",
+            5 * TCP_MSS_DEFAULT,
+            10 * TCP_MSS_DEFAULT,
+        ),
+        # PSRAM that may be missing still gets the whole buffer once it is found
+        (
+            "high_perf_wifi_ethernet_psram_optional.yaml",
+            5 * TCP_MSS_DEFAULT,
+            10 * TCP_MSS_DEFAULT,
+        ),
+        (
+            "high_perf_wifi_ethernet_no_psram.yaml",
+            5 * TCP_MSS_DEFAULT,
+            10 * TCP_MSS_DEFAULT,
+        ),
         # the global window is already capped
-        ("high_perf_ethernet_no_psram.yaml", None),
-        ("high_perf_wifi_psram.yaml", None),
+        ("high_perf_ethernet_no_psram.yaml", None, None),
+        ("high_perf_wifi_psram.yaml", None, None),
     ],
 )
 def test_interface_tcp_window_limit(
@@ -101,10 +116,12 @@ def test_interface_tcp_window_limit(
     component_config_path: Callable[[str], Path],
     fixture: str,
     limit: int | None,
+    psram_limit: int | None,
 ) -> None:
     """Next to wifi the W5500 hooks lwIP to limit the window of its own connections."""
     generate_main(component_config_path(fixture))
     assert interface_tcp_window_limit() == limit
+    assert interface_tcp_window_limit_psram() == psram_limit
     hook_added = any(
         "ESP_IDF_LWIP_HOOK_FILENAME" in block
         for block in CORE.data[KEY_ESP32][KEY_SRC_CMAKE]
