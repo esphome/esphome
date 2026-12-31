@@ -75,6 +75,9 @@ struct Status {
 
 class Device;
 
+/// A device whose type is only known when it asks to be paired
+static constexpr uint16_t ANY_TYPE = 0;
+
 /// A value of one or two bytes that a device keeps in its memory, such as whether its buttons are locked. The device
 /// gets it again when it was reset.
 class Setting final {
@@ -192,6 +195,12 @@ class Device final {
   /// or when the interface does not measure it (UART, UDP).
   HUB_PUBLISHER(contact, bool, float)
 #endif
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// Gets each message of the device: its type, a number that counts up, and the content.
+  template<typename F> void add_on_message_callback(F &&callback) {
+    this->message_callback_.add(std::forward<F>(callback));
+  }
+#endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 
@@ -232,6 +241,13 @@ class Device final {
   }
   void unrequest_(Task task) { this->requested_ &= ~static_cast<uint8_t>(task); }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
+  bool is_custom_() const {
+#ifdef USE_HOMEMATICIP_CUSTOM
+    return this->type_ == ANY_TYPE;
+#else
+    return false;
+#endif
+  }
   /// If a level was not sent yet, it becomes the command.
   void take_level_();
   /// The device has the command, so the next level can follow.
@@ -264,6 +280,9 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
+#ifdef USE_HOMEMATICIP_CUSTOM
+  LazyCallbackManager<void(std::span<const uint8_t>)> message_callback_;
+#endif
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   uint32_t unverified_counter_{0};  // Of the last press that came before the device was verified
   uint32_t unverified_at_{0};
@@ -274,7 +293,7 @@ class Device final {
   Setting *sent_setting_{nullptr};  // Each is sent in several steps
   uint16_t sent_value_{0};
 #endif
-  const uint16_t type_;       // Of the model, which the device sends when it asks to be paired
+  const uint16_t type_;       // Of the model, which the device sends when it asks to be paired. 0 for any.
   uint16_t status_channels_;  // One bit for each channel
   uint16_t unasked_channels_{0};
   const uint8_t channel_;
@@ -367,6 +386,12 @@ class HomematicIP final : public Component {
   void handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void log_ignored_press_(const Device &device);
+#endif
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// The log shows the messages that a custom device sends and gets, as this is what it takes to support it.
+  void log_message_(const Device &device, const LogString *verb, std::span<const uint8_t> message);
+  /// For what the hub cannot use, or it would look as if the device had sent nothing.
+  void log_unused_(const Device &device, const Frame &frame, const LogString *verb);
 #endif
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);

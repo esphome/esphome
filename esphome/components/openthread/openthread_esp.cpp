@@ -42,6 +42,9 @@ ESPHOME_LOG_TAG(TAG, "openthread");
 
 namespace esphome::openthread {
 
+// Tasks inside try_acquire(); the clean-up waits for them before it destroys the lock
+static std::atomic<uint8_t> lock_callers{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 void OpenThreadComponent::setup() {
 #ifdef USE_OPENTHREAD_BORDER_ROUTER
   esp_netif_t *netif = backbone_netif();
@@ -302,6 +305,10 @@ void OpenThreadComponent::ot_main_() {
   this->connected_ = false;
   this->task_exited_ = true;
   esp_openthread_lock_release();
+  // The lock is free and new callers are turned away, so those still waiting for it leave soon
+  while (lock_callers != 0) {
+    vTaskDelay(1);
+  }
   esp_openthread_netif_glue_deinit();
   esp_netif_destroy(netif);
   // Finalizing the instance closes the sockets the stack still holds, which hands the task
@@ -489,19 +496,29 @@ void OpenThreadComponent::retry_border_router_later_(const LogString *reason) {
 // not thread safe, only use in read-only use cases
 otInstance *OpenThreadComponent::get_openthread_instance_() { return esp_openthread_get_instance(); }
 
-InstanceLock InstanceLock::try_acquire(int delay) {
-  if (global_openthread_component == nullptr || !global_openthread_component->is_lock_initialized()) {
-    return InstanceLock(false);
+static bool try_lock(int delay) {
+  // Read once: teardown() clears the pointer while a caller on another task waits for the lock
+  const OpenThreadComponent *component = std::atomic_ref(global_openthread_component).load();
+  if (component == nullptr || !component->is_lock_initialized()) {
+    return false;
   }
   if (!esp_openthread_lock_acquire(delay)) {
-    return InstanceLock(false);
+    return false;
   }
   // The clean-up may have released the lock to a waiter just before deinit destroys it
-  if (global_openthread_component->is_task_exited()) {
+  if (component->is_task_exited()) {
     esp_openthread_lock_release();
-    return InstanceLock(false);
+    return false;
   }
-  return InstanceLock(true);
+  return true;
+}
+
+InstanceLock InstanceLock::try_acquire(int delay) {
+  // Counted before the checks: either the clean-up sees this caller, or this caller sees the lock withdrawn
+  lock_callers++;
+  const bool owns = try_lock(delay);
+  lock_callers--;
+  return InstanceLock(owns);
 }
 
 // The lock went away with the task, so waiting for it could never end
