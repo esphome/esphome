@@ -29,6 +29,9 @@ class FakeRxUART : public uart::UARTComponent {
   size_t available() override { return this->rx.size(); }
   uart::UARTFlushResult flush() override { return {}; }
   void check_logger_conflict() override {}
+#if defined(USE_ESP8266) || defined(USE_ESP32)
+  void load_settings(bool dump_config) override {}
+#endif
   void feed(const std::vector<uint8_t> &bytes) { this->rx.insert(this->rx.end(), bytes.begin(), bytes.end()); }
 
   std::deque<uint8_t> rx;
