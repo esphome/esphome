@@ -307,7 +307,9 @@ void ESP32BLETracker::loop_scan_pause_() {
     if (!this->congested_) {
       ESP_LOGV(TAG, "Wi-Fi congested");
       this->congested_ = true;
-      this->pause_phase_end_ = now;  // an old phase end could look ahead after the clock wraps
+      // A running scan part or pause keeps its end; an old one (also one that looks ahead after a wrap) is now
+      if (this->pause_phase_end_ - now > SCAN_PAUSE_PHASE_MS * 13 / 10)
+        this->pause_phase_end_ = now;
     }
     this->congested_until_ = now + CONGESTED_HOLD_MS;
   }
