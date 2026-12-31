@@ -64,6 +64,7 @@ static void set_gain_ceiling(sensor_t *s, ESP32AgcGainCeiling ceiling) {
   const uint16_t pid = s->id.PID;
   if (pid == OV3640_PID || pid == OV3660_PID || pid == OV5640_PID) {
     // A 10 bit gain in 1/16 steps (2X is 32), which does not fit set_gainceiling()'s gainceiling_t
+    // It tops out at 1023, just under 64X, so 64X and 128X both give that
     s->set_reg(s, OV_GAIN_CEILING_REG, OV_GAIN_CEILING_MAX, std::min(32 << ceiling, OV_GAIN_CEILING_MAX));
     return;
   }
