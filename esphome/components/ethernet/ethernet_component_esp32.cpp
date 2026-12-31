@@ -124,15 +124,6 @@ static esp_err_t eth_input_to_psram(esp_eth_handle_t handle, uint8_t *buffer, ui
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static struct netif *tcp_window_limited_netif = nullptr;
 
-// The PSRAM limit is the whole buffer only when PSRAM is guaranteed; otherwise it equals the other one
-static uint16_t tcp_window_limit() {
-#ifdef USE_ETHERNET_RX_PSRAM
-  if (rx_psram_installed)
-    return USE_ETHERNET_TCP_WINDOW_LIMIT_PSRAM;
-#endif
-  return USE_ETHERNET_TCP_WINDOW_LIMIT;
-}
-
 static bool tcp_pcb_on_netif(const struct tcp_pcb *pcb, struct netif *netif) {
 #if LWIP_IPV6
   if (IP_IS_V6(&pcb->local_ip)) {
@@ -876,7 +867,7 @@ void EthernetComponent::dump_config() {
 #endif
 #ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
   if (this->ethernet_initialized_) {
-    ESP_LOGCONFIG(TAG, "  TCP window limit: %u", tcp_window_limit());
+    ESP_LOGCONFIG(TAG, "  TCP window limit: %u", USE_ETHERNET_TCP_WINDOW_LIMIT);
   }
 #endif
 }
@@ -1413,7 +1404,7 @@ uint32_t *esphome_ethernet_tcp_out_add_tcpopts(struct pbuf * /*p*/, struct tcp_h
     return opts;
   }
   // The window of a SYN is never scaled
-  const uint16_t window = esphome::ethernet::tcp_window_limit();
+  const uint16_t window = USE_ETHERNET_TCP_WINDOW_LIMIT;
   const uint16_t limit = (TCPH_FLAGS(hdr) & TCP_SYN) != 0 ? window : RCV_WND_SCALE(pcb, window);
   if (lwip_ntohs(hdr->wnd) > limit) {
     hdr->wnd = lwip_htons(limit);

@@ -8,7 +8,7 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     get_priority_interfaces_from_full_config,
-    interface_tcp_window_limits,
+    interface_tcp_window_limit,
     ipv4_enabled,
     limit_tcp_window_to_receive_buffer,
     require_ipv4,
@@ -876,7 +876,7 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
 
 def _limit_tcp_window() -> None:
     """Lower the window of TCP segments sent from the chip's address in lwIP's output hook."""
-    if (limits := interface_tcp_window_limits()) is None:
+    if (limit := interface_tcp_window_limit()) is None:
         return
     if not CORE.using_toolchain_esp_idf:
         # add_src_cmake() is only emitted by the native ESP-IDF build
@@ -888,8 +888,7 @@ def _limit_tcp_window() -> None:
         return
     from esphome.components.esp32 import add_src_cmake
 
-    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT", limits[0])
-    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT_PSRAM", limits[1])
+    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT", limit)
     # lwIP includes the file named by ESP_IDF_LWIP_HOOK_FILENAME from its default hooks
     add_src_cmake(
         "idf_component_get_property(esphome_lwip_lib lwip COMPONENT_LIB)\n"
