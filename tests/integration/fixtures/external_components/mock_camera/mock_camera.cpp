@@ -10,13 +10,18 @@ void MockCameraImageReader::consume_data(size_t consumed) {
   if (this->offset_ == 0)
     this->first_chunk_ms_ = millis();
   this->offset_ += consumed;
-  this->parent_->on_chunk_sent();
+  this->parent_->on_chunk_sent(this->available());
   if (this->available() == 0)
     this->parent_->on_image_sent(millis() - this->first_chunk_ms_);
 }
 
-void MockCamera::on_chunk_sent() {
+void MockCamera::on_chunk_sent(size_t left) {
   this->pass_chunks_++;
+  const uint32_t now = millis();
+  if (this->blocked_ && this->chunks_after_block_++ == 0)
+    this->first_chunk_after_block_ms_ = now;
+  this->last_chunk_ms_ = now;
+  this->bytes_left_ = static_cast<uint32_t>(left);
   delay(this->chunk_delay_ms_);
 }
 
@@ -24,6 +29,12 @@ void MockCamera::on_image_sent(uint32_t send_ms) {
   if (send_ms > this->longest_send_ms_) {
     this->longest_send_ms_ = send_ms;
     ESP_LOGI(TAG, "Longest image send: %u ms", this->longest_send_ms_);
+  }
+  if (this->blocked_) {
+    ESP_LOGI(TAG, "Rest of a blocked image: %u chunks in %u ms", this->chunks_after_block_,
+             millis() - this->first_chunk_after_block_ms_);
+    this->blocked_ = false;
+    this->chunks_after_block_ = 0;
   }
 }
 
@@ -34,6 +45,12 @@ void MockCamera::loop() {
     ESP_LOGI(TAG, "Most chunks sent in one loop pass: %u", this->most_pass_chunks_);
   }
   this->pass_chunks_ = 0;
+
+  // millis(), not the loop start time: a chunk sent earlier in this pass is newer than that
+  if (this->bytes_left_ > 0 && !this->blocked_ && millis() - this->last_chunk_ms_ >= BLOCKED_MS) {
+    this->blocked_ = true;
+    ESP_LOGI(TAG, "Image sending blocked with %u bytes left", this->bytes_left_);
+  }
 
   uint8_t requesters = this->single_requesters_ | this->stream_requesters_;
   if (requesters == 0)
