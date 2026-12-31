@@ -24,17 +24,25 @@ speaker:
     sample_rate: 48000
     microphone:
       id: loopback_resampled_microphone_id
+  # Two outputs of a mixer, so the loopbacks merged below each have their own output.
+  - platform: mixer
+    output_speaker: loopback_i2s_speaker_id
+    bits_per_sample: 16
+    num_channels: 2
+    source_speakers:
+      - id: loopback_mixer_a_speaker_id
+      - id: loopback_mixer_b_speaker_id
   # A lower microphone rate for wake word playback rejection, and a second output merged into it.
   - platform: loopback
     id: loopback_decimated_speaker_id
-    output_speaker: loopback_resampler_speaker_id
+    output_speaker: loopback_mixer_a_speaker_id
     sample_rate: 48000
     microphone:
       id: loopback_decimated_microphone_id
       sample_rate: 16000
   - platform: loopback
     id: loopback_merged_speaker_id
-    output_speaker: loopback_i2s_speaker_id
+    output_speaker: loopback_mixer_b_speaker_id
     sample_rate: 48000
     merge_into: loopback_decimated_speaker_id
   # Any microphone rate that divides the playback rate, in steps of 100 Hz.
