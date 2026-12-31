@@ -286,6 +286,8 @@ void CurrentBasedCover::schedule_early_stop_() {
   const uint32_t left = std::max(this->time_to_end_(this->position) - this->open_end_margin_, 0.0f) + 2;
   const uint32_t passed = millis() - this->last_recompute_time_;
   this->set_timeout(EARLY_STOP_TIMEOUT_ID, left - std::min(left, passed), [this]() {
+    if (this->current_operation != COVER_OPERATION_OPENING || !this->stops_early_())
+      return;  // stopped, reversed, or no longer stopping early
     this->loop();
     this->schedule_early_stop_();
   });

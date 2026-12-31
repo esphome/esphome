@@ -397,6 +397,19 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, ClosedEndClearsTheWayPastTheEarlyStop
   EXPECT_NEAR(this->cover_.position, 1.0f / 9.0f, 0.01f);
 }
 
+// The timeout of an opening that was reversed must not check the current of the closing run
+TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutDoesNotOutliveTheOpening) {
+  this->reach_the_end_();
+  this->close_for_(1200);
+  this->open_();  // the early stop is due after 200 ms
+  this->start_(COVER_OPERATION_CLOSING);
+  ASSERT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+  CoverClockAccess::age(this->cover_, 600);  // past start_sensing_delay
+  this->set_currents_(0.0f, 0.0f);
+  run_scheduler(250);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+}
+
 // Opening takes 12 s and closing 10 s, but both are equally fast near the open end
 class CurrentBasedCoverSlowerOpeningTest : public CurrentBasedCoverOpenEndMarginTest {
  protected:
