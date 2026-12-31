@@ -1178,6 +1178,7 @@ TEST_F(HomematicIPTest, AShortTimeRunsTwiceIfTheAnswersAreLost) {
   EXPECT_EQ(this->switch_.commands, 1);
   this->radio_.lose_from_device = 0;
   this->switch_.send_again = 0;  // It gave up repeating its answer
+  this->radio_.waiting.clear();  // Also the one it was about to send
   this->run_until_([this] { return this->switch_.commands == 2; });
   EXPECT_TRUE(this->switch_.relay);
   this->run_(10000);
