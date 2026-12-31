@@ -66,6 +66,7 @@
 #define CO_CONFIG_NMT 0x03
 
 // Feature flags
+#define USE_AIC3204_EQUALIZER
 #define USE_ALARM_CONTROL_PANEL
 #define USE_ALARM_CONTROL_PANEL_PREFERENCES
 #define USE_AREAS
@@ -194,6 +195,7 @@
 #define USE_HOMEASSISTANT_TIME
 #define USE_HOMEASSISTANT_TIMEZONE
 #define USE_HOMEMATICIP_CONTACT_PUBLISHER
+#define USE_HOMEMATICIP_LEVELS
 #define USE_HOMEMATICIP_SETTINGS
 #define HOMEMATICIP_DEVICE_COUNT 2
 #define USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -624,6 +626,7 @@
 #define USE_UFM01_SOFTWARE_VERSION
 #define USE_UPDATE
 #define USE_UPDATE_CLIENT_CHECK
+#define USE_UPDATE_CLIENT_CHECK_MAX_VERSION
 #define USE_UPDATE_CLIENT_CHECK_PLAINTEXT
 #define USE_UPDATE_SUMMARY
 #define USE_UPTIME_TIMESTAMP
@@ -722,6 +725,7 @@
 #define USE_OTA_WITHOUT_MD5
 #define USE_TIME_TIMEZONE
 #define USE_WIFI
+#define USE_WIFI_NETWORK_LIST_SCAN
 #define WIFI_NETWORK_COUNT 2
 #define USE_WIFI_AP
 #define USE_WIFI_MANUAL_IP
@@ -731,8 +735,6 @@
 #ifdef USE_ARDUINO
 #define USE_PROMETHEUS
 #define USE_WIFI_WPA2_EAP
-// Kept in the Arduino block so clang-tidy sees both scan storage paths
-#define USE_WIFI_MULTI_SSID
 #endif
 
 // Platforms with native 64-bit time sources (no rollover tracking needed)
@@ -801,6 +803,8 @@
 #define USE_ESPNOW_MAX_PAYLOAD_SIZE 1470
 #define USE_ESPNOW_LONG_RANGE
 #define USE_ESPNOW_DATA_RATE
+#define USE_ESPNOW_WORD_ONLY_PACKETS
+#define USE_ESPNOW_WORD_ONLY_SLOTS
 
 #ifndef USE_HOST  // web_server, captive_portal: no ESPAsyncWebServer on host
 #define USE_CAPTIVE_PORTAL
