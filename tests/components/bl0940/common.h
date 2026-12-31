@@ -2,9 +2,27 @@
 
 #include <gtest/gtest.h>
 #include <array>
+#include <vector>
 #include "esphome/components/bl0940/bl0940.h"
+#include "esphome/components/uart/uart_component.h"
 
 namespace esphome::bl0940::testing {
+
+// Records what the driver writes.
+class FakeUART : public uart::UARTComponent {
+ public:
+  std::vector<uint8_t> tx;
+
+  void write_array(const uint8_t *data, size_t len) override { this->tx.insert(this->tx.end(), data, data + len); }
+  bool peek_byte(uint8_t *data) override { return false; }
+  bool read_array(uint8_t *data, size_t len) override { return false; }
+  size_t available() override { return 0; }
+  uart::UARTFlushResult flush() override { return uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
+  void check_logger_conflict() override {}
+#if defined(USE_ESP8266) || defined(USE_ESP32)
+  void load_settings(bool dump_config) override {}
+#endif
+};
 
 class BL0940RecalibrateTest : public ::testing::Test {
  protected:

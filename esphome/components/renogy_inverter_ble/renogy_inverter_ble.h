@@ -19,16 +19,11 @@ static constexpr size_t MAX_FRAME = 69;
 // Renogy inverter BLE GATT (RIV1230PU). Notify char 0xFFF1 (svc 0xFFF0), write char 0xFFD1
 // (svc 0xFFD0), init char 0xFFD4 (svc 0xFFD0). Modbus device id 0x20, function 0x03.
 class RenogyInverterBle : public ble_client::BLEClientNode, public PollingComponent {
-  SUB_SENSOR(ac_input_voltage)
-  SUB_SENSOR(ac_output_voltage)
-  SUB_SENSOR(ac_output_current)
-  SUB_SENSOR(ac_output_frequency)
-  SUB_SENSOR(input_frequency)
-  SUB_SENSOR(battery_voltage)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(load_current)
-  SUB_SENSOR(load_active_power)
-  SUB_SENSOR(load_apparent_power)
+  SUB_SENSORS((ac_input_voltage, "AC input voltage"), (ac_output_voltage, "AC output voltage"),
+              (ac_output_current, "AC output current"), (ac_output_frequency, "AC output frequency"),
+              (input_frequency, "Input frequency"), (battery_voltage, "Battery voltage"), (temperature, "Temperature"),
+              (load_current, "Load current"), (load_active_power, "Load active power"),
+              (load_apparent_power, "Load apparent power"))
 
  public:
   void dump_config() override;

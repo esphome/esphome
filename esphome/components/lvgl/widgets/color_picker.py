@@ -99,6 +99,7 @@ COLOR_PICKER_SCHEMA = COLOR_PICKER_MODIFY_SCHEMA.extend(
 # red, green and blue sliders, so only these two sliders on their own leave it fixed.
 SATURATED_DEFAULT_COLOR = 0xFF0000
 HUE_AND_BRIGHTNESS = {"hue", "brightness"}
+RGB_SLIDERS = {"red", "green", "blue"}
 
 
 def _knob_color_is_set(knob: dict) -> bool:
@@ -232,6 +233,10 @@ class ColorPickerType(WidgetType):
         # Width is required when creating the widget but absent when updating one.
         if (width := config.get(CONF_WIDTH)) is not None:
             w.set_style(CONF_HEIGHT, await size.process(width), 0)
+
+    def internal_depth(self, config: dict) -> int:
+        # The deepest path ends in the value label of a red, green or blue slider
+        return 6 if set(_sliders(config)) & RGB_SLIDERS else 4
 
     def get_uses(self) -> tuple[str, ...]:
         return ("flex", CONF_SLIDER, CONF_BAR, CONF_LABEL)

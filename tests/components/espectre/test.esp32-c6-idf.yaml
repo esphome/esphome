@@ -4,8 +4,8 @@ packages:
 espectre:
   traffic_generator_mode: external
   csi_traffic_multicast_group: 239.255.0.1
-  motion_on_hits: 2
-  motion_off_hits: 5
+  motion_on_hits: 255
+  motion_off_hits: 255
   csi_sample_spacing: distinct
   window_size: 1500ms
   csi_target_pps: 200

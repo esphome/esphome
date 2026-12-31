@@ -24,6 +24,9 @@ class ButtonType(WidgetType):
             add_lv_use("label")
         return value
 
+    def internal_depth(self, config: dict) -> int:
+        return int(CONF_TEXT in config)
+
     async def on_create(self, var: MockObj, config: dict):
         if CONF_TEXT in config:
             lv.label_create(var)

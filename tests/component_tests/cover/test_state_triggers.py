@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+import re
 
 
 def test_state_triggers_share_one_callback(
@@ -11,8 +12,8 @@ def test_state_triggers_share_one_callback(
     main_cpp = generate_main(component_config_path("state_triggers.yaml"))
 
     assert main_cpp.count("door->add_on_state_callback(") == 1
-    assert "door->add_on_state_callback(esphome__door__state_triggers);" in main_cpp
-    body = main_cpp.split("static void esphome__door__state_triggers() {")[1]
+    assert "door->add_on_state_callback(esphome__door__on_state_callback);" in main_cpp
+    body = main_cpp.split("static void esphome__door__on_state_callback() {")[1]
     body = body.split("\n}")[0]
     # Same order as dev's trigger objects: opened, closed, closing, opening, idle.
     checks = [
@@ -22,9 +23,21 @@ def test_state_triggers_share_one_callback(
         "::door->current_operation == cover::COVER_OPERATION_OPENING",
         "::door->current_operation == cover::COVER_OPERATION_IDLE",
     ]
-    for index, check in enumerate(checks):
-        assert f"static bool seen_{index} = false;" in body
-        assert f"if (cover::state_entered(seen_{index}, ({check})))" in body
+    # Each state watches its own value, with its own last, was and now, stored before its edge test
+    suffixes = set()
+    for check in checks:
+        match = re.search(rf"bool door_now(\w*) = \({re.escape(check)}\);", body)
+        assert match is not None, check
+        n = match.group(1)
+        suffixes.add(n)
+        assert f"static bool door_last{n};" in body
+        assert f"bool door_was{n} = door_last{n};" in body
+        assert f"door_last{n} = door_now{n};" in body
+        assert (
+            f"if (((door_last{n} == door_now{n}) && (door_now{n} && (!door_was{n}))))"
+            in body
+        )
+    assert len(suffixes) == len(checks)
     positions = [body.index(f"({check})") for check in checks]
     assert positions == sorted(positions)
     assert "Trigger" not in main_cpp
@@ -37,5 +50,5 @@ def test_nothing_emitted_without_state_triggers(
 ) -> None:
     main_cpp = generate_main(component_config_path("no_state_triggers.yaml"))
 
-    assert "state_triggers" not in main_cpp
+    assert "on_state_callback" not in main_cpp
     assert "add_on_state_callback" not in main_cpp

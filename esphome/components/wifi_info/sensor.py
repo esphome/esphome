@@ -22,6 +22,6 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     if conf := config.get(CONF_CHANNEL):
-        wifi.request_wifi_connect_state_listener()
+        wifi.request_connect_state_listener()
         var = await sensor.new_sensor(conf)
         await cg.register_component(var, conf)

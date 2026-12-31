@@ -39,21 +39,13 @@ class HavellsSolar final : public PollingComponent, public modbus::ModbusClientD
     this->pvs_[pv].setup = true;
     this->pvs_[pv].insulation_of_p_to_ground_sensor_ = insulation_of_p_to_ground_sensor;
   }
-  SUB_SENSOR(frequency)
-  SUB_SENSOR(active_power)
-  SUB_SENSOR(reactive_power)
-  SUB_SENSOR(energy_production_day)
-  SUB_SENSOR(total_energy_production)
-  SUB_SENSOR(total_generation_time)
-  SUB_SENSOR(today_generation_time)
-  SUB_SENSOR(inverter_module_temp)
-  SUB_SENSOR(inverter_inner_temp)
-  SUB_SENSOR(inverter_bus_voltage)
-  SUB_SENSOR(insulation_of_pv_n_to_ground)
-  SUB_SENSOR(gfci_value)
-  SUB_SENSOR(dci_of_r)
-  SUB_SENSOR(dci_of_s)
-  SUB_SENSOR(dci_of_t)
+  SUB_SENSORS((frequency, "Frequency"), (active_power, "Active Power"), (reactive_power, "Reactive Power"),
+              (energy_production_day, "Today Generation"), (total_energy_production, "Total Generation"),
+              (total_generation_time, "Total Generation Time"), (today_generation_time, "Today Generation Time"),
+              (inverter_module_temp, "Inverter Module Temp"), (inverter_inner_temp, "Inverter Inner Temp"),
+              (inverter_bus_voltage, "Inverter Bus Voltage"),
+              (insulation_of_pv_n_to_ground, "Insulation Of PV- To Ground"), (gfci_value, "GFCI Value"),
+              (dci_of_r, "DCI Of R"), (dci_of_s, "DCI Of S"), (dci_of_t, "DCI Of T"))
 
   void update() override;
 
