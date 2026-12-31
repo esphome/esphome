@@ -29,6 +29,11 @@ CoverTraits CurrentBasedCover::get_traits() {
   return traits;
 }
 void CurrentBasedCover::control(const CoverCall &call) {
+  auto opt_pos = call.get_position();
+  if (opt_pos.has_value() && std::isnan(*opt_pos)) {
+    ESP_LOGW(TAG, "'%s' - Position is not a number, command ignored", LOG_STR_ARG(this->get_log_name()));
+    return;
+  }
   // A command replaces a movement that waits for its start, and allows a rollback again
   this->command_count_++;
   const bool was_waiting = this->cancel_timeout(START_TIMEOUT_ID);
@@ -50,7 +55,6 @@ void CurrentBasedCover::control(const CoverCall &call) {
       }
     }
   }
-  auto opt_pos = call.get_position();
   if (opt_pos.has_value()) {
     auto pos = *opt_pos;
     if (fabsf(this->position - pos) < 0.01f) {
