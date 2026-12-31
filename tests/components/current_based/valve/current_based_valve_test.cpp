@@ -805,6 +805,15 @@ TEST_F(CurrentBasedValveTest, MotorRunsUntilABlockingStopActionIsDone) {
   EXPECT_NEAR(this->valve_.position, 0.63f, 0.01f);
 }
 
+// The run time says "at the target" at the reading of the open circuit, just before the close circuit shows its current
+TEST_F(CurrentBasedValveTest, ReadingAtTheTargetDoesNotHideAMalfunction) {
+  this->valve_.set_on_malfunction([] { events += 'M'; });
+  this->setup_();
+  this->command_(0.6f);
+  this->tick_(1200, RUNNING, RUNNING);
+  EXPECT_EQ(events, "M");
+}
+
 // The sensors publish one after the other: the open circuit reads zero before the close circuit shows its current
 TEST_F(CurrentBasedValveTest, EndReadingDoesNotHideAMalfunction) {
   this->valve_.set_on_malfunction([] { events += 'M'; });

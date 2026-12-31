@@ -49,6 +49,7 @@ class CurrentBasedValve final : public valve::Valve, public Component {
   void restore_position_();
   /// Called for each new reading of either sensor.
   void on_reading_();
+  void step_actuator_(bool stop_at_target);
   /// Fire triggers, log, publish and switch the loop on or off as the step requires.
   void apply_(const Step &step);
   void fire_(Motion motion);

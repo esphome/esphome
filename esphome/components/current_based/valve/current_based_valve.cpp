@@ -64,15 +64,20 @@ void CurrentBasedValve::loop() {
     this->apply_(Step{this->actuator_.motion()});
     return;
   }
+  this->step_actuator_(true);
+}
+
+void CurrentBasedValve::step_actuator_(bool stop_at_target) {
   const Reading open{this->open_sensor_->get_state(), this->open_reading_time_};
   const Reading close{this->close_sensor_->get_state(), this->close_reading_time_};
-  this->apply_(this->actuator_.loop(now(), open, close));
+  this->apply_(this->actuator_.loop(now(), open, close, stop_at_target));
 }
 
 void CurrentBasedValve::on_reading_() {
   // Also safe if an action publishes the reading: a run that has just started judges nothing yet.
+  // The target is left to loop(): the other sensor may publish next and show a malfunction.
   if (this->actuator_.motion() != Motion::MOTION_STOP)
-    this->loop();
+    this->step_actuator_(false);
 }
 
 void CurrentBasedValve::control(const ValveCall &call) {

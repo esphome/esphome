@@ -17,8 +17,6 @@ static constexpr float ESTIMATE_MIN = 0.01f;
 static constexpr float ESTIMATE_MAX = 0.99f;
 /// Interval for publishing the position while moving.
 static constexpr uint32_t PROGRESS_INTERVAL_MS = 1000;
-/// Readings of both sensors at most this far apart belong to one update of the measuring chip.
-static constexpr uint32_t SAME_UPDATE_MS = 50;
 /// No action blocks longer than this: it is the longest watchdog timeout that can be set.
 static constexpr uint32_t MAX_ACTION_MS = 60000;
 
@@ -87,7 +85,7 @@ Step CurrentBasedActuator::move_to(uint32_t now, float target) {
   return this->run_(now, closing ? Motion::MOTION_CLOSE : Motion::MOTION_OPEN);
 }
 
-Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
+Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close, bool stop_at_target) {
   Step step{this->motion_};
   if (this->motion_ == Motion::MOTION_STOP)
     return step;
@@ -125,10 +123,10 @@ Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
         this->no_current_since_ = reading.time;
       }
       // Sensors publish one after the other: first see that the other circuit carries no current either, by a reading
-      // of the same update or a later one. A silent sensor does not delay the end for long.
+      // that is not older. A silent sensor does not delay the end for long.
       const uint32_t no_current_for = time_since(now, this->no_current_since_);
       if (!this->config.malfunction_detection ||
-          (this->counts_(other, now) && time_since(now, other.time) <= no_current_for + SAME_UPDATE_MS) ||
+          (this->counts_(other, now) && !std::isnan(other.value) && time_since(now, other.time) <= no_current_for) ||
           no_current_for > this->config.sensor_timeout || run_ms > this->config.max_duration)
         step.event = Event::EVENT_END_REACHED;
     } else {
@@ -141,7 +139,7 @@ Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
       // If the run time says the end is reached, take it as confirmed: a repeated command must not run the motor again.
       const bool at_end = opening ? this->position_ >= ESTIMATE_MAX : this->position_ <= ESTIMATE_MIN;
       step.event = towards_end && at_end ? Event::EVENT_END_NOT_DETECTED : Event::EVENT_MAX_DURATION;
-    } else if (!towards_end && !this->no_current_ &&
+    } else if (stop_at_target && !towards_end && !this->no_current_ &&
                (opening ? this->position_ >= this->target_ : this->position_ <= this->target_)) {
       step.event = Event::EVENT_TARGET_REACHED;
     }

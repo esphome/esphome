@@ -813,12 +813,16 @@ TEST(CurrentBasedActuatorTest, EndNeedsAReadingOfTheSameUpdate) {
   }
 }
 
-// The other sensor published first in the same update
-TEST(CurrentBasedActuatorTest, EndTakesAReadingFromJustBefore) {
+// An older reading or NaN says nothing about the other circuit at the end, no matter how fast the sensors are
+TEST(CurrentBasedActuatorTest, EndNeedsAValidReadingThatIsNotOlder) {
   auto a = make();
+  a.config.sensor_timeout = 5000;
   a.set_position(0.5f);
   a.move_to(1000, 1.0f);
-  EXPECT_TRUE(a.loop(2000, Reading{OFF, 2000}, Reading{OFF, 1999}).event == Event::EVENT_END_REACHED);
+  const Reading zero{OFF, 2000};
+  EXPECT_TRUE(a.loop(2000, zero, Reading{OFF, 1980}).event == Event::EVENT_NONE);
+  EXPECT_TRUE(a.loop(2000, zero, Reading{NAN, 2000}).event == Event::EVENT_NONE);
+  EXPECT_TRUE(a.loop(2000, zero, Reading{OFF, 2000}).event == Event::EVENT_END_REACHED);
 }
 
 // Without current the target is not reached: the check of the other circuit goes on, then the end counts

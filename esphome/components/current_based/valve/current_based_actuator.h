@@ -96,7 +96,8 @@ class CurrentBasedActuator final {
 
   /// Call regularly while the motor runs, and for each new reading, with the latest readings of both current
   /// sensors. Only readings taken after start_sensing_delay count; one older is from before the run or the inrush.
-  Step loop(uint32_t now, Reading open, Reading close);
+  /// `stop_at_target`: false for a call on a reading, as the other sensor may publish right after it.
+  Step loop(uint32_t now, Reading open, Reading close, bool stop_at_target = true);
 
  protected:
   friend class testing::ValveClockAccess;
