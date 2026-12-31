@@ -268,15 +268,19 @@ def test_full_update_every_accepted_for_mono_sticky(
 # --- UC8179 gray4 (waveshare-7.5in-v2-gray4) ---------------------------------
 
 
+@pytest.mark.parametrize(
+    "model", ["waveshare-7.5in-v2-gray4", "waveshare-7.5in-v2-gray4-lut"]
+)
 def test_uc8179_gray4_full_update_every_rejected(
     set_core_config: SetCoreConfigCallable,
     set_component_config: Callable[[str, Any], None],
+    model: str,
 ) -> None:
     """The UC8179 grayscale waveform has no partial form, so full_update_every > 1 is refused."""
     _setup_esp32(set_core_config, set_component_config)
 
     with pytest.raises(cv.Invalid, match="does not support partial update"):
-        CONFIG_SCHEMA(_uc8179_gray4_config(full_update_every=5))
+        CONFIG_SCHEMA(_uc8179_gray4_config(model=model, full_update_every=5))
 
 
 def test_uc8179_gray4_full_update_every_default(
@@ -327,6 +331,29 @@ def test_uc8179_gray4_uses_gray4_driver(
 
     assert "epaper_spi::EPaperUC8179Gray4" in main_cpp
     assert "epaper_spi::EPaperUC8179(" not in main_cpp
+
+
+def test_uc8179_gray4_lut_tables_balanced() -> None:
+    """Every waveform table has the same length and drives black and white for equal times."""
+    model = EpaperModel.models["WAVESHARE-7.5IN-V2-GRAY4-LUT"]
+    luts = {
+        command: data
+        for command, *data in model.get_init_sequence({})
+        if 0x20 <= command <= 0x25
+    }
+    assert len(luts) == 6
+
+    durations = set()
+    for command, data in luts.items():
+        assert len(data) == 42
+        frames = {0b00: 0, 0b01: 0, 0b10: 0}
+        for start in range(0, len(data), 6):
+            select, *phases, repeat = data[start : start + 6]
+            for phase, count in enumerate(phases):
+                frames[(select >> (6 - 2 * phase)) & 0b11] += count * repeat
+        assert frames[0b01] == frames[0b10], f"table 0x{command:02X}"
+        durations.add(sum(frames.values()))
+    assert len(durations) == 1
 
 
 # --- check_requirements -------------------------------------------------------
