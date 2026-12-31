@@ -3,7 +3,6 @@
 import base64
 from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -13,9 +12,8 @@ from esphome.components.esp32 import (
     KEY_BOARD,
     KEY_COMPONENTS,
     KEY_ESP32,
-    KEY_PATH,
+    KEY_REF,
     KEY_SDKCONFIG_OPTIONS,
-    KEY_SRC_CMAKE,
     KEY_VARIANT,
     VARIANT_ESP32C2,
     VARIANT_ESP32S3,
@@ -161,6 +159,11 @@ def test_rejects_malformed_keys(key_type: str, blob: bytes, message: str) -> Non
         uart_ssh.validate_authorized_key(_key_line(key_type, blob))
 
 
+def test_host_key_types_match_authorized_key_types() -> None:
+    # crypto_build_flags() covers both by the same names.
+    assert set(uart_ssh.HOST_KEY_TYPES) == set(uart_ssh.KEY_TYPES)
+
+
 def test_encodes_keys_as_ssh_strings() -> None:
     encoded = uart_ssh._encode_authorized_keys([ED25519_KEY, NISTP384_KEY])
     assert bytes(encoded) == (
@@ -202,32 +205,7 @@ def test_rejects_two_entries_on_one_port(
         uart_ssh._final_validate(_entry("uart_1", 22))
 
 
-def _fake_checkout(root: Path, stub: str) -> Path:
-    """A library checkout holding only its ESP-IDF component."""
-    component = root / stub
-    (component / "include").mkdir(parents=True)
-    (component / "CMakeLists.txt").write_text("idf_component_register()\n")
-    (component / "include" / "user_settings.h").write_text("/* settings */\n")
-    return root
-
-
-@pytest.fixture
-def wolf_checkouts(tmp_path: Path, mock_clone_or_update: MagicMock) -> MagicMock:
-    checkouts = {
-        uart_ssh.WOLFSSL_URL: _fake_checkout(
-            tmp_path / "wolfssl", uart_ssh.WOLFSSL_STUB
-        ),
-        uart_ssh.WOLFSSH_URL: _fake_checkout(
-            tmp_path / "wolfssh", uart_ssh.WOLFSSH_STUB
-        ),
-    }
-    mock_clone_or_update.side_effect = lambda **kwargs: (checkouts[kwargs["url"]], None)
-    return mock_clone_or_update
-
-
-def test_generates_setup_code(
-    generate_main: Callable[[str | Path], str], wolf_checkouts: MagicMock
-) -> None:
+def test_generates_setup_code(generate_main: Callable[[str | Path], str]) -> None:
     main_cpp = generate_main(FIXTURE)
     keys = uart_ssh._encode_authorized_keys([ED25519_KEY, NISTP384_KEY])
     assert "uart_ssh::UartSsh" in main_cpp
@@ -243,29 +221,22 @@ def test_generates_setup_code(
     assert "console_ssh->set_port(2222);" in main_cpp
     assert "second_ssh->set_port(2223);" in main_cpp
     assert "console_ssh->set_host_key_hash(" in main_cpp
+    # The default type, and the one second_ssh sets; code for both is built.
+    host_key_type = "set_host_key_type(uart_ssh::HostKeyType::HOST_KEY_TYPE_"
+    assert f"console_ssh->{host_key_type}ECDSA_NISTP384);" in main_cpp
+    assert f"second_ssh->{host_key_type}ED25519);" in main_cpp
+    assert {
+        "USE_UART_SSH_HOST_KEY_ECDSA",
+        "USE_UART_SSH_HOST_KEY_ED25519",
+    } <= {define.name for define in CORE.defines}
     assert "console_ssh->set_host_key_text_sensor(ssh_host_key);" in main_cpp
-    # The library is set up once, for both entries.
-    assert len(CORE.data[KEY_ESP32][KEY_SRC_CMAKE]) == 1
-    # Each library builds from its release tag, through its own component set to that checkout.
-    refs = {
-        call.kwargs["url"]: call.kwargs["ref"] for call in wolf_checkouts.call_args_list
-    }
-    assert refs == {
-        uart_ssh.WOLFSSL_URL: uart_ssh.WOLFSSL_REF,
-        uart_ssh.WOLFSSH_URL: uart_ssh.WOLFSSH_REF,
-    }
+    # Both libraries come from the ESP Component Registry.
     components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
-    for name in ("wolfssl", "wolfssh"):
-        component = Path(components[name][KEY_PATH])
-        root = wolf_checkouts.side_effect(url=getattr(uart_ssh, f"{name.upper()}_URL"))[
-            0
-        ]
-        cmake = (component / "CMakeLists.txt").read_text(encoding="utf-8")
-        assert (
-            cmake
-            == f'set({name.upper()}_ROOT "{root.as_posix()}")\nidf_component_register()\n'
-        )
-        assert (component / "include" / "user_settings.h").is_file()
+    assert components["wolfssl/wolfssl"][KEY_REF] == uart_ssh.WOLFSSL_VERSION
+    assert components["wolfssl/wolfssh"][KEY_REF] == uart_ssh.WOLFSSH_VERSION
+    # Not from a checkout in the home directory.
+    options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert options["CONFIG_CUSTOM_SETTING_WOLFSSL_ROOT"] == ""
     # Post-quantum key exchange, without ML-KEM-512 or the NIST-curve hybrids, which OpenSSH does not use.
     assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
         "CONFIG_ESP_WOLFSSL_ENABLE_MLKEM"
@@ -300,18 +271,22 @@ _ALWAYS = {
     "-DWOLFSSL_HAVE_SP_ECC",
     "-DECC_USER_CURVES",
     "-DWOLFSSL_SP_NO_256",
+    "-DNO_MD5",
+    "-DNO_SHA",
 }
-_P384 = {"-DHAVE_ECC384", "-DWOLFSSL_SP_384"}
-_P521 = {"-DHAVE_ECC521", "-DWOLFSSL_SP_521"}
+_NO_P521 = {"-DSP_INT_BITS=384"}
+_NO_ECDSA = {"-DWOLFSSH_NO_ECDSA", "-DWOLFSSH_NO_ECDH"}
+_P384 = {"-DNO_ECC256", "-DHAVE_ECC384", "-DWOLFSSL_SP_384"}
+_P521 = {"-DNO_ECC256", "-DHAVE_ECC521", "-DWOLFSSL_SP_521"}
 _ED25519 = {"-DWOLFSSL_ED25519_STREAMING_VERIFY"}
 
 
 @pytest.mark.parametrize(
     ("key_types", "extra"),
     [
-        ({"ecdsa-sha2-nistp384"}, _P384),
+        ({"ecdsa-sha2-nistp384"}, _P384 | _NO_P521),
         ({"ecdsa-sha2-nistp521"}, _P521),
-        ({"ssh-ed25519"}, _ED25519),
+        ({"ssh-ed25519"}, _ED25519 | _NO_P521 | _NO_ECDSA),
         (set(uart_ssh.KEY_TYPES), _P384 | _P521 | _ED25519),
     ],
     ids=["p384", "p521", "ed25519", "all"],

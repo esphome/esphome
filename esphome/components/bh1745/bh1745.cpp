@@ -108,12 +108,7 @@ void BH1745Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "Red Counts", this->red_channel_sensor_);
-  LOG_SENSOR("  ", "Green Counts", this->green_channel_sensor_);
-  LOG_SENSOR("  ", "Blue Counts", this->blue_channel_sensor_);
-  LOG_SENSOR("  ", "Clear Counts", this->clear_channel_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
-  LOG_SENSOR("  ", "Color Temperature", this->color_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void BH1745Component::update() {

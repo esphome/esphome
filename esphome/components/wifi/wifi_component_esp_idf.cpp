@@ -73,6 +73,8 @@ static bool s_sta_connect_not_found = false;  // NOLINT(cppcoreguidelines-avoid-
 static bool s_sta_connect_error = false;      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_sta_connecting = false;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_wifi_started = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Scans whose end is not reported yet; a new scan replaces a running one, which then reports a failure
+static uint8_t s_scans_pending = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static ExpectedDisconnect s_expected_disconnect;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -222,6 +224,15 @@ void WiFiComponent::wifi_pre_setup_() {
   // This makes enable_on_boot:false genuinely skip the wifi DMA allocation.
 }
 
+static wifi_init_config_t wifi_init_config() {
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  if (global_preferences->nvs_handle == 0) {
+    ESP_LOGW(TAG, "starting wifi without nvs");
+    cfg.nvs_enable = false;
+  }
+  return cfg;
+}
+
 void WiFiComponent::wifi_lazy_init_() {
   if (this->wifi_initialized_)
     return;
@@ -257,6 +268,17 @@ void WiFiComponent::wifi_lazy_init_() {
   wifi_mode_t mode;
   if (esp_wifi_get_mode(&mode) == ESP_OK) {
     ESP_LOGD(TAG, "WiFi driver already started without STA netif; restarting to bind it");
+#ifdef USE_ESP32_HOSTED
+    // esp_wifi_get_mode() asks the co-processor, whose Wi-Fi keeps running when only this chip restarts. The
+    // host library refuses connect until this boot has called esp_wifi_init(); ESP-NOW or a self-retry already
+    // did, and a second call returns ESP_ERR_INVALID_STATE.
+    wifi_init_config_t cfg = wifi_init_config();
+    esp_err_t init_err = esp_wifi_init(&cfg);
+    if (init_err != ESP_OK && init_err != ESP_ERR_INVALID_STATE) {
+      ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(init_err));
+      return;
+    }
+#endif
     esp_err_t err = esp_wifi_stop();
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "esp_wifi_stop failed: %s", esp_err_to_name(err));
@@ -281,11 +303,7 @@ void WiFiComponent::wifi_lazy_init_() {
     return;
   }
 
-  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  if (global_preferences->nvs_handle == 0) {
-    ESP_LOGW(TAG, "starting wifi without nvs");
-    cfg.nvs_enable = false;
-  }
+  wifi_init_config_t cfg = wifi_init_config();
   esp_err_t err = esp_wifi_init(&cfg);
   if (err != ERR_OK) {
     ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(err));
@@ -705,8 +723,9 @@ void WiFiComponent::renew_cached_lease_() {
 
 bool WiFiComponent::lease_valid_for_apply_() const {
   const SavedWifiLeaseSettings &lease = this->cached_lease_;
-  if (lease.version != SAVED_WIFI_LEASE_VERSION || this->selected_sta_index_ < 0 ||
-      lease.ap_index != this->selected_sta_index_)
+  const WiFiAP *config = this->get_selected_sta_();
+  if (lease.version != SAVED_WIFI_LEASE_VERSION || config == nullptr || lease.ap_index != this->selected_sta_index_ ||
+      lease.ssid_hash != fnv1a_hash(config->get_ssid().c_str()))
     return false;
   // The age is only known when the RTC clock survived the reset (deep sleep or software reboot).
   esp_reset_reason_t reason = esp_reset_reason();
@@ -832,8 +851,11 @@ void WiFiComponent::save_lease_settings_() {
   if (s_sta_netif == nullptr || this->applied_cached_lease_)
     return;
 
+  const WiFiAP *config = this->get_selected_sta_();
+  if (config == nullptr)
+    return;
 #ifdef USE_WIFI_MANUAL_IP
-  if (const WiFiAP *config = this->get_selected_sta_(); config && config->has_manual_ip())
+  if (config->has_manual_ip())
     return;
 #endif
 
@@ -844,6 +866,7 @@ void WiFiComponent::save_lease_settings_() {
   SavedWifiLeaseSettings lease{};
   lease.version = SAVED_WIFI_LEASE_VERSION;
   lease.ap_index = this->selected_sta_index_;
+  lease.ssid_hash = fnv1a_hash(config->get_ssid().c_str());
   lease.ip = info.ip.addr;
   lease.netmask = info.netmask.addr;
   lease.gateway = info.gw.addr;
@@ -1060,6 +1083,7 @@ bool WiFiComponent::wifi_loop_() {
     ESP_LOGW(TAG, "Dropped %u WiFi events due to buffer overflow", dropped);
     // The previous AP's leave event may be among them, so it can no longer be told apart
     s_expected_disconnect.clear();
+    s_scans_pending = 0;
 #ifdef USE_WIFI_AP
     // A dropped join or leave is made up for by reading the list again
     if (this->ap_setup_)
@@ -1287,9 +1311,14 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_SCAN_DONE) {
     const auto &it = data->data.sta_scan_done;
     ESP_LOGV(TAG, "Scan done: status=%" PRIu32 " number=%u scan_id=%u", it.status, it.number, it.scan_id);
+    // Only while connecting: a roaming scan has no timeout, so it must not wait for an event that was lost
+    if (it.status != 0 && s_scans_pending > 1 && this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING) {
+      s_scans_pending--;
+      return;  // a replaced scan; the new one is still running
+    }
+    s_scans_pending = 0;
 
     uint16_t number = it.number;
-    const bool filtered = this->is_scan_driver_filtered_();
     const bool needs_full = this->needs_full_scan_results_();
     {
       // Mutate in place under the lock; blocking a portal request is fine and
@@ -1307,7 +1336,7 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
         return;
       }
 
-      const size_t wanted = filtered ? std::min<size_t>(number, WIFI_SCAN_RESULT_BOUND) : number;
+      const size_t wanted = needs_full ? number : std::min<size_t>(number, WIFI_SCAN_RESULT_LIMIT);
       // Storage is reused across the scans of one retry cycle and freed on connect; an exhausted
       // heap drops this scan and the retry logic scans again
       if (this->scan_result_.capacity() < wanted && !this->scan_result_.try_init(wanted)) {
@@ -1355,8 +1384,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
           continue;
         }
         // Records arrive in scan order, not by signal, so a bounded store keeps the strongest by
-        // replacing its weakest entry. Only SSID and signal decide here; a channel or auth constrained
-        // network hidden behind 12 stronger APs of its own SSID is not a real deployment
+        // replacing its weakest entry. Only signal decides here; a usable AP behind that many stronger ones
+        // of the configured networks is not a real deployment
         WiFiScanResult *weakest = &this->scan_result_[0];
         for (auto &res : this->scan_result_) {
           if (res.get_rssi() < weakest->get_rssi())
@@ -1373,7 +1402,7 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       }
     }
     ESP_LOGV(TAG, "Scan complete: %u found, %zu stored%s", number, this->scan_result_.size(),
-             filtered ? LOG_STR_LITERAL(" (driver filtered)") : LOG_STR_LITERAL(""));
+             this->is_scan_driver_filtered_() ? LOG_STR_LITERAL(" (driver filtered)") : LOG_STR_LITERAL(""));
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
     this->notify_scan_results_listeners_();
 #endif
@@ -1487,18 +1516,8 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
 
   wifi_scan_config_t config{};
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
-#ifndef USE_WIFI_MULTI_SSID
-  // One configured network with an SSID: let the driver keep only its APs, so the WiFi library
-  // holds fewer records during the scan. Full results (portal, provisioning, listeners) and a
-  // network configured by BSSID alone still scan everything
-  this->scan_driver_filtered_ =
-      !this->needs_full_scan_results_() && this->sta_.size() == 1 && !this->sta_[0].get_ssid().empty();
-  if (this->scan_driver_filtered_) {
-    config.ssid = const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(this->sta_[0].get_ssid().c_str()));
-  }
-#endif
   config.channel = 0;
   config.show_hidden = true;
   config.scan_type = passive ? WIFI_SCAN_TYPE_PASSIVE : WIFI_SCAN_TYPE_ACTIVE;
@@ -1522,6 +1541,8 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
   }
 
+  this->scan_driver_filtered_ = config.ssid != nullptr;
+  s_scans_pending++;
   this->scan_done_ = false;
   return true;
 }
@@ -1713,7 +1734,11 @@ void WiFiComponent::on_powerdown() {
   delay(100);  // NOLINT: once per reboot or deep sleep, lets the disassociation go out
 }
 
-bool WiFiComponent::wifi_disconnect_() { return esp_wifi_disconnect(); }
+bool WiFiComponent::wifi_disconnect_() {
+  // The disconnect event may be ignored as an expected leave, so stop reporting CONNECTING here
+  s_sta_connecting = false;
+  return esp_wifi_disconnect();
+}
 
 bssid_t WiFiComponent::wifi_bssid() {
   bssid_t bssid{};
