@@ -7,7 +7,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
-#include "esphome/core/preferences.h"
+#include "../run_scheduler.h"
 
 namespace esphome::current_based::testing {
 
@@ -88,6 +88,9 @@ class ValveClockAccess {
     valve.open_reading_time_ -= ms;
     valve.close_reading_time_ -= ms;
   }
+  static bool cancel_start(CurrentBasedValve &valve) {
+    return valve.cancel_timeout(CurrentBasedValve::START_TIMEOUT_ID);
+  }
 };
 
 static constexpr float RUNNING = 0.6f;
@@ -98,7 +101,6 @@ static constexpr uint32_t WAIT_MS = 100;
 class CurrentBasedValveTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    global_preferences->reset();
     relays = {};
     stop_sends = StopSends::STOP_SENDS_NOTHING;
     stop_valve = &this->valve_;
@@ -125,7 +127,7 @@ class CurrentBasedValveTest : public ::testing::Test {
   }
 
   // A valve that is gone must not have a timeout left
-  void TearDown() override { App.scheduler.cancel_timeout(&this->valve_, static_cast<uint32_t>(0)); }
+  void TearDown() override { ValveClockAccess::cancel_start(this->valve_); }
 
   void set_clock_() { LoopBlockingGuard clock{nullptr, nullptr, millis()}; }
 
@@ -183,16 +185,6 @@ class CurrentBasedValveTest : public ::testing::Test {
   void toggle_() {
     this->set_clock_();
     this->valve_.make_call().set_command_toggle().perform();
-  }
-
-  // The scheduler reads the real time on the host build, so the test waits for its timeouts
-  void run_scheduler_(uint32_t ms) {
-    const uint32_t start = millis();
-    while (millis() - start < ms) {
-      App.scheduler.call(millis());
-      delay(5);
-    }
-    App.scheduler.call(millis());  // a sleep past the end must not skip a timeout that is due
   }
 
   CurrentBasedValve valve_;
@@ -296,9 +288,9 @@ TEST_F(CurrentBasedValveTest, ChangeOfDirectionWaits) {
   EXPECT_EQ(relays.stops, 1);
   EXPECT_FALSE(relays.open);
   EXPECT_FALSE(relays.close);
-  this->run_scheduler_(WAIT_MS / 2);
+  run_scheduler(WAIT_MS / 2);
   EXPECT_FALSE(relays.close);
-  this->run_scheduler_(WAIT_MS);
+  run_scheduler(WAIT_MS);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_CLOSING);
   EXPECT_TRUE(relays.close);
   EXPECT_FALSE(relays.both_on);
@@ -314,7 +306,7 @@ TEST_F(CurrentBasedValveTest, OppositeCommandAfterAStopWaits) {
   this->stop_();
   this->command_(0.0f);
   EXPECT_FALSE(relays.close);
-  this->run_scheduler_(WAIT_MS + 20);
+  run_scheduler(WAIT_MS + 20);
   EXPECT_TRUE(relays.close);
 }
 
@@ -324,7 +316,7 @@ TEST_F(CurrentBasedValveTest, ChangeOfDirectionWithoutWaitTime) {
   this->command_(1.0f);
   this->tick_(1000, RUNNING, 0.0f);
   this->command_(0.0f);
-  this->run_scheduler_(0);
+  run_scheduler(0);
   EXPECT_EQ(relays.stops, 1);
   EXPECT_TRUE(relays.close);
   EXPECT_FALSE(relays.both_on);
@@ -343,7 +335,7 @@ TEST_F(CurrentBasedValveTest, ToggleStopsAWaitingRun) {
   this->tick_(1000, RUNNING, 0.0f);
   this->command_(0.0f);
   this->toggle_();
-  this->run_scheduler_(WAIT_MS + 20);
+  run_scheduler(WAIT_MS + 20);
   EXPECT_FALSE(relays.open);
   EXPECT_FALSE(relays.close);
 }
@@ -365,9 +357,9 @@ TEST_F(CurrentBasedValveTest, BlockingStopActionDoesNotShortenTheWait) {
   this->tick_(1000, RUNNING, 0.0f);
   stop_blocks_ms = WAIT_MS + 20;
   this->command_(0.0f);
-  this->run_scheduler_(WAIT_MS / 2);
+  run_scheduler(WAIT_MS / 2);
   EXPECT_FALSE(relays.close);
-  this->run_scheduler_(WAIT_MS);
+  run_scheduler(WAIT_MS);
   EXPECT_TRUE(relays.close);
 }
 
@@ -379,7 +371,7 @@ TEST_F(CurrentBasedValveTest, CommandFromTheStopActionReplacesTheChangeOfDirecti
   stop_sends = StopSends::STOP_SENDS_POSITION;
   stop_position = 1.0f;
   this->command_(0.0f);
-  this->run_scheduler_(WAIT_MS + 20);
+  run_scheduler(WAIT_MS + 20);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_OPENING);
   EXPECT_TRUE(relays.open);
   EXPECT_FALSE(relays.close);
@@ -408,7 +400,7 @@ TEST_F(CurrentBasedValveTest, SameCommandFromTheStopActionStillDrives) {
   stop_sends = StopSends::STOP_SENDS_POSITION;
   stop_position = 0.0f;
   this->command_(0.0f);
-  this->run_scheduler_(WAIT_MS + 20);
+  run_scheduler(WAIT_MS + 20);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_CLOSING);
   EXPECT_TRUE(relays.close);
   EXPECT_FALSE(relays.both_on);
@@ -420,7 +412,7 @@ TEST_F(CurrentBasedValveTest, StopFromTheStopActionCancelsTheChangeOfDirection) 
   this->tick_(1000, RUNNING, 0.0f);
   stop_sends = StopSends::STOP_SENDS_STOP;
   this->command_(0.0f);
-  this->run_scheduler_(WAIT_MS + 20);
+  run_scheduler(WAIT_MS + 20);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
   EXPECT_FALSE(relays.open);
   EXPECT_FALSE(relays.close);
@@ -533,9 +525,9 @@ TEST_F(CurrentBasedValveTest, ObstacleRollsBackAfterTheWaitTime) {
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
   EXPECT_FALSE(relays.open);
   EXPECT_FALSE(relays.close);
-  this->run_scheduler_(WAIT_MS / 2);
+  run_scheduler(WAIT_MS / 2);
   EXPECT_FALSE(relays.close);
-  this->run_scheduler_(WAIT_MS);
+  run_scheduler(WAIT_MS);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_CLOSING);
   EXPECT_TRUE(relays.close);
 }
@@ -545,7 +537,7 @@ TEST_F(CurrentBasedValveTest, ObstacleOnlyStopsWithoutARollback) {
   this->command_(0.0f);
   this->tick_(1000, 0.0f, 0.75f);
   EXPECT_FALSE(relays.close);
-  this->run_scheduler_(WAIT_MS + 20);
+  run_scheduler(WAIT_MS + 20);
   EXPECT_FALSE(relays.open);
 }
 
@@ -556,13 +548,13 @@ TEST_F(CurrentBasedValveTest, CommandReplacesTheRollback) {
   this->command_(1.0f);
   this->tick_(1000, BLOCKED, 0.0f);
   this->stop_();
-  this->run_scheduler_(WAIT_MS + 20);
+  run_scheduler(WAIT_MS + 20);
   EXPECT_FALSE(relays.close);
   // A command from the stop action
   this->command_(1.0f);
   stop_sends = StopSends::STOP_SENDS_STOP;
   this->tick_(1000, BLOCKED, 0.0f);
-  this->run_scheduler_(WAIT_MS + 20);
+  run_scheduler(WAIT_MS + 20);
   EXPECT_FALSE(relays.open);
   EXPECT_FALSE(relays.close);
 }

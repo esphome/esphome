@@ -9,9 +9,6 @@ namespace esphome::current_based {
 
 ESPHOME_LOG_TAG(TAG, "current_based.valve");
 
-/// A run that waits for its start: a rollback or a change of direction.
-static constexpr uint32_t START_TIMEOUT_ID = 0;
-
 using namespace esphome::valve;
 
 /// Commands, readings and the loop take the start time of the running loop or scheduler call. It never goes back, so
@@ -99,8 +96,7 @@ void CurrentBasedValve::apply_(const Step &step) {
     const bool was_waiting = this->actuator_.is_waiting();
     this->fire_motion_(motion);
     if (was_waiting && !this->actuator_.is_waiting()) {
-      ESP_LOGD(TAG, "'%s' - Change of direction replaced by a command from the stop action",
-               LOG_STR_ARG(this->get_log_name()));
+      ESP_LOGD(TAG, "'%s' - Waiting run replaced by a command from the stop action", LOG_STR_ARG(this->get_log_name()));
     }
   }
 
@@ -208,9 +204,7 @@ void CurrentBasedValve::log_event_(const Step &step) {
                LOG_STR_ARG(this->get_log_name()));
       break;
     case Event::EVENT_NO_READING:
-      ESP_LOGW(TAG,
-               "'%s' - No current reading during %s (missing, or none for %.1fs), stopped. Check the sensor's update "
-               "interval and filters that hold readings back, such as delta or throttle",
+      ESP_LOGW(TAG, "'%s' - No current reading during %s (missing, or none for %.1fs), stopped",
                LOG_STR_ARG(this->get_log_name()), opening ? LOG_STR_LITERAL("opening") : LOG_STR_LITERAL("closing"),
                this->actuator_.get_sensor_timeout() / 1e3f);
       break;
@@ -223,8 +217,7 @@ void CurrentBasedValve::log_event_(const Step &step) {
 void CurrentBasedValve::dump_config() {
   const auto &a = this->actuator_;
   LOG_VALVE("", "Current Based Valve", this);
-  LOG_SENSOR("  ", "Open Sensor", this->open_sensor_);
-  LOG_SENSOR("  ", "Close Sensor", this->close_sensor_);
+  LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG,
                 "  Open moving current threshold: %.3f\n"
                 "  Close moving current threshold: %.3f\n"

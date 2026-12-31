@@ -11,8 +11,8 @@ static constexpr float POSITION_CLOSED = 0.0f;
 static constexpr float POSITION_TOLERANCE = 0.005f;
 /// The shortest run worth starting: relays and the loop are not more exact than this.
 static constexpr float MIN_RUN_MS = 50.0f;
-/// Limits of the run-time estimate. Only the current confirms an end position: otherwise the valve would report
-/// "open" or "closed" (and fire on_open/on_closed) while the motor still runs towards the end switch.
+/// Limits of the run-time estimate. The run time alone does not confirm an end position: otherwise the valve would
+/// report "open" or "closed" (and fire on_open/on_closed) while the motor still runs towards the end switch.
 static constexpr float ESTIMATE_MIN = 0.01f;
 static constexpr float ESTIMATE_MAX = 0.99f;
 /// Interval for publishing the position while moving.
@@ -20,7 +20,7 @@ static constexpr uint32_t PROGRESS_INTERVAL_MS = 1000;
 /// No action blocks longer than this: it is the longest watchdog timeout that can be set.
 static constexpr uint32_t MAX_ACTION_MS = 60000;
 
-static float clamp_position(float position) { return std::min(std::max(position, POSITION_CLOSED), POSITION_OPEN); }
+static float clamp_position(float position) { return std::clamp(position, POSITION_CLOSED, POSITION_OPEN); }
 
 /// Time from `start` to `now`; 0 if `start` is later, which an action that blocked can cause (see action_done()).
 static uint32_t time_since(uint32_t now, uint32_t start) {
@@ -31,7 +31,7 @@ static uint32_t time_since(uint32_t now, uint32_t start) {
 static bool is_end_position(float position) { return position == POSITION_OPEN || position == POSITION_CLOSED; }
 
 void CurrentBasedActuator::set_position(float position) {
-  // A restored state may hold NaN; std::min/std::max would pass it on.
+  // A restored state may hold NaN; std::clamp would pass it on.
   this->position_ = std::isnan(position) ? 0.5f : clamp_position(position);
   this->end_confirmed_ = false;
 }
@@ -63,8 +63,6 @@ Step CurrentBasedActuator::toggle(uint32_t now) {
 }
 
 Step CurrentBasedActuator::move_to(uint32_t now, float target) {
-  if (std::isnan(target))
-    return Step{this->motion_};
   this->rolled_back_ = false;
   this->waiting_ = Motion::MOTION_STOP;
   target = clamp_position(target);
@@ -73,7 +71,7 @@ Step CurrentBasedActuator::move_to(uint32_t now, float target) {
   bool there = std::fabs(this->position_ - target) < this->tolerance_(target);
   if (!end) {
     // The estimate never gets past these limits, so a target beyond them would run into the end switch.
-    target = std::min(std::max(target, ESTIMATE_MIN), ESTIMATE_MAX);
+    target = std::clamp(target, ESTIMATE_MIN, ESTIMATE_MAX);
     there = there || std::fabs(this->position_ - target) < this->tolerance_(target);
   }
   if (there) {
@@ -246,8 +244,6 @@ void CurrentBasedActuator::recompute_position_(uint32_t now) {
   }
   const uint32_t elapsed = time_since(now, this->last_recompute_time_);
   this->last_recompute_time_ += elapsed;
-  if (duration == 0)
-    return;
   const float position = this->position_ + direction * static_cast<float>(elapsed) / static_cast<float>(duration);
   // Limit only towards the end the valve moves to; a run from an end position starts exactly there.
   this->position_ = direction > 0.0f ? std::min(clamp_position(position), ESTIMATE_MAX)

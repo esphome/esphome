@@ -9,8 +9,7 @@
 namespace esphome::current_based {
 
 class CurrentBasedValve final : public valve::Valve, public Component {
-  SUB_SENSOR(open)
-  SUB_SENSOR(close)
+  SUB_SENSORS((open, "Open Sensor"), (close, "Close Sensor"))
 
  public:
   void setup() override;
@@ -41,6 +40,9 @@ class CurrentBasedValve final : public valve::Valve, public Component {
 
  protected:
   friend class testing::ValveClockAccess;
+
+  /// A run that waits for its start: a rollback or a change of direction.
+  static constexpr uint32_t START_TIMEOUT_ID = 0;
 
   void control(const valve::ValveCall &call) override;
   /// Take over the saved position, once: before the first command, which may come before setup().

@@ -16,6 +16,7 @@ from ..cover import (
     CONF_CLOSE_MOVING_CURRENT_THRESHOLD,
     CONF_CLOSE_OBSTACLE_CURRENT_THRESHOLD,
     CONF_CLOSE_SENSOR,
+    CONF_DIRECTION_CHANGE_WAIT_TIME,
     CONF_MALFUNCTION_ACTION,
     CONF_MALFUNCTION_DETECTION,
     CONF_OBSTACLE_ROLLBACK,
@@ -27,9 +28,6 @@ from ..cover import (
 )
 
 CODEOWNERS = ["@tomwellnitz"]
-
-# The motor's standstill before it runs in the other direction: after a change of direction, a stop or an obstacle.
-CONF_DIRECTION_CHANGE_WAIT_TIME = "direction_change_wait_time"
 
 # Not in the cover: how long the active current sensor may go without a reading while the motor runs.
 CONF_SENSOR_TIMEOUT = "sensor_timeout"

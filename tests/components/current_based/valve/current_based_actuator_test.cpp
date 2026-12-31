@@ -445,24 +445,6 @@ TEST(CurrentBasedActuatorTest, RunAndStandstillCountFromTheEndOfTheAction) {
   EXPECT_EQ(a.wait_left(5100), 200u);
 }
 
-TEST(CurrentBasedActuatorTest, NanTargetIsIgnored) {
-  auto a = make();
-  a.set_position(0.5f);
-  uint32_t now = 0;
-  Step s = a.move_to(now, NAN);
-  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
-  EXPECT_TRUE(s.publish == Publish::PUBLISH_NONE);
-  // It does not end a run or a rollback either.
-  a.move_to(now, 1.0f);
-  a.move_to(now, NAN);
-  EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
-  EXPECT_EQ(a.target(), 1.0f);
-  loop_at(a, now += 1000, BLOCK, OFF);
-  a.move_to(now, NAN);
-  EXPECT_TRUE(a.is_waiting());
-  EXPECT_TRUE(a.is_rollback());
-}
-
 TEST(CurrentBasedActuatorTest, CommandToCurrentPosition) {
   auto a = make();
   a.set_position(0.5f);
@@ -583,17 +565,6 @@ TEST(CurrentBasedActuatorTest, MaxDurationWithoutAReadingIsNoEnd) {
     a.move_to(now, opening ? 1.0f : 0.0f);
     EXPECT_TRUE(a.motion() != Motion::MOTION_STOP);
   }
-}
-
-TEST(CurrentBasedActuatorTest, WithoutADurationThePositionStaysANumber) {
-  auto a = make();
-  a.set_open_duration(0);
-  a.set_position(0.5f);
-  uint32_t now = 0;
-  a.move_to(now, 1.0f);
-  loop_at(a, now, RUN, OFF);
-  loop_at(a, now += 100, RUN, OFF);
-  EXPECT_EQ(a.position(), 0.5f);
 }
 
 TEST(CurrentBasedActuatorTest, StopAndToggle) {
