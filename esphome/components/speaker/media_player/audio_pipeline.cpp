@@ -35,7 +35,8 @@ enum EventGroupBits : uint32_t {
   // Read audio from an audio file from the flash; cleared by reader task and set by start_file
   READER_COMMAND_INIT_FILE = (1 << 5),
 
-  // Audio file type is read after checking it is supported; cleared by decoder task
+  // Media type is available, or, with PIPELINE_COMMAND_STOP set, wakes the decoder to acknowledge the stop;
+  // cleared by decoder task
   READER_MESSAGE_LOADED_MEDIA_TYPE = (1 << 6),
   // Reader is done (either through a failure or just end of the stream); cleared by reader task
   READER_MESSAGE_FINISHED = (1 << 7),
