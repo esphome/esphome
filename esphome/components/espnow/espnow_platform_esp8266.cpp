@@ -17,7 +17,7 @@ static void on_data_received(uint8_t *mac_addr, uint8_t *data, uint8_t size) {
 }
 
 static void on_send_report(uint8_t *mac_addr, uint8_t status) {
-  global_esp_now->send_reported(mac_addr, status == 0 ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
+  global_esp_now->send_reported(status == 0 ? ESP_NOW_SEND_SUCCESS : ESP_NOW_SEND_FAIL);
 }
 
 void init_radio() {

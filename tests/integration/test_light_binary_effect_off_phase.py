@@ -282,3 +282,33 @@ async def test_light_binary_drops_unsupported_values(
             client.light_command(key=light.key, **ending)
             await waiter.wait(restored, 5.0, f"The flash did not end with {ending}")
         assert not any("not supported" in line for line in waiter.lines[start:])
+
+
+@pytest.mark.shared_yaml("light_binary_only")
+@pytest.mark.asyncio
+async def test_light_binary_ignores_effect_names(
+    yaml_config: str,
+    run_compiled: RunCompiledFunction,
+    api_client_connected: APIClientConnectedFactory,
+) -> None:
+    """A build without effects lists none and drops an effect name, not the rest of the call."""
+    waiter = LineWaiter()
+
+    async with (
+        run_compiled(yaml_config, line_callback=waiter.callback),
+        api_client_connected() as client,
+    ):
+        entities, _ = await client.list_entities_services()
+        light = require_entity(entities, "test_binary_light", exact=True)
+        assert list(light.effects) == []
+        sub = await subscribe_after_initial_states(client, entities)
+
+        for effect, target in (("Rainbow", False), ("None", True)):
+            output = waiter.expect(OUTPUT_PATTERN)
+            state = await send_and_wait(
+                client, sub, light.key, state=target, effect=effect
+            )
+            assert state.state is target
+            assert state.effect == ""
+            assert await output_on(waiter, output) is target
+        assert waiter.count("no such effect") == 0

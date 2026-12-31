@@ -57,70 +57,35 @@ struct ESPNowRecvInfo {
 
 using send_callback_t = std::function<void(esp_err_t)>;
 
+/// A received packet. Trivial, so the pool can keep it in 32-bit-only memory (USE_ESPNOW_WORD_ONLY_PACKETS).
 class ESPNowPacket {
  public:
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  enum esp_now_packet_type_t : uint8_t {
-    RECEIVED,
-    SENT,
-  };
-
-  // Default constructor for pre-allocation in pool
-  ESPNowPacket() {}
-
   void release() {}
 
-  void load_received_data(const uint8_t *src_addr, const uint8_t *des_addr, const uint8_t *data, uint16_t size,
-                          int8_t rssi, uint32_t timestamp) {
-    this->type_ = RECEIVED;
-    memcpy(this->packet_.receive.src_addr, src_addr, ESP_NOW_ETH_ALEN);
-    memcpy(this->packet_.receive.des_addr, des_addr, ESP_NOW_ETH_ALEN);
-    memcpy(this->packet_.receive.data, data, size);
-    this->packet_.receive.size = size;
-
-    this->packet_.receive.rx_ctrl.rssi = rssi;
-    this->packet_.receive.rx_ctrl.timestamp = timestamp;
+  void load(const uint8_t *src_addr, const uint8_t *des_addr, const uint8_t *data, uint16_t size, int8_t rssi,
+            uint32_t timestamp) {
+    memcpy(this->src_addr_, src_addr, ESP_NOW_ETH_ALEN);
+    memcpy(this->des_addr_, des_addr, ESP_NOW_ETH_ALEN);
+    memcpy(this->data_, data, size);
+    this->size_ = size;
+    this->rx_ctrl_.rssi = rssi;
+    this->rx_ctrl_.timestamp = timestamp;
   }
 
-  void load_sent_data(const uint8_t *mac_addr, esp_now_send_status_t status) {
-    this->type_ = SENT;
-    memcpy(this->packet_.sent.address, mac_addr, ESP_NOW_ETH_ALEN);
-    this->packet_.sent.status = status;
-  }
-
-  // Disable copy to prevent double-delete
-  ESPNowPacket(const ESPNowPacket &) = delete;
-  ESPNowPacket &operator=(const ESPNowPacket &) = delete;
-
-  union {
-    // NOLINTNEXTLINE(readability-identifier-naming)
-    struct received_data {
-      uint8_t src_addr[ESP_NOW_ETH_ALEN];
-      uint8_t des_addr[ESP_NOW_ETH_ALEN];
-      uint8_t data[ESPNOW_MAX_DATA_LEN];  // Data received in the packet
-      uint16_t size;                      // Size of the received data
-      WifiPacketRxControl rx_ctrl;        // Status of the received packet
-    } receive;
-
-    // NOLINTNEXTLINE(readability-identifier-naming)
-    struct sent_data {
-      uint8_t address[ESP_NOW_ETH_ALEN];
-      esp_now_send_status_t status;
-    } sent;
-  } packet_;
-
-  esp_now_packet_type_t type_;
-
-  esp_now_packet_type_t type() const { return this->type_; }
-  ESPNowRecvInfo get_receive_info() const {
-    const auto &receive = this->packet_.receive;
+  ESPNowRecvInfo get_info() const {
     ESPNowRecvInfo info;
-    memcpy(info.src_addr, receive.src_addr, ESP_NOW_ETH_ALEN);
-    memcpy(info.des_addr, receive.des_addr, ESP_NOW_ETH_ALEN);
-    info.rx_ctrl->rssi = receive.rx_ctrl.rssi;
-    info.rx_ctrl->timestamp = receive.rx_ctrl.timestamp;
+    memcpy(info.src_addr, this->src_addr_, ESP_NOW_ETH_ALEN);
+    memcpy(info.des_addr, this->des_addr_, ESP_NOW_ETH_ALEN);
+    info.rx_ctrl->rssi = this->rx_ctrl_.rssi;
+    info.rx_ctrl->timestamp = this->rx_ctrl_.timestamp;
     return info;
   }
+
+  uint8_t src_addr_[ESP_NOW_ETH_ALEN];
+  uint8_t des_addr_[ESP_NOW_ETH_ALEN];
+  WifiPacketRxControl rx_ctrl_;        // Status of the packet
+  uint16_t size_;                      // Size of the data
+  uint8_t data_[ESPNOW_MAX_DATA_LEN];  // Data received in the packet
 };
 
 class ESPNowSendPacket {
