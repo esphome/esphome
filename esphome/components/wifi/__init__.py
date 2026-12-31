@@ -941,19 +941,15 @@ async def to_code(config):
     _request_network_slot(_MINIMUM_KEY)
     for _ in networks:
         _request_network_slot(_NETWORKS_KEY)
-    if networks:
-        if len(networks) > 1:
-            # The ESP32 scan can filter one SSID in the driver; with several the whole list is kept
-            cg.add_define("USE_WIFI_MULTI_SSID")
 
-        def add_sta(ap: cg.MockObj, network: dict) -> None:
-            ip_config = network.get(CONF_MANUAL_IP, config.get(CONF_MANUAL_IP))
-            cg.add(var.add_sta(wifi_network(network, ap, manual_ip_index(ip_config))))
+    def add_sta(ap: cg.MockObj, network: dict) -> None:
+        ip_config = network.get(CONF_MANUAL_IP, config.get(CONF_MANUAL_IP))
+        cg.add(var.add_sta(wifi_network(network, ap, manual_ip_index(ip_config))))
 
-        for network in networks:
-            if CONF_EAP in network:
-                has_eap = True
-            cg.with_local_variable(network[CONF_ID], WiFiAP(), add_sta, network)
+    for network in networks:
+        if CONF_EAP in network:
+            has_eap = True
+        cg.with_local_variable(network[CONF_ID], WiFiAP(), add_sta, network)
 
     if CONF_AP in config:
         conf = config[CONF_AP]
@@ -987,9 +983,12 @@ async def to_code(config):
         # takes turns with the networks instead.
         if CORE.is_ln882x:
             cg.add_define("USE_WIFI_AP_EXCLUSIVE")
-        # The Pico W driver drops the AP station events; wifi_component_pico_w.cpp counts them
-        if CORE.is_rp2:
-            cg.add_build_flag("-Wl,--wrap=cyw43_cb_process_async_event")
+
+    # wifi_component_pico_w.cpp takes the end of a join and the AP's stations from the driver's events
+    # and joins open networks without a key
+    if CORE.is_rp2:
+        cg.add_build_flag("-Wl,--wrap=cyw43_cb_process_async_event")
+        cg.add_build_flag("-Wl,--wrap=cyw43_ll_wifi_join")
 
     # ESP32: register the WiFi stack with the esp32 sdkconfig reconciler, which
     # drops SoftAP support / the LWIP DHCP server when AP mode is unused.
@@ -1300,6 +1299,11 @@ def force_power_save_off(reason: str) -> None:
     reasons: list[str] = CORE.data.setdefault(POWER_SAVE_OFF_REASONS_KEY, [])
     if reason not in reasons:
         reasons.append(reason)
+
+
+def request_network_list_scan() -> None:
+    """Compile in WiFiComponent::start_network_list_scan(), a full scan while connected."""
+    cg.add_define("USE_WIFI_NETWORK_LIST_SCAN")
 
 
 def request_long_range() -> None:

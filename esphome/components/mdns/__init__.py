@@ -3,7 +3,10 @@ from esphome.components.const import CONF_BORDER_ROUTER
 from esphome.components.esp32 import (
     add_idf_component,
     add_idf_sdkconfig_option,
+    is_idf_sdkconfig_option_enabled,
+    set_idf_sdkconfig_default,
     set_idf_task_stack_default,
+    uses_riscv_picolibc,
 )
 from esphome.components.network import (
     INTERFACE_ETHERNET,
@@ -221,6 +224,20 @@ def request_service_enable_disable() -> bool:
     return True
 
 
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _set_task_stack_size() -> None:
+    """Default the mDNS task stack; at FINAL the compiler optimization level is known."""
+    if uses_riscv_picolibc() and is_idf_sdkconfig_option_enabled(
+        "CONFIG_COMPILER_OPTIMIZATION_SIZE"
+    ):
+        # Measured peak 1,776 B, deepest compiled path 1,984 B. Xtensa reaches 2,320 B, RISC-V
+        # without optimization 2,732 B.
+        set_idf_sdkconfig_default("CONFIG_MDNS_TASK_STACK_SIZE", 3072)
+    else:
+        # mdns's Kconfig default
+        set_idf_task_stack_default("CONFIG_MDNS_TASK_STACK_SIZE", 4096)
+
+
 @coroutine_with_priority(CoroPriority.NETWORK_SERVICES)
 async def to_code(config: ConfigType) -> None:
     if config[CONF_DISABLED] is True:
@@ -267,8 +284,7 @@ async def to_code(config: ConfigType) -> None:
         )
         # At least one slot: an OpenThread-only config has no predefined interface
         add_idf_sdkconfig_option("CONFIG_MDNS_MAX_INTERFACES", max(1, len(interfaces)))
-        # mdns's Kconfig default
-        set_idf_task_stack_default("CONFIG_MDNS_TASK_STACK_SIZE", 4096)
+        CORE.add_job(_set_task_stack_size)
 
     cg.add_define("USE_MDNS")
 
