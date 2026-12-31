@@ -38,6 +38,8 @@ namespace audio {
 AudioTransferBuffer::~AudioTransferBuffer() {}
 void AudioTransferBuffer::clear_buffered_data() {}
 bool AudioTransferBuffer::has_buffered_data() const { return false; }
+void AudioSinkTransferBuffer::clear_buffered_data() {}
+bool AudioSinkTransferBuffer::has_buffered_data() const { return false; }
 AudioReader::~AudioReader() {}
 esp_err_t AudioReader::add_sink(const std::weak_ptr<ring_buffer::RingBuffer> &) { return ESP_OK; }
 esp_err_t AudioReader::start(const AudioFile *, AudioFileType &) { return ESP_OK; }
