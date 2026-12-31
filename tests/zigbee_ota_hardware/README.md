@@ -44,9 +44,7 @@ this branch directly.
 5. **Watch the serial log** (`esphome logs zigbee-ota-test.yaml`). The `zigbee.ota` tag logs
    `Image offered`, `Starting update`, `Progress: 10%` ... `Download complete`,
    `Image verified and selected for the next boot` and `Rebooting into the new firmware`.
-   A `Block at ... skipped` line followed by `FileOffset ... set to ...` is the client recovering
-   from a late duplicate block. After the reboot, Z2M shows the new file version and the device
-   behaves as the second version.
+   After the reboot, Z2M shows the new file version and the device behaves as the second version.
 
 With the Z2M default of 50-byte blocks, a 360 KB file takes about 30 minutes.
 
