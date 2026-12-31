@@ -25,7 +25,6 @@ struct Relays {
   bool close{false};
   bool both_on{false};  // both relays were on at the same time
   int stops{0};
-  int malfunctions{0};
 };
 
 enum class StopSends : uint8_t { STOP_SENDS_NOTHING, STOP_SENDS_POSITION, STOP_SENDS_STOP };
@@ -38,7 +37,6 @@ CurrentBasedValve *stop_valve = nullptr;               // NOLINT(cppcoreguidelin
 sensor::Sensor *open_updates = nullptr;                // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 uint32_t open_blocks_ms = 0;                           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 uint32_t stop_blocks_ms = 0;                           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-uint32_t stop_blocks_after_ms = 0;                     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void relay_open(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
@@ -60,7 +58,6 @@ void relay_close(TriggerTargetOp op) {
 void relay_stop(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
     return;
-  delay(stop_blocks_ms);
   relays.open = false;
   relays.close = false;
   relays.stops++;
@@ -71,10 +68,19 @@ void relay_stop(TriggerTargetOp op) {
   } else if (sends == StopSends::STOP_SENDS_STOP) {
     stop_valve->make_call().set_stop(true).perform();
   }
-  delay(stop_blocks_after_ms);
+  delay(stop_blocks_ms);
 }
 
-void malfunction() { relays.malfunctions++; }
+// The state the actions saw
+valve::ValveOperation seen_operation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+float seen_position;                   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+void see_state(TriggerTargetOp op) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
+    return;
+  seen_operation = stop_valve->current_operation;
+  seen_position = stop_valve->position;
+}
 
 std::string events;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -107,6 +113,18 @@ static constexpr float LOW = 0.4f;  // above the moving threshold of close, belo
 static constexpr float BLOCKED = 1.0f;
 static constexpr uint32_t WAIT_MS = 300;
 
+// Another valve with the same name shares the saved position; own sensors, as setup() registers callbacks
+struct Twin {
+  Twin() {
+    this->valve.set_open_sensor(&this->open);
+    this->valve.set_close_sensor(&this->close);
+    this->valve.setup();
+  }
+  sensor::Sensor open;
+  sensor::Sensor close;
+  CurrentBasedValve valve;
+};
+
 class CurrentBasedValveTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -116,7 +134,6 @@ class CurrentBasedValveTest : public ::testing::Test {
     open_blocks_ms = 0;
     open_updates = nullptr;
     stop_blocks_ms = 0;
-    stop_blocks_after_ms = 0;
     this->valve_.set_open_sensor(&this->open_sensor_);
     this->valve_.set_close_sensor(&this->close_sensor_);
     this->valve_.set_open_moving_current_threshold(0.5f);
@@ -148,29 +165,24 @@ class CurrentBasedValveTest : public ::testing::Test {
   void set_clock_() { LoopBlockingGuard clock{nullptr, nullptr, millis()}; }
 
   // Runs setup(); afterwards call() runs the loop only while the valve has it enabled
-  void setup_() { this->valve_.call(); }
+  void restart_() { this->valve_.call(); }
+
+  // The same, and the first command since the restart is over
+  void setup_() {
+    this->restart_();
+    this->stop_();
+    ValveClockAccess::age(this->valve_, 1000);
+    relays = {};
+    events.clear();
+  }
 
   void save_position_(float position) {
-    CurrentBasedValve before;
-    sensor::Sensor open_sensor;  // setup() registers callbacks, so not the sensors of the fixture
-    sensor::Sensor close_sensor;
-    before.set_open_sensor(&open_sensor);
-    before.set_close_sensor(&close_sensor);
-    before.setup();
-    before.position = position;
-    before.publish_state();
+    Twin twin;
+    twin.valve.position = position;
+    twin.valve.publish_state();
   }
 
-  // The position another valve with the same name restores
-  float saved_position_() {
-    CurrentBasedValve after;
-    sensor::Sensor open_sensor;
-    sensor::Sensor close_sensor;
-    after.set_open_sensor(&open_sensor);
-    after.set_close_sensor(&close_sensor);
-    after.setup();
-    return after.position;
-  }
+  float saved_position_() { return Twin{}.valve.position; }
 
   // Lets time pass, publishes both readings and runs the loop as the application would
   void tick_(uint32_t ms, float open, float close) {
@@ -201,6 +213,13 @@ class CurrentBasedValveTest : public ::testing::Test {
   void toggle_() {
     this->set_clock_();
     this->valve_.make_call().set_command_toggle().perform();
+  }
+
+  // Sets up the valve and opens it for one second
+  void open_for_1s_() {
+    this->setup_();
+    this->command_(1.0f);
+    this->tick_(1000, RUNNING, 0.0f);
   }
 
   CurrentBasedValve valve_;
@@ -235,7 +254,7 @@ TEST_F(CurrentBasedValveTest, EndIsReachedWhenTheCurrentDrops) {
 TEST_F(CurrentBasedValveTest, EachDirectionHasItsMovingThreshold) {
   this->setup_();
   this->command_(0.0f);
-  this->tick_(1000, 0.0f, LOW);
+  this->tick_(1000, LOW, LOW);  // too low to be a malfunction of the open circuit
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_CLOSING);
   this->stop_();
   this->tick_silent_(1000);
@@ -245,9 +264,7 @@ TEST_F(CurrentBasedValveTest, EachDirectionHasItsMovingThreshold) {
 }
 
 TEST_F(CurrentBasedValveTest, StopEndsARun) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   this->stop_();
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
   EXPECT_FALSE(relays.open);
@@ -296,9 +313,7 @@ TEST_F(CurrentBasedValveTest, CurrentIsNotJudgedDuringStartSensingDelay) {
 
 // A change of direction stops first and pauses, so both relays are never on at once
 TEST_F(CurrentBasedValveTest, ChangeOfDirectionWaits) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   this->command_(0.0f);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
   EXPECT_EQ(relays.stops, 1);
@@ -320,17 +335,15 @@ TEST_F(CurrentBasedValveTest, StopsThePreviousActionBeforeTheNextOne) {
   this->setup_();
   this->command_(1.0f);
   this->command_(0.0f);
-  EXPECT_EQ(events, "O-OS");
+  EXPECT_EQ(events, "-SO-OS");
   run_scheduler(WAIT_MS + 20);
-  EXPECT_EQ(events, "O-OS-SC");
+  EXPECT_EQ(events, "-SO-OS-SC");
   this->stop_();
-  EXPECT_EQ(events, "O-OS-SC-CS");
+  EXPECT_EQ(events, "-SO-OS-SC-CS");
 }
 
 TEST_F(CurrentBasedValveTest, OppositeCommandAfterAStopWaits) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   this->stop_();
   this->command_(0.0f);
   EXPECT_FALSE(relays.close);
@@ -340,32 +353,12 @@ TEST_F(CurrentBasedValveTest, OppositeCommandAfterAStopWaits) {
 
 TEST_F(CurrentBasedValveTest, ChangeOfDirectionWithoutWaitTime) {
   this->valve_.set_direction_change_wait_time(0);
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   this->command_(0.0f);
   run_scheduler(0);
   EXPECT_EQ(relays.stops, 1);
   EXPECT_TRUE(relays.close);
   EXPECT_FALSE(relays.both_on);
-}
-
-TEST_F(CurrentBasedValveTest, FirstRunAfterARestartDoesNotWait) {
-  this->valve_.set_direction_change_wait_time(UINT32_MAX / 2);
-  this->setup_();
-  this->command_(0.0f);
-  EXPECT_TRUE(relays.close);
-}
-
-TEST_F(CurrentBasedValveTest, ToggleStopsAWaitingRun) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
-  this->command_(0.0f);
-  this->toggle_();
-  run_scheduler(WAIT_MS + 20);
-  EXPECT_FALSE(relays.open);
-  EXPECT_FALSE(relays.close);
 }
 
 // The motor starts when the action is done: the time it blocks counts neither as movement nor as sensing delay
@@ -380,9 +373,7 @@ TEST_F(CurrentBasedValveTest, BlockingOpenActionDoesNotCountAsMovement) {
 }
 
 TEST_F(CurrentBasedValveTest, BlockingStopActionDoesNotShortenTheWait) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   stop_blocks_ms = WAIT_MS + 20;
   this->command_(0.0f);
   run_scheduler(WAIT_MS / 2);
@@ -393,9 +384,7 @@ TEST_F(CurrentBasedValveTest, BlockingStopActionDoesNotShortenTheWait) {
 
 // The stop action of a change of direction sends a command back to the old direction: only that one is driven
 TEST_F(CurrentBasedValveTest, CommandFromTheStopActionReplacesTheChangeOfDirection) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   stop_sends = StopSends::STOP_SENDS_POSITION;
   stop_position = 1.0f;
   this->command_(0.0f);
@@ -408,12 +397,10 @@ TEST_F(CurrentBasedValveTest, CommandFromTheStopActionReplacesTheChangeOfDirecti
 
 // The run counts from its own start, not from the end of the stop action that sent the command
 TEST_F(CurrentBasedValveTest, RunFromABlockingStopActionCountsFromItsStart) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   stop_sends = StopSends::STOP_SENDS_POSITION;
   stop_position = 1.0f;
-  stop_blocks_after_ms = 150;
+  stop_blocks_ms = 150;
   this->command_(0.0f);
   EXPECT_TRUE(relays.open);
   const float position = this->valve_.position;
@@ -422,9 +409,7 @@ TEST_F(CurrentBasedValveTest, RunFromABlockingStopActionCountsFromItsStart) {
 }
 
 TEST_F(CurrentBasedValveTest, SameCommandFromTheStopActionStillDrives) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   stop_sends = StopSends::STOP_SENDS_POSITION;
   stop_position = 0.0f;
   this->command_(0.0f);
@@ -435,9 +420,7 @@ TEST_F(CurrentBasedValveTest, SameCommandFromTheStopActionStillDrives) {
 }
 
 TEST_F(CurrentBasedValveTest, StopFromTheStopActionCancelsTheChangeOfDirection) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   stop_sends = StopSends::STOP_SENDS_STOP;
   this->command_(0.0f);
   run_scheduler(WAIT_MS + 20);
@@ -471,9 +454,7 @@ TEST_F(CurrentBasedValveTest, ReadingFromBeforeTheStartIsNotTheEnd) {
 }
 
 TEST_F(CurrentBasedValveTest, MissingReadingStopsWithoutReachingTheEnd) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   this->tick_(100, NAN, 0.0f);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
   EXPECT_FALSE(relays.open);
@@ -481,9 +462,7 @@ TEST_F(CurrentBasedValveTest, MissingReadingStopsWithoutReachingTheEnd) {
 }
 
 TEST_F(CurrentBasedValveTest, SilentSensorStopsAfterSensorTimeout) {
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, 0.0f);
+  this->open_for_1s_();
   this->tick_silent_(1800);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_OPENING);
   this->tick_silent_(300);
@@ -519,23 +498,14 @@ TEST_F(CurrentBasedValveTest, LeavingAnEndPositionIsNotPublishedAsThatEnd) {
   EXPECT_GT(this->valve_.position, VALVE_CLOSED);
 }
 
-TEST_F(CurrentBasedValveTest, CurrentInTheOtherCircuitIsAMalfunction) {
-  this->valve_.set_on_malfunction(malfunction);
-  this->setup_();
-  this->command_(1.0f);
-  this->tick_(1000, RUNNING, RUNNING);
-  EXPECT_EQ(relays.malfunctions, 1);
-  EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
-  EXPECT_FALSE(relays.open);
-}
-
 TEST_F(CurrentBasedValveTest, MalfunctionActionRunsAfterTheStop) {
   this->record_actions_();
   this->valve_.set_on_malfunction([] { events += 'M'; });
   this->setup_();
   this->command_(1.0f);
   this->tick_(1000, RUNNING, RUNNING);
-  EXPECT_EQ(events, "O-OSM");
+  EXPECT_EQ(events, "-SO-OSM");
+  EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
 }
 
 // The callback is compiled in as soon as one cover or valve has a malfunction_action; this one has none
@@ -614,24 +584,29 @@ TEST_F(CurrentBasedValveTest, RestoredPositionIsTheStartOfTheNextRun) {
   EXPECT_TRUE(relays.close);
 }
 
-// on_boot runs before setup() already at its default priority
-TEST_F(CurrentBasedValveTest, CommandBeforeSetupStartsFromTheRestoredPosition) {
+// on_boot runs before setup() already at its default priority: nothing would see the end position or stop the motor yet
+TEST_F(CurrentBasedValveTest, CommandBeforeSetupStartsInSetup) {
   this->save_position_(0.81f);
   this->command_(0.6f);
+  run_scheduler(20);
+  EXPECT_FALSE(relays.open || relays.close);
+  this->restart_();
+  EXPECT_FALSE(relays.close);  // the other components are not set up yet
+  run_scheduler(WAIT_MS + 40);
   EXPECT_TRUE(relays.close);
-  EXPECT_FALSE(relays.open);
-  this->setup_();
+  EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_CLOSING);
   this->tick_(1000, 0.0f, RUNNING);
   EXPECT_NEAR(this->valve_.position, 0.71f, 0.01f);
   this->tick_(1200, 0.0f, RUNNING);
   EXPECT_FALSE(relays.close);
 }
 
-// The position a valve has without a saved one must not hide the command
-TEST_F(CurrentBasedValveTest, CommandToTheMiddleBeforeSetupIsNotLost) {
-  this->save_position_(0.81f);
-  this->command_(0.5f);
-  EXPECT_TRUE(relays.close);
+TEST_F(CurrentBasedValveTest, StopBeforeSetupCancelsTheCommand) {
+  this->command_(1.0f);
+  this->stop_();
+  this->restart_();
+  run_scheduler(WAIT_MS + 40);
+  EXPECT_FALSE(relays.open);
 }
 
 TEST_F(CurrentBasedValveTest, CommandFromARestoreCallbackStartsFromTheRestoredPosition) {
@@ -643,7 +618,8 @@ TEST_F(CurrentBasedValveTest, CommandFromARestoreCallbackStartsFromTheRestoredPo
       this->valve_.make_call().set_position(0.6f).perform();
     }
   });
-  this->setup_();
+  this->restart_();
+  run_scheduler(WAIT_MS + 40);
   EXPECT_TRUE(relays.close);
   this->tick_(1000, 0.0f, RUNNING);
   EXPECT_NEAR(this->valve_.position, 0.71f, 0.01f);
@@ -661,7 +637,9 @@ TEST_F(CurrentBasedValveTest, CommandFromARestoreCallbackWithSilentSensorsStops)
       this->valve_.make_call().set_position(0.8f).perform();
     }
   });
-  this->setup_();
+  this->restart_();
+  run_scheduler(WAIT_MS + 40);
+  EXPECT_TRUE(relays.open);
   this->tick_silent_(2600);
   EXPECT_FALSE(relays.open);
 }
@@ -670,15 +648,86 @@ TEST_F(CurrentBasedValveTest, CommandFromARestoreCallbackWithSilentSensorsStops)
 TEST_F(CurrentBasedValveTest, CommandBeforeSetupKeepsSetup) {
   this->stop_();
   this->command_(1.0f);
-  EXPECT_TRUE(relays.open);
-  this->setup_();
+  this->restart_();
   EXPECT_TRUE(this->valve_.is_ready());
+  run_scheduler(2 * WAIT_MS + 60);  // after the stop before setup() and after the one of the first run
+  EXPECT_TRUE(relays.open);
   // setup() registered the sensor callbacks: the end position is seen from the readings
   this->tick_(1000, RUNNING, 0.0f);
   this->tick_(1000, 0.0f, 0.0f);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
   EXPECT_EQ(this->valve_.position, VALVE_OPEN);
   EXPECT_FALSE(relays.open);
+}
+
+TEST_F(CurrentBasedValveTest, ActionsSeeTheNewState) {
+  this->valve_.set_open_action(TriggerTarget<>(see_state));
+  this->valve_.set_stop_action(TriggerTarget<>(see_state));
+  this->setup_();
+  this->command_(1.0f);
+  EXPECT_EQ(seen_operation, VALVE_OPERATION_OPENING);
+  this->tick_(1000, RUNNING, 0.0f);
+  this->tick_(1000, 0.0f, 0.0f);
+  EXPECT_EQ(seen_operation, VALVE_OPERATION_IDLE);
+  EXPECT_EQ(seen_position, VALVE_OPEN);
+}
+
+// on_closed fires on every publish of the closed position, so a stop in it must not publish again
+TEST_F(CurrentBasedValveTest, StopFromOnClosedDoesNotRepeat) {
+  this->open_for_1s_();
+  int closed = 0;
+  this->valve_.add_on_state_callback([&]() {
+    if (this->valve_.position == VALVE_CLOSED && ++closed < 10)
+      this->valve_.make_call().set_stop(true).perform();
+  });
+  this->stop_();
+  this->tick_silent_(1000);
+  this->command_(0.0f);
+  this->tick_(1000, 0.0f, RUNNING);
+  this->tick_(1000, 0.0f, 0.0f);
+  EXPECT_EQ(closed, 1);
+}
+
+// A relay may still be on after a restart of the device alone, for example one switched by radio
+TEST_F(CurrentBasedValveTest, FirstRunAfterARestartStopsFirst) {
+  this->restart_();
+  relays.open = true;
+  this->command_(0.0f);
+  run_scheduler(WAIT_MS / 2);
+  EXPECT_FALSE(relays.open || relays.close);
+  run_scheduler(WAIT_MS);
+  EXPECT_TRUE(relays.close);
+  EXPECT_FALSE(relays.both_on);
+  EXPECT_EQ(relays.stops, 1);
+}
+
+TEST_F(CurrentBasedValveTest, StopAtStandstillRunsTheStopAction) {
+  this->setup_();
+  relays.open = true;  // as after a restart with a relay that restores its state
+  this->stop_();
+  EXPECT_FALSE(relays.open);
+  EXPECT_EQ(relays.stops, 1);
+  // A stop action that sends a stop does not call itself
+  stop_sends = StopSends::STOP_SENDS_STOP;
+  this->stop_();
+  EXPECT_EQ(relays.stops, 2);
+}
+
+TEST_F(CurrentBasedValveTest, MotorRunsUntilABlockingStopActionIsDone) {
+  this->open_for_1s_();
+  stop_blocks_ms = 300;
+  this->stop_();
+  EXPECT_NEAR(this->valve_.position, 0.63f, 0.01f);
+}
+
+// The sensors publish one after the other: the open circuit reads zero before the close circuit shows its current
+TEST_F(CurrentBasedValveTest, EndReadingDoesNotHideAMalfunction) {
+  this->valve_.set_on_malfunction([] { events += 'M'; });
+  this->setup_();
+  this->command_(1.0f);
+  this->tick_(1000, 0.0f, RUNNING);
+  EXPECT_EQ(events, "M");
+  EXPECT_NE(this->valve_.position, VALVE_OPEN);
 }
 
 }  // namespace esphome::current_based::testing

@@ -29,7 +29,7 @@ from ..cover import (
 
 CODEOWNERS = ["@tomwellnitz"]
 
-# Not in the cover: how long the active current sensor may go without a reading while the motor runs.
+# How long the active current sensor may go without a reading while the motor runs.
 CONF_SENSOR_TIMEOUT = "sensor_timeout"
 
 CurrentBasedValve = current_based_ns.class_(
@@ -65,17 +65,13 @@ def _validate_limits(config: ConfigType) -> ConfigType:
             config[CONF_START_SENSING_DELAY].total_milliseconds
             + config[CONF_SENSOR_TIMEOUT].total_milliseconds
         )
-        config[CONF_MAX_DURATION] = cv.positive_time_period_milliseconds(
-            f"{run_ms + max(run_ms // 2, sensing_ms)}ms"
+        config[CONF_MAX_DURATION] = cv.TimePeriodMilliseconds(
+            milliseconds=run_ms + max(run_ms // 2, sensing_ms)
         )
-    elif config[CONF_MAX_DURATION] <= longest:
+    elif config[CONF_MAX_DURATION] <= max(longest, config[CONF_START_SENSING_DELAY]):
         raise cv.Invalid(
-            f"'{CONF_MAX_DURATION}' must be longer than '{CONF_OPEN_DURATION}' and '{CONF_CLOSE_DURATION}'",
-            [CONF_MAX_DURATION],
-        )
-    elif config[CONF_MAX_DURATION] <= config[CONF_START_SENSING_DELAY]:
-        raise cv.Invalid(
-            f"'{CONF_MAX_DURATION}' must be longer than '{CONF_START_SENSING_DELAY}'",
+            f"'{CONF_MAX_DURATION}' must be longer than '{CONF_OPEN_DURATION}', "
+            f"'{CONF_CLOSE_DURATION}' and '{CONF_START_SENSING_DELAY}'",
             [CONF_MAX_DURATION],
         )
     if config[CONF_MALFUNCTION_DETECTION]:
@@ -98,28 +94,26 @@ CONFIG_SCHEMA = cv.All(
         {
             cv.Required(CONF_STOP_ACTION): automation.validate_automation(single=True),
             cv.Required(CONF_OPEN_SENSOR): cv.use_id(sensor.Sensor),
-            cv.Required(CONF_OPEN_MOVING_CURRENT_THRESHOLD): cv.float_range(
-                min=0, min_included=False
-            ),
-            cv.Optional(CONF_OPEN_OBSTACLE_CURRENT_THRESHOLD): cv.float_range(
-                min=0, min_included=False
-            ),
+            cv.Required(CONF_OPEN_MOVING_CURRENT_THRESHOLD): cv.positive_not_null_float,
+            cv.Optional(
+                CONF_OPEN_OBSTACLE_CURRENT_THRESHOLD
+            ): cv.positive_not_null_float,
             cv.Required(CONF_OPEN_ACTION): automation.validate_automation(single=True),
             cv.Required(CONF_OPEN_DURATION): cv.time_period_range(
                 cv.positive_time_period_milliseconds, min="100ms"
             ),
             cv.Required(CONF_CLOSE_SENSOR): cv.use_id(sensor.Sensor),
-            cv.Required(CONF_CLOSE_MOVING_CURRENT_THRESHOLD): cv.float_range(
-                min=0, min_included=False
-            ),
-            cv.Optional(CONF_CLOSE_OBSTACLE_CURRENT_THRESHOLD): cv.float_range(
-                min=0, min_included=False
-            ),
+            cv.Required(
+                CONF_CLOSE_MOVING_CURRENT_THRESHOLD
+            ): cv.positive_not_null_float,
+            cv.Optional(
+                CONF_CLOSE_OBSTACLE_CURRENT_THRESHOLD
+            ): cv.positive_not_null_float,
             cv.Required(CONF_CLOSE_ACTION): automation.validate_automation(single=True),
             cv.Required(CONF_CLOSE_DURATION): cv.time_period_range(
                 cv.positive_time_period_milliseconds, min="100ms"
             ),
-            # Unlike the cover no rollback: a shut-off valve that meets an obstacle must not open again by itself.
+            # No rollback by default: a shut-off valve that meets an obstacle must not open again by itself.
             cv.Optional(CONF_OBSTACLE_ROLLBACK, default="0%"): cv.percentage,
             cv.Optional(CONF_MAX_DURATION): cv.positive_time_period_milliseconds,
             cv.Optional(CONF_MALFUNCTION_DETECTION, default=True): cv.boolean,
@@ -149,7 +143,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(
         var.set_stop_action(
-            await automation.build_trigger_target([], config[CONF_STOP_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_STOP_ACTION], stoppable=True
+            )
         )
     )
 
@@ -166,7 +162,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
     cg.add(
         var.set_open_action(
-            await automation.build_trigger_target([], config[CONF_OPEN_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_OPEN_ACTION], stoppable=True
+            )
         )
     )
 
@@ -183,7 +181,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
     cg.add(
         var.set_close_action(
-            await automation.build_trigger_target([], config[CONF_CLOSE_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_CLOSE_ACTION], stoppable=True
+            )
         )
     )
 

@@ -45,6 +45,8 @@ Step CurrentBasedActuator::stop(uint32_t now) {
   this->rolled_back_ = false;
   this->waiting_ = Motion::MOTION_STOP;
   Step step{this->motion_};
+  if (this->motion_ == Motion::MOTION_STOP)
+    return step;  // not published: on_closed with a stop would call itself endlessly
   this->start_(now, Motion::MOTION_STOP);
   step.publish = Publish::PUBLISH_STATE;
   return step;
@@ -70,105 +72,87 @@ Step CurrentBasedActuator::toggle(uint32_t now) {
 Step CurrentBasedActuator::move_to(uint32_t now, float target) {
   this->rolled_back_ = false;
   this->waiting_ = Motion::MOTION_STOP;
-  target = clamp_position(target);
   this->recompute_position_(now);
-  const bool end = is_end_position(target);
-  bool there = std::fabs(this->position_ - target) < this->tolerance_(target);
-  if (!end) {
-    target = limit_target(target);
-    there = there || std::fabs(this->position_ - target) < this->tolerance_(target);
+  target = clamp_position(target);
+  const float limited = limit_target(target);
+  // An unconfirmed end position still drives into the end switch: that corrects a drifted or restored position.
+  if ((this->is_near_(target) || this->is_near_(limited)) && (!is_end_position(target) || this->end_confirmed_)) {
+    // While moving, a command to the current position means: stay here.
+    return this->motion_ == Motion::MOTION_STOP ? Step{this->motion_} : this->stop(now);
   }
-  if (there) {
-    if (!end) {
-      // Already there. While moving, a command to the current position means: stay here.
-      if (this->motion_ != Motion::MOTION_STOP)
-        return this->stop(now);
-      return Step{this->motion_};
-    }
-    // An end position counts as reached only when the current confirmed it. Otherwise drive into the end switch:
-    // that is what corrects a drifted or restored position.
-    if (this->end_confirmed_)
-      return Step{this->motion_};
-  }
-  this->target_ = target;
-  Motion motion;
-  if (end) {
-    motion = target == POSITION_OPEN ? Motion::MOTION_OPEN : Motion::MOTION_CLOSE;
-  } else {
-    motion = target < this->position_ ? Motion::MOTION_CLOSE : Motion::MOTION_OPEN;
-  }
-  return this->run_(now, motion);
+  this->target_ = limited;
+  const bool closing = limited < this->position_ || limited == POSITION_CLOSED;
+  return this->run_(now, closing ? Motion::MOTION_CLOSE : Motion::MOTION_OPEN);
 }
 
 Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
   Step step{this->motion_};
   if (this->motion_ == Motion::MOTION_STOP)
     return step;
+  this->recompute_position_(now);
 
   const bool opening = this->motion_ == Motion::MOTION_OPEN;
   const Reading &reading = opening ? open : close;
   const Reading &other = opening ? close : open;
-  const float moving = opening ? this->open_moving_ : this->close_moving_;
-  const float obstacle = opening ? this->open_obstacle_ : this->close_obstacle_;
-  const float other_moving = opening ? this->close_moving_ : this->open_moving_;
+  const float moving =
+      opening ? this->config.open_moving_current_threshold : this->config.close_moving_current_threshold;
+  const float obstacle =
+      opening ? this->config.open_obstacle_current_threshold : this->config.close_obstacle_current_threshold;
+  const float other_moving =
+      opening ? this->config.close_moving_current_threshold : this->config.open_moving_current_threshold;
   const uint32_t run_ms = time_since(now, this->start_time_);
+
+  bool no_current = false;
 
   // The current is only judged after start_sensing_delay, and only by readings taken after it: an older reading may
   // be from before the run (or idle), and the inrush current may exceed the obstacle threshold.
-  if (run_ms > this->start_sensing_delay_) {
-    if (this->malfunction_detection_ && this->counts_(other, now) && other.value > other_moving) {
+  if (run_ms > this->config.start_sensing_delay) {
+    if (this->config.malfunction_detection && this->counts_(other, now) && other.value > other_moving) {
       step.event = Event::EVENT_MALFUNCTION;
     } else if (!this->counts_(reading, now)) {
-      // No reading since the delay ended: a slow sensor may still deliver one, a stuck one does not.
-      if (run_ms - this->start_sensing_delay_ > this->sensor_timeout_)
+      // A slow sensor may still deliver a reading, a stuck one does not.
+      if (run_ms - this->config.start_sensing_delay > this->config.sensor_timeout || run_ms > this->config.max_duration)
         step.event = Event::EVENT_NO_READING;
-    } else if (std::isnan(reading.value) || now - reading.time > this->sensor_timeout_) {
+    } else if (std::isnan(reading.value) || now - reading.time > this->config.sensor_timeout) {
       step.event = Event::EVENT_NO_READING;
     } else if (reading.value > obstacle) {
       step.event = Event::EVENT_BLOCKED;
-    } else if (!(reading.value > moving)) {
-      step.event = opening ? Event::EVENT_OPEN_REACHED : Event::EVENT_CLOSED_REACHED;
+    } else if (reading.value <= moving) {
+      // Sensors publish one after the other: first see that the other circuit carries no current, if it reports at all.
+      no_current = true;
+      if (!this->config.malfunction_detection || this->counts_(other, now) ||
+          run_ms - this->config.start_sensing_delay > this->config.sensor_timeout || run_ms > this->config.max_duration)
+        step.event = Event::EVENT_END_REACHED;
     }
   }
-  if (step.event == Event::EVENT_NONE && run_ms > this->max_duration_) {
-    this->recompute_position_(now);
-    // Towards an end position the run time is used up but the current never fell (moving threshold too low, or no
-    // end switch). The run time says the end is reached; take it as confirmed, so a repeated command to this end
-    // does not run the motor for max_duration again and again.
-    const bool towards_end = opening ? this->target_ == POSITION_OPEN : this->target_ == POSITION_CLOSED;
-    const bool estimate_at_end = opening ? this->position_ >= ESTIMATE_MAX : this->position_ <= ESTIMATE_MIN;
-    if (!this->counts_(reading, now)) {
-      // Not one reading in the whole run: nothing says that the motor ran at all.
-      step.event = Event::EVENT_NO_READING;
-    } else {
-      step.event = towards_end && estimate_at_end ? Event::EVENT_END_NOT_DETECTED : Event::EVENT_MAX_DURATION;
-    }
-  }
-
   if (step.event == Event::EVENT_NONE) {
-    this->recompute_position_(now);
-    if (this->is_at_target_())
-      step.event = Event::EVENT_TARGET_REACHED;
+    const bool towards_end = is_end_position(this->target_);
+    if (run_ms > this->config.max_duration) {
+      // If the run time says the end is reached, take it as confirmed: a repeated command must not run the motor again.
+      const bool at_end = opening ? this->position_ >= ESTIMATE_MAX : this->position_ <= ESTIMATE_MIN;
+      step.event = towards_end && at_end ? Event::EVENT_END_NOT_DETECTED : Event::EVENT_MAX_DURATION;
+    } else if (!towards_end && (opening ? this->position_ >= this->target_ : this->position_ <= this->target_)) {
+      step.event = no_current ? Event::EVENT_END_REACHED : Event::EVENT_TARGET_REACHED;
+    }
   }
 
   if (step.event != Event::EVENT_NONE) {
     step.run_ms = run_ms;
     this->start_(now, Motion::MOTION_STOP);
-    if (step.event == Event::EVENT_OPEN_REACHED) {
-      this->position_ = POSITION_OPEN;
-      this->end_confirmed_ = true;
-    } else if (step.event == Event::EVENT_CLOSED_REACHED) {
-      this->position_ = POSITION_CLOSED;
-      this->end_confirmed_ = true;
-    } else if (step.event == Event::EVENT_END_NOT_DETECTED) {
+    if (step.event == Event::EVENT_END_REACHED || step.event == Event::EVENT_END_NOT_DETECTED ||
+        step.event == Event::EVENT_BLOCKED)
+      this->stopping_ = Motion::MOTION_STOP;  // it does not move on while the stop action runs
+    if (step.event == Event::EVENT_END_REACHED || step.event == Event::EVENT_END_NOT_DETECTED) {
       this->position_ = opening ? POSITION_OPEN : POSITION_CLOSED;
       this->end_confirmed_ = true;
-    } else if (step.event == Event::EVENT_BLOCKED && this->obstacle_rollback_ != 0.0f && !this->rolled_back_) {
+    } else if (step.event == Event::EVENT_BLOCKED && this->config.obstacle_rollback != 0.0f && !this->rolled_back_) {
       // Only once: if the way back is blocked too, the valve stays where it is instead of reversing again and again.
       this->rolled_back_ = true;
-      this->waiting_ = opening ? Motion::MOTION_CLOSE : Motion::MOTION_OPEN;
-      this->target_ = limit_target(
-          clamp_position(this->position_ + (opening ? -this->obstacle_rollback_ : this->obstacle_rollback_)));
+      const float rollback = opening ? -this->config.obstacle_rollback : this->config.obstacle_rollback;
+      this->target_ = std::clamp(this->position_ + rollback, ESTIMATE_MIN, ESTIMATE_MAX);
+      // Not if the valve is already closer to the end than the estimate can tell.
+      if (opening ? this->target_ < this->position_ : this->target_ > this->position_)
+        this->waiting_ = opening ? Motion::MOTION_CLOSE : Motion::MOTION_OPEN;
     }
     step.publish = Publish::PUBLISH_STATE;
     return step;
@@ -183,8 +167,8 @@ Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
 
 uint32_t CurrentBasedActuator::wait_left(uint32_t now) const {
   const uint32_t stopped_for = time_since(now, this->start_time_);
-  return this->has_run_ && stopped_for < this->direction_change_wait_time_
-             ? this->direction_change_wait_time_ - stopped_for
+  return this->standstill_known_ && stopped_for < this->config.direction_change_wait_time
+             ? this->config.direction_change_wait_time - stopped_for
              : 0;
 }
 
@@ -196,6 +180,9 @@ Step CurrentBasedActuator::start_waiting(uint32_t now) {
 }
 
 void CurrentBasedActuator::action_done(uint32_t now) {
+  this->advance_(now, this->stopping_);
+  this->stopping_ = Motion::MOTION_STOP;
+  this->standstill_known_ = true;
   this->start_time_ = now;
   this->last_recompute_time_ = now;
   this->last_publish_time_ = now;
@@ -207,7 +194,7 @@ Step CurrentBasedActuator::run_(uint32_t now, Motion motion) {
     this->start_(now, Motion::MOTION_STOP);
     this->waiting_ = motion;
     step.publish = Publish::PUBLISH_STATE;
-  } else if (this->motion_ == Motion::MOTION_STOP && this->last_motion_ != motion && this->wait_left(now) > 0) {
+  } else if (this->hold_ || (this->last_motion_ != motion && this->wait_left(now) > 0)) {
     this->waiting_ = motion;
   } else {
     this->start_(now, motion);
@@ -219,64 +206,43 @@ void CurrentBasedActuator::start_(uint32_t now, Motion motion) {
   if (motion == this->motion_)
     return;
   this->recompute_position_(now);
+  const Motion stopping = motion == Motion::MOTION_STOP ? this->motion_ : Motion::MOTION_STOP;
+  this->stopping_ = Motion::MOTION_STOP;
   this->motion_ = motion;
   this->waiting_ = Motion::MOTION_STOP;
   if (motion != Motion::MOTION_STOP) {
-    this->has_run_ = true;
     this->last_motion_ = motion;
     this->end_confirmed_ = false;
   }
-  this->start_time_ = now;
-  this->last_recompute_time_ = now;
-  this->last_publish_time_ = now;
+  this->action_done(now);
+  this->stopping_ = stopping;
 }
 
-void CurrentBasedActuator::recompute_position_(uint32_t now) {
-  float direction = 0.0f;
-  uint32_t duration = 0;
-  switch (this->motion_) {
-    case Motion::MOTION_OPEN:
-      direction = 1.0f;
-      duration = this->open_duration_;
-      break;
-    case Motion::MOTION_CLOSE:
-      direction = -1.0f;
-      duration = this->close_duration_;
-      break;
-    case Motion::MOTION_STOP:
-      return;
-  }
+void CurrentBasedActuator::recompute_position_(uint32_t now) { this->advance_(now, this->motion_); }
+
+void CurrentBasedActuator::advance_(uint32_t now, Motion motion) {
+  if (motion == Motion::MOTION_STOP)
+    return;
+  const bool opening = motion == Motion::MOTION_OPEN;
   const uint32_t elapsed = time_since(now, this->last_recompute_time_);
   this->last_recompute_time_ += elapsed;
-  const float position = this->position_ + direction * static_cast<float>(elapsed) / static_cast<float>(duration);
+  const float moved = static_cast<float>(elapsed) /
+                      static_cast<float>(opening ? this->config.open_duration : this->config.close_duration);
   // Limit only towards the end the valve moves to; a run from an end position starts exactly there.
-  this->position_ = direction > 0.0f ? std::min(clamp_position(position), ESTIMATE_MAX)
-                                     : std::max(clamp_position(position), ESTIMATE_MIN);
+  this->position_ =
+      opening ? std::min(this->position_ + moved, ESTIMATE_MAX) : std::max(this->position_ - moved, ESTIMATE_MIN);
 }
 
 bool CurrentBasedActuator::counts_(const Reading &reading, uint32_t now) const {
-  // Taken during this run, after start_sensing_delay. Unsigned differences, so a millis() overflow does not matter;
-  // only a reading exactly a multiple of 49.7 days old would look new again.
+  // Taken during this run, after start_sensing_delay. Unsigned differences, so a millis() overflow does not matter.
   const uint32_t taken_at = time_since(reading.time, this->start_time_);
-  return taken_at <= time_since(now, this->start_time_) && taken_at > this->start_sensing_delay_;
+  return taken_at <= time_since(now, this->start_time_) && taken_at > this->config.start_sensing_delay;
 }
 
-float CurrentBasedActuator::tolerance_(float target) const {
-  const uint32_t duration = target < this->position_ ? this->close_duration_ : this->open_duration_;
-  return std::max(POSITION_TOLERANCE, MIN_RUN_MS / static_cast<float>(duration));
-}
-
-bool CurrentBasedActuator::is_at_target_() const {
-  // End positions are only reached by the current falling (handled in loop()), never by the run time alone.
-  switch (this->motion_) {
-    case Motion::MOTION_OPEN:
-      return this->target_ != POSITION_OPEN && this->position_ >= this->target_;
-    case Motion::MOTION_CLOSE:
-      return this->target_ != POSITION_CLOSED && this->position_ <= this->target_;
-    case Motion::MOTION_STOP:
-      return true;
-  }
-  return true;
+bool CurrentBasedActuator::is_near_(float target) const {
+  const uint32_t duration = target < this->position_ ? this->config.close_duration : this->config.open_duration;
+  const float tolerance = std::max(POSITION_TOLERANCE, MIN_RUN_MS / static_cast<float>(duration));
+  return std::fabs(this->position_ - target) < tolerance;
 }
 
 }  // namespace esphome::current_based

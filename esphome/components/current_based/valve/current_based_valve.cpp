@@ -21,7 +21,6 @@ ValveTraits CurrentBasedValve::get_traits() {
   traits.set_supports_stop(true);
   traits.set_supports_position(true);
   traits.set_supports_toggle(true);
-  traits.set_is_assumed_state(false);
   return traits;
 }
 
@@ -36,10 +35,9 @@ void CurrentBasedValve::setup() {
     this->on_reading_();
   });
   this->restore_position_();
-  // No run after a restart without a command. One may already have come, from on_boot or from a state callback of the
-  // restored position; that run needs the loop.
-  if (this->actuator_.motion() == Motion::MOTION_STOP)
-    this->disable_loop();
+  // No run after a restart without a command. One from on_boot has waited for the readings and starts after the other
+  // components are set up. Also disables the loop.
+  this->apply_(Step{Motion::MOTION_STOP});
 }
 
 void CurrentBasedValve::restore_position_() {
@@ -57,9 +55,7 @@ void CurrentBasedValve::restore_position_() {
   }
 }
 
-void CurrentBasedValve::loop() { this->update_(); }
-
-void CurrentBasedValve::update_() {
+void CurrentBasedValve::loop() {
   const Reading open{this->open_sensor_->get_state(), this->open_reading_time_};
   const Reading close{this->close_sensor_->get_state(), this->close_reading_time_};
   this->apply_(this->actuator_.loop(now(), open, close));
@@ -68,13 +64,20 @@ void CurrentBasedValve::update_() {
 void CurrentBasedValve::on_reading_() {
   // Also safe if an action publishes the reading: a run that has just started judges nothing yet.
   if (this->actuator_.motion() != Motion::MOTION_STOP)
-    this->update_();
+    this->loop();
 }
 
 void CurrentBasedValve::control(const ValveCall &call) {
   this->restore_position_();
+  // Before setup() nothing would see an end position or stop the motor. The first run after a restart waits too: its
+  // timeout runs the stop action first, as a relay may still be on.
+  this->actuator_.set_hold(!this->is_ready() || !this->relays_known_);
   if (call.get_stop()) {
-    this->apply_(this->actuator_.stop(now()));
+    const Step step = this->actuator_.stop(now());
+    this->apply_(step);
+    // A relay may be on although the valve stands still. Not from the stop action: it would call itself.
+    if (step.from == Motion::MOTION_STOP && !this->stop_running_)
+      this->fire_(Motion::MOTION_STOP);
   }
   if (call.get_toggle().has_value()) {
     this->apply_(this->actuator_.toggle(now()));
@@ -90,12 +93,12 @@ void CurrentBasedValve::control(const ValveCall &call) {
 }
 
 void CurrentBasedValve::apply_(const Step &step) {
-  // Triggers, state callbacks (on_open, on_closed, other listeners) and the malfunction action may issue a new
-  // command, which re-enters apply_(). So everything after them reads the actuator afresh.
+  // Triggers and state callbacks may send a command that re-enters apply_(), so read the actuator afresh after them.
   const Motion motion = this->actuator_.motion();
   if (motion != step.from) {
     const bool was_waiting = this->actuator_.is_waiting();
-    this->fire_motion_(motion);
+    this->sync_state_();  // the actions may read the state
+    this->fire_(motion);
     if (was_waiting && !this->actuator_.is_waiting()) {
       ESP_LOGD(TAG, "'%s' - Waiting run replaced by a command from the stop action", LOG_STR_ARG(this->get_log_name()));
     }
@@ -107,8 +110,7 @@ void CurrentBasedValve::apply_(const Step &step) {
   if (step.publish != Publish::PUBLISH_NONE) {
     this->publish_state(step.publish == Publish::PUBLISH_STATE);
   } else if (this->actuator_.motion() != step.from && this->position != VALVE_OPEN && this->position != VALVE_CLOSED) {
-    // The start of a run, so it shows as opening or closing at once. Not from an end position: on_open and on_closed
-    // fire on every publish at an end position; the first progress publish follows once the estimate has left it.
+    // Show the start of a run at once, but not from an end position: on_open/on_closed fire on every publish there.
     this->publish_state(false);
   }
 
@@ -117,8 +119,13 @@ void CurrentBasedValve::apply_(const Step &step) {
     this->on_malfunction_();
 #endif
   // A command may replace the waiting run; then the timeout finds nothing to start, or a new one takes its place.
-  if (this->actuator_.is_waiting()) {
+  if (this->actuator_.is_waiting() && this->is_ready()) {
     this->set_timeout(START_TIMEOUT_ID, this->actuator_.wait_left(now()), [this]() {
+      if (this->actuator_.is_waiting() && !this->relays_known_) {
+        this->fire_(Motion::MOTION_STOP);
+        this->apply_(Step{this->actuator_.motion()});  // waits for direction_change_wait_time
+        return;
+      }
       if (this->actuator_.is_waiting() && this->actuator_.is_rollback()) {
         ESP_LOGD(TAG, "'%s' - Rollback", LOG_STR_ARG(this->get_log_name()));
       }
@@ -137,7 +144,7 @@ void CurrentBasedValve::apply_(const Step &step) {
 }
 
 void CurrentBasedValve::sync_state_() {
-  // The actuator holds the position. Writing valve.position from a lambda has no effect, unlike in the cover.
+  // The actuator holds the position; one written from a lambda is overwritten.
   this->position = this->actuator_.position();
   switch (this->actuator_.motion()) {
     case Motion::MOTION_OPEN:
@@ -152,28 +159,20 @@ void CurrentBasedValve::sync_state_() {
   }
 }
 
-void CurrentBasedValve::fire_motion_(Motion motion) {
-  switch (motion) {
-    case Motion::MOTION_OPEN:
-      this->fire_(this->open_action_);
-      break;
-    case Motion::MOTION_CLOSE:
-      this->fire_(this->close_action_);
-      break;
-    case Motion::MOTION_STOP:
-      this->fire_(this->stop_action_);
-      break;
-  }
-}
-
-void CurrentBasedValve::fire_(TriggerTarget<> action) {
-  // As in the cover: a new command ends the actions still running from the previous one. A stop action must therefore
-  // switch off both relays without delays, and before any step that may command this valve: the steps after such a
-  // command either do not run, or switch off the relay that the command has just switched on.
+void CurrentBasedValve::fire_(Motion motion) {
+  // Ends the actions still running from the previous command, so a stop action must switch off both relays first.
   this->prev_command_action_.stop_action();
+  const TriggerTarget<> action = motion == Motion::MOTION_OPEN    ? this->open_action_
+                                 : motion == Motion::MOTION_CLOSE ? this->close_action_
+                                                                  : this->stop_action_;
   this->prev_command_action_ = action;
+  if (this->is_ready())  // before setup() the relays may not be set up either
+    this->relays_known_ = true;
   const uint8_t fire_count = ++this->fire_count_;
+  const bool stop_running = this->stop_running_;
+  this->stop_running_ = motion == Motion::MOTION_STOP;
   action.trigger();
+  this->stop_running_ = stop_running;
   // Not if the action sent a command that fired another one: that one has set the time.
   if (fire_count == this->fire_count_)
     this->actuator_.action_done(millis());
@@ -182,11 +181,9 @@ void CurrentBasedValve::fire_(TriggerTarget<> action) {
 void CurrentBasedValve::log_event_(const Step &step) {
   [[maybe_unused]] const bool opening = step.from == Motion::MOTION_OPEN;
   switch (step.event) {
-    case Event::EVENT_OPEN_REACHED:
-    case Event::EVENT_CLOSED_REACHED:
+    case Event::EVENT_END_REACHED:
       ESP_LOGD(TAG, "'%s' - %s position reached after %.1fs", LOG_STR_ARG(this->get_log_name()),
-               step.event == Event::EVENT_OPEN_REACHED ? LOG_STR_LITERAL("Open") : LOG_STR_LITERAL("Close"),
-               step.run_ms / 1e3f);
+               opening ? LOG_STR_LITERAL("Open") : LOG_STR_LITERAL("Close"), step.run_ms / 1e3f);
       break;
     case Event::EVENT_BLOCKED:
       ESP_LOGD(TAG, "'%s' - Obstacle detected during %s", LOG_STR_ARG(this->get_log_name()),
@@ -205,9 +202,8 @@ void CurrentBasedValve::log_event_(const Step &step) {
                LOG_STR_ARG(this->get_log_name()));
       break;
     case Event::EVENT_NO_READING:
-      ESP_LOGW(TAG, "'%s' - No current reading during %s (missing, or none for %.1fs), stopped",
-               LOG_STR_ARG(this->get_log_name()), opening ? LOG_STR_LITERAL("opening") : LOG_STR_LITERAL("closing"),
-               this->actuator_.get_sensor_timeout() / 1e3f);
+      ESP_LOGW(TAG, "'%s' - No current reading during %s, stopped", LOG_STR_ARG(this->get_log_name()),
+               opening ? LOG_STR_LITERAL("opening") : LOG_STR_LITERAL("closing"));
       break;
     case Event::EVENT_NONE:
     case Event::EVENT_TARGET_REACHED:
@@ -216,7 +212,7 @@ void CurrentBasedValve::log_event_(const Step &step) {
 }
 
 void CurrentBasedValve::dump_config() {
-  const auto &a = this->actuator_;
+  const auto &c = this->actuator_.config;
   LOG_VALVE("", "Current Based Valve", this);
   LOG_SUB_SENSORS(this);
   ESP_LOGCONFIG(TAG,
@@ -230,15 +226,15 @@ void CurrentBasedValve::dump_config() {
                 "  Max duration: %.1fs\n"
                 "  Sensor timeout: %.1fs\n"
                 "  Malfunction detection: %s",
-                a.get_open_moving_current_threshold(), a.get_close_moving_current_threshold(),
-                a.get_open_duration() / 1e3f, a.get_close_duration() / 1e3f, a.get_obstacle_rollback() * 100,
-                a.get_start_sensing_delay() / 1e3f, a.get_direction_change_wait_time() / 1e3f,
-                a.get_max_duration() / 1e3f, a.get_sensor_timeout() / 1e3f, YESNO(a.get_malfunction_detection()));
-  if (a.get_open_obstacle_current_threshold() != FLT_MAX) {
-    ESP_LOGCONFIG(TAG, "  Open obstacle current threshold: %.3f", a.get_open_obstacle_current_threshold());
+                c.open_moving_current_threshold, c.close_moving_current_threshold, c.open_duration / 1e3f,
+                c.close_duration / 1e3f, c.obstacle_rollback * 100, c.start_sensing_delay / 1e3f,
+                c.direction_change_wait_time / 1e3f, c.max_duration / 1e3f, c.sensor_timeout / 1e3f,
+                YESNO(c.malfunction_detection));
+  if (c.open_obstacle_current_threshold != FLT_MAX) {
+    ESP_LOGCONFIG(TAG, "  Open obstacle current threshold: %.3f", c.open_obstacle_current_threshold);
   }
-  if (a.get_close_obstacle_current_threshold() != FLT_MAX) {
-    ESP_LOGCONFIG(TAG, "  Close obstacle current threshold: %.3f", a.get_close_obstacle_current_threshold());
+  if (c.close_obstacle_current_threshold != FLT_MAX) {
+    ESP_LOGCONFIG(TAG, "  Close obstacle current threshold: %.3f", c.close_obstacle_current_threshold);
   }
 }
 

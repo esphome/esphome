@@ -1,11 +1,14 @@
 """Configuration validation tests for the current_based valve."""
 
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from esphome.components.current_based.valve import CONFIG_SCHEMA
 import esphome.config_validation as cv
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 
@@ -75,7 +78,7 @@ def test_max_duration(options: dict[str, Any], expected_ms: int) -> None:
         ({"max_duration": "120s"}, "'max_duration' must be longer"),
         (
             {"start_sensing_delay": "200s", "max_duration": "200s"},
-            "'max_duration' must be longer than 'start_sensing_delay'",
+            "'max_duration' must be longer than .* and 'start_sensing_delay'",
         ),
         ({"open_duration": "99ms"}, "open_duration"),
         ({"close_duration": "99ms"}, "close_duration"),
@@ -107,3 +110,19 @@ def test_one_sensor_without_malfunction_detection() -> None:
 def test_shortest_sensor_timeout() -> None:
     config = _validate(sensor_timeout="100ms")
     assert config["sensor_timeout"].total_milliseconds == 100
+
+
+def test_actions_are_stoppable(generate_defines: Callable[[str], set[str]]) -> None:
+    """A stop inside an action must end it before a later step switches the motor on."""
+    config = (
+        Path(__file__).parents[2]
+        / "components/current_based/test-valve-only.esp8266-ard.yaml"
+    ).read_text(encoding="utf-8")
+    config = config.replace("name: Minimal Valve", "id: valve_id")
+    # An action without a step that can send a command needs no stop checks
+    config = config.replace(
+        "- logger.log:", "- valve.stop: valve_id\n      - logger.log:"
+    )
+    generate_defines(config)
+    generated = CORE.cpp_global_section + CORE.cpp_main_section
+    assert generated.count("trigger_target_stoppable<") == 3
