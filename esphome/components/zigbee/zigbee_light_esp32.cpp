@@ -81,13 +81,15 @@ void ZigbeeLight::on_light_remote_values_update() {
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   // block zigbee calls only for new local transitions.
   if (!this->light_state_->is_transitioning() ||
-      (this->light_state_->get_transition_start_time() + 100 > App.get_loop_component_start_time())) {
-    this->block_zigbee_ = true;
+      static_cast<int32_t>(App.get_loop_component_start_time() - this->light_state_->get_transition_start_time()) <
+          OLD_TRANSITION_MIN_DIFF_MS) {
+    this->sync_zigbee_ = ZIGBEE_BLOCK;
   } else {
-    this->set_values_ = true;
+    if (this->sync_zigbee_ != ZIGBEE_BLOCK)
+      this->sync_zigbee_ = ZIGBEE_SET_VALUE;
   }
 #else
-  this->block_zigbee_ = true;
+  this->sync_zigbee_ = ZIGBEE_BLOCK;
 #endif
   this->call_pending_ = false;
   this->next_call_ = this->light_state_->make_call();
@@ -213,15 +215,17 @@ void ZigbeeLight::loop() {
   if (this->call_pending_) {
     this->make_call_();
     // if local values were just set write them again
-    if (this->set_values_)
+    if (this->sync_zigbee_ == ZIGBEE_SET_VALUE) {
       this->set_attr_requested_ = true;
+      this->sync_zigbee_ = ZIGBEE_SET_VALUE_NO_STOP;
+    }
   } else {
-    this->set_values_ = false;
+    this->sync_zigbee_ = ZIGBEE_SYNC;
   }
-  if (!this->set_attr_requested_ && this->block_zigbee_) {
-    this->block_zigbee_ = false;
+  if (!this->set_attr_requested_ && this->sync_zigbee_ == ZIGBEE_BLOCK) {
+    this->sync_zigbee_ = ZIGBEE_SYNC;
   }
-  if (this->block_zigbee_) {
+  if (this->sync_zigbee_ == ZIGBEE_BLOCK) {
     // keep the loop running, so the block is lifted one pass after the write and its echoes are skipped
     this->process_pending_();
     return;
@@ -265,14 +269,14 @@ void ZigbeeLight::start_hold_(bool after_timer) {
 }
 
 bool ZigbeeLight::blocked_() {
-  if (!this->block_zigbee_ && !this->holding_(App.get_loop_component_start_time())) {
+  if (this->sync_zigbee_ != ZIGBEE_BLOCK && !this->holding_(App.get_loop_component_start_time())) {
     // a hold that is over can not come back when the time wraps
     this->hold_active_ = false;
     return false;
   }
   // write the local state again over the Zigbee value; the block keeps the loop running until it is lifted
   this->set_attr_requested_ = true;
-  this->block_zigbee_ = true;
+  this->sync_zigbee_ = ZIGBEE_BLOCK;
   this->enable_loop();
   return true;
 }
@@ -427,7 +431,8 @@ void ZigbeeLight::set_attr_internal() {
   if (!this->zb_->is_started()) {
     return;
   }
-  const auto &values = this->light_state_->get_reported_values();
+  const auto &values = this->sync_zigbee_ == ZIGBEE_SET_VALUE_NO_STOP ? this->light_state_->remote_values
+                                                                      : this->light_state_->get_reported_values();
   bool on = values.is_on();
 #ifdef USE_LIGHT_BRIGHTNESS
   const auto color_mode = values.get_color_mode();
@@ -449,7 +454,8 @@ void ZigbeeLight::set_attr_internal() {
   // if a transition is active and send the appropriate commands. Those are applied before set_attr_value.
   uint16_t on_time = 0;
   uint16_t off_wait_time = 0;
-  if (ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_ATTR_ON_OFF_ON_TIME_ID,
+  if (this->sync_zigbee_ != ZIGBEE_SET_VALUE_NO_STOP &&
+      ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_ATTR_ON_OFF_ON_TIME_ID,
                                  on_time) &&
       ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_ATTR_ON_OFF_OFF_WAIT_TIME_ID,
                                  off_wait_time) &&
@@ -469,7 +475,7 @@ void ZigbeeLight::set_attr_internal() {
 
 #ifdef USE_LIGHT_BRIGHTNESS
   uint16_t remaining_time = 0;
-  if (this->has_level_ &&
+  if (this->has_level_ && this->sync_zigbee_ != ZIGBEE_SET_VALUE_NO_STOP &&
       ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID,
                                  remaining_time) &&
       remaining_time > 0) {
@@ -494,7 +500,7 @@ void ZigbeeLight::set_attr_internal() {
     this->zigbee_value_ms_ = now - FADE_STEP_MS;
   }
   remaining_time = 0;
-  if ((this->has_xy_ || this->has_ct_) &&
+  if ((this->has_xy_ || this->has_ct_) && this->sync_zigbee_ != ZIGBEE_SET_VALUE_NO_STOP &&
       ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
                                  EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID, remaining_time) &&
       remaining_time > 0) {

@@ -99,7 +99,7 @@ class LightState : public EntityBase, public Component {
   bool is_transitioning() const { return this->is_transformer_running_(); }
 
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  uint32_t get_transition_start_time() {
+  uint32_t get_transition_start_time() const {
     if (this->transformer_running_)
       return this->transformer_->get_start_time();
     return 0;

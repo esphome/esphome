@@ -51,7 +51,7 @@ class LightTransformer {
   const LightColorValues &get_target_values() const { return this->target_values_; }
 
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  uint32_t get_start_time() { return this->start_time_; }
+  uint32_t get_start_time() const { return this->start_time_; }
 #endif
 
  protected:
