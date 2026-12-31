@@ -375,6 +375,52 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutStopsAtTheComputedTim
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
 }
 
+// The end switch has cut the current since the last loop: this is a reference run, not an early stop
+TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutLeavesTheOpenEndToTheLoop) {
+  this->reach_the_end_();
+  this->close_for_(1200);  // 200 ms below the early stop
+  this->cover_.set_start_sensing_delay(50);
+  this->open_();
+  run_scheduler(100);
+  this->set_currents_(0.0f, 0.0f);
+  run_scheduler(150);
+  this->tick_(0);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  // Both early stops are left, and the first second only leads back to the early stop
+  this->close_for_(4000);
+  EXPECT_NEAR(this->cover_.position, 1.0f - 3.0f / 9.0f, 0.01f);
+  this->expect_early_stop_(3000);
+  this->close_for_(3000);
+  this->expect_early_stop_(3000);
+}
+
+// Without a reading nothing shows that the end is reached, so the timeout must not wait for the loop
+TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutStopsWithoutAReading) {
+  this->reach_the_end_();
+  this->close_for_(1200);  // 200 ms below the early stop
+  this->cover_.set_start_sensing_delay(50);
+  this->open_();
+  run_scheduler(100);
+  this->set_currents_(NAN, 0.0f);
+  run_scheduler(150);
+  EXPECT_FALSE(relays.open);
+}
+
+// With these durations the way to the time and back rounds to just below the early stop
+TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopIsExactlyOpen) {
+  this->cover_.set_open_duration(24000);
+  this->cover_.set_close_duration(24000);
+  CoverClockAccess::set_open_end_margin(this->cover_, 1000, 3);
+  this->reach_the_end_();
+  this->close_for_(1100);  // 100 ms below the early stop
+  this->open_();
+  const uint32_t start = millis();
+  while (relays.open && millis() - start < 200)
+    App.scheduler.call(millis());  // without a pause, so that the timeout is not late
+  EXPECT_FALSE(relays.open);
+  EXPECT_EQ(this->cover_.position, COVER_OPEN);
+}
+
 // Close to the closed end, a repeated close command must not end the run before the end switch
 TEST_F(CurrentBasedCoverOpenEndMarginTest, RepeatedCloseCommandKeepsClosing) {
   this->close_();

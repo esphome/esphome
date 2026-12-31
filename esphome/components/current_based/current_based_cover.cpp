@@ -291,8 +291,11 @@ void CurrentBasedCover::schedule_early_stop_() {
   const uint32_t left = std::max(this->time_to_end_(this->position) - this->time_to_end_(COVER_OPEN), 0.0f);
   const uint32_t passed = millis() - this->last_recompute_time_;
   this->set_timeout(EARLY_STOP_TIMEOUT_ID, left - std::min(left, passed), [this]() {
-    if (this->stops_early_())
-      this->early_stop_();  // otherwise stopped, reversed, or no longer stopping early
+    if (!this->stops_early_())
+      return;  // stopped, reversed, or no longer stopping early
+    // Without current the end switch may have stopped the motor: the loop takes that as the open end
+    if (!this->is_initial_delay_finished_() || this->is_opening_() || std::isnan(this->open_sensor_->get_state()))
+      this->early_stop_();
   });
 }
 
@@ -438,6 +441,8 @@ void CurrentBasedCover::recompute_position_() {
 
   const uint32_t elapsed = time_since(this->last_recompute_time_);
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  if (elapsed == 0)
+    return;  // the way to the time and back could round the early stop to just below COVER_OPEN
   // The position covers the way from the closed end to the early stop, past_open_ the rest up to the open end
   float from_closed;  // in units of the position
   if (this->open_end_ != COVER_OPEN && this->current_operation == COVER_OPERATION_OPENING) {
