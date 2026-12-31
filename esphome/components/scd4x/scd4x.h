@@ -37,12 +37,19 @@ class SCD4XComponent final : public PollingComponent, public sensirion_common::S
  protected:
   bool update_ambient_pressure_compensation_(uint16_t pressure_in_hpa);
   bool start_measurement_();
+  void handle_poll_failure_();
   void poll_measurement_();
 
   float temperature_offset_;
   uint16_t altitude_compensation_{0};
   uint16_t ambient_pressure_{0};  // Per datasheet, valid values are 700 to 1200 hPa; 0 is a valid sentinel value
   bool initialized_{false};
+  bool recovering_{false};
+  bool has_sample_{false};
+  bool awaiting_restart_sample_{false};
+  uint32_t last_sample_ms_{0};
+  uint32_t restart_ms_{0};
+  uint8_t failed_polls_{0};
   bool enable_asc_{false};
   uint16_t asc_target_{0};  // 0: keep the sensor's own target (400 ppm by default)
   MeasurementMode measurement_mode_{PERIODIC};

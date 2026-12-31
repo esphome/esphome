@@ -130,7 +130,7 @@ void SCD4XComponent::dump_config() {
 }
 
 void SCD4XComponent::update() {
-  if (!this->initialized_) {
+  if (!this->initialized_ || this->recovering_) {
     return;
   }
 
@@ -153,7 +153,7 @@ void SCD4XComponent::update() {
 void SCD4XComponent::poll_measurement_() {
   if (!this->write_command(SCD4X_CMD_GET_DATA_READY_STATUS)) {
     ESP_LOGW(TAG, "Data ready status command failed");
-    this->status_set_warning();
+    this->handle_poll_failure_();
     return;
   }
 
@@ -161,27 +161,39 @@ void SCD4XComponent::poll_measurement_() {
   uint16_t raw_read_status;
   if (!this->read_data(raw_read_status)) {
     ESP_LOGW(TAG, "Data ready status read failed (I2C or CRC)");
-    this->status_set_warning();
+    this->handle_poll_failure_();
     return;
   }
   if ((raw_read_status & 0x07ff) == 0) {
-    ESP_LOGW(TAG, "Data not ready: status=0x%04X", raw_read_status);
-    this->status_set_warning();
+    if (this->has_sample_) {
+      ESP_LOGW(TAG, "Data not ready: status=0x%04X, last sample %u ms ago", raw_read_status,
+               (unsigned) (millis() - this->last_sample_ms_));
+    } else {
+      ESP_LOGW(TAG, "Data not ready: status=0x%04X, no valid sample yet", raw_read_status);
+    }
+    this->handle_poll_failure_();
     return;
   }
 
   if (!this->write_command(SCD4X_CMD_READ_MEASUREMENT)) {
     ESP_LOGW(TAG, "Measurement command failed");
-    this->status_set_warning();
+    this->handle_poll_failure_();
     return;
   }
   delay(1);  // NOLINT
   uint16_t raw_data[3];
   if (!this->read_data(raw_data, 3)) {
     ESP_LOGW(TAG, "Measurement read failed (I2C or CRC)");
-    this->status_set_warning();
+    this->handle_poll_failure_();
     return;
   }
+  if (this->awaiting_restart_sample_) {
+    ESP_LOGI(TAG, "First valid sample after restart: %u ms", (unsigned) (millis() - this->restart_ms_));
+    this->awaiting_restart_sample_ = false;
+  }
+  this->last_sample_ms_ = millis();
+  this->has_sample_ = true;
+  this->failed_polls_ = 0;
   this->status_clear_warning();
   PUBLISH_STATE(this->co2_sensor_, raw_data[0]);
 
@@ -193,6 +205,42 @@ void SCD4XComponent::poll_measurement_() {
     const float humidity = (100.0f * raw_data[2]) / (1 << 16);
     this->humidity_sensor_->publish_state(humidity);
   }
+}
+
+void SCD4XComponent::handle_poll_failure_() {
+  this->status_set_warning();
+  if (this->measurement_mode_ != PERIODIC && this->measurement_mode_ != LOW_POWER_PERIODIC)
+    return;
+
+  if (this->failed_polls_ < 3)
+    this->failed_polls_++;
+  if (this->failed_polls_ < 3)
+    return;
+
+  ESP_LOGW(TAG, "Restarting periodic measurements after three failed polls");
+  if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
+    ESP_LOGW(TAG, "Measurement stop command failed");
+    return;
+  }
+  this->recovering_ = true;
+  // The sensor requires 500 ms after the stop command.
+  this->set_timeout(500, [this]() {
+    const bool started = this->start_measurement_();
+    ESP_LOGI(TAG, "Restart start command: %s", started ? "succeeded" : "failed");
+    if (!started) {
+      this->recovering_ = false;
+      this->status_set_warning();
+      return;
+    }
+    this->restart_ms_ = millis();
+    this->awaiting_restart_sample_ = true;
+    this->status_set_warning();
+    const uint32_t interval = this->measurement_mode_ == LOW_POWER_PERIODIC ? 30000 : 5000;
+    this->set_timeout(interval, [this]() {
+      this->failed_polls_ = 0;
+      this->recovering_ = false;
+    });
+  });
 }
 
 bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentration) {

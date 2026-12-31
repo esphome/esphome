@@ -87,6 +87,43 @@ TEST_F(SCD4XTest, WaitsBeforeReadingStatusAndMeasurement) {
   EXPECT_TRUE(this->co2_.has_state());
 }
 
+TEST_F(SCD4XTest, RestartsAfterThreeFailedPeriodicPolls) {
+  for (int i = 0; i < 3; i++) {
+    this->component_.update();
+    this->advance_(1);
+  }
+  EXPECT_EQ(this->bus_.last_command(), 0x3f86);
+  this->advance_(501);
+  EXPECT_EQ(this->bus_.last_command(), 0x21b1);
+  this->bus_.ready_status = 1;
+  this->component_.update();
+  this->advance_(1);
+  EXPECT_EQ(this->bus_.last_command(), 0x21b1);
+  this->advance_(5001);
+  this->component_.update();
+  this->advance_(1);
+  EXPECT_TRUE(this->co2_.has_state());
+}
+
+TEST_F(SCD4XTest, LowPowerRestartWaitsForThirtySecondInterval) {
+  this->component_.set_measurement_mode(LOW_POWER_PERIODIC);
+  for (int i = 0; i < 3; i++) {
+    this->component_.update();
+    this->advance_(1);
+  }
+  EXPECT_EQ(this->bus_.last_command(), 0x3f86);
+  this->advance_(501);
+  EXPECT_EQ(this->bus_.last_command(), 0x21ac);
+  this->advance_(5001);
+  this->component_.update();
+  EXPECT_EQ(this->bus_.last_command(), 0x21ac);
+  this->advance_(25000);
+  this->bus_.ready_status = 1;
+  this->component_.update();
+  this->advance_(1);
+  EXPECT_TRUE(this->co2_.has_state());
+}
+
 }  // namespace esphome::scd4x::testing
 
 #endif
