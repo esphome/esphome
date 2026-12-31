@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <string>
+#include <utility>
 
 #include "esphome/components/packet_interface/packet_interface.h"
 #include "esphome/components/time/real_time_clock.h"
@@ -73,6 +74,44 @@ struct Status {
   bool is_answer;
 };
 
+/// How often a device gets a command. An automation that got stuck may send them all the time, and use up the airtime
+/// of all devices. So 10 are free, and then one every 30 s.
+class CommandLimit final {
+ public:
+  static constexpr uint32_t COST_MS = 30000;
+  /// Called all the time, as the milliseconds overflow.
+  void update(uint32_t now) {
+    if (this->used_(now) == 0) {
+      this->all_free_at_ = now;
+      this->is_logged_ = false;
+    }
+  }
+  bool allows(uint32_t now) const { return this->used_(now) <= MAX_MS - COST_MS; }
+  void add(uint32_t cost_ms) { this->all_free_at_ += cost_ms; }
+  /// Frames without a reply take much more airtime than a command, if there was one lately. But the wait has a limit.
+  void add_lost(uint32_t now) {
+    if (const uint32_t used = this->used_(now); used != 0 && used < MAX_MS + 2 * COST_MS)
+      this->add(COST_MS);
+  }
+  /// Allows at least one command.
+  void free_one(uint32_t now) {
+    if (!this->allows(now))
+      this->all_free_at_ = now + MAX_MS - COST_MS;
+  }
+  /// Only once until there was a break.
+  bool should_log() { return !std::exchange(this->is_logged_, true); }
+
+ protected:
+  static constexpr uint32_t MAX_MS = 10 * COST_MS;
+  uint32_t used_(uint32_t now) const {
+    const uint32_t used = this->all_free_at_ - now;
+    return used < 60 * 60 * 1000 ? used : 0;  // It has passed, as it is never that far ahead
+  }
+
+  uint32_t all_free_at_{0};
+  bool is_logged_{false};
+};
+
 class Device;
 
 /// A value of one or two bytes that a device keeps in its memory, such as whether its buttons are locked. The device
@@ -137,10 +176,20 @@ class Device final {
   void add_status_channel(uint8_t channel) { this->status_channels_ |= 1 << channel; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   /// On a device with levels, a level that waits, or that has to be sent again, replaces it instead.
-  /// A stop does not even wait for a command or a question that is on its way to this or another device.
+  /// After many in a short time, only the last one is sent now and then, as an automation may send them all the time.
+  /// A stop does not wait for that, nor for a command or a question that is on its way to this or another device.
   void send_command(const Command &command) {
-    this->retry_.reset();
     this->is_interrupted_ = false;
+    if (command[0] == COMMAND_STOP) {
+      this->send_next_step(command);
+    } else {
+      this->next_command_ = command;
+    }
+  }
+  /// For a command that follows from the answer to the last one, so it does not have to wait.
+  void send_next_step(const Command &command) {
+    this->next_command_.clear();
+    this->retry_.reset();
     this->failures_ = 0;  // A new command gets all attempts
     this->command_ = command;
     this->request_(Task::TASK_COMMAND);
@@ -166,17 +215,16 @@ class Device final {
     this->level_durations_[index] = duration;
     this->levels_[index] = level;
     this->unsent_levels_ |= 1 << index;
-    this->failures_ = 0;  // As with a command
     if (this->sent_level_ == index)
       this->sent_level_ = NO_LEVEL;  // The answer to the old one does not count for it
-    this->request_(Task::TASK_COMMAND);
+    this->is_level_waiting_ = true;
   }
 #endif
   /// Opens, closes and opens a shutter to measure how long it takes.
   void calibrate() { this->send_command({COMMAND_CALIBRATE, this->state_channel(), PARAMETER_CALIBRATE, 1}); }
   /// For a relay. The device turns itself off again, also if this board is gone by then. Each call starts the time
-  /// anew. If the answer is lost, the command is sent again, so a short time can run twice, and a longer one can last
-  /// some seconds longer.
+  /// anew, but after many of them it can take 30 s until the next one is sent. If the answer is lost, the command is
+  /// sent again, so a short time can run twice, and a longer one can last some seconds longer.
   void turn_on_for(uint32_t duration_ms);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   /// The device sends a press of this button only when it is linked with it.
@@ -218,6 +266,8 @@ class Device final {
     return setting;
   }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
+  /// The next command replaces the last one. False if it has to wait, as there were too many.
+  bool take_next_command_(uint32_t now);
   void publish_contact_(bool connected, float rssi, [[maybe_unused]] uint32_t now) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
     this->status_check_.mark(now);
@@ -232,19 +282,47 @@ class Device final {
   }
   void unrequest_(Task task) { this->requested_ &= ~static_cast<uint8_t>(task); }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
-  /// If a level was not sent yet, it becomes the command.
+  /// Whether a level can follow the last one at once. Each only once, as an automation may set one all the time.
+  bool has_next_level_() const {
+#ifdef USE_HOMEMATICIP_LEVELS
+    return this->is_level_waiting_ && this->is_requested_(Task::TASK_STATUS) &&
+           this->unsent_levels_ >> this->next_level_ != 0;
+#else
+    return false;
+#endif
+  }
+  void start_levels_() {
+#ifdef USE_HOMEMATICIP_LEVELS
+    this->next_level_ = 0;
+#endif
+  }
+  /// If a level waits, it becomes the next command.
   void take_level_();
   /// The device has the command, so the next level can follow.
   void finish_level_();
+  bool has_waiting_level_() const {
+#ifdef USE_HOMEMATICIP_LEVELS
+    return this->is_level_waiting_;
+#else
+    return false;
+#endif
+  }
   void drop_levels_() {
 #ifdef USE_HOMEMATICIP_LEVELS
     this->unsent_levels_ = 0;
+    this->is_level_waiting_ = false;
 #endif
+  }
+  bool is_stop_() const { return !this->command_.empty() && this->command_[0] == COMMAND_STOP; }
+  /// Whether there is a newer command, so that the last one does not matter any more. A stop still does, as the newer
+  /// one may have to wait.
+  bool is_replaced_() const {
+    return this->is_requested_(Task::TASK_COMMAND) || this->has_waiting_level_() ||
+           (!this->next_command_.empty() && !this->is_stop_());
   }
   /// Whether a stop is to be sent now
   bool has_stop_(uint32_t now) const {
-    return this->is_requested_(Task::TASK_COMMAND) && !this->command_.empty() && this->command_[0] == COMMAND_STOP &&
-           this->retry_.ready(now);
+    return this->is_requested_(Task::TASK_COMMAND) && this->is_stop_() && this->retry_.ready(now);
   }
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void request_links_() {
@@ -259,7 +337,9 @@ class Device final {
 
   const uint32_t address_;  // The device gets it when it is paired
   Command command_;         // Until the device confirms it
-  uint32_t counter_{0};     // Of the last frame that is certain to be from the device
+  Command next_command_;    // Until it can be sent
+  CommandLimit limit_;
+  uint32_t counter_{0};  // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -298,6 +378,8 @@ class Device final {
   std::array<uint8_t, 8> levels_{};
   uint8_t unsent_levels_{0};      // One bit for each, until the device has it
   uint8_t sent_level_{NO_LEVEL};  // Whose bit the answer to the command clears
+  uint8_t next_level_{0};         // Those before it had their turn
+  bool is_level_waiting_{false};  // Until it can be sent. It gets all attempts then.
   static constexpr uint8_t NO_LEVEL = 0xFF;
 #endif
   bool is_interrupted_{false};  // The answer to the last message may still come

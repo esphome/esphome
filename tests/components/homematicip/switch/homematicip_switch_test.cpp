@@ -55,6 +55,17 @@ class HomematicIPTest : public AccessPointTest {
     this->relay_->control(on);
     this->run_(wait);
   }
+  // As a step after another command, which is not limited
+  void control_at_once_(bool on, uint32_t wait) {
+    this->device_->send_next_step({COMMAND_SET_LEVEL, this->device_->command_channel(), on ? LEVEL_ON : uint8_t{0}});
+    this->run_(wait);
+  }
+  // Until no command has to wait
+  void wait_for_free_commands_() {
+    this->run_(10000);
+    delay(7 * 60 * 1000);
+    this->run_(1);
+  }
   void pair_() { AccessPointTest::pair_(this->switch_); }
   // After a reset by hand
   void pair_again_() {
@@ -202,7 +213,8 @@ TEST_F(HomematicIPTest, ARecordedRequestDoesNotKeepThePairingOpen) {
 TEST_F(HomematicIPTest, NoCommandIsLostWhilePairing) {
   this->pair_();
   for (int before = 0; before < 2500; before += 100) {
-    this->control_(false, 60000);
+    this->control_(false);
+    this->wait_for_free_commands_();
     this->switch_.forget();
     this->hub_->pair(1, QR_CODE);
     this->switch_.next_request = 0;
@@ -328,7 +340,8 @@ TEST_F(HomematicIPTest, ACommandCanFollowFromTheAnswerToAnother) {
 TEST_F(HomematicIPTest, ACommandDuringTheLastTryOfAnotherIsCarriedOut) {
   this->pair_();
   for (int after = 0; after < 3000; after += 100) {
-    this->control_(false, 20000);
+    this->control_(false);
+    this->wait_for_free_commands_();
     ASSERT_FALSE(this->switch_.relay);
     this->radio_.loss = 1;
     this->control_(false, after);
@@ -366,6 +379,7 @@ TEST_F(HomematicIPTest, TwoEntitiesCanControlOneDevice) {
     EXPECT_FALSE(this->relay_->state);
     EXPECT_FALSE(this->other_relay_->state);
     EXPECT_LE(this->switch_.commands, commands + 2) << pause;
+    this->wait_for_free_commands_();
   }
   EXPECT_EQ(this->lost_commands_(), 0);
 }
@@ -461,7 +475,7 @@ TEST_F(HomematicIPTest, AConfirmedCommandIsNotRepeatedMuchLater) {
   this->switch_.only_confirms = true;
   // Until the airtime is used up
   for (int i = 0; i < 2000 && this->relay_->state == this->switch_.relay && this->lost_commands_() == 0; i++)
-    this->control_(!this->switch_.relay, 1500);
+    this->control_at_once_(!this->switch_.relay, 1500);
   const bool by_hand = !this->switch_.relay;
   this->switch_.switch_by_hand(by_hand);
   this->switch_.commands = 0;
@@ -883,7 +897,7 @@ TEST_F(HomematicIPTest, KeepsToTheDutyCycleInAnyHour) {
   const uint32_t start = this->radio_.now;
   this->replay_(recorded, 2000, 60);  // First as many replies as possible
   while (this->radio_.now - start < 9000000)
-    this->control_(!this->switch_.relay, 200);
+    this->control_at_once_(!this->switch_.relay, 200);
   const auto sent_us = [this](size_t i) { return airtime_us(this->radio_.sent[i].size()); };
   uint32_t in_hour = 0, most = 0, at_once = 0;
   for (size_t first = 0, last = 0; last < this->radio_.sent.size(); last++) {
@@ -948,7 +962,7 @@ TEST_F(HomematicIPTest, RepliesLeaveAirtimeForCommands) {
 TEST_F(HomematicIPTest, CommandsLeaveAirtimeForReplies) {
   this->pair_();
   for (int i = 0; i < 6000; i++)
-    this->control_(i % 2 == 0, 300);
+    this->control_at_once_(i % 2 == 0, 300);
   for (int i = 0; i < 60; i++) {
     this->radio_.sent.clear();
     this->switch_.send(Content::CONTENT_APPLICATION, {0x85, uint8_t(i), 0x02, 0x80, 8, 3, 0x42}, 0);
@@ -1084,6 +1098,36 @@ TEST_F(HomematicIPTwoDevicesTest, OneThatIgnoresACommandDoesNotHoldUpTheOther) {
   this->run_(3000);
   EXPECT_TRUE(this->switch_.relay);
   EXPECT_TRUE(this->relay_->state);
+}
+
+// By an automation that got stuck, and that one has no power
+TEST_F(HomematicIPTwoDevicesTest, CommandsToALostDeviceLeaveAirtimeForTheOther) {
+  this->pair_();
+  this->pair_second_();
+  this->switch_2_.paired = false;
+  this->switch_2_.next_request = 0;
+  this->run_(1000);
+  for (const uint32_t pause : {100, 1000, 5000}) {
+    delay(70 * 60 * 1000);
+    this->radio_.sent.clear();
+    for (uint32_t ms = 0; ms < 60 * 60 * 1000; ms += pause) {
+      this->relay_2_->control(ms / pause % 2 == 0);
+      this->run_(pause);
+    }
+    uint32_t airtime_ms = 0;
+    for (const Bytes &packet : this->radio_.sent)
+      airtime_ms += airtime_us(packet.size()) / 1000;
+    EXPECT_LT(airtime_ms, 13000u) << pause;
+    this->control_(true, 1500);
+    EXPECT_TRUE(this->switch_.relay) << pause;
+    this->control_(false);
+  }
+  // The last one is still sent when it is back
+  this->relay_2_->control(true);
+  this->run_(1000);
+  this->switch_2_.paired = true;
+  this->run_(100000);
+  EXPECT_TRUE(this->switch_2_.relay);
 }
 
 class HomematicIPLossTest : public HomematicIPTest, public ::testing::WithParamInterface<unsigned> {};

@@ -304,6 +304,67 @@ TEST_F(CoverTest, AStopTriesABusyChannelAgain) {
   }
 }
 
+// After any number of moves, so also when the last free one is used up
+TEST_F(CoverTest, AStopIsNeverLimited) {
+  this->pair_(this->shutter_);
+  for (int before = 1; before < 25; before++) {
+    this->open_(this->shutter_);
+    for (int i = 0; i < before; i++) {
+      this->move_(i % 2 == 0 ? 0.1f : 0.9f);
+      this->run_(i < before - 1 ? 150 : before);  // Also before the last one was sent
+    }
+    EXPECT_LT(this->stop_and_wait_(), 2000u) << before;
+    this->run_(100000);
+    EXPECT_EQ(this->shutter_.received.back(), (Bytes{3, 4})) << before;
+    EXPECT_EQ(this->shutter_.direction, 0) << before;
+  }
+}
+
+// Although nobody replies
+TEST_F(CoverTest, StopsDoNotDelayTheNextMove) {
+  this->pair_(this->shutter_);
+  for (int i = 0; i < 12; i++) {
+    this->move_(i % 2 / 10.0f);
+    this->run_(1500);
+  }
+  this->shutter_.paired = false;
+  for (int i = 0; i < 60; i++) {
+    this->stop_();
+    this->run_(1000);
+  }
+  this->shutter_.paired = true;
+  this->shutter_.received.clear();
+  this->move_(0.9f);
+  this->run_(35000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 180);
+}
+
+// The move comes later, but still after the stop, also if that was ignored first
+TEST_F(CoverTest, AMoveThatHasToWaitDoesNotReplaceAStop) {
+  this->pair_(this->shutter_);
+  for (const bool only_confirms : {false, true}) {
+    for (const bool is_ignored : {false, true}) {
+      this->shutter_.only_confirms = false;
+      this->open_(this->shutter_);
+      for (int i = 0; i < 10; i++) {
+        this->move_(i % 2 / 10.0f);  // It moves down all the time
+        this->run_(1500);
+      }
+      this->shutter_.only_confirms = only_confirms;
+      this->shutter_.ignored = is_ignored;
+      this->shutter_.received.clear();
+      this->stop_();
+      this->move_(0.9f);
+      this->run_(5000);
+      EXPECT_EQ(this->shutter_.received, std::vector<Bytes>(1 + is_ignored, Bytes{3, 4}));
+      EXPECT_EQ(this->shutter_.direction, 0);
+      this->run_(40000);
+      EXPECT_EQ(this->shutter_.received.back(), (Bytes{0x86, 4, 8, 180, 8, 0}));
+      EXPECT_FLOAT_EQ(this->shutter_.level, 180);
+    }
+  }
+}
+
 // By an automation that got stuck
 TEST_F(CoverTest, MovesRepliesAndAnswersLeaveAirtimeForAStop) {
   this->pair_(this->shutter_);
@@ -314,7 +375,7 @@ TEST_F(CoverTest, MovesRepliesAndAnswersLeaveAirtimeForAStop) {
     this->run_(60);
   }
   for (int i = 0; i < 1000; i++) {
-    this->move_(i % 2 / 2.0f);
+    this->device_->send_next_step({0x86, 4, 8, uint8_t(i % 2 * 100), 8, 0});  // Unlike a move, it is not limited
     this->run_(300);
   }
   for (int i = 0; i < 200; i++) {
@@ -1400,6 +1461,20 @@ TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotKeepTheCommandOfADeviceThatDoesNotA
   this->run_(15000);
   EXPECT_LE(commands, 8);
   EXPECT_EQ(this->lamp_.commands, commands);
+}
+
+// Another automation got stuck as well, and each new command would get all attempts
+TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotLiftTheLimitOfADeviceThatDoesNotAnswer) {
+  this->pair_second_(this->lamp_);
+  this->lamp_.commands = 0;
+  this->lamp_.only_acknowledges = true;
+  for (int i = 0; i < 6000; i++) {  // For 10 minutes
+    if (i % 10 == 0)
+      this->lamp_device_->send_command({COMMAND_SET_LEVEL, 4, i % 20 == 0 ? LEVEL_ON : uint8_t{0}});
+    this->stop_();
+    this->run_(100);
+  }
+  EXPECT_LE(this->lamp_.commands, 30);  // 10, and one every 30 s
 }
 
 // It is given up through the interrupted frames, and the hub asks for its status as soon as it hears it again

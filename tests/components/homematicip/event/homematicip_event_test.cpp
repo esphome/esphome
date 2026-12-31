@@ -43,7 +43,7 @@ class ButtonTest : public AccessPointTest {
   void pair_() { AccessPointTest::pair_(this->buttons_); }
   void lose_contact_() {
     this->radio_.loss = 1;
-    this->device_->send_command({2, 4, 200});
+    this->device_->send_next_step({2, 4, 200});  // Unlike a command, it is not limited
     this->run_(10000);
     this->radio_.loss = 0;
     presses.clear();
@@ -56,7 +56,7 @@ class ButtonTest : public AccessPointTest {
   }
   void use_up_airtime_() {
     do {
-      this->device_->send_command({2, 4, 200});
+      this->device_->send_next_step({2, 4, 200});  // Unlike a command, it is not limited
       this->run_(250);
     } while (this->radio_.now - this->radio_.sent_at.back() < 1000);
   }

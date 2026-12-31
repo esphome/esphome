@@ -2,6 +2,7 @@
 #include "../fake_device.h"
 
 #include "esphome/components/homematicip/light/homematicip_light.h"
+#include "esphome/components/logger/logger.h"
 
 namespace esphome::homematicip::testing {
 
@@ -21,9 +22,33 @@ class LightTest : public AccessPointTest {
   void loop_entities() override { this->state_->loop(); }
   void turn_(bool is_on) { this->state_->make_call().set_state(is_on).perform(); }
   bool is_on_() { return this->state_->remote_values.is_on(); }
+  // Returns how often the log says this meanwhile
+  static int count_in_log_(const std::string &text, const std::function<void()> &run) {
+    const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+    logger::global_logger->set_baud_rate(115200);
+    ::testing::internal::CaptureStdout();
+    run();
+    const std::string log = ::testing::internal::GetCapturedStdout();
+    logger::global_logger->set_baud_rate(baud_rate);
+    int count = 0;
+    for (size_t at = log.find(text); at != std::string::npos; at = log.find(text, at + 1))
+      count++;
+    return count;
+  }
+  void use_up_commands_() {
+    this->run_(6 * 60 * 1000);  // Until all are free
+    this->lamp_.commands = 0;
+    for (int i = 0; i < 10; i++) {
+      this->turn_(i % 2 == 0);
+      this->run_(500);
+      EXPECT_EQ(this->lamp_.commands, i + 1);
+    }
+    EXPECT_FALSE(this->lamp_.relay);
+  }
 
   FakeSwitch lamp_{this->radio_};
   std::unique_ptr<Device> device_;
+  std::unique_ptr<Device> shutter_;
   std::unique_ptr<HomematicIPLight> light_;
   std::unique_ptr<light::LightState> state_;
   bool is_called_early_{false};
@@ -40,6 +65,216 @@ TEST_F(LightTest, SwitchesTheRelay) {
   this->run_(10000);
   EXPECT_FALSE(this->lamp_.relay);
   EXPECT_EQ(this->lamp_.commands, 2);
+}
+
+// By an automation that got stuck
+TEST_F(LightTest, SendsOnlyTheLastOfTooManyCommands) {
+  this->pair_(this->lamp_);
+  for (int round = 0; round < 2; round++) {
+    this->use_up_commands_();
+    const int warnings = count_in_log_("too many commands", [this] {
+      for (int i = 0; i < 241; i++) {  // For two minutes
+        this->turn_(i % 2 == 0);
+        this->run_(500);
+        EXPECT_EQ(this->is_on_(), i % 2 == 0);
+      }
+    });
+    EXPECT_EQ(warnings, 1);
+    EXPECT_GE(this->lamp_.commands, 13);
+    EXPECT_LE(this->lamp_.commands, 14);
+    this->run_(31000);
+    EXPECT_TRUE(this->lamp_.relay);
+    EXPECT_TRUE(this->is_on_());
+  }
+}
+
+// Each command takes much more airtime than one for a lamp that replies
+TEST_F(LightTest, ALampWithoutPowerDoesNotUseUpTheAirtime) {
+  this->pair_(this->lamp_);
+  this->lamp_.paired = false;
+  this->radio_.sent.clear();
+  for (int i = 0; i < 120; i++) {  // For an hour
+    this->turn_(i % 2 == 0);
+    this->run_(30000);
+  }
+  uint32_t sent_us = 0;
+  for (const Bytes &packet : this->radio_.sent)
+    sent_us += airtime_us(packet.size());
+  EXPECT_LT(sent_us, 12000000u);
+}
+
+TEST_F(LightTest, ALampThatHasPowerAgainGetsTheNextCommandAtOnce) {
+  this->pair_(this->lamp_);
+  this->lamp_.paired = false;
+  for (int i = 0; i < 20; i++) {
+    this->turn_(i % 2 == 0);
+    this->run_(10000);
+  }
+  this->run_(120000);
+  this->turn_(true);  // So that the next one would have to wait
+  this->run_(3000);
+  this->lamp_.paired = true;
+  this->lamp_.report(this->lamp_.status());
+  this->run_(1000);
+  this->turn_(true);
+  this->run_(500);
+  EXPECT_TRUE(this->lamp_.relay);
+  this->turn_(false);
+  this->run_(5000);
+  EXPECT_TRUE(this->lamp_.relay);  // Only that one was free
+}
+
+// Each reply to a question for the counter would free another command
+TEST_F(LightTest, ALampThatOnlyAcknowledgesGetsNoMoreCommands) {
+  this->pair_(this->lamp_);
+  this->lamp_.only_acknowledges = true;
+  this->radio_.sent.clear();
+  for (int i = 0; i < 1200; i++) {  // For 20 minutes
+    this->turn_(i % 2 == 0);
+    this->run_(1000);
+  }
+  uint32_t sent_us = 0;
+  for (const Bytes &packet : this->radio_.sent)
+    sent_us += airtime_us(packet.size());
+  EXPECT_LT(sent_us, 10000000u);
+}
+
+TEST_F(LightTest, ABusyChannelTakesNoAirtime) {
+  this->pair_(this->lamp_);
+  this->radio_.jammed = true;
+  for (int i = 0; i < 8; i++) {
+    this->turn_(i % 2 == 0);
+    this->run_(5000);
+  }
+  this->radio_.jammed = false;
+  this->turn_(true);
+  this->run_(500);
+  EXPECT_TRUE(this->lamp_.relay);
+}
+
+TEST_F(LightTest, ShowsACommandThatHasToWait) {
+  this->pair_(this->lamp_);
+  this->use_up_commands_();
+  this->turn_(true);
+  this->run_(500);
+  this->lamp_.report(this->lamp_.status());
+  this->run_(500);
+  EXPECT_FALSE(this->lamp_.relay);
+  EXPECT_TRUE(this->is_on_());
+  this->run_(30000);
+  EXPECT_TRUE(this->lamp_.relay);
+}
+
+// Although the answer to the one before comes, which was interrupted by the stop of a shutter
+TEST_F(LightTest, ShowsACommandThatHasToWaitAfterALateAnswer) {
+  this->pair_(this->lamp_);
+  this->shutter_ = std::make_unique<Device>(DEVICE_2, 354, 3);
+  this->hub_->register_device(this->shutter_.get());
+  for (const uint32_t pause : {100, 165}) {  // Before and after the hub interrupts it
+    this->use_up_commands_();
+    this->run_(31000);  // One is free again
+    this->radio_.lose_from_device = 1;
+    this->turn_(true);
+    this->run_(20);
+    this->shutter_->send_command({COMMAND_STOP, 4});
+    this->run_(pause);
+    this->turn_(false);
+    this->run_(10000);
+    EXPECT_TRUE(this->lamp_.relay) << pause;
+    EXPECT_FALSE(this->is_on_()) << pause;
+    this->run_(30000);
+    EXPECT_FALSE(this->lamp_.relay) << pause;
+  }
+}
+
+// The lamp does not hear the hub, but each report of it makes the hub ask a question
+TEST_F(LightTest, ACommandDoesNotWaitLongAfterManyUnansweredQuestions) {
+  this->pair_(this->lamp_);
+  this->use_up_commands_();
+  this->radio_.lose_from_access_point = 100000;
+  this->turn_(false);  // Has to wait, so the lamp is limited now
+  for (int i = 0; i < 50; i++) {
+    this->lamp_.report(this->lamp_.status(), 0x85);
+    this->run_(15000);
+  }
+  this->radio_.lose_from_access_point = 0;
+  this->lamp_.report(this->lamp_.status(), 0x85);
+  this->run_(5000);
+  this->turn_(true);
+  this->run_(125000);
+  EXPECT_TRUE(this->lamp_.relay);
+}
+
+// Whether that was on its way, ignored or lost
+TEST_F(LightTest, NeverSendsACommandThatWasReplaced) {
+  this->pair_(this->lamp_);
+  for (const uint32_t pause : {20, 500, 1500, 5000}) {
+    for (const bool is_lost : {false, true}) {
+      this->use_up_commands_();
+      this->run_(31000);  // One is free again
+      this->lamp_.ignored = !is_lost;
+      this->radio_.lose_from_access_point = is_lost ? 6 : 0;
+      this->turn_(true);
+      this->run_(pause);
+      const bool was_on = this->lamp_.relay;
+      this->turn_(false);
+      this->run_(100000);
+      EXPECT_LE(this->lamp_.commands, pause < 2500 ? 12 : 13) << pause;
+      EXPECT_FALSE(this->lamp_.relay) << pause;
+      EXPECT_FALSE(this->is_on_()) << pause;
+      EXPECT_FALSE(was_on && pause < 1000) << pause;
+    }
+  }
+}
+
+// The log tells this once for each command, not all the time while another one waits
+TEST_F(LightTest, TellsThatTheAirtimeIsUsedUp) {
+  this->pair_(this->lamp_);
+  for (int commands = 0; commands < 4; commands++) {  // So that either a command or a question is the last one
+    delay(70 * 60 * 1000);
+    this->use_up_commands_();
+    const auto send = [this](uint32_t wait) {
+      this->device_->send_next_step({2, 4, 200});  // Not limited
+      this->run_(wait);
+    };
+    for (int i = 0; i < commands; i++)
+      send(300);
+    const int warnings = count_in_log_("command dropped", [this, &send] {
+      do {
+        send(20);
+        this->turn_(false);
+        this->device_->request_status();
+        this->run_(300);
+      } while (this->radio_.now - this->radio_.sent_at.back() < 1000);
+    });
+    EXPECT_GE(warnings, 1) << commands;
+    EXPECT_LE(warnings, 10) << commands;
+  }
+}
+
+TEST_F(LightTest, ATimeThatHasToWaitStaysComplete) {
+  this->pair_(this->lamp_);
+  this->use_up_commands_();
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  EXPECT_FALSE(this->lamp_.relay);
+  this->run_until_([this] { return this->lamp_.relay; }, 31000);
+  this->run_(4000);
+  EXPECT_TRUE(this->lamp_.relay);
+  this->run_(2000);
+  EXPECT_FALSE(this->lamp_.relay);
+  EXPECT_EQ(this->lamp_.commands, 11);
+}
+
+TEST_F(LightTest, QuestionsAreNoCommands) {
+  this->pair_(this->lamp_);
+  for (int i = 0; i < 50; i++) {
+    this->device_->request_status();
+    this->run_(300);
+  }
+  this->turn_(true);
+  this->run_(500);
+  EXPECT_TRUE(this->lamp_.relay);
 }
 
 TEST_F(LightTest, FollowsTheRelayAndDoesNotSwitchItAfterARestart) {

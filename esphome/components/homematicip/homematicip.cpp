@@ -72,6 +72,9 @@ static constexpr uint32_t BUSY_TIMEOUT_MS = 500;
 static constexpr uint32_t ANSWER_TIMEOUT_MS = 2500;
 static constexpr uint8_t MAX_SENDS = 4;
 static constexpr uint8_t MAX_FAILURES = 2;
+// Levels that wait go out together, as they share the answer with all values. Each after the first counts as a half, so
+// that valves which move all the time leave airtime for other devices.
+static constexpr uint32_t NEXT_LEVEL_COST_MS = CommandLimit::COST_MS / 2;
 
 // The 868 MHz band may be used for 36 s of any hour, also all at once. The last request may need more than was left.
 static constexpr uint32_t MAX_AIRTIME_MS = 35700;
@@ -229,27 +232,46 @@ void Device::take_level_() {
 #ifdef USE_HOMEMATICIP_LEVELS
   if (this->unsent_levels_ == 0)
     return;
-  const uint8_t index = std::countr_zero(this->unsent_levels_);
-  this->command_ = make_level_command(index + 1, this->levels_[index], this->level_durations_[index]);
+  this->is_level_waiting_ = false;
+  const uint8_t index = this->next_level_ + std::countr_zero<uint8_t>(this->unsent_levels_ >> this->next_level_);
+  this->next_level_ = index + 1;
+  this->next_command_ = make_level_command(index + 1, this->levels_[index], this->level_durations_[index]);
   this->sent_level_ = index;
+  this->is_interrupted_ = false;
 #endif
 }
 
 void Device::finish_level_() {
 #ifdef USE_HOMEMATICIP_LEVELS
   const uint8_t index = std::exchange(this->sent_level_, NO_LEVEL);
-  if (this->unsent_levels_ == 0)
-    return;
   if (index < this->levels_.size())  // Else it was set again meanwhile, or it was another command
     this->unsent_levels_ &= ~(1 << index);
-  this->failures_ = 0;  // The next one gets all attempts
-  if (this->unsent_levels_ != 0)
-    this->request_(Task::TASK_COMMAND);
+  this->is_level_waiting_ = this->unsent_levels_ != 0;
 #endif
 }
 
+bool Device::take_next_command_(uint32_t now) {
+  this->limit_.update(now);
+  if (this->next_command_.empty() && !this->has_waiting_level_())
+    return true;
+  if (!this->is_stop_())
+    this->command_.clear();  // It is not sent again, also if the next one has to wait
+  if (this->has_next_level_()) {
+    this->limit_.add(NEXT_LEVEL_COST_MS);
+  } else if (!this->limit_.allows(now)) {
+    return false;
+  } else {
+    this->limit_.add(CommandLimit::COST_MS);
+    this->start_levels_();
+  }
+  this->take_level_();
+  this->send_next_step(Command(this->next_command_));
+  return true;
+}
+
 bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {
-  const Status status{message, this->command_, is_answer};
+  const Status status{message, is_answer || this->next_command_.empty() ? this->command_ : this->next_command_,
+                      is_answer};
   if (is_answer)
     this->command_.clear();  // Before the entities get it, as they can send another one
   const bool is_ignored = this->status_publisher_ != nullptr && this->status_publisher_(status) && is_answer;
@@ -387,7 +409,6 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
     put_be24(&message[4], this->address_);  // In place of the first three zeros
 #endif
   } else if (task == Task::TASK_COMMAND) {
-    device.take_level_();
     message = {ANSWER_REQUESTED | TYPE_COMMAND, ++device.sequence_};
     for (const uint8_t byte : device.command_)
       message.push_back(byte);
@@ -590,6 +611,9 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     if (echoed == device.challenge_ || (is_asking && echoed == this->exchange_.frame.counter())) {
       device.challenge_ = 0;  // It counts only once
       device.verified_ = true;
+      // If it was given up, it may have been without power, so it gets the next command at once
+      if (device.failures_ == 0 && device.command_.empty())
+        device.limit_.free_one(now);
       if (device.pending_setting_() != nullptr)
         device.request_(Task::TASK_SETTING);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -660,7 +684,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   bool is_ignored = false;
   if (type == TYPE_STATUS) {
     // Not to a command that still waits, but one that was interrupted may be confirmed late
-    is_ignored = device.publish_(message, is_late || (is_answer && !device.is_requested_(Task::TASK_COMMAND)));
+    is_ignored = device.publish_(message, is_late || (is_answer && !device.is_replaced_()));
     if (is_late && device.command_.empty())  // It was confirmed late
       this->finish_late_command_(device);
   } else if (is_late && message[2] < ANSWER_ERROR) {
@@ -803,6 +827,8 @@ void HomematicIP::receive_settings_(Device &device, std::span<const uint8_t> mes
 void HomematicIP::fail_exchange_(uint32_t now, uint8_t lost_sends) {
   Device &device = *this->exchange_.device;
   device.restart_setting_();  // It may have restarted
+  if (!device.is_stop_() && this->exchange_.step == Step::STEP_ACKNOWLEDGEMENT)
+    device.limit_.add_lost(now);
   // Without an answer or the time, the device asks again
   const bool repeat = !is_answer_task(this->exchange_.task);
   // Not again if a new command replaced it meanwhile, which then gets all attempts
@@ -835,7 +861,7 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
     device.request_links_();
 #endif
   }
-  if (!device.is_requested_(Task::TASK_COMMAND))
+  if (!device.is_replaced_())
     device.drop_levels_();  // They must not come much later
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
@@ -847,7 +873,7 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
 
 void HomematicIP::report_failure_(Device &device, const LogString *failure) {
   ESP_LOGW(TAG, "Device %" PRIu32 ": %s", this->number_(device), LOG_STR_ARG(failure));
-  if (!device.is_requested_(Task::TASK_COMMAND))  // Which is still to come
+  if (!device.is_replaced_())  // Else the new command is still to come
     device.publish_({}, true);
 }
 
@@ -859,14 +885,20 @@ bool HomematicIP::start_exchange_(uint32_t now) {
   // They take turns, so that one that does not reply cannot hold up the others for long
   for (size_t i = 0, turn = this->next_device_; i < count; i++, turn = after(turn)) {
     Device *device = this->devices_[turn];
-    const bool is_stop = device->has_stop_(now);
-    if (only_stops && !is_stop)
+    if (only_stops && !device->has_stop_(now))
       continue;
+    if (!device->take_next_command_(now) && device->limit_.should_log()) {
+      ESP_LOGW(TAG, "Device %" PRIu32 ": too many commands, so only the last one is sent now and then",
+               this->number_(*device));
+    }
+    const bool is_stop = device->has_stop_(now);
+    if (device->command_.empty())
+      device->unrequest_(Task::TASK_COMMAND);  // It was replaced or confirmed late
     const Task task = device->next_task_();
     if (task == Task::TASK_NONE || (expects_answer(task) && !device->retry_.ready(now)))
       continue;
     // Also until a status shows whether it was carried out. Otherwise it could be repeated much later.
-    const bool is_command = !device->command_.empty() || device->is_requested_(Task::TASK_COMMAND);
+    const bool is_command = !device->command_.empty();
     const uint32_t reserved_ms = (is_stop ? 0 : RESERVED_FOR_STOPS_MS) + (is_command ? 0 : RESERVED_FOR_COMMANDS_MS);
     const bool has_airtime = this->can_request_(reserved_ms) ||
                              (is_answer_task(task) && this->answer_airtime_.used() < RESERVED_FOR_ANSWERS_MS);
@@ -875,9 +907,9 @@ bool HomematicIP::start_exchange_(uint32_t now) {
       device->requested_ &= static_cast<uint8_t>(Task::TASK_SETTING) | static_cast<uint8_t>(Task::TASK_LINK);
       device->request_(Task::TASK_STATUS);
       device->answers_.clear();
-      device->drop_levels_();
       device->restart_setting_();  // The device does not wait that long for the next step
       if (is_command) {
+        device->drop_levels_();
         this->report_failure_(
             *device, LOG_STR("command dropped, as the time or a saved counter is missing, or the airtime used up"));
       }
@@ -918,7 +950,7 @@ void HomematicIP::interrupt_exchange_(uint32_t now) {
       (exchange.step == Step::STEP_ACKNOWLEDGEMENT && !reached(now, exchange.at)) || !this->has_stop_(now))
     return;
   Device &device = *exchange.device;
-  const bool is_replaced = device.is_requested_(Task::TASK_COMMAND);  // By a newer command, such as this stop
+  const bool is_replaced = device.is_replaced_();  // By a newer command, such as this stop
   if (expects_answer(exchange.task) && !is_replaced) {
     // The answer may still come, and a command must not run twice
     device.is_interrupted_ = true;

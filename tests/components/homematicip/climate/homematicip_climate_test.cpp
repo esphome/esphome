@@ -400,6 +400,37 @@ TEST_F(ClimateTest, TheLastOfManySettingsCounts) {
   EXPECT_GT(checked, 100);
 }
 
+// Its three commands only count as one
+TEST_F(ClimateTest, AChangeOfTheModeIsNotLimitedHalfway) {
+  this->pair_(this->thermostat_);
+  for (int i = 0; i < 9; i++) {
+    this->set_(20.0f + i % 2);
+    this->run_(500);
+  }
+  EXPECT_EQ(this->thermostat_.commands, 9);
+  this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+  this->run_(1000);
+  EXPECT_EQ(this->thermostat_.commands, 12);
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.mode, 0x40);
+  EXPECT_EQ(this->thermostat_.target, 52);
+  // The next one has to wait. Neither a report nor a failed question ends that.
+  this->set_(climate::CLIMATE_MODE_HEAT, 21.0f);
+  this->run_(1000);
+  EXPECT_EQ(this->thermostat_.commands, 12);
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(1000);
+  this->thermostat_.only_acknowledges = true;
+  this->device_->request_status();
+  this->run_(10000);
+  this->thermostat_.only_acknowledges = false;
+  this->run_(30000);
+  EXPECT_EQ(this->thermostat_.commands, 15);
+  EXPECT_FALSE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.target, 42);
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_HEAT);
+}
+
 // A new mode and its target are two commands. With only the first, it would heat to the target for cooling.
 TEST_F(ClimateTest, NeverHeatsToTheTargetForCoolingIfAnAnswerIsLost) {
   this->pair_(this->thermostat_);
@@ -449,6 +480,7 @@ TEST_F(ClimateTest, NeverHeatsToATargetForCoolingThatWasJustSet) {
     this->run_(gap);
     this->return_after_an_outage_();
     EXPECT_TRUE(this->thermostat_.is_cooling || this->thermostat_.target == 40) << gap;
+    delay(7 * 60 * 1000);  // Until no command has to wait
   }
 }
 

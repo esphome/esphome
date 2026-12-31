@@ -124,7 +124,11 @@ bool HomematicIPClimate::send_next_(const Setting &setting, const Command &last,
   }
   if (std::ranges::equal(next, last))
     return false;
-  this->device_->send_command(next);
+  if (last.empty()) {
+    this->device_->send_command(next);
+  } else {
+    this->device_->send_next_step(next);  // The thermostat is off until the change is complete
+  }
   if (next[0] == COMMAND_SET_COOLING)
     this->is_cooling_.reset();  // It may arrive while its answer is lost
   return true;

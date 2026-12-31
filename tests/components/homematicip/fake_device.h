@@ -558,6 +558,10 @@ class AccessPointTest : public ::testing::Test {
   virtual void loop_entities() {}
   void SetUp() override { this->create_(); }
   void create_() {
+    // A board starts at 0, so its devices are never created shortly before the milliseconds overflow
+    static constexpr uint32_t HOURS_MS = 3 * 60 * 60 * 1000;
+    if (0u - millis() < HOURS_MS)
+      delay(HOURS_MS);
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
     for (auto &of_device : entities)
       of_device.clear();
@@ -596,8 +600,8 @@ class AccessPointTest : public ::testing::Test {
     }
   }
   // Fails instead of waiting forever
-  void run_until_(const std::function<bool()> &condition) {
-    for (int i = 0; i < 20000 && !condition(); i++)
+  void run_until_(const std::function<bool()> &condition, int at_most = 20000) {
+    for (int i = 0; i < at_most && !condition(); i++)
       this->run_(1);
     ASSERT_TRUE(condition());
   }
