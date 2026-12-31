@@ -4,11 +4,11 @@
 #ifdef USE_API
 #include "api_pb2.h"
 #include "esphome/core/entity_base.h"
+#include "esphome/core/helpers.h"
 
-#include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <limits>
-#include <vector>
 
 namespace esphome::api {
 
@@ -24,60 +24,97 @@ struct DeferredBatch {
     uint8_t aux_data_index{AUX_DATA_UNUSED};  // 1 byte - For events: index into entity's event_types
   };
 
-  std::vector<BatchItem> items;
-  uint32_t batch_start_time{0};  // Start of the batch_delay window
+  uint32_t batch_start_time{0};
 
-  // No pre-allocation - log connections never use batching, and for
-  // connections that do, buffers are released after initial sync anyway
+  DeferredBatch() = default;
+  ~DeferredBatch() { RAMAllocator<BatchItem>().deallocate(this->items_, this->capacity_); }
+  DeferredBatch(const DeferredBatch &) = delete;
+  DeferredBatch &operator=(const DeferredBatch &) = delete;
 
   // O(n) scan but optimized for RAM over performance
-  bool contains(EntityBase *entity, uint16_t message_type) const {
-    for (const auto &item : this->items) {
+  bool __attribute__((always_inline)) contains(EntityBase *entity, uint16_t message_type) const {
+    for (const auto &item : *this) {
       if (item.entity == entity && item.message_type == message_type)
         return true;
     }
     return false;
   }
-
-  // Add item to the batch (with deduplication)
-  void add_item(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
-                uint8_t aux_data_index = AUX_DATA_UNUSED) {
-    // Skip deduplication for events - they are edge-triggered, every occurrence matters
+  // Whether an item is already queued; events are never deduplicated, every occurrence matters
+  bool is_queued(EntityBase *entity, uint16_t message_type) const {
 #ifdef USE_EVENT
-    if (message_type != EventResponse::MESSAGE_TYPE)
+    if (message_type == EventResponse::MESSAGE_TYPE)
+      return false;
 #endif
-    {
-      if (this->contains(entity, message_type))
-        return;  // Already queued
-    }
-    this->items.push_back({entity, message_type, estimated_size, aux_data_index});
+    return this->contains(entity, message_type);
+  }
+  // Appends without growing; false when full
+  bool try_append(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index) {
+    if (this->size_ == this->capacity_) [[unlikely]]
+      return false;
+    this->items_[this->size_++] = {entity, message_type, estimated_size, aux_data_index};
+    return true;
+  }
+  // The slow path when try_append() finds the batch full; false when the batch could not grow
+  bool grow_and_append(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index) {
+    return this->grow_() && this->try_append(entity, message_type, estimated_size, aux_data_index);
   }
   // Add item to the front of the batch (for high priority messages like ping)
-  void add_item_front(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+  bool add_item_front(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
+    if (this->size_ == this->capacity_ && !this->grow_())
+      return false;
     // Shift rather than swap, so the queued items keep their order (two events of one entity must not swap)
-    this->items.push_back({});
-    std::move_backward(this->items.begin(), this->items.end() - 1, this->items.end());
-    this->items.front() = {entity, message_type, estimated_size, AUX_DATA_UNUSED};
+    memmove(this->items_ + 1, this->items_, this->size_ * sizeof(BatchItem));
+    this->items_[0] = {entity, message_type, estimated_size, AUX_DATA_UNUSED};
+    this->size_++;
+    return true;
   }
 
-  void clear() { items.clear(); }
+  // Clear all items
+  void clear() {
+    this->size_ = 0;
+    this->batch_start_time = 0;
+  }
 
   // Remove processed items from the front — noinline to keep memmove out of warm callers
-  void remove_front(size_t count) __attribute__((noinline)) { items.erase(items.begin(), items.begin() + count); }
+  void remove_front(size_t count) __attribute__((noinline)) {
+    this->size_ -= count;
+    memmove(this->items_, this->items_ + count, this->size_ * sizeof(BatchItem));
+  }
 
-  bool empty() const { return items.empty(); }
-  size_t size() const { return items.size(); }
-  const BatchItem &operator[](size_t index) const { return items[index]; }
+  bool empty() const { return this->size_ == 0; }
+  size_t size() const { return this->size_; }
+  const BatchItem &operator[](size_t index) const { return this->items_[index]; }
+  const BatchItem *begin() const { return this->items_; }
+  const BatchItem *end() const { return this->items_ + this->size_; }
 
-  // Release excess capacity - only releases if items already empty
+  // Release the storage - only when empty, since a partly processed batch keeps its items
   void release_buffer() {
-    // Safe to call: batch is processed before release_buffer is called,
-    // and if any items remain (partial processing), we must not clear them.
-    // Use swap trick since shrink_to_fit() is non-binding and may be ignored.
-    if (items.empty()) {
-      std::vector<BatchItem>().swap(items);
+    if (this->size_ == 0) {
+      RAMAllocator<BatchItem>().deallocate(this->items_, this->capacity_);
+      this->items_ = nullptr;
+      this->capacity_ = 0;
     }
   }
+
+ protected:
+  // RAMAllocator, as APIBuffer: it reports failure where a failed std::vector growth aborts (exceptions off)
+  bool grow_() __attribute__((noinline)) {
+    if (this->capacity_ > UINT16_MAX / 2)
+      return false;
+    const uint16_t capacity = this->capacity_ == 0 ? 4 : this->capacity_ * 2;
+    BatchItem *items = RAMAllocator<BatchItem>().reallocate(this->items_, capacity);
+    if (items == nullptr)
+      return false;
+    this->items_ = items;
+    this->capacity_ = capacity;
+    return true;
+  }
+
+  // No pre-allocation - log connections never use batching, and for
+  // connections that do, the storage is released after initial sync anyway
+  BatchItem *items_{nullptr};
+  uint16_t size_{0};
+  uint16_t capacity_{0};
 };
 
 }  // namespace esphome::api

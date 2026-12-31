@@ -1,0 +1,28 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: GPIO4
+  scl: GPIO5
+
+audio_dac:
+  - platform: aic3204
+    id: dac
+    equalizer:
+      filters:
+        - frequency: 5700Hz
+          gain: -12dB
+          q: 2
+  - platform: aic3204
+    id: plain_dac
+    address: 0x19
+
+interval:
+  - interval: 1s
+    then:
+      - aic3204.set_equalizer:
+          id: dac
+          enabled: false

@@ -17,6 +17,8 @@
 namespace esphome::sim800l {
 
 const uint16_t SIM800L_READ_BUFFER_LENGTH = 1024;
+// Total text of a USSD reply; the network sends far less, so more means the closing quote was lost
+static constexpr uint16_t SIM800L_MAX_USSD_LENGTH = 1024;
 
 enum State {
   STATE_IDLE = 0,
@@ -46,7 +48,8 @@ enum State {
   STATE_CHECK_USSD,
   STATE_RECEIVED_USSD,
   STATE_SETUP_DDET,
-  STATE_DDET_SENT
+  STATE_DDET_SENT,
+  STATE_RECEIVE_USSD_TEXT
 };
 
 class Sim800LComponent final : public uart::UARTDevice, public PollingComponent {
@@ -54,7 +57,7 @@ class Sim800LComponent final : public uart::UARTDevice, public PollingComponent 
   SUB_BINARY_SENSOR(registered)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR(rssi)
+  SUB_SENSORS((rssi, "Rssi"))
 #endif
 
  public:
@@ -92,8 +95,12 @@ class Sim800LComponent final : public uart::UARTDevice, public PollingComponent 
   void send_cmd_(const std::string &message);
   void parse_cmd_(std::string message);
   void set_registered_(bool registered);
+  /// Warn about and drop a USSD reply whose text is still being received.
+  void drop_ussd_reply_(const LogString *reason);
+  void drop_notice_blank_line_();
 
   std::string sender_;
+  // Text of the SMS being read, or of a USSD reply until its closing quote
   std::string message_;
   LineReader<SIM800L_READ_BUFFER_LENGTH> line_reader_;
   uint8_t parse_index_{0};

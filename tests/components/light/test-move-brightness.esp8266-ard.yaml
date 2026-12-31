@@ -1,0 +1,24 @@
+# light.move on brightness only, so the build leaves out the color temperature move
+output:
+  - platform: esp8266_pwm
+    id: test_move_cold
+    pin: 12
+  - platform: esp8266_pwm
+    id: test_move_warm
+    pin: 13
+
+light:
+  - platform: cwww
+    id: test_move_cwww
+    cold_white: test_move_cold
+    warm_white: test_move_warm
+    cold_white_color_temperature: 153 mireds
+    warm_white_color_temperature: 500 mireds
+
+script:
+  - id: test_move_brightness
+    then:
+      - light.move:
+          id: test_move_cwww
+          direction: UP
+      - light.stop: test_move_cwww

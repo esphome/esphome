@@ -142,7 +142,7 @@ class WiFiStateCallbacksTest : public ::testing::Test {
     this->wifi_.add_sta(make_ap("home"));
     host_hooks.scan_results = {make_result("home", BSSID_A)};
     this->wifi_.start_scanning();
-    this->wifi_.check_scanning_finished();
+    this->wifi_.check_scanning_finished(millis());
     ASSERT_EQ(host_hooks.connects, 1);
   }
 
@@ -236,6 +236,49 @@ TEST_F(WiFiStateCallbacksTest, ScanSendsTheResults) {
     EXPECT_EQ(got->scan_ssid, "home");
     EXPECT_EQ(got->scan_bssid, BSSID_A);
   }
+}
+
+TEST_F(WiFiStateCallbacksTest, FullScanResultsAreFreedOnConnect) {
+  this->wifi_.set_full_scan_results(true);
+  this->start_joining_();
+  EXPECT_EQ(host_hooks.scan_filter, "");
+  EXPECT_FALSE(this->wifi_.get_scan_result().empty());
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->loop_();
+
+  ASSERT_TRUE(this->wifi_.is_connected());
+  EXPECT_TRUE(this->wifi_.get_scan_result().empty());
+  // clear() alone would keep the heap block
+  EXPECT_EQ(this->wifi_.get_scan_result().capacity(), 0U);
+}
+
+TEST_F(WiFiStateCallbacksTest, KeptScanResultsStayAfterConnect) {
+  this->wifi_.set_keep_scan_results(true);
+  this->start_joining_();
+  EXPECT_EQ(host_hooks.scan_filter, "");
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->loop_();
+
+  ASSERT_TRUE(this->wifi_.is_connected());
+  EXPECT_EQ(this->wifi_.get_scan_result().size(), 1U);
+}
+
+TEST_F(WiFiStateCallbacksTest, RefusedScanAndPendingRetryDoNotSendResults) {
+  this->wifi_.add_sta(make_ap("home"));
+  host_hooks.scan_results = {make_result("home", BSSID_A)};
+  host_hooks.scan_start_ok = false;
+  this->wifi_.start_scanning();
+  EXPECT_EQ(this->callback_.got.scans, 0);
+  EXPECT_EQ(this->listener_.got.scans, 0);
+
+  host_hooks.scan_start_ok = true;
+  host_hooks.scan_finishes = false;
+  this->wifi_.check_scanning_finished(millis() + 500);
+  ASSERT_EQ(host_hooks.scans, 2);
+  EXPECT_EQ(this->callback_.got.scans, 0);
+  EXPECT_EQ(this->listener_.got.scans, 0);
 }
 
 TEST_F(WiFiStateCallbacksTest, AppliedPowerSaveSendsTheMode) {

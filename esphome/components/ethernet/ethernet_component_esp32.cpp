@@ -1045,6 +1045,9 @@ void EthernetComponent::start_connect_() {
     ESPHL_ERROR_CHECK(err, "DHCPC stop error");
   }
 
+  // A lease from before this restart left connected_ set. Cleared before set_ip_info(), which posts
+  // the got-IP event for a static address
+  this->connected_ = false;
   err = esp_netif_set_ip_info(this->eth_netif_, &info);
   ESPHL_ERROR_CHECK(err, "DHCPC set IP info error");
 

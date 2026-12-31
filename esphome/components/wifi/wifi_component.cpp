@@ -429,6 +429,11 @@ static constexpr uint32_t WIFI_COOLDOWN_WITH_AP_ACTIVE_MS = 30000;
 /// Normal scans complete via callback; this only triggers if something goes wrong.
 static constexpr uint32_t WIFI_SCAN_TIMEOUT_MS = 31000;
 
+/// How often a scan the driver refused to start is asked for again, within WIFI_SCAN_TIMEOUT_MS.
+/// A driver refuses a scan while it is joining a network (ESP-Hosted co-processors before 2.12.0 join one by
+/// themselves after every boot).
+static constexpr uint32_t WIFI_SCAN_RETRY_INTERVAL_MS = 500;
+
 /// Timeout for WiFi connection attempts
 /// This is a fallback in case we don't receive connection success/failure callbacks.
 /// Some platforms (especially LibreTiny/Beken) can take 30-60 seconds to connect,
@@ -496,11 +501,16 @@ bool WiFiComponent::ssid_was_seen_in_scan_(const CompactString &ssid) const {
 }
 
 bool WiFiComponent::needs_full_scan_results_() const {
-  // Components that require full scan results (for example, scan result listeners)
-  // are expected to call request_wifi_scan_results(), which sets keep_scan_results_.
-  if (this->keep_scan_results_) {
+  // Set by code generation, as the first scan starts before any listener registers
+  if (this->full_scan_results_ || this->keep_scan_results_) {
     return true;
   }
+
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  if (this->network_list_scan_) {
+    return true;
+  }
+#endif
 
 #ifdef USE_CAPTIVE_PORTAL
   // Captive portal needs full results when active (showing network list to user)
@@ -524,6 +534,31 @@ bool WiFiComponent::needs_full_scan_results_() const {
 #endif
 
   return false;
+}
+
+const char *WiFiComponent::scan_driver_filter_() const {
+  // Filtering keeps the WiFi library from holding a record of every AP in range during the scan
+  // The driver takes one SSID: that of the current network while roaming, else that of the only network
+  const WiFiAP *network = nullptr;
+  if (this->is_roaming_scan_active()) {
+    network = this->get_selected_sta_();
+  } else if (this->sta_.size() == 1) {
+    network = &this->sta_[0];
+  }
+  if (network == nullptr || this->needs_full_scan_results_())
+    return nullptr;
+#if defined(USE_WIFI_AP) && (defined(USE_CAPTIVE_PORTAL) || defined(USE_HOST))  // host: unit tests
+  // The portal is about to open on the fallback AP and can then list the networks of this scan
+  if (this->has_ap() && !this->ap_setup_ && !this->connected_ && this->ap_timeout_ != 0 &&
+      fallback_ap_due_during_scan(this->ap_timeout_, App.get_loop_component_start_time() - this->last_connected_)) {
+    return nullptr;
+  }
+#endif
+  const CompactString &ssid = network->ssid_;
+  // The ESP8266 SDK copies the SSID into 32 bytes without checking its length
+  if (ssid.empty() || ssid.size() >= SSID_BUFFER_SIZE)
+    return nullptr;
+  return ssid.c_str();
 }
 
 const WiFiAP *WiFiComponent::find_configured_network_(const char *ssid, const uint8_t *bssid) const {
@@ -725,6 +760,18 @@ void WiFiComponent::setup() {
       global_preferences->make_preference<wifi::SavedWifiLeaseSettings>(hash + 2, lease_cache_in_flash);
 #endif
 
+  // Once, so that wifi.enable does not replace networks that were set since
+  SavedWifiSettings save{};
+  // Older versions could save an empty name after a failed wifi.configure
+  if (this->pref_.load(&save) && save.ssid[0] != '\0') {
+    ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
+
+    WiFiAP sta{};
+    sta.set_ssid(save.ssid);
+    sta.set_password(save.password);
+    this->set_sta(sta);
+  }
+
   if (this->enable_on_boot_) {
 #ifdef USE_ESP32
     this->wifi_lazy_init_();
@@ -755,17 +802,7 @@ void WiFiComponent::start() {
   // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
   this->set_last_connected_(App.get_loop_component_start_time());
 
-  SavedWifiSettings save{};
-  if (this->pref_.load(&save)) {
-    ESP_LOGD(TAG, "Loaded settings: %s", save.ssid);
-
-    WiFiAP sta{};
-    sta.set_ssid(save.ssid);
-    sta.set_password(save.password);
-    this->set_sta(sta);
-  }
 #ifdef USE_WIFI_LEASE_CACHE
-  // After the saved credentials: set_sta() clears the cache, and the lease belongs to that same network
   this->load_lease_settings_();
 #endif
 
@@ -858,7 +895,7 @@ void WiFiComponent::loop() {
     this->update_connected_state_();
   }
 
-#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER)
+#if defined(USE_WIFI_AP_START_TRIGGER) || defined(USE_WIFI_AP_STOP_TRIGGER) || defined(USE_WIFI_AP_START_LISTENERS)
   // ap_setup_ is set only once the AP is fully up; firing from loop() keeps actions from
   // re-entering setup_ap_config_()
   if (const bool ap_up = this->ap_setup_; ap_up != this->handled_ap_state_) {
@@ -867,28 +904,34 @@ void WiFiComponent::loop() {
     if (ap_up && this->on_ap_start_ != nullptr)
       this->on_ap_start_();
 #endif
+#ifdef USE_WIFI_AP_START_LISTENERS
+    if (ap_up)
+      this->ap_start_callbacks_.call();
+#endif
 #ifdef USE_WIFI_AP_STOP_TRIGGER
     if (!ap_up && this->on_ap_stop_ != nullptr)
       this->on_ap_stop_();
 #endif
   }
-#endif  // USE_WIFI_AP_START_TRIGGER || USE_WIFI_AP_STOP_TRIGGER
+#endif  // USE_WIFI_AP_START_TRIGGER || USE_WIFI_AP_STOP_TRIGGER || USE_WIFI_AP_START_LISTENERS
 
   if (this->has_sta()) {
 #if defined(USE_WIFI_CONNECT_TRIGGER) || defined(USE_WIFI_DISCONNECT_TRIGGER)
-    if (this->is_connected() != this->handled_connected_state_) {
+    const bool connected = this->is_connected();
+    if (connected != this->handled_connected_state_) {
+      // Before the triggers, so a change that one of them makes is seen in the next loop
+      this->handled_connected_state_ = connected;
 #ifdef USE_WIFI_DISCONNECT_TRIGGER
       // Safe mode skips the setters, so the slots can be null
-      if (this->handled_connected_state_ && this->on_disconnect_ != nullptr) {
+      if (!connected && this->on_disconnect_ != nullptr) {
         this->on_disconnect_();
       }
 #endif
 #ifdef USE_WIFI_CONNECT_TRIGGER
-      if (!this->handled_connected_state_ && this->on_connect_ != nullptr) {
+      if (connected && this->on_connect_ != nullptr) {
         this->on_connect_();
       }
 #endif
-      this->handled_connected_state_ = this->is_connected();
     }
 #endif  // USE_WIFI_CONNECT_TRIGGER || USE_WIFI_DISCONNECT_TRIGGER
 
@@ -907,9 +950,12 @@ void WiFiComponent::loop() {
           this->retry_connect();
           break;
         }
-        // Use longer cooldown when a portal/improv is active to avoid disrupting a user on the AP
-        bool portal_active = this->is_provisioning_active_();
-        uint32_t cooldown_duration = portal_active ? WIFI_COOLDOWN_WITH_AP_ACTIVE_MS : WIFI_COOLDOWN_DURATION_MS;
+        // Use longer cooldown when a portal/improv is active to avoid disrupting a user on the AP,
+        // except before the scan that a portal without a list of networks waits for
+        bool portal_scan_next = this->portal_needs_scan_ && this->retry_phase_ == WiFiRetryPhase::RESTARTING_ADAPTER &&
+                                this->determine_next_phase_() == WiFiRetryPhase::SCAN_CONNECTING;
+        bool long_cooldown = !portal_scan_next && this->is_provisioning_active_();
+        uint32_t cooldown_duration = long_cooldown ? WIFI_COOLDOWN_WITH_AP_ACTIVE_MS : WIFI_COOLDOWN_DURATION_MS;
         if (now - this->action_started_ > cooldown_duration) {
           // After cooldown we either restarted the adapter because of
           // a failure, or something tried to connect over and over
@@ -921,7 +967,7 @@ void WiFiComponent::loop() {
       }
       case WIFI_COMPONENT_STATE_STA_SCANNING: {
         this->status_set_warning(LOG_STR("scanning for networks"));
-        this->check_scanning_finished();
+        this->check_scanning_finished(now);
         break;
       }
       case WIFI_COMPONENT_STATE_STA_CONNECTING: {
@@ -1267,6 +1313,23 @@ void WiFiComponent::set_sta(const WiFiAP &ap) {
   this->clear_lease_settings_();
 #endif
 }
+RAMUniquePtr<WiFiComponent::NetworkList> WiFiComponent::begin_configure() {
+  RAMUniquePtr<NetworkList> old_networks;
+  if (!this->configuring_)
+    old_networks = RAMAllocator<NetworkList>().make_unique(this->sta_);
+  if (old_networks == nullptr) {
+    ESP_LOGW(TAG, "wifi.configure not started: %s",
+             this->configuring_ ? LOG_STR_LITERAL("another one is running") : LOG_STR_LITERAL("out of memory"));
+  } else {
+    this->configuring_ = true;
+  }
+  return old_networks;
+}
+void WiFiComponent::set_networks(const NetworkList &networks) {
+  this->set_sta({});  // Resets what belonged to the old networks
+  this->sta_ = networks;
+  this->selected_sta_index_ = -1;
+}
 
 WiFiAP WiFiComponent::build_params_for_current_phase_() {
   const WiFiAP *config = this->get_selected_sta_();
@@ -1316,13 +1379,17 @@ WiFiAP WiFiComponent::get_sta() const {
 void WiFiComponent::save_wifi_sta(const std::string &ssid, const std::string &password) {
   this->save_wifi_sta(ssid.c_str(), password.c_str());
 }
-void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
+void WiFiComponent::store_wifi_sta(const char *ssid, const char *password) {
   SavedWifiSettings save{};  // zero-initialized - all bytes set to \0, guaranteeing null termination
   strncpy(save.ssid, ssid, sizeof(save.ssid) - 1);              // max 32 chars, byte 32 remains \0
   strncpy(save.password, password, sizeof(save.password) - 1);  // max 64 chars, byte 64 remains \0
   // ensure it's written immediately
-  if (this->pref_.save(&save))
-    this->pref_.sync();
+  if (!this->pref_.save(&save) || !this->pref_.sync()) {
+    ESP_LOGW(TAG, "Saving the network failed");
+  }
+}
+void WiFiComponent::save_wifi_sta(const char *ssid, const char *password) {
+  this->store_wifi_sta(ssid, password);
 
   WiFiAP sta{};
   sta.set_ssid(ssid);
@@ -1567,6 +1634,7 @@ void WiFiComponent::disable() {
 
   ESP_LOGD(TAG, "Disabling");
   this->state_ = WIFI_COMPONENT_STATE_DISABLED;
+  this->clear_roaming_state_();  // the end of a running scan is no longer handled
 #ifdef USE_WIFI_LEASE_CACHE
   this->cancel_timeout(LEASE_RENEW_TIMEOUT_ID);
 #endif
@@ -1579,6 +1647,8 @@ void WiFiComponent::disable() {
   this->forget_ap_();
 #endif
   this->wifi_mode_(false, false);
+  // The connection ends now; the driver's disconnect event can come later
+  this->connected_ = false;
 #ifdef USE_WIFI_AP_PERSISTENT
   this->ap_changed_ = 0;  // at once, not after ap_timeout
 #endif
@@ -1587,7 +1657,17 @@ void WiFiComponent::disable() {
 void WiFiComponent::start_scanning() {
   this->action_started_ = millis();
   ESP_LOGD(TAG, "Starting scan");
-  this->wifi_scan_start_(this->passive_scan_);
+  // A connect scan replaces a roaming scan, which only looks for the current network
+  if (this->is_roaming_scan_active())
+    this->roaming_state_ = RoamingState::IDLE;
+  // The retry logic would take the networks missing from its results for hidden ones
+  if (this->is_scan_driver_filtered_() && this->sta_.size() > 1)
+    this->release_scan_results_();
+  this->scan_retry_slot_ = 1;
+  if (this->wifi_scan_start_(this->passive_scan_)) {
+    this->scan_retry_slot_ = 0;
+    this->portal_needs_scan_ = false;
+  }
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
 }
 
@@ -1602,7 +1682,7 @@ void WiFiComponent::start_scanning() {
 /// WHY PRIORITY MUST BE CHECKED FIRST:
 /// The priority field tracks connection failure history via priority degradation:
 /// - Initial priority: 0.0 (from config or default)
-/// - Each connection failure: priority -= 1.0 (becomes -1.0, -2.0, -3.0, etc.)
+/// - Each connection failure: priority goes down (becomes -1.0, -2.0, -3.0, etc.)
 /// - Failed BSSIDs sorted lower → naturally try different BSSID on next scan
 ///
 /// This enables automatic BSSID cycling for various real-world failure scenarios:
@@ -1727,11 +1807,26 @@ __attribute__((noinline)) static void log_scan_result(const WiFiScanResult &res)
 #endif
 }
 
-void WiFiComponent::check_scanning_finished() {
+void WiFiComponent::check_scanning_finished(uint32_t now) {
   if (!this->scan_done_) {
-    if (millis() - this->action_started_ > WIFI_SCAN_TIMEOUT_MS) {
+    // Signed: a trigger earlier in this loop pass can start the scan after now
+    const int32_t elapsed = static_cast<int32_t>(now - this->action_started_);
+    if (elapsed > static_cast<int32_t>(WIFI_SCAN_TIMEOUT_MS)) {
       ESP_LOGE(TAG, "Scan timeout");
+      // It brought nothing for the portal to list either
+      this->portal_needs_scan_ = this->is_captive_portal_active_();
       this->retry_connect();
+    } else if (this->scan_retry_slot_ != 0 &&
+               elapsed >= static_cast<int32_t>(this->scan_retry_slot_ * WIFI_SCAN_RETRY_INTERVAL_MS) &&
+               !this->ota_hold_()) {
+      // The next ask is at the next whole interval, never in a burst after a pause such as an OTA upload
+      this->scan_retry_slot_ = elapsed / WIFI_SCAN_RETRY_INTERVAL_MS + 1;
+      if (this->wifi_scan_start_(this->passive_scan_)) {
+        ESP_LOGD(TAG, "Scan started, refused for %" PRId32 " ms", elapsed);
+        this->scan_retry_slot_ = 0;
+        this->portal_needs_scan_ = false;
+        this->action_started_ = now;  // the scan gets its whole timeout
+      }
     }
     return;
   }
@@ -1739,8 +1834,14 @@ void WiFiComponent::check_scanning_finished() {
   if (this->ota_hold_())
     return;
   this->scan_done_ = false;
-  // A driver filtered scan saw one SSID; a portal that started during it still needs a full scan
-  this->has_completed_scan_after_captive_portal_start_ = !this->is_scan_driver_filtered_();
+  if ((this->portal_needs_scan_ && this->scan_result_.empty()) ||
+      (this->is_scan_driver_filtered_() && (this->sta_.size() > 1 || this->needs_full_scan_results_()))) {
+    // Left over from a roaming scan, cut off by the AP, or the portal or provisioning started meanwhile: the other
+    // networks are missing
+    this->start_scanning();
+    return;
+  }
+  this->portal_needs_scan_ = false;
   this->retry_hidden_mode_ = RetryHiddenMode::SCAN_BASED;
 
   if (this->scan_result_.empty()) {
@@ -2126,7 +2227,7 @@ WiFiRetryPhase WiFiComponent::determine_next_phase_() {
       // If captive portal is active, only skip scanning if we've done a scan after it started.
       // If only DPP or improv is active (no captive portal), skip scanning since neither needs results.
       if (this->is_captive_portal_active_()) {
-        if (this->has_completed_scan_after_captive_portal_start_) {
+        if (!this->portal_needs_scan_) {
           return WiFiRetryPhase::RETRY_HIDDEN;
         }
         // Need to scan for captive portal
@@ -2259,36 +2360,13 @@ void WiFiComponent::clear_all_bssid_priorities_() {
   }
 }
 
-/// Clear BSSID priority tracking if all priorities are at minimum (saves memory)
-/// At minimum priority, all BSSIDs are equally bad, so priority tracking is useless
-/// Called after failed connection attempts
-void WiFiComponent::clear_priorities_if_all_min_() {
-  if (this->sta_priorities_.empty()) {
-    return;
-  }
-
-  int8_t first_priority = this->sta_priorities_[0].priority;
-
-  // Only clear if all priorities have been decremented to the minimum value
-  // At this point, all BSSIDs have been equally penalized and priority info is useless
-  if (first_priority != std::numeric_limits<int8_t>::min()) {
-    return;
-  }
-
-  for (const auto &pri : this->sta_priorities_) {
-    if (pri.priority != first_priority) {
-      return;  // Not all same, nothing to do
-    }
-  }
-
-  // All priorities are at minimum - clear the vector to save memory and reset
-  ESP_LOGD(TAG, "Clearing BSSID priorities (all at minimum)");
-  this->clear_all_bssid_priorities_();
-}
-
 /// Log failed connection attempt and decrease BSSID priority to avoid repeated failures
 /// This function identifies which BSSID was attempted (from scan results or config),
-/// decreases its priority by 1.0 to discourage future attempts, and logs the change.
+/// decreases its priority to discourage future attempts, and logs the change. The priority
+/// drops by 1. An access point that a scan found and that already failed since the last
+/// connection drops below the lowest stored priority instead. A failure at the minimum
+/// priority (-128) of an access point a scan picked clears all stored priorities, so the
+/// configured ones apply again; outside a scan it stays at the minimum.
 ///
 /// The priority degradation system ensures that failed BSSIDs are automatically sorted
 /// lower in subsequent scans, naturally cycling through different APs without explicit
@@ -2305,52 +2383,61 @@ void WiFiComponent::clear_priorities_if_all_min_() {
 /// Single failures don't necessarily mean the AP is bad - two genuine failures provide
 /// higher confidence before degrading priority and skipping the BSSID in future scans.
 void WiFiComponent::log_and_adjust_priority_for_failed_connect_() {
-  // Determine which BSSID we tried to connect to
-  optional<bssid_t> failed_bssid;
-
-  if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && !this->scan_result_.empty()) {
-    // Scan-based phase: always use best result (index 0)
-    failed_bssid = this->scan_result_[0].get_bssid();
-  } else if (const WiFiAP *config = this->get_selected_sta_(); config && config->has_bssid()) {
-    // Config has specific BSSID (fast_connect or user-specified)
-    failed_bssid = config->get_bssid();
-  }
-
-  if (!failed_bssid.has_value()) {
-    return;  // No BSSID to penalize
-  }
-
-  // Get SSID for logging (use pointer to avoid copy)
-  const char *ssid = nullptr;
-  if (this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING && !this->scan_result_.empty()) {
+  // Determine which BSSID we tried to connect to:
+  // the best scan result (index 0) while scanning, otherwise the config's BSSID (fast_connect or user-specified)
+  const WiFiAP *config = this->get_selected_sta_();
+  const bool scanning = this->retry_phase_ == WiFiRetryPhase::SCAN_CONNECTING;
+  const bssid_t *failed_bssid = nullptr;
+  const char *ssid = "";
+  if (scanning && !this->scan_result_.empty()) {
+    failed_bssid = &this->scan_result_[0].get_bssid();
     ssid = this->scan_result_[0].ssid_.c_str();
-  } else if (const WiFiAP *config = this->get_selected_sta_()) {
+  } else if (config != nullptr) {
+    if (config->has_bssid())
+      failed_bssid = &config->get_bssid();
     ssid = config->ssid_.c_str();
   }
 
-  // Only decrease priority on the last attempt for this phase
-  // This prevents false positives from transient WiFi stack issues
-  uint8_t max_retries = get_max_retries_for_phase(this->retry_phase_);
-  bool is_last_attempt = (this->num_retried_ + 1 >= max_retries);
+  if (failed_bssid == nullptr) {
+    return;  // No BSSID to penalize
+  }
 
-  // Decrease priority only on last attempt to avoid false positives from transient failures
-  int8_t old_priority = this->get_sta_priority(failed_bssid.value());
+  // Decrease priority only on the last attempt for this phase, to avoid false positives from transient
+  // WiFi stack issues
+  const bool is_last_attempt = this->num_retried_ + 1 >= get_max_retries_for_phase(this->retry_phase_);
+
+  const int8_t configured_priority = config ? config->get_priority() : 0;
+  // A successful connection clears the list, so start from the configured priority again
+  int8_t old_priority = configured_priority;
+  int8_t floor = std::numeric_limits<int8_t>::max();
+  for (const auto &pri : this->sta_priorities_) {
+    if (pri.bssid == *failed_bssid)
+      old_priority = pri.priority;
+    floor = std::min(floor, pri.priority);
+  }
   int8_t new_priority = old_priority;
 
   if (is_last_attempt) {
-    // Decrease priority, but clamp to int8_t::min to prevent overflow
-    new_priority =
-        (old_priority > std::numeric_limits<int8_t>::min()) ? (old_priority - 1) : std::numeric_limits<int8_t>::min();
-    this->set_sta_priority(failed_bssid.value(), new_priority);
+    if (old_priority == std::numeric_limits<int8_t>::min() && scanning) {
+      // The scan picked it, so every access point it found is at the minimum too and this one would win every tie on
+      // signal strength: start again from the configured priorities. Outside a scan it stays at the minimum, since
+      // a network that is out of range says nothing about the others.
+      ESP_LOGD(TAG, "Clearing BSSID priorities (at minimum)");
+      this->clear_all_bssid_priorities_();
+      new_priority = configured_priority;
+    } else {
+      // Seen in the scan and already failed since the last connection: drop below every other access point, so one
+      // that keeps refusing does not hold off the others for one round per point of its priority
+      if (!scanning || old_priority >= configured_priority)
+        floor = old_priority;
+      new_priority = std::max<int>(floor - 1, std::numeric_limits<int8_t>::min());
+      this->set_sta_priority(*failed_bssid, new_priority);
+    }
   }
   char bssid_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-  format_mac_addr_upper(failed_bssid.value().data(), bssid_s);
-  ESP_LOGD(TAG, "Failed " LOG_SECRET("'%s'") " " LOG_SECRET("(%s)") ", priority %d → %d", ssid != nullptr ? ssid : "",
-           bssid_s, old_priority, new_priority);
-
-  // After adjusting priority, check if all priorities are now at minimum
-  // If so, clear the vector to save memory and reset for fresh start
-  this->clear_priorities_if_all_min_();
+  format_mac_addr_upper(failed_bssid->data(), bssid_s);
+  ESP_LOGD(TAG, "Failed " LOG_SECRET("'%s'") " " LOG_SECRET("(%s)") ", priority %d → %d", ssid, bssid_s, old_priority,
+           new_priority);
 }
 
 /// Handle target advancement or retry counter increment when staying in the same phase
@@ -2520,26 +2607,26 @@ bool WiFiComponent::is_captive_portal_active_() {
 
 bool WiFiComponent::is_ap_portal_active_() {
 #ifdef USE_WEBSERVER_CAPTIVE
-  if (web_server::global_web_server->is_captive())
+  if (web_server::global_web_server != nullptr && web_server::global_web_server->is_captive())
     return true;
 #endif
   return this->is_captive_portal_active_();
 }
 
-// global_web_server needs no null check: codegen always instantiates WebServer when
-// USE_WEBSERVER_CAPTIVE is defined, and the constructor assigns the global.
+// global_web_server is null in safe mode: setup() returns before WebServer is created.
 void WiFiComponent::start_ap_portal_() {
   // Only behind an AP that came up; a fallback AP (networks and an ap_timeout) is retried by loop()
   if (!this->ap_setup_)
     return;
+  // A scan that already runs can be filtered, or cut off by the start of the AP
+  this->portal_needs_scan_ = true;
 #ifdef USE_CAPTIVE_PORTAL
-  // Force one full scan now that the portal lists networks (earlier scans were filtered)
-  this->has_completed_scan_after_captive_portal_start_ = false;
   if (captive_portal::global_captive_portal != nullptr)
     captive_portal::global_captive_portal->start();
 #endif
 #ifdef USE_WEBSERVER_CAPTIVE
-  web_server::global_web_server->start_captive();
+  if (web_server::global_web_server != nullptr)
+    web_server::global_web_server->start_captive();
 #endif
 #ifdef USE_WIFI_AP_WISP_PORTAL
   this->apply_ap_dns_();  // point the clients at the portal; a failed refresh takes the AP down for loop() to retry
@@ -2564,7 +2651,8 @@ void WiFiComponent::end_ap_portal_() {
     captive_portal::global_captive_portal->end();
 #endif
 #ifdef USE_WEBSERVER_CAPTIVE
-  web_server::global_web_server->end_captive();
+  if (web_server::global_web_server != nullptr)
+    web_server::global_web_server->end_captive();
 #endif
 #ifdef USE_WIFI_AP_WISP_PORTAL
   if (this->ap_setup_ && this->ap_offers_own_dns_)
@@ -2841,6 +2929,26 @@ void WiFiComponent::force_roam_check() {
   this->check_roaming_(millis());
 }
 
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+bool WiFiComponent::start_network_list_scan() {
+  if (this->network_list_scan_)
+    return true;
+  if (this->state_ != WIFI_COMPONENT_STATE_STA_CONNECTED || this->roaming_state_ != RoamingState::IDLE ||
+      this->ota_hold_())
+    return false;
+  this->network_list_scan_ = true;  // read when the driver starts the scan
+  this->network_list_scan_ = this->start_connected_scan_();
+  return this->network_list_scan_;
+}
+
+void WiFiComponent::end_network_list_scan() {
+  this->network_list_scan_ = false;
+  // After a lost connection the results belong to the reconnect
+  if (this->is_connected())
+    this->release_scan_results_();
+}
+#endif
+
 void WiFiComponent::check_roaming_(uint32_t now) {
   // Guard: not for hidden networks (may not appear in scan) or a network pinned to one BSSID
   const WiFiAP *selected = this->get_selected_sta_();
@@ -2861,12 +2969,17 @@ void WiFiComponent::check_roaming_(uint32_t now) {
   }
 
   ESP_LOGD(TAG, "Roam scan (%d dBm, attempt %u/%u)", rssi, this->roaming_attempts_, ROAMING_MAX_ATTEMPTS);
+  this->start_connected_scan_();
+}
+
+bool WiFiComponent::start_connected_scan_() {
   this->roaming_state_ = RoamingState::SCANNING;
-  if (!this->wifi_scan_start_(this->passive_scan_)) {
-    // Scan failed to start (e.g. busy) - don't get stuck in SCANNING forever
-    ESP_LOGD(TAG, "Roam scan failed to start");
-    this->roaming_state_ = RoamingState::IDLE;
-  }
+  if (this->wifi_scan_start_(this->passive_scan_))
+    return true;
+  // Scan failed to start (e.g. busy) - don't get stuck in SCANNING forever
+  ESP_LOGD(TAG, "Scan while connected failed to start");
+  this->roaming_state_ = RoamingState::IDLE;
+  return false;
 }
 
 void WiFiComponent::process_roaming_scan_() {
@@ -2876,6 +2989,12 @@ void WiFiComponent::process_roaming_scan_() {
   // Record when scan completed so delayed disconnects (e.g., ESP8266 Beacon Timeout)
   // can be attributed to the scan and avoid resetting the attempts counter
   this->roaming_scan_end_ = millis();
+
+#ifdef USE_WIFI_NETWORK_LIST_SCAN
+  // The requester reads the results and frees them
+  if (this->network_list_scan_)
+    return;
+#endif
 
   // Get current connection info
   int8_t current_rssi = this->wifi_rssi();
@@ -2895,9 +3014,13 @@ void WiFiComponent::process_roaming_scan_() {
   char bssid_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
 
   for (const auto &result : this->scan_result_) {
-    // Must be same SSID, different BSSID
-    if (result.ssid_ != current_ssid || result.get_bssid() == current_bssid)
+    if (result.ssid_ != current_ssid)
       continue;
+    // Either reading of the connected AP can be far too low around a scan on ESP8266; use the stronger one
+    if (result.get_bssid() == current_bssid) {
+      current_rssi = std::max(current_rssi, result.get_rssi());
+      continue;
+    }
 
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
     format_mac_addr_upper(result.get_bssid().data(), bssid_buf);

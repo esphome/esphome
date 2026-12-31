@@ -11,6 +11,16 @@ namespace esphome::modbus::testing {
 // Copies a PDU so a test can compare it after the span is gone.
 inline std::vector<uint8_t> vec(std::span<const uint8_t> pdu) { return {pdu.begin(), pdu.end()}; }
 
+// A complete wire frame: address + PDU + CRC16 (low byte first).
+inline std::vector<uint8_t> rtu_frame(uint8_t address, std::span<const uint8_t> pdu) {
+  std::vector<uint8_t> frame{address};
+  frame.insert(frame.end(), pdu.begin(), pdu.end());
+  const uint16_t crc = crc16(frame.data(), frame.size());
+  frame.push_back(crc & 0xFF);
+  frame.push_back(crc >> 8);
+  return frame;
+}
+
 // A UART that discards all writes, for tests that never inspect the wire.
 class NullUART : public uart::UARTComponent {
  public:
@@ -62,15 +72,11 @@ class InjectableUART : public RecordingUART {
   }
   size_t available() override { return this->rx_.size(); }
 
-  // Queues a complete wire frame: address + PDU + CRC16 (low byte first).
-  void inject_frame(uint8_t address, std::span<const uint8_t> pdu) {
-    size_t start = this->rx_.size();
-    this->rx_.push_back(address);
-    this->rx_.insert(this->rx_.end(), pdu.begin(), pdu.end());
-    uint16_t crc = crc16(this->rx_.data() + start, this->rx_.size() - start);
-    this->rx_.push_back(crc & 0xFF);
-    this->rx_.push_back(crc >> 8);
-  }
+  // Queues a complete wire frame.
+  void inject_frame(uint8_t address, std::span<const uint8_t> pdu) { this->inject_bytes(rtu_frame(address, pdu)); }
+
+  // Queues raw bytes as they arrive on the wire, such as a stray byte behind a frame.
+  void inject_bytes(std::span<const uint8_t> bytes) { this->rx_.insert(this->rx_.end(), bytes.begin(), bytes.end()); }
 
  private:
   std::vector<uint8_t> rx_;
