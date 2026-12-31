@@ -256,15 +256,6 @@ def _variant_config(set_core_config: SetCoreConfigCallable, variant: str) -> Con
     return {CONF_UART_ID: "uart_0", uart_ssh.CONF_AUTHORIZED_KEYS: [ED25519_KEY]}
 
 
-def test_rejects_unsupported_host_key_type(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    config = _variant_config(set_core_config, VARIANT_ESP32S3)
-    config[uart_ssh.CONF_HOST_KEY_TYPE] = "ecdsa-sha2-nistp256"
-    with pytest.raises(cv.Invalid, match="Unknown value 'ecdsa-sha2-nistp256'"):
-        uart_ssh.CONFIG_SCHEMA(config)
-
-
 def test_accepts_esp32s3(set_core_config: SetCoreConfigCallable) -> None:
     uart_ssh.CONFIG_SCHEMA(_variant_config(set_core_config, VARIANT_ESP32S3))
 

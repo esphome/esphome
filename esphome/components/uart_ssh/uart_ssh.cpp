@@ -14,6 +14,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
+#include "esphome/core/string_ref.h"
 
 // Read the library headers with the settings the libraries are built with.
 #ifndef WOLFSSL_USER_SETTINGS
@@ -44,6 +45,7 @@
 #include <cinttypes>
 #include <cstddef>
 #include <cstring>
+#include <ranges>
 #include <string>
 
 namespace esphome::uart_ssh {
@@ -56,30 +58,29 @@ namespace {
 struct HostKeySpec {
   const char *name;
   // The public key blob (RFC 5656, RFC 8709) up to the key itself: its strings and the key's length.
-  const char *blob_prefix;
-  uint8_t blob_prefix_len;
+  StringRef blob_prefix;
+  int curve_id;  // ECDSA only.
   uint8_t public_size;
   uint8_t private_size;
-  int curve_id;     // ECDSA only.
   uint8_t der_max;  // Room for the key in flash. Changing it loses the stored keys.
 };
 
-#define HOST_KEY_BLOB_PREFIX(prefix) prefix, sizeof(prefix) - 1
 // In HostKeyType order. In DER, with their public keys, a P-384 key is 167 bytes and a P-521 key 223.
 constexpr HostKeySpec HOST_KEY_SPECS[] = {
-    {"ssh-ed25519", HOST_KEY_BLOB_PREFIX("\0\0\0\013ssh-ed25519\0\0\0\040"), ED25519_PUB_KEY_SIZE, ED25519_KEY_SIZE, 0,
+    {"ssh-ed25519", StringRef::from_lit("\0\0\0\013ssh-ed25519\0\0\0\040"), 0, ED25519_PUB_KEY_SIZE, ED25519_KEY_SIZE,
      176},
-    {"ecdsa-sha2-nistp384", HOST_KEY_BLOB_PREFIX("\0\0\0\023ecdsa-sha2-nistp384\0\0\0\010nistp384\0\0\0\141"),
-     1 + 2 * 48, 48, ECC_SECP384R1, 176},
-    {"ecdsa-sha2-nistp521", HOST_KEY_BLOB_PREFIX("\0\0\0\023ecdsa-sha2-nistp521\0\0\0\010nistp521\0\0\0\205"),
-     1 + 2 * 66, 66, ECC_SECP521R1, 232},
+    {"ecdsa-sha2-nistp384", StringRef::from_lit("\0\0\0\023ecdsa-sha2-nistp384\0\0\0\010nistp384\0\0\0\141"),
+     ECC_SECP384R1, 1 + 2 * 48, 48, 176},
+    {"ecdsa-sha2-nistp521", StringRef::from_lit("\0\0\0\023ecdsa-sha2-nistp521\0\0\0\010nistp521\0\0\0\205"),
+     ECC_SECP521R1, 1 + 2 * 66, 66, 232},
 };
-#undef HOST_KEY_BLOB_PREFIX
-constexpr size_t HOST_KEY_DER_MAX = 232;
-constexpr size_t HOST_KEY_BLOB_MAX = 39 + 1 + 2 * 66;  // P-521's prefix and point.
-static_assert(std::ranges::all_of(HOST_KEY_SPECS, [](const HostKeySpec &spec) {
-  return spec.der_max <= HOST_KEY_DER_MAX && spec.blob_prefix_len + spec.public_size <= HOST_KEY_BLOB_MAX;
-}));
+constexpr size_t HOST_KEY_DER_MAX = std::ranges::max(HOST_KEY_SPECS, {}, &HostKeySpec::der_max).der_max;
+constexpr size_t HOST_KEY_BLOB_MAX =
+    std::ranges::max(HOST_KEY_SPECS | std::views::transform([](const HostKeySpec &spec) {
+                       return spec.blob_prefix.size() + spec.public_size;
+                     }));
+
+const HostKeySpec &host_key_spec(HostKeyType type) { return HOST_KEY_SPECS[static_cast<uint8_t>(type)]; }
 
 struct HostKeyRecord {
   uint8_t der_len;
@@ -164,10 +165,10 @@ bool load_host_key(const HostKeySpec &spec, uint32_t hash, HostKeyRecord &record
       ESP_LOGE(TAG, "Could not store the host key");
     }
   }
-  std::memcpy(blob, spec.blob_prefix, spec.blob_prefix_len);
+  std::memcpy(blob, spec.blob_prefix.data(), spec.blob_prefix.size());
   word32 public_len = spec.public_size;
-  if (key.export_public(blob + spec.blob_prefix_len, &public_len) == 0 && public_len == spec.public_size) {
-    blob_len = spec.blob_prefix_len + public_len;
+  if (key.export_public(blob + spec.blob_prefix.size(), &public_len) == 0 && public_len == spec.public_size) {
+    blob_len = spec.blob_prefix.size() + public_len;
   }
   return true;
 }
@@ -272,7 +273,7 @@ void UartSsh::fail_setup_() {
 }
 
 bool UartSsh::init_host_key_() {
-  const HostKeySpec &spec = HOST_KEY_SPECS[static_cast<uint8_t>(this->host_key_type_)];
+  const HostKeySpec &spec = host_key_spec(this->host_key_type_);
   HostKeyRecord record{};
   uint8_t blob[HOST_KEY_BLOB_MAX];
   size_t blob_len = 0;
@@ -313,7 +314,7 @@ void UartSsh::dump_config() {
                 "UART SSH:\n"
                 "  Port: %u\n"
                 "  Host key type: %s",
-                this->link_.port(), HOST_KEY_SPECS[static_cast<uint8_t>(this->host_key_type_)].name);
+                this->link_.port(), host_key_spec(this->host_key_type_).name);
   this->listener_.dump_config();
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "Connected", this->connected_binary_sensor_);

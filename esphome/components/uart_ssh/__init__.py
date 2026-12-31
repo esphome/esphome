@@ -51,6 +51,10 @@ HOST_KEY_TYPES = {
 }
 
 
+def _is_ecdsa(key_type: str) -> bool:
+    return KEY_TYPES[key_type] is not None
+
+
 @dataclass
 class UartSshData:
     # The library setup covers the keys of every entry, so it runs once.
@@ -196,7 +200,7 @@ def crypto_build_flags(key_types: set[str]) -> list[str]:
         "-DNO_MD5",
         "-DNO_SHA",
     ]
-    if any(key_type.startswith("ecdsa-") for key_type in key_types):
+    if any(map(_is_ecdsa, key_types)):
         flags.append("-DNO_ECC256")
     else:
         # wolfCrypt does not build without a curve, so P-256 stays; nothing refers to it and the linker drops it.
@@ -227,7 +231,7 @@ def _add_wolfssh() -> None:
     host_key_types = {conf[CONF_HOST_KEY_TYPE] for conf in CORE.config[DOMAIN]}
     if "ssh-ed25519" in host_key_types:
         cg.add_define("USE_UART_SSH_HOST_KEY_ED25519")
-    if host_key_types - {"ssh-ed25519"}:
+    if any(map(_is_ecdsa, host_key_types)):
         cg.add_define("USE_UART_SSH_HOST_KEY_ECDSA")
     key_types = host_key_types | {
         line.split(None, 1)[0]
