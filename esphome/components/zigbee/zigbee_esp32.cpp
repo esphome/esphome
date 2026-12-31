@@ -101,6 +101,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
       global_zigbee->cancel_timeout(REJOIN_TIMEOUT_ID);  // the commissioning retries own it from here
       ezb_bdb_comm_status_t status = *((ezb_bdb_comm_status_t *) ezb_app_signal_get_params(app_signal));
       if (status == EZB_BDB_STATUS_SUCCESS) {
+        ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
         ESP_LOGD(TAG, "Device started up in %sfactory-reset mode", ezb_bdb_is_factory_new() ? "" : "non ");
         if (ezb_bdb_is_factory_new()) {
           global_zigbee->factory_new_ = true;
