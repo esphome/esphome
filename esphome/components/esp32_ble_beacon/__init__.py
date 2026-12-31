@@ -4,6 +4,7 @@ from esphome.components.esp32 import request_bluetooth
 from esphome.components.esp32_ble import CONF_BLE_ID
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_TX_POWER, CONF_TYPE, CONF_UUID
+from esphome.core import CORE
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["esp32_ble"]
@@ -19,9 +20,24 @@ CONF_MAX_INTERVAL = "max_interval"
 CONF_MEASURED_POWER = "measured_power"
 
 
+# A controller on another chip sets its own transmit power
+_EXTERNAL_CONTROLLERS = ("esp32_hosted", "ble_hci_uart")
+_TX_POWER = cv.All(cv.decibel, cv.enum(esp32_ble.TX_POWER_LEVELS, int=True))
+
+
 def validate_config(config: ConfigType) -> ConfigType:
     if config[CONF_MIN_INTERVAL] > config.get(CONF_MAX_INTERVAL):
         raise cv.Invalid("min_interval must be <= max_interval")
+    external = next(
+        (c for c in _EXTERNAL_CONTROLLERS if c in CORE.loaded_integrations), None
+    )
+    if external is None:
+        config.setdefault(CONF_TX_POWER, _TX_POWER("3dBm"))
+    elif CONF_TX_POWER in config:
+        raise cv.Invalid(
+            f"This option is not compatible with component {external}",
+            path=[CONF_TX_POWER],
+        )
     return config
 
 
@@ -43,11 +59,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MEASURED_POWER, default=-59): cv.int_range(
                 min=-128, max=0
             ),
-            cv.OnlyWithout(CONF_TX_POWER, "esp32_hosted", default="3dBm"): cv.All(
-                cv.conflicts_with_component("esp32_hosted"),
-                cv.decibel,
-                cv.enum(esp32_ble.TX_POWER_LEVELS, int=True),
-            ),
+            cv.Optional(CONF_TX_POWER): _TX_POWER,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_config,
