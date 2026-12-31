@@ -8,6 +8,7 @@
 #include "ac_adapter.h"
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <utility>
 
 namespace esphome::midea::ac {
@@ -80,6 +81,70 @@ void AirConditioner::on_status_change() {
 /* ### ENTITIES ### */
 /* ################ */
 
+// Values of the select options, in option order
+static constexpr uint8_t SWING_ANGLE_VALUES[] PROGMEM = {0, 1, 25, 50, 75, 100};
+static constexpr uint8_t CASCADE_VALUES[] PROGMEM = {0, 1, 2};
+static constexpr uint8_t FRESH_AIR_VALUES[] PROGMEM = {0, 40, 60, 80, 100};
+static constexpr uint8_t RATE_SELECT_2_VALUES[] PROGMEM = {100, 75, 50};
+static constexpr uint8_t RATE_SELECT_5_VALUES[] PROGMEM = {100, 80, 60, 40, 20, 1};
+static constexpr uint8_t BREEZE_MODE_VALUES[] PROGMEM = {1, 2, 3, 4};
+static constexpr uint8_t BREEZE_AWAY_DIRECTION_VALUES[] PROGMEM = {0, 2, 3};
+
+// A select value table in flash; read the values with value()
+struct ValueTable {
+  const uint8_t *values;
+  uint8_t size;
+  uint8_t value(uint8_t idx) const { return progmem_read_byte(this->values + idx); }
+};
+template<size_t N> static constexpr ValueTable table(const uint8_t (&values)[N]) {
+  return {values, static_cast<uint8_t>(N)};
+}
+
+static MideaProperty select_property(MideaSelect setting) {
+  switch (setting) {
+    case MideaSelect::MIDEA_SELECT_VERTICAL_SWING_ANGLE:
+      return MideaProperty::MIDEA_PROPERTY_SWING_UD_ANGLE;
+    case MideaSelect::MIDEA_SELECT_HORIZONTAL_SWING_ANGLE:
+      return MideaProperty::MIDEA_PROPERTY_SWING_LR_ANGLE;
+    case MideaSelect::MIDEA_SELECT_CASCADE:
+      return MideaProperty::MIDEA_PROPERTY_CASCADE;
+    case MideaSelect::MIDEA_SELECT_FRESH_AIR:
+      return MideaProperty::MIDEA_PROPERTY_FRESH_AIR;
+    case MideaSelect::MIDEA_SELECT_RATE_SELECT:
+      return MideaProperty::MIDEA_PROPERTY_RATE_SELECT;
+    case MideaSelect::MIDEA_SELECT_BREEZE_MODE:
+      return MideaProperty::MIDEA_PROPERTY_BREEZE_CONTROL;
+    case MideaSelect::MIDEA_SELECT_BREEZE_AWAY_DIRECTION:
+      return MideaProperty::MIDEA_PROPERTY_BREEZE_AWAY_DIRECTION;
+    case MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE:  // a status field, not a property
+    case MideaSelect::MIDEA_SELECT_COUNT:
+      break;
+  }
+  return MideaProperty::MIDEA_PROPERTY_COUNT;
+}
+
+static ValueTable select_values(MideaSelect setting, uint8_t rate_select_levels) {
+  switch (setting) {
+    case MideaSelect::MIDEA_SELECT_VERTICAL_SWING_ANGLE:
+    case MideaSelect::MIDEA_SELECT_HORIZONTAL_SWING_ANGLE:
+      return table(SWING_ANGLE_VALUES);
+    case MideaSelect::MIDEA_SELECT_CASCADE:
+      return table(CASCADE_VALUES);
+    case MideaSelect::MIDEA_SELECT_FRESH_AIR:
+      return table(FRESH_AIR_VALUES);
+    case MideaSelect::MIDEA_SELECT_RATE_SELECT:
+      return rate_select_levels == 2 ? table(RATE_SELECT_2_VALUES) : table(RATE_SELECT_5_VALUES);
+    case MideaSelect::MIDEA_SELECT_BREEZE_MODE:
+      return table(BREEZE_MODE_VALUES);
+    case MideaSelect::MIDEA_SELECT_BREEZE_AWAY_DIRECTION:
+      return table(BREEZE_AWAY_DIRECTION_VALUES);
+    case MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE:  // options are the MideaAuxHeatMode values
+    case MideaSelect::MIDEA_SELECT_COUNT:
+      break;
+  }
+  return {nullptr, 0};
+}
+
 static MideaProperty switch_property(MideaSwitch setting) {
   switch (setting) {
     case MideaSwitch::MIDEA_SWITCH_JET_COOL:
@@ -115,6 +180,24 @@ template<typename F> void AirConditioner::for_each_property_switch_(F &&f) {
   for (const auto &[sw, setting] : switches) {
     if (sw != nullptr)
       f(sw, setting);
+  }
+}
+#endif
+
+#ifdef USE_SELECT
+template<typename F> void AirConditioner::for_each_property_select_(F &&f) {
+  const std::pair<select::Select *, MideaSelect> selects[] = {
+      {this->vertical_swing_angle_select_, MideaSelect::MIDEA_SELECT_VERTICAL_SWING_ANGLE},
+      {this->horizontal_swing_angle_select_, MideaSelect::MIDEA_SELECT_HORIZONTAL_SWING_ANGLE},
+      {this->cascade_select_, MideaSelect::MIDEA_SELECT_CASCADE},
+      {this->fresh_air_select_, MideaSelect::MIDEA_SELECT_FRESH_AIR},
+      {this->rate_select_select_, MideaSelect::MIDEA_SELECT_RATE_SELECT},
+      {this->breeze_mode_select_, MideaSelect::MIDEA_SELECT_BREEZE_MODE},
+      {this->breeze_away_direction_select_, MideaSelect::MIDEA_SELECT_BREEZE_AWAY_DIRECTION},
+  };
+  for (const auto &[sel, setting] : selects) {
+    if (sel != nullptr)
+      f(sel, setting);
   }
 }
 #endif
@@ -155,6 +238,10 @@ void AirConditioner::request_appliance_data_() {
   this->for_each_property_switch_(
       [&b](switch_::Switch *, MideaSwitch setting) { b.request_property(switch_property(setting)); });
 #endif
+#ifdef USE_SELECT
+  this->for_each_property_select_(
+      [&b](select::Select *, MideaSelect setting) { b.request_property(select_property(setting)); });
+#endif
 }
 
 // NAN is a value the appliance does not report: publish it only once, when it replaces a known reading
@@ -180,6 +267,30 @@ static void publish_binary(binary_sensor::BinarySensor *sensor, bool value) {
 static void publish_switch(switch_::Switch *sw, bool value) {
   if (sw != nullptr)
     sw->publish_state(value);
+}
+#endif
+
+#ifdef USE_SELECT
+static void publish_select(select::Select *sel, size_t index) {
+  if (sel == nullptr)
+    return;
+  auto active = sel->active_index();
+  if (!active.has_value() || *active != index)
+    sel->publish_state(index);
+}
+
+// Index of the option for a reported value: the exact one, or with `nearest` the closest; -1 if none
+static int find_option(ValueTable values, uint8_t value, bool nearest) {
+  int best = -1;
+  int best_diff = nearest ? 256 : 1;
+  for (uint8_t idx = 0; idx < values.size; ++idx) {
+    const int diff = std::abs(static_cast<int>(values.value(idx)) - static_cast<int>(value));
+    if (diff < best_diff) {
+      best = idx;
+      best_diff = diff;
+    }
+  }
+  return best;
 }
 #endif
 
@@ -239,6 +350,29 @@ void AirConditioner::publish_appliance_state_() {
       publish_switch(sw, b.get_property(prop) != 0);
   });
 #endif
+#ifdef USE_SELECT
+  if (e.status_valid)
+    publish_select(this->aux_heat_mode_select_, static_cast<size_t>(e.aux_heat_mode));
+  this->for_each_property_select_([this, &b](select::Select *sel, MideaSelect setting) {
+    const MideaProperty prop = select_property(setting);
+    if (!b.has_property(prop))
+      return;
+    const uint8_t value = b.get_property(prop);
+    // Angles and fresh air speeds can be set to values between the options, e.g. from the remote
+    const bool nearest = setting == MideaSelect::MIDEA_SELECT_VERTICAL_SWING_ANGLE ||
+                         setting == MideaSelect::MIDEA_SELECT_HORIZONTAL_SWING_ANGLE ||
+                         setting == MideaSelect::MIDEA_SELECT_FRESH_AIR;
+    const int option = find_option(select_values(setting, this->rate_select_levels_), value, nearest);
+    if (option >= 0) {
+      publish_select(sel, option);
+      this->unmapped_values_[static_cast<uint8_t>(setting)] = 0xFF;
+    } else if (this->unmapped_values_[static_cast<uint8_t>(setting)] != value) {
+      // The select keeps its option; log each new value once (a wrong rate_select levels shows up here)
+      this->unmapped_values_[static_cast<uint8_t>(setting)] = value;
+      ESP_LOGW(Constants::TAG, "%s: reported value %u has no option", LOG_STR_ARG(sel->get_log_name()), value);
+    }
+  });
+#endif
 #ifdef USE_NUMBER
   if (e.status_valid) {
     // 102 is auto; the number only shows a manual speed and is unknown otherwise
@@ -261,6 +395,20 @@ void AirConditioner::control_switch(MideaSwitch setting, bool state) {
       this->base_.set_property(switch_property(setting), state ? 1 : 0);
       break;
   }
+}
+
+void AirConditioner::control_select(MideaSelect setting, size_t index) {
+  if (setting == MideaSelect::MIDEA_SELECT_AUX_HEAT_MODE) {
+    this->base_.set_aux_heat_mode(static_cast<MideaAuxHeatMode>(index));
+    return;
+  }
+  const ValueTable values = select_values(setting, this->rate_select_levels_);
+  if (index >= values.size) {
+    ESP_LOGW(Constants::TAG, "Select option %u is out of range for setting %u, control ignored",
+             static_cast<unsigned>(index), static_cast<uint8_t>(setting));
+    return;
+  }
+  this->base_.set_property(select_property(setting), values.value(index));
 }
 
 void AirConditioner::control(const ClimateCall &call) {
@@ -406,9 +554,16 @@ using dudanov::midea::ac::StatusData;
 
 static constexpr uint8_t GROUP_IDS[] PROGMEM = {1, 2, 4, 5, 7, 11};
 static constexpr uint16_t PROPERTY_IDS[] PROGMEM = {
+    0x0009,  // SWING_UD_ANGLE
+    0x000A,  // SWING_LR_ANGLE
     0x0018,  // BREEZELESS
     0x0039,  // SELF_CLEAN
     0x0042,  // BREEZE_AWAY
+    0x0043,  // BREEZE_CONTROL
+    0x0048,  // RATE_SELECT
+    0x004B,  // FRESH_AIR
+    0x0058,  // BREEZE_AWAY_DIRECTION
+    0x0059,  // CASCADE
     0x0067,  // FLASH (jet cool)
     0x00CD,  // OUT_SILENT
     0x00E3,  // IECO
@@ -464,6 +619,7 @@ class StatusRequest : public StatusData {
   explicit StatusRequest(const StatusData &status) : StatusData(status) {}
   void set_fan_speed(uint8_t speed) { this->m_setValue(3, speed); }
   void set_purifier(bool state) { this->m_setMask(9, state, 0x20); }
+  void set_aux_heat(bool state) { this->m_setMask(9, state, 0x08); }
   void set_independent_aux_heat(bool state) {
     // The status report has this flag in byte 8, the request in byte 22; copyStatus() copies byte 8 over
     this->m_setMask(8, false, 0x40);
@@ -488,6 +644,10 @@ static void apply_pending(const PendingStatus &pending, StatusRequest &status) {
     status.setFahrenheits(pending.fahrenheit);
   if (pending.fields & PendingStatus::TARGET_HUMIDITY)
     status.set_target_humidity(pending.target_humidity);
+  if (pending.fields & PendingStatus::AUX_HEAT_MODE) {
+    status.set_aux_heat(pending.aux_heat_mode == MideaAuxHeatMode::MIDEA_AUX_HEAT_MODE_AUX_HEAT);
+    status.set_independent_aux_heat(pending.aux_heat_mode == MideaAuxHeatMode::MIDEA_AUX_HEAT_MODE_AUX_ONLY);
+  }
 }
 
 /* ############### */
@@ -547,7 +707,7 @@ ResponseStatus Appliance::read_status_(FrameData data) {
     StatusRequest request(this->m_status);
     if (this->state_.target_humidity != 0)  // 0: the report is too short to carry it
       request.set_target_humidity(this->state_.target_humidity);
-    request.set_independent_aux_heat(this->state_.independent_aux_heat);
+    request.set_independent_aux_heat(this->state_.aux_heat_mode == MideaAuxHeatMode::MIDEA_AUX_HEAT_MODE_AUX_ONLY);
     this->m_status = std::move(request);
   }
   if (changed)
@@ -611,7 +771,13 @@ bool Appliance::read_status_fields_(const FrameData &data) {
   update(this->state_.filter_alert, static_cast<bool>(d[13] & 0x20), changed);
   update(this->state_.display_on, d[14] != 0x70, changed);
   update(this->state_.error_code, d[16], changed);
-  update(this->state_.independent_aux_heat, static_cast<bool>(d[8] & 0x40), changed);
+  MideaAuxHeatMode aux = MideaAuxHeatMode::MIDEA_AUX_HEAT_MODE_OFF;
+  if (d[8] & 0x40) {
+    aux = MideaAuxHeatMode::MIDEA_AUX_HEAT_MODE_AUX_ONLY;
+  } else if (d[9] & 0x08) {
+    aux = MideaAuxHeatMode::MIDEA_AUX_HEAT_MODE_AUX_HEAT;
+  }
+  update(this->state_.aux_heat_mode, aux, changed);
   if (size >= 22)
     update(this->state_.target_humidity, static_cast<uint8_t>(d[19] & 0x7F), changed);
   return changed;
@@ -760,8 +926,10 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
       continue;
     const auto prop = static_cast<MideaProperty>(idx);
     const uint16_t bit = 1U << idx;
-    // iECO holds the setting in value[1]
-    if (len < 2 && prop == MideaProperty::MIDEA_PROPERTY_IECO) {
+    // These hold the setting in value[1]; cascade and fresh air do not need it while their on flag is clear
+    if (len < 2 && (prop == MideaProperty::MIDEA_PROPERTY_IECO ||
+                    (value[0] && (prop == MideaProperty::MIDEA_PROPERTY_CASCADE ||
+                                  prop == MideaProperty::MIDEA_PROPERTY_FRESH_AIR)))) {
       if (!(this->failed_properties_ & bit)) {
         this->failed_properties_ |= bit;
         ESP_LOGW(Constants::TAG, "Property 0x%04X value has 1 byte, expected 2; it stays unchanged", id);
@@ -772,6 +940,11 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
     switch (prop) {
       case MideaProperty::MIDEA_PROPERTY_BREEZE_AWAY:
         decoded = value[0] == 2;
+        break;
+      case MideaProperty::MIDEA_PROPERTY_CASCADE:
+      case MideaProperty::MIDEA_PROPERTY_FRESH_AIR:
+        // value[0] is the on flag, value[1] the setting
+        decoded = value[0] ? value[1] : 0;
         break;
       case MideaProperty::MIDEA_PROPERTY_IECO:
         // value[0] is the iECO number, value[1] the switch
@@ -947,6 +1120,13 @@ void Appliance::set_target_humidity(uint8_t humidity) {
   this->set_pending_status_(PendingStatus::TARGET_HUMIDITY);
 }
 
+void Appliance::set_aux_heat_mode(MideaAuxHeatMode mode) {
+  if (!this->status_ready_())
+    return;
+  this->pending_status_.aux_heat_mode = mode;
+  this->set_pending_status_(PendingStatus::AUX_HEAT_MODE);
+}
+
 void Appliance::set_property(MideaProperty prop, uint8_t value) {
   if (prop >= MideaProperty::MIDEA_PROPERTY_COUNT)
     return;
@@ -967,6 +1147,17 @@ void Appliance::queue_properties_control_() {
     switch (static_cast<MideaProperty>(idx)) {
       case MideaProperty::MIDEA_PROPERTY_BREEZE_AWAY:
         raw[0] = value ? 2 : 1;
+        break;
+      case MideaProperty::MIDEA_PROPERTY_CASCADE:
+        raw[0] = value ? 1 : 0;
+        raw[1] = value;
+        len = 2;
+        break;
+      case MideaProperty::MIDEA_PROPERTY_FRESH_AIR:
+        raw[0] = value ? 1 : 0;
+        raw[1] = value;
+        raw[2] = 0xFF;
+        len = 3;
         break;
       case MideaProperty::MIDEA_PROPERTY_IECO:
         // iECO frame, number, switch, then 10 reserved bytes
