@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 #include "esphome/components/ina2xx_base/ina2xx_base.h"
@@ -87,6 +88,38 @@ TEST(INA2XXTest, AccumulatorAfterOverflowIsScaled) {
     EXPECT_NEAR(si, after, after * FLOAT_TOLERANCE);
     EXPECT_NEAR(per_hour, after / 3600.0, after / 3600.0 * FLOAT_TOLERANCE);
   }
+}
+
+// CHARGE is signed, so a battery that keeps discharging overflows in the negative direction.
+TEST(INA2XXTest, ChargeOverflowFollowsTheDirectionOfTheLastReading) {
+  static constexpr uint64_t REGISTER_MASK = (uint64_t{1} << 40) - 1;
+  static constexpr uint64_t NEGATIVE_COUNTS = (0 - REGISTER_COUNTS) & REGISTER_MASK;
+  FakeINA228 chip;
+  chip.setup();
+  double coulombs = 0, amp_hours = 0;
+
+  // One reading of the register, with or without an overflow since the previous one
+  auto expect_counts = [&](uint64_t raw, bool overflow, double counts) {
+    chip.registers[RegisterMap::REG_DIAG_ALRT] = overflow ? DIAG_CHARGEOF : 0;
+    chip.registers[RegisterMap::REG_CHARGE] = raw;
+    ASSERT_TRUE(chip.diagnostics());
+    ASSERT_TRUE(chip.charge(coulombs, amp_hours));
+    const double expected = CURRENT_LSB * counts;
+    EXPECT_NEAR(coulombs, expected, std::abs(expected) * FLOAT_TOLERANCE);
+    EXPECT_NEAR(amp_hours, expected / 3600.0, std::abs(expected) / 3600.0 * FLOAT_TOLERANCE);
+  };
+
+  const double rollover = CHARGE_ROLLOVER;
+  const double reading = REGISTER_COUNTS;
+  expect_counts(NEGATIVE_COUNTS, false, -reading);
+  expect_counts(NEGATIVE_COUNTS, true, -rollover - reading);
+  // Already charging again when the overflow is noticed: the last reading still decides
+  expect_counts(REGISTER_COUNTS, true, -2 * rollover + reading);
+  // Overflows in the positive direction take the count back up
+  expect_counts(REGISTER_COUNTS, true, -rollover + reading);
+
+  ASSERT_TRUE(chip.reset_energy_counters());
+  expect_counts(REGISTER_COUNTS, true, rollover + reading);
 }
 
 }  // namespace esphome::ina2xx_base::testing
