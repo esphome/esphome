@@ -25,7 +25,8 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   ModbusTcpUart(tcp_uart::TcpUart *parent, bool server) : parent_(parent), server_(server) {}
 
   void set_reply_timeout(uint32_t ms) { this->reply_timeout_ms_ = ms; }
-  // Server: how long a request waits after a broadcast, with a serial line bridged to this link.
+  // Server: how long a request waits after a broadcast: the turnaround delay, plus the frame gap and time of a
+  // broadcast on a serial line bridged to this link.
   void set_broadcast_wait(uint32_t ms) { this->broadcast_wait_ms_ = ms; }
   // Server: the units that the server devices on the hub answer. The array is in PROGMEM.
   void set_units(const uint8_t *units, uint8_t count) {
