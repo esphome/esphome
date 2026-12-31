@@ -509,6 +509,14 @@ static bool ESPHOME_REQUEST_ARG_HELPER set_value_arg(AsyncWebServerRequest *requ
 }
 #endif
 
+void WebServer::apply_cstr_param(AsyncWebServerRequest *request, ParamNameType param_name, void *call,
+                                 void (*apply)(void *call, const char *value, size_t size)) {
+  const web_server_base::RequestArg arg(request, param_name);
+  if (arg.has_value()) {
+    apply(call, arg.c_str(), arg.size());
+  }
+}
+
 void WebServer::send_state_event_(void *source, const EntityBase *entity, message_generator_t *generator) {
   if (!entity->is_internal() || this->include_internal_)
     this->events_.deferrable_send_state(source, generator);
@@ -849,9 +857,8 @@ void WebServer::handle_light_request(AsyncWebServerRequest *request, const UrlMa
 #endif
 
       if (is_on) {
-        parse_cstr_param_(
-            request, ESPHOME_F("effect"), call,
-            static_cast<light::LightCall &(light::LightCall::*)(const char *, size_t)>(&decltype(call)::set_effect));
+        parse_cstr_param(request, ESPHOME_F("effect"), call,
+                         [](auto &target, const char *value, size_t size) { target.set_effect(value, size); });
       }
 
       DEFER_ACTION(call, call.perform());
@@ -1201,9 +1208,8 @@ void WebServer::handle_text_request(AsyncWebServerRequest *request, const UrlMat
     }
 
     auto call = obj->make_call();
-    parse_cstr_param_(
-        request, ESPHOME_F("value"), call,
-        static_cast<text::TextCall &(text::TextCall::*)(const char *, size_t)>(&decltype(call)::set_value));
+    parse_cstr_param(request, ESPHOME_F("value"), call,
+                     [](auto &target, const char *value, size_t size) { target.set_value(value, size); });
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1261,9 +1267,8 @@ void WebServer::handle_select_request(AsyncWebServerRequest *request, const UrlM
     }
 
     auto call = obj->make_call();
-    parse_cstr_param_(
-        request, ESPHOME_F("option"), call,
-        static_cast<select::SelectCall &(select::SelectCall::*)(const char *, size_t)>(&decltype(call)::set_option));
+    parse_cstr_param(request, ESPHOME_F("option"), call,
+                     [](auto &target, const char *value, size_t size) { target.set_option(value, size); });
 
     DEFER_ACTION(call, call.perform());
     request->send(200);
@@ -1319,18 +1324,14 @@ void WebServer::handle_climate_request(AsyncWebServerRequest *request, const Url
     auto call = obj->make_call();
 
     // Parse string mode parameters
-    parse_cstr_param_(
-        request, ESPHOME_F("mode"), call,
-        static_cast<climate::ClimateCall &(climate::ClimateCall::*)(const char *, size_t)>(&decltype(call)::set_mode));
-    parse_cstr_param_(request, ESPHOME_F("fan_mode"), call,
-                      static_cast<climate::ClimateCall &(climate::ClimateCall::*)(const char *, size_t)>(
-                          &decltype(call)::set_fan_mode));
-    parse_cstr_param_(request, ESPHOME_F("swing_mode"), call,
-                      static_cast<climate::ClimateCall &(climate::ClimateCall::*)(const char *, size_t)>(
-                          &decltype(call)::set_swing_mode));
-    parse_cstr_param_(request, ESPHOME_F("preset"), call,
-                      static_cast<climate::ClimateCall &(climate::ClimateCall::*)(const char *, size_t)>(
-                          &decltype(call)::set_preset));
+    parse_cstr_param(request, ESPHOME_F("mode"), call,
+                     [](auto &target, const char *value, size_t size) { target.set_mode(value, size); });
+    parse_cstr_param(request, ESPHOME_F("fan_mode"), call,
+                     [](auto &target, const char *value, size_t size) { target.set_fan_mode(value, size); });
+    parse_cstr_param(request, ESPHOME_F("swing_mode"), call,
+                     [](auto &target, const char *value, size_t size) { target.set_swing_mode(value, size); });
+    parse_cstr_param(request, ESPHOME_F("preset"), call,
+                     [](auto &target, const char *value, size_t size) { target.set_preset(value, size); });
 
     // Parse temperature parameters
     // static_cast needed to disambiguate overloaded setters (float vs optional<float>)
@@ -1614,10 +1615,8 @@ void WebServer::handle_alarm_control_panel_request(AsyncWebServerRequest *reques
     }
 
     auto call = obj->make_call();
-    parse_cstr_param_(
-        request, ESPHOME_F("code"), call,
-        static_cast<alarm_control_panel::AlarmControlPanelCall &(alarm_control_panel::AlarmControlPanelCall::*)(
-            const char *, size_t)>(&decltype(call)::set_code));
+    parse_cstr_param(request, ESPHOME_F("code"), call,
+                     [](auto &target, const char *value, size_t size) { target.set_code(value, size); });
 
     static constexpr ActionEntry<alarm_control_panel::AlarmControlPanelCall> ACTIONS[] PROGMEM = {
         {"disarm", &alarm_control_panel::AlarmControlPanelCall::disarm},
@@ -1689,10 +1688,8 @@ void WebServer::handle_water_heater_request(AsyncWebServerRequest *request, cons
     water_heater::WaterHeaterCall &base_call = call;
 
     // Parse mode parameter
-    parse_cstr_param_(
-        request, ESPHOME_F("mode"), base_call,
-        static_cast<water_heater::WaterHeaterCall &(water_heater::WaterHeaterCall::*)(const char *, size_t)>(
-            &water_heater::WaterHeaterCall::set_mode));
+    parse_cstr_param(request, ESPHOME_F("mode"), base_call,
+                     [](auto &target, const char *value, size_t size) { target.set_mode(value, size); });
 
     // Parse temperature parameters
     parse_num_param_(request, ESPHOME_F("target_temperature"), base_call,

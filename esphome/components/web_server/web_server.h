@@ -474,15 +474,15 @@ class WebServer final : public Component, public AsyncWebHandler {
     }
   }
 
-  // Generic helper to parse and apply a string parameter using const char* setter (avoids std::string allocation)
-  template<typename T, typename Ret>
-  void __attribute__((noinline)) parse_cstr_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
-                                                   Ret (T::*setter)(const char *, size_t)) {
-    const web_server_base::RequestArg arg(request, param_name);
-    if (arg.has_value()) {
-      (call.*setter)(arg.c_str(), arg.size());
-    }
+  // Calls apply(call, value, size) when the parameter is present. apply must not capture anything.
+  template<typename T, typename F>
+  static void parse_cstr_param(AsyncWebServerRequest *request, ParamNameType param_name, T &call, F /*apply*/) {
+    apply_cstr_param(request, param_name, &call,
+                     [](void *target, const char *value, size_t size) { F{}(*static_cast<T *>(target), value, size); });
   }
+  // The part of parse_cstr_param that is the same for every call type, so flash holds it once
+  static void apply_cstr_param(AsyncWebServerRequest *request, ParamNameType param_name, void *call,
+                               void (*apply)(void *call, const char *value, size_t size));
 
   // Generic helper to parse and apply a bool parameter
   // Accepts: "on", "true", "1" (case-insensitive) as true
@@ -498,9 +498,10 @@ class WebServer final : public Component, public AsyncWebHandler {
       if (val == PARSE_NONE) {
         val = parse_on_off(arg.c_str(), "true", "false");
       }
-      if (val == PARSE_ON || arg.ref() == "1") {
+      const char digit = arg.size() == 1 ? *arg.c_str() : '\0';
+      if (val == PARSE_ON || digit == '1') {
         (call.*setter)(true);
-      } else if (val == PARSE_OFF || arg.ref() == "0") {
+      } else if (val == PARSE_OFF || digit == '0') {
         (call.*setter)(false);
       }
       // PARSE_NONE/PARSE_TOGGLE: ignore invalid values

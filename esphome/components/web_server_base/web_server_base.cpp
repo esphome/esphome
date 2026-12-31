@@ -67,7 +67,7 @@ RequestArg RequestArg::find(AsyncWebServerRequest *request, ProgmemStr name) {
     if (name_equals_p(param->name().c_str(), name)) {
       const char *value = param->value().c_str();
       // Stop at a NUL, as on ESP-IDF
-      return {value, strnlen(value, param->value().length())};
+      return {value, strlen(value)};
     }
   }
   return {nullptr, size_t{0}};
