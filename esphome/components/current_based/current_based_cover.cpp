@@ -80,43 +80,55 @@ void CurrentBasedCover::setup() {
     this->start_dir_time_ = App.get_loop_component_start_time() - this->direction_change_wait_time_;
 }
 
+bool CurrentBasedCover::stop_by_current_() {
+  // The current is not checked during start_sensing_delay: it may still be rising, or the sensor may still show
+  // a reading from before the start.
+  if (!this->is_initial_delay_finished_())
+    return false;
+  const bool opening = this->current_operation == COVER_OPERATION_OPENING;
+  const LogString *direction = opening ? LOG_STR("opening") : LOG_STR("closing");
+  sensor::Sensor *active_sensor = opening ? this->open_sensor_ : this->close_sensor_;
+  if (this->malfunction_detection_ && (opening ? this->is_closing_() : this->is_opening_())) {  // Malfunction
+    this->direction_idle_();
+    this->notify_malfunction_();
+    ESP_LOGI(TAG, "'%s' - Malfunction detected during %s. Current flow detected in %s circuit",
+             LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(direction),
+             LOG_STR_ARG(opening ? LOG_STR("close") : LOG_STR("open")));
+  } else if (std::isnan(active_sensor->get_state())) {  // No reading: stop, but do not take it as an end position
+    ESP_LOGW(TAG, "'%s' - No current reading during %s", LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(direction));
+    this->direction_idle_();
+  } else if (opening ? this->is_opening_blocked_() : this->is_closing_blocked_()) {  // Blocked
+    ESP_LOGD(TAG, "'%s' - Obstacle detected during %s.", LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(direction));
+    // Before the stop: a command from the stop action or a state callback cancels the rollback
+    this->schedule_rollback_();
+    this->direction_idle_();
+  } else if (!(opening ? this->is_opening_() : this->is_closing_())) {  // End reached
+    auto dur = time_since(this->start_dir_time_) / 1e3f;
+    ESP_LOGD(TAG, "'%s' - %s position reached. Took %.1fs.", LOG_STR_ARG(this->get_log_name()),
+             LOG_STR_ARG(opening ? LOG_STR("Open") : LOG_STR("Close")), dur);
+    this->direction_idle_(opening ? COVER_OPEN : COVER_CLOSED);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+bool CurrentBasedCover::stop_by_max_duration_() {
+  if (time_since(this->start_dir_time_) <= this->max_duration_)
+    return false;
+  ESP_LOGD(TAG, "'%s' - Max duration reached. Stopping cover.", LOG_STR_ARG(this->get_log_name()));
+  this->direction_idle_();
+  return true;
+}
+
 void CurrentBasedCover::loop() {
   if (this->current_operation == COVER_OPERATION_IDLE)
     return;
 
   const uint32_t now = App.get_loop_component_start_time();
 
-  // The current is not checked during start_sensing_delay: it may still be rising, or the sensor may still show
-  // a reading from before the start.
-  if (this->is_initial_delay_finished_()) {
-    const bool opening = this->current_operation == COVER_OPERATION_OPENING;
-    const LogString *direction = opening ? LOG_STR("opening") : LOG_STR("closing");
-    sensor::Sensor *active_sensor = opening ? this->open_sensor_ : this->close_sensor_;
-    if (this->malfunction_detection_ && (opening ? this->is_closing_() : this->is_opening_())) {  // Malfunction
-      this->direction_idle_();
-      this->notify_malfunction_();
-      ESP_LOGI(TAG, "'%s' - Malfunction detected during %s. Current flow detected in %s circuit",
-               LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(direction),
-               LOG_STR_ARG(opening ? LOG_STR("close") : LOG_STR("open")));
-    } else if (std::isnan(active_sensor->get_state())) {  // No reading: stop, but do not take it as an end position
-      ESP_LOGW(TAG, "'%s' - No current reading during %s", LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(direction));
-      this->direction_idle_();
-    } else if (opening ? this->is_opening_blocked_() : this->is_closing_blocked_()) {  // Blocked
-      ESP_LOGD(TAG, "'%s' - Obstacle detected during %s.", LOG_STR_ARG(this->get_log_name()), LOG_STR_ARG(direction));
-      // Before the stop: a command from the stop action or a state callback cancels the rollback
-      this->schedule_rollback_();
-      this->direction_idle_();
-    } else if (!(opening ? this->is_opening_() : this->is_closing_())) {  // End reached
-      auto dur = time_since(this->start_dir_time_) / 1e3f;
-      ESP_LOGD(TAG, "'%s' - %s position reached. Took %.1fs.", LOG_STR_ARG(this->get_log_name()),
-               LOG_STR_ARG(opening ? LOG_STR("Open") : LOG_STR("Close")), dur);
-      this->direction_idle_(opening ? COVER_OPEN : COVER_CLOSED);
-    }
-  }
-  if (time_since(this->start_dir_time_) > this->max_duration_) {
-    ESP_LOGD(TAG, "'%s' - Max duration reached. Stopping cover.", LOG_STR_ARG(this->get_log_name()));
-    this->direction_idle_();
-  }
+  if (!this->stop_by_current_())
+    this->stop_by_max_duration_();
 
   // Recompute position every loop cycle
   this->recompute_position_();
@@ -293,8 +305,8 @@ void CurrentBasedCover::schedule_early_stop_() {
   this->set_timeout(EARLY_STOP_TIMEOUT_ID, left - std::min(left, passed), [this]() {
     if (!this->stops_early_())
       return;  // stopped, reversed, or no longer stopping early
-    // Without current the end switch may have stopped the motor: the loop takes that as the open end
-    if (!this->is_initial_delay_finished_() || this->is_opening_() || std::isnan(this->open_sensor_->get_state()))
+    // The loop may not have run for a while: another reason to stop goes first
+    if (!this->stop_by_current_() && !this->stop_by_max_duration_())
       this->early_stop_();
   });
 }

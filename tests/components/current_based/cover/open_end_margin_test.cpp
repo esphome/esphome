@@ -376,7 +376,7 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutStopsAtTheComputedTim
 }
 
 // The end switch has cut the current since the last loop: this is a reference run, not an early stop
-TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutLeavesTheOpenEndToTheLoop) {
+TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutTakesTheOpenEndAsAReference) {
   this->reach_the_end_();
   this->close_for_(1200);  // 200 ms below the early stop
   this->cover_.set_start_sensing_delay(50);
@@ -394,16 +394,56 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutLeavesTheOpenEndToThe
   this->expect_early_stop_(3000);
 }
 
-// Without a reading nothing shows that the end is reached, so the timeout must not wait for the loop
-TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutStopsWithoutAReading) {
-  this->reach_the_end_();
-  this->close_for_(1200);  // 200 ms below the early stop
-  this->cover_.set_start_sensing_delay(50);
-  this->open_();
-  run_scheduler(100);
-  this->set_currents_(NAN, 0.0f);
-  run_scheduler(150);
-  EXPECT_FALSE(relays.open);
+// The current has changed since the last loop, so the timeout must not take the run as an early stop
+class CurrentBasedCoverEarlyStopFaultTest : public CurrentBasedCoverOpenEndMarginTest {
+ protected:
+  void SetUp() override {
+    CurrentBasedCoverOpenEndMarginTest::SetUp();
+    this->reach_the_end_();
+    this->close_for_(1200);  // 200 ms below the early stop
+    this->cover_.set_start_sensing_delay(50);
+  }
+
+  void run_into_(float open, float close) {
+    this->open_();
+    run_scheduler(100);
+    this->set_currents_(open, close);
+    run_scheduler(150);
+    EXPECT_FALSE(relays.open);
+  }
+
+  // Not counted: two early stops are left
+  void expect_two_early_stops_() {
+    this->cover_.position = 1.0f - 3.0f / 9.0f;
+    this->expect_early_stop_(3000);
+    this->close_for_(3000);
+    this->expect_early_stop_(3000);
+  }
+};
+
+TEST_F(CurrentBasedCoverEarlyStopFaultTest, ObstacleRollsBack) {
+  this->run_into_(1.0f, 0.0f);
+  EXPECT_TRUE(relays.close);
+  this->cover_.make_call().set_command_stop().perform();
+  this->expect_two_early_stops_();
+}
+
+TEST_F(CurrentBasedCoverEarlyStopFaultTest, MalfunctionIsReported) {
+  this->run_into_(0.6f, 0.6f);
+  EXPECT_EQ(relays.malfunctions, 1);
+  this->expect_two_early_stops_();
+}
+
+TEST_F(CurrentBasedCoverEarlyStopFaultTest, MissingReadingIsNotAnEarlyStop) {
+  this->run_into_(NAN, 0.0f);
+  this->expect_two_early_stops_();
+}
+
+TEST_F(CurrentBasedCoverEarlyStopFaultTest, MaxDurationIsNotAnEarlyStop) {
+  this->cover_.set_max_duration(150);
+  this->run_into_(0.6f, 0.0f);
+  this->cover_.set_max_duration(UINT32_MAX);
+  this->expect_two_early_stops_();
 }
 
 // With these durations the way to the time and back rounds to just below the early stop

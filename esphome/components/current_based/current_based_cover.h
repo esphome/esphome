@@ -103,6 +103,10 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void direction_idle_(float new_position = FLT_MAX);
   void schedule_rollback_();
   void start_direction_(cover::CoverOperation dir);
+  /// Stops at an end position, an obstacle, a malfunction or without a reading; returns whether it did
+  bool stop_by_current_();
+  /// Stops after max_duration; returns whether it did
+  bool stop_by_max_duration_();
 
   void recompute_position_();
   /// Whether the cover is opening and stops before the open end, not at the end switch
