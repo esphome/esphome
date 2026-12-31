@@ -662,11 +662,11 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     // Not to a command that still waits, but one that was interrupted may be confirmed late
     is_ignored = device.publish_(message, is_late || (is_answer && !device.is_requested_(Task::TASK_COMMAND)));
     if (is_late && device.command_.empty()) {  // It was confirmed late
-      device.requested_ &= ~static_cast<uint8_t>(Task::TASK_COMMAND);
+      device.unrequest_(Task::TASK_COMMAND);
       device.finish_level_();
     }
   } else if (is_late && message[2] < ANSWER_ERROR) {
-    device.requested_ &= ~static_cast<uint8_t>(Task::TASK_COMMAND);  // Or a timer would run twice
+    device.unrequest_(Task::TASK_COMMAND);  // Or a timer would run twice
     device.request_(Task::TASK_STATUS);
     device.retry_.reset();  // Asks now, as a short timer may soon be over
     device.finish_level_();
@@ -780,7 +780,7 @@ void HomematicIP::finish_setting_step_(Device &device, bool accepted) {
     device.request_(Task::TASK_STATUS);  // It can change the state, as a shutter does not know its position then
   }
   // It was requested as well if someone set the value again that was just stored
-  device.requested_ &= ~static_cast<uint8_t>(Task::TASK_SETTING);
+  device.unrequest_(Task::TASK_SETTING);
   if (device.pending_setting_() != nullptr)
     device.request_(Task::TASK_SETTING);
 }
@@ -806,7 +806,7 @@ void HomematicIP::fail_exchange_(uint32_t now) {
   // Contact starts again when the device sends something, or with the next command. The rest is dropped.
   this->exchange_.device = nullptr;
   if (this->exchange_.task == Task::TASK_STATUS)
-    device.requested_ &= ~static_cast<uint8_t>(Task::TASK_STATUS);  // Of its other channels
+    device.unrequest_(Task::TASK_STATUS);  // Of its other channels
   device.failures_ = 0;
   // Someone could have recorded its answer, to send it much later
   device.challenge_ = 0;

@@ -230,6 +230,7 @@ class Device final {
       this->unasked_channels_ = this->status_channels_;
     this->requested_ |= static_cast<uint8_t>(task);
   }
+  void unrequest_(Task task) { this->requested_ &= ~static_cast<uint8_t>(task); }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
   /// If a level was not sent yet, it becomes the command.
   void take_level_();
