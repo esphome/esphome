@@ -143,8 +143,8 @@ class CoverTest : public AccessPointTest {
   // Returns the time until the shutter gets it
   uint32_t stop_and_wait_() {
     this->shutter_.received.clear();
-    this->stop_();
     const uint32_t started = millis();  // Sending takes time, too
+    this->stop_();
     this->run_until_(
         [this] { return !this->shutter_.received.empty() && this->shutter_.received.back() == Bytes{3, 4}; });
     return millis() - started;
