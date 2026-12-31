@@ -11,7 +11,11 @@ aec_speexdsp:
   i2s_dout_pin: GPIO12
   microphone_slot: 2
   reference_slot: 1
-  filter_length: 512
+  filter_length: 8192
+  noise_suppression_level_db: 10
+  echo_suppress_db: 40
+  echo_suppress_active_db: 10
+  agc_max_gain_db: 12
   playback_gain_db: -9dB
 
 microphone:
@@ -26,4 +30,5 @@ esphome:
   on_boot:
     - microphone.capture: voice_mic
     - aec_speexdsp.play_wake_beep: voice_audio
-    - speaker.stop: voice_speaker
+    - delay: 150ms
+    - microphone.stop_capture: voice_mic

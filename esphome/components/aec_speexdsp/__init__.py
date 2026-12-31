@@ -17,6 +17,10 @@ CODEOWNERS = ["@matt123p"]
 DEPENDENCIES = ["esp32", "i2s_audio", "psram"]
 
 CONF_AEC_SPEEXDSP_ID = "aec_speexdsp_id"
+CONF_AGC_MAX_GAIN_DB = "agc_max_gain_db"
+CONF_ECHO_SUPPRESS_DB = "echo_suppress_db"
+CONF_ECHO_SUPPRESS_ACTIVE_DB = "echo_suppress_active_db"
+CONF_NOISE_SUPPRESSION_LEVEL_DB = "noise_suppression_level_db"
 CONF_FILTER_LENGTH = "filter_length"
 CONF_MICROPHONE_SLOT = "microphone_slot"
 CONF_REFERENCE_SLOT = "reference_slot"
@@ -48,7 +52,15 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MICROPHONE_SLOT, default=0): cv.int_range(min=0, max=3),
             cv.Required(CONF_REFERENCE_SLOT): cv.int_range(min=0, max=3),
             cv.Optional(CONF_FILTER_LENGTH, default=1024): cv.one_of(
-                256, 512, 1024, 2048, 4096, int=True
+                256, 512, 1024, 2048, 4096, 8192, 16384, int=True
+            ),
+            cv.Optional(CONF_AGC_MAX_GAIN_DB, default=0): cv.int_range(min=0, max=60),
+            cv.Optional(CONF_NOISE_SUPPRESSION_LEVEL_DB, default=15): cv.int_range(
+                min=0, max=60
+            ),
+            cv.Optional(CONF_ECHO_SUPPRESS_DB, default=40): cv.int_range(min=0, max=60),
+            cv.Optional(CONF_ECHO_SUPPRESS_ACTIVE_DB, default=15): cv.int_range(
+                min=0, max=60
             ),
             cv.Optional(CONF_PLAYBACK_GAIN_DB, default=-12): cv.All(
                 cv.decibel, cv.float_range(min=-60, max=0)
@@ -113,7 +125,7 @@ def audio_schema(schema: cv.Schema, class_: cg.MockObjClass) -> cv.All:
 
 
 async def to_code(config: ConfigType) -> None:
-    esp32.add_idf_component(name="nurpech/audiolib", ref="0.5.0")
+    esp32.add_idf_component(name="espressif/esp-dsp", ref="1.8.2")
     bus = await cg.get_variable(config[i2s_audio.CONF_I2S_AUDIO_ID])
     var = await cg.new_component(config, bus)
     cg.add(
@@ -122,7 +134,15 @@ async def to_code(config: ConfigType) -> None:
         )
     )
     cg.add(var.set_slots(config[CONF_MICROPHONE_SLOT], config[CONF_REFERENCE_SLOT]))
-    cg.add(var.set_filter_length(config[CONF_FILTER_LENGTH]))
+    cg.add(
+        var.set_dsp_config(
+            config[CONF_FILTER_LENGTH],
+            config[CONF_NOISE_SUPPRESSION_LEVEL_DB],
+            config[CONF_ECHO_SUPPRESS_DB],
+            config[CONF_ECHO_SUPPRESS_ACTIVE_DB],
+            config[CONF_AGC_MAX_GAIN_DB],
+        )
+    )
     cg.add(var.set_playback_gain(10 ** (config[CONF_PLAYBACK_GAIN_DB] / 20)))
 
 

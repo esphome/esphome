@@ -10,9 +10,7 @@
 #include <atomic>
 #include <memory>
 
-extern "C" {
-#include <libhannah_audio.h>
-}
+#include "speex_dsp.h"
 
 namespace esphome::aec_speexdsp {
 
@@ -72,7 +70,9 @@ class AECSpeexDSP final : public Component {
     this->microphone_slot_ = microphone;
     this->reference_slot_ = reference;
   }
-  void set_filter_length(uint16_t length) { this->filter_length_ = length; }
+  void set_dsp_config(uint16_t length, uint8_t noise, uint8_t echo, uint8_t active_echo, uint8_t agc) {
+    this->dsp_config_ = {length, noise, echo, active_echo, agc};
+  }
   void set_playback_gain(float gain) { this->playback_gain_ = gain; }
   AECMicrophone *get_microphone() { return &this->microphone_; }
   AECSpeaker *get_speaker() { return &this->speaker_; }
@@ -87,14 +87,14 @@ class AECSpeexDSP final : public Component {
   i2s_audio::I2SAudioComponent *bus_;
   AECMicrophone microphone_;
   AECSpeaker speaker_;
-  hannah_aec_state_t aec_{};
+  AecSpeexConfig dsp_config_{};
+  AecSpeexState *dsp_{nullptr};
   i2s_chan_handle_t rx_{nullptr};
   i2s_chan_handle_t tx_{nullptr};
   gpio_num_t din_;
   gpio_num_t dout_;
   uint8_t microphone_slot_;
   uint8_t reference_slot_;
-  uint16_t filter_length_;
   float playback_gain_;
 };
 

@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <driver/i2s_tdm.h>
-#include <esp_heap_caps.h>
 #include <esp_timer.h>
 
 namespace esphome::aec_speexdsp {
@@ -15,25 +14,22 @@ namespace esphome::aec_speexdsp {
 ESPHOME_LOG_TAG(TAG, "aec_speexdsp");
 
 static constexpr size_t SAMPLE_RATE = 16000;
-static constexpr size_t BLOCK_SIZE = 256;
+static constexpr size_t BLOCK_SIZE = AEC_SPEEX_FRAME_SIZE;
 static constexpr size_t SLOTS = 4;
 static constexpr uint8_t DMA_BUFFERS = 3;
 static constexpr uint16_t BEEP_SAMPLES = SAMPLE_RATE / 10;
 
 void AECSpeexDSP::setup() {
-  // Speex allocates several work arrays internally and assumes those allocations succeed.
-  if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 256 * 1024) {
-    ESP_LOGE(TAG, "Insufficient PSRAM for SpeexDSP");
-    this->cleanup_();
-    return;
-  }
   esp_err_t err = this->setup_i2s_();
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "TDM setup failed: %s", esp_err_to_name(err));
-  } else if (!this->speaker_.setup() ||
-             hannah_aec_init(&this->aec_, BLOCK_SIZE, this->filter_length_, SAMPLE_RATE) != 0 ||
-             hannah_aec_postfilter_enable(&this->aec_, 1) != 0) {
-    ESP_LOGE(TAG, "Audio buffer or echo filter allocation failed");
+    this->cleanup_();
+    return;
+  }
+
+  this->dsp_ = aec_speex_create(&this->dsp_config_);
+  if (this->dsp_ == nullptr || !this->speaker_.setup()) {
+    ESP_LOGE(TAG, "Audio buffer or echo filter setup failed");
   } else if (xTaskCreate([](void *arg) { static_cast<AECSpeexDSP *>(arg)->run_(); }, "aec", 12288, this, 5, nullptr) ==
              pdPASS) {
     return;
@@ -81,7 +77,7 @@ void AECSpeexDSP::cleanup_() {
       i2s_del_channel(handle);
     }
   }
-  hannah_aec_free(&this->aec_);
+  aec_speex_destroy(this->dsp_);
   this->speaker_.fail();
   this->microphone_.fail();
   this->mark_failed();
@@ -89,12 +85,12 @@ void AECSpeexDSP::cleanup_() {
 
 void AECSpeexDSP::dump_config() {
   ESP_LOGCONFIG(TAG, "SpeexDSP AEC:\n  Microphone slot: %u\n  Reference slot: %u\n  Filter length: %u samples",
-                this->microphone_slot_, this->reference_slot_, this->filter_length_);
+                this->microphone_slot_, this->reference_slot_, this->dsp_config_.filter_length);
 }
 
 void AECSpeexDSP::run_() {
   std::array<int16_t, BLOCK_SIZE * SLOTS> tdm;
-  std::array<int16_t, BLOCK_SIZE> mic, reference;
+  std::array<int16_t, BLOCK_SIZE> mic, reference, clean;
   while (true) {
     size_t bytes = 0;
     esp_err_t err = i2s_channel_read(this->rx_, tdm.data(), sizeof(tdm), &bytes, 100);
@@ -118,12 +114,8 @@ void AECSpeexDSP::run_() {
       this->speaker_.notify_output(frames);
 
     // Keep the filter trained across microphone users and while the assistant speaks.
-    if (hannah_aec_process(&this->aec_, mic.data(), reference.data(), BLOCK_SIZE) != 0 ||
-        hannah_aec_postfilter(&this->aec_, mic.data(), mic.data(), BLOCK_SIZE) != 0) {
-      ESP_LOGE(TAG, "Echo cancellation failed");
-      break;
-    }
-    this->microphone_.publish(mic);
+    aec_speex_process(this->dsp_, mic.data(), reference.data(), clean.data());
+    this->microphone_.publish(clean);
   }
   this->defer([this]() { this->cleanup_(); });
   vTaskDelete(nullptr);
