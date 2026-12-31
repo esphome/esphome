@@ -199,16 +199,28 @@ TEST(HomematicIPPairing, ReadsTheCodeOnTheLabel) {
   }
 }
 
-// The number of the device from byte 1, its model from 15, a nonce from 24 and one half of a key from 32
+// The number of the device from byte 1, its model from 15, its firmware from 19, a nonce from 24 and one half of a key
+// from 32
 static Bytes make_request() {
   Bytes request(40);
   request[0] = 0x10;
   const auto label = Label::parse(CODE);
   std::ranges::copy(label->sgtin, &request[1]);
   std::ranges::copy(Bytes{0xC1, 0xC2, 0xC3, 0xC4}, &request[15]);
+  std::ranges::copy(Bytes{1, 22, 8, 0x40, 3}, &request[19]);
   std::ranges::copy(Bytes{0xA1, 0xA2, 0xA3, 0xA4}, &request[24]);
   std::ranges::copy(Bytes{1, 2, 3, 4, 5, 6, 7, 8}, &request[32]);
   return request;
+}
+
+// As recorded, from two devices with mains power and one with a battery
+TEST(HomematicIPPairing, KnowsWhichDeviceIsAlwaysListening) {
+  for (const auto &[mode, expected] : {std::pair{0x00, true}, {0x40, true}, {0x04, false}}) {
+    Bytes payload = make_request();
+    payload[22] = mode;
+    const Frame frame = Frame::plain(DEVICE, ACCESS_POINT, Content::CONTENT_NETWORK_MANAGEMENT, payload);
+    EXPECT_EQ(PairingRequest::parse(frame)->is_always_listening(), expected) << mode;
+  }
 }
 
 TEST(HomematicIPPairing, ReadsARequest) {
@@ -218,6 +230,8 @@ TEST(HomematicIPPairing, ReadsARequest) {
   ASSERT_TRUE(request.has_value());
   EXPECT_TRUE(std::ranges::equal(request->sgtin, Label::parse(CODE)->sgtin));
   EXPECT_EQ(request->type, 0xC1C2C3C4u);
+  EXPECT_TRUE(std::ranges::equal(request->version, Bytes{1, 22, 8}));
+  EXPECT_TRUE(std::ranges::equal(request->mode, Bytes{0x40, 3}));
   EXPECT_TRUE(std::ranges::equal(request->nonce, Bytes{0xA1, 0xA2, 0xA3, 0xA4}));
   EXPECT_TRUE(std::ranges::equal(request->key_part, Bytes{1, 2, 3, 4, 5, 6, 7, 8}));
   const auto is_request = [](const Frame &other) { return PairingRequest::parse(other).has_value(); };
