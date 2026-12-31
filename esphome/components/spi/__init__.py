@@ -587,11 +587,21 @@ def spi_device_schema(
 
 
 async def register_spi_device(
-    var: cg.MockObj, config: ConfigType, write_only: bool = False
+    var: cg.MockObj,
+    config: ConfigType,
+    write_only: bool = False,
+    three_wire: bool = False,
 ) -> None:
+    """Attach a device to its bus.
+
+    :param three_wire: The device answers on the MOSI line. Pass it to final_validate_device_schema() too.
+    """
     await cg.add_variable(var.set_spi_parent, config[CONF_SPI_ID])
     if write_only:
         cg.add(var.set_write_only(True))
+    if three_wire:
+        cg.add_define("USE_SPI_THREE_WIRE")
+        cg.add(var.set_three_wire(True))
     await cg.add_pin(var.set_cs_pin, config.get(CONF_CS_PIN))
     if data_rate := config.get(CONF_DATA_RATE):
         cg.add(var.set_data_rate(data_rate))
@@ -619,9 +629,13 @@ def new_spi_component(
 
 
 def final_validate_device_schema(
-    name: str, *, require_mosi: bool, require_miso: bool
+    name: str, *, require_mosi: bool, require_miso: bool, three_wire: bool = False
 ) -> cv.Schema:
     hub_schema = {}
+    if three_wire:
+        hub_schema[cv.Optional(CONF_INTERFACE_INDEX)] = cv.invalid(
+            f"Component {name} answers on the mosi_pin, which needs 'interface: software'"
+        )
     if require_miso:
         hub_schema[
             cv.Required(
@@ -629,7 +643,7 @@ def final_validate_device_schema(
                 msg=f"Component {name} requires this spi bus to declare a miso_pin",
             )
         ] = cv.valid
-    if require_mosi:
+    if require_mosi or three_wire:
         hub_schema[
             cv.Required(
                 CONF_MOSI_PIN,
