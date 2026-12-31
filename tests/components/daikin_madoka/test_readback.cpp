@@ -222,5 +222,39 @@ TEST_F(MadokaReadback, FollowUpWaitsForAnActivePollToFinish) {
   this->expect_one_follow_up();
 }
 
+TEST_F(MadokaReadback, ModeWriteKeepsTheSetpointExpiry) {
+  this->unit_.enable_adaptive_setpoints();
+  // Linked setpoint reply: cool 22, heat 21, limits 16 to 31 (heat) and 17 to 32 (cool)
+  std::vector<uint8_t> reply{37,   0, 0x00, 0x40, 0x20, 2, 11, 0, 0x21, 2, 10, 128, 0x30, 1, 0,  0x31, 1, 0, 0x32, 1, 1,
+                             0xA2, 2, 8,    128,  0xA3, 2, 8,  0, 0xB2, 2, 16, 0,   0xB3, 2, 15, 128};
+  ASSERT_EQ(reply.size(), reply[0]);
+  for (size_t pos = 0; pos < reply.size(); pos += 19) {
+    std::vector<uint8_t> chunk{static_cast<uint8_t>(pos / 19)};
+    chunk.insert(chunk.end(), reply.begin() + pos, reply.begin() + std::min(pos + 19, reply.size()));
+    esp_ble_gattc_cb_param_t event{};
+    event.notify = {1, chunk.data(), static_cast<uint16_t>(chunk.size())};
+    this->unit_.gattc_event_handler(ESP_GATTC_NOTIFY_EVT, 0, &event);
+  }
+  ASSERT_FLOAT_EQ(this->unit_.target_temperature_low, 21);
+  ASSERT_FLOAT_EQ(this->unit_.target_temperature_high, 22);
+
+  // The unit stays silent after the mode write
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  this->unit_.advance(600);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETTING_STATUS});
+  this->unit_.advance(400);
+  this->expect_poll();
+  this->unit_.advance(1800);
+  this->expect_poll();  // Second status read about 2 s after the write
+
+  // The reply arrived 2800 ms before this point
+  this->unit_.advance(45000 - 2800 - 10);
+  EXPECT_FLOAT_EQ(this->unit_.target_temperature_low, 21);
+  this->unit_.advance(20);
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature_low));
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature_high));
+  EXPECT_TRUE(this->client_.commands.empty());
+}
+
 }  // namespace esphome::daikin_madoka::testing
 #endif
