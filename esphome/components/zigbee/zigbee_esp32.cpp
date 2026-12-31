@@ -35,8 +35,9 @@ static constexpr uint32_t PARENT_LINK_POLL_INTERVAL_MS = 3000;
 static constexpr uint32_t PARENT_LINK_MIN_SPAN_MS = 6000;
 // A rejoin that reports nothing by then is lost; joined_ goes back to true so failures retry it
 static constexpr uint32_t REJOIN_TIMEOUT_MS = 30000;
-// A parent with a good link is taken while there is one; only after this many failed tries any parent is accepted
-static constexpr uint8_t TRIES_AT_PREFERRED_JOIN_LQI = 3;
+// Joins with a weak link often fail at the preferred limit (esp-zigbee-sdk issue 960). The first tries prefer a
+// parent with a good link; after that every other try, and every try 10 minutes apart, accepts any parent
+static constexpr uint8_t TRIES_AT_PREFERRED_JOIN_LQI = 2;
 static constexpr uint8_t PREFERRED_JOIN_LQI = 32;
 
 static ZigbeeComponent *global_zigbee = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -113,6 +114,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
         }
       } else {
         ESP_LOGW(TAG, "The %s failed with status(0x%02x), please retry", ezb_app_signal_to_string(signal_type), status);
+        ezb_nwk_set_min_join_lqi(0);  // a device that has a network needs its parent back, even a weak one
         global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 1000, []() {
           ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_INITIALIZATION);
         });
@@ -134,16 +136,13 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
         ESP_LOGD(TAG, "Failed to join network with status(0x%02x)", status);
         if (steering_retry_count < 10) {
           steering_retry_count++;
-          if (steering_retry_count == TRIES_AT_PREFERRED_JOIN_LQI) {
-            // Joins with a weak link often fail at the preferred limit, see
-            // https://github.com/espressif/esp-zigbee-sdk/issues/960
-            ESP_LOGD(TAG, "Accepting parents with any link quality");
-            ezb_nwk_set_min_join_lqi(0);
-          }
+          const bool any_parent = steering_retry_count > TRIES_AT_PREFERRED_JOIN_LQI && steering_retry_count % 2 == 1;
+          ezb_nwk_set_min_join_lqi(any_parent ? 0 : PREFERRED_JOIN_LQI);
           global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 1000, []() {
             ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_NETWORK_STEERING);
           });
         } else {
+          ezb_nwk_set_min_join_lqi(0);
           global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 600 * 1000, []() {
             ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_NETWORK_STEERING);
           });
