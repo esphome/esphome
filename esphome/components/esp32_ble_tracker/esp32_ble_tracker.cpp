@@ -572,7 +572,7 @@ void ESP32BLETracker::dump_config() {
   }
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  ESP_LOGCONFIG(TAG, "  Scan Pause: YES");
+  ESP_LOGCONFIG(TAG, "  Wi-Fi Congestion Pause: YES");
 #endif
   ESP_LOGCONFIG(TAG,
                 "  Scanner State: %s\n"

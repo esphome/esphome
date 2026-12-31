@@ -20,9 +20,13 @@ _HOSTED = (
     ("network", "tracker", "variant", "expected"),
     [
         pytest.param(_WIFI, "{}", "esp32", True, id="default"),
-        pytest.param(_WIFI, "\n  scan_pause: false", "esp32", False, id="off"),
+        pytest.param(
+            _WIFI, "\n  wifi_congestion_pause: false", "esp32", False, id="off"
+        ),
         pytest.param("", "{}", "esp32", False, id="no_wifi"),
-        pytest.param("", "\n  scan_pause: true", "esp32", False, id="no_wifi_explicit"),
+        pytest.param(
+            "", "\n  wifi_congestion_pause: true", "esp32", False, id="no_wifi_explicit"
+        ),
         pytest.param(_WIFI + _HOSTED, "{}", "esp32p4", False, id="hosted_wifi"),
     ],
 )

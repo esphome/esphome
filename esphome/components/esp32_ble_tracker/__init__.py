@@ -73,7 +73,7 @@ _get_required_features = core_data_accessor(
 # registered listener or client.
 CLIENT_COUNT_DEFINE = "ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT"
 SHORT_SCAN_WINDOW_DEFINE = "USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW"
-CONF_SCAN_PAUSE = "scan_pause"
+CONF_WIFI_CONGESTION_PAUSE = "wifi_congestion_pause"
 _request_listener_slot = cg.slot_counter("ESPHOME_ESP32_BLE_TRACKER_LISTENER_COUNT")
 _request_client_slot = cg.slot_counter(CLIENT_COUNT_DEFINE)
 
@@ -269,7 +269,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.OnlyWith(CONF_SOFTWARE_COEXISTENCE, "wifi", default=True): bool,
             # While Wi-Fi sends stall, the scan pauses now and then to give Wi-Fi the radio back.
-            cv.OnlyWith(CONF_SCAN_PAUSE, "wifi", default=True): cv.boolean,
+            cv.OnlyWith(CONF_WIFI_CONGESTION_PAUSE, "wifi", default=True): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_max_connections_deprecated,
@@ -347,7 +347,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_scan_continuous(params[CONF_CONTINUOUS]))
     # A shared package may set it without Wi-Fi; a hosted Wi-Fi coprocessor has no send-done callback.
     if (
-        config.get(CONF_SCAN_PAUSE)
+        config.get(CONF_WIFI_CONGESTION_PAUSE)
         and WIFI_DOMAIN in CORE.config
         and ESP32_HOSTED_DOMAIN not in CORE.config
     ):
