@@ -20,6 +20,9 @@ homematicip:
             const auto level = homematicip::find_value(message, 2, 3);
             if (!level.empty())
               ESP_LOGD("test", "Level %u", level[0]);
+    - id: homematicip_custom_2
+      number: 254
+      model: custom
 
 event:
   - platform: homematicip

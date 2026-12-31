@@ -397,7 +397,7 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
       device.requested_ |= static_cast<uint8_t>(Task::TASK_STATUS);
   }
 #ifdef USE_HOMEMATICIP_CUSTOM
-  if (device.type_ == ANY_TYPE)
+  if (device.is_custom_())
     this->log_message_(device, LOG_STR("is to get"), message);
 #endif
   return this->seal_(device, Content::CONTENT_APPLICATION, message);
@@ -486,26 +486,26 @@ void HomematicIP::receive_pairing_request_(const Frame &frame, uint32_t now) {
     return;
   const Pairing &pairing = this->pairing_;
   const bool has_code = pairing.device != nullptr && std::ranges::equal(request->sgtin, pairing.label.sgtin);
-  bool is_model = has_code && request->type == pairing.device->type_;
+  if (has_code && (request->type == pairing.device->type_ || pairing.device->is_custom_())) {
 #ifdef USE_HOMEMATICIP_CUSTOM
-  if (has_code && pairing.device->type_ == ANY_TYPE) {
-    const uint32_t number = this->number_(*pairing.device);
-    // The highest bit of the version only marks a test version
-    ESP_LOGI(TAG, "Device %" PRIu32 " is of type %" PRIu32 ", firmware %u.%u.%u, mode %02x%02x", number, request->type,
-             request->version[0] & 0x7F, request->version[1], request->version[2], request->mode[0], request->mode[1]);
-    if (!request->is_always_listening()) {
-      ESP_LOGW(TAG, "Device %" PRIu32 ": it sleeps to save its battery, which is not supported for custom devices",
-               number);
+    if (pairing.device->is_custom_()) {
+      const uint32_t number = this->number_(*pairing.device);
+      // The highest bit of the version only marks a test version
+      ESP_LOGI(TAG, "Device %" PRIu32 " is of type %" PRIu32 ", firmware %u.%u.%u, mode %02x%02x", number,
+               request->type, request->version[0] & 0x7F, request->version[1], request->version[2], request->mode[0],
+               request->mode[1]);
+      if (!request->is_always_listening()) {
+        ESP_LOGW(TAG, "Device %" PRIu32 ": it sleeps to save its battery, which is not supported for custom devices",
+                 number);
+      }
     }
-    is_model = true;
-  }
 #endif
-  if (is_model) {
     this->accept_pairing_(frame, *request, now);
   } else if (this->request_log_.allow(now)) {
     // Only the end of its number, as people publish logs
-    ESP_LOGI(TAG, "Device ...%02X%02X of type %" PRIu32 " wants to be paired, which needs %s", request->sgtin[10],
-             request->sgtin[11], request->type,
+    constexpr size_t end = std::tuple_size_v<Sgtin>;
+    ESP_LOGI(TAG, "Device ...%02X%02X of type %" PRIu32 " wants to be paired, which needs %s", request->sgtin[end - 2],
+             request->sgtin[end - 1], request->type,
              has_code ? LOG_STR_LITERAL("another model in the configuration") : LOG_STR_LITERAL("its code"));
   }
 }
@@ -614,11 +614,12 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   if (!device.verified_) {
 #ifdef USE_HOMEMATICIP_CUSTOM
-    this->log_unused_(device, frame, LOG_STR("may have sent"));  // As it can also be a recording
+    if (device.is_custom_())
+      this->log_unused_(device, frame, LOG_STR("may have sent"));  // As it can also be a recording
 #endif
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
     // Someone else could send an older press again, and after a restart, nobody knows which ones are older
-    if (is_press(frame) && counter > device.unverified_counter_ && device.type_ != ANY_TYPE) {
+    if (is_press(frame) && counter > device.unverified_counter_ && !device.is_custom_()) {
       if (device.unverified_press_[0] != 0 && device.unverified_press_[1] != payload[1])
         this->log_ignored_press_(device);  // Only the last one is kept
       device.unverified_counter_ = counter;
@@ -650,7 +651,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2) {
     this->receive_application_(device, payload, now);
 #ifdef USE_HOMEMATICIP_CUSTOM
-  } else {
+  } else if (device.is_custom_()) {
     this->log_unused_(device, frame, LOG_STR("also sent"));
 #endif
   }
@@ -664,13 +665,13 @@ void HomematicIP::log_ignored_press_(const Device &device) {
 
 #ifdef USE_HOMEMATICIP_CUSTOM
 void HomematicIP::log_message_(const Device &device, const LogString *verb, std::span<const uint8_t> message) {
-  char message_hex[2 * Frame::MAX_SIZE + 1];
+  char message_hex[format_hex_size(Frame::MAX_SIZE)];
   ESP_LOGD(TAG, "Device %" PRIu32 " %s %s", this->number_(device), LOG_STR_ARG(verb),
            format_hex_to(message_hex, message.data(), message.size()));
 }
 
 void HomematicIP::log_unused_(const Device &device, const Frame &frame, const LogString *verb) {
-  if (device.type_ != ANY_TYPE || frame.content() == Content::CONTENT_COUNTER || confirms_pairing(frame))
+  if (frame.content() == Content::CONTENT_COUNTER || confirms_pairing(frame))
     return;
   if (frame.content() == Content::CONTENT_APPLICATION) {
     this->log_message_(device, verb, frame.payload());
@@ -684,15 +685,14 @@ void HomematicIP::log_unused_(const Device &device, const Frame &frame, const Lo
 
 void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now) {
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  if (device.type_ != ANY_TYPE) {
-    char message_hex[2 * Frame::MAX_SIZE + 1];
-    ESP_LOGV(TAG, "Device %" PRIu32 " sent %s", this->number_(device),
-             format_hex_to(message_hex, message.data(), message.size()));
-  }
+  char message_hex[2 * Frame::MAX_SIZE + 1];
+  ESP_LOGV(TAG, "Device %" PRIu32 " sent %s", this->number_(device),
+           format_hex_to(message_hex, message.data(), message.size()));
+#elif defined(USE_HOMEMATICIP_CUSTOM)
+  if (device.is_custom_())  // The same line as above
+    this->log_message_(device, LOG_STR("sent"), message);
 #endif
 #ifdef USE_HOMEMATICIP_CUSTOM
-  if (device.type_ == ANY_TYPE)
-    this->log_message_(device, LOG_STR("sent"), message);
   device.message_callback_.call(message);
 #endif
   const uint8_t type = message[0] & TYPE_MASK;

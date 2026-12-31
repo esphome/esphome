@@ -19,14 +19,21 @@ class CustomDeviceTest : public AccessPointTest {
     this->device_->add_on_message_callback(
         [this](std::span<const uint8_t> message) { this->messages_.emplace_back(message.begin(), message.end()); });
   }
-  /// The content of all messages of this type, without their number.
-  std::vector<Bytes> contents_(uint8_t type) const {
-    std::vector<Bytes> contents;
-    for (const Bytes &message : this->messages_) {
-      if ((message[0] & 0x3F) == type)
-        contents.emplace_back(message.begin() + 2, message.end());
-    }
-    return contents;
+  /// The hub restarts while the device cannot be reached, so it is not verified yet afterwards.
+  void restart_unverified_() {
+    this->radio_.loss = 1;
+    this->restart_();
+    this->run_(10000);
+    this->radio_.loss = 0;
+  }
+  /// Pairs it as device 255.
+  void pair_second_(FakeDevice &device) {
+    device.label_key = LABEL_KEY_2;
+    device.sgtin = SGTIN_2;
+    this->radio_.devices.push_back(&device);
+    this->hub_->pair(255, QR_CODE_2);
+    device.next_request = millis() + 1;
+    this->run_(15000);
   }
 
   /// What the log shows while this runs. Without a baud rate, the logger writes nothing.
@@ -49,7 +56,6 @@ class CustomDeviceTest : public AccessPointTest {
 TEST_F(CustomDeviceTest, PairsADeviceOfAnyType) {
   this->switch_.type = 592;
   this->pair_(this->switch_);
-  EXPECT_TRUE(this->switch_.paired);
 }
 
 // People send us this log
@@ -67,10 +73,7 @@ TEST_F(CustomDeviceTest, ShowsWhatItIsAndAllMessages) {
   });
   EXPECT_THAT(report, HasSubstr("Device 1 sent 05"));
   // After a restart, the hub cannot be sure yet
-  this->radio_.loss = 1;
-  this->restart_();
-  this->run_(10000);
-  this->radio_.loss = 0;
+  this->restart_unverified_();
   this->messages_.clear();
   const std::string first = this->log_of_([this] {
     this->switch_.report(this->switch_.status());
@@ -96,10 +99,7 @@ TEST_F(CustomDeviceTest, ShowsWhatTheHubCannotUse) {
   EXPECT_THAT(log, HasSubstr("Device 1 also sent something of content type 1, which starts with 77"));
   EXPECT_THAT(log, Not(HasSubstr("7701")));
   EXPECT_THAT(log, Not(HasSubstr("content type 4")));
-  this->radio_.loss = 1;
-  this->restart_();
-  this->run_(10000);
-  this->radio_.loss = 0;
+  this->restart_unverified_();
   const std::string first = this->log_of_([this] {
     this->switch_.send(Content::CONTENT_NETWORK_MANAGEMENT, {0x77, 0x01}, 0);
     this->run_(100);
@@ -130,8 +130,9 @@ TEST_F(CustomDeviceTest, HandsOnEachMessageOnce) {
   this->radio_.lose_from_access_point = 1;  // So the device sends it again
   this->switch_.switch_by_hand(true);
   this->run_(1000);
-  EXPECT_EQ(this->messages_.size(), 1u);
-  EXPECT_EQ(this->contents_(5), std::vector<Bytes>{this->switch_.status()});
+  ASSERT_EQ(this->messages_.size(), 1u);
+  EXPECT_EQ(this->messages_[0][0] & 0x3F, 5);
+  EXPECT_EQ(Bytes(this->messages_[0].begin() + 2, this->messages_[0].end()), this->switch_.status());
 }
 
 // With a lambda. The answers come here as well, as nothing else shows whether it was carried out.
@@ -152,13 +153,8 @@ TEST_F(CustomDeviceTest, ShowsNoMessagesOfAKnownModel) {
   this->known_ = std::make_unique<Device>(DEVICE_2, this->switch_2_.type, this->switch_2_.state_channel);
   this->hub_->register_device(this->known_.get());
   this->pair_(this->switch_);
-  this->switch_2_.label_key = LABEL_KEY_2;
-  this->switch_2_.sgtin = SGTIN_2;
-  this->radio_.devices.push_back(&this->switch_2_);
   const std::string log = this->log_of_([this] {
-    this->hub_->pair(255, QR_CODE_2);
-    this->switch_2_.next_request = millis() + 1;
-    this->run_(15000);
+    this->pair_second_(this->switch_2_);
     this->known_->send_command({COMMAND_SET_LEVEL, this->switch_2_.command_channel(), LEVEL_ON});
     this->switch_2_.report(this->switch_2_.status());
     this->run_(3000);

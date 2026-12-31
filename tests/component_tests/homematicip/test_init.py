@@ -687,11 +687,8 @@ def test_a_number_entry_needs_a_number() -> None:
         number.CONFIG_SCHEMA({"homematicip_device_id": "device"})
 
 
-def test_a_custom_device_is_asked_for_channel_0() -> None:
-    config = homematicip.CONFIG_SCHEMA(
-        {"network_key": KEY, "devices": [{"number": 1, "model": "custom"}]}
-    )
-    assert config["devices"][0]["channel"] == 0
+def test_a_custom_device_is_asked_for_channel_0(test_main: str) -> None:
+    assert "new(homematicip_custom_2) homematicip::Device(0x16B06A, 0, 0);" in test_main
 
 
 def test_a_custom_device_hands_on_its_messages(test_main: str) -> None:

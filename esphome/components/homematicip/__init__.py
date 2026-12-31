@@ -210,11 +210,12 @@ _SLAT_SCHEMA = {
 
 # The hub asks for the values of this channel when it starts, and when a device only confirms a command
 _CUSTOM_SCHEMA = {
-    cv.Optional(CONF_CHANNEL, default=0): cv.int_range(0, 15),
+    cv.Optional(CONF_CHANNEL): cv.int_range(0, 15),
     cv.Optional(CONF_ON_MESSAGE): automation.validate_synchronous_automation(
         "homematicip on_message", "message"
     ),
 }
+_KIND_SCHEMAS = {KIND_SHUTTER: _SLAT_SCHEMA, KIND_CUSTOM: _CUSTOM_SCHEMA}
 
 
 def _device_schema(kind: str) -> cv.Schema:
@@ -227,8 +228,7 @@ def _device_schema(kind: str) -> cv.Schema:
                 cv.Required(key): cv.one_of(*options, lower=True, space="_")
                 for key, options in REQUIRED_SETTINGS[kind].items()
             },
-            **(_SLAT_SCHEMA if kind == KIND_SHUTTER else {}),
-            **(_CUSTOM_SCHEMA if kind == KIND_CUSTOM else {}),
+            **_KIND_SCHEMAS.get(kind, {}),
         }
     )
 
@@ -331,10 +331,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(_register_device(hub, var))
         if kind == KIND_CUSTOM:
             cg.add_define("USE_HOMEMATICIP_CUSTOM")
-        for conf in device.get(CONF_ON_MESSAGE, []):
-            await automation.build_callback_automation(
-                var, "add_on_message_callback", [(cg.byte_span, "message")], conf
-            )
+            for conf in device.get(CONF_ON_MESSAGE, []):
+                await automation.build_callback_automation(
+                    var, "add_on_message_callback", [(cg.byte_span, "message")], conf
+                )
         for key, options in REQUIRED_SETTINGS[kind].items():
             cg.add(get_setting(var, key).set_initial(options.index(device[key])))
         if (slat_time := device.get(CONF_SLAT_TIME)) is not None:

@@ -237,6 +237,13 @@ class Device final {
     this->requested_ |= static_cast<uint8_t>(task);
   }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
+  bool is_custom_() const {
+#ifdef USE_HOMEMATICIP_CUSTOM
+    return this->type_ == ANY_TYPE;
+#else
+    return false;
+#endif
+  }
   /// If a level was not sent yet, it becomes the command.
   void take_level_();
   /// The device has the command, so the next level can follow.
@@ -262,6 +269,9 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
+#ifdef USE_HOMEMATICIP_CUSTOM
+  LazyCallbackManager<void(std::span<const uint8_t>)> message_callback_;
+#endif
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   uint32_t unverified_counter_{0};  // Of the last press that came before the device was verified
   uint32_t unverified_at_{0};
@@ -271,9 +281,6 @@ class Device final {
   Setting *settings_{nullptr};      // The first of a list
   Setting *sent_setting_{nullptr};  // Each is sent in several steps
   uint16_t sent_value_{0};
-#endif
-#ifdef USE_HOMEMATICIP_CUSTOM
-  LazyCallbackManager<void(std::span<const uint8_t>)> message_callback_;
 #endif
   const uint16_t type_;       // Of the model, which the device sends when it asks to be paired. 0 for any.
   uint16_t status_channels_;  // One bit for each channel
