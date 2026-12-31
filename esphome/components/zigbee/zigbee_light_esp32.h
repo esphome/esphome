@@ -11,11 +11,15 @@
 
 namespace esphome::zigbee {
 
-enum ZigbeeSyncT {
-  ZIGBEE_SYNC,
-  ZIGBEE_BLOCK,
-  ZIGBEE_WRITE_REPORTED,
-  ZIGBEE_WRITE_TARGET,
+/// What the next attribute write is for.
+enum class ZigbeeSyncState : uint8_t {
+  ZIGBEE_SYNC_STATE_IDLE,
+  /// A local change: stop the stack's fades and timed off first
+  ZIGBEE_SYNC_STATE_LOCAL_CHANGE,
+  /// A transition publish: the reported values
+  ZIGBEE_SYNC_STATE_WRITE_REPORTED,
+  /// After a Zigbee call that followed a transition publish: the target
+  ZIGBEE_SYNC_STATE_WRITE_TARGET,
 };
 
 class ZigbeeLight final : public ZigbeeEntityBase,
@@ -80,8 +84,8 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   uint16_t x_{0xFFFF};
   uint16_t y_{0xFFFF};
 #endif
-  bool call_pending_{false};
-  ZigbeeSyncT sync_zigbee_{ZIGBEE_SYNC};
+  ZigbeeSyncState sync_state_{ZigbeeSyncState::ZIGBEE_SYNC_STATE_IDLE};
+  bool call_pending_ : 1 {false};
   bool hold_active_ : 1 {false};
   bool hold_after_timer_ : 1 {false};
 #ifdef USE_LIGHT_BRIGHTNESS

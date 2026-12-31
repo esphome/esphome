@@ -86,12 +86,12 @@ void ZigbeeLight::on_light_remote_values_update() {
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   // block zigbee calls only for new local transitions.
   if (this->light_state_->is_transition_publish()) {
-    if (this->sync_zigbee_ != ZIGBEE_BLOCK)
-      this->sync_zigbee_ = ZIGBEE_WRITE_REPORTED;
+    if (this->sync_state_ != ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE)
+      this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_WRITE_REPORTED;
   } else
 #endif
   {
-    this->sync_zigbee_ = ZIGBEE_BLOCK;
+    this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE;
     this->call_pending_ = false;
     this->next_call_ = this->light_state_->make_call();
     this->cancel_timeout(RECOVER_LEVEL_RETRY_TIMEOUT_ID);
@@ -221,13 +221,13 @@ void ZigbeeLight::loop() {
   if (this->call_pending_) {
     this->make_call_();
     // if local values were just set write them again
-    if (this->sync_zigbee_ == ZIGBEE_WRITE_REPORTED) {
+    if (this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_WRITE_REPORTED) {
       this->set_attr_requested_ = true;
-      this->sync_zigbee_ = ZIGBEE_WRITE_TARGET;
+      this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_WRITE_TARGET;
     }
   }
   if (!this->set_attr_requested_) {
-    this->sync_zigbee_ = ZIGBEE_SYNC;
+    this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_IDLE;
   }
   ZigbeeEntityBase::loop();
 }
@@ -275,7 +275,7 @@ bool ZigbeeLight::held_() {
   }
   // a late event of the light's own stop: write the local state again over it
   this->set_attr_requested_ = true;
-  this->sync_zigbee_ = ZIGBEE_BLOCK;
+  this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE;
   this->enable_loop();
   return true;
 }
@@ -422,8 +422,9 @@ void ZigbeeLight::set_attr_internal() {
   if (!this->zb_->is_started()) {
     return;
   }
-  const auto &values = this->sync_zigbee_ == ZIGBEE_WRITE_TARGET ? this->light_state_->remote_values
-                                                                 : this->light_state_->get_reported_values();
+  const auto &values = this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_WRITE_TARGET
+                           ? this->light_state_->remote_values
+                           : this->light_state_->get_reported_values();
   bool on = values.is_on();
 #ifdef USE_LIGHT_BRIGHTNESS
   const auto color_mode = values.get_color_mode();
@@ -441,7 +442,7 @@ void ZigbeeLight::set_attr_internal() {
   if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
     return;
   }
-  if (this->sync_zigbee_ == ZIGBEE_BLOCK) {
+  if (this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE) {
     // the sdk internal state machine can only be stopped by sending local zigbee commands. We need to check
     // if a transition is active and send the appropriate commands. Those are applied before set_attr_value.
     uint16_t on_time = 0;
@@ -524,10 +525,10 @@ void ZigbeeLight::set_attr_internal() {
                            false);
   }
 #endif
-  if (this->sync_zigbee_ == ZIGBEE_BLOCK) {
+  if (this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE) {
     // Zigbee values queued until now were overwritten here
     this->write_events_ = this->zb_->event_order().queued_count();
-    this->sync_zigbee_ = ZIGBEE_SYNC;
+    this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_IDLE;
   }
   // cleared before report_() so it can disable the loop
   // when the report has to wait for join
