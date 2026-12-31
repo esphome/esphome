@@ -230,8 +230,8 @@ class Device final {
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
   /// If a level was not sent yet, it becomes the command.
   void take_level_();
-  /// The device has the command, so the next level can follow.
-  void finish_level_();
+  /// The device has the command, or refused it, so the next level can follow.
+  void finish_level_(bool accepted);
   void drop_levels_() {
 #ifdef USE_HOMEMATICIP_LEVELS
     this->unsent_levels_ = 0;

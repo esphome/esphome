@@ -233,13 +233,17 @@ void Device::take_level_() {
 #endif
 }
 
-void Device::finish_level_() {
+void Device::finish_level_([[maybe_unused]] bool accepted) {
 #ifdef USE_HOMEMATICIP_LEVELS
   const uint8_t index = std::exchange(this->sent_level_, NO_LEVEL);
   if (this->unsent_levels_ == 0)
     return;
-  if (index < this->levels_.size())  // Else it was set again meanwhile, or it was another command
+  if (index < this->levels_.size()) {  // Else it was set again meanwhile, or it was another command
     this->unsent_levels_ &= ~(1 << index);
+    // Not published yet if a newer command waits. That one stays, as it is for another channel.
+    if (!accepted && this->is_requested_(Task::TASK_COMMAND))
+      this->publish_({}, false);
+  }
   this->failures_ = 0;  // The next one gets all attempts
   if (this->unsent_levels_ != 0)
     this->request_(Task::TASK_COMMAND);
@@ -650,6 +654,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   const bool is_answer =
       expects_answer(task) && message[1] == device.sequence_ &&
       (type == TYPE_ANSWER || has_values || (type == TYPE_STATUS && (message[2] & Status::STATUS_IS_REPLY) != 0));
+  const bool is_accepted = type != TYPE_ANSWER || message[2] < ANSWER_ERROR;
   bool is_ignored = false;
   if (type == TYPE_STATUS) {
     // Not to a command that still waits
@@ -670,10 +675,10 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     if (has_values)
       this->receive_settings_(device, message);
 #endif
-    this->finish_exchange_(type != TYPE_ANSWER || message[2] < ANSWER_ERROR);
+    this->finish_exchange_(is_accepted);
   }
   if (is_answer && task == Task::TASK_COMMAND)
-    device.finish_level_();  // Only now, as a waiting level would keep a refusal from the entities
+    device.finish_level_(is_accepted);  // Only now, as a waiting level would keep a refusal from the entities
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   if (type == TYPE_BUTTON && device.button_publisher_ != nullptr) {
     // With the same number, it is the same press, as the answer to it was lost
