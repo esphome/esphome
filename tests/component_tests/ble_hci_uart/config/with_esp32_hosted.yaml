@@ -1,0 +1,33 @@
+esphome:
+  name: test
+
+esp32:
+  variant: esp32p4
+  framework:
+    type: esp-idf
+
+uart:
+  id: hci_bus
+  tx_pin: GPIO37
+  rx_pin: GPIO38
+  baud_rate: 115200
+
+esp32_hosted:
+  variant: ESP32C6
+  reset_pin: GPIO15
+  cmd_pin: GPIO13
+  clk_pin: GPIO12
+  d0_pin: GPIO11
+  d1_pin: GPIO10
+  d2_pin: GPIO9
+  d3_pin: GPIO8
+
+esp32_ble:
+
+esp32_ble_beacon:
+  type: iBeacon
+  uuid: c29ce823-e67a-4e71-bff2-abaa32e77a98
+
+ble_hci_uart:
+  rts_pin: GPIO32
+  cts_pin: GPIO33

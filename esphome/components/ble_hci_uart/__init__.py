@@ -10,7 +10,8 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@Yagoor"]
-DEPENDENCIES = ["esp32", "uart"]
+CONFLICTS_WITH = ["esp32_hosted"]
+DEPENDENCIES = ["esp32", "esp32_ble", "uart"]
 DOMAIN = "ble_hci_uart"
 
 CONF_CTS_PIN = "cts_pin"
@@ -49,13 +50,6 @@ def _check_bus(uart_config: ConfigType) -> ConfigType:
 
 
 def _final_validate(config: ConfigType) -> None:
-    full_config = fv.full_config.get()
-    if "esp32_ble" not in full_config:
-        raise cv.Invalid(f"{DOMAIN} needs esp32_ble")
-    if "esp32_hosted" in full_config:
-        raise cv.Invalid(
-            "esp32_hosted already provides the Bluetooth controller; remove one of them"
-        )
     _UART_SCHEMA(config)
     uart.claim_exclusive(config, DOMAIN)
     fv.id_declaration_match_schema(_check_bus)(config[CONF_UART_ID])
