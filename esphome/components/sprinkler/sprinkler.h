@@ -6,8 +6,8 @@
 #include "esphome/core/helpers.h"
 #include "esphome/components/number/number.h"
 #include "esphome/components/switch/switch.h"
+#include "sprinkler_planner.h"
 
-#include <array>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -17,17 +17,11 @@ namespace esphome::sprinkler {
 inline constexpr const char *MIN_STR = "min";
 
 enum SprinklerState : uint8_t {
-  // NOTE: these states are used by both SprinklerValveOperator and Sprinkler (the controller)!
-  IDLE,      // system/valve is off
-  STARTING,  // system/valve is starting/"half open" -- either pump or valve is on, but the remaining pump/valve is not
-  ACTIVE,    // system/valve is running its cycle
-  STOPPING,  // system/valve is stopping/"half open" -- either pump or valve is on, but the remaining pump/valve is not
-  BYPASS     // used by SprinklerValveOperator to ignore the instance checking pump status
-};
-
-enum SprinklerTimerIndex : uint8_t {
-  TIMER_SM = 0,
-  TIMER_VALVE_SELECTION = 1,
+  IDLE,      // system is off
+  STARTING,  // a valve is on its way to running but no water flows yet
+  ACTIVE,    // a valve is running its cycle
+  STOPPING,  // system is shutting down; a valve or pump may still be on
+  BYPASS     // no longer used
 };
 
 enum SprinklerValveRunRequestOrigin : uint8_t {
@@ -39,19 +33,55 @@ enum SprinklerValveRunRequestOrigin : uint8_t {
 class Sprinkler;                  // this component
 class SprinklerControllerNumber;  // number components that appear in the front end; based on number core
 class SprinklerControllerSwitch;  // switches that appear in the front end; based on switch core
-class SprinklerValveOperator;     // manages all switching on/off of valves and associated pumps
-class SprinklerValveRunRequest;   // tells the sprinkler controller what valve to run and for how long as well as what
-                                  //  SprinklerValveOperator is handling it
 
 struct SprinklerQueueItem {
   size_t valve_number;
   uint32_t run_duration;
 };
 
-struct SprinklerTimer {
-  bool active;
-  uint32_t time;
-  uint32_t start_time;
+struct SprinklerPump {
+  switch_::Switch *pump_switch;
+  /// This controller needs the pump on; a pump goes off only once no controller claims it
+  bool claimed;
+};
+
+/// A zone the controller is starting, running or stopping
+struct SprinklerZoneRun {
+  size_t valve{0};
+  uint32_t duration_ms{0};
+  /// millis() when water began to flow
+  uint32_t start_ms{0};
+  SprinklerValveRunRequestOrigin origin{USER};
+  bool present{false};
+  bool flowing{false};
+};
+
+/// The next zone to run and what asked for it
+struct SprinklerNextRun {
+  size_t valve;
+  /// Seconds
+  uint32_t run_duration;
+  SprinklerValveRunRequestOrigin origin;
+  /// Choosing this zone starts a repeat of the full cycle
+  bool repeat;
+  /// The rest of a paused run, which the minimum run duration does not lengthen
+  bool resumed;
+};
+
+enum class SprinklerPhase : uint8_t {
+  SPRINKLER_PHASE_IDLE,
+  /// The steps of a plan are running; they always run to the end
+  SPRINKLER_PHASE_SEQUENCE,
+  /// A zone is running and nothing is switching
+  SPRINKLER_PHASE_RUNNING,
+};
+
+/// What the controller was asked to do while it could not do it at once; the latest request replaces any earlier one
+enum class SprinklerPending : uint8_t {
+  SPRINKLER_PENDING_NONE,
+  SPRINKLER_PENDING_STOP,
+  SPRINKLER_PENDING_START_NEXT,
+  SPRINKLER_PENDING_START_VALVE,
 };
 
 struct SprinklerValve {
@@ -112,72 +142,10 @@ class SprinklerControllerSwitch final : public switch_::Switch, public Component
   size_t role_{0};
 };
 
-class SprinklerValveOperator {
- public:
-  SprinklerValveOperator();
-  SprinklerValveOperator(SprinklerValve *valve, Sprinkler *controller);
-  void loop();
-  void set_controller(Sprinkler *controller);
-  void set_valve(SprinklerValve *valve);
-  void set_run_duration(uint32_t run_duration);  // set the desired run duration in seconds
-  void set_start_delay(uint32_t start_delay, bool start_delay_is_valve_delay);
-  void set_stop_delay(uint32_t stop_delay, bool stop_delay_is_valve_delay);
-  void start();
-  void stop();
-  uint32_t run_duration();    // returns the desired run duration in seconds
-  uint32_t time_remaining();  // returns seconds remaining (does not include stop_delay_)
-  SprinklerState state() { return this->state_; }
-  switch_::Switch *pump_switch();  // returns this SprinklerValveOperator's pump switch
-
- protected:
-  void pump_off_();
-  void pump_on_();
-  void valve_off_();
-  void valve_on_();
-  void kill_();
-  void run_();
-  bool start_delay_is_valve_delay_{false};
-  bool stop_delay_is_valve_delay_{false};
-  uint32_t start_delay_{0};
-  uint32_t stop_delay_{0};
-  uint32_t run_duration_{0};
-  optional<uint32_t> start_millis_{};
-  optional<uint32_t> stop_millis_{};
-  Sprinkler *controller_{nullptr};
-  SprinklerValve *valve_{nullptr};
-  SprinklerState state_{IDLE};
-};
-
-class SprinklerValveRunRequest {
- public:
-  SprinklerValveRunRequest();
-  SprinklerValveRunRequest(size_t valve_number, uint32_t run_duration, SprinklerValveOperator *valve_op);
-  bool has_request() { return this->has_valve_; }
-  bool has_valve_operator();
-  void set_request_from(SprinklerValveRunRequestOrigin origin) { this->origin_ = origin; }
-  void set_run_duration(uint32_t run_duration) { this->run_duration_ = run_duration; }
-  void set_valve(size_t valve_number);
-  void set_valve_operator(SprinklerValveOperator *valve_op);
-  void reset();
-  uint32_t run_duration();
-  size_t valve() { return this->valve_number_; }
-  optional<size_t> valve_as_opt();
-  SprinklerValveOperator *valve_operator();
-  SprinklerValveRunRequestOrigin request_is_from() { return this->origin_; }
-
- protected:
-  bool has_valve_{false};
-  size_t valve_number_{0};
-  uint32_t run_duration_{0};
-  SprinklerValveOperator *valve_op_{nullptr};
-  SprinklerValveRunRequestOrigin origin_{USER};
-};
-
 class Sprinkler final : public Component {
  public:
   Sprinkler(const char *name, std::span<SprinklerValve> valves);
   void setup() override;
-  void loop() override;
   void dump_config() override;
 
   /// add a valve to the controller
@@ -238,7 +206,7 @@ class Sprinkler final : public Component {
   /// if pump_switch_off_during_valve_open_delay is true, the controller will switch off the pump during the
   ///  valve_open_delay interval
   void set_pump_switch_off_during_valve_open_delay(bool pump_switch_off_during_valve_open_delay) {
-    this->pump_switch_off_during_valve_open_delay_ = pump_switch_off_during_valve_open_delay;
+    this->plan_config_.pump_off_during_open_delay = pump_switch_off_during_valve_open_delay;
   }
 
   /// set how long the controller should wait to open/switch on the valve after it becomes active
@@ -246,6 +214,11 @@ class Sprinkler final : public Component {
 
   /// set how long the controller should wait after opening a valve before closing the previous valve
   void set_valve_overlap(uint32_t valve_overlap);
+
+  /// set the shortest time in seconds a valve runs; a shorter run is lengthened to it
+  void set_valve_minimum_run_duration(uint32_t minimum_run_duration) {
+    this->minimum_run_duration_ = minimum_run_duration;
+  }
 
   /// set how long the controller should wait to activate a valve after next_valve() or previous_valve() is called
   void set_manual_selection_delay(uint32_t manual_selection_delay);
@@ -271,7 +244,8 @@ class Sprinkler final : public Component {
   /// returns valve_number's run duration in seconds
   uint32_t valve_run_duration(size_t valve_number);
 
-  /// returns valve_number's run duration (in seconds) adjusted by multiplier_
+  /// returns valve_number's run duration (in seconds) adjusted by multiplier_ and lengthened to the minimum run
+  /// duration
   uint32_t valve_run_duration_adjusted(size_t valve_number);
 
   /// returns true if auto_advance is enabled
@@ -391,7 +365,7 @@ class Sprinkler final : public Component {
   bool any_controller_is_active();
 
   /// returns the current state of the sprinkler controller
-  SprinklerState controller_state() { return this->state_; };
+  SprinklerState controller_state();
 
   /// returns a pointer to a valve's control switch object
   SprinklerControllerSwitch *control_switch(size_t valve_number);
@@ -436,18 +410,15 @@ class Sprinkler final : public Component {
   ///  if no valve is next (cycle is complete), returns no value (check with 'has_value()')
   optional<size_t> next_valve_number_in_cycle_(optional<size_t> first_valve = nullopt);
 
-  /// loads next_req_ with the next valve that should be activated, including its run duration.
-  ///  if next_req_ already contains a request, nothing is done. after next_req_,
-  ///  queued valves have priority, followed by enabled valves if auto-advance is enabled.
-  ///  if no valve is next (for example, a full cycle is complete), next_req_ is reset via reset().
-  void load_next_valve_run_request_(optional<size_t> first_valve = nullopt);
+  /// returns the valve to run after `after`, without changing anything: the queue first, then the cycle, then a
+  ///  repeat of the cycle. if no valve is next, returns no value (check with 'has_value()')
+  optional<SprinklerNextRun> peek_next_(optional<size_t> after);
+
+  /// takes a valve returned by peek_next_() out of the queue, or starts the repeat it stands for
+  void commit_next_(const SprinklerNextRun &next);
 
   /// returns true if any valve is enabled
   bool any_valve_is_enabled_();
-
-  /// loads an available SprinklerValveOperator (valve_op_) based on req and starts it (switches it on).
-  /// NOTE: if run_duration is zero, the valve's run_duration will be set based on the valve's configuration.
-  void start_valve_(SprinklerValveRunRequest *req);
 
   /// turns off/closes all valves, including pump if include_pump is true
   void all_valves_off_(bool include_pump = false);
@@ -458,26 +429,52 @@ class Sprinkler final : public Component {
   /// resets the cycle state for all valves
   void reset_cycle_states_();
 
-  /// make a request of the state machine
-  void fsm_request_(size_t requested_valve, uint32_t requested_run_duration = 0);
+  /// returns valve_number's run duration (in seconds) adjusted by multiplier_
+  uint32_t valve_run_duration_scaled_(size_t valve_number);
 
-  /// kicks the state machine to advance, starting it if it is not already active
-  void fsm_kick_();
+  /// returns run_duration (in seconds) lengthened to the minimum run duration, unless it is the rest of a paused run
+  uint32_t lengthen_run_duration_(uint32_t run_duration, bool resumed = false);
 
-  /// advance controller state, advancing to target_valve if provided
-  void fsm_transition_();
+  /// asks the controller to stop or to start a valve; it happens now if no sequence is running, otherwise when the
+  ///  sequence ends. run_duration is in seconds; zero means the valve's own run duration
+  void request_(SprinklerPending kind, size_t valve = 0, uint32_t run_duration = 0, bool resumed = false);
 
-  /// starts up the system from IDLE state
-  void fsm_transition_from_shutdown_();
+  /// runs every step that is due, acts on a pending request and on the end of a run, then sets the timer for
+  ///  whatever comes next. All switching happens here
+  void service_();
 
-  /// transitions from ACTIVE state to ACTIVE (as in, next valve) or to a SHUTDOWN or IDLE state
-  void fsm_transition_from_valve_run_();
+  /// acts on the pending request; returns true if a sequence was started
+  bool start_pending_(uint32_t now);
 
-  /// starts up the system from IDLE state
-  void fsm_transition_to_shutdown_();
+  /// while a valve runs: starts the sequence that ends its run once it is due (returns true), otherwise sets the
+  ///  timer for it
+  bool advance_if_due_(uint32_t now);
+
+  /// starts the sequence from the current valve (if any) to `to`, or to idle if `to` is nullptr
+  void begin_sequence_(const SprinklerNextRun *to, uint32_t now);
+
+  void run_step_(const SprinklerStep &step, uint32_t now);
+
+  /// describes a transition from the current valve (if any) to `to` (if any) for the planner
+  SprinklerPlanZones plan_zones_(optional<size_t> to);
+
+  /// records whether this controller needs the pump, then switches it
+  void claim_pump_(switch_::Switch *pump_switch, bool claim);
+
+  /// returns true if another controller needs the pump on
+  bool pump_held_elsewhere_(switch_::Switch *pump_switch);
+
+  /// the run that active_valve() and time_remaining_active_valve() describe, or nullptr
+  const SprinklerZoneRun *reported_run_();
+
+  /// starts manual_valve_, after manual_selection_delay_ if configured
+  void start_manual_valve_();
 
   /// log error message when a method is called but standby is enabled
   void log_standby_warning_(const LogString *method_name);
+
+  /// the valve next_valve() and previous_valve() step from: the one being selected, about to start, or active
+  optional<size_t> selected_valve_();
 
   /// log error message when a method is called but multiplier is zero
   void log_multiplier_zero_warning_(const LogString *method_name);
@@ -485,22 +482,7 @@ class Sprinkler final : public Component {
   /// return the specified SprinklerValveRunRequestOrigin as a string
   const LogString *req_as_str_(SprinklerValveRunRequestOrigin origin);
 
-  /// return the specified SprinklerState state as a string
-  const LogString *state_as_str_(SprinklerState state);
-
-  /// Start/cancel/get status of valve timers
-  void start_timer_(SprinklerTimerIndex timer_index);
-  bool cancel_timer_(SprinklerTimerIndex timer_index);
-  /// returns true if the specified timer is active/running
-  bool timer_active_(SprinklerTimerIndex timer_index);
-  /// time is converted to milliseconds (ms) for set_timeout()
-  void set_timer_duration_(SprinklerTimerIndex timer_index, uint32_t time);
-  /// returns time in milliseconds (ms)
-  uint32_t timer_duration_(SprinklerTimerIndex timer_index);
-
-  /// callback functions for timers
   void valve_selection_callback_();
-  void sm_timer_callback_();
 
   /// Maximum allowed queue size
   const uint8_t max_queue_size_{100};
@@ -508,33 +490,35 @@ class Sprinkler final : public Component {
   /// When set to true, the next and previous actions will skip disabled valves
   bool next_prev_ignore_disabled_{false};
 
-  /// Pump should be off during valve_open_delay interval
-  bool pump_switch_off_during_valve_open_delay_{false};
+  bool servicing_{false};
 
-  /// Sprinkler valve cycle should overlap
-  bool valve_overlap_{false};
+  SprinklerPhase phase_{SprinklerPhase::SPRINKLER_PHASE_IDLE};
 
-  /// Pump start/stop delay interval types
-  bool start_delay_is_valve_delay_{false};
-  bool stop_delay_is_valve_delay_{false};
+  SprinklerPending pending_{SprinklerPending::SPRINKLER_PENDING_NONE};
 
-  /// Pump start/stop delay intervals
-  uint32_t start_delay_{0};
-  uint32_t stop_delay_{0};
+  /// Index of the next step of plan_ to run
+  uint8_t step_index_{0};
 
   const char *name_{""};
 
-  /// Sprinkler controller state
-  SprinklerState state_{IDLE};
+  /// Valve and pump timing options
+  SprinklerPlanConfig plan_config_;
 
-  /// The valve run request that is currently active
-  SprinklerValveRunRequest active_req_;
+  /// Shortest run in seconds, as configured
+  uint32_t minimum_run_duration_{0};
 
-  /// The next run request for the controller to consume after active_req_ is complete
-  SprinklerValveRunRequest next_req_;
+  /// The steps being run while phase_ is SPRINKLER_PHASE_SEQUENCE, and millis() at their start
+  SprinklerPlan plan_;
+  uint32_t sequence_start_{0};
 
-  /// The previous run request the controller processed
-  SprinklerValveRunRequest prev_req_;
+  /// The valve the controller is starting or running
+  SprinklerZoneRun current_;
+
+  /// During a sequence, the valve the controller is leaving
+  SprinklerZoneRun previous_;
+
+  /// The valve to start for SPRINKLER_PENDING_START_VALVE
+  SprinklerNextRun pending_run_{};
 
   /// The number of the manually selected valve currently selected
   optional<size_t> manual_valve_;
@@ -551,9 +535,6 @@ class Sprinkler final : public Component {
   /// Manual switching delay
   optional<uint32_t> manual_selection_delay_;
 
-  /// Valve switching delay
-  optional<uint32_t> switching_delay_;
-
   /// Number of times the full cycle has been repeated
   uint32_t repeat_count_{0};
 
@@ -564,13 +545,10 @@ class Sprinkler final : public Component {
   std::vector<SprinklerQueueItem> queued_valves_;
 
   /// Sprinkler valve pump switches
-  std::vector<switch_::Switch *> pump_;
+  std::vector<SprinklerPump> pump_;
 
   /// Sprinkler valve objects
   StaticFixedVector<SprinklerValve> valve_;
-
-  /// Valve control timers, indexed by SprinklerTimerIndex (also used as the scheduler id)
-  std::array<SprinklerTimer, 2> timer_;
 
   /// Switches we'll present to the front end
   SprinklerControllerSwitch *auto_adv_sw_{nullptr};
@@ -582,9 +560,6 @@ class Sprinkler final : public Component {
   /// Number components we'll present to the front end
   SprinklerControllerNumber *multiplier_number_{nullptr};
   SprinklerControllerNumber *repeat_number_{nullptr};
-  /// Sprinkler valve operator objects, last so the inline storage does not push the other members past short
-  /// load offsets
-  std::array<SprinklerValveOperator, 2> valve_op_{};
 };
 
 }  // namespace esphome::sprinkler

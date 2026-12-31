@@ -70,6 +70,7 @@ sprinkler:
     pump_start_pump_delay: 2s
     pump_stop_valve_delay: 4s
     pump_switch_off_during_valve_open_delay: true
+    valve_minimum_run_duration: 10s
     valve_open_delay: 5s
     valves:
       - valve_switch: Yard Valve 0
