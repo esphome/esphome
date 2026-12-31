@@ -131,8 +131,7 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
   uint8_t vprintf_(uint8_t pos, const char *format, va_list arg);
 
   char *const message_;         // The message buffer
-  const Layout *const layout_;  // Pointer to the device layout struct stored in flash. Note: this struct needs to be
-                                // read into ram before it can be used.
+  const Layout *const layout_;  // Pointer to the device layout struct stored in flash.
   const uint8_t capacity_;      // The length of the message buffer
   uint8_t length_{0};           // The length of the message in the buffer
   uint8_t intensity_;           // The brightness of the display 0 (dimmest) to 15 (brightest)
