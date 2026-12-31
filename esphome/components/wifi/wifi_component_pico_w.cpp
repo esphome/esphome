@@ -132,7 +132,7 @@ bool WiFiComponent::wifi_apply_power_save_() {
   uint32_t pm;
   switch (this->power_save_) {
     case WIFI_POWER_SAVE_NONE:
-      pm = CYW43_PERFORMANCE_PM;
+      pm = CYW43_NONE_PM;
       break;
     case WIFI_POWER_SAVE_LIGHT:
       pm = CYW43_DEFAULT_PM;
@@ -431,6 +431,9 @@ bool WiFiComponent::wifi_loop_() {
     // Just connected
     s_sta_was_connected = true;
     ESP_LOGV(TAG, "Connected");
+    // The framework turns power saving off at the start of every join
+    if (this->power_save_ != WIFI_POWER_SAVE_NONE)
+      this->apply_radio_settings_();
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
     // Defer listener notification until state machine reaches STA_CONNECTED
     // This ensures wifi.connected condition returns true in listener automations

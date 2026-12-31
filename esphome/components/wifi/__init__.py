@@ -439,7 +439,7 @@ _VALIDATE_POWER_SAVE_MODE = cv.enum(WIFI_POWER_SAVE_MODES, upper=True)
 _POWER_SAVE_MODE_DEFAULTS = {
     Platform.ESP8266: "none",
     Platform.ESP32: "light",
-    Platform.RP2: "light",
+    Platform.RP2: "none",
     Platform.BK72XX: "none",
     Platform.RTL87XX: "none",
     Platform.LN882X: "none",
