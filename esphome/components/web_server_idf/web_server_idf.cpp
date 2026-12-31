@@ -387,38 +387,28 @@ void AsyncWebServer::begin() {
 #ifdef USE_WEBSERVER_SSL
     this->running_port_ = this->port_;
 #endif
-    const httpd_uri_t handler_get = {
-        .uri = "",
-        .method = HTTP_GET,
-        .handler = AsyncWebServer::request_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_get);
-
-    const httpd_uri_t handler_post = {
-        .uri = "",
-        .method = HTTP_POST,
-        .handler = AsyncWebServer::request_post_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_post);
-
-    const httpd_uri_t handler_options = {
-        .uri = "",
-        .method = HTTP_OPTIONS,
-        .handler = AsyncWebServer::request_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_options);
+    for (const auto method : {HTTP_GET, HTTP_POST, HTTP_PUT, HTTP_DELETE, HTTP_OPTIONS}) {
+      const bool has_body = method != HTTP_GET && method != HTTP_OPTIONS;
+      const httpd_uri_t uri_handler = {
+          .uri = "",
+          .method = method,
+          .handler = has_body ? AsyncWebServer::request_body_handler : AsyncWebServer::request_handler,
+          .user_ctx = this,
+      };
+      httpd_register_uri_handler(this->server_, &uri_handler);
+    }
   }
 }
 
-esp_err_t AsyncWebServer::request_post_handler(httpd_req_t *r) {
-  ESP_LOGVV(TAG, "Enter AsyncWebServer::request_post_handler. uri=%s", r->uri);
+esp_err_t AsyncWebServer::request_body_handler(httpd_req_t *r) {
+  ESP_LOGVV(TAG, "Enter AsyncWebServer::request_body_handler. uri=%s", r->uri);
   auto content_type = request_get_header(r, "Content-Type");
 
   if (!request_has_header(r, "Content-Length")) {
-    ESP_LOGW(TAG, "Content length is required for post: %s", r->uri);
+    // A DELETE normally has no body, so only a chunked one is refused
+    if (r->method == HTTP_DELETE && !request_has_header(r, "Transfer-Encoding"))
+      return AsyncWebServer::request_handler(r);
+    ESP_LOGW(TAG, "Content length is required: %s", r->uri);
     httpd_resp_send_err(r, HTTPD_411_LENGTH_REQUIRED, nullptr);
     // Close the session; an unread chunked body would otherwise be parsed as the next request
     return ESP_FAIL;
@@ -502,7 +492,7 @@ esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_t
   }
 
   if (handler == nullptr) {
-    ESP_LOGW(TAG, "Unsupported content type for POST: %s", content_type);
+    ESP_LOGW(TAG, "Unsupported content type: %s", content_type);
     // fallback to get handler to support backward compatibility
     return this->request_handler_(&req);
   }
@@ -554,12 +544,12 @@ size_t AsyncWebServerRequest::get_header_to(const char *name, std::span<char> bu
   return request_get_header_to(*this, name, buf);
 }
 
+StringRef AsyncWebServerRequest::encoded_url() const {
+  return StringRef(this->req_->uri, strcspn(this->req_->uri, "?"));
+}
+
 StringRef AsyncWebServerRequest::url_to(std::span<char, URL_BUF_SIZE> buffer) const {
-  const char *uri = this->req_->uri;
-  const char *query_start = strchr(uri, '?');
-  size_t uri_len = query_start ? static_cast<size_t>(query_start - uri) : strlen(uri);
-  size_t copy_len = std::min(uri_len, URL_BUF_SIZE - 1);
-  memcpy(buffer.data(), uri, copy_len);
+  size_t copy_len = this->encoded_url().copy(buffer.data(), URL_BUF_SIZE - 1);
   buffer[copy_len] = '\0';
   // Decode URL-encoded characters in-place (e.g., %20 -> space)
   size_t decoded_len = url_decode(buffer.data());
@@ -881,7 +871,7 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
 
 /// Search post_query then URL query with a callback.
 /// Returns first truthy result, or value-initialized default.
-/// URL query is accessed directly from req->uri (same pattern as url_to()).
+/// URL query is accessed directly from req->uri.
 template<typename Func>
 static auto search_query_sources(httpd_req_t *req, const std::string &post_query, const char *name, Func func)
     -> decltype(func(nullptr, size_t{0}, name)) {
@@ -893,7 +883,6 @@ static auto search_query_sources(httpd_req_t *req, const std::string &post_query
   }
   // Use httpd API for query length, then access string directly from URI.
   // http_parser identifies components by offset/length without modifying the URI string.
-  // This is the same pattern used by url_to().
   auto len = httpd_req_get_url_query_len(req);
   if (len == 0) {
     return {};

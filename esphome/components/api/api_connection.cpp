@@ -501,7 +501,8 @@ void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
 
 void APIConnection::on_disconnect_response() {
   // Don't close socket here, let APIServer::loop() do it
-  // so getpeername() still works for the disconnect trigger
+  // so getpeername() still works for the disconnect trigger. next_close marks the close graceful
+  this->flags_.next_close = true;
   this->flags_.remove = true;
 }
 
