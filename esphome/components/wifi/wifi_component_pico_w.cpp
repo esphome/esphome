@@ -180,8 +180,9 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   s_sta_join = StaJoin::STA_JOIN_NONE;
   auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.get_bssid().data());
   {
-    // The framework sets the link up too early, so the first DHCP request is lost. The driver sets it up again after
-    // the join, which restarts DHCP.
+    // This has to come after beginNoBlock(), which adds the interface with its link already up. DHCP then sends its
+    // first request before the join is done and waits seconds to retry. With the link down, the driver sets it up
+    // after the join, and DHCP starts again at once.
     LwIPLock lock;  // the driver must not finish the join between the check and the call
     if (s_sta_join != StaJoin::STA_JOIN_DONE)
       netif_set_link_down(CYW43::_netif);
