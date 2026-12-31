@@ -879,6 +879,33 @@ TEST_F(TuyaLowPowerLatePoll, LateStatusInSeveralFramesDoesNotConfirmAWrite) {
   EXPECT_EQ(sent[0].command, 0x08);
 }
 
+TEST_F(TuyaLowPowerLatePoll, WriteBetweenFramesOfTheLateStatusWaitsUntilItIsQuiet) {
+  this->synchronize_v3_();
+  this->step_(200 + 60000);
+  this->step_(200 + 60010);
+  ASSERT_EQ(this->uart_.sent().size(), 1u);  // CMD08
+  this->step_(61700);
+  this->step_(61800);
+  // The abandoned poll's late status in two frames; the write is made after the first one
+  this->receive_(62000, {0x03, 0x07, {0x01, 0x01, 0x00, 0x01, 0x00}});
+  this->tuya_.set_integer_datapoint_value(2, 7);
+  this->step_(62010);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  // The second frame still holds datapoint 2 with its old value; it does not settle the write
+  this->receive_(62050, {0x03, 0x07, {0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x05}});
+  this->step_(62400);
+  EXPECT_TRUE(this->uart_.sent().empty());
+  this->step_(62520);  // Quiet counts from the second frame
+  EXPECT_TRUE(this->uart_.sent().empty());
+  // Once the series is quiet, the write goes out and waits for its own report
+  this->step_(62560);
+  this->step_(62570);
+  auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x06);
+  EXPECT_EQ(sent[0].payload, (std::vector<uint8_t>{0x02, 0x02, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07}));
+}
+
 TEST_F(TuyaLowPowerLatePoll, LateAnswerWhenTheWriteIsOverdueStillAsksForTheStatus) {
   this->synchronize_v3_();
   this->step_(200 + 60000);

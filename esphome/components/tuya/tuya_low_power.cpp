@@ -518,9 +518,14 @@ void TuyaLowPowerUART::handle_low_power_command_(uint8_t command, uint8_t versio
       if (!this->lp_v3_)
         return;
       const uint32_t now = App.get_loop_component_start_time();
-      this->lp_session_.observe_report(now);
       // The late answer to a CMD06/CMD08 given up on; the flag ends with the next CMD07 unless it was stale
-      if (std::exchange(this->lp_v3_late_reply_, false) && now - this->lp_v3_last_query_ms_ < LP_V3_LATE_REPLY_MS) {
+      const bool late =
+          std::exchange(this->lp_v3_late_reply_, false) && now - this->lp_v3_last_query_ms_ < LP_V3_LATE_REPLY_MS;
+      // Later frames may still carry old values, so with no command waiting writes wait until the late status is quiet
+      if (late && this->lp_wire_.idle() && this->lp_session_.synchronized())
+        this->lp_session_.begin_full_status(now, true);
+      this->lp_session_.observe_report(now);
+      if (late) {
         this->lp_v3_last_query_ms_ = now;
       } else if (!this->lp_v3_pushes_ && this->lp_session_.synchronized() && now - this->lp_v3_last_query_ms_ > 3000) {
         this->lp_v3_pushes_ = true;
