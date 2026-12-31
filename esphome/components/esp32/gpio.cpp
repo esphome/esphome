@@ -72,7 +72,36 @@ static esp_err_t apply_ext1(gpio_num_t pin, bool level) {
   return esp_sleep_enable_ext1_wakeup_io(1ULL << pin, ESP_EXT1_WAKEUP_ANY_HIGH);
 }
 
+#if SOC_RTCIO_INPUT_OUTPUT_SUPPORTED
+// ext1 hands the pad to LP IO, which has its own pull resistors and loses their setting in sleep.
+// Runs from flash: the cache is still on when the sleep callbacks are called.
+static void __attribute__((noinline)) copy_pulls_to_lp_io() {
+#if SOC_LP_IO_CLOCK_IS_INDEPENDENT
+  int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
+  rtcio_ll_enable_io_clock(true);
+#endif
+  for (uint32_t mask = ext1_armed_mask[0]; mask != 0; mask &= mask - 1) {
+    const int pin = __builtin_ctz(mask);
+    gpio_io_config_t conf;
+    gpio_ll_get_io_config(GPIO_HAL.dev, pin, &conf);
+    if (conf.pu) {
+      rtcio_hal_pullup_enable(pin);
+    } else {
+      rtcio_hal_pullup_disable(pin);
+    }
+    if (conf.pd) {
+      rtcio_hal_pulldown_enable(pin);
+    } else {
+      rtcio_hal_pulldown_disable(pin);
+    }
+  }
+}
+#endif
+
 static IRAM_ATTR esp_err_t light_sleep_enter_cb(int64_t, void *) {
+#if SOC_RTCIO_INPUT_OUTPUT_SUPPORTED
+  copy_pulls_to_lp_io();
+#endif
   portENTER_CRITICAL(&wakeup_args_mux);
   for (ISRFuncArg *func_arg = wakeup_args; func_arg != nullptr; func_arg = func_arg->next) {
     if (func_arg->wake_level == func_arg->level)
@@ -130,6 +159,7 @@ static void unlink_wakeup_arg(ISRFuncArg *func_arg) {
 
 void ESP32InternalGPIOPin::enable_wakeup_(gpio_int_type_t type) const {
   gpio_num_t pin = this->get_pin_num();
+  register_sleep_callback();
   ext1_armed_mask[pin >> 5] |= (1U << (pin & 0x1F));
   this->wake_enabled_ = true;
   esp_sleep_enable_ext1_wakeup_io(1ULL << pin,
