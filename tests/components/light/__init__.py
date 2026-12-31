@@ -17,6 +17,14 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_LIGHT_WRITE_ON_SETUP")
         # The tests attach effects with add_effects()
         cg.add_define("USE_LIGHT_EFFECTS")
+        # Linear moves, LightState::perform_move() and stop_move()
+        cg.add_define("USE_LIGHT_MOVE")
+        # Moves of color temperature
+        cg.add_define("USE_LIGHT_MOVE_COLOR_TEMPERATURE")
+        # A move during a strip flash's fade back
+        cg.add_define("USE_LIGHT_FLASH_TRANSITION_LENGTH")
+        # The move tests save and restore the light
+        cg.add_define("USE_LIGHT_PREFERENCES")
         # Color modes and transitions, compiled in unless every light is on/off only
         cg.add_define("USE_LIGHT_BRIGHTNESS")
         enable_caller_id()

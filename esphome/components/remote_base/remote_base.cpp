@@ -244,7 +244,10 @@ void RemoteTransmitterBase::send_(uint32_t send_times, uint32_t send_wait, [[may
     ESP_LOGVV(TAG, "%s", buffer);
   }
 #endif
+  // on_complete of the previous frame may transmit, which would encode over this frame
+  RemoteTransmitData frame = std::move(this->temp_);
   this->flush_pending_completion();
+  this->temp_ = std::move(frame);
 #ifdef USE_IR_RF_TRANSMIT_COMPLETE
   this->current_seq_ = seq;
 #endif

@@ -1,0 +1,21 @@
+esphome:
+  on_boot:
+    then:
+      - aic3204.set_equalizer: false
+      - aic3204.set_equalizer:
+          id: aic3204_dac
+          enabled: !lambda return true;
+
+audio_dac:
+  - platform: aic3204
+    id: aic3204_dac
+    i2c_id: i2c_bus
+    equalizer:
+      sample_rate: 44100
+      enabled: false
+      filters:
+        - frequency: 5700Hz
+          gain: -12dB
+          q: 2
+        - frequency: 1kHz
+          gain: -3dB
