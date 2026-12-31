@@ -53,6 +53,7 @@ CONF_VALVE_TYPE = "valve_type"
 KIND_RELAY = "relay"
 KIND_SHUTTER = "shutter"
 KIND_THERMOSTAT = "thermostat"
+KIND_VALVES = "valve actuator"
 TYPE_RELAY = "relay"
 MODEL_PLUG = "bosch-smart-plug"
 MAX_DEVICES = 255
@@ -63,13 +64,15 @@ TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
 # Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, a channel
-# that reports its state, and the number of buttons that it can be linked with. The next channel takes the commands. The
-# verbose log shows what a device sends.
+# that reports its state, and the number of buttons that it can be linked with. The next channel takes the commands,
+# except for a valve actuator, which has a valve in each of its first 8 channels. The verbose log shows what a device
+# sends.
 MODELS = {
     "bosch-thermostat-230v": (KIND_THERMOSTAT, 397, 1, 0),
     "bosch-light-control": (KIND_RELAY, 355, 3, 2),
     "bosch-shutter-control": (KIND_SHUTTER, 354, 3, 2),
     MODEL_PLUG: (KIND_RELAY, 273, 2, 0),
+    "hmip-falmot-c8": (KIND_VALVES, 592, 1, 0),
 }
 # Channel, list, index and size in bytes of each setting that a device keeps in its memory
 SETTINGS = {
@@ -96,6 +99,7 @@ REQUIRED_SETTINGS = {
         ),
         CONF_VALVE_TYPE: ("normally_closed", "normally_open"),
     },
+    KIND_VALVES: {},
 }
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
