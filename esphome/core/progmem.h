@@ -191,7 +191,8 @@ template<typename Table> int16_t progmem_string_table_find(const char *value, si
   const char *entry = Table::BLOB.data();
   for (uint8_t i = 0; i < Table::COUNT; i++) {
     const size_t entry_len = ESPHOME_strlen_P(entry);
-    if (entry_len == len && ESPHOME_memcmp_P(value, entry, len) == 0) {
+    // value may be nullptr when len is 0, which memcmp must not be given
+    if (entry_len == len && (len == 0 || ESPHOME_memcmp_P(value, entry, len) == 0)) {
       return i;
     }
     entry += entry_len + 1;
