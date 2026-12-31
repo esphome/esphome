@@ -18,7 +18,7 @@ using namespace bytebuffer;
 
 class BLECharacteristic;
 
-/// Store a callable in a slot whose owner frees it with free_if_boxed(). One that captures only `this` needs no heap.
+/// Free the callable in a slot and store another one; nullptr leaves the slot unset.
 template<typename... Ts, typename F> void replace_callback(Callback<void(Ts...)> &slot, F &&callback) {
   slot.free_if_boxed();
   slot = Callback<void(Ts...)>::create_owned(std::forward<F>(callback));

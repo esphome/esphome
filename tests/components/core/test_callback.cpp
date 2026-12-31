@@ -192,13 +192,30 @@ TEST(CallbackCreateOwned, LargerLambdaIsBoxedAndFreedOnce) {
   EXPECT_EQ(destroyed, 1);
 }
 
+static void owned_target(int x) { empty_seen.push_back(x); }
+
+TEST(CallbackCreateOwned, FunctionByNameIsCalled) {
+  empty_seen.clear();
+  auto cb = IntCallback::create_owned(owned_target);
+  EXPECT_FALSE(cb.is_boxed());
+  cb.call(7);
+  EXPECT_EQ(empty_seen, (std::vector<int>{7}));
+}
+
 TEST(CallbackCreateOwned, EmptyCallableIsUnset) {
   void (*null_function)(int) = nullptr;
+  void (*null_noexcept_function)(int) noexcept = nullptr;
   const std::function<void(int)> empty;
-  EXPECT_EQ(IntCallback::create_owned(nullptr).fn_, nullptr);
-  EXPECT_EQ(IntCallback::create_owned(null_function).fn_, nullptr);
-  EXPECT_EQ(IntCallback::create_owned(empty).fn_, nullptr);
-  EXPECT_EQ(IntCallback::create_owned(std::function<void(int)>()).fn_, nullptr);
+  auto expect_unset = [](auto &&callable) {
+    auto cb = IntCallback::create_owned(callable);
+    EXPECT_EQ(cb.fn_, nullptr);
+    cb.free_if_boxed();  // the analyzer cannot see that the empty check returned before boxing
+  };
+  expect_unset(nullptr);
+  expect_unset(null_function);
+  expect_unset(null_noexcept_function);
+  expect_unset(empty);
+  expect_unset(std::function<void(int64_t)>());
 }
 
 TEST(CallbackCreateOwned, SetFunctionPointerAndStdFunctionAreCalled) {

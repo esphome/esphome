@@ -906,8 +906,10 @@ inline void ESPHOME_ALWAYS_INLINE MQTTClientComponent::dispatch_message_(StringR
     const size_t count = this->subscriptions_.size();
     for (size_t i = 0; i < count; i++) {
       const auto &subscription = this->subscriptions_[i];
-      if (!subscription.removed && topic_matches(topic.c_str(), subscription.topic))
+      if (!subscription.removed && subscription.callback.fn_ != nullptr &&
+          topic_matches(topic.c_str(), subscription.topic)) {
         subscription.callback.call(topic, payload);
+      }
     }
   }
   if (outermost && this->removed_while_dispatching_) {
