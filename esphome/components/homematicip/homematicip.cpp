@@ -875,6 +875,8 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     this->exchange_ = {
         .device = device, .frame = this->make_task_(*device, task), .at = now, .task = task, .others = others};
     this->stop_sent_ = is_stop;
+    if (expects_answer(task))
+      device->is_interrupted_ = false;  // A reply to the old frame no longer has its sequence number
     return true;
   }
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
