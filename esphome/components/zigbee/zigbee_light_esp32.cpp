@@ -219,10 +219,8 @@ void ZigbeeLight::loop() {
       this->set_attr_requested_ = true;
       this->sync_zigbee_ = ZIGBEE_SET_VALUE_NO_STOP;
     }
-  } else {
-    this->sync_zigbee_ = ZIGBEE_SYNC;
   }
-  if (!this->set_attr_requested_ && this->sync_zigbee_ == ZIGBEE_BLOCK) {
+  if (!this->set_attr_requested_) {
     this->sync_zigbee_ = ZIGBEE_SYNC;
   }
   if (this->sync_zigbee_ == ZIGBEE_BLOCK) {
@@ -450,70 +448,71 @@ void ZigbeeLight::set_attr_internal() {
   if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
     return;
   }
-  // the sdk internal state machine can only be stopped by sending local zigbee commands. We need to check
-  // if a transition is active and send the appropriate commands. Those are applied before set_attr_value.
-  uint16_t on_time = 0;
-  uint16_t off_wait_time = 0;
-  if (this->sync_zigbee_ != ZIGBEE_SET_VALUE_NO_STOP &&
-      ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_ATTR_ON_OFF_ON_TIME_ID,
-                                 on_time) &&
-      ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_ATTR_ON_OFF_OFF_WAIT_TIME_ID,
-                                 off_wait_time) &&
-      (on_time > 0 || off_wait_time > 0)) {
-    // on with timed off in progress: send off, then on in a later pass, each processed before the next step
-    ezb_zcl_on_off_cmd_t cmd_req = {};
-    cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
-    ezb_err_t ret = on_time > 0 ? ezb_zcl_on_off_off_cmd_req(&cmd_req) : ezb_zcl_on_off_on_cmd_req(&cmd_req);
-    esp_zigbee_lock_release();
-    this->start_hold_(true);
-    if (ret != EZB_ERR_NONE) {
-      ESP_LOGW(TAG, "Could not send %s command: Error %u", on_time > 0 ? LOG_STR_LITERAL("off") : LOG_STR_LITERAL("on"),
-               ret);
+  if (this->sync_zigbee_ != ZIGBEE_SET_VALUE_NO_STOP) {
+    // the sdk internal state machine can only be stopped by sending local zigbee commands. We need to check
+    // if a transition is active and send the appropriate commands. Those are applied before set_attr_value.
+    uint16_t on_time = 0;
+    uint16_t off_wait_time = 0;
+    if (ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_ATTR_ON_OFF_ON_TIME_ID,
+                                   on_time) &&
+        ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_ATTR_ON_OFF_OFF_WAIT_TIME_ID,
+                                   off_wait_time) &&
+        (on_time > 0 || off_wait_time > 0)) {
+      // on with timed off in progress: send off, then on in a later pass, each processed before the next step
+      ezb_zcl_on_off_cmd_t cmd_req = {};
+      cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
+      ezb_err_t ret = on_time > 0 ? ezb_zcl_on_off_off_cmd_req(&cmd_req) : ezb_zcl_on_off_on_cmd_req(&cmd_req);
+      esp_zigbee_lock_release();
+      this->start_hold_(true);
+      if (ret != EZB_ERR_NONE) {
+        ESP_LOGW(TAG, "Could not send %s command: Error %u",
+                 on_time > 0 ? LOG_STR_LITERAL("off") : LOG_STR_LITERAL("on"), ret);
+      }
+      return;
     }
-    return;
-  }
 
 #ifdef USE_LIGHT_BRIGHTNESS
-  uint16_t remaining_time = 0;
-  if (this->has_level_ && this->sync_zigbee_ != ZIGBEE_SET_VALUE_NO_STOP &&
-      ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID,
-                                 remaining_time) &&
-      remaining_time > 0) {
-    // level transition in progress, send stop
-    this->start_hold_(false);
-    ezb_zcl_level_stop_cmd_t cmd_req = {};
-    cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
-    ezb_err_t ret = ezb_zcl_level_stop_cmd_req(&cmd_req);
-    if (ret != EZB_ERR_NONE) {
-      ESP_LOGW(TAG, "Could not send stop command: Error %u", ret);
+    uint16_t remaining_time = 0;
+    if (this->has_level_ &&
+        ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID,
+                                   remaining_time) &&
+        remaining_time > 0) {
+      // level transition in progress, send stop
+      this->start_hold_(false);
+      ezb_zcl_level_stop_cmd_t cmd_req = {};
+      cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
+      ezb_err_t ret = ezb_zcl_level_stop_cmd_req(&cmd_req);
+      if (ret != EZB_ERR_NONE) {
+        ESP_LOGW(TAG, "Could not send stop command: Error %u", ret);
+      }
+      // the stack's Stop leaves this above 0, which would make every later local change stop a fade that is not running
+      remaining_time = 0;
+      ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
+                             EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE, &remaining_time, false);
     }
-    // the stack's Stop leaves this above 0, which would make every later local change stop a fade that is not running
+    // the last step of a fade finds the remaining time at 0 and can land just after this local change
+    const uint32_t now = App.get_loop_component_start_time();
+    if (now - this->zigbee_value_ms_ < FADE_STEP_MS) {
+      this->start_hold_(false);
+      // each value starts at most one hold, so the light's rewrite after it does not start another
+      this->zigbee_value_ms_ = now - FADE_STEP_MS;
+    }
     remaining_time = 0;
-    ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
-                           EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE, &remaining_time, false);
-  }
-  // the last step of a fade finds the remaining time at 0 and can land just after this local change
-  const uint32_t now = App.get_loop_component_start_time();
-  if (now - this->zigbee_value_ms_ < FADE_STEP_MS) {
-    this->start_hold_(false);
-    // each value starts at most one hold, so the light's rewrite after it does not start another
-    this->zigbee_value_ms_ = now - FADE_STEP_MS;
-  }
-  remaining_time = 0;
-  if ((this->has_xy_ || this->has_ct_) && this->sync_zigbee_ != ZIGBEE_SET_VALUE_NO_STOP &&
-      ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
-                                 EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID, remaining_time) &&
-      remaining_time > 0) {
-    // color transition in progress, send stop
-    this->start_hold_(false);
-    ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
-    cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
-    ezb_err_t ret = ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);
-    if (ret != EZB_ERR_NONE) {
-      ESP_LOGW(TAG, "Could not send stop_move_step command: Error %u", ret);
+    if ((this->has_xy_ || this->has_ct_) &&
+        ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
+                                   EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID, remaining_time) &&
+        remaining_time > 0) {
+      // color transition in progress, send stop
+      this->start_hold_(false);
+      ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
+      cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
+      ezb_err_t ret = ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);
+      if (ret != EZB_ERR_NONE) {
+        ESP_LOGW(TAG, "Could not send stop_move_step command: Error %u", ret);
+      }
     }
-  }
 #endif
+  }
   ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
                          EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, EZB_ZCL_STD_MANUF_CODE, &on, false);
 #ifdef USE_LIGHT_BRIGHTNESS

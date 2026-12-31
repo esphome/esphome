@@ -47,7 +47,7 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   static constexpr uint32_t FADE_STOP_HOLD_MS = 100;
   // A Zigbee value this recent may be a fade step, whose last one can still come after a local change
   static constexpr uint32_t FADE_STEP_MS = 150;
-  static constexpr uint32_t OLD_TRANSITION_MIN_DIFF_MS = 100;
+  static constexpr int32_t OLD_TRANSITION_MIN_DIFF_MS = 100;
   void schedule_call_();
   void make_call_();
   void set_attr_internal() override;
