@@ -241,36 +241,34 @@ TEST(ModbusTcpUartClient, NoRoomWhileAWholeFrameWaitsForTheTransport) {
   EXPECT_EQ(link.available_for_write(), 256u);
 }
 
-TEST(ModbusTcpUartClient, LateReplyToTheOldRequestIsDroppedWhileTheNextWaitsForRoom) {
+// Why the next request is still held when the reply to the old one arrives.
+enum class NextHeld : uint8_t { NEXT_HELD_WAITS_FOR_ROOM, NEXT_HELD_INCOMPLETE };
+
+class ModbusTcpUartLateClientReply : public ::testing::TestWithParam<NextHeld> {};
+
+TEST_P(ModbusTcpUartLateClientReply, ReplyToTheOldRequestIsDropped) {
   Pipe pipe;
   ClientLink link(&pipe);
   link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
   ASSERT_TRUE(link.pending());
   ASSERT_EQ(link.txn(), 1);
 
-  pipe.room_ = 0;
-  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
-  ASSERT_EQ(link.held(), sizeof(RTU_READ_REG0));
+  if (GetParam() == NextHeld::NEXT_HELD_WAITS_FOR_ROOM) {
+    pipe.room_ = 0;
+    link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
+    ASSERT_EQ(link.held(), sizeof(RTU_READ_REG0));
+  } else {
+    link.write_array(RTU_READ_REG0, 3);
+    ASSERT_EQ(link.held(), 3u);
+  }
 
   link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
   EXPECT_EQ(link.available(), 0u);
   EXPECT_FALSE(link.pending());
 }
 
-TEST(ModbusTcpUartClient, LateReplyToTheOldRequestIsDroppedWhileTheNextIsIncomplete) {
-  Pipe pipe;
-  ClientLink link(&pipe);
-  link.write_array(RTU_READ_REG0, sizeof(RTU_READ_REG0));
-  ASSERT_TRUE(link.pending());
-  ASSERT_EQ(link.txn(), 1);
-
-  link.write_array(RTU_READ_REG0, 3);
-  ASSERT_EQ(link.held(), 3u);
-
-  link.push(1, 1, RESPONSE_PDU, sizeof(RESPONSE_PDU));
-  EXPECT_EQ(link.available(), 0u);
-  EXPECT_FALSE(link.pending());
-}
+INSTANTIATE_TEST_SUITE_P(NextHeld, ModbusTcpUartLateClientReply,
+                         ::testing::Values(NextHeld::NEXT_HELD_WAITS_FOR_ROOM, NextHeld::NEXT_HELD_INCOMPLETE));
 
 TEST(ModbusTcpUartClient, AResponseTheReaderHasStartedIsReadWholeAfterADisconnect) {
   // No hub: the reader takes 3 of the 7 response bytes, then the link drops.
