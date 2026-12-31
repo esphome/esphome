@@ -28,8 +28,7 @@ bool WebServerOTAComponent::canHandle(AsyncWebServerRequest *request) const {
     return false;
   // Check if this is an OTA update request
 #ifdef USE_ESP32
-  char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  bool is_ota_request = request->url_to(url_buf) == "/update";
+  bool is_ota_request = request->encoded_url() == "/update";
 #else
   bool is_ota_request = request->url() == ESPHOME_F("/update");
 #endif
