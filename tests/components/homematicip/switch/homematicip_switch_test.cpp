@@ -119,6 +119,37 @@ TEST_F(HomematicIPTest, PairsADeviceThatAsks) {
   EXPECT_FALSE(this->can_pair_again_());
 }
 
+// As recorded near two routers, which passed on each request just when the hub wanted to reply
+TEST_F(HomematicIPTest, PairsADeviceAlthoughTheChannelIsBusyAfterEachRequest) {
+  this->start_();
+  this->run_(3000);
+  this->hub_->pair(1, QR_CODE);
+  this->switch_.next_request = millis();
+  this->run_(100);
+  this->radio_.jammed = true;
+  this->run_(500);
+  this->radio_.jammed = false;
+  this->run_(1000);
+  EXPECT_TRUE(this->switch_.paired);
+}
+
+// Later, the device may not listen for it any more
+TEST_F(HomematicIPTest, DoesNotReplyToARequestMuchLater) {
+  this->start_();
+  this->run_(3000);
+  this->hub_->pair(1, QR_CODE);
+  this->switch_.next_request = millis();
+  this->run_(100);
+  this->radio_.jammed = true;
+  this->run_(1200);
+  this->radio_.sent.clear();
+  this->radio_.jammed = false;
+  this->run_(1000);
+  EXPECT_FALSE(this->switch_.paired);
+  this->run_(10000);  // It asks again
+  EXPECT_TRUE(this->switch_.paired);
+}
+
 TEST_F(HomematicIPTest, PairsOnlyTheRightDeviceAndInTime) {
   this->start_();
   this->switch_.next_request = 1;
