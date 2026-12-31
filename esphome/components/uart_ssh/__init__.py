@@ -1,26 +1,24 @@
 import binascii
 from dataclasses import dataclass
-from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import ec, ed25519
 
-from esphome import git
 import esphome.codegen as cg
 from esphome.components import network, socket, uart
 from esphome.components.esp32 import (
     VARIANT_ESP32C2,
     add_idf_component,
     add_idf_sdkconfig_option,
-    add_src_cmake,
     only_on_variant,
     request_tls,
+    set_idf_sdkconfig_default,
 )
 from esphome.components.socket import SocketType
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_PORT, CONF_UART_ID
 from esphome.core import CORE, core_data_accessor
 import esphome.final_validate as fv
-from esphome.helpers import copy_file_if_changed, fnv1_hash, write_file_if_changed
+from esphome.helpers import fnv1_hash
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@candrews"]
@@ -30,25 +28,31 @@ AUTO_LOAD = ["socket"]
 MULTI_CONF = True
 
 CONF_AUTHORIZED_KEYS = "authorized_keys"
+CONF_HOST_KEY_TYPE = "host_key_type"
 CONF_UART_SSH_ID = "uart_ssh_id"
 
-# The ESP Component Registry stops at wolfSSL 5.8.2 and wolfSSH 1.4.20, so the releases come from git.
-WOLFSSL_URL = "https://github.com/wolfSSL/wolfssl"
-WOLFSSL_REF = "v5.9.6-stable"
-WOLFSSH_URL = "https://github.com/wolfSSL/wolfssh"
-WOLFSSH_REF = "v1.6.0-stable"
-# Each release's ESP-IDF component, which builds the sources from the root it is given.
-WOLFSSL_STUB = "IDE/Espressif/ESP-IDF/examples/template/components/wolfssl"
-WOLFSSH_STUB = "ide/Espressif/ESP-IDF/examples/wolfssh_template/components/wolfssh"
+# Keep in sync with esphome/idf_component.yml. wolfSSL's registry release is 5.9.6 with two ESP32 fixes.
+WOLFSSL_VERSION = "5.9.6~1"
+WOLFSSH_VERSION = "1.6.0"
 
 uart_ssh_ns = cg.esphome_ns.namespace("uart_ssh")
 UartSsh = uart_ssh_ns.class_("UartSsh", cg.Component, uart.UARTDevice)
+HostKeyType = uart_ssh_ns.enum("HostKeyType", is_class=True)
 # Each supported key type's curve, by its name in the key data (ECDSA only).
 KEY_TYPES: dict[str, tuple[str, ec.EllipticCurve] | None] = {
     "ssh-ed25519": None,
     "ecdsa-sha2-nistp384": ("nistp384", ec.SECP384R1()),
     "ecdsa-sha2-nistp521": ("nistp521", ec.SECP521R1()),
 }
+HOST_KEY_TYPES = {
+    "ssh-ed25519": HostKeyType.HOST_KEY_TYPE_ED25519,
+    "ecdsa-sha2-nistp384": HostKeyType.HOST_KEY_TYPE_ECDSA_NISTP384,
+    "ecdsa-sha2-nistp521": HostKeyType.HOST_KEY_TYPE_ECDSA_NISTP521,
+}
+
+
+def _is_ecdsa(key_type: str) -> bool:
+    return KEY_TYPES[key_type] is not None
 
 
 @dataclass
@@ -128,6 +132,9 @@ CONFIG_SCHEMA = cv.All(
                 cv.ensure_list(validate_authorized_key),
                 cv.Length(min=1),
             ),
+            cv.Optional(CONF_HOST_KEY_TYPE, default="ecdsa-sha2-nistp384"): cv.enum(
+                HOST_KEY_TYPES
+            ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
@@ -142,7 +149,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _final_validate(config: ConfigType) -> None:
-    # The C17 build of wolfSSL below needs add_src_cmake(), which only it emits.
+    # Only built and tested with the native ESP-IDF build.
     if not CORE.using_toolchain_esp_idf:
         raise cv.Invalid(f"{DOMAIN} requires the native ESP-IDF build")
     # The session task waits on its socket, which the raw lwIP implementation cannot do.
@@ -178,8 +185,9 @@ def _encode_authorized_keys(keys: list[str]) -> list[int]:
 
 
 def crypto_build_flags(key_types: set[str]) -> list[str]:
-    """WolfCrypt flags that build only the key types in use; the host key is P-384.
+    """WolfSSL and wolfSSH flags that build only the key types in use.
 
+    X25519, alone and with ML-KEM, is the key exchange of every build; ECDH comes only with an ECDSA key's curve.
     SP math: 2.5 to 4 times faster on an ESP32-S3, about 7 KB per curve, constant time.
     """
     flags = [
@@ -187,53 +195,45 @@ def crypto_build_flags(key_types: set[str]) -> list[str]:
         "-DWOLFSSL_HAVE_SP_ECC",
         # Not every curve wolfCrypt has.
         "-DECC_USER_CURVES",
-        # P-256 is only a key exchange clients may pick; the generic code serves it.
         "-DWOLFSSL_SP_NO_256",
+        # Nothing uses these.
+        "-DNO_MD5",
+        "-DNO_SHA",
     ]
+    if any(map(_is_ecdsa, key_types)):
+        flags.append("-DNO_ECC256")
+    else:
+        # wolfCrypt does not build without a curve, so P-256 stays; nothing refers to it and the linker drops it.
+        flags += ["-DWOLFSSH_NO_ECDSA", "-DWOLFSSH_NO_ECDH"]
     if "ecdsa-sha2-nistp384" in key_types:
         # The bundled settings only enable P-256.
         flags += ["-DHAVE_ECC384", "-DWOLFSSL_SP_384"]
     if "ecdsa-sha2-nistp521" in key_types:
         flags += ["-DHAVE_ECC521", "-DWOLFSSL_SP_521"]
+    else:
+        # The size of every big number, in RAM; the default leaves room for P-521.
+        flags.append("-DSP_INT_BITS=384")
     if "ssh-ed25519" in key_types:
         # wolfSSH only uses ed25519 keys with the streaming verify API.
         flags.append("-DWOLFSSL_ED25519_STREAMING_VERIFY")
     return flags
 
 
-def _add_wolf_component(name: str, url: str, ref: str, stub: str) -> None:
-    """Add a library's own ESP-IDF component, set to build a release checked out from git."""
-    root, _ = git.clone_or_update(
-        url=url, ref=ref, refresh=git.NEVER_REFRESH, domain=DOMAIN
-    )
-    stub_dir = root / stub
-    component = CORE.relative_build_path(DOMAIN, name)
-    for src in stub_dir.rglob("*"):
-        if src.is_file() and src.name != "CMakeLists.txt":
-            copy_file_if_changed(src, component / src.relative_to(stub_dir))
-    # The component reads its source root from this variable before it searches for one.
-    root_var = f"{name.upper()}_ROOT"
-    cmake = (stub_dir / "CMakeLists.txt").read_text(encoding="utf-8")
-    write_file_if_changed(
-        component / "CMakeLists.txt",
-        f'set({root_var} "{Path(root).as_posix()}")\n{cmake}',
-    )
-    add_idf_component(name=name, path=str(component))
-
-
 def _add_wolfssh() -> None:
-    _add_wolf_component("wolfssl", WOLFSSL_URL, WOLFSSL_REF, WOLFSSL_STUB)
-    _add_wolf_component("wolfssh", WOLFSSH_URL, WOLFSSH_REF, WOLFSSH_STUB)
+    add_idf_component(name="wolfssl/wolfssl", ref=WOLFSSL_VERSION)
+    add_idf_component(name="wolfssl/wolfssh", ref=WOLFSSH_VERSION)
+    # Its default, ~/workspace/wolfssl, would replace the component's sources with any checkout found there.
+    set_idf_sdkconfig_default("CONFIG_CUSTOM_SETTING_WOLFSSL_ROOT", "")
     # The wolfSSL component requires esp-tls, which turns mbedTLS TLS on; keep the trim consistent.
     request_tls()
-    # wolfSSL's Espressif port names an enumerator thread_local, a C23 keyword; build it as C17.
-    add_src_cmake(
-        "idf_component_get_property(esphome_wolfssl_lib wolfssl COMPONENT_LIB)\n"
-        'target_compile_options(${esphome_wolfssl_lib} PRIVATE "$<$<COMPILE_LANGUAGE:C>:-std=gnu17>")\n'
-    )
     add_idf_sdkconfig_option("CONFIG_ESP_ENABLE_WOLFSSH", True)
     # The flags reach every source, so they cover the keys of every uart_ssh entry.
-    key_types = {"ecdsa-sha2-nistp384"} | {
+    host_key_types = {conf[CONF_HOST_KEY_TYPE] for conf in CORE.config[DOMAIN]}
+    if "ssh-ed25519" in host_key_types:
+        cg.add_define("USE_UART_SSH_HOST_KEY_ED25519")
+    if any(map(_is_ecdsa, host_key_types)):
+        cg.add_define("USE_UART_SSH_HOST_KEY_ECDSA")
+    key_types = host_key_types | {
         line.split(None, 1)[0]
         for conf in CORE.config[DOMAIN]
         for line in conf[CONF_AUTHORIZED_KEYS]
@@ -279,6 +279,7 @@ async def to_code(config: ConfigType) -> None:
     keys_id = cg.unique_global_id(f"{config[CONF_ID]}_authorized_keys", cg.uint8)
     keys_arr = cg.progmem_array(keys_id, cg.ArrayInitializer(*keys))
     cg.add(var.set_authorized_keys(keys_arr, len(keys)))
+    cg.add(var.set_host_key_type(config[CONF_HOST_KEY_TYPE]))
     # Named by the UART id, which the user always writes, so entries never swap keys.
     cg.add(
         var.set_host_key_hash(fnv1_hash(f"{DOMAIN}_host_key_{config[CONF_UART_ID]}"))

@@ -37,3 +37,7 @@ async def to_code(config: ConfigType) -> None:
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     cg.add_define("USE_WIFI")
+
+
+def request_network_list_scan() -> None:
+    """The stub always has start_network_list_scan()."""

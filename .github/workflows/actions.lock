@@ -95,12 +95,12 @@ workflows:
         - 'actions/create-github-app-token@v3.5.0'
         - 'actions/setup-python@v7.1.0'
         - 'astral-sh/setup-uv@v10.4.2'
-        - 'peter-evans/create-pull-request@v8.1.4'
+        - 'peter-evans/create-pull-request@v8.1.5'
     '.github/workflows/sync-integration-durations.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/create-github-app-token@v3.5.0'
         - 'actions/setup-python@v7.1.0'
-        - 'peter-evans/create-pull-request@v8.1.4'
+        - 'peter-evans/create-pull-request@v8.1.5'
     '.github/workflows/verify-lockfile.yml':
         - 'actions/checkout@v7.0.1'
 dependencies:
@@ -222,9 +222,9 @@ dependencies:
         commit: 'sha1-a823005f58e444f53aa44082571ac2cc45c38a87'
         owner_id: 10510431
         repo_id: 1052387486
-    'peter-evans/create-pull-request@v8.1.4':
-        ref: 'v8.1.4'
-        commit: 'sha1-197560e40247a4a511e4a792e6dbcfbcabd37b03'
+    'peter-evans/create-pull-request@v8.1.5':
+        ref: 'v8.1.5'
+        commit: 'sha1-e5b5aa8e18f676760a46ca8f5678522165749f77'
         owner_id: 18365890
         repo_id: 197176365
     'pre-commit-ci/lite-action@v1.2.0':

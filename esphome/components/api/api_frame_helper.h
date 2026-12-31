@@ -117,11 +117,16 @@ class APIFrameHelper {
   virtual APIError read_packet(ReadPacketBuffer *buffer) = 0;
   bool can_write_without_blocking() { return this->state_ == State::DATA && this->overflow_buf_.empty(); }
   int getpeername(struct sockaddr *addr, socklen_t *addrlen) { return socket_->getpeername(addr, addrlen); }
-  void close() {
+  // abort closes with a TCP reset (Socket::abort()) instead of a graceful close
+  void close(bool abort) {
     if (this->state_ == State::CLOSED)
       return;
     this->state_ = State::CLOSED;
-    this->socket_->close();
+    if (abort) {
+      this->socket_->abort();
+    } else {
+      this->socket_->close();
+    }
   }
   // Manage TCP_NODELAY (Nagle's algorithm) based on message type.
   //
