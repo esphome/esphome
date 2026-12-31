@@ -41,6 +41,11 @@ struct AcknowledgingFrame : public Frame {
   explicit AcknowledgingFrame(const Frame &frame) : Frame(frame) { this->data_[1] |= FLAG_ACKNOWLEDGES; }
 };
 
+/// As a device sends it again.
+struct RepeatedFrame : public Frame {
+  explicit RepeatedFrame(const Frame &frame) : Frame(frame) { this->data_[1] &= ~FLAG_ACKNOWLEDGES; }
+};
+
 struct Radio;
 
 /// Behaves like the devices whose radio traffic was recorded, with their reply times. The first byte of a message is
@@ -331,6 +336,7 @@ inline void FakeDevice::loop(uint32_t now) {
     this->unanswered.clear();
   }
   if (this->send_again != 0 && now >= this->send_again) {
+    this->last = RepeatedFrame(this->last);
     this->radio.waiting.emplace_back(now, to_packet(this->last));
     this->send_again = now + 150 + this->radio.random() % 100;
   }

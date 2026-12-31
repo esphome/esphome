@@ -32,6 +32,7 @@ enum class Task : uint8_t {
 // Goes on with a channel and its level in steps of 0.5 %
 static constexpr uint8_t COMMAND_SET_LEVEL = 2;
 static constexpr uint8_t LEVEL_ON = 200;
+static constexpr uint8_t COMMAND_STOP = 3;  // Goes on with a channel
 // Its kind, a channel and parameters, such as a level with the time until it is reached and the time it lasts
 static constexpr size_t MAX_COMMAND_SIZE = 7;
 using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;
@@ -136,8 +137,10 @@ class Device final {
   void add_status_channel(uint8_t channel) { this->status_channels_ |= 1 << channel; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   /// On a device with levels, a level that waits, or that has to be sent again, replaces it instead.
+  /// A stop does not even wait for a command or a question that is on its way to this or another device.
   void send_command(const Command &command) {
     this->retry_.reset();
+    this->is_interrupted_ = false;
     this->failures_ = 0;  // A new command gets all attempts
     this->command_ = command;
     this->request_(Task::TASK_COMMAND);
@@ -227,6 +230,7 @@ class Device final {
       this->unasked_channels_ = this->status_channels_;
     this->requested_ |= static_cast<uint8_t>(task);
   }
+  void unrequest_(Task task) { this->requested_ &= ~static_cast<uint8_t>(task); }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
   /// If a level was not sent yet, it becomes the command.
   void take_level_();
@@ -236,6 +240,13 @@ class Device final {
 #ifdef USE_HOMEMATICIP_LEVELS
     this->unsent_levels_ = 0;
 #endif
+  }
+  /// A short timer may be over before the status comes, which then looks as if the command was ignored.
+  void forget_timed_command_();
+  /// Whether a stop is to be sent now
+  bool has_stop_(uint32_t now) const {
+    return this->is_requested_(Task::TASK_COMMAND) && !this->command_.empty() && this->command_[0] == COMMAND_STOP &&
+           this->retry_.ready(now);
   }
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void request_links_() {
@@ -291,8 +302,9 @@ class Device final {
   uint8_t sent_level_{NO_LEVEL};  // Whose bit the answer to the command clears
   static constexpr uint8_t NO_LEVEL = 0xFF;
 #endif
-  bool is_unpairing_{false};  // Until it is paired again, as it may miss the end
-  uint8_t failures_{0};
+  bool is_unpairing_{false};    // Until it is paired again, as it may miss the end
+  bool is_interrupted_{false};  // The answer to the last message may still come
+  uint8_t failures_{0};         // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
   RateLimiter<2500> retry_;  // Of a command that it ignored, as it may be busy
@@ -361,16 +373,24 @@ class HomematicIP final : public Component {
 #endif
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
+  /// The answer to an interrupted command came. It is not sent again, also if another exchange with the device holds
+  /// it back.
+  void finish_late_command_(Device &device);
 
   void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
+  bool has_stop_(uint32_t now) const;
   bool start_exchange_(uint32_t now);
+  void interrupt_exchange_(uint32_t now);
   void continue_exchange_(uint32_t now);
   void finish_exchange_(bool accepted);
 #ifdef USE_HOMEMATICIP_SETTINGS
   void finish_setting_step_(Device &device, bool accepted);
   void receive_settings_(Device &device, std::span<const uint8_t> message);
 #endif
-  void fail_exchange_(uint32_t now);
+  /// The sends count toward the limit of the device, and a failed exchange counts as all that it may send.
+  void fail_exchange_(uint32_t now, uint8_t lost_sends);
+  /// Drops what the device was to get, and reports it as gone or as not obeying.
+  void give_up_exchange_(uint32_t now);
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);
@@ -404,6 +424,7 @@ class HomematicIP final : public Component {
   uint32_t last_received_{0};
   uint32_t airtime_slot_started_{0};
   Airtime reply_airtime_;
+  Airtime answer_airtime_;  // Not with the requests, so that neither takes the share of the other one
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
@@ -414,6 +435,7 @@ class HomematicIP final : public Component {
   RateLimiter<10000> save_retry_;
   uint8_t next_device_{0};
   bool clock_used_{false};
+  bool stop_sent_{false};  // By the exchange, or what the device needs before it
 };
 
 }  // namespace esphome::homematicip

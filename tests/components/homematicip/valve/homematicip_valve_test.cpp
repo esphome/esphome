@@ -40,6 +40,8 @@ struct FakeValves : public FakeDevice {
       EXPECT_EQ(command.size(), 7u);
       this->close_at[index] = this->radio.now + decode_duration(encode_uint16(command[5], command[6]));
     }
+    if (this->replies_with_level)
+      return {0, 0x4E, 2, command[1], command[2]};
     return {};
   }
   void act(uint32_t now) override {
@@ -68,7 +70,8 @@ struct FakeValves : public FakeDevice {
   uint32_t report_at{0};
   std::vector<Bytes> received;
   int requests{0};
-  int closed{0};  // By itself
+  int closed{0};                   // By itself
+  bool replies_with_level{false};  // Unlike the recorded one
 };
 
 using Levels = FakeValves::Levels;
@@ -125,6 +128,7 @@ class ValveTest : public AccessPointTest {
 
   FakeValves actuator_{this->radio_};
   std::unique_ptr<Device> device_;
+  std::unique_ptr<Device> shutter_;
   std::array<std::unique_ptr<HomematicIPValve>, 8> valves_;
   std::array<int, 8> published_;
   uint32_t close_after_{0};
@@ -274,6 +278,49 @@ TEST_F(ValveTest, ACommandCanFollowAPositionOnItsWay) {
   this->device_->send_command({COMMAND_SET_LEVEL, 2, 100});
   this->run_(10000);
   EXPECT_EQ(this->actuator_.received, (std::vector<Bytes>{{2, 1, 200}, {2, 2, 100}}));
+}
+
+// The confirmation of an interrupted one comes late, and then only that one has arrived
+TEST_F(ValveTest, AStopOfAShutterDoesNotLoseAPosition) {
+  this->shutter_ = std::make_unique<Device>(DEVICE_2, 0, 3);
+  this->hub_->register_device(this->shutter_.get());
+  this->pair_();
+  Levels wanted{};
+  for (const int lost : {0, 1}) {
+    for (uint32_t pause = 0; pause < 500; pause += 10) {
+      for (const uint8_t valve : {3, 0, 7}) {
+        wanted[valve] ^= 100;
+        this->move_(valve, wanted[valve] / 200.0f);
+      }
+      this->radio_.lose_from_device = lost;
+      this->run_(pause);
+      this->shutter_->send_command({COMMAND_STOP, 4});  // It is out of reach, which takes some airtime
+      this->wait_(2 * MINUTE);
+      ASSERT_EQ(this->actuator_.levels, wanted) << lost << " " << pause;
+      ASSERT_EQ(this->shown_(), wanted) << lost << " " << pause;
+    }
+  }
+  EXPECT_EQ(this->lost_, 0);
+  EXPECT_LE(this->actuator_.received.size(), 330u);  // Of 300, as a confirmation can be lost again
+}
+
+// A late reply with the level confirms an interrupted one, so it is not sent once more
+TEST_F(ValveTest, ALateReplyWithTheLevelIsNotFollowedByTheSameOne) {
+  this->actuator_.replies_with_level = true;
+  this->shutter_ = std::make_unique<Device>(DEVICE_2, 0, 3);
+  this->hub_->register_device(this->shutter_.get());
+  this->pair_();
+  size_t moves = 0;
+  for (uint32_t pause = 0, level = 100; pause < 500; pause += 10, moves++) {
+    level = 300 - level;  // Open and half open by turns
+    this->move_(3, level / 200.0f);
+    this->radio_.lose_from_device = 1;
+    this->run_(pause);
+    this->shutter_->send_command({COMMAND_STOP, 4});  // It is out of reach, which takes some airtime
+    this->wait_(2 * MINUTE);
+    ASSERT_EQ(this->shown_()[3], level) << pause;
+  }
+  EXPECT_EQ(this->actuator_.received.size(), moves);
 }
 
 // So that it can be sent again after a minute
