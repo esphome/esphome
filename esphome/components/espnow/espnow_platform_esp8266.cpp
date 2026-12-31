@@ -31,7 +31,6 @@ void init_radio(uint8_t channel) {
   // soft-AP interface is up. Without Wi-Fi, run a hidden, open soft-AP that accepts no clients so
   // broadcasts (for example from a WizMote style remote) are received.
   softap_config ap{};
-  // On its final channel: moving it later with another config breaks station handshakes after a few times
   ap.channel = channel != 0 ? channel : 1;
   ap.authmode = AUTH_OPEN;
   ap.ssid_hidden = 1;
@@ -54,11 +53,13 @@ void set_channel(uint8_t channel) {
   wifi_promiscuous_enable(true);
   wifi_set_channel(channel);
   wifi_promiscuous_enable(false);
-  // Keep the soft-AP from init_radio() on the same channel so the SDK never retunes the radio to its own
+  // Restart the soft-AP from init_radio() on the new channel, so the SDK never retunes the radio to its own. Changing
+  // it while it runs makes a later Wi-Fi join fail until a reboot.
   softap_config ap{};
   if (wifi_get_opmode() == STATIONAP_MODE && wifi_softap_get_config(&ap) && ap.channel != channel) {
-    ap.channel = channel;
-    wifi_softap_set_config_current(&ap);
+    wifi_set_opmode_current(NULL_MODE);
+    delay(10);
+    init_radio(channel);
   }
 }
 

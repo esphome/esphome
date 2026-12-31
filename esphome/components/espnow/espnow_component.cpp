@@ -216,7 +216,8 @@ void ESPNowComponent::enable() {
 void ESPNowComponent::start_radio_without_wifi_() {
   if (!this->is_wifi_enabled()) {
     platform::init_radio(this->wifi_channel_);
-    this->apply_wifi_channel();
+    if (this->wifi_channel_ != 0)  // not known yet
+      this->apply_wifi_channel();
   }
 }
 
