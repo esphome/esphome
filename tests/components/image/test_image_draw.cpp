@@ -40,6 +40,8 @@ class RecordingDisplay : public TestDisplay {
 // Lets the bulk call fall through to the base class and keeps the pixels it produces.
 class FallbackDisplay : public TestDisplay {
  public:
+  explicit FallbackDisplay(display::DisplayType type = display::DISPLAY_TYPE_COLOR) : type_(type) {}
+  display::DisplayType get_display_type() override { return this->type_; }
   void draw_pixel_at(int x, int y, Color color) override { this->pixels.push_back({x, y, color.raw_32}); }
 
   struct Pixel {
@@ -47,6 +49,9 @@ class FallbackDisplay : public TestDisplay {
     uint32_t raw;
   };
   std::vector<Pixel> pixels;
+
+ protected:
+  display::DisplayType type_;
 };
 
 static constexpr int W = 8, H = 6;
@@ -241,6 +246,39 @@ TEST(ImageDraw, GrayscaleAlphaBlendsAllChannelsAtMidAlpha) {
   image.draw(0, 0, &display, Color(200, 100, 40, 220), Color(20, 60, 180, 10));
   ASSERT_EQ(display.pixels.size(), 1u);
   EXPECT_EQ(display.pixels[0].raw, Color(110, 80, 109, 115).raw_32);
+}
+
+TEST(ImageDraw, OpaqueBlackStaysOnForBinaryDisplay) {
+  struct Case {
+    ImageType type;
+    std::vector<uint8_t> data;
+    int width;
+  };
+  const Case cases[] = {
+      // RGB111: two 4 bit pixels, black with the opaque alpha bit set.
+      {IMAGE_TYPE_RGB111, {0x11}, 2},
+      // RGB565: two black pixels followed by one alpha byte per pixel.
+      {IMAGE_TYPE_RGB565, {0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF}, 2},
+      // RGB: two BGR bytes plus an alpha byte per pixel.
+      {IMAGE_TYPE_RGB, {0x00, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0xFF}, 2},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(static_cast<int>(c.type));
+    Image image(c.data.data(), c.width, 1, c.type, TRANSPARENCY_ALPHA_CHANNEL);
+    FallbackDisplay binary(display::DISPLAY_TYPE_BINARY);
+    image.draw(0, 0, &binary, Color::WHITE, Color::BLACK);
+    ASSERT_EQ(binary.pixels.size(), static_cast<size_t>(c.width));
+    for (const auto &pixel : binary.pixels) {
+      EXPECT_EQ(pixel.raw, Color(0, 0, 0, 0xFF).raw_32) << "at " << pixel.x << "," << pixel.y;
+    }
+
+    FallbackDisplay color;
+    image.draw(0, 0, &color, Color::WHITE, Color::BLACK);
+    ASSERT_EQ(color.pixels.size(), static_cast<size_t>(c.width));
+    for (const auto &pixel : color.pixels) {
+      EXPECT_EQ(pixel.raw, Color(0, 0, 0).raw_32) << "at " << pixel.x << "," << pixel.y;
+    }
+  }
 }
 
 TEST(ImageDraw, GrayscaleAlphaMatchesGradientForEveryAlpha) {
