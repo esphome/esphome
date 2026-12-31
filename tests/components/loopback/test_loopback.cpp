@@ -144,5 +144,16 @@ TEST_F(LoopbackTest, MergedSpeakerRendersForTheOtherMicrophone) {
   EXPECT_EQ(samples[0], 5);
 }
 
+TEST_F(LoopbackTest, MergedSpeakerRendersSilenceBeforeSetup) {
+  Output other_output;
+  TestSpeaker merged{&other_output, nullptr, 16000};
+  this->speaker_.add_merged(&merged);
+  this->mic_.start();
+  int16_t samples[160];
+  samples[0] = 1;
+  merged.render(samples, 10000);
+  EXPECT_EQ(samples[0], 0);
+}
+
 }  // namespace esphome::loopback::testing
 #endif

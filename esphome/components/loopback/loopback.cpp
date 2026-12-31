@@ -40,7 +40,9 @@ void LoopbackSpeaker::setup() {
     this->status_set_error();
     // Audio still passes through. Nothing would drain the queue, so stop filling it.
     this->release_reference_();
+    return;
   }
+  this->ready_ = true;
 }
 
 void LoopbackSpeaker::release_reference_() {
@@ -232,6 +234,8 @@ int LoopbackSpeaker::decimate_(int16_t *mono, int count) const {
 
 void LoopbackSpeaker::render_(int16_t *mono, int count, int64_t start_us) {
   std::fill_n(mono, count, 0);
+  if (!this->ready_)
+    return;
   Played event;
   while (xQueuePeek(this->played_queue_, &event, 0) == pdTRUE) {
     // Map the end of the DMA write to this microphone block's sample clock.
