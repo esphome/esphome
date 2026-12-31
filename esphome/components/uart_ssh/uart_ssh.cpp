@@ -581,12 +581,10 @@ void UartSsh::bridge_() {
       this->end_(LOG_STR("client closed the channel"), false, WS_SUCCESS);
       return;
     }
-#if LIBWOLFSSH_VERSION_HEX >= 0x01006000  // clang-tidy reads the registry's wolfSSH 1.4.20 headers.
     if (err == WS_DISCONNECT) {
       this->end_(LOG_STR("client disconnected"), false, WS_SUCCESS);
       return;
     }
-#endif
     if (err != WS_SUCCESS) {
       // After the exit, any end of the connection is the client finishing.
       this->end_(exit_sent ? LOG_STR("client done") : LOG_STR("connection failed"), !exit_sent, err);

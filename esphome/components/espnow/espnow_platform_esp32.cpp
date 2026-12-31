@@ -28,11 +28,11 @@ static void on_data_received(const esp_now_recv_info_t *info, const uint8_t *dat
 
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
 static void on_send_report(const esp_now_send_info_t *info, esp_now_send_status_t status) {
-  global_esp_now->send_reported(info->des_addr, status);
+  global_esp_now->send_reported(status);
 }
 #else
 static void on_send_report(const uint8_t *mac_addr, esp_now_send_status_t status) {
-  global_esp_now->send_reported(mac_addr, status);
+  global_esp_now->send_reported(status);
 }
 #endif
 

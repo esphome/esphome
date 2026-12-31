@@ -1,94 +1,15 @@
-#include <gtest/gtest.h>
+#include "common.h"
 
-#include <list>
 #include <memory>
-#include <new>
-#include <string>
-#include <vector>
 
-#include "esphome/components/nextion/nextion.h"
-#include "esphome/components/uart/uart_component.h"
-#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 
 namespace esphome::nextion::testing {
 
-// Sets the loop clock the component reads through App.get_loop_component_start_time(), so spacing can be
-// stepped forward deterministically. The guard only publishes the time; it does not restore it on destruction.
-static void set_loop_time(uint32_t now) { LoopBlockingGuard clock(nullptr, LOG_STR("test"), now); }
-
-// Explicit instantiation skips access checks, which lets the test reach the queue and the response
-// handlers without making them public on the component.
-template<std::list<NextionQueue *> Nextion::*Q, void (Nextion::*N)(int), void (Nextion::*S)(const std::string &),
-         void (Nextion::*R)(NextionQueue *), bool NextionBase::*U, bool (Nextion::*RQ)(bool), void (Nextion::*PP)()>
-struct NextionAccess {
-  friend std::list<NextionQueue *> &queue(Nextion &nextion) { return nextion.*Q; }
-  friend void numeric_return(Nextion &nextion, int value) { (nextion.*N)(value); }
-  friend void string_return(Nextion &nextion, const std::string &value) { (nextion.*S)(value); }
-  friend void release_queue_entry(Nextion &nextion, NextionQueue *entry) { (nextion.*R)(entry); }
-  friend void mark_setup(Nextion &nextion) { nextion.*U = true; }
-  friend bool remove_from_q(Nextion &nextion, bool report_empty) { return (nextion.*RQ)(report_empty); }
-  friend void process_pending(Nextion &nextion) { (nextion.*PP)(); }
-};
-std::list<NextionQueue *> &queue(Nextion &nextion);
-void numeric_return(Nextion &nextion, int value);
-void string_return(Nextion &nextion, const std::string &value);
-void release_queue_entry(Nextion &nextion, NextionQueue *entry);
-void mark_setup(Nextion &nextion);
-bool remove_from_q(Nextion &nextion, bool report_empty);
-void process_pending(Nextion &nextion);
-template struct NextionAccess<&Nextion::nextion_queue_, &Nextion::set_numeric_return_, &Nextion::set_string_return_,
-                              &Nextion::release_queue_entry_, &Nextion::is_setup_, &Nextion::remove_from_q_,
-                              &Nextion::process_pending_in_queue_>;
-
-/// Accepts the commands the component writes; the display never answers
-class FakeUART : public uart::UARTComponent {
- public:
-  /// Every byte written, so tests can check what reached the wire and in what order
-  std::string sent;
-
-  void write_array(const uint8_t *data, size_t len) override {
-    this->sent.append(reinterpret_cast<const char *>(data), len);
-  }
-  bool peek_byte(uint8_t *data) override { return false; }
-  bool read_array(uint8_t *data, size_t len) override { return false; }
-  size_t available() override { return 0; }
-  uart::UARTFlushResult flush() override { return uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
-#if defined(USE_ESP8266) || defined(USE_ESP32)
-  void load_settings(bool dump_config) override {}
-#endif  // defined(USE_ESP8266) || defined(USE_ESP32)
-
- protected:
-  void check_logger_conflict() override {}
-};
-
-/// Stands in for a sensor, switch or text sensor and records the value it receives
-class MockComponent : public NextionComponentBase {
- public:
-  MockComponent(const std::string &name, NextionQueueType type) : type_(type) { this->set_variable_name(name); }
-
-  NextionQueueType get_queue_type() const override { return this->type_; }
-  void set_state_from_int(int state_value, bool publish, bool send_to_nextion) override {
-    this->received = true;
-    this->int_value = state_value;
-  }
-  void set_state_from_string(const std::string &state_value, bool publish, bool send_to_nextion) override {
-    this->received = true;
-    this->str_value = state_value;
-  }
-
-  bool received{false};
-  int int_value{0};
-  std::string str_value;
-
- protected:
-  NextionQueueType type_;
-};
-
-class DeliverQueueResponse : public ::testing::Test {
+class DeliverQueueResponse : public NextionTest {
  protected:
   void SetUp() override {
-    this->nextion_.set_uart_parent(&this->uart_);
+    NextionTest::SetUp();
     mark_setup(this->nextion_);
   }
 
@@ -98,6 +19,7 @@ class DeliverQueueResponse : public ::testing::Test {
         release_queue_entry(this->nextion_, entry);
     }
     queue(this->nextion_).clear();
+    NextionTest::TearDown();
   }
 
   /// Queues a query the way add_to_get_queue() does. An unsent query still waits for command spacing.
@@ -125,21 +47,6 @@ class DeliverQueueResponse : public ::testing::Test {
     return names;
   }
 
-  /// Commands that reached the wire, in order. send_command_() ends each with the 0xFF 0xFF 0xFF terminator.
-  std::vector<std::string> sent_commands_() {
-    std::vector<std::string> commands;
-    const std::string terminator(3, static_cast<char>(0xFF));
-    size_t start = 0;
-    size_t end = 0;
-    while ((end = this->uart_.sent.find(terminator, start)) != std::string::npos) {
-      commands.push_back(this->uart_.sent.substr(start, end - start));
-      start = end + terminator.size();
-    }
-    return commands;
-  }
-
-  FakeUART uart_;
-  Nextion nextion_;
   std::vector<std::unique_ptr<MockComponent>> components_;
 };
 
@@ -291,12 +198,12 @@ TEST_F(DeliverQueueResponse, WriteDoesNotOvertakePendingCommand) {
 
   set_loop_time(1100);                  // spacing elapsed
   this->nextion_.send_command("cmd3");  // must queue behind cmd2, not overtake it
-  EXPECT_EQ(this->sent_commands_(), std::vector<std::string>{"cmd1"});
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"cmd1"});
 
   process_pending(this->nextion_);  // sends cmd2
   set_loop_time(1200);
   process_pending(this->nextion_);  // sends cmd3
-  EXPECT_EQ(this->sent_commands_(), (std::vector<std::string>{"cmd1", "cmd2", "cmd3"}));
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"cmd1", "cmd2", "cmd3"}));
 }
 
 // A GET follows the same rule: while an earlier command is still waiting, the query is kept pending and only
@@ -311,12 +218,12 @@ TEST_F(DeliverQueueResponse, GetDoesNotOvertakePendingCommand) {
 
   set_loop_time(1100);                      // spacing elapsed
   this->nextion_.add_to_get_queue(sensor);  // must queue behind cmd2
-  EXPECT_EQ(this->sent_commands_(), std::vector<std::string>{"cmd1"});
+  EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"cmd1"});
 
   process_pending(this->nextion_);  // sends cmd2
   set_loop_time(1200);
   process_pending(this->nextion_);  // sends "get bri"
-  EXPECT_EQ(this->sent_commands_(), (std::vector<std::string>{"cmd1", "cmd2", "get bri"}));
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"cmd1", "cmd2", "get bri"}));
 }
 
 }  // namespace esphome::nextion::testing

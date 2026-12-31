@@ -176,6 +176,7 @@ TEST_F(WiFiRetryPhaseTest, ScanThatIsNeverStartedEndsInAHiddenAttempt) {
 TEST_F(WiFiRetryPhaseTest, NetworkMissingFromScanIsTriedAsHidden) {
   this->add_network_(make_ap("home"));
 
+  this->wifi_.set_keep_scan_results(true);  // otherwise the driver callback drops the neighbour
   this->scan_({make_result("neighbour", BSSID_B)});
 
   ASSERT_EQ(host_hooks.connects, 1);
@@ -190,6 +191,7 @@ TEST_F(WiFiRetryPhaseTest, HiddenRetryKeepsThePinnedBssidOnAnyChannel) {
   this->add_network_(ap);
 
   // The SSID is not in the scan at all, so the retry probes for it as a hidden network
+  this->wifi_.set_keep_scan_results(true);  // otherwise the driver callback drops the neighbour
   this->scan_({make_result("neighbour", BSSID_B)});
 
   ASSERT_EQ(host_hooks.connects, 1);
