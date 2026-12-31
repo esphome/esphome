@@ -5,6 +5,7 @@
 #include <type_traits>
 
 #include "esphome/core/defines.h"
+#include "esphome/core/optional.h"
 #include "zigbee_attribute_base_esp32.h"
 
 #ifdef USE_ESP32
