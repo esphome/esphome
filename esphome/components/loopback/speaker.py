@@ -13,8 +13,8 @@ from esphome.const import (
     CONF_TASK_STACK_IN_PSRAM,
     PLATFORM_ESP32,
 )
-import esphome.final_validate as fv
 from esphome.core.entity_helpers import inherit_property_from
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["microphone"]
