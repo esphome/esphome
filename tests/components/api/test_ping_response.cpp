@@ -74,7 +74,7 @@ class PingResponseTest : public ::testing::Test {
   void schedule_front_(uint16_t message_type) { this->conn_->schedule_message_front_(nullptr, message_type, 0); }
   size_t queued_pongs_() const {
     size_t n = 0;
-    for (const auto &item : this->conn_->deferred_batch_.items) {
+    for (const auto &item : this->conn_->deferred_batch_) {
       if (item.message_type == PingResponse::MESSAGE_TYPE)
         n++;
     }

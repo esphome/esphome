@@ -5,7 +5,7 @@
 
 namespace esphome::aqi::testing {
 
-// US AQI (EPA 2024): PM2.5 225.5-500.4 -> 301-500, PM10 425-604 -> 301-500.
+// US AQI (EPA 2024): PM2.5 225.5-325.4 -> 301-500, PM10 425-604 -> 301-500.
 
 TEST(USAQI, LowRangeUnaffectedByExtendedFlag) {
   AQICalculator calc;
@@ -18,8 +18,8 @@ TEST(USAQI, HazardousInterpolatesNotPinnedAt301) {
   AQICalculator calc;
   // Regression guard: the old FLT_MAX top bucket collapsed every hazardous reading to 301.
   EXPECT_EQ(calc.get_aqi(225.5f, 0.0f, false), 301);  // band start
-  EXPECT_EQ(calc.get_aqi(250.0f, 0.0f, false), 319);  // interpolated, not 301
-  EXPECT_EQ(calc.get_aqi(500.4f, 0.0f, false), 500);  // band top
+  EXPECT_EQ(calc.get_aqi(250.0f, 0.0f, false), 350);  // interpolated, not 301
+  EXPECT_EQ(calc.get_aqi(325.4f, 0.0f, false), 500);  // band top
 }
 
 TEST(USAQI, DefaultClampsAtStandardMaximum) {
@@ -31,8 +31,8 @@ TEST(USAQI, DefaultClampsAtStandardMaximum) {
 
 TEST(USAQI, ExtendedRangeExtrapolatesBeyond500) {
   AQICalculator calc;
-  EXPECT_EQ(calc.get_aqi(600.0f, 0.0f, true), 572);
-  EXPECT_EQ(calc.get_aqi(1000.0f, 0.0f, true), 862);
+  EXPECT_EQ(calc.get_aqi(600.0f, 0.0f, true), 1047);
+  EXPECT_EQ(calc.get_aqi(1000.0f, 0.0f, true), 1844);
   EXPECT_EQ(calc.get_aqi(0.0f, 700.0f, true), 607);  // PM10 extrapolated past 500
 }
 
