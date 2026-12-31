@@ -117,6 +117,8 @@ void SPIDelegateBitBash::drive_line_(bool drive) {
 
 void SPIDelegateBitBash::begin_transaction() {
   this->drive_line_(false);
+  // Setup or another device can leave the clock at the other level, and the device would count that edge
+  this->clk_pin_->digital_write(this->clock_polarity_);
   SPIDelegate::begin_transaction();
 }
 

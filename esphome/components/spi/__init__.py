@@ -633,6 +633,15 @@ def final_validate_device_schema(
 ) -> cv.Schema:
     hub_schema = {}
     if three_wire:
+
+        def validate_mosi(pin: ConfigType) -> ConfigType:
+            # Many expanders cannot turn an output into an input
+            if pins.PIN_SCHEMA_REGISTRY.get_key(pin) != CORE.target_platform:
+                raise cv.Invalid(
+                    f"Component {name} answers on the mosi_pin, so it must be a pin of the chip itself"
+                )
+            return pin
+
         hub_schema[cv.Optional(CONF_INTERFACE_INDEX)] = cv.invalid(
             f"Component {name} answers on the mosi_pin, which needs 'interface: software'"
         )
@@ -649,7 +658,7 @@ def final_validate_device_schema(
                 CONF_MOSI_PIN,
                 msg=f"Component {name} requires this spi bus to declare a mosi_pin",
             )
-        ] = cv.valid
+        ] = validate_mosi if three_wire else cv.valid
 
     return cv.Schema(
         {cv.Required(CONF_SPI_ID): fv.id_declaration_match_schema(hub_schema)},

@@ -6,6 +6,7 @@ import pytest
 
 from esphome import config_validation as cv
 import esphome.codegen as cg
+from esphome.components.sn74hc595 import CONF_SN74HC595
 from esphome.components.spi import (
     CONF_INTERFACE_INDEX,
     final_validate_device_schema,
@@ -16,6 +17,7 @@ from esphome.const import (
     CONF_ID,
     CONF_MISO_PIN,
     CONF_MOSI_PIN,
+    CONF_NUMBER,
     CONF_SPI_ID,
     PlatformFramework,
 )
@@ -39,6 +41,10 @@ def _validate(bus: ConfigType) -> None:
         fv.full_config.reset(token)
 
 
+def _mosi_pin() -> ConfigType:
+    return {CONF_MOSI_PIN: {CORE.target_platform: None, CONF_NUMBER: 23}}
+
+
 PLATFORMS = pytest.mark.parametrize(
     "platform_framework",
     [
@@ -55,7 +61,7 @@ def test_accepts_a_software_bus(
     set_core_config: SetCoreConfigCallable, platform_framework: PlatformFramework
 ) -> None:
     set_core_config(platform_framework)
-    _validate({CONF_MOSI_PIN: 23})
+    _validate(_mosi_pin())
 
 
 @PLATFORMS
@@ -64,13 +70,21 @@ def test_refuses_a_hardware_bus(
 ) -> None:
     set_core_config(platform_framework)
     with pytest.raises(cv.Invalid, match="interface: software"):
-        _validate({CONF_MOSI_PIN: 23, CONF_INTERFACE_INDEX: 0})
+        _validate({**_mosi_pin(), CONF_INTERFACE_INDEX: 0})
 
 
 def test_needs_the_mosi_pin(set_core_config: SetCoreConfigCallable) -> None:
     set_core_config(PlatformFramework.ESP32_IDF)
     with pytest.raises(cv.Invalid, match="mosi_pin"):
         _validate({CONF_MISO_PIN: 19})
+
+
+def test_refuses_a_pin_of_an_expander(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    with pytest.raises(cv.Invalid, match="pin of the chip itself"):
+        _validate({CONF_MOSI_PIN: {CONF_SN74HC595: "expander", CONF_NUMBER: 3}})
 
 
 @pytest.mark.asyncio

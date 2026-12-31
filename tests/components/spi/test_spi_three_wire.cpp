@@ -122,7 +122,6 @@ class SPIThreeWire : public ::testing::TestWithParam<std::tuple<SPIMode, SPIBitO
     this->device_.set_bit_order(this->line_.bit_order);
     this->device_.set_three_wire(true);
     this->device_.spi_setup();
-    this->line_.clock = this->line_.idle_clock();  // The bus leaves it high in all modes
   }
   void TearDown() override {
     EXPECT_FALSE(this->line_.conflict);
