@@ -55,13 +55,12 @@ def _open_end(margin: float, open_duration: float, close_duration: float) -> flo
 
 
 def _validate_open_end_margin(config: ConfigType) -> ConfigType:
-    if (margin := config.get(CONF_OPEN_END_MARGIN)) is None:
-        if CONF_REFERENCE_RUN_EVERY in config:
-            raise cv.Invalid(
-                f"{CONF_REFERENCE_RUN_EVERY} requires {CONF_OPEN_END_MARGIN}",
-                path=[CONF_REFERENCE_RUN_EVERY],
-            )
-    elif margin.total_milliseconds * 2 > config[CONF_OPEN_DURATION].total_milliseconds:
+    margin = config.get(CONF_OPEN_END_MARGIN)
+    if (
+        margin is not None
+        and margin.total_milliseconds * 2
+        > config[CONF_OPEN_DURATION].total_milliseconds
+    ):
         raise cv.Invalid(
             f"{CONF_OPEN_END_MARGIN} must be at most half of {CONF_OPEN_DURATION}",
             path=[CONF_OPEN_END_MARGIN],
@@ -112,6 +111,7 @@ CONFIG_SCHEMA = cv.All(
         }
     )
     .extend(cv.COMPONENT_SCHEMA),
+    cv.key_requires(CONF_REFERENCE_RUN_EVERY, CONF_OPEN_END_MARGIN),
     _validate_open_end_margin,
 )
 

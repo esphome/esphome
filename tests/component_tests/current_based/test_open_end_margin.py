@@ -43,7 +43,7 @@ def test_accepts(options: ConfigType) -> None:
     [
         ({"open_end_margin": "9ms"}, "at least"),
         ({"open_end_margin": "5001ms"}, "at most half of open_duration"),
-        ({"reference_run_every": 5}, "requires open_end_margin"),
+        ({"reference_run_every": 5}, "requires 'open_end_margin'"),
         ({"open_end_margin": "300ms", "reference_run_every": 1}, "at least 2"),
         ({"open_end_margin": "300ms", "reference_run_every": 256}, "at most 255"),
     ],

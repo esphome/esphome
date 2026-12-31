@@ -2,6 +2,8 @@
 
 from collections.abc import Callable
 
+import pytest
+
 from esphome.core import CORE
 
 CONFIG = """
@@ -35,3 +37,18 @@ def test_actions_are_stoppable(generate_defines: Callable[[str], set[str]]) -> N
     generate_defines(CONFIG)
     generated = CORE.cpp_global_section + CORE.cpp_main_section
     assert generated.count("trigger_target_stoppable<") == 3
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ("", False),
+        ("    open_end_margin: 300ms\n", True),
+    ],
+)
+def test_open_end_margin_define(
+    generate_defines: Callable[[str], set[str]], options: str, expected: bool
+) -> None:
+    """The code of the early stop is only built for a cover with a margin."""
+    defines = generate_defines(CONFIG + options)
+    assert ("USE_CURRENT_BASED_OPEN_END_MARGIN" in defines) is expected
