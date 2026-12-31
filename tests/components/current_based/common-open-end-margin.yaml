@@ -1,0 +1,32 @@
+sensor:
+  - platform: template
+    id: current_based_motor_current
+
+switch:
+  - platform: template
+    id: current_based_open_relay
+    optimistic: true
+  - platform: template
+    id: current_based_close_relay
+    optimistic: true
+
+cover:
+  - platform: current_based
+    name: Early Stop Cover
+    id: early_stop_cover
+    open_sensor: current_based_motor_current
+    open_moving_current_threshold: 0.5
+    open_duration: 12s
+    open_end_margin: 300ms
+    reference_run_every: 5
+    open_action:
+      - switch.turn_on: current_based_open_relay
+    close_sensor: current_based_motor_current
+    close_moving_current_threshold: 0.5
+    close_duration: 10s
+    close_action:
+      - switch.turn_on: current_based_close_relay
+    stop_action:
+      - switch.turn_off: current_based_open_relay
+      - switch.turn_off: current_based_close_relay
+    malfunction_detection: false

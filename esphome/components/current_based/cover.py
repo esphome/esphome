@@ -20,6 +20,9 @@ CONF_CLOSE_SENSOR = "close_sensor"
 CONF_CLOSE_MOVING_CURRENT_THRESHOLD = "close_moving_current_threshold"
 CONF_CLOSE_OBSTACLE_CURRENT_THRESHOLD = "close_obstacle_current_threshold"
 
+CONF_OPEN_END_MARGIN = "open_end_margin"
+CONF_REFERENCE_RUN_EVERY = "reference_run_every"
+
 CONF_OBSTACLE_ROLLBACK = "obstacle_rollback"
 CONF_MALFUNCTION_DETECTION = "malfunction_detection"
 CONF_MALFUNCTION_ACTION = "malfunction_action"
@@ -31,7 +34,25 @@ CurrentBasedCover = current_based_ns.class_(
     "CurrentBasedCover", cover.Cover, cg.Component
 )
 
-CONFIG_SCHEMA = (
+DEFAULT_REFERENCE_RUN_EVERY = 10
+
+
+def _validate_open_end_margin(config: ConfigType) -> ConfigType:
+    if (margin := config.get(CONF_OPEN_END_MARGIN)) is None:
+        if CONF_REFERENCE_RUN_EVERY in config:
+            raise cv.Invalid(
+                f"{CONF_REFERENCE_RUN_EVERY} requires {CONF_OPEN_END_MARGIN}",
+                path=[CONF_REFERENCE_RUN_EVERY],
+            )
+    elif margin.total_milliseconds * 2 > config[CONF_OPEN_DURATION].total_milliseconds:
+        raise cv.Invalid(
+            f"{CONF_OPEN_END_MARGIN} must be at most half of {CONF_OPEN_DURATION}",
+            path=[CONF_OPEN_END_MARGIN],
+        )
+    return config
+
+
+CONFIG_SCHEMA = cv.All(
     cover.cover_schema(CurrentBasedCover)
     .extend(
         {
@@ -45,6 +66,10 @@ CONFIG_SCHEMA = (
             ),
             cv.Required(CONF_OPEN_ACTION): automation.validate_automation(single=True),
             cv.Required(CONF_OPEN_DURATION): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_OPEN_END_MARGIN): cv.time_period_range(
+                cv.positive_time_period_milliseconds, min="1ms"
+            ),
+            cv.Optional(CONF_REFERENCE_RUN_EVERY): cv.int_range(min=2, max=255),
             cv.Required(CONF_CLOSE_SENSOR): cv.use_id(sensor.Sensor),
             cv.Required(CONF_CLOSE_MOVING_CURRENT_THRESHOLD): cv.float_range(
                 min=0, min_included=False
@@ -68,7 +93,8 @@ CONFIG_SCHEMA = (
             ): cv.positive_time_period_milliseconds,
         }
     )
-    .extend(cv.COMPONENT_SCHEMA)
+    .extend(cv.COMPONENT_SCHEMA),
+    _validate_open_end_margin,
 )
 
 
@@ -137,3 +163,11 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_on_malfunction(callback))
     cg.add(var.set_start_sensing_delay(config[CONF_START_SENSING_DELAY]))
     cg.add(var.set_direction_change_wait_time(config[CONF_DIRECTION_CHANGE_WAIT_TIME]))
+    if (open_end_margin := config.get(CONF_OPEN_END_MARGIN)) is not None:
+        cg.add_define("USE_CURRENT_BASED_OPEN_END_MARGIN")
+        cg.add(
+            var.set_open_end_margin(
+                open_end_margin,
+                config.get(CONF_REFERENCE_RUN_EVERY, DEFAULT_REFERENCE_RUN_EVERY),
+            )
+        )

@@ -2,7 +2,9 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
+#include <algorithm>
 #include <cfloat>
+#include <cinttypes>
 #include <cmath>
 
 namespace esphome::current_based {
@@ -55,6 +57,11 @@ void CurrentBasedCover::control(const CoverCall &call) {
     auto pos = *opt_pos;
     if (fabsf(this->position - pos) < 0.01f) {
       // already at target
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+      // Closing from the open end shows it as open until it is past the early stop, which must not hide the command
+      if (this->open_end_margin_ != 0 && pos == COVER_OPEN && this->current_operation == COVER_OPERATION_CLOSING)
+        this->direction_idle_();
+#endif
     } else {
       auto op = pos < this->position ? COVER_OPERATION_CLOSING : COVER_OPERATION_OPENING;
       this->target_position_ = pos;
@@ -116,6 +123,12 @@ void CurrentBasedCover::loop() {
   this->recompute_position_();
 
   if (this->current_operation != COVER_OPERATION_IDLE && this->is_at_target_()) {
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+    if (this->current_operation == COVER_OPERATION_OPENING && this->stops_early_()) {
+      this->early_stops_++;
+      ESP_LOGD(TAG, "'%s' - Stopping before the open end.", LOG_STR_ARG(this->get_log_name()));
+    }
+#endif
     this->direction_idle_();
   }
 
@@ -130,6 +143,14 @@ void CurrentBasedCover::direction_idle_(float new_position) {
   this->start_direction_(COVER_OPERATION_IDLE);
   if (new_position != FLT_MAX) {
     this->position = new_position;
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+    this->past_open_ = 0.0f;
+    if (new_position == COVER_OPEN && this->open_end_margin_ != 0) {
+      const float margin = this->open_end_margin_part_();
+      this->past_open_ = margin / (1.0f - margin);
+      this->early_stops_ = 0;
+    }
+#endif
   }
   this->publish_state();
 }
@@ -169,6 +190,14 @@ void CurrentBasedCover::dump_config() {
   if (this->max_duration_ != UINT32_MAX) {
     ESP_LOGCONFIG(TAG, "  Maximum duration: %.1fs", this->max_duration_ / 1e3f);
   }
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  if (this->open_end_margin_ != 0) {
+    ESP_LOGCONFIG(TAG,
+                  "  Open end margin: %" PRIu32 "ms\n"
+                  "  Reference run every: %u openings",
+                  this->open_end_margin_, this->max_early_stops_ + 1u);
+  }
+#endif
   ESP_LOGCONFIG(TAG,
                 "  Start sensing delay: %.1fs\n"
                 "  Direction change wait time: %.1fs\n"
@@ -210,7 +239,7 @@ bool CurrentBasedCover::is_initial_delay_finished_() const {
 bool CurrentBasedCover::is_at_target_() const {
   switch (this->current_operation) {
     case COVER_OPERATION_OPENING:
-      if (this->target_position_ == COVER_OPEN) {
+      if (this->target_position_ == COVER_OPEN && !this->stops_early_()) {
         if (!this->is_initial_delay_finished_())  // During initial delay, state is assumed
           return false;
         return !this->is_opening_();
@@ -266,6 +295,11 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     case COVER_OPERATION_OPENING:
       this->last_operation_ = dir;
       action = this->open_action_;
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+      // Already past the early stop (rollback or toggle): only the open end is left as a target
+      if (this->position >= COVER_OPEN)
+        this->early_stops_ = this->max_early_stops_;
+#endif
       break;
     case COVER_OPERATION_CLOSING:
       this->last_operation_ = dir;
@@ -312,8 +346,17 @@ void CurrentBasedCover::recompute_position_() {
   }
 
   const uint32_t elapsed = time_since(this->last_recompute_time_);
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  // The position covers the way from the closed end to the early stop, past_open_ the rest up to the open end
+  const float early_stop = 1.0f - this->open_end_margin_part_();
+  const float way =
+      clamp(this->position + this->past_open_ + dir * elapsed / action_dur / early_stop, 0.0f, 1.0f / early_stop);
+  this->position = std::min(way, COVER_OPEN);
+  this->past_open_ = way - this->position;
+#else
   this->position += dir * elapsed / action_dur;
   this->position = clamp(this->position, 0.0F, 1.0F);
+#endif
 
   this->last_recompute_time_ += elapsed;
 }

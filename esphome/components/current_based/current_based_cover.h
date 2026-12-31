@@ -31,6 +31,14 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   }
   void set_open_duration(uint32_t open_duration) { this->open_duration_ = open_duration; }
 
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  void set_open_end_margin(uint32_t open_end_margin, uint8_t reference_run_every) {
+    this->open_end_margin_ = open_end_margin;
+    // The first run is a reference run
+    this->max_early_stops_ = this->early_stops_ = reference_run_every - 1;
+  }
+#endif
+
   void set_close_action(TriggerTarget<> target) { this->close_action_ = target; }
   void set_close_moving_current_threshold(float close_moving_current_threshold) {
     this->close_moving_current_threshold_ = close_moving_current_threshold;
@@ -74,6 +82,19 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void start_direction_(cover::CoverOperation dir);
 
   void recompute_position_();
+  /// Whether opening stops before the open end, and not at the end switch
+  bool stops_early_() const {
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+    return this->open_end_margin_ != 0 && this->target_position_ == cover::COVER_OPEN &&
+           this->early_stops_ < this->max_early_stops_;
+#else
+    return false;
+#endif
+  }
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  /// Part of the whole way that is left between the early stop and the open end
+  float open_end_margin_part_() const { return static_cast<float>(this->open_end_margin_) / this->open_duration_; }
+#endif
   void notify_malfunction_() {
 #ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
     if (this->on_malfunction_ != nullptr)
@@ -87,6 +108,12 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   float open_moving_current_threshold_{0.0f};
   float open_obstacle_current_threshold_{FLT_MAX};
   uint32_t open_duration_{0};
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  uint32_t open_end_margin_{0};
+  float past_open_{0.0f};       // way past the early stop, in units of the position; only above 0 at COVER_OPEN
+  uint8_t max_early_stops_{0};  // between two runs to the open end
+  uint8_t early_stops_{0};      // since the open end was last reached
+#endif
 
   TriggerTarget<> close_action_;
   float close_moving_current_threshold_{0.0f};
