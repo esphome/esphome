@@ -153,7 +153,7 @@ async def to_code(config: ConfigType) -> None:
                 # fmt: off
                 glyph_table.append(
                     ord(codepoint)
-                    | ((BOARDS[config[CONF_DEVICE]].flip_glyph(BOARDS[config[CONF_DEVICE]].format_segments(segments)))<< 16)
+                    | ((BOARDS[config[CONF_DEVICE]].format_segments(BOARDS[config[CONF_DEVICE]].flip_glyph(segments)))<< 16)
                 )
                 # fmt: on
             else:
