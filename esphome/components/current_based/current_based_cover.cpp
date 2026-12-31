@@ -124,12 +124,13 @@ void CurrentBasedCover::loop() {
   if (this->current_operation != COVER_OPERATION_IDLE && this->is_at_target_()) {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
     if (this->stops_early_()) {
-      this->early_stops_++;
-      this->opened_ = true;
-      ESP_LOGD(TAG, "'%s' - Stopping before the open end.", LOG_STR_ARG(this->get_log_name()));
+      this->early_stop_();
+    } else {
+      this->direction_idle_();
     }
-#endif
+#else
     this->direction_idle_();
+#endif
   }
 
   // Send current position every second
@@ -284,16 +285,22 @@ bool CurrentBasedCover::is_at_target_() const {
 void CurrentBasedCover::schedule_early_stop_() {
   if (this->current_operation != COVER_OPERATION_OPENING || !this->stops_early_())
     return;
-  // The loop may run too seldom (loop_interval) to stop within the margin. 2 ms more, because the position is rounded;
-  // if it is still just below the target then, the next timeout follows at once.
-  const uint32_t left = std::max(this->time_to_end_(this->position) - this->time_to_end_(COVER_OPEN), 0.0f) + 2;
+  // The loop may run too seldom (loop_interval) to stop within the margin
+  const uint32_t left = std::max(this->time_to_end_(this->position) - this->time_to_end_(COVER_OPEN), 0.0f);
   const uint32_t passed = millis() - this->last_recompute_time_;
   this->set_timeout(EARLY_STOP_TIMEOUT_ID, left - std::min(left, passed), [this]() {
-    if (this->current_operation != COVER_OPERATION_OPENING || !this->stops_early_())
-      return;  // stopped, reversed, or no longer stopping early
-    this->loop();
-    this->schedule_early_stop_();
+    if (this->current_operation == COVER_OPERATION_OPENING && this->stops_early_())
+      this->early_stop_();  // otherwise stopped, reversed, or no longer stopping early
   });
+}
+
+void CurrentBasedCover::early_stop_() {
+  this->recompute_position_();
+  this->position = COVER_OPEN;  // the timeout may come a little before the position is rounded up to it
+  this->early_stops_++;
+  this->opened_ = true;
+  ESP_LOGD(TAG, "'%s' - Stopping before the open end.", LOG_STR_ARG(this->get_log_name()));
+  this->direction_idle_();
 }
 #endif
 

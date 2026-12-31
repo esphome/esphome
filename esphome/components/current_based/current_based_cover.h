@@ -114,6 +114,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   }
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
   void schedule_early_stop_();
+  void early_stop_();
   /// A roller shutter opens slower than it closes because the motor lifts its weight, which is small near the open end.
   /// So both directions are taken as equally fast there, and opening as slower the further the cover is closed. A drive
   /// that is slower there too stops a little lower after each short run, not at the end switch.

@@ -48,6 +48,17 @@ class CurrentBasedCoverOpenEndMarginTest : public CurrentBasedCoverRunTest {
     EXPECT_EQ(this->cover_.position, COVER_OPEN);
     EXPECT_FALSE(relays.open);
   }
+
+  // The same without a loop of the cover, so only the timeout can stop it
+  void expect_early_stop_without_loop_(uint32_t ms) {
+    this->open_();
+    run_scheduler(ms - 20);
+    EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+    run_scheduler(40);
+    EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+    EXPECT_EQ(this->cover_.position, COVER_OPEN);
+    EXPECT_FALSE(relays.open);
+  }
 };
 
 TEST_F(CurrentBasedCoverOpenEndMarginTest, FirstRunGoesToTheEndSwitch) {
@@ -363,6 +374,20 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopOfANewTargetDoesNotWaitForTh
   run_scheduler(1000);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   EXPECT_EQ(this->cover_.position, COVER_OPEN);
+}
+
+// The timeout itself stops the cover at the early stop and counts it
+TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutStopsAtTheComputedTime) {
+  this->reach_the_end_();
+  this->close_for_(1500);  // 500 ms below the early stop
+  this->expect_early_stop_without_loop_(500);
+  this->close_for_(500);
+  this->expect_early_stop_without_loop_(500);
+  // Both early stops counted, so the next opening is a reference run
+  this->close_for_(500);
+  this->open_();
+  run_scheduler(600);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
 }
 
 // Close to the closed end, a repeated close command must not end the run before the end switch
