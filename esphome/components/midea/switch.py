@@ -4,7 +4,12 @@ import esphome.config_validation as cv
 from esphome.const import ENTITY_CATEGORY_CONFIG
 from esphome.types import ConfigType
 
-from .climate import CONF_MIDEA_ID, AirConditioner, MideaSwitch
+from .climate import (
+    CONF_MIDEA_ID,
+    AirConditioner,
+    MideaProperty,
+    validate_unique_entities,
+)
 
 CODEOWNERS = ["@dudanov"]
 
@@ -54,9 +59,11 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 
+FINAL_VALIDATE_SCHEMA = validate_unique_entities("switch")
 
-def _apply(setting):
-    return f"control_switch({setting}, state)"
+
+def _apply(prop):
+    return f"control_property({prop}, state)"
 
 
 async def to_code(config: ConfigType) -> None:
@@ -64,32 +71,34 @@ async def to_code(config: ConfigType) -> None:
     if (ieco := config.get(CONF_IECO)) is not None:
         cg.add(hub.set_ieco_number(ieco[CONF_IECO_NUMBER]))
     switches = switch.sub_switches(config, parent=hub)
-    s = MideaSwitch
+    p = MideaProperty
     await switches(
-        CONF_PURIFIER, hub.set_purifier_switch, apply=_apply(s.MIDEA_SWITCH_PURIFIER)
+        CONF_PURIFIER, hub.set_purifier_switch, apply="control_purifier(state)"
     )
     await switches(
         CONF_FAHRENHEIT,
         hub.set_fahrenheit_switch,
-        apply=_apply(s.MIDEA_SWITCH_FAHRENHEIT),
+        apply="control_fahrenheit(state)",
     )
     await switches(
-        CONF_JET_COOL, hub.set_jet_cool_switch, apply=_apply(s.MIDEA_SWITCH_JET_COOL)
+        CONF_JET_COOL, hub.set_jet_cool_switch, apply=_apply(p.MIDEA_PROPERTY_JET_COOL)
     )
     await switches(
         CONF_BREEZE_AWAY,
         hub.set_breeze_away_switch,
-        apply=_apply(s.MIDEA_SWITCH_BREEZE_AWAY),
+        apply=_apply(p.MIDEA_PROPERTY_BREEZE_AWAY),
     )
     await switches(
         CONF_BREEZELESS,
         hub.set_breezeless_switch,
-        apply=_apply(s.MIDEA_SWITCH_BREEZELESS),
+        apply=_apply(p.MIDEA_PROPERTY_BREEZELESS),
     )
     await switches(
         CONF_OUT_SILENT,
         hub.set_out_silent_switch,
-        apply=_apply(s.MIDEA_SWITCH_OUT_SILENT),
+        apply=_apply(p.MIDEA_PROPERTY_OUT_SILENT),
     )
-    await switches(CONF_IECO, hub.set_ieco_switch, apply=_apply(s.MIDEA_SWITCH_IECO))
-    await switches(CONF_SOUND, hub.set_sound_switch, apply=_apply(s.MIDEA_SWITCH_SOUND))
+    await switches(CONF_IECO, hub.set_ieco_switch, apply=_apply(p.MIDEA_PROPERTY_IECO))
+    await switches(
+        CONF_SOUND, hub.set_sound_switch, apply=_apply(p.MIDEA_PROPERTY_SOUND)
+    )

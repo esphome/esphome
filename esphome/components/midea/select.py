@@ -4,7 +4,12 @@ import esphome.config_validation as cv
 from esphome.const import ENTITY_CATEGORY_CONFIG
 from esphome.types import ConfigType
 
-from .climate import CONF_MIDEA_ID, AirConditioner, MideaSelect
+from .climate import (
+    CONF_MIDEA_ID,
+    AirConditioner,
+    MideaProperty,
+    validate_unique_entities,
+)
 
 CODEOWNERS = ["@dudanov"]
 
@@ -18,7 +23,7 @@ CONF_LEVELS = "levels"
 CONF_RATE_SELECT = "rate_select"
 CONF_VERTICAL_SWING_ANGLE = "vertical_swing_angle"
 
-# Options in the order of the value tables in air_conditioner.cpp
+# Options in the order of the value tables in appliance_data.cpp
 AUX_HEAT_MODE_OPTIONS = ["Off", "Aux Heat", "Aux Only"]
 SWING_ANGLE_OPTIONS = [
     "Off",
@@ -69,44 +74,46 @@ CONFIG_SCHEMA = cv.Schema(
     }
 )
 
+FINAL_VALIDATE_SCHEMA = validate_unique_entities("select")
 
-def _apply(setting):
-    return f"control_select({setting}, index)"
+
+def _apply(prop):
+    return f"control_select({prop}, index)"
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_MIDEA_ID])
     selects = select.sub_selects(config, parent=hub)
-    s = MideaSelect
+    p = MideaProperty
     await selects(
         CONF_AUX_HEAT_MODE,
         hub.set_aux_heat_mode_select,
         options=AUX_HEAT_MODE_OPTIONS,
-        apply=_apply(s.MIDEA_SELECT_AUX_HEAT_MODE),
+        apply="control_aux_heat_mode(index)",
     )
     await selects(
         CONF_VERTICAL_SWING_ANGLE,
         hub.set_vertical_swing_angle_select,
         options=SWING_ANGLE_OPTIONS,
-        apply=_apply(s.MIDEA_SELECT_VERTICAL_SWING_ANGLE),
+        apply=_apply(p.MIDEA_PROPERTY_SWING_UD_ANGLE),
     )
     await selects(
         CONF_HORIZONTAL_SWING_ANGLE,
         hub.set_horizontal_swing_angle_select,
         options=SWING_ANGLE_OPTIONS,
-        apply=_apply(s.MIDEA_SELECT_HORIZONTAL_SWING_ANGLE),
+        apply=_apply(p.MIDEA_PROPERTY_SWING_LR_ANGLE),
     )
     await selects(
         CONF_CASCADE,
         hub.set_cascade_select,
         options=CASCADE_OPTIONS,
-        apply=_apply(s.MIDEA_SELECT_CASCADE),
+        apply=_apply(p.MIDEA_PROPERTY_CASCADE),
     )
     await selects(
         CONF_FRESH_AIR,
         hub.set_fresh_air_select,
         options=FRESH_AIR_OPTIONS,
-        apply=_apply(s.MIDEA_SELECT_FRESH_AIR),
+        apply=_apply(p.MIDEA_PROPERTY_FRESH_AIR),
     )
     if (rate := config.get(CONF_RATE_SELECT)) is not None:
         cg.add(hub.set_rate_select_levels(rate[CONF_LEVELS]))
@@ -114,17 +121,17 @@ async def to_code(config: ConfigType) -> None:
             CONF_RATE_SELECT,
             hub.set_rate_select_select,
             options=RATE_SELECT_OPTIONS[rate[CONF_LEVELS]],
-            apply=_apply(s.MIDEA_SELECT_RATE_SELECT),
+            apply=_apply(p.MIDEA_PROPERTY_RATE_SELECT),
         )
     await selects(
         CONF_BREEZE_MODE,
         hub.set_breeze_mode_select,
         options=BREEZE_MODE_OPTIONS,
-        apply=_apply(s.MIDEA_SELECT_BREEZE_MODE),
+        apply=_apply(p.MIDEA_PROPERTY_BREEZE_CONTROL),
     )
     await selects(
         CONF_BREEZE_AWAY_DIRECTION,
         hub.set_breeze_away_direction_select,
         options=BREEZE_AWAY_DIRECTION_OPTIONS,
-        apply=_apply(s.MIDEA_SELECT_BREEZE_AWAY_DIRECTION),
+        apply=_apply(p.MIDEA_PROPERTY_BREEZE_AWAY_DIRECTION),
     )

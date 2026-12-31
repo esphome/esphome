@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import climate, remote_base, remote_transmitter, sensor, uart
@@ -17,6 +19,7 @@ from esphome.const import (
     CONF_NUM_ATTEMPTS,
     CONF_OUTDOOR_TEMPERATURE,
     CONF_PERIOD,
+    CONF_PLATFORM,
     CONF_SUPPORTED_MODES,
     CONF_SUPPORTED_PRESETS,
     CONF_SUPPORTED_SWING_MODES,
@@ -28,6 +31,7 @@ from esphome.const import (
     PLATFORM_ESP8266,
 )
 from esphome.core import CORE
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@dudanov"]
@@ -42,9 +46,33 @@ midea_ac_ns = cg.esphome_ns.namespace("midea").namespace("ac")
 AirConditioner = midea_ac_ns.class_("AirConditioner", climate.Climate, cg.Component)
 Capabilities = midea_ac_ns.namespace("Constants")
 DisplayControl = midea_ac_ns.enum("DisplayControl", is_class=True)
-MideaSwitch = midea_ac_ns.enum("MideaSwitch", is_class=True)
-MideaSelect = midea_ac_ns.enum("MideaSelect", is_class=True)
+MideaProperty = midea_ac_ns.enum("MideaProperty", is_class=True)
 MideaEnergyFormat = midea_ac_ns.enum("MideaEnergyFormat", is_class=True)
+
+
+def validate_unique_entities(domain: str) -> Callable[[ConfigType], ConfigType]:
+    """Final validation: several entries may share a climate, but each key only once per climate.
+
+    The climate keeps one entity per key, so a second one would leave the first without a state.
+    """
+
+    def validator(config: ConfigType) -> ConfigType:
+        entries = fv.platform_entries(
+            domain=domain,
+            platform="midea",
+            match={CONF_MIDEA_ID: config[CONF_MIDEA_ID]},
+        )
+        for key in config:
+            if key in (CONF_PLATFORM, CONF_MIDEA_ID):
+                continue
+            if sum(key in entry for entry in entries) > 1:
+                raise cv.Invalid(
+                    f"'{key}' is already set in another {domain} entry for this climate",
+                    path=[key],
+                )
+        return config
+
+    return validator
 
 
 def templatize(value):
