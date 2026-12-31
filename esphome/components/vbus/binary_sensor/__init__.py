@@ -129,6 +129,7 @@ CONFIG_SCHEMA = cv.typed_schema(
 
 
 async def to_code(config: ConfigType) -> None:
+    # MODELS holds only the built-in models; the `custom` model takes the else branch.
     if (fields := MODELS.get(config[CONF_MODEL])) is not None:
         await new_model_listener(config, fields, binary_sensor.new_binary_sensor)
     else:

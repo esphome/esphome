@@ -343,6 +343,7 @@ def custom_schema(
 async def new_listener(config: ConfigType, *args: cg.Expression) -> cg.MockObj:
     """Create a listener, set its telegram filter and register it with its hub."""
     var = cg.new_Pvariable(config[CONF_ID], *args)
+    # MODELS holds only the built-in models; the `custom` model takes the else branch.
     if (model := MODELS.get(config[CONF_MODEL])) is not None:
         cg.add(var.set_command(0x0100))
         cg.add(var.set_source(model.source))
