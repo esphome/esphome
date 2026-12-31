@@ -28,6 +28,10 @@ void HttpRequestComponent::dump_config() {
 }
 
 void HttpRequestComponent::signal_error() {
+  if (is_main_loop_thread()) {
+    this->status_momentary_error(ERROR_DURATION_MS);
+    return;
+  }
   this->defer([this]() { this->status_momentary_error(ERROR_DURATION_MS); });
 }
 
