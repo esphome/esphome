@@ -54,8 +54,7 @@ void MAX31888Sensor::update() {
   if (this->address_ == 0) {
     if (!this->find_late_address_()) {
       this->status_set_warning(LOG_STR("no sensor selected"));
-      this->publish_state(NAN);
-      this->updating_ = false;
+      this->abort_update_();
       return;
     }
     char address_buf[format_hex_prefixed_size(sizeof(uint64_t))];
@@ -68,8 +67,7 @@ void MAX31888Sensor::update() {
   if (!this->reset_done_)
     this->reset_done_ = this->send_checked_command_(MAX31888_COMMAND_SOFT_RESET);
   if (!this->reset_done_ || !this->send_checked_command_(MAX31888_COMMAND_START_CONVERSION)) {
-    this->publish_state(NAN);
-    this->updating_ = false;
+    this->abort_update_();
     return;
   }
 
@@ -86,6 +84,11 @@ void MAX31888Sensor::update() {
     this->status_clear_warning();
     this->publish_state(temperature);
   });
+}
+
+void MAX31888Sensor::abort_update_() {
+  this->publish_state(NAN);
+  this->updating_ = false;
 }
 
 bool MAX31888Sensor::read_temperature_(int16_t &raw) {
