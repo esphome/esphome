@@ -6,6 +6,7 @@
 #include "esphome/core/log.h"
 #ifdef USE_USB_HOST_FULL_SPEED_ONLY
 #include "hal/usb_dwc_ll.h"
+#include "soc/usb_utmi_struct.h"
 
 // espressif/usb's usb_host_config_t.fsls_only needs USB DWC HAL support that ESP-IDF 6.1.1 lacks (it arrives in
 // 6.1.2; switch to it then). HCFG.FSLSSupp only sticks once the core is in host mode, and every core reset (install,
@@ -25,6 +26,9 @@ esp_err_t __wrap_hcd_port_command(void *port_hdl, int command) {
 }  // extern "C"
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp,readability-identifier-naming)
 #endif
+#ifdef USE_USB_HOST_JTAG_PORT
+#include "hal/usb_wrap_ll.h"
+#endif
 
 namespace esphome::usb_host {
 
@@ -36,13 +40,34 @@ void USBHost::setup() {
   config.fifo_settings_custom.nptx_fifo_lines = USB_HOST_FIFO_NPTX_LINES;
   config.fifo_settings_custom.ptx_fifo_lines = USB_HOST_FIFO_PTX_LINES;
 #endif
+#ifdef USE_USB_HOST_JTAG_PORT
+  // Swap the two full-speed PHYs: the full-speed controller takes GPIO24/25, and the USB JTAG unit moves to GPIO26/27
+  usb_wrap_ll_phy_select(&USB_WRAP, 0);
+  config.peripheral_map = BIT1;
+#endif
 
   if (usb_host_install(&config) != ESP_OK) {
+#ifdef USE_USB_HOST_JTAG_PORT
+    // Give the connector back to the USB JTAG unit, so the error can be logged and the board flashed through it
+    usb_wrap_ll_phy_select(&USB_WRAP, 1);
+#endif
     this->status_set_error(LOG_STR("usb_host_install failed"));
     this->mark_failed();
     return;
   }
+#ifdef USE_USB_HOST_FULL_SPEED_ONLY
+  // Lets the high-speed PHY send the preamble that a full-speed hub needs to pass a packet on to a low-speed device.
+  // ESP-IDF leaves it off, so such a device fails its first transfer (espressif/esp-usb#689).
+  USB_UTMI.fc_06.pre_hphy_lsie = 1;
+#endif
 }
+
+#ifdef USE_USB_HOST_JTAG_PORT
+void USBHost::on_powerdown() {
+  // The PHY selection outlasts a restart and a system reset, so the next firmware would start with swapped pins
+  usb_wrap_ll_phy_select(&USB_WRAP, 1);
+}
+#endif
 
 #ifdef USE_USB_HOST_FULL_SPEED_ONLY
 void USBHost::dump_config() { ESP_LOGCONFIG(TAG, "USB Host:\n  Full speed only: YES"); }

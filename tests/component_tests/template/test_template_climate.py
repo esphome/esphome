@@ -199,7 +199,7 @@ def test_a_temperature_sensor_must_report_in_the_climate_unit(
     token = fv.full_config.set(_config_with_sensor(sensor_unit))
     try:
         if accepted:
-            assert _sensor_reports_in_the_entity_unit(config) is config
+            _sensor_reports_in_the_entity_unit(config)
         else:
             with pytest.raises(
                 cv.Invalid, match="reports in °C but the climate reports in °F"
@@ -227,7 +227,7 @@ def test_an_unresolved_sensor_unit_is_warned_about(
     token = fv.full_config.set(full)
     try:
         with caplog.at_level(logging.WARNING):
-            assert _sensor_reports_in_the_entity_unit(config) is config
+            _sensor_reports_in_the_entity_unit(config)
     finally:
         fv.full_config.reset(token)
     assert "Could not determine the unit of sensor 'a'; it must report in °F" in (
@@ -239,7 +239,7 @@ def test_a_climate_without_a_sensor_has_no_unit_to_check() -> None:
     config: ConfigType = {
         CONF_UNIT_OF_MEASUREMENT: cv.temperature_unit(UNIT_FAHRENHEIT)
     }
-    assert _sensor_reports_in_the_entity_unit(config) is config
+    _sensor_reports_in_the_entity_unit(config)
 
 
 _SENSORS = """

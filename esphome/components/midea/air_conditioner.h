@@ -119,28 +119,16 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
 };
 
 class AirConditioner final : public ApplianceBase<Appliance>, public climate::Climate {
-  SUB_SENSOR(outdoor_temperature)
-  SUB_SENSOR(humidity_setpoint)
-  SUB_SENSOR(power_usage)
-  // Sensor platform
-  SUB_SENSOR(error_code)
-  SUB_SENSOR(compressor_frequency)
-  SUB_SENSOR(compressor_target_frequency)
-  SUB_SENSOR(compressor_current)
-  SUB_SENSOR(compressor_voltage)
-  SUB_SENSOR(indoor_coil_temperature)
-  SUB_SENSOR(outdoor_coil_temperature)
-  SUB_SENSOR(discharge_temperature)
-  SUB_SENSOR(indoor_fan_speed)
-  SUB_SENSOR(indoor_fan_target_speed)
-  SUB_SENSOR(total_energy)
-  SUB_SENSOR(current_energy)
-  SUB_SENSOR(real_time_power)
-  SUB_SENSOR(indoor_humidity)
-  SUB_SENSOR(outdoor_fan_speed)
-  SUB_SENSOR(outdoor_unit_power)
-  SUB_SENSOR(horizontal_louver_angle)
-  SUB_SENSOR(vertical_louver_angle)
+  SUB_SENSORS((outdoor_temperature, "Outdoor Temperature"), (humidity_setpoint, "Humidity Setpoint"),
+              (power_usage, "Power Usage"), (error_code, "Error Code"), (compressor_frequency, "Compressor Frequency"),
+              (compressor_target_frequency, "Compressor Target Frequency"), (compressor_current, "Compressor Current"),
+              (compressor_voltage, "Compressor Voltage"), (indoor_coil_temperature, "Indoor Coil Temperature"),
+              (outdoor_coil_temperature, "Outdoor Coil Temperature"), (discharge_temperature, "Discharge Temperature"),
+              (indoor_fan_speed, "Indoor Fan Speed"), (indoor_fan_target_speed, "Indoor Fan Target Speed"),
+              (total_energy, "Total Energy"), (current_energy, "Current Energy"), (real_time_power, "Real Time Power"),
+              (indoor_humidity, "Indoor Humidity"), (outdoor_fan_speed, "Outdoor Fan Speed"),
+              (outdoor_unit_power, "Outdoor Unit Power"), (horizontal_louver_angle, "Horizontal Louver Angle"),
+              (vertical_louver_angle, "Vertical Louver Angle"))
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(defrost)
   SUB_BINARY_SENSOR(water_pump)

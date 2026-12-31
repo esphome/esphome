@@ -1,0 +1,6 @@
+substitutions:
+  clock_pin: P9
+  data_pin: P24
+
+packages:
+  sm2335: !include common.yaml

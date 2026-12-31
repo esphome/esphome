@@ -37,7 +37,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # Two muxes on one bridge would each believe they own the bus.
     owned = fv.full_config.get().data.setdefault(DOMAIN, set())
     bridge_id = str(config[CONF_BRIDGE_ID])
@@ -48,7 +48,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
             [CONF_BRIDGE_ID],
         )
     owned.add(bridge_id)
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -56,8 +55,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     bridge = await cg.get_variable(config[CONF_BRIDGE_ID])
-    var = cg.new_Pvariable(config[CONF_ID], bridge)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, bridge)
     if config[CONF_INITIAL_ROUTE] == ROUTE_LOCAL:
         cg.add(var.set_start_local(True))
 

@@ -4,6 +4,7 @@
 #include "esphome/components/network/ip_address.h"
 #include "esphome/components/network/util.h"
 #include "esphome/core/application.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "mdns_component.h"
 // wifi_component.h / ethernet_component.h are pulled in transitively by
@@ -39,11 +40,7 @@ static void register_rp2(MDNSComponent *, StaticVector<MDNSService, MDNS_SERVICE
 }
 
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-void MDNSComponent::start_polling_window_() {
-  // uint32_t-ID set_interval/set_timeout already does atomic cancel-and-add.
-  this->set_interval(MDNS_POLL_ID, MDNS_UPDATE_INTERVAL_MS, []() { MDNS.update(); });
-  this->set_timeout(MDNS_POLL_STOP_ID, MDNS_POLL_WINDOW_MS, [this]() { this->cancel_interval(MDNS_POLL_ID); });
-}
+void MDNSComponent::poll_() { MDNS.update(); }
 #endif
 
 #ifdef USE_MDNS_DYNAMIC_NETWORK_TXT
@@ -62,45 +59,54 @@ bool MDNSComponent::publish_network_txt_(const char *network) {
 #endif
 
 void MDNSComponent::setup() {
+#ifdef USE_MDNS_EVENT_DRIVEN_POLLING
+  // loop() runs only while a polling window is open
+  this->disable_loop();
+#endif
 #ifdef USE_MDNS_DYNAMIC_NETWORK_TXT
-  // No-op until the first IP-up event registers the services
+  // No-op until the first IP or AP start registers the services
   this->set_interval(NETWORK_TXT_CHECK_INTERVAL_MS,
                      [this]() { this->update_network_txt_(this->connected_network_()); });
 #endif
-  // arduino-pico stubs out LwipIntf::stateUpCB (the netif status callback LEAmDNS uses
-  // on ESP8266 for auto-restart), so we must drive begin()/notifyAPChange() from our
-  // own IP state listener. Both WiFi and Ethernet have the same listener signature —
-  // one on_ip_state() override serves both.
+  // arduino-pico never calls LEAmDNS's netif callback, so begin()/notifyAPChange() run from the
+  // WiFi and Ethernet IP state listeners and the AP start listener.
 #ifdef USE_MDNS_WIFI_LISTENER
-  wifi::global_wifi_component->add_ip_state_listener(this);
+  wifi::global_wifi_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
+#ifdef USE_WIFI_AP_START_LISTENERS
+  // arduino-pico never tells LEAmDNS that the fallback AP came up
+  wifi::global_wifi_component->add_ap_start_callback(bind_method<&MDNSComponent::begin_or_restart_>(this));
+#endif
   // AFTER_CONNECTION priority means the network may already be up; the listener only
   // fires on subsequent changes, so seed the current state.
   {
     const auto ips = wifi::global_wifi_component->wifi_sta_ip_addresses();
     if (ips[0].is_set()) {
-      this->on_ip_state(ips, wifi::global_wifi_component->get_dns_address(0),
-                        wifi::global_wifi_component->get_dns_address(1));
+      this->on_ip_state_(ips, wifi::global_wifi_component->get_dns_address(0),
+                         wifi::global_wifi_component->get_dns_address(1));
     }
   }
 #endif
 #ifdef USE_MDNS_ETHERNET_LISTENER
-  ethernet::global_eth_component->add_ip_state_listener(this);
+  ethernet::global_eth_component->add_ip_state_callback(bind_method<&MDNSComponent::on_ip_state_>(this));
   if (ethernet::global_eth_component->is_connected()) {
     const auto ips = ethernet::global_eth_component->get_ip_addresses();
     if (ips[0].is_set()) {
-      this->on_ip_state(ips, network::IPAddress{}, network::IPAddress{});
+      this->on_ip_state_(ips, network::IPAddress{}, network::IPAddress{});
     }
   }
 #endif
 }
 
 #ifdef USE_MDNS_EVENT_DRIVEN_POLLING
-void MDNSComponent::on_ip_state(const network::IPAddresses &ips, const network::IPAddress &,
-                                const network::IPAddress &) {
-  // Listener only fires on IP acquisition (not loss); every event is a fresh IP.
-  if (!ips[0].is_set()) {
-    return;
+void MDNSComponent::on_ip_state_(const network::IPAddresses &ips, const network::IPAddress &,
+                                 const network::IPAddress &) {
+  // Fires only on a new address, never on loss
+  if (ips[0].is_set()) {
+    this->begin_or_restart_();
   }
+}
+
+void MDNSComponent::begin_or_restart_() {
   if (!this->initialized_) {
     this->setup_buffers_and_register_(register_rp2);
     this->initialized_ = true;

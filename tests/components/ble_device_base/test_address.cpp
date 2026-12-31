@@ -64,4 +64,11 @@ TEST(BleDeviceAddress, Uint64ToMacMsbFirstRoundTrip) {
   EXPECT_EQ(mac_lsb_first_to_uint64(lsb_first), 0xAABBCCDDEEFFULL);
 }
 
+// format_address_to() prints the uint64 wire value in the same form as address_str_to().
+TEST(BleDeviceAddress, FormatAddressTo) {
+  char buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+  EXPECT_STREQ(format_address_to(buf, 0xAABBCCDDEEFFULL), "AA:BB:CC:DD:EE:FF");
+  EXPECT_STREQ(format_address_to(buf, 0x0000000A0B0CULL), "00:00:00:0A:0B:0C");
+}
+
 }  // namespace esphome::ble_device_base::testing

@@ -15,20 +15,13 @@
 
 extern "C" {
 #include "lwip/err.h"
+#include "lwip/igmp.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
-#include "lwip/init.h"  // LWIP_VERSION_
 #include "lwip/apps/sntp.h"
 #include "lwip/netif.h"  // struct netif
 #include <AddrList.h>
 #include "LwipDhcpServer.h"
-#if USE_ARDUINO_VERSION_CODE < VERSION_CODE(3, 1, 0)
-#include <ESP8266WiFi.h>
-#include "ESP8266WiFiAP.h"
-#define wifi_softap_set_dhcps_lease(lease) dhcpSoftAP.set_dhcps_lease(lease)
-#define wifi_softap_set_dhcps_lease_time(time) dhcpSoftAP.set_dhcps_lease_time(time)
-#define wifi_softap_set_dhcps_offer_option(offer, mode) dhcpSoftAP.set_dhcps_offer_option(offer, mode)
-#endif
 }
 
 #include "esphome/core/application.h"
@@ -51,6 +44,31 @@ enum class ESP8266WiFiSTAState : uint8_t {
   ERROR_FAILED,     // Connection failed (auth, timeout, etc.)
 };
 
+#ifdef USE_WIFI_AP
+// The SDK frees the soft-AP netif when the AP is turned off, but the lwIP glue keeps a pointer to it. Drop the
+// multicast groups first, so no IGMP report that mDNS armed is sent through freed memory.
+static void stop_ap_igmp() {
+  for (netif *intf = netif_list; intf != nullptr; intf = intf->next) {
+    if (intf->num == SOFTAP_IF) {
+      igmp_stop(intf);
+      igmp_start(intf);  // keeps the all-systems group, which must stay the first entry
+    }
+  }
+}
+#endif
+
+// The SDK also frees the station netif when the station is off. Keep its groups (lwIP reports them again on
+// reconnect) and cancel only pending reports and leaves.
+static void quiet_sta_igmp() {
+  netif *intf = netif_get_by_index(STATION_IF + 1);  // lwIP indexes are num + 1
+  if (intf == nullptr)
+    return;
+  for (auto *group = netif_igmp_data(intf); group != nullptr; group = group->next) {
+    group->timer = 0;
+    group->last_reporter_flag = 0;
+  }
+}
+
 bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   uint8_t current_mode = wifi_get_opmode();
   bool current_sta = current_mode & 0b01;
@@ -67,11 +85,15 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     // Stop DHCP client when disabling STA
     // See https://github.com/esp8266/Arduino/pull/5703
     wifi_station_dhcpc_stop();
+    quiet_sta_igmp();
   }
   if (target_ap && !current_ap) {
     ESP_LOGV(TAG, "Enabling AP");
   } else if (!target_ap && current_ap) {
     ESP_LOGV(TAG, "Disabling AP");
+#ifdef USE_WIFI_AP
+    stop_ap_igmp();
+#endif
   }
 
   ETS_UART_INTR_DISABLE();
@@ -119,16 +141,12 @@ bool WiFiComponent::wifi_apply_power_save_() {
   wifi_fpm_auto_sleep_set_in_null_mode(1);
   bool success = wifi_set_sleep_type(power_save);
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
-  if (success) {
-    for (auto *listener : this->power_save_listeners_) {
-      listener->on_wifi_power_save(this->power_save_);
-    }
-  }
+  if (success)
+    this->power_save_callbacks_.call(this->power_save_);
 #endif
   return success;
 }
 
-#if LWIP_VERSION_MAJOR != 1
 /*
   lwip v2 needs to be notified of IP changes, see also
   https://github.com/d-a-v/Arduino/blob/0e7d21e17144cfc5f53c016191daca8723e89ee8/libraries/ESP8266WiFi/src/ESP8266WiFiSTA.cpp#L251
@@ -149,7 +167,6 @@ static void sta_netif_down() {
   if (iface != nullptr)
     netif_set_down(iface);
 }
-#endif
 
 bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
   // enable STA
@@ -176,12 +193,10 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
 
   bool ret = true;
 
-#if LWIP_VERSION_MAJOR != 1
   // get current->previous IP address
   // (check below)
   ip_info previp{};
   wifi_get_ip_info(STATION_IF, &previp);
-#endif
 
   struct ip_info info{};
   info.ip = manual_ip->static_ip;
@@ -211,14 +226,12 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
     dns_setserver(1, &dns);
   }
 
-#if LWIP_VERSION_MAJOR != 1
   // trigger address change by calling lwIP-v1.4 api
   // only when ip is already set by other mean (generally dhcp)
   if (previp.ip.addr != 0 && previp.ip.addr != info.ip.addr) {
     netif_set_addr(eagle_lwip_getif(STATION_IF), reinterpret_cast<const ip4_addr_t *>(&info.ip),
                    reinterpret_cast<const ip4_addr_t *>(&info.netmask), reinterpret_cast<const ip4_addr_t *>(&info.gw));
   }
-#endif
   return ret;
 }
 
@@ -254,11 +267,7 @@ bool WiFiComponent::wifi_apply_hostname_() {
   // via LWIP_NETIF_HOSTNAME — no dhcp_renew() needed. The hostname is
   // fixed at compile time and never changes at runtime.
   for (netif *intf = netif_list; intf; intf = intf->next) {
-#if LWIP_VERSION_MAJOR == 1
-    intf->hostname = (char *) wifi_station_get_hostname();
-#else
     intf->hostname = wifi_station_get_hostname();
-#endif
   }
 
   return ret;
@@ -531,9 +540,7 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
         global_wifi_component->sta_state_ = static_cast<uint8_t>(ESP8266WiFiSTAState::ERROR_FAILED);
       }
       global_wifi_component->error_from_callback_ = true;
-#if LWIP_VERSION_MAJOR != 1
       sta_netif_down();
-#endif
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
       global_wifi_component->pending_.disconnect = true;
 #endif
@@ -547,9 +554,7 @@ void WiFiComponent::wifi_event_callback(System_Event_t *event) {
       // https://lbsfilm.at/blog/wpa2-authenticationmode-downgrade-in-espressif-microprocessors
       if (it.old_mode != AUTH_OPEN && it.new_mode == AUTH_OPEN) {
         ESP_LOGW(TAG, "Potential Authmode downgrade detected, disconnecting");
-#if LWIP_VERSION_MAJOR != 1
         sta_netif_down();
-#endif
         wifi_station_disconnect();
         global_wifi_component->error_from_callback_ = true;
       }
@@ -703,7 +708,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
 
   struct scan_config config{};
   memset(&config, 0, sizeof(config));
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
   config.channel = 0;
   config.show_hidden = 1;
@@ -730,6 +735,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     ESP_LOGV(TAG, "wifi_station_scan failed");
     return false;
   }
+  this->scan_driver_filtered_ = config.ssid != nullptr;
 
   return ret;
 }
@@ -737,9 +743,7 @@ bool WiFiComponent::wifi_disconnect_() {
   bool ret = true;
   // Only call disconnect if interface is up
   if (wifi_get_opmode() & WIFI_STA) {
-#if LWIP_VERSION_MAJOR != 1
     sta_netif_down();
-#endif
     ret = wifi_station_disconnect();
   }
   station_config conf{};
@@ -834,10 +838,6 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if USE_ARDUINO_VERSION_CODE < VERSION_CODE(3, 1, 0)
-  dhcpSoftAP.begin(&info);
-#endif
-
   struct dhcps_lease lease{};
   lease.enable = true;
   network::IPAddress start_address = network::IPAddress(&info.ip);
@@ -861,16 +861,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if USE_ARDUINO_VERSION_CODE >= VERSION_CODE(3, 1, 0)
   ESP8266WiFiClass::softAPDhcpServer().setRouter(true);  // send ROUTER option with netif's gateway IP
-#else
-  uint8_t mode = 1;
-  // bit0, 1 enables router information from ESP8266 SoftAP DHCP server.
-  if (!wifi_softap_set_dhcps_offer_option(OFFER_ROUTER, &mode)) {
-    ESP_LOGE(TAG, "wifi_softap_set_dhcps_offer_option failed");
-    return false;
-  }
-#endif
 
   if (!wifi_softap_dhcps_start()) {
     ESP_LOGE(TAG, "Starting SoftAP DHCPS failed");

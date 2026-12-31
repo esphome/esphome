@@ -145,6 +145,8 @@ def ccache_defaults_env(cache_dir: Path) -> dict[str, str]:
         "CCACHE_NOHASHDIR": "true",
         "CCACHE_DEPEND": "1",
         "CCACHE_BASEDIR": str(Path(CORE.build_path).resolve()).replace("$", "$$"),
+        # ccache < 4.12 hashes IDF 6's per-build picolibc -specs= file by mtime
+        "CCACHE_COMPILERCHECK": "content",
     }
     return {k: v for k, v in defaults.items() if k not in os.environ}
 

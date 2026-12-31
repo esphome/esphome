@@ -41,6 +41,10 @@ static constexpr uint8_t MAX_DATAPOINT_QUERY_MISSES = 3;
 static constexpr uint32_t DATAPOINT_QUERY_RETRY_INTERVAL = 600000;
 static constexpr uint32_t RX_FRAME_TIMEOUT = 400;
 static constexpr uint32_t FORCE_TIME_SYNC_CHECK_INTERVAL = 1000;
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+// action: reset reboots the module when this many resets in a row brought no heartbeat answer
+static constexpr uint8_t MAX_UNANSWERED_RESETS = 3;
+#endif
 
 // Command whose missing reply fails an init step. INIT_WIFI has no query of its own, the heartbeat stands in.
 static TuyaCommandType init_step_query(TuyaInitState state) {
@@ -127,19 +131,35 @@ void TuyaUART::setup() {
 }
 
 void TuyaUART::loop() {
-  auto handler = [this](const uint8_t *frame, size_t len) { return this->handle_frame_(frame, len); };
-  // Holds commands back for the whole read, the idle search and its log lines included
-  this->handling_frame_ = true;
-  this->read_frames(this->reader_, handler, App.get_loop_component_start_time(), this->last_rx_char_timestamp_,
-                    RX_FRAME_TIMEOUT);
-  this->handling_frame_ = false;
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+  if (this->tx_break_active_) {
+    // signed: the break starts at millis(), which can be later than the time of this loop pass
+    if (static_cast<int32_t>(App.get_loop_component_start_time() - this->tx_break_start_) <
+        static_cast<int32_t>(this->watchdog_reset_time_))
+      return;
+    this->end_tx_break_();
+  }
+#endif
+  // the break starts from the reply waits, which end after the read: the UART is not read while TX is low
+  this->read_frames_();
   // the reply to the query after a dropped write came without its datapoint: back to the last value from the MCU
   if (this->queried_datapoint_pending_ && this->queried_datapoint_answered_ &&
       App.get_loop_component_start_time() - this->queried_datapoint_answer_time_ >= RESPONSE_TIMEOUT) {
     this->queried_datapoint_pending_ = false;
     this->republish_datapoint_(this->queried_datapoint_id_);
   }
-  process_command_queue_();
+  this->process_command_queue();
+}
+
+void TuyaUARTTransport::read_frames_() {
+  auto handler = [this](const uint8_t *frame, size_t len) { return this->handle_frame_(frame, len); };
+  // Holds commands back for the whole read, the idle search and its log lines included
+  this->handling_frame_ = true;
+  this->read_frames(this->reader_, handler, App.get_loop_component_start_time(), this->last_rx_char_timestamp_,
+                    RX_FRAME_TIMEOUT);
+  // a partial frame idle for the frame timeout is not completed by later bytes
+  this->reader_.drop_kept();
+  this->handling_frame_ = false;
 }
 
 // A timeout that sets itself again: a change of the interval keeps the time of the last heartbeat
@@ -157,10 +177,18 @@ void TuyaUART::set_heartbeat_interval_(uint32_t interval) {
 
 // Ahead of the commands that wait: a backlog does not delay the check of the MCU
 void TuyaUART::send_heartbeat_() {
-  const size_t first = std::min<size_t>(this->head_on_wire_() ? 1 : 0, this->command_queue_.size());
-  this->command_queue_.insert(this->command_queue_.begin() + first,
-                              TuyaCommand{.cmd = TuyaCommandType::HEARTBEAT, .payload = std::vector<uint8_t>{}});
-  this->process_command_queue_();
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+  if (this->tx_break_active_)
+    return;
+#endif
+  const size_t first = std::min<size_t>(this->head_on_wire() ? 1 : 0, this->command_queue_.size());
+  // one heartbeat waits at most: they do not pile up behind a reply wait longer than the interval
+  if (std::none_of(this->command_queue_.begin() + first, this->command_queue_.end(),
+                   [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::HEARTBEAT; })) {
+    this->command_queue_.insert(this->command_queue_.begin() + first,
+                                TuyaCommand{.cmd = TuyaCommandType::HEARTBEAT, .payload = std::vector<uint8_t>{}});
+  }
+  this->process_command_queue();
 }
 
 void TuyaUART::retry_init_() {
@@ -197,10 +225,15 @@ void TuyaUART::start_init_retry_() {
   this->set_interval(INIT_RETRY_INTERVAL_ID, INIT_HEARTBEAT_INTERVAL, [this] { this->retry_init_(); });
 }
 
-// The warning status stays while a heartbeat is unanswered or the initialization waits for the first report
+// The warning status stays while a heartbeat is unanswered or the initialization waits for the first report.
+// After a reset only the heartbeat answered in time ends it
 void TuyaUART::clear_warning_() {
   const bool init_waits =
       this->init_state_ == TuyaInitState::INIT_DATAPOINT && this->datapoint_query_misses_ >= MAX_DATAPOINT_QUERY_MISSES;
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+  if (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)
+    return;
+#endif
   if (!this->heartbeat_missed_ && !init_waits)
     this->status_clear_warning();
 }
@@ -242,9 +275,22 @@ void TuyaUART::dump_mcu_config_() {
   }
 #ifdef USE_TUYA_MCU_WATCHDOG
   if (this->watchdog_missed_heartbeats_ != 0) {
-    ESP_LOGCONFIG(TAG, "  MCU Watchdog: reboot after %u unanswered heartbeats", this->watchdog_missed_heartbeats_);
-    if (!this->working_mode_received_) {
-      ESP_LOGCONFIG(TAG, "  MCU Watchdog is not armed before the working mode reply of the MCU");
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+    if (this->watchdog_reset_time_ != 0) {
+      ESP_LOGCONFIG(TAG,
+                    "  MCU Watchdog: reset after %u unanswered heartbeats\n"
+                    "  Reset Time: %" PRIu32 " ms, MCU Resets: %" PRIu32,
+                    this->watchdog_missed_heartbeats_, this->watchdog_reset_time_, this->mcu_resets_);
+      if (!this->working_mode_received_) {
+        ESP_LOGCONFIG(TAG, "  The reboot after failed resets is not armed before the working mode reply of the MCU");
+      }
+    } else
+#endif
+    {
+      ESP_LOGCONFIG(TAG, "  MCU Watchdog: reboot after %u unanswered heartbeats", this->watchdog_missed_heartbeats_);
+      if (!this->working_mode_received_) {
+        ESP_LOGCONFIG(TAG, "  MCU Watchdog is not armed before the working mode reply of the MCU");
+      }
     }
   }
 #endif
@@ -279,7 +325,7 @@ void warn_too_long(size_t len) {
            static_cast<unsigned>(MAX_FRAME_SIZE));
 }
 
-bool TuyaUART::handle_frame_(const uint8_t *frame, size_t len) {
+bool TuyaUARTTransport::handle_frame_(const uint8_t *frame, size_t len) {
   // Last byte: sum of all bytes before it, header included, modulo 256
   const uint8_t rx_checksum = frame[len - 1];
   const uint8_t calc_checksum = sum_bytes(frame, len - 1);
@@ -296,11 +342,11 @@ bool TuyaUART::handle_frame_(const uint8_t *frame, size_t len) {
   ESP_LOGV(TAG, "Received Tuya: CMD=0x%02X VERSION=%u DATA=[%s] INIT_STATE=%u", command, version,
            format_hex_pretty_to(hex_buf, message_data, length), static_cast<uint8_t>(this->init_state_));
 #endif
-  this->handle_command_(command, version, message_data, length);
+  this->handle_command(command, version, message_data, length);
   return true;
 }
 
-void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
+void TuyaUART::handle_command(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) {
   TuyaCommandType command_type = (TuyaCommandType) command;
 
   // a datapoint command is answered by either kind of report
@@ -317,6 +363,17 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
   if (answered && command_type == TuyaCommandType::HEARTBEAT && this->resent_ &&
       millis() - this->last_command_timestamp_ > RESPONSE_TIMEOUT)
     answered = false;
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+  // after a reset a reply without its status byte is no answer: the heartbeat counts as missed and the resets
+  // add up to the reboot. A skipped reset did not restart the MCU: with no reset before it such a reply answers
+  if (answered && command_type == TuyaCommandType::HEARTBEAT && len == 0 && this->tx_break_held_) {
+    answered = false;
+    if (!this->empty_heartbeat_logged_) {
+      ESP_LOGW(TAG, "Heartbeat reply without a status byte, reset not confirmed");
+      this->empty_heartbeat_logged_ = true;
+    }
+  }
+#endif
   if (answered) {
     this->expected_response_.reset();
     if (this->command_queue_.empty()) {
@@ -331,17 +388,31 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
       this->command_queue_.erase(this->command_queue_.begin());
     }
 #ifdef USE_TUYA_MCU_WATCHDOG
-    // two heartbeats in a row answered at the first send take one miss off: an MCU that skips one now and then
-    // is not counted out. A stalled MCU answers late: an answer to the second send takes none off and ends the row
+    // answered at the first send and within the reply wait: a blocked loop pass reads an overdue reply here
+    const bool in_time = !this->resent_ && millis() - this->last_command_timestamp_ <= RESPONSE_TIMEOUT;
+    // two heartbeats in a row answered in time take one miss off: an MCU that skips one now and then
+    // is not counted out. A stalled MCU answers late: a late answer takes none off and ends the row
     if (command_type == TuyaCommandType::HEARTBEAT) {
       this->unarmed_misses_logged_ = false;
-      if (this->resent_) {
+      if (!in_time) {
         this->heartbeat_answers_ = 0;
       } else if (++this->heartbeat_answers_ == 2) {
         this->heartbeat_answers_ = 0;
         if (this->heartbeat_misses_ != 0)
           this->heartbeat_misses_--;
       }
+    }
+#endif
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+    if (command_type == TuyaCommandType::HEARTBEAT && in_time &&
+        (this->tx_break_unconfirmed_ || this->tx_break_failures_ != 0)) {
+      if (this->tx_break_unconfirmed_) {
+        ESP_LOGI(TAG, "MCU answers heartbeats again after the reset");
+      }
+      this->tx_break_unconfirmed_ = this->tx_break_held_ = false;
+      this->tx_break_failures_ = 0;
+      this->empty_heartbeat_logged_ = false;
+      this->clear_warning_();
     }
 #endif
     this->resent_ = false;
@@ -436,6 +507,9 @@ void TuyaUART::handle_command_(uint8_t command, uint8_t version, const uint8_t *
         // the reboot is armed here: misses from before do not count towards it
         this->heartbeat_misses_ = 0;
         this->heartbeat_answers_ = 0;
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+        this->tx_break_failures_ = 0;
+#endif
 #endif
       }
       if (this->init_state_ == TuyaInitState::INIT_CONF) {
@@ -627,6 +701,10 @@ void TuyaUART::handle_datapoints_(const uint8_t *buffer, size_t len, bool ack) {
       rest -= entry_size;
     }
   }
+  this->parse_datapoints_(buffer, len);
+}
+
+void TuyaUARTTransport::parse_datapoints_(const uint8_t *buffer, size_t len) {
   while (len >= 4) {
     TuyaDatapoint datapoint{};
     datapoint.id = buffer[0];
@@ -731,7 +809,7 @@ void TuyaUART::send_raw_command_(const TuyaCommand &command) {
   this->send_frame_(command.cmd, command.payload.data(), command.payload.size());
 }
 
-void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len) {
+void TuyaUARTTransport::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len) {
   uint8_t len_hi = (uint8_t) (len >> 8);
   uint8_t len_lo = (uint8_t) (len & 0xFF);
   uint8_t version = 0;
@@ -744,17 +822,22 @@ void TuyaUART::send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t l
            format_hex_pretty_to(hex_buf, payload, len), static_cast<uint8_t>(this->init_state_));
 #endif
 
+  // The payload may be the one of the first queued command: a UART debug action that runs inside a write only
+  // queues, the queue is not processed until the checksum is written
+  const bool handling_frame = this->handling_frame_;
+  this->handling_frame_ = true;
   this->write_array({0x55, 0xAA, version, (uint8_t) cmd, len_hi, len_lo});
   if (len != 0)
     this->write_array(payload, len);
 
   const uint8_t header_sum = 0x55 + 0xAA + (uint8_t) cmd + len_hi + len_lo;
   this->write_byte(sum_bytes(payload, len, header_sum));
+  this->handling_frame_ = handling_frame;
 }
 
-bool TuyaUART::head_on_wire_() const { return this->expected_response_.has_value() || this->resent_; }
+bool TuyaUART::head_on_wire() const { return this->expected_response_.has_value() || this->resent_; }
 
-void TuyaUART::process_command_queue_() {
+void TuyaUART::process_command_queue() {
   // A frame handler only queues: the reply waits end and the commands go out after the whole read,
   // so a reply still in the UART buffer is not counted as missing
   if (this->handling_frame_)
@@ -854,6 +937,11 @@ void TuyaUART::process_command_queue_() {
     }
   }
 
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+  if (this->tx_break_active_)
+    return;
+#endif
+
   // Left check of delay since last command in case there's ever a command sent by calling send_raw_command_ directly
   // A partial frame kept by an idle flush does not hold commands back; a command clears it, so it cannot merge into
   // the reply
@@ -883,6 +971,22 @@ void TuyaUART::note_missed_heartbeat_() {
   if (this->watchdog_missed_heartbeats_ == 0 || ++this->heartbeat_misses_ < this->watchdog_missed_heartbeats_)
     return;
   this->heartbeat_misses_ = 0;
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+  if (this->watchdog_reset_time_ != 0) {
+    if (this->tx_break_unconfirmed_) {
+      // resets that do not bring the MCU back end in a reboot, like the reboot action not before the working mode reply
+      if (this->tx_break_failures_ < MAX_UNANSWERED_RESETS)
+        this->tx_break_failures_++;
+      if (this->tx_break_failures_ == MAX_UNANSWERED_RESETS && this->working_mode_received_) {
+        ESP_LOGE(TAG, "MCU did not answer after %u reset attempts in a row, rebooting", MAX_UNANSWERED_RESETS);
+        App.safe_reboot();
+        return;
+      }
+    }
+    this->start_tx_break_();
+    return;
+  }
+#endif
   // Tuya's module firmware does not reset itself before the working mode reply
   if (!this->working_mode_received_) {
     // once until the next answered heartbeat: an MCU that is not there would repeat it without end
@@ -896,24 +1000,91 @@ void TuyaUART::note_missed_heartbeat_() {
   ESP_LOGE(TAG, "MCU left %u heartbeats unanswered, rebooting", this->watchdog_missed_heartbeats_);
   App.safe_reboot();
 }
+
+#ifdef USE_TUYA_MCU_WATCHDOG_RESET
+void TuyaUART::start_tx_break_() {
+  const bool again = this->tx_break_unconfirmed_;
+  const uart::UARTFlushResult flushed = this->flush();
+  if (flushed == uart::UARTFlushResult::UART_FLUSH_RESULT_TIMEOUT ||
+      flushed == uart::UARTFlushResult::UART_FLUSH_RESULT_FAILED) {
+    // a break would cut into the bytes still sent; the next misses try again
+    if (this->tx_break_failures_ < MAX_UNANSWERED_RESETS)
+      this->tx_break_failures_++;
+    this->tx_break_unconfirmed_ = false;
+    if (this->tx_break_failures_ == MAX_UNANSWERED_RESETS && this->working_mode_received_) {
+      ESP_LOGE(TAG, "MCU did not answer after %u reset attempts in a row, rebooting", MAX_UNANSWERED_RESETS);
+      App.safe_reboot();
+      return;
+    }
+    ESP_LOGW(TAG, "UART bus did not finish sending, MCU reset skipped");
+    this->status_set_warning(LOG_STR("MCU does not answer heartbeats"));
+    return;
+  }
+  if (!this->parent_->set_tx_break(true)) {
+    if (!this->working_mode_received_) {
+      // no reboot comes of this count, the working mode reply clears it: while it is not 0 the warning stays
+      // until a heartbeat is answered in time
+      if (this->tx_break_failures_ < MAX_UNANSWERED_RESETS)
+        this->tx_break_failures_++;
+      ESP_LOGE(TAG, "UART bus cannot hold TX low");
+      this->status_set_warning(LOG_STR("MCU does not answer heartbeats"));
+      return;
+    }
+    ESP_LOGE(TAG, "UART bus cannot hold TX low, rebooting");
+    App.safe_reboot();
+    return;
+  }
+  if (again) {
+    ESP_LOGE(TAG, "MCU left %u heartbeats unanswered after a reset, holding TX low again",
+             this->watchdog_missed_heartbeats_);
+  } else {
+    ESP_LOGW(TAG, "MCU left %u heartbeats unanswered, holding TX low", this->watchdog_missed_heartbeats_);
+  }
+  // not the time of this loop pass: the flush above took a part of it and the break would end early
+  this->tx_break_start_ = millis();
+  this->tx_break_active_ = true;
+  this->tx_break_unconfirmed_ = this->tx_break_held_ = true;
+  this->mcu_resets_++;
+  this->status_set_warning(LOG_STR("MCU does not answer heartbeats"));
+}
+
+void TuyaUART::end_tx_break_() {
+  this->tx_break_active_ = false;
+  if (!this->parent_->set_tx_break(false)) {
+    ESP_LOGE(TAG, "UART bus did not release TX after the MCU reset, rebooting");
+    App.safe_reboot();
+    return;
+  }
+  // bytes received during the break are not replies to anything sent after it
+  this->discard_available();
+  this->reader_.reset();
+  this->pending_acks_.clear();
+  this->ack_drop_logged_ = false;
+  // ahead of the commands that waited through the stall: the entities get the state of the MCU first
+  std::erase_if(this->command_queue_, [](const TuyaCommand &c) { return c.cmd == TuyaCommandType::DATAPOINT_QUERY; });
+  this->command_queue_.insert(this->command_queue_.begin(),
+                              TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_QUERY, .payload = std::vector<uint8_t>{}});
+  this->process_command_queue();
+}
+#endif  // USE_TUYA_MCU_WATCHDOG_RESET
 #endif  // USE_TUYA_MCU_WATCHDOG
 
-void TuyaUART::send_command_(TuyaCommand command) {
-  command_queue_.push_back(std::move(command));
-  process_command_queue_();
+void TuyaUARTTransport::send_command_(TuyaCommand command) {
+  this->command_queue_.push_back(std::move(command));
+  this->process_command_queue();
 }
 
-void TuyaUART::send_empty_command_(TuyaCommandType command) {
-  send_command_(TuyaCommand{.cmd = command, .payload = std::vector<uint8_t>{}});
+void TuyaUARTTransport::send_empty_command_(TuyaCommandType command) {
+  this->send_command_(TuyaCommand{.cmd = command, .payload = std::vector<uint8_t>{}});
 }
 
-void TuyaUART::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
-                                      size_t len) {
+void TuyaUARTTransport::send_datapoint_command(uint8_t datapoint_id, TuyaDatapointType datapoint_type,
+                                               const uint8_t *data, size_t len) {
   this->send_datapoint_write(datapoint_id, datapoint_type, data, len, false);
 }
 
-void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type, const uint8_t *data,
-                                    size_t len, bool forced) {
+void TuyaUARTTransport::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType datapoint_type,
+                                             const uint8_t *data, size_t len, bool forced) {
   std::vector<uint8_t> buffer;
   buffer.reserve(4 + len);
   buffer.push_back(datapoint_id);
@@ -926,11 +1097,10 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
   // writes that wait stay at one per datapoint, and a full queue does not drop it. Raw and string values and forced
   // writes can be commands (a cover gets STOP, then OPEN): each of them is sent, in its order
   if (!forced && datapoint_type != TuyaDatapointType::RAW && datapoint_type != TuyaDatapointType::STRING) {
-    const size_t first = this->head_on_wire_() ? 1 : 0;
+    const size_t first = this->head_on_wire() ? 1 : 0;
     for (size_t i = this->command_queue_.size(); i-- > first;) {
       TuyaCommand &waiting = this->command_queue_[i];
-      if (waiting.cmd != TuyaCommandType::DATAPOINT_DELIVER || waiting.payload.size() < 2 ||
-          waiting.payload[0] != datapoint_id)
+      if (waiting.cmd != this->write_cmd_ || waiting.payload.size() < 2 || waiting.payload[0] != datapoint_id)
         continue;
       // the last write of the datapoint only: ahead of a forced, raw or string one the order would change
       const auto waiting_type = static_cast<TuyaDatapointType>(waiting.payload[1]);
@@ -947,17 +1117,17 @@ void TuyaUART::send_datapoint_write(uint8_t datapoint_id, TuyaDatapointType data
     this->defer([this, datapoint_id]() { this->republish_datapoint_(datapoint_id); });
     return;
   }
-  this->send_command_(
-      TuyaCommand{.cmd = TuyaCommandType::DATAPOINT_DELIVER, .payload = std::move(buffer), .forced = forced});
+  this->send_command_(TuyaCommand{.cmd = this->write_cmd_, .payload = std::move(buffer), .forced = forced});
 }
 
-bool TuyaUART::datapoint_write_waits(uint8_t datapoint_id) const {
-  return std::any_of(this->command_queue_.begin(), this->command_queue_.end(), [datapoint_id](const TuyaCommand &c) {
-    return c.cmd == TuyaCommandType::DATAPOINT_DELIVER && !c.payload.empty() && c.payload[0] == datapoint_id;
-  });
+bool TuyaUARTTransport::datapoint_write_waits(uint8_t datapoint_id) const {
+  return std::any_of(this->command_queue_.begin(), this->command_queue_.end(),
+                     [this, datapoint_id](const TuyaCommand &c) {
+                       return c.cmd == this->write_cmd_ && !c.payload.empty() && c.payload[0] == datapoint_id;
+                     });
 }
 
-void TuyaUART::republish_datapoint_(uint8_t datapoint_id) {
+void TuyaUARTTransport::republish_datapoint_(uint8_t datapoint_id) {
   // a newer write of the datapoint waits: the entities keep its value until the MCU answers it
   if (this->datapoint_write_waits(datapoint_id))
     return;
@@ -1088,7 +1258,5 @@ void TuyaUART::send_gmt_time_() {
   this->send_command_(TuyaCommand{.cmd = TuyaCommandType::GMT_TIME_QUERY, .payload = payload});
 }
 #endif
-
-TuyaInitState TuyaUART::get_init_state() { return this->init_state_; }
 
 }  // namespace esphome::tuya

@@ -55,3 +55,8 @@ option and optional TLS. Build the same config twice with `-s fwver 1.0.0` and `
 update cases; the manifest `chipFamily` is `RTL8720C` and the image is `firmware.uf2`. Plain http passed every case,
 including updates and OTA flashes. https on the RTL8720C failed against every server (ret=-76 after ServerHelloDone,
 the client hangs up); trace the handshake with `openssl s_server -msg -state`.
+
+On a network that keeps Wi-Fi clients apart, a board cannot reach a test server on another client. The retest
+(https refused on LibreTiny, BK72xx added) made an ESP32-S3 the access point and the server: it served the update
+manifest and the firmware images from its own flash, and the BW15 and a BK7238 joined it and ran the whole sequence
+(plain cases, actions, soak, keep-alive, https, bad MD5, update installs, OTA through `md5_url`) from their own config.

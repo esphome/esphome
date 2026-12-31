@@ -6,8 +6,9 @@
 
 #include "esphome/core/automation.h"
 
-#include <vector>
-#include <functional>
+#include <memory>
+#include <tuple>
+#include <type_traits>
 
 #ifdef USE_ESP32
 
@@ -26,74 +27,59 @@ template<typename T, typename V, typename... Xs> void apply_value(T *target, con
   }
 }
 
-#ifdef USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
-// Class to make sure only one BLECharacteristicSetValueAction is active at a time for each characteristic
-class BLECharacteristicSetValueActionManager {
- public:
-  // Singleton pattern
-  static BLECharacteristicSetValueActionManager *get_instance() {
-    static BLECharacteristicSetValueActionManager instance;
-    return &instance;
-  }
-  void set_listener(BLECharacteristic *characteristic, const std::function<void()> &pre_notify_listener);
-  bool has_listener(BLECharacteristic *characteristic) { return this->find_listener_(characteristic) != nullptr; }
-  void emit_pre_notify(BLECharacteristic *characteristic) {
-    for (const auto &entry : this->listeners_) {
-      if (entry.characteristic == characteristic) {
-        entry.pre_notify_listener();
-        break;
-      }
-    }
-  }
-
- private:
-  struct ListenerEntry {
-    BLECharacteristic *characteristic;
-    std::function<void()> pre_notify_listener;
-  };
-  std::vector<ListenerEntry> listeners_;
-
-  ListenerEntry *find_listener_(BLECharacteristic *characteristic);
-  void remove_listener_(BLECharacteristic *characteristic);
-};
-
 template<typename... Ts> class BLECharacteristicSetValueAction final : public Action<Ts...> {
  public:
   BLECharacteristicSetValueAction(BLECharacteristic *characteristic) : parent_(characteristic) {}
   TEMPLATABLE_BYTES(buffer)
   void play(const Ts &...x) override {
-    // If the listener is already set, do nothing
-    if (BLECharacteristicSetValueActionManager::get_instance()->has_listener(this->parent_))
-      return;
-    // Set initial value
+    // With the original arguments, as the lambda may change a referenced one (climate on_control's ClimateCall&)
     apply_value(this->parent_, this->buffer_, x...);
-    // Set the listener for read events
-    // ``mutable`` keeps by-copy captures non-const for triggers passing args by reference
-    // (e.g. climate on_control's ClimateCall&). See #17142.
-    this->parent_->on_read([this, x...](uint16_t id) mutable {
-      // Set the value of the characteristic every time it is read
-      apply_value(this->parent_, this->buffer_, x...);
-    });
-    // Set the listener in the global manager so only one BLECharacteristicSetValueAction is set for each characteristic
-    BLECharacteristicSetValueActionManager::get_instance()->set_listener(
-        this->parent_, [this, x...]() mutable { apply_value(this->parent_, this->buffer_, x...); });
+    // The last action to run decides later reads and notifies: a constant stays as set, a lambda runs again
+    if (this->buffer_.is_static()) {
+      this->parent_->clear_on_read();
+      return;
+    }
+    if constexpr (sizeof...(Ts) != 0)
+      this->keep_args_(x...);
+    this->parent_->on_read([this](uint16_t id) { this->update_(); });
   }
 
  protected:
+  using Args = std::tuple<stored_trigger_arg_t<Ts>...>;
+  struct NoArgs {};
+
+  void keep_args_(const Ts &...x) {
+    // Assigning reuses the memory of a string or vector argument
+    if constexpr (requires { *this->args_ = std::tie(x...); }) {
+      if (this->args_ != nullptr) {
+        *this->args_ = std::tie(x...);
+        return;
+      }
+    }
+    this->args_ = std::make_unique<Args>(x...);
+  }
+
+  // Only for a lambda
+  void update_() {
+    if constexpr (sizeof...(Ts) == 0) {
+      this->parent_->set_value(this->buffer_.value());
+    } else {
+      // Not const, for a lambda that takes a non-const reference. See #17142.
+      std::apply([this](auto &...x) { this->parent_->set_value(this->buffer_.value(x...)); }, *this->args_);
+    }
+  }
+
   BLECharacteristic *parent_;
+  // Arguments of the last run, only for a lambda
+  [[no_unique_address]] std::conditional_t<sizeof...(Ts) != 0, std::unique_ptr<Args>, NoArgs> args_;
 };
-#endif  // USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
 
 #ifdef USE_ESP32_BLE_SERVER_NOTIFY_ACTION
 template<typename... Ts> class BLECharacteristicNotifyAction final : public Action<Ts...> {
  public:
   BLECharacteristicNotifyAction(BLECharacteristic *characteristic) : parent_(characteristic) {}
   void play(const Ts &...x) override {
-#ifdef USE_ESP32_BLE_SERVER_SET_VALUE_ACTION
-    // Call the pre-notify event
-    BLECharacteristicSetValueActionManager::get_instance()->emit_pre_notify(this->parent_);
-#endif
-    // Notify the characteristic
+    this->parent_->refresh_value();
     this->parent_->notify();
   }
 

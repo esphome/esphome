@@ -53,13 +53,12 @@ FINAL_VALIDATE_SCHEMA = final_validate_one_per_hub("microphone")
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(
-        config[CONF_ID],
+    var = await cg.new_component(
+        config,
         stream_info(config),
         config[CONF_BUFFER_SIZE],
         cg.static_buffer(config[CONF_ID], cg.uint8, _read_size(config)),
     )
-    await cg.register_component(var, config)
     await microphone.register_microphone(var, config)
     hub = await cg.get_variable(config[CONF_USB_AUDIO_ID])
     await cg.register_parented(var, hub)

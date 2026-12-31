@@ -2,7 +2,6 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/hal.h"
-#include <cinttypes>
 
 namespace esphome::ina226 {
 
@@ -66,16 +65,7 @@ void INA226Component::setup() {
   if (!this->setup_check(this->write_byte_16(INA226_REGISTER_CONFIG, config.raw)))
     return;
 
-  // lsb is multiplied by 1000000 to store it as an integer value
-  uint32_t lsb = static_cast<uint32_t>(ceilf(this->max_current_a_ * 1000000.0f / 32768));
-
-  this->calibration_lsb_ = lsb;
-
-  auto calibration = uint32_t(0.00512f / (lsb * this->shunt_resistance_ohm_ / 1000000.0f));
-
-  ESP_LOGV(TAG, "    Using LSB=%" PRIu32 " calibration=%" PRIu32, lsb, calibration);
-
-  if (!this->setup_check(this->write_byte_16(INA226_REGISTER_CALIBRATION, calibration)))
+  if (!this->setup_check(this->write_byte_16(INA226_REGISTER_CALIBRATION, this->calibration_)))
     return;
 
 #ifdef USE_INA226_ALERT
@@ -100,10 +90,7 @@ void INA226Component::dump_config() {
                 INA226_ADC_TIMES[this->adc_time_voltage_ & 0b111], INA226_ADC_TIMES[this->adc_time_current_ & 0b111],
                 INA226_ADC_AVG_SAMPLES[this->adc_avg_samples_ & 0b111]);
 
-  LOG_SENSOR("  ", "Bus Voltage", this->bus_voltage_sensor_);
-  LOG_SENSOR("  ", "Shunt Voltage", this->shunt_voltage_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
+  LOG_SUB_SENSORS(this);
 
 #ifdef USE_INA226_ALERT
   ESP_LOGCONFIG(TAG, "  Alert: mask 0x%04X, limit 0x%04X", this->alert_mask_, this->alert_limit_);
@@ -145,7 +132,8 @@ void INA226Component::update() {
     uint16_t raw_power;
     if (!this->status_comm_check(this->read_byte_16(INA226_REGISTER_POWER, &raw_power)))
       return;
-    float power_mw = int16_t(raw_power) * (this->calibration_lsb_ * 25.0f / 1000.0f);
+    // Unlike current, power is unsigned: bit 15 is a data bit, not a sign bit
+    float power_mw = raw_power * (this->calibration_lsb_ * 25.0f / 1000.0f);
     this->power_sensor_->publish_state(power_mw / 1000.0f);
   }
 
