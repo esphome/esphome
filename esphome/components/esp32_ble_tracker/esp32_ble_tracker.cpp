@@ -285,11 +285,11 @@ bool ESP32BLETracker::stop_scan_() {
 }
 
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-// Wi-Fi is congested once 12 or more frames have waited in its driver for 1 s, until 30 s pass without that.
+// Wi-Fi is congested once 12 or more frames have waited in its driver for 1 s, until 10 s pass without that.
 // While it is, the scan pauses for about 5 s after each scan part of about as long.
 static constexpr uint32_t CONGESTED_TX_BACKLOG = 12;
 static constexpr uint32_t CONGESTED_AFTER_MS = 1000;
-static constexpr uint32_t CONGESTED_HOLD_MS = 30000;
+static constexpr uint32_t CONGESTED_HOLD_MS = 10000;
 static constexpr uint32_t SCAN_PAUSE_PHASE_MS = 5000;
 
 // Spread over +-30 % so the scan cannot stay in step with an advertiser's period.
