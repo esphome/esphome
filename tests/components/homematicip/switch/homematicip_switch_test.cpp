@@ -806,6 +806,26 @@ TEST_F(HomematicIPTest, DoesNotAnswerAnOlderReportWhenTheDeviceIsBack) {
   EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
 }
 
+// A recording with a higher counter, as from an earlier pairing, must not count once the counters reach it
+TEST_F(HomematicIPTest, AReportThatWasNotUsedAtTheProofIsNotUsedLater) {
+  this->pair_();
+  this->control_(true);
+  this->out_of_reach_();
+  this->device_->request_status();
+  this->run_(20000);
+  this->switch_.paired = true;
+  const uint32_t counter = this->switch_.counter + 20;
+  this->radio_.waiting.emplace_back(
+      0, to_packet(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION,
+                                    Bytes{0x05, 0x50, 0x02, 0x80, 8, 3, 0}, counter, NETWORK_KEY)));
+  this->run_(3000);
+  this->states_.clear();
+  while (this->switch_.counter <= counter + 1)
+    this->report_(this->switch_.status());
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(std::ranges::count(this->states_, false), 0);
+}
+
 TEST_F(HomematicIPTest, TellsADeviceItsCounter) {
   this->pair_();
   this->switch_.knows_counter = false;

@@ -649,8 +649,11 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
 #endif
   // What the device sent just before this frame, so it is not an older recording. Without an answer, some devices carry
   // out nothing for 13 s.
-  if (this->unverified_.source() == frame.source() && this->unverified_.counter() + 1 == counter)
-    this->receive_application_(device, this->unverified_.payload(), now);
+  if (this->unverified_.source() == frame.source()) {
+    if (this->unverified_.counter() + 1 == counter)
+      this->receive_application_(device, this->unverified_.payload(), now);
+    this->unverified_ = {};  // Else a later frame could have the next counter
+  }
   if (is_message)
     this->receive_application_(device, payload, now);
 }
