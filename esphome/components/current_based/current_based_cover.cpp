@@ -283,7 +283,7 @@ void CurrentBasedCover::schedule_early_stop_() {
     return;
   // The loop may run too seldom (loop_interval) to stop within the margin. 2 ms more, because the position is rounded;
   // if it is still just below the target then, the next timeout follows at once.
-  const uint32_t left = (COVER_OPEN - this->position) * (this->open_duration_ - this->open_end_margin_) + 2;
+  const uint32_t left = std::max(this->time_to_end_(this->position) - this->open_end_margin_, 0.0f) + 2;
   const uint32_t passed = millis() - this->last_recompute_time_;
   this->set_timeout(EARLY_STOP_TIMEOUT_ID, left - std::min(left, passed), [this]() {
     this->loop();
@@ -375,6 +375,23 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
     }
   }
 }
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+float CurrentBasedCover::time_to_end_(float way) const {
+  const float part = std::max(COVER_OPEN - way / this->open_end_(), 0.0f);
+  if (!this->opens_slower_below_())
+    return part * this->open_duration_;
+  return part * (this->close_duration_ + part * (this->open_duration_ - this->close_duration_));
+}
+
+float CurrentBasedCover::part_below_end_(float time) const {
+  if (!this->opens_slower_below_())
+    return time / this->open_duration_;
+  // Solves the quadratic equation of time_to_end_() in the form that also holds for almost equal durations
+  const float close = this->close_duration_;
+  return 2.0f * time / (close + sqrtf(close * close + 4.0f * (this->open_duration_ - this->close_duration_) * time));
+}
+#endif
+
 void CurrentBasedCover::recompute_position_() {
   if (this->current_operation == COVER_OPERATION_IDLE)
     return;
@@ -400,7 +417,12 @@ void CurrentBasedCover::recompute_position_() {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
   // The position covers the way from the closed end to the early stop, past_open_ the rest up to the open end
   open_end = this->open_end_();
-  way = way * open_end + this->past_open_;
+  if (this->open_end_margin_ != 0 && this->current_operation == COVER_OPERATION_OPENING) {
+    const float left = std::max(this->time_to_end_(this->position + this->past_open_) - elapsed, 0.0f);
+    way = (COVER_OPEN - this->part_below_end_(left)) * open_end - this->position;
+  } else {
+    way = way * open_end + this->past_open_;
+  }
 #endif
   way = clamp(this->position + way, COVER_CLOSED, open_end);
   this->position = std::min(way, COVER_OPEN);

@@ -397,4 +397,75 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, ClosedEndClearsTheWayPastTheEarlyStop
   EXPECT_NEAR(this->cover_.position, 1.0f / 9.0f, 0.01f);
 }
 
+// Opening takes 12 s and closing 10 s, but both are equally fast near the open end
+class CurrentBasedCoverSlowerOpeningTest : public CurrentBasedCoverOpenEndMarginTest {
+ protected:
+  void SetUp() override {
+    CurrentBasedCoverOpenEndMarginTest::SetUp();
+    this->cover_.set_open_duration(12000);
+    this->cover_.set_open_end_margin(300, 100);
+    this->reach_the_end_();
+  }
+};
+
+TEST_F(CurrentBasedCoverSlowerOpeningTest, ShortRunsDoNotAddUp) {
+  uint32_t up = 0;
+  for (int i = 0; i < 5; i++) {
+    this->close_for_(1000);
+    this->open_();
+    while (this->cover_.current_operation != COVER_OPERATION_IDLE) {
+      this->tick_(10);
+      up += 10;
+      ASSERT_LT(up, 10000u);
+    }
+    EXPECT_EQ(this->cover_.position, COVER_OPEN);
+  }
+  // The first run leaves 700 ms below the early stop, the others 1000 ms, and opening is only slightly slower here:
+  // 720 + 4 * 1032 ms. The ratio of the whole way, 12 to 10, would give 5700 ms.
+  EXPECT_NEAR(up, 4850, 60);
+}
+
+TEST_F(CurrentBasedCoverSlowerOpeningTest, EarlyStopDoesNotWaitForTheLoop) {
+  this->close_for_(3000);
+  this->open_();
+  run_scheduler(2800);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+  run_scheduler(130);  // due after 2880 ms
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_EQ(this->cover_.position, COVER_OPEN);
+}
+
+TEST_F(CurrentBasedCoverOpenEndMarginTest, SlowerClosingKeepsTheRatio) {
+  this->cover_.set_close_duration(12000);
+  this->reach_the_end_();
+  this->close_for_(6000);  // half of the way
+  this->expect_early_stop_(4000);
+}
+
+TEST_F(CurrentBasedCoverRunTest, WithoutMarginOpeningIsLinear) {
+  this->cover_.set_open_duration(12000);
+  this->cover_.position = COVER_CLOSED;
+  this->start_(COVER_OPERATION_OPENING);
+  this->set_currents_(0.6f, 0.0f);
+  this->tick_(6000);
+  EXPECT_NEAR(this->cover_.position, 0.5f, 0.002f);
+}
+
+TEST_F(CurrentBasedCoverSlowerOpeningTest, CompleteRunTakesTheConfiguredTime) {
+  this->start_(COVER_OPERATION_CLOSING);
+  this->set_currents_(0.0f, 0.6f);
+  this->tick_(9900);
+  this->set_currents_(0.0f, 0.0f);
+  this->tick_(100);
+  ASSERT_EQ(this->cover_.position, COVER_CLOSED);
+  this->open_();
+  this->tick_(6000);
+  // x = 54.1% of the way is left after half of the time, from x * (10 s + x * 2 s) = 6 s
+  EXPECT_NEAR(this->cover_.position, 0.4727f, 0.002f);
+  this->tick_(5650);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+  this->tick_(80);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+}
+
 }  // namespace esphome::current_based::testing

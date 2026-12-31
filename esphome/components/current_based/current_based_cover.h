@@ -118,8 +118,18 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   float open_end_() const {
     if (this->open_end_margin_ == 0)
       return cover::COVER_OPEN;
-    return static_cast<float>(this->open_duration_) / (this->open_duration_ - this->open_end_margin_);
+    return cover::COVER_OPEN / (cover::COVER_OPEN - this->part_below_end_(this->open_end_margin_));
   }
+  /// A roller shutter opens slower than it closes because the motor lifts its weight, which is small near the open end.
+  /// So both directions are taken as equally fast there, and opening as slower the further the cover is closed. A drive
+  /// that is slower there too stops a little lower after each short run, not at the end switch.
+  bool opens_slower_below_() const {
+    return this->close_duration_ != 0 && this->open_duration_ > this->close_duration_;
+  }
+  /// Time in ms that opening takes from this position to the open end
+  float time_to_end_(float way) const;
+  /// The inverse: the part of the whole way that is left when the open end is this many ms away
+  float part_below_end_(float time) const;
 #endif
   void notify_malfunction_() {
 #ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
