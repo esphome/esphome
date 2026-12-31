@@ -30,7 +30,7 @@ void ModelLoader::unload() {
   }
 }
 
-bool ModelLoader::load_model(const uint8_t *model_data, size_t model_size, const ModelConfig &config) {
+bool ModelLoader::load_model(const uint8_t *model_data, size_t model_size, ModelConfig config) {
   // Use the configured arena size, or fall back to the default
   if (this->tensor_arena_size_requested_ == 0) {
     this->tensor_arena_size_requested_ = DEFAULT_TENSOR_ARENA_SIZE;
@@ -56,7 +56,7 @@ bool ModelLoader::load_model(const uint8_t *model_data, size_t model_size, const
 }
 
 bool ModelLoader::load_model_with_arena(const uint8_t *model_data, size_t model_size, uint8_t *tensor_arena,
-                                        size_t tensor_arena_size, const ModelConfig &config,
+                                        size_t tensor_arena_size, ModelConfig config,
                                         tflite::MicroResourceVariables *mrv) {
   // Reset the owned arena if caller passes a different buffer. This prevents
   // memory leaks on S2/S3 without PSRAM when switching from load_model() to

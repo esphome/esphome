@@ -37,12 +37,12 @@ class ModelLoader final {
 
   /// @brief Loads a model using the provided data and config.
   /// Allocates the tensor arena via MemoryManager (PSRAM-aware).
-  bool load_model(const uint8_t *model_data, size_t model_size, const ModelConfig &config);
+  bool load_model(const uint8_t *model_data, size_t model_size, ModelConfig config);
 
   /// @brief Loads a model with an externally allocated tensor arena.
   /// If mrv is provided, uses it for resource variables (e.g., streaming audio models).
   bool load_model_with_arena(const uint8_t *model_data, size_t model_size, uint8_t *tensor_arena,
-                             size_t tensor_arena_size, const ModelConfig &config,
+                             size_t tensor_arena_size, ModelConfig config,
                              tflite::MicroResourceVariables *mrv = nullptr);
 
   const tflite::Model *tflite_model() const { return this->tflite_model_; }
