@@ -1368,6 +1368,22 @@ TEST_F(CoverAndLampTest, ALateAnswerConfirmsATimerThatIsOverBeforeTheStatusComes
   EXPECT_FALSE(this->relay_->state);
 }
 
+// The status that the confirmation asks for waits for a shutter that does not answer its stop, until the timer is over
+TEST_F(CoverAndLampTest, AConfirmationOfATimerThatIsOverBeforeTheStatusComesCounts) {
+  this->pair_second_(this->lamp_);
+  this->pair_third_();
+  this->lamp_.commands = 0;
+  this->lamp_.only_confirms = true;
+  this->shutter_3_.only_acknowledges = true;
+  this->lamp_device_->turn_on_for(1000);
+  this->run_until_([this] { return this->lamp_.commands == 1; });
+  this->third_device_->send_command({COMMAND_STOP, 4});
+  this->run_(15000);
+  EXPECT_EQ(this->lamp_.commands, 1);
+  EXPECT_FALSE(this->lamp_.relay);
+  EXPECT_FALSE(this->relay_->state);
+}
+
 // Each of its frames gets no acknowledgement, as an automation that got stuck stops the shutter all the time
 TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotKeepTheCommandOfADeviceThatIsGone) {
   this->pair_second_(this->lamp_);

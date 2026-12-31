@@ -241,6 +241,11 @@ class Device final {
     this->unsent_levels_ = 0;
 #endif
   }
+  /// A short timer may be over before the status comes, which then looks as if the command was ignored.
+  void forget_timed_command_() {
+    if (this->command_.size() == MAX_COMMAND_SIZE && this->command_[0] == COMMAND_SET_LEVEL)
+      this->command_.clear();
+  }
   /// Whether a stop is to be sent now
   bool has_stop_(uint32_t now) const {
     return this->is_requested_(Task::TASK_COMMAND) && !this->command_.empty() && this->command_[0] == COMMAND_STOP &&
