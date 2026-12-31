@@ -5,6 +5,8 @@ The table saves more than 4 kB of RAM, but a driver that writes to it would cras
 code with the newest version that is already listed. Only when nothing changed, on every chip, does it add the version.
 In every other case, errors included, it changes nothing and the new version keeps the table in RAM.
 
+Both versions are downloaded into a folder of their own, idf_wifi_check, which can be deleted afterwards.
+
 Usage: script/check_esp32_wifi_libraries.py 6.1.2
 """
 
@@ -212,9 +214,7 @@ def check_version(version: cv.Version, reviewed: bool) -> bool:
     if version.extra and not version.extra.isdigit():
         raise ValueError(f"{version} is not a release, its libraries can still change")
     base = max(CHECKED_LIBRARIES, key=cv.Version.parse)
-    old = framework.check_esp_idf_install(base)[0]
-    # A build with a custom framework source may have left another archive under this version
-    new = framework.check_esp_idf_install(str(version), force=True)[0]
+    old, new = (framework.check_esp_idf_install(v)[0] for v in (base, str(version)))
     hashes = {}
     chips = {}  # Chips by their changes, most chips have the same ones
     for variant in sorted(v for v in VARIANTS if variant_has_wifi(v)):
@@ -256,6 +256,12 @@ def main() -> int:
         help="add the version although code changed: a person looked at every changed line",
     )
     args = parser.parse_args()
+    # The folder that builds share can hold a custom framework source under this version. The files stay in the own
+    # folder, so --reviewed lists the libraries that the person looked at.
+    shared = framework.get_idf_tools_path()
+    os.environ[framework.IDF_TOOLS_CACHE[0]] = str(
+        shared.with_name(f"{shared.name}_wifi_check")
+    )
     return 0 if check_version(args.version, args.reviewed) else 1
 
 

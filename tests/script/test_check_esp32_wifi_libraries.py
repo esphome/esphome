@@ -360,14 +360,14 @@ def library_hashes(root: Path, version: str) -> dict[str, str]:
 
 
 @pytest.fixture
-def installs() -> list[tuple[str, bool]]:
-    """The ESP-IDF versions that the script asked for, and whether each had to be downloaded again."""
+def installs() -> list[str]:
+    """The ESP-IDF versions that the script asked for."""
     return []
 
 
 @pytest.fixture
 def output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installs: list[tuple[str, bool]]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installs: list[str]
 ) -> Path:
     """Set up two ESP-IDF versions with the same libraries, the older one listed."""
     for version in (OLD, NEW):
@@ -598,17 +598,25 @@ def test_table_that_cannot_be_made_is_never_added(
     assert output.read_text(encoding="utf-8") == UNTOUCHED
 
 
-def test_new_version_is_downloaded_again(
-    output: Path, installs: list[tuple[str, bool]]
-) -> None:
-    """The folder of a version can hold the custom framework source of an earlier build."""
-    check.check_version(cv.Version.parse(NEW), reviewed=False)
-    assert installs == [(OLD, False), (NEW, True)]
+def test_own_download_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shared folder can hold a custom framework source, and must keep it."""
+    monkeypatch.setenv("ESPHOME_ESP_IDF_PREFIX", str(tmp_path / "idf"))
+    monkeypatch.setattr(sys, "argv", ["check", NEW])
+    folders = []
+    monkeypatch.setattr(
+        check,
+        "check_version",
+        lambda version, reviewed: (
+            folders.append(check.framework.get_idf_tools_path()) or True
+        ),
+    )
+    assert check.main() == 0
+    assert folders == [(tmp_path / "idf_wifi_check").resolve()]
 
 
 @pytest.mark.parametrize("extra", ["rc1", "beta2", "dev"])
 def test_prerelease_is_never_added(
-    output: Path, installs: list[tuple[str, bool]], extra: str
+    output: Path, installs: list[str], extra: str
 ) -> None:
     """Its libraries differ from those of the release, and it would sort after it."""
     with pytest.raises(ValueError, match="not a release"):
