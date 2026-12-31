@@ -249,7 +249,8 @@ class Device final {
   }
   /// Whether a stop is to be sent now
   bool has_stop_(uint32_t now) const {
-    return this->is_requested_(Task::TASK_COMMAND) && this->command_[0] == COMMAND_STOP && this->retry_.ready(now);
+    return this->is_requested_(Task::TASK_COMMAND) && !this->command_.empty() && this->command_[0] == COMMAND_STOP &&
+           this->retry_.ready(now);
   }
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void request_links_() {

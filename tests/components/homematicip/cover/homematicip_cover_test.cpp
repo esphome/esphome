@@ -144,12 +144,11 @@ class CoverTest : public AccessPointTest {
   uint32_t stop_and_wait_() {
     this->shutter_.received.clear();
     this->stop_();
-    uint32_t time = 0;
-    while (time < 20000 && (this->shutter_.received.empty() || this->shutter_.received.back() != Bytes{3, 4})) {
+    const uint32_t started = millis();  // Sending takes time, too
+    while (millis() - started < 20000 &&
+           (this->shutter_.received.empty() || this->shutter_.received.back() != Bytes{3, 4}))
       this->run_(1);
-      time++;
-    }
-    return time;
+    return millis() - started;
   }
   FakeShutter shutter_{this->radio_};
   std::unique_ptr<Device> device_;
