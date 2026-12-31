@@ -281,6 +281,32 @@ TEST(ImageDraw, AlphaChannelBlackStaysOnForBinaryDisplay) {
   }
 }
 
+TEST(ImageDraw, ChromaKeyBlackStaysOnForBinaryDisplay) {
+  struct Case {
+    ImageType type;
+    std::vector<uint8_t> data;
+  };
+  const Case cases[] = {
+      // RGB565: one black pixel followed by the chroma-key value 0x0020.
+      {IMAGE_TYPE_RGB565, {0x00, 0x00, 0x20, 0x00}},
+      // RGB: one black BGR pixel followed by the chroma-key color (0, 1, 0).
+      {IMAGE_TYPE_RGB, {0x00, 0x00, 0x00, 0x00, 0x01, 0x00}},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(static_cast<int>(c.type));
+    Image image(c.data.data(), 2, 1, c.type, TRANSPARENCY_CHROMA_KEY);
+    FallbackDisplay binary(display::DISPLAY_TYPE_BINARY);
+    image.draw(0, 0, &binary, Color::WHITE, Color::BLACK);
+    ASSERT_EQ(binary.pixels.size(), 1u);
+    EXPECT_EQ(binary.pixels[0].raw, Color(0, 0, 0, 0xFF).raw_32);
+
+    FallbackDisplay color;
+    image.draw(0, 0, &color, Color::WHITE, Color::BLACK);
+    ASSERT_EQ(color.pixels.size(), 1u);
+    EXPECT_EQ(color.pixels[0].raw, Color(0, 0, 0).raw_32);
+  }
+}
+
 TEST(ImageDraw, OpaqueImagesKeepPlainRgbOnBinaryDisplay) {
   struct Case {
     ImageType type;
