@@ -4,28 +4,16 @@
 
 namespace esphome::midea::ac {
 
-template<typename T> static bool same(T a, T b) { return a == b; }
-// NAN marks a value the appliance does not report; it never equals itself, so compare it explicitly
-static bool same(float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); }
-
-template<typename T> static void update(T &property, T value, bool &changed) {
-  if (!same(property, value)) {
-    property = value;
-    changed = true;
-  }
-}
-
 DecodeResult decode_status(const uint8_t *d, uint8_t size, ApplianceState &state) {
   // The data ends with the message counter and CRC, so the last field read (d[16]) needs 19 bytes
   if (size < 19)
     return DecodeResult::DECODE_RESULT_TOO_SHORT;
-  bool changed = false;
-  update(state.status_valid, true, changed);
-  update(state.follow_me, static_cast<bool>(d[8] & 0x80), changed);
-  update(state.filter_alert, static_cast<bool>(d[13] & 0x20), changed);
-  update(state.display_on, d[14] != 0x70, changed);
-  update(state.error_code, d[16], changed);
-  return changed ? DecodeResult::DECODE_RESULT_CHANGED : DecodeResult::DECODE_RESULT_UNCHANGED;
+  state.status_valid = true;
+  state.follow_me = d[8] & 0x80;
+  state.filter_alert = d[13] & 0x20;
+  state.display_on = d[14] != 0x70;
+  state.error_code = d[16];
+  return DecodeResult::DECODE_RESULT_OK;
 }
 
 static uint8_t bcd(uint8_t value) { return 10 * (value >> 4) + (value & 0x0F); }
@@ -40,21 +28,20 @@ DecodeResult decode_group(MideaGroup group, const uint8_t *d, uint8_t size, Mide
                           ApplianceState &state) {
   if (size < progmem_read_byte(&GROUP_MIN_SIZES[static_cast<uint8_t>(group)]))
     return DecodeResult::DECODE_RESULT_TOO_SHORT;
-  bool changed = false;
   switch (group) {
     case MideaGroup::MIDEA_GROUP_1:
-      update(state.compressor_frequency, static_cast<float>(d[4]), changed);
-      update(state.compressor_target_frequency, static_cast<float>(d[5]), changed);
-      update(state.compressor_current, static_cast<float>(d[7]), changed);
-      update(state.compressor_voltage, static_cast<float>(d[8]), changed);
-      update(state.indoor_coil_temperature, (static_cast<float>(d[11]) - 30.0f) * 0.5f, changed);
-      update(state.outdoor_coil_temperature, (static_cast<float>(d[12]) - 50.0f) * 0.5f, changed);
-      update(state.discharge_temperature, static_cast<float>(d[14]), changed);
+      state.compressor_frequency = d[4];
+      state.compressor_target_frequency = d[5];
+      state.compressor_current = d[7];
+      state.compressor_voltage = d[8];
+      state.indoor_coil_temperature = (static_cast<float>(d[11]) - 30.0f) * 0.5f;
+      state.outdoor_coil_temperature = (static_cast<float>(d[12]) - 50.0f) * 0.5f;
+      state.discharge_temperature = d[14];
       break;
     case MideaGroup::MIDEA_GROUP_2:
-      update(state.indoor_fan_target_speed, static_cast<float>(d[4] * 8), changed);
-      update(state.indoor_fan_speed, static_cast<float>(d[5] * 8), changed);
-      update(state.water_pump, static_cast<int8_t>((d[8] & 0x10) != 0), changed);
+      state.indoor_fan_target_speed = d[4] * 8;
+      state.indoor_fan_speed = d[5] * 8;
+      state.water_pump = (d[8] & 0x10) != 0;
       break;
     case MideaGroup::MIDEA_GROUP_4: {
       float total, current, power;
@@ -87,28 +74,28 @@ DecodeResult decode_group(MideaGroup group, const uint8_t *d, uint8_t size, Mide
       // All zero means the unit has no energy metering
       if (total == 0.0f && current == 0.0f && power == 0.0f)
         break;
-      update(state.total_energy, total, changed);
-      update(state.current_energy, current, changed);
-      update(state.real_time_power, power, changed);
+      state.total_energy = total;
+      state.current_energy = current;
+      state.real_time_power = power;
       break;
     }
     case MideaGroup::MIDEA_GROUP_5:
       // 0 means the unit has no humidity sensor
-      update(state.indoor_humidity, d[4] != 0 ? static_cast<float>(d[4]) : NAN, changed);
-      update(state.outdoor_fan_speed, static_cast<float>(d[8] * 8), changed);
-      update(state.defrost, static_cast<int8_t>(d[10] != 0), changed);
+      state.indoor_humidity = d[4] != 0 ? static_cast<float>(d[4]) : NAN;
+      state.outdoor_fan_speed = d[8] * 8;
+      state.defrost = d[10] != 0;
       break;
     case MideaGroup::MIDEA_GROUP_7:
-      update(state.outdoor_unit_power, static_cast<float>(d[10] | (d[11] << 8)), changed);
+      state.outdoor_unit_power = static_cast<float>(d[10] | (d[11] << 8));
       break;
     case MideaGroup::MIDEA_GROUP_11:
-      update(state.horizontal_louver_angle, angle(d[9]), changed);
-      update(state.vertical_louver_angle, angle(d[12]), changed);
+      state.horizontal_louver_angle = angle(d[9]);
+      state.vertical_louver_angle = angle(d[12]);
       break;
     default:
       break;
   }
-  return changed ? DecodeResult::DECODE_RESULT_CHANGED : DecodeResult::DECODE_RESULT_UNCHANGED;
+  return DecodeResult::DECODE_RESULT_OK;
 }
 
 }  // namespace esphome::midea::ac

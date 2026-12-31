@@ -42,6 +42,9 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
 
   /* State */
   const ApplianceState &get_appliance_state() const { return this->state_; }
+  /// True in the state callback of the reply that reported the values, so each reading is published once
+  bool is_status_fresh() const { return this->fresh_status_; }
+  bool is_fresh(MideaGroup group) const { return this->fresh_groups_ & (1U << static_cast<uint8_t>(group)); }
 
  protected:
   void m_onIdle() override;
@@ -52,7 +55,11 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
 
   dudanov::midea::ResponseStatus read_group_(MideaGroup group, const dudanov::midea::FrameData &data);
 
+  void publish_fresh_();
+
   ApplianceState state_{};
+  uint8_t fresh_groups_{0};
+  bool fresh_status_{false};
   uint8_t polled_groups_{0};
   bool short_status_logged_{false};  // a status reply too short for the status fields was logged
   // Rounds in which a query got no reply, per group; QUERY_ANSWERED once it got one

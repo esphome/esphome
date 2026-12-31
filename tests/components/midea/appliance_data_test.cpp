@@ -31,13 +31,12 @@ class ApplianceDataTest : public ::testing::Test {
 
 TEST_F(ApplianceDataTest, StatusFields) {
   const auto data = reply(19, {{8, 0x80}, {13, 0x20}, {14, 0x70}, {16, 7}});
-  EXPECT_EQ(decode_status(data.data(), data.size(), this->state_), DecodeResult::DECODE_RESULT_CHANGED);
+  EXPECT_EQ(decode_status(data.data(), data.size(), this->state_), DecodeResult::DECODE_RESULT_OK);
   EXPECT_TRUE(this->state_.status_valid);
   EXPECT_TRUE(this->state_.follow_me);
   EXPECT_TRUE(this->state_.filter_alert);
   EXPECT_FALSE(this->state_.display_on);
   EXPECT_EQ(this->state_.error_code, 7);
-  EXPECT_EQ(decode_status(data.data(), data.size(), this->state_), DecodeResult::DECODE_RESULT_UNCHANGED);
 }
 
 TEST_F(ApplianceDataTest, ShortRepliesLeaveTheStateAlone) {
@@ -60,7 +59,7 @@ TEST_F(ApplianceDataTest, CompressorAndFans) {
   this->group_(MideaGroup::MIDEA_GROUP_2, 11, {{4, 100}, {5, 90}, {8, 0x10}});
   EXPECT_FLOAT_EQ(this->state_.indoor_fan_target_speed, 800);
   EXPECT_FLOAT_EQ(this->state_.indoor_fan_speed, 720);
-  EXPECT_EQ(this->state_.water_pump, 1);
+  EXPECT_TRUE(this->state_.water_pump);
 }
 
 TEST_F(ApplianceDataTest, BcdEnergy) {
@@ -99,7 +98,7 @@ TEST_F(ApplianceDataTest, BinaryEnergyReadAsBcdBecomesUnknown) {
 }
 
 TEST_F(ApplianceDataTest, AllZeroEnergyStaysUnknown) {
-  EXPECT_EQ(this->group_(MideaGroup::MIDEA_GROUP_4, 21, {}), DecodeResult::DECODE_RESULT_UNCHANGED);
+  EXPECT_EQ(this->group_(MideaGroup::MIDEA_GROUP_4, 21, {}), DecodeResult::DECODE_RESULT_OK);
   EXPECT_TRUE(std::isnan(this->state_.total_energy));
 }
 
@@ -107,7 +106,7 @@ TEST_F(ApplianceDataTest, HumidityPowerAndLouvers) {
   this->group_(MideaGroup::MIDEA_GROUP_5, 13, {{4, 45}, {8, 100}, {10, 1}});
   EXPECT_FLOAT_EQ(this->state_.indoor_humidity, 45);
   EXPECT_FLOAT_EQ(this->state_.outdoor_fan_speed, 800);
-  EXPECT_EQ(this->state_.defrost, 1);
+  EXPECT_TRUE(this->state_.defrost);
   this->group_(MideaGroup::MIDEA_GROUP_5, 13, {});
   EXPECT_TRUE(std::isnan(this->state_.indoor_humidity));
   this->group_(MideaGroup::MIDEA_GROUP_7, 14, {{10, 0x2C}, {11, 0x01}});

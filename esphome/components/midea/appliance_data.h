@@ -28,7 +28,7 @@ enum class MideaEnergyFormat : uint8_t {
   MIDEA_ENERGY_FORMAT_BINARY,
 };
 
-/// Values MideaUART does not track. Floats are NAN and tri-state flags -1 until reported.
+/// Values MideaUART does not track. Floats are NAN until reported.
 struct ApplianceState {
   // 0xC0 status
   uint8_t error_code{0};
@@ -47,7 +47,7 @@ struct ApplianceState {
   // Group 2
   float indoor_fan_speed{NAN};
   float indoor_fan_target_speed{NAN};
-  int8_t water_pump{-1};
+  bool water_pump{false};
   // Group 4
   float total_energy{NAN};
   float current_energy{NAN};
@@ -55,7 +55,7 @@ struct ApplianceState {
   // Group 5
   float indoor_humidity{NAN};
   float outdoor_fan_speed{NAN};
-  int8_t defrost{-1};
+  bool defrost{false};
   // Group 7
   float outdoor_unit_power{NAN};
   // Group 11
@@ -64,8 +64,7 @@ struct ApplianceState {
 };
 
 enum class DecodeResult : uint8_t {
-  DECODE_RESULT_UNCHANGED,
-  DECODE_RESULT_CHANGED,
+  DECODE_RESULT_OK,
   DECODE_RESULT_TOO_SHORT,  // the reply is in a layout this code does not know; the state is left alone
   DECODE_RESULT_NOT_BCD,    // energy bytes that are not BCD; the energy values are now unknown
 };

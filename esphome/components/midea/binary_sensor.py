@@ -10,7 +10,7 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
-from .climate import CONF_MIDEA_ID, AirConditioner
+from .climate import CONF_MIDEA_ID, AirConditioner, validate_unique_entities
 
 CODEOWNERS = ["@dudanov"]
 
@@ -48,6 +48,8 @@ CONFIG_SCHEMA = cv.Schema(
         ),
     }
 )
+
+FINAL_VALIDATE_SCHEMA = validate_unique_entities("binary_sensor")
 
 
 async def to_code(config: ConfigType) -> None:
