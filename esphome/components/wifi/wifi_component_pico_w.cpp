@@ -9,6 +9,7 @@
 #include "lwip/err.h"
 #include "lwip/netif.h"
 #include <AddrList.h>
+#include <utility/CYW43shim.h>
 
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
