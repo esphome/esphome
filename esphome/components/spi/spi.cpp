@@ -17,6 +17,7 @@ bool SPIDelegate::is_ready() { return true; }
 class SPIDelegateThreeWire final : public SPIDelegateBitBash {
  public:
   using SPIDelegateBitBash::SPIDelegateBitBash;
+  using SPIDelegateBitBash::transfer;
 
   void begin_transaction() override {
     this->release_line_();
