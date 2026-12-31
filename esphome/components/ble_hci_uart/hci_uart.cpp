@@ -19,7 +19,10 @@ static constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 3;
 
 HCIUART *HCIUART::instance = nullptr;
 
-HCIUART::HCIUART() { instance = this; }
+HCIUART::HCIUART() {
+  instance = this;
+  this->stopped_ = xSemaphoreCreateBinary();
+}
 
 void HCIUART::set_uart(uart::IDFUARTComponent *uart) { this->uart_ = uart; }
 
@@ -41,12 +44,23 @@ void HCIUART::dump_config() {
 bool HCIUART::attach() {
   static const esp_bluedroid_hci_driver_operations_t OPS = {HCIUART::send, HCIUART::send_available,
                                                             HCIUART::register_host};
-  if (!this->started_)
-    this->started_ = this->start_();
-  if (!this->started_)
-    return false;
-  return esp_bluedroid_attach_hci_driver(&OPS) == ESP_OK;
+  // Every time: the controller may have lost power while BLE was disabled
+  this->stop();
+  return this->start_() && esp_bluedroid_attach_hci_driver(&OPS) == ESP_OK;
 }
+
+void HCIUART::stop() {
+  if (this->task_ == nullptr)
+    return;
+  // No more notifications from the interrupt once the task is about to go
+  uart_set_select_notif_callback(this->port_, nullptr);
+  this->stop_requested_ = true;
+  xTaskNotifyGive(this->task_);
+  xSemaphoreTake(this->stopped_, portMAX_DELAY);
+  this->task_ = nullptr;
+}
+
+void HCIUART::on_shutdown() { this->stop(); }
 
 void HCIUART::detach() { esp_bluedroid_detach_hci_driver(); }
 
@@ -57,19 +71,6 @@ bool HCIUART::send_available() { return true; }  // uart_write_bytes() blocks wh
 esp_err_t HCIUART::register_host(const esp_bluedroid_hci_driver_callbacks_t *callbacks) {
   instance->host_ = callbacks;
   return ESP_OK;
-}
-
-int HCIUART::read_some_(uint8_t *buf, size_t size, TickType_t timeout) {
-  int n = uart_read_bytes(this->port_, buf, 1, timeout);
-  if (n != 1)
-    return 0;
-  size_t waiting = 0;
-  uart_get_buffered_data_len(this->port_, &waiting);
-  if (waiting > size - 1)
-    waiting = size - 1;
-  if (waiting > 0)
-    n += uart_read_bytes(this->port_, buf + 1, waiting, 0);
-  return n;
 }
 
 /// HCI Reset, answered by a Command Complete event. Without this a missing controller would hang Bluedroid.
@@ -91,22 +92,41 @@ bool HCIUART::reset_controller_() {
   return false;
 }
 
-void HCIUART::rx_task(void *arg) { static_cast<HCIUART *>(arg)->receive_(); }
+void IRAM_ATTR HCIUART::uart_isr(uart_port_t port, uart_select_notif_t notification, BaseType_t *task_woken) {
+  if (notification == UART_SELECT_READ_NOTIF)
+    vTaskNotifyGiveFromISR(instance->task_, task_woken);
+}
+
+void HCIUART::rx_task(void *arg) {
+  HCIUART *self = static_cast<HCIUART *>(arg);
+  self->receive_();
+  xSemaphoreGive(self->stopped_);  // the object is not used after this
+  vTaskDelete(nullptr);
+}
 
 void HCIUART::receive_() {
   uint8_t chunk[128];
-  for (;;) {
-    // A packet that stops half way means a byte was lost: drop it so the parser can find the next one
-    const int n = this->read_some_(chunk, sizeof(chunk),
-                                   this->parser_.partial() ? pdMS_TO_TICKS(PACKET_TIMEOUT_MS) : portMAX_DELAY);
-    if (n == 0 && this->parser_.partial()) {
-      ESP_LOGW(TAG, "Incomplete packet dropped");
-      this->parser_.reset();
+  while (!this->stop_requested_) {
+    int n;
+    while (!this->stop_requested_ && (n = uart_read_bytes(this->port_, chunk, sizeof(chunk), 0)) > 0) {
+      for (int i = 0; i < n; i++) {
+        const size_t len = this->parser_.feed(chunk[i]);
+        if (len != 0 && this->host_ != nullptr)
+          this->host_->notify_host_recv(this->parser_.data(), len);
+      }
     }
-    for (int i = 0; i < n; i++) {
-      const size_t len = this->parser_.feed(chunk[i]);
-      if (len != 0 && this->host_ != nullptr)
-        this->host_->notify_host_recv(this->parser_.data(), len);
+    if (this->stop_requested_)
+      break;
+    // Sleeps until the UART interrupt or stop() notifies. A packet that stops half way means a byte was
+    // lost: drop it so the parser can find the next one.
+    const TickType_t timeout = this->parser_.partial() ? pdMS_TO_TICKS(PACKET_TIMEOUT_MS) : portMAX_DELAY;
+    if (ulTaskNotifyTake(pdTRUE, timeout) == 0) {
+      size_t waiting = 0;
+      uart_get_buffered_data_len(this->port_, &waiting);
+      if (waiting == 0) {
+        ESP_LOGW(TAG, "Incomplete packet dropped");
+        this->parser_.reset();
+      }
     }
   }
 }
@@ -118,6 +138,10 @@ bool HCIUART::start_() {
   }
   // The bus is set up and has its driver installed; only the hardware flow control is added here
   this->port_ = static_cast<uart_port_t>(this->uart_->get_hw_serial_number());
+  if (this->port_ >= SOC_UART_HP_NUM) {
+    ESP_LOGE(TAG, "The low power UART cannot be used: its FIFO is too small");
+    return false;
+  }
   if (uart_set_pin(this->port_, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, this->rts_pin_, this->cts_pin_) != ESP_OK ||
       uart_set_hw_flow_ctrl(this->port_, UART_HW_FLOWCTRL_CTS_RTS, RX_FLOW_THRESHOLD) != ESP_OK) {
     ESP_LOGE(TAG, "Setting up RTS/CTS failed");
@@ -127,7 +151,13 @@ bool HCIUART::start_() {
     ESP_LOGE(TAG, "Controller does not answer; check wiring and baud rate");
     return false;
   }
-  return xTaskCreate(HCIUART::rx_task, "hci_uart", TASK_STACK, this, TASK_PRIORITY, nullptr) == pdPASS;
+  this->stop_requested_ = false;
+  if (xTaskCreate(HCIUART::rx_task, "hci_uart", TASK_STACK, this, TASK_PRIORITY, &this->task_) != pdPASS) {
+    this->task_ = nullptr;
+    return false;
+  }
+  uart_set_select_notif_callback(this->port_, HCIUART::uart_isr);
+  return true;
 }
 
 }  // namespace esphome::ble_hci_uart

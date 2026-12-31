@@ -37,11 +37,14 @@ _UART_SCHEMA = uart.final_validate_device_schema(
 )
 
 
-def _no_flow_control_pin(uart_config: ConfigType) -> ConfigType:
+def _check_bus(uart_config: ConfigType) -> ConfigType:
     if CONF_FLOW_CONTROL_PIN in uart_config:
         raise cv.Invalid(
             f"{CONF_FLOW_CONTROL_PIN} is for RS485; {DOMAIN} takes {CONF_RTS_PIN} and {CONF_CTS_PIN}"
         )
+    if uart_config.get(uart.CONF_RX_TIMEOUT) == 0:
+        # A short reply would stay in the FIFO
+        raise cv.Invalid(f"{DOMAIN} needs a {uart.CONF_RX_TIMEOUT} above 0")
     return uart_config
 
 
@@ -55,7 +58,7 @@ def _final_validate(config: ConfigType) -> None:
         )
     _UART_SCHEMA(config)
     uart.claim_exclusive(config, DOMAIN)
-    fv.id_declaration_match_schema(_no_flow_control_pin)(config[CONF_UART_ID])
+    fv.id_declaration_match_schema(_check_bus)(config[CONF_UART_ID])
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate

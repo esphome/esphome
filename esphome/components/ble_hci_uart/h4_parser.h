@@ -24,6 +24,7 @@ class H4Parser {
  protected:
   uint8_t buf_[MAX_PACKET];
   size_t len_{0};
+  size_t skip_{0};  // bytes left of a packet that does not fit
 };
 
 }  // namespace esphome::ble_hci_uart

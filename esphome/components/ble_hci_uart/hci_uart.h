@@ -8,8 +8,13 @@
 #include "esphome/core/component.h"
 
 #include <driver/uart.h>
+#include <driver/uart_select.h>
 #include <esp_bluedroid_hci.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include <atomic>
 
 namespace esphome::ble_hci_uart {
 
@@ -18,6 +23,8 @@ class HCIUART final : public Component {
  public:
   HCIUART();
   void dump_config() override;
+  /// The uart bus deletes its driver at shutdown, the receive task must be gone before that.
+  void on_shutdown() override;
 
   /// The bus that carries HCI: its tx_pin, rx_pin and baud_rate are used.
   void set_uart(uart::IDFUARTComponent *uart);
@@ -27,6 +34,8 @@ class HCIUART final : public Component {
   /// Reset the controller and attach it to Bluedroid. Call before esp_bluedroid_init().
   /// Returns false when the controller does not answer.
   bool attach();
+  /// End the receive task, after which nothing is delivered to Bluedroid. Returns once the task has ended.
+  void stop();
   /// Detach from Bluedroid; attach() connects it again.
   void detach();
 
@@ -43,7 +52,9 @@ class HCIUART final : public Component {
   uart_port_t port_{UART_NUM_MAX};
   int rts_pin_{-1};
   int cts_pin_{-1};
-  bool started_{false};
+  TaskHandle_t task_{nullptr};
+  SemaphoreHandle_t stopped_{nullptr};  // given by the receive task when it ends
+  std::atomic<bool> stop_requested_{false};
 
  private:
   // Bluedroid's driver interface is made of plain functions, they reach the object through instance
@@ -51,8 +62,8 @@ class HCIUART final : public Component {
   static bool send_available();
   static esp_err_t register_host(const esp_bluedroid_hci_driver_callbacks_t *callbacks);
   static void rx_task(void *arg);
-  /// Read what has arrived, waiting up to timeout for the first byte.
-  int read_some_(uint8_t *buf, size_t size, TickType_t timeout);
+  /// Called by the UART driver from its interrupt, wakes the receive task.
+  static void uart_isr(uart_port_t port, uart_select_notif_t notification, BaseType_t *task_woken);
 
   static HCIUART *instance;
 };

@@ -525,6 +525,10 @@ bool ESP32BLE::ble_dismantle_() {
     }
     ESP_LOGD(TAG, "Already disabled");
   }
+#ifdef USE_BLE_HCI_UART
+  // Nothing may reach Bluedroid while it is torn down
+  ble_hci_uart::HCIUART::get_instance()->stop();
+#endif
   err = esp_bluedroid_deinit();
   if (err != ESP_OK) {
     // ESP_ERR_INVALID_STATE means Bluedroid is already deinitialized, which is fine

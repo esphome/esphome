@@ -24,6 +24,9 @@ ESPHOME_LOG_TAG(TAG, "esp32_ble.advertising");
 
 // The TX power Bluedroid advertised, from its BTM_BLE_ADV_TX_POWER table
 static int8_t adv_tx_power_dbm() {
+#ifdef USE_BLE_HCI_UART
+  return ble_device_base::TX_POWER_UNKNOWN;  // the external controller's power is its own
+#else
 #ifdef CONFIG_IDF_TARGET_ESP32
   static constexpr int8_t TX_POWER_DBM[] = {-12, -9, -6, -3, 0, 3, 6, 9};
 #else
@@ -35,6 +38,7 @@ static int8_t adv_tx_power_dbm() {
   const size_t level = esp_ble_tx_power_get(ESP_BLE_PWR_TYPE_ADV);
 #endif
   return TX_POWER_DBM[std::min(level, std::size(TX_POWER_DBM) - 1)];
+#endif
 }
 
 BLEAdvertising::BLEAdvertising(uint32_t advertising_cycle_time) : advertising_cycle_time_(advertising_cycle_time) {

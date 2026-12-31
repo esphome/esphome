@@ -263,13 +263,13 @@ def test_explicit_proxy_connections_reserve_their_slots() -> None:
     ]
 
 
-@pytest.mark.parametrize("hosted", [False, True])
+@pytest.mark.parametrize("external", [None, ESP32_HOSTED_DOMAIN, "ble_hci_uart"])
 def test_ble_50_on_original_esp32(
     set_component_config: Callable[[str, Any], None],
-    hosted: bool,
+    external: str | None,
 ) -> None:
     """The original ESP32's own controller has no BLE 5.0, so ESP-IDF ignores the option;
-    a hosted controller can have it, so the check applies there."""
+    an external controller can have it, so the check applies there."""
     CORE.data[KEY_ESP32][KEY_VARIANT] = VARIANT_ESP32
     set_component_config(
         "esp32",
@@ -279,10 +279,10 @@ def test_ble_50_on_original_esp32(
             }
         },
     )
-    if hosted:
-        set_component_config(ESP32_HOSTED_DOMAIN, {})
+    if external:
+        set_component_config(external, {})
     esp32_ble.consume_connection_slots(3, "bluetooth_proxy")({})
-    if hosted:
+    if external:
         with pytest.raises(
             cv.Invalid, match=r"connections are made \(by bluetooth_proxy\)"
         ):

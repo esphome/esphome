@@ -29,7 +29,17 @@ TEST(H4Parser, EmptyEvent) {
 
 TEST(H4Parser, SkipsNoiseAndOversizedPackets) {
   H4Parser parser;
-  EXPECT_EQ(feed(parser, {0x00, 0xFF, 0x02, 0x00, 0x00, 0xFF, 0xFF, 0x04, 0x10, 0x00}), (std::vector<size_t>{3}));
+  EXPECT_EQ(feed(parser, {0x00, 0xFF, 0x04, 0x10, 0x00}), (std::vector<size_t>{3}));
+}
+
+TEST(H4Parser, SkipsPayloadOfOversizedPacket) {
+  H4Parser parser;
+  // ACL with 1025 bytes of payload that starts like the answer to a Reset
+  std::vector<uint8_t> bytes{0x02, 0x40, 0x00, 0x01, 0x04, 0x04, 0x0E, 0x04, 0x01, 0x03, 0x0C, 0x00};
+  bytes.resize(5 + 1025, 0x00);
+  EXPECT_EQ(feed(parser, bytes), (std::vector<size_t>{}));
+  EXPECT_FALSE(parser.partial());
+  EXPECT_EQ(feed(parser, {0x04, 0x10, 0x00}), (std::vector<size_t>{3}));
 }
 
 TEST(H4Parser, ResetDropsPartialPacket) {
