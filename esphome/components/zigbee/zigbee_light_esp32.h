@@ -25,7 +25,7 @@ enum class ZigbeeSyncState : uint8_t {
 class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterface {
  public:
   ZigbeeLight(ZigbeeComponent *parent, uint8_t endpoint_id, light::LightState *light_state)
-      : ZigbeeEntityBase(parent, endpoint_id), light_state_(light_state) {}
+      : ZigbeeEntityBase(parent, endpoint_id), light_state_(light_state), next_call_(light_state->make_call()) {}
 
   void setup() override;
   void loop() override;
@@ -60,6 +60,9 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   template<typename T> void write_attr_(uint16_t cluster_id, uint16_t attr_id, T value) const {
     ZigbeeComponent::write_attr(this->endpoint_id_, cluster_id, attr_id, value);
   }
+  /// Stop the stack's timed off, fades and moves before a local change is written; needs the Zigbee lock. False when
+  /// a timed off was stopped: its off or on goes first, and the change is written in a later pass.
+  bool stop_stack_changes_();
   void start_hold_(bool after_timer);
   bool holding_(uint32_t now) const {
     return this->hold_active_ &&
@@ -80,15 +83,11 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   void apply_color_();
 #endif
   light::LightState *light_state_;
-  light::LightCall next_call_ = light::LightCall(nullptr);
-  // When set_attr_internal() stopped a timed off or a fade; Zigbee writes soon after count as blocked
+  light::LightCall next_call_;
+  // When set_attr_internal() stopped a timed off or a fade; Zigbee writes soon after are held
   uint32_t hold_start_{0};
   // Zigbee events queued when a local change was last written; older ones carry values it overwrote
   uint32_t write_events_{0};
-#ifdef USE_LIGHT_BRIGHTNESS
-  uint16_t x_{0xFFFF};
-  uint16_t y_{0xFFFF};
-#endif
   ZigbeeSyncState sync_state_{ZigbeeSyncState::ZIGBEE_SYNC_STATE_IDLE};
   bool call_pending_ : 1 {false};
   bool hold_active_ : 1 {false};
@@ -98,6 +97,8 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   bool has_level_ : 1 {false};
   bool has_xy_ : 1 {false};
   bool has_ct_ : 1 {false};
+  uint16_t x_{0xFFFF};
+  uint16_t y_{0xFFFF};
 #endif
 };
 

@@ -12,9 +12,6 @@ void ZigbeeEntityBase::set_report(ZigbeeReportT report) {
   if (report == ZigbeeReportT::ZIGBEE_REPORT_FORCE) {
     this->force_report_ = true;
   }
-  if (this->report_enabled) {
-    return;
-  }
 #ifdef ZIGBEE_MAX_REPORTS
   this->zb_->add_report_entity(this);
 #endif
