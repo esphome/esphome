@@ -1135,6 +1135,18 @@ TEST_F(HomematicIPTest, RepeatsATimeThatWasIgnored) {
   EXPECT_EQ(this->switch_.commands, 5);
 }
 
+// Only a short time may be over before the status comes
+TEST_F(HomematicIPTest, RepeatsAConfirmedLongTimeThatWasIgnored) {
+  this->pair_();
+  this->switch_.only_confirms = true;
+  this->switch_.ignored = 1;
+  this->device_->turn_on_for(60000);
+  this->run_(10000);
+  EXPECT_EQ(this->switch_.commands, 2);
+  EXPECT_EQ(this->switch_.state(), 0xC2);
+  EXPECT_TRUE(this->relay_->state);
+}
+
 // The confirmation of the earlier command comes after the timer was sent for
 TEST_F(HomematicIPTest, AConfirmationOfAnEarlierCommandKeepsATimer) {
   this->pair_();
