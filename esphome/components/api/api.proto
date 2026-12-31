@@ -2836,9 +2836,14 @@ message UpdateCheckRequest {
   uint32 device_id = 5 [(field_ifdef) = "USE_DEVICES"];
   // Echoed in the answer, which the device takes only for its latest request
   uint32 request_id = 6;
+  // Set for a manifest that lists "versions" instead of "builds": the client answers with the newest version that is
+  // not above this one, or empty when that entry has no url or no valid sha256. Versions are compared as the numbers
+  // major.minor[.patch], anything after them is ignored, and the first of equal ones wins. chip_family is not used then.
+  string max_version = 7 [(field_ifdef) = "USE_UPDATE_CLIENT_CHECK_MAX_VERSION"];
 }
 
 // The manifest fields of the build for chip_family, shown as is: an install fetches the manifest on the device.
+// With max_version set in the request, only latest_version is sent.
 // An empty latest_version means the client could not check.
 message UpdateCheckResultRequest {
   option (id) = 166;

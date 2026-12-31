@@ -91,6 +91,10 @@ void AIC3204::setup() {
 
   // Wait for 2.5 sec for soft stepping to take effect before attempting power-up
   this->set_timeout(2500, [this]() {
+#ifdef USE_AIC3204_EQUALIZER
+    // Before the power-up: the chip locks the coefficients that it uses
+    ERROR_CHECK(this->load_equalizer_(), "Set equalizer failed");
+#endif
     // *** Power Up DAC ***
     // Select Page 0
     ERROR_CHECK(this->write_byte(AIC3204_PAGE_CTRL, 0x00), "Set PAGE_CTRL failed");
@@ -107,6 +111,15 @@ void AIC3204::setup() {
 void AIC3204::dump_config() {
   ESP_LOGCONFIG(TAG, "AIC3204:");
   LOG_I2C_DEVICE(this);
+#ifdef USE_AIC3204_EQUALIZER
+  if (this->equalizer_filter_count_ != 0) {
+    ESP_LOGCONFIG(TAG, "  Equalizer: %s", ONOFF(this->equalizer_enabled_));
+  }
+  for (uint8_t i = 0; i < this->equalizer_filter_count_; i++) {
+    const auto &filter = progmem_load(&this->equalizer_filters_[i]);
+    ESP_LOGCONFIG(TAG, "    Filter: %.0f Hz, %.1f dB, Q %.2f", filter.frequency, filter.gain, filter.q);
+  }
+#endif
 }
 
 bool AIC3204::set_mute_off() {
@@ -129,6 +142,48 @@ bool AIC3204::set_volume(float volume) {
   this->volume_ = clamp<float>(volume, 0.0, 1.0);
   return this->write_volume_();
 }
+
+#ifdef USE_AIC3204_EQUALIZER
+bool AIC3204::load_equalizer_() {
+  if (this->equalizer_filter_count_ == 0)
+    return true;
+  // The DAC starts with buffer A. The buffer without the filters keeps its reset values, which do not change the sound.
+  this->equalizer_in_buffer_b_ = !this->equalizer_enabled_;
+  const uint8_t page = this->equalizer_in_buffer_b_ ? AIC3204_PAGE_DAC_BUFFER_B : AIC3204_PAGE_DAC_BUFFER_A;
+  for (uint8_t right = 0; right < 2; right++) {
+    if (!this->write_byte(AIC3204_PAGE_CTRL, page + right))
+      return false;
+    const uint8_t first = right ? AIC3204_DACR_BIQUAD_A : AIC3204_DACL_BIQUAD_A;
+    for (uint8_t i = 0; i < this->equalizer_filter_count_; i++) {
+      const auto &filter = progmem_load(&this->equalizer_filters_[i]);
+      if (!this->write_bytes(first + i * AIC3204_BIQUAD_SIZE, filter.coefficients, sizeof(filter.coefficients)))
+        return false;
+    }
+  }
+  this->equalizer_loaded_ = this->write_byte(AIC3204_PAGE_CTRL, AIC3204_PAGE_DAC_BUFFER_A) &&
+                            this->write_byte(AIC3204_DAC_ADAPTIVE, AIC3204_DAC_ADAPTIVE_ENABLE);
+  return this->equalizer_loaded_;
+}
+
+bool AIC3204::set_equalizer(bool enabled) {
+  this->equalizer_enabled_ = enabled;
+  if (!this->equalizer_loaded_)
+    return true;
+  // The chip switches at the next sample, so a switch waits while the clock is stopped. A write without the switch
+  // bit cancels it. Without a waiting switch, the buffer cannot change after the read.
+  uint8_t control;
+  bool ok = this->write_byte(AIC3204_PAGE_CTRL, AIC3204_PAGE_DAC_BUFFER_A) &&
+            this->write_byte(AIC3204_DAC_ADAPTIVE, AIC3204_DAC_ADAPTIVE_ENABLE) &&
+            this->read_byte(AIC3204_DAC_ADAPTIVE, &control);
+  if (ok) {
+    const bool in_buffer_b = (control & AIC3204_DAC_ADAPTIVE_BUFFER_B) != 0;
+    const bool want_buffer_b = enabled == this->equalizer_in_buffer_b_;
+    if (in_buffer_b != want_buffer_b)
+      ok = this->write_byte(AIC3204_DAC_ADAPTIVE, AIC3204_DAC_ADAPTIVE_ENABLE | AIC3204_DAC_ADAPTIVE_SWITCH);
+  }
+  return this->status_comm_result(ok);
+}
+#endif
 
 bool AIC3204::is_muted() { return this->is_muted_; }
 

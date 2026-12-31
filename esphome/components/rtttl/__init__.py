@@ -40,7 +40,7 @@ CONFIG_SCHEMA = cv.All(
 
 def validate_parent_output_config(value: ConfigType) -> None:
     platform = value.get(CONF_PLATFORM)
-    PWM_GOOD = ["esp8266_pwm", "ledc", "zephyr_pwm"]
+    PWM_GOOD = ["esp8266_pwm", "ledc", "rp2040_pwm", "zephyr_pwm"]
     PWM_BAD = [
         "ac_dimmer",
         "esp32_dac",

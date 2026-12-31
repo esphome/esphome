@@ -29,8 +29,7 @@ namespace esphome::fusb302b {
 /// even while the main loop is busy. The main loop only publishes state changes.
 class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
 #ifdef USE_SENSOR
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(contract)

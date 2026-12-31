@@ -24,6 +24,7 @@ ESPHOME_LOG_TAG(TAG, "zigbee");
 static constexpr uint32_t COMMISSIONING_RETRY_TIMEOUT_ID = 0;
 static constexpr uint32_t PARENT_LINK_TIMEOUT_ID = 1;
 static constexpr uint32_t PARENT_LINK_RETRY_TIMEOUT_ID = 2;
+static constexpr uint32_t REJOIN_TIMEOUT_ID = 3;
 
 // Since esp-zigbee-lib 2.0.5 every lost poll or transmission raises PARENT_LINK_FAILURE, even during a short radio
 // outage such as a BLE scan. After a failure the device polls at least every 3 s. It rejoins only after failures in
@@ -32,6 +33,8 @@ static constexpr uint32_t PARENT_LINK_RETRY_TIMEOUT_ID = 2;
 static constexpr uint8_t PARENT_LINK_MISSED_POLLS = 4;
 static constexpr uint32_t PARENT_LINK_POLL_INTERVAL_MS = 3000;
 static constexpr uint32_t PARENT_LINK_MIN_SPAN_MS = 6000;
+// A rejoin that reports nothing by then is lost; joined_ goes back to true so failures retry it
+static constexpr uint32_t REJOIN_TIMEOUT_MS = 30000;
 
 static ZigbeeComponent *global_zigbee = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -91,6 +94,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
       break;
     case EZB_BDB_SIGNAL_DEVICE_FIRST_START:
     case EZB_BDB_SIGNAL_DEVICE_REBOOT: {
+      global_zigbee->cancel_timeout(REJOIN_TIMEOUT_ID);  // the commissioning retries own it from here
       ezb_bdb_comm_status_t status = *((ezb_bdb_comm_status_t *) ezb_app_signal_get_params(app_signal));
       if (status == EZB_BDB_STATUS_SUCCESS) {
         ESP_LOGD(TAG, "Device started up in %sfactory-reset mode", ezb_bdb_is_factory_new() ? "" : "non ");
@@ -217,7 +221,12 @@ void ZigbeeComponent::on_parent_link_failure_() {
   if (ezb_zdo_nwk_mgmt_leave_req(&leave_req) != EZB_ERR_NONE) {
     ESP_LOGW(TAG, "Leave request for rejoin failed");
     this->joined_ = true;  // still joined, so later failures can start a rejoin again
+    return;
   }
+  this->set_timeout(REJOIN_TIMEOUT_ID, REJOIN_TIMEOUT_MS, [this]() {
+    this->joined_ = true;
+    this->report();  // entities stop their loop while not joined; send what changed meanwhile
+  });
 }
 
 // Runs on the main loop when no failure was counted for two poll intervals
