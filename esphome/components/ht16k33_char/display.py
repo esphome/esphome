@@ -91,8 +91,6 @@ CONFIG_SCHEMA = cv.All(
     _validate,
 )
 
-"""Generate the flash tables for one board; displays with the same board share them."""
-
 
 def board_layout(board: Board) -> cg.MockObj:
     # Create the font table. If the board is wide, split the 16-bit font definition into two 8-bit words.
@@ -152,19 +150,11 @@ async def to_code(config: ConfigType) -> None:
         # Generate a glyph table. each added character is a single word in the table. The lower 16 bits are the unicode codepoint,
         #  and the higher 16 bits define the segments to light. A zero ends the table.
         glyph_table = []
+        board = BOARDS[config[CONF_DEVICE]]
         for codepoint, segments in config.get(CONF_ADD_CHARACTERS, {}).items():
-            if BOARDS[config[CONF_DEVICE]].is_flipped:
-                # fmt: off
-                glyph_table.append(
-                    ord(codepoint)
-                    | ((BOARDS[config[CONF_DEVICE]].format_segments(BOARDS[config[CONF_DEVICE]].flip_glyph(segments)))<< 16)
-                )
-                # fmt: on
-            else:
-                glyph_table.append(
-                    ord(codepoint)
-                    | ((BOARDS[config[CONF_DEVICE]].format_segments(segments)) << 16)
-                )
+            if board.is_flipped:
+                segments = board.flip_glyph(segments)
+            glyph_table.append(ord(codepoint) | (board.format_segments(segments) << 16))
         glyph_table.append(0)
 
         table = cg.shared_progmem_array(
