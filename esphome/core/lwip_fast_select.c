@@ -68,11 +68,10 @@
 // Shared state and safety rationale:
 //
 //   esphome_main_task_handle (TaskHandle_t, 4 bytes, defined in main_task.c):
-//     Written once by main loop in Application::setup(). Read by TCP/IP thread
+//     Written once by the main task in arch_init(). Read by TCP/IP thread
 //     (in callback) and background tasks (in wake).
-//     Safe: write-once-then-read pattern. Socket hooks may run before setup(),
-//     but the NULL check on esphome_main_task_handle in the callback provides correct
-//     degraded behavior — notifications are simply skipped until setup() completes.
+//     Safe: write-once-then-read pattern. The write comes before any component's setup(),
+//     so before any socket is hooked.
 //
 //   s_original_callback (netconn_callback, 4-byte function pointer):
 //     Written by main loop in hook_socket() (only when NULL — set once).
@@ -272,6 +271,16 @@ bool esphome_lwip_tcp_all_acked(struct lwip_sock *sock) {
   const struct tcp_pcb *pcb = sock->conn->pcb.tcp;
   // A listening pcb is the smaller tcp_pcb_listen, which has no send queues
   return pcb == NULL || pcb->state == LISTEN || (pcb->unacked == NULL && pcb->unsent == NULL);
+}
+
+void esphome_lwip_tcp_abort(struct lwip_sock *sock) {
+  if (sock == NULL || sock->conn == NULL || NETCONNTYPE_GROUP(sock->conn->type) != NETCONN_TCP)
+    return;
+  struct tcp_pcb *pcb = sock->conn->pcb.tcp;
+  // err_tcp() clears conn->pcb.tcp as tcp_abort() frees the pcb, so the close that follows does not touch it.
+  // A TIME_WAIT pcb would be freed without err_tcp(), leaving conn->pcb.tcp dangling
+  if (pcb != NULL && pcb->state != LISTEN && pcb->state != TIME_WAIT)
+    tcp_abort(pcb);
 }
 
 #endif  // USE_LWIP_FAST_SELECT

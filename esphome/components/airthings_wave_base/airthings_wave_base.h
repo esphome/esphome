@@ -30,10 +30,7 @@ class AirthingsWaveBase : public PollingComponent, public ble_client::BLEClientN
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
 
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(pressure)
-  SUB_SENSOR(tvoc)
+  SUB_SENSORS((humidity, "Humidity"), (temperature, "Temperature"), (pressure, "Pressure"), (tvoc, "TVOC"))
   void set_battery_voltage(sensor::Sensor *voltage) {
     battery_voltage_ = voltage;
     this->read_battery_next_update_ = true;
