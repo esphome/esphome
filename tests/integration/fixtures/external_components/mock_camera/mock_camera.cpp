@@ -17,8 +17,7 @@ void MockCameraImageReader::consume_data(size_t consumed) {
 
 void MockCamera::on_chunk_sent() {
   this->pass_chunks_++;
-  if (this->chunk_delay_ms_ != 0)
-    delay(this->chunk_delay_ms_);
+  delay(this->chunk_delay_ms_);
 }
 
 void MockCamera::on_image_sent(uint32_t send_ms) {

@@ -1127,12 +1127,13 @@ void APIConnection::on_media_player_command_request(const MediaPlayerCommandRequ
 
 #ifdef USE_CAMERA
 bool APIConnection::try_send_camera_image_() {
-  if (!this->image_reader_ || !this->image_reader_->available() || !this->helper_->can_write_without_blocking())
+  const size_t available = this->image_reader_ ? this->image_reader_->available() : 0;
+  if (available == 0 || !this->helper_->can_write_without_blocking())
     return false;
 
   const auto *cam = camera::Camera::instance();
-  uint32_t to_send = std::min((size_t) MAX_BATCH_PACKET_SIZE, this->image_reader_->available());
-  bool done = this->image_reader_->available() == to_send;
+  const uint32_t to_send = std::min<size_t>(MAX_BATCH_PACKET_SIZE, available);
+  const bool done = to_send == available;
 
   CameraImageResponse msg;
   msg.key = cam->get_entity_key();
