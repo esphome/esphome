@@ -3,6 +3,7 @@
 #ifdef DAIKIN_MADOKA_TEST_BLE
 #include <cstdint>
 
+using esp_err_t = int;
 using esp_gatt_if_t = int;
 enum esp_gattc_cb_event_t {
   ESP_GATTC_DISCONNECT_EVT,
@@ -46,7 +47,7 @@ static constexpr int ESP_OK = 0;
 static constexpr int ESP_GATT_OK = 0;
 static constexpr int ESP_BLE_SEC_ENCRYPT_MITM = 1;
 inline int esp_ble_set_encryption(int, int) { return ESP_OK; }
-inline void esp_ble_confirm_reply(int, bool) {}
+inline esp_err_t esp_ble_confirm_reply(int, bool) { return ESP_OK; }
 #else
 #include_next <esp_gattc_api.h>
 #endif

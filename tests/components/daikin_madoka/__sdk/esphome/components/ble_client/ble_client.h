@@ -20,6 +20,7 @@ struct BLEClient {
     return true;
   }
   bool check_addr(int) const { return true; }
+  bool check_err(esp_err_t err, const char *) const { return err == ESP_OK; }
   bool connected() const { return true; }
   uint16_t find_char_handle(esp32_ble_tracker::ESPBTUUID, esp32_ble_tracker::ESPBTUUID) const { return 1; }
   int register_for_notify(uint16_t) { return ESP_OK; }
