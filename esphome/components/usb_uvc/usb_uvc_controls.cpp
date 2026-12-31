@@ -115,8 +115,10 @@ void UVCCamera::transfer_controls_(uint32_t read, uint32_t write) {
     if (((read | write) & bit) == 0)
       continue;
     // The camera sets this value itself now. The wanted one is written once the automatic mode goes off.
-    if (partner != CONTROL_COUNT && (this->automatic_on_ & control_bit(partner)) != 0)
+    if ((write & bit) != 0 && partner != CONTROL_COUNT && (this->automatic_on_ & control_bit(partner)) != 0) {
+      ESP_LOGD(TAG, "%s: used once the automatic mode is off", LOG_STR_ARG(control_name(control)));
       write &= ~bit;
+    }
     this->transfer_control_(control, (write & bit) != 0);
     if (i >= CONTROL_FIRST_SWITCH && partner != CONTROL_COUNT && (write & bit) != 0) {
       read |= this->control_entities_ & control_bit(partner);
@@ -197,13 +199,15 @@ void UVCCamera::finish_control_(Control control, float value) {
 }
 
 void UVCCamera::set_control(Control control, float value) {
-  // The worker does not exist then
-  if (this->is_failed())
+  // A number without a value, of a control that the last camera did not have, stays so when it is incremented
+  if (this->is_failed() || std::isnan(value))
     return;
   this->wanted_values_[control].store(value);
   this->wanted_ |= control_bit(control);
   this->changed_ |= control_bit(control);
-  xTaskNotifyGive(this->worker_.get_handle());
+  // Before setup() there is no worker yet; it writes the value when a camera connects
+  if (this->worker_.is_created())
+    xTaskNotifyGive(this->worker_.get_handle());
   // With a camera, the value is published once the camera has it
   const StreamState state = this->state_.load();
   if (state == StreamState::STREAM_STATE_IDLE || state == StreamState::STREAM_STATE_CLOSING)
