@@ -341,7 +341,8 @@ def interface_tcp_window_limits() -> tuple[int, int] | None:
     """Return the windows an interface limits its own TCP connections to, or ``None``.
 
     The first is for received frames in internal RAM, the second for frames moved to PSRAM
-    (the same unless PSRAM is guaranteed); the interface picks one at boot. Valid in ``to_code`` below ``CoroPriority.NETWORK``.
+    (the same unless PSRAM is guaranteed); the interface picks one at boot. Valid in
+    ``to_code`` below ``CoroPriority.NETWORK``.
     """
     return _get_data().interface_tcp_window_limits
 
