@@ -301,7 +301,7 @@ class Device final {
   static constexpr uint8_t NO_LEVEL = 0xFF;
 #endif
   bool is_interrupted_{false};  // The answer to the last message may still come
-  uint8_t failures_{0};
+  uint8_t failures_{0};         // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
   RateLimiter<2500> retry_;  // Of a command that it ignored, as it may be busy
@@ -382,7 +382,8 @@ class HomematicIP final : public Component {
   void finish_setting_step_(Device &device, bool accepted);
   void receive_settings_(Device &device, std::span<const uint8_t> message);
 #endif
-  void fail_exchange_(uint32_t now);
+  /// The sends count toward the limit of the device, and a failed exchange counts as all that it may send.
+  void fail_exchange_(uint32_t now, uint8_t lost_sends);
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);

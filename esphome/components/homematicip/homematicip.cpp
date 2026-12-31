@@ -680,7 +680,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     device.retry_.mark(now);  // Meanwhile, the others get their turn
     this->exchange_.step = Step::STEP_ANSWER;
     this->exchange_.task = Task::TASK_COMMAND;  // Also if only the status after it showed this
-    this->fail_exchange_(now);
+    this->fail_exchange_(now, MAX_SENDS);
   } else if (is_answer) {
 #ifdef USE_HOMEMATICIP_SETTINGS
     if (has_values)
@@ -800,13 +800,14 @@ void HomematicIP::receive_settings_(Device &device, std::span<const uint8_t> mes
 }
 #endif
 
-void HomematicIP::fail_exchange_(uint32_t now) {
+void HomematicIP::fail_exchange_(uint32_t now, uint8_t lost_sends) {
   Device &device = *this->exchange_.device;
   device.restart_setting_();  // It may have restarted
   // Without an answer or the time, the device asks again
   const bool repeat = !is_answer_task(this->exchange_.task);
   // Not again if a new command replaced it meanwhile, which then gets all attempts
-  if (!repeat || (!device.is_requested_(Task::TASK_COMMAND) && ++device.failures_ < MAX_FAILURES)) {
+  if (!repeat ||
+      (!device.is_requested_(Task::TASK_COMMAND) && (device.failures_ += lost_sends) < MAX_FAILURES * MAX_SENDS)) {
     this->release_exchange_(repeat);
     return;
   }
@@ -915,7 +916,12 @@ void HomematicIP::interrupt_exchange_(uint32_t now) {
     device.is_interrupted_ = true;
     device.retry_.mark(now);
   }
-  this->release_exchange_(true).restart_setting_();
+  // Frames without an acknowledgement count, or stops all the time would keep the command of a device that is gone
+  if (exchange.sends > 0 && exchange.step != Step::STEP_ANSWER) {
+    this->fail_exchange_(now, exchange.sends);
+  } else {
+    this->release_exchange_(true).restart_setting_();
+  }
 }
 
 void HomematicIP::continue_exchange_(uint32_t now) {
@@ -941,7 +947,7 @@ void HomematicIP::continue_exchange_(uint32_t now) {
   } else {
     if (!is_answer_task(exchange.task))
       exchange.device->verified_ = false;  // It may have forgotten the counter
-    this->fail_exchange_(now);
+    this->fail_exchange_(now, MAX_SENDS);
   }
 }
 

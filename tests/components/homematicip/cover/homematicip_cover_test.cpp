@@ -1301,6 +1301,39 @@ TEST_F(CoverAndLampTest, ALateAnswerConfirmsATimerThatIsOverBeforeTheStatusComes
   EXPECT_FALSE(this->relay_->state);
 }
 
+// Each of its frames gets no acknowledgement, as an automation that got stuck stops the shutter all the time
+TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotKeepTheCommandOfADeviceThatIsGone) {
+  this->pair_second_(this->lamp_);
+  this->open_(this->shutter_);
+  this->lamp_.paired = false;
+  this->relay_->turn_on();
+  for (int i = 0; i < 300; i++) {
+    this->stop_();
+    this->run_(100);
+  }
+  this->lamp_.paired = true;
+  this->run_(15000);
+  EXPECT_EQ(this->lamp_.commands, 0);
+  EXPECT_FALSE(this->lamp_.relay);
+}
+
+// Each interrupted attempt counts only as the frames that it sent
+TEST_F(CoverAndLampTest, StopsAllTheTimeDoNotDropTheCommandOfADeviceThatIsBackSoon) {
+  this->pair_second_(this->lamp_);
+  this->open_(this->shutter_);
+  this->lamp_.paired = false;
+  this->relay_->turn_on();
+  for (int i = 0; i < 100; i++) {
+    this->lamp_.paired = i >= 50;
+    this->stop_();
+    this->run_(100);
+  }
+  this->run_(5000);
+  EXPECT_EQ(this->lamp_.commands, 1);
+  EXPECT_TRUE(this->lamp_.relay);
+  EXPECT_TRUE(this->relay_->state);
+}
+
 // By an automation that got stuck
 TEST_F(CoverAndLampTest, StopsDoNotTakeTheTurnOfAThirdDevice) {
   this->pair_second_(this->lamp_);
