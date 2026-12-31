@@ -6,7 +6,7 @@
 
 #include "esphome/core/defines.h"
 
-#if defined(USE_IMPROV_SERIAL) || defined(USE_IMPROV_BLE)
+#if defined(USE_IMPROV_SERIAL) || defined(USE_IMPROV_BLE) || defined(USE_HOST)  // host: unit tests
 #include <improv.h>
 
 #include "esphome/core/helpers.h"
