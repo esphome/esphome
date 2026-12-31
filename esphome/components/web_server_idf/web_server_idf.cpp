@@ -387,38 +387,28 @@ void AsyncWebServer::begin() {
 #ifdef USE_WEBSERVER_SSL
     this->running_port_ = this->port_;
 #endif
-    const httpd_uri_t handler_get = {
-        .uri = "",
-        .method = HTTP_GET,
-        .handler = AsyncWebServer::request_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_get);
-
-    const httpd_uri_t handler_post = {
-        .uri = "",
-        .method = HTTP_POST,
-        .handler = AsyncWebServer::request_post_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_post);
-
-    const httpd_uri_t handler_options = {
-        .uri = "",
-        .method = HTTP_OPTIONS,
-        .handler = AsyncWebServer::request_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_options);
+    for (const auto method : {HTTP_GET, HTTP_POST, HTTP_PUT, HTTP_DELETE, HTTP_OPTIONS}) {
+      const bool has_body = method != HTTP_GET && method != HTTP_OPTIONS;
+      const httpd_uri_t uri_handler = {
+          .uri = "",
+          .method = method,
+          .handler = has_body ? AsyncWebServer::request_body_handler : AsyncWebServer::request_handler,
+          .user_ctx = this,
+      };
+      httpd_register_uri_handler(this->server_, &uri_handler);
+    }
   }
 }
 
-esp_err_t AsyncWebServer::request_post_handler(httpd_req_t *r) {
-  ESP_LOGVV(TAG, "Enter AsyncWebServer::request_post_handler. uri=%s", r->uri);
+esp_err_t AsyncWebServer::request_body_handler(httpd_req_t *r) {
+  ESP_LOGVV(TAG, "Enter AsyncWebServer::request_body_handler. uri=%s", r->uri);
   auto content_type = request_get_header(r, "Content-Type");
 
   if (!request_has_header(r, "Content-Length")) {
-    ESP_LOGW(TAG, "Content length is required for post: %s", r->uri);
+    // A DELETE normally has no body, so only a chunked one is refused
+    if (r->method == HTTP_DELETE && !request_has_header(r, "Transfer-Encoding"))
+      return AsyncWebServer::request_handler(r);
+    ESP_LOGW(TAG, "Content length is required: %s", r->uri);
     httpd_resp_send_err(r, HTTPD_411_LENGTH_REQUIRED, nullptr);
     // Close the session; an unread chunked body would otherwise be parsed as the next request
     return ESP_FAIL;
@@ -502,7 +492,7 @@ esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_t
   }
 
   if (handler == nullptr) {
-    ESP_LOGW(TAG, "Unsupported content type for POST: %s", content_type);
+    ESP_LOGW(TAG, "Unsupported content type: %s", content_type);
     // fallback to get handler to support backward compatibility
     return this->request_handler_(&req);
   }

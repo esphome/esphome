@@ -263,7 +263,7 @@ class AsyncWebServer {
   static void context_free(void *ctx);
 #endif
   static esp_err_t request_handler(httpd_req_t *r);
-  static esp_err_t request_post_handler(httpd_req_t *r);
+  static esp_err_t request_body_handler(httpd_req_t *r);
   esp_err_t request_handler_(AsyncWebServerRequest *request) const;
   static void safe_close_with_shutdown(httpd_handle_t hd, int sockfd);
   esp_err_t handle_raw_body_(httpd_req_t *r, const char *content_type);
