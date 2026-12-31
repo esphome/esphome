@@ -109,6 +109,7 @@ class AsyncWebServerResponseProgmem : public AsyncWebServerResponse {
 
 class AsyncWebServerRequest {
   friend class AsyncWebServer;
+  friend class AsyncStreamResponse;
 
  public:
   ~AsyncWebServerRequest();
@@ -126,7 +127,7 @@ class AsyncWebServerRequest {
   // NOLINTNEXTLINE(readability-identifier-naming)
   void requestAuthentication();
 #endif
-  /// True once a response was started for this request
+  /// True once a response was sent or a stream started for this request
   // NOLINTNEXTLINE(readability-identifier-naming)
   bool isSent() const { return this->sent_; }
 
@@ -135,6 +136,7 @@ class AsyncWebServerRequest {
 
   void send(AsyncWebServerResponse *response);
   inline void ESPHOME_ALWAYS_INLINE send(int code, const char *content_type = nullptr, const char *content = nullptr) {
+    this->sent_ = true;
     this->init_response_(nullptr, code, content_type);
     if (content) {
       httpd_resp_send(*this, content, HTTPD_RESP_USE_STRLEN);

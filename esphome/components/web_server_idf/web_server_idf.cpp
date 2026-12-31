@@ -575,7 +575,6 @@ void AsyncWebServerRequest::redirect(const char *url) {
 }
 
 void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type) {
-  this->sent_ = true;
   // Set status code - use constants for common codes, default to 500 for unknown codes
   const char *status;
   switch (code) {
@@ -627,6 +626,7 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
 }
 
 void AsyncWebServerRequest::send(AsyncWebServerResponse *response) {
+  this->sent_ = true;
   DefaultHeaders::Instance().apply_(*this, response->replaced_defaults_);
   httpd_resp_send(*this, response->get_content_data(), response->get_content_size());
 }
@@ -962,6 +962,7 @@ void AsyncResponseStream::printf(const char *fmt, ...) {
 
 void AsyncStreamResponse::begin(AsyncWebServerRequest *request, const char *status, const char *content_type,
                                 std::span<const HttpHeader> headers, const char *body) {
+  request->sent_ = true;
   httpd_req_t *req = *request;
 #ifdef USE_WEBSERVER_SSL
   // Streams send straight to the socket, which would bypass TLS; only an HTTPS server has a global transport context.
