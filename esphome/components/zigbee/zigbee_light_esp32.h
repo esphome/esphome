@@ -2,12 +2,13 @@
 
 #include "esphome/core/defines.h"
 
-#if defined(USE_ESP32) && defined(USE_ZIGBEE) && defined(USE_LIGHT)
+#if defined(USE_ESP32) && defined(USE_ZIGBEE) && defined(USE_LIGHT_CALLER_ID)
 
 #include "zigbee_entity_base_esp32.h"
 #include "esphome/components/light/light_state.h"
 #include "esp_zigbee.h"
 #include "zigbee_esp32.h"
+#include "zigbee_transition_samples.h"
 
 namespace esphome::zigbee {
 
@@ -16,10 +17,10 @@ enum class ZigbeeSyncState : uint8_t {
   ZIGBEE_SYNC_STATE_IDLE,
   /// A local change: stop the stack's fades and timed off first
   ZIGBEE_SYNC_STATE_LOCAL_CHANGE,
-  /// A transition publish: the reported values
+  /// An interval publish of a local transition: the reported values
   ZIGBEE_SYNC_STATE_WRITE_REPORTED,
-  /// After a Zigbee call that followed a transition publish: the target
-  ZIGBEE_SYNC_STATE_WRITE_TARGET,
+  /// After a Zigbee call over values the light wrote: its target, with the values Zigbee sent
+  ZIGBEE_SYNC_STATE_WRITE_BACK,
 };
 
 class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterface {
@@ -49,6 +50,7 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   // not restarted by a fade the hub starts during it, so a stream of hub commands (a dragged slider) is not overwritten
   static constexpr uint32_t FADE_STOP_HOLD_MS = 100;
   void schedule_call_();
+  void clear_zigbee_values_();
   void make_call_();
   void set_attr_internal() override;
   void report_internal(bool has_lock) override;
@@ -88,10 +90,25 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   uint32_t hold_start_{0};
   // Zigbee events queued when a local change was last written; older ones carry values it overwrote
   uint32_t write_events_{0};
+#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
+  TransitionSamples samples_;
+  // The first Zigbee event of the pending call
+  uint32_t call_event_{0};
+#ifdef USE_LIGHT_BRIGHTNESS
+  // What the pending call's Zigbee values were, written back exactly
+  uint16_t zigbee_ct_{0};
+  uint8_t zigbee_level_{0};
+#endif
+#endif
   ZigbeeSyncState sync_state_{ZigbeeSyncState::ZIGBEE_SYNC_STATE_IDLE};
   bool call_pending_ : 1 {false};
   bool hold_active_ : 1 {false};
   bool hold_after_timer_ : 1 {false};
+#if defined(USE_LIGHT_TRANSITION_PUBLISH_INTERVAL) && defined(USE_LIGHT_BRIGHTNESS)
+  bool zigbee_level_set_ : 1 {false};
+  bool zigbee_xy_set_ : 1 {false};
+  bool zigbee_ct_set_ : 1 {false};
+#endif
 #ifdef USE_LIGHT_BRIGHTNESS
   // Clusters exposed by setup()
   bool has_level_ : 1 {false};
