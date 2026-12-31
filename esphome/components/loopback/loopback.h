@@ -123,8 +123,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   uint8_t decimation_{1};
   bool task_stack_in_psram_{};
   // Set once setup() succeeded. The task of the loopback this one was merged into can start rendering before.
-  std::atomic<bool> ready_{};
-  bool failed_{};
+  std::atomic<uint8_t> ready_{};
   std::atomic<uint16_t> gain_{GAIN_UNITY};
   std::atomic<uint32_t> lost_{};
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG

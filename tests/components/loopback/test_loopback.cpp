@@ -56,7 +56,7 @@ class TestSpeaker : public LoopbackSpeaker {
     int32_t sum[160];
     this->render_block_(samples, sum, 160, start_us);
   }
-  void fail() { this->failed_ = true; }
+  void fail() { this->status_set_error(); }
   int decimate(int16_t *samples, int count) const { return this->decimate_(samples, count); }
 };
 

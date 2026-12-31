@@ -21,6 +21,13 @@ static constexpr uint32_t HISTORY_MARGIN_MS = 100;
 static constexpr BaseType_t MICROPHONE_TASK_CORE = portNUM_PROCESSORS > 1 ? 1 : tskNO_AFFINITY;
 
 void LoopbackSpeaker::setup() {
+  this->output_->add_audio_output_callback([this](uint32_t frames, int64_t end_us) {
+    this->on_played_(frames, end_us);
+    this->audio_output_callback_(frames, end_us);
+  });
+  // Nothing renders a loopback merged into one that failed, so it keeps no history. Audio still passes through.
+  if (this->merged_into_ != nullptr && this->merged_into_->status_has_error())
+    return;
   this->ring_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(RING_SIZE);
   // Tasks fill and drain the queue, so its storage can be in PSRAM, like the history.
   this->played_storage_ = RAMAllocator<uint8_t>().make_unique_array_for_overwrite(PLAYED_QUEUE_LENGTH * sizeof(Played));
@@ -28,10 +35,6 @@ void LoopbackSpeaker::setup() {
     this->played_queue_ = xQueueCreateStatic(PLAYED_QUEUE_LENGTH, sizeof(Played), this->played_storage_.get(),
                                              &this->played_queue_buffer_);
   }
-  this->output_->add_audio_output_callback([this](uint32_t frames, int64_t end_us) {
-    this->on_played_(frames, end_us);
-    this->audio_output_callback_(frames, end_us);
-  });
   // A merged loopback is rendered by the task of the one it was merged into.
   if (!this->ring_ || !this->played_queue_ ||
       (!this->merged_into_ && !this->microphone_task_.create(microphone_task, "loopback_mic", 8192, this, 3,
@@ -40,21 +43,16 @@ void LoopbackSpeaker::setup() {
     this->status_set_error();
     // Audio still passes through. Nothing would drain the queue, so stop filling it.
     this->release_reference_();
-    this->failed_ = true;
-    // Nothing renders the merged loopbacks either. Those set up later check failed_ themselves.
+    // Nothing renders the merged loopbacks either. Those set up later skip their history themselves.
     for (auto *merged : this->merged_)
       merged->release_reference_();
     return;
   }
-  if (this->merged_into_ != nullptr && this->merged_into_->failed_) {
-    this->release_reference_();
-    return;
-  }
-  this->ready_ = true;
+  this->ready_ = 1;
 }
 
 void LoopbackSpeaker::release_reference_() {
-  this->ready_ = false;
+  this->ready_ = 0;
   LockGuard lock(this->mutex_);
   if (this->played_queue_ != nullptr) {
     vQueueDelete(this->played_queue_);
