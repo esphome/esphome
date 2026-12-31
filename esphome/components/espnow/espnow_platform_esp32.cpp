@@ -36,7 +36,7 @@ static void on_send_report(const uint8_t *mac_addr, esp_now_send_status_t status
 }
 #endif
 
-void init_radio() {
+void init_radio(uint8_t /*channel*/) {
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_wifi_init(&cfg));
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
