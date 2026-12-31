@@ -130,7 +130,10 @@ class LateMAX31888 : public ::testing::Test {
     }
     for (int loop = 0; this->bus_.is_searching() && loop < 100; loop++)
       App.scheduler.call(millis());
-    for (uint32_t i = 0; i < CYCLE_MS; i++) {
+    this->run_(CYCLE_MS);
+  }
+  void run_(uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i++) {
       App.scheduler.call(millis());
       delay(1);
     }
@@ -173,6 +176,40 @@ TEST_F(LateMAX31888, UpdateFromAnAutomationDoesNotRecurse) {
   this->sensor_.set_address(this->bus_.address);
   this->sensor_.update();
   EXPECT_EQ(this->publications_, 2u);
+}
+
+// A reading may start the next conversion. A dropout then ends with one failed read and one failed start.
+TEST_F(LateMAX31888, AutomationKeepsMeasuringUntilADropout) {
+  this->sensor_.add_on_state_callback([this](float) {
+    if (this->publications_ < 5)
+      this->sensor_.update();
+  });
+  this->bus_.present = true;
+  this->boot_();
+  this->sensor_.update();
+  this->run_(25);
+  EXPECT_FLOAT_EQ(this->sensor_.state, 25.0f);
+  EXPECT_EQ(this->publications_, 1u);
+  EXPECT_EQ(this->bus_.conversions, 2u);
+  this->bus_.present = false;
+  this->run_(CYCLE_MS);
+  EXPECT_TRUE(std::isnan(this->sensor_.state));
+  EXPECT_EQ(this->publications_, 3u);
+}
+
+TEST_F(LateMAX31888, AutomationKeepsMeasuringAfterOneBadRead) {
+  this->sensor_.add_on_state_callback([this](float) {
+    this->bus_.bad_checksum = false;
+    if (this->publications_ < 2)
+      this->sensor_.update();
+  });
+  this->bus_.present = true;
+  this->boot_();
+  this->sensor_.update();
+  this->bus_.bad_checksum = true;
+  this->run_(CYCLE_MS);
+  EXPECT_EQ(this->publications_, 2u);
+  EXPECT_FLOAT_EQ(this->sensor_.state, 25.0f);
 }
 
 TEST_F(LateMAX31888, UpdateDoesNotRestartAConversion) {

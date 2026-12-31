@@ -74,6 +74,7 @@ void MAX31888Sensor::update() {
   }
 
   this->set_timeout(CONVERSION_TIMEOUT_ID, MAX31888_CONVERSION_TIME_MS, [this] {
+    // Cleared before the result is published, so an automation can start the next conversion from it
     this->updating_ = false;
     int16_t raw;
     if (!this->read_temperature_(raw)) {
