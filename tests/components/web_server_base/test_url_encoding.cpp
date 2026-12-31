@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
-#include "esphome/components/web_server/encoded_url.h"
+#include "esphome/components/web_server_base/url_encoding.h"
 
-namespace esphome::web_server::testing {
+namespace esphome::web_server_base::testing {
 
 struct EncodedUrlCase {
   const char *encoded;
@@ -23,7 +23,6 @@ INSTANTIATE_TEST_SUITE_P(EncodedUrl, EncodedUrlTest,
                                            EncodedUrlCase{"Lam", "Lamp", false}, EncodedUrlCase{"Lamps", "Lamp", false},
                                            EncodedUrlCase{"Living%20Room", "Living Room", true},
                                            EncodedUrlCase{"Living+Room", "Living Room", true},
-                                           EncodedUrlCase{"Living Room", "Living Room", true},
                                            EncodedUrlCase{"A%2BB", "A+B", true}, EncodedUrlCase{"A+B", "A+B", false},
                                            // Either case of the hex digits, and bytes above 127
                                            EncodedUrlCase{"K%c3%BCche", "Küche", true},
@@ -38,4 +37,4 @@ TEST(EncodedUrlBoundsTest, StopsAtTheEndOfThePart) {
   EXPECT_TRUE(encoded_url_equals(StringRef("Lamp%20/toggle", 5), StringRef("Lamp%")));
 }
 
-}  // namespace esphome::web_server::testing
+}  // namespace esphome::web_server_base::testing

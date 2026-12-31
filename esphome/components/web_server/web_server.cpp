@@ -1,5 +1,4 @@
 #include "web_server.h"
-#include "encoded_url.h"
 
 #include <algorithm>
 #ifdef USE_WEBSERVER
@@ -182,7 +181,7 @@ static UrlMatch match_url(const char *url_ptr, size_t url_len, bool only_domain,
 // Whether a name in the URL is this entity or device name. ESP32 matches the URL as it was sent, still encoded.
 static bool url_name_equals(const StringRef &url_name, const ProgmemStringRef &name) {
 #ifdef USE_ESP32
-  return encoded_url_equals(url_name, name.ram_ref());
+  return web_server_base::encoded_url_equals(url_name, name.ram_ref());
 #else
   return name.equals(url_name);
 #endif
