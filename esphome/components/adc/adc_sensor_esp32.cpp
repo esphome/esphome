@@ -167,6 +167,10 @@ float ADCSensor::sample() {
 
 float ADCSensor::sample_fixed_attenuation_() {
   auto aggr = Aggregator<uint32_t>(this->sampling_mode_);
+#ifdef SOC_ADC_DIFF_SUPPORTED
+  // The raw result is a comparator vector, not a code, so each sample becomes millivolts before aggregating
+  const bool to_mv = !this->output_raw_ && this->calibration_handle_ != nullptr;
+#endif
 
   for (uint8_t sample = 0; sample < this->sample_count_; sample++) {
     int raw;
@@ -181,6 +185,12 @@ float ADCSensor::sample_fixed_attenuation_() {
       ESP_LOGW(TAG, "Invalid ADC reading");
       continue;
     }
+#ifdef SOC_ADC_DIFF_SUPPORTED
+    if (to_mv && (err = adc_cali_chan_raw_to_voltage(this->calibration_handle_, this->channel_, raw, &raw)) != ESP_OK) {
+      ESP_LOGW(TAG, "ADC read failed with error %d", err);
+      continue;
+    }
+#endif
 
     aggr.add_sample(raw);
   }
@@ -190,6 +200,10 @@ float ADCSensor::sample_fixed_attenuation_() {
   if (this->output_raw_) {
     return final_value;
   }
+#ifdef SOC_ADC_DIFF_SUPPORTED
+  // Only the calibration can decode the vector
+  return this->calibration_handle_ != nullptr ? final_value / 1000.0f : NAN;
+#endif
 
   if (this->calibration_handle_ != nullptr) {
     int voltage_mv;
