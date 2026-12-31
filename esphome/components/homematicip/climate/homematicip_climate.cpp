@@ -21,6 +21,7 @@ static constexpr uint8_t COOLING_ON = 0xC0;
 static constexpr uint8_t VALUE_TYPE_CLIMATE = 1;  // Temperature in 0.1 degrees, humidity in percent
 static constexpr uint8_t VALUE_TYPE_TARGET = 4;
 static constexpr uint8_t VALUE_TYPE_ACTIVE = 13;
+static constexpr uint8_t IS_ACTIVE = 0x01;  // Only this bit, as 0x02 is also set after someone turned the dial
 static constexpr uint8_t CHANNEL_COOLING = 1;
 static constexpr uint8_t CHANNEL_OUTPUT = 8;
 
@@ -150,7 +151,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
     return has_command && !is_lost;  // This says nothing about the command
   }
 
-  const bool is_cooling = cooling.empty() ? this->is_cooling_.value_or(false) : cooling[0] != 0;
+  const bool is_cooling = cooling.empty() ? this->is_cooling_.value_or(false) : (cooling[0] & IS_ACTIVE) != 0;
   const uint8_t mode = target[0] & MODE_MASK;
   const bool is_off = mode == MODE_OFF;
   // Its own reports can be older than the last command, as it repeats them until they are answered
@@ -193,7 +194,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
   this->current_humidity = measured[2];
   this->mode = reported.mode;
   this->target_temperature = reported.target / 2.0f;
-  if (!output.empty() && output[0] != 0) {
+  if (!output.empty() && (output[0] & IS_ACTIVE) != 0) {
     this->action = is_cooling ? climate::CLIMATE_ACTION_COOLING : climate::CLIMATE_ACTION_HEATING;
   } else {
     this->action = is_off ? climate::CLIMATE_ACTION_OFF : climate::CLIMATE_ACTION_IDLE;

@@ -93,7 +93,6 @@ async def to_code(config: ConfigType) -> None:
 
     if CONF_SCAN_RESULTS in config:
         wifi.request_scan_results_listener()
-        wifi.request_wifi_scan_results()
 
     if CONF_POWER_SAVE_MODE in config:
         wifi.request_power_save_listener()

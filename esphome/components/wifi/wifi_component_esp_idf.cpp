@@ -1735,7 +1735,11 @@ void WiFiComponent::on_powerdown() {
   delay(100);  // NOLINT: once per reboot or deep sleep, lets the disassociation go out
 }
 
-bool WiFiComponent::wifi_disconnect_() { return esp_wifi_disconnect(); }
+bool WiFiComponent::wifi_disconnect_() {
+  // The disconnect event may be ignored as an expected leave, so stop reporting CONNECTING here
+  s_sta_connecting = false;
+  return esp_wifi_disconnect();
+}
 
 bssid_t WiFiComponent::wifi_bssid() {
   bssid_t bssid{};
