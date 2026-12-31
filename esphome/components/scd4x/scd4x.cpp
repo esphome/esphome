@@ -48,6 +48,9 @@ void SCD4XComponent::setup() {
         return;
       }
 
+      // The sensor needs 1 ms to process each settings command.
+      delay(1);  // NOLINT
+
       // If pressure compensation available use it, else use altitude
       if (this->ambient_pressure_) {
         if (!this->setup_check(this->update_ambient_pressure_compensation_(this->ambient_pressure_),
@@ -59,15 +62,19 @@ void SCD4XComponent::setup() {
           return;
       }
 
+      delay(1);  // NOLINT
       if (!this->setup_check(this->write_command(SCD4X_CMD_AUTOMATIC_SELF_CALIBRATION, this->enable_asc_ ? 1 : 0),
                              LOG_STR("Error setting automatic self calibration")))
         return;
 
+      delay(1);  // NOLINT
       // Not every sensor firmware knows this command, so a failure only warns and keeps the default of 400 ppm.
-      if (this->asc_target_ != 0 &&
-          !this->write_command(SCD4X_CMD_AUTOMATIC_SELF_CALIBRATION_TARGET, this->asc_target_)) {
-        ESP_LOGW(TAG, "Error setting automatic self calibration target");
-        this->asc_target_ = 0;  // dump_config shows only a target the sensor took
+      if (this->asc_target_ != 0) {
+        if (!this->write_command(SCD4X_CMD_AUTOMATIC_SELF_CALIBRATION_TARGET, this->asc_target_)) {
+          ESP_LOGW(TAG, "Error setting automatic self calibration target");
+          this->asc_target_ = 0;  // dump_config shows only a target the sensor took
+        }
+        delay(1);  // NOLINT
       }
 
       this->initialized_ = true;

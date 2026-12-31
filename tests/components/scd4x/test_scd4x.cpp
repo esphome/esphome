@@ -17,6 +17,7 @@ class SCD4XBus final : public i2c::I2CBus {
   uint32_t command_ms{0};
   bool early_read{false};
   std::vector<uint16_t> commands;
+  std::vector<uint32_t> command_times;
 
   uint16_t last_command() const {
     EXPECT_FALSE(this->commands.empty());
@@ -30,6 +31,7 @@ class SCD4XBus final : public i2c::I2CBus {
       this->command = (data[0] << 8) | data[1];
       this->command_ms = millis();
       this->commands.push_back(this->command);
+      this->command_times.push_back(this->command_ms);
       return i2c::ERROR_OK;
     }
     if (millis() - this->command_ms < 1)
@@ -71,6 +73,42 @@ class SCD4XTest : public ::testing::Test {
     this->advance_(31000);
   }
 };
+
+TEST(SCD4XStartupTest, WaitsBetweenSettingsAndStart) {
+  for (bool use_target : {false, true}) {
+    for (bool use_pressure : {false, true}) {
+      SCD4XBus bus;
+      SCD4XComponent component;
+      component.set_i2c_bus(&bus);
+      component.set_i2c_address(0x62);
+      component.set_temperature_offset(4.0f);
+      component.set_automatic_self_calibration(true);
+      if (use_target)
+        component.set_automatic_self_calibration_target(420);
+      if (use_pressure)
+        component.set_ambient_pressure_compensation(1000);
+
+      component.setup();
+      delay(1001);  // NOLINT
+      App.scheduler.call(millis());
+      delay(501);  // NOLINT
+      App.scheduler.call(millis());
+
+      std::vector<uint16_t> expected = {0x3f86, 0x3682, 0x241d, static_cast<uint16_t>(use_pressure ? 0xe000 : 0x2427),
+                                        0x2416};
+      if (use_target)
+        expected.push_back(0x243a);
+      expected.push_back(0x21b1);
+      EXPECT_EQ(bus.commands, expected);
+      if (bus.commands == expected) {
+        // The serial number read already waits 1 ms. Check every settings write through start.
+        for (size_t i = 2; i + 1 < bus.command_times.size(); i++)
+          EXPECT_GE(bus.command_times[i + 1] - bus.command_times[i], 1u);
+      }
+      component.mark_failed();
+    }
+  }
+}
 
 TEST_F(SCD4XTest, RejectsStatusWithOnlyUpperBitsSet) {
   this->component_.update();
