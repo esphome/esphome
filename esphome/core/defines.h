@@ -905,6 +905,7 @@
 #define USE_SPEAKER_SOURCE_VOLUME_CALLBACK
 #define USE_SPI
 #define USE_SPI_SOFTWARE
+#define USE_SPI_THREE_WIRE
 #define USE_SPI_PSRAM_DMA
 #define USE_VOICE_ASSISTANT
 #define USE_VOICE_ASSISTANT_ERROR_CALLBACK
@@ -1216,6 +1217,7 @@
 
 #define USE_SPI
 #define USE_SPI_SOFTWARE
+#define USE_SPI_THREE_WIRE
 
 // Dummy firmware payload for shelly_dimmer
 #define USE_SHD_FIRMWARE_MAJOR_VERSION 56
@@ -1262,6 +1264,7 @@
 #define USE_RP2_WATCHDOG_TIMEOUT 8000
 #define USE_SPI
 #define USE_SPI_SOFTWARE
+#define USE_SPI_THREE_WIRE
 #ifndef USE_ETHERNET
 #define USE_ETHERNET
 #endif
