@@ -1,2 +1,9 @@
+substitutions:
+  cs_pin: GPIO12
+  rst_pin: GPIO13
+  busy_pin: GPIO25
+  dio1_pin: GPIO26
+
 packages:
-  homematicip: !include ../../test_build_components/common/homematicip/homematicip.yaml
+  spi: !include ../../test_build_components/common/spi/esp32-idf.yaml
+  homematicip: !include common.yaml

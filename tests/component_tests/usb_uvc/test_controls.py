@@ -13,7 +13,7 @@ HEADER = Path(usb_uvc.__file__).parent / "usb_uvc_controls.h"
 def test_entities_are_tied_to_their_control(
     generate_main: Callable[[str], str],
 ) -> None:
-    main_cpp = generate_main("tests/component_tests/usb_uvc/config/controls.yaml")
+    main_cpp = generate_main("tests/component_tests/usb_uvc/usb_uvc_controls.yaml")
 
     assert "set_control_number(usb_uvc::CONTROL_BRIGHTNESS, " in main_cpp
     assert "set_control(usb_uvc::CONTROL_BRIGHTNESS, value)" in main_cpp
