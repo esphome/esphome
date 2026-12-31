@@ -37,6 +37,7 @@ from esphome.const import (
     KEY_VARIANT,
     PlatformFramework,
 )
+from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
 
 # A generic set of data pins so that models without a default pin assignment
@@ -286,15 +287,48 @@ def test_only_on_variant_rejects_unsupported_variant(
         validator({})
 
 
+@pytest.mark.parametrize(("key", "value"), [("palette", "FIXED"), ("dither", "NONE")])
+def test_esp32_rejects_indexed_options(
+    key: str, value: str, set_core_config: SetCoreConfigCallable
+) -> None:
+    """Even the RP2350 defaults must not be accepted on ESP32."""
+    _set_s3(set_core_config)
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
+
+    with pytest.raises(cv.Invalid, match="RP2"):
+        CONFIG_SCHEMA({"model": "MAKERFABS-4", key: value})
+
+
+def test_esp32_rejects_presto(set_core_config: SetCoreConfigCallable) -> None:
+    """Reject the board before validating its pins on ESP32."""
+    _set_s3(set_core_config)
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
+
+    CORE.raw_config = {"esp32": {}, "psram": {}}
+    with pytest.raises(cv.Invalid, match="PIMORONI_PRESTO requires component 'rp2'"):
+        CONFIG_SCHEMA({"model": "PIMORONI_PRESTO"})
+
+
 def test_presto(set_core_config: SetCoreConfigCallable) -> None:
     """The board supplies its own 16 consecutive data pins and timings."""
     set_core_config(
         PlatformFramework.RP2_ARDUINO,
         platform_data={KEY_BOARD: "pimoroni_pico_plus_2w", KEY_VARIANT: VARIANT_RP2350},
     )
-    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA, MODELS
 
     config = CONFIG_SCHEMA({"model": "PIMORONI_PRESTO"})
+    presto = MODELS["PIMORONI_PRESTO"]
+    # The timing overrides rely on bank 0 still being selected.
+    assert presto.initsequence[:-3] == MODELS["ST7701S"].initsequence
+    assert presto.initsequence[-5:] == (
+        (0xFF, 0x77, 0x01, 0x00, 0x00, 0x10),
+        (0xCD, 0x08),
+        (0xC2, 0x31, 0x01),
+        (0xC3, 0x80, 0x2E, 0x0E),
+        (0xFF, 0x77, 0x01, 0x00, 0x00, 0x00),
+    )
+    assert presto.get_sequence(config, add_reset=True)[:4] == (1, 0, 150, 255)
     assert config["pclk_frequency"] == 10714286
     assert [p["number"] for p in config["data_pins"]["red"]] == [5, 4, 3, 2, 1]
     with pytest.raises(cv.Invalid, match="fixes pclk_pin"):
