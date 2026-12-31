@@ -89,16 +89,9 @@ static std::atomic<uint32_t> s_tx_done{0};      // NOLINT(cppcoreguidelines-avoi
 static uint32_t s_tx_baseline{0};               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_tx_backlog_installed = false;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static netif_linkoutput_fn s_sta_linkoutput{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-// Main loop only. The done and accepted counts at the last poll that saw a frame finish or none go in, and when;
-// a working link refuses frames once its transmit buffers (32 by default) are full, but one whose callback was
-// taken keeps accepting them.
-static uint32_t s_tx_done_seen{0};                      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static uint32_t s_tx_accepted_seen{0};                  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static uint32_t s_tx_unfinished_since{0};               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static uint32_t s_tx_last_poll{0};                      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-static constexpr uint32_t TX_LOST_CB_FRAMES = 128;      // twice the 64 buffers the high performance setting uses
-static constexpr uint32_t TX_LOST_CB_QUIET_FRAMES = 4;  // a quiet board: this many, for TX_LOST_CB_QUIET_MS
-static constexpr uint32_t TX_LOST_CB_QUIET_MS = 60000;  // four times the longest stall measured on a working link
+// A working link refuses frames once its transmit buffers (64 at most) are full; more waiting means something else
+// took the TX-done callback.
+static constexpr uint32_t TX_LOST_CB_FRAMES = 128;
 
 // TCP/IP thread, every frame the station sends. Counted before the call: the frame can finish before it returns.
 static err_t counting_linkoutput(struct netif *netif, struct pbuf *p) {
@@ -134,28 +127,8 @@ static void install_tx_backlog_count() {
     ESP_LOGW(TAG, "Send backlog counter not installed");
     return;
   }
-  s_tx_done_seen = s_tx_done.load(std::memory_order_acquire);  // done first, as in get_tx_backlog()
-  s_tx_accepted_seen = s_tx_accepted.load(std::memory_order_relaxed);
-  s_tx_baseline = s_tx_accepted_seen - s_tx_done_seen;
-  s_tx_unfinished_since = s_tx_last_poll = App.get_loop_component_start_time();
-}
-
-// Finished frames stopped counting while new ones kept going in: something else took the TX-done callback
-static bool tx_done_callback_lost(uint32_t done, uint32_t accepted) {
-  const uint32_t now = App.get_loop_component_start_time();
-  // Polls far apart (BLE off) cannot tell when the new frames went in, so the wait starts over
-  const bool gap = now - s_tx_last_poll >= TX_LOST_CB_QUIET_MS;
-  s_tx_last_poll = now;
-  // A refused frame is taken back, so the accepted count can also fall between polls
-  if (done != s_tx_done_seen || static_cast<int32_t>(accepted - s_tx_accepted_seen) <= 0 || gap) {
-    s_tx_done_seen = done;
-    s_tx_accepted_seen = accepted;
-    s_tx_unfinished_since = now;
-    return false;
-  }
-  const uint32_t unfinished = accepted - s_tx_accepted_seen;
-  return unfinished > TX_LOST_CB_FRAMES ||
-         (unfinished >= TX_LOST_CB_QUIET_FRAMES && now - s_tx_unfinished_since >= TX_LOST_CB_QUIET_MS);
+  const uint32_t done = s_tx_done.load(std::memory_order_acquire);  // done first, as in get_tx_backlog()
+  s_tx_baseline = s_tx_accepted.load(std::memory_order_relaxed) - done;
 }
 
 uint32_t WiFiComponent::get_tx_backlog() {
@@ -163,17 +136,17 @@ uint32_t WiFiComponent::get_tx_backlog() {
     return 0;
   // done first (acquire): a frame accepted and finished between the two reads then shows as +1, never as -1.
   const uint32_t done = s_tx_done.load(std::memory_order_acquire);
-  const uint32_t accepted = s_tx_accepted.load(std::memory_order_relaxed);
-  if (tx_done_callback_lost(done, accepted)) {
+  const uint32_t in_driver = s_tx_accepted.load(std::memory_order_relaxed) - done;
+  // Frames that bypass lwIP (EAPOL rekeys) and join frames finishing after the baseline only count as done
+  if (static_cast<int32_t>(in_driver - s_tx_baseline) < 0)
+    s_tx_baseline = in_driver;
+  const uint32_t backlog = in_driver - s_tx_baseline;
+  if (backlog > TX_LOST_CB_FRAMES) {
     ESP_LOGW(TAG, "Send backlog counter stopped; off until the next connect");
     s_tx_backlog_installed = false;
     return 0;
   }
-  const uint32_t in_driver = accepted - done;
-  // Frames that bypass lwIP (EAPOL rekeys) and join frames finishing after the baseline only count as done
-  if (static_cast<int32_t>(in_driver - s_tx_baseline) < 0)
-    s_tx_baseline = in_driver;
-  return in_driver - s_tx_baseline;
+  return backlog;
 }
 #endif
 

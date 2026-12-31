@@ -96,6 +96,11 @@ void ESP32BLETracker::loop() {
 
   if (this->ble_was_disabled_) {
     this->ble_was_disabled_ = false;
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+    // loop() did not run while BLE was off, so those times are stale
+    this->congested_ = false;
+    this->backlog_low_at_ = App.get_loop_component_start_time();
+#endif
     // First start after boot or after the stack came back.
     if (this->scan_continuous_) {
       this->start_scan();
@@ -205,13 +210,7 @@ void ESP32BLETracker::loop() {
   // clients do NOT block this branch.
   if (this->scanner_state_ == ScannerState::IDLE && !counts.connecting && !counts.disconnecting && !counts.discovered) {
     if (this->scan_continuous_ && !this->scan_paused_()) {
-#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-      // A same-period restart whose period ran out reports that end first, as a normal stop does
-      if (this->same_period_restart_ && this->period_scanned_ms_ / 1000 >= this->scan_duration_)
-        this->end_same_period_restart_();
-#endif
-      if (this->scan_continuous_)  // on_scan_end can stop it
-        this->start_scan_();
+      this->start_scan_();
     }
   }
   // Promote discovered clients: reached when a client's state becomes DISCOVERED (via set_state()),
@@ -237,8 +236,7 @@ void ESP32BLETracker::stop_scan() {
   // reason at D themselves, and the user-facing stop action is deliberate.
   ESP_LOGV(TAG, "Stopping scan.");
   this->scan_continuous_ = false;
-  // A same-period restart is abandoned with continuous scanning.
-  this->end_same_period_restart_();
+  this->end_same_period_restart_();  // abandoned with continuous scanning
   this->stop_scan_();
 }
 
@@ -286,6 +284,57 @@ bool ESP32BLETracker::stop_scan_() {
   return true;
 }
 
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+// Wi-Fi is congested once 12 or more frames have waited in its driver for 1 s, until 30 s pass without that.
+// While it is, the scan pauses for about 5 s after each scan part of about as long.
+static constexpr uint32_t CONGESTED_TX_BACKLOG = 12;
+static constexpr uint32_t CONGESTED_AFTER_MS = 1000;
+static constexpr uint32_t CONGESTED_HOLD_MS = 30000;
+static constexpr uint32_t SCAN_PAUSE_PHASE_MS = 5000;
+
+// Spread over +-30 % so the scan cannot stay in step with an advertiser's period.
+static uint32_t scan_pause_phase_ms() {
+  return SCAN_PAUSE_PHASE_MS * 7 / 10 + random_uint32() % (SCAN_PAUSE_PHASE_MS * 6 / 10 + 1);
+}
+
+void ESP32BLETracker::loop_scan_pause_() {
+  const uint32_t now = App.get_loop_component_start_time();
+  // A dropped link sends nothing; the 1 s starts over once it is back
+  const bool connected = wifi::global_wifi_component->is_connected();
+  if (!connected || wifi::WiFiComponent::get_tx_backlog() < CONGESTED_TX_BACKLOG) {
+    this->backlog_low_at_ = now;
+  } else if (now - this->backlog_low_at_ >= CONGESTED_AFTER_MS) {
+    if (!this->congested_) {
+      ESP_LOGV(TAG, "Wi-Fi congested");
+      this->congested_ = true;
+      this->pause_phase_end_ = now;  // an old phase end could look ahead after the clock wraps
+    }
+    this->congested_until_ = now + CONGESTED_HOLD_MS;
+  }
+  if (this->congested_ && (!connected || static_cast<int32_t>(now - this->congested_until_) >= 0)) {
+    this->congested_ = false;
+    ESP_LOGV(TAG, "Wi-Fi congestion over");
+  }
+  if ((!this->paused_ && !this->congested_) || static_cast<int32_t>(now - this->pause_phase_end_) < 0)
+    return;
+  if (this->paused_) {
+    this->paused_ = false;
+    this->state_version_++;  // loop() restarts the scan
+  } else if (this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
+    const ClientStateCounts counts = this->count_client_states_();
+    this->paused_ = !counts.connecting && !counts.discovered && !counts.disconnecting && this->stop_scan_same_period_();
+    if (this->paused_) {
+      ESP_LOGV(TAG, "Pausing scan");
+    }
+  } else {
+    this->pause_phase_end_ = now;  // pauses once the scan runs; kept current so it cannot wrap
+    return;
+  }
+  // The end of this pause or scan part; a skipped pause waits for the next one
+  this->pause_phase_end_ = now + scan_pause_phase_ms();
+}
+#endif
+
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
 void ESP32BLETracker::end_same_period_restart_() {
   // Stopped already (a pause, a window change): the on_scan_end and IDLE report it held back go out now.
@@ -293,7 +342,7 @@ void ESP32BLETracker::end_same_period_restart_() {
   this->same_period_restart_ = false;
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
   this->paused_ = false;
-  this->new_scan_part_ = true;  // a start, a stop or a connect: the next scan gets a full part
+  this->pause_phase_end_ = App.get_loop_component_start_time() + scan_pause_phase_ms();  // a full scan part next
 #endif
   if (held_back) {
     // As in a normal stop, so a start_scan in on_scan_end waits for IDLE; set directly, nothing is reported
@@ -303,76 +352,15 @@ void ESP32BLETracker::end_same_period_restart_() {
 }
 
 bool ESP32BLETracker::stop_scan_same_period_() {
-  // Set before the stop so its STOPPING report is suppressed too; kept only when the stop was issued.
-  this->same_period_restart_ = true;
-  const bool issued = this->stop_scan_();
-  this->same_period_restart_ = issued;
-  if (issued)
-    this->period_scanned_ms_ += App.get_loop_component_start_time() - this->scan_start_time_;
-  return issued;
-}
-#endif
-
-#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-// Spread a time over +-30 % so the scan cannot stay in step with an advertiser's period.
-static uint32_t vary_scan_pause_time(uint32_t ms) { return ms - ms * 3 / 10 + random_uint32() % (ms * 6 / 10 + 1); }
-
-// Wi-Fi is congested once this many frames have waited in its driver for CONGESTED_AFTER_MS; the scan then pauses
-// after each scan part until CONGESTED_HOLD_MS pass without that.
-static constexpr uint32_t CONGESTED_TX_BACKLOG = 12;
-static constexpr uint32_t CONGESTED_AFTER_MS = 1000;
-static constexpr uint32_t CONGESTED_HOLD_MS = 30000;
-
-void ESP32BLETracker::update_congested_(uint32_t now) {
-  // A dropped link sends nothing; the 1 s starts over once it is back
-  const bool connected = wifi::global_wifi_component->is_connected();
-  if (!connected || wifi::WiFiComponent::get_tx_backlog() < CONGESTED_TX_BACKLOG) {
-    this->backlog_high_ = false;
-  } else if (!this->backlog_high_) {
-    this->backlog_high_ = true;
-    this->backlog_high_since_ = now;
-  } else if (now - this->backlog_high_since_ >= CONGESTED_AFTER_MS) {
-    if (!this->congested_) {
-      ESP_LOGV(TAG, "Wi-Fi congested");
-    }
-    this->congested_ = true;
-    this->congested_until_ = now + CONGESTED_HOLD_MS;
+  // Decided before the stop so its STOPPING report follows the same rule; a period with no time left ends normally.
+  const uint32_t scanned = this->period_scanned_ms_ + App.get_loop_component_start_time() - this->scan_start_time_;
+  this->same_period_restart_ = scanned / 1000 < this->scan_duration_;
+  if (this->stop_scan_()) {
+    this->period_scanned_ms_ = scanned;
+  } else {
+    this->same_period_restart_ = false;
   }
-  // Cleared once over, so an old time cannot look ahead after the clock wraps
-  if (this->congested_ && (!connected || static_cast<int32_t>(now - this->congested_until_) >= 0)) {
-    this->congested_ = false;
-    ESP_LOGV(TAG, "Wi-Fi congestion over");
-  }
-}
-
-void ESP32BLETracker::loop_scan_pause_() {
-  const uint32_t now = App.get_loop_component_start_time();
-  this->update_congested_(now);
-  if (!this->paused_ && !this->congested_)
-    return;
-  // While scanning, the phase end is the earliest time for the next pause.
-  if (static_cast<int32_t>(now - this->pause_phase_end_) < 0)
-    return;
-  if (this->congested_ && this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
-    this->try_pause_scan_(now);
-  } else if (this->paused_) {
-    this->paused_ = false;
-    this->new_scan_part_ = true;
-    this->state_version_++;  // loop() restarts the scan
-  }
-}
-
-void ESP32BLETracker::try_pause_scan_(uint32_t now) {
-  const ClientStateCounts counts = this->count_client_states_();
-  const bool pause =
-      !counts.connecting && !counts.discovered && !counts.disconnecting && this->stop_scan_same_period_();
-  if (pause) {
-    ESP_LOGV(TAG, "Pausing scan");
-  }
-  this->paused_ = pause;
-  // A skipped pause waits for the end of the next scan part.
-  this->pause_phase_end_ = now + vary_scan_pause_time(pause ? ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS
-                                                            : ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
+  return this->same_period_restart_;
 }
 #endif
 
@@ -385,13 +373,10 @@ void ESP32BLETracker::start_scan_() {
     this->log_unexpected_state_("start scan", ScannerState::IDLE);
     return;
   }
-  const uint32_t now = App.get_loop_component_start_time();
   uint32_t duration = this->scan_duration_;
 #ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
-  const uint32_t scanned_s = this->period_scanned_ms_ / 1000;
-  if (this->same_period_restart_ && scanned_s < duration) {
-    // Scan only for what is left of the period, so on_scan_end still fires on time.
-    duration -= scanned_s;
+  if (this->same_period_restart_ && this->period_scanned_ms_ / 1000 < duration) {
+    duration -= this->period_scanned_ms_ / 1000;  // the rest of the period, so on_scan_end still fires on time
   } else {
     this->same_period_restart_ = false;  // a new period; reported from STARTING on
     this->period_scanned_ms_ = 0;
@@ -399,16 +384,6 @@ void ESP32BLETracker::start_scan_() {
 #endif
   this->set_scanner_state_(ScannerState::STARTING);
   ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
-#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  // A start, stop, connect or pause end begins a new scan part; any other restart keeps it, so a scan that ends on
-  // its own still pauses on time.
-  if (this->new_scan_part_) {
-    this->pause_phase_end_ = now + vary_scan_pause_time(ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
-  } else if (static_cast<int32_t>(now - this->pause_phase_end_) > 0) {
-    this->pause_phase_end_ = now;  // overdue: clamp so the signed compare cannot wrap after 24.8 days
-  }
-  this->new_scan_part_ = false;
-#endif
 #ifdef USE_ESP32_BLE_DEVICE
   this->discovered_log_.clear();
 #endif
@@ -430,8 +405,8 @@ void ESP32BLETracker::start_scan_() {
 
   // Start timeout monitoring in loop() instead of using scheduler
   // This prevents false reboots when the loop is blocked
-  this->scan_start_time_ = now;
-  this->scan_timeout_ms_ = this->scan_duration_ * 2000;  // the full duration, also for a short resumed scan
+  this->scan_start_time_ = App.get_loop_component_start_time();
+  this->scan_timeout_ms_ = this->scan_duration_ * 2000;
   this->scan_timeout_state_ = ScanTimeoutState::MONITORING;
 
   esp_err_t err = esp_ble_gap_set_scan_params(&this->scan_params_);
@@ -597,8 +572,7 @@ void ESP32BLETracker::dump_config() {
   }
 #endif
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
-  ESP_LOGCONFIG(TAG, "  Scan Pause: %u ms after %u ms", ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS,
-                ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS);
+  ESP_LOGCONFIG(TAG, "  Scan Pause: YES");
 #endif
   ESP_LOGCONFIG(TAG,
                 "  Scanner State: %s\n"

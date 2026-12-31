@@ -29,7 +29,6 @@ from esphome.const import (
     CONF_DURATION,
     CONF_INTERVAL,
     CONF_MAX_CONNECTIONS,
-    CONF_MODE,
     CONF_TRIGGER_ID,
 )
 from esphome.core import (
@@ -75,10 +74,6 @@ _get_required_features = core_data_accessor(
 CLIENT_COUNT_DEFINE = "ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT"
 SHORT_SCAN_WINDOW_DEFINE = "USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW"
 CONF_SCAN_PAUSE = "scan_pause"
-CONF_SCAN_TIME = "scan_time"
-CONF_PAUSE_TIME = "pause_time"
-SCAN_PAUSE_CONGESTED = "congested"
-SCAN_PAUSE_NEVER = "never"
 _request_listener_slot = cg.slot_counter("ESPHOME_ESP32_BLE_TRACKER_LISTENER_COUNT")
 _request_client_slot = cg.slot_counter(CLIENT_COUNT_DEFINE)
 
@@ -259,10 +254,6 @@ bt_uuid32_format = ble_device_base.BT_UUID32_FORMAT
 bt_uuid128_format = ble_device_base.BT_UUID128_FORMAT
 
 
-_SCAN_PAUSE_TIME = cv.time_period_range(
-    cv.positive_time_period_milliseconds, min="1s", max="1h"
-)
-
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -277,26 +268,8 @@ CONFIG_SCHEMA = cv.All(
                 {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(BLEEndOfScanTrigger)}
             ),
             cv.OnlyWith(CONF_SOFTWARE_COEXISTENCE, "wifi", default=True): bool,
-            # Scanning takes about 40 % of the radio's time from Wi-Fi; on a weak link Wi-Fi sends
-            # can stall. Once frames have waited in the Wi-Fi driver for a second, the scan pauses
-            # for about pause_time after each scan part of about scan_time, until Wi-Fi has been
-            # clear for 30 s. Both times are varied so a slow advertiser cannot stay in step.
-            cv.OnlyWith(CONF_SCAN_PAUSE, "wifi", default={}): cv.typed_schema(
-                {
-                    SCAN_PAUSE_CONGESTED: cv.Schema(
-                        {
-                            cv.Optional(CONF_SCAN_TIME, default="5s"): _SCAN_PAUSE_TIME,
-                            cv.Optional(
-                                CONF_PAUSE_TIME, default="5s"
-                            ): _SCAN_PAUSE_TIME,
-                        }
-                    ),
-                    SCAN_PAUSE_NEVER: cv.Schema({}),
-                },
-                key=CONF_MODE,
-                default_type=SCAN_PAUSE_CONGESTED,
-                lower=True,
-            ),
+            # While Wi-Fi sends stall, the scan pauses now and then to give Wi-Fi the radio back.
+            cv.OnlyWith(CONF_SCAN_PAUSE, "wifi", default=True): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_max_connections_deprecated,
@@ -372,24 +345,14 @@ async def to_code(config: ConfigType) -> None:
         CORE.add_job(_emit_connection_scan_window)
     cg.add(var.set_scan_active(params[CONF_ACTIVE]))
     cg.add(var.set_scan_continuous(params[CONF_CONTINUOUS]))
-    # The Wi-Fi send backlog is the trigger; a shared package may set scan_pause on an Ethernet board too.
-    # A hosted Wi-Fi coprocessor has no send-done callback to count with.
+    # A shared package may set it without Wi-Fi; a hosted Wi-Fi coprocessor has no send-done callback.
     if (
-        (pause := config.get(CONF_SCAN_PAUSE))
-        and pause[CONF_MODE] != SCAN_PAUSE_NEVER
+        config.get(CONF_SCAN_PAUSE)
         and WIFI_DOMAIN in CORE.config
         and ESP32_HOSTED_DOMAIN not in CORE.config
     ):
         cg.add_define("USE_ESP32_BLE_TRACKER_SCAN_PAUSE")
         wifi.request_tx_backlog()
-        cg.add_define(
-            "ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_SCAN_MS",
-            pause[CONF_SCAN_TIME].total_milliseconds,
-        )
-        cg.add_define(
-            "ESPHOME_ESP32_BLE_TRACKER_SCAN_PAUSE_PAUSE_MS",
-            pause[CONF_PAUSE_TIME].total_milliseconds,
-        )
 
     await ble_automation.advertise_triggers_to_code(config, var)
     for conf in config.get(CONF_ON_SCAN_END, []):
