@@ -883,9 +883,11 @@ void APIServer::send_camera_images_() {
       this->camera_high_freq_.stop();
       return;
     }
-    // The other components get their turn, then the next pass goes on at once, not a loop interval later
-    if (millis() - pass_start >= CAMERA_SEND_BUDGET_MS)
+    if (millis() - pass_start >= CAMERA_SEND_BUDGET_MS) {
+      // The other components get their turn, then the next pass goes on at once, also after a blocked socket freed
+      this->camera_high_freq_.start();
       return;
+    }
   }
 }
 #endif
