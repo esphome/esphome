@@ -1149,13 +1149,13 @@ bool APIConnection::try_send_camera_image_() {
     this->image_reader_->return_image();
   return true;
 }
-void APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image) {
+bool APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image) {
   if (!this->flags_.state_subscription)
-    return;
+    return false;
   if (this->image_reader_ && this->image_reader_->available())
-    return;
+    return false;
   if (!image->was_requested_by(esphome::camera::API_REQUESTER) && !image->was_requested_by(esphome::camera::IDLE))
-    return;
+    return false;
   if (!this->image_reader_) {
     // Created on the first image this connection will send, so connections
     // that never receive one never pay for a reader. Only a registered
@@ -1163,8 +1163,7 @@ void APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image)
     this->image_reader_ = std::unique_ptr<camera::CameraImageReader>{camera::Camera::instance()->create_image_reader()};
   }
   this->image_reader_->set_image(std::move(image));
-  // APIServer::loop() sends it; a camera that runs after the server in a loop pass does not wait for the next one
-  App.wake_loop_threadsafe();
+  return true;
 }
 uint16_t APIConnection::try_send_camera_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
   auto *camera = static_cast<camera::Camera *>(entity);

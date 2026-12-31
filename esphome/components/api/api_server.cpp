@@ -860,10 +860,14 @@ void APIServer::on_log(uint8_t level, const char * /*tag*/, const char *message,
 
 #ifdef USE_CAMERA
 void APIServer::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
+  bool taken = false;
   for (auto &c : this->active_clients()) {
     if (!c->flags_.remove)
-      c->set_camera_state(image);
+      taken |= c->set_camera_state(image);
   }
+  // loop() sends it; a camera that runs after the server in a loop pass does not wait for the next one
+  if (taken)
+    App.wake_loop_threadsafe();
 }
 
 // The clients take turns, one chunk each, so every client makes progress in every pass. Sending stops once this
@@ -875,7 +879,7 @@ void APIServer::send_camera_images_() {
     for (auto &c : this->active_clients())
       sent |= c->try_send_camera_image_();
     if (!sent)
-      return;  // nothing left to send, or no socket takes more
+      return;
     if (millis() - pass_start >= CAMERA_SEND_BUDGET_MS) {
       // The other components get their turn, then the next pass goes on at once, not a loop interval later
       App.wake_loop_threadsafe();

@@ -118,7 +118,8 @@ class APIConnection final : public APIServerConnectionBase {
   // One handler per received message, generated from api.proto
 #include "api_pb2_handlers.h"
 #ifdef USE_CAMERA
-  void set_camera_state(std::shared_ptr<camera::CameraImage> image);
+  // Returns whether this connection took the image to send
+  bool set_camera_state(std::shared_ptr<camera::CameraImage> image);
 #endif
   void try_send_log_message(int level, const char *line, size_t message_len);
 #ifdef USE_API_HOMEASSISTANT_SERVICES
