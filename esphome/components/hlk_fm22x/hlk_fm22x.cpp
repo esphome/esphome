@@ -7,6 +7,8 @@ namespace esphome::hlk_fm22x {
 
 ESPHOME_LOG_TAG(TAG, "hlk_fm22x");
 static constexpr uint32_t PAYLOAD_TIMEOUT_MS = 20;
+// Start code (2) + type (1) + length (2) + checksum (1), a frame without payload
+static constexpr size_t MIN_FRAME_SIZE = 6;
 
 void HlkFm22xComponent::setup() {
   ESP_LOGCONFIG(TAG, "Setting up HLK-FM22X...");
@@ -109,7 +111,7 @@ void HlkFm22xComponent::recv_command_() {
   uint8_t byte, checksum = 0;
   uint16_t length = 0;
 
-  if (this->available() < 7) {
+  if (this->available() < MIN_FRAME_SIZE) {
     ++this->wait_cycles_;
     return;
   }
