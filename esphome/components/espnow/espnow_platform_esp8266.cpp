@@ -36,8 +36,14 @@ void init_radio() {
   ap.ssid_hidden = 1;
   ap.max_connection = 0;
   ap.beacon_interval = 60000;
+  // Give the soft-AP no address: lwIP then sends no ARP broadcast at start, whose send buffer the SDK would lose when
+  // the soft-AP stops, and mDNS does not join its group on an interface that goes away.
+  wifi_softap_dhcps_stop();
+  ip_info no_ip{};
+  wifi_set_ip_info(SOFTAP_IF, &no_ip);
   wifi_set_opmode_current(STATIONAP_MODE);
   wifi_softap_set_config_current(&ap);
+  // Again: the SDK may have refused the first stop because the soft-AP was off
   wifi_softap_dhcps_stop();
   wifi_set_sleep_type(NONE_SLEEP_T);
   wifi_station_disconnect();
