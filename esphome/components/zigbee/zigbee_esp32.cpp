@@ -37,7 +37,7 @@ static constexpr uint32_t PARENT_LINK_MIN_SPAN_MS = 6000;
 static constexpr uint32_t REJOIN_TIMEOUT_MS = 30000;
 // Joins with a weak link often fail at the preferred limit (esp-zigbee-sdk issue 960). The first tries prefer a
 // parent with a good link; after that every other try, and every try 10 minutes apart, accepts any parent
-static constexpr uint8_t TRIES_AT_PREFERRED_JOIN_LQI = 2;
+static constexpr uint8_t TRIES_AT_PREFERRED_JOIN_LQI = 3;
 static constexpr uint8_t PREFERRED_JOIN_LQI = 32;
 
 static ZigbeeComponent *global_zigbee = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
@@ -137,7 +137,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
         ESP_LOGD(TAG, "Failed to join network with status(0x%02x)", status);
         if (steering_retry_count < 10) {
           steering_retry_count++;
-          const bool any_parent = steering_retry_count > TRIES_AT_PREFERRED_JOIN_LQI && steering_retry_count % 2 == 1;
+          const bool any_parent = steering_retry_count >= TRIES_AT_PREFERRED_JOIN_LQI && steering_retry_count % 2 == 1;
           ezb_nwk_set_min_join_lqi(any_parent ? 0 : PREFERRED_JOIN_LQI);
           global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 1000, []() {
             ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_NETWORK_STEERING);
