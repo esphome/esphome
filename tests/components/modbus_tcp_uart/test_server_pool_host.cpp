@@ -249,6 +249,38 @@ TEST_F(ModbusTcpUartSharedPort, ABridgeSendsABroadcastAndTheRequestBehindItApart
   App.scheduler.cancel_timeout(&pipe);
 }
 
+TEST_F(ModbusTcpUartSharedPort, ABridgeThatReadsLaterInThePassStillSendsTheBroadcastAlone) {
+  SerialLine line;
+  uint8_t block[uart::UARTBridgePipe::BLOCK_SIZE];
+  uart::UARTBridgePipe pipe(&this->link_, &line, block);
+  pipe.setup();
+  this->link_.set_broadcast_wait(BROADCAST_TURNAROUND_MS + 50);
+  const auto bridge_pass = [&pipe](uint32_t ms) {
+    ModbusTcpUartSharedPort::at(ms);
+    pipe.poll([ms] { return ms * 1000; });
+  };
+
+  uint8_t frames[32];
+  size_t n = write_mbap(frames, 1, 0, PDU, sizeof(PDU));
+  n += write_mbap(frames + n, 2, 1, PDU, sizeof(PDU));
+  ASSERT_EQ(::write(this->a_, frames, n), static_cast<ssize_t>(n));
+  this->passes(3);
+  // Each component has its own start time: the bridge reads the broadcast after the link's pass.
+  bridge_pass(1005);
+  // A component between them stalls past the wait, then the link runs with the bridge still holding the broadcast.
+  this->at(1300);
+  this->passes(1);
+  bridge_pass(1310);
+  this->passes(1);
+  bridge_pass(1320);
+  bridge_pass(1400);
+  ASSERT_EQ(line.writes.size(), 2u);
+  EXPECT_EQ(line.writes[0].size(), sizeof(PDU) + 3);
+  EXPECT_EQ(line.writes[1].size(), sizeof(PDU) + 3);
+  EXPECT_EQ(line.writes[1][0], 1);
+  App.scheduler.cancel_timeout(&pipe);
+}
+
 TEST_F(ModbusTcpUartSharedPort, ABroadcastTheHubHasNotReadKeepsItsTurn) {
   ask(this->a_, 1, 0);
   this->passes(1);

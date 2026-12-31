@@ -96,6 +96,7 @@ bool ModbusTcpUart::read_array(uint8_t *data, size_t len) {
   // A bridge sends the broadcast on only once it has read it, so the turnaround delay starts here.
   if (this->broadcast_ && len != 0 && this->available() == 0) {
     this->request_ms_ = App.get_loop_component_start_time();
+    this->last_loop_ms_ = this->request_ms_;
   }
   return true;
 }
@@ -288,6 +289,7 @@ void ModbusTcpUart::read_parent_() {
             break;
           }
           this->request_ms_ = now;
+          this->last_loop_ms_ = now;
           this->broadcast_ = frame.unit == modbus_base::BROADCAST_ADDRESS;
           // Address 0 is a broadcast. Nothing answers it.
           if (frame.unit != modbus_base::BROADCAST_ADDRESS) {
