@@ -35,6 +35,9 @@ static constexpr uint32_t PARENT_LINK_POLL_INTERVAL_MS = 3000;
 static constexpr uint32_t PARENT_LINK_MIN_SPAN_MS = 6000;
 // A rejoin that reports nothing by then is lost; joined_ goes back to true so failures retry it
 static constexpr uint32_t REJOIN_TIMEOUT_MS = 30000;
+// A parent with a good link is taken while there is one; only after this many failed tries any parent is accepted
+static constexpr uint8_t TRIES_AT_PREFERRED_JOIN_LQI = 3;
+static constexpr uint8_t PREFERRED_JOIN_LQI = 32;
 
 static ZigbeeComponent *global_zigbee = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -119,6 +122,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
       ezb_bdb_comm_status_t status = *((ezb_bdb_comm_status_t *) ezb_app_signal_get_params(app_signal));
       if (status == EZB_BDB_STATUS_SUCCESS) {
         steering_retry_count = 0;
+        ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
         ezb_extpanid_t extended_pan_id;
         ezb_nwk_get_extended_panid(&extended_pan_id);
         ESP_LOGD(TAG, "Joined network successfully: PAN ID(0x%04hx, EXT: 0x%llx), Channel(%d), Short Address(0x%04hx)",
@@ -130,6 +134,12 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
         ESP_LOGD(TAG, "Failed to join network with status(0x%02x)", status);
         if (steering_retry_count < 10) {
           steering_retry_count++;
+          if (steering_retry_count == TRIES_AT_PREFERRED_JOIN_LQI) {
+            // Joins with a weak link often fail at the preferred limit, see
+            // https://github.com/espressif/esp-zigbee-sdk/issues/960
+            ESP_LOGD(TAG, "Accepting parents with any link quality");
+            ezb_nwk_set_min_join_lqi(0);
+          }
           global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 1000, []() {
             ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_NETWORK_STEERING);
           });
@@ -464,9 +474,7 @@ void ZigbeeComponent::setup() {
 #endif
 
   ezb_aps_secur_enable_distributed_security(false);
-  // reduce LQI needed for join to 0. Otherwise joins fail often, see
-  // https://github.com/espressif/esp-zigbee-sdk/issues/960
-  ezb_nwk_set_min_join_lqi(0);
+  ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
   if (ezb_app_signal_add_handler(ZigbeeComponent::app_signal_handler) != ESP_OK) {
     ESP_LOGE(TAG, "Could not set application signal handler");
     this->mark_failed();
