@@ -145,7 +145,6 @@ static void publish_reading(Sensor *sensor, float value) {
 // The entity state is the output of the filters or the inversion, so it is not compared with the raw value here:
 // publish_state() skips repeated raw values itself
 #ifdef USE_BINARY_SENSOR
-// Forward the raw reading: state holds the filtered output, and the filter chain drops repeats itself
 static void publish_binary(binary_sensor::BinarySensor *sensor, bool value) {
   if (sensor != nullptr)
     sensor->publish_state(value);
@@ -678,12 +677,7 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
 /* ################ */
 
 void Appliance::request_control(const dudanov::midea::ac::Control &control) {
-  using dudanov::midea::ac::Mode;
-  using dudanov::midea::ac::Preset;
-  // The fan mode is in the same byte as the fan speed, and MideaUART sets it to auto for the auto mode and the
-  // presets; an older fan speed not sent yet would undo that
-  if (control.fanMode.hasValue() || control.mode == Mode::MODE_AUTO ||
-      (control.preset.hasValue() && control.preset != Preset::PRESET_NONE)) {
+  if (replaces_fan_speed(control)) {
     this->pending_status_.fields &= ~PendingStatus::FAN_SPEED;
     this->dirty_status_fields_ &= ~PendingStatus::FAN_SPEED;
   }
@@ -806,8 +800,6 @@ void Appliance::set_target_humidity(uint8_t humidity) {
 }
 
 void Appliance::set_property(MideaProperty prop, uint8_t value) {
-  if (prop >= MideaProperty::MIDEA_PROPERTY_COUNT)
-    return;
   const uint8_t idx = static_cast<uint8_t>(prop);
   // A later write to the same property replaces one not sent yet
   this->pending_property_values_[idx] = value;

@@ -9,8 +9,7 @@ template<typename T> class FakeOptional {
  public:
   FakeOptional() = default;
   FakeOptional(const T &value) : value_(value), has_value_(true) {}  // NOLINT(google-explicit-constructor)
-  void clear() { this->has_value_ = false; }
-  bool hasValue() const { return this->has_value_; }  // NOLINT(readability-identifier-naming)
+  bool hasValue() const { return this->has_value_; }                 // NOLINT(readability-identifier-naming)
   const T &value() const { return this->value_; }
   bool operator==(const T &value) const { return this->has_value_ && this->value_ == value; }
 
@@ -19,12 +18,13 @@ template<typename T> class FakeOptional {
   bool has_value_{};
 };
 
-enum class FakeMode { MODE_OFF, MODE_COOL, MODE_HEAT };
+enum class FakeMode { MODE_OFF, MODE_AUTO, MODE_COOL, MODE_HEAT };
+enum class FakePreset { PRESET_NONE, PRESET_TURBO };
 
 struct FakeControl {
   FakeOptional<float> targetTemp{};  // NOLINT(readability-identifier-naming)
   FakeOptional<FakeMode> mode{};
-  FakeOptional<int> preset{};
+  FakeOptional<FakePreset> preset{};
   FakeOptional<int> fanMode{};    // NOLINT(readability-identifier-naming)
   FakeOptional<int> swingMode{};  // NOLINT(readability-identifier-naming)
 };
@@ -70,6 +70,14 @@ TEST(MideaHeldControl, PowerOnAfterOffTurnsOn) {
   EXPECT_TRUE(held.take(FakeMode::MODE_COOL).mode == FakeMode::MODE_COOL);
 }
 
+TEST(MideaHeldControl, PowerOnAfterOffKeepsTheModeHeldBefore) {
+  HeldControl<FakeControl> held;
+  held.add(with_mode(FakeMode::MODE_HEAT));
+  held.add(with_mode(FakeMode::MODE_OFF));
+  held.add_power_on();
+  EXPECT_TRUE(held.take(FakeMode::MODE_COOL).mode == FakeMode::MODE_HEAT);
+}
+
 TEST(MideaHeldControl, OffAfterPowerOnTurnsOff) {
   HeldControl<FakeControl> held;
   held.add_power_on();
@@ -82,6 +90,19 @@ TEST(MideaHeldControl, PowerOnKeepsAHeldMode) {
   held.add(with_mode(FakeMode::MODE_HEAT));
   held.add_power_on();
   EXPECT_TRUE(held.take(FakeMode::MODE_COOL).mode == FakeMode::MODE_HEAT);
+}
+
+TEST(MideaHeldControl, ReplacesFanSpeed) {
+  FakeControl fan_mode, preset, no_preset;
+  fan_mode.fanMode = 1;
+  preset.preset = FakePreset::PRESET_TURBO;
+  no_preset.preset = FakePreset::PRESET_NONE;
+  EXPECT_TRUE(replaces_fan_speed(fan_mode));
+  EXPECT_TRUE(replaces_fan_speed(preset));
+  EXPECT_TRUE(replaces_fan_speed(with_mode(FakeMode::MODE_AUTO)));
+  EXPECT_FALSE(replaces_fan_speed(no_preset));
+  EXPECT_FALSE(replaces_fan_speed(with_mode(FakeMode::MODE_COOL)));
+  EXPECT_FALSE(replaces_fan_speed(with_temp(22)));
 }
 
 }  // namespace esphome::midea::ac::testing
