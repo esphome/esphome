@@ -39,8 +39,9 @@ void SCD4XComponent::setup() {
       if (!this->setup_check(this->get_register(SCD4X_CMD_GET_SERIAL_NUMBER, raw_serial_number, 3, 1),
                              LOG_STR("Unable to read serial number")))
         return;
-      ESP_LOGD(TAG, "Serial number %02d.%02d.%02d", (uint16_t(raw_serial_number[0]) >> 8),
-               uint16_t(raw_serial_number[0] & 0xFF), (uint16_t(raw_serial_number[1]) >> 8));
+      ESP_LOGD(TAG, "Serial number %02x%02x%02x%02x%02x%02x", raw_serial_number[0] >> 8, raw_serial_number[0] & 0xFF,
+               raw_serial_number[1] >> 8, raw_serial_number[1] & 0xFF, raw_serial_number[2] >> 8,
+               raw_serial_number[2] & 0xFF);
 
       if (!this->write_command(SCD4X_CMD_TEMPERATURE_OFFSET,
                                (uint16_t) (temperature_offset_ * SCD4X_TEMPERATURE_OFFSET_MULTIPLIER))) {

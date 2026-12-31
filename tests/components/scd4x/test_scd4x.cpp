@@ -13,6 +13,7 @@ namespace esphome::scd4x::testing {
 class SCD4XBus final : public i2c::I2CBus {
  public:
   uint16_t ready_status{0x8000};
+  uint16_t serial_number[3]{0x000a, 0x01bc, 0x00ef};
   uint16_t command{0};
   uint32_t command_ms{0};
   bool early_read{false};
@@ -50,6 +51,8 @@ class SCD4XBus final : public i2c::I2CBus {
       this->early_read = true;
     for (size_t i = 0; i < out_size; i += 3) {
       uint16_t word = this->command == 0xe4b8 ? this->ready_status : 500;
+      if (this->command == 0x3682)
+        word = this->serial_number[i / 3];
       if (this->command == 0x362f) {
         this->calibration_read_ms = millis();
         word = this->calibration_result;
@@ -92,6 +95,26 @@ class SCD4XTest : public ::testing::Test {
     this->advance_(31000);
   }
 };
+
+TEST(SCD4XStartupTest, LogsFullSerialNumberWithLeadingZeros) {
+  SCD4XBus bus;
+  SCD4XComponent component;
+  component.set_i2c_bus(&bus);
+  component.set_i2c_address(0x62);
+  component.set_temperature_offset(4.0f);
+  const auto baud_rate = logger::global_logger->get_baud_rate();
+  logger::global_logger->set_baud_rate(115200);
+  ::testing::internal::CaptureStdout();
+  component.setup();
+  delay(1001);  // NOLINT
+  App.scheduler.call(millis());
+  delay(501);  // NOLINT
+  App.scheduler.call(millis());
+  const std::string log = ::testing::internal::GetCapturedStdout();
+  logger::global_logger->set_baud_rate(baud_rate);
+  EXPECT_NE(log.find("Serial number 000a01bc00ef"), std::string::npos) << log;
+  component.mark_failed();
+}
 
 TEST(SCD4XStartupTest, WaitsBetweenSettingsAndStart) {
   for (bool use_target : {false, true}) {
