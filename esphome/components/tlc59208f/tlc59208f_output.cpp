@@ -19,7 +19,11 @@ static constexpr uint8_t GROUP_REGISTERS = 2;
 static constexpr uint8_t AUTO_INCREMENT = 0x80;
 // LDRx = 10 for the four channels of a LEDOUT register: individual PWM
 static constexpr uint8_t LEDOUT_PWM = 0xAA;
+// LDRx = 01: fully on. PWM 0xFF is only 255/256 on, a short pulse every period
+static constexpr uint8_t LDR_ON = 0x01;
+static constexpr uint8_t LDR_PWM = 0x02;
 static constexpr uint8_t CHANNELS_PER_LEDOUT = 4;
+static constexpr uint8_t FULL_ON = 0xFF;
 
 void TLC59208FOutput::setup() {
   // The reset call reaches every device of this kind on the bus, none of which acknowledges the data
@@ -53,16 +57,31 @@ void TLC59208FOutput::dump_config() {
 
 void TLC59208FOutput::loop() {
   for (uint8_t channel = 0; channel < this->channels_; channel++) {
-    if (this->pwm_values_[channel] == this->pwm_written_[channel])
+    const uint8_t value = this->pwm_values_[channel];
+    const uint8_t old = this->pwm_written_[channel];
+    if (value == old)
       continue;
     // On failure the warning is set and the pending value is written again on the next loop
-    if (!this->status_comm_check(this->write_byte(REG_PWM0 + channel, this->pwm_values_[channel])))
+    bool ok = value == FULL_ON || this->write_byte(REG_PWM0 + channel, value);
+    if (ok && (value == FULL_ON) != (old == FULL_ON))
+      ok = this->write_ledout_(channel, value);
+    if (!this->status_comm_check(ok))
       return;
-    this->pwm_written_[channel] = this->pwm_values_[channel];
+    this->pwm_written_[channel] = value;
   }
 
   this->status_clear_warning();
   this->disable_loop();
+}
+
+bool TLC59208FOutput::write_ledout_(uint8_t channel, uint8_t value) {
+  const uint8_t first = channel - channel % CHANNELS_PER_LEDOUT;
+  uint8_t ledout = 0;
+  for (uint8_t i = 0; i < CHANNELS_PER_LEDOUT; i++) {
+    const uint8_t v = first + i == channel ? value : this->pwm_written_[first + i];
+    ledout |= (v == FULL_ON ? LDR_ON : LDR_PWM) << (2 * i);
+  }
+  return this->write_byte(REG_PWM0 + this->channels_ + GROUP_REGISTERS + first / CHANNELS_PER_LEDOUT, ledout);
 }
 
 void TLC59208FOutput::write_channel(uint8_t channel, float state) {

@@ -36,6 +36,9 @@ class TLC59208FOutput final : public Component, public i2c::I2CDevice {
  protected:
   static constexpr uint8_t MAX_CHANNELS = 16;
 
+  /// Writes the LEDOUT register of channel, with channel at value and its neighbours as last written.
+  bool write_ledout_(uint8_t channel, uint8_t value);
+
   /// Requested duty values and the values last written to the chip.
   uint8_t pwm_values_[MAX_CHANNELS]{};
   uint8_t pwm_written_[MAX_CHANNELS]{};
