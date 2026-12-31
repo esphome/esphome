@@ -19,6 +19,8 @@ class SCD4XBus final : public i2c::I2CBus {
   uint16_t calibration_result{500};
   bool corrupt_calibration_crc{false};
   bool fail_restart{false};
+  bool fail_reset{false};
+  bool fail_stop{false};
   uint32_t calibration_read_ms{0};
   std::vector<uint16_t> commands;
   std::vector<uint32_t> command_times;
@@ -37,6 +39,10 @@ class SCD4XBus final : public i2c::I2CBus {
       this->commands.push_back(this->command);
       this->command_times.push_back(this->command_ms);
       if (this->fail_restart && this->command == 0x21b1)
+        return i2c::ERROR_NOT_ACKNOWLEDGED;
+      if (this->fail_reset && this->command == 0x3632)
+        return i2c::ERROR_NOT_ACKNOWLEDGED;
+      if (this->fail_stop && this->command == 0x3f86)
         return i2c::ERROR_NOT_ACKNOWLEDGED;
       return i2c::ERROR_OK;
     }
@@ -131,6 +137,75 @@ TEST_F(SCD4XTest, ReadsForcedCalibrationResultBeforeRestarting) {
   EXPECT_GE(this->bus_.calibration_read_ms - this->bus_.command_times[1], 400u);
   EXPECT_LE(this->bus_.calibration_read_ms, this->bus_.command_times[2]);
   EXPECT_FALSE(this->component_.status_has_warning());
+}
+
+TEST_F(SCD4XTest, FactoryResetWaitsBeforeResumingConfiguredMode) {
+  this->component_.set_measurement_mode(LOW_POWER_PERIODIC);
+  this->component_.update();
+  ASSERT_TRUE(this->component_.factory_reset());
+  this->advance_(501);
+  ASSERT_EQ(this->bus_.commands, (std::vector<uint16_t>{0x3f86, 0x3632}));
+  this->component_.update();
+  this->component_.set_ambient_pressure_compensation(1000);
+  EXPECT_FALSE(this->component_.perform_forced_calibration(500));
+  this->advance_(1190);
+  EXPECT_EQ(this->bus_.commands.size(), 2u);
+  this->advance_(20);
+  ASSERT_EQ(this->bus_.commands, (std::vector<uint16_t>{0x3f86, 0x3632, 0x21ac}));
+  EXPECT_GE(this->bus_.command_times[2] - this->bus_.command_times[1], 1200u);
+  EXPECT_FALSE(this->component_.status_has_warning());
+}
+
+TEST_F(SCD4XTest, FactoryResetDoesNotOverlapForcedCalibration) {
+  ASSERT_TRUE(this->component_.perform_forced_calibration(500));
+  this->advance_(100);
+  EXPECT_FALSE(this->component_.factory_reset());
+  this->advance_(401);
+  EXPECT_EQ(this->bus_.commands, (std::vector<uint16_t>{0x3f86, 0x362f, 0x21b1}));
+}
+
+TEST_F(SCD4XTest, FactoryResetReportsCommandFailures) {
+  struct FailureCase {
+    bool fail_reset;
+    bool fail_restart;
+    uint16_t last_command;
+  };
+  const FailureCase cases[] = {{true, false, 0x3632}, {false, true, 0x21b1}};
+  for (const auto &test : cases) {
+    this->bus_.fail_reset = test.fail_reset;
+    this->bus_.fail_restart = test.fail_restart;
+    this->component_.status_clear_warning();
+    ASSERT_TRUE(this->component_.factory_reset());
+    this->advance_(501);
+    this->advance_(1201);
+    EXPECT_EQ(this->bus_.last_command(), test.last_command);
+    EXPECT_TRUE(this->component_.status_has_warning());
+  }
+}
+
+TEST_F(SCD4XTest, FactoryResetResumesEachMeasurementMode) {
+  const std::pair<MeasurementMode, uint16_t> modes[] = {
+      {PERIODIC, 0x21b1},
+      {LOW_POWER_PERIODIC, 0x21ac},
+      {SINGLE_SHOT, 0x219d},
+      {SINGLE_SHOT_RHT_ONLY, 0x2196},
+  };
+  for (const auto &[mode, command] : modes) {
+    this->bus_.commands.clear();
+    this->component_.set_measurement_mode(mode);
+    ASSERT_TRUE(this->component_.factory_reset());
+    this->advance_(501);
+    this->advance_(1201);
+    EXPECT_EQ(this->bus_.commands, (std::vector<uint16_t>{0x3f86, 0x3632, command}));
+  }
+}
+
+TEST_F(SCD4XTest, FactoryResetReportsStopFailure) {
+  this->bus_.fail_stop = true;
+  EXPECT_FALSE(this->component_.factory_reset());
+  this->advance_(1701);
+  EXPECT_EQ(this->bus_.commands, (std::vector<uint16_t>{0x3f86}));
+  EXPECT_TRUE(this->component_.status_has_warning());
 }
 
 TEST_F(SCD4XTest, ReportsFailedForcedCalibrationAfterRestart) {

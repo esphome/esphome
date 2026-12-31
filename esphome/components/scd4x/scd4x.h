@@ -47,6 +47,8 @@ class SCD4XComponent final : public PollingComponent, public sensirion_common::S
   uint16_t ambient_pressure_{0};  // Per datasheet, valid values are 700 to 1200 hPa; 0 is a valid sentinel value
   bool initialized_{false};
   bool recovering_{false};
+  bool resetting_{false};
+  bool calibrating_{false};
   bool ready_diagnostics_{false};
   bool diagnosing_{false};
   bool has_sample_{false};

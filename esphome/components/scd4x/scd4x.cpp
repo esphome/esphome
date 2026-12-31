@@ -137,7 +137,7 @@ void SCD4XComponent::dump_config() {
 }
 
 void SCD4XComponent::update() {
-  if (!this->initialized_ || this->recovering_ || this->diagnosing_) {
+  if (!this->initialized_ || this->recovering_ || this->resetting_ || this->diagnosing_) {
     return;
   }
 
@@ -158,6 +158,8 @@ void SCD4XComponent::update() {
 }
 
 void SCD4XComponent::poll_measurement_() {
+  if (this->resetting_)
+    return;
   if (!this->write_command(SCD4X_CMD_GET_DATA_READY_STATUS)) {
     ESP_LOGW(TAG, "Data ready status command failed");
     this->handle_poll_failure_();
@@ -286,11 +288,14 @@ bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentrati
     periodic measurement or single shot) for > 3 minutes in an environment with homogeneous and constant CO2
     concentration before performing a forced recalibration.
   */
+  if (this->resetting_ || this->calibrating_)
+    return false;
   if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
     ESP_LOGE(TAG, "Failed to stop measurements");
     this->status_set_warning();
     return false;
   }
+  this->calibrating_ = true;
   this->set_timeout(500, [this, current_co2_concentration]() {
     bool calibrated = false;
     if (this->write_command(SCD4X_CMD_PERFORM_FORCED_CALIBRATION, current_co2_concentration)) {
@@ -314,30 +319,45 @@ bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentrati
              restarted ? LOG_STR_LITERAL("succeeded") : LOG_STR_LITERAL("failed"));
     if (!calibrated || !restarted)
       this->status_set_warning();
+    this->calibrating_ = false;
   });
   return true;
 }
 
 bool SCD4XComponent::factory_reset() {
+  if (!this->initialized_ || this->recovering_ || this->resetting_ || this->calibrating_)
+    return false;
   if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
     ESP_LOGE(TAG, "Failed to stop measurements");
     this->status_set_warning();
     return false;
   }
 
+  this->resetting_ = true;
+  if (this->diagnosing_) {
+    this->cancel_interval(DIAGNOSTIC_INTERVAL_ID);
+    this->diagnosing_ = false;
+  }
   this->set_timeout(500, [this]() {
     if (!this->write_command(SCD4X_CMD_FACTORY_RESET)) {
       ESP_LOGE(TAG, "Failed to send factory reset command");
       this->status_set_warning();
-      return false;
+      this->resetting_ = false;
+      return;
     }
-    ESP_LOGD(TAG, "Factory reset complete");
-    return true;
+    // The sensor does not accept commands for 1200 ms after a factory reset.
+    this->set_timeout(1200, [this]() {
+      if (!this->start_measurement_())
+        ESP_LOGE(TAG, "Failed to restart measurements after factory reset");
+      this->resetting_ = false;
+    });
   });
   return true;
 }
 
 void SCD4XComponent::set_ambient_pressure_compensation(float pressure_in_hpa) {
+  if (this->resetting_)
+    return;
   uint16_t new_ambient_pressure = static_cast<uint16_t>(pressure_in_hpa);
   if (!this->initialized_) {
     this->ambient_pressure_ = new_ambient_pressure;
