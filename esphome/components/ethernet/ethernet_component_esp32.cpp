@@ -124,7 +124,7 @@ static esp_err_t eth_input_to_psram(esp_eth_handle_t handle, uint8_t *buffer, ui
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 static struct netif *tcp_window_limited_netif = nullptr;
 
-// A chip whose frames move to PSRAM is drained fast enough for its whole buffer
+// The PSRAM limit is the whole buffer only when PSRAM is guaranteed; otherwise it equals the other one
 static uint16_t tcp_window_limit() {
 #ifdef USE_ETHERNET_RX_PSRAM
   if (rx_psram_installed)

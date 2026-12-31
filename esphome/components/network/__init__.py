@@ -320,8 +320,8 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
 
     Call during validation from an interface that drops the frames its ``size`` byte buffer
     cannot hold, such as an SPI Ethernet chip. The window is capped to the full segments that
-    fit in half the smallest buffer, or all of it when the frames move to PSRAM, and never
-    below ESP-IDF's stock 4 segments. Ethernet-only builds get it as the global window; next to
+    fit in half the smallest buffer, or all of it when PSRAM is guaranteed and the frames move
+    there, and never below ESP-IDF's stock 4 segments. Ethernet-only builds get it as the global window; next to
     wifi the interface limits only its own connections (``interface_tcp_window_limits()``).
     """
     data = _get_data()
@@ -340,8 +340,8 @@ def _cap_tcp_window(window: int, whole_buffer: bool = False) -> int:
 def interface_tcp_window_limits() -> tuple[int, int] | None:
     """Return the windows an interface limits its own TCP connections to, or ``None``.
 
-    The first is for received frames in internal RAM, the second for frames moved to PSRAM;
-    the interface picks one at boot. Valid in ``to_code`` below ``CoroPriority.NETWORK``.
+    The first is for received frames in internal RAM, the second for frames moved to PSRAM
+    (the same unless PSRAM is guaranteed); the interface picks one at boot. Valid in ``to_code`` below ``CoroPriority.NETWORK``.
     """
     return _get_data().interface_tcp_window_limits
 
@@ -703,11 +703,12 @@ async def to_code(config: ConfigType) -> None:
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", tcp_window)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE", 64)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", tcpip_mailbox)
-        # Next to wifi the cap slowed Wi-Fi far more than it helped the chip
+        # Next to wifi the cap slowed Wi-Fi far more than it helped the chip. Without guaranteed
+        # PSRAM lwip keeps only 4 segments behind a lost one, so a larger window is sent twice.
         if (cap := _cap_tcp_window(tcp_window)) < tcp_window:
             _get_data().interface_tcp_window_limits = (
                 cap,
-                _cap_tcp_window(tcp_window, True),
+                _cap_tcp_window(tcp_window, psram_guaranteed),
             )
     elif (
         CORE.is_esp32 and enable_high_perf is not False and has_high_performance_wifi()

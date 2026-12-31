@@ -88,19 +88,19 @@ def test_lwip_tier(
 @pytest.mark.parametrize(
     ("fixture", "limits"),
     [
-        # half the chip buffer, or all of it when the frames move to PSRAM at boot
+        # half the chip buffer, or all of it when the frames move to guaranteed PSRAM at boot
         (
             "high_perf_wifi_ethernet_psram.yaml",
             (5 * TCP_MSS_DEFAULT, 10 * TCP_MSS_DEFAULT),
         ),
-        # PSRAM that may be missing still gets the whole buffer once it is found
+        # lwip keeps only 4 out-of-order segments when PSRAM may be missing
         (
             "high_perf_wifi_ethernet_psram_optional.yaml",
-            (5 * TCP_MSS_DEFAULT, 10 * TCP_MSS_DEFAULT),
+            (5 * TCP_MSS_DEFAULT, 5 * TCP_MSS_DEFAULT),
         ),
         (
             "high_perf_wifi_ethernet_no_psram.yaml",
-            (5 * TCP_MSS_DEFAULT, 10 * TCP_MSS_DEFAULT),
+            (5 * TCP_MSS_DEFAULT, 5 * TCP_MSS_DEFAULT),
         ),
         # the global window is already capped
         ("high_perf_ethernet_no_psram.yaml", None),
@@ -128,7 +128,7 @@ def test_interface_tcp_window_limit_defines(
     component_config_path: Callable[[str], Path],
 ) -> None:
     """The firmware gets both windows and picks one once it knows where the frames go."""
-    generate_main(component_config_path("high_perf_wifi_ethernet_psram_optional.yaml"))
+    generate_main(component_config_path("high_perf_wifi_ethernet_psram.yaml"))
     assert define_value("USE_ETHERNET_TCP_WINDOW_LIMIT") == str(5 * TCP_MSS_DEFAULT)
     assert define_value("USE_ETHERNET_TCP_WINDOW_LIMIT_PSRAM") == str(
         10 * TCP_MSS_DEFAULT
