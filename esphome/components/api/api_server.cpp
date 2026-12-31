@@ -477,8 +477,10 @@ APIConnection *APIServer::add_outgoing_client_(std::unique_ptr<socket::Socket> s
     return nullptr;
   }
   auto *conn = this->add_client_(std::move(sock));
-  if (conn == nullptr)
+  if (conn == nullptr) {
+    ESP_LOGW(TAG, "Dropping outgoing connection (%s)", LOG_STR_LITERAL("out of memory"));
     return nullptr;
+  }
   // After start(): sends our server hello first so the peer can pick the key
   conn->mark_outgoing();
   return conn;
