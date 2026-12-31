@@ -415,6 +415,23 @@ TEST_F(RouterTest, GoesDirectlyAgainWhenTheDeviceIsBack) {
   }
 }
 
+// Pairing works only directly, so the device was usually brought closer
+TEST_F(RouterTest, ADevicePairedAgainGetsItsSettingsAndLinks) {
+  this->lamp_device_->add_button(1);
+  this->pair_both_();
+  this->lamp_setting_->set(2);
+  this->run_(5000);
+  this->go_away_and_report_();
+  this->set_reach_(true, true);
+  this->lamp_.forget();
+  this->lamp_.memory.clear();
+  this->lamp_.links.clear();
+  this->pair_number_(this->lamp_, 1, QR_CODE);
+  this->run_(10000);
+  EXPECT_EQ((this->lamp_.memory[{3, 1, 0x91}]), 2);
+  EXPECT_EQ(this->lamp_.links, Bytes{1});
+}
+
 TEST_F(RouterTest, GivesUpWhenNoOneReachesTheDevice) {
   this->pair_both_();
   this->go_away_and_report_();
