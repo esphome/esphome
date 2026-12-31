@@ -186,9 +186,13 @@ float ADCSensor::sample_fixed_attenuation_() {
       continue;
     }
 #ifdef SOC_ADC_DIFF_SUPPORTED
-    if (to_mv && (err = adc_cali_chan_raw_to_voltage(this->calibration_handle_, this->channel_, raw, &raw)) != ESP_OK) {
-      ESP_LOGW(TAG, "ADC read failed with error %d", err);
-      continue;
+    if (to_mv) {
+      if ((err = adc_cali_chan_raw_to_voltage(this->calibration_handle_, this->channel_, raw, &raw)) != ESP_OK) {
+        ESP_LOGW(TAG, "ADC read failed with error %d", err);
+        continue;
+      }
+      // The line fit can land a few mV below 0 V, which the unsigned aggregator would wrap
+      raw = std::max(raw, 0);
     }
 #endif
 
