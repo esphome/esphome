@@ -661,6 +661,10 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   if (type == TYPE_STATUS) {
     // Not to a command that still waits, but one that was interrupted may be confirmed late
     is_ignored = device.publish_(message, is_late || (is_answer && !device.is_requested_(Task::TASK_COMMAND)));
+    if (is_late && device.command_.empty()) {  // It was confirmed late
+      device.requested_ &= ~static_cast<uint8_t>(Task::TASK_COMMAND);
+      device.finish_level_();
+    }
   } else if (is_late && message[2] < ANSWER_ERROR) {
     device.requested_ &= ~static_cast<uint8_t>(Task::TASK_COMMAND);  // Or a timer would run twice
     device.request_(Task::TASK_STATUS);
@@ -842,8 +846,6 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     const bool is_stop = device->has_stop_(now);
     if (only_stops && !is_stop)
       continue;
-    if (device->command_.empty() && !device->has_level_())
-      device->requested_ &= ~static_cast<uint8_t>(Task::TASK_COMMAND);  // It was confirmed late
     const Task task = device->next_task_();
     if (task == Task::TASK_NONE || (expects_answer(task) && !device->retry_.ready(now)))
       continue;

@@ -235,13 +235,6 @@ class Device final {
   void take_level_();
   /// The device has the command, so the next level can follow.
   void finish_level_();
-  bool has_level_() const {
-#ifdef USE_HOMEMATICIP_LEVELS
-    return this->unsent_levels_ != 0;
-#else
-    return false;
-#endif
-  }
   void drop_levels_() {
 #ifdef USE_HOMEMATICIP_LEVELS
     this->unsent_levels_ = 0;
