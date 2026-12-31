@@ -1,5 +1,7 @@
 #include "h4_parser.h"
 
+#include "esphome/core/helpers.h"
+
 namespace esphome::ble_hci_uart {
 
 size_t H4Parser::feed(uint8_t byte) {
@@ -13,7 +15,7 @@ size_t H4Parser::feed(uint8_t byte) {
   const size_t header = this->buf_[0] == H4_EVENT ? 3 : 5;  // including the type byte
   if (this->len_ < header)
     return 0;
-  const size_t total = header + (header == 3 ? this->buf_[2] : this->buf_[3] | (this->buf_[4] << 8));
+  const size_t total = header + (header == 3 ? this->buf_[2] : encode_uint16(this->buf_[4], this->buf_[3]));
   if (total > MAX_PACKET) {
     // Too big to hold: its payload must not be read as packets
     this->skip_ = total - header;

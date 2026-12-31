@@ -19,16 +19,11 @@ static constexpr UBaseType_t TASK_PRIORITY = configMAX_PRIORITIES - 3;
 
 HCIUART *HCIUART::instance = nullptr;
 
-HCIUART::HCIUART() {
+HCIUART::HCIUART(uart::IDFUARTComponent *uart, int rts_pin, int cts_pin)
+    : uart_(uart), rts_pin_(rts_pin), cts_pin_(cts_pin) {
   instance = this;
   this->stopped_ = xSemaphoreCreateBinary();
 }
-
-void HCIUART::set_uart(uart::IDFUARTComponent *uart) { this->uart_ = uart; }
-
-void HCIUART::set_rts_pin(int pin) { this->rts_pin_ = pin; }
-
-void HCIUART::set_cts_pin(int pin) { this->cts_pin_ = pin; }
 
 HCIUART *HCIUART::get_instance() { return instance; }
 
@@ -75,7 +70,7 @@ esp_err_t HCIUART::register_host(const esp_bluedroid_hci_driver_callbacks_t *cal
 
 /// HCI Reset, answered by a Command Complete event. Without this a missing controller would hang Bluedroid.
 bool HCIUART::reset_controller_() {
-  static const uint8_t RESET[] = {0x01, 0x03, 0x0C, 0x00};
+  static constexpr uint8_t RESET[] = {0x01, 0x03, 0x0C, 0x00};
   uart_flush_input(this->port_);
   this->parser_.reset();
   uart_write_bytes(this->port_, RESET, sizeof(RESET));
@@ -111,8 +106,10 @@ void HCIUART::receive_() {
     while (!this->stop_requested_ && (n = uart_read_bytes(this->port_, chunk, sizeof(chunk), 0)) > 0) {
       for (int i = 0; i < n; i++) {
         const size_t len = this->parser_.feed(chunk[i]);
+        if (len == 0)
+          continue;
         const esp_bluedroid_hci_driver_callbacks_t *host = this->host_;
-        if (len != 0 && host != nullptr)
+        if (host != nullptr)
           host->notify_host_recv(this->parser_.data(), len);
       }
     }

@@ -66,8 +66,10 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_BLE_HCI_UART")
-    var = cg.new_Pvariable(config[CONF_ID])
+    var = cg.new_Pvariable(
+        config[CONF_ID],
+        await cg.get_variable(config[CONF_UART_ID]),
+        config[CONF_RTS_PIN],
+        config[CONF_CTS_PIN],
+    )
     await cg.register_component(var, config)
-    cg.add(var.set_uart(await cg.get_variable(config[CONF_UART_ID])))
-    cg.add(var.set_rts_pin(config[CONF_RTS_PIN]))
-    cg.add(var.set_cts_pin(config[CONF_CTS_PIN]))

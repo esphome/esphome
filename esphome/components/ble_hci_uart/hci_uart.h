@@ -21,15 +21,11 @@ namespace esphome::ble_hci_uart {
 /// The external controller of esp32_ble, on a HCI H4 UART with RTS/CTS.
 class HCIUART final : public Component {
  public:
-  HCIUART();
+  /// uart is the bus that carries HCI: its tx_pin, rx_pin and baud_rate are used.
+  HCIUART(uart::IDFUARTComponent *uart, int rts_pin, int cts_pin);
   void dump_config() override;
   /// The uart bus deletes its driver at shutdown, the receive task must be gone before that.
   void on_shutdown() override;
-
-  /// The bus that carries HCI: its tx_pin, rx_pin and baud_rate are used.
-  void set_uart(uart::IDFUARTComponent *uart);
-  void set_rts_pin(int pin);
-  void set_cts_pin(int pin);
 
   /// Reset the controller and attach it to Bluedroid. Call before esp_bluedroid_init().
   /// Returns false when the controller does not answer.
@@ -49,13 +45,14 @@ class HCIUART final : public Component {
   H4Parser parser_;
   // Set by Bluedroid while the receive task runs
   std::atomic<const esp_bluedroid_hci_driver_callbacks_t *> host_{nullptr};
-  uart::IDFUARTComponent *uart_{nullptr};
+  uart::IDFUARTComponent *const uart_;
   uart_port_t port_{UART_NUM_MAX};
-  int rts_pin_{-1};
-  int cts_pin_{-1};
+  const int rts_pin_;
+  const int cts_pin_;
   TaskHandle_t task_{nullptr};
   SemaphoreHandle_t stopped_{nullptr};  // given by the receive task when it ends
-  std::atomic<bool> stop_requested_{false};
+  // uint8_t: std::atomic<bool> is an out-of-line call on Xtensa
+  std::atomic<uint8_t> stop_requested_{false};
 
  private:
   // Bluedroid's driver interface is made of plain functions, they reach the object through instance
