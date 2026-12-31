@@ -249,6 +249,7 @@ _CONTACT = "needs a door/window contact, but '{}' is a {}"
 _RELAY = "needs a relay, but '{}' is a {}"
 _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
 _VALVES_NOT_RELAY = _RELAY.format(VALVES, "valve actuator")
+_CONTACT_NOT_RELAY = _RELAY.format(CONTACT, "door/window contact")
 _SHUTTER = "needs a shutter, but '{}' is a {}"
 
 
@@ -308,13 +309,8 @@ _SHUTTER = "needs a shutter, but '{}' is a {}"
         (binary_sensor, {"opening": {}}, MODEL, _CONTACT.format(MODEL, "relay")),
         (binary_sensor, {"low_battery": {}}, PLUG, _CONTACT.format(PLUG, "relay")),
         (sensor, {"battery_voltage": {}}, MODEL, _CONTACT.format(MODEL, "relay")),
-        (light, {}, CONTACT, _RELAY.format(CONTACT, "door/window contact")),
-        (
-            sensor,
-            {"voltage": {}},
-            CONTACT,
-            _RELAY.format(CONTACT, "door/window contact"),
-        ),
+        (light, {}, CONTACT, _CONTACT_NOT_RELAY),
+        (sensor, {"voltage": {}}, CONTACT, _CONTACT_NOT_RELAY),
     ],
 )
 def test_an_entity_needs_a_device_of_its_kind(
@@ -465,14 +461,8 @@ def test_turning_on_for_some_time_needs_a_relay_switch_or_light(
 
 def test_an_update_keeps_the_devices_paired(test_main: str) -> None:
     """They only know this address, and only a device of the right type can be paired."""
-    assert (
-        "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3, false)"
-        in test_main
-    )
-    assert (
-        "new(homematicip_shutter) homematicip::Device(0x16AF6F, 354, 3, false)"
-        in test_main
-    )
+    assert "new(homematicip_light) homematicip::Device(0x16AF6D, 355, 3)" in test_main
+    assert "new(homematicip_shutter) homematicip::Device(0x16AF6F, 354, 3)" in test_main
     # The shutter gets its reports and its button
     assert "homematicip_homematicipcover_id->on_status(" in test_main
     assert "homematicip_shutter->calibrate();" in test_main
@@ -544,7 +534,7 @@ def test_a_valve_can_close_after_ten_minutes() -> None:
 def test_the_valves_get_their_channels_and_times(test_main: str) -> None:
     device = "homematicip_floor_heating"
     first, second = (f"homematicip_homematicipvalve_id{end}" for end in ("", "_2"))
-    assert f"new({device}) homematicip::Device(0x16AF72, 592, 1, false)" in test_main
+    assert f"new({device}) homematicip::Device(0x16AF72, 592, 1)" in test_main
     assert f"new({first}) homematicip::HomematicIPValve({device}, 1)" in test_main
     assert f"new({second}) homematicip::HomematicIPValve({device}, 8)" in test_main
     assert f"{second}->set_close_after(1800000);" in test_main
@@ -605,7 +595,7 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
         for key in ("heating_type", "valve_type", "child_lock", "temperature_offset")
     )
     expected = (
-        "homematicip::Device(0x16AF70, 397, 1, false)",
+        "homematicip::Device(0x16AF70, 397, 1)",
         "App.register_component_(homematicip_homematicipclimate_id,",
         "homematicip_homematicipclimate_id->on_status(",
         # Channel, list, index and size of each setting, and the values of the options
@@ -651,7 +641,7 @@ def test_the_time_for_the_slats_reaches_the_shutter(test_main: str) -> None:
 def test_the_setting_reaches_the_plug(test_main: str) -> None:
     setting = "homematicip_plug_turn_on_after_power_failure_setting"
     expected = (
-        "homematicip::Device(0x16AF71, 273, 2, false)",
+        "homematicip::Device(0x16AF71, 273, 2)",
         f"new({setting}) homematicip::Setting(homematicip_plug, 3, 1, 145, 1);",
         f"{setting}->set(state ? 2 : 0);",
         "switch__applyswitch_id_2->publish_state((esphome__arg_value != 0));",

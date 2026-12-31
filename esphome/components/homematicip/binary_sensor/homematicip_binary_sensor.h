@@ -6,7 +6,6 @@
 namespace esphome::homematicip {
 
 static constexpr uint8_t VALUE_TYPE_OPENING = 2;  // 0 if it is closed
-static constexpr uint8_t STATUS_LOW_BATTERY = 0x80;
 
 // Both return false, as a contact gets no commands.
 
@@ -24,7 +23,7 @@ inline bool publish_opening(binary_sensor::BinarySensor *sensor, const Status &s
 /// When the device falls silent, the last state stays, as a low battery may be the reason.
 inline bool publish_low_battery(binary_sensor::BinarySensor *sensor, const Status &status) {
   if (!status.message.empty())
-    sensor->publish_state((status.message[2] & STATUS_LOW_BATTERY) != 0);
+    sensor->publish_state(status.has_low_battery());
   return false;
 }
 

@@ -38,7 +38,7 @@ METER_CHANNEL = 4  # After the one that reports the state
 
 @dataclass(frozen=True, kw_only=True)
 class _Reading:
-    """A number in the value of the meter, with its bits counted from the start."""
+    """A number in a value, with its bits counted from the start."""
 
     kind: sensor.SensorKind
     decimals: int
@@ -53,6 +53,7 @@ class _Reading:
         return 10**-self.decimals
 
 
+BATTERY = _Reading(kind=sensor.VOLTAGE, decimals=1, first_bit=0, bits=8)
 READINGS = {
     CONF_ENERGY: _Reading(kind=sensor.ENERGY_WH, decimals=1, first_bit=0, bits=24),
     CONF_POWER: _Reading(
@@ -74,8 +75,8 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.Optional(CONF_BATTERY_VOLTAGE): sensor.sensor_schema(
-                kind=sensor.VOLTAGE,
-                accuracy_decimals=1,
+                kind=BATTERY.kind,
+                accuracy_decimals=BATTERY.decimals,
                 entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
             ),
             cv.Optional(CONF_SIGNAL_STRENGTH): sensor.sensor_schema(
@@ -104,6 +105,24 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+def _publish_reading(
+    device: cg.MockObj, var: cg.MockObj, value: cg.MockObj, reading: _Reading
+) -> None:
+    STATUS_PUBLISHER.add(
+        device,
+        homematicip_ns.publish_number(
+            parent_ref(var),
+            value,
+            reading.first_bit,
+            reading.bits,
+            reading.exponent_bits,
+            reading.is_signed,
+            reading.step,
+            reading.offset,
+        ),
+    )
+
+
 async def to_code(config: ConfigType) -> None:
     device = await cg.get_variable(config[CONF_HOMEMATICIP_DEVICE_ID])
     sensors = sensor.sub_sensors(config)
@@ -111,19 +130,7 @@ async def to_code(config: ConfigType) -> None:
         device, sensors, {CONF_SIGNAL_STRENGTH: RSSI}
     )
     if (var := await sensors(CONF_BATTERY_VOLTAGE, None)) is not None:
-        STATUS_PUBLISHER.add(
-            device,
-            homematicip_ns.publish_number(
-                parent_ref(var),
-                STATUS.find(VALUE_TYPE_BATTERY, 0),
-                0,
-                8,
-                0,
-                False,
-                0.1,
-                0,
-            ),
-        )
+        _publish_reading(device, var, STATUS.find(VALUE_TYPE_BATTERY, 0), BATTERY)
     readings = [
         (var, reading)
         for key, reading in READINGS.items()
@@ -135,16 +142,4 @@ async def to_code(config: ConfigType) -> None:
     cg.add(device.add_status_channel(channel))
     value = STATUS.find(VALUE_TYPE_METER, channel)
     for var, reading in readings:
-        STATUS_PUBLISHER.add(
-            device,
-            homematicip_ns.publish_number(
-                parent_ref(var),
-                value,
-                reading.first_bit,
-                reading.bits,
-                reading.exponent_bits,
-                reading.is_signed,
-                reading.step,
-                reading.offset,
-            ),
-        )
+        _publish_reading(device, var, value, reading)

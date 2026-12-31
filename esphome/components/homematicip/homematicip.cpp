@@ -86,8 +86,10 @@ static constexpr uint32_t AIRTIME_SLOT_MS = 5 * 60 * 1000;
 // The counter limit is written to flash once for so many frames, when half of them are left. A restart skips the rest.
 static constexpr uint32_t COUNTER_BLOCK = 50;
 
+#ifdef USE_HOMEMATICIP_SLEEPING
 // In all recordings, a device that sleeps sends a message every 2 to 3 minutes, and some of them get lost
 static constexpr uint32_t MAX_SILENCE_MS = 15 * 60 * 1000;
+#endif
 
 // Some devices send a frame to this address every 10 minutes
 static constexpr uint32_t ALL_ROUTERS = 0xF00001;
@@ -272,7 +274,9 @@ void HomematicIP::setup() {
     for (Setting *setting = device->first_setting_(); setting != nullptr; setting = setting->next_)
       setting->setup_();
     device->request_(Task::TASK_STATUS);
+#ifdef USE_HOMEMATICIP_SLEEPING
     this->expect_message_(*device);
+#endif
   }
 }
 
@@ -309,11 +313,13 @@ static bool is_counter(const Frame &frame, uint8_t kind) {
   return frame.content() == Content::CONTENT_COUNTER && payload.size() == COUNTER_SIZE && payload[1] == kind;
 }
 
+static bool is_message(const Frame &frame) {
+  return frame.content() == Content::CONTENT_APPLICATION && frame.payload().size() > 2;
+}
+
 static bool is_press(const Frame &frame) {
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-  const auto payload = frame.payload();
-  return frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2 &&
-         (payload[0] & TYPE_MASK) == TYPE_BUTTON;
+  return is_message(frame) && (frame.payload()[0] & TYPE_MASK) == TYPE_BUTTON;
 #else
   return false;
 #endif
@@ -322,7 +328,7 @@ static bool is_press(const Frame &frame) {
 Frame HomematicIP::make_counter_(Device &device, uint8_t kind, uint32_t last_counter) {
   if (kind == COUNTER_REQUEST) {
     device.challenge_ = this->counter_;  // The device replies with its counter and this frame's one
-    device.challenged_at_ = millis();
+    device.challenged_at_ = App.get_loop_component_start_time();
   }
   uint8_t payload[COUNTER_SIZE] = {0, kind};
   put_be32(&payload[2], last_counter);
@@ -408,7 +414,11 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 Frame HomematicIP::make_reply_(Device &device, const Frame &frame) {
   // After pairing, the device ignores everything else until it knows the counter. For a press, or a message of a device
   // that then sleeps again, this also works as an acknowledgement. The reply shows whether it was sent just before.
-  const bool needs_proof = is_press(frame) || (device.is_sleeping_ && frame.content() == Content::CONTENT_APPLICATION);
+#ifdef USE_HOMEMATICIP_SLEEPING
+  const bool needs_proof = is_press(frame) || (device.is_sleeping_ && is_message(frame));
+#else
+  const bool needs_proof = is_press(frame);
+#endif
   if ((confirms_pairing(frame) || (!device.verified_ && needs_proof)) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REQUEST, frame.counter());
   if (is_counter(frame, COUNTER_REQUEST) && this->has_counter_())
@@ -602,21 +612,22 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
         this->finish_exchange_(true);
     }
   }
-  const bool is_message = frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2;
   if (!device.verified_) {
-    if (device.is_sleeping_ && is_message)
+#ifdef USE_HOMEMATICIP_SLEEPING
+    if (device.is_sleeping_ && is_message(frame))
       this->unverified_ = frame;
+#endif
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
     // Someone else could send an older press again, and after a restart, nobody knows which ones are older
     if (is_press(frame) && counter > device.unverified_counter_) {
       if (device.unverified_press_[0] != 0 && device.unverified_press_[1] != payload[1])
-        this->log_ignored_press_(device);  // Only the last one is kept
+        this->log_ignored_(device, LOG_STR("press"));  // Only the last one is kept
       device.unverified_counter_ = counter;
       if (device.counter_ != 0 && counter > device.counter_) {
         std::copy_n(payload.begin(), device.unverified_press_.size(), device.unverified_press_.begin());
         device.unverified_at_ = now;
       } else {
-        this->log_ignored_press_(device);
+        this->log_ignored_(device, LOG_STR("press"));
       }
     }
 #endif
@@ -624,7 +635,9 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   device.counter_ = counter;
   device.publish_contact_(true, rssi, now);
+#ifdef USE_HOMEMATICIP_SLEEPING
   this->expect_message_(device);
+#endif
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -633,26 +646,28 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
         now - device.unverified_at_ < MAX_UNVERIFIED_MS) {
       this->receive_application_(device, press, now);  // The device sent it just before
     } else {
-      this->log_ignored_press_(device);
+      this->log_ignored_(device, LOG_STR("press"));
     }
   }
   device.unverified_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next press
 #endif
-  if (device.is_sleeping_ && this->unverified_.source() == frame.source()) {
+#ifdef USE_HOMEMATICIP_SLEEPING
+  if (this->unverified_.source() == frame.source()) {  // Only a device that sleeps leaves one
     const Frame last = std::exchange(this->unverified_, {});
     if (last.counter() + 1 == counter) {  // So the device sent it just before
       this->receive_application_(device, last.payload(), now);
     } else {
-      ESP_LOGD(TAG, "Device %" PRIu32 ": message ignored, as it may be a recording", this->number_(device));
+      this->log_ignored_(device, LOG_STR("message"));
     }
   }
-  if (is_message)
+#endif
+  if (is_message(frame))
     this->receive_application_(device, payload, now);
 }
 
-#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-void HomematicIP::log_ignored_press_(const Device &device) {
-  ESP_LOGD(TAG, "Device %" PRIu32 ": press ignored, as it may be a recording", this->number_(device));
+#if defined(USE_HOMEMATICIP_BUTTON_PUBLISHER) || defined(USE_HOMEMATICIP_SLEEPING)
+void HomematicIP::log_ignored_(const Device &device, const LogString *what) {
+  ESP_LOGD(TAG, "Device %" PRIu32 ": %s ignored, as it may be a recording", this->number_(device), LOG_STR_ARG(what));
 }
 #endif
 
@@ -838,6 +853,7 @@ void HomematicIP::report_failure_(Device &device, const LogString *failure) {
     device.publish_({}, true);
 }
 
+#ifdef USE_HOMEMATICIP_SLEEPING
 void HomematicIP::expect_message_(Device &device) {
   if (!device.is_sleeping_)
     return;
@@ -847,6 +863,7 @@ void HomematicIP::expect_message_(Device &device) {
     this->report_failure_(device, LOG_STR("no message for 15 minutes that is certain to be new"));
   });
 }
+#endif
 
 bool HomematicIP::start_exchange_(uint32_t now) {
   for (size_t i = 0; i < this->devices_.size(); i++) {

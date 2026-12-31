@@ -578,7 +578,7 @@ class AccessPointTest : public ::testing::Test {
   // Those of a device that sleeps, as they would call a hub that is gone
   void forget_timers_() {
     if (this->hub_ != nullptr) {
-      for (const uint32_t number : {1, 255})
+      for (const uint32_t number : {DEVICE - ACCESS_POINT, DEVICE_2 - ACCESS_POINT})
         App.scheduler.cancel_timeout(this->hub_.get(), number);
     }
   }

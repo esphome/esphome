@@ -312,10 +312,11 @@ async def to_code(config: ConfigType) -> None:
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
         kind, type_, channel, _ = MODELS[device[CONF_MODEL]]
-        is_sleeping = kind == KIND_CONTACT
-        var = cg.new_Pvariable(
-            device[CONF_ID], device_address, type_, channel, is_sleeping
-        )
+        args = [device_address, type_, channel]
+        if kind == KIND_CONTACT:  # It sleeps
+            cg.add_define("USE_HOMEMATICIP_SLEEPING")
+            args.append(True)
+        var = cg.new_Pvariable(device[CONF_ID], *args)
         cg.add(_register_device(hub, var))
         for key, options in REQUIRED_SETTINGS[kind].items():
             cg.add(get_setting(var, key).set_initial(options.index(device[key])))

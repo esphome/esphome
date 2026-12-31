@@ -76,6 +76,11 @@ class ContactTest : public AccessPointTest {
   void replay_(const Bytes &recording, uint32_t after = 0) {
     this->radio_.waiting.emplace_back(this->radio_.now + after, recording);
   }
+  // The hub asks for it to prove that a message is new
+  void run_until_counter_request_() {
+    const int requests = this->contact_.counter_requests;
+    this->run_until_([this, requests] { return this->contact_.counter_requests > requests; });
+  }
 
   FakeContact contact_{this->radio_};
   std::unique_ptr<Device> device_;
@@ -198,9 +203,8 @@ TEST_F(ContactTest, ARecordingDoesNotReplaceTheRealMessage) {
 TEST_F(ContactTest, AProofDoesNotCountMuchLater) {
   this->pair_();
   this->restart_();
-  const int requests = this->contact_.counter_requests;
   this->contact_.tell_regularly();
-  this->run_until_([this, requests] { return this->contact_.counter_requests > requests; });
+  this->run_until_counter_request_();
   this->radio_.loss = 1;
   this->run_(11000);
   this->contact_.is_open = true;
@@ -246,7 +250,7 @@ TEST_F(ContactTest, KeepsItsStateIfAMessageDoesNotHaveIt) {
   this->pair_();
   this->contact_.move(true);
   this->run_(60000);
-  this->contact_.report({0, 0x80, 3, 0, 0x19}, 0x05);
+  this->contact_.report({0, 0x80, 3, 0, 0x19});
   this->run_(1000);
   EXPECT_TRUE(this->has_state_());
   EXPECT_TRUE(this->is_open_());
@@ -334,9 +338,8 @@ TEST_F(TwoContactsTest, AMessageOfAnotherModelDoesNotReplaceThatOfAContact) {
   this->restart_();
   this->run_(10000);
   this->radio_.loss = 0;
-  const int requests = this->contact_.counter_requests;
   this->contact_.move(true);
-  this->run_until_([this, requests] { return this->contact_.counter_requests > requests; });
+  this->run_until_counter_request_();
   this->radio_.lose_from_device = 1;  // It sends the proof again 150 ms later
   this->run_(60);
   this->other_.tell_regularly();
@@ -350,9 +353,8 @@ TEST_F(TwoContactsTest, TheStateOfTheOtherOneDoesNotCount) {
   this->pair_both_();
   this->restart_();
   this->contact_.counter = this->other_.counter = 5000;
-  const int requests = this->contact_.counter_requests;
   this->contact_.tell_regularly();
-  this->run_until_([this, requests] { return this->contact_.counter_requests > requests; });
+  this->run_until_counter_request_();
   this->radio_.lose_from_device = 1;  // It sends the proof again 150 ms later
   this->run_(60);
   this->radio_.lose_from_access_point = 1;

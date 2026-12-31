@@ -63,8 +63,10 @@ struct Status {
   }
   /// Whether the device was asked for it, also if there is a newer command.
   bool is_reply() const { return this->message.size() > 2 && (this->message[2] & STATUS_IS_REPLY) != 0; }
+  bool has_low_battery() const { return this->message.size() > 2 && (this->message[2] & STATUS_LOW_BATTERY) != 0; }
 
   static constexpr uint8_t STATUS_IS_REPLY = 0x20;  // To the message with the same sequence number
+  static constexpr uint8_t STATUS_LOW_BATTERY = 0x80;
   std::span<const uint8_t> message;
   /// The last one, if the device did not confirm it yet
   Command command;
@@ -127,9 +129,14 @@ class Setting final {
 /// The connection to a device. Its entities send commands and get what it reports.
 class Device final {
  public:
+  Device(uint32_t address, uint16_t type, uint8_t channel)
+      : address_(address), type_(type), status_channels_(1 << channel), channel_(channel) {}
+#ifdef USE_HOMEMATICIP_SLEEPING
   /// One that sleeps runs on a battery and only hears what is sent right after its own messages.
-  Device(uint32_t address, uint16_t type, uint8_t channel, bool is_sleeping = false)
-      : address_(address), type_(type), status_channels_(1 << channel), channel_(channel), is_sleeping_(is_sleeping) {}
+  Device(uint32_t address, uint16_t type, uint8_t channel, bool is_sleeping) : Device(address, type, channel) {
+    this->is_sleeping_ = is_sleeping;
+  }
+#endif
 
   uint8_t state_channel() const { return this->channel_; }
   uint8_t command_channel() const { return this->channel_ + 1; }
@@ -225,8 +232,10 @@ class Device final {
   }
   void request_(Task task) {
     if (task == Task::TASK_STATUS) {
+#ifdef USE_HOMEMATICIP_SLEEPING
       if (this->is_sleeping_)
         return;  // It would not hear this, and reports its state every few minutes
+#endif
       this->unasked_channels_ = this->status_channels_;
     }
     this->requested_ |= static_cast<uint8_t>(task);
@@ -272,7 +281,9 @@ class Device final {
   uint16_t status_channels_;  // One bit for each channel
   uint16_t unasked_channels_{0};
   const uint8_t channel_;
-  const bool is_sleeping_;
+#ifdef USE_HOMEMATICIP_SLEEPING
+  bool is_sleeping_{false};
+#endif
   uint8_t requested_{0};
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
@@ -359,8 +370,9 @@ class HomematicIP final : public Component {
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now);
   void handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now);
-#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-  void log_ignored_press_(const Device &device);
+#if defined(USE_HOMEMATICIP_BUTTON_PUBLISHER) || defined(USE_HOMEMATICIP_SLEEPING)
+  /// Of a message from before the device was verified
+  void log_ignored_(const Device &device, const LogString *what);
 #endif
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
@@ -377,8 +389,10 @@ class HomematicIP final : public Component {
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);
+#ifdef USE_HOMEMATICIP_SLEEPING
   /// Starts to wait for the next message of a device that sleeps. Only its silence shows that it is gone.
   void expect_message_(Device &device);
+#endif
   Task current_task_(const Device &device) const {
     return this->exchange_.device == &device ? this->exchange_.task : Task::TASK_NONE;
   }
@@ -412,9 +426,11 @@ class HomematicIP final : public Component {
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
+#ifdef USE_HOMEMATICIP_SLEEPING
   /// The last message of a device that sleeps, until it proves that this is no recording. One is enough, as two devices
   /// rarely send at the same moment. The state of the first one is then known with its next message.
   Frame unverified_;
+#endif
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;
