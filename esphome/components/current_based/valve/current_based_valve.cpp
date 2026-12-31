@@ -88,9 +88,10 @@ void CurrentBasedValve::control(const ValveCall &call) {
   if (call.get_stop()) {
     const Step step = this->actuator_.stop(now());
     this->apply_(step);
-    // A relay may be on although the valve stands still. Not from the stop action: it would call itself.
+    // A relay may be on although the valve stands still. Not while the stop action runs: with a valve.stop in it, it
+    // would call itself endlessly.
     if (step.from == Motion::MOTION_STOP && this->is_ready() && !this->stop_running_) {
-      this->fire_(Motion::MOTION_STOP);
+      this->fire_(Motion::MOTION_STOP, true);
       this->apply_(Step{this->actuator_.motion()});  // a command from the stop action waits from now on
     }
   }
@@ -173,9 +174,10 @@ void CurrentBasedValve::sync_state_() {
   }
 }
 
-void CurrentBasedValve::fire_(Motion motion) {
+void CurrentBasedValve::fire_(Motion motion, bool if_idle) {
   // Ends the actions still running from the previous command, so a stop action must switch off both relays first.
-  this->prev_command_action_.stop_action();
+  if (!if_idle)
+    this->prev_command_action_.stop_action();
   const TriggerTarget<> action = motion == Motion::MOTION_OPEN    ? this->open_action_
                                  : motion == Motion::MOTION_CLOSE ? this->close_action_
                                                                   : this->stop_action_;
@@ -183,13 +185,17 @@ void CurrentBasedValve::fire_(Motion motion) {
   const uint8_t fire_count = ++this->fire_count_;
   const bool stop_running = this->stop_running_;
   this->stop_running_ = motion == Motion::MOTION_STOP;
-  action.trigger();
+  if (if_idle) {
+    action.trigger_if_idle();
+  } else {
+    action.trigger();
+  }
   this->stop_running_ = stop_running;
   // Not if the action sent a command that fired another one: that one has set the time.
   if (fire_count == this->fire_count_)
     this->actuator_.action_done(millis());
-  // Only now: a command from within the first stop action waits as well.
-  if (this->started_)
+  // Only now: a command from within the first stop action waits as well. Not for an action that may have been left out.
+  if (this->started_ && !if_idle)
     this->relays_known_ = true;
 }
 

@@ -52,7 +52,8 @@ class CurrentBasedValve final : public valve::Valve, public Component {
   void step_actuator_(bool stop_at_target);
   /// Fire triggers, log, publish and switch the loop on or off as the step requires.
   void apply_(const Step &step);
-  void fire_(Motion motion);
+  /// `if_idle`: leave the action alone if it still runs.
+  void fire_(Motion motion, bool if_idle = false);
   void sync_state_();
   void log_event_(const Step &step);
 

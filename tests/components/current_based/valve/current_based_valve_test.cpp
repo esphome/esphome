@@ -6,6 +6,7 @@
 #include "esphome/components/current_based/valve/current_based_valve.h"
 #include "esphome/core/application.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/base_automation.h"
 #include "esphome/core/hal.h"
 #include "../run_scheduler.h"
 
@@ -187,9 +188,12 @@ class CurrentBasedValveTest : public ::testing::Test {
     this->valve_.call();
   }
 
-  // The same, and the first command since the restart is over
+  // The same, and the first run since the restart has run the stop action; it is dropped before it moves
   void setup_() {
     this->restart_();
+    ValveClockAccess::age(this->valve_, 1000);
+    this->command_(this->valve_.position > 0.5f ? VALVE_CLOSED : VALVE_OPEN);
+    run_scheduler(10);
     this->stop_();
     ValveClockAccess::age(this->valve_, 1000);
     relays = {};
@@ -372,8 +376,8 @@ TEST_F(CurrentBasedValveTest, OppositeCommandAfterAStopWaits) {
 }
 
 TEST_F(CurrentBasedValveTest, ChangeOfDirectionWithoutWaitTime) {
-  this->valve_.set_direction_change_wait_time(0);
   this->open_for_1s_();
+  this->valve_.set_direction_change_wait_time(0);
   this->command_(0.0f);
   run_scheduler(0);
   EXPECT_EQ(relays.stops, 1);
@@ -741,8 +745,10 @@ TEST_F(CurrentBasedValveTest, CommandFromTheStopActionOfAStopCommandWaits) {
   stop_sends = StopSends::STOP_SENDS_POSITION;
   stop_position = 1.0f;
   this->stop_();
-  run_scheduler(WAIT_MS / 2);
+  // The first run since the restart runs the stop action once more and waits again
+  run_scheduler(WAIT_MS + WAIT_MS / 2);
   EXPECT_FALSE(relays.open || relays.close);
+  EXPECT_EQ(relays.stops, 3);  // restart, command, first run
   run_scheduler(WAIT_MS);
   EXPECT_TRUE(relays.open);
 }
@@ -822,6 +828,47 @@ TEST_F(CurrentBasedValveTest, EndReadingDoesNotHideAMalfunction) {
   this->tick_(1000, 0.0f, RUNNING);
   EXPECT_EQ(events, "M");
   EXPECT_NE(this->valve_.position, VALVE_OPEN);
+}
+
+static Automation<> *stop_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// valve.stop after a delay comes when the trigger of the stop action has returned. If it ran the action again, that
+// would go on endlessly and no run could start, as each stop drops the waiting one.
+TEST_F(CurrentBasedValveTest, DelayedStopFromTheStopActionDoesNotRepeatIt) {
+  int runs = 0;
+  bool reachable = false;
+  LambdaAction<> count([&runs, &reachable]() {
+    runs++;
+    if (reachable)
+      relays = {};
+  });
+  DelayAction<> wait;
+  wait.set_delay([]() -> uint32_t { return 20; });
+  LambdaAction<> stop([this]() { this->valve_.make_call().set_stop(true).perform(); });
+  Automation<> automation;
+  automation.add_actions({&count, &wait, &stop});
+  stop_automation = &automation;
+  this->valve_.set_stop_action(TriggerTarget<>(trigger_target_automation<&stop_automation>));
+
+  // A relay that is still on and cannot be reached yet
+  relays.close = true;
+  this->restart_();
+  run_scheduler(200);
+  EXPECT_EQ(runs, 1);
+  // The stop that was left out has not switched it off, so the first run needs the stop action
+  reachable = true;
+  this->command_(0.6f);
+  run_scheduler(WAIT_MS + 100);
+  EXPECT_EQ(runs, 2);
+  EXPECT_FALSE(relays.close || relays.both_on);
+  // Its valve.stop has dropped that run
+  this->command_(0.6f);
+  run_scheduler(WAIT_MS + 100);
+  EXPECT_TRUE(relays.open);
+  this->stop_();
+  run_scheduler(200);
+  EXPECT_EQ(runs, 3);
+  automation.stop();
 }
 
 }  // namespace esphome::current_based::testing
