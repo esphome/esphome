@@ -130,7 +130,7 @@ void SCD4XComponent::dump_config() {
 }
 
 void SCD4XComponent::update() {
-  if (!this->initialized_ || this->recovering_) {
+  if (!this->initialized_ || this->recovering_ || this->diagnosing_) {
     return;
   }
 
@@ -165,11 +165,32 @@ void SCD4XComponent::poll_measurement_() {
     return;
   }
   if ((raw_read_status & 0x07ff) == 0) {
-    if (this->has_sample_) {
-      ESP_LOGW(TAG, "Data not ready: status=0x%04X, last sample %u ms ago", raw_read_status,
-               (unsigned) (millis() - this->last_sample_ms_));
-    } else {
-      ESP_LOGW(TAG, "Data not ready: status=0x%04X, no valid sample yet", raw_read_status);
+    if (!this->diagnosing_) {
+      if (this->has_sample_) {
+        ESP_LOGW(TAG, "Data not ready: status=0x%04X, last sample %u ms ago", raw_read_status,
+                 (unsigned) (millis() - this->last_sample_ms_));
+      } else {
+        ESP_LOGW(TAG, "Data not ready: status=0x%04X, no valid sample yet", raw_read_status);
+      }
+    }
+    const bool periodic = this->measurement_mode_ == PERIODIC || this->measurement_mode_ == LOW_POWER_PERIODIC;
+    if (this->ready_diagnostics_ && periodic) {
+      if (!this->diagnosing_) {
+        this->diagnostic_start_ms_ = millis();
+        this->diagnostic_checks_ = 0;
+        this->diagnosing_ = true;
+        this->set_interval(DIAGNOSTIC_INTERVAL_ID, 1000, [this]() {
+          // The scheduler can run the first interval callback before one second.
+          const uint32_t elapsed = millis() - this->diagnostic_start_ms_;
+          if (elapsed < (this->diagnostic_checks_ + 1U) * 1000U)
+            return;
+          this->diagnostic_checks_++;
+          this->poll_measurement_();
+        });
+        return;
+      }
+      if (this->diagnostic_checks_ < 10)
+        return;
     }
     this->handle_poll_failure_();
     return;
@@ -186,6 +207,11 @@ void SCD4XComponent::poll_measurement_() {
     ESP_LOGW(TAG, "Measurement read failed (I2C or CRC)");
     this->handle_poll_failure_();
     return;
+  }
+  if (this->diagnosing_) {
+    this->cancel_interval(DIAGNOSTIC_INTERVAL_ID);
+    this->diagnosing_ = false;
+    ESP_LOGI(TAG, "Data ready after %u ms of diagnostics", (unsigned) (millis() - this->diagnostic_start_ms_));
   }
   if (this->awaiting_restart_sample_) {
     ESP_LOGI(TAG, "First valid sample after restart: %u ms", (unsigned) (millis() - this->restart_ms_));
@@ -208,6 +234,10 @@ void SCD4XComponent::poll_measurement_() {
 }
 
 void SCD4XComponent::handle_poll_failure_() {
+  if (this->diagnosing_) {
+    this->cancel_interval(DIAGNOSTIC_INTERVAL_ID);
+    this->diagnosing_ = false;
+  }
   this->status_set_warning();
   if (this->measurement_mode_ != PERIODIC && this->measurement_mode_ != LOW_POWER_PERIODIC)
     return;

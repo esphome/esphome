@@ -105,6 +105,51 @@ TEST_F(SCD4XTest, RestartsAfterThreeFailedPeriodicPolls) {
   EXPECT_TRUE(this->co2_.has_state());
 }
 
+TEST_F(SCD4XTest, DiagnosticsWaitForReadyWithoutCountingEachCheckAsAPoll) {
+  this->component_.set_ready_diagnostics(true);
+  this->component_.update();
+  this->advance_(1);
+  this->advance_(1001);
+  EXPECT_EQ(this->bus_.last_command(), 0xe4b8);
+  this->bus_.ready_status = 1;
+  this->advance_(1001);
+  EXPECT_TRUE(this->co2_.has_state());
+  EXPECT_EQ(this->bus_.last_command(), 0xec05);
+
+  this->bus_.ready_status = 0x8000;
+  this->component_.update();
+  this->advance_(1);
+  for (int i = 0; i < 10; i++)
+    this->advance_(1001);
+  EXPECT_EQ(this->bus_.last_command(), 0xe4b8);
+  this->component_.update();
+  this->advance_(1);
+  for (int i = 0; i < 10; i++)
+    this->advance_(1001);
+  EXPECT_EQ(this->bus_.last_command(), 0xe4b8);
+  this->component_.update();
+  this->advance_(1);
+  for (int i = 0; i < 10; i++)
+    this->advance_(1001);
+  EXPECT_EQ(this->bus_.last_command(), 0x3f86);
+}
+
+TEST_F(SCD4XTest, DiagnosticsDoNotEndBeforeTenSeconds) {
+  this->component_.set_ready_diagnostics(true);
+  this->component_.update();
+  this->advance_(1);
+  const size_t initial_commands = this->bus_.commands.size();
+  // The scheduler can run the first interval callback before one second.
+  this->advance_(500);
+  EXPECT_EQ(this->bus_.commands.size(), initial_commands);
+  for (int i = 0; i < 9; i++)
+    this->advance_(1000);
+  this->bus_.ready_status = 1;
+  this->advance_(1000);
+  EXPECT_TRUE(this->co2_.has_state());
+  EXPECT_EQ(this->bus_.last_command(), 0xec05);
+}
+
 TEST_F(SCD4XTest, LowPowerRestartWaitsForThirtySecondInterval) {
   this->component_.set_measurement_mode(LOW_POWER_PERIODIC);
   for (int i = 0; i < 3; i++) {

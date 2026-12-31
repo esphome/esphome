@@ -14,6 +14,7 @@ sensor:
     altitude_compensation: 10m
     ambient_pressure_compensation: 961mBar
     temperature_offset: 4.2C
+    ready_diagnostics: true
     update_interval: 15s
   - platform: scd4x
     i2c_id: i2c_bus

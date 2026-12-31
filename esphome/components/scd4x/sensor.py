@@ -21,6 +21,7 @@ from esphome.const import (
 from esphome.types import ConfigType
 
 CONF_AUTOMATIC_SELF_CALIBRATION_TARGET = "automatic_self_calibration_target"
+CONF_READY_DIAGNOSTICS = "ready_diagnostics"
 
 CODEOWNERS = ["@sjtrny", "@martgras"]
 DEPENDENCIES = ["i2c"]
@@ -87,6 +88,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_AMBIENT_PRESSURE_COMPENSATION_SOURCE): cv.use_id(
                 sensor.Sensor
             ),
+            cv.Optional(CONF_READY_DIAGNOSTICS, default=False): cv.boolean,
             cv.Optional(CONF_MEASUREMENT_MODE, default="periodic"): cv.enum(
                 MEASUREMENT_MODE_OPTIONS, lower=True
             ),
@@ -98,6 +100,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 SETTING_MAP = {
+    CONF_READY_DIAGNOSTICS: "set_ready_diagnostics",
     CONF_AUTOMATIC_SELF_CALIBRATION: "set_automatic_self_calibration",
     CONF_AUTOMATIC_SELF_CALIBRATION_TARGET: "set_automatic_self_calibration_target",
     CONF_ALTITUDE_COMPENSATION: "set_altitude_compensation",

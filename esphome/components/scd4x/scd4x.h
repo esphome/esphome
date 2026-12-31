@@ -31,6 +31,7 @@ class SCD4XComponent final : public PollingComponent, public sensirion_common::S
   void set_temperature_offset(float offset) { temperature_offset_ = offset; };
 
   void set_measurement_mode(MeasurementMode mode) { measurement_mode_ = mode; }
+  void set_ready_diagnostics(bool enabled) { this->ready_diagnostics_ = enabled; }
   bool perform_forced_calibration(uint16_t current_co2_concentration);
   bool factory_reset();
 
@@ -39,17 +40,22 @@ class SCD4XComponent final : public PollingComponent, public sensirion_common::S
   bool start_measurement_();
   void handle_poll_failure_();
   void poll_measurement_();
+  static constexpr uint32_t DIAGNOSTIC_INTERVAL_ID = 0;
 
   float temperature_offset_;
   uint16_t altitude_compensation_{0};
   uint16_t ambient_pressure_{0};  // Per datasheet, valid values are 700 to 1200 hPa; 0 is a valid sentinel value
   bool initialized_{false};
   bool recovering_{false};
+  bool ready_diagnostics_{false};
+  bool diagnosing_{false};
   bool has_sample_{false};
   bool awaiting_restart_sample_{false};
   uint32_t last_sample_ms_{0};
   uint32_t restart_ms_{0};
+  uint32_t diagnostic_start_ms_{0};
   uint8_t failed_polls_{0};
+  uint8_t diagnostic_checks_{0};
   bool enable_asc_{false};
   uint16_t asc_target_{0};  // 0: keep the sensor's own target (400 ppm by default)
   MeasurementMode measurement_mode_{PERIODIC};
