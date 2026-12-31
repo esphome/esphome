@@ -34,6 +34,7 @@ static constexpr uint8_t VENTILATION_ARG_MODE = 0x20;
 static constexpr uint8_t VENTILATION_ARG_FAN = 0x21;
 static constexpr uint8_t VENTILATION_MODE_COUNT = 3;
 static constexpr uint32_t PUBLISH_DELAY_MS = 800;
+static constexpr uint32_t POST_MODE_READ_DELAY_MS = 2000;
 
 void DaikinMadoka::dump_config() {
   LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this);
@@ -149,6 +150,7 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
                                        esp_ble_gattc_cb_param_t *param) {
   switch (event) {
     case ESP_GATTC_DISCONNECT_EVT: {
+      this->cancel_timeout(POST_MODE_READ_TIMEOUT_ID);
       this->notify_handle_ = 0;
       this->wwr_handle_ = 0;
 
@@ -291,6 +293,10 @@ void DaikinMadoka::send_next_query_() {
   if (this->write_query_(query)) {
     this->query_queue_.pop();
     this->get_in_flight_ = !is_set;
+    if (cmd == CMD_SET_SETTING_STATUS || cmd == CMD_SET_OPERATION_MODE) {
+      // The first poll can still report the old mode. Read once more after the last write.
+      this->set_timeout(POST_MODE_READ_TIMEOUT_ID, POST_MODE_READ_DELAY_MS, [this]() { this->update(); });
+    }
   }
   this->query_cooldown_ = true;
   this->set_timeout(QUERY_TIMEOUT_ID, get_command_cooldown(cmd), [this]() { this->send_next_query_(); });

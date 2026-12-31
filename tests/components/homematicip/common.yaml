@@ -48,6 +48,9 @@ homematicip:
     - id: homematicip_plug
       number: 5
       model: bosch-smart-plug
+    - id: homematicip_floor_heating
+      number: 6
+      model: hmip-falmot-c8
 
 switch:
   - platform: homematicip
