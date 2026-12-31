@@ -27,11 +27,10 @@ void ZigbeeBinarySensor::setup() {
                          ZB_FALSE);
     this->parent_->force_report();
   });
-  if (this->binary_sensor_->has_state()) {
-    // Published before this setup ran (gpio sets up earlier); the stack reads the attribute from this storage
+  // Published before this setup ran (gpio sets up earlier). No report: the device has not rejoined yet, so the hub
+  // reads this value
+  if (this->binary_sensor_->has_state())
     this->cluster_attributes_->present_value = this->binary_sensor_->state ? ZB_TRUE : ZB_FALSE;
-    this->parent_->force_report();
-  }
 }
 
 void ZigbeeBinarySensor::dump_config() {
