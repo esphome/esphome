@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdio>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -68,6 +69,18 @@ static void record_speed_then_set_3(int x) {
   record_speed(x);
   the_fan->make_call().set_speed(3).perform();
 }
+static void turn_off_from_turn_on() {
+  record_turn_on();
+  the_fan->turn_off().perform();
+}
+// Turns the fan off and on again, the first time only
+static void restart_from_turn_on() {
+  record_turn_on();
+  if (fired.size() > 1)
+    return;
+  the_fan->turn_off().perform();
+  the_fan->turn_on().perform();
+}
 // The on_preset_set automation of tests/components/fan/common.yaml
 static void turn_on_for_preset(StringRef x) {
   record_preset(x);
@@ -79,6 +92,7 @@ class FanTriggerTest : public ::testing::Test {
   void SetUp() override {
     fired.clear();
     the_fan = &this->fan_;
+    this->fan_.add_on_state_callback([this]() { this->run_automations_(); });
   }
 
   // Attach in the order codegen does: on_turn_on, on_turn_off, on_direction_set, on_oscillating_set,
@@ -90,7 +104,7 @@ class FanTriggerTest : public ::testing::Test {
   template<void (*...F)(bool)> void on_oscillating_set_() { this->on_set_<&Fan::oscillating, F...>(); }
   template<void (*...F)(int)> void on_speed_set_() { this->on_set_<&Fan::speed, F...>(); }
   template<void (*...F)(StringRef)> void on_preset_set_() {
-    this->fan_.add_on_state_callback([last = this->last_<const char *>()]() {
+    this->automations_.emplace_back([last = this->last_<const char *>()](bool /*was*/, bool /*now*/) {
       if (internal::change_trigger::changed(*last, the_fan->get_preset_mode().c_str()))
         run<StringRef, F...>(static_cast<StringRef>(the_fan->get_preset_mode()));
     });
@@ -108,18 +122,25 @@ class FanTriggerTest : public ::testing::Test {
   TriggerFan fan_;
 
  private:
-  // As the generated code: each automation keeps its last value, starting at zero, and its actions get
-  // a copy of the value
+  // As the generated callback: on_turn_on and on_turn_off share one previous state, stored before any automation
+  // runs; each on_*_set automation keeps its own last value. All start at zero, and actions get a copy of the value.
+  void run_automations_() {
+    const bool was = this->last_state_;
+    const bool now = the_fan->state;
+    this->last_state_ = now;
+    for (const auto &automation : this->automations_)
+      automation(was, now);
+  }
   template<bool ON, void (*...F)()> void on_edge_() {
-    this->fan_.add_on_state_callback([last = this->last_<bool>()]() {
-      if (ON ? internal::change_trigger::entered(*last, the_fan->state)
-             : internal::change_trigger::left(*last, the_fan->state))
+    // A publish from an earlier automation already ran this edge in its own call
+    this->automations_.emplace_back([this](bool was, bool now) {
+      if (this->last_state_ == now && (ON ? now && !was : !now && was))
         (F(), ...);
     });
   }
   template<auto Member, auto... F> void on_set_() {
     using T = std::remove_reference_t<decltype(the_fan->*Member)>;
-    this->fan_.add_on_state_callback([last = this->last_<T>()]() {
+    this->automations_.emplace_back([last = this->last_<T>()](bool /*was*/, bool /*now*/) {
       if (internal::change_trigger::changed(*last, the_fan->*Member))
         run<T, F...>(static_cast<T>(the_fan->*Member));
     });
@@ -128,7 +149,9 @@ class FanTriggerTest : public ::testing::Test {
   template<typename T, auto... F> static void run(const T &x) { (F(x), ...); }
   template<typename T> T *last_() { return static_cast<T *>(this->lasts_.emplace_back(std::make_shared<T>()).get()); }
 
+  std::vector<std::function<void(bool was, bool now)>> automations_;
   std::vector<std::shared_ptr<void>> lasts_;
+  bool last_state_{false};
 };
 
 using Events = std::vector<std::string>;
@@ -227,6 +250,27 @@ TEST_F(FanTriggerTest, SeveralAutomationsOnOneKeyEachFireOnce) {
   EXPECT_EQ(fired, (Events{"turn_on", "turn_on again", "speed 2", "speed again 2", "speed 1", "speed again 1"}));
 }
 
+// An action that turns the fan off runs on_turn_off once, and the outer, now stale, turn on runs no more automations
+TEST_F(FanTriggerTest, TurnOffFromTurnOnRunsTurnOffOnce) {
+  this->on_turn_on_<turn_off_from_turn_on>();
+  this->on_turn_on_<record_turn_on_again>();
+  this->on_turn_off_<record_turn_off>();
+  this->fan_.turn_on().perform();
+  this->fan_.publish_state();
+  EXPECT_EQ(fired, (Events{"turn_on", "turn_off"}));
+  EXPECT_FALSE(this->fan_.state);
+}
+
+// Off and on again inside an action is a second turn on, which every on_turn_on sees, as the first one does
+TEST_F(FanTriggerTest, TurnOffAndOnFromTurnOnRunsEachTurnOnAutomationTwice) {
+  this->on_turn_on_<restart_from_turn_on>();
+  this->on_turn_on_<record_turn_on_again>();
+  this->fan_.turn_on().perform();
+  this->fan_.publish_state();
+  EXPECT_EQ(fired, (Events{"turn_on", "turn_on", "turn_on again", "turn_on again"}));
+  EXPECT_TRUE(this->fan_.state);
+}
+
 TEST_F(FanTriggerTest, ActionChangingTheSameFieldReportsOnlyTheFinalValue) {
   this->on_turn_on_<turn_on_at_speed_3>();
   this->on_speed_set_<record_speed>();
@@ -242,6 +286,7 @@ TEST_F(FanTriggerTest, ActionChangingAnotherFieldKeepsTheOuterChange) {
   EXPECT_EQ(fired, (Events{"turn_on", "oscillating 1", "speed 2"}));
 }
 
+// The second on_turn_on runs in the outer call, after the nested publish's on_speed_set
 TEST_F(FanTriggerTest, ActionInFirstOfSeveralAutomationsStillFiresTheOthers) {
   this->on_turn_on_<turn_on_at_speed_3>();
   this->on_turn_on_<record_turn_on_again>();
@@ -249,7 +294,7 @@ TEST_F(FanTriggerTest, ActionInFirstOfSeveralAutomationsStillFiresTheOthers) {
   this->on_speed_set_<record_speed_again>();
   this->fan_.turn_on().set_speed(1).perform();
   this->fan_.publish_state();
-  EXPECT_EQ(fired, (Events{"turn_on", "turn_on again", "speed 3", "speed again 3"}));
+  EXPECT_EQ(fired, (Events{"turn_on", "speed 3", "speed again 3", "turn_on again"}));
 }
 
 // x is the value the trigger fired with, also after an earlier action changed the fan

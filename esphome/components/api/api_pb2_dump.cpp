@@ -2582,7 +2582,7 @@ const char *VoiceAssistantWakeWord::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("VoiceAssistantWakeWord"));
   dump_field(out, ESPHOME_PSTR("id"), this->id);
   dump_field(out, ESPHOME_PSTR("wake_word"), this->wake_word);
-  for (const auto &it : this->trained_languages) {
+  for (const auto &it : *this->trained_languages) {
     if (out.full())
       break;
     dump_field(out, ESPHOME_PSTR("trained_languages"), it, 4);
@@ -2958,6 +2958,9 @@ const char *UpdateCheckRequest::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
   dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  dump_field(out, ESPHOME_PSTR("max_version"), this->max_version);
+#endif
   return out.c_str();
 }
 const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {

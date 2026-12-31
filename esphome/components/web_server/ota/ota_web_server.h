@@ -25,7 +25,9 @@ class WebServerOTAComponent final : public AsyncWebHandler, public ota::OTACompo
 
  protected:
   void report_ota_progress_(AsyncWebServerRequest *request);
-  void schedule_ota_reboot_();
+  /// Restart once the answer's connection closed, or after a time limit.
+  void schedule_ota_reboot_(AsyncWebServerRequest *request);
+  void reboot_after_close_();
   void ota_init_(const char *filename);
   /// Abort and drop the backend, releasing the lock.
   void abort_session_();
