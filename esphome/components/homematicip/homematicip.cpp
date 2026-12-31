@@ -79,6 +79,8 @@ static constexpr uint32_t MAX_AIRTIME_MS = 35700;
 static constexpr uint32_t RESERVED_FOR_REPLIES_MS = 15000;
 // Some messages need an answer as well, also after too many commands
 static constexpr uint32_t RESERVED_FOR_ANSWERS_MS = 2700;
+// So that a shutter can still be stopped when the commands have used up their share
+static constexpr uint32_t RESERVED_FOR_STOPS_MS = 900;
 // Many devices, or recorded frames, can cause any number of replies and status requests
 static constexpr uint32_t RESERVED_FOR_COMMANDS_MS = 3000;
 static constexpr uint32_t AIRTIME_SLOT_MS = 5 * 60 * 1000;
@@ -421,6 +423,7 @@ void HomematicIP::update_airtime_() {
   while (now - this->airtime_slot_started_ >= AIRTIME_SLOT_MS) {
     this->airtime_slot_started_ += AIRTIME_SLOT_MS;
     this->reply_airtime_.start_slot();
+    this->answer_airtime_.start_slot();
     this->request_airtime_.start_slot();
   }
 }
@@ -429,14 +432,16 @@ bool HomematicIP::can_reply_() {
   this->update_airtime_();
   const uint32_t replies = this->reply_airtime_.used();
   return replies < RESERVED_FOR_REPLIES_MS ||
-         replies + this->request_airtime_.used() < MAX_AIRTIME_MS - RESERVED_FOR_ANSWERS_MS - RESERVED_FOR_COMMANDS_MS;
+         replies + this->answer_airtime_.used() + this->request_airtime_.used() <
+             MAX_AIRTIME_MS - RESERVED_FOR_ANSWERS_MS - RESERVED_FOR_STOPS_MS - RESERVED_FOR_COMMANDS_MS;
 }
 
 bool HomematicIP::can_request_(uint32_t reserved_ms) {
   this->update_airtime_();
-  const uint32_t requests = this->request_airtime_.used();
+  const uint32_t requests =
+      this->request_airtime_.used() + std::max(this->answer_airtime_.used(), RESERVED_FOR_ANSWERS_MS);
   return requests < MAX_AIRTIME_MS - RESERVED_FOR_REPLIES_MS - reserved_ms &&
-         requests + this->reply_airtime_.used() < MAX_AIRTIME_MS;
+         requests + this->reply_airtime_.used() < MAX_AIRTIME_MS - reserved_ms;
 }
 
 bool HomematicIP::send_(const Frame &frame, Airtime &airtime) {
@@ -647,20 +652,27 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   // Devices also send other messages of this type by themselves
   const bool has_values = task == Task::TASK_READ && type == TYPE_CONFIGURATION &&
                           message.size() >= CONFIGURATION_HEADER_SIZE && message[3] == CONFIGURATION_VALUES;
-  const bool is_answer =
-      expects_answer(task) && message[1] == device.sequence_ &&
+  const bool is_reply =
+      message[1] == device.sequence_ &&
       (type == TYPE_ANSWER || has_values || (type == TYPE_STATUS && (message[2] & Status::STATUS_IS_REPLY) != 0));
+  const bool is_answer = expects_answer(task) && is_reply;
+  const bool is_late = is_reply && !is_answer && device.is_interrupted_;
   bool is_ignored = false;
   if (type == TYPE_STATUS) {
-    // Not to a command that still waits
-    is_ignored = device.publish_(message, is_answer && !device.is_requested_(Task::TASK_COMMAND));
+    // Not to a command that still waits, but one that was interrupted may be confirmed late
+    is_ignored = device.publish_(message, is_late || (is_answer && !device.is_requested_(Task::TASK_COMMAND)));
+  } else if (is_late && message[2] < ANSWER_ERROR) {
+    device.requested_ &= ~static_cast<uint8_t>(Task::TASK_COMMAND);  // Or a timer would run twice
+    device.request_(Task::TASK_STATUS);
+    device.retry_.reset();  // Asks now, as a short timer may soon be over
+    device.finish_level_();
   } else if (is_answer && task == Task::TASK_COMMAND) {
     device.request_(Task::TASK_STATUS);  // This answer does not show what the command did
   } else if (is_answer && task == Task::TASK_STATUS && message[2] < ANSWER_ERROR &&
              !device.is_requested_(Task::TASK_COMMAND)) {
     device.command_.clear();  // The values follow in messages of their own
   }
-  if (is_ignored) {
+  if (is_ignored && is_answer) {
     device.retry_.mark(now);  // Meanwhile, the others get their turn
     this->exchange_.step = Step::STEP_ANSWER;
     this->exchange_.task = Task::TASK_COMMAND;  // Also if only the status after it showed this
@@ -728,6 +740,8 @@ Device &HomematicIP::release_exchange_(bool repeat) {
 
 void HomematicIP::finish_exchange_(bool accepted) {
   Device &device = this->release_exchange_(false);
+  if (this->exchange_.task != Task::TASK_COMMAND)
+    this->exchange_.is_stop = false;  // It is still to come
   const bool is_setting = this->exchange_.task == Task::TASK_SETTING;
 #ifdef USE_HOMEMATICIP_SETTINGS
   if (is_setting)
@@ -819,19 +833,26 @@ void HomematicIP::report_failure_(Device &device, const LogString *failure) {
 }
 
 bool HomematicIP::start_exchange_(uint32_t now) {
+  // A stop goes first, but not twice in a row, as an automation may send them all the time
+  const bool only_stops = !std::exchange(this->exchange_.is_stop, false) && this->has_stop_(now);
   for (size_t i = 0; i < this->devices_.size(); i++) {
     // They take turns, so that one that does not reply cannot hold up the others for long
-    Device *device = this->devices_[this->next_device_];
-    if (++this->next_device_ == this->devices_.size())
-      this->next_device_ = 0;
+    const size_t turn = (this->next_device_ + i) % this->devices_.size();
+    Device *device = this->devices_[turn];
+    const bool is_stop = device->has_stop_(now);
+    if (only_stops && !is_stop)
+      continue;
+    if (device->command_.empty() && !device->has_level_())
+      device->requested_ &= ~static_cast<uint8_t>(Task::TASK_COMMAND);  // It was confirmed late
     const Task task = device->next_task_();
     if (task == Task::TASK_NONE || (expects_answer(task) && !device->retry_.ready(now)))
       continue;
     // Also until a status shows whether it was carried out. Otherwise it could be repeated much later.
     const bool is_command = !device->command_.empty() || device->is_requested_(Task::TASK_COMMAND);
-    const uint32_t reserved_ms =
-        is_answer_task(task) ? 0 : RESERVED_FOR_ANSWERS_MS + (is_command ? 0 : RESERVED_FOR_COMMANDS_MS);
-    if (!this->can_request_(reserved_ms) || !this->has_counter_()) {
+    const uint32_t reserved_ms = (is_stop ? 0 : RESERVED_FOR_STOPS_MS) + (is_command ? 0 : RESERVED_FOR_COMMANDS_MS);
+    const bool has_airtime = this->can_request_(reserved_ms) ||
+                             (is_answer_task(task) && this->answer_airtime_.used() < RESERVED_FOR_ANSWERS_MS);
+    if (!has_airtime || !this->has_counter_()) {
       // The rest would come too late
       device->requested_ &= static_cast<uint8_t>(Task::TASK_SETTING) | static_cast<uint8_t>(Task::TASK_LINK);
       device->request_(Task::TASK_STATUS);
@@ -844,10 +865,16 @@ bool HomematicIP::start_exchange_(uint32_t now) {
       }
       continue;
     }
+    if (!only_stops || turn == this->next_device_)  // A stop does not take the turn of another device
+      this->next_device_ = (turn + 1) % this->devices_.size();
     const uint8_t others = std::exchange(device->requested_, 0) & ~static_cast<uint8_t>(task);
     // Making the frame can request the task again
-    this->exchange_ = {
-        .device = device, .frame = this->make_task_(*device, task), .at = now, .task = task, .others = others};
+    this->exchange_ = {.device = device,
+                       .frame = this->make_task_(*device, task),
+                       .at = now,
+                       .task = task,
+                       .others = others,
+                       .is_stop = is_stop};
     return true;
   }
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
@@ -862,17 +889,42 @@ bool HomematicIP::start_exchange_(uint32_t now) {
   return false;
 }
 
+bool HomematicIP::has_stop_(uint32_t now) const {
+  return std::ranges::any_of(this->devices_, [now](const Device *device) { return device->has_stop_(now); });
+}
+
+// Makes way for a stop, but not before the reply to a frame that was just sent, as the two would collide. Stops do not
+// interrupt each other, or it takes longer until all of them arrive.
+void HomematicIP::interrupt_exchange_(uint32_t now) {
+  const Exchange &exchange = this->exchange_;
+  if (exchange.is_stop || is_answer_task(exchange.task) ||
+      (exchange.step == Step::STEP_ACKNOWLEDGEMENT && !reached(now, exchange.at)) || !this->has_stop_(now))
+    return;
+  Device &device = *exchange.device;
+  if (expects_answer(exchange.task) && !device.is_requested_(Task::TASK_COMMAND)) {  // Else a newer one replaces it
+    // The answer may still come, and a command must not run twice
+    device.is_interrupted_ = true;
+    device.retry_.mark(now);
+  }
+  this->release_exchange_(true).restart_setting_();
+}
+
 void HomematicIP::continue_exchange_(uint32_t now) {
   Exchange &exchange = this->exchange_;
-  if (now - this->last_received_ < QUIET_MS || (exchange.device == nullptr && !this->start_exchange_(now)) ||
-      !reached(now, exchange.at))
+  if (now - this->last_received_ < QUIET_MS)
+    return;
+  if (exchange.device != nullptr)
+    this->interrupt_exchange_(now);
+  if ((exchange.device == nullptr && !this->start_exchange_(now)) || !reached(now, exchange.at))
     return;
   if (exchange.step == Step::STEP_SEND) {
-    // If the channel is busy, this counts as a lost frame, but leaves it more time
-    const bool is_sent = this->send_(exchange.frame, this->request_airtime_);
+    // If the channel is busy, this counts as a lost frame, but leaves it more time. A stop tries it once more soon.
+    const bool is_sent =
+        this->send_(exchange.frame, is_answer_task(exchange.task) ? this->answer_airtime_ : this->request_airtime_);
+    const bool is_soon = is_sent || (exchange.is_stop && exchange.sends == 0);
     exchange.sends++;
     exchange.step = is_sent ? Step::STEP_ACKNOWLEDGEMENT : Step::STEP_BUSY;
-    exchange.at = millis() + (is_sent ? ACKNOWLEDGEMENT_TIMEOUT_MS : BUSY_TIMEOUT_MS);
+    exchange.at = millis() + (is_soon ? ACKNOWLEDGEMENT_TIMEOUT_MS : BUSY_TIMEOUT_MS);
   } else if (exchange.step != Step::STEP_ANSWER && exchange.sends < MAX_SENDS) {
     // The same frame again, which the device recognizes if only its reply was lost
     exchange.step = Step::STEP_SEND;

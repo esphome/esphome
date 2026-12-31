@@ -905,15 +905,39 @@ TEST_F(HomematicIPTest, KeepsToTheDutyCycleInAnyHour) {
   EXPECT_EQ(this->relay_->state, on);
 }
 
+TEST_F(HomematicIPTest, AnswersCountForTheDutyCycle) {
+  this->pair_();
+  delay(70 * 60 * 1000);
+  this->run_(1);
+  this->radio_.sent.clear();
+  for (int i = 0; i < 800; i++) {
+    this->switch_.report(this->switch_.status(), 0x85);
+    this->run_(300);
+  }
+  this->replay_(to_packet(this->switch_.last), 2000, 60);
+  uint32_t sent_us = 0;
+  for (const Bytes &packet : this->radio_.sent)
+    sent_us += airtime_us(packet.size());
+  EXPECT_LE(sent_us, 36000000u);
+  // But only for an hour
+  delay(70 * 60 * 1000);
+  this->control_(true);
+  EXPECT_TRUE(this->switch_.relay);
+  this->switch_.answers.clear();
+  this->switch_.report(this->switch_.status(), 0x85);
+  this->run_(500);
+  EXPECT_EQ(this->switch_.answers.size(), 1u);
+}
+
 TEST_F(HomematicIPTest, RepliesLeaveAirtimeForCommands) {
   this->pair_();
   for (int hour = 0; hour < 2; hour++) {
     const Bytes recorded = this->switch_.switch_by_hand(false);
     this->run_(1000);
     this->radio_.sent.clear();
-    this->replay_(recorded, 5000, 60);  // Each is acknowledged again, until 30 s are used up
+    this->replay_(recorded, 5000, 60);  // Each is acknowledged again, until 29 s are used up
     EXPECT_GT(this->radio_.sent.size(), 1500u);
-    EXPECT_LT(this->radio_.sent.size(), 2000u);
+    EXPECT_LT(this->radio_.sent.size(), 1750u);
     this->control_(true, 500);
     EXPECT_TRUE(this->relay_->state);
     delay(65 * 60 * 1000);

@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "esphome/components/homematicip/cover/homematicip_cover.h"
+#include "esphome/components/homematicip/switch/homematicip_switch.h"
 
 namespace esphome::homematicip::testing {
 
@@ -131,7 +132,25 @@ class CoverTest : public AccessPointTest {
   }
   void stop_() { this->cover_->make_call().set_command_stop().perform(); }
   void move_(float position) { this->cover_->make_call().set_position(position).perform(); }
-
+  // As if it was opened by hand long ago
+  void open_(FakeShutter &shutter) {
+    this->run_(20000);
+    delay(10 * 60 * 1000);
+    this->run_(1000);
+    shutter.level = shutter.target = 200;
+    shutter.received.clear();
+  }
+  // Returns the time until the shutter gets it
+  uint32_t stop_and_wait_() {
+    this->shutter_.received.clear();
+    this->stop_();
+    uint32_t time = 0;
+    while (time < 20000 && (this->shutter_.received.empty() || this->shutter_.received.back() != Bytes{3, 4})) {
+      this->run_(1);
+      time++;
+    }
+    return time;
+  }
   FakeShutter shutter_{this->radio_};
   std::unique_ptr<Device> device_;
   std::unique_ptr<HomematicIPCover> cover_;
@@ -182,6 +201,106 @@ TEST_F(CoverTest, NothingFollowsAStop) {
     ASSERT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE) << pause;
     delay(60 * 60 * 1000);
   }
+}
+
+// Not with the reply to the move, and not for long with the first report 0.8 s later
+TEST_F(CoverTest, AStopDoesNotCollide) {
+  this->pair_(this->shutter_);
+  std::vector<uint32_t> times;
+  int late = 0;
+  for (uint32_t pause = 0; pause < 1000; pause += 5) {
+    this->open_(this->shutter_);
+    this->shutter_.repeated = 0;
+    this->move_(0);
+    this->run_(pause);
+    const uint32_t time = this->stop_and_wait_();
+    late += pause < 750 && (time >= 220 || this->shutter_.repeated != 0);
+    times.push_back(time);
+    this->run_(3000);
+    EXPECT_EQ(this->shutter_.direction, 0) << pause;
+  }
+  EXPECT_LE(late, 2);  // Of 150, as the computer can be busy for a moment
+  std::ranges::sort(times);
+  EXPECT_LT(times[times.size() * 95 / 100], 400u);
+}
+
+TEST_F(CoverTest, ALostMoveIsNotSentAgainAfterAStop) {
+  this->pair_(this->shutter_);
+  for (uint32_t pause = 1; pause < 150; pause += 10) {
+    this->open_(this->shutter_);
+    this->radio_.lose_from_access_point = 1;
+    this->move_(0);
+    this->run_(pause);
+    EXPECT_LT(this->stop_and_wait_(), 220u) << pause;
+    this->run_(5000);
+    EXPECT_EQ(this->shutter_.received, std::vector<Bytes>({{3, 4}})) << pause;
+  }
+}
+
+// A report of another shutter blocks it only for a moment, but the radio waits up to 2 s if it always finds a signal
+TEST_F(CoverTest, AStopTriesABusyChannelAgain) {
+  this->pair_(this->shutter_);
+  for (const uint32_t busy : {50, 2500}) {
+    this->open_(this->shutter_);
+    this->move_(0);
+    this->run_(3000);
+    this->radio_.jammed = true;
+    this->stop_();
+    this->run_(busy);
+    this->radio_.jammed = false;
+    this->run_(busy == 50 ? 300 : 3000);
+    EXPECT_EQ(this->shutter_.direction, 0) << busy;
+  }
+}
+
+// By an automation that got stuck
+TEST_F(CoverTest, MovesRepliesAndAnswersLeaveAirtimeForAStop) {
+  this->pair_(this->shutter_);
+  this->shutter_.report(this->shutter_.status());
+  const Bytes recorded = to_packet(this->shutter_.last);
+  for (int i = 0; i < 5000; i++) {  // Someone sends it again and again
+    this->radio_.waiting.emplace_back(0, recorded);
+    this->run_(60);
+  }
+  for (int i = 0; i < 1000; i++) {
+    this->move_(i % 2 / 2.0f);
+    this->run_(300);
+  }
+  for (int i = 0; i < 200; i++) {
+    this->shutter_.report(this->shutter_.status(), 0x85);
+    this->run_(500);
+  }
+  this->shutter_.received.clear();
+  this->move_(0);
+  this->run_(1000);
+  EXPECT_TRUE(this->shutter_.received.empty());
+  // Also with an answer that has to be sent before it
+  for (int i = 0; i < 5; i++) {
+    this->shutter_.report(this->shutter_.status(), 0x85);
+    this->run_(40);
+    // It gives up at some point, as no airtime is left to acknowledge its reports
+    this->shutter_.send_again = this->shutter_.report_at = 0;
+    EXPECT_LT(this->stop_and_wait_(), 10000u) << i;
+    this->run_(500);
+  }
+}
+
+TEST_F(CoverTest, StopsLeaveAirtimeForAnswers) {
+  this->pair_(this->shutter_);
+  for (int i = 0; i < 1000; i++) {
+    this->stop_();
+    this->run_(300);
+  }
+  this->shutter_.received.clear();
+  this->stop_();
+  this->run_(1000);
+  EXPECT_TRUE(this->shutter_.received.empty());
+  this->shutter_.answers.clear();
+  for (int i = 0; i < 60; i++) {
+    this->shutter_.report(this->shutter_.status(), 0x85);
+    this->run_(500);
+  }
+  EXPECT_EQ(this->shutter_.answers.size(), 60u);
 }
 
 TEST_F(CoverTest, TheLastPositionOfASliderCounts) {
@@ -895,6 +1014,231 @@ TEST_F(TwoCoversTest, OneThatIgnoresAPositionDoesNotHoldUpTheStopOfTheOther) {
   this->stop_();
   this->run_(1000);
   EXPECT_EQ(this->shutter_.direction, 0);
+}
+
+// Whether that one is gone or only acknowledges what it gets
+TEST_F(TwoCoversTest, AStopDoesNotWaitForTheOtherShutter) {
+  this->pair_both_();
+  for (uint32_t pause = 0; pause < 3000; pause += 90) {
+    for (const bool is_gone : {false, true}) {
+      this->shutter_2_.paired = true;
+      this->shutter_2_.only_acknowledges = false;
+      this->open_(this->shutter_);
+      this->move_(0);
+      this->run_(3000);
+      this->shutter_2_.paired = !is_gone;
+      this->shutter_2_.only_acknowledges = !is_gone;
+      this->cover_2_->make_call().set_position(0).perform();
+      this->run_(pause);
+      EXPECT_LT(this->stop_and_wait_(), 350u) << pause << (is_gone ? " ms, gone" : " ms, acknowledges");
+    }
+  }
+}
+
+// Without it, a lamp or a thermostat would carry out nothing for some seconds
+TEST_F(TwoCoversTest, AStopDoesNotInterruptAnAnswer) {
+  this->pair_both_();
+  this->shutter_2_.answers.clear();
+  const uint8_t number = this->shutter_2_.sequence;
+  this->shutter_2_.report(this->shutter_2_.status(), 0x85);
+  this->run_until_([this] { return this->shutter_2_.send_again == 0; });
+  this->radio_.lose_from_access_point = 1;
+  this->run_until_([this] { return this->radio_.lose_from_access_point == 0; });
+  EXPECT_LT(this->stop_and_wait_(), 1000u);
+  EXPECT_EQ(this->shutter_2_.answers, std::vector<uint8_t>{number});
+}
+
+// The late answer to the first one does not show whether the other shutter got the second one
+TEST_F(TwoCoversTest, ANewCommandAfterAnInterruptedOneIsSent) {
+  this->pair_both_();
+  int missing = 0;
+  for (uint32_t pause = 0; pause < 400; pause += 10) {
+    this->open_(this->shutter_);
+    this->open_(this->shutter_2_);
+    this->move_(0);
+    this->run_(3000);
+    this->radio_.lose_from_device = 1;
+    this->cover_2_->make_call().set_position(0.5f).perform();
+    this->run_(100);
+    this->stop_();
+    this->run_(pause);
+    this->cover_2_->make_call().set_position(0.4f).perform();
+    this->run_(20000);
+    missing += std::abs(this->shutter_2_.level - 80) > 0.1f;
+  }
+  EXPECT_LE(missing, 1);  // Of 40. Very rarely, all its attempts collide with the reports.
+}
+
+// Its first try is lost, and it still arrives before the one of the other shutter
+TEST_F(TwoCoversTest, AStopIsNotInterruptedByAnother) {
+  this->pair_both_();
+  this->move_(0);
+  this->cover_2_->make_call().set_position(0).perform();
+  this->run_(3000);
+  this->shutter_2_.received.clear();
+  this->radio_.lose_from_access_point = 1;
+  this->cover_2_->make_call().set_command_stop().perform();
+  this->run_(5);
+  EXPECT_LT(this->stop_and_wait_(), 700u);
+  EXPECT_EQ(this->shutter_2_.received, std::vector<Bytes>({{3, 4}}));
+}
+
+// The other one is given up for now, and gets its next try later
+TEST_F(TwoCoversTest, AStopDoesNotWaitForeverForAnother) {
+  this->pair_both_();
+  this->move_(0);
+  this->run_(3000);
+  this->shutter_2_.paired = false;
+  this->cover_2_->make_call().set_command_stop().perform();
+  this->run_(5);
+  EXPECT_LT(this->stop_and_wait_(), 1300u);
+}
+
+// By an automation that got stuck, also if the shutter is gone
+TEST_F(TwoCoversTest, StopsAllTheTimeDoNotHoldUpTheOtherShutter) {
+  this->pair_both_();
+  for (const bool is_gone : {false, true}) {
+    this->open_(this->shutter_2_);
+    this->shutter_.paired = !is_gone;
+    this->cover_2_->make_call().set_position(0).perform();
+    for (int i = 0; i < 2000; i++) {
+      this->stop_();
+      this->run_(1);
+    }
+    EXPECT_EQ(this->shutter_2_.received.size(), 1u) << is_gone;
+  }
+}
+
+TEST_F(TwoCoversTest, OneThatIgnoresAStopDoesNotHoldUpTheOther) {
+  this->pair_both_();
+  this->move_(0);
+  this->run_(3000);
+  this->shutter_.ignored = 1;
+  this->stop_();
+  this->run_(300);
+  this->cover_2_->make_call().set_position(0).perform();
+  this->run_(300);
+  EXPECT_EQ(this->shutter_2_.commands, 1);
+  EXPECT_NE(this->shutter_.direction, 0);
+}
+
+// The hub asks for the counter first
+TEST_F(TwoCoversTest, AStopGoesFirstAlsoToAShutterThatWasGone) {
+  this->pair_both_();
+  this->radio_.loss = 1;
+  this->move_(0);
+  this->run_(10000);
+  this->radio_.loss = 0;
+  this->shutter_2_.paired = false;
+  this->run_(100);
+  this->cover_2_->make_call().set_position(0).perform();
+  EXPECT_LT(this->stop_and_wait_(), 220u);
+}
+
+class CoverAndLampTest : public CoverTest {
+ protected:
+  void create() override {
+    CoverTest::create();
+    this->lamp_.label_key = LABEL_KEY_2;
+    this->lamp_.sgtin = SGTIN_2;
+    this->lamp_device_ = std::make_unique<Device>(DEVICE_2, BOSCH_LIGHT_CONTROL, 3);
+    this->hub_->register_device(this->lamp_device_.get());
+    this->relay_ = std::make_unique<HomematicIPSwitch>(this->lamp_device_.get());
+    this->add_entity_<1>(this->lamp_device_.get(), this->relay_.get());
+  }
+  void pair_both_() {
+    this->pair_(this->shutter_);
+    this->radio_.devices.push_back(&this->lamp_);
+    this->hub_->pair(255, QR_CODE_2);
+    this->lamp_.next_request = millis() + 1;
+    this->run_(15000);
+    ASSERT_TRUE(this->lamp_.paired);
+  }
+
+  FakeSwitch lamp_{this->radio_};
+  std::unique_ptr<Device> lamp_device_;
+  std::unique_ptr<Device> third_device_;
+  std::unique_ptr<HomematicIPSwitch> relay_;
+};
+
+// Its answer is lost, and the shutter gets a stop before the hub can send the command again
+TEST_F(CoverAndLampTest, AnInterruptedCommandDoesNotRunTwice) {
+  this->pair_both_();
+  int more = 0;
+  for (const bool only_confirms : {false, true}) {
+    this->lamp_.only_confirms = only_confirms;
+    for (const bool is_gone : {false, true}) {
+      for (uint32_t pause = 0; pause < 400; pause += 10) {
+        this->shutter_.paired = true;
+        this->open_(this->shutter_);
+        this->shutter_.paired = !is_gone;
+        this->lamp_.commands = 0;
+        this->radio_.lose_from_device = 1;
+        this->lamp_device_->turn_on_for(is_gone ? 3000 : 1500);
+        this->run_(pause);
+        this->stop_();
+        this->run_(15000);
+        EXPECT_GE(this->lamp_.commands, 1) << pause;
+        EXPECT_FALSE(this->lamp_.relay) << pause;
+        EXPECT_FALSE(this->relay_->state) << pause;
+        more += this->lamp_.commands - 1;
+      }
+    }
+  }
+  EXPECT_LE(more, 14);  // Of 160, as its answer can collide again and again
+}
+
+TEST_F(CoverAndLampTest, AnInterruptedCommandIsSentAgainIfItWasLostOrIgnored) {
+  this->pair_both_();
+  for (const bool is_ignored : {false, true}) {
+    this->relay_->turn_off();
+    this->run_(5000);
+    this->lamp_.commands = 0;
+    this->lamp_.ignored = is_ignored;
+    this->radio_.lose_from_device = is_ignored;
+    this->radio_.lose_from_access_point = !is_ignored;
+    this->relay_->turn_on();
+    this->run_(100);
+    EXPECT_LT(this->stop_and_wait_(), 220u);
+    this->run_(5000);
+    EXPECT_TRUE(this->lamp_.relay) << is_ignored;
+    EXPECT_TRUE(this->relay_->state) << is_ignored;
+    EXPECT_EQ(this->lamp_.commands, 1 + is_ignored);
+  }
+}
+
+// No answer to the command can come yet, so it does not have to wait for one
+TEST_F(CoverAndLampTest, ACommandDoesNotWaitLongIfOnlyTheQuestionBeforeItWasInterrupted) {
+  this->pair_both_();
+  this->radio_.loss = 1;
+  this->relay_->turn_off();
+  this->run_(10000);
+  this->radio_.loss = 0;
+  this->radio_.lose_from_access_point = 1;
+  this->relay_->turn_on();  // The hub asks for the counter first
+  this->run_(100);
+  this->stop_();
+  this->run_(1500);
+  EXPECT_TRUE(this->lamp_.relay);
+}
+
+// By an automation that got stuck
+TEST_F(CoverAndLampTest, StopsDoNotTakeTheTurnOfAThirdDevice) {
+  static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 77;
+  this->pair_both_();
+  this->third_device_ = std::make_unique<Device>(DEVICE_3, BOSCH_LIGHT_CONTROL, 4);
+  this->hub_->register_device(this->third_device_.get());
+  this->radio_.sent.clear();
+  this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+  for (uint8_t i = 0; i < 100; i++) {
+    this->stop_();
+    this->lamp_device_->send_command({COMMAND_SET_LEVEL, 4, static_cast<uint8_t>(i % 2 * LEVEL_ON)});
+    this->run_(30);
+  }
+  EXPECT_TRUE(std::ranges::any_of(this->radio_.sent, [](const Bytes &packet) {
+    Frame frame;
+    return frame.decode(packet) && !frame.is_acknowledgement() && frame.destination() == DEVICE_3;
+  }));
 }
 
 class CoverLossTest : public CoverTest, public ::testing::WithParamInterface<unsigned> {};
