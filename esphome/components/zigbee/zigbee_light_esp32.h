@@ -54,6 +54,12 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   void report_internal(bool has_lock) override;
   /// True shortly after a timed off or a fade was stopped; the light's state is then written again over the value.
   bool held_();
+  template<typename T> bool read_attr_(uint16_t cluster_id, uint16_t attr_id, T &value) const {
+    return ZigbeeComponent::read_attr(this->endpoint_id_, cluster_id, attr_id, value);
+  }
+  template<typename T> void write_attr_(uint16_t cluster_id, uint16_t attr_id, T value) const {
+    ZigbeeComponent::write_attr(this->endpoint_id_, cluster_id, attr_id, value);
+  }
   void start_hold_(bool after_timer);
   bool holding_(uint32_t now) const {
     return this->hold_active_ &&

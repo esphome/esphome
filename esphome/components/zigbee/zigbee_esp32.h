@@ -66,6 +66,11 @@ class ZigbeeComponent final : public Component {
         ezb_zcl_get_attr_desc(endpoint_id, cluster_id, EZB_ZCL_CLUSTER_SERVER, attr_id, EZB_ZCL_STD_MANUF_CODE);
     return desc != nullptr && ezb_zcl_attr_desc_get_value(desc, &value) == EZB_ERR_NONE;
   }
+  /// Set a server attribute's value without the access check. Needs the Zigbee lock.
+  template<typename T> static void write_attr(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, T value) {
+    ezb_zcl_set_attr_value(endpoint_id, cluster_id, EZB_ZCL_CLUSTER_SERVER, attr_id, EZB_ZCL_STD_MANUF_CODE, &value,
+                           false);
+  }
   bool register_device();
 #ifdef ZIGBEE_MAX_REPORTS
   void add_report_entity(ZigbeeEntityBase *e) { this->report_list_.push_back(e); }
