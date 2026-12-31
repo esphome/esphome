@@ -314,12 +314,10 @@ void MipiRgb::draw_pixels_internal(int x, int y, int w, int h, const uint8_t *pt
 }
 
 void MipiRgb::common_setup_() {
-#ifdef RP2350_PSRAM_CS
-  this->staging_ = static_cast<uint8_t *>(pmalloc(sizeof(Scanout::scan_buffer)));
-#else
+#ifndef RP2350_PSRAM_CS
   this->mark_failed(LOG_STR("RP2350 board lacks PSRAM support"));
-  return;
-#endif
+#else
+  this->staging_ = static_cast<uint8_t *>(pmalloc(sizeof(Scanout::scan_buffer)));
   if (this->staging_ == nullptr) {
     this->mark_failed(LOG_STR("Cannot allocate 225 KiB PSRAM for indexed display"));
     return;
@@ -392,6 +390,7 @@ void MipiRgb::common_setup_() {
     this->on_shutdown();
     this->mark_failed(LOG_STR("No RGB frame sync"));
   });
+#endif  // RP2350_PSRAM_CS
 }
 
 void MipiRgb::on_shutdown() {
