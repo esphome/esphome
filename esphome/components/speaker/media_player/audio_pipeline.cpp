@@ -315,6 +315,14 @@ esp_err_t AudioPipeline::start_tasks_() {
   return ESP_OK;
 }
 
+bool AudioPipeline::take_reader_command_(EventBits_t event_bits) {
+  // Clear the init command even when stopping, so it is not replayed once the stop is done
+  xEventGroupClearBits(this->event_group_, EventGroupBits::READER_MESSAGE_FINISHED |
+                                               EventGroupBits::READER_COMMAND_INIT_FILE |
+                                               EventGroupBits::READER_COMMAND_INIT_HTTP);
+  return !(event_bits & EventGroupBits::PIPELINE_COMMAND_STOP);
+}
+
 void AudioPipeline::read_task(void *params) {
   AudioPipeline *this_pipeline = (AudioPipeline *) params;
 
@@ -329,12 +337,7 @@ void AudioPipeline::read_task(void *params) {
         pdFALSE,                                                                              // Wait for all the bits,
         portMAX_DELAY);  // Block indefinitely until bit is set
 
-    // Clear the init command even when stopping, so it is not replayed once the stop is done
-    xEventGroupClearBits(this_pipeline->event_group_, EventGroupBits::READER_MESSAGE_FINISHED |
-                                                          EventGroupBits::READER_COMMAND_INIT_FILE |
-                                                          EventGroupBits::READER_COMMAND_INIT_HTTP);
-
-    if (!(event_bits & EventGroupBits::PIPELINE_COMMAND_STOP)) {
+    if (this_pipeline->take_reader_command_(event_bits)) {
       InfoErrorEvent event;
       event.source = InfoErrorSource::READER;
       esp_err_t err = ESP_OK;

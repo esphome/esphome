@@ -1571,6 +1571,18 @@ def base_python_changed(files: list[str]) -> bool:
     )
 
 
+# Shared C++ unit test SDK directories and the component test suites that consume them.
+CPP_UNIT_TEST_SHARED_SDK_CONSUMERS = {
+    "tests/components/speaker_source/__sdk/": (
+        "audio_http",
+        "loopback",
+        "ring_buffer",
+        "speaker",
+        "speaker_source",
+    ),
+}
+
+
 def get_cpp_changed_components(files: list[str]) -> list[str]:
     """Get components whose C++ unit tests are affected by changed files.
 
@@ -1601,6 +1613,17 @@ def get_cpp_changed_components(files: list[str]) -> list[str]:
     affected: set[str] = set()
     for file in files:
         if not filter_cpp_unit_test_files(file):
+            continue
+        shared_consumers = next(
+            (
+                consumers
+                for prefix, consumers in CPP_UNIT_TEST_SHARED_SDK_CONSUMERS.items()
+                if file.startswith(prefix)
+            ),
+            None,
+        )
+        if shared_consumers is not None:
+            affected.update(shared_consumers)
             continue
         parts = file.split("/")
         if len(parts) < 4:

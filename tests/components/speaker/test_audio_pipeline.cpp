@@ -68,6 +68,16 @@ AudioDecoderState AudioDecoder::decode(bool) { return AudioDecoderState::FINISHE
 #undef StaticTask
 #undef RingBuffer
 
+namespace esphome::speaker {
+
+struct AudioPipelineTestAccess {
+  static bool take_reader_command(AudioPipeline &pipeline, EventBits_t event_bits) {
+    return pipeline.take_reader_command_(event_bits);
+  }
+};
+
+}  // namespace esphome::speaker
+
 namespace esphome::speaker::testing {
 
 namespace {
@@ -132,6 +142,32 @@ TEST_P(StaleFinishedBitsTest, DoNotStopNextRequest) {
 }
 
 INSTANTIATE_TEST_SUITE_P(AudioPipeline, StaleFinishedBitsTest, ::testing::Values(&start_url, &start_file));
+
+TEST_F(AudioPipelineTest, ReaderTakesInitCommandWhenStopIsAlsoSet) {
+  this->pipeline.start_url("first");
+  ASSERT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
+  ASSERT_NE(event_group_test::last_created, nullptr);
+  auto *group = event_group_test::last_created;
+
+  // The reader wakes with both init and stop set, as when a stop arrives right after queueing media.
+  group->bits |= EventGroupBits::PIPELINE_COMMAND_STOP;
+  EXPECT_FALSE(AudioPipelineTestAccess::take_reader_command(this->pipeline, group->bits));
+  EXPECT_FALSE(group->bits & (EventGroupBits::READER_COMMAND_INIT_FILE | EventGroupBits::READER_COMMAND_INIT_HTTP));
+  EXPECT_FALSE(group->bits & EventGroupBits::READER_MESSAGE_FINISHED);
+
+  // The reader loops back to its idle wait with both finished bits set.
+  group->bits |= FINISHED_BITS;
+  // The stop completes without opening media.
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::STOPPED);
+  // The next pass deletes the old tasks.
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::STOPPED);
+
+  // A later request can still start.
+  this->pipeline.start_url("next");
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
+  EXPECT_TRUE(group->bits & EventGroupBits::READER_COMMAND_INIT_HTTP);
+  EXPECT_FALSE(group->bits & EventGroupBits::PIPELINE_COMMAND_STOP);
+}
 
 TEST_F(AudioPipelineTest, ReplacingActivePlaybackWaitsForTheDecoder) {
   this->pipeline.start_url("first");
