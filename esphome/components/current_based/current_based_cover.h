@@ -85,15 +85,18 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   /// Whether opening stops before the open end, and not at the end switch
   bool stops_early_() const {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-    return this->open_end_margin_ != 0 && this->target_position_ == cover::COVER_OPEN &&
-           this->early_stops_ < this->max_early_stops_;
+    return this->target_position_ == cover::COVER_OPEN && this->early_stops_ < this->max_early_stops_;
 #else
     return false;
 #endif
   }
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-  /// Part of the whole way that is left between the early stop and the open end
-  float open_end_margin_part_() const { return static_cast<float>(this->open_end_margin_) / this->open_duration_; }
+  /// The open end in units of the position, where COVER_OPEN is the early stop
+  float open_end_() const {
+    if (this->open_end_margin_ == 0)
+      return cover::COVER_OPEN;
+    return static_cast<float>(this->open_duration_) / (this->open_duration_ - this->open_end_margin_);
+  }
 #endif
   void notify_malfunction_() {
 #ifdef USE_CURRENT_BASED_MALFUNCTION_TRIGGER
@@ -112,7 +115,7 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   uint32_t open_end_margin_{0};
   float past_open_{0.0f};       // way past the early stop, in units of the position; only above 0 at COVER_OPEN
   uint8_t max_early_stops_{0};  // between two runs to the open end
-  uint8_t early_stops_{0};      // since the open end was last reached
+  uint8_t early_stops_{0};      // since the last such run; at the maximum, the next opening is one
 #endif
 
   TriggerTarget<> close_action_;

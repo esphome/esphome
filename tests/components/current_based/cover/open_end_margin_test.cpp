@@ -94,8 +94,6 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, EndSwitchReachedBeforeTheEarlyStopIsA
 TEST_F(CurrentBasedCoverOpenEndMarginTest, RepeatedOpenCommandDoesNotCount) {
   this->reach_the_end_();
   this->close_for_(4000);
-  this->expect_early_stop_(3000);
-  this->close_for_(3000);
   this->open_();
   this->tick_(1000);
   this->open_();
@@ -105,6 +103,32 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, RepeatedOpenCommandDoesNotCount) {
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   this->open_();
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  // One more early stop is left
+  this->close_for_(3000);
+  this->expect_early_stop_(3000);
+}
+
+TEST_F(CurrentBasedCoverOpenEndMarginTest, PartialOpeningDoesNotCount) {
+  this->reach_the_end_();
+  this->close_for_(7000);
+  for (float target : {0.5f, 0.6f, 0.7f}) {
+    this->cover_.make_call().set_position(target).perform();
+    this->set_currents_(0.6f, 0.0f);
+    this->tick_(2000);
+    EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  }
+  this->cover_.position = 1.0f - 3.0f / 9.0f;
+  this->expect_early_stop_(3000);
+}
+
+TEST_F(CurrentBasedCoverOpenEndMarginTest, OpenCommandDuringAReferenceRunKeepsItRunning) {
+  this->open_();
+  this->tick_(9500);
+  EXPECT_EQ(this->cover_.position, COVER_OPEN);
+  this->open_();
+  this->tick_(100);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+  EXPECT_TRUE(relays.open);
 }
 
 // A stopped reference run is still due, and the way past the early stop is not lost
@@ -190,6 +214,66 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, MaxDurationDuringAReferenceRunLeavesI
   this->open_();
   this->tick_(3500);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+}
+
+TEST_F(CurrentBasedCoverOpenEndMarginTest, PositionCloseToOpenRightAfterTheStartOfClosingStops) {
+  this->reach_the_end_();
+  this->start_(COVER_OPERATION_CLOSING);
+  this->set_currents_(0.0f, 0.6f);
+  this->tick_(900);
+  this->cover_.make_call().set_position(0.995f).perform();
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+}
+
+// Close to the closed end, a repeated close command must not end the run before the end switch
+TEST_F(CurrentBasedCoverOpenEndMarginTest, RepeatedCloseCommandKeepsClosing) {
+  this->start_(COVER_OPERATION_CLOSING);
+  this->set_currents_(0.0f, 0.6f);
+  this->tick_(9900);
+  this->start_(COVER_OPERATION_CLOSING);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+}
+
+// The cover is still shown as open, but it is held by the obstacle below the end switch
+TEST_F(CurrentBasedCoverOpenEndMarginTest, OpenCommandAfterAnObstacleNearTheOpenEndGoesBack) {
+  for (float rollback : {0.1f, 0.0f}) {
+    this->cover_.set_obstacle_rollback(rollback);
+    this->reach_the_end_();
+    this->start_(COVER_OPERATION_CLOSING);
+    this->set_currents_(0.0f, 1.0f);
+    this->tick_(600);
+    EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+    EXPECT_EQ(this->cover_.position, COVER_OPEN);
+    this->open_();
+    this->tick_(400);
+    EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+    this->cover_.make_call().set_command_stop().perform();
+  }
+}
+
+// The same just below the early stop, where the position is still within the tolerance of a command
+TEST_F(CurrentBasedCoverOpenEndMarginTest, OpenCommandAfterAnObstacleJustBelowTheEarlyStopGoesBack) {
+  this->reach_the_end_();
+  this->start_(COVER_OPERATION_CLOSING);
+  this->set_currents_(0.0f, 1.0f);
+  this->tick_(1050);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_LT(this->cover_.position, COVER_OPEN);
+  EXPECT_GT(this->cover_.position, 0.99f);
+  this->open_();
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+}
+
+// The closed end is taken as reached while the cover is still past the early stop
+TEST_F(CurrentBasedCoverOpenEndMarginTest, ClosedEndClearsTheWayPastTheEarlyStop) {
+  this->reach_the_end_();
+  this->start_(COVER_OPERATION_CLOSING);
+  this->set_currents_(0.0f, 0.0f);
+  this->tick_(600);
+  EXPECT_EQ(this->cover_.position, COVER_CLOSED);
+  this->open_();
+  this->tick_(1000);
+  EXPECT_NEAR(this->cover_.position, 1.0f / 9.0f, 0.01f);
 }
 
 }  // namespace esphome::current_based::testing

@@ -58,9 +58,17 @@ void CurrentBasedCover::control(const CoverCall &call) {
     if (fabsf(this->position - pos) < 0.01f) {
       // already at target
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-      // Closing from the open end shows it as open until it is past the early stop, which must not hide the command
-      if (this->open_end_margin_ != 0 && pos == COVER_OPEN && this->current_operation == COVER_OPERATION_CLOSING)
-        this->direction_idle_();
+      // Between the open end and the early stop the cover is still shown as open, which must not hide a command
+      if (this->open_end_margin_ != 0) {
+        if (this->current_operation == COVER_OPERATION_CLOSING && pos != COVER_CLOSED) {
+          this->direction_idle_();
+        } else if (this->current_operation == COVER_OPERATION_IDLE && pos == COVER_OPEN &&
+                   this->last_operation_ == COVER_OPERATION_CLOSING) {
+          // Closing was stopped near the open end, maybe by an obstacle: go back
+          this->target_position_ = COVER_OPEN;
+          this->start_direction_(COVER_OPERATION_OPENING);
+        }
+      }
 #endif
     } else {
       auto op = pos < this->position ? COVER_OPERATION_CLOSING : COVER_OPERATION_OPENING;
@@ -124,7 +132,7 @@ void CurrentBasedCover::loop() {
 
   if (this->current_operation != COVER_OPERATION_IDLE && this->is_at_target_()) {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-    if (this->current_operation == COVER_OPERATION_OPENING && this->stops_early_()) {
+    if (this->stops_early_()) {
       this->early_stops_++;
       ESP_LOGD(TAG, "'%s' - Stopping before the open end.", LOG_STR_ARG(this->get_log_name()));
     }
@@ -145,9 +153,8 @@ void CurrentBasedCover::direction_idle_(float new_position) {
     this->position = new_position;
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
     this->past_open_ = 0.0f;
-    if (new_position == COVER_OPEN && this->open_end_margin_ != 0) {
-      const float margin = this->open_end_margin_part_();
-      this->past_open_ = margin / (1.0f - margin);
+    if (new_position == COVER_OPEN) {
+      this->past_open_ = this->open_end_() - COVER_OPEN;
       this->early_stops_ = 0;
     }
 #endif
@@ -346,16 +353,17 @@ void CurrentBasedCover::recompute_position_() {
   }
 
   const uint32_t elapsed = time_since(this->last_recompute_time_);
+  float way = dir * elapsed / action_dur;
+  float open_end = COVER_OPEN;
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
   // The position covers the way from the closed end to the early stop, past_open_ the rest up to the open end
-  const float early_stop = 1.0f - this->open_end_margin_part_();
-  const float way =
-      clamp(this->position + this->past_open_ + dir * elapsed / action_dur / early_stop, 0.0f, 1.0f / early_stop);
+  open_end = this->open_end_();
+  way = way * open_end + this->past_open_;
+#endif
+  way = clamp(this->position + way, COVER_CLOSED, open_end);
   this->position = std::min(way, COVER_OPEN);
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
   this->past_open_ = way - this->position;
-#else
-  this->position += dir * elapsed / action_dur;
-  this->position = clamp(this->position, 0.0F, 1.0F);
 #endif
 
   this->last_recompute_time_ += elapsed;
