@@ -1,5 +1,7 @@
 """USB webcams (USB Video Class, MJPEG) as a camera entity."""
 
+import math
+
 import esphome.codegen as cg
 from esphome.components import camera, esp32, network, psram, usb_host
 from esphome.components.const import (
@@ -13,7 +15,7 @@ from esphome.const import CONF_RESOLUTION
 from esphome.core.entity_helpers import setup_entity
 from esphome.types import ConfigType
 
-CODEOWNERS = ["@martijnbuts"]
+CODEOWNERS = ["@martijnbuts", "@youkorr"]
 # Frame buffers hold whole JPEG frames, so they go to PSRAM
 DEPENDENCIES = ["esp32", "psram"]
 # usb_host installs the USB host library, services its events and limits the variants
@@ -28,6 +30,10 @@ CONTROL_TRANSFER_SIZE = 4096
 # The largest packet the driver takes from a camera on the S2 and S3 (MAX_MPS_IN). On the high-speed port of the
 # ESP32-P4 the FIFO still leaves room for the 1024 bytes of a high-speed packet.
 MAX_PACKET_SIZE = 596
+# The resolution value that takes the first MJPEG frame size the camera lists
+RESOLUTION_AUTO = "auto"
+
+CONF_MAX_FRAMERATE = "max_framerate"
 
 usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
@@ -38,6 +44,17 @@ def _validate_resolution(value: list[int]) -> list[int]:
     if max(value) > 0xFFFF:
         raise cv.Invalid("width and height must be at most 65535")
     return value
+
+
+def _validate_max_framerate(config: ConfigType) -> ConfigType:
+    if (max_framerate := config.get(CONF_MAX_FRAMERATE)) is not None and (
+        max_framerate > config[CONF_FRAMERATE]
+    ):
+        raise cv.Invalid(
+            f"{CONF_MAX_FRAMERATE} must not be above {CONF_FRAMERATE}",
+            path=[CONF_MAX_FRAMERATE],
+        )
+    return config
 
 
 def _request_usb_resources(config: ConfigType) -> ConfigType:
@@ -55,14 +72,21 @@ CONFIG_SCHEMA = cv.All(
             # 0 takes the first camera that is plugged in
             cv.Optional(usb_host.CONF_VID, default=0): cv.hex_uint16_t,
             cv.Optional(CONF_PID, default=0): cv.hex_uint16_t,
-            cv.Optional(CONF_RESOLUTION, default="640x480"): cv.All(
-                cv.dimensions, _validate_resolution
+            cv.Optional(CONF_RESOLUTION, default="640x480"): cv.Any(
+                # Dimensions first, so that a mistyped size gets their error and not the list of options
+                cv.All(cv.dimensions, _validate_resolution),
+                cv.one_of(RESOLUTION_AUTO, lower=True),
             ),
             cv.Optional(CONF_FRAMERATE, default="15 fps"): camera.whole_framerate,
+            # Passes on fewer frames than the camera sends
+            cv.Optional(CONF_MAX_FRAMERATE): cv.All(
+                cv.framerate, cv.Range(min=1, max=60)
+            ),
             cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=2, max=4),
         }
     ).extend(cv.COMPONENT_SCHEMA),
+    _validate_max_framerate,
     _request_usb_resources,
 )
 
@@ -87,9 +111,13 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
     esp32.add_idf_component(name="espressif/usb_host_uvc", ref=USB_HOST_UVC_VERSION)
+    # Some webcams leave the end-of-header bit clear, and the driver would drop all of their packets
+    esp32.set_idf_sdkconfig_default("CONFIG_UVC_CHECK_PAYLOAD_HEADER_EOH", False)
     # The worker task's stack is in PSRAM
     psram.request_external_task_stack()
-    width, height = config[CONF_RESOLUTION]
+    # 0x0 opens the stream at the first MJPEG frame size the camera lists
+    resolution = config[CONF_RESOLUTION]
+    width, height = (0, 0) if resolution == RESOLUTION_AUTO else resolution
     var = await cg.new_component(
         config,
         config[usb_host.CONF_VID],
@@ -101,4 +129,9 @@ async def to_code(config: ConfigType) -> None:
         camera.idle_update_interval(config[CONF_IDLE_FRAMERATE]),
     )
     await setup_entity(var, config, "camera")
+    # A cap at the requested framerate holds nothing back, but the gate would still drop frames that come late
+    if (max_framerate := config.get(CONF_MAX_FRAMERATE)) is not None and (
+        max_framerate < config[CONF_FRAMERATE]
+    ):
+        cg.add(var.set_min_frame_interval_ms(math.ceil(1000 / max_framerate)))
     cg.add_define("USE_USB_UVC")

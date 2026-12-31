@@ -1,6 +1,7 @@
 """Pin the output of the binary sensor delay and lambda filters for one input sequence.
 
-The source goes ON 0 ms, OFF 30 ms, ON 60 ms, OFF 560 ms, ON 710 ms, OFF 1210 ms.
+The source goes ON, OFF after 30 ms and ON after another 30 ms. Once all delays ended it goes OFF and, after 250 ms,
+ON. Once all delays ended again it goes OFF.
 """
 
 from __future__ import annotations
@@ -14,16 +15,13 @@ from .state_utils import require_entity
 from .types import APIClientConnectedFactory, RunCompiledFunction
 
 OUT_PATTERN = re.compile(r"OUT (\w+)=(ON|OFF) @(\d+)")
-SRC_PATTERN = re.compile(r"SRC (ON|OFF) @(\d+)")
-# How late an output may land after its due time, for scheduler and CI jitter; well below
-# the 100 ms shortest delay, so a skipped delay fails
-LATE_MS = 60
-EARLY_MS = 2
+EDGE_PATTERN = re.compile(r"EDGE (\d) @(\d+)")
+MARK_PATTERN = re.compile(r"MARK (\d)\+(\d+)")
 
 EXPECTED: dict[str, list[str]] = {
     # Short pulses are swallowed; each edge lands 100 ms late
     "on_off_single": ["ON", "OFF", "ON", "OFF"],
-    # The 300 ms off delay outlasts the 150 ms OFF at 560 ms, so only the last OFF shows
+    # The 300 ms off delay outlasts the 250 ms OFF between, so only the last OFF shows
     "on_off_split": ["ON", "OFF"],
     "on_off_lambda": ["ON", "OFF"],
     # The delay lambda reads the binary sensor with id `x` (ON, so 100 ms), not the filter input
@@ -67,19 +65,21 @@ async def test_binary_sensor_delay_filters(
 
     edges: list[int] = []
     outputs: dict[str, list[str]] = {name: [] for name in EXPECTED}
-    times: dict[str, list[int]] = {name: [] for name in EXPECTED}
-    for line in waiter.lines:
+    # Position in the log and time of each output
+    seen: dict[str, list[tuple[int, int]]] = {name: [] for name in EXPECTED}
+    marks: dict[tuple[int, int], int] = {}
+    for position, line in enumerate(waiter.lines):
         if (match := OUT_PATTERN.search(line)) is not None:
             outputs[match.group(1)].append(match.group(2))
-            times[match.group(1)].append(int(match.group(3)))
-        elif (match := SRC_PATTERN.search(line)) is not None:
+            seen[match.group(1)].append((position, int(match.group(3))))
+        elif (match := EDGE_PATTERN.search(line)) is not None:
             edges.append(int(match.group(2)))
+        elif (match := MARK_PATTERN.search(line)) is not None:
+            marks[int(match.group(1)), int(match.group(2))] = position
     assert len(edges) == 6, edges
     assert outputs == EXPECTED
     for name, timing in TIMING.items():
-        lateness = [
-            at - (edges[edge] + delay)
-            for at, (edge, delay) in zip(times[name], timing, strict=True)
-        ]
-        # The source edge is logged in the same millisecond the delay starts, or just after
-        assert all(-EARLY_MS <= late <= LATE_MS for late in lateness), (name, lateness)
+        for (position, at), (edge, delay) in zip(seen[name], timing, strict=True):
+            assert at >= edges[edge] + delay, (name, edge, "early")
+            # A marker waits in the same scheduler, so a slow machine delays both and the order stays
+            assert position < marks[edge, delay], (name, edge, "late")

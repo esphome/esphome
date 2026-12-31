@@ -771,7 +771,7 @@ esphome/components/usb_devices/* @martijnbuts
 esphome/components/usb_host/* @clydebarrow
 esphome/components/usb_host/storage/* @martijnbuts
 esphome/components/usb_uart/* @clydebarrow
-esphome/components/usb_uvc/* @martijnbuts
+esphome/components/usb_uvc/* @martijnbuts @youkorr
 esphome/components/valve/* @esphome/core
 esphome/components/vbus/* @labodj @ssieb
 esphome/components/veml3235/* @kbx81
