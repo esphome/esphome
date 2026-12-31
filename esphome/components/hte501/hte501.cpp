@@ -26,8 +26,7 @@ void HTE501Component::dump_config() {
   ESP_LOGCONFIG(TAG, "HTE501:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void HTE501Component::update() {

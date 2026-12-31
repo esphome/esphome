@@ -9,9 +9,8 @@
 #include <esp_system.h>
 #include <nvs_flash.h>
 #include <soc/soc_caps.h>
-#include <algorithm>
+#include <cstddef>
 #include <cstring>
-#include <vector>
 
 #ifdef USE_ESP32_NVS_PLAINTEXT_MIGRATION
 #include <esp_efuse.h>
@@ -26,9 +25,13 @@ namespace esphome::esp32 {
 
 ESPHOME_LOG_TAG(TAG, "preferences");
 
+// A saved value. It stays after sync() writes it, for the next save(), until a sync() finds it was not saved again.
 struct NVSData {
+  NVSData *next;
   uint32_t key;
-  SmallInlineBuffer<8> data;  // Most prefs fit in 8 bytes (covers fan, cover, select, etc.)
+  uint16_t len;
+  bool pending;  // Not written to flash yet
+  uint8_t data[];
 };
 
 // The NVS namespace for ESPHome's preferences.
@@ -114,7 +117,26 @@ static esp_err_t nvs_read_value(uint32_t handle, uint32_t key, char *key_name, u
   return nvs_read_blob(handle, key_name, out, len);
 }
 
-static std::vector<NVSData> s_pending_save;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static NVSData *s_saves{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// Returns the link that points at the entry for key, or the null link at the end of the list.
+static NVSData **find_save(uint32_t key) {
+  NVSData **link = &s_saves;
+  while (*link != nullptr && (*link)->key != key)
+    link = &(*link)->next;
+  return link;
+}
+
+static void remove_save(NVSData **link) {
+  NVSData *save = *link;
+  *link = save->next;
+  RAMAllocator<NVSData>().deallocate(save, 1);
+}
+
+static void clear_saves() {
+  while (s_saves != nullptr)
+    remove_save(&s_saves);
+}
 
 // RTC memory backend for preferences requested with in_flash=false. Survives deep sleep and
 // software/CPU resets, but not power loss; integrity is guarded by a per-record checksum so
@@ -452,24 +474,30 @@ static void migration_log_result() {
 #endif  // USE_ESP32_NVS_PLAINTEXT_MIGRATION
 
 bool ESP32PreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (!this->is_valid())
+  if (!this->is_valid() || len > UINT16_MAX)
     return false;
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return rtc_pref_save(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
-  // try find in pending saves and update that
-  for (auto &obj : s_pending_save) {
-    if (obj.key == this->key) {
-      obj.data.set(data, len);
-      return true;
+  NVSData **link = find_save(this->key);
+  NVSData *save = *link;
+  if (save == nullptr || save->len != len) {
+    // PSRAM when there is some; a failure keeps the value that is already waiting
+    save = RAMAllocator<NVSData>().reallocate(save, 1, offsetof(NVSData, data) + len);
+    if (save == nullptr) {
+      ESP_LOGE(TAG, "No memory to save key %" PRIu32 ", length=%zu", this->key, len);
+      return false;
     }
+    if (*link == nullptr)
+      save->next = nullptr;  // An entry that was resized keeps its place in the list
+    *link = save;
+    save->key = this->key;
+    save->len = len;
   }
-  NVSData save{};
-  save.key = this->key;
-  save.data.set(data, len);
-  s_pending_save.push_back(std::move(save));
-  ESP_LOGVV(TAG, "s_pending_save: key: %" PRIu32 ", len: %zu", this->key, len);
+  memcpy(save->data, data, len);
+  save->pending = true;
+  ESP_LOGVV(TAG, "save: key: %" PRIu32 ", len: %zu", this->key, len);
   return true;
 }
 
@@ -485,16 +513,12 @@ bool ESP32PreferenceBackend::load(uint8_t *data, size_t len) {
   if (this->storage == PreferenceStorage::PREFERENCE_STORAGE_RTC)
     return rtc_pref_load(RtcStore{}, this->rtc_offset, this->key, this->length_words * 4u, data, len);
 #endif
-  // try find in pending saves and load from that
-  for (auto &obj : s_pending_save) {
-    if (obj.key == this->key) {
-      if (obj.data.size() != len) {
-        // size mismatch
-        return false;
-      }
-      memcpy(data, obj.data.data(), len);
-      return true;
-    }
+  // A value in the list is at least as new as the stored one
+  if (const NVSData *save = *find_save(this->key); save != nullptr) {
+    if (save->len != len)
+      return false;
+    memcpy(data, save->data, len);
+    return true;
   }
 
   char key_name[KEY_NAME_MAX_SIZE];
@@ -650,33 +674,40 @@ ESPPreferenceObject ESP32Preferences::make_rtc_preference_(size_t length, uint32
 #endif  // USE_ESP32_RTC_PREFERENCES_STORAGE
 
 bool ESP32Preferences::sync() {
-  if (s_pending_save.empty())
+  if (s_saves == nullptr)
     return true;
   // No handle after reset() or a failed open, both already logged
   if (this->nvs_handle == 0) {
-    s_pending_save.clear();
+    clear_saves();
     return false;
   }
 
-  ESP_LOGV(TAG, "Saving %zu items...", s_pending_save.size());
   int cached = 0, written = 0, failed = 0;
   esp_err_t last_err = ESP_OK;
   uint32_t last_key = 0;
 
-  for (const auto &save : s_pending_save) {
+  for (NVSData **link = &s_saves; *link != nullptr;) {
+    NVSData *save = *link;
+    if (!save->pending) {
+      remove_save(link);
+      continue;
+    }
     bool changed;
-    esp_err_t err = this->write_if_changed_(save, &changed);
+    esp_err_t err = this->write_if_changed_(*save, &changed);
+    save->pending = false;
     if (err != ESP_OK) {
       failed++;
       last_err = err;
-      last_key = save.key;
+      last_key = save->key;
     } else if (changed) {
       written++;
     } else {
       cached++;
     }
+    link = &save->next;
   }
-  s_pending_save.clear();
+  if (s_saves == nullptr)
+    return true;  // Nothing was waiting, only old entries were freed
 
   if (failed > 0) {
     ESP_LOGE(TAG, "Writing %d items: %d cached, %d written, %d failed. Last error=%s for key=%" PRIu32,
@@ -701,8 +732,8 @@ bool ESP32Preferences::sync() {
 
 esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed) {
   const uint32_t key = save.key;
-  const uint8_t *const data = save.data.data();
-  const size_t len = save.data.size();
+  const uint8_t *const data = save.data;
+  const size_t len = save.len;
   *changed = false;
   char key_name[KEY_NAME_MAX_SIZE];
   // Only a stored value of the same length can be unchanged, so the comparison buffer is not allocated otherwise
@@ -741,26 +772,25 @@ esp_err_t ESP32Preferences::write_if_changed_(const NVSData &save, bool *changed
 bool ESP32Preferences::sync_key(uint32_t key) {
   if (this->nvs_handle == 0)
     return false;
-  auto it =
-      std::find_if(s_pending_save.begin(), s_pending_save.end(), [key](const NVSData &d) { return d.key == key; });
-  if (it == s_pending_save.end())
+  NVSData **link = find_save(key);
+  if (*link == nullptr || !(*link)->pending)
     return true;
   // On failure the save stays queued, so the global sync retries it
   bool changed;
-  esp_err_t err = this->write_if_changed_(*it, &changed);
+  esp_err_t err = this->write_if_changed_(**link, &changed);
   if (err == ESP_OK && changed)
     err = nvs_commit(this->nvs_handle);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Writing key %" PRIu32 " failed: %s", key, esp_err_to_name(err));
     return false;
   }
-  s_pending_save.erase(it);
+  remove_save(link);
   return true;
 }
 
 bool ESP32Preferences::reset() {
   ESP_LOGD(TAG, "Erasing storage");
-  s_pending_save.clear();
+  clear_saves();
 #ifdef USE_ESP32_RTC_PREFERENCES_STORAGE
   // Invalidate RTC-backed preferences too (checksum will no longer match). current_rtc_offset_ is
   // deliberately left alone: existing backends keep pointing at their allocated slots, and reset()

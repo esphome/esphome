@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FreeRTOS.h"
+#include "task.h"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -34,6 +35,7 @@ inline void reset() {
   waits.clear();
   on_wait = {};
   free_queries = 0;
+  now = 0;
 }
 }  // namespace ringbuf_test
 
@@ -52,6 +54,8 @@ inline BaseType_t xRingbufferSend(RingbufHandle_t state, const void *data, size_
     ringbuf_test::waits.push_back(ticks);
     if (ringbuf_test::on_wait)
       ringbuf_test::on_wait();
+    if (length > state->capacity - state->used)
+      ringbuf_test::now += ticks;  // timed out
   }
   if (length > state->capacity - state->used)
     return 0;
@@ -75,6 +79,8 @@ inline void vRingbufferReturnItem(RingbufHandle_t state, void *item) {
   state->used -= state->leased;
   state->leased = 0;
 }
+// A byte buffer's largest item is its whole capacity
+inline size_t xRingbufferGetMaxItemSize(RingbufHandle_t state) { return state->capacity; }
 inline size_t xRingbufferGetCurFreeSize(RingbufHandle_t state) {
   ++ringbuf_test::free_queries;
   return state->capacity - state->used;

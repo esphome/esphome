@@ -24,6 +24,7 @@ CONF_OBSTACLE_ROLLBACK = "obstacle_rollback"
 CONF_MALFUNCTION_DETECTION = "malfunction_detection"
 CONF_MALFUNCTION_ACTION = "malfunction_action"
 CONF_START_SENSING_DELAY = "start_sensing_delay"
+CONF_DIRECTION_CHANGE_WAIT_TIME = "direction_change_wait_time"
 
 current_based_ns = cg.esphome_ns.namespace("current_based")
 CurrentBasedCover = current_based_ns.class_(
@@ -62,6 +63,9 @@ CONFIG_SCHEMA = (
             cv.Optional(
                 CONF_START_SENSING_DELAY, default="500ms"
             ): cv.positive_time_period_milliseconds,
+            cv.Optional(
+                CONF_DIRECTION_CHANGE_WAIT_TIME, default="300ms"
+            ): cv.positive_time_period_milliseconds,
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -74,7 +78,9 @@ async def to_code(config: ConfigType) -> None:
 
     cg.add(
         var.set_stop_action(
-            await automation.build_trigger_target([], config[CONF_STOP_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_STOP_ACTION], stoppable=True
+            )
         )
     )
 
@@ -95,7 +101,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
     cg.add(
         var.set_open_action(
-            await automation.build_trigger_target([], config[CONF_OPEN_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_OPEN_ACTION], stoppable=True
+            )
         )
     )
 
@@ -118,7 +126,9 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
     cg.add(
         var.set_close_action(
-            await automation.build_trigger_target([], config[CONF_CLOSE_ACTION])
+            await automation.build_trigger_target(
+                [], config[CONF_CLOSE_ACTION], stoppable=True
+            )
         )
     )
 
@@ -132,3 +142,4 @@ async def to_code(config: ConfigType) -> None:
         )
         cg.add(var.set_on_malfunction(callback))
     cg.add(var.set_start_sensing_delay(config[CONF_START_SENSING_DELAY]))
+    cg.add(var.set_direction_change_wait_time(config[CONF_DIRECTION_CHANGE_WAIT_TIME]))
