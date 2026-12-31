@@ -1,6 +1,8 @@
 #ifdef USE_HOST
 #include "fake_device.h"
 
+#include <utility>
+
 namespace esphome::homematicip::testing {
 
 struct ConfigurableDevice : public FakeDevice {
@@ -44,7 +46,7 @@ class SettingTest : public AccessPointTest {
     this->memory_.next_request = this->radio_.now + 1;
     this->run_until_([this] { return this->memory_.paired; });
   }
-  uint16_t stored_time_() { return this->memory_.memory[{3, 1, 0x9D}] << 8 | this->memory_.memory[{3, 1, 0x9E}]; }
+  uint16_t stored_time_() { return this->memory_.stored_value(3, 1, 0x9D); }
 
   ConfigurableDevice memory_{this->radio_};
   std::unique_ptr<Device> device_;
@@ -100,6 +102,24 @@ TEST_F(SettingTest, SendsThemAgainAlsoWhenTheConfirmationOfThePairingIsLost) {
   EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
 }
 
+// It interrupts any of the steps, also when the reply to it is late
+TEST_F(SettingTest, AStopDoesNotDisturbASetting) {
+  this->pair_();
+  uint16_t value = 0x40B0;
+  for (uint32_t after = 0; after < 900; after += 15) {
+    value ^= 0x023A;
+    this->time_->set(value);
+    this->run_(after);
+    this->radio_.lose_from_device = 1;
+    this->run_(100);
+    this->device_->send_command({COMMAND_STOP, 4});
+    this->run_(10000);
+    EXPECT_EQ(this->stored_time_(), value) << after;
+    EXPECT_EQ(times.back(), value) << after;
+    delay(5 * 60 * 1000);
+  }
+}
+
 // At any moment, also between the two bytes of a value
 TEST_F(SettingTest, NeverLeavesHalfAValue) {
   this->pair_();
@@ -122,7 +142,7 @@ TEST_F(SettingTest, NeverLeavesHalfAValue) {
 TEST_F(SettingTest, TheLastValueCounts) {
   this->pair_();
   for (uint32_t pause = 0; pause < 900; pause += 10) {
-    delay(60000);  // Otherwise the airtime would be used up
+    delay(70000);  // Otherwise the airtime would be used up
     this->lock_->set(1);
     this->run_(pause);
     this->lock_->set(0);
@@ -184,7 +204,7 @@ TEST_F(SettingTest, KeepsTheOldValueIfTheNewOneIsRefused) {
 TEST_F(SettingTest, TheSameValueCanBeSetAgain) {
   this->pair_();
   for (uint32_t pause = 0; pause < 900; pause += 3) {
-    delay(60000);  // Otherwise the airtime would be used up
+    delay(70000);  // Otherwise the airtime would be used up
     this->lock_->set(pause % 2);
     this->run_(pause);
     this->lock_->set(pause % 2);
@@ -374,6 +394,72 @@ TEST_F(SettingTest, AValueThatWaitsSurvivesARestart) {
   this->memory_.report(this->memory_.status());
   this->run_(20000);
   EXPECT_EQ(this->stored_time_(), 0x428A);
+}
+
+// The others can have the same index
+TEST_F(SettingTest, ReadsOnlyThoseOfAChannelAndList) {
+  this->pair_();
+  this->memory_.memory = {{{0, 0, 13}, 1}, {{0, 1, 13}, 2}, {{3, 0, 13}, 3}, {{3, 1, 13}, 4}, {{0, 0, 14}, 5}};
+  for (const auto &[channel, list] : {std::pair<uint8_t, uint8_t>{0, 1}, {3, 0}, {3, 1}}) {
+    this->device_->read_settings(channel, list);
+    this->run_(1000);
+  }
+  EXPECT_EQ(this->memory_.reads, 3);
+  EXPECT_TRUE(locks.empty());
+  this->device_->read_settings(0, 0);
+  this->run_(1000);
+  EXPECT_EQ(locks, (std::vector<uint16_t>{1}));
+  EXPECT_EQ(times, (std::vector<uint16_t>{0x40B0}));
+}
+
+// The last answer is as recorded. Devices send it by themselves, and its number can be that of any request.
+TEST_F(SettingTest, OnlyValuesEndARead) {
+  this->pair_();
+  this->memory_.memory[this->lock_address_] = 1;
+  int reads = 0;
+  for (Bytes answer :
+       {Bytes{0x01, 0, 0, 0x0B}, {0x01, 0, 0, 6, 0, 0, 0, 0, 0, 0xFF, 13, 5}, {0x81, 0, 0, 0x0E, 0, 0, 0}}) {
+    this->memory_.only_acknowledges = true;
+    this->device_->read_settings(0, 0);
+    this->run_(1000);
+    answer[1] = this->memory_.last_number;
+    this->memory_.send(Content::CONTENT_APPLICATION, answer, 0);
+    this->memory_.only_acknowledges = false;
+    this->run_(5000);
+    EXPECT_EQ(this->memory_.reads, ++reads);  // The hub asks again
+  }
+  EXPECT_EQ(locks, (std::vector<uint16_t>{1}));
+}
+
+TEST_F(SettingTest, OnlyTheAnswerToTheLastRequestCounts) {
+  this->pair_();
+  this->memory_.only_acknowledges = true;
+  this->device_->read_settings(0, 0);
+  this->run_(1000);
+  Bytes answer{0x01, uint8_t(this->memory_.last_number - 1), 0, 0x0B, 0, 0, 0, 0, 0, 0xFF, 13, 0};
+  this->memory_.send(Content::CONTENT_APPLICATION, answer, 0);
+  this->run_(500);
+  EXPECT_TRUE(locks.empty());
+  answer[1]++;
+  this->memory_.send(Content::CONTENT_APPLICATION, answer, 0);
+  this->run_(500);
+  EXPECT_EQ(locks, (std::vector<uint16_t>{0}));
+}
+
+TEST_F(SettingTest, AnotherMessageDoesNotConfirmASetting) {
+  this->pair_();
+  this->memory_.only_acknowledges = true;
+  this->lock_->set(1);
+  uint8_t last_number = this->memory_.last_number;
+  for (int i = 0; i < 2000; i++) {
+    this->run_(1);
+    if (std::exchange(last_number, this->memory_.last_number) != this->memory_.last_number)  // Without a value
+      this->memory_.send(Content::CONTENT_APPLICATION, {0x01, last_number, 0, 0x0B, 0, 0, 0, 0, 0, 0xFF}, 0);
+  }
+  EXPECT_TRUE(locks.empty());
+  this->memory_.only_acknowledges = false;
+  this->run_(20000);
+  EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
 }
 
 class TwoDevicesSettingTest : public SettingTest {

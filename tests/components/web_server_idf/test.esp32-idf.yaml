@@ -1,3 +1,34 @@
 <<: !include common.yaml
 
 web_server:
+
+# A handler that takes PUT and DELETE, as a component on the shared web server would
+button:
+  - platform: template
+    name: "Test Request Handler"
+    on_press:
+      - lambda: |-
+          class TestHandler final : public AsyncWebHandler {
+           public:
+            bool canHandle(AsyncWebServerRequest *request) const override {
+              char url[AsyncWebServerRequest::URL_BUF_SIZE];
+              return (request->method() == HTTP_PUT || request->method() == HTTP_DELETE) &&
+                     request->url_to(url) == "/test";
+            }
+            void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index,
+                            size_t total) override {
+              this->received_ = index + len;
+            }
+            void handleRequest(AsyncWebServerRequest *request) override {
+              request->send(this->received_ == request->contentLength() ? 204 : 400);
+              this->received_ = 0;
+            }
+
+           protected:
+            size_t received_{0};
+          };
+          static TestHandler *handler = nullptr;
+          if (handler == nullptr) {
+            handler = new TestHandler();
+            web_server_base::global_web_server_base->add_handler(handler);
+          }

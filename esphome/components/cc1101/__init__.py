@@ -32,6 +32,7 @@ RX_FIFO_SIZE = 64
 CONF_CC1101_ID = "cc1101_id"
 CONF_RX_ATTENUATION = "rx_attenuation"
 CONF_DC_BLOCKING_FILTER = "dc_blocking_filter"
+CONF_FREQUENCY_OFFSET = "frequency_offset"
 CONF_IF_FREQUENCY = "if_frequency"
 CONF_FILTER_BANDWIDTH = "filter_bandwidth"
 CONF_CHANNEL_SPACING = "channel_spacing"
@@ -192,6 +193,9 @@ CONFIG_MAP = {
     cv.Optional(CONF_DC_BLOCKING_FILTER, default=True): cv.boolean,
     cv.Optional(CONF_FREQUENCY, default="433.92MHz"): cv.All(
         cv.frequency, cv.float_range(min=300.0e6, max=928.0e6)
+    ),
+    cv.Optional(CONF_FREQUENCY_OFFSET): cv.All(
+        cv.frequency, cv.float_range(min=-200000, max=200000)
     ),
     cv.Optional(CONF_IF_FREQUENCY, default="153kHz"): cv.All(
         cv.frequency, cv.float_range(min=25000, max=788000)
@@ -395,6 +399,7 @@ _CONFIG_VALIDATORS = {opt.schema: validator for opt, validator in CONFIG_MAP.ite
 # Each key has a set_<key> action validated exactly like the config option.
 _SETTER_ACTIONS = (
     (CONF_FREQUENCY, cg.float_),
+    (CONF_FREQUENCY_OFFSET, cg.float_),
     (CONF_OUTPUT_POWER, cg.float_),
     (CONF_MODULATION_TYPE, Modulation),
     (CONF_SYMBOL_RATE, cg.float_),

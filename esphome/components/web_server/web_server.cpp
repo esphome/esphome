@@ -178,6 +178,15 @@ static UrlMatch match_url(const char *url_ptr, size_t url_len, bool only_domain,
   return match;
 }
 
+// Whether a name in the URL is this entity or device name. ESP32 matches the URL as it was sent, still encoded.
+static bool url_name_equals(const StringRef &url_name, const ProgmemStringRef &name) {
+#ifdef USE_ESP32
+  return web_server_base::encoded_url_equals(url_name, name.ram_ref());
+#else
+  return name.equals(url_name);
+#endif
+}
+
 EntityMatchResult UrlMatch::match_entity(EntityBase *entity) const {
   EntityMatchResult result{false, this->method.empty()};
 
@@ -194,13 +203,13 @@ EntityMatchResult UrlMatch::match_entity(EntityBase *entity) const {
   if (url_has_device != entity_has_device) {
     return result;  // Mismatch: one has device, other doesn't
   }
-  if (url_has_device && this->device_name != entity_device->get_name()) {
+  if (url_has_device && !url_name_equals(this->device_name, ProgmemStringRef(StringRef(entity_device->get_name())))) {
     return result;  // Device name doesn't match
   }
 #endif
 
   // Match by entity name
-  if (entity->name_equals(this->id)) {
+  if (url_name_equals(this->id, entity->get_name_progmem())) {
     result.matched = true;
   }
 
@@ -813,6 +822,7 @@ void WebServer::handle_light_request(AsyncWebServerRequest *request, const UrlMa
       auto call = is_on ? obj->turn_on() : obj->turn_off();
 
       if (is_on) {
+#ifdef USE_LIGHT_BRIGHTNESS
         // Parse color parameters
         parse_light_param_(request, ESPHOME_F("brightness"), call, &decltype(call)::set_brightness, 255.0f);
         parse_light_param_(request, ESPHOME_F("r"), call, &decltype(call)::set_red, 255.0f);
@@ -820,11 +830,18 @@ void WebServer::handle_light_request(AsyncWebServerRequest *request, const UrlMa
         parse_light_param_(request, ESPHOME_F("b"), call, &decltype(call)::set_blue, 255.0f);
         parse_light_param_(request, ESPHOME_F("white_value"), call, &decltype(call)::set_white, 255.0f);
         parse_light_param_(request, ESPHOME_F("color_temp"), call, &decltype(call)::set_color_temperature);
+#else
+        // Zero brightness turns an on/off light off. A whole number, as reading a float needs up to 6 kB of flash
+        if (parse_number<uint32_t>(request->arg(ESPHOME_F("brightness")).c_str()) == 0u)
+          call.set_brightness(0.0f);
+#endif
 
         // Parse timing parameters
         parse_light_param_uint_(request, ESPHOME_F("flash"), call, &decltype(call)::set_flash_length, 1000);
       }
+#ifdef USE_LIGHT_BRIGHTNESS
       parse_light_param_uint_(request, ESPHOME_F("transition"), call, &decltype(call)::set_transition_length, 1000);
+#endif
 
       if (is_on) {
         parse_cstr_param_(
@@ -2006,8 +2023,7 @@ void WebServer::update_json_(update::UpdateEntity *obj, JsonDetail start_config,
 
 bool WebServer::canHandle(AsyncWebServerRequest *request) const {
 #ifdef USE_ESP32
-  char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  StringRef url = request->url_to(url_buf);
+  const StringRef url = request->encoded_url();
 #else
   const auto &url = request->url();
 #endif
@@ -2149,8 +2165,7 @@ bool WebServer::canHandle(AsyncWebServerRequest *request) const {
 }
 void WebServer::handleRequest(AsyncWebServerRequest *request) {
 #ifdef USE_ESP32
-  char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  StringRef url = request->url_to(url_buf);
+  const StringRef url = request->encoded_url();
 #else
   const auto &url = request->url();
 #endif
@@ -2306,7 +2321,7 @@ void WebServer::handleRequest(AsyncWebServerRequest *request) {
 #endif
   else {
     // No matching handler found - send 404
-    ESP_LOGV(TAG, "Request for unknown URL: %s", url.c_str());
+    ESP_LOGV(TAG, "Request for unknown URL: %.*s", static_cast<int>(url.length()), url.c_str());
     request->send(404, ESPHOME_F("text/plain"), ESPHOME_F("Not Found"));
   }
 }
