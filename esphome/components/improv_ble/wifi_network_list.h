@@ -12,6 +12,7 @@
 
 #include <improv.h>
 
+#include "esphome/components/improv_base/wifi_network_entry.h"
 #include "esphome/components/wifi/scan_list.h"
 #include "esphome/core/helpers.h"
 
@@ -62,23 +63,16 @@ WiFiNetworkList build_wifi_network_list(const Results &results, uint16_t mtu,
       break;
     last = next;
 
-    const auto &ssid = next->get_ssid();
     bool with_auth = false;
     if (!wifi::should_show_scan_entry(results, *next, with_auth))
       continue;
     list.found++;
 
-    char rssi_buf[4];  // "-128", not terminated
-    const size_t rssi_len = int8_to_str(rssi_buf, next->get_rssi()) - rssi_buf;
-    const char *auth = with_auth ? "WPA2" : "NO";
-    const size_t auth_len = with_auth ? 4 : 2;
-    const size_t entry_size = 3 + ssid.size() + rssi_len + auth_len;
-    if (size + entry_size > max_size)
+    const improv_base::WiFiNetworkEntry entry(*next, with_auth ? "WPA2" : "NO");
+    if (size + entry.size() > max_size)
       continue;
-    size += entry_size;
-    builder.add_string(ssid.c_str(), ssid.size());
-    builder.add_string(rssi_buf, rssi_len);
-    builder.add_string(auth, auth_len);
+    size += entry.size();
+    entry.add_to(builder);
     list.sent++;
   }
   list.response = builder.finish();
