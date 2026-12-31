@@ -53,6 +53,7 @@ class TestSpeaker : public LoopbackSpeaker {
   using LoopbackSpeaker::LoopbackSpeaker;
   ~TestSpeaker() { this->release_reference_(); }
   void render(int16_t (&samples)[160], int64_t start_us) { this->render_(samples, 160, start_us); }
+  int decimate(int16_t *samples, int count) const { return this->decimate_(samples, count); }
 };
 
 class LoopbackTest : public ::testing::Test {
@@ -118,6 +119,29 @@ TEST_F(LoopbackTest, FirstListenerReceivesOnlyTheCurrentBlock) {
   this->mic_.start();
   this->speaker_.render(samples, 20000);
   EXPECT_EQ(samples[0], 2);
+}
+
+TEST_F(LoopbackTest, DecimationAveragesGroupsOfFrames) {
+  int16_t samples[6] = {3, 6, 9, -3, -6, -9};
+  EXPECT_EQ(this->speaker_.decimate(samples, 6), 6);
+  this->speaker_.set_decimation(3);
+  ASSERT_EQ(this->speaker_.decimate(samples, 6), 2);
+  EXPECT_EQ(samples[0], 6);
+  EXPECT_EQ(samples[1], -6);
+}
+
+TEST_F(LoopbackTest, MergedSpeakerRendersForTheOtherMicrophone) {
+  Output other_output;
+  TestSpeaker merged{&other_output, nullptr, 16000};
+  this->speaker_.add_merged(&merged);
+  merged.setup();
+  this->mic_.start();
+  const uint8_t data[] = {5, 0};
+  ASSERT_EQ(merged.play(data, sizeof(data)), sizeof(data));
+  other_output.played(1, 10063);
+  int16_t samples[160];
+  merged.render(samples, 10000);
+  EXPECT_EQ(samples[0], 5);
 }
 
 }  // namespace esphome::loopback::testing

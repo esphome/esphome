@@ -39,6 +39,15 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
  public:
   LoopbackSpeaker(speaker::Speaker *output, LoopbackMicrophone *mic, uint32_t rate)
       : output_(output), mic_(mic), rate_(rate) {}
+  /// Adds another loopback's playback to this one's microphone. The other one runs no microphone task
+  /// and reads the listener count of this microphone.
+  void add_merged(LoopbackSpeaker *other) {
+    other->merged_into_ = true;
+    other->mic_ = this->mic_;
+    this->merged_.push_back(other);
+  }
+  /// Publishes every `factor`-th frame of the averaged playback, for a microphone with a lower rate.
+  void set_decimation(uint8_t factor) { this->decimation_ = factor; }
   void setup() override;
   void loop() override;
   size_t play(const uint8_t *data, size_t length) override { return this->play(data, length, 0); }
@@ -77,6 +86,8 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
     bool audible;
   };
   static void microphone_task(void *arg);
+  /// Averages groups of decimation_ frames in place and returns the frame count left.
+  int decimate_(int16_t *mono, int count) const;
   void render_(int16_t *mono, int count, int64_t start_us);
   void on_played_(uint32_t frames, int64_t end_us);
   bool sync_stream_();
@@ -86,8 +97,10 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   size_t stage_(const uint8_t *data, size_t length);
   static constexpr uint32_t RING_SIZE = 131072;
   static constexpr size_t PLAYED_QUEUE_LENGTH = 64;
+  static constexpr size_t MAX_MERGED = 3;
   speaker::Speaker *output_;
   LoopbackMicrophone *mic_;
+  StaticVector<LoopbackSpeaker *, MAX_MERGED> merged_{};
   const uint32_t rate_;
   RAMUniquePtr<uint8_t[]> ring_;
   Mutex mutex_;
@@ -101,6 +114,8 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   uint8_t width_{};
   uint8_t channels_{};
   bool rate_matches_{};
+  bool merged_into_{};
+  uint8_t decimation_{1};
   bool task_stack_in_psram_{};
   std::atomic<uint8_t> audible_{1};
   std::atomic<uint32_t> lost_{};

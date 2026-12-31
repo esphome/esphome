@@ -32,9 +32,10 @@ void LoopbackSpeaker::setup() {
     this->on_played_(frames, end_us);
     this->audio_output_callback_(frames, end_us);
   });
+  // A merged loopback is rendered by the task of the one it was merged into.
   if (!this->ring_ || !this->played_queue_ ||
-      !this->microphone_task_.create(microphone_task, "loopback_mic", 8192, this, 3, this->task_stack_in_psram_,
-                                     MICROPHONE_TASK_CORE)) {
+      (!this->merged_into_ && !this->microphone_task_.create(microphone_task, "loopback_mic", 8192, this, 3,
+                                                             this->task_stack_in_psram_, MICROPHONE_TASK_CORE))) {
     ESP_LOGE(TAG, "Cannot start playback reference");
     this->status_set_error();
     // Audio still passes through. Nothing would drain the queue, so stop filling it.
@@ -192,6 +193,7 @@ void LoopbackSpeaker::loop() {
 void LoopbackSpeaker::microphone_task(void *arg) {
   auto *self = static_cast<LoopbackSpeaker *>(arg);
   int16_t mono[MAX_BLOCK_FRAMES];
+  int16_t other[MAX_BLOCK_FRAMES];
   const int count = self->rate_ / 100;
   int64_t start = esp_timer_get_time() - CALLBACK_MARGIN_US;
   for (;;) {
@@ -204,9 +206,28 @@ void LoopbackSpeaker::microphone_task(void *arg) {
     if (available > 10 * BLOCK_US)
       start += (available / BLOCK_US - 1) * BLOCK_US;
     self->render_(mono, count, start);
-    self->mic_->publish(mono, count, start);
+    for (auto *merged : self->merged_) {
+      merged->render_(other, count, start);
+      for (int i = 0; i < count; ++i)
+        mono[i] = static_cast<int16_t>(std::clamp<int32_t>(int32_t(mono[i]) + other[i], INT16_MIN, INT16_MAX));
+    }
+    self->mic_->publish(mono, self->decimate_(mono, count), start);
     start += BLOCK_US;
   }
+}
+
+int LoopbackSpeaker::decimate_(int16_t *mono, int count) const {
+  if (this->decimation_ <= 1)
+    return count;
+  // A plain average is enough of a low-pass filter for the wake word reference.
+  const int frames = count / this->decimation_;
+  for (int i = 0; i < frames; ++i) {
+    int32_t sum = 0;
+    for (int j = 0; j < this->decimation_; ++j)
+      sum += mono[i * this->decimation_ + j];
+    mono[i] = sum / this->decimation_;
+  }
+  return frames;
 }
 
 void LoopbackSpeaker::render_(int16_t *mono, int count, int64_t start_us) {
