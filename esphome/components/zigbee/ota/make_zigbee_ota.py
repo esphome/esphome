@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Wrap an ESP-IDF app image into a Zigbee OTA Upgrade file (ZCL spec 11.4).
 
 The file is a 56-byte header followed by one sub-element that holds the app
