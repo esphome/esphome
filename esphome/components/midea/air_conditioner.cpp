@@ -435,8 +435,9 @@ ResponseStatus Appliance::read_group_(MideaGroup group, const FrameData &data) {
     return ResponseStatus::RESPONSE_OK;
   }
   // Binary values can pass for BCD by chance, so do not read any more of them
-  if (result == DecodeResult::DECODE_RESULT_NOT_BCD)
+  if (result == DecodeResult::DECODE_RESULT_NOT_BCD) {
     ESP_LOGW(Constants::TAG, "Energy data is not BCD; set energy_format: BINARY");
+  }
   this->fresh_groups_ = 1U << idx;
   this->publish_fresh_();
   return ResponseStatus::RESPONSE_OK;
