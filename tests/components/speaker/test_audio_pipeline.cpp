@@ -90,77 +90,73 @@ class FakeSpeaker : public Speaker {
   int finish_calls{0};
 };
 
-static constexpr EventBits_t STARTED_BITS =
-    EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED;
 static constexpr EventBits_t FINISHED_BITS =
     EventGroupBits::READER_MESSAGE_FINISHED | EventGroupBits::DECODER_MESSAGE_FINISHED;
 
-void finish_first_playback(AudioPipeline &pipeline) {
-  pipeline.start_url("first");
-  ASSERT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
-  ASSERT_NE(event_group_test::last_created, nullptr);
-  // The first run ends with both workers parked after acknowledging the request and finishing it.
-  event_group_test::last_created->bits = STARTED_BITS | FINISHED_BITS;
-  ASSERT_EQ(pipeline.process_state(), AudioPipelineState::STOPPED);
-  // A second pass deletes the old tasks and calls finish() on the speaker.
-  ASSERT_EQ(pipeline.process_state(), AudioPipelineState::STOPPED);
+void start_url(AudioPipeline &pipeline) { pipeline.start_url("second"); }
+void start_file(AudioPipeline &pipeline) {
+  static const audio::AudioFile FILE{};
+  pipeline.start_file(&FILE);
 }
 
 }  // namespace
 
-TEST(AudioPipelineTest, StaleFinishedBitsDoNotStopNextUrl) {
-  FakeSpeaker speaker;
-  AudioPipeline pipeline(&speaker, 1024, false, "test", 1);
-  finish_first_playback(pipeline);
+class AudioPipelineTest : public ::testing::Test {
+ protected:
+  // Plays a first request to the end, leaving both workers idle with their finished bits set.
+  void finish_first_playback() {
+    this->pipeline.start_url("first");
+    ASSERT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
+    ASSERT_NE(event_group_test::last_created, nullptr);
+    event_group_test::last_created->bits = FINISHED_BITS;
+    ASSERT_EQ(this->pipeline.process_state(), AudioPipelineState::STOPPED);
+    // A second pass deletes the old tasks and calls finish() on the speaker.
+    ASSERT_EQ(this->pipeline.process_state(), AudioPipelineState::STOPPED);
+  }
 
-  pipeline.start_url("second");
-  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
-  // With the workers not scheduled yet, stale finished bits from the first run must not end the second one.
-  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
-  EXPECT_EQ(speaker.finish_calls, 1);
+  FakeSpeaker speaker;
+  AudioPipeline pipeline{&this->speaker, 1024, false, "test", 1};
+};
+
+class StaleFinishedBitsTest : public AudioPipelineTest,
+                              public ::testing::WithParamInterface<void (*)(AudioPipeline &)> {};
+
+TEST_P(StaleFinishedBitsTest, DoNotStopNextRequest) {
+  this->finish_first_playback();
+
+  GetParam()(this->pipeline);
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
+  // The reader has not taken the init command yet, so the finished bits from the first run must not end this one.
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
+  EXPECT_EQ(this->speaker.finish_calls, 1);
 }
 
-TEST(AudioPipelineTest, StaleFinishedBitsDoNotStopNextFile) {
-  FakeSpeaker speaker;
-  AudioPipeline pipeline(&speaker, 1024, false, "test", 1);
-  finish_first_playback(pipeline);
+INSTANTIATE_TEST_SUITE_P(AudioPipeline, StaleFinishedBitsTest, ::testing::Values(&start_url, &start_file));
 
-  const audio::AudioFile file{};
-  pipeline.start_file(&file);
-  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
-  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
-  EXPECT_EQ(speaker.finish_calls, 1);
-}
-
-TEST(AudioPipelineTest, ReplacingActivePlaybackKeepsFinishedAcknowledgement) {
-  FakeSpeaker speaker;
-  AudioPipeline pipeline(&speaker, 1024, false, "test", 1);
-  pipeline.start_url("first");
-  ASSERT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
+TEST_F(AudioPipelineTest, ReplacingActivePlaybackWaitsForTheDecoder) {
+  this->pipeline.start_url("first");
+  ASSERT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
   ASSERT_NE(event_group_test::last_created, nullptr);
   auto *group = event_group_test::last_created;
 
-  // The reader reached EOF and is parked waiting for the next command while the decoder is still playing.
-  group->bits = EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED |
-                EventGroupBits::READER_MESSAGE_FINISHED;
+  // The reader reached the end and is idle while the decoder is still playing.
+  group->bits = EventGroupBits::READER_MESSAGE_FINISHED;
 
-  pipeline.start_url("second");
-  EXPECT_TRUE(group->bits & EventGroupBits::READER_MESSAGE_FINISHED);
+  this->pipeline.start_url("second");
   EXPECT_TRUE(group->bits & EventGroupBits::PIPELINE_COMMAND_STOP);
   // The decoder has not acknowledged the stop yet, so the replacement must wait.
-  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
 
   // The decoder finishes after seeing the stop command.
   group->bits |= EventGroupBits::DECODER_MESSAGE_FINISHED;
-  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::STOPPED);
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::STOPPED);
 
-  // The next pass starts the pending replacement on the parked workers and clears their old start acknowledgements.
-  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
-  EXPECT_FALSE(group->bits & (EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED));
+  // The next pass sends the replacement to the idle workers.
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
   EXPECT_FALSE(group->bits & EventGroupBits::PIPELINE_COMMAND_STOP);
   EXPECT_TRUE(group->bits & EventGroupBits::READER_COMMAND_INIT_HTTP);
-  // Old completion bits are present, but without start acknowledgements they must not end the new playback.
-  EXPECT_EQ(pipeline.process_state(), AudioPipelineState::PLAYING);
+  // Both finished bits are still set from the idle workers, but the init command is waiting.
+  EXPECT_EQ(this->pipeline.process_state(), AudioPipelineState::PLAYING);
 }
 
 }  // namespace esphome::speaker::testing

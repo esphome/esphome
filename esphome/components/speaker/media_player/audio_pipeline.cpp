@@ -35,20 +35,15 @@ enum EventGroupBits : uint32_t {
   // Read audio from an audio file from the flash; cleared by reader task and set by start_file
   READER_COMMAND_INIT_FILE = (1 << 5),
 
-  // Media type is available, or, with PIPELINE_COMMAND_STOP set, wakes the decoder to acknowledge the stop;
-  // cleared by decoder task
+  // Audio file type is read after checking it is supported; cleared by decoder task
   READER_MESSAGE_LOADED_MEDIA_TYPE = (1 << 6),
   // Reader is done (either through a failure or just end of the stream); cleared by reader task
   READER_MESSAGE_FINISHED = (1 << 7),
   // Error reading the file; cleared by process_state()
   READER_MESSAGE_ERROR = (1 << 8),
-  // Reader acknowledged the current request; cleared by process_state() when a new request starts
-  READER_MESSAGE_STARTED = (1 << 9),
 
   // Decoder is done (either through a faiilure or the end of the stream); cleared by decoder task
   DECODER_MESSAGE_FINISHED = (1 << 12),
-  // Decoder acknowledged the current request; cleared by process_state() when a new request starts
-  DECODER_MESSAGE_STARTED = (1 << 14),
   // Error decoding the file; cleared by process_state() by decoder task
   DECODER_MESSAGE_ERROR = (1 << 13),
 };
@@ -185,9 +180,6 @@ AudioPipelineState AudioPipeline::process_state() {
       }
 
       this->current_is_announcement_ = this->pending_is_announcement_;
-      // Clear the previous run's start acknowledgements before waking the workers for the new request.
-      xEventGroupClearBits(this->event_group_,
-                           EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED);
       if (this->pending_url_) {
         xEventGroupSetBits(this->event_group_, EventGroupBits::READER_COMMAND_INIT_HTTP);
         this->playback_ms_ = 0;
@@ -217,12 +209,14 @@ AudioPipelineState AudioPipeline::process_state() {
     return AudioPipelineState::ERROR_DECODING;
   }
 
-  if ((event_bits & (EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED)) ==
-          (EventGroupBits::READER_MESSAGE_STARTED | EventGroupBits::DECODER_MESSAGE_STARTED) &&
-      (event_bits & EventGroupBits::READER_MESSAGE_FINISHED) &&
-      (!(event_bits & EventGroupBits::READER_MESSAGE_LOADED_MEDIA_TYPE) &&
-       (event_bits & EventGroupBits::DECODER_MESSAGE_FINISHED))) {
-    // Tasks are finished and there's no media in between the reader and decoder
+  // Finished bits stay set while a worker is idle, so they only count once the reader took the init command
+  static constexpr EventBits_t FINISHED_BITS =
+      EventGroupBits::READER_MESSAGE_FINISHED | EventGroupBits::DECODER_MESSAGE_FINISHED;
+  static constexpr EventBits_t DONE_MASK = FINISHED_BITS | EventGroupBits::READER_MESSAGE_LOADED_MEDIA_TYPE |
+                                           EventGroupBits::READER_COMMAND_INIT_FILE |
+                                           EventGroupBits::READER_COMMAND_INIT_HTTP;
+  if ((event_bits & DONE_MASK) == FINISHED_BITS) {
+    // Tasks are finished, no init command is waiting and there's no media in between the reader and decoder
 
     if (event_bits & EventGroupBits::PIPELINE_COMMAND_STOP) {
       // Stop command is fully processed, so clear the command bit
@@ -325,6 +319,8 @@ void AudioPipeline::read_task(void *params) {
   AudioPipeline *this_pipeline = (AudioPipeline *) params;
 
   while (true) {
+    xEventGroupSetBits(this_pipeline->event_group_, EventGroupBits::READER_MESSAGE_FINISHED);
+
     // Wait until the pipeline notifies us the source of the media file
     EventBits_t event_bits = xEventGroupWaitBits(
         this_pipeline->event_group_,
@@ -333,11 +329,10 @@ void AudioPipeline::read_task(void *params) {
         pdFALSE,                                                                              // Wait for all the bits,
         portMAX_DELAY);  // Block indefinitely until bit is set
 
-    // Acknowledge the new request only after waiting, and clear the previous run's completion bit first.
+    // Clear the init command even when stopping, so it is not replayed once the stop is done
     xEventGroupClearBits(this_pipeline->event_group_, EventGroupBits::READER_MESSAGE_FINISHED |
                                                           EventGroupBits::READER_COMMAND_INIT_FILE |
                                                           EventGroupBits::READER_COMMAND_INIT_HTTP);
-    xEventGroupSetBits(this_pipeline->event_group_, EventGroupBits::READER_MESSAGE_STARTED);
 
     if (!(event_bits & EventGroupBits::PIPELINE_COMMAND_STOP)) {
       InfoErrorEvent event;
@@ -371,10 +366,9 @@ void AudioPipeline::read_task(void *params) {
         event.err = err;
         xQueueSend(this_pipeline->info_error_queue_, &event, portMAX_DELAY);
 
-        // Setting up the reader failed, stop the pipeline and wake the decoder so it can acknowledge the stop
-        xEventGroupSetBits(this_pipeline->event_group_, EventGroupBits::READER_MESSAGE_ERROR |
-                                                            EventGroupBits::PIPELINE_COMMAND_STOP |
-                                                            EventGroupBits::READER_MESSAGE_LOADED_MEDIA_TYPE);
+        // Setting up the reader failed, stop the pipeline
+        xEventGroupSetBits(this_pipeline->event_group_,
+                           EventGroupBits::READER_MESSAGE_ERROR | EventGroupBits::PIPELINE_COMMAND_STOP);
       } else {
         // Send the file type to the pipeline
         event.file_type = this_pipeline->current_audio_file_type_;
@@ -405,11 +399,7 @@ void AudioPipeline::read_task(void *params) {
         // Decoder task hasn't started yet, so delay a bit before releasing ownership of the ring buffer
         delay(10);
       }
-    } else {
-      // Wake the decoder so it can acknowledge the stop when no media was loaded
-      xEventGroupSetBits(this_pipeline->event_group_, EventGroupBits::READER_MESSAGE_LOADED_MEDIA_TYPE);
     }
-    xEventGroupSetBits(this_pipeline->event_group_, EventGroupBits::READER_MESSAGE_FINISHED);
   }
 }
 
@@ -417,6 +407,8 @@ void AudioPipeline::decode_task(void *params) {
   AudioPipeline *this_pipeline = (AudioPipeline *) params;
 
   while (true) {
+    xEventGroupSetBits(this_pipeline->event_group_, EventGroupBits::DECODER_MESSAGE_FINISHED);
+
     // Wait until the reader notifies us that the media type is available
     EventBits_t event_bits =
         xEventGroupWaitBits(this_pipeline->event_group_,
@@ -425,10 +417,8 @@ void AudioPipeline::decode_task(void *params) {
                             pdFALSE,                                           // Wait for all the bits,
                             portMAX_DELAY);                                    // Block indefinitely until bit is set
 
-    // Acknowledge the new request only after waiting, and clear the previous run's completion bit first.
     xEventGroupClearBits(this_pipeline->event_group_,
                          EventGroupBits::DECODER_MESSAGE_FINISHED | EventGroupBits::READER_MESSAGE_LOADED_MEDIA_TYPE);
-    xEventGroupSetBits(this_pipeline->event_group_, EventGroupBits::DECODER_MESSAGE_STARTED);
 
     if (!(event_bits & EventGroupBits::PIPELINE_COMMAND_STOP)) {
       const bool is_announcement = this_pipeline->current_is_announcement_;
@@ -556,7 +546,6 @@ void AudioPipeline::decode_task(void *params) {
         }
       }
     }
-    xEventGroupSetBits(this_pipeline->event_group_, EventGroupBits::DECODER_MESSAGE_FINISHED);
   }
 }
 
