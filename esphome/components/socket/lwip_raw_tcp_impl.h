@@ -33,6 +33,9 @@ class LWIPRawCommon {
 
   int bind(const struct sockaddr *name, socklen_t addrlen);
   int close();
+  /// Closes a connected socket with a TCP reset, so lwIP frees what it still holds to send at once instead of waiting
+  /// on a peer that may never acknowledge it. Not for a listener's pcb.
+  void abort();
   int shutdown(int how);
 
   int getpeername(struct sockaddr *name, socklen_t *addrlen);
