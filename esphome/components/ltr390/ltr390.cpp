@@ -169,6 +169,7 @@ void LTR390Component::dump_config() {
                 "  UV Resolution: %u-bit",
                 gain_value(this->gain_als_), resolution_bits(this->res_als_), gain_value(this->gain_uv_),
                 resolution_bits(this->res_uv_));
+  LOG_SUB_SENSORS(this);
 }
 
 void LTR390Component::update() {

@@ -1265,6 +1265,7 @@ _define_filter = filter_source_files_from_defines(
         "api_frame_helper_plaintext.cpp": "USE_API_PLAINTEXT",
         "api_wizard.cpp": "USE_API_WIZARD",
         "api_outgoing_connection.cpp": "USE_API_OUTGOING_CONNECTION",
+        "update_check_requester.cpp": "USE_UPDATE_CLIENT_CHECK",
     }
 )
 
