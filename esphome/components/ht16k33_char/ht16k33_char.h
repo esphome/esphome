@@ -13,6 +13,11 @@ namespace esphome::ht16k33_char {
 // are not 4.
 static constexpr uint8_t DIGITS_PER_CHIP = 4;
 
+enum class WiringType : uint8_t {
+  ADAFRUIT = 0,
+  SPARKFUN = 1,
+};
+
 /// Defines how the board is wired to the chip. This is written by the python code and stored in flash.
 ///   `font`:   Defines which segments to light for ASCII characters from ' ' to '~'.
 ///             One byte each for 7-segment displays, two bytes for 14-segment devices.
@@ -28,7 +33,7 @@ struct Layout {
   const uint32_t *marks;
   uint8_t digits[DIGITS_PER_CHIP];
   bool wide;
-  uint8_t wiring_type;
+  WiringType  wiring_type;
 };
 
 class HT16K33CharDisplay;

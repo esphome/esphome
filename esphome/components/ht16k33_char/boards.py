@@ -1,11 +1,15 @@
 """Board layouts, written for the right-side-up board; the flipped variant is derived."""
 
 from dataclasses import dataclass, replace
+from enum import Enum
 
 DIGITS_PER_CHIP = 4
 
-WIRING_TYPE_ADAFRUIT = 0
-WIRING_TYPE_SPARKFUN = 1
+
+class WIRING_TYPE(Enum):
+    ADAFRUIT = 0
+    SPARKFUN = 1
+
 
 # Defines which segments to light for ASCII characters from ' ' to '~'.
 #  Some characters that do not display correctly are omitted. These are
@@ -120,11 +124,11 @@ class Board:
 
     # Defines the wiring type. Used to make a distinction between the different types
     #  of devices.
-    wiring_type: int = WIRING_TYPE_ADAFRUIT
+    wiring_type: int = WIRING_TYPE.ADAFRUIT
 
     # Converts the segments definition in the font and added character arrays to the correct format for the given board.
     def format_segments(self, input_code):
-        if self.wiring_type is WIRING_TYPE_SPARKFUN:
+        if self.wiring_type is WIRING_TYPE.SPARKFUN:
             # Sparkfun boards switch segments L and N vs the Adafruit wiring. Since we are using the Adafruit wiring
             #  arrangement as standard, we need to switch the segments for the Sparkfun font table.
             tempval = input_code
@@ -179,7 +183,7 @@ ADAFRUIT_7_SEG_056IN = Board(
     digits=(0, 2, 6, 8),
     marks=(Mark(":", 2, 4, 0x02),),
     decimal_point=(0, 0x80),
-    wiring_type=WIRING_TYPE_ADAFRUIT,
+    wiring_type=WIRING_TYPE.ADAFRUIT,
 )
 
 # Adafruit 7 segment 1.2" displays
@@ -199,7 +203,7 @@ ADAFRUIT_7_SEG_12IN = Board(
         Mark(".", 0, 4, 0x08),
         Mark("'", 3, 4, 0x10),
     ),
-    wiring_type=WIRING_TYPE_ADAFRUIT,
+    wiring_type=WIRING_TYPE.ADAFRUIT,
 )
 
 # Adafruit 14 segment .56" displays
@@ -213,7 +217,7 @@ ADAFRUIT_14_SEG = Board(
     digits=(0, 2, 4, 6),
     decimal_point=(1, 0x40),
     wide=True,
-    wiring_type=WIRING_TYPE_ADAFRUIT,
+    wiring_type=WIRING_TYPE.ADAFRUIT,
 )
 
 # Sparkfun 14 segment QWIIC displays
@@ -230,7 +234,7 @@ SPARKFUN_14_SEG = Board(
         Mark(".", 3, 3, 0x01),
     ),
     wide=True,
-    wiring_type=WIRING_TYPE_SPARKFUN,
+    wiring_type=WIRING_TYPE.SPARKFUN,
 )
 
 # Note: if another board is added, it will need to be added to the list below. The string

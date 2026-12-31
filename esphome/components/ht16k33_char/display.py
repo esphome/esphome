@@ -1,10 +1,9 @@
 import esphome.codegen as cg
-from esphome.components import display, i2c
 import esphome.config_validation as cv
+from esphome.components import display, i2c
 from esphome.const import CONF_ADDRESS, CONF_DEVICE, CONF_ID, CONF_INTENSITY
 from esphome.types import ConfigType
-
-from .boards import BOARDS, Board
+from .boards import BOARDS, Board, WIRING_TYPE
 
 DEPENDENCIES = ["i2c"]
 AUTO_LOAD = ["unicode"]
@@ -30,6 +29,21 @@ HT16K33CharDisplayRef = HT16K33CharDisplay.operator("ref")
 Layout = ht16k33_char_ns.struct("Layout")
 
 _request_secondary_slot = cg.slot_counter("HT16K33_CHAR_SECONDARY_COUNT")
+
+# Define a C style enum to pass the wiring type to the C code.
+#  This definition is used in the `board_layout()` function below to pass the
+#  `wiring_type` variable to the C code. If new wiring types are added, they
+#  need to be added to:
+#    - The python struct(`WIRING_TYPE`) in `boards.py`
+#    - The `WiringType.options` and `wiring_type_lookup` below
+#    - The `WiringType` enum in `ht16k33_char.h`
+WiringType = ht16k33_char_ns.enum("WiringType", is_class=True)
+WiringType.options("ADAFRUIT", "SPARKFUN")
+
+wiring_type_lookup = {
+    WIRING_TYPE.ADAFRUIT: WiringType.ADAFRUIT,
+    WIRING_TYPE.SPARKFUN: WiringType.SPARKFUN,
+}
 
 
 def glyph_character(value: object) -> str:
@@ -122,7 +136,7 @@ def board_layout(board: Board) -> cg.MockObj:
                 ),
                 ("digits", board.digits),
                 ("wide", board.wide),
-                ("wiring_type", board.wiring_type),
+                ("wiring_type", wiring_type_lookup[board.wiring_type]),
             )
         ],
     )

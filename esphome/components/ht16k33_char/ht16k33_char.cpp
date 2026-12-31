@@ -185,7 +185,7 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
           continue;
         }
 
-        if (layout.wiring_type == 0) {
+        if (layout.wiring_type == WiringType::ADAFRUIT) {
           // Adafruit wiring.
           const uint8_t at = layout.digits[digit];
           digit = digit + 1;
@@ -195,7 +195,7 @@ bool HT16K33CharDisplay::write_frames_(uint8_t length) {
             ram[at + 1] |= segments >> 8;
         }
 
-        else if (layout.wiring_type == 1) {
+        else if (layout.wiring_type == WiringType::SPARKFUN) {
           // Sparkfun wiring (Sparkfun only makes wide devices)
           const uint8_t at = layout.digits[digit];
           for (uint8_t i = 0; i < 7; i++) {
