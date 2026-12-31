@@ -639,6 +639,9 @@ class WiFiComponent final : public Component {
 #ifdef USE_WIFI_LEASE_CACHE
   void set_lease_cache_max_age(uint32_t seconds) { this->lease_cache_max_age_ = seconds; }
 #endif
+  /// Store every network a scan finds; the results are still freed on connect.
+  void set_full_scan_results(bool full_scan_results) { this->full_scan_results_ = full_scan_results; }
+  /// As set_full_scan_results(), and keep the results after connecting.
   void set_keep_scan_results(bool keep_scan_results) { this->keep_scan_results_ = keep_scan_results; }
   void set_post_connect_roaming(bool enabled) { this->post_connect_roaming_ = enabled; }
 
@@ -1275,7 +1278,8 @@ class WiFiComponent final : public Component {
   bool wifi_initialized_{false};
 #endif
   bool got_ipv4_address_{false};
-  bool keep_scan_results_{false};
+  bool full_scan_results_ : 1 {false};
+  bool keep_scan_results_ : 1 {false};
 #ifdef USE_WIFI_NETWORK_LIST_SCAN
   bool network_list_scan_{false};
 #endif
