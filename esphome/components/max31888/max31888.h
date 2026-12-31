@@ -23,8 +23,7 @@ class MAX31888Sensor final : public PollingComponent, public sensor::Sensor, pub
   }
 
   bool reset_done_{false};
-  bool updating_
-      : 1 {false};  ///< From update() until the conversion time is over, also stops an automation from recursing
+  bool updating_{false};  ///< From update() until the conversion time is over, also stops an automation from recursing
 };
 
 }  // namespace esphome::max31888
