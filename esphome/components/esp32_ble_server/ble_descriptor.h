@@ -20,13 +20,8 @@ class BLECharacteristic;
 
 /// Store a callable in a slot whose owner frees it with free_if_boxed(). One that captures only `this` needs no heap.
 template<typename... Ts, typename F> void replace_callback(Callback<void(Ts...)> &slot, F &&callback) {
-  using CallbackType = Callback<void(Ts...)>;
   slot.free_if_boxed();
-  if constexpr (CallbackType::template fits_inline<F>()) {
-    slot = CallbackType::create(std::forward<F>(callback));
-  } else {
-    slot = CallbackType::create_boxed(std::forward<F>(callback));
-  }
+  slot = Callback<void(Ts...)>::create_owned(std::forward<F>(callback));
 }
 
 // Base class for BLE descriptors

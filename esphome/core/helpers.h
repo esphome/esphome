@@ -2143,6 +2143,21 @@ constexpr float celsius_to(float value, TemperatureUnit unit) {
 /// @name Utilities
 /// @{
 
+template<typename T> struct IsStdFunction : std::false_type {};
+template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
+
+/// Whether a callable has nothing to call: nullptr, a null function pointer or an empty std::function.
+template<typename F> constexpr bool is_empty_callable(const F &callable) {
+  // Not std::is_assignable: after it, GCC says a capturing lambda is not trivially copyable, which boxes it
+  if constexpr (std::is_null_pointer_v<F>) {
+    return true;
+  } else if constexpr (std::is_pointer_v<F> || IsStdFunction<F>::value) {
+    return !callable;
+  } else {
+    return false;
+  }
+}
+
 /// Lightweight type-erased callback (8 bytes on 32-bit) that avoids std::function overhead.
 /// No null check, no exceptions, no heap allocation for small trivially-copyable callables.
 ///
@@ -2242,6 +2257,22 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
   }
 
   // NOLINTEND(performance-unnecessary-value-param)
+
+  /// Store a callable for an owner that frees it with free_if_boxed(): inline if it fits, else on the heap.
+  /// An empty one (see is_empty_callable()) gives an unset Callback, so check fn_ before call().
+  template<typename F> static Callback create_owned(F &&callable) {
+    if constexpr (std::is_null_pointer_v<std::decay_t<F>>) {
+      return {};
+    } else {
+      if (is_empty_callable(callable))
+        return {};
+      if constexpr (fits_inline<F>()) {
+        return create(std::forward<F>(callable));
+      } else {
+        return create_boxed(std::forward<F>(callable));
+      }
+    }
+  }
 
   /// Whether this Callback was made by create_boxed() and not freed by free_if_boxed().
   bool is_boxed() const { return this->fn_ == invoke_boxed; }

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -168,6 +169,49 @@ TEST(CallbackCreateBoxed, FreeIfBoxedFreesOnceAndUnsets) {
   EXPECT_EQ(cb.fn_, nullptr);
   cb.free_if_boxed();
   EXPECT_EQ(destroyed, 1);
+}
+
+TEST(CallbackCreateOwned, OnePointerLambdaStaysInline) {
+  int seen = 0;
+  auto cb = IntCallback::create_owned([&seen](int x) { seen = x; });
+  ASSERT_NE(cb.fn_, nullptr);
+  EXPECT_FALSE(cb.is_boxed());
+  cb.call(5);
+  EXPECT_EQ(seen, 5);
+}
+
+TEST(CallbackCreateOwned, LargerLambdaIsBoxedAndFreedOnce) {
+  int destroyed = 0;
+  int seen = 0;
+  auto cb = IntCallback::create_owned([counter = DestroyCounter(&destroyed), &seen](int x) { seen = x; });
+  EXPECT_TRUE(cb.is_boxed());
+  cb.call(6);
+  EXPECT_EQ(seen, 6);
+  EXPECT_EQ(destroyed, 0);
+  cb.free_if_boxed();
+  EXPECT_EQ(destroyed, 1);
+}
+
+TEST(CallbackCreateOwned, EmptyCallableIsUnset) {
+  void (*null_function)(int) = nullptr;
+  const std::function<void(int)> empty;
+  EXPECT_EQ(IntCallback::create_owned(nullptr).fn_, nullptr);
+  EXPECT_EQ(IntCallback::create_owned(null_function).fn_, nullptr);
+  EXPECT_EQ(IntCallback::create_owned(empty).fn_, nullptr);
+  EXPECT_EQ(IntCallback::create_owned(std::function<void(int)>()).fn_, nullptr);
+}
+
+TEST(CallbackCreateOwned, SetFunctionPointerAndStdFunctionAreCalled) {
+  static int seen;
+  seen = 0;
+  void (*function)(int) = [](int x) { seen += x; };
+  auto from_pointer = IntCallback::create_owned(function);
+  auto from_function = IntCallback::create_owned(std::function<void(int)>(function));
+  from_pointer.call(1);
+  from_function.call(2);
+  EXPECT_EQ(seen, 3);
+  from_pointer.free_if_boxed();
+  from_function.free_if_boxed();
 }
 
 // A capture whose destructor frees the same Callback again, as an owner's cleanup might
