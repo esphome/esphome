@@ -128,8 +128,8 @@ LWIP_TCP_OUT_NEW = f"""{_LWIP_TCP_OUT_HEURISTIC}
      *
      * With LWIP_NETIF_TX_SINGLE_PBUF, is data already queued, or is this
      * a later segment of the same write? Then this segment waits behind
-     * it, and as tcp_write cannot chain a pbuf onto a queued segment
-     * (phase 2), only its oversize can take later writes.
+     * other data, and as tcp_write cannot chain a pbuf onto a queued
+     * segment (phase 2), only its oversize can take later writes.
      */
     if ((apiflags & TCP_WRITE_FLAG_MORE) ||
         (!(pcb->flags & TF_NODELAY) &&
