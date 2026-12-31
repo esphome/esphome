@@ -244,10 +244,10 @@ void USBUartComponent::loop() {
     }
   }
 
-  // Log dropped USB data periodically
+  // Only a failed chunk allocation drops data; a full queue pauses the input instead
   uint16_t dropped = this->usb_data_queue_.get_and_reset_dropped_count();
   if (dropped > 0) {
-    ESP_LOGW(TAG, "Dropped %u USB data chunks due to buffer overflow", dropped);
+    ESP_LOGW(TAG, "Dropped %u USB data chunks: out of memory", dropped);
   }
 
   // Disable loop when idle. Callbacks re-enable via enable_loop_soon_any_context().
