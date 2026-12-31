@@ -68,10 +68,9 @@ class MiCS5524Component : public PollingComponent {
   void set_reference(float reference) { this->reference_ = reference; }
   /// Deferred until the warm-up window ends.
   void request_calibration();
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(ratio)
-  // RS only exists in the datasheet model.
-  SUB_SENSOR(rs)
+  SUB_SENSORS((voltage, "Voltage"), (ratio, "Ratio"),
+              // RS only exists in the datasheet model.
+              (rs, "RS"))
 
  protected:
   /// Averaged, scaled output voltage (V); the conversions run back to back.
@@ -122,7 +121,9 @@ class MiCS5524Component : public PollingComponent {
   float reference_{0.0f};
 
   uint32_t preference_key_{0};
+#ifdef USE_MICS_5524_PREFERENCES
   ESPPreferenceObject reference_pref_;
+#endif
 
   // Sized by code generation; the host unit tests run none, so the list compiles out there.
 #ifdef MICS_5524_GAS_COUNT

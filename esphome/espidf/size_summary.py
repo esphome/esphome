@@ -10,7 +10,8 @@ byte-identical to PlatformIO's output:
 
 The format matches ``script/ci_memory_impact_extract.py`` so CI memory
 analysis works unchanged on native ESP-IDF builds. RAM usage comes from
-the DRAM (or unified DIRAM) region of the linker map. Flash used is the
+the DRAM region of the linker map (named DIRAM on unified chips and HP
+SRAM on the ESP32-C5). Flash used is the
 exact image size matching the ``Total image size`` line: json2
 ``total_size`` when present, otherwise derived from the ELF (see
 ``_image_size_from_elf``). Flash total is taken from
@@ -30,9 +31,9 @@ import csv
 import json
 import logging
 from pathlib import Path
-import struct
 
 from esphome.build_helpers.size_summary import print_size_line
+from esphome.espidf.elf32 import SHF_ALLOC, SHT_PROGBITS, section_headers
 
 _LOGGER = logging.getLogger(__name__)
 _SIZE_SUFFIXES = {"K": 1024, "M": 1024 * 1024}
@@ -80,24 +81,11 @@ def _image_size_from_elf(elf: Path) -> int:
     esptool's ``ELFFile`` filters sections differently and would not.
     Raises ``ValueError`` for anything but a well-formed ELF32 LE file.
     """
-    with elf.open("rb") as f:
-        header = f.read(52)  # ELF32 header
-        if len(header) < 52 or header[:6] != b"\x7fELF\x01\x01":
-            raise ValueError(f"{elf} is not a 32-bit little-endian ELF")
-        (e_shoff,) = struct.unpack_from("<I", header, 0x20)  # e_shoff
-        e_shentsize, e_shnum = struct.unpack_from("<HH", header, 0x2E)
-        if e_shentsize < 40:  # sizeof(Elf32_Shdr)
-            raise ValueError(f"{elf} has an invalid section header size")
-        f.seek(e_shoff)
-        table = f.read(e_shnum * e_shentsize)
-    if len(table) < e_shnum * e_shentsize:
-        raise ValueError(f"{elf} has a truncated section header table")
-    total = 0
-    for off in range(0, e_shnum * e_shentsize, e_shentsize):
-        sh_type, sh_flags = struct.unpack_from("<II", table, off + 4)
-        (sh_size,) = struct.unpack_from("<I", table, off + 20)
-        if sh_type == 1 and sh_flags & 0x2:  # SHT_PROGBITS with SHF_ALLOC
-            total += sh_size
+    total = sum(
+        section.size
+        for section in section_headers(elf)
+        if section.type == SHT_PROGBITS and section.flags & SHF_ALLOC
+    )
     if total == 0:
         # A used-0-bytes Flash line would read as a real measurement
         raise ValueError(f"{elf} has no allocated PROGBITS sections")
@@ -129,11 +117,13 @@ def print_summary(size_json: Path, partitions_csv: Path, firmware_elf: Path) -> 
         for entry in (layout if isinstance(layout, list) else [])
         if isinstance(entry, dict)
     }
-    # Every chip has a DRAM or DIRAM region, so a warning here usually
+    # Every chip has one of these regions, so a warning here usually
     # means the esp_idf_size json schema changed
-    ram_region = regions.get("DRAM") or regions.get("DIRAM")
+    ram_region = regions.get("DRAM") or regions.get("DIRAM") or regions.get("HP SRAM")
     if ram_region is None:
-        _LOGGER.warning("Skipping RAM summary: no DRAM/DIRAM region in %s", size_json)
+        _LOGGER.warning(
+            "Skipping RAM summary: no DRAM/DIRAM/HP SRAM region in %s", size_json
+        )
     elif (
         isinstance(ram_total := ram_region.get("total"), int)
         and ram_total > 0

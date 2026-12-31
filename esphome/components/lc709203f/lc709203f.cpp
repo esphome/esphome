@@ -76,17 +76,17 @@ void Lc709203f::update() {
 
   if (this->state_ == STATE_NORMAL) {
     // Note: If we fail to read from the data registers, we do not report any sensor reading.
-    if (this->voltage_sensor_ != nullptr) {
+    if (this->battery_voltage_sensor_ != nullptr) {
       if (this->get_register_(LC709203F_CELL_VOLTAGE, &buffer) == i2c::NO_ERROR) {
         // Raw units are mV
-        this->voltage_sensor_->publish_state(static_cast<float>(buffer) / 1000.0f);
+        this->battery_voltage_sensor_->publish_state(static_cast<float>(buffer) / 1000.0f);
         this->status_clear_warning();
       }
     }
-    if (this->battery_remaining_sensor_ != nullptr) {
+    if (this->battery_level_sensor_ != nullptr) {
       if (this->get_register_(LC709203F_ITE, &buffer) == i2c::NO_ERROR) {
         // Raw units are .1%
-        this->battery_remaining_sensor_->publish_state(static_cast<float>(buffer) / 10.0f);
+        this->battery_level_sensor_->publish_state(static_cast<float>(buffer) / 10.0f);
         this->status_clear_warning();
       }
     }
@@ -154,12 +154,9 @@ void Lc709203f::dump_config() {
                 this->pack_voltage_ == 0x0000 ? LOG_STR_LITERAL("8") : LOG_STR_LITERAL("7"));
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Battery Remaining", this->battery_remaining_sensor_);
-
+  LOG_SUB_SENSORS(this);
   if (this->temperature_sensor_ != nullptr) {
-    LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-    ESP_LOGCONFIG(TAG, "    B_Constant: %d", this->b_constant_);
+    ESP_LOGCONFIG(TAG, "  Temperature B_Constant: %d", this->b_constant_);
   } else {
     ESP_LOGCONFIG(TAG, "  No Temperature Sensor");
   }

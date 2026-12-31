@@ -1,3 +1,16 @@
+esphome:
+  on_boot:
+    - lambda: |-
+        // Captures too much to be stored inline
+        uint32_t first = millis();
+        uint32_t second = first + 1;
+        id(test_notify_characteristic)->on_read([first, second](uint16_t id) {
+          ESP_LOGD("test", "Read by %u: %u", id, (unsigned) (first + second));
+        });
+        id(test_change_descriptor)->on_write([first, second](std::span<const uint8_t> data, uint16_t id) {
+          ESP_LOGD("test", "%u bytes: %u", (unsigned) data.size(), (unsigned) (first + second));
+        });
+
 esp32_ble_server:
   id: ble_server
   manufacturer_data: [0x72, 0x4, 0x00, 0x23]
@@ -192,3 +205,8 @@ climate:
       - ble_server.characteristic.set_value:
           id: test_notify_characteristic
           value: !lambda "return std::vector<uint8_t>{0, 1, 2};"
+    # Passes the climate itself, which cannot be copied
+    on_state:
+      - ble_server.characteristic.set_value:
+          id: test_notify_characteristic
+          value: !lambda "return {static_cast<uint8_t>(x.mode)};"

@@ -1,7 +1,7 @@
-from esphome import automation, codegen as cg
+from esphome import codegen as cg
 from esphome.const import CONF_TEXT, CONF_VALUE
 from esphome.cpp_generator import MockObj
-from esphome.cpp_types import Component, esphome_ns
+from esphome.cpp_types import Component
 
 from .defines import CONF_SELECTED_INDEX
 
@@ -14,11 +14,6 @@ class LvType(cg.MockObjClass):
         self.value = kwargs.pop("lvalue", lambda w: w.obj)
         self.has_on_value = kwargs.pop("has_on_value", False)
         self.value_property = None
-
-    def get_arg_type(self):
-        if len(self.args) == 0:
-            return None
-        return [arg[0] for arg in self.args]
 
     @property
     def name(self):
@@ -43,12 +38,8 @@ lv_coord_t = cg.global_ns.namespace("lv_coord_t")
 lv_event_code_t = cg.global_ns.enum("lv_event_code_t")
 lv_indev_type_t = cg.global_ns.enum("lv_indev_type_t")
 lv_key_t = cg.global_ns.enum("lv_key_t")
-PlainTrigger = esphome_ns.class_("Trigger<>", automation.Trigger.template())
-DrawEndTrigger = esphome_ns.class_(
-    "Trigger<uint32_t, uint32_t>", automation.Trigger.template(cg.uint32, cg.uint32)
-)
 lvgl_ns = cg.esphome_ns.namespace("lvgl")
-IdleTrigger = lvgl_ns.class_("IdleTrigger", automation.Trigger.template())
+IdleDetector = lvgl_ns.class_("IdleDetector")
 lv_lambda_t = lvgl_ns.class_("LvLambdaComponent", Component)
 LvCompound = lvgl_ns.class_("LvCompound")
 lv_font_t = cg.global_ns.class_("lv_font_t")

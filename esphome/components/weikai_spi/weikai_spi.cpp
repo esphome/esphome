@@ -18,23 +18,6 @@ uint32_t elapsed_ms(uint32_t &last_time) {
   return e;
 };
 
-/// @brief Converts the parity enum value to a C string
-/// @param parity enum
-/// @return the string
-const char *p2s(uart::UARTParityOptions parity) {
-  using namespace uart;
-  switch (parity) {
-    case UART_CONFIG_PARITY_NONE:
-      return "NONE";
-    case UART_CONFIG_PARITY_EVEN:
-      return "EVEN";
-    case UART_CONFIG_PARITY_ODD:
-      return "ODD";
-    default:
-      return "UNKNOWN";
-  }
-}
-
 enum RegType { REG = 0, FIFO = 1 };            ///< Register or FIFO
 enum CmdType { WRITE_CMD = 0, READ_CMD = 1 };  ///< Read or Write transfer
 

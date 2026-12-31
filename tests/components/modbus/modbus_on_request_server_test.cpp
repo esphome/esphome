@@ -352,10 +352,6 @@ class MonitorServerHeld : public MonitorServer {
     // The test main does not construct App as generated code does.
     static const bool APP_CONSTRUCTED = (new (&App) Application(), true);
     (void) APP_CONSTRUCTED;
-    // Writable buffers, since a build with a MAC suffix writes it into the name
-    static char name[] = "test_modbus";
-    static char friendly_name[] = "";
-    App.pre_setup(name, sizeof(name) - 1, friendly_name, 0);
     MonitorServer::SetUp();
     this->hub_.register_device(&this->device_);
     this->hub_.busy = true;

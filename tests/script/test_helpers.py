@@ -2172,3 +2172,10 @@ def test_lpt_partition_tie_determinism() -> None:
     items = [f"i{n}" for n in range(4)]
     weights = dict.fromkeys(items, 1.0)
     assert helpers.lpt_partition(items, weights, 2) == [["i0", "i2"], ["i1", "i3"]]
+
+
+def test_lpt_partition_continues_from_groups() -> None:
+    """Seeded groups count toward the balance and keep their items first."""
+    weights = {"a": 5.0, "b": 1.0, "c": 1.0, "d": 1.0}
+    groups = helpers.lpt_partition(["c", "d"], weights, 2, groups=[["a"], ["b"]])
+    assert groups == [["a"], ["b", "c", "d"]]

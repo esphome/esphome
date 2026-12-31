@@ -88,6 +88,10 @@ class NextionComponentBase {
   virtual void set_state_from_string(const std::string &state_value, bool publish, bool send_to_nextion) {};
   virtual void send_state_to_nextion() {};
   bool get_needs_to_send_update() const { return this->needs_to_send_update_; }
+  /// Set on the component of a queue entry the setup created, so an unanswered setup command is reported after a
+  /// display restart too
+  void set_setup_command(bool setup_command) { this->setup_command_ = setup_command; }
+  bool is_setup_command() const { return this->setup_command_; }
 
  protected:
   std::string variable_name_;
@@ -101,5 +105,6 @@ class NextionComponentBase {
 #endif  // USE_NEXTION_WAVEFORM
 
   bool needs_to_send_update_{false};
+  bool setup_command_{false};  // Fits in the padding after needs_to_send_update_
 };
 }  // namespace esphome::nextion

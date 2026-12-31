@@ -16,12 +16,10 @@ ESPHOME_LOG_TAG(TAG, "debug");
 void DebugComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "Debug component:");
 #ifdef USE_TEXT_SENSOR
-  LOG_TEXT_SENSOR("  ", "Device info", this->device_info_text_sensor_);
+  LOG_TEXT_SENSOR("  ", "Device info", this->device_text_sensor_);
 #endif  // USE_TEXT_SENSOR
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Free space on heap", this->free_sensor_);
-  LOG_SENSOR("  ", "Largest free heap block", this->block_sensor_);
-  LOG_SENSOR("  ", "CPU frequency", this->cpu_frequency_sensor_);
+  LOG_SUB_SENSORS(this);
 #ifdef USE_ESP8266
   LOG_SENSOR("  ", "Heap fragmentation", this->fragmentation_sensor_);
 #endif  // USE_ESP8266
@@ -46,7 +44,7 @@ void DebugComponent::dump_config() {
   pos = get_device_info_(std::span<char, DEVICE_INFO_BUFFER_SIZE>(device_info_buffer), pos);
 
 #ifdef USE_TEXT_SENSOR
-  PUBLISH_STATE(this->device_info_text_sensor_, device_info_buffer, pos);
+  PUBLISH_STATE(this->device_text_sensor_, device_info_buffer, pos);
   if (this->reset_reason_text_sensor_ != nullptr) {
     char reset_reason_buffer[RESET_REASON_BUFFER_SIZE];
     this->reset_reason_text_sensor_->publish_state(

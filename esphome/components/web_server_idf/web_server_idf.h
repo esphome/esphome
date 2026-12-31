@@ -183,6 +183,8 @@ class AsyncWebServerRequest {
   /// Called when the request ends, including early returns.
   // NOLINTNEXTLINE(readability-identifier-naming)
   void onDisconnect(std::function<void()> fn) { this->on_disconnect_ = std::move(fn); }
+  /// Call fn(arg) on the httpd task when this request's connection closes. Watches one connection at a time.
+  void on_connection_close(void (*fn)(void *), void *arg);
 #endif
 
   /// sess_ctx is reserved for AsyncStreamResponse: the server's close_fn treats any session context as one.
@@ -220,7 +222,12 @@ class AsyncWebServer {
   ~AsyncWebServer() { this->end(); }
 
   // NOLINTNEXTLINE(readability-identifier-naming)
-  void onNotFound(std::function<void(AsyncWebServerRequest *request)> &&fn) { on_not_found_ = std::move(fn); }
+  template<typename F> void onNotFound(F &&fn) {
+    static_assert(
+        Callback<void(AsyncWebServerRequest *)>::fits_inline<F>(),
+        "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
+    this->on_not_found_ = Callback<void(AsyncWebServerRequest *)>::create(std::forward<F>(fn));
+  }
 
   void begin();
   void end();
@@ -262,7 +269,7 @@ class AsyncWebServer {
   esp_err_t handle_multipart_upload_(httpd_req_t *r, const char *content_type);
 #endif
   std::vector<AsyncWebHandler *> handlers_;
-  std::function<void(AsyncWebServerRequest *request)> on_not_found_{};
+  Callback<void(AsyncWebServerRequest *)> on_not_found_{};
 };
 
 class AsyncWebHandler {
@@ -331,7 +338,7 @@ class AsyncStreamResponse {
   void refresh_lru_();
   static void refresh_lru_work(void *arg);
   // httpd closes the socket before it clears the session, so this can still match a closed fd; write() also checks
-  // socket_closed_
+  // SEND_STATE_CLOSED
   bool owns_session_(int fd) const { return fd != 0 && httpd_sess_get_ctx(this->hd_, fd) == this; }
   static void destroy(void *p);
   // Starts the stall clock; once it has run SEND_STALL_TIMEOUT_MS, logs reason and closes. True when it closed.
@@ -343,11 +350,15 @@ class AsyncStreamResponse {
   StallClock stall_;
   uint32_t next_close_attempt_ms_{0};
   uint32_t last_lru_refresh_ms_{0};
+  // SEND_STATE_SENDING while write() checks ownership and sends; SEND_STATE_CLOSED once socket_closing() ran
+  // Word sized: fetch_add and fetch_sub are already linked on ESP32-C2/C3, which have no atomic instructions
+  std::atomic<uint32_t> send_state_{0};
+  static constexpr uint32_t SEND_STATE_CLOSED = 1;
+  static constexpr uint32_t SEND_STATE_SENDING = 2;
   // Set on the main loop before queueing close work, cleared by the HTTPD-task callback when done.
-  std::atomic<bool> close_work_queued_{false};
-  std::atomic<bool> lru_work_queued_{false};
-  // Guarded by the stream send mutex
-  bool socket_closed_{false};
+  // uint8_t, not bool: GCC on Xtensa makes atomic<bool> loads out-of-line calls
+  std::atomic<uint8_t> close_work_queued_{0};
+  std::atomic<uint8_t> lru_work_queued_{0};
   // Main-loop only; the HTTPD task never reads or writes these flags.
   // One byte, so the stream's flags share a word on 32-bit targets
   struct LoopFlags {

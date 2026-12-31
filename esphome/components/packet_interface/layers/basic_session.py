@@ -2,6 +2,7 @@
 
 import esphome.codegen as cg
 from esphome.components import binary_sensor
+from esphome.components.const import CONF_KEEP_ALIVE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BINARY_SENSOR,
@@ -21,8 +22,6 @@ from . import (
     packet_interface_ns,
     remaining_packet_size,
 )
-
-CONF_KEEP_ALIVE = "keep_alive"
 
 # The packet type byte; a keep-alive is the type and a 4-byte boot id
 HEADER_SIZE = 1

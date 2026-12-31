@@ -21,10 +21,7 @@ void MR60BHA2Component::dump_config() {
   LOG_BINARY_SENSOR(" ", "People Exist Binary Sensor", this->has_target_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  LOG_SENSOR(" ", "Breath Rate Sensor", this->breath_rate_sensor_);
-  LOG_SENSOR(" ", "Heart Rate Sensor", this->heart_rate_sensor_);
-  LOG_SENSOR(" ", "Distance Sensor", this->distance_sensor_);
-  LOG_SENSOR(" ", "Target Number Sensor", this->num_targets_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 

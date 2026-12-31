@@ -32,5 +32,4 @@ async def to_code(config: ConfigType) -> None:
         phase_sensors = text_sensor.sub_text_sensors(phase_cfg, hub=hub)
         await phase_sensors.indexed(PHASES, prefix="phase_status")
 
-    text_sensors = text_sensor.sub_text_sensors(config)
-    await text_sensors(CONF_FREQUENCY_STATUS, hub.set_freq_status_text_sensor)
+    await text_sensor.sub_text_sensors(config, hub=hub)(CONF_FREQUENCY_STATUS)

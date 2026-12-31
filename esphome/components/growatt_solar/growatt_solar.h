@@ -74,16 +74,12 @@ class GrowattSolar final : public PollingComponent, public modbus::ModbusClientD
 
   void set_protocol_version(GrowattProtocolVersion protocol_version) { this->protocol_version_ = protocol_version; }
 
-  SUB_SENSOR(inverter_status)
+  SUB_SENSORS((inverter_status, "Inverter Status"), (frequency, "Frequency"), (active_power, "Active Power"),
+              (pv_active_power, "PV Active Power"), (energy_production_day, "Energy Production Day"),
+              (total_energy_production, "Total Energy Production"),
+              (inverter_module_temp, "Inverter Module Temperature"))
 
-  SUB_SENSOR(grid_frequency)
-  SUB_SENSOR(grid_active_power)
-  SUB_SENSOR(pv_total_active_power)
-
-  SUB_SENSOR(today_production)
-  SUB_SENSOR(total_energy_production)
-  SUB_SENSOR(inverter_module_temp)
-
+  // Per-phase and per-string values
   SUB_SENSOR_INDEXED(voltage, phases_, voltage_sensor_)
   SUB_SENSOR_INDEXED(current, phases_, current_sensor_)
   SUB_SENSOR_INDEXED(active_power, phases_, active_power_sensor_)

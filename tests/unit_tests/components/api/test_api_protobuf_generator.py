@@ -18,11 +18,13 @@ sys.path.insert(0, str(Path(__file__).parents[4] / "script" / "api_protobuf"))
 import aioesphomeapi.api_options_pb2 as pb  # noqa: E402
 from api_protobuf import (  # noqa: E402
     MAX_MESSAGE_ID,
+    RECEIVE_CASES,
     SOURCE_BOTH,
     SOURCE_CLIENT,
     SOURCE_SERVER,
     _make_ifdef_line,
     build_message_type,
+    build_service_message_type,
     create_field_type_info,
     get_varint64_ifdef,
     validate_message_id,
@@ -283,7 +285,7 @@ def test_decode_cases_carry_field_number_and_wire_type(
             MESSAGE,
             True,
             "WIRE_TYPE_LENGTH_DELIMITED",
-            "value.decode_to_message(this->value.back());",
+            "value.decode_to_message(this->value.emplace_back());",
         ),
     ],
 )
@@ -295,8 +297,6 @@ def test_repeated_and_message_fields_decode_through_the_same_case_shape(
     lines = case.splitlines()
     assert lines[0] == f"case proto_tag(7, {wire_type}):", case
     assert store in case, case
-    if field_type == MESSAGE and repeated:
-        assert "this->value.emplace_back();" in case, case
     assert lines[-1].strip() == "break;", case
 
 
@@ -358,13 +358,29 @@ def test_fixed_vector_message_keeps_its_own_decode() -> None:
     )
     assert header.count("void decode(const uint8_t *buffer, size_t length);") == 1
     assert "void Sized::decode(const uint8_t *buffer, size_t length) {" in cpp
-    assert "ProtoDecodableMessage::count_repeated_field(buffer, length, 1)" in cpp
     assert (
         cpp.count(
             "ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);"
         )
         == 1
     )
+
+
+def test_fixed_vector_fields_are_counted_in_one_pass() -> None:
+    """Every FixedVector field of a message is counted by one scan, then each is sized from its slot."""
+    desc = descriptor_pb2.DescriptorProto(name="Sized")
+    for name, number in (("first", 2), ("second", 5)):
+        field = desc.field.add(name=name, number=number, type=UINT32)
+        field.label = descriptor_pb2.FieldDescriptorProto.LABEL_REPEATED
+        field.options.Extensions[pb.fixed_vector] = True
+    _, cpp, _ = build_message_type(desc, {}, {"Sized": SOURCE_CLIENT})
+    assert cpp.count("count_repeated_fields(") == 1
+    assert (
+        "static constexpr uint16_t TAGS[] PROGMEM = {proto_tag(2, WIRE_TYPE_VARINT), proto_tag(5, WIRE_TYPE_VARINT)};"
+        in cpp
+    )
+    assert "this->first.init(counts[0]);" in cpp
+    assert "this->second.init(counts[1]);" in cpp
 
 
 @pytest.mark.parametrize("source", [SOURCE_CLIENT, SOURCE_SERVER, SOURCE_BOTH])
@@ -467,3 +483,109 @@ def test_progmem_rejected_on_repeated_string() -> None:
     field.options.Extensions[pb.progmem] = True
     with pytest.raises(ValueError, match="progmem on field 'value'"):
         create_field_type_info(field, needs_decode=False)
+
+
+def _received(
+    name: str, id_: int, *, fields: bool = True
+) -> descriptor_pb2.DescriptorProto:
+    desc = descriptor_pb2.DescriptorProto(name=name)
+    if fields:
+        desc.field.add(name="value", number=1, type=UINT32)
+    desc.options.Extensions[pb.id] = id_
+    return desc
+
+
+@pytest.mark.parametrize(
+    ("name", "fields", "reply", "declaration", "calls"),
+    [
+        (
+            "FooRequest",
+            True,
+            None,
+            "void on_foo_request(const FooRequest &msg);\n",
+            ["this->on_foo_request(msg);"],
+        ),
+        (
+            "DisconnectRequest",
+            True,
+            "DisconnectResponse",
+            "void on_disconnect_request(const DisconnectRequest &msg, DisconnectResponse &resp);\n",
+            [
+                "DisconnectResponse resp;",
+                "this->on_disconnect_request(msg, resp);",
+                "this->send_or_fatal_(resp);",
+            ],
+        ),
+        (
+            "DeviceWizardRequest",
+            False,
+            "DeviceWizardResponse",
+            "void on_device_wizard_request(DeviceWizardResponse &resp);\n",
+            [
+                "DeviceWizardResponse resp;",
+                "this->on_device_wizard_request(resp);",
+                "this->send_or_fatal_(resp);",
+            ],
+        ),
+        (
+            "PingRequest",
+            False,
+            None,
+            "void on_ping_request();\n",
+            ["this->on_ping_request();"],
+        ),
+        (
+            "BluetoothGATTReadRequest",
+            True,
+            None,
+            "",
+            ["bluetooth_proxy::global_bluetooth_proxy->bluetooth_gatt_read(msg);"],
+        ),
+    ],
+)
+def test_received_message_handler_and_dispatch(
+    name: str, fields: bool, reply: str | None, declaration: str, calls: list[str]
+) -> None:
+    """Each received message gets one APIConnection handler declaration, unless the dispatcher
+    forwards it on its own; reply handlers fill the reply the dispatcher sends."""
+    id_ = 9000
+    hout = build_service_message_type(
+        _received(name, id_, fields=fields),
+        {name: SOURCE_CLIENT},
+        {name: reply} if reply else {},
+    )
+    case = RECEIVE_CASES.pop(id_)[0]
+    assert hout == declaration
+    lines = [line.strip() for line in case.splitlines()]
+    positions = [lines.index(call) for call in calls]
+    assert positions == sorted(positions), case
+    assert lines[-1] == "break;"
+    if not declaration:
+        assert "this->on_" not in case
+
+
+def test_server_only_message_has_no_handler() -> None:
+    """A message the device only sends gets no handler and no dispatch case."""
+    assert (
+        build_service_message_type(
+            _received("FooResponse", 9001), {"FooResponse": SOURCE_SERVER}, {}
+        )
+        is None
+    )
+    assert 9001 not in RECEIVE_CASES
+
+
+def test_proxy_connection_handlers_also_need_the_proxy() -> None:
+    """Proxy connection handlers also need USE_BLUETOOTH_PROXY."""
+    name = "SubscribeBluetoothConnectionsFreeRequest"
+    desc = _received(name, 9002)
+    desc.options.Extensions[pb.ifdef] = "USE_BLUETOOTH_PROXY_CONNECTIONS"
+    hout = build_service_message_type(desc, {name: SOURCE_CLIENT}, {})
+    assert RECEIVE_CASES.pop(9002)[1] == (
+        "USE_BLUETOOTH_PROXY && USE_BLUETOOTH_PROXY_CONNECTIONS"
+    )
+    assert hout == (
+        "#if defined(USE_BLUETOOTH_PROXY) && defined(USE_BLUETOOTH_PROXY_CONNECTIONS)\n"
+        f"void on_subscribe_bluetooth_connections_free_request(const {name} &msg);\n"
+        "#endif\n"
+    )

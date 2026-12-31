@@ -68,11 +68,10 @@
 // Shared state and safety rationale:
 //
 //   esphome_main_task_handle (TaskHandle_t, 4 bytes, defined in main_task.c):
-//     Written once by main loop in Application::setup(). Read by TCP/IP thread
+//     Written once by the main task in arch_init(). Read by TCP/IP thread
 //     (in callback) and background tasks (in wake).
-//     Safe: write-once-then-read pattern. Socket hooks may run before setup(),
-//     but the NULL check on esphome_main_task_handle in the callback provides correct
-//     degraded behavior — notifications are simply skipped until setup() completes.
+//     Safe: write-once-then-read pattern. The write comes before any component's setup(),
+//     so before any socket is hooked.
 //
 //   s_original_callback (netconn_callback, 4-byte function pointer):
 //     Written by main loop in hook_socket() (only when NULL — set once).
@@ -171,6 +170,10 @@ static netconn_callback s_original_callback = NULL;
 
 extern void esphome_wake_loop_threadsafe(void);
 
+#ifdef USE_API_IDLE_LOOP_OFF
+extern void esphome_wake_api_component_any_context(void);
+#endif
+
 #ifdef USE_OTA_PLATFORM_ESPHOME
 static struct netconn *s_ota_listener_conn = NULL;
 extern void esphome_wake_ota_component_any_context(void);
@@ -196,12 +199,23 @@ static void esphome_socket_event_callback(struct netconn *conn, enum netconn_evt
   // (rcvevent++ with a NULL pbuf or error in recvmbox), so error conditions
   // already wake the main loop through the RCVPLUS path.
   if (evt == NETCONN_EVT_RCVPLUS) {
+#if TCP_TMR_INTERVAL > 500
+    // lwIP's delayed ACK waits for its TCP timer, past the 0.5 s RFC 1122 allows, and the sender resends
+    // meanwhile. Usually called from tcp_input(), whose tcp_output() then sends this ACK at once, so a
+    // reply sent right after can no longer carry it.
+    if (len > 0 && NETCONNTYPE_GROUP(conn->type) == NETCONN_TCP)
+      tcp_set_flags(conn->pcb.tcp, TF_ACK_NOW);
+#endif
 #ifdef USE_OTA_PLATFORM_ESPHOME
     // Mark OTA pending-enable only for events on its listen socket. MUST happen
     // before the main task is notified so the flags are visible when it wakes.
     if (conn == s_ota_listener_conn) {
       esphome_wake_ota_component_any_context();
     }
+#endif
+#ifdef USE_API_IDLE_LOOP_OFF
+    // Not filtered by socket: another component's socket only costs one idle API pass
+    esphome_wake_api_component_any_context();
 #endif
     esphome_wake_loop_threadsafe();
   }
@@ -249,6 +263,14 @@ bool esphome_lwip_set_nodelay(struct lwip_sock *sock, bool enable) {
     tcp_nagle_enable(sock->conn->pcb.tcp);
   }
   return true;
+}
+
+bool esphome_lwip_tcp_all_acked(struct lwip_sock *sock) {
+  if (sock == NULL || sock->conn == NULL || NETCONNTYPE_GROUP(sock->conn->type) != NETCONN_TCP)
+    return true;
+  const struct tcp_pcb *pcb = sock->conn->pcb.tcp;
+  // A listening pcb is the smaller tcp_pcb_listen, which has no send queues
+  return pcb == NULL || pcb->state == LISTEN || (pcb->unacked == NULL && pcb->unsent == NULL);
 }
 
 #endif  // USE_LWIP_FAST_SELECT

@@ -1,0 +1,11 @@
+storage:
+  - platform: nor_flash
+    id: nor_flash_chip
+    cs_pin: ${cs_pin}
+    wp_pin: ${wp_pin}
+    hold_pin: ${hold_pin}
+    partitions:
+      - id: nor_flash_first
+        size: 64KB
+      - id: nor_flash_rest
+        offset: 1MB

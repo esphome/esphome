@@ -32,7 +32,7 @@ PROTOCOL_PI30 = "PI30"
 PROTOCOL_PI17 = "PI17"
 
 pipsolar_ns = cg.esphome_ns.namespace("pipsolar")
-PipsolarComponent = pipsolar_ns.class_("Pipsolar", cg.Component)
+PipsolarComponent = pipsolar_ns.class_("Pipsolar", cg.PollingComponent)
 
 PROTOCOLS = {
     PROTOCOL_PI30: pipsolar_ns.PROTOCOL_PI30,

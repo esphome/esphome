@@ -23,22 +23,8 @@ uint32_t elapsed_ms(uint32_t &last_time) {
   return e;
 };
 
-/// @brief Converts the parity enum value to a C string
-/// @param parity enum
-/// @return the string
-const char *p2s(uart::UARTParityOptions parity) {
-  using namespace uart;
-  switch (parity) {
-    case UART_CONFIG_PARITY_NONE:
-      return "NONE";
-    case UART_CONFIG_PARITY_EVEN:
-      return "EVEN";
-    case UART_CONFIG_PARITY_ODD:
-      return "ODD";
-    default:
-      return "UNKNOWN";
-  }
-}
+// Indexed by uart::UARTParityOptions; MARK and SPACE print UNKNOWN
+PROGMEM_STRING_TABLE(ParityStrings, "NONE", "EVEN", "ODD", "UNKNOWN");
 
 /// @brief Display a buffer in hexadecimal format (32 hex values / line) for debug
 void print_buffer(const char *tag, const uint8_t *data, size_t length, int level) {
@@ -261,7 +247,8 @@ void WeikaiChannel::dump_channel() {
                 "    Data bits: %u\n"
                 "    Stop bits: %u\n"
                 "    Parity: %s",
-                this->get_channel_name(), this->baud_rate_, this->data_bits_, this->stop_bits_, p2s(this->parity_));
+                this->get_channel_name(), this->baud_rate_, this->data_bits_, this->stop_bits_,
+                LOG_STR_ARG(ParityStrings::get_log_str(this->parity_)));
 }
 
 void WeikaiChannel::reset_fifo_() {
@@ -289,8 +276,19 @@ void WeikaiChannel::set_line_param_() {
   this->reg(WKREG_LCR) = lcr;  // write LCR
   char bin_buf[9];
   ESP_LOGV(TAG, "    line config: %d data_bits, %d stop_bits, parity %s register [%s]", this->data_bits_,
-           this->stop_bits_, p2s(this->parity_), format_bin_to(bin_buf, lcr));
+           this->stop_bits_, LOG_STR_ARG(ParityStrings::get_log_str(this->parity_)), format_bin_to(bin_buf, lcr));
 }
+
+#ifdef USE_UART_LOAD_SETTINGS
+void WeikaiChannel::load_settings(bool dump_config) {
+  if (this->baud_rate_ == 0) {  // set_baudrate_() divides by it
+    ESP_LOGW(TAG, "Baud rate 0 is not valid; settings not changed");
+    return;
+  }
+  this->set_line_param_();
+  this->set_baudrate_();
+}
+#endif
 
 void WeikaiChannel::set_baudrate_() {
   if (this->baud_rate_ > this->parent_->crystal_ / 16) {

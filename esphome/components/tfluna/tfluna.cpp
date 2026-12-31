@@ -28,16 +28,13 @@ void TFLuna::dump_config() {
   ESP_LOGCONFIG(TAG, "  Firmware: %s", this->version_);
 
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Distance:", this->distance_sensor_);
-  LOG_SENSOR("  ", "Temperature:", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Signal Strength:", this->signal_strength_sensor_);
-  LOG_SENSOR("  ", "Timestamp:", this->timestamp_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_TEXT_SENSOR
   LOG_TEXT_SENSOR("  ", "Version:", this->version_text_sensor_);
 #endif
 #ifdef USE_BUTTON
-  LOG_BUTTON("  ", "Factory Reset:", this->reset_button_);
+  LOG_BUTTON("  ", "Factory Reset:", this->factory_reset_button_);
   LOG_BUTTON("  ", "Restart:", this->restart_button_);
 #endif
 }

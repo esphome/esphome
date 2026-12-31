@@ -49,9 +49,7 @@ void BluetoothConnection::set_address(uint64_t address) {
     this->address_str_[0] = '\0';
     return;
   }
-  uint8_t mac[MAC_ADDRESS_SIZE];
-  ble_device_base::uint64_to_mac_msb_first(address, mac);
-  format_mac_addr_upper(mac, this->address_str_);
+  ble_device_base::format_address_to(this->address_str_, address);
 }
 
 void BluetoothConnection::initiate_connection(uint8_t address_type) {
@@ -95,7 +93,7 @@ void BluetoothConnection::on_pairing_result(int status) {
     return;
   }
   this->paired_ = status == 0;
-  this->proxy_->send_device_pairing(this->address_, status == 0, status);
+  this->proxy_->send_device_pairing(this->address_, status);
 }
 
 void BluetoothConnection::reset_connection_(conn_err_t reason) {

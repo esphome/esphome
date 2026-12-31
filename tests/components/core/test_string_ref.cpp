@@ -4,6 +4,8 @@
 
 #include <iterator>
 #include <string>
+#include <string_view>  // NOLINT
+#include <vector>
 
 namespace esphome::core::testing {
 
@@ -70,6 +72,7 @@ TEST(StringRefNullEmpty, BehavesAsEmptyString) {
   EXPECT_TRUE(null_empty.empty());
   EXPECT_EQ(null_empty.size(), 0u);
   EXPECT_EQ(null_empty.c_str(), nullptr);
+  EXPECT_EQ(null_empty.data(), nullptr);
   EXPECT_EQ(null_empty.byte(), nullptr);
   EXPECT_TRUE(null_empty == empty);
   EXPECT_FALSE(null_empty < empty);
@@ -192,6 +195,188 @@ TEST(StringRefFind, LiteralMatchesStdStringForEmptyNeedle) {
   const StringRef ref("abc", 3);
   EXPECT_EQ(ref.find("", 3), std::string("abc").find("", 3));
   EXPECT_EQ(ref.find("", 4), std::string::npos);
+}
+
+TEST(StringRefAccessors, DataPointsAtTheViewedBytes) {
+  const char text[] = "hello world";
+  const StringRef ref(text + 6, 5);
+  EXPECT_EQ(ref.data(), text + 6);
+  EXPECT_EQ(ref.data(), ref.c_str());
+  EXPECT_EQ(std::string(ref.data(), ref.size()), "world");
+}
+
+TEST(StringRefAccessors, FrontAndBackStayWithinLength) {
+  // The view ends before the buffer does, so back() must not read past it
+  const StringRef ref("abcdef", 3);
+  EXPECT_EQ(ref.front(), 'a');
+  EXPECT_EQ(ref.back(), 'c');
+  const StringRef single("x", 1);
+  EXPECT_EQ(single.front(), 'x');
+  EXPECT_EQ(single.back(), 'x');
+}
+
+TEST(StringRefAccessors, UsableInConstantExpressions) {
+  static constexpr StringRef REF = StringRef::from_lit("abc");
+  static_assert(REF.data()[1] == 'b');
+  static_assert(REF.front() == 'a');
+  static_assert(REF.back() == 'c');
+}
+
+// The std::string members StringRef copies, checked against std::string over every haystack, needle and pos.
+// Each view sits in a buffer that goes on past its end with characters that also appear in some needles, so a
+// read past the view shows up as a wrong result.
+static const char *const HAYSTACKS[] = {"", "a", "hello world", "abcabc", "aaa", "#"};
+static const char *const NEEDLES[] = {"", "o", "lo", "l o", "xyz", "abc", "hello world", "hello world!", "#", "a#"};
+static constexpr size_t POSITIONS[] = {0, 1, 2, 4, 5, 10, 11, 12, std::string::npos};
+
+class StringRefStdMembers : public ::testing::TestWithParam<const char *> {
+ protected:
+  void SetUp() override {
+    this->expected_ = GetParam();
+    this->buffer_ = this->expected_ + "#a o";
+    this->ref_ = StringRef(this->buffer_.data(), this->expected_.size());
+  }
+  std::string expected_;
+  std::string buffer_;
+  StringRef ref_;
+};
+
+TEST_P(StringRefStdMembers, SearchesMatchStdString) {
+  const std::string &exp = this->expected_;
+  const StringRef &ref = this->ref_;
+  for (const char *needle_text : NEEDLES) {
+    const std::string needle = needle_text;
+    const StringRef needle_ref(needle);
+    for (size_t pos : POSITIONS) {
+      SCOPED_TRACE(::testing::Message() << "haystack '" << exp << "' needle '" << needle << "' pos " << pos);
+      EXPECT_EQ(ref.rfind(needle_ref, pos), exp.rfind(needle, pos));
+      EXPECT_EQ(ref.rfind(needle_text, pos), exp.rfind(needle_text, pos));
+      EXPECT_EQ(ref.rfind(needle, pos), exp.rfind(needle, pos));
+      EXPECT_EQ(ref.find_first_of(needle_ref, pos), exp.find_first_of(needle, pos));
+      EXPECT_EQ(ref.find_first_of(needle_text, pos), exp.find_first_of(needle_text, pos));
+      EXPECT_EQ(ref.find_first_of(needle, pos), exp.find_first_of(needle, pos));
+      EXPECT_EQ(ref.find_last_of(needle_ref, pos), exp.find_last_of(needle, pos));
+      EXPECT_EQ(ref.find_last_of(needle_text, pos), exp.find_last_of(needle_text, pos));
+      EXPECT_EQ(ref.find_last_of(needle, pos), exp.find_last_of(needle, pos));
+      EXPECT_EQ(ref.find_first_not_of(needle_ref, pos), exp.find_first_not_of(needle, pos));
+      EXPECT_EQ(ref.find_first_not_of(needle_text, pos), exp.find_first_not_of(needle_text, pos));
+      EXPECT_EQ(ref.find_first_not_of(needle, pos), exp.find_first_not_of(needle, pos));
+      EXPECT_EQ(ref.find_last_not_of(needle_ref, pos), exp.find_last_not_of(needle, pos));
+      EXPECT_EQ(ref.find_last_not_of(needle_text, pos), exp.find_last_not_of(needle_text, pos));
+      EXPECT_EQ(ref.find_last_not_of(needle, pos), exp.find_last_not_of(needle, pos));
+      for (size_t count = 0; count <= needle.size(); count++) {
+        EXPECT_EQ(ref.find(needle_text, pos, count), exp.find(needle_text, pos, count));
+        EXPECT_EQ(ref.rfind(needle_text, pos, count), exp.rfind(needle_text, pos, count));
+        EXPECT_EQ(ref.find_first_of(needle_text, pos, count), exp.find_first_of(needle_text, pos, count));
+        EXPECT_EQ(ref.find_last_of(needle_text, pos, count), exp.find_last_of(needle_text, pos, count));
+        EXPECT_EQ(ref.find_first_not_of(needle_text, pos, count), exp.find_first_not_of(needle_text, pos, count));
+        EXPECT_EQ(ref.find_last_not_of(needle_text, pos, count), exp.find_last_not_of(needle_text, pos, count));
+      }
+    }
+  }
+  for (char c : std::string("ahlo #")) {
+    for (size_t pos : POSITIONS) {
+      SCOPED_TRACE(::testing::Message() << "haystack '" << exp << "' char '" << c << "' pos " << pos);
+      EXPECT_EQ(ref.rfind(c, pos), exp.rfind(c, pos));
+      EXPECT_EQ(ref.find_first_of(c, pos), exp.find_first_of(c, pos));
+      EXPECT_EQ(ref.find_last_of(c, pos), exp.find_last_of(c, pos));
+      EXPECT_EQ(ref.find_first_not_of(c, pos), exp.find_first_not_of(c, pos));
+      EXPECT_EQ(ref.find_last_not_of(c, pos), exp.find_last_not_of(c, pos));
+    }
+  }
+}
+
+static int sign(int v) { return (v > 0) - (v < 0); }
+
+TEST_P(StringRefStdMembers, AffixesAndCompareMatchStdString) {
+  const std::string &exp = this->expected_;
+  const StringRef &ref = this->ref_;
+  for (const char *needle_text : NEEDLES) {
+    const std::string needle = needle_text;
+    const StringRef needle_ref(needle);
+    SCOPED_TRACE(::testing::Message() << "haystack '" << exp << "' needle '" << needle << "'");
+    EXPECT_EQ(ref.ends_with(needle_ref), exp.ends_with(needle));
+    EXPECT_EQ(ref.ends_with(needle_text), exp.ends_with(needle_text));
+    EXPECT_EQ(ref.ends_with(needle), exp.ends_with(needle));
+    for (size_t pos = 0; pos <= exp.size(); pos++) {
+      for (size_t count : POSITIONS) {
+        EXPECT_EQ(sign(ref.compare(pos, count, needle_ref)), sign(exp.compare(pos, count, needle)));
+        EXPECT_EQ(sign(ref.compare(pos, count, needle_text)), sign(exp.compare(pos, count, needle_text)));
+        EXPECT_EQ(sign(ref.compare(pos, count, needle)), sign(exp.compare(pos, count, needle)));
+        for (size_t pos2 = 0; pos2 <= needle.size(); pos2++) {
+          EXPECT_EQ(sign(ref.compare(pos, count, needle_ref, pos2, 2)), sign(exp.compare(pos, count, needle, pos2, 2)));
+          EXPECT_EQ(sign(ref.compare(pos, count, needle, pos2)), sign(exp.compare(pos, count, needle, pos2)));
+          EXPECT_EQ(sign(ref.compare(pos, count, needle_text, pos2)), sign(exp.compare(pos, count, needle_text, pos2)));
+        }
+      }
+    }
+  }
+  for (char c : std::string("ahd#")) {
+    EXPECT_EQ(ref.starts_with(c), exp.starts_with(c));
+    EXPECT_EQ(ref.ends_with(c), exp.ends_with(c));
+  }
+}
+
+TEST_P(StringRefStdMembers, AtReadsTheSameByteAsTheIndexOperator) {
+  for (size_t i = 0; i < this->expected_.size(); i++) {
+    EXPECT_EQ(&this->ref_.at(i), &this->ref_[i]);
+    EXPECT_EQ(this->ref_.at(i), this->expected_.at(i));
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Haystacks, StringRefStdMembers, ::testing::ValuesIn(HAYSTACKS));
+
+TEST(StringRefStdMembers, ComparePastTheEndComparesAnEmptyString) {
+  const StringRef ref("abc", 3);
+  EXPECT_EQ(ref.compare(4, 1, ""), 0);
+  EXPECT_LT(ref.compare(4, 1, "a"), 0);
+  EXPECT_EQ(ref.compare(4, 1, StringRef("abc"), 9), 0);
+}
+
+TEST(StringRefStdMembers, NullViewIsEmpty) {
+  const StringRef null_ref(static_cast<const char *>(nullptr), 0);
+  EXPECT_EQ(null_ref.rfind("a"), std::string::npos);
+  EXPECT_EQ(null_ref.rfind(""), 0u);
+  EXPECT_EQ(null_ref.find_last_not_of("a"), std::string::npos);
+  EXPECT_FALSE(null_ref.ends_with('a'));
+  EXPECT_TRUE(null_ref.ends_with(""));
+  EXPECT_EQ(null_ref.compare(0, 1, ""), 0);
+}
+
+// StringRef converts to std::string only. A second conversion to a string view type makes list initialization pick
+// std::string's explicit string_view constructor (an error on GCC) and makes the overload pair below ambiguous.
+struct BracedMember {
+  std::string text;
+};
+static std::string take_string(const std::string &s) { return s; }
+static int overloaded(const std::string & /*s*/) { return 1; }
+static int overloaded(std::string_view /*v*/) { return 2; }  // NOLINT
+
+TEST(StringRefStringConversion, BracedFormsAndStringViewOverloadsStillCompile) {
+  const StringRef ref("abcdef", 3);
+  std::string copy_list = {ref};
+  EXPECT_EQ(copy_list, "abc");
+  std::string assigned;
+  assigned = {ref};
+  EXPECT_EQ(assigned, "abc");
+  auto make = [&ref]() -> std::string { return {ref}; };
+  EXPECT_EQ(make(), "abc");
+  EXPECT_EQ(take_string({ref}), "abc");
+  std::vector<std::string> list;
+  list.push_back({ref});
+  EXPECT_EQ(list.at(0), "abc");
+  BracedMember member{{ref}};
+  EXPECT_EQ(member.text, "abc");
+  EXPECT_EQ(overloaded(ref), 1);
+}
+
+// A count that makes pos + count wrap past SIZE_MAX is clamped to the end, as std::string does.
+TEST(StringRefSubstr, CountThatWrapsIsClampedToTheEnd) {
+  const std::string text = "a:23456789";
+  const StringRef ref(text);
+  EXPECT_EQ(ref.substr(4, ref.find(':') - 4), text.substr(4, text.find(':') - 4));
+  EXPECT_EQ(ref.substr(4, std::string::npos - 1), "456789");
+  EXPECT_EQ(ref.substr(9, 2), "9");
 }
 
 }  // namespace esphome::core::testing

@@ -24,11 +24,15 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 
+def _final_validate(config: ConfigType) -> None:
+    serial_proxy.claim_tap(config[CONF_SERIAL_PROXY_ID], f"{DOMAIN} {config[CONF_ID]}")
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def to_code(config: ConfigType) -> None:
     sp = await cg.get_variable(config[CONF_SERIAL_PROXY_ID])
-    var = cg.new_Pvariable(config[CONF_ID], sp)
-    await cg.register_component(var, config)
+    await cg.new_component(config, sp)
 
     cg.add_define("USE_EZSP_PROXY_TAP")
-    # Compiles the tap interface into serial_proxy; without it the port is a plain byte pipe
-    cg.add_define("USE_SERIAL_PROXY_TAP")
