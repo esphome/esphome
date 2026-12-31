@@ -281,6 +281,7 @@ def test_ble_50_on_original_esp32(
     )
     if external:
         set_component_config(external, {})
+        CORE.loaded_integrations.add(external)
     esp32_ble.consume_connection_slots(3, "bluetooth_proxy")({})
     if external:
         with pytest.raises(

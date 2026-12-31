@@ -283,3 +283,39 @@ def test_raised_window_warning_points_at_interval(
         _scan_params({"scan_parameters": {"interval": "1s"}})
     assert "BLE scan interval of 1s" in caplog.text
     assert "BLE scan window of" not in caplog.text
+
+
+# An external controller (esp32_hosted, ble_hci_uart) has a radio of its own:
+# no coexistence with wifi, a full-duty default window and no wifi warning.
+
+
+@pytest.mark.parametrize("controller", ["esp32_hosted", "ble_hci_uart"])
+@pytest.mark.parametrize("idf", ["5.5.4", "5.5.5"])
+def test_external_controller_scans_full_duty_without_coexistence(
+    stage_esp32: Callable[..., None], controller: str, idf: str
+) -> None:
+    stage_esp32(idf, wifi=True)
+    CORE.loaded_integrations.add(controller)
+    config = CONFIG_SCHEMA({})
+    params = config[CONF_SCAN_PARAMETERS]
+    assert config[CONF_SOFTWARE_COEXISTENCE] is False
+    assert params[CONF_WINDOW] == params[CONF_INTERVAL]
+    assert to_ble_units(params[CONF_CONNECTION_SCAN_WINDOW]) == 48
+
+
+@pytest.mark.parametrize("controller", ["esp32_hosted", "ble_hci_uart"])
+@pytest.mark.parametrize(
+    "params",
+    [{"interval": "1100ms", "window": "1100ms"}, {"interval": "1100ms"}],
+)
+def test_external_controller_long_window_does_not_warn(
+    stage_esp32: Callable[..., None],
+    caplog: pytest.LogCaptureFixture,
+    controller: str,
+    params: ConfigType,
+) -> None:
+    stage_esp32("5.5.5", wifi=True)
+    CORE.loaded_integrations.add(controller)
+    with caplog.at_level(logging.WARNING):
+        _scan_params({"scan_parameters": params})
+    assert "starves wifi" not in caplog.text

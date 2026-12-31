@@ -28,7 +28,7 @@ def test_valid_config(component_config_path: Callable[[str], Path]) -> None:
             "with_esp32_hosted.yaml",
             "cannot be used together with component esp32_hosted",
         ),
-        ("beacon_tx_power.yaml", "not compatible with component ble_hci_uart"),
+        ("beacon_tx_power.yaml", "sets its own transmit power"),
     ],
 )
 def test_invalid_config(
