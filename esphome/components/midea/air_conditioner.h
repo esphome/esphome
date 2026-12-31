@@ -16,9 +16,6 @@
 #ifdef USE_SWITCH
 #include "esphome/components/switch/switch.h"
 #endif
-#ifdef USE_SELECT
-#include "esphome/components/select/select.h"
-#endif
 #ifdef USE_NUMBER
 #include "esphome/components/number/number.h"
 #endif
@@ -55,19 +52,6 @@ enum class MideaSwitch : uint8_t {
   MIDEA_SWITCH_SOUND,
 };
 
-// Settings of the select platform; the options follow the value tables in air_conditioner.cpp
-enum class MideaSelect : uint8_t {
-  MIDEA_SELECT_AUX_HEAT_MODE,
-  MIDEA_SELECT_VERTICAL_SWING_ANGLE,
-  MIDEA_SELECT_HORIZONTAL_SWING_ANGLE,
-  MIDEA_SELECT_CASCADE,
-  MIDEA_SELECT_FRESH_AIR,
-  MIDEA_SELECT_RATE_SELECT,
-  MIDEA_SELECT_BREEZE_MODE,
-  MIDEA_SELECT_BREEZE_AWAY_DIRECTION,
-  MIDEA_SELECT_COUNT,
-};
-
 // Offsets below follow the payload layout documented by mill1000/midea-msmart (msmart/device/AC/command.py):
 // byte 0 is the message ID (0xC0, 0xC1, 0xB0, 0xB1), the last byte is the CRC8 and the one before it the
 // message counter.
@@ -85,28 +69,14 @@ enum class MideaGroup : uint8_t {
 
 /// B0/B1 properties. Each is polled only when an entity that needs it is configured.
 enum class MideaProperty : uint8_t {
-  MIDEA_PROPERTY_SWING_UD_ANGLE = 0,
-  MIDEA_PROPERTY_SWING_LR_ANGLE,
-  MIDEA_PROPERTY_BREEZELESS,
+  MIDEA_PROPERTY_BREEZELESS = 0,
   MIDEA_PROPERTY_SELF_CLEAN,
   MIDEA_PROPERTY_BREEZE_AWAY,
-  MIDEA_PROPERTY_BREEZE_CONTROL,
-  MIDEA_PROPERTY_RATE_SELECT,
-  MIDEA_PROPERTY_FRESH_AIR,
-  MIDEA_PROPERTY_BREEZE_AWAY_DIRECTION,
-  MIDEA_PROPERTY_CASCADE,
   MIDEA_PROPERTY_JET_COOL,
   MIDEA_PROPERTY_OUT_SILENT,
   MIDEA_PROPERTY_IECO,
   MIDEA_PROPERTY_SOUND,
   MIDEA_PROPERTY_COUNT,
-};
-
-/// Auxiliary heater modes, in the order of the aux heat select options
-enum class MideaAuxHeatMode : uint8_t {
-  MIDEA_AUX_HEAT_MODE_OFF = 0,
-  MIDEA_AUX_HEAT_MODE_AUX_HEAT,
-  MIDEA_AUX_HEAT_MODE_AUX_ONLY,
 };
 
 /// How group 4 encodes energy values; differs between models
@@ -122,14 +92,12 @@ struct PendingStatus {
     PURIFIER = 1 << 1,
     FAHRENHEIT = 1 << 2,
     TARGET_HUMIDITY = 1 << 3,
-    AUX_HEAT_MODE = 1 << 4,
   };
   uint8_t fields{0};  // which of the values below are set
   uint8_t fan_speed{0};
   uint8_t target_humidity{0};
   bool purifier{false};
   bool fahrenheit{false};
-  MideaAuxHeatMode aux_heat_mode{MideaAuxHeatMode::MIDEA_AUX_HEAT_MODE_OFF};
 };
 
 /// Values MideaUART does not track. Floats are NAN and tri-state flags -1 until reported.
@@ -144,7 +112,7 @@ struct ApplianceState {
   bool follow_me{false};
   bool purifier{false};
   bool fahrenheit{false};
-  MideaAuxHeatMode aux_heat_mode{MideaAuxHeatMode::MIDEA_AUX_HEAT_MODE_OFF};
+  bool independent_aux_heat{false};  // heating with only the auxiliary heater
   // Group 1
   float compressor_frequency{NAN};
   float compressor_target_frequency{NAN};
@@ -196,7 +164,6 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   void set_purifier(bool state);
   void set_fahrenheit(bool state);
   void set_target_humidity(uint8_t humidity);
-  void set_aux_heat_mode(MideaAuxHeatMode mode);
 
   /* Controls sent with the 0xB0 set properties request */
   void set_property(MideaProperty prop, uint8_t value);
@@ -275,16 +242,6 @@ class AirConditioner final : public ApplianceBase<Appliance>, public climate::Cl
   SUB_SWITCH(ieco)
   SUB_SWITCH(sound)
 #endif
-#ifdef USE_SELECT
-  SUB_SELECT(aux_heat_mode)
-  SUB_SELECT(vertical_swing_angle)
-  SUB_SELECT(horizontal_swing_angle)
-  SUB_SELECT(cascade)
-  SUB_SELECT(fresh_air)
-  SUB_SELECT(rate_select)
-  SUB_SELECT(breeze_mode)
-  SUB_SELECT(breeze_away_direction)
-#endif
 #ifdef USE_NUMBER
   SUB_NUMBER(fan_speed)
   SUB_NUMBER(target_humidity)
@@ -312,12 +269,10 @@ class AirConditioner final : public ApplianceBase<Appliance>, public climate::Cl
   void set_supported_swing_modes(ClimateSwingModeMask modes) { this->supported_swing_modes_ = modes; }
   void set_supported_presets(ClimatePresetMask presets) { this->supported_presets_ = presets; }
 
-  /* Sensor, binary_sensor, switch, select, number and button platforms */
+  /* Sensor, binary_sensor, switch, number and button platforms */
   void set_energy_format(MideaEnergyFormat format) { this->base_.set_energy_format(format); }
   void set_ieco_number(uint8_t number) { this->base_.set_ieco_number(number); }
-  void set_rate_select_levels(uint8_t levels) { this->rate_select_levels_ = levels; }
   void control_switch(MideaSwitch setting, bool state);
-  void control_select(MideaSelect setting, size_t index);
   void control_fan_speed(float speed) { this->base_.set_fan_speed(static_cast<uint8_t>(std::lround(speed))); }
   void control_target_humidity(float humidity) {
     this->base_.set_target_humidity(static_cast<uint8_t>(std::lround(humidity)));
@@ -335,16 +290,7 @@ class AirConditioner final : public ApplianceBase<Appliance>, public climate::Cl
 #ifdef USE_SWITCH
   template<typename F> void for_each_property_switch_(F &&f);
 #endif
-#ifdef USE_SELECT
-  template<typename F> void for_each_property_select_(F &&f);
-#endif
   bool frost_protection_set_{false};
-  uint8_t rate_select_levels_{5};
-  // Last reported value without a select option, per MideaSelect, so it is logged once
-  uint8_t unmapped_values_[static_cast<uint8_t>(MideaSelect::MIDEA_SELECT_COUNT)]{0xFF, 0xFF, 0xFF, 0xFF,
-                                                                                  0xFF, 0xFF, 0xFF, 0xFF};
-  static_assert(static_cast<uint8_t>(MideaSelect::MIDEA_SELECT_COUNT) == 8,
-                "Give each new select setting a 0xFF entry in unmapped_values_");
   DisplayControl display_control_{DisplayControl::DISPLAY_CONTROL_AUTO};
 };
 
