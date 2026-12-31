@@ -343,15 +343,16 @@ inline HttpReadResult http_read_fully(HttpContainer *container, uint8_t *buffer,
   return {HttpReadStatus::OK, 0};
 }
 
-/// What HttpRequestComponent asks of the owner of a request, an action or an update entity
+/// What HttpRequestComponent asks of the owner of a request, an action or another component
 enum class RequestEvent : uint8_t {
   REQUEST_EVENT_START,    ///< Build the request and call begin()
-  REQUEST_EVENT_FINISH,   ///< Use the response; an action fires its triggers and continues
+  REQUEST_EVENT_FINISH,   ///< The response is in, or failed is set; may come before submit() returns
   REQUEST_EVENT_DESTROY,  ///< Free the request
-  REQUEST_EVENT_ABANDON,  ///< Dropped at shutdown: stop waiting for it, so that the owner can make another
+  REQUEST_EVENT_ABANDON,  ///< Dropped at shutdown, no FINISH follows
 };
 
-/// A request that runs from HttpRequestComponent::loop(). An action derives from it to add the trigger arguments.
+/// A request run from HttpRequestComponent::loop(). HttpRequestSendAction derives from it to add the trigger
+/// arguments.
 struct PendingRequest {
   using Handler = void (*)(PendingRequest *request, RequestEvent event);
   PendingRequest(Handler handler, void *owner) : handler(handler), owner(owner) {}
@@ -361,7 +362,7 @@ struct PendingRequest {
 
   PendingRequest *next{nullptr};
   Handler handler;
-  // For cancel(), which drops all requests of one owner
+  // So that cancel() can find its requests
   void *owner;
   // nullptr until the request has started
   std::shared_ptr<HttpContainer> container;
@@ -392,7 +393,7 @@ class HttpRequestComponent : public Component {
   /// Queue a request and take ownership of it. Requests start in order, up to
   /// max_concurrent_requests at a time; one that can start at once is started here.
   void submit(PendingRequest *request);
-  /// Drop the requests of an owner without finishing them.
+  /// Drop the requests of an owner; they get no event but DESTROY.
   void cancel(void *owner);
 
   void set_useragent(const char *useragent) { this->useragent_ = useragent; }
