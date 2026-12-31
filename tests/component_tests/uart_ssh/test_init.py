@@ -221,6 +221,9 @@ def test_generates_setup_code(generate_main: Callable[[str | Path], str]) -> Non
     components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
     assert components["wolfssl/wolfssl"][KEY_REF] == uart_ssh.WOLFSSL_VERSION
     assert components["wolfssl/wolfssh"][KEY_REF] == uart_ssh.WOLFSSH_VERSION
+    # Not from a checkout in the home directory.
+    options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert options["CONFIG_CUSTOM_SETTING_WOLFSSL_ROOT"] == ""
     # Post-quantum key exchange, without ML-KEM-512 or the NIST-curve hybrids, which OpenSSH does not use.
     assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][
         "CONFIG_ESP_WOLFSSL_ENABLE_MLKEM"

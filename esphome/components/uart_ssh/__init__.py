@@ -11,6 +11,7 @@ from esphome.components.esp32 import (
     add_idf_sdkconfig_option,
     only_on_variant,
     request_tls,
+    set_idf_sdkconfig_default,
 )
 from esphome.components.socket import SocketType
 import esphome.config_validation as cv
@@ -196,6 +197,8 @@ def crypto_build_flags(key_types: set[str]) -> list[str]:
 def _add_wolfssh() -> None:
     add_idf_component(name="wolfssl/wolfssl", ref=WOLFSSL_VERSION)
     add_idf_component(name="wolfssl/wolfssh", ref=WOLFSSH_VERSION)
+    # Its default, ~/workspace/wolfssl, would replace the component's sources with any checkout found there.
+    set_idf_sdkconfig_default("CONFIG_CUSTOM_SETTING_WOLFSSL_ROOT", "")
     # The wolfSSL component requires esp-tls, which turns mbedTLS TLS on; keep the trim consistent.
     request_tls()
     add_idf_sdkconfig_option("CONFIG_ESP_ENABLE_WOLFSSH", True)
