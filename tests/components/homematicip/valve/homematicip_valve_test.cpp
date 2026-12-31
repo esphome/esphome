@@ -324,11 +324,14 @@ TEST_F(ValveTest, ALateReplyWithTheLevelIsNotFollowedByTheSameOne) {
   EXPECT_EQ(this->actuator_.received.size(), moves);
 }
 
-// So that it can be sent again after a minute
-TEST_F(ValveTest, AValveLearnsOfARefusalAlsoWhileAnotherPositionWaits) {
+// So that it can be sent again after a minute. The other one is set before or after the first one is on its way.
+class ValveRefusalTest : public ValveTest, public ::testing::WithParamInterface<int> {};
+
+TEST_P(ValveRefusalTest, AValveLearnsOfARefusalAlsoWhileAnotherPositionWaits) {
   this->pair_();
   this->actuator_.refuses = true;
   this->move_(0, 1);
+  this->run_until_([this] { return this->actuator_.commands == GetParam(); });
   this->move_(1, 1);
   this->run_until_([this] { return this->actuator_.commands == 1; });
   this->actuator_.refuses = false;
@@ -341,22 +344,7 @@ TEST_F(ValveTest, AValveLearnsOfARefusalAlsoWhileAnotherPositionWaits) {
   EXPECT_EQ(this->actuator_.levels, (Levels{200, 200}));
 }
 
-// The other one is set when the first one is already on its way
-TEST_F(ValveTest, AValveLearnsOfARefusalDuringTheExchange) {
-  this->pair_();
-  this->actuator_.refuses = true;
-  this->move_(0, 1);
-  this->run_until_([this] { return this->actuator_.commands == 1; });
-  this->move_(1, 1);
-  this->actuator_.refuses = false;
-  this->run_(5000);
-  EXPECT_EQ(this->actuator_.levels, (Levels{0, 200}));
-  EXPECT_EQ(this->lost_, 1);
-  delay(MINUTE);
-  this->move_(0, 1);
-  this->run_(5000);
-  EXPECT_EQ(this->actuator_.levels, (Levels{200, 200}));
-}
+INSTANTIATE_TEST_SUITE_P(CommandsSent, ValveRefusalTest, ::testing::Values(0, 1));
 
 // The result of the new one is still to come
 TEST_F(ValveTest, ARefusedPositionThatWasReplacedIsNoFailure) {
