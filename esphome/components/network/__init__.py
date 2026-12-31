@@ -328,8 +328,9 @@ def limit_tcp_window_to_receive_buffer(size: int) -> None:
     full segments that fit in half the buffer; a full-buffer window still dropped
     frames on a W5500 that kept them in internal RAM. Where the received frames
     move to PSRAM (wifi and guaranteed PSRAM) the chip is drained fast enough for
-    the whole buffer, and half of it slowed a W5500 by 7 to 14 %. The cap never goes below ESP-IDF's stock 4 segments, so a
-    buffer under about 12 KB gets more than half of it, and the smallest buffer wins.
+    the whole buffer, and half of it slowed a W5500 by 7 to 14 %. The cap never
+    goes below ESP-IDF's stock 4 segments, so a buffer under about 12 KB gets more
+    than half of it, and the smallest buffer wins.
     Ethernet-only builds get the cap as their global window. With wifi the global
     window stays large, since the cap slowed Wi-Fi far more than it helped the chip;
     the interface then limits its own connections to ``interface_tcp_window_limit()``.
