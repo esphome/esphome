@@ -109,7 +109,7 @@ def longest_client_wait_ms(full: ConfigType, skip_uart_ids: set[str]) -> int:
 
 
 def longest_frame_time_ms(full: ConfigType, uart_id: ID) -> int:
-    """Time the longest frame of a hub on uart_id takes on its line, 0 without a hub; for to_code.
+    """Time the longest frame of a hub on uart_id takes on its line, 0 without a hub or a baud rate; for to_code.
 
     The hub sends its next frame only after that time, waited out after the write or by its flush with a
     flow_control_pin.
