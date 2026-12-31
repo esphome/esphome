@@ -3,6 +3,7 @@ cc1101:
   cs_pin: ${cs_pin}
   gdo0_pin: ${gdo0_pin}
   frequency: 433.92MHz
+  frequency_offset: -12kHz
   if_frequency: 153kHz
   filter_bandwidth: 203kHz
   channel: 0
@@ -58,6 +59,10 @@ button:
         - cc1101.set_frequency:
             value: 433911000
         - cc1101.set_frequency: 433912000
+
+        - cc1101.set_frequency_offset: !lambda |-
+            return 58e3;
+        - cc1101.set_frequency_offset: -12.5kHz
 
         - cc1101.set_output_power: !lambda |-
             return -29.9;

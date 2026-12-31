@@ -95,7 +95,9 @@ EntityIterator::StepResult EntityIterator::advance_step_() {
       EntityBase *entity = entry.get(this->at_);
       if (entity != nullptr && !entity->is_internal()) {
         if (this->list_entities_) {
-          this->client_->schedule_message_(entity, message_type, entry.info_size);
+          // A refused append drops the client; stop before a later step allocates on the exhausted heap
+          if (!this->client_->schedule_message_(entity, message_type, entry.info_size))
+            return StepResult::STEP_RESULT_BLOCKED;
         } else if (!this->client_->send_message_smart_(entity, message_type, entry.state_size)) {
           return StepResult::STEP_RESULT_BLOCKED;
         }

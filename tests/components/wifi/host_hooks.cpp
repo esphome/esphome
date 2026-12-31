@@ -79,8 +79,11 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
   if (!host_hooks.scan_finishes)
     return true;
   this->scan_result_.init(host_hooks.scan_results.size());
-  for (const auto &res : host_hooks.scan_results)
-    this->scan_result_.push_back(res);
+  const bool needs_full = this->needs_full_scan_results_();
+  for (const auto &res : host_hooks.scan_results) {
+    if (needs_full || this->matches_configured_network_(res.get_ssid().c_str(), res.get_bssid().data()))
+      this->scan_result_.push_back(res);
+  }
   this->scan_done_ = true;
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
   this->notify_scan_results_listeners_();

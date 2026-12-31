@@ -1484,6 +1484,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
   StaticRingBuffer<NextionQueue *, 4> waveform_queue_;
+  /// Releases every entry of waveform_queue_ and empties it
+  void clear_waveform_queue_();
 #endif  // USE_NEXTION_WAVEFORM
   uint16_t recv_ret_string_(std::string &response, uint32_t timeout, bool recv_flag);
   void all_components_send_state_(bool force_update = false);
@@ -1520,15 +1522,24 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t nextion_reports_is_setup_ : 1;  ///< Nextion has reported successful initialization
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
-    uint8_t reserved_ : 2;                  ///< Reserved bits for future flag additions
+    uint8_t startup_message_seen_ : 1;      ///< The last message was 0x00 0x00 0x00, after the first setup
+    uint8_t reserved_ : 1;                  ///< Reserved bits for future flag additions
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
 
+  /// Sends bkcmd=3 and the configured brightness, start page, wake-up page, touch timeout and wake on touch
+  void send_setup_commands_();
+  /// The display restarted while this device kept running and has lost those settings
+  void handle_display_restart_();
+  /// The display is awake again: the wake callbacks run, and values that changed meanwhile go out
+  void woke_up_();
   void process_nextion_commands_();
   void process_serial_();
   /// Drop queue entries older than max_q_age_ms_. Called from loop() so it also runs when the
   /// display sends no data at all (disconnected or asleep), which would otherwise grow the queue
   /// without bound.
   void purge_stale_queue_entries_();
+  /// Marks the display set up once the setup commands are sent and no queue entry waits for an answer
+  void finish_setup_if_answered_();
   uint16_t touch_sleep_timeout_ = 0;
   uint8_t wake_up_page_ = 255;
 #ifdef USE_NEXTION_CONF_START_UP_PAGE
@@ -1541,6 +1552,8 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
    * @param command The command to write, for example "vis b0,0".
    */
   bool send_command_(const std::string &command);
+  /// Writes the command and the three 0xFF that end it, without the checks of send_command_()
+  void write_command_(const char *command);
   void add_no_result_to_queue_(const std::string &variable_name);
   bool add_no_result_to_queue_with_ignore_sleep_printf_(const std::string &variable_name, const char *format, ...)
       __attribute__((format(printf, 3, 4)));
