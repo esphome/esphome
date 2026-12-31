@@ -839,9 +839,10 @@ void HomematicIP::report_failure_(Device &device, const LogString *failure) {
 bool HomematicIP::start_exchange_(uint32_t now) {
   // A stop goes first, but not twice in a row, as an automation may send them all the time
   const bool only_stops = !std::exchange(this->stop_sent_, false) && this->has_stop_(now);
-  for (size_t i = 0; i < this->devices_.size(); i++) {
-    // They take turns, so that one that does not reply cannot hold up the others for long
-    const size_t turn = (this->next_device_ + i) % this->devices_.size();
+  const size_t count = this->devices_.size();
+  const auto after = [count](size_t turn) -> size_t { return turn + 1 < count ? turn + 1 : 0; };
+  // They take turns, so that one that does not reply cannot hold up the others for long
+  for (size_t i = 0, turn = this->next_device_; i < count; i++, turn = after(turn)) {
     Device *device = this->devices_[turn];
     const bool is_stop = device->has_stop_(now);
     if (only_stops && !is_stop)
@@ -868,7 +869,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
       continue;
     }
     if (!only_stops || turn == this->next_device_)  // A stop does not take the turn of another device
-      this->next_device_ = (turn + 1) % this->devices_.size();
+      this->next_device_ = after(turn);
     const uint8_t others = std::exchange(device->requested_, 0) & ~static_cast<uint8_t>(task);
     // Making the frame can request the task again
     this->exchange_ = {
