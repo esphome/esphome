@@ -5,6 +5,8 @@
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/static_task.h"
 
 #include <freertos/FreeRTOS.h>
@@ -40,6 +42,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   LoopbackSpeaker(speaker::Speaker *output, LoopbackMicrophone *mic, uint32_t rate)
       : output_(output), mic_(mic), rate_(rate) {}
   /// Adds another loopback's playback to this one's microphone. The other one runs no microphone task.
+  SLOT_LIST_REQUIRES(LOOPBACK_MERGED_COUNT)
   void add_merged(LoopbackSpeaker *other) {
     other->merged_into_ = this;
     this->merged_.push_back(other);
@@ -99,11 +102,10 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   size_t stage_(const uint8_t *data, size_t length);
   static constexpr uint32_t RING_SIZE = 131072;
   static constexpr size_t PLAYED_QUEUE_LENGTH = 64;
-  static constexpr size_t MAX_MERGED = 3;
   static constexpr uint16_t GAIN_UNITY = 256;
   speaker::Speaker *output_;
   LoopbackMicrophone *mic_;
-  StaticVector<LoopbackSpeaker *, MAX_MERGED> merged_{};
+  [[no_unique_address]] SlotList<LoopbackSpeaker *, LOOPBACK_MERGED_COUNT> merged_;
   const uint32_t rate_;
   RAMUniquePtr<uint8_t[]> ring_;
   Mutex mutex_;

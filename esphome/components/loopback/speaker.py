@@ -17,6 +17,8 @@ from esphome.core.entity_helpers import inherit_property_from
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
+from . import register_merged
+
 AUTO_LOAD = ["microphone"]
 CODEOWNERS = ["@synesthesiam"]
 loopback_ns = cg.esphome_ns.namespace("loopback")
@@ -25,7 +27,7 @@ LoopbackMicrophone = loopback_ns.class_("LoopbackMicrophone", microphone.Microph
 
 CONF_MERGE_INTO = "merge_into"
 RATES = [16000, 24000, 32000, 44100, 48000]
-# Matches LoopbackSpeaker::MAX_MERGED
+# Each merged loopback adds work to the microphone task of its target.
 MAX_MERGED = 3
 
 
@@ -141,7 +143,7 @@ async def to_code(config: ConfigType) -> None:
     else:
         target = await cg.get_variable(config[CONF_MERGE_INTO])
         var = cg.new_Pvariable(config[CONF_ID], output, cg.nullptr, rate)
-        cg.add(target.add_merged(var))
+        cg.add(register_merged(target, var))
     await cg.register_component(var, config)
     await speaker.register_speaker(var, config)
     if config.get(CONF_TASK_STACK_IN_PSRAM):
