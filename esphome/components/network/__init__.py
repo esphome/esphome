@@ -5,7 +5,13 @@ import logging
 from typing import Any
 
 import esphome.codegen as cg
-from esphome.components.esp32 import add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    VARIANT_ESP32S3,
+    add_idf_sdkconfig_option,
+    get_esp32_variant,
+    is_idf_sdkconfig_option_enabled,
+    set_idf_sdkconfig_default,
+)
 from esphome.components.psram import is_guaranteed as psram_is_guaranteed
 from esphome.components.socket import needs_tcp
 from esphome.components.zephyr import zephyr_add_prj_conf
@@ -545,6 +551,16 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _enlarge_s3_instruction_cache() -> None:
+    """Use the 32 KB instruction cache: faster streaming for 16 KB more internal RAM.
+
+    Runs at FINAL, after the user's sdkconfig_options, so a size chosen there wins.
+    """
+    if not is_idf_sdkconfig_option_enabled("CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB"):
+        set_idf_sdkconfig_default("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB", True)
+
+
 @coroutine_with_priority(CoroPriority.NETWORK)
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_NETWORK")
@@ -599,6 +615,9 @@ async def to_code(config: ConfigType) -> None:
         # ESP-IDF ethernet drivers malloc() received frames into internal RAM, so
         # lwip is never sized for PSRAM on an ethernet-only build.
         ethernet_only = configured_interfaces() == {INTERFACE_ETHERNET}
+
+        if psram_guaranteed and get_esp32_variant() == VARIANT_ESP32S3:
+            CORE.add_job(_enlarge_s3_instruction_cache)
 
         if psram_guaranteed and not ethernet_only:
             _LOGGER.info(
