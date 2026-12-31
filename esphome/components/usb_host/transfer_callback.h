@@ -36,12 +36,16 @@ ESPDEPRECATED("A USB transfer callback that captures more than one pointer alloc
               "2027.1.0")
 void boxed_transfer_callback() {}
 
+template<typename T> struct IsStdFunction : std::false_type {};
+template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
+
 template<typename F> TransferCallback make_transfer_callback(F &&callback) {
   if constexpr (std::is_null_pointer_v<std::decay_t<F>>) {
     return {};
   } else {
     // A null function pointer or an empty std::function stays unset, so the caller skips it
-    if constexpr (std::is_assignable_v<std::remove_cvref_t<F> &, std::nullptr_t>) {
+    // Not std::is_assignable: after it, GCC says a capturing lambda is not trivially copyable, which boxes it
+    if constexpr (std::is_pointer_v<std::remove_reference_t<F>> || IsStdFunction<std::decay_t<F>>::value) {
       if (!callback)
         return {};
     }
