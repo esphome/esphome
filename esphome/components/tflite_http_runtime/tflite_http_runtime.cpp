@@ -112,8 +112,11 @@ bool TFLiteHttpRuntime::free_memory_() {
   // Deleted first, so that nothing uses the model. False while it is still being switched out on the other core.
   if (this->task_.is_created() && !this->task_.deallocate())
     return false;
-  if (!this->runtime_.unload_model())
+  if (!this->runtime_.unload_model()) {
+    this->status_set_warning(LOG_STR("Could not free the model, retrying"));  // logged once
     return false;
+  }
+  this->status_clear_warning();
   this->runtime_.set_model(nullptr, 0, 0);
   this->model_.reset();
   this->outputs_.reset();

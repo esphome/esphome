@@ -239,6 +239,32 @@ TEST_F(RunActionTest, StopDuringTheDownloadAsksForNoInput) {
   EXPECT_EQ(calls.next, 1);
 }
 
+TEST_F(RunActionTest, RestartDuringTheRunStartsAgainAfterIt) {
+  engine.hold_download = true;
+  this->trigger_.trigger(9);
+  this->automation_.stop();
+  this->trigger_.trigger(9);
+  EXPECT_EQ(calls.errors, 0);
+  engine.hold_download = false;
+  this->loop_until_idle_();
+  EXPECT_EQ(engine.downloads, 2u);
+  EXPECT_EQ(calls.inputs, 1);
+  EXPECT_EQ(calls.errors, 0);
+  EXPECT_EQ(calls.next, 1);
+}
+
+TEST_F(RunActionTest, StopDropsAQueuedRestart) {
+  engine.hold_download = true;
+  this->trigger_.trigger(9);
+  this->automation_.stop();
+  this->trigger_.trigger(9);
+  this->automation_.stop();
+  engine.hold_download = false;
+  this->loop_until_idle_();
+  EXPECT_EQ(engine.downloads, 1u);
+  EXPECT_EQ(calls.next, 0);
+}
+
 TEST_F(RunActionTest, StopFromOnErrorDropsTheRest) {
   engine.download_succeeds = false;
   this->on_error_ = [this]() { this->automation_.stop(); };

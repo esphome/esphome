@@ -137,12 +137,13 @@ template<typename... Ts> class RunAction final : public Action<Ts...>, public Mo
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    if (this->parent_->run(this)) {
-      this->args_.emplace(x...);
-      this->run_stops_ = this->stops_;
+    // Restarted while the stopped run is still ending: start again once it has
+    if (this->args_ && this->run_stops_ != this->stops_ && !(this->restart_ && this->restart_stops_ == this->stops_)) {
+      this->restart_.emplace(x...);
+      this->restart_stops_ = this->stops_;
       return;
     }
-    this->finish_(false, x...);
+    this->start_(x...);
   }
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
@@ -161,11 +162,27 @@ template<typename... Ts> class RunAction final : public Action<Ts...>, public Mo
     // Moved out first: the actions below may start the next run.
     auto args = std::move(*this->args_);
     this->args_.reset();
+    if (this->restart_) {
+      auto next = std::move(*this->restart_);
+      this->restart_.reset();
+      if (this->restart_stops_ == this->stops_)
+        std::apply([this](auto &...args) { this->start_(args...); }, next);
+      return;
+    }
     if (this->run_stops_ == this->stops_)
       std::apply([this, succeeded](auto &...args) { this->finish_(succeeded, args...); }, args);
   }
 
  protected:
+  void start_(const Ts &...x) {
+    if (this->parent_->run(this)) {
+      this->args_.emplace(x...);
+      this->run_stops_ = this->stops_;
+      return;
+    }
+    this->finish_(false, x...);
+  }
+
   void finish_(bool succeeded, const Ts &...x) {
     const uint32_t stops = this->stops_;
     if (!succeeded)
@@ -178,8 +195,10 @@ template<typename... Ts> class RunAction final : public Action<Ts...>, public Mo
   TFLiteHttpRuntime *parent_;
   ActionList<Ts...> on_error_;
   optional<std::tuple<stored_trigger_arg_t<Ts>...>> args_;
+  optional<std::tuple<stored_trigger_arg_t<Ts>...>> restart_;
   uint32_t stops_{0};      // how often the action was stopped
   uint32_t run_stops_{0};  // stops_ when the run in progress started
+  uint32_t restart_stops_{0};
 };
 
 }  // namespace esphome::tflite_http_runtime
