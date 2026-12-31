@@ -1,4 +1,4 @@
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 import itertools
@@ -938,14 +938,19 @@ def inherit_settings(
         data.reply_routers.append(uart_id)
 
 
+def _settings_chain(uart_id: ID) -> Iterator[ID]:
+    """Yield uart_id, then each UART it inherits settings from in turn."""
+    sources = {str(uart): source for uart, source in _get_data().settings_sources}
+    yield uart_id
+    # pop() ends the walk on a loop.
+    while (uart_id := sources.pop(str(uart_id), None)) is not None:
+        yield uart_id
+
+
 def _settings_source(uart_id: ID) -> ID | None:
     """Return the UART whose settings uart_id runs with, following every hop, or None."""
-    sources = {str(uart): source for uart, source in _get_data().settings_sources}
-    found = None
-    # pop() ends the walk on a loop.
-    while (source := sources.pop(str(uart_id), None)) is not None:
-        found = uart_id = source
-    return found
+    chain = list(_settings_chain(uart_id))
+    return chain[-1] if len(chain) > 1 else None
 
 
 def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
@@ -1011,13 +1016,11 @@ def mark_serial_adapter(uart_id: ID) -> ID:
 def line_time_ms(uart_id: ID, byte_count: int) -> float | None:
     """wire_time_ms() for a UART whose bytes cross a serial line; None for an unclocked one without a line (TCP, BLE, virtual).
 
-    A UART that is not marked itself is judged by the UART it inherits settings from.
+    A UART that is not marked itself is judged by the nearest marked UART it inherits settings from.
     """
-    for hop in (uart_id, _settings_source(uart_id)):
-        if hop is not None and is_unclocked(hop):
-            if not _is_listed(hop, _get_data().serial_adapters):
-                return None
-            break
+    marked = next((hop for hop in _settings_chain(uart_id) if is_unclocked(hop)), None)
+    if marked is not None and not _is_listed(marked, _get_data().serial_adapters):
+        return None
     return wire_time_ms(uart_id, byte_count)
 
 
@@ -1047,14 +1050,12 @@ def is_multi_client(uart_id: ID) -> bool:
     data = _get_data()
     marked = {str(uart) for uart in data.multi_client}
     routers = {str(uart) for uart in data.reply_routers}
-    sources = {str(uart): source for uart, source in data.settings_sources}
-    name = str(uart_id)
-    # pop() ends the walk on a loop.
-    while name not in marked:
-        if name in routers or (source := sources.pop(name, None)) is None:
+    for hop in _settings_chain(uart_id):
+        if str(hop) in marked:
+            return True
+        if str(hop) in routers:
             return False
-        name = str(source)
-    return True
+    return False
 
 
 @dataclass(frozen=True)
