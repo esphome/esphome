@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <deque>
 #include <functional>
@@ -64,10 +65,10 @@ class Chip {
 
   // What happens to the radio
 
-  /// The sync word of a packet arrives.
+  /// The sync word of a packet arrives. The number of the register is from the datasheet, see update_interrupt_().
   void start_packet(uint8_t rssi_dbm_code) {
     ASSERT_EQ(this->mode, MODE_RX);
-    this->regs[REG_RSSI_DBM] = rssi_dbm_code;
+    this->regs[0x70] = rssi_dbm_code;
     this->set_flags_(INT_SYNC_OK);
   }
   /// Its end arrives. Packets queue up in the FIFO, and one with a wrong CRC empties it, but clears no flag.
@@ -103,8 +104,8 @@ class Chip {
         this->finish_send_();
       return status;
     }
-    if (address == REG_FIFO_FLAGS)
-      return this->fifo.empty() ? 0 : RX_FIFO_NOT_EMPTY;
+    if (address == 0x6E)
+      return this->fifo.empty() ? 0 : 0x20;
     return this->regs[address];
   }
   void write_register(uint8_t address, uint8_t value) {
@@ -313,8 +314,10 @@ class RadioHardware : public Chip {
     this->connect_(this->radio.get_fifo_device(), &this->port.fifo_cs);
     this->radio.set_crc_enable(true);
     this->radio.set_pa_power(13);
-    this->radio.add_on_packet_callback(
-        [this](ByteView packet, float rssi, float snr) { this->recorder.on_packet(packet, rssi); });
+    this->radio.add_on_packet_callback([this](ByteView packet, float rssi, float snr) {
+      EXPECT_TRUE(std::isnan(snr));
+      this->recorder.on_packet(packet, rssi);
+    });
   }
 
   /// A packet arrives and the driver reads it.

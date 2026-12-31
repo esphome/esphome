@@ -3,10 +3,6 @@ substitutions:
   fifo_cs_pin: GPIO7
   irq_pin: GPIO8
 
-spi:
-  clk_pin: GPIO18
-  mosi_pin: GPIO19
-  interface: software
-
 packages:
+  spi_software: !include ../../test_build_components/common/spi_software/rp2040-ard.yaml
   cmt2300a: !include common.yaml

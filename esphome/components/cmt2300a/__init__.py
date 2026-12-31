@@ -186,7 +186,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_IRQ_PIN): cv.All(
                 pins.internal_gpio_input_pin_schema, _validate_irq_pin
             ),
-            cv.Optional(CONF_ON_PACKET): automation.validate_automation(single=True),
+            cv.Optional(CONF_ON_PACKET): automation.validate_synchronous_automation(
+                "on_packet", "the packet", single=True
+            ),
             cv.Optional(CONF_PA_POWER): cv.All(cv.decibel, cv.int_),
             cv.Optional(CONF_PAYLOAD_LENGTH, default=0): cv.int_range(
                 min=0, max=MAX_PACKET_SIZE

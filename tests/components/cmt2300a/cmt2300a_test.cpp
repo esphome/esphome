@@ -330,6 +330,7 @@ TEST_F(CMT2300ATest, SendAfterAResetFailsWithoutWaiting) {
   EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY);
   EXPECT_LT(millis() - start, 100);
   EXPECT_TRUE(this->hw.sent.empty());
+  EXPECT_TRUE(this->hw.radio.status_has_warning());
   this->hw.never_sent = false;
   this->wait_for_check();
   EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NONE);
@@ -366,6 +367,52 @@ TEST_F(CMT2300ATest, ChecksForMissedInterrupts) {
   EXPECT_TRUE(this->hw.radio.is_idle());
   this->wait_for_check();
   EXPECT_FALSE(this->hw.radio.is_idle());
+}
+
+/// A radio whose commands all lead to the same mode from some point on.
+class CMT2300AStuck : public CMT2300ATest {
+ protected:
+  static constexpr uint8_t UNKNOWN_MODE = 0x08;
+
+  void expect_reported_and_recovers(uint8_t mode, const std::function<void()> &use) {
+    this->hw.stuck_mode = mode;
+    const uint32_t start = millis();
+    use();
+    EXPECT_LT(millis() - start, 100);
+    EXPECT_TRUE(this->hw.radio.status_has_warning());
+    EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY);
+    EXPECT_TRUE(this->hw.sent.empty());
+    this->hw.stuck_mode = 0;
+    this->wait_for_check();
+    EXPECT_FALSE(this->hw.radio.status_has_warning());
+    EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NONE);
+  }
+};
+
+TEST_F(CMT2300AStuck, InAModeAction) {
+  this->expect_reported_and_recovers(UNKNOWN_MODE, [this]() { this->hw.radio.set_mode_sleep(); });
+}
+
+TEST_F(CMT2300AStuck, BeforeAPacketIsRead) {
+  this->hw.packet_arrives({1, 7});
+  this->expect_reported_and_recovers(UNKNOWN_MODE, [this]() { this->hw.radio.loop(); });
+  EXPECT_TRUE(this->recorder.packets.empty());
+}
+
+TEST_F(CMT2300AStuck, AfterAPacketWasRead) {
+  this->hw.packet_arrives({1, 7});
+  this->expect_reported_and_recovers(MODE_STANDBY, [this]() { this->hw.radio.loop(); });
+  EXPECT_EQ(this->recorder.packets, Packets({{7}}));
+}
+
+TEST_F(CMT2300AStuck, BeforeASend) {
+  this->expect_reported_and_recovers(
+      UNKNOWN_MODE, [this]() { EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY); });
+}
+
+TEST_F(CMT2300AStuck, WhenASendStarts) {
+  this->expect_reported_and_recovers(
+      MODE_STANDBY, [this]() { EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY); });
 }
 
 TEST_F(CMT2300ATest, RetriesUntilTheRadioResponds) {
