@@ -34,13 +34,12 @@ class ResetOnCloseTest : public ::testing::TestWithParam<ResetCase> {
       ::usleep(1000);
     }
   }
-  // Reads what the device sent; then -1 with ECONNRESET for a reset, 0 for a graceful close, -1 with EAGAIN when the
-  // socket is still open (nonblocking)
-  ssize_t read_to_end_(int flags = 0) {
+  // Reads what the device sent; then -1 with ECONNRESET for a reset, 0 for a graceful close
+  ssize_t read_to_end_() {
     char buf[256];
     ssize_t n;
     do {
-      n = ::recv(this->peer_fd_, buf, sizeof(buf), flags);
+      n = ::recv(this->peer_fd_, buf, sizeof(buf), 0);
     } while (n > 0);
     return n;
   }
