@@ -99,7 +99,6 @@ class ValveClockAccess {
  public:
   static void age(CurrentBasedValve &valve, uint32_t ms) {
     valve.actuator_.start_time_ -= ms;
-    valve.actuator_.last_recompute_time_ -= ms;
     valve.actuator_.last_publish_time_ -= ms;
     valve.open_reading_time_ -= ms;
     valve.close_reading_time_ -= ms;
@@ -107,6 +106,7 @@ class ValveClockAccess {
   static bool cancel_start(CurrentBasedValve &valve) {
     return valve.cancel_timeout(CurrentBasedValve::START_TIMEOUT_ID);
   }
+  static void stop_high_freq(CurrentBasedValve &valve) { valve.high_freq_.stop(); }
 };
 
 // Application::setup() sets this bit once every component is set up
@@ -134,6 +134,7 @@ struct Twin {
     this->valve.set_close_sensor(&this->close);
     this->valve.setup();
   }
+  ~Twin() { ValveClockAccess::stop_high_freq(this->valve); }
   sensor::Sensor open;
   sensor::Sensor close;
   CurrentBasedValve valve;
@@ -166,10 +167,12 @@ class CurrentBasedValveTest : public ::testing::Test {
     this->set_clock_();
   }
 
-  // A valve that is gone must not have a timeout left
+  // A valve that is gone must not have a timeout or the fast loop left
   void TearDown() override {
     ValveClockAccess::cancel_start(this->valve_);
+    ValveClockAccess::stop_high_freq(this->valve_);
     AppSetupState::set_complete(false);
+    App.set_loop_interval(16);
   }
 
   void record_actions_() {
@@ -645,6 +648,69 @@ TEST_F(CurrentBasedValveTest, StopWorksWhileOtherComponentsAreSetUp) {
   relays.open = true;
   this->stop_();
   EXPECT_FALSE(relays.open);
+}
+
+// A relay that restores its state must not stay on until that component is done
+TEST_F(CurrentBasedValveTest, RelayIsSwitchedOffWhileOtherComponentsAreSetUp) {
+  relays.open = true;
+  this->valve_.call();
+  this->valve_.call();
+  EXPECT_FALSE(relays.open);
+  this->valve_.call();
+  EXPECT_EQ(relays.stops, 1);  // once, not in each loop
+  // The stop after the setup still comes, for a relay that was not set up yet
+  relays.open = true;
+  AppSetupState::set_complete(true);
+  this->valve_.call();
+  EXPECT_FALSE(relays.open);
+  EXPECT_EQ(relays.stops, 2);
+}
+
+// A command from that stop action waits until the setup is done, and a stop does not call the action again
+TEST_F(CurrentBasedValveTest, PositionFromTheStopActionDuringTheSetupWaits) {
+  stop_sends = StopSends::STOP_SENDS_POSITION;
+  stop_position = 1.0f;
+  this->valve_.call();
+  this->valve_.call();
+  run_scheduler(WAIT_MS + 40);
+  EXPECT_EQ(relays.stops, 1);
+  EXPECT_FALSE(relays.open);
+  AppSetupState::set_complete(true);
+  this->valve_.call();
+  run_scheduler(2 * WAIT_MS + 60);
+  EXPECT_TRUE(relays.open);
+}
+
+TEST_F(CurrentBasedValveTest, StopFromTheStopActionDuringTheSetupDoesNotRepeatIt) {
+  stop_sends = StopSends::STOP_SENDS_STOP;
+  this->valve_.call();
+  this->valve_.call();
+  EXPECT_EQ(relays.stops, 1);
+}
+
+// With a raised loop_interval the loop would stop the motor late
+TEST_F(CurrentBasedValveTest, LoopRunsContinuouslyOnlyWhileNeeded) {
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+  this->valve_.call();
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  this->setup_();
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+  this->command_(1.0f);
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());  // the default interval is fast enough
+  this->stop_();
+  App.set_loop_interval(1000);
+  this->command_(1.0f);
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  this->tick_(1000, RUNNING, 0.0f);
+  this->command_(0.0f);  // waits for direction_change_wait_time, which the scheduler ends
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
+  run_scheduler(WAIT_MS + 40);
+  EXPECT_TRUE(relays.close);
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
+  this->tick_(1000, 0.0f, RUNNING);
+  this->tick_(1000, 0.0f, 0.0f);
+  EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
+  EXPECT_FALSE(HighFrequencyLoopRequester::is_high_frequency());
 }
 
 TEST_F(CurrentBasedValveTest, CommandFromARestoreCallbackStartsFromTheRestoredPosition) {

@@ -12,6 +12,9 @@ ESPHOME_LOG_TAG(TAG, "current_based.valve");
 
 using namespace esphome::valve;
 
+/// Fast enough to stop the motor in time (DEFAULT_LOOP_INTERVAL in core/config.py).
+static constexpr uint32_t DEFAULT_LOOP_INTERVAL_MS = 16;
+
 /// Commands, readings and the loop take the start time of the running loop or scheduler call. It never goes back, so
 /// a reading is never later than the time it is judged at. Only the end of an action is taken from millis().
 static uint32_t now() { return App.get_loop_component_start_time(); }
@@ -35,6 +38,7 @@ void CurrentBasedValve::setup() {
     this->on_reading_();
   });
   this->restore_position_();
+  this->high_freq_.start();  // until the stop action after the setup has run
 }
 
 void CurrentBasedValve::restore_position_() {
@@ -55,8 +59,14 @@ void CurrentBasedValve::restore_position_() {
 
 void CurrentBasedValve::loop() {
   if (!this->started_) {
-    if (!App.is_setup_complete())
+    if (!App.is_setup_complete()) {
+      // Another component holds up the setup, maybe for long: switch off the relays that are set up already.
+      if (!this->stopped_in_setup_) {
+        this->stopped_in_setup_ = true;
+        this->fire_(Motion::MOTION_STOP);
+      }
       return;
+    }
     // A relay may still be on, for example one that restores its state. A command that came before this has waited for
     // the sensors and the relays.
     this->fire_(Motion::MOTION_STOP);
@@ -150,10 +160,13 @@ void CurrentBasedValve::apply_(const Step &step) {
   }
 
   if (this->started_) {
-    if (this->actuator_.motion() == Motion::MOTION_STOP) {
-      this->disable_loop();
-    } else {
+    const bool moving = this->actuator_.motion() != Motion::MOTION_STOP;
+    // A raised loop_interval must not delay the stop at the target or after a timeout.
+    this->high_freq_.set(moving && App.get_loop_interval() > DEFAULT_LOOP_INTERVAL_MS);
+    if (moving) {
       this->enable_loop();
+    } else {
+      this->disable_loop();
     }
   }
 }

@@ -111,6 +111,7 @@ class CurrentBasedActuator final {
   bool counts_(const Reading &reading, uint32_t now) const;
 
   float position_{0.5f};
+  float start_position_{0.5f};  ///< Position at the start of the run.
   float target_{0.0f};
   Motion motion_{Motion::MOTION_STOP};
   Motion last_motion_{Motion::MOTION_STOP};  ///< STOP before the first run since the restart.
@@ -124,7 +125,6 @@ class CurrentBasedActuator final {
   bool no_current_{false};  ///< The latest reading of this run shows no current, since no_current_since_.
   uint32_t no_current_since_{0};
   uint32_t start_time_{0};  ///< Start of the run or of the standstill.
-  uint32_t last_recompute_time_{0};
   uint32_t last_publish_time_{0};
 };
 

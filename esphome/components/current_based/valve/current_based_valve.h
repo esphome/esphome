@@ -4,6 +4,7 @@
 #include "esphome/components/valve/valve.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/helpers.h"
 #include "current_based_actuator.h"
 
 namespace esphome::current_based {
@@ -67,10 +68,12 @@ class CurrentBasedValve final : public valve::Valve, public Component {
 #endif
   uint32_t open_reading_time_{0};
   uint32_t close_reading_time_{0};
-  uint8_t fire_count_{0};     ///< Counts fired actions, to notice one fired from within another.
-  bool started_{false};       ///< All components are set up and the stop action has run once.
-  bool relays_known_{false};  ///< An action has switched the relays since then.
-  bool stop_running_{false};  ///< Inside the stop action.
+  HighFrequencyLoopRequester high_freq_;
+  uint8_t fire_count_{0};         ///< Counts fired actions, to notice one fired from within another.
+  bool started_{false};           ///< All components are set up and the stop action has run once.
+  bool relays_known_{false};      ///< An action has switched the relays since then.
+  bool stop_running_{false};      ///< Inside the stop action.
+  bool stopped_in_setup_{false};  ///< The stop action has run while another component held up the setup.
   bool restored_{false};
 };
 

@@ -849,4 +849,29 @@ TEST(CurrentBasedActuatorTest, BlockedMotorDoesNotMoveDuringTheStopAction) {
   EXPECT_NEAR(a.position(), 0.6, 1e-6);
 }
 
+// A slow actuator judged every ms ends at its target: rounding errors do not add up
+TEST(CurrentBasedActuatorTest, ManySmallStepsDoNotDrift) {
+  auto a = make();
+  a.config.open_duration = 1800000;
+  a.config.max_duration = 2000000;
+  a.set_position(0.1f);
+  uint32_t now = 0;
+  a.move_to(now, 0.55f);
+  while (now < 1000000 && loop_at(a, now + 1, RUN, OFF).event == Event::EVENT_NONE)
+    now++;
+  EXPECT_NEAR(now, 810000u, 5u);
+  EXPECT_NEAR(a.position(), 0.55f, 1e-5f);
+}
+
+// A stop in the same loop as an open action that blocked: the loop clock is still at the start of the action
+TEST(CurrentBasedActuatorTest, StopRightAfterABlockingActionHasNotMoved) {
+  auto a = make();
+  a.set_position(0.5f);
+  a.move_to(1000, 1.0f);
+  a.action_done(3000);
+  a.stop(1000);
+  a.action_done(3000);
+  EXPECT_NEAR(a.position(), 0.5f, 1e-6f);
+}
+
 }  // namespace esphome::current_based::testing

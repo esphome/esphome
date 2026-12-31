@@ -193,7 +193,6 @@ void CurrentBasedActuator::action_done(uint32_t now) {
   this->stopping_ = Motion::MOTION_STOP;
   this->standstill_known_ = true;
   this->start_time_ = now;
-  this->last_recompute_time_ = now;
   this->last_publish_time_ = now;
 }
 
@@ -214,7 +213,11 @@ Step CurrentBasedActuator::run_(uint32_t now, Motion motion) {
 void CurrentBasedActuator::start_(uint32_t now, Motion motion) {
   if (motion == this->motion_)
     return;
+  // A run does not end before its action was done: the time that one blocked is not run time.
+  if (this->motion_ != Motion::MOTION_STOP)
+    now = this->start_time_ + time_since(now, this->start_time_);
   this->recompute_position_(now);
+  this->start_position_ = this->position_;
   const Motion stopping = motion == Motion::MOTION_STOP ? this->motion_ : Motion::MOTION_STOP;
   this->stopping_ = Motion::MOTION_STOP;
   this->motion_ = motion;
@@ -234,13 +237,12 @@ void CurrentBasedActuator::advance_(uint32_t now, Motion motion) {
   if (motion == Motion::MOTION_STOP)
     return;
   const bool opening = motion == Motion::MOTION_OPEN;
-  const uint32_t elapsed = time_since(now, this->last_recompute_time_);
-  this->last_recompute_time_ += elapsed;
-  const float moved = static_cast<float>(elapsed) /
+  // From the start of the run, not from the last call: many small steps would add up their rounding errors.
+  const float moved = static_cast<float>(time_since(now, this->start_time_)) /
                       static_cast<float>(opening ? this->config.open_duration : this->config.close_duration);
   // Limit only towards the end the valve moves to; a run from an end position starts exactly there.
-  this->position_ =
-      opening ? std::min(this->position_ + moved, ESTIMATE_MAX) : std::max(this->position_ - moved, ESTIMATE_MIN);
+  this->position_ = opening ? std::min(this->start_position_ + moved, ESTIMATE_MAX)
+                            : std::max(this->start_position_ - moved, ESTIMATE_MIN);
 }
 
 bool CurrentBasedActuator::counts_(const Reading &reading, uint32_t now) const {
