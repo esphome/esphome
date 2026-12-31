@@ -1,13 +1,15 @@
 #pragma once
 
 #ifdef USE_ESP32
-#ifdef USE_SELECT
 
+#include "esphome/core/defines.h"
 #include "esphome/components/select/select.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
 #include "daikin_madoka.h"
+
+#ifdef USE_SELECT
 
 namespace esphome::daikin_madoka {
 

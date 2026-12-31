@@ -26,23 +26,28 @@ static constexpr uint16_t CMD_SET_FAN_SPEED = 0x4050;
 static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
 static constexpr uint16_t CMD_SET_FLAG = 0x4000;
 
+// Indexed by the device's operation mode byte
 static constexpr std::array<ClimateMode, 5> DEVICE_MODES{CLIMATE_MODE_FAN_ONLY, CLIMATE_MODE_DRY,
                                                          CLIMATE_MODE_HEAT_COOL, CLIMATE_MODE_COOL, CLIMATE_MODE_HEAT};
 static constexpr uint8_t DEVICE_MODE_HEAT = 4;
-
+// A ventilation unit (VMC/VAM) reports and sets its airflow on the ventilation function instead of the
+// fan speed one: argument 0x20 is the ventilation mode, 0x21 the airflow. Each is written on its own, so
+// changing one never sends a stale value for the other.
 static constexpr uint8_t VENTILATION_ARG_MODE = 0x20;
 static constexpr uint8_t VENTILATION_ARG_FAN = 0x21;
-static constexpr uint8_t VENTILATION_MODE_COUNT = 3;
+static constexpr uint8_t VENTILATION_MODE_COUNT = 3;  // auto, heat recovery, bypass
+// Publishes the parsed state when the poll's last reply, SENSOR_INFORMATION, does not arrive
 static constexpr uint32_t PUBLISH_DELAY_MS = 800;
-static constexpr uint32_t POST_MODE_READ_DELAY_MS = 2000;
 
 void DaikinMadoka::dump_config() {
   LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this);
   ESP_LOGCONFIG(TAG, "  VMC mode: %s", YESNO(this->vmc_mode_));
 }
 
+// Replies arrive in order, so the last one, SENSOR_INFORMATION, ends the poll and publishes at once
 static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
                                                    CMD_GET_FAN_SPEED, CMD_GET_SENSOR_INFORMATION};
+// A ventilation unit has no setpoint or fan speed function and a single operating mode
 static constexpr std::array<uint16_t, 3> VMC_POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_VENTILATION,
                                                        CMD_GET_SENSOR_INFORMATION};
 static constexpr std::array<uint8_t, 2> NO_ARGS{0x00, 0x00};
@@ -72,32 +77,66 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
 
 void DaikinMadoka::control(const ClimateCall &call) {
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
-    this->publish_state();
+    this->publish_state();  // Update state to reflect that the device is disconnected
     return;
   }
 
   auto mode_opt = call.get_mode();
   if (mode_opt.has_value()) {
-    if (this->vmc_mode_) {
-      // A VMC has no operation mode: only off and on are meaningful
-      if (mode_opt.value() == CLIMATE_MODE_OFF) {
-        this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 0});
+    const ClimateMode mode = mode_opt.value();
+    if (mode == CLIMATE_MODE_OFF) {
+      this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 0});
+    } else {
+      const auto *it = std::find(DEVICE_MODES.begin(), DEVICE_MODES.end(), mode);
+      if (it == DEVICE_MODES.end()) {
+        ESP_LOGW(TAG, "Unsupported mode: %d", mode);
       } else {
+        const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
+
+        this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode});
         this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
       }
-    } else {
-      const ClimateMode mode = mode_opt.value();
-      if (mode == CLIMATE_MODE_OFF) {
-        this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 0});
+    }
+  }
+  QueryArgs setpoint_args;
+  if (auto high = call.get_target_temperature_high(); high.has_value()) {
+    append_setpoint(setpoint_args, 0x20, *high);
+  }
+  if (auto low = call.get_target_temperature_low(); low.has_value()) {
+    append_setpoint(setpoint_args, 0x21, *low);
+  }
+  if (!setpoint_args.empty()) {
+    this->enqueue_query_(CMD_SET_SETPOINT, setpoint_args);
+  }
+  auto fan_mode_opt = call.get_fan_mode();
+  if (fan_mode_opt.has_value()) {
+    uint8_t fan_mode = fan_mode_opt.value();
+    uint8_t fan_mode_out = 255;
+    switch (fan_mode) {
+      case climate::CLIMATE_FAN_AUTO:
+        fan_mode_out = 0;
+        break;
+      case climate::CLIMATE_FAN_LOW:
+        fan_mode_out = 1;
+        break;
+      case climate::CLIMATE_FAN_MEDIUM:
+        fan_mode_out = 3;
+        break;
+      case climate::CLIMATE_FAN_HIGH:
+        fan_mode_out = 5;
+        break;
+      default:
+        ESP_LOGW(TAG, "Unsupported fan mode: %d", fan_mode);
+        break;
+    }
+    if (fan_mode_out != 255) {
+      if (this->vmc_mode_) {
+        // Only the airflow argument, so the ventilation mode keeps its value
+        this->enqueue_query_(CMD_SET_VENTILATION, std::array<uint8_t, 3>{VENTILATION_ARG_FAN, 0x01, fan_mode_out});
       } else {
-        const auto *it = std::find(DEVICE_MODES.begin(), DEVICE_MODES.end(), mode);
-        if (it == DEVICE_MODES.end()) {
-          ESP_LOGW(TAG, "Unsupported mode: %d", mode);
-        } else {
-          const auto device_mode = static_cast<uint8_t>(it - DEVICE_MODES.begin());
-          this->enqueue_query_(CMD_SET_OPERATION_MODE, std::array<uint8_t, 3>{0x20, 0x01, device_mode});
-          this->enqueue_query_(CMD_SET_SETTING_STATUS, std::array<uint8_t, 3>{0x20, 0x01, 1});
-        }
+        // Sets the cooling (0x20) and heating (0x21) fan speeds together
+        this->enqueue_query_(CMD_SET_FAN_SPEED,
+                             std::array<uint8_t, 6>{0x20, 0x01, fan_mode_out, 0x21, 0x01, fan_mode_out});
       }
     }
   }
@@ -150,7 +189,6 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
                                        esp_ble_gattc_cb_param_t *param) {
   switch (event) {
     case ESP_GATTC_DISCONNECT_EVT: {
-      this->cancel_timeout(POST_MODE_READ_TIMEOUT_ID);
       this->notify_handle_ = 0;
       this->wwr_handle_ = 0;
 
@@ -171,6 +209,7 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
       break;
     }
     case ESP_GATTC_WRITE_DESCR_EVT:
+      // The only descriptor written is the notification one, so polls get no replies without it
       if (param->write.status != ESP_GATT_OK) {
         ESP_LOGE(TAG, "Failed writing the notification descriptor, status = 0x%x", param->write.status);
         this->fail_connection_(LOG_STR("Notification descriptor write failed"));
@@ -248,7 +287,10 @@ void DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args) {
       mode_behind = &queued;
     }
   }
+  // A command queued again keeps its one entry with the newest values, so the backlog stays bounded
   if (same != nullptr) {
+    // Power-on has to follow the mode queued with it, so a mode queued behind an older status
+    // entry takes that entry's place
     if (mode_behind != nullptr) {
       std::swap(*same, *mode_behind);
       same = mode_behind;
@@ -265,6 +307,7 @@ void DaikinMadoka::enqueue_query_(uint16_t cmd, std::span<const uint8_t> args) {
 }
 
 void DaikinMadoka::send_next_query_() {
+  // BLE being disabled resets the client without a disconnect event, so the queue stops here
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
     this->query_queue_.clear();
     this->query_cooldown_ = false;
@@ -278,6 +321,7 @@ void DaikinMadoka::send_next_query_() {
       return;
     }
     this->poll_pending_ = false;
+    // Chunks left from a partly lost reply must not combine with this batch's replies
     this->assembler_.reset();
     const std::span<const uint16_t> poll_cmds =
         this->vmc_mode_ ? std::span<const uint16_t>(VMC_POLL_CMDS) : std::span<const uint16_t>(POLL_CMDS);
@@ -288,15 +332,13 @@ void DaikinMadoka::send_next_query_() {
   const Query &query = this->query_queue_.front();
   const uint16_t cmd = query.cmd;
   const bool is_set = (cmd & CMD_SET_FLAG) != 0;
+  // A GET's reply may still be arriving when the next command goes out, so a SET resets only when none is
   if (is_set && !this->get_in_flight_)
     this->assembler_.reset();
+  // On a failed write the query stays queued for the next pass
   if (this->write_query_(query)) {
     this->query_queue_.pop();
     this->get_in_flight_ = !is_set;
-    if (cmd == CMD_SET_SETTING_STATUS || cmd == CMD_SET_OPERATION_MODE) {
-      // The first poll can still report the old mode. Read once more after the last write.
-      this->set_timeout(POST_MODE_READ_TIMEOUT_ID, POST_MODE_READ_DELAY_MS, [this]() { this->update(); });
-    }
   }
   this->query_cooldown_ = true;
   this->set_timeout(QUERY_TIMEOUT_ID, get_command_cooldown(cmd), [this]() { this->send_next_query_(); });
@@ -304,6 +346,7 @@ void DaikinMadoka::send_next_query_() {
 
 bool DaikinMadoka::write_query_(const Query &query) {
   static_assert(MAX_QUERY_ARGS + MESSAGE_HEADER_SIZE <= MAX_CHUNK_SIZE - 1, "A query must fit in one chunk");
+  // Chunk id 0, then the message: length, reserved byte, command, args
   std::array<uint8_t, MAX_CHUNK_SIZE> frame;
   const uint8_t msg_len = MESSAGE_HEADER_SIZE + query.args.size();
   const auto cmd = decode_value<uint16_t>(query.cmd);
@@ -331,6 +374,7 @@ void DaikinMadoka::update_mode_from_status_() {
   if (!this->power_on_) {
     this->mode = CLIMATE_MODE_OFF;
   } else if (this->vmc_mode_) {
+    // A ventilation unit has no operation mode to read: it is either off or ventilating
     this->mode = CLIMATE_MODE_FAN_ONLY;
   } else if (this->device_mode_ < DEVICE_MODES.size()) {
     this->mode = DEVICE_MODES[this->device_mode_];
@@ -371,6 +415,7 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
       break;
     }
     case CMD_GET_FAN_SPEED: {
+      // Heat mode uses the heating fan speed (0x21); the other modes use the cooling one (0x20)
       auto value = find_arg(msg, this->device_mode_ == DEVICE_MODE_HEAT ? 0x21 : 0x20);
       if (value.size() != 1) {
         break;
@@ -397,6 +442,7 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
     }
     case CMD_GET_VENTILATION: {
       if (auto value = find_arg(msg, VENTILATION_ARG_MODE); value.size() == 1 && value[0] < VENTILATION_MODE_COUNT) {
+        // Only a change is reported, so the select does not republish on every poll
         if (this->ventilation_mode_ != value[0]) {
           this->ventilation_mode_ = value[0];
           this->ventilation_mode_callback_.call(this->ventilation_mode_);
@@ -446,6 +492,7 @@ bool DaikinMadoka::set_ventilation_mode(uint8_t mode) {
     ESP_LOGW(TAG, "[%s] Not connected, cannot set the ventilation mode", this->parent_->address_str());
     return false;
   }
+  // Only the mode argument, so the airflow keeps its value
   this->enqueue_query_(CMD_SET_VENTILATION, std::array<uint8_t, 3>{VENTILATION_ARG_MODE, 0x01, mode});
   this->update();
   return true;

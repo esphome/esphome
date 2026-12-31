@@ -15,21 +15,23 @@ static const char *const MODE_HEAT_RECOVERY = "Heat recovery";
 static const char *const MODE_BYPASS = "Bypass";
 
 void VentilationModeSelect::setup() {
-  this->parent_->add_on_ventilation_mode_callback([this](uint8_t mode) {
-    switch (mode) {
-      case 0:
-        this->publish_state(MODE_AUTO);
-        break;
-      case 1:
-        this->publish_state(MODE_HEAT_RECOVERY);
-        break;
-      case 2:
-        this->publish_state(MODE_BYPASS);
-        break;
-      default:
-        break;
-    }
-  });
+  if (this->parent_ != nullptr) {
+    this->parent_->add_on_ventilation_mode_callback([this](uint8_t mode) {
+      switch (mode) {
+        case 0:
+          this->publish_state(MODE_AUTO);
+          break;
+        case 1:
+          this->publish_state(MODE_HEAT_RECOVERY);
+          break;
+        case 2:
+          this->publish_state(MODE_BYPASS);
+          break;
+        default:
+          break;
+      }
+    });
+  }
 }
 
 void VentilationModeSelect::dump_config() { LOG_SELECT("", "Daikin Madoka Ventilation Mode", this); }
