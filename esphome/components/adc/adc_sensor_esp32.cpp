@@ -4,7 +4,9 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 #include <cinttypes>
-#ifdef USE_ESP32_VARIANT_ESP32S31
+#include <sdkconfig.h>
+// Single core builds have no IPC and run everything on core 0 already
+#if defined(USE_ESP32_VARIANT_ESP32S31) && defined(CONFIG_ESP_IPC_ENABLE)
 #include <esp_ipc.h>
 #endif
 
@@ -14,7 +16,7 @@ ESPHOME_LOG_TAG(TAG, "adc");
 
 adc_oneshot_unit_handle_t ADCSensor::shared_adc_handles[2] = {nullptr, nullptr};
 
-#ifdef USE_ESP32_VARIANT_ESP32S31
+#if defined(USE_ESP32_VARIANT_ESP32S31) && defined(CONFIG_ESP_IPC_ENABLE)
 struct OneshotRead {
   adc_oneshot_unit_handle_t handle;
   adc_channel_t channel;
