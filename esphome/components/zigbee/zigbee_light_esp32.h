@@ -14,7 +14,8 @@ namespace esphome::zigbee {
 enum ZigbeeSyncT {
   ZIGBEE_SYNC,
   ZIGBEE_BLOCK,
-  ZIGBEE_SET_VALUE_NO_STOP,
+  ZIGBEE_WRITE_REPORTED,
+  ZIGBEE_WRITE_TARGET,
 };
 
 class ZigbeeLight final : public ZigbeeEntityBase,
