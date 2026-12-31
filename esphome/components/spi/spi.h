@@ -333,9 +333,9 @@ class SPIDelegateBitBash : public SPIDelegate {
   SPIClockPhase clock_phase_;
 
   void HOT cycle_clock_() {
-    while (this->last_transition_ - arch_get_cpu_cycle_count() < this->wait_cycle_)
+    while (arch_get_cpu_cycle_count() - this->last_transition_ < this->wait_cycle_)
       continue;
-    this->last_transition_ += this->wait_cycle_;
+    this->last_transition_ = arch_get_cpu_cycle_count();
   }
   uint16_t transfer_(uint16_t data, size_t num_bits);
 };
