@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <initializer_list>
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,7 @@ class SensirionBus final : public i2c::I2CBus {
     }
     const uint16_t cmd = this->writes.empty() ? 0 : this->writes.back()[0] << 8 | this->writes.back()[1];
     const bool status = cmd == 0xD206;
-    if (out_size != 0 && (cmd == this->fail_read || (status && out_size > 6)))
+    if (out_size != 0 && ((this->fail_read != 0 && cmd == this->fail_read) || (status && out_size > 6)))
       return i2c::ERROR_NOT_ACKNOWLEDGED;
     for (size_t i = 0; i + 3 <= out_size; i += 3) {
       const uint16_t word = !status ? 0 : i == 0 ? this->device_status >> 16 : this->device_status & 0xFFFF;
@@ -54,8 +55,8 @@ class SensirionBus final : public i2c::I2CBus {
 
   std::vector<std::vector<uint8_t>> writes;
   uint32_t device_status{0};
-  uint16_t fail_cmd{0};        // writes of this command are not acknowledged
-  uint16_t fail_read{0xFFFF};  // reads that follow this command are not acknowledged
+  uint16_t fail_cmd{0};   // writes of this command are not acknowledged
+  uint16_t fail_read{0};  // reads that follow this command are not acknowledged
 };
 
 // A command followed by its data words, each with its CRC, as the chip expects it on the bus
@@ -81,21 +82,11 @@ class LogCapture {
   }
   ~LogCapture() { logger::global_logger = this->previous_; }
 
-  bool contains(const std::string &text) const {
-    for (const auto &line : this->lines_) {
-      if (line.find(text) != std::string::npos)
-        return true;
-    }
-    return false;
-  }
+  bool contains(const std::string &text) const { return this->count(text) != 0; }
 
   size_t count(const std::string &text) const {
-    size_t n = 0;
-    for (const auto &line : this->lines_) {
-      if (line.find(text) != std::string::npos)
-        n++;
-    }
-    return n;
+    return std::count_if(this->lines_.begin(), this->lines_.end(),
+                         [&text](const std::string &line) { return line.find(text) != std::string::npos; });
   }
 
  private:

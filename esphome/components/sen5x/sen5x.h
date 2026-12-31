@@ -90,12 +90,11 @@ class SEN5XComponent final : public PollingComponent, public sensirion_common::S
   char serial_number_[17] = "UNKNOWN";
   uint16_t voc_baseline_state_[4]{0};
   uint32_t voc_baseline_time_{0};
-  uint32_t device_faults_{0};  // fault bits of the device status register, as last read
   uint16_t firmware_version_{0};
   Sen5xType type_{Sen5xType::UNKNOWN};
   bool initialized_{false};
-  bool busy_{false};         // an update is waiting for a read
-  bool status_read_{false};  // this update has read the device status
+  uint8_t device_faults_{0};  // the faults last read, bit i for entry i of the fault table
+  bool status_read_{false};   // this update has read the device status
   bool store_baseline_{false};
 
   SUB_SENSORS((pm_1_0, "PM  1.0"), (pm_2_5, "PM  2.5"), (pm_4_0, "PM  4.0"), (pm_10_0, "PM 10.0"),
