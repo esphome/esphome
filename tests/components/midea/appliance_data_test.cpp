@@ -43,6 +43,7 @@ TEST_F(ApplianceDataTest, ShortRepliesLeaveTheStateAlone) {
   const auto data = reply(18, {{16, 7}});
   EXPECT_EQ(decode_status(data.data(), data.size(), this->state_), DecodeResult::DECODE_RESULT_TOO_SHORT);
   EXPECT_FALSE(this->state_.status_valid);
+  EXPECT_EQ(this->state_.error_code, 0);
   EXPECT_EQ(this->group_(MideaGroup::MIDEA_GROUP_1, 16, {{4, 50}}), DecodeResult::DECODE_RESULT_TOO_SHORT);
   EXPECT_TRUE(std::isnan(this->state_.compressor_frequency));
 }
