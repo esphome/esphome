@@ -25,6 +25,8 @@ LoopbackMicrophone = loopback_ns.class_("LoopbackMicrophone", microphone.Microph
 
 CONF_MERGE_INTO = "merge_into"
 RATES = [16000, 24000, 32000, 44100, 48000]
+# Matches LoopbackSpeaker::MAX_MERGED
+MAX_MERGED = 3
 
 
 def _set_limits(config: ConfigType) -> ConfigType:
@@ -33,9 +35,9 @@ def _set_limits(config: ConfigType) -> ConfigType:
     if (mic := config.get(CONF_MICROPHONE)) is None:
         return config
     mic_rate = mic.setdefault(CONF_SAMPLE_RATE, rate)
-    if rate % mic_rate:
+    if rate % mic_rate or mic_rate % 100:
         raise cv.Invalid(
-            f"The microphone rate must divide the playback rate {rate} evenly",
+            f"The microphone rate must divide the playback rate {rate} evenly and be a multiple of 100 Hz",
             path=[CONF_MICROPHONE, CONF_SAMPLE_RATE],
         )
     audio.set_stream_limits(
@@ -60,7 +62,8 @@ CONFIG_SCHEMA = cv.All(
             ): microphone.MICROPHONE_SCHEMA.extend(
                 {
                     cv.Required(CONF_ID): cv.declare_id(LoopbackMicrophone),
-                    cv.Optional(CONF_SAMPLE_RATE): cv.one_of(*RATES, int=True),
+                    # Any divisor of the playback rate with whole frames per 10 ms block, checked in _set_limits
+                    cv.Optional(CONF_SAMPLE_RATE): cv.int_range(min=8000, max=48000),
                 }
             ),
             # Adds this playback to the microphone of another loopback, for devices with several outputs
@@ -96,6 +99,18 @@ def _validate_merge(config: ConfigType) -> ConfigType:
     if CONF_MICROPHONE not in other:
         raise cv.Invalid(
             "merge_into must name a loopback with a microphone", path=[CONF_MERGE_INTO]
+        )
+    if (
+        len(
+            fv.platform_entries(
+                domain="speaker", platform="loopback", match={CONF_MERGE_INTO: target}
+            )
+        )
+        > MAX_MERGED
+    ):
+        raise cv.Invalid(
+            f"At most {MAX_MERGED} loopback speakers can merge into the same microphone",
+            path=[CONF_MERGE_INTO],
         )
     if other[CONF_SAMPLE_RATE] != config[CONF_SAMPLE_RATE]:
         raise cv.Invalid(

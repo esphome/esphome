@@ -42,7 +42,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   /// Adds another loopback's playback to this one's microphone. The other one runs no microphone task
   /// and reads the listener count of this microphone.
   void add_merged(LoopbackSpeaker *other) {
-    other->merged_into_ = true;
+    other->merged_into_ = this;
     other->mic_ = this->mic_;
     this->merged_.push_back(other);
   }
@@ -82,13 +82,16 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
     uint32_t frames;
     uint8_t width;
     uint8_t channels;
-    // Mute and volume when the frames played, so a later change does not apply to them.
-    bool audible;
+    // Output volume when the frames played (0 to GAIN_UNITY, 0 when muted), so a later change does not apply to them.
+    uint16_t gain;
   };
   static void microphone_task(void *arg);
   /// Averages groups of decimation_ frames in place and returns the frame count left.
   int decimate_(int16_t *mono, int count) const;
-  void render_(int16_t *mono, int count, int64_t start_us);
+  /// Renders this loopback and the merged ones into one block of the microphone and returns its frame count.
+  int render_block_(int16_t *mono, int32_t *sum, int count, int64_t start_us);
+  /// Adds this loopback's playback, weighted by its output gain, to sum. Raises max_gain to the largest gain used.
+  void render_(int32_t *sum, int count, int64_t start_us, uint16_t &max_gain);
   void on_played_(uint32_t frames, int64_t end_us);
   bool sync_stream_();
   void apply_stream_();
@@ -98,6 +101,7 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   static constexpr uint32_t RING_SIZE = 131072;
   static constexpr size_t PLAYED_QUEUE_LENGTH = 64;
   static constexpr size_t MAX_MERGED = 3;
+  static constexpr uint16_t GAIN_UNITY = 256;
   speaker::Speaker *output_;
   LoopbackMicrophone *mic_;
   StaticVector<LoopbackSpeaker *, MAX_MERGED> merged_{};
@@ -114,12 +118,14 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   uint8_t width_{};
   uint8_t channels_{};
   bool rate_matches_{};
-  bool merged_into_{};
+  /// The loopback whose microphone task renders this one, or null.
+  LoopbackSpeaker *merged_into_{};
   uint8_t decimation_{1};
   bool task_stack_in_psram_{};
   // Set once setup() succeeded. The task of the loopback this one was merged into can start rendering before.
   std::atomic<bool> ready_{};
-  std::atomic<uint8_t> audible_{1};
+  bool failed_{};
+  std::atomic<uint16_t> gain_{GAIN_UNITY};
   std::atomic<uint32_t> lost_{};
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   uint32_t partial_writes_{};

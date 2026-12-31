@@ -7,6 +7,8 @@
 #include "esphome/core/log.h"
 #include <esp_timer.h>
 
+#include <cmath>
+
 namespace esphome::loopback {
 
 ESPHOME_LOG_TAG(TAG, "loopback");
@@ -40,12 +42,21 @@ void LoopbackSpeaker::setup() {
     this->status_set_error();
     // Audio still passes through. Nothing would drain the queue, so stop filling it.
     this->release_reference_();
+    this->failed_ = true;
+    // Nothing renders the merged loopbacks either. Those set up later check failed_ themselves.
+    for (auto *merged : this->merged_)
+      merged->release_reference_();
+    return;
+  }
+  if (this->merged_into_ != nullptr && this->merged_into_->failed_) {
+    this->release_reference_();
     return;
   }
   this->ready_ = true;
 }
 
 void LoopbackSpeaker::release_reference_() {
+  this->ready_ = false;
   LockGuard lock(this->mutex_);
   if (this->played_queue_ != nullptr) {
     vQueueDelete(this->played_queue_);
@@ -154,15 +165,17 @@ size_t LoopbackSpeaker::play(const uint8_t *data, size_t length, TickType_t wait
 void LoopbackSpeaker::on_played_(uint32_t frames, int64_t end_us) {
   LockGuard lock(this->mutex_);
   // I2S recovery and router switches credit dropped frames through the same callback as audible frames.
-  Played event{end_us, this->played_, frames, this->width_, this->channels_, this->audible_.load() != 0};
+  Played event{end_us, this->played_, frames, this->width_, this->channels_, this->gain_.load()};
   this->played_ += frames * this->width_ * this->channels_;
   if (frames && this->rate_matches_ && this->played_queue_ && xQueueSend(this->played_queue_, &event, 0) != pdTRUE)
     ++this->lost_;
 }
 
 void LoopbackSpeaker::loop() {
-  this->audible_.store(!this->output_->get_mute_state() &&
-                       this->output_->get_volume() >= speaker::SILENT_VOLUME_THRESHOLD);
+  // Outputs merged into one microphone can play at different volumes, so the reference is weighted by them.
+  const float volume = this->output_->get_volume();
+  const bool audible = !this->output_->get_mute_state() && volume >= speaker::SILENT_VOLUME_THRESHOLD;
+  this->gain_.store(audible ? static_cast<uint16_t>(std::lround(std::min(volume, 1.0f) * GAIN_UNITY)) : 0);
   if (this->output_->is_played_out()) {
     this->state_ = speaker::STATE_IDLE;
   } else if (this->output_->is_running()) {
@@ -195,7 +208,7 @@ void LoopbackSpeaker::loop() {
 void LoopbackSpeaker::microphone_task(void *arg) {
   auto *self = static_cast<LoopbackSpeaker *>(arg);
   int16_t mono[MAX_BLOCK_FRAMES];
-  int16_t other[MAX_BLOCK_FRAMES];
+  int32_t sum[MAX_BLOCK_FRAMES];
   const int count = self->rate_ / 100;
   int64_t start = esp_timer_get_time() - CALLBACK_MARGIN_US;
   for (;;) {
@@ -207,15 +220,22 @@ void LoopbackSpeaker::microphone_task(void *arg) {
     // Do not replay old audio in a burst after a stalled consumer.
     if (available > 10 * BLOCK_US)
       start += (available / BLOCK_US - 1) * BLOCK_US;
-    self->render_(mono, count, start);
-    for (auto *merged : self->merged_) {
-      merged->render_(other, count, start);
-      for (int i = 0; i < count; ++i)
-        mono[i] = static_cast<int16_t>(std::clamp<int32_t>(int32_t(mono[i]) + other[i], INT16_MIN, INT16_MAX));
-    }
-    self->mic_->publish(mono, self->decimate_(mono, count), start);
+    self->mic_->publish(mono, self->render_block_(mono, sum, count, start), start);
     start += BLOCK_US;
   }
+}
+
+int LoopbackSpeaker::render_block_(int16_t *mono, int32_t *sum, int count, int64_t start_us) {
+  std::fill_n(sum, count, 0);
+  uint16_t max_gain = 0;
+  this->render_(sum, count, start_us, max_gain);
+  for (auto *merged : this->merged_)
+    merged->render_(sum, count, start_us, max_gain);
+  // The loudest output keeps its level, quieter ones are scaled down against it. Clamp once, after all are added,
+  // so the order of the outputs does not matter.
+  for (int i = 0; i < count; ++i)
+    mono[i] = max_gain ? static_cast<int16_t>(std::clamp<int32_t>(sum[i] / max_gain, INT16_MIN, INT16_MAX)) : 0;
+  return this->decimate_(mono, count);
 }
 
 int LoopbackSpeaker::decimate_(int16_t *mono, int count) const {
@@ -232,8 +252,7 @@ int LoopbackSpeaker::decimate_(int16_t *mono, int count) const {
   return frames;
 }
 
-void LoopbackSpeaker::render_(int16_t *mono, int count, int64_t start_us) {
-  std::fill_n(mono, count, 0);
+void LoopbackSpeaker::render_(int32_t *sum, int count, int64_t start_us, uint16_t &max_gain) {
   if (!this->ready_)
     return;
   Played event;
@@ -246,23 +265,24 @@ void LoopbackSpeaker::render_(int16_t *mono, int count, int64_t start_us) {
     const int first = std::max<int64_t>(0, begin);
     const int last = std::min<int64_t>(count, end);
     // Keep the normal lookback when a listener starts, but skip decoding while nobody listens.
-    if (first < last && event.audible && this->mic_->has_listeners()) {
+    if (first < last && event.gain && this->mic_->has_listeners()) {
       const uint32_t stride = event.channels * event.width;
       uint32_t offset = event.offset + (first - begin) * stride;
       LockGuard lock(this->mutex_);
       const uint32_t available = this->committed_ - offset;
       if (available <= RING_SIZE && available >= (last - first) * stride) {
         for (int i = first; i < last; ++i) {
-          int32_t sum = 0;
+          int32_t sample = 0;
           for (unsigned ch = 0; ch < event.channels; ++ch) {
             // ESPHome PCM is little endian. Use the most significant 16 bits of each channel.
             const uint8_t high = this->ring_[(offset + event.width - 1) % RING_SIZE];
             const uint8_t low = event.width > 1 ? this->ring_[(offset + event.width - 2) % RING_SIZE] : 0;
-            sum += static_cast<int16_t>(encode_uint16(high, low));
+            sample += static_cast<int16_t>(encode_uint16(high, low));
             offset += event.width;
           }
-          mono[i] = sum / event.channels;
+          sum[i] += sample / event.channels * event.gain;
         }
+        max_gain = std::max(max_gain, event.gain);
       } else {
         ++this->lost_;
       }

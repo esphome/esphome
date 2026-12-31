@@ -37,3 +37,11 @@ speaker:
     output_speaker: loopback_i2s_speaker_id
     sample_rate: 48000
     merge_into: loopback_decimated_speaker_id
+  # Any microphone rate that divides the playback rate, in steps of 100 Hz.
+  - platform: loopback
+    id: loopback_8k_speaker_id
+    output_speaker: loopback_resampler_speaker_id
+    sample_rate: 48000
+    microphone:
+      id: loopback_8k_microphone_id
+      sample_rate: 8000

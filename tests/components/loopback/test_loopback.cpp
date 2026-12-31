@@ -52,7 +52,11 @@ class TestSpeaker : public LoopbackSpeaker {
  public:
   using LoopbackSpeaker::LoopbackSpeaker;
   ~TestSpeaker() { this->release_reference_(); }
-  void render(int16_t (&samples)[160], int64_t start_us) { this->render_(samples, 160, start_us); }
+  void render(int16_t (&samples)[160], int64_t start_us) {
+    int32_t sum[160];
+    this->render_block_(samples, sum, 160, start_us);
+  }
+  void fail() { this->failed_ = true; }
   int decimate(int16_t *samples, int count) const { return this->decimate_(samples, count); }
 };
 
@@ -151,6 +155,63 @@ TEST_F(LoopbackTest, MergedSpeakerRendersSilenceBeforeSetup) {
   this->mic_.start();
   int16_t samples[160];
   samples[0] = 1;
+  merged.render(samples, 10000);
+  EXPECT_EQ(samples[0], 0);
+}
+
+// Plays one 16-bit mono frame on a loopback and reports it as played in the first microphone block.
+static void play_frame(TestSpeaker &speaker, Output &output, int16_t value) {
+  const uint8_t data[] = {static_cast<uint8_t>(value & 0xFF), static_cast<uint8_t>((value >> 8) & 0xFF)};
+  ASSERT_EQ(speaker.play(data, sizeof(data)), sizeof(data));
+  output.played(1, 10063);
+}
+
+TEST_F(LoopbackTest, MergedSpeakersClampOnceInAnyOrder) {
+  Output first_output, second_output;
+  TestSpeaker first{&first_output, nullptr, 16000};
+  TestSpeaker second{&second_output, nullptr, 16000};
+  this->speaker_.add_merged(&first);
+  this->speaker_.add_merged(&second);
+  this->speaker_.setup();
+  first.setup();
+  second.setup();
+  this->mic_.start();
+  play_frame(this->speaker_, this->output_, 30000);
+  play_frame(first, first_output, 30000);
+  play_frame(second, second_output, -30000);
+  int16_t samples[160];
+  this->speaker_.render(samples, 10000);
+  EXPECT_EQ(samples[0], 30000);
+}
+
+TEST_F(LoopbackTest, MergedSpeakerIsWeightedByItsVolume) {
+  Output other_output;
+  TestSpeaker merged{&other_output, nullptr, 16000};
+  this->speaker_.add_merged(&merged);
+  this->speaker_.setup();
+  merged.setup();
+  other_output.set_volume(0.5f);
+  merged.loop();
+  this->speaker_.loop();
+  this->mic_.start();
+  play_frame(this->speaker_, this->output_, 1000);
+  play_frame(merged, other_output, -2000);
+  int16_t samples[160];
+  this->speaker_.render(samples, 10000);
+  EXPECT_EQ(samples[0], 0);
+}
+
+TEST_F(LoopbackTest, MergedSpeakerStopsWhenItsTargetFailed) {
+  Output other_output;
+  TestSpeaker merged{&other_output, nullptr, 16000};
+  this->speaker_.add_merged(&merged);
+  this->speaker_.fail();
+  merged.setup();
+  this->mic_.start();
+  const uint8_t data[] = {5, 0};
+  EXPECT_EQ(merged.play(data, sizeof(data)), sizeof(data));
+  other_output.played(1, 10063);
+  int16_t samples[160];
   merged.render(samples, 10000);
   EXPECT_EQ(samples[0], 0);
 }
