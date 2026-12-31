@@ -45,8 +45,6 @@ from esphome.const import (
     CONF_I2C_ID,
     CONF_INVERTED,
     CONF_LOW_POWER_MODE,
-    CONF_MODE,
-    CONF_NUMBER,
     CONF_SCAN,
     CONF_SCL,
     CONF_SDA,
@@ -132,9 +130,7 @@ def _bus_declare_type(value: Any) -> ID:
     if CORE.is_esp32:
         return cv.declare_id(IDFI2CBus)(value)
     if CORE.is_libretiny:
-        return cv.declare_id(RTL87xxI2CBus if _is_rtl8720c() else SoftwareI2CBus)(
-            value
-        )
+        return cv.declare_id(RTL87xxI2CBus if _is_rtl8720c() else SoftwareI2CBus)(value)
     if CORE.using_arduino:
         return cv.declare_id(ArduinoI2CBus)(value)
     if CORE.using_zephyr:
@@ -155,24 +151,12 @@ def _rp2040_i2c_controller(pin: int) -> int:
     return (pin // 2) % 2
 
 
-def _rtl8720c_pin_number(value: Any) -> int:
-    # The LibreTiny pin schema does not allow input+output mode, so validate the pin
-    # as an output pin and keep only its number.
-    if isinstance(value, dict):
-        if CONF_MODE in value or CONF_INVERTED in value:
-            raise cv.Invalid(
-                "This variable only supports pin numbers, not full pin schemas "
-                "(with inverted and mode)."
-            )
-        value = value[CONF_NUMBER]
-    return pins.gpio_output_pin_schema(value)[CONF_NUMBER]
-
-
 def _i2c_pin_number(value: Any) -> Any:
     if CORE.is_libretiny:
         if _is_rtl8720c():
             # The hardware controller uses fixed pin pairs and does not support pin options.
-            return _rtl8720c_pin_number(value)
+            # LibreTiny does not allow input+output mode, so validate the pin as an output pin.
+            return pins.internal_gpio_output_pin_number(value)
         # The software bus on LibreTiny drives the pins through the GPIO pin objects and
         # switches them between input with pull-up and output at runtime.
         return pins.internal_gpio_input_pullup_pin_schema(value)
@@ -209,6 +193,8 @@ def _validate_pins_in_bus_domain(config: ConfigType) -> None:
 
 def validate_config(config: ConfigType) -> ConfigType:
     if CORE.is_libretiny:
+        if int(config[CONF_FREQUENCY]) < 1:
+            raise cv.Invalid("The frequency must be at least 1Hz", [CONF_FREQUENCY])
         # no default pins on LibreTiny
         for key in (CONF_SDA, CONF_SCL):
             if key not in config:
@@ -227,7 +213,7 @@ def validate_config(config: ConfigType) -> ConfigType:
                     f"Invalid I2C pins on RTL8720C: SCL=PA{scl}, SDA=PA{sda}. "
                     "Supported pairs are SCL PA2/SDA PA3, SCL PA11/SDA PA12, "
                     "SCL PA15/SDA PA16, and SCL PA19/SDA PA20.",
-                    [CONF_SCL, CONF_SDA],
+                    [CONF_SCL],
                 )
         else:
             if int(config[CONF_FREQUENCY]) < 1:
@@ -675,7 +661,7 @@ _platform_filter = filter_source_files_from_platform(
 
 def FILTER_SOURCE_FILES() -> list[str]:
     excluded = _platform_filter()
-    # RTL8720C uses the hardware I2C controller; RTL8710B has no I2C hardware.
+    # RTL8720C uses the hardware I2C controller; RTL8710B uses the software bus.
     if excluded and CORE.is_libretiny:
         if _is_rtl8720c():
             if "i2c_bus_software.cpp" not in excluded:
