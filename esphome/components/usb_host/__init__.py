@@ -130,7 +130,8 @@ def _final_validate(config: ConfigType) -> None:
     uarts = fv.full_config.get().get("usb_uart") or []
     validate_usb_clients(devices)
     validate_usb_clients(uarts)
-    # Each usb_uart channel holds one of its device's slots while its input waits, and sending needs one more
+    # Each usb_uart channel holds one of its device's slots while its input waits, and the next transfer is
+    # submitted before that slot is freed, so a device needs one spare
     needed = max((len(uart[CONF_CHANNELS]) + 1 for uart in uarts), default=0)
     if uarts and config[CONF_MAX_TRANSFER_REQUESTS] < needed:
         raise cv.Invalid(
