@@ -51,7 +51,7 @@ void PCA9635Component::dump_config() {
 }
 
 void PCA9635Component::loop() {
-  for (uint8_t channel = 0; channel < 16; channel++) {
+  for (uint8_t channel = 0; channel < NUM_CHANNELS; channel++) {
     if (this->pwm_values_[channel] == this->pwm_written_[channel])
       continue;
     // On failure the warning is set and the pending value is retried on the next loop.
@@ -65,9 +65,6 @@ void PCA9635Component::loop() {
 }
 
 void PCA9635Component::write_channel(uint8_t channel, float state) {
-  if (channel >= 16)
-    return;
-  state = clamp(state, 0.0f, 1.0f);
   const uint8_t value = static_cast<uint8_t>(lroundf(state * 255.0f));
   if (this->pwm_values_[channel] == value)
     return;
