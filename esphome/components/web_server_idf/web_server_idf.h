@@ -136,7 +136,6 @@ class AsyncWebServerRequest {
 
   void send(AsyncWebServerResponse *response);
   inline void ESPHOME_ALWAYS_INLINE send(int code, const char *content_type = nullptr, const char *content = nullptr) {
-    this->sent_ = true;
     this->init_response_(nullptr, code, content_type);
     if (content) {
       httpd_resp_send(*this, content, HTTPD_RESP_USE_STRLEN);

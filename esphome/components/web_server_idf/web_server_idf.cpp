@@ -575,6 +575,9 @@ void AsyncWebServerRequest::redirect(const char *url) {
 }
 
 void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type) {
+  // Only the inlined send(code, ...) passes no response; set here so each call site stays small
+  if (rsp == nullptr)
+    this->sent_ = true;
   // Set status code - use constants for common codes, default to 500 for unknown codes
   const char *status;
   switch (code) {
