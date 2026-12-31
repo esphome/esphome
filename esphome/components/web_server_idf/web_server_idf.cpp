@@ -567,6 +567,7 @@ StringRef AsyncWebServerRequest::url_to(std::span<char, URL_BUF_SIZE> buffer) co
 }
 
 void AsyncWebServerRequest::redirect(const char *url) {
+  this->sent_ = true;
   httpd_resp_set_status(*this, "302 Found");
   httpd_resp_set_hdr(*this, "Location", url);
   httpd_resp_set_hdr(*this, "Connection", "close");
@@ -574,6 +575,7 @@ void AsyncWebServerRequest::redirect(const char *url) {
 }
 
 void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type) {
+  this->sent_ = true;
   // Set status code - use constants for common codes, default to 500 for unknown codes
   const char *status;
   switch (code) {
@@ -832,7 +834,8 @@ bool AsyncWebServerRequest::authenticate(const char *username, const char *passw
 #endif  // USE_WEBSERVER_AUTH_DIGEST
 }
 
-void AsyncWebServerRequest::requestAuthentication() const {
+void AsyncWebServerRequest::requestAuthentication() {
+  this->sent_ = true;
   httpd_resp_set_hdr(*this, "Connection", "keep-alive");
 #ifdef USE_WEBSERVER_AUTH_DIGEST
   // Issue a fresh random nonce and opaque. The nonce is not stored, so this is stateless and
