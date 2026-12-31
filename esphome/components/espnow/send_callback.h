@@ -2,11 +2,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <new>
 #include <type_traits>
 #include <utility>
 
 namespace esphome::espnow {
+
+template<typename T> struct IsStdFunction : std::false_type {};
+template<typename S> struct IsStdFunction<std::function<S>> : std::true_type {};
 
 /// The callback of one send; its owner frees it with clear().
 /// Not Callback (helpers.h), which holds one pointer: a sensor automation's [this, x] would be allocated on every send.
@@ -16,7 +20,8 @@ class SendCallback {
   template<typename F> void set(F &&callback) {
     using DecayF = std::decay_t<F>;
     // A null function pointer or an empty std::function sets none
-    if constexpr (std::is_assignable_v<std::remove_cvref_t<F> &, std::nullptr_t>) {
+    // Not std::is_assignable: after it, GCC says a capturing lambda is not trivially copyable, which boxes it
+    if constexpr (std::is_pointer_v<std::remove_reference_t<F>> || IsStdFunction<std::decay_t<F>>::value) {
       if (!callback)
         return;
     }

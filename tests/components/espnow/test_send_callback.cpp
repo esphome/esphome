@@ -79,6 +79,17 @@ TEST_F(SendCallbackTest, EightTrivialBytesStayInline) {
   EXPECT_EQ(counts().heap_deletes, 0);
 }
 
+// GCC can judge a capturing lambda differently from a struct, so this one tells where it is stored
+TEST_F(SendCallbackTest, CapturingLambdaStaysInline) {
+  const void *where = nullptr;
+  auto lambda = [target = &where](int) { *target = &target; };
+  this->callback_.set(lambda);
+  this->callback_.call(0);
+  EXPECT_GE(where, static_cast<const void *>(&this->callback_));
+  EXPECT_LT(where, static_cast<const void *>(&this->callback_ + 1));
+  this->callback_.clear();
+}
+
 TEST_F(SendCallbackTest, LargerCallableIsBoxedAndFreedOnce) {
   this->callback_.set(Trivial<3>{{}, {5, 7, 9}});
   EXPECT_EQ(counts().heap_news, 1);
