@@ -17,12 +17,15 @@ inline constexpr uint8_t TLC59208F_MODE2_WDT_15MS = (1 << 0);
 inline constexpr uint8_t TLC59208F_MODE2_WDT_25MS = (2 << 0);
 inline constexpr uint8_t TLC59208F_MODE2_WDT_35MS = (3 << 0);
 
-/// TLC59208F float output component.
+/// 8-bit PWM LED driver of the TLC59208F / PCA9635 family. The devices differ in channel count, so the LEDOUT
+/// registers that follow the PWM and group registers move with it, and in the MODE values code generation passes.
 class TLC59208FOutput final : public Component, public i2c::I2CDevice {
  public:
-  TLC59208FOutput(uint8_t mode = TLC59208F_MODE2_OCH) : mode_(mode) {}
+  /// reset_address is the 7-bit address of the software reset call, 0 to skip the reset.
+  TLC59208FOutput(uint8_t channels, uint8_t mode1, uint8_t mode2, uint8_t reset_address)
+      : channels_(channels), mode1_(mode1), mode2_(mode2), reset_address_(reset_address) {}
 
-  void register_channel(uint8_t channel);
+  /// state is 0 to 1, as the output platform delivers it; channel is checked by the config validation.
   void write_channel(uint8_t channel, float state);
 
   void setup() override;
@@ -31,14 +34,15 @@ class TLC59208FOutput final : public Component, public i2c::I2CDevice {
   void loop() override;
 
  protected:
-  uint8_t mode_;
+  static constexpr uint8_t MAX_CHANNELS = 16;
 
-  uint8_t min_channel_{0xFF};
-  uint8_t max_channel_{0x00};
-  uint8_t pwm_amounts_[256] = {
-      0,
-  };
-  bool update_{true};
+  /// Requested duty values and the values last written to the chip.
+  uint8_t pwm_values_[MAX_CHANNELS]{};
+  uint8_t pwm_written_[MAX_CHANNELS]{};
+  const uint8_t channels_;
+  const uint8_t mode1_;
+  const uint8_t mode2_;
+  const uint8_t reset_address_;
 };
 
 }  // namespace esphome::tlc59208f
