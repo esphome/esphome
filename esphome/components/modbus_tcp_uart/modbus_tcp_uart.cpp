@@ -76,9 +76,11 @@ void ModbusTcpUart::loop() {
   // Released again each pass, so the rest names what a request started in the unread bytes still lacks as they come in.
   // A broadcast the reader has not taken would be dropped once the turn changes.
   const bool waits = this->txn_pending_ || (this->broadcast_ && this->available() != 0);
-  if (this->server_ && (!waits || App.get_loop_component_start_time() - this->request_ms_ >= this->reply_timeout_ms_)) {
+  const uint32_t now = App.get_loop_component_start_time();
+  if (this->server_ && (!waits || now - this->request_ms_ >= this->reply_timeout_ms_)) {
     this->release_turn_();
   }
+  this->last_loop_ms_ = now;
 }
 
 // Releases the current turn, also one whose first request is not in yet. Its unread requests still reach the reader.
@@ -245,8 +247,10 @@ void ModbusTcpUart::read_parent_() {
             this->txn_pending_ = false;
           }
           // Nothing answers a broadcast, so the next request waits out a turnaround delay. A bridge reads this link
-          // without frame gaps and would send both requests as one frame.
-          if (this->broadcast_ && now - this->request_ms_ < this->broadcast_wait_ms_) {
+          // without frame gaps and would send both requests as one frame. After a loop stall it may still hold the
+          // broadcast, so the wait must also have ended by the previous pass, on which the bridge sent it.
+          if (this->broadcast_ && (now - this->request_ms_ < this->broadcast_wait_ms_ ||
+                                   this->last_loop_ms_ - this->request_ms_ < this->broadcast_wait_ms_)) {
             used = 0;
             break;
           }

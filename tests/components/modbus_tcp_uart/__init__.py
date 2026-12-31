@@ -8,6 +8,8 @@ from tests.testing_helpers import ComponentManifestOverride
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
     manifest.multi_conf = False
+    # The shared port gtests run the link behind a real uart bridge.
+    manifest.auto_load = [*manifest.auto_load, "bridge.uart"]
 
     async def to_code_testing(config: ConfigType) -> None:
         # The shared port gtests need the listener and the connection pool.

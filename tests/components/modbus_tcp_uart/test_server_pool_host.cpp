@@ -2,8 +2,10 @@
 #include <csignal>
 #include <memory>
 #include <thread>
+#include <vector>
 
 #include "common.h"
+#include "esphome/components/uart/bridge/uart_bridge.h"
 #include "esphome/core/wake.h"
 
 #if defined(USE_HOST) && defined(USE_TCP_UART_MAX_CONNECTIONS)
@@ -18,6 +20,23 @@ namespace esphome::modbus_tcp_uart::testing {
 namespace {
 
 const uint8_t PDU[] = {0x03, 0x00, 0x00, 0x00, 0x01};
+
+// The serial line behind a bridge: every write is recorded as one block.
+class SerialLine : public uart::UARTComponent {
+ public:
+  SerialLine() { this->set_baud_rate(9600); }
+  void write_array(const uint8_t *data, size_t len) override { this->writes.emplace_back(data, data + len); }
+  bool peek_byte(uint8_t *data) override { return false; }
+  bool read_array(uint8_t *data, size_t len) override { return len == 0; }
+  size_t available() override { return 0; }
+  uart::UARTFlushResult flush() override { return uart::UARTFlushResult::UART_FLUSH_RESULT_SUCCESS; }
+  bool is_connected() override { return true; }
+
+  std::vector<std::vector<uint8_t>> writes;
+
+ protected:
+  void check_logger_conflict() override {}
+};
 
 class SharedPort : public tcp_uart::TcpUart {
  public:
@@ -176,6 +195,58 @@ TEST_F(ModbusTcpUartSharedPort, ARequestBehindABroadcastOutlastsASlowLoop) {
   ASSERT_TRUE(this->hub_takes());
   this->hub_answers();
   EXPECT_EQ(reply_txn(this->a_), 2);
+}
+
+TEST_F(ModbusTcpUartSharedPort, ARequestBehindABroadcastWaitsOnePassAfterALoopStall) {
+  // A broadcast and a request in one read; the hub reads the broadcast, then the loop stalls past the wait.
+  uint8_t frames[32];
+  size_t n = write_mbap(frames, 1, 0, PDU, sizeof(PDU));
+  n += write_mbap(frames + n, 2, 1, PDU, sizeof(PDU));
+  ASSERT_EQ(::write(this->a_, frames, n), static_cast<ssize_t>(n));
+  this->passes(3);
+  ASSERT_TRUE(this->hub_takes());
+
+  // A bridge still holds the broadcast and sends it on this pass, so the request waits for the next one.
+  this->at(1300);
+  this->passes(1);
+  EXPECT_EQ(this->link_.available(), 0u);
+  this->passes(1);
+  ASSERT_TRUE(this->hub_takes());
+  this->hub_answers();
+  EXPECT_EQ(reply_txn(this->a_), 2);
+}
+
+TEST_F(ModbusTcpUartSharedPort, ABridgeSendsABroadcastAndTheRequestBehindItApartAfterALoopStall) {
+  SerialLine line;
+  uint8_t block[uart::UARTBridgePipe::BLOCK_SIZE];
+  uart::UARTBridgePipe pipe(&this->link_, &line, block);
+  pipe.setup();
+  // Code generation adds the bridge's 50 ms frame gap to the turnaround delay.
+  this->link_.set_broadcast_wait(BROADCAST_TURNAROUND_MS + 50);
+  const auto bridge_pass = [&pipe](uint32_t ms) { pipe.poll([ms] { return ms * 1000; }); };
+
+  uint8_t frames[32];
+  size_t n = write_mbap(frames, 1, 0, PDU, sizeof(PDU));
+  n += write_mbap(frames + n, 2, 1, PDU, sizeof(PDU));
+  ASSERT_EQ(::write(this->a_, frames, n), static_cast<ssize_t>(n));
+  this->passes(3);
+  bridge_pass(1000);
+  ASSERT_TRUE(line.writes.empty());
+
+  // The loop stalls past the wait while the bridge holds the broadcast. The link runs first in that pass.
+  this->at(1300);
+  this->passes(1);
+  bridge_pass(1300);
+  this->passes(1);
+  bridge_pass(1310);
+  this->at(1400);
+  bridge_pass(1400);
+  ASSERT_EQ(line.writes.size(), 2u);
+  EXPECT_EQ(line.writes[0].size(), sizeof(PDU) + 3);
+  EXPECT_EQ(line.writes[0][0], 0);
+  EXPECT_EQ(line.writes[1].size(), sizeof(PDU) + 3);
+  EXPECT_EQ(line.writes[1][0], 1);
+  App.scheduler.cancel_timeout(&pipe);
 }
 
 TEST_F(ModbusTcpUartSharedPort, ABroadcastTheHubHasNotReadKeepsItsTurn) {

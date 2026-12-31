@@ -79,6 +79,8 @@ class ModbusTcpUart : public uart::VirtualUARTComponent<modbus_base::MAX_FRAME_S
   // Server: when the last request was handed to the hub or answered with a gateway exception, or when the hub read
   // the last broadcast.
   uint32_t request_ms_{0};
+  // Server: the start of the previous loop pass.
+  uint32_t last_loop_ms_{0};
   uint16_t txn_{0};
   // tx_[0, tx_len_): written, not sent; a whole frame of tx_frame_len_ bytes at the front waits for room.
   uint16_t tx_len_{0};
