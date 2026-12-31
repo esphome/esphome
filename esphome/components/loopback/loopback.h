@@ -39,11 +39,9 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
  public:
   LoopbackSpeaker(speaker::Speaker *output, LoopbackMicrophone *mic, uint32_t rate)
       : output_(output), mic_(mic), rate_(rate) {}
-  /// Adds another loopback's playback to this one's microphone. The other one runs no microphone task
-  /// and reads the listener count of this microphone.
+  /// Adds another loopback's playback to this one's microphone. The other one runs no microphone task.
   void add_merged(LoopbackSpeaker *other) {
     other->merged_into_ = this;
-    other->mic_ = this->mic_;
     this->merged_.push_back(other);
   }
   /// For a microphone at 1/factor of the playback rate.
@@ -91,7 +89,8 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   /// Renders this loopback and the merged ones into one block of the microphone and returns its frame count.
   int render_block_(int16_t *mono, int32_t *sum, int count, int64_t start_us);
   /// Adds this loopback's playback, weighted by its output gain, to sum. Raises max_gain to the largest gain used.
-  void render_(int32_t *sum, int count, int64_t start_us, uint16_t &max_gain);
+  /// Skips decoding when the microphone has no listeners.
+  void render_(int32_t *sum, int count, int64_t start_us, bool listening, uint16_t &max_gain);
   void on_played_(uint32_t frames, int64_t end_us);
   bool sync_stream_();
   void apply_stream_();

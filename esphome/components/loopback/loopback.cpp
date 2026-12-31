@@ -225,9 +225,10 @@ int LoopbackSpeaker::render_block_(int16_t *mono, int32_t *sum, int count, int64
   std::fill_n(sum, count, 0);
   // Only an output with a gain adds to sum, so with none sum stays 0 and 1 avoids a division by zero.
   uint16_t max_gain = 1;
-  this->render_(sum, count, start_us, max_gain);
+  const bool listening = this->mic_->has_listeners();
+  this->render_(sum, count, start_us, listening, max_gain);
   for (auto *merged : this->merged_)
-    merged->render_(sum, count, start_us, max_gain);
+    merged->render_(sum, count, start_us, listening, max_gain);
   // The loudest output keeps its level, quieter ones are scaled down against it. Clamp once, after all are added,
   // so the order of the outputs does not matter.
   for (int i = 0; i < count; ++i)
@@ -249,7 +250,7 @@ int LoopbackSpeaker::decimate_(int16_t *mono, int count) const {
   return frames;
 }
 
-void LoopbackSpeaker::render_(int32_t *sum, int count, int64_t start_us, uint16_t &max_gain) {
+void LoopbackSpeaker::render_(int32_t *sum, int count, int64_t start_us, bool listening, uint16_t &max_gain) {
   if (!this->ready_)
     return;
   Played event;
@@ -262,7 +263,7 @@ void LoopbackSpeaker::render_(int32_t *sum, int count, int64_t start_us, uint16_
     const int first = std::max<int64_t>(0, begin);
     const int last = std::min<int64_t>(count, end);
     // Keep the normal lookback when a listener starts, but skip decoding while nobody listens.
-    if (first < last && event.gain && this->mic_->has_listeners()) {
+    if (first < last && event.gain && listening) {
       const uint32_t stride = event.channels * event.width;
       uint32_t offset = event.offset + (first - begin) * stride;
       LockGuard lock(this->mutex_);
