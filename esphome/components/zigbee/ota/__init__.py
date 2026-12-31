@@ -11,6 +11,7 @@ from pathlib import Path
 import time
 
 import esphome.codegen as cg
+from esphome.components.const import CONF_ROLE
 from esphome.components.esp32 import add_extra_build_file, add_src_cmake
 from esphome.components.ota import BASE_OTA_SCHEMA, OTAComponent, ota_to_code
 import esphome.config_validation as cv
@@ -28,9 +29,16 @@ from esphome.coroutine import CoroPriority, coroutine_with_priority
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from ..const import CONF_MANUFACTURER_CODE, KEY_ZIGBEE, ZigbeeComponent
-from ..const_esp32 import CONF_ATTRIBUTE_ID, CONF_ATTRIBUTES, CONF_CLUSTERS, ROLE
-from ..const_zephyr import CONF_ZIGBEE_ID
+from ..const import (
+    CONF_ATTRIBUTE_ID,
+    CONF_ATTRIBUTES,
+    CONF_CLUSTER_ID,
+    CONF_CLUSTERS,
+    CONF_MANUFACTURER_CODE,
+    CONF_ZIGBEE_ID,
+    KEY_ZIGBEE,
+    ZigbeeComponent,
+)
 from ..zigbee_ep_esp32 import add_clusters_to_first_ep, add_ep, get_first_ep_num
 from ..zigbee_esp32 import setup_attributes
 
@@ -71,8 +79,8 @@ def _validate_zigbee_ota(config: ConfigType) -> ConfigType:
         CONF_VALUE: 0,  # set in _final_validate
     }
     cl = {
-        CONF_ID: "OTA_UPGRADE",
-        ROLE: "CLIENT",
+        CONF_CLUSTER_ID: "OTA_UPGRADE",
+        CONF_ROLE: "CLIENT",
         CONF_ATTRIBUTES: [
             {
                 CONF_ATTRIBUTE_ID: ATTR_CURRENT_FILE_VERSION,
@@ -135,7 +143,7 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
-def _final_validate(config: ConfigType) -> ConfigType:
+def _final_validate(config: ConfigType) -> None:
     # The manufacturer code is set on the zigbee component; its config is only
     # known here. The attribute dict is shared with the endpoint list, which the
     # zigbee component turns into code.
@@ -143,7 +151,6 @@ def _final_validate(config: ConfigType) -> ConfigType:
     CORE.data[KEY_ZIGBEE][KEY_ZIGBEE_OTA_MANUFACTURER_ATTR][CONF_VALUE] = zb_conf.get(
         CONF_MANUFACTURER_CODE, 0
     )
-    return config
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
