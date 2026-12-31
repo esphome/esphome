@@ -51,7 +51,7 @@ void ZigbeeEntityBase::send_report_(uint16_t cluster_id, uint16_t attr_id) {
   }
 }
 
-void ZigbeeEntityBase::process_pending_() {
+void ZigbeeEntityBase::loop() {
   if (this->set_attr_requested_) {
     this->set_attr_internal();
   }
@@ -59,10 +59,6 @@ void ZigbeeEntityBase::process_pending_() {
   if (this->report_requested_ && this->zb_->is_joined()) {
     this->report_internal(false);
   }
-}
-
-void ZigbeeEntityBase::loop() {
-  this->process_pending_();
 
   if ((!this->report_requested_ || !this->zb_->is_joined()) && !this->set_attr_requested_) {
     this->disable_loop();

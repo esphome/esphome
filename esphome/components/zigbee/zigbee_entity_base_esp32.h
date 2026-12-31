@@ -36,8 +36,6 @@ class ZigbeeEntityBase : public Component {
   virtual void report_internal(bool has_lock) = 0;
   /// Report one attribute of this endpoint to the coordinator; the caller holds the Zigbee lock.
   void send_report_(uint16_t cluster_id, uint16_t attr_id);
-  /// Write pending attributes and send pending reports, without disabling the loop.
-  void process_pending_();
   ZigbeeComponent *zb_;
   uint8_t endpoint_id_;
   bool set_attr_requested_{false};

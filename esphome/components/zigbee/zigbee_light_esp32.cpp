@@ -183,6 +183,10 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
   if (value == nullptr) {
     return;
   }
+  if (queued_before_write(this->zb_->event_order().current(), this->write_events_)) {
+    ESP_LOGV(TAG, "Dropped a Zigbee value older than the last local change");
+    return;
+  }
   // OnOff and CurrentLevel are both attribute 0 of their cluster
   if (attribute.id == EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID && attribute.data.type == EZB_ZCL_ATTR_TYPE_BOOL) {
     this->apply_on_off_(*static_cast<const bool *>(value));
@@ -225,11 +229,6 @@ void ZigbeeLight::loop() {
   if (!this->set_attr_requested_) {
     this->sync_zigbee_ = ZIGBEE_SYNC;
   }
-  if (this->sync_zigbee_ == ZIGBEE_BLOCK) {
-    // keep the loop running, so the block is lifted one pass after the write and its echoes are skipped
-    this->process_pending_();
-    return;
-  }
   ZigbeeEntityBase::loop();
 }
 
@@ -268,13 +267,13 @@ void ZigbeeLight::start_hold_(bool after_timer) {
   this->hold_after_timer_ = after_timer;
 }
 
-bool ZigbeeLight::blocked_() {
-  if (this->sync_zigbee_ != ZIGBEE_BLOCK && !this->holding_(App.get_loop_component_start_time())) {
+bool ZigbeeLight::held_() {
+  if (!this->holding_(App.get_loop_component_start_time())) {
     // a hold that is over can not come back when the time wraps
     this->hold_active_ = false;
     return false;
   }
-  // write the local state again over the Zigbee value; the block keeps the loop running until it is lifted
+  // a late event of the light's own stop: write the local state again over it
   this->set_attr_requested_ = true;
   this->sync_zigbee_ = ZIGBEE_BLOCK;
   this->enable_loop();
@@ -282,7 +281,7 @@ bool ZigbeeLight::blocked_() {
 }
 
 void ZigbeeLight::apply_on_off_(bool on) {
-  if (this->blocked_()) {
+  if (this->held_()) {
     return;
   }
   this->next_call_.set_state(on);
@@ -354,16 +353,8 @@ void ZigbeeLight::sync_color_mode_() {
   esp_zigbee_lock_release();
 }
 
-bool ZigbeeLight::step_blocked_() {
-  if (this->blocked_())
-    return true;
-  // only a value that is applied counts: one that is blocked must not start the next hold after the light's rewrite
-  this->zigbee_value_ms_ = App.get_loop_component_start_time();
-  return false;
-}
-
 void ZigbeeLight::apply_level_(uint8_t level) {
-  if (this->step_blocked_()) {
+  if (this->held_()) {
     return;
   }
   this->next_call_.set_brightness(level_to_brightness(level));
@@ -373,7 +364,7 @@ void ZigbeeLight::apply_level_(uint8_t level) {
 }
 
 void ZigbeeLight::apply_x_(uint16_t x) {
-  if (this->step_blocked_()) {
+  if (this->held_()) {
     return;
   }
   this->x_ = x;
@@ -381,7 +372,7 @@ void ZigbeeLight::apply_x_(uint16_t x) {
 }
 
 void ZigbeeLight::apply_y_(uint16_t y) {
-  if (this->step_blocked_()) {
+  if (this->held_()) {
     return;
   }
   this->y_ = y;
@@ -410,7 +401,7 @@ void ZigbeeLight::apply_color_() {
 }
 
 void ZigbeeLight::apply_ct_(uint16_t ct) {
-  if (this->step_blocked_()) {
+  if (this->held_()) {
     return;
   }
   const auto &values = this->light_state_->get_reported_values();
@@ -492,13 +483,6 @@ void ZigbeeLight::set_attr_internal() {
       ezb_zcl_set_attr_value(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
                              EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, EZB_ZCL_STD_MANUF_CODE, &remaining_time, false);
     }
-    // the last step of a fade finds the remaining time at 0 and can land just after this local change
-    const uint32_t now = App.get_loop_component_start_time();
-    if (now - this->zigbee_value_ms_ < FADE_STEP_MS) {
-      this->start_hold_(false);
-      // each value starts at most one hold, so the light's rewrite after it does not start another
-      this->zigbee_value_ms_ = now - FADE_STEP_MS;
-    }
     remaining_time = 0;
     if ((this->has_xy_ || this->has_ct_) &&
         ZigbeeComponent::read_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL,
@@ -540,6 +524,11 @@ void ZigbeeLight::set_attr_internal() {
                            false);
   }
 #endif
+  if (this->sync_zigbee_ == ZIGBEE_BLOCK) {
+    // Zigbee values queued until now were overwritten here
+    this->write_events_ = this->zb_->event_order().queued_count();
+    this->sync_zigbee_ = ZIGBEE_SYNC;
+  }
   // cleared before report_() so it can disable the loop
   // when the report has to wait for join
   this->set_attr_requested_ = false;

@@ -9,7 +9,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     manifest.resources = [
         resource
         for resource in manifest.resources
-        if resource.resource in {"zigbee_converters.cpp", "zigbee_converters.h"}
+        if resource.resource
+        in {"zigbee_converters.cpp", "zigbee_converters.h", "zigbee_event_order.h"}
     ]
 
     async def to_code_testing(config: ConfigType) -> None:

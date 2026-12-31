@@ -45,19 +45,12 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   // The same after stopping a fade, for steps queued before the stop, which arrive within a loop pass or two. Short and
   // not restarted by a fade the hub starts during it, so a stream of hub commands (a dragged slider) is not overwritten
   static constexpr uint32_t FADE_STOP_HOLD_MS = 100;
-  // A Zigbee value this recent may be a fade step, whose last one can still come after a local change
-  static constexpr uint32_t FADE_STEP_MS = 150;
   void schedule_call_();
   void make_call_();
   void set_attr_internal() override;
   void report_internal(bool has_lock) override;
-  /// True while a local change is written or shortly after a timed off or a fade was stopped; the pending write then
-  /// overwrites the Zigbee value.
-  bool blocked_();
-#ifdef USE_LIGHT_BRIGHTNESS
-  /// blocked_() for a level, color or color temperature value, which marks when one was last applied
-  bool step_blocked_();
-#endif
+  /// True shortly after a timed off or a fade was stopped; the light's state is then written again over the value.
+  bool held_();
   void start_hold_(bool after_timer);
   bool holding_(uint32_t now) const {
     return this->hold_active_ &&
@@ -81,10 +74,8 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   light::LightCall next_call_ = light::LightCall(nullptr);
   // When set_attr_internal() stopped a timed off or a fade; Zigbee writes soon after count as blocked
   uint32_t hold_start_{0};
-#ifdef USE_LIGHT_BRIGHTNESS
-  // When Zigbee last wrote a level, color or color temperature
-  uint32_t zigbee_value_ms_{0};
-#endif
+  // Zigbee events queued when a local change was last written; older ones carry values it overwrote
+  uint32_t write_events_{0};
 #ifdef USE_LIGHT_BRIGHTNESS
   uint16_t x_{0xFFFF};
   uint16_t y_{0xFFFF};
