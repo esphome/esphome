@@ -4,7 +4,7 @@ import esphome.codegen as cg
 from esphome.components import modbus, tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
-from esphome.components.uart.bridge import CONF_PEER_ID, bridged_peers
+from esphome.components.uart.bridge import CHUNKED_FRAME_GAP_MS, bridged_peers
 import esphome.config_validation as cv
 from esphome.const import CONF_DEBUG, CONF_ID, CONF_UART_ID
 from esphome.core import CORE, ID
@@ -20,8 +20,6 @@ MULTI_CONF = True
 DEFAULT_REPLY_TIMEOUT_MS = 1000
 # Address, PDU and CRC
 MAX_RTU_FRAME_SIZE = modbus.MAX_PDU_SIZE + 3
-# A uart bridge sends what it reads from this link after 50 ms of quiet (CHUNKED_FRAME_GAP_US).
-BRIDGE_FRAME_GAP_MS = 50
 # Server: how long a request waits after a broadcast, the top of the serial line turnaround delay (100 to 200 ms).
 BROADCAST_TURNAROUND_MS = 200
 
@@ -57,10 +55,8 @@ CONFIG_SCHEMA = cv.All(
 
 def _final_validate(config: ConfigType) -> None:
     # A second reader would take the other's replies, and the first reader answers for the wrong unit.
-    # tcp_uart_id is not scanned: tcp_uart's own sensor platforms name the link by it. A bridge names it by peer_id.
-    uart.claim_exclusive(
-        config, DOMAIN, CONF_TCP_UART_ID, scan_keys=(CONF_UART_ID, CONF_PEER_ID)
-    )
+    # tcp_uart_id is not scanned: tcp_uart's own sensor platforms name the link by it. A bridge claims both its ends.
+    uart.claim_exclusive(config, DOMAIN, CONF_TCP_UART_ID, scan_keys=(CONF_UART_ID,))
     want = config[CONF_ROLE]
     full = fv.full_config.get()
     if want == "client" and uart.is_multi_client(config[CONF_TCP_UART_ID]):
@@ -145,7 +141,8 @@ async def to_code(config: ConfigType) -> None:
         if wire_ms := _bridged_wire_ms(
             CORE.config, config[CONF_ID], MAX_RTU_FRAME_SIZE
         ):
-            broadcast_wait_ms += BRIDGE_FRAME_GAP_MS + wire_ms
+            # A uart bridge sends what it reads from this link after that much quiet.
+            broadcast_wait_ms += CHUNKED_FRAME_GAP_MS + wire_ms
         cg.add(var.set_broadcast_wait(broadcast_wait_ms))
         if units := modbus.server_addresses(CORE.config, str(config[CONF_ID])):
             arr = cg.shared_progmem_array(

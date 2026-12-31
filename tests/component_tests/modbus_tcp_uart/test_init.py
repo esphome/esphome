@@ -51,20 +51,33 @@ def test_a_second_adapter_on_one_link_is_rejected(
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("second"))
 
 
-@pytest.mark.parametrize(
-    ("domain", "entry"),
-    [
-        ("senseair", {CONF_UART_ID: ID("link")}),
-        # A bridge can name the link as either end.
-        ("bridge", {CONF_UART_ID: ID("pins"), CONF_PEER_ID: ID("link")}),
-    ],
-)
 def test_a_device_reading_the_link_directly_is_rejected(
-    set_core_config: SetCoreConfigCallable, domain: str, entry: ConfigType
+    set_core_config: SetCoreConfigCallable,
 ) -> None:
-    _set(set_core_config, **{domain: [entry]})
-    with pytest.raises(cv.Invalid, match=f"also used by '{domain}'"):
+    _set(set_core_config, senseair=[{CONF_UART_ID: ID("link")}])
+    with pytest.raises(cv.Invalid, match="also used by 'senseair'"):
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+
+
+@pytest.mark.parametrize("key", [CONF_UART_ID, CONF_PEER_ID])
+def test_a_bridge_on_the_link_is_rejected(
+    set_core_config: SetCoreConfigCallable, key: str
+) -> None:
+    # A bridge claims both its ends, under either key.
+    _set(set_core_config)
+    uart.claim_exclusive({key: ID("link")}, "bridge", key)
+    with pytest.raises(cv.Invalid, match="also used by 'bridge'"):
+        modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+
+
+@pytest.mark.parametrize("key", [CONF_UART_ID, CONF_PEER_ID])
+def test_a_bridge_validated_after_the_link_is_rejected(
+    set_core_config: SetCoreConfigCallable, key: str
+) -> None:
+    _set(set_core_config)
+    modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+    with pytest.raises(cv.Invalid, match="also used by 'modbus_tcp_uart'"):
+        uart.claim_exclusive({key: ID("link")}, "bridge", key)
 
 
 def test_a_sensor_that_only_names_the_link_is_allowed(
