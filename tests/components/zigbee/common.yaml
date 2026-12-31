@@ -94,6 +94,7 @@ light:
     cold_white_color_temperature: 200 mireds
     warm_white_color_temperature: 455 mireds
     color_interlock: true
+    transition_state_publish_interval: 150ms
 
 time:
   - platform: zigbee
