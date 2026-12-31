@@ -1395,9 +1395,8 @@ void EthernetComponent::yt8531_phy_init_() {
 uint32_t *esphome_ethernet_tcp_out_add_tcpopts(struct pbuf * /*p*/, struct tcp_hdr *hdr, const struct tcp_pcb *pcb,
                                                uint32_t *opts) {
   struct netif *netif = esphome::ethernet::tcp_window_limited_netif;
-  // pcb is null for a reset sent without a connection. A listening pcb, which a reset can be sent for, is
-  // a smaller struct without rcv_scale
-  if (pcb == nullptr || pcb->state == LISTEN || netif == nullptr || !esphome::ethernet::tcp_pcb_on_netif(pcb, netif)) {
+  // pcb is null for a reset sent without a connection
+  if (pcb == nullptr || netif == nullptr || !esphome::ethernet::tcp_pcb_on_netif(pcb, netif)) {
     return opts;
   }
   // The window of a SYN is never scaled
