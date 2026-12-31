@@ -47,6 +47,15 @@ def _validate_limits(config: ConfigType) -> ConfigType:
             raise cv.Invalid(
                 f"'{obstacle}' must be greater than '{moving}'", [obstacle]
             )
+    if (
+        config[CONF_OBSTACLE_ROLLBACK] > 0
+        and CONF_OPEN_OBSTACLE_CURRENT_THRESHOLD not in config
+        and CONF_CLOSE_OBSTACLE_CURRENT_THRESHOLD not in config
+    ):
+        raise cv.Invalid(
+            f"'{CONF_OBSTACLE_ROLLBACK}' needs an obstacle current threshold",
+            [CONF_OBSTACLE_ROLLBACK],
+        )
     # max_duration always applies. It ends a run into an end position whose current does not fall (no end switch).
     # The default leaves time for sensor_timeout to act first if the sensor does not report, also on a fast valve.
     longest = max(config[CONF_OPEN_DURATION], config[CONF_CLOSE_DURATION])

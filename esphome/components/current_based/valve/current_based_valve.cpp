@@ -1,5 +1,6 @@
 #include "current_based_valve.h"
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
 #include <cfloat>

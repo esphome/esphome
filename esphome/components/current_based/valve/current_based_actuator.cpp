@@ -30,6 +30,11 @@ static uint32_t time_since(uint32_t now, uint32_t start) {
 
 static bool is_end_position(float position) { return position == POSITION_OPEN || position == POSITION_CLOSED; }
 
+/// The estimate never gets past its limits, so a target between them and an end would run into the end switch.
+static float limit_target(float target) {
+  return is_end_position(target) ? target : std::clamp(target, ESTIMATE_MIN, ESTIMATE_MAX);
+}
+
 void CurrentBasedActuator::set_position(float position) {
   // A restored state may hold NaN; std::clamp would pass it on.
   this->position_ = std::isnan(position) ? 0.5f : clamp_position(position);
@@ -70,8 +75,7 @@ Step CurrentBasedActuator::move_to(uint32_t now, float target) {
   const bool end = is_end_position(target);
   bool there = std::fabs(this->position_ - target) < this->tolerance_(target);
   if (!end) {
-    // The estimate never gets past these limits, so a target beyond them would run into the end switch.
-    target = std::clamp(target, ESTIMATE_MIN, ESTIMATE_MAX);
+    target = limit_target(target);
     there = there || std::fabs(this->position_ - target) < this->tolerance_(target);
   }
   if (there) {
@@ -163,8 +167,8 @@ Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
       // Only once: if the way back is blocked too, the valve stays where it is instead of reversing again and again.
       this->rolled_back_ = true;
       this->waiting_ = opening ? Motion::MOTION_CLOSE : Motion::MOTION_OPEN;
-      this->target_ =
-          clamp_position(this->position_ + (opening ? -this->obstacle_rollback_ : this->obstacle_rollback_));
+      this->target_ = limit_target(
+          clamp_position(this->position_ + (opening ? -this->obstacle_rollback_ : this->obstacle_rollback_)));
     }
     step.publish = Publish::PUBLISH_STATE;
     return step;

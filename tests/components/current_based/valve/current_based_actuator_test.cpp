@@ -52,8 +52,8 @@ Step run_with(CurrentBasedActuator &a, uint32_t &now, uint32_t duration, Reading
   return step;
 }
 
-/// Runs loop() every 10 ms from `from` to `to` with fixed currents; returns the first step that stopped the motor
-/// (event != NONE), or the last step. `now` is advanced to the time of that step.
+/// Runs loop() every 10 ms for `duration`, starting at `now`, with fixed currents; returns the first step that stopped
+/// the motor (event != NONE), or the last step. `now` is advanced to the time of that step.
 Step run(CurrentBasedActuator &a, uint32_t &now, uint32_t duration, float open_current, float close_current) {
   Step step{a.motion()};
   const uint32_t end = now + duration;
@@ -177,6 +177,21 @@ TEST(CurrentBasedActuatorTest, ObstacleWhileClosingRollsBackOpen) {
   a.start_waiting(now += 300);
   EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
   EXPECT_NEAR(a.target(), a.position() + 0.1, 1e-6);
+}
+
+// The estimate stops at 1 %, so a rollback to less than that ends there and does not run on into the end switch
+TEST(CurrentBasedActuatorTest, RollbackNextToAnEndStopsBeforeIt) {
+  auto a = make();
+  a.set_position(0.055f);
+  uint32_t now = 0;
+  a.move_to(now, 1.0f);
+  Step s = run(a, now, 1000, BLOCK, OFF);
+  ASSERT_TRUE(s.event == Event::EVENT_BLOCKED);
+  ASSERT_NEAR(a.position(), 0.106f, 0.001f);
+  a.start_waiting(now += 300);
+  s = run(a, now, 5000, OFF, RUN);
+  EXPECT_TRUE(s.event == Event::EVENT_TARGET_REACHED);
+  EXPECT_NEAR(a.position(), 0.01f, 0.001f);
 }
 
 TEST(CurrentBasedActuatorTest, NoRollbackUnlessConfigured) {

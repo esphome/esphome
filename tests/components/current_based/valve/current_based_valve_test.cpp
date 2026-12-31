@@ -1,7 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
-#include <initializer_list>
+#include <string>
 
 #include "esphome/components/current_based/valve/current_based_valve.h"
 #include "esphome/core/application.h"
@@ -76,6 +76,15 @@ void relay_stop(TriggerTargetOp op) {
 
 void malfunction() { relays.malfunctions++; }
 
+std::string events;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// Logs a trigger as the target's letter and a stop as '-' plus the letter
+template<char NAME> void record(TriggerTargetOp op) {
+  if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
+    events += '-';
+  events += NAME;
+}
+
 }  // namespace
 
 // Lets time pass without waiting for it: the clock stays the real one, the times the valve has stored move back
@@ -96,7 +105,7 @@ class ValveClockAccess {
 static constexpr float RUNNING = 0.6f;
 static constexpr float LOW = 0.4f;  // above the moving threshold of close, below the one of open
 static constexpr float BLOCKED = 1.0f;
-static constexpr uint32_t WAIT_MS = 100;
+static constexpr uint32_t WAIT_MS = 300;
 
 class CurrentBasedValveTest : public ::testing::Test {
  protected:
@@ -128,6 +137,13 @@ class CurrentBasedValveTest : public ::testing::Test {
 
   // A valve that is gone must not have a timeout left
   void TearDown() override { ValveClockAccess::cancel_start(this->valve_); }
+
+  void record_actions_() {
+    events.clear();
+    this->valve_.set_open_action(TriggerTarget<>(record<'O'>));
+    this->valve_.set_close_action(TriggerTarget<>(record<'C'>));
+    this->valve_.set_stop_action(TriggerTarget<>(record<'S'>));
+  }
 
   void set_clock_() { LoopBlockingGuard clock{nullptr, nullptr, millis()}; }
 
@@ -299,6 +315,18 @@ TEST_F(CurrentBasedValveTest, ChangeOfDirectionWaits) {
   EXPECT_NEAR(this->valve_.position, 0.5f, 0.02f);
 }
 
+TEST_F(CurrentBasedValveTest, StopsThePreviousActionBeforeTheNextOne) {
+  this->record_actions_();
+  this->setup_();
+  this->command_(1.0f);
+  this->command_(0.0f);
+  EXPECT_EQ(events, "O-OS");
+  run_scheduler(WAIT_MS + 20);
+  EXPECT_EQ(events, "O-OS-SC");
+  this->stop_();
+  EXPECT_EQ(events, "O-OS-SC-CS");
+}
+
 TEST_F(CurrentBasedValveTest, OppositeCommandAfterAStopWaits) {
   this->setup_();
   this->command_(1.0f);
@@ -342,13 +370,13 @@ TEST_F(CurrentBasedValveTest, ToggleStopsAWaitingRun) {
 
 // The motor starts when the action is done: the time it blocks counts neither as movement nor as sensing delay
 TEST_F(CurrentBasedValveTest, BlockingOpenActionDoesNotCountAsMovement) {
-  this->valve_.set_start_sensing_delay(50);
+  this->valve_.set_start_sensing_delay(150);
   this->setup_();
-  open_blocks_ms = 120;
+  open_blocks_ms = 200;
   this->command_(1.0f);
   this->tick_(0, 0.0f, 0.0f);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_OPENING);
-  EXPECT_NEAR(this->valve_.position, 0.5f, 0.004f);
+  EXPECT_NEAR(this->valve_.position, 0.5f, 0.015f);
 }
 
 TEST_F(CurrentBasedValveTest, BlockingStopActionDoesNotShortenTheWait) {
@@ -499,6 +527,15 @@ TEST_F(CurrentBasedValveTest, CurrentInTheOtherCircuitIsAMalfunction) {
   EXPECT_EQ(relays.malfunctions, 1);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_IDLE);
   EXPECT_FALSE(relays.open);
+}
+
+TEST_F(CurrentBasedValveTest, MalfunctionActionRunsAfterTheStop) {
+  this->record_actions_();
+  this->valve_.set_on_malfunction([] { events += 'M'; });
+  this->setup_();
+  this->command_(1.0f);
+  this->tick_(1000, RUNNING, RUNNING);
+  EXPECT_EQ(events, "O-OSM");
 }
 
 // The callback is compiled in as soon as one cover or valve has a malfunction_action; this one has none

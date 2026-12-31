@@ -70,6 +70,7 @@ def test_max_duration(options: dict[str, Any], expected_ms: int) -> None:
             {"close_obstacle_current_threshold": 0.04},
             "'close_obstacle_current_threshold' must be greater",
         ),
+        ({"obstacle_rollback": "10%"}, "'obstacle_rollback' needs an obstacle"),
         ({"open_moving_current_threshold": 0}, "open_moving_current_threshold"),
         ({"max_duration": "120s"}, "'max_duration' must be longer"),
         (
@@ -89,6 +90,14 @@ def test_max_duration(options: dict[str, Any], expected_ms: int) -> None:
 def test_invalid(options: dict[str, Any], message: str) -> None:
     with pytest.raises(cv.Invalid, match=message):
         _validate(**options)
+
+
+@pytest.mark.parametrize("direction", ["open", "close"])
+def test_rollback_with_one_obstacle_threshold(direction: str) -> None:
+    config = _validate(
+        obstacle_rollback="10%", **{f"{direction}_obstacle_current_threshold": 1}
+    )
+    assert config["obstacle_rollback"] == pytest.approx(0.1)
 
 
 def test_one_sensor_without_malfunction_detection() -> None:

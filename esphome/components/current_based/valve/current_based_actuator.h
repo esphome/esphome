@@ -49,7 +49,7 @@ struct Step {
  * Holds no ESPHome entity, trigger or sensor: the platform passes in the time and the current readings, then acts on
  * the returned Step (fire triggers, log, publish). The behavior follows the current_based cover.
  */
-class CurrentBasedActuator {
+class CurrentBasedActuator final {
  public:
   void set_open_duration(uint32_t ms) { this->open_duration_ = ms; }
   void set_close_duration(uint32_t ms) { this->close_duration_ = ms; }
@@ -86,7 +86,7 @@ class CurrentBasedActuator {
 
   Step stop(uint32_t now);
   Step toggle(uint32_t now);
-  /// Ignores a NaN target.
+  /// `target` must not be NaN; the valve rejects it before the call.
   Step move_to(uint32_t now, float target);
 
   /// The motor never reverses at once. A run in the other direction than the last one, also the rollback after an
@@ -129,10 +129,10 @@ class CurrentBasedActuator {
   uint32_t sensor_timeout_{UINT32_MAX};
   uint32_t direction_change_wait_time_{0};
   float obstacle_rollback_{0.0f};
-  bool malfunction_detection_{true};
 
   float position_{0.5f};
   float target_{0.0f};
+  bool malfunction_detection_{true};
   Motion motion_{Motion::MOTION_STOP};
   Motion last_motion_{Motion::MOTION_OPEN};
   Motion waiting_{Motion::MOTION_STOP};  ///< Direction of the run that waits, or STOP.
