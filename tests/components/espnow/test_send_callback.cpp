@@ -8,20 +8,27 @@
 
 namespace esphome::espnow::testing {
 
-static int calls;
-static int last_status;
-static int heap_news;
-static int heap_deletes;
-static int alive;
+struct Counts {
+  int calls;
+  int last_status;
+  int heap_news;
+  int heap_deletes;
+  int alive;
+};
+
+static Counts &counts() {
+  static Counts counts{};
+  return counts;
+}
 
 // Counts its own heap allocations, so a test can tell an inline callable from a boxed one
 struct HeapCounter {
   static void *operator new(size_t size) {
-    heap_news++;
+    counts().heap_news++;
     return std::malloc(size);  // NOLINT(cppcoreguidelines-no-malloc)
   }
   static void operator delete(void *ptr) {
-    heap_deletes++;
+    counts().heap_deletes++;
     std::free(ptr);  // NOLINT(cppcoreguidelines-no-malloc)
   }
 };
@@ -29,58 +36,58 @@ struct HeapCounter {
 template<size_t WORDS> struct Trivial : HeapCounter {
   uint32_t values[WORDS];
   void operator()(int status) const {
-    calls++;
-    last_status = status + static_cast<int>(this->values[WORDS - 1]);
+    counts().calls++;
+    counts().last_status = status + static_cast<int>(this->values[WORDS - 1]);
   }
 };
 
 // Not trivially copyable, so it is boxed whatever its size
 struct Owning : HeapCounter {
-  Owning() { alive++; }
-  Owning(const Owning &) { alive++; }
-  ~Owning() { alive--; }
+  Owning() { counts().alive++; }
+  Owning(const Owning &) { counts().alive++; }
+  ~Owning() { counts().alive--; }
   void operator()(int status) const {
-    calls++;
-    last_status = status;
+    counts().calls++;
+    counts().last_status = status;
   }
 };
 
 static void count_call(int status) {
-  calls++;
-  last_status = status;
+  counts().calls++;
+  counts().last_status = status;
 }
 
 class SendCallbackTest : public ::testing::Test {
  protected:
-  void SetUp() override { calls = last_status = heap_news = heap_deletes = alive = 0; }
+  void SetUp() override { counts() = {}; }
   SendCallback callback_;
 };
 
 TEST_F(SendCallbackTest, EmptySlotDoesNothing) {
   this->callback_.call(1);
   this->callback_.clear();
-  EXPECT_EQ(calls, 0);
+  EXPECT_EQ(counts().calls, 0);
 }
 
 TEST_F(SendCallbackTest, EightTrivialBytesStayInline) {
   this->callback_.set(Trivial<2>{{}, {5, 7}});
   this->callback_.call(100);
   this->callback_.clear();
-  EXPECT_EQ(calls, 1);
-  EXPECT_EQ(last_status, 107);
-  EXPECT_EQ(heap_news, 0);
-  EXPECT_EQ(heap_deletes, 0);
+  EXPECT_EQ(counts().calls, 1);
+  EXPECT_EQ(counts().last_status, 107);
+  EXPECT_EQ(counts().heap_news, 0);
+  EXPECT_EQ(counts().heap_deletes, 0);
 }
 
 TEST_F(SendCallbackTest, LargerCallableIsBoxedAndFreedOnce) {
   this->callback_.set(Trivial<3>{{}, {5, 7, 9}});
-  EXPECT_EQ(heap_news, 1);
+  EXPECT_EQ(counts().heap_news, 1);
   this->callback_.call(100);
-  EXPECT_EQ(last_status, 109);
-  EXPECT_EQ(heap_deletes, 0);
+  EXPECT_EQ(counts().last_status, 109);
+  EXPECT_EQ(counts().heap_deletes, 0);
   this->callback_.clear();
   this->callback_.clear();
-  EXPECT_EQ(heap_deletes, 1);
+  EXPECT_EQ(counts().heap_deletes, 1);
 }
 
 TEST_F(SendCallbackTest, NonTrivialCallableIsDestroyedOnce) {
@@ -88,21 +95,21 @@ TEST_F(SendCallbackTest, NonTrivialCallableIsDestroyedOnce) {
     const Owning owning;
     this->callback_.set(owning);
   }
-  EXPECT_EQ(alive, 1);
+  EXPECT_EQ(counts().alive, 1);
   this->callback_.call(3);
-  EXPECT_EQ(last_status, 3);
+  EXPECT_EQ(counts().last_status, 3);
   this->callback_.clear();
   this->callback_.clear();
-  EXPECT_EQ(alive, 0);
-  EXPECT_EQ(heap_news, 1);
-  EXPECT_EQ(heap_deletes, 1);
+  EXPECT_EQ(counts().alive, 0);
+  EXPECT_EQ(counts().heap_news, 1);
+  EXPECT_EQ(counts().heap_deletes, 1);
 }
 
 TEST_F(SendCallbackTest, ClearedSlotRunsNothingAndTakesAnother) {
   this->callback_.set(Trivial<1>{{}, {1}});
   this->callback_.clear();
   this->callback_.call(1);
-  EXPECT_EQ(calls, 0);
+  EXPECT_EQ(counts().calls, 0);
 
   this->callback_.set(Owning{});
   this->callback_.call(4);
@@ -110,16 +117,16 @@ TEST_F(SendCallbackTest, ClearedSlotRunsNothingAndTakesAnother) {
   this->callback_.set(Trivial<1>{{}, {1}});
   this->callback_.call(5);
   this->callback_.clear();
-  EXPECT_EQ(calls, 2);
-  EXPECT_EQ(last_status, 6);
-  EXPECT_EQ(alive, 0);
+  EXPECT_EQ(counts().calls, 2);
+  EXPECT_EQ(counts().last_status, 6);
+  EXPECT_EQ(counts().alive, 0);
 }
 
 TEST_F(SendCallbackTest, MutableLambdaKeepsItsState) {
-  this->callback_.set([count = 0](int) mutable { last_status = ++count; });
+  this->callback_.set([count = 0](int) mutable { counts().last_status = ++count; });
   this->callback_.call(0);
   this->callback_.call(0);
-  EXPECT_EQ(last_status, 2);
+  EXPECT_EQ(counts().last_status, 2);
   this->callback_.clear();
 }
 
@@ -135,7 +142,7 @@ TEST_F(SendCallbackTest, NullCallbacksLeaveTheSlotEmpty) {
   this->callback_.set(std::function<void(int)>());
   this->callback_.call(1);
   this->callback_.clear();
-  EXPECT_EQ(calls, 0);
+  EXPECT_EQ(counts().calls, 0);
 }
 
 TEST_F(SendCallbackTest, FunctionsAndStdFunctionsAreCalled) {
@@ -148,8 +155,8 @@ TEST_F(SendCallbackTest, FunctionsAndStdFunctionsAreCalled) {
   this->callback_.set(std::function<void(int)>(count_call));
   this->callback_.call(3);
   this->callback_.clear();
-  EXPECT_EQ(calls, 3);
-  EXPECT_EQ(last_status, 3);
+  EXPECT_EQ(counts().calls, 3);
+  EXPECT_EQ(counts().last_status, 3);
 }
 
 }  // namespace esphome::espnow::testing
