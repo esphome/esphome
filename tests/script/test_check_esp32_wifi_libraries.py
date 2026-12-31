@@ -385,9 +385,7 @@ def output(
     monkeypatch.setattr(
         check.framework,
         "check_esp_idf_install",
-        lambda version, force=False: (
-            installs.append((version, force)) or (tmp_path / version, None)
-        ),
+        lambda version: installs.append(version) or (tmp_path / version, None),
     )
     monkeypatch.setattr(check, "find_objdump", lambda idf, target: "objdump")
     monkeypatch.setattr(
@@ -610,8 +608,26 @@ def test_own_download_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             folders.append(check.framework.get_idf_tools_path()) or True
         ),
     )
-    assert check.main() == 0
+    check.main()
     assert folders == [(tmp_path / "idf_wifi_check").resolve()]
+
+
+@pytest.mark.parametrize("args", [[], ["--reviewed"]])
+@pytest.mark.parametrize("added", [True, False])
+def test_command_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], added: bool
+) -> None:
+    """A refused version ends with exit code 1, and only --reviewed says that a person looked."""
+    monkeypatch.setenv("ESPHOME_ESP_IDF_PREFIX", str(tmp_path / "idf"))
+    monkeypatch.setattr(sys, "argv", ["check", NEW, *args])
+    calls = []
+    monkeypatch.setattr(
+        check,
+        "check_version",
+        lambda version, reviewed: calls.append((version, reviewed)) or added,
+    )
+    assert check.main() == (0 if added else 1)
+    assert calls == [(cv.Version.parse(NEW), bool(args))]
 
 
 @pytest.mark.parametrize("extra", ["rc1", "beta2", "dev"])
