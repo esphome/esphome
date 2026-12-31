@@ -539,6 +539,7 @@ void ZigbeeComponent::dump_config() {
                 "Zigbee\n"
                 "  Model: %.*s\n"
                 "  Manufacturer: %.*s\n"
+                "  Manufacturer Code: 0x%04X\n"
 #ifdef CONFIG_ZB_ZCZR
                 "  Router: %s\n"
 #else
@@ -548,7 +549,7 @@ void ZigbeeComponent::dump_config() {
                 "  App Version: %u",
                 this->basic_cluster_data_.model[0], reinterpret_cast<const char *>(this->basic_cluster_data_.model + 1),
                 this->basic_cluster_data_.manufacturer[0],
-                reinterpret_cast<const char *>(this->basic_cluster_data_.manufacturer + 1),
+                reinterpret_cast<const char *>(this->basic_cluster_data_.manufacturer + 1), this->manufacturer_code_,
 #ifdef CONFIG_ZB_ZCZR
                 YESNO(this->device_role_ == EZB_NWK_DEVICE_TYPE_ROUTER),
 #else
