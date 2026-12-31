@@ -225,14 +225,15 @@ void LoopbackSpeaker::microphone_task(void *arg) {
 
 int LoopbackSpeaker::render_block_(int16_t *mono, int32_t *sum, int count, int64_t start_us) {
   std::fill_n(sum, count, 0);
-  uint16_t max_gain = 0;
+  // Only an output with a gain adds to sum, so with none sum stays 0 and 1 avoids a division by zero.
+  uint16_t max_gain = 1;
   this->render_(sum, count, start_us, max_gain);
   for (auto *merged : this->merged_)
     merged->render_(sum, count, start_us, max_gain);
   // The loudest output keeps its level, quieter ones are scaled down against it. Clamp once, after all are added,
   // so the order of the outputs does not matter.
   for (int i = 0; i < count; ++i)
-    mono[i] = max_gain ? static_cast<int16_t>(std::clamp<int32_t>(sum[i] / max_gain, INT16_MIN, INT16_MAX)) : 0;
+    mono[i] = static_cast<int16_t>(std::clamp<int32_t>(sum[i] / max_gain, INT16_MIN, INT16_MAX));
   return this->decimate_(mono, count);
 }
 
