@@ -23,7 +23,13 @@ from esphome.components.esp32 import (
 )
 from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 import esphome.config_validation as cv
-from esphome.const import CONF_BAUD_RATE, CONF_DEVICES, CONF_HARDWARE_UART, CONF_ID
+from esphome.const import (
+    CONF_BAUD_RATE,
+    CONF_CHANNELS,
+    CONF_DEVICES,
+    CONF_HARDWARE_UART,
+    CONF_ID,
+)
 from esphome.core import CORE, core_data_accessor
 from esphome.cpp_generator import MockObj
 from esphome.cpp_types import Component
@@ -124,6 +130,14 @@ def _final_validate(config: ConfigType) -> None:
     uarts = fv.full_config.get().get("usb_uart") or []
     validate_usb_clients(devices)
     validate_usb_clients(uarts)
+    # Each usb_uart channel holds one of its device's slots while its input waits, and the next transfer is
+    # submitted before that slot is freed, so a device needs one spare
+    needed = max((len(uart[CONF_CHANNELS]) + 1 for uart in uarts), default=0)
+    if uarts and config[CONF_MAX_TRANSFER_REQUESTS] < needed:
+        raise cv.Invalid(
+            f"usb_uart needs {CONF_MAX_TRANSFER_REQUESTS} of at least {needed}, one more than its channels",
+            path=[CONF_MAX_TRANSFER_REQUESTS],
+        )
     # Remove before 2027.10.0, then pool devices and uarts in one validate_usb_clients call
     for device, uart in itertools.product(devices, uarts):
         if not _clients_overlap(device, uart):

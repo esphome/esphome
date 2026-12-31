@@ -73,6 +73,13 @@ class WiFiComponent : public Component {
   // a failed attempt is retried once per loop pass, as the real component retries.
   uint8_t get_connect_attempts() const { return this->connect_attempts_; }
   void start_scanning();
+  // Finishes on the next loop() pass. Refused while results are held, as before the first connection.
+  bool start_network_list_scan() { return this->list_scan_active_ = this->scan_result_.empty(); }
+  bool is_network_list_ready() const { return this->list_ready_; }
+  void end_network_list_scan() {
+    this->list_ready_ = false;
+    this->scan_result_.clear();
+  }
   const std::vector<WiFiScanResult> &get_scan_result() const { return this->scan_result_; }
   void set_sta(const WiFiAP &ap);
   void start_connecting(const WiFiAP &ap);
@@ -88,6 +95,8 @@ class WiFiComponent : public Component {
   WiFiAP retry_ap_;
   uint8_t connect_attempts_{0};
   bool retrying_{false};
+  bool list_scan_active_{false};
+  bool list_ready_{false};
 };
 
 extern WiFiComponent *global_wifi_component;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

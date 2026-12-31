@@ -12,8 +12,7 @@ class MLX90614Component final : public PollingComponent, public i2c::I2CDevice {
   void dump_config() override;
   void update() override;
 
-  SUB_SENSOR(ambient)
-  SUB_SENSOR(object)
+  SUB_SENSORS((ambient, "Ambient"), (object, "Object"))
 
   void set_emissivity(float emissivity) { emissivity_ = emissivity; }
 
