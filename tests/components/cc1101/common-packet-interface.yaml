@@ -1,0 +1,19 @@
+cc1101:
+  cs_pin: ${cs_pin}
+  gdo0_pin: ${gdo0_pin}
+  frequency: 433.92MHz
+  symbol_rate: 38400
+  modulation_type: GFSK
+  packet_mode: true
+  packet_length: 0
+  crc_enable: true
+  whitening: true
+
+packet_interface:
+  - platform: cc1101
+    id: cc1101_packet_interface
+    addressing:
+      address: 0x0001
+      destination: 0x0002
+    reliability:
+      ack_delay: 100ms

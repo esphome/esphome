@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 from collections.abc import Callable
 from contextlib import contextmanager, suppress
 import copy
@@ -1483,7 +1484,14 @@ def date_time(date: bool, time: bool):
 
     def validator(value):
         if isinstance(value, dict):
-            return schema(value)
+            value = schema(value)
+            if (
+                date
+                and value[CONF_DAY]
+                > calendar.monthrange(value[CONF_YEAR], value[CONF_MONTH])[1]
+            ):
+                raise Invalid(f"Invalid {exc_message}: day is out of range for month")
+            return value
         value = string(value)
 
         match = pattern.match(value)
