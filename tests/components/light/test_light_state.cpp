@@ -7,6 +7,7 @@
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"
 #include "esphome/components/light/transformers.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::light::testing {
@@ -222,6 +223,38 @@ TEST(LightCall, CallerIdIsScopedToTheCallAndActiveTransition) {
   EXPECT_FALSE(state.is_transitioning());
   EXPECT_EQ(target_reached_caller_id, LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
   EXPECT_EQ(state.get_caller_id(), LightCallerId::LIGHT_CALLER_ID_NONE);
+}
+
+TEST(LightState, TransitionPublishScopeDoesNotCoverNestedCalls) {
+  BrightnessOutput output;
+  LightState state(&output);
+  state.set_transition_state_publish_interval(1);
+  state.setup();
+  state.loop();
+  state.turn_on().set_brightness(0.5f).set_transition_length(100).perform();
+
+  std::vector<bool> publish_states;
+  bool called_during_publish = false;
+  bool restored_after_call = false;
+  state.add_remote_values_callback([&]() {
+    publish_states.push_back(state.is_transition_publish());
+    if (state.is_transition_publish() && !called_during_publish) {
+      called_during_publish = true;
+      state.turn_on().set_brightness(0.75f).set_transition_length(0).perform();
+      restored_after_call = state.is_transition_publish();
+    }
+  });
+
+  delay(5);
+  LoopBlockingGuard clock{nullptr, nullptr, App.get_loop_component_start_time() + 5};
+  state.loop();
+
+  ASSERT_EQ(publish_states.size(), 2u);
+  EXPECT_TRUE(publish_states[0]);
+  EXPECT_FALSE(publish_states[1]);
+  EXPECT_TRUE(restored_after_call);
+  EXPECT_FALSE(state.is_transition_publish());
+  EXPECT_FALSE(state.is_transitioning());
 }
 
 TEST(LightState, FlashRestoreAndExternalStateDoNotRetainCallerId) {

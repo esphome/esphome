@@ -85,9 +85,7 @@ void ZigbeeLight::on_light_remote_values_update() {
   }
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   // block zigbee calls only for new local transitions.
-  if (this->light_state_->is_transitioning() &&
-      static_cast<int32_t>(App.get_loop_component_start_time() - this->light_state_->get_transition_start_time()) >
-          OLD_TRANSITION_MIN_DIFF_MS) {
+  if (this->light_state_->is_transition_publish()) {
     if (this->sync_zigbee_ != ZIGBEE_BLOCK)
       this->sync_zigbee_ = ZIGBEE_WRITE_REPORTED;
   } else

@@ -74,6 +74,9 @@ static void log_percent(const LogString *param, float value) {
 #endif
 
 void LightCall::perform() {
+#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
+  LightState::TransitionPublishScope transition_publish_scope(*this->parent_, false);
+#endif
   const char *name = LOG_STR_ARG(this->parent_->get_log_name());
 #ifdef USE_LIGHT_MOVE
   // A move ends as with light.stop, which also saves where it got; the flash comes back to that. Before the

@@ -179,6 +179,7 @@ void LightState::apply_effect_and_transformer_() {
     if (this->transition_publish_enabled_ && !finished) {
       const uint32_t now = App.get_loop_component_start_time();
       if (now - this->last_transition_state_publish_ >= this->transition_state_publish_interval_) {
+        TransitionPublishScope transition_publish_scope(*this, true);
         this->publish_state();
         this->last_transition_state_publish_ = now;
       }
@@ -218,6 +219,7 @@ void LightState::apply_effect_and_transformer_() {
       if (this->transition_publish_enabled_) {
         // Report the end state from remote_values; a flash's stop() left publishing to us
         this->transition_publish_enabled_ = false;
+        TransitionPublishScope transition_publish_scope(*this, true);
         this->publish_state();
       }
 #endif

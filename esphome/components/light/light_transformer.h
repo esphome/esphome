@@ -50,10 +50,6 @@ class LightTransformer {
 
   const LightColorValues &get_target_values() const { return this->target_values_; }
 
-#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  uint32_t get_start_time() const { return this->start_time_; }
-#endif
-
  protected:
   // This looks crazy, but it reduces to 6x^5 - 15x^4 + 10x^3 which is just a smooth sigmoid-like
   // transition from 0 to 1 on x = [0, 1]
