@@ -22,9 +22,7 @@ enum class ZigbeeSyncState : uint8_t {
   ZIGBEE_SYNC_STATE_WRITE_TARGET,
 };
 
-class ZigbeeLight final : public ZigbeeEntityBase,
-                          public ZigbeeAttributeInterface,
-                          public light::LightRemoteValuesListener {
+class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterface {
  public:
   ZigbeeLight(ZigbeeComponent *parent, uint8_t endpoint_id, light::LightState *light_state)
       : ZigbeeEntityBase(parent, endpoint_id), light_state_(light_state) {}
@@ -33,7 +31,6 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   void loop() override;
   /// Dispatch a Zigbee write by attribute id and type, which are unique among the light's attributes.
   void on_value(ezb_zcl_attribute_t attribute) override;
-  void on_light_remote_values_update() override;
 #ifdef USE_LIGHT_BRIGHTNESS
   /// handle color_mode_change message. Called from zigbee task
   void handle_mode_change(ezb_zcl_color_control_color_mode_change_message_t *message);
@@ -43,6 +40,8 @@ class ZigbeeLight final : public ZigbeeEntityBase,
   float get_setup_priority() const override { return setup_priority::AFTER_BLUETOOTH; }
 
  protected:
+  /// Called on every publish of the light's state.
+  void on_remote_values_();
   // Zigbee writes this soon after the light stopped a timed off are taken as late events of its own off or on; they
   // come more than once and up to tens of ms later, and each gets the light's state written again
   static constexpr uint32_t TIMER_STOP_HOLD_MS = 400;

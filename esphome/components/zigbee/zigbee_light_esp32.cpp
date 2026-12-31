@@ -72,7 +72,7 @@ void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_mes
 }
 #endif
 
-void ZigbeeLight::on_light_remote_values_update() {
+void ZigbeeLight::on_remote_values_() {
   if (this->light_state_->get_caller_id() == light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE) {
 #ifdef USE_LIGHT_BRIGHTNESS
     // the light can pick another mode than the one Zigbee set, e.g. white without a saved state
@@ -120,7 +120,7 @@ void ZigbeeLight::setup() {
 #endif
   this->zb_->update_device_id(this->endpoint_id_, device_id);
 
-  this->light_state_->add_remote_values_listener(this);
+  this->light_state_->add_remote_values_callback(bind_method<&ZigbeeLight::on_remote_values_>(this));
 
   this->zb_->add_attr(this, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
                       EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, 0, EZB_ZCL_ATTR_TYPE_BOOL, 0, values.is_on());
