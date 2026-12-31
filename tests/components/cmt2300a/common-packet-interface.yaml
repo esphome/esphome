@@ -1,0 +1,19 @@
+cmt2300a:
+  cs_pin: ${cs_pin}
+  fifo_cs_pin: ${fifo_cs_pin}
+  irq_pin: ${irq_pin}
+  frequency: 868.3MHz
+  bitrate: 38400
+  deviation: 20kHz
+  sync_value: [0x2D, 0xD4]
+  crc_enable: true
+  pa_power: 13dBm
+
+packet_interface:
+  - platform: cmt2300a
+    id: cmt2300a_packet_interface
+    addressing:
+      address: 0x0001
+      destination: 0x0002
+    reliability:
+      ack_delay: 100ms

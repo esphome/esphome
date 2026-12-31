@@ -5,6 +5,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
+#include <span>
 #include <vector>
 
 namespace esphome::cmt2300a {
@@ -18,6 +19,13 @@ enum class CMT2300AError : uint8_t {
   CMT2300A_ERROR_INVALID_PARAMS,
   CMT2300A_ERROR_NOT_READY,
   CMT2300A_ERROR_BUSY,
+};
+
+/// What packet_interface::RadioLink derives from.
+class CMT2300AListener {
+ public:
+  /// \p packet is only valid during the call, and \p snr is always NAN.
+  virtual void on_packet(std::span<const uint8_t> packet, float rssi, float snr) = 0;
 };
 
 class CMT2300A final : public Component, public CMT2300ABus {
@@ -53,6 +61,13 @@ class CMT2300A final : public Component, public CMT2300ABus {
   }
   template<typename F> void add_on_packet_callback(F &&callback) {
     this->packet_callback_.add(std::forward<F>(callback));
+  }
+  void register_listener(CMT2300AListener *listener) {
+    this->add_on_packet_callback(bind_method<&CMT2300AListener::on_packet>(listener));
+  }
+  /// True from the sync word of a packet until the packet has been read; sending would lose it.
+  bool is_receiving() {
+    return this->is_listening_() && (this->read_register_(REG_INT_FLAGS) & (INT_SYNC_OK | INT_PACKET_DONE)) != 0;
   }
 
  protected:

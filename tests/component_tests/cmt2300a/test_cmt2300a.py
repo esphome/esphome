@@ -119,6 +119,9 @@ def test_refuses_an_empty_or_too_long_packet(data: list[int]) -> None:
         cmt2300a.SEND_PACKET_ACTION_SCHEMA(data)
 
 
+ADD_LINK = {"\ncmt2300a:": "\npacket_interface:\n  - platform: cmt2300a\n\ncmt2300a:"}
+
+
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
@@ -127,6 +130,16 @@ def test_refuses_an_empty_or_too_long_packet(data: list[int]) -> None:
             "'cmt2300a.send_packet' needs 'pa_power'",
         ),
         ({"interface: software": ""}, "needs 'interface: software'"),
+        (ADD_LINK, "'payload_length' must be 0"),
+        (
+            {
+                **ADD_LINK,
+                "868.3MHz": "433.92MHz",
+                "pa_power: 14dBm": "",
+                "payload_length: 8": "",
+            },
+            "'pa_power', as a link sends packets",
+        ),
     ],
 )
 def test_refuses_what_does_not_fit_the_rest_of_the_config(

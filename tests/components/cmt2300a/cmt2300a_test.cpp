@@ -150,6 +150,23 @@ TEST_F(CMT2300ATest, ReceivesAPacket) {
   EXPECT_EQ(this->hw.mode, MODE_RX);
 }
 
+TEST_F(CMT2300ATest, IsReceivingFromTheSyncWordUntilThePacketIsRead) {
+  EXPECT_FALSE(this->hw.radio.is_receiving());
+  this->hw.start_packet(68);
+  EXPECT_TRUE(this->hw.radio.is_receiving());
+  this->hw.end_packet({1, 7});
+  EXPECT_TRUE(this->hw.radio.is_receiving());
+  this->hw.radio.loop();
+  EXPECT_FALSE(this->hw.radio.is_receiving());
+}
+
+// The flags of a packet stay set
+TEST_F(CMT2300ATest, IsNotReceivingWhileAsleep) {
+  this->hw.packet_arrives({1, 7});
+  this->hw.radio.set_mode_sleep();
+  EXPECT_FALSE(this->hw.radio.is_receiving());
+}
+
 TEST_F(CMT2300ATest, CallbackRunsWhileTheNextPacketArrives) {
   this->recorder.action = [this]() {
     EXPECT_EQ(this->hw.mode, MODE_RX);

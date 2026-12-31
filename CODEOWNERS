@@ -144,6 +144,7 @@ esphome/components/climate/* @esphome/core
 esphome/components/climate_ir/* @glmnet
 esphome/components/cm1106/* @andrewjswan
 esphome/components/cmt2300a/* @RaHehl
+esphome/components/cmt2300a/packet_interface/* @RaHehl
 esphome/components/color_temperature/* @jesserockz
 esphome/components/combination/* @kahrendt
 esphome/components/const/* @esphome/core
