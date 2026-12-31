@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstddef>
@@ -182,6 +183,7 @@ class TuyaLowPowerWireTransactions {
 // Strict, bounded extraction of the fields of the MCU's product info (CMD01) that low_power needs, without JSON library
 struct TuyaLowPowerProductInfo {
   static constexpr size_t FIELD_SIZE = 49;  // Product fields are at most 48 characters; one more for the terminator.
+  static constexpr size_t LEGACY_PID_SIZE = 16;
 
   std::array<char, FIELD_SIZE> pid{};
   std::array<char, FIELD_SIZE> version{};
@@ -240,7 +242,16 @@ struct TuyaLowPowerProductInfo {
     if (data == nullptr || len < 12)
       return false;
     const char *s = reinterpret_cast<const char *>(data);
-    if (s[0] != '{' || s[len - 1] != '}')
+    if (s[0] != '{') {
+      // Older MCU firmware sends the 16 characters of the product ID and then the version, without JSON
+      if (len <= LEGACY_PID_SIZE || len - LEGACY_PID_SIZE >= FIELD_SIZE ||
+          !std::all_of(s, s + len, [](char c) { return std::isgraph(static_cast<unsigned char>(c)) != 0; }))
+        return false;
+      std::memcpy(this->pid.data(), s, LEGACY_PID_SIZE);
+      std::memcpy(this->version.data(), s + LEGACY_PID_SIZE, len - LEGACY_PID_SIZE);
+      return true;
+    }
+    if (s[len - 1] != '}')
       return false;
     // Like the original module firmware, only p and v are required; MCU firmware versions differ in the rest.
     if (!get_string(s, len, "p", this->pid) || !get_string(s, len, "v", this->version)) {

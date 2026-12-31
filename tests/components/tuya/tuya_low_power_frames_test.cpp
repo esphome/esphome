@@ -804,6 +804,16 @@ TEST_F(TuyaLowPowerFrames, UnhealthyUartSetsAWarning) {
   EXPECT_TRUE(this->tuya_.status_has_warning());
 }
 
+TEST_F(TuyaLowPowerFrames, ProductInfoWithoutJsonStartsTheHandshake) {
+  this->uart_.sent();
+  // Older MCU firmware sends the product ID and the version without JSON
+  this->receive_(100, {0x00, 0x01, bytes("p1fiefpamvaqek4u1.0.0")});
+  this->step_(110);
+  const auto sent = this->uart_.sent();
+  ASSERT_EQ(sent.size(), 1u);
+  EXPECT_EQ(sent[0].command, 0x02);  // The network state, not another product query
+}
+
 TEST_F(TuyaLowPowerFrames, UnhealthyUartAfterAMalformedProductInfoSetsAWarning) {
   this->uart_.sent();
   this->receive_(100, {0x03, 0x01, bytes("{}")});

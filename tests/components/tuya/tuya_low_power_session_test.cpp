@@ -138,6 +138,24 @@ TEST(TuyaLowPowerProductInfo, Parse) {
   EXPECT_EQ(std::strlen(info.pid.data()), 48u);
   EXPECT_FALSE(info.parse(reinterpret_cast<const uint8_t *>(long_p.data()), long_p.size()));
   EXPECT_STREQ(info.pid.data(), "");
+  // Older MCU firmware: the 16 characters of the product ID, then the version, without JSON
+  const std::string legacy = "p1fiefpamvaqek4u1.0.0";
+  EXPECT_TRUE(info.parse(reinterpret_cast<const uint8_t *>(legacy.data()), legacy.size()));
+  EXPECT_STREQ(info.pid.data(), "p1fiefpamvaqek4u");
+  EXPECT_STREQ(info.version.data(), "1.0.0");
+  EXPECT_EQ(info.mcu_wake_pulse_ms, 50u);
+  const std::string legacy_without_version = "p1fiefpamvaqek4u";
+  const std::string legacy_with_space = "p1fiefpamvaqek4u 1.0.0";
+  EXPECT_FALSE(
+      info.parse(reinterpret_cast<const uint8_t *>(legacy_without_version.data()), legacy_without_version.size()));
+  EXPECT_FALSE(info.parse(reinterpret_cast<const uint8_t *>(legacy_with_space.data()), legacy_with_space.size()));
+  // Its version holds at most 48 characters too
+  const std::string legacy_max = "p1fiefpamvaqek4u" + std::string(48, '1');
+  const std::string legacy_long = "p1fiefpamvaqek4u" + std::string(49, '1');
+  EXPECT_TRUE(info.parse(reinterpret_cast<const uint8_t *>(legacy_max.data()), legacy_max.size()));
+  EXPECT_EQ(std::strlen(info.version.data()), 48u);
+  EXPECT_FALSE(info.parse(reinterpret_cast<const uint8_t *>(legacy_long.data()), legacy_long.size()));
+  EXPECT_STREQ(info.pid.data(), "");
 }
 
 TEST(TuyaLowPowerSession, UnansweredPollKeepsTheKnownState) {
