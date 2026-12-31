@@ -7,7 +7,7 @@ class CurrentBasedCoverOpenEndMarginTest : public CurrentBasedCoverRunTest {
  protected:
   void SetUp() override {
     CurrentBasedCoverRunTest::SetUp();
-    CoverClockAccess::set_open_end_margin(this->cover_, 1000, 3);
+    this->cover_.set_open_end_margin(1000, 2);
     this->cover_.set_direction_change_wait_time(0);
   }
 
@@ -410,7 +410,7 @@ TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopTimeoutStopsWithoutAReading)
 TEST_F(CurrentBasedCoverOpenEndMarginTest, EarlyStopIsExactlyOpen) {
   this->cover_.set_open_duration(24000);
   this->cover_.set_close_duration(24000);
-  CoverClockAccess::set_open_end_margin(this->cover_, 1000, 3);
+  this->cover_.set_open_end_margin(1000, 2);
   this->reach_the_end_();
   this->close_for_(1100);  // 100 ms below the early stop
   this->open_();
@@ -492,7 +492,7 @@ class CurrentBasedCoverSlowerOpeningTest : public CurrentBasedCoverOpenEndMargin
   void SetUp() override {
     CurrentBasedCoverOpenEndMarginTest::SetUp();
     this->cover_.set_open_duration(12000);
-    CoverClockAccess::set_open_end_margin(this->cover_, 300, 100);
+    this->cover_.set_open_end_margin(300, 99);
     this->reach_the_end_();
   }
 };

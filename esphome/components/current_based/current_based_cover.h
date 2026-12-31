@@ -32,8 +32,9 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void set_open_duration(uint32_t open_duration) { this->open_duration_ = open_duration; }
 
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-  void set_open_end(float open_end, uint8_t max_early_stops) {
-    this->open_end_ = open_end;
+  // Called after both durations are set
+  void set_open_end_margin(uint32_t margin, uint8_t max_early_stops) {
+    this->open_end_ = cover::COVER_OPEN / (cover::COVER_OPEN - this->part_below_end_(margin));
     // The first run is a reference run
     this->max_early_stops_ = this->early_stops_ = max_early_stops;
   }
