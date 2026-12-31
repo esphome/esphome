@@ -225,7 +225,8 @@ void ZigbeeComponent::on_parent_link_failure_() {
   }
   this->set_timeout(REJOIN_TIMEOUT_ID, REJOIN_TIMEOUT_MS, [this]() {
     this->joined_ = true;
-    this->report();  // entities stop their loop while not joined; send what changed meanwhile
+    this->join_pending_ = true;  // trigger on_join callback
+    this->enable_loop();
   });
 }
 
