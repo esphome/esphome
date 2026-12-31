@@ -35,9 +35,6 @@ void CurrentBasedValve::setup() {
     this->on_reading_();
   });
   this->restore_position_();
-  // No run after a restart without a command. One from on_boot has waited for the readings and starts after the other
-  // components are set up. Also disables the loop.
-  this->apply_(Step{Motion::MOTION_STOP});
 }
 
 void CurrentBasedValve::restore_position_() {
@@ -49,6 +46,7 @@ void CurrentBasedValve::restore_position_() {
   if (restore.has_value()) {
     // The actuator first: apply() publishes, and a state callback may answer with a command.
     this->actuator_.set_position(restore->position);
+    restore->position = this->actuator_.position();  // without NaN
     restore->apply(this);
   } else {
     this->position = this->actuator_.position();
@@ -56,6 +54,16 @@ void CurrentBasedValve::restore_position_() {
 }
 
 void CurrentBasedValve::loop() {
+  if (!this->started_) {
+    if (!App.is_setup_complete())
+      return;
+    // A relay may still be on, for example one that restores its state. A command that came before this has waited for
+    // the sensors and the relays.
+    this->fire_(Motion::MOTION_STOP);
+    this->started_ = true;
+    this->apply_(Step{this->actuator_.motion()});
+    return;
+  }
   const Reading open{this->open_sensor_->get_state(), this->open_reading_time_};
   const Reading close{this->close_sensor_->get_state(), this->close_reading_time_};
   this->apply_(this->actuator_.loop(now(), open, close));
@@ -69,15 +77,17 @@ void CurrentBasedValve::on_reading_() {
 
 void CurrentBasedValve::control(const ValveCall &call) {
   this->restore_position_();
-  // Before setup() nothing would see an end position or stop the motor. The first run after a restart waits too: its
-  // timeout runs the stop action first, as a relay may still be on.
-  this->actuator_.set_hold(!this->is_ready() || !this->relays_known_);
+  // The first run waits until its timeout has run the stop action: the one after the restart does not reach a relay
+  // whose connection was not up yet.
+  this->actuator_.set_hold(!this->relays_known_);
   if (call.get_stop()) {
     const Step step = this->actuator_.stop(now());
     this->apply_(step);
     // A relay may be on although the valve stands still. Not from the stop action: it would call itself.
-    if (step.from == Motion::MOTION_STOP && !this->stop_running_)
+    if (step.from == Motion::MOTION_STOP && this->is_ready() && !this->stop_running_) {
       this->fire_(Motion::MOTION_STOP);
+      this->apply_(Step{this->actuator_.motion()});  // a command from the stop action waits from now on
+    }
   }
   if (call.get_toggle().has_value()) {
     this->apply_(this->actuator_.toggle(now()));
@@ -119,7 +129,7 @@ void CurrentBasedValve::apply_(const Step &step) {
     this->on_malfunction_();
 #endif
   // A command may replace the waiting run; then the timeout finds nothing to start, or a new one takes its place.
-  if (this->actuator_.is_waiting() && this->is_ready()) {
+  if (this->started_ && this->actuator_.is_waiting()) {
     this->set_timeout(START_TIMEOUT_ID, this->actuator_.wait_left(now()), [this]() {
       if (this->actuator_.is_waiting() && !this->relays_known_) {
         this->fire_(Motion::MOTION_STOP);
@@ -133,8 +143,7 @@ void CurrentBasedValve::apply_(const Step &step) {
     });
   }
 
-  // Before setup() (a command from on_boot) the loop stays as it is: disable_loop() would skip setup().
-  if (this->is_ready()) {
+  if (this->started_) {
     if (this->actuator_.motion() == Motion::MOTION_STOP) {
       this->disable_loop();
     } else {
@@ -166,8 +175,6 @@ void CurrentBasedValve::fire_(Motion motion) {
                                  : motion == Motion::MOTION_CLOSE ? this->close_action_
                                                                   : this->stop_action_;
   this->prev_command_action_ = action;
-  if (this->is_ready())  // before setup() the relays may not be set up either
-    this->relays_known_ = true;
   const uint8_t fire_count = ++this->fire_count_;
   const bool stop_running = this->stop_running_;
   this->stop_running_ = motion == Motion::MOTION_STOP;
@@ -176,6 +183,9 @@ void CurrentBasedValve::fire_(Motion motion) {
   // Not if the action sent a command that fired another one: that one has set the time.
   if (fire_count == this->fire_count_)
     this->actuator_.action_done(millis());
+  // Only now: a command from within the first stop action waits as well.
+  if (this->started_)
+    this->relays_known_ = true;
 }
 
 void CurrentBasedValve::log_event_(const Step &step) {

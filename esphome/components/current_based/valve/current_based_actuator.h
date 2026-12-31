@@ -120,6 +120,8 @@ class CurrentBasedActuator final {
   bool rolled_back_{false};       ///< Set by an obstacle, cleared by the next command.
   /// The position is an end position confirmed by the current since the last run.
   bool end_confirmed_{false};
+  bool no_current_{false};  ///< The latest reading of this run shows no current, since no_current_since_.
+  uint32_t no_current_since_{0};
   uint32_t start_time_{0};  ///< Start of the run or of the standstill.
   uint32_t last_recompute_time_{0};
   uint32_t last_publish_time_{0};

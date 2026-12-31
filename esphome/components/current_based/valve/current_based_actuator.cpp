@@ -17,6 +17,8 @@ static constexpr float ESTIMATE_MIN = 0.01f;
 static constexpr float ESTIMATE_MAX = 0.99f;
 /// Interval for publishing the position while moving.
 static constexpr uint32_t PROGRESS_INTERVAL_MS = 1000;
+/// Readings of both sensors at most this far apart belong to one update of the measuring chip.
+static constexpr uint32_t SAME_UPDATE_MS = 50;
 /// No action blocks longer than this: it is the longest watchdog timeout that can be set.
 static constexpr uint32_t MAX_ACTION_MS = 60000;
 
@@ -102,8 +104,6 @@ Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
       opening ? this->config.close_moving_current_threshold : this->config.open_moving_current_threshold;
   const uint32_t run_ms = time_since(now, this->start_time_);
 
-  bool no_current = false;
-
   // The current is only judged after start_sensing_delay, and only by readings taken after it: an older reading may
   // be from before the run (or idle), and the inrush current may exceed the obstacle threshold.
   if (run_ms > this->config.start_sensing_delay) {
@@ -113,16 +113,26 @@ Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
       // A slow sensor may still deliver a reading, a stuck one does not.
       if (run_ms - this->config.start_sensing_delay > this->config.sensor_timeout || run_ms > this->config.max_duration)
         step.event = Event::EVENT_NO_READING;
-    } else if (std::isnan(reading.value) || now - reading.time > this->config.sensor_timeout) {
+    } else if (std::isnan(reading.value) ||
+               (!this->no_current_ && time_since(now, reading.time) > this->config.sensor_timeout)) {
+      // Not after a reading without current: a sensor that reports only changes has nothing more to say.
       step.event = Event::EVENT_NO_READING;
     } else if (reading.value > obstacle) {
       step.event = Event::EVENT_BLOCKED;
     } else if (reading.value <= moving) {
-      // Sensors publish one after the other: first see that the other circuit carries no current, if it reports at all.
-      no_current = true;
-      if (!this->config.malfunction_detection || this->counts_(other, now) ||
-          run_ms - this->config.start_sensing_delay > this->config.sensor_timeout || run_ms > this->config.max_duration)
+      if (!this->no_current_) {
+        this->no_current_ = true;
+        this->no_current_since_ = reading.time;
+      }
+      // Sensors publish one after the other: first see that the other circuit carries no current either, by a reading
+      // of the same update or a later one. A silent sensor does not delay the end for long.
+      const uint32_t no_current_for = time_since(now, this->no_current_since_);
+      if (!this->config.malfunction_detection ||
+          (this->counts_(other, now) && time_since(now, other.time) <= no_current_for + SAME_UPDATE_MS) ||
+          no_current_for > this->config.sensor_timeout || run_ms > this->config.max_duration)
         step.event = Event::EVENT_END_REACHED;
+    } else {
+      this->no_current_ = false;
     }
   }
   if (step.event == Event::EVENT_NONE) {
@@ -131,8 +141,9 @@ Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close) {
       // If the run time says the end is reached, take it as confirmed: a repeated command must not run the motor again.
       const bool at_end = opening ? this->position_ >= ESTIMATE_MAX : this->position_ <= ESTIMATE_MIN;
       step.event = towards_end && at_end ? Event::EVENT_END_NOT_DETECTED : Event::EVENT_MAX_DURATION;
-    } else if (!towards_end && (opening ? this->position_ >= this->target_ : this->position_ <= this->target_)) {
-      step.event = no_current ? Event::EVENT_END_REACHED : Event::EVENT_TARGET_REACHED;
+    } else if (!towards_end && !this->no_current_ &&
+               (opening ? this->position_ >= this->target_ : this->position_ <= this->target_)) {
+      step.event = Event::EVENT_TARGET_REACHED;
     }
   }
 
@@ -213,6 +224,7 @@ void CurrentBasedActuator::start_(uint32_t now, Motion motion) {
   if (motion != Motion::MOTION_STOP) {
     this->last_motion_ = motion;
     this->end_confirmed_ = false;
+    this->no_current_ = false;
   }
   this->action_done(now);
   this->stopping_ = stopping;

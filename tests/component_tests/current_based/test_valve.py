@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from esphome.components import switch  # noqa: F401  (registers its actions)
 from esphome.components.current_based.valve import CONFIG_SCHEMA
 import esphome.config_validation as cv
 from esphome.core import CORE
@@ -88,11 +89,54 @@ def test_max_duration(options: dict[str, Any], expected_ms: int) -> None:
             {"malfunction_detection": False, "malfunction_action": []},
             "'malfunction_action' never runs",
         ),
+        (
+            {"open_action": [{"delay": "300ms"}, {"delay": "200ms"}]},
+            "'open_action' must be shorter than 'start_sensing_delay'",
+        ),
+        (
+            {
+                "open_action": [
+                    {"switch.turn_off": "close_relay"},
+                    {"delay": "1s"},
+                    {"switch.turn_on": "open_relay"},
+                ]
+            },
+            "'open_action' must be shorter than 'start_sensing_delay'",
+        ),
+        (
+            {"close_action": [{"delay": "1s"}]},
+            "'close_action' must be shorter than 'start_sensing_delay'",
+        ),
+        (
+            {"stop_action": [{"delay": "300ms"}]},
+            "'stop_action' must be shorter than 'direction_change_wait_time'",
+        ),
     ],
 )
 def test_invalid(options: dict[str, Any], message: str) -> None:
     with pytest.raises(cv.Invalid, match=message):
         _validate(**options)
+
+
+def test_short_delays_are_valid() -> None:
+    _validate(
+        open_action=[{"delay": "499ms"}],
+        close_action=[{"delay": "499ms"}],
+        stop_action=[{"delay": "299ms"}],
+    )
+
+
+def test_delay_after_the_start_is_valid() -> None:
+    """The motor already runs: a pulse, or a switch-off as a second safeguard."""
+    _validate(
+        open_action=[
+            {"switch.turn_off": "close_relay"},
+            {"delay": "100ms"},
+            {"switch.turn_on": "open_relay"},
+            {"delay": "200s"},
+            {"switch.turn_off": "open_relay"},
+        ]
+    )
 
 
 @pytest.mark.parametrize("direction", ["open", "close"])

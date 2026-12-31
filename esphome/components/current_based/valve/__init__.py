@@ -5,10 +5,12 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_CLOSE_ACTION,
     CONF_CLOSE_DURATION,
+    CONF_DELAY,
     CONF_MAX_DURATION,
     CONF_OPEN_ACTION,
     CONF_OPEN_DURATION,
     CONF_STOP_ACTION,
+    CONF_THEN,
 )
 from esphome.types import ConfigType
 
@@ -37,7 +39,31 @@ CurrentBasedValve = current_based_ns.class_(
 )
 
 
+def _validate_delays(config: ConfigType) -> None:
+    # The motor counts as started or stopped when the action returns, which it does at its first delay.
+    for action, limit in (
+        (CONF_OPEN_ACTION, CONF_START_SENSING_DELAY),
+        (CONF_CLOSE_ACTION, CONF_START_SENSING_DELAY),
+        (CONF_STOP_ACTION, CONF_DIRECTION_CHANGE_WAIT_TIME),
+    ):
+        delay_ms = 0
+        for step in config[action][CONF_THEN]:
+            if isinstance(step.get(CONF_DELAY), cv.TimePeriod):
+                delay_ms += step[CONF_DELAY].total_milliseconds
+            elif (
+                action != CONF_STOP_ACTION
+                and CONF_DELAY not in step
+                and not any(key.endswith(".turn_off") for key in step)
+            ):
+                break  # may have switched the motor on; a later delay does no harm
+        if delay_ms and delay_ms >= config[limit].total_milliseconds:
+            raise cv.Invalid(
+                f"The delays in '{action}' must be shorter than '{limit}'", [action]
+            )
+
+
 def _validate_limits(config: ConfigType) -> ConfigType:
+    _validate_delays(config)
     # An obstacle threshold at or below the moving threshold would report every run as blocked.
     for moving, obstacle in (
         (CONF_OPEN_MOVING_CURRENT_THRESHOLD, CONF_OPEN_OBSTACLE_CURRENT_THRESHOLD),

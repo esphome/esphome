@@ -745,31 +745,93 @@ TEST(CurrentBasedActuatorTest, NoRollbackWithoutRoom) {
 
 // Sensors publish one after the other: the end waits for the first reading of the other circuit, but not forever
 TEST(CurrentBasedActuatorTest, EndWaitsForTheOtherSensor) {
-  auto a = make();
-  a.config.sensor_timeout = 2000;
-  a.set_position(0.5f);
-  uint32_t now = 1000;
-  a.move_to(now, 1.0f);
-  const Reading silent{NAN, 0};
-  now += 1000;
-  EXPECT_TRUE(a.loop(now, Reading{OFF, now}, silent).event == Event::EVENT_NONE);
-  now += 1510;
-  EXPECT_TRUE(a.loop(now, Reading{OFF, now}, silent).event == Event::EVENT_END_REACHED);
+  for (const bool repeats : {true, false}) {  // a sensor may report only changes
+    auto a = make();
+    a.config.sensor_timeout = 2000;
+    a.set_position(0.5f);
+    uint32_t now = 1000;
+    a.move_to(now, 1.0f);
+    const Reading silent{NAN, 0};
+    now += 1000;
+    EXPECT_TRUE(a.loop(now, Reading{OFF, now}, silent).event == Event::EVENT_NONE);
+    const uint32_t first = now;
+    now += 2010;
+    EXPECT_TRUE(a.loop(now, Reading{OFF, repeats ? now : first}, silent).event == Event::EVENT_END_REACHED);
+  }
 }
 
-// The run time says "at the target", the current says "at the end": the current wins
+TEST(CurrentBasedActuatorTest, MaxDurationEndsTheWaitForTheOtherSensor) {
+  auto a = make();
+  const uint32_t max = 15000;
+  a.config.sensor_timeout = 60000;
+  a.config.max_duration = max;
+  a.set_position(0.5f);
+  a.move_to(0, 1.0f);
+  EXPECT_TRUE(a.loop(max, Reading{OFF, max}, Reading{NAN, 0}).event == Event::EVENT_NONE);
+  EXPECT_TRUE(a.loop(max + 1, Reading{OFF, max}, Reading{NAN, 0}).event == Event::EVENT_END_REACHED);
+}
+
+// The reading without current at an end must not count for the next run
+TEST(CurrentBasedActuatorTest, ShortRunAwayFromAnEndStopsAtItsTarget) {
+  auto a = make();
+  a.set_position(0.5f);
+  a.move_to(0, 0.0f);
+  ASSERT_TRUE(loop_at(a, 1000, OFF, OFF).event == Event::EVENT_END_REACHED);
+  a.move_to(5000, 0.03f);
+  EXPECT_TRUE(a.loop(5310, Reading{OFF, 1000}, Reading{OFF, 1000}).event == Event::EVENT_TARGET_REACHED);
+}
+
+// A short gap in the current must not keep the valve from stopping at its target
+TEST(CurrentBasedActuatorTest, CurrentAfterAGapContinuesTheRun) {
+  auto a = make();
+  a.config.sensor_timeout = 5000;
+  a.set_position(0.2f);
+  a.move_to(1000, 0.5f);
+  const Reading silent{NAN, 0};
+  EXPECT_TRUE(a.loop(2000, Reading{OFF, 2000}, silent).event == Event::EVENT_NONE);
+  EXPECT_TRUE(a.loop(2100, Reading{RUN, 2100}, silent).event == Event::EVENT_NONE);
+  EXPECT_TRUE(a.loop(5000, Reading{RUN, 5000}, silent).event == Event::EVENT_TARGET_REACHED);
+}
+
+// Both sensors show a normal run. Then the open circuit reads zero and only after it the close circuit its current.
+TEST(CurrentBasedActuatorTest, EndNeedsAReadingOfTheSameUpdate) {
+  for (const bool opening : {true, false}) {
+    for (const bool other_carries_current : {true, false}) {
+      auto a = make();
+      a.config.sensor_timeout = 5000;
+      a.set_position(0.5f);
+      a.move_to(1000, opening ? 1.0f : 0.0f);
+      const auto loop = [&](uint32_t now, Reading own, Reading other) {
+        return a.loop(now, opening ? own : other, opening ? other : own).event;
+      };
+      const Reading old{OFF, 2001};
+      EXPECT_TRUE(loop(2001, Reading{RUN, 2000}, old) == Event::EVENT_NONE);
+      EXPECT_TRUE(loop(3000, Reading{OFF, 3000}, old) == Event::EVENT_NONE);
+      EXPECT_TRUE(loop(3001, Reading{OFF, 3000}, Reading{other_carries_current ? RUN : OFF, 3001}) ==
+                  (other_carries_current ? Event::EVENT_MALFUNCTION : Event::EVENT_END_REACHED));
+    }
+  }
+}
+
+// The other sensor published first in the same update
+TEST(CurrentBasedActuatorTest, EndTakesAReadingFromJustBefore) {
+  auto a = make();
+  a.set_position(0.5f);
+  a.move_to(1000, 1.0f);
+  EXPECT_TRUE(a.loop(2000, Reading{OFF, 2000}, Reading{OFF, 1999}).event == Event::EVENT_END_REACHED);
+}
+
+// Without current the target is not reached: the check of the other circuit goes on, then the end counts
 TEST(CurrentBasedActuatorTest, NoCurrentAtTheTargetIsTheEnd) {
   auto a = make();
   a.config.sensor_timeout = 5000;
   a.set_position(0.2f);
   uint32_t now = 1000;
   a.move_to(now, 0.5f);
-  Step s{a.motion()};
-  while (s.event == Event::EVENT_NONE && now < 10000) {
-    now += 10;
-    s = a.loop(now, Reading{OFF, now}, Reading{OFF, 0});  // the other sensor is silent
-  }
-  EXPECT_TRUE(s.event == Event::EVENT_END_REACHED);
+  now = 5000;
+  EXPECT_TRUE(a.loop(now, Reading{OFF, now}, Reading{OFF, 0}).event == Event::EVENT_NONE);
+  now = 5500;
+  EXPECT_TRUE(a.loop(now, Reading{OFF, now}, Reading{OFF, now}).event == Event::EVENT_END_REACHED);
   EXPECT_EQ(a.position(), 1.0f);
 }
 

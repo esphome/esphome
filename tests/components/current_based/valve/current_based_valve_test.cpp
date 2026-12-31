@@ -108,6 +108,19 @@ class ValveClockAccess {
   }
 };
 
+// Application::setup() sets this bit once every component is set up
+class AppSetupState : public Application {
+ public:
+  static void set_complete(bool complete) {
+    uint8_t Application::*state = &AppSetupState::app_state_;
+    if (complete) {
+      App.*state |= APP_STATE_SETUP_COMPLETE;
+    } else {
+      App.*state &= ~APP_STATE_SETUP_COMPLETE;
+    }
+  }
+};
+
 static constexpr float RUNNING = 0.6f;
 static constexpr float LOW = 0.4f;  // above the moving threshold of close, below the one of open
 static constexpr float BLOCKED = 1.0f;
@@ -153,7 +166,10 @@ class CurrentBasedValveTest : public ::testing::Test {
   }
 
   // A valve that is gone must not have a timeout left
-  void TearDown() override { ValveClockAccess::cancel_start(this->valve_); }
+  void TearDown() override {
+    ValveClockAccess::cancel_start(this->valve_);
+    AppSetupState::set_complete(false);
+  }
 
   void record_actions_() {
     events.clear();
@@ -165,7 +181,11 @@ class CurrentBasedValveTest : public ::testing::Test {
   void set_clock_() { LoopBlockingGuard clock{nullptr, nullptr, millis()}; }
 
   // Runs setup(); afterwards call() runs the loop only while the valve has it enabled
-  void restart_() { this->valve_.call(); }
+  void restart_() {
+    this->valve_.call();
+    AppSetupState::set_complete(true);
+    this->valve_.call();
+  }
 
   // The same, and the first command since the restart is over
   void setup_() {
@@ -585,14 +605,18 @@ TEST_F(CurrentBasedValveTest, RestoredPositionIsTheStartOfTheNextRun) {
 }
 
 // on_boot runs before setup() already at its default priority: nothing would see the end position or stop the motor yet
-TEST_F(CurrentBasedValveTest, CommandBeforeSetupStartsInSetup) {
+TEST_F(CurrentBasedValveTest, CommandBeforeSetupStartsAfterTheWholeSetup) {
   this->save_position_(0.81f);
   this->command_(0.6f);
   run_scheduler(20);
   EXPECT_FALSE(relays.open || relays.close);
-  this->restart_();
-  EXPECT_FALSE(relays.close);  // the other components are not set up yet
+  this->valve_.call();
+  this->valve_.call();
   run_scheduler(WAIT_MS + 40);
+  EXPECT_FALSE(relays.close);  // the other components are not set up yet
+  AppSetupState::set_complete(true);
+  this->valve_.call();
+  run_scheduler(2 * WAIT_MS + 60);  // after the stop of the restart and after the one of the first run
   EXPECT_TRUE(relays.close);
   EXPECT_EQ(this->valve_.current_operation, VALVE_OPERATION_CLOSING);
   this->tick_(1000, 0.0f, RUNNING);
@@ -602,10 +626,20 @@ TEST_F(CurrentBasedValveTest, CommandBeforeSetupStartsInSetup) {
 }
 
 TEST_F(CurrentBasedValveTest, StopBeforeSetupCancelsTheCommand) {
+  relays.open = true;
   this->command_(1.0f);
   this->stop_();
   this->restart_();
-  run_scheduler(WAIT_MS + 40);
+  EXPECT_FALSE(relays.open);  // the stop action has run
+  run_scheduler(2 * WAIT_MS + 60);
+  EXPECT_FALSE(relays.open);
+}
+
+// Another component can hold up the setup for long, for example while it waits for a connection
+TEST_F(CurrentBasedValveTest, StopWorksWhileOtherComponentsAreSetUp) {
+  this->valve_.call();
+  relays.open = true;
+  this->stop_();
   EXPECT_FALSE(relays.open);
 }
 
@@ -619,7 +653,7 @@ TEST_F(CurrentBasedValveTest, CommandFromARestoreCallbackStartsFromTheRestoredPo
     }
   });
   this->restart_();
-  run_scheduler(WAIT_MS + 40);
+  run_scheduler(2 * WAIT_MS + 60);
   EXPECT_TRUE(relays.close);
   this->tick_(1000, 0.0f, RUNNING);
   EXPECT_NEAR(this->valve_.position, 0.71f, 0.01f);
@@ -638,7 +672,7 @@ TEST_F(CurrentBasedValveTest, CommandFromARestoreCallbackWithSilentSensorsStops)
     }
   });
   this->restart_();
-  run_scheduler(WAIT_MS + 40);
+  run_scheduler(2 * WAIT_MS + 60);
   EXPECT_TRUE(relays.open);
   this->tick_silent_(2600);
   EXPECT_FALSE(relays.open);
@@ -650,7 +684,7 @@ TEST_F(CurrentBasedValveTest, CommandBeforeSetupKeepsSetup) {
   this->command_(1.0f);
   this->restart_();
   EXPECT_TRUE(this->valve_.is_ready());
-  run_scheduler(2 * WAIT_MS + 60);  // after the stop before setup() and after the one of the first run
+  run_scheduler(2 * WAIT_MS + 60);
   EXPECT_TRUE(relays.open);
   // setup() registered the sensor callbacks: the end position is seen from the readings
   this->tick_(1000, RUNNING, 0.0f);
@@ -688,17 +722,68 @@ TEST_F(CurrentBasedValveTest, StopFromOnClosedDoesNotRepeat) {
   EXPECT_EQ(closed, 1);
 }
 
+// The stop action after a restart sends a command: it waits as well
+TEST_F(CurrentBasedValveTest, CommandFromTheFirstStopActionWaits) {
+  stop_sends = StopSends::STOP_SENDS_POSITION;
+  stop_position = 1.0f;
+  this->restart_();
+  run_scheduler(WAIT_MS + WAIT_MS / 2);
+  EXPECT_EQ(relays.stops, 2);
+  EXPECT_FALSE(relays.open);
+  run_scheduler(WAIT_MS);
+  EXPECT_TRUE(relays.open);
+}
+
+// The same long after the restart
+TEST_F(CurrentBasedValveTest, CommandFromTheStopActionOfAStopCommandWaits) {
+  this->restart_();
+  ValveClockAccess::age(this->valve_, 1000);
+  stop_sends = StopSends::STOP_SENDS_POSITION;
+  stop_position = 1.0f;
+  this->stop_();
+  run_scheduler(WAIT_MS / 2);
+  EXPECT_FALSE(relays.open || relays.close);
+  run_scheduler(WAIT_MS);
+  EXPECT_TRUE(relays.open);
+}
+
+TEST_F(CurrentBasedValveTest, CommandFromTheStopActionBeforeTheFirstRunWaits) {
+  this->restart_();
+  ValveClockAccess::age(this->valve_, 1000);
+  stop_sends = StopSends::STOP_SENDS_POSITION;
+  stop_position = 1.0f;
+  this->command_(0.0f);
+  run_scheduler(WAIT_MS / 2);
+  EXPECT_FALSE(relays.open || relays.close);
+  run_scheduler(WAIT_MS);
+  EXPECT_TRUE(relays.open);
+}
+
+TEST_F(CurrentBasedValveTest, SavedNanIsNotPublished) {
+  this->save_position_(NAN);
+  float published = -1.0f;
+  this->valve_.add_on_state_callback([&]() { published = this->valve_.position; });
+  this->setup_();
+  EXPECT_EQ(published, 0.5f);
+}
+
 // A relay may still be on after a restart of the device alone, for example one switched by radio
 TEST_F(CurrentBasedValveTest, FirstRunAfterARestartStopsFirst) {
-  this->restart_();
   relays.open = true;
+  this->restart_();
+  EXPECT_FALSE(relays.open);  // also without a command
+  // That stop did not reach the relay, as its connection was not up yet
+  relays.open = true;
+  ValveClockAccess::age(this->valve_, 1000);
   this->command_(0.0f);
+  run_scheduler(20);
+  EXPECT_FALSE(relays.open);
   run_scheduler(WAIT_MS / 2);
   EXPECT_FALSE(relays.open || relays.close);
   run_scheduler(WAIT_MS);
   EXPECT_TRUE(relays.close);
   EXPECT_FALSE(relays.both_on);
-  EXPECT_EQ(relays.stops, 1);
+  EXPECT_EQ(relays.stops, 2);
 }
 
 TEST_F(CurrentBasedValveTest, StopAtStandstillRunsTheStopAction) {
