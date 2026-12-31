@@ -608,6 +608,7 @@ color_mode_bitmask_t LightCall::get_suitable_color_modes_mask_() {
   return static_cast<color_mode_bitmask_t>(progmem_read_byte(&SUITABLE_COLOR_MODES[key])) << PACK_SHIFT;
 }
 
+#ifdef USE_LIGHT_EFFECTS
 LightCall &LightCall::set_effect(const char *effect, size_t len) {
   if (len == 4 && ESPHOME_strncasecmp_P(effect, ESPHOME_PSTR("none"), 4) == 0) {
     this->set_effect(uint32_t{0});
@@ -628,6 +629,7 @@ LightCall &LightCall::set_effect(const char *effect, size_t len) {
   }
   return *this;
 }
+#endif
 LightCall &LightCall::from_light_color_values(const LightColorValues &values) {
   this->set_state(values.is_on());
   this->set_brightness_if_supported(values.get_brightness());

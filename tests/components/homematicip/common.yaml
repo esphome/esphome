@@ -39,11 +39,18 @@ homematicip:
     - id: homematicip_shutter
       number: 3
       model: bosch-shutter-control
+      slat_time: 1505ms
     - id: homematicip_thermostat
       number: 4
       model: bosch-thermostat-230v
       heating_type: floor_heating_low_energy
       valve_type: normally_closed
+    - id: homematicip_plug
+      number: 5
+      model: bosch-smart-plug
+    - id: homematicip_floor_heating
+      number: 6
+      model: hmip-falmot-c8
 
 switch:
   - platform: homematicip
@@ -56,6 +63,13 @@ switch:
     homematicip_device_id: homematicip_thermostat
     type: child_lock
     name: Office thermostat child lock
+  - platform: homematicip
+    homematicip_device_id: homematicip_plug
+    name: Office plug
+  - platform: homematicip
+    homematicip_device_id: homematicip_plug
+    type: turn_on_after_power_failure
+    name: Office plug on after a power failure
 
 climate:
   - platform: homematicip
@@ -75,6 +89,12 @@ number:
     homematicip_device_id: homematicip_thermostat
     temperature_offset:
       name: Office thermostat temperature offset
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    running_time_down:
+      name: Office shutter running time down
+    running_time_up:
+      name: Office shutter running time up
 
 cover:
   - platform: homematicip
@@ -85,6 +105,12 @@ light:
   - platform: homematicip
     homematicip_device_id: homematicip_light
     name: Office lamp
+
+binary_sensor:
+  - platform: homematicip
+    homematicip_device_id: homematicip_other_light
+    connected:
+      name: Kitchen light connected
 
 sensor:
   - platform: homematicip

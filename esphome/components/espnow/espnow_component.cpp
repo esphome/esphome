@@ -18,6 +18,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+#include "esphome/core/word_access.h"
 
 #ifdef USE_WIFI
 #include "esphome/components/wifi/wifi_component.h"
@@ -68,58 +69,50 @@ const LogString *espnow_error_to_str(esp_err_t error) {
   }
 }
 
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+// Not word_copy(), which is unrolled and always inlined
+static __attribute__((noinline)) void copy_packet(ESPNowPacket *dst, const ESPNowPacket *src) {
+  auto *out = reinterpret_cast<uint32_t *>(dst);
+  const auto *in = reinterpret_cast<const uint32_t *>(src);
+  for (size_t i = 0; i != sizeof(ESPNowPacket) / sizeof(uint32_t); i++)
+    word_store(out + i, word_load(in + i));
+}
+#endif
+
+void ESPNowComponent::send_reported(esp_now_send_status_t status) {
+  this->send_report_.store(status + 1, std::memory_order_release);
+  this->enable_loop_soon_any_context();
+}
+
 // The analyzer traces a leak on the failed-push path, which cannot happen: the
 // pools are sized to the queue capacity (SIZE-1), so allocate() returns nullptr
 // before push() can find the ring full.
 // NOLINTBEGIN(clang-analyzer-unix.Malloc)
-void ESPNowComponent::send_reported(const uint8_t *mac_addr, esp_now_send_status_t status) {
-  // Allocate an event from the pool
-  ESPNowPacket *packet = this->receive_packet_pool_.allocate();
-  if (packet == nullptr) {
-    // No events available - queue is full or we're out of memory
-    this->receive_packet_queue_.increment_dropped_count();
-    this->enable_loop_soon_any_context();
-    return;
-  }
-
-  packet->load_sent_data(mac_addr, status);
-
-  // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
-  // allocate() returned non-null, the queue cannot be full.
-  this->receive_packet_queue_.push(packet);
-
-  // Re-enable and wake the main loop to process the ESP-NOW send event
-  this->enable_loop_soon_any_context();
-}
-
 void ESPNowComponent::packet_received(const uint8_t *src_addr, const uint8_t *des_addr, const uint8_t *data, int size,
                                       int8_t rssi, uint32_t timestamp) {
+  ESPNowPacket *packet = nullptr;
   // Drop oversized frames before copying. ESP-NOW v2 peers (IDF >= 5.4 builds a
   // v2 stack with no opt-out) can send up to ESP_NOW_MAX_DATA_LEN_V2 (1470 B),
   // but the receive buffer only fits frames up to ``max_payload_size``; copying a
-  // larger frame would overflow packet_.receive.data.
-  if (size < 0 || static_cast<size_t>(size) > ESPNOW_MAX_DATA_LEN) {
-    this->receive_packet_queue_.increment_dropped_count();
-    this->enable_loop_soon_any_context();
-    return;
-  }
-
-  // Allocate an event from the pool
-  ESPNowPacket *packet = this->receive_packet_pool_.allocate();
+  // larger frame would overflow ESPNowPacket::data_.
+  if (size >= 0 && static_cast<size_t>(size) <= ESPNOW_MAX_DATA_LEN)
+    packet = this->receive_packet_pool_.allocate();
   if (packet == nullptr) {
-    // No events available - queue is full or we're out of memory
+    // Oversized, queue is full or we're out of memory
     this->receive_packet_queue_.increment_dropped_count();
-    this->enable_loop_soon_any_context();
-    return;
+  } else {
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+    ESPNowPacket built;
+    built.load(src_addr, des_addr, data, size, rssi, timestamp);
+    copy_packet(packet, &built);
+#else
+    packet->load(src_addr, des_addr, data, size, rssi, timestamp);
+#endif
+    // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
+    // allocate() returned non-null, the queue cannot be full.
+    this->receive_packet_queue_.push(packet);
   }
-
-  packet->load_received_data(src_addr, des_addr, data, size, rssi, timestamp);
-
-  // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
-  // allocate() returned non-null, the queue cannot be full.
-  this->receive_packet_queue_.push(packet);
-
-  // Re-enable and wake the main loop to process the ESP-NOW receive event
+  // Re-enable and wake the main loop to process the packet or log the drop
   this->enable_loop_soon_any_context();
 }
 // NOLINTEND(clang-analyzer-unix.Malloc)
@@ -166,6 +159,13 @@ bool ESPNowComponent::is_wifi_enabled() {
 }
 
 void ESPNowComponent::setup() {
+#ifdef USE_ESPNOW_WORD_ONLY_SLOTS
+  if (!this->receive_packet_queue_.slots_allocated() || !this->receive_packet_pool_.slots_allocated() ||
+      !this->send_packet_queue_.slots_allocated() || !this->send_packet_pool_.slots_allocated()) {
+    this->mark_failed(LOG_STR("Out of memory"));
+    return;
+  }
+#endif
 #if defined(USE_WIFI) && defined(USE_WIFI_CONNECT_STATE_LISTENERS)
   if (wifi::global_wifi_component != nullptr) {
     wifi::global_wifi_component->add_connect_state_callback(
@@ -197,7 +197,7 @@ void ESPNowComponent::on_wifi_connect_state_(StringRef ssid, std::span<const uin
 #endif
 
 void ESPNowComponent::enable() {
-  if (this->state_ == ESPNOW_STATE_ENABLED)
+  if (this->state_ == ESPNOW_STATE_ENABLED || this->is_failed())
     return;
 
   ESP_LOGD(TAG, "Enabling");
@@ -234,7 +234,10 @@ void ESPNowComponent::disable() {
     return;
 
   ESP_LOGD(TAG, "Disabling");
+  const bool initialized = this->state_ == ESPNOW_STATE_ENABLED;
   this->state_ = ESPNOW_STATE_DISABLED;
+  if (!initialized)
+    return;  // Setup or enable_() failed; the driver crashes when it is not running
 
   esp_err_t err = platform::deinit();
   if (err != ESP_OK) {
@@ -262,75 +265,85 @@ void ESPNowComponent::apply_wifi_channel() {
   }
 }
 
-void ESPNowComponent::loop() {
-  // Process received packets
-  ESPNowPacket *packet = this->receive_packet_queue_.pop();
-  while (packet != nullptr) {
-    switch (packet->type_) {
-      case ESPNowPacket::RECEIVED: {
-        const ESPNowRecvInfo info = packet->get_receive_info();
-        if (!platform::peer_exists(info.src_addr)) {
-          bool handled = false;
-          for (auto *handler : this->unknown_peer_handlers_) {
-            if (handler->on_unknown_peer(info, packet->packet_.receive.data, packet->packet_.receive.size)) {
-              handled = true;
-              break;  // If a handler returns true, stop processing further handlers
-            }
-          }
-          if (!handled && this->auto_add_peer_) {
-            this->add_peer(info.src_addr);
-          }
-        }
-        // Intentionally left as if instead of else in case the peer is added above
-        if (platform::peer_exists(info.src_addr)) {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-          char src_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-          char dst_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-          // Cap the hex dump at a v1 frame: a full v2 frame would need a
-          // ~4.4 KB stack buffer.
-          char hex_buf[format_hex_pretty_size(ESP_NOW_MAX_DATA_LEN)];
-          format_mac_addr_upper(info.src_addr, src_buf);
-          format_mac_addr_upper(info.des_addr, dst_buf);
-          ESP_LOGV(TAG, "<<< [%s -> %s] %s", src_buf, dst_buf,
-                   format_hex_pretty_to(hex_buf, packet->packet_.receive.data,
-                                        std::min<uint16_t>(packet->packet_.receive.size, ESP_NOW_MAX_DATA_LEN)));
-#endif
-          // Without a destination address every packet goes to the receive handlers
-          if (ESPNOW_REPORTS_DESTINATION && memcmp(info.des_addr, ESPNOW_BROADCAST_ADDR, ESP_NOW_ETH_ALEN) == 0) {
-            for (auto *handler : this->broadcast_handlers_) {
-              if (handler->on_broadcast(info, packet->packet_.receive.data, packet->packet_.receive.size))
-                break;  // If a handler returns true, stop processing further handlers
-            }
-          } else {
-            for (auto *handler : this->receive_handlers_) {
-              if (handler->on_receive(info, packet->packet_.receive.data, packet->packet_.receive.size))
-                break;  // If a handler returns true, stop processing further handlers
-            }
-          }
-        }
-        break;
+void ESPNowComponent::handle_received_(ESPNowPacket &packet) {
+  const ESPNowRecvInfo info = packet.get_info();
+  if (!platform::peer_exists(info.src_addr)) {
+    bool handled = false;
+    for (auto *handler : this->unknown_peer_handlers_) {
+      if (handler->on_unknown_peer(info, packet.data_, packet.size_)) {
+        handled = true;
+        break;  // If a handler returns true, stop processing further handlers
       }
-      case ESPNowPacket::SENT: {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-        char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-        format_mac_addr_upper(packet->packet_.sent.address, addr_buf);
-        ESP_LOGV(TAG, ">>> [%s] %s", addr_buf, LOG_STR_ARG(espnow_error_to_str(packet->packet_.sent.status)));
-#endif
-        if (this->current_send_packet_ != nullptr) {
-          if (this->current_send_packet_->callback_ != nullptr) {
-            this->current_send_packet_->callback_(packet->packet_.sent.status);
-          }
-          this->send_packet_pool_.release(this->current_send_packet_);
-          this->current_send_packet_ = nullptr;  // Reset current packet after sending
-        }
-        break;
-      }
-      default:
-        break;
     }
+    if (!handled && this->auto_add_peer_) {
+      this->add_peer(info.src_addr);
+    }
+  }
+  // Intentionally left as if instead of else in case the peer is added above
+  if (platform::peer_exists(info.src_addr)) {
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+    char src_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+    char dst_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+    // Cap the hex dump at a v1 frame: a full v2 frame would need a
+    // ~4.4 KB stack buffer.
+    char hex_buf[format_hex_pretty_size(ESP_NOW_MAX_DATA_LEN)];
+    format_mac_addr_upper(info.src_addr, src_buf);
+    format_mac_addr_upper(info.des_addr, dst_buf);
+    ESP_LOGV(TAG, "<<< [%s -> %s] %s", src_buf, dst_buf,
+             format_hex_pretty_to(hex_buf, packet.data_, std::min<uint16_t>(packet.size_, ESP_NOW_MAX_DATA_LEN)));
+#endif
+    // Without a destination address every packet goes to the receive handlers
+    if (ESPNOW_REPORTS_DESTINATION && memcmp(info.des_addr, ESPNOW_BROADCAST_ADDR, ESP_NOW_ETH_ALEN) == 0) {
+      for (auto *handler : this->broadcast_handlers_) {
+        if (handler->on_broadcast(info, packet.data_, packet.size_))
+          break;  // If a handler returns true, stop processing further handlers
+      }
+    } else {
+      for (auto *handler : this->receive_handlers_) {
+        if (handler->on_receive(info, packet.data_, packet.size_))
+          break;  // If a handler returns true, stop processing further handlers
+      }
+    }
+  }
+}
+
+void ESPNowComponent::finish_send_(esp_err_t status) {
+  ESPNowSendPacket *packet = this->current_send_packet_;
+  if (packet == nullptr)
+    return;
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+  char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+  format_mac_addr_upper(packet->address_, addr_buf);
+  ESP_LOGV(TAG, ">>> [%s] %s", addr_buf, LOG_STR_ARG(espnow_error_to_str(status)));
+#endif
+  if (packet->callback_ != nullptr) {
+    packet->callback_(status);
+  }
+  this->send_packet_pool_.release(packet);
+  this->current_send_packet_ = nullptr;  // Reset current packet after sending
+}
+
+void ESPNowComponent::loop() {
+  while (true) {
+    ESPNowPacket *packet = this->receive_packet_queue_.pop();
+    // After the pop, so a report older than the packet is handled first. The next report can only follow the next
+    // send_(), so a separate load and store lose none.
+    if (const uint8_t report = this->send_report_.load(std::memory_order_acquire); report != 0) {
+      this->send_report_.store(0, std::memory_order_relaxed);
+      this->finish_send_(report - 1);
+    }
+    if (packet == nullptr)
+      break;
+#ifdef USE_ESPNOW_WORD_ONLY_PACKETS
+    // Handlers read bytes, which 32-bit-only memory does not allow
+    ESPNowPacket copy;
+    copy_packet(&copy, packet);
+    this->handle_received_(copy);
+#else
+    this->handle_received_(*packet);
+#endif
     // Return the packet to the pool
     this->receive_packet_pool_.release(packet);
-    packet = this->receive_packet_queue_.pop();
   }
 
   // Process sending packet queue
@@ -353,7 +366,7 @@ void ESPNowComponent::loop() {
   // Nothing left to do; sleep until a callback or send() re-enables the loop.
   // A packet in flight (current_send_packet_) needs no loop time even when more
   // packets are queued behind it: the send callback re-enables the loop when
-  // the result arrives, and the SENT event handler above starts the next send.
+  // the result arrives, and handling it above starts the next send.
   if (this->receive_packet_queue_.empty() &&
       (this->current_send_packet_ != nullptr || this->send_packet_queue_.empty())) {
     this->disable_loop();
@@ -420,13 +433,8 @@ void ESPNowComponent::send_() {
     char addr_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
     format_mac_addr_upper(packet->address_, addr_buf);
     ESP_LOGE(TAG, "Failed to send packet to %s - %s", addr_buf, LOG_STR_ARG(espnow_error_to_str(err)));
-    if (packet->callback_ != nullptr) {
-      packet->callback_(err);
-    }
     this->status_momentary_warning();
-    this->send_packet_pool_.release(packet);
-    this->current_send_packet_ = nullptr;  // Reset current packet
-    return;
+    this->finish_send_(err);
   }
 }
 

@@ -19,9 +19,11 @@ from .. import (
     CONF_HOMEMATICIP_DEVICE_ID,
     CONTACT_PUBLISHER,
     DEVICE_SCHEMA,
+    KIND_RELAY,
     RSSI,
     STATUS,
     STATUS_PUBLISHER,
+    final_validate_kind,
     homematicip_ns,
 )
 
@@ -39,6 +41,7 @@ class _Reading:
     decimals: int
     first_bit: int
     bits: int
+    exponent_bits: int = 0  # Just before the number
     is_signed: bool = False
     offset: float = 0
 
@@ -49,7 +52,9 @@ class _Reading:
 
 READINGS = {
     CONF_ENERGY: _Reading(kind=sensor.ENERGY_WH, decimals=1, first_bit=0, bits=24),
-    CONF_POWER: _Reading(kind=sensor.POWER, decimals=2, first_bit=24, bits=16),
+    CONF_POWER: _Reading(
+        kind=sensor.POWER, decimals=2, first_bit=26, bits=14, exponent_bits=2
+    ),
     CONF_CURRENT: _Reading(kind=sensor.CURRENT, decimals=3, first_bit=40, bits=16),
     CONF_VOLTAGE: _Reading(kind=sensor.VOLTAGE, decimals=1, first_bit=56, bits=12),
     CONF_FREQUENCY: _Reading(
@@ -80,6 +85,15 @@ CONFIG_SCHEMA = cv.All(
 )
 
 
+def _final_validate(config: ConfigType) -> None:
+    # Every device has a signal strength, but only a relay has a meter
+    if any(key in config for key in READINGS):
+        final_validate_kind(KIND_RELAY)(config)
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def to_code(config: ConfigType) -> None:
     device = await cg.get_variable(config[CONF_HOMEMATICIP_DEVICE_ID])
     sensors = sensor.sub_sensors(config)
@@ -104,6 +118,7 @@ async def to_code(config: ConfigType) -> None:
                 value,
                 reading.first_bit,
                 reading.bits,
+                reading.exponent_bits,
                 reading.is_signed,
                 reading.step,
                 reading.offset,
