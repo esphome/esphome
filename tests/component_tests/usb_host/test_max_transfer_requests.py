@@ -6,6 +6,7 @@ from esphome import config_validation as cv
 from esphome.components import usb_host
 from esphome.components.esp32 import VARIANT_ESP32S3
 from esphome.const import (
+    CONF_CHANNELS,
     CONF_FRAMEWORK,
     CONF_ID,
     KEY_IDF_VERSION,
@@ -27,17 +28,29 @@ def _set_config(set_core_config: SetCoreConfigCallable, uarts: list) -> None:
     )
 
 
-def test_usb_uart_refuses_one_transfer_slot(
-    set_core_config: SetCoreConfigCallable,
-) -> None:
-    _set_config(set_core_config, [{CONF_ID: "uart_0"}])
-    with pytest.raises(cv.Invalid, match="at least 2"):
-        usb_host.FINAL_VALIDATE_SCHEMA({usb_host.CONF_MAX_TRANSFER_REQUESTS: 1})
+def _uart(channels: int) -> dict:
+    return {
+        CONF_ID: f"uart_{channels}",
+        usb_host.CONF_VID: channels,
+        CONF_CHANNELS: [{}] * channels,
+    }
 
 
 @pytest.mark.parametrize(
     ("uarts", "requests"),
-    [([{CONF_ID: "uart_0"}], 2), ([], 1)],
+    [([_uart(1)], 1), ([_uart(2)], 2), ([_uart(1), _uart(2)], 2)],
+)
+def test_usb_uart_needs_a_slot_more_than_its_channels(
+    set_core_config: SetCoreConfigCallable, uarts: list, requests: int
+) -> None:
+    _set_config(set_core_config, uarts)
+    with pytest.raises(cv.Invalid, match="one more than its channels"):
+        usb_host.FINAL_VALIDATE_SCHEMA({usb_host.CONF_MAX_TRANSFER_REQUESTS: requests})
+
+
+@pytest.mark.parametrize(
+    ("uarts", "requests"),
+    [([_uart(1)], 2), ([_uart(2)], 3), ([_uart(1), _uart(2)], 3), ([], 1)],
 )
 def test_transfer_slots_accepted(
     set_core_config: SetCoreConfigCallable, uarts: list, requests: int
