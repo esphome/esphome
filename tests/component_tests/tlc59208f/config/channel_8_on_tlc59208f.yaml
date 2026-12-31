@@ -1,0 +1,28 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+i2c:
+  sda: 4
+  scl: 5
+
+tlc59208f:
+  - id: tlc_hub
+  - id: pca_hub
+    device: PCA9635
+
+output:
+  - platform: tlc59208f
+    id: tlc_out
+    tlc59208f_id: tlc_hub
+    channel: 8
+  - platform: tlc59208f
+    id: pca_out_8
+    tlc59208f_id: pca_hub
+    channel: 8
+  - platform: tlc59208f
+    id: pca_out_15
+    tlc59208f_id: pca_hub
+    channel: 15
