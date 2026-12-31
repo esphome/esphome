@@ -105,7 +105,8 @@ struct FakeDevice {
   uint32_t next_request{0};
   uint32_t send_again{0};
   uint32_t type;
-  uint8_t mode{0};  // How it can be reached. 4 if it only listens after its own messages.
+  uint8_t version{1};  // The first number, plus 0x80 for a test version
+  uint8_t mode{0};     // How it can be reached. 4 if it only listens after its own messages.
   uint8_t state_channel{3};
   uint8_t sequence{1};
   bool paired{false};
@@ -296,7 +297,8 @@ inline void FakeDevice::request_pairing() {
   Bytes payload{0x10};
   payload.insert(payload.end(), this->sgtin.begin(), this->sgtin.end());
   payload.insert(payload.end(), {0, 1, 0, 0, uint8_t(this->type >> 8), uint8_t(this->type)});
-  payload.insert(payload.end(), {1, 22, 8, this->mode, 3, 0xEA, 2, 23, 0, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8});
+  payload.insert(payload.end(),
+                 {this->version, 22, 8, this->mode, 3, 0xEA, 2, 23, 0, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8});
   this->radio.waiting.emplace_back(
       0, to_packet(Frame::plain(this->address, 0xF00003, Content::CONTENT_NETWORK_MANAGEMENT, payload)));
 }

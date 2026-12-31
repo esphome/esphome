@@ -490,8 +490,9 @@ void HomematicIP::receive_pairing_request_(const Frame &frame, uint32_t now) {
 #ifdef USE_HOMEMATICIP_CUSTOM
   if (has_code && pairing.device->type_ == ANY_TYPE) {
     const uint32_t number = this->number_(*pairing.device);
+    // The highest bit of the version only marks a test version
     ESP_LOGI(TAG, "Device %" PRIu32 " is of type %" PRIu32 ", firmware %u.%u.%u, mode %02x%02x", number, request->type,
-             request->version[0], request->version[1], request->version[2], request->mode[0], request->mode[1]);
+             request->version[0] & 0x7F, request->version[1], request->version[2], request->mode[0], request->mode[1]);
     if (!request->is_always_listening()) {
       ESP_LOGW(TAG, "Device %" PRIu32 ": it sleeps to save its battery, which is not supported for custom devices",
                number);
@@ -613,8 +614,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   if (!device.verified_) {
 #ifdef USE_HOMEMATICIP_CUSTOM
-    if (device.type_ == ANY_TYPE && frame.content() == Content::CONTENT_APPLICATION)
-      this->log_message_(device, LOG_STR("may have sent"), payload);  // Not used, as it can also be a recording
+    this->log_unused_(device, frame, LOG_STR("may have sent"));  // As it can also be a recording
 #endif
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
     // Someone else could send an older press again, and after a restart, nobody knows which ones are older
@@ -647,8 +647,13 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   device.unverified_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next press
 #endif
-  if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2)
+  if (frame.content() == Content::CONTENT_APPLICATION && payload.size() > 2) {
     this->receive_application_(device, payload, now);
+#ifdef USE_HOMEMATICIP_CUSTOM
+  } else {
+    this->log_unused_(device, frame, LOG_STR("also sent"));
+#endif
+  }
 }
 
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -662,6 +667,18 @@ void HomematicIP::log_message_(const Device &device, const LogString *verb, std:
   char message_hex[2 * Frame::MAX_SIZE + 1];
   ESP_LOGD(TAG, "Device %" PRIu32 " %s %s", this->number_(device), LOG_STR_ARG(verb),
            format_hex_to(message_hex, message.data(), message.size()));
+}
+
+void HomematicIP::log_unused_(const Device &device, const Frame &frame, const LogString *verb) {
+  if (device.type_ != ANY_TYPE || frame.content() == Content::CONTENT_COUNTER || confirms_pairing(frame))
+    return;
+  if (frame.content() == Content::CONTENT_APPLICATION) {
+    this->log_message_(device, verb, frame.payload());
+  } else {
+    // Only how it starts, as people publish this log, and the rest could be a key or a serial number
+    ESP_LOGD(TAG, "Device %" PRIu32 " %s something of content type %u, which starts with %02x", this->number_(device),
+             LOG_STR_ARG(verb), static_cast<uint8_t>(frame.content()), frame.payload()[0]);
+  }
 }
 #endif
 

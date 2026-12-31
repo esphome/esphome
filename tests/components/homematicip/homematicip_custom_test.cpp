@@ -54,10 +54,12 @@ TEST_F(CustomDeviceTest, PairsADeviceOfAnyType) {
 
 // People send us this log
 TEST_F(CustomDeviceTest, ShowsWhatItIsAndAllMessages) {
+  this->switch_.version = 0x81;
   const std::string pairing = this->log_of_([this] { this->pair_(this->switch_); });
   EXPECT_THAT(pairing, HasSubstr("Device 1 is of type 355, firmware 1.22.8, mode 0003"));
   EXPECT_THAT(pairing, HasSubstr("Device 1 is to get a1"));
   EXPECT_THAT(pairing, Not(HasSubstr("sleeps")));
+  EXPECT_THAT(pairing, Not(HasSubstr("content type")));
   this->switch_.relay = true;
   const std::string report = this->log_of_([this] {
     this->switch_.report(this->switch_.status());
@@ -75,6 +77,34 @@ TEST_F(CustomDeviceTest, ShowsWhatItIsAndAllMessages) {
     this->run_(100);
   });
   EXPECT_THAT(first, HasSubstr("Device 1 may have sent 05"));
+  EXPECT_TRUE(this->messages_.empty());
+}
+
+// Or it would look as if the device sent nothing
+TEST_F(CustomDeviceTest, ShowsWhatTheHubCannotUse) {
+  this->pair_(this->switch_);
+  this->messages_.clear();
+  const std::string log = this->log_of_([this] {
+    this->switch_.send(Content::CONTENT_APPLICATION, {0x05, 0x42}, 0);
+    this->run_(1000);
+    this->switch_.send(Content::CONTENT_NETWORK_MANAGEMENT, {0x77, 0x01}, 0);
+    this->run_(1000);
+    this->switch_.request_counter();
+    this->run_(1000);
+  });
+  EXPECT_THAT(log, HasSubstr("Device 1 also sent 0542"));
+  EXPECT_THAT(log, HasSubstr("Device 1 also sent something of content type 1, which starts with 77"));
+  EXPECT_THAT(log, Not(HasSubstr("7701")));
+  EXPECT_THAT(log, Not(HasSubstr("content type 4")));
+  this->radio_.loss = 1;
+  this->restart_();
+  this->run_(10000);
+  this->radio_.loss = 0;
+  const std::string first = this->log_of_([this] {
+    this->switch_.send(Content::CONTENT_NETWORK_MANAGEMENT, {0x77, 0x01}, 0);
+    this->run_(100);
+  });
+  EXPECT_THAT(first, HasSubstr("Device 1 may have sent something of content type 1, which starts with 77"));
   EXPECT_TRUE(this->messages_.empty());
 }
 
@@ -132,6 +162,8 @@ TEST_F(CustomDeviceTest, ShowsNoMessagesOfAKnownModel) {
     this->known_->send_command({COMMAND_SET_LEVEL, this->switch_2_.command_channel(), LEVEL_ON});
     this->switch_2_.report(this->switch_2_.status());
     this->run_(3000);
+    this->switch_2_.send(Content::CONTENT_APPLICATION, {0x05, 0x42}, 0);
+    this->run_(1000);
   });
   EXPECT_TRUE(this->switch_2_.relay);
   EXPECT_THAT(log, HasSubstr("Device 255: paired"));

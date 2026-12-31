@@ -369,8 +369,10 @@ class HomematicIP final : public Component {
   void log_ignored_press_(const Device &device);
 #endif
 #ifdef USE_HOMEMATICIP_CUSTOM
-  /// The log shows everything that a custom device sends and gets, as this is what it takes to support it.
+  /// The log shows the messages that a custom device sends and gets, as this is what it takes to support it.
   void log_message_(const Device &device, const LogString *verb, std::span<const uint8_t> message);
+  /// For what the hub cannot use, or it would look as if the device had sent nothing.
+  void log_unused_(const Device &device, const Frame &frame, const LogString *verb);
 #endif
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
