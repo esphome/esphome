@@ -1484,7 +1484,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #ifdef USE_NEXTION_RX_QUIET_WAIT
   /// Milliseconds until the display has sent nothing for RX_QUIET_MS, 0 if a command may go out now
   uint32_t rx_quiet_wait_ms_();
-  /// millis() when bytes from the display were last read
+  /// Loop start time (App.get_loop_component_start_time()) of the pass that last read bytes from the display
   uint32_t last_rx_ms_{0};
 #endif  // USE_NEXTION_RX_QUIET_WAIT
 
@@ -1517,10 +1517,9 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Process any commands in the queue that are pending due to command spacing or a waveform transfer
    *
-   * This method checks if the first item in the nextion_queue_ has a pending command
-   * that was previously blocked by command spacing. If spacing now allows and a
-   * pending command exists, it attempts to send the command. Once successfully sent,
-   * the pending command is cleared and the queue item continues normal processing.
+   * With a spacing above 0 it first drops the sent entries still unanswered after MAX_COMMAND_ANSWER_WAIT_MS. Then
+   * it walks the queue, skips the entries that went out, and sends the held ones in order. It stops at a waiting
+   * waveform, at MAX_UNANSWERED_COMMANDS unanswered entries, at the loop limit or when the spacing has not elapsed.
    *
    * Called from loop() to retry sending commands that were held back (see must_hold_new_command_()), then the addt
    * of a waiting waveform. A timeout calls it too when the spacing has elapsed before the next loop pass.
