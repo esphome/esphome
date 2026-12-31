@@ -557,8 +557,13 @@ async def _enlarge_s3_instruction_cache() -> None:
 
     Runs at FINAL, after the user's sdkconfig_options, so a size chosen there wins.
     """
-    if not is_idf_sdkconfig_option_enabled("CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB"):
-        set_idf_sdkconfig_default("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB", True)
+    if is_idf_sdkconfig_option_enabled("CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB"):
+        return
+    set_idf_sdkconfig_default("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB", True)
+    if is_idf_sdkconfig_option_enabled("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB"):
+        _LOGGER.info(
+            "Using the 32KB instruction cache for high performance networking (16KB more internal RAM)"
+        )
 
 
 @coroutine_with_priority(CoroPriority.NETWORK)

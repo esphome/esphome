@@ -5,6 +5,7 @@ build must keep lwip off the PSRAM tier even when PSRAM is guaranteed.
 """
 
 from collections.abc import Callable
+import logging
 from pathlib import Path
 
 import pytest
@@ -98,9 +99,12 @@ def test_wifi_only_request_leaves_lwip_alone(
 def test_s3_instruction_cache(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    caplog: pytest.LogCaptureFixture,
     fixture: str,
     cache_32kb: bool | None,
 ) -> None:
     require_high_performance_networking()
-    generate_main(component_config_path(fixture))
+    with caplog.at_level(logging.INFO):
+        generate_main(component_config_path(fixture))
     assert sdkconfig_option("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB") is cache_32kb
+    assert ("32KB instruction cache" in caplog.text) is bool(cache_32kb)
