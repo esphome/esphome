@@ -205,6 +205,8 @@ static int8_t option_of(MideaProperty prop, uint8_t value, uint8_t levels = 5) {
 TEST(MideaProperties, SelectOptions) {
   EXPECT_EQ(option_of(MideaProperty::MIDEA_PROPERTY_SWING_UD_ANGLE, 50), 3);
   EXPECT_EQ(option_of(MideaProperty::MIDEA_PROPERTY_SWING_LR_ANGLE, 70), 4);  // nearest: 75
+  EXPECT_EQ(option_of(MideaProperty::MIDEA_PROPERTY_FRESH_AIR, 0), 0);
+  EXPECT_EQ(option_of(MideaProperty::MIDEA_PROPERTY_FRESH_AIR, 1), 1);  // on, so not Off
   EXPECT_EQ(option_of(MideaProperty::MIDEA_PROPERTY_FRESH_AIR, 255), 4);
   EXPECT_EQ(option_of(MideaProperty::MIDEA_PROPERTY_RATE_SELECT, 75, 2), 1);
   EXPECT_EQ(option_of(MideaProperty::MIDEA_PROPERTY_RATE_SELECT, 75, 5), -1);

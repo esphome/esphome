@@ -198,6 +198,8 @@ int8_t find_option(MideaProperty prop, OptionValues options, uint8_t value) {
   int best_diff = nearest ? 256 : 1;
   for (uint8_t idx = 0; idx < options.size; ++idx) {
     const uint8_t option = option_value(options, idx);
+    if (option == 0 && value != 0)  // 0 is off: a low value is still on
+      continue;
     const int diff = option > value ? option - value : value - option;
     if (diff < best_diff) {
       best = static_cast<int8_t>(idx);
