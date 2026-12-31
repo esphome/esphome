@@ -32,10 +32,10 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   void set_open_duration(uint32_t open_duration) { this->open_duration_ = open_duration; }
 
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-  void set_open_end_margin(uint32_t open_end_margin, uint8_t reference_run_every) {
-    this->open_end_margin_ = open_end_margin;
+  void set_open_end(float open_end, uint8_t max_early_stops) {
+    this->open_end_ = open_end;
     // The first run is a reference run
-    this->max_early_stops_ = this->early_stops_ = reference_run_every - 1;
+    this->max_early_stops_ = this->early_stops_ = max_early_stops;
   }
 #endif
 
@@ -114,12 +114,6 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   }
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
   void schedule_early_stop_();
-  /// The open end in units of the position, where COVER_OPEN is the early stop
-  float open_end_() const {
-    if (this->open_end_margin_ == 0)
-      return cover::COVER_OPEN;
-    return cover::COVER_OPEN / (cover::COVER_OPEN - this->part_below_end_(this->open_end_margin_));
-  }
   /// A roller shutter opens slower than it closes because the motor lifts its weight, which is small near the open end.
   /// So both directions are taken as equally fast there, and opening as slower the further the cover is closed. A drive
   /// that is slower there too stops a little lower after each short run, not at the end switch.
@@ -147,7 +141,8 @@ class CurrentBasedCover final : public cover::Cover, public Component {
   float open_obstacle_current_threshold_{FLT_MAX};
   uint32_t open_duration_{0};
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-  uint32_t open_end_margin_{0};
+  // The open end in units of the position, where COVER_OPEN is the early stop
+  float open_end_{cover::COVER_OPEN};
   float past_open_{0.0f};       // way past the early stop, in units of the position; only above 0 at COVER_OPEN
   uint8_t max_early_stops_{0};  // between two runs to the open end
   uint8_t early_stops_{0};      // since the last such run; at the maximum, the next opening is one

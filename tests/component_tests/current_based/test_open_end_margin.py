@@ -3,7 +3,7 @@
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components.current_based.cover import CONFIG_SCHEMA
+from esphome.components.current_based.cover import CONFIG_SCHEMA, _open_end
 from esphome.types import ConfigType
 
 
@@ -52,3 +52,21 @@ def test_rejects(options: ConfigType, message: str) -> None:
     """The margin must leave a way to run, and the interval needs a margin."""
     with pytest.raises(cv.Invalid, match=message):
         CONFIG_SCHEMA(_config(options))
+
+
+@pytest.mark.parametrize(
+    ("margin", "open_duration", "close_duration"),
+    [
+        (300, 12000, 10000),  # opens slower
+        (1000, 10000, 10000),  # equally fast
+        (1000, 10000, 12000),  # closes slower: taken as equally fast
+    ],
+)
+def test_open_end_matches_the_time_to_the_end(
+    margin: int, open_duration: int, close_duration: int
+) -> None:
+    """From the early stop, time_to_end_() of the C++ code takes the margin to the open end."""
+    open_end = _open_end(margin, open_duration, close_duration)
+    part = 1.0 - 1.0 / open_end
+    slower = max(open_duration - close_duration, 0)
+    assert part * (open_duration - slower + part * slower) == pytest.approx(margin)

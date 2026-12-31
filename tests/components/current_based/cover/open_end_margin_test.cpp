@@ -7,7 +7,7 @@ class CurrentBasedCoverOpenEndMarginTest : public CurrentBasedCoverRunTest {
  protected:
   void SetUp() override {
     CurrentBasedCoverRunTest::SetUp();
-    this->cover_.set_open_end_margin(1000, 3);
+    CoverClockAccess::set_open_end_margin(this->cover_, 1000, 3);
     this->cover_.set_direction_change_wait_time(0);
   }
 
@@ -435,7 +435,7 @@ class CurrentBasedCoverSlowerOpeningTest : public CurrentBasedCoverOpenEndMargin
   void SetUp() override {
     CurrentBasedCoverOpenEndMarginTest::SetUp();
     this->cover_.set_open_duration(12000);
-    this->cover_.set_open_end_margin(300, 100);
+    CoverClockAccess::set_open_end_margin(this->cover_, 300, 100);
     this->reach_the_end_();
   }
 };

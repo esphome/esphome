@@ -99,6 +99,10 @@ class CoverClockAccess {
   static void cancel_early_stop(CurrentBasedCover &cover) {
     cover.cancel_timeout(CurrentBasedCover::EARLY_STOP_TIMEOUT_ID);
   }
+  // Sets what the code generation computes from the margin and the durations set so far
+  static void set_open_end_margin(CurrentBasedCover &cover, uint32_t margin, uint8_t reference_run_every) {
+    cover.set_open_end(COVER_OPEN / (COVER_OPEN - cover.part_below_end_(margin)), reference_run_every - 1);
+  }
 #endif
 };
 

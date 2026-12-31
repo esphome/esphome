@@ -1,3 +1,5 @@
+import math
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import cover, sensor
@@ -35,6 +37,21 @@ CurrentBasedCover = current_based_ns.class_(
 )
 
 DEFAULT_REFERENCE_RUN_EVERY = 10
+
+
+def _open_end(margin: float, open_duration: float, close_duration: float) -> float:
+    """The open end in units of the position, where 1.0 is the early stop.
+
+    The inverse of time_to_end_() in the C++ code: opening is taken as equally fast as closing near the open end and
+    slower the further the cover is closed.
+    """
+    slower = open_duration - close_duration
+    if close_duration != 0 and slower > 0:
+        root = math.sqrt(close_duration**2 + 4.0 * slower * margin)
+        part = 2.0 * margin / (close_duration + root)
+    else:
+        part = margin / open_duration
+    return 1.0 / (1.0 - part)
 
 
 def _validate_open_end_margin(config: ConfigType) -> ConfigType:
@@ -172,9 +189,12 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_direction_change_wait_time(config[CONF_DIRECTION_CHANGE_WAIT_TIME]))
     if (open_end_margin := config.get(CONF_OPEN_END_MARGIN)) is not None:
         cg.add_define("USE_CURRENT_BASED_OPEN_END_MARGIN")
-        cg.add(
-            var.set_open_end_margin(
-                open_end_margin,
-                config.get(CONF_REFERENCE_RUN_EVERY, DEFAULT_REFERENCE_RUN_EVERY),
-            )
+        open_end = _open_end(
+            open_end_margin.total_milliseconds,
+            config[CONF_OPEN_DURATION].total_milliseconds,
+            config[CONF_CLOSE_DURATION].total_milliseconds,
         )
+        reference_run_every = config.get(
+            CONF_REFERENCE_RUN_EVERY, DEFAULT_REFERENCE_RUN_EVERY
+        )
+        cg.add(var.set_open_end(open_end, reference_run_every - 1))

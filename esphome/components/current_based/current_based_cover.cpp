@@ -4,7 +4,6 @@
 #include "esphome/core/application.h"
 #include <algorithm>
 #include <cfloat>
-#include <cinttypes>
 #include <cmath>
 
 namespace esphome::current_based {
@@ -156,7 +155,7 @@ void CurrentBasedCover::direction_idle_(float new_position) {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
     this->past_open_ = 0.0f;
     if (new_position == COVER_OPEN) {
-      this->past_open_ = this->open_end_() - COVER_OPEN;
+      this->past_open_ = this->open_end_ - COVER_OPEN;
       this->early_stops_ = 0;
     }
 #endif
@@ -200,11 +199,11 @@ void CurrentBasedCover::dump_config() {
     ESP_LOGCONFIG(TAG, "  Maximum duration: %.1fs", this->max_duration_ / 1e3f);
   }
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-  if (this->open_end_margin_ != 0) {
+  if (this->open_end_ != COVER_OPEN) {
     ESP_LOGCONFIG(TAG,
-                  "  Open end margin: %" PRIu32 "ms\n"
+                  "  Open end margin: %.0fms\n"
                   "  Reference run every: %u openings",
-                  this->open_end_margin_, this->max_early_stops_ + 1u);
+                  this->time_to_end_(COVER_OPEN), this->max_early_stops_ + 1u);
   }
 #endif
   ESP_LOGCONFIG(TAG,
@@ -248,7 +247,7 @@ bool CurrentBasedCover::is_initial_delay_finished_() const {
 bool CurrentBasedCover::is_at_position_(float pos) const {
   float position = this->position;
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-  if (this->open_end_margin_ != 0) {
+  if (this->open_end_ != COVER_OPEN) {
     if (pos != COVER_OPEN) {
       position += this->past_open_;
     } else if (!this->opened_ && !this->in_callback_) {
@@ -287,7 +286,7 @@ void CurrentBasedCover::schedule_early_stop_() {
     return;
   // The loop may run too seldom (loop_interval) to stop within the margin. 2 ms more, because the position is rounded;
   // if it is still just below the target then, the next timeout follows at once.
-  const uint32_t left = std::max(this->time_to_end_(this->position) - this->open_end_margin_, 0.0f) + 2;
+  const uint32_t left = std::max(this->time_to_end_(this->position) - this->time_to_end_(COVER_OPEN), 0.0f) + 2;
   const uint32_t passed = millis() - this->last_recompute_time_;
   this->set_timeout(EARLY_STOP_TIMEOUT_ID, left - std::min(left, passed), [this]() {
     if (this->current_operation != COVER_OPERATION_OPENING || !this->stops_early_())
@@ -394,7 +393,7 @@ void CurrentBasedCover::start_direction_(CoverOperation dir) {
 }
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
 float CurrentBasedCover::time_to_end_(float way) const {
-  const float part = std::max(COVER_OPEN - way / this->open_end_(), 0.0f);
+  const float part = std::max(COVER_OPEN - way / this->open_end_, 0.0f);
   if (!this->opens_slower_below_())
     return part * this->open_duration_;
   return part * (this->close_duration_ + part * (this->open_duration_ - this->close_duration_));
@@ -433,8 +432,8 @@ void CurrentBasedCover::recompute_position_() {
   float open_end = COVER_OPEN;
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
   // The position covers the way from the closed end to the early stop, past_open_ the rest up to the open end
-  open_end = this->open_end_();
-  if (this->open_end_margin_ != 0 && this->current_operation == COVER_OPERATION_OPENING) {
+  open_end = this->open_end_;
+  if (this->open_end_ != COVER_OPEN && this->current_operation == COVER_OPERATION_OPENING) {
     const float left = std::max(this->time_to_end_(this->position + this->past_open_) - elapsed, 0.0f);
     way = (COVER_OPEN - this->part_below_end_(left)) * open_end - this->position;
   } else {
