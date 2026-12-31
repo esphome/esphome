@@ -645,9 +645,10 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     }
     if (this->exchange_.device == &device)  // It did not fail, but was interrupted
       this->release_exchange_(!is_answer_task(this->exchange_.task));
+    // It is paired directly, and gets what is pending once it knows the counter
     device.drop_waiting_();
-    device.way_.set_router(nullptr);  // It is paired directly, and gets what is pending once it knows the counter
-    device.failures_ = 0;             // What was requested meanwhile can be sent now
+    device.way_.set_router(nullptr);
+    device.failures_ = 0;  // What was requested meanwhile can be sent now
     device.verified_ = false;
   }
   // It may have changed in the meantime. But the hub may hear a device behind a router that does not hear the hub. Then
