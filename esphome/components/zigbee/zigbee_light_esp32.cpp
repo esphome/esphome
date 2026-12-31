@@ -56,11 +56,17 @@ void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_mes
       message->out.color.color_temperature = xy_to_ct(x, y, ct_min, ct_max);
       message->out.result = EZB_ZCL_STATUS_SUCCESS;
     }
-    // workaround for https://github.com/espressif/esp-zigbee-sdk/issues/966
-    // remove once fixed
-    ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
-    cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
-    ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);
+    // workaround for https://github.com/espressif/esp-zigbee-sdk/issues/966, remove once fixed
+    // The Stop is handled after the new command has started and stops it too, so send it only while the old X/Y
+    // fade still runs: the mode change comes before the new command, so the remaining time is still the old fade's
+    uint16_t remaining_time;
+    if (this->read_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID,
+                         remaining_time) &&
+        remaining_time > 0) {
+      ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
+      cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
+      ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);
+    }
   }
 }
 #endif
