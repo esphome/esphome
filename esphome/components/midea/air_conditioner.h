@@ -237,6 +237,7 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   uint8_t polled_groups_{0};
   uint8_t short_groups_{0};              // groups whose short reply was already logged
   bool short_properties_logged_{false};  // a properties reply with fewer bytes than its entries need was logged
+  bool short_status_logged_{false};      // a status reply too short for the status fields was logged
   bool bad_energy_logged_{false};        // energy bytes that are not BCD were logged
   // Index of the next group or properties query; these alternate with the status query
   uint8_t next_query_{0};
@@ -246,28 +247,16 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
 };
 
 class AirConditioner final : public ApplianceBase<Appliance>, public climate::Climate {
-  SUB_SENSOR(outdoor_temperature)
-  SUB_SENSOR(humidity_setpoint)
-  SUB_SENSOR(power_usage)
-  // Sensor platform
-  SUB_SENSOR(error_code)
-  SUB_SENSOR(compressor_frequency)
-  SUB_SENSOR(compressor_target_frequency)
-  SUB_SENSOR(compressor_current)
-  SUB_SENSOR(compressor_voltage)
-  SUB_SENSOR(indoor_coil_temperature)
-  SUB_SENSOR(outdoor_coil_temperature)
-  SUB_SENSOR(discharge_temperature)
-  SUB_SENSOR(indoor_fan_speed)
-  SUB_SENSOR(indoor_fan_target_speed)
-  SUB_SENSOR(total_energy)
-  SUB_SENSOR(current_energy)
-  SUB_SENSOR(real_time_power)
-  SUB_SENSOR(indoor_humidity)
-  SUB_SENSOR(outdoor_fan_speed)
-  SUB_SENSOR(outdoor_unit_power)
-  SUB_SENSOR(horizontal_louver_angle)
-  SUB_SENSOR(vertical_louver_angle)
+  SUB_SENSORS((outdoor_temperature, "Outdoor Temperature"), (humidity_setpoint, "Humidity Setpoint"),
+              (power_usage, "Power Usage"), (error_code, "Error Code"), (compressor_frequency, "Compressor Frequency"),
+              (compressor_target_frequency, "Compressor Target Frequency"), (compressor_current, "Compressor Current"),
+              (compressor_voltage, "Compressor Voltage"), (indoor_coil_temperature, "Indoor Coil Temperature"),
+              (outdoor_coil_temperature, "Outdoor Coil Temperature"), (discharge_temperature, "Discharge Temperature"),
+              (indoor_fan_speed, "Indoor Fan Speed"), (indoor_fan_target_speed, "Indoor Fan Target Speed"),
+              (total_energy, "Total Energy"), (current_energy, "Current Energy"), (real_time_power, "Real Time Power"),
+              (indoor_humidity, "Indoor Humidity"), (outdoor_fan_speed, "Outdoor Fan Speed"),
+              (outdoor_unit_power, "Outdoor Unit Power"), (horizontal_louver_angle, "Horizontal Louver Angle"),
+              (vertical_louver_angle, "Vertical Louver Angle"))
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(defrost)
   SUB_BINARY_SENSOR(water_pump)
@@ -343,6 +332,12 @@ class AirConditioner final : public ApplianceBase<Appliance>, public climate::Cl
   ClimatePresetMask supported_presets_{};
   void request_appliance_data_();
   void publish_appliance_state_();
+#ifdef USE_SWITCH
+  template<typename F> void for_each_property_switch_(F &&f);
+#endif
+#ifdef USE_SELECT
+  template<typename F> void for_each_property_select_(F &&f);
+#endif
   bool frost_protection_set_{false};
   uint8_t rate_select_levels_{5};
   // Last reported value without a select option, per MideaSelect, so it is logged once

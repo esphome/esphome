@@ -84,9 +84,8 @@ void ImprovSerialComponent::loop() {
       wifi->save_wifi_sta(this->connecting_sta_->get_ssid(), this->connecting_sta_->get_password());
       this->connecting_sta_.reset();
       this->cancel_timeout(WIFI_CONNECT_TIMEOUT_ID);
-      this->set_state_(improv::STATE_PROVISIONED);
-
-      this->send_settings_response_(improv::WIFI_SETTINGS);
+      if (this->set_state_(improv::STATE_PROVISIONED))
+        this->send_settings_response_(improv::WIFI_SETTINGS);
     }
   }
   // Checked after success, so a connection made in the same pass wins
@@ -94,6 +93,10 @@ void ImprovSerialComponent::loop() {
       wifi->get_connect_attempts() > WIFI_CONNECT_ATTEMPT_LIMIT) {
     this->cancel_timeout(WIFI_CONNECT_TIMEOUT_ID);
     this->on_wifi_connect_failed_();
+  }
+  if (wifi != nullptr && wifi->is_network_list_ready()) {
+    this->send_wifi_networks_();
+    wifi->end_network_list_scan();
   }
 #endif
 }
@@ -197,6 +200,38 @@ void ImprovSerialComponent::send_version_info_() {
   this->send_response_(builder.finish(false));
 }
 
+void ImprovSerialComponent::send_wifi_networks_() {
+  // Declared out here because the terminating empty response is sent with or without Wi-Fi
+  std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
+#ifdef USE_WIFI
+  const auto &results = wifi::global_wifi_component->get_scan_result();
+  for (const auto &scan : results) {
+    bool with_auth = false;
+    if (!wifi::should_show_scan_entry(results, scan, with_auth))
+      continue;
+    // Send each ssid separately to avoid overflowing the buffer
+    char rssi_buf[5];  // int8_t: -128 to 127, max 4 chars + null
+    char *rssi_end = int8_to_str(rssi_buf, scan.get_rssi());
+    *rssi_end = '\0';
+    improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
+    // SSID(32) + RSSI(4) + YESNO(3) entries always fit the payload
+    const auto &ssid = scan.get_ssid();
+    builder.add_string(ssid.c_str(), ssid.size());
+    builder.add_string(rssi_buf, rssi_end - rssi_buf);
+    // YESNO points to flash on ESP8266
+    char auth[4];
+    ESPHOME_strncpy_P(auth, YESNO(with_auth), sizeof(auth));
+    builder.add_string(auth, strlen(auth));
+    // The request was valid, but don't send more entries or mark a partial list complete.
+    if (!this->send_response_(builder.finish(false)))
+      return;
+  }
+#endif  // USE_WIFI
+  // Send empty response to signify the end of the list.
+  improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
+  this->send_response_(builder.finish(false));
+}
+
 bool ImprovSerialComponent::parse_improv_serial_byte_(uint8_t byte) {
   const size_t at = this->rx_len_;
   ESP_LOGV(TAG, "Byte: 0x%02X", byte);
@@ -281,8 +316,7 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
         this->send_state_byte_(improv::TYPE_CURRENT_STATE, improv::STATE_STOPPED);
         return true;
       }
-      this->set_state_(this->state_);
-      if (this->state_ == improv::STATE_PROVISIONED) {
+      if (this->send_state_() && this->state_ == improv::STATE_PROVISIONED) {
         this->send_settings_response_(improv::GET_CURRENT_STATE);
       }
 #else
@@ -295,33 +329,12 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
       return true;
     }
     case improv::GET_WIFI_NETWORKS: {
-      // Declared out here because the terminating empty response is sent with or without Wi-Fi
-      std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
 #ifdef USE_WIFI
-      const auto &results = wifi->get_scan_result();
-      for (const auto &scan : results) {
-        bool with_auth = false;
-        if (!wifi::should_show_scan_entry(results, scan, with_auth))
-          continue;
-        // Send each ssid separately to avoid overflowing the buffer
-        char rssi_buf[5];  // int8_t: -128 to 127, max 4 chars + null
-        char *rssi_end = int8_to_str(rssi_buf, scan.get_rssi());
-        *rssi_end = '\0';
-        improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
-        // SSID(32) + RSSI(4) + YESNO(3) entries always fit the payload
-        const auto &ssid = scan.get_ssid();
-        builder.add_string(ssid.c_str(), ssid.size());
-        builder.add_string(rssi_buf, rssi_end - rssi_buf);
-        // YESNO points to flash on ESP8266
-        char auth[4];
-        ESPHOME_strncpy_P(auth, YESNO(with_auth), sizeof(auth));
-        builder.add_string(auth, strlen(auth));
-        this->send_response_(builder.finish(false));
-      }
-#endif  // USE_WIFI
-      // Send empty response to signify the end of the list.
-      improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
-      this->send_response_(builder.finish(false));
+      // While connected, scan first; loop() then sends the list
+      if (wifi->start_network_list_scan())
+        return true;
+#endif
+      this->send_wifi_networks_();
       return true;
     }
     case improv::GET_NETWORK_STATE: {
@@ -367,42 +380,41 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
   }
 }
 
-void ImprovSerialComponent::set_state_(improv::State state) {
+bool ImprovSerialComponent::set_state_(improv::State state) {
   this->state_ = state;
-  this->send_state_byte_(improv::TYPE_CURRENT_STATE, state);
+  return this->send_state_();
 }
 
-void ImprovSerialComponent::send_state_byte_(improv::ImprovSerialType type, uint8_t value) {
+bool ImprovSerialComponent::send_state_byte_(improv::ImprovSerialType type, uint8_t value) {
   uint8_t frame[FRAME_HEADER_SIZE + 3];
   const uint8_t checksum = write_header(frame, type, 1) + value;
   frame[FRAME_HEADER_SIZE] = value;
   frame[FRAME_HEADER_SIZE + 1] = checksum;
   frame[FRAME_HEADER_SIZE + 2] = '\n';
-  this->write_(frame, sizeof(frame));
+  return this->write_(frame);
 }
 
-void ImprovSerialComponent::send_response_(std::span<const uint8_t> response) {
+bool ImprovSerialComponent::send_response_(std::span<const uint8_t> response) {
   // The serial frame length field is a single byte
   if (response.size() > MAX_SERIAL_RESPONSE) {
     ESP_LOGE(TAG, "Response too long");
     // Fail fast instead of leaving the client to wait out its timeout
     this->send_state_byte_(improv::TYPE_ERROR_STATE, improv::ERROR_UNKNOWN);
-    return;
+    return false;
   }
   uint8_t header[FRAME_HEADER_SIZE];
   const uint8_t footer[2] = {
       sum_bytes(response.data(), response.size(), write_header(header, improv::TYPE_RPC_RESPONSE, response.size())),
       '\n'};
-  this->write_(header, sizeof(header));
-  this->write_(response.data(), response.size());
-  this->write_(footer, sizeof(footer));
+  return this->write_(header) && this->write_(response) && this->write_(footer);
 }
 
 #ifdef USE_WIFI
 void ImprovSerialComponent::on_wifi_connect_failed_() {
   this->connecting_sta_.reset();
-  this->send_state_byte_(improv::TYPE_ERROR_STATE, improv::ERROR_UNABLE_TO_CONNECT);
-  this->set_state_(improv::STATE_AUTHORIZED);
+  this->state_ = improv::STATE_AUTHORIZED;
+  if (this->send_state_byte_(improv::TYPE_ERROR_STATE, improv::ERROR_UNABLE_TO_CONNECT))
+    this->send_state_();
   ESP_LOGW(TAG, "Unable to connect to Wi-Fi network");
   wifi::global_wifi_component->clear_sta();
 }

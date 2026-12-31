@@ -166,6 +166,42 @@ static MideaProperty switch_property(MideaSwitch setting) {
   return MideaProperty::MIDEA_PROPERTY_COUNT;
 }
 
+// The entities backed by a property. Polling and publishing both go through these, so neither can miss one
+#ifdef USE_SWITCH
+template<typename F> void AirConditioner::for_each_property_switch_(F &&f) {
+  const std::pair<switch_::Switch *, MideaSwitch> switches[] = {
+      {this->jet_cool_switch_, MideaSwitch::MIDEA_SWITCH_JET_COOL},
+      {this->breeze_away_switch_, MideaSwitch::MIDEA_SWITCH_BREEZE_AWAY},
+      {this->breezeless_switch_, MideaSwitch::MIDEA_SWITCH_BREEZELESS},
+      {this->out_silent_switch_, MideaSwitch::MIDEA_SWITCH_OUT_SILENT},
+      {this->ieco_switch_, MideaSwitch::MIDEA_SWITCH_IECO},
+      {this->sound_switch_, MideaSwitch::MIDEA_SWITCH_SOUND},
+  };
+  for (const auto &[sw, setting] : switches) {
+    if (sw != nullptr)
+      f(sw, setting);
+  }
+}
+#endif
+
+#ifdef USE_SELECT
+template<typename F> void AirConditioner::for_each_property_select_(F &&f) {
+  const std::pair<select::Select *, MideaSelect> selects[] = {
+      {this->vertical_swing_angle_select_, MideaSelect::MIDEA_SELECT_VERTICAL_SWING_ANGLE},
+      {this->horizontal_swing_angle_select_, MideaSelect::MIDEA_SELECT_HORIZONTAL_SWING_ANGLE},
+      {this->cascade_select_, MideaSelect::MIDEA_SELECT_CASCADE},
+      {this->fresh_air_select_, MideaSelect::MIDEA_SELECT_FRESH_AIR},
+      {this->rate_select_select_, MideaSelect::MIDEA_SELECT_RATE_SELECT},
+      {this->breeze_mode_select_, MideaSelect::MIDEA_SELECT_BREEZE_MODE},
+      {this->breeze_away_direction_select_, MideaSelect::MIDEA_SELECT_BREEZE_AWAY_DIRECTION},
+  };
+  for (const auto &[sel, setting] : selects) {
+    if (sel != nullptr)
+      f(sel, setting);
+  }
+}
+#endif
+
 void AirConditioner::setup() {
   this->request_appliance_data_();
   ApplianceBase::setup();
@@ -199,39 +235,22 @@ void AirConditioner::request_appliance_data_() {
   if (this->horizontal_louver_angle_sensor_ != nullptr || this->vertical_louver_angle_sensor_ != nullptr)
     b.request_group(MideaGroup::MIDEA_GROUP_11);
 #ifdef USE_SWITCH
-  const std::pair<switch_::Switch *, MideaSwitch> switches[] = {
-      {this->jet_cool_switch_, MideaSwitch::MIDEA_SWITCH_JET_COOL},
-      {this->breeze_away_switch_, MideaSwitch::MIDEA_SWITCH_BREEZE_AWAY},
-      {this->breezeless_switch_, MideaSwitch::MIDEA_SWITCH_BREEZELESS},
-      {this->out_silent_switch_, MideaSwitch::MIDEA_SWITCH_OUT_SILENT},
-      {this->ieco_switch_, MideaSwitch::MIDEA_SWITCH_IECO},
-      {this->sound_switch_, MideaSwitch::MIDEA_SWITCH_SOUND},
-  };
-  for (const auto &[sw, setting] : switches) {
-    if (sw != nullptr)
-      b.request_property(switch_property(setting));
-  }
+  this->for_each_property_switch_(
+      [&b](switch_::Switch *, MideaSwitch setting) { b.request_property(switch_property(setting)); });
 #endif
 #ifdef USE_SELECT
-  const std::pair<select::Select *, MideaSelect> selects[] = {
-      {this->vertical_swing_angle_select_, MideaSelect::MIDEA_SELECT_VERTICAL_SWING_ANGLE},
-      {this->horizontal_swing_angle_select_, MideaSelect::MIDEA_SELECT_HORIZONTAL_SWING_ANGLE},
-      {this->cascade_select_, MideaSelect::MIDEA_SELECT_CASCADE},
-      {this->fresh_air_select_, MideaSelect::MIDEA_SELECT_FRESH_AIR},
-      {this->rate_select_select_, MideaSelect::MIDEA_SELECT_RATE_SELECT},
-      {this->breeze_mode_select_, MideaSelect::MIDEA_SELECT_BREEZE_MODE},
-      {this->breeze_away_direction_select_, MideaSelect::MIDEA_SELECT_BREEZE_AWAY_DIRECTION},
-  };
-  for (const auto &[sel, setting] : selects) {
-    if (sel != nullptr)
-      b.request_property(select_property(setting));
-  }
+  this->for_each_property_select_(
+      [&b](select::Select *, MideaSelect setting) { b.request_property(select_property(setting)); });
 #endif
 }
 
+// NAN is a value the appliance does not report: publish it only once, when it replaces a known reading
 static void publish_known(Sensor *sensor, float value) {
-  if (std::isfinite(value))
+  if (std::isfinite(value)) {
     set_sensor(sensor, value);
+  } else if (sensor != nullptr && !std::isnan(sensor->get_raw_state())) {
+    sensor->publish_state(NAN);
+  }
 }
 
 // The entity state is the output of the filters or the inversion, so it is not compared with the raw value here:
@@ -325,36 +344,19 @@ void AirConditioner::publish_appliance_state_() {
     publish_switch(this->purifier_switch_, e.purifier);
     publish_switch(this->fahrenheit_switch_, e.fahrenheit);
   }
-  const std::pair<switch_::Switch *, MideaSwitch> switches[] = {
-      {this->jet_cool_switch_, MideaSwitch::MIDEA_SWITCH_JET_COOL},
-      {this->breeze_away_switch_, MideaSwitch::MIDEA_SWITCH_BREEZE_AWAY},
-      {this->breezeless_switch_, MideaSwitch::MIDEA_SWITCH_BREEZELESS},
-      {this->out_silent_switch_, MideaSwitch::MIDEA_SWITCH_OUT_SILENT},
-      {this->ieco_switch_, MideaSwitch::MIDEA_SWITCH_IECO},
-      {this->sound_switch_, MideaSwitch::MIDEA_SWITCH_SOUND},
-  };
-  for (const auto &[sw, setting] : switches) {
+  this->for_each_property_switch_([&b](switch_::Switch *sw, MideaSwitch setting) {
     const MideaProperty prop = switch_property(setting);
     if (b.has_property(prop))
       publish_switch(sw, b.get_property(prop) != 0);
-  }
+  });
 #endif
 #ifdef USE_SELECT
   if (e.status_valid)
     publish_select(this->aux_heat_mode_select_, static_cast<size_t>(e.aux_heat_mode));
-  const std::pair<select::Select *, MideaSelect> selects[] = {
-      {this->vertical_swing_angle_select_, MideaSelect::MIDEA_SELECT_VERTICAL_SWING_ANGLE},
-      {this->horizontal_swing_angle_select_, MideaSelect::MIDEA_SELECT_HORIZONTAL_SWING_ANGLE},
-      {this->cascade_select_, MideaSelect::MIDEA_SELECT_CASCADE},
-      {this->fresh_air_select_, MideaSelect::MIDEA_SELECT_FRESH_AIR},
-      {this->rate_select_select_, MideaSelect::MIDEA_SELECT_RATE_SELECT},
-      {this->breeze_mode_select_, MideaSelect::MIDEA_SELECT_BREEZE_MODE},
-      {this->breeze_away_direction_select_, MideaSelect::MIDEA_SELECT_BREEZE_AWAY_DIRECTION},
-  };
-  for (const auto &[sel, setting] : selects) {
+  this->for_each_property_select_([this, &b](select::Select *sel, MideaSelect setting) {
     const MideaProperty prop = select_property(setting);
-    if (sel == nullptr || !b.has_property(prop))
-      continue;
+    if (!b.has_property(prop))
+      return;
     const uint8_t value = b.get_property(prop);
     // Angles and fresh air speeds can be set to values between the options, e.g. from the remote
     const bool nearest = setting == MideaSelect::MIDEA_SELECT_VERTICAL_SWING_ANGLE ||
@@ -369,7 +371,7 @@ void AirConditioner::publish_appliance_state_() {
       this->unmapped_values_[static_cast<uint8_t>(setting)] = value;
       ESP_LOGW(Constants::TAG, "%s: reported value %u has no option", LOG_STR_ARG(sel->get_log_name()), value);
     }
-  }
+  });
 #endif
 #ifdef USE_NUMBER
   if (e.status_valid) {
@@ -491,6 +493,7 @@ void AirConditioner::dump_config() {
              "appliance options.");
   }
   this->dump_traits_(Constants::TAG);
+  this->dump_sub_sensors_(Constants::TAG);
 }
 
 /* ACTIONS */
@@ -752,8 +755,13 @@ bool Appliance::read_status_fields_(const FrameData &data) {
   const uint8_t *d = data.data();
   const uint8_t size = data.size();
   // The data ends with the message counter and CRC, so a field at d[i] needs i + 3 bytes
-  if (size < 19)
+  if (size < 19) {
+    if (!this->short_status_logged_) {
+      this->short_status_logged_ = true;
+      ESP_LOGW(Constants::TAG, "Status reply has %u bytes, expected 19; the status entities stay unknown", size);
+    }
     return false;
+  }
   bool changed = false;
   update(this->state_.status_valid, true, changed);
   update(this->state_.fan_speed, static_cast<uint8_t>(d[3] & 0x7F), changed);
@@ -916,19 +924,31 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
     // the current value
     if (idx < 0 || len == 0 || ((result & 0x10) && !is_ack))
       continue;
+    const auto prop = static_cast<MideaProperty>(idx);
+    const uint16_t bit = 1U << idx;
+    // These hold the setting in value[1]; cascade and fresh air do not need it while their on flag is clear
+    if (len < 2 && (prop == MideaProperty::MIDEA_PROPERTY_IECO ||
+                    (value[0] && (prop == MideaProperty::MIDEA_PROPERTY_CASCADE ||
+                                  prop == MideaProperty::MIDEA_PROPERTY_FRESH_AIR)))) {
+      if (!(this->failed_properties_ & bit)) {
+        this->failed_properties_ |= bit;
+        ESP_LOGW(Constants::TAG, "Property 0x%04X value has 1 byte, expected 2; it stays unchanged", id);
+      }
+      continue;
+    }
     uint8_t decoded;
-    switch (static_cast<MideaProperty>(idx)) {
+    switch (prop) {
       case MideaProperty::MIDEA_PROPERTY_BREEZE_AWAY:
         decoded = value[0] == 2;
         break;
       case MideaProperty::MIDEA_PROPERTY_CASCADE:
       case MideaProperty::MIDEA_PROPERTY_FRESH_AIR:
         // value[0] is the on flag, value[1] the setting
-        decoded = (len >= 2 && value[0]) ? value[1] : 0;
+        decoded = value[0] ? value[1] : 0;
         break;
       case MideaProperty::MIDEA_PROPERTY_IECO:
         // value[0] is the iECO number, value[1] the switch
-        decoded = len >= 2 && value[1] != 0;
+        decoded = value[1] != 0;
         break;
       case MideaProperty::MIDEA_PROPERTY_OUT_SILENT:
         decoded = value[0] == 3;
@@ -943,7 +963,6 @@ ResponseStatus Appliance::read_properties_(const FrameData &data) {
         decoded = value[0];
         break;
     }
-    const uint16_t bit = 1U << idx;
     if (!(this->known_properties_ & bit) || this->property_values_[idx] != decoded) {
       this->known_properties_ |= bit;
       this->property_values_[idx] = decoded;
@@ -969,6 +988,11 @@ template<typename T> static void merge(dudanov::Optional<T> &dst, const dudanov:
 }
 
 void Appliance::request_control(const dudanov::midea::ac::Control &control) {
+  if (control.fanMode.hasValue()) {
+    // Both write byte 3; an older fan speed not sent yet would undo the newer fan mode
+    this->pending_status_.fields &= ~PendingStatus::FAN_SPEED;
+    this->dirty_status_fields_ &= ~PendingStatus::FAN_SPEED;
+  }
   if (!this->control_in_flight_) {
     this->send_climate_control_(control);
     return;
@@ -1028,7 +1052,7 @@ bool Appliance::status_ready_() const {
   if (this->state_.status_valid)
     return true;
   // m_status is only a template until the first status report; sending it would change other settings
-  ESP_LOGW(Constants::TAG, "No status received from the appliance yet, control ignored");
+  ESP_LOGW(Constants::TAG, "No usable status received from the appliance yet, control ignored");
   return false;
 }
 

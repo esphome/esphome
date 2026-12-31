@@ -29,8 +29,12 @@ class Scheduler {
   // We use friend instead of a public API because skip_cancel is dangerous - it can cause delays
   // to accumulate and overload the scheduler if misused.
   template<typename... Ts> friend class DelayAction;
+  friend uintptr_t SchedulerCallback::item_key(const SchedulerCallback *self);  // reads the item holding a callback
 
  public:
+  /// Random delay in [0, min(interval / 2, 5 s)) before an interval's first run.
+  static uint32_t __attribute__((noinline)) calculate_interval_offset(uint32_t interval);
+
   /** Set a timeout with a const char* name.
    *
    * IMPORTANT: The provided name pointer must remain valid for the lifetime of the scheduler item.
@@ -145,6 +149,8 @@ class Scheduler {
 
  protected:
   struct SchedulerItem {
+    // First, so a callback's address is its item's (see SchedulerCallback::item_key)
+    SchedulerCallback callback;  // owns a boxed callable's heap copy until release_()
     // Ordered by size to minimize padding. Mutually exclusive by state; read the component via
     // get_component() so SELF_POINTER items read as component-less.
     union {
@@ -166,7 +172,6 @@ class Scheduler {
     // even when devices run for months. Split into two fields for better memory
     // alignment on 32-bit systems.
     uint32_t next_execution_low_;   // Lower 32 bits of execution time (millis value)
-    SchedulerCallback callback;     // owns a boxed callable's heap copy until release_()
     uint16_t next_execution_high_;  // Upper 16 bits (millis_major counter)
 
 #ifdef ESPHOME_THREAD_MULTI_ATOMICS
@@ -369,10 +374,6 @@ class Scheduler {
 
   // Helper to perform full cleanup when too many items are cancelled
   void full_cleanup_removed_items_();
-
-  // Helper to calculate random offset for interval timers - extracted to reduce code size of set_timer_common_
-  // IMPORTANT: Must not be inlined - called only for intervals, keeping it out of the hot path saves flash.
-  uint32_t __attribute__((noinline)) calculate_interval_offset_(uint32_t delay);
 
   // Logs recycles after the lock is released (defined in scheduler.cpp)
   struct RecycleLog;
@@ -590,5 +591,12 @@ class Scheduler {
   bool debug_verify_no_leak_() const;
 #endif
 };
+
+inline uintptr_t SchedulerCallback::item_key(const SchedulerCallback *self) {
+  using Item = Scheduler::SchedulerItem;
+  // A callback only runs from inside its item, as the item's first member, so they share an address
+  static_assert(std::is_standard_layout_v<Item> && offsetof(Item, callback) == 0);
+  return reinterpret_cast<const Item *>(self)->name_key_;
+}
 
 }  // namespace esphome

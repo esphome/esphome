@@ -66,7 +66,7 @@ class TestColorPickerValidation:
         one of the two still compiles but gives lambdas the LVGL struct, whose
         members are named differently.
         """
-        (arg_type,) = color_picker_spec.w_type.get_arg_type()
+        ((arg_type, _),) = color_picker_spec.w_type.args
 
         assert str(arg_type) == "Color"
 
@@ -278,8 +278,8 @@ class TestColorPickerCodeGeneration:
         assert "picker_black->set_color(lv_color_make(0, 0, 0))" in main_cpp
 
     def test_trigger_uses_color_type(self, main_cpp: str) -> None:
-        """The on_value trigger is declared with the Color the widget reports."""
-        assert "Trigger<Color, lv_event_t *>" in main_cpp
+        """The on_value automation receives the Color the widget reports."""
+        assert "[](Color x, lv_event_t * event) -> void {" in main_cpp
 
     def test_trigger_reads_the_current_color(self, main_cpp: str) -> None:
         assert "picker_colour_id->get_color()" in main_cpp

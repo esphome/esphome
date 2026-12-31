@@ -23,7 +23,7 @@ class HT16K33CharDisplay final : public PollingComponent, public i2c::I2CDevice 
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::PROCESSOR; }
 
-  void set_writer(ht16k33_char_writer_t &&writer) { this->writer_ = std::move(writer); }
+  void set_writer(ht16k33_char_writer_t &&writer) { this->writer_ = writer; }
   /// 0 (dimmest) to 15, clamped
   void set_intensity(uint8_t intensity);
 #ifdef HT16K33_CHAR_SECONDARY_COUNT

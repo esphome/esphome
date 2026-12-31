@@ -176,3 +176,53 @@ async def test_udp_send_receive(
                 send_sock.close()
 
             await waiter.wait_for("Received UDP:", timeout=5.0)
+
+
+@pytest.mark.asyncio
+async def test_udp_max_packet_size(
+    yaml_config: str,
+    run_compiled: RunCompiledFunction,
+    api_client_connected: APIClientConnectedFactory,
+) -> None:
+    """Each instance receives up to its own max_packet_size and warns once a minute about longer packets."""
+    waiter = LineWaiter()
+    large_port = _get_free_udp_port()
+    default_port = _get_free_udp_port()
+    config = yaml_config.replace("UDP_LARGE_PORT_PLACEHOLDER", str(large_port))
+    config = config.replace("UDP_DEFAULT_PORT_PLACEHOLDER", str(default_port))
+
+    send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def send(port: int, size: int) -> None:
+        send_sock.sendto(bytes(size), ("127.0.0.1", port))
+
+    try:
+        async with (
+            run_compiled(config, line_callback=waiter.callback),
+            api_client_connected() as client,
+        ):
+            await assert_device_name(client, "udp-max-packet-size")
+            await waiter.wait_for("Max Packet Size: 1000")
+
+            send(large_port, 1000)
+            await waiter.wait_for("Large received: 1000 bytes")
+            send(large_port, 1001)
+            await waiter.wait_for("127.0.0.1", "longer than 1000 bytes dropped")
+            # Within the minute the next drop is not logged
+            send(large_port, 1500)
+            send(large_port, 10)
+            await waiter.wait_for("Large received: 10 bytes")
+
+            send(default_port, 508)
+            await waiter.wait_for("Default received: 508 bytes")
+            send(default_port, 509)
+            await waiter.wait_for("longer than 508 bytes dropped")
+
+            log_text = "\n".join(waiter.lines)
+            assert log_text.count("longer than 1000 bytes dropped") == 1, log_text[
+                -2000:
+            ]
+            assert "Large received: 1500" not in log_text
+            assert "Default received: 509" not in log_text
+    finally:
+        send_sock.close()

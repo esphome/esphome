@@ -75,9 +75,10 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
     this->rx_len_ = 0;
   }
 
-  void set_state_(improv::State state);
-  void send_state_byte_(improv::ImprovSerialType type, uint8_t value);
-  void send_response_(std::span<const uint8_t> response);
+  bool send_state_() { return this->send_state_byte_(improv::TYPE_CURRENT_STATE, this->state_); }
+  bool set_state_(improv::State state);
+  bool send_state_byte_(improv::ImprovSerialType type, uint8_t value);
+  bool send_response_(std::span<const uint8_t> response);
 #ifdef USE_WIFI
   void on_wifi_connect_failed_();
 #endif
@@ -89,6 +90,7 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
 #endif
   void send_settings_response_(improv::Command command);
   void send_version_info_();
+  void send_wifi_networks_();
 
   ESPHOME_ALWAYS_INLINE bool read_byte_(uint8_t &byte) {
 #ifdef USE_IMPROV_SERIAL_UART
@@ -99,12 +101,14 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
     return false;
 #endif
   }
-  ESPHOME_ALWAYS_INLINE void write_(const uint8_t *data, size_t len) {
+  ESPHOME_ALWAYS_INLINE bool write_(std::span<const uint8_t> data) {
 #ifdef USE_IMPROV_SERIAL_UART
-    this->uart_->write_array(data, len);
+    this->uart_->write_array(data.data(), data.size());
 #elif defined(USE_LOGGER_CONSOLE)
-    logger::global_logger->console_write(data, len);
+    // A short write means the host stopped reading; the caller drops the rest of the frame
+    return logger::global_logger->console_write(data.data(), data.size()) == data.size();
 #endif
+    return true;
   }
 
 #ifdef USE_IMPROV_SERIAL_UART

@@ -42,7 +42,8 @@ static inline void append_field_prefix(DumpBuffer &out, const char *field_name, 
 }
 
 static inline void append_uint(DumpBuffer &out, uint32_t value) {
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu32, value));
+  char buf[UINT32_MAX_STR_SIZE];
+  out.append(buf, uint32_to_str(buf, value));
 }
 
 // RAII helper for message dump formatting
@@ -66,22 +67,29 @@ class MessageDumpHelper {
 #pragma GCC diagnostic ignored "-Wunused-function"
 static void dump_field(DumpBuffer &out, const char *field_name, int32_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRId32 "\n", value));
+  if (value < 0)
+    out.append("-");
+  append_uint(out, value < 0 ? 0u - static_cast<uint32_t>(value) : static_cast<uint32_t>(value));
+  out.append("\n");
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, uint32_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu32 "\n", value));
+  append_uint(out, value);
+  out.append("\n");
 }
 
+// The printf-based helpers skip formatting once the buffer is full
 static void dump_field(DumpBuffer &out, const char *field_name, float value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%g\n", value));
+  if (!out.full())
+    out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%g\n", value));
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, uint64_t value, int indent = 2) {
   append_field_prefix(out, field_name, indent);
-  out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu64 "\n", value));
+  if (!out.full())
+    out.set_pos(buf_append_printf(out.data(), DumpBuffer::CAPACITY, out.pos(), "%" PRIu64 "\n", value));
 }
 
 static void dump_field(DumpBuffer &out, const char *field_name, bool value, int indent = 2) {
@@ -118,13 +126,15 @@ template<typename T> static void dump_field(DumpBuffer &out, const char *field_n
 // Bytes shown by a bytes field dump: 160 bytes is 480 chars with separators, to fit a typical log buffer
 static constexpr size_t DUMP_BYTES_MAX = 160;
 
-// Helper for bytes fields - uses stack buffer to avoid heap allocation
+// Helper for bytes fields: writes the hex straight into the free space, so bytes that do not fit are skipped
 // field_name is a PROGMEM pointer (flash on ESP8266, regular pointer on other platforms)
 static void dump_bytes_field(DumpBuffer &out, const char *field_name, const uint8_t *data, size_t len, int indent = 2) {
-  char hex_buf[format_hex_pretty_size(DUMP_BYTES_MAX)];
   append_field_prefix(out, field_name, indent);
-  format_hex_pretty_to(hex_buf, data, len);
-  out.append(hex_buf).append("\n");
+  const size_t pos = out.pos();
+  char *hex = out.data() + pos;
+  format_hex_pretty_to(hex, DumpBuffer::CAPACITY - pos, data, std::min(len, DUMP_BYTES_MAX));
+  out.set_pos(pos + strlen(hex));
+  out.append("\n");
 }
 
 // Helper for bytes fields in flash: copies the shown bytes out with progmem_memcpy first
@@ -978,6 +988,9 @@ const char *HelloRequest::dump_to(DumpBuffer &out) const {
 #ifdef USE_API_OUTGOING_CONNECTION
   dump_field(out, ESPHOME_PSTR("outgoing_connection_target"), this->outgoing_connection_target);
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+  dump_field(out, ESPHOME_PSTR("client_features"), this->client_features);
+#endif
   return out.c_str();
 }
 const char *HelloResponse::dump_to(DumpBuffer &out) const {
@@ -1073,6 +1086,8 @@ const char *DeviceInfoResponse::dump_to(DumpBuffer &out) const {
 #endif
 #ifdef USE_DEVICES
   for (const auto &it : this->devices) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("devices")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -1080,6 +1095,8 @@ const char *DeviceInfoResponse::dump_to(DumpBuffer &out) const {
 #endif
 #ifdef USE_AREAS
   for (const auto &it : this->areas) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("areas")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -1098,6 +1115,8 @@ const char *DeviceInfoResponse::dump_to(DumpBuffer &out) const {
 #endif
 #ifdef USE_SERIAL_PROXY
   for (const auto &it : this->serial_proxies) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("serial_proxies")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -1182,6 +1201,8 @@ const char *DeviceCapabilitiesResponse::dump_to(DumpBuffer &out) const {
 #endif
 #ifdef USE_SERIAL_PROXY
   for (const auto &it : this->serial_proxies) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("serial_proxies")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -1233,6 +1254,8 @@ const char *CrashReportCore::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("CrashReportCore"));
   dump_field(out, ESPHOME_PSTR("core"), this->core);
   for (uint16_t i = 0; i < this->backtrace_len; i++) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("backtrace"), this->backtrace[i], 4);
   }
   return out.c_str();
@@ -1247,6 +1270,8 @@ const char *CrashReportResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("build_time"), this->build_time);
   dump_field(out, ESPHOME_PSTR("crashed_core"), this->crashed_core);
   for (uint16_t i = 0; i < this->cores_len; i++) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("cores")).append(": ");
     this->cores[i].dump_to(out);
     out.append("\n");
@@ -1346,6 +1371,8 @@ const char *ListEntitiesFanResponse::dump_to(DumpBuffer &out) const {
 #endif
   dump_field(out, ESPHOME_PSTR("entity_category"), static_cast<enums::EntityCategory>(this->entity_category));
   for (const auto &it : *this->supported_preset_modes) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_preset_modes"), it, 4);
   }
 #ifdef USE_DEVICES
@@ -1391,11 +1418,15 @@ const char *ListEntitiesLightResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("key"), this->key);
   dump_progmem_string_field(out, ESPHOME_PSTR("name"), this->name);
   for (const auto &it : *this->supported_color_modes) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_color_modes"), static_cast<enums::ColorMode>(it), 4);
   }
   dump_field(out, ESPHOME_PSTR("min_mireds"), this->min_mireds);
   dump_field(out, ESPHOME_PSTR("max_mireds"), this->max_mireds);
   for (const auto &it : *this->effects) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("effects"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("disabled_by_default"), this->disabled_by_default);
@@ -1593,16 +1624,22 @@ const char *HomeassistantActionRequest::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("HomeassistantActionRequest"));
   dump_progmem_string_field(out, ESPHOME_PSTR("service"), this->service);
   for (const auto &it : this->data) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("data")).append(": ");
     it.dump_to(out);
     out.append("\n");
   }
   for (const auto &it : this->data_template) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("data_template")).append(": ");
     it.dump_to(out);
     out.append("\n");
   }
   for (const auto &it : this->variables) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("variables")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -1707,6 +1744,8 @@ const char *ListEntitiesServicesResponse::dump_to(DumpBuffer &out) const {
   dump_progmem_string_field(out, ESPHOME_PSTR("name"), this->name);
   dump_field(out, ESPHOME_PSTR("key"), this->key);
   for (const auto &it : this->args) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("args")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -1725,15 +1764,23 @@ const char *ExecuteServiceArgument::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("string_"), this->string_);
   dump_field(out, ESPHOME_PSTR("int_"), this->int_);
   for (const auto it : this->bool_array) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("bool_array"), static_cast<bool>(it), 4);
   }
   for (const auto &it : this->int_array) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("int_array"), it, 4);
   }
   for (const auto &it : this->float_array) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("float_array"), it, 4);
   }
   for (const auto &it : this->string_array) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("string_array"), it, 4);
   }
   return out.c_str();
@@ -1742,6 +1789,8 @@ const char *ExecuteServiceRequest::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("ExecuteServiceRequest"));
   dump_field(out, ESPHOME_PSTR("key"), this->key);
   for (const auto &it : this->args) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("args")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -1807,6 +1856,8 @@ const char *ListEntitiesClimateResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("supports_current_temperature"), this->supports_current_temperature);
   dump_field(out, ESPHOME_PSTR("supports_two_point_target_temperature"), this->supports_two_point_target_temperature);
   for (const auto &it : *this->supported_modes) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_modes"), static_cast<enums::ClimateMode>(it), 4);
   }
   dump_field(out, ESPHOME_PSTR("visual_min_temperature"), this->visual_min_temperature);
@@ -1814,18 +1865,28 @@ const char *ListEntitiesClimateResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("visual_target_temperature_step"), this->visual_target_temperature_step);
   dump_field(out, ESPHOME_PSTR("supports_action"), this->supports_action);
   for (const auto &it : *this->supported_fan_modes) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_fan_modes"), static_cast<enums::ClimateFanMode>(it), 4);
   }
   for (const auto &it : *this->supported_swing_modes) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_swing_modes"), static_cast<enums::ClimateSwingMode>(it), 4);
   }
   for (const auto &it : *this->supported_custom_fan_modes) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_custom_fan_modes"), it, 4);
   }
   for (const auto &it : *this->supported_presets) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_presets"), static_cast<enums::ClimatePreset>(it), 4);
   }
   for (const auto &it : *this->supported_custom_presets) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_custom_presets"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("disabled_by_default"), this->disabled_by_default);
@@ -1913,6 +1974,8 @@ const char *ListEntitiesWaterHeaterResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("max_temperature"), this->max_temperature);
   dump_field(out, ESPHOME_PSTR("target_temperature_step"), this->target_temperature_step);
   for (const auto &it : *this->supported_modes) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("supported_modes"), static_cast<enums::WaterHeaterMode>(it), 4);
   }
   dump_field(out, ESPHOME_PSTR("supported_features"), this->supported_features);
@@ -1999,6 +2062,8 @@ const char *ListEntitiesSelectResponse::dump_to(DumpBuffer &out) const {
   dump_progmem_string_field(out, ESPHOME_PSTR("icon"), this->icon);
 #endif
   for (const auto &it : *this->options) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("options"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("disabled_by_default"), this->disabled_by_default);
@@ -2038,6 +2103,8 @@ const char *ListEntitiesSirenResponse::dump_to(DumpBuffer &out) const {
 #endif
   dump_field(out, ESPHOME_PSTR("disabled_by_default"), this->disabled_by_default);
   for (const auto &it : *this->tones) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("tones"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("supports_duration"), this->supports_duration);
@@ -2160,6 +2227,8 @@ const char *ListEntitiesMediaPlayerResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("disabled_by_default"), this->disabled_by_default);
   dump_field(out, ESPHOME_PSTR("entity_category"), static_cast<enums::EntityCategory>(this->entity_category));
   for (const auto &it : this->supported_formats) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("supported_formats")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -2215,6 +2284,8 @@ const char *BluetoothLERawAdvertisement::dump_to(DumpBuffer &out) const {
 const char *BluetoothLERawAdvertisementsResponse::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("BluetoothLERawAdvertisementsResponse"));
   for (uint16_t i = 0; i < this->advertisements_len; i++) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("advertisements")).append(": ");
     this->advertisements[i].dump_to(out);
     out.append("\n");
@@ -2247,6 +2318,8 @@ const char *BluetoothGATTGetServicesRequest::dump_to(DumpBuffer &out) const {
 const char *BluetoothGATTDescriptor::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("BluetoothGATTDescriptor"));
   for (const auto &it : this->uuid) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("uuid"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("handle"), this->handle);
@@ -2256,11 +2329,15 @@ const char *BluetoothGATTDescriptor::dump_to(DumpBuffer &out) const {
 const char *BluetoothGATTCharacteristic::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("BluetoothGATTCharacteristic"));
   for (const auto &it : this->uuid) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("uuid"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("handle"), this->handle);
   dump_field(out, ESPHOME_PSTR("properties"), this->properties);
   for (const auto &it : this->descriptors) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("descriptors")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -2271,10 +2348,14 @@ const char *BluetoothGATTCharacteristic::dump_to(DumpBuffer &out) const {
 const char *BluetoothGATTService::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("BluetoothGATTService"));
   for (const auto &it : this->uuid) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("uuid"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("handle"), this->handle);
   for (const auto &it : this->characteristics) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("characteristics")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -2286,6 +2367,8 @@ const char *BluetoothGATTGetServicesResponse::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("BluetoothGATTGetServicesResponse"));
   dump_field(out, ESPHOME_PSTR("address"), this->address);
   for (const auto &it : this->services) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("services")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -2350,6 +2433,8 @@ const char *BluetoothConnectionsFreeResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("free"), this->free);
   dump_field(out, ESPHOME_PSTR("limit"), this->limit);
   for (const auto &it : this->allocated) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("allocated"), it, 4);
   }
   return out.c_str();
@@ -2455,6 +2540,8 @@ const char *VoiceAssistantEventResponse::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("VoiceAssistantEventResponse"));
   dump_field(out, ESPHOME_PSTR("event_type"), static_cast<enums::VoiceAssistantEvent>(this->event_type));
   for (const auto &it : this->data) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("data")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -2495,7 +2582,9 @@ const char *VoiceAssistantWakeWord::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("VoiceAssistantWakeWord"));
   dump_field(out, ESPHOME_PSTR("id"), this->id);
   dump_field(out, ESPHOME_PSTR("wake_word"), this->wake_word);
-  for (const auto &it : this->trained_languages) {
+  for (const auto &it : *this->trained_languages) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("trained_languages"), it, 4);
   }
   return out.c_str();
@@ -2505,6 +2594,8 @@ const char *VoiceAssistantExternalWakeWord::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("id"), this->id);
   dump_field(out, ESPHOME_PSTR("wake_word"), this->wake_word);
   for (const auto &it : this->trained_languages) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("trained_languages"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("model_type"), this->model_type);
@@ -2516,6 +2607,8 @@ const char *VoiceAssistantExternalWakeWord::dump_to(DumpBuffer &out) const {
 const char *VoiceAssistantConfigurationRequest::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("VoiceAssistantConfigurationRequest"));
   for (const auto &it : this->external_wake_words) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("external_wake_words")).append(": ");
     it.dump_to(out);
     out.append("\n");
@@ -2525,11 +2618,15 @@ const char *VoiceAssistantConfigurationRequest::dump_to(DumpBuffer &out) const {
 const char *VoiceAssistantConfigurationResponse::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("VoiceAssistantConfigurationResponse"));
   for (const auto &it : this->available_wake_words) {
+    if (out.full())
+      break;
     out.append(4, ' ').append_p(ESPHOME_PSTR("available_wake_words")).append(": ");
     it.dump_to(out);
     out.append("\n");
   }
   for (const auto &it : *this->active_wake_words) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("active_wake_words"), it, 4);
   }
   dump_field(out, ESPHOME_PSTR("max_active_wake_words"), this->max_active_wake_words);
@@ -2538,6 +2635,8 @@ const char *VoiceAssistantConfigurationResponse::dump_to(DumpBuffer &out) const 
 const char *VoiceAssistantSetConfiguration::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("VoiceAssistantSetConfiguration"));
   for (const auto &it : this->active_wake_words) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("active_wake_words"), it, 4);
   }
   return out.c_str();
@@ -2710,6 +2809,8 @@ const char *ListEntitiesEventResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("entity_category"), static_cast<enums::EntityCategory>(this->entity_category));
   dump_progmem_string_field(out, ESPHOME_PSTR("device_class"), this->device_class);
   for (const auto &it : *this->event_types) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("event_types"), it, 4);
   }
 #ifdef USE_DEVICES
@@ -2846,6 +2947,37 @@ const char *UpdateCommandRequest::dump_to(DumpBuffer &out) const {
   return out.c_str();
 }
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+const char *UpdateCheckRequest::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("UpdateCheckRequest"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_field(out, ESPHOME_PSTR("manifest_url"), this->manifest_url);
+  dump_progmem_string_field(out, ESPHOME_PSTR("chip_family"), this->chip_family);
+  dump_field(out, ESPHOME_PSTR("want_summary"), this->want_summary);
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  dump_field(out, ESPHOME_PSTR("max_version"), this->max_version);
+#endif
+  return out.c_str();
+}
+const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("UpdateCheckResultRequest"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_field(out, ESPHOME_PSTR("latest_version"), this->latest_version);
+  dump_field(out, ESPHOME_PSTR("title"), this->title);
+  dump_field(out, ESPHOME_PSTR("release_url"), this->release_url);
+  dump_field(out, ESPHOME_PSTR("release_summary"), this->release_summary);
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
+  dump_field(out, ESPHOME_PSTR("firmware_path"), this->firmware_path);
+  return out.c_str();
+}
+#endif
 #ifdef USE_ZWAVE_PROXY
 const char *ZWaveProxyFrame::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("ZWaveProxyFrame"));
@@ -2908,6 +3040,8 @@ const char *InfraredRFReceiveEvent::dump_to(DumpBuffer &out) const {
 #endif
   dump_field(out, ESPHOME_PSTR("key"), this->key);
   for (const auto &it : *this->timings) {
+    if (out.full())
+      break;
     dump_field(out, ESPHOME_PSTR("timings"), it, 4);
   }
   return out.c_str();

@@ -24,7 +24,7 @@
 #endif
 
 #ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
-#include <esp_coexist.h>
+#include <private/esp_coexist_internal.h>
 #endif
 
 #if defined(USE_WIFI_AP) && defined(USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW)
@@ -73,8 +73,9 @@ void ESP32BLETracker::on_ota_global_state(ota::OTAState state, float progress, u
   } else if ((state == ota::OTA_ERROR || state == ota::OTA_ABORT) && this->scan_continuous_before_ota_) {
     this->scan_continuous_before_ota_ = false;
     this->scan_continuous_ = true;
-    // Do not restart scanning immediately here; allow loop() to
-    // safely restart scanning once the scanner and all clients are idle.
+    // loop() restarts the scan once the scanner and clients are idle; wake it,
+    // since the OTA's scan stop may have finished passes ago.
+    this->state_version_++;
   }
 }
 #endif
@@ -108,17 +109,18 @@ void ESP32BLETracker::loop() {
         // Robust time comparison that handles rollover correctly
         // This works because unsigned arithmetic wraps around predictably
         if ((App.get_loop_component_start_time() - this->scan_start_time_) > this->scan_timeout_ms_) {
-          // First time we've seen the timeout exceeded - wait one more loop iteration
-          // This ensures all components have had a chance to process pending events
-          // This is because esp32_ble may not have run yet and called
-          // gap_scan_event_handler yet when the loop unblocks
+          // esp32_ble handles a bounded number of events per pass, so a queued
+          // scan completion can take FULL_QUEUE_DRAIN_PASSES passes to reach us
           ESP_LOGW(TAG, "Scan timeout exceeded");
           this->scan_timeout_state_ = ScanTimeoutState::EXCEEDED_WAIT;
+          this->scan_timeout_grace_passes_ = esp32_ble::FULL_QUEUE_DRAIN_PASSES;
         }
         break;
       }
       case ScanTimeoutState::EXCEEDED_WAIT:
-        // We've waited at least one full loop iteration, and scan is still running
+        if (--this->scan_timeout_grace_passes_ != 0)
+          break;
+        // esp32_ble has had enough passes to drain its queue, and scan is still running
         ESP_LOGE(TAG, "Scan never terminated, rebooting");
         App.reboot();
         break;
@@ -142,6 +144,8 @@ void ESP32BLETracker::loop() {
   //   (which changes scanner state via set_scanner_state_()),
   //   counts.active/disconnecting only change on client state changes, and
   //   ap_active_ changes bump state_version_ at the top of loop()
+  // - OTA error/abort restoring scan_continuous_ bumps state_version_
+  // - a held-back scan end (end_window_change_restart_()) bumps it, for a start_scan in on_scan_end
   //
   // All conditions that affect the logic below are tied to state changes that increment
   // state_version_, so the fast path is safe.
@@ -198,7 +202,7 @@ void ESP32BLETracker::loop() {
   // clients do NOT block this branch.
   if (this->scanner_state_ == ScannerState::IDLE && !counts.connecting && !counts.disconnecting && !counts.discovered) {
     if (this->scan_continuous_) {
-      this->start_scan_(false);  // first = false
+      this->start_scan_();
     }
   }
   // Promote discovered clients: reached when a client's state becomes DISCOVERED (via set_state()),
@@ -213,17 +217,14 @@ void ESP32BLETracker::loop() {
   }
 }
 
-void ESP32BLETracker::start_scan() { this->start_scan_(true); }
+void ESP32BLETracker::start_scan() { this->start_scan_(); }
 
 void ESP32BLETracker::stop_scan() {
   // V to match the start log: the mode-switch and OTA callers narrate their
   // reason at D themselves, and the user-facing stop action is deliberate.
   ESP_LOGV(TAG, "Stopping scan.");
   this->scan_continuous_ = false;
-#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  // The window-change restart is abandoned with continuous scanning.
-  this->skip_next_scan_end_ = false;
-#endif
+  this->end_window_change_restart_();  // abandoned with continuous scanning
   this->stop_scan_();
 }
 
@@ -237,9 +238,7 @@ void ESP32BLETracker::ble_before_disabled_event_handler() {
     client->ble_before_disabled_event_handler();
   }
 #endif
-#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  this->skip_next_scan_end_ = false;
-#endif
+  this->end_window_change_restart_();
   // The stop above never completes (stack torn down, events dropped); settle
   // here so start_scan_() sees IDLE once the stack is back.
   if (this->scanner_state_ != ScannerState::IDLE) {
@@ -271,7 +270,7 @@ bool ESP32BLETracker::stop_scan_() {
   return true;
 }
 
-void ESP32BLETracker::start_scan_(bool first) {
+void ESP32BLETracker::start_scan_() {
   if (!this->parent_->is_active()) {
     ESP_LOGW(TAG, "Cannot start scan while ESP32BLE is disabled.");
     return;
@@ -282,8 +281,6 @@ void ESP32BLETracker::start_scan_(bool first) {
   }
   this->set_scanner_state_(ScannerState::STARTING);
   ESP_LOGV(TAG, "Starting scan, set scanner state to STARTING.");
-  if (!first)
-    this->notify_scan_end_();
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
   this->skip_next_scan_end_ = false;
 #endif
@@ -381,12 +378,13 @@ void ESP32BLETracker::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_ga
 void ESP32BLETracker::gap_scan_event_handler(const BLEScanResult &scan_result) {
   // Note: This handler is called from the main loop context via esp32_ble's event queue.
   // We process advertisements immediately instead of buffering them.
-  ESP_LOGVV(TAG, "gap_scan_result - event %d", scan_result.search_evt);
-
   if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_RES_EVT) {
-    // Process the scan result immediately
+    // Not logged: one line per advertisement is more than the UART can carry
     this->process_scan_result_(scan_result);
-  } else if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) {
+    return;
+  }
+  ESP_LOGVV(TAG, "gap_scan_result - event %d", scan_result.search_evt);
+  if (scan_result.search_evt == ESP_GAP_SEARCH_INQ_CMPL_EVT) {
     // Scan finished on its own
     if (this->scanner_state_ != ScannerState::RUNNING) {
       this->log_unexpected_state_("scan complete", ScannerState::RUNNING);
@@ -558,10 +556,25 @@ void ESP32BLETracker::cleanup_scan_state_(bool is_stop_complete) {
   this->set_scanner_state_(ScannerState::IDLE);
 }
 
+#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
+void ESP32BLETracker::end_window_change_restart_() {
+  // Already idle: the stop's scan end was held back for the restart and nothing else will report it.
+  const bool held_back = this->skip_next_scan_end_ && this->scanner_state_ == ScannerState::IDLE;
+  this->skip_next_scan_end_ = false;
+  if (held_back) {
+    // Reported while STOPPING as a normal stop does, so a start_scan in on_scan_end is refused there too
+    this->scanner_state_ = ScannerState::STOPPING;
+    this->notify_scan_end_();
+    this->scanner_state_ = ScannerState::IDLE;
+    this->state_version_++;  // loop() acts on a start_scan the automation asked for
+  }
+}
+#endif
+
 void ESP32BLETracker::notify_scan_end_() {
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  // Window-change restart continues the same scan period; the flag stays set
-  // across the stop and is cleared by the restart in start_scan_.
+  // Window-change restart continues the same scan period; the flag stays set across the stop and is
+  // cleared by the restart in start_scan_, or by end_window_change_restart_() if the restart is given up.
   if (this->skip_next_scan_end_)
     return;
 #endif
@@ -593,12 +606,17 @@ void ESP32BLETracker::handle_scanner_failure_() {
 }
 
 void ESP32BLETracker::try_promote_discovered_clients_() {
-  // Only promote the first discovered client to avoid multiple simultaneous connections
+  // Only promote one discovered client to avoid multiple simultaneous connections. Start after the
+  // last one promoted, so clients that keep asking (proxy retries) cannot hold the others out.
 #ifdef ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT
-  for (auto *client : this->clients_) {
+  const size_t count = this->clients_.size();
+  for (size_t step = 1; step <= count; step++) {
+    const size_t index = (this->last_promoted_ + step) % count;
+    auto *client = this->clients_[index];
     if (client->state() != ClientState::DISCOVERED) {
       continue;
     }
+    this->last_promoted_ = index;
 
     if (this->scanner_state_ == ScannerState::RUNNING) {
       ESP_LOGD(TAG, "Stopping scan to make connection");
@@ -610,10 +628,8 @@ void ESP32BLETracker::try_promote_discovered_clients_() {
     }
 
     ESP_LOGD(TAG, "Promoting client to connect");
-#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
     // A connect ends the scan period a window-change restart was continuing.
-    this->skip_next_scan_end_ = false;
-#endif
+    this->end_window_change_restart_();
     client->connect();
     break;
   }
@@ -633,14 +649,13 @@ void ESP32BLETracker::log_unexpected_state_(const char *operation, ScannerState 
 static uint8_t coex_ble_priority_holds = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 #endif
 
+// Calls the scheduler from IDF's private/esp_coexist_internal.h directly, as IDF's own BT controllers do;
+// esp_coex_status_bit_set/clear() only add an argument check, with error strings in DRAM. If IDF renames
+// these, the build fails and the public wrappers are the fallback.
 void coex_ble_priority_acquire() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
-  if (coex_ble_priority_holds++ == 0) {
-    esp_err_t err = esp_coex_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Setting BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (coex_ble_priority_holds++ == 0)
+    coex_schm_status_bit_set(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
 #endif
 }
 
@@ -648,13 +663,8 @@ void coex_ble_priority_release() {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
   if (coex_ble_priority_holds == 0)
     return;
-  coex_ble_priority_holds--;
-  if (coex_ble_priority_holds == 0) {
-    esp_err_t err = esp_coex_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
-    if (err != ESP_OK) {
-      ESP_LOGW(TAG, "Clearing BLE coexistence priority failed: %d", err);
-    }
-  }
+  if (--coex_ble_priority_holds == 0)
+    coex_schm_status_bit_clear(ESP_COEX_ST_TYPE_BLE, ESP_COEX_BLE_ST_MESH_CONFIG);
 #endif
 }
 #endif

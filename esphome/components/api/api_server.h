@@ -57,6 +57,12 @@ struct SavedNoisePsk {
 bool load_saved_noise_psk(noise::psk_t &out);
 #endif
 
+#ifdef USE_API_HOMEASSISTANT_IMPORTS
+// Bodies generated from the homeassistant component's entities, one line each
+void subscribe_homeassistant_imports();
+void dump_homeassistant_imports();
+#endif
+
 class APIServer final : public Component
 #ifdef USE_CAMERA
     ,
@@ -77,6 +83,8 @@ class APIServer final : public Component
 #endif
 #ifdef USE_CAMERA
   void on_camera_image(const std::shared_ptr<camera::CameraImage> &image) override;
+  // Scheduler id for the stream stop timer; action call timers use ids from 1
+  static constexpr uint32_t CAMERA_STOP_STREAM_ID = 0;
 #endif
   void set_port(uint16_t port) { this->port_ = port; }
   void set_reboot_timeout(uint32_t reboot_timeout) { this->reboot_timeout_ = reboot_timeout; }
@@ -103,7 +111,6 @@ class APIServer final : public Component
   void on_outgoing_target_client(APIConnection *conn);
 #endif
 
-  void handle_disconnect(APIConnection *conn);
 // State callbacks (generated from api_entity_types.h)
 // NOLINTBEGIN(bugprone-macro-parentheses)
 #define API_ENTITY_TYPE_(type, name, info)
@@ -208,6 +215,17 @@ class APIServer final : public Component
   ESPHOME_ALWAYS_INLINE ActiveClientsView active_clients() const {
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
+#ifdef USE_UPDATE_CLIENT_CHECK
+  /// Whether update checks keep the release notes: false only while the one authenticated client checks update
+  /// manifests and neither MQTT nor an automation reads them. Main loop only.
+  bool update_summary_needed() const;
+  /// Makes the connection an update checker or not, from its hello
+  void set_update_checker(APIConnection *conn, bool checker);
+  /// How many update checkers come before this connection
+  uint8_t update_checker_order(const APIConnection *conn) const;
+  /// Changes whenever the order of update checkers in the client list changes
+  uint8_t update_checkers_moved() const { return this->update_checkers_moved_; }
+#endif
 
 #ifdef USE_API_HOMEASSISTANT_STATES
   struct HomeAssistantStateSubscription {
@@ -215,8 +233,19 @@ class APIServer final : public Component
     const char *attribute;  // nullptr means no attribute
     Callback<void(StringRef)> callback;
     bool once;
-    // strlen(entity_id), so a state is matched without measuring every entry; Home Assistant ids are at most 255 bytes
+    // strlen(entity_id), plus ENTITY_ID_LEN_DONE while a get is inactive, so a state is matched without measuring
+    // every entry; Home Assistant ids are at most 255 bytes
     uint16_t entity_id_len;
+    // A get is inactive from registration, a new entity id, the start of each pass and its callback, until the next
+    // successful send, so a reply to another subscription cannot call it first
+    static constexpr uint16_t ENTITY_ID_LEN_DONE = 1 << 15;
+    static constexpr uint16_t unsent_entity_id_len(size_t len, bool once) {
+      return static_cast<uint16_t>(len) | static_cast<uint16_t>(once) * ENTITY_ID_LEN_DONE;
+    }
+    /// Make a get inactive; no effect on a plain subscription
+    void mark_done() { this->entity_id_len |= static_cast<uint16_t>(this->once) * ENTITY_ID_LEN_DONE; }
+    /// After a successful send: a get takes one state
+    void mark_sent() { this->entity_id_len &= ~ENTITY_ID_LEN_DONE; }
   };
   // The extra list is grown with a byte copy
   static_assert(std::is_trivially_copyable_v<HomeAssistantStateSubscription>);
@@ -236,19 +265,13 @@ class APIServer final : public Component
   void get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
                                 std::function<void(StringRef)> &&f);
 
-  // Legacy std::string overload (for custom_api_device.h - converts StringRef to std::string for callback)
-  void subscribe_home_assistant_state(std::string entity_id, optional<std::string> attribute,
-                                      std::function<void(const std::string &)> &&f);
-  void get_home_assistant_state(std::string entity_id, optional<std::string> attribute,
-                                std::function<void(const std::string &)> &&f);
-
   /// Call every subscription that matches a state from Home Assistant; state must be null-terminated
   ESPHOME_ALWAYS_INLINE void dispatch_home_assistant_state(const HomeAssistantStateResponse &msg) {
     // Counted subscriptions first, then the extra ones
     bool extra = this->state_sub_list_(false).empty();
     for (;; extra = true) {
-      std::span<const HomeAssistantStateSubscription> subs = this->state_sub_list_(extra);
-      for (const auto *it = subs.data(), *end = it + subs.size(); it != end; ++it) {
+      std::span<HomeAssistantStateSubscription> subs = this->state_sub_list_(extra);
+      for (auto *it = subs.data(), *end = it + subs.size(); it != end; ++it) {
         // A subscription without an attribute only takes states without one
         // The stored length rejects most entries without reading the entity id
         if (msg.entity_id.size() != it->entity_id_len ||
@@ -256,6 +279,8 @@ class APIServer final : public Component
             (it->attribute != nullptr ? msg.attribute != it->attribute : !msg.attribute.empty()))
           continue;
         const size_t pos = it - subs.data();
+        // Marked before the call, which may move the list
+        it->mark_done();
         it->callback.call(msg.state);
         // A callback may subscribe, which can move or grow the list
         subs = this->state_sub_list_(extra);
@@ -268,15 +293,13 @@ class APIServer final : public Component
   }
   /// The subscription at index in the order they are sent, or nullptr past the last one.
   /// Adding a subscription can move the list, so do not keep the pointer across one.
-  const HomeAssistantStateSubscription *get_state_sub(size_t index) const;
+  HomeAssistantStateSubscription *get_state_sub(size_t index);
+  /// Make every get inactive until it is sent again, when a client starts a pass of sending the subscriptions:
+  /// a get sent on an earlier connection may never have been answered.
+  void disarm_state_gets();
 #ifdef USE_API_WIZARD_LINKED_INPUTS
   /// Measure again the subscriptions whose entity id is this buffer, after the wizard wrote a new id into it.
   void update_state_subscription_entity_id(const char *entity_id);
-#endif
-#ifdef USE_API_HOMEASSISTANT_IMPORTS
-  // Generated: subscribes the imported Home Assistant entities, and prints their dumps
-  HUB_PUBLISHER(homeassistant_subscribe)
-  HUB_PUBLISHER(homeassistant_dump)
 #endif
 #endif
 #ifdef USE_API_USER_DEFINED_ACTIONS
@@ -324,6 +347,7 @@ class APIServer final : public Component
   /// checked at_client_limit_() first
   APIConnection *add_client_(std::unique_ptr<socket::Socket> sock);
   bool at_client_limit_() const { return this->api_connection_count_ >= MAX_API_CONNECTIONS; }
+  friend class testing::APITestPeer;
 #ifdef USE_API_OUTGOING_CONNECTION
   // Returns the new connection, or nullptr (socket dropped) when at the limit
   APIConnection *add_outgoing_client_(std::unique_ptr<socket::Socket> sock);
@@ -332,6 +356,10 @@ class APIServer final : public Component
 #endif
   // Remove a disconnected client by index. Swaps with the last populated slot and resets it.
   void __attribute__((noinline)) remove_client_(uint8_t client_index);
+#ifdef USE_API_IDLE_LOOP_OFF
+  // Turns the loop off when nothing is pending, with a timeout for the next timed check
+  void idle_loop_off_(uint32_t now);
+#endif
 
 #ifdef USE_PROVISIONING
   // True while a configured provisioning window is still pending (the device is
@@ -359,7 +387,7 @@ class APIServer final : public Component
                                bool once);
   void add_extra_state_subscription_(const HomeAssistantStateSubscription &sub);
   // The counted subscriptions (none without a count), or the extra ones
-  ESPHOME_ALWAYS_INLINE std::span<const HomeAssistantStateSubscription> state_sub_list_(bool extra) const {
+  ESPHOME_ALWAYS_INLINE std::span<HomeAssistantStateSubscription> state_sub_list_(bool extra) {
     if (extra)
       return {this->extra_state_subs_, this->extra_state_sub_count_};
 #ifdef HOMEASSISTANT_STATE_SUBSCRIPTION_COUNT
@@ -369,17 +397,12 @@ class APIServer final : public Component
 #endif
   }
 #endif  // USE_API_HOMEASSISTANT_STATES
-  // No explicit close() needed — listen sockets have no active connections on
-  // failure/shutdown. Destructor handles fd cleanup (close or abort per platform).
-  inline void destroy_socket_() {
-    delete this->socket_;
-    this->socket_ = nullptr;
-  }
   /// Log the failure, drop the listen socket, and mark the component failed
   /// unless this build can still dial out
   void socket_failed_(const LogString *msg);
-  // Pointers and pointer-like types first (4 bytes each)
-  socket::ListenSocket *socket_{nullptr};
+  // Pointer and int sized fields first; closed until setup() opens it
+  socket::ListenSocket socket_;
+  // Callbacks (two pointers each)
 #ifdef USE_API_CLIENT_CONNECTED_TRIGGER
   ClientCallback client_connected_callback_;
 #endif
@@ -448,6 +471,9 @@ class APIServer final : public Component
   bool action_response_unsent_{false};  // a pending call waits for its "Not sent"
 #endif
   uint8_t api_connection_count_{0};
+#ifdef USE_UPDATE_CLIENT_CHECK
+  uint8_t update_checkers_moved_{0};
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   // Connected clients whose hello declared them a dial-back target
   uint8_t outgoing_target_count_{0};

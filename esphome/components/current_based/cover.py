@@ -24,6 +24,7 @@ CONF_OBSTACLE_ROLLBACK = "obstacle_rollback"
 CONF_MALFUNCTION_DETECTION = "malfunction_detection"
 CONF_MALFUNCTION_ACTION = "malfunction_action"
 CONF_START_SENSING_DELAY = "start_sensing_delay"
+CONF_DIRECTION_CHANGE_WAIT_TIME = "direction_change_wait_time"
 
 current_based_ns = cg.esphome_ns.namespace("current_based")
 CurrentBasedCover = current_based_ns.class_(
@@ -62,6 +63,9 @@ CONFIG_SCHEMA = (
             cv.Optional(
                 CONF_START_SENSING_DELAY, default="500ms"
             ): cv.positive_time_period_milliseconds,
+            cv.Optional(
+                CONF_DIRECTION_CHANGE_WAIT_TIME, default="300ms"
+            ): cv.positive_time_period_milliseconds,
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
@@ -72,8 +76,10 @@ async def to_code(config: ConfigType) -> None:
     var = await cover.new_cover(config)
     await cg.register_component(var, config)
 
-    await automation.build_automation(
-        var.get_stop_trigger(), [], config[CONF_STOP_ACTION]
+    cg.add(
+        var.set_stop_action(
+            await automation.build_trigger_target([], config[CONF_STOP_ACTION])
+        )
     )
 
     # OPEN
@@ -91,8 +97,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_open_obstacle_current_threshold(open_obsticle_current_threshold))
 
     cg.add(var.set_open_duration(config[CONF_OPEN_DURATION]))
-    await automation.build_automation(
-        var.get_open_trigger(), [], config[CONF_OPEN_ACTION]
+    cg.add(
+        var.set_open_action(
+            await automation.build_trigger_target([], config[CONF_OPEN_ACTION])
+        )
     )
 
     # CLOSE
@@ -112,15 +120,20 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add(var.set_close_duration(config[CONF_CLOSE_DURATION]))
-    await automation.build_automation(
-        var.get_close_trigger(), [], config[CONF_CLOSE_ACTION]
+    cg.add(
+        var.set_close_action(
+            await automation.build_trigger_target([], config[CONF_CLOSE_ACTION])
+        )
     )
 
     cg.add(var.set_obstacle_rollback(config[CONF_OBSTACLE_ROLLBACK]))
     cg.add_optional(var.set_max_duration, config.get(CONF_MAX_DURATION))
     cg.add(var.set_malfunction_detection(config[CONF_MALFUNCTION_DETECTION]))
-    if malfunction_action := config.get(CONF_MALFUNCTION_ACTION):
-        await automation.build_automation(
-            var.get_malfunction_trigger(), [], malfunction_action
+    if (malfunction_action := config.get(CONF_MALFUNCTION_ACTION)) is not None:
+        cg.add_define("USE_CURRENT_BASED_MALFUNCTION_TRIGGER")
+        callback = await automation.build_trigger_callback(
+            [], malfunction_action, params=[]
         )
+        cg.add(var.set_on_malfunction(callback))
     cg.add(var.set_start_sensing_delay(config[CONF_START_SENSING_DELAY]))
+    cg.add(var.set_direction_change_wait_time(config[CONF_DIRECTION_CHANGE_WAIT_TIME]))
