@@ -311,8 +311,7 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
                 channel->index_);
     }
 
-    channel->input_started_.store(false);
-    this->start_input(channel);
+    this->restart_input_after_transfer_(channel);
   };
 
   // transfer_in() logs why it failed
