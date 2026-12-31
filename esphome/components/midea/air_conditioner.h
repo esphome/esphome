@@ -9,6 +9,8 @@
 
 #include "esphome/core/defines.h"
 #include "appliance_base.h"
+#include "appliance_data.h"
+#include "held_control.h"
 #include "esphome/components/sensor/sensor.h"
 #ifdef USE_BINARY_SENSOR
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -40,51 +42,6 @@ enum class DisplayControl : uint8_t {
   DISPLAY_CONTROL_IR,    // always the IR remote, needs a transmitter
 };
 
-// On/off settings of the switch platform
-enum class MideaSwitch : uint8_t {
-  MIDEA_SWITCH_PURIFIER,
-  MIDEA_SWITCH_FAHRENHEIT,
-  MIDEA_SWITCH_JET_COOL,
-  MIDEA_SWITCH_BREEZE_AWAY,
-  MIDEA_SWITCH_BREEZELESS,
-  MIDEA_SWITCH_OUT_SILENT,
-  MIDEA_SWITCH_IECO,
-  MIDEA_SWITCH_SOUND,
-};
-
-// Offsets below follow the payload layout documented by mill1000/midea-msmart (msmart/device/AC/command.py):
-// byte 0 is the message ID (0xC0, 0xC1, 0xB0, 0xB1), the last byte is the CRC8 and the one before it the
-// message counter.
-
-/// Optional C1 group data reports. Each is polled only when an entity that needs it is configured.
-enum class MideaGroup : uint8_t {
-  MIDEA_GROUP_1 = 0,   // compressor and refrigerant circuit
-  MIDEA_GROUP_2 = 1,   // indoor fan and condensate pump
-  MIDEA_GROUP_4 = 2,   // energy
-  MIDEA_GROUP_5 = 3,   // indoor humidity, outdoor fan, defrost
-  MIDEA_GROUP_7 = 4,   // outdoor unit power
-  MIDEA_GROUP_11 = 5,  // louver angles
-  MIDEA_GROUP_COUNT = 6,
-};
-
-/// B0/B1 properties. Each is polled only when an entity that needs it is configured.
-enum class MideaProperty : uint8_t {
-  MIDEA_PROPERTY_BREEZELESS = 0,
-  MIDEA_PROPERTY_SELF_CLEAN,
-  MIDEA_PROPERTY_BREEZE_AWAY,
-  MIDEA_PROPERTY_JET_COOL,
-  MIDEA_PROPERTY_OUT_SILENT,
-  MIDEA_PROPERTY_IECO,
-  MIDEA_PROPERTY_SOUND,
-  MIDEA_PROPERTY_COUNT,
-};
-
-/// How group 4 encodes energy values; differs between models
-enum class MideaEnergyFormat : uint8_t {
-  MIDEA_ENERGY_FORMAT_BCD = 0,
-  MIDEA_ENERGY_FORMAT_BINARY,
-};
-
 /// Status controls not yet confirmed by a status report, sent with the next 0x40 set status request
 struct PendingStatus {
   enum : uint8_t {
@@ -98,46 +55,6 @@ struct PendingStatus {
   uint8_t target_humidity{0};
   bool purifier{false};
   bool fahrenheit{false};
-};
-
-/// Values MideaUART does not track. Floats are NAN and tri-state flags -1 until reported.
-struct ApplianceState {
-  // 0xC0 status
-  uint8_t fan_speed{0};  // raw: 1-100 percent, 102 auto
-  uint8_t error_code{0};
-  uint8_t target_humidity{0};
-  bool status_valid{false};
-  bool filter_alert{false};
-  bool display_on{false};
-  bool follow_me{false};
-  bool purifier{false};
-  bool fahrenheit{false};
-  bool independent_aux_heat{false};  // heating with only the auxiliary heater
-  // Group 1
-  float compressor_frequency{NAN};
-  float compressor_target_frequency{NAN};
-  float compressor_current{NAN};
-  float compressor_voltage{NAN};
-  float indoor_coil_temperature{NAN};
-  float outdoor_coil_temperature{NAN};
-  float discharge_temperature{NAN};
-  // Group 2
-  float indoor_fan_speed{NAN};
-  float indoor_fan_target_speed{NAN};
-  int8_t water_pump{-1};
-  // Group 4
-  float total_energy{NAN};
-  float current_energy{NAN};
-  float real_time_power{NAN};
-  // Group 5
-  float indoor_humidity{NAN};
-  float outdoor_fan_speed{NAN};
-  int8_t defrost{-1};
-  // Group 7
-  float outdoor_unit_power{NAN};
-  // Group 11
-  float horizontal_louver_angle{NAN};
-  float vertical_louver_angle{NAN};
 };
 
 /// MideaUART air conditioner with the group data, properties and status fields of midea-msmart
@@ -175,9 +92,9 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   bool queue_next_data_query_();
   void queue_group_query_(MideaGroup group);
   void queue_properties_query_();
+  void on_query_failed_(uint8_t slot);
 
   dudanov::midea::ResponseStatus read_status_(dudanov::midea::FrameData data);
-  bool read_status_fields_(const dudanov::midea::FrameData &data);
   dudanov::midea::ResponseStatus read_group_(MideaGroup group, const dudanov::midea::FrameData &data);
   dudanov::midea::ResponseStatus read_properties_(const dudanov::midea::FrameData &data);
 
@@ -191,24 +108,25 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
 
   ApplianceState state_{};
   PendingStatus pending_status_{};
-  dudanov::midea::ac::Control deferred_control_{};  // climate controls held while a control request is out
+  HeldControl<dudanov::midea::ac::Control> held_control_{};
   uint8_t pending_property_values_[static_cast<uint8_t>(MideaProperty::MIDEA_PROPERTY_COUNT)]{};
   uint16_t pending_properties_{0};  // properties to write with the next 0xB0 set properties request
   uint8_t dirty_status_fields_{0};  // pending_status_ fields set since the last 0x40 request was built
   bool control_in_flight_{false};   // a 0x40 or 0xB0 request of these controls is queued or awaiting its reply
-  bool has_deferred_control_{false};
   uint8_t property_values_[static_cast<uint8_t>(MideaProperty::MIDEA_PROPERTY_COUNT)]{};
   uint16_t known_properties_{0};
   uint16_t polled_properties_{0};
   uint16_t failed_properties_{0};  // properties whose failed poll result was already logged
   uint8_t polled_groups_{0};
-  uint8_t short_groups_{0};              // groups whose short reply was already logged
   bool short_properties_logged_{false};  // a properties reply with fewer bytes than its entries need was logged
   bool short_status_logged_{false};      // a status reply too short for the status fields was logged
-  bool bad_energy_logged_{false};        // energy bytes that are not BCD were logged
+  // Rounds in which a query got no reply: one slot per group, then one for the properties; QUERY_ANSWERED once it got
+  // one
+  uint8_t failed_rounds_[static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT) + 1]{};
   // Index of the next group or properties query; these alternate with the status query
   uint8_t next_query_{0};
   bool status_turn_{true};
+  bool status_answered_{false};  // the last status query got a reply
   MideaEnergyFormat energy_format_{MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BCD};
   uint8_t ieco_number_{1};
 };
@@ -272,7 +190,9 @@ class AirConditioner final : public ApplianceBase<Appliance>, public climate::Cl
   /* Sensor, binary_sensor, switch, number and button platforms */
   void set_energy_format(MideaEnergyFormat format) { this->base_.set_energy_format(format); }
   void set_ieco_number(uint8_t number) { this->base_.set_ieco_number(number); }
-  void control_switch(MideaSwitch setting, bool state);
+  void control_purifier(bool state) { this->base_.set_purifier(state); }
+  void control_fahrenheit(bool state) { this->base_.set_fahrenheit(state); }
+  void control_property(MideaProperty prop, bool state) { this->base_.set_property(prop, state); }
   void control_fan_speed(float speed) { this->base_.set_fan_speed(static_cast<uint8_t>(std::lround(speed))); }
   void control_target_humidity(float humidity) {
     this->base_.set_target_humidity(static_cast<uint8_t>(std::lround(humidity)));

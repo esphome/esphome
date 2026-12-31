@@ -42,7 +42,7 @@ midea_ac_ns = cg.esphome_ns.namespace("midea").namespace("ac")
 AirConditioner = midea_ac_ns.class_("AirConditioner", climate.Climate, cg.Component)
 Capabilities = midea_ac_ns.namespace("Constants")
 DisplayControl = midea_ac_ns.enum("DisplayControl", is_class=True)
-MideaSwitch = midea_ac_ns.enum("MideaSwitch", is_class=True)
+MideaProperty = midea_ac_ns.enum("MideaProperty", is_class=True)
 MideaEnergyFormat = midea_ac_ns.enum("MideaEnergyFormat", is_class=True)
 
 
