@@ -1,0 +1,52 @@
+esphome:
+  name: light-binary-json
+  includes:
+    - <esphome/components/light/light_json_schema.h>
+  on_boot:
+    # What MQTT reads and writes, and the web server writes
+    - lambda: |-
+        static const char *const PAYLOADS[] = {
+            R"({"state":"OFF"})",
+            R"({"state":"ON","brightness":0})",
+            R"({"state":"ON","brightness":128})",
+            R"({"state":"ON","color":{"r":255,"g":0,"b":0,"w":10,"c":10},"white_value":9,"color_temp":200})",
+            R"({"state":"OFF"})",
+            R"({"state":"ON","white":128,"transition":1})",
+            R"({"state":"TOGGLE"})",
+        };
+        for (const char *payload : PAYLOADS) {
+          auto call = id(test_binary_light).make_call();
+          json::parse_json(payload, [&call](JsonObject root) {
+            light::LightJSONSchema::parse_json(*id(test_binary_light), call, root);
+            return true;
+          });
+          call.perform();
+          auto state = json::build_json([](JsonObject root) {
+            light::LightJSONSchema::dump_json(*id(test_binary_light), root);
+          });
+          ESP_LOGI("test", "JSON %s -> %s", payload, state.c_str());
+        }
+host:
+api:
+light_json_test:
+logger:
+  level: DEBUG
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+output:
+  - platform: template
+    id: binary_output
+    type: binary
+    write_action:
+      - logger.log: "Output written"
+
+light:
+  - platform: binary
+    name: "Test Binary Light"
+    id: test_binary_light
+    output: binary_output
+    restore_mode: ALWAYS_ON

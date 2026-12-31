@@ -12,6 +12,8 @@ Home Assistant to connect to the serial port and send/receive data to/from
 an arbitrary serial device.
 """
 
+from dataclasses import dataclass, field
+
 from esphome import pins
 import esphome.codegen as cg
 from esphome.components import uart
@@ -19,7 +21,7 @@ from esphome.components.const import CONF_DTR_PIN, CONF_RTS_PIN
 from esphome.components.usb_uart import is_usb_uart_channel
 import esphome.config_validation as cv
 from esphome.const import CONF_ID, CONF_NAME, CONF_UART_ID
-from esphome.core import CORE, ID, app_lists
+from esphome.core import CORE, ID, app_lists, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -41,6 +43,15 @@ SERIAL_PROXY_PORT_TYPES = SerialProxyPortType.options(
 CONF_PORT_TYPE = "port_type"
 
 DOMAIN = "serial_proxy"
+
+
+@dataclass
+class SerialProxyData:
+    # Serial proxy id -> the component that taps it
+    tap_users: dict[str, str] = field(default_factory=dict)
+
+
+_get_data = core_data_accessor(DOMAIN, SerialProxyData)
 
 
 CONFIG_SCHEMA = (
@@ -98,6 +109,19 @@ def proxy_on_uart(uart_id: ID, full_config: ConfigType) -> ID | None:
     )
 
 
+def claim_tap(proxy_id: ID, user: str) -> None:
+    """Reserve the tap of serial proxy `proxy_id` for `user`. Call from FINAL_VALIDATE_SCHEMA.
+
+    SerialProxy::set_tap() keeps only the tap set last, so a second one would silently take
+    the port's traffic from the first. A claim also compiles in the tap interface.
+    """
+    if (other := _get_data().tap_users.setdefault(proxy_id.id, user)) != user:
+        raise cv.Invalid(
+            f"serial_proxy {proxy_id} is tapped by both '{other}' and '{user}'. "
+            "A serial proxy can only have one tap."
+        )
+
+
 def request_hold() -> None:
     """Compile in the port hold (SerialProxy::try_hold), for a component that uses it."""
     cg.add_define("USE_SERIAL_PROXY_HOLD")
@@ -119,6 +143,9 @@ async def to_code(config: ConfigType) -> None:
         await cg.add_variable(var.set_host_uart, config[CONF_UART_ID])
         cg.add_define("USE_SERIAL_PROXY_HOST_UART")
     cg.add_define("USE_SERIAL_PROXY")
+    if _get_data().tap_users:
+        # Compiles the tap interface in; without it the port is a plain byte pipe
+        cg.add_define("USE_SERIAL_PROXY_TAP")
 
     await cg.add_pin(var.set_rts_pin, config.get(CONF_RTS_PIN))
     await cg.add_pin(var.set_dtr_pin, config.get(CONF_DTR_PIN))

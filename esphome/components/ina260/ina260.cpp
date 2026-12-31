@@ -62,9 +62,7 @@ void INA260Component::dump_config() {
                 this->manufacture_id_, this->device_id_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Bus Voltage", this->bus_voltage_sensor_);
-  LOG_SENSOR("  ", "Current", this->current_sensor_);
-  LOG_SENSOR("  ", "Power", this->power_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void INA260Component::update() {

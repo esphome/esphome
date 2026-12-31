@@ -14,6 +14,7 @@ namespace esphome::light {
 
 ESPHOME_LOG_TAG(TAG, "light");
 
+#ifdef USE_LIGHT_BRIGHTNESS
 // Colour modes are bitmasks of capabilities. A mode the light doesn't support may be a bare set of
 // required capabilities (see restore_state.py's colour mode inference): use the first supported
 // mode that provides all of them, or leave it unchanged if there is none.
@@ -27,6 +28,7 @@ static ColorMode resolve_color_mode(const LightTraits &traits, ColorMode request
   }
   return requested;
 }
+#endif
 
 LightState::LightState(LightOutput *output) : output_(output) {}
 
@@ -45,14 +47,6 @@ void LightState::setup() {
   // Start with loop disabled if idle - respects any effects/transitions set up during initialization
   this->disable_loop_if_idle_();
 
-  // When supported color temperature range is known, initialize color temperature setting within bounds.
-  auto traits = this->get_traits();
-  float min_mireds = traits.get_min_mireds();
-  if (min_mireds > 0) {
-    this->remote_values.set_color_temperature(min_mireds);
-    this->current_values.set_color_temperature(min_mireds);
-  }
-
   auto call = this->make_call();
   LightStateRTCState recovered{};
   bool restored = false;
@@ -67,6 +61,16 @@ void LightState::setup() {
     this->state_callback_ = nullptr;  // One-shot — no longer needed
   }
 
+  call.set_state(recovered.state);
+#ifdef USE_LIGHT_BRIGHTNESS
+  // When supported color temperature range is known, initialize color temperature setting within bounds.
+  auto traits = this->get_traits();
+  float min_mireds = traits.get_min_mireds();
+  if (min_mireds > 0) {
+    this->remote_values.set_color_temperature(min_mireds);
+    this->current_values.set_color_temperature(min_mireds);
+  }
+
   // A light coming up on boot must never end up on-but-invisible: if the resolved restore
   // state is on but its brightness is zero (e.g. a stale/persisted value from before a
   // forced-on restore mode, or an inverted restore flipping a dim-to-0 off state to on),
@@ -76,7 +80,6 @@ void LightState::setup() {
   }
 
   call.set_color_mode_if_supported(resolve_color_mode(traits, recovered.color_mode));
-  call.set_state(recovered.state);
   call.set_brightness_if_supported(recovered.brightness);
   call.set_color_brightness_if_supported(recovered.color_brightness);
   call.set_red_if_supported(recovered.red);
@@ -86,6 +89,7 @@ void LightState::setup() {
   call.set_color_temperature_if_supported(recovered.color_temp);
   call.set_cold_white_if_supported(recovered.cold_white);
   call.set_warm_white_if_supported(recovered.warm_white);
+#endif
   if (recovered.state && recovered.effect != 0 && this->supports_effects()) {
     call.set_effect(recovered.effect);
   } else {
@@ -256,6 +260,31 @@ bool LightState::set_external_state(const LightColorValues &values) {
   return true;
 }
 
+float LightState::get_shown_color_temperature(const LightColorValues &values, float min_mireds,
+                                              float max_mireds) const {
+  const ColorMode mode = values.get_color_mode();
+  // A move of color temperature keeps the scale of the channels it started from: the stronger one is at that scale
+  const float scale = std::max(values.get_cold_white(), values.get_warm_white());
+  // Without configured channel temperatures both limits are 0, and there is nothing to convert; dark channels tell
+  // nothing
+  if (!(mode & ColorCapability::COLD_WARM_WHITE) || !(max_mireds > min_mireds) || !(scale > 0.0f))
+    return values.get_color_temperature();
+  // Channels from a color temperature, as a call or a move sets them, say that color temperature exactly. Not a
+  // number, it converts to nothing: the channels have to tell.
+  if (std::isfinite(values.get_color_temperature())) {
+    float cold;
+    float warm;
+    this->color_temperature_to_cwww(values.get_color_temperature(), min_mireds, max_mireds, &cold, &warm, scale);
+    if (cold == values.get_cold_white() && warm == values.get_warm_white())
+      return values.get_color_temperature();
+  }
+  // The mix, whatever the scale: the stronger channel counts as full, as the channels of a color temperature have it.
+  // It is exactly 1 here, which gamma_correct_lut() keeps, so cold + warm is at least 1.
+  const float cold = this->gamma_correct_lut(values.get_cold_white() / scale);
+  const float warm = this->gamma_correct_lut(values.get_warm_white() / scale);
+  return min_mireds + warm / (cold + warm) * (max_mireds - min_mireds);
+}
+
 #ifdef USE_LIGHT_MOVE
 LightColorValues LightState::get_shown_values() {
   if (!this->is_transformer_running_())
@@ -302,31 +331,6 @@ void LightState::stop_move() {
        shown.get_warm_white() != this->remote_values.get_warm_white()))
     call.set_color_mode(mode).set_cold_white(shown.get_cold_white()).set_warm_white(shown.get_warm_white());
   call.perform();
-}
-
-float LightState::get_shown_color_temperature(const LightColorValues &values, float min_mireds,
-                                              float max_mireds) const {
-  const ColorMode mode = values.get_color_mode();
-  // A move of color temperature keeps the scale of the channels it started from: the stronger one is at that scale
-  const float scale = std::max(values.get_cold_white(), values.get_warm_white());
-  // Without configured channel temperatures both limits are 0, and there is nothing to convert; dark channels tell
-  // nothing
-  if (!(mode & ColorCapability::COLD_WARM_WHITE) || !(max_mireds > min_mireds) || !(scale > 0.0f))
-    return values.get_color_temperature();
-  // Channels from a color temperature, as a call or a move sets them, say that color temperature exactly. Not a
-  // number, it converts to nothing: the channels have to tell.
-  if (std::isfinite(values.get_color_temperature())) {
-    float cold;
-    float warm;
-    this->color_temperature_to_cwww(values.get_color_temperature(), min_mireds, max_mireds, &cold, &warm, scale);
-    if (cold == values.get_cold_white() && warm == values.get_warm_white())
-      return values.get_color_temperature();
-  }
-  // The mix, whatever the scale: the stronger channel counts as full, as the channels of a color temperature have it.
-  // It is exactly 1 here, which gamma_correct_lut() keeps, so cold + warm is at least 1.
-  const float cold = this->gamma_correct_lut(values.get_cold_white() / scale);
-  const float warm = this->gamma_correct_lut(values.get_warm_white() / scale);
-  return min_mireds + warm / (cold + warm) * (max_mireds - min_mireds);
 }
 
 #ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
