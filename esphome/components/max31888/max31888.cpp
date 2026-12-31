@@ -86,11 +86,6 @@ void MAX31888Sensor::update() {
   });
 }
 
-void MAX31888Sensor::abort_update_() {
-  this->publish_state(NAN);
-  this->updating_ = false;
-}
-
 bool MAX31888Sensor::read_temperature_(int16_t &raw) {
   // The checksum covers the command and its two arguments as well as the data
   uint8_t frame[7] = {MAX31888_COMMAND_READ, MAX31888_REGISTER_FIFO_DATA, MAX31888_FIFO_READ_LENGTH};

@@ -17,9 +17,12 @@ class MAX31888Sensor final : public PollingComponent, public sensor::Sensor, pub
   /// Reads the latest conversion from the FIFO; false when the bus or the checksum fails
   bool read_temperature_(int16_t &raw);
   /// Publish NAN for an update that cannot start. The flag is cleared after, so an automation cannot recurse.
-  void abort_update_();
+  void abort_update_() {
+    this->publish_state(NAN);
+    this->updating_ = false;
+  }
 
-  bool reset_done_ : 1 {false};
+  bool reset_done_{false};
   bool updating_
       : 1 {false};  ///< From update() until the conversion time is over, also stops an automation from recursing
 };
