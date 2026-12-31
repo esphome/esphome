@@ -453,6 +453,12 @@ def test_chips_with_the_same_changes_are_printed_together(
         ),
         pytest.param(
             NEW,
+            dump(pointer=f".other{POINTER}"),
+            "table pointer",
+            id="other-section",
+        ),
+        pytest.param(
+            NEW,
             dump(pointer="", other_pointer=POINTER),
             "table pointer",
             id="pointer-in-another-file",
@@ -521,6 +527,51 @@ def test_table_used_by_a_source_file(output: Path, name: str) -> None:
     with pytest.raises(ValueError, match=f"{name} uses the table"):
         check.check_version(cv.Version.parse(NEW), reviewed=True)
     assert output.read_text(encoding="utf-8") == UNTOUCHED
+
+
+@pytest.fixture
+def toolchains(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """Return the folders of the ESP-IDF toolchain and of the PATH, both empty."""
+    folders = tmp_path / "idf", tmp_path / "path"
+    for folder in folders:
+        folder.mkdir()
+    monkeypatch.setattr(
+        check.framework,
+        "_get_idf_tool_paths",
+        lambda idf, env: ([str(folders[0])], {}),
+    )
+    monkeypatch.setenv("PATH", str(folders[1]))
+    return folders
+
+
+def add_objdump(folder: Path, prefix: str) -> str:
+    tool = folder / f"{prefix}-elf-objdump{'.exe' if sys.platform == 'win32' else ''}"
+    tool.touch(mode=0o755)
+    return str(tool)
+
+
+@pytest.mark.parametrize(
+    ("target", "prefix"),
+    [
+        ("esp32", "xtensa-esp32"),
+        ("esp32s3", "xtensa-esp32s3"),
+        ("esp32c3", "riscv32-esp"),
+    ],
+)
+def test_find_objdump(
+    toolchains: tuple[Path, Path], tmp_path: Path, target: str, prefix: str
+) -> None:
+    """The toolchain of ESP-IDF comes first, then one on the PATH; another chip's is no use."""
+    idf_folder, path_folder = toolchains
+    for other in {"xtensa-esp32", "xtensa-esp32s3", "riscv32-esp"} - {prefix}:
+        add_objdump(idf_folder, other)
+    with pytest.raises(ValueError, match=f"no objdump for {target}"):
+        check.find_objdump(tmp_path, target)
+    # Windows adds the extension as PATHEXT spells it
+    on_path = add_objdump(path_folder, prefix)
+    assert Path(check.find_objdump(tmp_path, target)).samefile(on_path)
+    from_idf = add_objdump(idf_folder, prefix)
+    assert Path(check.find_objdump(tmp_path, target)).samefile(from_idf)
 
 
 def test_table_that_cannot_be_made_is_never_added(

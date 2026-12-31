@@ -64,7 +64,7 @@ EXPORTED = re.compile(r"^\w+ [^l].*wifi_nvs_cfg\S*\t.* (\S+)$", re.MULTILINE)
 TABLE_SIZE = re.compile(r"NVS_TABLE_SIZE = (\d+);")
 # The highest number that the driver accepts: loaded into a register that is then used to refuse higher ones
 LAST_SETTING = r"\t(?:li|movi(?:\.n)?)\t(\w+), ?%d\n(?:(?!.*\b\1\b).*\n)*.*\tb\w*u(?:\.\w+)?\t.*\b\1\b"
-TABLE_POINTER = re.compile(r"\.bss\.g_wifi_nvs_cfg +00000004 ")
+TABLE_POINTER = re.compile(r"^ *\d+ \.bss\.g_wifi_nvs_cfg +00000004 ", re.MULTILINE)
 
 
 def plain(lines: list[str]) -> list[str]:
@@ -150,7 +150,9 @@ def find_objdump(idf: Path, target: str) -> str:
         idf, os.environ | {"IDF_TOOLS_PATH": str(framework.get_idf_tools_path())}
     )
     prefix = f"xtensa-{target}" if target in framework.XTENSA_TARGETS else "riscv32-esp"
-    if tool := shutil.which(f"{prefix}-elf-objdump", path=os.pathsep.join(paths)):
+    # ESP-IDF names no path for a toolchain that it found on the PATH
+    path = os.pathsep.join([*paths, *os.get_exec_path()])
+    if tool := shutil.which(f"{prefix}-elf-objdump", path=path):
         return tool
     raise ValueError(f"{idf} has no objdump for {target}")
 
