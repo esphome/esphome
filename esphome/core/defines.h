@@ -802,6 +802,8 @@
 #define USE_ESPNOW_MAX_PAYLOAD_SIZE 1470
 #define USE_ESPNOW_LONG_RANGE
 #define USE_ESPNOW_DATA_RATE
+#define USE_ESPNOW_WORD_ONLY_PACKETS
+#define USE_ESPNOW_WORD_ONLY_SLOTS
 
 #ifndef USE_HOST  // web_server, captive_portal: no ESPAsyncWebServer on host
 #define USE_CAPTIVE_PORTAL
