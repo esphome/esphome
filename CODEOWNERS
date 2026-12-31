@@ -128,6 +128,7 @@ esphome/components/camera/* @bdraco @DT-art1
 esphome/components/camera_encoder/* @DT-art1
 esphome/components/canbus/* @danielschramm @mvturnho
 esphome/components/canopen/* @mrk-its
+esphome/components/canopen/ota/* @mrk-its
 esphome/components/cap1188/* @mreditor97
 esphome/components/captive_portal/* @esphome/core
 esphome/components/cc1101/* @gabest11 @lygris
@@ -770,7 +771,7 @@ esphome/components/usb_cdc_acm/* @kbx81
 esphome/components/usb_devices/* @martijnbuts
 esphome/components/usb_host/* @clydebarrow
 esphome/components/usb_uart/* @clydebarrow
-esphome/components/usb_uvc/* @martijnbuts
+esphome/components/usb_uvc/* @martijnbuts @youkorr
 esphome/components/valve/* @esphome/core
 esphome/components/vbus/* @labodj @ssieb
 esphome/components/veml3235/* @kbx81

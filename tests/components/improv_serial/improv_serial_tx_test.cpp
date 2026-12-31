@@ -76,6 +76,10 @@ std::string reply(improv::Command command, const std::vector<std::string> &field
 
 const auto SETTINGS = frame(improv::TYPE_RPC, {improv::WIFI_SETTINGS, 3, 1, 'a', 0});
 const auto GET_STATE = frame(improv::TYPE_RPC, {improv::GET_CURRENT_STATE, 0});
+const auto GET_NETWORKS = frame(improv::TYPE_RPC, {improv::GET_WIFI_NETWORKS, 0});
+const auto NETWORK_LIST = reply(improv::GET_WIFI_NETWORKS, {"TestNet", "-50", "YES"}) +
+                          reply(improv::GET_WIFI_NETWORKS, {"OpenNet", "-70", "NO"}) +
+                          reply(improv::GET_WIFI_NETWORKS, {});
 const auto PROVISIONING = frame(improv::TYPE_CURRENT_STATE, {improv::STATE_PROVISIONING});
 const auto PROVISIONED = frame(improv::TYPE_CURRENT_STATE, {improv::STATE_PROVISIONED});
 
@@ -141,10 +145,20 @@ TEST_F(ImprovSerialTxTest, ReturnsToAuthorizedWhenTheErrorFrameStalls) {
   EXPECT_EQ(this->exchange_(GET_STATE), frame(improv::TYPE_CURRENT_STATE, {improv::STATE_AUTHORIZED}));
 }
 
-TEST_F(ImprovSerialTxTest, DoesNotFinishAnInterruptedScan) {
-  constexpr auto scan = improv::GET_WIFI_NETWORKS;
-  this->check_stalls_(frame(improv::TYPE_RPC, {scan, 0}),
-                      reply(scan, {"TestNet", "-50", "YES"}) + reply(scan, {"OpenNet", "-70", "NO"}) + reply(scan, {}));
+TEST_F(ImprovSerialTxTest, DoesNotFinishAnInterruptedScan) { this->check_stalls_(GET_NETWORKS, NETWORK_LIST); }
+
+TEST_F(ImprovSerialTxTest, ScansBeforeListingNetworksWhileConnected) {
+  // A connected device keeps no results
+  this->wifi_.end_network_list_scan();
+
+  // Asked twice during the scan, answered once
+  EXPECT_EQ(this->exchange_(GET_NETWORKS), "");
+  EXPECT_EQ(this->exchange_(GET_NETWORKS), "");
+  EXPECT_EQ(this->exchange_("", SIZE_MAX, /*retries=*/1), NETWORK_LIST);
+  EXPECT_TRUE(this->wifi_.get_scan_result().empty());
+
+  // Every later request scans again
+  EXPECT_EQ(this->exchange_(GET_NETWORKS, SIZE_MAX, /*retries=*/1), NETWORK_LIST);
 }
 
 }  // namespace esphome::improv_serial_cdc::testing
