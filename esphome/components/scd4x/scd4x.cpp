@@ -147,39 +147,52 @@ void SCD4XComponent::update() {
     wait_time =
         this->measurement_mode_ == SINGLE_SHOT ? 5000 : 50;  // Single shot measurement takes 5 secs rht mode 50 ms
   }
-  this->set_timeout(wait_time, [this]() {
-    // Check if data is ready
-    if (!this->status_comm_check(this->write_command(SCD4X_CMD_GET_DATA_READY_STATUS)))
-      return;
+  this->set_timeout(wait_time, [this]() { this->poll_measurement_(); });
+}
 
-    uint16_t raw_read_status;
+void SCD4XComponent::poll_measurement_() {
+  if (!this->write_command(SCD4X_CMD_GET_DATA_READY_STATUS)) {
+    ESP_LOGW(TAG, "Data ready status command failed");
+    this->status_set_warning();
+    return;
+  }
 
-    if (!this->read_data(raw_read_status) || raw_read_status == 0x00) {
-      this->status_set_warning();
-      ESP_LOGW(TAG, "Data not ready");
-      return;
-    }
+  delay(1);  // NOLINT
+  uint16_t raw_read_status;
+  if (!this->read_data(raw_read_status)) {
+    ESP_LOGW(TAG, "Data ready status read failed (I2C or CRC)");
+    this->status_set_warning();
+    return;
+  }
+  if ((raw_read_status & 0x07ff) == 0) {
+    ESP_LOGW(TAG, "Data not ready: status=0x%04X", raw_read_status);
+    this->status_set_warning();
+    return;
+  }
 
-    if (!this->write_command(SCD4X_CMD_READ_MEASUREMENT)) {
-      ESP_LOGW(TAG, "Error reading measurement");
-      this->status_set_warning();
-      return;  // NO RETRY
-    }
-    // Read off sensor data
-    uint16_t raw_data[3];
-    if (!this->status_comm_result(this->read_data(raw_data, 3)))
-      return;
-    PUBLISH_STATE(this->co2_sensor_, raw_data[0]);
+  if (!this->write_command(SCD4X_CMD_READ_MEASUREMENT)) {
+    ESP_LOGW(TAG, "Measurement command failed");
+    this->status_set_warning();
+    return;
+  }
+  delay(1);  // NOLINT
+  uint16_t raw_data[3];
+  if (!this->read_data(raw_data, 3)) {
+    ESP_LOGW(TAG, "Measurement read failed (I2C or CRC)");
+    this->status_set_warning();
+    return;
+  }
+  this->status_clear_warning();
+  PUBLISH_STATE(this->co2_sensor_, raw_data[0]);
 
-    if (this->temperature_sensor_ != nullptr) {
-      const float temperature = -45.0f + (175.0f * (raw_data[1])) / (1 << 16);
-      this->temperature_sensor_->publish_state(temperature);
-    }
-    if (this->humidity_sensor_ != nullptr) {
-      const float humidity = (100.0f * raw_data[2]) / (1 << 16);
-      this->humidity_sensor_->publish_state(humidity);
-    }
-  });  // set_timeout
+  if (this->temperature_sensor_ != nullptr) {
+    const float temperature = -45.0f + (175.0f * raw_data[1]) / (1 << 16);
+    this->temperature_sensor_->publish_state(temperature);
+  }
+  if (this->humidity_sensor_ != nullptr) {
+    const float humidity = (100.0f * raw_data[2]) / (1 << 16);
+    this->humidity_sensor_->publish_state(humidity);
+  }
 }
 
 bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentration) {

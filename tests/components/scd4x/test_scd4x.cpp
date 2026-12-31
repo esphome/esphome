@@ -1,0 +1,92 @@
+#ifdef USE_HOST
+
+#include <gtest/gtest.h>
+#include <vector>
+
+#include "esphome/components/scd4x/scd4x.h"
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
+
+namespace esphome::scd4x::testing {
+
+class SCD4XBus final : public i2c::I2CBus {
+ public:
+  uint16_t ready_status{0x8000};
+  uint16_t command{0};
+  uint32_t command_ms{0};
+  bool early_read{false};
+  std::vector<uint16_t> commands;
+
+  uint16_t last_command() const {
+    EXPECT_FALSE(this->commands.empty());
+    return this->commands.empty() ? 0 : this->commands.back();
+  }
+
+  i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
+                             size_t out_size) override {
+    EXPECT_EQ(address, 0x62);
+    if (size >= 2) {
+      this->command = (data[0] << 8) | data[1];
+      this->command_ms = millis();
+      this->commands.push_back(this->command);
+      return i2c::ERROR_OK;
+    }
+    if (millis() - this->command_ms < 1)
+      this->early_read = true;
+    for (size_t i = 0; i < out_size; i += 3) {
+      uint16_t word = this->command == 0xe4b8 ? this->ready_status : 500;
+      out[i] = word >> 8;
+      out[i + 1] = word;
+      out[i + 2] = crc8(out + i, 2, 0xFF, 0x31, true);
+    }
+    return i2c::ERROR_OK;
+  }
+};
+
+class SCD4XTest : public ::testing::Test {
+ protected:
+  SCD4XBus bus_;
+  SCD4XComponent component_;
+  sensor::Sensor co2_;
+
+  void SetUp() override {
+    this->component_.set_i2c_bus(&this->bus_);
+    this->component_.set_i2c_address(0x62);
+    this->component_.set_co2_sensor(&this->co2_);
+    this->component_.set_temperature_offset(4.0f);
+    this->component_.setup();
+    this->advance_(1001);
+    this->advance_(501);
+    this->bus_.commands.clear();
+  }
+
+  void advance_(uint32_t ms) {
+    delay(ms);  // NOLINT
+    App.scheduler.call(millis());
+  }
+
+  void TearDown() override {
+    this->component_.mark_failed();
+    this->advance_(31000);
+  }
+};
+
+TEST_F(SCD4XTest, RejectsStatusWithOnlyUpperBitsSet) {
+  this->component_.update();
+  this->advance_(1);
+  EXPECT_FALSE(this->co2_.has_state());
+  EXPECT_EQ(this->bus_.last_command(), 0xe4b8);
+}
+
+TEST_F(SCD4XTest, WaitsBeforeReadingStatusAndMeasurement) {
+  this->bus_.ready_status = 1;
+  this->component_.update();
+  this->advance_(1);
+  EXPECT_FALSE(this->bus_.early_read);
+  EXPECT_TRUE(this->co2_.has_state());
+}
+
+}  // namespace esphome::scd4x::testing
+
+#endif

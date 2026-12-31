@@ -37,6 +37,7 @@ class SCD4XComponent final : public PollingComponent, public sensirion_common::S
  protected:
   bool update_ambient_pressure_compensation_(uint16_t pressure_in_hpa);
   bool start_measurement_();
+  void poll_measurement_();
 
   float temperature_offset_;
   uint16_t altitude_compensation_{0};
