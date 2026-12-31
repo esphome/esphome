@@ -554,12 +554,12 @@ size_t AsyncWebServerRequest::get_header_to(const char *name, std::span<char> bu
   return request_get_header_to(*this, name, buf);
 }
 
+StringRef AsyncWebServerRequest::encoded_url() const {
+  return StringRef(this->req_->uri, strcspn(this->req_->uri, "?"));
+}
+
 StringRef AsyncWebServerRequest::url_to(std::span<char, URL_BUF_SIZE> buffer) const {
-  const char *uri = this->req_->uri;
-  const char *query_start = strchr(uri, '?');
-  size_t uri_len = query_start ? static_cast<size_t>(query_start - uri) : strlen(uri);
-  size_t copy_len = std::min(uri_len, URL_BUF_SIZE - 1);
-  memcpy(buffer.data(), uri, copy_len);
+  size_t copy_len = this->encoded_url().copy(buffer.data(), URL_BUF_SIZE - 1);
   buffer[copy_len] = '\0';
   // Decode URL-encoded characters in-place (e.g., %20 -> space)
   size_t decoded_len = url_decode(buffer.data());
@@ -881,7 +881,7 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
 
 /// Search post_query then URL query with a callback.
 /// Returns first truthy result, or value-initialized default.
-/// URL query is accessed directly from req->uri (same pattern as url_to()).
+/// URL query is accessed directly from req->uri.
 template<typename Func>
 static auto search_query_sources(httpd_req_t *req, const std::string &post_query, const char *name, Func func)
     -> decltype(func(nullptr, size_t{0}, name)) {
@@ -893,7 +893,6 @@ static auto search_query_sources(httpd_req_t *req, const std::string &post_query
   }
   // Use httpd API for query length, then access string directly from URI.
   // http_parser identifies components by offset/length without modifying the URI string.
-  // This is the same pattern used by url_to().
   auto len = httpd_req_get_url_query_len(req);
   if (len == 0) {
     return {};

@@ -116,8 +116,10 @@ class AsyncWebServerRequest {
   http_method method() const { return static_cast<http_method>(this->req_->method); }
   static constexpr size_t URL_BUF_SIZE = CONFIG_HTTPD_MAX_URI_LEN + 1;  ///< Buffer size for url_to()
   /// Write URL (without query string) to buffer, returns StringRef pointing to buffer.
-  /// URL is decoded (e.g., %20 -> space).
+  /// URL is decoded (e.g., %20 -> space). The buffer is large for the server task's small stack; prefer encoded_url().
   StringRef url_to(std::span<char, URL_BUF_SIZE> buffer) const;
+  /// The URL without the query string, still encoded. Points into the request; not nul-terminated.
+  StringRef encoded_url() const;
   // NOLINTNEXTLINE(readability-identifier-naming)
   size_t contentLength() const { return this->req_->content_len; }
 
