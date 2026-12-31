@@ -196,8 +196,12 @@ def test_boolean_endpoint_generates_valid_cpp(
         ("sample", "callback_", "ZigbeeSensor::on_sensor_state), float>"),
         (
             "contact",
-            "state_callbacks_",
-            "ZigbeeBinarySensor::on_binary_sensor_state), bool>",
+            # The full state block, so the first state after boot is sent too
+            "full_state_callbacks_",
+            (
+                "ZigbeeBinarySensor::on_binary_sensor_state), "
+                "std::optional<bool>, std::optional<bool>>"
+            ),
         ),
         ("toggle", "state_callback_", "ZigbeeSwitch::on_switch_state), bool>"),
     ],

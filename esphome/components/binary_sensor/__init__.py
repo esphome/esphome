@@ -589,6 +589,13 @@ _CLICK_DETECTORS = (
 STATE_LISTENERS = cg.EntityListeners(
     BinarySensor, "state_callbacks_", [(cg.bool_, "state")]
 )
+# Also run on the first state after boot and, without a value, when the state becomes unknown
+_OPTIONAL_BOOL = cg.optional.template(cg.bool_)
+FULL_STATE_LISTENERS = cg.EntityListeners(
+    BinarySensor,
+    "full_state_callbacks_",
+    [(_OPTIONAL_BOOL, "previous"), (_OPTIONAL_BOOL, "state")],
+)
 
 
 # Run a call (built with parent_ref and STATE_LISTENERS.param("state")) or method=(obj, Class, "name")

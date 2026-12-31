@@ -3,6 +3,7 @@
 #if defined(USE_ZIGBEE) && defined(USE_NRF52) && defined(USE_BINARY_SENSOR)
 #include "esphome/components/zigbee/zigbee_zephyr.h"
 #include "esphome/core/component.h"
+#include "esphome/core/optional.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 extern "C" {
 #include <zboss_api.h>
@@ -32,8 +33,8 @@ class ZigbeeBinarySensor final : public ZigbeeEntity, public Component {
   explicit ZigbeeBinarySensor(binary_sensor::BinarySensor * /*binary_sensor*/) {}
   void set_cluster_attributes(BinaryAttrs &cluster_attributes) { this->cluster_attributes_ = &cluster_attributes; }
 
-  /// From the binary sensor's listener block.
-  void on_binary_sensor_state(bool state);
+  /// From the binary sensor's full state listener block, which also gets the first state.
+  void on_binary_sensor_state(optional<bool> previous, optional<bool> state);
   void dump_config() override;
 
  protected:
