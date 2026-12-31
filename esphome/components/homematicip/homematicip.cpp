@@ -684,14 +684,18 @@ void HomematicIP::log_unused_(const Device &device, const Frame &frame, const Lo
 #endif
 
 void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now) {
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  char message_hex[2 * Frame::MAX_SIZE + 1];
-  ESP_LOGV(TAG, "Device %" PRIu32 " sent %s", this->number_(device),
-           format_hex_to(message_hex, message.data(), message.size()));
-#elif defined(USE_HOMEMATICIP_CUSTOM)
-  if (device.is_custom_())  // The same line as above
+#ifdef USE_HOMEMATICIP_CUSTOM
+  if (device.is_custom_()) {
     this->log_message_(device, LOG_STR("sent"), message);
+  } else
 #endif
+  {
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
+    char message_hex[2 * Frame::MAX_SIZE + 1];
+    ESP_LOGV(TAG, "Device %" PRIu32 " sent %s", this->number_(device),
+             format_hex_to(message_hex, message.data(), message.size()));
+#endif
+  }
 #ifdef USE_HOMEMATICIP_CUSTOM
   device.message_callback_.call(message);
 #endif
