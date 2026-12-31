@@ -323,6 +323,7 @@ async def to_code(config: ConfigType) -> None:
         config, interface, clock, HexInt(address), cg.ArrayInitializer(*network_key)
     )
     preferences.reserve_preferences(1, 4, in_flash=True)
+    custom_devices = []
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
         kind, type_, channel, _ = MODELS[device[CONF_MODEL]]
@@ -331,15 +332,18 @@ async def to_code(config: ConfigType) -> None:
         cg.add(_register_device(hub, var))
         if kind == KIND_CUSTOM:
             cg.add_define("USE_HOMEMATICIP_CUSTOM")
-            for conf in device.get(CONF_ON_MESSAGE, []):
-                await automation.build_callback_automation(
-                    var, "add_on_message_callback", [(cg.byte_span, "message")], conf
-                )
+            custom_devices.append((var, device))
         for key, options in REQUIRED_SETTINGS[kind].items():
             cg.add(get_setting(var, key).set_initial(options.index(device[key])))
         if (slat_time := device.get(CONF_SLAT_TIME)) is not None:
             steps = math.ceil(slat_time.total_milliseconds / 10)
             cg.add(get_setting(var, CONF_SLAT_TIME).set_initial(steps))
+    # After all devices exist, as an automation may use one that is listed later
+    for var, device in custom_devices:
+        for conf in device.get(CONF_ON_MESSAGE, []):
+            await automation.build_callback_automation(
+                var, "add_on_message_callback", [(cg.byte_span, "message")], conf
+            )
 
 
 PAIR_SCHEMA = cv.Schema(
