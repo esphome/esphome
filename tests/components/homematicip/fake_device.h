@@ -13,6 +13,7 @@
 #include <random>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/homematicip/homematicip.h"
@@ -48,7 +49,7 @@ struct Radio;
 struct FakeDevice {
   FakeDevice(Radio &radio, uint32_t type) : radio(radio), type(type) {}
   virtual ~FakeDevice() = default;
-  /// The flags and values of a status, without its number.
+  /// The flags and values of a status, without its number. If empty, the device only confirms the request.
   virtual Bytes status() = 0;
   /// The one that it sends when this channel is asked for.
   virtual Bytes channel_status(uint8_t channel) {
@@ -75,6 +76,8 @@ struct FakeDevice {
   /// The channel of the button, plus 0x40 for a long press.
   void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
   void receive(const Bytes &packet, uint32_t now);
+  /// Answers a command or a status request.
+  void carry_out(const Bytes &payload, uint32_t now);
   void loop(uint32_t now);
   void request_pairing();
   /// Asks for the counter of the access point.
@@ -83,6 +86,8 @@ struct FakeDevice {
   // As after a reset by hand
   void forget() {
     this->paired = this->knows_counter = false;
+    this->unanswered.clear();
+    this->held_back.clear();
     this->address = UNPAIRED_ADDRESS;
     this->send_again = 0;
   }
@@ -115,6 +120,12 @@ struct FakeDevice {
   int repeated{0};
   Bytes counter_reply;
   std::vector<uint8_t> answers;
+  /// As recorded: only acknowledges commands while its last message that needs an answer has none. After 13.2 s, it
+  /// sends this message once more and then goes on without an answer. The next message makes it carry them out.
+  bool holds_back{false};
+  Bytes unanswered;
+  uint32_t unanswered_at{0};
+  std::vector<Bytes> held_back;
   std::vector<Bytes> time_replies;
   /// By channel, list and index
   std::map<std::array<uint8_t, 3>, uint8_t> memory;
@@ -224,6 +235,10 @@ inline void FakeDevice::send(Content content, const Bytes &payload, uint32_t at)
   this->last =
       Frame::encrypted(this->address, this->access_point, content, payload, this->counter++, this->network_key);
   this->send_again = std::max(at, this->radio.now) + 150;
+  if (this->holds_back && content == Content::CONTENT_APPLICATION && (payload[0] & 0x80) != 0) {
+    this->unanswered = payload;
+    this->unanswered_at = this->radio.now;
+  }
   this->radio.waiting.emplace_back(at, to_packet(this->last));
 }
 
@@ -294,6 +309,10 @@ inline void FakeDevice::loop(uint32_t now) {
     return;
   }
   this->act(now);
+  if (!this->unanswered.empty() && now - this->unanswered_at >= 13200) {
+    this->send(Content::CONTENT_APPLICATION, Bytes(this->unanswered), 0);
+    this->unanswered.clear();
+  }
   if (this->send_again != 0 && now >= this->send_again) {
     this->radio.waiting.emplace_back(now, to_packet(this->last));
     this->send_again = now + 150 + this->radio.random() % 100;
@@ -370,10 +389,21 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
   const uint8_t number = this->last_number = payload[1];
   const bool is_command = payload[0] == 0x86, is_status_request = payload[0] == 0xA1;
   this->commands += is_command && !is_repeated;
-  if (is_repeated || this->only_acknowledges || this->refuses || !(is_command || is_status_request)) {
+  if (!is_repeated && !this->unanswered.empty() && payload[0] == 0x02 && number == this->unanswered[1])
+    this->unanswered.clear();
+  const bool is_held_back = !this->unanswered.empty() && (is_command || is_status_request);
+  if (!is_repeated && this->unanswered.empty()) {
+    for (const Bytes &message : std::exchange(this->held_back, {}))
+      this->carry_out(message, now);
+  }
+  if (is_repeated || is_held_back || this->only_acknowledges || this->refuses || !(is_command || is_status_request)) {
     this->radio.waiting.emplace_back(now + 10, to_packet(Frame::acknowledgement(frame)));
     if (is_repeated || this->only_acknowledges)
       return;
+    if (is_held_back) {
+      this->held_back.push_back(payload);
+      return;
+    }
     if (is_command || is_status_request) {
       this->send(Content::CONTENT_APPLICATION, {0x02, number, 0x81}, now + 60);
     } else if (payload[0] == 0xC1) {
@@ -390,12 +420,18 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
     }
     return;
   }
-  if (is_status_request) {
+  this->carry_out(payload, now);
+}
+
+inline void FakeDevice::carry_out(const Bytes &payload, uint32_t now) {
+  const bool is_command = payload[0] == 0x86;
+  const uint8_t number = payload[1];
+  if (!is_command) {
     ASSERT_EQ(payload.size(), 3u);
   }
   Bytes status =
       is_command ? this->command(Bytes(payload.begin() + 2, payload.end())) : this->channel_status(payload[2]);
-  if (is_command && this->only_confirms) {
+  if (status.empty() || (is_command && this->only_confirms)) {
     this->answer({0x02, number, 0}, now);
     return;
   }
