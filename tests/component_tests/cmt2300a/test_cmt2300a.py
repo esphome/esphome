@@ -145,7 +145,7 @@ def _add_link(option: str = "") -> dict[str, str]:
             {"868.3MHz": "433.92MHz", "pa_power: 14dBm": ""},
             "'cmt2300a.send_packet' needs 'pa_power'",
         ),
-        ({"interface: software": ""}, "needs 'interface: software'"),
+        ({"interface: software": ""}, "to use 'interface: software'"),
         (
             {"      - cmt2300a.set_mode_rx": "      - delay: 1s"},
             "the packet",
