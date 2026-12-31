@@ -406,6 +406,8 @@ class Device final {
     return this->is_requested_(Task::TASK_COMMAND) || this->has_waiting_level_() ||
            (!this->next_command_.empty() && !this->is_stop_());
   }
+  /// A short timer may be over before the status comes, which then looks as if the command was ignored.
+  void forget_timed_command_();
   /// Whether a stop is to be sent now
   bool has_stop_(uint32_t now) const {
     return this->is_requested_(Task::TASK_COMMAND) && this->is_stop_() && this->retry_.ready(now);

@@ -82,6 +82,10 @@ static constexpr uint8_t MAX_FAILURES = 2;
 // Levels that wait go out together, as they share the answer with all values. Each after the first counts as a half, so
 // that valves which move all the time leave airtime for other devices.
 static constexpr uint32_t NEXT_LEVEL_COST_MS = CommandLimit::COST_MS / 2;
+// The status after a confirmation may wait for an exchange with another device that gets no answer, and then needs
+// all its own sends. A longer timer is still running when the status comes, which shows whether it was ignored.
+static constexpr uint32_t MAX_STATUS_WAIT_MS =
+    2 * MAX_SENDS * (BUSY_TIMEOUT_MS + ACKNOWLEDGEMENT_TIMEOUT_MS) + ANSWER_TIMEOUT_MS;
 
 // The 868 MHz band may be used for 36 s of any hour, also all at once. The last request may need more than was left.
 static constexpr uint32_t MAX_AIRTIME_MS = 35700;
@@ -233,6 +237,15 @@ void Device::turn_on_for(uint32_t duration_ms) {
   // The limits of the configuration, also for a lambda
   duration_ms = std::clamp<uint32_t>(duration_ms, 1000, 24 * 60 * 60 * 1000);
   this->send_command(make_level_command(this->command_channel(), LEVEL_ON, encode_duration(duration_ms)));
+}
+
+void Device::forget_timed_command_() {
+  if (!this->has_timer_())
+    return;
+  const uint16_t duration = encode_uint16(this->command_[5], this->command_[6]);  // As encode_duration() makes it
+  const uint32_t duration_ms = static_cast<uint32_t>(duration >> 5) * 100 << (duration & 0x1F);
+  if (duration_ms <= MAX_STATUS_WAIT_MS)
+    this->command_.clear();
 }
 
 void Device::take_level_() {
@@ -784,12 +797,12 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
       this->finish_late_command_(device);
   } else if (is_late && message[2] < ANSWER_ERROR) {
     this->finish_late_command_(device);  // Or a timer would run twice
-    // A short timer may be over before the status comes, which then looks as if it was ignored
-    if (device.has_timer_())
-      device.command_.clear();
+    device.forget_timed_command_();
     device.request_(Task::TASK_STATUS);
     device.retry_.reset();  // Asks now, as a short timer may soon be over
   } else if (is_answer && task == Task::TASK_COMMAND) {
+    if (message[2] < ANSWER_ERROR && !device.is_requested_(Task::TASK_COMMAND))  // Not a newer command
+      device.forget_timed_command_();
     device.request_(Task::TASK_STATUS);  // This answer does not show what the command did
   } else if (is_answer && task == Task::TASK_STATUS && message[2] < ANSWER_ERROR &&
              !device.is_requested_(Task::TASK_COMMAND)) {
