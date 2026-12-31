@@ -65,10 +65,11 @@ struct HostKeySpec {
   uint8_t der_max;  // Room for the key in flash. Changing it loses the stored keys.
 };
 
-// In HostKeyType order. In DER, with their public keys, a P-384 key is 167 bytes and a P-521 key 223.
+// In HostKeyType order. In DER, with their public keys, an ed25519 key is 82 bytes, a P-384 key 167 and a P-521
+// key 223. Every type has its own record size, so a stored key of another type reads as no key.
 constexpr HostKeySpec HOST_KEY_SPECS[] = {
     {"ssh-ed25519", StringRef::from_lit("\0\0\0\013ssh-ed25519\0\0\0\040"), 0, ED25519_PUB_KEY_SIZE, ED25519_KEY_SIZE,
-     176},
+     96},
     {"ecdsa-sha2-nistp384", StringRef::from_lit("\0\0\0\023ecdsa-sha2-nistp384\0\0\0\010nistp384\0\0\0\141"),
      ECC_SECP384R1, 1 + 2 * 48, 48, 176},
     {"ecdsa-sha2-nistp521", StringRef::from_lit("\0\0\0\023ecdsa-sha2-nistp521\0\0\0\010nistp521\0\0\0\205"),
@@ -143,7 +144,7 @@ bool load_host_key(const HostKeySpec &spec, uint32_t hash, HostKeyRecord &record
   }
   if (decoded != 0) {
     if (stored) {
-      ESP_LOGW(TAG, "Stored host key is unreadable or of another type (%d): clients will see a new host key", decoded);
+      ESP_LOGW(TAG, "Stored host key is unreadable (%d): clients will see a new host key", decoded);
     }
     ESP_LOGI(TAG, "Generating host key");
     WC_RNG rng;
