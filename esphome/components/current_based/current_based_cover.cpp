@@ -147,6 +147,7 @@ void CurrentBasedCover::publish_(bool save) {
 
 void CurrentBasedCover::direction_idle_(float new_position) {
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  // Before the stop action: a movement that a command from it starts clears it again
   if (new_position == COVER_OPEN)
     this->opened_ = true;
 #endif
@@ -154,10 +155,11 @@ void CurrentBasedCover::direction_idle_(float new_position) {
   if (new_position != FLT_MAX) {
     this->position = new_position;
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-    this->past_open_ = 0.0f;
     if (new_position == COVER_OPEN) {
       this->past_open_ = this->open_end_ - COVER_OPEN;
       this->early_stops_ = 0;
+    } else {
+      this->past_open_ = 0.0f;
     }
 #endif
   }
@@ -435,22 +437,20 @@ void CurrentBasedCover::recompute_position_() {
   }
 
   const uint32_t elapsed = time_since(this->last_recompute_time_);
-  float way = dir * elapsed / action_dur;
-  float open_end = COVER_OPEN;
 #ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
   // The position covers the way from the closed end to the early stop, past_open_ the rest up to the open end
-  open_end = this->open_end_;
+  float from_closed;  // in units of the position
   if (this->open_end_ != COVER_OPEN && this->current_operation == COVER_OPERATION_OPENING) {
     const float left = std::max(this->time_to_end_(this->position + this->past_open_) - elapsed, 0.0f);
-    way = (COVER_OPEN - this->part_below_end_(left)) * open_end - this->position;
+    from_closed = (COVER_OPEN - this->part_below_end_(left)) * this->open_end_;
   } else {
-    way = way * open_end + this->past_open_;
+    from_closed = this->position + this->past_open_ + dir * elapsed / action_dur * this->open_end_;
   }
-#endif
-  way = clamp(this->position + way, COVER_CLOSED, open_end);
-  this->position = std::min(way, COVER_OPEN);
-#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
-  this->past_open_ = way - this->position;
+  from_closed = clamp(from_closed, COVER_CLOSED, this->open_end_);
+  this->position = std::min(from_closed, COVER_OPEN);
+  this->past_open_ = from_closed - this->position;
+#else
+  this->position = clamp(this->position + dir * elapsed / action_dur, COVER_CLOSED, COVER_OPEN);
 #endif
 
   this->last_recompute_time_ += elapsed;
