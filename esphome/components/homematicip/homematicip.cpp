@@ -771,7 +771,11 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   const bool is_reply = device.is_reply_(message) || (has_values && message[1] == device.sequence_);
   const bool is_answer = expects_answer(task) && is_reply;
   const bool is_late = is_reply && !is_answer && device.is_interrupted_;
+  if (!is_answer && device.must_repeat_stop_(now))
+    device.retry_.reset();  // It may have moved
   bool is_ignored = false;
+  // The answer ends it, but the router may still pass on the move before it
+  const Command stop = is_answer && device.must_repeat_stop_(now) ? device.command_ : Command{};
   if (type == TYPE_STATUS) {
     // Not to a command that still waits, but one that was interrupted may be confirmed late
     is_ignored = device.publish_(message, is_late || (is_answer && !device.is_replaced_()));
@@ -801,6 +805,10 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
       this->receive_settings_(device, message);
 #endif
     this->finish_exchange_(type != TYPE_ANSWER || message[2] < ANSWER_ERROR);
+    if (!stop.empty() && device.command_.empty() && device.next_command_.empty()) {
+      device.send_next_step(stop);
+      device.retry_.mark(now);
+    }
   }
   if (is_answer && task == Task::TASK_COMMAND)
     device.finish_level_();  // Only now, as a waiting level would keep a refusal from the entities
@@ -885,7 +893,7 @@ void HomematicIP::fail_waiting_(uint32_t now) {
   for (Device *device : this->devices_) {
     if (device->way_.is_waiting() && reached(now, device->way_.waiting().until)) {
       this->resume_exchange_(*device);
-      this->change_way_(*device);
+      this->change_way_(*device, now);
       this->fail_exchange_(now, MAX_SENDS);
     }
   }
@@ -954,6 +962,8 @@ void HomematicIP::receive_settings_(Device &device, std::span<const uint8_t> mes
 
 void HomematicIP::fail_exchange_(uint32_t now, uint8_t lost_sends) {
   Device &device = *this->exchange_.device;
+  if (device.must_repeat_stop_(now))
+    lost_sends = 0;
   device.restart_setting_();  // It may have restarted
   if (!device.is_stop_() && this->exchange_.step == Step::STEP_ACKNOWLEDGEMENT)
     device.limit_.add_lost(now);
@@ -1006,13 +1016,13 @@ uint16_t HomematicIP::max_failures_(const Device &device) const {
   return MAX_FAILURES * MAX_SENDS * (1 + this->count_routers_(device));
 }
 
-void HomematicIP::change_way_(Device &device) {
+void HomematicIP::change_way_(Device &device, uint32_t now) {
   const Exchange &exchange = this->exchange_;
   Device *const last = exchange.router;
   if (last == nullptr) {
     device.verified_ = false;  // It may have forgotten the counter
-  } else if (exchange.step == Step::STEP_ACKNOWLEDGEMENT && !exchange.was_busy) {
-    last->verified_ = false;  // So may the router, or it is gone
+  } else if (exchange.step == Step::STEP_ACKNOWLEDGEMENT && !exchange.was_busy && !device.must_repeat_stop_(now)) {
+    last->verified_ = false;  // So may the router, or it is gone. But it may not listen while it looks for a device.
     last->request_(Task::TASK_STATUS);
   }
   // Neither says that the way is a wrong one, or a message just came over another one
@@ -1138,7 +1148,7 @@ void HomematicIP::interrupt_exchange_(uint32_t now) {
     this->release_exchange_(true);
     return;
   }
-  this->change_way_(device);  // As after its last send
+  this->change_way_(device, now);  // As after its last send
   this->give_up_exchange_(now);
 }
 
@@ -1157,6 +1167,8 @@ void HomematicIP::continue_exchange_(uint32_t now) {
     const bool is_sent =
         this->send_(exchange.frame, is_answer_task(exchange.task) ? this->answer_airtime_ : this->request_airtime_);
     const bool is_soon = is_sent || (this->stop_sent_ && exchange.sends == 0);
+    if (is_sent && exchange.router != nullptr && exchange.task == Task::TASK_COMMAND && !exchange.device->is_stop_())
+      exchange.device->way_.mark_command(now);
     exchange.sends++;
     exchange.was_busy |= !is_sent;
     exchange.step = is_sent ? Step::STEP_ACKNOWLEDGEMENT : Step::STEP_BUSY;
@@ -1172,7 +1184,7 @@ void HomematicIP::continue_exchange_(uint32_t now) {
     this->set_exchange_aside_(now + OTHER_WAY_DELAY_MS);  // The device may have it, and send its answer over a router
   } else {
     if (!is_answer_task(exchange.task))
-      this->change_way_(*exchange.device);
+      this->change_way_(*exchange.device, now);
     this->fail_exchange_(now, MAX_SENDS);
   }
 }

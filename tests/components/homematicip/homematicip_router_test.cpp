@@ -13,7 +13,7 @@ struct FakePlug : public FakeSwitch {
   }
   void receive(const Bytes &packet, uint32_t now) override {
     RoutedFrame frame(packet);
-    if (this->is_unplugged)
+    if (this->is_unplugged || (this->is_deaf && this->has_message_for_device() && frame.source() == this->access_point))
       return;
     if (!this->messages.empty() && this->messages.front().tries > 0 && frame.destination() == this->address &&
         frame.source() == this->messages.front().destination && this->is_acknowledged_by(frame)) {
@@ -65,6 +65,10 @@ struct FakePlug : public FakeSwitch {
     message.at = now + (is_for_device && message.tries == 4 ? 2800 : 150 + this->radio.random() % 50);
   }
 
+  bool has_message_for_device() const {
+    return !this->messages.empty() && this->messages.front().destination != this->access_point;
+  }
+
   struct Message {
     uint32_t destination;
     Bytes packet;
@@ -76,6 +80,7 @@ struct FakePlug : public FakeSwitch {
   bool is_unplugged{false};
   bool reaches_no_device{false};
   bool is_searching{false};  // It does not know the device yet
+  bool is_deaf{false};       // While it has something for a device. Not recorded, but not ruled out either.
   int from_access_point{0};
 };
 
@@ -678,6 +683,118 @@ TEST_F(RouterTest, NothingMovesAfterAStop) {
     this->run_(20000);
     EXPECT_FALSE(this->motor_.is_moving) << pause;
     this->plug_.is_searching = false;
+  }
+}
+
+// The same with a lamp, whose commands are sent only once
+TEST_F(RouterTest, TheLastCommandCounts) {
+  this->pair_both_();
+  for (uint32_t pause = 0; pause < 2300; pause += 100) {
+    this->go_away_and_report_();
+    this->wait_for_free_commands_();
+    this->set_reach_(true, true);
+    this->plug_.is_searching = true;
+    this->control_(true, 300);
+    this->lamp_.report(this->lamp_.status());
+    this->run_(pause);
+    this->control_(false, 20000);
+    this->expect_state_(false);
+    this->plug_.is_searching = false;
+  }
+}
+
+// The plug acknowledges nothing until it has passed on the move, or not even the move. The shutter is out of reach, or
+// back in reach, so that the stop can overtake the move.
+TEST_F(RouterTest, AStopWinsAgainstAMoveThatThePlugStillHas) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->plug_.is_deaf = true;
+  int moving = 0, moved_ms = 0;
+  for (const bool is_back : {false, true}) {
+    for (uint32_t pause = 0; pause < 3000; pause += 100) {
+      this->motor_.set_reach(false);
+      this->motor_.report(this->motor_.status());
+      this->run_(3000);
+      this->wait_for_free_commands_();
+      this->plug_.look_for_routers(NETWORK_KEY);  // As it does every 10 minutes
+      this->run_(3000);
+      this->motor_.set_reach(is_back);
+      this->plug_.is_searching = true;
+      this->plug_.is_heard = pause % 200 == 0;
+      this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+      this->run_(100);
+      this->plug_.is_heard = true;
+      this->run_(pause);
+      this->motor_.stopped_at = 0;
+      this->third_device_->send_command({COMMAND_STOP, 4});
+      for (int ms = 0; ms < 20000; ms++) {
+        this->run_(1);
+        moved_ms += this->motor_.stopped_at != 0 && this->motor_.is_moving;
+      }
+      moving += this->motor_.is_moving;
+      this->motor_.is_moving = this->plug_.is_searching = false;
+    }
+  }
+  // Of 60. Very rarely, all frames collide. In a third of them, the move comes after the stop, for about 0.2 s.
+  EXPECT_LE(moving, 1);
+  EXPECT_LT(moved_ms, 20000);
+}
+
+// It may not listen while it looks for the shutter, so it is not gone
+TEST_F(RouterTest, TriesAStopOverThePlugAgain) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->motor_.set_reach(false);
+  this->motor_.report(this->motor_.status());
+  this->run_(3000);
+  this->plug_.is_deaf = this->plug_.is_searching = true;
+  this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+  this->run_(100);
+  this->radio_.sent.clear();
+  this->third_device_->send_command({COMMAND_STOP, 4});
+  this->run_(2400);
+  EXPECT_GT(
+      std::ranges::count_if(this->radio_.sent, [](const Bytes &packet) { return RoutedFrame(packet).is_to_router(); }),
+      4);
+}
+
+// For 6 s after the move, as the plug may still pass it on
+TEST_F(RouterTest, RepeatsAStopNowAndThen) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->motor_.set_reach(false);
+  this->motor_.report(this->motor_.status());
+  this->run_(3000);
+  this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+  this->run_(500);
+  this->motor_.commands = 0;
+  this->third_device_->send_command({COMMAND_STOP, 4});
+  this->run_(20000);
+  EXPECT_GE(this->motor_.commands, 3);
+  EXPECT_LE(this->motor_.commands, 5);
+}
+
+// The hub sends the stop again, but only until then
+TEST_F(RouterTest, ACommandAfterAStopCounts) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->motor_.set_reach(false);
+  this->motor_.report(this->motor_.status());
+  this->run_(3000);
+  for (const uint32_t pause : {0, 50, 100, 200, 1000, 3000}) {
+    this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+    this->run_(500);
+    this->third_device_->send_command({COMMAND_STOP, 4});
+    this->run_(pause);
+    this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+    this->run_(20000);
+    EXPECT_TRUE(this->motor_.is_moving) << pause;
+    this->third_device_->send_command({COMMAND_STOP, 4});
+    this->run_(20000);
+    EXPECT_FALSE(this->motor_.is_moving) << pause;
+    this->radio_.sent.clear();
+    this->run_(20000);
+    EXPECT_TRUE(this->radio_.sent.empty());
   }
 }
 

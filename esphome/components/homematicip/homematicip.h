@@ -138,16 +138,25 @@ class Way final {
   const Waiting &waiting() const { return this->waiting_; }
   void set_waiting(const Waiting &waiting) { this->waiting_ = waiting; }
   bool is_waiting() const { return this->waiting_.task != Task::TASK_NONE; }
+  /// A router got a command, or may have got it although it did not acknowledge it.
+  void mark_command(uint32_t now) { this->last_command_.mark(now); }
+  /// Whether a router may still pass on a command, also after a newer one that took another way.
+  bool may_hold_command(uint32_t now) const { return !this->last_command_.ready(now); }
 
  protected:
   Device *router_{nullptr};
   Waiting waiting_;
+  // It was recorded to look for an unknown device for 2.5 s, and to give up one out of reach after 3.4 s. Maybe both.
+  static constexpr uint32_t MAX_HOLD_MS = 6000;
+  RateLimiter<MAX_HOLD_MS> last_command_;
 #else
   Device *router() const { return nullptr; }
   void set_router(Device * /*router*/) {}
   Waiting waiting() const { return {}; }
   void set_waiting(const Waiting & /*waiting*/) {}
   bool is_waiting() const { return false; }
+  void mark_command(uint32_t /*now*/) {}
+  bool may_hold_command(uint32_t /*now*/) const { return false; }
 #endif
 };
 
@@ -381,6 +390,8 @@ class Device final {
 #endif
   }
   bool is_stop_() const { return !this->command_.empty() && this->command_[0] == COMMAND_STOP; }
+  /// Whether a router can still make it move after the stop. Neither an answer nor a failure ends the stop until then.
+  bool must_repeat_stop_(uint32_t now) const { return this->is_stop_() && this->way_.may_hold_command(now); }
   /// Whether it turns itself off again.
   bool has_timer_() const {
     return this->command_.size() == MAX_COMMAND_SIZE && this->command_[0] == COMMAND_SET_LEVEL;
@@ -579,7 +590,7 @@ class HomematicIP final : public Component {
   /// How many sends may fail until the device is given up. Each way to it gets the same number.
   uint16_t max_failures_(const Device &device) const;
   /// After the direct way, tries one router after the other, and then starts again.
-  void change_way_(Device &device);
+  void change_way_(Device &device, uint32_t now);
   bool has_stop_(uint32_t now) const;
   bool start_exchange_(uint32_t now);
   void interrupt_exchange_(uint32_t now);
