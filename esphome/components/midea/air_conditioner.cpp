@@ -1,5 +1,6 @@
 #if (defined(USE_ARDUINO) && !defined(USE_RP2) && !defined(USE_LIBRETINY)) || defined(USE_ESP_IDF)
 
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
@@ -110,9 +111,13 @@ void AirConditioner::request_appliance_data_() {
     b.request_group(MideaGroup::MIDEA_GROUP_11);
 }
 
+// NAN is a value the appliance does not report: publish it only once, when it replaces a known reading
 static void publish_known(Sensor *sensor, float value) {
-  if (std::isfinite(value))
+  if (std::isfinite(value)) {
     set_sensor(sensor, value);
+  } else if (sensor != nullptr && !std::isnan(sensor->get_raw_state())) {
+    sensor->publish_state(NAN);
+  }
 }
 
 #ifdef USE_BINARY_SENSOR
@@ -297,8 +302,9 @@ using dudanov::midea::FrameData;
 using dudanov::midea::FrameType;
 using dudanov::midea::ResponseStatus;
 
-static constexpr uint8_t GROUP_IDS[] = {1, 2, 4, 5, 7, 11};
+static constexpr uint8_t GROUP_IDS[] PROGMEM = {1, 2, 4, 5, 7, 11};
 static_assert(sizeof(GROUP_IDS) == static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT));
+static uint8_t group_id(uint8_t idx) { return progmem_read_byte(&GROUP_IDS[idx]); }
 
 /* ################## */
 /* ### FRAME DATA ### */
@@ -360,7 +366,7 @@ void Appliance::queue_status_query_() {
 }
 
 void Appliance::queue_group_query_(MideaGroup group) {
-  const uint8_t id = GROUP_IDS[static_cast<uint8_t>(group)];
+  const uint8_t id = group_id(static_cast<uint8_t>(group));
   ESP_LOGV(Constants::TAG, "Enqueuing a GET_GROUP_DATA(0x41) request for group %u", id);
   GroupQueryData data(id);
   this->m_queueRequest(
@@ -386,8 +392,13 @@ template<typename T> static void update(T &property, T value, bool &changed) {
 bool Appliance::read_status_fields_(const FrameData &data) {
   const uint8_t *d = data.data();
   // The data ends with the message counter and CRC, so the last field read (d[16]) needs 19 bytes
-  if (data.size() < 19)
+  if (data.size() < 19) {
+    if (!this->short_status_logged_) {
+      this->short_status_logged_ = true;
+      ESP_LOGW(Constants::TAG, "Status reply has %u bytes, expected 19; the status entities stay unknown", data.size());
+    }
     return false;
+  }
   bool changed = false;
   update(this->state_.status_valid, true, changed);
   update(this->state_.follow_me, static_cast<bool>(d[8] & 0x80), changed);
@@ -398,24 +409,26 @@ bool Appliance::read_status_fields_(const FrameData &data) {
 }
 
 static uint8_t bcd(uint8_t value) { return 10 * (value >> 4) + (value & 0x0F); }
+static bool is_bcd(uint8_t value) { return (value >> 4) <= 9 && (value & 0x0F) <= 9; }
 // Louver angles are 0-180 degrees; a larger value (0xF0 seen on a unit without an angle setting) is not an angle
 static float angle(uint8_t value) { return value <= 180 ? static_cast<float>(value) : NAN; }
 // Shortest reply that holds every field read from it, per group
-static constexpr uint8_t GROUP_MIN_SIZES[] = {17, 11, 21, 13, 14, 15};
+static constexpr uint8_t GROUP_MIN_SIZES[] PROGMEM = {17, 11, 21, 13, 14, 15};
 static_assert(sizeof(GROUP_MIN_SIZES) == static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT));
 
 ResponseStatus Appliance::read_group_(MideaGroup group, const FrameData &data) {
   const uint8_t *d = data.data();
   const uint8_t size = data.size();
   const uint8_t idx = static_cast<uint8_t>(group);
-  if (!data.hasID(0xC1) || size < 4 || (d[3] & 0x0F) != (GROUP_IDS[idx] & 0x0F))
+  const uint8_t id = group_id(idx);
+  if (!data.hasID(0xC1) || size < 4 || (d[3] & 0x0F) != (id & 0x0F))
     return ResponseStatus::RESPONSE_WRONG;
-  if (size < GROUP_MIN_SIZES[idx]) {
+  const uint8_t min_size = progmem_read_byte(&GROUP_MIN_SIZES[idx]);
+  if (size < min_size) {
     // A reply in a layout this code does not know; its entities stay unknown, so say why once
     if (!(this->short_groups_ & (1U << idx))) {
       this->short_groups_ |= 1U << idx;
-      ESP_LOGW(Constants::TAG, "Group %u reply has %u bytes, expected %u; its values stay unknown", GROUP_IDS[idx],
-               size, GROUP_MIN_SIZES[idx]);
+      ESP_LOGW(Constants::TAG, "Group %u reply has %u bytes, expected %u; its values stay unknown", id, size, min_size);
     }
     return ResponseStatus::RESPONSE_OK;
   }
@@ -448,6 +461,17 @@ ResponseStatus Appliance::read_group_(MideaGroup group, const FrameData &data) {
         power = static_cast<float>((static_cast<uint32_t>(d[16]) << 16) | (static_cast<uint32_t>(d[17]) << 8) | d[18]) *
                 0.1f;
       } else {
+        // A nibble above 9 means the unit reports binary; decoding it as BCD would feed wrong energy totals
+        static constexpr uint8_t ENERGY_BYTES[] = {4, 5, 6, 7, 12, 13, 14, 15, 16, 17, 18};
+        for (uint8_t i : ENERGY_BYTES) {
+          if (!is_bcd(d[i])) {
+            if (!this->bad_energy_logged_) {
+              this->bad_energy_logged_ = true;
+              ESP_LOGW(Constants::TAG, "Energy data is not BCD; set energy_format: BINARY");
+            }
+            return ResponseStatus::RESPONSE_OK;
+          }
+        }
         auto energy = [d](uint8_t i) {
           return 10000.0f * bcd(d[i]) + 100.0f * bcd(d[i + 1]) + bcd(d[i + 2]) + 0.01f * bcd(d[i + 3]);
         };
