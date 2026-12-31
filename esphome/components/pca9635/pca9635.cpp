@@ -20,29 +20,21 @@ static constexpr uint8_t PCA9635_LEDOUT_PWM = 0xAA;
 // Top bits of the register address enable auto-increment. 0x80 increments through all registers, and
 // exactly 16 bytes starting at PWM0 stay within PWM0..PWM15.
 static constexpr uint8_t PCA9635_PWM_AUTOINC = 0x80 | PCA9635_REGISTER_PWM0;
+static constexpr uint8_t PCA9635_LEDOUT_AUTOINC = 0x80 | PCA9635_REGISTER_LEDOUT0;
 
 void PCA9635Component::setup() {
   // Wake the oscillator and disable the LED All Call address.
-  if (!this->setup_check(this->write_byte(PCA9635_REGISTER_MODE1, PCA9635_MODE1_NORMAL),
-                         LOG_STR("PCA9635: MODE1 write failed")))
+  if (!this->setup_check(this->write_byte(PCA9635_REGISTER_MODE1, PCA9635_MODE1_NORMAL)))
     return;
   // The oscillator needs up to 500 us before the PWM registers may be accessed.
   delayMicroseconds(500);
 
-  if (!this->setup_check(this->write_byte(PCA9635_REGISTER_MODE2, PCA9635_MODE2_TOTEM_POLE),
-                         LOG_STR("PCA9635: MODE2 write failed")))
-    return;
-
   // Write the cache (all zero at setup) before enabling the outputs. The chip keeps its registers over an
   // MCU-only reset, so without this a channel could stay on while the cache believes it is 0.
-  if (!this->setup_check(this->write_bytes(PCA9635_PWM_AUTOINC, this->pwm_written_, sizeof(this->pwm_written_)),
-                         LOG_STR("PCA9635: PWM clear failed")))
-    return;
-
-  for (uint8_t reg = PCA9635_REGISTER_LEDOUT0; reg < PCA9635_REGISTER_LEDOUT0 + 4; reg++) {
-    if (!this->setup_check(this->write_byte(reg, PCA9635_LEDOUT_PWM), LOG_STR("PCA9635: LEDOUT write failed")))
-      return;
-  }
+  const uint8_t ledout[4] = {PCA9635_LEDOUT_PWM, PCA9635_LEDOUT_PWM, PCA9635_LEDOUT_PWM, PCA9635_LEDOUT_PWM};
+  this->setup_check(this->write_byte(PCA9635_REGISTER_MODE2, PCA9635_MODE2_TOTEM_POLE) &&
+                    this->write_bytes(PCA9635_PWM_AUTOINC, this->pwm_written_, sizeof(this->pwm_written_)) &&
+                    this->write_bytes(PCA9635_LEDOUT_AUTOINC, ledout, sizeof(ledout)));
 }
 
 void PCA9635Component::dump_config() {
