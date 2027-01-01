@@ -1,5 +1,6 @@
 import esphome.codegen as cg
-from esphome.components import speaker
+from esphome.components import speaker, usb_host
+from esphome.components.const import CONF_PID
 import esphome.config_validation as cv
 from esphome.const import CONF_BUFFER_SIZE, CONF_SAMPLE_RATE
 from esphome.types import ConfigType
@@ -58,4 +59,4 @@ async def to_code(config: ConfigType) -> None:
     await speaker.register_speaker(var, config)
     hub = await cg.get_variable(config[CONF_USB_AUDIO_ID])
     await cg.register_parented(var, hub)
-    cg.add(hub.register_speaker(var))
+    cg.add(hub.register_speaker(var, config[usb_host.CONF_VID], config[CONF_PID]))

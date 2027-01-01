@@ -79,6 +79,12 @@ struct USBAudioEvent {
   // STARTED: the start will fail the same way until the device reconnects: the device does not support the configured
   // format, or the host cannot allocate its pipe.
   bool rejected{false};
+  // OPENED: the device is not the one the platform is configured for; the worker closed it again.
+  bool ignored{false};
+  // OPENED: closing the ignored device failed, so the main loop has to retry that.
+  bool close_failed{false};
+  // OPENED: reading the vid and pid of the ignored device failed, so it may still be the configured device.
+  bool id_unread{false};
 };
 
 class USBAudioComponent : public Component {
@@ -90,8 +96,13 @@ class USBAudioComponent : public Component {
   float get_setup_priority() const override { return setup_priority::BUS - 1.0f; }
   bool teardown() override;
 
-  void register_speaker(USBAudioStream *speaker) { this->endpoint_(Endpoint::SPEAKER).platform = speaker; }
-  void register_microphone(USBAudioStream *microphone) { this->endpoint_(Endpoint::MICROPHONE).platform = microphone; }
+  /// A vid or pid of 0 matches any device.
+  void register_speaker(USBAudioStream *speaker, uint16_t vid, uint16_t pid) {
+    this->register_endpoint_(Endpoint::SPEAKER, speaker, vid, pid);
+  }
+  void register_microphone(USBAudioStream *microphone, uint16_t vid, uint16_t pid) {
+    this->register_endpoint_(Endpoint::MICROPHONE, microphone, vid, pid);
+  }
 
   /// Main loop only. An open speaker is available even while idle.
   /// If the initial open and the idle retry both fail, the speaker stays unavailable. A playback request or a
@@ -119,6 +130,22 @@ class USBAudioComponent : public Component {
   static constexpr size_t OP_QUEUE_LENGTH = 8;
   // Extra driver ring buffer space above the speaker's buffer_size, see Op::Type::OPEN.
   static constexpr uint32_t SPEAKER_RING_SLACK = 4;
+  static constexpr size_t MAX_CONNECTS = 4;
+
+  struct Connect {
+    uint8_t addr;
+    uint8_t iface;
+  };
+
+  /// Connects to try later, oldest first, without duplicates.
+  struct ConnectList {
+    std::array<Connect, MAX_CONNECTS> items{};
+    uint8_t count{0};
+    /// When the list is full the oldest one is dropped.
+    void add(Connect connect);
+    /// The list must not be empty.
+    Connect take_first();
+  };
 
   struct EndpointState {
     // Read by the platform tasks and the worker; cleared first when the device goes away.
@@ -126,6 +153,9 @@ class USBAudioComponent : public Component {
     // A lost device, closed by the worker once the platform reports stream_idle().
     uac_host_device_handle_t closing{nullptr};
     USBAudioStream *platform{nullptr};
+    // The device the platform is configured for; 0 matches any.
+    uint16_t vid{0};
+    uint16_t pid{0};
     uint8_t iface{0};
     bool stream_started{false};
     // The platform asked for the stream and has not stopped it.
@@ -138,14 +168,12 @@ class USBAudioComponent : public Component {
     bool close_queued{false};
     // Counts resume() and suspend() calls, so a RESUMED that a later suspend overtook is ignored.
     uint8_t request_seq{0};
-    // A connect that arrived while the old handle was still opening or closing; opened once that finishes.
-    bool connect_deferred{false};
-    uint8_t deferred_addr{0};
-    uint8_t deferred_iface{0};
-    // The last open failed; the next resume() retries it at this address and interface.
-    bool open_failed{false};
-    uint8_t failed_addr{0};
-    uint8_t failed_iface{0};
+    // Connects that arrived while the old handle was still opening or closing, oldest first; opened one at a time
+    // once that finishes. When the opened device is not the configured one, the next one is tried.
+    ConnectList deferred{};
+    // Opens that failed since the last device that opened. Any of them can be the configured device, because its vid
+    // and pid are only known once it is open, so a retry tries them all.
+    ConnectList failed{};
     // A failed close keeps `closing` and is retried after this time, a limited number of times.
     uint8_t close_attempts{0};
     uint32_t close_retry_ms{0};
@@ -170,6 +198,9 @@ class USBAudioComponent : public Component {
     };
 
     uac_host_device_handle_t handle{nullptr};
+    // OPEN: the device the platform is configured for; 0 matches any.
+    uint16_t vid{0};
+    uint16_t pid{0};
     uint8_t addr{0};
     uint8_t iface_num{0};
     // RESUME: copied to the result, see EndpointState::request_seq.
@@ -182,10 +213,24 @@ class USBAudioComponent : public Component {
 
   EndpointState &endpoint_(Endpoint endpoint) { return this->endpoints_[static_cast<size_t>(endpoint)]; }
   const EndpointState &endpoint_(Endpoint endpoint) const { return this->endpoints_[static_cast<size_t>(endpoint)]; }
+  void register_endpoint_(Endpoint endpoint, USBAudioStream *platform, uint16_t vid, uint16_t pid) {
+    auto &ep = this->endpoint_(endpoint);
+    ep.platform = platform;
+    ep.vid = vid;
+    ep.pid = pid;
+  }
   void process_events_(uint32_t now);
   void process_event_(const USBAudioEvent &event, uint32_t now);
   void open_stream_(Endpoint endpoint, uint8_t addr, uint8_t iface_num);
-  void on_opened_(const USBAudioEvent &event);
+  /// Open the oldest deferred connect, if there is one.
+  bool open_deferred_(Endpoint endpoint);
+  /// Try the devices again that failed to open.
+  void retry_failed_(Endpoint endpoint);
+  /// After a device that was not opened: try the next one, or report the failed opens and schedule their retry.
+  void open_next_(Endpoint endpoint);
+  /// Retry a failed speaker open once per connect.
+  void schedule_speaker_retry_(Endpoint endpoint);
+  void on_opened_(const USBAudioEvent &event, uint32_t now);
   void on_started_(const USBAudioEvent &event);
   void on_resumed_(const USBAudioEvent &event);
   void on_closed_(const USBAudioEvent &event, uint32_t now);

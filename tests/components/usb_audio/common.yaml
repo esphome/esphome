@@ -9,6 +9,8 @@ microphone:
     bits_per_sample: 16bit
     num_channels: 2
     buffer_size: 9600
+    vid: 0x046D
+    pid: 0x0990
 
 speaker:
   - platform: usb_audio
@@ -19,6 +21,7 @@ speaker:
     num_channels: 2
     buffer_size: 6400
     write_timeout: 20ms
+    vid: 0x03F0
 
 binary_sensor:
   - platform: template
