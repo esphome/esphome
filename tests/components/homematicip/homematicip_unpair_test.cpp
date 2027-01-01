@@ -29,6 +29,16 @@ class UnpairTest : public AccessPointTest {
     this->hub_->unpair(1);
     this->run_until_([this] { return this->lamp_.is_ready; });
   }
+  /// In the next minute
+  void expect_only_replies_() {
+    const size_t sent = this->radio_.sent.size();
+    this->run_(60 * 1000);
+    for (size_t i = sent; i < this->radio_.sent.size(); i++) {
+      Frame frame;
+      ASSERT_TRUE(frame.decode(this->radio_.sent[i]));
+      EXPECT_NE(frame.content(), Content::CONTENT_APPLICATION);
+    }
+  }
 
   FakeSwitch lamp_{this->radio_};
   FakeSwitch other_{this->radio_};
@@ -109,13 +119,7 @@ TEST_F(UnpairTest, NoAnswerIsSentToADeviceThatIsGone) {
   this->unpair_until_it_is_ready_();
   this->lamp_.report(this->lamp_.status(), 0x85, this->radio_.now + 300);
   this->run_until_([this] { return !this->lamp_.paired; });
-  const size_t sent = this->radio_.sent.size();
-  this->run_(60 * 1000);
-  for (size_t i = sent; i < this->radio_.sent.size(); i++) {
-    Frame frame;
-    ASSERT_TRUE(frame.decode(this->radio_.sent[i]));
-    EXPECT_NE(frame.content(), Content::CONTENT_APPLICATION);
-  }
+  this->expect_only_replies_();
 }
 
 // A shutter that ends its calibration just then has a new running time
@@ -136,13 +140,7 @@ TEST_F(UnpairTest, ASettingThatChangedAtTheEndIsOnlyReadAfterPairingAgain) {
   this->lamp_.memory[{3, 1, 0x9E}] = 0xC8;
   this->lamp_.report({0, 0x80, 8, 3, 0, 13, 3, 1}, 0x85, this->radio_.now + 300);
   this->run_until_([this] { return !this->lamp_.paired; });
-  const size_t sent = this->radio_.sent.size();
-  this->run_(60 * 1000);
-  for (size_t i = sent; i < this->radio_.sent.size(); i++) {
-    Frame frame;
-    ASSERT_TRUE(frame.decode(this->radio_.sent[i]));
-    EXPECT_NE(frame.content(), Content::CONTENT_APPLICATION);
-  }
+  this->expect_only_replies_();
   this->hub_->pair(1, QR_CODE);
   this->run_(20000);
   EXPECT_EQ(this->lamp_.reads, 2);
