@@ -356,12 +356,14 @@ async def to_code(config: ConfigType) -> None:
             )
 
 
-PAIR_SCHEMA = cv.Schema(
+UNPAIR_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.use_id(HomematicIP),
         cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
-        cv.Required(CONF_CODE): cv.templatable(cv.sensitive(_validate_code)),
     }
+)
+PAIR_SCHEMA = UNPAIR_SCHEMA.extend(
+    {cv.Required(CONF_CODE): cv.templatable(cv.sensitive(_validate_code))}
 )
 automation.register_apply_action(
     PAIR_ACTION,
@@ -371,12 +373,6 @@ automation.register_apply_action(
     ),
 )
 
-UNPAIR_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(): cv.use_id(HomematicIP),
-        cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
-    }
-)
 _unpair_builder = automation.apply_action_builder(
     UNPAIR_ACTION,
     UNPAIR_SCHEMA,
