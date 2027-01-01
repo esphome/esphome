@@ -19,22 +19,20 @@ class AddressableLightDisplay final : public display::DisplayBuffer {
     light_ = static_cast<light::AddressableLight *>(state->get_output());
   }
   void set_enabled(bool enabled) {
-    if (light_state_) {
-      if (enabled_ && !enabled) {  // enabled -> disabled
-        // - Tell the parent light to refresh, effectively wiping the display. Also
-        //   restores the previous effect (if any).
-        if (this->last_effect_index_.has_value()) {
-          light_state_->make_call().set_effect(*this->last_effect_index_).perform();
+    if (this->light_state_) {
+      const uint32_t current_effect_index = this->light_state_->get_current_effect_index();
+      if (enabled) {
+        // The display is enabled at boot, so an effect may also have started while it was enabled
+        if (!this->enabled_ || current_effect_index != 0) {
+          this->last_effect_index_ = current_effect_index;
+          this->light_state_->make_call().set_effect(uint32_t{0}).perform();
         }
-
-      } else if (!enabled_ && enabled) {  // disabled -> enabled
-        // - Save the current effect index.
-        this->last_effect_index_ = light_state_->get_current_effect_index();
-        // - Disable any current effect.
-        light_state_->make_call().set_effect(uint32_t{0}).perform();
+      } else if (this->enabled_) {
+        // Redraws the light, which wipes the display, and restores the previous effect (if any)
+        this->light_state_->make_call().set_effect(this->last_effect_index_.value_or(current_effect_index)).perform();
       }
     }
-    enabled_ = enabled;
+    this->enabled_ = enabled;
   }
   bool get_enabled() { return enabled_; }
 
