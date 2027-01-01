@@ -63,15 +63,28 @@
 
 */
 
-#if defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S3)
+#if defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_HOST)
 #include "speex_dsp.h"
 #include <math.h>
 #include <string.h>
+#ifdef USE_HOST
+#include "aec_speexdsp/dsp_test_backend.h"
+#define ESP_LOGW(...) ((void) 0)
+#else
 #include "esp_dsp.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_memory_utils.h"
+#endif
 
-enum { FRAME = AEC_SPEEX_FRAME_SIZE, RATE = 16000, FFT_SIZE = 2 * FRAME, NB_BANDS = 24, BINS = FRAME + NB_BANDS };
+enum {
+  FRAME = AEC_SPEEX_FRAME_SIZE,
+  RATE = 16000,
+  FFT_SIZE = 2 * FRAME,
+  NB_BANDS = 24,
+  BINS = FRAME + NB_BANDS,
+  MAX_PARTITIONS = 16
+};
 
 // The S3 vector FFT needs 16-byte alignment. Both stages use the same workspace, sequentially.
 typedef struct {
@@ -318,7 +331,7 @@ typedef struct {
   float Pey;
   float Pyy;
   float window[FFT_SIZE];
-  float prop[64];
+  float prop[MAX_PARTITIONS];
   FFT *fft_table;
   float memX, memD, memE;
   float preemph;
@@ -329,7 +342,7 @@ typedef struct {
 static inline void filter_dc_notch16(const int16_t *in, float radius, float *out, int len, float *mem, int stride) {
   int i;
   float den2;
-  den2 = radius * radius + .7 * (1 - radius) * (1 - radius);
+  den2 = radius * radius + .7f * (1 - radius) * (1 - radius);
   for (i = 0; i < len; i++) {
     float vin = in[i * stride];
     float vout = mem[0] + vin;
@@ -460,14 +473,14 @@ static void echo_init(SpeexEchoState *st) {
   st->beta0 = 2.0f * FRAME / RATE;
   st->beta_max = .5f * FRAME / RATE;
   for (i = 0; i < N; i++)
-    st->window[i] = .5 - .5 * cos(2 * M_PI * i / N);
+    st->window[i] = .5f - .5f * cosf(2.f * (float) M_PI * i / N);
   for (i = 0; i <= FRAME; i++)
     st->power_1[i] = 1.f;
   {
     float sum = 0;
     /* Ratio of ~10 between adaptation rate of first and last block */
     float decay = expf(-(2.4f / ((float) M)));
-    st->prop[0] = .7;
+    st->prop[0] = .7f;
     sum = st->prop[0];
     for (i = 1; i < M; i++) {
       st->prop[i] = st->prop[i - 1] * decay;
@@ -477,7 +490,7 @@ static void echo_init(SpeexEchoState *st) {
       st->prop[i] = .8f * st->prop[i] / sum;
     }
   }
-  st->preemph = .9;
+  st->preemph = .9f;
   st->notch_radius = .982f;
   st->Pey = st->Pyy = 1.f;
 }
@@ -540,7 +553,7 @@ static void speex_echo_cancellation(SpeexEchoState *st, const int16_t *in, const
 
   if (++st->partition_index >= M - 1)
     st->partition_index = 0;
-  ss = .35 / M;
+  ss = .35f / M;
   ss_1 = 1 - ss;
   /* Apply a notch filter to make sure DC doesn't end up causing problems */
   filter_dc_notch16(in, st->notch_radius, st->input, FRAME, st->notch_mem, 1);
@@ -692,7 +705,7 @@ static void speex_echo_cancellation(SpeexEchoState *st, const int16_t *in, const
   power_spectrum(st->Y, st->Yf, N);
 
   /* Reset on invalid energy or sustained filter divergence. */
-  if (!(Syy >= 0 && Sxx >= 0 && See >= 0) || !(Sff < N * 1e9 && Syy < N * 1e9 && Sxx < N * 1e9)) {
+  if (!(Syy >= 0 && Sxx >= 0 && See >= 0) || !(Sff < N * 1e9f && Syy < N * 1e9f && Sxx < N * 1e9f)) {
     st->divergence_count += 50;
     for (i = 0; i < FRAME; i++)
       out[i] = 0;
@@ -746,12 +759,12 @@ static void speex_echo_cancellation(SpeexEchoState *st, const int16_t *in, const
   /* leak_estimate is the linear regression result */
   st->leak_estimate = st->Pey / st->Pyy;
   /* Compute Residual to Error Ratio */
-  RER = (.0001 * Sxx + 3. * (st->leak_estimate * Syy)) / See;
+  RER = (.0001f * Sxx + 3.f * (st->leak_estimate * Syy)) / See;
   /* Check for y in e (lower bound on RER) */
   if (RER < Sey * Sey / (1 + See * Syy))
     RER = Sey * Sey / (1 + See * Syy);
-  if (RER > .5)
-    RER = .5;
+  if (RER > .5f)
+    RER = .5f;
   /* We consider that the filter has had minimal adaptation if the following is true*/
   if (!st->adapted && st->sum_adapt > M && st->leak_estimate * Syy > .03f * Syy) {
     st->adapted = 1;
@@ -763,9 +776,9 @@ static void speex_echo_cancellation(SpeexEchoState *st, const int16_t *in, const
       /* Compute frequency-domain adaptation mask */
       r = st->leak_estimate * st->Yf[i];
       e = st->Rf[i] + 1;
-      if (r > .5 * e)
-        r = .5 * e;
-      r = .7 * r + .3 * ((float) (RER * e));
+      if (r > .5f * e)
+        r = .5f * e;
+      r = .7f * r + .3f * (RER * e);
 
       st->power_1[i] = r / (e * (st->power[i] + 10));
     }
@@ -774,8 +787,8 @@ static void speex_echo_cancellation(SpeexEchoState *st, const int16_t *in, const
     float adapt_rate = 0;
     if (Sxx > N * 1000.f) {
       tmp32 = .25f * Sxx;
-      if (tmp32 > .25 * See)
-        tmp32 = .25 * See;
+      if (tmp32 > .25f * See)
+        tmp32 = .25f * See;
       adapt_rate = tmp32 / See;
     }
     for (i = 0; i <= FRAME; i++)
@@ -807,7 +820,7 @@ static void speex_echo_get_residual(SpeexEchoState *st, float *residual_echo) {
     st->y[i] = st->window[i] * st->last_y[i];
   /* Compute power spectrum of the echo */
   spx_fft(st->fft_table, st->y, st->Y);
-  if (st->leak_estimate > .5)
+  if (st->leak_estimate > .5f)
     leak2 = 1;
   else
     leak2 = 2 * st->leak_estimate;
@@ -958,7 +971,7 @@ static void preprocess_init(SpeexPreprocessState *st, const AecSpeexConfig *conf
   for (i = 0; i < N; i++)
     st->update_prob[i] = 1;
   for (i = 0; i < N; i++) {
-    float ff = ((float) i) * .5 * sampling_rate / ((float) N);
+    float ff = ((float) i) * .5f * sampling_rate / ((float) N);
     st->loudness_weight[i] = .35f - .35f * ff / 16000.f + .73f * expf(-.5f * (ff - 3800.f) * (ff - 3800.f) / 9e5f);
     if (st->loudness_weight[i] < .01f)
       st->loudness_weight[i] = .01f;
@@ -1057,7 +1070,7 @@ static void speex_compute_agc(SpeexPreprocessState *st, float Pframe, float *ft)
       st->init_max *= 1.f + .1f * Pframe * Pframe;
   }
   target_gain = .001f * st->agc_level * powf(st->loudness / (1e-4f + st->loudness_accum), -1.0f / 5.f);
-  if ((Pframe > .5 && st->nb_adapt > 20) || target_gain < st->agc_gain) {
+  if ((Pframe > .5f && st->nb_adapt > 20) || target_gain < st->agc_gain) {
     const float increase_limit = st->max_increase_step * st->agc_gain;
     const float decrease_limit = st->max_decrease_step * st->agc_gain;
     if (target_gain > increase_limit)
@@ -1150,7 +1163,7 @@ static void speex_preprocess_run(SpeexPreprocessState *st, int16_t *x) {
   if (st->nb_adapt > 20000)
     st->nb_adapt = 20000;
   st->min_count++;
-  beta = MAX_VALUE(.03, 1.f / (st->nb_adapt));
+  beta = MAX_VALUE(.03f, 1.f / (st->nb_adapt));
   beta_1 = 1.f - beta;
   M = NB_BANDS;
   /* Estimate residual echo. */
@@ -1297,35 +1310,48 @@ struct AecSpeexState {
   SpeexPreprocessState pre;
 };
 
-static void *allocate_zeroed(size_t size) {
-  void *p = heap_caps_aligned_calloc(16, 1, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+// Leave space for the audio task, Wi-Fi and other internal-only allocations.
+static void *allocate_zeroed(size_t size, int prefer_internal) {
+  const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+  void *p = NULL;
+  if (prefer_internal && heap_caps_get_free_size(caps) >= size + 96 * 1024)
+    p = heap_caps_aligned_calloc(16, 1, size, caps);
   if (p == NULL)
     p = heap_caps_aligned_calloc(16, 1, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   return p;
 }
 
+static size_t filter_bytes(const SpeexEchoState *echo) { return (3 * echo->M + 1) * FFT_SIZE * sizeof(float); }
+
+AecSpeexMemory aec_speex_memory(const AecSpeexState *state) {
+  const size_t filter = filter_bytes(&state->echo);
+  const size_t internal =
+      (esp_ptr_internal(state) ? sizeof(*state) : 0) + (esp_ptr_internal(state->echo.X) ? filter : 0);
+  return (AecSpeexMemory) {internal, sizeof(*state) + filter - internal};
+}
+
 AecSpeexState *aec_speex_create(const AecSpeexConfig *config) {
-  if (config->filter_length < FRAME || config->filter_length > 64 * FRAME || config->filter_length % FRAME != 0)
+  if (config->filter_length < FRAME || config->filter_length > MAX_PARTITIONS * FRAME ||
+      config->filter_length % FRAME != 0)
     return NULL;
-  AecSpeexState *st = allocate_zeroed(sizeof(*st));
+  // ESP-DSP owns the shared transform tables. Other components may also use them.
+  const esp_err_t err = dsps_fft4r_init_fc32(NULL, 1024);
+  if ((err != ESP_OK && err != ESP_ERR_DSP_REINITIALIZED) || dsps_fft4r_w_table_size < 2 * FRAME)
+    return NULL;
+  AecSpeexState *st = allocate_zeroed(sizeof(*st), 1);
   if (st == NULL)
     return NULL;
   SpeexEchoState *echo = &st->echo;
   echo->M = config->filter_length / FRAME;
-  const size_t partition_bytes = FFT_SIZE * sizeof(float);
-  echo->X = allocate_zeroed((echo->M + 1) * partition_bytes);
-  echo->W = allocate_zeroed(echo->M * partition_bytes);
-  echo->foreground = allocate_zeroed(echo->M * partition_bytes);
-  if (echo->X == NULL || echo->W == NULL || echo->foreground == NULL) {
+
+  // Keep all three arrays together. Large filters never compete for internal RAM.
+  echo->X = allocate_zeroed(filter_bytes(echo), config->filter_length <= 1024);
+  if (echo->X == NULL) {
     aec_speex_destroy(st);
     return NULL;
   }
-  // ESP-DSP owns the shared transform tables. Other components may also use them.
-  const esp_err_t err = dsps_fft4r_init_fc32(NULL, 1024);
-  if ((err != ESP_OK && err != ESP_ERR_DSP_REINITIALIZED) || dsps_fft4r_w_table_size < 2 * FRAME) {
-    aec_speex_destroy(st);
-    return NULL;
-  }
+  echo->W = echo->X + (echo->M + 1) * FFT_SIZE;
+  echo->foreground = echo->W + echo->M * FFT_SIZE;
   fft_init(&st->fft);
   echo->fft_table = &st->fft;
   echo_init(echo);
@@ -1335,12 +1361,18 @@ AecSpeexState *aec_speex_create(const AecSpeexConfig *config) {
   return st;
 }
 
+#ifdef USE_HOST
+void aec_speex_test_round_trip(AecSpeexState *state, float *data) {
+  float spectrum[FFT_SIZE];
+  spx_fft(&state->fft, data, spectrum);
+  spx_ifft(&state->fft, spectrum, data);
+}
+#endif
+
 void aec_speex_destroy(AecSpeexState *state) {
   if (state == NULL)
     return;
   heap_caps_free(state->echo.X);
-  heap_caps_free(state->echo.W);
-  heap_caps_free(state->echo.foreground);
   heap_caps_free(state);
 }
 

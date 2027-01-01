@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <memory>
+#include <freertos/queue.h>
 
 #include "speex_dsp.h"
 
@@ -47,7 +48,8 @@ class AECSpeaker final : public speaker::Speaker {
   void play_wake_beep();
   bool is_wake_beep_active() const;
   size_t render(int16_t *output, float gain);
-  void notify_output(size_t frames);
+  void notify_output(size_t frames, int64_t end_us);
+  void reset_dma();
 
  protected:
   std::unique_ptr<ring_buffer::RingBuffer> buffer_;
@@ -81,6 +83,8 @@ class AECSpeexDSP final : public Component {
 
  protected:
   esp_err_t setup_i2s_();
+  static bool on_sent(i2s_chan_handle_t handle, i2s_event_data_t *event, void *context);
+  static bool on_overflow(i2s_chan_handle_t handle, i2s_event_data_t *event, void *context);
   void run_();
   void cleanup_();
 
@@ -91,6 +95,8 @@ class AECSpeexDSP final : public Component {
   AecSpeexState *dsp_{nullptr};
   i2s_chan_handle_t rx_{nullptr};
   i2s_chan_handle_t tx_{nullptr};
+  QueueHandle_t sent_times_{nullptr};
+  std::atomic<bool> tx_overflow_{false};
   gpio_num_t din_;
   gpio_num_t dout_;
   uint8_t microphone_slot_;

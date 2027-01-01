@@ -19,6 +19,12 @@ typedef struct {
   uint8_t agc_max_gain_db;
 } AecSpeexConfig;
 
+typedef struct {
+  uint32_t internal;
+  uint32_t external;
+} AecSpeexMemory;
+
+AecSpeexMemory aec_speex_memory(const AecSpeexState *state);
 AecSpeexState *aec_speex_create(const AecSpeexConfig *config);
 void aec_speex_destroy(AecSpeexState *state);
 

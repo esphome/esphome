@@ -52,7 +52,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MICROPHONE_SLOT, default=0): cv.int_range(min=0, max=3),
             cv.Required(CONF_REFERENCE_SLOT): cv.int_range(min=0, max=3),
             cv.Optional(CONF_FILTER_LENGTH, default=1024): cv.one_of(
-                256, 512, 1024, 2048, 4096, 8192, 16384, int=True
+                256, 512, 1024, 2048, 4096, int=True
             ),
             cv.Optional(CONF_AGC_MAX_GAIN_DB, default=0): cv.int_range(min=0, max=60),
             cv.Optional(CONF_NOISE_SUPPRESSION_LEVEL_DB, default=15): cv.int_range(

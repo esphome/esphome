@@ -108,7 +108,7 @@ and DAC separately for the same sample rate and bit depth. Leave the bus's
 | `i2s_dout_pin` | Data to the DAC | Required |
 | `microphone_slot` | Microphone input, 0 to 3 | 0 |
 | `reference_slot` | Playback input, 0 to 3, distinct from the microphone | Required |
-| `filter_length` | Echo path in samples, powers of two from 256 to 16384 | 1024 (64 ms) |
+| `filter_length` | Echo path in samples, powers of two from 256 to 4096 | 1024 (64 ms) |
 | `noise_suppression_level_db` | Background noise attenuation, 0 to 60 dB | 15 |
 | `echo_suppress_db` | Residual echo attenuation during playback, 0 to 60 dB | 40 |
 | `echo_suppress_active_db` | Residual echo attenuation when speech is likely, 0 to 60 dB | 15 |
@@ -123,9 +123,12 @@ for sustained microphone activity before boosting again. The gate only
 controls gain. It never mutes the microphone or triggers an automation.
 
 Each additional 256 samples of filter length covers 16 ms of echo and costs
-6 KiB for the playback history and two sets of filter weights. The DSP tries
-internal RAM first, with PSRAM as a fallback. Long filters increase processing
-time and can cause dropouts, especially on the S3.
+6 KiB for the playback history and two sets of filter weights. The DSP prefers
+internal RAM for the working state and filters up to 1024 samples. It falls
+back to PSRAM when allocating a buffer would leave less than 96 KiB of
+internal RAM free. Longer filters always store the history and
+weights in PSRAM. The startup log reports the DSP buffer sizes for each
+memory type.
 
 ## Wake confirmation
 
@@ -177,7 +180,9 @@ DAC can still play. Lambdas can call `id(voice_audio).play_wake_beep()` and
    If strong echo remains, check the reference slot and reduce playback gain
    or ADC reference gain. Clipping prevents the filter learning the echo.
 4. Increase the filter length for longer reflections. Shorten it if audio
-   breaks up. Each 256-sample block must finish in 16 ms.
+   breaks up. Each 256-sample block must finish in 16 ms. If processing runs
+   over budget, the task yields and logs a warning. Repeated overruns can
+   drop audio. Shorten the filter if you see these warnings.
    A TDM read or write error stops the task. Check the logs and restart
    the device after fixing the bus or clock settings.
 
