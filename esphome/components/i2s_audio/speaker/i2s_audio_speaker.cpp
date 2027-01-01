@@ -307,6 +307,8 @@ void I2SAudioSpeakerBase::stop_(bool wait_on_empty) {
   if (wait_on_empty) {
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
   } else {
+    // Before the bit: a write after stop() returns is new audio that the S/PDIF task keeps
+    this->write_gate_.mark();
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
   }
 }

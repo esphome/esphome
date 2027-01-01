@@ -48,4 +48,35 @@ TEST(I2SWriteGate, StaysOpenWhileAudioIsBuffered) {
   gate.end_write();
 }
 
+// A stop may drop the audio buffered before it, but not a write let through after it
+TEST(I2SWriteGate, KeepsAWriteAfterTheMark) {
+  WriteGate gate;
+  gate.open();
+  ASSERT_TRUE(gate.begin_write());
+  gate.end_write();
+  gate.mark();
+  ASSERT_TRUE(gate.begin_write());
+  gate.end_write();
+  EXPECT_FALSE(gate.close_if_no_write_since_mark());
+  gate.mark();
+  EXPECT_TRUE(gate.close_if_no_write_since_mark());
+}
+
+TEST(I2SWriteGate, StaysOpenWhileAWriteAfterTheMarkIsRunning) {
+  WriteGate gate;
+  gate.open();
+  gate.mark();
+  ASSERT_TRUE(gate.begin_write());
+  EXPECT_FALSE(gate.close_if_no_write_since_mark());
+  gate.end_write();
+}
+
+// A refused write is not counted, so it cannot keep a stopped speaker running
+TEST(I2SWriteGate, IgnoresARefusedWriteAfterTheMark) {
+  WriteGate gate;
+  gate.mark();
+  EXPECT_FALSE(gate.begin_write());
+  EXPECT_TRUE(gate.close_if_no_write_since_mark());
+}
+
 }  // namespace esphome::i2s_audio::testing

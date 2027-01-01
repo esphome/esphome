@@ -245,7 +245,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
         // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
-        // than tearing the task down. A paused speaker never drains, so its timeout must not wait for that.
+        // than tearing the task down. A paused speaker never drains, so its timeout must not wait for the
+        // audio held at the stop.
         stop_requested = true;
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
@@ -428,10 +429,15 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
         if (this->timeout_.has_value()) {
           const uint32_t silence_duration = millis() - this->spdif_silence_start_;
-          if (silence_duration >= this->timeout_.value() &&
-              (stop_requested || this->close_if_drained_(*audio_source))) {
-            ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
-            break;
+          if (silence_duration >= this->timeout_.value()) {
+            // A stopped speaker drops what it held at the stop, but audio written since must drain first
+            const bool closed = stop_requested ? this->write_gate_.close_if_no_write_since_mark()
+                                               : this->close_if_drained_(*audio_source);
+            if (closed) {
+              ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
+              break;
+            }
+            stop_requested = false;
           }
         }
       } else {
