@@ -1445,7 +1445,7 @@ def _path_doc(item: Any) -> str | None:
     return None
 
 
-def _fmt_mark(loc: Any) -> str:
+def fmt_mark(loc: Any) -> str:
     """Render a DocumentLocation as a 1-based 'file line:col' string."""
     return f"{loc.document} {loc.line + 1}:{loc.column + 1}"
 
@@ -1453,7 +1453,7 @@ def _fmt_mark(loc: Any) -> str:
 def _obj_loc(obj: Any) -> str:
     """Return formatted source location for *obj*, or '' if it has none."""
     if isinstance(obj, ESPHomeDataBase) and (r := obj.esp_range) is not None:
-        return _fmt_mark(r.start_mark)
+        return fmt_mark(r.start_mark)
     return ""
 
 
@@ -1515,7 +1515,7 @@ def _split_into_frames(
         next_frame_keys.clear()
         open_frame.append(item)
         open_doc = doc
-        open_loc = _fmt_mark(item.esp_range.start_mark)
+        open_loc = fmt_mark(item.esp_range.start_mark)
 
     if open_doc is not None:
         # Trailing buffered keys belong to the innermost (last) frame.
