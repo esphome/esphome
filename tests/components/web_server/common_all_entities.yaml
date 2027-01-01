@@ -21,6 +21,11 @@ sensor:
   - platform: template
     name: "Web Server Sensor"
     lambda: "return 1.0f;"
+  # The entity list skips it unless include_internal is set
+  - platform: template
+    name: "Web Server Internal Sensor"
+    internal: true
+    lambda: "return 2.0f;"
 switch:
   - platform: template
     name: "Web Server Switch"
