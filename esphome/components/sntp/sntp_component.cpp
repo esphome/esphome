@@ -67,24 +67,28 @@ void SNTPComponent::update() {
   // to do the re-sync by hand for now.
   if (sntp_enabled()) {
     sntp_stop();
-    this->has_time_ = false;
-    sntp_init();
+    if (network::is_connected()) {
+      this->has_time_ = false;
+      sntp_init();
+    } else {
+      this->enable_loop();  // loop() starts it again once connected
+    }
   }
 #endif
 }
 void SNTPComponent::loop() {
   // A request sent before the network is up fails, and lwIP then stays on the next server
 #if defined(USE_ESP32)
-  if (!esp_sntp_enabled()) {
-    if (!network::is_connected())
-      return;
+  bool started = esp_sntp_enabled();
+  if (!started && network::is_connected()) {
     esp_sntp_init();
+    started = true;
   }
 #else
-  if (!sntp_enabled()) {
-    if (!network::is_connected())
-      return;
+  bool started = sntp_enabled();
+  if (!started && network::is_connected()) {
     sntp_init();
+    started = true;
   }
 #endif
 
@@ -95,7 +99,8 @@ void SNTPComponent::loop() {
 // ESP-IDF and ESP8266 use callbacks from the SNTP task to trigger the
 // `on_time_sync` trigger on successful sync events.
 #if defined(USE_ESP32) || defined(USE_ESP8266)
-  this->disable_loop();
+  if (started)
+    this->disable_loop();
 #endif
 
   if (this->has_time_)
