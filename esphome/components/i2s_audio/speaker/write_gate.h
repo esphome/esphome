@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 namespace esphome::i2s_audio {
@@ -19,23 +20,31 @@ class WriteGate final {
   bool begin_write() {
     this->writers_.fetch_add(1);
     if (this->open_.load() != 0) {
-      this->accepted_.fetch_add(1);
       return true;
     }
     this->writers_.fetch_sub(1);
     return false;
   }
-  void end_write() { this->writers_.fetch_sub(1); }
+  /// @brief Writer: the write is over; only one that stored audio counts for close_if_no_write_since_mark().
+  void end_write(size_t bytes_written) {
+    // Counted before the writer leaves, so a check that sees no writer also sees the count
+    if (bytes_written > 0) {
+      this->written_.fetch_add(1);
+    }
+    this->writers_.fetch_sub(1);
+  }
 
-  /// @brief Speaker task: closes unless a write is running or has_data() is true.
-  /// @return Whether the gate closed
-  /// @brief Stopper: remember how many writes were let through, for close_if_no_write_since_mark().
-  void mark() { this->marked_.store(this->accepted_.load()); }
-  /// @brief Speaker task: closes unless a write is running or was let through since mark(), so the audio buffered
+  /// @brief Stopper: remember how many writes stored audio, for close_if_no_write_since_mark().
+  void mark() { this->marked_.store(this->written_.load()); }
+  /// @brief Speaker task: closes unless a write is running or stored audio since mark(), so the audio buffered
   /// at the mark may be dropped but a later write is kept.
   bool close_if_no_write_since_mark() {
-    return this->close_if_drained([this]() { return this->accepted_.load() != this->marked_.load(); });
+    return this->close_if_drained([this]() { return this->written_since_mark(); });
   }
+  /// @brief Whether a write stored audio since mark(); a write still running is not counted yet.
+  bool written_since_mark() const { return this->written_.load() != this->marked_.load(); }
+  /// @brief Speaker task: closes unless a write is running or has_data() is true.
+  /// @return Whether the gate closed
   template<typename F> bool close_if_drained(F &&has_data) {
     this->close();
     // Checked after the close: a write that started before it is counted, one that ended left its data behind
@@ -48,7 +57,7 @@ class WriteGate final {
 
  private:
   // 32 bit: native atomics on every ESP32; a wrap needs 2^32 writes between the mark and the check
-  std::atomic<uint32_t> accepted_{0};
+  std::atomic<uint32_t> written_{0};
   std::atomic<uint32_t> marked_{0};
   std::atomic<uint8_t> writers_{0};
   // A byte, not bool: GCC on Xtensa calls out for an atomic<bool> load

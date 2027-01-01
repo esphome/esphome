@@ -9,7 +9,7 @@ TEST(I2SWriteGate, RefusesWritesUntilOpened) {
   EXPECT_FALSE(gate.begin_write());
   gate.open();
   EXPECT_TRUE(gate.begin_write());
-  gate.end_write();
+  gate.end_write(1);
 }
 
 // A write that started before the close keeps the task running
@@ -18,7 +18,7 @@ TEST(I2SWriteGate, StaysOpenWhileAWriteIsRunning) {
   gate.open();
   ASSERT_TRUE(gate.begin_write());
   EXPECT_FALSE(gate.close_if_drained([]() { return false; }));
-  gate.end_write();
+  gate.end_write(1);
   EXPECT_TRUE(gate.close_if_drained([]() { return false; }));
   EXPECT_FALSE(gate.begin_write());
 }
@@ -35,7 +35,7 @@ TEST(I2SWriteGate, RefusesAWriteDuringTheCheck) {
   EXPECT_TRUE(refused);
   gate.open();
   EXPECT_TRUE(gate.begin_write());
-  gate.end_write();
+  gate.end_write(1);
   // A refused write released its count, so an empty gate still closes
   EXPECT_TRUE(gate.close_if_drained([]() { return false; }));
 }
@@ -45,7 +45,7 @@ TEST(I2SWriteGate, StaysOpenWhileAudioIsBuffered) {
   gate.open();
   EXPECT_FALSE(gate.close_if_drained([]() { return true; }));
   EXPECT_TRUE(gate.begin_write());
-  gate.end_write();
+  gate.end_write(1);
 }
 
 // A stop may drop the audio buffered before it, but not a write let through after it
@@ -53,10 +53,10 @@ TEST(I2SWriteGate, KeepsAWriteAfterTheMark) {
   WriteGate gate;
   gate.open();
   ASSERT_TRUE(gate.begin_write());
-  gate.end_write();
+  gate.end_write(1);
   gate.mark();
   ASSERT_TRUE(gate.begin_write());
-  gate.end_write();
+  gate.end_write(1);
   EXPECT_FALSE(gate.close_if_no_write_since_mark());
   gate.mark();
   EXPECT_TRUE(gate.close_if_no_write_since_mark());
@@ -68,7 +68,20 @@ TEST(I2SWriteGate, StaysOpenWhileAWriteAfterTheMarkIsRunning) {
   gate.mark();
   ASSERT_TRUE(gate.begin_write());
   EXPECT_FALSE(gate.close_if_no_write_since_mark());
-  gate.end_write();
+  // Still running, so the stop is delayed, not cancelled
+  EXPECT_FALSE(gate.written_since_mark());
+  gate.end_write(1);
+  EXPECT_TRUE(gate.written_since_mark());
+}
+
+// A write that stored nothing, such as one on a paused speaker with a full buffer, is not new audio
+TEST(I2SWriteGate, IgnoresAnEmptyWriteAfterTheMark) {
+  WriteGate gate;
+  gate.open();
+  gate.mark();
+  ASSERT_TRUE(gate.begin_write());
+  gate.end_write(0);
+  EXPECT_TRUE(gate.close_if_no_write_since_mark());
 }
 
 // A refused write is not counted, so it cannot keep a stopped speaker running

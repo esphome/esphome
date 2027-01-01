@@ -118,7 +118,7 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
         bytes_written =
             temp_ring_buffer->write_without_replacement((void *) data, length, pdMS_TO_TICKS(SPDIF_PLAY_RETRY_WAIT_MS));
       }
-      this->write_gate_.end_write();
+      this->write_gate_.end_write(bytes_written);
     } else {
       // No ring buffer while the task starts or after it ended; wait so callers do not spin
       vTaskDelay(ticks_to_wait);
@@ -437,7 +437,9 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
               ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
               break;
             }
-            stop_requested = false;
+            // New audio cancels the stop; a write still running only delays the next check
+            if (stop_requested && this->write_gate_.written_since_mark())
+              stop_requested = false;
           }
         }
       } else {
