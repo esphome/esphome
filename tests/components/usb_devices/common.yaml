@@ -14,6 +14,8 @@ sensor:
 
 text_sensor:
   - platform: usb_devices
+    host_channels:
+      name: USB Host Channels
     usb_devices_id: usb_devices_1
     devices:
       - name: USB Device 1

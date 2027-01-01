@@ -5,10 +5,35 @@
 
 #include "esphome/core/log.h"
 
+#include "hal/usb_dwc_ll.h"
+
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 namespace esphome::usb_devices {
+
+// The USB controllers usb_host runs on, by index: the first, or the full-speed one when jtag_port moves it to the
+// connector. A second entry for a host on both controllers of the ESP32-P4 goes here.
+static constexpr uint8_t HOST_CONTROLLERS[] = {
+#ifdef USE_USB_HOST_JTAG_PORT
+    1,
+#else
+    0,
+#endif
+};
+// Name of each controller in the text when there is more than one; only the ESP32-P4 has two
+static constexpr const char *CONTROLLER_NAMES[] = {"HS", "FS"};
+
+// Registers of a controller; on chips with one controller the macro ignores the index
+static usb_dwc_dev_t *controller_hw([[maybe_unused]] uint8_t index) { return USB_DWC_LL_GET_HW(index); }
+
+// The USB DWC HAL unmasks a host channel's interrupt in HAINTMSK when it allocates the channel and masks it again
+// when it frees it, so the set bits are the channels in use
+static uint8_t host_channels_in_use(usb_dwc_dev_t *hw) {
+  const uint32_t all = (1UL << usb_dwc_ll_ghwcfg_get_channel_num(hw)) - 1;
+  return static_cast<uint8_t>(__builtin_popcount(hw->haintmsk_reg.val & all));
+}
 
 ESPHOME_LOG_TAG(TAG, "usb_devices");
 
@@ -83,10 +108,17 @@ void USBDevices::dump_config() {
                 "  Max devices: %u",
                 static_cast<unsigned>(USB_DEVICES_MAX_DEVICES));
   LOG_UPDATE_INTERVAL(this);
+  if (this->client_ != nullptr) {
+    for (uint8_t index : HOST_CONTROLLERS) {
+      ESP_LOGCONFIG(TAG, "  Host channels of controller %u: %u", index,
+                    usb_dwc_ll_ghwcfg_get_channel_num(controller_hw(index)));
+    }
+  }
 #ifdef USE_SENSOR
   LOG_SENSOR("  ", "Count", this->count_sensor_);
 #endif
 #ifdef USE_TEXT_SENSOR
+  LOG_TEXT_SENSOR("  ", "Host channels", this->host_channels_text_sensor_);
   for (auto *sensor : this->device_text_sensors_) {
     LOG_TEXT_SENSOR("  ", "Device", sensor);
   }
@@ -146,7 +178,32 @@ void USBDevices::update() {
   this->rescan_();
   if (this->changed_)
     this->publish_();
+#ifdef USE_TEXT_SENSOR
+  // Class drivers open and close pipes without a device coming or going
+  this->publish_host_channels_();
+#endif
 }
+
+#ifdef USE_TEXT_SENSOR
+void USBDevices::publish_host_channels_() {
+  auto *sensor = this->host_channels_text_sensor_;
+  if (sensor == nullptr || this->client_ == nullptr)
+    return;
+  // "15/16" for one controller, "HS 15/16, FS 2/8" for two
+  char text[24];
+  size_t pos = 0;
+  for (uint8_t index : HOST_CONTROLLERS) {
+    usb_dwc_dev_t *hw = controller_hw(index);
+    const int n = snprintf(text + pos, sizeof(text) - pos, "%s%s%s%u/%u", pos > 0 ? ", " : "",
+                           std::size(HOST_CONTROLLERS) > 1 ? CONTROLLER_NAMES[index] : "",
+                           std::size(HOST_CONTROLLERS) > 1 ? " " : "", host_channels_in_use(hw),
+                           usb_dwc_ll_ghwcfg_get_channel_num(hw));
+    pos = std::min(pos + static_cast<size_t>(std::max(n, 0)), sizeof(text) - 1);
+  }
+  if (!sensor->has_state() || sensor->get_raw_state() != text)
+    sensor->publish_state(text);
+}
+#endif
 
 void USBDevices::rescan_() {
   uint8_t addresses[USB_MAX_ADDRESSES];
@@ -304,6 +361,9 @@ void USBDevices::publish_() {
 #endif
 #ifdef USE_SENSOR
   PUBLISH_STATE(this->count_sensor_, static_cast<float>(this->device_count_));
+#endif
+#ifdef USE_TEXT_SENSOR
+  this->publish_host_channels_();
 #endif
 }
 

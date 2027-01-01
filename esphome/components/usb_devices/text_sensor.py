@@ -19,19 +19,31 @@ DEPENDENCIES = [DOMAIN]
 # Every slot is one text sensor; the hub's max_devices limits them further
 MAX_DEVICES = 16
 
-CONFIG_SCHEMA = cv.Schema(
-    {
-        cv.GenerateID(CONF_USB_DEVICES_ID): cv.use_id(USBDevices),
-        cv.Required(CONF_DEVICES): cv.All(
-            cv.ensure_list(
-                text_sensor.text_sensor_schema(
-                    icon=ICON_USB,
-                    entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-                )
+CONF_HOST_CHANNELS = "host_channels"
+
+DEVICES_SCHEMA = cv.All(
+    cv.ensure_list(
+        text_sensor.text_sensor_schema(
+            icon=ICON_USB,
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        )
+    ),
+    cv.Length(min=1, max=MAX_DEVICES),
+)
+
+CONFIG_SCHEMA = cv.All(
+    cv.Schema(
+        {
+            cv.GenerateID(CONF_USB_DEVICES_ID): cv.use_id(USBDevices),
+            cv.Optional(CONF_DEVICES): DEVICES_SCHEMA,
+            # Host channels of the USB controller in use and in total, as "15/16"; every open pipe holds one
+            cv.Optional(CONF_HOST_CHANNELS): text_sensor.text_sensor_schema(
+                icon=ICON_USB,
+                entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
             ),
-            cv.Length(min=1, max=MAX_DEVICES),
-        ),
-    }
+        }
+    ),
+    cv.has_at_least_one_key(CONF_DEVICES, CONF_HOST_CHANNELS),
 )
 
 
@@ -42,7 +54,7 @@ def _validate_slots(config: ConfigType) -> None:
     entries = fv.platform_entries(
         domain=text_sensor.DOMAIN, platform=DOMAIN, match={CONF_USB_DEVICES_ID: hub_id}
     )
-    slots = sum(len(entry[CONF_DEVICES]) for entry in entries)
+    slots = sum(len(entry.get(CONF_DEVICES, ())) for entry in entries)
     if slots > max_devices:
         raise cv.Invalid(
             f"{slots} device slots configured, but max_devices "
@@ -56,6 +68,7 @@ FINAL_VALIDATE_SCHEMA = _validate_slots
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_USB_DEVICES_ID])
-    for device_config in config[CONF_DEVICES]:
+    for device_config in config.get(CONF_DEVICES, []):
         sens = await text_sensor.new_text_sensor(device_config)
         cg.add(register_device_text_sensor(hub, sens))
+    await text_sensor.sub_text_sensors(config, hub=hub)(CONF_HOST_CHANNELS)
