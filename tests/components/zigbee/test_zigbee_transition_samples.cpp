@@ -1,3 +1,14 @@
+// The host test manifest supplies these; clang-tidy does not.
+#ifndef USE_ZIGBEE
+#define USE_ZIGBEE
+#endif
+#ifndef USE_LIGHT
+#define USE_LIGHT
+#endif
+#ifndef USE_LIGHT_BRIGHTNESS
+#define USE_LIGHT_BRIGHTNESS
+#endif
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
