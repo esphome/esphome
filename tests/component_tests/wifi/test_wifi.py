@@ -48,6 +48,41 @@ def test_band_mode_select(variant: str, wifi: ConfigType, error: str | None) -> 
         assert any(error in str(err) for err in result.errors)
 
 
+@pytest.mark.parametrize(
+    ("coprocessor", "error"),
+    [
+        ("ESP32C5", None),
+        ("ESP32C6", "use_coprocessor needs an ESP32-C5 co-processor"),
+    ],
+)
+def test_band_mode_select_coprocessor(coprocessor: str, error: str | None) -> None:
+    """With use_coprocessor the co-processor has to be the dual-band chip."""
+    result = config.validate_config(
+        {
+            "esphome": {"name": "wifi-test"},
+            "esp32": {"variant": "esp32c5", "framework": {"type": "esp-idf"}},
+            "esp32_hosted": {
+                "type": "spi",
+                "variant": coprocessor,
+                "clk_pin": "GPIO8",
+                "miso_pin": "GPIO9",
+                "mosi_pin": "GPIO10",
+                "cs_pin": "GPIO7",
+                "handshake_pin": "GPIO1",
+                "data_ready_pin": "GPIO0",
+                "reset_pin": "GPIO25",
+            },
+            "wifi": {"ssid": "test", "use_coprocessor": True},
+            "select": [{"platform": "wifi", "band_mode": {"name": "WiFi Band Mode"}}],
+        },
+        {},
+    )
+    if error is None:
+        assert not result.errors
+    else:
+        assert any(error in str(err) for err in result.errors)
+
+
 def test_hidden_folded_into_networks() -> None:
     """The shorthand 'hidden' option is moved into the generated networks entry."""
     config = _validate(
