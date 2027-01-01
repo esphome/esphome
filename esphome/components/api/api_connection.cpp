@@ -662,12 +662,16 @@ uint16_t APIConnection::try_send_light_state(EntityBase *entity, APIConnection *
   resp.green = values.get_green();
   resp.blue = values.get_blue();
   resp.white = values.get_white();
+#ifdef USE_LIGHT_BRIGHTNESS
   resp.color_temperature = values.get_color_temperature();
+#endif
   resp.cold_white = values.get_cold_white();
   resp.warm_white = values.get_warm_white();
+#ifdef USE_LIGHT_EFFECTS
   if (light->supports_effects()) {
     resp.effect = light->get_effect_name();
   }
+#endif
   return fill_and_encode_entity_state(light, resp, conn, remaining_size);
 }
 uint16_t APIConnection::try_send_light_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
@@ -677,13 +681,17 @@ uint16_t APIConnection::try_send_light_info(EntityBase *entity, APIConnection *c
   auto supported_modes = traits.get_supported_color_modes();
   // Pass pointer to ColorModeMask so the iterator can encode actual ColorMode enum values
   msg.supported_color_modes = &supported_modes;
+#ifdef USE_LIGHT_BRIGHTNESS
   if (traits.supports_color_capability(light::ColorCapability::COLOR_TEMPERATURE) ||
       traits.supports_color_capability(light::ColorCapability::COLD_WARM_WHITE)) {
     msg.min_mireds = traits.get_min_mireds();
     msg.max_mireds = traits.get_max_mireds();
   }
+#endif
+#ifdef USE_LIGHT_EFFECTS
   light::LightEffectNames effects_list(light->get_effects());
   msg.effects = &effects_list;
+#endif
   return fill_and_encode_entity_info(light, msg, conn, remaining_size);
 }
 void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
@@ -716,8 +724,10 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
 #endif
   if (msg.has_flash_length)
     call.set_flash_length(msg.flash_length);
+#ifdef USE_LIGHT_EFFECTS
   if (msg.has_effect)
     call.set_effect(msg.effect.c_str(), msg.effect.size());
+#endif
   call.perform();
 }
 #endif
