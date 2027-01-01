@@ -147,7 +147,8 @@ template<typename... Ts> class BLEClientWriteAction final : public Action<Ts...>
     switch (event) {
       case ESP_GATTC_WRITE_CHAR_EVT:
         // upstream code checked the MAC address, verify the characteristic.
-        if (param->write.handle == this->char_handle_)
+        // An idle action must not take the answer to another action's write to the same characteristic.
+        if (param->write.handle == this->char_handle_ && this->num_running_ != 0)
           this->parent()->run_later([this]() { this->play_next_tuple_(this->var_); });
         break;
       case ESP_GATTC_DISCONNECT_EVT:
