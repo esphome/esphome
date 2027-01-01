@@ -7,6 +7,8 @@ from esphome.components.cmt2300a import registers
 # Frequency, bitrate, deviation, register 0x04, registers 0x18 to 0x37; all for crystals of 20 ppm on both sides
 PUBLISHED = [
     (196e6, 2400, 20e3, 0xF0, "3c7b50263c4eec6432180099e19b19099f392929c0512a530000b40000010000"),
+    # From the maker's application note AN142
+    (433.92e6, 2400, 4800, 0xF0, "4271ce1c425b1c1c32180099c19b060a9f392929c0512a530000b40000010000"),
     (433.92e6, 2400, 5e3, 0xF0, "4271ce1c425b1c1c32180099c19b060a9f392929c0512a530000b40000010000"),
     (433.92e6, 2400, 20e3, 0xF0, "4271ce1c425b1c1c32181099e19b190a9f392929c0512a530000b40000010000"),
     (433.92e6, 5000, 20e3, 0xF0, "4271ce1c425b1c1c69321066e169190a9f392929c05014530800b40000010000"),
@@ -14,6 +16,9 @@ PUBLISHED = [
     (433.92e6, 10000, 10e3, 0xF0, "4271ce1c425b1c1cd3641033d1350c0a9f4b2929c0280a530800b40000010000"),
     (433.92e6, 100000, 50e3, 0x70, "4271ce1c425b1c1c3ff0631063120f0a9f6c2929c00401532000b40000010000"),
     (434e6, 100000, 30e3, 0x70, "42db001d42c44e1c3ff023106312090a9f6c2929c00401532000b40000010000"),
+    # Those that OpenDTU uses
+    (860e6, 20000, 20e3, 0x70, "4232cf8242277612a6c92020d2350c0a9f4b2929c01405531000b40000010000"),
+    (900e6, 20000, 20e3, 0x70, "45460a84453bb113a6c92020d2350c0b9f4b2929c01405531000b40000010000"),
     (868e6, 2400, 5e3, 0xF0, "42cfa78c42c44e1c32181099c19b060a9f392929c0512a530000b40000010000"),
     (868e6, 2400, 35e3, 0x70, "42cfa78c42c44e1c32182099dabd160a9f262929c0512a530000b40000010000"),
     (868e6, 40000, 20e3, 0x70, "42cfa78c42c44e1c4c932110a2120c0a9f5a2929c08a02531800b40000010000"),
@@ -72,20 +77,23 @@ def test_transmit_registers() -> None:
 @pytest.mark.parametrize(
     "bitrate", [registers.MIN_BITRATE, 9600, 38400, registers.MAX_BITRATE]
 )
-def test_values_fit_everywhere(band: registers.Band, bitrate: int) -> None:
+@pytest.mark.parametrize(
+    "tolerance", [registers.MIN_TOLERANCE_PPM, registers.MAX_TOLERANCE_PPM]
+)
+def test_values_fit_everywhere(
+    band: registers.Band, bitrate: int, tolerance: float
+) -> None:
     """No value overflows its register at these limits, even if the signal gets too wide."""
+    middle = registers.OSCILLATOR_SPLIT / band.divider
     for deviation in registers.deviation_range(bitrate):
-        for tolerance in (registers.MIN_TOLERANCE_PPM, registers.MAX_TOLERANCE_PPM):
-            # The oscillator changes its range at 1680 MHz
-            middle = max(band.low, 1680e6 / band.divider)
-            for frequency in (band.low, middle - 1, middle, band.high - 1):
-                values = _config(
-                    frequency=frequency,
-                    bitrate=bitrate,
-                    deviation=deviation,
-                    tolerance_ppm=tolerance,
-                )
-                assert len(values) == 0x60
+        for frequency in (band.low, middle - 1, middle, band.high - 1):
+            values = _config(
+                frequency=frequency,
+                bitrate=bitrate,
+                deviation=deviation,
+                tolerance_ppm=tolerance,
+            )
+            assert len(values) == 0x60
 
 
 @pytest.mark.parametrize(
@@ -179,5 +187,15 @@ def test_deviation_range(bitrate: int, expected: tuple[float, float]) -> None:
     assert registers.deviation_range(bitrate) == expected
 
 
-def test_bands_exclude_their_upper_edge() -> None:
-    assert registers.find_band(170e6) is None
+@pytest.mark.parametrize(
+    ("frequency", "divider"),
+    [(126.33e6, 12), (252.67e6, 6), (379e6, 4), (758e6, 2), (1019.9e6, 2)],
+)
+def test_find_band(frequency: float, divider: int) -> None:
+    assert registers.find_band(frequency).divider == divider
+
+
+@pytest.mark.parametrize("frequency", [126.3e6, 170e6, 340e6, 510e6, 757.9e6, 1020e6])
+def test_find_band_outside(frequency: float) -> None:
+    """Each band excludes its upper edge."""
+    assert registers.find_band(frequency) is None

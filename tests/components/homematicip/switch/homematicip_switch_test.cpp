@@ -81,6 +81,12 @@ class HomematicIPTest : public AccessPointTest {
     this->switch_.paired = false;
     this->switch_.next_request = 0;
   }
+  // The hub noticed that it was gone, so it has to prove first that its frames are no recordings
+  void come_back_() {
+    this->out_of_reach_();
+    this->control_(true, 20000);
+    this->switch_.paired = true;
+  }
 
   FakeSwitch switch_{this->radio_};
   std::unique_ptr<Device> device_;
@@ -788,6 +794,139 @@ TEST_F(HomematicIPTest, KnowsTheStateWhenTheDeviceIsBack) {
   EXPECT_EQ(this->switch_.commands, 0);
 }
 
+// Without an answer to it, the device would carry out nothing for 13 seconds
+TEST_F(HomematicIPTest, AnswersTheFirstReportOfADeviceThatIsBack) {
+  this->pair_();
+  this->switch_.holds_back = true;
+  this->come_back_();
+  this->switch_.relay = true;
+  const uint8_t number = this->switch_.sequence;
+  this->switch_.report(this->switch_.status(), 0x85);
+  this->run_(1000);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(this->switch_.answers, (std::vector<uint8_t>{number}));
+  this->control_(false);
+  EXPECT_FALSE(this->switch_.relay);
+}
+
+// Else the device could take the answer for one to its last report
+TEST_F(HomematicIPTest, DoesNotAnswerAnOlderReportWhenTheDeviceIsBack) {
+  this->pair_();
+  this->switch_.report(Bytes{0x02, 0x80, 8, 3, 0x42}, 0x85);
+  const Bytes recorded = to_packet(this->switch_.last);
+  this->run_(500);
+  this->report_({0x02, 0x80, 8, 3, 0});
+  this->come_back_();
+  this->switch_.answers.clear();
+  this->states_.clear();
+  this->replay_(recorded, 1, 3000);
+  EXPECT_TRUE(this->switch_.answers.empty());
+  EXPECT_TRUE(this->states_.empty());
+  EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+}
+
+// The device was heard, but did not hear the hub for some time. Someone who sends the report again does not make it
+// new.
+TEST_F(HomematicIPTest, AReportDoesNotCountMuchLater) {
+  this->pair_();
+  for (const bool is_replayed : {false, true}) {
+    SCOPED_TRACE(is_replayed);
+    this->switch_.switch_by_hand(false);
+    this->run_(1000);
+    this->come_back_();
+    this->radio_.lose_from_access_point = 1000;
+    this->switch_.relay = true;
+    this->switch_.report(this->switch_.status(), 0x85);
+    const Bytes recorded = to_packet(this->switch_.last);
+    this->run_(1000);
+    this->switch_.send_again = 0;  // It gave up
+    for (int i = 0; i < 12; i++) {
+      if (is_replayed)
+        this->radio_.waiting.emplace_back(0, recorded);
+      this->run_(5000);
+    }
+    this->radio_.lose_from_access_point = 0;
+    this->switch_.relay = false;
+    this->states_.clear();
+    this->device_->request_status();
+    this->run_(3000);
+    EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+    EXPECT_EQ(std::ranges::count(this->states_, true), 0);
+  }
+}
+
+// Also not when an older one came in between
+TEST_F(HomematicIPTest, TwoRecordingsInTurnDoNotMakeAReportNew) {
+  this->pair_();
+  const Bytes older = this->switch_.switch_by_hand(false);
+  this->run_(1000);
+  this->report_(this->switch_.status());  // So the older one is not the last one that was used
+  this->come_back_();
+  this->radio_.lose_from_access_point = 1000;
+  const Bytes recorded = this->switch_.switch_by_hand(true);
+  this->run_(1000);
+  this->switch_.send_again = 0;  // It gave up
+  for (int i = 0; i < 12; i++) {
+    this->replay_(older, 1, 1000);
+    this->replay_(recorded, 1, 4000);
+  }
+  this->radio_.lose_from_access_point = 0;
+  this->switch_.relay = false;
+  this->states_.clear();
+  this->device_->request_status();
+  this->run_(3000);
+  EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+  EXPECT_EQ(std::ranges::count(this->states_, true), 0);
+}
+
+// The hub does not know the counter then, and the next frame of the device has the one after that of the recording
+TEST_F(HomematicIPTest, ARecordedReportDoesNotCountAfterARestart) {
+  this->pair_();
+  const Bytes recorded = this->switch_.switch_by_hand(true);
+  this->run_(1000);
+  ASSERT_TRUE(this->relay_->state);
+  this->restart_unverified_();
+  this->switch_.relay = false;  // And it could not tell
+  this->radio_.waiting.emplace_back(0, recorded);
+  this->run_(5000);
+  EXPECT_FALSE(this->statuses_.back().message.empty());
+  EXPECT_EQ(std::ranges::count(this->states_, true), 0);
+}
+
+// A recording with a higher counter, as from an earlier pairing, must not count once the counters reach it
+TEST_F(HomematicIPTest, AReportThatWasNotUsedAtTheProofIsNotUsedLater) {
+  this->pair_();
+  this->control_(true);
+  this->out_of_reach_();
+  this->device_->request_status();
+  this->run_(20000);
+  this->switch_.paired = true;
+  const uint32_t counter = this->switch_.counter + 20;
+  this->radio_.waiting.emplace_back(
+      0, to_packet(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION,
+                                    Bytes{0x05, 0x50, 0x02, 0x80, 8, 3, 0}, counter, NETWORK_KEY)));
+  this->run_(3000);
+  this->states_.clear();
+  while (this->switch_.counter <= counter + 1)
+    this->report_(this->switch_.status());
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(std::ranges::count(this->states_, false), 0);
+}
+
+// Nothing came from the device since then, so the recording is still the last thing that it sent
+TEST_F(HomematicIPTest, AReportThatWasAnsweredIsNotUsedAgain) {
+  this->pair_();
+  this->switch_.relay = true;
+  this->switch_.report(this->switch_.status(), 0x85);
+  const Bytes recorded = to_packet(this->switch_.last);
+  this->run_(3000);
+  ASSERT_EQ(this->switch_.answers.size(), 1u);
+  this->come_back_();
+  this->radio_.waiting.emplace_back(0, recorded);
+  this->run_(3000);
+  EXPECT_EQ(this->switch_.answers.size(), 1u);
+}
+
 TEST_F(HomematicIPTest, TellsADeviceItsCounter) {
   this->pair_();
   this->switch_.knows_counter = false;
@@ -1046,6 +1185,51 @@ TEST_F(HomematicIPTwoDevicesTest, EachIsPairedAndSwitchedOnItsOwn) {
   EXPECT_FALSE(this->switch_2_.relay);
   EXPECT_FALSE(this->relay_2_->state);
   this->expect_unique_counters_();
+}
+
+// Their counters can be the same
+TEST_F(HomematicIPTwoDevicesTest, TheFirstReportOfADeviceThatIsBackIsNotUsedForAnother) {
+  this->pair_();
+  this->pair_second_();
+  this->come_back_();
+  this->switch_.relay = true;
+  this->switch_.counter += 1000;
+  this->switch_.report(this->switch_.status(), 0x85);
+  this->run_(50);
+  this->switch_2_.counter = this->switch_.last.counter() + 1;
+  this->switch_2_.report({0x02, 0x80, 8, 6, 0});  // Of the other channel
+  this->run_(3000);
+  EXPECT_EQ(this->switch_.answers.size(), 1u);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_FALSE(this->relay_2_->state);
+}
+
+// The hub holds only one of them
+TEST_F(HomematicIPTwoDevicesTest, RecordingsOfTwoDevicesInTurnDoNotMakeAReportNew) {
+  this->pair_();
+  this->pair_second_();
+  this->out_of_reach_();
+  this->switch_2_.paired = false;
+  this->relay_2_->control(true);
+  this->control_(true, 20000);
+  this->switch_.paired = this->switch_2_.paired = true;
+  this->radio_.lose_from_access_point = 1000;
+  const Bytes recorded = this->switch_.switch_by_hand(true);
+  this->run_(1000);
+  const Bytes other = this->switch_2_.switch_by_hand(true);
+  this->run_(1000);
+  this->switch_.send_again = this->switch_2_.send_again = 0;  // They gave up
+  for (int i = 0; i < 12; i++) {
+    this->replay_(other, 1, 1000);
+    this->replay_(recorded, 1, 4000);
+  }
+  this->radio_.lose_from_access_point = 0;
+  this->switch_.relay = false;
+  this->states_.clear();
+  this->device_->request_status();
+  this->run_(3000);
+  EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+  EXPECT_EQ(std::ranges::count(this->states_, true), 0);
 }
 
 TEST_F(HomematicIPTwoDevicesTest, ReplaysDoNotUseUpTheAirtimeForCommands) {
