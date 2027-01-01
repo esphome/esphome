@@ -213,10 +213,10 @@ async def test_light_constant_brightness(
 
         # Half linear brightness (0.5 ** (1 / 2.8) before gamma) sums to full output,
         # split by the linear color temperature fractions
-        await ctp_outputs(brightness=0.7807, color_temperature=500.0)
+        await ctp_outputs(brightness=0.7807, color_temperature=WARM_MIREDS)
         for mireds in test_mireds:
             cw, ww = await ctp_outputs(color_temperature=mireds)
-            cold_fraction = (500.0 - mireds) / (500.0 - 153.0)
+            cold_fraction = (WARM_MIREDS - mireds) / (WARM_MIREDS - COLD_MIREDS)
             assert cw == pytest.approx(cold_fraction, abs=0.02), (
                 f"color_temperature_priority: CW at {mireds} mireds is {cw:.4f}, "
                 f"expected {cold_fraction:.4f} (WW={ww:.4f})"

@@ -95,26 +95,16 @@ def test_codegen_sets_mode_and_relative_brightness(
         f"{output}->set_constant_brightness("
         f"light::ConstantBrightness::CONSTANT_BRIGHTNESS_{mode});" in main_cpp
     )
-    # The stronger channel is at 1.0
     assert _relative(main_cpp, output) == pytest.approx(relative)
 
 
 @pytest.mark.parametrize(
-    ("config", "define", "present"),
-    [
-        ("constant_brightness.yaml", "USE_LIGHT_COLOR_TEMPERATURE_PRIORITY", True),
-        ("constant_brightness.yaml", "USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS", True),
-        (
-            "constant_brightness_plain.yaml",
-            "USE_LIGHT_COLOR_TEMPERATURE_PRIORITY",
-            False,
-        ),
-        (
-            "constant_brightness_plain.yaml",
-            "USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS",
-            False,
-        ),
-    ],
+    "define",
+    ["USE_LIGHT_COLOR_TEMPERATURE_PRIORITY", "USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS"],
+)
+@pytest.mark.parametrize(
+    ("config", "present"),
+    [("constant_brightness.yaml", True), ("constant_brightness_plain.yaml", False)],
 )
 def test_defines_only_when_used(
     generate_main: Callable[[str | Path], str],
