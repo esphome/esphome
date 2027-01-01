@@ -85,6 +85,8 @@ RESERVED_VARIABLE_NAMES = (
     "event_types",
     "friendly_name",
     "icon",
+    "latitude",
+    "longitude",
     "restored",
     "supported_features",
     "unit_of_measurement",
