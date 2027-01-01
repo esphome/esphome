@@ -42,6 +42,9 @@ class SNTPComponent final : public time::RealTimeClock {
 #if defined(USE_ESP32)
   bool network_up_{false};
 #endif
+#if defined(USE_ESP32) || defined(USE_ESP8266)
+  bool boot_time_checked_{false};
+#endif
 
 #if defined(USE_ESP32)
  private:

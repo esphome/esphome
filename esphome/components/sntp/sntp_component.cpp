@@ -108,6 +108,12 @@ void SNTPComponent::loop() {
   if (started)
     this->disable_loop();
 #endif
+#if defined(USE_ESP32) || defined(USE_ESP8266)
+  // The callback reports syncs; only check once for a clock that was already set at boot
+  if (this->boot_time_checked_)
+    return;
+  this->boot_time_checked_ = true;
+#endif
 
   if (this->has_time_)
     return;
