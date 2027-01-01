@@ -115,6 +115,9 @@ class ST25R : public PollingComponent, public nfc::Nfcc {
   static constexpr uint8_t MISS_THRESHOLD = 3;
   static constexpr uint32_t FIELD_GUARD_MS = 10;
 
+  // MCU_CLK output disabled; the register is 0x00 after power-on
+  static constexpr uint8_t IO_CONF1_MCU_CLK_OFF = 0x07;
+
   // IRQ_MAIN bit definitions
   static constexpr uint8_t IRQ_RXE = 0x10;
   static constexpr uint8_t IRQ_TXE = 0x08;
