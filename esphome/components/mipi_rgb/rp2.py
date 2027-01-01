@@ -63,6 +63,10 @@ def validate_scanout(
     for key in (CONF_HSYNC_FRONT_PORCH, CONF_HSYNC_PULSE_WIDTH, CONF_HSYNC_BACK_PORCH):
         if not 3 <= config[key] <= 16386:
             raise cv.Invalid("Horizontal timing exceeds the PIO phase limits")
+    # The joined TX FIFO can queue two blank lines (eight words). Timing
+    # DMA must finish after the last visible row because it restarts row DMA.
+    if config[CONF_VSYNC_FRONT_PORCH] < 3:
+        raise cv.Invalid("RP2 requires a vsync_front_porch of at least 3 lines")
     vertical = (
         config[CONF_VSYNC_FRONT_PORCH],
         config[CONF_VSYNC_PULSE_WIDTH],

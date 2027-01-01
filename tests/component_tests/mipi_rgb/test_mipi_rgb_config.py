@@ -354,6 +354,8 @@ def test_rp2040_rejected(set_core_config: SetCoreConfigCallable) -> None:
         ("pclk_frequency", "12MHz", "at most 11 MHz"),
         ("hsync_pulse_width", 2, "PIO phase limits"),
         ("hsync_back_porch", 16387, "PIO phase limits"),
+        ("vsync_front_porch", 1, "vsync_front_porch of at least 3 lines"),
+        ("vsync_front_porch", 2, "vsync_front_porch of at least 3 lines"),
         ("vsync_back_porch", 0, "positive vertical timings"),
         ("data_pins", list(range(16)), "consecutive RGB565"),
         ("de_pin", {"number": 20, "inverted": True}, "non-inverted"),
@@ -385,7 +387,7 @@ def test_rp2350_scanout_limits(
         "hsync_front_porch": 4,
         "hsync_pulse_width": 16,
         "hsync_back_porch": 30,
-        "vsync_front_porch": 5,
+        "vsync_front_porch": 3,
         "vsync_pulse_width": 8,
         "vsync_back_porch": 5,
     }
