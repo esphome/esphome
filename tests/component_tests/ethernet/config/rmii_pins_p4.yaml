@@ -1,0 +1,22 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32-p4-evboard
+  variant: esp32p4
+
+ethernet:
+  type: IP101
+  mdc_pin: GPIO53
+  # GPIO49 is the default TX_EN pad, free here because rmii_pins moves TX_EN
+  mdio_pin: GPIO49
+  clk:
+    mode: CLK_EXT_IN
+    pin: GPIO50
+  phy_addr: 1
+  power_pin: GPIO36
+  rmii_pins:
+    tx_en: GPIO33
+    crs_dv: GPIO51
+    rxd0: GPIO52
+    rxd1: GPIO47
