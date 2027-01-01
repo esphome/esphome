@@ -50,7 +50,9 @@ static Packet ping_packet(const char *hostname, uint32_t key) {
 class PacketInterfaceTransportTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    this->bridge_.set_encryption_key(std::vector<uint8_t>(32, 0xAA));
+    static constexpr uint32_t KEY[8] = {0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA,
+                                        0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA, 0xAAAAAAAA};
+    this->bridge_.set_encryption_key(KEY);
     this->bridge_.setup();
   }
 

@@ -26,6 +26,7 @@ class TestablePacketTransport : public PacketTransport {
   using PacketTransport::decrypt_buffer_;
   using PacketTransport::decrypt_words_;
   using PacketTransport::encryption_key_;
+  using PacketTransport::find_provider_;
   using PacketTransport::flush_;
   using PacketTransport::header_;
   using PacketTransport::increment_code_;
@@ -71,6 +72,24 @@ class TestablePacketTransport : public PacketTransport {
 
   // Stand-in for the storage the generated code declares; count must not exceed STORAGE_COUNT
   static constexpr size_t STORAGE_COUNT = 4;
+  std::array<Provider, STORAGE_COUNT> provider_storage{};
+#ifdef USE_SENSOR
+  std::array<RemoteEntity<sensor::Sensor>, STORAGE_COUNT> remote_sensor_storage{};
+#endif
+#ifdef USE_BINARY_SENSOR
+  std::array<RemoteEntity<binary_sensor::BinarySensor>, STORAGE_COUNT> remote_binary_sensor_storage{};
+#endif
+
+  TestablePacketTransport() {
+    this->set_provider_storage(this->provider_storage);
+#ifdef USE_SENSOR
+    this->set_remote_sensor_storage(this->remote_sensor_storage);
+#endif
+#ifdef USE_BINARY_SENSOR
+    this->set_remote_binary_sensor_storage(this->remote_binary_sensor_storage);
+#endif
+  }
+
 #ifdef USE_SENSOR
   std::array<Sensor, STORAGE_COUNT> sensor_storage{};
   void set_sensor_count(size_t count) { this->sensors_.init({this->sensor_storage.data(), count}); }
@@ -99,6 +118,14 @@ class TestablePacketTransport : public PacketTransport {
       this->header_.push_back(0);
   }
 };
+
+/// An encryption key as code generation emits it: 8 words
+using Key = std::array<uint32_t, 8>;
+inline Key make_key(uint32_t fill) {
+  Key key;
+  key.fill(fill);
+  return key;
+}
 
 /// Build a MAGIC_PING packet for testing add_key_ / ping-pong flows.
 inline std::vector<uint8_t> build_ping_packet(const char *hostname, uint32_t key) {

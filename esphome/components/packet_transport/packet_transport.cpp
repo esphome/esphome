@@ -194,8 +194,22 @@ static void add(std::vector<uint8_t> &vec, const char *str) {
   }
 }
 
+Provider *PacketTransport::find_provider_(const char *name) {
+  for (auto &provider : this->providers_) {
+    if (strcmp(provider.name, name) == 0)
+      return &provider;
+  }
+  return nullptr;
+}
+
+Provider *PacketTransport::add_provider(const char *hostname) {
+  if (auto *provider = this->find_provider_(hostname))
+    return provider;
+  return this->providers_.emplace_back(Provider{.name = hostname});
+}
+
 bool PacketTransport::init_decrypt_buffer_() {
-  if (std::ranges::none_of(this->providers_, [](const auto &entry) { return !entry.second.encryption_key.empty(); }))
+  if (std::ranges::none_of(this->providers_, [](const Provider &p) { return p.encryption_key != nullptr; }))
     return true;
   const uint16_t words = round4(this->get_max_receive_size()) / 4;
   this->decrypt_buffer_ = RAMAllocator<uint32_t>().make_unique_array_for_overwrite(words);
@@ -279,8 +293,7 @@ void PacketTransport::flush_() {
   memcpy(encode_buffer.data(), this->header_.data(), this->header_.size());
   memcpy(encode_buffer.data() + header_len, this->data_.data(), this->data_.size());
   if (this->is_encrypted_()) {
-    xxtea::encrypt((uint32_t *) (encode_buffer.data() + header_len), len / 4,
-                   (uint32_t *) this->encryption_key_.data());
+    xxtea::encrypt((uint32_t *) (encode_buffer.data() + header_len), len / 4, this->encryption_key_);
   }
   char hex_buf[format_hex_pretty_size(PACKET_MAX_LOG_BYTES)];
   ESP_LOGVV(TAG, "Sending packet %s", format_hex_pretty_to(hex_buf, encode_buffer.data(), encode_buffer.size()));
@@ -351,37 +364,33 @@ void PacketTransport::update() {
     this->last_key_time_ = now;
   }
   for (const auto &provider : this->providers_) {
-    uint32_t key_response_age = now - provider.second.last_key_response_time;
+    uint32_t key_response_age = now - provider.last_key_response_time;
     if (key_response_age > (this->ping_pong_recycle_time_ * 2000u)) {
 #ifdef USE_STATUS_SENSOR
-      if (provider.second.status_sensor != nullptr && provider.second.status_sensor->state) {
-        ESP_LOGI(TAG, "Ping status for %s timeout at %" PRIu32 " with age %" PRIu32, provider.first.c_str(), now,
+      if (provider.status_sensor != nullptr && provider.status_sensor->state) {
+        ESP_LOGI(TAG, "Ping status for %s timeout at %" PRIu32 " with age %" PRIu32, provider.name, now,
                  key_response_age);
-        provider.second.status_sensor->publish_state(false);
+        provider.status_sensor->publish_state(false);
       }
 #endif
 #ifdef USE_SENSOR
-      auto it = this->remote_sensors_.find(provider.first);
-      if (it != this->remote_sensors_.end()) {
-        for (auto &val : it->second | std::views::values) {
-          val->publish_state(NAN);
-        }
+      for (const auto &remote : this->remote_sensors_) {
+        if (remote.provider == &provider)
+          remote.sensor->publish_state(NAN);
       }
 #endif
 #ifdef USE_BINARY_SENSOR
-      auto bs_it = this->remote_binary_sensors_.find(provider.first);
-      if (bs_it != this->remote_binary_sensors_.end()) {
-        for (auto &val : bs_it->second | std::views::values) {
-          val->invalidate_state();
-        }
+      for (const auto &remote : this->remote_binary_sensors_) {
+        if (remote.provider == &provider)
+          remote.sensor->invalidate_state();
       }
 #endif
     } else {
 #ifdef USE_STATUS_SENSOR
-      if (provider.second.status_sensor != nullptr && !provider.second.status_sensor->state) {
-        ESP_LOGI(TAG, "Ping status for %s restored at %" PRIu32 " with age %" PRIu32, provider.first.c_str(), now,
+      if (provider.status_sensor != nullptr && !provider.status_sensor->state) {
+        ESP_LOGI(TAG, "Ping status for %s restored at %" PRIu32 " with age %" PRIu32, provider.name, now,
                  key_response_age);
-        provider.second.status_sensor->publish_state(true);
+        provider.status_sensor->publish_state(true);
       }
 #endif
     }
@@ -463,20 +472,13 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
     return;
   }
 
-  auto it = this->providers_.find(namebuf);
-  if (it == this->providers_.end()) {
+  auto *found = this->find_provider_(namebuf);
+  if (found == nullptr) {
     ESP_LOGVV(TAG, "Unknown hostname %s", namebuf);
     return;
   }
-  auto &provider = it->second;
+  auto &provider = *found;
   ESP_LOGV(TAG, "Found hostname %s", namebuf);
-
-#ifdef USE_SENSOR
-  auto &sensors = this->remote_sensors_.try_emplace(namebuf).first->second;
-#endif
-#ifdef USE_BINARY_SENSOR
-  auto &binary_sensors = this->remote_binary_sensors_.try_emplace(namebuf).first->second;
-#endif
 
   if (!decoder.bump_to(4)) {
     ESP_LOGW(TAG, "Bad packet length %zu", data.size());
@@ -488,16 +490,16 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
   }
 
   // if encryption not used with this host, ping check is pointless since it would be easily spoofed.
-  if (provider.encryption_key.empty())
+  if (provider.encryption_key == nullptr)
     ping_key_seen = true;
 
-  if (!provider.encryption_key.empty()) {
+  if (provider.encryption_key != nullptr) {
     if (len > this->decrypt_words_ * 4u) {
       ESP_LOGW(TAG, "Bad payload length %zu", len);
       return;
     }
     memcpy(this->decrypt_buffer_.get(), decoder.remaining(), len);
-    xxtea::decrypt(this->decrypt_buffer_.get(), len / 4, (const uint32_t *) provider.encryption_key.data());
+    xxtea::decrypt(this->decrypt_buffer_.get(), len / 4, provider.encryption_key);
     // From here on data is the decrypted payload, so the unknown-key dump below shows plaintext
     data = {reinterpret_cast<const uint8_t *>(this->decrypt_buffer_.get()), len};
     decoder = PacketDecoder(data.data(), data.size());
@@ -536,9 +538,9 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
     if (decoder.decode(BINARY_SENSOR_KEY, namebuf, sizeof(namebuf), byte) == DECODE_OK) {
       ESP_LOGV(TAG, "Got binary sensor %s %d", namebuf, byte);
 #ifdef USE_BINARY_SENSOR
-      auto bs = binary_sensors.find(namebuf);
-      if (bs != binary_sensors.end()) {
-        bs->second->publish_state(byte != 0);
+      for (const auto &remote : this->remote_binary_sensors_) {
+        if (remote.provider == &provider && strcmp(remote.id, namebuf) == 0)
+          remote.sensor->publish_state(byte != 0);
       }
 #endif
       continue;
@@ -546,9 +548,10 @@ void PacketTransport::process_(std::span<const uint8_t> data) {
     if (decoder.decode(SENSOR_KEY, namebuf, sizeof(namebuf), rdata.u32) == DECODE_OK) {
       ESP_LOGV(TAG, "Got sensor %s %f", namebuf, rdata.f32);
 #ifdef USE_SENSOR
-      auto sensor_it = sensors.find(namebuf);
-      if (sensor_it != sensors.end())
-        sensor_it->second->publish_state(rdata.f32);
+      for (const auto &remote : this->remote_sensors_) {
+        if (remote.provider == &provider && strcmp(remote.id, namebuf) == 0)
+          remote.sensor->publish_state(rdata.f32);
+      }
 #endif
       continue;
     }
@@ -582,21 +585,21 @@ void PacketTransport::dump_config() {
   }
 #endif
   for (const auto &host : this->providers_) {
-    ESP_LOGCONFIG(TAG, "  Remote host: %s", host.first.c_str());
-    ESP_LOGCONFIG(TAG, "    Encrypted: %s", YESNO(!host.second.encryption_key.empty()));
+    ESP_LOGCONFIG(TAG,
+                  "  Remote host: %s\n"
+                  "    Encrypted: %s",
+                  host.name, YESNO(host.encryption_key != nullptr));
 #ifdef USE_SENSOR
-    auto rs = this->remote_sensors_.find(host.first.c_str());
-    if (rs != this->remote_sensors_.end()) {
-      for (const auto &key : rs->second | std::views::keys) {
-        ESP_LOGCONFIG(TAG, "    Sensor: %s", key.c_str());
+    for (const auto &remote : this->remote_sensors_) {
+      if (remote.provider == &host) {
+        ESP_LOGCONFIG(TAG, "    Sensor: %s", remote.id);
       }
     }
 #endif
 #ifdef USE_BINARY_SENSOR
-    auto rbs = this->remote_binary_sensors_.find(host.first.c_str());
-    if (rbs != this->remote_binary_sensors_.end()) {
-      for (const auto &key : rbs->second | std::views::keys) {
-        ESP_LOGCONFIG(TAG, "    Binary Sensor: %s", key.c_str());
+    for (const auto &remote : this->remote_binary_sensors_) {
+      if (remote.provider == &host) {
+        ESP_LOGCONFIG(TAG, "    Binary Sensor: %s", remote.id);
       }
     }
 #endif

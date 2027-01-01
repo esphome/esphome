@@ -3,6 +3,7 @@ from esphome.components import binary_sensor
 from esphome.components.const import CONF_PROVIDER, CONF_REMOTE_ID
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_BINARY_SENSORS,
     CONF_DATA,
     CONF_ID,
     CONF_NAME,
@@ -36,7 +37,9 @@ STATUS_SENSOR_SCHEMA = binary_sensor.binary_sensor_schema(
 
 CONFIG_SCHEMA = cv.typed_schema(
     {
-        CONF_DATA: packet_transport_sensor_schema(binary_sensor.binary_sensor_schema()),
+        CONF_DATA: packet_transport_sensor_schema(
+            binary_sensor.binary_sensor_schema(), CONF_BINARY_SENSORS
+        ),
         CONF_STATUS: STATUS_SENSOR_SCHEMA,
     },
     key=CONF_TYPE,

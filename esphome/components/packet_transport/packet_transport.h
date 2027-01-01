@@ -28,13 +28,20 @@ namespace esphome::packet_transport {
 template<typename T> using string_map_t = std::map<std::string, T, std::less<>>;
 
 struct Provider {
-  std::vector<uint8_t> encryption_key;
   const char *name;
+  // 8 key words, possibly PROGMEM, or nullptr when the provider is not encrypted
+  const uint32_t *encryption_key;
   uint32_t last_code[2];
   uint32_t last_key_response_time;
 #ifdef USE_STATUS_SENSOR
-  binary_sensor::BinarySensor *status_sensor{nullptr};
+  binary_sensor::BinarySensor *status_sensor;
 #endif
+};
+
+template<typename T> struct RemoteEntity {
+  T *sensor;
+  const char *id;
+  const Provider *provider;
 };
 
 class PacketTransport;
@@ -63,15 +70,18 @@ class PacketTransport : public PollingComponent {
   void update() override;
   void dump_config() override;
 
+  void set_provider_storage(std::span<Provider> storage) { this->providers_.init(storage); }
 #ifdef USE_SENSOR
   void set_sensor_storage(std::span<Sensor> storage) { this->sensors_.init(storage); }
   void add_sensor(const char *id, sensor::Sensor *sensor) {
     Sensor st{sensor, id, true, this};
     this->sensors_.push_back(st);
   }
+  void set_remote_sensor_storage(std::span<RemoteEntity<sensor::Sensor>> storage) {
+    this->remote_sensors_.init(storage);
+  }
   void add_remote_sensor(const char *hostname, const char *remote_id, sensor::Sensor *sensor) {
-    this->add_provider(hostname);
-    this->remote_sensors_[hostname][remote_id] = sensor;
+    this->remote_sensors_.push_back({sensor, remote_id, this->add_provider(hostname)});
   }
 #endif
 #ifdef USE_BINARY_SENSOR
@@ -80,38 +90,31 @@ class PacketTransport : public PollingComponent {
     BinarySensor st{sensor, id, true, this};
     this->binary_sensors_.push_back(st);
   }
-
+  void set_remote_binary_sensor_storage(std::span<RemoteEntity<binary_sensor::BinarySensor>> storage) {
+    this->remote_binary_sensors_.init(storage);
+  }
   void add_remote_binary_sensor(const char *hostname, const char *remote_id, binary_sensor::BinarySensor *sensor) {
-    this->add_provider(hostname);
-    this->remote_binary_sensors_[hostname][remote_id] = sensor;
+    this->remote_binary_sensors_.push_back({sensor, remote_id, this->add_provider(hostname)});
   }
 #endif
 
-  void add_provider(const char *hostname) {
-    if (!this->providers_.contains(hostname)) {
-      Provider provider{};
-      provider.name = hostname;
-      this->providers_[hostname] = provider;
-#ifdef USE_SENSOR
-      this->remote_sensors_[hostname] = string_map_t<sensor::Sensor *>();
-#endif
-#ifdef USE_BINARY_SENSOR
-      this->remote_binary_sensors_[hostname] = string_map_t<binary_sensor::BinarySensor *>();
-#endif
-    }
-  }
+  /// The provider with this name, added if new; nullptr if the storage sized by code generation is full
+  Provider *add_provider(const char *hostname);
 
   void set_is_provider(bool is_provider) { this->is_provider_ = is_provider; }
-  void set_encryption_key(std::vector<uint8_t> key) { this->encryption_key_ = std::move(key); }
+  /// key is 8 words that outlive the component; PROGMEM is fine, xxtea reads aligned words
+  void set_encryption_key(const uint32_t *key) { this->encryption_key_ = key; }
   void set_rolling_code_enable(bool enable) { this->rolling_code_enable_ = enable; }
   void set_ping_pong_enable(bool enable) { this->ping_pong_enable_ = enable; }
   void set_ping_pong_recycle_time(uint32_t recycle_time) { this->ping_pong_recycle_time_ = recycle_time; }
-  void set_provider_encryption(const char *name, std::vector<uint8_t> key) {
-    this->providers_[name].encryption_key = std::move(key);
+  void set_provider_encryption(const char *name, const uint32_t *key) {
+    if (auto *provider = this->add_provider(name))
+      provider->encryption_key = key;
   }
 #ifdef USE_STATUS_SENSOR
   void set_provider_status_sensor(const char *name, binary_sensor::BinarySensor *sensor) {
-    this->providers_[name].status_sensor = sensor;
+    if (auto *provider = this->add_provider(name))
+      provider->status_sensor = sensor;
   }
 #endif
   void set_platform_name(const char *name) { this->platform_name_ = name; }
@@ -150,20 +153,20 @@ class PacketTransport : public PollingComponent {
   const char *name_{};
   ESPPreferenceObject pref_{};
 
-  std::vector<uint8_t> encryption_key_{};
+  const uint32_t *encryption_key_{nullptr};
   // Received packets are decrypted here, never in the caller's buffer, which other listeners also read
   RAMUniquePtr<uint32_t[]> decrypt_buffer_;
 
 #ifdef USE_SENSOR
   StaticFixedVector<Sensor> sensors_;
-  string_map_t<string_map_t<sensor::Sensor *>> remote_sensors_{};
+  StaticFixedVector<RemoteEntity<sensor::Sensor>> remote_sensors_;
 #endif
 #ifdef USE_BINARY_SENSOR
   StaticFixedVector<BinarySensor> binary_sensors_;
-  string_map_t<string_map_t<binary_sensor::BinarySensor *>> remote_binary_sensors_{};
+  StaticFixedVector<RemoteEntity<binary_sensor::BinarySensor>> remote_binary_sensors_;
 #endif
 
-  string_map_t<Provider> providers_{};
+  StaticFixedVector<Provider> providers_;
   std::vector<uint8_t> ping_header_{};
   std::vector<uint8_t> header_{};
   std::vector<uint8_t> data_{};
@@ -172,7 +175,8 @@ class PacketTransport : public PollingComponent {
   void add_key_(const char *name, uint32_t key);
   void send_ping_pong_request_();
 
-  bool is_encrypted_() const { return !this->encryption_key_.empty(); }
+  bool is_encrypted_() const { return this->encryption_key_ != nullptr; }
+  Provider *find_provider_(const char *name);
 };
 
 }  // namespace esphome::packet_transport
