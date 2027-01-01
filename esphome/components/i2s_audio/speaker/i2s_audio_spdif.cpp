@@ -253,14 +253,21 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       } else {
         dropped -= dropped % this->current_stream_info_.frames_to_bytes(1);
         size_t left = dropped;
-        while (left > 0 && (audio_source->available() > 0 || audio_source->fill(0) > 0)) {
+        // A region the read loop exposed before the stop was already processed; only one exposed here is not
+        bool exposed_here = false;
+        while (left > 0) {
+          if (audio_source->available() == 0) {
+            if (audio_source->fill(0) == 0)
+              break;
+            exposed_here = true;
+          }
           const size_t skipped = std::min(audio_source->available(), left);
           audio_source->consume(skipped);
           left -= skipped;
         }
         dropped -= left;
-        // The rest of the exposed region is kept audio, which the read loop only processes right after fill()
-        if (audio_source->available() > 0) {
+        // The rest of a region exposed here is kept audio, which the read loop only processes right after fill()
+        if (exposed_here && audio_source->available() > 0) {
           this->apply_software_volume_(audio_source->mutable_data(), audio_source->available());
           this->swap_esp32_mono_samples_(audio_source->mutable_data(), audio_source->available());
         }
