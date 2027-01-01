@@ -3,6 +3,7 @@
 #include <array>
 #include <cmath>
 #include "common.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
@@ -1759,6 +1760,207 @@ TEST(GreeYAG1FB3, ReceivedDryKeepsTheChosenFanSpeed) {
       receive(split, GREE_YAG1FB3, GreeClimateCodec::encode_yaa1fb8_second(off_cmd, climate::CLIMATE_FAN_QUIET)));
   EXPECT_EQ(split.mode, climate::CLIMATE_MODE_OFF);
   EXPECT_EQ(split.fan_mode, climate::CLIMATE_FAN_HIGH);
+}
+
+class GreeIFeelSchedulerTest : public ::testing::Test {
+ protected:
+  void TearDown() override {
+    App.~Application();
+    new (&App) Application();
+  }
+};
+
+class ReentrantTransmitter final : public remote_base::RemoteTransmitterBase {
+ public:
+  ReentrantTransmitter() : RemoteTransmitterBase(nullptr) {}
+
+  sensor::Sensor *sensor_to_publish{nullptr};
+  float value_to_publish{NAN};
+  uint32_t send_count{0};
+  RawTimings first_raw;
+  RawTimings last_raw;
+
+ protected:
+  void send_internal(uint32_t send_times, uint32_t /*send_wait*/) override {
+    if (this->sensor_to_publish != nullptr) {
+      sensor::Sensor *target = this->sensor_to_publish;
+      this->sensor_to_publish = nullptr;
+      target->publish_state(this->value_to_publish);
+    }
+    this->send_count += send_times;
+    this->last_raw = this->temp_.get_data();
+    if (this->send_count == 1U)
+      this->first_raw = this->last_raw;
+  }
+};
+
+TEST_F(GreeIFeelSchedulerTest, IFeelSendsImmediateReportOnRoundedTemperatureChange) {
+  sensor::Sensor room_temp;
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.set_sensor(&room_temp);
+  device.set_ifeel_interval(120);
+  device.setup();
+  // Drain set_interval()'s random initial offset (up to 5 s) while off so the next heartbeat is 120 s away
+  delay(5000);
+  App.scheduler.call(millis());
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.target_temperature = 21;
+
+  // First valid reading triggers a deferred immediate iFeel report
+  room_temp.publish_state(21.1f);
+  EXPECT_EQ(transmitter.send_count, 0U);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+  RawTimings expected_21;
+  append_report(expected_21, 21);
+  expected_21.push_back(0);
+  EXPECT_EQ(transmitter.last_raw, expected_21);
+
+  // Fractional change that rounds to the same integer does not re-send
+  room_temp.publish_state(21.2f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // Rounded integer change late in the rate-limit window (t = 9 s) arms a trailing retry for the remaining cooldown
+  delay(GREE_IFEEL_MIN_REPORT_INTERVAL_MS - 1000);
+  room_temp.publish_state(22.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+  EXPECT_EQ(transmitter.last_raw, expected_21);
+
+  // Another update inside the window (t = 9.5 s) does not shift the deadline past t = 10 s
+  delay(500);
+  room_temp.publish_state(22.2f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // Trailing retry fires right when the original 10 s window elapses without another publish
+  delay(500);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 2U);
+  RawTimings expected_22;
+  append_report(expected_22, 22);
+  expected_22.push_back(0);
+  EXPECT_EQ(transmitter.last_raw, expected_22);
+
+  // Periodic heartbeat bypasses duplicate suppression when temperature is unchanged
+  delay(120000);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 3U);
+  EXPECT_EQ(transmitter.last_raw, expected_22);
+
+  // NAN does not transmit, sets warning, and clears cache so recovery at the same temp sends immediately
+  room_temp.publish_state(NAN);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 3U);
+  EXPECT_TRUE(device.status_has_warning());
+  delay(GREE_IFEEL_MIN_REPORT_INTERVAL_MS);
+  room_temp.publish_state(22.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 4U);
+  EXPECT_FALSE(device.status_has_warning());
+  EXPECT_EQ(transmitter.last_raw, expected_22);
+
+  // Turning OFF via climate call clears the warning and resets last_ifeel_temp_
+  room_temp.publish_state(NAN);
+  App.scheduler.call(millis());
+  EXPECT_TRUE(device.status_has_warning());
+  device.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
+  EXPECT_EQ(transmitter.send_count, 5U);
+  EXPECT_FALSE(device.status_has_warning());
+  room_temp.publish_state(25.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 5U);
+
+  // Command carrying a new temperature (23 C) updates last_ifeel_temp_, suppressing duplicate sensor ping
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.current_temperature = 23.0f;
+  device.make_call().perform();
+  EXPECT_EQ(transmitter.send_count, 6U);
+  room_temp.publish_state(23.1f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 6U);
+  EXPECT_FALSE(device.status_has_warning());
+
+  // Receiving an OFF frame clears warning and resets cache so turning back ON sends the same temp again
+  room_temp.publish_state(NAN);
+  App.scheduler.call(millis());
+  EXPECT_TRUE(device.status_has_warning());
+  const GreeState off_frame = with_checksum({0x00, 0x05, 0x20, 0x50, 0x00, 0xC4, 0x00, 0x00});
+  ASSERT_TRUE(receive(device, GREE_YAA1FB8, off_frame));
+  EXPECT_EQ(device.mode, climate::CLIMATE_MODE_OFF);
+  EXPECT_FALSE(device.status_has_warning());
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  room_temp.publish_state(23.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 7U);
+}
+
+TEST_F(GreeIFeelSchedulerTest, ReentrantSensorUpdateDuringTransmitIsDeferred) {
+  sensor::Sensor room_temp;
+  ReentrantTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.set_sensor(&room_temp);
+  device.set_ifeel_interval(120);
+  device.setup();
+  // Drain set_interval()'s random initial offset (up to 5 s) while off so the next heartbeat is 120 s away
+  delay(5000);
+  App.scheduler.call(millis());
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.target_temperature = 21;
+  device.current_temperature = 21.0f;
+
+  // Sensor publishes a new temperature mid-transmit; report must wait until the next scheduler tick
+  transmitter.sensor_to_publish = &room_temp;
+  transmitter.value_to_publish = 24.0f;
+  device.make_call().perform();
+  EXPECT_EQ(transmitter.send_count, 1U);
+  EXPECT_GT(transmitter.first_raw.size(), 100U);
+
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 2U);
+  RawTimings expected_24;
+  append_report(expected_24, 24);
+  expected_24.push_back(0);
+  EXPECT_EQ(transmitter.last_raw, expected_24);
+}
+
+TEST_F(GreeIFeelSchedulerTest, TrailingIFeelRetryCancelledWhenTurnedOff) {
+  sensor::Sensor room_temp;
+  CapturingTransmitter transmitter;
+  GreeClimate device;
+  device.set_transmitter(&transmitter);
+  device.set_model(GREE_YAA1FB8);
+  device.set_sensor(&room_temp);
+  device.set_ifeel_interval(120);
+  device.setup();
+  // Drain set_interval()'s random initial offset (up to 5 s) while off so the next heartbeat is 120 s away
+  delay(5000);
+  App.scheduler.call(millis());
+  device.mode = climate::CLIMATE_MODE_HEAT;
+  device.target_temperature = 21;
+
+  // Send an initial report to start the 10 s rate-limit window
+  room_temp.publish_state(21.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // New rounded reading inside the window arms a trailing retry without sending immediately
+  room_temp.publish_state(22.0f);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 1U);
+
+  // Turning OFF cancels the armed retry so no report fires once the rate-limit window elapses
+  device.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
+  EXPECT_EQ(transmitter.send_count, 2U);
+  delay(GREE_IFEEL_MIN_REPORT_INTERVAL_MS);
+  App.scheduler.call(millis());
+  EXPECT_EQ(transmitter.send_count, 2U);
 }
 
 }  // namespace esphome::gree::testing

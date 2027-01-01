@@ -106,6 +106,10 @@ static constexpr uint8_t GREE_TEMP_HALF_DEGREE_BIT = 0x04;  // Half a degree Cel
 uint8_t fahrenheit_half_steps(float target_celsius);
 #endif
 
+#ifdef USE_GREE_IFEEL
+static constexpr uint32_t GREE_IFEEL_MIN_REPORT_INTERVAL_MS = 10000;
+#endif
+
 // Model-specific meanings for the same bit positions on YB1FA/YX1FF.
 static constexpr uint8_t GREE_FAN_TURBO_BIT = 0x10;
 static constexpr uint8_t GREE_MODEL_A_BIT = 0x40;
@@ -272,15 +276,20 @@ class GreeClimate final : public climate_ir::ClimateIR {
 #endif
 
 #ifdef USE_GREE_IFEEL
-  void transmit_ifeel_report_();
+  void reset_ifeel_();
+  void transmit_ifeel_report_(bool force);
 #endif
 
 #ifdef USE_GREE_IFEEL
+  uint32_t last_ifeel_report_ms_{0u - GREE_IFEEL_MIN_REPORT_INTERVAL_MS};
   // 0 when this climate does not use iFeel
   uint16_t ifeel_interval_s_{0};
 #endif
   Model model_{};
   uint8_t feature_bits_{0};
+#ifdef USE_GREE_IFEEL
+  uint8_t last_ifeel_temp_{0};
+#endif
 #ifdef USE_GREE_YAG1FB3
   bool eco_remembered_{false};
 #endif

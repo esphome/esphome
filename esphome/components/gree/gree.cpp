@@ -17,6 +17,10 @@ static constexpr remote_base::BitTimings GREE_BIT_TIMINGS{
 static constexpr uint16_t GREE_FRAME_TIMINGS = 139;
 static constexpr uint16_t GREE_REPORT_TIMINGS = 35;
 
+#ifdef USE_GREE_IFEEL
+static constexpr uint32_t IFEEL_REPORT_DEFER_ID = 1;
+#endif
+
 static constexpr uint8_t GREE_SWING_AUTO_MASK = 0x40;
 #if defined(USE_GREE_YAW1F) || defined(USE_GREE_YAA1FB8_FAMILY)
 // The fixed message YAW1F sends second and YAA1FB8/YAG1FB3 third: 00 00 00 A0 | 00 00 00 A0.
@@ -756,8 +760,14 @@ void GreeClimate::setup() {
   this->eco_remembered_ = this->preset == climate::CLIMATE_PRESET_ECO;
 #endif
 #ifdef USE_GREE_IFEEL
-  if (this->ifeel_interval_s_ != 0)
-    this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(); });
+  if (this->ifeel_interval_s_ != 0) {
+    this->set_interval(this->ifeel_interval_s_ * 1000U, [this]() { this->transmit_ifeel_report_(true); });
+    if (this->sensor_ != nullptr) {
+      this->sensor_->add_on_state_callback([this](float /*value*/) {
+        this->defer(IFEEL_REPORT_DEFER_ID, [this]() { this->transmit_ifeel_report_(false); });
+      });
+    }
+  }
 #endif
 #ifdef USE_GREE_FEATURE_SWITCH
   this->publish_feature_states_();
@@ -780,23 +790,45 @@ uint8_t GreeClimateCodec::ifeel_report_temperature(climate::ClimateMode mode, fl
   if (std::isnan(room_temperature))
     return 0;
   // Clamped before rounding: lroundf() of an infinite value is unspecified
-  const auto temperature =
-      static_cast<uint8_t>(lroundf(clamp(room_temperature, float{GREE_IFEEL_TEMP_MIN}, float{GREE_IFEEL_TEMP_MAX})));
-  ESP_LOGD(TAG, "Sending iFeel report: %u °C", temperature);
-  return temperature;
+  return static_cast<uint8_t>(lroundf(clamp(room_temperature, float{GREE_IFEEL_TEMP_MIN}, float{GREE_IFEEL_TEMP_MAX})));
 }
 
-void GreeClimate::transmit_ifeel_report_() {
+void GreeClimate::reset_ifeel_() {
+  this->cancel_timeout(IFEEL_REPORT_DEFER_ID);
+  this->last_ifeel_temp_ = 0;
+  this->last_ifeel_report_ms_ = millis() - GREE_IFEEL_MIN_REPORT_INTERVAL_MS;
+  this->status_clear_warning();
+}
+
+void GreeClimate::transmit_ifeel_report_(bool force) {
+  if (this->mode == climate::CLIMATE_MODE_OFF) {
+    // No report is due while off
+    this->reset_ifeel_();
+    return;
+  }
   const uint8_t temperature = GreeClimateCodec::ifeel_report_temperature(this->mode, this->current_temperature);
-  if (temperature == 0 && this->mode != climate::CLIMATE_MODE_OFF) {
+  if (temperature == 0) {
+    this->last_ifeel_temp_ = 0;
     // Warns once, not on every interval; the unit falls back to its own sensor after about 10 minutes
     this->status_set_warning(LOG_STR("No room temperature for the iFeel report"));
     return;
   }
-  // Also while off: no report is due then
   this->status_clear_warning();
-  if (temperature == 0)
-    return;
+  const uint32_t now = millis();
+  if (!force) {
+    if (temperature == this->last_ifeel_temp_)
+      return;
+    const uint32_t elapsed = now - this->last_ifeel_report_ms_;
+    if (elapsed < GREE_IFEEL_MIN_REPORT_INTERVAL_MS) {
+      this->set_timeout(IFEEL_REPORT_DEFER_ID, GREE_IFEEL_MIN_REPORT_INTERVAL_MS - elapsed,
+                        [this]() { this->transmit_ifeel_report_(false); });
+      return;
+    }
+  }
+  this->cancel_timeout(IFEEL_REPORT_DEFER_ID);
+  this->last_ifeel_temp_ = temperature;
+  this->last_ifeel_report_ms_ = now;
+  ESP_LOGD(TAG, "Sending iFeel report: %u °C", temperature);
   auto transmit = this->transmitter_->transmit();
   GreeProtocol::encode_ifeel_report(transmit.get_data(), temperature);
   transmit.perform();
@@ -885,8 +917,16 @@ void GreeClimate::transmit_state() {
 #endif
 #ifdef USE_GREE_IFEEL
   // Before transmit(), which clears the transmitter's buffer: the log line could run an automation that sends IR
-  if (climate_data.ifeel)
+  if (this->mode == climate::CLIMATE_MODE_OFF) {
+    this->reset_ifeel_();
+  } else if (climate_data.ifeel) {
     ifeel_temperature = GreeClimateCodec::ifeel_report_temperature(this->mode, this->current_temperature);
+    if (ifeel_temperature != 0) {
+      this->cancel_timeout(IFEEL_REPORT_DEFER_ID);
+      this->last_ifeel_temp_ = ifeel_temperature;
+      ESP_LOGD(TAG, "Sending iFeel report: %u °C", ifeel_temperature);
+    }
+  }
 #endif
   auto transmit = this->transmitter_->transmit();
   GreeProtocol(this->model_).encode(transmit.get_data(), state, second, ifeel_temperature, low_temp_byte);
@@ -936,6 +976,10 @@ bool GreeClimate::on_receive(remote_base::RemoteReceiveData data) {
   }
 
   this->mode = decoded->mode;
+#ifdef USE_GREE_IFEEL
+  if (this->mode == climate::CLIMATE_MODE_OFF)
+    this->reset_ifeel_();
+#endif
   const int half_steps = 2 * (decoded->target_temperature - GREE_TEMP_MIN) + decoded->half_degree;
   float target = GREE_TEMP_MIN + 0.5f * half_steps;
   // The panel shows (10 * 32 + 18 * GREE_TEMP_MIN + 9 * k) / 10 F; store that degree so it is sent back unchanged
