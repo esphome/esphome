@@ -2,7 +2,6 @@ import esphome.codegen as cg
 from esphome.components import openthread, web_server_base
 from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 import esphome.config_validation as cv
-from esphome.const import CONF_ID
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["json", "web_server_base"]
@@ -12,6 +11,13 @@ DOMAIN = "openthread_rest"
 
 openthread_rest_ns = cg.esphome_ns.namespace("openthread_rest")
 OpenThreadRest = openthread_rest_ns.class_("OpenThreadRest", cg.Component)
+
+
+def _register_httpd_clients(config: ConfigType) -> ConfigType:
+    # Home Assistant keeps one connection open between its requests
+    web_server_base.add_httpd_clients(1, DOMAIN)
+    return config
+
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -23,6 +29,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
+    _register_httpd_clients,
 )
 
 
@@ -38,5 +45,4 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 async def to_code(config: ConfigType) -> None:
     base = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
-    var = cg.new_Pvariable(config[CONF_ID], base)
-    await cg.register_component(var, config)
+    await cg.new_component(config, base)

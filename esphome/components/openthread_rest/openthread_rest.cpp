@@ -153,7 +153,7 @@ static void send_dataset_tlvs(AsyncWebServerRequest *request) {
 }
 
 static void get_active_dataset(AsyncWebServerRequest *request) {
-  char accept[32];
+  char accept[128];  // a longer header gets JSON, the default
   const size_t accept_len = request->get_header_to("Accept", accept);
   if (accept_len != 0 && accept_len != SIZE_MAX && strncmp(accept, TEXT_TYPE, strlen(TEXT_TYPE)) == 0) {
     send_dataset_tlvs(request);
@@ -189,8 +189,7 @@ const OpenThreadRest::Route OpenThreadRest::ROUTES[] = {
 };
 
 const OpenThreadRest::Route *OpenThreadRest::find_route(AsyncWebServerRequest *request) {
-  char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  const StringRef url = request->url_to(url_buf);
+  const StringRef url = request->encoded_url();
   for (const Route &route : ROUTES) {
     if (url == route.path)
       return &route;
@@ -206,7 +205,7 @@ void OpenThreadRest::setup() {
 void OpenThreadRest::dump_config() {
   ESP_LOGCONFIG(TAG, "OpenThread REST API: port %u", this->base_->get_port());
 #ifndef USE_WEBSERVER_AUTH
-  ESP_LOGW(TAG, "No web server login is set: anyone on the network can read the Thread network key");
+  ESP_LOGW(TAG, "Anyone on the network can read the Thread network key; set a login with 'auth:' under 'web_server:'");
 #endif
 }
 

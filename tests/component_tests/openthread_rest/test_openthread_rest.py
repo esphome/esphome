@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from esphome.components import web_server_base
 from esphome.config import read_config
 from esphome.core import CORE
 
@@ -18,6 +19,7 @@ def test_registers_on_the_shared_web_server(
 
     assert "new(openthread_rest_openthreadrest_id" in cpp_main.replace(" ", "")
     assert "global_web_server_base" in cpp_main
+    assert web_server_base.get_httpd_client_count() == 1
 
 
 def test_requires_a_border_router(capsys: pytest.CaptureFixture[str]) -> None:
