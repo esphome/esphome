@@ -80,7 +80,7 @@ static constexpr size_t RECV_CHUNK_SIZE = 1460;
 static constexpr size_t YIELD_INTERVAL_BYTES = 16 * 1024;  // Yield every 16KB to prevent watchdog
 
 // Answers a failed httpd_req_recv(): 408 on a timeout, 400 on a closed connection or socket error.
-// Only for a request not yet answered; httpd cannot send a second response.
+// Only for a request not yet answered; a second response would resend stale headers.
 static esp_err_t send_recv_error(httpd_req_t *r, int recv_len) {
   const bool timeout = recv_len == HTTPD_SOCK_ERR_TIMEOUT;
   httpd_resp_send_err(r, timeout ? HTTPD_408_REQ_TIMEOUT : HTTPD_400_BAD_REQUEST, nullptr);
