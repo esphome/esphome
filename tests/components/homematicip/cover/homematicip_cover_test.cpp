@@ -777,6 +777,19 @@ TEST_F(RunningTimeTest, HalfATimeDoesNotCount) {
   EXPECT_EQ(this->shutter_.reads, 1);  // It would be the same again
 }
 
+// Its state does not show this
+TEST_F(RunningTimeTest, SeesACalibrationThatEndsWhenTheShutterIsBack) {
+  this->pair_(this->shutter_);
+  this->set_time_(20);
+  this->radio_.loss = 1;
+  this->device_->request_status();
+  this->run_(10000);
+  this->radio_.loss = 0;
+  this->shutter_.finish_calibration();
+  this->run_(3000);
+  EXPECT_EQ(times, (std::vector<float>{20, 17.58f}));
+}
+
 // It can be another shutter
 TEST_F(RunningTimeTest, IsReadAgainAfterPairing) {
   this->pair_(this->shutter_);

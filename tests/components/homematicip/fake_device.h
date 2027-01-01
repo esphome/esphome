@@ -613,6 +613,13 @@ class AccessPointTest : public ::testing::Test {
       }
     }
   }
+  // The hub restarts while it cannot hear any device, so none is verified yet afterwards
+  void restart_unverified_() {
+    this->radio_.loss = 1;
+    this->restart_();
+    this->run_(10000);
+    this->radio_.loss = 0;
+  }
   // Fails instead of waiting forever
   void run_until_(const std::function<bool()> &condition) {
     for (int i = 0; i < 20000 && !condition(); i++)
