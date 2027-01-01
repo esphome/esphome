@@ -1,0 +1,131 @@
+esphome:
+  name: uart-mock-vbus-models
+host:
+api:
+logger:
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+    components: [uart_mock]
+uart:
+  baud_rate: 9600
+  port: /dev/null
+uart_mock:
+  id: mock_uart
+  baud_rate: 9600
+  rx_buffer_size: 512
+  injections:
+    # BSPlus has 3 test words starting at payload byte 20.
+    - inject_rx: [0xAA, 0x10, 0x00, 0x21, 0x42, 0x10, 0x00, 0x01, 0x07, 0x74,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  13, 0, 0, 0, 0, 114, 0, 0, 0, 0, 0, 127, 1, 0, 2, 0, 0, 124,
+                  3, 0, 0, 0, 0, 124]
+    # BS2009 has 2 test words starting at payload byte 28.
+    - inject_rx: [0xAA, 0x10, 0x00, 0x7B, 0x42, 0x10, 0x00, 0x01, 0x09, 0x18,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  0, 0, 0, 0, 0, 127, 1, 0, 2, 0, 0, 124, 0, 0, 0, 0, 0, 127]
+    # BS2 has 3 test words starting at payload byte 16.
+    - inject_rx: [0xAA, 0x10, 0x00, 0x78, 0x42, 0x10, 0x00, 0x01, 0x07, 0x1D,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  0, 0, 0, 0, 0, 127, 1, 0, 2, 0, 0, 124, 3, 0, 0, 0, 0, 124,
+                  0, 0, 0, 0, 0, 127]
+    # C has 3 test words starting at payload byte 16.
+    - inject_rx: [0xAA, 0x10, 0x00, 0x12, 0x42, 0x10, 0x00, 0x01, 0x06, 0x04,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 8, 0, 0, 119,
+                  0, 0, 0, 0, 0, 127, 1, 0, 2, 0, 0, 124, 3, 0, 0, 0, 0, 124]
+    # CS2 has 2 test words starting at payload byte 24.
+    - inject_rx: [0xAA, 0x10, 0x00, 0x21, 0x11, 0x10, 0x00, 0x01, 0x08, 0x24,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  1, 0, 2, 0, 0, 124, 0, 0, 0, 0, 0, 127]
+    # CS4 has 2 test words starting at payload byte 28.
+    - inject_rx: [0xAA, 0x10, 0x00, 0x22, 0x11, 0x10, 0x00, 0x01, 0x0A, 0x21,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 42, 0, 0, 0, 0, 85,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  0, 0, 0, 0, 0, 127, 1, 0, 2, 0, 0, 124, 0, 0, 0, 0, 0, 127,
+                  5, 127, 0, 0, 3, 120]
+    # Two CS Plus packets raise T5 from 20 to 25 C and pump speed from 10 to 20 percent.
+    - inject_rx: [0xAA, 0x10, 0x00, 0x11, 0x22, 0x10, 0x00, 0x01, 0x0A, 0x21,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 10, 0, 0, 0, 0, 117,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  0, 0, 0, 0, 0, 127, 1, 0, 2, 0, 0, 124, 0, 0, 0, 0, 0, 127,
+                  72, 0, 0, 0, 1, 54]
+    - inject_rx: [0xAA, 0x10, 0x00, 0x11, 0x22, 0x10, 0x00, 0x01, 0x0A, 0x21,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 20, 0, 0, 0, 0, 107,
+                  0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127, 0, 0, 0, 0, 0, 127,
+                  0, 0, 0, 0, 0, 127, 1, 0, 2, 0, 0, 124, 0, 0, 0, 0, 0, 127,
+                  122, 0, 0, 0, 1, 4]
+vbus:
+  uart_id: mock_uart
+sensor:
+  - platform: vbus
+    model: deltasol_bs_plus
+    # Put time first in YAML to check that it still sees the new heat reading.
+    time:
+      name: BS Plus Time
+      on_value:
+        - lambda: ESP_LOGI("vbus.order", "heat before time=%.0f", id(bs_heat).state);
+    heat_quantity:
+      id: bs_heat
+      name: BSPlus Heat
+      on_value:
+        - lambda: ESP_LOGI("vbus.heat", "BSPlus=%.0f Wh", x);
+  - platform: vbus
+    model: deltasol_bs_2009
+    heat_quantity:
+      name: BS2009 Heat
+      on_value:
+        - lambda: ESP_LOGI("vbus.heat", "BS2009=%.0f Wh", x);
+  - platform: vbus
+    model: deltasol_bs2
+    heat_quantity:
+      name: BS2 Heat
+      on_value:
+        - lambda: ESP_LOGI("vbus.heat", "BS2=%.0f Wh", x);
+  - platform: vbus
+    model: deltasol_c
+    heat_quantity:
+      name: C Heat
+      on_value:
+        - lambda: ESP_LOGI("vbus.heat", "C=%.0f Wh", x);
+  - platform: vbus
+    model: deltasol_cs2
+    heat_quantity:
+      name: CS2 Heat
+      on_value:
+        - lambda: ESP_LOGI("vbus.heat", "CS2=%.0f Wh", x);
+  - platform: vbus
+    model: deltasol_cs4
+    pump_speed_1:
+      name: CS4 Pump
+      on_value:
+        - lambda: ESP_LOGI("vbus.order", "T5 before pump=%.1f at %.0f", id(cs_temp).state, x);
+    temperature_5:
+      name: CS4 Temperature
+      id: cs_temp
+    heat_quantity:
+      name: CS4 Heat
+      on_value:
+        - lambda: ESP_LOGI("vbus.heat", "CS4=%.0f Wh", x);
+  - platform: vbus
+    model: deltasol_cs_plus
+    pump_speed_1:
+      name: CS Plus Pump
+      on_value:
+        - lambda: ESP_LOGI("vbus.order", "CSPlus T5=%.1f at %.0f", id(plus_temp).state, x);
+    temperature_5:
+      name: CS Plus Temperature
+      id: plus_temp
+    heat_quantity:
+      name: CSPlus Heat
+      on_value:
+        - lambda: ESP_LOGI("vbus.heat", "CSPlus=%.0f Wh", x);
+binary_sensor:
+  - platform: vbus
+    model: deltasol_c
+    sensor4_error:
+      name: Probe 4 Fault
+      on_raw_value:
+        - lambda: ESP_LOGI("vbus.fault", "probe4=%d", x);
