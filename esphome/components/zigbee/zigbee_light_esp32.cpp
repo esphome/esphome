@@ -32,10 +32,13 @@ static uint8_t level_from_values(const light::LightColorValues &values) {
 }
 #endif
 
-static void warn_if_failed(ezb_err_t ret, const LogString *command) {
+/// True when the command was sent.
+static bool warn_if_failed(ezb_err_t ret, const LogString *command) {
   if (ret != EZB_ERR_NONE) {
     ESP_LOGW(TAG, "Could not send %s command: Error %u", LOG_STR_ARG(command), ret);
+    return false;
   }
+  return true;
 }
 
 static ezb_zcl_cluster_cmd_ctrl_t local_cmd_ctrl(uint8_t endpoint_id) {
@@ -65,6 +68,8 @@ void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_mes
       message->out.color.mode = ZB_COLOR_MODE_COLOR_TEMPERATURE;
       message->out.color.color_temperature = xy_to_ct(x, y, ct_min, ct_max);
       message->out.result = EZB_ZCL_STATUS_SUCCESS;
+    } else {
+      ESP_LOGW(TAG, "Could not read the color attributes for the change to color temperature");
     }
   }
 }
@@ -360,8 +365,7 @@ void ZigbeeLight::sync_color_mode_() {
     return;
   }
   this->cancel_timeout(COLOR_MODE_RETRY_TIMEOUT_ID);
-  this->write_color_mode_(
-      get_color_mode(this->light_state_->get_reported_values().get_color_mode(), this->has_xy_, this->has_ct_));
+  this->write_color_mode_(call_color_mode(*this->light_state_, this->has_xy_, this->has_ct_));
   esp_zigbee_lock_release();
 }
 
@@ -447,10 +451,12 @@ bool ZigbeeLight::stop_stack_changes_() {
     this->start_hold_(false);
     ezb_zcl_level_stop_cmd_t cmd_req = {};
     cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
-    warn_if_failed(ezb_zcl_level_stop_cmd_req(&cmd_req), LOG_STR("stop"));
-    // the stack's Stop leaves this above 0, which would make every later local change stop a fade that is not running
-    remaining_time = 0;
-    this->write_attr_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, remaining_time);
+    // the stack's Stop leaves this above 0, which would make every later local change stop a fade that is not running;
+    // after a failed Stop it stays, so the next local change tries again
+    if (warn_if_failed(ezb_zcl_level_stop_cmd_req(&cmd_req), LOG_STR("stop"))) {
+      remaining_time = 0;
+      this->write_attr_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, remaining_time);
+    }
   }
   if ((this->has_xy_ || this->has_ct_) &&
       this->read_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID,

@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
 
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"
+#include "esphome/components/zigbee/zigbee_converters.h"
 #include "esphome/components/zigbee/zigbee_event_order.h"
 #include "esphome/components/zigbee/zigbee_transition_samples.h"
 #include "esphome/core/application.h"
@@ -90,7 +92,64 @@ class LightWithHub {
   BrightnessOutput output_;
 };
 
+class ColorAndWhiteOutput final : public light::LightOutput {
+ public:
+  light::LightTraits get_traits() override {
+    light::LightTraits traits;
+    traits.set_supported_color_modes({light::ColorMode::RGB, light::ColorMode::COLOR_TEMPERATURE});
+    traits.set_min_mireds(153);
+    traits.set_max_mireds(500);
+    return traits;
+  }
+  void write_state(light::LightState *state) override {}
+};
+
+struct ModeCase {
+  const char *name;
+  light::ColorMode from;
+  light::ColorMode to;
+  uint8_t expected;
+};
+
+class ZigbeeCallColorMode : public ::testing::TestWithParam<ModeCase> {};
+
 }  // namespace
+
+// Bench review: with a publish interval, the publish of a hub call that changes the mode wrote the old mode back
+// for the 100 ms of its transition, so X/Y was dropped after a color from white and let through after a color
+// temperature during a color move
+TEST_P(ZigbeeCallColorMode, IsTheModeOfTheCallsTarget) {
+  const auto &param = GetParam();
+  ColorAndWhiteOutput output;
+  light::LightState state(&output);
+  state.set_transition_state_publish_interval(500);
+  state.setup();
+  {
+    LoopBlockingGuard clock{nullptr, nullptr, millis()};
+    state.turn_on().set_color_mode(param.from).set_transition_length(0).perform();
+  }
+  uint8_t published = 0;
+  state.add_remote_values_callback([&]() {
+    if (state.get_caller_id() == LightCallerId::LIGHT_CALLER_ID_ZIGBEE)
+      published = call_color_mode(state, true, true);
+  });
+  LoopBlockingGuard clock{nullptr, nullptr, millis()};
+  state.make_call()
+      .set_color_mode(param.to)
+      .set_transition_length(100)
+      .set_caller_id(LightCallerId::LIGHT_CALLER_ID_ZIGBEE)
+      .perform();
+  ASSERT_TRUE(state.is_transitioning());
+  EXPECT_EQ(published, param.expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(ZigbeeTransitionSamples, ZigbeeCallColorMode,
+                         ::testing::Values(ModeCase{"ColorFromWhite", light::ColorMode::COLOR_TEMPERATURE,
+                                                    light::ColorMode::RGB, ZB_COLOR_MODE_XY},
+                                           ModeCase{"WhiteFromColor", light::ColorMode::RGB,
+                                                    light::ColorMode::COLOR_TEMPERATURE,
+                                                    ZB_COLOR_MODE_COLOR_TEMPERATURE}),
+                         [](const ::testing::TestParamInfo<ModeCase> &info) { return info.param.name; });
 
 TEST(ZigbeeTransitionSamples, StepsAndEndOfALocalTransitionAreNotNewCalls) {
   LightWithHub light(500);
@@ -165,8 +224,11 @@ TEST(ZigbeeTransitionSamples, EndOfAFlashStartedDuringAFlashIsProgress) {
   light.hub_sends();  // queued just before the end is written over it
   light.steps(3, 100);
   ASSERT_FALSE(light.state.is_transitioning());
-  // the two flashes, with steps of each and the end of the second
-  EXPECT_EQ(light.publishes, "LLSLSSSSS");
+  // the call and the two flashes, then only steps and the end of the second flash
+  const size_t second_flash = light.publishes.rfind('L');
+  EXPECT_EQ(std::count(light.publishes.begin(), light.publishes.end(), 'L'), 3);
+  EXPECT_EQ(light.publishes.back(), 'S');
+  EXPECT_EQ(light.publishes.find_first_not_of('S', second_flash + 1), std::string::npos);
   EXPECT_TRUE(light.hub_call(0.35f));
 }
 

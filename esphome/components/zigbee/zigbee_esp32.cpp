@@ -291,6 +291,12 @@ template<typename... Args> void enqueue_zb_event(Args... args) {
 // Explicit template instantiations for the friend function
 template void enqueue_zb_event(ezb_zcl_message_info_t info, ezb_zcl_attribute_t attribute);
 
+void ZigbeeComponent::warn_write_failed(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id,
+                                        ezb_zcl_status_t status) {
+  ESP_LOGW(TAG, "Write of attribute 0x%04X in cluster 0x%04X on endpoint %u failed (status 0x%02X)", attr_id,
+           cluster_id, endpoint_id, static_cast<unsigned>(status));
+}
+
 static void zb_attribute_handler(ezb_zcl_set_attr_value_message_t *message) {
   ESP_RETURN_ON_FALSE(message, , TAG, "Empty message");
   ESP_RETURN_ON_FALSE(message->info.status == EZB_ZCL_STATUS_SUCCESS, , TAG, "Received message: error status(%d)",

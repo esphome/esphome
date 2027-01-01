@@ -68,9 +68,13 @@ class ZigbeeComponent final : public Component {
   }
   /// Set a server attribute's value without the access check. Needs the Zigbee lock.
   template<typename T> static void write_attr(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, T value) {
-    ezb_zcl_set_attr_value(endpoint_id, cluster_id, EZB_ZCL_CLUSTER_SERVER, attr_id, EZB_ZCL_STD_MANUF_CODE, &value,
-                           false);
+    ezb_zcl_status_t status = ezb_zcl_set_attr_value(endpoint_id, cluster_id, EZB_ZCL_CLUSTER_SERVER, attr_id,
+                                                     EZB_ZCL_STD_MANUF_CODE, &value, false);
+    if (status != EZB_ZCL_STATUS_SUCCESS)
+      warn_write_failed(endpoint_id, cluster_id, attr_id, status);
   }
+  /// Out of line, so each write_attr() instance adds only the check.
+  static void warn_write_failed(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, ezb_zcl_status_t status);
   bool register_device();
 #ifdef ZIGBEE_MAX_REPORTS
   void add_report_entity(ZigbeeEntityBase *e) { this->report_list_.push_back(e); }

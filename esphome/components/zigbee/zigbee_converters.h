@@ -5,6 +5,10 @@
 
 #include "esphome/components/light/color_mode.h"
 
+namespace esphome::light {
+class LightState;
+}  // namespace esphome::light
+
 namespace esphome::zigbee {
 
 // Values of the ColorMode attribute of the Color Control cluster
@@ -26,6 +30,11 @@ float convert_color_temp(uint16_t ct);
 // Color temperature (when the light exposes it and either uses white or color temperature now or has no XY),
 // otherwise XY.
 uint8_t get_color_mode(light::ColorMode mode, bool has_xy, bool has_ct);
+
+/// The ColorMode attribute for the publish of a Zigbee call: the mode of the call's target, which the light may have
+/// picked differently from the one Zigbee set. Not the reported values, which during a transition that publishes on
+/// an interval still hold the mode from before the call.
+uint8_t call_color_mode(const light::LightState &state, bool has_xy, bool has_ct);
 
 // This follows Home Assistant's color_RGB_to_xy() conversion. ESPHome uses
 // normalized RGB channel values instead of Home Assistant's 0-255 values, and

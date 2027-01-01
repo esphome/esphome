@@ -5,6 +5,8 @@
 #include <cmath>
 #include <limits>
 
+#include "esphome/components/light/light_state.h"
+
 namespace esphome::zigbee {
 float level_to_brightness(uint8_t level) {
   if (level == 255)
@@ -38,6 +40,10 @@ uint8_t get_color_mode(light::ColorMode mode, bool has_xy, bool has_ct) {
     return ZB_COLOR_MODE_COLOR_TEMPERATURE;
   }
   return ZB_COLOR_MODE_XY;
+}
+
+uint8_t call_color_mode(const light::LightState &state, bool has_xy, bool has_ct) {
+  return get_color_mode(state.remote_values.get_color_mode(), has_xy, has_ct);
 }
 
 void rgb_to_xy(float red, float green, float blue, uint16_t &x, uint16_t &y) {
