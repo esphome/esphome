@@ -186,15 +186,29 @@ class WebServer final : public Component, public AsyncWebHandler {
   void handle_pna_cors_request(AsyncWebServerRequest *request);
 #endif
 
+// State callbacks for ControllerRegistry, one per entity type in entity_types.h
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#pragma push_macro("USE_MEDIA_PLAYER")
+#undef USE_MEDIA_PLAYER
+#define ENTITY_TYPE_(type, singular, plural, count, upper)
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
+  void on_##callback(type *obj) { this->send_state_event_(obj); }
+#include "esphome/core/entity_types.h"
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
+#pragma pop_macro("USE_MEDIA_PLAYER")
+  // NOLINTEND(bugprone-macro-parentheses)
+#ifdef USE_MEDIA_PLAYER
+  // Not exposed over HTTP; the stub only satisfies ControllerContract
+  void on_media_player_update(media_player::MediaPlayer *) {}
+#endif
+
 #ifdef USE_SENSOR
-  void on_sensor_update(sensor::Sensor *obj);
   /// Handle a sensor request under '/sensor/<id>'.
   void handle_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_SWITCH
-  void on_switch_update(switch_::Switch *obj);
-
   /// Handle a switch request under '/switch/<id>/</turn_on/turn_off/toggle>'.
   void handle_switch_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
@@ -205,106 +219,81 @@ class WebServer final : public Component, public AsyncWebHandler {
 #endif
 
 #ifdef USE_BINARY_SENSOR
-  void on_binary_sensor_update(binary_sensor::BinarySensor *obj);
-
   /// Handle a binary sensor request under '/binary_sensor/<id>'.
   void handle_binary_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_FAN
-  void on_fan_update(fan::Fan *obj);
-
   /// Handle a fan request under '/fan/<id>/</turn_on/turn_off/toggle>'.
   void handle_fan_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_LIGHT
-  void on_light_update(light::LightState *obj);
-
   /// Handle a light request under '/light/<id>/</turn_on/turn_off/toggle>'.
   void handle_light_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_TEXT_SENSOR
-  void on_text_sensor_update(text_sensor::TextSensor *obj);
-
   /// Handle a text sensor request under '/text_sensor/<id>'.
   void handle_text_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_COVER
-  void on_cover_update(cover::Cover *obj);
-
   /// Handle a cover request under '/cover/<id>/<open/close/stop/set>'.
   void handle_cover_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_NUMBER
-  void on_number_update(number::Number *obj);
   /// Handle a number request under '/number/<id>'.
   void handle_number_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_DATETIME_DATE
-  void on_date_update(datetime::DateEntity *obj);
   /// Handle a date request under '/date/<id>'.
   void handle_date_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_DATETIME_TIME
-  void on_time_update(datetime::TimeEntity *obj);
   /// Handle a time request under '/time/<id>'.
   void handle_time_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_DATETIME_DATETIME
-  void on_datetime_update(datetime::DateTimeEntity *obj);
   /// Handle a datetime request under '/datetime/<id>'.
   void handle_datetime_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_TEXT
-  void on_text_update(text::Text *obj);
   /// Handle a text input request under '/text/<id>'.
   void handle_text_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_SELECT
-  void on_select_update(select::Select *obj);
   /// Handle a select request under '/select/<id>'.
   void handle_select_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_CLIMATE
-  void on_climate_update(climate::Climate *obj);
   /// Handle a climate request under '/climate/<id>'.
   void handle_climate_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_LOCK
-  void on_lock_update(lock::Lock *obj);
-
   /// Handle a lock request under '/lock/<id>/</lock/unlock/open>'.
   void handle_lock_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_VALVE
-  void on_valve_update(valve::Valve *obj);
-
   /// Handle a valve request under '/valve/<id>/<open/close/stop/set>'.
   void handle_valve_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_ALARM_CONTROL_PANEL
-  void on_alarm_control_panel_update(alarm_control_panel::AlarmControlPanel *obj);
-
   /// Handle a alarm_control_panel request under '/alarm_control_panel/<id>'.
   void handle_alarm_control_panel_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_WATER_HEATER
-  void on_water_heater_update(water_heater::WaterHeater *obj);
-
   /// Handle a water_heater request under '/water_heater/<id>/<mode/set>'.
   void handle_water_heater_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
@@ -318,21 +307,12 @@ class WebServer final : public Component, public AsyncWebHandler {
   void handle_radio_frequency_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
-#ifdef USE_MEDIA_PLAYER
-  // Not exposed over HTTP; the stub only satisfies ControllerContract
-  void on_media_player_update(media_player::MediaPlayer *) {}
-#endif
-
 #ifdef USE_EVENT
-  void on_event(event::Event *obj);
-
   /// Handle a event request under '/event<id>'.
   void handle_event_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_UPDATE
-  void on_update(update::UpdateEntity *obj);
-
   /// Handle a update request under '/update/<id>'.
   void handle_update_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif

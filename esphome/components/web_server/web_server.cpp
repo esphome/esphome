@@ -674,7 +674,6 @@ void WebServer::set_text_value_(AsyncWebServerRequest *request, Call call, TextS
 }
 
 #ifdef USE_SENSOR
-void WebServer::on_sensor_update(sensor::Sensor *obj) { this->send_state_event_(obj); }
 void WebServer::handle_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   // Only GET reaches here (canHandle ensures this), which find_post_target_ answers
   this->find_post_target_(request, App.get_sensors(), match);
@@ -696,7 +695,6 @@ void WebServer::entity_json_(sensor::Sensor *obj, JsonDetail start_config, json:
 #endif
 
 #ifdef USE_TEXT_SENSOR
-void WebServer::on_text_sensor_update(text_sensor::TextSensor *obj) { this->send_state_event_(obj); }
 void WebServer::handle_text_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   // Only GET reaches here (canHandle ensures this), which find_post_target_ answers
   this->find_post_target_(request, App.get_text_sensors(), match);
@@ -715,7 +713,6 @@ void WebServer::entity_json_(text_sensor::TextSensor *obj, JsonDetail start_conf
 #endif
 
 #ifdef USE_SWITCH
-void WebServer::on_switch_update(switch_::Switch *obj) { this->send_state_event_(obj); }
 void WebServer::handle_switch_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_switches(), match);
   if (obj == nullptr)
@@ -765,7 +762,6 @@ void WebServer::entity_json_(button::Button *obj, JsonDetail start_config, json:
 #endif
 
 #ifdef USE_BINARY_SENSOR
-void WebServer::on_binary_sensor_update(binary_sensor::BinarySensor *obj) { this->send_state_event_(obj); }
 void WebServer::handle_binary_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   // Only GET reaches here (canHandle ensures this), which find_post_target_ answers
   this->find_post_target_(request, App.get_binary_sensors(), match);
@@ -781,7 +777,6 @@ void WebServer::entity_json_(binary_sensor::BinarySensor *obj, JsonDetail start_
 #endif
 
 #ifdef USE_FAN
-void WebServer::on_fan_update(fan::Fan *obj) { this->send_state_event_(obj); }
 void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_fans(), match);
   if (obj == nullptr)
@@ -828,7 +823,6 @@ void WebServer::entity_json_(fan::Fan *obj, JsonDetail start_config, json::JsonB
 #endif
 
 #ifdef USE_LIGHT
-void WebServer::on_light_update(light::LightState *obj) { this->send_state_event_(obj); }
 void WebServer::handle_light_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_lights(), match);
   if (obj == nullptr)
@@ -890,7 +884,6 @@ void WebServer::entity_json_(light::LightState *obj, JsonDetail start_config, js
 #endif
 
 #ifdef USE_COVER
-void WebServer::on_cover_update(cover::Cover *obj) { this->send_state_event_(obj); }
 void WebServer::handle_cover_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_covers(), match);
   if (obj == nullptr)
@@ -942,7 +935,6 @@ void WebServer::entity_json_(cover::Cover *obj, JsonDetail start_config, json::J
 #endif
 
 #ifdef USE_NUMBER
-void WebServer::on_number_update(number::Number *obj) { this->send_state_event_(obj); }
 void WebServer::handle_number_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_numbers(), match, ESPHOME_F("set"));
   if (obj == nullptr)
@@ -986,7 +978,6 @@ void WebServer::entity_json_(number::Number *obj, JsonDetail start_config, json:
 #endif
 
 #ifdef USE_DATETIME_DATE
-void WebServer::on_date_update(datetime::DateEntity *obj) { this->send_state_event_(obj); }
 void WebServer::handle_date_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_dates(), match, ESPHOME_F("set"));
   if (obj == nullptr)
@@ -1008,7 +999,6 @@ void WebServer::entity_json_(datetime::DateEntity *obj, JsonDetail start_config,
 #endif  // USE_DATETIME_DATE
 
 #ifdef USE_DATETIME_TIME
-void WebServer::on_time_update(datetime::TimeEntity *obj) { this->send_state_event_(obj); }
 void WebServer::handle_time_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_times(), match, ESPHOME_F("set"));
   if (obj == nullptr)
@@ -1029,7 +1019,6 @@ void WebServer::entity_json_(datetime::TimeEntity *obj, JsonDetail start_config,
 #endif  // USE_DATETIME_TIME
 
 #ifdef USE_DATETIME_DATETIME
-void WebServer::on_datetime_update(datetime::DateTimeEntity *obj) { this->send_state_event_(obj); }
 void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_datetimes(), match, ESPHOME_F("set"));
   if (obj == nullptr)
@@ -1065,7 +1054,6 @@ void WebServer::entity_json_(datetime::DateTimeEntity *obj, JsonDetail start_con
 #endif  // USE_DATETIME_DATETIME
 
 #ifdef USE_TEXT
-void WebServer::on_text_update(text::Text *obj) { this->send_state_event_(obj); }
 void WebServer::handle_text_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_texts(), match, ESPHOME_F("set"));
   if (obj == nullptr)
@@ -1100,7 +1088,6 @@ void WebServer::entity_json_(text::Text *obj, JsonDetail start_config, json::Jso
 #endif
 
 #ifdef USE_SELECT
-void WebServer::on_select_update(select::Select *obj) { this->send_state_event_(obj); }
 void WebServer::handle_select_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_selects(), match, ESPHOME_F("set"));
   if (obj == nullptr)
@@ -1128,7 +1115,6 @@ void WebServer::entity_json_(select::Select *obj, JsonDetail start_config, json:
 #endif
 
 #ifdef USE_CLIMATE
-void WebServer::on_climate_update(climate::Climate *obj) { this->send_state_event_(obj); }
 void WebServer::handle_climate_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_climates(), match, ESPHOME_F("set"));
   if (obj == nullptr)
@@ -1257,7 +1243,6 @@ void WebServer::entity_json_(climate::Climate *obj, JsonDetail start_config, jso
 #endif
 
 #ifdef USE_LOCK
-void WebServer::on_lock_update(lock::Lock *obj) { this->send_state_event_(obj); }
 void WebServer::handle_lock_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_locks(), match);
   if (obj == nullptr)
@@ -1290,7 +1275,6 @@ void WebServer::entity_json_(lock::Lock *obj, JsonDetail start_config, json::Jso
 #endif
 
 #ifdef USE_VALVE
-void WebServer::on_valve_update(valve::Valve *obj) { this->send_state_event_(obj); }
 void WebServer::handle_valve_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_valves(), match);
   if (obj == nullptr)
@@ -1337,9 +1321,6 @@ void WebServer::entity_json_(valve::Valve *obj, JsonDetail start_config, json::J
 #endif
 
 #ifdef USE_ALARM_CONTROL_PANEL
-void WebServer::on_alarm_control_panel_update(alarm_control_panel::AlarmControlPanel *obj) {
-  this->send_state_event_(obj);
-}
 void WebServer::handle_alarm_control_panel_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_alarm_control_panels(), match);
   if (obj == nullptr)
@@ -1377,7 +1358,6 @@ void WebServer::entity_json_(alarm_control_panel::AlarmControlPanel *obj, JsonDe
 #endif
 
 #ifdef USE_WATER_HEATER
-void WebServer::on_water_heater_update(water_heater::WaterHeater *obj) { this->send_state_event_(obj); }
 void WebServer::handle_water_heater_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_water_heaters(), match, ESPHOME_F("set"));
   if (obj == nullptr)
@@ -1557,7 +1537,6 @@ void WebServer::entity_json_(radio_frequency::RadioFrequency *obj, JsonDetail st
 #endif
 
 #ifdef USE_EVENT
-void WebServer::on_event(event::Event *obj) { this->send_state_event_(obj); }
 
 void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   // Only GET reaches here (canHandle ensures this), which find_post_target_ answers
@@ -1585,7 +1564,6 @@ void WebServer::entity_json_(event::Event *obj, JsonDetail start_config, json::J
 #endif
 
 #ifdef USE_UPDATE
-void WebServer::on_update(update::UpdateEntity *obj) { this->send_state_event_(obj); }
 void WebServer::handle_update_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   auto *obj = this->find_post_target_(request, App.get_updates(), match, ESPHOME_F("install"));
   if (obj == nullptr)
