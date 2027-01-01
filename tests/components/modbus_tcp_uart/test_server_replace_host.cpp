@@ -535,13 +535,13 @@ TEST(ModbusTcpUartServer, ARequestWhoseGatewayExceptionNeverFitsIsDropped) {
   ServerLink link(&pipe);
   link.set_units(SERVED_UNITS, sizeof(SERVED_UNITS));
   // Long after the last request, the client stops reading its replies.
-  link.age(EXCEPTION_ROOM_WAIT_MS);
+  link.age(tcp_uart::TX_STALL_TIMEOUT_MS);
   link.push(3, 5, PDU, sizeof(PDU));
   ASSERT_EQ(pipe.n_, MBAP_HEADER_SIZE + 2);
   pipe.room_ = 0;
   // The wait starts with the last answer, not the last request handed to the hub.
   link.push(4, 5, PDU, sizeof(PDU));
-  link.age(EXCEPTION_ROOM_WAIT_MS - 1);
+  link.age(tcp_uart::TX_STALL_TIMEOUT_MS - 1);
   link.deliver();
   EXPECT_NE(pipe.available(), 0u);
   EXPECT_FALSE(link.fault_logged());

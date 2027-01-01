@@ -796,15 +796,21 @@ uint8_t *ListEntitiesLightResponse::encode_msg(const void *self, uint8_t *__rest
   for (const auto &it : *msg.supported_color_modes) {
     pos = ProtoEncode::encode_uint32_force(pos PROTO_ENCODE_DEBUG_ARG, 12, static_cast<uint32_t>(it));
   }
+#ifdef USE_LIGHT_BRIGHTNESS
   if (uint32_t raw = float_to_raw(msg.min_mireds); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 77, raw);
   }
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   if (uint32_t raw = float_to_raw(msg.max_mireds); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 85, raw);
   }
+#endif
+#ifdef USE_LIGHT_EFFECTS
   for (const auto &it : *msg.effects) {
     pos = ProtoEncode::encode_string_force(pos PROTO_ENCODE_DEBUG_ARG, 11, it);
   }
+#endif
   pos = ProtoEncode::encode_bool(pos PROTO_ENCODE_DEBUG_ARG, 13, msg.disabled_by_default);
 #ifdef USE_ENTITY_ICON
   pos = ProtoEncode::encode_progmem_string(pos PROTO_ENCODE_DEBUG_ARG, 14, msg.icon);
@@ -823,13 +829,19 @@ uint32_t ListEntitiesLightResponse::calc_size_msg(const void *self) {
   if (!msg.supported_color_modes->empty()) {
     size += msg.supported_color_modes->size() * 2;
   }
+#ifdef USE_LIGHT_BRIGHTNESS
   size += ProtoSize::calc_float(1, msg.min_mireds);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   size += ProtoSize::calc_float(1, msg.max_mireds);
+#endif
+#ifdef USE_LIGHT_EFFECTS
   if (!msg.effects->empty()) {
     for (const auto &it : *msg.effects) {
       size += ProtoSize::calc_length_force(1, it.size());
     }
   }
+#endif
   size += ProtoSize::calc_bool(1, msg.disabled_by_default);
 #ifdef USE_ENTITY_ICON
   size += !msg.icon.empty() ? 2 + msg.icon.size() : 0;
@@ -863,16 +875,20 @@ uint8_t *LightStateResponse::encode_msg(const void *self, uint8_t *__restrict__ 
   if (uint32_t raw = float_to_raw(msg.white); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 61, raw);
   }
+#ifdef USE_LIGHT_BRIGHTNESS
   if (uint32_t raw = float_to_raw(msg.color_temperature); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 69, raw);
   }
+#endif
   if (uint32_t raw = float_to_raw(msg.cold_white); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 101, raw);
   }
   if (uint32_t raw = float_to_raw(msg.warm_white); raw != 0) [[likely]] {
     pos = ProtoEncode::write_tag_and_fixed32(pos PROTO_ENCODE_DEBUG_ARG, 109, raw);
   }
+#ifdef USE_LIGHT_EFFECTS
   pos = ProtoEncode::encode_string(pos PROTO_ENCODE_DEBUG_ARG, 9, msg.effect);
+#endif
 #ifdef USE_DEVICES
   pos = ProtoEncode::encode_uint32(pos PROTO_ENCODE_DEBUG_ARG, 14, msg.device_id);
 #endif
@@ -890,10 +906,14 @@ uint32_t LightStateResponse::calc_size_msg(const void *self) {
   size += ProtoSize::calc_float(1, msg.green);
   size += ProtoSize::calc_float(1, msg.blue);
   size += ProtoSize::calc_float(1, msg.white);
+#ifdef USE_LIGHT_BRIGHTNESS
   size += ProtoSize::calc_float(1, msg.color_temperature);
+#endif
   size += ProtoSize::calc_float(1, msg.cold_white);
   size += ProtoSize::calc_float(1, msg.warm_white);
+#ifdef USE_LIGHT_EFFECTS
   size += ProtoSize::calc_length(1, msg.effect.size());
+#endif
 #ifdef USE_DEVICES
   size += ProtoSize::calc_uint32(1, msg.device_id);
 #endif
@@ -924,66 +944,102 @@ void LightCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *
     case proto_tag(23, WIRE_TYPE_VARINT):
       msg.color_mode = static_cast<enums::ColorMode>(value.as_varint());
       break;
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(20, WIRE_TYPE_VARINT):
       msg.has_color_brightness = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(21, WIRE_TYPE_FIXED32):
       msg.color_brightness = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(6, WIRE_TYPE_VARINT):
       msg.has_rgb = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(7, WIRE_TYPE_FIXED32):
       msg.red = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(8, WIRE_TYPE_FIXED32):
       msg.green = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(9, WIRE_TYPE_FIXED32):
       msg.blue = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(10, WIRE_TYPE_VARINT):
       msg.has_white = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(11, WIRE_TYPE_FIXED32):
       msg.white = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(12, WIRE_TYPE_VARINT):
       msg.has_color_temperature = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(13, WIRE_TYPE_FIXED32):
       msg.color_temperature = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(24, WIRE_TYPE_VARINT):
       msg.has_cold_white = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(25, WIRE_TYPE_FIXED32):
       msg.cold_white = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(26, WIRE_TYPE_VARINT):
       msg.has_warm_white = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(27, WIRE_TYPE_FIXED32):
       msg.warm_white = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(14, WIRE_TYPE_VARINT):
       msg.has_transition_length = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(15, WIRE_TYPE_VARINT):
       msg.transition_length = value.as_varint();
       break;
+#endif
     case proto_tag(16, WIRE_TYPE_VARINT):
       msg.has_flash_length = value.as_bool();
       break;
     case proto_tag(17, WIRE_TYPE_VARINT):
       msg.flash_length = value.as_varint();
       break;
+#ifdef USE_LIGHT_EFFECTS
     case proto_tag(18, WIRE_TYPE_VARINT):
       msg.has_effect = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_EFFECTS
     case proto_tag(19, WIRE_TYPE_LENGTH_DELIMITED):
       msg.effect = StringRef(value.data(), value.size());
       break;
+#endif
 #ifdef USE_DEVICES
     case proto_tag(28, WIRE_TYPE_VARINT):
       msg.device_id = value.as_varint();

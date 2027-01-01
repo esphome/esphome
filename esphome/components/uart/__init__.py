@@ -1234,15 +1234,17 @@ def claim_exclusive(
 ) -> None:
     """Claim the UART in config[conf_key] for owner alone; call it from final validation.
 
-    Fails on a second owner entry for that UART, on another domain that names it by
-    one of scan_keys (uart_id and conf_key by default; skipped in testing mode) and on a
-    dummy_receiver in its debug. owner must be the caller's top-level config key: the
+    Fails on a second owner entry for that UART, on a UART another owner claimed, on
+    another domain that names it by one of scan_keys (uart_id and conf_key by default)
+    and on a dummy_receiver in its debug. The checks against other owners and domains
+    are skipped in testing mode. owner must be the caller's top-level config key: the
     scan skips that domain.
     """
     full_config = fv.full_config.get()
     uart_id = str(config[conf_key])
+    claims = full_config.data.setdefault(KEY_UART_EXCLUSIVE, {})
     # Per owner, not per key: one UART named under two of the owner's keys is two readers
-    used = full_config.data.setdefault(KEY_UART_EXCLUSIVE, {}).setdefault(owner, set())
+    used = claims.setdefault(owner, set())
     if uart_id in used:
         raise cv.Invalid(
             f"The UART '{uart_id}' is already used by another '{owner}' entry. "
@@ -1253,17 +1255,26 @@ def claim_exclusive(
     if scan_keys is None:
         scan_keys = (CONF_UART_ID, conf_key)
     # Grouped CI builds share buses, like final_validate_device_schema()'s pin check.
-    # An empty scan_keys skips the scan: subtree_references_uart() would fall back to uart_id.
-    if scan_keys and not CORE.testing_mode:
-        for domain, domain_conf in full_config.items():
-            if domain != owner and subtree_references_uart(
-                domain_conf, uart_id, *scan_keys
-            ):
+    if not CORE.testing_mode:
+        # A claim under a key the scan does not look for, such as a bridge's peer_id
+        for other, other_uarts in claims.items():
+            if other != owner and uart_id in other_uarts:
                 raise cv.Invalid(
-                    f"The UART '{uart_id}' is also used by '{domain}'. "
+                    f"The UART '{uart_id}' is also used by '{other}'. "
                     f"{owner} requires exclusive use of that UART.",
                     [conf_key],
                 )
+        # An empty scan_keys skips the scan: subtree_references_uart() would fall back to uart_id.
+        if scan_keys:
+            for domain, domain_conf in full_config.items():
+                if domain != owner and subtree_references_uart(
+                    domain_conf, uart_id, *scan_keys
+                ):
+                    raise cv.Invalid(
+                        f"The UART '{uart_id}' is also used by '{domain}'. "
+                        f"{owner} requires exclusive use of that UART.",
+                        [conf_key],
+                    )
 
     def reject_dummy_receiver(uart_conf: ConfigType) -> ConfigType:
         debug = uart_conf.get(CONF_DEBUG)

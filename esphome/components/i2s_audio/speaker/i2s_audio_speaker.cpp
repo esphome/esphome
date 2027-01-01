@@ -248,6 +248,10 @@ size_t I2SAudioSpeakerBase::play(const uint8_t *data, size_t length, TickType_t 
     if (temp_ring_buffer != nullptr) {
       // The weak_ptr locks successfully only while the speaker task owns the ring buffer, so it is safe to write
       bytes_written = temp_ring_buffer->write_without_replacement((void *) data, length, ticks_to_wait);
+    } else {
+      // The task has ended but the main loop has not marked the speaker stopped yet; wait so a caller
+      // that retries at once does not starve the loop
+      vTaskDelay(ticks_to_wait);
     }
   }
 
