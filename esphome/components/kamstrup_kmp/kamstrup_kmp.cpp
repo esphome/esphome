@@ -16,38 +16,17 @@ PROGMEM_STRING_TABLE(KmpUnits, "", "Wh", "kWh", "MWh", "GWh", "J", "kJ", "MJ", "
                      "bar", "RTC", "ASCII", "m3 x 10", "ton x 10", "GJ x 10", "minutes", "Bitfield", "s", "ms", "days",
                      "RTC-Q", "Datetime");
 
-// Size in joules of the energy unit with this KMP unit code, or 0 when the code is not an energy unit
-static float energy_unit_joules(int16_t unit_idx) {
-  switch (unit_idx) {
-    case 1:  // Wh
-      return 3.6e3f;
-    case 2:  // kWh
-      return 3.6e6f;
-    case 3:  // MWh
-      return 3.6e9f;
-    case 4:  // GWh
-      return 3.6e12f;
-    case 5:  // J
-      return 1.0f;
-    case 6:  // kJ
-      return 1e3f;
-    case 7:  // MJ
-      return 1e6f;
-    case 8:  // GJ
-      return 1e9f;
-    case 9:  // cal
-      return 4.184f;
-    case 10:  // kcal
-      return 4.184e3f;
-    case 11:  // Mcal
-      return 4.184e6f;
-    case 12:  // Gcal
-      return 4.184e9f;
-    case 57:  // GJ x 10
-      return 1e10f;
-    default:
-      return 0.0f;
-  }
+// Joules per energy unit, indexed by KMP unit code 0..12; 0 when the code is not an energy unit
+static constexpr float ENERGY_UNIT_JOULES[] PROGMEM = {0.0f, 3.6e3f, 3.6e6f, 3.6e9f,   3.6e12f,  1.0f,    1e3f,
+                                                       1e6f, 1e9f,   4.184f, 4.184e3f, 4.184e6f, 4.184e9f};
+static constexpr uint8_t KMP_UNIT_GJ_X10 = 57;
+
+static float energy_unit_joules(uint8_t unit_idx) {
+  if (unit_idx == KMP_UNIT_GJ_X10)
+    return 1e10f;
+  if (unit_idx >= std::size(ENERGY_UNIT_JOULES))
+    return 0.0f;
+  return progmem_load(&ENERGY_UNIT_JOULES[unit_idx]);
 }
 
 float convert_heat_energy(float value, uint8_t unit_idx, StringRef target_unit) {
