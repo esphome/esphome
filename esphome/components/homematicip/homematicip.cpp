@@ -837,11 +837,10 @@ void HomematicIP::receive_message_(Device &device, std::span<const uint8_t> mess
   if (other.device == &device)
     device.requested_ |= std::exchange(other.others, 0);  // A newer command among them must not count as answered
   const bool stop_sent = this->stop_sent_;
-  const uint32_t until = device.way_.waiting().until;
   this->resume_exchange_(device);
   this->receive_application_(device, message, now);
   if (this->exchange_.device != nullptr)
-    this->set_exchange_aside_(until);
+    this->set_exchange_aside_(this->exchange_.at);
   this->exchange_ = other;
   this->stop_sent_ = stop_sent;
 }
@@ -1009,6 +1008,7 @@ void HomematicIP::resume_exchange_(Device &device) {
   device.way_.set_waiting({});
   this->exchange_ = {.device = &device,
                      .router = waiting.router,
+                     .at = waiting.until,
                      .task = waiting.task,
                      .others = waiting.others,
                      .step = waiting.step,
