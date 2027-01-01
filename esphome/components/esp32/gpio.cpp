@@ -334,7 +334,7 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
   return;
 #else
   if (!can_wake(this->get_pin_num())) {
-    ESP_LOGW(TAG, "GPIO%u is not a RTC pin; interrupts may be missed in light sleep", this->pin_);
+    ESP_LOGW(TAG, "GPIO%u cannot wake the chip; interrupts may be missed in light sleep", this->pin_);
     gpio_set_intr_type(this->get_pin_num(), idf_type);
     gpio_isr_handler_add(this->get_pin_num(), func, arg);
     return;
