@@ -49,6 +49,8 @@ class TFLiteMicroHelper {
     return this->loaded_;
   }
   bool unload_model() {
+    if (!tflite_http_runtime_testing::engine.unload_succeeds)
+      return false;
     if (this->loaded_)
       --tflite_http_runtime_testing::engine.arenas;
     this->loaded_ = false;

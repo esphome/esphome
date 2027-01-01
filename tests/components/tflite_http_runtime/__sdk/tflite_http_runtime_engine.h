@@ -9,6 +9,7 @@ struct Engine {
   std::atomic<bool> hold_download{false};  // blocks the task in the download
   std::atomic<bool> download_succeeds{true};
   std::atomic<bool> load_succeeds{true};
+  std::atomic<bool> unload_succeeds{true};
   std::atomic<unsigned> failing_inference{0};  // counted from 1 in each run
   std::atomic<unsigned> downloads{0};
   std::atomic<unsigned> models{0};  // downloaded models still in RAM

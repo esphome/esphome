@@ -79,6 +79,7 @@ class TFLiteHttpRuntimeTest : public ::testing::Test {
     engine.hold_download = false;
     engine.download_succeeds = true;
     engine.load_succeeds = true;
+    engine.unload_succeeds = true;
     engine.failing_inference = 0;
     engine.downloads = 0;
     create_succeeds = true;
@@ -134,6 +135,28 @@ TEST_F(TFLiteHttpRuntimeTest, EveryFailureFreesTheMemory) {
   engine.load_succeeds = true;
   engine.failing_inference = 2;
   this->expect_failure_(1);
+}
+
+TEST_F(TFLiteHttpRuntimeTest, FailedUnloadIsRetriedWithAWarning) {
+  Listener listener(&this->runtime_);
+  engine.unload_succeeds = false;
+  ASSERT_TRUE(this->runtime_.run(&listener));
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (!this->runtime_.status_has_warning()) {
+    this->runtime_.loop();
+    std::this_thread::yield();
+    ASSERT_LT(std::chrono::steady_clock::now(), deadline);
+  }
+  // Still failing: the run is not over and the model is still loaded
+  this->runtime_.loop();
+  EXPECT_TRUE(this->runtime_.is_running());
+  EXPECT_EQ(listener.ends, 0u);
+  EXPECT_EQ(engine.arenas, 1u);
+  engine.unload_succeeds = true;
+  this->loop_until_idle_();
+  EXPECT_FALSE(this->runtime_.status_has_warning());
+  EXPECT_EQ(listener.ends, 1u);
+  EXPECT_TRUE(listener.succeeded);
 }
 
 TEST_F(TFLiteHttpRuntimeTest, NoInputEndsTheRun) {
