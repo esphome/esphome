@@ -2,6 +2,7 @@ import esphome.codegen as cg
 
 KEY_BOARD = "board"
 KEY_LWIP_OPTS = "lwip_opts"
+KEY_LWIP_EXTRA_OPTS = "lwip_extra_opts"
 KEY_RP2 = "rp2"
 KEY_PIO_FILES = "pio_files"
 KEY_VARIANT = "variant"

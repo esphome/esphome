@@ -5,16 +5,54 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "esphome/components/api/api_connection.h"
 #include "esphome/components/api/api_server.h"
 #include "esphome/components/socket/socket.h"
 
 namespace esphome::api::testing {
+
+// Reads what the client at client_fd has received and calls on_frame(type, data, size) for each plaintext frame
+template<typename F> void read_frames(int client_fd, F &&on_frame) {
+  std::vector<uint8_t> data;
+  uint8_t chunk[512];
+  pollfd pfd{client_fd, POLLIN, 0};
+  while (::poll(&pfd, 1, 100) > 0) {
+    ssize_t n = ::recv(client_fd, chunk, sizeof(chunk), MSG_DONTWAIT);
+    if (n <= 0)
+      break;
+    data.insert(data.end(), chunk, chunk + n);
+  }
+  size_t pos = 0;
+  auto varint = [&]() {
+    uint32_t value = 0;
+    for (uint8_t shift = 0; pos < data.size(); shift += 7) {
+      uint8_t byte = data[pos++];
+      value |= static_cast<uint32_t>(byte & 0x7F) << shift;
+      if ((byte & 0x80) == 0)
+        break;
+    }
+    return value;
+  };
+  while (pos < data.size()) {
+    EXPECT_EQ(data[pos++], 0);
+    uint32_t size = varint();
+    auto type = static_cast<uint16_t>(varint());
+    if (pos + size > data.size()) {
+      ADD_FAILURE() << "a frame was cut short";
+      return;
+    }
+    on_frame(type, data.data() + pos, size);
+    pos += size;
+  }
+}
 
 // Friend of APIServer and APIConnection: makes client connections without the hello exchange
 class APITestPeer {
@@ -90,6 +128,17 @@ class APITestPeer {
 
   // Disconnects the client at index, as when its socket closes
   static void remove(APIServer &server, uint8_t index) { server.remove_client_(index); }
+
+  // A message from the client, through the same dispatch as one read from the socket
+  static void receive(APIConnection &conn, uint16_t message_type, const uint8_t *data, size_t size) {
+    conn.read_message_(size, message_type, data);
+  }
+
+  // Queues a message about entity and sends the batch
+  static void send_now(APIConnection &conn, EntityBase *entity, uint16_t message_type) {
+    conn.schedule_message_(entity, message_type, 0);
+    conn.process_batch_();
+  }
 
   // The client's hello with the given client_features, which authenticates it
   static void hello(APIConnection &conn, uint32_t client_features) {
