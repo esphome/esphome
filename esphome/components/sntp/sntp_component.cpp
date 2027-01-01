@@ -67,12 +67,7 @@ void SNTPComponent::update() {
   // to do the re-sync by hand for now.
   if (sntp_enabled()) {
     sntp_stop();
-    if (network::is_connected()) {
-      this->has_time_ = false;
-      sntp_init();
-    } else {
-      this->enable_loop();  // loop() starts it again once connected
-    }
+    this->enable_loop();  // loop() starts it again once connected
   }
 #endif
 }
@@ -93,6 +88,7 @@ void SNTPComponent::loop() {
 #else
   bool started = sntp_enabled();
   if (!started && network::is_connected()) {
+    this->has_time_ = false;
     sntp_init();
     started = true;
   }
