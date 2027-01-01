@@ -4,6 +4,7 @@
 #ifdef USE_ESP32
 
 #include "gpio.h"
+#include "gpio_wakeup.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "driver/gpio.h"
@@ -17,12 +18,7 @@
 #include "hal/rtc_io_hal.h"
 #endif
 
-// some variants don't map rtcio to gpio 1:1
-#if defined(USE_ESP32_VARIANT_ESP32) || defined(USE_ESP32_VARIANT_ESP32H2) || defined(USE_ESP32_VARIANT_ESP32H21)
-#define RTCIO_NEED_MAPPING 1  // NOLINT
-#endif
-
-#if defined(USE_ESP32_VARIANT_ESP32) || (SOC_RTCIO_PIN_COUNT > 0 && defined(USE_GPIO_HOLD))
+#if defined(USE_ESP32_VARIANT_ESP32) || (SOC_RTCIO_PIN_COUNT > 0 && defined(USE_GPIO_HOLD)) || defined(GPIO_WAKE_EXT1)
 #define ISR_PIN_USE_RTC 1  // NOLINT
 static_assert(SOC_RTCIO_PIN_COUNT < 31, "RTC IO number + 1 must fit in PinFlags::rtc_io");
 #endif
@@ -78,12 +74,7 @@ ISRInternalGPIOPin ESP32InternalGPIOPin::to_isr() const {
 #ifdef ISR_PIN_USE_RTC
   // Only the ISR code reads rtc_io, so pins never handed to an ISR skip the lookup.
   auto *self = const_cast<ESP32InternalGPIOPin *>(this);  // NOLINT(cppcoreguidelines-pro-type-const-cast)
-  const gpio_num_t pin = this->get_pin_num();
-#ifdef RTCIO_NEED_MAPPING
-  self->pin_flags_.rtc_io = rtc_gpio_is_valid_gpio(pin) ? rtc_io_number_get(pin) + 1 : 0;
-#else
-  self->pin_flags_.rtc_io = rtc_gpio_is_valid_gpio(pin) ? pin + 1 : 0;
-#endif
+  self->pin_flags_.rtc_io = rtc_io_index(this->get_pin_num()) + 1;
 #endif
   return ISRInternalGPIOPin(this);
 }
@@ -117,6 +108,11 @@ void ESP32InternalGPIOPin::attach_interrupt_(void (*func)(void *), void *arg, gp
     }
     isr_service_installed = true;
   }
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
+  // Removes the handler first, then sets the level type and wakeup before adding it back
+  if (gpio_wakeup_attach(this->get_pin_num(), idf_type, func, arg, this->isr_func_arg_))
+    return;
+#endif
   gpio_isr_handler_add(this->get_pin_num(), func, arg);
 }
 
@@ -170,6 +166,9 @@ void ESP32InternalGPIOPin::setup() {
 }
 
 void ESP32InternalGPIOPin::pin_mode(gpio::Flags flags) {
+#ifdef GPIO_WAKE_EXT1
+  gpio_wakeup_release_pad(this->get_pin_num());
+#endif
   // can't call gpio_config here because that logs in esp-idf which may cause issues
   gpio_set_direction(this->get_pin_num(), flags_to_mode(flags));
   gpio_pull_mode_t pull_mode = GPIO_FLOATING;
@@ -195,7 +194,12 @@ void ESP32InternalGPIOPin::digital_write(bool value) {
   refresh_hold(*this);
 #endif
 }
-void ESP32InternalGPIOPin::detach_interrupt() const { gpio_intr_disable(this->get_pin_num()); }
+void ESP32InternalGPIOPin::detach_interrupt() const {
+  gpio_intr_disable(this->get_pin_num());
+#ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
+  gpio_wakeup_detach(*this);
+#endif
+}
 
 }  // namespace esp32
 
@@ -223,6 +227,9 @@ void IRAM_ATTR ISRInternalGPIOPin::clear_interrupt() {
 void IRAM_ATTR ISRInternalGPIOPin::pin_mode(gpio::Flags flags) {
   auto *pin = static_cast<ESP32InternalGPIOPin *>(this->arg_);
   const gpio_num_t num = pin->get_pin_num();
+#ifdef GPIO_WAKE_EXT1
+  isr_gpio_wakeup_release_pad(num, pin->pin_flags_.rtc_io);
+#endif
   gpio::Flags diff = (gpio::Flags) (flags ^ pin->isr_flags_);
   if (diff & gpio::FLAG_OUTPUT) {
     if (flags & gpio::FLAG_OUTPUT) {

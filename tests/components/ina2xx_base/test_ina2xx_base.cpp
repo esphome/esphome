@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 #include "esphome/components/ina2xx_base/ina2xx_base.h"
@@ -87,6 +88,49 @@ TEST(INA2XXTest, AccumulatorAfterOverflowIsScaled) {
     EXPECT_NEAR(si, after, after * FLOAT_TOLERANCE);
     EXPECT_NEAR(per_hour, after / 3600.0, after / 3600.0 * FLOAT_TOLERANCE);
   }
+}
+
+// CHARGE is signed, so a battery that keeps discharging overflows in the negative direction.
+TEST(INA2XXTest, ChargeOverflowFollowsTheDirectionOfTheLastReading) {
+  static constexpr uint64_t REGISTER_MASK = (uint64_t{1} << 40) - 1;
+  static constexpr uint64_t NEGATIVE_COUNTS = (0 - REGISTER_COUNTS) & REGISTER_MASK;
+  static constexpr double ROLLOVER = CHARGE_ROLLOVER;
+  static constexpr double READING = REGISTER_COUNTS;
+  struct Step {
+    uint64_t raw;
+    bool overflow;  // since the previous reading
+    double counts;
+  };
+  static constexpr Step STEPS[] = {
+      {NEGATIVE_COUNTS, false, -READING},
+      {NEGATIVE_COUNTS, true, -ROLLOVER - READING},
+      // Already charging again when the overflow is noticed: the last reading still decides
+      {REGISTER_COUNTS, true, -2 * ROLLOVER + READING},
+      // Overflows in the positive direction take the count back up
+      {REGISTER_COUNTS, true, -ROLLOVER + READING},
+  };
+  FakeINA228 chip;
+  chip.setup();
+  double coulombs = 0, amp_hours = 0;
+
+  auto expect_step = [&](const Step &step) {
+    chip.registers[RegisterMap::REG_DIAG_ALRT] = step.overflow ? DIAG_CHARGEOF : 0;
+    chip.registers[RegisterMap::REG_CHARGE] = step.raw;
+    EXPECT_TRUE(chip.diagnostics());
+    EXPECT_TRUE(chip.charge(coulombs, amp_hours));
+    const double expected = CURRENT_LSB * step.counts;
+    EXPECT_NEAR(coulombs, expected, std::abs(expected) * FLOAT_TOLERANCE);
+    EXPECT_NEAR(amp_hours, expected / 3600.0, std::abs(expected) / 3600.0 * FLOAT_TOLERANCE);
+  };
+
+  for (size_t i = 0; i < std::size(STEPS); i++) {
+    SCOPED_TRACE(i);
+    expect_step(STEPS[i]);
+  }
+
+  // A reset also forgets the direction of the last reading
+  ASSERT_TRUE(chip.reset_energy_counters());
+  expect_step({REGISTER_COUNTS, true, ROLLOVER + READING});
 }
 
 }  // namespace esphome::ina2xx_base::testing

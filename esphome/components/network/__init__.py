@@ -42,12 +42,21 @@ KEY_HIGH_PERFORMANCE_WIFI = "high_performance_wifi"  # WiFi driver buffers
 CONF_ENABLE_HIGH_PERFORMANCE = "enable_high_performance"
 CONF_TCP_SEND_BUFFER = "tcp_send_buffer"
 
-# TCP receive window of the optimized lwip tier (PSRAM not guaranteed)
+# TCP receive windows of the PSRAM and optimized (PSRAM not guaranteed) lwip tiers
+# Smaller than the esp-adf value on purpose: WiFi lends its 512 RX buffers to
+# lwip until the app reads the data or the out-of-order timeout frees it. At
+# about 89 segments per window five busy or paused connections fit, six do not;
+# an out-of-order limit alone does not help, unread data holds buffers too.
+TCP_WND_PSRAM = 128000
 TCP_WND_OPTIMIZED = 65534
+TCP_MSS_DEFAULT = 1440
+# A full Ethernet frame plus the header a MAC chip stores with it (8 bytes at most)
+BUFFERED_FRAME_SIZE = 1526
+# ESP-IDF's stock window is 4 segments; a chip cap never goes below it
+STOCK_WINDOW_SEGMENTS = 4
 # Ethernet drivers keep every queued frame in internal RAM, so ethernet-only builds
 # get a window sized for a LAN round trip and the stock lwip input mailbox. Dual
-# wifi + ethernet builds keep wifi's sizes; the ethernet component moves their
-# received frames to PSRAM instead.
+# wifi + ethernet builds keep wifi's sizes.
 TCP_WND_ETHERNET = 16384
 TCPIP_RECVMBOX_ETHERNET = 32
 TCPIP_RECVMBOX_OPTIMIZED = 64
@@ -69,6 +78,9 @@ class NetworkData:
     require_ipv4: set[str] = field(default_factory=set)
     require_ipv6: set[str] = field(default_factory=set)
     request_ipv4_off: set[str] = field(default_factory=set)
+    receive_buffer_limit: int | None = None
+    # Window of the interface's own connections, set when the global window is too large
+    interface_tcp_window_limit: int | None = None
 
 
 # Network priority tracking infrastructure
@@ -248,10 +260,13 @@ def require_high_performance_networking() -> None:
     - WiFi: Increased RX/TX buffers, AMPDU aggregation, PSRAM allocation (set by wifi component)
 
     Configuration is PSRAM-aware:
-    - With PSRAM guaranteed: Aggressive settings (512 RX buffers, 128KB TCP windows)
-    - Without PSRAM: Conservative optimized settings (64 buffers, 65KB TCP windows)
+    - With PSRAM guaranteed and ``wifi:`` configured: Aggressive settings (512 RX buffers,
+      128KB TCP windows)
+    - Otherwise: Conservative optimized settings (64 buffers, 65KB TCP windows)
     - Ethernet only: 16KB TCP windows regardless of PSRAM, because ESP-IDF
       ethernet drivers keep received frames in internal RAM
+    - SPI Ethernet chip: TCP windows that fit the chip's receive buffer; next to wifi only
+      on the chip's own connections
 
     Example:
         from esphome.components import network
@@ -304,6 +319,35 @@ def has_high_performance_networking() -> bool:
 
 
 _get_data = core_data_accessor(DOMAIN, NetworkData)
+
+
+def limit_tcp_window_to_receive_buffer(size: int) -> None:
+    """Keep the high performance TCP receive window inside a hardware receive buffer.
+
+    Call during validation from an interface that drops the frames its ``size`` byte buffer
+    cannot hold, such as an SPI Ethernet chip. The window is capped to the full segments that
+    fit in half the smallest buffer, and never below ESP-IDF's stock 4 segments. Ethernet-only
+    builds get it as the global window; next to wifi the interface limits only its own
+    connections (``interface_tcp_window_limit()``).
+    """
+    data = _get_data()
+    if data.receive_buffer_limit is None or size < data.receive_buffer_limit:
+        data.receive_buffer_limit = size
+
+
+def _cap_tcp_window(window: int) -> int:
+    if (limit := _get_data().receive_buffer_limit) is None:
+        return window
+    segments = max(limit // 2 // BUFFERED_FRAME_SIZE, STOCK_WINDOW_SEGMENTS)
+    return min(window, segments * TCP_MSS_DEFAULT)
+
+
+def interface_tcp_window_limit() -> int | None:
+    """Return the window an interface limits its own TCP connections to, or ``None``.
+
+    Valid in ``to_code`` below ``CoroPriority.NETWORK``.
+    """
+    return _get_data().interface_tcp_window_limit
 
 
 def _ip_request(
@@ -619,14 +663,18 @@ async def to_code(config: ConfigType) -> None:
         psram_guaranteed = psram_is_guaranteed()
         # ESP-IDF ethernet drivers malloc() received frames into internal RAM, so
         # lwip is never sized for PSRAM on an ethernet-only build.
-        ethernet_only = configured_interfaces() == {INTERFACE_ETHERNET}
+        interfaces = configured_interfaces()
+        ethernet_only = interfaces == {INTERFACE_ETHERNET}
 
         if psram_guaranteed and get_esp32_variant() == VARIANT_ESP32S3:
             CORE.add_job(_enlarge_s3_instruction_cache)
 
-        if psram_guaranteed and not ethernet_only:
+        # Only wifi lets lwip allocate from PSRAM (CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP)
+        if psram_guaranteed and INTERFACE_WIFI_STA in interfaces:
+            tcp_window = TCP_WND_PSRAM
             _LOGGER.info(
-                "Applying high-performance lwip settings (PSRAM guaranteed): 128KB TCP windows, 512 mailbox sizes"
+                "Applying high-performance lwip settings (PSRAM guaranteed): %dKB TCP windows, 512 mailbox sizes",
+                tcp_window // 1000,
             )
             # PSRAM is guaranteed - use aggressive settings
             # Higher maximum values are allowed because CONFIG_LWIP_WND_SCALE is set to true
@@ -639,11 +687,7 @@ async def to_code(config: ConfigType) -> None:
 
             # Large TCP buffers and windows (requires PSRAM)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_SND_BUF_DEFAULT", 65534)
-            # Smaller than the esp-adf value on purpose: WiFi lends its 512 RX buffers to
-            # lwip until the app reads the data or the out-of-order timeout frees it. At
-            # about 89 segments per window five busy or paused connections fit, six do not;
-            # an out-of-order limit alone does not help, unread data holds buffers too.
-            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", 128000)
+            add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", tcp_window)
 
             # Large mailboxes for high throughput
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", 512)
@@ -664,7 +708,8 @@ async def to_code(config: ConfigType) -> None:
             # Every queued byte is internal RAM on ethernet and a LAN round trip needs
             # little window; wifi keeps the larger sizes.
             if ethernet_only:
-                tcp_window, tcpip_mailbox = TCP_WND_ETHERNET, TCPIP_RECVMBOX_ETHERNET
+                tcp_window = _cap_tcp_window(TCP_WND_ETHERNET)
+                tcpip_mailbox = TCPIP_RECVMBOX_ETHERNET
             else:
                 tcp_window, tcpip_mailbox = TCP_WND_OPTIMIZED, TCPIP_RECVMBOX_OPTIMIZED
             _LOGGER.info(
@@ -680,6 +725,11 @@ async def to_code(config: ConfigType) -> None:
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", tcp_window)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE", 64)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", tcpip_mailbox)
+        # Only reached next to wifi: Ethernet-only builds are capped above. A global cap slowed
+        # Wi-Fi far more than it helped the chip, so only the chip's own connections get half its
+        # buffer, with guaranteed PSRAM too: the whole buffer starved a stream beside a download.
+        if (cap := _cap_tcp_window(tcp_window)) < tcp_window:
+            _get_data().interface_tcp_window_limit = cap
     elif (
         CORE.is_esp32 and enable_high_perf is not False and has_high_performance_wifi()
     ):

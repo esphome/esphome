@@ -8,7 +8,7 @@ import re
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components import modbus_tcp_uart, uart
+from esphome.components import modbus, modbus_tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
 from esphome.components.uart.bridge import CONF_PEER_ID
@@ -51,20 +51,33 @@ def test_a_second_adapter_on_one_link_is_rejected(
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("second"))
 
 
-@pytest.mark.parametrize(
-    ("domain", "entry"),
-    [
-        ("senseair", {CONF_UART_ID: ID("link")}),
-        # A bridge can name the link as either end.
-        ("bridge", {CONF_UART_ID: ID("pins"), CONF_PEER_ID: ID("link")}),
-    ],
-)
 def test_a_device_reading_the_link_directly_is_rejected(
-    set_core_config: SetCoreConfigCallable, domain: str, entry: ConfigType
+    set_core_config: SetCoreConfigCallable,
 ) -> None:
-    _set(set_core_config, **{domain: [entry]})
-    with pytest.raises(cv.Invalid, match=f"also used by '{domain}'"):
+    _set(set_core_config, senseair=[{CONF_UART_ID: ID("link")}])
+    with pytest.raises(cv.Invalid, match="also used by 'senseair'"):
         modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+
+
+@pytest.mark.parametrize("key", [CONF_UART_ID, CONF_PEER_ID])
+def test_a_bridge_on_the_link_is_rejected(
+    set_core_config: SetCoreConfigCallable, key: str
+) -> None:
+    # A bridge claims both its ends, under either key.
+    _set(set_core_config)
+    uart.claim_exclusive({key: ID("link")}, "bridge", key)
+    with pytest.raises(cv.Invalid, match="also used by 'bridge'"):
+        modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+
+
+@pytest.mark.parametrize("key", [CONF_UART_ID, CONF_PEER_ID])
+def test_a_bridge_validated_after_the_link_is_rejected(
+    set_core_config: SetCoreConfigCallable, key: str
+) -> None:
+    _set(set_core_config)
+    modbus_tcp_uart.FINAL_VALIDATE_SCHEMA(_adapter("first"))
+    with pytest.raises(cv.Invalid, match="also used by 'modbus_tcp_uart'"):
+        uart.claim_exclusive({key: ID("link")}, "bridge", key)
 
 
 def test_a_sensor_that_only_names_the_link_is_allowed(
@@ -216,6 +229,25 @@ def test_reply_timeout_waits_for_the_previous_reply_of_the_hub(
     )
 
     assert f"set_reply_timeout({timeout_ms})" in main_cpp
+
+
+def test_reply_timeout_adds_the_send_pacing_of_the_hub(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The modbus hub owns its pacing rule; the link only adds it to the reply timeout.
+    seen: list[str] = []
+
+    def longest_frame_time_ms(full: ConfigType, uart_id: ID) -> int:
+        seen.append(str(uart_id))
+        return 123
+
+    monkeypatch.setattr(modbus, "longest_frame_time_ms", longest_frame_time_ms)
+    main_cpp = generate_main(component_config_path("served_units.yaml"))
+
+    assert "set_reply_timeout(1123)" in main_cpp
+    assert seen == ["answer"]
 
 
 def test_a_link_without_a_hub_creates_no_hub(
