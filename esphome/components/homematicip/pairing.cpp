@@ -10,6 +10,7 @@ namespace esphome::homematicip {
 static constexpr uint8_t PAIRING_REQUEST = 0x10;
 static constexpr uint8_t PAIRING_ACCEPT = 0x20;
 static constexpr uint8_t PAIRING_CONFIRMATION = 0x30;
+static constexpr uint8_t READY_TO_UNPAIR = 0xF1;
 static constexpr uint8_t VIA_LABEL_KEY = 2;  // The second one of an accept: which key protects the network key
 
 // Where the parts of a request start
@@ -88,6 +89,10 @@ PairingAccept make_pairing_accept(const Label &label, const PairingRequest &requ
 
 bool confirms_pairing(const Frame &frame) {
   return frame.content() == Content::CONTENT_NETWORK_MANAGEMENT && frame.payload()[0] == PAIRING_CONFIRMATION;
+}
+
+bool is_ready_to_unpair(const Frame &frame) {
+  return frame.content() == Content::CONTENT_NETWORK_MANAGEMENT && frame.payload()[0] == READY_TO_UNPAIR;
 }
 
 }  // namespace esphome::homematicip
