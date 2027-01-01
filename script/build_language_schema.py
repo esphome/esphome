@@ -1078,6 +1078,9 @@ def convert(schema, config_var, path):
         if schema_type == "one_of":
             config_var[S_TYPE] = "enum"
             config_var["values"] = dict.fromkeys(list(data))
+        elif schema_type == "scalar_values":
+            # Keep the structured schema supplied by the other validators in cv.All.
+            config_var["scalar_values"] = list(data)
         elif schema_type == "enum":
             config_var[S_TYPE] = "enum"
             config_var["values"] = dict.fromkeys(list(data.keys()))

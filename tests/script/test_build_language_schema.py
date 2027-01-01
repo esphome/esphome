@@ -342,6 +342,19 @@ def language_schema_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return out_dir
 
 
+def test_mitsubishi_cn105_installer_settings_exposes_all(
+    language_schema_dir: Path,
+) -> None:
+    schema = json.loads((language_schema_dir / "mitsubishi_cn105.json").read_text())
+    settings = schema["mitsubishi_cn105.number"]["schemas"]["CONFIG_SCHEMA"]["schema"][
+        "config_vars"
+    ]["installer_settings"]
+
+    assert settings["scalar_values"] == ["all"]
+    assert settings["is_list"] is True
+    assert settings["schema"]["config_vars"]["code"]["key"] == "Required"
+
+
 def test_uart_clock_source_preserves_variant_metadata(
     language_schema_dir: Path,
 ) -> None:
