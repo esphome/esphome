@@ -434,8 +434,8 @@ template<typename T> class EmptyList {
  public:
   static constexpr T *begin() { return nullptr; }
   static constexpr T *end() { return nullptr; }
-  static constexpr size_t size() { return 0; }
-  static constexpr bool empty() { return true; }
+  constexpr size_t size() const { return 0; }
+  constexpr bool empty() const { return true; }
   [[noreturn]] T &operator[](size_t /*i*/) const { __builtin_trap(); }
   void push_back(const T & /*value*/) {}
 };
