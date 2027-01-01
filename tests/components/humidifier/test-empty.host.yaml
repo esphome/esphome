@@ -1,0 +1,7 @@
+esphome:
+  name: humidifier-empty-test
+host:
+logger:
+api:
+  port: 16055
+humidifier: []

@@ -158,6 +158,9 @@ BLERemoveBondAction = ble_client_ns.class_(
 
 CONF_AUTO_CONNECT = "auto_connect"
 
+_request_on_connect_slot = cg.slot_counter("BLE_CLIENT_ON_CONNECT_COUNT")
+_request_on_disconnect_slot = cg.slot_counter("BLE_CLIENT_ON_DISCONNECT_COUNT")
+
 MULTI_CONF = True
 
 # Keys shared by both engines' schemas.
@@ -170,12 +173,6 @@ _COMMON_SCHEMA = cv.Schema(
         cv.Optional(CONF_ON_DISCONNECT): automation.validate_automation({}),
     }
 ).extend(cv.COMPONENT_SCHEMA)
-
-# Both engines register these on the client; the Bluedroid-security triggers below stay trigger classes
-_CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(CONF_ON_CONNECT, "add_on_connect_callback"),
-    automation.CallbackAutomation(CONF_ON_DISCONNECT, "add_on_disconnect_callback"),
-)
 
 
 @functools.cache
@@ -560,7 +557,16 @@ async def to_code(config: ConfigType) -> None:
         var = await _to_code_gatt(config)
     cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
     cg.add(var.set_auto_connect(config[CONF_AUTO_CONNECT]))
-    await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
+    for conf in config.get(CONF_ON_CONNECT, []):
+        _request_on_connect_slot(str(var))
+        await automation.build_callback_automation(
+            var, "add_on_connect_callback", [], conf
+        )
+    for conf in config.get(CONF_ON_DISCONNECT, []):
+        _request_on_disconnect_slot(str(var))
+        await automation.build_callback_automation(
+            var, "add_on_disconnect_callback", [], conf
+        )
     for conf in config.get(CONF_ON_PASSKEY_REQUEST, []):
         trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var)
         await automation.build_automation(trigger, [], conf)

@@ -34,7 +34,16 @@ class BrightnessOutput : public LightOutput {
 class TestableLightCall : public LightCall {
  public:
   using LightCall::LightCall;
+  using LightCall::has_effect_;
   using LightCall::validate_;
+};
+
+class ResumingLightState final : public LightState {
+ public:
+  ResumingLightState(LightOutput *output, uint16_t saved_effect_index) : LightState(output) {
+    this->set_resume_effect(true);
+    this->previous_effect_index_ = saved_effect_index;
+  }
 };
 
 bool as_binary(const LightColorValues &values) {
@@ -101,6 +110,42 @@ TEST(LightCallOnOff, TurnOffTurnsOutputOff) {
   auto values = call.validate_();
 
   EXPECT_FALSE(as_binary(values));
+}
+
+// Twin of test_light_binary_drops_unsupported_values, which runs a build with on/off lights only
+TEST(LightCallOnOff, UnsupportedValuesAreDropped) {
+  OnOffOutput output;
+  LightState state(&output);
+  TestableLightCall plain(&state);
+  plain.set_state(true);
+  const auto expected = plain.validate_();
+  auto check = [&](auto &&set) {
+    TestableLightCall call(&state);
+    call.set_state(true);
+    set(call);
+    EXPECT_TRUE(call.validate_() == expected);
+  };
+  check([](LightCall &c) { c.set_brightness(0.5f); });
+  check([](LightCall &c) { c.set_color_brightness(0.5f); });
+  check([](LightCall &c) { c.set_rgb(1.0f, 0.0f, 0.0f); });
+  check([](LightCall &c) { c.set_white(0.5f); });
+  check([](LightCall &c) { c.set_color_temperature(200.0f); });
+  check([](LightCall &c) { c.set_cold_white(0.5f); });
+  check([](LightCall &c) { c.set_warm_white(0.5f); });
+  check([](LightCall &c) { c.set_color_mode(ColorMode::RGB); });
+}
+
+// The saved index can be of an effect that a later configuration no longer has
+TEST(LightCallEffect, StaleResumedEffectIsDropped) {
+  BrightnessOutput output;
+  ResumingLightState state(&output, 1);
+  TestableLightCall call(&state);
+
+  call.set_state(true);
+  auto values = call.validate_();
+
+  EXPECT_FALSE(call.has_effect_());
+  EXPECT_TRUE(values.is_on());
 }
 
 // A dimmable light can represent "on but dark", so zero brightness must be kept as-is and

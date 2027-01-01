@@ -354,12 +354,15 @@ jobs:
           - macOS-latest
           - windows-latest
         exclude:
-          # Minimize CI resource usage
-          # by only running the Python version
-          # version used for docker images on Windows and macOS
+          # Save runner time: Linux covers every Python version
           - python-version: "3.13"
             os: windows-latest
+          # macOS runners are scarce, so only the newest version runs there
+          - python-version: "3.12"
+            os: macOS-latest
           - python-version: "3.13"
+            os: macOS-latest
+          - python-version: "3.14"
             os: macOS-latest
     runs-on: ${{ matrix.os }}
     needs:
@@ -388,7 +391,7 @@ jobs:
           . venv/bin/activate
           pytest -vv --cov-report=xml --tb=native --durations=30 -n auto tests --ignore=tests/integration/
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
       - name: Save Python virtual environment cache
         if: github.ref == 'refs/heads/dev'
         uses: actions/cache/save@v6.1.0
@@ -417,7 +420,7 @@ jobs:
       - name: Check out code from GitHub
         uses: actions/checkout@v7.0.1
       - name: Report empty upload to Codecov
-        uses: codecov/codecov-action@v7.1.1
+        uses: codecov/codecov-action@v7.2.0
         with:
           run_command: empty-upload
           force: true

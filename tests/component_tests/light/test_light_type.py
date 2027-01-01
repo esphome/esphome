@@ -69,4 +69,4 @@ def test_light_type_is_not_in_the_config() -> None:
     )
 
     assert not [key for key in config if key.startswith("_")]
-    assert light._light_type(config) == light.LightType.BINARY
+    assert light.light_type(config) == light.LightType.BINARY

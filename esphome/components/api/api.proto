@@ -43,7 +43,9 @@ service APIConnection {
   rpc text_command (TextCommandRequest) returns (void) {}
   rpc time_command (TimeCommandRequest) returns (void) {}
   rpc update_command (UpdateCommandRequest) returns (void) {}
+  rpc update_check_result (UpdateCheckResultRequest) returns (void) {}
   rpc valve_command (ValveCommandRequest) returns (void) {}
+  rpc humidifier_command (HumidifierCommandRequest) returns (void) {}
   rpc water_heater_command (WaterHeaterCommandRequest) returns (void) {}
 
   rpc subscribe_bluetooth_le_advertisements(SubscribeBluetoothLEAdvertisementsRequest) returns (void) {}
@@ -120,6 +122,10 @@ message HelloRequest {
   // (see api: outgoing_connection:). The device remembers this client's
   // address as the target to dial when no such client is connected.
   bool outgoing_connection_target = 4 [(field_ifdef) = "USE_API_OUTGOING_CONNECTION"];
+
+  // Bit 0, CLIENT_FEATURE_UPDATE_CHECKS: the client answers UpdateCheckRequest; honoured on an encrypted
+  // connection, or on a plaintext one when an esphome OTA without a password or key already accepts any firmware
+  uint32 client_features = 5 [(field_ifdef) = "USE_UPDATE_CLIENT_CHECK"];
 }
 
 // Confirmation of successful connection request.
@@ -837,9 +843,9 @@ message ListEntitiesLightResponse {
   bool legacy_supports_white_value = 7 [deprecated=true];
   // Deprecated in API version 1.6
   bool legacy_supports_color_temperature = 8 [deprecated=true];
-  float min_mireds = 9;
-  float max_mireds = 10;
-  repeated string effects = 11 [(container_pointer_no_template) = "light::LightEffectNames"];
+  float min_mireds = 9 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float max_mireds = 10 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  repeated string effects = 11 [(field_ifdef) = "USE_LIGHT_EFFECTS", (container_pointer_no_template) = "light::LightEffectNames"];
   bool disabled_by_default = 13;
   string icon = 14 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];
   EntityCategory entity_category = 15;
@@ -861,10 +867,10 @@ message LightStateResponse {
   float green = 5;
   float blue = 6;
   float white = 7;
-  float color_temperature = 8;
+  float color_temperature = 8 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
   float cold_white = 12;
   float warm_white = 13;
-  string effect = 9;
+  string effect = 9 [(field_ifdef) = "USE_LIGHT_EFFECTS"];
   uint32 device_id = 14 [(field_ifdef) = "USE_DEVICES"];
 }
 message LightCommandRequest {
@@ -881,26 +887,26 @@ message LightCommandRequest {
   float brightness = 5;
   bool has_color_mode = 22;
   ColorMode color_mode = 23;
-  bool has_color_brightness = 20;
-  float color_brightness = 21;
-  bool has_rgb = 6;
-  float red = 7;
-  float green = 8;
-  float blue = 9;
-  bool has_white = 10;
-  float white = 11;
-  bool has_color_temperature = 12;
-  float color_temperature = 13;
-  bool has_cold_white = 24;
-  float cold_white = 25;
-  bool has_warm_white = 26;
-  float warm_white = 27;
-  bool has_transition_length = 14;
-  uint32 transition_length = 15;
+  bool has_color_brightness = 20 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float color_brightness = 21 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  bool has_rgb = 6 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float red = 7 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float green = 8 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float blue = 9 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  bool has_white = 10 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float white = 11 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  bool has_color_temperature = 12 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float color_temperature = 13 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  bool has_cold_white = 24 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float cold_white = 25 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  bool has_warm_white = 26 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  float warm_white = 27 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  bool has_transition_length = 14 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
+  uint32 transition_length = 15 [(field_ifdef) = "USE_LIGHT_BRIGHTNESS"];
   bool has_flash_length = 16;
   uint32 flash_length = 17;
-  bool has_effect = 18;
-  string effect = 19;
+  bool has_effect = 18 [(field_ifdef) = "USE_LIGHT_EFFECTS"];
+  string effect = 19 [(field_ifdef) = "USE_LIGHT_EFFECTS"];
   uint32 device_id = 28 [(field_ifdef) = "USE_DEVICES"];
 }
 
@@ -1863,7 +1869,7 @@ message ListEntitiesMediaPlayerResponse {
   // Deprecated in ESPHome 2026.9.0; use feature_flags instead.
   bool supports_pause = 8 [deprecated = true];
 
-  repeated MediaPlayerSupportedFormat supported_formats = 9;
+  repeated MediaPlayerSupportedFormat supported_formats = 9 [(fixed_vector) = true];
 
   uint32 device_id = 10 [(field_ifdef) = "USE_DEVICES"];
 
@@ -2327,7 +2333,7 @@ message VoiceAssistantEventResponse {
   option (ifdef) = "USE_VOICE_ASSISTANT";
 
   VoiceAssistantEvent event_type = 1;
-  repeated VoiceAssistantEventData data = 2;
+  repeated VoiceAssistantEventData data = 2 [(fixed_vector) = true];
 }
 
 message VoiceAssistantAudio {
@@ -2382,13 +2388,13 @@ message VoiceAssistantAnnounceFinished {
 message VoiceAssistantWakeWord {
   string id = 1;
   string wake_word = 2;
-  repeated string trained_languages = 3;
+  repeated string trained_languages = 3 [(container_pointer) = "std::vector"];
 }
 
 message VoiceAssistantExternalWakeWord {
   string id = 1;
   string wake_word = 2;
-  repeated string trained_languages = 3;
+  repeated string trained_languages = 3 [(fixed_vector) = true];
   string model_type = 4;
   uint32 model_size = 5;
   string model_hash = 6;
@@ -2400,7 +2406,7 @@ message VoiceAssistantConfigurationRequest {
   option (source) = SOURCE_CLIENT;
   option (ifdef) = "USE_VOICE_ASSISTANT";
 
-  repeated VoiceAssistantExternalWakeWord external_wake_words = 1;
+  repeated VoiceAssistantExternalWakeWord external_wake_words = 1 [(fixed_vector) = true];
 }
 
 message VoiceAssistantConfigurationResponse {
@@ -2408,7 +2414,7 @@ message VoiceAssistantConfigurationResponse {
   option (source) = SOURCE_SERVER;
   option (ifdef) = "USE_VOICE_ASSISTANT";
 
-  repeated VoiceAssistantWakeWord available_wake_words = 1;
+  repeated VoiceAssistantWakeWord available_wake_words = 1 [(fixed_vector) = true];
   repeated string active_wake_words = 2 [(container_pointer) = "std::vector"];
   uint32 max_active_wake_words = 3;
 }
@@ -2418,7 +2424,7 @@ message VoiceAssistantSetConfiguration {
   option (source) = SOURCE_CLIENT;
   option (ifdef) = "USE_VOICE_ASSISTANT";
 
-  repeated string active_wake_words = 1;
+  repeated string active_wake_words = 1 [(fixed_vector) = true];
 }
 
 // ==================== ALARM CONTROL PANEL ====================
@@ -2664,6 +2670,56 @@ message EventResponse {
   uint32 device_id = 3 [(field_ifdef) = "USE_DEVICES"];
 }
 
+message ListEntitiesHumidifierResponse {
+  option (id) = 167;
+  option (base_class) = "InfoResponseProtoMessage";
+  option (source) = SOURCE_SERVER;
+  option (ifdef) = "USE_HUMIDIFIER";
+  string object_id = 1 [deprecated=true];
+  fixed32 key = 2 [(force) = true];
+  string name = 3 [(max_data_length) = 120, (force) = true, (progmem) = true];
+  string icon = 5 [(field_ifdef) = "USE_ENTITY_ICON", (max_data_length) = 63, (progmem) = true];
+  bool disabled_by_default = 6;
+  EntityCategory entity_category = 7;
+  string device_class = 8 [(max_data_length) = 47, (progmem) = true];
+  float min_humidity = 9;
+  float max_humidity = 10;
+  repeated string supported_modes = 11 [(container_pointer_no_template) = "ConstVector<const char *, true>"];
+  uint32 device_id = 12 [(field_ifdef) = "USE_DEVICES"];
+  float humidity_step = 13;
+  bool supports_active = 14;
+}
+message HumidifierStateResponse {
+  option (id) = 168;
+  option (base_class) = "StateResponseProtoMessage";
+  option (source) = SOURCE_SERVER;
+  option (ifdef) = "USE_HUMIDIFIER";
+  option (no_delay) = true;
+  fixed32 key = 1 [(force) = true];
+  bool state = 2;
+  float current_humidity = 3;
+  float target_humidity = 4;
+  string mode = 5;
+  bool active = 6;
+  uint32 device_id = 7 [(field_ifdef) = "USE_DEVICES"];
+  bool missing_state = 8;
+}
+message HumidifierCommandRequest {
+  option (id) = 169;
+  option (base_class) = "CommandProtoMessage";
+  option (source) = SOURCE_CLIENT;
+  option (ifdef) = "USE_HUMIDIFIER";
+  option (no_delay) = true;
+  fixed32 key = 1 [(force) = true];
+  bool has_state = 2;
+  bool state = 3;
+  bool has_target_humidity = 4;
+  float target_humidity = 5;
+  bool has_mode = 6;
+  string mode = 7;
+  uint32 device_id = 8 [(field_ifdef) = "USE_DEVICES"];
+}
+
 // ==================== VALVE ====================
 message ListEntitiesValveResponse {
   option (id) = 109;
@@ -2814,6 +2870,49 @@ message UpdateCommandRequest {
   fixed32 key = 1 [(force) = true];
   UpdateCommand command = 2;
   uint32 device_id = 3 [(field_ifdef) = "USE_DEVICES"];
+}
+
+// Sent instead of downloading manifest_url to a client whose hello set CLIENT_FEATURE_UPDATE_CHECKS; it answers
+// with UpdateCheckResultRequest, with release_summary only when want_summary is set.
+message UpdateCheckRequest {
+  option (id) = 165;
+  option (source) = SOURCE_SERVER;
+  option (ifdef) = "USE_UPDATE_CLIENT_CHECK";
+  option (no_delay) = true;
+
+  fixed32 key = 1 [(force) = true];
+  string manifest_url = 2;
+  string chip_family = 3 [(progmem) = true, (force) = true, (max_data_length) = 15];
+  bool want_summary = 4;
+  uint32 device_id = 5 [(field_ifdef) = "USE_DEVICES"];
+  // Echoed in the answer, which the device takes only for its latest request
+  uint32 request_id = 6;
+  // Set for a manifest that lists "versions" instead of "builds": the client answers with the newest version that is
+  // not above this one, or empty when that entry has no url or no valid sha256. Versions are compared as the numbers
+  // major.minor[.patch], anything after them is ignored, and the first of equal ones wins. chip_family is not used then.
+  string max_version = 7 [(field_ifdef) = "USE_UPDATE_CLIENT_CHECK_MAX_VERSION"];
+}
+
+// The manifest fields of the build for chip_family, shown as is: an install fetches the manifest on the device.
+// With max_version set in the request, only latest_version is sent.
+// An empty latest_version means the client could not check.
+message UpdateCheckResultRequest {
+  option (id) = 166;
+  option (source) = SOURCE_CLIENT;
+  option (ifdef) = "USE_UPDATE_CLIENT_CHECK";
+  option (no_delay) = true;
+
+  fixed32 key = 1 [(force) = true];
+  string latest_version = 2;
+  string title = 3;
+  string release_url = 4;
+  // ota.summary, only when want_summary was set
+  string release_summary = 5;
+  uint32 device_id = 6 [(field_ifdef) = "USE_DEVICES"];
+  uint32 request_id = 7;
+  // ota.path of the build, as in the manifest; the device resolves it against the manifest URL. Only shown: an
+  // install fetches the manifest on the device.
+  string firmware_path = 8;
 }
 
 // ==================== Z-WAVE ====================

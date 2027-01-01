@@ -1,6 +1,8 @@
 #include "mcp2515.h"
 
+#include <algorithm>
 #include <cstring>
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 
 namespace esphome::mcp2515 {
@@ -310,10 +312,8 @@ canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) 
     use_extended_id = true;
   }
 
-  uint8_t dlc = (tbufdata[MCP_DLC] & DLC_MASK);
-  if (dlc > canbus::CAN_MAX_DATA_LENGTH) {
-    return canbus::ERROR_FAIL;
-  }
+  // Classic CAN carries 8 bytes for a DLC of 9 to 15; rejecting the frame would leave RXnIF set and stall reception
+  const uint8_t dlc = tbufdata[MCP_DLC] & DLC_MASK;
 
   uint8_t ctrl = read_register_(rxb->CTRL);
   if (ctrl & RXB_CTRL_RTR) {
@@ -326,7 +326,7 @@ canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) 
   frame->use_extended_id = use_extended_id;
   frame->remote_transmission_request = remote_transmission_request;
 
-  read_registers_(rxb->DATA, frame->data, dlc);
+  read_registers_(rxb->DATA, frame->data, std::min(dlc, canbus::CAN_MAX_DATA_LENGTH));
 
   modify_register_(MCP_CANINTF, rxb->CANINTF_RXnIF, 0);
 
@@ -334,18 +334,16 @@ canbus::Error MCP2515::read_message_(RXBn rxbn, struct canbus::CanFrame *frame) 
 }
 
 canbus::Error MCP2515::read_message(struct canbus::CanFrame *frame) {
-  canbus::Error rc;
-  uint8_t stat = get_status_();
-
-  if (stat & STAT_RX0IF) {
-    rc = read_message_(RXB0, frame);
-  } else if (stat & STAT_RX1IF) {
-    rc = read_message_(RXB1, frame);
-  } else {
-    rc = canbus::ERROR_NOMSG;
-  }
-
-  return rc;
+  const uint8_t stat = this->get_status_();
+  const uint32_t now = App.get_loop_component_start_time();
+  if (stat & STAT_RXIF_MASK)
+    this->last_rx_time_ = now;
+  this->high_freq_.set(now - this->last_rx_time_ < RX_DRAIN_IDLE_MS);
+  if (stat & STAT_RX0IF)
+    return this->read_message_(RXB0, frame);
+  if (stat & STAT_RX1IF)
+    return this->read_message_(RXB1, frame);
+  return canbus::ERROR_NOMSG;
 }
 
 bool MCP2515::check_receive_() {

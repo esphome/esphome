@@ -1,0 +1,179 @@
+sx126x:
+  id: homematicip_radio
+  cs_pin: ${cs_pin}
+  rst_pin: ${rst_pin}
+  busy_pin: ${busy_pin}
+  dio1_pin: ${dio1_pin}
+  hw_version: sx1262
+  rf_switch: true
+  modulation: FSK
+  frequency: 868.3MHz
+  bitrate: 9993
+  deviation: 19kHz
+  bandwidth: 117_3kHz
+  sync_value: [0xE9, 0xCA, 0xE9, 0xCA]
+  cc1101_framing: true
+
+packet_interface:
+  - platform: sx126x
+    id: homematicip_link
+    sx126x_id: homematicip_radio
+    max_packet_size: 61
+
+time:
+  - platform: host
+    id: homematicip_time
+
+homematicip:
+  id: homematicip_hub
+  packet_interface: homematicip_link
+  time_id: homematicip_time
+  network_key: 7E1C93A05BD2468F0E39C7614DB8F225
+  devices:
+    - id: homematicip_light
+      number: 1
+      model: bosch-light-control
+    - id: homematicip_other_light
+      number: 2
+      model: Bosch-Light-Control
+    - id: homematicip_shutter
+      number: 3
+      model: bosch-shutter-control
+      slat_time: 1505ms
+    - id: homematicip_thermostat
+      number: 4
+      model: bosch-thermostat-230v
+      heating_type: floor_heating_low_energy
+      valve_type: normally_closed
+    - id: homematicip_plug
+      number: 5
+      model: bosch-smart-plug
+    - id: homematicip_floor_heating
+      number: 6
+      model: hmip-falmot-c8
+    - id: homematicip_contact
+      number: 7
+      model: bosch-door-window-contact
+
+switch:
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    name: Office light
+  - platform: homematicip
+    homematicip_device_id: homematicip_other_light
+    name: Kitchen light
+  - platform: homematicip
+    homematicip_device_id: homematicip_thermostat
+    type: child_lock
+    name: Office thermostat child lock
+  - platform: homematicip
+    homematicip_device_id: homematicip_plug
+    name: Office plug
+  - platform: homematicip
+    homematicip_device_id: homematicip_plug
+    type: turn_on_after_power_failure
+    name: Office plug on after a power failure
+
+climate:
+  - platform: homematicip
+    homematicip_device_id: homematicip_thermostat
+    name: Office thermostat
+
+select:
+  - platform: homematicip
+    homematicip_device_id: homematicip_thermostat
+    heating_type:
+      name: Office thermostat heating type
+    valve_type:
+      name: Office thermostat valve type
+
+number:
+  - platform: homematicip
+    homematicip_device_id: homematicip_thermostat
+    temperature_offset:
+      name: Office thermostat temperature offset
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    running_time_down:
+      name: Office shutter running time down
+    running_time_up:
+      name: Office shutter running time up
+
+cover:
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    name: Office shutter
+
+light:
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    name: Office lamp
+
+binary_sensor:
+  - platform: homematicip
+    homematicip_device_id: homematicip_other_light
+    connected:
+      name: Kitchen light connected
+  - platform: homematicip
+    homematicip_device_id: homematicip_contact
+    opening:
+      name: Office window
+    low_battery:
+      name: Office window low battery
+
+sensor:
+  - platform: homematicip
+    homematicip_device_id: homematicip_contact
+    battery_voltage:
+      name: Office window battery voltage
+  - platform: homematicip
+    homematicip_device_id: homematicip_light
+    signal_strength:
+      name: Office light signal strength
+    power:
+      name: Office light power
+    energy:
+      name: Office light energy
+    current:
+      name: Office light current
+    voltage:
+      name: Office light voltage
+    frequency:
+      name: Office light frequency
+
+button:
+  - platform: homematicip
+    homematicip_device_id: homematicip_shutter
+    calibrate:
+      name: Calibrate office shutter
+  - platform: template
+    name: Pair office light
+    on_press:
+      - homematicip.pair:
+          number: 1
+          code: XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF
+  - platform: template
+    name: Pair kitchen light
+    on_press:
+      - homematicip.pair:
+          number: !lambda return 2;
+          code: !lambda return "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";
+  - platform: template
+    name: Unpair lights
+    on_press:
+      - homematicip.unpair:
+          number: 1
+      - homematicip.unpair:
+          number: !lambda return 2;
+
+script:
+  - id: homematicip_stairs
+    parameters:
+      minutes: int
+    then:
+      - homematicip.turn_on_for:
+          id: homematicip_light
+          duration: 5min
+      - homematicip.turn_on_for:
+          id: homematicip_other_light
+          duration: !lambda return minutes * 60000;

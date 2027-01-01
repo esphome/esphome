@@ -15,6 +15,7 @@
 
 extern "C" {
 #include "lwip/err.h"
+#include "lwip/igmp.h"
 #include "lwip/dns.h"
 #include "lwip/dhcp.h"
 #include "lwip/apps/sntp.h"
@@ -43,14 +44,42 @@ enum class ESP8266WiFiSTAState : uint8_t {
   ERROR_FAILED,     // Connection failed (auth, timeout, etc.)
 };
 
+#ifdef USE_WIFI_AP
+// The SDK frees the soft-AP netif when the AP is turned off, but the lwIP glue keeps a pointer to it. Drop the
+// multicast groups first, so no IGMP report that mDNS armed is sent through freed memory.
+static void stop_ap_igmp() {
+  for (netif *intf = netif_list; intf != nullptr; intf = intf->next) {
+    if (intf->num == SOFTAP_IF) {
+      igmp_stop(intf);
+      igmp_start(intf);  // keeps the all-systems group, which must stay the first entry
+    }
+  }
+}
+#endif
+
+// The SDK also frees the station netif when the station is off. Keep its groups (lwIP reports them again on
+// reconnect) and cancel only pending reports and leaves.
+static void quiet_sta_igmp() {
+  netif *intf = netif_get_by_index(STATION_IF + 1);  // lwIP indexes are num + 1
+  if (intf == nullptr)
+    return;
+  for (auto *group = netif_igmp_data(intf); group != nullptr; group = group->next) {
+    group->timer = 0;
+    group->last_reporter_flag = 0;
+  }
+}
+
 bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   uint8_t current_mode = wifi_get_opmode();
   bool current_sta = current_mode & 0b01;
   bool current_ap = current_mode & 0b10;
   bool target_sta = sta.value_or(current_sta);
   bool target_ap = ap.value_or(current_ap);
-  if (current_sta == target_sta && current_ap == target_ap)
+  if (current_sta == target_sta && current_ap == target_ap) {
+    if (ap.has_value())
+      this->ap_started_ = *ap;
     return true;
+  }
 
   if (target_sta && !current_sta) {
     ESP_LOGV(TAG, "Enabling STA");
@@ -59,11 +88,17 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     // Stop DHCP client when disabling STA
     // See https://github.com/esp8266/Arduino/pull/5703
     wifi_station_dhcpc_stop();
+    quiet_sta_igmp();
   }
   if (target_ap && !current_ap) {
     ESP_LOGV(TAG, "Enabling AP");
   } else if (!target_ap && current_ap) {
     ESP_LOGV(TAG, "Disabling AP");
+#ifdef USE_WIFI_AP
+    stop_ap_igmp();
+    // While the soft-AP is up; with it off the SDK refuses this, and ESP-NOW's soft-AP could not clear the address
+    wifi_softap_dhcps_stop();
+#endif
   }
 
   ETS_UART_INTR_DISABLE();
@@ -80,7 +115,9 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     return false;
   }
 
-  this->ap_started_ = target_ap;
+  // Only what the caller asked: ESP-NOW's hidden soft-AP can hold the AP bit without being Wi-Fi's AP
+  if (ap.has_value())
+    this->ap_started_ = *ap;
 
   return ret;
 }
@@ -678,7 +715,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
 
   struct scan_config config{};
   memset(&config, 0, sizeof(config));
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
   config.channel = 0;
   config.show_hidden = 1;
@@ -705,6 +742,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     ESP_LOGV(TAG, "wifi_station_scan failed");
     return false;
   }
+  this->scan_driver_filtered_ = config.ssid != nullptr;
 
   return ret;
 }
@@ -724,6 +762,14 @@ bool WiFiComponent::wifi_disconnect_() {
 }
 void WiFiComponent::s_wifi_scan_done_callback(void *arg, STATUS status) {
   global_wifi_component->wifi_scan_done_callback_(arg, status);
+}
+
+// A 32 character SSID fills bss_info::ssid and has no terminator there
+static StringRef copy_ssid(const bss_info &bss, std::span<char, SSID_BUFFER_SIZE> buffer) {
+  const size_t len = std::min<size_t>(bss.ssid_len, sizeof(bss.ssid));
+  memcpy(buffer.data(), bss.ssid, len);
+  buffer[len] = '\0';
+  return {buffer.data(), len};
 }
 
 void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
@@ -746,10 +792,11 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
   // First pass: count matching networks (linked list is non-destructive)
   size_t total = 0;
   size_t count = 0;
+  char ssid_buf[SSID_BUFFER_SIZE];
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
     total++;
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
-    if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
+    const StringRef ssid = copy_ssid(*it, ssid_buf);
+    if (needs_full || this->matches_configured_network_(ssid.c_str(), it->bssid)) {
       count++;
     }
   }
@@ -762,13 +809,13 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
 
   // Second pass: store matching networks
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
-    if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
+    const StringRef ssid = copy_ssid(*it, ssid_buf);
+    if (needs_full || this->matches_configured_network_(ssid.c_str(), it->bssid)) {
       this->scan_result_.emplace_back(
-          bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid_cstr,
-          it->ssid_len, it->channel, it->rssi, it->authmode != AUTH_OPEN, it->is_hidden != 0);
+          bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid.c_str(),
+          ssid.size(), it->channel, it->rssi, it->authmode != AUTH_OPEN, it->is_hidden != 0);
     } else {
-      this->log_discarded_scan_result_(ssid_cstr, it->bssid, it->rssi, it->channel);
+      this->log_discarded_scan_result_(ssid.c_str(), it->bssid, it->rssi, it->channel);
     }
   }
   ESP_LOGV(TAG, "Scan complete: %zu found, %zu stored%s", total, this->scan_result_.size(),

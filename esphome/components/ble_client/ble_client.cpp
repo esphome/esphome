@@ -89,12 +89,19 @@ bool BLEClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t es
 #endif
   for (auto *node : this->nodes_)
     node->gattc_event_handler(event, esp_gattc_if, param);
-  // The automations run after the nodes; on_connect runs before the release so it can still use the services
+
+#ifdef BLE_CLIENT_ON_CONNECT_COUNT
+  // After the nodes, so that a ble_write in on_connect has found its characteristic
   if (event == ESP_GATTC_SEARCH_CMPL_EVT)
-    this->connect_callbacks_.call();
-  this->maybe_release_services_();
+    this->connect_callback_.call();
+#endif
+#ifdef BLE_CLIENT_ON_DISCONNECT_COUNT
+  // CLOSE and not DISCONNECT, which also comes when no link was open
   if (event == ESP_GATTC_CLOSE_EVT)
-    this->disconnect_callbacks_.call();
+    this->disconnect_callback_.call();
+#endif
+
+  this->maybe_release_services_();
   return true;
 }
 
@@ -275,8 +282,7 @@ void BLEClient::on_disconnect_complete(esp_err_t reason) {
 }
 
 int BLEClient::check_and_log_error_(const char *operation, esp_err_t err) {
-  if (err != ESP_OK)
-    this->log_gattc_warning_(operation, err);
+  this->check_err(err, operation);
   return err;
 }
 

@@ -16,6 +16,7 @@ from esphome.components.const import (
     CONF_ENABLE_OTA_DOWNGRADE_PROTECTION,
     CONF_IGNORE_NOT_FOUND,
 )
+from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADVANCED,
@@ -67,6 +68,11 @@ from esphome.helpers import (
     write_file_if_changed,
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
+from esphome.signed_ota import (
+    CONF_SIGNED_OTA_VERIFICATION,
+    CONF_SIGNING_KEY,
+    CONF_VERIFICATION_KEYS,
+)
 from esphome.types import ConfigType
 from esphome.writer import clean_build, clean_cmake_cache
 
@@ -120,6 +126,12 @@ _LOGGER = logging.getLogger(__name__)
 AUTO_LOAD = ["preferences"]
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "esp32"
+
+# esp32_power_management adds the define for enable_gpio_wakeup
+FILTER_SOURCE_FILES = filter_source_files_from_defines(
+    {"gpio_wakeup.cpp": "USE_GPIO_LIGHTSLEEP_WAKEUP"}
+)
+
 IS_TARGET_PLATFORM = True
 
 CONF_ASSERTION_LEVEL = "assertion_level"
@@ -136,13 +148,10 @@ CONF_MIGRATE_PLAINTEXT = "migrate_plaintext"
 CONF_MINIMUM_CHIP_REVISION = "minimum_chip_revision"
 CONF_NVS_ENCRYPTION = "nvs_encryption"
 CONF_RELEASE = "release"
-CONF_SIGNED_OTA_VERIFICATION = "signed_ota_verification"
-CONF_SIGNING_KEY = "signing_key"
 CONF_SIGNING_SCHEME = "signing_scheme"
 CONF_SRAM1_AS_IRAM = "sram1_as_iram"
 CONF_SUBTYPE = "subtype"
 CONF_VERIFICATION_KEY = "verification_key"
-CONF_VERIFICATION_KEYS = "verification_keys"
 
 ARDUINO_FRAMEWORK_NAME = "framework-arduinoespressif32"
 ARDUINO_FRAMEWORK_PKG = f"pioarduino/{ARDUINO_FRAMEWORK_NAME}"
@@ -2375,6 +2384,7 @@ KEY_USB_SERIAL_JTAG_SECONDARY_REQUIRED = "usb_serial_jtag_secondary_required"
 KEY_FATFS_REQUIRED = "fatfs_required"
 KEY_ADC_ONESHOT_IRAM_REQUIRED = "adc_oneshot_iram_required"
 KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED = "libc_picolibc_newlib_compat_required"
+KEY_UART_ISR_IRAM_REQUIRED = "uart_isr_iram_required"
 KEY_LIBC_NEWLIB = "libc_newlib"
 
 
@@ -2600,6 +2610,11 @@ def require_libc_picolibc_newlib_compat() -> None:
     if idf_version() < cv.Version(6, 0, 0):
         return
     CORE.data[KEY_ESP32][KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED] = True
+
+
+def require_uart_isr_iram() -> None:
+    """Mark that a component needs the UART to keep receiving during flash operations."""
+    CORE.data[KEY_ESP32][KEY_UART_ISR_IRAM_REQUIRED] = True
 
 
 def _parse_idf_component(value: str) -> ConfigType:
@@ -3037,6 +3052,20 @@ async def _write_arduino_libraries_sdkconfig() -> None:
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
+async def _set_uart_isr_iram() -> None:
+    """Place the UART interrupt handler in IRAM when a component asked for it.
+
+    Runs at FINAL priority so every require_uart_isr_iram() call (default priority)
+    is seen before the option is written.
+    """
+    if not CORE.data[KEY_ESP32].get(KEY_UART_ISR_IRAM_REQUIRED, False):
+        return
+    # The handler calls the ISR functions of the ring buffer, which must be in IRAM too
+    add_idf_sdkconfig_option("CONFIG_RINGBUF_PLACE_ISR_FUNCTIONS_INTO_FLASH", False)
+    add_idf_sdkconfig_option("CONFIG_UART_ISR_IN_IRAM", True)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
 async def _set_libc_picolibc_newlib_compat() -> None:
     """Apply the PicolibC Newlib compatibility shim option on IDF 6.0+.
 
@@ -3070,6 +3099,11 @@ def uses_picolibc() -> bool:
         idf_version() >= cv.Version(6, 0, 0)
         and not CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]
     )
+
+
+def uses_riscv_picolibc() -> bool:
+    """Whether this is a RISC-V picolibc build, where tasks need less stack than on Xtensa."""
+    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
 
 
 def picolibc_task_stack_trim() -> int:
@@ -4243,6 +4277,9 @@ async def to_code(config):
 
     # FINAL priority: runs after every require_libc_picolibc_newlib_compat() call
     CORE.add_job(_set_libc_picolibc_newlib_compat)
+
+    # FINAL priority: runs after every require_uart_isr_iram() call
+    CORE.add_job(_set_uart_isr_iram)
 
     # FINAL priority: runs after every network/coexistence request_*() call
     CORE.add_job(_reconcile_network_sdkconfig)

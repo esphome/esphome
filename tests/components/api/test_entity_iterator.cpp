@@ -1,14 +1,13 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
-#include <poll.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 #include <cstddef>
 #include <initializer_list>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
 
 #include "esphome/components/api/api_connection.h"
@@ -19,8 +18,10 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/socket/socket.h"
+#include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/application.h"
 
+#include "api_test_peer.h"
 #include "common.h"
 
 namespace esphome::api::testing {
@@ -31,6 +32,7 @@ static constexpr size_t BIG_BUDGET = 1000;
 static constexpr uint32_t BINARY_SENSOR_KEY = 0x1001;
 static constexpr uint32_t SENSOR_KEY = 0x1002;
 static constexpr uint32_t INTERNAL_SENSOR_KEY = 0x1003;
+static constexpr uint32_t TEXT_SENSOR_KEY = 0x1004;
 
 class EntityIdentity : public EntityBase {
  public:
@@ -85,50 +87,22 @@ class EntityIteratorTest : public ::testing::Test {
   // entities, and the done message. An entity frame's key is its first fixed32 field.
   std::vector<uint16_t> sent_types_() {
     this->conn_->process_batch_();
-    std::vector<uint8_t> data;
-    uint8_t chunk[512];
-    pollfd pfd{this->client_fd_, POLLIN, 0};
-    while (::poll(&pfd, 1, 100) > 0) {
-      ssize_t n = ::recv(this->client_fd_, chunk, sizeof(chunk), MSG_DONTWAIT);
-      if (n <= 0)
-        break;
-      data.insert(data.end(), chunk, chunk + n);
-    }
     std::vector<uint16_t> types;
-    size_t pos = 0;
-    auto varint = [&]() {
-      uint32_t value = 0;
-      for (uint8_t shift = 0; pos < data.size(); shift += 7) {
-        uint8_t byte = data[pos++];
-        value |= static_cast<uint32_t>(byte & 0x7F) << shift;
-        if ((byte & 0x80) == 0)
-          break;
-      }
-      return value;
-    };
-    while (pos < data.size()) {
-      EXPECT_EQ(data[pos++], 0);
-      uint32_t size = varint();
-      auto type = static_cast<uint16_t>(varint());
-      size_t end = pos + size;
-      EXPECT_LE(end, data.size());
-      if (end > data.size())
-        break;
+    read_frames(this->client_fd_, [&](uint16_t type, const uint8_t *data, size_t size) {
       uint32_t key = 0;
       ProtoDecodableMessage::decode_fields(
-          &key, data.data() + pos, size,
-          [](void *out, uint32_t tag, const uint8_t * /*data*/, proto_varint_value_t scalar) {
+          &key, data, size, [](void *out, uint32_t tag, const uint8_t * /*data*/, proto_varint_value_t scalar) {
             auto *first = static_cast<uint32_t *>(out);
             if ((tag & WIRE_TYPE_MASK) == WIRE_TYPE_FIXED32 && *first == 0)
               *first = static_cast<uint32_t>(scalar);
           });
-      pos = end;
       if (type == ListEntitiesDoneResponse::MESSAGE_TYPE || key == BINARY_SENSOR_KEY || key == SENSOR_KEY ||
-          key == INTERNAL_SENSOR_KEY)
+          key == INTERNAL_SENSOR_KEY || key == TEXT_SENSOR_KEY)
         types.push_back(type);
-    }
+    });
     return types;
   }
+  void schedule_(EntityBase *entity, uint16_t message_type) { this->conn_->schedule_message_(entity, message_type, 0); }
   // A connection being removed refuses every direct send
   void refuse_sends_(bool refuse) { this->conn_->flags_.remove = refuse; }
 
@@ -202,6 +176,18 @@ TEST_F(EntityIteratorTest, SendsEachStateAndSkipsInternalOnes) {
   EXPECT_TRUE(it.completed());
   EXPECT_EQ(this->sent_types_(),
             (std::vector<uint16_t>{BinarySensorStateResponse::MESSAGE_TYPE, SensorStateResponse::MESSAGE_TYPE}));
+}
+
+// The large message goes out alone, and the next batch sends the one behind it
+TEST_F(EntityIteratorTest, AFirstMessageAboveThePacketLimitIsSentAlone) {
+  this->connect_({});
+  text_sensor::TextSensor large;
+  EntityIdentity::configure(&large, "Log", TEXT_SENSOR_KEY);
+  large.state = std::string(2000, 'x');
+  this->schedule_(&large, TextSensorStateResponse::MESSAGE_TYPE);
+  this->schedule_(app_lists::APP_SENSOR_LIST[0], SensorStateResponse::MESSAGE_TYPE);
+  EXPECT_EQ(this->sent_types_(), (std::vector<uint16_t>{TextSensorStateResponse::MESSAGE_TYPE}));
+  EXPECT_EQ(this->sent_types_(), (std::vector<uint16_t>{SensorStateResponse::MESSAGE_TYPE}));
 }
 
 }  // namespace esphome::api::testing

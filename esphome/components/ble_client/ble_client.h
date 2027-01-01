@@ -9,12 +9,14 @@
 #include "esphome/components/esp32_ble_client/ble_client_base.h"
 #include "esphome/components/esp32_ble_tracker/esp32_ble_tracker.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 
 #include <esp_bt_defs.h>
 #include <esp_gap_ble_api.h>
 #include <esp_gatt_common_api.h>
 #include <esp_gattc_api.h>
+#include <utility>
 #include <vector>
 
 namespace esphome::ble_client {
@@ -42,18 +44,22 @@ class BLEClient final : public BLEClientBase {
     this->nodes_.push_back(node);
   }
 
-  // on_connect fires once discovery completes; on_disconnect on CLOSE_EVT, so only after a completed open
-  template<typename F> void add_on_connect_callback(F &&callback) {
-    this->connect_callbacks_.add(std::forward<F>(callback));
-  }
-  template<typename F> void add_on_disconnect_callback(F &&callback) {
-    this->disconnect_callbacks_.add(std::forward<F>(callback));
-  }
-
   bool enabled;
 
   void set_state(espbt::ClientState state) override;
 
+#ifdef BLE_CLIENT_ON_CONNECT_COUNT
+  /// Runs on ESP_GATTC_SEARCH_CMPL_EVT, after every node has handled it and before the services are released.
+  template<typename F> void add_on_connect_callback(F &&callback) {
+    this->connect_callback_.add(std::forward<F>(callback));
+  }
+#endif
+#ifdef BLE_CLIENT_ON_DISCONNECT_COUNT
+  /// Runs on ESP_GATTC_CLOSE_EVT, after every node has handled it.
+  template<typename F> void add_on_disconnect_callback(F &&callback) {
+    this->disconnect_callback_.add(std::forward<F>(callback));
+  }
+#endif
 #ifdef USE_BLE_CLIENT_GATT_NODES
   // ---- the neutral node surface (signatures shared with the non-esp32
   // engine, so nodes on the neutral interface compile against either) ----
@@ -100,8 +106,12 @@ class BLEClient final : public BLEClientBase {
 #endif
 
   std::vector<BLEClientNode *> nodes_;
-  LazyCallbackManager<void()> connect_callbacks_;
-  LazyCallbackManager<void()> disconnect_callbacks_;
+#ifdef BLE_CLIENT_ON_CONNECT_COUNT
+  StaticCallbackManager<BLE_CLIENT_ON_CONNECT_COUNT, void()> connect_callback_;
+#endif
+#ifdef BLE_CLIENT_ON_DISCONNECT_COUNT
+  StaticCallbackManager<BLE_CLIENT_ON_DISCONNECT_COUNT, void()> disconnect_callback_;
+#endif
 #ifdef USE_BLE_CLIENT_GATT_NODES
   // Raise if a migrated node needs more concurrent registrations.
   static constexpr uint8_t MAX_PENDING_NOTIFY_REGS = 4;
