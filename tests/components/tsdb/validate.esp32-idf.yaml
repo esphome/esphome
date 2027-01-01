@@ -1,0 +1,52 @@
+# Config-only: non-default sizes, page allocator, clock off.
+# sntp needs the network stack; nothing is flashed here.
+wifi:
+  ssid: MySSID
+  password: password1
+
+storage:
+  - platform: ram_disk
+    id: tsdb_disk
+    size: 64KB
+    block_size: 4096
+
+filesystem:
+  - platform: littlefs
+    id: tsdb_fs
+    storage_id: tsdb_disk
+    vfs_path: /tsdb
+    format_if_mount_failed: true
+
+tsdb:
+  id: tsdb_validate
+  filesystem_id: tsdb_fs
+  file: events.tsdb
+  time_id: tsdb_validate_time
+  max_file_size: 448KB
+  min_free_bytes: 64KB
+  index_stride: 190
+  buffer_pool_size: 8KB
+  memory: internal
+  paged_allocation: true
+  page_size: 4KB
+  sync_interval: 0s
+  require_time: false
+  on_missing: hold
+  update_interval: 30s
+  columns:
+    - sensor: tsdb_validate_value
+      name: value
+      scale_factor: 100.0
+      offset: -40.0
+
+sensor:
+  - platform: template
+    id: tsdb_validate_value
+    name: TSDB validate value
+    lambda: return 21.4f;
+    update_interval: 60s
+
+time:
+  - platform: sntp
+    id: tsdb_validate_time
+    timezone: UTC
