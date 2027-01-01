@@ -889,6 +889,20 @@ TEST_F(HomematicIPTest, AReportThatWasNotUsedAtTheProofIsNotUsedLater) {
   EXPECT_EQ(std::ranges::count(this->states_, false), 0);
 }
 
+// Nothing came from the device since then, so the recording is still the last thing that it sent
+TEST_F(HomematicIPTest, AReportThatWasAnsweredIsNotUsedAgain) {
+  this->pair_();
+  this->switch_.relay = true;
+  this->switch_.report(this->switch_.status(), 0x85);
+  const Bytes recorded = to_packet(this->switch_.last);
+  this->run_(3000);
+  ASSERT_EQ(this->switch_.answers.size(), 1u);
+  this->come_back_();
+  this->radio_.waiting.emplace_back(0, recorded);
+  this->run_(3000);
+  EXPECT_EQ(this->switch_.answers.size(), 1u);
+}
+
 TEST_F(HomematicIPTest, TellsADeviceItsCounter) {
   this->pair_();
   this->switch_.knows_counter = false;
@@ -1147,21 +1161,6 @@ TEST_F(HomematicIPTwoDevicesTest, EachIsPairedAndSwitchedOnItsOwn) {
   EXPECT_FALSE(this->switch_2_.relay);
   EXPECT_FALSE(this->relay_2_->state);
   this->expect_unique_counters_();
-}
-
-// Nothing came from the device since then, so the recording is still the last thing that it sent
-TEST_F(HomematicIPTest, AReportThatWasAnsweredIsNotUsedAgain) {
-  this->pair_();
-  this->switch_.relay = true;
-  this->switch_.report(this->switch_.status(), 0x85);
-  const Bytes recorded = to_packet(this->switch_.last);
-  this->run_(3000);
-  ASSERT_EQ(this->switch_.answers.size(), 1u);
-  this->come_back_();
-  this->statuses_.clear();
-  this->radio_.waiting.emplace_back(0, recorded);
-  this->run_(3000);
-  EXPECT_EQ(this->switch_.answers.size(), 1u);
 }
 
 // Their counters can be the same
