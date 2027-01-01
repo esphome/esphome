@@ -68,8 +68,9 @@ TEST(CH224QSourceCaps, LongestTextFits) {
 
 TEST(CH224QContractVoltage, FollowsTheRequestWhenOffered) {
   static constexpr uint8_t EXPECTED[] = {5, 9, 12, 15, 20};
-  for (uint8_t request = 0; request < sizeof(EXPECTED); request++)
-    EXPECT_EQ(contract_voltage(STATUS_PD, request, CHARGER_45W), EXPECTED[request]);
+  uint8_t request = 0;
+  for (const uint8_t expected : EXPECTED)
+    EXPECT_EQ(contract_voltage(STATUS_PD, request++, CHARGER_45W), expected);
 }
 
 TEST(CH224QContractVoltage, NextLowerWhenNotOffered) {
