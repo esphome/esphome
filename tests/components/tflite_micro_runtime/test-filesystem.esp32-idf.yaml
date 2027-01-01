@@ -1,0 +1,12 @@
+# The model is read from a filesystem when it is loaded. The file on the build machine gives the build its size,
+# checksum and operators; only the device path goes into the firmware.
+packages:
+  tflite_micro_runtime: !include common.yaml
+
+tflite_micro_runtime:
+  - id: test_tflite_filesystem
+    model:
+      type: filesystem
+      path: /sdcard/models/model.tflite
+      file: ../../components/tflite_micro_runtime/model.tflite
+    tensor_arena_size: 200KB
