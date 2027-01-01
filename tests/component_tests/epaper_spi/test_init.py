@@ -916,6 +916,59 @@ def test_gdey029z95_has_no_partial_update(
         run_schema_validation(_gdey029z95_config(full_update_every=2))
 
 
+def test_lolin_epd_2p13in_3c_uses_the_good_display_driver() -> None:
+    """The Wemos/LOLIN 2.13" 3C uses EPaperGoodDisplay3C with 122x250 dimensions and 4MHz SPI."""
+    model = MODELS["LOLIN-EPD-2.13IN-3C"]
+
+    assert model.class_name == "EPaperGoodDisplay3C"
+    assert model.get_dimensions({}) == (122, 250)
+    assert model.get_default("data_rate") == "4MHz"
+    assert model.get_default("minimum_update_interval") == "20s"
+    assert model.get_init_sequence({}) == (
+        (0x01, 0xF9, 0x00, 0x00),
+        (0x11, 0x03),
+        (0x3C, 0x05),
+        (0x18, 0x80),
+        (0x21, 0x00, 0x80),
+    )
+
+
+@pytest.mark.parametrize("pin", [CONF_RESET_PIN, CONF_BUSY_PIN])
+def test_lolin_epd_2p13in_3c_requires_reset_and_busy_pins(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+    pin: str,
+) -> None:
+    """Only a hardware reset wakes the panel from deep sleep, and refreshes are timed by busy."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: VARIANT_ESP32},
+    )
+    set_component_config("spi", {"id": "spi_bus", "clk_pin": 18, "mosi_pin": 19})
+
+    config = _gdey029z95_config(model="lolin-epd-2.13in-3c")
+    del config[pin]
+    with pytest.raises(cv.Invalid, match=pin):
+        run_schema_validation(config)
+
+
+def test_lolin_epd_2p13in_3c_has_no_partial_update(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: VARIANT_ESP32},
+    )
+    set_component_config("spi", {"id": "spi_bus", "clk_pin": 18, "mosi_pin": 19})
+
+    run_schema_validation(_gdey029z95_config(model="lolin-epd-2.13in-3c"))
+    with pytest.raises(cv.Invalid, match="does not support partial update"):
+        run_schema_validation(
+            _gdey029z95_config(model="lolin-epd-2.13in-3c", full_update_every=2)
+        )
+
+
 def test_uc8279_x4pro_code_generation(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
