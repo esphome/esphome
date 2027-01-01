@@ -19,22 +19,23 @@ class AddressableLightDisplay final : public display::DisplayBuffer {
     light_ = static_cast<light::AddressableLight *>(state->get_output());
   }
   void set_enabled(bool enabled) {
-    if (light_state_) {
-      if (enabled_ && !enabled) {  // enabled -> disabled
-        // - Tell the parent light to refresh, effectively wiping the display. Also
-        //   restores the previous effect (if any).
-        if (this->last_effect_index_.has_value()) {
-          light_state_->make_call().set_effect(*this->last_effect_index_).perform();
-        }
-
-      } else if (!enabled_ && enabled) {  // disabled -> enabled
-        // - Save the current effect index.
-        this->last_effect_index_ = light_state_->get_current_effect_index();
-        // - Disable any current effect.
-        light_state_->make_call().set_effect(uint32_t{0}).perform();
+    // on_boot may call this before the light's setup, when nothing is drawn yet
+    if (this->light_state_->is_ready()) {
+      const uint16_t effect_index = this->light_state_->get_current_effect_index();
+      // The display is enabled at boot, so an effect may also have started while it was enabled
+      if (enabled && (!this->enabled_ || effect_index != 0)) {
+        this->last_effect_index_ = effect_index;
+        this->light_state_->make_call().set_effect(uint32_t{0}).perform();
+        // The light's default fade would draw over the display. Cut it short, but not to 0: only a transition
+        // leaves the strip at full brightness, so that the display is visible with the light off.
+        if (this->light_state_->is_transitioning())
+          this->light_state_->make_call().set_transition_length(1).set_publish(false).set_save(false).perform();
+      } else if (!enabled && this->enabled_ && effect_index == 0) {
+        // Redraws the light, which wipes the display, and restores the previous effect (if any)
+        this->light_state_->make_call().set_effect(uint32_t{this->last_effect_index_}).perform();
       }
     }
-    enabled_ = enabled;
+    this->enabled_ = enabled;
   }
   bool get_enabled() { return enabled_; }
 
@@ -54,10 +55,10 @@ class AddressableLightDisplay final : public display::DisplayBuffer {
   light::LightState *light_state_;
   light::AddressableLight *light_;
   bool enabled_{true};
+  uint16_t last_effect_index_{0};  // 0 for no effect
   int32_t width_;
   int32_t height_;
   Color *addressable_light_buffer_{nullptr};
   pixel_mapper_t pixel_mapper_f_{nullptr};
-  optional<uint32_t> last_effect_index_;
 };
 }  // namespace esphome::addressable_light

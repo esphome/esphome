@@ -2,6 +2,9 @@ as3935_i2c:
   id: as3935_i2c_id
   i2c_id: i2c_bus
   irq_pin: ${irq_pin}
+  noise_level: 0
+  watchdog_threshold: 0
+  spike_rejection: 0
 
 binary_sensor:
   - platform: as3935

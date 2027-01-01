@@ -1,4 +1,4 @@
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -587,11 +587,22 @@ def spi_device_schema(
 
 
 async def register_spi_device(
-    var: cg.MockObj, config: ConfigType, write_only: bool = False
+    var: cg.MockObj,
+    config: ConfigType,
+    write_only: bool = False,
+    *,
+    three_wire: bool = False,
 ) -> None:
+    """Attach a device to its bus.
+
+    :param three_wire: The device answers on the MOSI line. Pass it to final_validate_device_schema() too.
+    """
     await cg.add_variable(var.set_spi_parent, config[CONF_SPI_ID])
     if write_only:
         cg.add(var.set_write_only(True))
+    if three_wire:
+        cg.add_define("USE_SPI_THREE_WIRE")
+        cg.add(var.set_three_wire(True))
     await cg.add_pin(var.set_cs_pin, config.get(CONF_CS_PIN))
     if data_rate := config.get(CONF_DATA_RATE):
         cg.add(var.set_data_rate(data_rate))
@@ -612,16 +623,32 @@ def new_spi_component(
 ) -> Coroutine[Any, Any, cg.MockObj]:
     """Create a component on an SPI bus: construct, register, attach to the bus.
 
-    Extra args go to the constructor. Write-only devices call register_spi_device
-    themselves with write_only=True.
+    Extra args go to the constructor. Devices that need write_only or three_wire
+    call register_spi_device themselves.
     """
     return cg.new_bus_component(register_spi_device, config, *args)
 
 
+def _chip_pin_validator(name: str) -> Callable[[ConfigType], ConfigType]:
+    def validate(pin: ConfigType) -> ConfigType:
+        # Some expander pins can only be outputs, such as those of the SN74HC595
+        if pins.PIN_SCHEMA_REGISTRY.get_key(pin) != CORE.target_platform:
+            raise cv.Invalid(
+                f"Component {name} requires a mosi_pin of the chip itself, not of an I/O expander"
+            )
+        return pin
+
+    return validate
+
+
 def final_validate_device_schema(
-    name: str, *, require_mosi: bool, require_miso: bool
+    name: str, *, require_mosi: bool, require_miso: bool, three_wire: bool = False
 ) -> cv.Schema:
     hub_schema = {}
+    if three_wire:
+        hub_schema[cv.Optional(CONF_INTERFACE_INDEX)] = cv.invalid(
+            f"Component {name} requires this spi bus to use 'interface: software'"
+        )
     if require_miso:
         hub_schema[
             cv.Required(
@@ -629,13 +656,13 @@ def final_validate_device_schema(
                 msg=f"Component {name} requires this spi bus to declare a miso_pin",
             )
         ] = cv.valid
-    if require_mosi:
+    if require_mosi or three_wire:
         hub_schema[
             cv.Required(
                 CONF_MOSI_PIN,
                 msg=f"Component {name} requires this spi bus to declare a mosi_pin",
             )
-        ] = cv.valid
+        ] = _chip_pin_validator(name) if three_wire else cv.valid
 
     return cv.Schema(
         {cv.Required(CONF_SPI_ID): fv.id_declaration_match_schema(hub_schema)},
