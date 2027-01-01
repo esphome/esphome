@@ -4,7 +4,7 @@
 #include "deep_sleep_component.h"
 #include "esphome/core/log.h"
 #include <esp_idf_version.h>
-#include "esphome/components/esp32/gpio.h"
+#include "esphome/components/esp32/gpio_wakeup.h"
 
 namespace esphome::deep_sleep {
 
