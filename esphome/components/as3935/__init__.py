@@ -30,9 +30,9 @@ AS3935_SCHEMA = cv.Schema(
         cv.GenerateID(): cv.declare_id(AS3935),
         cv.Required(CONF_IRQ_PIN): pins.gpio_input_pin_schema,
         cv.Optional(CONF_INDOOR, default=True): cv.boolean,
-        cv.Optional(CONF_NOISE_LEVEL, default=2): cv.int_range(min=1, max=7),
-        cv.Optional(CONF_WATCHDOG_THRESHOLD, default=2): cv.int_range(min=1, max=10),
-        cv.Optional(CONF_SPIKE_REJECTION, default=2): cv.int_range(min=1, max=11),
+        cv.Optional(CONF_NOISE_LEVEL, default=2): cv.int_range(min=0, max=7),
+        cv.Optional(CONF_WATCHDOG_THRESHOLD, default=2): cv.int_range(min=0, max=10),
+        cv.Optional(CONF_SPIKE_REJECTION, default=2): cv.int_range(min=0, max=11),
         cv.Optional(CONF_LIGHTNING_THRESHOLD, default=1): cv.one_of(
             1, 5, 9, 16, int=True
         ),

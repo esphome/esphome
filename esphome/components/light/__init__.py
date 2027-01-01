@@ -59,6 +59,7 @@ from esphome.cpp_generator import Expression, MockObj, MockObjClass
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
+from . import move  # noqa: F401  registers light.move and light.stop
 from .automation import LIGHT_STATE_SCHEMA
 from .effects import (
     ADDRESSABLE_EFFECTS,
@@ -842,5 +843,8 @@ async def to_code(config):
 # light_json_schema.cpp is only used by mqtt and web_server, which both
 # auto load json; USE_JSON alone is too broad since other components load it.
 FILTER_SOURCE_FILES = filter_source_files_from_defines(
-    {"light_json_schema.cpp": ("USE_MQTT", "USE_WEBSERVER")}
+    {
+        "light_json_schema.cpp": ("USE_MQTT", "USE_WEBSERVER"),
+        "light_move.cpp": "USE_LIGHT_MOVE",
+    }
 )

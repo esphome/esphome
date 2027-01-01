@@ -2,6 +2,7 @@
 #include <vector>
 
 #include "../common.h"
+#include "esphome/core/base_automation.h"
 
 namespace esphome::current_based::testing {
 
@@ -233,6 +234,30 @@ TEST_F(CurrentBasedCoverRunTest, StandstillIsPublishedWhenTheStopActionKeepsTheP
   EXPECT_FALSE(this->cancel_start_());
 }
 
+// NaN compares false with everything: the cover would open and never reach its target
+TEST_F(CurrentBasedCoverRunTest, PositionThatIsNotANumberIsIgnored) {
+  this->cover_.make_call().set_position(NAN).perform();
+  EXPECT_FALSE(relays.open || relays.close);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+
+  // The movement goes on to its own target
+  this->cover_.make_call().set_position(0.3f).perform();
+  this->cover_.make_call().set_position(NAN).perform();
+  EXPECT_TRUE(relays.close);
+  this->set_currents_(0.0f, 0.6f);
+  this->tick_(1000);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+  this->tick_(1100);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+}
+
+TEST_F(CurrentBasedCoverRunTest, PositionThatIsNotANumberKeepsAWaitingChangeOfDirection) {
+  this->start_(COVER_OPERATION_OPENING);
+  this->start_(COVER_OPERATION_CLOSING);
+  this->cover_.make_call().set_position(NAN).perform();
+  EXPECT_TRUE(this->cancel_start_());
+}
+
 TEST_F(CurrentBasedCoverRunTest, ToggleStopsAWaitingRollback) {
   this->start_(COVER_OPERATION_OPENING);
   this->set_currents_(1.0f, 0.0f);
@@ -270,6 +295,60 @@ TEST_F(CurrentBasedCoverRunTest, SetupKeepsTheTimeOfAnEarlierStop) {
   this->cover_.setup();
   this->start_(COVER_OPERATION_CLOSING);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_TRUE(this->cancel_start_());
+}
+
+// A relay may be on although the cover stands still, for example after a restart
+TEST_F(CurrentBasedCoverRunTest, StopAtStandstillRunsTheStopAction) {
+  relays.open = true;
+  this->cover_.make_call().set_command_stop().perform();
+  EXPECT_FALSE(relays.open);
+  EXPECT_EQ(relays.stops, 1);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+}
+
+TEST_F(CurrentBasedCoverRunTest, StopFromTheStopActionDoesNotRepeatIt) {
+  stop_stops = &this->cover_;
+  this->cover_.make_call().set_command_stop().perform();
+  stop_stops = nullptr;
+  EXPECT_EQ(relays.stops, 1);
+}
+
+static Automation<> *stop_automation;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// The same with a delay before the stop, so that the stop comes after the trigger has returned
+TEST_F(CurrentBasedCoverRunTest, DelayedStopFromTheStopActionDoesNotRepeatIt) {
+  int runs = 0;
+  LambdaAction<> count([&runs]() { runs++; });
+  DelayAction<> wait;
+  wait.set_delay([]() -> uint32_t { return 20; });
+  LambdaAction<> stop([this]() { this->cover_.make_call().set_command_stop().perform(); });
+  Automation<> automation;
+  automation.add_actions({&count, &wait, &stop});
+  stop_automation = &automation;
+  this->cover_.set_stop_action(TriggerTarget<>(trigger_target_automation<&stop_automation>));
+
+  this->cover_.make_call().set_command_stop().perform();
+  run_scheduler(200);
+  EXPECT_EQ(runs, 1);
+  EXPECT_FALSE(automation.is_running());
+  // Also after a movement
+  this->start_(COVER_OPERATION_OPENING);
+  this->cover_.make_call().set_command_stop().perform();
+  run_scheduler(200);
+  EXPECT_EQ(runs, 2);
+  automation.stop();
+}
+
+// The stop may have ended a movement the cover did not know of: a change from the last known direction waits again
+TEST_F(CurrentBasedCoverRunTest, StopAtStandstillStartsTheWaitAgain) {
+  this->start_(COVER_OPERATION_OPENING);
+  this->cover_.make_call().set_command_stop().perform();
+  run_scheduler(400);
+  LoopBlockingGuard clock{nullptr, nullptr, millis()};
+  this->cover_.make_call().set_command_stop().perform();
+  this->start_(COVER_OPERATION_CLOSING);
+  EXPECT_FALSE(relays.close);
   EXPECT_TRUE(this->cancel_start_());
 }
 
@@ -404,6 +483,40 @@ TEST_F(CurrentBasedCoverRunTest, RollbackRunsOnlyOnce) {
   this->tick_(600);
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
   EXPECT_TRUE(this->cancel_start_());
+}
+
+// Otherwise a source that keeps sending NaN would reverse a blocked motor without end
+TEST_F(CurrentBasedCoverRunTest, PositionThatIsNotANumberAllowsNoSecondRollback) {
+  this->start_(COVER_OPERATION_OPENING);
+  this->set_currents_(1.0f, 0.0f);
+  this->tick_(1000);
+  this->set_currents_(0.0f, 0.0f);
+  run_scheduler(400);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_CLOSING);
+
+  this->cover_.make_call().set_position(NAN).perform();
+  this->set_currents_(0.0f, 1.0f);
+  this->tick_(600);
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_FALSE(this->cancel_start_());
+}
+
+// As generated for an open action with cover.stop before the step that switches the motor on
+static void stop_then_open(const uint8_t &running) {
+  open_stops->make_call().set_command_stop().perform();
+  if (!running)
+    return;
+  relays.open = true;
+}
+
+TEST_F(CurrentBasedCoverRunTest, StopFromTheOpenActionEndsTheAction) {
+  open_stops = &this->cover_;
+  this->cover_.set_open_action(TriggerTarget<>(trigger_target_stoppable<stop_then_open>));
+  this->start_(COVER_OPERATION_OPENING);
+  open_stops = nullptr;
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_IDLE);
+  EXPECT_EQ(relays.stops, 1);
+  EXPECT_FALSE(relays.open);
 }
 
 }  // namespace esphome::current_based::testing

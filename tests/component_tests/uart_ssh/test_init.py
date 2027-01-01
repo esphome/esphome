@@ -159,6 +159,11 @@ def test_rejects_malformed_keys(key_type: str, blob: bytes, message: str) -> Non
         uart_ssh.validate_authorized_key(_key_line(key_type, blob))
 
 
+def test_host_key_types_match_authorized_key_types() -> None:
+    # crypto_build_flags() covers both by the same names.
+    assert set(uart_ssh.HOST_KEY_TYPES) == set(uart_ssh.KEY_TYPES)
+
+
 def test_encodes_keys_as_ssh_strings() -> None:
     encoded = uart_ssh._encode_authorized_keys([ED25519_KEY, NISTP384_KEY])
     assert bytes(encoded) == (
@@ -216,6 +221,14 @@ def test_generates_setup_code(generate_main: Callable[[str | Path], str]) -> Non
     assert "console_ssh->set_port(2222);" in main_cpp
     assert "second_ssh->set_port(2223);" in main_cpp
     assert "console_ssh->set_host_key_hash(" in main_cpp
+    # The default type, and the one second_ssh sets; code for both is built.
+    host_key_type = "set_host_key_type(uart_ssh::HostKeyType::HOST_KEY_TYPE_"
+    assert f"console_ssh->{host_key_type}ECDSA_NISTP384);" in main_cpp
+    assert f"second_ssh->{host_key_type}ED25519);" in main_cpp
+    assert {
+        "USE_UART_SSH_HOST_KEY_ECDSA",
+        "USE_UART_SSH_HOST_KEY_ED25519",
+    } <= {define.name for define in CORE.defines}
     assert "console_ssh->set_host_key_text_sensor(ssh_host_key);" in main_cpp
     # Both libraries come from the ESP Component Registry.
     components = CORE.data[KEY_ESP32][KEY_COMPONENTS]
@@ -258,18 +271,22 @@ _ALWAYS = {
     "-DWOLFSSL_HAVE_SP_ECC",
     "-DECC_USER_CURVES",
     "-DWOLFSSL_SP_NO_256",
+    "-DNO_MD5",
+    "-DNO_SHA",
 }
-_P384 = {"-DHAVE_ECC384", "-DWOLFSSL_SP_384"}
-_P521 = {"-DHAVE_ECC521", "-DWOLFSSL_SP_521"}
+_NO_P521 = {"-DSP_INT_BITS=384"}
+_NO_ECDSA = {"-DWOLFSSH_NO_ECDSA", "-DWOLFSSH_NO_ECDH"}
+_P384 = {"-DNO_ECC256", "-DHAVE_ECC384", "-DWOLFSSL_SP_384"}
+_P521 = {"-DNO_ECC256", "-DHAVE_ECC521", "-DWOLFSSL_SP_521"}
 _ED25519 = {"-DWOLFSSL_ED25519_STREAMING_VERIFY"}
 
 
 @pytest.mark.parametrize(
     ("key_types", "extra"),
     [
-        ({"ecdsa-sha2-nistp384"}, _P384),
+        ({"ecdsa-sha2-nistp384"}, _P384 | _NO_P521),
         ({"ecdsa-sha2-nistp521"}, _P521),
-        ({"ssh-ed25519"}, _ED25519),
+        ({"ssh-ed25519"}, _ED25519 | _NO_P521 | _NO_ECDSA),
         (set(uart_ssh.KEY_TYPES), _P384 | _P521 | _ED25519),
     ],
     ids=["p384", "p521", "ed25519", "all"],

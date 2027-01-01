@@ -471,8 +471,8 @@ void HttpRequestUpdate::apply_check_(TaskResult *result) {
     }
     this->apply_();
   }
-  // Then the listeners resume, with OTA_ERROR also when nothing newer was found: the wake word and media player
-  // listeners resume only on it. The entity left INSTALLING above, so its own listener changes nothing.
+  // Then the listeners resume, with OTA_ERROR also when nothing newer was found. The entity left INSTALLING above,
+  // so its own listener changes nothing.
   if (install != Install::INSTALL_NONE)
     this->ota_parent_->abort_flash();
 }
