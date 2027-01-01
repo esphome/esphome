@@ -1161,9 +1161,15 @@ class ListEntitiesLightResponse final : public InfoResponseProtoMessage {
   const LogString *message_name() const override { return LOG_STR("list_entities_light_response"); }
 #endif
   const light::ColorModeMask *supported_color_modes{};
+#ifdef USE_LIGHT_BRIGHTNESS
   float min_mireds{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float max_mireds{0.0f};
+#endif
+#ifdef USE_LIGHT_EFFECTS
   const light::LightEffectNames *effects{};
+#endif
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
@@ -1191,10 +1197,14 @@ class LightStateResponse final : public StateResponseProtoMessage {
   float green{0.0f};
   float blue{0.0f};
   float white{0.0f};
+#ifdef USE_LIGHT_BRIGHTNESS
   float color_temperature{0.0f};
+#endif
   float cold_white{0.0f};
   float warm_white{0.0f};
+#ifdef USE_LIGHT_EFFECTS
   StringRef effect{nullptr, 0};  // null until set, encode only
+#endif
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
@@ -1270,8 +1280,12 @@ class LightCommandRequest final : public CommandProtoMessage {
 #endif
   bool has_flash_length{false};
   uint32_t flash_length{0};
+#ifdef USE_LIGHT_EFFECTS
   bool has_effect{false};
+#endif
+#ifdef USE_LIGHT_EFFECTS
   StringRef effect{};
+#endif
   void decode(const uint8_t *buffer, size_t length) {
     ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
   }
