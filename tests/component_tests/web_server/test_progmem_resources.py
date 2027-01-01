@@ -29,14 +29,14 @@ def _table(main_cpp: str, name: str) -> bytes:
     return bytes(int(byte) for byte in match.group(1).split(","))
 
 
-def _header_index(version: int) -> bytes:
+def _header_index(version: int, symbol: str) -> bytes:
     header = (
         Path(web_server.__file__)
         .with_name(f"server_index_v{version}.h")
         .read_text(encoding="utf-8")
     )
     match = re.search(
-        r"constexpr uint8_t INDEX_GZ\[\] PROGMEM = \{([^}]*)\};",
+        rf"constexpr uint8_t {symbol}\[\] PROGMEM = \{{([^}}]*)\}};",
         header,
     )
     assert match is not None
@@ -46,11 +46,19 @@ def _header_index(version: int) -> bytes:
 
 
 @pytest.mark.parametrize("version", [2, 3])
-def test_embedded_html_matches_generated_header(version: int) -> None:
+@pytest.mark.parametrize(
+    ("symbol", "decompress"),
+    [("INDEX_GZ", gzip.decompress), ("INDEX_BR", brotli.decompress)],
+)
+def test_embedded_html_matches_generated_header(
+    version: int,
+    symbol: str,
+    decompress: Callable[[bytes], bytes],
+) -> None:
     """Keep the local template in sync with the generated embedded bundle."""
     html_path = Path(web_server.__file__).with_name(f"server_index_v{version}.html")
     html = html_path.read_text(encoding="utf-8")
-    generated = gzip.decompress(_header_index(version)).decode("utf-8")
+    generated = decompress(_header_index(version, symbol)).decode("utf-8")
     assert generated == html.replace("<!-- ESPHOME_JS_INCLUDE -->", "")
 
 
