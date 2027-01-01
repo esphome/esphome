@@ -9,6 +9,7 @@ from esphome.const import (
     CONF_MICROPHONE,
     CONF_NUM_CHANNELS,
     CONF_OUTPUT_SPEAKER,
+    CONF_PLATFORM,
     CONF_SAMPLE_RATE,
     CONF_TASK_STACK_IN_PSRAM,
     PLATFORM_ESP32,
@@ -35,6 +36,11 @@ def _set_limits(config: ConfigType) -> ConfigType:
     rate = config[CONF_SAMPLE_RATE]
     audio.set_stream_limits(min_sample_rate=rate, max_sample_rate=rate)(config)
     if (mic := config.get(CONF_MICROPHONE)) is None:
+        if CONF_TASK_STACK_IN_PSRAM in config:
+            raise cv.Invalid(
+                "A merged loopback has no task of its own; set task_stack_in_psram on the loopback it merges into",
+                path=[CONF_TASK_STACK_IN_PSRAM],
+            )
         return config
     mic_rate = mic.setdefault(CONF_SAMPLE_RATE, rate)
     if rate % mic_rate or mic_rate % 100:
@@ -94,6 +100,18 @@ def _validate_output(config: ConfigType) -> ConfigType:
     )(config)
 
 
+def _played_output(output_id: Any) -> str:
+    # A resampler reports the frames its output played, so look through it to the speaker that plays them.
+    seen = set()
+    while (key := str(output_id)) not in seen:
+        seen.add(key)
+        declaring = fv.get_declaring_config(output_id)
+        if declaring.get(CONF_PLATFORM) != "resampler":
+            break
+        output_id = declaring[CONF_OUTPUT_SPEAKER]
+    return str(output_id)
+
+
 def _validate_merge(config: ConfigType) -> ConfigType:
     if (target := config.get(CONF_MERGE_INTO)) is None:
         return config
@@ -112,8 +130,8 @@ def _validate_merge(config: ConfigType) -> ConfigType:
         )
     # Every frame an output reports as played advances the history of each loopback that wraps it, so two loopbacks
     # of one microphone cannot share an output.
-    outputs = [str(entry[CONF_OUTPUT_SPEAKER]) for entry in [other, *merged]]
-    if outputs.count(str(config[CONF_OUTPUT_SPEAKER])) > 1:
+    outputs = [_played_output(entry[CONF_OUTPUT_SPEAKER]) for entry in [other, *merged]]
+    if outputs.count(_played_output(config[CONF_OUTPUT_SPEAKER])) > 1:
         raise cv.Invalid(
             "Loopback speakers merged into the same microphone need different output_speaker",
             path=[CONF_OUTPUT_SPEAKER],
