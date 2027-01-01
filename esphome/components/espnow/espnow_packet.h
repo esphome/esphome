@@ -4,13 +4,13 @@
 
 #include "espnow_err.h"
 #include "espnow_types.h"
+#include "send_callback.h"
+
+#include "esphome/core/helpers.h"
 
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <memory>
-#include <utility>
-#include <vector>
 
 namespace esphome::espnow {
 
@@ -55,7 +55,9 @@ struct ESPNowRecvInfo {
   rx_ctrl_t record_{};
 };
 
-using send_callback_t = std::function<void(esp_err_t)>;
+// Remove before 2027.7.0
+using send_callback_t ESPDEPRECATED("send() takes any callable; pass the lambda directly. Removed in 2027.7.0",
+                                    "2027.1.0") = std::function<void(esp_err_t)>;
 
 /// A received packet. Trivial, so the pool can keep it in 32-bit-only memory (USE_ESPNOW_WORD_ONLY_PACKETS).
 class ESPNowPacket {
@@ -90,48 +92,27 @@ class ESPNowPacket {
 
 class ESPNowSendPacket {
  public:
-  ESPNowSendPacket(const uint8_t *peer_address, const uint8_t *payload, size_t size, const send_callback_t &&callback)
-      : callback_(callback) {
-    this->init_data_(peer_address, payload, size);
-  }
-  ESPNowSendPacket(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
-    this->init_data_(peer_address, payload, size);
-  }
-
   // Default constructor for pre-allocation in pool
   ESPNowSendPacket() {}
 
-  void release() {}
+  /// Called by the pool when the packet is returned
+  void release() { this->callback_.clear(); }
 
   // Disable copy to prevent double-delete
   ESPNowSendPacket(const ESPNowSendPacket &) = delete;
   ESPNowSendPacket &operator=(const ESPNowSendPacket &) = delete;
 
-  void load_data(const uint8_t *peer_address, const uint8_t *payload, size_t size, send_callback_t &&callback) {
-    this->init_data_(peer_address, payload, size);
-    this->callback_ = std::move(callback);
-  }
-
+  /// size must be <= ESPNOW_MAX_DATA_LEN
   void load_data(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
-    this->init_data_(peer_address, payload, size);
-    this->callback_ = nullptr;  // Reset callback
+    memcpy(this->address_, peer_address, ESP_NOW_ETH_ALEN);
+    this->size_ = size;
+    memcpy(this->data_, payload, size);
   }
 
   uint8_t address_[ESP_NOW_ETH_ALEN]{0};  // MAC address of the peer to send the packet to
   uint8_t data_[ESPNOW_MAX_DATA_LEN]{0};  // Data to send
   uint16_t size_{0};                      // Size of the data to send, must be <= ESPNOW_MAX_DATA_LEN
-  send_callback_t callback_{nullptr};     // Callback to call when the send operation is complete
-
- private:
-  void init_data_(const uint8_t *peer_address, const uint8_t *payload, size_t size) {
-    memcpy(this->address_, peer_address, ESP_NOW_ETH_ALEN);
-    if (size > ESPNOW_MAX_DATA_LEN) {
-      this->size_ = 0;
-      return;
-    }
-    this->size_ = size;
-    memcpy(this->data_, payload, this->size_);
-  }
+  SendCallback callback_;                 // Called when the send operation is complete
 };
 
 }  // namespace esphome::espnow

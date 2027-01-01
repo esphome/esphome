@@ -38,7 +38,7 @@ template<typename... Ts> class SendAction final : public Action<Ts...>, public P
 
   void play_complex(const Ts &...x) override {
     this->num_running_++;
-    send_callback_t send_callback = [this, x...](esp_err_t status) {
+    auto send_callback = [this, x...](esp_err_t status) {
       if (status == ESP_OK) {
         if (!this->sent_.empty()) {
           this->sent_.play(x...);
