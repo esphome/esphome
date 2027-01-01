@@ -1,0 +1,25 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32-p4-evboard
+  framework:
+    type: esp-idf
+
+esp32_hosted:
+  variant: ESP32C6
+  slot: 1
+  reset_pin: GPIO15
+  cmd_pin: GPIO13
+  clk_pin: GPIO12
+  d0_pin: GPIO11
+  d1_pin: GPIO10
+  d2_pin: GPIO9
+  d3_pin: GPIO8
+
+network:
+  enable_ipv6: true
+  enable_ipv4: false
+
+espnow:
+  channel: 1
