@@ -199,14 +199,21 @@ TEST(ImprovBLEWiFiListRequest, CancelledReplyIsNotSent) {
 
 TEST(ImprovBLEWiFiListRequest, PrescanOnlyWhenItHelps) {
   WiFiListRequest request;
-  EXPECT_FALSE(request.should_prescan(1000, false, false));
-  EXPECT_TRUE(request.should_prescan(1000, false, true));
+  EXPECT_EQ(request.on_prescan(1000, false, false, false), WiFiListAction::WIFI_LIST_ACTION_WAIT);
+  EXPECT_EQ(request.on_prescan(1000, false, true, false), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
   request.on_scan_started();
-  EXPECT_FALSE(request.should_prescan(1500, false, true));
+  EXPECT_EQ(request.on_prescan(1500, false, true, false), WiFiListAction::WIFI_LIST_ACTION_WAIT);
   // Nobody asked yet, so the end of the prescan sends nothing
   EXPECT_FALSE(request.on_results(4000, true));
-  EXPECT_FALSE(request.should_prescan(5000, true, true));
-  EXPECT_TRUE(request.should_prescan(4000 + SCAN_MAX_AGE_MS, true, true));
+  EXPECT_EQ(request.on_prescan(5000, true, true, false), WiFiListAction::WIFI_LIST_ACTION_WAIT);
+  EXPECT_EQ(request.on_prescan(4000 + SCAN_MAX_AGE_MS, true, true, false), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
+}
+
+// Without a stored network Improv Serial or the captive portal can be scanning; that scan is watched, not restarted
+TEST(ImprovBLEWiFiListRequest, ScanAnotherComponentRunsIsWatched) {
+  WiFiListRequest request;
+  EXPECT_EQ(request.on_prescan(1000, false, true, true), WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN);
+  EXPECT_EQ(request.on_request(1000, false, true, true), WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN);
 }
 
 namespace {

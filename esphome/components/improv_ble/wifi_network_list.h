@@ -93,8 +93,8 @@ enum class WiFiListAction : uint8_t {
  */
 class WiFiListRequest {
  public:
-  /// `wifi_scanning` is whether wifi runs a scan of its own, which needs a stored network and so rules out
-  /// `can_scan`. WATCH_SCAN and START_SCAN need on_scan_started().
+  /// `wifi_scanning` is whether wifi already runs a scan, which is watched instead of starting another.
+  /// WATCH_SCAN and START_SCAN need on_scan_started().
   WiFiListAction on_request(uint32_t now, bool has_results, bool can_scan, bool wifi_scanning) {
     if (this->is_recent_(now, has_results, can_scan ? SCAN_MAX_AGE_MS : SCAN_MAX_AGE_NO_SCAN_MS))
       return WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS;
@@ -103,12 +103,15 @@ class WiFiListRequest {
     this->reply_pending_ = true;
     if (this->scanning_)
       return WiFiListAction::WIFI_LIST_ACTION_WAIT;
-    return can_scan ? WiFiListAction::WIFI_LIST_ACTION_START_SCAN : WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN;
+    return scan_action_(wifi_scanning);
   }
 
-  /// Whether to scan ahead of the request a client is about to send.
-  bool should_prescan(uint32_t now, bool has_results, bool can_scan) const {
-    return can_scan && !this->scanning_ && !this->is_recent_(now, has_results, SCAN_MAX_AGE_MS);
+  /// Whether to scan ahead of the request a client is about to send: START_SCAN, WATCH_SCAN, or WAIT for nothing
+  /// to do. WATCH_SCAN and START_SCAN need on_scan_started().
+  WiFiListAction on_prescan(uint32_t now, bool has_results, bool can_scan, bool wifi_scanning) const {
+    if (!can_scan || this->scanning_ || this->is_recent_(now, has_results, SCAN_MAX_AGE_MS))
+      return WiFiListAction::WIFI_LIST_ACTION_WAIT;
+    return scan_action_(wifi_scanning);
   }
 
   void on_scan_started() { this->scanning_ = true; }
@@ -139,6 +142,10 @@ class WiFiListRequest {
  protected:
   bool is_recent_(uint32_t now, bool has_results, uint32_t max_age) const {
     return this->results_valid_ && has_results && now - this->results_time_ < max_age;
+  }
+
+  static WiFiListAction scan_action_(bool wifi_scanning) {
+    return wifi_scanning ? WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN : WiFiListAction::WIFI_LIST_ACTION_START_SCAN;
   }
 
   bool end_scan_() {

@@ -611,9 +611,10 @@ class WiFiComponent final : public Component {
   const wifi_scan_vector_t<WiFiScanResult> &get_scan_result() const { return scan_result_; }
   /// Whether the driver limited the last scan to one network, so its results may lack the others.
   bool is_scan_filtered() const { return this->is_scan_driver_filtered_(); }
-  /// Whether a scan to connect is running, including a wait for the driver to accept it. Without a stored network
-  /// only a scan another component started can run, and the state stays on scanning after it ends.
-  bool is_scanning() const { return this->has_sta() && this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING; }
+  /// Whether a scan is running. With a stored network this is the scan to connect, including a wait for the driver
+  /// to accept it. Without one only a scan another component started can run, and it counts while the driver runs
+  /// it, up to the scan timeout.
+  bool is_scanning() const;
   /// Improv BLE started: the retry cycle scans once for its network list, as it does when the portal opens.
   void request_provisioning_scan() { this->provisioning_needs_scan_ = true; }
 

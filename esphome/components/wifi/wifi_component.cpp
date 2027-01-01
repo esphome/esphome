@@ -1681,6 +1681,15 @@ void WiFiComponent::start_scanning() {
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
 }
 
+bool WiFiComponent::is_scanning() const {
+  if (this->state_ != WIFI_COMPONENT_STATE_STA_SCANNING)
+    return false;
+  if (this->has_sta())
+    return true;
+  // Without a stored network the state stays on scanning after the scan ends, and nothing times out a lost scan
+  return !this->scan_done_ && this->scan_retry_slot_ == 0 && millis() - this->action_started_ <= WIFI_SCAN_TIMEOUT_MS;
+}
+
 /// Comparator for WiFi scan result sorting - determines which network should be tried first
 /// Returns true if 'a' should be placed before 'b' in the sorted order (a is "better" than b)
 ///

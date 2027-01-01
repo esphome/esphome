@@ -493,9 +493,14 @@ bool ImprovBLEComponent::can_scan_wifi_() const {
 bool ImprovBLEComponent::has_wifi_results_() const { return !wifi::global_wifi_component->get_scan_result().empty(); }
 
 void ImprovBLEComponent::prescan_wifi_() {
-  if (this->wifi_list_request_.should_prescan(App.get_loop_component_start_time(), this->has_wifi_results_(),
-                                              this->can_scan_wifi_()))
+  const WiFiListAction action =
+      this->wifi_list_request_.on_prescan(App.get_loop_component_start_time(), this->has_wifi_results_(),
+                                          this->can_scan_wifi_(), wifi::global_wifi_component->is_scanning());
+  if (action == WiFiListAction::WIFI_LIST_ACTION_START_SCAN) {
     this->start_wifi_scan_();
+  } else if (action == WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN) {
+    this->watch_wifi_scan_();
+  }
 }
 
 void ImprovBLEComponent::start_wifi_scan_() {
