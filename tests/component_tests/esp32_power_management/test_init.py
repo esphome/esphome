@@ -9,6 +9,7 @@ import pytest
 from esphome import config_validation as cv
 from esphome.components.const import CONF_DEVICE_TYPE
 from esphome.components.esp32 import (
+    FILTER_SOURCE_FILES,
     KEY_IDF_VERSION,
     KEY_VARIANT,
     VARIANT_ESP32,
@@ -430,10 +431,14 @@ async def test_gpio_wakeup(
     has_define: bool,
     callbacks: object,
 ) -> None:
-    """Sleep callbacks are only needed to re-arm ext1 wakeup with peripheral power-down."""
+    """Sleep callbacks are only needed to re-arm ext1 wakeup with peripheral power-down.
+
+    gpio_wakeup.cpp is only compiled when the wakeup define is set.
+    """
     _set_variant(set_core_config, variant)
     CORE.config = {}
     await to_code(CONFIG_SCHEMA(config))
     defines = {define.name for define in CORE.defines}
     assert ("USE_GPIO_LIGHTSLEEP_WAKEUP" in defines) is has_define
+    assert ("gpio_wakeup.cpp" in FILTER_SOURCE_FILES()) is not has_define
     assert sdkconfig_calls.get("CONFIG_PM_LIGHT_SLEEP_CALLBACKS", NOT_SET) is callbacks
