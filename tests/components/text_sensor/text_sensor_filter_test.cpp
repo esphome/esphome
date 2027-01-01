@@ -29,6 +29,15 @@ class TextFilterTest : public ::testing::Test {
 
 static constexpr const char *PRIORITIZED[] = {"NA", nullptr};
 
+TEST_F(TextFilterTest, EmptySubstituteFromIsSkippedAndLaterPairsStillRun) {
+  // An empty search matches at every index. Skipping it must not drop the next pair.
+  const Substitution subs[] = {{"", "X"}, {"a", "b"}, {nullptr, nullptr}};
+  SubstituteFilter filter(subs);
+  this->sensor_.add_filter(&filter);
+  this->sensor_.publish_state("a-a");
+  EXPECT_EQ(this->seen_, (std::vector<std::string>{"b-b"}));
+}
+
 TEST_F(TextFilterTest, ThrottleDropsValuesInsideThePeriod) {
   ThrottleFilter throttle(1000);
   this->sensor_.add_filter(&throttle);

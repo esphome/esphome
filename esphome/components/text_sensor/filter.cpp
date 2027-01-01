@@ -71,6 +71,10 @@ bool PrependFilter::new_value(std::string &value) {
 bool SubstituteFilter::new_value(std::string &value) {
   for (const Substitution *s = this->substitutions_; s->from != nullptr; s++) {
     const size_t from_len = strlen(s->from);
+    // An empty search matches at every index, including the end, so the loop never finishes.
+    if (from_len == 0) {
+      continue;
+    }
     const size_t to_len = strlen(s->to);
     std::size_t pos = 0;
     while ((pos = value.find(s->from, pos, from_len)) != std::string::npos) {

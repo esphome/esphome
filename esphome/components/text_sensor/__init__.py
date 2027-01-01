@@ -132,6 +132,17 @@ def validate_mapping(value):
     )(value)
 
 
+def validate_substitute_mapping(value):
+    """Reject an empty search. It matches at every index and the loop never ends."""
+    validated = validate_mapping(value)
+    if validated[CONF_FROM] == "":
+        raise cv.Invalid(
+            "Substitute 'from' cannot be empty. An empty search matches between every "
+            "character and the filter never finishes."
+        )
+    return validated
+
+
 def _substitution_table(config: list[ConfigType]) -> MockObj:
     """Shared PROGMEM Substitution table, ended by an empty pair so filters store no count."""
     pairs = [
@@ -148,7 +159,7 @@ def _substitution_table(config: list[ConfigType]) -> MockObj:
 
 
 @FILTER_REGISTRY.register(
-    "substitute", SubstituteFilter, cv.ensure_list(validate_mapping)
+    "substitute", SubstituteFilter, cv.ensure_list(validate_substitute_mapping)
 )
 @FILTER_REGISTRY.register("map", MapFilter, cv.ensure_list(validate_mapping))
 async def substitution_filter_to_code(
