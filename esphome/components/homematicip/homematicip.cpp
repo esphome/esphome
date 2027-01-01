@@ -708,12 +708,14 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
 }
 
 void HomematicIP::hold_message_(const Device &device, const Frame &frame, uint32_t now) {
-  const uint32_t counter = frame.counter();
-  // With the same counter, it was used already. What a custom device sent may start something, which must not happen
-  // twice. After a restart, the hub does not know the counter and asks for the state. It cannot ask a device that
-  // sleeps, but the last message of that one still shows its state.
-  if (device.is_custom_() || counter == device.counter_ || (device.counter_ == 0 && !device.sleeps_()))
+  if (device.is_custom_())
+    return;  // It may start something, which must not happen twice
+  // After a restart, the hub asks for the state instead. It cannot ask a device that sleeps.
+  if (device.counter_ == 0 && !device.sleeps_())
     return;
+  const uint32_t counter = frame.counter();
+  if (counter == device.counter_)
+    return;  // It was used already
   HeldMessage &held = this->held_message_(device);
   // The same one again is not newer, as someone else can send it any time
   if (held.frame.source() != frame.source() || held.frame.counter() != counter)
