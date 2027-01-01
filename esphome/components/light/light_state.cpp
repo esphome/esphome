@@ -179,7 +179,7 @@ void LightState::apply_effect_and_transformer_() {
     if (this->transition_publish_enabled_ && !finished) {
       const uint32_t now = App.get_loop_component_start_time();
       if (now - this->last_transition_state_publish_ >= this->transition_state_publish_interval_) {
-        this->publish_state();
+        this->publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_TRANSITION_STEP);
         this->last_transition_state_publish_ = now;
       }
     }
@@ -218,7 +218,14 @@ void LightState::apply_effect_and_transformer_() {
       if (this->transition_publish_enabled_) {
         // Report the end state from remote_values; a flash's stop() left publishing to us
         this->transition_publish_enabled_ = false;
-        this->publish_state();
+        LightPublishReason reason = LightPublishReason::LIGHT_PUBLISH_REASON_TRANSITION_END;
+#ifdef USE_LIGHT_PUBLISH_REASON
+        if (this->flash_end_pending_) {
+          this->flash_end_pending_ = false;
+          reason = LightPublishReason::LIGHT_PUBLISH_REASON_FLASH_END;
+        }
+#endif
+        this->publish_state_(reason);
       }
 #endif
       this->target_state_reached_callback_.call();
@@ -353,6 +360,21 @@ void LightState::follow_color_temperature_() {
 #endif  // USE_LIGHT_MOVE_COLOR_TEMPERATURE
 #endif
 
+#ifdef USE_LIGHT_PUBLISH_REASON
+void LightState::publish_state() { this->publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_CALL); }
+
+// Flattened so the listener loop runs inline here, not in the call_all copy the other lists share
+__attribute__((flatten)) void LightState::publish_state_(LightPublishReason reason) {
+  // A call from a listener publishes with its own reason; the listeners after it see this one again
+  const LightPublishReason previous = this->publish_reason_;
+  this->publish_reason_ = reason;
+  this->remote_values_callback_.call();
+#if defined(USE_LIGHT) && defined(USE_CONTROLLER_REGISTRY)
+  ControllerRegistry::notify_light_update(this);
+#endif
+  this->publish_reason_ = previous;
+}
+#else
 // Flattened so the listener loop runs inline here, not in the call_all copy the other lists share
 __attribute__((flatten)) void LightState::publish_state() {
   this->remote_values_callback_.call();
@@ -360,6 +382,7 @@ __attribute__((flatten)) void LightState::publish_state() {
   ControllerRegistry::notify_light_update(this);
 #endif
 }
+#endif
 
 LightOutput *LightState::get_output() const { return this->output_; }
 

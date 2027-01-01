@@ -127,6 +127,11 @@ def enable_caller_id() -> None:
     cg.add_define("USE_LIGHT_CALLER_ID")
 
 
+def enable_publish_reason() -> None:
+    """Compile in LightState::get_publish_reason() for a listener that mirrors the light."""
+    cg.add_define("USE_LIGHT_PUBLISH_REASON")
+
+
 @dataclass
 class EffectRef:
     """A pending effect name reference from a light action to validate."""
