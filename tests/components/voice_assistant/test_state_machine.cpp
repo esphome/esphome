@@ -943,5 +943,27 @@ TEST_F(VoiceAssistantStateMachine, RejectedStartRequestStopsTheMicrophone) {
   EXPECT_FALSE(this->mic_.is_running());
 }
 
+// Home Assistant takes a start request without USE_VAD at its word only when the device reports this feature
+TEST_F(VoiceAssistantStateMachine, ReportsThatUseVadFollowsSilenceDetection) {
+  EXPECT_NE(this->va_.get_feature_flags() & VoiceAssistantFeature::FEATURE_USE_VAD_FLAG, 0u);
+
+  this->va_.request_start(false, false);
+  this->run_loop();
+  ASSERT_EQ(this->pipelines(), 1);
+  EXPECT_EQ(this->connection_.requests.back().flags & api::enums::VOICE_ASSISTANT_REQUEST_USE_VAD, 0u);
+
+  this->va_.request_stop();
+  this->run_loop();
+  // Each turn of a continuous start asks for silence detection
+  this->start_pipeline(true);
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_NE(this->connection_.requests.back().flags & api::enums::VOICE_ASSISTANT_REQUEST_USE_VAD, 0u);
+  this->respond(false);
+  this->start_playback();
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 3);
+  EXPECT_NE(this->connection_.requests.back().flags & api::enums::VOICE_ASSISTANT_REQUEST_USE_VAD, 0u);
+}
+
 }  // namespace esphome::voice_assistant::testing
 #endif  // USE_HOST

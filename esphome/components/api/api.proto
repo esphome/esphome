@@ -2265,6 +2265,8 @@ message SubscribeVoiceAssistantRequest {
 
 enum VoiceAssistantRequestFlag {
   VOICE_ASSISTANT_REQUEST_NONE = 0;
+  // The client ends the command when the speaker stops. Leaving this out only counts when the device reports
+  // VoiceAssistantFeature USE_VAD_FLAG (1 << 9); for other devices the client always does so.
   VOICE_ASSISTANT_REQUEST_USE_VAD = 1;
   VOICE_ASSISTANT_REQUEST_USE_WAKE_WORD = 2;
 }

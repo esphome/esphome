@@ -42,6 +42,7 @@ enum VoiceAssistantFeature : uint32_t {
   FEATURE_START_CONVERSATION = 1 << 5,
   FEATURE_MULTI_CHANNEL_AUDIO = 1 << 6,
   FEATURE_WAKE_WORD_AUDIO = 1 << 7,
+  FEATURE_USE_VAD_FLAG = 1 << 9,  // A start request without USE_VAD asks for no silence detection
 };
 
 enum class State : uint8_t {
@@ -183,6 +184,7 @@ class VoiceAssistant final : public Component {
     uint32_t flags = 0;
     flags |= VoiceAssistantFeature::FEATURE_VOICE_ASSISTANT;
     flags |= VoiceAssistantFeature::FEATURE_API_AUDIO;
+    flags |= VoiceAssistantFeature::FEATURE_USE_VAD_FLAG;
     if (this->mic_source2_ != nullptr) {
       flags |= VoiceAssistantFeature::FEATURE_MULTI_CHANNEL_AUDIO;
     }
