@@ -7,6 +7,9 @@
 #include "esphome/core/helpers.h"
 #include <esp_idf_version.h>
 #include <driver/i2s_std.h>
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+#include <atomic>
+#endif
 #include <soc/soc_caps.h>
 
 namespace esphome::i2s_audio {
@@ -50,6 +53,8 @@ class I2SAudioIn : public I2SAudioBase {
   /// @brief Called by the parent on the main loop just before it enables the full duplex RX channel, which clears
   /// its receive queue. The channel is still disabled, so event callbacks can be registered on it.
   virtual void full_duplex_rx_enabling(i2s_chan_handle_t rx_handle, uint32_t dma_desc_num) = 0;
+  /// @brief Invalidates capture times while TX is paused and across the resulting gap in the RX clock.
+  virtual void full_duplex_rx_clock_changed(bool running) = 0;
 #endif
 };
 
@@ -66,10 +71,28 @@ class I2SAudioOut : public I2SAudioBase {
 class I2SAudioComponent final : public Component {
  public:
 #ifdef USE_I2S_AUDIO_FULL_DUPLEX
+  using TxSentCallback = bool (*)(i2s_chan_handle_t, i2s_event_data_t *, void *);
+  void set_tx_sent_callback(TxSentCallback callback, void *context) {
+    if (callback == nullptr) {
+      this->tx_sent_callback_.store(nullptr, std::memory_order_release);
+      this->tx_sent_callback_context_.store(nullptr, std::memory_order_release);
+      return;
+    }
+    this->tx_sent_callback_context_.store(context, std::memory_order_release);
+    this->tx_sent_callback_.store(callback, std::memory_order_release);
+  }
+  bool is_keep_tx_active() const { return this->keep_tx_active_; }
   void setup() override;
 
   void set_audio_in(I2SAudioIn *audio_in) { this->audio_in_ = audio_in; }
   void set_audio_out(I2SAudioOut *audio_out) { this->audio_out_ = audio_out; }
+  void set_keep_tx_active(bool keep_tx_active) { this->keep_tx_active_ = keep_tx_active; }
+  esp_err_t pause_continuous_tx();
+  esp_err_t resume_continuous_tx();
+  /// @brief Discards queued TX audio and restarts the bus with silence. Speaker task only.
+  esp_err_t discard_continuous_tx_audio();
+  /// @brief Clears a previous idle TX restore warning after the clocks are back. Main loop only.
+  void clear_idle_tx_warning_if_running();
 
   /// @brief True when a microphone and a speaker share this bus at the same time.
   bool is_full_duplex() const { return this->audio_in_ != nullptr && this->audio_out_ != nullptr; }
@@ -77,14 +100,14 @@ class I2SAudioComponent final : public Component {
   /// @brief Enables the full duplex RX channel. Main loop only.
   /// @return The enabled RX handle, or nullptr if the channel pair is unavailable
   i2s_chan_handle_t acquire_rx_channel();
-  /// @brief Releases the RX channel; it keeps running while the TX side needs its clocks. Main loop only.
+  /// @brief Releases RX; it remains enabled while the TX side uses the bus. Main loop only.
   void release_rx_channel();
 
-  /// @brief Starts the shared clocks and hands over the full duplex TX channel, still disabled, so the caller
-  /// can register callbacks and preload data before enabling it. Main loop only.
+  /// @brief Hands over full duplex TX; it is already running with keep_tx_active, otherwise the caller starts it.
+  /// Main loop only.
   /// @return The TX handle, or nullptr if the channel pair is unavailable or another speaker holds it
   i2s_chan_handle_t acquire_tx_channel();
-  /// @brief Disables the TX channel and stops the shared clocks if the RX side is idle. Only the speaker that
+  /// @brief Releases TX; it stays clocked with keep_tx_active, otherwise it is disabled. Only the speaker that
   /// acquired the channel may call this. Main loop only.
   void release_tx_channel();
   /// @brief True while another speaker holds the full duplex TX channel
@@ -123,8 +146,12 @@ class I2SAudioComponent final : public Component {
 #ifdef USE_I2S_AUDIO_FULL_DUPLEX
   /// @brief Marks one side active and brings the shared clocks up; undoes the mark if that fails.
   i2s_chan_handle_t acquire_(bool &in_use, i2s_chan_handle_t handle);
-  /// @brief Enables the RX channel while either side is active, since it drives the shared clocks.
+  /// @brief Enables RX while either side uses the bus (TX owns the clocks when keep_tx_active is set).
   bool update_rx_channel_();
+  /// @brief Run the TX clock with zeroed DMA buffers while no speaker owns the channel.
+  bool start_idle_tx_();
+  esp_err_t restore_idle_tx_();
+  static bool on_bus_tx_sent(i2s_chan_handle_t handle, i2s_event_data_t *event, void *context);
 
   I2SAudioIn *audio_in_{nullptr};
   I2SAudioOut *audio_out_{nullptr};
@@ -134,6 +161,11 @@ class I2SAudioComponent final : public Component {
   bool rx_in_use_{false};
   bool tx_in_use_{false};
   bool rx_enabled_{false};
+  bool keep_tx_active_{false};
+  bool idle_tx_restore_warning_{false};
+  std::atomic<bool> continuous_tx_running_{false};
+  std::atomic<TxSentCallback> tx_sent_callback_{nullptr};
+  std::atomic<void *> tx_sent_callback_context_{nullptr};
 #endif
   int mclk_pin_{I2S_GPIO_UNUSED};
   int bclk_pin_{I2S_GPIO_UNUSED};
