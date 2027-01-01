@@ -1,0 +1,23 @@
+zigbee:
+  model: zigbee_test
+  router: true
+  power_source: MAINS_SINGLE_PHASE
+  on_join:
+    then:
+      - logger.log: "Joined network"
+
+light:
+  - platform: binary
+    id: "my_onoff_light"
+    name: onoff_light
+    output: bin_out
+
+output:
+  - platform: template
+    id: bin_out
+    type: binary
+    write_action:
+      then:
+        logger.log:
+          format: "state: %s"
+          args: ['state ? "ON" : "OFF"']
