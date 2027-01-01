@@ -14,7 +14,7 @@ struct RegisterWrite {
   bool operator==(const RegisterWrite &other) const { return this->reg == other.reg && this->value == other.value; }
 };
 
-void PrintTo(const RegisterWrite &w, std::ostream *os) {
+void PrintTo(const RegisterWrite &w, std::ostream *os) {  // NOLINT(readability-identifier-naming): gtest hook
   *os << "{0x" << std::hex << int(w.reg) << ", 0x" << int(w.value) << "}";
 }
 
@@ -59,15 +59,67 @@ struct Device {
 static constexpr Device TLC59208F{8, 0x01, 0x08, 0x4B};
 static constexpr Device PCA9635{16, 0x00, 0x04, 0};
 
-std::unique_ptr<TLC59208FOutput> make_output(const Device &device, RecordingBus &bus) {
+std::unique_ptr<TLC59208FOutput> make_unset_output(const Device &device, RecordingBus &bus) {
   auto output = std::make_unique<TLC59208FOutput>(device.channels, device.mode1, device.mode2, device.reset_address);
   output->set_i2c_bus(&bus);
   output->set_i2c_address(RecordingBus::ADDRESS);
+  return output;
+}
+
+std::unique_ptr<TLC59208FOutput> make_output(const Device &device, RecordingBus &bus) {
+  auto output = make_unset_output(device, bus);
   output->setup();
   EXPECT_FALSE(output->is_failed());
   bus.writes.clear();
   return output;
 }
+
+struct SetupCase {
+  const char *name;
+  Device device;
+  uint8_t first_ledout_register;
+};
+
+class SetupTest : public ::testing::TestWithParam<SetupCase> {};
+
+// MODE1, MODE2, every PWM register cleared, then every channel handed to PWM through LEDOUT
+TEST_P(SetupTest, SetupClearsPwmBeforeEnablingOutputs) {
+  const auto &c = GetParam();
+  RecordingBus bus;
+  auto output = make_unset_output(c.device, bus);
+
+  output->setup();
+
+  std::vector<RegisterWrite> expected{{0x00, c.device.mode1}, {0x01, c.device.mode2}};
+  for (uint8_t channel = 0; channel < c.device.channels; channel++)
+    expected.push_back({static_cast<uint8_t>(0x02 + channel), 0});
+  for (uint8_t i = 0; i < c.device.channels / 4; i++)
+    expected.push_back({static_cast<uint8_t>(c.first_ledout_register + i), 0xAA});
+  EXPECT_EQ(bus.writes, expected);
+  EXPECT_FALSE(output->is_failed());
+}
+
+INSTANTIATE_TEST_SUITE_P(Devices, SetupTest,
+                         ::testing::Values(SetupCase{"Pca9635", PCA9635, 0x14},
+                                           SetupCase{"Tlc59208f", TLC59208F, 0x0C}),
+                         [](const ::testing::TestParamInfo<SetupCase> &info) { return info.param.name; });
+
+class SetupFailureTest : public ::testing::TestWithParam<uint8_t> {};
+
+// A failed transfer at any step of setup marks the component failed
+TEST_P(SetupFailureTest, FailedTransferMarksFailed) {
+  RecordingBus bus;
+  auto output = make_unset_output(PCA9635, bus);
+  bus.fail_register = GetParam();
+  bus.failures = 1;
+
+  output->setup();
+
+  EXPECT_TRUE(output->is_failed());
+}
+
+// MODE1, MODE2, the PWM block and the LEDOUT block
+INSTANTIATE_TEST_SUITE_P(Steps, SetupFailureTest, ::testing::Values(0x00, 0x01, 0x02, 0x14));
 
 struct FullOnCase {
   const char *name;
