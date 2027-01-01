@@ -95,7 +95,7 @@ bool XiaomiMiscale::parse_message_v1_(const std::vector<uint8_t> &message, Parse
   if (data[0] == 0x22 || data[0] == 0xa2) {
     result.weight = weight * 0.01f / 2.0f;  // unit 'kg'
   } else if (data[0] == 0x12 || data[0] == 0xb2) {
-    result.weight = weight * 0.01f * 0.6f;  // unit 'jin'
+    result.weight = weight * 0.01f / 2.0f;  // unit 'jin', 1 jin = 0.5 kg
   } else if (data[0] == 0x03 || data[0] == 0xb3) {
     result.weight = weight * 0.01f * 0.453592f;  // unit 'lbs'
   }
