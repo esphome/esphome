@@ -1204,6 +1204,7 @@ def _mbedtls_tls_compiled_out() -> bool:
     )
 
 
+# When to call the TLS helpers: https://developers.esphome.io/architecture/components/esp32_tls/
 def require_mbedtls_tls() -> None:
     """Keep the mbedTLS TLS stack without compiling the esp-tls wrapper."""
     _mbedtls_sdkconfig().tls_required = True
@@ -2384,6 +2385,7 @@ KEY_UART_ISR_IRAM_REQUIRED = "uart_isr_iram_required"
 KEY_LIBC_NEWLIB = "libc_newlib"
 
 
+# When to call the require_ helpers: https://developers.esphome.io/architecture/components/esp32/
 def require_vfs_select() -> None:
     """Mark that VFS select support is required by a component."""
     CORE.data[KEY_VFS_SELECT_REQUIRED] = True
