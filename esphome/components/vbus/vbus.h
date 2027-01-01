@@ -126,8 +126,8 @@ template<typename Entity, typename Format> class DeltaSolListener final : public
   const LogString *model_;
   const Field *fields_{nullptr};
 
-  // `field` is still in flash, so each platform reads it with progmem_load().
-  void publish_field_(const Field &field, const std::vector<uint8_t> &message);
+  // `stored` is still in flash, so each platform reads it with progmem_load().
+  void publish_field_(const Field &stored, const std::vector<uint8_t> &message);
   void handle_message(const std::vector<uint8_t> &message) override {
     if (!this->check_payload_size_(message.size(), this->payload_size_))
       return;

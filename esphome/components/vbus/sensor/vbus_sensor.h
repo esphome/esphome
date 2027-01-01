@@ -18,7 +18,7 @@ enum class SensorFormat : uint8_t {
 
 using DeltaSolSensor = DeltaSolListener<sensor::Sensor, SensorFormat>;
 template<> void DeltaSolSensor::dump_child_config();
-template<> void DeltaSolSensor::publish_field_(const Field &field, const std::vector<uint8_t> &message);
+template<> void DeltaSolSensor::publish_field_(const Field &stored, const std::vector<uint8_t> &message);
 
 using VBusCustomSubSensor = VBusCustomSubEntity<sensor::Sensor, float>;
 using VBusCustomSensor = VBusCustomListener<VBusCustomSubSensor>;
