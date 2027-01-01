@@ -246,11 +246,10 @@ size_t I2SAudioSpeakerBase::play(const uint8_t *data, size_t length, TickType_t 
   size_t bytes_written = 0;
   if (this->is_running()) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
-    uint32_t mark;
-    if (temp_ring_buffer != nullptr && this->write_gate_.begin_write(mark)) {
+    if (temp_ring_buffer != nullptr && this->write_gate_.begin_write()) {
       // The weak_ptr locks successfully only while the speaker task owns the ring buffer, so it is safe to write
       bytes_written = temp_ring_buffer->write_without_replacement((void *) data, length, ticks_to_wait);
-      this->write_gate_.end_write(bytes_written, mark);
+      this->write_gate_.end_write();
     } else {
       // The task has ended but the main loop has not marked the speaker stopped yet; wait so a caller
       // that retries at once does not starve the loop
@@ -320,8 +319,8 @@ void I2SAudioSpeakerBase::stop_(bool wait_on_empty) {
   if (wait_on_empty) {
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
   } else {
-    // Before the bit: a write after stop() returns is new audio that the S/PDIF task keeps
-    this->write_gate_.mark();
+    // Before the bit: writes are refused until the task has dropped what it held, then land as new audio
+    this->write_gate_.close();
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
   }
 }
