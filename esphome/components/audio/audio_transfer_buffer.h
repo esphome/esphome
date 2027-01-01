@@ -263,7 +263,8 @@ class RingBufferAudioSource : public AudioReadableBuffer {
 
   /// @brief Discards all buffered audio: releases any held ring buffer item, clears the source's in-flight
   /// state, and resets the underlying ring buffer. Must be invoked from the ring buffer's consumer thread.
-  void clear_buffered_data();
+  /// @return The number of bytes discarded
+  size_t clear_buffered_data();
 
   /// @brief Zero-pads held whole frames short of an alignment unit and exposes them, so a stream's tail is not
   /// stranded. A held partial frame is left to wait for its remaining bytes.

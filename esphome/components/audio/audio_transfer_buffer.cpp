@@ -256,7 +256,9 @@ void RingBufferAudioSource::consume(size_t bytes) {
   }
 }
 
-void RingBufferAudioSource::clear_buffered_data() {
+size_t RingBufferAudioSource::clear_buffered_data() {
+  const size_t discarded = this->current_available_ + this->queued_length_ + this->item_trailing_length_ +
+                           this->splice_length_ + this->ring_buffer_->available();
   // Release the held item before reset() so the source no longer references memory the reset will reclaim.
   if (this->acquired_item_ != nullptr) {
     this->ring_buffer_->receive_release(this->acquired_item_);
@@ -270,6 +272,7 @@ void RingBufferAudioSource::clear_buffered_data() {
   this->item_trailing_length_ = 0;
   this->splice_length_ = 0;
   this->ring_buffer_->reset();
+  return discarded;
 }
 
 size_t RingBufferAudioSource::expose_padded_partial(size_t frame_bytes) {
