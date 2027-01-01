@@ -11,7 +11,6 @@
 #include "esphome/components/zigbee/zigbee_esp32.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
-#include "ota_block_tracker.h"
 #ifdef USE_ZIGBEE_OTA_CONFIRM
 #include "esphome/components/safe_mode/safe_mode.h"
 #endif
@@ -61,8 +60,6 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
   void release_inflater_();
   void end_download_();
   void reset_upgrade_status_();
-  uint32_t get_file_offset_() const;
-  void set_file_offset_(uint32_t offset);
   void notify_(ota::OTAState state, float progress, uint8_t error);
   void check_stall_();
 #ifdef USE_ZIGBEE_OTA_CONFIRM
@@ -79,7 +76,6 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
 
   // Zigbee task only.
   ota::OTABackendPtr backend_{nullptr};
-  std::unique_ptr<OTABlockTracker> tracker_;
   uint32_t file_size_{0};
   uint32_t header_length_{0};
   uint32_t element_left_{0};

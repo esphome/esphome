@@ -237,8 +237,6 @@ ezb_zcl_status_t ZigbeeOTAComponent::on_start_(uint32_t file_size, uint32_t file
   this->failed_ = false;
   this->last_percent_ = 0;
   this->offset_ = 0;
-  this->tracker_ = std::make_unique<OTABlockTracker>();
-  this->tracker_->start(file_size, this->block_size_);
 
   this->backend_ = ota::make_ota_backend();
   // The image size is not known before the file is unpacked.
@@ -257,37 +255,16 @@ ezb_zcl_status_t ZigbeeOTAComponent::on_start_(uint32_t file_size, uint32_t file
 }
 
 ezb_zcl_status_t ZigbeeOTAComponent::on_receiving_(uint32_t block_offset, const uint8_t *data, uint32_t len) {
-  if (this->failed_ || !this->downloading_.load() || this->tracker_ == nullptr)
+  if (this->failed_ || !this->downloading_.load())
     return EZB_ZCL_STATUS_ABORT;
   const uint32_t expected = this->offset_.load();
-  const uint32_t stack_offset = this->get_file_offset_();
-  // Skips a late repeat or a block beyond the data, and says where the stack's
-  // FileOffset has to point so that no data is left out (ota_block_tracker.h).
-  const OTABlockTracker::Step step = this->tracker_->on_block(block_offset, len, stack_offset);
-  if (step.give_up) {
-    ESP_LOGE(TAG, "Block at %" PRIu32 ", expected %" PRIu32 ", giving up after %" PRIu32 " blocks out of place",
-             block_offset, expected, OTABlockTracker::MAX_MISSES);
+  if (block_offset != expected) {
+    ESP_LOGE(TAG, "Block at %" PRIu32 ", expected %" PRIu32, block_offset, expected);
     this->failed_ = true;
     return EZB_ZCL_STATUS_ABORT;
   }
-  if (step.set_offset) {
-    ESP_LOGD(TAG, "FileOffset %" PRIu32 " set to %" PRIu32, stack_offset, step.offset);
-    this->set_file_offset_(step.offset);
-  }
-  if (step.take == 0) {
-    // An answer to an older request is expected after a FileOffset change.
-    if (step.expected) {
-      ESP_LOGD(TAG, "Block at %" PRIu32 " (expected %" PRIu32 "), skipped", block_offset, expected);
-    } else {
-      ESP_LOGW(TAG, "Block at %" PRIu32 " (expected %" PRIu32 "), skipped", block_offset, expected);
-    }
-    return EZB_ZCL_STATUS_SUCCESS;
-  }
-  // Overlapping data already written: only the new part is kept.
-  data += step.skip;
-  len = step.take;
   uint32_t pos = expected;
-  this->offset_ = this->tracker_->written();
+  this->offset_ = expected + len;
 
   while (len > 0) {
     if (this->header_length_ == 0 || pos < this->header_length_) {
@@ -384,7 +361,6 @@ ezb_zcl_status_t ZigbeeOTAComponent::on_check_() {
     return EZB_ZCL_STATUS_INVALID_IMAGE;
   }
   this->backend_.reset();
-  this->tracker_.reset();
   this->ended_ = true;
   ESP_LOGI(TAG, "Image verified and selected for the next boot");
   return EZB_ZCL_STATUS_SUCCESS;
@@ -507,7 +483,6 @@ void ZigbeeOTAComponent::release_inflater_() {
 
 void ZigbeeOTAComponent::end_download_() {
   this->downloading_ = false;
-  this->tracker_.reset();
   this->release_inflater_();
   if (this->backend_ != nullptr) {
     this->backend_->abort();
@@ -519,21 +494,6 @@ void ZigbeeOTAComponent::reset_upgrade_status_() {
   uint8_t status = EZB_ZCL_OTA_UPGRADE_IMAGE_UPGRADE_STATUS_NORMAL;
   ezb_zcl_set_attr_value(this->endpoint_, EZB_ZCL_CLUSTER_ID_OTA_UPGRADE, EZB_ZCL_CLUSTER_CLIENT,
                          EZB_ZCL_ATTR_OTA_UPGRADE_IMAGE_UPGRADE_STATUS_ID, EZB_ZCL_STD_MANUF_CODE, &status, false);
-}
-
-uint32_t ZigbeeOTAComponent::get_file_offset_() const {
-  ezb_zcl_attr_desc_t attr =
-      ezb_zcl_get_attr_desc(this->endpoint_, EZB_ZCL_CLUSTER_ID_OTA_UPGRADE, EZB_ZCL_CLUSTER_CLIENT,
-                            EZB_ZCL_ATTR_OTA_UPGRADE_FILE_OFFSET_ID, EZB_ZCL_STD_MANUF_CODE);
-  uint32_t offset = 0;
-  if (attr == EZB_INVALID_ZCL_ATTR_DESC || ezb_zcl_attr_desc_get_value(attr, &offset) != EZB_ERR_NONE)
-    return UINT32_MAX;
-  return offset;
-}
-
-void ZigbeeOTAComponent::set_file_offset_(uint32_t offset) {
-  ezb_zcl_set_attr_value(this->endpoint_, EZB_ZCL_CLUSTER_ID_OTA_UPGRADE, EZB_ZCL_CLUSTER_CLIENT,
-                         EZB_ZCL_ATTR_OTA_UPGRADE_FILE_OFFSET_ID, EZB_ZCL_STD_MANUF_CODE, &offset, false);
 }
 
 }  // namespace esphome::zigbee
