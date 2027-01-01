@@ -1,0 +1,5 @@
+substitutions:
+  espdl_model: model_esp32.espdl
+
+packages:
+  espdl_runtime: !include common.yaml

@@ -1,0 +1,20 @@
+# Build test for the espdl_runtime component. The models are tiny esp-ppq exports of
+# a 8x8 RGB classifier with random weights; each test file picks the one for its chip.
+espdl_runtime:
+  - id: test_espdl
+    model: "../../components/espdl_runtime/${espdl_model}"
+    debug: true
+    on_result:
+      - logger.log:
+          format: "ESP-DL result %.0f (%.2f)"
+          args: [x, confidence]
+
+# The raw path: the bytes of the 8x8 RGB input tensor, then a reload
+esphome:
+  on_boot:
+    - lambda: |-
+        static uint8_t input[8 * 8 * 3] = {};
+        if (id(test_espdl).get_model_spec().input_width == 8)
+          id(test_espdl).run_inference(input, sizeof(input));
+        id(test_espdl).unload_model();
+        id(test_espdl).load_model();

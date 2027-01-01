@@ -85,6 +85,7 @@ ignore_types = (
     ".bin",
     ".wav",
     ".tflite",
+    ".espdl",
 )
 
 LINT_FILE_CHECKS = []
