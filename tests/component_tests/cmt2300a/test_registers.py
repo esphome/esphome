@@ -84,8 +84,8 @@ def test_values_fit_everywhere(
     band: registers.Band, bitrate: int, tolerance: float
 ) -> None:
     """No value overflows its register at these limits, even if the signal gets too wide."""
+    middle = registers.OSCILLATOR_SPLIT / band.divider
     for deviation in registers.deviation_range(bitrate):
-        middle = max(band.low, registers.OSCILLATOR_SPLIT / band.divider)
         for frequency in (band.low, middle - 1, middle, band.high - 1):
             values = _config(
                 frequency=frequency,

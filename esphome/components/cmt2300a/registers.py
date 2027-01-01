@@ -156,12 +156,16 @@ def largest_offset(frequency: float, tolerance_ppm: float) -> float:
     return 2 * frequency * tolerance_ppm / 1e6
 
 
+def _signal_half_width(bitrate: float, deviation: float) -> float:
+    return bitrate / 2 + deviation
+
+
 def filter_half_width(bitrate: float, deviation: float, offset: float) -> float:
     """Half the width that the channel filter needs, which can be more than MAX_HALF_WIDTH.
 
     It must pass the signal, and with a fifth of extra width also a signal that is off by the offset.
     """
-    half_width = bitrate / 2 + deviation
+    half_width = _signal_half_width(bitrate, deviation)
     return max(half_width, (half_width + offset) / 1.2)
 
 
@@ -225,7 +229,7 @@ def _data_rate_bank(
     channel_filter: int,
 ) -> bytes:
     """Registers 0x20 to 0x37: the demodulator, for a signal that is up to offset away from the frequency."""
-    half_width = bitrate / 2 + deviation
+    half_width = _signal_half_width(bitrate, deviation)
 
     # The slowest demodulator clock that still covers the signal at the largest offset, or else the fastest
     slowest_clock = max(
