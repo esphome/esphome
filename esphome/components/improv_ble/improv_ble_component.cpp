@@ -202,6 +202,8 @@ void ImprovBLEComponent::loop() {
           this->set_state_(this->get_initial_state_(), false);
           this->set_error_(improv::ERROR_NONE);
           this->should_start_ = false;  // Clear flag after starting
+          // With a stored network, a scan started here would stall the reconnect; wifi scans once in its retry cycle
+          wifi::global_wifi_component->request_provisioning_scan();
           ESP_LOGD(TAG, "Service started!");
         }
       } else {
