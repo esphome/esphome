@@ -21,9 +21,7 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
 
   void begin_transaction() override {
     this->release_line_();
-    // Setup or another device can leave the clock at the other level, and the device would count that edge
-    this->clk_pin_->digital_write(this->clock_polarity_);
-    SPIDelegate::begin_transaction();
+    SPIDelegateBitBash::begin_transaction();
   }
 
   void end_transaction() override {
@@ -148,6 +146,12 @@ void SPIComponent::dump_config() {
 void SPIDelegateDummy::begin_transaction() { ESP_LOGE(TAG, "SPI device not set up, or its bus failed"); }
 
 #ifdef USE_SPI_SOFTWARE
+void SPIDelegateBitBash::begin_transaction() {
+  // Setup or another device can leave the clock at the other level, and the device would count that edge
+  this->clk_pin_->digital_write(this->clock_polarity_);
+  SPIDelegate::begin_transaction();
+}
+
 uint8_t SPIDelegateBitBash::transfer(uint8_t data) { return this->transfer_(data, 8); }
 
 void SPIDelegateBitBash::write(uint16_t data, size_t num_bits) { this->transfer_(data, num_bits); }

@@ -317,6 +317,8 @@ class SPIDelegateBitBash : public SPIDelegate {
     this->clock_phase_ = Utility::get_phase(this->mode_);
   }
 
+  void begin_transaction() override;
+
   uint8_t transfer(uint8_t data) override;
 
   void write(uint16_t data, size_t num_bits) override;
