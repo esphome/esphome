@@ -40,6 +40,8 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   void request_group(MideaGroup group) { this->polled_groups_ |= 1U << static_cast<uint8_t>(group); }
   void set_energy_format(MideaEnergyFormat format) { this->energy_format_ = format; }
 
+  void dump_config() const;
+
   /* State */
   const ApplianceState &get_appliance_state() const { return this->state_; }
   /// True in the state callback of the reply that reported the values, so each reading is published once
@@ -52,6 +54,7 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   bool queue_next_data_query_();
   void queue_group_query_(MideaGroup group);
   void on_query_failed_(uint8_t idx);
+  void stop_group_(uint8_t idx);
 
   dudanov::midea::ResponseStatus read_group_(MideaGroup group, const dudanov::midea::FrameData &data);
 
@@ -61,6 +64,7 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   uint8_t fresh_groups_{0};
   bool fresh_status_{false};
   uint8_t polled_groups_{0};
+  uint8_t stopped_queries_{0};       // queries not sent any more, for dump_config()
   bool short_status_logged_{false};  // a status reply too short for the status fields was logged
   // Rounds in which a query got no reply, per group; QUERY_ANSWERED once it got one
   uint8_t failed_rounds_[static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT)]{};
