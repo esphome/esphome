@@ -401,6 +401,18 @@ void AirConditioner::dump_config() {
   LOG_NUMBER("  ", "Fan Speed", this->fan_speed_number_);
   LOG_NUMBER("  ", "Target Humidity", this->target_humidity_number_);
 #endif
+#ifdef USE_SELECT
+  LOG_SELECT("  ", "Aux Heat Mode", this->aux_heat_mode_select_);
+  LOG_SELECT("  ", "Vertical Swing Angle", this->vertical_swing_angle_select_);
+  LOG_SELECT("  ", "Horizontal Swing Angle", this->horizontal_swing_angle_select_);
+  LOG_SELECT("  ", "Cascade", this->cascade_select_);
+  LOG_SELECT("  ", "Fresh Air", this->fresh_air_select_);
+  LOG_SELECT("  ", "Rate Select", this->rate_select_select_);
+  LOG_SELECT("  ", "Breeze Mode", this->breeze_mode_select_);
+  LOG_SELECT("  ", "Breeze Away Direction", this->breeze_away_direction_select_);
+  if (this->rate_select_select_ != nullptr)
+    ESP_LOGCONFIG(TAG, "    Levels: %u", this->rate_select_levels_);
+#endif
 }
 
 /* ACTIONS */
