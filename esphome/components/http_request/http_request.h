@@ -344,16 +344,16 @@ inline HttpReadResult http_read_fully(HttpContainer *container, uint8_t *buffer,
   return {HttpReadStatus::OK, 0};
 }
 
-/// What HttpRequestComponent asks of the action that owns a request
+/// What HttpRequestComponent asks of the owner of a request, an action or another component
 enum class RequestEvent : uint8_t {
   REQUEST_EVENT_START,    ///< Build the request and call begin()
-  REQUEST_EVENT_FINISH,   ///< Fire the triggers and continue the action chain
+  REQUEST_EVENT_FINISH,   ///< The response is in, or failed is set; may come before submit() returns
   REQUEST_EVENT_DESTROY,  ///< Free the request
-  REQUEST_EVENT_ABANDON,  ///< Dropped at shutdown: stop the action, so that it can run again
+  REQUEST_EVENT_ABANDON,  ///< Dropped at shutdown, no FINISH follows
 };
 
-/// A request from an HttpRequestSendAction, run from HttpRequestComponent::loop().
-/// The action derives from it to add the trigger arguments.
+/// A request run from HttpRequestComponent::loop(). HttpRequestSendAction derives from it to add the trigger
+/// arguments.
 struct PendingRequest {
   using Handler = void (*)(PendingRequest *request, RequestEvent event);
   PendingRequest(Handler handler, void *owner) : handler(handler), owner(owner) {}
@@ -363,7 +363,7 @@ struct PendingRequest {
 
   PendingRequest *next{nullptr};
   Handler handler;
-  // The action, so that a stop of it can find its requests
+  // So that cancel() can find its requests
   void *owner;
   // nullptr until the request has started
   std::shared_ptr<HttpContainer> container;
@@ -389,10 +389,10 @@ class HttpRequestComponent : public Component {
   void on_safe_shutdown() override;
   void on_shutdown() override;
 
-  /// For HttpRequestSendAction: queue a request and take ownership of it. Requests start in order, up to
+  /// Queue a request and take ownership of it. Requests start in order, up to
   /// max_concurrent_requests at a time; one that can start at once is started here.
   void submit(PendingRequest *request);
-  /// For HttpRequestSendAction: drop the requests of a stopped action without firing their triggers.
+  /// Drop the requests of an owner; they get no event but DESTROY.
   void cancel(void *owner);
 
   void set_useragent(const char *useragent) { this->useragent_ = useragent; }
@@ -408,6 +408,10 @@ class HttpRequestComponent : public Component {
   void set_follow_redirects(bool follow_redirects) { this->follow_redirects_ = follow_redirects; }
   void set_redirect_limit(uint16_t limit) { this->redirect_limit_ = limit; }
   void set_max_concurrent_requests(uint8_t max_concurrent) { this->max_concurrent_ = max_concurrent; }
+
+  /// Show the error status for a second. Unlike status_momentary_error(), it can be called from any task: a request
+  /// may run on a worker task, while the status flags belong to the main loop. On the main loop it is set at once.
+  void signal_error();
 
   std::shared_ptr<HttpContainer> get(const char *url) { return this->start(url, "GET", "", std::vector<Header>{}); }
   std::shared_ptr<HttpContainer> get(const char *url, const std::vector<Header> &request_headers) {

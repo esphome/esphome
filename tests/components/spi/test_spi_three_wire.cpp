@@ -82,17 +82,18 @@ class LinePin : public GPIOPin {
   void pin_mode(gpio::Flags flags) override {
     if (this->is_clock_)
       return;
-    EXPECT_TRUE(flags == gpio::FLAG_INPUT || flags == this->get_flags());
+    EXPECT_TRUE(flags == (gpio::FLAG_INPUT | gpio::FLAG_PULLUP) || flags == this->get_flags());
     this->line_.host_drives = (flags & gpio::FLAG_OUTPUT) != 0;
     this->line_.check();
   }
-  gpio::Flags get_flags() const override { return gpio::FLAG_OUTPUT | gpio::FLAG_OPEN_DRAIN; }
+  gpio::Flags get_flags() const override { return gpio::FLAG_OUTPUT | gpio::FLAG_OPEN_DRAIN | gpio::FLAG_PULLUP; }
   bool digital_read() override { return this->line_.read(); }
   void digital_write(bool value) override {
     if (this->is_clock_) {
       this->line_.set_clock(value);
     } else {
       this->line_.level = value;
+      this->line_.conflict |= !this->line_.host_drives;  // Drives the line on some chips, also as an input
     }
   }
 
@@ -164,6 +165,7 @@ TEST_P(SPIThreeWire, ReadsAfterAHeaderOfNineBits) {
   this->line_.answer = {0xA5};
   this->device_.enable();
   this->device_.write(0x155, 9);
+  this->device_.write(0, 0);  // It already answers
   this->device_.read_array(&received, 1);
   this->device_.disable();
   EXPECT_EQ(this->line_.received, 0x155);
@@ -184,6 +186,7 @@ TEST_P(SPIThreeWire, RefusesToSendAndReceiveAtOnce) {
   this->device_.enable();
   this->device_.transfer_array(data, sizeof(data));
   EXPECT_EQ(this->line_.bits, 0);
+  EXPECT_EQ(data[0], 0);
   this->device_.disable();
 }
 
@@ -196,7 +199,6 @@ TEST_P(SPIThreeWire, LeavesANormalDeviceAlone) {
   normal.set_bit_order(this->line_.bit_order);
   normal.spi_setup();
   uint8_t data[]{0x12, 0x34};
-  this->clk_.digital_write(this->line_.idle_clock());  // Only a three-wire device does this itself
   normal.enable();
   normal.transfer_array(data, sizeof(data));
   EXPECT_TRUE(this->line_.host_drives);

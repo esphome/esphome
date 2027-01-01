@@ -2,6 +2,8 @@
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
 
+#include <cstring>
+
 namespace esphome::spi {
 
 ESPHOME_LOG_TAG(TAG, "spi");
@@ -11,7 +13,7 @@ SPIDelegate *const SPIDelegate::NULL_DELEGATE = &null_delegate;
 
 bool SPIDelegate::is_ready() { return true; }
 
-#if defined(USE_SPI_SOFTWARE) && defined(USE_SPI_THREE_WIRE)
+#ifdef USE_SPI_THREE_WIRE
 /// For a device that answers on the MOSI line. The line is only driven to write and between transactions, as the
 /// device can answer at any other time.
 class SPIDelegateThreeWire final : public SPIDelegateBitBash {
@@ -21,9 +23,7 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
 
   void begin_transaction() override {
     this->release_line_();
-    // Setup or another device can leave the clock at the other level, and the device would count that edge
-    this->clk_pin_->digital_write(this->clock_polarity_);
-    SPIDelegate::begin_transaction();
+    SPIDelegateBitBash::begin_transaction();
   }
 
   void end_transaction() override {
@@ -33,6 +33,7 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
 
   void transfer(const uint8_t *txbuf, uint8_t *rxbuf, size_t length) override {
     ESP_LOGE(TAG, "A three-wire device cannot send and receive at once");
+    memset(rxbuf, 0, length);  // The buffer can be the one that was to be sent, which would look like an answer
   }
 
   void write_array(const uint8_t *ptr, size_t length) override {
@@ -41,8 +42,10 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
   }
 
   void write(uint16_t data, size_t num_bits) override {
+    if (num_bits == 0)
+      return;  // The device may be answering
     this->drive_line_();
-    if (this->clock_phase_ == CLOCK_PHASE_TRAILING || num_bits == 0) {
+    if (this->clock_phase_ == CLOCK_PHASE_TRAILING) {
       this->transfer_(data, num_bits);
       this->release_line_();
       return;
@@ -59,8 +62,17 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
   }
 
  protected:
-  void drive_line_() { this->sdo_pin_->pin_mode(this->sdo_pin_->get_flags()); }
-  void release_line_() { this->sdo_pin_->pin_mode(gpio::FLAG_INPUT); }
+  // Both pins are the same. A read also writes zeros, which would drive an input with a pull-up on an RP2, so they go
+  // nowhere while the line is released.
+  void drive_line_() {
+    this->sdo_pin_ = this->sdi_pin_;
+    this->sdo_pin_->pin_mode(this->sdo_pin_->get_flags());
+  }
+  void release_line_() {
+    this->sdo_pin_ = NullPin::NULL_PIN;
+    this->sdi_pin_->pin_mode(gpio::FLAG_INPUT |
+                             (this->sdi_pin_->get_flags() & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN)));
+  }
 };
 #endif
 
@@ -75,14 +87,8 @@ SPIDelegate *SPIComponent::register_device(SPIClient *device, SPIMode mode, SPIB
   }
 #ifdef USE_SPI_THREE_WIRE
   if (device->three_wire_) {
-#ifdef USE_SPI_SOFTWARE
-    if (!this->using_hw_) {
-      return new SPIDelegateThreeWire(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
-                                      this->sdo_pin_);
-    }
-#endif
-    ESP_LOGE(TAG, "A three-wire device needs a software bus");
-    return SPIDelegate::NULL_DELEGATE;
+    return new SPIDelegateThreeWire(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
+                                    this->sdo_pin_);
   }
 #endif
 #ifdef USE_SPI_SOFTWARE
@@ -148,6 +154,12 @@ void SPIComponent::dump_config() {
 void SPIDelegateDummy::begin_transaction() { ESP_LOGE(TAG, "SPI device not set up, or its bus failed"); }
 
 #ifdef USE_SPI_SOFTWARE
+void SPIDelegateBitBash::begin_transaction() {
+  // Setup or another device can leave the clock at the other level, and the device would count that edge
+  this->clk_pin_->digital_write(this->clock_polarity_);
+  SPIDelegate::begin_transaction();
+}
+
 uint8_t SPIDelegateBitBash::transfer(uint8_t data) { return this->transfer_(data, 8); }
 
 void SPIDelegateBitBash::write(uint16_t data, size_t num_bits) { this->transfer_(data, num_bits); }
