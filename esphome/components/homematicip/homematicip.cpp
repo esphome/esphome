@@ -581,6 +581,7 @@ void HomematicIP::unpair(uint32_t number) {
     this->pairing_reply_ = {};
   }
   (*device)->unpairing_ = true;
+  (*device)->unpaired_ = false;
   (*device)->request_(Task::TASK_STATUS);  // So that it does so now
 }
 #endif
@@ -602,7 +603,7 @@ void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &requ
   const auto accept =
       make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_, counter, random);
 #ifdef USE_HOMEMATICIP_UNPAIR
-  pairing.device->unpairing_ = false;
+  pairing.device->unpairing_ = pairing.device->unpaired_ = false;
 #endif
   this->pairing_reply_ = Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept);
   this->pairing_reply_at_ = now + PAIRING_DELAY_MS;
@@ -643,6 +644,9 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   if (device.is_unpairing_() && device.verified_ && is_ready_to_unpair(frame)) {
     // The confirmation was sent as the reply. If the device missed it, this starts again.
     ESP_LOGI(TAG, "Device %" PRIu32 ": unpaired", this->number_(device));
+#ifdef USE_HOMEMATICIP_UNPAIR
+    device.unpaired_ = true;
+#endif
     if (this->exchange_.device == &device)
       this->exchange_.device = nullptr;
     device.requested_ = 0;
@@ -1071,7 +1075,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
   // One at a time, so that a command does not have to wait for all that are gone
   for (Device *device : this->devices_) {
-    if (device->contact_publisher_ != nullptr && !device->is_unpairing_() && device->status_check_.allow(now)) {
+    if (device->contact_publisher_ != nullptr && !device->is_unpaired_() && device->status_check_.allow(now)) {
       device->request_(Task::TASK_STATUS);
       break;
     }

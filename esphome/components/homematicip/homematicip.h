@@ -268,6 +268,13 @@ class Device final {
     return false;
 #endif
   }
+  bool is_unpaired_() const {
+#ifdef USE_HOMEMATICIP_UNPAIR
+    return this->unpaired_;
+#else
+    return false;
+#endif
+  }
   /// If a level was not sent yet, it becomes the command.
   void take_level_();
   /// The device has the command, or refused it, so the next level can follow.
@@ -347,6 +354,7 @@ class Device final {
 #endif
 #ifdef USE_HOMEMATICIP_UNPAIR
   bool unpairing_{false};  // Until it is paired again, as it may miss the end
+  bool unpaired_{false};   // It seems to have forgotten the key
 #endif
   bool is_interrupted_{false};  // The answer to the last message may still come
   uint8_t failures_{0};         // In sends, so that the frames of an interrupted exchange count as well

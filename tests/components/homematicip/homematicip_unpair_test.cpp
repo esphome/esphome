@@ -84,10 +84,17 @@ TEST_F(UnpairTest, WaitsForAMessageOfTheDevice) {
   EXPECT_FALSE(this->lamp_.paired);
 }
 
+TEST_F(UnpairTest, NoticesThatTheDeviceLostItsPowerMeanwhile) {
+  this->pair_and_verify_();
+  this->unpair_until_it_is_ready_();
+  this->radio_.loss = 1;
+  this->run_(5 * 60 * 60 * 1000);
+  EXPECT_FALSE(connected);
+}
+
 TEST_F(UnpairTest, NothingIsSentToADeviceThatIsGone) {
   this->pair_and_verify_();
   this->device_->add_status_channel(7);  // The hub asks for this one after the other
-  this->device_->set_contact_publisher([](bool /*connected*/, float /*rssi*/) {});
   this->unpair_until_it_is_ready_();
   this->run_until_([this] { return !this->lamp_.paired; });
   this->run_(100);
