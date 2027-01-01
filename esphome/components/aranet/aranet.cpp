@@ -26,18 +26,7 @@ enum class AranetDeviceType : uint8_t {
 
 void Aranet::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Aranet");
-  LOG_SENSOR("  ", "Carbon Dioxide", this->co2_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Measurement Interval", this->measurement_interval_sensor_);
-  LOG_SENSOR("  ", "Measurement Age", this->measurement_age_sensor_);
-  LOG_SENSOR("  ", "Signal Strength", this->signal_strength_sensor_);
-  LOG_SENSOR("  ", "Radon Concentration", this->radon_sensor_);
-  LOG_SENSOR("  ", "Radiation Dose Rate", this->radiation_rate_sensor_);
-  LOG_SENSOR("  ", "Radiation Total Dose", this->radiation_total_sensor_);
-  LOG_SENSOR("  ", "Radiation Dose Duration", this->radiation_duration_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 bool Aranet::parse_device(const ble_device_base::ESPBTDevice &device) {

@@ -15,6 +15,11 @@ void WiFiComponent::setup() { ESP_LOGI(TAG, "Stub wifi ready"); }
 void WiFiComponent::dump_config() { ESP_LOGCONFIG(TAG, "Stub wifi"); }
 
 void WiFiComponent::loop() {
+  if (this->list_scan_active_) {
+    this->list_scan_active_ = false;
+    this->list_ready_ = true;
+    this->start_scanning();
+  }
   if (this->retrying_)
     this->start_connecting(this->retry_ap_);
 }

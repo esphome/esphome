@@ -1,0 +1,13 @@
+packages:
+  modbus_tcp_uart: !include common.yaml
+
+tcp_uart:
+  - id: debug_inbound
+    role: server
+    port: 1503
+
+modbus_tcp_uart:
+  - id: debug_uart
+    tcp_uart_id: debug_inbound
+    role: server
+    debug:
