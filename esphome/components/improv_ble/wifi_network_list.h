@@ -103,7 +103,7 @@ class WiFiListRequest {
     this->reply_pending_ = true;
     if (this->scanning_)
       return WiFiListAction::WIFI_LIST_ACTION_WAIT;
-    return scan_action_(wifi_scanning);
+    return this->scan_action_(can_scan, wifi_scanning);
   }
 
   /// Whether to scan ahead of the request a client is about to send: START_SCAN, WATCH_SCAN, or WAIT for nothing
@@ -111,7 +111,7 @@ class WiFiListRequest {
   WiFiListAction on_prescan(uint32_t now, bool has_results, bool can_scan, bool wifi_scanning) const {
     if (!can_scan || this->scanning_ || this->is_recent_(now, has_results, SCAN_MAX_AGE_MS))
       return WiFiListAction::WIFI_LIST_ACTION_WAIT;
-    return scan_action_(wifi_scanning);
+    return this->scan_action_(can_scan, wifi_scanning);
   }
 
   void on_scan_started() { this->scanning_ = true; }
@@ -122,6 +122,7 @@ class WiFiListRequest {
   bool on_results(uint32_t now, bool complete) {
     this->results_time_ = now;
     this->results_valid_ = complete;
+    this->scan_lost_ = false;
     if (!complete && this->reply_pending_)
       return false;
     return this->end_scan_();
@@ -131,6 +132,7 @@ class WiFiListRequest {
   /// the results of an earlier scan.
   bool on_timeout() {
     this->results_valid_ = false;
+    this->scan_lost_ = true;
     return this->end_scan_();
   }
 
@@ -144,8 +146,12 @@ class WiFiListRequest {
     return this->results_valid_ && has_results && now - this->results_time_ < max_age;
   }
 
-  static WiFiListAction scan_action_(bool wifi_scanning) {
-    return wifi_scanning ? WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN : WiFiListAction::WIFI_LIST_ACTION_START_SCAN;
+  // Without a stored network wifi counts a scan the driver never ends as running for a while, so a scan that timed
+  // out is replaced by a new one instead of being watched again
+  WiFiListAction scan_action_(bool can_scan, bool wifi_scanning) const {
+    if (wifi_scanning && !(can_scan && this->scan_lost_))
+      return WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN;
+    return WiFiListAction::WIFI_LIST_ACTION_START_SCAN;
   }
 
   bool end_scan_() {
@@ -159,6 +165,7 @@ class WiFiListRequest {
   bool results_valid_{false};
   bool scanning_{false};
   bool reply_pending_{false};
+  bool scan_lost_{false};  // the last scan timed out, and no results came since
 };
 
 }  // namespace esphome::improv_ble

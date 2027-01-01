@@ -216,6 +216,20 @@ TEST(ImprovBLEWiFiListRequest, ScanAnotherComponentRunsIsWatched) {
   EXPECT_EQ(request.on_request(1000, false, true, true), WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN);
 }
 
+// Without a stored network wifi still reports a scan the driver never ended as running after the watch timed out
+TEST(ImprovBLEWiFiListRequest, TimedOutScanIsNotWatchedAgain) {
+  WiFiListRequest request;
+  EXPECT_EQ(request.on_request(1000, false, true, true), WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN);
+  request.on_scan_started();
+  EXPECT_TRUE(request.on_timeout());
+  EXPECT_EQ(request.on_prescan(16000, false, true, true), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
+  EXPECT_EQ(request.on_request(16000, false, true, true), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
+  request.on_scan_started();
+  EXPECT_TRUE(request.on_results(20000, true));
+  // Results show scans end again, so a later scan is watched
+  EXPECT_EQ(request.on_prescan(40000, true, true, true), WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN);
+}
+
 namespace {
 
 bool complete_results(WiFiListRequest &request) { return request.on_results(5000, true); }
@@ -253,6 +267,8 @@ TEST(ImprovBLEWiFiListRequest, RequestWaitsForTheScanWiFiRuns) {
       EXPECT_EQ(step.event(request), step.replies);
       EXPECT_EQ(request.is_scanning(), step.still_watching);
     }
+    // wifi's next scan is still watched, as none can be started
+    EXPECT_EQ(request.on_request(30000, false, false, true), WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN);
   }
 }
 
