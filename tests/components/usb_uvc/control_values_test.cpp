@@ -21,15 +21,19 @@ TEST(UsbUvcControls, FindsTheUnitsOfEachCamera) {
   std::vector<uint8_t> data{9, 0x02, 0, 0, 4, 1, 0, 0x80, 50};
   append_camera(data, 1, 2);
   append_camera(data, 5, 6);
-  const auto first = find_control_units(data.data(), data.size(), 0);
-  EXPECT_EQ(first.camera_terminal, 1);
-  EXPECT_EQ(first.processing_unit, 2);
-  const auto second = find_control_units(data.data(), data.size(), 1);
-  EXPECT_EQ(second.camera_terminal, 5);
-  EXPECT_EQ(second.processing_unit, 6);
-  const auto third = find_control_units(data.data(), data.size(), 2);
-  EXPECT_EQ(third.camera_terminal, 0);
-  EXPECT_EQ(third.processing_unit, 0);
+  struct Expected {
+    uint8_t index;
+    uint8_t camera_terminal;
+    uint8_t processing_unit;
+  };
+  // The third camera is not in the descriptor
+  static constexpr Expected EXPECTED[] = {{0, 1, 2}, {1, 5, 6}, {2, 0, 0}};
+  for (const auto &e : EXPECTED) {
+    SCOPED_TRACE(e.index);
+    const auto units = find_control_units(data.data(), data.size(), e.index);
+    EXPECT_EQ(units.camera_terminal, e.camera_terminal);
+    EXPECT_EQ(units.processing_unit, e.processing_unit);
+  }
 }
 
 TEST(UsbUvcControls, StopsAtABrokenDescriptor) {
@@ -44,10 +48,10 @@ TEST(UsbUvcControls, StopsAtABrokenDescriptor) {
 
 TEST(UsbUvcControls, DecodesValues) {
   const uint8_t data[] = {0xF0, 0xFF, 0x01, 0x00};
-  EXPECT_EQ(decode_control(data, 2, true), -16);
-  EXPECT_EQ(decode_control(data, 2, false), 0xFFF0);
-  EXPECT_EQ(decode_control(data, 1, false), 0xF0);
-  EXPECT_EQ(decode_control(data, 4, false), 0x1FFF0);
+  EXPECT_EQ(decode_control(data, true), -16);
+  EXPECT_EQ(decode_control(data, false), 0x1FFF0);
+  const uint8_t one_byte[] = {0xF0, 0, 0, 0};
+  EXPECT_EQ(decode_control(one_byte, false), 0xF0);
 }
 
 struct RawCase {
