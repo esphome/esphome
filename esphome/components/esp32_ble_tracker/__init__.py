@@ -6,7 +6,7 @@ import logging
 
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import ble_device_base, esp32_ble, ota
+from esphome.components import ble_device_base, esp32_ble, ota, wifi
 from esphome.components.ble_device_base import (
     CONF_CONNECTION_SCAN_WINDOW,
     automation as ble_automation,
@@ -19,6 +19,7 @@ from esphome.components.esp32 import (
     request_software_coexistence,
 )
 from esphome.components.esp32_ble import IDF_MAX_CONNECTIONS, BTLoggers
+from esphome.components.esp32_hosted import DOMAIN as ESP32_HOSTED_DOMAIN
 from esphome.components.wifi import DOMAIN as WIFI_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import (
@@ -72,6 +73,7 @@ _get_required_features = core_data_accessor(
 # registered listener or client.
 CLIENT_COUNT_DEFINE = "ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT"
 SHORT_SCAN_WINDOW_DEFINE = "USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW"
+CONF_WIFI_CONGESTION_PAUSE = "wifi_congestion_pause"
 _request_listener_slot = cg.slot_counter("ESPHOME_ESP32_BLE_TRACKER_LISTENER_COUNT")
 _request_client_slot = cg.slot_counter(CLIENT_COUNT_DEFINE)
 
@@ -266,6 +268,8 @@ CONFIG_SCHEMA = cv.All(
                 {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(BLEEndOfScanTrigger)}
             ),
             cv.OnlyWith(CONF_SOFTWARE_COEXISTENCE, "wifi", default=True): bool,
+            # While Wi-Fi sends stall, the scan pauses now and then to give Wi-Fi the radio back.
+            cv.OnlyWith(CONF_WIFI_CONGESTION_PAUSE, "wifi", default=True): cv.boolean,
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_max_connections_deprecated,
@@ -341,6 +345,14 @@ async def to_code(config: ConfigType) -> None:
         CORE.add_job(_emit_connection_scan_window)
     cg.add(var.set_scan_active(params[CONF_ACTIVE]))
     cg.add(var.set_scan_continuous(params[CONF_CONTINUOUS]))
+    # A shared package may set it without Wi-Fi; a hosted Wi-Fi coprocessor has no send-done callback.
+    if (
+        config.get(CONF_WIFI_CONGESTION_PAUSE)
+        and WIFI_DOMAIN in CORE.config
+        and ESP32_HOSTED_DOMAIN not in CORE.config
+    ):
+        cg.add_define("USE_ESP32_BLE_TRACKER_SCAN_PAUSE")
+        wifi.request_tx_backlog()
 
     await ble_automation.advertise_triggers_to_code(config, var)
     for conf in config.get(CONF_ON_SCAN_END, []):

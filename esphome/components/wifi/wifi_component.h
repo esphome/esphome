@@ -551,6 +551,10 @@ class WiFiComponent final : public Component {
   /// arbitration. nullptr until wifi_lazy_init_() has run.
   esp_netif_t *get_esp_netif_sta();
 #endif
+#ifdef USE_WIFI_TX_BACKLOG
+  /// Station frames waiting in the Wi-Fi driver; 0 while not connected. Main loop only.
+  static uint32_t get_tx_backlog();
+#endif
 
   void set_power_save_mode(WiFiPowerSaveMode power_save);
   void set_min_auth_mode(WifiMinAuthMode min_auth_mode) { min_auth_mode_ = min_auth_mode; }

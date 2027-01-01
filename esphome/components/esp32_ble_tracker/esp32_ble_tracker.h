@@ -169,6 +169,11 @@ class ESPBTClient : public ESPBTDeviceListener {
   uint8_t *tracker_state_version_{nullptr};
 };
 
+// A window change or a scan pause stops the scan without ending its scan period.
+#if defined(USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW) || defined(USE_ESP32_BLE_TRACKER_SCAN_PAUSE)
+#define USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+#endif
+
 class ESP32BLETracker final : public Component,
 #ifdef USE_OTA_STATE_LISTENER
                               public ota::OTAGlobalStateListener,
@@ -226,9 +231,11 @@ class ESP32BLETracker final : public Component,
   void start_scan();
   // For the start_scan action: in any other state the state machine returns to IDLE on its own
   // and loop() restarts scanning when scan_continuous_ is set, so only an idle scanner starts here.
+  // A held-back stop is ended first, so it reports its on_scan_end and IDLE.
   void start_scan_if_idle() {
+    this->end_same_period_restart_();
     if (this->scanner_state_ == ScannerState::IDLE)
-      this->start_scan();
+      this->start_scan_();
   }
   void stop_scan();
 
@@ -241,19 +248,35 @@ class ESP32BLETracker final : public Component,
   void on_ota_global_state(ota::OTAState state, float progress, uint8_t error, ota::OTAComponent *comp) override;
 #endif
 
-  ScannerState get_scanner_state() const { return this->scanner_state_; }
+  /// The state the scanner state callback reports: RUNNING through a same-period restart (a pause, a window change).
+  ScannerState get_scanner_state() const {
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+    if (this->same_period_restart_)
+      return ScannerState::RUNNING;
+#endif
+    return this->scanner_state_;
+  }
 
  protected:
   /// Returns true when a stop was issued to the controller.
   bool stop_scan_();
-  /// Fire on_scan_end on every listener unless a window-change restart suppressed it.
-  void notify_scan_end_();
-#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  /// Give up a window-change restart, reporting the scan end it held back.
-  void end_window_change_restart_();
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+  /// Stop the scan without ending the scan period: no on_scan_end and no scanner state reports until it runs again.
+  bool stop_scan_same_period_();
+  /// Give up a same-period restart: its period ends now.
+  void end_same_period_restart_();
 #else
-  void end_window_change_restart_() {}
+  void end_same_period_restart_() {}
 #endif
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+  /// Follow the Wi-Fi send backlog; while congested, pause after each scan part. A busy client starts the part over.
+  void loop_scan_pause_();
+  bool scan_paused_() const { return this->paused_; }
+#else
+  bool scan_paused_() const { return false; }
+#endif
+  /// Fire on_scan_end on every listener unless a same-period restart suppressed it.
+  void notify_scan_end_();
   /// Start a single scan by setting up the parameters and doing some esp-idf calls.
   void start_scan_();
   /// Called when a `ESP_GAP_BLE_SCAN_RESULT_EVT` event is received.
@@ -345,6 +368,18 @@ class ESP32BLETracker final : public Component,
                                                                                     : this->scan_window_;
   }
 #endif
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+  /// Scan time of the period's earlier parts; a same-period restart scans only for the rest of the period.
+  uint32_t period_scanned_ms_{0};
+#endif
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+  /// Loop time the current scan part or pause ends.
+  uint32_t pause_phase_end_{0};
+  /// First loop time of the current high send backlog; valid while backlog_high_.
+  uint32_t backlog_high_at_{0};
+  /// Loop time congestion ends without a new high backlog; valid while congested_.
+  uint32_t congested_until_{0};
+#endif
   esp_bt_status_t scan_start_failed_{ESP_BT_STATUS_SUCCESS};
   esp_bt_status_t scan_set_param_failed_{ESP_BT_STATUS_SUCCESS};
 
@@ -374,11 +409,21 @@ class ESP32BLETracker final : public Component,
 #endif
   bool ble_was_disabled_ : 1 {true};
   bool parse_advertisements_ : 1 {false};
+#ifdef USE_ESP32_BLE_TRACKER_SAME_PERIOD_RESTART
+  /// The scan is stopped or restarting inside a scan period that goes on.
+  bool same_period_restart_ : 1 {false};
+#endif
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  /// Suppress the window-change restart's on_scan_end sweep.
-  bool skip_next_scan_end_ : 1 {false};
   /// Last seen wifi AP state, polled by loop(); stays false without an AP.
   bool ap_active_ : 1 {false};
+#endif
+#ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
+  /// The scan is stopped until pause_phase_end_.
+  bool paused_ : 1 {false};
+  /// Wi-Fi is congested: the scan pauses after each scan part.
+  bool congested_ : 1 {false};
+  /// The send backlog was at least CONGESTED_TX_BACKLOG on the last loop.
+  bool backlog_high_ : 1 {false};
 #endif
   // Scan timeout state machine
   enum class ScanTimeoutState : uint8_t {

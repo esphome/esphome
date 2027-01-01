@@ -10,6 +10,11 @@
 #include <esp_system.h>
 #include <esp_wifi.h>
 #include <esp_wifi_types.h>
+#ifdef USE_WIFI_TX_BACKLOG
+#include <esp_private/wifi.h>  // esp_wifi_set_tx_done_cb()
+
+#include <atomic>
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
 #include <freertos/task.h>
@@ -37,7 +42,7 @@
 #include "lwip/apps/sntp.h"
 #include "lwip/dns.h"
 #include "lwip/err.h"
-#if USE_NETWORK_IPV6 || defined(USE_WIFI_LEASE_CACHE)
+#if USE_NETWORK_IPV6 || defined(USE_WIFI_LEASE_CACHE) || defined(USE_WIFI_TX_BACKLOG)
 #include <esp_netif_net_stack.h>  // esp_netif_get_netif_impl()
 #include "lwip/netif.h"
 #endif
@@ -75,6 +80,75 @@ static bool s_sta_connecting = false;         // NOLINT(cppcoreguidelines-avoid-
 static bool s_wifi_started = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 // Scans whose end is not reported yet; a new scan replaces a running one, which then reports a failure
 static uint8_t s_scans_pending = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+#ifdef USE_WIFI_TX_BACKLOG
+// Station frames handed to the driver and frames it finished (sent or given up). Their difference less the baseline
+// is the frames waiting in the driver.
+static std::atomic<uint32_t> s_tx_accepted{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static std::atomic<uint32_t> s_tx_done{0};      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Main loop only. Set at each connect: frames lost in a disconnect never finish.
+static uint32_t s_tx_baseline{0};               // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static bool s_tx_backlog_installed = false;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static netif_linkoutput_fn s_sta_linkoutput{};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// A working link refuses frames once its transmit buffers (64 at most) are full; more waiting means something else
+// took the TX-done callback.
+static constexpr uint32_t TX_LOST_CB_FRAMES = 128;
+
+// TCP/IP thread, every frame the station sends. Counted before the call: the frame can finish before it returns.
+static err_t counting_linkoutput(struct netif *netif, struct pbuf *p) {
+  s_tx_accepted.fetch_add(1, std::memory_order_relaxed);
+  const err_t err = s_sta_linkoutput(netif, p);
+  if (err != ERR_OK)
+    s_tx_accepted.fetch_sub(1, std::memory_order_relaxed);
+  return err;
+}
+
+// Wi-Fi task, once per finished frame.
+static void count_tx_done(uint8_t ifidx, uint8_t * /*data*/, uint16_t * /*data_len*/, bool /*ok*/) {
+  if (ifidx == WIFI_IF_STA)
+    s_tx_done.fetch_add(1, std::memory_order_release);
+}
+
+// Runs on the TCP/IP thread. Installing only when it is not ours already keeps the function from wrapping itself.
+static esp_err_t swap_linkoutput(void *ctx) {
+  auto *netif = static_cast<struct netif *>(ctx);
+  if (netif->linkoutput != counting_linkoutput) {
+    s_sta_linkoutput = netif->linkoutput;
+    netif->linkoutput = counting_linkoutput;
+  }
+  return ESP_OK;
+}
+
+// Each Wi-Fi start adds the netif again, which sets linkoutput back, so this runs on every connect
+static void install_tx_backlog_count() {
+  auto *netif = static_cast<struct netif *>(esp_netif_get_netif_impl(s_sta_netif));
+  s_tx_backlog_installed = esp_wifi_set_tx_done_cb(count_tx_done) == ESP_OK && netif != nullptr &&
+                           esp_netif_tcpip_exec(swap_linkoutput, netif) == ESP_OK;
+  if (!s_tx_backlog_installed) {
+    ESP_LOGW(TAG, "Send backlog counter not installed");
+    return;
+  }
+  const uint32_t done = s_tx_done.load(std::memory_order_acquire);  // done first, as in get_tx_backlog()
+  s_tx_baseline = s_tx_accepted.load(std::memory_order_relaxed) - done;
+}
+
+uint32_t WiFiComponent::get_tx_backlog() {
+  if (!s_sta_connected || !s_tx_backlog_installed)
+    return 0;
+  // done first (acquire): a frame accepted and finished between the two reads then shows as +1, never as -1.
+  const uint32_t done = s_tx_done.load(std::memory_order_acquire);
+  const uint32_t in_driver = s_tx_accepted.load(std::memory_order_relaxed) - done;
+  // Frames that bypass lwIP (EAPOL rekeys) and join frames finishing after the baseline only count as done
+  if (static_cast<int32_t>(in_driver - s_tx_baseline) < 0)
+    s_tx_baseline = in_driver;
+  const uint32_t backlog = in_driver - s_tx_baseline;
+  if (backlog > TX_LOST_CB_FRAMES) {
+    ESP_LOGW(TAG, "Send backlog counter stopped; off until the next connect");
+    s_tx_backlog_installed = false;
+    return 0;
+  }
+  return backlog;
+}
+#endif
 
 static ExpectedDisconnect s_expected_disconnect;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -1134,6 +1208,9 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
              (const char *) it.ssid, bssid_buf, it.channel, get_auth_mode_str(it.authmode));
 #endif
     s_sta_connected = true;
+#ifdef USE_WIFI_TX_BACKLOG
+    install_tx_backlog_count();
+#endif
 #if USE_NETWORK_IPV6
     // Start SLAAC on association, not after a DHCPv4 lease that may never arrive.
     // Not esp_netif_create_ip6_linklocal(): it returns ESP_FAIL while the netif is down, and this queued event

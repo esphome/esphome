@@ -1355,6 +1355,11 @@ def request_ip_state_listener() -> None:
     _request_ip_state_slot()
 
 
+def request_tx_backlog() -> None:
+    """Count the station frames waiting in the Wi-Fi driver, read with WiFiComponent::get_tx_backlog()."""
+    cg.add_define("USE_WIFI_TX_BACKLOG")
+
+
 def request_scan_results_listener() -> None:
     """Reserve a scan results callback slot; call once per callback from to_code.
 
