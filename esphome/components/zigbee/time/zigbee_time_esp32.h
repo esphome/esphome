@@ -8,19 +8,17 @@
 
 namespace esphome::zigbee {
 
-class ZigbeeComponent;
-
 class ZigbeeTime final : public time::RealTimeClock {
  public:
   ZigbeeTime(ZigbeeComponent *parent, uint8_t ep) : parent_(parent), endpoint_(ep) {}
   void setup() override;
   void update() override;
   void dump_config() override;
+  void zb_setup();
   void set_epoch_time(uint32_t utc);
   float get_setup_priority() const override { return setup_priority::BEFORE_CONNECTION; }
 
  protected:
-  void register_zb_time_();
   static void set_utc_time(uint32_t utc);
   static uint32_t get_utc_time();
   static void status_cb(ezb_err_t status);
