@@ -49,20 +49,13 @@ void expect_freed(const char *buffer) {
 #endif
 }
 
-void expect_live(const char *buffer, const char *content) {
-#ifdef HAS_ASAN
-  EXPECT_FALSE(__asan_address_is_poisoned(buffer));
-#endif
-  EXPECT_STREQ(buffer, content);
-}
-
 }  // namespace
 
-// Friend of HttpRequestUpdate, so a check can be begun and ended without an HTTP fetch.
+// Friend of HttpRequestUpdate, so a check can be applied without an HTTP fetch.
 class HttpRequestUpdateTest : public ::testing::Test {
  protected:
 #ifdef USE_API
-  // begin_check_ asks the API server whether a client still needs the summary; this one has no clients
+  // A check asks the API server for clients; this one has none
   void SetUp() override { this->server_ = std::make_unique<api::APIServer>(); }
   void TearDown() override {
     this->server_.reset();
@@ -70,22 +63,20 @@ class HttpRequestUpdateTest : public ::testing::Test {
   }
   std::unique_ptr<api::APIServer> server_;
 #endif
-  static void begin_check(HttpRequestUpdate &update, TaskResult &result) { update.begin_check_(&result); }
-  static void end_check(HttpRequestUpdate &update, TaskResult &result) { update.end_check_(&result); }
   // The device's own manifest download, whatever decides whether a check needs one
-  static void fetch(HttpRequestUpdate &update) { update.fetch_(); }
+  static void fetch(HttpRequestUpdate &update) {
+    update.request_manifest_(HttpRequestUpdate::ManifestRequest::MANIFEST_REQUEST_CHECK);
+  }
+  static void clear_request(HttpRequestUpdate &update) {
+    update.manifest_request_ = HttpRequestUpdate::ManifestRequest::MANIFEST_REQUEST_NONE;
+  }
   // Applies a finished check offering latest_version with the given release notes
   static void apply_check(HttpRequestUpdate &update, const char *latest_version, const std::string &summary) {
-    auto *result = new TaskResult();
-    result->info.current_version = "1.0.0";
-    result->info.latest_version = latest_version;
-    result->info.summary = summary;
+    ManifestResult result;
+    result.info.current_version = "1.0.0";
+    result.info.latest_version = latest_version;
+    result.info.summary = summary;
     update.apply_check_(result);
-  }
-  // Runs what the scheduler has due, such as the deferred end of a download
-  static void run_scheduler() {
-    for (int i = 0; i < 3; i++)
-      App.scheduler.call(millis());
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   static bool client_check_pending(HttpRequestUpdate &update) {
@@ -211,73 +202,6 @@ TEST(HttpRequestUpdateSourceUrl, ConfigLiteralAfterRuntimeUrlDropsTheCopy) {
   expect_freed(copy);
 }
 
-// A check with no client connected keeps the release notes
-TEST_F(HttpRequestUpdateTest, SummaryKeptOnlyWhenSomethingReadsIt) {
-  HttpRequestUpdate update;
-  update.set_source_url_static(LITERAL);
-  TaskResult result;
-  begin_check(update, result);
-#ifndef USE_UPDATE_CLIENT_CHECK  // with client checks the device's own download always keeps them
-#if defined(USE_API) || defined(USE_UPDATE_SUMMARY)
-  EXPECT_TRUE(result.keep_summary);  // an API client may read them, or MQTT or an automation does
-#else
-  EXPECT_FALSE(result.keep_summary);  // without api, MQTT or an automation nothing reads them
-#endif
-#endif
-  end_check(update, result);
-}
-
-// The URL a check started with stays readable until the check ends, however often it is replaced in
-// the meantime; the replacements it never saw are freed at once and the original exactly once.
-TEST_F(HttpRequestUpdateTest, UrlReplacedDuringACheckOutlivesIt) {
-  HttpRequestUpdate update;
-  update.set_source_url("http://example.invalid/first-manifest.json");
-  const char *first = update.get_source_url();
-  TaskResult result;
-  begin_check(update, result);
-  EXPECT_EQ(result.source_url, first);
-
-  update.set_source_url("http://example.invalid/second-manifest.json");
-  const char *second = update.get_source_url();
-  expect_live(first, "http://example.invalid/first-manifest.json");
-
-  update.set_source_url("http://example.invalid/third-manifest.json");
-  const char *third = update.get_source_url();
-  expect_live(first, "http://example.invalid/first-manifest.json");
-  expect_freed(second);
-
-  end_check(update, result);
-  expect_freed(first);
-  expect_live(third, "http://example.invalid/third-manifest.json");
-  // The entity owns the URL set during the check: switching away frees it.
-  update.set_source_url_static(LITERAL);
-  expect_freed(third);
-}
-
-TEST_F(HttpRequestUpdateTest, UrlUnchangedDuringACheckReturnsToTheEntity) {
-  HttpRequestUpdate update;
-  update.set_source_url("http://example.invalid/kept-manifest.json");
-  const char *kept = update.get_source_url();
-  TaskResult result;
-  begin_check(update, result);
-  end_check(update, result);
-  expect_live(kept, "http://example.invalid/kept-manifest.json");
-  // Ownership came back, so the next change frees it instead of leaking it.
-  update.set_source_url_static(LITERAL);
-  expect_freed(kept);
-}
-
-TEST_F(HttpRequestUpdateTest, ConfigLiteralDuringACheckIsNeverFreed) {
-  HttpRequestUpdate update;
-  update.set_source_url_static(LITERAL);
-  TaskResult result;
-  begin_check(update, result);
-  update.set_source_url("http://example.invalid/runtime-manifest.json");
-  end_check(update, result);
-  EXPECT_STREQ(LITERAL, "http://example.invalid/manifest.json");
-  EXPECT_STREQ(update.get_source_url(), "http://example.invalid/runtime-manifest.json");
-}
-
 // A patch fetched with the full image's credentials must come from the same scheme, host and port
 TEST(HttpRequestOtaSameOrigin, ComparesSchemeHostAndPort) {
   EXPECT_TRUE(same_origin("https://example.com/p.bin", "https://example.com/dir/fw.bin"));
@@ -301,11 +225,37 @@ TEST_F(HttpRequestUpdateTest, EmptyNotesFreeTheEarlierBuffer) {
   expect_freed(kept);
 }
 
+// A request that fails on the loop, as one to a server that cannot be reached does on ESP-IDF
+class FailedContainer : public BodyContainer {
+ public:
+  HttpRequestProgress poll() override { return HttpRequestProgress::HTTP_REQUEST_PROGRESS_FAILED; }
+};
+
+// A request that waits for its server
+class PendingContainer : public BodyContainer {
+ public:
+  HttpRequestProgress poll() override { return HttpRequestProgress::HTTP_REQUEST_PROGRESS_PENDING; }
+};
+
 // The device's own manifest downloads: counts them, and serves body, or fails without one
 class ManifestServer : public HttpRequestComponent {
  public:
+  std::shared_ptr<HttpContainer> begin(const char *url, const char *method, std::string &&request_body,
+                                       const std::vector<Header> &request_headers,
+                                       const std::vector<std::string> &lower_case_collect_headers,
+                                       uint32_t timeout_ms) override {
+    auto container = this->perform(url, method, request_body, request_headers, lower_case_collect_headers, timeout_ms);
+    if (container == nullptr && !this->fail_at_once)
+      container = std::make_shared<FailedContainer>();
+    this->last_container = container;
+    return container;
+  }
   int fetches{0};
+  bool fail_at_once{false};  // without a body: begin() returns nothing, as with an invalid URL
+  std::shared_ptr<HttpContainer> last_container;
+  int status_code{200};
   std::string body;
+  std::string last_url;
 
  protected:
   std::shared_ptr<HttpContainer> perform(const char *url, const char *method, const std::string &request_body,
@@ -313,10 +263,11 @@ class ManifestServer : public HttpRequestComponent {
                                          const std::vector<std::string> &lower_case_collect_headers,
                                          uint32_t timeout_ms) override {
     this->fetches++;
+    this->last_url = url;
     if (this->body.empty())
       return nullptr;
     auto container = std::make_shared<BodyContainer>();
-    container->status_code = 200;
+    container->status_code = this->status_code;
     container->body = this->body;
     container->content_length = this->body.size();
     return container;
@@ -343,14 +294,21 @@ class HttpRequestUpdateManifestTest : public HttpRequestUpdateTest {
     this->update_.set_update_interval(6 * 60 * 60 * 1000);
   }
   void TearDown() override {
-    run_scheduler();
+    this->run_scheduler_();
     HttpRequestUpdateTest::TearDown();
+  }
+  // Runs the downloads and what the scheduler has due
+  void run_scheduler_() {
+    for (int i = 0; i < 3; i++) {
+      this->http_.loop();
+      App.scheduler.call(millis());
+    }
   }
   // Downloads the manifest and applies it
   void download_(const std::string &body) {
     this->http_.body = body;
     fetch(this->update_);
-    run_scheduler();
+    this->run_scheduler_();
   }
 
   ManifestServer http_;
@@ -380,12 +338,129 @@ TEST_F(HttpRequestUpdateManifestTest, MissingBuildsRejected) {
   EXPECT_TRUE(this->update_.status_has_error());
 }
 
+// A server's error page is not read as a manifest
+TEST_F(HttpRequestUpdateManifestTest, ErrorStatusRejected) {
+  this->http_.status_code = 404;
+  this->download_(manifest(host_build("fw.bin", "ff")));
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_TRUE(this->update_.status_has_error());
+  EXPECT_EQ(this->http_.last_container->get_bytes_read(), 0u);
+}
+
+// A request that cannot start fails within the call, and the next check runs again
+TEST_F(HttpRequestUpdateManifestTest, RequestThatCannotStartFailsAtOnce) {
+  this->http_.fail_at_once = true;
+  fetch(this->update_);
+  EXPECT_TRUE(this->update_.status_has_error());
+  this->download_(manifest(host_build("fw.bin", "ff")));
+  EXPECT_EQ(this->http_.fetches, 2);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+}
+
+// A full queue refuses the download; the next check runs once there is room
+TEST_F(HttpRequestUpdateManifestTest, FullQueueFailsTheCheck) {
+  int other_owner{0};
+  auto ignore = [](PendingRequest *request, RequestEvent event) {
+    if (event == RequestEvent::REQUEST_EVENT_START)
+      request->container = std::make_shared<PendingContainer>();
+    if (event == RequestEvent::REQUEST_EVENT_DESTROY)
+      delete request;  // NOLINT(cppcoreguidelines-owning-memory)
+  };
+  while (!this->update_.status_has_error()) {
+    fetch(this->update_);
+    if (this->update_.status_has_error())
+      break;
+    this->http_.cancel(&this->update_);
+    clear_request(this->update_);
+    this->http_.submit(new PendingRequest(ignore, &other_owner));  // NOLINT(cppcoreguidelines-owning-memory)
+  }
+  EXPECT_EQ(this->http_.fetches, 1);  // the first, while nothing else was there
+  this->http_.cancel(&other_owner);
+  this->download_(manifest(host_build("fw.bin", "ff")));
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+}
+
+// A safe shutdown drops the check; on_shutdown may ask for another
+TEST_F(HttpRequestUpdateManifestTest, ShutdownDropsTheCheck) {
+  this->http_.body = manifest(host_build("fw.bin", "ff"));
+  fetch(this->update_);
+  this->http_.on_safe_shutdown();
+  this->run_scheduler_();
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_UNKNOWN);
+  EXPECT_FALSE(this->update_.status_has_error());
+  fetch(this->update_);
+  EXPECT_EQ(this->http_.fetches, 2);
+}
+
+// The largest manifest is read whole; one byte more is an error, not a manifest cut short
+TEST_F(HttpRequestUpdateManifestTest, ManifestSizeLimit) {
+  std::string body = manifest(host_build("fw.bin", "ff"));
+  body.append(32768 - body.size(), ' ');
+  this->download_(body);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+  EXPECT_FALSE(this->update_.status_has_error());
+  this->download_(body + ' ');
+  EXPECT_TRUE(this->update_.status_has_error());
+}
+
+// The API and MQTT clients and automations read the release notes; without any of them nothing does
+TEST_F(HttpRequestUpdateManifestTest, NotesKeptOnlyWhenSomethingReadsThem) {
+  this->download_(manifest(std::string(R"({"chipFamily":")") + ESPHOME_VARIANT +
+                           R"(","ota":{"path":"fw.bin","md5":"ff","summary":"notes"}})"));
+#if defined(USE_API) || defined(USE_UPDATE_SUMMARY)
+  EXPECT_EQ(this->update_.update_info.summary, "notes");
+#else
+  EXPECT_TRUE(this->update_.update_info.summary.empty());
+#endif
+}
+
+// A URL set while the old manifest downloads stops that download and starts one of the new manifest
+TEST_F(HttpRequestUpdateManifestTest, UrlReplacedDuringADownloadStartsAgain) {
+  this->http_.body = manifest(host_build("old.bin", "aa"), "2098.1.0");
+  fetch(this->update_);
+  this->http_.body = manifest(host_build("new.bin", "ff"));
+  this->update_.set_source_url("http://example.invalid/beta/manifest.json");
+  this->run_scheduler_();
+  EXPECT_EQ(this->http_.fetches, 2);
+  EXPECT_EQ(this->http_.last_url, "http://example.invalid/beta/manifest.json");
+  EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
+  EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/beta/new.bin");
+}
+
+// An install that waits for the old manifest installs from the new one
+TEST_F(HttpRequestUpdateManifestTest, UrlReplacedDuringAnInstallInstallsTheNewManifest) {
+  this->update_.set_ota_parent(&ota_parent);
+  ota_parent.set_parent(&this->http_);
+  auto &ota = ota_parent_states();
+  this->http_.body = manifest(host_build("old.bin", "aa"));
+  this->update_.perform(true);
+  this->http_.body = manifest(host_build("new.bin", "ff"));
+  this->update_.set_source_url("http://example.invalid/beta/manifest.json");
+  this->http_.loop();
+  this->http_.body.clear();  // the firmware download fails
+  this->run_scheduler_();
+  EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/beta/new.bin");
+  EXPECT_EQ(this->http_.last_url, "http://example.invalid/beta/new.bin");
+  EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
+  ota_parent.set_parent(nullptr);
+}
+
+// A second check while the first downloads starts no second download
+TEST_F(HttpRequestUpdateManifestTest, CheckDuringADownloadIsNotRepeated) {
+  this->http_.body = manifest(host_build("fw.bin", "ff"));
+  fetch(this->update_);
+  this->update_.check();
+  this->run_scheduler_();
+  EXPECT_EQ(this->http_.fetches, 1);
+  EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
+}
+
 // A check that ends during an install started elsewhere leaves the entity installing, but still reports its error
 TEST_F(HttpRequestUpdateManifestTest, FailedCheckDuringAnotherInstallSetsTheError) {
   this->update_.set_ota_parent(&ota_parent);
   fetch(this->update_);  // no body: the fetch fails
   this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
   EXPECT_TRUE(this->update_.status_has_error());
 }
@@ -492,7 +567,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestSentInsteadOfDownload) {
 #endif
   // A check while one waits for the client neither asks again nor downloads
   this->update_.update();
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->received_(0).first, 0);
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_TRUE(cancel_client_check(this->update_));  // the fallback waits
@@ -629,7 +704,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, RequestDuringAPollDownloadsAfterTheChec
 TEST_F(HttpRequestUpdateClientCheckTest, RequestNoCheckerTookDoesNotMarkALaterPoll) {
   this->update_.check();
   EXPECT_EQ(this->http_.fetches, 1);
-  run_scheduler();  // no body: the state stays unknown
+  this->run_scheduler_();  // no body: the state stays unknown
   this->connect_();
   this->update_.update();
   api::testing::APITestPeer::remove(*this->server_, 0);
@@ -666,7 +741,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, PlainClientConnectStartsTheCheck) {
   EXPECT_EQ(this->http_.fetches, 0);
   initial_check(this->update_, 1);
   EXPECT_EQ(this->http_.fetches, 1);
-  run_scheduler();  // no body: the state stays unknown
+  this->run_scheduler_();  // no body: the state stays unknown
   this->update_.begin_client_check(0);
   EXPECT_EQ(this->http_.fetches, 2);
 }
@@ -738,7 +813,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerApplied) {
 #else
   EXPECT_TRUE(info.summary.empty());  // nothing on the device reads them
 #endif
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->http_.fetches, 0);
 }
 
@@ -758,7 +833,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, EmptyAnswerDownloads) {
   this->answer_("");
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_UNKNOWN);
   EXPECT_EQ(this->http_.fetches, 0);
-  run_scheduler();  // runs the scheduled fallback itself
+  this->run_scheduler_();  // runs the scheduled fallback itself
   EXPECT_EQ(this->http_.fetches, 1);
   EXPECT_FALSE(client_check_pending(this->update_));
 }
@@ -770,7 +845,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, EmptyAnswerThenInstallDoesNotDownload) 
   this->update_.update();
   this->answer_("");
   this->update_.on_ota_global_state(ota::OTA_IN_PROGRESS, 10.0f, 0, &ota_parent);
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_FALSE(client_check_pending(this->update_));
 }
@@ -798,7 +873,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, TimeoutDownloads) {
   EXPECT_TRUE(cancel_client_check(this->update_));
   client_check_timed_out(this->update_);
   EXPECT_EQ(this->http_.fetches, 1);
-  run_scheduler();
+  this->run_scheduler_();
   this->answer_("2099.1.0");
   EXPECT_TRUE(this->update_.update_info.latest_version.empty());
 }
@@ -808,7 +883,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, DisconnectAloneDoesNotDownload) {
   this->connect_();
   this->update_.update();
   api::testing::APITestPeer::remove(*this->server_, 0);
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_TRUE(client_check_pending(this->update_));
 }
@@ -822,7 +897,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, UnaskedAnswerIgnored) {
   this->answer_("2099.1.0");
   this->answer_("2099.2.0");
   EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->http_.fetches, 0);
 }
 
@@ -842,7 +917,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InternalEntityDownloads) {
   this->update_.set_internal(true);
   this->update_.update();
   EXPECT_EQ(this->http_.fetches, 1);
-  run_scheduler();
+  this->run_scheduler_();
   this->update_.begin_client_check(1);
   EXPECT_FALSE(client_check_pending(this->update_));
 }
@@ -895,7 +970,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesOnlyEmptyAnswerDoesNotDownload) {
   EXPECT_TRUE(client_check_pending(this->update_));
   this->answer_("");
   EXPECT_FALSE(client_check_pending(this->update_));
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->http_.fetches, 0);
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_AVAILABLE);
   EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
@@ -920,7 +995,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, NotesBroughtBackForAClientThatDoesNotCh
   // With the notes kept, another such client asks nothing
   this->update_.begin_client_check(0);
   EXPECT_FALSE(client_check_pending(this->update_));
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->http_.fetches, 0);
 }
 
@@ -992,6 +1067,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, PollerWaitsForTheInitialCheck) {
   EXPECT_EQ(this->http_.fetches, 0);
   this->update_.check();
   EXPECT_EQ(this->http_.fetches, 1);
+  this->run_scheduler_();
   this->update_.update();  // the explicit check ended the wait
   EXPECT_EQ(this->http_.fetches, 2);
 }
@@ -1016,7 +1092,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, DownloadAfterAFailedCheckKeepsTheNotes)
   this->http_.body = manifest(std::string(R"({"chipFamily":")") + ESPHOME_VARIANT +
                               R"(","ota":{"path":"fw.bin","md5":"ff","summary":"notes"}})");
   this->answer_("");
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->http_.fetches, 1);
   EXPECT_EQ(this->update_.update_info.summary, "notes");
 }
@@ -1075,7 +1151,9 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallFetchesTheManifestFirst) {
   EXPECT_EQ(this->http_.fetches, 1);
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_INSTALLING);
   this->http_.body.clear();  // the firmware download fails, which ends the flash
-  run_scheduler();
+  this->http_.loop();
+  EXPECT_EQ(this->http_.fetches, 1);  // the flash waits until the request queue is done
+  this->run_scheduler_();
   EXPECT_EQ(this->update_.update_info.firmware_url, "http://example.invalid/firmware/fw.bin");
   EXPECT_EQ(this->http_.fetches, 2);
   EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
@@ -1090,7 +1168,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallFetchFailureAborts) {
   this->answer_("2099.1.0");
   auto &ota = ota_parent_states();
   this->update_.perform(false);
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
   EXPECT_EQ(ota.errors.back(), ota::OTA_RESPONSE_ERROR_UNKNOWN);  // a failure code for on_error
   EXPECT_EQ(this->http_.fetches, 1);
@@ -1110,7 +1188,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallWithNothingNewerShowsTheRealStat
   this->http_.body = manifest(host_build("fw.bin", "ff"), ESPHOME_VERSION);
 #endif
   this->update_.perform(false);
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));  // every listener resumes
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
   EXPECT_EQ(this->http_.fetches, 1);
@@ -1128,7 +1206,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, FailedForcedInstallKeepsTheStateItStart
 #endif
   ASSERT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
   this->update_.perform(true);
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->update_.state, update::UPDATE_STATE_NO_UPDATE);
   EXPECT_TRUE(this->update_.status_has_error());
 }
@@ -1157,7 +1235,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, FailedFlashShowsTheFetchedManifestsStat
     this->http_.body = manifest(host_build("fw.bin", "ff"), c.fetched);
     this->update_.perform(true);
     this->http_.body.clear();  // the firmware download fails
-    run_scheduler();
+    this->run_scheduler_();
     this->update_.on_ota_global_state(ota::OTA_ERROR, 0.0f, ota::OTA_RESPONSE_ERROR_UPDATE_END, &ota_parent);
     EXPECT_EQ(this->update_.update_info.latest_version, c.fetched);
     EXPECT_EQ(this->update_.state, c.state) << c.fetched;
@@ -1225,7 +1303,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, SecondInstallOnTheSameOtaRefused) {
   EXPECT_EQ(ota.states, std::vector<ota::OTAState>{ota::OTA_STARTED});
   EXPECT_EQ(other.state, update::UPDATE_STATE_UNKNOWN);
   EXPECT_TRUE(other.status_has_error());
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(ota.states, (std::vector<ota::OTAState>{ota::OTA_STARTED, ota::OTA_ERROR}));
 }
 
@@ -1243,7 +1321,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, InstallFromAnOtaStartedListenerRefused)
   ota.perform_on_start = nullptr;
   EXPECT_EQ(ota.states, std::vector<ota::OTAState>{ota::OTA_STARTED});
   EXPECT_TRUE(other.status_has_error());
-  run_scheduler();
+  this->run_scheduler_();
 }
 
 // With update_interval: never a new checker triggers no check
@@ -1297,7 +1375,7 @@ TEST_F(HttpRequestUpdateClientCheckTest, AnswerToAnEarlierRequestIgnored) {
   EXPECT_TRUE(client_check_pending(this->update_));
   this->answer_("2099.1.0");
   EXPECT_EQ(this->update_.update_info.latest_version, "2099.1.0");
-  run_scheduler();
+  this->run_scheduler_();
   EXPECT_EQ(this->http_.fetches, 0);
 }
 

@@ -11,31 +11,19 @@
 #include "esphome/components/api/update_check_requester.h"
 #endif
 
-#ifdef USE_ESP32
-#include <freertos/FreeRTOS.h>
-#endif
-
 namespace esphome::http_request {
 
 namespace testing {
 class HttpRequestUpdateTest;
 }  // namespace testing
 
-class HttpRequestUpdate;
-
-// One manifest check: handed from update() to the task and back to the main loop.
-struct TaskResult {
-  HttpRequestUpdate *update{nullptr};
-  const char *source_url{nullptr};  // the URL this check reads, fixed before it starts
+// What a downloaded manifest offers, complete before it replaces what the entity shows
+struct ManifestResult {
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
 #ifdef USE_OTA_DELTA
   std::string delta_url;
   std::string delta_md5;
-#endif
-  bool owns_source_url{false};  // the check holds the buffer until it ends, see begin_check_()
-#ifndef USE_UPDATE_CLIENT_CHECK
-  bool keep_summary{false};  // decided on the main loop by summary_needed()
 #endif
 };
 
@@ -77,17 +65,19 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   HttpRequestComponent *request_parent_;
   OtaHttpRequestComponent *ota_parent_;
 
-  static void update_task(void *params);
 #ifdef USE_OTA_DELTA
-  uint8_t running_sha256_[32];  // Read on the update task at the first delta check
-#endif
-#ifdef USE_ESP32
-  TaskResult *task_result_{nullptr};  // set while a check runs on the update task
+  uint8_t running_sha256_[32];  // Read at the first delta check
 #endif
   uint8_t initial_check_remaining_{0};
-  // perform() waits for its manifest fetch, then flashes when it offers a newer version, or whatever it offers
-  enum class Install : uint8_t { INSTALL_NONE, INSTALL_NEWER, INSTALL_FORCED };
-  Install install_{Install::INSTALL_NONE};
+  // Why the manifest is being downloaded, in rising order. An install waits for it, then flashes when it offers a newer
+  // version, or whatever it offers.
+  enum class ManifestRequest : uint8_t {
+    MANIFEST_REQUEST_NONE,
+    MANIFEST_REQUEST_CHECK,
+    MANIFEST_REQUEST_INSTALL,
+    MANIFEST_REQUEST_INSTALL_FORCED,
+  };
+  ManifestRequest manifest_request_{ManifestRequest::MANIFEST_REQUEST_NONE};
   update::UpdateState install_from_{update::UPDATE_STATE_UNKNOWN};  // the state an install started from
 
  private:
@@ -110,28 +100,29 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   /// One attempt of the initial check, every INITIAL_CHECK_INTERVAL_MS until the network is up; with client checks,
   /// attempts count only once it is up
   void initial_check_();
-  // A check reads the URL it started with until it ends, on the update task or inline through an
-  // automation it triggers. Ownership of that buffer moves to the check, so a set_source_url in the
-  // meantime cannot free it; end_check_() hands it back or frees it on the main loop.
-  void begin_check_(TaskResult *result);
-  void end_check_(TaskResult *result);
-  /// Main loop: takes the result of a check, then frees it
-  void apply_check_(TaskResult *result);
-  /// Main loop: publishes the manifest now in update_info_, read by this device or by a client
+  static void handle_request_event(PendingRequest *request, RequestEvent event);
+  /// Ends the download of the manifest and applies it
+  void finish_manifest_request_(PendingRequest *request);
+  /// Reads the manifest into result, or why it cannot be used
+  void parse_manifest_(const uint8_t *data, size_t len, ManifestResult &result);
+#ifdef USE_OTA_DELTA
+  /// Reads the running firmware's hash into running_sha256_, once per boot
+  bool read_running_sha256_();
+#endif
+  /// Applies a downloaded manifest, or its error, and flashes from it when an install waited for it
+  void apply_check_(ManifestResult &result);
+  /// Publishes the manifest now in update_info_, read by this device or by a client
   void apply_();
   /// update_info_ offers a version other than the one running
   bool update_offered_() const;
-  /// Starts the device's own download of the manifest
-  void fetch_();
+  /// Queues the device's own download of the manifest, or has the one that is queued serve this reason too
+  void request_manifest_(ManifestRequest reason);
   bool check_running_() const {
-    bool running = false;
-#ifdef USE_ESP32
-    running = this->task_result_ != nullptr;
-#endif
 #ifdef USE_UPDATE_CLIENT_CHECK
-    running = running || this->client_check_ != ClientCheck::CLIENT_CHECK_IDLE;
+    if (this->client_check_ != ClientCheck::CLIENT_CHECK_IDLE)
+      return true;
 #endif
-    return running;
+    return this->manifest_request_ != ManifestRequest::MANIFEST_REQUEST_NONE;
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
   /// Asks the first update checker after the first `asked` ones to check the manifest, as the given kind of check;
@@ -154,7 +145,7 @@ class HttpRequestUpdate final : public update::UpdateEntity,
 #endif
 
 #ifdef USE_OTA_DELTA
-  bool running_sha256_read_{false};  // running_sha256_ holds the hash; set on the update task, so not a bit-field
+  bool running_sha256_read_ : 1 {false};  // running_sha256_ holds the hash
 #endif
   bool source_url_owned_ : 1 {false};  // source_url_ was copied by a run-time setter
 #ifdef USE_UPDATE_CLIENT_CHECK

@@ -325,7 +325,6 @@ inline HttpReadResult http_read_fully(HttpContainer *container, uint8_t *buffer,
   while (read_index < total_size) {
     int read_bytes_or_error = container->read(buffer + read_index, std::min(chunk_size, total_size - read_index));
 
-    // The update check reads on its own task, which the ESP32 task watchdog does not watch
     App.feed_wdt_if_watched();
     yield();
 
@@ -374,6 +373,8 @@ struct PendingRequest {
   uint32_t timeout{0};
   uint32_t start_time{0};
   bool capture{false};
+  // Capture only the body of a 200 response, for an owner that has no use for an error page
+  bool capture_only_ok{false};
   bool reading{false};
   bool failed{false};
   bool finished{false};
