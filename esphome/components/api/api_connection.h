@@ -22,6 +22,7 @@
 #include "esphome/components/camera/camera.h"
 #endif
 
+#include <cstdlib>
 #include <functional>
 #include <vector>
 
@@ -80,6 +81,9 @@ bool bench_send_sensor_state(APIConnection *conn, EntityBase *sensor);
 
 class APIConnection final : public APIServerConnectionBase {
  public:
+  // Non-throwing, so a failed new returns nullptr and the client is refused instead of the device restarting
+  static void *operator new(size_t size) noexcept { return malloc(size); }  // NOLINT(cppcoreguidelines-no-malloc)
+  static void operator delete(void *ptr) { free(ptr); }                     // NOLINT(cppcoreguidelines-no-malloc)
   friend class APIServer;
   friend class EntityIterator;
   friend class testing::EmptyMessageBatchTest;
@@ -118,7 +122,8 @@ class APIConnection final : public APIServerConnectionBase {
   // One handler per received message, generated from api.proto
 #include "api_pb2_handlers.h"
 #ifdef USE_CAMERA
-  void set_camera_state(std::shared_ptr<camera::CameraImage> image);
+  // Returns whether this connection took the image to send
+  bool set_camera_state(std::shared_ptr<camera::CameraImage> image);
 #endif
   void try_send_log_message(int level, const char *line, size_t message_len);
 #ifdef USE_API_HOMEASSISTANT_SERVICES
@@ -255,7 +260,8 @@ class APIConnection final : public APIServerConnectionBase {
   bool send_message_or_fatal_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn, const void *msg);
 
 #ifdef USE_CAMERA
-  void try_send_camera_image_();
+  // Sends the next chunk of the image; false when there is none or the socket takes no more
+  bool try_send_camera_image_();
 #endif
 
 #ifdef USE_STORE_YAML
@@ -416,7 +422,7 @@ class APIConnection final : public APIServerConnectionBase {
   // Function pointer type for message encoding
   using MessageCreatorPtr = uint16_t (*)(EntityBase *, APIConnection *, uint32_t remaining_size);
 
-  // DeferredBatch here (16 bytes, 4-byte aligned)
+  // DeferredBatch here (12 bytes, 4-byte aligned)
   DeferredBatch deferred_batch_;
 
   // Group 5: Pack all small members together to minimize padding
@@ -543,11 +549,19 @@ class APIConnection final : public APIServerConnectionBase {
                            uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED);
 
   // Helper function to schedule a deferred message with known message type
-  void schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+  // False when the batch could not grow; the client is then marked for removal
+  bool schedule_message_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
                          uint8_t aux_data_index = DeferredBatch::AUX_DATA_UNUSED) {
+    // A queued item means the batch timer already runs
+    if (this->deferred_batch_.is_queued(entity, message_type))
+      return true;
     this->start_batch_timer_if_empty_();
-    this->deferred_batch_.add_item(entity, message_type, estimated_size, aux_data_index);
+    if (this->deferred_batch_.try_append(entity, message_type, estimated_size, aux_data_index)) [[likely]]
+      return true;
+    return this->schedule_grow_(entity, message_type, estimated_size, aux_data_index);
   }
+  // The batch is full: grow it, or drop the client when that fails
+  bool schedule_grow_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size, uint8_t aux_data_index);
 
   // Helper function to schedule a high priority message at the front of the batch
   // Out-of-line: callers (send_shutdown_disconnect_, check_keepalive_) are cold paths
