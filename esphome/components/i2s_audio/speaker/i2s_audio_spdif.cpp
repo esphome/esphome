@@ -237,15 +237,16 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     // SPDIF continuous mode: loop runs indefinitely, outputting silence when no audio data
     // to keep the receiver synced. Exits only via break (stream info change, silence timeout,
     // or a failed lockstep resync).
+    // Set by a stop until real audio plays again; the silence timeout then closes even with audio buffered
+    bool stop_requested = false;
     while (true) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
         // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
-        // than tearing the task down. Drop the stopped audio, or a paused speaker never drains to time out.
-        audio_source->clear_buffered_data();
-        this->spdif_silence_start_ = millis();
+        // than tearing the task down. A paused speaker never drains, so its timeout must not wait for that.
+        stop_requested = true;
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY) {
@@ -427,17 +428,21 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
         if (this->timeout_.has_value()) {
           const uint32_t silence_duration = millis() - this->spdif_silence_start_;
-          if (silence_duration >= this->timeout_.value() && this->close_if_drained_(*audio_source)) {
+          if (silence_duration >= this->timeout_.value() &&
+              (stop_requested || this->close_if_drained_(*audio_source))) {
             ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
             break;
           }
         }
-      } else if (this->spdif_silence_start_ != 0) {
-        uint32_t silence_duration = millis() - this->spdif_silence_start_;
-        if (silence_duration > 100) {
-          ESP_LOGV(TAG, "Exiting silence mode after %" PRIu32 "ms, have audio data", silence_duration);
+      } else {
+        stop_requested = false;
+        if (this->spdif_silence_start_ != 0) {
+          uint32_t silence_duration = millis() - this->spdif_silence_start_;
+          if (silence_duration > 100) {
+            ESP_LOGV(TAG, "Exiting silence mode after %" PRIu32 "ms, have audio data", silence_duration);
+          }
+          this->spdif_silence_start_ = 0;
         }
-        this->spdif_silence_start_ = 0;
       }
     }
   }
