@@ -16,6 +16,7 @@ FRACTION = 1 << 20
 
 # The radio's 64 byte FIFO also holds the length byte
 MAX_PACKET_SIZE = 63
+MAX_SYNC_SIZE = 8
 
 # The accepted settings; the formulas were checked within them
 MIN_BITRATE = 500
@@ -151,7 +152,7 @@ def largest_offset(frequency: float, tolerance_ppm: float) -> float:
 
 
 def filter_half_width(bitrate: float, deviation: float, offset: float) -> float:
-    """Half the width that the channel filter needs, at most MAX_HALF_WIDTH.
+    """Half the width that the channel filter needs, which can be more than MAX_HALF_WIDTH.
 
     It must pass the signal, and with a fifth of extra width also a signal that is off by the offset.
     """
@@ -294,7 +295,7 @@ def _baseband_bank(
             0xAA,  # 0x3B
             (len(sync_value) - 1) << 1,  # 0x3C
             # The first byte sent is in the last of the eight sync word registers
-            *bytes(sync_value[::-1]).rjust(8, b"\0"),  # 0x3D
+            *bytes(sync_value[::-1]).rjust(MAX_SYNC_SIZE, b"\0"),  # 0x3D
             *length,  # 0x45
             *bytes(5),  # 0x47: no node address
             0x03 if crc else 0x00,  # 0x4C: polynomial 0x8005, over the length byte too
@@ -344,7 +345,8 @@ def config_registers(
     tolerance_ppm is the error of each device's crystal. A payload_length of 0 selects packets that start with their
     length. Without a power in dBm the amplifier stays at its lowest setting.
 
-    The caller checks the settings against the limits above, as settings beyond them can give wrong registers.
+    The caller checks the settings against the limits above, as settings beyond them can give wrong registers. That
+    includes filter_half_width(), and whether tracking_room() is enough for the offset.
     """
     offset = largest_offset(frequency, tolerance_ppm)
     channel_filter = bisect_left(
