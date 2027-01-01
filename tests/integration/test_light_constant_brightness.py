@@ -7,6 +7,10 @@ lights with gamma correction in a single compilation to verify:
 - constant_brightness: color_temperature_priority keeps total CW+WW power
   constant up to half (linear) brightness and drives both channels fully at
   full brightness where the color temperature allows
+- a color_temperature_priority light with a cold_to_warm_ratio of 0.7077
+  (channels giving 0.92 and 1.30) drives both channels fully where their light
+  balances and keeps the light (0.92 * cold + 1.30 * warm) constant at low
+  brightness
 
 This is a regression test for https://github.com/esphome/esphome/issues/15040
 where the gamma LUT refactor (#14123) broke constant_brightness by applying
@@ -31,8 +35,20 @@ NCB_CW_RE = re.compile(r"NCB_CW_OUTPUT:([\d.]+)")
 NCB_WW_RE = re.compile(r"NCB_WW_OUTPUT:([\d.]+)")
 CTP_CW_RE = re.compile(r"CTP_CW_OUTPUT:([\d.]+)")
 CTP_WW_RE = re.compile(r"CTP_WW_OUTPUT:([\d.]+)")
+WEIGHTED_CW_RE = re.compile(r"WEIGHTED_CW_OUTPUT:([\d.]+)")
+WEIGHTED_WW_RE = re.compile(r"WEIGHTED_WW_OUTPUT:([\d.]+)")
 RGBWW_CW_RE = re.compile(r"RGBWW_CW_OUTPUT:([\d.]+)")
 RGBWW_WW_RE = re.compile(r"RGBWW_WW_OUTPUT:([\d.]+)")
+# Only the ratio is configured (0.7077); these two are in the same ratio
+COLD_RELATIVE = 0.92
+WARM_RELATIVE = 1.30
+COLD_MIREDS = 153.0
+WARM_MIREDS = 500.0
+
+
+def mireds_for(cold_fraction: float) -> float:
+    """Mireds at which the cold channel's linear share of the light is cold_fraction."""
+    return WARM_MIREDS - cold_fraction * (WARM_MIREDS - COLD_MIREDS)
 
 
 @pytest.mark.asyncio
@@ -59,6 +75,9 @@ async def test_light_constant_brightness(
         cb_light = require_entity(entities, "test_cb_light", LightInfo, exact=True)
         ncb_light = require_entity(entities, "test_ncb_light", LightInfo, exact=True)
         ctp_light = require_entity(entities, "test_ctp_light", LightInfo, exact=True)
+        weighted_light = require_entity(
+            entities, "test_weighted_light", LightInfo, exact=True
+        )
         rgbww_light = require_entity(
             entities, "test_rgbww_light", LightInfo, exact=True
         )
@@ -205,6 +224,36 @@ async def test_light_constant_brightness(
             assert ww == pytest.approx(1.0 - cold_fraction, abs=0.02), (
                 f"color_temperature_priority: WW at {mireds} mireds is {ww:.4f}, "
                 f"expected {1.0 - cold_fraction:.4f} (CW={cw:.4f})"
+            )
+
+        # --- color_temperature_priority with unequal channels ---
+
+        async def weighted_outputs(**kwargs: Any) -> tuple[float, float]:
+            return await outputs(
+                weighted_light.key, WEIGHTED_CW_RE, WEIGHTED_WW_RE, **kwargs
+            )
+
+        # Full brightness drives both channels fully where their light balances
+        balanced = mireds_for(COLD_RELATIVE / (COLD_RELATIVE + WARM_RELATIVE))
+        cw, ww = await weighted_outputs(
+            state=True, brightness=1.0, color_temperature=balanced
+        )
+        assert cw == pytest.approx(1.0, abs=0.02)
+        assert ww == pytest.approx(1.0, abs=0.02)
+
+        # At 40% linear brightness (0.4 ** (1 / 2.8) before gamma) the light is
+        # constant: the weaker cold strip alone can give it up to
+        # 0.92 / (0.92 + 1.30) = 41%, beyond that the cold end runs out
+        expected_light = 0.4 * (COLD_RELATIVE + WARM_RELATIVE)
+        await weighted_outputs(
+            brightness=0.4 ** (1 / 2.8), color_temperature=WARM_MIREDS
+        )
+        for mireds in test_mireds:
+            cw, ww = await weighted_outputs(color_temperature=mireds)
+            light_out = COLD_RELATIVE * cw + WARM_RELATIVE * ww
+            assert light_out == pytest.approx(expected_light, rel=0.03), (
+                f"Light at {mireds} mireds is {light_out:.4f}, expected "
+                f"{expected_light:.4f} (CW={cw:.4f}, WW={ww:.4f})"
             )
 
         # --- Plain rgbww: cold white only at the cold end ---

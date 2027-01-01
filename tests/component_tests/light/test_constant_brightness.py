@@ -1,6 +1,7 @@
 """Tests for constant_brightness of the cwww and rgbww lights: a boolean or color_temperature_priority."""
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext as does_not_raise
 import math
 from pathlib import Path
 import re
@@ -15,7 +16,6 @@ from esphome.components.light import (
     CONSTANT_BRIGHTNESS_SCHEMA,
     validate_constant_brightness,
 )
-from esphome.const import CONF_CONSTANT_BRIGHTNESS
 from esphome.core import CORE
 
 
@@ -42,27 +42,23 @@ def test_other_values_rejected() -> None:
 
 
 @pytest.mark.parametrize(
-    "mode", [False, True, CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY]
+    ("config", "expected"),
+    [
+        ({}, does_not_raise(1.0)),
+        ({CONF_COLD_TO_WARM_RATIO: 0.01}, does_not_raise(0.01)),
+        ({CONF_COLD_TO_WARM_RATIO: 1}, does_not_raise(1)),
+        ({CONF_COLD_TO_WARM_RATIO: 100}, does_not_raise(100)),
+        *(
+            ({CONF_COLD_TO_WARM_RATIO: value}, pytest.raises(cv.Invalid))
+            for value in (0, -1, 0.0099, 100.1, math.inf, -math.inf, math.nan)
+        ),
+    ],
 )
-def test_ratio_applies_in_every_mode(mode: object) -> None:
-    config = {CONF_CONSTANT_BRIGHTNESS: mode, CONF_COLD_TO_WARM_RATIO: 0.71}
-    assert CONSTANT_BRIGHTNESS_SCHEMA(config) == config
-
-
-def test_ratio_default() -> None:
-    assert CONSTANT_BRIGHTNESS_SCHEMA({})[CONF_COLD_TO_WARM_RATIO] == 1.0
-
-
-@pytest.mark.parametrize("value", [0.01, 1, 100])
-def test_ratio_bounds_accepted(value: float) -> None:
-    config = CONSTANT_BRIGHTNESS_SCHEMA({CONF_COLD_TO_WARM_RATIO: value})
-    assert config[CONF_COLD_TO_WARM_RATIO] == value
-
-
-@pytest.mark.parametrize("value", [0, -1, 0.0099, 100.1, math.inf, -math.inf, math.nan])
-def test_ratio_outside_range_rejected(value: float) -> None:
-    with pytest.raises(cv.Invalid):
-        CONSTANT_BRIGHTNESS_SCHEMA({CONF_COLD_TO_WARM_RATIO: value})
+def test_ratio_default_and_bounds(
+    config: dict[str, float], expected: AbstractContextManager[float]
+) -> None:
+    with expected as ratio:
+        assert CONSTANT_BRIGHTNESS_SCHEMA(config)[CONF_COLD_TO_WARM_RATIO] == ratio
 
 
 def _relative(main_cpp: str, output: str) -> tuple[float, float] | None:
@@ -73,46 +69,57 @@ def _relative(main_cpp: str, output: str) -> tuple[float, float] | None:
     return None if match is None else (float(match[1]), float(match[2]))
 
 
-def test_codegen_sets_mode(
+@pytest.mark.parametrize(
+    ("output", "mode", "relative"),
+    [
+        ("priority_output", "COLOR_TEMPERATURE_PRIORITY", (0.708, 1.0)),
+        ("enabled_output", "ENABLED", None),  # a ratio of 1.0 is the same as none
+        ("plain_output", "DISABLED", None),
+        ("disabled_output", "DISABLED", (0.5, 1.0)),
+        ("rgbww_output", "ENABLED", (1.0, 1.0 / 1.3)),
+    ],
+)
+def test_codegen_sets_mode_and_relative_brightness(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    output: str,
+    mode: str,
+    relative: tuple[float, float] | None,
 ) -> None:
     main_cpp = generate_main(component_config_path("constant_brightness.yaml"))
 
     assert (
-        "priority_output->set_constant_brightness("
-        "light::ConstantBrightness::CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY);"
-        in main_cpp
+        f"{output}->set_constant_brightness("
+        f"light::ConstantBrightness::CONSTANT_BRIGHTNESS_{mode});" in main_cpp
     )
-    assert (
-        "enabled_output->set_constant_brightness("
-        "light::ConstantBrightness::CONSTANT_BRIGHTNESS_ENABLED);" in main_cpp
-    )
-    assert (
-        "plain_output->set_constant_brightness("
-        "light::ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED);" in main_cpp
-    )
-    assert (
-        "rgbww_output->set_constant_brightness("
-        "light::ConstantBrightness::CONSTANT_BRIGHTNESS_ENABLED);" in main_cpp
-    )
-    assert "USE_LIGHT_COLOR_TEMPERATURE_PRIORITY" in {d.name for d in CORE.defines}
-    assert "USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS" in {d.name for d in CORE.defines}
-
-    # Codegen passes the relative brightnesses with the stronger channel at 1.0
-    assert _relative(main_cpp, "priority_output") == pytest.approx((0.708, 1.0))
-    assert _relative(main_cpp, "rgbww_output") == pytest.approx((1.0, 1.0 / 1.3))
-    assert _relative(main_cpp, "disabled_output") == pytest.approx((0.5, 1.0))
-    # A ratio of 1.0 is the same as none
-    assert _relative(main_cpp, "enabled_output") is None
-    assert _relative(main_cpp, "plain_output") is None
+    # The stronger channel is at 1.0
+    assert _relative(main_cpp, output) == pytest.approx(relative)
 
 
-def test_priority_code_only_when_used(
+@pytest.mark.parametrize(
+    ("config", "define", "present"),
+    [
+        ("constant_brightness.yaml", "USE_LIGHT_COLOR_TEMPERATURE_PRIORITY", True),
+        ("constant_brightness.yaml", "USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS", True),
+        (
+            "constant_brightness_plain.yaml",
+            "USE_LIGHT_COLOR_TEMPERATURE_PRIORITY",
+            False,
+        ),
+        (
+            "constant_brightness_plain.yaml",
+            "USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS",
+            False,
+        ),
+    ],
+)
+def test_defines_only_when_used(
     generate_main: Callable[[str | Path], str],
     component_config_path: Callable[[str], Path],
+    config: str,
+    define: str,
+    present: bool,
 ) -> None:
-    generate_main(component_config_path("constant_brightness_plain.yaml"))
+    generate_main(component_config_path(config))
 
-    assert "USE_LIGHT_COLOR_TEMPERATURE_PRIORITY" not in {d.name for d in CORE.defines}
-    assert "USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS" not in {d.name for d in CORE.defines}
+    assert (define in {d.name for d in CORE.defines}) == present

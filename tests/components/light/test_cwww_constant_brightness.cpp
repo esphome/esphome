@@ -8,6 +8,7 @@
 #include "esphome/components/light/light_call.h"
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"
+#include "light_move_test_helpers.h"
 
 namespace esphome::light::testing {
 
@@ -18,19 +19,6 @@ constexpr float WARM_MIREDS = 500.0f;
 constexpr ConstantBrightness MODE_DISABLED = ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED;
 constexpr ConstantBrightness MODE_ENABLED = ConstantBrightness::CONSTANT_BRIGHTNESS_ENABLED;
 constexpr ConstantBrightness MODE_PRIORITY = ConstantBrightness::CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY;
-
-// A cold/warm white light, like the `cwww` platform.
-class CwwwOutput : public LightOutput {
- public:
-  LightTraits get_traits() override {
-    LightTraits traits;
-    traits.set_supported_color_modes({ColorMode::COLD_WARM_WHITE});
-    traits.set_min_mireds(COLD_MIREDS);
-    traits.set_max_mireds(WARM_MIREDS);
-    return traits;
-  }
-  void write_state(LightState *state) override {}
-};
 
 // validate_() runs transform_parameters_(), which turns the color temperature into cold/warm white.
 class TestableLightCall : public LightCall {
@@ -44,16 +32,10 @@ float mireds_for(float cold_fraction) { return WARM_MIREDS - cold_fraction * (WA
 
 class CwwwLight {
  public:
-  // gamma 0 leaves the light without a gamma table, so all values stay linear.
-  explicit CwwwLight(double gamma) {
-    if (gamma <= 0)
-      return;
-    for (int i = 1; i < 256; i++) {
-      double raw = std::round(std::pow(i / 255.0, gamma) * 65535.0);
-      this->table_.lut[i] = static_cast<uint16_t>(std::max(1.0, std::min(65535.0, raw)));
-    }
-    this->table_.gamma_x100 = static_cast<uint16_t>(gamma * 100);
-    this->state.set_gamma_table(&this->table_);
+  // Without gamma the light has no gamma table, so all values stay linear.
+  explicit CwwwLight(bool gamma) {
+    if (gamma)
+      this->state.set_gamma_table(&production_gamma_table());
   }
 
   LightColorValues values(bool on, float brightness, float mireds) {
@@ -65,27 +47,14 @@ class CwwwLight {
     this->state.current_values = this->values(on, brightness, mireds);
   }
 
-  std::pair<float, float> cwww(ConstantBrightness mode) {
+  template<typename... Args> std::pair<float, float> cwww(Args... args) {
     float cold, warm;
-    this->state.current_values_as_cwww(&cold, &warm, mode);
-    return {cold, warm};
-  }
-  std::pair<float, float> cwww(ConstantBrightness mode, float cold_relative, float warm_relative) {
-    float cold, warm;
-    this->state.current_values_as_cwww(&cold, &warm, mode, cold_relative, warm_relative);
-    return {cold, warm};
-  }
-  std::pair<float, float> cwww(bool constant_brightness) {
-    float cold, warm;
-    this->state.current_values_as_cwww(&cold, &warm, constant_brightness);
+    this->state.current_values_as_cwww(&cold, &warm, args...);
     return {cold, warm};
   }
 
-  CwwwOutput output;
+  ColdWarmWhiteOutput output{ColorMode::COLD_WARM_WHITE, COLD_MIREDS, WARM_MIREDS};
   LightState state{&output};
-
- private:
-  GammaTable table_{};
 };
 
 }  // namespace
@@ -93,7 +62,7 @@ class CwwwLight {
 // The bool overloads are the old API: false and true must map onto the disabled and enabled modes,
 // and the enabled mode must keep producing the max/sum formula it always had.
 TEST(CwwwConstantBrightness, BoolOverloadsMatchModes) {
-  CwwwLight light(2.8);
+  CwwwLight light(true);
   for (float brightness : {0.1f, 0.5f, 1.0f}) {
     for (float mireds : {153.0f, 250.0f, 326.5f, 400.0f, 500.0f}) {
       light.set(true, brightness, mireds);
@@ -113,7 +82,7 @@ TEST(CwwwConstantBrightness, BoolOverloadsMatchModes) {
 }
 
 TEST(CwwwConstantBrightness, RgbwwForwardsMode) {
-  CwwwLight light(2.8);
+  CwwwLight light(true);
   light.set(true, 1.0f, 240.0f);
   for (auto mode : {MODE_DISABLED, MODE_ENABLED, MODE_PRIORITY}) {
     float red, green, blue, cold, warm;
@@ -127,7 +96,7 @@ TEST(CwwwConstantBrightness, RgbwwForwardsMode) {
 // Up to half brightness priority mode gives the same total output at every color temperature,
 // twice what the enabled mode gives.
 TEST(CwwwConstantBrightness, PriorityIsConstantUpToHalfBrightness) {
-  CwwwLight light(0);
+  CwwwLight light(false);
   for (float cold_fraction : {0.0f, 0.2f, 0.5f, 0.75f, 1.0f}) {
     light.set(true, 0.5f, mireds_for(cold_fraction));
     auto [cold, warm] = light.cwww(MODE_PRIORITY);
@@ -145,7 +114,7 @@ TEST(CwwwConstantBrightness, PriorityFullBrightnessKeepsRatio) {
   };
   for (const auto &c : {Case{0.5f, 1.0f, 1.0f}, Case{1.0f, 1.0f, 0.0f}, Case{0.0f, 0.0f, 1.0f},
                         Case{0.75f, 1.0f, 1.0f / 3.0f}, Case{0.25f, 1.0f / 3.0f, 1.0f}}) {
-    CwwwLight light(0);
+    CwwwLight light(false);
     light.set(true, 1.0f, mireds_for(c.cold_fraction));
     auto [cold, warm] = light.cwww(MODE_PRIORITY);
     EXPECT_NEAR(cold, c.cold, 1e-5f) << c.cold_fraction;
@@ -156,7 +125,7 @@ TEST(CwwwConstantBrightness, PriorityFullBrightnessKeepsRatio) {
 // With gamma the balance works on linear output: half of the linear brightness
 // (0.5^(1/2.8) on the slider) sums to full output, split by the linear color temperature fractions.
 TEST(CwwwConstantBrightness, PriorityBalancesLinearOutputWithGamma) {
-  CwwwLight light(2.8);
+  CwwwLight light(true);
   for (float cold_fraction : {0.0f, 0.2f, 0.5f, 0.75f, 1.0f}) {
     light.set(true, std::pow(0.5f, 1.0f / 2.8f), mireds_for(cold_fraction));
     auto [cold, warm] = light.cwww(MODE_PRIORITY);
@@ -166,7 +135,7 @@ TEST(CwwwConstantBrightness, PriorityBalancesLinearOutputWithGamma) {
 }
 
 TEST(CwwwConstantBrightness, OffOrDarkGivesZero) {
-  CwwwLight light(2.8);
+  CwwwLight light(true);
   for (auto [on, brightness] : {std::pair{false, 1.0f}, std::pair{true, 0.0f}}) {
     light.set(on, brightness, 326.5f);
     for (auto mode : {MODE_ENABLED, MODE_PRIORITY})
@@ -176,7 +145,7 @@ TEST(CwwwConstantBrightness, OffOrDarkGivesZero) {
 
 // An interlocked RGBWW light in RGB mode has its white channels off.
 TEST(CwwwConstantBrightness, NoWhiteChannelsInRgbMode) {
-  CwwwLight light(2.8);
+  CwwwLight light(true);
   LightColorValues values;
   values.set_color_mode(ColorMode::RGB);
   values.set_state(true);
@@ -190,7 +159,7 @@ TEST(CwwwConstantBrightness, NoWhiteChannelsInRgbMode) {
 // output: the transition interpolates the stored channels, so constant output only holds once the
 // color temperature has settled.
 TEST(CwwwConstantBrightness, PriorityTransitionMidpoint) {
-  CwwwLight light(2.8);
+  CwwwLight light(true);
   auto start = light.values(true, 1.0f, COLD_MIREDS);
   auto end = light.values(true, 1.0f, WARM_MIREDS);
   light.state.current_values = LightColorValues::lerp(start, end, 0.5f);
@@ -202,7 +171,7 @@ TEST(CwwwConstantBrightness, PriorityTransitionMidpoint) {
 
 // Equal relative brightnesses are the overload without them, in every mode.
 TEST(CwwwConstantBrightness, EqualRelativeBrightnessChangesNothing) {
-  CwwwLight light(2.8);
+  CwwwLight light(true);
   for (float brightness : {0.1f, 0.9f, 1.0f}) {
     for (float mireds : {153.0f, 240.0f, 326.5f, 500.0f}) {
       light.set(true, brightness, mireds);
@@ -217,7 +186,7 @@ TEST(CwwwConstantBrightness, EqualRelativeBrightnessChangesNothing) {
 TEST(CwwwConstantBrightness, RelativeBrightnessSplitsLightWhenDisabled) {
   constexpr float cold_relative = 0.71f;
   constexpr float warm_relative = 1.0f;
-  for (double gamma : {0.0, 2.8}) {
+  for (bool gamma : {false, true}) {
     CwwwLight light(gamma);
     const float balanced = cold_relative / (cold_relative + warm_relative);
 
@@ -251,7 +220,7 @@ TEST(CwwwConstantBrightness, RelativeBrightnessSplitsLightWhenDisabled) {
 // own: where the light balances, the channels still get equal duties at the extremes of the ratio (a table's step is a
 // few percent here; scaling the brightness into the table instead boosted one channel about 100x).
 TEST(CwwwConstantBrightness, RelativeBrightnessStaysBalancedAtLowBrightnessWhenDisabled) {
-  CwwwLight light(2.8);
+  CwwwLight light(true);
   for (auto [cold_relative, warm_relative] : {std::pair{0.01f, 1.0f}, std::pair{1.0f, 0.01f}}) {
     const float balanced = cold_relative / (cold_relative + warm_relative);
     for (float brightness : {0.02f, 0.05f, 0.1f, 0.5f}) {
@@ -267,7 +236,7 @@ TEST(CwwwConstantBrightness, RelativeBrightnessStaysBalancedAtLowBrightnessWhenD
 TEST(CwwwConstantBrightness, RelativeBrightnessBalancesLight) {
   constexpr float cold_relative = 0.71f;
   constexpr float warm_relative = 1.0f;
-  CwwwLight light(0);
+  CwwwLight light(false);
 
   // Priority at full brightness drives both channels fully where their light balances.
   light.set(true, 1.0f, mireds_for(cold_relative / (cold_relative + warm_relative)));
