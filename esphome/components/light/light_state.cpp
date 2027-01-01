@@ -292,47 +292,6 @@ LightColorValues LightState::get_shown_values() {
   return this->transformer_->get_reached_values(this->current_values);
 }
 
-LightColorValues LightState::get_end_values() const {
-  if (!this->is_transformer_running_())
-    return this->remote_values;
-  return this->transformer_->get_end_values(this->remote_values);
-}
-
-void LightState::perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind) {
-  this->current_values = start;
-  call.move_ = kind;
-  call.perform();
-}
-
-void LightState::stop_move() {
-  if (this->move_ == LightMoveKind::LIGHT_MOVE_KIND_NONE)
-    return;
-  // Only the moved attribute is replayed: a call would renormalise mid-transition RGB
-  const LightColorValues shown = this->get_shown_values();
-  const ColorMode mode = shown.get_color_mode();
-#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
-  const bool color_temperature = this->move_ == LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE;
-#else
-  constexpr bool color_temperature = false;
-#endif
-  auto call = this->make_call();
-  call.set_transition_length(0);
-  if (color_temperature) {
-    call.set_color_temperature(shown.get_color_temperature());
-  } else {
-    // Brightness 0 is set too, or the light turns on later at the move's target
-    call.set_state(shown.get_brightness() > 0.0f).set_brightness(shown.get_brightness());
-  }
-  // A color temperature move sets the channels on its way. With lit RGB a brightness move brings dimmed white channels
-  // back to full on its way: hold them where they are shown. With the mode, a call that sets both color temperature
-  // and channels is not a conflict of modes.
-  if ((mode & ColorCapability::COLD_WARM_WHITE) &&
-      (color_temperature || shown.get_cold_white() != this->remote_values.get_cold_white() ||
-       shown.get_warm_white() != this->remote_values.get_warm_white()))
-    call.set_color_mode(mode).set_cold_white(shown.get_cold_white()).set_warm_white(shown.get_warm_white());
-  call.perform();
-}
-
 #ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
 void LightState::follow_color_temperature_() {
   const ColorMode mode = this->current_values.get_color_mode();
