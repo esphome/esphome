@@ -66,6 +66,7 @@ void run_scheduler() {
 /// wait end and stay open for later runs.
 struct DelayKind {
   using Plain = DelayAction<RunState *>;
+  static constexpr size_t BYTES_SAVED = 0;
   template<auto Before, auto After> struct Wait {
     void end_wait() { run_scheduler(); }
     using Folded = ApplyDelayAction<RunState *>;
@@ -87,16 +88,20 @@ uint32_t counted_timeout(RunState *state) {
 
 struct WaitUntilKind {
   using Plain = WaitUntilAction<RunState *>;
+  // The condition pointer, which is in the flash entry instead
+  static constexpr size_t BYTES_SAVED = sizeof(void *);
   template<auto Before, auto After, auto Timeout = nullptr> struct Wait {
+    Wait() { ready = false; }
     // The queued resume: loop() continues the waits whose condition now holds
     void end_wait() {
-      this->condition.ready = true;
+      ready = true;
       this->action.loop();
     }
     using Folded = ApplyWaitUntilAction<RunState *>;
-    static constexpr ApplyWaitUntilEntry<RunState *> ENTRY{{Before, After}, Timeout};
-    ReadyCondition condition;
-    Folded action{&ENTRY, &this->condition};
+    static inline bool ready{false};
+    static constexpr ApplyWaitUntilEntry<RunState *> ENTRY{
+        {Before, After}, [](RunState *const & /*state*/) { return ready; }, Timeout};
+    Folded action{&ENTRY};
   };
 };
 
@@ -229,8 +234,8 @@ TYPED_TEST(ApplyAsyncActionTest, OnlyAfter) {
   EXPECT_EQ(f.state_.log, (std::vector<int>{3, 4, 5}));
 }
 
-TYPED_TEST(ApplyAsyncActionTest, SameSizeAsThePlainAction) {
-  EXPECT_EQ(sizeof(typename TypeParam::template Wait<before_run, after_run>::Folded),
+TYPED_TEST(ApplyAsyncActionTest, SmallerByWhatIsInTheEntry) {
+  EXPECT_EQ(sizeof(typename TypeParam::template Wait<before_run, after_run>::Folded) + TypeParam::BYTES_SAVED,
             sizeof(typename TypeParam::Plain));
 }
 
@@ -257,7 +262,7 @@ TEST(ApplyAsyncWaitUntilAction, PendingTimeoutKeepsWaiting) {
 // A condition that already holds continues at once; the timeout is only evaluated for a wait that is queued
 TEST(ApplyAsyncWaitUntilAction, ConditionAlreadyTrueContinuesAtOnce) {
   Fixture<WaitUntilKind, before_run, after_run, counted_timeout> f;
-  f.wait_.condition.ready = true;
+  decltype(f.wait_)::ready = true;
 
   f.list_.play(&f.state_);
   EXPECT_EQ(f.state_.log, (std::vector<int>{1, 2, 3, 4, 5}));
