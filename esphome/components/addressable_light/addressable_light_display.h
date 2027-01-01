@@ -19,21 +19,21 @@ class AddressableLightDisplay final : public display::DisplayBuffer {
     light_ = static_cast<light::AddressableLight *>(state->get_output());
   }
   void set_enabled(bool enabled) {
-    const uint16_t effect_index = this->light_state_->get_current_effect_index();
-    if (enabled) {
+    // on_boot may call this before the light's setup, when nothing is drawn yet
+    if (this->light_state_->is_ready()) {
+      const uint16_t effect_index = this->light_state_->get_current_effect_index();
       // The display is enabled at boot, so an effect may also have started while it was enabled
-      if (!this->enabled_ || effect_index != 0) {
+      if (enabled && (!this->enabled_ || effect_index != 0)) {
         this->last_effect_index_ = effect_index;
-        if (effect_index != 0)
-          this->light_state_->make_call().set_effect(uint32_t{0}).perform();
-        // Stopping the effect starts a fade, and one may already run; end it, as it would draw over the display
+        this->light_state_->make_call().set_effect(uint32_t{0}).perform();
+        // The light's default fade would draw over the display. Cut it short, but not to 0: only a transition
+        // leaves the strip at full brightness, so that the display is visible with the light off.
         if (this->light_state_->is_transitioning())
-          this->light_state_->make_call().set_transition_length(0).set_publish(false).set_save(false).perform();
+          this->light_state_->make_call().set_transition_length(1).set_publish(false).set_save(false).perform();
+      } else if (!enabled && this->enabled_ && effect_index == 0) {
+        // Redraws the light, which wipes the display, and restores the previous effect (if any)
+        this->light_state_->make_call().set_effect(uint32_t{this->last_effect_index_}).perform();
       }
-    } else if (this->enabled_ && effect_index == 0 && this->light_state_->is_ready()) {
-      // Redraws the light, which wipes the display, and restores the previous effect (if any).
-      // Nothing is drawn yet when on_boot runs before the light's setup.
-      this->light_state_->make_call().set_effect(uint32_t{this->last_effect_index_}).perform();
     }
     this->enabled_ = enabled;
   }

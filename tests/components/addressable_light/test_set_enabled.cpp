@@ -56,6 +56,18 @@ class SetEnabled : public ::testing::Test {
   }
   void start_effect_(uint32_t index) { this->state_.make_call().set_effect(index).perform(); }
   uint32_t effect_index_() const { return this->state_.get_current_effect_index(); }
+  // The light may draw once, in its next loop
+  void expect_display_stays_() {
+    delay(2);
+    this->state_.loop();
+    this->display_.display();
+    for (int i = 0; i < 3; i++) {
+      EXPECT_EQ(this->strip_[0].get_raw(), DISPLAY_COLOR);
+      delay(100);
+      this->state_.loop();
+    }
+    EXPECT_EQ(this->strip_[0].get_raw(), DISPLAY_COLOR);
+  }
 
   Strip strip_;
   light::AddressableLightState state_{&strip_};
@@ -75,17 +87,12 @@ TEST_F(SetEnabled, StopsEffectStartedWhileEnabled) {
   EXPECT_EQ(this->effect_index_(), EFFECT);
 }
 
-// Stopping an effect starts the light's default transition
+// Taking over from the light starts its default transition
 TEST_F(SetEnabled, LightDoesNotFadeOverTheDisplay) {
   this->state_.set_default_transition_length(1000);
   this->start_effect_(EFFECT);
   this->display_.set_enabled(true);
-  this->display_.display();
-  for (int i = 0; i < 3; i++) {
-    delay(100);
-    this->state_.loop();
-    EXPECT_EQ(this->strip_[0].get_raw(), DISPLAY_COLOR);
-  }
+  this->expect_display_stays_();
 }
 
 TEST_F(SetEnabled, EndsAFadeThatIsAlreadyRunning) {
@@ -93,7 +100,33 @@ TEST_F(SetEnabled, EndsAFadeThatIsAlreadyRunning) {
   this->display_.set_enabled(false);
   ASSERT_TRUE(this->state_.is_transitioning());
   this->display_.set_enabled(true);
-  EXPECT_FALSE(this->state_.is_transitioning());
+  this->expect_display_stays_();
+}
+
+TEST_F(SetEnabled, VisibleWithTheLightTurnedOffBefore) {
+  this->state_.set_default_transition_length(1000);
+  this->display_.set_enabled(false);
+  this->state_.turn_off().perform();
+  this->display_.set_enabled(true);
+  this->expect_display_stays_();
+}
+
+TEST_F(SetEnabled, VisibleWithTheLightOffAndNoFade) {
+  this->state_.set_default_transition_length(1000);
+  this->display_.set_enabled(false);
+  this->state_.turn_off().set_transition_length(0).perform();
+  this->display_.set_enabled(true);
+  this->expect_display_stays_();
+}
+
+// Without a transition the display keeps the light's brightness
+TEST_F(SetEnabled, NoTransitionKeepsTheLightsBrightness) {
+  this->display_.set_enabled(false);
+  this->state_.turn_on().set_brightness(0.5f).perform();
+  this->display_.set_enabled(true);
+  this->display_.display();
+  EXPECT_LT(this->strip_[0].get_raw().g, DISPLAY_COLOR.g);
+  EXPECT_GT(this->strip_[0].get_raw().g, 0);
 }
 
 // As from an on_boot automation with a high priority
