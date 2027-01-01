@@ -769,4 +769,16 @@ TEST_F(SprinklerSequenceTest, StartSingleValveForTheValveBeingLeftIsKept) {
                         {16000, "p0 on"}});
 }
 
+TEST_F(SprinklerSequenceTest, MultiplierSetToZeroKeepsAQueuedValveForLater) {
+  this->build_({NO_PUMP, NO_PUMP, NO_PUMP});
+  this->controller_->start_full_cycle();
+  this->advance_to_(1000);
+  this->controller_->queue_valve(2, 5);
+  this->controller_->set_multiplier(0.0f);
+
+  this->advance_to_(20000);
+  this->expect_events_({{0, "v0 on"}, {10000, "v0 off"}});
+  EXPECT_EQ(this->controller_->queued_valve(), optional<size_t>(2));
+}
+
 }  // namespace esphome::sprinkler::testing

@@ -940,6 +940,9 @@ optional<size_t> Sprinkler::next_valve_number_in_cycle_(const optional<size_t> f
 }
 
 optional<SprinklerNextRun> Sprinkler::peek_next_(const optional<size_t> after) {
+  if (this->multiplier() == 0) {
+    return nullopt;  // nothing runs, and the queue is kept for later
+  }
   while (this->queue_enabled() && !this->queued_valves_.empty()) {
     const auto &item = this->queued_valves_.back();
     if (item.run_duration == 0 && this->valve_run_duration(item.valve_number) == 0) {
@@ -949,12 +952,9 @@ optional<SprinklerNextRun> Sprinkler::peek_next_(const optional<size_t> after) {
     }
     const uint32_t run_duration =
         item.run_duration ? item.run_duration : this->valve_run_duration_scaled_(item.valve_number);
-    if (run_duration == 0) {
-      return nullopt;  // the multiplier is zero
-    }
     return SprinklerNextRun{item.valve_number, run_duration, QUEUE, false, false};
   }
-  if (!this->auto_advance() || this->multiplier() == 0) {
+  if (!this->auto_advance()) {
     return nullopt;
   }
   auto valve = this->next_valve_number_in_cycle_(after);
