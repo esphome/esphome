@@ -467,7 +467,7 @@ void ImprovBLEComponent::process_incoming_data_() {
         this->identify_start_ = millis();
         break;
       case improv::GET_WIFI_NETWORKS:
-        // Needs no authorization in the Improv BLE specification
+        // Answered without authorization, like IDENTIFY; the Improv BLE specification does not ask for it
         this->incoming_data_.clear();
         this->request_wifi_list_();
         break;
