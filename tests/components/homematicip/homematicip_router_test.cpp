@@ -159,6 +159,7 @@ class RouterTest : public AccessPointTest {
     ASSERT_TRUE(device.paired);
   }
   void pair_both_() {
+    is_connected = false;
     this->pair_(this->lamp_);
     this->pair_number_(this->plug_, 255, QR_CODE_2);
     this->range_extender_->set(1);
@@ -1029,7 +1030,9 @@ TEST_F(RouterTest, KeepsAMessageUntilThePlugIsKnown) {
 TEST_F(RouterTest, HearsAContactThatSleeps) {
   this->pair_both_();
   this->add_third_(this->contact_, 1, true);
-  this->third_device_->set_contact_publisher([](bool connected, float /*rssi*/) { is_connected = connected; });
+  static bool is_heard;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+  is_heard = false;      // The lamp sets the other one
+  this->third_device_->set_contact_publisher([](bool connected, float /*rssi*/) { is_heard = connected; });
   static int opening;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
   this->third_device_->set_status_publisher([](const Status &status) {
     const auto value = status.find(2, 1);
@@ -1043,11 +1046,11 @@ TEST_F(RouterTest, HearsAContactThatSleeps) {
       this->run_(3000);
       EXPECT_EQ(opening, i % 2 == 0 ? 200 : 0) << is_near;
       this->run_(10 * 60 * 1000);
-      EXPECT_TRUE(is_connected) << is_near;
+      EXPECT_TRUE(is_heard) << is_near;
     }
   }
   this->run_(6 * 60 * 1000);
-  EXPECT_FALSE(is_connected);
+  EXPECT_FALSE(is_heard);
   EXPECT_EQ(opening, -1);
 }
 
