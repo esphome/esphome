@@ -170,6 +170,20 @@ TEST_F(CustomDeviceTest, HandsOnNoRecording) {
   EXPECT_TRUE(this->messages_.empty());
 }
 
+// Unlike that of other devices, it is not used afterwards, as it may start something
+TEST_F(CustomDeviceTest, DoesNotHandOnTheFirstMessageOfADeviceThatIsBack) {
+  this->pair_(this->switch_);
+  this->radio_.loss = 1;
+  this->device_->request_status();
+  this->run_(20000);
+  this->radio_.loss = 0;
+  this->messages_.clear();
+  this->switch_.switch_by_hand(true);
+  this->run_(5000);
+  EXPECT_FALSE(this->messages_.empty());  // The answer to the hub
+  EXPECT_EQ(std::ranges::count_if(this->messages_, [](const Bytes &message) { return (message[2] & 0x20) == 0; }), 0);
+}
+
 // The hub does not know the counter then, and the next frame of the device has the one after that of the recording
 TEST_F(CustomDeviceTest, HandsOnNoRecordingAfterARestart) {
   this->pair_(this->switch_);
