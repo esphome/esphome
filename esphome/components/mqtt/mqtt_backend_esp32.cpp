@@ -4,7 +4,9 @@
 #ifdef USE_ESP32
 
 #include <algorithm>
+#include <cstring>
 #include <string>
+#include <utility>
 #include <esp_idf_version.h>
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -19,6 +21,12 @@ namespace esphome::mqtt {
 ESPHOME_LOG_TAG(TAG, "mqtt");
 
 bool MQTTBackendESP32::initialize_() {
+#ifdef USE_MQTT_IDF_ENQUEUE
+  if (!this->publish_queue_.has_buffer()) {
+    ESP_LOGE(TAG, "No memory for the publish queue");
+    return false;
+  }
+#endif
   mqtt_cfg_.broker.address.hostname = this->host_.c_str();
   mqtt_cfg_.broker.address.port = this->port_;
   mqtt_cfg_.session.keepalive = this->keep_alive_;
@@ -98,8 +106,6 @@ bool MQTTBackendESP32::initialize_() {
       is_initialized_ = false;
       return false;
     }
-    // Set the task handle so the queue can notify it
-    this->mqtt_queue_.set_task_to_notify(this->task_handle_);
 #endif
     return true;
   } else {
@@ -150,8 +156,7 @@ void MQTTBackendESP32::loop() {
   // IMPORTANT: Don't move this to the scheduler - if drops are due to memory
   // pressure, the scheduler's heap allocations would make things worse.
   if (this->drop_log_.allow(App.get_loop_component_start_time())) {
-    uint16_t dropped = this->mqtt_queue_.get_and_reset_dropped_count();
-    if (dropped > 0) {
+    if (const uint16_t dropped = std::exchange(this->publish_dropped_, 0); dropped > 0) {
       ESP_LOGW(TAG, "Dropped %u messages (%" PRIu32 "s)", dropped, DROP_LOG_INTERVAL_MS / 1000);
     }
   }
@@ -330,67 +335,48 @@ void MQTTBackendESP32::esphome_mqtt_task(void *params) {
     // Wait for notification indefinitely
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
-    // Process all queued items
-    struct QueueElement *elem;
-    while ((elem = this_mqtt->mqtt_queue_.pop()) != nullptr) {
+    // A copy, as the slot may be in 32-bit-only memory
+    QueuedOperation operation;
+    while (this_mqtt->publish_queue_.pop(operation)) {
       if (this_mqtt->connected()) {
-        switch (elem->type) {
+        switch (operation.type) {
           case MQTT_QUEUE_TYPE_SUBSCRIBE:
-            if (esp_mqtt_client_subscribe(this_mqtt->handler_.get(), elem->topic, elem->qos) == -1)
+            if (esp_mqtt_client_subscribe(this_mqtt->handler_.get(), operation.topic(), operation.qos) == -1)
               this_mqtt->count_lost_subscribe_();
             break;
 
           case MQTT_QUEUE_TYPE_UNSUBSCRIBE:
-            esp_mqtt_client_unsubscribe(this_mqtt->handler_.get(), elem->topic);
+            esp_mqtt_client_unsubscribe(this_mqtt->handler_.get(), operation.topic());
             break;
 
           case MQTT_QUEUE_TYPE_PUBLISH:
-            esp_mqtt_client_publish(this_mqtt->handler_.get(), elem->topic, elem->payload, elem->payload_len, elem->qos,
-                                    elem->retain);
-            break;
-
-          default:
-            ESP_LOGE(TAG, "Invalid operation type from MQTT queue");
+            esp_mqtt_client_publish(this_mqtt->handler_.get(), operation.topic(), operation.payload(),
+                                    operation.payload_len, operation.qos, operation.retain);
             break;
         }
-      } else if (elem->type == MQTT_QUEUE_TYPE_SUBSCRIBE) {
+      } else if (operation.type == MQTT_QUEUE_TYPE_SUBSCRIBE) {
         this_mqtt->count_lost_subscribe_();
       }
-      this_mqtt->mqtt_outbound_pool_.release(elem);
+      operation.release();
     }
   }
 }
 
 bool MQTTBackendESP32::enqueue_(MqttQueueTypeT type, const char *topic, int qos, bool retain, const char *payload,
                                 size_t len) {
-  auto *elem = this->mqtt_outbound_pool_.allocate();
-
-  if (!elem) {
-    // Queue is full - increment counter but don't log immediately.
-    // Logging here can cause a cascade effect: if MQTT logging is enabled,
-    // each dropped message would generate a log message, which could itself
-    // be sent via MQTT, causing more drops and more logs in a feedback loop
-    // that eventually triggers a watchdog reset. Instead, we log periodically
-    // in loop() to prevent blocking the event loop during spikes.
-    this->mqtt_queue_.increment_dropped_count();
+  QueuedOperation operation{};
+  operation.type = type;
+  operation.qos = qos;
+  operation.retain = retain;
+  if (!this->publish_queue_.has_buffer() || this->publish_queue_.full() || !operation.set_data(topic, payload, len)) {
+    // Counted here, logged in loop()
+    this->publish_dropped_++;
     return false;
   }
-
-  elem->type = type;
-  elem->qos = qos;
-  elem->retain = retain;
-
-  // Use the helper to allocate and copy data
-  if (!elem->set_data(topic, payload, len)) {
-    // Allocation failed, return elem to pool
-    this->mqtt_outbound_pool_.release(elem);
-    // Increment counter without logging to avoid cascade effect during memory pressure
-    this->mqtt_queue_.increment_dropped_count();
-    return false;
-  }
-
-  // Push to queue - always succeeds since we allocated from the pool
-  this->mqtt_queue_.push(elem);
+  this->publish_queue_.push(operation);
+  // While not connected the task would discard it; CONNECTED wakes the task to send what is queued
+  if (this->is_connected_)
+    xTaskNotifyGive(this->task_handle_);
   return true;
 }
 #endif  // USE_MQTT_IDF_ENQUEUE
