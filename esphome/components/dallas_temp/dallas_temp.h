@@ -38,14 +38,28 @@ class DallasTemperatureSensor final : public PollingComponent, public sensor::Se
   /// Get the resolution from the scratch pad that was read last.
   uint8_t sensor_resolution_() const;
   /// Set the resolution, as soon as the sensor answers and again if it was lost. Returns false to try again.
+  /// Uses the blocking calls, also from update(). That is rare: only when the sensor is not configured.
   bool configure_();
   /// Publish NAN for an update that cannot start. The flag is cleared after, so an automation cannot recurse.
   void abort_update_();
   void start_conversion_();
-  /// Read the scratch pad and check its checksum.
+  /// Read the scratch pad with the blocking calls and check its checksum.
   bool read_scratch_pad_();
   bool check_scratch_pad_();
   float get_temp_c_();
+  /// Log a warning naming this sensor, the step and the reason, set the status warning and return false
+  /// unless the transaction ended with TRANSACTION_STATUS_OK.
+  bool check_transaction_status_(one_wire::TransactionStatus status, bool conversion_step);
+  /// Set the command and the read length of the next step and submit it. The transaction must not be pending.
+  void submit_(const uint8_t *command, uint8_t read_len);
+  void handle_transaction_done_(one_wire::TransactionStatus status);
+  static void on_transaction_done(void *context, one_wire::TransactionStatus status);
+
+  /// One transaction for both steps of a cycle: Convert T (read_len 0), then Read Scratch Pad.
+  /// submit_() sets the address, the command and read_len while the transaction is not pending.
+  /// The other fields never change.
+  one_wire::Transaction transaction_{
+      .read_data = this->scratch_pad_, .on_done = on_transaction_done, .context = this, .write_len = 1};
 };
 
 }  // namespace esphome::dallas_temp

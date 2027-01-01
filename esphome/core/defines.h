@@ -810,6 +810,7 @@
 #define USE_ESPNOW_DATA_RATE
 #define USE_ESPNOW_WORD_ONLY_PACKETS
 #define USE_ESPNOW_WORD_ONLY_SLOTS
+#define USE_ONE_WIRE_RMT
 
 #ifndef USE_HOST  // web_server, captive_portal: no ESPAsyncWebServer on host
 #define USE_CAPTIVE_PORTAL

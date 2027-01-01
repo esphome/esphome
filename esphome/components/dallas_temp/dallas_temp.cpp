@@ -58,8 +58,10 @@ void DallasTemperatureSensor::dump_config() {
 
 void DallasTemperatureSensor::update() {
   // A new conversion would discard the running one, and with a short update interval none would ever be read
-  if (this->updating_)
+  if (this->updating_) {
+    ESP_LOGD(TAG, "'%s': skipping a cycle, the last one still runs", LOG_STR_ARG(this->get_log_name()));
     return;
+  }
   this->updating_ = true;
   if (this->address_ == 0) {
     if (!this->find_late_address_()) {
@@ -92,42 +94,91 @@ void DallasTemperatureSensor::abort_update_() {
 }
 
 void DallasTemperatureSensor::start_conversion_() {
-  // Otherwise the scratch pad would be read without a new conversion, and the old value published
-  if (!this->send_command_(DALLAS_COMMAND_START_CONVERSION)) {
-    this->status_set_warning(LOG_STR("bus reset failed"));
-    this->abort_update_();
+  // Clear before submit(): a bus that finishes inside submit() may set a new warning there.
+  this->status_clear_warning();
+  this->submit_(&DALLAS_COMMAND_START_CONVERSION, 0);
+}
+
+void DallasTemperatureSensor::submit_(const uint8_t *command, uint8_t read_len) {
+  this->transaction_.address = this->address_;  // Can be found after setup()
+  this->transaction_.write_data = command;
+  this->transaction_.read_len = read_len;
+  // Cannot fail: submit() only refuses a pending transaction, and both callers run when it is not pending
+  this->bus_->submit(&this->transaction_);
+}
+
+static const LogString *transaction_status_to_str(one_wire::TransactionStatus status) {
+  switch (status) {
+    case one_wire::TransactionStatus::TRANSACTION_STATUS_NO_PRESENCE:
+      return LOG_STR("no device answered the reset");
+    case one_wire::TransactionStatus::TRANSACTION_STATUS_BUS_LOW:
+      return LOG_STR("bus held low");
+    case one_wire::TransactionStatus::TRANSACTION_STATUS_CAPTURE_ERROR:
+      return LOG_STR("capture error");
+    case one_wire::TransactionStatus::TRANSACTION_STATUS_TIMEOUT:
+      return LOG_STR("timeout");
+    case one_wire::TransactionStatus::TRANSACTION_STATUS_HARDWARE_ERROR:
+      return LOG_STR("hardware error");
+    default:
+      return LOG_STR("unknown error");
+  }
+}
+
+bool DallasTemperatureSensor::check_transaction_status_(one_wire::TransactionStatus status, bool conversion_step) {
+  if (status == one_wire::TransactionStatus::TRANSACTION_STATUS_OK)
+    return true;
+  const LogString *reason = transaction_status_to_str(status);
+  ESP_LOGW(TAG, "'%s' - %s failed: %s", LOG_STR_ARG(this->get_log_name()),
+           conversion_step ? LOG_STR_LITERAL("starting the conversion") : LOG_STR_LITERAL("reading scratch pad"),
+           LOG_STR_ARG(reason));
+  this->status_set_warning(reason);
+  return false;
+}
+
+void DallasTemperatureSensor::on_transaction_done(void *context, one_wire::TransactionStatus status) {
+  static_cast<DallasTemperatureSensor *>(context)->handle_transaction_done_(status);
+}
+
+void DallasTemperatureSensor::handle_transaction_done_(one_wire::TransactionStatus status) {
+  const bool conversion_step = this->transaction_.read_len == 0;
+  const bool ok = this->check_transaction_status_(status, conversion_step);
+  if (conversion_step) {
+    if (!ok) {
+      // Otherwise the scratch pad would be read without a new conversion, and the old value published
+      this->abort_update_();
+      return;
+    }
+    this->set_timeout(CONVERSION_TIMEOUT_ID, this->millis_to_wait_for_conversion_(),
+                      [this] { this->submit_(&DALLAS_COMMAND_READ_SCRATCH_PAD, sizeof(this->scratch_pad_)); });
     return;
   }
-  this->status_clear_warning();
 
-  this->set_timeout(CONVERSION_TIMEOUT_ID, this->millis_to_wait_for_conversion_(), [this] {
-    this->updating_ = false;
-    if (!this->read_scratch_pad_()) {
+  this->updating_ = false;
+  if (!ok || !this->check_scratch_pad_()) {
+    this->publish_state(NAN);
+    return;
+  }
+  if (!this->is_ds18s20_() && this->sensor_resolution_() != this->resolution_) {
+    // Lost with the power, or changed by set_resolution()
+    this->configured_ = false;
+    if (this->sensor_resolution_() > this->resolution_) {
+      // The conversion takes longer than the time we waited
+      this->status_set_warning(LOG_STR("resolution differs"));
       this->publish_state(NAN);
       return;
     }
-    if (!this->is_ds18s20_() && this->sensor_resolution_() != this->resolution_) {
-      // Lost with the power, or changed by set_resolution()
-      this->configured_ = false;
-      if (this->sensor_resolution_() > this->resolution_) {
-        // The conversion takes longer than the time we waited
-        this->status_set_warning(LOG_STR("resolution differs"));
-        this->publish_state(NAN);
-        return;
-      }
-    }
+  }
 
-    float tempc = this->get_temp_c_();
-    ESP_LOGD(TAG, "'%s': Got Temperature=%f°C", LOG_STR_ARG(this->get_log_name()), tempc);
-    this->publish_state(tempc);
-  });
+  float tempc = this->get_temp_c_();
+  ESP_LOGD(TAG, "'%s': Got Temperature=%f°C", LOG_STR_ARG(this->get_log_name()), tempc);
+  this->publish_state(tempc);
 }
 
+// Blocking, only for configure_()
 bool DallasTemperatureSensor::read_scratch_pad_() {
   if (!this->send_command_(DALLAS_COMMAND_READ_SCRATCH_PAD)) {
-    ESP_LOGW(TAG, "'%s' - reading scratch pad failed bus reset", LOG_STR_ARG(this->get_log_name()));
-    this->status_set_warning(LOG_STR("bus reset failed"));
-    return false;
+    // select() has already logged a bus held low
+    return this->check_transaction_status_(one_wire::TransactionStatus::TRANSACTION_STATUS_NO_PRESENCE, false);
   }
   for (uint8_t &i : this->scratch_pad_) {
     i = this->bus_->read8();
