@@ -1,0 +1,37 @@
+usb_hid:
+  id: hid_devices
+  on_key_press:
+    - logger.log:
+        format: "Key %u pressed, modifiers %u"
+        args: [x, modifiers]
+  on_key_release:
+    - logger.log:
+        format: "Key %u released, modifiers %u"
+        args: [x, modifiers]
+  on_mouse_move:
+    - logger.log:
+        format: "Mouse moved %d, %d"
+        args: [x, y]
+  on_mouse_wheel:
+    - logger.log:
+        format: "Wheel %d"
+        args: [x]
+  on_mouse_button_press:
+    - logger.log:
+        format: "Button %u pressed"
+        args: [x]
+  on_mouse_button_release:
+    - logger.log:
+        format: "Button %u released"
+        args: [x]
+
+key_collector:
+  - id: usb_hid_collector
+    source_id: hid_devices
+    min_length: 1
+    end_keys: "\r"
+    back_keys: "\b"
+    on_result:
+      - logger.log:
+          format: "Typed %s"
+          args: [x.c_str()]
