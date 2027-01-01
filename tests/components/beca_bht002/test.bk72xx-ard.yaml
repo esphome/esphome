@@ -1,0 +1,6 @@
+substitutions:
+  heating_state_pin: P24
+
+packages:
+  uart: !include ../../test_build_components/common/uart/bk72xx-ard.yaml
+  beca_bht002: !include common.yaml
