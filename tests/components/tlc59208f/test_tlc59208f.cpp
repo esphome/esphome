@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <ostream>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/tlc59208f/tlc59208f_output.h"
@@ -27,8 +28,11 @@ class RecordingBus : public i2c::I2CBus {
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *write_buffer, size_t write_count, uint8_t *read_buffer,
                              size_t read_count) override {
     EXPECT_EQ(read_count, 0u);
-    if (address != ADDRESS)
-      return i2c::ERROR_OK;  // the software reset call
+    if (address != ADDRESS) {
+      // The software reset call
+      this->other_transfers.push_back({address, std::vector<uint8_t>(write_buffer, write_buffer + write_count)});
+      return i2c::ERROR_OK;
+    }
     uint8_t reg = write_buffer[0] & 0x7F;
     const bool auto_increment = (write_buffer[0] & 0x80) != 0;
     if (reg == this->fail_register && this->failures > 0) {
@@ -44,6 +48,7 @@ class RecordingBus : public i2c::I2CBus {
   }
 
   std::vector<RegisterWrite> writes;
+  std::vector<std::pair<uint8_t, std::vector<uint8_t>>> other_transfers;
   uint8_t fail_register{0xFF};
   unsigned failures{0};
 };
@@ -78,6 +83,7 @@ struct SetupCase {
   const char *name;
   Device device;
   uint8_t first_ledout_register;
+  std::vector<std::pair<uint8_t, std::vector<uint8_t>>> reset_transfers;
 };
 
 class SetupTest : public ::testing::TestWithParam<SetupCase> {};
@@ -96,12 +102,13 @@ TEST_P(SetupTest, SetupClearsPwmBeforeEnablingOutputs) {
   for (uint8_t i = 0; i < c.device.channels / 4; i++)
     expected.push_back({static_cast<uint8_t>(c.first_ledout_register + i), 0xAA});
   EXPECT_EQ(bus.writes, expected);
+  EXPECT_EQ(bus.other_transfers, c.reset_transfers);
   EXPECT_FALSE(output->is_failed());
 }
 
 INSTANTIATE_TEST_SUITE_P(Devices, SetupTest,
-                         ::testing::Values(SetupCase{"Pca9635", PCA9635, 0x14},
-                                           SetupCase{"Tlc59208f", TLC59208F, 0x0C}),
+                         ::testing::Values(SetupCase{"Pca9635", PCA9635, 0x14, {}},
+                                           SetupCase{"Tlc59208f", TLC59208F, 0x0C, {{0x4B, {0xA5, 0x5A}}}}),
                          [](const ::testing::TestParamInfo<SetupCase> &info) { return info.param.name; });
 
 class SetupFailureTest : public ::testing::TestWithParam<uint8_t> {};
