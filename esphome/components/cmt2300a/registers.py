@@ -113,8 +113,9 @@ OUTPUT_POWERS = {
 LOWEST_POWER = (0x1C, 0x00, 0x00)
 
 # Registers 0x0C to 0x17: standby after sending, stay in receive mode after a packet, and hold the signal strength
-# measured at the sync word, averaged over 8 values
-SYSTEM_BANK = bytes.fromhex("AE E0 35 00 00 F4 10 E2 42 20 12 81")
+# measured at the sync word, averaged over 8 values. The calibration of the sleep timer's oscillator is off, as AN142
+# advises for when the timer is not used. With it, 3 of 400 changes to receive mode took over 5 ms instead of under 2.
+SYSTEM_BANK = bytes.fromhex("AE 00 35 00 00 F4 10 E2 42 20 12 81")
 
 # Power ramp registers for some bitrates; the closest one is used
 POWER_RAMPS = {

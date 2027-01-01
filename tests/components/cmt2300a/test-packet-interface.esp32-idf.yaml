@@ -1,0 +1,8 @@
+substitutions:
+  cs_pin: GPIO4
+  fifo_cs_pin: GPIO5
+  irq_pin: GPIO16
+
+packages:
+  spi_software: !include ../../test_build_components/common/spi_software/esp32-idf.yaml
+  cmt2300a: !include common-packet-interface.yaml
