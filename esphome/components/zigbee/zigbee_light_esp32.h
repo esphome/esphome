@@ -55,6 +55,10 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   void make_call_();
   void set_attr_internal() override;
   void report_internal(bool has_lock) override;
+  // A hub move publishes 10 to 15 times a second, and reporting every step crowds the hub's commands off the network
+  static constexpr uint32_t FORCED_REPORT_INTERVAL_MS = 500;
+  /// Forced report, at most one per FORCED_REPORT_INTERVAL_MS; a held one reports the latest values when it ends.
+  void send_forced_report_(bool has_lock);
   /// True shortly after a timed off or a fade was stopped; the light's state is then written again over the value.
   bool held_();
   template<typename T> bool read_attr_(uint16_t cluster_id, uint16_t attr_id, T &value) const {
@@ -91,6 +95,7 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   uint32_t hold_start_{0};
   // Zigbee events queued when a local change was last written; older ones carry values it overwrote and are dropped
   uint32_t drop_before_{0};
+  RateLimiter<FORCED_REPORT_INTERVAL_MS> forced_report_limit_;
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   TransitionSamples samples_;
   // The first Zigbee event of the pending call
@@ -110,6 +115,7 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   bool call_pending_ : 1 {false};
   bool hold_active_ : 1 {false};
   bool hold_after_timer_ : 1 {false};
+  bool forced_report_due_ : 1 {false};
   // The pending call's on/off from Zigbee
   bool zigbee_on_set_ : 1 {false};
   bool zigbee_on_ : 1 {false};

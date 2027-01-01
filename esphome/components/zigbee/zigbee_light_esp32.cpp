@@ -9,6 +9,7 @@ namespace esphome::zigbee {
 
 static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
 static constexpr uint32_t COLOR_MODE_RETRY_TIMEOUT_ID = 1;
+static constexpr uint32_t FORCED_REPORT_TIMEOUT_ID = 2;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 #ifdef USE_LIGHT_BRIGHTNESS
@@ -82,7 +83,7 @@ void ZigbeeLight::on_remote_values_() {
     this->sync_color_mode_();
 #endif
     if (this->force_report_) {
-      this->report();
+      this->send_forced_report_(false);
     }
     return;
   }
@@ -571,9 +572,27 @@ void ZigbeeLight::set_attr_internal() {
   // when the report has to wait for join
   this->set_attr_requested_ = false;
   if (this->force_report_) {
-    this->report_internal(true);
+    this->send_forced_report_(true);
   }
   esp_zigbee_lock_release();
+}
+
+void ZigbeeLight::send_forced_report_(bool has_lock) {
+  if (!this->forced_report_limit_.allow(App.get_loop_component_start_time())) {
+    if (!this->forced_report_due_) {
+      this->forced_report_due_ = true;
+      this->set_timeout(FORCED_REPORT_TIMEOUT_ID, FORCED_REPORT_INTERVAL_MS, [this]() {
+        this->forced_report_due_ = false;
+        this->send_forced_report_(false);
+      });
+    }
+    return;
+  }
+  if (has_lock) {
+    this->report_internal(true);
+  } else {
+    this->report();
+  }
 }
 
 void ZigbeeLight::report_internal(bool has_lock) {
