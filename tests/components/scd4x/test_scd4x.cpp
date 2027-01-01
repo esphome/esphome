@@ -550,6 +550,31 @@ TEST_F(SCD4XTest, LowPowerRestartWaitsForThirtySecondInterval) {
   EXPECT_TRUE(this->co2_.has_state());
 }
 
-}  // namespace esphome::scd4x::testing
+TEST_F(SCD4XTest, RestartLogMeasuresFromRecoveryWhenSingleShotStarts) {
+  this->advance_(5000);
+  for (int i = 0; i < 3; i++) {
+    this->component_.update();
+    this->advance_(1);
+  }
+  this->advance_(501);
+  ASSERT_EQ(this->bus_.last_command(), 0x21b1);
+  this->advance_(5001);
+  this->component_.set_measurement_mode(SINGLE_SHOT);
+  this->bus_.ready_status = 1;
+  this->component_.update();
 
+  const auto baud_rate = logger::global_logger->get_baud_rate();
+  logger::global_logger->set_baud_rate(115200);
+  ::testing::internal::CaptureStdout();
+  this->advance_(5001);
+  const std::string log = ::testing::internal::GetCapturedStdout();
+  logger::global_logger->set_baud_rate(baud_rate);
+  const std::string prefix = "First valid sample after restart: ";
+  const auto position = log.find(prefix);
+  ASSERT_NE(position, std::string::npos) << log;
+  const auto elapsed = std::stoul(log.substr(position + prefix.size()));
+  EXPECT_GE(elapsed, 10000U);
+}
+
+}  // namespace esphome::scd4x::testing
 #endif

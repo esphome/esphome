@@ -163,9 +163,12 @@ void SCD4XComponent::dump_config() {
 }
 
 void SCD4XComponent::update() {
-  if (!this->initialized_ || this->recovering_ || this->resetting_ || this->calibrating_ || this->diagnosing_) {
+  if (!this->initialized_ || this->operation_ != Operation::IDLE)
     return;
-  }
+#ifdef USE_SCD4X_READY_DIAGNOSTICS
+  if (this->diagnosing_)
+    return;
+#endif
 
   if (this->ambient_pressure_source_sensor_ != nullptr) {
     float pressure = this->ambient_pressure_source_sensor_->state;
@@ -184,7 +187,7 @@ void SCD4XComponent::update() {
 }
 
 void SCD4XComponent::poll_measurement_() {
-  if (this->resetting_ || this->calibrating_ || this->recovering_)
+  if (this->operation_ != Operation::IDLE)
     return;
   if (!this->write_command(SCD4X_CMD_GET_DATA_READY_STATUS)) {
     ESP_LOGW(TAG, "Data ready status command failed");
@@ -202,15 +205,19 @@ void SCD4XComponent::poll_measurement_() {
   if ((raw_read_status & 0x07ff) == 0) {
     const bool periodic = this->measurement_mode_ == PERIODIC || this->measurement_mode_ == LOW_POWER_PERIODIC;
     const uint32_t interval = this->measurement_mode_ == LOW_POWER_PERIODIC ? 30000 : 5000;
-    if (periodic && millis() - this->sample_period_start_ms_ < interval)
+    if (periodic && millis() - this->sample_period_start_ms_ < interval) {
       return;
+    }
+#ifdef USE_SCD4X_READY_DIAGNOSTICS
     if (!this->diagnosing_) {
+#endif
       if (this->has_sample_) {
         ESP_LOGW(TAG, "Data not ready: status=0x%04X, last sample %u ms ago", raw_read_status,
                  (unsigned) (millis() - this->sample_period_start_ms_));
       } else {
         ESP_LOGW(TAG, "Data not ready: status=0x%04X, no valid sample yet", raw_read_status);
       }
+#ifdef USE_SCD4X_READY_DIAGNOSTICS
     }
     if (this->ready_diagnostics_ && periodic) {
       if (!this->diagnosing_) {
@@ -230,6 +237,7 @@ void SCD4XComponent::poll_measurement_() {
       if (this->diagnostic_checks_ < 10)
         return;
     }
+#endif
     this->handle_poll_failure_();
     return;
   }
@@ -246,11 +254,13 @@ void SCD4XComponent::poll_measurement_() {
     this->handle_poll_failure_();
     return;
   }
+#ifdef USE_SCD4X_READY_DIAGNOSTICS
   if (this->diagnosing_) {
     this->cancel_interval(DIAGNOSTIC_INTERVAL_ID);
     this->diagnosing_ = false;
     ESP_LOGI(TAG, "Data ready after %u ms of diagnostics", (unsigned) (millis() - this->diagnostic_start_ms_));
   }
+#endif
   if (this->awaiting_restart_sample_) {
     ESP_LOGI(TAG, "First valid sample after restart: %u ms", (unsigned) (millis() - this->restart_ms_));
     this->awaiting_restart_sample_ = false;
@@ -272,10 +282,12 @@ void SCD4XComponent::poll_measurement_() {
 }
 
 void SCD4XComponent::handle_poll_failure_() {
+#ifdef USE_SCD4X_READY_DIAGNOSTICS
   if (this->diagnosing_) {
     this->cancel_interval(DIAGNOSTIC_INTERVAL_ID);
     this->diagnosing_ = false;
   }
+#endif
   this->status_set_warning();
   if (this->measurement_mode_ != PERIODIC && this->measurement_mode_ != LOW_POWER_PERIODIC)
     return;
@@ -290,7 +302,7 @@ void SCD4XComponent::handle_poll_failure_() {
     ESP_LOGW(TAG, "Measurement stop command failed");
     return;
   }
-  this->recovering_ = true;
+  this->operation_ = Operation::RECOVERING;
   // The sensor requires 500 ms after the stop command.
   this->set_timeout(500, [this]() {
     const bool started = this->start_measurement_();
@@ -300,7 +312,7 @@ void SCD4XComponent::handle_poll_failure_() {
       ESP_LOGI(TAG, "Restart start command failed");
     }
     if (!started) {
-      this->recovering_ = false;
+      this->operation_ = Operation::IDLE;
       this->status_set_warning();
       return;
     }
@@ -310,7 +322,7 @@ void SCD4XComponent::handle_poll_failure_() {
     const uint32_t interval = this->measurement_mode_ == LOW_POWER_PERIODIC ? 30000 : 5000;
     this->set_timeout(interval, [this]() {
       this->failed_polls_ = 0;
-      this->recovering_ = false;
+      this->operation_ = Operation::IDLE;
     });
   });
 }
@@ -321,18 +333,20 @@ bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentrati
     periodic measurement or single shot) for > 3 minutes in an environment with homogeneous and constant CO2
     concentration before performing a forced recalibration.
   */
-  if (this->recovering_ || this->resetting_ || this->calibrating_)
+  if (this->operation_ != Operation::IDLE)
     return false;
   if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
     ESP_LOGE(TAG, "Failed to stop measurements");
     this->status_set_warning();
     return false;
   }
-  this->calibrating_ = true;
+  this->operation_ = Operation::CALIBRATING;
+#ifdef USE_SCD4X_READY_DIAGNOSTICS
   if (this->diagnosing_) {
     this->cancel_interval(DIAGNOSTIC_INTERVAL_ID);
     this->diagnosing_ = false;
   }
+#endif
   this->set_timeout(500, [this, current_co2_concentration]() {
     bool calibrated = false;
     if (this->write_command(SCD4X_CMD_PERFORM_FORCED_CALIBRATION, current_co2_concentration)) {
@@ -359,13 +373,13 @@ bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentrati
     }
     if (!calibrated || !restarted)
       this->status_set_warning();
-    this->calibrating_ = false;
+    this->operation_ = Operation::IDLE;
   });
   return true;
 }
 
 bool SCD4XComponent::factory_reset() {
-  if (!this->initialized_ || this->recovering_ || this->resetting_ || this->calibrating_)
+  if (!this->initialized_ || this->operation_ != Operation::IDLE)
     return false;
   if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
     ESP_LOGE(TAG, "Failed to stop measurements");
@@ -373,16 +387,18 @@ bool SCD4XComponent::factory_reset() {
     return false;
   }
 
-  this->resetting_ = true;
+  this->operation_ = Operation::RESETTING;
+#ifdef USE_SCD4X_READY_DIAGNOSTICS
   if (this->diagnosing_) {
     this->cancel_interval(DIAGNOSTIC_INTERVAL_ID);
     this->diagnosing_ = false;
   }
+#endif
   this->set_timeout(500, [this]() {
     if (!this->write_command(SCD4X_CMD_FACTORY_RESET)) {
       ESP_LOGE(TAG, "Failed to send factory reset command");
       this->status_set_warning();
-      this->resetting_ = false;
+      this->operation_ = Operation::IDLE;
       return;
     }
     // The sensor does not accept commands for 1200 ms after a factory reset.
@@ -390,14 +406,14 @@ bool SCD4XComponent::factory_reset() {
       if (!this->start_measurement_()) {
         ESP_LOGE(TAG, "Failed to restart measurements after factory reset");
       }
-      this->resetting_ = false;
+      this->operation_ = Operation::IDLE;
     });
   });
   return true;
 }
 
 void SCD4XComponent::set_ambient_pressure_compensation(float pressure_in_hpa) {
-  if (this->resetting_)
+  if (this->operation_ == Operation::RESETTING)
     return;
   uint16_t new_ambient_pressure = static_cast<uint16_t>(pressure_in_hpa);
   if (!this->initialized_) {

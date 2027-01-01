@@ -100,7 +100,6 @@ CONFIG_SCHEMA = cv.All(
 )
 
 SETTING_MAP = {
-    CONF_READY_DIAGNOSTICS: "set_ready_diagnostics",
     CONF_AUTOMATIC_SELF_CALIBRATION: "set_automatic_self_calibration",
     CONF_AUTOMATIC_SELF_CALIBRATION_TARGET: "set_automatic_self_calibration_target",
     CONF_ALTITUDE_COMPENSATION: "set_altitude_compensation",
@@ -123,6 +122,10 @@ async def to_code(config: ConfigType) -> None:
         var.set_ambient_pressure_source_sensor,
         config.get(CONF_AMBIENT_PRESSURE_COMPENSATION_SOURCE),
     )
+
+    if config[CONF_READY_DIAGNOSTICS]:
+        cg.add_define("USE_SCD4X_READY_DIAGNOSTICS")
+        cg.add(var.set_ready_diagnostics(True))
 
     cg.add(var.set_measurement_mode(config[CONF_MEASUREMENT_MODE]))
 
