@@ -352,6 +352,7 @@ json::SerializationBuffer<> WebServer::get_config_json() {
   json::JsonBuilder builder;
   JsonObject root = builder.root();
 
+  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
   root[ESPHOME_F("title")] = linked(App.get_friendly_name().empty() ? App.get_name() : App.get_friendly_name());
   char comment_buffer[Application::ESPHOME_COMMENT_SIZE_MAX];
   App.get_comment_string(comment_buffer);
@@ -1538,12 +1539,12 @@ void WebServer::entity_json_(radio_frequency::RadioFrequency *obj, JsonDetail st
 
 #ifdef USE_EVENT
 
+// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
 void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   // Only GET reaches here (canHandle ensures this), which find_post_target_ answers
   this->find_post_target_(request, App.get_events(), match);
 }
 
-// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
 void WebServer::entity_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
