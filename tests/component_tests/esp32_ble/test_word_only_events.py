@@ -24,7 +24,9 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
     ("variant", "extra", "reserve", "queue_size", "features", "reserved"),
     [
         # 87 events with the heap block header; the queue's two slot arrays are reserved
-        pytest.param("esp32", "", 16, 88, {GATE: 87 * 88}, 2 * (352 + 4), id="esp32"),
+        pytest.param(
+            "esp32", "", 16, 88, {GATE: (87 * 88, 87 * 88)}, 2 * (352 + 4), id="esp32"
+        ),
         # With PSRAM the events go to PSRAM, but the longer queue's slot arrays are still word-only
         pytest.param("esp32", "psram:\n", 16, 100, {}, 2 * (400 + 4), id="esp32_psram"),
         # Other variants have no word-only heap
@@ -33,7 +35,13 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
         # Six clients grow the queue by the extra reserve, keeping the advertisement share; TLSF rounds the
         # larger slot arrays up to its 32-byte size class
         pytest.param(
-            "esp32", CLIENTS, 46, 118, {GATE: 117 * 88}, 2 * (480 + 4), id="six"
+            "esp32",
+            CLIENTS,
+            46,
+            118,
+            {GATE: (117 * 88, 117 * 88)},
+            2 * (480 + 4),
+            id="six",
         ),
         pytest.param(
             "esp32", "psram:\n" + CLIENTS, 46, 130, {}, 2 * (544 + 4), id="six_psram"
@@ -44,7 +52,7 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
             CLIENTS + "esp32_ble_server: {}\n",
             60,
             132,
-            {GATE: 131 * 88},
+            {GATE: (131 * 88, 131 * 88)},
             2 * (544 + 4),
             id="six_and_server",
         ),
@@ -57,7 +65,7 @@ def test_word_only_event_pool(
     extra: str,
     reserve: int,
     queue_size: int,
-    features: dict[str, int],
+    features: dict[str, tuple[int, int]],
     reserved: int,
 ) -> None:
     """The queue length and reserve go to ble.h, and only the original ESP32 without PSRAM asks for the word-only
