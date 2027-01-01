@@ -1280,6 +1280,8 @@ TEST_F(CoverAndLampTest, AnInterruptedCommandDoesNotRunTwice) {
 // Also if it only confirms the command, without its state
 TEST_F(CoverAndLampTest, AnInterruptedCommandIsSentAgainIfItWasLostOrIgnored) {
   this->pair_second_(this->lamp_);
+  // Or the devices can disturb each other for so long that the hub gives the command up, or sends it again too late
+  this->radio_.is_polite = true;
   for (const bool only_confirms : {false, true}) {
     this->lamp_.only_confirms = only_confirms;
     for (const bool is_ignored : {false, true}) {
