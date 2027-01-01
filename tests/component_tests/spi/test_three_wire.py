@@ -1,7 +1,5 @@
 """Tests for devices that answer on the MOSI line."""
 
-from unittest.mock import AsyncMock
-
 import pytest
 
 from esphome import config_validation as cv
@@ -41,8 +39,19 @@ def _validate(
     )({CONF_SPI_ID: ID("bus")})
 
 
-def test_accepts_a_software_bus(set_core_config: SetCoreConfigCallable) -> None:
-    _validate(set_core_config, {CONF_MOSI_PIN: CHIP_PIN}, three_wire=True)
+@pytest.mark.parametrize(
+    ("bus", "options"),
+    [
+        pytest.param({CONF_MOSI_PIN: CHIP_PIN}, {"three_wire": True}, id="three_wire"),
+        pytest.param(
+            {CONF_MOSI_PIN: EXPANDER_PIN, CONF_INTERFACE_INDEX: 0}, {}, id="other"
+        ),
+    ],
+)
+def test_accepts_a_bus(
+    set_core_config: SetCoreConfigCallable, bus: ConfigType, options: dict[str, bool]
+) -> None:
+    _validate(set_core_config, bus, **options)
 
 
 @pytest.mark.parametrize(
@@ -60,23 +69,25 @@ def test_refuses_a_bus_that_cannot_read(
         _validate(set_core_config, bus, three_wire=True)
 
 
-def test_other_devices_can_use_any_bus(set_core_config: SetCoreConfigCallable) -> None:
-    bus = {CONF_MOSI_PIN: EXPANDER_PIN, CONF_INTERFACE_INDEX: 0}
-    _validate(set_core_config, bus)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("options", [{}, {"three_wire": True}])
-async def test_only_a_three_wire_device_adds_the_code(
-    monkeypatch: pytest.MonkeyPatch, options: dict[str, bool]
+@pytest.mark.parametrize(
+    ("options", "adds_the_code"),
+    [
+        pytest.param({}, False, id="other"),
+        pytest.param({"three_wire": True}, True, id="three_wire"),
+    ],
+)
+def test_only_a_three_wire_device_adds_the_code(
+    options: dict[str, bool], adds_the_code: bool
 ) -> None:
-    calls = []
-    monkeypatch.setattr(cg, "add", lambda expression: calls.append(str(expression)))
-    monkeypatch.setattr(cg, "add_variable", AsyncMock())
-    monkeypatch.setattr(cg, "add_pin", AsyncMock())
-    await register_spi_device(
-        cg.MockObj("radio", "->"), {CONF_SPI_ID: ID("bus")}, **options
-    )
-    assert calls == (["radio->set_three_wire(true)"] if options else [])
+    CORE.register_variable(ID("bus"), cg.MockObj("bus"))
+
+    async def register() -> None:
+        await register_spi_device(
+            cg.MockObj("radio", "->"), {CONF_SPI_ID: ID("bus")}, **options
+        )
+
+    CORE.add_job(register)
+    CORE.flush_tasks()
+    assert ("radio->set_three_wire(true);" in CORE.cpp_main_section) is adds_the_code
     defines = {define.name for define in CORE.defines}
-    assert ("USE_SPI_THREE_WIRE" in defines) is bool(options)
+    assert ("USE_SPI_THREE_WIRE" in defines) is adds_the_code
