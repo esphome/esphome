@@ -108,6 +108,21 @@ TEST_F(LightTest, ACommandThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
   }
 }
 
+// The hub still waits for an answer, so it did not look at the command yet
+TEST_F(LightTest, ByHandDropsACommandThatJustCame) {
+  this->pair_(this->lamp_);
+  this->use_up_commands_();
+  this->radio_.lose_from_access_point = 1;
+  this->device_->request_status();
+  this->run_(20);
+  this->turn_(false);
+  this->lamp_.switch_by_hand(true);
+  this->run_(60000);
+  EXPECT_EQ(this->lamp_.commands, 10);
+  EXPECT_TRUE(this->lamp_.relay);
+  EXPECT_TRUE(this->is_on_());
+}
+
 // The switch gets each report first, and its automation reacts at once
 TEST_F(LightTest, ByHandDropsTheCommandForBothEntitiesButNotANewOne) {
   this->pair_(this->lamp_);

@@ -310,6 +310,8 @@ bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {
   Status status{message, is_waiting ? this->next_command_ : this->command_, is_answer, is_waiting};
   if (!message.empty() && !status.is_reply())
     status.is_new_report = std::exchange(this->last_report_, message[1]) != message[1];
+  // Also one that came while the hub waited for an answer. But not one that an entity sends now.
+  this->is_limited_ |= !this->limit_.allows(millis());
   if (is_answer)
     this->command_.clear();  // Before the entities get it, as they can send another one
   const bool is_ignored = this->status_publisher_ != nullptr && this->status_publisher_(status) && is_answer;
