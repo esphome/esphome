@@ -284,11 +284,21 @@ uint32_t Sprinkler::valve_run_duration_adjusted(const size_t valve_number) {
 }
 
 uint32_t Sprinkler::valve_run_duration_scaled_(const size_t valve_number) {
-  return static_cast<uint32_t>(roundf(this->valve_run_duration(valve_number) * this->multiplier()));
+  const float scaled = this->valve_run_duration(valve_number) * this->multiplier();
+  // A very small multiplier must not round a run down to nothing; only a multiplier of zero skips a valve
+  return scaled > 0 ? std::max<uint32_t>(static_cast<uint32_t>(roundf(scaled)), 1) : 0;
 }
 
 uint32_t Sprinkler::lengthen_run_duration_(uint32_t run_duration, bool resumed) {
-  return resumed ? run_duration : std::max(run_duration, this->minimum_run_duration_);
+  return resumed || run_duration == 0 ? run_duration : std::max(run_duration, this->minimum_run_duration_);
+}
+
+uint32_t Sprinkler::with_switching_(uint32_t total, uint32_t gaps) {
+  const uint32_t switching = this->plan_config_.switching_ms / 1000 * gaps;
+  if (!this->plan_config_.valve_overlap) {
+    return total + switching;
+  }
+  return total > switching ? total - switching : 0;
 }
 
 bool Sprinkler::auto_advance() {
@@ -421,6 +431,8 @@ void Sprinkler::queue_valve(optional<size_t> valve_number, optional<uint32_t> ru
       this->queued_valves_.insert(this->queued_valves_.begin(), item);
       ESP_LOGD(TAG, "Valve %zu placed into queue with run duration of %" PRIu32 " seconds", valve_number.value_or(0),
                run_duration.value_or(0));
+      // The handover to this valve may have to begin earlier than the one the timer is set for
+      this->service_();
     }
   }
 }
@@ -508,11 +520,10 @@ void Sprinkler::pause() {
   if (this->paused_valve_.has_value() || !this->current_.present) {
     return;  // we can't pause if we're already paused or if there is no active valve
   }
-  this->paused_valve_ = this->active_valve();
-  this->resume_duration_ = this->time_remaining_active_valve();
-  this->shutdown(false);
-  ESP_LOGD(TAG, "Paused valve %zu with %" PRIu32 " seconds remaining", this->paused_valve_.value_or(0),
-           this->resume_duration_.value_or(0));
+  this->cancel_timeout(VALVE_SELECTION_TIMER_ID);
+  this->manual_valve_.reset();
+  // The valve and its time remaining are saved when its water stops, which is after a sequence in progress
+  this->request_(SprinklerPending::SPRINKLER_PENDING_PAUSE);
 }
 
 void Sprinkler::resume() {
@@ -530,6 +541,8 @@ void Sprinkler::resume() {
       this->request_(SprinklerPending::SPRINKLER_PENDING_START_VALVE, paused_valve, resume_duration, true);
     }
     this->reset_resume();
+  } else if (this->pending_ == SprinklerPending::SPRINKLER_PENDING_PAUSE) {
+    this->pending_ = SprinklerPending::SPRINKLER_PENDING_NONE;  // not paused yet, so just carry on
   } else {
     ESP_LOGD(TAG, "No valve to resume!");
   }
@@ -644,24 +657,16 @@ void Sprinkler::set_pump_state(switch_::Switch *pump_switch, bool state) {
 }
 
 uint32_t Sprinkler::total_cycle_time_all_valves() {
-  const uint32_t switching_delay = this->plan_config_.switching_ms / 1000;
   uint32_t total_time_remaining = 0;
 
   for (size_t valve = 0; valve < this->number_of_valves(); valve++) {
     total_time_remaining += this->valve_run_duration_adjusted(valve);
   }
 
-  if (this->plan_config_.valve_overlap) {
-    total_time_remaining -= switching_delay * (this->number_of_valves() - 1);
-  } else {
-    total_time_remaining += switching_delay * (this->number_of_valves() - 1);
-  }
-
-  return total_time_remaining;
+  return this->with_switching_(total_time_remaining, this->number_of_valves() - 1);
 }
 
 uint32_t Sprinkler::total_cycle_time_enabled_valves() {
-  const uint32_t switching_delay = this->plan_config_.switching_ms / 1000;
   uint32_t total_time_remaining = 0;
   uint32_t valve_count = 0;
 
@@ -672,19 +677,10 @@ uint32_t Sprinkler::total_cycle_time_enabled_valves() {
     }
   }
 
-  if (valve_count) {
-    if (this->plan_config_.valve_overlap) {
-      total_time_remaining -= switching_delay * (valve_count - 1);
-    } else {
-      total_time_remaining += switching_delay * (valve_count - 1);
-    }
-  }
-
-  return total_time_remaining;
+  return valve_count ? this->with_switching_(total_time_remaining, valve_count - 1) : total_time_remaining;
 }
 
 uint32_t Sprinkler::total_cycle_time_enabled_incomplete_valves() {
-  const uint32_t switching_delay = this->plan_config_.switching_ms / 1000;
   uint32_t total_time_remaining = 0;
   uint32_t enabled_valve_count = 0;
   uint32_t incomplete_valve_count = 0;
@@ -706,40 +702,23 @@ uint32_t Sprinkler::total_cycle_time_enabled_incomplete_valves() {
   if (incomplete_valve_count > 0 && incomplete_valve_count >= enabled_valve_count) {
     incomplete_valve_count--;
   }
-  if (incomplete_valve_count) {
-    if (this->plan_config_.valve_overlap) {
-      total_time_remaining -= switching_delay * incomplete_valve_count;
-    } else {
-      total_time_remaining += switching_delay * incomplete_valve_count;
-    }
-  }
-
-  return total_time_remaining;
+  return this->with_switching_(total_time_remaining, incomplete_valve_count);
 }
 
 uint32_t Sprinkler::total_queue_time() {
-  const uint32_t switching_delay = this->plan_config_.switching_ms / 1000;
   uint32_t total_time_remaining = 0;
   uint32_t valve_count = 0;
 
   for (auto &valve : this->queued_valves_) {
     if (valve.run_duration) {
-      total_time_remaining += valve.run_duration;
+      total_time_remaining += this->lengthen_run_duration_(valve.run_duration);
     } else {
       total_time_remaining += this->valve_run_duration_adjusted(valve.valve_number);
     }
     valve_count++;
   }
 
-  if (valve_count) {
-    if (this->plan_config_.valve_overlap) {
-      total_time_remaining -= switching_delay * (valve_count - 1);
-    } else {
-      total_time_remaining += switching_delay * (valve_count - 1);
-    }
-  }
-
-  return total_time_remaining;
+  return valve_count ? this->with_switching_(total_time_remaining, valve_count - 1) : total_time_remaining;
 }
 
 optional<uint32_t> Sprinkler::time_remaining_active_valve() {
@@ -1061,7 +1040,7 @@ void Sprinkler::service_() {
       } else {
         this->phase_ = SprinklerPhase::SPRINKLER_PHASE_IDLE;
         this->cancel_timeout(SEQUENCE_TIMER_ID);
-        ESP_LOGD(TAG, "All valves stopped");
+        this->all_valves_off_(true);
       }
     }
     busy = (this->pending_ != SprinklerPending::SPRINKLER_PENDING_NONE && this->start_pending_(now)) ||
@@ -1074,10 +1053,11 @@ bool Sprinkler::start_pending_(uint32_t now) {
   const SprinklerPending kind = this->pending_;
   const bool running = this->phase_ == SprinklerPhase::SPRINKLER_PHASE_RUNNING;
   // A valve is not left for another one before its minimum run is over, so that quick skips do not pulse it;
-  // the request waits and advance_if_due_() wakes up for it. A stop is never held back
-  if (running && kind != SprinklerPending::SPRINKLER_PENDING_STOP &&
-      now - this->current_.start_ms < this->minimum_run_duration_ * 1000 &&
-      !(kind == SprinklerPending::SPRINKLER_PENDING_START_VALVE && this->pending_run_.valve == this->current_.valve)) {
+  // the request waits and advance_if_due_() wakes up for it. A stop or a pause is never held back
+  const bool start =
+      kind == SprinklerPending::SPRINKLER_PENDING_START_NEXT || kind == SprinklerPending::SPRINKLER_PENDING_START_VALVE;
+  if (running && start && now - this->current_.start_ms < this->minimum_run_duration_ * 1000 &&
+      (kind != SprinklerPending::SPRINKLER_PENDING_START_VALVE || this->pending_run_.valve != this->current_.valve)) {
     ESP_LOGD(TAG, "Valve %zu stays on until its minimum run is over", this->current_.valve);
     return false;
   }
@@ -1105,22 +1085,40 @@ bool Sprinkler::start_pending_(uint32_t now) {
   if (kind == SprinklerPending::SPRINKLER_PENDING_START_NEXT) {
     if (auto next = this->peek_next_(running ? optional<size_t>(this->current_.valve) : nullopt); next.has_value()) {
       this->commit_next_(*next);
-      this->begin_sequence_(&*next, now);
+      if (running && next->valve == this->current_.valve) {
+        this->restart_run_(*next, now);
+      } else {
+        this->begin_sequence_(&*next, now);
+      }
       return true;
     }
   }
 
-  // A stop, or nothing to start next
+  // A stop or a pause, or nothing to start next
   if (running) {
+    if (kind == SprinklerPending::SPRINKLER_PENDING_PAUSE) {
+      const uint32_t elapsed = now - this->current_.start_ms;
+      this->paused_valve_ = this->current_.valve;
+      this->resume_duration_ = elapsed < this->current_.duration_ms ? (this->current_.duration_ms - elapsed) / 1000 : 0;
+      ESP_LOGD(TAG, "Paused valve %zu with %" PRIu32 " seconds remaining", this->current_.valve,
+               *this->resume_duration_);
+    }
     this->begin_sequence_(nullptr, now);
+  } else if (kind == SprinklerPending::SPRINKLER_PENDING_STOP) {
+    // Also switches off a valve or pump that was switched on directly, which the controller is not running
+    this->all_valves_off_(true);
   }
   return running;
 }
 
 bool Sprinkler::advance_if_due_(uint32_t now) {
   const auto next = this->peek_next_(this->current_.valve);
-  const SprinklerPlan plan = plan_transition(
-      this->plan_config_, this->plan_zones_(next.has_value() ? optional<size_t>(next->valve) : nullopt));
+  // A repeat or the queue can pick the valve that is running; it then simply carries on with the next run
+  const bool same_valve = next.has_value() && next->valve == this->current_.valve;
+  const SprinklerPlan plan =
+      same_valve ? SprinklerPlan{}
+                 : plan_transition(this->plan_config_,
+                                   this->plan_zones_(next.has_value() ? optional<size_t>(next->valve) : nullopt));
   const uint32_t duration = this->current_.duration_ms;
   const uint32_t elapsed = now - this->current_.start_ms;
   // The sequence begins early by its lead so that the water stops when the run duration is up
@@ -1152,11 +1150,25 @@ bool Sprinkler::advance_if_due_(uint32_t now) {
   }
   if (next.has_value()) {
     this->commit_next_(*next);
-    this->begin_sequence_(&*next, now);
+    if (same_valve) {
+      this->restart_run_(*next, now);
+    } else {
+      this->begin_sequence_(&*next, now);
+    }
   } else {
     this->begin_sequence_(nullptr, now);
   }
   return true;
+}
+
+void Sprinkler::restart_run_(const SprinklerNextRun &next, uint32_t now) {
+  const uint32_t run_duration = this->lengthen_run_duration_(next.run_duration, next.resumed);
+  ESP_LOGD(TAG, "%s is running valve %zu for another %" PRIu32 " seconds, cycle %" PRIu32 " of %" PRIu32,
+           LOG_STR_ARG(this->req_as_str_(next.origin)), next.valve, run_duration, this->repeat_count_ + 1,
+           this->repeat().value_or(0) + 1);
+  this->current_.duration_ms = run_duration * 1000;
+  this->current_.start_ms = now;
+  this->current_.origin = next.origin;
 }
 
 SprinklerPlanZones Sprinkler::plan_zones_(const optional<size_t> to) {

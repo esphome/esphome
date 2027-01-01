@@ -9,10 +9,10 @@
 namespace esphome::sprinkler {
 
 // Lets gtest print a step in a failure message
-void PrintTo(const SprinklerStep &step, std::ostream *os) {
+std::ostream &operator<<(std::ostream &os, const SprinklerStep &step) {
   static constexpr const char *const NAMES[] = {"FROM_VALVE_OFF", "FROM_PUMP_OFF", "TO_VALVE_ON", "TO_PUMP_ON",
                                                 "TO_RUN_START"};
-  *os << "+" << step.offset_ms << " " << NAMES[static_cast<uint8_t>(step.op)];
+  return os << "+" << step.offset_ms << " " << NAMES[static_cast<uint8_t>(step.op)];
 }
 
 }  // namespace esphome::sprinkler

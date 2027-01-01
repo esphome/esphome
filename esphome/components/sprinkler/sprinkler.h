@@ -80,6 +80,7 @@ enum class SprinklerPhase : uint8_t {
 enum class SprinklerPending : uint8_t {
   SPRINKLER_PENDING_NONE,
   SPRINKLER_PENDING_STOP,
+  SPRINKLER_PENDING_PAUSE,
   SPRINKLER_PENDING_START_NEXT,
   SPRINKLER_PENDING_START_VALVE,
 };
@@ -429,11 +430,18 @@ class Sprinkler final : public Component {
   /// resets the cycle state for all valves
   void reset_cycle_states_();
 
-  /// returns valve_number's run duration (in seconds) adjusted by multiplier_
+  /// returns valve_number's run duration (in seconds) adjusted by multiplier_; zero only if either of them is zero
   uint32_t valve_run_duration_scaled_(size_t valve_number);
 
-  /// returns run_duration (in seconds) lengthened to the minimum run duration, unless it is the rest of a paused run
+  /// returns run_duration (in seconds) lengthened to the minimum run duration, unless it is zero or the rest of a
+  ///  paused run
   uint32_t lengthen_run_duration_(uint32_t run_duration, bool resumed = false);
+
+  /// returns total (in seconds) with the open delays between gaps + 1 runs added, or their overlaps taken off
+  uint32_t with_switching_(uint32_t total, uint32_t gaps);
+
+  /// starts next's run on the valve that is already running, without a handover
+  void restart_run_(const SprinklerNextRun &next, uint32_t now);
 
   /// asks the controller to stop or to start a valve; it happens now if no sequence is running, otherwise when the
   ///  sequence ends. run_duration is in seconds; zero means the valve's own run duration
