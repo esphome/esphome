@@ -3,7 +3,7 @@ from typing import NamedTuple
 import esphome.codegen as cg
 from esphome.components import i2c
 import esphome.config_validation as cv
-from esphome.const import CONF_ADDRESS, CONF_DEVICE, CONF_I2C_ID, CONF_ID as CONF_ID
+from esphome.const import CONF_ADDRESS, CONF_DEVICE, CONF_I2C_ID
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["i2c"]

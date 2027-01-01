@@ -26,7 +26,7 @@ static constexpr uint8_t CHANNELS_PER_LEDOUT = 4;
 static constexpr uint8_t FULL_ON = 0xFF;
 
 void TLC59208FOutput::setup() {
-  // The reset call reaches every device of this kind on the bus, none of which acknowledges the data
+  // The reset call reaches every device of this kind on the bus
   if (this->reset_address_ != 0 &&
       this->bus_->write_readv(this->reset_address_, SWRST_SEQ, sizeof(SWRST_SEQ), nullptr, 0) != i2c::ERROR_OK) {
     this->mark_failed(LOG_STR("RESET failed"));
