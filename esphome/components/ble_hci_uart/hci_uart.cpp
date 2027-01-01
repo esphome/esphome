@@ -92,24 +92,47 @@ esp_err_t HCIUART::register_host(const esp_bluedroid_hci_driver_callbacks_t *cal
 /// HCI Reset, answered by a Command Complete event. Without this a missing controller would hang Bluedroid.
 bool HCIUART::reset_controller_() {
   static constexpr uint8_t RESET[] = {0x01, 0x03, 0x0C, 0x00};
+  const TickType_t start = xTaskGetTickCount();
+  auto expired = [start]() { return xTaskGetTickCount() - start >= pdMS_TO_TICKS(RESET_TIMEOUT_MS); };
+  // A controller that holds CTS inactive must not block the main loop in uart_write_bytes()
+  auto send_reset = [&]() {
+    while (this->uart_->available_for_write() < sizeof(RESET)) {
+      if (expired())
+        return false;
+      vTaskDelay(1);
+    }
+    uart_write_bytes(this->port_, RESET, sizeof(RESET));
+    return true;
+  };
   uart_flush_input(this->port_);
   this->parser_.reset();
-  uart_write_bytes(this->port_, RESET, sizeof(RESET));
-  const TickType_t start = xTaskGetTickCount();
-  while (xTaskGetTickCount() - start < pdMS_TO_TICKS(RESET_TIMEOUT_MS)) {
+  if (!send_reset())
+    return false;
+  bool resent = false;
+  while (!expired()) {
     uint8_t byte;
     if (uart_read_bytes(this->port_, &byte, 1, pdMS_TO_TICKS(PACKET_TIMEOUT_MS)) != 1) {
       // A controller that kept scanning while the ESP32 rebooted can leave the parser inside a stale packet that
       // swallowed the answer; the Reset has silenced it, so start over on a clean stream
       this->parser_.reset();
-      uart_write_bytes(this->port_, RESET, sizeof(RESET));
+      if (!send_reset())
+        return false;
+      resent = true;
       continue;
     }
     // Command Complete: 04 0E len num_packets opcode_lo opcode_hi status
     const uint8_t *event = this->parser_.data();
     if (this->parser_.feed(byte) >= 7 && event[0] == H4Parser::H4_EVENT && event[1] == 0x0E &&
-        memcmp(event + 4, RESET + 1, 2) == 0)
-      return event[6] == 0;
+        memcmp(event + 4, RESET + 1, 2) == 0) {
+      const bool ok = event[6] == 0;
+      if (resent) {
+        // A slow controller may still answer an earlier Reset; let it finish before Bluedroid starts
+        while (!expired() && uart_read_bytes(this->port_, &byte, 1, pdMS_TO_TICKS(PACKET_TIMEOUT_MS)) == 1) {
+        }
+        this->parser_.reset();
+      }
+      return ok;
+    }
   }
   return false;
 }
