@@ -178,11 +178,10 @@ void LoopbackSpeaker::loop() {
   const float volume = this->output_->get_volume();
   uint16_t gain = 0;
   if (!this->output_->get_mute_state() && volume >= speaker::SILENT_VOLUME_THRESHOLD) {
-    gain =
-        volume >= 1.0f
-            ? GAIN_UNITY
-            : std::max<uint16_t>(
-                  1, static_cast<uint16_t>(GAIN_UNITY * powf(10.0f, (volume - 1.0f) * VOLUME_RANGE_DB / 20.0f) + 0.5f));
+    gain = volume >= 1.0f
+               ? GAIN_UNITY
+               : std::max<uint16_t>(1, static_cast<uint16_t>(lroundf(
+                                           GAIN_UNITY * powf(10.0f, (volume - 1.0f) * VOLUME_RANGE_DB / 20.0f))));
   }
   this->gain_.store(gain);
   if (this->output_->is_played_out()) {
