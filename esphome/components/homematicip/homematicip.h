@@ -439,6 +439,9 @@ class HomematicIP final : public Component {
   /// it back.
   void finish_late_command_(Device &device);
 
+  /// For a device that is unpaired, as the next one with its number must not get what was meant for it. Returns whether
+  /// there was a command.
+  bool drop_requests_(Device &device);
   void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
   bool has_stop_(uint32_t now) const;
   bool start_exchange_(uint32_t now);

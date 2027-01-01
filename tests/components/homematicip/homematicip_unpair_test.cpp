@@ -29,6 +29,33 @@ class UnpairTest : public AccessPointTest {
     this->hub_->unpair(1);
     this->run_until_([this] { return this->lamp_.is_ready; });
   }
+  /// And keeps the commands that are reported as lost
+  void start_with_lamp_() {
+    this->lamp_.forget();
+    this->radio_.devices = {&this->lamp_};
+    this->pair_and_verify_();
+    this->lost_.clear();
+    entities[0].clear();
+    entities[0].emplace_back([this](const Status &status) {
+      if (status.message.empty())
+        this->lost_.emplace_back(status.command.begin(), status.command.end());
+      return false;
+    });
+    this->device_->set_status_publisher(publish<0>);
+  }
+  /// Another device gets its number, and no command
+  void replace_lamp_(uint32_t asks_after_ms) {
+    this->other_.forget();
+    this->other_.label_key = LABEL_KEY_2;
+    this->other_.sgtin = SGTIN_2;
+    this->other_.commands = 0;
+    this->other_.next_request = millis() + asks_after_ms;
+    this->radio_.devices = {&this->other_};
+    this->run_(30000);
+    EXPECT_TRUE(this->other_.paired);
+    EXPECT_EQ(this->other_.commands, 0);
+    entities[0].clear();
+  }
   /// In the next minute
   void expect_only_replies_() {
     const size_t sent = this->radio_.sent.size();
@@ -43,6 +70,7 @@ class UnpairTest : public AccessPointTest {
   FakeSwitch lamp_{this->radio_};
   FakeSwitch other_{this->radio_};
   Device other_device_{DEVICE_2, BOSCH_LIGHT_CONTROL, 3};
+  std::vector<Bytes> lost_;
   std::unique_ptr<Device> device_;
 };
 
@@ -243,30 +271,38 @@ TEST_F(UnpairTest, IsNotOverBeforeTheEndWasSent) {
 // An automation can react to the lost connection. Another device may already ask to be paired with the same number.
 TEST_F(UnpairTest, ACommandAfterTheEndIsReportedAsLostAndNotSent) {
   static Device *device;
-  this->pair_and_verify_();
-  device = this->device_.get();
-  this->device_->set_contact_publisher([](bool is_connected, float /*rssi*/) {
-    if (!is_connected && device != nullptr)
-      std::exchange(device, nullptr)->send_command({2, 4, 200});
-  });
-  std::vector<Bytes> lost;
-  entities[0].emplace_back([&lost](const Status &status) {
-    if (status.message.empty())
-      lost.emplace_back(status.command.begin(), status.command.end());
-    return false;
-  });
-  this->device_->set_status_publisher(publish<0>);
-  this->other_.label_key = LABEL_KEY_2;
-  this->other_.sgtin = SGTIN_2;
-  this->unpair_until_it_is_ready_();
-  this->hub_->pair(1, QR_CODE_2);
-  this->radio_.devices.push_back(&this->other_);
-  this->other_.next_request = millis() + 100;
-  this->run_(15000);
-  EXPECT_EQ(lost, (std::vector<Bytes>{{}, {2, 4, 200}}));
-  EXPECT_TRUE(this->other_.paired);
-  EXPECT_FALSE(this->other_.relay);
-  entities[0].clear();
+  for (const bool is_busy : {false, true}) {
+    for (const uint32_t asks_after_ms : {30, 100, 300}) {
+      SCOPED_TRACE(::testing::Message() << "busy " << is_busy << ", asks after " << asks_after_ms);
+      this->start_with_lamp_();
+      device = this->device_.get();
+      this->device_->set_contact_publisher([](bool is_connected, float /*rssi*/) {
+        if (!is_connected && device != nullptr)
+          std::exchange(device, nullptr)->send_command({2, 4, 200});
+      });
+      this->unpair_until_it_is_ready_();
+      this->hub_->pair(1, QR_CODE_2);
+      if (is_busy)
+        this->other_device_.send_command({2, 4, 200});  // It does not reply, so the hub sends to it for a while
+      this->run_until_([] { return device == nullptr; });
+      this->replace_lamp_(asks_after_ms);
+      EXPECT_EQ(this->lost_, (std::vector<Bytes>{{}, {2, 4, 200}}));
+    }
+  }
+}
+
+// The first one did not finish, for example as the device has no power
+TEST_F(UnpairTest, ACommandForADeviceThatIsGoneIsNotSentToTheNextOne) {
+  for (const uint32_t asks_after_ms : {30, 300, 1000}) {
+    SCOPED_TRACE(asks_after_ms);
+    this->start_with_lamp_();
+    this->radio_.devices.clear();
+    this->hub_->unpair(1);
+    this->device_->send_command({2, 4, 200});
+    this->hub_->pair(1, QR_CODE_2);
+    this->replace_lamp_(asks_after_ms);
+    EXPECT_EQ(this->lost_, (std::vector<Bytes>{{2, 4, 200}}));
+  }
 }
 
 // It gave up, but is still paired

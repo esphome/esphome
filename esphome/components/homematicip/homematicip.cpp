@@ -586,6 +586,17 @@ void HomematicIP::unpair(uint32_t number) {
 }
 #endif
 
+bool HomematicIP::drop_requests_(Device &device) {
+  const bool has_command = !device.command_.empty() || device.is_requested_(Task::TASK_COMMAND);
+  if (this->exchange_.device == &device)
+    this->exchange_.device = nullptr;
+  device.requested_ = 0;
+  device.is_interrupted_ = false;
+  device.drop_levels_();
+  device.answers_.clear();
+  return has_command;
+}
+
 void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now) {
   Pairing &pairing = this->pairing_;
   // The device will count from the next counter of this side, which is set to the time first
@@ -603,6 +614,8 @@ void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &requ
   const auto accept =
       make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_, counter, random);
 #ifdef USE_HOMEMATICIP_UNPAIR
+  if (pairing.device->unpairing_ && this->drop_requests_(*pairing.device))
+    this->report_failure_(*pairing.device, LOG_STR("command dropped, as it was unpaired"));
   pairing.device->unpairing_ = pairing.device->unpaired_ = false;
 #endif
   this->pairing_reply_ = Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept);
@@ -647,12 +660,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
 #ifdef USE_HOMEMATICIP_UNPAIR
     device.unpaired_ = true;
 #endif
-    if (this->exchange_.device == &device)
-      this->exchange_.device = nullptr;
-    device.requested_ = 0;
-    device.is_interrupted_ = false;
-    device.drop_levels_();
-    device.answers_.clear();
+    this->drop_requests_(device);
     device.counter_ = counter;
 #ifdef USE_HOMEMATICIP_SLEEPING
     this->cancel_timeout(this->number_(device));
@@ -1038,11 +1046,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
   for (size_t i = 0, turn = this->next_device_; i < count; i++, turn = after(turn)) {
     Device *device = this->devices_[turn];
     if (device->is_unpaired_() && device->requested_ != 0) {
-      // Another device may get its number, and must not get what was meant for this one
-      const bool has_command = device->is_requested_(Task::TASK_COMMAND);
-      device->requested_ = 0;
-      device->drop_levels_();
-      if (has_command)
+      if (this->drop_requests_(*device))
         this->report_failure_(*device, LOG_STR("command dropped, as it was unpaired"));
       continue;
     }
