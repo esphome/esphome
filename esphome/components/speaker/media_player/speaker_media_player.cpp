@@ -179,7 +179,6 @@ void SpeakerMediaPlayer::watch_media_commands_() {
           // Ensure the loaded next item doesn't start playing, clear the queue, start the file, and unpause
           this->cancel_timeout(NEXT_MEDIA_TIMEOUT_ID);
           this->media_playlist_.clear();
-          this->media_item_failed_ = false;
           this->media_item_end_.clear();
           if (this->is_paused_) {
             // If paused, stop the media pipeline and unpause it after confirming its stopped. This avoids playing a
@@ -266,7 +265,6 @@ void SpeakerMediaPlayer::watch_media_commands_() {
             if (this->media_pipeline_ != nullptr) {
               this->cancel_timeout(NEXT_MEDIA_TIMEOUT_ID);
               this->media_playlist_.clear();
-              this->media_item_failed_ = false;
               this->media_item_end_.clear();
               this->stop_and_unpause_media_();
             }
@@ -361,19 +359,21 @@ void SpeakerMediaPlayer::loop() {
   // Determine state of the media player
   media_player::MediaPlayerState old_state = this->state;
 
-  const AudioPipelineState old_media_pipeline_state = this->media_pipeline_state_;
+  AudioPipelineState old_media_pipeline_state = this->media_pipeline_state_;
   if (this->media_pipeline_ != nullptr) {
     this->media_pipeline_state_ = this->media_pipeline_->process_state();
   }
-  this->media_item_end_.observe(old_media_pipeline_state == AudioPipelineState::PLAYING,
-                                this->media_pipeline_state_ == AudioPipelineState::STOPPED);
+  if (old_media_pipeline_state == AudioPipelineState::PLAYING &&
+      this->media_pipeline_state_ == AudioPipelineState::STOPPED) {
+    this->media_item_end_.finished();
+  }
 
   if (this->media_pipeline_state_ == AudioPipelineState::ERROR_READING) {
     ESP_LOGE(TAG, "The media pipeline's file reader encountered an error.");
-    this->media_item_failed_ = true;
+    this->media_item_end_.failed();
   } else if (this->media_pipeline_state_ == AudioPipelineState::ERROR_DECODING) {
     ESP_LOGE(TAG, "The media pipeline's audio decoder encountered an error.");
-    this->media_item_failed_ = true;
+    this->media_item_end_.failed();
   }
 
   AudioPipelineState old_announcement_pipeline_state = this->announcement_pipeline_state_;
@@ -446,20 +446,23 @@ void SpeakerMediaPlayer::loop() {
       } else if (this->media_pipeline_state_ == AudioPipelineState::STOPPED) {
         if (!media_playlist_.empty()) {
           uint32_t timeout_ms = 0;
-          if (this->media_item_failed_) {
-            // Drop the item that failed, even with repeat enabled; otherwise it is restarted as soon as the pipeline
-            // stops. The flag also covers an error that happened while an announcement was playing.
-            this->media_item_failed_ = false;
-            this->media_item_end_.clear();
-            this->media_playlist_.pop_front();
-          } else if (this->media_item_end_.take()) {
-            // Finished the current media file
-            if (!this->media_repeat_one_) {
-              // Pop item off the playlist if repeat is disabled
+          switch (this->media_item_end_.take()) {
+            case MediaItemEnd::MEDIA_ITEM_END_FAILED:
+              // Drop the item that failed, even with repeat enabled; otherwise it is restarted as soon as the
+              // pipeline stops
               this->media_playlist_.pop_front();
-            }
-            // Only delay starting playback if moving on the next playlist item or repeating the current item
-            timeout_ms = this->media_playlist_delay_ms_;
+              break;
+            case MediaItemEnd::MEDIA_ITEM_END_FINISHED:
+              // Finished the current media file
+              if (!this->media_repeat_one_) {
+                // Pop item off the playlist if repeat is disabled
+                this->media_playlist_.pop_front();
+              }
+              // Only delay starting playback if moving on the next playlist item or repeating the current item
+              timeout_ms = this->media_playlist_delay_ms_;
+              break;
+            case MediaItemEnd::MEDIA_ITEM_END_NONE:
+              break;
           }
           if (!this->media_playlist_.empty()) {
             PlaylistItem playlist_item = this->media_playlist_.front();
@@ -480,7 +483,6 @@ void SpeakerMediaPlayer::loop() {
           }
         } else {
           // Nothing left to retry
-          this->media_item_failed_ = false;
           this->media_item_end_.clear();
 #ifdef USE_SPEAKER_MEDIA_PLAYER_ON_OFF
           if (this->state != media_player::MEDIA_PLAYER_STATE_OFF) {
