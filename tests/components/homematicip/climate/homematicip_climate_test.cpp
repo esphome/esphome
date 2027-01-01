@@ -81,6 +81,15 @@ class ClimateTest : public AccessPointTest {
   void set_(climate::ClimateMode mode, float target) {
     this->climate_->make_call().set_mode(mode).set_target_temperature(target).perform();
   }
+  /// Afterwards, each further command has to wait. It is then set to this target or one degree more.
+  void use_all_commands_(int count = 10, climate::ClimateMode mode = climate::CLIMATE_MODE_HEAT, float target = 20.0f) {
+    this->set_(mode, target);
+    this->run_(6 * 60 * 1000);  // Until all are free
+    for (int i = 0; i < count; i++) {
+      this->set_(target + (i + 1) % 2);
+      this->run_(500);
+    }
+  }
   /// Always cools to 25 degrees or more, or heats to 20 or less.
   void set_any_(uint32_t random) {
     const bool cools = random % 2 == 0;
@@ -490,16 +499,11 @@ TEST_F(ClimateTest, ATargetThatWaitedIsGoneWhenSomeoneTurnsItOff) {
   EXPECT_EQ(this->thermostat_.target, 42);
 }
 
-// The thermostat missed the answer to its report, and sends it again after a newer command
 TEST_F(ClimateTest, AModeThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
   this->pair_(this->thermostat_);
   for (const int modes : {1, 2}) {
     for (const bool is_off : {false, true}) {
-      this->run_(6 * 60 * 1000);  // Until all commands are free
-      for (int i = 0; i < 10; i++) {
-        this->set_(climate::CLIMATE_MODE_HEAT, 20.0f + i % 2);
-        this->run_(500);
-      }
+      this->use_all_commands_();
       this->thermostat_.received.clear();
       for (int i = 0; i < modes; i++) {
         this->set_(climate::CLIMATE_MODE_COOL, 26.0f + i);
@@ -508,8 +512,10 @@ TEST_F(ClimateTest, AModeThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
       const uint8_t mode = is_off ? 0xC0 : 0x40;
       this->thermostat_.mode = mode;
       this->thermostat_.target = is_off ? 0 : 36;
-      this->thermostat_.report(this->thermostat_.status());
-      this->run_(60000);
+      for (int i = 0; i < 2; i++) {  // Nothing of the change is left at the next one
+        this->thermostat_.report(this->thermostat_.status());
+        this->run_(60000);
+      }
       EXPECT_TRUE(this->thermostat_.received.empty());
       EXPECT_EQ(this->thermostat_.mode, mode);
       EXPECT_FALSE(this->thermostat_.is_cooling);
@@ -519,23 +525,75 @@ TEST_F(ClimateTest, AModeThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
 }
 
 // The first command may have arrived, so it is not off by hand
-TEST_F(ClimateTest, AChangeThatHasBegunGoesOnAfterANewerOneHadToWait) {
+TEST_F(ClimateTest, AChangeThatHasBegunGoesOnAfterNewerOnesHadToWait) {
   this->pair_(this->thermostat_);
-  for (int i = 0; i < 9; i++) {
-    this->set_(20.0f + i % 2);
-    this->run_(500);
+  for (const int newer : {1, 2}) {
+    for (const uint32_t wait : {0, 100, 200, 400, 2000}) {  // Until it reports that it is off
+      SCOPED_TRACE(::testing::Message() << newer << " after " << wait);
+      this->use_all_commands_(9);
+      this->thermostat_.received.clear();
+      this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+      this->run_until_([this] { return !this->thermostat_.received.empty(); });
+      this->radio_.lose_from_device = 1;  // The answer
+      for (int i = 1; i <= newer; i++)
+        this->set_(climate::CLIMATE_MODE_COOL, 26.0f + i);
+      this->run_(wait);
+      ASSERT_EQ(this->thermostat_.mode, 0xC0);
+      this->thermostat_.report(this->thermostat_.status());
+      this->run_(60000);
+      EXPECT_TRUE(this->thermostat_.is_cooling);
+      EXPECT_EQ(this->thermostat_.mode, 0x40);
+      EXPECT_EQ(this->thermostat_.target, 52 + 2 * newer);
+    }
   }
-  this->radio_.lose_from_device = 1;  // The answer to the first command
-  this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
-  this->run_until_([this] { return this->thermostat_.commands == 10; });
-  this->set_(climate::CLIMATE_MODE_COOL, 27.0f);
-  this->thermostat_.report(this->thermostat_.status());
-  this->run_(60000);
-  EXPECT_TRUE(this->thermostat_.is_cooling);
-  EXPECT_EQ(this->thermostat_.mode, 0x40);
-  EXPECT_EQ(this->thermostat_.target, 54);
 }
 
+// As from an automation that turns it off first. The answer to that comes while the change waits.
+TEST_F(ClimateTest, IsNotOffByHandIfItWasTurnedOffBeforeAChange) {
+  this->pair_(this->thermostat_);
+  for (const uint32_t gap : {0, 20, 40, 60, 80, 100, 300}) {
+    SCOPED_TRACE(gap);
+    this->use_all_commands_(9);
+    this->set_(climate::CLIMATE_MODE_OFF);
+    this->run_(gap);
+    this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+    this->run_(3000);
+    this->thermostat_.report(this->thermostat_.status());  // Such as for another temperature
+    this->run_(60000);
+    EXPECT_TRUE(this->thermostat_.is_cooling);
+    EXPECT_EQ(this->thermostat_.mode, 0x40);
+    EXPECT_EQ(this->thermostat_.target, 52);
+  }
+}
+
+// It is off halfway then, and the command to go back may have to wait
+TEST_F(ClimateTest, DoesNotHeatToTheTargetForCoolingIfSomeoneTurnsItOnAfterAFailedChange) {
+  this->pair_(this->thermostat_);
+  for (const bool refuses : {false, true}) {
+    SCOPED_TRACE(refuses);
+    this->set_(climate::CLIMATE_MODE_COOL, 28.0f);
+    this->use_all_commands_(10, climate::CLIMATE_MODE_COOL, 27.0f);
+    this->run_(30000);  // One is free again
+    this->thermostat_.received.clear();
+    this->set_(climate::CLIMATE_MODE_HEAT, 20.0f);
+    this->run_until_([this] { return this->thermostat_.received.size() == 2; }, 60000);
+    this->thermostat_.refuses = refuses;
+    this->thermostat_.ignored = refuses ? 0 : 100;
+    this->run_(4000);
+    this->thermostat_.refuses = false;
+    this->thermostat_.ignored = 0;
+    ASSERT_EQ(this->thermostat_.mode, 0xC0);
+    this->thermostat_.report(this->thermostat_.status());  // So the hub wants to go back
+    this->run_(1000);
+    ASSERT_EQ(this->thermostat_.mode, 0xC0);
+    this->thermostat_.mode = 0x40;
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(2 * 60 * 1000);
+    EXPECT_TRUE(this->is_right_());
+  }
+}
+
+// The thermostat missed the answer to its report, and sends it again after a newer command
 TEST_F(ClimateTest, AnOldReportIsNotByHand) {
   this->pair_(this->thermostat_);
   Bytes old{0x85, 77};

@@ -142,6 +142,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
   const auto cooling = status.find(VALUE_TYPE_ACTIVE, CHANNEL_COOLING);
   const auto output = status.find(VALUE_TYPE_ACTIVE, CHANNEL_OUTPUT);
   bool has_command = !status.command.empty();
+  this->is_change_unsent_ &= this->device_->has_waiting_command();
   if (measured.empty() || target.empty()) {
     const bool is_lost = has_command && status.message.empty();
     if (is_lost) {
@@ -193,8 +194,9 @@ bool HomematicIPClimate::on_status(const Status &status) {
     const bool is_certainly_off = is_off && (is_certain || (has_command && status.command[0] == COMMAND_SET_COOLING));
     is_ignored = !this->send_next_(*this->setting_, status, is_certainly_off);
     this->save_();  // It may be turned off for a change
-    if (has_command && (!is_ignored || (is_off && this->is_changing_)))
-      return is_ignored;  // The next answer will show the new state
+    // The next answer will show the new state. But if the change still waits, it is off because of an earlier command.
+    if (has_command && (!is_ignored || (is_off && this->is_changing_ && !this->is_change_unsent_)))
+      return is_ignored;
   } else {
     if (!follows_program)
       this->setting_ = this->confirmed_ = reported;  // Confirmed, or changed at the thermostat
