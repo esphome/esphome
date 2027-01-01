@@ -1,0 +1,11 @@
+packages:
+  uart: !include ../../test_build_components/common/uart/esp32-idf.yaml
+
+esphome:
+  on_boot:
+    then:
+      - dyplayer.play: 1
+
+# Without polling and without on_finished_playback
+dyplayer:
+  update_interval: never
