@@ -259,6 +259,8 @@ class AsyncWebServer {
 #ifdef USE_WEBSERVER_SSL
   uint16_t running_port_{};  // port of the running listener, 0 once httpd frees it
 #endif
+  // Set once on_not_found_ is complete; uint8_t because atomic<bool> loads are out-of-line calls on Xtensa
+  std::atomic<uint8_t> has_not_found_{0};
   httpd_handle_t server_{};
 #ifdef USE_WEBSERVER_SSL
   const char *ssl_certificate_{nullptr};
@@ -286,7 +288,6 @@ class AsyncWebServer {
   // The list only grows at its end and is never freed.
   std::atomic<HandlerNode *> handlers_{nullptr};
   Callback<void(AsyncWebServerRequest *)> on_not_found_{};
-  std::atomic<uint8_t> has_not_found_{0};  // set once on_not_found_ is complete; not bool, see close_work_queued_
 };
 
 class AsyncWebHandler {
