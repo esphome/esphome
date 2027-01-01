@@ -219,23 +219,43 @@ template<typename... Ts> class DelayAction : public Action<Ts...> {
     // Users should set max_runs on parallel scripts to limit concurrent executions.
     // Issue #10264: This is a workaround for parallel script delays interfering with each other.
 
-    // Arguments are captured by value, as the original references may be gone when the delay ends. `mutable`
-    // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
-    // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
-    auto f = [x...](SchedulerCallback::Key key) mutable {
-      reinterpret_cast<DelayAction *>(key.value)->play_next_(x...);  // NOLINT(performance-no-int-to-ptr)
-    };
-    // The owner is the running script (if any), so the blocking warning can name it; it propagates across
-    // chained delays. Read after the delay is evaluated, so it is not held across that call.
-    const uint32_t delay = this->delay_.value(x...);
-    App.scheduler.set_timer_common_(/* owner= */ App.get_current_source(), Scheduler::SchedulerItem::TIMEOUT,
-                                    Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::name_key(this), delay,
-                                    std::move(f), /* skip_cancel= */ this->num_running_ > 1);
+    if constexpr (HAS_MUTABLE_REF_ARG) {
+      // A delay lambda may change a T & argument; capture first so the next actions get the value from before it.
+      auto f = make_callback(x...);
+      this->start_(this->delay_.value(x...), std::move(f));
+    } else {
+      // value() takes its own copy of the arguments; free it before the capture copies them again.
+      const uint32_t delay = this->delay_.value(x...);
+      this->start_(delay, make_callback(x...));
+    }
   }
 
   void play(const Ts &...x) override { /* ignore - see play_complex */ }
 
   void stop() override { App.scheduler.cancel_timeout(this); }
+
+ protected:
+  template<typename T>
+  static constexpr bool IS_MUTABLE_REF = std::is_lvalue_reference_v<T> && !std::is_const_v<std::remove_reference_t<T>>;
+  static constexpr bool HAS_MUTABLE_REF_ARG = (... || IS_MUTABLE_REF<Ts>);
+
+  // Arguments are captured by value, as the original references may be gone when the delay ends. The init-capture
+  // drops const, so moving the lambda into the scheduler moves a std::string instead of copying it again. `mutable`
+  // passes copies of non-const reference args (e.g. std::string&) to play_next_(const Ts&...) as lvalues.
+  // The timer's key is this action, so the scheduler passes it back and the capture is only the arguments.
+  static auto make_callback(const Ts &...x) {
+    return [... x = x](SchedulerCallback::Key key) mutable {
+      reinterpret_cast<DelayAction *>(key.value)->play_next_(x...);  // NOLINT(performance-no-int-to-ptr)
+    };
+  }
+
+  template<typename F> void start_(uint32_t delay, F &&f) {
+    // The owner is the running script (if any), so the blocking warning can name it; it propagates across
+    // chained delays. Read after the delay is evaluated, so it is not held across that call.
+    App.scheduler.set_timer_common_(/* owner= */ App.get_current_source(), Scheduler::SchedulerItem::TIMEOUT,
+                                    Scheduler::NameType::SELF_POINTER, /* key= */ Scheduler::name_key(this), delay,
+                                    std::forward<F>(f), /* skip_cancel= */ this->num_running_ > 1);
+  }
 };
 
 // A callable larger than one pointer, or mutable, is moved to the heap and never freed;

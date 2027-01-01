@@ -1,7 +1,7 @@
 #pragma once
 
 /// Main loop task handle and wake helpers — shared between wake.h (C++) and lwip_fast_select.c (C).
-/// esphome_main_task_handle is set once during Application::setup() via xTaskGetCurrentTaskHandle().
+/// esphome_main_task_handle is set once in arch_init(), before any component's setup().
 
 #if defined(USE_ESP32) || defined(USE_LIBRETINY)
 

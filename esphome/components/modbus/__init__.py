@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 import logging
+import math
 from typing import Any, Literal, NamedTuple
 
 from esphome import automation, pins
@@ -17,7 +18,7 @@ from esphome.const import (
     CONF_ID,
     CONF_UART_ID,
 )
-from esphome.core import core_data_accessor
+from esphome.core import ID, core_data_accessor
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType, TemplateArgsType
@@ -28,10 +29,12 @@ DEPENDENCIES = ["uart"]
 DOMAIN = "modbus"
 # Loading the hub makes the modbus_client.* actions available (they are registry entries only; no code is
 # generated unless a config uses one).
-AUTO_LOAD = ["modbus_client"]
+AUTO_LOAD = ["modbus_base", "modbus_client"]
 
-# Mirrors modbus::MAX_PDU_SIZE in modbus_definitions.h: 256-byte RTU frame minus address and CRC.
+# Mirrors modbus_base::MAX_PDU_SIZE in modbus_base/modbus_definitions.h: 256-byte RTU frame minus address and CRC.
 MAX_PDU_SIZE = 253
+# Mirrors modbus_base::MAX_FRAME_SIZE: address, PDU and CRC.
+MAX_FRAME_SIZE = MAX_PDU_SIZE + 3
 
 # Mirror the per-function entity count limits from modbus_definitions.h. Keep these in step with the
 # C++ constants of the same name; the spec sets a different ceiling for each function code.
@@ -103,6 +106,17 @@ def longest_client_wait_ms(full: ConfigType, skip_uart_ids: set[str]) -> int:
         ),
         default=0,
     )
+
+
+def longest_frame_time_ms(full: ConfigType, uart_id: ID) -> int:
+    """Time the longest frame of a hub on uart_id takes on its line, 0 without a hub or a baud rate; for to_code.
+
+    The hub sends its next frame only after that time, waited out after the write or by its flush with a
+    flow_control_pin.
+    """
+    if not _hubs_on_uart(full, str(uart_id)):
+        return 0
+    return math.ceil(uart.wire_time_ms(uart_id, MAX_FRAME_SIZE) or 0)
 
 
 # The client hub takes these times as 16-bit milliseconds; a Modbus timeout is far shorter anyway.

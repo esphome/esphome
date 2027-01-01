@@ -68,10 +68,9 @@ class MiCS5524Component : public PollingComponent {
   void set_reference(float reference) { this->reference_ = reference; }
   /// Deferred until the warm-up window ends.
   void request_calibration();
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(ratio)
-  // RS only exists in the datasheet model.
-  SUB_SENSOR(rs)
+  SUB_SENSORS((voltage, "Voltage"), (ratio, "Ratio"),
+              // RS only exists in the datasheet model.
+              (rs, "RS"))
 
  protected:
   /// Averaged, scaled output voltage (V); the conversions run back to back.

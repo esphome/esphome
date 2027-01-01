@@ -21,13 +21,18 @@
 
 namespace esphome::tcp_uart {
 
+/// How long a send may take no byte before its connection is closed, only while another client waits. Longer than
+/// a few Wi-Fi retransmissions, which can stall the send for seconds. A UART on top of tcp_uart can wait as long for
+/// room.
+static constexpr uint32_t TX_STALL_TIMEOUT_MS = 5000;
+
 /// TCP client or server presented as a UART. Bytes are copied unchanged.
 class TcpUart : public uart::UARTComponent, public Component {
 #ifdef USE_BINARY_SENSOR
   SUB_BINARY_SENSOR(connected)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR(disconnects)
+  SUB_SENSORS((disconnects, "Disconnects"))
 #endif
 
  public:
@@ -101,7 +106,7 @@ class TcpUart : public uart::UARTComponent, public Component {
   }
   uart::UARTFlushResult flush() override;
   bool is_connected() override;
-#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
+#ifdef USE_UART_LOAD_SETTINGS
   void load_settings(bool dump_config) override {}
   using UARTComponent::load_settings;  // also bring in the no-arg overload for convenience
 #endif

@@ -107,3 +107,30 @@ def test_longest_client_wait_skips_the_given_uarts() -> None:
     assert modbus.longest_client_wait_ms(full, set()) == 5600
     assert modbus.longest_client_wait_ms(full, {"tcp"}) == 2600
     assert modbus.longest_client_wait_ms(full, {"tcp", "pins"}) == 0
+
+
+@pytest.mark.parametrize(
+    ("hub_uart", "wire_ms", "expected", "calls"),
+    [
+        pytest.param("link", 266.7, 267, [("link", 256)], id="hub-on-the-uart"),
+        pytest.param("other", 266.7, 0, [], id="no-hub-on-the-uart"),
+        pytest.param("link", None, 0, [("link", 256)], id="no-baud-rate"),
+    ],
+)
+def test_longest_frame_time(
+    monkeypatch: pytest.MonkeyPatch,
+    hub_uart: str,
+    wire_ms: float | None,
+    expected: int,
+    calls: list[tuple[str, int]],
+) -> None:
+    seen: list[tuple[str, int]] = []
+
+    def wire_time_ms(uart_id: ID, byte_count: int) -> float | None:
+        seen.append((str(uart_id), byte_count))
+        return wire_ms
+
+    monkeypatch.setattr(modbus.uart, "wire_time_ms", wire_time_ms)
+    full = {"modbus": [_hub("hub", hub_uart, "server")]}
+    assert modbus.longest_frame_time_ms(full, ID("link")) == expected
+    assert seen == calls

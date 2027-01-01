@@ -342,7 +342,7 @@ void SpeakerMediaPlayer::on_ota_global_state(ota::OTAState state, float progress
     if (this->announcement_pipeline_ != nullptr) {
       this->announcement_pipeline_->suspend_tasks();
     }
-  } else if (state == ota::OTA_ERROR) {
+  } else if (state == ota::OTA_ERROR || state == ota::OTA_ABORT) {
     if (this->media_pipeline_ != nullptr) {
       this->media_pipeline_->resume_tasks();
     }

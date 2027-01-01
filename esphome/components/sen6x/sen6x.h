@@ -8,6 +8,9 @@
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/core/helpers.h"
 #endif
+#ifdef USE_SEN6X_PREFERENCES
+#include "esphome/core/preferences.h"
+#endif
 
 namespace esphome::sen6x {
 
@@ -62,24 +65,19 @@ struct TemperatureAcceleration {
 inline constexpr uint16_t ALTITUDE_UNSET = 0xFFFF;
 inline constexpr uint16_t PRESSURE_UNSET = 0;
 
-class SEN6XComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
-  SUB_SENSOR(pm_1_0)
-  SUB_SENSOR(pm_2_5)
-  SUB_SENSOR(pm_4_0)
-  SUB_SENSOR(pm_10_0)
+// SUB_SENSORS entries that exist only when number concentration is built in.
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
-  SUB_SENSOR(pmc_0_5)
-  SUB_SENSOR(pmc_1_0)
-  SUB_SENSOR(pmc_2_5)
-  SUB_SENSOR(pmc_4_0)
-  SUB_SENSOR(pmc_10_0)
+#define SEN6X_PMC(...) __VA_ARGS__
+#else
+#define SEN6X_PMC(...)
 #endif
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(voc_index)
-  SUB_SENSOR(nox_index)
-  SUB_SENSOR(co2)
-  SUB_SENSOR(formaldehyde)
+
+class SEN6XComponent final : public PollingComponent, public sensirion_common::SensirionI2CDevice {
+  SUB_SENSORS((pm_1_0, "PM  1.0"), (pm_2_5, "PM  2.5"), (pm_4_0, "PM  4.0"), (pm_10_0, "PM 10.0"),
+              (temperature, "Temperature"), (humidity, "Humidity"), (voc_index, "VOC"), (nox_index, "NOx"),
+              (co2, "CO2"), (formaldehyde, "HCHO"),
+              SEN6X_PMC((pmc_0_5, "PMC  0.5"), (pmc_1_0, "PMC  1.0"), (pmc_2_5, "PMC  2.5"), (pmc_4_0, "PMC  4.0"),
+                        (pmc_10_0, "PMC 10.0")))
   // Input sensors for compensation
   SUB_SENSOR(ambient_pressure_source)
 
@@ -87,6 +85,9 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   void setup() override;
   void dump_config() override;
   void update() override;
+#ifdef USE_SEN6X_PREFERENCES
+  void on_safe_shutdown() override;
+#endif
 
   enum Sen6xType : uint8_t { SEN62, SEN63C, SEN65, SEN66, SEN68, SEN69C, UNKNOWN };
 
@@ -109,6 +110,9 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
                                          gain_factor};
   }
   void set_startup_delay(uint32_t delay_ms) { this->startup_delay_ms_ = delay_ms; }
+#ifdef USE_SEN6X_PREFERENCES
+  void set_store_baseline(bool store_baseline) { this->store_baseline_ = store_baseline; }
+#endif
   void set_temperature_compensation(int16_t offset, int16_t normalized_offset_slope, uint16_t time_constant) {
     this->temperature_compensation_ = TemperatureCompensation{offset, normalized_offset_slope, time_constant};
   }
@@ -138,6 +142,7 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
     SETUP_STEP_CO2_ASC,
     SETUP_STEP_ALTITUDE,
     SETUP_STEP_AMBIENT_PRESSURE,
+    SETUP_STEP_VOC_STATE,
     SETUP_STEP_COUNT,
   };
 
@@ -162,6 +167,11 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
 #ifdef SEN6X_STATUS_SENSOR_COUNT
   void parse_and_publish_device_status_();
 #endif
+#ifdef USE_SEN6X_PREFERENCES
+  bool can_read_voc_state_() const;
+  void store_voc_state_if_due_();
+  void save_voc_state_();
+#endif
 #ifdef USE_SEN6X_NUMBER_CONCENTRATION
   bool has_number_concentration_sensor_() const;
   void read_number_concentration_();
@@ -184,6 +194,11 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   uint32_t command_wait_{0};
   uint32_t co2_started_at_{0};
   uint32_t co2_wait_{0};
+#ifdef USE_SEN6X_PREFERENCES
+  ESPPreferenceObject voc_state_pref_;
+  uint32_t voc_state_stored_at_{0};
+  uint16_t voc_state_[4]{};
+#endif
   uint16_t altitude_compensation_{ALTITUDE_UNSET};
   uint16_t ambient_pressure_{PRESSURE_UNSET};
   // Last pressure written to the device, used to skip redundant writes
@@ -198,6 +213,9 @@ class SEN6XComponent final : public PollingComponent, public sensirion_common::S
   bool pressure_range_warned_{false};
   bool measuring_{false};
   bool startup_complete_{false};
+#ifdef USE_SEN6X_PREFERENCES
+  bool store_baseline_{false};
+#endif
 };
 
 }  // namespace esphome::sen6x
