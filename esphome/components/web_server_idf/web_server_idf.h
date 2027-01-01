@@ -235,7 +235,7 @@ class AsyncWebServer {
         Callback<void(AsyncWebServerRequest *)>::fits_inline<F>(),
         "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
     this->on_not_found_ = Callback<void(AsyncWebServerRequest *)>::create(std::forward<F>(fn));
-    this->has_not_found_.store(true, std::memory_order_release);
+    this->has_not_found_.store(1, std::memory_order_release);
   }
 
   void begin();
@@ -286,7 +286,7 @@ class AsyncWebServer {
   // The list only grows at its end and is never freed.
   std::atomic<HandlerNode *> handlers_{nullptr};
   Callback<void(AsyncWebServerRequest *)> on_not_found_{};
-  std::atomic<bool> has_not_found_{false};  // set once on_not_found_ is complete
+  std::atomic<uint8_t> has_not_found_{0};  // set once on_not_found_ is complete; not bool, see close_work_queued_
 };
 
 class AsyncWebHandler {
