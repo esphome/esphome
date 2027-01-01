@@ -10,6 +10,7 @@
 #endif
 
 #include <cerrno>
+#include <cinttypes>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
@@ -109,8 +110,7 @@ HostUartComponent::~HostUartComponent() {
 
 void HostUartComponent::setup() {
   ESP_LOGCONFIG(TAG, "Opening UART port");
-  speed_t baud = get_baud(this->baud_rate_);
-  if (baud == B0) {
+  if (get_baud(this->baud_rate_) == B0) {
     ESP_LOGE(TAG, "Unsupported baud rate: %d", this->baud_rate_);
     this->mark_failed();
     return;
@@ -122,10 +122,33 @@ void HostUartComponent::setup() {
     return;
   }
   fcntl(this->file_descriptor_, F_SETFL, 0);
-  // Zeroed, since tcgetattr() leaves it untouched for a path that is not a terminal
-  struct termios options{};
-  tcgetattr(this->file_descriptor_, &options);
+  this->settings_applied_ = this->apply_settings_();
+}
+
+void HostUartComponent::load_settings(bool dump_config) {
+  if (this->file_descriptor_ == -1) {
+    ESP_LOGW(TAG, "Port not open, settings not applied");
+    return;
+  }
+  this->settings_applied_ = this->apply_settings_();
+  if (this->settings_applied_ && dump_config) {
+    this->dump_config();
+  }
+}
+
+bool HostUartComponent::apply_settings_() {
+  speed_t baud = get_baud(this->baud_rate_);
+  if (baud == B0) {
+    char error[40];
+    snprintf(error, sizeof(error), "unsupported baud rate %" PRIu32, this->baud_rate_);
+    return this->settings_error_(error);
+  }
+  struct termios options;
+  if (tcgetattr(this->file_descriptor_, &options) == -1) {
+    return this->settings_error_(strerror(errno));
+  }
   cfmakeraw(&options);
+  // Always off: write_array() blocks, so a device that holds CTS off would stop the main loop
   options.c_cflag &= ~CRTSCTS;
   options.c_cflag |= CREAD | CLOCAL;
   options.c_iflag &= ~(IXOFF | IXANY);
@@ -166,7 +189,10 @@ void HostUartComponent::setup() {
   assign_bits(options.c_cflag, CSTOPB, this->stop_bits_ == 2);
   cfsetispeed(&options, baud);
   cfsetospeed(&options, baud);
-  tcsetattr(this->file_descriptor_, TCSANOW, &options);
+  if (tcsetattr(this->file_descriptor_, TCSANOW, &options) == -1) {
+    return this->settings_error_(strerror(errno));
+  }
+  return true;
 }
 
 void HostUartComponent::dump_config() {
@@ -190,6 +216,9 @@ void HostUartComponent::dump_config() {
                 : this->parity_ == UART_CONFIG_PARITY_EVEN ? "Even"
                                                            : "Odd",
                 this->stop_bits_);
+  if (!this->settings_applied_) {
+    ESP_LOGW(TAG, "  %s refused the last settings sent to it", this->port_name_.c_str());
+  }
   this->check_logger_conflict();
 }
 
@@ -310,6 +339,11 @@ int HostUartComponent::get_modem_bits_() const {
     ioctl(this->file_descriptor_, TIOCMGET, &bits);
   }
   return bits;
+}
+
+bool HostUartComponent::settings_error_(const char *error) {
+  ESP_LOGE(TAG, "Port %s refused the settings: %s", this->port_name_.c_str(), error);
+  return false;
 }
 
 void HostUartComponent::update_error_(const std::string &error) {

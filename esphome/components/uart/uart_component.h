@@ -14,7 +14,7 @@
 
 // Platforms whose UARTs apply changed settings with load_settings(). On LibreTiny it is compiled in only when a
 // component asks for it in codegen with uart.request_load_settings().
-#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
+#if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR) || defined(USE_HOST)
 #define USE_UART_LOAD_SETTINGS
 #endif
 
@@ -240,7 +240,13 @@ class UARTComponent {
    *
    * This will load the current UART interface with the latest settings (baud_rate, parity, etc).
    */
-#ifdef USE_LIBRETINY
+#ifdef USE_HOST
+  // Virtual and mock UARTs on host have no port to apply settings to, so overriding this is optional.
+  virtual void load_settings(bool dump_config) {}
+  // Whether the last load_settings() reached the port. A host port can refuse settings, such as a baud rate
+  // the system doesn't have.
+  virtual bool settings_applied() const { return true; }
+#elif defined(USE_LIBRETINY)
   // Not pure on LibreTiny so UART implementations without it still build. Without an override the settings are
   // not changed, and a warning says so once.
   virtual void load_settings(bool dump_config);

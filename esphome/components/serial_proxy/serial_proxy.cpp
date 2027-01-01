@@ -352,14 +352,19 @@ void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrat
   if (this->usb_channel_ != nullptr && !this->usb_channel_->settings_applied())
     unchanged = false;
 #endif
+#ifdef USE_HOST
+  // The stored settings may never have reached the port, for example because it couldn't be opened
+  if (!uart_comp->settings_applied())
+    unchanged = false;
+#endif
   if (unchanged) {
     ESP_LOGV(TAG, "Settings unchanged, skipping reconfigure [%" PRIu32 "]", this->instance_index_);
     this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_OK);
     return;
   }
 
-#if defined(USE_UART_LOAD_SETTINGS) && defined(USE_LIBRETINY)
-  // Put back if the core cannot use the requested framing, so a refused request changes nothing
+#if defined(USE_UART_LOAD_SETTINGS) && (defined(USE_LIBRETINY) || defined(USE_HOST))
+  // Put back if the UART cannot use the requested settings, so a refused request changes nothing
   const uint32_t old_baudrate = uart_comp->get_baud_rate();
   const uint8_t old_stop_bits = uart_comp->get_stop_bits();
   const uint8_t old_data_size = uart_comp->get_data_bits();
@@ -386,17 +391,27 @@ void SerialProxy::configure(api::APIConnection *api_connection, uint32_t baudrat
 #endif
 #ifdef USE_UART_LOAD_SETTINGS
   uart_comp->load_settings(true);
+#if defined(USE_LIBRETINY) || defined(USE_HOST)
 #ifdef USE_LIBRETINY
   // A LibreTiny UART puts back the framing it cannot use (LN882x runs only 8N1)
-  if (uart_comp->get_data_bits() != data_size || uart_comp->get_parity() != PARITY_MAP[parity] ||
-      uart_comp->get_stop_bits() != stop_bits) {
+  const bool refused = uart_comp->get_data_bits() != data_size || uart_comp->get_parity() != PARITY_MAP[parity] ||
+                       uart_comp->get_stop_bits() != stop_bits;
+  const SerialProxyResult refused_result = SerialProxyResult::SERIAL_PROXY_RESULT_NOT_SUPPORTED;
+#else
+  // A host port that refuses the settings keeps its old ones
+  const bool refused = !uart_comp->settings_applied();
+  const SerialProxyResult refused_result = SerialProxyResult::SERIAL_PROXY_RESULT_ERROR;
+#endif
+  if (refused) {
     uart_comp->set_baud_rate(old_baudrate);
     uart_comp->set_stop_bits(old_stop_bits);
     uart_comp->set_data_bits(old_data_size);
     uart_comp->set_parity(old_parity);
     uart_comp->set_flow_control(old_flow_control);
+#ifdef USE_LIBRETINY
     uart_comp->load_settings(false);
-    this->send_configure_result_(api_connection, SerialProxyResult::SERIAL_PROXY_RESULT_NOT_SUPPORTED);
+#endif
+    this->send_configure_result_(api_connection, refused_result);
     return;
   }
 #endif
