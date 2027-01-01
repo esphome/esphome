@@ -5,8 +5,15 @@
 #include <gtest/gtest.h>
 
 #include "esphome/components/humidifier/humidifier.h"
+#include "esphome/core/scheduler_callback.h"
 
 namespace esphome::humidifier {
+
+// A web_server handler passes the (name, length) setter to parse_cstr_param_ and defers the filled call, so both
+// must work without the heap: the setter resolvable as a member pointer, the captured call stored inline.
+template<typename T, typename Ret> constexpr bool takes_cstr_setter(Ret (T::*)(const char *, size_t)) { return true; }
+static_assert(takes_cstr_setter(&HumidifierCall::set_mode));
+static_assert(SchedulerCallback::FITS_INLINE<HumidifierCall>);
 
 static const char *const MODES[] = {"Silent", "Turbo"};
 static constexpr float NOT_SET = std::numeric_limits<float>::quiet_NaN();
@@ -54,7 +61,7 @@ TEST(HumidifierCall, GetModeNamesTheMode) {
   TestHumidifier humidifier;
   auto call = humidifier.make_call();
   EXPECT_EQ(call.get_mode(), nullptr);
-  call.set_mode(1);
+  call.set_mode_index(1);
   EXPECT_STREQ(call.get_mode(), "Turbo");
 }
 
@@ -73,7 +80,7 @@ TEST_P(RejectsInvalidCall, NothingReachesControl) {
   ASSERT_TRUE(humidifier.traits.set_humidity_range(param.min, param.max, param.step));
   auto call = humidifier.make_call().set_state(true).set_target_humidity(param.target);
   if (param.mode_index >= 0)
-    call.set_mode(static_cast<size_t>(param.mode_index));
+    call.set_mode_index(param.mode_index);
   if (param.mode_name != nullptr)
     call.set_mode(param.mode_name, strlen(param.mode_name));
   call.perform();

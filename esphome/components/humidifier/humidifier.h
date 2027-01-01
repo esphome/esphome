@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <type_traits>
 
 #include "esphome/core/entity_base.h"
 #include "esphome/core/optional.h"
@@ -27,14 +28,13 @@ class HumidifierCall {
     return *this;
   }
   /// Index into the traits' modes; perform() rejects the call when it is out of range.
-  HumidifierCall &set_mode(size_t index) {
+  HumidifierCall &set_mode_index(size_t index) {
     this->mode_ = index < INVALID_MODE ? static_cast<uint8_t>(index) : INVALID_MODE;
     return *this;
   }
   /// Looks the name up in the traits; perform() rejects the call when it is not one of them.
   HumidifierCall &set_mode(const char *mode, size_t len);
-  // A literal or a std::string; no plain const char * overload, which would make set_mode(0) ambiguous
-  template<size_t N> HumidifierCall &set_mode(const char (&mode)[N]) { return this->set_mode(mode, strnlen(mode, N)); }
+  HumidifierCall &set_mode(const char *mode) { return this->set_mode(mode, strlen(mode)); }
   HumidifierCall &set_mode(const std::string &mode) { return this->set_mode(mode.data(), mode.size()); }
 
   /// Sends the call to the platform when every field set is valid; otherwise logs and drops the whole call.
@@ -62,8 +62,9 @@ class HumidifierCall {
   uint8_t state_{UNSET};
   uint8_t mode_{UNSET};
 };
-static_assert(sizeof(void *) != 4 || sizeof(HumidifierCall) <= 12,
-              "HumidifierCall must stay within 12 bytes on 32-bit");
+// Small and trivially copyable, so a deferred call (web_server) is stored in the scheduler item, not the heap
+static_assert(std::is_trivially_copyable_v<HumidifierCall> && (sizeof(void *) != 4 || sizeof(HumidifierCall) <= 12),
+              "HumidifierCall must stay trivially copyable and within 12 bytes on 32-bit");
 
 class Humidifier : public EntityBase {
  public:

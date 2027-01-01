@@ -16,7 +16,7 @@ HumidifierCall &HumidifierCall::set_mode(const char *mode, size_t len) {
     this->mode_ = INVALID_MODE;
     return *this;
   }
-  return this->set_mode(*index);
+  return this->set_mode_index(*index);
 }
 
 const char *HumidifierCall::get_mode() const {
