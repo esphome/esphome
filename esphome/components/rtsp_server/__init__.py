@@ -5,7 +5,10 @@ from esphome.components.const import (
     CONF_JPEG_QUALITY,
     CONF_PIXEL_FORMAT,
 )
-from esphome.components.esp32_camera import DOMAIN as ESP32_CAMERA_DOMAIN, FRAME_SIZES
+from esphome.components.esp32_camera import (
+    DOMAIN as ESP32_CAMERA_DOMAIN,
+    frame_size_dimensions,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -101,9 +104,7 @@ def _final_validate(config: ConfigType) -> None:
             f"{DOMAIN} streams JPEG frames, set '{CONF_JPEG_QUALITY}' in "
             f"'{ESP32_CAMERA_DOMAIN}:' to convert '{CONF_PIXEL_FORMAT}: {pixel_format}'"
         )
-    resolution = camera[CONF_RESOLUTION]
-    # The enum names end in the frame size, e.g. ESP32_CAMERA_SIZE_2560X1440
-    width, height = map(int, str(FRAME_SIZES[resolution]).rsplit("_", 1)[1].split("X"))
+    width, height = frame_size_dimensions(camera[CONF_RESOLUTION])
     if max(width, height) > RTP_JPEG_MAX_DIMENSION:
         raise cv.Invalid(
             f"{DOMAIN} supports frames up to {RTP_JPEG_MAX_DIMENSION} pixels per side, "
@@ -120,8 +121,7 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID], config[CONF_PORT])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, config[CONF_PORT])
     cg.add_define("MAX_RTSP_CONNECTIONS", config[CONF_MAX_CONNECTIONS])
     socket.add_ipv4_allow(var.set_allow, config.get(CONF_ALLOWED_IPS), config[CONF_ID])
     if (mic := config.get(CONF_MICROPHONE)) is not None:

@@ -2,12 +2,12 @@
 
 import pytest
 
-from esphome import config_validation as cv
+from esphome import codegen as cg, config_validation as cv
 from esphome.components import uart
 from esphome.components.const import CONF_DATA_BITS, CONF_PARITY, CONF_STOP_BITS
 from esphome.config import Config
 from esphome.const import CONF_BAUD_RATE, CONF_ID, CONF_UART_ID, PlatformFramework
-from esphome.core import ID
+from esphome.core import CORE, ID
 from tests.component_tests.types import SetCoreConfigCallable
 
 
@@ -88,3 +88,77 @@ def test_without_a_source_the_uart_needs_its_own_settings(
     set_core_config(PlatformFramework.ESP32_IDF, full_config=_full_config())
     with pytest.raises(cv.Invalid, match="required key not provided"):
         _device(baud_rate=9600)
+
+
+def test_inherited_settings_are_applied_from_the_source(
+    set_core_config: SetCoreConfigCallable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = _full_config()
+    full["uart"][0][CONF_PARITY] = cv.enum(uart.UART_PARITY_OPTIONS, upper=True)("EVEN")
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=full)
+    monkeypatch.setattr(CORE, "config", full)
+    uart.inherit_settings(ID("copy"), ID("pins"))
+    uart.apply_inherited_settings(cg.MockObj("link", "->"), ID("copy"))
+    assert [str(statement) for statement in CORE.main_statements] == [
+        "link->set_baud_rate(9600);",
+        "link->set_data_bits(8);",
+        "link->set_stop_bits(1);",
+        "link->set_parity(uart::UART_CONFIG_PARITY_EVEN);",
+    ]
+
+
+def test_inherited_settings_need_a_registered_source(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=_full_config())
+    with pytest.raises(ValueError, match="inherit_settings\\(\\) was not called"):
+        uart.apply_inherited_settings(cg.MockObj("link", "->"), ID("copy"))
+
+
+@pytest.mark.parametrize(
+    ("data_bits", "parity", "stop_bits", "expected_ms"),
+    [
+        pytest.param(8, "NONE", 1, 533.333, id="8N1"),
+        pytest.param(8, "EVEN", 1, 586.667, id="8E1"),
+        pytest.param(7, "EVEN", 1, 533.333, id="7E1"),
+        pytest.param(8, "NONE", 2, 586.667, id="8N2"),
+        pytest.param(8, "EVEN", 2, 640.0, id="8E2"),
+        pytest.param(7, "ODD", 2, 586.667, id="7O2"),
+    ],
+)
+def test_wire_time_counts_every_bit_of_the_framing(
+    set_core_config: SetCoreConfigCallable,
+    monkeypatch: pytest.MonkeyPatch,
+    data_bits: int,
+    parity: str,
+    stop_bits: int,
+    expected_ms: float,
+) -> None:
+    full = _full_config()
+    full["uart"][0][CONF_DATA_BITS] = data_bits
+    full["uart"][0][CONF_PARITY] = cv.enum(uart.UART_PARITY_OPTIONS, upper=True)(parity)
+    full["uart"][0][CONF_STOP_BITS] = stop_bits
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=full)
+    monkeypatch.setattr(CORE, "config", full)
+    # 512 bytes at 9600 baud
+    assert uart.wire_time_ms(ID("pins"), 512) == pytest.approx(expected_ms, abs=0.001)
+
+
+def test_wire_time_uses_the_settings_of_the_source(
+    set_core_config: SetCoreConfigCallable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = _full_config()
+    full["uart"][0][CONF_PARITY] = cv.enum(uart.UART_PARITY_OPTIONS, upper=True)("EVEN")
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=full)
+    monkeypatch.setattr(CORE, "config", full)
+    uart.inherit_settings(ID("copy"), ID("pins"))
+    assert uart.wire_time_ms(ID("copy"), 512) == pytest.approx(586.667, abs=0.001)
+
+
+def test_wire_time_without_a_baud_rate_is_none(
+    set_core_config: SetCoreConfigCallable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = _full_config()
+    set_core_config(PlatformFramework.ESP32_IDF, full_config=full)
+    monkeypatch.setattr(CORE, "config", full)
+    assert uart.wire_time_ms(ID("copy"), 512) is None

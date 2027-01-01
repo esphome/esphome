@@ -63,6 +63,11 @@ void SpeakerSourceMediaPlayer::dump_config() {
 
 void SpeakerSourceMediaPlayer::setup() {
   this->state = media_player::MEDIA_PLAYER_STATE_IDLE;
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+  if (this->on_off_enabled_) {
+    this->state = media_player::MEDIA_PLAYER_STATE_OFF;
+  }
+#endif
 
   this->media_control_command_queue_ = xQueueCreate(MEDIA_CONTROLS_QUEUE_LENGTH, sizeof(MediaPlayerControlCommand));
 
@@ -90,6 +95,7 @@ void SpeakerSourceMediaPlayer::setup() {
 // THREAD CONTEXT: Called from the speaker's playback callback task (not main loop)
 void SpeakerSourceMediaPlayer::handle_speaker_playback_callback_(uint32_t frames, int64_t timestamp, uint8_t pipeline) {
   PipelineContext &ps = this->pipelines_[pipeline];
+  ps.speaker_played.store(true, std::memory_order_relaxed);
 
   // Load once so the null check and use below are consistent
   media_source::MediaSource *active_source = ps.active_source.load(std::memory_order_relaxed);
@@ -160,8 +166,13 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
       ps.last_source = ps.active_source;
       ps.active_source = nullptr;
 
-      // Play out the buffer; a speaker that supports it stays running for the next playback
-      ps.speaker->drain();
+      if (was_stopping && !ps.speaker_played) {
+        // The speaker could not start yet; drop its buffer so it doesn't play long after the stop
+        ps.speaker->stop();
+      } else {
+        // Play out the buffer; a speaker that supports it stays running for the next playback
+        ps.speaker->drain();
+      }
 
       // Only advance the playlist if the track finished naturally (not stopped by the orchestrator)
       if (!was_stopping) {
@@ -193,7 +204,7 @@ void SpeakerSourceMediaPlayer::handle_media_state_changed_(uint8_t pipeline, med
 }
 
 // THREAD CONTEXT: Called from media source decode task thread (not main loop).
-// Reads ps.active_source (atomic), writes ps.pending_frames (atomic), and calls
+// Reads ps.active_source (atomic), writes ps.pending_frames and ps.speaker_played (atomic), and calls
 // ps.speaker methods (speaker pointer is immutable after setup).
 size_t SpeakerSourceMediaPlayer::handle_media_output_(uint8_t pipeline, media_source::MediaSource *source,
                                                       const uint8_t *data, size_t length, uint32_t timeout_ms,
@@ -203,6 +214,9 @@ size_t SpeakerSourceMediaPlayer::handle_media_output_(uint8_t pipeline, media_so
   // Single read; the if-body only uses ps.speaker (immutable after setup) and the source parameter.
   if (ps.active_source == source) {
     // This source is active - play the audio
+    if (ps.speaker->is_stopped()) {
+      ps.speaker_played.store(false, std::memory_order_relaxed);
+    }
     if (ps.speaker->get_audio_stream_info() != stream_info) {
       if (ps.speaker->is_stopped()) {
         // Setup the speaker to play this stream
@@ -236,6 +250,63 @@ size_t SpeakerSourceMediaPlayer::handle_media_output_(uint8_t pipeline, media_so
   vTaskDelay(pdMS_TO_TICKS(timeout_ms));
   return 0;
 }
+
+// THREAD CONTEXT: Called from main loop (loop)
+media_player::MediaPlayerState SpeakerSourceMediaPlayer::get_media_state_(media_source::MediaSource *source,
+                                                                          bool playlist_active,
+                                                                          media_player::MediaPlayerState old_state) {
+  media_player::MediaPlayerState state = this->get_source_state_(source, playlist_active, old_state);
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+  if (!this->on_off_enabled_) {
+    return state;
+  }
+  if (state == media_player::MEDIA_PLAYER_STATE_PLAYING) {
+    // Pass through ON so on_turn_on fires for a source that starts playing without a player command
+    if (this->state == media_player::MEDIA_PLAYER_STATE_OFF) {
+      this->turn_on_();
+    }
+    return state;
+  }
+  if (this->state == media_player::MEDIA_PLAYER_STATE_OFF) {
+    return media_player::MEDIA_PLAYER_STATE_OFF;
+  }
+  if (this->state == media_player::MEDIA_PLAYER_STATE_ON && !this->is_turn_off_) {
+    // Stay ON while a request starts, so on_idle does not fire before it plays. A source that failed to start stays
+    // pending in ERROR.
+    bool starting = uxQueueMessagesWaiting(this->media_control_command_queue_) > 0;
+    for (const auto &ps : this->pipelines_) {
+      starting |=
+          ps.pending_source != nullptr && ps.pending_source->get_state() != media_source::MediaSourceState::ERROR;
+    }
+    if (starting) {
+      return media_player::MEDIA_PLAYER_STATE_ON;
+    }
+  }
+  if (this->is_turn_off_) {
+    this->is_turn_off_ = false;
+    // Pass through IDLE so on_idle fires before on_turn_off
+    if (this->state != media_player::MEDIA_PLAYER_STATE_IDLE) {
+      this->state = media_player::MEDIA_PLAYER_STATE_IDLE;
+      this->publish_state();
+      ESP_LOGD(TAG, "State changed to %s", media_player::media_player_state_to_string(this->state));
+    }
+    return media_player::MEDIA_PLAYER_STATE_OFF;
+  }
+#endif
+  return state;
+}
+
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+// THREAD CONTEXT: Called from main loop (process_control_queue_, handle_player_command_, get_media_state_)
+void SpeakerSourceMediaPlayer::turn_on_() {
+  this->is_turn_off_ = false;
+  if (this->state == media_player::MEDIA_PLAYER_STATE_OFF) {
+    this->state = media_player::MEDIA_PLAYER_STATE_ON;
+    this->publish_state();
+    ESP_LOGD(TAG, "State changed to %s", media_player::media_player_state_to_string(this->state));
+  }
+}
+#endif
 
 // THREAD CONTEXT: Called from main loop (loop)
 media_player::MediaPlayerState SpeakerSourceMediaPlayer::get_source_state_(
@@ -289,20 +360,24 @@ void SpeakerSourceMediaPlayer::loop() {
           break;
         case media_source::MediaSourceState::ERROR:
           // Fall through to media pipeline state
-          this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
+          this->state = this->get_media_state_(media_ps.active_source, media_playlist_active, old_state);
           break;
         default:
           break;
       }
     } else {
       // Announcement source is idle, fall through to media pipeline
-      this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
+      this->state = this->get_media_state_(media_ps.active_source, media_playlist_active, old_state);
     }
-  } else if (announcement_playlist_active && old_state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING) {
+  } else if (old_state == media_player::MEDIA_PLAYER_STATE_ANNOUNCING &&
+             (announcement_playlist_active || !ann_ps.speaker_played_out() ||
+              uxQueueMessagesWaiting(this->media_control_command_queue_) > 0)) {
+    // Between playlist items, while the speaker still plays the buffered end of the announcement, and while a
+    // queued command can start the next announcement
     this->state = media_player::MEDIA_PLAYER_STATE_ANNOUNCING;
   } else {
     // No active announcement, check media pipeline
-    this->state = this->get_source_state_(media_ps.active_source, media_playlist_active, old_state);
+    this->state = this->get_media_state_(media_ps.active_source, media_playlist_active, old_state);
   }
 
   // After the source goes idle the speaker still plays its buffered audio
@@ -463,6 +538,10 @@ void SpeakerSourceMediaPlayer::process_control_queue_() {
 
   switch (control_command.type) {
     case MediaPlayerControlCommand::PLAY_URI: {
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+      // A TURN_OFF queued before this request must not apply to the new playback
+      this->turn_on_();
+#endif
       // Always use our local playlist to start playback
       this->cancel_timeout(PIPELINE_TIMEOUT_IDS[pipeline]);
       ps.playlist.clear();
@@ -477,6 +556,9 @@ void SpeakerSourceMediaPlayer::process_control_queue_() {
     }
 
     case MediaPlayerControlCommand::ENQUEUE_URI: {
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+      this->turn_on_();
+#endif
       // Always add to our local playlist
       ps.playlist.push_back(*control_command.data.uri);
 
@@ -570,25 +652,16 @@ void SpeakerSourceMediaPlayer::handle_player_command_(media_player::MediaPlayerC
         if (target_source != nullptr) {
           target_source->handle_command(media_source::MediaSourceCommand::PAUSE);
         }
-      } else if (!has_internal_playlist && active_source == nullptr && !ps.playlist.empty()) {
-        bool last_has_internal_playlist = (ps.last_source != nullptr) && ps.last_source->has_internal_playlist();
-        if (last_has_internal_playlist) {
-          ps.last_source->handle_command(media_source::MediaSourceCommand::PLAY);
-        } else {
-          if (ps.playlist_index >= ps.playlist.size()) {
-            ps.playlist_index = 0;
-          }
-          this->queue_command_(MediaPlayerControlCommand::PLAY_CURRENT, pipeline);
-        }
       } else {
-        if (target_source != nullptr) {
-          target_source->handle_command(media_source::MediaSourceCommand::PLAY);
-        }
+        this->handle_player_command_(media_player::MEDIA_PLAYER_COMMAND_PLAY, pipeline);
       }
       break;
     }
 
     case media_player::MEDIA_PLAYER_COMMAND_PLAY: {
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+      this->turn_on_();
+#endif
       if (!has_internal_playlist && active_source == nullptr && !ps.playlist.empty()) {
         bool last_has_internal_playlist = (ps.last_source != nullptr) && ps.last_source->has_internal_playlist();
         if (last_has_internal_playlist) {
@@ -612,6 +685,23 @@ void SpeakerSourceMediaPlayer::handle_player_command_(media_player::MediaPlayerC
       break;
     }
 
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+    case media_player::MEDIA_PLAYER_COMMAND_TURN_OFF: {
+      if (!this->on_off_enabled_) {
+        break;
+      }
+      if (this->state != media_player::MEDIA_PLAYER_STATE_OFF) {
+        this->is_turn_off_ = true;
+      }
+      // Also stops a running announcement
+      const uint8_t other_pipeline = (pipeline == MEDIA_PIPELINE) ? ANNOUNCEMENT_PIPELINE : MEDIA_PIPELINE;
+      if (this->pipelines_[other_pipeline].is_configured()) {
+        this->handle_player_command_(media_player::MEDIA_PLAYER_COMMAND_STOP, other_pipeline);
+      }
+    }
+      [[fallthrough]];
+#endif
+
     case media_player::MEDIA_PLAYER_COMMAND_STOP: {
       // Cleared for every source: the stop suppresses the advance that would otherwise end the playlist
       this->cancel_timeout(PIPELINE_TIMEOUT_IDS[pipeline]);
@@ -627,6 +717,9 @@ void SpeakerSourceMediaPlayer::handle_player_command_(media_player::MediaPlayerC
           if (ps.pending_source == target_source)
             ps.pending_source = nullptr;
           ps.stopping_source = nullptr;
+          // A short track can end by itself before the speaker plays any of it
+          if (!ps.speaker_played)
+            ps.speaker->stop();
         }
       }
       break;
@@ -723,8 +816,14 @@ void SpeakerSourceMediaPlayer::handle_player_command_(media_player::MediaPlayerC
       }
       break;
 
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+    case media_player::MEDIA_PLAYER_COMMAND_TURN_ON:
+      this->turn_on_();
+      break;
+#endif
+
     default:
-      // TURN_ON, TURN_OFF, ENQUEUE (handled separately with URL) are no-ops
+      // TURN_ON, TURN_OFF without on/off support, ENQUEUE (handled separately with URL) are no-ops
       break;
   }
 }
@@ -814,6 +913,9 @@ media_player::MediaPlayerTraits SpeakerSourceMediaPlayer::get_traits() {
   // supported by our player.
   auto traits = media_player::MediaPlayerTraits();
   traits.set_supports_pause(true);
+#ifdef USE_SPEAKER_SOURCE_MEDIA_PLAYER_ON_OFF
+  traits.set_supports_turn_off_on(this->on_off_enabled_);
+#endif
 
   for (const auto &ps : this->pipelines_) {
     if (ps.format.has_value()) {
@@ -855,11 +957,11 @@ void SpeakerSourceMediaPlayer::set_mute_state_(bool mute_state, bool publish) {
     }
   }
 
-  if (mute_state) {
-    this->defer([this]() { this->mute_trigger_.trigger(); });
-  } else {
-    this->defer([this]() { this->unmute_trigger_.trigger(); });
+#ifdef USE_SPEAKER_SOURCE_MUTE_CALLBACK
+  if (!this->mute_callback_.empty()) {
+    this->defer([this, mute_state]() { this->mute_callback_.call(mute_state); });
   }
+#endif
 }
 
 void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
@@ -882,7 +984,11 @@ void SpeakerSourceMediaPlayer::set_volume_(float volume, bool publish) {
     this->save_volume_restore_state_();
   }
 
-  this->defer([this, volume]() { this->volume_trigger_.trigger(volume); });
+#ifdef USE_SPEAKER_SOURCE_VOLUME_CALLBACK
+  if (!this->volume_callback_.empty()) {
+    this->defer([this, volume]() { this->volume_callback_.call(volume); });
+  }
+#endif
 }
 
 void SpeakerSourceMediaPlayer::apply_speaker_volume_(float volume) {

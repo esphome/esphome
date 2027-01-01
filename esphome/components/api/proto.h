@@ -69,16 +69,6 @@ template<typename Word = size_t> inline uint16_t count_packed_varints(const uint
   return static_cast<uint16_t>(len - continuations);
 }
 
-/// Encode a varint directly into a pre-allocated buffer.
-/// Caller must ensure buffer has space (use ProtoSize::varint() to calculate).
-inline void encode_varint_to_buffer(uint32_t val, uint8_t *buffer) {
-  while (val > 0x7F) {
-    *buffer++ = static_cast<uint8_t>(val | 0x80);
-    val >>= 7;
-  }
-  *buffer = static_cast<uint8_t>(val);
-}
-
 /*
  * StringRef Ownership Model for API Protocol Messages
  * ===================================================
@@ -719,6 +709,8 @@ class DumpBuffer {
 
   const char *c_str() const { return buf_; }
   size_t size() const { return pos_; }
+  /// True once no more text fits; the dump helpers skip formatting then
+  bool full() const { return pos_ >= CAPACITY - 1; }
 
   /// Get writable buffer pointer for use with buf_append_printf
   char *data() { return buf_; }
@@ -780,16 +772,10 @@ class ProtoDecodableMessage : public ProtoMessage {
   /// own decode_field, so decodable messages carry no vtable.
   static void decode_fields(void *msg, const uint8_t *buffer, size_t length, DecodeFieldFn field);
 
-  /**
-   * Count occurrences of a repeated field in a protobuf buffer.
-   * This is a lightweight scan that only parses tags and skips field data.
-   *
-   * @param buffer Pointer to the protobuf buffer
-   * @param length Length of the buffer in bytes
-   * @param target_field_id The field ID to count
-   * @return Number of times the field appears in the buffer
-   */
-  static uint32_t count_repeated_field(const uint8_t *buffer, size_t length, uint32_t target_field_id);
+  /// Count, in one pass over \p buffer, how often each of the \p num_fields tags in the PROGMEM table \p tags
+  /// appears; \p counts[i] gets the count for \p tags[i]. Used to size FixedVector fields before decoding.
+  static void count_repeated_fields(const uint8_t *buffer, size_t length, const uint16_t *tags, uint32_t *counts,
+                                    uint8_t num_fields);
   // The destructor stays accessible on purpose: the generated messages are aggregates that brace
   // initialise sub message members, which copies a base temporary. That trades away the compile time
   // guard against deleting through this type; messages are stack locals and never owned through a base

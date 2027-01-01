@@ -80,6 +80,16 @@ void esphome_fast_select_set_ota_listener_sock(struct lwip_sock *sock);
 /// Returns true if successful, false if sock/conn/pcb is NULL or the socket is not TCP.
 bool esphome_lwip_set_nodelay(struct lwip_sock *sock, bool enable);
 
+/// Whether the TCP peer has acknowledged everything queued on the socket: nothing is left unacked or unsent.
+/// Must be called with the TCPIP core lock held (LwIPLock in C++). Also true for a socket that is not TCP, a listening
+/// socket and a connection that is gone, since nothing on it can still be acknowledged; true is not proof of delivery.
+bool esphome_lwip_tcp_all_acked(struct lwip_sock *sock);
+
+/// Reset a TCP connection at once: frees its send queues and pcb, and sends a RST if a pbuf for it can be allocated.
+/// Must be called with the TCPIP core lock held (LwIPLock in C++). Does nothing for a socket that is not TCP, a
+/// listening socket or a connection that is gone. The fd stays open; close it afterwards.
+void esphome_lwip_tcp_abort(struct lwip_sock *sock);
+
 #ifdef __cplusplus
 }
 #endif

@@ -2,10 +2,17 @@
 
 #include "esphome/core/component_iterator.h"
 
+#ifdef USE_API_USER_DEFINED_ACTIONS
+#include "esphome/components/api/api_server.h"
+#endif
+
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/core/application.h"
 #endif
+
+// Kept under test until the deprecated class is removed
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 
 namespace esphome::testing {
 
@@ -30,6 +37,13 @@ class RefusingIterator : public ComponentIterator {
   int end_calls{0};
   int begin_refusals{0};
   int end_refusals{0};
+#ifdef USE_API_USER_DEFINED_ACTIONS
+  // The service state reads global_api_server; give the walk a server with no services
+  struct ApiServerScope {
+    api::APIServer server;
+    ~ApiServerScope() { api::global_api_server = nullptr; }
+  } api_server_scope_;
+#endif
 
  protected:
   static bool step(int &calls, int &refusals) {
@@ -129,8 +143,6 @@ TEST(ComponentIterator, YieldEndsThePassAndTheNextResumes) {
 
 // The deprecated advance() wrapper must keep the legacy once-per-loop
 // pattern working during the deprecation window.
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 TEST(ComponentIterator, DeprecatedAdvanceKeepsLegacyPatternWorking) {
   RefusingIterator it;
   it.end_refusals = 2;
@@ -143,7 +155,6 @@ TEST(ComponentIterator, DeprecatedAdvanceKeepsLegacyPatternWorking) {
   // Two refused end steps were retried, then accepted
   EXPECT_EQ(it.end_calls, 3);
 }
-#pragma GCC diagnostic pop
 
 #ifdef USE_SENSOR
 static sensor::Sensor sensor_a;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)

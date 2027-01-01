@@ -38,7 +38,6 @@ ESPHOME_LOG_TAG(TAG, "http_request");
 // Request body sent per esp_http_client_write() call, and the time one poll() spends sending it
 static constexpr size_t SEND_CHUNK_SIZE = 1024;
 static constexpr uint32_t SEND_BUDGET_MS = 10;
-static constexpr uint32_t ERROR_DURATION_MS = 1000;
 
 void HttpRequestIDF::dump_config() {
   HttpRequestComponent::dump_config();
@@ -73,7 +72,7 @@ std::shared_ptr<HttpContainerIDF> HttpRequestIDF::create_container_(
     const char *url, const char *method, const std::vector<Header> &request_headers,
     const std::vector<std::string> &lower_case_collect_headers, uint32_t timeout_ms, [[maybe_unused]] bool async) {
   if (!network::is_connected()) {
-    this->status_momentary_error(ERROR_DURATION_MS);
+    this->signal_error();
     ESP_LOGE(TAG, "HTTP Request failed; Not connected to network");
     return nullptr;
   }
@@ -90,7 +89,7 @@ std::shared_ptr<HttpContainerIDF> HttpRequestIDF::create_container_(
   } else if (strcmp(method, "PATCH") == 0) {
     method_idf = HTTP_METHOD_PATCH;
   } else {
-    this->status_momentary_error(ERROR_DURATION_MS);
+    this->signal_error();
     ESP_LOGE(TAG, "HTTP Request failed; Unsupported method");
     return nullptr;
   }
@@ -132,7 +131,7 @@ std::shared_ptr<HttpContainerIDF> HttpRequestIDF::create_container_(
 
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (client == nullptr) {
-    this->status_momentary_error(ERROR_DURATION_MS);
+    this->signal_error();
     ESP_LOGE(TAG, "HTTP Request failed; client could not be initialized");
     return nullptr;
   }
@@ -159,10 +158,14 @@ std::shared_ptr<HttpContainer> HttpRequestIDF::perform(const char *url, const ch
                                                        const std::vector<Header> &request_headers,
                                                        const std::vector<std::string> &lower_case_collect_headers,
                                                        uint32_t timeout_ms) {
-  std::shared_ptr<HttpContainerIDF> container = this->start_container_(url, method, std::string(body), request_headers,
-                                                                       lower_case_collect_headers, timeout_ms, false);
+  std::shared_ptr<HttpContainerIDF> container =
+      this->start_container_(url, method, request_headers, lower_case_collect_headers, timeout_ms, false);
   if (container == nullptr) {
     return nullptr;
+  }
+  // No copy: a large body would need a second block that size
+  if (!body.empty()) {
+    container->send_body_ = &body;
   }
   // The same stages as begin(), run here until the response headers are in
   watchdog::WatchdogManager wdm(container->get_watchdog_timeout());
@@ -182,19 +185,22 @@ std::shared_ptr<HttpContainer> HttpRequestIDF::begin(const char *url, const char
                                                      const std::vector<Header> &request_headers,
                                                      const std::vector<std::string> &lower_case_collect_headers,
                                                      uint32_t timeout_ms) {
-  return this->start_container_(url, method, std::move(body), request_headers, lower_case_collect_headers, timeout_ms,
-                                true);
+  std::shared_ptr<HttpContainerIDF> container =
+      this->start_container_(url, method, request_headers, lower_case_collect_headers, timeout_ms, true);
+  if (container != nullptr) {
+    container->body_ = std::move(body);
+  }
+  return container;
 }
 
 std::shared_ptr<HttpContainerIDF> HttpRequestIDF::start_container_(
-    const char *url, const char *method, std::string &&body, const std::vector<Header> &request_headers,
+    const char *url, const char *method, const std::vector<Header> &request_headers,
     const std::vector<std::string> &lower_case_collect_headers, uint32_t timeout_ms, bool async) {
   std::shared_ptr<HttpContainerIDF> container =
       this->create_container_(url, method, request_headers, lower_case_collect_headers, timeout_ms, async);
   if (container == nullptr) {
     return nullptr;
   }
-  container->body_ = std::move(body);
   container->start_time_ = millis();
   container->progress_time_ = container->start_time_;
   container->redirects_left_ = this->follow_redirects_ ? this->redirect_limit_ : 0;
@@ -206,7 +212,7 @@ HttpRequestIDF *HttpContainerIDF::idf_parent_() { return static_cast<HttpRequest
 
 HttpRequestProgress HttpContainerIDF::fail_(esp_err_t err) {
   ESP_LOGE(TAG, "HTTP Request failed: %s", esp_err_to_name(err));
-  this->parent_->status_momentary_error(ERROR_DURATION_MS);
+  this->parent_->signal_error();
   this->stage_ = Stage::STAGE_FAILED;
   return HttpRequestProgress::HTTP_REQUEST_PROGRESS_FAILED;
 }
@@ -256,7 +262,7 @@ HttpRequestProgress HttpContainerIDF::poll() {
         watchdog::WatchdogManager wdm(this->get_watchdog_timeout());
         esp_http_client_set_timeout_ms(this->client_, this->connecting_ ? 1 : this->timeout_ms_);
         this->feed_wdt();
-        esp_err_t err = esp_http_client_open(this->client_, this->body_.size());
+        esp_err_t err = esp_http_client_open(this->client_, this->send_body_->size());
         this->feed_wdt();
         if (err == ESP_ERR_HTTP_EAGAIN) {
           this->connecting_ = true;
@@ -280,7 +286,7 @@ HttpRequestProgress HttpContainerIDF::poll() {
 #endif
         esp_http_client_set_timeout_ms(this->client_, this->timeout_ms_);
         this->progress_time_ = millis();
-        this->stage_ = this->body_sent_ < this->body_.size() ? Stage::STAGE_SEND_BODY : Stage::STAGE_HEADERS;
+        this->stage_ = this->body_sent_ < this->send_body_->size() ? Stage::STAGE_SEND_BODY : Stage::STAGE_HEADERS;
         break;
       }
 
@@ -288,12 +294,12 @@ HttpRequestProgress HttpContainerIDF::poll() {
         // esp_http_client_write() returns only once all it was given is sent, so give it a piece at a time
         watchdog::WatchdogManager wdm(this->get_watchdog_timeout());
         const uint32_t start = millis();
-        while (this->body_sent_ < this->body_.size()) {
+        while (this->body_sent_ < this->send_body_->size()) {
           if (!this->socket_ready_(true)) {
             return this->wait_();
           }
-          const size_t len = std::min(this->body_.size() - this->body_sent_, SEND_CHUNK_SIZE);
-          int written = esp_http_client_write(this->client_, this->body_.data() + this->body_sent_, len);
+          const size_t len = std::min(this->send_body_->size() - this->body_sent_, SEND_CHUNK_SIZE);
+          int written = esp_http_client_write(this->client_, this->send_body_->data() + this->body_sent_, len);
           this->feed_wdt();
           if (written < 0) {
             return this->fail_(ESP_FAIL);
@@ -303,11 +309,13 @@ HttpRequestProgress HttpContainerIDF::poll() {
           }
           this->body_sent_ += written;
           this->progress_time_ = millis();
-          if (this->progress_time_ - start >= SEND_BUDGET_MS && this->body_sent_ < this->body_.size()) {
+          if (this->progress_time_ - start >= SEND_BUDGET_MS && this->body_sent_ < this->send_body_->size()) {
             return HttpRequestProgress::HTTP_REQUEST_PROGRESS_PENDING;
           }
         }
         this->body_ = std::string();
+        this->send_body_ = &this->body_;
+        this->body_sent_ = 0;
         this->stage_ = Stage::STAGE_HEADERS;
         break;
       }
@@ -370,8 +378,6 @@ HttpRequestProgress HttpContainerIDF::poll() {
           }
           // Collect only the final response's headers; redirects do not resend the body
           this->response_headers_.clear();
-          this->body_ = std::string();
-          this->body_sent_ = 0;
           this->progress_time_ = millis();
           this->stage_ = Stage::STAGE_CONNECT;
           break;
@@ -391,7 +397,7 @@ HttpRequestProgress HttpContainerIDF::response_failed_(int status_code) {
   char url[256]{};
   esp_http_client_get_url(this->client_, url, sizeof(url) - 1);
   ESP_LOGE(TAG, "HTTP Request failed; URL: %s; Code: %d", url, this->status_code);
-  this->parent_->status_momentary_error(ERROR_DURATION_MS);
+  this->parent_->signal_error();
   this->stage_ = Stage::STAGE_DONE;
   return HttpRequestProgress::HTTP_REQUEST_PROGRESS_DONE;
 }

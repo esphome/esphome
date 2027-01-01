@@ -192,7 +192,7 @@ class TuyaWatchdogTest : public ::testing::Test {
   // The reply wait is over and a timer runs the queue ahead of the read of the loop
   void timer_after_reply_wait_() {
     this->sut_.last_command_timestamp_ = millis() - REPLY_TIMEOUT_MS - 1;
-    this->sut_.process_command_queue_();
+    this->sut_.process_command_queue();
   }
 
   // A heartbeat without a reply: sent once more, then dropped
@@ -853,6 +853,17 @@ TEST_F(TuyaWatchdogTest, HeartbeatReplyWithoutAStatusByteIsNotARestart) {
 
   EXPECT_TRUE(this->working_mode_received_());
   EXPECT_TRUE(this->init_done_());
+}
+
+// The timer ticks during a long reply wait: one heartbeat waits behind the command on the wire
+TEST_F(TuyaWatchdogTest, HeartbeatsDoNotPileUpBehindAReplyWait) {
+  this->initialized_();
+  this->write_bool_(1, true);
+
+  for (int i = 0; i < 3; i++)
+    this->heartbeat_timer_();
+
+  EXPECT_EQ(this->queued_(), 2U);
 }
 
 // The heartbeat goes ahead of the writes that wait

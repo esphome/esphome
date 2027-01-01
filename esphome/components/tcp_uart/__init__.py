@@ -58,6 +58,12 @@ def _consume_replacement_socket(config: ConfigType) -> ConfigType:
     return config
 
 
+def _mark_multi_client(config: ConfigType) -> ConfigType:
+    if config.get(CONF_MAX_CONNECTIONS, 1) > 1:
+        uart.mark_multi_client(config[CONF_ID])
+    return config
+
+
 def _validate_turn_timeout(config: ConfigType) -> ConfigType:
     if CONF_TURN_TIMEOUT in config and config[CONF_MAX_CONNECTIONS] == 1:
         raise cv.Invalid(
@@ -96,14 +102,14 @@ CONFIG_SCHEMA = cv.All(
     socket.consume_role_sockets("tcp_uart", CONF_MAX_CONNECTIONS),
     _consume_replacement_socket,
     _validate_turn_timeout,
+    _mark_multi_client,
 )
 
 FINAL_VALIDATE_SCHEMA = socket.final_validate_idle_timeout
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     if config[CONF_ROLE] == "server":
         socket.require_tcp_listener()
         cg.add(var.set_server(True))

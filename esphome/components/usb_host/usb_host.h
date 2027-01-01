@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "transfer_callback.h"
 #include <vector>
 #include "usb/usb_host.h"
 #include <freertos/FreeRTOS.h>
@@ -65,6 +66,8 @@ static constexpr size_t STRING_TRANSFER_SIZE = SETUP_PACKET_SIZE + 256;
 static constexpr uint16_t STRING_DESC_LANGID = 0x0409;
 // Never a bInterfaceNumber: those run from 0 to bNumInterfaces - 1, so at most 254
 static constexpr uint8_t NO_INTERFACE = 0xFF;
+// Above every USB address, so no attached device is left to try
+static constexpr uint8_t SCAN_DONE = UINT8_MAX;
 
 static constexpr size_t MAX_REQUESTS = USB_HOST_MAX_REQUESTS;  // maximum number of outstanding requests possible.
 static_assert(MAX_REQUESTS >= 1 && MAX_REQUESTS <= 32, "MAX_REQUESTS must be between 1 and 32");
@@ -84,24 +87,12 @@ static constexpr size_t USB_EVENT_QUEUE_SIZE = 32;   // Size of event queue betw
 static constexpr size_t USB_TASK_STACK_SIZE = 4096;  // Stack size for USB task (same as ESP-IDF USB examples)
 static constexpr UBaseType_t USB_TASK_PRIORITY = 5;  // Higher priority than main loop (tskIDLE_PRIORITY + 5)
 
-// used to report a transfer status
-struct TransferStatus {
-  uint8_t *data;
-  size_t data_len;
-  void *user_data;
-  uint16_t error_code;
-  uint8_t endpoint;
-  bool success;
-};
-
-using transfer_cb_t = std::function<void(const TransferStatus &)>;
-
 class USBClient;
 
 // struct used to capture all data needed for a transfer
 struct TransferRequest {
   usb_transfer_t *transfer;
-  transfer_cb_t callback;
+  TransferCallback callback;
   TransferStatus status;
   USBClient *client;
 };
@@ -164,15 +155,28 @@ class USBClient : public Component {
   void loop() override;
   // setup must happen after the host bus has been setup
   float get_setup_priority() const override { return setup_priority::IO; }
+  /// A device was enumerated at this address; the walk over the attached device list tries it.
   void on_opened(uint8_t addr);
   void on_removed(usb_device_handle_t handle);
-  bool transfer_in(uint8_t ep_address, const transfer_cb_t &callback, uint16_t length);
-  bool transfer_out(uint8_t ep_address, const transfer_cb_t &callback, const uint8_t *data, uint16_t length);
+  /// The callback runs on the USB task. A lambda that captures at most one pointer, such as `this`, is
+  /// stored in the transfer slot; anything larger is deprecated and allocates on every transfer.
+  /// `nullptr` or `{}` means no callback.
+  template<typename F = std::nullptr_t> bool transfer_in(uint8_t ep_address, F &&callback, uint16_t length) {
+    return this->transfer_in_(ep_address, internal::make_transfer_callback(std::forward<F>(callback)), length);
+  }
+  template<typename F = std::nullptr_t>
+  bool transfer_out(uint8_t ep_address, F &&callback, const uint8_t *data, uint16_t length) {
+    return this->transfer_out_(ep_address, internal::make_transfer_callback(std::forward<F>(callback)), data, length);
+  }
+  template<typename F = std::nullptr_t>
+  bool control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index, F &&callback,
+                        const std::vector<uint8_t> &data = {}) {
+    return this->control_transfer_(type, request, value, index,
+                                   internal::make_transfer_callback(std::forward<F>(callback)), data);
+  }
   void dump_config() override;
   void release_trq(TransferRequest *trq);
   trq_bitmask_t get_trq_in_use() const { return trq_in_use_; }
-  bool control_transfer(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const transfer_cb_t &callback,
-                        const std::vector<uint8_t> &data = {});
   void set_manufacturer_filter(const char16_t *manufacturer) { this->manufacturer_filter_ = manufacturer; }
   void set_product_filter(const char16_t *product) { this->product_filter_ = product; }
   /// A device matches when any of its interfaces carries exactly this iInterface string.
@@ -205,12 +209,19 @@ class USBClient : public Component {
   EventPool<UsbEvent, USB_EVENT_QUEUE_SIZE - 1> event_pool;
 
  protected:
+  // Each takes ownership of the callback: on failure it is freed before returning
+  bool transfer_in_(uint8_t ep_address, TransferCallback callback, uint16_t length);
+  bool transfer_out_(uint8_t ep_address, TransferCallback callback, const uint8_t *data, uint16_t length);
+  bool control_transfer_(uint8_t type, uint8_t request, uint16_t value, uint16_t index, TransferCallback callback,
+                         const std::vector<uint8_t> &data);
   // Process USB events from the queue. Returns true if any work was done.
   // Subclasses should call this instead of USBClient::loop() to combine
   // with their own work check for a single disable_loop() decision.
   bool process_usb_events_();
   void handle_open_state_();
   void handle_get_desc_state_();
+  /// When the client is free, start opening the lowest attached address above scan_after_.
+  void open_next_attached_();
   void finish_open_();
   /// Start reading the iInterface string of an interface; the host stack does not cache
   /// those. Completes on the main loop through on_interface_string(), one read at a time.
@@ -270,6 +281,9 @@ class USBClient : public Component {
   uint8_t filter_interface_{0};
   // The first interface whose string matched the filter, or NO_INTERFACE
   uint8_t matched_interface_{NO_INTERFACE};
+  // Attached devices above this address may not have been tried yet. Starts at 0, since devices enumerated before
+  // the client registered send it no event. SCAN_DONE when there is nothing left to try.
+  uint8_t scan_after_{0};
   // Whether the connection callbacks were told about the current device, so a removal is
   // only ever reported for a device that was reported connected
   bool connection_reported_{false};
@@ -279,6 +293,9 @@ class USBHost final : public Component {
   float get_setup_priority() const override { return setup_priority::BUS; }
   void loop() override;
   void setup() override;
+#ifdef USE_USB_HOST_JTAG_PORT
+  void on_powerdown() override;
+#endif
 #ifdef USE_USB_HOST_FULL_SPEED_ONLY
   void dump_config() override;
 #endif

@@ -1,0 +1,6 @@
+# Run file: central-common.yaml plus pkg-helper.yaml
+substitutions:
+  name: blwnhelper
+packages:
+  common: !include central-common.yaml
+  helper: !include pkg-helper.yaml

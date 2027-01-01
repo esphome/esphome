@@ -42,6 +42,9 @@ ESPHOME_LOG_TAG(TAG, "openthread");
 
 namespace esphome::openthread {
 
+// Tasks inside try_acquire(); the clean-up waits for them before it destroys the lock
+static std::atomic<uint8_t> lock_callers{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 void OpenThreadComponent::setup() {
 #ifdef USE_OPENTHREAD_BORDER_ROUTER
   esp_netif_t *netif = backbone_netif();
@@ -52,8 +55,10 @@ void OpenThreadComponent::setup() {
     return;
   }
   esp_openthread_set_backbone_netif(netif);
-#ifndef USE_OPENTHREAD_BACKBONE_ETHERNET  // codegen registers the Ethernet listener
-  wifi::global_wifi_component->add_connect_state_listener(this);
+#ifdef USE_OPENTHREAD_BACKBONE_ETHERNET
+  ethernet::global_eth_component->add_connect_state_callback([this](auto &&...) { this->enable_loop(); });
+#else
+  wifi::global_wifi_component->add_connect_state_callback([this](auto &&...) { this->enable_loop(); });
 #endif
 #endif
 
@@ -300,6 +305,10 @@ void OpenThreadComponent::ot_main_() {
   this->connected_ = false;
   this->task_exited_ = true;
   esp_openthread_lock_release();
+  // The lock is free and new callers are turned away, so those still waiting for it leave soon
+  while (lock_callers != 0) {
+    vTaskDelay(1);
+  }
   esp_openthread_netif_glue_deinit();
   esp_netif_destroy(netif);
   // Finalizing the instance closes the sockets the stack still holds, which hands the task
@@ -315,7 +324,13 @@ void OpenThreadComponent::ot_main_() {
 void OpenThreadComponent::mark_task_failed_(const LogString *reason) {
   this->defer([this, reason]() {
     ESP_LOGE(TAG, "OpenThread task failed: %s", LOG_STR_ARG(reason));
+    // Failed first, so a listener that calls back in gets the failure, not a lock on an exited task
     this->mark_failed();
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+    // loop() stops once the component is failed, so the listeners hear that Thread is gone here
+    this->connected_ = false;
+    this->deliver_connect_state_();
+#endif
   });
 }
 
@@ -380,6 +395,9 @@ static constexpr uint32_t BORDER_ROUTER_RETRY_MS = 10000;
 static constexpr uint32_t BORDER_ROUTER_RETRY_ID = 0;
 
 void OpenThreadComponent::loop() {
+#ifdef USE_OPENTHREAD_CONNECT_STATE_LISTENERS
+  this->deliver_connect_state_();
+#endif
   // Border routing pauses when the backbone goes and is recreated when it returns: the port's infra
   // interface keeps the old socket. The backbone's connect state listener enables the loop
   if (!this->has_border_router_flag_(MAINLOOP_RUNNING)) {
@@ -478,19 +496,29 @@ void OpenThreadComponent::retry_border_router_later_(const LogString *reason) {
 // not thread safe, only use in read-only use cases
 otInstance *OpenThreadComponent::get_openthread_instance_() { return esp_openthread_get_instance(); }
 
-InstanceLock InstanceLock::try_acquire(int delay) {
-  if (global_openthread_component == nullptr || !global_openthread_component->is_lock_initialized()) {
-    return InstanceLock(false);
+static bool try_lock(int delay) {
+  // Read once: teardown() clears the pointer while a caller on another task waits for the lock
+  const OpenThreadComponent *component = std::atomic_ref(global_openthread_component).load();
+  if (component == nullptr || !component->is_lock_initialized()) {
+    return false;
   }
   if (!esp_openthread_lock_acquire(delay)) {
-    return InstanceLock(false);
+    return false;
   }
   // The clean-up may have released the lock to a waiter just before deinit destroys it
-  if (global_openthread_component->is_task_exited()) {
+  if (component->is_task_exited()) {
     esp_openthread_lock_release();
-    return InstanceLock(false);
+    return false;
   }
-  return InstanceLock(true);
+  return true;
+}
+
+InstanceLock InstanceLock::try_acquire(int delay) {
+  // Counted before the checks: either the clean-up sees this caller, or this caller sees the lock withdrawn
+  lock_callers++;
+  const bool owns = try_lock(delay);
+  lock_callers--;
+  return InstanceLock(owns);
 }
 
 // The lock went away with the task, so waiting for it could never end

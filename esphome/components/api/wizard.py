@@ -74,7 +74,7 @@ WIZARD_ROLE_PATTERN = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 
 @dataclass
 class WizardData:
-    """Codegen state of the wizard, kept in CORE.data."""
+    """Codegen state of the wizard, kept in the api component's CORE.data entry."""
 
     # The entities that components gave a role, and the role, in the order they were registered
     roles: list[tuple[ID, str]] = field(default_factory=list)
@@ -83,7 +83,10 @@ class WizardData:
 
 
 def _get_data() -> WizardData:
-    return CORE.data.setdefault(API_DOMAIN, {}).setdefault(CONF_WIZARD, WizardData())
+    # Imported here: the api package imports this module
+    from . import _get_data as get_api_data
+
+    return get_api_data().wizard
 
 
 def register_entity_role(entity_id: ID, role: str) -> None:
