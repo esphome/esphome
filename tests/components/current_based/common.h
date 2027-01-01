@@ -32,9 +32,15 @@ inline CurrentBasedCover *stop_holds = nullptr;   // NOLINT(cppcoreguidelines-av
 inline CurrentBasedCover *stop_stops = nullptr;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 inline CurrentBasedCover *open_stops = nullptr;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+// Sends the shown position back when the malfunction action runs
+inline CurrentBasedCover *malfunction_holds = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 inline uint32_t open_blocks_ms = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 inline uint32_t stop_blocks_ms = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// Sends the shown position back to the cover, as an automation may
+inline void send_position_back(CurrentBasedCover &cover) { cover.make_call().set_position(cover.position).perform(); }
 
 inline void relay_open(TriggerTargetOp op) {
   if (op == TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
@@ -68,7 +74,7 @@ inline void relay_stop(TriggerTargetOp op) {
   if (stop_stops != nullptr)
     stop_stops->make_call().set_command_stop().perform();
   if (stop_holds != nullptr)
-    stop_holds->make_call().set_position(stop_holds->position).perform();
+    send_position_back(*stop_holds);
 }
 
 inline void malfunction() { relays.malfunctions++; }
@@ -95,6 +101,11 @@ class CoverClockAccess {
   static bool cancel_start(CurrentBasedCover &cover) {
     return cover.cancel_timeout(CurrentBasedCover::START_TIMEOUT_ID);
   }
+#ifdef USE_CURRENT_BASED_OPEN_END_MARGIN
+  static void cancel_early_stop(CurrentBasedCover &cover) {
+    cover.cancel_timeout(CurrentBasedCover::EARLY_STOP_TIMEOUT_ID);
+  }
+#endif
 };
 
 class CurrentBasedCoverRunTest : public ::testing::Test {
@@ -115,6 +126,7 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
     stop_closes = nullptr;
     stop_stops = nullptr;
     stop_holds = nullptr;
+    malfunction_holds = nullptr;
     open_stops = nullptr;
     open_blocks_ms = 0;
     stop_blocks_ms = 0;
@@ -149,6 +161,16 @@ class CurrentBasedCoverRunTest : public ::testing::Test {
       call.set_command_close();
     }
     call.perform();
+  }
+
+  void open_() {
+    this->start_(COVER_OPERATION_OPENING);
+    this->set_currents_(0.6f, 0.0f);
+  }
+
+  void close_() {
+    this->start_(COVER_OPERATION_CLOSING);
+    this->set_currents_(0.0f, 0.6f);
   }
 
   // Cancels a movement that waits for its start; returns whether one was waiting
