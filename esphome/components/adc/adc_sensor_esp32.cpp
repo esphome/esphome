@@ -4,6 +4,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 #include <cinttypes>
+#include <esp_idf_version.h>
 #include <sdkconfig.h>
 // Single core builds have no IPC and run everything on core 0 already
 #if defined(USE_ESP32_VARIANT_ESP32S31) && defined(CONFIG_ESP_IPC_ENABLE)
@@ -117,7 +118,11 @@ void ADCSensor::setup() {
       this->setup_flags_.calibration_complete = true;
       ESP_LOGV(TAG, "Using line fitting calibration");
     } else {
+#ifdef SOC_ADC_DIFF_SUPPORTED
+      ESP_LOGW(TAG, "Line fitting calibration failed with error %d, readings are NaN unless raw", err);
+#else
       ESP_LOGW(TAG, "Line fitting calibration failed with error %d, will use uncalibrated readings", err);
+#endif
       this->setup_flags_.calibration_complete = false;
     }
 #else  // No calibration scheme available
@@ -169,6 +174,12 @@ float ADCSensor::sample() {
 
 float ADCSensor::sample_fixed_attenuation_() {
   auto aggr = Aggregator<uint32_t>(this->sampling_mode_);
+#ifdef SOC_ADC_DIFF_SUPPORTED
+  // The raw result is a comparator vector, not a code, so each sample becomes millivolts before aggregating.
+  // ESP-IDF 6.1.0 has no per-channel conversion, so there only raw readings work.
+  const bool to_mv =
+      !this->output_raw_ && this->calibration_handle_ != nullptr && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1);
+#endif
 
   for (uint8_t sample = 0; sample < this->sample_count_; sample++) {
     int raw;
@@ -183,6 +194,18 @@ float ADCSensor::sample_fixed_attenuation_() {
       ESP_LOGW(TAG, "Invalid ADC reading");
       continue;
     }
+#ifdef SOC_ADC_DIFF_SUPPORTED
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 1, 1)
+    if (to_mv) {
+      if ((err = adc_cali_chan_raw_to_voltage(this->calibration_handle_, this->channel_, raw, &raw)) != ESP_OK) {
+        ESP_LOGW(TAG, "ADC read failed with error %d", err);
+        continue;
+      }
+      // The line fit can land a few mV below 0 V, which the unsigned aggregator would wrap
+      raw = std::max(raw, 0);
+    }
+#endif
+#endif
 
     aggr.add_sample(raw);
   }
@@ -192,6 +215,10 @@ float ADCSensor::sample_fixed_attenuation_() {
   if (this->output_raw_) {
     return final_value;
   }
+#ifdef SOC_ADC_DIFF_SUPPORTED
+  // Only the calibration can decode the vector
+  return to_mv ? final_value / 1000.0f : NAN;
+#endif
 
   if (this->calibration_handle_ != nullptr) {
     int voltage_mv;
