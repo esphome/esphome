@@ -102,6 +102,8 @@ class ValveClockAccess {
     valve.actuator_.last_publish_time_ -= ms;
     valve.open_reading_time_ -= ms;
     valve.close_reading_time_ -= ms;
+    if (valve.setup_stop_time_ != 0)
+      valve.setup_stop_time_ -= ms;
   }
   static bool cancel_start(CurrentBasedValve &valve) {
     return valve.cancel_timeout(CurrentBasedValve::START_TIMEOUT_ID);
@@ -611,7 +613,7 @@ TEST_F(CurrentBasedValveTest, RestoredPositionIsTheStartOfTheNextRun) {
   EXPECT_TRUE(relays.close);
 }
 
-// on_boot runs before setup() already at its default priority: nothing would see the end position or stop the motor yet
+// on_boot with a high priority runs before setup(): nothing would see the end position or stop the motor yet
 TEST_F(CurrentBasedValveTest, CommandBeforeSetupStartsAfterTheWholeSetup) {
   this->save_position_(0.81f);
   this->command_(0.6f);
@@ -650,6 +652,12 @@ TEST_F(CurrentBasedValveTest, StopWorksWhileOtherComponentsAreSetUp) {
   EXPECT_FALSE(relays.open);
 }
 
+// The relays come first, then the valve, then the components that may hold up the setup (DATA is the default)
+TEST_F(CurrentBasedValveTest, SetupComesRightAfterTheSwitches) {
+  EXPECT_LT(this->valve_.get_setup_priority(), setup_priority::HARDWARE - 2.0f);  // template switch
+  EXPECT_GT(this->valve_.get_setup_priority(), setup_priority::DATA);
+}
+
 // A relay that restores its state must not stay on until that component is done
 TEST_F(CurrentBasedValveTest, RelayIsSwitchedOffWhileOtherComponentsAreSetUp) {
   relays.open = true;
@@ -657,13 +665,19 @@ TEST_F(CurrentBasedValveTest, RelayIsSwitchedOffWhileOtherComponentsAreSetUp) {
   this->valve_.call();
   EXPECT_FALSE(relays.open);
   this->valve_.call();
-  EXPECT_EQ(relays.stops, 1);  // once, not in each loop
+  EXPECT_EQ(relays.stops, 1);  // not in each loop
+  // A relay that was set up after that, before another component holds up the setup
+  relays.open = true;
+  ValveClockAccess::age(this->valve_, 1000);
+  this->valve_.call();
+  EXPECT_FALSE(relays.open);
+  EXPECT_EQ(relays.stops, 2);
   // The stop after the setup still comes, for a relay that was not set up yet
   relays.open = true;
   AppSetupState::set_complete(true);
   this->valve_.call();
   EXPECT_FALSE(relays.open);
-  EXPECT_EQ(relays.stops, 2);
+  EXPECT_EQ(relays.stops, 3);
 }
 
 // A command from that stop action waits until the setup is done, and a stop does not call the action again

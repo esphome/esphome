@@ -14,6 +14,8 @@ using namespace esphome::valve;
 
 /// Fast enough to stop the motor in time (DEFAULT_LOOP_INTERVAL in core/config.py).
 static constexpr uint32_t DEFAULT_LOOP_INTERVAL_MS = 16;
+/// Time between two stop actions while another component holds up the setup.
+static constexpr uint32_t SETUP_STOP_INTERVAL_MS = 1000;
 
 /// Commands, readings and the loop take the start time of the running loop or scheduler call. It never goes back, so
 /// a reading is never later than the time it is judged at. Only the end of an action is taken from millis().
@@ -61,9 +63,10 @@ void CurrentBasedValve::loop() {
   if (!this->started_) {
     if (!App.is_setup_complete()) {
       // Another component holds up the setup, maybe for long: switch off the relays that are set up already.
-      if (!this->stopped_in_setup_) {
-        this->stopped_in_setup_ = true;
-        this->fire_(Motion::MOTION_STOP);
+      // Repeatedly, because more relays may be set up before the next component that holds it up.
+      if (this->setup_stop_time_ == 0 || now() - this->setup_stop_time_ >= SETUP_STOP_INTERVAL_MS) {
+        this->setup_stop_time_ = now();
+        this->fire_(Motion::MOTION_STOP, true);
       }
       return;
     }

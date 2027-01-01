@@ -16,6 +16,9 @@ class CurrentBasedValve final : public valve::Valve, public Component {
   void setup() override;
   void loop() override;
   void dump_config() override;
+  /// After the GPIO, output and template switches, so that the relays can be switched off while a later component holds
+  /// up the setup.
+  float get_setup_priority() const override { return setup_priority::HARDWARE - 3.0f; }
 
   valve::ValveTraits get_traits() override;
 
@@ -68,12 +71,12 @@ class CurrentBasedValve final : public valve::Valve, public Component {
 #endif
   uint32_t open_reading_time_{0};
   uint32_t close_reading_time_{0};
+  uint32_t setup_stop_time_{0};  ///< Last stop action while another component held up the setup.
   HighFrequencyLoopRequester high_freq_;
-  uint8_t fire_count_{0};         ///< Counts fired actions, to notice one fired from within another.
-  bool started_{false};           ///< All components are set up and the stop action has run once.
-  bool relays_known_{false};      ///< An action has switched the relays since then.
-  bool stop_running_{false};      ///< Inside the stop action.
-  bool stopped_in_setup_{false};  ///< The stop action has run while another component held up the setup.
+  uint8_t fire_count_{0};     ///< Counts fired actions, to notice one fired from within another.
+  bool started_{false};       ///< All components are set up and the stop action has run once.
+  bool relays_known_{false};  ///< An action has switched the relays since then.
+  bool stop_running_{false};  ///< Inside the stop action.
   bool restored_{false};
 };
 
