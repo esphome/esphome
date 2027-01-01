@@ -64,7 +64,7 @@ static constexpr uint32_t PRESS_REPEAT_MS = 30000;  // Without an answer, the de
 // Frames from a press to the one that proves it. The device may answer earlier requests for its counter in between.
 static constexpr uint32_t MAX_UNVERIFIED_FRAMES = 3;
 #endif
-static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;  // Someone can hold back a press or a proof, to send it later
+static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;  // Someone can hold back a message or a proof, to send it later
 static constexpr uint32_t PAIRING_DELAY_MS = 170;     // A router repeats a request to be paired in the meantime
 static constexpr uint32_t PAIRING_TIME_MS = 5 * 60 * 1000;  // Devices ask for 3 minutes after a press of their button
 static constexpr uint32_t ACKNOWLEDGEMENT_TIMEOUT_MS = 150;
@@ -653,8 +653,10 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     }
   }
   if (!device.verified_) {
-    if (is_message(frame) && !is_press(frame) && counter != device.counter_)  // Else it was answered already
-      this->unverified_(device) = frame;
+    // With the same counter, it was used already. What a custom device sent may start something, which must not happen
+    // twice, and after a restart, the hub does not know the counter.
+    if (is_message(frame) && !is_press(frame) && !device.is_custom_() && counter != device.counter_)
+      this->held_message_(device) = {frame, now};
 #ifdef USE_HOMEMATICIP_CUSTOM
     if (device.is_custom_())
       this->log_unused_(device, frame, LOG_STR("may have sent"));  // As it can also be a recording
@@ -693,11 +695,11 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   device.unverified_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next press
 #endif
-  // Without an answer to it, some devices carry out nothing for 13 s
-  if (Frame &unverified = this->unverified_(device); unverified.source() == frame.source()) {
-    const Frame last = std::exchange(unverified, {});
-    if (last.counter() + 1 == counter) {  // So the device sent it just before
-      this->receive_application_(device, last.payload(), now);
+  // The message before this one. Without an answer to it, some devices carry out nothing for 13 s.
+  if (HeldMessage &held = this->held_message_(device); held.frame.source() == frame.source()) {
+    const HeldMessage last = std::exchange(held, {});
+    if (last.frame.counter() + 1 == counter && now - last.received_at < MAX_UNVERIFIED_MS) {
+      this->receive_application_(device, last.frame.payload(), now);
     } else {
       this->log_ignored_(device, LOG_STR("message"));
     }

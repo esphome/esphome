@@ -823,6 +823,27 @@ TEST_F(HomematicIPTest, DoesNotAnswerAnOlderReportWhenTheDeviceIsBack) {
   EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
 }
 
+// The device was heard, but did not hear the hub for some time
+TEST_F(HomematicIPTest, AReportDoesNotCountMuchLater) {
+  this->pair_();
+  this->out_of_reach_();
+  this->control_(true, 20000);
+  this->switch_.paired = true;
+  this->radio_.lose_from_access_point = 1000;
+  this->switch_.relay = true;
+  this->switch_.report(this->switch_.status(), 0x85);
+  this->run_(1000);
+  this->switch_.send_again = 0;  // It gave up
+  this->run_(60000);
+  this->radio_.lose_from_access_point = 0;
+  this->switch_.relay = false;
+  this->states_.clear();
+  this->device_->request_status();
+  this->run_(3000);
+  EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+  EXPECT_EQ(std::ranges::count(this->states_, true), 0);
+}
+
 // A recording with a higher counter, as from an earlier pairing, must not count once the counters reach it
 TEST_F(HomematicIPTest, AReportThatWasNotUsedAtTheProofIsNotUsedLater) {
   this->pair_();

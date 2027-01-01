@@ -177,5 +177,19 @@ TEST_F(CustomDeviceTest, HandsOnNoRecording) {
   EXPECT_TRUE(this->messages_.empty());
 }
 
+// The hub does not know the counter then, and the next frame of the device has the one after that of the recording
+TEST_F(CustomDeviceTest, HandsOnNoRecordingAfterARestart) {
+  this->pair_(this->switch_);
+  const Bytes recorded = this->switch_.switch_by_hand(true);
+  this->run_(1000);
+  ASSERT_FALSE(this->messages_.empty());
+  this->restart_unverified_();
+  this->messages_.clear();
+  this->radio_.waiting.emplace_back(0, recorded);
+  this->run_(5000);
+  EXPECT_FALSE(this->messages_.empty());  // The answer to the hub
+  EXPECT_EQ(std::ranges::count_if(this->messages_, [](const Bytes &message) { return (message[2] & 0x20) == 0; }), 0);
+}
+
 }  // namespace esphome::homematicip::testing
 #endif

@@ -401,15 +401,19 @@ class HomematicIP final : public Component {
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now);
   void handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now);
-  /// The last message of a device that was not verified, until it proves that this is no recording. One is enough, as
-  /// two devices rarely send at the same moment. But one that sleeps does not send it again, so the others do not
-  /// replace it.
-  Frame &unverified_(const Device &device) {
+  struct HeldMessage {
+    Frame frame;
+    uint32_t received_at{0};
+  };
+  /// The last message of a device that was not verified, until it soon proves that this is no recording. There is only
+  /// one, so of several devices that are back at the same moment, some have to send theirs again. One that sleeps does
+  /// not do that, so the others do not replace its message.
+  HeldMessage &held_message_(const Device &device) {
 #ifdef USE_HOMEMATICIP_SLEEPING
     if (device.is_sleeping_)
-      return this->unverified_sleeping_message_;
+      return this->held_message_of_sleeping_;
 #endif
-    return this->unverified_message_;
+    return this->held_message_of_others_;
   }
   /// Of a message from before the device was verified
   void log_ignored_(const Device &device, const LogString *what);
@@ -480,9 +484,9 @@ class HomematicIP final : public Component {
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
-  Frame unverified_message_;
+  HeldMessage held_message_of_others_;
 #ifdef USE_HOMEMATICIP_SLEEPING
-  Frame unverified_sleeping_message_;
+  HeldMessage held_message_of_sleeping_;
 #endif
   Exchange exchange_;
   Pairing pairing_{};
