@@ -206,6 +206,11 @@ def _get_rcp(config: ConfigType) -> ConfigType | None:
     return config.get(CONF_BORDER_ROUTER, {}).get(CONF_RCP)
 
 
+def has_border_router() -> bool:
+    """Return whether OpenThread runs as a border router; call during final validation."""
+    return CONF_BORDER_ROUTER in fv.full_config.get().get(DOMAIN, {})
+
+
 def _ethernet_backbone(config: ConfigType) -> bool:
     return config.get(CONF_BORDER_ROUTER, {}).get(CONF_BACKBONE) == CONF_ETHERNET
 
