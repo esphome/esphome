@@ -27,7 +27,8 @@ class LightState;
 
 /// Why the light publishes, for a remote values listener that mirrors the light somewhere else.
 enum class LightPublishReason : uint8_t {
-  /// A call (even one that changes nothing) or a state mirrored from elsewhere
+  /// A call (even one that changes nothing) or a state mirrored from elsewhere. A brightness move that ends at 0%
+  /// turns the light off with a call, so it ends with this reason, not TRANSITION_END.
   LIGHT_PUBLISH_REASON_CALL,
   /// An intermediate state of a transition that publishes on an interval
   LIGHT_PUBLISH_REASON_TRANSITION_STEP,
