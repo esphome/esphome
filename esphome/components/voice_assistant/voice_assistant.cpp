@@ -1264,11 +1264,6 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       break;
     }
     case api::enums::VOICE_ASSISTANT_RUN_END: {
-      if (!this->run_active_) {
-        // The requested run has not started yet, so this is the end of an earlier one
-        ESP_LOGD(TAG, "Ignored the end of an earlier run");
-        break;
-      }
       ESP_LOGD(TAG, "Assist Pipeline ended");
       this->end_run_();
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO

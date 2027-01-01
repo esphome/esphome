@@ -977,15 +977,12 @@ TEST_F(VoiceAssistantStateMachine, RefusedStopRequestIsNotSentToANewClient) {
   this->va_.client_subscription(&reconnected, false);
 }
 
-TEST_F(VoiceAssistantStateMachine, EndOfAnEarlierRunDoesNotEndTheRequestedPipeline) {
+TEST_F(VoiceAssistantStateMachine, RunEndWithoutRunStartEndsThePipeline) {
+  // Home Assistant answers like this while its setup wizard waits for the wake word
   this->start_pipeline();
   this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
-  EXPECT_TRUE(this->streams_microphone());
-  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
-
-  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
-  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
   EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
 }
 
