@@ -333,7 +333,8 @@ bool OpenThreadComponent::teardown() {
           ESP_LOGW(TAG, "Failed to disable IPv6 during teardown");
         }
         // Under the lock, so the task's clean-up cannot delete the queue before the exit post
-        global_openthread_component = nullptr;
+        // Atomic, because try_acquire() reads it on other tasks without the lock
+        std::atomic_ref(global_openthread_component).store(nullptr);
         ESP_LOGV(TAG, "Stop OpenThread");
         if (int error = this->openthread_stop_(); error != 0) {
           // Nothing will mark the stage complete for us; do not wait out the teardown timeout
