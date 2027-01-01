@@ -305,6 +305,17 @@ TEST_F(CMT2300ATest, WaitingPacketSurvivesASend) {
   EXPECT_TRUE(this->hw.sent.empty());
 }
 
+TEST_F(CMT2300ATest, PacketThatArrivesAsASendStartsIsKept) {
+  this->hw.arrives_last = {1, 7};
+  EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_BUSY);
+  this->wait_for_check();
+  this->hw.radio.loop();
+  EXPECT_EQ(this->recorder.packets, Packets{{7}});
+  EXPECT_TRUE(this->hw.sent.empty());
+  EXPECT_EQ(this->hw.mode, MODE_RX);
+  EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NONE);
+}
+
 TEST_F(CMT2300ATest, SendThatNeverEndsIsStopped) {
   this->hw.never_sent = true;
   const uint32_t start = millis();

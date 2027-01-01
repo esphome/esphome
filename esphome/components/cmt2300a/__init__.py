@@ -272,7 +272,7 @@ async def to_code(config: ConfigType) -> None:
         power=power,
     )
     table = cg.progmem_array(
-        ID(f"{config[CONF_ID]}_registers", is_declaration=True, type=cg.uint8),
+        cg.unique_global_id(f"{config[CONF_ID]}_registers", cg.uint8),
         list(values),
     )
     irq_pin = await cg.gpio_pin_expression(config[CONF_IRQ_PIN])

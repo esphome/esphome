@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/cmt2300a/cmt2300a.h"
@@ -172,6 +173,8 @@ class Chip {
   // The output of the radio that the driver's pin is connected to: 2 or 3
   uint8_t interrupt_gpio{3};
   bool never_sent{false};
+  // Arrives while the radio leaves receive mode
+  Bytes arrives_last;
   // The packet has been sent before the mode is read
   bool sends_at_once{false};
 
@@ -186,6 +189,8 @@ class Chip {
         this->mode = MODE_SLEEP;
         break;
       case COMMAND_STANDBY:
+        if (!this->arrives_last.empty())
+          this->packet_arrives(std::exchange(this->arrives_last, {}));
         this->mode = MODE_STANDBY;
         break;
       case COMMAND_RX:

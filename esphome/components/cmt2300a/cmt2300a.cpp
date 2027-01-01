@@ -106,8 +106,10 @@ void CMT2300A::fail_(const LogString *reason) {
 }
 
 void CMT2300A::check_radio_() {
-  // The chip also leaves receive mode when its synthesizer loses lock, and does not go back by itself
-  if (this->configured_ && (!this->has_settings_() || (this->is_listening_() && this->read_mode_() != MODE_RX))) {
+  // The chip also leaves receive mode when its synthesizer loses lock, and does not go back by itself. While a packet
+  // waits, a send may have left it in standby.
+  if (this->configured_ && (!this->has_settings_() ||
+                            (this->is_listening_() && !this->is_packet_waiting_() && this->read_mode_() != MODE_RX))) {
     ESP_LOGW(TAG, "Radio was reset or stopped receiving, configuring it again");
     this->configured_ = false;
   }
@@ -251,12 +253,13 @@ CMT2300AError CMT2300A::start_transmit_(const uint8_t *data, size_t len) {
     this->fail_(LOG_STR("Radio was reset"));
     return CMT2300AError::CMT2300A_ERROR_NOT_READY;
   }
-  if (this->is_packet_waiting_()) {
-    return CMT2300AError::CMT2300A_ERROR_BUSY;
-  }
   if (!this->set_mode_(MODE_STANDBY)) {
     this->fail_(set_mode_failure());
     return CMT2300AError::CMT2300A_ERROR_NOT_READY;
+  }
+  // Only in standby, as a packet can still be received on the way there. loop() reads it and ends the standby.
+  if (this->is_packet_waiting_()) {
+    return CMT2300AError::CMT2300A_ERROR_BUSY;
   }
   this->prepare_packet_(INT_SOURCE_TX_DONE, FIFO_SPI_WRITE | FIFO_MERGE | FIFO_FOR_TX, FIFO_CLEAR_TX);
   if (this->payload_length_ == 0) {
@@ -276,6 +279,7 @@ CMT2300AError CMT2300A::finish_transmit_() {
   const uint32_t start = millis();
   while (!this->interrupt_pin_->digital_read() && millis() - start < TRANSMIT_TIMEOUT_MS) {
     App.feed_wdt();
+    delay(1);  // The WiFi of an ESP8266 only runs meanwhile
   }
   const bool sent = this->interrupt_pin_->digital_read();
   this->idle_mode_ = this->start_mode_;

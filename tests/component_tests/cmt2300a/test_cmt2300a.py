@@ -243,3 +243,17 @@ def test_registers_get_the_options(main_cpp: str) -> None:
             power=14,
         )
     )
+
+
+def test_an_id_like_the_register_table_is_allowed(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        component_config_path("all_options.yaml").read_text(encoding="utf-8")
+        + "\nglobals:\n  - id: radio_registers\n    type: int\n",
+        encoding="utf-8",
+    )
+    assert "CMT2300A(radio_registers_2, " in generate_main(config)
