@@ -23,11 +23,9 @@ class WiFiNetworkEntry {
  public:
   template<typename Scan>
   WiFiNetworkEntry(const Scan &scan, const char *auth)
-      : ssid_(scan.get_ssid().c_str()),
-        auth_(auth),
-        ssid_len_(scan.get_ssid().size()),
-        auth_len_(strlen(auth)),
-        rssi_len_(int8_to_str(this->rssi_, scan.get_rssi()) - this->rssi_) {}
+      : ssid_(scan.get_ssid().c_str()), auth_(auth), ssid_len_(scan.get_ssid().size()), auth_len_(strlen(auth)) {
+    this->rssi_len_ = int8_to_str(this->rssi_, scan.get_rssi()) - this->rssi_;
+  }
 
   /// Bytes the entry adds to a response: a length byte and the text of each string.
   size_t size() const { return 3 + this->ssid_len_ + this->rssi_len_ + this->auth_len_; }
