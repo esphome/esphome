@@ -87,6 +87,13 @@ bool RCSwitchBase::expect_zero(RemoteReceiveData &src) const {
   return true;
 }
 bool RCSwitchBase::expect_sync(RemoteReceiveData &src) const {
+  if (!this->inverted_ && this->sync_high_ == 0) {
+    // A sync of only a space, like [0, 3]: there is no mark to match
+    if (!src.peek_space(this->sync_low_))
+      return false;
+    src.advance(1);
+    return true;
+  }
   if (!this->inverted_) {
     if (!src.peek_mark(this->sync_high_))
       return false;
