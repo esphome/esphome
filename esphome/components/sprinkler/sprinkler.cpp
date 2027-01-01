@@ -412,8 +412,14 @@ void Sprinkler::start_single_valve(const optional<size_t> valve_number, optional
     this->log_multiplier_zero_warning_(LOG_STR("start_single_valve"));
     return;
   }
-  if (!valve_number.has_value() || !this->is_a_valid_valve(*valve_number) ||
-      (this->pending_ == SprinklerPending::SPRINKLER_PENDING_NONE && valve_number == this->active_valve())) {
+  if (!valve_number.has_value() || !this->is_a_valid_valve(*valve_number)) {
+    ESP_LOGW(TAG, "start_single_valve called with an invalid valve number; no action taken");
+    return;
+  }
+  // Nothing to do for the valve the controller is running or moving to; active_valve() can still be the one it
+  // is leaving
+  if (this->pending_ == SprinklerPending::SPRINKLER_PENDING_NONE && this->current_.present &&
+      *valve_number == this->current_.valve) {
     return;
   }
 
@@ -1106,6 +1112,9 @@ bool Sprinkler::start_pending_(uint32_t now) {
   }
 
   // A stop or a pause, or nothing to start next
+  if (kind == SprinklerPending::SPRINKLER_PENDING_START_NEXT && !running) {
+    ESP_LOGW(TAG, "No valve to start: none is queued, or none is enabled with a run duration above zero");
+  }
   if (running) {
     if (kind == SprinklerPending::SPRINKLER_PENDING_PAUSE) {
       const uint32_t elapsed = now - this->current_.start_ms;

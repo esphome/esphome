@@ -747,4 +747,26 @@ TEST_F(SprinklerSequenceTest, CycleTimeLeavesOutAValveWithARunDurationOfZero) {
   EXPECT_EQ(this->controller_->total_cycle_time_enabled_valves(), 25U);
 }
 
+// Until v0's water stops it is still the active valve, but the controller is already moving to v1
+TEST_F(SprinklerSequenceTest, StartSingleValveForTheValveBeingLeftIsKept) {
+  this->build_({0, 1});
+  this->controller_->set_pump_start_delay(3);
+  this->controller_->start_full_cycle();
+  this->advance_to_(11000);
+  EXPECT_EQ(this->controller_->active_valve(), optional<size_t>(0));
+  this->controller_->start_single_valve(0);
+
+  this->advance_to_(20000);
+  this->expect_events_({{0, "v0 on"},
+                        {3000, "p0 on"},
+                        {10000, "v1 on"},
+                        {13000, "v0 off"},
+                        {13000, "p0 off"},
+                        {13000, "p1 on"},
+                        {13000, "v0 on"},
+                        {16000, "v1 off"},
+                        {16000, "p1 off"},
+                        {16000, "p0 on"}});
+}
+
 }  // namespace esphome::sprinkler::testing
