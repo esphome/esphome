@@ -42,6 +42,22 @@ TEST(MediaItemEndLatch, ErrorAfterAnAskedStopIsNotAnEnd) {
   EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);
 }
 
+// A stop asked for after the item ended or failed discards that end, so the next item is not dropped
+TEST(MediaItemEndLatch, AskedStopDiscardsALatchedEnd) {
+  for (const bool failed : {false, true}) {
+    MediaItemEndLatch end;
+    if (failed) {
+      end.failed();
+    } else {
+      end.pipeline_stopped(true);
+    }
+    end.stopping();
+    EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);
+    end.pipeline_stopped(true);
+    EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);
+  }
+}
+
 TEST(MediaItemEndLatch, ClearForgetsAnEnd) {
   MediaItemEndLatch end;
   end.pipeline_stopped(true);
