@@ -770,7 +770,12 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
 #endif
   device.held_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next message
   // The message before this one. Without an answer to it, some devices carry out nothing for 13 s.
-  if (Frame &held = this->held_message_(device); held.source() == frame.source()) {
+  for (Frame &held : this->held_messages_) {
+    if (held.source() != frame.source()) {
+      if (held.origin() == frame.source() && is_message(frame) && !is_press(held))
+        held = {};  // It came over a router that is not verified yet, and this one is newer
+      continue;
+    }
     const Frame last = std::exchange(held, {});
     if (last.counter() + 1 == counter && now - device.held_at_ < MAX_UNVERIFIED_MS) {
       this->receive_content_(device, last, rssi, now);
@@ -841,20 +846,20 @@ void HomematicIP::hold_message_(Device &device, const Frame &frame, uint32_t now
   if (origin == nullptr || origin->is_custom_())
     return;  // It may start something, which must not happen twice
   // After a restart, the hub asks for the state instead. It cannot ask a device that sleeps.
-  if (device.counter_ == 0 && !device.sleeps_())
+  if (device.counter_ == 0 && (is_press(frame) || !origin->sleeps_()))
     return;
   const uint32_t counter = frame.counter();
   if (counter == device.counter_)
     return;  // It was used already
-  if (is_press(frame) && counter < device.counter_)
-    return;  // It may start something, so it must not be an older one
+  if (is_forwarded(frame) && counter < device.counter_)
+    return;  // It is older. Only a new battery lets a device count anew, and a router has none.
   if (counter < device.held_counter_)
     return;
   if (counter > device.held_counter_) {  // Someone else can send the same one again any time, which is not newer
     device.held_counter_ = counter;
     device.held_at_ = now;
   }
-  this->held_message_(device) = frame;
+  this->held_messages_[origin->sleeps_()] = frame;
 }
 
 void HomematicIP::log_ignored_(const Device &device, const LogString *what) {

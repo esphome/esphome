@@ -129,6 +129,7 @@ static constexpr Sgtin SGTIN_3{0x30, 0x14, 0xF7, 0x11, 0xA0, 0, 0, 0, 0, 0, 0, 3
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 static bool is_connected;
 static int presses;
+static int opening;  // Of the contact. -1 if not known.
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 class RouterTest : public AccessPointTest {
@@ -173,6 +174,34 @@ class RouterTest : public AccessPointTest {
     this->hub_->register_device(this->third_device_.get());
     this->radio_.devices.push_back(&device);
     this->pair_number_(device, 2, QR_CODE_3);
+  }
+  // Only the plug hears it
+  void add_distant_contact_() {
+    this->pair_both_();
+    this->add_third_(this->contact_, 1, true);
+    this->watch_contact_();
+    this->contact_.set_reach(false);
+    this->contact_.tell(false);
+    this->run_(3000);
+    ASSERT_EQ(opening, 0);
+  }
+  // The plug is not verified yet afterwards
+  void restart_with_contact_() {
+    this->radio_.loss = 1;
+    this->restart_();
+    this->third_device_ = std::make_unique<Device>(DEVICE_3, this->contact_.type, 1, true);
+    this->hub_->register_device(this->third_device_.get());
+    this->radio_.devices.push_back(&this->contact_);
+    this->watch_contact_();
+    this->run_(20000);
+    this->radio_.loss = 0;
+  }
+  void watch_contact_() {
+    this->third_device_->set_status_publisher([](const Status &status) {
+      const auto value = status.find(2, 1);
+      opening = value.empty() ? -1 : value[0];
+      return false;
+    });
   }
   void set_reach_(bool hears_access_point, bool is_heard) {
     this->lamp_.hears_access_point = hears_access_point;
@@ -1026,6 +1055,77 @@ TEST_F(RouterTest, KeepsAMessageUntilThePlugIsKnown) {
   }
 }
 
+// It acknowledges what the plug passes on, and cannot ask the contact
+TEST_F(RouterTest, HearsAContactThatSleepsAfterARestart) {
+  this->add_distant_contact_();
+  this->restart_with_contact_();
+  this->contact_.tell(true);
+  this->run_(5000);
+  EXPECT_EQ(opening, 200);
+}
+
+// Nobody knows then whether it is older
+TEST_F(RouterTest, APressOfADeviceThatSleepsDoesNotCountAfterARestart) {
+  this->add_distant_contact_();
+  for (const bool is_restarted : {false, true}) {
+    if (is_restarted)
+      this->restart_with_contact_();
+    this->third_device_->set_button_publisher([](uint8_t /*channel*/, bool /*is_long*/) { presses++; });
+    presses = 0;
+    this->contact_.press(1);
+    this->run_(5000);
+    EXPECT_EQ(presses, !is_restarted);
+  }
+}
+
+// The lamp is asked for its state, but the contact cannot be asked
+TEST_F(RouterTest, AnotherDeviceDoesNotReplaceTheMessageOfAContact) {
+  this->add_distant_contact_();
+  this->radio_.is_polite = true;
+  for (uint32_t pause = 600; pause < 1400; pause += 20) {
+    this->wait_for_free_commands_();
+    this->contact_.tell(false);
+    this->run_(20000);
+    // Both are given up
+    this->go_away_();
+    this->lamp_device_->request_status();
+    this->plug_.is_unplugged = true;
+    this->plug_device_->request_status();
+    this->run_(40000);
+    this->plug_.is_unplugged = false;
+    this->set_reach_(true, true);
+    this->contact_.tell(true);
+    this->run_(pause);
+    this->lamp_.report_status();
+    this->run_(20000);
+    EXPECT_EQ(opening, 200) << pause;
+  }
+}
+
+// It is back in reach before the plug is known, which also works if the hub knows its counter
+TEST_F(RouterTest, AnOlderMessageOverThePlugDoesNotReplaceANewerOne) {
+  this->add_distant_contact_();
+  for (const bool is_known : {false, true}) {
+    SCOPED_TRACE(is_known);
+    this->contact_.set_reach(is_known);
+    this->contact_.tell(false);
+    this->run_(3000);
+    this->contact_.set_reach(false);
+    this->lose_plug_();
+    this->plug_.is_unplugged = this->plug_.hears_access_point = false;
+    this->contact_.tell(true);
+    this->run_(3000);
+    this->contact_.set_reach(true);
+    this->contact_.tell(false);
+    this->run_(1000);
+    EXPECT_EQ(opening, 0);
+    this->plug_.hears_access_point = true;
+    this->plug_device_->request_status();
+    this->run_(20000);
+    EXPECT_EQ(opening, 0);
+  }
+}
+
 // It may start something, so it is not used afterwards, as without the plug
 TEST_F(RouterTest, DoesNotKeepAMessageOfACustomDevice) {
   this->pair_both_();
@@ -1057,12 +1157,7 @@ TEST_F(RouterTest, HearsAContactThatSleeps) {
   static bool is_heard;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
   is_heard = false;      // The lamp sets the other one
   this->third_device_->set_contact_publisher([](bool connected, float /*rssi*/) { is_heard = connected; });
-  static int opening;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
-  this->third_device_->set_status_publisher([](const Status &status) {
-    const auto value = status.find(2, 1);
-    opening = value.empty() ? -1 : value[0];
-    return false;
-  });
+  this->watch_contact_();
   for (const bool is_near : {false, true, false}) {
     this->contact_.set_reach(is_near);
     for (int i = 0; i < 4; i++) {
@@ -1234,6 +1329,22 @@ TEST_F(RouterTest, ARecordedPressDoesNotCountWhenThePlugCountsAnew) {
   this->plug_.counter = RoutedFrame(recorded).counter() + 1;
   this->replay_(recorded, 5000);
   EXPECT_EQ(presses, 1);
+}
+
+// The same with a contact, which the hub cannot ask afterwards
+TEST_F(RouterTest, ARecordedReportDoesNotCountWhenThePlugCountsAnew) {
+  this->add_distant_contact_();
+  this->contact_.tell(true);
+  this->run_(5000);
+  ASSERT_EQ(opening, 200);
+  const Bytes recorded = this->plug_.last_forwarded;
+  this->contact_.tell(false);
+  this->run_(5000);
+  this->lose_plug_();
+  this->plug_.is_unplugged = false;
+  this->plug_.counter = RoutedFrame(recorded).counter() + 1;
+  this->replay_(recorded, 5000);
+  EXPECT_EQ(opening, 0);
 }
 
 // The hub heard it before it knew the counter of the plug, which it then asks for
