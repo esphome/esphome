@@ -2,6 +2,7 @@
 #include "../fake_device.h"
 
 #include "esphome/components/homematicip/light/homematicip_light.h"
+#include "esphome/components/homematicip/switch/homematicip_switch.h"
 #include "esphome/components/logger/logger.h"
 
 namespace esphome::homematicip::testing {
@@ -86,6 +87,96 @@ TEST_F(LightTest, SendsOnlyTheLastOfTooManyCommands) {
     EXPECT_TRUE(this->lamp_.relay);
     EXPECT_TRUE(this->is_on_());
   }
+}
+
+// The last one wins, also if someone uses the button of the lamp while a command waits
+TEST_F(LightTest, ACommandThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->lamp_);
+  for (const bool is_wanted : {true, false}) {
+    this->use_up_commands_();
+    this->turn_(is_wanted);
+    this->run_(500);
+    this->lamp_.switch_by_hand(true);
+    this->run_(500);
+    EXPECT_TRUE(this->is_on_()) << is_wanted;
+    this->run_(3000);
+    this->lamp_.switch_by_hand(false);
+    this->run_(60000);
+    EXPECT_FALSE(this->lamp_.relay) << is_wanted;
+    EXPECT_FALSE(this->is_on_()) << is_wanted;
+    EXPECT_EQ(this->lamp_.commands, 10) << is_wanted;
+  }
+}
+
+// The switch gets each report first, and its automation reacts at once
+TEST_F(LightTest, ByHandDropsTheCommandForBothEntitiesButNotANewOne) {
+  this->pair_(this->lamp_);
+  HomematicIPSwitch relay{this->device_.get()};
+  entities[0].insert(entities[0].begin(), [&relay](const Status &status) { return relay.on_status(status); });
+  bool is_automated = false;
+  relay.add_on_state_callback([&](bool state) {
+    if (is_automated && state)
+      relay.control(false);
+  });
+  for (const bool automated : {false, true}) {
+    this->use_up_commands_();
+    this->turn_(false);
+    this->run_(500);
+    is_automated = automated;
+    this->lamp_.switch_by_hand(true);
+    this->run_(500);
+    EXPECT_EQ(this->is_on_(), !automated);
+    this->run_(40000);
+    EXPECT_EQ(this->lamp_.relay, !automated);
+    EXPECT_EQ(this->is_on_(), !automated);
+    is_automated = false;
+  }
+  entities[0].erase(entities[0].begin());
+}
+
+// People walk to the lamp when the command did not arrive
+TEST_F(LightTest, ACommandThatWaitsDoesNotUndoWhatSomeoneDidByHandAfterAnOutage) {
+  this->pair_(this->lamp_);
+  this->radio_.loss = 1;
+  for (int i = 0; i < 7; i++) {
+    this->turn_(i % 2 == 0);
+    this->run_(10000);
+  }
+  this->turn_(false);
+  this->run_(500);
+  this->radio_.loss = 0;
+  this->lamp_.commands = 0;
+  this->lamp_.switch_by_hand(true);
+  this->run_(60000);
+  EXPECT_EQ(this->lamp_.commands, 0);
+  EXPECT_TRUE(this->lamp_.relay);
+  EXPECT_TRUE(this->is_on_());
+}
+
+// Nobody used its button
+TEST_F(LightTest, ACommandStillWaitsWhenTheLampReportsByItself) {
+  this->pair_(this->lamp_);
+  this->use_up_commands_();
+  this->turn_(true);
+  this->run_(500);
+  this->lamp_.report(this->lamp_.status());
+  this->run_(31000);
+  EXPECT_TRUE(this->lamp_.relay);
+}
+
+TEST_F(LightTest, ACommandStillWaitsWhenATimerIsOver) {
+  this->pair_(this->lamp_);
+  this->use_up_commands_();
+  this->run_(31000);  // One is free again
+  this->device_->turn_on_for(2000);
+  this->run_(500);
+  ASSERT_TRUE(this->lamp_.relay);
+  this->turn_(true);
+  this->run_(7000);
+  ASSERT_FALSE(this->lamp_.relay);
+  this->run_(31000);
+  EXPECT_TRUE(this->lamp_.relay);
+  EXPECT_TRUE(this->is_on_());
 }
 
 // Each command takes much more airtime than one for a lamp that replies

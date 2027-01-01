@@ -19,6 +19,7 @@ class HomematicIPCover final : public cover::Cover {
   static constexpr float POSITION_UNKNOWN = 0.5f;  // So that it can be opened and closed
 
   Device *const device_;
+  bool is_moving_{false};  // As last reported, also by the answer to a move
 };
 
 }  // namespace esphome::homematicip

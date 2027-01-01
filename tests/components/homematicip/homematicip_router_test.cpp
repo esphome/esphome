@@ -1146,6 +1146,29 @@ TEST_F(RouterTest, ARecordedPressDoesNotCountAgain) {
   EXPECT_EQ(presses, 2);
 }
 
+// The hub heard it before it knew the counter of the plug, which it then asks for
+TEST_F(RouterTest, ARecordingDoesNotMakeAnOldPressLookNew) {
+  this->pair_both_();
+  for (const uint32_t wait : {1000, 15000}) {
+    this->go_away_and_report_();
+    this->plug_.is_unplugged = true;
+    this->plug_device_->request_status();
+    this->run_(20000);
+    this->plug_.is_unplugged = false;
+    presses = 0;
+    this->radio_.lose_from_access_point = 100000;
+    this->lamp_.press(1);
+    this->run_(wait);
+    EXPECT_EQ(presses, 0);
+    this->radio_.lose_from_access_point = 0;
+    this->replay_(this->plug_.last_forwarded, 5000);
+    EXPECT_EQ(presses, wait < 10000 ? 1 : 0);
+    this->set_reach_(true, true);
+    this->lamp_.report(this->lamp_.status());
+    this->run_(20000);
+  }
+}
+
 // The plug is no other way to the plug
 TEST_F(RouterTest, GivesUpThePlugItselfAtOnce) {
   this->pair_both_();

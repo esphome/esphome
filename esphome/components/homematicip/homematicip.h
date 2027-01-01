@@ -74,6 +74,10 @@ struct Status {
   Command command;
   /// It was sent after the command, so it shows whether that was carried out. Without a message, the command was lost.
   bool is_answer;
+  /// It was not sent yet.
+  bool is_waiting{false};
+  /// The device sent it by itself. Not again, as it can then be older than the last command.
+  bool is_new_report{false};
 };
 
 /// How often a device gets a command. An automation that got stuck may send them all the time, and use up the airtime
@@ -237,6 +241,7 @@ class Device final {
   /// A stop does not wait for that, nor for a command or a question that is on its way to this or another device.
   void send_command(const Command &command) {
     this->is_interrupted_ = false;
+    this->is_limited_ = false;  // Not known yet
     if (command[0] == COMMAND_STOP) {
       this->send_next_step(command);
     } else {
@@ -251,6 +256,9 @@ class Device final {
     this->command_ = command;
     this->request_(Task::TASK_COMMAND);
   }
+  /// For an entity that sees that someone used the device by hand. A command that waits because there were too many
+  /// would undo that up to 30 s later. Returns whether no command waits any more.
+  bool drop_limited_command();
   void request_status() { this->request_(Task::TASK_STATUS); }
 #ifdef USE_HOMEMATICIP_SETTINGS
   /// Asks for the settings of a channel. Those in the configuration get their values.
@@ -521,6 +529,7 @@ class Device final {
   bool is_sleeping_{false};
 #endif
   uint8_t requested_{0};
+  uint8_t last_report_{0};                // Its number
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
 #ifdef USE_HOMEMATICIP_SETTINGS
@@ -549,6 +558,7 @@ class Device final {
 #ifdef USE_HOMEMATICIP_ROUTER
   bool can_route_{false};
 #endif
+  bool is_limited_{false};      // The next command had to wait, as there were too many
   bool is_interrupted_{false};  // The answer to the last message may still come
   uint16_t failures_{0};        // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.

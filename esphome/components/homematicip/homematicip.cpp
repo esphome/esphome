@@ -288,6 +288,7 @@ bool Device::take_next_command_(uint32_t now) {
   if (this->has_next_level_()) {
     this->limit_.add(NEXT_LEVEL_COST_MS);
   } else if (!this->limit_.allows(now)) {
+    this->is_limited_ = true;
     return false;
   } else {
     this->limit_.add(CommandLimit::COST_MS);
@@ -298,9 +299,17 @@ bool Device::take_next_command_(uint32_t now) {
   return true;
 }
 
+bool Device::drop_limited_command() {
+  if (this->is_limited_)  // Also if the limit ended just now, as the device is in contact again
+    this->next_command_.clear();
+  return this->next_command_.empty();
+}
+
 bool Device::publish_(std::span<const uint8_t> message, bool is_answer) {
-  const Status status{message, is_answer || this->next_command_.empty() ? this->command_ : this->next_command_,
-                      is_answer};
+  const bool is_waiting = !is_answer && !this->next_command_.empty();
+  Status status{message, is_waiting ? this->next_command_ : this->command_, is_answer, is_waiting};
+  if (!message.empty() && !status.is_reply())
+    status.is_new_report = std::exchange(this->last_report_, message[1]) != message[1];
   if (is_answer)
     this->command_.clear();  // Before the entities get it, as they can send another one
   const bool is_ignored = this->status_publisher_ != nullptr && this->status_publisher_(status) && is_answer;
@@ -713,7 +722,9 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     // A device that sleeps cannot be asked again. Its counter may start anew when someone changes the battery.
     const Device *const last = this->find_device_(this->unverified_.source());
     const bool can_replace = last == nullptr || !last->sleeps_() || now - this->unverified_at_ >= MAX_UNVERIFIED_MS;
-    if (is_message(frame) && !is_own_press && (device.sleeps_() || (can_be_new && can_replace))) {
+    // The same one again may be a recording, which must not make it look newer
+    const bool is_kept = last == &device && this->unverified_.counter() == counter;
+    if (is_message(frame) && !is_own_press && !is_kept && (device.sleeps_() || (can_be_new && can_replace))) {
       this->unverified_ = frame;
       this->unverified_at_ = now;
     }

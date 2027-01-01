@@ -553,6 +553,30 @@ TEST_F(CoverTest, FollowsItsButtons) {
   EXPECT_EQ(this->cover_->current_operation, cover::COVER_OPERATION_IDLE);
 }
 
+TEST_F(CoverTest, AMoveThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->shutter_);
+  for (const bool by_hand : {true, false}) {
+    this->run_(6 * 60 * 1000);  // Until all commands are free
+    for (int i = 0; i < 10; i++) {
+      this->move_(i % 2 == 0 ? 0.5f : 0.52f);
+      this->run_(500);
+    }
+    this->run_(12000);
+    ASSERT_EQ(this->shutter_.direction, 0);
+    this->shutter_.received.clear();
+    this->move_(1);
+    this->run_(500);
+    ASSERT_TRUE(this->shutter_.received.empty());
+    if (by_hand) {
+      this->shutter_.move(0);
+      this->shutter_.report(this->shutter_.status(), 0x85);
+    }
+    this->run_(50000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, by_hand ? 0 : 200);
+    EXPECT_FLOAT_EQ(this->cover_->position, by_hand ? 0 : 1);
+  }
+}
+
 TEST_F(CoverTest, SendsAnIgnoredCalibrationAgain) {
   this->pair_(this->shutter_);
   this->shutter_.ignored = 1;

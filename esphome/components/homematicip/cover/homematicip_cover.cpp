@@ -1,6 +1,7 @@
 #include "homematicip_cover.h"
 
 #include <cmath>
+#include <utility>
 
 namespace esphome::homematicip {
 
@@ -36,6 +37,13 @@ void HomematicIPCover::control(const cover::CoverCall &call) {
 
 bool HomematicIPCover::on_status(const Status &status) {
   const auto value = status.find(VALUE_TYPE_SHUTTER, this->device_->state_channel());
+  const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
+  if (const auto &moving = value.empty() ? target : value; !moving.empty()) {
+    const bool was_moving = std::exchange(this->is_moving_, (moving[2] & IS_MOVING) != 0);
+    // Someone used its buttons, as a command is answered before it reports that it moves
+    if (this->is_moving_ && !was_moving && status.is_new_report)
+      this->device_->drop_limited_command();
+  }
   if (!value.empty()) {
     this->position = value[0] == LEVEL_UNKNOWN ? POSITION_UNKNOWN : value[0] / static_cast<float>(LEVEL_OPEN);
     this->current_operation = (value[2] & IS_MOVING) == 0    ? cover::COVER_OPERATION_IDLE
@@ -49,7 +57,6 @@ bool HomematicIPCover::on_status(const Status &status) {
     return value.empty() ? !status.message.empty() : (value[2] & IS_MOVING) == 0;
   // The answer to a move or a stop has only this channel, with the old target and maybe the old direction. So only the
   // moving flag counts, which is also set after a move to where the shutter already is.
-  const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
   if (target.empty())  // Then it does not confirm the command either
     return !status.message.empty();
   const bool is_moving = (target[2] & IS_MOVING) != 0;

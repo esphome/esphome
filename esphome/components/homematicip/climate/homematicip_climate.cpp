@@ -106,7 +106,7 @@ void HomematicIPClimate::check_later_() {
 }
 
 /// Sends the next command on the way to the setting. Returns false if it was the last one.
-bool HomematicIPClimate::send_next_(const Setting &setting, const Command &last, bool is_off) {
+bool HomematicIPClimate::send_next_(const Setting &setting, const Status &status, bool is_off) {
   const uint8_t channel = this->device_->state_channel();
   const bool is_cooling = setting.mode == climate::CLIMATE_MODE_COOL;
   Command next{COMMAND_SET_TARGET, channel, PARAMETER_TARGET, setting.target, PARAMETER_MODE, MODE_MANUAL};
@@ -122,9 +122,9 @@ bool HomematicIPClimate::send_next_(const Setting &setting, const Command &last,
       next = {COMMAND_SET_TARGET, channel, PARAMETER_MODE, MODE_OFF};
     }
   }
-  if (std::ranges::equal(next, last))
+  if (std::ranges::equal(next, status.command))
     return false;
-  if (last.empty()) {
+  if (status.command.empty() || status.is_waiting) {
     this->device_->send_command(next);
   } else {
     this->device_->send_next_step(next);  // The thermostat is off until the change is complete
@@ -140,7 +140,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
   const auto target = status.find(VALUE_TYPE_TARGET, channel);
   const auto cooling = status.find(VALUE_TYPE_ACTIVE, CHANNEL_COOLING);
   const auto output = status.find(VALUE_TYPE_ACTIVE, CHANNEL_OUTPUT);
-  const bool has_command = !status.command.empty();
+  bool has_command = !status.command.empty();
   if (measured.empty() || target.empty()) {
     const bool is_lost = has_command && status.message.empty();
     if (is_lost) {
@@ -175,11 +175,21 @@ bool HomematicIPClimate::on_status(const Status &status) {
   if (is_half && !this->setting_.has_value() && this->lost_ != NO_SETTING)
     this->setting_ = this->lost_;  // There is nothing to return to
 
+  // Someone used the thermostat. Not in a change of the mode, as half of it must not stay.
+  const bool is_changed =
+      reported.mode != this->mode || (!is_off && reported.target / 2.0f != this->target_temperature);
+  if (is_changed && this->has_state() && status.is_new_report && status.is_waiting && !follows_program &&
+      !this->is_changing_ && this->device_->drop_limited_command()) {
+    has_command = false;
+    if (is_off)
+      reported.target = lroundf(this->target_temperature * 2);  // Not that of the command
+  }
+
   bool is_ignored = false;
   if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (has_command || is_half)))) {
     // The command for cooling is only sent when it is off
     const bool is_certainly_off = is_off && (is_certain || (has_command && status.command[0] == COMMAND_SET_COOLING));
-    is_ignored = !this->send_next_(*this->setting_, status.command, is_certainly_off);
+    is_ignored = !this->send_next_(*this->setting_, status, is_certainly_off);
     this->save_();  // It may be turned off for a change
     if (has_command && (!is_ignored || (is_off && this->is_changing_)))
       return is_ignored;  // The next answer will show the new state

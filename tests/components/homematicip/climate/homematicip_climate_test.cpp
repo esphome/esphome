@@ -431,6 +431,87 @@ TEST_F(ClimateTest, AChangeOfTheModeIsNotLimitedHalfway) {
   EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_HEAT);
 }
 
+TEST_F(ClimateTest, ATargetThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool by_hand : {true, false}) {
+    this->run_(6 * 60 * 1000);  // Until all commands are free
+    for (int i = 0; i < 10; i++) {
+      this->set_(20.0f + i % 2);
+      this->run_(500);
+    }
+    this->thermostat_.received.clear();
+    this->set_(24.0f);
+    this->run_(500);
+    if (by_hand)
+      this->thermostat_.target = 36;
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(60000);
+    EXPECT_EQ(this->thermostat_.received.size(), by_hand ? 0u : 1u);
+    EXPECT_EQ(this->thermostat_.target, by_hand ? 36 : 48);
+    EXPECT_FLOAT_EQ(this->climate_->target_temperature, by_hand ? 18 : 24);
+  }
+}
+
+// What it reports meanwhile must not get around the limit
+TEST_F(ClimateTest, AReportDoesNotSendACommandThatWaits) {
+  this->pair_(this->thermostat_);
+  for (int i = 0; i < 10; i++) {
+    this->set_(20.0f + i % 2);
+    this->run_(500);
+  }
+  this->thermostat_.received.clear();
+  this->set_(22.0f);
+  this->run_(500);
+  this->thermostat_.is_cooling = true;
+  this->thermostat_.mode = 0;  // It follows its own program, so nobody set this
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(3000);
+  EXPECT_TRUE(this->thermostat_.received.empty());
+  this->run_(40000);
+  EXPECT_FALSE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.mode, 0x40);
+  EXPECT_EQ(this->thermostat_.target, 44);
+}
+
+TEST_F(ClimateTest, ATargetThatWaitedIsGoneWhenSomeoneTurnsItOff) {
+  this->pair_(this->thermostat_);
+  for (int i = 0; i < 10; i++) {
+    this->set_(20.0f + i % 2);
+    this->run_(500);
+  }
+  this->set_(24.0f);
+  this->run_(500);
+  this->thermostat_.mode = 0xC0;
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(60000);
+  EXPECT_EQ(this->climate_->mode, climate::CLIMATE_MODE_OFF);
+  this->set_(climate::CLIMATE_MODE_HEAT);
+  this->run_(40000);
+  EXPECT_EQ(this->thermostat_.target, 42);
+}
+
+// The thermostat missed the answer to its report, and sends it again after a newer command
+TEST_F(ClimateTest, AnOldReportIsNotByHand) {
+  this->pair_(this->thermostat_);
+  Bytes old{0x85, 77};
+  const Bytes status = this->thermostat_.status();
+  old.insert(old.end(), status.begin(), status.end());
+  old[11] = 0x40 | 40;
+  this->set_(20.0f);
+  this->run_(500);
+  this->thermostat_.send(Content::CONTENT_APPLICATION, old, 0);
+  this->run_(500);
+  for (int i = 0; i < 9; i++) {
+    this->set_(20.5f + i % 2);
+    this->run_(500);
+  }
+  this->set_(24.0f);
+  this->run_(500);
+  this->thermostat_.send(Content::CONTENT_APPLICATION, old, 0);
+  this->run_(60000);
+  EXPECT_EQ(this->thermostat_.target, 48);
+}
+
 // A new mode and its target are two commands. With only the first, it would heat to the target for cooling.
 TEST_F(ClimateTest, NeverHeatsToTheTargetForCoolingIfAnAnswerIsLost) {
   this->pair_(this->thermostat_);
