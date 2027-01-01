@@ -5,16 +5,38 @@ binary_sensor:
   - platform: ld2410s
     has_target:
       name: Presence
+    calibration_running:
+      name: Calibration Running
 
 sensor:
   - platform: ld2410s
     distance:
       name: Distance
+    calibration_progress:
+      name: Calibration Progress
+    detection_state:
+      name: Detection State
+    target_gate:
+      name: Target Gate
+    hold_remaining:
+      name: Hold Remaining
+    absence_check_progress:
+      name: Absence Check Progress
+    gate_0:
+      energy:
+        name: Gate 0 Energy
+    gate_15:
+      energy:
+        name: Gate 15 Energy
 
 text_sensor:
   - platform: ld2410s
     version:
       name: Firmware
+    detection_state:
+      name: Detection State Text
+    serial_number:
+      name: Serial Number
 
 number:
   - platform: ld2410s
@@ -28,8 +50,46 @@ number:
       name: Status Reporting Frequency
     distance_reporting_frequency:
       name: Distance Reporting Frequency
+    scan_time:
+      name: Calibration Scan Time
+    wake_up_range_extension:
+      name: Wake-up Range Extension
+    absence_check_time:
+      name: Absence Check Time
+    confirm_factor:
+      name: Confirm Factor
+    still_factor:
+      name: Still Factor
+    gate_0:
+      trigger_threshold:
+        name: Gate 0 Trigger Threshold
+      confirm_threshold:
+        name: Gate 0 Confirm Threshold
+      hold_threshold:
+        name: Gate 0 Hold Threshold
+      still_threshold:
+        name: Gate 0 Still Threshold
+    gate_15:
+      trigger_threshold:
+        name: Gate 15 Trigger Threshold
 
 select:
   - platform: ld2410s
     response_speed:
       name: Response Speed
+    output_mode:
+      name: Output Mode
+
+button:
+  - platform: ld2410s
+    factory_reset:
+      name: Factory Reset
+    auto_calibration:
+      name: Auto Calibration
+
+script:
+  - id: lock_test
+    then:
+      - ld2410s.lock_state: 1
+      - delay: 10s
+      - ld2410s.unlock_state
