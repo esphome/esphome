@@ -477,6 +477,34 @@ TEST_F(SprinklerSequenceTest, RunTooShortForTheOverlapIsLengthened) {
       {{0, "v0 on"}, {0, "v1 on"}, {4000, "v0 off"}, {4000, "v2 on"}, {8000, "v1 off"}, {8000, "v2 off"}});
 }
 
+// Quick skips must not pulse a valve: each one that opens gets its minimum run before it is left
+TEST_F(SprinklerSequenceTest, SkipsWaitForTheMinimumRun) {
+  this->build({NO_PUMP, NO_PUMP, NO_PUMP});
+  this->controller_->set_valve_minimum_run_duration(5);
+  this->controller_->start_full_cycle();
+
+  this->advance_to(1000);
+  this->controller_->next_valve();
+  this->controller_->next_valve();
+  this->advance_to(2000);
+  EXPECT_EQ(this->controller_->active_valve(), optional<size_t>(0));
+
+  this->advance_to(14000);
+  this->expect_events({{0, "v0 on"}, {5000, "v0 off"}, {5000, "v2 on"}});
+}
+
+TEST_F(SprinklerSequenceTest, ShutdownDoesNotWaitForTheMinimumRun) {
+  this->build({NO_PUMP, NO_PUMP, NO_PUMP});
+  this->controller_->set_valve_minimum_run_duration(5);
+  this->controller_->start_full_cycle();
+
+  this->advance_to(1000);
+  this->controller_->next_valve();
+  this->controller_->shutdown(false);
+  this->advance_to(7000);
+  this->expect_events({{0, "v0 on"}, {1000, "v0 off"}});
+}
+
 TEST_F(SprinklerSequenceTest, RunBelowTheMinimumIsLengthened) {
   this->build({NO_PUMP});
   this->controller_->set_valve_minimum_run_duration(20);

@@ -1072,8 +1072,16 @@ void Sprinkler::service_() {
 
 bool Sprinkler::start_pending_(uint32_t now) {
   const SprinklerPending kind = this->pending_;
-  this->pending_ = SprinklerPending::SPRINKLER_PENDING_NONE;
   const bool running = this->phase_ == SprinklerPhase::SPRINKLER_PHASE_RUNNING;
+  // A valve is not left for another one before its minimum run is over, so that quick skips do not pulse it;
+  // the request waits and advance_if_due_() wakes up for it. A stop is never held back
+  if (running && kind != SprinklerPending::SPRINKLER_PENDING_STOP &&
+      now - this->current_.start_ms < this->minimum_run_duration_ * 1000 &&
+      !(kind == SprinklerPending::SPRINKLER_PENDING_START_VALVE && this->pending_run_.valve == this->current_.valve)) {
+    ESP_LOGD(TAG, "Valve %zu stays on until its minimum run is over", this->current_.valve);
+    return false;
+  }
+  this->pending_ = SprinklerPending::SPRINKLER_PENDING_NONE;
 
   if (kind == SprinklerPending::SPRINKLER_PENDING_START_VALVE) {
     SprinklerNextRun run = this->pending_run_;
@@ -1122,8 +1130,16 @@ bool Sprinkler::advance_if_due_(uint32_t now) {
     const uint32_t longest_lead =
         this->plan_config_.start_delay_ms + (this->plan_config_.valve_overlap ? this->plan_config_.switching_ms : 0);
     const uint32_t check = duration > longest_lead ? duration - longest_lead : 0;
-    this->set_timeout(SEQUENCE_TIMER_ID, (elapsed < check ? check : due) - elapsed, [this]() { this->service_(); });
+    uint32_t wake = elapsed < check ? check : due;
+    if (this->pending_ != SprinklerPending::SPRINKLER_PENDING_NONE) {
+      wake = std::min(wake, std::max(elapsed, this->minimum_run_duration_ * 1000));
+    }
+    this->set_timeout(SEQUENCE_TIMER_ID, wake - elapsed, [this]() { this->service_(); });
     return false;
+  }
+  // The run ended by itself, which is what a held request for the next valve asked for
+  if (this->pending_ == SprinklerPending::SPRINKLER_PENDING_START_NEXT) {
+    this->pending_ = SprinklerPending::SPRINKLER_PENDING_NONE;
   }
 
   // The sequences around a run always run in full, so a run too short to fit them ends late
