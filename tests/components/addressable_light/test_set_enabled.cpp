@@ -94,4 +94,13 @@ TEST_F(SetEnabled, EnableAgainKeepsTheSavedEffect) {
   EXPECT_EQ(this->effect_index_(), OTHER_EFFECT);
 }
 
+TEST_F(SetEnabled, EffectStartedMeanwhileReplacesTheSavedEffect) {
+  this->display_.set_enabled(false);
+  this->start_effect_(EFFECT);
+  this->display_.set_enabled(true);
+  this->start_effect_(OTHER_EFFECT);
+  this->display_.set_enabled(false);
+  EXPECT_EQ(this->effect_index_(), OTHER_EFFECT);
+}
+
 }  // namespace esphome::addressable_light::testing

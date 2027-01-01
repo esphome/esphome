@@ -19,18 +19,16 @@ class AddressableLightDisplay final : public display::DisplayBuffer {
     light_ = static_cast<light::AddressableLight *>(state->get_output());
   }
   void set_enabled(bool enabled) {
-    if (this->light_state_) {
-      const uint32_t current_effect_index = this->light_state_->get_current_effect_index();
-      if (enabled) {
-        // The display is enabled at boot, so an effect may also have started while it was enabled
-        if (!this->enabled_ || current_effect_index != 0) {
-          this->last_effect_index_ = current_effect_index;
-          this->light_state_->make_call().set_effect(uint32_t{0}).perform();
-        }
-      } else if (this->enabled_) {
-        // Redraws the light, which wipes the display, and restores the previous effect (if any)
-        this->light_state_->make_call().set_effect(this->last_effect_index_.value_or(current_effect_index)).perform();
-      }
+    const uint16_t effect_index = this->light_state_->get_current_effect_index();
+    if (enabled) {
+      // The display is enabled at boot, so an effect may also have started while it was enabled
+      if (!this->enabled_ || effect_index != 0)
+        this->last_effect_index_ = effect_index;
+      if (effect_index != 0)
+        this->light_state_->make_call().set_effect(uint32_t{0}).perform();
+    } else if (this->enabled_ && effect_index == 0) {
+      // Redraws the light, which wipes the display, and restores the previous effect (if any)
+      this->light_state_->make_call().set_effect(uint32_t{this->last_effect_index_}).perform();
     }
     this->enabled_ = enabled;
   }
@@ -52,10 +50,10 @@ class AddressableLightDisplay final : public display::DisplayBuffer {
   light::LightState *light_state_;
   light::AddressableLight *light_;
   bool enabled_{true};
+  uint16_t last_effect_index_{0};  // 0 for no effect
   int32_t width_;
   int32_t height_;
   Color *addressable_light_buffer_{nullptr};
   pixel_mapper_t pixel_mapper_f_{nullptr};
-  optional<uint32_t> last_effect_index_;
 };
 }  // namespace esphome::addressable_light
