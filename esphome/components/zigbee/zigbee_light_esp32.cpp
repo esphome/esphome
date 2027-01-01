@@ -326,7 +326,15 @@ void ZigbeeLight::apply_on_off_(bool on) {
       return;
     }
     uint8_t level;
-    if (this->read_attr_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, level)) {
+    bool has_level = this->read_attr_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, level);
+#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
+    if (TransitionSamples::local_sampled_transition(*this->light_state_)) {
+      // the attribute has a step of the light's own fade; the off keeps the level the fade goes to
+      level = level_from_values(this->light_state_->remote_values);
+      has_level = true;
+    }
+#endif
+    if (has_level) {
       this->zigbee_level_ = level;
     } else {
       // a level from the off's fade would be its minimum, so none is applied
@@ -508,7 +516,8 @@ void ZigbeeLight::set_attr_internal() {
 #ifdef USE_LIGHT_BRIGHTNESS
   const auto color_mode = values.get_color_mode();
   const bool write_level = this->has_level_ && (color_mode & light::ColorCapability::BRIGHTNESS);
-  uint8_t level = write_level ? level_from_values(values) : 0;
+  // while the light fades off, CurrentLevel keeps the level it turns back on at, not the fade's steps
+  uint8_t level = write_level ? level_from_values(on ? values : this->light_state_->remote_values) : 0;
   const bool write_xy = this->has_xy_ && (color_mode & light::ColorCapability::RGB);
   const bool write_ct = this->has_ct_ && ((color_mode & light::ColorCapability::COLOR_TEMPERATURE) ||
                                           (color_mode & light::ColorCapability::COLD_WARM_WHITE));
