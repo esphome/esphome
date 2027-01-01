@@ -99,7 +99,7 @@ void ESP32BLETracker::loop() {
 #ifdef USE_ESP32_BLE_TRACKER_SCAN_PAUSE
     // loop() did not run while BLE was off, so those times are stale
     this->congested_ = false;
-    this->backlog_low_at_ = App.get_loop_component_start_time();
+    this->backlog_high_ = false;
 #endif
     // First start after boot or after the stack came back.
     if (this->scan_continuous_) {
@@ -302,8 +302,11 @@ void ESP32BLETracker::loop_scan_pause_() {
   // A dropped link sends nothing; the 1 s starts over once it is back
   const bool connected = wifi::global_wifi_component->is_connected();
   if (!connected || wifi::WiFiComponent::get_tx_backlog() < CONGESTED_TX_BACKLOG) {
-    this->backlog_low_at_ = now;
-  } else if (now - this->backlog_low_at_ >= CONGESTED_AFTER_MS) {
+    this->backlog_high_ = false;
+  } else if (!this->backlog_high_) {
+    this->backlog_high_ = true;
+    this->backlog_high_at_ = now;
+  } else if (now - this->backlog_high_at_ >= CONGESTED_AFTER_MS) {
     if (!this->congested_) {
       ESP_LOGV(TAG, "Wi-Fi congested");
       this->congested_ = true;
@@ -317,14 +320,22 @@ void ESP32BLETracker::loop_scan_pause_() {
     this->congested_ = false;
     ESP_LOGV(TAG, "Wi-Fi congestion over");
   }
-  if ((!this->paused_ && !this->congested_) || static_cast<int32_t>(now - this->pause_phase_end_) < 0)
+  if (!this->paused_) {
+    if (!this->congested_)
+      return;
+    const ClientStateCounts counts = this->count_client_states_();
+    if (counts.connecting || counts.discovered || counts.disconnecting) {
+      this->pause_phase_end_ = now + scan_pause_phase_ms();  // a full scan part follows a connect attempt
+      return;
+    }
+  }
+  if (static_cast<int32_t>(now - this->pause_phase_end_) < 0)
     return;
   if (this->paused_) {
     this->paused_ = false;
     this->state_version_++;  // loop() restarts the scan
   } else if (this->scanner_state_ == ScannerState::RUNNING && this->scan_continuous_) {
-    const ClientStateCounts counts = this->count_client_states_();
-    this->paused_ = !counts.connecting && !counts.discovered && !counts.disconnecting && this->stop_scan_same_period_();
+    this->paused_ = this->stop_scan_same_period_();
     if (this->paused_) {
       ESP_LOGV(TAG, "Pausing scan");
     }
