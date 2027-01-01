@@ -3,6 +3,8 @@ from typing import Any
 
 import esphome.codegen as cg
 from esphome.components.mipi import flatten_sequence
+import esphome.config_validation as cv
+from esphome.const import CONF_RESET_PIN
 from esphome.core import ID
 from esphome.types import ConfigType
 
@@ -20,7 +22,7 @@ class WaveshareModel(EpaperModel):
     def __init__(
         self,
         name: str,
-        lut: tuple[int, ...],
+        lut: tuple[int, ...] | None,
         lut_partial: tuple[int, ...] | None = None,
         sequence_full: tuple[tuple[int, ...], ...] = (),
         sequence_partial: tuple[tuple[int, ...], ...] = (),
@@ -36,6 +38,13 @@ class WaveshareModel(EpaperModel):
         self.sequence_full = sequence_full
         self.sequence_partial = sequence_partial
         self.base_image_required = base_image_required
+
+    def validate_config(self, config: ConfigType) -> ConfigType:
+        config = super().validate_config(config)
+        if self.get_default("requires_reset_pin") and CONF_RESET_PIN not in config:
+            # The panel sleeps after every update, and only the hardware reset wakes it
+            raise cv.Invalid(f"{self.name} needs a {CONF_RESET_PIN}")
+        return config
 
     def _array_arg(
         self, config: ConfigType, suffix: str, data: Sequence[int] | None
@@ -64,7 +73,7 @@ class WaveshareModel(EpaperModel):
 
 
 # fmt: off
-WaveshareModel(
+waveshare_2p13in_v3 = WaveshareModel(
     "waveshare-2.13in-v3",
     width=122,
     height=250,
@@ -182,4 +191,29 @@ WaveshareModel(
         (0x37, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00),
     ),
     base_image_required=True,
+)
+
+# LilyGO TTGO T5 V2.3 2.13" board with the DKE DEPG0213BN panel, mono 122x250, SSD1680.
+# Replaces the waveshare_epaper model 2.13in-ttgo-dke. Full updates use the waveform stored in the panel.
+WaveshareModel(
+    "ttgo-t5-2.13in-dke",
+    width=122,
+    height=250,
+    initsequence=(
+        (0x01, 0x27, 0x01, 0x00),  # driver output control
+        (0x11, 0x03),  # data entry mode
+        (0x21, 0x00, 0x80),  # display update control
+        (0x18, 0x80),  # select internal temperature sensor
+    ),
+    lut=None,
+    lut_partial=waveshare_2p13in_v3.lut_partial,
+    sequence_partial=(
+        (0x3F, 0x22),  # option for LUT end
+        (0x03, 0x17),  # gate voltage
+        (0x04, 0x41, 0x00, 0x32),  # source voltage: VSH1, VSH2, VSL
+        (0x2C, 0x32),  # VCOM
+        (0x37, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00),
+    ),
+    base_image_required=True,
+    requires_reset_pin=True,
 )

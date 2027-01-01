@@ -34,6 +34,7 @@ class EpaperWaveshare final : public EPaperMono {
   bool reset() override;
   // True while the base image in the controller RAM must be preserved for the next update.
   bool must_keep_base_image_() const { return this->base_image_required_ && this->update_count_ != 0; }
+  // Full update LUT; none for a panel that does full updates with its built-in waveform.
   const uint8_t *lut_;
   const uint8_t *partial_lut_;
   // Commands sent after the LUT, e.g. voltage settings that differ between full and partial updates.
