@@ -120,8 +120,9 @@ TEST_P(FindModeMatchesWholeNamesOnly, Lookup) {
 
 INSTANTIATE_TEST_SUITE_P(HumidifierTraits, FindModeMatchesWholeNamesOnly,
                          ::testing::Values(ModeLookup{"Turbo", 5, 1}, ModeLookup{"SilentX", 6, 0},
-                                           ModeLookup{"Tur", 3, -1}, ModeLookup{"Turbos", 6, -1},
-                                           ModeLookup{"", 0, -1}));
+                                           ModeLookup{"Tur", 3, -1}, ModeLookup{"Turbos", 6, -1}, ModeLookup{"", 0, -1},
+                                           // An embedded NUL must not match "Silent" or read past it
+                                           ModeLookup{"Silent\0X", 8, -1}));
 
 struct HumidityRange {
   uint8_t min, max, step;

@@ -37,7 +37,8 @@ class HumidifierTraits {
   /// Index of the mode with this name; mode need not be null-terminated.
   optional<size_t> find_mode(const char *mode, size_t len) const {
     for (size_t i = 0; i < this->modes_.size(); i++) {
-      if (std::strncmp(this->modes_[i], mode, len) == 0 && this->modes_[i][len] == '\0')
+      // Length first: strncmp would stop at a NUL inside mode and then read past a shorter name
+      if (std::strlen(this->modes_[i]) == len && std::memcmp(this->modes_[i], mode, len) == 0)
         return i;
     }
     return {};
