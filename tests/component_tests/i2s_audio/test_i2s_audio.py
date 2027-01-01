@@ -32,11 +32,14 @@ def _device(**overrides: Any) -> dict[str, Any]:
 
 
 def _validate(
-    microphones: list[dict[str, Any]], speakers: list[dict[str, Any]]
+    microphones: list[dict[str, Any]],
+    speakers: list[dict[str, Any]],
+    *,
+    keep_tx_active: bool = False,
 ) -> None:
     token = fv.full_config.set({"microphone": microphones, "speaker": speakers})
     try:
-        _validate_full_duplex(ID(BUS_ID))
+        _validate_full_duplex(ID(BUS_ID), keep_tx_active=keep_tx_active)
     finally:
         fv.full_config.reset(token)
 
@@ -52,6 +55,21 @@ def test_full_duplex_generates_code(
     assert "duplex_bus->set_audio_in(duplex_mic);" in main_cpp
     assert "duplex_bus->set_audio_out(duplex_speaker_a);" in main_cpp
     assert "duplex_bus->set_audio_out(duplex_speaker_b);" in main_cpp
+    assert "duplex_bus->set_keep_tx_active(true);" in main_cpp
+    assert "USE_I2S_AUDIO_FULL_DUPLEX" in {define.name for define in CORE.defines}
+
+
+def test_full_duplex_default_does_not_enable_continuous_tx(
+    generate_main: Callable[[str | Path], str],
+) -> None:
+    """The default full-duplex bus does not enable continuous TX."""
+    main_cpp = generate_main(
+        "tests/component_tests/i2s_audio/test_full_duplex_default.yaml"
+    )
+
+    assert "duplex_bus->set_audio_in(duplex_mic);" in main_cpp
+    assert "duplex_bus->set_audio_out(duplex_speaker_a);" in main_cpp
+    assert "set_keep_tx_active" not in main_cpp
     assert "USE_I2S_AUDIO_FULL_DUPLEX" in {define.name for define in CORE.defines}
 
 
@@ -139,3 +157,13 @@ def test_full_duplex_rejects_mismatched_speakers(key: str, value: Any) -> None:
         match=f"speakers on 'full_duplex' bus '{BUS_ID}' must use the same '{key}'",
     ):
         _validate([_device()], [_device(), _device(**{key: value})])
+
+
+def test_keep_tx_active_requires_primary_clock() -> None:
+    """Externally clocked duplex remains valid without continuous TX."""
+    secondary = _device(i2s_mode="secondary")
+    _validate([secondary], [secondary])
+    with pytest.raises(
+        cv.Invalid, match="'keep_tx_active' requires 'i2s_mode: primary'"
+    ):
+        _validate([secondary], [secondary], keep_tx_active=True)

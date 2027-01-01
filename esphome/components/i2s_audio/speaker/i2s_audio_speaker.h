@@ -168,13 +168,18 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   /// @param preload Callable returning true once every DMA descriptor holds silence with a matching record
   /// @return false if the preload or the channel enable failed; the caller should restart the task
   template<typename F> bool resync_lockstep_(uint32_t extra_frames, F &&preload) {
-    this->drain_lockstep_(extra_frames);
-    return preload() && (i2s_channel_enable(this->tx_handle_) == ESP_OK);
+    if (!this->drain_lockstep_(extra_frames) || !preload())
+      return false;
+#ifdef USE_I2S_AUDIO_FULL_DUPLEX
+    if (this->parent_->is_full_duplex() && this->parent_->is_keep_tx_active())
+      return this->parent_->resume_continuous_tx() == ESP_OK;
+#endif
+    return i2s_channel_enable(this->tx_handle_) == ESP_OK;
   }
 
   /// @brief Disables the channel, credits ``extra_frames`` plus every real frame still recorded as in flight,
   /// and empties both lockstep queues.
-  void drain_lockstep_(uint32_t extra_frames);
+  bool drain_lockstep_(uint32_t extra_frames);
 
   /// @brief Takes and logs a lockstep error the ISR raised. Speaker task only.
   /// @return Whether the lockstep needs a resync
