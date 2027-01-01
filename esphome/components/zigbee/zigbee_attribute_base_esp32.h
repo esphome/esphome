@@ -15,7 +15,7 @@
 
 namespace esphome::zigbee {
 
-class ZigbeeAttributeBase : public ZigbeeEntityBase {
+class ZigbeeAttributeBase : public ZigbeeEntityBase, public ZigbeeAttributeInterface {
  public:
   ZigbeeAttributeBase(ZigbeeComponent *parent, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id,
                       uint8_t attr_type, uint8_t max_size = 0)

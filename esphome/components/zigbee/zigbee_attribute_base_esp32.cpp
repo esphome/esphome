@@ -36,19 +36,8 @@ void ZigbeeAttributeBase::report_internal(bool has_lock) {
     this->report_requested_ = true;
     return;
   }
-  if (has_lock or esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
-    ezb_zcl_report_attr_cmd_t cmd = {};
-    cmd.cmd_ctrl.fc.direction = EZB_ZCL_CMD_DIRECTION_TO_CLI;
-    cmd.cmd_ctrl.fc.dis_default_rsp = 1;
-    cmd.cmd_ctrl.dst_addr.addr_mode = EZB_ADDR_MODE_SHORT;
-    cmd.cmd_ctrl.dst_addr.u.short_addr = 0x0000;
-    cmd.cmd_ctrl.dst_ep = 1;
-    cmd.cmd_ctrl.src_ep = this->endpoint_id_;
-    cmd.cmd_ctrl.cluster_id = this->cluster_id_;
-    cmd.cmd_ctrl.fc.manuf_specific = 0;
-    cmd.payload.attr_id = this->attr_id_;
-
-    ezb_zcl_report_attr_cmd_req(&cmd);
+  if (has_lock || esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
+    this->send_report_(this->cluster_id_, this->attr_id_);
     this->report_requested_ = false;
     if (!has_lock) {
       esp_zigbee_lock_release();

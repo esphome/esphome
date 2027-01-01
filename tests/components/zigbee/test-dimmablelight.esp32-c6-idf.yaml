@@ -1,0 +1,20 @@
+zigbee:
+  model: zigbee_test
+  router: true
+  power_source: MAINS_SINGLE_PHASE
+
+light:
+  - platform: monochromatic
+    id: my_dimmable_light
+    name: dimmable_light
+    output: float_out
+
+output:
+  - platform: template
+    id: float_out
+    type: float
+    write_action:
+      then:
+        logger.log:
+          format: "level: %.2f"
+          args: ["state"]

@@ -14,6 +14,7 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/preferences.h"
+#include "esphome/core/string_ref.h"
 
 // Read the library headers with the settings the libraries are built with.
 #ifndef WOLFSSL_USER_SETTINGS
@@ -30,6 +31,7 @@
 #include <wolfssh/version.h>
 #include <wolfssl/wolfcrypt/asn_public.h>
 #include <wolfssl/wolfcrypt/ecc.h>
+#include <wolfssl/wolfcrypt/ed25519.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/random.h>
 
@@ -38,9 +40,12 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cinttypes>
+#include <cstddef>
 #include <cstring>
+#include <ranges>
 #include <string>
 
 namespace esphome::uart_ssh {
@@ -49,18 +54,125 @@ ESPHOME_LOG_TAG(TAG, "uart_ssh");
 
 namespace {
 
-constexpr char HOST_KEY_TYPE[] = "ecdsa-sha2-nistp384";
-// The public key blob (RFC 5656) up to the point: type, curve and point length, each length-prefixed.
-constexpr char HOST_KEY_BLOB_PREFIX[] = "\0\0\0\023ecdsa-sha2-nistp384\0\0\0\010nistp384\0\0\0\141";
-constexpr size_t HOST_KEY_BLOB_PREFIX_LEN = sizeof(HOST_KEY_BLOB_PREFIX) - 1;
-// A SEC1 DER P-384 key with its public key is 167 bytes.
-constexpr size_t HOST_KEY_DER_MAX = 176;
-constexpr size_t HOST_KEY_POINT_SIZE = 1 + 2 * 48;
+/// What a host key type is called in SSH, and how wolfCrypt makes it.
+struct HostKeySpec {
+  const char *name;
+  // The public key blob (RFC 5656, RFC 8709) up to the key itself: its strings and the key's length.
+  StringRef blob_prefix;
+  int curve_id;  // ECDSA only.
+  uint8_t public_size;
+  uint8_t private_size;
+  uint8_t der_max;  // Room for the key in flash. Changing it loses the stored keys.
+};
+
+// In HostKeyType order. In DER, with their public keys, an ed25519 key is 82 bytes, a P-384 key 167 and a P-521
+// key 223. Every type has its own record size, so a stored key of another type reads as no key.
+constexpr HostKeySpec HOST_KEY_SPECS[] = {
+    {"ssh-ed25519", StringRef::from_lit("\0\0\0\013ssh-ed25519\0\0\0\040"), 0, ED25519_PUB_KEY_SIZE, ED25519_KEY_SIZE,
+     96},
+    {"ecdsa-sha2-nistp384", StringRef::from_lit("\0\0\0\023ecdsa-sha2-nistp384\0\0\0\010nistp384\0\0\0\141"),
+     ECC_SECP384R1, 1 + 2 * 48, 48, 176},
+    {"ecdsa-sha2-nistp521", StringRef::from_lit("\0\0\0\023ecdsa-sha2-nistp521\0\0\0\010nistp521\0\0\0\205"),
+     ECC_SECP521R1, 1 + 2 * 66, 66, 232},
+};
+constexpr size_t HOST_KEY_DER_MAX = std::ranges::max(HOST_KEY_SPECS, {}, &HostKeySpec::der_max).der_max;
+constexpr size_t HOST_KEY_BLOB_MAX =
+    std::ranges::max(HOST_KEY_SPECS | std::views::transform([](const HostKeySpec &spec) {
+                       return spec.blob_prefix.size() + spec.public_size;
+                     }));
+
+const HostKeySpec &host_key_spec(HostKeyType type) { return HOST_KEY_SPECS[static_cast<uint8_t>(type)]; }
 
 struct HostKeyRecord {
   uint8_t der_len;
-  uint8_t der[HOST_KEY_DER_MAX];
-} PACKED;  // NOLINT
+  uint8_t der[HOST_KEY_DER_MAX];  // Only the type's der_max bytes are stored.
+} PACKED;                         // NOLINT
+
+#ifdef USE_UART_SSH_HOST_KEY_ED25519
+struct Ed25519HostKey {
+  ed25519_key key;
+  Ed25519HostKey() { wc_ed25519_init(&this->key); }  // Only fails for a null key.
+  ~Ed25519HostKey() { wc_ed25519_free(&this->key); }
+  int decode(const HostKeyRecord &record, const HostKeySpec & /*spec*/) {
+    word32 idx = 0;
+    return wc_Ed25519PrivateKeyDecode(record.der, &idx, &this->key, record.der_len);
+  }
+  int generate(WC_RNG *rng, const HostKeySpec &spec) {
+    wc_ed25519_free(&this->key);
+    wc_ed25519_init(&this->key);
+    return wc_ed25519_make_key(rng, spec.private_size, &this->key);
+  }
+  int to_der(uint8_t *der, size_t size) { return wc_Ed25519KeyToDer(&this->key, der, size); }
+  int export_public(uint8_t *out, word32 *len) { return wc_ed25519_export_public(&this->key, out, len); }
+};
+#endif
+
+#ifdef USE_UART_SSH_HOST_KEY_ECDSA
+struct EcdsaHostKey {
+  ecc_key key;
+  EcdsaHostKey() { wc_ecc_init(&this->key); }  // Only fails for a null key.
+  ~EcdsaHostKey() { wc_ecc_free(&this->key); }
+  int decode(const HostKeyRecord &record, const HostKeySpec &spec) {
+    word32 idx = 0;
+    int err = wc_EccPrivateKeyDecode(record.der, &idx, &this->key, record.der_len);
+    return err == 0 && wc_ecc_get_curve_id(this->key.idx) != spec.curve_id ? ECC_CURVE_OID_E : err;
+  }
+  int generate(WC_RNG *rng, const HostKeySpec &spec) {
+    wc_ecc_free(&this->key);
+    wc_ecc_init(&this->key);
+    return wc_ecc_make_key_ex(rng, spec.private_size, &this->key, spec.curve_id);
+  }
+  int to_der(uint8_t *der, size_t size) { return wc_EccKeyToDer(&this->key, der, size); }
+  int export_public(uint8_t *out, word32 *len) { return wc_ecc_export_x963(&this->key, out, len); }
+};
+#endif
+
+/// Loads the stored key into record, or makes and stores one, also when the stored key is of another type. blob gets
+/// the public key blob; blob_len stays 0 if that fails.
+template<typename Key>
+bool load_host_key(const HostKeySpec &spec, uint32_t hash, HostKeyRecord &record, uint8_t *blob, size_t &blob_len) {
+  const size_t record_size = offsetof(HostKeyRecord, der) + spec.der_max;
+  ESPPreferenceObject pref = global_preferences->make_preference(record_size, hash, true);
+  Key key;
+  // A failed read, no record and a type with another record size look the same here; there is no key to keep.
+  bool stored = pref.load(reinterpret_cast<uint8_t *>(&record), record_size) && record.der_len != 0;
+  int decoded = !stored ? ASN_PARSE_E : record.der_len > spec.der_max ? BUFFER_E : key.decode(record, spec);
+  if (decoded == MEMORY_E) {
+    // Not the key's fault: keep it for the next boot.
+    ESP_LOGE(TAG, "Out of memory reading the host key");
+    return false;
+  }
+  if (decoded != 0) {
+    if (stored) {
+      ESP_LOGW(TAG, "Stored host key is unreadable (%d): clients will see a new host key", decoded);
+    }
+    ESP_LOGI(TAG, "Generating host key");
+    WC_RNG rng;
+    int len = wc_InitRng(&rng);
+    if (len == 0) {
+      len = key.generate(&rng, spec);
+      wc_FreeRng(&rng);
+    }
+    if (len == 0) {
+      len = key.to_der(record.der, spec.der_max);
+    }
+    if (len <= 0) {
+      ESP_LOGE(TAG, "Host key generation failed: %d", len);
+      return false;
+    }
+    record.der_len = static_cast<uint8_t>(len);
+    // A key that cannot be stored still serves this boot.
+    if (!pref.save(reinterpret_cast<const uint8_t *>(&record), record_size) || !pref.sync()) {
+      ESP_LOGE(TAG, "Could not store the host key");
+    }
+  }
+  std::memcpy(blob, spec.blob_prefix.data(), spec.blob_prefix.size());
+  word32 public_len = spec.public_size;
+  if (key.export_public(blob + spec.blob_prefix.size(), &public_len) == 0 && public_len == spec.public_size) {
+    blob_len = spec.blob_prefix.size() + public_len;
+  }
+  return true;
+}
 
 /// The error of a failed wolfSSH call: its return value, or the session's error for the generic WS_ERROR.
 int error_code(WOLFSSH *ssh, int ret) {
@@ -162,71 +274,33 @@ void UartSsh::fail_setup_() {
 }
 
 bool UartSsh::init_host_key_() {
-  ESPPreferenceObject pref = global_preferences->make_preference<HostKeyRecord>(this->host_key_hash_, true);
+  const HostKeySpec &spec = host_key_spec(this->host_key_type_);
   HostKeyRecord record{};
-  ecc_key key;
-  WC_RNG rng;
-  int err = wc_InitRng(&rng);
-  if (err != 0) {
-    ESP_LOGE(TAG, "RNG init failed: %d", err);
-    return false;
-  }
-  wc_ecc_init(&key);  // Only fails for a null key.
-  word32 idx = 0;
-  // A failed read and no record look the same here; either way there is no key to keep.
-  bool stored = pref.load(&record) && record.der_len != 0;
-  int decoded = !stored                               ? ASN_PARSE_E
-                : record.der_len > sizeof(record.der) ? BUFFER_E
-                                                      : wc_EccPrivateKeyDecode(record.der, &idx, &key, record.der_len);
-  if (decoded == MEMORY_E) {
-    // Not the key's fault: keep it for the next boot.
-    ESP_LOGE(TAG, "Out of memory reading the host key");
-    wc_ecc_free(&key);
-    wc_FreeRng(&rng);
-    return false;
-  }
-  bool ok = decoded == 0;
-  if (!ok) {
-    if (stored) {
-      ESP_LOGW(TAG, "Stored host key is unreadable (%d): clients will see a new host key", decoded);
-    }
-    ESP_LOGI(TAG, "Generating host key");
-    wc_ecc_free(&key);
-    wc_ecc_init(&key);
-    int len = wc_ecc_make_key_ex(&rng, 48, &key, ECC_SECP384R1);
-    if (len == 0) {
-      len = wc_EccKeyToDer(&key, record.der, sizeof(record.der));
-    }
-    ok = len > 0;
-    if (!ok) {
-      ESP_LOGE(TAG, "Host key generation failed: %d", len);
-    }
-    record.der_len = ok ? static_cast<uint8_t>(len) : 0;
-    // A key that cannot be stored still serves this boot.
-    if (ok && (!pref.save(&record) || !pref.sync())) {
-      ESP_LOGE(TAG, "Could not store the host key");
-    }
+  uint8_t blob[HOST_KEY_BLOB_MAX];
+  size_t blob_len = 0;
+  bool ok = false;
+  if (this->host_key_type_ == HostKeyType::HOST_KEY_TYPE_ED25519) {
+#ifdef USE_UART_SSH_HOST_KEY_ED25519
+    ok = load_host_key<Ed25519HostKey>(spec, this->host_key_hash_, record, blob, blob_len);
+#endif
+  } else {
+#ifdef USE_UART_SSH_HOST_KEY_ECDSA
+    ok = load_host_key<EcdsaHostKey>(spec, this->host_key_hash_, record, blob, blob_len);
+#endif
   }
 #ifdef USE_TEXT_SENSOR
-  uint8_t blob[HOST_KEY_BLOB_PREFIX_LEN + HOST_KEY_POINT_SIZE];
-  word32 point_len = HOST_KEY_POINT_SIZE;
-  bool publish = ok && this->host_key_text_sensor_ != nullptr;
-  if (publish && (wc_ecc_export_x963(&key, blob + HOST_KEY_BLOB_PREFIX_LEN, &point_len) != 0 ||
-                  point_len != HOST_KEY_POINT_SIZE)) {
-    ESP_LOGW(TAG, "Could not export the host public key");
-    publish = false;
-  }
-  if (publish) {
-    std::memcpy(blob, HOST_KEY_BLOB_PREFIX, HOST_KEY_BLOB_PREFIX_LEN);
-    // "type base64", as in known_hosts; built once, at boot.
-    std::string line = HOST_KEY_TYPE;
-    line += ' ';
-    line += base64_encode(blob, sizeof(blob));  // NOLINT
-    this->host_key_text_sensor_->publish_state(line);
+  if (ok && this->host_key_text_sensor_ != nullptr) {
+    if (blob_len == 0) {
+      ESP_LOGW(TAG, "Could not export the host public key");
+    } else {
+      // "type base64", as in known_hosts; built once, at boot.
+      std::string line = spec.name;
+      line += ' ';
+      line += base64_encode(blob, blob_len);  // NOLINT
+      this->host_key_text_sensor_->publish_state(line);
+    }
   }
 #endif
-  wc_ecc_free(&key);
-  wc_FreeRng(&rng);
   // It decodes the key as above, so only a lack of memory makes it fail.
   int used = ok ? wolfSSH_CTX_UsePrivateKey_buffer(this->ctx_, record.der, record.der_len, WOLFSSH_FORMAT_ASN1) : 0;
   mbedtls_platform_zeroize(&record, sizeof(record));
@@ -237,7 +311,11 @@ bool UartSsh::init_host_key_() {
 }
 
 void UartSsh::dump_config() {
-  ESP_LOGCONFIG(TAG, "UART SSH:\n  Port: %u", this->link_.port());
+  ESP_LOGCONFIG(TAG,
+                "UART SSH:\n"
+                "  Port: %u\n"
+                "  Host key type: %s",
+                this->link_.port(), host_key_spec(this->host_key_type_).name);
   this->listener_.dump_config();
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "Connected", this->connected_binary_sensor_);

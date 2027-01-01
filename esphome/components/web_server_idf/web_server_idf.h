@@ -109,6 +109,7 @@ class AsyncWebServerResponseProgmem : public AsyncWebServerResponse {
 
 class AsyncWebServerRequest {
   friend class AsyncWebServer;
+  friend class AsyncStreamResponse;
 
  public:
   ~AsyncWebServerRequest();
@@ -126,8 +127,11 @@ class AsyncWebServerRequest {
 #ifdef USE_WEBSERVER_AUTH
   bool authenticate(const char *username, const char *password) const;
   // NOLINTNEXTLINE(readability-identifier-naming)
-  void requestAuthentication() const;
+  void requestAuthentication();
 #endif
+  /// True once a response was sent or a stream started for this request
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  bool isSent() const { return this->sent_; }
 
   void redirect(const char *url);
   void redirect(const std::string &url) { this->redirect(url.c_str()); }
@@ -211,6 +215,7 @@ class AsyncWebServerRequest {
 #ifdef USE_WEBSERVER_OTA
   std::function<void()> on_disconnect_;
 #endif
+  bool sent_{false};
   AsyncWebServerRequest(httpd_req_t *req) : req_(req) {}
   AsyncWebServerRequest(httpd_req_t *req, std::string post_query) : req_(req), post_query_(std::move(post_query)) {}
   void init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type);
@@ -263,7 +268,7 @@ class AsyncWebServer {
   static void context_free(void *ctx);
 #endif
   static esp_err_t request_handler(httpd_req_t *r);
-  static esp_err_t request_post_handler(httpd_req_t *r);
+  static esp_err_t request_body_handler(httpd_req_t *r);
   esp_err_t request_handler_(AsyncWebServerRequest *request) const;
   static void safe_close_with_shutdown(httpd_handle_t hd, int sockfd);
   esp_err_t handle_raw_body_(httpd_req_t *r, const char *content_type);

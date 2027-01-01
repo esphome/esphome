@@ -41,6 +41,11 @@ struct AcknowledgingFrame : public Frame {
   explicit AcknowledgingFrame(const Frame &frame) : Frame(frame) { this->data_[1] |= FLAG_ACKNOWLEDGES; }
 };
 
+/// As a device sends it again.
+struct RepeatedFrame : public Frame {
+  explicit RepeatedFrame(const Frame &frame) : Frame(frame) { this->data_[1] &= ~FLAG_ACKNOWLEDGES; }
+};
+
 struct Radio;
 
 /// Behaves like the devices whose radio traffic was recorded, with their reply times. The first byte of a message is
@@ -67,6 +72,8 @@ struct FakeDevice {
   }
   /// Changes its memory, or reads it. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
+  /// As recorded: it asks to be paired again a few seconds later.
+  void unpair(const Frame &frame, uint32_t now);
   /// Looks for routers, as some devices do every 10 minutes.
   void look_for_routers(const Key &key);
   /// A two-byte value in its memory, high byte first.
@@ -75,7 +82,7 @@ struct FakeDevice {
   }
   /// The channel of the button, plus 0x40 for a long press.
   void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
-  void receive(const Bytes &packet, uint32_t now);
+  virtual void receive(const Bytes &packet, uint32_t now);
   /// Answers a command or a status request.
   void carry_out(const Bytes &payload, uint32_t now);
   void loop(uint32_t now);
@@ -85,14 +92,14 @@ struct FakeDevice {
   void send(Content content, const Bytes &payload, uint32_t at);
   // As after a reset by hand
   void forget() {
-    this->paired = this->knows_counter = false;
+    this->paired = this->knows_counter = this->is_ready = false;
     this->unanswered.clear();
     this->held_back.clear();
     this->address = UNPAIRED_ADDRESS;
     this->send_again = 0;
   }
   /// Acknowledges a message and answers it in the same frame.
-  void answer(const Bytes &message, uint32_t now);
+  void answer(const Bytes &message, uint32_t now, Content content = Content::CONTENT_APPLICATION);
 
   Radio &radio;
   Key label_key{LABEL_KEY};
@@ -105,10 +112,13 @@ struct FakeDevice {
   uint32_t next_request{0};
   uint32_t send_again{0};
   uint32_t type;
+  uint8_t version{1};  // The first number, plus 0x80 for a test version
+  uint8_t mode{0};     // How it can be reached. 4 if it only listens after its own messages.
   uint8_t state_channel{3};
   uint8_t sequence{1};
   bool paired{false};
   bool knows_counter{false};
+  bool is_ready{false};  // To be unpaired
   bool refuses{false};
   /// Answers commands without its new state
   bool only_confirms{false};
@@ -183,8 +193,13 @@ struct Radio : public packet_interface::PacketInterface {
       return std::ranges::any_of(
           this->on_air, [&](const OnAir &frame) { return !this->is_over(frame.end) && source(frame.packet) == from; });
     };
+    const auto is_acknowledgement = [](const Bytes &packet) {
+      Frame frame;
+      return frame.decode(packet) && frame.is_acknowledgement();
+    };
     for (size_t i = 0; i < this->waiting.size();) {
-      if (this->waiting[i].first <= this->now && !is_sending(source(this->waiting[i].second))) {
+      const bool has_to_wait = this->is_polite && this->is_busy() && !is_acknowledgement(this->waiting[i].second);
+      if (this->waiting[i].first <= this->now && !has_to_wait && !is_sending(source(this->waiting[i].second))) {
         this->transmit(false, this->waiting[i].second);
         this->waiting.erase(this->waiting.begin() + i);
       } else {
@@ -222,6 +237,7 @@ struct Radio : public packet_interface::PacketInterface {
   std::vector<Bytes> sent;
   std::vector<uint32_t> sent_at;
   bool jammed{false};
+  bool is_polite{false};  // The devices wait until the channel is free
   // How many of the next frames in each direction are lost
   int lose_from_access_point{0};
   int lose_from_device{0};
@@ -248,8 +264,8 @@ inline void FakeDevice::look_for_routers(const Key &key) {
       0, to_packet(Frame::encrypted(this->address, 0xF00001, static_cast<Content>(2), payload, this->counter++, key)));
 }
 
-inline void FakeDevice::answer(const Bytes &message, uint32_t now) {
-  this->send(Content::CONTENT_APPLICATION, message, now + 10);
+inline void FakeDevice::answer(const Bytes &message, uint32_t now, Content content) {
+  this->send(content, message, now + 10);
   this->last = AcknowledgingFrame(this->last);
   this->radio.waiting.back().second = to_packet(this->last);
 }
@@ -291,11 +307,26 @@ inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
   this->send(Content::CONTENT_APPLICATION, {0x02, message[1], uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
 }
 
+inline void FakeDevice::unpair(const Frame &frame, uint32_t now) {
+  const uint8_t kind = frame.payload()[0];
+  if (kind == 0xF0) {
+    this->is_ready = true;
+    this->answer({0xF1}, now, Content::CONTENT_NETWORK_MANAGEMENT);
+    return;
+  }
+  ASSERT_EQ(kind, 0xF2);
+  ASSERT_TRUE(this->is_ready);
+  this->radio.waiting.emplace_back(now + 10, to_packet(Frame::acknowledgement(frame)));
+  this->forget();
+  this->next_request = now + 3500;
+}
+
 inline void FakeDevice::request_pairing() {
   Bytes payload{0x10};
   payload.insert(payload.end(), this->sgtin.begin(), this->sgtin.end());
   payload.insert(payload.end(), {0, 1, 0, 0, uint8_t(this->type >> 8), uint8_t(this->type)});
-  payload.insert(payload.end(), {1, 22, 8, 0, 3, 0xEA, 2, 23, 0, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8});
+  payload.insert(payload.end(),
+                 {this->version, 22, 8, this->mode, 3, 0xEA, 2, 23, 0, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8});
   this->radio.waiting.emplace_back(
       0, to_packet(Frame::plain(this->address, 0xF00003, Content::CONTENT_NETWORK_MANAGEMENT, payload)));
 }
@@ -314,6 +345,7 @@ inline void FakeDevice::loop(uint32_t now) {
     this->unanswered.clear();
   }
   if (this->send_again != 0 && now >= this->send_again) {
+    this->last = RepeatedFrame(this->last);
     this->radio.waiting.emplace_back(now, to_packet(this->last));
     this->send_again = now + 150 + this->radio.random() % 100;
   }
@@ -386,6 +418,13 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
   const bool is_repeated = frame.counter() == this->other_counter;
   this->repeated += is_repeated;
   this->other_counter = frame.counter();
+  if (frame.content() == Content::CONTENT_NETWORK_MANAGEMENT) {
+    // Else it would send its message again instead of listening
+    EXPECT_TRUE(frame.acknowledges());
+    this->send_again = 0;
+    this->unpair(frame, now);
+    return;
+  }
   const uint8_t number = this->last_number = payload[1];
   const bool is_command = payload[0] == 0x86, is_status_request = payload[0] == 0xA1;
   this->commands += is_command && !is_repeated;
@@ -552,6 +591,7 @@ class AccessPointTest : public ::testing::Test {
   virtual void loop_entities() {}
   void SetUp() override { this->create_(); }
   void create_() {
+    this->forget_timers_();
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
     for (auto &of_device : entities)
       of_device.clear();
@@ -572,6 +612,14 @@ class AccessPointTest : public ::testing::Test {
     this->radio_.loss = 0;
     this->radio_.jammed = false;
     this->run_(30000);  // Until nothing is left to send
+    this->forget_timers_();
+  }
+  // Those of a device that sleeps, as they would call a hub that is gone
+  void forget_timers_() {
+    if (this->hub_ != nullptr) {
+      for (const uint32_t number : {DEVICE - ACCESS_POINT, DEVICE_2 - ACCESS_POINT})
+        App.scheduler.cancel_timeout(this->hub_.get(), number);
+    }
   }
   void start_() { this->hub_->call(); }
   void run_(uint32_t ms, bool with_main_loop = true) {
@@ -588,6 +636,13 @@ class AccessPointTest : public ::testing::Test {
         this->loop_entities();
       }
     }
+  }
+  // The hub restarts while it cannot hear any device, so none is verified yet afterwards
+  void restart_unverified_() {
+    this->radio_.loss = 1;
+    this->restart_();
+    this->run_(10000);
+    this->radio_.loss = 0;
   }
   // Fails instead of waiting forever
   void run_until_(const std::function<bool()> &condition) {

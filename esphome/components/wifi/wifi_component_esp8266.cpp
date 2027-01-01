@@ -75,8 +75,11 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
   bool current_ap = current_mode & 0b10;
   bool target_sta = sta.value_or(current_sta);
   bool target_ap = ap.value_or(current_ap);
-  if (current_sta == target_sta && current_ap == target_ap)
+  if (current_sta == target_sta && current_ap == target_ap) {
+    if (ap.has_value())
+      this->ap_started_ = *ap;
     return true;
+  }
 
   if (target_sta && !current_sta) {
     ESP_LOGV(TAG, "Enabling STA");
@@ -93,6 +96,8 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     ESP_LOGV(TAG, "Disabling AP");
 #ifdef USE_WIFI_AP
     stop_ap_igmp();
+    // While the soft-AP is up; with it off the SDK refuses this, and ESP-NOW's soft-AP could not clear the address
+    wifi_softap_dhcps_stop();
 #endif
   }
 
@@ -110,7 +115,9 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     return false;
   }
 
-  this->ap_started_ = target_ap;
+  // Only what the caller asked: ESP-NOW's hidden soft-AP can hold the AP bit without being Wi-Fi's AP
+  if (ap.has_value())
+    this->ap_started_ = *ap;
 
   return ret;
 }
@@ -757,6 +764,14 @@ void WiFiComponent::s_wifi_scan_done_callback(void *arg, STATUS status) {
   global_wifi_component->wifi_scan_done_callback_(arg, status);
 }
 
+// A 32 character SSID fills bss_info::ssid and has no terminator there
+static StringRef copy_ssid(const bss_info &bss, std::span<char, SSID_BUFFER_SIZE> buffer) {
+  const size_t len = std::min<size_t>(bss.ssid_len, sizeof(bss.ssid));
+  memcpy(buffer.data(), bss.ssid, len);
+  buffer[len] = '\0';
+  return {buffer.data(), len};
+}
+
 void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
   // Compiles to nothing here; kept so every scan_result_ mutation holds the lock
   ScanResultsLock lock(this);
@@ -777,10 +792,11 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
   // First pass: count matching networks (linked list is non-destructive)
   size_t total = 0;
   size_t count = 0;
+  char ssid_buf[SSID_BUFFER_SIZE];
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
     total++;
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
-    if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
+    const StringRef ssid = copy_ssid(*it, ssid_buf);
+    if (needs_full || this->matches_configured_network_(ssid.c_str(), it->bssid)) {
       count++;
     }
   }
@@ -793,13 +809,13 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
 
   // Second pass: store matching networks
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
-    if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
+    const StringRef ssid = copy_ssid(*it, ssid_buf);
+    if (needs_full || this->matches_configured_network_(ssid.c_str(), it->bssid)) {
       this->scan_result_.emplace_back(
-          bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid_cstr,
-          it->ssid_len, it->channel, it->rssi, it->authmode != AUTH_OPEN, it->is_hidden != 0);
+          bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid.c_str(),
+          ssid.size(), it->channel, it->rssi, it->authmode != AUTH_OPEN, it->is_hidden != 0);
     } else {
-      this->log_discarded_scan_result_(ssid_cstr, it->bssid, it->rssi, it->channel);
+      this->log_discarded_scan_result_(ssid.c_str(), it->bssid, it->rssi, it->channel);
     }
   }
   ESP_LOGV(TAG, "Scan complete: %zu found, %zu stored%s", total, this->scan_result_.size(),

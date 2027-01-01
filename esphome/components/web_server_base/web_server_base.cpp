@@ -67,12 +67,12 @@ bool GuardMiddlewareHandler::check_auth_(AsyncWebServerRequest *request) {
                                             reinterpret_cast<const uint8_t *>(credentials.basic_auth_hash), hash_len);
 #endif
   if (!success) {
-#if USE_ESP32
-    request->requestAuthentication();
-#else
     // Every upload or body chunk is checked; the first rejection already answered.
     if (request->isSent())
       return false;
+#if USE_ESP32
+    request->requestAuthentication();
+#else
     // ESPAsyncWebServer holds a response until the whole body has arrived, so a rejected upload
     // would be read to the end first. A paused request sends its response at once.
     request->pause();

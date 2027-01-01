@@ -70,8 +70,19 @@ def test_claims_distinct_uarts(
 ) -> None:
     _set(set_core_config)
     claim_exclusive(_entry("uart_0"), "owner")
-    claim_exclusive(_entry("uart_1"), "owner")
-    claim_exclusive(_entry("uart_0"), "other_owner")
+    claim_exclusive(_entry("uart_1"), "other_owner")
+
+
+def test_rejects_a_uart_another_owner_claimed(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    # A bridge claims the UART it names by peer_id, which the default scan does not look for.
+    _set(set_core_config)
+    claim_exclusive(_entry("uart_0", "peer_id"), "bridge", "peer_id")
+    with pytest.raises(
+        cv.Invalid, match="also used by 'bridge'. owner requires exclusive use"
+    ):
+        claim_exclusive(_entry("uart_0"), "owner")
 
 
 def test_rejects_one_uart_under_two_keys(
@@ -130,6 +141,7 @@ def test_testing_mode_allows_a_shared_bus(
     # Grouped CI builds put several components on one bus package.
     CORE.testing_mode = True
     _set(set_core_config, modbus=[_entry("uart_0")])
+    claim_exclusive(_entry("uart_0"), "bridge")
     claim_exclusive(_entry("uart_0"), "owner")
     with pytest.raises(cv.Invalid, match="already used by another 'owner'"):
         claim_exclusive(_entry("uart_0"), "owner")

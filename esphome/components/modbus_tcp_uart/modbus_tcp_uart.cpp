@@ -265,9 +265,10 @@ void ModbusTcpUart::read_parent_() {
               }
             };
             // The request waits in tcp_uart until its answer fits, for a client that reads its replies. One that
-            // reads none would keep the turn, so the request is dropped after a while.
+            // reads none would keep the turn, so the request is dropped after as long as tcp_uart waits for a
+            // stalled send.
             if (this->parent_->available_for_write() < EXCEPTION_FRAME_SIZE) {
-              if (now - this->request_ms_ < EXCEPTION_ROOM_WAIT_MS) {
+              if (now - this->request_ms_ < tcp_uart::TX_STALL_TIMEOUT_MS) {
                 used = 0;
               } else {
                 log_unanswered();
