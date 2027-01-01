@@ -111,7 +111,7 @@ void BLEAdvertising::start() {
   if (this->current_adv_index_ == -1) {
     this->services_advertisement_();
   } else {
-    this->raw_advertisements_callbacks_[this->current_adv_index_](true);
+    this->raw_advertisements_callbacks_[this->current_adv_index_].call(true);
   }
 }
 
@@ -123,7 +123,7 @@ void BLEAdvertising::stop() {
     return;
   }
   if (this->current_adv_index_ != -1) {
-    this->raw_advertisements_callbacks_[this->current_adv_index_](false);
+    this->raw_advertisements_callbacks_[this->current_adv_index_].call(false);
   }
 }
 
@@ -149,10 +149,6 @@ void BLEAdvertising::loop() {
     this->start();
     this->last_advertisement_time_ = now;
   }
-}
-
-void BLEAdvertising::register_raw_advertisement_callback(std::function<void(bool)> &&callback) {
-  this->raw_advertisements_callbacks_.push_back(std::move(callback));
 }
 
 }  // namespace esphome::esp32_ble
