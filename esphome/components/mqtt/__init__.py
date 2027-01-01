@@ -919,7 +919,7 @@ async def to_code(config):
         CORE.add_platformio_option("lib_ignore", ["AsyncTCP-esphome"])
     elif CORE.is_esp8266:
         # https://github.com/esphome-libs/async-mqtt-client, with BearSSL support
-        cg.add_library("esphome/AsyncMqttClient-esphome", "2.3.0")
+        cg.add_library("esphome/AsyncMqttClient-esphome", "2.3.1")
 
     if CORE.is_esp32:
         # Re-enable ESP-IDF's mqtt component (excluded by default to save compile time)

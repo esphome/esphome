@@ -68,6 +68,9 @@ void UVCCamera::setup() {
     return;
   }
   this->setup_idle_requests_();
+#ifdef USE_USB_UVC_CONTROLS
+  this->setup_controls_();
+#endif
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   this->set_interval(STATS_INTERVAL_MS, [this]() { this->log_stats_(); });
 #endif
@@ -180,6 +183,10 @@ void UVCCamera::worker_task(void *param) {
       self->state_.store(StreamState::STREAM_STATE_STREAMING);
       self->enable_loop_soon_any_context();
     }
+#ifdef USE_USB_UVC_CONTROLS
+    if (self->state_.load() == StreamState::STREAM_STATE_STREAMING)
+      self->write_controls_();
+#endif
     // The other cameras stay marked while one streams, and are tried when it is gone
     uint8_t address;
     uint8_t index;
@@ -307,6 +314,9 @@ bool UVCCamera::open_stream_(uint8_t address, uint8_t index) {
           ~(((1UL << MAX_CAMERAS_PER_DEVICE) - 1) << ((address % ADDRESSES_PER_WORD) * MAX_CAMERAS_PER_DEVICE)));
       // A failure of an earlier attempt that the main loop has not logged yet
       this->open_error_.store(ESP_OK);
+#ifdef USE_USB_UVC_CONTROLS
+      this->connect_controls_(address, index);
+#endif
       this->state_.store(StreamState::STREAM_STATE_STREAMING);
       ESP_LOGI(TAG, "Streaming MJPEG %ux%u at %u fps from camera %u at address %u", config.vs_format.h_res,
                config.vs_format.v_res, this->framerate_, index, address);
@@ -364,6 +374,10 @@ void UVCCamera::loop() {
   }
   if (this->frame_wanted_.load() == 0)
     this->status_clear_warning();
+
+#ifdef USE_USB_UVC_CONTROLS
+  this->publish_controls_();
+#endif
 
   // Hand the frame back once every reader has released it
   if (this->current_image_ && this->current_image_.use_count() == 2) {

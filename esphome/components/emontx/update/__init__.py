@@ -5,6 +5,7 @@ from esphome import automation
 import esphome.codegen as cg
 from esphome.components import uart, update
 from esphome.components.const import CONF_SHA256
+from esphome.components.esp32 import require_uart_isr_iram
 from esphome.components.http_request import (
     CONF_HTTP_REQUEST_ID,
     HttpRequestComponent,
@@ -158,3 +159,5 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_bootloader_timeout(config[CONF_BOOTLOADER_TIMEOUT]))
     cg.add_define("USE_EMONTX_VERSION")
     cg.add_define("USE_EMONTX_VERSION_CALLBACK")
+    # The download is staged in the flash while the hub still reads the emonTx
+    require_uart_isr_iram()

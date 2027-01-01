@@ -25,6 +25,19 @@ namespace esphome::light {
 class LightOutput;
 class LightState;
 
+/// Why the light publishes, for a remote values listener that mirrors the light somewhere else.
+enum class LightPublishReason : uint8_t {
+  /// A call (even one that changes nothing) or a state mirrored from elsewhere. A brightness move that ends at 0%
+  /// turns the light off with a call, so it ends with this reason, not TRANSITION_END.
+  LIGHT_PUBLISH_REASON_CALL,
+  /// An intermediate state of a transition that publishes on an interval
+  LIGHT_PUBLISH_REASON_TRANSITION_STEP,
+  /// The end of a transition that published on an interval
+  LIGHT_PUBLISH_REASON_TRANSITION_END,
+  /// The end of a flash, which brings back the values from before it
+  LIGHT_PUBLISH_REASON_FLASH_END,
+};
+
 /** Listener interface for light remote value changes.
  *
  * Components can implement this interface to receive notifications
@@ -102,6 +115,11 @@ class LightState : public EntityBase, public Component {
   /// after something it noted. Every call that changes the light reaches update_state() within a loop pass.
   bool called_since_clear() const { return this->called_; }
   void clear_called() { this->called_ = false; }
+#ifdef USE_LIGHT_PUBLISH_REASON
+  /// Why the light publishes; valid in a remote values listener. A call made from a listener publishes with
+  /// its own reason, and the outer publish's reason is back for the listeners after it.
+  LightPublishReason get_publish_reason() const { return this->publish_reason_; }
+#endif
   LightCall make_call();
 #ifdef USE_LIGHT_CALLER_ID
   /// Return the caller ID associated with the current call or active transition.
@@ -435,6 +453,12 @@ class LightState : public EntityBase, public Component {
   };
 #endif
 
+#ifdef USE_LIGHT_PUBLISH_REASON
+  void publish_state_(LightPublishReason reason);
+#else
+  void publish_state_(LightPublishReason /*reason*/) { this->publish_state(); }
+#endif
+
   /// Internal method to start an effect with the given index
   void start_effect_(uint32_t effect_index);
   /// Internal method to get the currently active effect
@@ -582,6 +606,13 @@ class LightState : public EntityBase, public Component {
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   /// True while the active transformer publishes current_values on an interval from loop().
   bool transition_publish_enabled_ : 1 {false};
+#ifdef USE_LIGHT_PUBLISH_REASON
+  /// Set by a flash whose end the light publishes itself, see transition_publish_enabled_
+  bool flash_end_pending_ : 1 {false};
+#endif
+#endif
+#ifdef USE_LIGHT_PUBLISH_REASON
+  LightPublishReason publish_reason_ : 2 {LightPublishReason::LIGHT_PUBLISH_REASON_CALL};
 #endif
 #ifdef USE_LIGHT_RESUME_EFFECT
   /// Whether a plain turn-on restores the effect that was active when the light was turned off.

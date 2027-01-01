@@ -484,7 +484,7 @@ TEST(LightStateTransitions, FreesASubclassedTransitionAfterItEnds) {
   EXPECT_EQ(output.transition_creations, 2u);
 }
 
-// With every option on, the move kind is the ninth flag bit: two flag bytes and the caller IDs follow next_write_.
+// With every option on there are 12 flag bits: two flag bytes and the caller IDs follow next_write_.
 TEST(LightStateLayout, FlagsAndCallerIdsArePackedAtTheEnd) {
   BrightnessOutput output;
   ProbeLightState state(&output);

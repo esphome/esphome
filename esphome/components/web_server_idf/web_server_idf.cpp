@@ -53,6 +53,9 @@ using web_server_base::write_stream_head;
 #ifndef HTTPD_403
 #define HTTPD_403 "403 Forbidden"
 #endif
+#ifndef HTTPD_405
+#define HTTPD_405 "405 Method Not Allowed"
+#endif
 #ifndef HTTPD_409
 #define HTTPD_409 "409 Conflict"
 #endif
@@ -77,6 +80,7 @@ static constexpr size_t RECV_CHUNK_SIZE = 1460;
 static constexpr size_t YIELD_INTERVAL_BYTES = 16 * 1024;  // Yield every 16KB to prevent watchdog
 
 // Answers a failed httpd_req_recv(): 408 on a timeout, 400 on a closed connection or socket error.
+// Only for a request not yet answered; a second response would resend stale headers.
 static esp_err_t send_recv_error(httpd_req_t *r, int recv_len) {
   const bool timeout = recv_len == HTTPD_SOCK_ERR_TIMEOUT;
   httpd_resp_send_err(r, timeout ? HTTPD_408_REQ_TIMEOUT : HTTPD_400_BAD_REQUEST, nullptr);
@@ -387,38 +391,28 @@ void AsyncWebServer::begin() {
 #ifdef USE_WEBSERVER_SSL
     this->running_port_ = this->port_;
 #endif
-    const httpd_uri_t handler_get = {
-        .uri = "",
-        .method = HTTP_GET,
-        .handler = AsyncWebServer::request_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_get);
-
-    const httpd_uri_t handler_post = {
-        .uri = "",
-        .method = HTTP_POST,
-        .handler = AsyncWebServer::request_post_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_post);
-
-    const httpd_uri_t handler_options = {
-        .uri = "",
-        .method = HTTP_OPTIONS,
-        .handler = AsyncWebServer::request_handler,
-        .user_ctx = this,
-    };
-    httpd_register_uri_handler(this->server_, &handler_options);
+    for (const auto method : {HTTP_GET, HTTP_POST, HTTP_PUT, HTTP_DELETE, HTTP_OPTIONS}) {
+      const bool has_body = method != HTTP_GET && method != HTTP_OPTIONS;
+      const httpd_uri_t uri_handler = {
+          .uri = "",
+          .method = method,
+          .handler = has_body ? AsyncWebServer::request_body_handler : AsyncWebServer::request_handler,
+          .user_ctx = this,
+      };
+      httpd_register_uri_handler(this->server_, &uri_handler);
+    }
   }
 }
 
-esp_err_t AsyncWebServer::request_post_handler(httpd_req_t *r) {
-  ESP_LOGVV(TAG, "Enter AsyncWebServer::request_post_handler. uri=%s", r->uri);
+esp_err_t AsyncWebServer::request_body_handler(httpd_req_t *r) {
+  ESP_LOGVV(TAG, "Enter AsyncWebServer::request_body_handler. uri=%s", r->uri);
   auto content_type = request_get_header(r, "Content-Type");
 
   if (!request_has_header(r, "Content-Length")) {
-    ESP_LOGW(TAG, "Content length is required for post: %s", r->uri);
+    // A DELETE normally has no body, so only a chunked one is refused
+    if (r->method == HTTP_DELETE && !request_has_header(r, "Transfer-Encoding"))
+      return AsyncWebServer::request_handler(r);
+    ESP_LOGW(TAG, "Content length is required: %s", r->uri);
     httpd_resp_send_err(r, HTTPD_411_LENGTH_REQUIRED, nullptr);
     // Close the session; an unread chunked body would otherwise be parsed as the next request
     return ESP_FAIL;
@@ -502,7 +496,7 @@ esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_t
   }
 
   if (handler == nullptr) {
-    ESP_LOGW(TAG, "Unsupported content type for POST: %s", content_type);
+    ESP_LOGW(TAG, "Unsupported content type: %s", content_type);
     // fallback to get handler to support backward compatibility
     return this->request_handler_(&req);
   }
@@ -516,7 +510,7 @@ esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_t
       int recv_len = httpd_req_recv(r, buffer.get(), std::min(total - index, RECV_CHUNK_SIZE));
 
       if (recv_len <= 0)
-        return send_recv_error(r, recv_len);
+        return req.isSent() ? ESP_FAIL : send_recv_error(r, recv_len);
 
       handler->handleBody(&req, reinterpret_cast<uint8_t *>(buffer.get()), recv_len, index, total);
       index += recv_len;
@@ -554,12 +548,12 @@ size_t AsyncWebServerRequest::get_header_to(const char *name, std::span<char> bu
   return request_get_header_to(*this, name, buf);
 }
 
+StringRef AsyncWebServerRequest::encoded_url() const {
+  return StringRef(this->req_->uri, strcspn(this->req_->uri, "?"));
+}
+
 StringRef AsyncWebServerRequest::url_to(std::span<char, URL_BUF_SIZE> buffer) const {
-  const char *uri = this->req_->uri;
-  const char *query_start = strchr(uri, '?');
-  size_t uri_len = query_start ? static_cast<size_t>(query_start - uri) : strlen(uri);
-  size_t copy_len = std::min(uri_len, URL_BUF_SIZE - 1);
-  memcpy(buffer.data(), uri, copy_len);
+  size_t copy_len = this->encoded_url().copy(buffer.data(), URL_BUF_SIZE - 1);
   buffer[copy_len] = '\0';
   // Decode URL-encoded characters in-place (e.g., %20 -> space)
   size_t decoded_len = url_decode(buffer.data());
@@ -567,6 +561,7 @@ StringRef AsyncWebServerRequest::url_to(std::span<char, URL_BUF_SIZE> buffer) co
 }
 
 void AsyncWebServerRequest::redirect(const char *url) {
+  this->sent_ = true;
   httpd_resp_set_status(*this, "302 Found");
   httpd_resp_set_hdr(*this, "Location", url);
   httpd_resp_set_hdr(*this, "Connection", "close");
@@ -574,6 +569,9 @@ void AsyncWebServerRequest::redirect(const char *url) {
 }
 
 void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type) {
+  // Only the inlined send(code, ...) passes no response; set here so each call site stays small
+  if (rsp == nullptr)
+    this->sent_ = true;
   // Set status code - use constants for common codes, default to 500 for unknown codes
   const char *status;
   switch (code) {
@@ -594,6 +592,9 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
       break;
     case 404:
       status = HTTPD_404;
+      break;
+    case 405:
+      status = HTTPD_405;
       break;
     case 409:
       status = HTTPD_409;
@@ -625,6 +626,7 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
 }
 
 void AsyncWebServerRequest::send(AsyncWebServerResponse *response) {
+  this->sent_ = true;
   DefaultHeaders::Instance().apply_(*this, response->replaced_defaults_);
   httpd_resp_send(*this, response->get_content_data(), response->get_content_size());
 }
@@ -832,7 +834,8 @@ bool AsyncWebServerRequest::authenticate(const char *username, const char *passw
 #endif  // USE_WEBSERVER_AUTH_DIGEST
 }
 
-void AsyncWebServerRequest::requestAuthentication() const {
+void AsyncWebServerRequest::requestAuthentication() {
+  this->sent_ = true;
   httpd_resp_set_hdr(*this, "Connection", "keep-alive");
 #ifdef USE_WEBSERVER_AUTH_DIGEST
   // Issue a fresh random nonce and opaque. The nonce is not stored, so this is stateless and
@@ -881,7 +884,7 @@ AsyncWebParameter *AsyncWebServerRequest::getParam(const char *name) {
 
 /// Search post_query then URL query with a callback.
 /// Returns first truthy result, or value-initialized default.
-/// URL query is accessed directly from req->uri (same pattern as url_to()).
+/// URL query is accessed directly from req->uri.
 template<typename Func>
 static auto search_query_sources(httpd_req_t *req, const std::string &post_query, const char *name, Func func)
     -> decltype(func(nullptr, size_t{0}, name)) {
@@ -893,7 +896,6 @@ static auto search_query_sources(httpd_req_t *req, const std::string &post_query
   }
   // Use httpd API for query length, then access string directly from URI.
   // http_parser identifies components by offset/length without modifying the URI string.
-  // This is the same pattern used by url_to().
   auto len = httpd_req_get_url_query_len(req);
   if (len == 0) {
     return {};
@@ -959,6 +961,7 @@ void AsyncResponseStream::printf(const char *fmt, ...) {
 
 void AsyncStreamResponse::begin(AsyncWebServerRequest *request, const char *status, const char *content_type,
                                 std::span<const HttpHeader> headers, const char *body) {
+  request->sent_ = true;
   httpd_req_t *req = *request;
 #ifdef USE_WEBSERVER_SSL
   // Streams send straight to the socket, which would bypass TLS; only an HTTPS server has a global transport context.
@@ -1232,11 +1235,12 @@ esp_err_t AsyncWebServer::handle_multipart_upload_(httpd_req_t *r, const char *c
     int recv_len = httpd_req_recv(r, buffer.get(), std::min(remaining, RECV_CHUNK_SIZE));
 
     if (recv_len <= 0)
-      return send_recv_error(r, recv_len);
+      return req.isSent() ? ESP_FAIL : send_recv_error(r, recv_len);
 
     if (reader->parse(buffer.get(), recv_len) != static_cast<size_t>(recv_len)) {
       ESP_LOGW(TAG, "Multipart parser error");
-      httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, nullptr);
+      if (!req.isSent())
+        httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, nullptr);
       return ESP_FAIL;
     }
 
