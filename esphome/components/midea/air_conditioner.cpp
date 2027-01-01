@@ -11,7 +11,7 @@
 
 namespace esphome::midea::ac {
 
-static const char *const TAG = "midea";
+ESPHOME_LOG_TAG(TAG, "midea");
 
 static void set_sensor(Sensor *sensor, float value) {
   if (sensor != nullptr && (!sensor->has_state() || sensor->get_raw_state() != value))
@@ -427,7 +427,8 @@ void Appliance::stop_group_(uint8_t idx) {
 
 void Appliance::dump_config() const {
   ESP_LOGCONFIG(TAG, "  [x] Energy format: %s",
-                this->energy_format_ == MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BINARY ? "BINARY" : "BCD");
+                LOG_STR_ARG(this->energy_format_ == MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BINARY ? LOG_STR("BINARY")
+                                                                                                  : LOG_STR("BCD")));
   for (uint8_t idx = 0; idx < static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT); ++idx) {
     if (this->stopped_queries_ & (1U << idx))
       ESP_LOGCONFIG(TAG, "  [x] Group %u query: stopped", group_id(idx));
