@@ -106,7 +106,7 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   size_t bytes_written = 0;
   if (this->is_running() || task_active) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->audio_ring_buffer_.lock();
-    if (temp_ring_buffer != nullptr) {
+    if (temp_ring_buffer != nullptr && this->write_gate_.begin_write()) {
       // In SPDIF mode, a tiny wait helps avoid transient 0-byte writes during short backpressure windows.
       TickType_t effective_ticks_to_wait = ticks_to_wait;
       if (effective_ticks_to_wait == 0) {
@@ -118,6 +118,7 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
         bytes_written =
             temp_ring_buffer->write_without_replacement((void *) data, length, pdMS_TO_TICKS(SPDIF_PLAY_RETRY_WAIT_MS));
       }
+      this->write_gate_.end_write();
     } else {
       // No ring buffer while the task starts or after it ended; wait so callers do not spin
       vTaskDelay(ticks_to_wait);
@@ -165,6 +166,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     audio_source = audio::RingBufferAudioSource::create(temp_ring_buffer, bytes_to_fill_single_dma_buffer,
                                                         static_cast<uint8_t>(bytes_per_frame));
     if (audio_source != nullptr) {
+      this->write_gate_.open();
       this->audio_ring_buffer_ = temp_ring_buffer;
       successful_setup = true;
     }
@@ -424,7 +426,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
         if (this->timeout_.has_value()) {
           const uint32_t silence_duration = millis() - this->spdif_silence_start_;
-          if (silence_duration >= this->timeout_.value()) {
+          if (silence_duration >= this->timeout_.value() && this->close_if_drained_(*audio_source)) {
             ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
             break;
           }
@@ -439,6 +441,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     }
   }
 
+  this->write_gate_.close();
   xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 

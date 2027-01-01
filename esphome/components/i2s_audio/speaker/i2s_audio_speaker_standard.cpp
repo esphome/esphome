@@ -143,6 +143,7 @@ void I2SAudioSpeaker::run_speaker_task() {
 
     if (audio_source != nullptr) {
       // audio_source is nullptr if the ring buffer fails to allocate
+      this->write_gate_.open();
       this->audio_ring_buffer_ = temp_ring_buffer;
       successful_setup = true;
     }
@@ -204,7 +205,8 @@ void I2SAudioSpeaker::run_speaker_task() {
     // Main speaker task loop. Continues while:
     // - Paused, OR
     // - No timeout configured, OR
-    // - Timeout hasn't elapsed since last data
+    // - Timeout hasn't elapsed since last data, OR
+    // - play() is adding audio or some is still buffered
     //
     // Always-fill model: every iteration writes exactly one DMA buffer's worth, mixing real audio
     // and silence padding as needed. The blocking ``i2s_channel_write`` paces the loop at the DMA
@@ -214,7 +216,7 @@ void I2SAudioSpeaker::run_speaker_task() {
     // the same blocking ``i2s_channel_write`` provides natural pacing (one buffer per ~DMA_BUFFER_DURATION_MS),
     // so the lockstep invariant is preserved without burning CPU.
     while (this->pause_state_ || !this->timeout_.has_value() ||
-           (millis() - last_data_received_time) <= this->timeout_.value()) {
+           (millis() - last_data_received_time) <= this->timeout_.value() || !this->close_if_drained_(*audio_source)) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
@@ -409,6 +411,7 @@ void I2SAudioSpeaker::run_speaker_task() {
     }
   }
 
+  this->write_gate_.close();
   xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 
