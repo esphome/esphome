@@ -70,12 +70,11 @@ OTABlockTracker::Step OTABlockTracker::on_block(uint32_t offset, uint32_t len, u
   if (this->written_ >= this->file_size_) {
     // Complete: the answer to the request just sent ends the download, whatever it holds.
     target = this->file_size_ - 1;
-  } else if (file_offset + longest >= this->file_size_) {
+  } else if (file_offset + longest >= this->file_size_ ||
+             (step.gap && (pending == NO_REQUEST || (request != NO_REQUEST && pending < request)))) {
     // Near the end: the next full answer, a repeat included, makes the stack
     // ask for the end of the data. None can end the download.
-    target = one_block_back;
-  } else if (step.gap && (pending == NO_REQUEST || (request != NO_REQUEST && pending < request))) {
-    // No request for the missing block, or one that was overtaken and so got lost: ask again.
+    // Or no request for the missing block, or one that was overtaken and so got lost: ask again.
     target = one_block_back;
   } else {
     return step;
