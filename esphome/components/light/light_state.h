@@ -38,10 +38,15 @@ enum class ConstantBrightness : uint8_t {
 #ifdef USE_LIGHT_COLOR_TEMPERATURE_PRIORITY
   /// Constant light up to half brightness with equal channels (less with unequal ones), then both channels up to
   /// full where the color temperature allows.
-  /// Codegen compiles it in only when a light uses it.
   CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY,
 #endif
 };
+
+/// The mode for a bool constant_brightness, as lambdas from before color_temperature_priority pass it.
+constexpr ConstantBrightness constant_brightness_from_bool(bool constant_brightness) {
+  return constant_brightness ? ConstantBrightness::CONSTANT_BRIGHTNESS_ENABLED
+                             : ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED;
+}
 
 /// Why the light publishes, for a remote values listener that mirrors the light somewhere else.
 enum class LightPublishReason : uint8_t {
@@ -182,8 +187,7 @@ class LightState : public EntityBase, public Component {
   bool is_moving(LightMoveKind kind) const { return this->move_ == kind; }
 #endif
 
-  // ========== INTERNAL METHODS ===};
-
+  // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
   /// Load state from preferences
   void setup() override;
@@ -421,38 +425,31 @@ class LightState : public EntityBase, public Component {
   void current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
                                bool constant_brightness = false) {
     this->current_values_as_rgbww(red, green, blue, cold_white, warm_white,
-                                  constant_brightness ? ConstantBrightness::CONSTANT_BRIGHTNESS_ENABLED
-                                                      : ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED);
+                                  constant_brightness_from_bool(constant_brightness));
   }
+#ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
+  /// See current_values_as_cwww() for the relative brightnesses.
+  void current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
+                               ConstantBrightness constant_brightness, float cold_white_relative_brightness = 1.0f,
+                               float warm_white_relative_brightness = 1.0f);
+#else
   void current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
                                ConstantBrightness constant_brightness);
+#endif
 
   void current_values_as_rgbct(float *red, float *green, float *blue, float *color_temperature,
                                float *white_brightness);
 
   void current_values_as_cwww(float *cold_white, float *warm_white, bool constant_brightness = false) {
-    this->current_values_as_cwww(cold_white, warm_white,
-                                 constant_brightness ? ConstantBrightness::CONSTANT_BRIGHTNESS_ENABLED
-                                                     : ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED);
+    this->current_values_as_cwww(cold_white, warm_white, constant_brightness_from_bool(constant_brightness));
   }
-  void current_values_as_cwww(float *cold_white, float *warm_white, ConstantBrightness constant_brightness);
-
 #ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
-  /** current_values_as_cwww() for white channels of unequal light output.
-   *
-   * The relative brightnesses give each channel's light at full output, normalised so the stronger is 1.0 (codegen
-   * does this from cold_to_warm_ratio); both must be > 0. The mode then balances the light instead of the output
-   * levels: enabled holds it at what the weaker channel gives alone, color temperature priority drives both
-   * channels fully where their light balances, disabled splits the light by color temperature and drives the
-   * stronger-needed channel at the brightness, so both are full exactly where their light balances. 1.0 for both is
-   * the overload above.
-   */
+  /// The relative brightnesses are each white channel's light at full output, the stronger exactly 1.0 (codegen
+  /// normalises cold_to_warm_ratio so); the mode then balances the light instead of the output levels.
   void current_values_as_cwww(float *cold_white, float *warm_white, ConstantBrightness constant_brightness,
-                              float cold_white_relative_brightness, float warm_white_relative_brightness);
-  /// current_values_as_rgbww() for white channels of unequal light output, see current_values_as_cwww().
-  void current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
-                               ConstantBrightness constant_brightness, float cold_white_relative_brightness,
-                               float warm_white_relative_brightness);
+                              float cold_white_relative_brightness = 1.0f, float warm_white_relative_brightness = 1.0f);
+#else
+  void current_values_as_cwww(float *cold_white, float *warm_white, ConstantBrightness constant_brightness);
 #endif
 
   void current_values_as_ct(float *color_temperature, float *white_brightness);

@@ -376,11 +376,6 @@ void LightState::current_values_as_rgbw(float *red, float *green, float *blue, f
   *blue = this->gamma_correct_lut(*blue);
   *white = this->gamma_correct_lut(*white);
 }
-void LightState::current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
-                                         ConstantBrightness constant_brightness) {
-  this->current_values_as_rgb(red, green, blue);
-  this->current_values_as_cwww(cold_white, warm_white, constant_brightness);
-}
 #ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
 void LightState::current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
                                          ConstantBrightness constant_brightness, float cold_white_relative_brightness,
@@ -388,6 +383,12 @@ void LightState::current_values_as_rgbww(float *red, float *green, float *blue, 
   this->current_values_as_rgb(red, green, blue);
   this->current_values_as_cwww(cold_white, warm_white, constant_brightness, cold_white_relative_brightness,
                                warm_white_relative_brightness);
+}
+#else
+void LightState::current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
+                                         ConstantBrightness constant_brightness) {
+  this->current_values_as_rgb(red, green, blue);
+  this->current_values_as_cwww(cold_white, warm_white, constant_brightness);
 }
 #endif
 void LightState::current_values_as_rgbct(float *red, float *green, float *blue, float *color_temperature,
@@ -401,35 +402,17 @@ void LightState::current_values_as_rgbct(float *red, float *green, float *blue, 
   *white_brightness = this->gamma_correct_lut(*white_brightness);
 }
 #ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
-void LightState::current_values_as_cwww(float *cold_white, float *warm_white, ConstantBrightness constant_brightness) {
-  this->current_values_as_cwww(cold_white, warm_white, constant_brightness, 1.0f, 1.0f);
-}
 void LightState::current_values_as_cwww(float *cold_white, float *warm_white, ConstantBrightness constant_brightness,
                                         float cold_white_relative_brightness, float warm_white_relative_brightness) {
 #else
 void LightState::current_values_as_cwww(float *cold_white, float *warm_white, ConstantBrightness constant_brightness) {
+  // Equal channels: the math below folds away
+  constexpr float cold_white_relative_brightness = 1.0f;
+  constexpr float warm_white_relative_brightness = 1.0f;
 #endif
-  if (constant_brightness == ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED) {
-#ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
-    // Split the light, not the output: each channel's level is its light share over its relative brightness, then
-    // scaled so the stronger-needed channel keeps the level above. The ratio does not commute with gamma, so the
-    // shares are the gamma-corrected linear fractions, as below. Both relative brightnesses 1.0 leave it unchanged.
-    if ((cold_white_relative_brightness != 1.0f || warm_white_relative_brightness != 1.0f) &&
-        (this->current_values.get_color_mode() & ColorCapability::COLD_WARM_WHITE)) {
-      const float cw_share = this->gamma_correct_lut(this->current_values.get_cold_white());
-      const float ww_share = this->gamma_correct_lut(this->current_values.get_warm_white());
-      const float drive =
-          std::max(cw_share / cold_white_relative_brightness, ww_share / warm_white_relative_brightness);
-      const float scale = drive > 0 ? std::max(cw_share, ww_share) / drive : 1.0f;
-      // The brightness is gamma-corrected on its own: the quantised table at its low end is not lut(a) * lut(b), so
-      // lut(brightness * share) would boost one channel far more than the other there.
-      const float level =
-          this->gamma_correct_lut(this->current_values.get_state() * this->current_values.get_brightness());
-      *cold_white = level * cw_share * scale / cold_white_relative_brightness;
-      *warm_white = level * ww_share * scale / warm_white_relative_brightness;
-      return;
-    }
-#endif
+  // The stronger relative brightness is 1.0, so equal means both are 1.0
+  if (constant_brightness == ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED &&
+      cold_white_relative_brightness == warm_white_relative_brightness) {
     // Without constant_brightness, gamma commutes with simple multiplication:
     //   gamma(white_level * cw) = gamma(white_level) * gamma(cw)
     // (since gamma(a*b) = (a*b)^g = a^g * b^g = gamma(a) * gamma(b))
@@ -455,8 +438,8 @@ void LightState::current_values_as_cwww(float *cold_white, float *warm_white, Co
   // Applying gamma AFTER the formula would be incorrect because gamma is
   // nonlinear: gamma(a/b) != gamma(a)/gamma(b), so the carefully balanced
   // ratio would be distorted, causing a severe brightness dip at mid-range
-  // color temperatures. color_temperature_priority balances the same linear
-  // fractions and only scales the result, so the same holds there.
+  // color temperatures. color_temperature_priority and the relative brightnesses
+  // balance the same linear fractions, so the same holds there.
   const auto &v = this->current_values;
   if (!(v.get_color_mode() & ColorCapability::COLD_WARM_WHITE)) {
     *cold_white = *warm_white = 0;
@@ -465,36 +448,53 @@ void LightState::current_values_as_cwww(float *cold_white, float *warm_white, Co
 
   const float cw_level = this->gamma_correct_lut(v.get_cold_white());
   const float ww_level = this->gamma_correct_lut(v.get_warm_white());
+  // The brightness is gamma-corrected on its own: the quantised table at its low end is not lut(a) * lut(b)
   const float white_level = this->gamma_correct_lut(v.get_state() * v.get_brightness());
+
+  if (constant_brightness == ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED) {
+    // Split the light, not the output: each channel drives its light share over its relative brightness, scaled so
+    // the stronger-needed channel is at the brightness
+    const float cold_drive = cw_level / cold_white_relative_brightness;
+    const float warm_drive = ww_level / warm_white_relative_brightness;
+    const float drive = std::max(cold_drive, warm_drive);
+    const float scale = drive > 0 ? white_level * std::max(cw_level, ww_level) / drive : white_level;
+    *cold_white = scale * cold_drive;
+    *warm_white = scale * warm_drive;
+    return;
+  }
+
   const float sum = cw_level > 0 || ww_level > 0 ? cw_level + ww_level : 1;  // Don't divide by zero.
   float level = white_level * std::max(cw_level, ww_level);
 #ifdef USE_LIGHT_COLOR_TEMPERATURE_PRIORITY
-  if (constant_brightness == ConstantBrightness::CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY)
+  // Picked per write, as a lambda may switch the mode at runtime
+  const bool priority = constant_brightness == ConstantBrightness::CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY;
+  if (priority)
     level *= 2.0f;  // full brightness drives both channels fully where they balance
 #endif
   *cold_white = level * cw_level / sum;
   *warm_white = level * ww_level / sum;
-#ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
-  // The levels above split the light; each channel's level is its light over its relative brightness.
-  // Picked per write, as a lambda may switch the mode at runtime.
+  // The levels above split the light; each channel's level is its light over its relative brightness
 #ifdef USE_LIGHT_COLOR_TEMPERATURE_PRIORITY
-  const float light =
-      constant_brightness == ConstantBrightness::CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY
-          ? (cold_white_relative_brightness + warm_white_relative_brightness) * 0.5f  // the level is doubled above
-          : std::min(cold_white_relative_brightness, warm_white_relative_brightness);
-#else
-  const float light = std::min(cold_white_relative_brightness, warm_white_relative_brightness);
-#endif
-  *cold_white *= light / cold_white_relative_brightness;
-  *warm_white *= light / warm_white_relative_brightness;
-#endif
-#ifdef USE_LIGHT_COLOR_TEMPERATURE_PRIORITY
-  const float peak = std::max(*cold_white, *warm_white);
-  if (peak > 1.0f) {  // the color temperature wins: scale both down, keeping their ratio
-    *cold_white /= peak;
-    *warm_white /= peak;
+  if (priority) {
+    const float light = (cold_white_relative_brightness + warm_white_relative_brightness) * 0.5f;
+    *cold_white *= light / cold_white_relative_brightness;
+    *warm_white *= light / warm_white_relative_brightness;
+    // The color temperature wins: scale both down, keeping their ratio
+    if (*cold_white >= *warm_white) {
+      if (*cold_white > 1.0f) {
+        *warm_white /= *cold_white;
+        *cold_white = 1.0f;
+      }
+    } else if (*warm_white > 1.0f) {
+      *cold_white /= *warm_white;
+      *warm_white = 1.0f;
+    }
+    return;
   }
 #endif
+  // min(cold, warm) / cold is warm, and min(cold, warm) / warm is cold, as the stronger is 1.0
+  *cold_white *= warm_white_relative_brightness;
+  *warm_white *= cold_white_relative_brightness;
 }
 void LightState::current_values_as_ct(float *color_temperature, float *white_brightness) {
   auto traits = this->get_traits();

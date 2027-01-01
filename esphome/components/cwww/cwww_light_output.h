@@ -17,8 +17,7 @@ class CWWWLightOutput final : public light::LightOutput {
   }
   // Lambdas from before color_temperature_priority pass a bool
   void set_constant_brightness(bool constant_brightness) {
-    this->set_constant_brightness(constant_brightness ? light::ConstantBrightness::CONSTANT_BRIGHTNESS_ENABLED
-                                                      : light::ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED);
+    this->set_constant_brightness(light::constant_brightness_from_bool(constant_brightness));
   }
 #ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
   /// Light of each white channel at full output, the stronger 1.0; see LightState::current_values_as_cwww()
