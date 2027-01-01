@@ -113,7 +113,8 @@ void CH224QComponent::setup() {
 
 #ifdef USE_CH224Q_PREFERENCES
 void CH224QComponent::restore_request_(uint8_t current_request) {
-  this->pref_ = this->voltage_select_->make_entity_preference<uint8_t>();
+  // In flash also on the ESP8266: RTC memory is lost together with the request in the chip
+  this->pref_ = this->voltage_select_->make_entity_preference<uint8_t>(0, true);
   uint8_t request;
   if (this->pref_.load(&request) && request != current_request)
     this->request_voltage(request);
