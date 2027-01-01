@@ -58,6 +58,7 @@ class Frame {
   bool is_encrypted() const { return !this->is_acknowledgement() && (this->data_[0] & SECURITY_MASK) != 0; }
   /// The sender also acknowledges the frame it received before, instead of sending an acknowledgement of its own.
   bool acknowledges() const { return !this->is_acknowledgement() && (this->data_[1] & FLAG_ACKNOWLEDGES) != 0; }
+  void set_acknowledges() { this->data_[1] |= FLAG_ACKNOWLEDGES; }
   Content content() const { return static_cast<Content>(this->data_[0] & CONTENT_MASK); }
   uint32_t source() const { return this->address_(3); }
   uint32_t destination() const { return this->address_(this->is_acknowledgement() ? 0 : 6); }

@@ -169,7 +169,7 @@ dependencies:
       - if: "$ESPHOME_ARDUINO_COMPONENT == 1"
   # noise (api, ota)
   esphome/noise-c:
-    version: 0.1.31
+    version: 0.1.33
   esphome/wireguard:
     version: 0.4.9
   esphome/libsodium:

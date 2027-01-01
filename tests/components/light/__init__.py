@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components.light import enable_caller_id
+from esphome.components.light import enable_caller_id, enable_publish_reason
 from tests.testing_helpers import ComponentManifestOverride
 
 
@@ -28,6 +28,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         # Color modes and transitions, compiled in unless every light is on/off only
         cg.add_define("USE_LIGHT_BRIGHTNESS")
         enable_caller_id()
+        enable_publish_reason()
         # Every optional flag of LightState, so the layout test sees the fullest flag byte
         cg.add_define("USE_LIGHT_TRANSITION_PUBLISH_INTERVAL")
         cg.add_define("USE_LIGHT_RESUME_EFFECT")

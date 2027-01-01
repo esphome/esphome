@@ -1,8 +1,6 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
-#include <poll.h>
-#include <sys/socket.h>
 #include <unistd.h>
 
 #include <cstddef>
@@ -23,6 +21,7 @@
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/application.h"
 
+#include "api_test_peer.h"
 #include "common.h"
 
 namespace esphome::api::testing {
@@ -88,48 +87,19 @@ class EntityIteratorTest : public ::testing::Test {
   // entities, and the done message. An entity frame's key is its first fixed32 field.
   std::vector<uint16_t> sent_types_() {
     this->conn_->process_batch_();
-    std::vector<uint8_t> data;
-    uint8_t chunk[512];
-    pollfd pfd{this->client_fd_, POLLIN, 0};
-    while (::poll(&pfd, 1, 100) > 0) {
-      ssize_t n = ::recv(this->client_fd_, chunk, sizeof(chunk), MSG_DONTWAIT);
-      if (n <= 0)
-        break;
-      data.insert(data.end(), chunk, chunk + n);
-    }
     std::vector<uint16_t> types;
-    size_t pos = 0;
-    auto varint = [&]() {
-      uint32_t value = 0;
-      for (uint8_t shift = 0; pos < data.size(); shift += 7) {
-        uint8_t byte = data[pos++];
-        value |= static_cast<uint32_t>(byte & 0x7F) << shift;
-        if ((byte & 0x80) == 0)
-          break;
-      }
-      return value;
-    };
-    while (pos < data.size()) {
-      EXPECT_EQ(data[pos++], 0);
-      uint32_t size = varint();
-      auto type = static_cast<uint16_t>(varint());
-      size_t end = pos + size;
-      EXPECT_LE(end, data.size());
-      if (end > data.size())
-        break;
+    read_frames(this->client_fd_, [&](uint16_t type, const uint8_t *data, size_t size) {
       uint32_t key = 0;
       ProtoDecodableMessage::decode_fields(
-          &key, data.data() + pos, size,
-          [](void *out, uint32_t tag, const uint8_t * /*data*/, proto_varint_value_t scalar) {
+          &key, data, size, [](void *out, uint32_t tag, const uint8_t * /*data*/, proto_varint_value_t scalar) {
             auto *first = static_cast<uint32_t *>(out);
             if ((tag & WIRE_TYPE_MASK) == WIRE_TYPE_FIXED32 && *first == 0)
               *first = static_cast<uint32_t>(scalar);
           });
-      pos = end;
       if (type == ListEntitiesDoneResponse::MESSAGE_TYPE || key == BINARY_SENSOR_KEY || key == SENSOR_KEY ||
           key == INTERNAL_SENSOR_KEY || key == TEXT_SENSOR_KEY)
         types.push_back(type);
-    }
+    });
     return types;
   }
   void schedule_(EntityBase *entity, uint16_t message_type) { this->conn_->schedule_message_(entity, message_type, 0); }
