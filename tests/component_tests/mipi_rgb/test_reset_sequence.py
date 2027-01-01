@@ -11,6 +11,8 @@ from collections.abc import Callable
 from pathlib import Path
 import re
 
+from esphome.components.mipi_rgb import FILTER_SOURCE_FILES
+
 # A model with no reset_pin default: SWRESET ({1, 0}) is prepended ahead of the
 # inherited ST7701S reset_delay ({50, 255}).
 _NO_RESET_PIN_YAML = """
@@ -77,6 +79,8 @@ def test_swreset_and_reset_delay_without_reset_pin(
 
     main_cpp = generate_main(yaml_file)
 
+    assert "mipi_rgb::MipiRgbSpi " in main_cpp
+    assert "mipi_rgb_spi.cpp" not in FILTER_SOURCE_FILES()
     assert _init_sequence(main_cpp, "no_reset_display").startswith("{1, 0, 50, 255,")
 
 

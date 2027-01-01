@@ -4,6 +4,18 @@ from collections.abc import Callable
 from pathlib import Path
 import re
 
+from esphome.components.mipi_rgb import FILTER_SOURCE_FILES
+
+
+def test_panel_without_spi(
+    generate_main: Callable[[str | Path], str],
+    component_fixture_path: Callable[[str], Path],
+) -> None:
+    """A panel with only enable pins uses the RGB driver without SPI setup."""
+    main_cpp = generate_main(component_fixture_path("enable_pins_default.yaml"))
+    assert "mipi_rgb::MipiRgb " in main_cpp
+    assert "mipi_rgb_spi.cpp" in FILTER_SOURCE_FILES()
+
 
 def _enable_pin_numbers(main_cpp: str) -> list[int]:
     """Get the expander pin numbers passed to register_enable_pin() in the generated code."""
