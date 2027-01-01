@@ -345,6 +345,7 @@ async def to_code(config):
     cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
     cg.add(var.set_auto_connect(config[CONF_AUTO_CONNECT]))
     for conf in config.get(CONF_ON_CONNECT, []):
+        cg.add_define("USE_BLE_CLIENT_ON_CONNECT")
         await automation.build_callback_automation(
             var, "add_on_connect_callback", [], conf
         )

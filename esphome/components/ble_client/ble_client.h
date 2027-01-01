@@ -3,6 +3,7 @@
 #include "esphome/components/esp32_ble_client/ble_client_base.h"
 #include "esphome/components/esp32_ble_tracker/esp32_ble_tracker.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 
 #ifdef USE_ESP32
@@ -74,17 +75,20 @@ class BLEClient final : public BLEClientBase {
 
   void set_state(espbt::ClientState state) override;
 
+#ifdef USE_BLE_CLIENT_ON_CONNECT
   /// Runs on ESP_GATTC_SEARCH_CMPL_EVT, after every node has handled it and before the services are released.
   template<typename F> void add_on_connect_callback(F &&callback) {
     this->connect_callback_.add(std::forward<F>(callback));
   }
+#endif
 
  protected:
   bool all_nodes_established_();
 
-  LazyCallbackManager<void()> connect_callback_;
-
   std::vector<BLEClientNode *> nodes_;
+#ifdef USE_BLE_CLIENT_ON_CONNECT
+  CallbackManager<void()> connect_callback_;
+#endif
 };
 
 }  // namespace esphome::ble_client

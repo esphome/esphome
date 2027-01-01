@@ -51,9 +51,11 @@ bool BLEClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t es
   for (auto *node : this->nodes_)
     node->gattc_event_handler(event, esp_gattc_if, param);
 
+#ifdef USE_BLE_CLIENT_ON_CONNECT
   // After the nodes, so that a ble_write in on_connect has found its characteristic
   if (event == ESP_GATTC_SEARCH_CMPL_EVT)
     this->connect_callback_.call();
+#endif
 
   // The release frees the GATT cache that BLEClientBase's CCCD lookup still needs.
   // The last REG_FOR_NOTIFY event clears the counter before node dispatch, so the release still runs here.
