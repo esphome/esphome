@@ -11,10 +11,6 @@ binary_sensor:
     name: "Source"
     id: source
     trigger_on_initial_state: true
-    on_state:
-      - logger.log:
-          format: "SRC %s @%u"
-          args: ['x ? "ON" : "OFF"', 'millis()']
 
   - platform: template
     id: x
@@ -125,6 +121,33 @@ binary_sensor:
           format: "OUT %s=%s @%u"
           args: ['"lambda_filter"', 'x ? "ON" : "OFF"', 'millis()']
 
+script:
+  # Changes the source after `wait` ms, then logs a marker once an output due 0, 100 or 300 ms later must have happened
+  - id: source_edge
+    mode: parallel
+    parameters:
+      edge: int
+      wait: int
+    then:
+      - delay: !lambda return wait;
+      - logger.log:
+          format: "EDGE %d @%u"
+          args: ['edge', 'millis()']
+      - binary_sensor.template.publish:
+          id: source
+          state: !lambda return edge % 2 == 0;
+      - logger.log:
+          format: "MARK %d+0"
+          args: ['edge']
+      - delay: 120ms
+      - logger.log:
+          format: "MARK %d+100"
+          args: ['edge']
+      - delay: 200ms
+      - logger.log:
+          format: "MARK %d+300"
+          args: ['edge']
+
 button:
   - platform: template
     name: "Run Filters"
@@ -133,28 +156,33 @@ button:
       - binary_sensor.template.publish:
           id: x
           state: ON
-      - binary_sensor.template.publish:
-          id: source
-          state: ON
-      - delay: 30ms
-      - binary_sensor.template.publish:
-          id: source
-          state: OFF
-      - delay: 30ms
-      - binary_sensor.template.publish:
-          id: source
-          state: ON
-      - delay: 500ms
-      - binary_sensor.template.publish:
-          id: source
-          state: OFF
-      - delay: 150ms
-      - binary_sensor.template.publish:
-          id: source
-          state: ON
-      - delay: 500ms
-      - binary_sensor.template.publish:
-          id: source
-          state: OFF
-      - delay: 500ms
+      # Edges that must come before a delay ends are scheduled before that delay starts, so a slow machine cannot swap
+      # them
+      - script.execute:
+          id: source_edge
+          edge: 0
+          wait: 0
+      - script.execute:
+          id: source_edge
+          edge: 1
+          wait: 30
+      - script.execute:
+          id: source_edge
+          edge: 2
+          wait: 60
+      - script.wait: source_edge
+      - script.execute:
+          id: source_edge
+          edge: 3
+          wait: 0
+      - script.execute:
+          id: source_edge
+          edge: 4
+          wait: 250
+      - script.wait: source_edge
+      - script.execute:
+          id: source_edge
+          edge: 5
+          wait: 0
+      - script.wait: source_edge
       - logger.log: "FILTERS DONE"

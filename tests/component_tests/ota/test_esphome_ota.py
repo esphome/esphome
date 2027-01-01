@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 import logging
 from typing import Any
 
@@ -11,7 +12,9 @@ import pytest
 from esphome import config_validation as cv
 from esphome.components.esphome.ota import (
     AUTO_LOAD,
+    CONF_ALLOW_DELTA,
     CONF_ALLOW_PARTITION_ACCESS,
+    CONF_DELTA_BASE,
     CONFIG_SCHEMA,
     FILTER_SOURCE_FILES,
     _encryption_schema,
@@ -140,6 +143,35 @@ def test_partition_access_rejected_off_esp32(
     token = fv.full_config.set(full_conf)
     try:
         with pytest.raises(cv.Invalid, match="only supported on the esp32"):
+            ota_esphome_final_validate({})
+    finally:
+        fv.full_config.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("options", "expectation"),
+    [
+        (
+            {CONF_DELTA_BASE: "base.bin"},
+            pytest.raises(cv.Invalid, match="delta_base needs"),
+        ),
+        (
+            {CONF_DELTA_BASE: "base.bin", CONF_ALLOW_DELTA: False},
+            pytest.raises(cv.Invalid, match="delta_base needs"),
+        ),
+        ({CONF_DELTA_BASE: "base.bin", CONF_ALLOW_DELTA: True}, nullcontext()),
+    ],
+)
+def test_delta_base_needs_allow_delta(
+    set_core_config: SetCoreConfigCallable,
+    options: dict[str, Any],
+    expectation: AbstractContextManager[Any],
+) -> None:
+    set_core_config(PlatformFramework.ESP32_IDF)
+    full_conf = {CONF_OTA: [_make_ota_config(port=3232, **options)]}
+    token = fv.full_config.set(full_conf)
+    try:
+        with expectation:
             ota_esphome_final_validate({})
     finally:
         fv.full_config.reset(token)

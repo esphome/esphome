@@ -1195,6 +1195,8 @@ def convert(schema, config_var, path):
         typed_schema = ejs.typed_schemas[repr_schema]
         if len(typed_schema) > 1:
             config_var["typed_key"] = typed_schema[1].get("key", CONF_TYPE)
+            if (default_type := typed_schema[1].get("default_type")) is not None:
+                config_var["default_type"] = str(default_type)
         for schema_key, schema_type in typed_schema[0][0].items():
             config = convert_config(schema_type, path + "/type_" + schema_key)
             # A type with no keys of its own converts to nothing.

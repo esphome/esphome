@@ -1,4 +1,5 @@
 import esphome.codegen as cg
+from esphome.components.logger import request_log_listener
 from esphome.types import ConfigType
 from tests.testing_helpers import ComponentManifestOverride
 
@@ -18,6 +19,15 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     # command_spacing is configured. Define it here so the C++ unit test build
     # compiles those paths.
     async def to_code_testing(config: ConfigType) -> None:
+        # The display restart tests need a sensor, max_queue_size, start_up_page and wave_channel_id
+        cg.add_define("NEXTION_SENSOR_COUNT", 1)
+        cg.add_define("USE_NEXTION_CONF_START_UP_PAGE")
+        cg.add_define("USE_NEXTION_MAX_QUEUE_SIZE")
+        cg.add_define("USE_NEXTION_WAVEFORM")
         cg.add_define("USE_NEXTION_COMMAND_SPACING")
+        # The waveform tests need wave_channel_id and max_commands_per_loop
+        cg.add_define("USE_NEXTION_MAX_COMMANDS_PER_LOOP")
+        # The tests read the warnings the component logs
+        request_log_listener()
 
     manifest.to_code = to_code_testing

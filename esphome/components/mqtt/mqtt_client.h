@@ -110,7 +110,6 @@ struct MQTTSubscription {
   uint32_t resubscribe_timeout;
   uint8_t qos;
   bool subscribed;
-  bool boxed;    // made by create_boxed(), freed on unsubscribe
   bool removed;  // unsubscribed while a callback ran, erased once dispatch returns
 };
 
@@ -246,18 +245,14 @@ class MQTTClientComponent final : public Component {
   /** Subscribe to an MQTT topic and call callback when a message is received.
    *
    * A callback that fits in a pointer (capture at most `this`) is stored inline; a larger one is
-   * boxed on the heap and freed by unsubscribe().
+   * boxed on the heap and freed by unsubscribe(). With an empty one, messages are ignored.
    *
    * @param topic Where the topic comes from; it is rebuilt when needed instead of stored.
    * @param callback The callback function.
    * @param qos The QoS of this subscription.
    */
   template<typename F> void subscribe(MQTTTopicSource topic, F &&callback, uint8_t qos = 0) {
-    constexpr bool boxed = !mqtt_subscription_callback_t::fits_inline<F>();
-    this->add_subscription_(topic,
-                            boxed ? mqtt_subscription_callback_t::create_boxed(std::forward<F>(callback))
-                                  : mqtt_subscription_callback_t::create(std::forward<F>(callback)),
-                            boxed, qos);
+    this->add_subscription_(topic, mqtt_subscription_callback_t::create_owned(std::forward<F>(callback)), qos);
   }
 
   /** Subscribe to an MQTT topic and call callback when a message is received.
@@ -274,7 +269,7 @@ class MQTTClientComponent final : public Component {
 
   /** Subscribe to a MQTT topic and automatically parse JSON payload.
    *
-   * If an invalid JSON payload is received, the callback will not be called.
+   * If an invalid JSON payload is received, the callback will not be called. With an empty one, messages are ignored.
    *
    * @param topic An MQTTTopicSource, or a string that is copied to the heap.
    * @param callback The callback with a parsed JsonObject that will be called when a message with matching topic is
@@ -284,6 +279,11 @@ class MQTTClientComponent final : public Component {
   template<typename T, typename F> void subscribe_json(T &&topic, F &&callback, uint8_t qos = 0) {
     static_assert(std::is_invocable_v<const std::decay_t<F> &, StringRef, JsonObject>,
                   "subscribe_json() needs a callback that does not mutate its captures");
+    // Checked here, since the lambda below is never empty
+    if (is_empty_callable(callback)) {
+      this->subscribe(std::forward<T>(topic), nullptr, qos);
+      return;
+    }
     this->subscribe(
         std::forward<T>(topic),
         [cb = std::forward<F>(callback)](StringRef topic, StringRef payload) { call_json(cb, topic, payload); }, qos);
@@ -440,7 +440,7 @@ class MQTTClientComponent final : public Component {
   void subscribe_crash_log_();
   void handle_crash_log_request_(StringRef topic, StringRef payload);
 #endif
-  void add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, bool boxed, uint8_t qos);
+  void add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, uint8_t qos);
   /// Returns true when every subscription is subscribed
   bool resubscribe_subscriptions_();
 #ifdef USE_MQTT_SESSION_PERSISTENCE

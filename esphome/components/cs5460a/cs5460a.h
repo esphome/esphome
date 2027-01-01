@@ -54,9 +54,7 @@ enum CS5460APGAGain {
 class CS5460AComponent final : public Component,
                                public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW,
                                                      spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_1MHZ> {
-  SUB_SENSOR(current)
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(power)
+  SUB_SENSORS((current, "Current"), (voltage, "Voltage"), (power, "Power"))
 
  public:
   void set_samples(uint32_t samples) { samples_ = samples; }
@@ -71,6 +69,12 @@ class CS5460AComponent final : public Component,
     voltage_hpf_ = voltage_hpf;
   }
   void set_pulse_energy_wh(float pulse_energy_wh) { pulse_energy_wh_ = pulse_energy_wh; }
+  void set_scaling(float current_multiplier, float voltage_multiplier, float power_multiplier, uint32_t pulse_rate) {
+    this->current_multiplier_ = current_multiplier;
+    this->voltage_multiplier_ = voltage_multiplier;
+    this->power_multiplier_ = power_multiplier;
+    this->pulse_rate_ = pulse_rate;
+  }
 
   void restart() { restart_(); }
 
@@ -99,7 +103,7 @@ class CS5460AComponent final : public Component,
   float current_multiplier_;
   float voltage_multiplier_;
   float power_multiplier_;
-  float pulse_freq_;
+  uint32_t pulse_rate_;
   uint32_t expect_data_ts_;
   uint32_t prev_raw_current_{0};
   uint32_t prev_raw_energy_{0};
