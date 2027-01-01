@@ -31,9 +31,12 @@ def test_accepted_values(value: object, expected: object) -> None:
     assert result in CONSTANT_BRIGHTNESS_MODES
 
 
-def test_other_values_rejected() -> None:
-    with pytest.raises(cv.Invalid):
-        validate_constant_brightness("sometimes")
+@pytest.mark.parametrize("value", ["sometimes", "priority"])
+def test_other_values_rejected(value: str) -> None:
+    with pytest.raises(
+        cv.Invalid, match="Expected true, false or color_temperature_priority"
+    ):
+        validate_constant_brightness(value)
 
 
 @pytest.mark.parametrize(
