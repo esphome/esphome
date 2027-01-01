@@ -5,3 +5,4 @@ sensor:
     update_interval: 15s
     reference_resistance: 430 Ω
     rtd_nominal_resistance: 100 Ω
+    fault_detection: false

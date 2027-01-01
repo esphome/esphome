@@ -9,6 +9,8 @@ from esphome.const import (
 )
 from esphome.types import ConfigType
 
+CONF_FAULT_DETECTION = "fault_detection"
+
 CODEOWNERS = ["@DAVe3283"]
 DEPENDENCIES = ["spi"]
 
@@ -34,6 +36,7 @@ CONFIG_SCHEMA = (
                 FILTER, upper=True, space=""
             ),
             cv.Optional(CONF_RTD_WIRES, default=4): cv.int_range(min=2, max=4),
+            cv.Optional(CONF_FAULT_DETECTION, default=True): cv.boolean,
         }
     )
     .extend(cv.polling_component_schema("60s"))
@@ -48,3 +51,4 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_nominal_resistance(config[CONF_RTD_NOMINAL_RESISTANCE]))
     cg.add(var.set_filter(config[CONF_MAINS_FILTER]))
     cg.add(var.set_num_rtd_wires(config[CONF_RTD_WIRES]))
+    cg.add(var.set_fault_detection(config[CONF_FAULT_DETECTION]))
