@@ -30,7 +30,17 @@ CONF_STATUS_REPORTING_FREQUENCY = "status_reporting_frequency"
 # PARAMETER_SCALES in ld2410s.cpp converts with the same factors
 GATE_WIDTH_M = 0.7
 FREQUENCY_SCALE = 0.1
-_DISTANCE_RANGE = {"min_value": 0, "max_value": 16 * GATE_WIDTH_M, "step": GATE_WIDTH_M}
+# The farthest gate is 1 to 16 and the nearest gate 0 to 15, as the module accepts them
+_MAX_DISTANCE_RANGE = {
+    "min_value": GATE_WIDTH_M,
+    "max_value": 16 * GATE_WIDTH_M,
+    "step": GATE_WIDTH_M,
+}
+_MIN_DISTANCE_RANGE = {
+    "min_value": 0,
+    "max_value": 15 * GATE_WIDTH_M,
+    "step": GATE_WIDTH_M,
+}
 _FREQUENCY_RANGE = {"min_value": 0.5, "max_value": 8, "step": 0.5}
 
 
@@ -72,19 +82,19 @@ async def to_code(config: ConfigType) -> None:
         CONF_MAX_DISTANCE,
         partial(hub.set_number, Parameter.PARAMETER_MAX_DISTANCE),
         apply="control_number(entity, value)",
-        **_DISTANCE_RANGE,
+        **_MAX_DISTANCE_RANGE,
     )
     await numbers(
         CONF_MIN_DISTANCE,
         partial(hub.set_number, Parameter.PARAMETER_MIN_DISTANCE),
         apply="control_number(entity, value)",
-        **_DISTANCE_RANGE,
+        **_MIN_DISTANCE_RANGE,
     )
     await numbers(
         CONF_NO_DELAY,
         partial(hub.set_number, Parameter.PARAMETER_NO_DELAY),
         apply="control_number(entity, value)",
-        min_value=1,
+        min_value=1,  # the vendor gives 10 s, but firmware 1.1.1 keeps lower values too
         max_value=120,
         step=1,
     )
