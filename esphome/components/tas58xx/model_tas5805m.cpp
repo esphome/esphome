@@ -98,6 +98,9 @@ const ModelInfo TAS5805M_MODEL = {
     .eq_control_length = 1,
     // DSP_MISC: unique left/right coefficients (bit 3); other bits left at reset values
     .eq_control_on = {0x08},
+#ifdef USE_TAS58XX_EQ_MODE
+    .eq_control_bypass = {0x09},  // bit 0: EQ bypassed
+#endif
 #endif
 };
 

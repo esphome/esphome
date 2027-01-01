@@ -119,6 +119,10 @@ struct ModelInfo {
   uint8_t eq_control_length;
   /// EQ on: unique left/right coefficients, EQ not bypassed
   uint8_t eq_control_on[8];
+#ifdef USE_TAS58XX_EQ_MODE
+  /// The same with the EQ bypassed: the EQ mode switch's off state when no EQ entry is always on
+  uint8_t eq_control_bypass[8];
+#endif
 #endif
 };
 
@@ -134,6 +138,7 @@ static constexpr uint8_t TAS58XX_CHANNEL_RIGHT = 1;
 struct RawBiquad {
   std::array<uint32_t, 5> words;
   std::array<uint8_t, 2> bq;  // BQ number per channel (0-14 for BQ1-BQ15), NO_BQ where it does not apply
+  bool always_on;             // false: the EQ mode switch turns it off
 };
 #endif
 
@@ -157,11 +162,20 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   void loop() override;
   /// Codegen only: the raw biquads, a table in flash
   void set_raw_biquads(std::span<const RawBiquad> biquads) { this->raw_biquads_ = biquads; }
-  /// Codegen only: DSP biquads used on each channel, for the logs
-  void set_raw_biquad_counts(uint8_t left, uint8_t right) {
+  /// Codegen only: DSP biquads used on each channel, and how many of them are always on
+  void set_raw_biquad_counts(uint8_t left, uint8_t right, [[maybe_unused]] uint8_t always_on) {
     this->raw_biquads_left_ = left;
     this->raw_biquads_right_ = right;
+#ifdef USE_TAS58XX_EQ_MODE
+    this->raw_biquads_always_on_ = always_on;
+#endif
   }
+#ifdef USE_TAS58XX_EQ_MODE
+  SUB_SWITCH(eq_mode)
+  /// The EQ mode switch: off bypasses the EQ, or writes flat biquads in place of the ones not always on. Written in
+  /// Play under the mute; false if the mute write failed (nothing changed)
+  bool set_eq_mode(bool on);
+#endif
 #endif
 
   /// Clear faults, leave deep sleep and switch to play; the device waits in Hi-Z until an I2S clock is present.
@@ -240,9 +254,15 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
 #ifdef USE_TAS58XX_DSP_FILTERS
   /// Mark EQ control and every raw biquad pending, after a reset
   void mark_eq_pending_();
+  /// Mark raw biquads pending: every one, or only those the EQ mode switch turns off
+  void mark_biquads_pending_(bool include_always_on);
   /// Audio restart or deep sleep during EQ write: write all EQ again once loop() sees Play
   void restart_eq_write_();
   bool eq_pending_() const;
+  /// The EQ control bytes for the current EQ mode
+  const uint8_t *eq_control_bytes_() const;
+  /// A raw biquad's words for current EQ mode: its own, or flat when the EQ mode switch has turned it off
+  const std::array<uint32_t, 5> &raw_biquad_words_(const RawBiquad &biquad) const;
   /// Write next pending EQ item (the EQ control, or up to 5 raw biquads of one channel); false if the write failed
   bool write_next_eq_item_();
   /// Page and register of a biquad: channel TAS58XX_CHANNEL_LEFT or _RIGHT; BQ 0-14
@@ -254,9 +274,16 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   /// Set the warning status (default: EQ write incomplete) and stop the loop; the output stays muted
   void eq_write_failed_(const LogString *message = nullptr);
   void stop_eq_loop_();
+#ifdef USE_TAS58XX_EQ_MODE
+  /// Time the mute ramp needs from full volume at the input rate read from FS_MON; worst case if the read fails
+  uint8_t mute_ramp_ms_();
+#endif
 
   std::span<const RawBiquad> raw_biquads_;
   std::array<uint32_t, 2> biquads_to_write_{};  // Per channel, one bit for each entry of raw_biquads_
+#ifdef USE_TAS58XX_EQ_MODE
+  uint32_t eq_ramp_end_ms_{0};  // EQ writes wait until here for the mute ramp to end
+#endif
 #endif
 
   const ModelInfo *model_;
@@ -286,6 +313,11 @@ class TAS58xx : public audio_dac::AudioDac, public PollingComponent, public i2c:
   bool eq_force_mute_{false};     // Output muted until every EQ write has succeeded
   bool eq_failed_{false};         // An EQ write failed: its warning stays until the EQ is written
   bool eq_write_running_{false};  // An EQ write run is in progress; the power state was read at its start
+#ifdef USE_TAS58XX_EQ_MODE
+  bool eq_ramp_wait_{false};          // Mute ramp wait active
+  bool eq_on_{true};                  // EQ mode switch state; on at every boot
+  uint8_t raw_biquads_always_on_{0};  // 0: EQ off bypasses the EQ instead of writing flat biquads
+#endif
 #endif
 };
 

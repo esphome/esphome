@@ -12,19 +12,6 @@ static constexpr std::array<uint32_t, 5> WORDS_B{0x08000000, 0x00000000, 0x00000
 static constexpr std::array<uint8_t, 20> BYTES_A{0x07, 0xFB, 0x2F, 0xA0, 0xF0, 0x0E, 0x1A, 0x3C, 0x07, 0xF6,
                                                  0xBB, 0xBD, 0x0F, 0xF1, 0xE5, 0xC4, 0xF8, 0x0E, 0x14, 0xA4};
 
-// The 20 bytes in DSP memory from book 0xAA, page, register, continuing at 0x08 of the next page past 0x7F
-static std::array<uint8_t, 20> biquad_at(DspBus &bus, uint8_t page, uint8_t reg) {
-  std::array<uint8_t, 20> bytes{};
-  for (auto &byte : bytes) {
-    if (reg == 0x80) {
-      page++;
-      reg = 0x08;
-    }
-    byte = bus.at(EQ_BOOK, page, reg++);
-  }
-  return bytes;
-}
-
 // The amplifier writes the mixer when audio starts, then its loop() writes the EQ
 static void start_audio(Amp &amp) { amp.amp.on_audio_started(); }
 
@@ -337,6 +324,7 @@ TEST(TAS58xxRawBiquads, FailedReleaseKeepsTheHold) {
 
   amp.bus.fail_device_ctrl_2 = false;
   amp.amp.update();
+  EXPECT_TRUE(HighFrequencyLoopRequester::is_high_frequency());
   amp.loop_until_idle();
   EXPECT_FALSE(amp.amp.eq_force_mute());
   EXPECT_FALSE(amp.amp.status_has_warning());
@@ -363,7 +351,7 @@ TEST(TAS58xxRawBiquads, UpdateKeepsTheWarningWhileTheEqIsHeld) {
 TEST(TAS58xxRawBiquads, DumpConfigWithRawBiquads) {
   Amp amp(&TAS5805M_MODEL);
   amp.amp.add_raw_biquad(0, 0, WORDS_A);
-  amp.amp.set_raw_biquad_counts(1, 1);
+  amp.amp.set_raw_biquad_counts(1, 1, 2);
   amp.setup();
   amp.amp.dump_config();  // logs the biquad counts
   EXPECT_TRUE(amp.amp.eq_force_mute());

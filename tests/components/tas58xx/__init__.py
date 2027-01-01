@@ -5,8 +5,8 @@ from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    # Both models, the raw biquad code, the activate switch and the mixer select, so the tests can build each
-    # model's amplifier.
+    # Both models, the raw biquad code, the activate and EQ mode switches and the mixer select, so the tests can build
+    # each model's amplifier.
     manifest.dependencies = manifest.dependencies + [
         "audio_dac",
         "i2c",
@@ -18,6 +18,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_TAS58XX_TAS5805M")
         cg.add_define("USE_TAS58XX_TAS5825M")
         cg.add_define("USE_TAS58XX_DSP_FILTERS")
+        cg.add_define("USE_TAS58XX_EQ_MODE")
         # No select or switch is configured: count one of each to emit USE_SELECT and USE_SWITCH
         CORE.platform_counts["select"] += 1
         CORE.platform_counts["switch"] += 1

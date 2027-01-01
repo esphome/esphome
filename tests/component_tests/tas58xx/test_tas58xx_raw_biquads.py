@@ -21,7 +21,9 @@ BOOST = [1.00563275, -1.97418004, 0.97022009, 1.97418004, -0.97585284]
 TABLE = re.compile(
     r"static const tas58xx::RawBiquad (\w+)_raw_biquads\w*\[\] = (.*?);", re.DOTALL
 )
-ROW = re.compile(r"\.words = \{([^}]*)\},\s*\.bq = \{(\d+), (\d+)\}")
+ROW = re.compile(
+    r"\.words = \{([^}]*)\},\s*\.bq = \{(\d+), (\d+)\},\s*\.always_on = true"
+)
 
 
 def _config(*entries: dict, dac_mode: str = "btl") -> dict:
@@ -115,9 +117,9 @@ def test_placement_and_generated_table(
         "0x00000000",
         "0x00000000",
     ]
-    # DSP biquads per channel for the logs; PBTL counts on the left only; none without entries
-    assert "amp_btl->set_raw_biquad_counts(3, 3);" in main_cpp
-    assert "amp_pbtl->set_raw_biquad_counts(1, 0);" in main_cpp
+    # DSP biquads per channel, then always on (all by default); PBTL counts on the left only; none without entries
+    assert "amp_btl->set_raw_biquad_counts(3, 3, 6);" in main_cpp
+    assert "amp_pbtl->set_raw_biquad_counts(1, 0, 1);" in main_cpp
     assert "amp_none->set_raw_biquad_counts(" not in main_cpp
     assert "USE_TAS58XX_DSP_FILTERS" in {define.name for define in CORE.defines}
     assert "amp_btl->set_raw_biquads(" in main_cpp
@@ -301,7 +303,7 @@ def test_value_errors(entry: dict, message: str) -> None:
         ),
         (
             _config(*[{"coefficients": FLAT, "channel": "left"}] * 16),
-            ["dsp_filters", "always_on"],
+            ["dsp_filters"],
         ),
     ],
 )

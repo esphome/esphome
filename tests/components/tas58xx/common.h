@@ -165,12 +165,25 @@ class DspBus final : public i2c::I2CBus {
   std::vector<std::pair<Key, uint8_t>> biquad_bytes_;  // Of a biquad that is not complete yet
 };
 
+// The 20 bytes in DSP memory from book 0xAA, page, register, continuing at 0x08 of the next page past 0x7F
+inline std::array<uint8_t, 20> biquad_at(DspBus &bus, uint8_t page, uint8_t reg) {
+  std::array<uint8_t, 20> bytes{};
+  for (auto &byte : bytes) {
+    if (reg == 0x80) {
+      page++;
+      reg = 0x08;
+    }
+    byte = bus.at(EQ_BOOK, page, reg++);
+  }
+  return bytes;
+}
+
 class TestTAS58xx final : public TAS58xx {
  public:
   explicit TestTAS58xx(const ModelInfo *model) : TAS58xx(model) {}
   // Add a row to the table that codegen writes
-  void add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words) {
-    this->biquads_[this->biquad_count_++] = RawBiquad{words, {left_bq, right_bq}};
+  void add_raw_biquad(uint8_t left_bq, uint8_t right_bq, const std::array<uint32_t, 5> &words, bool always_on = true) {
+    this->biquads_[this->biquad_count_++] = RawBiquad{words, {left_bq, right_bq}, always_on};
     this->set_raw_biquads({this->biquads_.data(), this->biquad_count_});
   }
   bool eq_force_mute() const { return this->eq_force_mute_; }
@@ -178,6 +191,8 @@ class TestTAS58xx final : public TAS58xx {
   bool write_dsp_bytes(uint8_t book, uint8_t page, uint8_t reg, const uint8_t *data, uint8_t length) {
     return this->write_dsp_bytes_(book, page, reg, data, length);
   }
+  bool init() { return this->init_(); }
+  uint8_t mute_ramp_ms() { return this->mute_ramp_ms_(); }
 
  protected:
   std::array<RawBiquad, 2 * TAS58XX_BIQUADS_PER_CHANNEL> biquads_{};
@@ -197,21 +212,23 @@ struct Amp {
   }
   // One main loop pass: loop() runs unless the component disabled it
   void loop() {
-    LoopBlockingGuard guard(nullptr, nullptr, millis());
+    LoopBlockingGuard guard(nullptr, nullptr, millis() + this->clock_ahead_ms);
     this->amp.call();
   }
-  // Loop passes until the loop disables itself; returns the number of passes
+  // Loop passes, 1 ms apart, until the loop disables itself; returns the number of passes
   int loop_until_idle(int limit = 100) {
     int passes = 0;
     while (!this->amp.is_idle() && passes < limit) {
       this->loop();
       passes++;
+      delay(1);
     }
     EXPECT_LT(passes, limit) << "the loop never went idle";
     return passes;
   }
 
   DspBus bus;
+  uint32_t clock_ahead_ms{0};  // Loop clock this far ahead of millis(), to pass a wait without sleeping
   TestTAS58xx amp;
 };
 

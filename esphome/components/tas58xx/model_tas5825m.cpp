@@ -129,6 +129,9 @@ const ModelInfo TAS5825M_MODEL = {
     .eq_control_length = 8,
     // Gang EQ and Bypass EQ values: unique left/right coefficients, EQ not bypassed (both reset values)
     .eq_control_on = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
+#ifdef USE_TAS58XX_EQ_MODE
+    .eq_control_bypass = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01},  // Bypass EQ set
+#endif
 #endif
 };
 
