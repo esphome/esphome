@@ -49,9 +49,6 @@ class MipiRgb : public display::Display {
   void set_pio_programs(PioProgram sync, PioProgram colour, PioProgram index);
   void loop() override { this->flush_dirty_(); }
   void on_shutdown() override;
-#ifdef USE_MIPI_RGB_LVGL_PALETTE
-  void set_palette(const uint16_t *palette) { this->palette_ = palette; }
-#endif
 #endif
   void update() override;
   void fill(Color color) override;
@@ -146,9 +143,6 @@ class MipiRgb : public display::Display {
   uint32_t deferred_at_{0};
   HighFrequencyLoopRequester scan_wait_;
   void dirty_rows_(int top, int end);
-#ifdef USE_MIPI_RGB_LVGL_PALETTE
-  const uint16_t *palette_{nullptr};
-#endif
 #endif
 };
 

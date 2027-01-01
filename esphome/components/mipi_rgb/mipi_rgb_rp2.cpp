@@ -2,9 +2,6 @@
 #ifdef USE_RP2
 #include "mipi_rgb.h"
 #include "fixed_palette.h"
-#ifdef USE_MIPI_RGB_LVGL_PALETTE
-#include "lvgl_palette.h"
-#endif
 #include <hardware/clocks.h>
 #include <hardware/dma.h>
 #include <algorithm>
@@ -39,14 +36,6 @@ class MipiRgb::Scanout final {
   alignas(1024) inline static uint32_t palette[256];
   inline static const uint8_t *rows[HEIGHT + 1];  // A null address stops the chain in vertical blanking.
 
-  static uint8_t indexed_colour(uint32_t key, int x, int y) {
-#ifndef USE_MIPI_RGB_LVGL_PALETTE
-    return fixed::index<DITHER>(key, x, y);
-#else
-    static adaptive::IndexCache<DITHER> cache;
-    return cache.index(palette, key, x, y);
-#endif
-  }
   bool is_running() const { return this->running_; }
   int current_row() const {
     const uintptr_t cursor = dma_hw->ch[this->row_dma_].read_addr;
@@ -261,7 +250,7 @@ void MipiRgb::draw_pixel_at(int x, int y, Color color) {
   this->rotate_(x, y);
   if (unsigned(x) >= WIDTH || unsigned(y) >= HEIGHT)
     return;
-  this->staging_[y * WIDTH + x] = Scanout::indexed_colour(display::ColorUtil::color_to_565(color), x, y);
+  this->staging_[y * WIDTH + x] = fixed::index<DITHER>(display::ColorUtil::color_to_565(color), x, y);
   this->dirty_rows_(y, y + 1);
 }
 
@@ -278,7 +267,7 @@ void MipiRgb::fill(Color color) {
   for (int y = 0; y < period; y++) {
     uint8_t line[WIDTH];
     for (int x = 0; x < WIDTH; x++)
-      line[x] = Scanout::indexed_colour(key, x, y);
+      line[x] = fixed::index<DITHER>(key, x, y);
     for (int row = y; row < HEIGHT; row += period)
       memcpy(this->staging_ + row * WIDTH, line, WIDTH);
   }
@@ -305,7 +294,7 @@ void MipiRgb::draw_pixels_internal(int x, int y, int w, int h, const uint8_t *pt
     for (int col = x; col < x + w; col++, src += 2) {
       const uint32_t key = (uint32_t(src[0]) << 8) | src[1];
       auto &last = previous[col % period];
-      line[col] = key == last ? line[col - period] : Scanout::indexed_colour(key, col, row);
+      line[col] = key == last ? line[col - period] : fixed::index<DITHER>(key, col, row);
       last = key;
     }
     memcpy(this->staging_ + row * WIDTH + x, line + x, w);
@@ -341,11 +330,7 @@ void MipiRgb::common_setup_() {
     return;
   }
   for (uint i = 0; i < 256; i++) {
-#ifdef USE_MIPI_RGB_LVGL_PALETTE
-    Scanout::palette[i] = uint32_t(this->palette_[i]) << 16;
-#else
     Scanout::palette[i] = uint32_t(fixed::colour(i)) << 16;
-#endif
   }
   for (int y = 0; y < HEIGHT; y++)
     Scanout::rows[y] = Scanout::scan_buffer + y * WIDTH;

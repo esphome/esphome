@@ -84,8 +84,6 @@ from esphome.types import ConfigType
 from . import models, register_enable_pin
 from .models import RgbDriverChip
 
-CONF_PALETTE = "palette"
-
 
 def AUTO_LOAD() -> list[str]:
     return ["rp2_pio"] if CORE.is_rp2 else []
@@ -168,9 +166,6 @@ def model_schema(config: ConfigType) -> cv.Schema:
                 *pixel_modes, lower=True
             ),
             cv.Optional(CONF_TRANSFORM): transform,
-            cv.Optional(CONF_PALETTE): cv.All(
-                cv.only_on_rp2, cv.one_of("FIXED", "LVGL", upper=True)
-            ),
             cv.Optional(CONF_DITHER): cv.All(
                 cv.only_on_rp2, cv.one_of("NONE", "BAYER", upper=True)
             ),
@@ -272,12 +267,6 @@ def _config_schema(config: ConfigType) -> ConfigType:
 CONFIG_SCHEMA = _config_schema
 
 
-def _lvgl_config(full: ConfigType, config: ConfigType) -> ConfigType | None:
-    return next(
-        (ui for ui in full.get("lvgl", []) if config[CONF_ID] in ui["displays"]), None
-    )
-
-
 def _final_validate(config: ConfigType) -> None:
     global_config = full_config.get()
 
@@ -287,13 +276,6 @@ def _final_validate(config: ConfigType) -> None:
         from .rp2 import validate_scanout
 
         validate_scanout(MODELS[config[CONF_MODEL]], config, global_config)
-        if (
-            config.get(CONF_PALETTE) == "LVGL"
-            and _lvgl_config(global_config, config) is None
-        ):
-            raise cv.Invalid(
-                "palette: LVGL requires an LVGL configuration for this display"
-            )
     if not requires_buffer(config) and LVGL_DOMAIN not in global_config:
         # If no drawing methods are configured, and LVGL is not enabled, show a test card
         config[CONF_SHOW_TEST_CARD] = True
@@ -326,13 +308,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_pio_programs(*programs))
         if config.get(CONF_DITHER) == "BAYER":
             cg.add_define("USE_MIPI_RGB_BAYER")
-        if config.get(CONF_PALETTE) == "LVGL":
-            from .palette import build_palette
-
-            cg.add_define("USE_MIPI_RGB_LVGL_PALETTE")
-            colours = build_palette(_lvgl_config(CORE.config, config))
-            palette = cg.shared_progmem_array("mipi_rgb_palette", cg.uint16, colours)
-            cg.add(var.set_palette(palette))
     cg.add(var.set_model(model.name))
     for pin in config.get(CONF_ENABLE_PIN, ()):
         cg.add(register_enable_pin(var, await cg.gpio_pin_expression(pin)))

@@ -429,11 +429,6 @@ void MipiRgb::dump_config() {
                 get_pin_name(this->hsync_pin_, hsync_buf), get_pin_name(this->vsync_pin_, vsync_buf));
 
 #ifdef USE_RP2
-#ifdef USE_MIPI_RGB_LVGL_PALETTE
-  ESP_LOGCONFIG(TAG, "  Palette: LVGL");
-#else
-  ESP_LOGCONFIG(TAG, "  Palette: FIXED");
-#endif
 #ifdef USE_MIPI_RGB_BAYER
   ESP_LOGCONFIG(TAG, "  Dither: BAYER");
 #else

@@ -287,16 +287,13 @@ def test_only_on_variant_rejects_unsupported_variant(
         validator({})
 
 
-@pytest.mark.parametrize(("key", "value"), [("palette", "FIXED"), ("dither", "NONE")])
-def test_esp32_rejects_indexed_options(
-    key: str, value: str, set_core_config: SetCoreConfigCallable
-) -> None:
-    """Even the RP2350 defaults must not be accepted on ESP32."""
+def test_esp32_rejects_dither(set_core_config: SetCoreConfigCallable) -> None:
+    """Dithering is specific to the indexed RP2350 backend."""
     _set_s3(set_core_config)
     from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
 
     with pytest.raises(cv.Invalid, match="RP2"):
-        CONFIG_SCHEMA({"model": "MAKERFABS-4", key: value})
+        CONFIG_SCHEMA({"model": "MAKERFABS-4", "dither": "NONE"})
 
 
 def test_esp32_rejects_presto(set_core_config: SetCoreConfigCallable) -> None:
@@ -430,39 +427,30 @@ def test_rp2350_scanout_limits(
         validate_scanout(MODELS["RPI"], CONFIG_SCHEMA({**config, key: value}), full)
 
 
-@pytest.mark.parametrize("palette", ["FIXED", "LVGL"])
 @pytest.mark.parametrize("dither", ["NONE", "BAYER"])
-def test_presto_palette(
-    palette: str, dither: str, set_core_config: SetCoreConfigCallable
-) -> None:
-    """Accept either palette with either dithering setting."""
+def test_presto_dither(dither: str, set_core_config: SetCoreConfigCallable) -> None:
+    """Accept both dithering modes without a palette setting."""
     set_core_config(
         PlatformFramework.RP2_ARDUINO,
         platform_data={KEY_BOARD: "pimoroni_pico_plus_2w", KEY_VARIANT: VARIANT_RP2350},
     )
     from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
 
-    config = CONFIG_SCHEMA(
-        {"model": "PIMORONI_PRESTO", "palette": palette, "dither": dither}
-    )
-    assert config["palette"] == palette
+    config = CONFIG_SCHEMA({"model": "PIMORONI_PRESTO", "dither": dither})
     assert config["dither"] == dither
+    assert "palette" not in config
 
 
-def test_rp2350_palette_colours() -> None:
-    """Reserve explicit colours before filling gaps, including states and gradient stops."""
-    from esphome.components.mipi_rgb.palette import build_palette
+@pytest.mark.parametrize("palette", ["FIXED", "LVGL"])
+def test_presto_rejects_palette(
+    palette: str, set_core_config: SetCoreConfigCallable
+) -> None:
+    """The indexed colour table is fixed and cannot be selected in YAML."""
+    set_core_config(
+        PlatformFramework.RP2_ARDUINO,
+        platform_data={KEY_BOARD: "pimoroni_pico_plus_2w", KEY_VARIANT: VARIANT_RP2350},
+    )
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
 
-    ui = {
-        "bg_color": 0x101820,
-        "widgets": [
-            {"label": {"text_color": "white"}},
-            {"button": {"pressed": {"bg_color": 0x00FF00}}},
-        ],
-        "gradients": [{"stops": [{"color": 0xFF0000}, {"color": 0xFE0000}]}],
-    }
-    palette = build_palette(ui)
-    assert set(palette[:4]) == {0x10C4, 0xFFFF, 0x07E0, 0xF800}
-    assert len(set(palette)) == len(palette) == 256
-    assert palette == build_palette(ui)
-    assert len(set(build_palette({}))) == 256
+    with pytest.raises(cv.Invalid, match="extra keys not allowed"):
+        CONFIG_SCHEMA({"model": "PIMORONI_PRESTO", "palette": palette})

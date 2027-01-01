@@ -20,7 +20,6 @@ display:
     vsync_front_porch: 5
     vsync_pulse_width: 8
     vsync_back_porch: 5
-    palette: LVGL
     dither: BAYER
     auto_clear_enabled: false
     update_interval: never
