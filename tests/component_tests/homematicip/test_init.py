@@ -31,6 +31,8 @@ from esphome.core import CORE, ID, Lambda
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
+from ..helpers import is_registered
+
 KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
 MODEL = "bosch-light-control"
 SHUTTER_MODEL = "bosch-shutter-control"
@@ -616,7 +618,6 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
     )
     expected = (
         "homematicip::Device(0x16AF70, 397, 1)",
-        "App.register_component_(homematicip_homematicipclimate_id,",
         "homematicip_homematicipclimate_id->on_status(",
         # Channel, list, index and size of each setting, and the values of the options
         f"new({heating}) homematicip::Setting(homematicip_thermostat, 8, 3, 55, 1);",
@@ -641,6 +642,7 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
         "number_range[] PROGMEM = {{-3.5f, 3.5f, 0.1f}};",
     )
     assert [code for code in expected if code not in test_main] == []
+    assert is_registered(test_main, "homematicip_homematicipclimate_id")
     # Without it, the hub never sends them
     assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.

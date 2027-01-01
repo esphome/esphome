@@ -12,6 +12,8 @@ from esphome.config import read_config
 from esphome.const import CONF_DEVICES, CONF_NAME
 from esphome.core import CORE
 
+from ..helpers import is_registered
+
 SLOT_DEFINE = "USB_DEVICES_SLOT_COUNT"
 MAX_DEFINE = "USB_DEVICES_MAX_DEVICES"
 
@@ -36,7 +38,7 @@ def test_hub_without_entities(generate_main: Callable[[str], str]) -> None:
     main_cpp = generate_main(
         "tests/component_tests/usb_devices/usb_devices_hub_only.yaml"
     )
-    assert "App.register_component_(usb_devices_usbdevices_id" in main_cpp
+    assert is_registered(main_cpp, "usb_devices_usbdevices_id")
     assert "register_device_text_sensor" not in main_cpp
     assert _slot_counts() == ["0"]
 
