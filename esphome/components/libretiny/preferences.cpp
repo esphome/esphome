@@ -208,15 +208,16 @@ bool LibreTinyPreferences::sync() {
       remove_save(link);
       continue;
     }
+    const size_t len = save->len;
     char key_str[KEY_NAME_SIZE];
     key_name(key_str, save->key, save->is_rtc());
     ESP_LOGVV(TAG, "Checking if FDB data %s has changed", key_str);
     if (this->is_changed_(&this->db, *save, key_str)) {
-      ESP_LOGV(TAG, "sync: key: %s, len: %zu", key_str, save->len);
-      fdb_blob_make(&this->blob, save->data, save->len);
+      ESP_LOGV(TAG, "sync: key: %s, len: %zu", key_str, len);
+      fdb_blob_make(&this->blob, save->data, len);
       fdb_err_t err = fdb_kv_set_blob(&this->db, key_str, &this->blob);
       if (err != FDB_NO_ERR) {
-        ESP_LOGV(TAG, "fdb_kv_set_blob('%s', len=%zu) failed: %d", key_str, save->len, err);
+        ESP_LOGV(TAG, "fdb_kv_set_blob('%s', len=%zu) failed: %d", key_str, len, err);
         failed++;
         last_err = err;
         last_key = save->key;
@@ -224,7 +225,7 @@ bool LibreTinyPreferences::sync() {
         written++;
       }
     } else {
-      ESP_LOGV(TAG, "FDB data not changed; skipping %" PRIu32 "  len=%zu", save->key, save->len);
+      ESP_LOGV(TAG, "FDB data not changed; skipping %" PRIu32 "  len=%zu", save->key, len);
       cached++;
     }
     save->pending = false;
