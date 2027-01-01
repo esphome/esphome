@@ -53,6 +53,9 @@ using web_server_base::write_stream_head;
 #ifndef HTTPD_403
 #define HTTPD_403 "403 Forbidden"
 #endif
+#ifndef HTTPD_405
+#define HTTPD_405 "405 Method Not Allowed"
+#endif
 #ifndef HTTPD_409
 #define HTTPD_409 "409 Conflict"
 #endif
@@ -557,6 +560,7 @@ StringRef AsyncWebServerRequest::url_to(std::span<char, URL_BUF_SIZE> buffer) co
 }
 
 void AsyncWebServerRequest::redirect(const char *url) {
+  this->sent_ = true;
   httpd_resp_set_status(*this, "302 Found");
   httpd_resp_set_hdr(*this, "Location", url);
   httpd_resp_set_hdr(*this, "Connection", "close");
@@ -564,6 +568,9 @@ void AsyncWebServerRequest::redirect(const char *url) {
 }
 
 void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type) {
+  // Only the inlined send(code, ...) passes no response; set here so each call site stays small
+  if (rsp == nullptr)
+    this->sent_ = true;
   // Set status code - use constants for common codes, default to 500 for unknown codes
   const char *status;
   switch (code) {
@@ -584,6 +591,9 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
       break;
     case 404:
       status = HTTPD_404;
+      break;
+    case 405:
+      status = HTTPD_405;
       break;
     case 409:
       status = HTTPD_409;
@@ -615,6 +625,7 @@ void AsyncWebServerRequest::init_response_(AsyncWebServerResponse *rsp, int code
 }
 
 void AsyncWebServerRequest::send(AsyncWebServerResponse *response) {
+  this->sent_ = true;
   DefaultHeaders::Instance().apply_(*this, response->replaced_defaults_);
   httpd_resp_send(*this, response->get_content_data(), response->get_content_size());
 }
@@ -822,7 +833,8 @@ bool AsyncWebServerRequest::authenticate(const char *username, const char *passw
 #endif  // USE_WEBSERVER_AUTH_DIGEST
 }
 
-void AsyncWebServerRequest::requestAuthentication() const {
+void AsyncWebServerRequest::requestAuthentication() {
+  this->sent_ = true;
   httpd_resp_set_hdr(*this, "Connection", "keep-alive");
 #ifdef USE_WEBSERVER_AUTH_DIGEST
   // Issue a fresh random nonce and opaque. The nonce is not stored, so this is stateless and
@@ -966,6 +978,7 @@ void AsyncResponseStream::printf(const char *fmt, ...) {
 
 void AsyncStreamResponse::begin(AsyncWebServerRequest *request, const char *status, const char *content_type,
                                 std::span<const HttpHeader> headers, const char *body) {
+  request->sent_ = true;
   httpd_req_t *req = *request;
 #ifdef USE_WEBSERVER_SSL
   // Streams send straight to the socket, which would bypass TLS; only an HTTPS server has a global transport context.

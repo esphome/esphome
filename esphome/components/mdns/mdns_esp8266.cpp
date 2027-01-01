@@ -33,17 +33,21 @@ class GuardedMDNSResponder : public ::esp8266::MDNSImplementation::MDNSResponder
     // begin() and the scheduled netif callback restart, never update() or close(), so the
     // context cannot change underneath this call.
     ctx->onRx([this]() {
-      if (!this->in_loop_call_) {
-        this->_callProcess();
-      }
+      if (!this->in_loop_call_)
+        this->drain_();
     });
     this->in_loop_call_ = true;
     (this->*fn)();
-    // close() releases the context; a yield in here queues further packets for this loop too
-    while (this->m_pUDPContext != nullptr && this->m_pUDPContext->next()) {
-      this->_parseMessage();
-    }
+    // A yield in here queues further packets for this drain too
+    this->drain_();
     this->in_loop_call_ = false;
+  }
+
+  // UdpContext frees a packet only on the next next() call, so draining keeps none held (up to 1.5 KB).
+  // close() releases the context.
+  void drain_() {
+    while (this->m_pUDPContext != nullptr && this->m_pUDPContext->next())
+      this->_parseMessage();
   }
 
   volatile bool in_loop_call_{false};
