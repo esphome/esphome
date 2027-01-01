@@ -62,4 +62,17 @@ TEST(RCSwitchTest, EncodeDecodeRoundTripsWithAMarkSync) {
   EXPECT_EQ(decoded.code, 0xABCDEu);
 }
 
+TEST(RCSwitchTest, EncodeDecodeRoundTripsInverted) {
+  // Protocol 6: sync [23, 1], zero [1, 2], one [2, 1] at 450 us, inverted
+  constexpr RCSwitchBase protocol{10350, 450, 450, 900, 900, 450, true};
+  RemoteTransmitData tx;
+  protocol.transmit(&tx, 0xABCDE, 20);
+  // A receiver does not see the leading space, which is the idle level
+  const RawTimings &sent = tx.get_data();
+  const Decoded decoded = decode(protocol, RawTimings(sent.begin() + 1, sent.end()));
+  EXPECT_TRUE(decoded.ok);
+  EXPECT_EQ(decoded.nbits, 20);
+  EXPECT_EQ(decoded.code, 0xABCDEu);
+}
+
 }  // namespace esphome::remote_base::testing
