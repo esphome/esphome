@@ -22,9 +22,13 @@ from esphome.components.esp32 import (
 )
 from esphome.const import CONF_WAKEUP_PIN, PlatformFramework
 from esphome.core import CORE
-from tests.component_tests.helpers import registered_components
 
-from ..helpers import callback_function, constructed, function_body
+from ..helpers import (
+    callback_function,
+    constructed,
+    function_body,
+    registered_components,
+)
 from ..types import SetCoreConfigCallable
 
 # Bit pattern of 700.0f, the on_wake setup priority
