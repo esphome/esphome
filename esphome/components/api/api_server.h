@@ -20,6 +20,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/string_ref.h"
 #ifdef USE_PROVISIONING
@@ -360,6 +361,11 @@ class APIServer final : public Component
   // Turns the loop off when nothing is pending, with a timeout for the next timed check
   void idle_loop_off_(uint32_t now);
 #endif
+#ifdef USE_CAMERA
+  // How long a loop() pass may take before it stops sending camera images
+  static constexpr uint32_t CAMERA_SEND_BUDGET_MS = 10;
+  void send_camera_images_();
+#endif
 
 #ifdef USE_PROVISIONING
   // True while a configured provisioning window is still pending (the device is
@@ -481,6 +487,9 @@ class APIServer final : public Component
 #if defined(USE_PROVISIONING) && defined(USE_API_NOISE)
   // Index assigned by the provisioning manager for reporting this transport's state.
   uint8_t provisioning_source_{0};
+#endif
+#ifdef USE_CAMERA
+  HighFrequencyLoopRequester camera_high_freq_;  // while a client has image data left
 #endif
 
 #ifdef USE_NOISE_SPARE_EPHEMERAL

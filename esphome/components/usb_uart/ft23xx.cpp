@@ -278,7 +278,8 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
 
   const auto *ep = channel->cdc_dev_.in_ep;
 
-  auto callback = [this, channel](const usb_host::TransferStatus &status) {
+  auto callback = [channel](const usb_host::TransferStatus &status) {
+    auto *self = static_cast<USBUartTypeFT23XX *>(channel->get_parent());
     if (!status.success) {
       ESP_LOGE(TAG, "RX Transfer failed, status=%s", esp_err_to_name(status.error_code));
       channel->input_started_.store(0);
@@ -291,19 +292,19 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
     if (uart_data_len > 0) {
       ESP_LOGV(TAG, "RX callback: Received %zu bytes, channel=%d", uart_data_len, channel->index_);
       if (!channel->dummy_receiver_) {
-        UsbDataChunk *chunk = this->chunk_pool_.allocate();
+        UsbDataChunk *chunk = self->chunk_pool_.allocate();
         if (chunk == nullptr) {
           // Out of memory, as has_input_room_() reserved a chunk for this transfer
-          this->usb_data_queue_.increment_dropped_count();
-          this->retry_input_later_(channel);
+          self->usb_data_queue_.increment_dropped_count();
+          self->retry_input_later_(channel);
           return;
         }
         // Strip the 2-byte FTDI header before queuing.
         memcpy(chunk->data, status.data + 2, uart_data_len);
         chunk->length = static_cast<uint16_t>(uart_data_len);
         chunk->channel = channel;
-        this->usb_data_queue_.push(chunk);
-        this->enable_loop_soon_any_context();
+        self->usb_data_queue_.push(chunk);
+        self->enable_loop_soon_any_context();
         App.wake_loop_threadsafe();
       }
     } else if (status.data_len >= 2) {
@@ -312,9 +313,10 @@ void USBUartTypeFT23XX::start_input(USBUartChannelBase *channel) {
     }
 
     channel->input_started_.store(0);
-    this->start_input(channel);
+    self->start_input(channel);
   };
 
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
   // transfer_in() logs why it failed
   if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize))
     this->retry_input_later_(channel);

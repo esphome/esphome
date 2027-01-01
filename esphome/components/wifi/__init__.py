@@ -87,8 +87,12 @@ from . import wpa2_eap
 
 _LOGGER = logging.getLogger(__name__)
 
-AUTO_LOAD = ["network"]
 DOMAIN = "wifi"
+
+
+def AUTO_LOAD() -> list[str]:
+    return ["network", "esp32_wifi"] if CORE.is_esp32 else ["network"]
+
 
 NO_WIFI_VARIANTS = const.NO_WIFI_VARIANTS
 

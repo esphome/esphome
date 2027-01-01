@@ -16,6 +16,7 @@ from esphome.components.const import (
     CONF_ENABLE_OTA_DOWNGRADE_PROTECTION,
     CONF_IGNORE_NOT_FOUND,
 )
+from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADVANCED,
@@ -125,6 +126,12 @@ _LOGGER = logging.getLogger(__name__)
 AUTO_LOAD = ["preferences"]
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "esp32"
+
+# esp32_power_management adds the define for enable_gpio_wakeup
+FILTER_SOURCE_FILES = filter_source_files_from_defines(
+    {"gpio_wakeup.cpp": "USE_GPIO_LIGHTSLEEP_WAKEUP"}
+)
+
 IS_TARGET_PLATFORM = True
 
 CONF_ASSERTION_LEVEL = "assertion_level"

@@ -193,8 +193,13 @@ struct Radio : public packet_interface::PacketInterface {
       return std::ranges::any_of(
           this->on_air, [&](const OnAir &frame) { return !this->is_over(frame.end) && source(frame.packet) == from; });
     };
+    const auto is_acknowledgement = [](const Bytes &packet) {
+      Frame frame;
+      return frame.decode(packet) && frame.is_acknowledgement();
+    };
     for (size_t i = 0; i < this->waiting.size();) {
-      if (this->waiting[i].first <= this->now && !is_sending(source(this->waiting[i].second))) {
+      const bool has_to_wait = this->is_polite && this->is_busy() && !is_acknowledgement(this->waiting[i].second);
+      if (this->waiting[i].first <= this->now && !has_to_wait && !is_sending(source(this->waiting[i].second))) {
         this->transmit(false, this->waiting[i].second);
         this->waiting.erase(this->waiting.begin() + i);
       } else {
@@ -232,6 +237,7 @@ struct Radio : public packet_interface::PacketInterface {
   std::vector<Bytes> sent;
   std::vector<uint32_t> sent_at;
   bool jammed{false};
+  bool is_polite{false};  // The devices wait until the channel is free
   // How many of the next frames in each direction are lost
   int lose_from_access_point{0};
   int lose_from_device{0};
@@ -630,6 +636,13 @@ class AccessPointTest : public ::testing::Test {
         this->loop_entities();
       }
     }
+  }
+  // The hub restarts while it cannot hear any device, so none is verified yet afterwards
+  void restart_unverified_() {
+    this->radio_.loss = 1;
+    this->restart_();
+    this->run_(10000);
+    this->radio_.loss = 0;
   }
   // Fails instead of waiting forever
   void run_until_(const std::function<bool()> &condition) {
