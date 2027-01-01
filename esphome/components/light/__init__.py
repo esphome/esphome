@@ -523,7 +523,7 @@ def _set_light_type(type_: LightType) -> Callable[[ConfigType], ConfigType]:
     return validator
 
 
-def _light_type(config: ConfigType) -> LightType | None:
+def light_type(config: ConfigType) -> LightType | None:
     """The type a typed light schema recorded; None for one built on the bare `light.LIGHT_SCHEMA`."""
     light_id = config[CONF_ID]
     entry = _get_data().light_types.get(id(light_id))
@@ -631,7 +631,7 @@ def _deprecated_schema_constant(
 ) -> cv.Schema:
     """A copy of `schema` that warns when a platform builds on it instead of light_schema()."""
     name = f"{type_.name}_LIGHT_SCHEMA" if type_ is not None else "LIGHT_SCHEMA"
-    light_type = type_.name if type_ is not None else "<type>"
+    type_name = type_.name if type_ is not None else "<type>"
 
     def validator(config: ConfigType) -> ConfigType:
         _LOGGER.warning(
@@ -640,7 +640,7 @@ def _deprecated_schema_constant(
             "https://developers.esphome.io/architecture/components/light/#configuration-schema. "
             "If you are seeing this, report an issue to the external_component author and ask them to update it.",
             name,
-            light_type,
+            type_name,
         )
         return config
 
@@ -818,7 +818,7 @@ def _light_component_config(config: ConfigType) -> ConfigType:
 
 
 async def register_light(output_var, config):
-    if _light_type(config) != LightType.BINARY:
+    if light_type(config) != LightType.BINARY:
         # Compiles in color modes and transitions; a build with only on/off lights leaves them out
         cg.add_define("USE_LIGHT_BRIGHTNESS")
     light_var = cg.new_Pvariable(config[CONF_ID], output_var)
