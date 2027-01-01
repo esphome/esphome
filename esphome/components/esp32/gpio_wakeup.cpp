@@ -93,10 +93,19 @@ static esp_err_t light_sleep_enter_cb(int64_t, void *) {
   return err;
 }
 
+// Runs with interrupts still off after the wake. Moving the pads to LP IO and back can latch the armed level of an
+// idle pin, which the ISR would take as a whole pulse; a pin that really is at the armed level latches again.
+static esp_err_t light_sleep_exit_cb(int64_t, void *) {
+  gpio_ll_clear_intr_status(GPIO_HAL.dev, edge_pins);
+  return ESP_OK;
+}
+
 esp_err_t register_gpio_wakeup_sleep_callback() {
   esp_pm_sleep_cbs_register_config_t cbs_conf = {};
   cbs_conf.enter_cb = &light_sleep_enter_cb;
   cbs_conf.enter_cb_prior = 1;
+  cbs_conf.exit_cb = &light_sleep_exit_cb;
+  cbs_conf.exit_cb_prior = 1;
   return esp_pm_light_sleep_register_cbs(&cbs_conf);
 }
 
