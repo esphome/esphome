@@ -81,6 +81,12 @@ class BLEClient final : public BLEClientBase {
     this->connect_callback_.add(std::forward<F>(callback));
   }
 #endif
+#ifdef USE_BLE_CLIENT_ON_DISCONNECT
+  /// Runs on ESP_GATTC_CLOSE_EVT, after every node has handled it.
+  template<typename F> void add_on_disconnect_callback(F &&callback) {
+    this->disconnect_callback_.add(std::forward<F>(callback));
+  }
+#endif
 
  protected:
   bool all_nodes_established_();
@@ -88,6 +94,9 @@ class BLEClient final : public BLEClientBase {
   std::vector<BLEClientNode *> nodes_;
 #ifdef USE_BLE_CLIENT_ON_CONNECT
   CallbackManager<void()> connect_callback_;
+#endif
+#ifdef USE_BLE_CLIENT_ON_DISCONNECT
+  CallbackManager<void()> disconnect_callback_;
 #endif
 };
 

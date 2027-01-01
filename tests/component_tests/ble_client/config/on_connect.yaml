@@ -17,3 +17,5 @@ ble_client:
           service_uuid: 180F
           characteristic_uuid: 2A19
           value: [0x01]
+    on_disconnect:
+      - ble_client.connect: test_blec

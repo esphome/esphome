@@ -56,6 +56,11 @@ bool BLEClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t es
   if (event == ESP_GATTC_SEARCH_CMPL_EVT)
     this->connect_callback_.call();
 #endif
+#ifdef USE_BLE_CLIENT_ON_DISCONNECT
+  // CLOSE and not DISCONNECT, which also comes when no link was open
+  if (event == ESP_GATTC_CLOSE_EVT)
+    this->disconnect_callback_.call();
+#endif
 
   // The release frees the GATT cache that BLEClientBase's CCCD lookup still needs.
   // The last REG_FOR_NOTIFY event clears the counter before node dispatch, so the release still runs here.
