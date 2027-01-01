@@ -24,6 +24,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S2,
     VARIANT_ESP32S3,
     VARIANT_ESP32S31,
+    get_esp32_variant,
     variant_filtered_enum,
 )
 from esphome.config_helpers import (
@@ -358,6 +359,39 @@ def validate_nrf52_config(config: ConfigType) -> ConfigType:
         if pin[CONF_MODE].get(CONF_OPEN_DRAIN):
             raise cv.Invalid("The nRF52 UART cannot drive a pin open drain", path=[key])
     return config
+
+
+def validate_uart_num(value):
+    if not CORE.is_esp32:
+        return value
+
+    variant = get_esp32_variant()
+
+    uart_counts = {
+        VARIANT_ESP32: 3,
+        VARIANT_ESP32S2: 2,
+        VARIANT_ESP32S3: 3,
+        VARIANT_ESP32C2: 2,
+        VARIANT_ESP32C3: 2,
+        VARIANT_ESP32C5: 2,
+        VARIANT_ESP32C6: 2,
+        VARIANT_ESP32C61: 3,
+        VARIANT_ESP32H2: 2,
+        VARIANT_ESP32H4: 2,
+        VARIANT_ESP32H21: 2,
+        VARIANT_ESP32S31: 4,
+        VARIANT_ESP32P4: 5,
+    }
+
+    uart_count = uart_counts.get(variant)
+
+    if uart_count is not None and value >= uart_count:
+        raise cv.Invalid(
+            f"uart_num: {value} is not available on {variant}. "
+            f"Available UART numbers are 0-{uart_count - 1}."
+        )
+
+    return value
 
 
 def _uart_declare_type(value):

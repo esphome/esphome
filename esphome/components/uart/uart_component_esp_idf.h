@@ -11,6 +11,8 @@
 
 namespace esphome::uart {
 
+void reserve_uart_num(uint8_t uart_num);
+
 /// ESP-IDF UART driver wrapper.
 ///
 /// Thread safety: All public methods must only be called from the main loop.
