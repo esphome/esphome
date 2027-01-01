@@ -115,6 +115,8 @@ class NullPin : public GPIOPin {
 
   friend class SPIDelegate;
 
+  friend class SPIDelegateThreeWire;
+
   friend class Utility;
 
  public:

@@ -42,8 +42,10 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
   }
 
   void write(uint16_t data, size_t num_bits) override {
+    if (num_bits == 0)
+      return;  // The device may be answering
     this->drive_line_();
-    if (this->clock_phase_ == CLOCK_PHASE_TRAILING || num_bits == 0) {
+    if (this->clock_phase_ == CLOCK_PHASE_TRAILING) {
       this->transfer_(data, num_bits);
       this->release_line_();
       return;
@@ -60,10 +62,16 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
   }
 
  protected:
-  void drive_line_() { this->sdo_pin_->pin_mode(this->sdo_pin_->get_flags()); }
+  // Both pins are the same. A read also writes zeros, which would drive an input with a pull-up on an RP2, so they go
+  // nowhere while the line is released.
+  void drive_line_() {
+    this->sdo_pin_ = this->sdi_pin_;
+    this->sdo_pin_->pin_mode(this->sdo_pin_->get_flags());
+  }
   void release_line_() {
-    this->sdo_pin_->pin_mode(gpio::FLAG_INPUT |
-                             (this->sdo_pin_->get_flags() & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN)));
+    this->sdo_pin_ = NullPin::NULL_PIN;
+    this->sdi_pin_->pin_mode(gpio::FLAG_INPUT |
+                             (this->sdi_pin_->get_flags() & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN)));
   }
 };
 #endif

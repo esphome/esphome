@@ -93,6 +93,7 @@ class LinePin : public GPIOPin {
       this->line_.set_clock(value);
     } else {
       this->line_.level = value;
+      this->line_.conflict |= !this->line_.host_drives;  // Drives the line on some chips, also as an input
     }
   }
 
@@ -164,6 +165,7 @@ TEST_P(SPIThreeWire, ReadsAfterAHeaderOfNineBits) {
   this->line_.answer = {0xA5};
   this->device_.enable();
   this->device_.write(0x155, 9);
+  this->device_.write(0, 0);  // It already answers
   this->device_.read_array(&received, 1);
   this->device_.disable();
   EXPECT_EQ(this->line_.received, 0x155);
