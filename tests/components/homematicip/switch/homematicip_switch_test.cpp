@@ -823,24 +823,52 @@ TEST_F(HomematicIPTest, DoesNotAnswerAnOlderReportWhenTheDeviceIsBack) {
   EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
 }
 
-// The device was heard, but did not hear the hub for some time
+// The device was heard, but did not hear the hub for some time. Someone who sends the report again does not make it
+// new.
 TEST_F(HomematicIPTest, AReportDoesNotCountMuchLater) {
   this->pair_();
-  this->out_of_reach_();
-  this->control_(true, 20000);
-  this->switch_.paired = true;
-  this->radio_.lose_from_access_point = 1000;
-  this->switch_.relay = true;
-  this->switch_.report(this->switch_.status(), 0x85);
+  for (const bool is_replayed : {false, true}) {
+    SCOPED_TRACE(is_replayed);
+    this->switch_.switch_by_hand(false);
+    this->run_(1000);
+    this->out_of_reach_();
+    this->control_(true, 20000);
+    this->switch_.paired = true;
+    this->radio_.lose_from_access_point = 1000;
+    this->switch_.relay = true;
+    this->switch_.report(this->switch_.status(), 0x85);
+    const Bytes recorded = to_packet(this->switch_.last);
+    this->run_(1000);
+    this->switch_.send_again = 0;  // It gave up
+    for (int i = 0; i < 12; i++) {
+      if (is_replayed)
+        this->radio_.waiting.emplace_back(0, recorded);
+      this->run_(5000);
+    }
+    this->radio_.lose_from_access_point = 0;
+    this->switch_.relay = false;
+    this->states_.clear();
+    this->device_->request_status();
+    this->run_(3000);
+    EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+    EXPECT_EQ(std::ranges::count(this->states_, true), 0);
+  }
+}
+
+// The hub does not know the counter then, and the next frame of the device has the one after that of the recording
+TEST_F(HomematicIPTest, ARecordedReportDoesNotCountAfterARestart) {
+  this->pair_();
+  const Bytes recorded = this->switch_.switch_by_hand(true);
   this->run_(1000);
-  this->switch_.send_again = 0;  // It gave up
-  this->run_(60000);
-  this->radio_.lose_from_access_point = 0;
-  this->switch_.relay = false;
-  this->states_.clear();
-  this->device_->request_status();
-  this->run_(3000);
-  EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+  ASSERT_TRUE(this->relay_->state);
+  this->radio_.loss = 1;
+  this->restart_();
+  this->run_(10000);
+  this->radio_.loss = 0;
+  this->switch_.relay = false;  // And it could not tell
+  this->radio_.waiting.emplace_back(0, recorded);
+  this->run_(5000);
+  EXPECT_FALSE(this->statuses_.back().message.empty());
   EXPECT_EQ(std::ranges::count(this->states_, true), 0);
 }
 

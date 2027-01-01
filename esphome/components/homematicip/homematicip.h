@@ -242,12 +242,17 @@ class Device final {
       this->contact_publisher_(connected, rssi);
 #endif
   }
+  bool sleeps_() const {
+#ifdef USE_HOMEMATICIP_SLEEPING
+    return this->is_sleeping_;
+#else
+    return false;
+#endif
+  }
   void request_(Task task) {
     if (task == Task::TASK_STATUS) {
-#ifdef USE_HOMEMATICIP_SLEEPING
-      if (this->is_sleeping_)
+      if (this->sleeps_())
         return;  // It would not hear this, and reports its state every few minutes
-#endif
       this->unasked_channels_ = this->status_channels_;
     }
     this->requested_ |= static_cast<uint8_t>(task);
@@ -415,6 +420,7 @@ class HomematicIP final : public Component {
 #endif
     return this->held_message_of_others_;
   }
+  void hold_message_(const Device &device, const Frame &frame, uint32_t now);
   /// Of a message from before the device was verified
   void log_ignored_(const Device &device, const LogString *what);
 #ifdef USE_HOMEMATICIP_CUSTOM

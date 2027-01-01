@@ -437,11 +437,7 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 Frame HomematicIP::make_reply_(Device &device, const Frame &frame) {
   // After pairing, the device ignores everything else until it knows the counter. For a press, or a message of a device
   // that then sleeps again, this also works as an acknowledgement. The reply shows whether it was sent just before.
-#ifdef USE_HOMEMATICIP_SLEEPING
-  const bool needs_proof = is_press(frame) || (device.is_sleeping_ && is_message(frame));
-#else
-  const bool needs_proof = is_press(frame);
-#endif
+  const bool needs_proof = is_press(frame) || (device.sleeps_() && is_message(frame));
   if ((confirms_pairing(frame) || (!device.verified_ && needs_proof)) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REQUEST, frame.counter());
   if (is_counter(frame, COUNTER_REQUEST) && this->has_counter_())
@@ -653,10 +649,8 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     }
   }
   if (!device.verified_) {
-    // With the same counter, it was used already. What a custom device sent may start something, which must not happen
-    // twice, and after a restart, the hub does not know the counter.
-    if (is_message(frame) && !is_press(frame) && !device.is_custom_() && counter != device.counter_)
-      this->held_message_(device) = {frame, now};
+    if (is_message(frame) && !is_press(frame))
+      this->hold_message_(device, frame, now);
 #ifdef USE_HOMEMATICIP_CUSTOM
     if (device.is_custom_())
       this->log_unused_(device, frame, LOG_STR("may have sent"));  // As it can also be a recording
@@ -711,6 +705,19 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     this->log_unused_(device, frame, LOG_STR("also sent"));
 #endif
   }
+}
+
+void HomematicIP::hold_message_(const Device &device, const Frame &frame, uint32_t now) {
+  const uint32_t counter = frame.counter();
+  // With the same counter, it was used already. What a custom device sent may start something, which must not happen
+  // twice. After a restart, the hub does not know the counter and asks for the state. It cannot ask a device that
+  // sleeps, but the last message of that one still shows its state.
+  if (device.is_custom_() || counter == device.counter_ || (device.counter_ == 0 && !device.sleeps_()))
+    return;
+  HeldMessage &held = this->held_message_(device);
+  // The same one again is not newer, as someone else can send it any time
+  if (held.frame.source() != frame.source() || held.frame.counter() != counter)
+    held = {frame, now};
 }
 
 void HomematicIP::log_ignored_(const Device &device, const LogString *what) {
