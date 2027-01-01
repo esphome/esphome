@@ -140,7 +140,7 @@ void TuyaUART::loop() {
   if (this->send_only_) {
     // RX is not connected: whatever arrives is noise
     this->discard_available();
-    this->process_command_queue_();
+    this->process_command_queue();
     return;
   }
 #ifdef USE_TUYA_MCU_WATCHDOG_RESET
