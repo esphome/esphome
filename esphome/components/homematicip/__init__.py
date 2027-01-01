@@ -21,12 +21,15 @@ from esphome.components.packet_interface.layers import CONF_ADDRESSING, STACK_OR
 from esphome.config import iter_ids
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_CHANNEL,
     CONF_CODE,
+    CONF_CUSTOM,
     CONF_DEVICES,
     CONF_DURATION,
     CONF_ID,
     CONF_MODEL,
     CONF_NUMBER,
+    CONF_ON_MESSAGE,
     CONF_TEMPERATURE_OFFSET,
     CONF_TIME_ID,
     CONF_TYPE,
@@ -54,6 +57,7 @@ KIND_RELAY = "relay"
 KIND_SHUTTER = "shutter"
 KIND_THERMOSTAT = "thermostat"
 KIND_VALVES = "valve actuator"
+KIND_CUSTOM = "device of a custom model"
 TYPE_RELAY = "relay"
 MODEL_PLUG = "bosch-smart-plug"
 MAX_DEVICES = 255
@@ -73,6 +77,8 @@ MODELS = {
     "bosch-shutter-control": (KIND_SHUTTER, 354, 3, 2),
     MODEL_PLUG: (KIND_RELAY, 273, 2, 0),
     "hmip-falmot-c8": (KIND_VALVES, 592, 1, 0),
+    # Any device. The log shows its messages, and automations get them.
+    CONF_CUSTOM: (KIND_CUSTOM, 0, 0, 0),
 }
 # Channel, list, index and size in bytes of each setting that a device keeps in its memory
 SETTINGS = {
@@ -100,6 +106,7 @@ REQUIRED_SETTINGS = {
         CONF_VALVE_TYPE: ("normally_closed", "normally_open"),
     },
     KIND_VALVES: {},
+    KIND_CUSTOM: {},
 }
 
 homematicip_ns = cg.esphome_ns.namespace("homematicip")
@@ -201,6 +208,16 @@ _SLAT_SCHEMA = {
 }
 
 
+# The hub asks for the values of this channel when it starts, and when a device only confirms a command
+_CUSTOM_SCHEMA = {
+    cv.Optional(CONF_CHANNEL): cv.int_range(0, 15),
+    cv.Optional(CONF_ON_MESSAGE): automation.validate_synchronous_automation(
+        "homematicip on_message", "message"
+    ),
+}
+_KIND_SCHEMAS = {KIND_SHUTTER: _SLAT_SCHEMA, KIND_CUSTOM: _CUSTOM_SCHEMA}
+
+
 def _device_schema(kind: str) -> cv.Schema:
     return cv.Schema(
         {
@@ -211,7 +228,7 @@ def _device_schema(kind: str) -> cv.Schema:
                 cv.Required(key): cv.one_of(*options, lower=True, space="_")
                 for key, options in REQUIRED_SETTINGS[kind].items()
             },
-            **(_SLAT_SCHEMA if kind == KIND_SHUTTER else {}),
+            **_KIND_SCHEMAS.get(kind, {}),
         }
     )
 
@@ -306,16 +323,27 @@ async def to_code(config: ConfigType) -> None:
         config, interface, clock, HexInt(address), cg.ArrayInitializer(*network_key)
     )
     preferences.reserve_preferences(1, 4, in_flash=True)
+    custom_devices = []
     for device in config[CONF_DEVICES]:
         device_address = HexInt(address + device[CONF_NUMBER])
         kind, type_, channel, _ = MODELS[device[CONF_MODEL]]
+        channel = device.get(CONF_CHANNEL, channel)
         var = cg.new_Pvariable(device[CONF_ID], device_address, type_, channel)
         cg.add(_register_device(hub, var))
+        if kind == KIND_CUSTOM:
+            cg.add_define("USE_HOMEMATICIP_CUSTOM")
+            custom_devices.append((var, device))
         for key, options in REQUIRED_SETTINGS[kind].items():
             cg.add(get_setting(var, key).set_initial(options.index(device[key])))
         if (slat_time := device.get(CONF_SLAT_TIME)) is not None:
             steps = math.ceil(slat_time.total_milliseconds / 10)
             cg.add(get_setting(var, CONF_SLAT_TIME).set_initial(steps))
+    # After all devices exist, as an automation may use one that is listed later
+    for var, device in custom_devices:
+        for conf in device.get(CONF_ON_MESSAGE, []):
+            await automation.build_callback_automation(
+                var, "add_on_message_callback", [(cg.byte_span, "message")], conf
+            )
 
 
 PAIR_SCHEMA = cv.Schema(

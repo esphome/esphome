@@ -129,6 +129,26 @@ def test_only_a_thermostat_needs_its_settings(
 
 
 @pytest.mark.parametrize(
+    ("device", "match"),
+    [
+        ({"model": "custom", "channel": 16}, "at most 15"),
+        ({"model": "custom", "channel": -1}, "at least 0"),
+        # The message is only valid until the trigger returns
+        ({"model": "custom", "on_message": [{"delay": "1s"}]}, "on_message"),
+        ({"model": MODEL, "channel": 3}, "extra keys not allowed"),
+        ({"model": MODEL, "on_message": []}, "extra keys not allowed"),
+    ],
+)
+def test_wrong_options_of_a_custom_device_are_refused(
+    device: ConfigType, match: str
+) -> None:
+    with pytest.raises(cv.Invalid, match=match):
+        homematicip.CONFIG_SCHEMA(
+            {"network_key": KEY, "devices": [{"number": 1, **device}]}
+        )
+
+
+@pytest.mark.parametrize(
     ("model", "slat_time", "match"),
     [
         (MODEL, "2s", "extra keys not allowed"),
@@ -665,6 +685,20 @@ def test_a_running_time_reaches_the_shutter(
 def test_a_number_entry_needs_a_number() -> None:
     with pytest.raises(cv.Invalid, match="at least one of"):
         number.CONFIG_SCHEMA({"homematicip_device_id": "device"})
+
+
+def test_a_custom_device_is_asked_for_channel_0(test_main: str) -> None:
+    assert "new(homematicip_custom_2) homematicip::Device(0x16B06A, 0, 0);" in test_main
+
+
+def test_a_custom_device_hands_on_its_messages(test_main: str) -> None:
+    """Of any type, and its state comes from the channel in the configuration."""
+    expected = (
+        "new(homematicip_custom) homematicip::Device(0x16B06B, 0, 3);",
+        "homematicip_custom->add_on_message_callback(",
+    )
+    assert [code for code in expected if code not in test_main] == []
+    assert "USE_HOMEMATICIP_CUSTOM" in {define.name for define in CORE.defines}
 
 
 def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:

@@ -11,6 +11,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_HOMEMATICIP_LEVELS")
         cg.add_define("USE_HOMEMATICIP_BUTTON_PUBLISHER")
         cg.add_define("USE_HOMEMATICIP_CONTACT_PUBLISHER")
+        cg.add_define("USE_HOMEMATICIP_CUSTOM")
         cg.add_define("USE_SWITCH")
 
     manifest.to_code = to_code_testing
