@@ -214,6 +214,9 @@ void gpio_wakeup_detach(const ESP32InternalGPIOPin &pin) {
   gpio_wakeup_disable(num);
   // gpio_wakeup_disable() turns sleep selection back on where IDF applies its sleep GPIO workaround
   gpio_sleep_sel_dis(num);
+  // The per-pin disable leaves the GPIO wake source on, which keeps RTC peripherals powered in deep sleep
+  if (gpio_wake_armed == bit)
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
 #endif
   // Cleared last: gpio_wakeup_release_pad() checks it
   gpio_wake_armed &= ~bit;
