@@ -601,6 +601,31 @@ TEST_F(CoverTest, AMoveThatWaitsIsDroppedWhenSomeoneStopsTheShutter) {
   }
 }
 
+// The second command came before the first one was confirmed
+TEST_F(CoverTest, AMoveThatWaitsAfterAQuickCommandDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->shutter_);
+  for (const bool stops : {false, true}) {
+    for (const uint32_t gap : {20, 60, 100, 300}) {
+      SCOPED_TRACE(::testing::Message() << stops << " after " << gap);
+      if (stops) {
+        this->use_all_commands_(0);
+        this->run_(3000);
+        this->stop_();
+        this->run_(gap);
+      } else {
+        this->use_all_commands_(0.52f, gap);
+      }
+      this->move_(1);
+      this->run_(12000);
+      ASSERT_EQ(this->shutter_.direction, 0);
+      this->shutter_.move(0);
+      this->shutter_.report(this->shutter_.status(), 0x85);
+      this->run_(60000);
+      EXPECT_FLOAT_EQ(this->shutter_.level, 0);
+    }
+  }
+}
+
 // As recorded, it turns its slats after the move. Then only the other channel moves all the time.
 TEST_F(CoverTest, TurningTheSlatsIsNotByHand) {
   this->pair_(this->shutter_);

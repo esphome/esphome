@@ -243,7 +243,7 @@ class Device final {
     this->is_interrupted_ = false;
     this->is_limited_ = false;  // Not known yet
     if (this->next_command_.empty())
-      this->is_last_confirmed_ = this->command_.empty();
+      this->is_last_certain_ = this->command_.empty();
     if (command[0] == COMMAND_STOP) {
       this->send_next_step(command);
     } else {
@@ -361,13 +361,16 @@ class Device final {
   }
   /// To the last message that it got.
   bool is_reply_(std::span<const uint8_t> message) const;
-  /// Whether a frame to all routers asks for its state, as its next message to the hub could take hours.
+  /// Whether a frame to all routers asks for its state, as its next message to the hub could take hours. A plug that
+  /// was reset is a router only after it got its setting.
   bool is_missed_() const {
+    if (this->verified_)
+      return false;
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
-    return !this->verified_ && (this->contact_publisher_ != nullptr || this->is_router_());
-#else
-    return !this->verified_ && this->is_router_();
+    if (this->contact_publisher_ != nullptr)
+      return true;
 #endif
+    return this->is_router_() || this->pending_setting_() != nullptr;
   }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
   /// The next command replaces the last one. False if it has to wait, as there were too many.
@@ -564,10 +567,10 @@ class Device final {
   static constexpr uint32_t ASK_MISSING_MS = 60000;
   RateLimiter<ASK_MISSING_MS> ask_missing_;  // At the edge of its range, it comes and goes
 #endif
-  bool is_last_confirmed_{true};  // The command before the next one, when that came
-  bool is_limited_{false};        // The next command had to wait, as there were too many
-  bool is_interrupted_{false};    // The answer to the last message may still come
-  uint16_t failures_{0};          // In sends, so that the frames of an interrupted exchange count as well
+  bool is_last_certain_{true};  // Whether the command before the next one was confirmed or given up
+  bool is_limited_{false};      // The next command had to wait, as there were too many
+  bool is_interrupted_{false};  // The answer to the last message may still come
+  uint16_t failures_{0};        // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
   static constexpr uint32_t RETRY_MS = 2500;

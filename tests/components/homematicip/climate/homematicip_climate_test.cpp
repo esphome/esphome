@@ -587,6 +587,45 @@ TEST_F(ClimateTest, ATargetBeforeATargetIsNotByHand) {
   }
 }
 
+// The second setting came before the first one was confirmed
+TEST_F(ClimateTest, ASettingThatWaitsAfterAQuickOneDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool cools : {false, true}) {
+    for (const uint32_t gap : {5, 20, 40, 60, 80, 100, 300}) {
+      SCOPED_TRACE(::testing::Message() << cools << " after " << gap);
+      this->use_all_commands_(9);
+      this->set_(23.0f);
+      this->run_(gap);
+      this->set_(cools ? climate::CLIMATE_MODE_COOL : climate::CLIMATE_MODE_HEAT, 26.0f);
+      this->run_(5000);
+      EXPECT_EQ(this->thermostat_.target, 46);
+      this->thermostat_.target = 36;
+      this->thermostat_.report(this->thermostat_.status());
+      this->run_(60000);
+      EXPECT_EQ(this->thermostat_.target, 36);
+      EXPECT_FALSE(this->thermostat_.is_cooling);
+    }
+  }
+}
+
+// It followed its own program after a power failure
+TEST_F(ClimateTest, ASettingThatTheHubWantsToRestoreDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->thermostat_);
+  for (const bool cools : {false, true}) {
+    SCOPED_TRACE(cools);
+    this->use_all_commands_(10, cools ? climate::CLIMATE_MODE_COOL : climate::CLIMATE_MODE_HEAT, cools ? 26.0f : 20.0f);
+    this->thermostat_.lose_setting();
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(3000);
+    this->thermostat_.mode = 0x40;
+    this->thermostat_.target = 36;
+    this->thermostat_.report(this->thermostat_.status());
+    this->run_(90000);
+    EXPECT_EQ(this->thermostat_.target, 36);
+    EXPECT_FALSE(this->thermostat_.is_cooling);
+  }
+}
+
 // The hub sets it again when it follows its own program. A report can show that while a newer setting waits.
 TEST_F(ClimateTest, ASettingThatTheHubRestoredIsNotByHand) {
   this->pair_(this->thermostat_);

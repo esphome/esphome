@@ -490,6 +490,24 @@ TEST_F(RouterTest, AResetPlugIsNotUsedUntilItHasItsSetting) {
   }
 }
 
+// It had no power just then. Later it looks for routers, as always.
+TEST_F(RouterTest, AResetPlugGetsItsSettingWhenItIsBack) {
+  this->pair_both_();
+  this->plug_.forget();
+  this->plug_.memory.clear();
+  this->plug_.messages.clear();
+  this->hub_->pair(255, QR_CODE_2);
+  this->plug_.next_request = millis() + 1;
+  this->run_until_([this] { return this->plug_.paired && this->plug_.knows_counter; });
+  this->plug_.is_unplugged = true;
+  this->run_(60000);
+  this->plug_.is_unplugged = false;
+  ASSERT_TRUE(this->plug_.memory.empty());
+  this->plug_.look_for_routers(NETWORK_KEY);
+  this->run_(10000);
+  EXPECT_EQ((this->plug_.memory[{0, 10, 1}]), 1);
+}
+
 TEST_F(RouterTest, GivesUpWhenNoOneReachesTheDevice) {
   this->pair_both_();
   this->go_away_and_report_();

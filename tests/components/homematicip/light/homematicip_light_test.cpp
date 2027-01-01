@@ -113,6 +113,25 @@ TEST_F(LightTest, ACommandBeforeTheOneThatWaitsIsNotByHand) {
   }
 }
 
+// The second command came before the first one was confirmed
+TEST_F(LightTest, ACommandThatWaitsAfterAQuickOneDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->lamp_);
+  for (const uint32_t gap : {5, 20, 40, 60, 80, 100, 300}) {
+    SCOPED_TRACE(gap);
+    this->use_up_commands_(9);
+    this->turn_(true);
+    this->run_(gap);
+    this->turn_(false);
+    this->run_(5000);
+    ASSERT_TRUE(this->lamp_.relay);
+    this->lamp_.switch_by_hand(false);
+    this->run_(2000);
+    this->lamp_.switch_by_hand(true);
+    this->run_(60000);
+    EXPECT_TRUE(this->lamp_.relay);
+  }
+}
+
 // The last one wins, also if someone uses the button of the lamp while a command waits
 TEST_F(LightTest, ACommandThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
   this->pair_(this->lamp_);
