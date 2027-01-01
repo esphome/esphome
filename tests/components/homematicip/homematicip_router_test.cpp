@@ -720,6 +720,47 @@ TEST_F(RouterTest, TheLastCommandCounts) {
   }
 }
 
+// The next move waits, as there were too many. Until then, the one before the stop must not count.
+TEST_F(RouterTest, AStopWinsAlsoWhileTheNextMoveWaits) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  this->plug_.is_deaf = true;
+  int overtaken = 0;
+  for (uint32_t pause = 0; pause < 3000; pause += 200) {
+    this->motor_.set_reach(false);
+    this->motor_.report(this->motor_.status());
+    this->run_(3000);
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++) {
+      this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+      this->run_(600);
+    }
+    this->motor_.set_reach(true);
+    this->plug_.is_searching = true;
+    this->plug_.is_heard = false;
+    this->third_device_->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+    this->run_(100);
+    this->plug_.is_heard = true;
+    this->run_(pause);
+    this->motor_.stopped_at = 0;
+    this->third_device_->send_command({COMMAND_STOP, 4});
+    this->run_(1);
+    this->third_device_->send_command({COMMAND_SET_LEVEL, 4, 0});
+    uint32_t moved_ms = 0;
+    for (int ms = 0; ms < 15000; ms++) {
+      this->run_(1);
+      moved_ms += this->motor_.stopped_at != 0 && this->motor_.is_moving;
+    }
+    overtaken += moved_ms != 0;
+    EXPECT_LT(moved_ms, 4000u) << pause;
+    EXPECT_FALSE(this->motor_.is_moving) << pause;
+    this->run_(90000);
+    EXPECT_TRUE(this->motor_.is_moving) << pause;  // The next one is not lost
+    this->plug_.is_searching = false;
+  }
+  EXPECT_GT(overtaken, 0);
+}
+
 // The plug acknowledges nothing until it has passed on the move, or not even the move. The shutter is out of reach, or
 // back in reach, so that the stop can overtake the move.
 TEST_F(RouterTest, AStopWinsAgainstAMoveThatThePlugStillHas) {

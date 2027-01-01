@@ -879,8 +879,10 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
       this->receive_settings_(device, message);
 #endif
     this->finish_exchange_(type != TYPE_ANSWER || message[2] < ANSWER_ERROR);
-    if (!stop.empty() && device.command_.empty() && device.next_command_.empty()) {
+    if (!stop.empty() && device.command_.empty()) {
+      const Command next = device.next_command_;  // It may have to wait, and replaces the stop as soon as it is sent
       device.send_next_step(stop);
+      device.next_command_ = next;
       device.retry_.mark(now);
     }
   }
