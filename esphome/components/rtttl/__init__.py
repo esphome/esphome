@@ -2,6 +2,7 @@ import logging
 
 from esphome import automation
 import esphome.codegen as cg
+from esphome.components.const import CONF_ON_FINISHED_PLAYBACK
 from esphome.components.output import FloatOutput
 from esphome.components.speaker import Speaker
 import esphome.config_validation as cv
@@ -16,7 +17,6 @@ DOMAIN = "rtttl"
 CONF_RTTTL = "rtttl"
 # The player keeps the song length in 16 bits
 MAX_SONG_LENGTH = 65535
-CONF_ON_FINISHED_PLAYBACK = "on_finished_playback"
 
 rtttl_ns = cg.esphome_ns.namespace("rtttl")
 
