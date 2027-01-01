@@ -484,10 +484,13 @@ class Device final {
   /// overtake what is sent now, such as a move a stop.
   void choose_way_() {
     const Device *const router = this->way_.router();
-    if (router != nullptr && (!router->verified_ || (this->verified_ && !this->way_.is_waiting())))
+    if (router == nullptr)
+      return;
+    if (!router->verified_ || (this->verified_ && !this->way_.is_waiting())) {
       this->way_.set_router(nullptr);
-    if (this->way_.router() != nullptr)
+    } else {
       this->unrequest_(Task::TASK_COUNTER);  // Only that of the router counts
+    }
   }
   /// A newer command replaces the message that waits for its answer. If that was no command, it is sent again.
   void drop_waiting_() {
@@ -500,9 +503,9 @@ class Device final {
     this->restart_setting_();
   }
   Task next_task_() const {
-    const uint8_t most_urgent = this->requested_ & -this->requested_;  // The lowest bit
-    const bool needs_counter = !this->verified_ && this->way_.router() == nullptr;
-    return this->requested_ != 0 && needs_counter ? Task::TASK_COUNTER : static_cast<Task>(most_urgent);
+    if (this->requested_ != 0 && !this->has_contact_())
+      return Task::TASK_COUNTER;
+    return static_cast<Task>(this->requested_ & -this->requested_);  // The lowest bit is the most urgent
   }
 
   const uint32_t address_;  // The device gets it when it is paired
