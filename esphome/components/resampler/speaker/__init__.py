@@ -6,7 +6,6 @@ from esphome.const import (
     CONF_BITS_PER_SAMPLE,
     CONF_BUFFER_DURATION,
     CONF_FILTERS,
-    CONF_ID,
     CONF_NUM_CHANNELS,
     CONF_OUTPUT_SPEAKER,
     CONF_SAMPLE_RATE,
@@ -86,8 +85,7 @@ FINAL_VALIDATE_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await speaker.register_speaker(var, config)
 
     await cg.add_variable(var.set_output_speaker, config[CONF_OUTPUT_SPEAKER])

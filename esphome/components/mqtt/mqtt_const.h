@@ -72,6 +72,7 @@
   X(MQTT_CURRENT_TEMPERATURE_STEP, "precision", "precision") \
   X(MQTT_CURRENT_TEMPERATURE_TEMPLATE, "curr_temp_tpl", "current_temperature_template") \
   X(MQTT_CURRENT_TEMPERATURE_TOPIC, "curr_temp_t", "current_temperature_topic") \
+  X(MQTT_DEFAULT_ENTITY_ID, "def_ent_id", "default_entity_id") \
   X(MQTT_DEVICE, "dev", "device") \
   X(MQTT_DEVICE_CLASS, "dev_cla", "device_class") \
   X(MQTT_DEVICE_CONNECTIONS, "cns", "connections") \
@@ -82,6 +83,7 @@
   X(MQTT_DEVICE_SUGGESTED_AREA, "sa", "suggested_area") \
   X(MQTT_DEVICE_SW_VERSION, "sw", "sw_version") \
   X(MQTT_DEVICE_HW_VERSION, "hw", "hw_version") \
+  X(MQTT_DEVICE_VIA_DEVICE, "via_device", "via_device") \
   X(MQTT_DIRECTION_COMMAND_TOPIC, "dir_cmd_t", "direction_command_topic") \
   X(MQTT_DIRECTION_STATE_TOPIC, "dir_stat_t", "direction_state_topic") \
   X(MQTT_DOCKED_TEMPLATE, "dock_tpl", "docked_template") \
@@ -138,7 +140,6 @@
   X(MQTT_MODE_STATE_TOPIC, "mode_stat_t", "mode_state_topic") \
   X(MQTT_MODES, "modes", "modes") \
   X(MQTT_NAME, "name", "name") \
-  X(MQTT_OBJECT_ID, "obj_id", "object_id") \
   X(MQTT_OFF_DELAY, "off_dly", "off_delay") \
   X(MQTT_ON_COMMAND_TYPE, "on_cmd_type", "on_command_type") \
   X(MQTT_OPTIMISTIC, "opt", "optimistic") \

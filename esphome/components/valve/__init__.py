@@ -26,7 +26,8 @@ from esphome.core.entity_helpers import (
     setup_device_class,
     setup_entity,
 )
-from esphome.cpp_generator import MockObjClass
+from esphome.cpp_generator import MockObj, MockObjClass
+from esphome.types import ConfigType, SafeExpType
 
 IS_PLATFORM_COMPONENT = True
 
@@ -60,13 +61,17 @@ validate_valve_operation = cv.enum(VALVE_OPERATIONS, upper=True)
 
 CONF_ON_CLOSED = "on_closed"
 
-# The state callback carries nothing; each automation fires only in its end state.
-_CALLBACK_AUTOMATIONS = (
-    automation.CallbackAutomation(
-        CONF_ON_OPEN, "add_on_state_callback", when="{parent}->is_fully_open()"
+# Each runs once, on the publish that enters its end state; a first publish counts as entering.
+_STATE_AUTOMATIONS = (
+    automation.GroupedAutomation(
+        CONF_ON_OPEN,
+        lambda valve: valve.is_fully_open(),
+        automation.ENTERED,
     ),
-    automation.CallbackAutomation(
-        CONF_ON_CLOSED, "add_on_state_callback", when="{parent}->is_fully_closed()"
+    automation.GroupedAutomation(
+        CONF_ON_CLOSED,
+        lambda valve: valve.is_fully_closed(),
+        automation.ENTERED,
     ),
 )
 
@@ -125,7 +130,9 @@ def valve_schema(
 async def _setup_valve_core(var, config):
     setup_device_class(config)
 
-    await automation.build_callback_automations(var, config, _CALLBACK_AUTOMATIONS)
+    await automation.build_grouped_callback_automations(
+        var, config, "add_on_state_callback", _STATE_AUTOMATIONS
+    )
 
     mqtt_ = await entity_helpers.setup_entity_integrations(var, config)
     if mqtt_ is not None:
@@ -137,7 +144,12 @@ async def _setup_valve_core(var, config):
             )
 
 
-async def register_valve(var, config):
+async def register_valve(
+    var: MockObj, config: ConfigType, *, preferences: bool = True
+) -> None:
+    """Register a valve; pass preferences=False when it never calls restore_state_()."""
+    if preferences:
+        cg.add_define("USE_VALVE_PREFERENCES")
     if not CORE.has_id(config[CONF_ID]):
         var = cg.Pvariable(config[CONF_ID], var)
     queue_entity_register("valve", config)
@@ -145,9 +157,11 @@ async def register_valve(var, config):
     await _setup_valve_core(var, config)
 
 
-async def new_valve(config, *args):
+async def new_valve(
+    config: ConfigType, *args: SafeExpType, preferences: bool = True
+) -> MockObj:
     var = cg.new_Pvariable(config[CONF_ID], *args)
-    await register_valve(var, config)
+    await register_valve(var, config, preferences=preferences)
     return var
 
 

@@ -144,8 +144,7 @@ async def build_basic_addressing(
     cg.add_define("USE_PACKET_INTERFACE_BASIC_ADDRESSING")
     # Addressing sits on the link itself, whose size is a number
     port_size = remaining_packet_size(link_size, HEADER_SIZE)
-    hub = cg.new_Pvariable(config[CONF_ID], link, config[CONF_ADDRESS])
-    await cg.register_component(hub, config)
+    hub = await cg.new_component(config, link, config[CONF_ADDRESS])
     if (peers := config.get(CONF_PEERS)) is None:
         port = await _new_port(
             config[CONF_PORT_ID], hub, config[CONF_DESTINATION], True

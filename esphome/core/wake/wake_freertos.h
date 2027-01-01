@@ -34,8 +34,8 @@ __attribute__((always_inline)) inline void wake_main_task_any_context() {
 void wake_loop_isrsafe(BaseType_t *px_higher_priority_task_woken);
 void wake_loop_any_context();
 
-/// Called once from Application::setup() on the main task: wake notifications target this task.
-inline void wake_setup() { esphome_main_task_handle = xTaskGetCurrentTaskHandle(); }
+/// Nothing to set up on this platform: arch_init() stores the task that wake notifications target.
+inline void wake_setup() {}
 inline void ESPHOME_ALWAYS_INLINE wake_before_tick() {}
 
 inline void wake_scheduler_threadsafe() { esphome_main_task_notify(); }

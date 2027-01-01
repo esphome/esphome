@@ -91,8 +91,7 @@ enum OutputDataRate : uint8_t {
 
 /// This class implements support for the BMP3XX Temperature+Pressure sensor.
 class BMP3XXComponent : public PollingComponent {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"))
 
  public:
   void setup() override;
