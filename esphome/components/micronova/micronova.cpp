@@ -179,30 +179,71 @@ int MicroNova::read_stove_reply_() {
 }
 
 #ifdef USE_MICRONOVA_WRITER
-bool MicroNova::queue_write_command(uint8_t location, uint8_t address, uint8_t data) {
+MicroNovaCommand *MicroNova::find_queued_write_(uint8_t location, uint8_t address) {
+  for (auto &queued : this->write_queue_) {
+    if (queued.memory_location == (location | WRITE_BIT) && queued.memory_address == address) {
+      return &queued;
+    }
+  }
+  return nullptr;
+}
+
+bool MicroNova::enqueue_write_(uint8_t location, uint8_t address, uint8_t data) {
+  // Check if a write to the same address is already queued - update data in-place
+  if (auto *queued = this->find_queued_write_(location, address)) {
+    if (queued->data != data) {
+      ESP_LOGD(TAG, "Updating queued write [%02X,%02X] data 0x%02X -> 0x%02X", location, address, queued->data, data);
+      queued->data = data;
+    } else {
+      ESP_LOGV(TAG, "Write [%02X,%02X] with data 0x%02X already queued, skipping", location, address, data);
+    }
+    return true;
+  }
+
   MicroNovaCommand cmd;
   cmd.memory_location = location | WRITE_BIT;
   cmd.memory_address = address;
   cmd.data = data;
 
-  // Check if a write to the same address is already queued - update data in-place
-  for (auto &queued : this->write_queue_) {
-    if (queued.memory_location == cmd.memory_location && queued.memory_address == cmd.memory_address) {
-      if (queued.data != cmd.data) {
-        ESP_LOGD(TAG, "Updating queued write [%02X,%02X] data 0x%02X -> 0x%02X", location, address, queued.data, data);
-        queued.data = cmd.data;
-      } else {
-        ESP_LOGV(TAG, "Write [%02X,%02X] with data 0x%02X already queued, skipping", location, address, data);
-      }
-      return true;
-    }
-  }
-
   if (!this->write_queue_.push(cmd)) {
-    ESP_LOGW(TAG, "Write queue full, dropping command");
+    ESP_LOGW(TAG, "Write queue full, dropping command [%02X,%02X]", location, address);
     return false;
   }
   ESP_LOGD(TAG, "Queued write [%02X,%02X] (queue size: %u)", location, address, this->write_queue_.size());
+  return true;
+}
+
+bool MicroNova::queue_write_command(uint8_t location, uint8_t address, uint8_t data) {
+  if (!this->enqueue_write_(location, address, data)) {
+    return false;
+  }
+#ifdef MICRONOVA_LISTENER_COUNT
+  // Automatically queue sensor updates after write commands
+  this->request_update_listeners_();
+#endif
+  return true;
+}
+
+bool MicroNova::queue_write_command_pair(uint8_t location, uint8_t address, uint8_t mirror_location,
+                                         uint8_t mirror_address, uint8_t data) {
+  // Count the slots needed up front (writes already queued are updated in place and need none),
+  // so a nearly full queue cannot accept the first write and drop the second
+  size_t needed = 0;
+  if (this->find_queued_write_(location, address) == nullptr) {
+    needed++;
+  }
+  if ((location != mirror_location || address != mirror_address) &&
+      this->find_queued_write_(mirror_location, mirror_address) == nullptr) {
+    needed++;
+  }
+  if (WRITE_QUEUE_SIZE - this->write_queue_.size() < needed) {
+    ESP_LOGW(TAG, "Write queue full, dropping write pair [%02X,%02X] + [%02X,%02X]", location, address, mirror_location,
+             mirror_address);
+    return false;
+  }
+
+  this->enqueue_write_(location, address, data);
+  this->enqueue_write_(mirror_location, mirror_address, data);
 #ifdef MICRONOVA_LISTENER_COUNT
   // Automatically queue sensor updates after write commands
   this->request_update_listeners_();
