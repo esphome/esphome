@@ -82,7 +82,8 @@ enum class WiFiListAction : uint8_t {
   WIFI_LIST_ACTION_SEND_RESULTS,  // the results wifi holds are recent
   WIFI_LIST_ACTION_SEND_EMPTY,    // nothing recent to list, and no scan can be started
   WIFI_LIST_ACTION_START_SCAN,    // start a scan; its end sends the reply
-  WIFI_LIST_ACTION_WAIT,          // the running scan sends the reply
+  WIFI_LIST_ACTION_WATCH_SCAN,    // the scan wifi is running sends the reply
+  WIFI_LIST_ACTION_WAIT,          // the scan being watched sends the reply
 };
 
 /** Decides when a network list request is answered, and whether the results wifi holds are recent enough to send.
@@ -93,13 +94,16 @@ enum class WiFiListAction : uint8_t {
  */
 class WiFiListRequest {
  public:
-  WiFiListAction on_request(uint32_t now, bool has_results, bool can_scan) {
+  /// `wifi_scanning` is whether wifi runs a scan of its own; WATCH_SCAN and START_SCAN need on_scan_started().
+  WiFiListAction on_request(uint32_t now, bool has_results, bool can_scan, bool wifi_scanning) {
     if (this->is_recent_(now, has_results, can_scan ? SCAN_MAX_AGE_MS : SCAN_MAX_AGE_NO_SCAN_MS))
       return WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS;
-    if (!this->scanning_ && !can_scan)
+    if (!this->scanning_ && !can_scan && !wifi_scanning)
       return WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY;
     this->reply_pending_ = true;
-    return this->scanning_ ? WiFiListAction::WIFI_LIST_ACTION_WAIT : WiFiListAction::WIFI_LIST_ACTION_START_SCAN;
+    if (this->scanning_)
+      return WiFiListAction::WIFI_LIST_ACTION_WAIT;
+    return wifi_scanning ? WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN : WiFiListAction::WIFI_LIST_ACTION_START_SCAN;
   }
 
   /// Whether to scan ahead of the request a client is about to send.
@@ -110,10 +114,13 @@ class WiFiListRequest {
   void on_scan_started() { this->scanning_ = true; }
 
   /// New results from any scan. `complete` is false if they may hold only the configured networks.
-  /// Returns whether a client waits for them.
+  /// Returns whether a client waits for them. A waiting client is not sent incomplete results: wifi follows them
+  /// with a full scan while Improv is active, and the watch goes on (see is_scanning()).
   bool on_results(uint32_t now, bool complete) {
     this->results_time_ = now;
     this->results_valid_ = complete;
+    if (!complete && this->reply_pending_)
+      return false;
     return this->end_scan_();
   }
 
@@ -125,6 +132,9 @@ class WiFiListRequest {
   }
 
   void cancel_reply() { this->reply_pending_ = false; }
+
+  /// Whether a scan is watched, so its timeout must run.
+  bool is_scanning() const { return this->scanning_; }
 
  protected:
   bool is_recent_(uint32_t now, bool has_results, uint32_t max_age) const {

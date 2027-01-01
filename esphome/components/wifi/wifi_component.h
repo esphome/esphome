@@ -611,6 +611,8 @@ class WiFiComponent final : public Component {
   const wifi_scan_vector_t<WiFiScanResult> &get_scan_result() const { return scan_result_; }
   /// Whether the driver limited the last scan to one network, so its results may lack the others.
   bool is_scan_filtered() const { return this->is_scan_driver_filtered_(); }
+  /// Whether a scan to connect is running, including a wait for the driver to accept it.
+  bool is_scanning() const { return this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING; }
 
   network::IPAddress wifi_soft_ap_ip();
 

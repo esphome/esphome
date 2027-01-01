@@ -498,18 +498,22 @@ void ImprovBLEComponent::prescan_wifi_() {
 }
 
 void ImprovBLEComponent::start_wifi_scan_() {
+  this->watch_wifi_scan_();
+  wifi::global_wifi_component->start_scanning();
+}
+
+void ImprovBLEComponent::watch_wifi_scan_() {
   this->wifi_list_request_.on_scan_started();
   this->set_timeout(WIFI_SCAN_TIMEOUT_ID, WIFI_SCAN_TIMEOUT_MS, [this]() {
     ESP_LOGW(TAG, "Wi-Fi scan found nothing or did not run");
     if (this->wifi_list_request_.on_timeout())
       this->send_empty_wifi_list_();
   });
-  wifi::global_wifi_component->start_scanning();
 }
 
 void ImprovBLEComponent::request_wifi_list_() {
   switch (this->wifi_list_request_.on_request(App.get_loop_component_start_time(), this->has_wifi_results_(),
-                                              this->can_scan_wifi_())) {
+                                              this->can_scan_wifi_(), wifi::global_wifi_component->is_scanning())) {
     case WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS:
       this->send_wifi_list_();
       break;
@@ -520,18 +524,26 @@ void ImprovBLEComponent::request_wifi_list_() {
     case WiFiListAction::WIFI_LIST_ACTION_START_SCAN:
       this->start_wifi_scan_();
       break;
+    case WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN:
+      this->watch_wifi_scan_();
+      break;
     case WiFiListAction::WIFI_LIST_ACTION_WAIT:
       break;
   }
 }
 
 void ImprovBLEComponent::on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wifi::WiFiScanResult> &results) {
-  this->cancel_timeout(WIFI_SCAN_TIMEOUT_ID);
   // wifi keeps only the configured networks from a scan made while Improv is not active, and a scan started before
   // Improv may be limited to the stored network
   const bool complete = this->is_active() && !wifi::global_wifi_component->is_scan_filtered();
   if (this->wifi_list_request_.on_results(App.get_loop_component_start_time(), complete))
     this->send_wifi_list_();
+  // A client still waits for the full scan wifi starts next; it gets its own timeout
+  if (this->wifi_list_request_.is_scanning()) {
+    this->watch_wifi_scan_();
+  } else {
+    this->cancel_timeout(WIFI_SCAN_TIMEOUT_ID);
+  }
 }
 
 void ImprovBLEComponent::send_wifi_list_() {

@@ -119,9 +119,9 @@ TEST(ImprovBLEWiFiNetworkList, CrowdedScanFitsOneResponse) {
 
 TEST(ImprovBLEWiFiListRequest, FirstRequestScansAndTheResultsAnswerIt) {
   WiFiListRequest request;
-  EXPECT_EQ(request.on_request(1000, false, true), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
+  EXPECT_EQ(request.on_request(1000, false, true, false), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
   request.on_scan_started();
-  EXPECT_EQ(request.on_request(1500, false, true), WiFiListAction::WIFI_LIST_ACTION_WAIT);
+  EXPECT_EQ(request.on_request(1500, false, true, false), WiFiListAction::WIFI_LIST_ACTION_WAIT);
   EXPECT_TRUE(request.on_results(4000, true));
   EXPECT_FALSE(request.on_results(5000, true));
 }
@@ -129,24 +129,25 @@ TEST(ImprovBLEWiFiListRequest, FirstRequestScansAndTheResultsAnswerIt) {
 TEST(ImprovBLEWiFiListRequest, ResultsAreReusedUntilTheyAge) {
   WiFiListRequest request;
   EXPECT_FALSE(request.on_results(1000, true));
-  EXPECT_EQ(request.on_request(1000 + SCAN_MAX_AGE_MS - 1, true, true), WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS);
-  EXPECT_EQ(request.on_request(1000 + SCAN_MAX_AGE_MS, true, true), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
+  EXPECT_EQ(request.on_request(1000 + SCAN_MAX_AGE_MS - 1, true, true, false),
+            WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS);
+  EXPECT_EQ(request.on_request(1000 + SCAN_MAX_AGE_MS, true, true, false), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
 }
 
 TEST(ImprovBLEWiFiListRequest, AgeSurvivesTheMillisRollover) {
   WiFiListRequest request;
   request.on_results(UINT32_MAX - 1000, true);
-  EXPECT_EQ(request.on_request(1000, true, true), WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS);
-  EXPECT_EQ(request.on_request(SCAN_MAX_AGE_MS, true, true), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
+  EXPECT_EQ(request.on_request(1000, true, true, false), WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS);
+  EXPECT_EQ(request.on_request(SCAN_MAX_AGE_MS, true, true, false), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
 }
 
 TEST(ImprovBLEWiFiListRequest, WithoutAScanOlderResultsAreAcceptedForAWhile) {
   WiFiListRequest request;
-  EXPECT_EQ(request.on_request(500, true, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
+  EXPECT_EQ(request.on_request(500, true, false, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
   request.on_results(1000, true);
-  EXPECT_EQ(request.on_request(1000 + SCAN_MAX_AGE_NO_SCAN_MS - 1, true, false),
+  EXPECT_EQ(request.on_request(1000 + SCAN_MAX_AGE_NO_SCAN_MS - 1, true, false, false),
             WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS);
-  EXPECT_EQ(request.on_request(1000 + SCAN_MAX_AGE_NO_SCAN_MS, true, false),
+  EXPECT_EQ(request.on_request(1000 + SCAN_MAX_AGE_NO_SCAN_MS, true, false, false),
             WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
   // Neither answer leaves a reply for the next scan to send
   EXPECT_FALSE(request.on_results(200000, true));
@@ -155,33 +156,33 @@ TEST(ImprovBLEWiFiListRequest, WithoutAScanOlderResultsAreAcceptedForAWhile) {
 TEST(ImprovBLEWiFiListRequest, ResultsWiFiFreedOrFilteredAreNotSent) {
   WiFiListRequest request;
   request.on_results(1000, true);
-  EXPECT_EQ(request.on_request(2000, false, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
+  EXPECT_EQ(request.on_request(2000, false, false, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
   request.on_results(3000, false);
-  EXPECT_EQ(request.on_request(4000, true, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
+  EXPECT_EQ(request.on_request(4000, true, false, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
 }
 
 // The driver refuses the scan: wifi still holds the earlier results and never reports.
 TEST(ImprovBLEWiFiListRequest, RefusedScanNeverSendsTheOldResults) {
   WiFiListRequest request;
   request.on_results(1000, true);
-  EXPECT_EQ(request.on_request(20000, true, true), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
+  EXPECT_EQ(request.on_request(20000, true, true, false), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
   request.on_scan_started();
   EXPECT_TRUE(request.on_timeout());
-  EXPECT_EQ(request.on_request(30001, true, true), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
+  EXPECT_EQ(request.on_request(30001, true, true, false), WiFiListAction::WIFI_LIST_ACTION_START_SCAN);
   request.on_scan_started();
   EXPECT_TRUE(request.on_timeout());
   // Also not while no scan can be started, where the age alone would allow them
-  EXPECT_EQ(request.on_request(40002, true, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
+  EXPECT_EQ(request.on_request(40002, true, false, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
 }
 
 TEST(ImprovBLEWiFiListRequest, CancelledReplyIsNotSent) {
   WiFiListRequest request;
-  request.on_request(1000, false, true);
+  request.on_request(1000, false, true, false);
   request.on_scan_started();
   request.cancel_reply();
   EXPECT_FALSE(request.on_results(3000, true));
 
-  request.on_request(20000, true, true);
+  request.on_request(20000, true, true, false);
   request.on_scan_started();
   request.cancel_reply();
   EXPECT_FALSE(request.on_timeout());
@@ -197,6 +198,59 @@ TEST(ImprovBLEWiFiListRequest, PrescanOnlyWhenItHelps) {
   EXPECT_FALSE(request.on_results(4000, true));
   EXPECT_FALSE(request.should_prescan(5000, true, true));
   EXPECT_TRUE(request.should_prescan(4000 + SCAN_MAX_AGE_MS, true, true));
+}
+
+namespace {
+
+bool complete_results(WiFiListRequest &request) { return request.on_results(5000, true); }
+bool filtered_results(WiFiListRequest &request) { return request.on_results(5000, false); }
+bool scan_timeout(WiFiListRequest &request) { return request.on_timeout(); }
+
+struct WatchStep {
+  bool (*event)(WiFiListRequest &);
+  bool replies;
+  bool still_watching;
+};
+
+struct WatchCase {
+  const char *name;
+  bool can_scan;
+  std::vector<WatchStep> steps;
+};
+
+}  // namespace
+
+// With a network stored no scan can be started, but the scan wifi runs to reconnect answers the client
+TEST(ImprovBLEWiFiListRequest, RequestWaitsForTheScanWiFiRuns) {
+  const std::vector<WatchCase> cases = {
+      {"complete scan answers", false, {{complete_results, true, false}}},
+      {"filtered scan waits for the full one",
+       false,
+       {{filtered_results, false, true}, {complete_results, true, false}}},
+      {"no full scan sends an empty list", false, {{filtered_results, false, true}, {scan_timeout, true, false}}},
+      {"silent scan sends an empty list", false, {{scan_timeout, true, false}}},
+      {"wifi's scan is used before starting one", true, {{complete_results, true, false}}},
+  };
+  for (const auto &c : cases) {
+    SCOPED_TRACE(c.name);
+    WiFiListRequest request;
+    EXPECT_EQ(request.on_request(1000, false, c.can_scan, true), WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN);
+    request.on_scan_started();
+    EXPECT_EQ(request.on_request(1500, false, c.can_scan, true), WiFiListAction::WIFI_LIST_ACTION_WAIT);
+    for (const auto &step : c.steps) {
+      EXPECT_EQ(step.event(request), step.replies);
+      EXPECT_EQ(request.is_scanning(), step.still_watching);
+    }
+  }
+}
+
+// Nobody waits, so filtered results end the watch and are not offered later
+TEST(ImprovBLEWiFiListRequest, FilteredResultsWithoutAClientEndTheWatch) {
+  WiFiListRequest request;
+  request.on_scan_started();
+  EXPECT_FALSE(request.on_results(1000, false));
+  EXPECT_FALSE(request.is_scanning());
+  EXPECT_EQ(request.on_request(2000, true, false, false), WiFiListAction::WIFI_LIST_ACTION_SEND_EMPTY);
 }
 
 }  // namespace esphome::improv_ble::testing

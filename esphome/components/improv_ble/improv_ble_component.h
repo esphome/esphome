@@ -132,6 +132,7 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
   bool can_scan_wifi_() const;
   bool has_wifi_results_() const;
   void prescan_wifi_();
+  void watch_wifi_scan_();
   void start_wifi_scan_();
   void request_wifi_list_();
   void on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wifi::WiFiScanResult> &results);
