@@ -467,10 +467,8 @@ void LightState::current_values_as_cwww(float *cold_white, float *warm_white, Co
 #ifdef USE_LIGHT_COLOR_TEMPERATURE_PRIORITY
   if (priority) {
     const float light = (cold_white_relative_brightness + warm_white_relative_brightness) * 0.5f;
-    // light / cold is per_light * warm and light / warm is per_light * cold
-    const float per_light = light / (cold_white_relative_brightness * warm_white_relative_brightness);
-    *cold_white *= per_light * warm_white_relative_brightness;
-    *warm_white *= per_light * cold_white_relative_brightness;
+    *cold_white *= light / cold_white_relative_brightness;
+    *warm_white *= light / warm_white_relative_brightness;
     // The color temperature wins: scale both down, keeping their ratio
     if (*cold_white >= *warm_white) {
       if (*cold_white > 1.0f) {
