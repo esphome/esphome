@@ -95,10 +95,12 @@ TEST(ImprovBLEWiFiNetworkList, LongNameDoesNotHideShorterOnes) {
 TEST(ImprovBLEWiFiNetworkList, CrowdedScanFitsOneResponse) {
   auto digits = [](int n) { return std::string{static_cast<char>('0' + n / 10), static_cast<char>('0' + n % 10)}; };
   std::vector<Entry> results;
+  results.reserve(60);
   for (int i = 0; i < 60; i++)
     results.push_back({"Network number " + digits(i), static_cast<int8_t>(-90 + i)});
   // Strongest first, so a response holds the first `sent` of these
   std::vector<std::string> strongest;
+  strongest.reserve(60 * 3);
   for (int i = 59; i >= 0; i--)
     strongest.insert(strongest.end(), {"Network number " + digits(i), "-" + digits(90 - i), "WPA2"});
   // At the default MTU no name this long fits, which FillsTheNotificationExactly covers
