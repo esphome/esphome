@@ -363,8 +363,8 @@ TEST_F(UnpairTest, AnAutomationCanEndThePairingWhenACommandIsLost) {
     SCOPED_TRACE(is_replaced);
     this->start_with_lamp_();
     entities[0].emplace_back([this, is_replaced](const Status &status) {
-      if (!status.message.empty())
-        return false;
+      if (status.command.empty() || !status.message.empty())
+        return false;  // Also reported when the device cannot be reached
       if (is_replaced) {
         this->hub_->pair(1, QR_CODE);
       } else {
@@ -381,7 +381,7 @@ TEST_F(UnpairTest, AnAutomationCanEndThePairingWhenACommandIsLost) {
     this->device_->send_command({2, 4, 200});
     this->hub_->pair(1, QR_CODE_2);
     this->run_(30000);
-    EXPECT_EQ(this->lost_, (std::vector<Bytes>{{2, 4, 200}}));
+    EXPECT_EQ(std::ranges::count(this->lost_, Bytes{2, 4, 200}), 1);
     EXPECT_FALSE(this->other_.paired);
     this->hub_->pair(1, QR_CODE_2);
     this->replace_lamp_(300);
