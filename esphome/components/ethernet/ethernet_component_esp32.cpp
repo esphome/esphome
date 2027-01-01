@@ -683,7 +683,7 @@ void EthernetComponent::ethernet_lazy_init_() {
   }
 #endif
 #ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
-  // Set on lwIP's task, after the RX path is chosen; Wi-Fi traffic may already run when ethernet starts late
+  // Set on lwIP's task: Wi-Fi traffic may already run when ethernet starts late
   err = esp_netif_tcpip_exec(
       [](void *ctx) -> esp_err_t {
         tcp_window_limited_netif = static_cast<struct netif *>(ctx);

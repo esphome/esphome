@@ -725,11 +725,10 @@ async def to_code(config: ConfigType) -> None:
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_WND_DEFAULT", tcp_window)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCP_RECVMBOX_SIZE", 64)
             add_idf_sdkconfig_option("CONFIG_LWIP_TCPIP_RECVMBOX_SIZE", tcpip_mailbox)
-        # Next to wifi the cap slowed Wi-Fi far more than it helped the chip. Without guaranteed
-        # PSRAM lwip keeps only 4 segments behind a lost one, so a larger window is sent twice.
+        # Only reached next to wifi: Ethernet-only builds are capped above. A global cap slowed
+        # Wi-Fi far more than it helped the chip, so only the chip's own connections get half its
+        # buffer, with guaranteed PSRAM too: the whole buffer starved a stream beside a download.
         if (cap := _cap_tcp_window(tcp_window)) < tcp_window:
-            # The same with guaranteed PSRAM: a window of the whole chip buffer starved a stream
-            # beside a download for many seconds
             _get_data().interface_tcp_window_limit = cap
     elif (
         CORE.is_esp32 and enable_high_perf is not False and has_high_performance_wifi()
