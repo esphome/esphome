@@ -204,8 +204,9 @@ void OpenThreadComponent::ot_main_() {
       // Make sure the length is 0 so we fallback to the configuration
       dataset.mLength = 0;
     } else if (!otDatasetIsValid(&dataset, true)) {
-      // ESP-IDF stores an incomplete dataset when an MTD starts from the network keys
-      ESP_LOGW(TAG, "Stored dataset is invalid, using the configuration");
+      // An MTD started from the network keys stores an incomplete dataset, and joining a network
+      // with the same timestamp does not complete it, so this repeats on every boot there
+      ESP_LOGI(TAG, "Stored dataset is incomplete, using the configuration");
       dataset.mLength = 0;
     } else {
       ESP_LOGI(TAG, "Found existing dataset, ignoring config (force_dataset: true to override)");
