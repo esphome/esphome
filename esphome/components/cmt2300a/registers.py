@@ -192,18 +192,17 @@ def _clock_loops(bitrate: float) -> tuple[int, int]:
     return first, locked
 
 
-def _cmt_bank(frequency: float, channel_filter: int, amplifier: int) -> bytes:
+def _cmt_bank(band: Band, channel_filter: int, amplifier: int) -> bytes:
     """Registers 0x00 to 0x0B."""
     # An offset of 26 on the lower bands and none above; some published sets for 868 MHz differ
-    rssi_correction = "91 02 02 D0" if frequency < 758e6 else "11 02 02 00"
+    rssi_correction = "11 02 02 00" if band is BANDS[-1] else "91 02 02 D0"
     return bytes(
         (0x00, 0x66, 0xEC, amplifier, CHANNEL_GAINS[channel_filter], 0x80, 0x14, 0x08)
     ) + bytes.fromhex(rssi_correction)
 
 
-def _frequency_bank(frequency: float) -> bytes:
+def _frequency_bank(band: Band, frequency: float) -> bytes:
     """Registers 0x18 to 0x1F: the receive and the transmit frequency."""
-    band = find_band(frequency)
     amplifier_supply = 0x8 if frequency >= 500e6 else 0
     # The oscillator runs in the lower or in the upper part of its range
     oscillator = 6 if frequency * band.divider < 1680e6 else 1
@@ -214,6 +213,7 @@ def _frequency_bank(frequency: float) -> bytes:
 
 
 def _data_rate_bank(
+    band: Band,
     frequency: float,
     bitrate: float,
     deviation: float,
@@ -249,7 +249,7 @@ def _data_rate_bank(
     # Slow tracking averages over 64 times the time the demodulator needs for its first bit
     first_bit = 1 + bitrate * (20e-6 + 30 / clock)
     tracking = next(value for bits, value in TRACKING if bits >= 64 * first_bit)
-    tracking_limit = find_band(frequency).steps(min(offset, tracking_room(frequency)))
+    tracking_limit = band.steps(min(offset, tracking_room(frequency)))
 
     # The signal strength is averaged for longer than the clock loop needs, and for at least 91.6 us
     average_time = max(5 * CLOCK_LOOP_SETTLE_TIME / LOOP_FILTERS[clock_loop], 91.56e-6)
@@ -308,7 +308,7 @@ def _baseband_bank(
 
 
 def _transmit_bank(
-    frequency: float, bitrate: float, deviation: float, power: tuple[int, int]
+    band: Band, bitrate: float, deviation: float, power: tuple[int, int]
 ) -> bytes:
     """Registers 0x55 to 0x5F."""
     ramp = POWER_RAMPS[
@@ -317,7 +317,7 @@ def _transmit_bank(
     return bytes(
         (
             0x50,  # 0x55: FSK without a Gaussian filter
-            *find_band(frequency).steps(deviation).to_bytes(3, "little"),  # 0x56
+            *band.steps(deviation).to_bytes(3, "little"),  # 0x56
             *ramp,  # 0x59
             0x00,  # 0x5B
             *power,  # 0x5C
@@ -348,6 +348,7 @@ def config_registers(
     The caller checks the settings against the limits above, as settings beyond them can give wrong registers. That
     includes filter_half_width(), and whether tracking_room() is enough for the offset.
     """
+    band = find_band(frequency)
     offset = largest_offset(frequency, tolerance_ppm)
     channel_filter = bisect_left(
         CHANNEL_FILTERS, filter_half_width(bitrate, deviation, offset)
@@ -355,11 +356,13 @@ def config_registers(
     power_registers = LOWEST_POWER if power is None else output_powers(frequency)[power]
     return b"".join(
         (
-            _cmt_bank(frequency, channel_filter, power_registers[0]),
+            _cmt_bank(band, channel_filter, power_registers[0]),
             SYSTEM_BANK,
-            _frequency_bank(frequency),
-            _data_rate_bank(frequency, bitrate, deviation, offset, channel_filter),
+            _frequency_bank(band, frequency),
+            _data_rate_bank(
+                band, frequency, bitrate, deviation, offset, channel_filter
+            ),
             _baseband_bank(preamble_size, sync_value, payload_length, crc, whitening),
-            _transmit_bank(frequency, bitrate, deviation, power_registers[1:]),
+            _transmit_bank(band, bitrate, deviation, power_registers[1:]),
         )
     )
