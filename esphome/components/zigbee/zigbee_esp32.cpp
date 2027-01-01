@@ -9,6 +9,7 @@
 #include "esp_check.h"
 #include "zigbee_attribute_esp32.h"
 #include "zigbee_esp32.h"
+#include "zigbee_light_esp32.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -69,9 +70,11 @@ void ZigbeeComponent::factory_reset() {
 }
 
 void ZigbeeComponent::report() {
-  for (const auto &[_, attribute] : this->attributes_) {
-    attribute->report();
+#ifdef ZIGBEE_MAX_REPORTS
+  for (auto *entity : this->report_list_) {
+    entity->report();
   }
+#endif
 }
 
 void ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(ezb_bdb_comm_mode_mask_t mode) {
@@ -288,6 +291,9 @@ template<typename... Args> void enqueue_zb_event(Args... args) {
   load_zb_event(event, args...);
 
   // Push the event to the queue
+#ifdef USE_LIGHT_CALLER_ID
+  global_zigbee->event_order_.queued();
+#endif
   global_zigbee->zb_events_.push(event);
   // Push always succeeds because we're the only producer and the pool ensures we never exceed queue size
   global_zigbee->enable_loop_soon_any_context();
@@ -295,6 +301,12 @@ template<typename... Args> void enqueue_zb_event(Args... args) {
 
 // Explicit template instantiations for the friend function
 template void enqueue_zb_event(ezb_zcl_message_info_t info, ezb_zcl_attribute_t attribute);
+
+void ZigbeeComponent::warn_write_failed(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id,
+                                        ezb_zcl_status_t status) {
+  ESP_LOGW(TAG, "Write of attribute 0x%04X in cluster 0x%04X on endpoint %u failed (status 0x%02X)", attr_id,
+           cluster_id, endpoint_id, static_cast<unsigned>(status));
+}
 
 static void zb_attribute_handler(ezb_zcl_set_attr_value_message_t *message) {
   ESP_RETURN_ON_FALSE(message, , TAG, "Empty message");
@@ -306,17 +318,42 @@ static void zb_attribute_handler(ezb_zcl_set_attr_value_message_t *message) {
   enqueue_zb_event(message->info, message->in.attribute);
 }
 
+#if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
+ZigbeeLight *ZigbeeComponent::find_light(uint8_t endpoint_id) {
+  auto it = this->attributes_.find({endpoint_id, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
+                                    EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID});
+  // Only ZigbeeLight registers this attribute
+  return it == this->attributes_.end() ? nullptr : static_cast<ZigbeeLight *>(it->second);
+}
+
+static void zb_color_mode_handler(ezb_zcl_color_control_color_mode_change_message_t *message) {
+  ESP_RETURN_ON_FALSE(message && message->in.header, , TAG, "Empty message");
+
+  ZigbeeLight *light = global_zigbee->find_light(message->info.dst_ep);
+  if (light == nullptr) {
+    return;
+  }
+  light->handle_mode_change(message);
+}
+#endif
+
 static void zb_action_handler(ezb_zcl_core_action_callback_id_t callback_id, void *message) {
   switch (callback_id) {
     case EZB_ZCL_CORE_SET_ATTR_VALUE_CB_ID:
       zb_attribute_handler((ezb_zcl_set_attr_value_message_t *) message);
       break;
+#if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
+    case EZB_ZCL_CORE_COLOR_CONTROL_COLOR_MODE_CHANGE_CB_ID:
+      zb_color_mode_handler((ezb_zcl_color_control_color_mode_change_message_t *) message);
+      break;
+#endif
     case EZB_ZCL_CORE_DEFAULT_RSP_CB_ID: {
 #ifdef ESPHOME_LOG_HAS_VERBOSE
       ezb_zcl_cmd_default_rsp_message_t *default_rsp = (ezb_zcl_cmd_default_rsp_message_t *) message;
       ESP_LOGV(TAG, "Received ZCL Default Response: 0x%02x", default_rsp->in.status_code);
 #endif
-    } break;
+      break;
+    }
     default:
       ESP_LOGD(TAG, "Receive Zigbee action(0x%04x) callback", static_cast<unsigned>(callback_id));
       break;
@@ -327,6 +364,14 @@ void ZigbeeComponent::handle_attribute_(ezb_zcl_message_info_t info, ezb_zcl_att
   auto it = this->attributes_.find({info.dst_ep, info.cluster_id, info.cluster_role, attribute.id});
   if (it != this->attributes_.end()) {
     it->second->on_value(attribute);
+  }
+}
+
+void ZigbeeComponent::update_device_id(uint8_t endpoint_id, uint16_t device_id) {
+  ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);
+
+  if (ezb_af_ep_desc_set_app_device_id(ep_desc, device_id) != EZB_ERR_NONE) {
+    ESP_LOGE(TAG, "Could not update device id in endpoint %u", endpoint_id);
   }
 }
 
@@ -512,6 +557,9 @@ void ZigbeeComponent::loop() {
   // Process all pending events
   ZBEvent *event = this->zb_events_.pop();
   while (event != nullptr) {
+#ifdef USE_LIGHT_CALLER_ID
+    this->event_order_.handled();
+#endif
     // Handle the event
     switch (event->callback_id_) {
       case EZB_ZCL_CORE_SET_ATTR_VALUE_CB_ID:

@@ -338,6 +338,10 @@ class WebServer final : public Component, public AsyncWebHandler {
   template<typename T> void send_state_event_(T *obj) {
     this->send_state_event_(obj, static_cast<const EntityBase *>(obj), &json_generator<T, DETAIL_STATE>);
   }
+#ifdef USE_HUMIDIFIER
+  // Not exposed over HTTP, so its state callback sends nothing
+  void send_state_event_(humidifier::Humidifier * /*obj*/) {}
+#endif
 #ifdef USE_MEDIA_PLAYER
   // Not exposed over HTTP, so its state callback sends nothing
   void send_state_event_(media_player::MediaPlayer * /*obj*/) {}
