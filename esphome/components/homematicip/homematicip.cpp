@@ -930,9 +930,10 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
 #endif
     this->finish_exchange_(is_accepted);
     if (!stop.empty() && device.command_.empty()) {
-      const Command next = device.next_command_;  // It may have to wait, and replaces the stop as soon as it is sent
-      device.send_next_step(stop);
-      device.next_command_ = next;
+      // The next command may have to wait, and replaces the stop as soon as it is sent
+      device.command_ = stop;
+      device.failures_ = 0;
+      device.request_(Task::TASK_COMMAND);
       device.retry_.mark(now);
     }
   }
