@@ -34,6 +34,14 @@ TEST(MediaItemEndLatch, AskedStopIsNotAnEnd) {
   EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_FINISHED);
 }
 
+TEST(MediaItemEndLatch, ErrorAfterAnAskedStopIsNotAnEnd) {
+  MediaItemEndLatch end;
+  end.stopping();
+  end.failed();
+  end.pipeline_stopped(false);
+  EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);
+}
+
 TEST(MediaItemEndLatch, ClearForgetsAnEnd) {
   MediaItemEndLatch end;
   end.pipeline_stopped(true);
