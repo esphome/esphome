@@ -239,14 +239,9 @@ class RemoteRMTChannel {
   void set_rmt_symbols(uint32_t rmt_symbols) { this->rmt_symbols_ = rmt_symbols; }
 
  protected:
-  uint32_t from_microseconds_(uint32_t us) {
-    const uint32_t ticks_per_ten_us = this->clock_resolution_ / 100000u;
-    return us * ticks_per_ten_us / 10;
-  }
-  uint32_t to_microseconds_(uint32_t ticks) {
-    const uint32_t ticks_per_ten_us = this->clock_resolution_ / 100000u;
-    return (ticks * 10) / ticks_per_ten_us;
-  }
+  uint32_t ticks_per_ten_us_() const { return this->clock_resolution_ / 100000u; }
+  uint32_t from_microseconds_(uint32_t us) { return us * this->ticks_per_ten_us_() / 10; }
+  uint32_t to_microseconds_(uint32_t ticks) { return (ticks * 10) / this->ticks_per_ten_us_(); }
   RemoteComponentBase *remote_base_;
   uint32_t clock_resolution_{1000000};
   uint32_t rmt_symbols_;
