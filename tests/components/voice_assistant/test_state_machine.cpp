@@ -111,6 +111,8 @@ class VoiceAssistantTestConnection {
   bool send_message(const VoiceAssistantRequest &msg) {
     if (msg.start ? this->reject_start : this->reject_stop)
       return false;
+    if (!msg.start && this->stop_fills_buffer)
+      this->reject_start = true;
     this->requests.push_back({msg.start, msg.flags});
     return true;
   }
@@ -132,6 +134,7 @@ class VoiceAssistantTestConnection {
   std::vector<Request> requests;
   bool reject_start{false};
   bool reject_stop{false};
+  bool stop_fills_buffer{false};
   size_t audio_bytes{0};
   int announcements_finished{0};
 };
@@ -964,6 +967,39 @@ TEST_F(VoiceAssistantStateMachine, RefusedStopRequestDoesNotEndTheNextPipeline) 
   EXPECT_TRUE(this->streams_microphone());
 }
 
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestDoesNotBlockTheStartRequest) {
+  this->start_pipeline();
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+
+  // Two loops start the microphone, the third one sends the start request
+  this->va_.request_start(false, true);
+  this->va_.call();
+  this->va_.call();
+  ASSERT_EQ(this->pipelines(), 1);
+  this->connection_.reject_stop = false;
+  this->connection_.stop_fills_buffer = true;
+  this->va_.call();
+  EXPECT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->aborts(), 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestIsSentAfterARefusedStartRequest) {
+  this->start_pipeline();
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+
+  this->connection_.reject_start = true;
+  this->va_.request_start(false, true);
+  this->run_loop();
+  this->connection_.reject_stop = false;
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 1);
+  EXPECT_EQ(this->aborts(), 1);
+}
+
 TEST_F(VoiceAssistantStateMachine, RefusedStopRequestIsNotSentToANewClient) {
   this->start_pipeline();
   this->connection_.reject_stop = true;
@@ -988,9 +1024,11 @@ TEST_F(VoiceAssistantStateMachine, RunEndWithoutRunStartEndsThePipeline) {
 
 TEST_F(VoiceAssistantStateMachine, IdleDeviceIgnoresTheSpeechEventsOfAnOpenRun) {
   this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_START);
   this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_LISTENING), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_STT_VAD_START), 0);
   EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_STT_VAD_END), 0);
 }
 

@@ -413,7 +413,8 @@ void VoiceAssistant::loop() {
     this->client_connected_pending_ = false;
     this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED);
   }
-  if (this->stop_refused_) {
+  // A stop right before the start request can fill the send buffer, so that the start is refused
+  if (this->stop_refused_ && this->state_ != State::START_PIPELINE) {
     this->send_stop_();
   }
   switch (this->state_) {
@@ -1348,6 +1349,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       break;
     }
     case api::enums::VOICE_ASSISTANT_STT_VAD_START:
+      // As for STT_START
+      if (this->state_ == State::IDLE) {
+        ESP_LOGD(TAG, "Ignored STT VAD start while idle");
+        break;
+      }
       ESP_LOGD(TAG, "Starting STT by VAD");
       this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_STT_VAD_START);
       break;
