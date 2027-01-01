@@ -14,6 +14,7 @@
 #include "soc/soc_caps.h"
 #include "soc/gpio_periph.h"
 #include "freertos/FreeRTOS.h"
+#include <esp_idf_version.h>
 #include <cinttypes>
 
 #if (SOC_RTCIO_PIN_COUNT > 0)
@@ -82,14 +83,23 @@ static void __attribute__((noinline)) copy_pulls_to_lp_io() {
 #endif
   for (uint32_t mask = ext1_armed_mask[0]; mask != 0; mask &= mask - 1) {
     const int pin = __builtin_ctz(mask);
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
     gpio_io_config_t conf;
     gpio_ll_get_io_config(GPIO_HAL.dev, pin, &conf);
-    if (conf.pu) {
+    const bool pu = conf.pu;
+    const bool pd = conf.pd;
+#else
+    bool pu, pd, ie, oe, oe_ctrl_by_periph, oe_inv, od, slp_sel;
+    uint32_t drv, fun_sel, sig_out;
+    gpio_ll_get_io_config(GPIO_HAL.dev, pin, &pu, &pd, &ie, &oe, &oe_ctrl_by_periph, &oe_inv, &od, &drv, &fun_sel,
+                          &sig_out, &slp_sel);
+#endif
+    if (pu) {
       rtcio_hal_pullup_enable(pin);
     } else {
       rtcio_hal_pullup_disable(pin);
     }
-    if (conf.pd) {
+    if (pd) {
       rtcio_hal_pulldown_enable(pin);
     } else {
       rtcio_hal_pulldown_disable(pin);
@@ -172,7 +182,14 @@ void ESP32InternalGPIOPin::disable_wakeup_() const {
   this->wake_enabled_ = false;
 }
 
-static bool can_wake(gpio_num_t pin) { return esp_sleep_is_valid_wakeup_gpio(pin); }
+static bool can_wake(gpio_num_t pin) {
+#ifdef CONFIG_IDF_TARGET_ESP32H2
+  // GPIO7 is an RTC pin on the H2 but cannot trigger ext1 wakeup
+  if (pin == GPIO_NUM_7)
+    return false;
+#endif
+  return esp_sleep_is_valid_wakeup_gpio(pin);
+}
 #else
 static bool gpio_wakeup_armed = false;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -472,7 +489,7 @@ void ESP32InternalGPIOPin::detach_interrupt() const {
 #ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
 #ifdef CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP
   gpio_isr_handler_remove(this->get_pin_num());
-  if (esp_sleep_is_valid_wakeup_gpio(this->get_pin_num())) {
+  if (can_wake(this->get_pin_num())) {
     const bool was_armed = this->wake_enabled_;
     this->disable_wakeup_();
 #if (SOC_RTCIO_PIN_COUNT > 0)
