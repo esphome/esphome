@@ -119,7 +119,10 @@ INSTANTIATE_TEST_SUITE_P(LightPublishReason, LightPublishReasonSequence,
                                            ReasonCase{"FlashDuringFlash", 0, "ffE", "CCF"},
                                            ReasonCase{"FlashDuringFlashWithInterval", 20, "ffE", "CCSF"},
                                            ReasonCase{"FlashAfterIntervalTransition", 20, "tEfE", "CSECSF"},
-                                           ReasonCase{"IntervalTransitionAfterFlash", 20, "fEtE", "CSFCSE"}),
+                                           ReasonCase{"IntervalTransitionAfterFlash", 20, "fEtE", "CSFCSE"},
+                                           // a flash replaced before its end leaves no flash end for what follows
+                                           ReasonCase{"TransitionReplacingIntervalFlash", 20, "ftE", "CCSE"},
+                                           ReasonCase{"CallReplacingIntervalFlash", 20, "fntE", "CCCSE"}),
                          [](const ::testing::TestParamInfo<ReasonCase> &info) { return info.param.name; });
 
 // An automation run by a step's publish calls the light: that publish is a call, and the listeners after
