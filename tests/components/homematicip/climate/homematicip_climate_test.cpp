@@ -548,21 +548,32 @@ TEST_F(ClimateTest, AChangeThatHasBegunGoesOnAfterNewerOnesHadToWait) {
   }
 }
 
-// As from an automation that turns it off first. The answer to that comes while the change waits.
-TEST_F(ClimateTest, IsNotOffByHandIfItWasTurnedOffBeforeAChange) {
+// As from an automation that turns it off first. A report can then show this command while the change waits.
+TEST_F(ClimateTest, ACommandBeforeAChangeIsNotByHand) {
   this->pair_(this->thermostat_);
-  for (const uint32_t gap : {0, 20, 40, 60, 80, 100, 300}) {
-    SCOPED_TRACE(gap);
-    this->use_all_commands_(9);
-    this->set_(climate::CLIMATE_MODE_OFF);
-    this->run_(gap);
-    this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
-    this->run_(3000);
-    this->thermostat_.report(this->thermostat_.status());  // Such as for another temperature
-    this->run_(60000);
-    EXPECT_TRUE(this->thermostat_.is_cooling);
-    EXPECT_EQ(this->thermostat_.mode, 0x40);
-    EXPECT_EQ(this->thermostat_.target, 52);
+  for (const bool is_off : {false, true}) {
+    for (const int lost : {0, 1, 3}) {  // Answers
+      for (const uint32_t gap : {0, 20, 40, 60, 80, 100, 300}) {
+        for (const uint32_t wait : {0, 500, 3000}) {
+          SCOPED_TRACE(::testing::Message() << is_off << " lost " << lost << " after " << gap << " and " << wait);
+          this->use_all_commands_(9);
+          if (is_off) {
+            this->set_(climate::CLIMATE_MODE_OFF);
+          } else {
+            this->set_(23.0f);
+          }
+          this->radio_.lose_from_device = lost;
+          this->run_(gap);
+          this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+          this->run_(wait);
+          this->thermostat_.report(this->thermostat_.status());  // Such as for another temperature
+          this->run_(60000);
+          EXPECT_TRUE(this->thermostat_.is_cooling);
+          EXPECT_EQ(this->thermostat_.mode, 0x40);
+          EXPECT_EQ(this->thermostat_.target, 52);
+        }
+      }
+    }
   }
 }
 

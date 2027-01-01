@@ -81,9 +81,11 @@ void HomematicIPClimate::control(const climate::ClimateCall &call) {
   if (target.has_value())
     setting.target = lroundf(clamp(*target, MIN_TARGET, MAX_TARGET) * 2);
   setting.mode = mode.value_or(setting.mode);
+  // Otherwise a report can also show an earlier command whose answer was lost
+  if (!this->device_->has_waiting_command())
+    this->is_change_unsent_ = !this->is_changing_ && this->setting_ == this->confirmed_ && this->lost_ == NO_SETTING;
   this->setting_ = setting;
   this->lost_ = NO_SETTING;
-  this->is_change_unsent_ = !this->is_changing_ || (this->is_change_unsent_ && this->device_->has_waiting_command());
   this->send_next_(setting, {}, false);  // Someone may have turned it on meanwhile
   this->save_();
 }
@@ -194,9 +196,8 @@ bool HomematicIPClimate::on_status(const Status &status) {
     const bool is_certainly_off = is_off && (is_certain || (has_command && status.command[0] == COMMAND_SET_COOLING));
     is_ignored = !this->send_next_(*this->setting_, status, is_certainly_off);
     this->save_();  // It may be turned off for a change
-    // The next answer will show the new state. But if the change still waits, it is off because of an earlier command.
-    if (has_command && (!is_ignored || (is_off && this->is_changing_ && !this->is_change_unsent_)))
-      return is_ignored;
+    if (has_command && (!is_ignored || (is_off && this->is_changing_)))
+      return is_ignored;  // The next answer will show the new state
   } else {
     if (!follows_program)
       this->setting_ = this->confirmed_ = reported;  // Confirmed, or changed at the thermostat
