@@ -10,7 +10,10 @@ import pytest
 from esphome import config_validation as cv
 from esphome.components.adafruit_ble.ota import CONFIG_SCHEMA, _final_validate
 from esphome.components.nrf52 import _final_validate as nrf52_final_validate
-from esphome.components.nrf52.const import BOOTLOADER_ADAFRUIT_NRF52_SD140_V6
+from esphome.components.nrf52.const import (
+    BOOTLOADER_ADAFRUIT_NRF52_NO_SD,
+    BOOTLOADER_ADAFRUIT_NRF52_SD140_V6,
+)
 from esphome.components.zephyr.const import (
     BOOTLOADER_MCUBOOT,
     KEY_BOOTLOADER,
@@ -77,6 +80,15 @@ def test_requires_zephyr_ble_server(
 def test_requires_adafruit_bootloader() -> None:
     CORE.data[KEY_ZEPHYR] = {KEY_BOOTLOADER: BOOTLOADER_MCUBOOT}
     with pytest.raises(cv.Invalid, match="requires an Adafruit bootloader"):
+        _final_validate({"ble_trigger": True})
+
+
+def test_rejects_no_sd_bootloader() -> None:
+    """The no-SD layout builds no firmware.zip, so the BLE DFU path cannot update it."""
+    CORE.data[KEY_ZEPHYR] = {KEY_BOOTLOADER: BOOTLOADER_ADAFRUIT_NRF52_NO_SD}
+    with pytest.raises(
+        cv.Invalid, match="not supported with the 'adafruit_nrf52_no_sd'"
+    ):
         _final_validate({"ble_trigger": True})
 
 

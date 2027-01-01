@@ -6,7 +6,27 @@ BOOTLOADER_ADAFRUIT_NRF52_SD132_V2 = "adafruit_nrf52_sd132_v2"
 BOOTLOADER_ADAFRUIT_NRF52_SD132_V6 = "adafruit_nrf52_sd132_v6"
 BOOTLOADER_ADAFRUIT_NRF52_SD140_V6 = "adafruit_nrf52_sd140_v6"
 BOOTLOADER_ADAFRUIT_NRF52_SD140_V7 = "adafruit_nrf52_sd140_v7"
+# Adafruit nRF52 UF2 bootloader without a SoftDevice, as on the nice!nano
+BOOTLOADER_ADAFRUIT_NRF52_NO_SD = "adafruit_nrf52_no_sd"
 BOOTLOADER_NRF = "nrf"
+
+# Flash layout for the no-SoftDevice Adafruit UF2 bootloader with the minimal
+# ESPHome OTA stage2 loader. The MBR, bootloader and UICR live at the top and
+# bottom of the 1 MB flash; everything in between is managed by ESPHome.
+OTA_STAGE2_START = 0x00001000
+OTA_STAGE2_SIZE = 0x00004000  # 16 KB, enough for the bare-metal stage2
+OTA_SLOT0_START = 0x00005000
+OTA_SLOT_SIZE = 0x00073000  # 460 KB per app slot
+OTA_SLOT1_START = 0x00078000
+OTA_META_START = 0x000EB000
+OTA_META_SIZE = 0x00001000  # one flash page for the pending-update record
+OTA_STORAGE_START = 0x000EC000
+OTA_STORAGE_SIZE = 0x00008000  # 32 KB for ESPHome preferences/NVS
+OTA_BOOTLOADER_START = 0x000F4000
+OTA_BOOTLOADER_SIZE = 0x0000C000  # Adafruit UF2 bootloader, 48 KB
+# Little-endian spelling of "OTA2" in the metadata page; the last word is
+# written last so a power loss leaves an invalid magic and the old app boots.
+OTA_META_MAGIC = 0x3241544F
 
 VARIANT_NRF51822 = "NRF51822"
 VARIANT_NRF52832 = "NRF52832"

@@ -33,6 +33,7 @@ from .const import (
     KEY_PM_STATIC,
     KEY_PRJ_CONF,
     KEY_SYSBUILD,
+    KEY_SYSBUILD_CONF,
     KEY_VARIANT_RESOLVED,
     KEY_ZEPHYR,
     zephyr_ns,
@@ -101,6 +102,7 @@ class ZephyrData(TypedDict):
     pm_static: list[Section]
     kconfig: str
     sysbuild: bool
+    sysbuild_conf: dict[str, bool]
     overlay_builder: list[Callable[[], str]]
     # CDC ACM port number -> components that use it
     cdc_acm_users: dict[int, list[CdcAcmUser]]
@@ -133,6 +135,7 @@ def zephyr_set_core_data(config: ConfigType) -> None:
         # config says `bootloader: mcuboot`, so the image can be smaller. This was
         # the default behaviour in SDK 2.6.1.
         sysbuild=False,
+        sysbuild_conf={},
     )
 
 
@@ -522,6 +525,13 @@ def zephyr_add_pm_static(sections: list[Section]) -> None:
     zephyr_data()[KEY_PM_STATIC].extend(sections)
 
 
+def zephyr_add_sysbuild_conf(name: str, value: bool) -> None:
+    """Add a ``SB_CONFIG_*`` boolean to the generated ``sysbuild.conf``."""
+    if not name.startswith("SB_CONFIG_"):
+        name = f"SB_CONFIG_{name}"
+    zephyr_data().setdefault(KEY_SYSBUILD_CONF, {})[name] = value
+
+
 def _write_file_if_changed_or_remove_when_empty(path: Path, content: str) -> bool:
     """Write content to path, or remove a stale file when content is empty.
 
@@ -593,9 +603,12 @@ def copy_files() -> None:
         CORE.relative_build_path("zephyr/Kconfig"), kconfig
     )
 
-    sysbuild_conf = ""
+    sysbuild_lines: list[str] = []
     if zephyr_data()[KEY_SYSBUILD]:
-        sysbuild_conf = "SB_CONFIG_BOOTLOADER_MCUBOOT=y\n"
+        sysbuild_lines.append("SB_CONFIG_BOOTLOADER_MCUBOOT=y")
+    for name, value in zephyr_data().get(KEY_SYSBUILD_CONF, {}).items():
+        sysbuild_lines.append(f"{name}={'y' if value else 'n'}")
+    sysbuild_conf = "\n".join(sysbuild_lines) + ("\n" if sysbuild_lines else "")
     changed |= _write_file_if_changed_or_remove_when_empty(
         CORE.relative_build_path("zephyr/sysbuild.conf"), sysbuild_conf
     )
