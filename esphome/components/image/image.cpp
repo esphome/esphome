@@ -98,6 +98,10 @@ void Image::draw_(int x, int y, display::Display *display, Color color_on, Color
   // Local copies, or the virtual draw_pixel_at() forces a reload every pixel
   const Transparency transparency = this->transparency_;
   const int width = this->width_;
+  // A binary display treats any non-zero color as on, so transparent images must keep visible pixels non-zero even
+  // when they are black. Opaque images keep the plain RGB color.
+  const uint8_t visible_alpha =
+      transparency != TRANSPARENCY_OPAQUE && display->get_display_type() == display::DISPLAY_TYPE_BINARY ? 0xFF : 0;
   switch (this->type_) {
     case IMAGE_TYPE_BINARY:
       for_each_pixel<ROWS_OUTER>(x_start, x_end, y_start, y_end, width,
@@ -114,7 +118,7 @@ void Image::draw_(int x, int y, display::Display *display, Color color_on, Color
                                  [&](int img_x, int img_y, int pos) ESPHOME_ALWAYS_INLINE {
                                    auto color = this->get_rgb111_pixel_(img_x, img_y);
                                    if (color.w >= 0x80) {
-                                     color.w = 0;
+                                     color.w = visible_alpha;
                                      display->draw_pixel_at(x + img_x, y + img_y, color);
                                    }
                                  });
@@ -142,7 +146,7 @@ void Image::draw_(int x, int y, display::Display *display, Color color_on, Color
                                  [&](int img_x, int img_y, int pos) ESPHOME_ALWAYS_INLINE {
                                    auto color = this->get_rgb565_pixel_(img_x, img_y);
                                    if (color.w >= 0x80) {
-                                     color.w = 0;
+                                     color.w = visible_alpha;
                                      display->draw_pixel_at(x + img_x, y + img_y, color);
                                    }
                                  });
@@ -152,7 +156,7 @@ void Image::draw_(int x, int y, display::Display *display, Color color_on, Color
                                  [&](int img_x, int img_y, int pos) ESPHOME_ALWAYS_INLINE {
                                    auto color = this->get_rgb_pixel_(img_x, img_y);
                                    if (color.w >= 0x80) {
-                                     color.w = 0;
+                                     color.w = visible_alpha;
                                      display->draw_pixel_at(x + img_x, y + img_y, color);
                                    }
                                  });
