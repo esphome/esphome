@@ -1,4 +1,4 @@
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -629,20 +629,23 @@ def new_spi_component(
     return cg.new_bus_component(register_spi_device, config, *args)
 
 
+def _chip_pin_validator(name: str) -> Callable[[ConfigType], ConfigType]:
+    def validate(pin: ConfigType) -> ConfigType:
+        # Some expander pins can only be outputs, such as those of the SN74HC595
+        if pins.PIN_SCHEMA_REGISTRY.get_key(pin) != CORE.target_platform:
+            raise cv.Invalid(
+                f"Component {name} requires a mosi_pin of the chip itself, not of an I/O expander"
+            )
+        return pin
+
+    return validate
+
+
 def final_validate_device_schema(
     name: str, *, require_mosi: bool, require_miso: bool, three_wire: bool = False
 ) -> cv.Schema:
     hub_schema = {}
     if three_wire:
-
-        def validate_mosi(pin: ConfigType) -> ConfigType:
-            # Some expander pins can only be outputs, such as those of the SN74HC595
-            if pins.PIN_SCHEMA_REGISTRY.get_key(pin) != CORE.target_platform:
-                raise cv.Invalid(
-                    f"Component {name} requires a mosi_pin of the chip itself, not of an I/O expander"
-                )
-            return pin
-
         hub_schema[cv.Optional(CONF_INTERFACE_INDEX)] = cv.invalid(
             f"Component {name} requires this spi bus to use 'interface: software'"
         )
@@ -659,7 +662,7 @@ def final_validate_device_schema(
                 CONF_MOSI_PIN,
                 msg=f"Component {name} requires this spi bus to declare a mosi_pin",
             )
-        ] = validate_mosi if three_wire else cv.valid
+        ] = _chip_pin_validator(name) if three_wire else cv.valid
 
     return cv.Schema(
         {cv.Required(CONF_SPI_ID): fv.id_declaration_match_schema(hub_schema)},
