@@ -12,15 +12,27 @@ AUTO_LOAD = ["web_server_base"]
 https_test_ns = cg.esphome_ns.namespace("https_test")
 HttpsTest = https_test_ns.class_("HttpsTest", cg.Component)
 
+CONF_ALLOW_WITH_HTTPS = "allow_with_https"
+
+
+def _allow_with_https(config: ConfigType) -> ConfigType:
+    for consumer in config[CONF_ALLOW_WITH_HTTPS]:
+        web_server_idf.allow_with_https(consumer)
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(HttpsTest),
             cv.GenerateID(CONF_WEB_SERVER_BASE_ID): cv.use_id(WebServerBase),
+            # Plain-HTTP consumers to accept alongside HTTPS (allow_with_https())
+            cv.Optional(CONF_ALLOW_WITH_HTTPS, default=[]): cv.ensure_list(cv.string),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
     web_server_idf.consume_ssl_sockets,
+    _allow_with_https,
 )
 
 
