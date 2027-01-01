@@ -30,7 +30,7 @@ class RecordingBus : public i2c::I2CBus {
     EXPECT_EQ(read_count, 0u);
     if (address != ADDRESS) {
       // The software reset call
-      this->other_transfers.push_back({address, std::vector<uint8_t>(write_buffer, write_buffer + write_count)});
+      this->other_transfers.emplace_back(address, std::vector<uint8_t>(write_buffer, write_buffer + write_count));
       return i2c::ERROR_OK;
     }
     uint8_t reg = write_buffer[0] & 0x7F;
