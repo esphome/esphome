@@ -99,35 +99,40 @@ class VBus final : public uart::UARTDevice, public Component {
 };
 
 // A built-in model: each configured entity reads one field of the payload. Code generation passes
-// the model name, the payload size the model needs and one add_field() call per entity, from the
-// tables in the platform's Python file. Format says how the field is decoded and is platform specific.
+// the model name, the payload size the model needs and a flash table with one Field per entity, from
+// the tables in the platform's Python file. Format says how the field is decoded and is platform specific.
 template<typename Entity, typename Format> class DeltaSolListener final : public VBusListener {
  public:
-  DeltaSolListener(const LogString *model, uint8_t payload_size, uint8_t field_count)
-      : model_(model), payload_size_(payload_size) {
-    this->fields_.init(field_count);
-  }
-  // Defined by each entity platform, which knows how to log and decode its entity type.
-  void dump_child_config() override;
-  void add_field(Entity *entity, uint8_t offset, Format format) { this->fields_.push_back({entity, offset, format}); }
-
- protected:
   struct Field {
     Entity *entity;
     uint8_t offset;
     Format format;
   };
 
-  const LogString *model_;
-  FixedVector<Field> fields_;
-  uint8_t payload_size_;
+  DeltaSolListener(const LogString *model, uint8_t payload_size) : payload_size_(payload_size), model_(model) {}
+  // Defined by each entity platform, which knows how to log and decode its entity type.
+  void dump_child_config() override;
 
+  // The generated flash table must outlive the listener.
+  template<size_t N> void set_fields(const Field (&fields)[N]) {
+    static_assert(N <= UINT8_MAX);
+    this->fields_ = fields;
+    this->field_count_ = N;
+  }
+
+ protected:
+  uint8_t payload_size_;
+  uint8_t field_count_{0};
+  const LogString *model_;
+  const Field *fields_{nullptr};
+
+  // `field` is still in flash, so each platform reads it with progmem_load().
   void publish_field_(const Field &field, const std::vector<uint8_t> &message);
   void handle_message(const std::vector<uint8_t> &message) override {
     if (!this->check_payload_size_(message.size(), this->payload_size_))
       return;
-    for (const Field &field : this->fields_)
-      this->publish_field_(field, message);
+    for (size_t i = 0; i < this->field_count_; i++)
+      this->publish_field_(this->fields_[i], message);
   }
 };
 

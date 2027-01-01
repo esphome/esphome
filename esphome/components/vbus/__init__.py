@@ -369,17 +369,23 @@ async def new_model_listener(
 ) -> None:
     """Create a built-in model listener with one field per configured entity."""
     model = MODELS[config[CONF_MODEL]]
-    configured = [key for key in fields if key in config]
     var = await new_listener(
-        config,
-        cg.RawExpression(f'LOG_STR("{model.name}")'),
-        payload_size(fields),
-        len(configured),
+        config, cg.LogStringLiteral(model.name), payload_size(fields)
     )
-    for key in configured:
-        entry = fields[key]
-        entity = await new_entity(config[key])
-        cg.add(var.add_field(entity, entry.offset, entry.format))
+    rows = []
+    for key, entry in fields.items():
+        if (conf := config.get(key)) is not None:
+            entity = await new_entity(conf)
+            cg.require_static_address(entity, "to be stored in a VBus field table")
+            rows.append(cg.ArrayInitializer(entity, entry.offset, entry.format))
+    if rows:
+        table = cg.shared_progmem_array(
+            "vbus_fields",
+            config[CONF_ID].type.struct("Field"),
+            cg.ArrayInitializer(*rows, multiline=True),
+            constexpr=False,
+        )
+        cg.add(var.set_fields(table))
 
 
 async def add_custom_entities(

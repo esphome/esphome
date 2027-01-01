@@ -72,7 +72,8 @@ binary_sensor:
         assert f"{listener}->set_source({source});" in code
         assert f"{listener}->set_dest({0x0010});" in code
     # sensor1_error is the lowest bit of the error flags
-    assert f"flags->add_field(error_1, {errors_offset}, 1);" in code
+    assert "vbus::DeltaSolBSensor::Field const " in code
+    assert f"{{error_1, {errors_offset}, 1}}" in code
 
 
 def test_custom_filter_sets_only_configured_values(
@@ -118,3 +119,37 @@ def test_listener_slots_fit_the_largest_hub(
         assert f"{hub}->register_listener({listener});" in code
     assert code.count("->register_listener(") == len(hubs)
     assert "VBUS_LISTENER_COUNT=3" in {str(define) for define in CORE.defines}
+
+
+def test_selected_fields_live_in_flash_in_model_order(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    """A sparse model stores only selected fields, even if YAML reverses their order."""
+    path = tmp_path / "test.yaml"
+    path.write_text(
+        HUBS
+        + """
+sensor:
+  - platform: vbus
+    vbus_id: hub_a
+    id: values
+    model: deltasol_cs_plus
+    pump_speed_1: {id: pump, name: Pump}
+    temperature_5: {id: t5, name: Temperature}
+  - platform: vbus
+    vbus_id: hub_a
+    id: empty
+    model: deltasol_c
+"""
+    )
+    code = generate_main(path)
+    # A model with no entities still participates in filtering and logging.
+    assert "hub_a->register_listener(empty);" in code
+    marker = "vbus::DeltaSolSensor::Field const "
+    assert code.count(marker) == 1
+    table = code.split(marker, 1)[1].split(";", 1)[0]
+    assert "[] PROGMEM = " in table
+    assert table.count("{") == 3  # one array with exactly two entries
+    t5 = "{t5, 36, vbus::SensorFormat::SENSOR_FORMAT_I16_TENTHS}"
+    pump = "{pump, 8, vbus::SensorFormat::SENSOR_FORMAT_U8}"
+    assert table.index(t5) < table.index(pump)

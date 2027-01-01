@@ -1,4 +1,5 @@
 #include "vbus_sensor.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -10,12 +11,14 @@ static inline uint16_t get_u16(const uint8_t *data) { return encode_value_le<uin
 
 template<> void DeltaSolSensor::dump_child_config() {
   ESP_LOGCONFIG(TAG, "%s:", LOG_STR_ARG(this->model_));
-  for (const Field &field : this->fields_) {
+  for (size_t i = 0; i < this->field_count_; i++) {
+    const auto &field = progmem_load(&this->fields_[i]);
     LOG_SENSOR("  ", "-", field.entity);
   }
 }
 
-template<> void DeltaSolSensor::publish_field_(const Field &field, const std::vector<uint8_t> &message) {
+template<> void DeltaSolSensor::publish_field_(const Field &stored, const std::vector<uint8_t> &message) {
+  const auto &field = progmem_load(&stored);
   const uint8_t *data = &message[field.offset];
   float value = NAN;
   switch (field.format) {

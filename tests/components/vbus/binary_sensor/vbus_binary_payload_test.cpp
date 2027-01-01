@@ -8,13 +8,12 @@ namespace esphome::vbus::testing {
 namespace {
 
 TEST(VBusBinarySensorTest, RejectsShortPayloadAndDecodesMaskedBits) {
-  DeltaSolBSensor listener(LOG_STR("test"), 16, 3);
+  DeltaSolBSensor listener(LOG_STR("test"), 16);
   binary_sensor::BinarySensor bit0;
   binary_sensor::BinarySensor bit5;
   binary_sensor::BinarySensor other_byte;
-  listener.add_field(&bit0, 15, 0x01);
-  listener.add_field(&bit5, 15, 0x20);
-  listener.add_field(&other_byte, 10, 0x01);
+  const DeltaSolBSensor::Field fields[] = {{&bit0, 15, 0x01}, {&bit5, 15, 0x20}, {&other_byte, 10, 0x01}};
+  listener.set_fields(fields);
 
   std::vector<uint8_t> payload(15);
   listener.on_message(0x0100, 0x4221, 0x0010, payload);

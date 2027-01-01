@@ -14,9 +14,10 @@ void put_u16(std::vector<uint8_t> &payload, size_t offset, uint16_t value) {
 }
 
 TEST(VBusSensorTest, RejectsShortPayloadAndPublishesNextCompletePayload) {
-  DeltaSolSensor listener(LOG_STR("test"), 30, 1);
+  DeltaSolSensor listener(LOG_STR("test"), 30);
   sensor::Sensor pump_speed;
-  listener.add_field(&pump_speed, 12, SensorFormat::SENSOR_FORMAT_U8);
+  const DeltaSolSensor::Field fields[] = {{&pump_speed, 12, SensorFormat::SENSOR_FORMAT_U8}};
+  listener.set_fields(fields);
 
   std::vector<uint8_t> payload(29);
   payload[12] = 42;
@@ -29,13 +30,14 @@ TEST(VBusSensorTest, RejectsShortPayloadAndPublishesNextCompletePayload) {
   EXPECT_FLOAT_EQ(pump_speed.state, 42.0f);
 }
 
-// Fields are published in the order code generation adds them, which is the model table's order.
-TEST(VBusSensorTest, PublishesFieldsInTheOrderAdded) {
-  DeltaSolSensor listener(LOG_STR("test"), 4, 2);
+// Fields are published in the order of the generated table, which is the model table's order.
+TEST(VBusSensorTest, PublishesFieldsInTableOrder) {
+  DeltaSolSensor listener(LOG_STR("test"), 4);
   sensor::Sensor first;
   sensor::Sensor second;
-  listener.add_field(&first, 2, SensorFormat::SENSOR_FORMAT_U8);
-  listener.add_field(&second, 0, SensorFormat::SENSOR_FORMAT_U8);
+  const DeltaSolSensor::Field fields[] = {{&first, 2, SensorFormat::SENSOR_FORMAT_U8},
+                                          {&second, 0, SensorFormat::SENSOR_FORMAT_U8}};
+  listener.set_fields(fields);
   float seen = NAN;
   second.add_on_state_callback([&](float) { seen = first.state; });
 
@@ -61,9 +63,10 @@ TEST_P(VBusSensorFormatTest, DecodesField) {
   for (size_t i = 0; i < test.words.size(); i++)
     put_u16(payload, 2 + i * 2, test.words[i]);
 
-  DeltaSolSensor listener(LOG_STR("test"), payload.size(), 1);
+  DeltaSolSensor listener(LOG_STR("test"), payload.size());
   sensor::Sensor value;
-  listener.add_field(&value, 2, test.format);
+  const DeltaSolSensor::Field fields[] = {{&value, 2, test.format}};
+  listener.set_fields(fields);
   listener.on_message(0x0100, 0x1121, 0x0010, payload);
   ASSERT_TRUE(value.has_state());
   EXPECT_FLOAT_EQ(value.state, test.expected);
