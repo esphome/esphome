@@ -1,8 +1,10 @@
 #include "web_server_base.h"
 
+#include <cinttypes>
 #include <cstring>
 
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 
 #if defined(USE_NETWORK) && !defined(USE_ZEPHYR) && !defined(USE_HOST)
 
@@ -162,8 +164,40 @@ void WebServerBase::add_handler_without_auth(AsyncWebHandler *handler) {
   this->server_->addHandler(handler);
 }
 
+#ifdef USE_ESP8266
+ESPHOME_LOG_TAG(TAG, "web_server_base");
+
+// The library does not check its allocations for a request and its answer: when one fails, the board restarts. Restarts
+// in tests began with up to 3,968 bytes free, for a small request; a browser sends more headers.
+static constexpr uint32_t MIN_FREE_HEAP_FOR_REQUEST = 6144;
+static constexpr uint32_t RX_TIMEOUT_S = 3;
+
+class HeapCheckedWebServer final : public AsyncWebServer {
+ public:
+  explicit HeapCheckedWebServer(uint16_t port) : AsyncWebServer(port) {
+    // Same as the library's callback (WebServer.cpp), plus the heap check
+    this->_server.onClient(
+        [](void *server, AsyncClient *client) {
+          client->setRxTimeout(RX_TIMEOUT_S);
+          const uint32_t free_heap = ESP.getFreeHeap();  // NOLINT(readability-static-accessed-through-instance)
+          if (free_heap >= MIN_FREE_HEAP_FOR_REQUEST &&
+              AsyncWebServerRequest::create(static_cast<AsyncWebServer *>(server), client))
+            return;
+          ESP_LOGV(TAG, "Closed a connection, %" PRIu32 " bytes of heap free", free_heap);
+          client->abort();
+          delete client;  // NOLINT(cppcoreguidelines-owning-memory)
+        },
+        this);
+  }
+};
+#endif
+
 void WebServerBase::create_server_() {
+#ifdef USE_ESP8266
+  this->server_ = new HeapCheckedWebServer(this->port_);
+#else
   this->server_ = new AsyncWebServer(this->port_);
+#endif
 #if defined(USE_ESP32) && defined(USE_WEBSERVER_SSL)
   this->server_->set_ssl_credentials(this->ssl_certificate_, this->ssl_private_key_);
 #endif
