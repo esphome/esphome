@@ -58,7 +58,7 @@ void run_to_end(LightState &state) {
 }
 
 // Each character is one step: n a call that changes nothing, b a call to a new brightness, t a 100 ms
-// transition, f a 50 ms flash, E runs the loop until the transition or flash ends.
+// transition, f a 50 ms flash, m a 100 ms brightness move to 0%, E runs the loop until the transition or flash ends.
 struct ReasonCase {
   const char *name;
   uint32_t publish_interval;
@@ -98,6 +98,12 @@ TEST_P(LightPublishReasonSequence, ReportsWhyEachPublishHappens) {
       case 'f':
         state.turn_on().set_brightness(1.0f).set_flash_length(50).perform();
         break;
+      case 'm': {
+        auto call = state.make_call();
+        call.set_state(true).set_brightness(0.0f).set_transition_length(100);
+        state.perform_move(call, state.get_shown_values(), LightMoveKind::LIGHT_MOVE_KIND_BRIGHTNESS);
+        break;
+      }
       default:
         run_to_end(state);
         break;
@@ -122,7 +128,10 @@ INSTANTIATE_TEST_SUITE_P(LightPublishReason, LightPublishReasonSequence,
                                            ReasonCase{"IntervalTransitionAfterFlash", 20, "fEtE", "CSFCSE"},
                                            // a flash replaced before its end leaves no flash end for what follows
                                            ReasonCase{"TransitionReplacingIntervalFlash", 20, "ftE", "CCSE"},
-                                           ReasonCase{"CallReplacingIntervalFlash", 20, "fntE", "CCCSE"}),
+                                           ReasonCase{"CallReplacingIntervalFlash", 20, "fntE", "CCCSE"},
+                                           // the turn-off that ends a move to 0% is a call, not the move's end
+                                           ReasonCase{"MoveToDarkWithoutInterval", 0, "mE", "CC"},
+                                           ReasonCase{"MoveToDarkWithInterval", 20, "mE", "CSC"}),
                          [](const ::testing::TestParamInfo<ReasonCase> &info) { return info.param.name; });
 
 // An automation run by a step's publish calls the light: that publish is a call, and the listeners after
