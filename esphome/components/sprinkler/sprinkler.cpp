@@ -399,6 +399,7 @@ void Sprinkler::start_full_cycle() {
   } else {
     // The valve that is active becomes part of the cycle, so an earlier request to stop or change it is dropped
     this->pending_ = SprinklerPending::SPRINKLER_PENDING_NONE;
+    this->service_();  // the handover to the next valve may have to begin earlier than the stop the timer is set for
   }
 }
 
@@ -549,7 +550,8 @@ void Sprinkler::resume() {
 }
 
 void Sprinkler::resume_or_start_full_cycle() {
-  if (this->paused_valve_.has_value() && (this->resume_duration_.has_value())) {
+  if ((this->paused_valve_.has_value() && this->resume_duration_.has_value()) ||
+      this->pending_ == SprinklerPending::SPRINKLER_PENDING_PAUSE) {
     this->resume();
   } else {
     this->start_full_cycle();
@@ -884,8 +886,10 @@ optional<size_t> Sprinkler::next_valve_number_(const optional<size_t> first_valv
       valve_of_interest -= this->number_of_valves();
     }
 
+    // A valve with a run duration of zero is passed over
     if ((this->valve_is_enabled_(valve_of_interest) || include_disabled) &&
-        (!this->valve_cycle_complete_(valve_of_interest) || include_complete)) {
+        (!this->valve_cycle_complete_(valve_of_interest) || include_complete) &&
+        this->valve_run_duration(valve_of_interest) != 0) {
       return valve_of_interest;
     }
   }
@@ -907,8 +911,10 @@ optional<size_t> Sprinkler::previous_valve_number_(const optional<size_t> first_
       valve_of_interest += this->number_of_valves();
     }
 
+    // A valve with a run duration of zero is passed over
     if ((this->valve_is_enabled_(valve_of_interest) || include_disabled) &&
-        (!this->valve_cycle_complete_(valve_of_interest) || include_complete)) {
+        (!this->valve_cycle_complete_(valve_of_interest) || include_complete) &&
+        this->valve_run_duration(valve_of_interest) != 0) {
       return valve_of_interest;
     }
   }
@@ -923,8 +929,13 @@ optional<size_t> Sprinkler::next_valve_number_in_cycle_(const optional<size_t> f
 }
 
 optional<SprinklerNextRun> Sprinkler::peek_next_(const optional<size_t> after) {
-  if (this->queue_enabled() && !this->queued_valves_.empty()) {
+  while (this->queue_enabled() && !this->queued_valves_.empty()) {
     const auto &item = this->queued_valves_.back();
+    if (item.run_duration == 0 && this->valve_run_duration(item.valve_number) == 0) {
+      ESP_LOGW(TAG, "Valve %zu has a run duration of zero; removed from the queue", item.valve_number);
+      this->queued_valves_.pop_back();  // it would block every entry behind it
+      continue;
+    }
     const uint32_t run_duration =
         item.run_duration ? item.run_duration : this->valve_run_duration_scaled_(item.valve_number);
     if (run_duration == 0) {
@@ -1064,18 +1075,13 @@ bool Sprinkler::start_pending_(uint32_t now) {
   this->pending_ = SprinklerPending::SPRINKLER_PENDING_NONE;
 
   if (kind == SprinklerPending::SPRINKLER_PENDING_START_VALVE) {
-    SprinklerNextRun run = this->pending_run_;
+    const SprinklerNextRun run = this->pending_valve_run_();
     if (run.run_duration == 0) {
-      run.run_duration = this->valve_run_duration_scaled_(run.valve);
-    }
-    if (this->lengthen_run_duration_(run.run_duration, run.resumed) == 0) {
-      this->log_multiplier_zero_warning_(LOG_STR("Valve start"));
+      ESP_LOGW(TAG, "Valve %zu not started: its run duration or the multiplier is zero", run.valve);
       return false;
     }
     if (running && this->current_.valve == run.valve) {
-      // Already open: the run simply starts over with the requested duration
-      this->current_.duration_ms = this->lengthen_run_duration_(run.run_duration, run.resumed) * 1000;
-      this->current_.start_ms = now;
+      this->restart_run_(run, now);
       return false;
     }
     this->begin_sequence_(&run, now);
@@ -1107,12 +1113,33 @@ bool Sprinkler::start_pending_(uint32_t now) {
   } else if (kind == SprinklerPending::SPRINKLER_PENDING_STOP) {
     // Also switches off a valve or pump that was switched on directly, which the controller is not running
     this->all_valves_off_(true);
+    // A switch turning off may have made a request
+    return this->pending_ != SprinklerPending::SPRINKLER_PENDING_NONE;
   }
   return running;
 }
 
+SprinklerNextRun Sprinkler::pending_valve_run_() {
+  SprinklerNextRun run = this->pending_run_;
+  if (run.run_duration == 0) {
+    run.run_duration = this->valve_run_duration_scaled_(run.valve);
+  }
+  return run;
+}
+
 bool Sprinkler::advance_if_due_(uint32_t now) {
-  const auto next = this->peek_next_(this->current_.valve);
+  // A valve start still pending here is held back for the minimum run (see start_pending_()); it is the next
+  // valve, whatever the cycle or the queue would pick
+  optional<SprinklerNextRun> next;
+  if (this->pending_ == SprinklerPending::SPRINKLER_PENDING_START_VALVE) {
+    if (const SprinklerNextRun run = this->pending_valve_run_(); run.run_duration != 0) {
+      next = run;
+    }
+  }
+  const bool held = next.has_value();
+  if (!held) {
+    next = this->peek_next_(this->current_.valve);
+  }
   // A repeat or the queue can pick the valve that is running; it then simply carries on with the next run
   const bool same_valve = next.has_value() && next->valve == this->current_.valve;
   const SprinklerPlan plan =
@@ -1135,8 +1162,8 @@ bool Sprinkler::advance_if_due_(uint32_t now) {
     this->set_timeout(SEQUENCE_TIMER_ID, wake - elapsed, [this]() { this->service_(); });
     return false;
   }
-  // The run ended by itself, which is what a held request for the next valve asked for
-  if (this->pending_ == SprinklerPending::SPRINKLER_PENDING_START_NEXT) {
+  // The run ended by itself: a held request for the next valve is met, and a held valve start begins below
+  if (held || this->pending_ == SprinklerPending::SPRINKLER_PENDING_START_NEXT) {
     this->pending_ = SprinklerPending::SPRINKLER_PENDING_NONE;
   }
 
@@ -1149,7 +1176,9 @@ bool Sprinkler::advance_if_due_(uint32_t now) {
     this->mark_valve_cycle_complete_(this->current_.valve);
   }
   if (next.has_value()) {
-    this->commit_next_(*next);
+    if (!held) {
+      this->commit_next_(*next);
+    }
     if (same_valve) {
       this->restart_run_(*next, now);
     } else {

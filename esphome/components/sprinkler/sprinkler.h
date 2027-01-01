@@ -411,8 +411,8 @@ class Sprinkler final : public Component {
   ///  if no valve is next (cycle is complete), returns no value (check with 'has_value()')
   optional<size_t> next_valve_number_in_cycle_(optional<size_t> first_valve = nullopt);
 
-  /// returns the valve to run after `after`, without changing anything: the queue first, then the cycle, then a
-  ///  repeat of the cycle. if no valve is next, returns no value (check with 'has_value()')
+  /// returns the valve to run after `after`: the queue first, then the cycle, then a repeat of the cycle. changes
+  ///  nothing, except that queue entries that can never run are dropped. if no valve is next, returns no value
   optional<SprinklerNextRun> peek_next_(optional<size_t> after);
 
   /// takes a valve returned by peek_next_() out of the queue, or starts the repeat it stands for
@@ -439,6 +439,9 @@ class Sprinkler final : public Component {
 
   /// returns total (in seconds) with the open delays between gaps + 1 runs added, or their overlaps taken off
   uint32_t with_switching_(uint32_t total, uint32_t gaps);
+
+  /// returns the valve start that is pending, with its run duration worked out; zero if it cannot run
+  SprinklerNextRun pending_valve_run_();
 
   /// starts next's run on the valve that is already running, without a handover
   void restart_run_(const SprinklerNextRun &next, uint32_t now);

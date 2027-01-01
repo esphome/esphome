@@ -81,10 +81,6 @@ SprinklerPlan plan_transition(const SprinklerPlanConfig &config, const Sprinkler
       start_base = std::max(shortfall(config.switching_ms, flow_delay),
                             shortfall(stop.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_FROM_VALVE_OFF),
                                       start.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_TO_VALVE_ON)));
-      if (same_pump && !keep_pump) {
-        start_base = std::max(start_base, shortfall(stop.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_FROM_PUMP_OFF),
-                                                    start.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_TO_PUMP_ON)));
-      }
     } else {
       stop_base = flow_delay + (config.valve_overlap ? config.switching_ms : 0);
     }

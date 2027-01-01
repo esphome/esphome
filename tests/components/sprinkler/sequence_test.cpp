@@ -625,4 +625,85 @@ TEST_F(SprinklerSequenceTest, ValveQueuedLateInARunStartsItsHandoverAtOnce) {
                         {18000, "p1 off"}});
 }
 
+// The run's own handover comes before the minimum run is over: it must go to the valve that was selected
+TEST_F(SprinklerSequenceTest, HeldSkipIsNotOvertakenByAutoAdvance) {
+  this->build_({NO_PUMP, NO_PUMP, NO_PUMP});
+  this->controller_->set_valve_minimum_run_duration(10);
+  this->controller_->set_valve_overlap(3);
+  this->controller_->start_full_cycle();
+  this->advance_to_(1000);
+  this->controller_->next_valve();
+  this->controller_->next_valve();
+
+  this->advance_to_(13000);
+  this->expect_events_({{0, "v0 on"}, {7000, "v2 on"}, {10000, "v0 off"}});
+}
+
+// The rest of a paused run may be shorter than the minimum run
+TEST_F(SprinklerSequenceTest, HeldSkipDuringAResumedRunGoesToTheSelectedValve) {
+  this->build_({NO_PUMP, NO_PUMP, NO_PUMP});
+  this->controller_->set_valve_minimum_run_duration(8);
+  this->controller_->set_valve_overlap(3);
+  this->controller_->start_full_cycle();
+  this->advance_to_(2000);
+  this->controller_->pause();
+  this->advance_to_(10000);
+  // 7 s are left, less than the minimum run of 8 s
+  this->controller_->resume();
+  this->advance_to_(10500);
+  this->controller_->next_valve();
+  this->controller_->next_valve();
+
+  this->advance_to_(18000);
+  this->expect_events_({{0, "v0 on"}, {2000, "v0 off"}, {10000, "v0 on"}, {14000, "v2 on"}, {17000, "v0 off"}});
+}
+
+TEST_F(SprinklerSequenceTest, ResumeOrStartDuringAPendingPauseCarriesOn) {
+  this->build_({0, 0});
+  this->controller_->set_valve_overlap(4);
+  this->controller_->start_full_cycle();
+  this->advance_to_(7000);
+  this->controller_->pause();
+  this->advance_to_(8000);
+  this->controller_->resume_or_start_full_cycle();
+
+  this->advance_to_(17000);
+  this->expect_events_(
+      {{0, "v0 on"}, {0, "p0 on"}, {6000, "v1 on"}, {10000, "v0 off"}, {16000, "v1 off"}, {16000, "p0 off"}});
+}
+
+// v0's water runs from 3 s to 13 s, so a handover with a 5 s lead was due at 8 s
+TEST_F(SprinklerSequenceTest, FullCycleStartedLateInARunStartsItsHandoverAtOnce) {
+  this->build_({0, 1});
+  this->controller_->set_pump_start_delay(3);
+  this->controller_->set_valve_overlap(2);
+  this->controller_->start_single_valve(0);
+  this->advance_to_(10000);
+  this->controller_->start_full_cycle();
+
+  this->advance_to_(16000);
+  this->expect_events_(
+      {{0, "v0 on"}, {3000, "p0 on"}, {10000, "v1 on"}, {13000, "p1 on"}, {15000, "v0 off"}, {15000, "p0 off"}});
+}
+
+TEST_F(SprinklerSequenceTest, ValveWithARunDurationOfZeroIsPassedOver) {
+  this->build_({NO_PUMP, NO_PUMP, NO_PUMP});
+  this->controller_->set_valve_run_duration(1, 0);
+  this->controller_->start_full_cycle();
+
+  this->advance_to_(21000);
+  this->expect_events_({{0, "v0 on"}, {10000, "v0 off"}, {10000, "v2 on"}, {20000, "v2 off"}});
+}
+
+TEST_F(SprinklerSequenceTest, QueuedValveWithARunDurationOfZeroDoesNotBlockTheQueue) {
+  this->build_({NO_PUMP, NO_PUMP, NO_PUMP});
+  this->controller_->set_valve_run_duration(1, 0);
+  this->controller_->queue_valve(1, nullopt);
+  this->controller_->queue_valve(2, 5);
+  this->controller_->start_from_queue();
+
+  this->advance_to_(6000);
+  this->expect_events_({{0, "v2 on"}, {5000, "v2 off"}});
+}
+
 }  // namespace esphome::sprinkler::testing
