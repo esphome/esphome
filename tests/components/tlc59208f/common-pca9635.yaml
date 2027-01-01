@@ -1,0 +1,56 @@
+tlc59208f:
+  - id: pca9635_hub
+    device: PCA9635
+    i2c_id: i2c_bus
+    address: 0x60
+
+output:
+  - platform: tlc59208f
+    id: pca9635_0
+    channel: 0
+  - platform: tlc59208f
+    id: pca9635_1
+    channel: 1
+  - platform: tlc59208f
+    id: pca9635_2
+    channel: 2
+  - platform: tlc59208f
+    id: pca9635_3
+    channel: 3
+  - platform: tlc59208f
+    id: pca9635_4
+    channel: 4
+  - platform: tlc59208f
+    id: pca9635_5
+    channel: 5
+  - platform: tlc59208f
+    id: pca9635_6
+    channel: 6
+  - platform: tlc59208f
+    id: pca9635_7
+    channel: 7
+  - platform: tlc59208f
+    id: pca9635_8
+    channel: 8
+    inverted: true
+  - platform: tlc59208f
+    id: pca9635_9
+    channel: 9
+  - platform: tlc59208f
+    id: pca9635_10
+    channel: 10
+  - platform: tlc59208f
+    id: pca9635_11
+    channel: 11
+  - platform: tlc59208f
+    id: pca9635_12
+    channel: 12
+  - platform: tlc59208f
+    id: pca9635_13
+    channel: 13
+  - platform: tlc59208f
+    id: pca9635_14
+    channel: 14
+  - platform: tlc59208f
+    id: pca9635_15
+    channel: 15
