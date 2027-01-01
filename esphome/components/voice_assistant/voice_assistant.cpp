@@ -413,6 +413,9 @@ void VoiceAssistant::loop() {
     this->client_connected_pending_ = false;
     this->fire_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED);
   }
+  if (this->stop_refused_) {
+    this->send_stop_();
+  }
   switch (this->state_) {
     case State::IDLE: {
       if (this->continuous_ && this->desired_state_ == State::IDLE) {
@@ -537,6 +540,8 @@ void VoiceAssistant::loop() {
         this->set_state_(State::STOP_MICROPHONE, State::IDLE);
         break;
       }
+      // Home Assistant ends its open run at this start, and a stop sent now would end the new one
+      this->stop_refused_ = false;
       this->set_timeout(RESET_CONVERSATION_TIMEOUT_ID, this->conversation_timeout_,
                         [this]() { this->reset_conversation_id(); });
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -761,6 +766,7 @@ void VoiceAssistant::client_subscription(api::APIConnection *client, bool subscr
     // on_client_connected re-arms the wake word, so a pipeline cut off by the disconnect fires no on_end
     this->end_pending_ = false;
     this->end_run_();
+    this->stop_refused_ = false;
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
     this->wake_word_audio_requested_ = false;
 #endif
@@ -1043,11 +1049,16 @@ void VoiceAssistant::signal_stop_() {
     return;
   }
   ESP_LOGD(TAG, "Signaling stop");
+  this->send_stop_();
+  if (this->stop_refused_) {
+    ESP_LOGD(TAG, "Connection refused the stop request, sending it again");
+  }
+}
+
+void VoiceAssistant::send_stop_() {
   api::VoiceAssistantRequest msg;
   msg.start = false;
-  if (!this->api_client_->send_message(msg)) {
-    API_LOG_MSG_DROPPED(TAG, "Stop request");
-  }
+  this->stop_refused_ = !this->api_client_->send_message(msg);
 }
 
 #ifdef USE_MEDIA_PLAYER
@@ -1117,6 +1128,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
     }
 #endif
     case api::enums::VOICE_ASSISTANT_STT_START:
+      // Home Assistant can still have a run open that this device has left
+      if (this->state_ == State::IDLE) {
+        ESP_LOGD(TAG, "Ignored STT start while idle");
+        break;
+      }
       ESP_LOGD(TAG, "STT started");
       this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_LISTENING);
       break;
@@ -1248,6 +1264,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       break;
     }
     case api::enums::VOICE_ASSISTANT_RUN_END: {
+      if (!this->run_active_) {
+        // The requested run has not started yet, so this is the end of an earlier one
+        ESP_LOGD(TAG, "Ignored the end of an earlier run");
+        break;
+      }
       ESP_LOGD(TAG, "Assist Pipeline ended");
       this->end_run_();
 #ifdef USE_VOICE_ASSISTANT_WAKE_WORD_AUDIO
@@ -1336,6 +1357,11 @@ void VoiceAssistant::on_event(const api::VoiceAssistantEventResponse &msg) {
       this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_STT_VAD_START);
       break;
     case api::enums::VOICE_ASSISTANT_STT_VAD_END:
+      // As for STT_START. Nothing would bring the device back from AWAITING_RESPONSE.
+      if (this->state_ == State::IDLE) {
+        ESP_LOGD(TAG, "Ignored STT VAD end while idle");
+        break;
+      }
       ESP_LOGD(TAG, "STT by VAD end");
       this->set_state_(State::STOP_MICROPHONE, State::AWAITING_RESPONSE);
       this->defer_event_(VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_STT_VAD_END);

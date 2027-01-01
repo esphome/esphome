@@ -109,7 +109,7 @@ struct VoiceAssistantAnnounceFinished {
 class VoiceAssistantTestConnection {
  public:
   bool send_message(const VoiceAssistantRequest &msg) {
-    if (msg.start && this->reject_start)
+    if (msg.start ? this->reject_start : this->reject_stop)
       return false;
     this->requests.push_back({msg.start, msg.flags});
     return true;
@@ -131,6 +131,7 @@ class VoiceAssistantTestConnection {
   };
   std::vector<Request> requests;
   bool reject_start{false};
+  bool reject_stop{false};
   size_t audio_bytes{0};
   int announcements_finished{0};
 };
@@ -933,6 +934,68 @@ TEST_P(StopWhileTheMicrophoneStarts, StopsBothSources) {
 }
 
 INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, StopWhileTheMicrophoneStarts, ::testing::Bool());
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestIsSentAgain) {
+  this->start_pipeline();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  ASSERT_EQ(this->aborts(), 0);
+
+  this->connection_.reject_stop = false;
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestDoesNotEndTheNextPipeline) {
+  this->start_pipeline();
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+
+  // The start request replaces the run that the stop was for
+  this->start_pipeline();
+  this->connection_.reject_stop = false;
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_TRUE(this->streams_microphone());
+}
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestIsNotSentToANewClient) {
+  this->start_pipeline();
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_TRUE(reconnected.requests.empty());
+  this->va_.client_subscription(&reconnected, false);
+}
+
+TEST_F(VoiceAssistantStateMachine, EndOfAnEarlierRunDoesNotEndTheRequestedPipeline) {
+  this->start_pipeline();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_TRUE(this->streams_microphone());
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
+
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, IdleDeviceIgnoresTheSpeechEventsOfAnOpenRun) {
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_LISTENING), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_STT_VAD_END), 0);
+}
 
 TEST_F(VoiceAssistantStateMachine, RejectedStartRequestStopsTheMicrophone) {
   this->connection_.reject_start = true;
