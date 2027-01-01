@@ -341,6 +341,16 @@ class SPIDelegateBitBash : public SPIDelegate {
       continue;
     this->last_transition_ += this->wait_cycle_;
   }
+  /// With sampling on the leading edge: sends a bit and clocks it in, up to the trailing edge, which the caller
+  /// makes. Returns the bit read before the leading edge.
+  bool HOT leading_bit_(bool bit) {
+    this->sdo_pin_->digital_write(bit);
+    this->cycle_clock_();
+    const bool read = this->sdi_pin_->digital_read();
+    this->clk_pin_->digital_write(!this->clock_polarity_);
+    this->cycle_clock_();
+    return read;
+  }
   uint16_t transfer_(uint16_t data, size_t num_bits);
 };
 #endif  // USE_SPI_SOFTWARE

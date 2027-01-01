@@ -136,8 +136,6 @@ bool CMT2300A::enter_idle_mode_() {
     return false;
   }
   if (this->idle_mode_ == MODE_RX) {
-    // Sending changes it, and it also limits the length of received packets
-    this->write_register_(REG_PAYLOAD_LENGTH, progmem_read_byte(&this->registers_[REG_PAYLOAD_LENGTH]));
     this->prepare_packet_(INT_SOURCE_PACKET_DONE, FIFO_MERGE, FIFO_CLEAR_RX);
   }
   return this->set_mode_(this->idle_mode_);

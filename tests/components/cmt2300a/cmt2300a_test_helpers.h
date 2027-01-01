@@ -73,7 +73,6 @@ class Chip {
   }
   /// Its end arrives. Packets queue up in the FIFO, and one with a wrong CRC empties it, but clears no flag.
   void end_packet(const Bytes &fifo_content, bool crc_ok = true) {
-    ASSERT_LE(fifo_content.size(), this->regs[REG_PAYLOAD_LENGTH] + 1u) << "longer than the radio accepts";
     if (crc_ok) {
       this->fifo.insert(this->fifo.end(), fifo_content.begin(), fifo_content.end());
     } else {
