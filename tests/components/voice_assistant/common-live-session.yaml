@@ -1,0 +1,49 @@
+wifi:
+  ssid: MySSID
+  password: password1
+
+api:
+
+psram:
+
+microphone:
+  - platform: i2s_audio
+    id: va_live_mic_id
+    i2s_audio_id: i2s_audio_bus
+    i2s_din_pin: ${i2s_din_pin}
+    adc_type: external
+    pdm: false
+
+speaker:
+  - platform: i2s_audio
+    id: va_live_speaker_id
+    i2s_audio_id: i2s_audio_bus
+    dac_type: external
+    i2s_dout_pin: ${i2s_dout_pin}
+
+media_source:
+  - platform: audio_http
+    id: va_live_http_source
+
+media_player:
+  - platform: speaker_source
+    id: va_live_media_player_id
+    name: Media Player
+    announcement_pipeline:
+      speaker: va_live_speaker_id
+      format: FLAC
+      num_channels: 1
+      sources:
+        - va_live_http_source
+
+voice_assistant:
+  id: va_live_id
+  microphone: va_live_mic_id
+  media_player: va_live_media_player_id
+  live_session: true
+  on_start:
+    - if:
+        condition:
+          lambda: return id(va_live_id).is_live_session();
+        then:
+          - logger.log: "Live session started"
