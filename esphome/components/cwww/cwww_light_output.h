@@ -19,6 +19,13 @@ class CWWWLightOutput final : public light::LightOutput {
   void set_constant_brightness(bool constant_brightness) {
     this->set_constant_brightness(light::constant_brightness_from_bool(constant_brightness));
   }
+#ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
+  /// Light of each white channel at full output, the stronger 1.0; see LightState::current_values_as_cwww()
+  void set_white_relative_brightness(float cold_white, float warm_white) {
+    this->cold_white_relative_brightness_ = cold_white;
+    this->warm_white_relative_brightness_ = warm_white;
+  }
+#endif
   light::LightTraits get_traits() override {
     auto traits = light::LightTraits();
     traits.set_supported_color_modes({light::ColorMode::COLD_WARM_WHITE});
@@ -28,7 +35,12 @@ class CWWWLightOutput final : public light::LightOutput {
   }
   void write_state(light::LightState *state) override {
     float cwhite, wwhite;
+#ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
+    state->current_values_as_cwww(&cwhite, &wwhite, this->constant_brightness_, this->cold_white_relative_brightness_,
+                                  this->warm_white_relative_brightness_);
+#else
     state->current_values_as_cwww(&cwhite, &wwhite, this->constant_brightness_);
+#endif
     this->cold_white_->set_level(cwhite);
     this->warm_white_->set_level(wwhite);
   }
@@ -38,6 +50,10 @@ class CWWWLightOutput final : public light::LightOutput {
   output::FloatOutput *warm_white_;
   float cold_white_temperature_{0};
   float warm_white_temperature_{0};
+#ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
+  float cold_white_relative_brightness_{1.0f};
+  float warm_white_relative_brightness_{1.0f};
+#endif
   light::ConstantBrightness constant_brightness_{light::ConstantBrightness::CONSTANT_BRIGHTNESS_DISABLED};
 };
 
