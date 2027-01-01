@@ -488,8 +488,7 @@ void I2SAudioSpeakerBase::enter_idle_if_drained_(uint32_t pending_real_dma_buffe
 }
 
 bool I2SAudioSpeakerBase::close_if_drained_(const audio::RingBufferAudioSource &audio_source) {
-  return this->write_gate_.close_if_drained(
-      [&audio_source]() { return audio_source.available() > 0 || audio_source.has_buffered_data(); });
+  return this->write_gate_.close_if_drained([&audio_source]() { return audio_source.has_buffered_data(); });
 }
 
 void I2SAudioSpeakerBase::apply_software_volume_(uint8_t *data, size_t bytes_read) {

@@ -8,7 +8,7 @@ namespace esphome::i2s_audio {
 /// @brief Lets the speaker task stop on its idle timeout without dropping audio that play() is adding.
 /// Every write runs between begin_write() and end_write(); the task closes only when no write is running and
 /// nothing is buffered, so a write either lands before the close and keeps the task running, or is refused.
-class WriteGate {
+class WriteGate final {
  public:
   /// @brief Speaker task: accept writes, once its ring buffer exists.
   void open() { this->open_.store(true); }
@@ -38,7 +38,7 @@ class WriteGate {
     return false;
   }
 
- protected:
+ private:
   std::atomic<uint8_t> writers_{0};
   std::atomic<bool> open_{false};
 };
