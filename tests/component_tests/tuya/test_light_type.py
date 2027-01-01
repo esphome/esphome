@@ -37,7 +37,7 @@ def test_light_type(datapoints: dict[str, Any], light_type: light.LightType) -> 
     """The type follows the color modes get_traits() reports."""
     config = CONFIG_SCHEMA({"name": "lamp", **datapoints})
 
-    assert light._light_type(config) == light_type
+    assert light.light_type(config) == light_type
 
 
 def test_schema_extraction_gives_the_color_schema() -> None:
