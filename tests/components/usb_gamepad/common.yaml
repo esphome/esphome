@@ -1,0 +1,16 @@
+usb_gamepad:
+  id: gamepad
+  on_button_press:
+    - if:
+        condition:
+          lambda: return x == usb_gamepad::Button::BUTTON_A;
+        then:
+          - logger.log: A pressed
+  on_button_release:
+    - logger.log:
+        format: "Button %u released"
+        args: [static_cast<uint8_t>(x)]
+  on_axis:
+    - logger.log:
+        format: "Axis %u at %d"
+        args: [static_cast<uint8_t>(axis), x]
