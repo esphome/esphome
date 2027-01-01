@@ -1668,6 +1668,30 @@ def test_create_bundle_filters_secrets(tmp_path: Path) -> None:
     assert "should_not_appear" not in secrets_data
 
 
+def test_create_bundle_ships_secrets_file_env_as_secrets_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The $ESPHOME_SECRETS_FILE file, filtered, becomes the bundle's secrets.yaml."""
+    config_dir = _setup_config_dir(tmp_path)
+    (config_dir / "secrets.yaml").write_text("wifi_ssid: NotThisOne\n")
+    override = tmp_path / "private" / "esphome.yaml"
+    override.parent.mkdir()
+    override.write_text("wifi_ssid: MyNetwork\nunused: should_not_appear\n")
+    monkeypatch.setenv("ESPHOME_SECRETS_FILE", str(override))
+    (config_dir / "test.yaml").write_text("wifi:\n  ssid: !secret wifi_ssid\n")
+
+    result = ConfigBundleCreator({}).create_bundle()
+
+    with tarfile.open(fileobj=io.BytesIO(result.data), mode="r:gz") as tar:
+        names = tar.getnames()
+        secrets_data = tar.extractfile("secrets.yaml").read().decode()
+    assert names.count("secrets.yaml") == 1
+    assert "MyNetwork" in secrets_data
+    assert "NotThisOne" not in secrets_data
+    assert "unused" not in secrets_data
+    assert result.manifest[ManifestKey.HAS_SECRETS] is True
+
+
 def test_create_bundle_filters_secrets_quoted(tmp_path: Path) -> None:
     """Bundling must include secrets.yaml when !secret keys are quoted.
 

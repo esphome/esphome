@@ -303,6 +303,8 @@ class ConfigBundleCreator:
         self._files: list[BundleFile] = []
         self._seen_paths: set[Path] = set()
         self._secrets_paths: set[Path] = set()
+        override = yaml_util.secrets_file_override()
+        self._secrets_override = override.resolve() if override else None
 
     def discover_files(self) -> list[BundleFile]:
         """Discover all files needed for the bundle."""
@@ -430,15 +432,16 @@ class ConfigBundleCreator:
         self._secrets_paths.update(discovered.secrets)
         # A !secret inside a file this re-parse does not reach (for example
         # a git-fetched package the builder re-fetches) still resolves
-        # against the config-dir secrets.yaml at build time, so always
-        # consider that file; filtering no-ops when no key matches.
-        default_secrets = self._config_dir / yaml_util.SECRET_YAML
+        # against $ESPHOME_SECRETS_FILE or the config-dir secrets.yaml at
+        # build time, so always consider that file; filtering no-ops when no
+        # key matches.
+        default_secrets = yaml_util.main_secrets_path()
         if default_secrets.is_file():
             self._secrets_paths.add(default_secrets.resolve())
         config_resolved = self._config_path.resolve()
         for fpath in discovered.files:
-            if fpath == config_resolved:
-                continue  # Already added as config
+            if fpath in (config_resolved, self._secrets_override):
+                continue  # Already added as config, or shipped as secrets.yaml
             self._add_file(fpath)
 
     def _discover_component_files(self) -> None:
@@ -551,7 +554,11 @@ class ConfigBundleCreator:
 
         result: dict[str, bytes] = {}
         for secrets_path in self._secrets_paths:
-            rel_path = self._relative_to_config_dir(secrets_path)
+            # The extracted bundle has no $ESPHOME_SECRETS_FILE to read
+            if secrets_path == self._secrets_override:
+                rel_path = yaml_util.SECRET_YAML
+            else:
+                rel_path = self._relative_to_config_dir(secrets_path)
             if rel_path is None:
                 continue
             try:
