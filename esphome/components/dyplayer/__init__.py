@@ -3,6 +3,7 @@ import re
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import uart
+from esphome.components.const import CONF_ON_FINISHED_PLAYBACK
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_COUNT,
@@ -22,7 +23,6 @@ DOMAIN = "dyplayer"
 MULTI_CONF = True
 
 CONF_EQ_PRESET = "eq_preset"
-CONF_ON_FINISHED_PLAYBACK = "on_finished_playback"
 
 # Longest path in the module's own notation; matches DYPlayer::MAX_PATH_LENGTH.
 MAX_PATH_LENGTH = 48
