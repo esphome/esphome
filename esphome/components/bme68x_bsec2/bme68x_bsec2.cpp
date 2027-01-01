@@ -57,7 +57,7 @@ void BME68xBSEC2Component::setup() {
   }
 
   this->update_subscription_();
-  if (this->bsec_status_ != BSEC_OK) {
+  if (!this->subscription_status_ok_()) {
     this->mark_failed();
     ESP_LOGE(TAG, "bsec_update_subscription_m failed: status %d", this->bsec_status_);
     return;
@@ -203,6 +203,22 @@ float BME68xBSEC2Component::calc_sensor_sample_rate_(SampleRate sample_rate) {
     sample_rate = this->sample_rate_;
   }
   return sample_rate == SAMPLE_RATE_ULP ? BSEC_SAMPLE_RATE_ULP : BSEC_SAMPLE_RATE_LP;
+}
+
+bool BME68xBSEC2Component::subscription_status_ok_() {
+  if (this->bsec_status_ == BSEC_OK)
+    return true;
+  const auto differs_from_hub = [this](SampleRate rate) {
+    return rate != SAMPLE_RATE_DEFAULT && rate != this->sample_rate_;
+  };
+  if (this->bsec_status_ == BSEC_W_SU_SAMPLERATEMISMATCH &&
+      (differs_from_hub(this->temperature_sample_rate_) || differs_from_hub(this->pressure_sample_rate_) ||
+       differs_from_hub(this->humidity_sample_rate_))) {
+    ESP_LOGW(TAG, "Sensor sample rate override does not match the hub sample rate, continuing with the override");
+    this->bsec_status_ = BSEC_OK;
+    return true;
+  }
+  return false;
 }
 
 void BME68xBSEC2Component::update_subscription_() {

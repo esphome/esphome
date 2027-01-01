@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "esphome/components/bme68x_bsec2/bme68x_bsec2.h"
+#include "esphome/components/host/preferences.h"
 
 // The unit test build defines USE_BSEC2 and builds against the library double in __sdk; clang-tidy does not.
 #ifdef USE_BSEC2
@@ -15,8 +16,10 @@ namespace {
 class TestBSEC2 : public BME68xBSEC2Component {
  public:
   uint32_t get_hash() override { return 0; }
+  using BME68xBSEC2Component::cancel_timeout;
   using BME68xBSEC2Component::publish_;
   using BME68xBSEC2Component::PUBLISH_QUEUE_SIZE;
+  bsec_library_return_t get_bsec_status() const { return this->bsec_status_; }
   // setup() leaves the loop disabled until the first reading.
   void start_idle() { this->disable_loop(); }
 };
@@ -273,6 +276,72 @@ TEST_F(BSEC2PublishTest, FullQueueDropsTheOldestState) {
   EXPECT_EQ(passes.front(), (std::vector<std::string>{"temperature=1"}));
   EXPECT_EQ(passes[size - 1], (std::vector<std::string>{format_state("temperature", size)}));
   EXPECT_TRUE(passes.back().empty());
+}
+
+class BSEC2SubscriptionTest : public ::testing::Test {
+ protected:
+  static constexpr uint32_t READ_TIMEOUT_ID = 0;
+  static constexpr uint32_t RUN_TIMEOUT_ID = 1;
+
+  void SetUp() override {
+    host::setup_preferences();
+    bsec2_double::subscription_status = BSEC_OK;
+  }
+
+  void TearDown() override {
+    this->component.cancel_timeout(READ_TIMEOUT_ID);
+    this->component.cancel_timeout(RUN_TIMEOUT_ID);
+    bsec2_double::subscription_status = BSEC_OK;
+  }
+
+  TestBSEC2 component;
+};
+
+TEST_F(BSEC2SubscriptionTest, SetupSucceedsWithSampleRateMismatchOverride) {
+  bsec2_double::subscription_status = BSEC_W_SU_SAMPLERATEMISMATCH;
+  sensor::Sensor temperature, pressure, humidity;
+  this->component.set_temperature_sensor(&temperature);
+  this->component.set_pressure_sensor(&pressure);
+  this->component.set_humidity_sensor(&humidity);
+  this->component.set_sample_rate(SAMPLE_RATE_ULP);
+  this->component.set_temperature_sample_rate(SAMPLE_RATE_LP);
+  this->component.set_pressure_sample_rate(SAMPLE_RATE_LP);
+  this->component.set_humidity_sample_rate(SAMPLE_RATE_LP);
+  this->component.setup();
+  EXPECT_FALSE(this->component.is_failed());
+  EXPECT_EQ(this->component.get_bsec_status(), BSEC_OK);
+}
+
+TEST_F(BSEC2SubscriptionTest, SetupFailsOnSampleRateMismatchWithoutOverride) {
+  bsec2_double::subscription_status = BSEC_W_SU_SAMPLERATEMISMATCH;
+  sensor::Sensor temperature;
+  this->component.set_temperature_sensor(&temperature);
+  this->component.set_sample_rate(SAMPLE_RATE_ULP);
+  this->component.setup();
+  EXPECT_TRUE(this->component.is_failed());
+  EXPECT_EQ(this->component.get_bsec_status(), BSEC_W_SU_SAMPLERATEMISMATCH);
+}
+
+TEST_F(BSEC2SubscriptionTest, SetupFailsWhenOverrideMatchesHubRate) {
+  bsec2_double::subscription_status = BSEC_W_SU_SAMPLERATEMISMATCH;
+  sensor::Sensor temperature;
+  this->component.set_temperature_sensor(&temperature);
+  this->component.set_sample_rate(SAMPLE_RATE_ULP);
+  this->component.set_temperature_sample_rate(SAMPLE_RATE_ULP);
+  this->component.setup();
+  EXPECT_TRUE(this->component.is_failed());
+  EXPECT_EQ(this->component.get_bsec_status(), BSEC_W_SU_SAMPLERATEMISMATCH);
+}
+
+TEST_F(BSEC2SubscriptionTest, SetupFailsOnOtherSubscriptionErrorWithOverride) {
+  bsec2_double::subscription_status = BSEC_E_SU_SAMPLINTVLINTEGERMULT;
+  sensor::Sensor temperature;
+  this->component.set_temperature_sensor(&temperature);
+  this->component.set_sample_rate(SAMPLE_RATE_ULP);
+  this->component.set_temperature_sample_rate(SAMPLE_RATE_LP);
+  this->component.setup();
+  EXPECT_TRUE(this->component.is_failed());
+  EXPECT_EQ(this->component.get_bsec_status(), BSEC_E_SU_SAMPLINTVLINTEGERMULT);
 }
 
 }  // namespace
