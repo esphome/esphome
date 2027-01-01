@@ -13,7 +13,7 @@ def test_connection_automations_are_callbacks_not_nodes(
     """Nodes handle an event in registration order, so as a node on_connect ran before the ble_write inside it."""
     main_cpp = generate_main(component_config_path("on_connect.yaml"))
 
-    assert main_cpp.count("test_blec->add_on_connect_callback(") == 1
+    assert main_cpp.count("test_blec->add_on_connect_callback(") == 2
     assert main_cpp.count("test_blec->add_on_disconnect_callback(") == 1
-    assert get_define_value("USE_BLE_CLIENT_ON_CONNECT") is not None
-    assert get_define_value("USE_BLE_CLIENT_ON_DISCONNECT") is not None
+    assert get_define_value("BLE_CLIENT_ON_CONNECT_COUNT") == "2"
+    assert get_define_value("BLE_CLIENT_ON_DISCONNECT_COUNT") == "1"

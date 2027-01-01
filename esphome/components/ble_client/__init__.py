@@ -104,6 +104,9 @@ BLERemoveBondAction = ble_client_ns.class_(
 
 CONF_AUTO_CONNECT = "auto_connect"
 
+_request_on_connect_slot = cg.slot_counter("BLE_CLIENT_ON_CONNECT_COUNT")
+_request_on_disconnect_slot = cg.slot_counter("BLE_CLIENT_ON_DISCONNECT_COUNT")
+
 MULTI_CONF = True
 
 CONFIG_SCHEMA = cv.All(
@@ -336,12 +339,12 @@ async def to_code(config):
     cg.add(var.set_address(config[CONF_MAC_ADDRESS].as_hex))
     cg.add(var.set_auto_connect(config[CONF_AUTO_CONNECT]))
     for conf in config.get(CONF_ON_CONNECT, []):
-        cg.add_define("USE_BLE_CLIENT_ON_CONNECT")
+        _request_on_connect_slot(str(var))
         await automation.build_callback_automation(
             var, "add_on_connect_callback", [], conf
         )
     for conf in config.get(CONF_ON_DISCONNECT, []):
-        cg.add_define("USE_BLE_CLIENT_ON_DISCONNECT")
+        _request_on_disconnect_slot(str(var))
         await automation.build_callback_automation(
             var, "add_on_disconnect_callback", [], conf
         )

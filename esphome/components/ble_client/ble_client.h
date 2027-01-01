@@ -75,13 +75,13 @@ class BLEClient final : public BLEClientBase {
 
   void set_state(espbt::ClientState state) override;
 
-#ifdef USE_BLE_CLIENT_ON_CONNECT
+#ifdef BLE_CLIENT_ON_CONNECT_COUNT
   /// Runs on ESP_GATTC_SEARCH_CMPL_EVT, after every node has handled it and before the services are released.
   template<typename F> void add_on_connect_callback(F &&callback) {
     this->connect_callback_.add(std::forward<F>(callback));
   }
 #endif
-#ifdef USE_BLE_CLIENT_ON_DISCONNECT
+#ifdef BLE_CLIENT_ON_DISCONNECT_COUNT
   /// Runs on ESP_GATTC_CLOSE_EVT, after every node has handled it.
   template<typename F> void add_on_disconnect_callback(F &&callback) {
     this->disconnect_callback_.add(std::forward<F>(callback));
@@ -92,11 +92,11 @@ class BLEClient final : public BLEClientBase {
   bool all_nodes_established_();
 
   std::vector<BLEClientNode *> nodes_;
-#ifdef USE_BLE_CLIENT_ON_CONNECT
-  CallbackManager<void()> connect_callback_;
+#ifdef BLE_CLIENT_ON_CONNECT_COUNT
+  StaticCallbackManager<BLE_CLIENT_ON_CONNECT_COUNT, void()> connect_callback_;
 #endif
-#ifdef USE_BLE_CLIENT_ON_DISCONNECT
-  CallbackManager<void()> disconnect_callback_;
+#ifdef BLE_CLIENT_ON_DISCONNECT_COUNT
+  StaticCallbackManager<BLE_CLIENT_ON_DISCONNECT_COUNT, void()> disconnect_callback_;
 #endif
 };
 
