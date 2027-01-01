@@ -1204,6 +1204,34 @@ TEST_F(HomematicIPTwoDevicesTest, TheFirstReportOfADeviceThatIsBackIsNotUsedForA
   EXPECT_FALSE(this->relay_2_->state);
 }
 
+// The hub holds only one of them
+TEST_F(HomematicIPTwoDevicesTest, RecordingsOfTwoDevicesInTurnDoNotMakeAReportNew) {
+  this->pair_();
+  this->pair_second_();
+  this->out_of_reach_();
+  this->switch_2_.paired = false;
+  this->relay_2_->control(true);
+  this->control_(true, 20000);
+  this->switch_.paired = this->switch_2_.paired = true;
+  this->radio_.lose_from_access_point = 1000;
+  const Bytes recorded = this->switch_.switch_by_hand(true);
+  this->run_(1000);
+  const Bytes other = this->switch_2_.switch_by_hand(true);
+  this->run_(1000);
+  this->switch_.send_again = this->switch_2_.send_again = 0;  // They gave up
+  for (int i = 0; i < 12; i++) {
+    this->replay_(other, 1, 1000);
+    this->replay_(recorded, 1, 4000);
+  }
+  this->radio_.lose_from_access_point = 0;
+  this->switch_.relay = false;
+  this->states_.clear();
+  this->device_->request_status();
+  this->run_(3000);
+  EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+  EXPECT_EQ(std::ranges::count(this->states_, true), 0);
+}
+
 TEST_F(HomematicIPTwoDevicesTest, ReplaysDoNotUseUpTheAirtimeForCommands) {
   this->pair_();
   const Bytes recorded = to_packet(Frame::encrypted(DEVICE_2, ACCESS_POINT, Content::CONTENT_APPLICATION,

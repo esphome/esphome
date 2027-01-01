@@ -689,11 +689,12 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   device.unverified_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next press
 #endif
+  device.held_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next message
   // The message before this one. Without an answer to it, some devices carry out nothing for 13 s.
-  if (HeldMessage &held = this->held_message_(device); held.frame.source() == frame.source()) {
-    const HeldMessage last = std::exchange(held, {});
-    if (last.frame.counter() + 1 == counter && now - last.received_at < MAX_UNVERIFIED_MS) {
-      this->receive_application_(device, last.frame.payload(), now);
+  if (Frame &held = this->held_message_(device); held.source() == frame.source()) {
+    const Frame last = std::exchange(held, {});
+    if (last.counter() + 1 == counter && now - device.held_at_ < MAX_UNVERIFIED_MS) {
+      this->receive_application_(device, last.payload(), now);
     } else {
       this->log_ignored_(device, LOG_STR("message"));
     }
@@ -707,7 +708,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
 }
 
-void HomematicIP::hold_message_(const Device &device, const Frame &frame, uint32_t now) {
+void HomematicIP::hold_message_(Device &device, const Frame &frame, uint32_t now) {
   if (device.is_custom_())
     return;  // It may start something, which must not happen twice
   // After a restart, the hub asks for the state instead. It cannot ask a device that sleeps.
@@ -716,11 +717,13 @@ void HomematicIP::hold_message_(const Device &device, const Frame &frame, uint32
   const uint32_t counter = frame.counter();
   if (counter == device.counter_)
     return;  // It was used already
-  HeldMessage &held = this->held_message_(device);
-  // Someone else can send the same one or an older one any time
-  if (held.frame.source() == frame.source() && counter <= held.frame.counter())
+  if (counter < device.held_counter_)
     return;
-  held = {frame, now};
+  if (counter > device.held_counter_) {  // Someone else can send the same one again any time, which is not newer
+    device.held_counter_ = counter;
+    device.held_at_ = now;
+  }
+  this->held_message_(device) = frame;
 }
 
 void HomematicIP::log_ignored_(const Device &device, const LogString *what) {
