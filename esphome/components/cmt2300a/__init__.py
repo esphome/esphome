@@ -37,7 +37,7 @@ from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
 from . import registers
-from .registers import MAX_PACKET_SIZE
+from .registers import MAX_PACKET_SIZE, MAX_SYNC_SIZE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -103,7 +103,9 @@ def _validate_irq_pin(pin: ConfigType) -> ConfigType:
     if CORE.is_esp8266 and pin[CONF_NUMBER] == 16:
         raise cv.Invalid("GPIO16 has no interrupt, which the radio needs on this pin")
     if pin[CONF_INVERTED]:
-        raise cv.Invalid("The radio sets the level of this pin, so it cannot be inverted")
+        raise cv.Invalid(
+            "The radio sets the level of this pin, so it cannot be inverted"
+        )
     return pin
 
 
@@ -206,7 +208,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PREAMBLE_SIZE, default=4): cv.int_range(min=1, max=0xFFFF),
             cv.Optional(CONF_RX_START, default=True): cv.boolean,
             cv.Required(CONF_SYNC_VALUE): cv.All(
-                cv.ensure_list(cv.hex_uint8_t), cv.Length(min=1, max=8)
+                cv.ensure_list(cv.hex_uint8_t), cv.Length(min=1, max=MAX_SYNC_SIZE)
             ),
             cv.Optional(CONF_WHITENING, default=False): cv.boolean,
         }
