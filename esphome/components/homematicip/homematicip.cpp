@@ -1036,7 +1036,7 @@ void HomematicIP::report_failure_(Device &device, const LogString *failure) {
 
 #ifdef USE_HOMEMATICIP_SLEEPING
 void HomematicIP::expect_message_(Device &device) {
-  if (!device.is_sleeping_ || device.is_unpairing_())
+  if (!device.is_sleeping_ || device.is_unpaired_())
     return;
   this->set_timeout(this->number_(device), MAX_SILENCE_MS, [this, &device]() {
     device.verified_ = false;  // Someone could have recorded a message that did not arrive, to send it much later

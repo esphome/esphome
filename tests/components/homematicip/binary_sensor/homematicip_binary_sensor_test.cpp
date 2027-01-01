@@ -100,6 +100,21 @@ TEST_F(ContactTest, ReportsEachChange) {
   EXPECT_TRUE(connected);
 }
 
+// It is still paired, and the hub hears it
+TEST_F(ContactTest, StaysConnectedWhileItMissesThatItIsUnpaired) {
+  this->pair_();
+  this->contact_.move(true);
+  this->run_(1000);
+  this->hub_->unpair(1);
+  for (int i = 0; i < 10; i++) {
+    this->radio_.lose_from_access_point = 1000;
+    this->contact_.move(i % 2 != 0);
+    this->run_(5 * 60 * 1000);
+    EXPECT_TRUE(connected) << i;
+    EXPECT_EQ(this->is_open_(), i % 2 != 0) << i;
+  }
+}
+
 TEST_F(ContactTest, WarnsAboutTheBatteryAlsoWhenItIsEmpty) {
   this->pair_();
   this->contact_.move(true);
