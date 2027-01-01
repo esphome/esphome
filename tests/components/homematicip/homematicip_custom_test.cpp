@@ -19,13 +19,6 @@ class CustomDeviceTest : public AccessPointTest {
     this->device_->add_on_message_callback(
         [this](std::span<const uint8_t> message) { this->messages_.emplace_back(message.begin(), message.end()); });
   }
-  /// The hub restarts while the device cannot be reached, so it is not verified yet afterwards.
-  void restart_unverified_() {
-    this->radio_.loss = 1;
-    this->restart_();
-    this->run_(10000);
-    this->radio_.loss = 0;
-  }
   /// Pairs it as device 255.
   void pair_second_(FakeDevice &device) {
     device.label_key = LABEL_KEY_2;

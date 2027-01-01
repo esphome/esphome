@@ -861,10 +861,7 @@ TEST_F(HomematicIPTest, ARecordedReportDoesNotCountAfterARestart) {
   const Bytes recorded = this->switch_.switch_by_hand(true);
   this->run_(1000);
   ASSERT_TRUE(this->relay_->state);
-  this->radio_.loss = 1;
-  this->restart_();
-  this->run_(10000);
-  this->radio_.loss = 0;
+  this->restart_unverified_();
   this->switch_.relay = false;  // And it could not tell
   this->radio_.waiting.emplace_back(0, recorded);
   this->run_(5000);
