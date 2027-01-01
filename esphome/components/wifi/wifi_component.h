@@ -614,10 +614,8 @@ class WiFiComponent final : public Component {
   /// Whether a scan to connect is running, including a wait for the driver to accept it. Without a stored network
   /// only a scan another component started can run, and the state stays on scanning after it ends.
   bool is_scanning() const { return this->has_sta() && this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING; }
-#ifdef USE_IMPROV_BLE
   /// Improv BLE started: the retry cycle scans once for its network list, as it does when the portal opens.
   void request_provisioning_scan() { this->provisioning_needs_scan_ = true; }
-#endif
 
   network::IPAddress wifi_soft_ap_ip();
 
@@ -978,6 +976,10 @@ class WiFiComponent final : public Component {
   void start_portal_scan_();
 #endif
   bool is_improv_ble_active_();
+  /// captive_portal or Improv BLE lists the networks found, so it needs a scan after it starts
+  bool is_network_list_provisioning_active_() {
+    return this->is_captive_portal_active_() || this->is_improv_ble_active_();
+  }
 
 #ifdef USE_WIFI_FAST_CONNECT
   bool load_fast_connect_settings_(WiFiAP &params);

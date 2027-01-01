@@ -1824,7 +1824,7 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
     if (elapsed > static_cast<int32_t>(WIFI_SCAN_TIMEOUT_MS)) {
       ESP_LOGE(TAG, "Scan timeout");
       // It brought nothing for the portal or Improv to list either
-      this->provisioning_needs_scan_ = this->is_captive_portal_active_() || this->is_improv_ble_active_();
+      this->provisioning_needs_scan_ = this->is_network_list_provisioning_active_();
       this->retry_connect();
     } else if (this->scan_retry_slot_ != 0 &&
                elapsed >= static_cast<int32_t>(this->scan_retry_slot_ * WIFI_SCAN_RETRY_INTERVAL_MS) &&
@@ -2235,7 +2235,7 @@ WiFiRetryPhase WiFiComponent::determine_next_phase_() {
       // attempting to connect to all configured networks in sequence.
       // Captive portal and Improv BLE list the networks found, so they get one scan after they start.
       // DPP needs no scan results.
-      if (this->is_captive_portal_active_() || this->is_improv_ble_active_()) {
+      if (this->is_network_list_provisioning_active_()) {
         if (!this->provisioning_needs_scan_) {
           return WiFiRetryPhase::RETRY_HIDDEN;
         }
