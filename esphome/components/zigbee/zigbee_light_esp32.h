@@ -4,6 +4,8 @@
 
 #if defined(USE_ESP32) && defined(USE_ZIGBEE) && defined(USE_LIGHT_CALLER_ID)
 
+#include <atomic>
+
 #include "zigbee_entity_base_esp32.h"
 #include "esphome/components/light/light_state.h"
 #include "esp_zigbee.h"
@@ -14,11 +16,10 @@ namespace esphome::zigbee {
 
 /// What the next attribute write is for.
 enum class ZigbeeSyncState : uint8_t {
-  ZIGBEE_SYNC_STATE_IDLE,
+  /// The reported values, such as the light's own progress
+  ZIGBEE_SYNC_STATE_REPORTED,
   /// A local change: stop the stack's fades and timed off first
   ZIGBEE_SYNC_STATE_LOCAL_CHANGE,
-  /// An interval publish of a local transition: the reported values
-  ZIGBEE_SYNC_STATE_WRITE_REPORTED,
   /// After a Zigbee call over values the light wrote: its target, with the values Zigbee sent
   ZIGBEE_SYNC_STATE_WRITE_BACK,
 };
@@ -26,7 +27,7 @@ enum class ZigbeeSyncState : uint8_t {
 class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterface {
  public:
   ZigbeeLight(ZigbeeComponent *parent, uint8_t endpoint_id, light::LightState *light_state)
-      : ZigbeeEntityBase(parent, endpoint_id), light_state_(light_state), next_call_(light_state->make_call()) {}
+      : ZigbeeEntityBase(parent, endpoint_id), light_state_(light_state) {}
 
   void setup() override;
   void loop() override;
@@ -72,50 +73,52 @@ class ZigbeeLight final : public ZigbeeEntityBase, public ZigbeeAttributeInterfa
   }
   void apply_on_off_(bool on);
 #ifdef USE_LIGHT_BRIGHTNESS
+  // CurrentLevel has no value 0xFF, so it stands for no level from Zigbee
+  static constexpr uint8_t LEVEL_UNSET = 0xFF;
+  /// Add the brightness, color and color temperature Zigbee sent to the call.
+  void add_zigbee_color_(light::LightCall &call);
   /// Add the Options (execute if off) and RemainingTime attributes of the level or color cluster.
   void add_transition_attrs_(uint16_t cluster_id, uint16_t options_id, uint16_t remaining_time_id);
   /// Zigbee color temperature of the values: from the cold/warm white mix in that mode, else the stored one.
   uint16_t ct_from_values_(const light::LightColorValues &values);
   /// Write only ColorMode when the light's mode differs from it, after a change that came from Zigbee.
   void sync_color_mode_();
-  void apply_level_(uint8_t level);
-  void apply_x_(uint16_t x);
-  void apply_y_(uint16_t y);
-  void apply_ct_(uint16_t ct);
-  void apply_color_();
+  /// Write ColorMode and EnhancedColorMode; needs the Zigbee lock.
+  void write_color_mode_(uint8_t mode);
 #endif
   light::LightState *light_state_;
-  light::LightCall next_call_;
   // When set_attr_internal() stopped a timed off or a fade; Zigbee writes soon after are held
   uint32_t hold_start_{0};
-  // Zigbee events queued when a local change was last written; older ones carry values it overwrote
-  uint32_t write_events_{0};
+  // Zigbee events queued when a local change was last written; older ones carry values it overwrote and are dropped
+  uint32_t drop_before_{0};
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   TransitionSamples samples_;
   // The first Zigbee event of the pending call
   uint32_t call_event_{0};
+#endif
 #ifdef USE_LIGHT_BRIGHTNESS
-  // What the pending call's Zigbee values were, written back exactly
+  // The last X/Y from Zigbee or written
+  uint16_t x_{0xFFFF};
+  uint16_t y_{0xFFFF};
+  // The pending call's values from Zigbee, also written back exactly; 0 and LEVEL_UNSET are none
   uint16_t zigbee_ct_{0};
-  uint8_t zigbee_level_{0};
+  uint8_t zigbee_level_{LEVEL_UNSET};
+  // The color mode the stack is in, also set from the Zigbee task when a command changes it
+  std::atomic<uint8_t> stack_color_mode_{0};
 #endif
-#endif
-  ZigbeeSyncState sync_state_{ZigbeeSyncState::ZIGBEE_SYNC_STATE_IDLE};
+  ZigbeeSyncState sync_state_{ZigbeeSyncState::ZIGBEE_SYNC_STATE_REPORTED};
   bool call_pending_ : 1 {false};
   bool hold_active_ : 1 {false};
   bool hold_after_timer_ : 1 {false};
-#if defined(USE_LIGHT_TRANSITION_PUBLISH_INTERVAL) && defined(USE_LIGHT_BRIGHTNESS)
-  bool zigbee_level_set_ : 1 {false};
-  bool zigbee_xy_set_ : 1 {false};
-  bool zigbee_ct_set_ : 1 {false};
-#endif
+  // The pending call's on/off from Zigbee
+  bool zigbee_on_set_ : 1 {false};
+  bool zigbee_on_ : 1 {false};
 #ifdef USE_LIGHT_BRIGHTNESS
+  bool zigbee_xy_set_ : 1 {false};
   // Clusters exposed by setup()
   bool has_level_ : 1 {false};
   bool has_xy_ : 1 {false};
   bool has_ct_ : 1 {false};
-  uint16_t x_{0xFFFF};
-  uint16_t y_{0xFFFF};
 #endif
 };
 

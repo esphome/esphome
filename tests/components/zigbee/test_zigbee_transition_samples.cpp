@@ -34,9 +34,8 @@ class LightWithHub {
     this->state.setup();
     this->state.add_remote_values_callback([this]() {
       if (this->state.get_caller_id() == LightCallerId::LIGHT_CALLER_ID_ZIGBEE) {
-        this->samples.zigbee_publish();
         this->publishes += 'Z';
-      } else if (this->samples.is_sample(this->state)) {
+      } else if (TransitionSamples::is_progress(this->state)) {
         // the step is written over the attributes
         this->samples.wrote(this->order.queued_count());
         this->publishes += 'S';
@@ -154,6 +153,23 @@ TEST(ZigbeeTransitionSamples, HubValueOverwrittenByTheEndOfAFlashIsWrittenBack) 
   EXPECT_FALSE(light.hub_call(0.45f));
 }
 
+// Bench, publish interval 500 ms: the end of a flash started during another flash was taken for a local change,
+// which dropped the hub's level queued just before it
+TEST(ZigbeeTransitionSamples, EndOfAFlashStartedDuringAFlashIsProgress) {
+  LightWithHub light(500);
+  light.local(0.4f, 0);
+  light.flash(1.0f, 2000);
+  light.steps(5, 100);
+  light.flash(0.8f, 2000);
+  light.steps(19, 100);
+  light.hub_sends();  // queued just before the end is written over it
+  light.steps(3, 100);
+  ASSERT_FALSE(light.state.is_transitioning());
+  // the two flashes, with steps of each and the end of the second
+  EXPECT_EQ(light.publishes, "LLSLSSSSS");
+  EXPECT_TRUE(light.hub_call(0.35f));
+}
+
 // A call that changes nothing is new when no local transition runs, so it still stops a timed off or a hub fade
 TEST(ZigbeeTransitionSamples, CallThatChangesNothingIsNewOutsideALocalTransition) {
   LightWithHub light(500);
@@ -237,7 +253,10 @@ TEST(ZigbeeTransitionSamples, WithoutPublishIntervalNothingIsASample) {
   light.local(0.8f, 2000);
   light.steps(25, 100);
   light.local(0.8f, 0);
-  EXPECT_EQ(light.publishes, "LL");
+  light.flash(1.0f, 500);
+  light.steps(10, 100);
+  // the end of the flash is a local change, as the light does not publish its steps
+  EXPECT_EQ(light.publishes, "LLLL");
   light.local(0.3f, 10000);
   light.steps(5, 100);
   light.hub_sends();

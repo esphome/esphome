@@ -8,6 +8,7 @@
 namespace esphome::zigbee {
 
 static constexpr uint32_t RECOVER_LEVEL_RETRY_TIMEOUT_ID = 0;
+static constexpr uint32_t COLOR_MODE_RETRY_TIMEOUT_ID = 1;
 ESPHOME_LOG_TAG(TAG, "zigbee.light");
 
 #ifdef USE_LIGHT_BRIGHTNESS
@@ -31,6 +32,12 @@ static uint8_t level_from_values(const light::LightColorValues &values) {
 }
 #endif
 
+static void warn_if_failed(ezb_err_t ret, const LogString *command) {
+  if (ret != EZB_ERR_NONE) {
+    ESP_LOGW(TAG, "Could not send %s command: Error %u", LOG_STR_ARG(command), ret);
+  }
+}
+
 static ezb_zcl_cluster_cmd_ctrl_t local_cmd_ctrl(uint8_t endpoint_id) {
   ezb_zcl_cluster_cmd_ctrl_t cmd_ctrl = {};
   cmd_ctrl.src_ep = endpoint_id;
@@ -44,6 +51,9 @@ static ezb_zcl_cluster_cmd_ctrl_t local_cmd_ctrl(uint8_t endpoint_id) {
 #ifdef USE_LIGHT_BRIGHTNESS
 void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_message_t *message) {
   // only lights with color temperature register this handler (find_light())
+  // workaround for https://github.com/espressif/esp-zigbee-sdk/issues/966, remove once fixed: an X/Y fade the stack
+  // runs goes on after a change to color temperature, and its steps are dropped while this mode holds
+  this->stack_color_mode_.store(message->in.new_mode, std::memory_order_relaxed);
   if (message->in.old_mode == ZB_COLOR_MODE_XY && message->in.new_mode == ZB_COLOR_MODE_COLOR_TEMPERATURE) {
     uint16_t x, y, ct_min, ct_max;
     if (this->read_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID, x) &&
@@ -56,26 +66,12 @@ void ZigbeeLight::handle_mode_change(ezb_zcl_color_control_color_mode_change_mes
       message->out.color.color_temperature = xy_to_ct(x, y, ct_min, ct_max);
       message->out.result = EZB_ZCL_STATUS_SUCCESS;
     }
-    // workaround for https://github.com/espressif/esp-zigbee-sdk/issues/966, remove once fixed
-    // The Stop is handled after the new command has started and stops it too, so send it only while the old X/Y
-    // fade still runs: the mode change comes before the new command, so the remaining time is still the old fade's
-    uint16_t remaining_time;
-    if (this->read_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID,
-                         remaining_time) &&
-        remaining_time > 0) {
-      ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
-      cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
-      ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);
-    }
   }
 }
 #endif
 
 void ZigbeeLight::on_remote_values_() {
   if (this->light_state_->get_caller_id() == light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE) {
-#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-    this->samples_.zigbee_publish();
-#endif
 #ifdef USE_LIGHT_BRIGHTNESS
     // the light can pick another mode than the one Zigbee set, e.g. white without a saved state
     this->sync_color_mode_();
@@ -86,18 +82,15 @@ void ZigbeeLight::on_remote_values_() {
     return;
   }
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  // a step of a local transition leaves the stack and pending Zigbee values alone
-  if (this->samples_.is_sample(*this->light_state_)) {
-    // a pending local change or write-back writes these values too
-    if (this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_IDLE)
-      this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_WRITE_REPORTED;
+  // the light's own progress leaves the stack and pending Zigbee values alone; a pending local change or write-back
+  // writes these values too
+  if (TransitionSamples::is_progress(*this->light_state_)) {
     this->set_attr_internal();
     return;
   }
 #endif
   this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE;
   this->call_pending_ = false;
-  this->next_call_ = this->light_state_->make_call();
   this->clear_zigbee_values_();
   this->cancel_timeout(RECOVER_LEVEL_RETRY_TIMEOUT_ID);
   this->set_attr_internal();
@@ -144,6 +137,7 @@ void ZigbeeLight::setup() {
     this->add_transition_attrs_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_OPTIONS_ID,
                                 EZB_ZCL_ATTR_COLOR_CONTROL_REMAINING_TIME_ID);
     uint8_t mode = get_color_mode(values.get_color_mode(), this->has_xy_, this->has_ct_);
+    this->stack_color_mode_.store(mode, std::memory_order_relaxed);
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
                         EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, 0, EZB_ZCL_ATTR_TYPE_ENUM8,
                         EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING, mode);
@@ -186,8 +180,20 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
   if (value == nullptr) {
     return;
   }
-  if (queued_before_write(this->zb_->event_order().current(), this->write_events_)) {
+  if (queued_before_write(this->zb_->event_order().current(), this->drop_before_)) {
     ESP_LOGV(TAG, "Dropped a Zigbee value older than the last local change");
+    return;
+  }
+#ifdef USE_LIGHT_BRIGHTNESS
+  const bool xy =
+      attribute.data.type == EZB_ZCL_ATTR_TYPE_UINT16 && (attribute.id == EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID ||
+                                                          attribute.id == EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_Y_ID);
+  if (xy && this->stack_color_mode_.load(std::memory_order_relaxed) == ZB_COLOR_MODE_COLOR_TEMPERATURE) {
+    ESP_LOGV(TAG, "Dropped an X/Y step of a fade the stack runs in color temperature mode");
+    return;
+  }
+#endif
+  if (this->held_()) {
     return;
   }
   // OnOff and CurrentLevel are both attribute 0 of their cluster
@@ -197,25 +203,27 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
   }
 #ifdef USE_LIGHT_BRIGHTNESS
   if (attribute.id == EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID && attribute.data.type == EZB_ZCL_ATTR_TYPE_UINT8) {
-    this->apply_level_(*static_cast<const uint8_t *>(value));
+    this->zigbee_level_ = *static_cast<const uint8_t *>(value);
+    this->schedule_call_();
     return;
   }
   if (attribute.data.type != EZB_ZCL_ATTR_TYPE_UINT16) {
     return;
   }
   const uint16_t value16 = *static_cast<const uint16_t *>(value);
-  switch (attribute.id) {
-    case EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID:
-      this->apply_x_(value16);
-      break;
-    case EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_Y_ID:
-      this->apply_y_(value16);
-      break;
-    case EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID:
-      this->apply_ct_(value16);
-      break;
-    default:
-      break;
+  if (attribute.id == EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID) {
+    this->zigbee_ct_ = value16;
+    this->schedule_call_();
+    return;
+  }
+  if (!xy) {
+    return;
+  }
+  (attribute.id == EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID ? this->x_ : this->y_) = value16;
+  float r, g, b;
+  if (this->x_ != 0xFFFF && this->y_ != 0xFFFF && xy_to_rgb(this->x_, this->y_, r, g, b)) {
+    this->zigbee_xy_set_ = true;
+    this->schedule_call_();
   }
 #endif
 }
@@ -237,37 +245,31 @@ void ZigbeeLight::schedule_call_() {
 }
 
 void ZigbeeLight::clear_zigbee_values_() {
-#if defined(USE_LIGHT_TRANSITION_PUBLISH_INTERVAL) && defined(USE_LIGHT_BRIGHTNESS)
-  this->zigbee_level_set_ = false;
+  this->zigbee_on_set_ = false;
+#ifdef USE_LIGHT_BRIGHTNESS
+  this->zigbee_level_ = LEVEL_UNSET;
+  this->zigbee_ct_ = 0;
   this->zigbee_xy_set_ = false;
-  this->zigbee_ct_set_ = false;
 #endif
 }
 
 void ZigbeeLight::make_call_() {
   this->call_pending_ = false;
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  // before the call, which ends a local transition; a write still pending is replaced by the write-back
-  const bool write_back = this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_WRITE_REPORTED ||
-                          this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_WRITE_BACK ||
-                          this->samples_.needs_write_back(*this->light_state_, this->call_event_);
+  // before the call, which ends a local transition; a write of the light's progress still pending is replaced by
+  // the write-back
+  const bool write_back =
+      (this->set_attr_requested_ && this->sync_state_ != ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE) ||
+      this->samples_.needs_write_back(*this->light_state_, this->call_event_);
 #endif
+  auto call = this->light_state_->make_call();
+  if (this->zigbee_on_set_)
+    call.set_state(this->zigbee_on_);
 #ifdef USE_LIGHT_BRIGHTNESS
-  this->next_call_.set_transition_length_if_supported(100);  // Zigbee sends a new state every 100 ms
-  const auto &values = this->light_state_->get_reported_values();
-  if (values.get_color_mode() == light::ColorMode::COLD_WARM_WHITE && !this->next_call_.has_cold_white() &&
-      !this->next_call_.has_warm_white() && !this->next_call_.has_color_temperature() &&
-      this->next_call_.has_brightness()) {
-    auto white = white_scale(values);
-    if (white > 0) {
-      this->next_call_.set_warm_white_if_supported(values.get_warm_white() / white);
-      this->next_call_.set_cold_white_if_supported(values.get_cold_white() / white);
-    }
-  }
+  this->add_zigbee_color_(call);
 #endif
-  this->next_call_.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
-  this->next_call_.perform();
-  this->next_call_ = this->light_state_->make_call();
+  call.set_caller_id(light::LightCallerId::LIGHT_CALLER_ID_ZIGBEE);
+  call.perform();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   // a local change made by the call's publish wrote the attributes itself
   if (write_back && this->sync_state_ != ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE) {
@@ -303,10 +305,8 @@ bool ZigbeeLight::held_() {
 }
 
 void ZigbeeLight::apply_on_off_(bool on) {
-  if (this->held_()) {
-    return;
-  }
-  this->next_call_.set_state(on);
+  this->zigbee_on_ = on;
+  this->zigbee_on_set_ = true;
 #ifdef USE_LIGHT_BRIGHTNESS
   if (!on) {
     // the zigbee sdk always sets brightness to the minimum while turning off (fade out).
@@ -318,9 +318,7 @@ void ZigbeeLight::apply_on_off_(bool on) {
     }
     uint8_t level;
     if (this->read_attr_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, level)) {
-      this->next_call_.set_brightness(level_to_brightness(level));
-      if (this->has_xy_)
-        this->next_call_.set_color_brightness_if_supported(1.0f);
+      this->zigbee_level_ = level;
     }
     esp_zigbee_lock_release();
   }
@@ -356,12 +354,19 @@ void ZigbeeLight::sync_color_mode_() {
   if (!(this->has_xy_ || this->has_ct_) || !this->zb_->is_started()) {
     return;
   }
-  uint8_t mode =
-      get_color_mode(this->light_state_->get_reported_values().get_color_mode(), this->has_xy_, this->has_ct_);
-  // skipped if the lock is busy; the next change writes it
   if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
+    // in case lock fails (unlikely), retry with the mode the light has then
+    this->set_timeout(COLOR_MODE_RETRY_TIMEOUT_ID, 50, [this]() { this->sync_color_mode_(); });
     return;
   }
+  this->cancel_timeout(COLOR_MODE_RETRY_TIMEOUT_ID);
+  this->write_color_mode_(
+      get_color_mode(this->light_state_->get_reported_values().get_color_mode(), this->has_xy_, this->has_ct_));
+  esp_zigbee_lock_release();
+}
+
+void ZigbeeLight::write_color_mode_(uint8_t mode) {
+  this->stack_color_mode_.store(mode, std::memory_order_relaxed);
   // checked one by one: the stack can change ColorMode on a command and leave EnhancedColorMode alone
   for (uint16_t attr : {EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID}) {
     uint8_t current;
@@ -369,80 +374,50 @@ void ZigbeeLight::sync_color_mode_() {
       this->write_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, attr, mode);
     }
   }
-  esp_zigbee_lock_release();
 }
 
-void ZigbeeLight::apply_level_(uint8_t level) {
-  if (this->held_()) {
-    return;
-  }
-  this->next_call_.set_brightness(level_to_brightness(level));
-  if (this->has_xy_)
-    this->next_call_.set_color_brightness_if_supported(1.0f);
-#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  this->zigbee_level_ = level;
-  this->zigbee_level_set_ = true;
-#endif
-  this->schedule_call_();
-}
-
-void ZigbeeLight::apply_x_(uint16_t x) {
-  if (this->held_()) {
-    return;
-  }
-  this->x_ = x;
-  this->apply_color_();
-}
-
-void ZigbeeLight::apply_y_(uint16_t y) {
-  if (this->held_()) {
-    return;
-  }
-  this->y_ = y;
-  this->apply_color_();
-}
-
-void ZigbeeLight::apply_color_() {
-  if (this->x_ == 0xFFFF || this->y_ == 0xFFFF) {
-    return;
-  }
+void ZigbeeLight::add_zigbee_color_(light::LightCall &call) {
+  call.set_transition_length_if_supported(100);  // Zigbee sends a new state every 100 ms
+  const auto &values = this->light_state_->get_reported_values();
+  const auto mode = values.get_color_mode();
+  // the level the light shows stays when it moves to another mode, unless Zigbee sent one
+  bool has_brightness = this->zigbee_level_ != LEVEL_UNSET;
   float r, g, b;
-  if (!xy_to_rgb(this->x_, this->y_, r, g, b)) {
-    return;
+  if (this->zigbee_xy_set_ && xy_to_rgb(this->x_, this->y_, r, g, b)) {
+    if (mode != light::ColorMode::RGB)
+      call.set_color_brightness(1.0f);
+    const float white = white_scale(values);
+    if (mode == light::ColorMode::COLD_WARM_WHITE && !has_brightness && white > 0) {
+      call.set_brightness(values.get_brightness() * white);
+      has_brightness = true;
+    }
+    call.set_rgb(r, g, b);
+    call.set_color_mode_if_supported(light::ColorMode::RGB);
   }
-  const auto &values = this->light_state_->get_reported_values();
-  if (values.get_color_mode() != light::ColorMode::RGB)
-    this->next_call_.set_color_brightness(1.0f);
-  if (values.get_color_mode() == light::ColorMode::COLD_WARM_WHITE && !this->next_call_.has_brightness()) {
-    auto white = white_scale(values);
-    if (white > 0)
-      this->next_call_.set_brightness(values.get_brightness() * white);
+  if (this->zigbee_ct_ != 0) {
+    // a dark scale (or none) keeps the brightness as it is
+    const float scale = channel_scale(values);
+    if (scale > 0 && !has_brightness) {
+      call.set_brightness(values.get_brightness() * scale);
+      has_brightness = true;
+    }
+    call.set_color_temperature(convert_color_temp(this->zigbee_ct_));
+    call.set_color_mode_if_supported(light::ColorMode::COLD_WARM_WHITE);
+    call.set_color_mode_if_supported(light::ColorMode::COLOR_TEMPERATURE);
   }
-  this->next_call_.set_rgb(r, g, b);
-  this->next_call_.set_color_mode_if_supported(light::ColorMode::RGB);
-#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  this->zigbee_xy_set_ = true;
-#endif
-  this->schedule_call_();
-}
-
-void ZigbeeLight::apply_ct_(uint16_t ct) {
-  if (this->held_()) {
-    return;
+  if (this->zigbee_level_ != LEVEL_UNSET) {
+    call.set_brightness(level_to_brightness(this->zigbee_level_));
+    if (this->has_xy_)
+      call.set_color_brightness_if_supported(1.0f);
   }
-  const auto &values = this->light_state_->get_reported_values();
-  // the level the light shows stays when it moves to white; a dark scale (or none) keeps the brightness as it is
-  const float scale = channel_scale(values);
-  if (scale > 0 && !this->next_call_.has_brightness())
-    this->next_call_.set_brightness(values.get_brightness() * scale);
-  this->next_call_.set_color_temperature(convert_color_temp(ct));
-  this->next_call_.set_color_mode_if_supported(light::ColorMode::COLD_WARM_WHITE);
-  this->next_call_.set_color_mode_if_supported(light::ColorMode::COLOR_TEMPERATURE);
-#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  this->zigbee_ct_ = ct;
-  this->zigbee_ct_set_ = true;
-#endif
-  this->schedule_call_();
+  // a brightness alone in cold/warm white mode keeps the channels' mix
+  if (mode == light::ColorMode::COLD_WARM_WHITE && this->zigbee_ct_ == 0 && has_brightness) {
+    const float white = white_scale(values);
+    if (white > 0) {
+      call.set_warm_white_if_supported(values.get_warm_white() / white);
+      call.set_cold_white_if_supported(values.get_cold_white() / white);
+    }
+  }
 }
 #endif
 
@@ -459,10 +434,7 @@ bool ZigbeeLight::stop_stack_changes_() {
     cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
     ezb_err_t ret = on_time > 0 ? ezb_zcl_on_off_off_cmd_req(&cmd_req) : ezb_zcl_on_off_on_cmd_req(&cmd_req);
     this->start_hold_(true);
-    if (ret != EZB_ERR_NONE) {
-      ESP_LOGW(TAG, "Could not send %s command: Error %u", on_time > 0 ? LOG_STR_LITERAL("off") : LOG_STR_LITERAL("on"),
-               ret);
-    }
+    warn_if_failed(ret, on_time > 0 ? LOG_STR("off") : LOG_STR("on"));
     return false;
   }
 
@@ -475,10 +447,7 @@ bool ZigbeeLight::stop_stack_changes_() {
     this->start_hold_(false);
     ezb_zcl_level_stop_cmd_t cmd_req = {};
     cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
-    ezb_err_t ret = ezb_zcl_level_stop_cmd_req(&cmd_req);
-    if (ret != EZB_ERR_NONE) {
-      ESP_LOGW(TAG, "Could not send stop command: Error %u", ret);
-    }
+    warn_if_failed(ezb_zcl_level_stop_cmd_req(&cmd_req), LOG_STR("stop"));
     // the stack's Stop leaves this above 0, which would make every later local change stop a fade that is not running
     remaining_time = 0;
     this->write_attr_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID, remaining_time);
@@ -491,10 +460,7 @@ bool ZigbeeLight::stop_stack_changes_() {
     this->start_hold_(false);
     ezb_zcl_color_control_stop_move_step_cmd_t cmd_req = {};
     cmd_req.cmd_ctrl = local_cmd_ctrl(this->endpoint_id_);
-    ezb_err_t ret = ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req);
-    if (ret != EZB_ERR_NONE) {
-      ESP_LOGW(TAG, "Could not send stop_move_step command: Error %u", ret);
-    }
+    warn_if_failed(ezb_zcl_color_control_stop_move_step_cmd_req(&cmd_req), LOG_STR("stop_move_step"));
   }
 #endif
   return true;
@@ -524,16 +490,16 @@ void ZigbeeLight::set_attr_internal() {
   uint16_t ct = write_ct ? this->ct_from_values_(values) : 0;
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
   // the values Zigbee sent, which a conversion to the light's values and back can change
-  const bool keep_xy = write_back && this->zigbee_xy_set_;
-  if (write_back && this->zigbee_level_set_ && write_level)
+  if (write_back && this->zigbee_level_ != LEVEL_UNSET && write_level)
     level = this->zigbee_level_;
-  if (write_back && this->zigbee_ct_set_ && write_ct)
+  if (write_back && this->zigbee_ct_ != 0 && write_ct)
     ct = this->zigbee_ct_;
-#else
-  constexpr bool keep_xy = false;
 #endif
-  if (write_xy && !keep_xy) {
-    rgb_to_xy(values.get_red(), values.get_green(), values.get_blue(), this->x_, this->y_);
+  // X/Y a Zigbee call still has to apply, or writes back, stay as Zigbee sent them
+  uint16_t x = this->x_;
+  uint16_t y = this->y_;
+  if (write_xy && !this->zigbee_xy_set_) {
+    rgb_to_xy(values.get_red(), values.get_green(), values.get_blue(), x, y);
   }
   uint8_t zb_color_mode = get_color_mode(color_mode, this->has_xy_, this->has_ct_);
 #endif
@@ -550,31 +516,31 @@ void ZigbeeLight::set_attr_internal() {
     this->write_attr_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, level);
   }
   if (write_xy) {
-    this->write_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID, this->x_);
-    this->write_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_Y_ID, this->y_);
+    this->x_ = x;
+    this->y_ = y;
+    this->write_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID, x);
+    this->write_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_Y_ID, y);
   }
   if (ct > 0) {
     this->write_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID, ct);
   }
   if (write_xy || write_ct) {
-    this->write_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, zb_color_mode);
-    this->write_attr_(EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID,
-                      zb_color_mode);
+    this->write_color_mode_(zb_color_mode);
   }
 #endif
   if (this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE) {
     // Zigbee values queued until now were overwritten here, and are dropped
-    this->write_events_ = this->zb_->event_order().queued_count();
+    this->drop_before_ = this->zb_->event_order().queued_count();
   }
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  if (this->sync_state_ != ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE) {
+  else {
     // Zigbee values queued until now were overwritten here, and are written back after their call
     this->samples_.wrote(this->zb_->event_order().queued_count());
   }
   if (write_back)
     this->clear_zigbee_values_();
 #endif
-  this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_IDLE;
+  this->sync_state_ = ZigbeeSyncState::ZIGBEE_SYNC_STATE_REPORTED;
   // cleared before report_() so it can disable the loop
   // when the report has to wait for join
   this->set_attr_requested_ = false;

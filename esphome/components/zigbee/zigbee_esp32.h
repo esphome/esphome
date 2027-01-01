@@ -106,7 +106,9 @@ class ZigbeeComponent final : public Component {
   bool is_joined() { return this->joined_; }
 
   /// Order of the queued Zigbee events, to tell a value queued before a local write from a newer one.
+#ifdef USE_LIGHT_CALLER_ID
   const ZigbeeEventOrder &event_order() const { return this->event_order_; }
+#endif
 
  protected:
   bool sleepy_{false};
@@ -151,7 +153,10 @@ class ZigbeeComponent final : public Component {
   //  2. Avoids needing release() on the producer path after a failed push(),
   //     preserving the SPSC contract on the pool's internal free list
   esphome::EventPool<ZBEvent, MAX_ZB_QUEUE_SIZE - 1> zb_event_pool_;
+#ifdef USE_LIGHT_CALLER_ID
+  // only lights compare the order of their writes and the stack's events
   ZigbeeEventOrder event_order_;
+#endif
   LazyCallbackManager<void()> start_cb_{};
   bool start_reported_{false};
   std::atomic<bool> started_ = false;

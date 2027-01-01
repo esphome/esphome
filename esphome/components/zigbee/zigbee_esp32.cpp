@@ -280,7 +280,9 @@ template<typename... Args> void enqueue_zb_event(Args... args) {
   load_zb_event(event, args...);
 
   // Push the event to the queue
+#ifdef USE_LIGHT_CALLER_ID
   global_zigbee->event_order_.queued();
+#endif
   global_zigbee->zb_events_.push(event);
   // Push always succeeds because we're the only producer and the pool ensures we never exceed queue size
   global_zigbee->enable_loop_soon_any_context();
@@ -535,7 +537,9 @@ void ZigbeeComponent::loop() {
   // Process all pending events
   ZBEvent *event = this->zb_events_.pop();
   while (event != nullptr) {
+#ifdef USE_LIGHT_CALLER_ID
     this->event_order_.handled();
+#endif
     // Handle the event
     switch (event->callback_id_) {
       case EZB_ZCL_CORE_SET_ATTR_VALUE_CB_ID:

@@ -23,7 +23,12 @@ from esphome.components.esp32 import (
     require_mbedtls_tls_extras,
     require_vfs_select,
 )
-from esphome.components.light import enable_caller_id
+from esphome.components.light import (
+    LightType,
+    enable_caller_id,
+    enable_publish_reason,
+    light_type,
+)
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ACCURACY_DECIMALS,
@@ -727,9 +732,13 @@ async def add_number(entity: cg.MockObj, config: ConfigType) -> None:
 async def add_light(entity: cg.MockObj, config: ConfigType) -> None:
     await _add_attribute_entity(entity, config, CONF_ZIGBEE_LIGHT)
     enable_caller_id()
-    # level and color control clusters are added in setup
+    enable_publish_reason()
+    # level and color control clusters are added in setup, only for lights that have them
+    if (type_ := light_type(config)) == LightType.BINARY:
+        return
     cg.add_define("USE_ZB_CLUSTER_LEVEL")
-    cg.add_define("USE_ZB_CLUSTER_COLOR_CONTROL")
+    if type_ != LightType.BRIGHTNESS_ONLY:
+        cg.add_define("USE_ZB_CLUSTER_COLOR_CONTROL")
 
 
 ZIGBEE_ACTION_SCHEMA_ESP32 = automation.maybe_simple_id(
