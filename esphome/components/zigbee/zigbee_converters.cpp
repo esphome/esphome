@@ -42,6 +42,8 @@ uint8_t get_color_mode(light::ColorMode mode, bool has_xy, bool has_ct) {
   return ZB_COLOR_MODE_XY;
 }
 
+uint16_t transition_time_from_ms(uint32_t ms) { return std::min<uint32_t>(ms / 100, 0xFFFE); }
+
 uint8_t call_color_mode(const light::LightState &state, bool has_xy, bool has_ct) {
   return get_color_mode(state.remote_values.get_color_mode(), has_xy, has_ct);
 }

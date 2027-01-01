@@ -98,6 +98,24 @@ TEST(ZigbeeConverters, GetColorMode) {
   }
 }
 
+TEST(ZigbeeConverters, TransitionTimeFromMs) {
+  struct TestCase {
+    uint32_t ms;
+    uint16_t time;
+  };
+  for (const TestCase test : {
+           TestCase{0, 0},
+           TestCase{99, 0},
+           TestCase{1000, 10},
+           TestCase{6553400, 0xFFFE},
+           // longer ones no longer wrap to a short transition
+           TestCase{6553600, 0xFFFE},
+           TestCase{UINT32_MAX, 0xFFFE},
+       }) {
+    EXPECT_EQ(transition_time_from_ms(test.ms), test.time) << test.ms;
+  }
+}
+
 TEST(ZigbeeConverters, RgbToXy) {
   uint16_t x = 0;
   uint16_t y = 0;

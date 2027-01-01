@@ -31,6 +31,10 @@ float convert_color_temp(uint16_t ct);
 // otherwise XY.
 uint8_t get_color_mode(light::ColorMode mode, bool has_xy, bool has_ct);
 
+/// A transition length in ms as a Zigbee transition time in 1/10 s, held at 0xFFFE: in the transition time of a
+/// Level Control command 0xFFFF means "use OnOffTransitionTime", so it is kept out of the attribute too.
+uint16_t transition_time_from_ms(uint32_t ms);
+
 /// The ColorMode attribute for the publish of a Zigbee call: the mode of the call's target, which the light may have
 /// picked differently from the one Zigbee set. Not the reported values, which during a transition that publishes on
 /// an interval still hold the mode from before the call.
