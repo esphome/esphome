@@ -7,3 +7,8 @@ espnow:
   auto_add_peer: true
   peers:
     - 11:22:33:44:55:66
+  on_receive:
+    - delay: 100ms
+    - logger.log:
+        format: "First byte after the delay: %u"
+        args: ["data[0]"]

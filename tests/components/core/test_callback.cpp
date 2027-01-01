@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -168,6 +169,66 @@ TEST(CallbackCreateBoxed, FreeIfBoxedFreesOnceAndUnsets) {
   EXPECT_EQ(cb.fn_, nullptr);
   cb.free_if_boxed();
   EXPECT_EQ(destroyed, 1);
+}
+
+TEST(CallbackCreateOwned, OnePointerLambdaStaysInline) {
+  int seen = 0;
+  auto cb = IntCallback::create_owned([&seen](int x) { seen = x; });
+  ASSERT_NE(cb.fn_, nullptr);
+  EXPECT_FALSE(cb.is_boxed());
+  cb.call(5);
+  EXPECT_EQ(seen, 5);
+}
+
+TEST(CallbackCreateOwned, LargerLambdaIsBoxedAndFreedOnce) {
+  int destroyed = 0;
+  int seen = 0;
+  auto cb = IntCallback::create_owned([counter = DestroyCounter(&destroyed), &seen](int x) { seen = x; });
+  EXPECT_TRUE(cb.is_boxed());
+  cb.call(6);
+  EXPECT_EQ(seen, 6);
+  EXPECT_EQ(destroyed, 0);
+  cb.free_if_boxed();
+  EXPECT_EQ(destroyed, 1);
+}
+
+static void owned_target(int x) { empty_seen.push_back(x); }
+
+TEST(CallbackCreateOwned, FunctionByNameIsCalled) {
+  empty_seen.clear();
+  auto cb = IntCallback::create_owned(owned_target);
+  EXPECT_FALSE(cb.is_boxed());
+  cb.call(7);
+  EXPECT_EQ(empty_seen, (std::vector<int>{7}));
+}
+
+TEST(CallbackCreateOwned, EmptyCallableIsUnset) {
+  void (*null_function)(int) = nullptr;
+  void (*null_noexcept_function)(int) noexcept = nullptr;
+  const std::function<void(int)> empty;
+  auto expect_unset = [](auto &&callable) {
+    auto cb = IntCallback::create_owned(callable);
+    EXPECT_EQ(cb.fn_, nullptr);
+    cb.free_if_boxed();  // the analyzer cannot see that the empty check returned before boxing
+  };
+  expect_unset(nullptr);
+  expect_unset(null_function);
+  expect_unset(null_noexcept_function);
+  expect_unset(empty);
+  expect_unset(std::function<void(int64_t)>());
+}
+
+TEST(CallbackCreateOwned, SetFunctionPointerAndStdFunctionAreCalled) {
+  static int seen;
+  seen = 0;
+  void (*function)(int) = [](int x) { seen += x; };
+  auto from_pointer = IntCallback::create_owned(function);
+  auto from_function = IntCallback::create_owned(std::function<void(int)>(function));
+  from_pointer.call(1);
+  from_function.call(2);
+  EXPECT_EQ(seen, 3);
+  from_pointer.free_if_boxed();
+  from_function.free_if_boxed();
 }
 
 // A capture whose destructor frees the same Callback again, as an owner's cleanup might

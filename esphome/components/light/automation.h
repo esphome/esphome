@@ -17,11 +17,6 @@ bool dim_relative(LightState *state, LightCall &call, float relative_brightness,
 /// Turn on the next or previous configured effect; with `include_none`, "None" is part of the cycle.
 void cycle_effect(LightState *state, bool forward, bool include_none);
 
-#ifdef USE_LIGHT_MOVE
-/// light.move on brightness, at a speed that crosses 0-100% in full_range_ms. See the light.move docs for behaviour.
-void move_brightness(LightState *state, bool up, int32_t full_range_ms, float min_brightness, float max_brightness);
-#endif
-
 template<typename... Ts> class AddressableSet final : public Action<Ts...> {
  public:
   explicit AddressableSet(LightState *parent) : parent_(parent) {}

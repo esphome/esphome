@@ -56,10 +56,7 @@ void HMC5883LComponent::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
 
-  LOG_SENSOR("  ", "X Axis", this->field_strength_x_sensor_);
-  LOG_SENSOR("  ", "Y Axis", this->field_strength_y_sensor_);
-  LOG_SENSOR("  ", "Z Axis", this->field_strength_z_sensor_);
-  LOG_SENSOR("  ", "Heading", this->heading_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 void HMC5883LComponent::update() {
   uint16_t raw_x = 0, raw_y = 0, raw_z = 0;

@@ -512,6 +512,27 @@ def test_convert_typed_schema_with_an_empty_type(
     assert config_var["types"]["no_keys"] == {"config_vars": {}}
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"key": "mode", "default_type": "a"}, "a"),
+        ({"key": "mode"}, None),
+    ],
+)
+def test_convert_typed_schema_default_type(
+    monkeypatch: pytest.MonkeyPatch, kwargs: dict, expected: str | None
+) -> None:
+    """A typed_schema's default type is dumped, so editors know the type key may be left out."""
+    types = {"a": cv.Schema({}), "b": cv.Schema({})}
+    schema = cv.typed_schema(types, **kwargs)
+    # cv.typed_schema was decorated before the script enabled extraction, so register it by hand
+    monkeypatch.setitem(_bls.ejs.typed_schemas, repr(schema), ((types,), kwargs))
+    config_var: dict = {}
+    _bls.convert(schema, config_var, "/test")
+
+    assert config_var.get("default_type") == expected
+
+
 def _schema(config_vars: dict | None = None, extends: list | None = None) -> dict:
     schema: dict = {}
     if config_vars is not None:

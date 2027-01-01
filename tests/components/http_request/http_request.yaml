@@ -31,7 +31,7 @@ esphome:
           request_headers:
             Content-Type: application/json
           body: "Some data"
-          timeout: 15s
+          timeout: 12s
       - http_request.get:
           url: https://esphome.io
           timeout: !lambda "return 10000;"
