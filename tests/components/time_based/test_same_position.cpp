@@ -125,6 +125,13 @@ TEST_F(TimeBasedCoverPositionTest, SmallStepPastTheReachedTargetStillMoves) {
   EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
 }
 
+TEST_F(TimeBasedCoverPositionTest, PositionSetFromOutsideStillMoves) {
+  this->move_to_(0.40f);
+  this->cover_.position = COVER_CLOSED;  // a lambda or cover.template.publish, for example at a limit switch
+  this->cover_.make_call().set_position(0.40f).perform();
+  EXPECT_EQ(this->cover_.current_operation, COVER_OPERATION_OPENING);
+}
+
 TEST_F(TimeBasedCoverPositionTest, AlwaysMovesToTheEnds) {
   this->move_to_(COVER_OPEN);
   EXPECT_EQ(this->cover_.position, COVER_OPEN);

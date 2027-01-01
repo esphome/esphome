@@ -3,11 +3,16 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
 
+#include <cmath>
+
 namespace esphome::time_based {
 
 ESPHOME_LOG_TAG(TAG, "time_based.cover");
 
 using namespace esphome::cover;
+
+// One loop of travel is below this for travel times from about 1.6 s up
+static constexpr float REACHED_TARGET_OVERSHOOT = 0.01f;
 
 void TimeBasedCover::dump_config() {
   LOG_COVER("", "Time Based Cover", this);
@@ -99,8 +104,9 @@ void TimeBasedCover::control(const CoverCall &call) {
         this->start_direction_(op);
       }
     } else if (this->current_operation == COVER_OPERATION_IDLE && pos == this->target_position_ && pos != COVER_OPEN &&
-               pos != COVER_CLOSED) {
-      // A movement stops up to one loop past its target; the same request again would only make the cover twitch
+               pos != COVER_CLOSED && std::abs(this->position - pos) < REACHED_TARGET_OVERSHOOT) {
+      // A movement stops up to one loop past its target; the same request again would only make the cover twitch.
+      // A position set from outside since then (a lambda, cover.template.publish) still moves the cover.
       ESP_LOGV(TAG, "Already at the requested position");
     } else {
       auto op = pos < this->position ? COVER_OPERATION_CLOSING : COVER_OPERATION_OPENING;
