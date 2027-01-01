@@ -44,6 +44,9 @@ class Band(NamedTuple):
         return int(frequency * self.divider * FRACTION / XTAL)
 
 
+# From here on, the oscillator runs in the upper part of its range
+OSCILLATOR_SPLIT = 1680e6
+
 # From the maker's application note AN199
 BANDS = (
     Band(126.33e6, 170e6, 12, 3),
@@ -67,6 +70,8 @@ LOOP_FILTERS = tuple(
     gain / (128 - gain)
     for gain in (0, 56, 48, 40, 32, 28, 24, 20, 16, 14, 11, 8, 6, 4, 2, 1)
 )
+# Gains of the second loop, and which part of its minimum width the loop filter needs with each
+SECOND_LOOP_GAINS = ((3, 0.348), (2, 0.42), (1, 0.558), (0, 1.04))
 # How long the loop that recovers the bit clock takes to settle, completely or roughly, with a filter of bandwidth 1
 CLOCK_LOOP_SETTLE_TIME = 3.9 / (XTAL / 48)
 CLOCK_LOOP_ROUGH_TIME = 2.3 / (XTAL / 48)
@@ -204,8 +209,7 @@ def _cmt_bank(band: Band, channel_filter: int, amplifier: int) -> bytes:
 def _frequency_bank(band: Band, frequency: float) -> bytes:
     """Registers 0x18 to 0x1F: the receive and the transmit frequency."""
     amplifier_supply = 0x8 if frequency >= 500e6 else 0
-    # The oscillator runs in the lower or in the upper part of its range
-    oscillator = 6 if frequency * band.divider < 1680e6 else 1
+    oscillator = 6 if frequency * band.divider < OSCILLATOR_SPLIT else 1
     return _synthesizer_registers(
         band.steps(frequency + INTERMEDIATE_FREQUENCY),
         amplifier_supply | band.divider_code,
@@ -240,7 +244,7 @@ def _data_rate_bank(
     # With the highest gain that leaves a loop filter wide enough
     second_gain, second_loop = next(
         (gain, code)
-        for gain, factor in ((3, 0.348), (2, 0.42), (1, 0.558), (0, 1.04))
+        for gain, factor in SECOND_LOOP_GAINS
         if (code := _narrowest_loop(loop_minimum / factor))
     )
 
