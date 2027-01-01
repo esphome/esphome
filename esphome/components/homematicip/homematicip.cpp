@@ -168,8 +168,8 @@ bool Setting::read_if_needed(const Status &status) {
     }
     this->save_();  // Otherwise the device could get the old one after a reset, if it cannot be asked before
   }
-  // The status after the setting asks for it then
-  if (!this->was_read_ && !this->stored_.is_pending)
+  // The status after the setting asks for it then, or the one after pairing again
+  if (!this->was_read_ && !this->stored_.is_pending && !this->device_->is_unpaired_())
     this->device_->read_settings(this->channel_, this->list_);
   return false;
 }
