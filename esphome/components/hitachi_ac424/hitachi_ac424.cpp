@@ -218,7 +218,10 @@ void HitachiClimate::transmit_state() {
   data->set_carrier_frequency(HITACHI_AC424_FREQ);
 
   uint8_t repeat = 0;
+  data->reserve((repeat + 1) * (2 + 2 + HITACHI_AC424_BITS * 2 + 2));
   for (uint8_t r = 0; r <= repeat; r++) {
+    // Leader
+    data->item(HITACHI_AC424_LDR_MARK, HITACHI_AC424_LDR_SPACE);
     // Header
     data->item(HITACHI_AC424_HDR_MARK, HITACHI_AC424_HDR_SPACE);
     // Data
@@ -272,6 +275,9 @@ bool HitachiClimate::parse_swing_(const uint8_t remote_state[]) {
 }
 
 bool HitachiClimate::on_receive(remote_base::RemoteReceiveData data) {
+  // Consume optional leader (often split off by receiver idle timeout)
+  data.expect_item(HITACHI_AC424_LDR_MARK, HITACHI_AC424_LDR_SPACE);
+
   // Validate header
   if (!data.expect_item(HITACHI_AC424_HDR_MARK, HITACHI_AC424_HDR_SPACE)) {
     ESP_LOGVV(TAG, "Header fail");
