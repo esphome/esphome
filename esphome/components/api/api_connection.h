@@ -118,7 +118,8 @@ class APIConnection final : public APIServerConnectionBase {
   // One handler per received message, generated from api.proto
 #include "api_pb2_handlers.h"
 #ifdef USE_CAMERA
-  void set_camera_state(std::shared_ptr<camera::CameraImage> image);
+  // Returns whether this connection took the image to send
+  bool set_camera_state(std::shared_ptr<camera::CameraImage> image);
 #endif
   void try_send_log_message(int level, const char *line, size_t message_len);
 #ifdef USE_API_HOMEASSISTANT_SERVICES
@@ -255,7 +256,8 @@ class APIConnection final : public APIServerConnectionBase {
   bool send_message_or_fatal_(uint32_t payload_size, uint16_t message_type, MessageEncodeFn encode_fn, const void *msg);
 
 #ifdef USE_CAMERA
-  void try_send_camera_image_();
+  // Sends the next chunk of the image; false when there is none or the socket takes no more
+  bool try_send_camera_image_();
 #endif
 
 #ifdef USE_STORE_YAML
