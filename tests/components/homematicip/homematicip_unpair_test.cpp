@@ -305,6 +305,26 @@ TEST_F(UnpairTest, ACommandForADeviceThatIsGoneIsNotSentToTheNextOne) {
   }
 }
 
+// An automation may send a command again each time it is reported as lost
+TEST_F(UnpairTest, ACommandThatIsSentAgainEachTimeIsNotReportedAllTheTime) {
+  this->start_with_lamp_();
+  this->unpair_until_it_is_ready_();
+  this->run_until_([this] { return !this->lamp_.paired; });
+  this->run_(100);
+  entities[0].emplace_back([this](const Status &status) {
+    if (status.message.empty())
+      this->device_->send_command({2, 2});
+    return false;
+  });
+  this->lost_.clear();
+  this->device_->send_command({2, 2});
+  this->run_(1000);
+  EXPECT_EQ(this->lost_.size(), 1);
+  this->run_(8000);  // Not up to the next one
+  EXPECT_EQ(this->lost_.size(), 4);
+  entities[0].clear();
+}
+
 // It gave up, but is still paired
 TEST_F(UnpairTest, StartsAgainIfTheDeviceMissedTheEnd) {
   this->pair_and_verify_();

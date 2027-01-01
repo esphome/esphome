@@ -1046,8 +1046,10 @@ bool HomematicIP::start_exchange_(uint32_t now) {
   for (size_t i = 0, turn = this->next_device_; i < count; i++, turn = after(turn)) {
     Device *device = this->devices_[turn];
     if (device->is_unpaired_() && device->requested_ != 0) {
-      if (this->drop_requests_(*device))
+      if (device->retry_.ready(now) && this->drop_requests_(*device)) {
         this->report_failure_(*device, LOG_STR("command dropped, as it was unpaired"));
+        device->retry_.mark(now);  // An automation may send it again each time
+      }
       continue;
     }
     const bool is_stop = device->has_stop_(now);
