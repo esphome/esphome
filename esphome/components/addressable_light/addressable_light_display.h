@@ -24,8 +24,11 @@ class AddressableLightDisplay final : public display::DisplayBuffer {
       // The display is enabled at boot, so an effect may also have started while it was enabled
       if (!this->enabled_ || effect_index != 0)
         this->last_effect_index_ = effect_index;
-      if (effect_index != 0)
+      if (effect_index != 0) {
         this->light_state_->make_call().set_effect(uint32_t{0}).perform();
+        // That call fades to the light's color, which would draw over the display; end the fade at once
+        this->light_state_->make_call().set_transition_length(0).set_publish(false).set_save(false).perform();
+      }
     } else if (this->enabled_ && effect_index == 0) {
       // Redraws the light, which wipes the display, and restores the previous effect (if any)
       this->light_state_->make_call().set_effect(uint32_t{this->last_effect_index_}).perform();

@@ -6,7 +6,11 @@
 #include "esphome/components/addressable_light/addressable_light_display.h"
 #include "esphome/components/light/addressable_light.h"
 #include "esphome/components/light/addressable_light_effect.h"
+#include "esphome/components/light/channel_colors.h"
+#include "esphome/components/light/light_effect.h"
 #include "esphome/components/light/light_state.h"
+#include "esphome/core/color.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::addressable_light::testing {
 
@@ -69,6 +73,19 @@ TEST_F(SetEnabled, StopsEffectStartedWhileEnabled) {
   EXPECT_EQ(this->effect_index_(), 0u);
   this->display_.set_enabled(false);
   EXPECT_EQ(this->effect_index_(), EFFECT);
+}
+
+// Stopping an effect starts the light's default transition
+TEST_F(SetEnabled, LightDoesNotFadeOverTheDisplay) {
+  this->state_.set_default_transition_length(1000);
+  this->start_effect_(EFFECT);
+  this->display_.set_enabled(true);
+  this->display_.display();
+  for (int i = 0; i < 3; i++) {
+    delay(100);
+    this->state_.loop();
+    EXPECT_EQ(this->strip_[0].get_raw(), DISPLAY_COLOR);
+  }
 }
 
 TEST_F(SetEnabled, FirstDisableWipesTheDisplay) {
