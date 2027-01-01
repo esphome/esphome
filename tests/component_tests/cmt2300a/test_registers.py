@@ -72,19 +72,23 @@ def test_transmit_registers() -> None:
 @pytest.mark.parametrize(
     "bitrate", [registers.MIN_BITRATE, 9600, 38400, registers.MAX_BITRATE]
 )
-def test_values_fit_everywhere(band: registers.Band, bitrate: int) -> None:
+@pytest.mark.parametrize(
+    "tolerance", [registers.MIN_TOLERANCE_PPM, registers.MAX_TOLERANCE_PPM]
+)
+def test_values_fit_everywhere(
+    band: registers.Band, bitrate: int, tolerance: float
+) -> None:
     """No value overflows its register at these limits, even if the signal gets too wide."""
     for deviation in registers.deviation_range(bitrate):
-        for tolerance in (registers.MIN_TOLERANCE_PPM, registers.MAX_TOLERANCE_PPM):
-            middle = max(band.low, registers.OSCILLATOR_SPLIT / band.divider)
-            for frequency in (band.low, middle - 1, middle, band.high - 1):
-                values = _config(
-                    frequency=frequency,
-                    bitrate=bitrate,
-                    deviation=deviation,
-                    tolerance_ppm=tolerance,
-                )
-                assert len(values) == 0x60
+        middle = max(band.low, registers.OSCILLATOR_SPLIT / band.divider)
+        for frequency in (band.low, middle - 1, middle, band.high - 1):
+            values = _config(
+                frequency=frequency,
+                bitrate=bitrate,
+                deviation=deviation,
+                tolerance_ppm=tolerance,
+            )
+            assert len(values) == 0x60
 
 
 @pytest.mark.parametrize(
@@ -178,5 +182,15 @@ def test_deviation_range(bitrate: int, expected: tuple[float, float]) -> None:
     assert registers.deviation_range(bitrate) == expected
 
 
-def test_bands_exclude_their_upper_edge() -> None:
-    assert registers.find_band(170e6) is None
+@pytest.mark.parametrize(
+    ("frequency", "divider"),
+    [(126.33e6, 12), (252.67e6, 6), (379e6, 4), (758e6, 2), (1019.9e6, 2)],
+)
+def test_find_band(frequency: float, divider: int) -> None:
+    assert registers.find_band(frequency).divider == divider
+
+
+@pytest.mark.parametrize("frequency", [126.3e6, 170e6, 340e6, 510e6, 757.9e6, 1020e6])
+def test_find_band_outside(frequency: float) -> None:
+    """Each band excludes its upper edge."""
+    assert registers.find_band(frequency) is None
