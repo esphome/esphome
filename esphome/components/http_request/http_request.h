@@ -410,6 +410,10 @@ class HttpRequestComponent : public Component {
   void set_redirect_limit(uint16_t limit) { this->redirect_limit_ = limit; }
   void set_max_concurrent_requests(uint8_t max_concurrent) { this->max_concurrent_ = max_concurrent; }
 
+  /// Show the error status for a second. Unlike status_momentary_error(), it can be called from any task: a request
+  /// may run on a worker task, while the status flags belong to the main loop. On the main loop it is set at once.
+  void signal_error();
+
   std::shared_ptr<HttpContainer> get(const char *url) { return this->start(url, "GET", "", std::vector<Header>{}); }
   std::shared_ptr<HttpContainer> get(const char *url, const std::vector<Header> &request_headers) {
     return this->start(url, "GET", "", request_headers);

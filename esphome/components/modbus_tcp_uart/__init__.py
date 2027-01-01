@@ -18,8 +18,6 @@ DOMAIN = "modbus_tcp_uart"
 MULTI_CONF = True
 
 DEFAULT_REPLY_TIMEOUT_MS = 1000
-# Address, PDU and CRC
-MAX_RTU_FRAME_SIZE = modbus.MAX_PDU_SIZE + 3
 # A uart bridge sends what it reads from this link after 50 ms of quiet (CHUNKED_FRAME_GAP_US).
 BRIDGE_FRAME_GAP_MS = 50
 # Server: how long a request waits after a broadcast, the top of the serial line turnaround delay (100 to 200 ms).
@@ -112,18 +110,8 @@ def _reply_timeout_ms(full: ConfigType, link_id: ID) -> int:
     return (
         DEFAULT_REPLY_TIMEOUT_MS
         + 2 * modbus.longest_client_wait_ms(full, tcp_links)
-        + _bridged_wire_ms(full, link_id, 2 * MAX_RTU_FRAME_SIZE)
+        + _bridged_wire_ms(full, link_id, 2 * modbus.MAX_FRAME_SIZE)
     )
-
-
-def _local_hub_wire_ms(full: ConfigType, link_id: ID) -> int:
-    """Time the longest reply of a hub on this link takes at the link's baud rate, 0 without a hub.
-
-    The hub sends a reply only once the previous one has had that time to cross the link.
-    """
-    if not modbus.hub_roles(full, str(link_id)):
-        return 0
-    return math.ceil(uart.wire_time_ms(link_id, MAX_RTU_FRAME_SIZE) or 0)
 
 
 async def to_code(config: ConfigType) -> None:
@@ -137,13 +125,14 @@ async def to_code(config: ConfigType) -> None:
         cg.add(
             var.set_reply_timeout(
                 _reply_timeout_ms(CORE.config, config[CONF_ID])
-                + _local_hub_wire_ms(CORE.config, config[CONF_ID])
+                # The hub sends a reply only once the previous one has had time to cross the link.
+                + modbus.longest_frame_time_ms(CORE.config, config[CONF_ID])
             )
         )
         # The turnaround delay after a broadcast starts once a bridge has sent the whole broadcast.
         broadcast_wait_ms = BROADCAST_TURNAROUND_MS
         if wire_ms := _bridged_wire_ms(
-            CORE.config, config[CONF_ID], MAX_RTU_FRAME_SIZE
+            CORE.config, config[CONF_ID], modbus.MAX_FRAME_SIZE
         ):
             broadcast_wait_ms += BRIDGE_FRAME_GAP_MS + wire_ms
         cg.add(var.set_broadcast_wait(broadcast_wait_ms))

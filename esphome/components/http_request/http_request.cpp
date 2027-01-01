@@ -10,6 +10,8 @@ namespace esphome::http_request {
 
 ESPHOME_LOG_TAG(TAG, "http_request");
 
+static constexpr uint32_t ERROR_DURATION_MS = 1000;
+
 void HttpRequestComponent::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "HTTP Request:\n"
@@ -23,6 +25,14 @@ void HttpRequestComponent::dump_config() {
   if (this->watchdog_timeout_ > 0) {
     ESP_LOGCONFIG(TAG, "  Watchdog Timeout: %" PRIu32 "ms", this->watchdog_timeout_);
   }
+}
+
+void HttpRequestComponent::signal_error() {
+  if (is_main_loop_thread()) {
+    this->status_momentary_error(ERROR_DURATION_MS);
+    return;
+  }
+  this->defer([this]() { this->status_momentary_error(ERROR_DURATION_MS); });
 }
 
 std::string HttpContainer::get_response_header(const std::string &header_name) {
