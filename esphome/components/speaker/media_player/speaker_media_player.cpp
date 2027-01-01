@@ -115,8 +115,11 @@ void SpeakerMediaPlayer::set_playlist_delay_ms(AudioPipelineType pipeline_type, 
 }
 
 void SpeakerMediaPlayer::stop_and_unpause_media_() {
+  // An end already latched belongs to the item being stopped
   if (this->media_pipeline_state_ != AudioPipelineState::STOPPED) {
     this->media_item_end_.stopping();
+  } else {
+    this->media_item_end_.clear();
   }
   this->media_pipeline_->stop();
   this->unpause_media_remaining_ = 3;
