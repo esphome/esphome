@@ -1559,12 +1559,12 @@ void WebServer::entity_json_(radio_frequency::RadioFrequency *obj, JsonDetail st
 #ifdef USE_EVENT
 void WebServer::on_event(event::Event *obj) { this->send_state_event_(obj); }
 
+// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
 void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   // Only GET reaches here (canHandle ensures this), which find_post_target_ answers
   this->find_post_target_(request, App.get_events(), match);
 }
 
-// NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
 void WebServer::entity_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder) {
   JsonObject root = builder.root();
 
