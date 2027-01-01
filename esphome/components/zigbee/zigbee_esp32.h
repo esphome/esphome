@@ -83,8 +83,8 @@ class ZigbeeComponent final : public Component {
 #endif
 
 #ifdef ZIGBEE_MAX_SETUPS
-  // runs once from ZigbeeComponent::setup after ezb_af_device_desc_register and before esp_zigbee_start.
-  // No zigbee lock needed. If the components setup_priority is not above setup_priority::WIFI its
+  // Runs once from ZigbeeComponent::setup after ezb_af_device_desc_register and before esp_zigbee_start.
+  // No zigbee lock needed. If the component's setup_priority is not above setup_priority::WIFI, its
   // own setup may not have run yet.
   template<typename F> void add_setup_callback(F &&cb) { this->setup_callbacks_.add(std::forward<F>(cb)); }
 #endif
