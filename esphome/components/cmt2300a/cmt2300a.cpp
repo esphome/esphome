@@ -79,7 +79,7 @@ const LogString *CMT2300A::configure_() {
   this->write_register_(REG_ENABLE_CONTROL, this->read_register_(REG_ENABLE_CONTROL) | UNLOCK_STOP_ENABLE);
   this->write_register_(REG_IO_SELECT, GPIO2_INT1 | GPIO3_INT2);
   if (!this->is_interrupt_pin_connected_()) {
-    return LOG_STR("irq_pin must be connected to GPIO2 or GPIO3 of the radio, and not inverted");
+    return LOG_STR("irq_pin must be connected to GPIO2 or GPIO3 of the radio");
   }
   this->write_register_(REG_INT_ENABLE, INT_ENABLE_USED);
   if (!this->enter_idle_mode_()) {
@@ -124,7 +124,7 @@ bool CMT2300A::set_mode_(CMT2300AModeStatus mode) {
   const uint32_t start = millis();
   while (this->read_mode_() != mode) {
     if (millis() - start > MODE_TIMEOUT_MS) {
-      return false;
+      return this->read_mode_() == mode;  // Something else may have taken the time
     }
   }
   return true;
@@ -145,7 +145,7 @@ void CMT2300A::change_mode_(CMT2300AModeStatus mode) {
   const bool changed = mode != this->idle_mode_;
   this->idle_mode_ = mode;
   if (!this->configured_) {
-    ESP_LOGW(TAG, "Radio not ready, mode is set when it is");
+    ESP_LOGW(TAG, "Radio not ready");
     return;
   }
   // Entering receive mode again would drop a packet that is waiting to be read

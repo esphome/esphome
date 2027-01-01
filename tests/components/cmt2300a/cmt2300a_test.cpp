@@ -309,6 +309,7 @@ TEST_F(CMT2300ATest, SendThatNeverEndsIsStopped) {
   this->hw.never_sent = true;
   const uint32_t start = millis();
   EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_TIMEOUT);
+  EXPECT_GE(millis() - start, 4000);
   EXPECT_LT(millis() - start, 4100);
   EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY);
   EXPECT_NE(this->hw.mode, MODE_TX);

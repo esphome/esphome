@@ -294,7 +294,7 @@ def _baseband_bank(
     whitening: bool,
 ) -> bytes:
     """Registers 0x38 to 0x54: the packets."""
-    # Whether packets start with their length, and the length or its limit
+    # Whether packets start with their length, and the length, which the driver sets for each packet if it varies
     length = (0x00, payload_length - 1) if payload_length else (0x01, MAX_PACKET_SIZE)
     return bytes(
         (

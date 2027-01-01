@@ -189,6 +189,7 @@ class Chip {
         this->mode = MODE_STANDBY;
         break;
       case COMMAND_RX:
+        EXPECT_EQ(this->regs[REG_FIFO_CONTROL], FIFO_MERGE);
         this->mode = MODE_RX;
         break;
       case COMMAND_TX:
