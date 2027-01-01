@@ -66,6 +66,8 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   void set_energy_format(MideaEnergyFormat format) { this->energy_format_ = format; }
   void set_ieco_number(uint8_t number) { this->ieco_number_ = number; }
 
+  void dump_config() const;
+
   /* State */
   const ApplianceState &get_appliance_state() const { return this->state_; }
   /// True in the state callback of the reply that reported the values, so each reading is published once
@@ -96,6 +98,7 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   void queue_group_query_(MideaGroup group);
   void queue_properties_query_();
   void on_query_failed_(uint8_t slot);
+  void stop_group_(uint8_t idx);
 
   dudanov::midea::ResponseStatus read_status_(dudanov::midea::FrameData data);
   dudanov::midea::ResponseStatus read_group_(MideaGroup group, const dudanov::midea::FrameData &data);
@@ -125,6 +128,7 @@ class Appliance : public dudanov::midea::ac::AirConditioner {
   uint8_t fresh_groups_{0};
   bool fresh_status_{false};
   uint8_t polled_groups_{0};
+  uint8_t stopped_queries_{0};           // queries not sent any more, for dump_config()
   bool short_properties_logged_{false};  // a properties reply with fewer bytes than its entries need was logged
   bool short_status_logged_{false};      // a status reply too short for the status fields was logged
   // Rounds in which a query got no reply: one slot per group, then one for the properties; QUERY_ANSWERED once it got
