@@ -13,6 +13,7 @@
 #include <esp_gattc_api.h>
 #include <array>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace esphome::ble_client {
@@ -73,8 +74,15 @@ class BLEClient final : public BLEClientBase {
 
   void set_state(espbt::ClientState state) override;
 
+  /// Runs on ESP_GATTC_SEARCH_CMPL_EVT, after every node has handled it and before the services are released.
+  template<typename F> void add_on_connect_callback(F &&callback) {
+    this->connect_callback_.add(std::forward<F>(callback));
+  }
+
  protected:
   bool all_nodes_established_();
+
+  LazyCallbackManager<void()> connect_callback_;
 
   std::vector<BLEClientNode *> nodes_;
 };
