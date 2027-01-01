@@ -29,18 +29,16 @@ struct Slot {
   uint16_t old_offset{0};  // RP2: the offset older firmware gave the value
 };
 
-// Runs the real Application::setup() over a list of its own, so other test files' components are not set up.
+// Runs the real Application::setup() over no components, so other test files' components are not set up.
 class AppSetupState : public Application {
  public:
   static void setup() {
-    static Component component;
-    auto &components = App.*(&AppSetupState::components_);
-    const auto saved = components;
-    components.clear();
-    components.push_back(&component);
+    auto &count = App.*(&AppSetupState::component_count_);
+    const auto saved = count;
+    count = 0;
     App.setup();
     App.scheduler.cancel_timeout(&App);  // the freelist trim setup() schedules, so other tests see an idle scheduler
-    components = saved;
+    count = saved;
   }
   static void clear() {
     uint8_t Application::*state = &AppSetupState::app_state_;

@@ -23,7 +23,12 @@ from esphome.components.esp32 import (
 from esphome.const import CONF_SLEEP_DURATION, CONF_WAKEUP_PIN, PlatformFramework
 from esphome.core import CORE
 
-from ..helpers import callback_function, constructed, function_body
+from ..helpers import (
+    callback_function,
+    constructed,
+    function_body,
+    registered_components,
+)
 from ..types import SetCoreConfigCallable
 
 # Bit pattern of 700.0f, the on_wake setup priority
@@ -41,7 +46,7 @@ def test_deep_sleep_setup(generate_main):
         in main_cpp
     )
     assert "new(deepsleep) deep_sleep::DeepSleepComponent();" in main_cpp
-    assert "App.register_component_(deepsleep, " in main_cpp
+    assert "deepsleep" in registered_components(main_cpp)
 
 
 def test_deep_sleep_sleep_duration(generate_main):

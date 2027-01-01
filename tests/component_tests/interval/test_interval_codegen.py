@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from pathlib import Path
-import re
 
 import pytest
 
@@ -10,6 +9,7 @@ from tests.component_tests.helpers import (
     callback_function,
     constructed,
     delayed_automation,
+    registered_components,
 )
 
 CONFIG = "interval_codegen.yaml"
@@ -56,8 +56,7 @@ def test_interval_delay_triggers_automation(main_cpp: str) -> None:
 
 def test_interval_registration_order(main_cpp: str) -> None:
     """Intervals register in config order; one waiting for a later id keeps its place."""
-    registered = re.findall(r"App\.register_component_\((\w+), \d+\);", main_cpp)
-    assert registered[-6:] == [
+    assert registered_components(main_cpp)[-6:] == [
         "interval_intervalcallback_id",
         "interval_intervalcallback_id_2",
         "interval_intervalcallback_id_3",
@@ -65,6 +64,3 @@ def test_interval_registration_order(main_cpp: str) -> None:
         "interval_intervalcallback_id_4",
         "some_sensor",
     ]
-    assert main_cpp.index(
-        "App.register_component_(interval_intervalcallback_id_4"
-    ) < main_cpp.index("new(later_script)")

@@ -1,6 +1,10 @@
 """Tests for the button component"""
 
-from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from tests.component_tests.helpers import (
+    INTERNAL_BIT,
+    extract_packed_value,
+    is_registered,
+)
 
 
 def test_button_is_setup(generate_main):
@@ -16,7 +20,8 @@ def test_button_is_setup(generate_main):
     assert "static wake_on_lan::WakeOnLanButton *const" in main_cpp
     assert ") wake_on_lan::WakeOnLanButton();" in main_cpp
     assert "esphome::app_lists::APP_BUTTON_LIST PROGMEM = {" in main_cpp
-    assert "App.register_component" in main_cpp
+    assert is_registered(main_cpp, "wol_1")
+    assert is_registered(main_cpp, "wol_2")
 
 
 def test_button_sets_mandatory_fields(generate_main):
