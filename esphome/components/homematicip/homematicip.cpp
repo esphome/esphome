@@ -613,17 +613,19 @@ void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &requ
   pairing.counter = std::min(pairing.counter, counter);  // The device may confirm any of the replies
   const auto accept =
       make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_, counter, random);
-#ifdef USE_HOMEMATICIP_UNPAIR
-  if (pairing.device->unpairing_ && this->drop_requests_(*pairing.device)) {
-    this->report_failure_(*pairing.device, LOG_STR("command dropped, as it was unpaired"));
-    // An automation may have sent it again just now, but the next device must not get it either
-    this->drop_requests_(*pairing.device);
-    pairing.device->command_.clear();
-  }
-  pairing.device->unpairing_ = pairing.device->unpaired_ = false;
-#endif
   this->pairing_reply_ = Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept);
   this->pairing_reply_at_ = now + PAIRING_DELAY_MS;
+#ifdef USE_HOMEMATICIP_UNPAIR
+  Device &device = *pairing.device;
+  device.unpaired_ = false;
+  if (std::exchange(device.unpairing_, false) && this->drop_requests_(device)) {
+    // Last, as an automation can end this pairing then
+    this->report_failure_(device, LOG_STR("command dropped, as it was unpaired"));
+    // It may also send the command again, but the next device must not get it either
+    this->drop_requests_(device);
+    device.command_.clear();
+  }
+#endif
 }
 
 void HomematicIP::receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now) {

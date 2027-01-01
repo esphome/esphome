@@ -323,6 +323,37 @@ TEST_F(UnpairTest, ACommandThatIsSentAgainIsNotSentToTheNextDevice) {
   }
 }
 
+// Also in the middle of a pairing, when the command for the last device is reported as lost
+TEST_F(UnpairTest, AnAutomationCanEndThePairingWhenACommandIsLost) {
+  for (const bool is_replaced : {false, true}) {
+    SCOPED_TRACE(is_replaced);
+    this->start_with_lamp_();
+    entities[0].emplace_back([this, is_replaced](const Status &status) {
+      if (!status.message.empty())
+        return false;
+      if (is_replaced) {
+        this->hub_->pair(1, QR_CODE);
+      } else {
+        this->hub_->unpair(1);
+      }
+      return false;
+    });
+    this->other_.forget();
+    this->other_.label_key = LABEL_KEY_2;
+    this->other_.sgtin = SGTIN_2;
+    this->other_.next_request = millis() + 300;
+    this->radio_.devices = {&this->other_};
+    this->hub_->unpair(1);
+    this->device_->send_command({2, 4, 200});
+    this->hub_->pair(1, QR_CODE_2);
+    this->run_(30000);
+    EXPECT_EQ(this->lost_, (std::vector<Bytes>{{2, 4, 200}}));
+    EXPECT_FALSE(this->other_.paired);
+    this->hub_->pair(1, QR_CODE_2);
+    this->replace_lamp_(300);
+  }
+}
+
 // An automation may send a command again each time it is reported as lost
 TEST_F(UnpairTest, ACommandThatIsSentAgainEachTimeIsNotReportedAllTheTime) {
   this->start_with_lamp_();
