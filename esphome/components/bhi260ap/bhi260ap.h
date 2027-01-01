@@ -10,6 +10,7 @@ namespace esphome::bhi260ap {
 static constexpr uint8_t BHI260AP_REG_CHAN_CMD = 0x00;
 static constexpr uint8_t BHI260AP_REG_CHAN_FIFO_W = 0x01;   // Wakeup FIFO
 static constexpr uint8_t BHI260AP_REG_CHAN_FIFO_NW = 0x02;  // Non-wakeup FIFO
+static constexpr uint8_t BHI260AP_REG_HOST_INTERFACE_CTRL = 0x06;
 static constexpr uint8_t BHI260AP_REG_HOST_INTERRUPT_CTRL = 0x07;
 static constexpr uint8_t BHI260AP_REG_RESET_REQ = 0x14;
 static constexpr uint8_t BHI260AP_REG_PRODUCT_ID = 0x1C;
@@ -40,6 +41,12 @@ enum BHI260APState : uint8_t {
   BHI260AP_STATE_RUNNING,
 };
 
+enum BHI260APFifoResult : uint8_t {
+  BHI260AP_FIFO_DONE,
+  BHI260AP_FIFO_BUSY,
+  BHI260AP_FIFO_FAILED,
+};
+
 /// Size of the FIFO event with this ID, including the ID byte, or 0 if it is not known.
 uint8_t event_size(uint8_t id);
 
@@ -64,8 +71,9 @@ class BHI260APComponent : public motion::MotionComponent, public i2c::I2CDevice 
   bool send_firmware_chunk_();
   bool send_command_(uint16_t command, const uint8_t *payload, size_t size);
   bool configure_sensor_(uint8_t sensor, uint16_t range, float rate);
-  /// Read everything in the FIFO at `reg`, keeping the latest sample of each sensor.
-  bool read_fifo_(uint8_t reg);
+  /// Read the next part of the FIFOs, keeping the latest sample of each sensor. Busy until both are read to their end.
+  BHI260APFifoResult read_fifos_();
+  BHI260APFifoResult fifo_failed_();
   /// Handle the complete events in `data`; returns the bytes used, or `size` after an unknown event.
   size_t parse_events_(const uint8_t *data, size_t size);
 
@@ -74,12 +82,21 @@ class BHI260APComponent : public motion::MotionComponent, public i2c::I2CDevice 
   size_t firmware_sent_{0};
   uint32_t state_since_{0};
   uint32_t last_poll_{0};
-  uint32_t last_sample_{0};
+  uint32_t last_accel_{0};
+  uint32_t last_gyro_{0};
+  uint32_t resync_since_{0};
   uint16_t accel_range_{4};
   uint16_t gyro_range_{2000};
+  uint16_t fifo_remaining_{0};
   int16_t accel_[3]{};
   int16_t gyro_[3]{};
   BHI260APState state_{BHI260AP_STATE_RESETTING};
+  uint8_t fifo_reg_{BHI260AP_REG_CHAN_FIFO_W};
+  uint8_t fifo_held_{0};
+  uint8_t fifo_buffer_[64];
+  bool abort_needed_{false};
+  bool resyncing_{false};
+  bool update_pending_{false};
   bool has_accel_{false};
   bool has_gyro_{false};
   HighFrequencyLoopRequester high_freq_;

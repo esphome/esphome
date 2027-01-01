@@ -14,7 +14,6 @@ from esphome.components.const import (
 from esphome.components.motion import motion_schema, new_motion_component
 import esphome.config_validation as cv
 from esphome.const import CONF_FILE, CONF_ID, CONF_URL
-from esphome.core import ID
 from esphome.external_files import RemoteFile
 from esphome.types import ConfigType
 
@@ -131,6 +130,6 @@ async def to_code(config: ConfigType) -> None:
 
     data = _firmware_path(config[CONF_FIRMWARE]).read_bytes()
     firmware = cg.progmem_array(
-        ID(f"{config[CONF_ID].id}_fw", type=cg.uint8), list(data)
+        cg.unique_global_id(f"{config[CONF_ID].id}_fw", cg.uint8), list(data)
     )
     cg.add(var.set_firmware(firmware, len(data)))

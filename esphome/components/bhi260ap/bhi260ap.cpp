@@ -2,7 +2,6 @@
 
 #include <cstring>
 
-#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -30,7 +29,13 @@ static constexpr size_t MAX_TRANSFER_SIZE = 252;
 #endif
 
 static constexpr uint8_t EVENT_SIZE_XYZ = 7;
-static constexpr size_t FIFO_BUFFER_SIZE = 64;
+// About 25 ms at 50 kHz
+static constexpr size_t MAX_FIFO_BYTES_PER_CALL = 128;
+// The FIFOs are read at least this often, so that they stay short with a long update interval
+static constexpr uint32_t MAX_FIFO_INTERVAL_MS = 1000;
+static constexpr uint32_t MAX_SAMPLE_AGE_MS = 3000;
+// The chip sends the block again only some time after an abort, and a read before that returns stray bytes
+static constexpr uint32_t RESYNC_TIME_MS = 1000;
 
 uint8_t event_size(uint8_t id) {
   switch (id) {
@@ -77,6 +82,11 @@ void BHI260APComponent::enter_state_(BHI260APState state) {
 void BHI260APComponent::loop() {
   if (this->state_ == BHI260AP_STATE_RUNNING) {
     this->disable_loop();
+    if (this->update_pending_) {
+      this->update();
+    } else if (this->read_fifos_() == BHI260AP_FIFO_BUSY) {
+      this->enable_loop();
+    }
     return;
   }
 
@@ -144,8 +154,11 @@ void BHI260APComponent::loop() {
                              this->configure_sensor_(BHI260AP_SENSOR_ACCEL, this->accel_range_, rate) &&
                              this->configure_sensor_(BHI260AP_SENSOR_GYRO, this->gyro_range_, rate)))
         return;
-      this->last_sample_ = now;
+      this->last_accel_ = now;
+      this->last_gyro_ = now;
       this->enter_state_(BHI260AP_STATE_RUNNING);
+      if (this->get_update_interval() > MAX_FIFO_INTERVAL_MS)
+        this->set_interval(MAX_FIFO_INTERVAL_MS, [this]() { this->enable_loop(); });
       ESP_LOGD(TAG, "Started, sampling at %.1f Hz", rate);
       break;
     }
@@ -192,27 +205,62 @@ bool BHI260APComponent::configure_sensor_(uint8_t sensor, uint16_t range, float 
          this->send_command_(BHI260AP_CMD_CONFIG_SENSOR, rate_payload, sizeof(rate_payload));
 }
 
-bool BHI260APComponent::read_fifo_(uint8_t reg) {
-  // Each block starts with its length, and must be read to its end
-  uint8_t length[2];
-  if (!this->read_bytes(reg, length, sizeof(length)))
-    return false;
-  size_t remaining = encode_value_le<uint16_t>(length);
+BHI260APFifoResult BHI260APComponent::fifo_failed_() {
+  this->abort_needed_ = true;
+  this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+  return BHI260AP_FIFO_FAILED;
+}
 
-  uint8_t buffer[FIFO_BUFFER_SIZE];
-  size_t held = 0;
-  while (remaining != 0) {
-    const size_t size = clamp_at_most(remaining, clamp_at_most(sizeof(buffer) - held, MAX_TRANSFER_SIZE));
-    if (!this->read_bytes(reg, buffer + held, size))
-      return false;
-    remaining -= size;
-    held += size;
-    const size_t used = this->parse_events_(buffer, held);
-    held -= used;
-    std::memmove(buffer, buffer + used, held);
-    App.feed_wdt();
+BHI260APFifoResult BHI260APComponent::read_fifos_() {
+  if (this->abort_needed_) {
+    // After a failed read the position in the block is unknown; an abort makes the chip send the block again
+    if (!this->write_byte(BHI260AP_REG_HOST_INTERFACE_CTRL, 1 << this->fifo_reg_) ||
+        !this->write_byte(BHI260AP_REG_HOST_INTERFACE_CTRL, 0))
+      return this->fifo_failed_();
+    this->abort_needed_ = false;
+    this->resyncing_ = true;
+    this->resync_since_ = millis();
+    this->fifo_reg_ = BHI260AP_REG_CHAN_FIFO_W;
+    this->fifo_remaining_ = 0;
+    this->fifo_held_ = 0;
   }
-  return true;
+  if (this->resyncing_) {
+    if (millis() - this->resync_since_ < RESYNC_TIME_MS)
+      return BHI260AP_FIFO_BUSY;
+    this->resyncing_ = false;
+  }
+
+  // The samples are in the non-wakeup FIFO, which stays empty while the wakeup FIFO holds an event
+  size_t budget = MAX_FIFO_BYTES_PER_CALL;
+  while (true) {
+    if (this->fifo_remaining_ == 0) {
+      // Each block starts with its length, and must be read to its end
+      uint8_t length[2];
+      if (!this->read_bytes(this->fifo_reg_, length, sizeof(length)))
+        return this->fifo_failed_();
+      this->fifo_remaining_ = encode_value_le<uint16_t>(length);
+      this->fifo_held_ = 0;
+    }
+    while (this->fifo_remaining_ != 0) {
+      if (budget == 0)
+        return BHI260AP_FIFO_BUSY;
+      const size_t space = clamp_at_most(sizeof(this->fifo_buffer_) - this->fifo_held_, MAX_TRANSFER_SIZE);
+      const size_t size = clamp_at_most(clamp_at_most(space, budget), this->fifo_remaining_);
+      if (!this->read_bytes(this->fifo_reg_, this->fifo_buffer_ + this->fifo_held_, size))
+        return this->fifo_failed_();
+      budget -= size;
+      this->fifo_remaining_ -= size;
+      const size_t held = this->fifo_held_ + size;
+      const size_t used = this->parse_events_(this->fifo_buffer_, held);
+      this->fifo_held_ = held - used;
+      std::memmove(this->fifo_buffer_, this->fifo_buffer_ + used, this->fifo_held_);
+    }
+    if (this->fifo_reg_ == BHI260AP_REG_CHAN_FIFO_NW) {
+      this->fifo_reg_ = BHI260AP_REG_CHAN_FIFO_W;
+      return BHI260AP_FIFO_DONE;
+    }
+    this->fifo_reg_ = BHI260AP_REG_CHAN_FIFO_NW;
+  }
 }
 
 size_t BHI260APComponent::parse_events_(const uint8_t *data, size_t size) {
@@ -227,11 +275,12 @@ size_t BHI260APComponent::parse_events_(const uint8_t *data, size_t size) {
     if (length > size - pos)
       break;
     if (id == BHI260AP_SENSOR_ACCEL || id == BHI260AP_SENSOR_GYRO) {
-      int16_t *sample = id == BHI260AP_SENSOR_ACCEL ? this->accel_ : this->gyro_;
+      const bool is_accel = id == BHI260AP_SENSOR_ACCEL;
+      int16_t *sample = is_accel ? this->accel_ : this->gyro_;
       for (uint8_t axis = 0; axis != 3; axis++)
         sample[axis] = encode_value_le<int16_t>(data + pos + 1 + 2 * axis);
-      (id == BHI260AP_SENSOR_ACCEL ? this->has_accel_ : this->has_gyro_) = true;
-      this->last_sample_ = millis();
+      (is_accel ? this->has_accel_ : this->has_gyro_) = true;
+      (is_accel ? this->last_accel_ : this->last_gyro_) = millis();
     }
     pos += length;
   }
@@ -241,14 +290,16 @@ size_t BHI260APComponent::parse_events_(const uint8_t *data, size_t size) {
 bool BHI260APComponent::update_data(motion::MotionData &data) {
   if (this->state_ != BHI260AP_STATE_RUNNING)
     return false;
-  // The samples are in the non-wakeup FIFO, which stays empty while the wakeup FIFO holds an event
-  if (!this->read_fifo_(BHI260AP_REG_CHAN_FIFO_W) || !this->read_fifo_(BHI260AP_REG_CHAN_FIFO_NW)) {
-    this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+  const BHI260APFifoResult result = this->read_fifos_();
+  // The loop reads the rest and then updates again
+  this->update_pending_ = result == BHI260AP_FIFO_BUSY;
+  if (this->update_pending_)
+    this->enable_loop();
+  if (result != BHI260AP_FIFO_DONE)
     return false;
-  }
   // An update can come between two samples; the last one is then still current
-  const uint32_t max_age = clamp_at_least(2 * this->get_update_interval(), 2000U);
-  if (millis() - this->last_sample_ > max_age) {
+  const uint32_t now = millis();
+  if (now - this->last_accel_ > MAX_SAMPLE_AGE_MS || now - this->last_gyro_ > MAX_SAMPLE_AGE_MS) {
     this->status_set_warning(LOG_STR("No samples"));
     return false;
   }

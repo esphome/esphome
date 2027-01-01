@@ -19,6 +19,9 @@ class Bhi260apBus final : public i2c::I2CBus {
   uint8_t product_id{BHI260AP_PRODUCT_ID};
   uint8_t verified_status{BHI260AP_BOOT_VERIFY_DONE};
   bool booted{false};
+  int reads_until_failure{-1};
+  size_t fifo_bytes_read{0};
+  std::vector<uint8_t> aborts;
 
   i2c::ErrorCode write_readv(uint8_t address, const uint8_t *data, size_t size, uint8_t *out,
                              size_t out_size) override {
@@ -26,12 +29,33 @@ class Bhi260apBus final : public i2c::I2CBus {
       return i2c::ERROR_INVALID_ARGUMENT;
     if (size > 1 && data[0] == BHI260AP_REG_CHAN_CMD)
       this->write_channel_(data + 1, size - 1);
-    if (out_size != 0)
+    if (size > 1 && data[0] == BHI260AP_REG_HOST_INTERFACE_CTRL)
+      this->write_interface_ctrl_(data[1]);
+    if (out_size != 0) {
+      if (this->reads_until_failure == 0) {
+        // The chip has sent some bytes that did not arrive
+        this->reads_until_failure = -1;
+        this->read_(data[0], out, clamp_at_most(out_size, 2U));
+        return i2c::ERROR_NOT_ACKNOWLEDGED;
+      }
+      if (this->reads_until_failure > 0)
+        this->reads_until_failure--;
       this->read_(data[0], out, out_size);
+    }
     return i2c::ERROR_OK;
   }
 
  protected:
+  void write_interface_ctrl_(uint8_t value) {
+    this->aborts.push_back(value);
+    for (size_t i = 0; i != 2; i++) {
+      if (value & (2 << i)) {
+        this->fifo[i] = this->block_[i];
+        this->block_left_[i] = 0;
+      }
+    }
+  }
+
   void write_channel_(const uint8_t *data, size_t size) {
     if (this->firmware.size() < this->firmware_size) {
       this->firmware.insert(this->firmware.end(), data, data + size);
@@ -72,21 +96,38 @@ class Bhi260apBus final : public i2c::I2CBus {
       out[0] = length & 0xFF;
       out[1] = length >> 8;
       this->block_left_[index] = length;
+      this->block_[index] = events;
       return;
     }
     ASSERT_LE(size, this->block_left_[index]);
     std::copy_n(events.begin(), size, out);
     events.erase(events.begin(), events.begin() + size);
     this->block_left_[index] -= size;
+    this->fifo_bytes_read += size;
   }
 
   size_t block_left_[2]{};
+  std::vector<uint8_t> block_[2];
 };
 
 class TestImu final : public BHI260APComponent {
  public:
+  using BHI260APComponent::last_accel_;
+  using BHI260APComponent::last_gyro_;
+  using BHI260APComponent::resync_since_;
   using BHI260APComponent::state_;
-  using BHI260APComponent::update_data;
+
+  bool update_data(motion::MotionData &data) override {
+    const bool valid = BHI260APComponent::update_data(data);
+    if (valid) {
+      this->latest = data;
+      this->valid_updates++;
+    }
+    return valid;
+  }
+
+  motion::MotionData latest;
+  size_t valid_updates{0};
 };
 
 class BHI260APTest : public ::testing::Test {
@@ -177,8 +218,14 @@ TEST_F(BHI260APTest, KeepsTheLatestSampleOfALongBlock) {
   add_sample(fifo, BHI260AP_SENSOR_GYRO, 16384, -16384, 0);
   fifo.push_back(0);
 
-  motion::MotionData data;
-  ASSERT_TRUE(this->imu_.update_data(data));
+  this->imu_.update();
+  for (int i = 0; i != 20 && this->imu_.valid_updates == 0; i++) {
+    const size_t before = this->bus_.fifo_bytes_read;
+    this->imu_.loop();
+    EXPECT_LE(this->bus_.fifo_bytes_read - before, 128U);
+  }
+  ASSERT_EQ(this->imu_.valid_updates, 1U);
+  const motion::MotionData &data = this->imu_.latest;
   EXPECT_FLOAT_EQ(data.acceleration[0], 1.0f);
   EXPECT_FLOAT_EQ(data.acceleration[1], -1.0f);
   EXPECT_FLOAT_EQ(data.acceleration[2], 2.0f);
@@ -191,6 +238,53 @@ TEST_F(BHI260APTest, KeepsTheLatestSampleOfALongBlock) {
   motion::MotionData again;
   ASSERT_TRUE(this->imu_.update_data(again));
   EXPECT_FLOAT_EQ(again.acceleration[2], 2.0f);
+}
+
+TEST_F(BHI260APTest, HasNoDataWhenOneSensorStops) {
+  this->start_();
+  auto &fifo = this->bus_.fifo[1];
+  motion::MotionData data;
+  for (uint8_t running : {BHI260AP_SENSOR_ACCEL, BHI260AP_SENSOR_GYRO}) {
+    add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 4096);
+    add_sample(fifo, BHI260AP_SENSOR_GYRO, 0, 0, 0);
+    ASSERT_TRUE(this->imu_.update_data(data));
+    EXPECT_FALSE(this->imu_.status_has_warning());
+
+    (running == BHI260AP_SENSOR_ACCEL ? this->imu_.last_gyro_ : this->imu_.last_accel_) -= 10000;
+    add_sample(fifo, running, 0, 0, 4096);
+    EXPECT_FALSE(this->imu_.update_data(data));
+    EXPECT_TRUE(this->imu_.status_has_warning());
+  }
+}
+
+TEST_F(BHI260APTest, ReadsTheBlockAgainAfterAFailedRead) {
+  this->start_();
+  motion::MotionData data;
+  this->imu_.update_data(data);
+  // Fails on the wakeup FIFO, then on the length, the first part and the second part of the non-wakeup FIFO
+  for (int failing : {0, 1, 2, 3}) {
+    auto &fifo = this->bus_.fifo[1];
+    for (int16_t i = 0; i != 6; i++) {
+      add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 4096 + failing);
+      add_sample(fifo, BHI260AP_SENSOR_GYRO, 0, 0, 0);
+    }
+    this->bus_.aborts.clear();
+    this->bus_.reads_until_failure = failing;
+    EXPECT_FALSE(this->imu_.update_data(data));
+    EXPECT_TRUE(this->imu_.status_has_warning());
+
+    EXPECT_FALSE(this->imu_.update_data(data));
+    EXPECT_EQ(this->bus_.aborts, (std::vector<uint8_t>{static_cast<uint8_t>(failing == 0 ? 0x02 : 0x04), 0}));
+    const size_t before = this->bus_.fifo_bytes_read;
+    EXPECT_FALSE(this->imu_.update_data(data));
+    EXPECT_EQ(this->bus_.fifo_bytes_read, before);
+
+    this->imu_.resync_since_ -= 1000;
+    ASSERT_TRUE(this->imu_.update_data(data));
+    EXPECT_FLOAT_EQ(data.acceleration[2], (4096 + failing) / 4096.0f);
+    EXPECT_FALSE(this->imu_.status_has_warning());
+    EXPECT_TRUE(fifo.empty());
+  }
 }
 
 }  // namespace esphome::bhi260ap::testing
