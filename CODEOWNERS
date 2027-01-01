@@ -143,6 +143,7 @@ esphome/components/chsc6x/* @kkosik20
 esphome/components/climate/* @esphome/core
 esphome/components/climate_ir/* @glmnet
 esphome/components/cm1106/* @andrewjswan
+esphome/components/cmt2300a/* @RaHehl
 esphome/components/color_temperature/* @jesserockz
 esphome/components/combination/* @kahrendt
 esphome/components/const/* @esphome/core
@@ -324,6 +325,7 @@ esphome/components/http_request/ota/* @oarcher
 esphome/components/http_request/update/* @jesserockz
 esphome/components/htu31d/* @betterengineering
 esphome/components/hub75/* @stuartparmenter
+esphome/components/humidifier/* @ChriSoftIO
 esphome/components/husb238/* @latonita
 esphome/components/hydreon_rgxx/* @functionpointer
 esphome/components/hyt271/* @Philippe12

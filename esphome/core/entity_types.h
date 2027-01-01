@@ -31,6 +31,10 @@ ENTITY_CONTROLLER_TYPE_(cover::Cover, cover, covers, ESPHOME_ENTITY_COVER_COUNT,
 #ifdef USE_FAN
 ENTITY_CONTROLLER_TYPE_(fan::Fan, fan, fans, ESPHOME_ENTITY_FAN_COUNT, FAN, fan_update)
 #endif
+#ifdef USE_HUMIDIFIER
+ENTITY_CONTROLLER_TYPE_(humidifier::Humidifier, humidifier, humidifiers, ESPHOME_ENTITY_HUMIDIFIER_COUNT, HUMIDIFIER,
+                        humidifier_update)
+#endif
 #ifdef USE_LIGHT
 ENTITY_CONTROLLER_TYPE_(light::LightState, light, lights, ESPHOME_ENTITY_LIGHT_COUNT, LIGHT, light_update)
 #endif

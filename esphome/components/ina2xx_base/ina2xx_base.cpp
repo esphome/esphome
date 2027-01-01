@@ -209,6 +209,7 @@ bool INA2XX::reset_energy_counters() {
 
   this->energy_overflows_count_ = 0;
   this->charge_overflows_count_ = 0;
+  this->last_charge_negative_ = false;
   return ret;
 }
 
@@ -486,16 +487,18 @@ bool INA2XX::read_charge_(double &coulombs_out, double &amp_hours_out) {
     return false;
   }
 
-  // and what to do with this? datasheet doesn't tell us what if charge is negative
-  uint64_t previous_charge = (uint64_t) this->charge_overflows_count_ << 39;
+  // SLYS021A 8.1.2: on overflow the register rolls over and starts from zero. It does not mention negative
+  // charge, so the same is assumed there.
+  double previous_charge = (double) this->charge_overflows_count_ * (double) (((uint64_t) 1) << 39);
   uint64_t raw{0};
   auto ret = this->read_unsigned_((uint8_t) RegisterMap::REG_CHARGE, 5, raw);
   int64_t coulombs_reading = this->two_complement_(raw, 40);
 
-  ESP_LOGV(TAG, "read_charge_c_ ret=%d, curr_charge=%" PRId64 " + 39-bit overflow_cnt=%" PRIu32, ret, coulombs_reading,
+  ESP_LOGV(TAG, "read_charge_c_ ret=%d, curr_charge=%" PRId64 " + 39-bit overflow_cnt=%" PRId32, ret, coulombs_reading,
            this->charge_overflows_count_);
   if (ret) {
-    coulombs_out = this->current_lsb_ * ((double) coulombs_reading + (double) previous_charge);
+    this->last_charge_negative_ = coulombs_reading < 0;
+    coulombs_out = this->current_lsb_ * ((double) coulombs_reading + previous_charge);
     amp_hours_out = coulombs_out / 3600.0;
   }
   return ret;
@@ -515,7 +518,8 @@ bool INA2XX::read_diagnostics_and_act_() {
   }
 
   if (diag.CHARGEOF) {
-    this->charge_overflows_count_++;  // 39-bit overflow
+    // 39-bit overflow. The flag has no direction, but the last reading was close to the limit that was crossed.
+    this->charge_overflows_count_ += this->last_charge_negative_ ? -1 : 1;
   }
 
   return ret;

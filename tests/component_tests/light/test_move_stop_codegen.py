@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components.light.automation import LIGHT_MOVE_ACTION_SCHEMA
+from esphome.components.light.move import LIGHT_MOVE_ACTION_SCHEMA
 from esphome.core import CORE
 
 
