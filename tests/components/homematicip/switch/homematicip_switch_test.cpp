@@ -855,6 +855,30 @@ TEST_F(HomematicIPTest, AReportDoesNotCountMuchLater) {
   }
 }
 
+// Also not when an older one came in between
+TEST_F(HomematicIPTest, TwoRecordingsInTurnDoNotMakeAReportNew) {
+  this->pair_();
+  const Bytes older = this->switch_.switch_by_hand(false);
+  this->run_(1000);
+  this->report_(this->switch_.status());  // So the older one is not the last one that was used
+  this->come_back_();
+  this->radio_.lose_from_access_point = 1000;
+  const Bytes recorded = this->switch_.switch_by_hand(true);
+  this->run_(1000);
+  this->switch_.send_again = 0;  // It gave up
+  for (int i = 0; i < 12; i++) {
+    this->replay_(older, 1, 1000);
+    this->replay_(recorded, 1, 4000);
+  }
+  this->radio_.lose_from_access_point = 0;
+  this->switch_.relay = false;
+  this->states_.clear();
+  this->device_->request_status();
+  this->run_(3000);
+  EXPECT_FALSE(this->statuses_.back().message.empty());  // It was asked for its state
+  EXPECT_EQ(std::ranges::count(this->states_, true), 0);
+}
+
 // The hub does not know the counter then, and the next frame of the device has the one after that of the recording
 TEST_F(HomematicIPTest, ARecordedReportDoesNotCountAfterARestart) {
   this->pair_();

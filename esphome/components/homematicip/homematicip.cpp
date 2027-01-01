@@ -717,9 +717,10 @@ void HomematicIP::hold_message_(const Device &device, const Frame &frame, uint32
   if (counter == device.counter_)
     return;  // It was used already
   HeldMessage &held = this->held_message_(device);
-  // The same one again is not newer, as someone else can send it any time
-  if (held.frame.source() != frame.source() || held.frame.counter() != counter)
-    held = {frame, now};
+  // Someone else can send the same one or an older one any time
+  if (held.frame.source() == frame.source() && counter <= held.frame.counter())
+    return;
+  held = {frame, now};
 }
 
 void HomematicIP::log_ignored_(const Device &device, const LogString *what) {
