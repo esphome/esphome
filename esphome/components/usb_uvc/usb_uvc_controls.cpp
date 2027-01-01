@@ -195,6 +195,7 @@ void UVCCamera::transfer_control_(Control control, bool write) {
   int32_t raw = 0;
   if (!request(UVC_HOST_REQ_GET_CUR, &raw)) {
     ESP_LOGW(TAG, "%s: reading the value failed", LOG_STR_ARG(control_name(control)));
+    this->finish_control_(control, NAN);
     return;
   }
   ESP_LOGV(TAG, "%s: %" PRId32 " (%" PRId32 " to %" PRId32 ")", LOG_STR_ARG(control_name(control)), raw, range.min,
