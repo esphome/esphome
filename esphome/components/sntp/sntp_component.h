@@ -39,6 +39,9 @@ class SNTPComponent final : public time::RealTimeClock {
   // Other platforms: strings in flash
   std::array<const char *, SNTP_SERVER_COUNT> servers_;
   bool has_time_{false};
+#if defined(USE_ESP32)
+  bool network_up_{false};
+#endif
 
 #if defined(USE_ESP32)
  private:

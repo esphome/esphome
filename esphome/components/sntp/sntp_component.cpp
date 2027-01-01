@@ -77,12 +77,18 @@ void SNTPComponent::update() {
 #endif
 }
 void SNTPComponent::loop() {
-  // A request sent before the network is up fails, and lwIP then stays on the next server
+  // A request sent while the network is down fails, and lwIP then stays on the next server
 #if defined(USE_ESP32)
-  bool started = esp_sntp_enabled();
-  if (!started && network::is_connected()) {
-    esp_sntp_init();
-    started = true;
+  // lwIP's own resync timer runs here, so also pause SNTP while the network is down.
+  // esp_sntp_init() and esp_sntp_stop() are queued to the lwIP task, so act on network changes only.
+  const bool connected = network::is_connected();
+  if (connected != this->network_up_) {
+    this->network_up_ = connected;
+    if (connected) {
+      esp_sntp_init();
+    } else {
+      esp_sntp_stop();
+    }
   }
 #else
   bool started = sntp_enabled();
@@ -98,7 +104,7 @@ void SNTPComponent::loop() {
 // component that set the time.
 // ESP-IDF and ESP8266 use callbacks from the SNTP task to trigger the
 // `on_time_sync` trigger on successful sync events.
-#if defined(USE_ESP32) || defined(USE_ESP8266)
+#if defined(USE_ESP8266)
   if (started)
     this->disable_loop();
 #endif
