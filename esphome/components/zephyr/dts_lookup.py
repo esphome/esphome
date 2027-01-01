@@ -377,6 +377,38 @@ def _scan_bus_node_labels(board: str, bus: str) -> list[str]:
     return result
 
 
+def _find_node_ref_by_compat(board: str, compat: str) -> str | None:
+    """The first ``compat`` node as ``&`` takes it, enabled or not: a labelled one's
+    label, else the first one's ``{path}``, or None if the board has no such node. Read
+    once per board."""
+
+    def build() -> str | None:
+        nodes = [n for n in _get_edt(board).nodes if compat in n.compats]
+        node = next((n for n in nodes if n.labels), nodes[0] if nodes else None)
+        return None if node is None else _node_ref(node)
+
+    return _cached_for_board(board, ("compat", compat), build)
+
+
+def _node_ref(node: Any) -> str:
+    """``node`` as ``&`` takes it: its first label, else ``{path}``."""
+    return node.labels[0] if node.labels else f"{{{node.path}}}"
+
+
+def get_rng_node_ref(board: str, compat: str) -> str | None:
+    """The board's RNG as ``&`` takes it: the ``zephyr,entropy`` node, else the first
+    ``compat`` node, labelled ones first, which SoC files may ship disabled. An
+    unlabelled node comes as ``{path}``."""
+
+    def build() -> str | None:
+        node = _get_edt(board).chosen_node("zephyr,entropy")
+        if node is not None:
+            return _node_ref(node)
+        return _find_node_ref_by_compat(board, compat)
+
+    return _cached_for_board(board, ("rng", compat), build)
+
+
 def get_watchdog_node_label(board: str) -> tuple[str | None, bool]:
     """``(label, already_working)`` for the board's watchdog, read once per board.
 
