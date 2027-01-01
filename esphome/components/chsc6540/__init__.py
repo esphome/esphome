@@ -1,0 +1,3 @@
+CODEOWNERS = ["@hemi426"]
+DEPENDENCIES = ["i2c"]
+DOMAIN = "chsc6540"
