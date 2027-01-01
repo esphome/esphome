@@ -38,6 +38,12 @@ enum class SessionState : uint8_t {
   SESSION_STATE_ACTIVE,
 };
 
+enum class HostKeyType : uint8_t {
+  HOST_KEY_TYPE_ED25519,
+  HOST_KEY_TYPE_ECDSA_NISTP384,
+  HOST_KEY_TYPE_ECDSA_NISTP521,
+};
+
 /// An SSH server that bridges each session to a UART, with public key authentication only.
 ///
 /// All of a session's SSH work, including its key exchanges, runs in its own task; the main loop only moves bytes
@@ -57,6 +63,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
     this->authorized_keys_ = keys;
     this->authorized_keys_len_ = len;
   }
+  void set_host_key_type(HostKeyType type) { this->host_key_type_ = type; }
   void set_host_key_hash(uint32_t hash) { this->host_key_hash_ = hash; }
 
   void setup() override;
@@ -70,7 +77,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
 
   /// Frees what setup() took and marks the component failed.
   void fail_setup_();
-  /// Loads the P-384 host key, or makes and stores one on first boot, and publishes its public key.
+  /// Loads the host key, or makes and stores one on first boot, and publishes its public key.
   bool init_host_key_();
   void accept_();
   void start_session_(std::unique_ptr<socket::Socket> client);
@@ -126,6 +133,7 @@ class UartSsh final : public Component, public uart::UARTDevice {
   size_t authorized_keys_len_{0};
   uint32_t host_key_hash_{0};
   uint32_t last_write_ms_{0};
+  HostKeyType host_key_type_{HostKeyType::HOST_KEY_TYPE_ECDSA_NISTP384};
   SessionState state_{SessionState::SESSION_STATE_IDLE};
   bool opened_{false};  // Main loop: the open session was reported.
 

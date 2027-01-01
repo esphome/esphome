@@ -139,6 +139,11 @@ def request_ota_state_listeners() -> None:
     request_ota_global_state_listener()
 
 
+def request_image_check_without_md5() -> None:
+    """For an OTA platform whose uploads carry no MD5: the ESP8266 backend checks the image by its structure."""
+    cg.add_define("USE_OTA_WITHOUT_MD5")
+
+
 def request_partition_table_callback() -> None:
     """Reserve one slot for ota::add_partition_table_callback().
 
@@ -186,12 +191,13 @@ _filter_backend_source_files = filter_source_files_from_platform(
 
 # USE_OTA_SIGNED_VERIFICATION_MULTI_KEY is set only on ESP32/IDF;
 # USE_OTA_PARTITIONS is set by the esphome OTA platform when
-# allow_partition_access is enabled.
+# allow_partition_access is enabled; USE_OTA_DELTA by its allow_delta.
 _filter_define_source_files = filter_source_files_from_defines(
     {
         "ota_signature_esp_idf.cpp": "USE_OTA_SIGNED_VERIFICATION_MULTI_KEY",
         "ota_bootloader_esp_idf.cpp": "USE_OTA_PARTITIONS",
         "ota_partitions_esp_idf.cpp": "USE_OTA_PARTITIONS",
+        "ota_delta_esp_idf.cpp": "USE_OTA_DELTA",
     }
 )
 

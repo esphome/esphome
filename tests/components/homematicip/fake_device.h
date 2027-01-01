@@ -13,6 +13,7 @@
 #include <random>
 #include <string>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "esphome/components/homematicip/homematicip.h"
@@ -40,6 +41,11 @@ struct AcknowledgingFrame : public Frame {
   explicit AcknowledgingFrame(const Frame &frame) : Frame(frame) { this->data_[1] |= FLAG_ACKNOWLEDGES; }
 };
 
+/// As a device sends it again.
+struct RepeatedFrame : public Frame {
+  explicit RepeatedFrame(const Frame &frame) : Frame(frame) { this->data_[1] &= ~FLAG_ACKNOWLEDGES; }
+};
+
 struct Radio;
 
 /// Behaves like the devices whose radio traffic was recorded, with their reply times. The first byte of a message is
@@ -48,17 +54,35 @@ struct Radio;
 struct FakeDevice {
   FakeDevice(Radio &radio, uint32_t type) : radio(radio), type(type) {}
   virtual ~FakeDevice() = default;
-  /// The flags and values of a status, without its number.
+  /// The flags and values of a status, without its number. If empty, the device only confirms the request.
   virtual Bytes status() = 0;
+  /// The one that it sends when this channel is asked for.
+  virtual Bytes channel_status(uint8_t channel) {
+    EXPECT_EQ(channel, this->state_channel);
+    return this->status();
+  }
   /// Carries out a command. Returns the flags and values of the answer.
   virtual Bytes command(const Bytes &command) = 0;
   /// What it does by itself as time goes by.
   virtual void act(uint32_t now) {}
-  void report(Bytes status) {
-    status.insert(status.begin(), {0x05, this->sequence++});
-    this->send(Content::CONTENT_APPLICATION, status, 0);
+  /// Sends a status by itself, of type 0x85 if it wants an answer.
+  void report(Bytes status, uint8_t type = 0x05, uint32_t at = 0) {
+    status.insert(status.begin(), {type, this->sequence++});
+    this->send(Content::CONTENT_APPLICATION, status, at);
   }
-  void receive(const Bytes &packet, uint32_t now);
+  /// Changes its memory, or reads it. The values count only after the last step.
+  void configure(const Bytes &message, uint32_t now);
+  /// Looks for routers, as some devices do every 10 minutes.
+  void look_for_routers(const Key &key);
+  /// A two-byte value in its memory, high byte first.
+  uint16_t stored_value(uint8_t channel, uint8_t list, uint8_t index) {
+    return this->memory[{channel, list, index}] << 8 | this->memory[{channel, list, uint8_t(index + 1)}];
+  }
+  /// The channel of the button, plus 0x40 for a long press.
+  void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
+  virtual void receive(const Bytes &packet, uint32_t now);
+  /// Answers a command or a status request.
+  void carry_out(const Bytes &payload, uint32_t now);
   void loop(uint32_t now);
   void request_pairing();
   /// Asks for the counter of the access point.
@@ -67,6 +91,8 @@ struct FakeDevice {
   // As after a reset by hand
   void forget() {
     this->paired = this->knows_counter = false;
+    this->unanswered.clear();
+    this->held_back.clear();
     this->address = UNPAIRED_ADDRESS;
     this->send_again = 0;
   }
@@ -84,6 +110,9 @@ struct FakeDevice {
   uint32_t next_request{0};
   uint32_t send_again{0};
   uint32_t type;
+  uint8_t version{1};  // The first number, plus 0x80 for a test version
+  uint8_t mode{0};     // How it can be reached. 4 if it only listens after its own messages.
+  uint8_t state_channel{3};
   uint8_t sequence{1};
   bool paired{false};
   bool knows_counter{false};
@@ -98,6 +127,24 @@ struct FakeDevice {
   int repeated{0};
   Bytes counter_reply;
   std::vector<uint8_t> answers;
+  /// As recorded: only acknowledges commands while its last message that needs an answer has none. After 13.2 s, it
+  /// sends this message once more and then goes on without an answer. The next message makes it carry them out.
+  bool holds_back{false};
+  Bytes unanswered;
+  uint32_t unanswered_at{0};
+  std::vector<Bytes> held_back;
+  std::vector<Bytes> time_replies;
+  /// By channel, list and index
+  std::map<std::array<uint8_t, 3>, uint8_t> memory;
+  std::map<std::array<uint8_t, 3>, uint8_t> not_stored;
+  uint8_t list{0};
+  bool is_configured{false};
+  int stored{0};
+  int reads{0};
+  uint8_t read_answer{0x0B};  // Its kind
+  /// Does not answer this step
+  uint8_t deaf_to{0};
+  std::vector<uint8_t> links;
   Frame last;
 };
 
@@ -134,8 +181,17 @@ struct Radio : public packet_interface::PacketInterface {
     this->on_air.push_back({end, packet, from_access_point, lost});
   }
   void step() {
+    // A device cannot send two frames at once, so its next one waits
+    const auto source = [](const Bytes &packet) {
+      Frame frame;
+      return frame.decode(packet) ? frame.source() : 0;
+    };
+    const auto is_sending = [&](uint32_t from) {
+      return std::ranges::any_of(
+          this->on_air, [&](const OnAir &frame) { return !this->is_over(frame.end) && source(frame.packet) == from; });
+    };
     for (size_t i = 0; i < this->waiting.size();) {
-      if (this->waiting[i].first <= this->now) {
+      if (this->waiting[i].first <= this->now && !is_sending(source(this->waiting[i].second))) {
         this->transmit(false, this->waiting[i].second);
         this->waiting.erase(this->waiting.begin() + i);
       } else {
@@ -151,7 +207,7 @@ struct Radio : public packet_interface::PacketInterface {
         for (FakeDevice *device : this->devices)
           device->receive(frame.packet, this->now);
       } else {
-        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {});
+        this->on_receive_from_interface_(packet_interface::PacketBuffer(frame.packet), {.rssi = this->rssi});
       }
     }
   }
@@ -178,6 +234,7 @@ struct Radio : public packet_interface::PacketInterface {
   int lose_from_device{0};
   std::mt19937 random{1};  // NOLINT(cert-msc32-c,cert-msc51-cpp,bugprone-random-generator-seed) reproducible
   double loss{0};
+  float rssi{-60};
   uint32_t now{0};
 };
 
@@ -185,7 +242,17 @@ inline void FakeDevice::send(Content content, const Bytes &payload, uint32_t at)
   this->last =
       Frame::encrypted(this->address, this->access_point, content, payload, this->counter++, this->network_key);
   this->send_again = std::max(at, this->radio.now) + 150;
+  if (this->holds_back && content == Content::CONTENT_APPLICATION && (payload[0] & 0x80) != 0) {
+    this->unanswered = payload;
+    this->unanswered_at = this->radio.now;
+  }
   this->radio.waiting.emplace_back(at, to_packet(this->last));
+}
+
+inline void FakeDevice::look_for_routers(const Key &key) {
+  const Bytes payload{0x88, 0};
+  this->radio.waiting.emplace_back(
+      0, to_packet(Frame::encrypted(this->address, 0xF00001, static_cast<Content>(2), payload, this->counter++, key)));
 }
 
 inline void FakeDevice::answer(const Bytes &message, uint32_t now) {
@@ -194,11 +261,49 @@ inline void FakeDevice::answer(const Bytes &message, uint32_t now) {
   this->radio.waiting.back().second = to_packet(this->last);
 }
 
+inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
+  const uint8_t channel = message[2], kind = message[3];
+  if (kind == this->deaf_to)
+    return;
+  if (kind == 5) {
+    ASSERT_EQ(Bytes(message.begin() + 4, message.begin() + 8), (Bytes{0, 0, 0, 0}));
+    ASSERT_EQ(message.size(), 10u);
+    this->list = message[8];
+    this->not_stored.clear();
+    this->is_configured = true;
+  } else if (kind == 8) {
+    ASSERT_EQ(message.size(), 6u);
+    ASSERT_TRUE(this->is_configured);
+    this->not_stored[{channel, this->list, message[4]}] = message[5];
+  } else if (kind == 4) {
+    if (!this->refuses) {
+      ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 4, 0, 0, 0, 0, message[8], 0}));
+      this->reads++;
+      Bytes reply{0x01, message[1], channel, this->read_answer, 0, 0, 0, 0, message[8], 0xFF};
+      for (const auto &[address, value] : this->memory) {
+        if (address[0] == channel && address[1] == message[8])
+          reply.insert(reply.end(), {address[2], value});
+      }
+      this->send(Content::CONTENT_APPLICATION, reply, now + 60);
+      return;
+    }
+  } else {
+    ASSERT_EQ(message, (Bytes{0xC1, message[1], channel, 6}));
+    ASSERT_TRUE(this->is_configured);
+    this->is_configured = false;
+    this->stored++;
+    for (const auto &[address, value] : this->not_stored)
+      this->memory[address] = value;
+  }
+  this->send(Content::CONTENT_APPLICATION, {0x02, message[1], uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
+}
+
 inline void FakeDevice::request_pairing() {
   Bytes payload{0x10};
   payload.insert(payload.end(), this->sgtin.begin(), this->sgtin.end());
   payload.insert(payload.end(), {0, 1, 0, 0, uint8_t(this->type >> 8), uint8_t(this->type)});
-  payload.insert(payload.end(), {1, 22, 8, 0, 3, 0xEA, 2, 23, 0, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8});
+  payload.insert(payload.end(),
+                 {this->version, 22, 8, this->mode, 3, 0xEA, 2, 23, 0, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8});
   this->radio.waiting.emplace_back(
       0, to_packet(Frame::plain(this->address, 0xF00003, Content::CONTENT_NETWORK_MANAGEMENT, payload)));
 }
@@ -212,7 +317,12 @@ inline void FakeDevice::loop(uint32_t now) {
     return;
   }
   this->act(now);
+  if (!this->unanswered.empty() && now - this->unanswered_at >= 13200) {
+    this->send(Content::CONTENT_APPLICATION, Bytes(this->unanswered), 0);
+    this->unanswered.clear();
+  }
   if (this->send_again != 0 && now >= this->send_again) {
+    this->last = RepeatedFrame(this->last);
     this->radio.waiting.emplace_back(now, to_packet(this->last));
     this->send_again = now + 150 + this->radio.random() % 100;
   }
@@ -288,23 +398,49 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
   const uint8_t number = this->last_number = payload[1];
   const bool is_command = payload[0] == 0x86, is_status_request = payload[0] == 0xA1;
   this->commands += is_command && !is_repeated;
-  if (is_repeated || this->only_acknowledges || this->refuses || !(is_command || is_status_request)) {
+  if (!is_repeated && !this->unanswered.empty() && payload[0] == 0x02 && number == this->unanswered[1])
+    this->unanswered.clear();
+  const bool is_held_back = !this->unanswered.empty() && (is_command || is_status_request);
+  if (!is_repeated && this->unanswered.empty()) {
+    for (const Bytes &message : std::exchange(this->held_back, {}))
+      this->carry_out(message, now);
+  }
+  if (is_repeated || is_held_back || this->only_acknowledges || this->refuses || !(is_command || is_status_request)) {
     this->radio.waiting.emplace_back(now + 10, to_packet(Frame::acknowledgement(frame)));
     if (is_repeated || this->only_acknowledges)
       return;
+    if (is_held_back) {
+      this->held_back.push_back(payload);
+      return;
+    }
     if (is_command || is_status_request) {
       this->send(Content::CONTENT_APPLICATION, {0x02, number, 0x81}, now + 60);
+    } else if (payload[0] == 0xC1) {
+      this->configure(payload, now);
+    } else if (payload[0] == 0x23 || payload[0] == 0x63) {
+      this->time_replies.push_back(payload);
+    } else if (payload[0] == 0x81) {
+      ASSERT_EQ(Bytes(payload.begin() + 3, payload.end()), (Bytes{1, 0x12, 0x34, 0x56, 0, 0, 0x80}));
+      this->links.push_back(payload[2]);
+      this->send(Content::CONTENT_APPLICATION, {0x02, number, uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
     } else {
       ASSERT_EQ(payload, (Bytes{0x02, number, 0}));
       this->answers.push_back(number);
     }
     return;
   }
-  if (is_status_request) {
-    ASSERT_EQ(payload, (Bytes{0xA1, number, 3}));
+  this->carry_out(payload, now);
+}
+
+inline void FakeDevice::carry_out(const Bytes &payload, uint32_t now) {
+  const bool is_command = payload[0] == 0x86;
+  const uint8_t number = payload[1];
+  if (!is_command) {
+    ASSERT_EQ(payload.size(), 3u);
   }
-  Bytes status = is_command ? this->command(Bytes(payload.begin() + 2, payload.end())) : this->status();
-  if (is_command && this->only_confirms) {
+  Bytes status =
+      is_command ? this->command(Bytes(payload.begin() + 2, payload.end())) : this->channel_status(payload[2]);
+  if (status.empty() || (is_command && this->only_confirms)) {
     this->answer({0x02, number, 0}, now);
     return;
   }
@@ -359,13 +495,73 @@ template<size_t N> bool publish(const Status &status) {
   return is_ignored;
 }
 
+static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
+static constexpr uint16_t BOSCH_SMART_PLUG = 273;
+
+constexpr uint32_t decode_duration(uint16_t value) { return (value >> 5) * 100 << (value & 0x1F); }
+
+/// A device with a relay and a button.
+struct FakeSwitch : public FakeDevice {
+  explicit FakeSwitch(Radio &radio) : FakeDevice(radio, BOSCH_LIGHT_CONTROL) {}
+  uint8_t state() const { return !this->relay ? 0 : this->off_at != 0 ? 0xC2 : 0x42; }
+  uint8_t command_channel() const { return this->state_channel + 1; }
+  Bytes status() override {
+    const uint8_t first = this->state_channel;
+    const uint8_t state = this->state();
+    return {0x02, 0x80, 8, first, state, uint8_t(first + 1), state, uint8_t(first + 2), 0, uint8_t(first + 3), 0};
+  }
+  Bytes command(const Bytes &command) override {
+    const uint8_t channel = this->command_channel();
+    EXPECT_TRUE(command == (Bytes{2, channel, 0}) || command == (Bytes{2, channel, 200}) || command.size() == 7);
+    this->last_command = command;
+    if (this->ignored > 0) {
+      this->ignored--;
+    } else {
+      this->relay = command[2] != 0;
+      this->off_at = command.size() == 7 ? this->radio.now + decode_duration(command[5] << 8 | command[6]) : 0;
+      this->report_at = 0;
+    }
+    if (this->hidden > 0) {
+      this->hidden--;
+      return {0x01, 0x80, 5, 8, 0};
+    }
+    return {0x01, 0x80, this->command_channel(), 8, this->state()};
+  }
+  void act(uint32_t now) override {
+    if (this->off_at != 0 && now >= this->off_at) {
+      this->off_at = 0;
+      this->relay = false;
+      this->report_at = now + 3500;  // As recorded, it reports this 3 to 4 seconds later
+    }
+    if (this->report_at != 0 && now >= this->report_at) {
+      this->report_at = 0;
+      this->report(this->status());
+    }
+  }
+  // Someone presses a button on the device, which it reports
+  Bytes switch_by_hand(bool on) {
+    this->relay = on;
+    this->report(this->status());
+    return to_packet(this->last);
+  }
+
+  Bytes last_command;
+  uint32_t off_at{0};
+  uint32_t report_at{0};
+  bool relay{false};
+  int ignored{0};
+  int hidden{0};  // Answers that do not include the relay
+};
+
 /// An access point with devices around it.
 class AccessPointTest : public ::testing::Test {
  protected:
   /// Creates the devices and entities, also after a restart.
   virtual void create() = 0;
+  virtual void loop_entities() {}
   void SetUp() override { this->create_(); }
   void create_() {
+    this->forget_timers_();
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
     for (auto &of_device : entities)
       of_device.clear();
@@ -386,6 +582,14 @@ class AccessPointTest : public ::testing::Test {
     this->radio_.loss = 0;
     this->radio_.jammed = false;
     this->run_(30000);  // Until nothing is left to send
+    this->forget_timers_();
+  }
+  // Those of a device that sleeps, as they would call a hub that is gone
+  void forget_timers_() {
+    if (this->hub_ != nullptr) {
+      for (const uint32_t number : {DEVICE - ACCESS_POINT, DEVICE_2 - ACCESS_POINT})
+        App.scheduler.cancel_timeout(this->hub_.get(), number);
+    }
   }
   void start_() { this->hub_->call(); }
   void run_(uint32_t ms, bool with_main_loop = true) {
@@ -396,8 +600,11 @@ class AccessPointTest : public ::testing::Test {
       for (FakeDevice *device : this->radio_.devices)
         device->loop(this->radio_.now);
       const LoopBlockingGuard guard{nullptr, nullptr, millis()};  // As in the main loop, after the radio's one
-      if (with_main_loop)
+      if (with_main_loop) {
+        App.scheduler.call(millis());
         this->hub_->loop();
+        this->loop_entities();
+      }
     }
   }
   // Fails instead of waiting forever

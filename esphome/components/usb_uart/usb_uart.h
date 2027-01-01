@@ -241,10 +241,13 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   StringRef debug_prefix_{};
   // 4-byte fields
   uint32_t flush_timeout_ms_{100};
-  // 1-byte fields (no padding between groups)
-  std::atomic<bool> input_started_{true};
-  std::atomic<bool> output_started_{true};
-  std::atomic<bool> initialised_{false};
+  // millis() at which loop() restarts the input after a failed submit or chunk allocation, 0 when none
+  std::atomic<uint32_t> input_retry_at_{0};
+  // 1-byte fields (no padding between groups). Flags are bytes: atomic<bool> does not inline on Xtensa
+  std::atomic<uint8_t> input_started_{1};
+  std::atomic<uint8_t> input_paused_{0};  // stopped because the queue was full, loop() restarts it
+  std::atomic<uint8_t> output_started_{1};
+  std::atomic<uint8_t> initialised_{0};
   const uint8_t index_;
   bool debug_{};
   bool dummy_receiver_{};
@@ -297,6 +300,15 @@ class USBUartComponent : public usb_host::USBClient {
   EventPool<UsbDataChunk, USB_DATA_QUEUE_SIZE - 1> chunk_pool_;
 
  protected:
+  // True when the data of one more IN transfer is sure to get a chunk. Otherwise marks the channel
+  // as paused, for loop() to restart. Safe from any thread.
+  bool has_input_room_(USBUartChannelBase *channel);
+  // Marks the channel's input as started when it may submit an IN transfer now: initialised, no
+  // transfer or retry pending, and room for the data. Safe from any thread.
+  bool claim_input_(USBUartChannelBase *channel);
+  // Have loop() restart the input after a delay, when its transfer could not be submitted or its data
+  // got no chunk. Allocates nothing, since it runs when memory may be exhausted. Safe from any thread.
+  void retry_input_later_(USBUartChannelBase *channel);
   // Issue one control transfer as part of the setup state machine. The completion
   // callback (USB-task context) records the result/IN data, marks the step done and
   // wakes the loop so run_config_machine_() advances on the loop thread. Call exactly

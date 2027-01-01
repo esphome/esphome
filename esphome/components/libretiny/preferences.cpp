@@ -164,6 +164,12 @@ bool LibreTinyPreferences::load_from_key(uint32_t type, uint8_t *data, size_t le
 bool LibreTinyPreferences::sync() {
   if (s_pending_save.empty())
     return true;
+  // No database after reset() or a failed open, both already logged. FlashDB sets init_ok only when the open
+  // succeeds and clears it in fdb_kvdb_deinit().
+  if (!this->db.parent.init_ok) {
+    s_pending_save.clear();
+    return false;
+  }
 
   ESP_LOGV(TAG, "Saving %zu items...", s_pending_save.size());
   int cached = 0, written = 0, failed = 0;

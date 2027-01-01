@@ -501,7 +501,8 @@ void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
 
 void APIConnection::on_disconnect_response() {
   // Don't close socket here, let APIServer::loop() do it
-  // so getpeername() still works for the disconnect trigger
+  // so getpeername() still works for the disconnect trigger. next_close marks the close graceful
+  this->flags_.next_close = true;
   this->flags_.remove = true;
 }
 
@@ -690,10 +691,12 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
   ENTITY_COMMAND_MAKE_CALL(light::LightState, light, light)
   if (msg.has_state)
     call.set_state(msg.state);
+  // On/off lights need these two too: zero brightness turns them off, and a color mode keeps an effect from resuming
   if (msg.has_brightness)
     call.set_brightness(msg.brightness);
   if (msg.has_color_mode)
     call.set_color_mode(static_cast<light::ColorMode>(msg.color_mode));
+#ifdef USE_LIGHT_BRIGHTNESS
   if (msg.has_color_brightness)
     call.set_color_brightness(msg.color_brightness);
   if (msg.has_rgb) {
@@ -711,6 +714,7 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
     call.set_warm_white(msg.warm_white);
   if (msg.has_transition_length)
     call.set_transition_length(msg.transition_length);
+#endif
   if (msg.has_flash_length)
     call.set_flash_length(msg.flash_length);
   if (msg.has_effect)
@@ -1138,9 +1142,10 @@ uint16_t APIConnection::try_send_media_player_info(EntityBase *entity, APIConnec
   ListEntitiesMediaPlayerResponse msg;
   auto traits = media_player->get_traits();
   msg.feature_flags = traits.get_feature_flags();
-  for (auto &supported_format : traits.get_supported_formats()) {
-    msg.supported_formats.emplace_back();
-    auto &media_format = msg.supported_formats.back();
+  auto &supported_formats = traits.get_supported_formats();
+  msg.supported_formats.init(supported_formats.size());
+  for (auto &supported_format : supported_formats) {
+    auto &media_format = msg.supported_formats.emplace_back();
     media_format.format = StringRef(supported_format.format);
     media_format.sample_rate = supported_format.sample_rate;
     media_format.num_channels = supported_format.num_channels;
@@ -1381,14 +1386,12 @@ void APIConnection::on_voice_assistant_configuration_request(const VoiceAssistan
   }
 
   auto &config = voice_assistant::global_voice_assistant->get_configuration();
+  resp.available_wake_words.init(config.available_wake_words.size());
   for (auto &wake_word : config.available_wake_words) {
-    resp.available_wake_words.emplace_back();
-    auto &resp_wake_word = resp.available_wake_words.back();
+    auto &resp_wake_word = resp.available_wake_words.emplace_back();
     resp_wake_word.id = StringRef(wake_word.id);
     resp_wake_word.wake_word = StringRef(wake_word.wake_word);
-    for (const auto &lang : wake_word.trained_languages) {
-      resp_wake_word.trained_languages.push_back(lang);
-    }
+    resp_wake_word.trained_languages = &wake_word.trained_languages;
   }
 
   resp.active_wake_words = &config.active_wake_words;
@@ -2417,6 +2420,8 @@ void APIConnection::on_no_setup_connection() {
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("no connection setup"));
 }
 void APIConnection::fatal_out_of_memory_() {
+  if (this->flags_.remove)
+    return;  // already being dropped, and logged
   this->fatal_error_with_log_(LOG_STR("Out of memory"), APIError::OUT_OF_MEMORY);
 }
 void APIConnection::on_fatal_error() {
@@ -2428,9 +2433,18 @@ void APIConnection::on_fatal_error() {
 #endif
 }
 
+bool APIConnection::schedule_grow_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+                                   uint8_t aux_data_index) {
+  if (this->deferred_batch_.grow_and_append(entity, message_type, estimated_size, aux_data_index))
+    return true;
+  this->fatal_out_of_memory_();
+  return false;
+}
+
 void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
   this->start_batch_timer_if_empty_();
-  this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
+  if (!this->deferred_batch_.add_item_front(entity, message_type, estimated_size)) [[unlikely]]
+    this->fatal_out_of_memory_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
@@ -2452,12 +2466,11 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
       return true;
     }
     // An OOM during the immediate attempt marks the connection for removal;
-    // don't queue more work (schedule_message_'s push_back may allocate again)
+    // don't queue more work (schedule_message_ may allocate again)
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-  return true;
+  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
 }
 
 void APIConnection::process_batch_() {

@@ -1,4 +1,4 @@
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, field
 from enum import Enum
 import itertools
@@ -538,8 +538,7 @@ def _libretiny_hardware_uart(config: ConfigType) -> "HardwareUart | None":
         for flag in (CONF_OPEN_DRAIN, CONF_PULLUP, CONF_PULLDOWN)
     ):
         return None
-    tx = config[CONF_TX_PIN][CONF_NUMBER] if CONF_TX_PIN in config else None
-    rx = config[CONF_RX_PIN][CONF_NUMBER] if CONF_RX_PIN in config else None
+    tx, rx = _pin_numbers(config)
     return next(
         (
             uart
@@ -561,6 +560,41 @@ def libretiny_uses_software_serial(config: ConfigType) -> bool:
     )
 
 
+def _pin_numbers(config: ConfigType) -> tuple[int | None, ...]:
+    """The tx and rx pin numbers of this bus, None for one it does not have."""
+    return tuple(
+        config[pin][CONF_NUMBER] if pin in config else None
+        for pin in (CONF_TX_PIN, CONF_RX_PIN)
+    )
+
+
+# The pins of the hardware UART that a logger with this hardware_uart writes to
+_ESP8266_LOGGER_PINS = {
+    "UART0": ESP8266_SERIAL_PINS[:1],
+    "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
+    "UART1": ESP8266_SERIAL1_PINS,
+}
+
+
+def esp8266_uses_software_serial(config: ConfigType) -> bool:
+    """True when the pins, or the port of the logger, make setup() open this bus with SoftwareSerial.
+
+    For final validation. A second bus on UART0 pins falls back to it at boot too; this returns False for that bus.
+    """
+    from esphome.components.logger import serial_hardware_uart
+
+    # A logger on UART0 keeps it to its own pin pair
+    selection = serial_hardware_uart()
+    uart0 = (
+        _ESP8266_LOGGER_PINS[selection]
+        if selection in ("UART0", "UART0_SWAP")
+        else ESP8266_SERIAL_PINS
+    )
+    return not esp8266_hardware_uart_pins(
+        *_pin_numbers(config), uart0 + ESP8266_SERIAL1_PINS
+    )
+
+
 def _libretiny_logger_port(selection: str) -> int | None:
     """Hardware UART a logger with this hardware_uart writes to; None when the board data does not tell."""
     from esphome.components.libretiny import get_default_uart_port, get_hardware_uarts
@@ -578,17 +612,10 @@ def esp8266_logger_shares_port(config: ConfigType) -> bool:
 
     if (selection := serial_hardware_uart()) is None:
         return False
-    tx_num, rx_num = (
-        config[pin][CONF_NUMBER] if pin in config else None
-        for pin in (CONF_TX_PIN, CONF_RX_PIN)
-    )
     # setup() skips the UART0 pins that the logger does not use, so only the logger's own pins share
-    pairs = {
-        "UART0": ESP8266_SERIAL_PINS[:1],
-        "UART0_SWAP": ESP8266_SERIAL_PINS[1:],
-        "UART1": ESP8266_SERIAL1_PINS,
-    }.get(selection, ())
-    return esp8266_hardware_uart_pins(tx_num, rx_num, pairs)
+    return esp8266_hardware_uart_pins(
+        *_pin_numbers(config), _ESP8266_LOGGER_PINS.get(selection, ())
+    )
 
 
 def libretiny_logger_shares_port(config: ConfigType) -> bool | None:
@@ -883,6 +910,8 @@ class UARTData:
     settings_sources: list[tuple[ID, ID]] = field(default_factory=list)
     # UARTs whose received bytes do not keep the timing of a serial line.
     unclocked: list[ID] = field(default_factory=list)
+    # Unclocked UARTs that still send their bytes on a serial line at their baud rate, e.g. a USB serial adapter.
+    serial_adapters: list[ID] = field(default_factory=list)
     # UARTs that serve several clients at once, e.g. a tcp_uart server with max_connections above 1.
     multi_client: list[ID] = field(default_factory=list)
     # UARTs that inherit settings but send each reply to the client that asked, e.g. a protocol gateway.
@@ -909,14 +938,19 @@ def inherit_settings(
         data.reply_routers.append(uart_id)
 
 
+def _settings_chain(uart_id: ID) -> Iterator[ID]:
+    """Yield uart_id, then each UART it inherits settings from in turn."""
+    sources = {str(uart): source for uart, source in _get_data().settings_sources}
+    yield uart_id
+    # pop() ends the walk on a loop.
+    while (uart_id := sources.pop(str(uart_id), None)) is not None:
+        yield uart_id
+
+
 def _settings_source(uart_id: ID) -> ID | None:
     """Return the UART whose settings uart_id runs with, following every hop, or None."""
-    sources = {str(uart): source for uart, source in _get_data().settings_sources}
-    found = None
-    # pop() ends the walk on a loop.
-    while (source := sources.pop(str(uart_id), None)) is not None:
-        found = uart_id = source
-    return found
+    chain = list(_settings_chain(uart_id))
+    return chain[-1] if len(chain) > 1 else None
 
 
 def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
@@ -935,6 +969,24 @@ def apply_inherited_settings(var: cg.MockObj, uart_id: ID) -> None:
     cg.add(var.set_parity(source[CONF_PARITY]))
 
 
+def wire_time_ms(uart_id: ID, byte_count: int) -> float | None:
+    """Time byte_count bytes take on the line of uart_id, or of the UART it inherits settings from.
+
+    None for a UART without a baud rate. For to_code, where CORE.config holds every UART.
+    """
+    source_id = _settings_source(uart_id) or uart_id
+    config = CORE.config.get_config_for_path(
+        CORE.config.get_path_for_id(source_id)[:-1]
+    )
+    if not (baud_rate := config.get(CONF_BAUD_RATE)):
+        return None
+    # Start bit, data bits, parity bit and stop bits
+    bits = 1 + config.get(CONF_DATA_BITS, 8) + float(config.get(CONF_STOP_BITS, 1))
+    if config.get(CONF_PARITY, "NONE") != "NONE":
+        bits += 1
+    return byte_count * bits * 1000 / baud_rate
+
+
 def mark_unclocked(uart_id: ID) -> ID:
     """Record that the bytes of uart_id do not arrive with the timing of a serial line, e.g. over TCP or USB.
 
@@ -945,10 +997,31 @@ def mark_unclocked(uart_id: ID) -> ID:
     return uart_id
 
 
+def _is_listed(uart_id: ID, uarts: list[ID]) -> bool:
+    # By name: a generated id is named only after the schemas ran.
+    return any(str(uart) == str(uart_id) for uart in uarts)
+
+
 def is_unclocked(uart_id: ID) -> bool:
     """Return True if uart_id was passed to mark_unclocked()."""
-    # By name: a generated id is named only after the schemas ran.
-    return any(str(uart) == str(uart_id) for uart in _get_data().unclocked)
+    return _is_listed(uart_id, _get_data().unclocked)
+
+
+def mark_serial_adapter(uart_id: ID) -> ID:
+    """Like mark_unclocked(), for an adapter that still sends the bytes on a serial line at its baud rate (USB serial)."""
+    _get_data().serial_adapters.append(uart_id)
+    return mark_unclocked(uart_id)
+
+
+def line_time_ms(uart_id: ID, byte_count: int) -> float | None:
+    """wire_time_ms() for a UART whose bytes cross a serial line; None for an unclocked one without a line (TCP, BLE, virtual).
+
+    A UART that is not marked itself is judged by the nearest marked UART it inherits settings from.
+    """
+    marked = next((hop for hop in _settings_chain(uart_id) if is_unclocked(hop)), None)
+    if marked is not None and not _is_listed(marked, _get_data().serial_adapters):
+        return None
+    return wire_time_ms(uart_id, byte_count)
 
 
 def mark_multi_client(uart_id: ID) -> None:
@@ -977,14 +1050,12 @@ def is_multi_client(uart_id: ID) -> bool:
     data = _get_data()
     marked = {str(uart) for uart in data.multi_client}
     routers = {str(uart) for uart in data.reply_routers}
-    sources = {str(uart): source for uart, source in data.settings_sources}
-    name = str(uart_id)
-    # pop() ends the walk on a loop.
-    while name not in marked:
-        if name in routers or (source := sources.pop(name, None)) is None:
+    for hop in _settings_chain(uart_id):
+        if str(hop) in marked:
+            return True
+        if str(hop) in routers:
             return False
-        name = str(source)
-    return True
+    return False
 
 
 @dataclass(frozen=True)

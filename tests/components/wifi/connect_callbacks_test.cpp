@@ -15,6 +15,10 @@ int ap_starts_fired = 0;    // NOLINT(cppcoreguidelines-avoid-non-const-global-v
 int ap_stops_fired = 0;     // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void on_connect() { connects_fired++; }
+void on_connect_disable() {
+  connects_fired++;
+  global_wifi_component->disable();
+}
 void on_disconnect() { disconnects_fired++; }
 void on_ap_start() { ap_starts_fired++; }
 void on_ap_stop() { ap_stops_fired++; }
@@ -88,6 +92,33 @@ TEST_P(WiFiConnectCallbacksTest, DisconnectFiresOnceWhileDisconnected) {
 
   EXPECT_EQ(disconnects_fired, this->expected_(1));
   EXPECT_EQ(connects_fired, this->expected_(1));
+}
+
+TEST_P(WiFiConnectCallbacksTest, DisableEndsTheConnectionAtOnce) {
+  this->connect_();
+
+  // The driver has not reported the disconnect yet, as right after wifi.configure's disable()
+  this->wifi_.disable();
+  EXPECT_FALSE(this->wifi_.is_connected());
+
+  this->loop_();
+  EXPECT_EQ(disconnects_fired, this->expected_(1));
+}
+
+TEST_P(WiFiConnectCallbacksTest, DisableInOnConnectStillFiresOnDisconnect) {
+  this->wifi_.set_on_connect(on_connect_disable);
+  this->wifi_.set_on_disconnect(on_disconnect);
+  this->wifi_.add_sta(make_ap("home"));
+  host_hooks.scan_results = {make_result("home", BSSID_A)};
+  this->wifi_.start_scanning();
+  this->wifi_.check_scanning_finished(millis());
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+
+  this->loop_();
+
+  EXPECT_FALSE(this->wifi_.is_connected());
+  EXPECT_EQ(connects_fired, 1);
+  EXPECT_EQ(disconnects_fired, 1);
 }
 
 TEST_P(WiFiConnectCallbacksTest, NothingFiresWithoutAConnection) {

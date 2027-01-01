@@ -708,7 +708,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
 
   struct scan_config config{};
   memset(&config, 0, sizeof(config));
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
   config.channel = 0;
   config.show_hidden = 1;
@@ -735,6 +735,7 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     ESP_LOGV(TAG, "wifi_station_scan failed");
     return false;
   }
+  this->scan_driver_filtered_ = config.ssid != nullptr;
 
   return ret;
 }
@@ -754,6 +755,14 @@ bool WiFiComponent::wifi_disconnect_() {
 }
 void WiFiComponent::s_wifi_scan_done_callback(void *arg, STATUS status) {
   global_wifi_component->wifi_scan_done_callback_(arg, status);
+}
+
+// A 32 character SSID fills bss_info::ssid and has no terminator there
+static StringRef copy_ssid(const bss_info &bss, std::span<char, SSID_BUFFER_SIZE> buffer) {
+  const size_t len = std::min<size_t>(bss.ssid_len, sizeof(bss.ssid));
+  memcpy(buffer.data(), bss.ssid, len);
+  buffer[len] = '\0';
+  return {buffer.data(), len};
 }
 
 void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
@@ -776,10 +785,11 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
   // First pass: count matching networks (linked list is non-destructive)
   size_t total = 0;
   size_t count = 0;
+  char ssid_buf[SSID_BUFFER_SIZE];
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
     total++;
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
-    if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
+    const StringRef ssid = copy_ssid(*it, ssid_buf);
+    if (needs_full || this->matches_configured_network_(ssid.c_str(), it->bssid)) {
       count++;
     }
   }
@@ -792,13 +802,13 @@ void WiFiComponent::wifi_scan_done_callback_(void *arg, STATUS status) {
 
   // Second pass: store matching networks
   for (bss_info *it = head; it != nullptr; it = STAILQ_NEXT(it, next)) {
-    const char *ssid_cstr = reinterpret_cast<const char *>(it->ssid);
-    if (needs_full || this->matches_configured_network_(ssid_cstr, it->bssid)) {
+    const StringRef ssid = copy_ssid(*it, ssid_buf);
+    if (needs_full || this->matches_configured_network_(ssid.c_str(), it->bssid)) {
       this->scan_result_.emplace_back(
-          bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid_cstr,
-          it->ssid_len, it->channel, it->rssi, it->authmode != AUTH_OPEN, it->is_hidden != 0);
+          bssid_t{it->bssid[0], it->bssid[1], it->bssid[2], it->bssid[3], it->bssid[4], it->bssid[5]}, ssid.c_str(),
+          ssid.size(), it->channel, it->rssi, it->authmode != AUTH_OPEN, it->is_hidden != 0);
     } else {
-      this->log_discarded_scan_result_(ssid_cstr, it->bssid, it->rssi, it->channel);
+      this->log_discarded_scan_result_(ssid.c_str(), it->bssid, it->rssi, it->channel);
     }
   }
   ESP_LOGV(TAG, "Scan complete: %zu found, %zu stored%s", total, this->scan_result_.size(),

@@ -216,14 +216,9 @@ class APIServer final : public Component
     return {this->clients_.data(), this->clients_.data() + this->api_connection_count_};
   }
 #ifdef USE_UPDATE_CLIENT_CHECK
-  /// Whether update checks keep the release notes: false only while every authenticated client checks update
+  /// Whether update checks keep the release notes: false only while the one authenticated client checks update
   /// manifests and neither MQTT nor an automation reads them. Main loop only.
   bool update_summary_needed() const;
-  /// Asks the update checker after the first `asked` ones to check this entity's manifest. Returns how many checkers
-  /// that makes asked, with UPDATE_CHECK_UNSENT set when its send buffer was full, or 0 when none is left.
-  uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked, bool want_summary,
-                               uint32_t request_id);
-  static constexpr uint8_t UPDATE_CHECK_UNSENT = 0x80;
   /// Makes the connection an update checker or not, from its hello
   void set_update_checker(APIConnection *conn, bool checker);
   /// How many update checkers come before this connection

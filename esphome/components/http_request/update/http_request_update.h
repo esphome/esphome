@@ -7,6 +7,9 @@
 #include "esphome/components/http_request/http_request.h"
 #include "esphome/components/http_request/ota/ota_http_request.h"
 #include "esphome/components/update/update_entity.h"
+#ifdef USE_UPDATE_CLIENT_CHECK
+#include "esphome/components/api/update_check_requester.h"
+#endif
 
 #ifdef USE_ESP32
 #include <freertos/FreeRTOS.h>
@@ -26,7 +29,11 @@ struct TaskResult {
   const char *source_url{nullptr};  // the URL this check reads, fixed before it starts
   update::UpdateInfo info;
   const LogString *error_str{nullptr};  // set on failure, nullptr on success
-  bool owns_source_url{false};          // the check holds the buffer until it ends, see begin_check_()
+#ifdef USE_OTA_DELTA
+  std::string delta_url;
+  std::string delta_md5;
+#endif
+  bool owns_source_url{false};  // the check holds the buffer until it ends, see begin_check_()
 #ifndef USE_UPDATE_CLIENT_CHECK
   bool keep_summary{false};  // decided on the main loop by summary_needed()
 #endif
@@ -71,6 +78,9 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   OtaHttpRequestComponent *ota_parent_;
 
   static void update_task(void *params);
+#ifdef USE_OTA_DELTA
+  uint8_t running_sha256_[32];  // Read on the update task at the first delta check
+#endif
 #ifdef USE_ESP32
   TaskResult *task_result_{nullptr};  // set while a check runs on the update task
 #endif
@@ -138,24 +148,21 @@ class HttpRequestUpdate final : public update::UpdateEntity,
   /// Ends the pending check; its timer is left to run out, which then does nothing
   void end_client_check_() {
     this->client_check_ = ClientCheck::CLIENT_CHECK_IDLE;
-    this->client_check_restarted_ = false;
     this->client_check_requested_ = false;
-    this->client_check_retries_ = 0;
+    this->client_requester_.end();
   }
 #endif
 
-  bool source_url_owned_{false};  // source_url_ was copied by a run-time setter; sits in the padding above
+#ifdef USE_OTA_DELTA
+  bool running_sha256_read_{false};  // running_sha256_ holds the hash; set on the update task, so not a bit-field
+#endif
+  bool source_url_owned_ : 1 {false};  // source_url_ was copied by a run-time setter
 #ifdef USE_UPDATE_CLIENT_CHECK
-  // The pending check and how far it got; the flags are meaningful only while it is not idle
+  // The pending check; client_check_requested_ is meaningful only while it is not idle
   ClientCheck client_check_ : 2 {ClientCheck::CLIENT_CHECK_IDLE};
-  uint8_t client_check_asked_ : 5 {0};       // checkers asked, at most MAX_API_CONNECTIONS
-  bool client_check_restarted_ : 1 {false};  // the order of checkers was restarted, which happens once per check
-  uint8_t client_check_retries_ : 5 {0};     // sends retried to a checker whose send buffer was full
-  bool client_check_unsent_ : 1 {false};     // that checker's send buffer was full; it is sent again shortly
   bool client_check_requested_ : 1 {false};  // update.check, which downloads when no checker answers
   bool result_stale_ : 1 {false};            // not a flag of the check: the source URL changed since the last result
-  uint8_t client_check_moved_{0};            // APIServer::update_checkers_moved() when the check asked
-  uint8_t client_check_request_{0};          // request_id of the latest request; an answer to another is ignored
+  api::UpdateCheckRequester client_requester_;
 #endif
   const char *source_url_{nullptr};
 };

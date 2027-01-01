@@ -5,57 +5,8 @@
 
 namespace esphome::homematicip::testing {
 
-static constexpr uint16_t BOSCH_LIGHT_CONTROL = 355;
 static constexpr uint16_t OTHER_TYPE = 288;
 static constexpr uint8_t CHANNEL = 3;
-
-constexpr uint32_t decode_duration(uint16_t value) { return (value >> 5) * 100 << (value & 0x1F); }
-
-struct FakeSwitch : public FakeDevice {
-  explicit FakeSwitch(Radio &radio) : FakeDevice(radio, BOSCH_LIGHT_CONTROL) {}
-  uint8_t state() const { return !this->relay ? 0 : this->off_at != 0 ? 0xC2 : 0x42; }
-  Bytes status() override { return {0x02, 0x80, 8, 3, this->state(), 4, this->state(), 5, 0, 6, 0}; }
-  Bytes command(const Bytes &command) override {
-    EXPECT_TRUE(command == (Bytes{2, 4, 0}) || command == (Bytes{2, 4, 200}) || command.size() == 7);
-    this->last_command = command;
-    if (this->ignored > 0) {
-      this->ignored--;
-    } else {
-      this->relay = command[2] != 0;
-      this->off_at = command.size() == 7 ? this->radio.now + decode_duration(command[5] << 8 | command[6]) : 0;
-      this->report_at = 0;
-    }
-    if (this->hidden > 0) {
-      this->hidden--;
-      return {0x01, 0x80, 5, 8, 0};
-    }
-    return {0x01, 0x80, 4, 8, this->state()};
-  }
-  void act(uint32_t now) override {
-    if (this->off_at != 0 && now >= this->off_at) {
-      this->off_at = 0;
-      this->relay = false;
-      this->report_at = now + 3500;  // As recorded, it reports this 3 to 4 seconds later
-    }
-    if (this->report_at != 0 && now >= this->report_at) {
-      this->report_at = 0;
-      this->report(this->status());
-    }
-  }
-  // Someone presses a button on the device, which it reports
-  Bytes switch_by_hand(bool on) {
-    this->relay = on;
-    this->report(this->status());
-    return to_packet(this->last);
-  }
-
-  Bytes last_command;
-  uint32_t off_at{0};
-  uint32_t report_at{0};
-  bool relay{false};
-  int ignored{0};
-  int hidden{0};  // Answers that do not include the relay
-};
 
 class HomematicIPTest : public AccessPointTest {
  public:
@@ -70,7 +21,7 @@ class HomematicIPTest : public AccessPointTest {
     this->radio_.devices = {&this->switch_};
     this->states_.clear();
     this->statuses_.clear();
-    this->device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL, CHANNEL);
+    this->device_ = std::make_unique<Device>(DEVICE, this->switch_.type, this->switch_.state_channel);
     this->relay_ = this->make_relay_(this->device_.get());
     this->add_entity_(this->device_.get(), this);
     this->relay_->add_on_state_callback([this](bool state) { this->states_.push_back(state); });
@@ -245,6 +196,23 @@ TEST_F(HomematicIPTest, ARecordedRequestDoesNotKeepThePairingOpen) {
   this->radio_.waiting.emplace_back(0, request);
   this->run_(5000);
   EXPECT_FALSE(this->can_pair_again_());
+}
+
+// Only a device that sleeps has to prove at once that its message is new
+TEST_F(HomematicIPTest, AcknowledgesTheFirstReportAfterARestart) {
+  this->pair_();
+  this->restart_();
+  this->run_(5000);
+  this->radio_.loss = 1;
+  this->control_(true, 10000);
+  this->radio_.loss = 0;
+  this->radio_.sent.clear();
+  this->switch_.report(this->switch_.status());
+  this->run_(60);
+  ASSERT_FALSE(this->radio_.sent.empty());
+  Frame reply;
+  ASSERT_TRUE(reply.decode(this->radio_.sent[0]));
+  EXPECT_TRUE(reply.is_acknowledgement());
 }
 
 // Whether or not commands failed before
@@ -685,11 +653,57 @@ TEST_F(HomematicIPTest, AnswersMessagesThatAskForIt) {
   this->pair_();
   this->switch_.ignored = 1;
   this->control_(true, 500);
-  this->switch_.send(Content::CONTENT_APPLICATION, {0xA3, 100, 1, 0}, 0);  // What time is it?
+  this->switch_.send(Content::CONTENT_APPLICATION, {0xB0, 100, 1, 0}, 0);
   this->run_(500);
   this->replay_(to_packet(this->switch_.last), 1, 500);  // As if it missed the reply
   EXPECT_EQ(this->switch_.answers, std::vector<uint8_t>{100});
   EXPECT_EQ(this->switch_.repeated, 0);
+}
+
+// December 24, 2026, 15:00:04 is 1A 0C 98 4F 00 04
+TEST_F(HomematicIPTest, TellsTheTime) {
+  const time::ParsedTimezone saved = time::get_global_tz();
+  time::set_global_tz({.std_offset_seconds = -3600});
+  this->pair_();
+  const auto set_time = [this](time_t timestamp) {
+    this->clock_.timestamp = timestamp - (millis() - this->clock_.started) / 1000;
+  };
+  // Returns the replies
+  const auto ask_time = [this](uint8_t type) {
+    this->switch_.time_replies.clear();
+    this->switch_.send(Content::CONTENT_APPLICATION, {type, this->switch_.sequence++, 1, 0}, 0);
+    this->run_(500);
+    return this->switch_.time_replies;
+  };
+  set_time(1798120804);
+  for (const uint8_t type : {0x23, 0xA3}) {
+    const uint8_t sequence = this->switch_.sequence;
+    const std::vector<Bytes> replies = ask_time(type);
+    ASSERT_EQ(replies.size(), 1u);
+    EXPECT_EQ(Bytes(replies[0].begin(), replies[0].begin() + 8),
+              (Bytes{uint8_t(type == 0x23 ? 0x23 : 0x63), sequence, 0, 0x1A, 0x0C, 0x98, 0x4F, 0}));
+    EXPECT_NEAR(replies[0][8], 4, 2);
+  }
+  // A Sunday, as recorded: December 27, 2026, 13:19:33
+  set_time(1798373973);
+  std::vector<Bytes> replies = ask_time(0x23);
+  ASSERT_EQ(replies.size(), 1u);
+  EXPECT_EQ(Bytes(replies[0].begin() + 3, replies[0].begin() + 8), (Bytes{0x1A, 0x0C, 0x1B, 0x4D, 0x13}));
+  // In summer time: July 1, 2026, 15:00, a Wednesday
+  time::set_global_tz(
+      {.std_offset_seconds = -3600,
+       .dst_offset_seconds = -7200,
+       .dst_start = {.time_seconds = 7200, .type = time::DSTRuleType::MONTH_WEEK_DAY, .month = 3, .week = 5},
+       .dst_end = {.time_seconds = 10800, .type = time::DSTRuleType::MONTH_WEEK_DAY, .month = 10, .week = 5}});
+  set_time(1782910804);
+  replies = ask_time(0x23);
+  ASSERT_EQ(replies.size(), 1u);
+  EXPECT_EQ(Bytes(replies[0].begin() + 3, replies[0].begin() + 8), (Bytes{0x1A, 0x07, 0x61, 0x8F, 0}));
+  // Not a wrong one
+  this->clock_.timestamp = 0;
+  EXPECT_TRUE(ask_time(0xA3).empty());
+  EXPECT_TRUE(this->switch_.answers.empty());
+  time::set_global_tz(saved);
 }
 
 // The device sends its message again, so there is no reason to doubt the connection
@@ -908,15 +922,39 @@ TEST_F(HomematicIPTest, KeepsToTheDutyCycleInAnyHour) {
   EXPECT_EQ(this->relay_->state, on);
 }
 
+TEST_F(HomematicIPTest, AnswersCountForTheDutyCycle) {
+  this->pair_();
+  delay(70 * 60 * 1000);
+  this->run_(1);
+  this->radio_.sent.clear();
+  for (int i = 0; i < 800; i++) {
+    this->switch_.report(this->switch_.status(), 0x85);
+    this->run_(300);
+  }
+  this->replay_(to_packet(this->switch_.last), 2000, 60);
+  uint32_t sent_us = 0;
+  for (const Bytes &packet : this->radio_.sent)
+    sent_us += airtime_us(packet.size());
+  EXPECT_LE(sent_us, 36000000u);
+  // But only for an hour
+  delay(70 * 60 * 1000);
+  this->control_(true);
+  EXPECT_TRUE(this->switch_.relay);
+  this->switch_.answers.clear();
+  this->switch_.report(this->switch_.status(), 0x85);
+  this->run_(500);
+  EXPECT_EQ(this->switch_.answers.size(), 1u);
+}
+
 TEST_F(HomematicIPTest, RepliesLeaveAirtimeForCommands) {
   this->pair_();
   for (int hour = 0; hour < 2; hour++) {
     const Bytes recorded = this->switch_.switch_by_hand(false);
     this->run_(1000);
     this->radio_.sent.clear();
-    this->replay_(recorded, 5000, 60);  // Each is acknowledged again, until 30 s are used up
+    this->replay_(recorded, 5000, 60);  // Each is acknowledged again, until 29 s are used up
     EXPECT_GT(this->radio_.sent.size(), 1500u);
-    EXPECT_LT(this->radio_.sent.size(), 2000u);
+    EXPECT_LT(this->radio_.sent.size(), 1750u);
     this->control_(true, 500);
     EXPECT_TRUE(this->relay_->state);
     delay(65 * 60 * 1000);
@@ -1114,6 +1152,31 @@ TEST_F(HomematicIPTest, RepeatsATimeThatWasIgnored) {
   EXPECT_EQ(this->switch_.commands, 5);
 }
 
+// Only a short time may be over before the status comes
+TEST_F(HomematicIPTest, RepeatsAConfirmedLongTimeThatWasIgnored) {
+  this->pair_();
+  this->switch_.only_confirms = true;
+  this->switch_.ignored = 1;
+  this->device_->turn_on_for(60000);
+  this->run_(10000);
+  EXPECT_EQ(this->switch_.commands, 2);
+  EXPECT_EQ(this->switch_.state(), 0xC2);
+  EXPECT_TRUE(this->relay_->state);
+}
+
+// The confirmation of the earlier command comes after the timer was sent for
+TEST_F(HomematicIPTest, AConfirmationOfAnEarlierCommandKeepsATimer) {
+  this->pair_();
+  this->switch_.only_confirms = true;
+  this->relay_->turn_on();
+  this->run_until_([this] { return this->switch_.commands == 1; });
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  EXPECT_EQ(this->switch_.commands, 2);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 4, 200, 0x00, 0xA0, 0x06, 0x40}));
+  EXPECT_EQ(this->switch_.state(), 0xC2);
+}
+
 TEST_F(HomematicIPTest, ALambdaCannotExceedTheLimits) {
   this->pair_();
   for (const auto &[duration, expected] : {std::pair{0u, 1000u}, {UINT32_MAX, 86425600u}}) {
@@ -1132,6 +1195,7 @@ TEST_F(HomematicIPTest, AShortTimeRunsTwiceIfTheAnswersAreLost) {
   EXPECT_EQ(this->switch_.commands, 1);
   this->radio_.lose_from_device = 0;
   this->switch_.send_again = 0;  // It gave up repeating its answer
+  this->radio_.waiting.clear();  // Also the one it was about to send
   this->run_until_([this] { return this->switch_.commands == 2; });
   EXPECT_TRUE(this->switch_.relay);
   this->run_(10000);
@@ -1146,6 +1210,30 @@ TEST_F(HomematicIPTest, StaysOnIfItIsTurnedOnMeanwhile) {
   this->relay_->turn_on();
   this->run_(10000);
   EXPECT_TRUE(this->switch_.relay);
+  EXPECT_TRUE(this->relay_->state);
+  EXPECT_EQ(this->switch_.commands, 2);
+}
+
+/// The channels of its relay are one lower than those of a light control.
+class HomematicIPPlugTest : public HomematicIPTest {
+ protected:
+  HomematicIPPlugTest() {
+    this->switch_.type = BOSCH_SMART_PLUG;
+    this->switch_.state_channel = 2;
+  }
+};
+
+TEST_F(HomematicIPPlugTest, SwitchesItsRelay) {
+  this->pair_();
+  EXPECT_EQ(this->states_, std::vector<bool>{false});
+  this->control_(true);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 3, 200}));
+  EXPECT_TRUE(this->relay_->state);
+  this->report_({0x02, 0x80, 8, 2, 0, 3, 0x42});  // Only the first one is the relay
+  EXPECT_FALSE(this->relay_->state);
+  this->device_->turn_on_for(5000);
+  this->run_(1000);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 3, 200, 0x00, 0xA0, 0x06, 0x40}));
   EXPECT_TRUE(this->relay_->state);
   EXPECT_EQ(this->switch_.commands, 2);
 }
