@@ -1,6 +1,7 @@
-// ENS210 relative humidity and temperature sensor with I2C interface from ScioSense
+// ENS210/ENS212 relative humidity and temperature sensor with I2C interface from ScioSense
 //
 // Datasheet: https://www.sciosense.com/wp-content/uploads/2021/01/ENS210.pdf
+//            https://www.sciosense.com/wp-content/uploads/2024/04/ENS21x-Datasheet.pdf (ENS212)
 //
 // Implementation based on:
 //   https://github.com/maarten-pennings/ENS210
@@ -20,9 +21,6 @@ static constexpr uint32_t DATA_TIMEOUT_ID = 0;
 
 // ENS210 chip constants
 static const uint8_t ENS210_BOOTING_MS = 2;  // Booting time in ms (also after reset, or going to high power)
-static const uint8_t ENS210_SINGLE_MEASUREMENT_CONVERSION_TIME_MS =
-    130;                                        // Conversion time in ms for single shot T/H measurement
-static const uint16_t ENS210_PART_ID = 0x0210;  // The expected part id of the ENS210
 
 // Addresses of the ENS210 registers
 static const uint8_t ENS210_REGISTER_PART_ID = 0x00;
@@ -82,7 +80,6 @@ static uint32_t crc7(uint32_t value) {
 
 void ENS210Component::setup() {
   uint8_t data[2];
-  uint16_t part_id = 0;
   // Reset
   if (!this->write_byte(ENS210_REGISTER_SYS_CTRL, 0x80)) {
     this->write_byte(ENS210_REGISTER_SYS_CTRL, 0x80);
@@ -106,9 +103,9 @@ void ENS210Component::setup() {
     return;
   }
   // Pack bytes into partid
-  part_id = data[1] * 256U + data[0] * 1U;
-  // Check expected part id of the ENS210
-  if (part_id != ENS210_PART_ID) {
+  const uint16_t part_id = encode_uint16(data[1], data[0]);
+  if (part_id != this->part_id_) {
+    ESP_LOGE(TAG, "Unexpected part ID: 0x%04X", part_id);
     // Try to go back to default mode (low power enabled)
     set_low_power_(true);
     this->mark_failed(LOG_STR("Wrong chip ID"));
@@ -119,7 +116,10 @@ void ENS210Component::setup() {
 }
 
 void ENS210Component::dump_config() {
-  ESP_LOGCONFIG(TAG, "ENS210:");
+  ESP_LOGCONFIG(TAG,
+                "ENS21x:\n"
+                "  Model: ENS%03X",
+                this->part_id_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
   LOG_SUB_SENSORS(this);
@@ -139,7 +139,7 @@ void ENS210Component::update() {
     return;
   }
   // Wait for measurement to complete
-  this->set_timeout(DATA_TIMEOUT_ID, uint32_t(ENS210_SINGLE_MEASUREMENT_CONVERSION_TIME_MS), [this]() {
+  this->set_timeout(DATA_TIMEOUT_ID, uint32_t(this->conversion_time_ms_), [this]() {
     int temperature_data, temperature_status, humidity_data, humidity_status;
     uint8_t data[6];
     uint32_t h_val_data, t_val_data;

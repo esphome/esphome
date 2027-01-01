@@ -6,3 +6,10 @@ sensor:
     humidity:
       name: ENS210 Humidity
     update_interval: 15s
+  - platform: ens210
+    model: ENS212
+    i2c_id: i2c_bus
+    temperature:
+      name: ENS212 Temperature
+    humidity:
+      name: ENS212 Humidity
