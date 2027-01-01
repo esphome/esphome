@@ -61,6 +61,16 @@ class SprinklerSequenceTest : public ::testing::Test {
     }
   }
 
+  /// Adds a second controller with one valve ("w0") on the first pump
+  void add_other_controller() {
+    this->other_controller_ = std::make_unique<Sprinkler>("other", this->other_valves_);
+    this->other_controller_->add_valve(&this->other_controller_sw_);
+    this->other_controller_->configure_valve_switch(0, &this->other_valve_sw_, RUN);
+    this->other_controller_->configure_valve_pump_switch(0, &this->pump_sw_[0]);
+    this->controller_->add_controller(this->other_controller_.get());
+    this->other_controller_->add_controller(this->controller_.get());
+  }
+
   void SetUp() override {
     static constexpr const char *const VALVE_NAMES[] = {"v0", "v1", "v2"};
     static constexpr const char *const PUMP_NAMES[] = {"p0", "p1"};
@@ -385,12 +395,7 @@ TEST_F(SprinklerSequenceTest, ReverseRunsLastValveFirst) {
 TEST_F(SprinklerSequenceTest, PumpSharedWithAnotherControllerStaysOnUntilBothAreDone) {
   this->build({0});
   this->controller_->set_valve_stop_delay(2);
-  this->other_controller_ = std::make_unique<Sprinkler>("other", this->other_valves_);
-  this->other_controller_->add_valve(&this->other_controller_sw_);
-  this->other_controller_->configure_valve_switch(0, &this->other_valve_sw_, RUN);
-  this->other_controller_->configure_valve_pump_switch(0, &this->pump_sw_[0]);
-  this->controller_->add_controller(this->other_controller_.get());
-  this->other_controller_->add_controller(this->controller_.get());
+  this->add_other_controller();
 
   this->controller_->start_single_valve(0);
   this->advance_to(5000);
@@ -400,6 +405,62 @@ TEST_F(SprinklerSequenceTest, PumpSharedWithAnotherControllerStaysOnUntilBothAre
   // The pump keeps running for the other controller, so v0 closes at once instead of 2 s after the pump
   this->expect_events(
       {{0, "v0 on"}, {0, "p0 on"}, {5000, "w0 on"}, {10000, "v0 off"}, {15000, "w0 off"}, {15000, "p0 off"}});
+}
+
+TEST_F(SprinklerSequenceTest, PumpSharedWithAnotherControllerThatStopsFirst) {
+  this->build({0});
+  this->controller_->set_valve_stop_delay(2);
+  this->add_other_controller();
+
+  this->controller_->start_single_valve(0);
+  this->advance_to(3000);
+  this->other_controller_->start_single_valve(0, 4);
+
+  this->advance_to(13000);
+  this->expect_events(
+      {{0, "v0 on"}, {0, "p0 on"}, {3000, "w0 on"}, {7000, "w0 off"}, {10000, "p0 off"}, {12000, "v0 off"}});
+}
+
+TEST_F(SprinklerSequenceTest, PumpSharedWithAnotherControllerDuringOverlap) {
+  this->build({0, 0});
+  this->controller_->set_valve_overlap(3);
+  this->add_other_controller();
+
+  this->controller_->start_full_cycle();
+  this->advance_to(5000);
+  this->other_controller_->start_single_valve(0, 20);
+
+  this->advance_to(26000);
+  this->expect_events({{0, "v0 on"},
+                       {0, "p0 on"},
+                       {5000, "w0 on"},
+                       {7000, "v1 on"},
+                       {10000, "v0 off"},
+                       {17000, "v1 off"},
+                       {25000, "w0 off"},
+                       {25000, "p0 off"}});
+}
+
+// The other controller still needs the pump, so it is not switched off for the open delay
+TEST_F(SprinklerSequenceTest, PumpSharedWithAnotherControllerStaysOnDuringOpenDelay) {
+  this->build({0, 0});
+  this->controller_->set_valve_open_delay(3);
+  this->controller_->set_pump_switch_off_during_valve_open_delay(true);
+  this->add_other_controller();
+
+  this->controller_->start_full_cycle();
+  this->advance_to(5000);
+  this->other_controller_->start_single_valve(0, 30);
+
+  this->advance_to(36000);
+  this->expect_events({{0, "v0 on"},
+                       {0, "p0 on"},
+                       {5000, "w0 on"},
+                       {10000, "v0 off"},
+                       {13000, "v1 on"},
+                       {23000, "v1 off"},
+                       {35000, "w0 off"},
+                       {35000, "p0 off"}});
 }
 
 // The overlap always happens in full, so a run shorter than it is lengthened to fit
