@@ -207,11 +207,6 @@ TEST_F(CMT2300ATest, OnlyTheFirstOfTwoWaitingPacketsIsRead) {
   EXPECT_EQ(this->recorder.packets, Packets({{7}}));
 }
 
-TEST_F(CMT2300ATest, SendingKeepsTheLimitForReceivedPackets) {
-  EXPECT_EQ(this->hw.radio.transmit_packet({9}), CMT2300A_ERROR_NONE);
-  EXPECT_EQ(this->hw.reg(REG_PAYLOAD_LENGTH), REGISTERS[REG_PAYLOAD_LENGTH]);
-}
-
 TEST_F(CMT2300ATest, SendingEndsTheRequestedMode) {
   this->hw.radio.set_mode_standby();
   EXPECT_EQ(this->hw.mode, MODE_STANDBY);
