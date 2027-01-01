@@ -211,17 +211,6 @@ TEST_F(LightTest, ACommandThatWaitsDoesNotUndoWhatSomeoneDidByHandAfterAnOutage)
   EXPECT_TRUE(this->is_on_());
 }
 
-// Nobody used its button
-TEST_F(LightTest, ACommandStillWaitsWhenTheLampReportsByItself) {
-  this->pair_(this->lamp_);
-  this->use_up_commands_();
-  this->turn_(true);
-  this->run_(500);
-  this->lamp_.report(this->lamp_.status());
-  this->run_(31000);
-  EXPECT_TRUE(this->lamp_.relay);
-}
-
 TEST_F(LightTest, ACommandStillWaitsWhenATimerIsOver) {
   this->pair_(this->lamp_);
   this->use_up_commands_();
@@ -306,7 +295,7 @@ TEST_F(LightTest, ShowsACommandThatHasToWait) {
   this->use_up_commands_();
   this->turn_(true);
   this->run_(500);
-  this->lamp_.report(this->lamp_.status());
+  this->lamp_.report(this->lamp_.status());  // Nobody used its button, so it still waits
   this->run_(500);
   EXPECT_FALSE(this->lamp_.relay);
   EXPECT_TRUE(this->is_on_());
