@@ -89,8 +89,7 @@ void SPIDelegateBitBash::write(uint16_t data, size_t num_bits) { this->transfer_
 
 uint16_t SPIDelegateBitBash::transfer_(uint16_t data, size_t num_bits) {
   // Clock starts out at idle level
-  this->clk_pin_->digital_write(clock_polarity_);
-  this->last_transition_ = arch_get_cpu_cycle_count();
+  this->set_clock_(this->clock_polarity_);
   uint16_t out_data = 0;
 
   for (uint8_t i = 0; i != num_bits; i++) {
@@ -101,17 +100,17 @@ uint16_t SPIDelegateBitBash::transfer_(uint16_t data, size_t num_bits) {
       this->sdo_pin_->digital_write(data & (1 << shift));
       this->cycle_clock_();
       out_data |= uint16_t(this->sdi_pin_->digital_read()) << shift;
-      this->clk_pin_->digital_write(!this->clock_polarity_);
+      this->set_clock_(!this->clock_polarity_);
       this->cycle_clock_();
-      this->clk_pin_->digital_write(this->clock_polarity_);
+      this->set_clock_(this->clock_polarity_);
     } else {
       // sampling on trailing edge
       this->cycle_clock_();
-      this->clk_pin_->digital_write(!this->clock_polarity_);
+      this->set_clock_(!this->clock_polarity_);
       this->sdo_pin_->digital_write(data & (1 << shift));
       this->cycle_clock_();
       out_data |= uint16_t(this->sdi_pin_->digital_read()) << shift;
-      this->clk_pin_->digital_write(this->clock_polarity_);
+      this->set_clock_(this->clock_polarity_);
     }
   }
   App.feed_wdt();

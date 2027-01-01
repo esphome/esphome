@@ -335,7 +335,10 @@ class SPIDelegateBitBash : public SPIDelegate {
   void HOT cycle_clock_() {
     while (arch_get_cpu_cycle_count() - this->last_transition_ < this->wait_cycle_)
       continue;
-    this->last_transition_ = arch_get_cpu_cycle_count();
+  }
+  void HOT set_clock_(bool level) {
+    this->clk_pin_->digital_write(level);
+    this->last_transition_ = arch_get_cpu_cycle_count();  // After the write, as an interrupt can delay it
   }
   uint16_t transfer_(uint16_t data, size_t num_bits);
 };
