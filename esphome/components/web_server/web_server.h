@@ -442,11 +442,21 @@ class WebServer final : public Component, public AsyncWebHandler {
   template<typename Call> using TextSetter = Call &(Call::*)(const char *, size_t);
   template<typename Call> void set_text_value_(AsyncWebServerRequest *request, Call call, TextSetter<Call> setter);
 
+  // Out of line on every platform: inlining these grows the ESP8266 handler frames
+  template<typename NumT>
+  static optional<NumT> __attribute__((noinline)) parse_num_arg(AsyncWebServerRequest *request,
+                                                                ParamNameType param_name) {
+    const web_server_base::RequestArg arg(request, param_name);
+    if (!arg.has_value())
+      return {};
+    return parse_number<NumT>(arg.c_str());
+  }
+
 #ifdef USE_LIGHT
   // Applies a 0-255 color or brightness parameter as 0-1
   template<typename T, typename Ret>
   void parse_color_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(float)) {
-    auto value = parse_number<float>(request->arg(param_name).c_str());
+    auto value = parse_num_arg<float>(request, param_name);
     if (value.has_value()) {
       (call.*setter)(*value / 255.0f);
     }
@@ -456,7 +466,7 @@ class WebServer final : public Component, public AsyncWebHandler {
   template<typename T, typename Ret>
   void parse_seconds_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
                             Ret (T::*setter)(uint32_t)) {
-    auto value = parse_number<uint32_t>(request->arg(param_name).c_str());
+    auto value = parse_num_arg<uint32_t>(request, param_name);
     if (value.has_value()) {
       (call.*setter)(*value * 1000);
     }
@@ -466,39 +476,40 @@ class WebServer final : public Component, public AsyncWebHandler {
   // Generic helper to parse and apply a numeric parameter
   template<typename NumT, typename T, typename Ret>
   void parse_num_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(NumT)) {
-    auto value = parse_number<NumT>(request->arg(param_name).c_str());
+    auto value = parse_num_arg<NumT>(request, param_name);
     if (value.has_value()) {
       (call.*setter)(*value);
     }
   }
 
-  // Generic helper to parse and apply a string parameter using const char* setter (avoids std::string allocation)
-  template<typename T, typename Ret>
-  void parse_cstr_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
-                         Ret (T::*setter)(const char *, size_t)) {
-    if (request->hasArg(param_name)) {
-      const auto &value = request->arg(param_name);
-      (call.*setter)(value.c_str(), value.length());
-    }
+  // Calls apply(call, value, size) when the parameter is present. apply must not capture anything.
+  template<typename T, typename F>
+  static void parse_cstr_param(AsyncWebServerRequest *request, ParamNameType param_name, T &call, F /*apply*/) {
+    apply_cstr_param(request, param_name, &call,
+                     [](void *target, const char *value, size_t size) { F{}(*static_cast<T *>(target), value, size); });
   }
+  // The part of parse_cstr_param that is the same for every call type, so flash holds it once
+  static void apply_cstr_param(AsyncWebServerRequest *request, ParamNameType param_name, void *call,
+                               void (*apply)(void *call, const char *value, size_t size));
 
   // Generic helper to parse and apply a bool parameter
   // Accepts: "on", "true", "1" (case-insensitive) as true
   // Accepts: "off", "false", "0" (case-insensitive) as false
   // Invalid values are ignored (setter not called)
   template<typename T, typename Ret>
-  void parse_bool_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(bool)) {
-    const auto &param_value = request->arg(param_name);
-    // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-    if (param_value.length() > 0) {  // NOLINT(readability-container-size-empty)
+  void __attribute__((noinline)) parse_bool_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
+                                                   Ret (T::*setter)(bool)) {
+    const web_server_base::RequestArg arg(request, param_name);
+    if (arg.size() > 0) {
       // First check on/off (default), then true/false (custom)
-      auto val = parse_on_off(param_value.c_str());
+      auto val = parse_on_off(arg.c_str());
       if (val == PARSE_NONE) {
-        val = parse_on_off(param_value.c_str(), "true", "false");
+        val = parse_on_off(arg.c_str(), "true", "false");
       }
-      if (val == PARSE_ON || param_value == "1") {
+      const char digit = arg.size() == 1 ? *arg.c_str() : '\0';
+      if (val == PARSE_ON || digit == '1') {
         (call.*setter)(true);
-      } else if (val == PARSE_OFF || param_value == "0") {
+      } else if (val == PARSE_OFF || digit == '0') {
         (call.*setter)(false);
       }
       // PARSE_NONE/PARSE_TOGGLE: ignore invalid values

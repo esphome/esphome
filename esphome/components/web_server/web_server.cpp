@@ -619,9 +619,31 @@ static auto on_off_json(bool on) { return linked(reinterpret_cast<const LogStrin
   }
 }
 
-// Helper to get request detail parameter
-static JsonDetail get_request_detail(AsyncWebServerRequest *request) {
-  return request->arg(ESPHOME_F("detail")) == "all" ? DETAIL_ALL : DETAIL_STATE;
+// Helper to get request detail parameter; out of line, since inlining it grows the ESP8266 handlers
+static JsonDetail __attribute__((noinline)) get_request_detail(AsyncWebServerRequest *request) {
+  const web_server_base::RequestArg detail(request, ESPHOME_F("detail"));
+  return detail.ref() == ESPHOME_F("all") ? DETAIL_ALL : DETAIL_STATE;
+}
+
+// Applies the value parameter, or sends 409 and returns false when it is missing or empty
+template<typename T, typename Ret>
+static bool ESPHOME_REQUEST_ARG_HELPER set_value_arg(AsyncWebServerRequest *request, T &call,
+                                                     Ret (T::*setter)(const char *, size_t)) {
+  const web_server_base::RequestArg value(request, ESPHOME_F("value"));
+  if (value.size() == 0) {
+    request->send(409);
+    return false;
+  }
+  (call.*setter)(value.c_str(), value.size());
+  return true;
+}
+
+void WebServer::apply_cstr_param(AsyncWebServerRequest *request, ParamNameType param_name, void *call,
+                                 void (*apply)(void *call, const char *value, size_t size)) {
+  const web_server_base::RequestArg arg(request, param_name);
+  if (arg.has_value()) {
+    apply(call, arg.c_str(), arg.size());
+  }
 }
 
 void WebServer::send_state_event_(void *source, const EntityBase *entity, message_generator_t *generator) {
@@ -662,13 +684,8 @@ T *WebServer::find_post_target_(AsyncWebServerRequest *request, const AppList<T,
 
 template<typename Call>
 void WebServer::set_text_value_(AsyncWebServerRequest *request, Call call, TextSetter<Call> setter) {
-  const auto &value = request->arg(ESPHOME_F("value"));
-  // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-  if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
-    request->send(409);
+  if (!set_value_arg(request, call, setter))
     return;
-  }
-  (call.*setter)(value.c_str(), value.length());
   DEFER_ACTION(call, call.perform());
   request->send(200);
 }
@@ -840,12 +857,10 @@ void WebServer::handle_fan_request(AsyncWebServerRequest *request, const UrlMatc
 
   parse_num_param_(request, ESPHOME_F("speed_level"), call, &decltype(call)::set_speed);
 
-  if (request->hasArg(ESPHOME_F("oscillation"))) {
-    auto oscillation = request->arg(ESPHOME_F("oscillation"));
-    if (!call.parse_oscillating(oscillation.c_str())) {
-      request->send(404);
-      return;
-    }
+  const web_server_base::RequestArg oscillation(request, ESPHOME_F("oscillation"));
+  if (oscillation.has_value() && !call.parse_oscillating(oscillation.c_str())) {
+    request->send(404);
+    return;
   }
   DEFER_ACTION(call, call.perform());
   request->send(200);
@@ -910,7 +925,8 @@ void WebServer::handle_light_request(AsyncWebServerRequest *request, const UrlMa
     // Parse timing parameters
     parse_seconds_param_(request, ESPHOME_F("flash"), call, &decltype(call)::set_flash_length);
 
-    parse_cstr_param_(request, ESPHOME_F("effect"), call, &decltype(call)::set_effect);
+    parse_cstr_param(request, ESPHOME_F("effect"), call,
+                     [](auto &target, const char *value, size_t size) { target.set_effect(value, size); });
   }
 #ifdef USE_LIGHT_BRIGHTNESS
   parse_seconds_param_(request, ESPHOME_F("transition"), call, &decltype(call)::set_transition_length);
@@ -1120,14 +1136,13 @@ void WebServer::handle_datetime_request(AsyncWebServerRequest *request, const Ur
                                       datetime_all_json_generator, ESPHOME_F("set"));
   if (obj == nullptr)
     return;
-  const auto &value = request->arg(ESPHOME_F("value"));
-  // Arduino String has isEmpty() not empty(), use length() for cross-platform compatibility
-  if (value.length() == 0) {  // NOLINT(readability-container-size-empty)
+  const web_server_base::RequestArg value(request, ESPHOME_F("value"));
+  if (value.size() == 0) {
     request->send(409);
     return;
   }
   ESPTime t{};
-  if (ESPTime::strptime(value.c_str(), value.length(), t)) {
+  if (ESPTime::strptime(value.c_str(), value.size(), t)) {
     // A DateTimeCall is too big for the scheduler's inline slot; defer the packed fields and build it there
     datetime::DateTimeEntityRestoreState v{t.year, t.month, t.day_of_month, t.hour, t.minute, t.second};
     this->defer([obj, v]() mutable { v.to_call(obj).perform(); });
@@ -1165,7 +1180,8 @@ void WebServer::handle_text_request(AsyncWebServerRequest *request, const UrlMat
     return;
 
   auto call = obj->make_call();
-  parse_cstr_param_(request, ESPHOME_F("value"), call, &decltype(call)::set_value);
+  parse_cstr_param(request, ESPHOME_F("value"), call,
+                   [](auto &target, const char *value, size_t size) { target.set_value(value, size); });
 
   DEFER_ACTION(call, call.perform());
   request->send(200);
@@ -1207,7 +1223,8 @@ void WebServer::handle_select_request(AsyncWebServerRequest *request, const UrlM
     return;
 
   auto call = obj->make_call();
-  parse_cstr_param_(request, ESPHOME_F("option"), call, &decltype(call)::set_option);
+  parse_cstr_param(request, ESPHOME_F("option"), call,
+                   [](auto &target, const char *value, size_t size) { target.set_option(value, size); });
 
   DEFER_ACTION(call, call.perform());
   request->send(200);
@@ -1244,10 +1261,14 @@ void WebServer::handle_climate_request(AsyncWebServerRequest *request, const Url
   auto call = obj->make_call();
 
   // Parse string mode parameters
-  parse_cstr_param_(request, ESPHOME_F("mode"), call, &decltype(call)::set_mode);
-  parse_cstr_param_(request, ESPHOME_F("fan_mode"), call, &decltype(call)::set_fan_mode);
-  parse_cstr_param_(request, ESPHOME_F("swing_mode"), call, &decltype(call)::set_swing_mode);
-  parse_cstr_param_(request, ESPHOME_F("preset"), call, &decltype(call)::set_preset);
+  parse_cstr_param(request, ESPHOME_F("mode"), call,
+                   [](auto &target, const char *value, size_t size) { target.set_mode(value, size); });
+  parse_cstr_param(request, ESPHOME_F("fan_mode"), call,
+                   [](auto &target, const char *value, size_t size) { target.set_fan_mode(value, size); });
+  parse_cstr_param(request, ESPHOME_F("swing_mode"), call,
+                   [](auto &target, const char *value, size_t size) { target.set_swing_mode(value, size); });
+  parse_cstr_param(request, ESPHOME_F("preset"), call,
+                   [](auto &target, const char *value, size_t size) { target.set_preset(value, size); });
 
   // Parse temperature parameters
   // static_cast needed to disambiguate overloaded setters (float vs optional<float>)
@@ -1475,7 +1496,8 @@ void WebServer::handle_alarm_control_panel_request(AsyncWebServerRequest *reques
   if (obj == nullptr)
     return;
   auto call = obj->make_call();
-  parse_cstr_param_(request, ESPHOME_F("code"), call, &decltype(call)::set_code);
+  parse_cstr_param(request, ESPHOME_F("code"), call,
+                   [](auto &target, const char *value, size_t size) { target.set_code(value, size); });
 
   static constexpr ActionEntry<alarm_control_panel::AlarmControlPanelCall> ACTIONS[] PROGMEM = {
       {"disarm", &alarm_control_panel::AlarmControlPanelCall::disarm},
@@ -1528,7 +1550,8 @@ void WebServer::handle_water_heater_request(AsyncWebServerRequest *request, cons
   water_heater::WaterHeaterCall &base_call = call;
 
   // Parse mode parameter
-  parse_cstr_param_(request, ESPHOME_F("mode"), base_call, &water_heater::WaterHeaterCall::set_mode);
+  parse_cstr_param(request, ESPHOME_F("mode"), base_call,
+                   [](auto &target, const char *value, size_t size) { target.set_mode(value, size); });
 
   // Parse temperature parameters
   parse_num_param_(request, ESPHOME_F("target_temperature"), base_call,
@@ -1678,9 +1701,9 @@ IR_RF_SHARED_HELPER bool WebServer::ir_rf_request_(AsyncWebServerRequest *reques
     request->send(400, ESPHOME_F("text/plain"), error);
     return false;
   }
-  args.frequency = parse_number<uint32_t>(request->arg(frequency_param).c_str());
+  args.frequency = parse_num_arg<uint32_t>(request, frequency_param);
   // A call starts at one transmission, so a missing or invalid repeat_count keeps that
-  args.repeat_count = parse_number<uint32_t>(request->arg(ESPHOME_F("repeat_count")).c_str()).value_or(1);
+  args.repeat_count = parse_num_arg<uint32_t>(request, ESPHOME_F("repeat_count")).value_or(1);
   // The caller queues the transmit; nothing after this point can fail
   request->send(200);
   return true;
