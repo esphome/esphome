@@ -397,6 +397,7 @@ TEST_F(RouterTest, AsksForADistantDeviceAsSoonAsItCanBeUsed) {
   this->pair_both_();
   this->go_away_();
   for (const bool is_unplugged : {false, true}) {
+    this->run_(60000);  // The hub asks at most once in this time
     if (is_unplugged) {
       this->plug_.hears_access_point = this->plug_.is_heard = false;
       this->plug_device_->request_status();

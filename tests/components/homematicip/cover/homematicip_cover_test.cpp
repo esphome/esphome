@@ -158,14 +158,14 @@ class CoverTest : public AccessPointTest {
   void stop_() { this->cover_->make_call().set_command_stop().perform(); }
   void move_(float position) { this->cover_->make_call().set_position(position).perform(); }
   // The last one is sent at once. The next one has to wait.
-  void use_all_commands_(float last_position) {
+  void use_all_commands_(float last_position, uint32_t gap = 500) {
     this->run_(6 * 60 * 1000);  // Until all are free
     for (int i = 0; i < 9; i++) {
       this->move_(i % 2 == 0 ? 0.5f : 0.52f);
       this->run_(500);
     }
     this->move_(last_position);
-    this->run_(500);
+    this->run_(gap);
   }
   // As if it was opened by hand long ago
   void open_(FakeShutter &shutter) {
@@ -604,18 +604,46 @@ TEST_F(CoverTest, AMoveThatWaitsIsDroppedWhenSomeoneStopsTheShutter) {
 TEST_F(CoverTest, TurningTheSlatsIsNotByHand) {
   this->pair_(this->shutter_);
   this->use_all_commands_(0);
-  this->run_(15000);
-  ASSERT_EQ(this->shutter_.level, 0);
-  this->shutter_.report({0x02, 0x80, 0x15, 3, 0, 0xC8, 0x9F, 4, 0, 0, 0x93}, 0x85);
-  this->run_(500);
   this->move_(1);
+  this->run_(2000);
   for (const auto &[slats, flags] : {std::pair<uint8_t, uint8_t>{0xC8, 0x3F}, {0x5A, 0xAF}}) {
-    this->shutter_.report({0x02, 0x80, 0x15, 3, 0, slats, flags, 4, 0, 0, 0x93}, 0x85);
+    this->shutter_.report({0x02, 0x80, 0x15, 3, 103, slats, flags, 4, 0, 0, 0x93}, 0x85);
     this->run_(500);
   }
-  this->shutter_.report(this->shutter_.status(), 0x85);
   this->run_(50000);
   EXPECT_FLOAT_EQ(this->shutter_.level, 200);
+}
+
+// The hub then does not know which command the shutter carries out
+TEST_F(CoverTest, TheEndOfAMoveIsNotByHand) {
+  this->pair_(this->shutter_);
+  for (const int gap : {20, 60, 100}) {  // The next one is there before or after the answer
+    this->use_all_commands_(0, gap);
+    this->move_(1);
+    this->run_(60000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, 200) << gap;
+  }
+}
+
+TEST_F(CoverTest, TheEndOfAMoveIsNotByHandAlthoughTheNextOneWasLost) {
+  this->pair_(this->shutter_);
+  this->run_(6 * 60 * 1000);
+  for (int i = 0; i < 8; i++) {
+    this->move_(i % 2 == 0 ? 1 : 0.98f);
+    this->run_(500);
+  }
+  this->move_(0.1f);
+  this->run_(1000);
+  this->radio_.loss = 1;
+  this->move_(1);
+  this->run_(6000);
+  this->radio_.loss = 0;
+  this->move_(0);
+  this->run_(1000);
+  ASSERT_EQ(this->shutter_.direction, 0xA0);
+  ASSERT_EQ(this->shutter_.target, 20);  // The last move waits
+  this->run_(60000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 0);
 }
 
 TEST_F(CoverTest, SendsAnIgnoredCalibrationAgain) {

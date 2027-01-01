@@ -558,6 +558,8 @@ class Device final {
 #ifdef USE_HOMEMATICIP_ROUTER
   bool can_route_{false};
   bool could_pass_on_{false};  // When the hub last looked
+  static constexpr uint32_t ASK_MISSING_MS = 60000;
+  RateLimiter<ASK_MISSING_MS> ask_missing_;  // At the edge of its range, it comes and goes
 #endif
   bool is_limited_{false};      // The next command had to wait, as there were too many
   bool is_interrupted_{false};  // The answer to the last message may still come

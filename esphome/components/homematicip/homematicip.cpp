@@ -1180,9 +1180,12 @@ void HomematicIP::expect_message_(Device &device) {
 bool HomematicIP::start_exchange_(uint32_t now) {
 #ifdef USE_HOMEMATICIP_ROUTER
   for (Device *device : this->devices_) {
-    const bool could_pass_on = std::exchange(device->could_pass_on_, device->can_pass_on_());
-    if (device->could_pass_on_ && !could_pass_on)
+    if (!device->can_pass_on_()) {
+      device->could_pass_on_ = false;
+    } else if (!device->could_pass_on_ && device->ask_missing_.allow(now)) {
+      device->could_pass_on_ = true;
       this->ask_missing_();
+    }
   }
 #endif
   // A stop goes first, but not twice in a row, as an automation may send them all the time
