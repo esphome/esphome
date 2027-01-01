@@ -28,17 +28,16 @@ static const LogString *gyro_range_to_str(LSM6DSGyroRange range) {
   }
 }
 
+// Indexed by WHO_AM_I - LSM6DS_WHO_AM_I_LSM6DS3; the supported IDs are contiguous
+PROGMEM_STRING_TABLE(ChipNames, "LSM6DS3", "LSM6DS3TR-C", "LSM6DSR", "LSM6DSO");
+static_assert(LSM6DS_WHO_AM_I_LSM6DS3TR_C == LSM6DS_WHO_AM_I_LSM6DS3 + 1 &&
+                  LSM6DS_WHO_AM_I_LSM6DSR == LSM6DS_WHO_AM_I_LSM6DS3 + 2 &&
+                  LSM6DS_WHO_AM_I_LSM6DSO == LSM6DS_WHO_AM_I_LSM6DS3 + 3 && ChipNames::COUNT == 4,
+              "ChipNames must follow the WHO_AM_I order");
+
 const LogString *chip_name_from_who_am_i(uint8_t who_am_i) {
-  switch (who_am_i) {
-    case LSM6DS_WHO_AM_I_LSM6DS3:
-      return LOG_STR("LSM6DS3");
-    case LSM6DS_WHO_AM_I_LSM6DS3TR_C:
-      return LOG_STR("LSM6DS3TR-C");
-    case LSM6DS_WHO_AM_I_LSM6DSO:
-      return LOG_STR("LSM6DSO");
-    default:
-      return nullptr;
-  }
+  const uint8_t idx = who_am_i - LSM6DS_WHO_AM_I_LSM6DS3;
+  return idx < ChipNames::COUNT ? ChipNames::get_log_str(idx) : nullptr;
 }
 
 uint16_t temperature_sensitivity_from_who_am_i(uint8_t who_am_i) {
