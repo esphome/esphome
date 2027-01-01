@@ -126,7 +126,9 @@ static err_t pcb_detach_close(struct tcp_pcb *pcb) {
 
 // ---- LWIPRawCommon methods ----
 
-LWIPRawCommon::~LWIPRawCommon() {
+LWIPRawCommon::~LWIPRawCommon() { this->abort(); }
+
+void LWIPRawCommon::abort() {
   LWIP_LOCK();
   if (this->pcb_ != nullptr) {
     LWIP_LOG("tcp_abort(%p)", this->pcb_);

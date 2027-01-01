@@ -9,6 +9,7 @@
 #include "lwip/err.h"
 #include "lwip/netif.h"
 #include <AddrList.h>
+#include <utility/CYW43shim.h>
 
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
@@ -170,10 +171,23 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     return false;
 #endif
 
+  // With only the access point started, the framework would open another access point with this name instead of
+  // joining. This only sets its mode; the access point keeps running.
+  if (WiFi.getMode() == WIFI_AP)
+    WiFi.mode(WIFI_AP_STA);
+
   // Use beginNoBlock to avoid WiFi.begin()'s wait loop of up to 20 seconds. CYW43::begin() normally
   // returns while the join is still running; s_sta_join tells when it is done.
   s_sta_join = StaJoin::STA_JOIN_NONE;
   auto ret = WiFi.beginNoBlock(ap.ssid_.c_str(), ap.password_.c_str(), ap.get_bssid().data());
+  {
+    // This has to come after beginNoBlock(), which adds the interface with its link already up. DHCP then sends its
+    // first request before the join is done and waits seconds to retry. With the link down, the driver sets it up
+    // after the join, and DHCP starts again at once.
+    LwIPLock lock;  // the driver must not finish the join between the check and the call
+    if (s_sta_join != StaJoin::STA_JOIN_DONE)
+      netif_set_link_down(CYW43::_netif);
+  }
   return ret != WL_IDLE_STATUS;
 }
 
@@ -332,8 +346,7 @@ bool WiFiComponent::wifi_disconnect_() {
   // WiFi.disconnect() sets _wifiHWInitted=false in the Arduino framework. beginAP()
   // uses _wifiHWInitted to determine AP+STA vs AP-only mode — with it false,
   // beginAP() enters AP-only mode (IP 192.168.42.1) instead of AP_STA mode
-  // (IP 192.168.4.1). In AP-only mode, _beginInternal() redirects all subsequent
-  // STA connect attempts to beginAP(), creating an infinite loop.
+  // (IP 192.168.4.1).
   s_pending_join.reset();
   if (s_sta_join != StaJoin::STA_JOIN_LEAVING) {
     s_sta_join = StaJoin::STA_JOIN_LEAVING;
@@ -527,14 +540,15 @@ extern "C" void __wrap_cyw43_cb_process_async_event(void *cb_data, const cyw43_a
       ev->status == CYW43_STATUS_SUCCESS) {
     cyw43_state.wifi_join_state |= JOIN_STATE_KEYED;
   }
-  const uint32_t before = cyw43_state.wifi_join_state;
-  __real_cyw43_cb_process_async_event(cb_data, ev);
   // Link down is the last event of a link
   if (ev->event_type == CYW43_EV_LINK && ev->interface == CYW43_ITF_STA) {
     s_sta_link_up = (ev->flags & 1) != 0;
     if (!s_sta_link_up)
       s_link_down_at = esphome::millis();
   }
+  const uint32_t before = cyw43_state.wifi_join_state;
+  // Once the join is done this sends a DHCP request, which overwrites the event: do not read ev after it
+  __real_cyw43_cb_process_async_event(cb_data, ev);
   if (s_sta_join == StaJoin::STA_JOIN_LEAVING)
     return;
   if (cyw43_state.pend_rejoin_wpa)

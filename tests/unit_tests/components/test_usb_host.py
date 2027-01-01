@@ -140,7 +140,8 @@ def test_every_pair_is_compared_not_just_neighbours() -> None:
 
 
 def _run_final_validate(devices: list[ConfigType], uarts: list[ConfigType]) -> None:
-    config = {"id": "usb_host", "devices": devices}
+    config = {"id": "usb_host", "devices": devices, "max_transfer_requests": 16}
+    uarts = [{"channels": [{}], **uart} for uart in uarts]
     token = fv.full_config.set({"usb_host": config, "usb_uart": uarts})
     try:
         _final_validate(config)

@@ -221,7 +221,12 @@ void APIConnection::upgrade_helper_to_noise_() {
   auto *plaintext = static_cast<APIPlaintextFrameHelper *>(this->helper_.get());
   uint8_t header[3];
   uint8_t header_len = plaintext->get_consumed_header(header);
+  // On a failed allocation the arguments are not evaluated, so the plaintext helper keeps the socket
   auto *noise = new APINoiseFrameHelper(plaintext->release_socket_for_switch(), this->parent_->get_noise_ctx());
+  if (noise == nullptr) {
+    this->fatal_out_of_memory_();
+    return;
+  }
   // Carry over the peername-based client name (Hello has not arrived yet)
   const char *name = plaintext->get_client_name();
   noise->set_client_name(name, strlen(name));
@@ -332,12 +337,6 @@ bool APIConnection::loop() {
     this->process_state_subscriptions_();
     did_work = true;
   }
-#endif
-
-#ifdef USE_CAMERA
-  // Process camera last - state updates are higher priority
-  // (missing a frame is fine, missing a state update is not)
-  this->try_send_camera_image_();
 #endif
 
 #ifdef USE_STORE_YAML
@@ -501,7 +500,8 @@ void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
 
 void APIConnection::on_disconnect_response() {
   // Don't close socket here, let APIServer::loop() do it
-  // so getpeername() still works for the disconnect trigger
+  // so getpeername() still works for the disconnect trigger. next_close marks the close graceful
+  this->flags_.next_close = true;
   this->flags_.remove = true;
 }
 
@@ -1131,44 +1131,37 @@ void APIConnection::on_media_player_command_request(const MediaPlayerCommandRequ
 #endif
 
 #ifdef USE_CAMERA
-void APIConnection::try_send_camera_image_() {
-  if (!this->image_reader_)
-    return;
+bool APIConnection::try_send_camera_image_() {
+  const size_t available = this->image_reader_ ? this->image_reader_->available() : 0;
+  if (available == 0 || !this->helper_->can_write_without_blocking())
+    return false;
 
   const auto *cam = camera::Camera::instance();
-  // Send as many chunks as possible without blocking
-  while (this->image_reader_->available()) {
-    if (!this->helper_->can_write_without_blocking())
-      return;
+  const uint32_t to_send = std::min<size_t>(MAX_BATCH_PACKET_SIZE, available);
+  const bool done = to_send == available;
 
-    uint32_t to_send = std::min((size_t) MAX_BATCH_PACKET_SIZE, this->image_reader_->available());
-    bool done = this->image_reader_->available() == to_send;
-
-    CameraImageResponse msg;
-    msg.key = cam->get_entity_key();
-    msg.set_data(this->image_reader_->peek_data_buffer(), to_send);
-    msg.done = done;
+  CameraImageResponse msg;
+  msg.key = cam->get_entity_key();
+  msg.set_data(this->image_reader_->peek_data_buffer(), to_send);
+  msg.done = done;
 #ifdef USE_DEVICES
-    msg.device_id = cam->get_device_id();
+  msg.device_id = cam->get_device_id();
 #endif
 
-    if (!this->send_message(msg)) {
-      return;  // Send failed, try again later
-    }
-    this->image_reader_->consume_data(to_send);
-    if (done) {
-      this->image_reader_->return_image();
-      return;
-    }
-  }
+  if (!this->send_message(msg))
+    return false;  // Send failed, try again later
+  this->image_reader_->consume_data(to_send);
+  if (done)
+    this->image_reader_->return_image();
+  return true;
 }
-void APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image) {
+bool APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image) {
   if (!this->flags_.state_subscription)
-    return;
+    return false;
   if (this->image_reader_ && this->image_reader_->available())
-    return;
+    return false;
   if (!image->was_requested_by(esphome::camera::API_REQUESTER) && !image->was_requested_by(esphome::camera::IDLE))
-    return;
+    return false;
   if (!this->image_reader_) {
     // Created on the first image this connection will send, so connections
     // that never receive one never pay for a reader. Only a registered
@@ -1176,8 +1169,7 @@ void APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image)
     this->image_reader_ = std::unique_ptr<camera::CameraImageReader>{camera::Camera::instance()->create_image_reader()};
   }
   this->image_reader_->set_image(std::move(image));
-  // Try to send immediately to reduce latency
-  this->try_send_camera_image_();
+  return true;
 }
 uint16_t APIConnection::try_send_camera_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
   auto *camera = static_cast<camera::Camera *>(entity);
@@ -2377,6 +2369,8 @@ void APIConnection::on_no_setup_connection() {
   this->log_client_(ESPHOME_LOG_LEVEL_DEBUG, LOG_STR("no connection setup"));
 }
 void APIConnection::fatal_out_of_memory_() {
+  if (this->flags_.remove)
+    return;  // already being dropped, and logged
   this->fatal_error_with_log_(LOG_STR("Out of memory"), APIError::OUT_OF_MEMORY);
 }
 void APIConnection::on_fatal_error() {
@@ -2388,9 +2382,18 @@ void APIConnection::on_fatal_error() {
 #endif
 }
 
+bool APIConnection::schedule_grow_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
+                                   uint8_t aux_data_index) {
+  if (this->deferred_batch_.grow_and_append(entity, message_type, estimated_size, aux_data_index))
+    return true;
+  this->fatal_out_of_memory_();
+  return false;
+}
+
 void APIConnection::schedule_message_front_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size) {
   this->start_batch_timer_if_empty_();
-  this->deferred_batch_.add_item_front(entity, message_type, estimated_size);
+  if (!this->deferred_batch_.add_item_front(entity, message_type, estimated_size)) [[unlikely]]
+    this->fatal_out_of_memory_();
 }
 
 bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_type, uint8_t estimated_size,
@@ -2412,12 +2415,11 @@ bool APIConnection::send_message_smart_(EntityBase *entity, uint16_t message_typ
       return true;
     }
     // An OOM during the immediate attempt marks the connection for removal;
-    // don't queue more work (schedule_message_'s push_back may allocate again)
+    // don't queue more work (schedule_message_ may allocate again)
     if (this->flags_.remove) [[unlikely]]
       return false;
   }
-  this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
-  return true;
+  return this->schedule_message_(entity, message_type, estimated_size, aux_data_index);
 }
 
 void APIConnection::process_batch_() {

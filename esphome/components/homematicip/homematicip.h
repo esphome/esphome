@@ -32,6 +32,7 @@ enum class Task : uint8_t {
 // Goes on with a channel and its level in steps of 0.5 %
 static constexpr uint8_t COMMAND_SET_LEVEL = 2;
 static constexpr uint8_t LEVEL_ON = 200;
+static constexpr uint8_t COMMAND_STOP = 3;  // Goes on with a channel
 // Its kind, a channel and parameters, such as a level with the time until it is reached and the time it lasts
 static constexpr size_t MAX_COMMAND_SIZE = 7;
 using Command = StaticVector<uint8_t, MAX_COMMAND_SIZE>;
@@ -63,8 +64,10 @@ struct Status {
   }
   /// Whether the device was asked for it, also if there is a newer command.
   bool is_reply() const { return this->message.size() > 2 && (this->message[2] & STATUS_IS_REPLY) != 0; }
+  bool has_low_battery() const { return this->message.size() > 2 && (this->message[2] & STATUS_LOW_BATTERY) != 0; }
 
   static constexpr uint8_t STATUS_IS_REPLY = 0x20;  // To the message with the same sequence number
+  static constexpr uint8_t STATUS_LOW_BATTERY = 0x80;
   std::span<const uint8_t> message;
   /// The last one, if the device did not confirm it yet
   Command command;
@@ -73,6 +76,9 @@ struct Status {
 };
 
 class Device;
+
+/// A device whose type is only known when it asks to be paired
+static constexpr uint16_t ANY_TYPE = 0;
 
 /// A value of one or two bytes that a device keeps in its memory, such as whether its buttons are locked. The device
 /// gets it again when it was reset.
@@ -129,6 +135,12 @@ class Device final {
  public:
   Device(uint32_t address, uint16_t type, uint8_t channel)
       : address_(address), type_(type), status_channels_(1 << channel), channel_(channel) {}
+#ifdef USE_HOMEMATICIP_SLEEPING
+  /// One that sleeps runs on a battery and only hears what is sent right after its own messages.
+  Device(uint32_t address, uint16_t type, uint8_t channel, bool is_sleeping) : Device(address, type, channel) {
+    this->is_sleeping_ = is_sleeping;
+  }
+#endif
 
   uint8_t state_channel() const { return this->channel_; }
   uint8_t command_channel() const { return this->channel_ + 1; }
@@ -136,8 +148,10 @@ class Device final {
   void add_status_channel(uint8_t channel) { this->status_channels_ |= 1 << channel; }
   /// Sent as soon as possible. Replaces a command that was not sent yet, as a device has only one thing to control.
   /// On a device with levels, a level that waits, or that has to be sent again, replaces it instead.
+  /// A stop does not even wait for a command or a question that is on its way to this or another device.
   void send_command(const Command &command) {
     this->retry_.reset();
+    this->is_interrupted_ = false;
     this->failures_ = 0;  // A new command gets all attempts
     this->command_ = command;
     this->request_(Task::TASK_COMMAND);
@@ -189,6 +203,12 @@ class Device final {
   /// or when the interface does not measure it (UART, UDP).
   HUB_PUBLISHER(contact, bool, float)
 #endif
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// Gets each message of the device: its type, a number that counts up, and the content.
+  template<typename F> void add_on_message_callback(F &&callback) {
+    this->message_callback_.add(std::forward<F>(callback));
+  }
+#endif
   /// An entity returns true if an answer shows that the command was not carried out. The request is then repeated.
   HUB_PUBLISHER_RETURNING(bool, status, const Status &)
 
@@ -223,19 +243,39 @@ class Device final {
 #endif
   }
   void request_(Task task) {
-    if (task == Task::TASK_STATUS)
+    if (task == Task::TASK_STATUS) {
+#ifdef USE_HOMEMATICIP_SLEEPING
+      if (this->is_sleeping_)
+        return;  // It would not hear this, and reports its state every few minutes
+#endif
       this->unasked_channels_ = this->status_channels_;
+    }
     this->requested_ |= static_cast<uint8_t>(task);
   }
+  void unrequest_(Task task) { this->requested_ &= ~static_cast<uint8_t>(task); }
   bool is_requested_(Task task) const { return (this->requested_ & static_cast<uint8_t>(task)) != 0; }
+  bool is_custom_() const {
+#ifdef USE_HOMEMATICIP_CUSTOM
+    return this->type_ == ANY_TYPE;
+#else
+    return false;
+#endif
+  }
   /// If a level was not sent yet, it becomes the command.
   void take_level_();
-  /// The device has the command, so the next level can follow.
-  void finish_level_();
+  /// The device has the command, or refused it, so the next level can follow.
+  void finish_level_(bool accepted);
   void drop_levels_() {
 #ifdef USE_HOMEMATICIP_LEVELS
     this->unsent_levels_ = 0;
 #endif
+  }
+  /// A short timer may be over before the status comes, which then looks as if the command was ignored.
+  void forget_timed_command_();
+  /// Whether a stop is to be sent now
+  bool has_stop_(uint32_t now) const {
+    return this->is_requested_(Task::TASK_COMMAND) && !this->command_.empty() && this->command_[0] == COMMAND_STOP &&
+           this->retry_.ready(now);
   }
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   void request_links_() {
@@ -253,6 +293,10 @@ class Device final {
   uint32_t counter_{0};     // Of the last frame that is certain to be from the device
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
+  uint32_t challenged_at_{0};
+#ifdef USE_HOMEMATICIP_CUSTOM
+  LazyCallbackManager<void(std::span<const uint8_t>)> message_callback_;
+#endif
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   uint32_t unverified_counter_{0};  // Of the last press that came before the device was verified
   uint32_t unverified_at_{0};
@@ -263,10 +307,13 @@ class Device final {
   Setting *sent_setting_{nullptr};  // Each is sent in several steps
   uint16_t sent_value_{0};
 #endif
-  const uint16_t type_;       // Of the model, which the device sends when it asks to be paired
+  const uint16_t type_;       // Of the model, which the device sends when it asks to be paired. 0 for any.
   uint16_t status_channels_;  // One bit for each channel
   uint16_t unasked_channels_{0};
   const uint8_t channel_;
+#ifdef USE_HOMEMATICIP_SLEEPING
+  bool is_sleeping_{false};
+#endif
   uint8_t requested_{0};
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
@@ -291,7 +338,8 @@ class Device final {
   uint8_t sent_level_{NO_LEVEL};  // Whose bit the answer to the command clears
   static constexpr uint8_t NO_LEVEL = 0xFF;
 #endif
-  uint8_t failures_{0};
+  bool is_interrupted_{false};  // The answer to the last message may still come
+  uint8_t failures_{0};         // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
   RateLimiter<2500> retry_;  // Of a command that it ignored, as it may be busy
@@ -353,24 +401,43 @@ class HomematicIP final : public Component {
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now);
   void handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now);
-#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-  void log_ignored_press_(const Device &device);
+#if defined(USE_HOMEMATICIP_BUTTON_PUBLISHER) || defined(USE_HOMEMATICIP_SLEEPING)
+  /// Of a message from before the device was verified
+  void log_ignored_(const Device &device, const LogString *what);
+#endif
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// The log shows the messages that a custom device sends and gets, as this is what it takes to support it.
+  void log_message_(const Device &device, const LogString *verb, std::span<const uint8_t> message);
+  /// For what the hub cannot use, or it would look as if the device had sent nothing.
+  void log_unused_(const Device &device, const Frame &frame, const LogString *verb);
 #endif
   void receive_application_(Device &device, std::span<const uint8_t> message, uint32_t now);
   void receive_acknowledgement_(const Device &device, uint32_t now);
+  /// The answer to an interrupted command came. It is not sent again, also if another exchange with the device holds
+  /// it back.
+  void finish_late_command_(Device &device);
 
   void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
+  bool has_stop_(uint32_t now) const;
   bool start_exchange_(uint32_t now);
+  void interrupt_exchange_(uint32_t now);
   void continue_exchange_(uint32_t now);
   void finish_exchange_(bool accepted);
 #ifdef USE_HOMEMATICIP_SETTINGS
   void finish_setting_step_(Device &device, bool accepted);
   void receive_settings_(Device &device, std::span<const uint8_t> message);
 #endif
-  void fail_exchange_(uint32_t now);
+  /// The sends count toward the limit of the device, and a failed exchange counts as all that it may send.
+  void fail_exchange_(uint32_t now, uint8_t lost_sends);
+  /// Drops what the device was to get, and reports it as gone or as not obeying.
+  void give_up_exchange_(uint32_t now);
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.
   Device &release_exchange_(bool repeat);
   void report_failure_(Device &device, const LogString *failure);
+#ifdef USE_HOMEMATICIP_SLEEPING
+  /// Starts to wait for the next message of a device that sleeps. Only its silence shows that it is gone.
+  void expect_message_(Device &device);
+#endif
   Task current_task_(const Device &device) const {
     return this->exchange_.device == &device ? this->exchange_.task : Task::TASK_NONE;
   }
@@ -401,9 +468,15 @@ class HomematicIP final : public Component {
   uint32_t last_received_{0};
   uint32_t airtime_slot_started_{0};
   Airtime reply_airtime_;
+  Airtime answer_airtime_;  // Not with the requests, so that neither takes the share of the other one
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
+#ifdef USE_HOMEMATICIP_SLEEPING
+  /// The last message of a device that sleeps, until it proves that this is no recording. One is enough, as two devices
+  /// rarely send at the same moment. The state of the first one is then known with its next message.
+  Frame unverified_;
+#endif
   Exchange exchange_;
   Pairing pairing_{};
   ESPPreferenceObject preference_;
@@ -411,6 +484,7 @@ class HomematicIP final : public Component {
   RateLimiter<10000> save_retry_;
   uint8_t next_device_{0};
   bool clock_used_{false};
+  bool stop_sent_{false};  // By the exchange, or what the device needs before it
 };
 
 }  // namespace esphome::homematicip

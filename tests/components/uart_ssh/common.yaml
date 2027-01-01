@@ -14,6 +14,7 @@ uart_ssh:
   - id: second_ssh
     uart_id: uart_bus_2
     port: 2223
+    host_key_type: ssh-ed25519
     authorized_keys:
       - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiU+1WzgdSZIHTn7Le72gp39XeS8Csx7WcObqAYpDkn test-ed25519
 

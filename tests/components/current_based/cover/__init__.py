@@ -11,5 +11,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
 
     async def to_code_testing(config: ConfigType) -> None:
         cg.add_define("USE_CURRENT_BASED_MALFUNCTION_TRIGGER")
+        # new_cover() emits it in real builds; setup() restores the state
+        cg.add_define("USE_COVER_PREFERENCES")
 
     manifest.to_code = to_code_testing
