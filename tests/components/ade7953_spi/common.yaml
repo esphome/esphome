@@ -27,4 +27,6 @@ sensor:
       name: ADE7953 Reactive Power A
     reactive_power_b:
       name: ADE7953 Reactive Power B
+    phase_calibration_a: 200
+    phase_calibration_b: -200
     update_interval: 1s

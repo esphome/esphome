@@ -1,5 +1,6 @@
 sensor:
   - platform: ade7953_i2c
+    id: ade7953_i2c_meter
     i2c_id: i2c_bus
     irq_pin: ${irq_pin}
     voltage:
@@ -27,4 +28,17 @@ sensor:
       name: ADE7953 Reactive Power A
     reactive_power_b:
       name: ADE7953 Reactive Power B
+    phase_calibration_a: 200
+    phase_calibration_b: -200
     update_interval: 1s
+
+number:
+  - platform: template
+    name: ADE7953 Phase Calibration A
+    min_value: -383
+    max_value: 383
+    step: 1
+    initial_value: 200
+    optimistic: true
+    set_action:
+      - lambda: id(ade7953_i2c_meter).set_phase_calibration_a(x);
