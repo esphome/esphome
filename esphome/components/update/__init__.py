@@ -98,8 +98,10 @@ async def setup_update_core_(var: MockObj, config: ConfigType) -> None:
         cg.add_define("USE_UPDATE_SUMMARY")
 
     if on_update_available:
-        await automation.build_automation(
-            var.get_update_available_trigger(),
+        cg.add_define("USE_UPDATE_AVAILABLE_CALLBACK")
+        await automation.build_callback_automation(
+            var,
+            "add_on_update_available_callback",
             [(UpdateInfo.operator("ref").operator("const"), "x")],
             on_update_available,
         )

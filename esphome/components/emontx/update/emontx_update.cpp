@@ -509,8 +509,8 @@ void EmonTxUpdate::publish_offer_state_() {
   this->update_info_.has_progress = false;
   this->update_info_.progress = 0.0f;
   this->publish_state();
-  if (this->state_ == update::UPDATE_STATE_AVAILABLE && !was_available && this->update_available_trigger_) {
-    this->update_available_trigger_->trigger(this->update_info_);
+  if (this->state_ == update::UPDATE_STATE_AVAILABLE && !was_available) {
+    this->notify_update_available_();
   }
 }
 

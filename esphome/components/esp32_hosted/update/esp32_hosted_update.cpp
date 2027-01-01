@@ -189,8 +189,8 @@ void Esp32HostedUpdate::setup() {
   this->status_clear_error();
   this->publish_state();
   // Defer so the automation runs on the main loop after setup, not during App.setup()
-  if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->update_available_trigger_) {
-    this->defer([this]() { this->update_available_trigger_->trigger(this->update_info_); });
+  if (this->state_ == update::UPDATE_STATE_AVAILABLE && this->has_update_available_listeners_()) {
+    this->defer([this]() { this->notify_update_available_(); });
   }
 #elif defined(USE_UPDATE_CLIENT_CHECK_MAX_VERSION)
   // begin_client_check() asks a client when it connects; without one by then, check here
@@ -340,8 +340,8 @@ void Esp32HostedUpdate::apply_latest_version_(StringRef version, bool notify) {
   this->update_info_.progress = 0.0f;
   this->status_clear_error();
   this->publish_state();
-  if (notify && this->state_ == update::UPDATE_STATE_AVAILABLE && !was_available && this->update_available_trigger_) {
-    this->update_available_trigger_->trigger(this->update_info_);
+  if (notify && this->state_ == update::UPDATE_STATE_AVAILABLE && !was_available) {
+    this->notify_update_available_();
   }
 }
 

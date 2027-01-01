@@ -506,7 +506,7 @@ void HttpRequestUpdate::apply_() {
   this->publish_state();
 
   if (trigger_update_available) {
-    this->get_update_available_trigger()->trigger(this->update_info_);
+    this->notify_update_available_();
   }
 }
 
