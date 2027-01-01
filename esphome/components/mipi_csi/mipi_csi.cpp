@@ -276,7 +276,8 @@ bool MipiCsiCamera::init_rotation_(size_t frame_size) {
   // Config validation cannot check this when no resolution is configured
   const uint8_t block_width = this->bytes_per_pixel_ == 3 ? 8 : 16;
   if (this->is_quarter_turn_() && (this->height_ % block_width != 0 || this->width_ % 8 != 0)) {
-    ESP_LOGE(TAG, "%ux%u cannot be rotated by %u degrees: the height must be a multiple of %u and the width of 8",
+    ESP_LOGE(TAG,
+             "%ux%u cannot be rotated by %u degrees: the height must be a multiple of %u and the width a multiple of 8",
              this->width_, this->height_, this->rotation_, block_width);
     return false;
   }
