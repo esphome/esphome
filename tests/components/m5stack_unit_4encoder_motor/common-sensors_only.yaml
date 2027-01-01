@@ -1,0 +1,12 @@
+m5stack_unit_4encoder_motor:
+  i2c_id: i2c_bus
+  id: motor_hub
+
+sensor:
+  - platform: m5stack_unit_4encoder_motor
+    m5stack_unit_4encoder_motor_id: motor_hub
+    voltage:
+      name: Motor Driver Voltage
+    motor_1:
+      encoder:
+        name: Motor 1 Encoder
