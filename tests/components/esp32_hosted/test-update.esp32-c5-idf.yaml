@@ -1,0 +1,33 @@
+# A host with its own Wi-Fi and a coprocessor for Bluetooth, updated over the link
+esp32:
+  framework:
+    sdkconfig_options:
+      # esp_hosted configures mbedTLS with RSA, and its remote Wi-Fi glue collides with the host's own Wi-Fi library
+      CONFIG_MBEDTLS_RSA_C: y
+      CONFIG_ESP_HOSTED_HOST_FEAT_WIFI: n
+
+esp32_hosted:
+  type: spi
+  variant: ESP32C6
+  frequency: 10MHz
+  clk_pin: GPIO2
+  mosi_pin: GPIO1
+  miso_pin: GPIO0
+  cs_pin: GPIO3
+  handshake_pin: GPIO10
+  data_ready_pin: GPIO9
+  reset_pin: GPIO23
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+esp32_ble_tracker:
+
+http_request:
+
+update:
+  - platform: esp32_hosted
+    name: "Coprocessor Firmware Update"
+    type: http
+    source: https://esphome.github.io/esp-hosted-firmware/manifest/esp32c6.json
