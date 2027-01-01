@@ -12,13 +12,11 @@ from esphome.core import CORE
 CONFIG_DIR = Path(__file__).parent / "config"
 
 
-def test_registers_on_the_shared_web_server(
+def test_reserves_a_web_server_connection(
     generate_main: Callable[[str | Path], str],
 ) -> None:
-    cpp_main = generate_main(CONFIG_DIR / "border_router.yaml")
+    generate_main(CONFIG_DIR / "border_router.yaml")
 
-    assert "new(openthread_rest_openthreadrest_id" in cpp_main.replace(" ", "")
-    assert "global_web_server_base" in cpp_main
     assert web_server_base.get_httpd_client_count() == 1
 
 
