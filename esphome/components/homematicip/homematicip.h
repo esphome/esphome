@@ -242,12 +242,17 @@ class Device final {
       this->contact_publisher_(connected, rssi);
 #endif
   }
+  bool sleeps_() const {
+#ifdef USE_HOMEMATICIP_SLEEPING
+    return this->is_sleeping_;
+#else
+    return false;
+#endif
+  }
   void request_(Task task) {
     if (task == Task::TASK_STATUS) {
-#ifdef USE_HOMEMATICIP_SLEEPING
-      if (this->is_sleeping_)
+      if (this->sleeps_())
         return;  // It would not hear this, and reports its state every few minutes
-#endif
       this->unasked_channels_ = this->status_channels_;
     }
     this->requested_ |= static_cast<uint8_t>(task);
@@ -294,6 +299,9 @@ class Device final {
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
   uint32_t challenged_at_{0};
+  /// Of the newest message that came before the device was verified, also if that of another device replaced it
+  uint32_t held_counter_{0};
+  uint32_t held_at_{0};
 #ifdef USE_HOMEMATICIP_CUSTOM
   LazyCallbackManager<void(std::span<const uint8_t>)> message_callback_;
 #endif
@@ -401,10 +409,19 @@ class HomematicIP final : public Component {
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now);
   void handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now);
-#if defined(USE_HOMEMATICIP_BUTTON_PUBLISHER) || defined(USE_HOMEMATICIP_SLEEPING)
+  /// The last message of a device that was not verified, until it soon proves that this is no recording. There is only
+  /// one, so of several devices that are back at the same moment, some have to send theirs again. One that sleeps does
+  /// not do that, so the others do not replace its message.
+  Frame &held_message_(const Device &device) {
+#ifdef USE_HOMEMATICIP_SLEEPING
+    if (device.is_sleeping_)
+      return this->held_message_of_sleeping_;
+#endif
+    return this->held_message_of_others_;
+  }
+  void hold_message_(Device &device, const Frame &frame, uint32_t now);
   /// Of a message from before the device was verified
   void log_ignored_(const Device &device, const LogString *what);
-#endif
 #ifdef USE_HOMEMATICIP_CUSTOM
   /// The log shows the messages that a custom device sends and gets, as this is what it takes to support it.
   void log_message_(const Device &device, const LogString *verb, std::span<const uint8_t> message);
@@ -472,10 +489,9 @@ class HomematicIP final : public Component {
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
+  Frame held_message_of_others_;
 #ifdef USE_HOMEMATICIP_SLEEPING
-  /// The last message of a device that sleeps, until it proves that this is no recording. One is enough, as two devices
-  /// rarely send at the same moment. The state of the first one is then known with its next message.
-  Frame unverified_;
+  Frame held_message_of_sleeping_;
 #endif
   Exchange exchange_;
   Pairing pairing_{};

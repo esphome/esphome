@@ -1,0 +1,20 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_LWIP_SNTP_MAX_SERVERS: "2"
+
+wifi:
+  ssid: "testssid"
+  password: "testpassword"
+
+time:
+  - platform: sntp
+    servers:
+      - 192.168.1.1
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org

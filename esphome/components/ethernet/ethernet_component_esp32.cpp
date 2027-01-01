@@ -12,9 +12,9 @@
 #include <cinttypes>
 #include "esp_event.h"
 #include <esp_task.h>
-#if USE_NETWORK_IPV6
 #include <esp_netif_net_stack.h>
 #include <lwip/netif.h>
+#if USE_NETWORK_IPV6
 #if !USE_NETWORK_IPV4
 #include <lwip/dhcp6.h>
 #endif
@@ -72,6 +72,12 @@
 #include "esp_eth_phy_ch390.h"
 #endif
 
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+#include <lwip/prot/tcp.h>
+#include <lwip/tcp.h>
+#include "ethernet_lwip_hooks.h"
+#endif
+
 #ifdef USE_ETHERNET_SPI
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
@@ -110,6 +116,25 @@ static esp_err_t eth_input_to_psram(esp_eth_handle_t handle, uint8_t *buffer, ui
     }
   }
   return esp_netif_receive(static_cast<esp_netif_t *>(priv), buffer, length, nullptr);
+}
+#endif
+
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+// Written and read only on lwIP's TCP/IP task
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static struct netif *tcp_window_limited_netif = nullptr;
+
+static bool tcp_pcb_on_netif(const struct tcp_pcb *pcb, struct netif *netif) {
+#if LWIP_IPV6
+  if (IP_IS_V6(&pcb->local_ip)) {
+    return netif_get_ip6_addr_match(netif, ip_2_ip6(&pcb->local_ip)) >= 0;
+  }
+#endif
+#if LWIP_IPV4
+  return ip4_addr_eq(ip_2_ip4(&pcb->local_ip), netif_ip4_addr(netif));
+#else
+  return false;
+#endif
 }
 #endif
 
@@ -657,6 +682,18 @@ void EthernetComponent::ethernet_lazy_init_() {
     }
   }
 #endif
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+  // Set on lwIP's task: Wi-Fi traffic may already run when ethernet starts late
+  err = esp_netif_tcpip_exec(
+      [](void *ctx) -> esp_err_t {
+        tcp_window_limited_netif = static_cast<struct netif *>(ctx);
+        return ESP_OK;
+      },
+      esp_netif_get_netif_impl(this->eth_netif_));
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "TCP window not limited: %s", esp_err_to_name(err));
+  }
+#endif
 #if USE_NETWORK_IPV6 && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
   // Since IDF 5.5 the internal EMAC drops multicast groups that were never added (before,
   // it passed all multicast), and lwIP never adds all-nodes, so router advertisements
@@ -826,6 +863,11 @@ void EthernetComponent::dump_config() {
   if (this->ethernet_initialized_) {
     ESP_LOGCONFIG(TAG, "  RX frames: %s",
                   rx_psram_installed ? LOG_STR_LITERAL("PSRAM") : LOG_STR_LITERAL("internal RAM"));
+  }
+#endif
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+  if (this->ethernet_initialized_) {
+    ESP_LOGCONFIG(TAG, "  TCP window limit: %u", USE_ETHERNET_TCP_WINDOW_LIMIT);
   }
 #endif
 }
@@ -1350,5 +1392,25 @@ void EthernetComponent::yt8531_phy_init_() {
 #endif
 
 }  // namespace esphome::ethernet
+
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+// lwIP keeps its own larger window, so data that arrives is still accepted and the advertised right edge
+// never moves back
+uint32_t *esphome_ethernet_tcp_out_add_tcpopts(struct pbuf * /*p*/, struct tcp_hdr *hdr, const struct tcp_pcb *pcb,
+                                               uint32_t *opts) {
+  struct netif *netif = esphome::ethernet::tcp_window_limited_netif;
+  // pcb is null for a reset sent without a connection
+  if (pcb == nullptr || netif == nullptr || !esphome::ethernet::tcp_pcb_on_netif(pcb, netif)) {
+    return opts;
+  }
+  // The window of a SYN is never scaled
+  const uint16_t window = USE_ETHERNET_TCP_WINDOW_LIMIT;
+  const uint16_t limit = (TCPH_FLAGS(hdr) & TCP_SYN) != 0 ? window : RCV_WND_SCALE(pcb, window);
+  if (lwip_ntohs(hdr->wnd) > limit) {
+    hdr->wnd = lwip_htons(limit);
+  }
+  return opts;
+}
+#endif
 
 #endif  // USE_ETHERNET && USE_ESP32
