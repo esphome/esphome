@@ -16,6 +16,8 @@ class ZigbeeEventOrder {
   uint32_t handled() { return ++this->handled_; }
   /// The number of the event being handled.
   uint32_t current() const { return this->handled_; }
+  /// Events are queued that the main loop has not taken yet; read with the stack lock held.
+  bool waiting() const { return this->queued_ != this->handled_; }
 
  protected:
   uint32_t queued_{0};

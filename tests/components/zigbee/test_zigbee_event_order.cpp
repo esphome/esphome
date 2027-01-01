@@ -42,6 +42,19 @@ TEST(ZigbeeEventOrder, NoWriteYetAppliesEveryValue) {
   EXPECT_FALSE(queued_before_write(order.handled(), 0));
 }
 
+// A write of the light's own mode waits while a queued hub value may carry a newer one
+TEST(ZigbeeEventOrder, WaitingUntilEveryQueuedEventIsHandled) {
+  ZigbeeEventOrder order;
+  EXPECT_FALSE(order.waiting());
+  order.queued();
+  order.queued();
+  EXPECT_TRUE(order.waiting());
+  order.handled();
+  EXPECT_TRUE(order.waiting());
+  order.handled();
+  EXPECT_FALSE(order.waiting());
+}
+
 TEST(ZigbeeEventOrder, CountersWrap) {
   EXPECT_FALSE(queued_before_write(0, UINT32_MAX));
   EXPECT_TRUE(queued_before_write(UINT32_MAX, 0));

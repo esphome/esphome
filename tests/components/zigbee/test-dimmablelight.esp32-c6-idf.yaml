@@ -8,7 +8,6 @@ light:
     id: my_dimmable_light
     name: dimmable_light
     output: float_out
-    transition_state_publish_interval: 500ms
 
 output:
   - platform: template

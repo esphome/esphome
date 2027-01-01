@@ -216,8 +216,10 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
     return;
   }
   const uint16_t value16 = *static_cast<const uint16_t *>(value);
+  // the latest of a color temperature and a color wins
   if (attribute.id == EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID) {
     this->zigbee_ct_ = value16;
+    this->zigbee_xy_set_ = false;
     this->schedule_call_();
     return;
   }
@@ -228,6 +230,7 @@ void ZigbeeLight::on_value(ezb_zcl_attribute_t attribute) {
   float r, g, b;
   if (this->x_ != 0xFFFF && this->y_ != 0xFFFF && xy_to_rgb(this->x_, this->y_, r, g, b)) {
     this->zigbee_xy_set_ = true;
+    this->zigbee_ct_ = 0;
     this->schedule_call_();
   }
 #endif
@@ -313,7 +316,7 @@ void ZigbeeLight::apply_on_off_(bool on) {
   this->zigbee_on_ = on;
   this->zigbee_on_set_ = true;
 #ifdef USE_LIGHT_BRIGHTNESS
-  if (!on) {
+  if (!on && this->has_level_) {
     // the zigbee sdk always sets brightness to the minimum while turning off (fade out).
     // Afterwards the attribute restores the previous level, but the application is not notified.
     if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
@@ -324,6 +327,10 @@ void ZigbeeLight::apply_on_off_(bool on) {
     uint8_t level;
     if (this->read_attr_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, level)) {
       this->zigbee_level_ = level;
+    } else {
+      // a level from the off's fade would be its minimum, so none is applied
+      this->zigbee_level_ = LEVEL_UNSET;
+      ESP_LOGW(TAG, "Could not read the level after off");
     }
     esp_zigbee_lock_release();
   }
@@ -361,6 +368,13 @@ void ZigbeeLight::sync_color_mode_() {
   }
   if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
     // in case lock fails (unlikely), retry with the mode the light has then
+    this->set_timeout(COLOR_MODE_RETRY_TIMEOUT_ID, 50, [this]() { this->sync_color_mode_(); });
+    return;
+  }
+  if (this->zb_->event_order().waiting()) {
+    // a queued hub value may come from a newer command with another mode; writing this one over it would make the
+    // X/Y filter drop that command
+    esp_zigbee_lock_release();
     this->set_timeout(COLOR_MODE_RETRY_TIMEOUT_ID, 50, [this]() { this->sync_color_mode_(); });
     return;
   }
@@ -512,7 +526,13 @@ void ZigbeeLight::set_attr_internal() {
   if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
     return;
   }
-  if (this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE && !this->stop_stack_changes_()) {
+  if (this->sync_state_ == ZigbeeSyncState::ZIGBEE_SYNC_STATE_LOCAL_CHANGE) {
+    if (!this->stop_stack_changes_()) {
+      esp_zigbee_lock_release();
+      return;
+    }
+  } else if (this->zb_->event_order().waiting()) {
+    // not over hub values still queued, whose mode may be newer; set_attr_requested_ stays set for a later pass
     esp_zigbee_lock_release();
     return;
   }
