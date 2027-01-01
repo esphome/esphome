@@ -141,6 +141,23 @@ TEST_F(UnpairTest, NothingIsSentToADeviceThatIsGone) {
   EXPECT_EQ(this->radio_.sent.size(), sent);
 }
 
+// For example after a double click
+TEST_F(UnpairTest, NothingIsSentWhenADeviceThatIsGoneIsUnpairedAgain) {
+  this->start_with_lamp_();
+  this->unpair_until_it_is_ready_();
+  this->run_until_([this] { return !this->lamp_.paired; });
+  this->run_(100);
+  const size_t sent = this->radio_.sent.size();
+  this->hub_->unpair(1);
+  this->run_(60000);
+  this->device_->send_command({2, 4, 200});
+  this->run_(60000);
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+  EXPECT_EQ(this->lost_, (std::vector<Bytes>{{}, {2, 4, 200}}));
+  this->hub_->pair(1, QR_CODE_2);
+  this->replace_lamp_(300);
+}
+
 // As recorded from a plug, it sends one more message that wants an answer. Only the reply to it is sent.
 TEST_F(UnpairTest, NoAnswerIsSentToADeviceThatIsGone) {
   this->pair_and_verify_();

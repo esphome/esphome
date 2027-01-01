@@ -581,7 +581,6 @@ void HomematicIP::unpair(uint32_t number) {
     this->pairing_reply_ = {};
   }
   (*device)->unpairing_ = true;
-  (*device)->unpaired_ = false;
   (*device)->request_(Task::TASK_STATUS);  // So that it does so now
 }
 #endif
