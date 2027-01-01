@@ -102,7 +102,8 @@ void log_humidifier(const char *tag, const char *prefix, const char *type, Humid
 }
 
 void Humidifier::publish_state() {
-  ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()), ONOFFMAYBE(this->get_state()));
+  ESP_LOGV(TAG, "'%s' >> %s", LOG_STR_ARG(this->get_log_name()),
+           this->has_state() ? ONOFF(this->is_on()) : LOG_STR_ARG(LOG_STR_UNKNOWN));
 #if defined(USE_HUMIDIFIER) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_humidifier_update(this);
 #endif
