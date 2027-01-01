@@ -2,6 +2,8 @@ import logging
 
 import esphome.codegen as cg
 from esphome.components import time as time_
+from esphome.components.esp32 import set_idf_sdkconfig_default
+from esphome.components.rp2 import add_lwip_option
 from esphome.components.time import DOMAIN as TIME_DOMAIN
 from esphome.config_helpers import merge_platform_entries
 import esphome.config_validation as cv
@@ -108,6 +110,18 @@ async def to_code(config: ConfigType) -> None:
     var = await cg.new_component(config, *servers)
     await time_.register_time(var, config)
 
-    if CORE.is_esp8266 and len(servers) > 1:
-        # We need LwIP features enabled to get 3 SNTP servers (not just one)
-        cg.add_build_flag("-DPIO_FRAMEWORK_ARDUINO_LWIP2_LOW_MEMORY")
+    if (count := len(servers)) > 1:
+        if CORE.is_esp32:
+            set_idf_sdkconfig_default("CONFIG_LWIP_SNTP_MAX_SERVERS", count)
+        elif CORE.is_rp2:
+            add_lwip_option("SNTP_MAX_SERVERS", count)
+        elif CORE.is_libretiny:
+            cg.add_platformio_option(
+                "custom_options.lwip", [f"SNTP_MAX_SERVERS={count}"]
+            )
+        elif CORE.is_esp8266 and servers != DEFAULT_SERVERS:
+            # The prebuilt lwIP polls one server; only its IPv6 build polls three
+            _LOGGER.warning(
+                "SNTP on ESP8266 uses only the first server (all 3 with enable_ipv6), "
+                "the rest are ignored"
+            )

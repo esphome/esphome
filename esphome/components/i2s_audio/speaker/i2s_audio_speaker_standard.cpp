@@ -144,7 +144,7 @@ void I2SAudioSpeaker::run_speaker_task() {
     if (audio_source != nullptr) {
       // audio_source is nullptr if the ring buffer fails to allocate
       this->write_gate_.open();
-      this->audio_ring_buffer_ = temp_ring_buffer;
+      this->set_ring_buffer_(temp_ring_buffer);
       successful_setup = true;
     }
   }

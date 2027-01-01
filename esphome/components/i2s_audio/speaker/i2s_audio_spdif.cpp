@@ -105,7 +105,7 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
 
   size_t bytes_written = 0;
   if (this->is_running() || task_active) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->audio_ring_buffer_.lock();
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
     uint32_t mark;
     if (temp_ring_buffer != nullptr && this->write_gate_.begin_write(mark)) {
       // In SPDIF mode, a tiny wait helps avoid transient 0-byte writes during short backpressure windows.
@@ -168,7 +168,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
                                                         static_cast<uint8_t>(bytes_per_frame));
     if (audio_source != nullptr) {
       this->write_gate_.open();
-      this->audio_ring_buffer_ = temp_ring_buffer;
+      this->set_ring_buffer_(temp_ring_buffer);
       successful_setup = true;
     }
   }

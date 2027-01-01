@@ -100,6 +100,21 @@ TEST_F(ContactTest, ReportsEachChange) {
   EXPECT_TRUE(connected);
 }
 
+// It is still paired, and the hub hears it
+TEST_F(ContactTest, StaysConnectedWhileItMissesThatItIsUnpaired) {
+  this->pair_();
+  this->contact_.move(true);
+  this->run_(1000);
+  this->hub_->unpair(1);
+  for (int i = 0; i < 10; i++) {
+    this->radio_.lose_from_access_point = 1000;
+    this->contact_.move(i % 2 != 0);
+    this->run_(5 * 60 * 1000);
+    EXPECT_TRUE(connected) << i;
+    EXPECT_EQ(this->is_open_(), i % 2 != 0) << i;
+  }
+}
+
 TEST_F(ContactTest, WarnsAboutTheBatteryAlsoWhenItIsEmpty) {
   this->pair_();
   this->contact_.move(true);
@@ -290,6 +305,34 @@ TEST_F(ContactTest, WorksWithBadReception) {
   EXPECT_GE(right, 185);
 }
 
+TEST_F(ContactTest, IsNotReportedAsSilentOnceItIsUnpaired) {
+  this->pair_();
+  this->contact_.move(true);
+  this->run_(1000);
+  this->hub_->unpair(1);
+  this->contact_.move(false);
+  this->run_until_([this] { return this->contact_.is_ready; });
+  // It can still send until it has forgotten the key
+  this->contact_.report(this->contact_.status(), 0x85, this->radio_.now + 300);
+  this->run_(2000);
+  EXPECT_FALSE(this->contact_.paired);
+  EXPECT_FALSE(connected);
+  const int failures = this->entity_->failures;
+  connected = true;  // To see whether it is published again
+  this->run_(20 * 60 * 1000);
+  EXPECT_EQ(this->entity_->failures, failures);
+  EXPECT_TRUE(connected);
+  this->hub_->pair(1, QR_CODE);
+  this->run_(20000);
+  ASSERT_TRUE(this->contact_.paired);
+  this->contact_.move(true);
+  this->run_(1000);
+  EXPECT_TRUE(connected);
+  this->run_(16 * 60 * 1000);
+  EXPECT_FALSE(connected);
+  EXPECT_EQ(this->entity_->failures, failures + 1);
+}
+
 class TwoContactsTest : public ContactTest {
  protected:
   void create() override {
@@ -334,10 +377,7 @@ TEST_F(TwoContactsTest, OneThatStillSendsDoesNotHideOneThatIsGone) {
 TEST_F(TwoContactsTest, AMessageOfAnotherModelDoesNotReplaceThatOfAContact) {
   this->other_sleeps_ = false;
   this->pair_both_();
-  this->radio_.loss = 1;
-  this->restart_();
-  this->run_(10000);
-  this->radio_.loss = 0;
+  this->restart_unverified_();
   this->contact_.move(true);
   this->run_until_counter_request_();
   this->radio_.lose_from_device = 1;  // It sends the proof again 150 ms later

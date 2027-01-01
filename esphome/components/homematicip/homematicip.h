@@ -242,12 +242,17 @@ class Device final {
       this->contact_publisher_(connected, rssi);
 #endif
   }
+  bool sleeps_() const {
+#ifdef USE_HOMEMATICIP_SLEEPING
+    return this->is_sleeping_;
+#else
+    return false;
+#endif
+  }
   void request_(Task task) {
     if (task == Task::TASK_STATUS) {
-#ifdef USE_HOMEMATICIP_SLEEPING
-      if (this->is_sleeping_)
+      if (this->sleeps_())
         return;  // It would not hear this, and reports its state every few minutes
-#endif
       this->unasked_channels_ = this->status_channels_;
     }
     this->requested_ |= static_cast<uint8_t>(task);
@@ -257,6 +262,20 @@ class Device final {
   bool is_custom_() const {
 #ifdef USE_HOMEMATICIP_CUSTOM
     return this->type_ == ANY_TYPE;
+#else
+    return false;
+#endif
+  }
+  bool is_unpairing_() const {
+#ifdef USE_HOMEMATICIP_UNPAIR
+    return this->unpairing_;
+#else
+    return false;
+#endif
+  }
+  bool is_unpaired_() const {
+#ifdef USE_HOMEMATICIP_UNPAIR
+    return this->unpaired_;
 #else
     return false;
 #endif
@@ -294,6 +313,9 @@ class Device final {
   /// A counter of this side that the device has to send back, which no earlier recording can contain. 0 if not asked.
   uint32_t challenge_{0};
   uint32_t challenged_at_{0};
+  /// Of the newest message that came before the device was verified, also if that of another device replaced it
+  uint32_t held_counter_{0};
+  uint32_t held_at_{0};
 #ifdef USE_HOMEMATICIP_CUSTOM
   LazyCallbackManager<void(std::span<const uint8_t>)> message_callback_;
 #endif
@@ -338,6 +360,10 @@ class Device final {
   uint8_t sent_level_{NO_LEVEL};  // Whose bit the answer to the command clears
   static constexpr uint8_t NO_LEVEL = 0xFF;
 #endif
+#ifdef USE_HOMEMATICIP_UNPAIR
+  bool unpairing_{false};  // Until it is paired again, as it may miss the end
+  bool unpaired_{false};   // It seems to have forgotten the key
+#endif
   bool is_interrupted_{false};  // The answer to the last message may still come
   uint8_t failures_{0};         // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
@@ -374,6 +400,10 @@ class HomematicIP final : public Component {
   void dump_config() override;
   /// Lets a device join in the next minutes, with its number in the configuration and the text of its QR code.
   void pair(uint32_t number, const std::string &code);
+#ifdef USE_HOMEMATICIP_UNPAIR
+  /// Makes a device forget the network key, so that it can be paired again without a reset by hand.
+  void unpair(uint32_t number);
+#endif
 
   SLOT_LIST(Device, devices_, register_device, HOMEMATICIP_DEVICE_COUNT)
 
@@ -401,10 +431,19 @@ class HomematicIP final : public Component {
   void receive_pairing_request_(const Frame &frame, uint32_t now);
   void receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now);
   void handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now);
-#if defined(USE_HOMEMATICIP_BUTTON_PUBLISHER) || defined(USE_HOMEMATICIP_SLEEPING)
+  /// The last message of a device that was not verified, until it soon proves that this is no recording. There is only
+  /// one, so of several devices that are back at the same moment, some have to send theirs again. One that sleeps does
+  /// not do that, so the others do not replace its message.
+  Frame &held_message_(const Device &device) {
+#ifdef USE_HOMEMATICIP_SLEEPING
+    if (device.is_sleeping_)
+      return this->held_message_of_sleeping_;
+#endif
+    return this->held_message_of_others_;
+  }
+  void hold_message_(Device &device, const Frame &frame, uint32_t now);
   /// Of a message from before the device was verified
   void log_ignored_(const Device &device, const LogString *what);
-#endif
 #ifdef USE_HOMEMATICIP_CUSTOM
   /// The log shows the messages that a custom device sends and gets, as this is what it takes to support it.
   void log_message_(const Device &device, const LogString *verb, std::span<const uint8_t> message);
@@ -417,6 +456,11 @@ class HomematicIP final : public Component {
   /// it back.
   void finish_late_command_(Device &device);
 
+  /// For a device that is unpaired, as the next one with its number must not get what was meant for it. Returns whether
+  /// there was a command.
+  bool drop_requests_(Device &device);
+  /// The confirmation was sent as the reply. If the device missed it, this starts again with its next message.
+  void finish_unpairing_(Device &device, uint32_t counter, uint32_t now);
   void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
   bool has_stop_(uint32_t now) const;
   bool start_exchange_(uint32_t now);
@@ -472,10 +516,9 @@ class HomematicIP final : public Component {
   Airtime request_airtime_;
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
+  Frame held_message_of_others_;
 #ifdef USE_HOMEMATICIP_SLEEPING
-  /// The last message of a device that sleeps, until it proves that this is no recording. One is enough, as two devices
-  /// rarely send at the same moment. The state of the first one is then known with its next message.
-  Frame unverified_;
+  Frame held_message_of_sleeping_;
 #endif
   Exchange exchange_;
   Pairing pairing_{};
