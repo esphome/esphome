@@ -184,6 +184,11 @@ bool gpio_wakeup_attach(gpio_num_t pin, gpio_int_type_t type, void (*func)(void 
 #ifdef GPIO_WAKE_EXT1
   arm_ext1(ext1_bit, wake_type == GPIO_INTR_HIGH_LEVEL);
 #else
+#if SOC_LP_IO_CLOCK_IS_INDEPENDENT
+  // Each gpio_wakeup_enable() takes an LP IO clock reference; drop the one from the last attach
+  if (gpio_wake_armed & bit)
+    gpio_wakeup_disable(pin);
+#endif
   gpio_wakeup_enable(pin, wake_type);
   esp_sleep_enable_gpio_wakeup();
 #endif
