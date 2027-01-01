@@ -221,27 +221,7 @@ class AsyncWebServerRequest {
   void init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type);
 };
 
-class AsyncWebServer;
-
-class AsyncWebHandler {
- public:
-  virtual ~AsyncWebHandler() {}
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual bool canHandle(AsyncWebServerRequest *request) const { return false; }
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual void handleRequest(AsyncWebServerRequest *request) {}
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual void handleUpload(AsyncWebServerRequest *request, const std::string &filename, size_t index, uint8_t *data,
-                            size_t len, bool final) {}
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {}
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual bool isRequestHandlerTrivial() const { return true; }
-
- private:
-  friend class AsyncWebServer;
-  std::atomic<AsyncWebHandler *> next_handler_{nullptr};
-};
+class AsyncWebHandler;
 
 class AsyncWebServer {
  public:
@@ -302,6 +282,26 @@ class AsyncWebServer {
   std::atomic<AsyncWebHandler *> handlers_{nullptr};
   Callback<void(AsyncWebServerRequest *)> on_not_found_{};
   std::atomic<bool> has_not_found_{false};  // set once on_not_found_ is complete
+};
+
+class AsyncWebHandler {
+ public:
+  virtual ~AsyncWebHandler() {}
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual bool canHandle(AsyncWebServerRequest *request) const { return false; }
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual void handleRequest(AsyncWebServerRequest *request) {}
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual void handleUpload(AsyncWebServerRequest *request, const std::string &filename, size_t index, uint8_t *data,
+                            size_t len, bool final) {}
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {}
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual bool isRequestHandlerTrivial() const { return true; }
+
+ private:
+  friend class AsyncWebServer;
+  std::atomic<AsyncWebHandler *> next_handler_{nullptr};
 };
 
 /// A response that keeps its connection open and is written from the main loop, such as an event stream or
