@@ -22,10 +22,8 @@ void XDB401Component::setup() {
 
   uint8_t meas_resp[1] = {};
   i2c::ErrorCode err_code = this->read_register(REG_MAKE_MEASURE, meas_resp, sizeof(meas_resp));
-  if (err_code != i2c::ERROR_OK) {
-    this->mark_failed(LOG_STR("I2C communication failed"));
+  if (!this->setup_check(err_code == i2c::ERROR_OK, LOG_STR("I2C communication failed")))
     return;
-  }
 
   this->comm_err_counter_ = 0;
 }
@@ -35,8 +33,7 @@ void XDB401Component::dump_config() {
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
   ESP_LOGCONFIG(TAG, "  Pressure Range: %u bar", this->pressure_range_bar_);
-  LOG_SENSOR("  ", "Pressure", this->pressure_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void XDB401Component::handle_comm_failure_(const char *message) {

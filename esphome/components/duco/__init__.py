@@ -5,10 +5,13 @@ from esphome.const import CONF_DISCOVERY, CONF_ID, CONF_TIME, CONF_TIME_ID
 from esphome.core import ID
 from esphome.types import ConfigType
 
-CODEOWNERS = ["@kokx"]
+CODEOWNERS = ["@kokx", "@w1ll14m"]
 DEPENDENCIES = ["uart"]
 DOMAIN = "duco"
 MULTI_CONF = True
+
+# The ventilation box's own node address
+BOX_NODE = 1
 
 CONF_DISABLE_CRC = "disable_crc"
 CONF_DUCO_ID = "duco_id"
@@ -54,13 +57,11 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
     baud_rate=57600,
     require_tx=True,
     require_rx=True,
-    data_bits=8,
-    parity="NONE",
-    stop_bits=1,
+    framing=uart.Framing.F_8N1,
 )
 
 
-_request_device_slot = cg.slot_counter("DUCO_DEVICE_COUNT")
+_register_device = cg.slot_list("DUCO_DEVICE_COUNT", "register_device", DOMAIN)
 
 
 async def register_duco_device(var: cg.MockObj, config: ConfigType, hub_id: ID) -> None:
@@ -68,8 +69,7 @@ async def register_duco_device(var: cg.MockObj, config: ConfigType, hub_id: ID) 
     await cg.register_component(var, config)
     hub = await cg.get_variable(hub_id)
     await cg.register_parented(var, hub)
-    _request_device_slot(str(hub_id))
-    cg.add(hub.register_device(var))
+    cg.add(_register_device(hub, var))
 
 
 async def to_code(config: ConfigType) -> None:
@@ -82,6 +82,5 @@ async def to_code(config: ConfigType) -> None:
 
     if (time_config := config.get(CONF_TIME)) is not None:
         clock = await cg.get_variable(time_config[CONF_TIME_ID])
-        time_var = cg.new_Pvariable(time_config[CONF_ID], clock)
-        await cg.register_component(time_var, time_config)
+        time_var = await cg.new_component(time_config, clock)
         await cg.register_parented(time_var, var)

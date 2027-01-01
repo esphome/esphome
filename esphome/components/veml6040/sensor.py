@@ -11,12 +11,10 @@ from esphome.const import (
     CONF_GLASS_ATTENUATION_FACTOR,
     CONF_ILLUMINANCE,
     CONF_INTEGRATION_TIME,
-    DEVICE_CLASS_ILLUMINANCE,
     ICON_LIGHTBULB,
     ICON_THERMOMETER,
     STATE_CLASS_MEASUREMENT,
     UNIT_KELVIN,
-    UNIT_LUX,
 )
 from esphome.types import ConfigType
 
@@ -57,10 +55,7 @@ CONFIG_SCHEMA = (
             cv.Optional(CONF_BLUE_CHANNEL): color_channel_schema,
             cv.Optional(CONF_WHITE_CHANNEL): color_channel_schema,
             cv.Optional(CONF_ILLUMINANCE): sensor.sensor_schema(
-                unit_of_measurement=UNIT_LUX,
-                accuracy_decimals=1,
-                device_class=DEVICE_CLASS_ILLUMINANCE,
-                state_class=STATE_CLASS_MEASUREMENT,
+                kind=sensor.ILLUMINANCE, accuracy_decimals=1
             ),
             cv.Optional(CONF_COLOR_TEMPERATURE): sensor.sensor_schema(
                 unit_of_measurement=UNIT_KELVIN,
@@ -90,10 +85,11 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_GLASS_ATTENUATION_FACTOR],
         config[CONF_COLOR_TEMPERATURE_OFFSET],
     )
-    sensors = sensor.sub_sensors(config)
-    await sensors(CONF_RED_CHANNEL, var.set_red_sensor)
-    await sensors(CONF_GREEN_CHANNEL, var.set_green_sensor)
-    await sensors(CONF_BLUE_CHANNEL, var.set_blue_sensor)
-    await sensors(CONF_WHITE_CHANNEL, var.set_white_sensor)
-    await sensors(CONF_ILLUMINANCE, var.set_illuminance_sensor)
-    await sensors(CONF_COLOR_TEMPERATURE, var.set_color_temperature_sensor)
+    await sensor.sub_sensors(config, hub=var).each(
+        CONF_RED_CHANNEL,
+        CONF_GREEN_CHANNEL,
+        CONF_BLUE_CHANNEL,
+        CONF_WHITE_CHANNEL,
+        CONF_ILLUMINANCE,
+        CONF_COLOR_TEMPERATURE,
+    )

@@ -4,10 +4,9 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <memory>
 #include <string>
-#include <thread>
+#include <vector>
 
 namespace esphome::core::testing {
 
@@ -26,7 +25,7 @@ TEST(Scheduler, TimeoutAddedByACancelledCallbackIsVisibleAfterCall) {
     scheduler.cancel_timeout(&component, "first");
     scheduler.set_timeout(&component, "second", 100, [&fired]() { fired = true; });
   });
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  delay(5);
   scheduler.call(millis());
 
   auto next = scheduler.next_schedule_in(millis());
@@ -36,7 +35,7 @@ TEST(Scheduler, TimeoutAddedByACancelledCallbackIsVisibleAfterCall) {
   EXPECT_LE(next_ms, 100u);
   EXPECT_FALSE(fired);
 
-  std::this_thread::sleep_for(std::chrono::milliseconds(120));
+  delay(120);
   scheduler.call(millis());
   EXPECT_TRUE(fired);
   EXPECT_FALSE(scheduler.next_schedule_in(millis()).has_value());
@@ -56,7 +55,7 @@ TEST(Scheduler, CancelledItemOfFailedComponentIsCountedAsRemoved) {
   scheduler.process_to_add();
   scheduler.cancel_timeout(&failing, "cancelled");
   failing.mark_failed();
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  delay(5);
   scheduler.call(millis());
 
   // Four cancelled items behind a live one stay below the full cleanup threshold of five, so their callbacks are
@@ -78,5 +77,58 @@ TEST(Scheduler, CancelledItemOfFailedComponentIsCountedAsRemoved) {
   EXPECT_EQ(token.use_count(), 1);
   scheduler.trim_freelist();
 }
+
+// Names are matched by pointer first; a name with equal text in another buffer must still cancel or replace the item
+TEST(Scheduler, NameInAnotherBufferWithEqualTextMatches) {
+  Scheduler scheduler;
+  SchedulerTestComponent component;
+  static char first[] = "update";
+  static char second[] = "update";
+  ASSERT_NE(static_cast<const char *>(first), static_cast<const char *>(second));
+  bool cancelled_ran = false;
+  int replaced_runs = 0;
+
+  scheduler.set_timeout(&component, first, 1, [&cancelled_ran]() { cancelled_ran = true; });
+  EXPECT_TRUE(scheduler.cancel_timeout(&component, second));
+
+  scheduler.set_timeout(&component, first, 1, [&replaced_runs]() { replaced_runs += 10; });
+  scheduler.set_timeout(&component, second, 1, [&replaced_runs]() { replaced_runs += 1; });
+  delay(5);
+  scheduler.call(millis());
+
+  EXPECT_FALSE(cancelled_ran);
+  EXPECT_EQ(replaced_runs, 1);
+  scheduler.trim_freelist();
+}
+
+#ifndef ESPHOME_THREAD_SINGLE
+// Work deferred while the defer queue drains waits for the next call() and keeps its order, and an item cancelled
+// before it runs never runs
+TEST(Scheduler, WorkDeferredWhileDrainingRunsNextCallInOrder) {
+  Scheduler scheduler;
+  SchedulerTestComponent component;
+  std::vector<int> order;
+  static constexpr uint32_t CANCELLED_ID = 7;
+
+  scheduler.set_timeout(&component, static_cast<const char *>(nullptr), 0, [&]() {
+    order.push_back(1);
+    scheduler.set_timeout(&component, static_cast<const char *>(nullptr), 0, [&order]() { order.push_back(3); });
+    scheduler.set_timeout(&component, CANCELLED_ID, 0, [&order]() { order.push_back(99); });
+    scheduler.set_timeout(&component, static_cast<const char *>(nullptr), 0, [&order]() { order.push_back(4); });
+  });
+  scheduler.set_timeout(&component, static_cast<const char *>(nullptr), 0, [&]() {
+    order.push_back(2);
+    EXPECT_TRUE(scheduler.cancel_timeout(&component, CANCELLED_ID));
+  });
+
+  scheduler.call(millis());
+  EXPECT_EQ(order, (std::vector<int>{1, 2}));
+  scheduler.call(millis());
+  EXPECT_EQ(order, (std::vector<int>{1, 2, 3, 4}));
+  scheduler.call(millis());
+  EXPECT_EQ(order, (std::vector<int>{1, 2, 3, 4}));
+  scheduler.trim_freelist();
+}
+#endif
 
 }  // namespace esphome::core::testing

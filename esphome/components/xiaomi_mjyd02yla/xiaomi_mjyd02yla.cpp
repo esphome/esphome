@@ -5,14 +5,12 @@ namespace esphome::xiaomi_mjyd02yla {
 
 ESPHOME_LOG_TAG(TAG, "xiaomi_mjyd02yla");
 
-void XiaomiMJYD02YLA::dump_config() {
+void XiaomiMJYD02YLA::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi MJYD02YL-A");
   this->dump_bindkey_(TAG);
   LOG_BINARY_SENSOR("  ", "Motion", this);
   LOG_BINARY_SENSOR("  ", "Light", this->light_binary_sensor_);
-  LOG_SENSOR("  ", "Idle Time", this->idle_time_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiMJYD02YLA::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

@@ -8,6 +8,8 @@
 
 #ifdef USE_SERIAL_PROXY
 
+#include <utility>
+
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/components/uart/uart.h"
@@ -58,7 +60,7 @@ enum SerialProxyLineStateFlag : uint32_t {
 enum class SerialProxyResult : uint8_t {
   SERIAL_PROXY_RESULT_OK,                ///< Operation completed or request accepted
   SERIAL_PROXY_RESULT_ASSUMED_SUCCESS,   ///< Platform cannot confirm TX drain; success assumed
-  SERIAL_PROXY_RESULT_PORT_IN_USE,       ///< Denied: another live client holds the port
+  SERIAL_PROXY_RESULT_PORT_IN_USE,       ///< Denied: a live client or a component on the device holds the port
   SERIAL_PROXY_RESULT_INVALID_ARGUMENT,  ///< A parameter value is out of range
   SERIAL_PROXY_RESULT_ERROR,             ///< Driver or hardware error
   SERIAL_PROXY_RESULT_TIMEOUT,           ///< Timed out before TX completed
@@ -112,6 +114,44 @@ class SerialProxyTap {
 };
 #endif
 
+#ifdef USE_SERIAL_PROXY_HOLD
+class SerialProxy;
+
+/// A component's exclusive hold on a serial proxy port, from SerialProxy::try_hold().
+///
+/// While it lasts, no API client can subscribe, the proxy does not read the UART and the
+/// tap is not served, so the holder has the wire to itself. The hold ends when this object
+/// is released or destroyed, so a holder that fails or returns early still frees the port.
+/// Empty when the hold was refused. Main loop only, like everything about the port.
+/// [[nodiscard]]: a hold nobody keeps ends at the end of the statement that made it.
+class [[nodiscard]] SerialProxyHold {
+ public:
+  SerialProxyHold() = default;
+  SerialProxyHold(const SerialProxyHold &) = delete;
+  SerialProxyHold &operator=(const SerialProxyHold &) = delete;
+  SerialProxyHold(SerialProxyHold &&other) noexcept : proxy_(std::exchange(other.proxy_, nullptr)) {}
+  SerialProxyHold &operator=(SerialProxyHold &&other) noexcept {
+    if (this != &other) {
+      this->release();
+      this->proxy_ = std::exchange(other.proxy_, nullptr);
+    }
+    return *this;
+  }
+  ~SerialProxyHold() { this->release(); }
+
+  explicit operator bool() const { return this->proxy_ != nullptr; }
+
+  /// End the hold now. Idempotent. Flush and restore any UART settings changed while holding first.
+  void release();
+
+ protected:
+  friend class SerialProxy;
+  explicit SerialProxyHold(SerialProxy *proxy) : proxy_(proxy) {}
+
+  SerialProxy *proxy_{nullptr};
+};
+#endif
+
 class SerialProxy final : public uart::UARTDevice, public Component {
  public:
   void setup() override;
@@ -119,10 +159,10 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::AFTER_CONNECTION; }
 
-  /// Get the instance index (position in Application's serial_proxies_ vector)
+  /// Get the instance index (position in App.get_serial_proxies())
   uint32_t get_instance_index() const { return this->instance_index_; }
 
-  /// Set the instance index (called by Application::register_serial_proxy)
+  /// Set the instance index (from codegen, its position in App.get_serial_proxies())
   void set_instance_index(uint32_t index) { this->instance_index_ = index; }
 
   /// Set the human-readable port name (from YAML configuration)
@@ -140,15 +180,18 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// Handle a mode change requested by an API client
   SerialProxyResult set_mode_from_client(api::APIConnection *api_connection, api::enums::SerialProxyMode mode);
 
-  /// Configure UART parameters and apply them
+  /// Configure UART parameters and apply them. Answers once the device has them, possibly
+  /// after this returns, so a client must wait for each answer before configuring again.
+  /// A USB UART with no device plugged in answers ERROR: the settings are kept and sent when
+  /// a device connects, but nothing has them yet.
   /// @param api_connection The API connection requesting the change
   /// @param baudrate Baud rate in bits per second
   /// @param flow_control True to enable hardware flow control
   /// @param parity Parity setting (0=none, 1=even, 2=odd)
   /// @param stop_bits Number of stop bits (1 or 2)
   /// @param data_size Number of data bits (5-8)
-  SerialProxyResult configure(api::APIConnection *api_connection, uint32_t baudrate, bool flow_control, uint8_t parity,
-                              uint8_t stop_bits, uint8_t data_size);
+  void configure(api::APIConnection *api_connection, uint32_t baudrate, bool flow_control, uint8_t parity,
+                 uint8_t stop_bits, uint8_t data_size);
 
   /// Get the currently subscribed API connection (nullptr if none)
   api::APIConnection *get_api_connection() { return this->api_connection_; }
@@ -202,7 +245,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 #endif
 
 #ifdef USE_SERIAL_PROXY_TAP
-  /// Attach a traffic observer. At most one, set once at setup time.
+  /// Attach a traffic observer. At most one, set once at setup time: a later call replaces the
+  /// tap. Code generation reserves the proxy's tap with serial_proxy.claim_tap(), which refuses a second one.
   void set_tap(SerialProxyTap *tap) { this->tap_ = tap; }
 
   /// Write bytes originating from the tap rather than from a client. Bypasses the
@@ -218,8 +262,8 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   }
 
   /// Whether the tap is currently being served bytes. Can flip false with no callback
-  /// (a subscriber attaching in RAW mode, say), so a tap should check before starting
-  /// protocol work and when a reply seems overdue.
+  /// (a subscriber attaching in RAW mode, or a component on the device holding the port,
+  /// say), so a tap should check before starting protocol work and when a reply seems overdue.
   bool tap_is_observed() const { return this->tap_observing_(); }
 
   /// Resume reading after a tap's needs change. loop() disables itself when there is
@@ -236,6 +280,31 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// blocking on can_proceed(). Must not be called from on_device_rx() or
   /// on_client_tx(): each nested cycle costs a 256-byte stack frame.
   void tap_pump();
+#endif
+
+#ifdef USE_SERIAL_PROXY_HOLD
+  /// Take the port for a component on the device, so no API client and no tap use it until
+  /// the returned hold ends. Refused (empty hold) before this proxy's setup(), while another
+  /// hold lasts or while a live client is subscribed; a client whose connection is already
+  /// dead is dropped first.
+  ///
+  /// Main loop only. A holder that works on the port from a task takes the hold here before
+  /// starting the task and drops it from the main loop after the task ends. Only a UART that may be
+  /// used from a task allows that; usb_uart does not, so its holder stays on the main loop. The previous user's
+  /// bytes may still be in the TX buffer: flush() before changing a UART setting. Its unread
+  /// replies may still be waiting too: discard what is available before the first exchange. Before
+  /// releasing, the holder flushes and restores any UART setting it changed (baud rate,
+  /// framing, modem lines): the next client would inherit it. It also waits until the device has
+  /// stopped answering: the release drops only the bytes available then, not those on their way.
+  /// @param holder Names the holder in the log and in dump_config(). Not null; the pointer is
+  ///        kept for the whole hold, so pass a string literal
+  SerialProxyHold try_hold(const char *holder);
+
+  /// Whether a component on the device holds the port
+  bool is_held() const { return this->holder_ != nullptr; }
+
+  /// Name of the component holding the port, nullptr when it is not held
+  const char *holder() const { return this->holder_; }
 #endif
 
  protected:
@@ -267,6 +336,22 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 #endif
     return false;
   }
+
+  /// Send the answer to a configure request
+  void send_configure_result_(api::APIConnection *api_connection, SerialProxyResult result);
+
+  /// Forget the subscriber and everything that belongs to its session
+  void end_session_();
+
+  /// Ends the session of a subscriber whose connection is dead (closing, not authenticated,
+  /// or the API down). False when a subscriber holds the port, also one that subscribed from a
+  /// log callback meanwhile; true when the port has no subscriber (any more).
+  bool drop_dead_subscriber_();
+
+#ifdef USE_SERIAL_PROXY_HOLD
+  friend class SerialProxyHold;
+  void release_hold_();
+#endif
 
   /// Time the wire needs for the given number of bytes at the current framing
   uint32_t wire_time_ms_(size_t bytes) const;
@@ -300,6 +385,10 @@ class SerialProxy final : public uart::UARTDevice, public Component {
   /// The USB device behind this port was attached or removed; report the port's new
   /// identity to every subscribed API client
   void on_usb_connection_changed_(bool connected);
+
+  /// The USB UART finished sending line settings to the device; answer the configure
+  /// requests waiting for it
+  void on_usb_settings_applied_(bool ok);
 #endif
 
   /// Instance index for identifying this proxy in API messages
@@ -313,6 +402,11 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
   /// Subscribed API client (only one allowed at a time)
   api::APIConnection *api_connection_{nullptr};
+
+#ifdef USE_SERIAL_PROXY_HOLD
+  /// Name of the component holding the port, nullptr while it is not held
+  const char *holder_{nullptr};
+#endif
 
 #ifdef USE_API
   /// Pre-allocated outgoing message; instance field is set once in setup()
@@ -340,6 +434,11 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
   /// Set while writes are being trimmed, so a client streaming into a slow port warns once
   bool trim_warned_{false};
+
+#ifdef USE_SERIAL_PROXY_USB_IDENTITY
+  /// Configure requests from the subscriber still waiting for the USB UART to send the settings
+  uint8_t configure_acks_pending_{0};
+#endif
 
 #ifdef USE_SERIAL_PROXY_TAP
   SerialProxyTap *tap_{nullptr};

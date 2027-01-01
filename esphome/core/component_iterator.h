@@ -27,8 +27,12 @@ class RadioFrequency;
 }  // namespace radio_frequency
 #endif
 
-class ComponentIterator {
+// Remove before 2027.7.0
+class ESPDEPRECATED("Expand esphome/core/entity_types.h instead. Removed in 2027.7.0", "2027.1.0") ComponentIterator {
  public:
+  // Deprecated as well: GCC does not warn about a deprecated base class
+  ESPDEPRECATED("ComponentIterator is deprecated, expand esphome/core/entity_types.h instead. Removed in 2027.7.0",
+                "2027.1.0")
   void begin(bool include_internal = false);
   /// Run up to max_steps iteration steps; stops early when iteration
   /// completes or a callback refuses (that step is retried on the next
@@ -106,7 +110,8 @@ class ComponentIterator {
       return true;
     }
     typename Container::value_type item = items[this->at_];
-    if ((item->is_internal() && !this->include_internal_) || (this->*on_item)(item)) {
+    // include_internal_ first: test builds never construct their entities
+    if ((!this->include_internal_ && item->is_internal()) || (this->*on_item)(item)) {
       this->at_++;
       return true;
     }

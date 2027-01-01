@@ -4,6 +4,7 @@
 #include "pvvx_display.h"
 #include "esphome/components/ble_device_base/ble_device.h"
 #include "esphome/core/log.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::pvvx_mithermometer {
 
@@ -45,13 +46,10 @@ void PVVXDisplay::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t 
       this->char_handle_ = 0;
       break;
     case ESP_GATTC_SEARCH_CMPL_EVT: {
-      auto *chr = this->parent_->get_characteristic(this->service_uuid_, this->char_uuid_);
-      if (chr == nullptr) {
-        ESP_LOGW(TAG, "[%s] Characteristic not found.", this->parent_->address_str());
+      this->char_handle_ = this->parent_->find_char_handle(this->service_uuid_, this->char_uuid_);
+      if (this->char_handle_ == 0)
         break;
-      }
       this->connection_established_ = true;
-      this->char_handle_ = chr->handle;
 
       // Attempt to write immediately
       // For devices without security, this will work
@@ -111,12 +109,9 @@ void PVVXDisplay::display() {
            this->parent_->address_str(), this->bignum_, this->smallnum_, this->cfg_, this->validity_period_);
   uint8_t blk[8] = {};
   blk[0] = 0x22;
-  blk[1] = this->bignum_ & 0xff;
-  blk[2] = (this->bignum_ >> 8) & 0xff;
-  blk[3] = this->smallnum_ & 0xff;
-  blk[4] = (this->smallnum_ >> 8) & 0xff;
-  blk[5] = this->validity_period_ & 0xff;
-  blk[6] = (this->validity_period_ >> 8) & 0xff;
+  put_le16(blk + 1, this->bignum_);
+  put_le16(blk + 3, this->smallnum_);
+  put_le16(blk + 5, this->validity_period_);
   blk[7] = this->cfg_;
   this->send_to_setup_char_(blk, sizeof(blk));
 }
@@ -135,12 +130,7 @@ void PVVXDisplay::send_to_setup_char_(uint8_t *blk, size_t size) {
     ESP_LOGW(TAG, "[%s] Not connected to BLE client.", this->parent_->address_str());
     return;
   }
-  auto status =
-      esp_ble_gattc_write_char(this->parent_->get_gattc_if(), this->parent_->get_conn_id(), this->char_handle_, size,
-                               blk, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
-  if (status) {
-    ESP_LOGW(TAG, "[%s] esp_ble_gattc_write_char failed, status=%d", this->parent_->address_str(), status);
-  } else {
+  if (this->parent_->write_char(this->char_handle_, blk, size)) {
     ESP_LOGV(TAG, "[%s] send %u bytes", this->parent_->address_str(), size);
     this->delayed_disconnect_();
   }
@@ -181,10 +171,7 @@ void PVVXDisplay::sync_time_() {
   uint8_t blk[5] = {};
   ESP_LOGD(TAG, "[%s] Sync time with timestamp %" PRIu64 ".", this->parent_->address_str(), time.timestamp);
   blk[0] = 0x23;
-  blk[1] = time.timestamp & 0xff;
-  blk[2] = (time.timestamp >> 8) & 0xff;
-  blk[3] = (time.timestamp >> 16) & 0xff;
-  blk[4] = (time.timestamp >> 24) & 0xff;
+  put_le32(blk + 1, time.timestamp);
   this->send_to_setup_char_(blk, sizeof(blk));
 }
 #endif

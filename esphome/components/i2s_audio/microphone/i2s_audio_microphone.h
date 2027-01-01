@@ -3,13 +3,13 @@
 #ifdef USE_ESP32
 
 #include "../i2s_audio.h"
+#include "dc_offset_filter.h"
 
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/core/component.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/event_groups.h>
-#include <freertos/semphr.h>
 #include <freertos/task.h>
 
 #include <atomic>
@@ -44,8 +44,8 @@ class I2SAudioMicrophone final : public I2SAudioIn, public microphone::Microphon
   /// @brief Builds the standard (non-PDM) mode configuration from the configured settings.
   void build_std_config_(i2s_std_config_t &std_cfg) const;
 
-  /// @brief Starts the I2S driver. Updates the ``audio_stream_info_`` member variable with the current setttings.
-  /// @return True if succesful, false otherwise
+  /// @brief Starts the I2S driver. Updates the ``audio_stream_info_`` member variable with the current settings.
+  /// @return True if successful, false otherwise
   bool start_driver_();
 
   /// @brief Stops the I2S driver.
@@ -59,11 +59,6 @@ class I2SAudioMicrophone final : public I2SAudioIn, public microphone::Microphon
   /// @return True if successful, false otherwise
   bool read_dma_buffer_size_();
 
-  /// @brief Attempts to correct a microphone DC offset; e.g., a microphones silent level is offset from 0. Applies a
-  /// correction offset that is updated using an exponential moving average for all samples away from 0.
-  /// @param data
-  void fix_dc_offset_(std::vector<uint8_t> &data);
-
   size_t read_(uint8_t *buf, size_t len, uint32_t timeout_ms);
 
   /// @brief Sets the Microphone ``audio_stream_info_`` member variable to the configured I2S settings.
@@ -76,7 +71,6 @@ class I2SAudioMicrophone final : public I2SAudioIn, public microphone::Microphon
   /// @brief Counts a buffer the driver dropped because the task fell behind; it will never be read.
   static bool i2s_on_recv_q_ovf_cb(i2s_chan_handle_t handle, i2s_event_data_t *event, void *user_ctx);
 
-  SemaphoreHandle_t active_listeners_semaphore_{nullptr};
   EventGroupHandle_t event_group_{nullptr};
 
   TaskHandle_t task_handle_{nullptr};
@@ -107,8 +101,8 @@ class I2SAudioMicrophone final : public I2SAudioIn, public microphone::Microphon
   bool pdm_{false};
   bool correct_dc_offset_;
   bool locked_driver_{false};
-  int32_t dc_offset_prev_input_{0};
-  int32_t dc_offset_prev_output_{0};
+  std::atomic<uint8_t> active_listeners_{0};  // start() and stop() may be called from other tasks
+  DCOffsetFilter dc_offset_filter_;
 };
 
 }  // namespace esphome::i2s_audio

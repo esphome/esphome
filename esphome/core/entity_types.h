@@ -11,7 +11,7 @@
 //
 // Excluded from this list (handled manually):
 //   - devices/areas: not entities
-//   - serial_proxy: custom register logic, no by-key lookup
+//   - serial_proxy: not an entity, no by-key lookup (app_lists SERIAL_PROXY list)
 
 #ifndef ENTITY_TYPE_
 #error "ENTITY_TYPE_(type, singular, plural, count, upper) must be defined before including entity_types.h"

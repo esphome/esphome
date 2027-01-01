@@ -20,7 +20,7 @@ void ATM90E26Component::update() {
   PUBLISH_STATE(this->power_factor_sensor_, this->get_power_factor_());
   PUBLISH_STATE(this->forward_active_energy_sensor_, this->get_forward_active_energy_());
   PUBLISH_STATE(this->reverse_active_energy_sensor_, this->get_reverse_active_energy_());
-  PUBLISH_STATE(this->freq_sensor_, this->get_frequency_());
+  PUBLISH_STATE(this->frequency_sensor_, this->get_frequency_());
   this->status_clear_warning();
 }
 
@@ -41,7 +41,7 @@ void ATM90E26Component::setup() {
     return;
   }
   // TODO: 100 * <nominal voltage, e.g. 230> * sqrt(2) * <fraction of nominal, e.g. 0.9> / (4 * gain_voltage/32768)
-  this->write16_(ATM90E26_REGISTER_SAGTH, 0x17DD);  // Voltage sag threshhold 0x1F2F
+  this->write16_(ATM90E26_REGISTER_SAGTH, 0x17DD);  // Voltage sag threshold 0x1F2F
 
   // Set metering calibration values
   this->write16_(ATM90E26_REGISTER_CALSTART, 0x5678);  // CAL Metering calibration startup command
@@ -118,14 +118,7 @@ void ATM90E26Component::dump_config() {
   ESP_LOGCONFIG("", "ATM90E26:");
   LOG_PIN("  CS Pin: ", this->cs_);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Voltage A", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Current A", this->current_sensor_);
-  LOG_SENSOR("  ", "Power A", this->power_sensor_);
-  LOG_SENSOR("  ", "Reactive Power A", this->reactive_power_sensor_);
-  LOG_SENSOR("  ", "PF A", this->power_factor_sensor_);
-  LOG_SENSOR("  ", "Active Forward Energy A", this->forward_active_energy_sensor_);
-  LOG_SENSOR("  ", "Active Reverse Energy A", this->reverse_active_energy_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->freq_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 uint16_t ATM90E26Component::read16_(uint8_t a_register) {

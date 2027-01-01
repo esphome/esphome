@@ -110,6 +110,36 @@ inline bool Socket::ready() const {
   return socket_ready_fd(this->fd_, this->loop_monitored_);
 #endif
 }
+
+/// Whether the peer has acknowledged everything written to the socket. Also true when nothing on the socket can still
+/// be acknowledged (not TCP, listening, or the connection is gone), so true is not proof of delivery. False when it
+/// cannot be checked (no fast select or core locking, or the socket is not loop monitored), so a caller polling for it
+/// stops at its own limit.
+inline bool Socket::all_sent_acked() const {
+#if defined(USE_LWIP_FAST_SELECT) && defined(CONFIG_LWIP_TCPIP_CORE_LOCKING)
+  if (this->cached_sock_ != nullptr) {
+    LwIPLock lock;
+    return esphome_lwip_tcp_all_acked(this->cached_sock_);
+  }
+#endif
+  return false;
+}
+
+/// Closes the socket with a TCP reset, so the stack frees what it still holds to send at once instead of waiting on a
+/// peer that may never acknowledge it. A plain close() where the platform cannot reset.
+inline void Socket::abort() {
+#if defined(USE_LWIP_FAST_SELECT) && defined(CONFIG_LWIP_TCPIP_CORE_LOCKING)
+  // No allocation and no message to the TCP/IP task, so it works with the heap exhausted
+  if (this->cached_sock_ != nullptr) {
+    LwIPLock lock;
+    esphome_lwip_tcp_abort(this->cached_sock_);
+  }
+#elif defined(USE_HOST)
+  const struct linger lin = {1, 0};
+  ::setsockopt(this->fd_, SOL_SOCKET, SO_LINGER, &lin, sizeof(lin));
+#endif
+  this->close();
+}
 #endif
 
 /// Create a socket of the given domain, type and protocol.

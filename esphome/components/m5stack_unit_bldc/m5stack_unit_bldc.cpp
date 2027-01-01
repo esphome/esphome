@@ -18,8 +18,10 @@ PROGMEM_STRING_TABLE(MotorStatusStrings, "Standby", "Running", "Error", "Unknown
 // RPM readback says when that is, polled at this rate for at most this many polls
 static constexpr uint32_t DIRECTION_CHANGE_POLL_MS = 200;
 static constexpr uint8_t DIRECTION_CHANGE_MAX_POLLS = 25;
+#ifdef USE_M5STACK_UNIT_BLDC_PREFERENCES
 // What was last saved to the unit's flash, keyed by the I2C address
 static constexpr uint32_t SAVE_PREF_HASH = 0x7B1D4C25;
+#endif
 
 bool M5StackUnitBldc::write_command_raw_(float value) {
   if (this->control_mode_ == ControlMode::CONTROL_MODE_CLOSED_LOOP)
@@ -38,17 +40,14 @@ bool M5StackUnitBldc::read_command_raw_(float *value) {
 }
 
 void M5StackUnitBldc::setup() {
-  if (!this->write_byte(REG_MODE, static_cast<uint8_t>(this->control_mode_))) {
-    this->mark_failed(LOG_STR("Failed to write control mode"));
+  if (!this->setup_check(this->write_byte(REG_MODE, static_cast<uint8_t>(this->control_mode_)),
+                         LOG_STR("Failed to write control mode")))
     return;
-  }
   // The unit keeps driving its last command across an ESP reboot, so the cache and the number start from it, and
   // a running motor only takes the direction through the stop and restore sequence
   float command;
-  if (!this->read_command_raw_(&command)) {
-    this->mark_failed(LOG_STR("Failed to read the motor command"));
+  if (!this->setup_check(this->read_command_raw_(&command), LOG_STR("Failed to read the motor command")))
     return;
-  }
   this->last_command_ = command;
   // REG_DIRECTION is readable (datasheet register 0x60, W/R), so a boot that already matches the configured
   // direction skips the stop-and-restore cycle entirely instead of spinning the motor down for no reason. A
@@ -71,10 +70,9 @@ void M5StackUnitBldc::setup() {
 #endif
 
   const uint8_t motor_config[2] = {static_cast<uint8_t>(this->motor_model_), this->pole_pairs_};
-  if (!this->write_reg_(REG_MOTOR_CONFIG, motor_config)) {
-    this->mark_failed(LOG_STR("Failed to write motor model/pole pairs"));
+  if (!this->setup_check(this->write_reg_(REG_MOTOR_CONFIG, motor_config),
+                         LOG_STR("Failed to write motor model/pole pairs")))
     return;
-  }
   if (this->has_pid_ && !this->write_reg_(REG_PID, this->pid_)) {
     this->mark_failed(LOG_STR("Failed to write PID gains"));
     return;
@@ -83,6 +81,7 @@ void M5StackUnitBldc::setup() {
   // The unit's flash has limited write cycles and its live registers do not say whether they are persisted, so
   // a hash of what was last saved is kept on the ESP: each configuration is saved once, and a failed save is
   // retried at the next boot
+#ifdef USE_M5STACK_UNIT_BLDC_PREFERENCES
   if (this->save_to_flash_) {
     uint32_t wanted = fnv1a_hash_extend(FNV1_OFFSET_BASIS, static_cast<uint8_t>(this->motor_model_));
     wanted = fnv1a_hash_extend(wanted, this->pole_pairs_);
@@ -101,6 +100,7 @@ void M5StackUnitBldc::setup() {
       }
     }
   }
+#endif
 
   // Without a readback entity there is nothing to poll
 #ifdef USE_SENSOR
@@ -140,8 +140,7 @@ void M5StackUnitBldc::update() {
       ok = false;
     } else if (status != this->last_status_) {
       this->last_status_ = status;
-      this->status_text_sensor_->publish_state(
-          MotorStatusStrings::get_progmem_str(status, MotorStatusStrings::LAST_INDEX));
+      this->status_text_sensor_->publish_state(MotorStatusStrings::get_progmem_str(status));
     }
   }
 #endif
@@ -164,6 +163,9 @@ void M5StackUnitBldc::dump_config() {
                 this->pole_pairs_);
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
+#ifdef USE_SENSOR
+  LOG_SUB_SENSORS(this);
+#endif
 }
 
 // Outside a direction change the cache only follows a write the device accepted, so a refused command is not

@@ -5,13 +5,11 @@ namespace esphome::xiaomi_cgpr1 {
 
 ESPHOME_LOG_TAG(TAG, "xiaomi_cgpr1");
 
-void XiaomiCGPR1::dump_config() {
+void XiaomiCGPR1::dump_child_config() {
   ESP_LOGCONFIG(TAG, "Xiaomi CGPR1");
   this->dump_bindkey_(TAG);
   LOG_BINARY_SENSOR("  ", "Motion", this);
-  LOG_SENSOR("  ", "Idle Time", this->idle_time_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Illuminance", this->illuminance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void XiaomiCGPR1::publish_result(const xiaomi_ble::XiaomiParseResult &res) {

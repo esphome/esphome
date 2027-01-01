@@ -19,15 +19,9 @@ namespace esphome::vevor_dtx {
 
 class VevorDtxComponent : public Component, public remote_base::RemoteReceiverListener {
 #ifdef USE_SENSOR
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(wind_speed)
-  SUB_SENSOR(wind_gust)
-  SUB_SENSOR(wind_direction)
-  SUB_SENSOR(rain)
-  SUB_SENSOR(uv_index)
-  SUB_SENSOR(illuminance)
-  SUB_SENSOR(tx_counter)
+  SUB_SENSORS((temperature, "Temperature"), (humidity, "Humidity"), (wind_speed, "Wind speed"),
+              (wind_gust, "Wind gust"), (wind_direction_degrees, "Wind direction"), (rain, "Rain"),
+              (uv_index, "UV index"), (illuminance, "Illuminance"), (tx_counter, "TX counter"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(sensor_id)
@@ -53,7 +47,7 @@ class VevorDtxComponent : public Component, public remote_base::RemoteReceiverLi
 
   using Payload = std::array<uint8_t, PAYLOAD_SIZE>;
 
-  bool decode_timings_(const remote_base::RawTimings &timings, Payload &payload) const;
+  bool decode_timings_(remote_base::RawTimingsView timings, Payload &payload) const;
   bool publish_(const Payload &payload);
 
   uint16_t station_id_{0};  // 0 accepts every station in range

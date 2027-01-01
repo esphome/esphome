@@ -1,5 +1,5 @@
 // Fast socket monitoring for ESP32 and LibreTiny (LwIP >= 2.1.3)
-// Replaces lwip_select() with direct rcvevent reads and FreeRTOS task notifications.
+// Replaces lwip_select() with direct rcvevent/sendevent reads and FreeRTOS task notifications.
 //
 // This must be a .c file (not .cpp) because:
 // 1. lwip/priv/sockets_priv.h conflicts with C++ compilation units
@@ -11,8 +11,8 @@
 // Thread safety analysis
 // ======================
 // Three threads interact with this code:
-//   1. Main loop task   — calls init, has_data, hook
-//   2. LwIP TCP/IP task — calls event_callback (reads s_original_callback; writes rcvevent
+//   1. Main loop task   — calls init, has_data, writable, hook
+//   2. LwIP TCP/IP task — calls event_callback (reads s_original_callback; writes rcvevent/sendevent
 //                         via the original callback under SYS_ARCH_PROTECT/UNPROTECT mutex)
 //   3. Background tasks — call wake_main_loop
 //
@@ -53,6 +53,10 @@
 // Any change in LwIP that allows free_socket() to be called outside lwip_close()
 // would invalidate this assumption.
 //
+// One exception: esphome_lwip_socket_writable() may read the sendevent of a socket
+// another task owns and may close. The slot is part of the static array, so the read
+// stays in bounds after close, but the value is then only a hint (see the header).
+//
 // LwIP source references for slot lifetime:
 //   sockets.c (same commit as above):
 //     - alloc_socket (slot allocation): L419
@@ -64,11 +68,10 @@
 // Shared state and safety rationale:
 //
 //   esphome_main_task_handle (TaskHandle_t, 4 bytes, defined in main_task.c):
-//     Written once by main loop in Application::setup(). Read by TCP/IP thread
+//     Written once by the main task in arch_init(). Read by TCP/IP thread
 //     (in callback) and background tasks (in wake).
-//     Safe: write-once-then-read pattern. Socket hooks may run before setup(),
-//     but the NULL check on esphome_main_task_handle in the callback provides correct
-//     degraded behavior — notifications are simply skipped until setup() completes.
+//     Safe: write-once-then-read pattern. The write comes before any component's setup(),
+//     so before any socket is hooked.
 //
 //   s_original_callback (netconn_callback, 4-byte function pointer):
 //     Written by main loop in hook_socket() (only when NULL — set once).
@@ -152,12 +155,24 @@ _Static_assert(offsetof(struct lwip_sock, rcvevent) % sizeof(((struct lwip_sock 
 _Static_assert(offsetof(struct lwip_sock, rcvevent) == ESPHOME_LWIP_SOCK_RCVEVENT_OFFSET,
                "lwip_sock.rcvevent offset changed — update ESPHOME_LWIP_SOCK_RCVEVENT_OFFSET in lwip_fast_select.h");
 
+// The same checks for sendevent, read by esphome_lwip_socket_writable().
+_Static_assert(sizeof(((struct lwip_sock *) 0)->sendevent) == 2,
+               "sendevent size changed — update uint16_t cast in esphome_lwip_socket_writable() in lwip_fast_select.h");
+_Static_assert(offsetof(struct lwip_sock, sendevent) % sizeof(((struct lwip_sock *) 0)->sendevent) == 0,
+               "lwip_sock.sendevent must be naturally aligned for atomic access");
+_Static_assert(offsetof(struct lwip_sock, sendevent) == ESPHOME_LWIP_SOCK_SENDEVENT_OFFSET,
+               "lwip_sock.sendevent offset changed — update ESPHOME_LWIP_SOCK_SENDEVENT_OFFSET in lwip_fast_select.h");
+
 // Task handle is in main_task.c (esphome_main_task_handle) — shared with wake.h.
 
 // Saved original event_callback pointer — written once in first hook_socket(), read from TCP/IP task.
 static netconn_callback s_original_callback = NULL;
 
 extern void esphome_wake_loop_threadsafe(void);
+
+#ifdef USE_API_IDLE_LOOP_OFF
+extern void esphome_wake_api_component_any_context(void);
+#endif
 
 #ifdef USE_OTA_PLATFORM_ESPHOME
 static struct netconn *s_ota_listener_conn = NULL;
@@ -184,12 +199,23 @@ static void esphome_socket_event_callback(struct netconn *conn, enum netconn_evt
   // (rcvevent++ with a NULL pbuf or error in recvmbox), so error conditions
   // already wake the main loop through the RCVPLUS path.
   if (evt == NETCONN_EVT_RCVPLUS) {
+#if TCP_TMR_INTERVAL > 500
+    // lwIP's delayed ACK waits for its TCP timer, past the 0.5 s RFC 1122 allows, and the sender resends
+    // meanwhile. Usually called from tcp_input(), whose tcp_output() then sends this ACK at once, so a
+    // reply sent right after can no longer carry it.
+    if (len > 0 && NETCONNTYPE_GROUP(conn->type) == NETCONN_TCP)
+      tcp_set_flags(conn->pcb.tcp, TF_ACK_NOW);
+#endif
 #ifdef USE_OTA_PLATFORM_ESPHOME
     // Mark OTA pending-enable only for events on its listen socket. MUST happen
     // before the main task is notified so the flags are visible when it wakes.
     if (conn == s_ota_listener_conn) {
       esphome_wake_ota_component_any_context();
     }
+#endif
+#ifdef USE_API_IDLE_LOOP_OFF
+    // Not filtered by socket: another component's socket only costs one idle API pass
+    esphome_wake_api_component_any_context();
 #endif
     esphome_wake_loop_threadsafe();
   }
@@ -237,6 +263,24 @@ bool esphome_lwip_set_nodelay(struct lwip_sock *sock, bool enable) {
     tcp_nagle_enable(sock->conn->pcb.tcp);
   }
   return true;
+}
+
+bool esphome_lwip_tcp_all_acked(struct lwip_sock *sock) {
+  if (sock == NULL || sock->conn == NULL || NETCONNTYPE_GROUP(sock->conn->type) != NETCONN_TCP)
+    return true;
+  const struct tcp_pcb *pcb = sock->conn->pcb.tcp;
+  // A listening pcb is the smaller tcp_pcb_listen, which has no send queues
+  return pcb == NULL || pcb->state == LISTEN || (pcb->unacked == NULL && pcb->unsent == NULL);
+}
+
+void esphome_lwip_tcp_abort(struct lwip_sock *sock) {
+  if (sock == NULL || sock->conn == NULL || NETCONNTYPE_GROUP(sock->conn->type) != NETCONN_TCP)
+    return;
+  struct tcp_pcb *pcb = sock->conn->pcb.tcp;
+  // err_tcp() clears conn->pcb.tcp as tcp_abort() frees the pcb, so the close that follows does not touch it.
+  // A TIME_WAIT pcb would be freed without err_tcp(), leaving conn->pcb.tcp dangling
+  if (pcb != NULL && pcb->state != LISTEN && pcb->state != TIME_WAIT)
+    tcp_abort(pcb);
 }
 
 #endif  // USE_LWIP_FAST_SELECT

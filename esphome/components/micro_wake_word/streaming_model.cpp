@@ -207,6 +207,8 @@ size_t StreamingModel::probe_arena_size_() {
 
 void StreamingModel::unload_model() {
   this->interpreter_.reset();
+  this->current_stride_step_ = 0;
+  this->unprocessed_probability_status_ = false;
 #ifdef USE_MICRO_WAKE_WORD_INTERNAL_RAM
   this->model_copy_.reset();
 #endif
@@ -357,25 +359,20 @@ WakeWordModel::WakeWordModel(const std::string &id, std::shared_ptr<ModelData> m
   }
 };
 
-void WakeWordModel::enable() {
-  this->enabled_ = true;
+void WakeWordModel::set_enabled_(bool enabled) {
+  this->enabled_ = enabled;
   if (!this->internal_only_) {
-    this->pref_.save(&this->enabled_);
-  }
-}
-
-void WakeWordModel::disable() {
-  this->enabled_ = false;
-  if (!this->internal_only_) {
-    this->pref_.save(&this->enabled_);
+    this->pref_.save(&enabled);
   }
 }
 
 DetectionEvent WakeWordModel::determine_detected() {
-  DetectionEvent detection_event;
+  DetectionEvent detection_event{};
   detection_event.wake_word = &this->wake_word_;
+  detection_event.id = &this->id_;
   detection_event.max_probability = 0;
   detection_event.average_probability = 0;
+  detection_event.probability_cutoff = this->probability_cutoff_;
 
   if ((this->ignore_windows_ < 0) || !this->enabled_) {
     detection_event.detected = false;

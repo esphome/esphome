@@ -18,35 +18,28 @@ static constexpr uint8_t REG_MEASUREMENT_CONFIGURATION = 0x0F;
 // Measurement register (0x0F) bit fields
 static constexpr uint8_t MEAS_TRIG = 0x01;       // Bit 0: start measurement
 static constexpr uint8_t MEAS_CONF_TEMP = 0x02;  // Bits 2:1 = 01: temperature only
-static constexpr uint8_t MEAS_CONF_HUM = 0x04;   // Bits 2:1 = 10: humidity only
+// Bits 2:1 = 00 is humidity + temperature; 10 and 11 are NA (Table 8-38), there is no humidity-only mode
 
 void HDC2080Component::setup() {
   const uint8_t data = 0x00;  // automatic measurement mode disabled, heater off
-  if (this->write_register(REG_RESET_DRDY_INT_CONF, &data, 1) != i2c::ERROR_OK) {
-    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+  if (!this->setup_check(this->write_register(REG_RESET_DRDY_INT_CONF, &data, 1) == i2c::ERROR_OK))
     return;
-  }
 }
 
 void HDC2080Component::dump_config() {
   ESP_LOGCONFIG(TAG, "HDC2080:");
   LOG_I2C_DEVICE(this);
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void HDC2080Component::update() {
   uint8_t data = MEAS_TRIG;  // 14-bit resolution, measure both, start
   if (this->temperature_sensor_ != nullptr && this->humidity_sensor_ == nullptr) {
     data = MEAS_TRIG | MEAS_CONF_TEMP;
-  } else if (this->temperature_sensor_ == nullptr && this->humidity_sensor_ != nullptr) {
-    data = MEAS_TRIG | MEAS_CONF_HUM;
   }
-  if (this->write_register(REG_MEASUREMENT_CONFIGURATION, &data, 1) != i2c::ERROR_OK) {
-    this->status_set_warning(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+  if (!this->status_comm_check(this->write_register(REG_MEASUREMENT_CONFIGURATION, &data, 1) == i2c::ERROR_OK))
     return;
-  }
   // wait for conversion to complete 2ms should be enough, more is fine
   this->set_timeout(5, [this]() {
     uint8_t raw_data[4];

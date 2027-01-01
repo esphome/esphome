@@ -70,17 +70,14 @@ class EzoPMP final : public PollingComponent, public i2c::I2CDevice {
   uint16_t peek_next_command_();
 
 #ifdef USE_SENSOR
-  SUB_SENSOR(current_volume_dosed)
-  SUB_SENSOR(total_volume_dosed)
-  SUB_SENSOR(absolute_total_volume_dosed)
-  SUB_SENSOR(pump_voltage)
-  SUB_SENSOR(max_flow_rate)
-  SUB_SENSOR(last_volume_requested)
+  SUB_SENSORS((current_volume_dosed, "Current Volume Dosed"), (total_volume_dosed, "Total Volume Dosed"),
+              (absolute_total_volume_dosed, "Absolute Total Volume Dosed"), (pump_voltage, "Pump Voltage"),
+              (max_flow_rate, "Max Flow Rate"), (last_volume_requested, "Last Volume Requested"))
  protected:
 #endif
 
 #ifdef USE_BINARY_SENSOR
-  SUB_BINARY_SENSOR(is_dosing)
+  SUB_BINARY_SENSOR(pump_state)
   SUB_BINARY_SENSOR(is_paused)
  protected:
 #endif

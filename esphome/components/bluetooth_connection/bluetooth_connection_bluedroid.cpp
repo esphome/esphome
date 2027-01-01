@@ -17,13 +17,15 @@
 #include "esphome/core/log.h"
 
 #include <cstring>
-#include <esp_idf_version.h>
+#include <sdkconfig.h>
 
-// cancel_open exists from ESP-IDF 5.5.5 and 6.0.1.
-#if (ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 5) && ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(6, 0, 0)) || \
-    ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 1)
-#define BLUEDROID_HAS_CANCEL_OPEN
-#endif
+// A pending open is never cancelled: esp_ble_gattc_cancel_open() reports OK even when L2CAP refused it,
+// and the connect then runs on unowned. Bluedroid ends every open (OPEN_EVT) within its establishment
+// timeout, but a GATTC retry that starts after that timeout ran out gets the full timeout again, so a
+// disconnect during a connect waits for every retry before giving up. The timer starts when the open
+// leaves Bluedroid's queue, so this relies on the tracker running one open at a time.
+static constexpr uint32_t PENDING_OPEN_TIMEOUT_MS =
+    (CONFIG_BT_GATTC_CONNECT_RETRY_COUNT + 1) * CONFIG_BT_BLE_ESTAB_LINK_CONN_TOUT * 1000 + 2000;
 
 namespace esphome::bluetooth_connection {
 
@@ -41,7 +43,11 @@ using esp32_ble_tracker::ConnectionType;
 // ---- tracker surface ----
 
 void BluedroidGattClient::connect() { this->tracker_connect_(); }
-void BluedroidGattClient::disconnect() { this->gatt_disconnect(); }
+void BluedroidGattClient::disconnect() {
+  // OTA calls this and then blocks the loop, so a still-pending open must not keep BLE priority.
+  this->release_coex_priority_();
+  this->gatt_disconnect();
+}
 
 // ---- component ----
 
@@ -70,10 +76,10 @@ void BluedroidGattClient::loop() {
   } else if (st == ClientState::DISCONNECTING || this->disconnect_pending()) {
     // The one teardown safety net: a lost CLOSE_EVT, or a scheduled
     // teardown whose OPEN_EVT never arrives.
-    if (millis() - this->disconnecting_started_ > ble_device_base::GATT_DISCONNECT_TIMEOUT_MS) {
-      if (this->conn_id_ == UNSET_CONN_ID) {
-        this->cancel_pending_open_();
-      } else if (st == ClientState::CONNECTING) {
+    // Until OPEN_EVT the open is Bluedroid's (a CONNECT_EVT can come late in it), so only a closing link gets 10 s
+    if (millis() - this->disconnecting_started_ >
+        (st == ClientState::CONNECTING ? PENDING_OPEN_TIMEOUT_MS : ble_device_base::GATT_DISCONNECT_TIMEOUT_MS)) {
+      if (this->conn_id_ != UNSET_CONN_ID && st == ClientState::CONNECTING) {
         // CONNECT_EVT came but OPEN_EVT was lost, so our open still holds the ACL link.
         this->check_and_log_error_("esp_ble_gap_disconnect", esp_ble_gap_disconnect(this->remote_bda_));
       }
@@ -127,8 +133,8 @@ int BluedroidGattClient::connect(uint64_t address, uint8_t addr_type) {
   }
   ble_device_base::uint64_to_mac_msb_first(address, this->remote_bda_);
   this->remote_addr_type_ = addr_type;
-  // Hand the request to the tracker's promote loop: it stops the scan, raises
-  // coex, and calls tracker_connect_() - the tracker owns connect timing here.
+  // Hand the request to the tracker's promote loop: it stops the scan and
+  // calls tracker_connect_() - the tracker owns connect timing here.
   this->set_state(ClientState::DISCOVERED);
   return 0;
 }
@@ -149,20 +155,29 @@ void BluedroidGattClient::tracker_connect_() {
   this->services_released_ = false;
   this->seen_mtu_ = false;
   this->mtu_failed_ = false;
-  this->cancel_open_sent_ = false;
   this->conn_id_ = UNSET_CONN_ID;
   this->enable_loop();
   this->set_state(ClientState::CONNECTING);
+  uint16_t min_interval = MEDIUM_MIN_CONN_INTERVAL;
+  uint16_t max_interval = MEDIUM_MAX_CONN_INTERVAL;
+  uint16_t timeout = MEDIUM_CONN_TIMEOUT;
   if (this->connection_type_ == ConnectionType::V3_WITHOUT_CACHE) {
-    // Fast params for the discovery phase; stepped down at SEARCH_CMPL.
-    this->check_and_log_error_("esp_ble_gap_set_prefer_conn_params",
-                               esp_ble_gap_set_prefer_conn_params(this->remote_bda_, FAST_MIN_CONN_INTERVAL,
-                                                                  FAST_MAX_CONN_INTERVAL, 0, FAST_CONN_TIMEOUT));
-  } else {
-    this->check_and_log_error_("esp_ble_gap_set_prefer_conn_params",
-                               esp_ble_gap_set_prefer_conn_params(this->remote_bda_, MEDIUM_MIN_CONN_INTERVAL,
-                                                                  MEDIUM_MAX_CONN_INTERVAL, 0, MEDIUM_CONN_TIMEOUT));
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+    if (!this->coex_held_) {
+      this->coex_held_ = true;
+      esp32_ble_tracker::coex_ble_priority_acquire();
+    }
+#endif
+    // FAST for discovery, stepped down at SEARCH_CMPL; MEDIUM when the hub relaxed this peripheral
+    if (!this->relaxed_open_) {
+      min_interval = FAST_MIN_CONN_INTERVAL;
+      max_interval = FAST_MAX_CONN_INTERVAL;
+      timeout = FAST_CONN_TIMEOUT;
+    }
   }
+  this->check_and_log_error_(
+      "esp_ble_gap_set_prefer_conn_params",
+      esp_ble_gap_set_prefer_conn_params(this->remote_bda_, min_interval, max_interval, 0, timeout));
   auto ret = esp_ble_gattc_open(this->gattc_if_, this->remote_bda_,
                                 static_cast<esp_ble_addr_type_t>(this->remote_addr_type_), true);
   if (ret) {
@@ -194,26 +209,10 @@ int BluedroidGattClient::gatt_disconnect() {
     // Arm the safety window: a lost OPEN_EVT must not leak the teardown.
     this->disconnecting_started_ = millis();
     this->enable_loop();
-    if (this->conn_id_ == UNSET_CONN_ID) {
-      // CANCEL_OPEN_EVT or a racing OPEN_EVT settles the slot.
-      this->cancel_pending_open_();
-    }
     return 0;
   }
   this->unconditional_disconnect_();
   return 0;
-}
-
-void BluedroidGattClient::cancel_pending_open_() {
-#ifdef BLUEDROID_HAS_CANCEL_OPEN
-  esp_ble_gattc_cancel_open_params_t params{};
-  params.gattc_if = this->gattc_if_;
-  memcpy(params.remote_bda, this->remote_bda_, sizeof(esp_bd_addr_t));
-  // A refused cancel schedules no CANCEL_OPEN_EVT, so the teardown stays cancellable.
-  if (this->check_and_log_error_("esp_ble_gattc_cancel_open", esp_ble_gattc_cancel_open(&params)) == ESP_OK) {
-    this->cancel_open_sent_ = true;
-  }
-#endif
 }
 
 void BluedroidGattClient::unconditional_disconnect_() {
@@ -239,10 +238,6 @@ bool BluedroidGattClient::cancel_gatt_disconnect() {
   // still in flight) is cancellable; once closing started the terminal
   // report settles the race.
   if (this->state() != ClientState::CONNECTING || !this->disconnect_pending()) {
-    return false;
-  }
-  if (this->cancel_open_sent_) {
-    // The cancel already went out, so CANCEL_OPEN_EVT ends it.
     return false;
   }
   this->want_disconnect_ = false;
@@ -364,13 +359,24 @@ bool BluedroidGattClient::check_addr_(const esp_bd_addr_t &addr) const {
 }
 
 void BluedroidGattClient::set_idle_() {
+  this->release_coex_priority_();
   this->set_state(ClientState::IDLE);
   this->conn_id_ = UNSET_CONN_ID;
   this->search_state_ = SearchState::NONE;
   this->search_status_ = 0;
 }
 
+void BluedroidGattClient::release_coex_priority_() {
+#ifdef USE_ESP32_BLE_SOFTWARE_COEXISTENCE
+  if (this->coex_held_) {
+    this->coex_held_ = false;
+    esp32_ble_tracker::coex_ble_priority_release();
+  }
+#endif
+}
+
 void BluedroidGattClient::set_disconnecting_() {
+  this->release_coex_priority_();
   this->disconnecting_started_ = millis();
   this->set_state(ClientState::DISCONNECTING);
   // The loop may be disabled while idle; the safety timeout needs it.
@@ -403,6 +409,7 @@ void BluedroidGattClient::log_gattc_warning_(const char *operation, int code) {
 // ---- service streaming ----
 
 int BluedroidGattClient::handle_search_cmpl_(esp_gatt_status_t status) {
+  this->release_coex_priority_();
   // Step down from the fast discovery params.
   this->update_conn_params_(MEDIUM_MIN_CONN_INTERVAL, MEDIUM_MAX_CONN_INTERVAL, 0, MEDIUM_CONN_TIMEOUT, "medium");
   if (status != ESP_GATT_OK) {
@@ -544,6 +551,8 @@ void BluedroidGattClient::stream_service_batch(BluetoothConnection &conn) {
           characteristic_resp.descriptors.init(total_desc_count);
           uint16_t desc_offset = 0;
           esp_gattc_descr_elem_t desc_result;
+          // Bluedroid files characteristics past CONFIG_BT_GATTC_MAX_CACHE_CHAR as descriptors of the last one kept
+          uint16_t dropped = 0;
           while (desc_offset < total_desc_count) {
             uint16_t dc = 1;
             auto desc_status = esp_ble_gattc_get_all_descr(this->gattc_if_, this->conn_id_, char_result.char_handle,
@@ -558,7 +567,15 @@ void BluedroidGattClient::stream_service_batch(BluetoothConnection &conn) {
             fill_gatt_uuid(descriptor_resp.uuid, descriptor_resp.short_uuid,
                            ble_device_base::ESPBTUUID::from_uuid(desc_result.uuid), use_efficient_uuids);
             descriptor_resp.handle = desc_result.handle;
+            if (desc_result.uuid.len == ESP_UUID_LEN_16 && desc_result.uuid.uuid.uuid16 == ESP_GATT_UUID_CHAR_DECLARE)
+              dropped++;
             desc_offset++;
+          }
+          if (dropped > 0) {
+            ESP_LOGW(TAG,
+                     "[%d] [%s] %u characteristics after handle 0x%x were dropped during discovery; raise esp32_ble "
+                     "max_discovered_characteristics",
+                     conn.connection_index_, conn.address_str_, dropped, char_result.char_handle);
           }
         }
         char_offset++;
@@ -608,6 +625,8 @@ void BluedroidGattClient::handle_open_evt_(esp_ble_gattc_cb_param_t *param) {
   }
   // ALREADY_OPEN on an existing link sends no CONNECT_EVT, so take the id here.
   this->conn_id_ = param->open.conn_id;
+  // Reported before the teardown below: the link came up even if it closes right away
+  this->listener_->on_link_open(true);
   if (this->disconnect_pending()) {
     // Open resolved with a teardown scheduled: close now (conn_id_ stays set
     // so CLOSE_EVT still matches).
@@ -647,6 +666,9 @@ void BluedroidGattClient::handle_disconnect_evt_(esp_ble_gattc_cb_param_t *param
   } else {
     ESP_LOGD(TAG, "[%d] DISCONNECT_EVT reason=0x%02x", this->connection_index_, param->disconnect.reason);
   }
+  // A failed establish arrives here as 0x3e before OPEN_EVT, whose status is only the generic 133
+  if (this->state() == ClientState::CONNECTING && param->disconnect.reason == ESP_GATT_CONN_FAIL_ESTABLISH)
+    this->listener_->on_link_open(false);
   if (this->state() == ClientState::IDLE) {
     // Active close delivers CLOSE_EVT first; never walk back to DISCONNECTING.
     return;
@@ -799,24 +821,6 @@ bool BluedroidGattClient::gattc_event_handler(esp_gattc_cb_event_t event, esp_ga
       this->listener_->on_notify_data(param->notify.handle, param->notify.value, param->notify.value_len);
       break;
     }
-#ifdef BLUEDROID_HAS_CANCEL_OPEN
-    case ESP_GATTC_CANCEL_OPEN_EVT: {
-      if (!this->check_addr_(param->cancel_open.remote_bda))
-        return false;
-      if (param->cancel_open.status != ESP_GATT_OK) {
-        // Too late to cancel: OPEN_EVT follows and settles the slot. The latch
-        // stays set because the event cannot be tied to this attempt's cancel.
-        break;
-      }
-      if (this->state() == ClientState::CONNECTING && this->disconnect_pending()) {
-        ESP_LOGD(TAG, "[%d] Pending open cancelled", this->connection_index_);
-        this->release_services();
-        this->set_idle_();
-        this->listener_->on_connection_state(false, 0, ESP_GATT_CONN_CONN_CANCEL);
-      }
-      break;
-    }
-#endif
     default:
       break;
   }

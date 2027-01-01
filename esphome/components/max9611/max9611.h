@@ -34,10 +34,7 @@ enum MAX9611RegisterMap {
 };
 
 class MAX9611Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current)
-  SUB_SENSOR(watt)
-  SUB_SENSOR(temp)
+  SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"), (temperature, "Temperature"))
 
  public:
   void setup() override;

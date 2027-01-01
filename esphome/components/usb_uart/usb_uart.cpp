@@ -10,6 +10,8 @@
 
 namespace esphome::usb_uart {
 
+static constexpr uint32_t INPUT_RETRY_DELAY_MS = 100;
+
 /**
  *
  * Given a configuration, look for the required interfaces defining a CDC-ACM device
@@ -43,12 +45,14 @@ static optional<CdcEps> get_cdc(const usb_config_desc_t *config_desc, uint8_t in
         eps.interrupt_interface_number = intf_desc->bInterfaceNumber;
         eps.interrupt_interface_class = intf_desc->bInterfaceClass;
       } else if (ep->bmAttributes == USB_BM_ATTRIBUTES_XFER_BULK && ep->bEndpointAddress & usb_host::USB_DIR_IN &&
-                 (eps.bulk_interface_number == 0xFF || eps.bulk_interface_number == intf_desc->bInterfaceNumber)) {
+                 (eps.bulk_interface_number == usb_host::NO_INTERFACE ||
+                  eps.bulk_interface_number == intf_desc->bInterfaceNumber)) {
         eps.in_ep = ep;
         eps.bulk_interface_number = intf_desc->bInterfaceNumber;
         eps.bulk_interface_class = intf_desc->bInterfaceClass;
       } else if (ep->bmAttributes == USB_BM_ATTRIBUTES_XFER_BULK && !(ep->bEndpointAddress & usb_host::USB_DIR_IN) &&
-                 (eps.bulk_interface_number == 0xFF || eps.bulk_interface_number == intf_desc->bInterfaceNumber)) {
+                 (eps.bulk_interface_number == usb_host::NO_INTERFACE ||
+                  eps.bulk_interface_number == intf_desc->bInterfaceNumber)) {
         eps.out_ep = ep;
         eps.bulk_interface_number = intf_desc->bInterfaceNumber;
         eps.bulk_interface_class = intf_desc->bInterfaceClass;
@@ -142,6 +146,8 @@ void USBUartChannelBase::write_array(const uint8_t *data, size_t len) {
   this->parent_->start_output(this);
 }
 
+bool USBUartChannelBase::is_connected() { return this->initialised_.load() && this->parent_->is_connected(); }
+
 uart::UARTFlushResult USBUartChannelBase::flush() {
   // Spin until the output queue is drained and the last USB transfer completes.
   // Safe to call from the main loop only.
@@ -182,9 +188,11 @@ void USBUartComponent::loop() {
   bool had_work = this->process_usb_events_();
   had_work |= this->run_config_machine_();
 
-  // Process USB data from the lock-free queue
+  // Process USB data from the lock-free queue. At most one queue's worth per pass, so a channel that
+  // keeps the queue busy does not hold back the restart of the paused channels below.
   UsbDataChunk *chunk;
-  while ((chunk = this->usb_data_queue_.pop()) != nullptr) {
+  for (int drained = 0; drained < USB_DATA_QUEUE_SIZE - 1 && (chunk = this->usb_data_queue_.pop()) != nullptr;
+       drained++) {
     had_work = true;
     auto *channel = chunk->channel;
 
@@ -210,15 +218,36 @@ void USBUartComponent::loop() {
     // Invoke the RX callback (if registered) immediately after data lands in the
     // ring buffer.  This lets consumers such as ZigbeeProxy process incoming bytes
     // in the same loop iteration they are delivered, avoiding an extra wakeup cycle.
-    if (channel->rx_callback_) {
-      channel->rx_callback_();
+    if (channel->rx_callback_.fn_ != nullptr) {
+      channel->rx_callback_.call();
     }
   }
 
-  // Log dropped USB data periodically
+  // Restart the channels that were paused because the queue was full. The queue is shared, so that
+  // may be a channel other than the ones just read. Channels stopped by a transfer error are left alone.
+  const uint32_t now = App.get_loop_component_start_time();
+  for (auto *channel : this->channels_) {
+    // A load first: pauses are rare, and a one-byte exchange is a compare-and-swap loop on Xtensa
+    if (channel->input_paused_.load()) {
+      channel->input_paused_.store(0);
+      this->start_input(channel);
+    }
+    // Keep the loop running until a pending retry is due
+    const uint32_t retry_at = channel->input_retry_at_.load();
+    if (retry_at != 0) {
+      if (static_cast<int32_t>(now - retry_at) >= 0) {
+        channel->input_retry_at_.store(0);
+        this->start_input(channel);
+      } else {
+        had_work = true;
+      }
+    }
+  }
+
+  // Only a failed chunk allocation drops data; a full queue pauses the input instead
   uint16_t dropped = this->usb_data_queue_.get_and_reset_dropped_count();
   if (dropped > 0) {
-    ESP_LOGW(TAG, "Dropped %u USB data chunks due to buffer overflow", dropped);
+    ESP_LOGW(TAG, "Dropped %u USB data chunks: out of memory", dropped);
   }
 
   // Disable loop when idle. Callbacks re-enable via enable_loop_soon_any_context().
@@ -244,8 +273,43 @@ void USBUartComponent::dump_config() {
                   YESNO(channel->debug_), YESNO(channel->dummy_receiver_));
   }
 }
+bool USBUartComponent::has_input_room_(USBUartChannelBase *channel) {
+  // Chunks that may be in use on top of the queued ones: one per channel for a transfer in flight
+  // (including the one about to be submitted), and one that loop() has popped but not yet released.
+  if (this->usb_data_queue_.size() + this->channels_.size() + 1 <= USB_DATA_QUEUE_SIZE - 1)
+    return true;
+  if (channel->input_paused_.load())
+    return false;
+  // Wake the loop after setting the flag: it may have drained the queue since the check above
+  channel->input_paused_.store(1);
+  this->enable_loop_soon_any_context();
+  App.wake_loop_threadsafe();
+  return false;
+}
+
+void USBUartComponent::retry_input_later_(USBUartChannelBase *channel) {
+  // Not set_timeout(): with no free scheduler item it allocates, which aborts when the heap is exhausted
+  const uint32_t retry_at = millis() + INPUT_RETRY_DELAY_MS;
+  channel->input_retry_at_.store(retry_at != 0 ? retry_at : 1);
+  // Only now, so that another thread cannot claim the input before the retry is pending
+  channel->input_started_.store(0);
+  this->enable_loop_soon_any_context();
+}
+
+bool USBUartComponent::claim_input_(USBUartChannelBase *channel) {
+  // Without room for the data the transfer stays unsubmitted, so the device holds its data (NAK)
+  // instead of it being dropped here. A channel with a transfer pending is not marked paused.
+  if (!channel->initialised_.load() || channel->input_started_.load() || channel->input_retry_at_.load() != 0 ||
+      !this->has_input_room_(channel))
+    return false;
+  // A strong compare-exchange: the USB task and the main loop may both get here, and a spurious
+  // failure would leave the input stopped with no data arriving to restart it
+  uint8_t started = 0;
+  return channel->input_started_.compare_exchange_strong(started, 1);
+}
+
 void USBUartComponent::start_input(USBUartChannelBase *channel) {
-  if (!channel->initialised_.load())
+  if (!this->claim_input_(channel))
     return;
   // THREAD CONTEXT: Called from both USB task and main loop threads
   // - USB task: Immediate restart after successful transfer for continuous data flow
@@ -258,30 +322,25 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
   // The underlying transfer_in() uses lock-free atomic allocation from the
   // TransferRequest pool, making this multi-threaded access safe
 
-  // Use compare_exchange_strong to avoid spurious failures: a missed submit here is
-  // never retried by read_array() because no data will ever arrive to trigger it.
-  auto started = false;
-  if (!channel->input_started_.compare_exchange_strong(started, true))
-    return;
   const auto *ep = channel->cdc_dev_.in_ep;
   // CALLBACK CONTEXT: This lambda is executed in USB task via transfer_callback
-  auto callback = [this, channel](const usb_host::TransferStatus &status) {
+  auto callback = [channel](const usb_host::TransferStatus &status) {
+    auto *self = channel->get_parent();
     ESP_LOGV(TAG, "Transfer result: length: %u; status %X", status.data_len, status.error_code);
     if (!status.success) {
       ESP_LOGE(TAG, "Input transfer failed, status=%s", esp_err_to_name(status.error_code));
       // On failure, don't restart - let next read_array() trigger it
-      channel->input_started_.store(false);
+      channel->input_started_.store(0);
       return;
     }
 
     if (!channel->dummy_receiver_ && status.data_len > 0) {
       // Allocate a chunk from the pool
-      UsbDataChunk *chunk = this->chunk_pool_.allocate();
+      UsbDataChunk *chunk = self->chunk_pool_.allocate();
       if (chunk == nullptr) {
-        // No chunks available - queue is full or we're out of memory
-        this->usb_data_queue_.increment_dropped_count();
-        // Mark input as not started so we can retry
-        channel->input_started_.store(false);
+        // Out of memory, as has_input_room_() reserved a chunk for this transfer
+        self->usb_data_queue_.increment_dropped_count();
+        self->retry_input_later_(channel);
         return;
       }
 
@@ -293,24 +352,24 @@ void USBUartComponent::start_input(USBUartChannelBase *channel) {
       // Push to lock-free queue for main loop processing
       // Push always succeeds: pool is sized to queue capacity (SIZE-1), so if
       // allocate() returned non-null, the queue cannot be full.
-      this->usb_data_queue_.push(chunk);
+      self->usb_data_queue_.push(chunk);
 
       // Re-enable component loop to process the queued data
-      this->enable_loop_soon_any_context();
+      self->enable_loop_soon_any_context();
 
       // Wake main loop immediately to process USB data
       App.wake_loop_threadsafe();
     }
 
     // On success, restart input immediately from USB task for performance
-    // The lock-free queue will handle backpressure
-    channel->input_started_.store(false);
-    this->start_input(channel);
+    // start_input() handles backpressure: it does not submit a transfer while the queue is full
+    channel->input_started_.store(0);
+    self->start_input(channel);
   };
-  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
-    ESP_LOGE(TAG, "IN transfer submission failed for ep=0x%02X", ep->bEndpointAddress);
-    channel->input_started_.store(false);
-  }
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
+  // transfer_in() logs why it failed
+  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize))
+    this->retry_input_later_(channel);
 }
 
 void USBUartComponent::start_output(USBUartChannelBase *channel) {
@@ -321,15 +380,15 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
 
   // Atomically claim the "output in progress" flag. If already set, another thread
   // is handling the transfer; return immediately.
-  bool expected = false;
-  if (!channel->output_started_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
+  uint8_t expected = 0;
+  if (!channel->output_started_.compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
     return;
   }
 
   UsbOutputChunk *chunk = channel->output_queue_.pop();
   if (chunk == nullptr) {
     // Nothing to send — release the flag and return.
-    channel->output_started_.store(false, std::memory_order_release);
+    channel->output_started_.store(0, std::memory_order_release);
     return;
   }
 
@@ -337,24 +396,28 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
   // CALLBACK CONTEXT: This lambda is executed in the USB task via transfer_callback.
   // It releases the chunk, clears the flag, and directly restarts output without
   // going through defer() — eliminating one full main-loop-wakeup cycle of latency.
-  auto callback = [this, channel, chunk](const usb_host::TransferStatus &status) {
+  // Only the callback releases a sent chunk, so the pool's free list keeps one producer.
+  auto callback = [chunk](const usb_host::TransferStatus &status) {
+    auto *owner = chunk->channel;
     if (!status.success) {
       ESP_LOGW(TAG, "Output transfer failed: status %X", status.error_code);
     } else {
       ESP_LOGV(TAG, "Output Transfer result: length: %u; status %X", status.data_len, status.error_code);
     }
-    channel->output_pool_.release(chunk);
-    channel->output_started_.store(false, std::memory_order_release);
+    owner->output_pool_.release(chunk);
+    owner->output_started_.store(0, std::memory_order_release);
     // Restart directly from USB task — safe because output_queue_ is lock-free
     // and transfer_out() uses thread-safe atomic slot allocation.
-    this->start_output(channel);
+    owner->get_parent()->start_output(owner);
   };
 
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
+  chunk->channel = channel;
   const auto len = chunk->length;
   if (!this->transfer_out(ep->bEndpointAddress, callback, chunk->data, len)) {
     // Transfer submission failed — return chunk and release flag so callers can retry.
     channel->output_pool_.release(chunk);
-    channel->output_started_.store(false, std::memory_order_release);
+    channel->output_started_.store(0, std::memory_order_release);
     return;
   }
   ESP_LOGV(TAG, "Output %u bytes started", len);
@@ -382,6 +445,22 @@ void USBUartTypeCdcAcm::on_connected() {
     return;
   }
   ESP_LOGD(TAG, "Found %zu CDC-ACM devices", cdc_devs.size());
+  // Numbered before the filter drops any: a driver may address a port by its place on the chip
+  for (size_t port = 0; port != cdc_devs.size(); port++)
+    cdc_devs[port].device_port = port;
+  if (this->interface_filter_ != nullptr) {
+    // Bind only the port whose interface carries the filter's string
+    std::erase_if(cdc_devs, [this](const CdcEps &eps) {
+      return eps.bulk_interface_number != this->matched_interface_ &&
+             eps.interrupt_interface_number != this->matched_interface_;
+    });
+    if (cdc_devs.empty()) {
+      ESP_LOGE(TAG, "Interface %u matches the filter but is not a serial port", this->matched_interface_);
+      this->status_set_error(LOG_STR("Filtered interface is not a serial port"));
+      this->disconnect();
+      return;
+    }
+  }
   size_t i = 0;
   for (auto *channel : this->channels_) {
     if (i == cdc_devs.size()) {
@@ -392,11 +471,10 @@ void USBUartTypeCdcAcm::on_connected() {
     channel->cdc_dev_ = cdc_devs[i++];
     fix_mps(channel->cdc_dev_.in_ep);
     fix_mps(channel->cdc_dev_.out_ep);
-    channel->initialised_.store(true);
     // Claim the communication (interrupt) interface so CDC class requests are accepted
     // by the device. Some CDC ACM implementations (e.g. EFR32 NCP) require this before
     // they enable data flow on the bulk endpoints.
-    if (channel->cdc_dev_.interrupt_interface_number != 0xFF &&
+    if (channel->cdc_dev_.interrupt_interface_number != usb_host::NO_INTERFACE &&
         channel->cdc_dev_.interrupt_interface_number != channel->cdc_dev_.bulk_interface_number) {
       if (!this->claim_comm_interface_) {
         ESP_LOGD(TAG, "Comm interface %d left unclaimed", channel->cdc_dev_.interrupt_interface_number);
@@ -424,11 +502,14 @@ void USBUartTypeCdcAcm::on_connected() {
     }
   }
   this->status_clear_error();
-  this->enable_channels();
+  this->read_interface_descriptions_();
 }
 
 void USBUartTypeCdcAcm::on_disconnected() {
+  this->string_channel_ = 0;
   for (auto *channel : this->channels_) {
+    channel->interface_description_[0] = '\0';
+    channel->settings_applied_ = false;
     // Not set up for this device: it was rejected before on_connected() ran, or it has
     // fewer ports than there are channels. Nothing was claimed for it.
     if (channel->cdc_dev_.in_ep == nullptr)
@@ -451,8 +532,9 @@ void USBUartTypeCdcAcm::on_disconnected() {
     }
     usb_host_interface_release(this->handle_, this->device_handle_, channel->cdc_dev_.bulk_interface_number);
     // Reset the input and output started flags to their initial state to avoid the possibility of spurious restarts
-    channel->input_started_.store(true);
-    channel->output_started_.store(true);
+    channel->input_started_.store(1);
+    channel->output_started_.store(1);
+    channel->input_retry_at_.store(0);
     channel->input_buffer_.clear();
     // Drain any pending output chunks and return them to the pool
     {
@@ -461,7 +543,7 @@ void USBUartTypeCdcAcm::on_disconnected() {
         channel->output_pool_.release(chunk);
       }
     }
-    channel->initialised_.store(false);
+    channel->initialised_.store(0);
     // The descriptors these point into are freed with the device
     channel->cdc_dev_ = {};
     channel->dtr_ = true;
@@ -520,6 +602,31 @@ void USBUartTypeCdcAcm::modem_control_transfer(USBUartChannelBase *channel) {
                          channel->cdc_dev_.interrupt_interface_number);
 }
 
+void USBUartComponent::read_interface_descriptions_() {
+  while (this->string_channel_ < this->channels_.size()) {
+    auto *channel = this->channels_[this->string_channel_];
+    if (channel->cdc_dev_.in_ep != nullptr && this->read_interface_string_(channel->get_interface_number()))
+      return;
+    this->string_channel_++;
+  }
+  this->string_channel_ = 0;
+  // Mark the channels initialised after the string reads, not in on_connected(): a settings or
+  // modem transfer started during the reads would be cut off by the init config
+  for (auto *channel : this->channels_) {
+    if (channel->cdc_dev_.in_ep != nullptr)
+      channel->initialised_.store(1);
+  }
+  this->enable_channels();
+}
+
+void USBUartComponent::on_interface_string(uint8_t interface_number, const usb_str_desc_t *desc) {
+  auto *channel = this->channels_[this->string_channel_++];
+  if (!usb_host::copy_descriptor_string(desc, channel->interface_description_)) {
+    ESP_LOGW(TAG, "Interface %u string descriptor is not ASCII", interface_number);
+  }
+  this->read_interface_descriptions_();
+}
+
 void USBUartComponent::enable_channels() {
   this->cfg_single_ = nullptr;
   // Init sends every channel's current line settings and DTR/RTS
@@ -532,6 +639,7 @@ void USBUartComponent::enable_channels() {
 }
 
 void USBUartComponent::apply_channel_settings(USBUartChannelBase *channel) {
+  channel->settings_applied_ = false;
   if (this->cfg_active_) {
     // A config sequence is already running. Defer this reload until it finishes to preserve
     // the one-control-transfer-at-a-time guarantee (restarting mid-flight would let an
@@ -569,38 +677,36 @@ void USBUartComponent::start_config_(ConfigMode mode) {
 void USBUartComponent::config_transfer_(uint8_t type, uint8_t request, uint16_t value, uint16_t index,
                                         const std::vector<uint8_t> &data, uint8_t *dest) {
   this->cfg_done_.store(0);
-  // Members, not captures: a lambda holding more than `this` outgrows std::function's inline
-  // storage and would allocate on every step
+  // Members, not captures: a transfer callback holding more than one pointer allocates
   this->cfg_read_dest_ = dest;
   this->cfg_read_len_ = data.size();
   // The completion callback runs in the USB-task context: it only records the result and
   // wakes the loop. The next transfer is issued from run_config_machine_() on the loop thread.
-  bool submitted = this->control_transfer(
-      type, request, value, index,
-      [this](const usb_host::TransferStatus &status) {
-        this->cfg_ok_ = status.success;
-        if (!status.success) {
-          ESP_LOGW(TAG, "Config control transfer failed: %s", esp_err_to_name(status.error_code));
-        } else {
-          // The buffer and its length both start with the setup packet
-          const uint8_t *payload = status.data + usb_host::SETUP_PACKET_SIZE;
-          const size_t received =
-              status.data_len > usb_host::SETUP_PACKET_SIZE ? status.data_len - usb_host::SETUP_PACKET_SIZE : 0;
-          if (this->cfg_read_dest_ == nullptr) {
-            memcpy(this->cfg_response_, payload, std::min(received, sizeof(this->cfg_response_)));
-          } else if (received == this->cfg_read_len_) {
-            memcpy(this->cfg_read_dest_, payload, received);
-          } else {
-            ESP_LOGW(TAG, "Config read returned %zu of %zu bytes", received, this->cfg_read_len_);
-            this->cfg_ok_ = false;
-          }
-        }
-        // Release: publishes cfg_ok_ and the reply before the loop observes cfg_done_.
-        this->cfg_done_.store(1, std::memory_order_release);
-        this->enable_loop_soon_any_context();
-        App.wake_loop_threadsafe();
-      },
-      data);
+  auto callback = [this](const usb_host::TransferStatus &status) {
+    this->cfg_ok_ = status.success;
+    if (!status.success) {
+      ESP_LOGW(TAG, "Config control transfer failed: %s", esp_err_to_name(status.error_code));
+    } else {
+      // The buffer and its length both start with the setup packet
+      const uint8_t *payload = status.data + usb_host::SETUP_PACKET_SIZE;
+      const size_t received =
+          status.data_len > usb_host::SETUP_PACKET_SIZE ? status.data_len - usb_host::SETUP_PACKET_SIZE : 0;
+      if (this->cfg_read_dest_ == nullptr) {
+        memcpy(this->cfg_response_, payload, std::min(received, sizeof(this->cfg_response_)));
+      } else if (received == this->cfg_read_len_) {
+        memcpy(this->cfg_read_dest_, payload, received);
+      } else {
+        ESP_LOGW(TAG, "Config read returned %zu of %zu bytes", received, this->cfg_read_len_);
+        this->cfg_ok_ = false;
+      }
+    }
+    // Release: publishes cfg_ok_ and the reply before the loop observes cfg_done_.
+    this->cfg_done_.store(1, std::memory_order_release);
+    this->enable_loop_soon_any_context();
+    App.wake_loop_threadsafe();
+  };
+  static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
+  bool submitted = this->control_transfer(type, request, value, index, callback, data);
   if (!submitted) {
     // Submission failed (e.g. no free transfer request). No callback will fire, so synthesize
     // a failed completion here so the state machine advances/aborts instead of hanging.
@@ -651,7 +757,7 @@ bool USBUartComponent::run_config_machine_() {
       // mark the channel uninitialised so data flow isn't started on a misconfigured channel;
       // otherwise, leave the already-working channel as it was.
       if (init)
-        channel->initialised_.store(false);
+        channel->initialised_.store(0);
     } else if (this->cfg_mode_ == ConfigMode::CONFIG_MODE_MODEM) {
       // A single transfer, so only the first step issues one
       if (this->cfg_step_ == 0) {
@@ -667,9 +773,16 @@ bool USBUartComponent::run_config_machine_() {
 
   // Channel finished (or aborted). On full init, kick off data flow if still initialised.
   if (channel != nullptr && init && channel->initialised_.load()) {
-    channel->input_started_.store(false);
-    channel->output_started_.store(false);
+    channel->input_started_.store(0);
+    channel->output_started_.store(0);
     this->start_input(channel);
+    // Send what was written while the channel was being set up
+    this->start_output(channel);
+  }
+  // A pending reload sends the line settings again, so it reports instead
+  if (channel != nullptr && this->cfg_mode_ != ConfigMode::CONFIG_MODE_MODEM && !channel->reload_pending_) {
+    channel->settings_applied_ = channel->initialised_.load() && this->cfg_ok_;
+    channel->settings_applied_callback_.call(channel->settings_applied_);
   }
 
   // Advance to the next channel (or finish).

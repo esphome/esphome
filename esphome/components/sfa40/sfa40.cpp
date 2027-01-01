@@ -40,14 +40,10 @@ static void raw_to_marking(const uint16_t *raw, size_t words, char *out, size_t 
 void SFA40Component::setup() {
   this->write_command(SFA40_CMD_STOP_MEASUREMENT);
   this->set_timeout(25, [this]() {
-    if (!this->detect_protocol_()) {
-      this->mark_failed(LOG_STR("Protocol detection failed"));
+    if (!this->setup_check(this->detect_protocol_(), LOG_STR("Protocol detection failed")))
       return;
-    }
-    if (!this->write_command(SFA40_CMD_START_MEASUREMENT)) {
-      this->mark_failed(LOG_STR("Failed to start measurements"));
+    if (!this->setup_check(this->write_command(SFA40_CMD_START_MEASUREMENT), LOG_STR("Failed to start measurements")))
       return;
-    }
     this->initialized_ = true;
     ESP_LOGD(TAG, "Measurement started");
   });
@@ -86,9 +82,7 @@ void SFA40Component::dump_config() {
       break;
   }
   ESP_LOGCONFIG(TAG, "  Wait for ready: %s", YESNO(this->wait_for_ready_));
-  LOG_SENSOR("  ", "Formaldehyde", this->formaldehyde_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void SFA40Component::update() {

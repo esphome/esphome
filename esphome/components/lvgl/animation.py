@@ -1,5 +1,5 @@
 from esphome import automation, codegen as cg, config_validation as cv
-from esphome.automation import Trigger, build_automation
+from esphome.automation import ApplyAction, build_trigger_callback
 from esphome.config_validation import COMPONENT_SCHEMA
 from esphome.const import (
     CONF_ACCELERATION,
@@ -9,7 +9,6 @@ from esphome.const import (
     CONF_ON_START,
     CONF_TIMING,
     CONF_TO,
-    CONF_TRIGGER_ID,
     CONF_TYPE,
     CONF_WEIGHT,
 )
@@ -32,9 +31,9 @@ from .lv_validation import (
     lv_positive_float,
     lv_zero_to_one_float,
 )
-from .lvcode import LVGL_COMP_ARG, LambdaContext, LvglComponent, lv_add
+from .lvcode import LambdaContext, LvglComponent, context_action, lv_add, lv_global
 from .schemas import STYLE_PROPS
-from .types import LvAnimation, LvglAction, lv_color_t, lv_coord_t, lv_obj_t, lvgl_ns
+from .types import LvAnimation, lv_color_t, lv_coord_t, lv_obj_t, lvgl_ns
 from .widgets import get_widgets
 
 LvAnimationTimingRoundTrip = lvgl_ns.class_("LvAnimationTimingRoundTrip")
@@ -147,16 +146,8 @@ ANIMATION_SCHEMA = cv.Schema(
         cv.Optional(CONF_START_DELAY, default="0s"): lv_milliseconds,
         cv.Optional(CONF_TIMING, default=[]): cv.ensure_list(TIMING_SCHEMA),
         cv.Required(CONF_ID): cv.declare_id(LvAnimation),
-        cv.Optional(CONF_ON_START): automation.validate_automation(
-            {
-                cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Trigger.template()),
-            }
-        ),
-        cv.Optional(CONF_ON_STOP): automation.validate_automation(
-            {
-                cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(Trigger.template()),
-            }
-        ),
+        cv.Optional(CONF_ON_START): automation.validate_automation(),
+        cv.Optional(CONF_ON_STOP): automation.validate_automation(),
         cv.Required(CONF_WIDGETS): cv.ensure_list(
             cv.Schema(
                 {
@@ -236,16 +227,8 @@ async def animations_to_code(config):
 async def add_animation_triggers(config):
     async def add_triggers(animation: MockObj, event: str, config: dict) -> None:
         for conf in config:
-            trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID])
-            await build_automation(trigger, [], conf)
-            async with LambdaContext([]) as context:
-                lv_add(trigger.trigger())
-            lv_add(
-                getattr(
-                    animation,
-                    f"add_{event}_callback",
-                )(await context.get_lambda())
-            )
+            callback = await build_trigger_callback([], conf, [])
+            lv_add(getattr(animation, f"add_{event}_callback")(callback))
 
     for animation in config:
         var = await cg.get_variable(animation[CONF_ID])
@@ -255,7 +238,7 @@ async def add_animation_triggers(config):
 
 @automation.register_action(
     "lvgl.animation.start",
-    LvglAction,
+    ApplyAction,
     cv.maybe_simple_value(
         {
             cv.Required(CONF_ID): cv.ensure_list(cv.use_id(LvAnimation)),
@@ -271,9 +254,9 @@ async def add_animation_triggers(config):
 async def start_animation(config, action_id, template_arg, args):
     animations = config[CONF_ID]
     loop = config.get(CONF_LOOP)
-    async with LambdaContext(LVGL_COMP_ARG, where=action_id) as context:
+    async with LambdaContext(args, where=action_id) as context:
         for animation in animations:
-            anim_var = await cg.get_variable(animation)
+            anim_var = await lv_global(animation)
             if loop is not None:
                 context.add(anim_var.set_loop(loop))
             if (duration := config.get(CONF_DURATION)) is not None:
@@ -285,14 +268,12 @@ async def start_animation(config, action_id, template_arg, args):
                     anim_var.set_start_delay(await lv_milliseconds.process(start_delay))
                 )
             context.add(anim_var.start())
-    var = cg.new_Pvariable(action_id, template_arg, await context.get_lambda())
-    await cg.register_parented(var, config[CONF_LVGL_ID])
-    return var
+    return await context_action(context, action_id, template_arg, args)
 
 
 @automation.register_action(
     "lvgl.animation.stop",
-    LvglAction,
+    ApplyAction,
     cv.maybe_simple_value(
         {
             cv.Required(CONF_ID): cv.ensure_list(cv.use_id(LvAnimation)),
@@ -304,10 +285,8 @@ async def start_animation(config, action_id, template_arg, args):
 )
 async def stop_animation(config, action_id, template_arg, args):
     animations = config[CONF_ID]
-    async with LambdaContext(LVGL_COMP_ARG, where=action_id) as context:
+    async with LambdaContext(args, where=action_id) as context:
         for animation in animations:
-            anim_var = await cg.get_variable(animation)
+            anim_var = await lv_global(animation)
             context.add(anim_var.stop())
-    var = cg.new_Pvariable(action_id, template_arg, await context.get_lambda())
-    await cg.register_parented(var, config[CONF_LVGL_ID])
-    return var
+    return await context_action(context, action_id, template_arg, args)

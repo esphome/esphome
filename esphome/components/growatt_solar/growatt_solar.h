@@ -74,34 +74,18 @@ class GrowattSolar final : public PollingComponent, public modbus::ModbusClientD
 
   void set_protocol_version(GrowattProtocolVersion protocol_version) { this->protocol_version_ = protocol_version; }
 
-  SUB_SENSOR(inverter_status)
+  SUB_SENSORS((inverter_status, "Inverter Status"), (frequency, "Frequency"), (active_power, "Active Power"),
+              (pv_active_power, "PV Active Power"), (energy_production_day, "Energy Production Day"),
+              (total_energy_production, "Total Energy Production"),
+              (inverter_module_temp, "Inverter Module Temperature"))
 
-  SUB_SENSOR(grid_frequency)
-  SUB_SENSOR(grid_active_power)
-  SUB_SENSOR(pv_active_power)
-
-  SUB_SENSOR(today_production)
-  SUB_SENSOR(total_energy_production)
-  SUB_SENSOR(inverter_module_temp)
-
-  void set_voltage_sensor(uint8_t phase, sensor::Sensor *voltage_sensor) {
-    this->phases_[phase].voltage_sensor_ = voltage_sensor;
-  }
-  void set_current_sensor(uint8_t phase, sensor::Sensor *current_sensor) {
-    this->phases_[phase].current_sensor_ = current_sensor;
-  }
-  void set_active_power_sensor(uint8_t phase, sensor::Sensor *active_power_sensor) {
-    this->phases_[phase].active_power_sensor_ = active_power_sensor;
-  }
-  void set_voltage_sensor_pv(uint8_t pv, sensor::Sensor *voltage_sensor) {
-    this->pvs_[pv].voltage_sensor_ = voltage_sensor;
-  }
-  void set_current_sensor_pv(uint8_t pv, sensor::Sensor *current_sensor) {
-    this->pvs_[pv].current_sensor_ = current_sensor;
-  }
-  void set_active_power_sensor_pv(uint8_t pv, sensor::Sensor *active_power_sensor) {
-    this->pvs_[pv].active_power_sensor_ = active_power_sensor;
-  }
+  // Per-phase and per-string values
+  SUB_SENSOR_INDEXED(voltage, phases_, voltage_sensor_)
+  SUB_SENSOR_INDEXED(current, phases_, current_sensor_)
+  SUB_SENSOR_INDEXED(active_power, phases_, active_power_sensor_)
+  SUB_SENSOR_INDEXED(pv_voltage, pvs_, voltage_sensor_)
+  SUB_SENSOR_INDEXED(pv_current, pvs_, current_sensor_)
+  SUB_SENSOR_INDEXED(pv_active_power, pvs_, active_power_sensor_)
 
  protected:
   struct GrowattPhase {

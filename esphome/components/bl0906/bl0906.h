@@ -51,29 +51,11 @@ class BL0906;
 using ActionCallbackFuncPtr = void (BL0906::*)();
 
 class BL0906 final : public PollingComponent, public uart::UARTDevice {
-  SUB_SENSOR(voltage)
-  SUB_SENSOR(current_1)
-  SUB_SENSOR(current_2)
-  SUB_SENSOR(current_3)
-  SUB_SENSOR(current_4)
-  SUB_SENSOR(current_5)
-  SUB_SENSOR(current_6)
-  SUB_SENSOR(power_1)
-  SUB_SENSOR(power_2)
-  SUB_SENSOR(power_3)
-  SUB_SENSOR(power_4)
-  SUB_SENSOR(power_5)
-  SUB_SENSOR(power_6)
-  SUB_SENSOR(total_power)
-  SUB_SENSOR(energy_1)
-  SUB_SENSOR(energy_2)
-  SUB_SENSOR(energy_3)
-  SUB_SENSOR(energy_4)
-  SUB_SENSOR(energy_5)
-  SUB_SENSOR(energy_6)
-  SUB_SENSOR(total_energy)
-  SUB_SENSOR(frequency)
-  SUB_SENSOR(temperature)
+  SUB_SENSORS((voltage, "Voltage"), (total_power, "Total Power"), (total_energy, "Total Energy"),
+              (frequency, "Frequency"), (temperature, "Temperature"))
+  SUB_SENSOR_INDEXED(channel_current, channels_, current)
+  SUB_SENSOR_INDEXED(channel_power, channels_, power)
+  SUB_SENSOR_INDEXED(channel_energy, channels_, energy)
 
  public:
   void loop() override;
@@ -92,6 +74,12 @@ class BL0906 final : public PollingComponent, public uart::UARTDevice {
 
   void bias_correction_(uint8_t address, float measurements, float correction);
 
+  struct Channel {
+    sensor::Sensor *current{nullptr};
+    sensor::Sensor *power{nullptr};
+    sensor::Sensor *energy{nullptr};
+  };
+  Channel channels_[6]{};
   BL0906Stage current_stage_{STAGE_IDLE};
   void advance_stage_();
   size_t enqueue_action_(ActionCallbackFuncPtr function);

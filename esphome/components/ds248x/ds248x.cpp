@@ -1,4 +1,5 @@
 #include "ds248x.h"
+#include "esphome/core/application.h"
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"
 
@@ -14,7 +15,8 @@ void DS248xComponent::setup() {
     this->sleep_pin_->setup();
     this->sleep_pin_->pin_mode(esphome::gpio::FLAG_OUTPUT);
     this->sleep_pin_->digital_write(true);  // Wake up
-    delay(1);                               // DS2482-101 Datasheet: tOSCWUP = 100μs (using 10x margin)
+    // tSWUP max: 2ms on DS2484, 100us on DS2482-101. delay(2) can return after just over 1ms on a 1ms tick.
+    delayMicroseconds(2000);
   }
 
   // Probe device
@@ -31,11 +33,8 @@ void DS248xComponent::setup() {
   }
 
   // Configure device
-  if (!this->device_configure_()) {
-    ESP_LOGE(TAG, "DS248x configuration failed!");
-    this->mark_failed();
+  if (!this->setup_check(this->device_configure_(), LOG_STR("DS248x configuration failed!")))
     return;
-  }
 
   // Reset to Channel 0
   this->select_channel(0);
@@ -63,25 +62,41 @@ void DS248xComponent::dump_config() {
 
 // Datasheet command durations are sub-2ms; allow a little margin before forcing recovery.
 static constexpr uint32_t BUSY_TIMEOUT_MS = 5;
+// Limits retries while the chip stays unreachable, so a sensor update does not retry once per byte.
+// Not applied during setup, so a recovery pending from one bus does not make its sibling buses fail setup.
+static constexpr uint32_t RECOVERY_RETRY_MS = 1000;
 
 bool DS248xComponent::set_read_pointer_(uint8_t ptr) { return this->write_byte(DS248X_COMMAND_SETREADPTR, ptr); }
 
 bool DS248xComponent::wait_busy_() {
-  uint32_t start = millis();
-  do {
-    uint8_t status;
+  uint8_t status;
+  return this->wait_busy_(status);
+}
+
+bool DS248xComponent::wait_busy_(uint8_t &status) {
+  const uint32_t start = millis();
+  for (;;) {
+    // Checked before the read: if another task holds this one up, the status is still read once after the time is over
+    const bool timed_out = millis() - start >= BUSY_TIMEOUT_MS;
     if (this->read(&status, 1) == i2c::ERROR_OK && !(status & DS248X_STATUS_BUSY))
       return true;
+    if (timed_out)
+      break;
     delayMicroseconds(100);
-  } while (millis() - start < BUSY_TIMEOUT_MS);
+  }
   ESP_LOGW(TAG, "DS248x busy timeout");
-  bool recovered = this->device_reset_() && this->device_configure_();
-  this->current_channel_ = -1;
-  if (!recovered) {
+  if (!this->recover_()) {
     ESP_LOGE(TAG, "DS248x recovery failed after busy timeout");
-    this->mark_failed();
   }
   return false;
+}
+
+bool DS248xComponent::recover_() {
+  this->last_recovery_ms_ = millis();
+  this->current_channel_ = -1;
+  // Without a successful configure the chip runs with its reset defaults, so keep retrying until it succeeds
+  this->needs_recovery_ = !(this->device_reset_() && this->device_configure_());
+  return this->status_comm_result(!this->needs_recovery_);
 }
 
 bool DS248xComponent::device_reset_() {
@@ -192,6 +207,11 @@ static constexpr uint8_t CHANNEL_WRITE_CODES[8] = {0xF0, 0xE1, 0xD2, 0xC3, 0xB4,
 static constexpr uint8_t CHANNEL_READ_CODES[8] = {0xB8, 0xB1, 0xAA, 0xA3, 0x9C, 0x95, 0x8E, 0x87};
 
 bool DS248xComponent::select_channel(uint8_t channel) {
+  if (this->needs_recovery_) {
+    bool backoff = App.is_setup_complete() && millis() - this->last_recovery_ms_ < RECOVERY_RETRY_MS;
+    if (backoff || !this->recover_())
+      return false;
+  }
   if (this->channel_count_ <= 1)
     return true;
   if (channel >= this->channel_count_)
@@ -217,11 +237,9 @@ bool DS248xComponent::select_channel(uint8_t channel) {
     return false;
   }
 
-  if (!this->set_read_pointer_(DS248X_POINTER_STATUS))
-    return false;
-
+  // The channel is switched now, so cache it even if restoring the read pointer fails
   this->current_channel_ = channel;
-  return true;
+  return this->set_read_pointer_(DS248X_POINTER_STATUS);
 }
 
 // --- 1-Wire Bus Operations ---
@@ -229,6 +247,20 @@ bool DS248xComponent::select_channel(uint8_t channel) {
 bool DS248xComponent::ow_reset(bool &presence) {
   if (!this->set_read_pointer_(DS248X_POINTER_STATUS))
     return false;
+
+  uint8_t status;
+  if (this->read(&status, 1) != i2c::ERROR_OK) {
+    ESP_LOGW(TAG, "ow_reset: read status failed");
+    return false;
+  }
+
+  // Only Write Configuration clears RST, so the chip lost its configuration and channel, e.g. in a supply dip
+  if (status & DS248X_STATUS_RST) {
+    ESP_LOGW(TAG, "Chip was reset unexpectedly, configuring it again");
+    const uint8_t channel = this->current_channel_;
+    if (!this->recover_() || !this->select_channel(channel))
+      return false;
+  }
 
   uint8_t cmd = DS248X_COMMAND_RESETWIRE;
   if (this->write(&cmd, 1) != i2c::ERROR_OK)
@@ -239,7 +271,6 @@ bool DS248xComponent::ow_reset(bool &presence) {
     return false;
   }
 
-  uint8_t status;
   if (this->read(&status, 1) != i2c::ERROR_OK) {
     ESP_LOGW(TAG, "ow_reset: read status failed");
     return false;
@@ -298,9 +329,6 @@ bool DS248xComponent::ow_read_byte(uint8_t &byte) {
 }
 
 bool DS248xComponent::search_triplet(bool search_direction, uint8_t &status) {
-  if (!this->set_read_pointer_(DS248X_POINTER_STATUS))
-    return false;
-
   // DS248x Datasheet: 1-Wire Triplet command requires 2 bytes:
   // Byte 1: Command code 0x78
   // Byte 2: Direction byte (bit 7 = V, search direction if discrepancy)
@@ -308,13 +336,8 @@ bool DS248xComponent::search_triplet(bool search_direction, uint8_t &status) {
   if (this->write(buffer, 2) != i2c::ERROR_OK)
     return false;
 
-  if (!this->wait_busy_())
-    return false;
-
-  if (this->read(&status, 1) != i2c::ERROR_OK)
-    return false;
-
-  return true;
+  // The command sets the read pointer to the status register, and the status that ends the wait holds the result
+  return this->wait_busy_(status);
 }
 
 }  // namespace esphome::ds248x

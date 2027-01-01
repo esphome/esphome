@@ -287,9 +287,7 @@ void HonWaterHeater::publish_status_(const Status &status) {
   PUBLISH_STATE(this->heating_binary_sensor_, status.heating);
 #endif
 #ifdef USE_TEXT_SENSOR
-  PUBLISH_STATE(this->mode_text_sensor_,
-                HonModeLabels::get_progmem_str(static_cast<uint8_t>(status.mode),
-                                               static_cast<uint8_t>(HonMode::HON_MODE_UNKNOWN)));
+  PUBLISH_STATE(this->mode_text_sensor_, HonModeLabels::get_progmem_str(status.mode, HonMode::HON_MODE_UNKNOWN));
 #endif
   this->publish_state();
 }
@@ -301,11 +299,7 @@ void HonWaterHeater::dump_config() {
                 "  Communication timeout: %u ms",
                 static_cast<unsigned>(POLL_INTERVAL_MS), static_cast<unsigned>(this->communication_timeout_));
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Primary temperature", this->primary_temperature_sensor_);
-  LOG_SENSOR("  ", "Secondary temperature", this->secondary_temperature_sensor_);
-  LOG_SENSOR("  ", "Target temperature", this->target_temperature_sensor_);
-  LOG_SENSOR("  ", "Estimated heating time", this->estimated_heating_time_sensor_);
-  LOG_SENSOR("  ", "Available water", this->available_water_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 #ifdef USE_BINARY_SENSOR
   LOG_BINARY_SENSOR("  ", "Communication", this->communication_binary_sensor_);

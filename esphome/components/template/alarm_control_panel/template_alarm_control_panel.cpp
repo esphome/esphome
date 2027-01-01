@@ -30,9 +30,6 @@ void TemplateAlarmControlPanel::add_sensor(binary_sensor::BinarySensor *sensor, 
 // Alarm sensor type strings indexed by AlarmSensorType enum (0-3): DELAYED, INSTANT, DELAYED_FOLLOWER, INSTANT_ALWAYS
 PROGMEM_STRING_TABLE(AlarmSensorTypeStrings, "delayed", "instant", "delayed_follower", "instant_always");
 
-static const LogString *sensor_type_to_string(AlarmSensorType type) {
-  return AlarmSensorTypeStrings::get_log_str(static_cast<uint8_t>(type), 0);
-}
 #endif
 
 void TemplateAlarmControlPanel::dump_config() {
@@ -68,7 +65,7 @@ void TemplateAlarmControlPanel::dump_config() {
                   "    Auto bypass: %s\n"
                   "    Chime mode: %s",
                   LOG_STR_ARG(alarm_sensor.sensor->get_log_name()),
-                  LOG_STR_ARG(sensor_type_to_string(alarm_sensor.info.type)),
+                  LOG_STR_ARG(AlarmSensorTypeStrings::get_log_str(alarm_sensor.info.type, 0)),
                   TRUEFALSE(flags & BINARY_SENSOR_MODE_BYPASS_ARMED_HOME),
                   TRUEFALSE(flags & BINARY_SENSOR_MODE_BYPASS_ARMED_NIGHT),
                   TRUEFALSE(flags & BINARY_SENSOR_MODE_BYPASS_AUTO), TRUEFALSE(flags & BINARY_SENSOR_MODE_CHIME));
@@ -78,6 +75,7 @@ void TemplateAlarmControlPanel::dump_config() {
 
 void TemplateAlarmControlPanel::setup() {
   this->current_state_ = ACP_STATE_DISARMED;
+#ifdef USE_ALARM_CONTROL_PANEL_PREFERENCES
   if (this->restore_mode_ == ALARM_CONTROL_PANEL_RESTORE_DEFAULT_DISARMED) {
     uint8_t value;
     this->pref_ = this->make_entity_preference<uint8_t>();
@@ -85,6 +83,7 @@ void TemplateAlarmControlPanel::setup() {
       this->current_state_ = static_cast<alarm_control_panel::AlarmControlPanelState>(value);
     }
   }
+#endif
   this->desired_state_ = this->current_state_;
 }
 

@@ -3,28 +3,31 @@
 #include "list_entities.h"
 
 #include "esphome/components/json/json_util.h"
+#include "esphome/components/web_server_base/url_encoding.h"
 #include "esphome/components/web_server_base/web_server_base.h"
 #include "esphome/components/web_server_base/captive_dns.h"
-#ifdef USE_WEBSERVER
+// The host only builds sse_chunk.cpp for unit tests, but other tests can define USE_WEBSERVER there
+#if defined(USE_WEBSERVER) && (defined(USE_ESP32) || defined(USE_ARDUINO))
+#include "event_source.h"
+#include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/progmem.h"
+#include "esphome/core/string_ref.h"
 #ifdef USE_LOGGER
 #include "esphome/components/logger/logger.h"
 #endif
 
+#include <array>
 #include <functional>
-#include <list>
-#include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
-#if USE_WEBSERVER_VERSION >= 2
 extern const uint8_t ESPHOME_WEBSERVER_INDEX_HTML[] PROGMEM;
 extern const size_t ESPHOME_WEBSERVER_INDEX_HTML_SIZE;
-#endif
 
 #ifdef USE_WEBSERVER_CSS_INCLUDE
 extern const uint8_t ESPHOME_WEBSERVER_CSS_INCLUDE[] PROGMEM;
@@ -38,8 +41,8 @@ extern const size_t ESPHOME_WEBSERVER_JS_INCLUDE_SIZE;
 
 namespace esphome::web_server {
 
-// ESP-IDF cuts a log event here: nothing a browser log view needs is longer, and it bounds the
-// tail a stalled client keeps. The Arduino backend takes a C string and sends the whole line.
+// Every platform cuts a log event here: nothing a browser log view needs is longer, and it bounds
+// the tail a stalled client keeps.
 constexpr size_t LOG_EVENT_MAX_LEN = 512;
 
 // Parameter names live in flash on ESP8266
@@ -52,14 +55,10 @@ using ParamNameType = ProgmemStr;
 // yield() from sys context causes a panic in the Arduino core.
 #define DEFER_ACTION(capture, action) this->defer([capture]() mutable { action; })
 
-/// Result of matching a URL against an entity
-struct EntityMatchResult {
-  bool matched;          ///< True if entity matched the URL
-  bool action_is_empty;  ///< True if no action/method segment in URL
-};
-
 /// Internal helper struct that is used to parse incoming URLs
 struct UrlMatch {
+  // User-provided so GCC stores the defaults instead of copying a constant, which is RAM on ESP8266
+  UrlMatch() {}      // NOLINT(modernize-use-equals-default)
   StringRef domain;  ///< Domain within URL, for example "sensor"
   StringRef id;      ///< Entity name/id within URL, for example "Temperature"
   StringRef method;  ///< Method within URL, for example "turn_on"
@@ -70,124 +69,37 @@ struct UrlMatch {
   bool include_internal{false};  ///< Whether internal entities may match, the web server's include_internal
 
   // Helper methods for string comparisons
-  bool domain_equals(const char *str) const { return this->domain == str; }
   bool method_equals(const char *str) const { return this->method == str; }
 
 #ifdef USE_ESP8266
   // Overloads for flash strings on ESP8266
-  bool domain_equals(const __FlashStringHelper *str) const { return this->domain == str; }
   bool method_equals(const __FlashStringHelper *str) const { return this->method == str; }
 #endif
 
-  /// Match entity by name; internal entities match only if include_internal is set
-  /// Returns EntityMatchResult with match status and whether action segment is empty
-  EntityMatchResult match_entity(EntityBase *entity) const;
+  /// Whether the URL names entity; internal entities match only if include_internal is set
+  bool match_entity(EntityBase *entity) const;
 };
 
 #ifdef USE_WEBSERVER_SORTING
-struct SortingComponents {
+/// A sorting group from the config
+struct SortingGroup {
+  ProgmemStringRef name;
   float weight;
-  uint64_t group_id;
 };
 
-struct SortingGroup {
-  std::string name;
+/// The sorting of one entity; group is nullptr when the entity has no group
+struct SortingEntity {
+  const EntityBase *entity;
+  const SortingGroup *group;
   float weight;
 };
+
+// Flash tables emitted by codegen; every field is a 32-bit word or made of them, so ESP8266 reads them directly
+extern const std::array<SortingGroup, WEBSERVER_SORTING_GROUP_COUNT> SORTING_GROUPS;
+extern const std::array<SortingEntity, WEBSERVER_SORTING_ENTITY_COUNT> SORTING_ENTITIES;
 #endif
 
 enum JsonDetail { DETAIL_ALL, DETAIL_STATE };
-
-/*
-  In order to defer updates in arduino mode, we need to create one AsyncEventSource per incoming request to /events.
-  This is because only minimal changes were made to the ESPAsyncWebServer lib_dep, it was undesirable to put deferred
-  update logic into that library. We need one deferred queue per connection so instead of one AsyncEventSource with
-  multiple clients, we have multiple event sources with one client each. This is slightly awkward which is why it's
-  implemented in a more straightforward way for ESP-IDF. Arduino platform will eventually go away and this workaround
-  can be forgotten.
-*/
-#if !defined(USE_ESP32) && defined(USE_ARDUINO)
-using message_generator_t = void(WebServer *, void *, json::JsonBuilder &);
-
-class DeferredUpdateEventSourceList;
-class DeferredUpdateEventSource final : public AsyncEventSource {
-  friend class DeferredUpdateEventSourceList;
-
-  /*
-    This class holds a pointer to the source component that wants to publish a state event, and a pointer to a function
-    that will lazily generate that event.  The two pointers allow dedup in the deferred queue if multiple publishes for
-    the same component are backed up, and take up only two pointers of memory.  The entry in the deferred queue (a
-    std::vector) is the DeferredEvent instance itself (not a pointer to one elsewhere in heap) so still only two
-    pointers per entry (and no heap fragmentation).  Even 100 backed up events (you'd have to have at least 100 sensors
-    publishing because of dedup) would take up only 0.8 kB.
-  */
-  struct DeferredEvent {
-    friend class DeferredUpdateEventSource;
-
-   protected:
-    void *source_;
-    message_generator_t *message_generator_;
-
-   public:
-    DeferredEvent(void *source, message_generator_t *message_generator)
-        : source_(source), message_generator_(message_generator) {}
-    bool operator==(const DeferredEvent &test) const {
-      return (source_ == test.source_ && message_generator_ == test.message_generator_);
-    }
-  };
-  static_assert(sizeof(DeferredEvent) == sizeof(void *) + sizeof(message_generator_t *),
-                "DeferredEvent should have no padding");
-
- protected:
-  // surface a couple methods from the base class
-  using AsyncEventSource::handleRequest;
-  using AsyncEventSource::send;
-
-  ListEntitiesIterator entities_iterator_;
-  // vector is used very specifically for its zero memory overhead even though items are popped from the front (memory
-  // footprint is more important than speed here)
-  std::vector<DeferredEvent> deferred_queue_;
-  WebServer *web_server_;
-  uint16_t consecutive_send_failures_{0};
-  static constexpr uint16_t MAX_CONSECUTIVE_SEND_FAILURES = 2500;  // ~20 seconds at 125Hz loop rate
-
-  // helper for allowing only unique entries in the queue
-  void deq_push_back_with_dedup_(void *source, message_generator_t *message_generator);
-
-  void process_deferred_queue_();
-
- public:
-  DeferredUpdateEventSource(WebServer *ws, const String &url)
-      : AsyncEventSource(url), entities_iterator_(ListEntitiesIterator(ws, this)), web_server_(ws) {}
-
-  void loop();
-
-  // detail_all events go out while entities are still being listed; state events wait until listing is done
-  void deferrable_send_state(void *source, bool detail_all, message_generator_t *message_generator);
-  // The old event name argument would otherwise convert to true
-  void deferrable_send_state(void *source, const char *event_type, message_generator_t *message_generator) = delete;
-  void try_send_nodefer(const char *message, size_t message_len, const char *event = nullptr, uint32_t id = 0,
-                        uint32_t reconnect = 0);
-};
-
-class DeferredUpdateEventSourceList final : public std::list<DeferredUpdateEventSource *> {
- protected:
-  void on_client_connect_(DeferredUpdateEventSource *source);
-  void on_client_disconnect_(DeferredUpdateEventSource *source);
-
- public:
-  /// Returns true if there are event sources remaining (including pending cleanup).
-  bool loop();
-
-  void deferrable_send_state(void *source, bool detail_all, message_generator_t *message_generator);
-  // The old event name argument would otherwise convert to true
-  void deferrable_send_state(void *source, const char *event_type, message_generator_t *message_generator) = delete;
-  void try_send_nodefer(const char *message, size_t message_len, const char *event = nullptr, uint32_t id = 0,
-                        uint32_t reconnect = 0);
-
-  void add_new_client(WebServer *ws, AsyncWebServerRequest *request);
-};
-#endif
 
 /** This class allows users to create a web server with their ESP nodes.
  *
@@ -199,28 +111,8 @@ class DeferredUpdateEventSourceList final : public std::list<DeferredUpdateEvent
  * can be found under https://esphome.io/web-api/.
  */
 class WebServer final : public Component, public AsyncWebHandler {
-#if !defined(USE_ESP32) && defined(USE_ARDUINO)
-  friend class DeferredUpdateEventSourceList;
-#endif
-
  public:
   WebServer(web_server_base::WebServerBase *base);
-
-#if USE_WEBSERVER_VERSION == 1
-  /** Set the URL to the CSS <link> that's sent to each client. Defaults to
-   * https://oi.esphome.io/v1/webserver-v1.min.css
-   *
-   * @param css_url The url to the web server stylesheet.
-   */
-  void set_css_url(const char *css_url) { this->css_url_ = css_url; }
-
-  /** Set the URL to the script that's embedded in the index page. Defaults to
-   * https://oi.esphome.io/v1/webserver-v1.min.js
-   *
-   * @param js_url The url to the web server script.
-   */
-  void set_js_url(const char *js_url) { this->js_url_ = js_url; }
-#endif
 
 #ifdef USE_WEBSERVER_CSS_INCLUDE
   /** Set local path to the script that's embedded in the index page. Defaults to
@@ -249,22 +141,6 @@ class WebServer final : public Component, public AsyncWebHandler {
    * @param expose_log.
    */
   void set_expose_log(bool expose_log) { this->expose_log_ = expose_log; }
-
-#ifdef USE_WEBSERVER_ALLOWED_ORIGINS
-  /** Set the origins that browsers are allowed to make cross-origin requests from.
-   *
-   * Requests without an `Origin` header (e.g. non-browser clients like curl or the native API)
-   * are always allowed. Requests whose `Origin` matches the address the device is served on
-   * (same-origin) are always allowed. Any other browser origin must appear in this list, or the
-   * request is rejected. A single "*" entry allows any origin. Each other entry must exactly match
-   * the requesting page's `Origin` header (e.g. "https://example.com").
-   *
-   * This list is also used to authorize Private Network Access requests when that feature is enabled.
-   *
-   * @param origins nullptr-terminated table of allowed origins; must outlive the server.
-   */
-  void set_allowed_origins(const char *const *origins) { this->allowed_origins_ = origins; }
-#endif
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
@@ -333,7 +209,7 @@ class WebServer final : public Component, public AsyncWebHandler {
   /// Handle a button request under '/button/<id>/press'.
   void handle_button_request(AsyncWebServerRequest *request, const UrlMatch &match);
 
-  // Buttons are stateless, so there is no button_state_json_generator
+  static void button_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
   static void button_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
@@ -535,14 +411,6 @@ class WebServer final : public Component, public AsyncWebHandler {
   /// This web handle is not trivial.
   bool isRequestHandlerTrivial() const override;  // NOLINT(readability-identifier-naming)
 
-#ifdef USE_WEBSERVER_SORTING
-  void add_entity_config(EntityBase *entity, float weight, uint64_t group);
-  void add_sorting_group(uint64_t group_id, const std::string &group_name, float weight);
-
-  std::map<EntityBase *, SortingComponents> sorting_entitys_;
-  std::map<uint64_t, SortingGroup> sorting_groups_;
-#endif
-
   bool include_internal_{false};
 
  protected:
@@ -558,24 +426,39 @@ class WebServer final : public Component, public AsyncWebHandler {
 
   void add_sorting_info_(JsonObject &root, EntityBase *entity);
 
+  // Answers a GET for one entity: its state, or everything about it with ?detail=all
+  void send_entity_json_(AsyncWebServerRequest *request, void *source, message_generator_t *state_generator,
+                         message_generator_t *all_generator);
+  // The entity a POST acts on, or nullptr once the request is answered: 404 when no entity matches or the
+  // action is not the required one, the entity's JSON for a GET
+  template<typename T, size_t N>
+  T *find_post_target_(AsyncWebServerRequest *request, const AppList<T, N> &list, const UrlMatch &match,
+                       message_generator_t *state_generator, message_generator_t *all_generator,
+                       ProgmemStr action = nullptr);
+  // The part of find_post_target_ that does not depend on the entity type
+  bool is_post_target_(AsyncWebServerRequest *request, const UrlMatch &match, void *source,
+                       message_generator_t *state_generator, message_generator_t *all_generator, ProgmemStr action);
+  // Applies the required "value" argument of POST .../set through setter; 409 when it is missing
+  template<typename Call> using TextSetter = Call &(Call::*)(const char *, size_t);
+  template<typename Call> void set_text_value_(AsyncWebServerRequest *request, Call call, TextSetter<Call> setter);
+
 #ifdef USE_LIGHT
-  // Helper to parse and apply a float parameter with optional scaling
+  // Applies a 0-255 color or brightness parameter as 0-1
   template<typename T, typename Ret>
-  void parse_light_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(float),
-                          float scale = 1.0f) {
+  void parse_color_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call, Ret (T::*setter)(float)) {
     auto value = parse_number<float>(request->arg(param_name).c_str());
     if (value.has_value()) {
-      (call.*setter)(*value / scale);
+      (call.*setter)(*value / 255.0f);
     }
   }
 
-  // Helper to parse and apply a uint32_t parameter with optional scaling
+  // Applies a parameter in whole seconds as milliseconds
   template<typename T, typename Ret>
-  void parse_light_param_uint_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
-                               Ret (T::*setter)(uint32_t), uint32_t scale = 1) {
+  void parse_seconds_param_(AsyncWebServerRequest *request, ParamNameType param_name, T &call,
+                            Ret (T::*setter)(uint32_t)) {
     auto value = parse_number<uint32_t>(request->arg(param_name).c_str());
     if (value.has_value()) {
-      (call.*setter)(*value * scale);
+      (call.*setter)(*value * 1000);
     }
   }
 #endif
@@ -622,51 +505,35 @@ class WebServer final : public Component, public AsyncWebHandler {
     }
   }
 
+  void __attribute__((noinline, cold)) send_ping_(uint32_t now);
+
   web_server_base::WebServerBase *base_;
-#ifdef USE_ESP32
-  AsyncEventSource events_{StringRef::from_lit("/events"), this};
-#elif USE_ARDUINO
-  DeferredUpdateEventSourceList events_;
-#endif
+  AsyncEventSource events_;
+  RateLimiter<10000> ping_;
 #ifdef USE_WEBSERVER_CAPTIVE
   void handle_not_found_(AsyncWebServerRequest *request);
   web_server_base::CaptiveDNS dns_;
 #endif
 
-#if USE_WEBSERVER_VERSION == 1
-  const char *css_url_{nullptr};
-  const char *js_url_{nullptr};
-#endif
 #ifdef USE_WEBSERVER_CSS_INCLUDE
   const char *css_include_{nullptr};
 #endif
 #ifdef USE_WEBSERVER_JS_INCLUDE
   const char *js_include_{nullptr};
 #endif
-#ifdef USE_WEBSERVER_ALLOWED_ORIGINS
-  // Extra origins allowed to make cross-origin browser requests ("*" means any origin).
-  // Only compiled when allowed_origins is configured; same-origin is always allowed regardless.
-  const char *const *allowed_origins_{nullptr};
-#endif
-
-  /// Check whether the given request Origin is permitted. Same-origin (matching the Host the
-  /// request was sent to) and requests without an Origin header are always allowed; any other
-  /// origin must be listed in allowed_origins. The caller passes the already-read Origin header.
-  bool is_request_origin_allowed_(AsyncWebServerRequest *request, const std::string &origin);
 
  private:
 #ifdef USE_SENSOR
-  void sensor_json_(sensor::Sensor *obj, float value, JsonDetail start_config, json::JsonBuilder &builder);
+  void sensor_json_(sensor::Sensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_SWITCH
-  void switch_json_(switch_::Switch *obj, bool value, JsonDetail start_config, json::JsonBuilder &builder);
+  void switch_json_(switch_::Switch *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_BUTTON
   void button_json_(button::Button *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_BINARY_SENSOR
-  void binary_sensor_json_(binary_sensor::BinarySensor *obj, bool value, JsonDetail start_config,
-                           json::JsonBuilder &builder);
+  void binary_sensor_json_(binary_sensor::BinarySensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_FAN
   void fan_json_(fan::Fan *obj, JsonDetail start_config, json::JsonBuilder &builder);
@@ -675,8 +542,7 @@ class WebServer final : public Component, public AsyncWebHandler {
   void light_json_(light::LightState *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_TEXT_SENSOR
-  void text_sensor_json_(text_sensor::TextSensor *obj, const std::string &value, JsonDetail start_config,
-                         json::JsonBuilder &builder);
+  void text_sensor_json_(text_sensor::TextSensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_COVER
   void cover_json_(cover::Cover *obj, JsonDetail start_config, json::JsonBuilder &builder);
@@ -694,36 +560,65 @@ class WebServer final : public Component, public AsyncWebHandler {
   void datetime_json_(datetime::DateTimeEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_TEXT
-  void text_json_(text::Text *obj, const std::string &value, JsonDetail start_config, json::JsonBuilder &builder);
+  void text_json_(text::Text *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_SELECT
-  void select_json_(select::Select *obj, StringRef value, JsonDetail start_config, json::JsonBuilder &builder);
+  void select_json_(select::Select *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_CLIMATE
   void climate_json_(climate::Climate *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_LOCK
-  void lock_json_(lock::Lock *obj, lock::LockState value, JsonDetail start_config, json::JsonBuilder &builder);
+  void lock_json_(lock::Lock *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_VALVE
   void valve_json_(valve::Valve *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_ALARM_CONTROL_PANEL
-  void alarm_control_panel_json_(alarm_control_panel::AlarmControlPanel *obj,
-                                 alarm_control_panel::AlarmControlPanelState value, JsonDetail start_config,
+  void alarm_control_panel_json_(alarm_control_panel::AlarmControlPanel *obj, JsonDetail start_config,
                                  json::JsonBuilder &builder);
 #endif
 #ifdef USE_EVENT
-  void event_json_(event::Event *obj, StringRef event_type, JsonDetail start_config, json::JsonBuilder &builder);
+  void event_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_WATER_HEATER
   void water_heater_json_(water_heater::WaterHeater *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
+#if defined(USE_INFRARED) || defined(USE_RADIO_FREQUENCY)
+  /// GET and POST '/<domain>/<id>/transmit' of infrared and radio_frequency entities, which differ only in the
+  /// name and setter of the frequency parameter
+  template<auto SET_FREQUENCY, typename Entities>
+  void handle_ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, const Entities &entities,
+                             ParamNameType frequency_param);
+  struct IrRfTransmitArgs {
+#ifdef USE_ESP32
+    // arg() returns its own copy on ESP-IDF, so the payload is taken over instead of copied again
+    std::string data;
+    std::string take_data() { return std::move(this->data); }
+    bool has_data() const { return !this->data.empty(); }
+#else
+    // Points into the request's argument, valid until the handler returns
+    const char *data{};
+    size_t data_len{};
+    std::string take_data() const { return {this->data, this->data_len}; }
+    bool has_data() const { return this->data_len != 0; }
+#endif
+    optional<uint32_t> frequency;
+    uint32_t repeat_count{};
+  };
+  using IrRfJsonFn = void (*)(WebServer *, ir_rf_base::IrRfEntity *, JsonDetail, json::JsonBuilder &);
+  /// Answers a request for a matched entity; returns true, after answering 200, when the caller must queue the
+  /// transmit described by args
+  bool ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, ir_rf_base::IrRfEntity *obj,
+                      ParamNameType frequency_param, IrRfTransmitArgs &args, IrRfJsonFn json_fn);
+  JsonObject ir_rf_common_json_(ir_rf_base::IrRfEntity *obj, ProgmemStr domain, JsonDetail start_config,
+                                json::JsonBuilder &builder);
+#endif
 #ifdef USE_INFRARED
-  void infrared_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void ir_rf_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_RADIO_FREQUENCY
-  void radio_frequency_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void ir_rf_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_UPDATE
   void update_json_(update::UpdateEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);

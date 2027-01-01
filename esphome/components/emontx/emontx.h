@@ -21,6 +21,8 @@ namespace esphome::emontx {
 
 /// Maximum line length in characters
 static constexpr size_t MAX_LINE_LENGTH = 1024;
+/// The emonTx joins bytes received while a command is pending into that command, so the next one waits
+static constexpr uint32_t COMMAND_GAP_MS = 250;
 
 enum class LockOnReboot : uint8_t {
   LOCK_ON_REBOOT_NEVER,
@@ -51,6 +53,12 @@ class EmonTx final : public Component, public uart::UARTDevice {
 
   template<typename F> void add_on_data_callback(F &&callback) { this->data_callbacks_.add(std::forward<F>(callback)); }
 
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  template<typename F> void add_on_version_callback(F &&callback) {
+    this->version_callbacks_.add(std::forward<F>(callback));
+  }
+#endif
+
   // Send command to emonTx via UART
   void send_command(const char *command);
   void send_command(const std::string &command) { this->send_command(command.c_str()); }
@@ -59,15 +67,35 @@ class EmonTx final : public Component, public uart::UARTDevice {
   /// Atomic, so it can be called from any task. Hold the pause for at least one loop() pass.
   void set_paused(bool paused) { this->paused_.store(paused, std::memory_order_relaxed); }
 
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  /// True while paused by set_paused() or while the UART is claimed.
+  bool is_paused() const {
+    return this->paused_.load(std::memory_order_relaxed) || this->uart_claimed_.load(std::memory_order_relaxed);
+  }
+
+  /// Takes the UART for exclusive use: false when the hub is paused. Unlike set_paused(), the claim is not
+  /// released by set_paused(false), only by release_uart(). Main loop only, for a single claiming component:
+  /// nothing of the hub is under way then, and a pause set after this check is a pause during the claim.
+  bool try_claim_uart() {
+    if (this->paused_.load(std::memory_order_relaxed)) {
+      return false;
+    }
+    this->uart_claimed_.store(true, std::memory_order_relaxed);
+    return true;
+  }
+  void release_uart() { this->uart_claimed_.store(false, std::memory_order_relaxed); }
+#else
   bool is_paused() const { return this->paused_.load(std::memory_order_relaxed); }
+#endif
 
   /// Lock the emonTx ('emonlock') before a reboot, so serial garbage during the reboot is not taken
   /// as a command, and unlock it after boot. Needs emonTx firmware v1.2.0 or later, which AUTO checks.
   void set_lock_on_reboot(LockOnReboot lock_on_reboot) { this->lock_on_reboot_ = lock_on_reboot; }
 
 #ifdef USE_SENSOR
-  void init_sensors(size_t count) { this->sensors_.init(count); }
-  void register_sensor(const char *tag_name, sensor::Sensor *sensor);
+  /// Route the JSON value under `tag_name` (a string literal) to `sensor`
+  SLOT_LIST_REQUIRES(EMONTX_SENSOR_COUNT)
+  void register_sensor(const char *tag_name, sensor::Sensor *sensor) { this->sensors_.push_back({tag_name, sensor}); }
 #endif
 
  protected:
@@ -79,6 +107,10 @@ class EmonTx final : public Component, public uart::UARTDevice {
     if (this->version_text_sensor_ != nullptr)
       return true;
 #endif
+#ifdef USE_EMONTX_VERSION_CALLBACK
+    if (!this->version_callbacks_.empty())
+      return true;
+#endif
     return this->lock_on_reboot_ == LockOnReboot::LOCK_ON_REBOOT_AUTO;
   }
   void request_version_();
@@ -87,12 +119,15 @@ class EmonTx final : public Component, public uart::UARTDevice {
   void parse_version_line_(const char *line, size_t len);
 #endif
 
-#ifdef USE_SENSOR
-  FixedVector<std::pair<const char *, sensor::Sensor *>> sensors_{};
-#endif
   LazyCallbackManager<void(JsonObject, StringRef)> json_callbacks_;
   LazyCallbackManager<void(StringRef)> data_callbacks_;
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  LazyCallbackManager<void(StringRef)> version_callbacks_;
+#endif
   std::atomic<bool> paused_{false};
+#ifdef USE_EMONTX_VERSION_CALLBACK
+  std::atomic<bool> uart_claimed_{false};
+#endif
   bool was_paused_{false};
   LockOnReboot lock_on_reboot_{LockOnReboot::LOCK_ON_REBOOT_NEVER};
 #ifdef USE_EMONTX_VERSION
@@ -102,6 +137,10 @@ class EmonTx final : public Component, public uart::UARTDevice {
   uint32_t last_msg_number_{0};
 #endif
   LineReader<MAX_LINE_LENGTH + 1> line_reader_;
+#ifdef USE_SENSOR
+  // Last, so the inline storage does not push the other members past short load offsets
+  [[no_unique_address]] SlotList<std::pair<const char *, sensor::Sensor *>, EMONTX_SENSOR_COUNT> sensors_;
+#endif
 };
 
 }  // namespace esphome::emontx

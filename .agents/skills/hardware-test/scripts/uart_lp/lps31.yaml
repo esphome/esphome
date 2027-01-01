@@ -1,0 +1,42 @@
+# S31: logger on USB Serial/JTAG, UART0-3 first, the LP UART is the fifth entry (port 4) on its fixed pins 6/7
+substitutions:
+  name: lps31x
+esphome:
+  name: ${name}
+  includes:
+    - lpt.hpp
+esp32:
+  variant: esp32s31
+  framework:
+    type: esp-idf
+logger:
+  hardware_uart: USB_SERIAL_JTAG
+  level: DEBUG
+interval:
+  - interval: 3s
+    startup_delay: 8s
+    then:
+      - lambda: |-
+          static bool more = true;
+          if (more) more = lpt::step(id(lp), id(hp));
+uart:
+  - id: hp0
+    tx_pin: 58
+    rx_pin: 59
+    baud_rate: 115200
+  - id: hp
+    tx_pin: 20
+    rx_pin: 21
+    baud_rate: 115200
+    rx_buffer_size: 2048
+  - id: hp2
+    tx_pin: 22
+    baud_rate: 9600
+  - id: hp3
+    tx_pin: 23
+    baud_rate: 9600
+  - id: lp
+    tx_pin: 6
+    rx_pin: 7
+    baud_rate: 115200
+    rx_buffer_size: 2048

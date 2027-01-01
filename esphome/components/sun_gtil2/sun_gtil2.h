@@ -4,6 +4,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/frame_reader.h"
 
 #ifdef USE_SENSOR
 #include "esphome/components/sensor/sensor.h"
@@ -17,12 +18,8 @@ namespace esphome::sun_gtil2 {
 
 class SunGTIL2 final : public Component, public uart::UARTDevice {
 #ifdef USE_SENSOR
-  SUB_SENSOR(ac_voltage)
-  SUB_SENSOR(dc_voltage)
-  SUB_SENSOR(ac_power)
-  SUB_SENSOR(dc_power)
-  SUB_SENSOR(limiter_power)
-  SUB_SENSOR(temperature)
+  SUB_SENSORS((ac_voltage, "AC Voltage"), (dc_voltage, "DC Voltage"), (ac_power, "AC Power"), (dc_power, "DC Power"),
+              (limiter_power, "Limiter Power"), (temperature, "Temperature"))
 #endif
 #ifdef USE_TEXT_SENSOR
   SUB_TEXT_SENSOR(state)
@@ -31,18 +28,18 @@ class SunGTIL2 final : public Component, public uart::UARTDevice {
 
  public:
   float get_setup_priority() const override { return setup_priority::LATE; }
-  void setup() override;
   void loop() override;
   void dump_config() override;
 
   static constexpr size_t STATE_BUFFER_SIZE = 32;
+  static constexpr uint16_t MESSAGE_SIZE = 350;
 
  protected:
   const char *state_to_string_(uint8_t state, std::span<char, STATE_BUFFER_SIZE> buffer);
 
   float calculate_temperature_(uint16_t adc_value);
   void handle_char_(uint8_t c);
-  std::vector<uint8_t> rx_message_;
+  FrameReader<MESSAGE_SIZE, 0x07, 0x07> reader_;
 };
 
 }  // namespace esphome::sun_gtil2

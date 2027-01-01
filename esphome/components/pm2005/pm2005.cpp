@@ -52,10 +52,8 @@ void PM2005Component::setup() {
     this->measuring_value_index_ = 9;
   }
 
-  if (this->read(this->data_buffer_, 12) != i2c::ERROR_OK) {
-    this->mark_failed(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+  if (!this->setup_check(this->read(this->data_buffer_, 12) == i2c::ERROR_OK))
     return;
-  }
 }
 
 void PM2005Component::update() {
@@ -100,10 +98,7 @@ void PM2005Component::dump_config() {
                 this->sensor_type_ == PM2105);
 
   LOG_I2C_DEVICE(this);
-
-  LOG_SENSOR("  ", "PM1.0", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM2.5", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM10 ", this->pm_10_0_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::pm2005

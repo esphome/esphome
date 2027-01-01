@@ -8,9 +8,11 @@ from esphome.components.uart import (
     CONF_FLUSH_TIMEOUT,
     UARTComponent,
     UARTParityOptions,
+    mark_serial_adapter,
     mark_unclocked,
 )
 from esphome.components.usb_host import (
+    CONF_INTERFACE_DESCRIPTION,
     get_max_packet_size,
     register_usb_client,
     usb_device_schema,
@@ -71,6 +73,7 @@ class Type:
         baud_rate_required: bool = True,
         max_baud: int = 1_000_000,
         has_comm_interface: bool = False,
+        serial_line: bool = True,
     ) -> None:
         self.name = name
         cls = cls or name
@@ -85,6 +88,8 @@ class Type:
         # True for types that claim the CDC comm (interrupt) interface; only these
         # accept the claim_comm_interface option.
         self.has_comm_interface = has_comm_interface
+        # False for a native USB endpoint, whose baud rate is nominal.
+        self.serial_line = serial_line
 
     @property
     def max_channels(self) -> int:
@@ -114,6 +119,7 @@ uart_types = (
         1,
         baud_rate_required=False,
         has_comm_interface=True,
+        serial_line=False,
     ),
     Type("FT232", 0x0403, 0x6001, "FT23XX", 1, max_baud=3_000_000),
     Type("FT2232", 0x0403, 0x6010, "FT23XX", 2, max_baud=12_000_000),
@@ -173,7 +179,10 @@ def channel_schema(type_: "Type") -> cv.Schema:
                     cv.Schema(
                         {
                             cv.GenerateID(): cv.All(
-                                cv.declare_id(USBUartChannel), mark_unclocked
+                                cv.declare_id(USBUartChannel),
+                                mark_serial_adapter
+                                if type_.serial_line
+                                else mark_unclocked,
                             ),
                             cv.Optional(CONF_BUFFER_SIZE, default=256): cv.int_range(
                                 min=64, max=8192
@@ -226,17 +235,31 @@ def channel_schema(type_: "Type") -> cv.Schema:
     return schema
 
 
+def _validate_filtered_channels(config: ConfigType) -> ConfigType:
+    # The filter binds a single interface, so only one port can be used
+    if CONF_INTERFACE_DESCRIPTION in config and len(config[CONF_CHANNELS]) > 1:
+        raise cv.Invalid(
+            f"Only one channel is supported when '{CONF_INTERFACE_DESCRIPTION}' is set",
+            path=[CONF_CHANNELS],
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.ensure_list(
     cv.typed_schema(
         {
-            it.name: usb_device_schema(it.cls, it.vid, it.pid).extend(
-                channel_schema(it)
+            it.name: cv.All(
+                usb_device_schema(it.cls, it.vid, it.pid).extend(channel_schema(it)),
+                _validate_filtered_channels,
             )
             for it in uart_types
         },
         upper=True,
     )
 )
+
+
+_add_channel = cg.slot_list("USB_UART_CHANNEL_COUNT", "add_channel", DOMAIN)
 
 
 async def to_code(config: list[ConfigType]) -> None:
@@ -271,6 +294,6 @@ async def to_code(config: list[ConfigType]) -> None:
             cg.add(chvar.set_debug(channel[CONF_DEBUG]))
             if channel[CONF_DEBUG_PREFIX]:
                 cg.add(chvar.set_debug_prefix(channel[CONF_DEBUG_PREFIX]))
-            cg.add(var.add_channel(chvar))
+            cg.add(_add_channel(var, chvar))
             if channel[CONF_DEBUG]:
                 cg.add_define("USE_UART_DEBUGGER")

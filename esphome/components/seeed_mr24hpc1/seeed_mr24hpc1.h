@@ -24,6 +24,7 @@
 #endif
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/automation.h"
+#include "esphome/core/frame_reader.h"
 #include "esphome/core/helpers.h"
 
 #include "seeed_mr24hpc1_constants.h"
@@ -31,19 +32,6 @@
 #include <map>
 
 namespace esphome::seeed_mr24hpc1 {
-
-enum FrameState {
-  FRAME_IDLE,
-  FRAME_HEADER2,
-  FRAME_CTL_WORD,
-  FRAME_CMD_WORD,
-  FRAME_DATA_LEN_H,
-  FRAME_DATA_LEN_L,
-  FRAME_DATA_BYTES,
-  FRAME_DATA_CRC,
-  FRAME_TAIL1,
-  FRAME_TAIL2,
-};
 
 enum PollingState {
   STANDARD_FUNCTION_QUERY_PRODUCT_MODE = 0,
@@ -79,17 +67,17 @@ enum PollingState {
 enum OutputSwitch {
   OUTPUT_SWITCH_INIT,
   OUTPUT_SWITCH_ON,
-  OUTPUT_SWTICH_OFF,
+  OUTPUT_SWITCH_OFF,
 };
 
 class MR24HPC1Component final : public Component,
                                 public uart::UARTDevice {  // The class name must be the name defined by text_sensor.py
 #ifdef USE_TEXT_SENSOR
-  SUB_TEXT_SENSOR(heartbeat_state)
+  SUB_TEXT_SENSOR(heart_beat)
   SUB_TEXT_SENSOR(product_model)
   SUB_TEXT_SENSOR(product_id)
   SUB_TEXT_SENSOR(hardware_model)
-  SUB_TEXT_SENSOR(firware_version)
+  SUB_TEXT_SENSOR(firmware_version)
   SUB_TEXT_SENSOR(keep_away)
   SUB_TEXT_SENSOR(motion_status)
   SUB_TEXT_SENSOR(custom_mode_end)
@@ -98,13 +86,11 @@ class MR24HPC1Component final : public Component,
   SUB_BINARY_SENSOR(has_target)
 #endif
 #ifdef USE_SENSOR
-  SUB_SENSOR(custom_presence_of_detection)
-  SUB_SENSOR(movement_signs)
-  SUB_SENSOR(custom_motion_distance)
-  SUB_SENSOR(custom_spatial_static_value)
-  SUB_SENSOR(custom_spatial_motion_value)
-  SUB_SENSOR(custom_motion_speed)
-  SUB_SENSOR(custom_mode_num)
+  SUB_SENSORS((custom_presence_of_detection, "Custom Presence Of Detection Sensor"),
+              (movement_signs, "Movement Signs Sensor"), (custom_motion_distance, "Custom Motion Distance Sensor"),
+              (custom_spatial_static_value, "Custom Spatial Static Sensor"),
+              (custom_spatial_motion_value, "Custom Spatial Motion Sensor"),
+              (custom_motion_speed, "Custom Motion Speed Sensor"), (custom_mode_num, "Custom Mode Num Sensor"))
 #endif
 #ifdef USE_SWITCH
   SUB_SWITCH(underlying_open_function)
@@ -134,24 +120,24 @@ class MR24HPC1Component final : public Component,
   char c_product_id_[PRODUCT_BUF_MAX_SIZE + 1];
   char c_hardware_model_[PRODUCT_BUF_MAX_SIZE + 1];
   char c_firmware_version_[PRODUCT_BUF_MAX_SIZE + 1];
-  uint8_t s_output_info_switch_flag_;
-  uint8_t sg_recv_data_state_;
-  uint8_t sg_frame_len_;
-  uint8_t sg_data_len_;
-  uint8_t sg_frame_buf_[FRAME_BUF_MAX_SIZE];
-  uint8_t sg_frame_prase_buf_[FRAME_BUF_MAX_SIZE];
+  uint32_t last_rx_{0};
+  // 53 59, control, command, payload length (2, BE), payload (at least 1), sum, 54 43
+  using PayloadLength = PayloadLengthU16BE<LengthField{.offset = 4, .trailer = 3}>;
+  using Frame =
+      FrameFormat<FrameHeader<FRAME_HEADER1_VALUE, FRAME_HEADER2_VALUE>, PayloadLength, FrameMinLength<MIN_FRAME_SIZE>>;
+  LengthFrameReader<FRAME_BUF_MAX_SIZE, Frame> reader_;
   int sg_start_query_data_;
+  uint8_t s_output_info_switch_flag_;
   bool check_dev_inf_sign_;
   bool poll_time_base_func_check_;
   bool module_ready_{false};
 
   void update_();
-  void r24_split_data_frame_(uint8_t value);
-  void r24_parse_data_frame_(uint8_t *data, uint8_t len);
-  void r24_frame_parse_open_underlying_information_(uint8_t *data);
-  void r24_frame_parse_work_status_(uint8_t *data);
-  void r24_frame_parse_product_information_(uint8_t *data);
-  void r24_frame_parse_human_information_(uint8_t *data);
+  void r24_parse_data_frame_(const uint8_t *data, uint8_t len);
+  void r24_frame_parse_open_underlying_information_(const uint8_t *data);
+  void r24_frame_parse_work_status_(const uint8_t *data);
+  void r24_frame_parse_product_information_(const uint8_t *data);
+  void r24_frame_parse_human_information_(const uint8_t *data);
   void send_query_(const uint8_t *query, size_t string_length);
 
  public:

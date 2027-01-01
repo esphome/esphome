@@ -11,7 +11,7 @@ component does (LibreTiny v1.13.0+).
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import CONF_ENABLE_ON_BOOT, CONF_ID
+from esphome.const import CONF_ENABLE_ON_BOOT
 from esphome.types import ConfigType
 
 DEPENDENCIES = ["ln882x"]
@@ -32,14 +32,13 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 
-# Once per registered scan listener; sizes the controller's StaticVector
-# listener storage.
-request_scan_listener_slot = cg.slot_counter("LN882H_BLE_SCAN_LISTENER_COUNT")
+register_scan_listener = cg.slot_list(
+    "LN882H_BLE_SCAN_LISTENER_COUNT", "register_scan_listener", DOMAIN
+)
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add(var.set_enable_on_boot(config[CONF_ENABLE_ON_BOOT]))
 

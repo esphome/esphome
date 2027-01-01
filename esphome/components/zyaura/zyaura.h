@@ -9,7 +9,7 @@ namespace esphome::zyaura {
 static const uint8_t ZA_MAX_MS = 2;
 static const uint8_t ZA_MSG_LEN = 5;
 static const uint8_t ZA_FRAME_SIZE = 40;
-static const uint8_t ZA_MSG_DELIMETER = 0x0D;
+static const uint8_t ZA_MSG_DELIMITER = 0x0D;
 
 static const uint8_t ZA_BYTE_TYPE = 0;
 static const uint8_t ZA_BYTE_HIGH = 1;
@@ -61,9 +61,7 @@ class ZyAuraSensor final : public PollingComponent {
  public:
   void set_pin_clock(InternalGPIOPin *pin) { pin_clock_ = pin; }
   void set_pin_data(InternalGPIOPin *pin) { pin_data_ = pin; }
-  SUB_SENSOR(co2)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((co2, "CO2"), (temperature, "Temperature"), (humidity, "Humidity"))
 
   void setup() override { this->store_.setup(this->pin_clock_, this->pin_data_); }
   void dump_config() override;

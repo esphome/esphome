@@ -28,16 +28,14 @@ void SPS30Component::setup() {
   /// Deferred Sensor initialization
   this->set_timeout(500, [this]() {
     /// Firmware version identification
-    if (!this->get_register(SPS30_CMD_GET_FIRMWARE_VERSION, raw_firmware_version_, 1)) {
-      this->mark_failed(LOG_STR("Unable to read firmware version"));
+    if (!this->setup_check(this->get_register(SPS30_CMD_GET_FIRMWARE_VERSION, raw_firmware_version_, 1),
+                           LOG_STR("Unable to read firmware version")))
       return;
-    }
     /// Serial number identification
     uint16_t raw_serial_number[8];
-    if (!this->get_register(SPS30_CMD_GET_SERIAL_NUMBER, raw_serial_number, 8, 1)) {
-      this->mark_failed(LOG_STR("Unable to read serial number"));
+    if (!this->setup_check(this->get_register(SPS30_CMD_GET_SERIAL_NUMBER, raw_serial_number, 8, 1),
+                           LOG_STR("Unable to read serial number")))
       return;
-    }
 
     for (size_t i = 0; i < 8; ++i) {
       this->serial_number_[i * 2] = static_cast<char>(raw_serial_number[i] >> 8);
@@ -47,8 +45,13 @@ void SPS30Component::setup() {
 
     bool result;
     if (this->fan_interval_.has_value()) {
-      // override default value
-      result = this->write_command(SPS30_CMD_SET_AUTOMATIC_CLEANING_INTERVAL_SECONDS, this->fan_interval_.value());
+      // override the default: a 32-bit value in seconds, sent as two words
+      const uint32_t interval = this->fan_interval_.value();
+      const uint16_t data[2] = {static_cast<uint16_t>(interval >> 16), static_cast<uint16_t>(interval)};
+      result = this->write_command(SPS30_CMD_SET_AUTOMATIC_CLEANING_INTERVAL_SECONDS, data, 2);
+      if (!result) {
+        ESP_LOGW(TAG, "Failed to set auto cleaning interval (%d)", this->last_error_);
+      }
     } else {
       result = this->write_command(SPS30_CMD_SET_AUTOMATIC_CLEANING_INTERVAL_SECONDS);
     }
@@ -81,15 +84,7 @@ void SPS30Component::dump_config() {
   if (this->idle_interval_.has_value()) {
     ESP_LOGCONFIG(TAG, "  Idle interval: %" PRIu32 "s", this->idle_interval_.value() / 1000);
   }
-  LOG_SENSOR("  ", "PM1.0 Weight Concentration", this->pm_1_0_sensor_);
-  LOG_SENSOR("  ", "PM2.5 Weight Concentration", this->pm_2_5_sensor_);
-  LOG_SENSOR("  ", "PM4 Weight Concentration", this->pm_4_0_sensor_);
-  LOG_SENSOR("  ", "PM10 Weight Concentration", this->pm_10_0_sensor_);
-  LOG_SENSOR("  ", "PM1.0 Number Concentration", this->pmc_1_0_sensor_);
-  LOG_SENSOR("  ", "PM2.5 Number Concentration", this->pmc_2_5_sensor_);
-  LOG_SENSOR("  ", "PM4 Number Concentration", this->pmc_4_0_sensor_);
-  LOG_SENSOR("  ", "PM10 Number Concentration", this->pmc_10_0_sensor_);
-  LOG_SENSOR("  ", "PM typical size", this->pm_size_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 void SPS30Component::update() {
@@ -133,10 +128,8 @@ void SPS30Component::update() {
   }
 
   /// Check if measurement is ready before reading the value
-  if (!this->write_command(SPS30_CMD_GET_DATA_READY_STATUS)) {
-    this->status_set_warning();
+  if (!this->status_comm_check(this->write_command(SPS30_CMD_GET_DATA_READY_STATUS)))
     return;
-  }
 
   uint16_t raw_read_status;
   if (!this->read_data(&raw_read_status, 1) || raw_read_status == 0x00) {

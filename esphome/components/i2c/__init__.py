@@ -1,4 +1,5 @@
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
 import logging
 import re
 import sys
@@ -40,7 +41,6 @@ from esphome.const import (
     CONF_DEVICE,
     CONF_FREQUENCY,
     CONF_I2C_ID,
-    CONF_ID,
     CONF_INVERTED,
     CONF_LOW_POWER_MODE,
     CONF_SCAN,
@@ -55,7 +55,13 @@ from esphome.const import (
     PLATFORM_RP2,
     PlatformFramework,
 )
-from esphome.core import CORE, ID, CoroPriority, coroutine_with_priority
+from esphome.core import (
+    CORE,
+    ID,
+    CoroPriority,
+    core_data_accessor,
+    coroutine_with_priority,
+)
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -102,7 +108,8 @@ CONF_SCL_PULLUP_ENABLED = "scl_pullup_enabled"
 MULTI_CONF = True
 
 
-def validate_device(value: str) -> str:
+def validate_device(value: Any) -> str:
+    value = cv.string(value)
     if not re.match(r"^/(?:[^/]+/)*[^/]+$", value):
         raise cv.Invalid("Device must be an absolute device path (e.g., /dev/i2c-0)")
     return value
@@ -141,6 +148,34 @@ def _i2c_pin_number(value: Any) -> Any:
     return pins.internal_gpio_pin_number(value)
 
 
+def _validate_pins_in_bus_domain(config: ConfigType) -> None:
+    """Reject nRF54L bus pins outside its power domain, or on two different ports.
+
+    The datasheet lets a peripheral use only the GPIO ports of its own power domain, and all its pins
+    must be on one port.
+    """
+    from esphome.components.nrf52.const import VARIANT_I2C
+    from esphome.components.nrf52.framework import get_nrf52_variant
+
+    if (bus := VARIANT_I2C.get(get_nrf52_variant())) is None:
+        return
+    port_pins = {key: divmod(config[key], 32) for key in (CONF_SDA, CONF_SCL)}
+    for key, (port, pin) in port_pins.items():
+        if port not in bus.ports:
+            ports = " or ".join(f"P{p}" for p in bus.ports)
+            raise cv.Invalid(
+                f"P{port}.{pin:02d} is not in the power domain of the I2C bus; "
+                f"use a pin on {ports}",
+                [key],
+            )
+    (sda_port, sda_pin), (scl_port, scl_pin) = port_pins.values()
+    if sda_port != scl_port:
+        raise cv.Invalid(
+            f"SDA P{sda_port}.{sda_pin:02d} and SCL P{scl_port}.{scl_pin:02d} must be on the same GPIO port",
+            [CONF_SCL],
+        )
+
+
 def validate_config(config: ConfigType) -> ConfigType:
     if CORE.is_libretiny:
         if int(config[CONF_FREQUENCY]) < 1:
@@ -155,10 +190,8 @@ def validate_config(config: ConfigType) -> ConfigType:
                     f"'{CONF_INVERTED}' is not supported on the I2C pins",
                     [key, CONF_INVERTED],
                 )
-    if CORE.is_esp32:
-        return cv.require_framework_version(
-            esp_idf=cv.Version(5, 4, 2), esp32_arduino=cv.Version(3, 2, 1)
-        )(config)
+    if CORE.is_nrf52:
+        _validate_pins_in_bus_domain(config)
     if CORE.is_rp2:
         sda_controller = _rp2040_i2c_controller(config[CONF_SDA])
         scl_controller = _rp2040_i2c_controller(config[CONF_SCL])
@@ -296,12 +329,9 @@ def _final_validate(config: ConfigType) -> None:
         if variant in LP_I2C_VARIANT:
             max_lp_num = ESP32_I2C_CAPABILITIES[variant]["LP"]
             max_hp_num = ESP32_I2C_CAPABILITIES[variant]["HP"]
-            lp_num = sum(
-                CONF_LOW_POWER_MODE in conf and conf[CONF_LOW_POWER_MODE]
-                for conf in full_config
-            )
+            lp_num = sum(bool(conf.get(CONF_LOW_POWER_MODE)) for conf in full_config)
             hp_num = len(full_config) - lp_num
-            if CONF_LOW_POWER_MODE in config and config[CONF_LOW_POWER_MODE]:
+            if config.get(CONF_LOW_POWER_MODE):
                 VALIDATE_LP_I2C[variant](config)
             if lp_num > max_lp_num:
                 raise cv.Invalid(
@@ -325,17 +355,24 @@ async def to_code(config: ConfigType) -> None:
 
         # Re-enable the I2C driver (excluded by default to save compile time)
         include_builtin_idf_component("esp_driver_i2c")
+        if get_esp32_variant() == VARIANT_ESP32:
+            # ACK_ERR interrupt storm after a NACK; see i2c_bus_esp_idf.cpp
+            cg.add_define("USE_I2C_ISR_GUARD")
+            cg.add_build_flag("-Wl,--wrap=esp_intr_alloc_intrstatus")
     if CORE.is_host:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
         cg.add(var.set_device(config[CONF_DEVICE]))
         cg.add(var.set_frequency(int(config[CONF_FREQUENCY])))
         cg.add(var.set_scan(config[CONF_SCAN]))
     elif CORE.using_zephyr:
+        from esphome.components.nrf52.const import VARIANT_I2C
+        from esphome.components.nrf52.framework import get_nrf52_variant
+
         zephyr_add_prj_conf("I2C", True)
-        i2c = "i2c0"
-        if zephyr_data()[KEY_BOARD] == "xiao_ble":
-            i2c = "i2c1"
+        if (variant_bus := VARIANT_I2C.get(get_nrf52_variant())) is not None:
+            i2c = variant_bus.label
+        else:
+            i2c = "i2c1" if zephyr_data()[KEY_BOARD] == "xiao_ble" else "i2c0"
         zephyr_add_overlay(
             f"""
                 &pinctrl {{
@@ -343,6 +380,7 @@ async def to_code(config: ConfigType) -> None:
                         group1 {{
                             psels = <NRF_PSEL(TWIM_SDA, {config[CONF_SDA] // 32}, {config[CONF_SDA] % 32})>,
                                 <NRF_PSEL(TWIM_SCL, {config[CONF_SCL] // 32}, {config[CONF_SCL] % 32})>;
+                            bias-pull-up;
                         }};
                     }};
                     {i2c}_sleep: {i2c}_sleep {{
@@ -355,10 +393,21 @@ async def to_code(config: ConfigType) -> None:
                 }};
             """
         )
-        var = cg.new_Pvariable(
-            config[CONF_ID], MockObj(f"DEVICE_DT_GET(DT_NODELABEL({i2c}))")
+        if variant_bus is not None:
+            # VariantI2C: the board leaves this bus disabled and without pins
+            zephyr_add_overlay(
+                f"""
+                    &{i2c} {{
+                        status = "okay";
+                        pinctrl-0 = <&{i2c}_default>;
+                        pinctrl-1 = <&{i2c}_sleep>;
+                        pinctrl-names = "default", "sleep";
+                    }};
+                """
+            )
+        var = await cg.new_component(
+            config, MockObj(f"DEVICE_DT_GET(DT_NODELABEL({i2c}))")
         )
-        await cg.register_component(var, config)
 
         cg.add(var.set_sda_pin(config[CONF_SDA]))
         cg.add_optional(var.set_sda_pullup_enabled, config.get(CONF_SDA_PULLUP_ENABLED))
@@ -367,23 +416,20 @@ async def to_code(config: ConfigType) -> None:
 
         cg.add(var.set_frequency(int(config[CONF_FREQUENCY])))
         cg.add(var.set_scan(config[CONF_SCAN]))
-        if CONF_TIMEOUT in config:
-            cg.add(var.set_timeout(int(config[CONF_TIMEOUT].total_microseconds)))
-        if CONF_LOW_POWER_MODE in config:
-            cg.add(var.set_lp_mode(bool(config[CONF_LOW_POWER_MODE])))
+        if (timeout := config.get(CONF_TIMEOUT)) is not None:
+            cg.add(var.set_timeout(int(timeout.total_microseconds)))
+        cg.add_optional(var.set_lp_mode, config.get(CONF_LOW_POWER_MODE))
     elif CORE.is_libretiny:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
 
         cg.add(var.set_sda_pin(await cg.gpio_pin_expression(config[CONF_SDA])))
         cg.add(var.set_scl_pin(await cg.gpio_pin_expression(config[CONF_SCL])))
         cg.add(var.set_frequency(int(config[CONF_FREQUENCY])))
         cg.add(var.set_scan(config[CONF_SCAN]))
-        if CONF_TIMEOUT in config:
-            cg.add(var.set_timeout(int(config[CONF_TIMEOUT].total_microseconds)))
+        if (timeout := config.get(CONF_TIMEOUT)) is not None:
+            cg.add(var.set_timeout(int(timeout.total_microseconds)))
     else:
-        var = cg.new_Pvariable(config[CONF_ID])
-        await cg.register_component(var, config)
+        var = await cg.new_component(config)
 
         cg.add(var.set_sda_pin(config[CONF_SDA]))
         cg.add_optional(var.set_sda_pullup_enabled, config.get(CONF_SDA_PULLUP_ENABLED))
@@ -392,12 +438,11 @@ async def to_code(config: ConfigType) -> None:
 
         cg.add(var.set_frequency(int(config[CONF_FREQUENCY])))
         cg.add(var.set_scan(config[CONF_SCAN]))
-        if CONF_TIMEOUT in config:
-            cg.add(var.set_timeout(int(config[CONF_TIMEOUT].total_microseconds)))
+        if (timeout := config.get(CONF_TIMEOUT)) is not None:
+            cg.add(var.set_timeout(int(timeout.total_microseconds)))
         if CORE.using_arduino and not CORE.is_esp32:
             cg.add_library("Wire", None)
-        if CONF_LOW_POWER_MODE in config:
-            cg.add(var.set_lp_mode(bool(config[CONF_LOW_POWER_MODE])))
+        cg.add_optional(var.set_lp_mode, config.get(CONF_LOW_POWER_MODE))
 
 
 def i2c_device_schema(default_address: int | None) -> cv.Schema:
@@ -438,6 +483,60 @@ def new_i2c_component(
     return cg.new_bus_component(register_i2c_device, config, *args)
 
 
+@dataclass
+class I2CData:
+    # (port, the hub it belongs to, the bus the hub is on), in the order they were declared.
+    ports: list[tuple[ID, ID, ID]] = field(default_factory=list)
+
+
+_get_data = core_data_accessor(DOMAIN, I2CData)
+
+
+def inherit_settings(port_id: ID, hub_id: ID, bus_id: ID) -> None:
+    """Check the devices on port_id, a bus of the multiplexer hub_id on bus_id, against the settings it runs with.
+
+    A port uses its own setting, else the multiplexer's, else that of bus_id. When bus_id is itself a
+    port, a setting there or on its multiplexer wins. Call it from CONFIG_SCHEMA: the devices' final
+    validation can run before that of the caller.
+    """
+    _get_data().ports.append((port_id, hub_id, bus_id))
+
+
+def _setting_owner(bus_id: ID, key: str) -> ID:
+    """Return the ID whose configuration holds the value of key that applies on bus_id."""
+
+    def is_set(owner_id: ID) -> bool:
+        return key in fv.get_declaring_config(owner_id)
+
+    # By name: a generated id is named only after the schemas ran.
+    ports = {str(port): (hub, bus) for port, hub, bus in _get_data().ports}
+    owner = None
+    # pop() ends the walk on a loop.
+    while (parents := ports.pop(str(bus_id), None)) is not None:
+        hub_id, upstream_id = parents
+        # The multiplexer nearest to the hardware bus sets the speed of the transfer
+        owner = next(filter(is_set, (bus_id, hub_id)), owner)
+        bus_id = upstream_id
+    return bus_id if owner is None else owner
+
+
+def _bus_settings_schema(
+    limits: dict[str, Callable[[Any], Any]],
+) -> Callable[[ID], ID]:
+    """Check each limit where the setting that applies to the bus is written."""
+    checks = {
+        key: fv.id_declaration_match_schema({cv.Required(key): limit})
+        for key, limit in limits.items()
+    }
+
+    def validator(bus_id: ID) -> ID:
+        for key, check in checks.items():
+            check(_setting_owner(bus_id, key))
+        return bus_id
+
+    return validator
+
+
 def final_validate_device_schema(
     name: str,
     *,
@@ -446,9 +545,9 @@ def final_validate_device_schema(
     min_timeout: Any = None,
     max_timeout: Any = None,
 ) -> cv.Schema:
-    hub_schema = {}
+    limits: dict[str, Callable[[Any], Any]] = {}
     if (min_frequency is not None) and (max_frequency is not None):
-        hub_schema[cv.Required(CONF_FREQUENCY)] = cv.Range(
+        limits[CONF_FREQUENCY] = cv.Range(
             min=cv.frequency(min_frequency),
             min_included=True,
             max=cv.frequency(max_frequency),
@@ -456,20 +555,20 @@ def final_validate_device_schema(
             msg=f"Component {name} requires a frequency between {min_frequency} and {max_frequency} for the I2C bus",
         )
     elif min_frequency is not None:
-        hub_schema[cv.Required(CONF_FREQUENCY)] = cv.Range(
+        limits[CONF_FREQUENCY] = cv.Range(
             min=cv.frequency(min_frequency),
             min_included=True,
             msg=f"Component {name} requires a minimum frequency of {min_frequency} for the I2C bus",
         )
     elif max_frequency is not None:
-        hub_schema[cv.Required(CONF_FREQUENCY)] = cv.Range(
+        limits[CONF_FREQUENCY] = cv.Range(
             max=cv.frequency(max_frequency),
             max_included=True,
             msg=f"Component {name} cannot be used with a frequency of over {max_frequency} for the I2C bus",
         )
 
     if (min_timeout is not None) and (max_timeout is not None):
-        hub_schema[cv.Required(CONF_TIMEOUT)] = cv.Range(
+        limits[CONF_TIMEOUT] = cv.Range(
             min=cv.time_period(min_timeout),
             min_included=True,
             max=cv.time_period(max_timeout),
@@ -477,20 +576,20 @@ def final_validate_device_schema(
             msg=f"Component {name} requires a timeout between {min_timeout} and {max_timeout} for the I2C bus",
         )
     elif min_timeout is not None:
-        hub_schema[cv.Required(CONF_TIMEOUT)] = cv.Range(
+        limits[CONF_TIMEOUT] = cv.Range(
             min=cv.time_period(min_timeout),
             min_included=True,
             msg=f"Component {name} requires a minimum timeout of {min_timeout} for the I2C bus",
         )
     elif max_timeout is not None:
-        hub_schema[cv.Required(CONF_TIMEOUT)] = cv.Range(
+        limits[CONF_TIMEOUT] = cv.Range(
             max=cv.time_period(max_timeout),
             max_included=True,
             msg=f"Component {name} cannot be used with a timeout of over {max_timeout} for the I2C bus",
         )
 
     return cv.Schema(
-        {cv.Required(CONF_I2C_ID): fv.id_declaration_match_schema(hub_schema)},
+        {cv.Required(CONF_I2C_ID): _bus_settings_schema(limits)},
         extra=cv.ALLOW_EXTRA,
     )
 

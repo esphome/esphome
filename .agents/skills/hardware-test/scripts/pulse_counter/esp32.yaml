@@ -1,0 +1,17 @@
+# ESP32-PICO-D4: counted pins driven in place (input stays enabled)
+substitutions:
+  name: pc-esp32
+  pin_a_r: GPIO18
+  pin_b_r: GPIO19
+  pin_a_b: GPIO21
+  pin_b_b: GPIO22
+  pin_cf: GPIO23
+  pin_cf1: GPIO4
+  pin_sel: GPIO5
+  drive_pins: "18, 19, 21, 22, 23, 4"
+esp32:
+  board: pico32
+  framework:
+    type: esp-idf
+packages:
+  common: !include common.yaml

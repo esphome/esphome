@@ -67,7 +67,7 @@ bool UFireECComponent::set_solution_(float solution, float temperature) {
 
 void UFireECComponent::set_compensation_(float temperature) { this->write_data_(REGISTER_COMPENSATION, temperature); }
 
-void UFireECComponent::set_coefficient_(float coefficient) { this->write_data_(REGISTER_COEFFICENT, coefficient); }
+void UFireECComponent::set_coefficient_(float coefficient) { this->write_data_(REGISTER_COEFFICIENT, coefficient); }
 
 void UFireECComponent::set_temperature_(float temperature) { this->write_data_(REGISTER_TEMP, temperature); }
 
@@ -110,9 +110,7 @@ void UFireECComponent::dump_config() {
                 this->temperature_compensation_, this->temperature_coefficient_);
   LOG_I2C_DEVICE(this)
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "EC Sensor", this->ec_sensor_);
-  LOG_SENSOR("  ", "Temperature Sensor", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Temperature Sensor external", this->external_temperature_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::ufire_ec

@@ -6,8 +6,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "common.h"
 #include "esphome/components/sensor/sensor.h"
-#include "esphome/components/tcp_uart/tcp_uart.h"
 
 #ifdef USE_HOST
 
@@ -20,7 +20,7 @@ class TcpUartDisconnectUnderTest : public TcpUart {
     this->set_port(1);
     this->link_.begin("disconnect_test");
   }
-  socket::TcpClientLink &link() { return this->link_; }
+  Link &link() { return this->link_; }
 };
 
 class TcpUartDisconnect : public ::testing::Test {
@@ -35,12 +35,7 @@ class TcpUartDisconnect : public ::testing::Test {
     this->uart_.link().close();
   }
   // Hands the UART a fresh session, as an accept or a reconnect would.
-  void connect_peer() {
-    int fds[2];
-    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
-    this->peer_fd_ = fds[1];
-    this->uart_.link().adopt(std::make_unique<socket::Socket>(fds[0]));
-  }
+  void connect_peer() { adopt_socket_pair(this->uart_.link(), &this->peer_fd_); }
   void close_peer() {
     if (this->peer_fd_ >= 0) {
       ::close(this->peer_fd_);
@@ -70,6 +65,46 @@ TEST_F(TcpUartDisconnect, CountsTheFallingEdgeOnce) {
 
   this->uart_.loop();
   EXPECT_FLOAT_EQ(this->disconnects_.state, 1);
+}
+
+TEST_F(TcpUartDisconnect, CloseTurnDropsTheSession) {
+  this->uart_.loop();
+  ASSERT_TRUE(this->uart_.is_connected());
+  this->uart_.close_turn();
+  this->uart_.loop();
+  EXPECT_FALSE(this->uart_.is_connected());
+  EXPECT_FLOAT_EQ(this->disconnects_.state, 1);
+}
+
+TEST_F(TcpUartDisconnect, CloseTurnWaitsTheReconnectIntervalLikeADrop) {
+  // The session has been open far longer than the reconnect interval.
+  set_loop_clock(60000);
+  this->uart_.loop();
+  this->uart_.close_turn();
+  EXPECT_TRUE(this->uart_.link().in_backoff());
+}
+
+TEST_F(TcpUartDisconnect, CloseTurnDropsTheUnreadBytes) {
+  this->uart_.loop();
+  send_bytes(this->peer_fd_, "BAD", 3);
+  this->uart_.loop();
+  ASSERT_EQ(this->uart_.available(), 3u);
+  this->uart_.close_turn();
+  this->uart_.loop();
+  EXPECT_EQ(this->uart_.available(), 0u);
+}
+
+TEST_F(TcpUartDisconnect, CloseTurnAgainKeepsTheReconnectTime) {
+  const uint32_t interval = this->uart_.link().reconnect_interval();
+  set_loop_clock(60000);
+  this->uart_.loop();
+  this->uart_.close_turn();
+  this->uart_.loop();
+  // The link is already closed when the consumer calls again, just before the reconnect.
+  set_loop_clock(60000 + interval - 1);
+  this->uart_.close_turn();
+  set_loop_clock(60000 + interval);
+  EXPECT_FALSE(this->uart_.link().in_backoff());
 }
 
 TEST_F(TcpUartDisconnect, CountsACloseByThePeer) {

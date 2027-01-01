@@ -1,0 +1,19 @@
+# Serial-only climate code table run: no Wi-Fi or API. gen.py writes cir-common.yaml (climates and the step script).
+esphome:
+  name: ${name}
+  includes:
+    - inj.hpp
+  on_boot:
+    priority: -100
+    then:
+      - delay: 3s
+      - lambda: 'ESP_LOGI("mark", "BUILD ${name}");'
+      - script.execute: run_all
+logger:
+  baud_rate: ${baud}
+  level: DEBUG
+  logs:
+    climate: WARN
+    component: WARN
+packages:
+  common: !include cir-common.yaml

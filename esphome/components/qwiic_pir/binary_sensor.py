@@ -1,4 +1,3 @@
-from esphome import core
 import esphome.codegen as cg
 from esphome.components import binary_sensor, i2c
 import esphome.config_validation as cv
@@ -10,12 +9,10 @@ CODEOWNERS = ["@kahrendt"]
 
 qwiic_pir_ns = cg.esphome_ns.namespace("qwiic_pir")
 
-DebounceMode = qwiic_pir_ns.enum("DebounceMode")
-DEBOUNCE_MODE_OPTIONS = {
-    "RAW": DebounceMode.RAW_DEBOUNCE_MODE,
-    "NATIVE": DebounceMode.NATIVE_DEBOUNCE_MODE,
-    "HYBRID": DebounceMode.HYBRID_DEBOUNCE_MODE,
-}
+DebounceMode = qwiic_pir_ns.enum("DebounceMode", is_class=True)
+DEBOUNCE_MODE_OPTIONS = DebounceMode.options(
+    "RAW", "NATIVE", "HYBRID", prefix="DEBOUNCE_MODE_"
+)
 
 CONF_DEBOUNCE_MODE = "debounce_mode"
 
@@ -31,9 +28,8 @@ CONFIG_SCHEMA = cv.All(
     )
     .extend(
         {
-            cv.Optional(CONF_DEBOUNCE): cv.All(
-                cv.time_period,
-                cv.Range(max=core.TimePeriod(milliseconds=65535)),
+            cv.Optional(CONF_DEBOUNCE): cv.time_period_range(
+                cv.time_period, max="65535ms"
             ),
             cv.Optional(CONF_DEBOUNCE_MODE, default="HYBRID"): cv.enum(
                 DEBOUNCE_MODE_OPTIONS, upper=True
@@ -47,12 +43,11 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = await binary_sensor.new_binary_sensor(config)
-    await cg.register_component(var, config)
-    await i2c.register_i2c_device(var, config)
-
-    if debounce_time_setting := config.get(CONF_DEBOUNCE):
-        cg.add(var.set_debounce_time(debounce_time_setting.total_milliseconds))
-    else:
-        cg.add(var.set_debounce_time(1))  # default to 1 ms if not configured
-    cg.add(var.set_debounce_mode(config[CONF_DEBOUNCE_MODE]))
+    # Without a debounce time the device is set to 1 ms; NATIVE is the only mode that takes one
+    debounce = config.get(CONF_DEBOUNCE)
+    var = await i2c.new_i2c_component(
+        config,
+        config[CONF_DEBOUNCE_MODE],
+        1 if debounce is None else debounce.total_milliseconds,
+    )
+    await binary_sensor.register_binary_sensor(var, config)

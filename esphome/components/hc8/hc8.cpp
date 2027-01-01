@@ -71,8 +71,7 @@ void HC8Component::calibrate(uint16_t baseline) {
 
   std::array<uint8_t, 6> command{};
   std::copy(begin(HC8_COMMAND_CALIBRATE_PREAMBLE), end(HC8_COMMAND_CALIBRATE_PREAMBLE), begin(command));
-  command[3] = baseline >> 8;
-  command[4] = baseline;
+  put_be16(command.data() + 3, baseline);
   command[5] = 0;
 
   // the last byte is a checksum over the data
@@ -88,7 +87,7 @@ void HC8Component::dump_config() {
                 "HC8:\n"
                 "  Warmup time: %" PRIu32 " s",
                 this->warmup_seconds_);
-  LOG_SENSOR("  ", "CO2", this->co2_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::hc8

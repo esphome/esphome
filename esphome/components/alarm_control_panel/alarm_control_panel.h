@@ -141,8 +141,10 @@ class AlarmControlPanel : public EntityBase {
   friend AlarmControlPanelCall;
   // Helper to reduce code duplication for arm/disarm methods
   void arm_with_code_(AlarmControlPanelCall &(AlarmControlPanelCall::*arm_method)(), const char *code);
+#ifdef USE_ALARM_CONTROL_PANEL_PREFERENCES
   // in order to store last panel state in flash
   ESPPreferenceObject pref_;
+#endif
   // current state
   AlarmControlPanelState current_state_{ACP_STATE_DISARMED};
   // the desired (or previous) state
@@ -152,7 +154,7 @@ class AlarmControlPanel : public EntityBase {
   // the call control function
   virtual void control(const AlarmControlPanelCall &call) = 0;
   // state callback - passes the new state to listeners
-  LazyCallbackManager<void(AlarmControlPanelState)> state_callback_{};
+  EntityCallbackManager<void(AlarmControlPanelState)> state_callback_{};
   // clear callback - fires when leaving TRIGGERED state
   LazyCallbackManager<void()> cleared_callback_{};
   // chime callback

@@ -1,36 +1,16 @@
 import esphome.codegen as cg
 from esphome.components import sensor
-from esphome.components.const import ICON_CURRENT_DC, ICON_SOLAR_PANEL, ICON_SOLAR_POWER
+from esphome.components.const import CONF_OUTPUT_MODE
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BATTERY_VOLTAGE,
     CONF_BUS_VOLTAGE,
-    DEVICE_CLASS_APPARENT_POWER,
-    DEVICE_CLASS_BATTERY,
-    DEVICE_CLASS_CURRENT,
-    DEVICE_CLASS_ENERGY,
-    DEVICE_CLASS_FREQUENCY,
-    DEVICE_CLASS_POWER,
-    DEVICE_CLASS_TEMPERATURE,
-    DEVICE_CLASS_VOLTAGE,
-    ICON_BATTERY,
     ICON_CURRENT_AC,
-    ICON_FLASH,
     ICON_GAUGE,
-    STATE_CLASS_MEASUREMENT,
-    STATE_CLASS_TOTAL_INCREASING,
-    UNIT_AMPERE,
-    UNIT_CELSIUS,
-    UNIT_HERTZ,
-    UNIT_PERCENT,
-    UNIT_VOLT,
-    UNIT_VOLT_AMPS,
-    UNIT_WATT,
-    UNIT_WATT_HOURS,
 )
 from esphome.types import ConfigType
 
-from . import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA
+from . import CONF_PIPSOLAR_ID, PIPSOLAR_COMPONENT_SCHEMA, validate_protocol
 
 DEPENDENCIES = ["uart"]
 
@@ -57,7 +37,6 @@ CONF_CHARGER_SOURCE_PRIORITY = "charger_source_priority"
 CONF_PARALLEL_MAX_NUM = "parallel_max_num"
 CONF_MACHINE_TYPE = "machine_type"
 CONF_TOPOLOGY = "topology"
-CONF_OUTPUT_MODE = "output_mode"
 CONF_BATTERY_REDISCHARGE_VOLTAGE = "battery_redischarge_voltage"
 CONF_PV_OK_CONDITION_FOR_PARALLEL = "pv_ok_condition_for_parallel"
 CONF_PV_POWER_BALANCE = "pv_power_balance"
@@ -87,94 +66,76 @@ CONF_PV_CHARGING_POWER = "pv_charging_power"
 CONF_TOTAL_PV_GENERATED_ENERGY = "total_pv_generated_energy"
 CONF_TOTAL_OUTPUT_LOAD_ENERGY = "total_output_load_energy"
 
+# PI17 GS / PS sensors
+CONF_PV_VOLTAGE1 = "pv_voltage1"
+CONF_PV_VOLTAGE2 = "pv_voltage2"
+CONF_PV_CURRENT1 = "pv_current1"
+CONF_PV_CURRENT2 = "pv_current2"
+CONF_COMPONENT_MAX_TEMP = "component_max_temp"
+CONF_PV_POWER1 = "pv_power1"
+CONF_PV_POWER2 = "pv_power2"
+CONF_AC_INPUT_TOTAL_ACTIVE_POWER = "ac_input_total_active_power"
+
+PI17_TYPES = {
+    CONF_PV_VOLTAGE1: sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=1),
+    CONF_PV_VOLTAGE2: sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=1),
+    CONF_PV_CURRENT1: sensor.sensor_schema(kind=sensor.CURRENT, accuracy_decimals=2),
+    CONF_PV_CURRENT2: sensor.sensor_schema(kind=sensor.CURRENT, accuracy_decimals=2),
+    CONF_COMPONENT_MAX_TEMP: sensor.sensor_schema(
+        kind=sensor.TEMPERATURE, accuracy_decimals=0
+    ),
+    CONF_PV_POWER1: sensor.sensor_schema(kind=sensor.POWER, accuracy_decimals=0),
+    CONF_PV_POWER2: sensor.sensor_schema(kind=sensor.POWER, accuracy_decimals=0),
+    CONF_AC_INPUT_TOTAL_ACTIVE_POWER: sensor.sensor_schema(
+        kind=sensor.POWER, accuracy_decimals=0
+    ),
+}
+
 TYPES = {
     CONF_GRID_RATING_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_GRID_RATING_CURRENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_AMPERE,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_CURRENT,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.CURRENT, accuracy_decimals=1
     ),
     CONF_AC_OUTPUT_RATING_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_AC_OUTPUT_RATING_FREQUENCY: sensor.sensor_schema(
-        unit_of_measurement=UNIT_HERTZ,
-        icon=ICON_CURRENT_AC,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_FREQUENCY,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=1
     ),
     CONF_AC_OUTPUT_RATING_CURRENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_AMPERE,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_CURRENT,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.CURRENT, accuracy_decimals=1
     ),
     CONF_AC_OUTPUT_RATING_APPARENT_POWER: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT_AMPS,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_APPARENT_POWER,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.APPARENT_POWER, accuracy_decimals=0
     ),
     CONF_AC_OUTPUT_RATING_ACTIVE_POWER: sensor.sensor_schema(
-        unit_of_measurement=UNIT_WATT,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_POWER,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.POWER, accuracy_decimals=0
     ),
     CONF_BATTERY_RATING_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_BATTERY_RECHARGE_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_BATTERY_UNDER_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_BATTERY_BULK_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_BATTERY_FLOAT_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_BATTERY_TYPE: sensor.sensor_schema(
         accuracy_decimals=0,
     ),
     CONF_CURRENT_MAX_AC_CHARGING_CURRENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_AMPERE,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_CURRENT,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.CURRENT, accuracy_decimals=0
     ),
     CONF_CURRENT_MAX_CHARGING_CURRENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_AMPERE,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_CURRENT,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.CURRENT, accuracy_decimals=0
     ),
     CONF_INPUT_VOLTAGE_RANGE: sensor.sensor_schema(
         accuracy_decimals=0,
@@ -206,142 +167,78 @@ TYPES = {
     CONF_PV_POWER_BALANCE: sensor.sensor_schema(
         accuracy_decimals=0,
     ),
-    CONF_GRID_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
-    ),
+    CONF_GRID_VOLTAGE: sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=1),
     CONF_GRID_FREQUENCY: sensor.sensor_schema(
-        unit_of_measurement=UNIT_HERTZ,
-        icon=ICON_CURRENT_AC,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_FREQUENCY,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=1
     ),
     CONF_AC_OUTPUT_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_AC_OUTPUT_FREQUENCY: sensor.sensor_schema(
-        unit_of_measurement=UNIT_HERTZ,
-        icon=ICON_CURRENT_AC,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_FREQUENCY,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.FREQUENCY, icon=ICON_CURRENT_AC, accuracy_decimals=1
     ),
     CONF_AC_OUTPUT_APPARENT_POWER: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT_AMPS,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_APPARENT_POWER,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.APPARENT_POWER, accuracy_decimals=0
     ),
     CONF_AC_OUTPUT_ACTIVE_POWER: sensor.sensor_schema(
-        unit_of_measurement=UNIT_WATT,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_POWER,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.POWER, accuracy_decimals=0
     ),
     CONF_OUTPUT_LOAD_PERCENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_PERCENT,
-        icon=ICON_GAUGE,
-        accuracy_decimals=0,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.PERCENT, icon=ICON_GAUGE
     ),
-    CONF_BUS_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        icon=ICON_FLASH,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
-    ),
+    CONF_BUS_VOLTAGE: sensor.sensor_schema(kind=sensor.VOLTAGE, accuracy_decimals=0),
     CONF_BATTERY_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        icon=ICON_BATTERY,
-        accuracy_decimals=2,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=2
     ),
     CONF_BATTERY_CHARGING_CURRENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_AMPERE,
-        icon=ICON_CURRENT_DC,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_CURRENT,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.CURRENT, accuracy_decimals=0
     ),
-    CONF_BATTERY_CAPACITY_PERCENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_PERCENT,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_BATTERY,
-        state_class=STATE_CLASS_MEASUREMENT,
-    ),
+    CONF_BATTERY_CAPACITY_PERCENT: sensor.sensor_schema(kind=sensor.BATTERY),
     CONF_INVERTER_HEAT_SINK_TEMPERATURE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_CELSIUS,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_TEMPERATURE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.TEMPERATURE, accuracy_decimals=0
     ),
     CONF_PV_INPUT_CURRENT_FOR_BATTERY: sensor.sensor_schema(
-        unit_of_measurement=UNIT_AMPERE,
-        icon=ICON_SOLAR_PANEL,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_CURRENT,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.CURRENT, accuracy_decimals=1
     ),
     CONF_PV_INPUT_VOLTAGE: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        icon=ICON_SOLAR_PANEL,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_BATTERY_VOLTAGE_SCC: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=2,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=2
     ),
     CONF_BATTERY_DISCHARGE_CURRENT: sensor.sensor_schema(
-        unit_of_measurement=UNIT_AMPERE,
-        icon=ICON_CURRENT_DC,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_CURRENT,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.CURRENT, accuracy_decimals=0
     ),
     CONF_BATTERY_VOLTAGE_OFFSET_FOR_FANS_ON: sensor.sensor_schema(
-        unit_of_measurement=UNIT_VOLT,
-        accuracy_decimals=1,
-        device_class=DEVICE_CLASS_VOLTAGE,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.VOLTAGE, accuracy_decimals=1
     ),
     CONF_EEPROM_VERSION: sensor.sensor_schema(
         accuracy_decimals=0,
     ),
     CONF_PV_CHARGING_POWER: sensor.sensor_schema(
-        unit_of_measurement=UNIT_WATT,
-        icon=ICON_SOLAR_POWER,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_POWER,
-        state_class=STATE_CLASS_MEASUREMENT,
+        kind=sensor.POWER, accuracy_decimals=0
     ),
     CONF_TOTAL_PV_GENERATED_ENERGY: sensor.sensor_schema(
-        unit_of_measurement=UNIT_WATT_HOURS,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_ENERGY,
-        state_class=STATE_CLASS_TOTAL_INCREASING,
+        kind=sensor.ENERGY_WH, accuracy_decimals=0
     ),
     CONF_TOTAL_OUTPUT_LOAD_ENERGY: sensor.sensor_schema(
-        unit_of_measurement=UNIT_WATT_HOURS,
-        accuracy_decimals=0,
-        device_class=DEVICE_CLASS_ENERGY,
-        state_class=STATE_CLASS_TOTAL_INCREASING,
+        kind=sensor.ENERGY_WH, accuracy_decimals=0
     ),
+    **PI17_TYPES,
 }
 
 CONFIG_SCHEMA = PIPSOLAR_COMPONENT_SCHEMA.extend(
     {cv.Optional(type): schema for type, schema in TYPES.items()}
+)
+
+FINAL_VALIDATE_SCHEMA = validate_protocol(
+    TYPES,
+    pi17=PI17_TYPES,
+    shared=(
+        CONF_GRID_FREQUENCY,
+        CONF_INVERTER_HEAT_SINK_TEMPERATURE,
+        CONF_TOTAL_PV_GENERATED_ENERGY,
+    ),
 )
 
 

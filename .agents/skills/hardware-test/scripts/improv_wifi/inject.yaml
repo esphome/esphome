@@ -1,0 +1,8 @@
+# Fails the first attempt of every provisioning once, 300 ms in, by disconnecting the driver directly
+esphome:
+  includes:
+    - inject.hpp
+interval:
+  - interval: 50ms
+    then:
+      - lambda: wtest_inject_tick();

@@ -7,13 +7,8 @@
 namespace esphome::mpu6886 {
 
 class MPU6886Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(accel_x)
-  SUB_SENSOR(accel_y)
-  SUB_SENSOR(accel_z)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(gyro_x)
-  SUB_SENSOR(gyro_y)
-  SUB_SENSOR(gyro_z)
+  SUB_SENSORS((accel_x, "Acceleration X"), (accel_y, "Acceleration Y"), (accel_z, "Acceleration Z"),
+              (temperature, "Temperature"), (gyro_x, "Gyro X"), (gyro_y, "Gyro Y"), (gyro_z, "Gyro Z"))
 
  public:
   void setup() override;

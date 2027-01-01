@@ -16,7 +16,6 @@ namespace esphome::bluetooth_connection {
 
 ESPHOME_LOG_TAG(TAG, "bluetooth_connection");
 
-using ble_device_base::ESPBTUUID;
 using ble_device_base::GATT_ERR_NOT_CONNECTED;
 using ble_device_base::GATT_ERR_NO_MEMORY;
 
@@ -62,14 +61,6 @@ btstack_packet_callback_registration_t RP2GattClient::hci_event_registration = {
 btstack_packet_callback_registration_t RP2GattClient::sm_event_registration = {};
 RP2GattClient *RP2GattClient::connect_owner = nullptr;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
-
-static ESPBTUUID uuid_from_btstack(uint16_t uuid16, const uint8_t uuid128[16]) {
-  if (uuid16 != 0) {
-    return ESPBTUUID::from_uint16(uuid16);
-  }
-  // BTstack structs carry the 128-bit form big-endian (printable order).
-  return ESPBTUUID::from_raw_reversed(uuid128);
-}
 
 void RP2GattClient::setup() {
   // Pre-create every pool entry so the packet handlers' allocate() calls are
@@ -300,8 +291,9 @@ void RP2GattClient::handle_gatt_event_irq_(uint8_t event_type, const uint8_t *pa
       }
       gatt_client_service_t service;
       gatt_event_service_query_result_get_service(packet, &service);
+      // Not uuid16: BTstack stores a 32-bit base UUID there truncated to its low 16 bits
       auto &dst = this->arena_->services[this->service_count_];
-      dst.uuid = uuid_from_btstack(service.uuid16, service.uuid128);
+      dst.uuid = uuid_from_be128(service.uuid128);
       dst.start_handle = service.start_group_handle;
       dst.end_handle = service.end_group_handle;
       dst.first_characteristic = 0;
@@ -320,7 +312,7 @@ void RP2GattClient::handle_gatt_event_irq_(uint8_t event_type, const uint8_t *pa
       gatt_client_characteristic_t characteristic;
       gatt_event_characteristic_query_result_get_characteristic(packet, &characteristic);
       auto &dst = this->arena_->characteristics[this->char_count_];
-      dst.uuid = uuid_from_btstack(characteristic.uuid16, characteristic.uuid128);
+      dst.uuid = uuid_from_be128(characteristic.uuid128);
       dst.value_handle = characteristic.value_handle;
       dst.end_handle = characteristic.end_handle;
       dst.properties = static_cast<uint8_t>(characteristic.properties);
@@ -340,7 +332,7 @@ void RP2GattClient::handle_gatt_event_irq_(uint8_t event_type, const uint8_t *pa
       gatt_client_characteristic_descriptor_t descriptor;
       gatt_event_all_characteristic_descriptors_query_result_get_characteristic_descriptor(packet, &descriptor);
       auto &dst = this->arena_->descriptors[this->desc_count_];
-      dst.uuid = uuid_from_btstack(descriptor.uuid16, descriptor.uuid128);
+      dst.uuid = uuid_from_be128(descriptor.uuid128);
       dst.handle = descriptor.handle;
       this->desc_count_++;
       break;
@@ -543,6 +535,8 @@ void RP2GattClient::handle_event_(const RP2GattEvent &event) {
         this->state_ = EngineState::READY;
         // Scanning resumes and runs alongside the established connection.
         this->release_scan_inhibit_();
+        // The first exchange on the link: only now is it established
+        this->listener_->on_link_open(true);
         this->listener_->on_connection_state(true, this->mtu_, 0);
       }
       break;
@@ -588,10 +582,13 @@ void RP2GattClient::handle_connected_(uint8_t status, uint16_t con_handle) {
   }
   if (status != 0) {
     ESP_LOGW(TAG, "[%u] Connect failed, status=0x%02x", this->engine_index_, status);
+    if (status == ERROR_CODE_CONNECTION_FAILED_TO_BE_ESTABLISHED)
+      this->listener_->on_link_open(false);
     this->fail_connection_(status);
     return;
   }
   if (this->cancel_requested_) {
+    // No link-open report: BTstack may still follow with a 0x3e disconnect, so an earlier strike stays
     // A disconnect request raced the connection complete and lost; finish
     // the teardown instead of reporting a connection nobody wants.
     this->con_handle_ = con_handle;
@@ -692,6 +689,10 @@ void RP2GattClient::handle_disconnected_(uint8_t reason) {
     return;
   }
   ESP_LOGV(TAG, "[%u] Disconnected, reason=0x%02x", this->engine_index_, reason);
+  if (this->state_ == EngineState::MTU_EXCHANGE) {
+    // BTstack reports a failed establish as a connection followed by a 0x3e disconnect
+    this->listener_->on_link_open(reason != ERROR_CODE_CONNECTION_FAILED_TO_BE_ESTABLISHED);
+  }
   this->fail_connection_(reason);
 }
 
@@ -962,13 +963,12 @@ int RP2GattClient::try_gap_connect_() {
       // consumes the fast interval without a discovery phase), so there is no
       // post-connect update procedure to race or silently lose; sustained
       // FAST intervals also starve WiFi on the shared CYW43 radio.
-      // Without-cache runs FAST for discovery and steps down in
-      // finish_discovery_.
-      bool cached = this->connection_type_ == ble_device_base::ConnectionType::V3_WITH_CACHE;
+      // Without-cache runs FAST for discovery unless the hub relaxed this peripheral.
+      bool medium = this->relaxed_open_ || this->connection_type_ == ble_device_base::ConnectionType::V3_WITH_CACHE;
       gap_set_connection_parameters(CONN_SCAN_INTERVAL, CONN_SCAN_WINDOW,
-                                    cached ? MEDIUM_MIN_CONN_INTERVAL : FAST_MIN_CONN_INTERVAL,
-                                    cached ? MEDIUM_MAX_CONN_INTERVAL : FAST_MAX_CONN_INTERVAL, 0,
-                                    cached ? MEDIUM_CONN_TIMEOUT : FAST_CONN_TIMEOUT, CONN_CE_MIN, CONN_CE_MAX);
+                                    medium ? MEDIUM_MIN_CONN_INTERVAL : FAST_MIN_CONN_INTERVAL,
+                                    medium ? MEDIUM_MAX_CONN_INTERVAL : FAST_MAX_CONN_INTERVAL, 0,
+                                    medium ? MEDIUM_CONN_TIMEOUT : FAST_CONN_TIMEOUT, CONN_CE_MIN, CONN_CE_MAX);
       status = gap_connect(this->peer_addr_, this->peer_addr_type_);
       if (status == 0) {
         connect_owner = this;

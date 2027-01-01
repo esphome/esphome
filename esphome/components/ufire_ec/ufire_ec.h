@@ -13,7 +13,7 @@ static const uint8_t REGISTER_VERSION = 0;
 static const uint8_t REGISTER_MS = 1;
 static const uint8_t REGISTER_TEMP = 5;
 static const uint8_t REGISTER_SOLUTION = 9;
-static const uint8_t REGISTER_COEFFICENT = 13;
+static const uint8_t REGISTER_COEFFICIENT = 13;
 static const uint8_t REGISTER_CALIBRATE_OFFSET = 33;
 static const uint8_t REGISTER_COMPENSATION = 45;
 static const uint8_t REGISTER_CONFIG = 54;
@@ -24,10 +24,8 @@ static const uint8_t COMMAND_MEASURE_TEMP = 40;
 static const uint8_t COMMAND_MEASURE_EC = 80;
 
 class UFireECComponent final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(ec)
-  // Input sensor for temperature compensation
-  SUB_SENSOR(external_temperature)
+  SUB_SENSORS((temperature, "Temperature Sensor"), (ec, "EC Sensor"),
+              (external_temperature, "Temperature Sensor external"))  // input for temperature compensation
 
  public:
   void setup() override;

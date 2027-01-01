@@ -1,6 +1,7 @@
 #ifdef USE_ESP32
 #include <cstring>
 #include <cctype>
+#include "esphome/components/web_server_base/url_encoding.h"
 #include "esphome/core/helpers.h"
 #include "http_parser.h"
 
@@ -9,26 +10,13 @@
 namespace esphome::web_server_idf {
 
 size_t url_decode(char *str) {
-  char *start = str;
-  char *ptr = str, buf;
-  for (; *str; str++, ptr++) {
-    if (*str == '%') {
-      str++;
-      if (parse_hex(str, 2, reinterpret_cast<uint8_t *>(&buf), 1) == 2) {
-        *ptr = buf;
-        str++;
-      } else {
-        str--;
-        *ptr = *str;
-      }
-    } else if (*str == '+') {
-      *ptr = ' ';
-    } else {
-      *ptr = *str;
-    }
-  }
-  *ptr = '\0';
-  return ptr - start;
+  const char *pos = str;
+  const char *end = str + strlen(str);
+  char *out = str;
+  while (pos != end)
+    *out++ = web_server_base::url_decode_char(pos, end);
+  *out = '\0';
+  return out - str;
 }
 
 bool request_has_header(httpd_req_t *req, const char *name) { return httpd_req_get_hdr_value_len(req, name); }
@@ -48,6 +36,15 @@ optional<std::string> request_get_header(httpd_req_t *req, const char *name) {
   }
 
   return {str};
+}
+
+size_t request_get_header_to(httpd_req_t *req, const char *name, std::span<char> buf) {
+  const size_t len = httpd_req_get_hdr_value_len(req, name);
+  if (len == 0)
+    return 0;
+  if (len >= buf.size() || httpd_req_get_hdr_value_str(req, name, buf.data(), buf.size()) != ESP_OK)
+    return SIZE_MAX;
+  return len;
 }
 
 optional<std::string> query_key_value(const char *query_url, size_t query_len, const char *key) {

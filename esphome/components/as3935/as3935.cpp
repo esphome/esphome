@@ -35,8 +35,7 @@ void AS3935Component::dump_config() {
   LOG_BINARY_SENSOR("  ", "Thunder alert", this->thunder_alert_binary_sensor_);
 #endif
 #ifdef USE_SENSOR
-  LOG_SENSOR("  ", "Distance", this->distance_sensor_);
-  LOG_SENSOR("  ", "Lightning energy", this->energy_sensor_);
+  LOG_SUB_SENSORS(this);
 #endif
 }
 
@@ -62,7 +61,7 @@ void AS3935Component::loop() {
     PUBLISH_STATE(this->distance_sensor_, distance);
 
     uint32_t energy = this->get_lightning_energy_();
-    PUBLISH_STATE(this->energy_sensor_, energy);
+    PUBLISH_STATE(this->lightning_energy_sensor_, energy);
 #endif
   }
 }
@@ -291,10 +290,10 @@ bool AS3935Component::calibrate_oscillator() {
   // reg_val_trco &= CALIB_MASK;
   // reg_val_trco >>= 6;
   if (!reg_val_srco && !reg_val_trco) {  // Zero upon success
-    ESP_LOGI(TAG, "Calibration was succesful");
+    ESP_LOGI(TAG, "Calibration was successful");
     return true;
   } else {
-    ESP_LOGW(TAG, "Calibration was NOT succesful");
+    ESP_LOGW(TAG, "Calibration was NOT successful");
     return false;
   }
 }

@@ -1,6 +1,7 @@
 #include "cse7761.h"
 
 #include "esphome/core/log.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::cse7761 {
 
@@ -76,13 +77,7 @@ void CSE7761Component::dump_config() {
   ESP_LOGCONFIG(TAG, "  Current input: %s",
                 LOG_STR_ARG(this->is_current_transformer_() ? LOG_STR("current transformer") : LOG_STR("shunt")));
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "Voltage", this->voltage_sensor_);
-  LOG_SENSOR("  ", "Current 1", this->current_1_sensor_);
-  LOG_SENSOR("  ", "Current 2", this->current_2_sensor_);
-  LOG_SENSOR("  ", "Power 1", this->active_power_1_sensor_);
-  LOG_SENSOR("  ", "Power 2", this->active_power_2_sensor_);
-  LOG_SENSOR("  ", "Frequency", this->frequency_sensor_);
-  LOG_SENSOR("  ", "Power Factor 1", this->power_factor_1_sensor_);
+  LOG_SUB_SENSORS(this);
   LOG_SENSOR("  ", "Energy 1", this->energy_sensors_[0]);
   LOG_SENSOR("  ", "Energy 2", this->energy_sensors_[1]);
 }
@@ -104,8 +99,7 @@ void CSE7761Component::write_(uint8_t reg, uint16_t data) {
       buffer[2] = data & 0xFF;
       len = 3;
     } else {
-      buffer[2] = (data >> 8) & 0xFF;
-      buffer[3] = data & 0xFF;
+      put_be16(buffer + 2, data);
       len = 4;
     }
     buffer[len] = ~sum_bytes(buffer, len);

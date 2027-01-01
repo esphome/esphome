@@ -18,6 +18,7 @@ from esphome.components.esp32_ble_server import (
     characteristic_permissions,
     descriptor_permissions,
     float32,
+    request_client_mtu,
     uuid_is,
     value_bytes,
 )
@@ -26,6 +27,7 @@ from esphome.components.esp32_ble_server import (
 import esphome.components.zephyr_ble_server  # noqa: F401
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_TYPE, CONF_UUID
+from esphome.core import CORE
 from esphome.schema_extractors import SCHEMA_EXTRACT
 
 
@@ -193,7 +195,9 @@ def test_numeric_comparison_reply_uses_esp32_builder(
     main_cpp = generate_main(component_config_path("pairing.yaml"))
 
     # The esp32 schema and builder are used, not zephyr_ble_server's
-    assert "numeric_comparison_reply(static_cast<uint64_t>(address), true);" in main_cpp
+    # The lambda names address, so it gets its own copy and is called in place
+    assert "->numeric_comparison_reply([](uint64_t address," in main_cpp
+    assert "}(address, passkey), true);" in main_cpp
 
 
 def _permissions(char: dict[str, object]) -> tuple[str, dict[int, str]]:
@@ -297,3 +301,25 @@ def test_numeric_comparison_reply_language_schema_has_both_platforms_keys() -> N
     assert isinstance(markers["accept"], cv.Required)
     assert isinstance(markers["address"], cv.Optional)
     assert isinstance(markers["id"], cv.GenerateID)
+
+
+def test_request_client_mtu_adds_define(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    generate_main(component_config_path("own_service.yaml"))
+    assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" not in {d.name for d in CORE.defines}
+
+    request_client_mtu()
+
+    assert "USE_ESP32_BLE_SERVER_CLIENT_MTU" in {d.name for d in CORE.defines}
+
+
+def test_characteristic_set_value_owns_its_arguments(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """It evaluates the value again on later reads, so a StringRef would point at freed text."""
+    main_cpp = generate_main(component_config_path("set_value_api_string.yaml"))
+
+    assert "BLECharacteristicSetValueAction<std::string>" in main_cpp

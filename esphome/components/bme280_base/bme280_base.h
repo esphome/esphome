@@ -57,17 +57,21 @@ enum BME280IIRFilter {
 
 /// This class implements support for the BME280 Temperature+Pressure+Humidity sensor.
 class BME280Component : public PollingComponent {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
-  SUB_SENSOR(humidity)
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"), (humidity, "Humidity"))
 
  public:
   /// Set the oversampling value for the temperature sensor. Default is 16x.
-  void set_temperature_oversampling(BME280Oversampling temperature_over_sampling);
+  void set_temperature_oversampling(BME280Oversampling temperature_over_sampling) {
+    this->temperature_oversampling_ = temperature_over_sampling;
+  }
   /// Set the oversampling value for the pressure sensor. Default is 16x.
-  void set_pressure_oversampling(BME280Oversampling pressure_over_sampling);
+  void set_pressure_oversampling(BME280Oversampling pressure_over_sampling) {
+    this->pressure_oversampling_ = pressure_over_sampling;
+  }
   /// Set the oversampling value for the humidity sensor. Default is 16x.
-  void set_humidity_oversampling(BME280Oversampling humidity_over_sampling);
+  void set_humidity_oversampling(BME280Oversampling humidity_over_sampling) {
+    this->humidity_oversampling_ = humidity_over_sampling;
+  }
   /// Set the IIR Filter used to increase accuracy, defaults to no IIR Filter.
   void set_iir_filter(BME280IIRFilter iir_filter) { this->iir_filter_ = iir_filter; }
 

@@ -13,13 +13,12 @@
 
 #include "capture_time.h"
 
-#include <algorithm>
-
 namespace esphome::i2s_audio {
 
-static const UBaseType_t MAX_LISTENERS = 16;
+static constexpr uint8_t MAX_LISTENERS = 16;
 
-static const uint32_t READ_DURATION_MS = 16;
+// How long the task waits before checking again for a listener
+static constexpr uint32_t IDLE_POLL_MS = 16;
 
 static constexpr uint32_t DMA_BUFFERS_COUNT = 4;
 static constexpr uint32_t DMA_FRAME_NUM = 256;
@@ -40,13 +39,6 @@ enum MicrophoneEventGroupBits : uint32_t {
 };
 
 void I2SAudioMicrophone::setup() {
-  this->active_listeners_semaphore_ = xSemaphoreCreateCounting(MAX_LISTENERS, MAX_LISTENERS);
-  if (this->active_listeners_semaphore_ == nullptr) {
-    ESP_LOGE(TAG, "Creating semaphore failed");
-    this->mark_failed();
-    return;
-  }
-
   this->event_group_ = xEventGroupCreate();
   if (this->event_group_ == nullptr) {
     ESP_LOGE(TAG, "Creating event group failed");
@@ -103,10 +95,14 @@ void I2SAudioMicrophone::configure_stream_settings_() {
 }
 
 void I2SAudioMicrophone::start() {
-  if (!this->is_ready())
+  // Counted before setup() too, for an automation that starts the microphone early; loop() acts on it once it runs
+  if (this->is_failed())
     return;
-
-  xSemaphoreTake(this->active_listeners_semaphore_, 0);
+  uint8_t listeners = this->active_listeners_.load();
+  do {
+    if (listeners >= MAX_LISTENERS)
+      return;
+  } while (!this->active_listeners_.compare_exchange_weak(listeners, listeners + 1));
 }
 
 void I2SAudioMicrophone::build_std_config_(i2s_std_config_t &std_cfg) const {
@@ -270,11 +266,12 @@ bool I2SAudioMicrophone::start_driver_() {
 }
 
 void I2SAudioMicrophone::stop() {
-  if (!this->is_ready())
-    return;
-
   // Not gated on state_: a start() that loop() has not acted on yet must be given back too
-  xSemaphoreGive(this->active_listeners_semaphore_);
+  uint8_t listeners = this->active_listeners_.load();
+  do {
+    if (listeners == 0)
+      return;
+  } while (!this->active_listeners_.compare_exchange_weak(listeners, listeners - 1));
 }
 
 void I2SAudioMicrophone::stop_driver_() {
@@ -320,13 +317,15 @@ void I2SAudioMicrophone::mic_task(void *params) {
 
     // Copied so the format cannot change while the task runs
     const audio::AudioStreamInfo stream_info = this_microphone->audio_stream_info_;
+    if (this_microphone->correct_dc_offset_) {
+      this_microphone->dc_offset_filter_.reset(stream_info.get_sample_rate());
+    }
 
-    // Read whole DMA buffers. When its queue is nearly full, the driver discards the unread rest of a buffer it is
-    // partway through without reporting it, which would throw off the capture time count.
+    // Read one whole DMA buffer at a time, so the samples buffer is one DMA buffer. A read must not end partway through
+    // a buffer: when its queue is nearly full, the driver discards the unread rest of that buffer without reporting it,
+    // which would throw off the capture time count.
     const size_t dma_buffer_bytes = this_microphone->dma_buffer_bytes_;
-    const size_t bytes_to_read =
-        std::max<size_t>(1, (stream_info.ms_to_bytes(READ_DURATION_MS) + dma_buffer_bytes / 2) / dma_buffer_bytes) *
-        dma_buffer_bytes;
+    const size_t bytes_to_read = dma_buffer_bytes;
     const uint32_t read_duration_ms =
         (stream_info.bytes_to_frames(bytes_to_read) * 1000 + stream_info.get_sample_rate() - 1) /
         stream_info.get_sample_rate();
@@ -358,11 +357,11 @@ void I2SAudioMicrophone::mic_task(void *params) {
 
         samples.resize(bytes_read);
         if (this_microphone->correct_dc_offset_) {
-          this_microphone->fix_dc_offset_(samples);
+          this_microphone->dc_offset_filter_.process(samples.data(), samples.size(), stream_info);
         }
         this_microphone->publish_audio_(samples, stream_info, capture_time_us);
       } else {
-        vTaskDelay(pdMS_TO_TICKS(READ_DURATION_MS));
+        vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
       }
     }
   }
@@ -393,60 +392,6 @@ bool IRAM_ATTR I2SAudioMicrophone::i2s_on_recv_q_ovf_cb(i2s_chan_handle_t handle
   return false;
 }
 
-void I2SAudioMicrophone::fix_dc_offset_(std::vector<uint8_t> &data) {
-  /**
-   * From https://www.musicdsp.org/en/latest/Filters/135-dc-filter.html:
-   *
-   *     y(n) = x(n) - x(n-1) + R * y(n-1)
-   *     R = 1 - (pi * 2 * frequency / samplerate)
-   *
-   * From https://en.wikipedia.org/wiki/Hearing_range:
-   *     The human range is commonly given as 20Hz up.
-   *
-   * From https://en.wikipedia.org/wiki/High-resolution_audio:
-   *     A reasonable upper bound for sample rate seems to be 96kHz.
-   *
-   * Calculate R value for 20Hz on a 96kHz sample rate:
-   *     R = 1 - (pi * 2 * 20 / 96000)
-   *     R = 0.9986910031
-   *
-   * Transform floating point to bit-shifting approximation:
-   *     output = input - prev_input + R * prev_output
-   *     output = input - prev_input + (prev_output - (prev_output >> S))
-   *
-   * Approximate bit-shift value S from R:
-   *     R = 1 - (1 >> S)
-   *     R = 1 - (1 / 2^S)
-   *     R = 1 - 2^-S
-   *     0.9986910031 = 1 - 2^-S
-   *     S = 9.57732 ~= 10
-   *
-   * Actual R from S:
-   *     R = 1 - 2^-10 = 0.9990234375
-   *
-   * Confirm this has effect outside human hearing on 96000kHz sample:
-   *     0.9990234375 = 1 - (pi * 2 * f / 96000)
-   *     f = 14.9208Hz
-   *
-   * Confirm this has effect outside human hearing on PDM 16kHz sample:
-   *     0.9990234375 = 1 - (pi * 2 * f / 16000)
-   *     f = 2.4868Hz
-   *
-   */
-  const uint8_t dc_filter_shift = 10;
-  const size_t bytes_per_sample = this->audio_stream_info_.samples_to_bytes(1);
-  const uint32_t total_samples = this->audio_stream_info_.bytes_to_samples(data.size());
-  for (uint32_t sample_index = 0; sample_index < total_samples; ++sample_index) {
-    const uint32_t byte_index = sample_index * bytes_per_sample;
-    int32_t input = audio::unpack_audio_sample_to_q31(&data[byte_index], bytes_per_sample);
-    int32_t output = input - this->dc_offset_prev_input_ +
-                     (this->dc_offset_prev_output_ - (this->dc_offset_prev_output_ >> dc_filter_shift));
-    this->dc_offset_prev_input_ = input;
-    this->dc_offset_prev_output_ = output;
-    audio::pack_q31_as_audio_sample(output, &data[byte_index], bytes_per_sample);
-  }
-}
-
 size_t I2SAudioMicrophone::read_(uint8_t *buf, size_t len, uint32_t timeout_ms) {
   size_t bytes_read = 0;
   esp_err_t err = i2s_channel_read(this->rx_handle_, buf, len, &bytes_read, timeout_ms);
@@ -464,8 +409,8 @@ size_t I2SAudioMicrophone::read_(uint8_t *buf, size_t len, uint32_t timeout_ms) 
   }
   // Even after an error, any bytes read have left the DMA buffers and are valid audio
 #ifdef USE_ESP32_VARIANT_ESP32
-  // For ESP32 16-bit standard mono mode, adjacent samples need to be swapped.
-  if (this->slot_mode_ == I2S_SLOT_MODE_MONO && this->slot_bit_width_ == I2S_SLOT_BIT_WIDTH_16BIT && !this->pdm_) {
+  // For ESP32 16-bit mono mode, adjacent samples need to be swapped.
+  if (this->audio_stream_info_.get_channels() == 1 && this->audio_stream_info_.get_bits_per_sample() == 16) {
     int16_t *samples = reinterpret_cast<int16_t *>(buf);
     size_t sample_count = bytes_read / sizeof(int16_t);
     for (size_t i = 0; i + 1 < sample_count; i += 2) {
@@ -505,16 +450,19 @@ void I2SAudioMicrophone::loop() {
     this->state_ = microphone::STATE_STOPPED;
   }
 
-  // Start the microphone if any semaphores are taken
-  if ((uxSemaphoreGetCount(this->active_listeners_semaphore_) < MAX_LISTENERS) &&
-      (this->state_ == microphone::STATE_STOPPED)) {
+  // Read once, as other tasks start() and stop() the microphone
+  const uint8_t listeners = this->active_listeners_.load();
+  if ((listeners > 0) && (this->state_ == microphone::STATE_STOPPED)) {
     this->state_ = microphone::STATE_STARTING;
   }
 
-  // Stop the microphone if all semaphores are returned
-  if ((uxSemaphoreGetCount(this->active_listeners_semaphore_) == MAX_LISTENERS) &&
-      (this->state_ == microphone::STATE_RUNNING)) {
-    this->state_ = microphone::STATE_STOPPING;
+  if (listeners == 0) {
+    if (this->state_ == microphone::STATE_RUNNING) {
+      this->state_ = microphone::STATE_STOPPING;
+    } else if (this->state_ == microphone::STATE_STARTING && this->task_handle_ == nullptr) {
+      // A start waiting to retry after a failure; the failed attempt already stopped the driver
+      this->state_ = microphone::STATE_STOPPED;
+    }
   }
 
   switch (this->state_) {

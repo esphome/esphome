@@ -1,10 +1,15 @@
 #include "ssd1325_base.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
 namespace esphome::ssd1325_base {
 
 ESPHOME_LOG_TAG(TAG, "ssd1325");
+
+// Indexed by SSD1325Model
+PROGMEM_STRING_TABLE(ModelStrings, "SSD1325 128x32", "SSD1325 128x64", "SSD1325 96x16", "SSD1325 64x48",
+                     "SSD1327 128x128", "Unknown");
 
 static const uint8_t SSD1325_MAX_CONTRAST = 127;
 static const uint8_t SSD1325_COLORMASK = 0x0f;
@@ -212,21 +217,6 @@ void SSD1325::fill(Color color) {
     this->buffer_[i] = fill;
 }
 void SSD1325::init_reset_() { pulse_reset(this->reset_pin_, {.high_before_ms = 1, .low_ms = 10}); }
-const char *SSD1325::model_str_() {
-  switch (this->model_) {
-    case SSD1325_MODEL_128_32:
-      return "SSD1325 128x32";
-    case SSD1325_MODEL_128_64:
-      return "SSD1325 128x64";
-    case SSD1325_MODEL_96_16:
-      return "SSD1325 96x16";
-    case SSD1325_MODEL_64_48:
-      return "SSD1325 64x48";
-    case SSD1327_MODEL_128_128:
-      return "SSD1327 128x128";
-    default:
-      return "Unknown";
-  }
-}
+const LogString *SSD1325::model_str_() { return ModelStrings::get_log_str(this->model_); }
 
 }  // namespace esphome::ssd1325_base

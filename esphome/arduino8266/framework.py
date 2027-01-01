@@ -49,40 +49,40 @@ class FrameworkRelease(NamedTuple):
 # Arduino core version -> its build in esphome-libs/arduino-esp8266
 FRAMEWORK_RELEASES: dict[Version, FrameworkRelease] = {
     Version(3, 1, 2): FrameworkRelease(
-        "3.1.2-esphome.3",
-        "3af533a85163804e164500a5b254dc23b922080e25ecb7dc37b3dd8ac84651db",
-        37185650,
+        "3.1.2-esphome.7",
+        "8bb1fc2ff527821622843cfa14cecf4f5e21d25b410549d75a4a84d064b0a9ba",
+        37194082,
     ),
 }
 
 TOOLCHAIN_PACKAGE = "toolchain-xtensa-lx106-elf"
 # gcc 10.3, the toolchain Arduino core 3.x builds with; the build
 # generator's compile flags are tuned to it.
-TOOLCHAIN_VERSION = "10.3.0-esphome.3"
+TOOLCHAIN_VERSION = "10.3.0-esphome.5"
 _TOOLCHAIN_RELEASES = (
     "https://github.com/esphome-libs/xtensa-lx106-elf-toolchain/releases/"
 )
 # Registry system tag -> (sha256, size) of that host's archive
 TOOLCHAIN_BUILDS: dict[str, tuple[str, int]] = {
     "darwin_arm64": (
-        "ad0ea929238d9b527c43e0d20257acc2a5680bdb0d2b1cf8f2c99169786217e9",
-        60747260,
+        "4b85bfe6eb415c8a7ec7cae01eee23ec04616c6dc709ef698bd427f81547682c",
+        60838372,
     ),
     "darwin_x86_64": (
-        "997090cac80c8eb59604ec52b73fb3568e5f2d9b2971f83c3f2a5c545c9c949c",
-        64065752,
+        "0dae50e66cda21ef0e017748c0f91e6c33595e6944cb26355d3a0c36f3380556",
+        64170579,
     ),
     "linux_aarch64": (
-        "403f14d0d5755682fcd6eaea1e4c457a1d8cad30690e52fb0c804d8db266b908",
-        67487067,
+        "0854eb16a28d8eefa0fd52f87b90c11b48c72147d3ffa27c010c586bfa1154ec",
+        67588705,
     ),
     "linux_x86_64": (
-        "64f21fa3ba736b363dc8c234dbbb39e005e574e33de08a78e9a00c55a64ae706",
-        68343668,
+        "ef05009e631a2636abbad4c4fe76b9f1096141c266a5c7d0d27803dd245015de",
+        68444688,
     ),
     "windows_amd64": (
-        "1e62abf8df041ce5158f5770dffef955f2f981ce7f7adee88fcd5a8197705aa6",
-        67536405,
+        "c1c70b59712946affe00ac7ae4a7795538d17885b0a899cd978ac282976a14d7",
+        67711808,
     ),
 }
 

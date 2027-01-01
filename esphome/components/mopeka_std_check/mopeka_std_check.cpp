@@ -13,17 +13,14 @@ static const uint16_t MANUFACTURER_ID = 0x000D;
 // Maximum bytes to log in very verbose hex output
 static constexpr size_t MOPEKA_MAX_LOG_BYTES = 32;
 
-void MopekaStdCheck::dump_config() {
+void MopekaStdCheck::dump_child_config() {
   ESP_LOGCONFIG(TAG,
                 "Mopeka Std Check\n"
                 "  Propane Butane mix: %.0f%%\n"
                 "  Tank distance empty: %" PRIi32 "mm\n"
                 "  Tank distance full: %" PRIi32 "mm",
                 this->propane_butane_mix_ * 100, this->empty_mm_, this->full_mm_);
-  LOG_SENSOR("  ", "Level", this->level_sensor_);
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Reading Distance", this->distance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 /**

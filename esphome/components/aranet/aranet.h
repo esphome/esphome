@@ -2,16 +2,15 @@
 
 #include "esphome/components/ble_device_base/ble_device.h"
 #include "esphome/components/sensor/sensor.h"
-#include "esphome/core/component.h"
 
 namespace esphome::aranet {
 
-class Aranet final : public Component, public ble_device_base::ESPBTDeviceListener {
+class Aranet final : public ble_device_base::ESPBTDeviceListener {
  public:
   explicit Aranet(uint64_t address) : address_(address) {}
 
   bool parse_device(const ble_device_base::ESPBTDevice &device) override;
-  void dump_config() override;
+  void dump_child_config() override;
 
  protected:
   static constexpr uint8_t WARNED_INVALID_LENGTH = 1 << 0;
@@ -22,18 +21,11 @@ class Aranet final : public Component, public ble_device_base::ESPBTDeviceListen
   uint16_t last_measurement_counter_{0x100};  // Out of range of the 8-bit counter until the first measurement
   uint8_t warned_{0};
 
-  SUB_SENSOR(co2)
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(humidity)
-  SUB_SENSOR(pressure)
-  SUB_SENSOR(battery_level)
-  SUB_SENSOR(measurement_interval)
-  SUB_SENSOR(measurement_age)
-  SUB_SENSOR(signal_strength)
-  SUB_SENSOR(radon)
-  SUB_SENSOR(radiation_rate)
-  SUB_SENSOR(radiation_total)
-  SUB_SENSOR(radiation_duration)
+  SUB_SENSORS((co2, "Carbon Dioxide"), (temperature, "Temperature"), (humidity, "Humidity"), (pressure, "Pressure"),
+              (battery_level, "Battery Level"), (measurement_interval, "Measurement Interval"),
+              (measurement_age, "Measurement Age"), (signal_strength, "Signal Strength"),
+              (radon, "Radon Concentration"), (radiation_rate, "Radiation Dose Rate"),
+              (radiation_total, "Radiation Total Dose"), (radiation_duration, "Radiation Dose Duration"))
 
  protected:
   uint64_t address_;

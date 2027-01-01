@@ -83,10 +83,10 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
   std::vector<uint8_t> incoming_data_;
   wifi::WiFiAP connecting_sta_;
   // Single byte fields here fill the alignment gap between connecting_sta_ and the next pointer
+  uint8_t incoming_conn_id_{0};  // Client that sent incoming_data_; ids are small link indexes
   improv::State state_{improv::STATE_STOPPED};
   improv::Error error_state_{improv::ERROR_NONE};
   bool should_start_{false};
-  bool setup_complete_{false};
   bool status_indicator_state_{false};
   bool advertising_device_name_{false};
   bool advertising_requested_{false};
@@ -94,9 +94,7 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
   BLEService *service_{nullptr};
   BLECharacteristic *status_{nullptr};
   BLECharacteristic *error_{nullptr};
-  BLECharacteristic *rpc_{nullptr};
   BLECharacteristic *rpc_response_{nullptr};
-  BLECharacteristic *capabilities_{nullptr};
 
 #ifdef USE_OUTPUT
   output::BinaryOutput *status_indicator_{nullptr};
@@ -114,16 +112,17 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
 
   void set_state_(improv::State state, bool update_advertising = true);
   void set_error_(improv::Error error);
+  // Frees a left-over service once the stack has created it, then idles the loop
+  void finish_stop_();
+  void remove_service_();
   improv::State get_initial_state_() const;
   void send_response_(std::span<const uint8_t> response);
   void process_incoming_data_();
   void on_wifi_connect_timeout_();
   void check_wifi_connection_();
+  void save_connecting_sta_();
   bool check_identify_();
   void advertise_service_data_();
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-  const char *state_to_string_(improv::State state);
-#endif
 };
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)

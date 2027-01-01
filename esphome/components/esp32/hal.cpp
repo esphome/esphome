@@ -42,8 +42,11 @@ void arch_restart() {
 }
 
 void arch_init() {
+  esphome_main_task_handle = xTaskGetCurrentTaskHandle();
   // Enable the task watchdog only on the loop task (from which we're currently running)
+#ifdef USE_ESP32_TASK_WDT
   esp_task_wdt_add(nullptr);
+#endif
 
   // Handle OTA rollback: mark partition valid immediately unless USE_OTA_ROLLBACK is enabled,
   // in which case safe_mode will mark it valid after confirming successful boot.

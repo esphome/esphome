@@ -19,11 +19,7 @@
 #include <memory>
 #include <utility>
 #ifdef USE_WIFI_WPA2_EAP
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
 #include <esp_eap_client.h>
-#else
-#include <esp_wpa2.h>
-#endif
 #endif
 
 #ifdef USE_WIFI_DPP
@@ -41,11 +37,16 @@
 #include "lwip/apps/sntp.h"
 #include "lwip/dns.h"
 #include "lwip/err.h"
-#ifdef USE_WIFI_LEASE_CACHE
+#if USE_NETWORK_IPV6 || defined(USE_WIFI_LEASE_CACHE)
 #include <esp_netif_net_stack.h>  // esp_netif_get_netif_impl()
-#include <esp_rtc_time.h>         // esp_rtc_get_time_us() -- RTC-domain clock for lease age
-#include "lwip/dhcp.h"
 #include "lwip/netif.h"
+#endif
+#if !USE_NETWORK_IPV4
+#include "lwip/dhcp6.h"
+#endif
+#ifdef USE_WIFI_LEASE_CACHE
+#include <esp_rtc_time.h>  // esp_rtc_get_time_us() -- RTC-domain clock for lease age
+#include "lwip/dhcp.h"
 #endif
 
 #include "esphome/core/application.h"
@@ -53,6 +54,10 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/util.h"
+
+#ifdef USE_WIFI_LONG_RANGE
+#include "esphome/components/esp32_wifi/esp32_wifi.h"
+#endif
 
 namespace esphome::wifi {
 
@@ -68,6 +73,8 @@ static bool s_sta_connect_not_found = false;  // NOLINT(cppcoreguidelines-avoid-
 static bool s_sta_connect_error = false;      // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_sta_connecting = false;         // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 static bool s_wifi_started = false;           // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// Scans whose end is not reported yet; a new scan replaces a running one, which then reports a failure
+static uint8_t s_scans_pending = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 static ExpectedDisconnect s_expected_disconnect;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -217,6 +224,15 @@ void WiFiComponent::wifi_pre_setup_() {
   // This makes enable_on_boot:false genuinely skip the wifi DMA allocation.
 }
 
+static wifi_init_config_t wifi_init_config() {
+  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+  if (global_preferences->nvs_handle == 0) {
+    ESP_LOGW(TAG, "starting wifi without nvs");
+    cfg.nvs_enable = false;
+  }
+  return cfg;
+}
+
 void WiFiComponent::wifi_lazy_init_() {
   if (this->wifi_initialized_)
     return;
@@ -252,6 +268,17 @@ void WiFiComponent::wifi_lazy_init_() {
   wifi_mode_t mode;
   if (esp_wifi_get_mode(&mode) == ESP_OK) {
     ESP_LOGD(TAG, "WiFi driver already started without STA netif; restarting to bind it");
+#ifdef USE_ESP32_HOSTED
+    // esp_wifi_get_mode() asks the co-processor, whose Wi-Fi keeps running when only this chip restarts. The
+    // host library refuses connect until this boot has called esp_wifi_init(); ESP-NOW or a self-retry already
+    // did, and a second call returns ESP_ERR_INVALID_STATE.
+    wifi_init_config_t cfg = wifi_init_config();
+    esp_err_t init_err = esp_wifi_init(&cfg);
+    if (init_err != ESP_OK && init_err != ESP_ERR_INVALID_STATE) {
+      ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(init_err));
+      return;
+    }
+#endif
     esp_err_t err = esp_wifi_stop();
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "esp_wifi_stop failed: %s", esp_err_to_name(err));
@@ -276,11 +303,7 @@ void WiFiComponent::wifi_lazy_init_() {
     return;
   }
 
-  wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  if (global_preferences->nvs_handle == 0) {
-    ESP_LOGW(TAG, "starting wifi without nvs");
-    cfg.nvs_enable = false;
-  }
+  wifi_init_config_t cfg = wifi_init_config();
   esp_err_t err = esp_wifi_init(&cfg);
   if (err != ERR_OK) {
     ESP_LOGE(TAG, "esp_wifi_init failed: %s", esp_err_to_name(err));
@@ -300,6 +323,16 @@ void WiFiComponent::wifi_lazy_init_() {
 
 #ifdef USE_WIFI_DPP
 void WiFiComponent::wifi_dpp_init_() {
+  // The supplicant needs a station interface; esp_wifi_init() leaves none when SoftAP is built in
+  wifi_mode_t mode = WIFI_MODE_NULL;
+  esp_wifi_get_mode(&mode);
+  if (mode == WIFI_MODE_NULL || mode == WIFI_MODE_AP) {
+    esp_err_t err = esp_wifi_set_mode(mode == WIFI_MODE_AP ? WIFI_MODE_APSTA : WIFI_MODE_STA);
+    if (err != ESP_OK) {
+      ESP_LOGW(TAG, "%s failed: %s", LOG_STR_LITERAL("esp_wifi_set_mode"), esp_err_to_name(err));
+      return;
+    }
+  }
   // With no callback the supplicant posts WIFI_EVENT_DPP_* events, handled with the other events
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
   esp_err_t err = esp_supp_dpp_init();
@@ -374,6 +407,16 @@ bool WiFiComponent::wifi_mode_(optional<bool> sta, optional<bool> ap) {
     return false;
   }
 
+#ifdef USE_WIFI_LONG_RANGE
+  // Before the first esp_wifi_start() where possible; a later change misses the first connect attempt
+  if (set_sta && !current_sta) {
+    err = esp32_wifi::enable_long_range();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Enabling Long Range failed: %s", esp_err_to_name(err));
+    }
+  }
+#endif
+
   if (set_mode != WIFI_MODE_NULL && !s_wifi_started) {
     err = esp_wifi_start();
     if (err != ESP_OK) {
@@ -409,17 +452,25 @@ bool WiFiComponent::wifi_apply_power_save_() {
   }
   bool success = esp_wifi_set_ps(power_save) == ESP_OK;
 #ifdef USE_WIFI_POWER_SAVE_LISTENERS
-  if (success) {
-    for (auto *listener : this->power_save_listeners_) {
-      listener->on_wifi_power_save(this->power_save_);
-    }
-  }
+  if (success)
+    this->power_save_callbacks_.call(this->power_save_);
 #endif
   return success;
 }
 
 #ifdef SOC_WIFI_SUPPORT_5G
 bool WiFiComponent::wifi_apply_band_mode_() { return esp_wifi_set_band_mode(this->band_mode_) == ESP_OK; }
+
+void WiFiComponent::set_band_mode(wifi_band_mode_t band_mode) {
+  if (band_mode == this->band_mode_)
+    return;
+  this->band_mode_ = band_mode;
+  // STA_START applies the band, so restart a running radio
+  if (s_wifi_started) {
+    this->disable();
+    this->enable();
+  }
+}
 #endif
 
 bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
@@ -553,11 +604,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
   if (eap_opt.has_value()) {
     // note: all certificates and keys have to be null terminated. Lengths are appended by +1 to include \0.
     const EAPAuth &eap = *eap_opt;
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
     err = esp_eap_client_set_identity((uint8_t *) eap.identity.c_str(), eap.identity.length());
-#else
-    err = esp_wifi_sta_wpa2_ent_set_identity((uint8_t *) eap.identity.c_str(), eap.identity.length());
-#endif
     if (err != ESP_OK) {
       ESP_LOGV(TAG, "set_identity failed %d", err);
     }
@@ -565,11 +612,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     int client_cert_len = strlen(eap.client_cert);
     int client_key_len = strlen(eap.client_key);
     if (ca_cert_len) {
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_ca_cert((uint8_t *) eap.ca_cert, ca_cert_len + 1);
-#else
-      err = esp_wifi_sta_wpa2_ent_set_ca_cert((uint8_t *) eap.ca_cert, ca_cert_len + 1);
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_ca_cert failed %d", err);
       }
@@ -578,51 +621,29 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
     // validation is not required as the config tool has already validated it
     if (client_cert_len && client_key_len) {
       // if we have certs, this must be EAP-TLS
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_certificate_and_key((uint8_t *) eap.client_cert, client_cert_len + 1,
                                                    (uint8_t *) eap.client_key, client_key_len + 1,
                                                    (uint8_t *) eap.password.c_str(), eap.password.length());
-#else
-      err = esp_wifi_sta_wpa2_ent_set_cert_key((uint8_t *) eap.client_cert, client_cert_len + 1,
-                                               (uint8_t *) eap.client_key, client_key_len + 1,
-                                               (uint8_t *) eap.password.c_str(), eap.password.length());
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_cert_key failed %d", err);
       }
     } else {
       // in the absence of certs, assume this is username/password based
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_username((uint8_t *) eap.username.c_str(), eap.username.length());
-#else
-      err = esp_wifi_sta_wpa2_ent_set_username((uint8_t *) eap.username.c_str(), eap.username.length());
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_username failed %d", err);
       }
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_password((uint8_t *) eap.password.c_str(), eap.password.length());
-#else
-      err = esp_wifi_sta_wpa2_ent_set_password((uint8_t *) eap.password.c_str(), eap.password.length());
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_password failed %d", err);
       }
       // set TTLS Phase 2, defaults to MSCHAPV2
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
       err = esp_eap_client_set_ttls_phase2_method(eap.ttls_phase_2);
-#else
-      err = esp_wifi_sta_wpa2_ent_set_ttls_phase2_method(eap.ttls_phase_2);
-#endif
       if (err != ESP_OK) {
         ESP_LOGV(TAG, "set_ttls_phase2_method failed %d", err);
       }
     }
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 1, 0)
     err = esp_wifi_sta_enterprise_enable();
-#else
-    err = esp_wifi_sta_wpa2_ent_enable();
-#endif
     if (err != ESP_OK) {
       ESP_LOGV(TAG, "enterprise_enable failed %d", err);
     }
@@ -651,7 +672,7 @@ bool WiFiComponent::wifi_sta_connect_(const WiFiAP &ap) {
 void WiFiComponent::clear_sta_session_() {
   s_sta_connected = false;
   this->got_ipv4_address_ = false;
-#if USE_NETWORK_IPV6
+#if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
   this->num_ipv6_addresses_ = 0;
 #endif
 }
@@ -663,6 +684,11 @@ static void disable_dhcp_sntp() {
 #endif
   sntp_servermode_dhcp(false);
 }
+
+#if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
+// How long after a driver roam SLAAC gets to settle before the IPv6 addresses are recounted.
+static constexpr uint32_t IPV6_ROAM_SETTLE_MS = 5000;
+#endif
 
 #ifdef USE_WIFI_LEASE_CACHE
 // Minimum lease time that must remain before a cached lease is applied.
@@ -697,8 +723,9 @@ void WiFiComponent::renew_cached_lease_() {
 
 bool WiFiComponent::lease_valid_for_apply_() const {
   const SavedWifiLeaseSettings &lease = this->cached_lease_;
-  if (lease.version != SAVED_WIFI_LEASE_VERSION || this->selected_sta_index_ < 0 ||
-      lease.ap_index != this->selected_sta_index_)
+  const WiFiAP *config = this->get_selected_sta_();
+  if (lease.version != SAVED_WIFI_LEASE_VERSION || config == nullptr || lease.ap_index != this->selected_sta_index_ ||
+      lease.ssid_hash != fnv1a_hash(config->get_ssid().c_str()))
     return false;
   // The age is only known when the RTC clock survived the reset (deep sleep or software reboot).
   esp_reset_reason_t reason = esp_reset_reason();
@@ -729,6 +756,11 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
+#if !USE_NETWORK_IPV4
+  // No IPv4 stack: addresses come from SLAAC, validation rejects manual_ip
+  (void) manual_ip;
+  return true;
+#else
   esp_netif_dhcp_status_t dhcp_status;
   esp_err_t err = esp_netif_dhcpc_get_status(s_sta_netif, &dhcp_status);
   if (err != ESP_OK) {
@@ -810,6 +842,7 @@ bool WiFiComponent::wifi_sta_ip_config_(const optional<ManualIP> &manual_ip) {
   }
 
   return true;
+#endif  // USE_NETWORK_IPV4
 }
 
 #ifdef USE_WIFI_LEASE_CACHE
@@ -818,8 +851,11 @@ void WiFiComponent::save_lease_settings_() {
   if (s_sta_netif == nullptr || this->applied_cached_lease_)
     return;
 
+  const WiFiAP *config = this->get_selected_sta_();
+  if (config == nullptr)
+    return;
 #ifdef USE_WIFI_MANUAL_IP
-  if (const WiFiAP *config = this->get_selected_sta_(); config && config->has_manual_ip())
+  if (config->has_manual_ip())
     return;
 #endif
 
@@ -830,6 +866,7 @@ void WiFiComponent::save_lease_settings_() {
   SavedWifiLeaseSettings lease{};
   lease.version = SAVED_WIFI_LEASE_VERSION;
   lease.ap_index = this->selected_sta_index_;
+  lease.ssid_hash = fnv1a_hash(config->get_ssid().c_str());
   lease.ip = info.ip.addr;
   lease.netmask = info.netmask.addr;
   lease.gateway = info.gw.addr;
@@ -882,6 +919,7 @@ network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() {
   if (!this->has_sta())
     return {};
   network::IPAddresses addresses;
+#if USE_NETWORK_IPV4
   esp_netif_ip_info_t ip;
   esp_err_t err = esp_netif_get_ip_info(s_sta_netif, &ip);
   if (err != ESP_OK) {
@@ -891,6 +929,7 @@ network::IPAddresses WiFiComponent::wifi_sta_ip_addresses() {
   } else {
     addresses[0] = network::IPAddress(&ip.ip);
   }
+#endif
 #if USE_NETWORK_IPV6
   network::fill_ip6_addresses(s_sta_netif, addresses);
 #endif /* USE_NETWORK_IPV6 */
@@ -1004,14 +1043,12 @@ const char *get_disconnect_reason_str(uint8_t reason) {
       return "Association comeback time too long";
     case WIFI_REASON_SA_QUERY_TIMEOUT:
       return "SA query timeout";
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 2, 0)
     case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
       return "No AP found with compatible security";
     case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
       return "No AP found in auth mode threshold";
     case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
       return "No AP found in RSSI threshold";
-#endif
     case WIFI_REASON_UNSPECIFIED:
     default:
       return "Unspecified";
@@ -1046,6 +1083,7 @@ bool WiFiComponent::wifi_loop_() {
     ESP_LOGW(TAG, "Dropped %u WiFi events due to buffer overflow", dropped);
     // The previous AP's leave event may be among them, so it can no longer be told apart
     s_expected_disconnect.clear();
+    s_scans_pending = 0;
 #ifdef USE_WIFI_AP
     // A dropped join or leave is made up for by reading the list again
     if (this->ap_setup_)
@@ -1098,8 +1136,28 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
     s_sta_connected = true;
 #if USE_NETWORK_IPV6
     // Start SLAAC on association, not after a DHCPv4 lease that may never arrive.
-    if (esp_err_t ll_err = esp_netif_create_ip6_linklocal(s_sta_netif); ll_err != ESP_OK) {
-      ESP_LOGW(TAG, "esp_netif_create_ip6_linklocal failed: %s", esp_err_to_name(ll_err));
+    // Not esp_netif_create_ip6_linklocal(): it returns ESP_FAIL while the netif is down, and this queued event
+    // can be handled before esp-netif's own STA_CONNECTED handler brings the netif up. lwIP accepts the
+    // address on a down netif and starts DAD and router solicitation once it comes up.
+    if (auto *netif = static_cast<struct netif *>(esp_netif_get_netif_impl(s_sta_netif)); netif != nullptr) {
+      if (esp_err_t err = esp_netif_tcpip_exec(
+              [](void *ctx) -> esp_err_t {
+                auto *netif = static_cast<struct netif *>(ctx);
+                netif_create_ip6_linklocal_address(netif, 1);
+#if !USE_NETWORK_IPV4
+                // Without DHCPv4, DNS servers come from RDNSS or stateless DHCPv6; esp_netif never starts the latter
+                dhcp6_enable_stateless(netif);
+#endif
+                return ESP_OK;
+              },
+              netif);
+          err != ESP_OK) {
+        ESP_LOGW(TAG, "IPv6 link-local not created: %s", esp_err_to_name(err));
+      } else {
+        ESP_LOGD(TAG, "IPv6 link-local address created");
+      }
+    } else {
+      ESP_LOGW(TAG, "No lwIP netif, IPv6 link-local not created");
     }
 #endif /* USE_NETWORK_IPV6 */
     if (this->state_ == WIFI_COMPONENT_STATE_STA_CONNECTED) {
@@ -1114,6 +1172,26 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       bssid_t roam_bssid;
       std::copy(it.bssid, it.bssid + 6, roam_bssid.begin());
       this->handle_driver_roam_(roam_bssid, it.channel);
+#if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
+      // GOT_IP6 never counts down; once SLAAC settles drop addresses the new AP did not give back,
+      // but never below the minimum, so a slow SLAAC does not read as a lost connection
+      this->set_timeout(IPV6_RECOUNT_TIMEOUT_ID, IPV6_ROAM_SETTLE_MS, [this]() {
+        if (!s_sta_connected)
+          return;  // A disconnect already cleared the count
+        esp_ip6_addr_t addresses[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
+        int count;
+        {
+          LwIPLock lock;
+          count = esp_netif_get_all_ip6(s_sta_netif, addresses);
+        }
+        if (count < USE_NETWORK_MIN_IPV6_ADDR_COUNT || count == this->num_ipv6_addresses_)
+          return;
+        this->num_ipv6_addresses_ = static_cast<uint8_t>(count);
+#ifdef USE_WIFI_IP_STATE_LISTENERS
+        this->notify_ip_state_listeners_();
+#endif
+      });
+#endif
     }
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
     // Defer listener notification until state machine reaches STA_CONNECTED
@@ -1141,10 +1219,13 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       ESP_LOGI(TAG, "Disconnected ssid='%.*s' reason='Station Roaming'", it.ssid_len, (const char *) it.ssid);
       return;
     }
-    const bool expected_disconnect =
-        s_expected_disconnect.consume_disconnect(it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE);
+    const ExpectedLeave expected = s_expected_disconnect.consume_disconnect(
+        it.bssid, it.reason == WIFI_REASON_ASSOC_LEAVE || it.reason == WIFI_REASON_STA_LEAVING ||
+                      it.reason == WIFI_REASON_AUTH_LEAVE);
+    const bool expected_disconnect = expected != ExpectedLeave::EXPECTED_LEAVE_NONE;
     if (expected_disconnect) {
-      ESP_LOGD(TAG, "Expected disconnect from previous AP");
+      ESP_LOGD(TAG, "Expected leave of the previous %s",
+               expected == ExpectedLeave::EXPECTED_LEAVE_AP ? LOG_STR_LITERAL("AP") : LOG_STR_LITERAL("attempt"));
     } else if (it.reason == WIFI_REASON_NO_AP_FOUND) {
       ESP_LOGW(TAG, "Disconnected ssid='%.*s' reason='Probe Request Unsuccessful'", it.ssid_len,
                (const char *) it.ssid);
@@ -1164,7 +1245,9 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
     // Refresh is_connected() cache; the old session is no longer connected.
     this->update_connected_state_();
 #ifdef USE_WIFI_CONNECT_STATE_LISTENERS
-    this->notify_disconnect_state_listeners_();
+    // An attempt that never associated ended no session listeners know of
+    if (expected != ExpectedLeave::EXPECTED_LEAVE_ATTEMPT)
+      this->notify_disconnect_state_listeners_();
 #endif
 
 #if defined(USE_WIFI_AP_WISP) && !defined(USE_WIFI_AP_WISP_STATIC_DNS)
@@ -1172,6 +1255,7 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
              (data->event_id == IP_EVENT_ETH_GOT_IP || data->event_id == IP_EVENT_PPP_GOT_IP)) {
     this->apply_ap_dns_();
 #endif
+#if USE_NETWORK_IPV4
   } else if (data->event_base == IP_EVENT && data->event_id == IP_EVENT_STA_GOT_IP) {
     const auto &it = data->data.ip_got_ip;
     esp_netif_ip_info_t current_ip{};
@@ -1191,20 +1275,30 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
 #ifdef USE_WIFI_IP_STATE_LISTENERS
     this->notify_ip_state_listeners_();
 #endif
+#endif  // USE_NETWORK_IPV4
 
 #if USE_NETWORK_IPV6
   } else if (data->event_base == IP_EVENT && data->event_id == IP_EVENT_GOT_IP6) {
     const auto &it = data->data.ip_got_ip6;
+    if (it.esp_netif != s_sta_netif) {
+      return;  // another interface's address (AP netif, or ethernet alongside wifi)
+    }
     if (!s_sta_connected) {
       ESP_LOGV(TAG, "Ignoring IPv6 address event before association");
       return;
     }
+    ESP_LOGV(TAG, "IPv6 address=" IPV6STR, IPV62STR(it.ip6_info.ip));
+#if USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0
+    // Count addresses, not events (a roam re-fires the link-local). Never count down while associated:
+    // a roam briefly clears every address, which must not read as a lost connection.
     esp_ip6_addr_t addresses[CONFIG_LWIP_IPV6_NUM_ADDRESSES];
+    uint8_t count;
     {
       LwIPLock lock;
-      this->num_ipv6_addresses_ = esp_netif_get_all_ip6(s_sta_netif, addresses);
+      count = static_cast<uint8_t>(esp_netif_get_all_ip6(s_sta_netif, addresses));
     }
-    ESP_LOGV(TAG, "IPv6 address=" IPV6STR, IPV62STR(it.ip6_info.ip));
+    this->num_ipv6_addresses_ = std::max(this->num_ipv6_addresses_, count);
+#endif
 #ifdef USE_WIFI_IP_STATE_LISTENERS
     this->notify_ip_state_listeners_();
 #endif
@@ -1217,9 +1311,14 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
   } else if (data->event_base == WIFI_EVENT && data->event_id == WIFI_EVENT_SCAN_DONE) {
     const auto &it = data->data.sta_scan_done;
     ESP_LOGV(TAG, "Scan done: status=%" PRIu32 " number=%u scan_id=%u", it.status, it.number, it.scan_id);
+    // Only while connecting: a roaming scan has no timeout, so it must not wait for an event that was lost
+    if (it.status != 0 && s_scans_pending > 1 && this->state_ == WIFI_COMPONENT_STATE_STA_SCANNING) {
+      s_scans_pending--;
+      return;  // a replaced scan; the new one is still running
+    }
+    s_scans_pending = 0;
 
     uint16_t number = it.number;
-    const bool filtered = this->is_scan_driver_filtered_();
     const bool needs_full = this->needs_full_scan_results_();
     {
       // Mutate in place under the lock; blocking a portal request is fine and
@@ -1237,7 +1336,7 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
         return;
       }
 
-      const size_t wanted = filtered ? std::min<size_t>(number, WIFI_SCAN_RESULT_BOUND) : number;
+      const size_t wanted = needs_full ? number : std::min<size_t>(number, WIFI_SCAN_RESULT_LIMIT);
       // Storage is reused across the scans of one retry cycle and freed on connect; an exhausted
       // heap drops this scan and the retry logic scans again
       if (this->scan_result_.capacity() < wanted && !this->scan_result_.try_init(wanted)) {
@@ -1285,8 +1384,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
           continue;
         }
         // Records arrive in scan order, not by signal, so a bounded store keeps the strongest by
-        // replacing its weakest entry. Only SSID and signal decide here; a channel or auth constrained
-        // network hidden behind 12 stronger APs of its own SSID is not a real deployment
+        // replacing its weakest entry. Only signal decides here; a usable AP behind that many stronger ones
+        // of the configured networks is not a real deployment
         WiFiScanResult *weakest = &this->scan_result_[0];
         for (auto &res : this->scan_result_) {
           if (res.get_rssi() < weakest->get_rssi())
@@ -1303,7 +1402,7 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       }
     }
     ESP_LOGV(TAG, "Scan complete: %u found, %zu stored%s", number, this->scan_result_.size(),
-             filtered ? LOG_STR_LITERAL(" (driver filtered)") : LOG_STR_LITERAL(""));
+             this->is_scan_driver_filtered_() ? LOG_STR_LITERAL(" (driver filtered)") : LOG_STR_LITERAL(""));
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
     this->notify_scan_results_listeners_();
 #endif
@@ -1391,7 +1490,7 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
 }
 
 WiFiSTAConnectStatus WiFiComponent::wifi_sta_connect_status_() const {
-  if (s_sta_connected && this->got_ipv4_address_) {
+  if (s_sta_connected && (!USE_NETWORK_IPV4 || this->got_ipv4_address_)) {
 #if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
     if (this->num_ipv6_addresses_ >= USE_NETWORK_MIN_IPV6_ADDR_COUNT) {
       return WiFiSTAConnectStatus::CONNECTED;
@@ -1417,18 +1516,8 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
 
   wifi_scan_config_t config{};
-  config.ssid = nullptr;
+  config.ssid = reinterpret_cast<uint8_t *>(const_cast<char *>(this->scan_driver_filter_()));
   config.bssid = nullptr;
-#ifndef USE_WIFI_MULTI_SSID
-  // One configured network with an SSID: let the driver keep only its APs, so the WiFi library
-  // holds fewer records during the scan. Full results (portal, provisioning, listeners) and a
-  // network configured by BSSID alone still scan everything
-  this->scan_driver_filtered_ =
-      !this->needs_full_scan_results_() && this->sta_.size() == 1 && !this->sta_[0].get_ssid().empty();
-  if (this->scan_driver_filtered_) {
-    config.ssid = const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(this->sta_[0].get_ssid().c_str()));
-  }
-#endif
   config.channel = 0;
   config.show_hidden = true;
   config.scan_type = passive ? WIFI_SCAN_TYPE_PASSIVE : WIFI_SCAN_TYPE_ACTIVE;
@@ -1452,6 +1541,8 @@ bool WiFiComponent::wifi_scan_start_(bool passive) {
     return false;
   }
 
+  this->scan_driver_filtered_ = config.ssid != nullptr;
+  s_scans_pending++;
   this->scan_done_ = false;
   return true;
 }
@@ -1508,7 +1599,7 @@ bool WiFiComponent::wifi_ap_ip_config_(const optional<ManualIP> &manual_ip) {
     return false;
   }
 
-#if (defined(USE_CAPTIVE_PORTAL) || defined(USE_WEBSERVER_CAPTIVE)) && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 4, 0)
+#if defined(USE_CAPTIVE_PORTAL) || defined(USE_WEBSERVER_CAPTIVE)
   // DHCP option 114 (captive portal URI) lets clients find the portal; either define means one exists
   // Buffer must be static - dhcps_set_option_info stores pointer, doesn't copy
   static char captive_portal_uri[24];        // "http://" (7) + IPv4 max (15) + null
@@ -1570,6 +1661,16 @@ bool WiFiComponent::wifi_start_ap_(const WiFiAP &ap) {
   }
   memcpy(reinterpret_cast<char *>(conf.ap.ssid), ap.ssid_.c_str(), ap.ssid_.size());
   conf.ap.channel = ap.has_channel() ? ap.get_channel() : 1;
+#ifdef SOC_WIFI_SUPPORT_5G
+  // Configured channels are 2.4 GHz (1-14); 5 GHz only mode needs a 5 GHz channel
+  static constexpr uint8_t AP_CHANNEL_5G = 36;
+  if (this->band_mode_ == WIFI_BAND_MODE_5G_ONLY) {
+    if (ap.has_channel()) {
+      ESP_LOGW(TAG, "AP channel %u is not available in 5 GHz only mode, using %u", ap.get_channel(), AP_CHANNEL_5G);
+    }
+    conf.ap.channel = AP_CHANNEL_5G;
+  }
+#endif
   conf.ap.ssid_hidden = ap.get_hidden();
   conf.ap.max_connection = 5;
   conf.ap.beacon_interval = 100;
@@ -1618,7 +1719,26 @@ bool WiFiComponent::wifi_dpp_start_listen_() {
 void WiFiComponent::wifi_dpp_stop_listen_() { esp_supp_dpp_stop_listen(); }
 #endif
 
-bool WiFiComponent::wifi_disconnect_() { return esp_wifi_disconnect(); }
+void WiFiComponent::on_powerdown() {
+  // Leave the AP before esp_restart() or deep sleep stops Wi-Fi. esp_wifi_stop() while associated
+  // makes the ESP32 retransmit its Disassociation up to the retry limit although the AP ACKs it
+  // (32 copies with protected management frames), which some APs handle badly.
+  // Upstream bug: https://github.com/espressif/esp-idf/issues/19443 - remove this once it is fixed
+  // in the ESP-IDF versions we support.
+  // Ask the driver: s_sta_connected lags until the main loop has handled the connect event.
+  wifi_ap_record_t ap_info;
+  if (esp_wifi_sta_get_ap_info(&ap_info) != ESP_OK)
+    return;
+  ESP_LOGD(TAG, "Disconnecting before powerdown");
+  esp_wifi_disconnect();
+  delay(100);  // NOLINT: once per reboot or deep sleep, lets the disassociation go out
+}
+
+bool WiFiComponent::wifi_disconnect_() {
+  // The disconnect event may be ignored as an expected leave, so stop reporting CONNECTING here
+  s_sta_connecting = false;
+  return esp_wifi_disconnect();
+}
 
 bssid_t WiFiComponent::wifi_bssid() {
   bssid_t bssid{};
@@ -1666,6 +1786,7 @@ int32_t WiFiComponent::get_wifi_channel() {
   return primary;
 }
 network::IPAddress WiFiComponent::wifi_subnet_mask_() {
+#if USE_NETWORK_IPV4
   esp_netif_ip_info_t ip;
   esp_err_t err = esp_netif_get_ip_info(s_sta_netif, &ip);
   if (err != ESP_OK) {
@@ -1673,8 +1794,12 @@ network::IPAddress WiFiComponent::wifi_subnet_mask_() {
     return {};
   }
   return network::IPAddress(&ip.netmask);
+#else
+  return {};
+#endif
 }
 network::IPAddress WiFiComponent::wifi_gateway_ip_() {
+#if USE_NETWORK_IPV4
   esp_netif_ip_info_t ip;
   esp_err_t err = esp_netif_get_ip_info(s_sta_netif, &ip);
   if (err != ESP_OK) {
@@ -1682,6 +1807,9 @@ network::IPAddress WiFiComponent::wifi_gateway_ip_() {
     return {};
   }
   return network::IPAddress(&ip.gw);
+#else
+  return {};
+#endif
 }
 network::IPAddress WiFiComponent::wifi_dns_ip_(int num) {
   const ip_addr_t *dns_ip = dns_getserver(num);
