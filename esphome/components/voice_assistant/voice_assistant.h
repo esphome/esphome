@@ -387,9 +387,8 @@ class VoiceAssistant final : public Component {
 #endif
 
   // Drains the exposed microphone audio and sends it to Home Assistant over the API in one loop() pass.
-  // Returns false if a send was refused, leaving audio to send on the next pass. With end_of_audio, also sends
-  // what one channel holds beyond the other.
-  bool stream_api_audio_(bool end_of_audio = false);
+  // Returns false if a send was refused, leaving audio to send on the next pass.
+  bool stream_api_audio_();
   // Handles a pass where at least one configured channel has no audio exposed, timing out a channel that
   // stalls. See audio_channel_stall_start_.
   void handle_channel_stall_(size_t available, size_t available2);

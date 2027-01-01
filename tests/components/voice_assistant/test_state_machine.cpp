@@ -290,6 +290,8 @@ using media_player::MediaPlayerState;
 
 // Short, so that a test can wait for it.
 static constexpr uint32_t PLAYBACK_START_TIMEOUT_MS = 20;
+// For work that a test hands to the scheduler; not an id of the voice assistant.
+static constexpr uint32_t TEST_TIMEOUT_ID = 100;
 
 /// A media player that records what it is asked to play; the test decides when it reports a state.
 class FakeMediaPlayer : public media_player::MediaPlayer {
@@ -1067,6 +1069,160 @@ INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, SubmitLimit,
                          ::testing::Values(SubmitEndedBy::STOP, SubmitEndedBy::HOME_ASSISTANT,
                                            SubmitEndedBy::DISCONNECT));
 
+TEST_F(VoiceAssistantStateMachine, SubmitWhileIdleDoesNothing) {
+  this->va_.request_submit();
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_EQ(this->pipelines(), 0);
+}
+
+// A submit that lands before the next cycle streams ends continuous mode, as stop does.
+TEST_F(VoiceAssistantStateMachine, SubmitBeforeTheNextCycleStreamsEndsContinuousMode) {
+  this->start_pipeline(true);
+  this->va_.request_submit();
+  this->run_loop();
+  this->finish_with_response();
+  ASSERT_EQ(this->pipelines(), 2);
+
+  // Home Assistant has not accepted the second pipeline yet
+  this->va_.request_submit();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_FALSE(this->va_.is_running());
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 2);
+}
+
+TEST_F(VoiceAssistantStateMachine, EndOfSpeechFromHomeAssistantReplacesAPendingSubmit) {
+  this->start_pipeline();
+  this->connection_.refuse_messages = true;
+  this->va_.request_submit();
+  this->run_loop();
+  this->connection_.refuse_messages = false;
+
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_STT_END, {{"text", "turn on the light"}});
+  this->run_loop();
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_TRUE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+
+  // The limit does not stop the run that now waits for the response
+  delay(SUBMIT_TIMEOUT_MS + 100);
+  App.scheduler.call(millis());
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_TRUE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, ErrorEndsAPendingSubmit) {
+  this->start_pipeline();
+  this->connection_.refuse_messages = true;
+  this->va_.request_submit();
+  this->run_loop();
+  this->connection_.refuse_messages = false;
+
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_ERROR, {{"code", "stt-stream-failed"}, {"message", "x"}});
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_EQ(this->aborts(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, AnnouncementEndsAPendingSubmit) {
+  this->start_pipeline();
+  this->connection_.refuse_messages = true;
+  this->va_.request_submit();
+  this->run_loop();
+  this->connection_.refuse_messages = false;
+
+  this->announce(false);
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  delay(SUBMIT_TIMEOUT_MS + 100);
+  App.scheduler.call(millis());
+  this->run_loop();
+  // The limit does not cut the announcement
+  EXPECT_EQ(this->player_.stops, 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, LateEndOfSpeechAfterSubmitKeepsTheRun) {
+  this->start_pipeline();
+  this->va_.request_submit();
+  this->run_loop();
+  // Home Assistant found the end of the command at the same moment
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
+  EXPECT_TRUE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+  this->finish_with_response();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_EQ(this->aborts(), 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, StartRightAfterSubmitIsIgnored) {
+  this->va_.request_start(false, false);
+  this->accept_pipeline();
+  this->va_.request_submit();
+  this->va_.request_start(false, false);
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 1);
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  this->finish_with_response();
+  EXPECT_FALSE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, DisconnectAfterSubmitEndsTheRun) {
+  this->start_pipeline();
+  this->va_.request_submit();
+  this->run_loop();
+  this->va_.client_subscription(&this->connection_, false);
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+}
+
+// Push to talk, then a follow-up turn that the device starts. The button ends that turn too.
+TEST_F(VoiceAssistantStateMachine, SubmitEndsAFollowUpTurn) {
+  this->va_.request_start(false, false);
+  this->accept_pipeline();
+  this->va_.request_submit();
+  this->run_loop();
+  this->respond(true);
+  this->start_playback();
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 2);
+  EXPECT_TRUE(this->last_pipeline_uses_silence_detection());
+  this->va_.start_streaming();
+  this->run_loop();
+
+  this->hear_audio();
+  this->va_.request_submit();
+  this->run_loop();
+  EXPECT_EQ(this->connection_.audio_ends, 2);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_TRUE(this->va_.is_running());
+}
+
+// The start after a push to talk turn with a follow-up uses the setting of that start again.
+TEST_F(VoiceAssistantStateMachine, NextStartUsesItsOwnSilenceDetectionSetting) {
+  this->va_.request_start(false, false);
+  this->accept_pipeline();
+  this->respond(true);
+  this->start_playback();
+  this->finish_playback();
+  ASSERT_EQ(this->pipelines(), 2);
+  this->va_.request_stop();
+  this->run_loop();
+  ASSERT_FALSE(this->va_.is_running());
+
+  this->va_.request_start(false, false);
+  this->run_loop();
+  ASSERT_EQ(this->pipelines(), 3);
+  EXPECT_FALSE(this->last_pipeline_uses_silence_detection());
+}
+
 TEST_F(VoiceAssistantStateMachine, SubmitOverUdpAbortsTheRun) {
   this->va_.request_start(false, true);
   this->run_loop();
@@ -1119,6 +1275,29 @@ TEST_F(WakeWordAudio, SubmitAfterTheWakeWordIsAcceptedEndsTheAudio) {
   EXPECT_EQ(this->connection_.audio_ends, 1);
 }
 
+// A wake word run without a verdict stays a stop, also on the second submit.
+TEST_F(WakeWordAudio, SubmitTwiceBeforeTheVerdictAbortsOnce) {
+  this->start_with_detection();
+  this->va_.request_submit();
+  this->va_.request_submit();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_FALSE(this->va_.is_running());
+}
+
+// With wake word audio, the microphone keeps running for the buffer. The submitted run must not stream it.
+TEST_F(WakeWordAudio, SubmitStopsTheStreamWhileTheMicrophoneStaysOn) {
+  this->start_with_detection();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_WAKE_WORD_END);
+  this->va_.request_submit();
+  this->run_loop();
+  ASSERT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_FALSE(this->streams_microphone());
+  EXPECT_TRUE(this->va_.is_running());
+  EXPECT_EQ(this->aborts(), 0);
+}
+
 TEST_F(VoiceAssistantStateMachine, FollowUpEndsAtSilenceEvenWhenTheFirstTurnHadNoSilenceDetection) {
   // The first turn is ended by the user, as with a button that is held
   this->va_.request_start(false, false);
@@ -1139,19 +1318,52 @@ class TwoMicrophones : public VoiceAssistantStateMachine {
   microphone::VoiceAssistantTestMicrophoneSource mic2_;
 };
 
-TEST_F(TwoMicrophones, SubmitSendsAudioOnlyOneChannelHas) {
+TEST_F(TwoMicrophones, SubmitEndsTheAudioWhileOneChannelIsAhead) {
   this->start_pipeline();
-  // One channel is ahead of the other, so streaming holds it back
+  this->hear_audio(64);
+  this->mic2_.capture(std::vector<uint8_t>(64, 1));
+  this->run_loop();
+  // Streaming holds this back until the other channel has audio too
   this->hear_audio(64);
   this->run_loop();
-  ASSERT_EQ(this->connection_.audio_bytes, 0);
+  ASSERT_EQ(this->connection_.audio_bytes, 64);
 
   this->va_.request_submit();
   this->run_loop();
   EXPECT_EQ(this->connection_.audio_bytes, 64);
-  EXPECT_EQ(this->connection_.audio2_bytes, 0);
+  EXPECT_EQ(this->connection_.audio2_bytes, 64);
   EXPECT_EQ(this->connection_.audio_ends, 1);
   EXPECT_EQ(this->aborts(), 0);
+}
+
+TEST_F(TwoMicrophones, RetriedSubmitSendsNoAudioTwice) {
+  this->start_pipeline();
+  this->hear_audio(64);
+  this->mic2_.capture(std::vector<uint8_t>(64, 1));
+  this->connection_.refuse_messages = true;
+  this->va_.request_submit();
+  this->run_loop();
+  this->connection_.refuse_messages = false;
+  this->run_loop();
+  EXPECT_EQ(this->connection_.audio_bytes, 64);
+  EXPECT_EQ(this->connection_.audio2_bytes, 64);
+  EXPECT_EQ(this->connection_.audio_ends, 1);
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_FALSE(this->mic2_.is_running());
+}
+
+TEST_F(TwoMicrophones, SubmitOnAStalledChannelAbortsTheRun) {
+  this->start_pipeline();
+  this->hear_audio(64);
+  // The stall is measured in loop time, which the scheduler moves when it runs a timeout
+  App.scheduler.set_timeout(&this->va_, TEST_TIMEOUT_ID, 0, [this]() { this->va_.call(); });
+  this->run_loop();
+  delay(AUDIO_CHANNEL_STALL_TIMEOUT_MS + 100);
+  App.scheduler.set_timeout(&this->va_, TEST_TIMEOUT_ID, 0, [this]() { this->va_.request_submit(); });
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_EQ(this->connection_.audio_ends, 0);
+  EXPECT_FALSE(this->va_.is_running());
 }
 
 TEST_F(VoiceAssistantStateMachine, NewSubscriberReplacesAStaleOne) {

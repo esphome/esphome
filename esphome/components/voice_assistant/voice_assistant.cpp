@@ -279,14 +279,13 @@ void VoiceAssistant::reset_conversation_id() {
   ESP_LOGD(TAG, "reset conversation ID");
 }
 
-bool VoiceAssistant::stream_api_audio_(bool end_of_audio) {
+bool VoiceAssistant::stream_api_audio_() {
   // Both microphone channels are sent together, if configured. Home Assistant feeds one of the
   // channels to its speech-to-text stream and treats an empty payload on that channel as
   // end-of-stream, and the device cannot know which channel it picked, so only send once every
   // configured channel has audio exposed, and always send them together. We don't target any
   // particular message size: Home Assistant re-chunks the audio, and each fill() exposes at most
-  // SEND_BUFFER_SIZE bytes. Just before the end of audio the stream ends anyway, so what one channel
-  // holds beyond the other is sent on its own.
+  // SEND_BUFFER_SIZE bytes.
   while (true) {
     // fill() exposes a new chunk, or returns 0 if a previous chunk is still exposed; available()
     // reports the currently exposed bytes either way.
@@ -300,15 +299,14 @@ bool VoiceAssistant::stream_api_audio_(bool end_of_audio) {
 
     const bool channel_empty = (available == 0);
     const bool channel2_empty = (this->audio_source2_ != nullptr) && (available2 == 0);
-    const bool all_sent = (available == 0) && (available2 == 0);
-    if (all_sent || (!end_of_audio && (channel_empty || channel2_empty))) {
+    if (channel_empty || channel2_empty) {
       // A configured channel has no audio yet, so keep any chunk exposed on the other channel for the
       // next pass rather than sending an empty payload.
       this->handle_channel_stall_(available, available2);
       return true;
     }
 
-    // Audio to send; clear any in-progress stall timer.
+    // Both channels have audio exposed; clear any in-progress stall timer.
     this->audio_channel_stall_start_ = 0;
 
     api::VoiceAssistantAudio msg;
@@ -1096,7 +1094,8 @@ void VoiceAssistant::cancel_response_() {
 
 void VoiceAssistant::signal_audio_end_() {
   // Send the audio already captured first. A refused send leaves the state as it is, so loop() tries again.
-  if (!this->stream_api_audio_(true)) {
+  // A stalled microphone channel ends the run there instead.
+  if (!this->stream_api_audio_() || (this->state_ != State::STREAMING_MICROPHONE)) {
     return;
   }
   api::VoiceAssistantAudio msg;
