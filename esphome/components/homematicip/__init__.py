@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import hmac
 import math
 import re
+from typing import Any
 
 from esphome import automation, preferences
 import esphome.codegen as cg
@@ -35,6 +36,7 @@ from esphome.const import (
     CONF_TYPE,
 )
 from esphome.core import HexInt, Lambda, core_data_accessor
+from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -65,6 +67,7 @@ MODEL_PLUG = "bosch-smart-plug"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
+UNPAIR_ACTION = "homematicip.unpair"
 TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
@@ -301,7 +304,7 @@ def _final_validate(config: ConfigType) -> None:
                 f"'{TURN_ON_FOR_ACTION}' needs a relay switch or a light for the same device",
                 path=[cv.ROOT_CONFIG_PATH, *path],
             )
-        if tail != [PAIR_ACTION, CONF_ID]:
+        if tail not in ([PAIR_ACTION, CONF_ID], [UNPAIR_ACTION, CONF_ID]):
             continue
         action = full_config.get_config_for_path(path[:-1])
         number = action[CONF_NUMBER]
@@ -355,12 +358,14 @@ async def to_code(config: ConfigType) -> None:
             )
 
 
-PAIR_SCHEMA = cv.Schema(
+UNPAIR_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.use_id(HomematicIP),
         cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
-        cv.Required(CONF_CODE): cv.templatable(cv.sensitive(_validate_code)),
     }
+)
+PAIR_SCHEMA = UNPAIR_SCHEMA.extend(
+    {cv.Required(CONF_CODE): cv.templatable(cv.sensitive(_validate_code))}
 )
 automation.register_apply_action(
     PAIR_ACTION,
@@ -369,6 +374,22 @@ automation.register_apply_action(
         "pair({}, {})", ((CONF_NUMBER, cg.uint32), (CONF_CODE, cg.std_string))
     ),
 )
+
+_unpair_builder = automation.apply_action_builder(
+    UNPAIR_ACTION,
+    UNPAIR_SCHEMA,
+    automation.ApplyCall("unpair({})", ((CONF_NUMBER, cg.uint32),)),
+)
+
+
+@automation.register_action(
+    UNPAIR_ACTION, automation.ApplyAction, UNPAIR_SCHEMA, synchronous=True
+)
+async def unpair_to_code(*args: Any, **kwargs: Any) -> MockObj:
+    # Only configs that unpair get the code for it
+    cg.add_define("USE_HOMEMATICIP_UNPAIR")
+    return await _unpair_builder(*args, **kwargs)
+
 
 automation.register_apply_action(
     TURN_ON_FOR_ACTION,

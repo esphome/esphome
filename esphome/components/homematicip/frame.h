@@ -64,6 +64,7 @@ class Frame {
   bool is_encrypted() const { return !this->is_acknowledgement() && (this->data_[0] & SECURITY_MASK) != 0; }
   /// The sender also acknowledges the frame it received before, instead of sending an acknowledgement of its own.
   bool acknowledges() const { return !this->is_acknowledgement() && (this->data_[1] & FLAG_ACKNOWLEDGES) != 0; }
+  void set_acknowledges() { this->data_[1] |= FLAG_ACKNOWLEDGES; }
   Content content() const { return this->is_forwarded_() ? Content::CONTENT_FORWARDED : this->forwarded_content(); }
   /// That of the message which a router passed on.
   Content forwarded_content() const { return static_cast<Content>(this->data_[0] & CONTENT_MASK); }

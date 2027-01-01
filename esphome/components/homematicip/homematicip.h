@@ -421,6 +421,20 @@ class Device final {
     this->next_level_ = 0;
 #endif
   }
+  bool is_unpairing_() const {
+#ifdef USE_HOMEMATICIP_UNPAIR
+    return this->unpairing_;
+#else
+    return false;
+#endif
+  }
+  bool is_unpaired_() const {
+#ifdef USE_HOMEMATICIP_UNPAIR
+    return this->unpaired_;
+#else
+    return false;
+#endif
+  }
   /// If a level waits, it becomes the next command.
   void take_level_();
   /// The device has the command, or refused it, so the next level can follow.
@@ -587,6 +601,10 @@ class Device final {
 #endif
   bool is_last_certain_{true};  // Whether the command before the next one was answered or given up
   bool is_limited_{false};      // The next command had to wait, as there were too many
+#ifdef USE_HOMEMATICIP_UNPAIR
+  bool unpairing_{false};  // Until it is paired again, as it may miss the end
+  bool unpaired_{false};   // It seems to have forgotten the key
+#endif
   bool is_interrupted_{false};  // The answer to the last message may still come
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
@@ -616,6 +634,10 @@ class HomematicIP final : public Component {
   void dump_config() override;
   /// Lets a device join in the next minutes, with its number in the configuration and the text of its QR code.
   void pair(uint32_t number, const std::string &code);
+#ifdef USE_HOMEMATICIP_UNPAIR
+  /// Makes a device forget the network key, so that it can be paired again without a reset by hand.
+  void unpair(uint32_t number);
+#endif
 
   SLOT_LIST(Device, devices_, register_device, HOMEMATICIP_DEVICE_COUNT)
 
@@ -663,6 +685,11 @@ class HomematicIP final : public Component {
   /// it back.
   void finish_late_command_(Device &device);
 
+  /// For a device that is unpaired, as the next one with its number must not get what was meant for it. Returns whether
+  /// there was a command.
+  bool drop_requests_(Device &device);
+  /// The confirmation was sent as the reply. If the device missed it, this starts again with its next message.
+  void finish_unpairing_(Device &device, uint32_t counter, uint32_t now);
   void accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now);
   Device *find_device_(uint32_t address) const;
   /// Asks for the states of those without contact, as a router may reach them now. Their next message could take hours.

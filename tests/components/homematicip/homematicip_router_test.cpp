@@ -44,8 +44,9 @@ struct FakePlug : public FakeSwitch {
   }
   // Also with a question for its counter, as recorded with the lamp
   bool is_acknowledged_by(RoutedFrame frame) const {
-    return frame.is_acknowledgement() || (!frame.is_to_router() && frame.decrypt(this->network_key) &&
-                                          frame.content() == Content::CONTENT_COUNTER && frame.payload()[1] == 3);
+    return frame.is_acknowledgement() || frame.acknowledges() ||
+           (!frame.is_to_router() && frame.decrypt(this->network_key) && frame.content() == Content::CONTENT_COUNTER &&
+            frame.payload()[1] == 3);
   }
   void act(uint32_t now) override {
     FakeSwitch::act(now);
@@ -290,6 +291,161 @@ TEST_F(RouterTest, IsNotUsedWithoutNeed) {
   this->lamp_.only_acknowledges = true;  // So the way is right
   this->control_(true, 20000);
   EXPECT_EQ(this->plug_.from_access_point, 0);
+}
+
+// It is out of reach of the hub at first, and the hub only unpairs a device that it reaches itself
+TEST_F(RouterTest, ADistantDeviceIsUnpairedWhenItIsBack) {
+  this->pair_both_();
+  for (int i = 0; i < 3; i++) {
+    this->go_away_and_report_();
+    this->hub_->unpair(1);
+    this->lamp_.answers.clear();
+    this->lamp_.switch_by_hand(i % 2 == 0);
+    this->run_(5000);
+    this->expect_state_(i % 2 == 0);
+    this->lamp_.report(this->lamp_.status(), 0x85);
+    this->run_(5000);
+    EXPECT_TRUE(this->lamp_.paired);
+    EXPECT_TRUE(is_connected);
+    EXPECT_EQ(this->lamp_.answers.size(), 1u);  // It still works
+    this->control_(i % 2 != 0, 5000);
+    this->expect_state_(i % 2 != 0);
+    this->set_reach_(true, true);
+    for (int j = 0; j < 2; j++) {  // After the first one, the hub may ask for the counter
+      if (this->lamp_.paired)
+        this->lamp_.report_status();
+      this->run_(3000);
+    }
+    EXPECT_FALSE(this->lamp_.paired);
+    EXPECT_FALSE(is_connected);
+    this->hub_->pair(1, QR_CODE);
+    this->run_(20000);
+    ASSERT_TRUE(this->lamp_.paired);
+    EXPECT_TRUE(is_connected);
+    this->go_away_and_report_();  // The plug can also be used again
+    this->control_(true, 5000);
+    this->expect_state_(true);
+    EXPECT_GT(this->plug_.from_access_point, 0);
+    this->control_(false, 5000);
+    this->wait_for_free_commands_();
+  }
+}
+
+// It cannot be asked, so it has to send something itself
+TEST_F(RouterTest, ADistantContactIsUnpairedWhenItIsBack) {
+  this->add_distant_contact_();
+  for (int i = 0; i < 3; i++) {
+    this->contact_.set_reach(false);
+    this->hub_->unpair(2);
+    for (const bool is_open : {true, false}) {
+      this->contact_.tell(is_open);
+      this->run_(5000);
+      EXPECT_TRUE(this->contact_.paired);
+      EXPECT_EQ(opening, is_open ? 200 : 0);
+    }
+    this->contact_.set_reach(true);
+    for (int j = 0; j < 2 && this->contact_.paired; j++) {
+      this->contact_.tell(true);
+      this->run_(3000);
+    }
+    EXPECT_FALSE(this->contact_.paired);
+    EXPECT_EQ(opening, -1);
+    this->hub_->pair(2, QR_CODE_3);
+    this->run_(20000);
+    ASSERT_TRUE(this->contact_.paired);
+    for (const bool is_near : {true, false}) {
+      this->contact_.set_reach(is_near);
+      this->contact_.tell(is_near);
+      this->run_(5000);
+      EXPECT_EQ(opening, is_near ? 200 : 0);
+    }
+  }
+}
+
+// The plug is not known yet, so the hub keeps the message. Meanwhile, the contact is reset.
+TEST_F(RouterTest, AMessageFromBeforeThePairingDoesNotCount) {
+  this->add_distant_contact_();
+  this->lose_plug_();
+  this->plug_.is_unplugged = this->plug_.hears_access_point = false;
+  this->contact_.tell(true);
+  this->run_(2000);
+  this->contact_.forget();
+  this->contact_.set_reach(true);
+  this->contact_.next_request = millis() + 1;
+  this->hub_->pair(2, QR_CODE_3);
+  this->run_(2000);
+  ASSERT_TRUE(this->contact_.paired);
+  this->plug_.hears_access_point = true;
+  this->plug_device_->request_status();
+  this->run_(3000);
+  EXPECT_EQ(opening, 0);
+}
+
+// The plug got it before, and had to try it again
+TEST_F(RouterTest, AMessageOverThePlugAfterTheEndDoesNotCount) {
+  this->pair_both_();
+  this->lamp_.next_request = 0;
+  this->hub_->unpair(1);
+  this->run_(3000);
+  ASSERT_FALSE(this->lamp_.paired);
+  ASSERT_FALSE(is_connected);
+  this->forward_(this->plug_, {0x05, 0x50, 0x02, 0x80, 8, 3, LEVEL_ON}, 1000);
+  EXPECT_FALSE(is_connected);
+  EXPECT_FALSE(this->relay_->state);
+}
+
+// The lamp is out of reach, then the plug is unpaired
+TEST_F(RouterTest, AnUnpairedPlugIsNotUsed) {
+  this->pair_both_();
+  FakePlug other{this->radio_};
+  this->add_third_(other, 2);
+  for (const bool has_other : {false, true}) {
+    SCOPED_TRACE(has_other);
+    this->go_away_and_report_();
+    EXPECT_TRUE(is_connected);
+    other.memory[{0, 10, 1}] = has_other;
+    this->third_device_->set_can_route(has_other);
+    this->hub_->unpair(255);
+    this->run_(3000);
+    EXPECT_FALSE(this->plug_.paired);
+    this->run_(40000);
+    EXPECT_EQ(is_connected, has_other);
+    this->plug_.from_access_point = 0;
+    this->control_(has_other, 20000);
+    EXPECT_EQ(this->lamp_.relay, has_other);
+    EXPECT_EQ(this->plug_.from_access_point, 0);
+    this->set_reach_(true, true);
+    this->pair_number_(this->plug_, 255, QR_CODE_2);
+    this->run_(20000);
+  }
+  this->radio_.devices.pop_back();
+  this->restart_();  // Before the other plug is gone
+}
+
+// The next device with its number must not get what the plug did not pass on yet
+TEST_F(RouterTest, ACommandOverThePlugIsLostWhenTheDeviceIsPairedAgain) {
+  this->pair_both_();
+  for (const uint32_t pause : {100, 300, 700, 1500, 3000}) {
+    SCOPED_TRACE(pause);
+    this->go_away_and_report_();
+    this->hub_->unpair(1);
+    this->plug_.reaches_no_device = true;
+    this->lost_ = 0;
+    this->relay_->control(true);
+    this->run_(pause);
+    this->lamp_.forget();
+    this->set_reach_(true, true);
+    this->lamp_.relay = false;
+    this->lamp_.commands = 0;
+    this->hub_->pair(1, QR_CODE);
+    this->lamp_.next_request = millis() + 1;
+    this->run_(20000);
+    ASSERT_TRUE(this->lamp_.paired);
+    EXPECT_EQ(this->lamp_.commands, 0);
+    EXPECT_EQ(this->lost_, 1);
+    this->plug_.reaches_no_device = false;
+    this->wait_for_free_commands_();
+  }
 }
 
 // The hub does not try the direct way again for each message

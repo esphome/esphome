@@ -94,6 +94,8 @@ struct FakeDevice {
   void set_reach(bool is_near) { this->hears_access_point = this->is_heard = is_near; }
   /// Changes its memory, or reads it. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
+  /// As recorded: it asks to be paired again a few seconds later.
+  void unpair(const Frame &frame, uint32_t now);
   /// Looks for routers, as some devices do every 10 minutes.
   void look_for_routers(const Key &key);
   /// A two-byte value in its memory, high byte first.
@@ -112,14 +114,14 @@ struct FakeDevice {
   void send(Content content, const Bytes &payload, uint32_t at);
   // As after a reset by hand
   void forget() {
-    this->paired = this->knows_counter = false;
+    this->paired = this->knows_counter = this->is_ready = false;
     this->unanswered.clear();
     this->held_back.clear();
     this->address = UNPAIRED_ADDRESS;
     this->send_again = 0;
   }
   /// Acknowledges a message and answers it in the same frame.
-  void answer(const Bytes &message, uint32_t now);
+  void answer(const Bytes &message, uint32_t now, Content content = Content::CONTENT_APPLICATION);
 
   Radio &radio;
   Key label_key{LABEL_KEY};
@@ -138,6 +140,7 @@ struct FakeDevice {
   uint8_t sequence{1};
   bool paired{false};
   bool knows_counter{false};
+  bool is_ready{false};  // To be unpaired
   bool refuses{false};
   /// Answers commands without its new state
   bool only_confirms{false};
@@ -298,12 +301,12 @@ inline void FakeDevice::look_for_routers(const Key &key) {
       0, to_packet(Frame::encrypted(this->address, 0xF00001, static_cast<Content>(2), payload, this->counter++, key)));
 }
 
-inline void FakeDevice::answer(const Bytes &message, uint32_t now) {
+inline void FakeDevice::answer(const Bytes &message, uint32_t now, Content content) {
   if (this->via != 0) {  // The router got an acknowledgement, and the answer is for the access point
-    this->send(Content::CONTENT_APPLICATION, message, now + 60);
+    this->send(content, message, now + 60);
     return;
   }
-  this->send(Content::CONTENT_APPLICATION, message, now + 10);
+  this->send(content, message, now + 10);
   this->last = AcknowledgingFrame(this->last);
   this->radio.waiting.back().second = to_packet(this->last);
 }
@@ -343,6 +346,20 @@ inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
       this->memory[address] = value;
   }
   this->send(Content::CONTENT_APPLICATION, {0x02, message[1], uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
+}
+
+inline void FakeDevice::unpair(const Frame &frame, uint32_t now) {
+  const uint8_t kind = frame.payload()[0];
+  if (kind == 0xF0) {
+    this->is_ready = true;
+    this->answer({0xF1}, now, Content::CONTENT_NETWORK_MANAGEMENT);
+    return;
+  }
+  ASSERT_EQ(kind, 0xF2);
+  ASSERT_TRUE(this->is_ready);
+  this->radio.waiting.emplace_back(now + 10, to_packet(Frame::acknowledgement(frame)));
+  this->forget();
+  this->next_request = now + 3500;
 }
 
 inline void FakeDevice::request_pairing() {
@@ -458,6 +475,13 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
   const bool is_repeated = frame.counter() == other_counter;
   this->repeated += is_repeated;
   other_counter = frame.counter();
+  if (frame.content() == Content::CONTENT_NETWORK_MANAGEMENT) {
+    // Else it would send its message again instead of listening
+    EXPECT_TRUE(frame.acknowledges());
+    this->send_again = 0;
+    this->unpair(frame, now);
+    return;
+  }
   const uint8_t number = this->last_number = payload[1];
   const bool is_command = payload[0] == 0x86, is_status_request = payload[0] == 0xA1;
   this->commands += is_command && !is_repeated;

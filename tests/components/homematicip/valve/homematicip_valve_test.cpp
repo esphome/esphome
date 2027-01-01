@@ -679,6 +679,56 @@ TEST_F(ValveTest, SendsTheFirstPositionAtOnce) {
   EXPECT_EQ(this->actuator_.levels, Levels{});
 }
 
+// Someone else may use it next
+TEST_F(ValveTest, AWaitingPositionIsNotSentAfterItWasUnpaired) {
+  for (uint32_t pause = 0; pause < 200; pause += 20) {
+    this->pair_();
+    this->hub_->unpair(1);
+    this->run_(pause);
+    this->move_(0, 1);
+    this->move_(1, 1);
+    this->run_until_([this] { return !this->actuator_.paired; });
+    this->run_(3000);
+    this->pair_();
+    this->actuator_.received.clear();
+    this->move_(2, 0.5f);
+    this->run_(3000);
+    EXPECT_EQ(this->actuator_.received, (std::vector<Bytes>{{2, 3, 100}})) << pause;
+    this->move_(2, 0);
+    this->run_(3000);
+  }
+}
+
+// The hub first asks for its counter then, and the position waits for the end of that
+TEST_F(ValveTest, AWaitingPositionForADeviceThatIsGoneIsReportedOnce) {
+  FakeValves next{this->radio_};
+  next.label_key = LABEL_KEY_2;
+  next.sgtin = SGTIN_2;
+  for (const uint32_t asks_after_ms : {150, 750, 1500, 6000}) {
+    SCOPED_TRACE(asks_after_ms);
+    this->actuator_.forget();
+    this->radio_.devices = {&this->actuator_};
+    this->pair_();
+    this->radio_.devices.clear();
+    this->device_->request_status();  // So that the hub knows that it is gone
+    this->run_(20000);
+    this->lost_ = 0;
+    this->hub_->unpair(1);
+    this->device_->set_level(1, 80, 0);  // The valve would skip the same position
+    this->hub_->pair(1, QR_CODE_2);
+    next.forget();
+    next.received.clear();
+    next.next_request = millis() + asks_after_ms;
+    this->radio_.devices = {&next};
+    this->run_(20000);
+    EXPECT_TRUE(next.paired);
+    EXPECT_TRUE(next.received.empty());
+    EXPECT_EQ(this->lost_, 1);
+    delay(5 * MINUTE);  // For the airtime
+  }
+  this->radio_.devices.clear();  // The next device is gone before the radio
+}
+
 /// With the shortest time that the configuration allows.
 class ClosingValveTest : public ValveTest {
  protected:
