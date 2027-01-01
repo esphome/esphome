@@ -67,6 +67,11 @@ from esphome.helpers import (
     write_file_if_changed,
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
+from esphome.signed_ota import (
+    CONF_SIGNED_OTA_VERIFICATION,
+    CONF_SIGNING_KEY,
+    CONF_VERIFICATION_KEYS,
+)
 from esphome.types import ConfigType
 from esphome.writer import clean_build, clean_cmake_cache
 
@@ -136,13 +141,10 @@ CONF_MIGRATE_PLAINTEXT = "migrate_plaintext"
 CONF_MINIMUM_CHIP_REVISION = "minimum_chip_revision"
 CONF_NVS_ENCRYPTION = "nvs_encryption"
 CONF_RELEASE = "release"
-CONF_SIGNED_OTA_VERIFICATION = "signed_ota_verification"
-CONF_SIGNING_KEY = "signing_key"
 CONF_SIGNING_SCHEME = "signing_scheme"
 CONF_SRAM1_AS_IRAM = "sram1_as_iram"
 CONF_SUBTYPE = "subtype"
 CONF_VERIFICATION_KEY = "verification_key"
-CONF_VERIFICATION_KEYS = "verification_keys"
 
 ARDUINO_FRAMEWORK_NAME = "framework-arduinoespressif32"
 ARDUINO_FRAMEWORK_PKG = f"pioarduino/{ARDUINO_FRAMEWORK_NAME}"
@@ -3070,6 +3072,11 @@ def uses_picolibc() -> bool:
         idf_version() >= cv.Version(6, 0, 0)
         and not CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]
     )
+
+
+def uses_riscv_picolibc() -> bool:
+    """Whether this is a RISC-V picolibc build, where tasks need less stack than on Xtensa."""
+    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
 
 
 def picolibc_task_stack_trim() -> int:

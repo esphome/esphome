@@ -17,6 +17,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/string_ref.h"
 
 namespace esphome::http_request {
 
@@ -343,16 +344,16 @@ inline HttpReadResult http_read_fully(HttpContainer *container, uint8_t *buffer,
   return {HttpReadStatus::OK, 0};
 }
 
-/// What HttpRequestComponent asks of the action that owns a request
+/// What HttpRequestComponent asks of the owner of a request, an action or another component
 enum class RequestEvent : uint8_t {
   REQUEST_EVENT_START,    ///< Build the request and call begin()
-  REQUEST_EVENT_FINISH,   ///< Fire the triggers and continue the action chain
+  REQUEST_EVENT_FINISH,   ///< The response is in, or failed is set; may come before submit() returns
   REQUEST_EVENT_DESTROY,  ///< Free the request
-  REQUEST_EVENT_ABANDON,  ///< Dropped at shutdown: stop the action, so that it can run again
+  REQUEST_EVENT_ABANDON,  ///< Dropped at shutdown, no FINISH follows
 };
 
-/// A request from an HttpRequestSendAction, run from HttpRequestComponent::loop().
-/// The action derives from it to add the trigger arguments.
+/// A request run from HttpRequestComponent::loop(). HttpRequestSendAction derives from it to add the trigger
+/// arguments.
 struct PendingRequest {
   using Handler = void (*)(PendingRequest *request, RequestEvent event);
   PendingRequest(Handler handler, void *owner) : handler(handler), owner(owner) {}
@@ -362,7 +363,7 @@ struct PendingRequest {
 
   PendingRequest *next{nullptr};
   Handler handler;
-  // The action, so that a stop of it can find its requests
+  // So that cancel() can find its requests
   void *owner;
   // nullptr until the request has started
   std::shared_ptr<HttpContainer> container;
@@ -388,10 +389,10 @@ class HttpRequestComponent : public Component {
   void on_safe_shutdown() override;
   void on_shutdown() override;
 
-  /// For HttpRequestSendAction: queue a request and take ownership of it. Requests start in order, up to
+  /// Queue a request and take ownership of it. Requests start in order, up to
   /// max_concurrent_requests at a time; one that can start at once is started here.
   void submit(PendingRequest *request);
-  /// For HttpRequestSendAction: drop the requests of a stopped action without firing their triggers.
+  /// Drop the requests of an owner; they get no event but DESTROY.
   void cancel(void *owner);
 
   void set_useragent(const char *useragent) { this->useragent_ = useragent; }
@@ -407,6 +408,10 @@ class HttpRequestComponent : public Component {
   void set_follow_redirects(bool follow_redirects) { this->follow_redirects_ = follow_redirects; }
   void set_redirect_limit(uint16_t limit) { this->redirect_limit_ = limit; }
   void set_max_concurrent_requests(uint8_t max_concurrent) { this->max_concurrent_ = max_concurrent; }
+
+  /// Show the error status for a second. Unlike status_momentary_error(), it can be called from any task: a request
+  /// may run on a worker task, while the status flags belong to the main loop. On the main loop it is set at once.
+  void signal_error();
 
   std::shared_ptr<HttpContainer> get(const char *url) { return this->start(url, "GET", "", std::vector<Header>{}); }
   std::shared_ptr<HttpContainer> get(const char *url, const std::vector<Header> &request_headers) {
@@ -624,9 +629,20 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void set_json(json_func_t json_func) { this->json_func_ = json_func; }
 
 #ifdef USE_HTTP_REQUEST_RESPONSE
-  void set_on_response_with_body(void (*callback)(const std::shared_ptr<HttpContainer> &, std::string &,
+  /// The body is a view into the receive buffer, which is freed when the callback returns: copy it
+  /// into a std::string to keep it for later.
+  void set_on_response_with_body(void (*callback)(const std::shared_ptr<HttpContainer> &, const StringRef &,
                                                   const Ts &...)) {
     this->on_response_with_body_ = callback;
+  }
+#endif
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+  /// For an automation that keeps the body past the callback: the receive buffer is freed before the callback
+  /// runs, so the copy the automation keeps is the only one alive besides this std::string.
+  void set_on_response_with_body_copy(void (*callback)(const std::shared_ptr<HttpContainer> &, std::string &,
+                                                       const Ts &...)) {
+    this->on_response_with_body_copy_ = callback;
+    this->copy_body_ = true;
   }
 #endif
 #ifdef USE_HTTP_REQUEST_ON_RESPONSE
@@ -638,6 +654,7 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void set_on_error(void (*callback)(const Ts &...)) { this->on_error_ = callback; }
 #endif
 
+  // The schema caps the size so it fits the 31-bit field and the terminator byte does not wrap
   void set_max_response_buffer_size(size_t max_response_buffer_size) {
     this->max_response_buffer_size_ = max_response_buffer_size;
   }
@@ -724,15 +741,24 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
     }
 #ifdef USE_HTTP_REQUEST_RESPONSE
     else if (request.capture) {
-      std::string response_body;
-      if (request.buf != nullptr)
-        response_body.assign(reinterpret_cast<char *>(request.buf), request.read_index);
-      request.free_buffer();
-      if (this->on_response_with_body_ != nullptr) {
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+      if (this->copy_body_) {
+        std::string response_body(reinterpret_cast<const char *>(request.buf), request.read_index);
+        request.free_buffer();
+        std::apply([this, &container, &response_body](
+                       auto &...args) { this->on_response_with_body_copy_(container, response_body, args...); },
+                   request.args);
+      }
+#endif
+      // The copy above freed the buffer; on_response_with_body_ then shares its storage with the copy callback
+      if (request.buf != nullptr && this->on_response_with_body_ != nullptr) {
+        request.buf[request.read_index] = '\0';
+        StringRef response_body(reinterpret_cast<const char *>(request.buf), request.read_index);
         std::apply([this, &container,
                     &response_body](auto &...args) { this->on_response_with_body_(container, response_body, args...); },
                    request.args);
       }
+      request.free_buffer();
     }
 #endif
 #ifdef USE_HTTP_REQUEST_ON_RESPONSE
@@ -756,7 +782,13 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   StaticFixedVector<JsonEntry> json_;
   json_func_t json_func_{nullptr};
 #ifdef USE_HTTP_REQUEST_RESPONSE
-  void (*on_response_with_body_)(const std::shared_ptr<HttpContainer> &, std::string &, const Ts &...){nullptr};
+  // An action has one of the two; copy_body_ says which
+  union {
+    void (*on_response_with_body_)(const std::shared_ptr<HttpContainer> &, const StringRef &, const Ts &...){nullptr};
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+    void (*on_response_with_body_copy_)(const std::shared_ptr<HttpContainer> &, std::string &, const Ts &...);
+#endif
+  };
 #endif
 #ifdef USE_HTTP_REQUEST_ON_RESPONSE
   void (*on_response_)(const std::shared_ptr<HttpContainer> &, const Ts &...){nullptr};
@@ -765,7 +797,13 @@ template<typename... Ts> class HttpRequestSendAction final : public Action<Ts...
   void (*on_error_)(const Ts &...){nullptr};
 #endif
 
-  size_t max_response_buffer_size_{SIZE_MAX};
+#ifdef USE_HTTP_REQUEST_RESPONSE_COPY
+  // The flag takes the top bit, so the action stays the same size
+  size_t max_response_buffer_size_ : sizeof(size_t) * 8 - 1 {1000};  // matches the "1kB" schema default
+  size_t copy_body_ : 1 {false};
+#else
+  size_t max_response_buffer_size_{1000};  // matches the "1kB" schema default
+#endif
 };
 
 }  // namespace esphome::http_request

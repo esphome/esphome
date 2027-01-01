@@ -32,3 +32,6 @@ esphome:
           ESP_LOGD("test", "%s", payload.c_str());
         };
         id(mqtt_client).subscribe("some/topic/function", fn);
+        id(mqtt_client).subscribe("some/topic/none", nullptr);
+        std::function<void(const std::string &, JsonObject)> empty_json;
+        id(mqtt_client).subscribe_json("some/topic/empty_json", empty_json);

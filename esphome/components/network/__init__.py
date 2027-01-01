@@ -5,7 +5,13 @@ import logging
 from typing import Any
 
 import esphome.codegen as cg
-from esphome.components.esp32 import add_idf_sdkconfig_option
+from esphome.components.esp32 import (
+    VARIANT_ESP32S3,
+    add_idf_sdkconfig_option,
+    get_esp32_variant,
+    is_idf_sdkconfig_option_enabled,
+    set_idf_sdkconfig_default,
+)
 from esphome.components.psram import is_guaranteed as psram_is_guaranteed
 from esphome.components.socket import needs_tcp
 from esphome.components.zephyr import zephyr_add_prj_conf
@@ -161,6 +167,13 @@ async def register_active_interface_listener(listener: cg.MockObj) -> bool:
 IPAddress = network_ns.class_("IPAddress")
 
 
+def _request_high_performance(config: ConfigType) -> ConfigType:
+    """``enable_high_performance: true`` makes the same request a component makes."""
+    if config.get(CONF_ENABLE_HIGH_PERFORMANCE):
+        require_high_performance_networking()
+    return config
+
+
 def _register_provisioning_source(config: ConfigType) -> ConfigType:
     """Register network connectivity as a provisioning source.
 
@@ -264,13 +277,13 @@ def require_high_performance_wifi() -> None:
     lwip input mailbox help every forwarded packet, while the larger TCP windows
     would only serve the device's own connections and cost internal RAM for nothing.
     ``network: enable_high_performance: false`` turns the mailbox part off like the
-    lwip tier; the WiFi driver settings follow the component request alone.
+    lwip tier, but does not undo a component's request for the WiFi driver settings.
     """
     CORE.data[KEY_HIGH_PERFORMANCE_WIFI] = True
 
 
 def has_high_performance_wifi() -> bool:
-    """True when a component asked for the high performance WiFi driver settings."""
+    """True when a component or the config key asked for the WiFi driver settings."""
     return CORE.data.get(KEY_HIGH_PERFORMANCE_WIFI, False)
 
 
@@ -459,6 +472,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ),
     _register_provisioning_source,
+    _request_high_performance,
 )
 
 
@@ -537,6 +551,21 @@ def _final_validate(config: ConfigType) -> None:
 FINAL_VALIDATE_SCHEMA = _final_validate
 
 
+@coroutine_with_priority(CoroPriority.FINAL)
+async def _enlarge_s3_instruction_cache() -> None:
+    """Use the 32 KB instruction cache: faster streaming for 16 KB more internal RAM.
+
+    Runs at FINAL, after the user's sdkconfig_options, so a size chosen there wins.
+    """
+    if is_idf_sdkconfig_option_enabled("CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB"):
+        return
+    set_idf_sdkconfig_default("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB", True)
+    if is_idf_sdkconfig_option_enabled("CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB"):
+        _LOGGER.info(
+            "Using the 32KB instruction cache for high performance networking (16KB more internal RAM)"
+        )
+
+
 @coroutine_with_priority(CoroPriority.NETWORK)
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_NETWORK")
@@ -573,18 +602,14 @@ async def to_code(config: ConfigType) -> None:
             " > ".join(entry["interface"] for entry in priority_list),
         )
 
-    # Apply high performance networking settings
-    # Config can explicitly enable/disable, or default to component-driven behavior
+    # `true` is a request like a component's (see _request_high_performance);
+    # `false` overrides every lwip request; WiFi driver requests stay
     enable_high_perf = config.get(CONF_ENABLE_HIGH_PERFORMANCE)
-    component_requested = CORE.data.get(KEY_HIGH_PERFORMANCE_NETWORKING, False)
-
-    # Explicit config overrides component request
-    should_enable = (
-        enable_high_perf if enable_high_perf is not None else component_requested
-    )
+    requested = has_high_performance_networking()
+    should_enable = enable_high_perf is not False and requested
 
     # Log when user explicitly disables but a component requested it
-    if enable_high_perf is False and component_requested:
+    if enable_high_perf is False and requested:
         _LOGGER.info(
             "High performance networking disabled by user configuration (overriding component request)"
         )
@@ -595,6 +620,9 @@ async def to_code(config: ConfigType) -> None:
         # ESP-IDF ethernet drivers malloc() received frames into internal RAM, so
         # lwip is never sized for PSRAM on an ethernet-only build.
         ethernet_only = configured_interfaces() == {INTERFACE_ETHERNET}
+
+        if psram_guaranteed and get_esp32_variant() == VARIANT_ESP32S3:
+            CORE.add_job(_enlarge_s3_instruction_cache)
 
         if psram_guaranteed and not ethernet_only:
             _LOGGER.info(

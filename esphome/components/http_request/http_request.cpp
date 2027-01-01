@@ -10,6 +10,8 @@ namespace esphome::http_request {
 
 ESPHOME_LOG_TAG(TAG, "http_request");
 
+static constexpr uint32_t ERROR_DURATION_MS = 1000;
+
 void HttpRequestComponent::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "HTTP Request:\n"
@@ -25,6 +27,14 @@ void HttpRequestComponent::dump_config() {
   }
 }
 
+void HttpRequestComponent::signal_error() {
+  if (is_main_loop_thread()) {
+    this->status_momentary_error(ERROR_DURATION_MS);
+    return;
+  }
+  this->defer([this]() { this->status_momentary_error(ERROR_DURATION_MS); });
+}
+
 std::string HttpContainer::get_response_header(const std::string &header_name) {
   auto lower = str_lower_case(header_name);  // NOLINT
   for (const auto &entry : this->response_headers_) {
@@ -38,7 +48,7 @@ std::string HttpContainer::get_response_header(const std::string &header_name) {
 
 void PendingRequest::free_buffer() {
   if (this->buf != nullptr)
-    RAMAllocator<uint8_t>().deallocate(this->buf, this->buf_size);
+    RAMAllocator<uint8_t>().deallocate(this->buf, this->buf_size + 1);
   this->buf = nullptr;
 }
 
@@ -176,10 +186,17 @@ bool HttpRequestComponent::advance_(PendingRequest *request) {
     }
     if (!request->capture)
       return true;
-    request->buf = RAMAllocator<uint8_t>().allocate(request->buf_size);
+    // The base class check, as the ESP-IDF one is also true for a chunked body that waits in the client's buffer
+    if (request->container->HttpContainer::is_read_complete()) {
+      request->buf_size = 0;
+    } else if (const size_t length = request->container->content_length; length != 0 && length < request->buf_size) {
+      // A chunked response has no known length: 0 on ESP-IDF, SIZE_MAX on Arduino
+      request->buf_size = length;
+    }
+    request->buf = RAMAllocator<uint8_t>().allocate(request->buf_size + 1);
     if (request->buf == nullptr) {
-      // As before, on_response still fires, with an empty body
-      ESP_LOGW(TAG, "Could not allocate %zu bytes for the response body", request->buf_size);
+      ESP_LOGW(TAG, "Could not allocate %zu bytes for the response body", request->buf_size + 1);
+      request->failed = true;
       return true;
     }
     request->reading = true;
