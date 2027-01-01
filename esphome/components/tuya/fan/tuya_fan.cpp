@@ -159,12 +159,18 @@ void TuyaFan::control(const fan::FanCall &call) {
     send_speed.reset();
   } else {
     if (turning_on) {
-      if (!send_oscillating.has_value())
+      if (!send_oscillating.has_value() && this->held_oscillating_.has_value()) {
         send_oscillating = this->held_oscillating_;
-      if (!send_direction.has_value())
+        this->oscillating = *send_oscillating;
+      }
+      if (!send_direction.has_value() && this->held_direction_.has_value()) {
         send_direction = this->held_direction_;
-      if (!send_speed.has_value())
+        this->direction = *send_direction;
+      }
+      if (!send_speed.has_value() && this->held_speed_.has_value()) {
         send_speed = this->held_speed_;
+        this->speed = *send_speed;
+      }
     }
     // a value that is sent now replaces the held one
     if (send_oscillating.has_value())
