@@ -318,6 +318,11 @@ class WebServer final : public Component, public AsyncWebHandler {
   void handle_radio_frequency_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
+#ifdef USE_HUMIDIFIER
+  // Not exposed over HTTP; the stub only satisfies ControllerContract
+  void on_humidifier_update(humidifier::Humidifier *) {}
+#endif
+
 #ifdef USE_MEDIA_PLAYER
   // Not exposed over HTTP; the stub only satisfies ControllerContract
   void on_media_player_update(media_player::MediaPlayer *) {}
