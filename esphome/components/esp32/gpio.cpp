@@ -26,9 +26,10 @@
 #define RTCIO_NEED_MAPPING 1  // NOLINT
 #endif
 
-// Need use_rtc variable for: esp32, rtc capable + hold enabled, or rtc wake capable + peripheral powerdown
+// Need use_rtc variable for: esp32, rtc capable + hold enabled, or gpio wakeup + peripheral powerdown
 #if defined(USE_ESP32_VARIANT_ESP32) || \
-    (SOC_RTCIO_PIN_COUNT > 0 && (defined(USE_GPIO_HOLD) || defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP)))
+    (SOC_RTCIO_PIN_COUNT > 0 && (defined(USE_GPIO_HOLD) || (defined(USE_GPIO_LIGHTSLEEP_WAKEUP) && \
+                                                            defined(CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP))))
 #define ISR_PIN_USE_RTC 1  // NOLINT
 static_assert(SOC_RTCIO_PIN_COUNT < 31, "RTC IO number + 1 must fit in PinFlags::rtc_io");
 #endif
