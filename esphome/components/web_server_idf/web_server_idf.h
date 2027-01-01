@@ -221,19 +221,41 @@ class AsyncWebServerRequest {
   void init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type);
 };
 
-class AsyncWebHandler;
+class AsyncWebServer;
+
+class AsyncWebHandler {
+ public:
+  virtual ~AsyncWebHandler() {}
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual bool canHandle(AsyncWebServerRequest *request) const { return false; }
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual void handleRequest(AsyncWebServerRequest *request) {}
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual void handleUpload(AsyncWebServerRequest *request, const std::string &filename, size_t index, uint8_t *data,
+                            size_t len, bool final) {}
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {}
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  virtual bool isRequestHandlerTrivial() const { return true; }
+
+ private:
+  friend class AsyncWebServer;
+  std::atomic<AsyncWebHandler *> next_handler_{nullptr};
+};
 
 class AsyncWebServer {
  public:
   AsyncWebServer(uint16_t port) : port_(port) {};
   ~AsyncWebServer() { this->end(); }
 
+  /// Main loop only, at most once; the server may already be running.
   // NOLINTNEXTLINE(readability-identifier-naming)
   template<typename F> void onNotFound(F &&fn) {
     static_assert(
         Callback<void(AsyncWebServerRequest *)>::fits_inline<F>(),
         "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
     this->on_not_found_ = Callback<void(AsyncWebServerRequest *)>::create(std::forward<F>(fn));
+    this->has_not_found_.store(true, std::memory_order_release);
   }
 
   void begin();
@@ -246,11 +268,9 @@ class AsyncWebServer {
   }
 #endif
 
+  /// Main loop only; the server may already be running. A handler is never removed, so it must not be deleted.
   // NOLINTNEXTLINE(readability-identifier-naming)
-  AsyncWebHandler &addHandler(AsyncWebHandler *handler) {
-    this->handlers_.push_back(handler);
-    return *handler;
-  }
+  AsyncWebHandler &addHandler(AsyncWebHandler *handler);
 
   httpd_handle_t get_server() { return this->server_; }
 
@@ -275,24 +295,13 @@ class AsyncWebServer {
 #ifdef USE_WEBSERVER_OTA
   esp_err_t handle_multipart_upload_(httpd_req_t *r, const char *content_type);
 #endif
-  std::vector<AsyncWebHandler *> handlers_;
-  Callback<void(AsyncWebServerRequest *)> on_not_found_{};
-};
+  /// The first handler that accepts the request, or nullptr.
+  AsyncWebHandler *find_handler_(AsyncWebServerRequest *request) const;
 
-class AsyncWebHandler {
- public:
-  virtual ~AsyncWebHandler() {}
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual bool canHandle(AsyncWebServerRequest *request) const { return false; }
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual void handleRequest(AsyncWebServerRequest *request) {}
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual void handleUpload(AsyncWebServerRequest *request, const std::string &filename, size_t index, uint8_t *data,
-                            size_t len, bool final) {}
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {}
-  // NOLINTNEXTLINE(readability-identifier-naming)
-  virtual bool isRequestHandlerTrivial() const { return true; }
+  // The HTTP task reads both of these while the main loop may still add to them. The list only grows at its end.
+  std::atomic<AsyncWebHandler *> handlers_{nullptr};
+  Callback<void(AsyncWebServerRequest *)> on_not_found_{};
+  std::atomic<bool> has_not_found_{false};  // set once on_not_found_ is complete
 };
 
 /// A response that keeps its connection open and is written from the main loop, such as an event stream or
