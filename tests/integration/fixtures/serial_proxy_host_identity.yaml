@@ -1,0 +1,25 @@
+esphome:
+  name: serial-proxy-host-identity
+
+host:
+
+api:
+
+logger:
+  level: DEBUG
+
+uart:
+  - id: open_bus
+    port: PTY_PATH
+    baud_rate: 9600
+  - id: missing_bus
+    port: /dev/esphome-no-such-port
+    baud_rate: 9600
+
+serial_proxy:
+  - uart_id: open_bus
+    name: Open Port
+    port_type: TTL
+  - uart_id: missing_bus
+    name: Missing Port
+    port_type: TTL
