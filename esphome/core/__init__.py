@@ -619,6 +619,17 @@ class Library:
         return self
 
 
+# String and character literals and comments, whose braces do not open or close a block
+_NOT_CODE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*.*?\*/', re.DOTALL
+)
+
+
+# Statements per setup() lambda: small enough that a huge setup() still links on Xtensa (l32r literal range),
+# large enough that the few lambdas GCC keeps out of line cost less flash than the one big function saves
+SETUP_CHUNK_STATEMENTS = 3000
+
+
 # pylint: disable=too-many-public-methods
 class EsphomeCore:
     # Set by _reset_build_state(); declared here because other methods assign them too
@@ -1260,15 +1271,71 @@ class EsphomeCore:
         self.data.setdefault(KEY_CONTROLLER_REGISTRY_CONTROLLERS, []).append(controller)
 
     @property
-    def cpp_main_section(self):
-        from esphome.cpp_generator import statement
+    def cpp_main_section(self) -> str:
+        from esphome.cpp_generator import (
+            ComponentMarker,
+            LineComment,
+            RawStatement,
+            SetupScopeStatement,
+            statement,
+        )
 
-        main_code = []
+        if len(self.main_statements) <= SETUP_CHUNK_STATEMENTS:
+            # Fits in one lambda, which would only cost its wrapper
+            return (
+                "\n".join(str(statement(exp)).rstrip() for exp in self.main_statements)
+                + "\n\n"
+            )
+
+        # setup() is cut into [&]() {...}(); lambdas of whole config entries. An entry with a
+        # SetupScopeStatement stays at setup() scope, as does the code before the first entry.
+        # An entry can await while a raw { block is open and others' code lands inside it, so
+        # nothing is cut while one is open, and a lambda holding a setup() scope entry is not made.
+        out: list[str] = []
+        chunk: list[str] = []
+        group: list[str] = []
+        chunk_has_code = group_has_code = chunk_flat = False
+        flat = True
+        depth = start_depth = 0
+
+        def flush_chunk() -> None:
+            nonlocal chunk_has_code, chunk_flat
+            wrap = chunk_has_code and not chunk_flat
+            out.extend(("[&]() {", *chunk, "}();") if wrap else chunk)
+            chunk.clear()
+            chunk_has_code = chunk_flat = False
+
+        def end_group() -> None:
+            nonlocal chunk_has_code, chunk_flat, group_has_code, start_depth
+            if flat and not depth and not start_depth:
+                flush_chunk()
+                out.extend(group)
+            else:
+                chunk.extend(group)
+                chunk_has_code |= group_has_code
+                chunk_flat |= flat
+                if not depth and (chunk_flat or len(chunk) >= SETUP_CHUNK_STATEMENTS):
+                    flush_chunk()
+            group.clear()
+            group_has_code = False
+            start_depth = depth
+
         for exp in self.main_statements:
-            text = str(statement(exp))
-            text = text.rstrip()
-            main_code.append(text)
-        return "\n".join(main_code) + "\n\n"
+            if isinstance(exp, ComponentMarker):
+                end_group()
+                flat = False
+            elif isinstance(exp, SetupScopeStatement):
+                flat = True
+            if not isinstance(exp, LineComment):
+                group_has_code = True
+            text = str(statement(exp)).rstrip()
+            if isinstance(exp, RawStatement):
+                code = _NOT_CODE.sub("", text)
+                depth += code.count("{") - code.count("}")
+            group.append(text)
+        end_group()
+        flush_chunk()
+        return "\n".join(out) + "\n\n"
 
     @property
     def cpp_global_section(self):

@@ -10,6 +10,7 @@
 # pylint: disable=unused-import
 from esphome.cpp_generator import (  # noqa: F401
     ArrayInitializer,
+    ComponentMarker,
     Expression,
     FlashStringLiteral,
     LatePvariable,
@@ -20,6 +21,7 @@ from esphome.cpp_generator import (  # noqa: F401
     Pvariable,
     RawExpression,
     RawStatement,
+    SetupScopeStatement,
     Statement,
     StructInitializer,
     TemplateArguments,

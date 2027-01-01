@@ -516,25 +516,45 @@ class TestStatements:
         assert actual == expected
 
 
+def test_variable_stays_at_setup_scope() -> None:
+    """Other components can use a cg.variable local, so it is never put in a setup() lambda."""
+    CORE.main_statements = []
+    cg.variable(
+        ID("chains_ptr", is_declaration=True, type=ct.uint16.operator("ptr")), 0
+    )
+
+    assert isinstance(CORE.main_statements[-1], cg.SetupScopeStatement)
+    assert str(CORE.main_statements[-1]) == "uint16_t * chains_ptr = 0;"
+
+
+def test_static_const_array_is_set_in_setup() -> None:
+    """Its values can be lambdas, which must not run before setup()."""
+    CORE.main_statements = []
+    cg.static_const_array(ID("stops", is_declaration=True, type=ct.uint8), [1, 2])
+
+    assert isinstance(CORE.main_statements[-1], cg.SetupScopeStatement)
+    assert str(CORE.main_statements[-1]) == "static const uint8_t stops[] = {1, 2};"
+
+
 class TestProgmemArray:
     def test_align_is_emitted(self) -> None:
         """``align`` prefixes the declaration with ``alignas``."""
-        CORE.main_statements = []
+        CORE.global_statements_after_includes = []
         cg.progmem_array(
             ID("model_data", is_declaration=True, type=ct.uint8), [1, 2], align=16
         )
 
         assert (
-            str(CORE.main_statements[-1])
+            str(CORE.global_statements_after_includes[-1])
             == "alignas(16) static constexpr uint8_t model_data[] PROGMEM = {1, 2};"
         )
 
     def test_no_align_by_default(self) -> None:
-        CORE.main_statements = []
+        CORE.global_statements_after_includes = []
         cg.progmem_array(ID("table", is_declaration=True, type=ct.uint8), [1, 2])
 
         assert (
-            str(CORE.main_statements[-1])
+            str(CORE.global_statements_after_includes[-1])
             == "static constexpr uint8_t table[] PROGMEM = {1, 2};"
         )
 

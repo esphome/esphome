@@ -89,7 +89,7 @@ async def to_code(config: ConfigType) -> None:
             config[CONF_BOOT_IS_GOOD_AFTER],
             preferences.is_in_flash(config[CONF_STORAGE]),
         )
-        cg.add(RawExpression(f"if ({condition}) return"))
+        cg.add(cg.SetupScopeStatement(RawExpression(f"if ({condition}) return")))
 
     CORE.data[DOMAIN] = {}
     CORE.data[DOMAIN][KEY_PAST_SAFE_MODE] = True

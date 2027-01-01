@@ -347,7 +347,10 @@ async def test_codegen_embeds_verified_bytes_without_runtime_http(
     await hosted_update.to_code(config)
 
     emitted_bytes = bytes(
-        int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]+", CORE.cpp_main_section)
+        int(value, 16)
+        for value in re.findall(
+            r"0x[0-9a-fA-F]+", CORE.cpp_global_section + CORE.cpp_main_section
+        )
     )
     assert emitted_bytes == FIRMWARE + bytes.fromhex(DIGEST)
     assert f"set_firmware_size({len(FIRMWARE)})" in CORE.cpp_main_section
