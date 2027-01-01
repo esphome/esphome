@@ -1,8 +1,9 @@
 import esphome.codegen as cg
 from esphome.components import select
 import esphome.config_validation as cv
+import esphome.final_validate as fv
 
-from .climate import DaikinMadoka, daikin_madoka_ns
+from .climate import CONF_VMC_MODE, DaikinMadoka, daikin_madoka_ns
 
 CODEOWNERS = ["@itestoni"]
 
@@ -12,7 +13,6 @@ VentilationModeSelect = daikin_madoka_ns.class_(
 
 CONF_DAIKIN_MADOKA_ID = "daikin_madoka_id"
 
-# Must match the strings in ventilation_mode_select.cpp
 VENTILATION_MODES = ["Auto", "Heat recovery", "Bypass"]
 
 CONFIG_SCHEMA = (
@@ -24,6 +24,18 @@ CONFIG_SCHEMA = (
         }
     )
 )
+
+
+def _final_validate(config):
+    climate_config = fv.get_declaring_config(config[CONF_DAIKIN_MADOKA_ID])
+    if not climate_config.get(CONF_VMC_MODE, False):
+        raise cv.Invalid(
+            "daikin_madoka select requires the referenced climate to have 'vmc_mode: true'",
+            path=[CONF_DAIKIN_MADOKA_ID],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config):
