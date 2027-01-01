@@ -14,10 +14,16 @@ display:
     lambda: |-
       it.print("12:34");
       it.printf(5, "%d°", 21);
-  # No add_characters, beside one that has them
+
   - platform: ht16k33_char
     i2c_id: i2c_bus
-    device: ADAFRUIT_7_SEG_.56IN
+    device: SPARKFUN_14_SEG_FLIPPED
     address: 0x72
+    add_characters:
+      "°": 0x00E3
+      "0": 0x003F
+      "/": 0x0C00
     lambda: |-
-      it.print("1234");
+      it.print("|°:°|");
+      it.print("/°:°\\");
+      it.print(".0123");
