@@ -7,6 +7,8 @@ namespace esphome::max31888 {
 ESPHOME_LOG_TAG(TAG, "max31888");
 
 static constexpr uint32_t CONVERSION_TIMEOUT_ID = 0;
+static constexpr uint32_t CONVERSION_RETRY_ID = 1;
+static constexpr uint32_t CONVERSION_RETRY_MS = 50;
 
 static constexpr uint8_t MAX31888_COMMAND_START_CONVERSION = 0x44;
 static constexpr uint8_t MAX31888_COMMAND_READ = 0x33;
@@ -50,26 +52,49 @@ void MAX31888Sensor::dump_config() {
   LOG_UPDATE_INTERVAL(this);
 }
 
-void MAX31888Sensor::update() {
-  if (this->address_ == 0)
+void MAX31888Sensor::schedule_retry_() {
+  this->retry_scheduled_ = true;
+  this->set_timeout(CONVERSION_RETRY_ID, CONVERSION_RETRY_MS, [this]() {
+    this->retry_scheduled_ = false;
+    this->update();
+  });
+}
+
+void MAX31888Sensor::complete_readout_() {
+  // A conversion that needs the strong pull-up holds the bus; any 1-Wire command would cancel it.
+  if (this->bus_->is_reserved()) {
+    this->set_timeout(CONVERSION_TIMEOUT_ID, CONVERSION_RETRY_MS, [this]() { this->complete_readout_(); });
     return;
+  }
+  this->readout_pending_ = false;
+
+  int16_t raw;
+  if (!this->read_temperature_(raw)) {
+    this->publish_state(NAN);
+    return;
+  }
+  const float temperature = raw * MAX31888_DEGREES_PER_LSB;
+  ESP_LOGD(TAG, "'%s': Got Temperature=%.3f°C", LOG_STR_ARG(this->get_log_name()), temperature);
+  this->status_clear_warning();
+  this->publish_state(temperature);
+}
+
+void MAX31888Sensor::update() {
+  if (this->address_ == 0 || this->bus_ == nullptr || this->retry_scheduled_ || this->readout_pending_)
+    return;
+
+  if (this->bus_->is_reserved()) {
+    this->schedule_retry_();
+    return;
+  }
 
   if (!this->send_checked_command_(MAX31888_COMMAND_START_CONVERSION)) {
     this->publish_state(NAN);
     return;
   }
 
-  this->set_timeout(CONVERSION_TIMEOUT_ID, MAX31888_CONVERSION_TIME_MS, [this] {
-    int16_t raw;
-    if (!this->read_temperature_(raw)) {
-      this->publish_state(NAN);
-      return;
-    }
-    const float temperature = raw * MAX31888_DEGREES_PER_LSB;
-    ESP_LOGD(TAG, "'%s': Got Temperature=%.3f°C", LOG_STR_ARG(this->get_log_name()), temperature);
-    this->status_clear_warning();
-    this->publish_state(temperature);
-  });
+  this->readout_pending_ = true;
+  this->set_timeout(CONVERSION_TIMEOUT_ID, MAX31888_CONVERSION_TIME_MS, [this]() { this->complete_readout_(); });
 }
 
 bool MAX31888Sensor::read_temperature_(int16_t &raw) {

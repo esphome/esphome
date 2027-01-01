@@ -169,8 +169,8 @@ bool DS248xComponent::configure_ds2484_port_(uint8_t param, uint8_t val) {
   return this->set_read_pointer_(DS248X_POINTER_STATUS);
 }
 
-bool DS248xComponent::write_config_() {
-  uint8_t config = 0;
+bool DS248xComponent::write_config_(uint8_t extra_bits) {
+  uint8_t config = extra_bits & 0x0F;
   if (this->active_pullup_)
     config |= DS248X_CONFIG_ACTIVE_PULLUP;
 
@@ -326,6 +326,28 @@ bool DS248xComponent::ow_read_byte(uint8_t &byte) {
     return false;
 
   return true;
+}
+
+bool DS248xComponent::ow_set_strong_pullup(bool enabled) {
+  // Write Configuration clears RST, so check it first. A reset during the conversion also lost the
+  // channel (and on DS2484 the port timing); recover instead of hiding it in the configuration write.
+  uint8_t status;
+  if (this->set_read_pointer_(DS248X_POINTER_STATUS) && this->read(&status, 1) == i2c::ERROR_OK &&
+      (status & DS248X_STATUS_RST)) {
+    ESP_LOGW(TAG, "Chip was reset unexpectedly, recovering before changing the strong pull-up");
+    this->recover_();
+    return false;
+  }
+  if (this->write_config_(enabled ? DS248X_CONFIG_STRONG_PULLUP : 0))
+    return true;
+  if (enabled) {
+    ESP_LOGW(TAG, "Failed to enable the strong pull-up");
+    return false;
+  }
+  // SPU may still be set. A chip reset clears it and restores the normal configuration; on failure
+  // needs_recovery_ blocks further commands until it succeeds.
+  ESP_LOGW(TAG, "Failed to switch off the strong pull-up, recovering the chip");
+  return this->recover_();
 }
 
 bool DS248xComponent::search_triplet(bool search_direction, uint8_t &status) {

@@ -97,6 +97,8 @@ TEST_F(DS248xOneWireBusTest, ReadsReturnAllOnesWithoutTrafficDuringBackoff) {
 TEST_F(DS248xOneWireBusTest, Read8ReturnsIdleByteOnI2CFailure) {
   this->setup_hub();
   this->bus_.nack_byte_read = 0;
+  uint8_t value = 0;
+  EXPECT_FALSE(this->wire_.read8_checked(value));
   EXPECT_EQ(this->wire_.read8(), 0xFF);
 }
 
@@ -145,6 +147,80 @@ TEST_F(DS248xOneWireBusTest, SearchFindsAllDevicesWhileTheChipIsBusy) {
   std::sort(found.begin(), found.end());
   std::sort(expected.begin(), expected.end());
   EXPECT_EQ(found, expected);
+}
+
+TEST_F(DS248xOneWireBusTest, StrongPullupSetsAndClearsSpuBit) {
+  this->setup_hub();
+  EXPECT_TRUE(this->wire_.supports_strong_pullup());
+  EXPECT_TRUE(this->wire_.enable_strong_pullup(true));
+  EXPECT_EQ(this->bus_.config() & DS248X_CONFIG_STRONG_PULLUP, DS248X_CONFIG_STRONG_PULLUP);
+  EXPECT_TRUE(this->wire_.enable_strong_pullup(false));
+  EXPECT_EQ(this->bus_.config() & DS248X_CONFIG_STRONG_PULLUP, 0);
+}
+
+TEST_F(DS248xOneWireBusTest, StrongPullupKeepsActivePullupSetting) {
+  this->hub_.set_active_pullup(true);
+  this->setup_hub();
+  ASSERT_TRUE(this->wire_.enable_strong_pullup(true));
+  EXPECT_EQ(this->bus_.config(), DS248X_CONFIG_ACTIVE_PULLUP | DS248X_CONFIG_STRONG_PULLUP);
+  ASSERT_TRUE(this->wire_.enable_strong_pullup(false));
+  EXPECT_EQ(this->bus_.config(), DS248X_CONFIG_ACTIVE_PULLUP);
+}
+
+TEST_F(DS248xOneWireBusTest, StrongPullupOffDetectsResetAndRecoversChannel) {
+  this->hub_.set_active_pullup(true);
+  this->setup_hub();
+  ASSERT_EQ(this->wire_.reset_int(), 0);
+  ASSERT_EQ(this->bus_.channel, 4);
+  ASSERT_TRUE(this->wire_.enable_strong_pullup(true));
+
+  // The chip resets during the conversion: RST is set and the channel is back at 0.
+  this->bus_.power_on_reset();
+  EXPECT_FALSE(this->wire_.enable_strong_pullup(false));
+  EXPECT_FALSE(this->hub_.is_recovery_pending());
+  EXPECT_EQ(this->bus_.config(), DS248X_CONFIG_ACTIVE_PULLUP);
+  EXPECT_EQ(this->wire_.reset_int(), 0);
+  EXPECT_EQ(this->bus_.channel, 4);
+
+  // The recovered chip still accepts the strong pull-up afterwards.
+  EXPECT_TRUE(this->wire_.enable_strong_pullup(true));
+  EXPECT_EQ(this->bus_.config(), DS248X_CONFIG_ACTIVE_PULLUP | DS248X_CONFIG_STRONG_PULLUP);
+  EXPECT_TRUE(this->wire_.enable_strong_pullup(false));
+}
+
+TEST_F(DS248xOneWireBusTest, ReservationIsSharedByAllChannelsOfTheHub) {
+  this->setup_hub();
+  DS248xOneWireBus other_channel;
+  other_channel.set_parent(&this->hub_);
+  other_channel.set_channel(0);
+
+  EXPECT_FALSE(this->wire_.is_reserved());
+  EXPECT_FALSE(other_channel.is_reserved());
+
+  ASSERT_TRUE(this->wire_.try_reserve());
+  EXPECT_TRUE(this->wire_.is_reserved());
+  EXPECT_TRUE(other_channel.is_reserved());
+  EXPECT_FALSE(other_channel.try_reserve());
+
+  // Releasing through another channel frees the whole chip
+  other_channel.release_reservation();
+  EXPECT_FALSE(this->wire_.is_reserved());
+  EXPECT_FALSE(other_channel.is_reserved());
+  ASSERT_TRUE(other_channel.try_reserve());
+  EXPECT_FALSE(this->wire_.try_reserve());
+  other_channel.release_reservation();
+}
+
+TEST_F(DS248xOneWireBusTest, FailedHubHasNoStrongPullup) {
+  this->bus_.nack_all = true;
+  this->hub_.setup();
+  ASSERT_TRUE(this->hub_.is_failed());
+  this->bus_.nack_all = false;
+
+  const unsigned transfers = this->bus_.transfers;
+  EXPECT_FALSE(this->wire_.supports_strong_pullup());
+  EXPECT_FALSE(this->wire_.enable_strong_pullup(true));
+  EXPECT_EQ(this->bus_.transfers, transfers);
 }
 
 }  // namespace esphome::ds248x::testing

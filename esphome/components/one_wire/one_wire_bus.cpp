@@ -68,7 +68,9 @@ bool OneWireBus::check_address_crc(uint64_t address) {
 }
 
 void OneWireBus::search_again(uint32_t now) {
-  if (this->is_searching() || this->devices_.size() >= this->expected_count_ || !this->search_again_limit_.allow(now))
+  // Do not disturb a conversion that holds the strong pull-up; try again on a later call.
+  if (this->is_reserved() || this->is_searching() || this->devices_.size() >= this->expected_count_ ||
+      !this->search_again_limit_.allow(now))
     return;
   this->known_count_ = this->devices_.size();
   this->start_search_pass_(SearchPass::SEARCH_PASS_FIRST);
@@ -86,6 +88,11 @@ void OneWireBus::schedule_search_step_() {
 }
 
 void OneWireBus::search_step_() {
+  // A reserved bus is converting with the strong pull-up; any other 1-Wire command would cancel it.
+  if (this->is_reserved()) {
+    App.scheduler.set_timeout(this, 50, [this] { this->search_step_(); });
+    return;
+  }
   const SearchResult result = this->search_next_device_();
   if (result == SearchResult::SEARCH_RESULT_MORE) {
     this->schedule_search_step_();

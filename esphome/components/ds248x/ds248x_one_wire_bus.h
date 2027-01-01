@@ -36,7 +36,13 @@ class DS248xOneWireBus : public one_wire::OneWireBus, public Component {
   void write8(uint8_t val) override;
   void write64(uint64_t val) override;
   uint8_t read8() override;
+  bool read8_checked(uint8_t &value) override;
   uint64_t read64() override;
+  bool supports_strong_pullup() const override;
+  bool enable_strong_pullup(bool enabled) override;
+  bool try_reserve() override;
+  void release_reservation() override;
+  bool is_reserved() const override;
 
  protected:
   void reset_search() override;

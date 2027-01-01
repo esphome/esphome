@@ -334,6 +334,47 @@ TEST_F(FindLateAddress, KeepsAnAddressThatIsSet) {
   EXPECT_EQ(device.address(), rom(2));
 }
 
+TEST_F(SearchAgain, DoesNotStartWhileReserved) {
+  this->boot_({rom(1)});
+  ASSERT_TRUE(this->bus_.try_reserve());
+  this->bus_.answers = {rom(1), rom(2)};
+  const size_t searched_before = this->bus_.searched;
+  this->bus_.search_again(100000);
+  EXPECT_FALSE(this->bus_.is_searching());
+  EXPECT_EQ(this->bus_.searched, searched_before);  // only the boot search
+
+  this->bus_.release_reservation();
+  this->bus_.search_again(100000);
+  EXPECT_TRUE(this->bus_.is_searching());
+  for (int i = 0; i < 10 && this->bus_.is_searching(); i++) {
+    delay(60);
+    App.scheduler.call(millis());
+  }
+  EXPECT_FALSE(this->bus_.is_searching());
+  EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1), rom(2)}));
+}
+
+TEST_F(SearchAgain, StepsWaitWhileReservedAndResumeAfterRelease) {
+  this->boot_({rom(1)});
+  this->bus_.answers = {rom(1), rom(2)};
+  this->bus_.search_again(100000);
+  ASSERT_TRUE(this->bus_.is_searching());
+  ASSERT_TRUE(this->bus_.try_reserve());
+
+  const size_t searched_before = this->bus_.searched;
+  App.scheduler.call(millis());  // the scheduled step runs into the reservation
+  EXPECT_EQ(this->bus_.searched, searched_before);
+  EXPECT_TRUE(this->bus_.is_searching());
+
+  this->bus_.release_reservation();
+  for (int i = 0; i < 20 && this->bus_.is_searching(); i++) {
+    delay(60);
+    App.scheduler.call(millis());
+  }
+  EXPECT_FALSE(this->bus_.is_searching());
+  EXPECT_EQ(this->bus_.get_devices(), (Devices{rom(1), rom(2)}));
+}
+
 TEST_F(FindLateAddress, ReservesNothingForADriverWithoutLateSearch) {
   this->boot_({});
   LateDevice device(this->bus_);
