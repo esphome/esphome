@@ -393,6 +393,32 @@ TEST_F(RouterTest, IsNotUsedWhileItIsOff) {
   EXPECT_EQ(this->plug_.from_access_point, 0);
 }
 
+TEST_F(RouterTest, AsksForADistantDeviceAsSoonAsItCanBeUsed) {
+  this->pair_both_();
+  this->go_away_();
+  for (const bool is_unplugged : {false, true}) {
+    if (is_unplugged) {
+      this->plug_.hears_access_point = this->plug_.is_heard = false;
+      this->plug_device_->request_status();
+    } else {
+      this->range_extender_->set(0);
+    }
+    this->run_(5000);
+    this->control_(false, 30000);
+    EXPECT_FALSE(is_connected) << is_unplugged;
+    this->lamp_.relay = true;
+    if (is_unplugged) {
+      this->plug_.hears_access_point = this->plug_.is_heard = true;
+      this->plug_.report(this->plug_.status());
+    } else {
+      this->range_extender_->set(1);
+    }
+    this->run_(10000);
+    EXPECT_TRUE(is_connected) << is_unplugged;
+    EXPECT_TRUE(this->relay_->state) << is_unplugged;
+  }
+}
+
 // The device gets the setting then, as it was not there before
 TEST_F(RouterTest, KnowsTheStateOfADistantDeviceAfterARestart) {
   this->pair_both_();
@@ -977,7 +1003,6 @@ TEST_F(RouterTest, KeepsAMessageUntilThePlugIsKnown) {
   }
 }
 
-// The plug does not hear the hub for an hour, and sends nothing meanwhile, so its proof has the next counter
 // Its silence is the only sign that it is gone, so what the plug passes on has to count as well
 TEST_F(RouterTest, HearsAContactThatSleeps) {
   this->pair_both_();
@@ -1004,6 +1029,7 @@ TEST_F(RouterTest, HearsAContactThatSleeps) {
   EXPECT_EQ(opening, -1);
 }
 
+// The plug does not hear the hub for an hour, and sends nothing meanwhile, so its proof has the next counter
 TEST_F(RouterTest, AnOldPressDoesNotCountWhenThePlugIsKnown) {
   this->pair_both_();
   this->go_away_and_report_();

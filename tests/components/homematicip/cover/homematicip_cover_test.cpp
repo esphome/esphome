@@ -157,6 +157,16 @@ class CoverTest : public AccessPointTest {
   }
   void stop_() { this->cover_->make_call().set_command_stop().perform(); }
   void move_(float position) { this->cover_->make_call().set_position(position).perform(); }
+  // The last one is sent at once. The next one has to wait.
+  void use_all_commands_(float last_position) {
+    this->run_(6 * 60 * 1000);  // Until all are free
+    for (int i = 0; i < 9; i++) {
+      this->move_(i % 2 == 0 ? 0.5f : 0.52f);
+      this->run_(500);
+    }
+    this->move_(last_position);
+    this->run_(500);
+  }
   // As if it was opened by hand long ago
   void open_(FakeShutter &shutter) {
     this->run_(20000);
@@ -556,11 +566,7 @@ TEST_F(CoverTest, FollowsItsButtons) {
 TEST_F(CoverTest, AMoveThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
   this->pair_(this->shutter_);
   for (const bool by_hand : {true, false}) {
-    this->run_(6 * 60 * 1000);  // Until all commands are free
-    for (int i = 0; i < 10; i++) {
-      this->move_(i % 2 == 0 ? 0.5f : 0.52f);
-      this->run_(500);
-    }
+    this->use_all_commands_(0.52f);
     this->run_(12000);
     ASSERT_EQ(this->shutter_.direction, 0);
     this->shutter_.received.clear();
@@ -575,6 +581,41 @@ TEST_F(CoverTest, AMoveThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
     EXPECT_FLOAT_EQ(this->shutter_.level, by_hand ? 0 : 200);
     EXPECT_FLOAT_EQ(this->cover_->position, by_hand ? 0 : 1);
   }
+}
+
+TEST_F(CoverTest, AMoveThatWaitsIsDroppedWhenSomeoneStopsTheShutter) {
+  this->pair_(this->shutter_);
+  for (const bool by_hand : {true, false}) {
+    this->use_all_commands_(0);
+    this->move_(1);
+    this->run_(2000);
+    ASSERT_EQ(this->shutter_.direction, 0xA0);
+    if (by_hand) {
+      this->shutter_.direction = 0;
+      this->shutter_.report(this->shutter_.status(), 0x85);
+    }
+    const float level = this->shutter_.level;
+    this->run_(50000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, by_hand ? level : 200);
+  }
+}
+
+// As recorded, it turns its slats after the move. Then only the other channel moves all the time.
+TEST_F(CoverTest, TurningTheSlatsIsNotByHand) {
+  this->pair_(this->shutter_);
+  this->use_all_commands_(0);
+  this->run_(15000);
+  ASSERT_EQ(this->shutter_.level, 0);
+  this->shutter_.report({0x02, 0x80, 0x15, 3, 0, 0xC8, 0x9F, 4, 0, 0, 0x93}, 0x85);
+  this->run_(500);
+  this->move_(1);
+  for (const auto &[slats, flags] : {std::pair<uint8_t, uint8_t>{0xC8, 0x3F}, {0x5A, 0xAF}}) {
+    this->shutter_.report({0x02, 0x80, 0x15, 3, 0, slats, flags, 4, 0, 0, 0x93}, 0x85);
+    this->run_(500);
+  }
+  this->shutter_.report(this->shutter_.status(), 0x85);
+  this->run_(50000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 200);
 }
 
 TEST_F(CoverTest, SendsAnIgnoredCalibrationAgain) {

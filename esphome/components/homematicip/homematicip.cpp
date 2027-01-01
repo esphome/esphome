@@ -711,8 +711,6 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
       device.verified_ = true;
       if (device.way_.router() == nullptr)
         device.start_contact_(now);
-      if (device.is_router_() && device.counter_ == 0)  // The first time after a restart
-        this->ask_missing_();
       if (is_asking)
         this->finish_exchange_(true);
     }
@@ -1180,6 +1178,13 @@ void HomematicIP::expect_message_(Device &device) {
 #endif
 
 bool HomematicIP::start_exchange_(uint32_t now) {
+#ifdef USE_HOMEMATICIP_ROUTER
+  for (Device *device : this->devices_) {
+    const bool could_pass_on = std::exchange(device->could_pass_on_, device->can_pass_on_());
+    if (device->could_pass_on_ && !could_pass_on)
+      this->ask_missing_();
+  }
+#endif
   // A stop goes first, but not twice in a row, as an automation may send them all the time
   const bool only_stops = !std::exchange(this->stop_sent_, false) && this->has_stop_(now);
   const size_t count = this->devices_.size();

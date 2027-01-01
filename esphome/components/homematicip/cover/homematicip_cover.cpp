@@ -1,6 +1,8 @@
 #include "homematicip_cover.h"
 
 #include <cmath>
+#include <cstdlib>
+#include <span>
 #include <utility>
 
 namespace esphome::homematicip {
@@ -9,6 +11,7 @@ static constexpr uint8_t COMMAND_SET_LEVELS = 0x86;
 static constexpr uint8_t PARAMETER_LEVEL = 8;
 static constexpr uint8_t LEVEL_OPEN = 200;      // In steps of 0.5 %
 static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // From the start of a calibration until it reaches an end
+static constexpr int MAX_LEVEL_ERROR = 2;       // In all recordings, a move ended at most one step beside its target
 
 // The level, that of the slats, and flags
 static constexpr uint8_t VALUE_TYPE_SHUTTER = 21;
@@ -38,11 +41,22 @@ void HomematicIPCover::control(const cover::CoverCall &call) {
 bool HomematicIPCover::on_status(const Status &status) {
   const auto value = status.find(VALUE_TYPE_SHUTTER, this->device_->state_channel());
   const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
-  if (const auto &moving = value.empty() ? target : value; !moving.empty()) {
-    const bool was_moving = std::exchange(this->is_moving_, (moving[2] & IS_MOVING) != 0);
-    // Someone used its buttons, as a command is answered before it reports that it moves
-    if (this->is_moving_ && !was_moving && status.is_new_report)
+  if (!status.command.empty() && !status.is_waiting)
+    this->sent_level_ = status.command[0] == COMMAND_SET_LEVELS ? status.command[3] : LEVEL_UNKNOWN;
+  if (!value.empty() || !target.empty()) {
+    // The state channel stops before the slats turn, but the other one does not
+    const auto moves = [](std::span<const uint8_t> channel) {
+      return !channel.empty() && (channel[2] & IS_MOVING) != 0;
+    };
+    const bool was_moving = std::exchange(this->is_moving_, moves(value) || moves(target));
+    // A command is answered before the device reports that it moves, and it ends where the command said
+    const bool is_started = this->is_moving_ && !was_moving;
+    const bool is_stopped = !this->is_moving_ && was_moving && this->sent_level_ != LEVEL_UNKNOWN && !value.empty() &&
+                            value[0] != LEVEL_UNKNOWN && std::abs(value[0] - this->sent_level_) > MAX_LEVEL_ERROR;
+    if (status.is_new_report && (is_started || is_stopped)) {  // With its buttons
+      this->sent_level_ = LEVEL_UNKNOWN;
       this->device_->drop_limited_command();
+    }
   }
   if (!value.empty()) {
     this->position = value[0] == LEVEL_UNKNOWN ? POSITION_UNKNOWN : value[0] / static_cast<float>(LEVEL_OPEN);
