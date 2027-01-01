@@ -18,7 +18,6 @@
 
 namespace esphome::improv_ble {
 
-using improv_base::RPC_RESPONSE_OVERHEAD;
 // A notification carries the ATT MTU minus its opcode and attribute handle
 static constexpr uint16_t ATT_NOTIFY_OVERHEAD = 3;
 
@@ -44,7 +43,7 @@ WiFiNetworkList build_wifi_network_list(const Results &results, uint16_t mtu,
                                         std::span<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf) {
   improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
   const size_t max_size = std::min<size_t>(mtu - ATT_NOTIFY_OVERHEAD, improv::RPC_RESPONSE_MAX_SIZE);
-  size_t size = RPC_RESPONSE_OVERHEAD;
+  size_t size = improv_base::RPC_RESPONSE_OVERHEAD;
   WiFiNetworkList list{};
 
   // Picks the entries in order of signal, so the results need no sorted copy
@@ -94,7 +93,8 @@ enum class WiFiListAction : uint8_t {
  */
 class WiFiListRequest {
  public:
-  /// `wifi_scanning` is whether wifi runs a scan of its own; WATCH_SCAN and START_SCAN need on_scan_started().
+  /// `wifi_scanning` is whether wifi runs a scan of its own, which needs a stored network and so rules out
+  /// `can_scan`. WATCH_SCAN and START_SCAN need on_scan_started().
   WiFiListAction on_request(uint32_t now, bool has_results, bool can_scan, bool wifi_scanning) {
     if (this->is_recent_(now, has_results, can_scan ? SCAN_MAX_AGE_MS : SCAN_MAX_AGE_NO_SCAN_MS))
       return WiFiListAction::WIFI_LIST_ACTION_SEND_RESULTS;
@@ -103,7 +103,7 @@ class WiFiListRequest {
     this->reply_pending_ = true;
     if (this->scanning_)
       return WiFiListAction::WIFI_LIST_ACTION_WAIT;
-    return wifi_scanning ? WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN : WiFiListAction::WIFI_LIST_ACTION_START_SCAN;
+    return can_scan ? WiFiListAction::WIFI_LIST_ACTION_START_SCAN : WiFiListAction::WIFI_LIST_ACTION_WATCH_SCAN;
   }
 
   /// Whether to scan ahead of the request a client is about to send.

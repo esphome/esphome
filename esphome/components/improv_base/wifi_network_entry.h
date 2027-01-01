@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 
+#include "esphome/components/improv_base/improv_base.h"
 #include "esphome/core/defines.h"
 
 #if defined(USE_IMPROV_SERIAL) || defined(USE_IMPROV_BLE) || defined(USE_HOST)  // host: unit tests
@@ -12,9 +13,6 @@
 #include "esphome/core/helpers.h"
 
 namespace esphome::improv_base {
-
-// command + data length + trailing byte
-static constexpr size_t RPC_RESPONSE_OVERHEAD = 3;
 
 /** One network of a GET_WIFI_NETWORKS response: SSID, RSSI and security text.
  *

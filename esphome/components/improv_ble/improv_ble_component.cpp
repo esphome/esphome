@@ -31,7 +31,6 @@ static constexpr uint32_t WIFI_SCAN_TIMEOUT_ID = 2;
 
 // Improv BLE capability bit; the Improv library only defines the one for identify
 static constexpr uint8_t CAPABILITY_GET_WIFI_NETWORKS = 0x04;
-// wifi does not report a scan that finds nothing, fails or is refused, so this ends the wait.
 // A scan sharing the radio with BLE takes ~9 s on ESP32-S3, so keep comfortable headroom.
 static constexpr uint32_t WIFI_SCAN_TIMEOUT_MS = 15000;
 
@@ -40,7 +39,7 @@ static constexpr char ESPHOME_MY_LINK[] = "https://my.home-assistant.io/redirect
 // Reserves the ESPHOME_MY_LINK entry; a maximal next URL displaces only the
 // lower value web server URL
 static constexpr size_t MAX_NEXT_URL_LEN =
-    improv::RPC_RESPONSE_MAX_SIZE - RPC_RESPONSE_OVERHEAD - 1 - sizeof(ESPHOME_MY_LINK);
+    improv::RPC_RESPONSE_MAX_SIZE - improv_base::RPC_RESPONSE_OVERHEAD - 1 - sizeof(ESPHOME_MY_LINK);
 static constexpr uint16_t STOP_ADVERTISING_DELAY =
     10000;  // Delay (ms) before stopping service to allow BLE clients to read the final state
 static constexpr uint16_t NAME_ADVERTISING_INTERVAL = 60000;  // Advertise name every 60 seconds
@@ -202,7 +201,7 @@ void ImprovBLEComponent::loop() {
           this->set_state_(this->get_initial_state_(), false);
           this->set_error_(improv::ERROR_NONE);
           this->should_start_ = false;  // Clear flag after starting
-          // With a stored network, a scan started here would stall the reconnect; wifi scans once in its retry cycle
+          // wifi scans once for the list in its retry cycle
           wifi::global_wifi_component->request_provisioning_scan();
           ESP_LOGD(TAG, "Service started!");
         }
@@ -329,8 +328,8 @@ void ImprovBLEComponent::set_error_(improv::Error error) {
 }
 
 void ImprovBLEComponent::send_response_(std::span<const uint8_t> response) {
-  // The BLE characteristic owns its value, so one exact-size copy is required here
-  this->rpc_response_->set_value(std::vector<uint8_t>(response.begin(), response.end()));
+  // Copies into the characteristic's own buffer, which is reused across replies
+  this->rpc_response_->set_value(response.data(), response.size());
   if (this->state_ != improv::STATE_STOPPED)
     this->rpc_response_->notify();
 }
@@ -538,12 +537,13 @@ void ImprovBLEComponent::on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wi
   // wifi keeps only the configured networks from a scan made while Improv is not active, and a scan started before
   // Improv may be limited to the stored network
   const bool complete = this->is_active() && !wifi::global_wifi_component->is_scan_filtered();
+  const bool was_watching = this->wifi_list_request_.is_scanning();
   if (this->wifi_list_request_.on_results(App.get_loop_component_start_time(), complete))
     this->send_wifi_list_();
   // A client still waits for the full scan wifi starts next; it gets its own timeout
   if (this->wifi_list_request_.is_scanning()) {
     this->watch_wifi_scan_();
-  } else {
+  } else if (was_watching) {
     this->cancel_timeout(WIFI_SCAN_TIMEOUT_ID);
   }
 }
@@ -564,8 +564,9 @@ void ImprovBLEComponent::send_wifi_list_() {
 }
 
 void ImprovBLEComponent::send_empty_wifi_list_() {
-  std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
-  this->send_response_(improv::RpcResponseBuilder(buf, improv::GET_WIFI_NETWORKS).finish());
+  // Command, no data, and the checksum: the sum of the bytes before it
+  static constexpr uint8_t EMPTY_WIFI_LIST[] = {improv::GET_WIFI_NETWORKS, 0x00, improv::GET_WIFI_NETWORKS};
+  this->send_response_(EMPTY_WIFI_LIST);
 }
 
 void ImprovBLEComponent::on_wifi_connect_timeout_() {
