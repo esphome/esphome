@@ -38,6 +38,17 @@ def _ssd1677_config(**overrides: Any) -> ConfigType:
     return config
 
 
+def _uc8179_gray4_config(**overrides: Any) -> ConfigType:
+    config: ConfigType = {
+        "id": "test_display",
+        "model": "waveshare-7.5in-v2-gray4",
+        "cs_pin": 5,
+        "dc_pin": 21,
+    }
+    config.update(overrides)
+    return config
+
+
 def _setup_esp32(
     set_core_config: SetCoreConfigCallable,
     set_component_config: Callable[[str, Any], None],
@@ -252,6 +263,133 @@ def test_full_update_every_accepted_for_mono_sticky(
     )
 
     assert result["full_update_every"] == 5
+
+
+# --- UC8179 gray4 (waveshare-7.5in-v2-gray4) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "model", ["waveshare-7.5in-v2-gray4", "waveshare-7.5in-v2-gray4-lut"]
+)
+def test_uc8179_gray4_full_update_every_rejected(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+    model: str,
+) -> None:
+    """The UC8179 grayscale waveform has no partial form, so full_update_every > 1 is refused."""
+    _setup_esp32(set_core_config, set_component_config)
+
+    with pytest.raises(cv.Invalid, match="does not support partial update"):
+        CONFIG_SCHEMA(_uc8179_gray4_config(model=model, full_update_every=5))
+
+
+def test_uc8179_gray4_full_update_every_default(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """Leaving full_update_every at its default of 1 is fine for the UC8179 gray4 model."""
+    _setup_esp32(set_core_config, set_component_config)
+
+    result = CONFIG_SCHEMA(_uc8179_gray4_config())
+
+    assert result["full_update_every"] == 1
+
+
+@pytest.mark.parametrize("width", [804, 801])
+def test_uc8179_gray4_width_not_multiple_of_8_rejected(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+    width: int,
+) -> None:
+    """Each plane byte is built from two whole buffer bytes, so the width must be a multiple of 8."""
+    _setup_esp32(set_core_config, set_component_config)
+
+    with pytest.raises(cv.Invalid, match="multiple of 8"):
+        CONFIG_SCHEMA(_uc8179_gray4_config(dimensions={"width": width, "height": 480}))
+
+
+def test_uc8179_gray4_width_multiple_of_8_accepted(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """A width that is a multiple of 8 validates for the UC8179 gray4 model."""
+    _setup_esp32(set_core_config, set_component_config)
+
+    result = CONFIG_SCHEMA(
+        _uc8179_gray4_config(dimensions={"width": 808, "height": 480})
+    )
+
+    assert result["dimensions"]["width"] == 808
+
+
+def test_uc8179_gray4_uses_gray4_driver(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    """waveshare-7.5in-v2-gray4 generates the EPaperUC8179Gray4 driver."""
+    main_cpp = generate_main(component_config_path("uc8179_gray4_test.yaml"))
+
+    assert "epaper_spi::EPaperUC8179Gray4" in main_cpp
+    assert "epaper_spi::EPaperUC8179(" not in main_cpp
+
+
+@pytest.mark.parametrize(
+    ("model", "from_registers"),
+    [
+        ("waveshare-7.5in-v2-gray4", False),
+        ("waveshare-7.5in-v2-gray4-lut", True),
+        ("seeed-reterminal-e1001-gray4", True),
+    ],
+)
+def test_uc8179_gray4_waveform_source(model: str, from_registers: bool) -> None:
+    """The last panel setting selects the waveform from registers only for the table models."""
+    sequence = EpaperModel.models[model.upper()].get_init_sequence({})
+    panel_setting = [data for command, *data in sequence if command == 0x00][-1]
+    assert bool(panel_setting[0] & 0x20) is from_registers
+
+
+def test_uc8179_gray4_lut_tables_balanced() -> None:
+    """Every waveform table has the same length and drives black and white for equal times."""
+    model = EpaperModel.models["WAVESHARE-7.5IN-V2-GRAY4-LUT"]
+    luts = {
+        command: data
+        for command, *data in model.get_init_sequence({})
+        if 0x20 <= command <= 0x25
+    }
+    assert len(luts) == 6
+
+    durations = set()
+    for command, data in luts.items():
+        assert len(data) == 42
+        frames = {0b00: 0, 0b01: 0, 0b10: 0}
+        for start in range(0, len(data), 6):
+            select, *phases, repeat = data[start : start + 6]
+            for phase, count in enumerate(phases):
+                frames[(select >> (6 - 2 * phase)) & 0b11] += count * repeat
+        assert frames[0b01] == frames[0b10], f"table 0x{command:02X}"
+        durations.add(sum(frames.values()))
+    assert len(durations) == 1
+
+
+def test_e1001_gray4_matches_mono_board(
+    set_core_config: SetCoreConfigCallable,
+    set_component_config: Callable[[str, Any], None],
+) -> None:
+    """The E1001 gray4 model needs no pins and uses the same ones as the mono model."""
+    _setup_esp32(
+        set_core_config, set_component_config, VARIANT_ESP32S3, "esp32-s3-devkitc-1"
+    )
+
+    mono, gray = (
+        CONFIG_SCHEMA({"id": "test_display", "model": model})
+        for model in ("seeed-reterminal-e1001", "seeed-reterminal-e1001-gray4")
+    )
+
+    for pin in ("cs_pin", "dc_pin", "reset_pin", "busy_pin"):
+        assert gray[pin]["number"] == mono[pin]["number"]
+        assert gray[pin]["inverted"] == mono[pin]["inverted"]
+    model = EpaperModel.models["SEEED-RETERMINAL-E1001-GRAY4"]
+    assert model.class_name == "EPaperUC8179Gray4"
 
 
 # --- check_requirements -------------------------------------------------------
