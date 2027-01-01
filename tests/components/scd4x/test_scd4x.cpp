@@ -26,6 +26,8 @@ class SCD4XBus final : public i2c::I2CBus {
   bool fail_restart{false};
   bool fail_reset{false};
   bool fail_stop{false};
+  bool fail_status{false};
+  bool corrupt_status_crc{false};
   uint32_t calibration_read_ms{0};
   std::vector<uint16_t> commands;
   std::vector<uint32_t> command_times;
@@ -49,6 +51,8 @@ class SCD4XBus final : public i2c::I2CBus {
         return i2c::ERROR_NOT_ACKNOWLEDGED;
       if (this->fail_stop && this->command == 0x3f86)
         return i2c::ERROR_NOT_ACKNOWLEDGED;
+      if (this->fail_status && this->command == 0xe4b8)
+        return i2c::ERROR_NOT_ACKNOWLEDGED;
       return i2c::ERROR_OK;
     }
     if (this->fail_variant_read && this->command == 0x202f)
@@ -68,7 +72,8 @@ class SCD4XBus final : public i2c::I2CBus {
       out[i] = word >> 8;
       out[i + 1] = word;
       out[i + 2] = crc8(out + i, 2, 0xFF, 0x31, true);
-      if (this->command == 0x362f && this->corrupt_calibration_crc)
+      if ((this->command == 0x362f && this->corrupt_calibration_crc) ||
+          (this->command == 0xe4b8 && this->corrupt_status_crc))
         out[i + 2] ^= 1;
     }
     return i2c::ERROR_OK;
@@ -342,7 +347,124 @@ TEST_F(SCD4XTest, WaitsBeforeReadingStatusAndMeasurement) {
   EXPECT_TRUE(this->co2_.has_state());
 }
 
+TEST_F(SCD4XTest, EarlyNotReadyPollsDoNotRestartBeforeTheNextSample) {
+  this->component_.set_measurement_mode(LOW_POWER_PERIODIC);
+  for (int i = 0; i < 3; i++) {
+    this->advance_(5000);
+    this->component_.update();
+    this->advance_(1);
+  }
+  EXPECT_EQ(this->bus_.last_command(), 0xe4b8);
+  EXPECT_FALSE(this->component_.status_has_warning());
+
+  this->bus_.ready_status = 1;
+  this->component_.update();
+  this->advance_(1);
+  ASSERT_TRUE(this->co2_.has_state());
+  this->bus_.ready_status = 0;
+  for (int i = 0; i < 3; i++) {
+    this->advance_(5000);
+    this->component_.update();
+    this->advance_(1);
+  }
+  EXPECT_EQ(this->bus_.last_command(), 0xe4b8);
+  EXPECT_FALSE(this->component_.status_has_warning());
+}
+
+TEST_F(SCD4XTest, BusAndCRCFailuresStillCountBeforeSampleIsDue) {
+  this->bus_.fail_status = true;
+  this->component_.update();
+  this->advance_(1);
+  EXPECT_TRUE(this->component_.status_has_warning());
+  this->bus_.fail_status = false;
+  this->bus_.corrupt_status_crc = true;
+  for (int i = 0; i < 2; i++) {
+    this->component_.update();
+    this->advance_(1);
+  }
+  EXPECT_EQ(this->bus_.last_command(), 0x3f86);
+  this->advance_(501);
+  EXPECT_EQ(this->bus_.last_command(), 0x21b1);
+}
+
+TEST_F(SCD4XTest, CalibrationRestartsTheSampleWait) {
+  this->bus_.ready_status = 1;
+  this->component_.update();
+  this->advance_(1);
+  ASSERT_TRUE(this->co2_.has_state());
+  ASSERT_TRUE(this->component_.perform_forced_calibration(500));
+  this->advance_(501);
+  this->bus_.ready_status = 0;
+  for (int i = 0; i < 3; i++) {
+    this->component_.update();
+    this->advance_(1);
+  }
+  EXPECT_EQ(this->bus_.last_command(), 0xe4b8);
+  EXPECT_FALSE(this->component_.status_has_warning());
+}
+
+TEST(SCD4XStartupTest, SampleWaitWorksAcrossMillisWrap) {
+  delay(UINT32_MAX - millis() - 3000);  // NOLINT
+  SCD4XBus bus;
+  SCD4XComponent component;
+  component.set_i2c_bus(&bus);
+  component.set_i2c_address(0x62);
+  component.set_temperature_offset(4.0f);
+  run_startup(component);
+  delay(3000);  // NOLINT
+  for (int i = 0; i < 3; i++) {
+    component.update();
+    delay(1);  // NOLINT
+    App.scheduler.call(millis());
+  }
+  EXPECT_EQ(bus.last_command(), 0xe4b8);
+  EXPECT_FALSE(component.status_has_warning());
+  component.mark_failed();
+}
+
+TEST_F(SCD4XTest, ForcedCalibrationDoesNotOverlapRecovery) {
+  for (int i = 0; i < 3; i++) {
+    this->advance_(5000);
+    this->component_.update();
+    this->advance_(1);
+  }
+  ASSERT_EQ(this->bus_.last_command(), 0x3f86);
+  EXPECT_FALSE(this->component_.perform_forced_calibration(500));
+  this->advance_(501);
+  EXPECT_EQ(this->bus_.last_command(), 0x21b1);
+  EXPECT_FALSE(this->component_.perform_forced_calibration(500));
+}
+
+TEST_F(SCD4XTest, ForcedCalibrationSuspendsDiagnosticsAndPendingPolls) {
+  this->component_.set_ready_diagnostics(true);
+  this->advance_(5000);
+  this->component_.update();
+  this->advance_(1);
+  // An update during diagnostics must not schedule another poll.
+  this->component_.update();
+  ASSERT_TRUE(this->component_.perform_forced_calibration(500));
+  const size_t commands = this->bus_.commands.size();
+  this->component_.update();
+  this->advance_(100);
+  EXPECT_EQ(this->bus_.commands.size(), commands);
+  this->advance_(401);
+  EXPECT_EQ(this->bus_.last_command(), 0x21b1);
+  const size_t after_calibration = this->bus_.commands.size();
+  this->advance_(1000);
+  EXPECT_EQ(this->bus_.commands.size(), after_calibration);
+}
+
+TEST_F(SCD4XTest, ForcedCalibrationBlocksAnAlreadyQueuedPoll) {
+  this->component_.update();
+  ASSERT_TRUE(this->component_.perform_forced_calibration(500));
+  this->advance_(1);
+  EXPECT_EQ(this->bus_.commands, (std::vector<uint16_t>{0x3f86}));
+  this->advance_(500);
+  EXPECT_EQ(this->bus_.commands, (std::vector<uint16_t>{0x3f86, 0x362f, 0x21b1}));
+}
+
 TEST_F(SCD4XTest, RestartsAfterThreeFailedPeriodicPolls) {
+  this->advance_(5000);
   for (int i = 0; i < 3; i++) {
     this->component_.update();
     this->advance_(1);
@@ -362,6 +484,7 @@ TEST_F(SCD4XTest, RestartsAfterThreeFailedPeriodicPolls) {
 
 TEST_F(SCD4XTest, DiagnosticsWaitForReadyWithoutCountingEachCheckAsAPoll) {
   this->component_.set_ready_diagnostics(true);
+  this->advance_(5000);
   this->component_.update();
   this->advance_(1);
   this->advance_(1001);
@@ -372,6 +495,7 @@ TEST_F(SCD4XTest, DiagnosticsWaitForReadyWithoutCountingEachCheckAsAPoll) {
   EXPECT_EQ(this->bus_.last_command(), 0xec05);
 
   this->bus_.ready_status = 0x8000;
+  this->advance_(5000);
   this->component_.update();
   this->advance_(1);
   for (int i = 0; i < 10; i++)
@@ -391,6 +515,7 @@ TEST_F(SCD4XTest, DiagnosticsWaitForReadyWithoutCountingEachCheckAsAPoll) {
 
 TEST_F(SCD4XTest, DiagnosticsDoNotEndBeforeTenSeconds) {
   this->component_.set_ready_diagnostics(true);
+  this->advance_(5000);
   this->component_.update();
   this->advance_(1);
   const size_t initial_commands = this->bus_.commands.size();
@@ -407,6 +532,7 @@ TEST_F(SCD4XTest, DiagnosticsDoNotEndBeforeTenSeconds) {
 
 TEST_F(SCD4XTest, LowPowerRestartWaitsForThirtySecondInterval) {
   this->component_.set_measurement_mode(LOW_POWER_PERIODIC);
+  this->advance_(30000);
   for (int i = 0; i < 3; i++) {
     this->component_.update();
     this->advance_(1);

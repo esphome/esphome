@@ -53,7 +53,7 @@ class SCD4XComponent final : public PollingComponent, public sensirion_common::S
   bool diagnosing_{false};
   bool has_sample_{false};
   bool awaiting_restart_sample_{false};
-  uint32_t last_sample_ms_{0};
+  uint32_t sample_period_start_ms_{0};  // Time of the last sample or measurement start.
   uint32_t restart_ms_{0};
   uint32_t diagnostic_start_ms_{0};
   uint8_t failed_polls_{0};

@@ -163,7 +163,7 @@ void SCD4XComponent::dump_config() {
 }
 
 void SCD4XComponent::update() {
-  if (!this->initialized_ || this->recovering_ || this->resetting_ || this->diagnosing_) {
+  if (!this->initialized_ || this->recovering_ || this->resetting_ || this->calibrating_ || this->diagnosing_) {
     return;
   }
 
@@ -184,7 +184,7 @@ void SCD4XComponent::update() {
 }
 
 void SCD4XComponent::poll_measurement_() {
-  if (this->resetting_)
+  if (this->resetting_ || this->calibrating_ || this->recovering_)
     return;
   if (!this->write_command(SCD4X_CMD_GET_DATA_READY_STATUS)) {
     ESP_LOGW(TAG, "Data ready status command failed");
@@ -200,15 +200,18 @@ void SCD4XComponent::poll_measurement_() {
     return;
   }
   if ((raw_read_status & 0x07ff) == 0) {
+    const bool periodic = this->measurement_mode_ == PERIODIC || this->measurement_mode_ == LOW_POWER_PERIODIC;
+    const uint32_t interval = this->measurement_mode_ == LOW_POWER_PERIODIC ? 30000 : 5000;
+    if (periodic && millis() - this->sample_period_start_ms_ < interval)
+      return;
     if (!this->diagnosing_) {
       if (this->has_sample_) {
         ESP_LOGW(TAG, "Data not ready: status=0x%04X, last sample %u ms ago", raw_read_status,
-                 (unsigned) (millis() - this->last_sample_ms_));
+                 (unsigned) (millis() - this->sample_period_start_ms_));
       } else {
         ESP_LOGW(TAG, "Data not ready: status=0x%04X, no valid sample yet", raw_read_status);
       }
     }
-    const bool periodic = this->measurement_mode_ == PERIODIC || this->measurement_mode_ == LOW_POWER_PERIODIC;
     if (this->ready_diagnostics_ && periodic) {
       if (!this->diagnosing_) {
         this->diagnostic_start_ms_ = millis();
@@ -252,7 +255,7 @@ void SCD4XComponent::poll_measurement_() {
     ESP_LOGI(TAG, "First valid sample after restart: %u ms", (unsigned) (millis() - this->restart_ms_));
     this->awaiting_restart_sample_ = false;
   }
-  this->last_sample_ms_ = millis();
+  this->sample_period_start_ms_ = millis();
   this->has_sample_ = true;
   this->failed_polls_ = 0;
   this->status_clear_warning();
@@ -318,7 +321,7 @@ bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentrati
     periodic measurement or single shot) for > 3 minutes in an environment with homogeneous and constant CO2
     concentration before performing a forced recalibration.
   */
-  if (this->resetting_ || this->calibrating_)
+  if (this->recovering_ || this->resetting_ || this->calibrating_)
     return false;
   if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
     ESP_LOGE(TAG, "Failed to stop measurements");
@@ -326,6 +329,10 @@ bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentrati
     return false;
   }
   this->calibrating_ = true;
+  if (this->diagnosing_) {
+    this->cancel_interval(DIAGNOSTIC_INTERVAL_ID);
+    this->diagnosing_ = false;
+  }
   this->set_timeout(500, [this, current_co2_concentration]() {
     bool calibrated = false;
     if (this->write_command(SCD4X_CMD_PERFORM_FORCED_CALIBRATION, current_co2_concentration)) {
@@ -443,6 +450,8 @@ bool SCD4XComponent::start_measurement_() {
       delay(50);  // NOLINT wait 50 ms and try again
       continue;
     }
+    this->sample_period_start_ms_ = millis();
+    this->has_sample_ = false;
     this->status_clear_warning();
     return true;
   }
