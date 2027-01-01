@@ -2,22 +2,25 @@
 
 from typing import NamedTuple
 
-import esphome.codegen as cg
 from esphome.components import number
-import esphome.config_validation as cv
 from esphome.const import (
     CONF_BRIGHTNESS,
     CONF_CONTRAST,
     CONF_GAIN,
-    CONF_ID,
-    ENTITY_CATEGORY_CONFIG,
     UNIT_KELVIN,
     UNIT_MILLISECOND,
     UNIT_PERCENT,
 )
+from esphome.cpp_generator import MockObj
 from esphome.types import ConfigType
 
-from . import CONF_USB_UVC_ID, UVCCamera, get_controls_hub
+from . import (
+    apply_control,
+    control,
+    entities_schema,
+    get_controls_hub,
+    one_platform_per_camera,
+)
 
 CONF_BACKLIGHT_COMPENSATION = "backlight_compensation"
 CONF_EXPOSURE_TIME = "exposure_time"
@@ -31,8 +34,8 @@ CONF_ZOOM = "zoom"
 
 
 class Range(NamedTuple):
-    unit: str
     icon: str
+    unit: str = UNIT_PERCENT
     min_value: float = 0
     max_value: float = 100
     step: float = 1
@@ -40,49 +43,42 @@ class Range(NamedTuple):
 
 # A percentage is of the range that the camera reports, which is only known once it is connected
 CONTROLS = {
-    CONF_BRIGHTNESS: Range(UNIT_PERCENT, "mdi:brightness-6"),
-    CONF_CONTRAST: Range(UNIT_PERCENT, "mdi:contrast-box"),
-    CONF_SATURATION: Range(UNIT_PERCENT, "mdi:palette"),
-    CONF_HUE: Range(UNIT_PERCENT, "mdi:palette-outline"),
-    CONF_SHARPNESS: Range(UNIT_PERCENT, "mdi:image-filter-center-focus"),
-    CONF_GAMMA: Range(UNIT_PERCENT, "mdi:gamma"),
-    CONF_GAIN: Range(UNIT_PERCENT, "mdi:signal"),
-    CONF_BACKLIGHT_COMPENSATION: Range(UNIT_PERCENT, "mdi:weather-sunset"),
-    CONF_FOCUS: Range(UNIT_PERCENT, "mdi:image-filter-center-focus"),
-    CONF_ZOOM: Range(UNIT_PERCENT, "mdi:magnify"),
+    CONF_BRIGHTNESS: Range("mdi:brightness-6"),
+    CONF_CONTRAST: Range("mdi:contrast-box"),
+    CONF_SATURATION: Range("mdi:palette"),
+    CONF_HUE: Range("mdi:palette-outline"),
+    CONF_SHARPNESS: Range("mdi:image-filter-center-focus"),
+    CONF_GAMMA: Range("mdi:gamma"),
+    CONF_GAIN: Range("mdi:signal"),
+    CONF_BACKLIGHT_COMPENSATION: Range("mdi:weather-sunset"),
+    CONF_FOCUS: Range("mdi:image-filter-center-focus"),
+    CONF_ZOOM: Range("mdi:magnify"),
     CONF_WHITE_BALANCE_TEMPERATURE: Range(
-        UNIT_KELVIN, "mdi:thermometer", 2000, 10000, 10
+        "mdi:thermometer", UNIT_KELVIN, 2000, 10000, 10
     ),
-    CONF_EXPOSURE_TIME: Range(UNIT_MILLISECOND, "mdi:camera-timer", 0.1, 1000, 0.1),
+    CONF_EXPOSURE_TIME: Range("mdi:camera-timer", UNIT_MILLISECOND, 0.1, 1000, 0.1),
 }
 
-CONFIG_SCHEMA = cv.Schema(
+CONFIG_SCHEMA = entities_schema(
+    number.number_schema,
+    number.ApplyNumber,
     {
-        cv.GenerateID(CONF_ID): cv.declare_id(cg.EntityBase),
-        cv.GenerateID(CONF_USB_UVC_ID): cv.use_id(UVCCamera),
-        **{
-            cv.Optional(key): number.number_schema(
-                number.ApplyNumber,
-                unit_of_measurement=control.unit,
-                icon=control.icon,
-                entity_category=ENTITY_CATEGORY_CONFIG,
-            )
-            for key, control in CONTROLS.items()
-        },
-    }
+        key: {"icon": range_.icon, "unit_of_measurement": range_.unit}
+        for key, range_ in CONTROLS.items()
+    },
 )
+FINAL_VALIDATE_SCHEMA = one_platform_per_camera(number.DOMAIN)
 
 
 async def to_code(config: ConfigType) -> None:
     hub = await get_controls_hub(config)
     numbers = number.sub_numbers(config, parent=hub)
-    for key, control in CONTROLS.items():
-        name = cg.RawExpression(f"usb_uvc::CONTROL_{key.upper()}")
+    for key, range_ in CONTROLS.items():
         await numbers(
             key,
-            lambda entity, name=name: hub.set_control_number(name, entity),
-            min_value=control.min_value,
-            max_value=control.max_value,
-            step=control.step,
-            apply=f"set_control({name}, value)",
+            lambda entity, key=key: hub.set_control_number(control(key), entity),
+            min_value=range_.min_value,
+            max_value=range_.max_value,
+            step=range_.step,
+            apply=apply_control(key, MockObj("value")),
         )

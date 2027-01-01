@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "esphome/core/helpers.h"
+
 namespace esphome::usb_uvc {
 
 /// How the value of an entity relates to the value of the camera.
@@ -40,6 +42,21 @@ inline bool has_range(ValueType type) {
   return type != ValueType::VALUE_TYPE_INDEX && type != ValueType::VALUE_TYPE_EXPOSURE_MODE;
 }
 
+/// The size of the value in a control transfer.
+inline uint8_t control_length(ValueType type) {
+  switch (type) {
+    case ValueType::VALUE_TYPE_MILLISECONDS:
+      return 4;
+    case ValueType::VALUE_TYPE_PERCENT:
+    case ValueType::VALUE_TYPE_KELVIN:
+      return 2;
+    case ValueType::VALUE_TYPE_INDEX:
+    case ValueType::VALUE_TYPE_EXPOSURE_MODE:
+      return 1;
+  }
+  return 1;
+}
+
 /// Find the units of one camera in a configuration descriptor, which can hold several cameras.
 inline ControlUnits find_control_units(const uint8_t *config, size_t length, uint8_t camera_index) {
   static constexpr uint8_t DESC_TYPE_INTERFACE = 0x04;
@@ -68,7 +85,7 @@ inline ControlUnits find_control_units(const uint8_t *config, size_t length, uin
       if (desc[2] == VC_PROCESSING_UNIT && units.processing_unit == 0) {
         units.processing_unit = desc[3];
       } else if (desc[2] == VC_INPUT_TERMINAL && units.camera_terminal == 0 &&
-                 (desc[4] | (desc[5] << 8)) == ITT_CAMERA) {
+                 encode_uint16(desc[5], desc[4]) == ITT_CAMERA) {
         units.camera_terminal = desc[3];
       }
     }
@@ -77,17 +94,15 @@ inline ControlUnits find_control_units(const uint8_t *config, size_t length, uin
   return units;
 }
 
-/// A little endian value of 1, 2 or 4 bytes; only values of 2 bytes can be signed.
-inline int32_t decode_control(const uint8_t *data, uint8_t length, bool is_signed) {
-  uint32_t value = 0;
-  for (uint8_t i = 0; i < length; i++)
-    value |= static_cast<uint32_t>(data[i]) << (8 * i);
-  return is_signed ? static_cast<int16_t>(value) : static_cast<int32_t>(value);
+/// A little endian value in a zeroed buffer of 4 bytes; only values of 2 bytes can be signed.
+inline int32_t decode_control(const uint8_t *data, bool is_signed) {
+  return is_signed ? encode_value_le<int16_t>(data) : static_cast<int32_t>(encode_value_le<uint32_t>(data));
 }
 
 /// The value for the camera, on the nearest of its steps.
 inline int32_t control_to_raw(float value, ValueType type, const ControlRange &range) {
-  int64_t raw;
+  // Kept as a fraction until the rounding to a step, so that the nearest step is found
+  float raw{0};
   switch (type) {
     case ValueType::VALUE_TYPE_EXPOSURE_MODE:
       if (value != 0.0f)
@@ -96,18 +111,18 @@ inline int32_t control_to_raw(float value, ValueType type, const ControlRange &r
     case ValueType::VALUE_TYPE_INDEX:
       return lroundf(value);
     case ValueType::VALUE_TYPE_PERCENT:
-      raw = range.min + llroundf(value * static_cast<float>(range.max - range.min) / 100.0f);
+      raw = range.min + value * static_cast<float>(range.max - range.min) / 100.0f;
       break;
     case ValueType::VALUE_TYPE_MILLISECONDS:
-      raw = llroundf(value * 10.0f);
+      raw = value * 10.0f;
       break;
     case ValueType::VALUE_TYPE_KELVIN:
-    default:
-      raw = llroundf(value);
+      raw = value;
       break;
   }
   const int64_t step = std::max<int32_t>(range.step, 1);
-  const int64_t steps = (std::clamp<int64_t>(raw, range.min, range.max) - range.min + step / 2) / step;
+  const float offset = std::clamp<float>(raw, range.min, range.max) - static_cast<float>(range.min);
+  const int64_t steps = llroundf(offset / static_cast<float>(step));
   return range.min + std::min<int64_t>(steps, (range.max - range.min) / step) * step;
 }
 

@@ -101,22 +101,15 @@ class UVCCamera final : public camera::RequestTrackingCamera {
 
 #ifdef USE_USB_UVC_CONTROLS
 #ifdef USE_NUMBER
-  void set_control_number(Control control, number::Number *entity) {
-    this->control_numbers_[control] = entity;
-    this->control_entities_ |= 1UL << control;
-  }
+  void set_control_number(Control control, number::Number *entity) { this->control_numbers_[control] = entity; }
 #endif
 #ifdef USE_SWITCH
   void set_control_switch(Control control, switch_::Switch *entity) {
     this->control_switches_[control - CONTROL_FIRST_SWITCH] = entity;
-    this->control_entities_ |= 1UL << control;
   }
 #endif
 #ifdef USE_SELECT
-  void set_power_line_frequency_select(select::Select *entity) {
-    this->power_line_frequency_select_ = entity;
-    this->control_entities_ |= 1UL << CONTROL_POWER_LINE_FREQUENCY;
-  }
+  SUB_SELECT(power_line_frequency)
 #endif
   /// Set a control of the camera, now or as soon as it is connected. The camera gets it again each time it connects.
   void set_control(Control control, float value);
@@ -170,6 +163,8 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   void transfer_controls_(uint32_t read, uint32_t write);
   void transfer_control_(Control control, bool write);
   void finish_control_(Control control, float value);
+  /// One bit per control: has an entity
+  uint32_t control_entities_() const;
   void publish_controls_();
   void publish_control_(Control control, float value);
 #endif
@@ -200,9 +195,6 @@ class UVCCamera final : public camera::RequestTrackingCamera {
 #ifdef USE_SWITCH
   switch_::Switch *control_switches_[CONTROL_POWER_LINE_FREQUENCY - CONTROL_FIRST_SWITCH]{};
 #endif
-#ifdef USE_SELECT
-  select::Select *power_line_frequency_select_{nullptr};
-#endif
   /// Written by the main loop, read by the worker
   std::atomic<float> wanted_values_[CONTROL_COUNT]{};
   /// Written by the worker, read by the main loop
@@ -211,12 +203,8 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   std::atomic<uint32_t> wanted_{0};
   std::atomic<uint32_t> changed_{0};
   std::atomic<uint32_t> to_publish_{0};
-  /// One bit per control: has an entity
-  uint32_t control_entities_{0};
   /// Worker only, one bit per control: automatic modes that are on
   uint32_t automatic_on_{0};
-  uint8_t processing_unit_{0};
-  uint8_t camera_terminal_{0};
 #endif
   std::shared_ptr<UVCImage> reusable_image_;
   std::shared_ptr<UVCImage> current_image_;
@@ -244,6 +232,11 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   uint16_t height_;
   uint8_t framerate_;
   uint8_t frame_buffers_;
+#ifdef USE_USB_UVC_CONTROLS
+  /// The units of the camera that have controls, or 0 for one it does not have
+  uint8_t processing_unit_{0};
+  uint8_t camera_terminal_{0};
+#endif
   std::atomic<StreamState> state_{StreamState::STREAM_STATE_IDLE};
   /// Set by the main loop to ask for one frame, cleared by the frame callback when it keeps one
   std::atomic<uint8_t> frame_wanted_{0};

@@ -3,11 +3,19 @@
 import esphome.codegen as cg
 from esphome.components import switch
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_INFRARED, ENTITY_CATEGORY_CONFIG
+from esphome.const import CONF_INFRARED
+from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import CONF_USB_UVC_ID, UVCCamera, get_controls_hub
+from . import (
+    CONF_USB_UVC_ID,
+    apply_control,
+    control,
+    entities_schema,
+    get_controls_hub,
+    one_platform_per_camera,
+)
 
 CONF_AUTO_EXPOSURE = "auto_exposure"
 CONF_AUTO_FOCUS = "auto_focus"
@@ -19,20 +27,14 @@ CONTROLS = {
     CONF_AUTO_FOCUS: "mdi:focus-auto",
 }
 
-CONFIG_SCHEMA = cv.Schema(
+# The camera starts in its own mode, which is published once it is connected
+CONFIG_SCHEMA = entities_schema(
+    switch.switch_schema,
+    switch.ApplySwitch,
+    {key: {"icon": icon} for key, icon in CONTROLS.items()},
+    default_restore_mode="DISABLED",
+).extend(
     {
-        cv.GenerateID(CONF_ID): cv.declare_id(cg.EntityBase),
-        cv.GenerateID(CONF_USB_UVC_ID): cv.use_id(UVCCamera),
-        **{
-            # The camera starts in its own mode, which is published once it is connected
-            cv.Optional(key): switch.switch_schema(
-                switch.ApplySwitch,
-                icon=icon,
-                entity_category=ENTITY_CATEGORY_CONFIG,
-                default_restore_mode="DISABLED",
-            )
-            for key, icon in CONTROLS.items()
-        },
         cv.Optional(CONF_INFRARED): switch.switch_schema(
             switch.ApplySwitch,
             icon="mdi:face-recognition",
@@ -41,15 +43,18 @@ CONFIG_SCHEMA = cv.Schema(
 )
 
 
-def _final_validate(config: ConfigType) -> None:
+def _validate_infrared(config: ConfigType) -> ConfigType:
     hub = fv.get_declaring_config(config[CONF_USB_UVC_ID])
     if CONF_INFRARED in config and CONF_INFRARED not in hub:
         raise cv.Invalid(
             f"Add '{CONF_INFRARED}' to usb_uvc to use this switch", path=[CONF_INFRARED]
         )
+    return config
 
 
-FINAL_VALIDATE_SCHEMA = _final_validate
+FINAL_VALIDATE_SCHEMA = cv.All(
+    one_platform_per_camera(switch.DOMAIN), _validate_infrared
+)
 
 
 async def to_code(config: ConfigType) -> None:
@@ -59,9 +64,8 @@ async def to_code(config: ConfigType) -> None:
     switches = switch.sub_switches(config, parent=hub)
     await switches(CONF_INFRARED, apply="set_infrared(state)", publish="before")
     for key in CONTROLS:
-        name = cg.RawExpression(f"usb_uvc::CONTROL_{key.upper()}")
         await switches(
             key,
-            lambda entity, name=name: hub.set_control_switch(name, entity),
-            apply=f"set_control({name}, state)",
+            lambda entity, key=key: hub.set_control_switch(control(key), entity),
+            apply=apply_control(key, MockObj("state")),
         )
