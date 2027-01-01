@@ -274,12 +274,13 @@ static const Route *find_route(AsyncWebServerRequest *request) {
 }
 
 void OpenThreadRest::setup() {
-  this->base_->init();
-  this->base_->add_handler(this);
+  auto *base = web_server_base::global_web_server_base;
+  base->init();
+  base->add_handler(this);
 }
 
 void OpenThreadRest::dump_config() {
-  ESP_LOGCONFIG(TAG, "OpenThread REST API: port %u", this->base_->get_port());
+  ESP_LOGCONFIG(TAG, "OpenThread REST API: port %u", web_server_base::global_web_server_base->get_port());
 #ifndef USE_WEBSERVER_AUTH
   ESP_LOGW(TAG, "Anyone on the network can read the Thread network key; set a login with 'auth:' under 'web_server:'");
 #endif

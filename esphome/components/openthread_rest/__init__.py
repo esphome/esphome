@@ -1,6 +1,5 @@
 import esphome.codegen as cg
 from esphome.components import openthread, web_server_base
-from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 import esphome.config_validation as cv
 from esphome.types import ConfigType
 
@@ -23,9 +22,6 @@ CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(OpenThreadRest),
-            cv.GenerateID(CONF_WEB_SERVER_BASE_ID): cv.use_id(
-                web_server_base.WebServerBase
-            ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
@@ -44,5 +40,4 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:
-    base = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
-    await cg.new_component(config, base)
+    await cg.new_component(config)
