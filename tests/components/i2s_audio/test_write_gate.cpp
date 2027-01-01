@@ -23,6 +23,23 @@ TEST(I2SWriteGate, StaysOpenWhileAWriteIsRunning) {
   EXPECT_FALSE(gate.begin_write());
 }
 
+// The buffer is checked after the close, so a write arriving during the check is refused, not lost
+TEST(I2SWriteGate, RefusesAWriteDuringTheCheck) {
+  WriteGate gate;
+  gate.open();
+  bool refused = false;
+  EXPECT_TRUE(gate.close_if_drained([&gate, &refused]() {
+    refused = !gate.begin_write();
+    return false;
+  }));
+  EXPECT_TRUE(refused);
+  gate.open();
+  EXPECT_TRUE(gate.begin_write());
+  gate.end_write();
+  // A refused write released its count, so an empty gate still closes
+  EXPECT_TRUE(gate.close_if_drained([]() { return false; }));
+}
+
 TEST(I2SWriteGate, StaysOpenWhileAudioIsBuffered) {
   WriteGate gate;
   gate.open();

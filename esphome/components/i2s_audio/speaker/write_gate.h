@@ -11,14 +11,14 @@ namespace esphome::i2s_audio {
 class WriteGate final {
  public:
   /// @brief Speaker task: accept writes, once its ring buffer exists.
-  void open() { this->open_.store(true); }
+  void open() { this->open_.store(1); }
   /// @brief Speaker task: refuse writes from now on.
-  void close() { this->open_.store(false); }
+  void close() { this->open_.store(0); }
 
   /// @brief Writer: whether the write may go ahead. If true, call end_write() after it.
   bool begin_write() {
     this->writers_.fetch_add(1);
-    if (this->open_.load()) {
+    if (this->open_.load() != 0) {
       return true;
     }
     this->writers_.fetch_sub(1);
@@ -40,7 +40,8 @@ class WriteGate final {
 
  private:
   std::atomic<uint8_t> writers_{0};
-  std::atomic<bool> open_{false};
+  // A byte, not bool: GCC on Xtensa calls out for an atomic<bool> load
+  std::atomic<uint8_t> open_{0};
 };
 
 }  // namespace esphome::i2s_audio

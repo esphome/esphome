@@ -281,12 +281,9 @@ void I2SAudioSpeaker::run_speaker_task() {
         continue;
       }
 
-      // Graceful stop: exit only after the source's exposed chunk is drained, the underlying ring
-      // buffer has nothing left to hand over, and every real-audio buffer we submitted has been
-      // confirmed played. ``has_buffered_data()`` returns bytes still sitting in the ring buffer
-      // awaiting fill().
-      if (stop_gracefully && audio_source->available() == 0 && !this->has_buffered_data() &&
-          pending_real_buffers == 0) {
+      // Graceful stop: exit only after every real-audio buffer we submitted has been confirmed played
+      // and the gate closes with nothing buffered, so a write racing the stop is played or refused
+      if (stop_gracefully && pending_real_buffers == 0 && this->close_if_drained_(*audio_source)) {
         ESP_LOGV(TAG, "Exiting: graceful stop complete");
         break;
       }
