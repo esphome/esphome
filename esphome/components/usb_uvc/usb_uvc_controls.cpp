@@ -233,9 +233,10 @@ void UVCCamera::set_control(Control control, float value) {
   // Before setup() there is no worker yet; it writes the value when a camera connects
   if (this->worker_.is_created())
     xTaskNotifyGive(this->worker_.get_handle());
-  // With a camera, the value is published once the camera has it
+  // With a camera, the value is published once the camera has it. The infrared camera does not get these values.
   const StreamState state = this->state_.load();
-  if (state == StreamState::STREAM_STATE_IDLE || state == StreamState::STREAM_STATE_CLOSING)
+  if (state == StreamState::STREAM_STATE_IDLE || state == StreamState::STREAM_STATE_CLOSING ||
+      this->is_infrared_open_())
     this->publish_control_(control, value);
 }
 

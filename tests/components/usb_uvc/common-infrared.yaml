@@ -1,0 +1,14 @@
+camera_encoder:
+  id: jpeg_encoder
+
+usb_uvc:
+  name: USB Camera
+  resolution: auto
+  infrared:
+    encoder_id: jpeg_encoder
+    resolution: 640x360
+
+switch:
+  - platform: usb_uvc
+    infrared:
+      name: USB Camera Infrared
