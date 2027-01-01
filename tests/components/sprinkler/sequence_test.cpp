@@ -186,6 +186,26 @@ TEST_F(SprinklerSequenceTest, OverlapWithPumpDelaysRunsEveryValve) {
                        {28000, "v2 off"}});
 }
 
+TEST_F(SprinklerSequenceTest, PumpOffDuringOpenDelaySwitchesWithTheValves) {
+  this->build({0, 0});
+  this->controller_->set_valve_open_delay(3);
+  this->controller_->set_pump_switch_off_during_valve_open_delay(true);
+  this->controller_->set_pump_start_delay(2);
+  this->controller_->set_valve_stop_delay(2);
+  this->controller_->start_full_cycle();
+
+  this->advance_to(30000);
+  // The pump delays apply to the first start and the last stop only
+  this->expect_events({{0, "v0 on"},
+                       {2000, "p0 on"},
+                       {12000, "v0 off"},
+                       {12000, "p0 off"},
+                       {15000, "v1 on"},
+                       {15000, "p0 on"},
+                       {25000, "p0 off"},
+                       {27000, "v1 off"}});
+}
+
 TEST_F(SprinklerSequenceTest, OpenDelayKeepsPumpOnAcrossTheGap) {
   this->build({0, 0});
   this->controller_->set_valve_open_delay(3);

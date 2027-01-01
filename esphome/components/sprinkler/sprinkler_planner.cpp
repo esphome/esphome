@@ -32,6 +32,9 @@ SprinklerPlan plan_transition(const SprinklerPlanConfig &config, const Sprinkler
   const bool same_pump = handover && zones.same_pump;
   // A pump both zones share runs straight through the handover and is not switched at all
   const bool keep_pump = same_pump && !(open_delay && config.pump_off_during_open_delay);
+  // A shared pump switched off for the open delay switches together with the valves; its delays are for a
+  // real start or stop only
+  const bool pump_off_in_gap = same_pump && !keep_pump;
 
   // Offsets from the moment flow to the "from" zone ends
   StepList stop;
@@ -39,7 +42,7 @@ SprinklerPlan plan_transition(const SprinklerPlanConfig &config, const Sprinkler
     if (!zones.from_has_pump || keep_pump) {
       stop.add(0, SprinklerStepOp::SPRINKLER_STEP_OP_FROM_VALVE_OFF);
     } else {
-      const uint32_t delay = zones.from_pump_held ? 0 : config.stop_delay_ms;
+      const uint32_t delay = (zones.from_pump_held || pump_off_in_gap) ? 0 : config.stop_delay_ms;
       if (delay != 0 && config.stop_delay_is_valve_delay) {
         stop.add(0, SprinklerStepOp::SPRINKLER_STEP_OP_FROM_PUMP_OFF);
         stop.add(delay, SprinklerStepOp::SPRINKLER_STEP_OP_FROM_VALVE_OFF);
@@ -57,7 +60,7 @@ SprinklerPlan plan_transition(const SprinklerPlanConfig &config, const Sprinkler
     if (!zones.to_has_pump || keep_pump) {
       start.add(0, SprinklerStepOp::SPRINKLER_STEP_OP_TO_VALVE_ON);
     } else {
-      flow_delay = zones.to_pump_held ? 0 : config.start_delay_ms;
+      flow_delay = (zones.to_pump_held || pump_off_in_gap) ? 0 : config.start_delay_ms;
       if (flow_delay != 0 && config.start_delay_is_valve_delay) {
         start.add(0, SprinklerStepOp::SPRINKLER_STEP_OP_TO_PUMP_ON);
         start.add(flow_delay, SprinklerStepOp::SPRINKLER_STEP_OP_TO_VALVE_ON);
@@ -73,8 +76,11 @@ SprinklerPlan plan_transition(const SprinklerPlanConfig &config, const Sprinkler
   uint32_t start_base = 0;
   if (handover) {
     if (open_delay) {
-      start_base = shortfall(stop.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_FROM_VALVE_OFF) + config.switching_ms,
-                             start.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_TO_VALVE_ON));
+      // The open delay is time without water, so the pump delays count towards it; the old valve still
+      // closes before the new one opens
+      start_base = std::max(shortfall(config.switching_ms, flow_delay),
+                            shortfall(stop.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_FROM_VALVE_OFF),
+                                      start.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_TO_VALVE_ON)));
       if (same_pump && !keep_pump) {
         start_base = std::max(start_base, shortfall(stop.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_FROM_PUMP_OFF),
                                                     start.offset_of(SprinklerStepOp::SPRINKLER_STEP_OP_TO_PUMP_ON)));

@@ -118,13 +118,20 @@ INSTANTIATE_TEST_SUITE_P(
                  SAME_PUMP,
                  {{0, A_OFF}, {SW, B_ON}, {SW, RUN_B}},
                  0},
-        // Handover, the pump is switched off during the open delay: the valves are SW apart
+        // Handover, the pump is switched off during the open delay: it switches with the valves, without its delays
         PlanCase{"SamePumpOpenDelayPumpOff",
                  VALVE_DELAY,
                  PUMP_DELAY,
                  OPEN_DELAY_PUMP_OFF,
                  SAME_PUMP,
-                 {{0, A_OFF}, {DE, PUMP_A_OFF}, {DE, PUMP_B_ON}, {DE + DS, B_ON}, {DE + DS, RUN_B}},
+                 {{0, A_OFF}, {0, PUMP_A_OFF}, {SW, B_ON}, {SW, PUMP_B_ON}, {SW, RUN_B}},
+                 0},
+        PlanCase{"SamePumpOpenDelayPumpOffOtherDelays",
+                 PUMP_DELAY,
+                 VALVE_DELAY,
+                 OPEN_DELAY_PUMP_OFF,
+                 SAME_PUMP,
+                 {{0, A_OFF}, {0, PUMP_A_OFF}, {SW, B_ON}, {SW, PUMP_B_ON}, {SW, RUN_B}},
                  0},
         PlanCase{"SamePumpOpenDelayPumpOffNoDelays",
                  NO_DELAY,
@@ -158,7 +165,15 @@ INSTANTIATE_TEST_SUITE_P(
                  VALVE_DELAY,
                  OPEN_DELAY,
                  TWO_PUMPS,
-                 {{0, PUMP_A_OFF}, {DE, A_OFF}, {DE + SW - DS, PUMP_B_ON}, {DE + SW, B_ON}, {DE + SW, RUN_B}},
+                 {{0, PUMP_A_OFF}, {DE, A_OFF}, {SW - DS, PUMP_B_ON}, {SW, B_ON}, {SW, RUN_B}},
+                 0},
+        // The pump delays fill the open delay: the new valve opens as the old one closes
+        PlanCase{"TwoPumpsOpenDelayValveFirstStart",
+                 PUMP_DELAY,
+                 VALVE_DELAY,
+                 OPEN_DELAY,
+                 TWO_PUMPS,
+                 {{0, PUMP_A_OFF}, {DE, A_OFF}, {DE, B_ON}, {DE + DS, PUMP_B_ON}, {DE + DS, RUN_B}},
                  0}),
     [](const ::testing::TestParamInfo<PlanCase> &info) { return std::string(info.param.name); });
 
@@ -179,6 +194,7 @@ static void check_rules(const SprinklerPlanConfig &config, const SprinklerPlanZo
   uint32_t flow_a_end = 0;
   uint32_t valve_a_off_at = 0;
   uint32_t valve_b_on_at = 0;
+  uint32_t run_start_at = 0;
   uint32_t last_offset = 0;
 
   auto flow_a = [&]() { return valve_a && (pump_a || !zones.from_has_pump); };
@@ -220,6 +236,7 @@ static void check_rules(const SprinklerPlanConfig &config, const SprinklerPlanZo
       case SPRINKLER_STEP_OP_TO_RUN_START:
         EXPECT_TRUE(flow_b()) << "the run clock starts before water flows";
         run_started = true;
+        run_start_at = step.offset_ms;
         break;
     }
     if (flowed_a && !flow_a())
@@ -244,7 +261,8 @@ static void check_rules(const SprinklerPlanConfig &config, const SprinklerPlanZo
     EXPECT_FALSE(pump_a);
   }
   if (open_delay && zones.from && zones.to) {
-    EXPECT_GE(valve_b_on_at, valve_a_off_at + config.switching_ms);
+    EXPECT_GE(run_start_at, flow_a_end + config.switching_ms) << "water returns before the open delay is over";
+    EXPECT_GE(valve_b_on_at, valve_a_off_at) << "two valves are open together";
   }
 }
 
