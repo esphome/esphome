@@ -652,21 +652,24 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, float rssi,
     this->handle_message_(device, frame, rssi, now);
 }
 
+void HomematicIP::finish_unpairing_(Device &device, uint32_t counter, uint32_t now) {
+  ESP_LOGI(TAG, "Device %" PRIu32 ": unpaired", this->number_(device));
+#ifdef USE_HOMEMATICIP_UNPAIR
+  device.unpaired_ = true;
+#endif
+  this->drop_requests_(device);
+  device.counter_ = counter;
+#ifdef USE_HOMEMATICIP_SLEEPING
+  this->cancel_timeout(this->number_(device));
+#endif
+  device.publish_({}, true);
+  device.publish_contact_(false, NAN, now);  // Last, as an automation can send a command then
+}
+
 void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now) {
   const uint32_t counter = frame.counter();
   if (device.is_unpairing_() && device.verified_ && is_ready_to_unpair(frame)) {
-    // The confirmation was sent as the reply. If the device missed it, this starts again.
-    ESP_LOGI(TAG, "Device %" PRIu32 ": unpaired", this->number_(device));
-#ifdef USE_HOMEMATICIP_UNPAIR
-    device.unpaired_ = true;
-#endif
-    this->drop_requests_(device);
-    device.counter_ = counter;
-#ifdef USE_HOMEMATICIP_SLEEPING
-    this->cancel_timeout(this->number_(device));
-#endif
-    device.publish_({}, true);
-    device.publish_contact_(false, NAN, now);  // Last, as an automation can send a command then
+    this->finish_unpairing_(device, counter, now);
     return;
   }
   const auto payload = frame.payload();
