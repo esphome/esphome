@@ -764,15 +764,13 @@ MQTTTopicSource MQTTClientComponent::copy_topic(StringRef topic) {
   return {copied_topic_builder, copy};
 }
 
-void MQTTClientComponent::add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, bool boxed,
-                                            uint8_t qos) {
+void MQTTClientComponent::add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, uint8_t qos) {
   auto &subscription = this->subscriptions_.emplace_back(MQTTSubscription{
       .topic = topic,
       .callback = callback,
       .resubscribe_timeout = 0,
       .qos = qos,
       .subscribed = false,
-      .boxed = boxed,
       .removed = false,
   });
   this->resubscribe_subscription_(&subscription);
@@ -815,8 +813,7 @@ void MQTTClientComponent::erase_removed_subscriptions_() {
   auto it = this->subscriptions_.begin();
   while (it != this->subscriptions_.end()) {
     if (it->removed) {
-      if (it->boxed)
-        it->callback.free_boxed();
+      it->callback.free_if_boxed();
       if (it->topic.builder == copied_topic_builder)
         delete[] static_cast<const char *>(it->topic.context);  // NOLINT(cppcoreguidelines-owning-memory)
       it = this->subscriptions_.erase(it);
@@ -909,8 +906,10 @@ inline void ESPHOME_ALWAYS_INLINE MQTTClientComponent::dispatch_message_(StringR
     const size_t count = this->subscriptions_.size();
     for (size_t i = 0; i < count; i++) {
       const auto &subscription = this->subscriptions_[i];
-      if (!subscription.removed && topic_matches(topic.c_str(), subscription.topic))
+      if (!subscription.removed && subscription.callback.fn_ != nullptr &&
+          topic_matches(topic.c_str(), subscription.topic)) {
         subscription.callback.call(topic, payload);
+      }
     }
   }
   if (outermost && this->removed_while_dispatching_) {

@@ -36,9 +36,19 @@ static void on_send_report(const uint8_t *mac_addr, esp_now_send_status_t status
 }
 #endif
 
-void init_radio() {
+void init_radio(uint8_t /*channel*/) {
   wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-  ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+#ifdef USE_ESP32_HOSTED
+  // esp_wifi_get_mode() asks the co-processor, whose Wi-Fi keeps running when only this chip restarts, but the host
+  // library needs esp_wifi_init() once per boot; a second call returns ESP_ERR_INVALID_STATE
+  esp_err_t init_err = esp_wifi_init(&cfg);
+  if (init_err != ESP_ERR_INVALID_STATE)
+    ESP_ERROR_CHECK(init_err);
+#else
+  wifi_mode_t mode;
+  if (esp_wifi_get_mode(&mode) == ESP_ERR_WIFI_NOT_INIT)  // disable() leaves it set up; a second init fails
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+#endif
   ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
   ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
   ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));

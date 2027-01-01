@@ -1,0 +1,13 @@
+# Without an ECDSA key: ECDSA and ECDH are left out, and big numbers have no room for P-521
+packages:
+  uart: !include ../../test_build_components/common/uart/esp32-idf.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+uart_ssh:
+  - uart_id: uart_bus
+    host_key_type: ssh-ed25519
+    authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJiU+1WzgdSZIHTn7Le72gp39XeS8Csx7WcObqAYpDkn test-ed25519
