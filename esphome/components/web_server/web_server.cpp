@@ -113,8 +113,10 @@ template<> constexpr bool GET_ONLY_DOMAIN<text_sensor::TextSensor> = true;
 template<> constexpr bool GET_ONLY_DOMAIN<event::Event> = true;
 #endif
 
-// The REST domains, one per entity type in entity_types.h; media_player is not exposed over HTTP.
+// The REST domains, one per entity type in entity_types.h; humidifier and media_player are not exposed over HTTP.
 // NOLINTBEGIN(bugprone-macro-parentheses)
+#pragma push_macro("USE_HUMIDIFIER")
+#undef USE_HUMIDIFIER
 #pragma push_macro("USE_MEDIA_PLAYER")
 #undef USE_MEDIA_PLAYER
 
@@ -179,6 +181,7 @@ static constexpr std::array<ListEntry, DOMAIN_COUNT> LIST_ENTRIES PROGMEM = {{
 #undef ENTITY_TYPE_
 #undef ENTITY_CONTROLLER_TYPE_
 #pragma pop_macro("USE_MEDIA_PLAYER")
+#pragma pop_macro("USE_HUMIDIFIER")
 // NOLINTEND(bugprone-macro-parentheses)
 
 void ListEntitiesIterator::begin() {
