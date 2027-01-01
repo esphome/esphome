@@ -1,7 +1,6 @@
 #include "openthread_rest.h"
 #if defined(USE_ESP32) && defined(USE_OPENTHREAD_BORDER_ROUTER)
 
-#include "esphome/components/json/json_util.h"
 #include "esphome/components/openthread/openthread.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
@@ -12,6 +11,7 @@
 #include <openthread/link.h>
 #include <openthread/thread.h>
 
+#include <cinttypes>
 #include <cstring>
 
 namespace esphome::openthread_rest {
@@ -21,41 +21,104 @@ ESPHOME_LOG_TAG(TAG, "openthread_rest");
 static constexpr const char *JSON_TYPE = "application/json";
 static constexpr const char *TEXT_TYPE = "text/plain";
 static constexpr int LOCK_TIMEOUT_MS = 1000;
-// OpenThread's version strings are at most 128 bytes; the rest is for quotes and escapes
+// OpenThread's version strings are at most 128 characters
 static constexpr size_t MAX_VERSION_SIZE = 129;
-static constexpr size_t MAX_JSON_STRING = 192;
+// Room for the longest version string with every character escaped, plus the quotes
+static constexpr size_t MAX_JSON_STRING_SIZE = (MAX_VERSION_SIZE - 1) * JSON_ESCAPE_MAX_EXPANSION + 3;
+// The longest dataset JSON is 703 characters: every field, the largest numbers, a name of 16 control characters
+// and a mesh local prefix of OT_IP6_PREFIX_STRING_SIZE - 1 characters
+static constexpr size_t MAX_DATASET_JSON_SIZE = 704;
 
 // Runs fn(instance) under the OpenThread lock, or answers 503. Copy the data out in fn and send it afterwards:
 // a slow client must not hold up the Thread stack.
 template<typename F> static bool read_instance(AsyncWebServerRequest *request, F &&fn) {
-  {
-    auto lock = openthread::InstanceLock::try_acquire(LOCK_TIMEOUT_MS);
-    if (lock) {
-      fn(lock.get_instance());
-      return true;
-    }
+  auto lock = openthread::InstanceLock::try_acquire(LOCK_TIMEOUT_MS);
+  if (!lock) {
+    request->send(503);
+    return false;
   }
-  request->send(503);
-  return false;
+  fn(lock.get_instance());
+  return true;
 }
 
+// Writes JSON into a fixed buffer. Text that does not fit is dropped, and the buffer stays null terminated.
+class JsonWriter {
+ public:
+  template<size_t N> explicit JsonWriter(char (&buf)[N]) : buf_(buf), size_(N) { buf[0] = '\0'; }
+
+  // A string value, escaped
+  void str(const char *value) {
+    this->raw_("\"");
+    if (this->pos_ < this->size_) {
+      const char *escaped =
+          json_escape_into_buffer({this->buf_ + this->pos_, this->size_ - this->pos_}, StringRef(value));
+      this->pos_ += strlen(escaped);
+    }
+    this->raw_("\"");
+  }
+  void key(const char *name) {
+    this->raw_(this->first_ ? "\"" : ",\"");
+    this->first_ = false;
+    this->raw_(name);
+    this->raw_("\":");
+  }
+  // A string value that needs no escaping
+  void text(const char *name, const char *value) {
+    this->key(name);
+    this->raw_("\"");
+    this->raw_(value);
+    this->raw_("\"");
+  }
+  void hex(const char *name, const uint8_t *data, size_t length) {
+    char hex[format_hex_size(OT_NETWORK_KEY_SIZE)];
+    this->text(name, format_hex_to(hex, data, length));
+  }
+  void num(const char *name, uint32_t value) {
+    this->key(name);
+    char digits[UINT32_MAX_STR_SIZE];
+    uint32_to_str(digits, value);
+    this->raw_(digits);
+  }
+  void num64(const char *name, uint64_t value) {
+    this->key(name);
+    this->pos_ = buf_append_printf(this->buf_, this->size_, this->pos_, "%" PRIu64, value);
+  }
+  void flag(const char *name, bool value) {
+    this->key(name);
+    this->raw_(value ? "true" : "false");
+  }
+  void begin_object() {
+    this->raw_("{");
+    this->first_ = true;
+  }
+  void begin_object(const char *name) {
+    this->key(name);
+    this->begin_object();
+  }
+  void end_object() {
+    this->raw_("}");
+    this->first_ = false;
+  }
+
+ protected:
+  void raw_(const char *value) { this->pos_ = buf_append_str(this->buf_, this->size_, this->pos_, value); }
+
+  char *buf_;
+  size_t size_;
+  size_t pos_{0};
+  bool first_{true};
+};
+
 static void send_json_string(AsyncWebServerRequest *request, const char *value) {
-  JsonDocument doc;
-  doc.set(json::linked(value));
-  char body[MAX_JSON_STRING];
-  serializeJson(doc, body);
+  char body[MAX_JSON_STRING_SIZE];
+  JsonWriter out(body);
+  out.str(value);
   request->send(200, JSON_TYPE, body);
 }
 
 template<size_t N> static void send_json_hex(AsyncWebServerRequest *request, const uint8_t (&data)[N]) {
-  char hex[N * 2 + 1];
-  format_hex_to(hex, data, N);
-  send_json_string(request, hex);
-}
-
-template<size_t N> static void add_hex(JsonObject root, const char *key, const uint8_t (&data)[N]) {
-  char hex[N * 2 + 1];
-  root[json::linked(key)] = format_hex_to(hex, data, N);
+  char hex[format_hex_size(N)];
+  send_json_string(request, format_hex_to(hex, data, N));
 }
 
 static void get_border_agent_id(AsyncWebServerRequest *request) {
@@ -89,56 +152,80 @@ static void get_coprocessor_version(AsyncWebServerRequest *request) {
     send_json_string(request, version);
 }
 
-static void add_dataset(JsonObject root, const otOperationalDataset &dataset) {
-  // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
+static void write_dataset(JsonWriter &out, const otOperationalDataset &dataset) {
   const otOperationalDatasetComponents &has = dataset.mComponents;
+  out.begin_object();
   if (has.mIsActiveTimestampPresent) {
-    JsonObject timestamp = root["activeTimestamp"].to<JsonObject>();
-    timestamp["seconds"] = dataset.mActiveTimestamp.mSeconds;
-    timestamp["ticks"] = dataset.mActiveTimestamp.mTicks;
-    timestamp["authoritative"] = dataset.mActiveTimestamp.mAuthoritative;
+    out.begin_object("activeTimestamp");
+    out.num64("seconds", dataset.mActiveTimestamp.mSeconds);
+    out.num("ticks", dataset.mActiveTimestamp.mTicks);
+    out.flag("authoritative", dataset.mActiveTimestamp.mAuthoritative);
+    out.end_object();
   }
   if (has.mIsNetworkKeyPresent)
-    add_hex(root, "networkKey", dataset.mNetworkKey.m8);
-  if (has.mIsNetworkNamePresent)
-    root["networkName"] = dataset.mNetworkName.m8;
+    out.hex("networkKey", dataset.mNetworkKey.m8, sizeof(dataset.mNetworkKey.m8));
+  if (has.mIsNetworkNamePresent) {
+    out.key("networkName");
+    out.str(dataset.mNetworkName.m8);
+  }
   if (has.mIsExtendedPanIdPresent)
-    add_hex(root, "extPanId", dataset.mExtendedPanId.m8);
+    out.hex("extPanId", dataset.mExtendedPanId.m8, sizeof(dataset.mExtendedPanId.m8));
   if (has.mIsMeshLocalPrefixPresent) {
     otIp6Prefix prefix{};
     memcpy(prefix.mPrefix.mFields.m8, dataset.mMeshLocalPrefix.m8, sizeof(dataset.mMeshLocalPrefix.m8));
     prefix.mLength = OT_IP6_PREFIX_BITSIZE;
     char text[OT_IP6_PREFIX_STRING_SIZE];
     otIp6PrefixToString(&prefix, text, sizeof(text));
-    root["meshLocalPrefix"] = text;
+    out.text("meshLocalPrefix", text);
   }
   if (has.mIsPanIdPresent)
-    root["panId"] = dataset.mPanId;
+    out.num("panId", dataset.mPanId);
   if (has.mIsChannelPresent)
-    root["channel"] = dataset.mChannel;
+    out.num("channel", dataset.mChannel);
   if (has.mIsPskcPresent)
-    add_hex(root, "pskc", dataset.mPskc.m8);
+    out.hex("pskc", dataset.mPskc.m8, sizeof(dataset.mPskc.m8));
   if (has.mIsSecurityPolicyPresent) {
     const otSecurityPolicy &from = dataset.mSecurityPolicy;
-    JsonObject policy = root["securityPolicy"].to<JsonObject>();
-    // Bit fields cannot bind to ArduinoJson's references, hence the casts
-    policy["rotationTime"] = from.mRotationTime;
-    policy["obtainNetworkKey"] = static_cast<bool>(from.mObtainNetworkKeyEnabled);
-    policy["nativeCommissioning"] = static_cast<bool>(from.mNativeCommissioningEnabled);
-    policy["routers"] = static_cast<bool>(from.mRoutersEnabled);
-    policy["externalCommissioning"] = static_cast<bool>(from.mExternalCommissioningEnabled);
-    policy["commercialCommissioning"] = static_cast<bool>(from.mCommercialCommissioningEnabled);
-    policy["autonomousEnrollment"] = static_cast<bool>(from.mAutonomousEnrollmentEnabled);
-    policy["networkKeyProvisioning"] = static_cast<bool>(from.mNetworkKeyProvisioningEnabled);
-    policy["tobleLink"] = static_cast<bool>(from.mTobleLinkEnabled);
-    policy["nonCcmRouters"] = static_cast<bool>(from.mNonCcmRoutersEnabled);
+    out.begin_object("securityPolicy");
+    out.num("rotationTime", from.mRotationTime);
+    out.flag("obtainNetworkKey", from.mObtainNetworkKeyEnabled);
+    out.flag("nativeCommissioning", from.mNativeCommissioningEnabled);
+    out.flag("routers", from.mRoutersEnabled);
+    out.flag("externalCommissioning", from.mExternalCommissioningEnabled);
+    out.flag("commercialCommissioning", from.mCommercialCommissioningEnabled);
+    out.flag("autonomousEnrollment", from.mAutonomousEnrollmentEnabled);
+    out.flag("networkKeyProvisioning", from.mNetworkKeyProvisioningEnabled);
+    out.flag("tobleLink", from.mTobleLinkEnabled);
+    out.flag("nonCcmRouters", from.mNonCcmRoutersEnabled);
+    out.end_object();
   }
   if (has.mIsChannelMaskPresent)
-    root["channelMask"] = dataset.mChannelMask;
-  // NOLINTEND(clang-analyzer-cplusplus.NewDeleteLeaks)
+    out.num("channelMask", dataset.mChannelMask);
+  out.end_object();
 }
 
-static void send_dataset_tlvs(AsyncWebServerRequest *request) {
+// Kept apart so their buffers do not add up on the HTTP server's small stack
+__attribute__((noinline)) static void send_dataset_hex(AsyncWebServerRequest *request,
+                                                       const otOperationalDatasetTlvs &tlvs) {
+  char hex[format_hex_size(sizeof(tlvs.mTlvs))];
+  format_hex_to(hex, tlvs.mTlvs, tlvs.mLength);
+  request->send(200, TEXT_TYPE, hex);
+}
+
+__attribute__((noinline)) static void send_dataset_json(AsyncWebServerRequest *request,
+                                                        const otOperationalDatasetTlvs &tlvs) {
+  otOperationalDataset dataset;
+  if (otDatasetParseTlvs(&tlvs, &dataset) != OT_ERROR_NONE) {
+    request->send(500);
+    return;
+  }
+  char body[MAX_DATASET_JSON_SIZE];
+  JsonWriter out(body);
+  write_dataset(out, dataset);
+  request->send(200, JSON_TYPE, body);
+}
+
+static void get_active_dataset(AsyncWebServerRequest *request) {
   otOperationalDatasetTlvs tlvs;
   otError err;
   if (!read_instance(request, [&](otInstance *instance) { err = otDatasetGetActiveTlvs(instance, &tlvs); }))
@@ -147,29 +234,12 @@ static void send_dataset_tlvs(AsyncWebServerRequest *request) {
     request->send(204);
     return;
   }
-  char hex[sizeof(tlvs.mTlvs) * 2 + 1];
-  format_hex_to(hex, tlvs.mTlvs, tlvs.mLength);
-  request->send(200, TEXT_TYPE, hex);
-}
-
-static void get_active_dataset(AsyncWebServerRequest *request) {
-  char accept[128];  // a longer header gets JSON, the default
-  const size_t accept_len = request->get_header_to("Accept", accept);
-  if (accept_len != 0 && accept_len != SIZE_MAX && strncmp(accept, TEXT_TYPE, strlen(TEXT_TYPE)) == 0) {
-    send_dataset_tlvs(request);
-    return;
+  char accept[128]{};  // a longer header gets JSON, the default
+  if (request->get_header_to("Accept", accept) != SIZE_MAX && StringRef(accept).starts_with(TEXT_TYPE)) {
+    send_dataset_hex(request, tlvs);
+  } else {
+    send_dataset_json(request, tlvs);
   }
-  otOperationalDataset dataset;
-  otError err;
-  if (!read_instance(request, [&](otInstance *instance) { err = otDatasetGetActive(instance, &dataset); }))
-    return;
-  if (err != OT_ERROR_NONE) {
-    request->send(204);
-    return;
-  }
-  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
-  auto body = json::build_json([&dataset](JsonObject root) { add_dataset(root, dataset); });
-  request->send(200, JSON_TYPE, body.c_str());
 }
 
 // Always empty, as no action can be queued. Clients also probe this path: a 404 means the older API with
@@ -179,7 +249,13 @@ static void get_actions(AsyncWebServerRequest *request) {
                 R"({"data":[],"meta":{"collection":{"offset":0,"limit":0,"total":0,"pending":0}}})");
 }
 
-const OpenThreadRest::Route OpenThreadRest::ROUTES[] = {
+using get_handler_t = void (*)(AsyncWebServerRequest *request);
+struct Route {
+  const char *path;
+  get_handler_t get;
+};
+
+static constexpr Route ROUTES[] = {
     {"/node/ba-id", get_border_agent_id},
     {"/node/ext-address", get_ext_address},
     {"/node/state", get_state},
@@ -188,7 +264,7 @@ const OpenThreadRest::Route OpenThreadRest::ROUTES[] = {
     {"/api/actions", get_actions},
 };
 
-const OpenThreadRest::Route *OpenThreadRest::find_route(AsyncWebServerRequest *request) {
+static const Route *find_route(AsyncWebServerRequest *request) {
   const StringRef url = request->encoded_url();
   for (const Route &route : ROUTES) {
     if (url == route.path)
@@ -214,9 +290,8 @@ bool OpenThreadRest::canHandle(AsyncWebServerRequest *request) const { return fi
 void OpenThreadRest::handleRequest(AsyncWebServerRequest *request) {
   const auto method = request->method();
   if (method != HTTP_GET) {
-    AsyncWebServerResponse *response = request->beginResponse(method == HTTP_OPTIONS ? 204 : 405, nullptr);
-    response->addHeader("Allow", "GET, OPTIONS");
-    request->send(response);
+    httpd_resp_set_hdr(*request, "Allow", "GET, OPTIONS");
+    request->send(method == HTTP_OPTIONS ? 204 : 405);
     return;
   }
   find_route(request)->get(request);

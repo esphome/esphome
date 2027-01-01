@@ -4,7 +4,7 @@ from esphome.components.web_server_base import CONF_WEB_SERVER_BASE_ID
 import esphome.config_validation as cv
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["json", "web_server_base"]
+AUTO_LOAD = ["web_server_base"]
 CODEOWNERS = ["@linkedupbits"]
 DEPENDENCIES = ["openthread"]
 DOMAIN = "openthread_rest"

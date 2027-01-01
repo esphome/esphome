@@ -14,8 +14,6 @@ namespace esphome::openthread_rest {
  * https://github.com/openthread/ot-br-posix/blob/main/src/rest/openapi.yaml
  * Espressif's ESP-IDF border router, esp-thread-br, serves a compatible API:
  * https://github.com/espressif/esp-thread-br/blob/main/components/esp_ot_br_server/src/openapi.yaml
- *
- * Requests are answered on the HTTP server's task; OpenThread is only read under its lock.
  */
 class OpenThreadRest final : public Component, public AsyncWebHandler {
  public:
@@ -30,15 +28,6 @@ class OpenThreadRest final : public Component, public AsyncWebHandler {
   void handleRequest(AsyncWebServerRequest *request) override;
 
  protected:
-  using get_handler_t = void (*)(AsyncWebServerRequest *request);
-  struct Route {
-    const char *path;
-    get_handler_t get;
-  };
-  static const Route ROUTES[];
-
-  static const Route *find_route(AsyncWebServerRequest *request);
-
   web_server_base::WebServerBase *base_;
 };
 
