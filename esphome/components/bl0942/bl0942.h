@@ -64,6 +64,9 @@ static constexpr float BL0942_UREF = 15883.34116;  // calculated for (390k x 5 /
 static constexpr float BL0942_IREF = 251065.6814;  // calculated for 1mR shunt
 static constexpr float BL0942_EREF = 5347.484240;  // calculated using UREF and IREF
 
+// Above any value of the 24-bit counter
+static constexpr uint32_t BL0942_CF_CNT_UNKNOWN = UINT32_MAX;
+
 struct DataPacket {
   uint8_t frame_header;
   uint24_le_t i_rms;
@@ -88,6 +91,7 @@ class BL0942 final : public PollingComponent, public uart::UARTDevice {
  public:
   // Power may be negative: the chip measures both directions
   SUB_SENSORS((voltage, "Voltage"), (current, "Current"), (power, "Power"), (energy, "Energy"),
+              (import_active_energy, "Import active energy"), (export_active_energy, "Export active energy"),
               (frequency, "Frequency"))
   void set_line_freq(LineFrequency freq) { this->line_freq_ = freq; }
   void set_address(uint8_t address) { this->address_ = address; }
@@ -115,6 +119,10 @@ class BL0942 final : public PollingComponent, public uart::UARTDevice {
   void dump_config() override;
 
  protected:
+  // Energy pulses per direction since the first packet
+  uint32_t import_cf_cnt_ = 0;
+  uint32_t export_cf_cnt_ = 0;
+  uint32_t last_cf_cnt_ = BL0942_CF_CNT_UNKNOWN;
   // Divide by this to turn into Watt
   float power_reference_ = BL0942_PREF;
   bool power_reference_set_ = false;
@@ -137,5 +145,6 @@ class BL0942 final : public PollingComponent, public uart::UARTDevice {
   int read_reg_(uint8_t reg);
   void write_reg_(uint8_t reg, uint32_t val);
   void received_package_(DataPacket *data);
+  void count_direction_(uint32_t cf_cnt, bool reverse);
 };
 }  // namespace esphome::bl0942

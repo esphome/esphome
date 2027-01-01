@@ -2,7 +2,6 @@
 
 #include <cmath>
 #include <cstdint>
-#include <vector>
 
 #include "esphome/components/bl0942/bl0942.h"
 #include "esphome/components/sensor/sensor.h"
@@ -11,23 +10,6 @@
 namespace esphome::bl0942::testing {
 
 namespace {
-
-using Bytes = std::vector<uint8_t>;
-
-// A full packet for the given voltage register value, as the chip at address 0 sends it: the
-// checksum is the sum of the read command and the first 22 bytes, inverted.
-Bytes packet(uint32_t v_rms) {
-  Bytes bytes(23, 0x00);
-  bytes[0] = 0x55;
-  bytes[4] = (uint8_t) v_rms;
-  bytes[5] = (uint8_t) (v_rms >> 8);
-  bytes[6] = (uint8_t) (v_rms >> 16);
-  uint8_t sum = 0x58;
-  for (size_t i = 0; i != 22; i++)
-    sum += bytes[i];
-  bytes[22] = sum ^ 0xFF;
-  return bytes;
-}
 
 // The voltage register value which reads as this many volts with the default reference.
 constexpr uint32_t volts(float v) { return (uint32_t) (v * BL0942_UREF); }

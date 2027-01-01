@@ -5,7 +5,9 @@ from esphome.const import (
     CONF_ADDRESS,
     CONF_CURRENT,
     CONF_ENERGY,
+    CONF_EXPORT_ACTIVE_ENERGY,
     CONF_FREQUENCY,
+    CONF_IMPORT_ACTIVE_ENERGY,
     CONF_LINE_FREQUENCY,
     CONF_POWER,
     CONF_RESET,
@@ -43,6 +45,12 @@ CONFIG_SCHEMA = (
                 kind=sensor.POWER, accuracy_decimals=1
             ),
             cv.Optional(CONF_ENERGY): sensor.sensor_schema(kind=sensor.ENERGY_KWH),
+            cv.Optional(CONF_IMPORT_ACTIVE_ENERGY): sensor.sensor_schema(
+                kind=sensor.ENERGY_KWH
+            ),
+            cv.Optional(CONF_EXPORT_ACTIVE_ENERGY): sensor.sensor_schema(
+                kind=sensor.ENERGY_KWH
+            ),
             cv.Optional(CONF_FREQUENCY): sensor.sensor_schema(
                 kind=sensor.FREQUENCY, accuracy_decimals=2
             ),
@@ -70,7 +78,13 @@ async def to_code(config: ConfigType) -> None:
     var = await uart.new_uart_component(config)
 
     await sensor.sub_sensors(config, hub=var).each(
-        CONF_VOLTAGE, CONF_CURRENT, CONF_POWER, CONF_ENERGY, CONF_FREQUENCY
+        CONF_VOLTAGE,
+        CONF_CURRENT,
+        CONF_POWER,
+        CONF_ENERGY,
+        CONF_IMPORT_ACTIVE_ENERGY,
+        CONF_EXPORT_ACTIVE_ENERGY,
+        CONF_FREQUENCY,
     )
     cg.add(var.set_line_freq(config[CONF_LINE_FREQUENCY]))
     cg.add(var.set_address(config[CONF_ADDRESS]))
