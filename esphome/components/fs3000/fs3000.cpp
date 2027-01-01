@@ -49,8 +49,8 @@ void FS3000Component::update() {
     return;
   }
 
-  // raw value information is 12 bits
-  uint16_t raw_value = encode_uint16(data[1], data[2]);
+  // raw value information is 12 bits; only the low four bits of the high byte are valid
+  uint16_t raw_value = encode_uint16(data[1] & 0x0F, data[2]);
   ESP_LOGV(TAG, "Got raw reading=%i", raw_value);
 
   // convert and publish the raw value into m/s using the table of data points in the datasheet
