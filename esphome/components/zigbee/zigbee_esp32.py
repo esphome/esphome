@@ -554,7 +554,12 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
 
 
-request_setup_slot = cg.slot_counter("ZIGBEE_MAX_SETUPS")
+_request_setup_slot = cg.slot_counter("ZIGBEE_MAX_SETUPS")
+
+
+def register_setup_hook(zb, entity):
+    _request_setup_slot()
+    cg.add(zb.add_setup_callback(cg.RawExpression(f"[]() {{ {entity}->zb_setup(); }}")))
 
 
 def _initial_value(attr: ConfigType) -> Any:

@@ -10,7 +10,7 @@ from .. import consume_endpoint
 from ..const import CONF_CLUSTER_ID, CONF_ZIGBEE_ID, ZigbeeComponent, zigbee_ns
 from ..endpoints_zephyr import endpoint_ids
 from ..zigbee_ep_esp32 import add_clusters_to_first_ep, get_first_ep_num
-from ..zigbee_esp32 import request_setup_slot
+from ..zigbee_esp32 import register_setup_hook
 from ..zigbee_zephyr import (
     ZigbeeClusterDesc,
     add_zcl_device_handler,
@@ -68,8 +68,7 @@ async def to_code(config: ConfigType) -> None:
         zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
         var = await cg.new_component(config, zb, get_first_ep_num())
         await time_.register_time(var, config)
-        request_setup_slot()
-        cg.add(zb.add_setup_entity(var))
+        register_setup_hook(zb, var)
 
 
 async def _add_time_zephyr(config: ConfigType) -> None:

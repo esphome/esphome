@@ -492,9 +492,7 @@ void ZigbeeComponent::setup() {
   }
 
 #ifdef ZIGBEE_MAX_SETUPS
-  for (auto *entity : this->setup_list_) {
-    entity->zb_setup();
-  }
+  setup_callbacks_.call();
 #endif
 
   // Start the Zigbee task with priority 1 to ensure main loop can still run even if Zigbee is busy
