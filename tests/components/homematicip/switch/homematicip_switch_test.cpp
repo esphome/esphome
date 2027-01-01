@@ -981,10 +981,7 @@ TEST_F(HomematicIPTest, AnswersCountForTheDutyCycle) {
     this->run_(300);
   }
   this->replay_(to_packet(this->switch_.last), 2000, 60);
-  uint32_t sent_us = 0;
-  for (const Bytes &packet : this->radio_.sent)
-    sent_us += airtime_us(packet.size());
-  EXPECT_LE(sent_us, 36000000u);
+  EXPECT_LE(this->radio_.sent_us(), 36000000u);
   // But only for an hour
   delay(70 * 60 * 1000);
   this->control_(true);
@@ -1166,10 +1163,7 @@ TEST_F(HomematicIPTwoDevicesTest, CommandsToALostDeviceLeaveAirtimeForTheOther) 
       this->relay_2_->control(ms / pause % 2 == 0);
       this->run_(pause);
     }
-    uint32_t airtime_ms = 0;
-    for (const Bytes &packet : this->radio_.sent)
-      airtime_ms += airtime_us(packet.size()) / 1000;
-    EXPECT_LT(airtime_ms, 13000u) << pause;
+    EXPECT_LT(this->radio_.sent_us(), 13000000u) << pause;
     this->control_(true, 1500);
     EXPECT_TRUE(this->switch_.relay) << pause;
     this->control_(false);

@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <random>
 #include <string>
 #include <unistd.h>
@@ -262,6 +263,11 @@ struct Radio : public packet_interface::PacketInterface {
   bool is_polite{false};   // They wait until the channel is free
   std::deque<OnAir> on_air;
   std::vector<std::pair<uint32_t, Bytes>> waiting;
+  /// The airtime of all that the hub sent
+  uint32_t sent_us() const {
+    return std::accumulate(this->sent.begin(), this->sent.end(), 0u,
+                           [](uint32_t sum, const Bytes &packet) { return sum + airtime_us(packet.size()); });
+  }
   std::vector<Bytes> sent;
   std::vector<uint32_t> sent_at;
   bool jammed{false};

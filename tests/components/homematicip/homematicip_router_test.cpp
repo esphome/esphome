@@ -1342,11 +1342,8 @@ TEST_F(RouterTest, LeavesAirtimeAndKeepsToTheDutyCycle) {
         this->third_device_->send_command({COMMAND_STOP, 4});
       this->control_(ms % 2 == 0, 333);
     }
-    uint32_t airtime = 0;
-    for (const Bytes &packet : this->radio_.sent)
-      airtime += airtime_us(packet.size());
     static constexpr uint32_t LIMITS_MS[] = {5000, 9000, 36000};
-    EXPECT_LT(airtime / 1000, LIMITS_MS[i]);
+    EXPECT_LT(this->radio_.sent_us() / 1000, LIMITS_MS[i]);
   }
 }
 

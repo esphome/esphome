@@ -235,10 +235,7 @@ TEST_F(LightTest, ALampWithoutPowerDoesNotUseUpTheAirtime) {
     this->turn_(i % 2 == 0);
     this->run_(30000);
   }
-  uint32_t sent_us = 0;
-  for (const Bytes &packet : this->radio_.sent)
-    sent_us += airtime_us(packet.size());
-  EXPECT_LT(sent_us, 12000000u);
+  EXPECT_LT(this->radio_.sent_us(), 12000000u);
 }
 
 TEST_F(LightTest, ALampThatHasPowerAgainGetsTheNextCommandAtOnce) {
@@ -271,10 +268,7 @@ TEST_F(LightTest, ALampThatOnlyAcknowledgesGetsNoMoreCommands) {
     this->turn_(i % 2 == 0);
     this->run_(1000);
   }
-  uint32_t sent_us = 0;
-  for (const Bytes &packet : this->radio_.sent)
-    sent_us += airtime_us(packet.size());
-  EXPECT_LT(sent_us, 10000000u);
+  EXPECT_LT(this->radio_.sent_us(), 10000000u);
 }
 
 TEST_F(LightTest, ABusyChannelTakesNoAirtime) {
