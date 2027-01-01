@@ -160,8 +160,9 @@ void UVCCamera::transfer_control_(Control control, bool write) {
     if (write) {
       ESP_LOGW(TAG, "%s: not supported by this camera", LOG_STR_ARG(control_name(control)));
       this->wanted_ &= ~control_bit(control);
-      this->finish_control_(control, NAN);
     }
+    // Also when only reading, so that the value of an earlier camera is not shown
+    this->finish_control_(control, NAN);
     return;
   }
   auto request = [&](uvc_host_req_code_t code, int32_t *value) {
