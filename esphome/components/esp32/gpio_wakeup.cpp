@@ -1,5 +1,4 @@
 #include "esphome/core/defines.h"
-// Only built with enable_gpio_wakeup (USE_GPIO_LIGHTSLEEP_WAKEUP).
 #ifdef USE_ESP32
 #include "gpio_wakeup.h"
 #ifdef USE_GPIO_LIGHTSLEEP_WAKEUP
@@ -62,16 +61,8 @@ static void copy_pulls_to_lp_io() {
     gpio_ll_get_io_config(GPIO_HAL.dev, pin, &pu, &pd, &ie, &oe, &oe_ctrl_by_periph, &oe_inv, &od, &drv, &fun_sel,
                           &sig_out, &slp_sel);
 #endif
-    if (pu) {
-      rtcio_hal_pullup_enable(pin);
-    } else {
-      rtcio_hal_pullup_disable(pin);
-    }
-    if (pd) {
-      rtcio_hal_pulldown_enable(pin);
-    } else {
-      rtcio_hal_pulldown_disable(pin);
-    }
+    pu ? rtcio_hal_pullup_enable(pin) : rtcio_hal_pullup_disable(pin);
+    pd ? rtcio_hal_pulldown_enable(pin) : rtcio_hal_pulldown_disable(pin);
   }
 }
 #endif
