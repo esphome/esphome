@@ -34,16 +34,14 @@ void TimeBasedCover::loop() {
   this->recompute_position_();
 
   if (this->is_at_target_()) {
-    // Read before the stop action, which may already send the cover somewhere else
-    const float target = this->target_position_;
-    if (this->has_built_in_endstop_ && (target == COVER_OPEN || target == COVER_CLOSED)) {
-      // Don't trigger stop, let the cover stop by itself.
-      this->current_operation = COVER_OPERATION_IDLE;
-    } else {
+    // The last loop overshoots the target a little; a repeated request for the same position must match exactly.
+    // Set before the stop action runs, which may already send the cover somewhere else.
+    this->position = this->target_position_;
+    const bool stops_by_itself =
+        this->has_built_in_endstop_ && (this->target_position_ == COVER_OPEN || this->target_position_ == COVER_CLOSED);
+    this->current_operation = COVER_OPERATION_IDLE;
+    if (!stops_by_itself)
       this->start_direction_(COVER_OPERATION_IDLE);
-    }
-    // The last loop overshoots the target a little; a repeated request for the same position must match exactly
-    this->position = target;
     this->publish_state();
   }
 
