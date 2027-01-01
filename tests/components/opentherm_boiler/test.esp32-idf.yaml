@@ -1,0 +1,2 @@
+packages:
+  opentherm_boiler: !include common.yaml
