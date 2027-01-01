@@ -2,6 +2,8 @@
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
 
+#include <cstring>
+
 namespace esphome::spi {
 
 ESPHOME_LOG_TAG(TAG, "spi");
@@ -11,7 +13,7 @@ SPIDelegate *const SPIDelegate::NULL_DELEGATE = &null_delegate;
 
 bool SPIDelegate::is_ready() { return true; }
 
-#if defined(USE_SPI_SOFTWARE) && defined(USE_SPI_THREE_WIRE)
+#ifdef USE_SPI_THREE_WIRE
 /// For a device that answers on the MOSI line. The line is only driven to write and between transactions, as the
 /// device can answer at any other time.
 class SPIDelegateThreeWire final : public SPIDelegateBitBash {
@@ -31,6 +33,7 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
 
   void transfer(const uint8_t *txbuf, uint8_t *rxbuf, size_t length) override {
     ESP_LOGE(TAG, "A three-wire device cannot send and receive at once");
+    memset(rxbuf, 0, length);  // The buffer can be the one that was to be sent, which would look like an answer
   }
 
   void write_array(const uint8_t *ptr, size_t length) override {
@@ -58,7 +61,10 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
 
  protected:
   void drive_line_() { this->sdo_pin_->pin_mode(this->sdo_pin_->get_flags()); }
-  void release_line_() { this->sdo_pin_->pin_mode(gpio::FLAG_INPUT); }
+  void release_line_() {
+    this->sdo_pin_->pin_mode(gpio::FLAG_INPUT |
+                             (this->sdo_pin_->get_flags() & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN)));
+  }
 };
 #endif
 
@@ -73,14 +79,8 @@ SPIDelegate *SPIComponent::register_device(SPIClient *device, SPIMode mode, SPIB
   }
 #ifdef USE_SPI_THREE_WIRE
   if (device->three_wire_) {
-#ifdef USE_SPI_SOFTWARE
-    if (!this->using_hw_) {
-      return new SPIDelegateThreeWire(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
-                                      this->sdo_pin_);
-    }
-#endif
-    ESP_LOGE(TAG, "A three-wire device needs a software bus");
-    return SPIDelegate::NULL_DELEGATE;
+    return new SPIDelegateThreeWire(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
+                                    this->sdo_pin_);
   }
 #endif
 #ifdef USE_SPI_SOFTWARE
