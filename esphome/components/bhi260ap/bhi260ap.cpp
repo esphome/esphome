@@ -16,16 +16,18 @@ static constexpr uint32_t BOOT_TIMEOUT_MS = 5000;
 static constexpr uint32_t COMMAND_SETTLE_MS = 50;
 
 static constexpr float MIN_SAMPLE_RATE = 1.5625f;
-static constexpr float MAX_SAMPLE_RATE = 400.0f;
 
 static constexpr size_t COMMAND_HEADER_SIZE = 4;
 static constexpr size_t MAX_PAYLOAD_SIZE = 8;
 
-// Data bytes per transfer: a multiple of 4, with room for the register byte in the bus buffer
+static constexpr uint8_t MAX_START_ATTEMPTS = 3;
+static constexpr uint32_t FIFO_INTERVAL_ID = 0;
+
+// Data bytes per transfer: a multiple of 4, with room for the register byte in the bus buffer. 128 take 25 ms at 50 kHz
 #if defined(USE_ARDUINO) && !defined(USE_ESP32)
 static constexpr size_t MAX_TRANSFER_SIZE = 28;
 #else
-static constexpr size_t MAX_TRANSFER_SIZE = 252;
+static constexpr size_t MAX_TRANSFER_SIZE = 128;
 #endif
 
 static constexpr uint8_t EVENT_SIZE_XYZ = 7;
@@ -68,9 +70,30 @@ void BHI260APComponent::setup() {
   MotionComponent::setup();
   if (!this->check_chip_id(this, BHI260AP_REG_PRODUCT_ID, BHI260AP_PRODUCT_ID))
     return;
-  if (!this->setup_check(this->write_byte(BHI260AP_REG_RESET_REQ, 1)))
+  this->restart_();
+}
+
+void BHI260APComponent::restart_() {
+  this->start_attempts_++;
+  this->fifo_reg_ = BHI260AP_REG_CHAN_FIFO_W;
+  this->fifo_remaining_ = 0;
+  this->abort_needed_ = false;
+  this->resyncing_ = false;
+  this->update_pending_ = false;
+  this->has_accel_ = false;
+  this->has_gyro_ = false;
+  this->enter_state_(BHI260AP_STATE_STARTING);
+  this->enable_loop();
+}
+
+void BHI260APComponent::start_failed_(const LogString *reason) {
+  this->high_freq_.stop();
+  if (this->start_attempts_ == MAX_START_ATTEMPTS) {
+    this->mark_failed(reason);
     return;
-  this->enter_state_(BHI260AP_STATE_RESETTING);
+  }
+  ESP_LOGW(TAG, "%s, trying again", LOG_STR_ARG(reason));
+  this->restart_();
 }
 
 void BHI260APComponent::enter_state_(BHI260APState state) {
@@ -84,16 +107,15 @@ void BHI260APComponent::loop() {
     this->disable_loop();
     if (this->update_pending_) {
       this->update();
-    } else if (this->read_fifos_() == BHI260AP_FIFO_BUSY) {
-      this->enable_loop();
+    } else {
+      this->poll_fifos_();
     }
     return;
   }
 
   if (this->state_ == BHI260AP_STATE_UPLOADING) {
     if (!this->send_firmware_chunk_()) {
-      this->high_freq_.stop();
-      this->mark_failed(LOG_STR("Firmware upload failed"));
+      this->start_failed_(LOG_STR("Firmware upload failed"));
     } else if (this->firmware_sent_ == this->firmware_size_) {
       this->high_freq_.stop();
       this->enter_state_(BHI260AP_STATE_VERIFYING);
@@ -106,8 +128,17 @@ void BHI260APComponent::loop() {
     return;
   this->last_poll_ = now;
 
-  const bool resetting = this->state_ == BHI260AP_STATE_RESETTING;
   const uint32_t elapsed = now - this->state_since_;
+  if (this->state_ == BHI260AP_STATE_STARTING) {
+    if (this->write_byte(BHI260AP_REG_RESET_REQ, 1)) {
+      this->enter_state_(BHI260AP_STATE_RESETTING);
+    } else if (elapsed > RESET_TIMEOUT_MS) {
+      this->start_failed_(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+    }
+    return;
+  }
+
+  const bool resetting = this->state_ == BHI260AP_STATE_RESETTING;
   if (!resetting && elapsed < COMMAND_SETTLE_MS)
     return;
 
@@ -115,7 +146,7 @@ void BHI260APComponent::loop() {
   uint8_t status = 0;
   const bool answered = this->read_byte(BHI260AP_REG_BOOT_STATUS, &status);
   if (answered && !resetting && (status & BHI260AP_BOOT_VERIFY_ERROR)) {
-    this->mark_failed(LOG_STR("Firmware rejected by the chip"));
+    this->start_failed_(LOG_STR("Firmware rejected by the chip"));
     return;
   }
   const uint8_t wanted =
@@ -130,8 +161,8 @@ void BHI260APComponent::loop() {
 
   if (!done) {
     if (elapsed > (resetting ? RESET_TIMEOUT_MS : BOOT_TIMEOUT_MS)) {
-      ESP_LOGE(TAG, "Boot status 0x%02X", status);
-      this->mark_failed(LOG_STR("Timed out starting the chip"));
+      ESP_LOGW(TAG, "Boot status 0x%02X", status);
+      this->start_failed_(LOG_STR("Timed out starting the chip"));
     }
     return;
   }
@@ -143,22 +174,29 @@ void BHI260APComponent::loop() {
       this->enter_state_(BHI260AP_STATE_UPLOADING);
       break;
     case BHI260AP_STATE_VERIFYING:
-      if (this->setup_check(this->send_command_(BHI260AP_CMD_BOOT_RAM, nullptr, 0)))
+      if (this->send_command_(BHI260AP_CMD_BOOT_RAM, nullptr, 0)) {
         this->enter_state_(BHI260AP_STATE_BOOTING);
+      } else {
+        this->start_failed_(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
+      }
       break;
     default: {
       // Two samples per update keep the FIFO short and the latest sample recent
-      const float rate = clamp(2000.0f / this->get_update_interval(), MIN_SAMPLE_RATE, MAX_SAMPLE_RATE);
+      const float rate =
+          clamp(2000.0f / this->get_update_interval(), MIN_SAMPLE_RATE, static_cast<float>(this->max_sample_rate_));
       // The interrupt line is not used
-      if (!this->setup_check(this->write_byte(BHI260AP_REG_HOST_INTERRUPT_CTRL, 0) &&
-                             this->configure_sensor_(BHI260AP_SENSOR_ACCEL, this->accel_range_, rate) &&
-                             this->configure_sensor_(BHI260AP_SENSOR_GYRO, this->gyro_range_, rate)))
+      if (!this->write_byte(BHI260AP_REG_HOST_INTERRUPT_CTRL, 0) ||
+          !this->configure_sensor_(BHI260AP_SENSOR_ACCEL, this->accel_range_, rate) ||
+          !this->configure_sensor_(BHI260AP_SENSOR_GYRO, this->gyro_range_, rate)) {
+        this->start_failed_(LOG_STR(ESP_LOG_MSG_COMM_FAIL));
         return;
+      }
+      this->start_attempts_ = 0;
       this->last_accel_ = now;
       this->last_gyro_ = now;
       this->enter_state_(BHI260AP_STATE_RUNNING);
       if (this->get_update_interval() > MAX_FIFO_INTERVAL_MS)
-        this->set_interval(MAX_FIFO_INTERVAL_MS, [this]() { this->enable_loop(); });
+        this->set_interval(FIFO_INTERVAL_ID, MAX_FIFO_INTERVAL_MS, [this]() { this->enable_loop(); });
       ESP_LOGD(TAG, "Started, sampling at %.1f Hz", rate);
       break;
     }
@@ -240,6 +278,7 @@ BHI260APFifoResult BHI260APComponent::read_fifos_() {
         return this->fifo_failed_();
       this->fifo_remaining_ = encode_value_le<uint16_t>(length);
       this->fifo_held_ = 0;
+      this->skip_block_ = false;
     }
     while (this->fifo_remaining_ != 0) {
       if (budget == 0)
@@ -250,6 +289,8 @@ BHI260APFifoResult BHI260APComponent::read_fifos_() {
         return this->fifo_failed_();
       budget -= size;
       this->fifo_remaining_ -= size;
+      if (this->skip_block_)
+        continue;
       const size_t held = this->fifo_held_ + size;
       const size_t used = this->parse_events_(this->fifo_buffer_, held);
       this->fifo_held_ = held - used;
@@ -269,7 +310,9 @@ size_t BHI260APComponent::parse_events_(const uint8_t *data, size_t size) {
     const uint8_t id = data[pos];
     const uint8_t length = event_size(id);
     if (length == 0) {
+      // The event's length is not known, so neither is the start of the next one
       ESP_LOGW(TAG, "Unknown event %u", id);
+      this->skip_block_ = true;
       return size;
     }
     if (length > size - pos)
@@ -287,25 +330,42 @@ size_t BHI260APComponent::parse_events_(const uint8_t *data, size_t size) {
   return pos;
 }
 
-bool BHI260APComponent::update_data(motion::MotionData &data) {
-  if (this->state_ != BHI260AP_STATE_RUNNING)
-    return false;
+bool BHI260APComponent::samples_stale_() const {
+  const uint32_t now = millis();
+  return now - this->last_accel_ > MAX_SAMPLE_AGE_MS || now - this->last_gyro_ > MAX_SAMPLE_AGE_MS;
+}
+
+BHI260APFifoResult BHI260APComponent::poll_fifos_() {
   const BHI260APFifoResult result = this->read_fifos_();
+  if (result == BHI260AP_FIFO_BUSY) {
+    this->enable_loop();
+  } else if (result == BHI260AP_FIFO_DONE && this->samples_stale_()) {
+    this->status_set_warning(LOG_STR("No samples"));
+    uint8_t version[2];
+    if (this->read_bytes(BHI260AP_REG_KERNEL_VERSION, version, sizeof(version)) && (version[0] | version[1]) == 0) {
+      ESP_LOGW(TAG, "The chip has lost its firmware, restarting it");
+      this->restart_();
+    }
+  }
+  return result;
+}
+
+void BHI260APComponent::update() {
+  if (this->state_ != BHI260AP_STATE_RUNNING)
+    return;
+  const BHI260APFifoResult result = this->poll_fifos_();
   // The loop reads the rest and then updates again
   this->update_pending_ = result == BHI260AP_FIFO_BUSY;
-  if (this->update_pending_)
-    this->enable_loop();
-  if (result != BHI260AP_FIFO_DONE)
-    return false;
-  // An update can come between two samples; the last one is then still current
-  const uint32_t now = millis();
-  if (now - this->last_accel_ > MAX_SAMPLE_AGE_MS || now - this->last_gyro_ > MAX_SAMPLE_AGE_MS) {
-    this->status_set_warning(LOG_STR("No samples"));
-    return false;
-  }
-  if (!this->has_accel_ || !this->has_gyro_)
-    return false;
+  if (result != BHI260AP_FIFO_DONE || !this->has_accel_ || !this->has_gyro_ || this->samples_stale_())
+    return;
   this->status_clear_warning();
+  MotionComponent::update();
+}
+
+bool BHI260APComponent::update_data(motion::MotionData &data) {
+  // An update can come between two samples; the last one is then still current
+  if (!this->has_accel_ || !this->has_gyro_ || this->samples_stale_())
+    return false;
 
   const float accel_scale = this->accel_range_ / 32768.0f;
   const float gyro_scale = this->gyro_range_ / 32768.0f;

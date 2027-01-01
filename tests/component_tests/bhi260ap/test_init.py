@@ -9,6 +9,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components.bhi260ap import motion as bhi
+from esphome.core import CORE, ID, TimePeriodMilliseconds
 from esphome.external_files import RemoteFile
 
 URL = "https://example.com/fw.bin"
@@ -78,3 +79,33 @@ def test_prefetch() -> None:
             RemoteFile(URL, bhi._cache_path(URL)),
         ]
     ]
+
+
+@pytest.mark.parametrize(
+    ("frequency", "interval", "limit", "warns"),
+    [
+        (50000, 100, 138, False),
+        (50000, 5, 138, True),
+        (400000, 5, 400, False),
+        (None, 5, None, False),
+    ],
+)
+def test_sample_rate_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    frequency: int | None,
+    interval: int,
+    limit: int | None,
+    warns: bool,
+) -> None:
+    bus = {} if frequency is None else {"frequency": frequency}
+    monkeypatch.setattr(bhi.fv, "get_declaring_config", lambda bus_id: bus)
+    bhi.FINAL_VALIDATE_SCHEMA(
+        {
+            "id": ID("imu"),
+            "i2c_id": ID("bus"),
+            "update_interval": TimePeriodMilliseconds(milliseconds=interval),
+        }
+    )
+    assert CORE.data.get(bhi.DOMAIN, {}).get("imu") == limit
+    assert ("samples per second" in caplog.text) == warns

@@ -20,6 +20,8 @@ class Bhi260apBus final : public i2c::I2CBus {
   uint8_t verified_status{BHI260AP_BOOT_VERIFY_DONE};
   bool booted{false};
   int reads_until_failure{-1};
+  int writes_until_failure{-1};
+  size_t resets{0};
   size_t fifo_bytes_read{0};
   std::vector<uint8_t> aborts;
 
@@ -27,6 +29,13 @@ class Bhi260apBus final : public i2c::I2CBus {
                              size_t out_size) override {
     if (size == 0)
       return i2c::ERROR_INVALID_ARGUMENT;
+    if (size > 1 && this->writes_until_failure >= 0) {
+      this->writes_until_failure--;
+      if (this->writes_until_failure < 0)
+        return i2c::ERROR_NOT_ACKNOWLEDGED;
+    }
+    if (size > 1 && data[0] == BHI260AP_REG_RESET_REQ)
+      this->reset();
     if (size > 1 && data[0] == BHI260AP_REG_CHAN_CMD)
       this->write_channel_(data + 1, size - 1);
     if (size > 1 && data[0] == BHI260AP_REG_HOST_INTERFACE_CTRL)
@@ -43,6 +52,17 @@ class Bhi260apBus final : public i2c::I2CBus {
       this->read_(data[0], out, out_size);
     }
     return i2c::ERROR_OK;
+  }
+
+  void reset() {
+    this->resets++;
+    this->firmware.clear();
+    this->firmware_size = 0;
+    this->booted = false;
+    for (size_t i = 0; i != 2; i++) {
+      this->fifo[i].clear();
+      this->block_left_[i] = 0;
+    }
   }
 
  protected:
@@ -146,11 +166,22 @@ class BHI260APTest : public ::testing::Test {
 
   void start_() {
     this->imu_.setup();
+    this->run_();
+  }
+
+  void run_() {
     const uint32_t start = millis();
     while (!this->imu_.is_failed() && this->imu_.state_ != BHI260AP_STATE_RUNNING && millis() - start < 2000) {
       this->imu_.loop();
       delay(1);
     }
+  }
+
+  /// Whether an update publishes data.
+  bool update_() {
+    const size_t before = this->imu_.valid_updates;
+    this->imu_.update();
+    return this->imu_.valid_updates != before;
   }
 
   static void add_sample(std::vector<uint8_t> &fifo, uint8_t sensor, int16_t x, int16_t y, int16_t z) {
@@ -192,16 +223,103 @@ TEST_F(BHI260APTest, FailsWhenTheChipRejectsTheFirmware) {
   this->start_();
   EXPECT_TRUE(this->imu_.is_failed());
   EXPECT_FALSE(this->bus_.booted);
+  EXPECT_EQ(this->bus_.resets, 3U);
+}
+
+TEST_F(BHI260APTest, StartsAgainAfterAFailedWrite) {
+  // The reset, the first and the last part of the firmware, the boot command and a sensor command
+  for (int failing : {0, 1, 8, 9, 11}) {
+    this->bus_.reset();
+    this->bus_.writes_until_failure = failing;
+    this->bus_.resets = 0;
+    this->start_();
+    EXPECT_EQ(this->bus_.writes_until_failure, -1);
+    EXPECT_EQ(this->imu_.state_, BHI260AP_STATE_RUNNING);
+    EXPECT_EQ(this->bus_.firmware, this->firmware_);
+    EXPECT_EQ(this->bus_.resets, failing == 0 ? 1U : 2U);
+  }
+}
+
+TEST_F(BHI260APTest, StartsAgainWhenTheChipLosesItsFirmware) {
+  auto &fifo = this->bus_.fifo[1];
+  this->start_();
+  add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 4096);
+  add_sample(fifo, BHI260AP_SENSOR_GYRO, 0, 0, 0);
+  ASSERT_TRUE(this->update_());
+
+  this->bus_.reset();
+  this->imu_.last_accel_ -= 10000;
+  EXPECT_FALSE(this->update_());
+  EXPECT_TRUE(this->imu_.status_has_warning());
+  this->run_();
+  EXPECT_EQ(this->imu_.state_, BHI260AP_STATE_RUNNING);
+  EXPECT_EQ(this->bus_.firmware, this->firmware_);
+
+  // The samples from before the restart are not used
+  EXPECT_FALSE(this->update_());
+  add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 8192);
+  add_sample(fifo, BHI260AP_SENSOR_GYRO, 0, 0, 0);
+  ASSERT_TRUE(this->update_());
+  EXPECT_FLOAT_EQ(this->imu_.latest.acceleration[2], 2.0f);
+  EXPECT_FALSE(this->imu_.status_has_warning());
+}
+
+TEST_F(BHI260APTest, LimitsTheSampleRate) {
+  this->imu_.set_update_interval(5);
+  this->imu_.set_max_sample_rate(20);
+  this->start_();
+  // 20 Hz is 0x41A00000 as a float
+  ASSERT_EQ(this->bus_.commands.size(), 4U);
+  EXPECT_EQ(this->bus_.commands[1],
+            (std::vector<uint8_t>{0x0D, 0, 8, 0, BHI260AP_SENSOR_ACCEL, 0x00, 0x00, 0xA0, 0x41, 0, 0, 0}));
 }
 
 TEST_F(BHI260APTest, HasNoDataBeforeTheFirstSamples) {
-  motion::MotionData data;
   this->imu_.setup();
-  EXPECT_FALSE(this->imu_.update_data(data));
+  EXPECT_FALSE(this->update_());
   this->start_();
-  EXPECT_FALSE(this->imu_.update_data(data));
+  EXPECT_FALSE(this->update_());
   add_sample(this->bus_.fifo[1], BHI260AP_SENSOR_ACCEL, 0, 0, 4096);
-  EXPECT_FALSE(this->imu_.update_data(data));
+  EXPECT_FALSE(this->update_());
+}
+
+TEST_F(BHI260APTest, IgnoresTheRestOfABlockAfterAnUnknownEvent) {
+  this->start_();
+  auto &fifo = this->bus_.fifo[1];
+  add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 4096);
+  add_sample(fifo, BHI260AP_SENSOR_GYRO, 0, 0, 0);
+  fifo.push_back(243);
+  // Bytes that look like samples when they are read from the wrong place
+  fifo.insert(fifo.end(), 200, BHI260AP_SENSOR_ACCEL);
+  this->imu_.update();
+  while (this->imu_.valid_updates == 0 && !fifo.empty())
+    this->imu_.loop();
+  ASSERT_EQ(this->imu_.valid_updates, 1U);
+  EXPECT_FLOAT_EQ(this->imu_.latest.acceleration[0], 0.0f);
+  EXPECT_FLOAT_EQ(this->imu_.latest.acceleration[2], 1.0f);
+
+  add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 8192);
+  ASSERT_TRUE(this->update_());
+  EXPECT_FLOAT_EQ(this->imu_.latest.acceleration[2], 2.0f);
+}
+
+TEST_F(BHI260APTest, CalibratesWhileTheFifoIsBusyOrFailed) {
+  this->start_();
+  auto &fifo = this->bus_.fifo[1];
+  EXPECT_FALSE(this->imu_.calibrate_level());
+  add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 4096);
+  add_sample(fifo, BHI260AP_SENSOR_GYRO, 0, 0, 0);
+  ASSERT_TRUE(this->update_());
+
+  for (int i = 0; i != 40; i++)
+    add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 4096);
+  EXPECT_FALSE(this->update_());
+  EXPECT_FALSE(fifo.empty());
+  EXPECT_TRUE(this->imu_.calibrate_level());
+
+  this->bus_.reads_until_failure = 0;
+  EXPECT_FALSE(this->update_());
+  EXPECT_TRUE(this->imu_.calibrate_level());
 }
 
 TEST_F(BHI260APTest, KeepsTheLatestSampleOfALongBlock) {
@@ -235,32 +353,29 @@ TEST_F(BHI260APTest, KeepsTheLatestSampleOfALongBlock) {
   EXPECT_TRUE(fifo.empty());
 
   // Between two samples the last one is still current
-  motion::MotionData again;
-  ASSERT_TRUE(this->imu_.update_data(again));
-  EXPECT_FLOAT_EQ(again.acceleration[2], 2.0f);
+  ASSERT_TRUE(this->update_());
+  EXPECT_FLOAT_EQ(this->imu_.latest.acceleration[2], 2.0f);
 }
 
 TEST_F(BHI260APTest, HasNoDataWhenOneSensorStops) {
   this->start_();
   auto &fifo = this->bus_.fifo[1];
-  motion::MotionData data;
   for (uint8_t running : {BHI260AP_SENSOR_ACCEL, BHI260AP_SENSOR_GYRO}) {
     add_sample(fifo, BHI260AP_SENSOR_ACCEL, 0, 0, 4096);
     add_sample(fifo, BHI260AP_SENSOR_GYRO, 0, 0, 0);
-    ASSERT_TRUE(this->imu_.update_data(data));
+    ASSERT_TRUE(this->update_());
     EXPECT_FALSE(this->imu_.status_has_warning());
 
     (running == BHI260AP_SENSOR_ACCEL ? this->imu_.last_gyro_ : this->imu_.last_accel_) -= 10000;
     add_sample(fifo, running, 0, 0, 4096);
-    EXPECT_FALSE(this->imu_.update_data(data));
+    EXPECT_FALSE(this->update_());
     EXPECT_TRUE(this->imu_.status_has_warning());
   }
 }
 
 TEST_F(BHI260APTest, ReadsTheBlockAgainAfterAFailedRead) {
   this->start_();
-  motion::MotionData data;
-  this->imu_.update_data(data);
+  this->update_();
   // Fails on the wakeup FIFO, then on the length, the first part and the second part of the non-wakeup FIFO
   for (int failing : {0, 1, 2, 3}) {
     auto &fifo = this->bus_.fifo[1];
@@ -270,18 +385,18 @@ TEST_F(BHI260APTest, ReadsTheBlockAgainAfterAFailedRead) {
     }
     this->bus_.aborts.clear();
     this->bus_.reads_until_failure = failing;
-    EXPECT_FALSE(this->imu_.update_data(data));
+    EXPECT_FALSE(this->update_());
     EXPECT_TRUE(this->imu_.status_has_warning());
 
-    EXPECT_FALSE(this->imu_.update_data(data));
+    EXPECT_FALSE(this->update_());
     EXPECT_EQ(this->bus_.aborts, (std::vector<uint8_t>{static_cast<uint8_t>(failing == 0 ? 0x02 : 0x04), 0}));
     const size_t before = this->bus_.fifo_bytes_read;
-    EXPECT_FALSE(this->imu_.update_data(data));
+    EXPECT_FALSE(this->update_());
     EXPECT_EQ(this->bus_.fifo_bytes_read, before);
 
     this->imu_.resync_since_ -= 1000;
-    ASSERT_TRUE(this->imu_.update_data(data));
-    EXPECT_FLOAT_EQ(data.acceleration[2], (4096 + failing) / 4096.0f);
+    ASSERT_TRUE(this->update_());
+    EXPECT_FLOAT_EQ(this->imu_.latest.acceleration[2], (4096 + failing) / 4096.0f);
     EXPECT_FALSE(this->imu_.status_has_warning());
     EXPECT_TRUE(fifo.empty());
   }

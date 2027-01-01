@@ -34,6 +34,7 @@ static constexpr uint8_t BHI260AP_SENSOR_ACCEL = 4;
 static constexpr uint8_t BHI260AP_SENSOR_GYRO = 13;
 
 enum BHI260APState : uint8_t {
+  BHI260AP_STATE_STARTING,
   BHI260AP_STATE_RESETTING,
   BHI260AP_STATE_UPLOADING,
   BHI260AP_STATE_VERIFYING,
@@ -54,10 +55,12 @@ class BHI260APComponent : public motion::MotionComponent, public i2c::I2CDevice 
  public:
   void setup() override;
   void loop() override;
+  void update() override;
   void dump_config() override;
 
   void set_accel_range(uint16_t range) { this->accel_range_ = range; }
   void set_gyro_range(uint16_t range) { this->gyro_range_ = range; }
+  void set_max_sample_rate(uint16_t rate) { this->max_sample_rate_ = rate; }
   /// `data` is in PROGMEM.
   void set_firmware(const uint8_t *data, size_t size) {
     this->firmware_ = data;
@@ -65,16 +68,25 @@ class BHI260APComponent : public motion::MotionComponent, public i2c::I2CDevice 
   }
 
  protected:
+  /// Gives the latest samples; the FIFOs are read by `update()` and `loop()`.
   bool update_data(motion::MotionData &data) override;
 
   void enter_state_(BHI260APState state);
+  /// Reset the chip and upload its firmware.
+  void restart_();
+  /// Restart after a failed start, or mark the component failed after the last attempt.
+  void start_failed_(const LogString *reason);
+  bool samples_stale_() const;
+  /// Read the next part of the FIFOs, and restart the chip if it has lost its firmware.
+  BHI260APFifoResult poll_fifos_();
   bool send_firmware_chunk_();
   bool send_command_(uint16_t command, const uint8_t *payload, size_t size);
   bool configure_sensor_(uint8_t sensor, uint16_t range, float rate);
   /// Read the next part of the FIFOs, keeping the latest sample of each sensor. Busy until both are read to their end.
   BHI260APFifoResult read_fifos_();
   BHI260APFifoResult fifo_failed_();
-  /// Handle the complete events in `data`; returns the bytes used, or `size` after an unknown event.
+  /// Handle the complete events in `data`; returns the bytes used, or `size` with `skip_block_` set after an unknown
+  /// event.
   size_t parse_events_(const uint8_t *data, size_t size);
 
   const uint8_t *firmware_{nullptr};
@@ -87,13 +99,16 @@ class BHI260APComponent : public motion::MotionComponent, public i2c::I2CDevice 
   uint32_t resync_since_{0};
   uint16_t accel_range_{4};
   uint16_t gyro_range_{2000};
+  uint16_t max_sample_rate_{400};
   uint16_t fifo_remaining_{0};
   int16_t accel_[3]{};
   int16_t gyro_[3]{};
-  BHI260APState state_{BHI260AP_STATE_RESETTING};
+  BHI260APState state_{BHI260AP_STATE_STARTING};
+  uint8_t start_attempts_{0};
   uint8_t fifo_reg_{BHI260AP_REG_CHAN_FIFO_W};
   uint8_t fifo_held_{0};
   uint8_t fifo_buffer_[64];
+  bool skip_block_{false};
   bool abort_needed_{false};
   bool resyncing_{false};
   bool update_pending_{false};
