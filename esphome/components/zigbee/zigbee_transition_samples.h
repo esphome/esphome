@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "esphome/components/light/light_state.h"
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "zigbee_event_order.h"
 
@@ -17,14 +18,21 @@ namespace esphome::zigbee {
 /// values back over ones the light wrote, from what LightState already exposes.
 class TransitionSamples {
  public:
-  /// On a publish that did not come from Zigbee. True for an interval sample or the end of a local transition that
-  /// publishes on an interval: the publish before left such a transition running, and the target has not changed.
+  /// On a publish that did not come from Zigbee. True when the light's own loop publishes its progress rather than a
+  /// new call: an interval sample or the end of a local transition that publishes on an interval (the publish before
+  /// left such a transition running, and the target has not changed), or the end of a flash, which goes back to the
+  /// target before it. A call made outside the light's loop is always new, also when it changes nothing.
   bool is_sample(const light::LightState &state) {
     const uint32_t target = target_hash(state.remote_values);
-    const bool sample = this->sampling_ && target == this->target_;
-    this->target_ = target;
+    const bool from_loop = App.get_current_component() == &state;
+    const bool step = this->sampling_ && target == this->target_;
+    const bool restore = target != this->target_ && target == this->previous_target_;
     this->sampling_ = local_sampled_transition(state);
-    return sample;
+    if (from_loop && step)
+      return true;
+    this->previous_target_ = this->target_;
+    this->target_ = target;
+    return from_loop && restore;
   }
   /// On a publish of a Zigbee call or of its transition.
   void zigbee_publish() { this->sampling_ = false; }
@@ -54,6 +62,8 @@ class TransitionSamples {
   }
 
   uint32_t target_{0};
+  // The target before the last new call, which a flash goes back to at its end
+  uint32_t previous_target_{0};
   uint32_t write_events_{0};
   bool sampling_{false};
 };

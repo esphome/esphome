@@ -47,9 +47,10 @@ class LightWithHub {
     this->step(0);
   }
 
+  /// A pass of the light's own loop, where its steps and the ends of its transitions and flashes are published.
   void step(uint32_t ms) {
     delay(ms);
-    LoopBlockingGuard clock{nullptr, nullptr, millis()};
+    LoopBlockingGuard clock{&this->state, nullptr, millis()};
     this->state.loop();
   }
   void steps(uint32_t count, uint32_t ms) {
@@ -59,6 +60,10 @@ class LightWithHub {
   void local(float brightness, uint32_t transition_ms) {
     LoopBlockingGuard clock{nullptr, nullptr, millis()};
     this->state.turn_on().set_brightness(brightness).set_transition_length(transition_ms).perform();
+  }
+  void flash(float brightness, uint32_t length_ms) {
+    LoopBlockingGuard clock{nullptr, nullptr, millis()};
+    this->state.turn_on().set_brightness(brightness).set_flash_length(length_ms).perform();
   }
   /// The stack writes a value from the hub and queues its event.
   void hub_sends() { this->order.queued(); }
@@ -120,6 +125,33 @@ TEST(ZigbeeTransitionSamples, CallFromAnAutomationOnAStepIsNew) {
   light.steps(6, 100);
   EXPECT_TRUE(called);
   EXPECT_EQ(light.publishes, "LSL");
+}
+
+// Bench, publish interval 500 ms: an "on" that changes nothing during a local transition was taken for a step, so it
+// left the hub's timed off running and the light went off, 10 of 10 times
+TEST(ZigbeeTransitionSamples, CallThatChangesNothingDuringALocalTransitionIsNew) {
+  LightWithHub light(500);
+  light.local(0.8f, 8000);
+  light.steps(11, 100);
+  light.local(0.8f, 1000);
+  light.steps(6, 100);
+  EXPECT_EQ(light.publishes, "LSSLS");
+}
+
+// Bench, publish interval 500 ms: a hub level queued just before the end of a flash was dropped, 8 of 8 times
+TEST(ZigbeeTransitionSamples, HubValueOverwrittenByTheEndOfAFlashIsWrittenBack) {
+  LightWithHub light(500);
+  light.local(0.4f, 0);
+  light.flash(1.0f, 2000);
+  light.steps(19, 100);
+  light.hub_sends();  // queued just before the end is written over it
+  light.steps(3, 100);
+  ASSERT_FALSE(light.state.is_transitioning());
+  EXPECT_EQ(light.publishes.back(), 'S');
+  EXPECT_EQ(light.publishes.find('L', 2), std::string::npos);
+  EXPECT_TRUE(light.hub_call(0.35f));
+  light.hub_sends();
+  EXPECT_FALSE(light.hub_call(0.45f));
 }
 
 // A call that changes nothing is new when no local transition runs, so it still stops a timed off or a hub fade
