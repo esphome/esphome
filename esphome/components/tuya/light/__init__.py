@@ -69,7 +69,8 @@ _TUYA_LIGHT_SCHEMA = cv.Schema(
 _BRIGHTNESS_ONLY_SCHEMA = light.light_schema(
     TuyaLight, light.LightType.BRIGHTNESS_ONLY
 ).extend(_TUYA_LIGHT_SCHEMA)
-# A color or color temperature datapoint makes it a color light, with the RGB effects
+# A color datapoint, or a color temperature datapoint with a dimmer (as get_traits() needs),
+# makes it a color light, with the RGB effects
 _COLOR_SCHEMA = light.light_schema(TuyaLight, light.LightType.RGB).extend(
     _TUYA_LIGHT_SCHEMA
 )
@@ -80,7 +81,10 @@ def _light_type_schema(value: object) -> ConfigType:
     if value is SCHEMA_EXTRACT:
         return _COLOR_SCHEMA
     if isinstance(value, dict) and (
-        CONF_COLOR_DATAPOINT in value or CONF_COLOR_TEMPERATURE_DATAPOINT in value
+        CONF_COLOR_DATAPOINT in value
+        or (
+            CONF_COLOR_TEMPERATURE_DATAPOINT in value and CONF_DIMMER_DATAPOINT in value
+        )
     ):
         return _COLOR_SCHEMA(value)
     return _BRIGHTNESS_ONLY_SCHEMA(value)

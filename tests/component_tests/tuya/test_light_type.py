@@ -23,12 +23,16 @@ _COLOR_TEMPERATURE = {
         ({"dimmer_datapoint": 2}, light.LightType.BRIGHTNESS_ONLY),
         ({"switch_datapoint": 1}, light.LightType.BRIGHTNESS_ONLY),
         ({"switch_datapoint": 1, **_COLOR}, light.LightType.RGB),
+        (
+            {"switch_datapoint": 1, **_COLOR_TEMPERATURE},
+            light.LightType.BRIGHTNESS_ONLY,
+        ),
         ({"dimmer_datapoint": 2, **_COLOR_TEMPERATURE}, light.LightType.RGB),
         ({"dimmer_datapoint": 2, **_COLOR, **_COLOR_TEMPERATURE}, light.LightType.RGB),
     ],
 )
 def test_light_type(datapoints: dict[str, Any], light_type: light.LightType) -> None:
-    """A color or color temperature datapoint makes the light a color light."""
+    """The type follows the color modes get_traits() reports."""
     config = CONFIG_SCHEMA({"name": "lamp", **datapoints})
 
     assert light._light_type(config) == light_type
