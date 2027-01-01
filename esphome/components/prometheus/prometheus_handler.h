@@ -44,8 +44,7 @@ class PrometheusHandler final : public AsyncWebHandler, public Component {
     if (request->method() != HTTP_GET)
       return false;
 #ifdef USE_ESP32
-    char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-    return request->url_to(url_buf) == "/metrics";
+    return request->encoded_url() == "/metrics";
 #else
     return request->url() == ESPHOME_F("/metrics");
 #endif

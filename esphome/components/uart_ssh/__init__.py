@@ -28,6 +28,7 @@ AUTO_LOAD = ["socket"]
 MULTI_CONF = True
 
 CONF_AUTHORIZED_KEYS = "authorized_keys"
+CONF_HOST_KEY_TYPE = "host_key_type"
 CONF_UART_SSH_ID = "uart_ssh_id"
 
 # Keep in sync with esphome/idf_component.yml. wolfSSL's registry release is 5.9.6 with two ESP32 fixes.
@@ -36,12 +37,22 @@ WOLFSSH_VERSION = "1.6.0"
 
 uart_ssh_ns = cg.esphome_ns.namespace("uart_ssh")
 UartSsh = uart_ssh_ns.class_("UartSsh", cg.Component, uart.UARTDevice)
+HostKeyType = uart_ssh_ns.enum("HostKeyType", is_class=True)
 # Each supported key type's curve, by its name in the key data (ECDSA only).
 KEY_TYPES: dict[str, tuple[str, ec.EllipticCurve] | None] = {
     "ssh-ed25519": None,
     "ecdsa-sha2-nistp384": ("nistp384", ec.SECP384R1()),
     "ecdsa-sha2-nistp521": ("nistp521", ec.SECP521R1()),
 }
+HOST_KEY_TYPES = {
+    "ssh-ed25519": HostKeyType.HOST_KEY_TYPE_ED25519,
+    "ecdsa-sha2-nistp384": HostKeyType.HOST_KEY_TYPE_ECDSA_NISTP384,
+    "ecdsa-sha2-nistp521": HostKeyType.HOST_KEY_TYPE_ECDSA_NISTP521,
+}
+
+
+def _is_ecdsa(key_type: str) -> bool:
+    return KEY_TYPES[key_type] is not None
 
 
 @dataclass
@@ -121,6 +132,9 @@ CONFIG_SCHEMA = cv.All(
                 cv.ensure_list(validate_authorized_key),
                 cv.Length(min=1),
             ),
+            cv.Optional(CONF_HOST_KEY_TYPE, default="ecdsa-sha2-nistp384"): cv.enum(
+                HOST_KEY_TYPES
+            ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on_esp32,
@@ -171,8 +185,9 @@ def _encode_authorized_keys(keys: list[str]) -> list[int]:
 
 
 def crypto_build_flags(key_types: set[str]) -> list[str]:
-    """WolfCrypt flags that build only the key types in use; the host key is P-384.
+    """WolfSSL and wolfSSH flags that build only the key types in use.
 
+    X25519, alone and with ML-KEM, is the key exchange of every build; ECDH comes only with an ECDSA key's curve.
     SP math: 2.5 to 4 times faster on an ESP32-S3, about 7 KB per curve, constant time.
     """
     flags = [
@@ -180,14 +195,24 @@ def crypto_build_flags(key_types: set[str]) -> list[str]:
         "-DWOLFSSL_HAVE_SP_ECC",
         # Not every curve wolfCrypt has.
         "-DECC_USER_CURVES",
-        # P-256 is only a key exchange clients may pick; the generic code serves it.
         "-DWOLFSSL_SP_NO_256",
+        # Nothing uses these.
+        "-DNO_MD5",
+        "-DNO_SHA",
     ]
+    if any(map(_is_ecdsa, key_types)):
+        flags.append("-DNO_ECC256")
+    else:
+        # wolfCrypt does not build without a curve, so P-256 stays; nothing refers to it and the linker drops it.
+        flags += ["-DWOLFSSH_NO_ECDSA", "-DWOLFSSH_NO_ECDH"]
     if "ecdsa-sha2-nistp384" in key_types:
         # The bundled settings only enable P-256.
         flags += ["-DHAVE_ECC384", "-DWOLFSSL_SP_384"]
     if "ecdsa-sha2-nistp521" in key_types:
         flags += ["-DHAVE_ECC521", "-DWOLFSSL_SP_521"]
+    else:
+        # The size of every big number, in RAM; the default leaves room for P-521.
+        flags.append("-DSP_INT_BITS=384")
     if "ssh-ed25519" in key_types:
         # wolfSSH only uses ed25519 keys with the streaming verify API.
         flags.append("-DWOLFSSL_ED25519_STREAMING_VERIFY")
@@ -203,7 +228,12 @@ def _add_wolfssh() -> None:
     request_tls()
     add_idf_sdkconfig_option("CONFIG_ESP_ENABLE_WOLFSSH", True)
     # The flags reach every source, so they cover the keys of every uart_ssh entry.
-    key_types = {"ecdsa-sha2-nistp384"} | {
+    host_key_types = {conf[CONF_HOST_KEY_TYPE] for conf in CORE.config[DOMAIN]}
+    if "ssh-ed25519" in host_key_types:
+        cg.add_define("USE_UART_SSH_HOST_KEY_ED25519")
+    if any(map(_is_ecdsa, host_key_types)):
+        cg.add_define("USE_UART_SSH_HOST_KEY_ECDSA")
+    key_types = host_key_types | {
         line.split(None, 1)[0]
         for conf in CORE.config[DOMAIN]
         for line in conf[CONF_AUTHORIZED_KEYS]
@@ -249,6 +279,7 @@ async def to_code(config: ConfigType) -> None:
     keys_id = cg.unique_global_id(f"{config[CONF_ID]}_authorized_keys", cg.uint8)
     keys_arr = cg.progmem_array(keys_id, cg.ArrayInitializer(*keys))
     cg.add(var.set_authorized_keys(keys_arr, len(keys)))
+    cg.add(var.set_host_key_type(config[CONF_HOST_KEY_TYPE]))
     # Named by the UART id, which the user always writes, so entries never swap keys.
     cg.add(
         var.set_host_key_hash(fnv1_hash(f"{DOMAIN}_host_key_{config[CONF_UART_ID]}"))

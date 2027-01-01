@@ -1,6 +1,8 @@
 """USB webcams (USB Video Class, MJPEG) as a camera entity."""
 
+from collections.abc import Callable
 import math
+from typing import Any
 
 import esphome.codegen as cg
 from esphome.components import camera, esp32, network, psram, usb_host
@@ -11,8 +13,10 @@ from esphome.components.const import (
     CONF_PID,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_RESOLUTION
+from esphome.const import CONF_RESOLUTION, ENTITY_CATEGORY_CONFIG
 from esphome.core.entity_helpers import setup_entity
+from esphome.cpp_generator import MockObj, MockObjClass, SafeExpType
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@martijnbuts", "@youkorr"]
@@ -21,6 +25,8 @@ DEPENDENCIES = ["esp32", "psram"]
 # usb_host installs the USB host library, services its events and limits the variants
 AUTO_LOAD = ["camera", "usb_host"]
 DOMAIN = "usb_uvc"
+
+CONF_USB_UVC_ID = "usb_uvc_id"
 
 # Keep in sync with esphome/idf_component.yml
 USB_HOST_UVC_VERSION = "2.6.1"
@@ -37,6 +43,50 @@ CONF_MAX_FRAMERATE = "max_framerate"
 
 usb_uvc_ns = cg.esphome_ns.namespace("usb_uvc")
 UVCCamera = usb_uvc_ns.class_("UVCCamera", cg.Component, cg.EntityBase)
+Control = usb_uvc_ns.enum("Control")
+
+
+def entities_schema(
+    entity_schema: Callable[..., cv.Schema],
+    entity_class: MockObjClass,
+    controls: dict[str, dict[str, Any]],
+    **kwargs: Any,
+) -> cv.Schema:
+    """The schema of a number, switch or select platform: an optional entity for each control in ``controls``."""
+    return cv.Schema(
+        {
+            cv.GenerateID(CONF_USB_UVC_ID): cv.use_id(UVCCamera),
+            **{
+                cv.Optional(key): entity_schema(
+                    entity_class,
+                    entity_category=ENTITY_CATEGORY_CONFIG,
+                    **options,
+                    **kwargs,
+                )
+                for key, options in controls.items()
+            },
+        }
+    )
+
+
+def one_platform_per_camera(domain: str) -> Callable[[ConfigType], ConfigType]:
+    """Refuse a second ``domain`` platform block for the same camera, whose entities would replace the first ones."""
+    return fv.unique_platform_key(
+        domain=domain,
+        platform=DOMAIN,
+        keys=(CONF_USB_UVC_ID,),
+        message=f"Only one {DOMAIN} {domain} platform is allowed per camera, merge the blocks for '{{{CONF_USB_UVC_ID}}}'",
+    )
+
+
+def control(key: str) -> MockObj:
+    """The Control enumerator of a configuration key."""
+    return getattr(Control, f"CONTROL_{key.upper()}")
+
+
+def apply_control(key: str, value: SafeExpType) -> str:
+    """The ``apply=`` call that sets a control of the camera."""
+    return str(MockObj("set_control")(control(key), value))
 
 
 def _validate_resolution(value: list[int]) -> list[int]:
@@ -106,6 +156,12 @@ def _final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
+
+
+async def get_controls_hub(config: ConfigType) -> cg.MockObj:
+    """The camera of a platform with picture controls."""
+    cg.add_define("USE_USB_UVC_CONTROLS")
+    return await cg.get_variable(config[CONF_USB_UVC_ID])
 
 
 async def to_code(config: ConfigType) -> None:
