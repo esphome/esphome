@@ -37,8 +37,10 @@ TEST_P(SPISoftwareDataRate, IsNeverExceeded) {
   ASSERT_TRUE(device.spi_is_ready());
 
   EXPECT_GE(device.cycles_for_one_byte(), cycles_per_byte) << "first byte";
-  // A pause must not be made up for with faster bits
-  delay(5);
+  // A pause must not be made up for with faster bits. delay() would not move the cycle counter here.
+  const uint32_t pause_start = arch_get_cpu_cycle_count();
+  while (arch_get_cpu_cycle_count() - pause_start < cycles_per_byte)
+    continue;
   EXPECT_GE(device.cycles_for_one_byte(), cycles_per_byte) << "after a pause";
 
   device.spi_teardown();
