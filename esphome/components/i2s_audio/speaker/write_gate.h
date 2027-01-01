@@ -25,7 +25,7 @@ class WriteGate final {
     this->writers_.fetch_sub(1);
     return false;
   }
-  /// @brief Writer: the write is over; only one that stored audio counts for close_if_no_write_since_mark().
+  /// @brief Writer: the write is over; only one that stored audio counts for close_unless_written_since_mark().
   void end_write(size_t bytes_written) {
     // Counted before the writer leaves, so a check that sees no writer also sees the count
     if (bytes_written > 0) {
@@ -34,12 +34,22 @@ class WriteGate final {
     this->writers_.fetch_sub(1);
   }
 
-  /// @brief Stopper: remember how many writes stored audio, for close_if_no_write_since_mark().
+  /// @brief Stopper: remember how many writes stored audio, for close_unless_written_since_mark().
   void mark() { this->marked_.store(this->written_.load()); }
-  /// @brief Speaker task: closes unless a write is running or stored audio since mark(), so the audio buffered
-  /// at the mark may be dropped but a later write is kept.
-  bool close_if_no_write_since_mark() {
-    return this->close_if_drained([this]() { return this->written_since_mark(); });
+  /// @brief Speaker task, after mark(): closes, and stays closed while a write runs, so a writer calling again
+  /// cannot keep it open. Reopens only if a write stored audio since mark(); the audio buffered at the mark may
+  /// be dropped.
+  /// @return Whether it closed for good; false while a write runs (call again) or after it reopened
+  bool close_unless_written_since_mark() {
+    this->close();
+    if (this->writers_.load() != 0) {
+      return false;
+    }
+    if (!this->written_since_mark()) {
+      return true;
+    }
+    this->open();
+    return false;
   }
   /// @brief Whether a write stored audio since mark(); a write still running is not counted yet.
   bool written_since_mark() const { return this->written_.load() != this->marked_.load(); }

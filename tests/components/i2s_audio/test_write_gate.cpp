@@ -57,21 +57,34 @@ TEST(I2SWriteGate, KeepsAWriteAfterTheMark) {
   gate.mark();
   ASSERT_TRUE(gate.begin_write());
   gate.end_write(1);
-  EXPECT_FALSE(gate.close_if_no_write_since_mark());
+  EXPECT_FALSE(gate.close_unless_written_since_mark());
   gate.mark();
-  EXPECT_TRUE(gate.close_if_no_write_since_mark());
+  EXPECT_TRUE(gate.close_unless_written_since_mark());
 }
 
-TEST(I2SWriteGate, StaysOpenWhileAWriteAfterTheMarkIsRunning) {
+// A writer calling again right away cannot keep a stopped speaker running
+TEST(I2SWriteGate, StaysClosedWhileAWriteAfterTheMarkIsRunning) {
   WriteGate gate;
   gate.open();
   gate.mark();
   ASSERT_TRUE(gate.begin_write());
-  EXPECT_FALSE(gate.close_if_no_write_since_mark());
-  // Still running, so the stop is delayed, not cancelled
+  EXPECT_FALSE(gate.close_unless_written_since_mark());
   EXPECT_FALSE(gate.written_since_mark());
+  gate.end_write(0);
+  EXPECT_FALSE(gate.begin_write());
+  EXPECT_TRUE(gate.close_unless_written_since_mark());
+}
+
+TEST(I2SWriteGate, ReopensAfterARunningWriteStoresAudio) {
+  WriteGate gate;
+  gate.open();
+  gate.mark();
+  ASSERT_TRUE(gate.begin_write());
+  EXPECT_FALSE(gate.close_unless_written_since_mark());
   gate.end_write(1);
-  EXPECT_TRUE(gate.written_since_mark());
+  EXPECT_FALSE(gate.close_unless_written_since_mark());
+  EXPECT_TRUE(gate.begin_write());
+  gate.end_write(1);
 }
 
 // A write that stored nothing, such as one on a paused speaker with a full buffer, is not new audio
@@ -81,7 +94,7 @@ TEST(I2SWriteGate, IgnoresAnEmptyWriteAfterTheMark) {
   gate.mark();
   ASSERT_TRUE(gate.begin_write());
   gate.end_write(0);
-  EXPECT_TRUE(gate.close_if_no_write_since_mark());
+  EXPECT_TRUE(gate.close_unless_written_since_mark());
 }
 
 // A refused write is not counted, so it cannot keep a stopped speaker running
@@ -89,7 +102,7 @@ TEST(I2SWriteGate, IgnoresARefusedWriteAfterTheMark) {
   WriteGate gate;
   gate.mark();
   EXPECT_FALSE(gate.begin_write());
-  EXPECT_TRUE(gate.close_if_no_write_since_mark());
+  EXPECT_TRUE(gate.close_unless_written_since_mark());
 }
 
 }  // namespace esphome::i2s_audio::testing

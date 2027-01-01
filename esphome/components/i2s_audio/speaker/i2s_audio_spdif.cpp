@@ -431,19 +431,23 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
           const uint32_t silence_duration = millis() - this->spdif_silence_start_;
           if (silence_duration >= this->timeout_.value()) {
             // A stopped speaker drops what it held at the stop, but audio written since must drain first
-            const bool closed = stop_requested ? this->write_gate_.close_if_no_write_since_mark()
+            const bool closed = stop_requested ? this->write_gate_.close_unless_written_since_mark()
                                                : this->close_if_drained_(*audio_source);
             if (closed) {
               ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
               break;
             }
-            // New audio cancels the stop; a write still running only delays the next check
+            // New audio cancels the stop; while a write runs the gate stays closed until the next check
             if (stop_requested && this->write_gate_.written_since_mark())
               stop_requested = false;
           }
         }
       } else {
-        stop_requested = false;
+        if (stop_requested) {
+          stop_requested = false;
+          // It may still be closed, waiting for a write to leave
+          this->write_gate_.open();
+        }
         if (this->spdif_silence_start_ != 0) {
           uint32_t silence_duration = millis() - this->spdif_silence_start_;
           if (silence_duration > 100) {
