@@ -676,8 +676,8 @@ class HomematicIP final : public Component {
   void finish_setting_step_(Device &device, bool accepted);
   void receive_settings_(Device &device, std::span<const uint8_t> message);
 #endif
-  /// The sends count toward the limit of the device, and a failed exchange counts as all that it may send.
-  void fail_exchange_(uint32_t now, uint8_t lost_sends);
+  /// Counts as all sends that an exchange may have, also if it had fewer.
+  void fail_exchange_(uint32_t now);
   /// Drops what the device was to get, and reports it as gone or as not obeying.
   void give_up_exchange_(uint32_t now);
   /// Ends the exchange. What else was requested stays requested, and with repeat also its own task.

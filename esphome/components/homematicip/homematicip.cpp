@@ -922,7 +922,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     device.retry_.mark(now);  // Meanwhile, the others get their turn
     this->exchange_.step = Step::STEP_ANSWER;
     this->exchange_.task = Task::TASK_COMMAND;  // Also if only the status after it showed this
-    this->fail_exchange_(now, MAX_SENDS);
+    this->fail_exchange_(now);
   } else if (is_answer) {
 #ifdef USE_HOMEMATICIP_SETTINGS
     if (has_values)
@@ -1020,7 +1020,7 @@ void HomematicIP::fail_waiting_(uint32_t now) {
     if (device->way_.is_waiting() && reached(now, device->way_.waiting().until)) {
       this->resume_exchange_(*device);
       this->change_way_(*device, now);
-      this->fail_exchange_(now, MAX_SENDS);
+      this->fail_exchange_(now);
     }
   }
 }
@@ -1086,10 +1086,8 @@ void HomematicIP::receive_settings_(Device &device, std::span<const uint8_t> mes
 }
 #endif
 
-void HomematicIP::fail_exchange_(uint32_t now, uint8_t lost_sends) {
+void HomematicIP::fail_exchange_(uint32_t now) {
   Device &device = *this->exchange_.device;
-  if (device.must_repeat_stop_(now))
-    lost_sends = 0;
   device.restart_setting_();  // It may have restarted
   if (!device.is_stop_() && this->exchange_.step == Step::STEP_ACKNOWLEDGEMENT)
     device.limit_.add_lost(now);
@@ -1097,8 +1095,8 @@ void HomematicIP::fail_exchange_(uint32_t now, uint8_t lost_sends) {
   const bool repeat = !is_answer_task(this->exchange_.task);
   // Not again if a new command replaced it meanwhile, which then gets all attempts
   const bool counts = repeat && !device.is_requested_(Task::TASK_COMMAND);
-  if (counts)
-    device.failures_ += lost_sends;
+  if (counts && !device.must_repeat_stop_(now))
+    device.failures_ += MAX_SENDS;
   if (!repeat || (counts && device.failures_ < this->max_failures_(device))) {
     this->release_exchange_(repeat);
     return;
@@ -1333,7 +1331,7 @@ void HomematicIP::continue_exchange_(uint32_t now) {
   } else {
     if (!is_answer_task(exchange.task))
       this->change_way_(*exchange.device, now);
-    this->fail_exchange_(now, MAX_SENDS);
+    this->fail_exchange_(now);
   }
 }
 
