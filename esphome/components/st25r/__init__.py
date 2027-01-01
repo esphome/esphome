@@ -11,6 +11,7 @@ CODEOWNERS = ["@JohnMcLear"]
 DOMAIN = "st25r"
 MULTI_CONF = True
 
+CONF_ON_ISO_DEP_TAG = "on_iso_dep_tag"
 CONF_RF_POWER = "rf_power"
 
 st25r_ns = cg.esphome_ns.namespace("st25r")
@@ -22,6 +23,7 @@ ST25R_SCHEMA = cv.Schema(
         cv.Optional(CONF_IRQ_PIN): pins.internal_gpio_input_pin_schema,
         cv.Optional(CONF_RESET_PIN): pins.gpio_output_pin_schema,
         cv.Optional(CONF_RF_POWER, default=15): cv.int_range(min=0, max=15),
+        cv.Optional(CONF_ON_ISO_DEP_TAG): automation.validate_automation({}),
         cv.Optional(CONF_ON_TAG): automation.validate_automation({}),
         cv.Optional(CONF_ON_TAG_REMOVED): automation.validate_automation({}),
     }
@@ -30,6 +32,9 @@ ST25R_SCHEMA = cv.Schema(
 _TAG_ARGS = [(cg.std_string, "x"), (nfc.NfcTagConstRef, "tag")]
 
 _CALLBACK_AUTOMATIONS = (
+    automation.CallbackAutomation(
+        CONF_ON_ISO_DEP_TAG, "add_on_iso_dep_tag_callback", _TAG_ARGS
+    ),
     automation.CallbackAutomation(CONF_ON_TAG, "add_on_tag_callback", _TAG_ARGS),
     automation.CallbackAutomation(
         CONF_ON_TAG_REMOVED, "add_on_tag_removed_callback", _TAG_ARGS

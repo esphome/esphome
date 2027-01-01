@@ -11,6 +11,14 @@ ESPHOME_LOG_TAG(TAG, "st25r");
 // ISO14443A SEL command for each cascade level
 static constexpr uint8_t SEL_CMDS[] = {0x93, 0x95, 0x97};
 
+// SAK bit of a tag that supports ISO 14443-4
+static constexpr uint8_t SAK_ISO_DEP = 0x20;
+
+// EMD_SUP_CONF: start receiving on the first four bits
+static constexpr uint8_t EMD_SUP_DEFAULT = 0x40;
+// The same, and restart the receiver after a damaged frame of less than 4 bytes
+static constexpr uint8_t EMD_SUP_ISO_DEP = EMD_SUP_DEFAULT | 0x80 | 0x04;
+
 // RFAL NFC-A 106 kbps register profile, as {register, value} pairs in write order
 static const uint8_t NFCA_PROFILE_RX[][2] PROGMEM = {
     {ST25R_REG_MODE, 0x08},      {ST25R_REG_BIT_RATE, 0x00},   {ST25R_REG_RX_CONF1, 0x08},
@@ -26,7 +34,7 @@ static const uint8_t NFCA_PROFILE_TX[][2] PROGMEM = {
     {ST25R_REG_FIELD_THRESHOLD_DEACTV, 0x00},
     {ST25R_REG_PASSIVE_TARGET, 0x50},
     {ST25R_REG_PT_MOD, 0x51},
-    {ST25R_REG_EMD_SUP_CONF, 0x40},
+    {ST25R_REG_EMD_SUP_CONF, EMD_SUP_DEFAULT},
     {ST25R_REG_OVERSHOOT_CONF1, 0x40},
     {ST25R_REG_OVERSHOOT_CONF2, 0x03},
     {ST25R_REG_UNDERSHOOT_CONF1, 0x40},
@@ -110,7 +118,7 @@ void ST25R::write_register_table_(const uint8_t (*table)[2], size_t count) {
 }
 
 bool ST25R::transceive_ex_(const uint8_t *data, size_t len, uint8_t *resp, uint8_t resp_cap, uint8_t &resp_len,
-                           uint32_t timeout_ms) {
+                           uint32_t timeout_ms, bool whole_frame) {
   this->clear_irqs_();
   this->write_command(ST25R_CMD_RESET_RX_GAIN);
 
@@ -126,13 +134,16 @@ bool ST25R::transceive_ex_(const uint8_t *data, size_t len, uint8_t *resp, uint8
   bool tx_done = false;
 
   while (millis() - start < timeout_ms) {
+    // A tag can ask for waits close to the watchdog timeout
+    App.feed_wdt();
     uint8_t irq = this->read_register(ST25R_REG_IRQ_MAIN);
     this->irq_status_ = irq;
 
     if (irq & IRQ_TXE)
       tx_done = true;
 
-    if (tx_done) {
+    // While the chip filters noise, the FIFO may hold bytes it is about to drop
+    if (tx_done && (!whole_frame || (irq & IRQ_RXE))) {
       uint8_t f1 = this->read_register(ST25R_REG_FIFO_STATUS1);
       if (f1 > 0) {
         uint8_t to_read = std::min<uint8_t>(resp_cap - resp_len, f1);
@@ -257,10 +268,61 @@ void ST25R::process_state_() {
       ESP_LOGV(TAG, "Tag selected: %s (SAK=0x%02X)", nfc::format_uid_to(uid_buf, this->scan_uid_), sak);
 #endif
       this->tag_found_this_scan_ = true;
+      if ((sak & SAK_ISO_DEP) && !this->on_iso_dep_tag_callback_.empty())
+        this->handle_iso_dep_tag_();
       this->finish_scan_();
       break;
     }
   }
+}
+
+void ST25R::handle_iso_dep_tag_() {
+  if (this->current_tag_ != nullptr) {
+    const auto &uid = this->current_tag_->get_uid();
+    // Another tag took its place: report the removal before the new tag
+    if (uid.size() != this->scan_uid_.size() || !std::equal(uid.begin(), uid.end(), this->scan_uid_.begin()))
+      this->remove_tag_();
+  }
+  if (this->current_tag_ == nullptr)
+    this->iso_dep_attempts_left_ = ISO_DEP_ATTEMPTS;
+  // A tag that stays on the reader is reported once, like on_tag
+  if (this->iso_dep_attempts_left_ == 0)
+    return;
+  this->iso_dep_attempts_left_--;
+  // A busy tag can put stray bits on the field. The chip drops them and keeps listening.
+  this->write_register(ST25R_REG_EMD_SUP_CONF, EMD_SUP_ISO_DEP);
+  if (!this->activate_()) {
+    ESP_LOGW(TAG, "ISO-DEP activation failed");
+    this->write_register(ST25R_REG_EMD_SUP_CONF, EMD_SUP_DEFAULT);
+    return;
+  }
+  this->iso_dep_attempts_left_ = 0;
+  char uid_buf[nfc::FORMAT_UID_BUFFER_SIZE];
+  nfc::format_uid_to(uid_buf, this->scan_uid_);
+  this->iso_dep_active_ = true;
+  this->on_iso_dep_tag_callback_.call(std::string(uid_buf), nfc::NfcTag(this->scan_uid_));
+  this->iso_dep_active_ = false;
+  this->write_register(ST25R_REG_EMD_SUP_CONF, EMD_SUP_DEFAULT);
+}
+
+size_t ST25R::send_apdu(std::span<const uint8_t> apdu, std::span<uint8_t> response) {
+  if (!this->iso_dep_active_) {
+    ESP_LOGW(TAG, "send_apdu() only works inside on_iso_dep_tag, until an exchange fails");
+    return 0;
+  }
+  const size_t len = this->exchange_(apdu, response);
+  // Reader and tag may disagree on the block number now, and a late answer could pass for the next one
+  if (len == 0)
+    this->iso_dep_active_ = false;
+  return len;
+}
+
+bool ST25R::iso_dep_transceive(std::span<const uint8_t> frame, std::span<uint8_t> response, size_t &response_len,
+                               uint32_t timeout_ms) {
+  uint8_t len = 0;
+  this->transceive_ex_(frame.data(), frame.size(), response.data(), response.size(), len, timeout_ms, true);
+  response_len = len;
+  return len != 0;
 }
 
 void ST25R::finish_scan_() {
