@@ -195,12 +195,6 @@ class RouterTest : public AccessPointTest {
     EXPECT_EQ(this->lamp_.relay, on);
     EXPECT_EQ(this->relay_->state, on);
   }
-  // Until no command has to wait
-  void wait_for_free_commands_() {
-    this->run_(10000);
-    delay(7 * 60 * 1000);
-    this->run_(1);
-  }
   // How long it takes until the motor stops
   uint32_t stop_motor_(FakeMotor &motor) {
     motor.stopped_at = 0;
@@ -470,6 +464,30 @@ TEST_F(RouterTest, ADevicePairedAgainGetsItsSettingsAndLinks) {
   this->run_(10000);
   EXPECT_EQ((this->lamp_.memory[{3, 1, 0x91}]), 2);
   EXPECT_EQ(this->lamp_.links, Bytes{1});
+}
+
+// It passes on nothing until it has its setting again
+TEST_F(RouterTest, AResetPlugIsNotUsedUntilItHasItsSetting) {
+  this->pair_both_();
+  this->go_away_();
+  for (const uint32_t pause : {0, 65000, 90000}) {
+    SCOPED_TRACE(pause);
+    this->plug_.is_unplugged = true;
+    this->plug_device_->request_status();
+    this->run_(20000);
+    this->control_(this->lamp_.relay, 30000);  // Given up
+    EXPECT_FALSE(is_connected);
+    this->run_(pause);
+    this->lamp_.relay = !this->lamp_.relay;
+    this->plug_.is_unplugged = false;
+    this->plug_.forget();
+    this->plug_.memory.clear();
+    this->plug_.messages.clear();
+    this->pair_number_(this->plug_, 255, QR_CODE_2);
+    this->run_(30000);
+    EXPECT_TRUE(is_connected);
+    EXPECT_EQ(this->relay_->state, this->lamp_.relay);
+  }
 }
 
 TEST_F(RouterTest, GivesUpWhenNoOneReachesTheDevice) {

@@ -36,14 +36,15 @@ class LightTest : public AccessPointTest {
       count++;
     return count;
   }
-  void use_up_commands_() {
+  // It is off then
+  void use_up_commands_(int count = 10) {
     this->radio_.is_polite = true;  // Else a report can be lost
     this->run_(6 * 60 * 1000);      // Until all are free
     this->lamp_.commands = 0;
-    for (int i = 0; i < 10; i++) {
-      this->turn_(i % 2 == 0);
+    for (int i = count; i-- > 0;) {
+      this->turn_(i % 2 != 0);
       this->run_(500);
-      EXPECT_EQ(this->lamp_.commands, i + 1);
+      EXPECT_EQ(this->lamp_.commands, count - i);
     }
     EXPECT_FALSE(this->lamp_.relay);
   }
@@ -87,6 +88,28 @@ TEST_F(LightTest, SendsOnlyTheLastOfTooManyCommands) {
     this->run_(31000);
     EXPECT_TRUE(this->lamp_.relay);
     EXPECT_TRUE(this->is_on_());
+  }
+}
+
+// It was turned on, but the answer was lost. A report then shows that while the next command waits.
+TEST_F(LightTest, ACommandBeforeTheOneThatWaitsIsNotByHand) {
+  this->pair_(this->lamp_);
+  for (const int lost : {0, 1, 3}) {  // Answers
+    for (const uint32_t gap : {20, 40, 60, 80, 100, 300}) {
+      for (const uint32_t wait : {1, 500, 2000}) {
+        SCOPED_TRACE(::testing::Message() << "lost " << lost << " after " << gap << " and " << wait);
+        this->use_up_commands_(9);
+        this->turn_(true);
+        this->radio_.lose_from_device = lost;
+        this->run_(gap);
+        this->turn_(false);
+        this->run_(wait);
+        this->radio_.lose_from_device = 0;
+        this->lamp_.report(this->lamp_.status());
+        this->run_(60000);
+        EXPECT_FALSE(this->lamp_.relay);
+      }
+    }
   }
 }
 

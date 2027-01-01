@@ -1393,12 +1393,11 @@ class CoverAndLampTest : public CoverTest {
     this->third_device_ = std::make_unique<Device>(DEVICE_3, 354, 3);
     this->hub_->register_device(this->third_device_.get());
     this->radio_.devices.push_back(&this->shutter_3_);
-    this->hub_->pair(77, "XX01SG3014F711A000000000000003DLK0123456789ABCDEF0123456789ABCDEF");
+    this->hub_->pair(2, "XX01SG3014F711A000000000000003DLK0123456789ABCDEF0123456789ABCDEF");
     this->shutter_3_.next_request = millis() + 1;
     this->run_(15000);
     ASSERT_TRUE(this->shutter_3_.paired);
   }
-  static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 77;
   FakeSwitch lamp_{this->radio_};
   FakeShutter shutter_3_{this->radio_};
   std::unique_ptr<Device> lamp_device_;

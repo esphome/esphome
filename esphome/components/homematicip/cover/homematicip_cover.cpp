@@ -9,9 +9,8 @@ namespace esphome::homematicip {
 
 static constexpr uint8_t COMMAND_SET_LEVELS = 0x86;
 static constexpr uint8_t PARAMETER_LEVEL = 8;
-static constexpr uint8_t LEVEL_OPEN = 200;      // In steps of 0.5 %
-static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;  // From the start of a calibration until it reaches an end
-static constexpr int MAX_LEVEL_ERROR = 2;       // In all recordings, a move ended at most one step beside its target
+static constexpr uint8_t LEVEL_OPEN = 200;  // In steps of 0.5 %
+static constexpr int MAX_LEVEL_ERROR = 2;   // In all recordings, a move ended at most one step beside its target
 
 // The level, that of the slats, and flags
 static constexpr uint8_t VALUE_TYPE_SHUTTER = 21;

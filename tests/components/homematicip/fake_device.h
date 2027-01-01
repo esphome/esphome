@@ -668,6 +668,12 @@ class AccessPointTest : public ::testing::Test {
       }
     }
   }
+  // Until no command has to wait
+  void wait_for_free_commands_() {
+    this->run_(10000);
+    delay(7 * 60 * 1000);
+    this->run_(1);
+  }
   // Fails instead of waiting forever
   void run_until_(const std::function<bool()> &condition, int at_most = 20000) {
     for (int i = 0; i < at_most && !condition(); i++)

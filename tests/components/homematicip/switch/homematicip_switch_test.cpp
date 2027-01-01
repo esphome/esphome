@@ -60,12 +60,6 @@ class HomematicIPTest : public AccessPointTest {
     this->device_->send_next_step({COMMAND_SET_LEVEL, this->device_->command_channel(), on ? LEVEL_ON : uint8_t{0}});
     this->run_(wait);
   }
-  // Until no command has to wait
-  void wait_for_free_commands_() {
-    this->run_(10000);
-    delay(7 * 60 * 1000);
-    this->run_(1);
-  }
   void pair_() { AccessPointTest::pair_(this->switch_); }
   // After a reset by hand
   void pair_again_() {

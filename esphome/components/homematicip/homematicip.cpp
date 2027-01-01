@@ -300,7 +300,9 @@ bool Device::take_next_command_(uint32_t now) {
 }
 
 bool Device::drop_limited_command() {
-  if (this->is_limited_)  // Also if the limit ended just now, as the device is in contact again
+  // Also if the limit ended just now, as the device is in contact again. But the report can show a command before it
+  // whose answer was lost.
+  if (this->is_limited_ && this->is_last_confirmed_)
     this->next_command_.clear();
   return this->next_command_.empty();
 }
@@ -693,6 +695,9 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     device.drop_waiting_();
     device.way_.set_router(nullptr);
     device.failures_ = 0;  // What was requested meanwhile can be sent now
+#ifdef USE_HOMEMATICIP_ROUTER
+    device.set_router(false);  // Until it has its setting again
+#endif
     device.verified_ = false;
   }
   // It may have changed in the meantime. But the hub may hear a device behind a router that does not hear the hub. Then

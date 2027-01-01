@@ -242,6 +242,8 @@ class Device final {
   void send_command(const Command &command) {
     this->is_interrupted_ = false;
     this->is_limited_ = false;  // Not known yet
+    if (this->next_command_.empty())
+      this->is_last_confirmed_ = this->command_.empty();
     if (command[0] == COMMAND_STOP) {
       this->send_next_step(command);
     } else {
@@ -562,9 +564,10 @@ class Device final {
   static constexpr uint32_t ASK_MISSING_MS = 60000;
   RateLimiter<ASK_MISSING_MS> ask_missing_;  // At the edge of its range, it comes and goes
 #endif
-  bool is_limited_{false};      // The next command had to wait, as there were too many
-  bool is_interrupted_{false};  // The answer to the last message may still come
-  uint16_t failures_{0};        // In sends, so that the frames of an interrupted exchange count as well
+  bool is_last_confirmed_{true};  // The command before the next one, when that came
+  bool is_limited_{false};        // The next command had to wait, as there were too many
+  bool is_interrupted_{false};    // The answer to the last message may still come
+  uint16_t failures_{0};          // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
   static constexpr uint32_t RETRY_MS = 2500;

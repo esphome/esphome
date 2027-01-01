@@ -16,11 +16,12 @@ class HomematicIPCover final : public cover::Cover {
  protected:
   void control(const cover::CoverCall &call) override;
 
+  static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;   // From the start of a calibration until it reaches an end
   static constexpr float POSITION_UNKNOWN = 0.5f;  // So that it can be opened and closed
 
   Device *const device_;
-  bool is_moving_{false};     // As last reported, also by the answer to a move
-  uint8_t sent_level_{0xFF};  // Where the last command moves it, 0xFF if nowhere
+  bool is_moving_{false};              // As last reported, also by the answer to a move
+  uint8_t sent_level_{LEVEL_UNKNOWN};  // Where the last command moves it, if anywhere
 };
 
 }  // namespace esphome::homematicip

@@ -81,13 +81,17 @@ void HomematicIPClimate::control(const climate::ClimateCall &call) {
   if (target.has_value())
     setting.target = lroundf(clamp(*target, MIN_TARGET, MAX_TARGET) * 2);
   setting.mode = mode.value_or(setting.mode);
-  // Otherwise a report can also show an earlier command whose answer was lost
-  if (!this->device_->has_waiting_command())
-    this->is_change_unsent_ = !this->is_changing_ && this->setting_ == this->confirmed_ && this->lost_ == NO_SETTING;
+  this->update_unsent_();
   this->setting_ = setting;
   this->lost_ = NO_SETTING;
   this->send_next_(setting, {}, false);  // Someone may have turned it on meanwhile
   this->save_();
+}
+
+// Otherwise a report can also show an earlier command whose answer was lost
+void HomematicIPClimate::update_unsent_() {
+  if (!this->device_->has_waiting_command())
+    this->is_change_unsent_ = this->setting_ == this->confirmed_ && this->lost_ == NO_SETTING;
 }
 
 void HomematicIPClimate::save_() {
@@ -176,7 +180,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
   const bool is_changed =
       reported.mode != this->mode || (!is_off && reported.target / 2.0f != this->target_temperature);
   if (is_changed && this->has_state() && status.is_new_report && status.is_waiting && !follows_program &&
-      (!this->is_changing_ || this->is_change_unsent_) && this->device_->drop_limited_command()) {
+      this->is_change_unsent_ && this->device_->drop_limited_command()) {
     has_command = false;
     this->is_changing_ = false;
     if (is_off)
@@ -194,6 +198,7 @@ bool HomematicIPClimate::on_status(const Status &status) {
   if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (has_command || is_half)))) {
     // The command for cooling is only sent when it is off
     const bool is_certainly_off = is_off && (is_certain || (has_command && status.command[0] == COMMAND_SET_COOLING));
+    this->update_unsent_();
     is_ignored = !this->send_next_(*this->setting_, status, is_certainly_off);
     this->save_();  // It may be turned off for a change
     if (has_command && (!is_ignored || (is_off && this->is_changing_)))

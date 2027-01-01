@@ -40,6 +40,7 @@ class HomematicIPClimate final : public climate::Climate, public Component {
   void control(const climate::ClimateCall &call) override;
   bool send_next_(const Setting &setting, const Status &status, bool is_off);
   void save_();
+  void update_unsent_();
   void check_later_();
 
   Device *const device_;
