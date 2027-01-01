@@ -660,12 +660,17 @@ void Sprinkler::set_pump_state(switch_::Switch *pump_switch, bool state) {
 
 uint32_t Sprinkler::total_cycle_time_all_valves() {
   uint32_t total_time_remaining = 0;
+  uint32_t valve_count = 0;
 
+  // In all of these estimates, a valve that is passed over because it has no run time adds no switching time either
   for (size_t valve = 0; valve < this->number_of_valves(); valve++) {
-    total_time_remaining += this->valve_run_duration_adjusted(valve);
+    if (const uint32_t run_duration = this->valve_run_duration_adjusted(valve); run_duration != 0) {
+      total_time_remaining += run_duration;
+      valve_count++;
+    }
   }
 
-  return this->with_switching_(total_time_remaining, this->number_of_valves() - 1);
+  return valve_count ? this->with_switching_(total_time_remaining, valve_count - 1) : total_time_remaining;
 }
 
 uint32_t Sprinkler::total_cycle_time_enabled_valves() {
@@ -673,7 +678,7 @@ uint32_t Sprinkler::total_cycle_time_enabled_valves() {
   uint32_t valve_count = 0;
 
   for (size_t valve = 0; valve < this->number_of_valves(); valve++) {
-    if (this->valve_is_enabled_(valve)) {
+    if (this->valve_is_enabled_(valve) && this->valve_run_duration_adjusted(valve) != 0) {
       total_time_remaining += this->valve_run_duration_adjusted(valve);
       valve_count++;
     }
@@ -688,7 +693,7 @@ uint32_t Sprinkler::total_cycle_time_enabled_incomplete_valves() {
   uint32_t incomplete_valve_count = 0;
 
   for (size_t valve = 0; valve < this->number_of_valves(); valve++) {
-    if (this->valve_is_enabled_(valve)) {
+    if (this->valve_is_enabled_(valve) && this->valve_run_duration_adjusted(valve) != 0) {
       enabled_valve_count++;
       if (!this->valve_cycle_complete_(valve)) {
         // The active valve is counted by time_remaining_active_valve()
@@ -712,12 +717,12 @@ uint32_t Sprinkler::total_queue_time() {
   uint32_t valve_count = 0;
 
   for (auto &valve : this->queued_valves_) {
-    if (valve.run_duration) {
-      total_time_remaining += this->lengthen_run_duration_(valve.run_duration);
-    } else {
-      total_time_remaining += this->valve_run_duration_adjusted(valve.valve_number);
+    const uint32_t run_duration = valve.run_duration ? this->lengthen_run_duration_(valve.run_duration)
+                                                     : this->valve_run_duration_adjusted(valve.valve_number);
+    if (run_duration != 0) {
+      total_time_remaining += run_duration;
+      valve_count++;
     }
-    valve_count++;
   }
 
   return valve_count ? this->with_switching_(total_time_remaining, valve_count - 1) : total_time_remaining;
@@ -1105,7 +1110,10 @@ bool Sprinkler::start_pending_(uint32_t now) {
     if (kind == SprinklerPending::SPRINKLER_PENDING_PAUSE) {
       const uint32_t elapsed = now - this->current_.start_ms;
       this->paused_valve_ = this->current_.valve;
-      this->resume_duration_ = elapsed < this->current_.duration_ms ? (this->current_.duration_ms - elapsed) / 1000 : 0;
+      // Zero would mean the valve's full run duration when it is resumed, so at least one second is kept
+      this->resume_duration_ = elapsed < this->current_.duration_ms
+                                   ? std::max<uint32_t>((this->current_.duration_ms - elapsed) / 1000, 1)
+                                   : 1;
       ESP_LOGD(TAG, "Paused valve %zu with %" PRIu32 " seconds remaining", this->current_.valve,
                *this->resume_duration_);
     }
@@ -1113,7 +1121,11 @@ bool Sprinkler::start_pending_(uint32_t now) {
   } else if (kind == SprinklerPending::SPRINKLER_PENDING_STOP) {
     // Also switches off a valve or pump that was switched on directly, which the controller is not running
     this->all_valves_off_(true);
-    // A switch turning off may have made a request
+    // A switch turning off may have made a request. Another stop is already done; acting on it would sweep again
+    // and, with a switch that asks for a stop whenever it is turned off, never end
+    if (this->pending_ == SprinklerPending::SPRINKLER_PENDING_STOP) {
+      this->pending_ = SprinklerPending::SPRINKLER_PENDING_NONE;
+    }
     return this->pending_ != SprinklerPending::SPRINKLER_PENDING_NONE;
   }
   return running;
@@ -1209,6 +1221,8 @@ SprinklerPlanZones Sprinkler::plan_zones_(const optional<size_t> to) {
       .from_has_pump = from_pump != nullptr,
       .to_has_pump = to_pump != nullptr,
       .same_pump = from_pump != nullptr && from_pump == to_pump,
+      // Read once for the whole sequence: if another controller claims or releases a shared pump while the
+      // steps run, this valve can have water for up to one pump delay longer than its run duration
       .from_pump_held = from_pump != nullptr && this->pump_held_elsewhere_(from_pump),
       .to_pump_held = to_pump != nullptr && this->pump_held_elsewhere_(to_pump),
   };

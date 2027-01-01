@@ -25,6 +25,8 @@ class RecordingSwitch : public switch_::Switch {
     this->events_ = events;
     this->start_ = start;
   }
+  /// Makes the switch shut this controller down whenever it is turned off, as a turn_off_action could
+  void shutdown_when_turned_off(Sprinkler *controller) { this->controller_ = controller; }
 
  protected:
   void write_state(bool state) override {
@@ -32,8 +34,12 @@ class RecordingSwitch : public switch_::Switch {
       this->events_->push_back({millis() - *this->start_, std::string(this->name_) + (state ? " on" : " off")});
     }
     this->publish_state(state);
+    if (!state && this->controller_ != nullptr) {
+      this->controller_->shutdown(false);
+    }
   }
 
+  Sprinkler *controller_{nullptr};
   const char *name_{""};
   std::vector<Event> *events_{nullptr};
   const uint32_t *start_{nullptr};
@@ -704,6 +710,41 @@ TEST_F(SprinklerSequenceTest, QueuedValveWithARunDurationOfZeroDoesNotBlockTheQu
 
   this->advance_to_(6000);
   this->expect_events_({{0, "v2 on"}, {5000, "v2 off"}});
+}
+
+// The shutdown turns the pump off, which asks for a shutdown again; this must settle instead of going round forever
+TEST_F(SprinklerSequenceTest, PumpThatShutsTheControllerDownWhenTurnedOffDoesNotLoop) {
+  this->build_({0});
+  this->pump_sw_[0].shutdown_when_turned_off(this->controller_.get());
+
+  this->controller_->shutdown(true);
+  EXPECT_EQ(this->controller_->controller_state(), IDLE);
+
+  this->controller_->start_full_cycle();
+  this->advance_to_(11000);
+  this->expect_events_({{0, "v0 on"}, {0, "p0 on"}, {10000, "v0 off"}, {10000, "p0 off"}});
+  EXPECT_EQ(this->controller_->controller_state(), IDLE);
+  this->pump_sw_[0].shutdown_when_turned_off(nullptr);
+}
+
+TEST_F(SprinklerSequenceTest, PauseInTheLastSecondDoesNotResumeTheFullRun) {
+  this->build_({NO_PUMP});
+  this->controller_->start_full_cycle();
+  this->advance_to_(9500);
+  this->controller_->pause();
+  this->advance_to_(12000);
+  this->controller_->resume();
+
+  this->advance_to_(15000);
+  this->expect_events_({{0, "v0 on"}, {9500, "v0 off"}, {12000, "v0 on"}, {13000, "v0 off"}});
+}
+
+TEST_F(SprinklerSequenceTest, CycleTimeLeavesOutAValveWithARunDurationOfZero) {
+  this->build_({NO_PUMP, NO_PUMP, NO_PUMP});
+  this->controller_->set_valve_open_delay(5);
+  this->controller_->set_valve_run_duration(1, 0);
+  EXPECT_EQ(this->controller_->total_cycle_time_all_valves(), 25U);
+  EXPECT_EQ(this->controller_->total_cycle_time_enabled_valves(), 25U);
 }
 
 }  // namespace esphome::sprinkler::testing
