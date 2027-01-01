@@ -369,7 +369,7 @@ void MipiRgb::common_setup_() {
   scanout.start();
   const uint line_clocks = WIDTH + this->hsync_front_porch_ + this->hsync_pulse_width_ + this->hsync_back_porch_;
   const uint32_t frame_ms = 1 + uint64_t(line_clocks) * frame_lines * 1000 / this->pclk_frequency_;
-  this->set_timeout("frame_sync", 2 * frame_ms, [this]() {
+  this->set_timeout(FRAME_SYNC_TIMEOUT_ID, 2 * frame_ms, [this]() {
     if (pio_interrupt_get(pio1, 1))
       return;
     this->on_shutdown();
@@ -381,7 +381,7 @@ void MipiRgb::common_setup_() {
 void MipiRgb::on_shutdown() {
   if (this->staging_ == nullptr)
     return;
-  this->cancel_timeout("frame_sync");
+  this->cancel_timeout(FRAME_SYNC_TIMEOUT_ID);
   this->scan_wait_.stop();
   scanout.release();
   for (auto *pin : this->data_pins_)

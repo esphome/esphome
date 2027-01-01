@@ -135,6 +135,8 @@ class MipiRgb : public display::Display {
   esp_lcd_panel_handle_t handle_{};
   uint16_t *fb_{nullptr};
 #elif defined(USE_RP2)
+  static constexpr uint32_t FRAME_SYNC_TIMEOUT_ID = 0;
+
   class Scanout;
   static Scanout scanout;
   uint8_t *staging_{nullptr};
