@@ -1,0 +1,11 @@
+storage:
+  - platform: sd_mmc
+    id: sd_mmc_card
+    bus_width: 4
+    frequency: 40MHz
+    card_detect_pin:
+      number: GPIO46
+      inverted: true
+    power_pin:
+      number: GPIO45
+      inverted: true

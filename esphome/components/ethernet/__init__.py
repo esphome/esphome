@@ -4,6 +4,7 @@ import logging
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import spi
+from esphome.components.const import CONF_POWER_PIN
 from esphome.components.network import (
     add_use_address,
     get_network_priority,
@@ -137,7 +138,6 @@ CONF_MDC_PIN = "mdc_pin"
 CONF_MDIO_PIN = "mdio_pin"
 CONF_CLK = "clk"
 CONF_CLK_MODE = "clk_mode"
-CONF_POWER_PIN = "power_pin"
 CONF_PHY_REGISTERS = "phy_registers"
 
 CONF_INTERFACE = "interface"

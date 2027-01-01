@@ -10,6 +10,7 @@ from esphome.components.const import (
     CONF_IDLE_FRAMERATE,
     CONF_JPEG_QUALITY,
     CONF_PIXEL_FORMAT,
+    CONF_POWER_PIN,
 )
 from esphome.components.display import DOMAIN as DISPLAY_DOMAIN
 from esphome.components.esp32 import add_idf_component, add_idf_sdkconfig_option
@@ -38,7 +39,6 @@ from .const import (
     CONF_ON_IMAGE,
     CONF_ON_STREAM_START,
     CONF_ON_STREAM_STOP,
-    CONF_POWER_PIN,
     CONF_SCCB_FREQUENCY,
     CONF_VERTICAL_FLIP,
 )
