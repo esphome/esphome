@@ -115,6 +115,9 @@ void SpeakerMediaPlayer::set_playlist_delay_ms(AudioPipelineType pipeline_type, 
 }
 
 void SpeakerMediaPlayer::stop_and_unpause_media_() {
+  if (this->media_pipeline_state_ != AudioPipelineState::STOPPED) {
+    this->media_item_end_.stopping();
+  }
   this->media_pipeline_->stop();
   this->unpause_media_remaining_ = 3;
   this->set_interval(UNPAUSE_MEDIA_INTERVAL_ID, 50, [this]() {
@@ -265,7 +268,6 @@ void SpeakerMediaPlayer::watch_media_commands_() {
             if (this->media_pipeline_ != nullptr) {
               this->cancel_timeout(NEXT_MEDIA_TIMEOUT_ID);
               this->media_playlist_.clear();
-              this->media_item_end_.clear();
               this->stop_and_unpause_media_();
             }
           }
@@ -363,9 +365,9 @@ void SpeakerMediaPlayer::loop() {
   if (this->media_pipeline_ != nullptr) {
     this->media_pipeline_state_ = this->media_pipeline_->process_state();
   }
-  if (old_media_pipeline_state == AudioPipelineState::PLAYING &&
-      this->media_pipeline_state_ == AudioPipelineState::STOPPED) {
-    this->media_item_end_.finished();
+  if (this->media_pipeline_state_ == AudioPipelineState::STOPPED &&
+      old_media_pipeline_state != AudioPipelineState::STOPPED) {
+    this->media_item_end_.pipeline_stopped(old_media_pipeline_state == AudioPipelineState::PLAYING);
   }
 
   if (this->media_pipeline_state_ == AudioPipelineState::ERROR_READING) {
@@ -462,6 +464,7 @@ void SpeakerMediaPlayer::loop() {
               timeout_ms = this->media_playlist_delay_ms_;
               break;
             case MediaItemEnd::MEDIA_ITEM_END_NONE:
+            case MediaItemEnd::MEDIA_ITEM_END_STOPPING:
               break;
           }
           if (!this->media_playlist_.empty()) {

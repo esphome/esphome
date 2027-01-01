@@ -6,21 +6,37 @@ namespace esphome::speaker::testing {
 
 TEST(MediaItemEndLatch, EndIsKeptUntilTaken) {
   MediaItemEndLatch end;
-  end.finished();  // the media item ends while an announcement holds the playlist back
+  end.pipeline_stopped(true);  // the media item ends while an announcement holds the playlist back
   EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_FINISHED);
+  EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);
+}
+
+TEST(MediaItemEndLatch, StopWithoutPlayingIsNotAnEnd) {
+  MediaItemEndLatch end;
+  end.pipeline_stopped(false);
   EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);
 }
 
 TEST(MediaItemEndLatch, FailureWinsOverTheStop) {
   MediaItemEndLatch end;
   end.failed();
-  end.finished();
+  end.pipeline_stopped(true);
   EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_FAILED);
+}
+
+TEST(MediaItemEndLatch, AskedStopIsNotAnEnd) {
+  MediaItemEndLatch end;
+  end.stopping();
+  EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);  // an item enqueued before the stop completes
+  end.pipeline_stopped(true);
+  EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);
+  end.pipeline_stopped(true);  // the enqueued item then plays to its end
+  EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_FINISHED);
 }
 
 TEST(MediaItemEndLatch, ClearForgetsAnEnd) {
   MediaItemEndLatch end;
-  end.finished();
+  end.pipeline_stopped(true);
   end.clear();
   EXPECT_EQ(end.take(), MediaItemEnd::MEDIA_ITEM_END_NONE);
 }
