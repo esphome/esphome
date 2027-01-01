@@ -811,6 +811,7 @@
 #define USE_ESPNOW_WORD_ONLY_PACKETS
 #define USE_ESPNOW_WORD_ONLY_SLOTS
 
+#define USE_BTHOME_DECRYPTION
 #ifndef USE_HOST  // web_server, captive_portal: no ESPAsyncWebServer on host
 #define USE_CAPTIVE_PORTAL
 #endif
