@@ -328,6 +328,21 @@ void AirConditioner::dump_config() {
   LOG_BINARY_SENSOR("  ", "Filter Alert", this->filter_alert_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Display", this->display_binary_sensor_);
   LOG_BINARY_SENSOR("  ", "Follow Me", this->follow_me_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Self Cleaning", this->self_cleaning_binary_sensor_);
+#endif
+#ifdef USE_SWITCH
+  LOG_SWITCH("  ", "Purifier", this->purifier_switch_);
+  LOG_SWITCH("  ", "Fahrenheit", this->fahrenheit_switch_);
+  LOG_SWITCH("  ", "Jet Cool", this->jet_cool_switch_);
+  LOG_SWITCH("  ", "Breeze Away", this->breeze_away_switch_);
+  LOG_SWITCH("  ", "Breezeless", this->breezeless_switch_);
+  LOG_SWITCH("  ", "Out Silent", this->out_silent_switch_);
+  LOG_SWITCH("  ", "iECO", this->ieco_switch_);
+  LOG_SWITCH("  ", "Sound", this->sound_switch_);
+#endif
+#ifdef USE_NUMBER
+  LOG_NUMBER("  ", "Fan Speed", this->fan_speed_number_);
+  LOG_NUMBER("  ", "Target Humidity", this->target_humidity_number_);
 #endif
 }
 
@@ -584,6 +599,7 @@ void Appliance::on_query_failed_(uint8_t slot) {
   if (slot == PROPERTIES_SLOT) {
     ESP_LOGW(Constants::TAG, "No reply to the properties query, not sending it again");
     this->polled_properties_ = 0;
+    this->stopped_queries_ |= 1U << PROPERTIES_SLOT;
     return;
   }
   ESP_LOGW(Constants::TAG, "No reply to the group %u query, not sending it again; its values stay unknown",
@@ -597,12 +613,17 @@ void Appliance::stop_group_(uint8_t idx) {
 }
 
 void Appliance::dump_config() const {
-  ESP_LOGCONFIG(TAG, "  [x] Energy format: %s",
-                this->energy_format_ == MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BINARY ? "BINARY" : "BCD");
+  ESP_LOGCONFIG(TAG,
+                "  [x] Energy format: %s\n"
+                "  [x] iECO number: %u",
+                this->energy_format_ == MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BINARY ? "BINARY" : "BCD",
+                this->ieco_number_);
   for (uint8_t idx = 0; idx < static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT); ++idx) {
     if (this->stopped_queries_ & (1U << idx))
       ESP_LOGCONFIG(TAG, "  [x] Group %u query: stopped", group_id(idx));
   }
+  if (this->stopped_queries_ & (1U << PROPERTIES_SLOT))
+    ESP_LOGCONFIG(TAG, "  [x] Properties query: stopped");
 }
 
 /* ############### */
