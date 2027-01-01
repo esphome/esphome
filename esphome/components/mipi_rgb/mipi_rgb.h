@@ -143,6 +143,7 @@ class MipiRgb : public display::Display {
   int dirty_top_{480};
   int dirty_end_{0};
   uint32_t deferred_at_{0};
+  uint32_t max_wait_us_{0};
   HighFrequencyLoopRequester scan_wait_;
   void dirty_rows_(int top, int end);
 #endif

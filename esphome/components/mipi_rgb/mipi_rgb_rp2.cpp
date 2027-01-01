@@ -12,7 +12,6 @@ namespace esphome::mipi_rgb {
 namespace {
 constexpr int WIDTH = 480;
 constexpr int HEIGHT = 480;
-constexpr uint32_t MAX_WAIT_US = 26000;  // Just over one 40.6 Hz Presto frame.
 constexpr uint TIMING_BITS = 13;
 constexpr uint TIMING_WORDS = (1u << TIMING_BITS) / sizeof(uint32_t);
 
@@ -230,7 +229,7 @@ void MipiRgb::flush_dirty_() {
       // A normal 16 ms loop can miss blanking. Let other components run between checks.
       this->scan_wait_.start();
     }
-    if (!safe && time_us_32() - this->deferred_at_ < MAX_WAIT_US) {
+    if (!safe && time_us_32() - this->deferred_at_ < this->max_wait_us_) {
       return;  // Defer without marking the display idle or losing dirty rows.
     }
     // Fall back to copying after the deadline so a missed window cannot starve LVGL.
@@ -366,9 +365,11 @@ void MipiRgb::common_setup_() {
   if (this->show_test_card_)
     this->update();
   this->flush_dirty_();
-  scanout.start();
   const uint line_clocks = WIDTH + this->hsync_front_porch_ + this->hsync_pulse_width_ + this->hsync_back_porch_;
   const uint32_t frame_ms = 1 + uint64_t(line_clocks) * frame_lines * 1000 / this->pclk_frequency_;
+  // Allow one full frame plus 1 ms for the loop to find a safe copy window.
+  this->max_wait_us_ = (frame_ms + 1) * 1000;
+  scanout.start();
   this->set_timeout(FRAME_SYNC_TIMEOUT_ID, 2 * frame_ms, [this]() {
     if (pio_interrupt_get(pio1, 1))
       return;
