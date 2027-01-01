@@ -96,6 +96,7 @@ def test_irq_pin_needs_an_interrupt(set_core_config: SetCoreConfigCallable) -> N
 @pytest.mark.parametrize(
     ("options", "message"),
     [
+        ({"irq_pin": {"number": 19, "inverted": True}}, "cannot be inverted"),
         ({"frequency": "600MHz"}, "only covers"),
         ({"bitrate": 499}, "at least 500"),
         ({"bitrate": 250001}, "at most 250000"),
