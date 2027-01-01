@@ -467,16 +467,31 @@ esp_err_t AsyncWebServer::request_handler(httpd_req_t *r) {
   return static_cast<AsyncWebServer *>(r->user_ctx)->request_handler_(&req);
 }
 
-esp_err_t AsyncWebServer::request_handler_(AsyncWebServerRequest *request) const {
-  for (auto *handler : this->handlers_) {
-    if (handler->canHandle(request)) {
-      // At now process only basic requests.
-      // OTA requires multipart request support and handleUpload for it
-      handler->handleRequest(request);
-      return ESP_OK;
-    }
+AsyncWebHandler &AsyncWebServer::addHandler(AsyncWebHandler *handler) {
+  auto *link = &this->handlers_;
+  while (HandlerNode *node = link->load(std::memory_order_relaxed))
+    link = &node->next;
+  link->store(new HandlerNode{handler}, std::memory_order_release);
+  return *handler;
+}
+
+AsyncWebHandler *AsyncWebServer::find_handler_(AsyncWebServerRequest *request) const {
+  for (auto *node = this->handlers_.load(std::memory_order_acquire); node != nullptr;
+       node = node->next.load(std::memory_order_acquire)) {
+    if (node->handler->canHandle(request))
+      return node->handler;
   }
-  if (this->on_not_found_.fn_ != nullptr) {
+  return nullptr;
+}
+
+esp_err_t AsyncWebServer::request_handler_(AsyncWebServerRequest *request) const {
+  if (AsyncWebHandler *handler = this->find_handler_(request)) {
+    // At now process only basic requests.
+    // OTA requires multipart request support and handleUpload for it
+    handler->handleRequest(request);
+    return ESP_OK;
+  }
+  if (this->has_not_found_.load(std::memory_order_acquire)) {
     this->on_not_found_.call(request);
   } else {
     // An error return makes httpd close the socket without a reply
@@ -487,13 +502,7 @@ esp_err_t AsyncWebServer::request_handler_(AsyncWebServerRequest *request) const
 
 esp_err_t AsyncWebServer::handle_raw_body_(httpd_req_t *r, const char *content_type) {
   AsyncWebServerRequest req(r);
-  AsyncWebHandler *handler = nullptr;
-  for (auto *h : this->handlers_) {
-    if (h->canHandle(&req)) {
-      handler = h;
-      break;
-    }
-  }
+  AsyncWebHandler *handler = this->find_handler_(&req);
 
   if (handler == nullptr) {
     ESP_LOGW(TAG, "Unsupported content type: %s", content_type);
@@ -1185,13 +1194,7 @@ esp_err_t AsyncWebServer::handle_multipart_upload_(httpd_req_t *r, const char *c
   }
 
   AsyncWebServerRequest req(r);
-  AsyncWebHandler *handler = nullptr;
-  for (auto *h : this->handlers_) {
-    if (h->canHandle(&req)) {
-      handler = h;
-      break;
-    }
-  }
+  AsyncWebHandler *handler = this->find_handler_(&req);
 
   if (!handler) {
     ESP_LOGW(TAG, "No handler found for OTA request");
