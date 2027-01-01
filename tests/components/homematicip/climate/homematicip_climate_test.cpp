@@ -491,6 +491,51 @@ TEST_F(ClimateTest, ATargetThatWaitedIsGoneWhenSomeoneTurnsItOff) {
 }
 
 // The thermostat missed the answer to its report, and sends it again after a newer command
+TEST_F(ClimateTest, AModeThatWaitsDoesNotUndoWhatSomeoneDidByHand) {
+  this->pair_(this->thermostat_);
+  for (const int modes : {1, 2}) {
+    for (const bool is_off : {false, true}) {
+      this->run_(6 * 60 * 1000);  // Until all commands are free
+      for (int i = 0; i < 10; i++) {
+        this->set_(climate::CLIMATE_MODE_HEAT, 20.0f + i % 2);
+        this->run_(500);
+      }
+      this->thermostat_.received.clear();
+      for (int i = 0; i < modes; i++) {
+        this->set_(climate::CLIMATE_MODE_COOL, 26.0f + i);
+        this->run_(500);
+      }
+      const uint8_t mode = is_off ? 0xC0 : 0x40;
+      this->thermostat_.mode = mode;
+      this->thermostat_.target = is_off ? 0 : 36;
+      this->thermostat_.report(this->thermostat_.status());
+      this->run_(60000);
+      EXPECT_TRUE(this->thermostat_.received.empty());
+      EXPECT_EQ(this->thermostat_.mode, mode);
+      EXPECT_FALSE(this->thermostat_.is_cooling);
+      EXPECT_EQ(this->climate_->mode, is_off ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT);
+    }
+  }
+}
+
+// The first command may have arrived, so it is not off by hand
+TEST_F(ClimateTest, AChangeThatHasBegunGoesOnAfterANewerOneHadToWait) {
+  this->pair_(this->thermostat_);
+  for (int i = 0; i < 9; i++) {
+    this->set_(20.0f + i % 2);
+    this->run_(500);
+  }
+  this->radio_.lose_from_device = 1;  // The answer to the first command
+  this->set_(climate::CLIMATE_MODE_COOL, 26.0f);
+  this->run_until_([this] { return this->thermostat_.commands == 10; });
+  this->set_(climate::CLIMATE_MODE_COOL, 27.0f);
+  this->thermostat_.report(this->thermostat_.status());
+  this->run_(60000);
+  EXPECT_TRUE(this->thermostat_.is_cooling);
+  EXPECT_EQ(this->thermostat_.mode, 0x40);
+  EXPECT_EQ(this->thermostat_.target, 54);
+}
+
 TEST_F(ClimateTest, AnOldReportIsNotByHand) {
   this->pair_(this->thermostat_);
   Bytes old{0x85, 77};

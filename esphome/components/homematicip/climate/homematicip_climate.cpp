@@ -83,6 +83,7 @@ void HomematicIPClimate::control(const climate::ClimateCall &call) {
   setting.mode = mode.value_or(setting.mode);
   this->setting_ = setting;
   this->lost_ = NO_SETTING;
+  this->is_change_unsent_ = !this->is_changing_ || (this->is_change_unsent_ && this->device_->has_waiting_command());
   this->send_next_(setting, {}, false);  // Someone may have turned it on meanwhile
   this->save_();
 }
@@ -168,22 +169,23 @@ bool HomematicIPClimate::on_status(const Status &status) {
   if (is_off)  // It has no target then
     reported = {this->setting_.has_value() ? this->setting_->target : DEFAULT_TARGET, climate::CLIMATE_MODE_OFF};
 
+  // Someone used the thermostat. Not once a change of the mode has begun, as half of it must not stay.
+  const bool is_changed =
+      reported.mode != this->mode || (!is_off && reported.target / 2.0f != this->target_temperature);
+  if (is_changed && this->has_state() && status.is_new_report && status.is_waiting && !follows_program &&
+      (!this->is_changing_ || this->is_change_unsent_) && this->device_->drop_limited_command()) {
+    has_command = false;
+    this->is_changing_ = false;
+    if (is_off)
+      reported.target = lroundf(this->target_temperature * 2);  // Not that of the command
+  }
+
   // Only a part of a setting arrived: it is still off, or got the target for cooling after a power failure
   const bool is_half = is_off ? this->is_changing_
                               : mode == MODE_MANUAL && !is_cooling &&
                                     this->lost_ == Setting{reported.target, climate::CLIMATE_MODE_COOL};
   if (is_half && !this->setting_.has_value() && this->lost_ != NO_SETTING)
     this->setting_ = this->lost_;  // There is nothing to return to
-
-  // Someone used the thermostat. Not in a change of the mode, as half of it must not stay.
-  const bool is_changed =
-      reported.mode != this->mode || (!is_off && reported.target / 2.0f != this->target_temperature);
-  if (is_changed && this->has_state() && status.is_new_report && status.is_waiting && !follows_program &&
-      !this->is_changing_ && this->device_->drop_limited_command()) {
-    has_command = false;
-    if (is_off)
-      reported.target = lroundf(this->target_temperature * 2);  // Not that of the command
-  }
 
   bool is_ignored = false;
   if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (has_command || is_half)))) {

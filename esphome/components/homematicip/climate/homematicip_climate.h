@@ -52,8 +52,9 @@ class HomematicIPClimate final : public climate::Climate, public Component {
   /// The last one that was lost, as a part of it may have arrived
   Setting lost_{NO_SETTING};
   uint32_t check_delay_ms_{MIN_CHECK_DELAY_MS};
-  optional<bool> is_cooling_;  // Empty if that is not certain
-  bool is_changing_{false};    // Between heating and cooling. If it is off then, nobody wanted that.
+  optional<bool> is_cooling_;     // Empty if that is not certain
+  bool is_changing_{false};       // Between heating and cooling. If it is off then, nobody wanted that.
+  bool is_change_unsent_{false};  // As long as its first command waits
 };
 
 }  // namespace esphome::homematicip

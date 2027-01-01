@@ -259,6 +259,7 @@ class Device final {
   /// For an entity that sees that someone used the device by hand. A command that waits because there were too many
   /// would undo that up to 30 s later. Returns whether no command waits any more.
   bool drop_limited_command();
+  bool has_waiting_command() const { return !this->next_command_.empty(); }
   void request_status() { this->request_(Task::TASK_STATUS); }
 #ifdef USE_HOMEMATICIP_SETTINGS
   /// Asks for the settings of a channel. Those in the configuration get their values.
@@ -557,7 +558,7 @@ class Device final {
 #endif
 #ifdef USE_HOMEMATICIP_ROUTER
   bool can_route_{false};
-  bool could_pass_on_{false};  // The missing devices were asked since
+  bool could_pass_on_{false};  // Whether the missing devices were asked since it can
   static constexpr uint32_t ASK_MISSING_MS = 60000;
   RateLimiter<ASK_MISSING_MS> ask_missing_;  // At the edge of its range, it comes and goes
 #endif
