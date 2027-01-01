@@ -248,7 +248,7 @@ class AsyncWebServer {
   }
 #endif
 
-  /// Main loop only; the server may already be running. A handler is never removed, so it must not be deleted.
+  /// Main loop only; the server may already be running. Handlers are never removed, so do not delete one.
   // NOLINTNEXTLINE(readability-identifier-naming)
   AsyncWebHandler &addHandler(AsyncWebHandler *handler);
 
@@ -278,8 +278,13 @@ class AsyncWebServer {
   /// The first handler that accepts the request, or nullptr.
   AsyncWebHandler *find_handler_(AsyncWebServerRequest *request) const;
 
-  // The HTTP task reads both of these while the main loop may still add to them. The list only grows at its end.
-  std::atomic<AsyncWebHandler *> handlers_{nullptr};
+  struct HandlerNode {
+    AsyncWebHandler *handler;
+    std::atomic<HandlerNode *> next{nullptr};
+  };
+  // The HTTP task reads the handlers and on_not_found_ while the main loop may still add to them.
+  // The list only grows at its end and is never freed.
+  std::atomic<HandlerNode *> handlers_{nullptr};
   Callback<void(AsyncWebServerRequest *)> on_not_found_{};
   std::atomic<bool> has_not_found_{false};  // set once on_not_found_ is complete
 };
@@ -298,10 +303,6 @@ class AsyncWebHandler {
   virtual void handleBody(AsyncWebServerRequest *request, uint8_t *data, size_t len, size_t index, size_t total) {}
   // NOLINTNEXTLINE(readability-identifier-naming)
   virtual bool isRequestHandlerTrivial() const { return true; }
-
- private:
-  friend class AsyncWebServer;
-  std::atomic<AsyncWebHandler *> next_handler_{nullptr};
 };
 
 /// A response that keeps its connection open and is written from the main loop, such as an event stream or

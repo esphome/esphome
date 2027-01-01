@@ -469,20 +469,17 @@ esp_err_t AsyncWebServer::request_handler(httpd_req_t *r) {
 
 AsyncWebHandler &AsyncWebServer::addHandler(AsyncWebHandler *handler) {
   auto *link = &this->handlers_;
-  while (AsyncWebHandler *current = link->load(std::memory_order_relaxed)) {
-    if (current == handler)
-      return *handler;  // adding it again would make the list endless
-    link = &current->next_handler_;
-  }
-  link->store(handler, std::memory_order_release);
+  while (HandlerNode *node = link->load(std::memory_order_relaxed))
+    link = &node->next;
+  link->store(new HandlerNode{handler}, std::memory_order_release);
   return *handler;
 }
 
 AsyncWebHandler *AsyncWebServer::find_handler_(AsyncWebServerRequest *request) const {
-  for (auto *handler = this->handlers_.load(std::memory_order_acquire); handler != nullptr;
-       handler = handler->next_handler_.load(std::memory_order_acquire)) {
-    if (handler->canHandle(request))
-      return handler;
+  for (auto *node = this->handlers_.load(std::memory_order_acquire); node != nullptr;
+       node = node->next.load(std::memory_order_acquire)) {
+    if (node->handler->canHandle(request))
+      return node->handler;
   }
   return nullptr;
 }
