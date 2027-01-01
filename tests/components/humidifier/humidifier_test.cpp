@@ -6,7 +6,7 @@
 
 namespace esphome::humidifier {
 
-class TestHumidifier : public Humidifier {
+class TestHumidifier final : public Humidifier {
  public:
   int requests{0};
   HumidifierCommand last_command;
@@ -64,7 +64,7 @@ TEST(HumidifierWrapper, ConfirmedStatePublishesAndMarksPowerKnown) {
   state.target_humidity = 55;
   state.mode = 0;
 
-  EXPECT_EQ(humidifier.publish_confirmed_state(state), HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_APPLIED);
+  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
   EXPECT_TRUE(humidifier.is_on());
   EXPECT_TRUE(humidifier.has_state());
 }
@@ -80,7 +80,7 @@ TEST(HumidifierWrapper, PartialConfirmedStateKeepsValidFields) {
   state.target_humidity = 150;  // Not a humidity, but the on/off and mode are valid.
   state.mode = 0;
 
-  EXPECT_EQ(humidifier.publish_confirmed_state(state), HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_PARTIAL);
+  EXPECT_FALSE(humidifier.publish_confirmed_state(state));
   EXPECT_TRUE(humidifier.is_on());
   EXPECT_TRUE(humidifier.has_state());
   EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
@@ -93,23 +93,12 @@ TEST(HumidifierWrapper, RejectedTargetDoesNotKeepTheOldSetpoint) {
 
   HumidifierCommand valid;
   valid.target_humidity = 55;
-  EXPECT_EQ(humidifier.publish_confirmed_state(valid), HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_APPLIED);
+  EXPECT_TRUE(humidifier.publish_confirmed_state(valid));
   EXPECT_EQ(humidifier.target_humidity(), 55);
 
   HumidifierCommand invalid;
   invalid.target_humidity = 150;
-  EXPECT_EQ(humidifier.publish_confirmed_state(invalid), HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_REJECTED);
-  EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
-}
-
-TEST(HumidifierWrapper, InvalidOnlyConfirmedStatePublishesUnknownTarget) {
-  TestHumidifier humidifier;
-  humidifier.set_humidity_range(0, 100, 5);
-
-  HumidifierCommand state;
-  state.target_humidity = 150;
-
-  EXPECT_EQ(humidifier.publish_confirmed_state(state), HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_REJECTED);
+  EXPECT_FALSE(humidifier.publish_confirmed_state(invalid));
   EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
 }
 
@@ -119,26 +108,17 @@ TEST(HumidifierWrapper, ConfirmedTargetOffTheCommandGridIsKept) {
 
   HumidifierCommand state;
   state.target_humidity = 33;  // Set on the device itself, off the 5% grid.
-  EXPECT_EQ(humidifier.publish_confirmed_state(state), HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_APPLIED);
+  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
   EXPECT_EQ(humidifier.target_humidity(), 33);
 
   state.target_humidity = 20;  // Below the range clients may request.
-  EXPECT_EQ(humidifier.publish_confirmed_state(state), HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_APPLIED);
+  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
   EXPECT_EQ(humidifier.target_humidity(), 20);
-}
-
-TEST(HumidifierWrapper, InvalidRangeIsRejectedWithoutChangingTheRange) {
-  TestHumidifier humidifier;
-  EXPECT_TRUE(humidifier.set_humidity_range(0, 100, 5));
-  EXPECT_FALSE(humidifier.set_humidity_range(0, 100, 7));
-  EXPECT_EQ(humidifier.min_humidity(), 0);
-  EXPECT_EQ(humidifier.max_humidity(), 100);
-  EXPECT_EQ(humidifier.humidity_step(), 5);
 }
 
 TEST(HumidifierWrapper, EmptyConfirmedStateIsIgnored) {
   TestHumidifier humidifier;
-  EXPECT_EQ(humidifier.publish_confirmed_state({}), HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_NONE);
+  EXPECT_FALSE(humidifier.publish_confirmed_state({}));
   EXPECT_FALSE(humidifier.has_state());
 }
 

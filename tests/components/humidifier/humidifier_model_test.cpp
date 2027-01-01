@@ -44,23 +44,32 @@ TEST(HumidifierModel, AppliesValidCommandsAtomically) {
   EXPECT_STREQ(model.mode(), "Silent");
 }
 
-TEST(HumidifierModel, RejectsInvalidHumidityAndModes) {
+class RejectsInvalidCommand : public ::testing::TestWithParam<HumidifierCommand> {};
+
+TEST_P(RejectsInvalidCommand, LeavesTheStateUnchanged) {
   HumidifierModel model;
   model.set_modes(MODES, 2);
-  HumidifierCommand command;
+  EXPECT_FALSE(model.apply(GetParam()));
+  EXPECT_TRUE(std::isnan(model.target_humidity()));
+  EXPECT_STREQ(model.mode(), "");
+}
 
-  command.target_humidity = 101;
-  EXPECT_FALSE(model.apply(command));
-  command.target_humidity = -1;
-  EXPECT_FALSE(model.apply(command));
-  command.target_humidity = std::numeric_limits<float>::quiet_NaN();
-  EXPECT_FALSE(model.apply(command));
-  command.target_humidity = std::numeric_limits<float>::infinity();
-  EXPECT_FALSE(model.apply(command));
+INSTANTIATE_TEST_SUITE_P(
+    HumidifierModel, RejectsInvalidCommand,
+    ::testing::Values(HumidifierCommand{.target_humidity = 101}, HumidifierCommand{.target_humidity = -1},
+                      HumidifierCommand{.target_humidity = std::numeric_limits<float>::quiet_NaN()},
+                      HumidifierCommand{.target_humidity = std::numeric_limits<float>::infinity()},
+                      HumidifierCommand{.mode = 2}));
 
-  command = {};
-  command.mode = 2;
-  EXPECT_FALSE(model.apply(command));
+TEST(HumidifierModel, FindModeMatchesWholeNamesOnly) {
+  HumidifierModel model;
+  model.set_modes(MODES, 2);
+  EXPECT_EQ(model.find_mode("Turbo", 5), 1);
+  // Not null-terminated, as a mode read from a received message
+  EXPECT_EQ(model.find_mode("SilentX", 6), 0);
+  EXPECT_EQ(model.find_mode("Tur", 3), std::nullopt);
+  EXPECT_EQ(model.find_mode("Turbos", 6), std::nullopt);
+  EXPECT_EQ(model.find_mode("", 0), std::nullopt);
 }
 
 TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
@@ -77,21 +86,26 @@ TEST(HumidifierModel, TracksCurrentHumidityIndependentlyOfTargetRange) {
   EXPECT_TRUE(std::isnan(model.current_humidity()));
 }
 
-TEST(HumidifierModel, InvalidRangeKeepsTheConfiguredRange) {
+struct HumidityRange {
+  uint8_t min, max, step;
+};
+
+class InvalidRangeKeepsTheConfiguredRange : public ::testing::TestWithParam<HumidityRange> {};
+
+TEST_P(InvalidRangeKeepsTheConfiguredRange, IsRejected) {
   HumidifierModel model;
   ASSERT_TRUE(model.set_humidity_range(30, 70, 5));
-
-  EXPECT_FALSE(model.set_humidity_range(70, 30, 1));
-  EXPECT_FALSE(model.set_humidity_range(0, 100, 0));
-  EXPECT_FALSE(model.set_humidity_range(0, 100, 101));
-  EXPECT_FALSE(model.set_humidity_range(0, 101, 1));
-  EXPECT_FALSE(model.set_humidity_range(0, 100, 7));
-  EXPECT_FALSE(model.set_humidity_range(30, 70, 3));
-
+  const auto &range = GetParam();
+  EXPECT_FALSE(model.set_humidity_range(range.min, range.max, range.step));
   EXPECT_EQ(model.min_humidity(), 30);
   EXPECT_EQ(model.max_humidity(), 70);
   EXPECT_EQ(model.humidity_step(), 5.0f);
 }
+
+INSTANTIATE_TEST_SUITE_P(HumidifierModel, InvalidRangeKeepsTheConfiguredRange,
+                         ::testing::Values(HumidityRange{70, 30, 1}, HumidityRange{0, 100, 0},
+                                           HumidityRange{0, 100, 101}, HumidityRange{0, 101, 1},
+                                           HumidityRange{0, 100, 7}, HumidityRange{30, 70, 3}));
 
 TEST(HumidifierModel, ValidatesTargetAgainstConfiguredRange) {
   HumidifierModel model;

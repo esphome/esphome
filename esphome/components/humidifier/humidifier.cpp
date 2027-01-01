@@ -9,15 +9,9 @@ namespace esphome::humidifier {
 ESPHOME_LOG_TAG(TAG, "humidifier");
 
 static void log_rejected(const LogString *name, const LogString *kind, const HumidifierCommand &command) {
-  float target = command.target_humidity.value_or(std::numeric_limits<float>::quiet_NaN());
-  const LogString *on = command.on.has_value() ? (*command.on ? LOG_STR("on") : LOG_STR("off")) : LOG_STR("none");
-  if (command.mode.has_value()) {
-    ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=%u", LOG_STR_ARG(name), LOG_STR_ARG(kind), LOG_STR_ARG(on),
-             target, static_cast<unsigned>(*command.mode));
-  } else {
-    ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=none", LOG_STR_ARG(name), LOG_STR_ARG(kind),
-             LOG_STR_ARG(on), target);
-  }
+  ESP_LOGW(TAG, "%s: Rejected %s: on=%s target=%.1f%% mode=%d", LOG_STR_ARG(name), LOG_STR_ARG(kind),
+           ONOFFMAYBE(command.on), command.target_humidity.value_or(std::numeric_limits<float>::quiet_NaN()),
+           command.mode.has_value() ? static_cast<int>(*command.mode) : -1);
 }
 
 bool Humidifier::set_humidity_range(uint8_t min, uint8_t max, uint8_t step) {
@@ -47,15 +41,11 @@ bool Humidifier::apply(const HumidifierCommand &command) {
     log_rejected(this->get_log_name(), LOG_STR("invalid command"), command);
     return false;
   }
-  if (!this->can_control()) {
-    ESP_LOGW(TAG, "%s: Control refused by platform", LOG_STR_ARG(this->get_log_name()));
-    return false;
-  }
   this->control(command);
   return true;
 }
 
-HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
+bool Humidifier::publish_confirmed_state(const HumidifierCommand &state) {
   bool applied = false;
   bool rejected = false;
 
@@ -85,14 +75,10 @@ HumidifierPublishResult Humidifier::publish_confirmed_state(const HumidifierComm
 
   if (!applied && !rejected) {
     ESP_LOGW(TAG, "%s: Ignoring empty confirmed state", LOG_STR_ARG(this->get_log_name()));
-    return HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_NONE;
+    return false;
   }
   this->publish_state();
-  if (rejected) {
-    return applied ? HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_PARTIAL
-                   : HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_REJECTED;
-  }
-  return HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_APPLIED;
+  return !rejected;
 }
 
 void Humidifier::publish_state() {

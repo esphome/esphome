@@ -5,22 +5,15 @@
 
 namespace esphome::fixture_humidifier {
 
-class FixtureHumidifier : public Component, public humidifier::Humidifier {
+class FixtureHumidifier final : public Component, public humidifier::Humidifier {
  public:
   FixtureHumidifier() {
     static const char *const MODES[] = {"Silent", "Turbo"};
-    this->set_modes(MODES, 2);
+    this->set_modes(MODES);
   }
-
-  int requests{0};
-  humidifier::HumidifierCommand pending;
 
  protected:
-  void control(const humidifier::HumidifierCommand &command) override {
-    this->pending = command;
-    this->requests++;
-    this->publish_confirmed_state(command);
-  }
+  void control(const humidifier::HumidifierCommand &command) override { this->publish_confirmed_state(command); }
 };
 
 }  // namespace esphome::fixture_humidifier

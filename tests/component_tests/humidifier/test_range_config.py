@@ -15,29 +15,20 @@ from esphome.const import CONF_NAME
 
 
 @pytest.mark.parametrize(
-    ("minimum", "maximum", "step", "valid"),
+    ("minimum", "maximum", "step"),
     [
-        (0, 100, 1, True),
-        (30, 70, 5, True),
-        (0, 100, 100, True),
-        (70, 30, 1, False),
-        (30, 30, 1, False),
-        (30, 70, 41, False),
-        (30, 70, 3, False),
-        (0, 100, 7, False),
+        (0, 100, 1),
+        (30, 70, 5),
+        (0, 100, 100),
     ],
 )
-def test_validate_range(minimum, maximum, step, valid):
+def test_validate_range_accepts(minimum: int, maximum: int, step: int) -> None:
     config = {
         CONF_MIN_HUMIDITY: minimum,
         CONF_MAX_HUMIDITY: maximum,
         CONF_HUMIDITY_STEP: step,
     }
-    if valid:
-        assert validate_range(config) is config
-    else:
-        with pytest.raises(cv.Invalid):
-            validate_range(config)
+    assert validate_range(config) is config
 
 
 @pytest.mark.parametrize(
@@ -45,11 +36,13 @@ def test_validate_range(minimum, maximum, step, valid):
     [
         (70, 30, 1, [CONF_MIN_HUMIDITY]),
         (30, 30, 1, [CONF_MIN_HUMIDITY]),
-        (30, 70, 41, [CONF_HUMIDITY_STEP]),
         (30, 70, 3, [CONF_HUMIDITY_STEP]),
+        (0, 100, 7, [CONF_HUMIDITY_STEP]),
     ],
 )
-def test_validate_range_reports_the_bad_field(minimum, maximum, step, expected_path):
+def test_validate_range_rejects(
+    minimum: int, maximum: int, step: int, expected_path: list[str]
+) -> None:
     config = {
         CONF_MIN_HUMIDITY: minimum,
         CONF_MAX_HUMIDITY: maximum,
@@ -70,7 +63,7 @@ def test_validate_range_reports_the_bad_field(minimum, maximum, step, expected_p
         {CONF_HUMIDITY_STEP: 2.5},
     ],
 )
-def test_schema_rejects_invalid_field_values(overrides):
+def test_schema_rejects_invalid_field_values(overrides: dict[str, float]) -> None:
     config = {
         CONF_NAME: "test",
         CONF_MIN_HUMIDITY: 0,
@@ -82,7 +75,7 @@ def test_schema_rejects_invalid_field_values(overrides):
         _SCHEMA(config)
 
 
-def test_final_validate_reports_the_entry_index():
+def test_final_validate_reports_the_entry_index() -> None:
     config = [
         {CONF_MIN_HUMIDITY: 0, CONF_MAX_HUMIDITY: 100, CONF_HUMIDITY_STEP: 1},
         {CONF_MIN_HUMIDITY: 70, CONF_MAX_HUMIDITY: 30, CONF_HUMIDITY_STEP: 1},

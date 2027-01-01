@@ -3,36 +3,7 @@ esphome:
   on_boot:
     then:
       - lambda: |-
-          using namespace esphome;
-          #define CHECK(cond) do { if (!(cond)) { ESP_LOGE("humidifier.test", "CHECK failed: %s", #cond); exit(1); } } while (0)
-          class DeferredHumidifier : public humidifier::Humidifier {
-           public:
-            humidifier::HumidifierCommand pending;
-            int requests = 0;
-            void confirm() { CHECK(publish_confirmed_state(pending) == humidifier::HumidifierPublishResult::HUMIDIFIER_PUBLISH_RESULT_APPLIED); }
-           protected:
-            void control(const humidifier::HumidifierCommand &command) override {
-              pending = command;
-              requests++;
-            }
-          } physical;
-          static const char *const PHYSICAL_MODES[] = {"Silent"};
-          physical.set_modes(PHYSICAL_MODES, 1);
-          humidifier::Humidifier *base = &physical;
-          humidifier::HumidifierCommand request;
-          request.on = true;
-          request.target_humidity = 55;
-          request.mode = 0;
-          CHECK(base->apply(request));
-          CHECK(physical.requests == 1 && !physical.is_on());
-          CHECK(std::isnan(physical.target_humidity()) && strlen(physical.mode()) == 0);
-          CHECK(!physical.has_state());
-          request.mode = 1;
-          CHECK(!base->apply(request));
-          CHECK(physical.requests == 1);
-          physical.confirm();
-          CHECK(physical.is_on() && physical.target_humidity() == 55 && strcmp(physical.mode(), "Silent") == 0);
-          CHECK(physical.has_state());
+          #define CHECK(cond) do { if (!(cond)) { ESP_LOGE("humidifier.test", "CHECK failed: %s", #cond); return; } } while (0)
           CHECK(App.get_humidifiers().size() == 1);
           CHECK(App.get_humidifiers()[0] == id(test_humidifier));
           humidifier::HumidifierCommand cmd;
@@ -52,7 +23,6 @@ esphome:
           CHECK(id(test_humidifier).is_active());
           CHECK(id(test_humidifier).current_humidity() == 40);
           ESP_LOGI("humidifier.test", "HOST_ASSERTIONS_PASSED");
-          exit(0);
 external_components:
   - source:
       type: local

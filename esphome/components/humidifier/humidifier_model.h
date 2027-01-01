@@ -20,14 +20,10 @@ struct HumidifierCommand {
 // Protocol-independent state. This does not control hardware.
 class HumidifierModel {
  public:
-  HumidifierModel() = default;
   // Points at a codegen table that outlives the model; no heap allocation.
   void set_modes(const char *const *modes, size_t count) { this->modes_.assign_static(modes, count); }
   bool set_humidity_range(uint8_t min, uint8_t max, uint8_t step) {
-    if (max > 100 || min >= max || step == 0 || step > max - min) {
-      return false;
-    }
-    if ((max - min) % step != 0) {
+    if (max > 100 || min >= max || step == 0 || (max - min) % step != 0) {
       return false;
     }
     this->min_ = min;
@@ -40,13 +36,10 @@ class HumidifierModel {
   float humidity_step() const { return this->step_; }
   const ConstVector<const char *, true> &modes() const { return this->modes_; }
 
+  // mode need not be null-terminated.
   std::optional<uint16_t> find_mode(const char *mode, size_t len) const {
-    if (mode == nullptr || len == 0) {
-      return std::nullopt;
-    }
     for (size_t i = 0; i < this->modes_.size(); i++) {
-      const char *candidate = this->modes_[i];
-      if (candidate != nullptr && std::strlen(candidate) == len && std::memcmp(candidate, mode, len) == 0) {
+      if (std::strncmp(this->modes_[i], mode, len) == 0 && this->modes_[i][len] == '\0') {
         return static_cast<uint16_t>(i);
       }
     }
@@ -79,36 +72,24 @@ class HumidifierModel {
     return true;
   }
 
+  // NaN is accepted and reports the current humidity as unknown.
   bool set_current_humidity(float value) {
-    if (std::isnan(value)) {
-      this->current_humidity_ = value;
-      return true;
-    }
-    if (!valid_humidity(value)) {
-      this->current_humidity_ = std::numeric_limits<float>::quiet_NaN();
-      return false;
-    }
-    this->current_humidity_ = value;
-    return true;
+    bool ok = std::isnan(value) || valid_humidity(value);
+    this->current_humidity_ = ok ? value : std::numeric_limits<float>::quiet_NaN();
+    return ok;
   }
   // Confirmed values from the device. The step and range limit commands only, so a confirmed target
   // only has to be a humidity. A rejected value clears the field instead of keeping the old one.
   void set_on(bool on) { this->on_ = on; }
   bool set_target_humidity(float value) {
-    if (!valid_humidity(value)) {
-      this->target_humidity_ = std::numeric_limits<float>::quiet_NaN();
-      return false;
-    }
-    this->target_humidity_ = value;
-    return true;
+    bool ok = valid_humidity(value);
+    this->target_humidity_ = ok ? value : std::numeric_limits<float>::quiet_NaN();
+    return ok;
   }
   bool set_mode(uint16_t mode) {
-    if (mode >= this->modes_.size()) {
-      this->mode_index_ = NO_MODE;
-      return false;
-    }
-    this->mode_index_ = mode;
-    return true;
+    bool ok = mode < this->modes_.size();
+    this->mode_index_ = ok ? mode : NO_MODE;
+    return ok;
   }
   void set_active(bool active) { this->active_ = active; }
   bool is_on() const { return this->on_; }

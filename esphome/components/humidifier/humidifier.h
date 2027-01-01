@@ -1,19 +1,9 @@
 #pragma once
 
-#include <cstdint>
-
 #include "esphome/core/entity_base.h"
-#include "esphome/core/helpers.h"
 #include "humidifier_model.h"
 
 namespace esphome::humidifier {
-
-enum class HumidifierPublishResult : uint8_t {
-  HUMIDIFIER_PUBLISH_RESULT_NONE,      // No recognized state fields.
-  HUMIDIFIER_PUBLISH_RESULT_PARTIAL,   // Some fields applied, some rejected.
-  HUMIDIFIER_PUBLISH_RESULT_APPLIED,   // Every recognized field applied.
-  HUMIDIFIER_PUBLISH_RESULT_REJECTED,  // Recognized fields were present but none applied.
-};
 
 class Humidifier : public EntityBase {
  public:
@@ -39,12 +29,12 @@ class Humidifier : public EntityBase {
   // True means the command was valid and dispatched, not that hardware accepted it.
   bool apply(const HumidifierCommand &command);
   // Publish only state observed from the device, or explicitly assumed by an optimistic platform.
-  HumidifierPublishResult publish_confirmed_state(const HumidifierCommand &state);
+  // Returns true when every field present was applied; false for an empty state or a rejected field.
+  bool publish_confirmed_state(const HumidifierCommand &state);
   void publish_state();
 
  protected:
   // Implementations dispatch commands; they publish later when state is known.
-  virtual bool can_control() { return true; }
   virtual void control(const HumidifierCommand &command) = 0;
   HumidifierModel model_;
 };

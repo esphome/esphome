@@ -18,30 +18,18 @@ Humidifier = humidifier_ns.class_("Humidifier", cg.EntityBase)
 CONF_HUMIDITY_STEP = "humidity_step"
 
 
-def _range_path(path: list[int | str] | None, key: str) -> list[int | str]:
-    return [*(path or []), key]
-
-
-def validate_range(
-    config: ConfigType, path: list[int | str] | None = None
-) -> ConfigType:
+def validate_range(config: ConfigType) -> ConfigType:
     low = config[CONF_MIN_HUMIDITY]
     high = config[CONF_MAX_HUMIDITY]
     step = config[CONF_HUMIDITY_STEP]
     if low >= high:
         raise cv.Invalid(
-            "min_humidity must be lower than max_humidity",
-            path=_range_path(path, CONF_MIN_HUMIDITY),
-        )
-    if step > high - low:
-        raise cv.Invalid(
-            "humidity_step must not exceed max_humidity - min_humidity",
-            path=_range_path(path, CONF_HUMIDITY_STEP),
+            "min_humidity must be lower than max_humidity", path=[CONF_MIN_HUMIDITY]
         )
     if (high - low) % step != 0:
         raise cv.Invalid(
             "max_humidity - min_humidity must be divisible by humidity_step",
-            path=_range_path(path, CONF_HUMIDITY_STEP),
+            path=[CONF_HUMIDITY_STEP],
         )
     return config
 
@@ -63,7 +51,8 @@ _SCHEMA.add_extra(entity_duplicate_validator(DOMAIN))
 # FINAL_VALIDATE_SCHEMA receives the whole domain list, not one entry at a time.
 def final_validate(config: list[ConfigType]) -> None:
     for index, entry in enumerate(config):
-        validate_range(entry, path=[index])
+        with cv.prepend_path(index):
+            validate_range(entry)
 
 
 FINAL_VALIDATE_SCHEMA = final_validate
