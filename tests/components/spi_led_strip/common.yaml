@@ -11,6 +11,16 @@ light:
       ma_per_led_blue: 15.0
       idle_ma_per_led: 1.0
       max_current_ma: 100.0
+  - platform: spi_led_strip
+    num_leds: 4
+    id: global_brightness_led
+    name: Global Brightness LED
+    data_rate: 8MHz
+    use_global_brightness: true
+    power_estimation:
+      ma_per_led_red: 16.0
+      ma_per_led_green: 11.0
+      ma_per_led_blue: 15.0
 
 # get_estimated_current_ma() is callable from a lambda
 interval:
