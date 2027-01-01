@@ -1285,17 +1285,36 @@ def immediate_lambda_call(lambda_expr: LambdaExpression) -> CallExpression:
     return CallExpression(lambda_expr, *names)
 
 
+# Actions with their own then: block, which a mis-indented then: may belong to
+_NESTED_THEN_ACTIONS = frozenset({CONF_IF, "while", "repeat"})
+
+
 def validate_automation(extra_schema=None, extra_validators=None, single=False):
     if extra_schema is None:
         extra_schema = {}
     if isinstance(extra_schema, cv.Schema):
         extra_schema = extra_schema.schema
     schema = AUTOMATION_SCHEMA.extend(extra_schema)
+    has_required_extra = any(
+        isinstance(k, vol.Required) and k != CONF_THEN and k.default is vol.UNDEFINED
+        for k in schema.schema
+    )
 
     def validator_(value):
         if isinstance(value, list):
-            # List of items, there are two possible options here, either a sequence of
-            # actions (no then:) or a list of automations.
+            # List of items: either a sequence of actions (no then:) or a list of automations.
+            # If the schema requires extra keys beyond then: (e.g. script's id:) or an item has
+            # then: and does not start with an action that takes its own then:, it can only be a list
+            # of automations. An item such as {if: ..., then: ...} is more likely a then: mis-indented
+            # under its action; a then: listed before the action is not.
+            if has_required_extra or any(
+                isinstance(item, dict)
+                and CONF_THEN in item
+                and next((k for k in item if k != CONF_TYPE_ID), None)
+                not in _NESTED_THEN_ACTIONS
+                for item in value
+            ):
+                return cv.Schema([schema])(value)
             try:
                 # First try as a sequence of actions
                 # If that succeeds, return immediately
@@ -1312,7 +1331,7 @@ def validate_automation(extra_schema=None, extra_validators=None, single=False):
                         raise err2 from None
                     raise cv.MultipleInvalid([err, err2]) from None
         elif isinstance(value, dict):
-            if CONF_THEN in value:
+            if CONF_THEN in value or has_required_extra:
                 return [schema(value)]
             with cv.remove_prepend_path([CONF_THEN]):
                 return [schema({CONF_THEN: value})]
