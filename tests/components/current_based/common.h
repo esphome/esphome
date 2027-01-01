@@ -6,6 +6,7 @@
 #include "esphome/core/application.h"
 #include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
+#include "run_scheduler.h"
 
 namespace esphome::current_based::testing {
 
@@ -72,17 +73,6 @@ inline void relay_stop(TriggerTargetOp op) {
 }
 
 inline void malfunction() { relays.malfunctions++; }
-
-// A timeout runs on the scheduler, which on the host build reads the real time (USE_NATIVE_64BIT_TIME),
-// so the test waits for it. The scheduler also sets the loop clock to millis().
-inline void run_scheduler(uint32_t ms) {
-  const uint32_t start = millis();
-  while (millis() - start < ms) {
-    App.scheduler.call(millis());
-    delay(5);
-  }
-  App.scheduler.call(millis());  // a sleep past the end must not skip a timeout that is due
-}
 
 // Lets time pass without waiting for it: the clock stays the real one, the times the cover has stored move back
 class CoverClockAccess {

@@ -65,3 +65,36 @@ cover:
     malfunction_action:
       then:
         - logger.log: Malfunction Detected
+
+valve:
+  - platform: current_based
+    name: Mixing Valve
+    id: mixing_valve
+    open_sensor: ade7953_current_a
+    open_moving_current_threshold: 0.05
+    open_obstacle_current_threshold: 0.3
+    open_duration: 120s
+    open_action:
+      - switch.turn_off: template_switch2
+      - switch.turn_on: current_based_template_switch1
+    close_sensor: ade7953_current_b
+    close_moving_current_threshold: 0.05
+    close_obstacle_current_threshold: 0.3
+    close_duration: 120s
+    close_action:
+      - switch.turn_off: current_based_template_switch1
+      - switch.turn_on: template_switch2
+    stop_action:
+      - switch.turn_off: current_based_template_switch1
+      - switch.turn_off: template_switch2
+    obstacle_rollback: 5%
+    direction_change_wait_time: 1s
+    max_duration: 150s
+    start_sensing_delay: 1.5s
+    sensor_timeout: 3s
+    malfunction_action:
+      - logger.log: Malfunction detected
+    on_open:
+      - logger.log: Valve open
+    on_closed:
+      - logger.log: Valve closed
