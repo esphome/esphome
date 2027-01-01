@@ -25,4 +25,6 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_CH224Q_ID])
-    await binary_sensor.sub_binary_sensors(config, hub=hub)(CONF_PD_ACTIVE)
+    await binary_sensor.sub_binary_sensors(config)(
+        CONF_PD_ACTIVE, hub.set_pd_active_binary_sensor
+    )

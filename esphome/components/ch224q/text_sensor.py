@@ -26,6 +26,6 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_CH224Q_ID])
-    await text_sensor.sub_text_sensors(config, hub=hub).each(
-        CONF_PROTOCOL, CONF_CAPABILITIES
-    )
+    text_sensors = text_sensor.sub_text_sensors(config)
+    await text_sensors(CONF_PROTOCOL, hub.set_protocol_text_sensor)
+    await text_sensors(CONF_CAPABILITIES, hub.set_capabilities_text_sensor)

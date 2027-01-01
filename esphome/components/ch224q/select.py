@@ -40,6 +40,7 @@ async def to_code(config: ConfigType) -> None:
     # The option index is the code for the voltage control register
     await select.sub_selects(config, parent=hub)(
         CONF_VOLTAGE,
+        hub.set_voltage_select,
         options=[f"{volts}V" for volts in allowed_voltages(config[CONF_CH224Q_ID])],
         apply="request_voltage(index)",
         publish="on_success",

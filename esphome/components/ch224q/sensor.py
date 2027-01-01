@@ -38,4 +38,6 @@ CONFIG_SCHEMA = cv.Schema(
 
 async def to_code(config: ConfigType) -> None:
     hub = await cg.get_variable(config[CONF_CH224Q_ID])
-    await sensor.sub_sensors(config, hub=hub).each(CONF_VOLTAGE, CONF_CURRENT)
+    sensors = sensor.sub_sensors(config)
+    await sensors(CONF_VOLTAGE, hub.set_voltage_sensor)
+    await sensors(CONF_CURRENT, hub.set_current_sensor)
