@@ -44,10 +44,12 @@ static esp_err_t arm_ext1(uint32_t mask, bool high) {
 }
 
 #ifdef GPIO_WAKE_LP_IO
-// LP IO has its own pull resistors, which lose their setting in sleep; copy the digital ones over.
-static void copy_pulls_to_lp_io() {
+// LP IO has its own pulls and output driver, which take over the pad in sleep; copy the digital ones over so
+// a wake pin that is also driven as an output keeps its level.
+static void copy_pad_config_to_lp_io() {
   int __DECLARE_RCC_ATOMIC_ENV __attribute__((unused));
   rtcio_ll_enable_io_clock(true);
+  const uint32_t out_levels = GPIO_HAL.dev->out.val;
   for (auto mask = static_cast<uint32_t>(gpio_wake_armed); mask != 0; mask &= mask - 1) {
     const int pin = __builtin_ctz(mask);
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
@@ -55,6 +57,8 @@ static void copy_pulls_to_lp_io() {
     gpio_ll_get_io_config(GPIO_HAL.dev, pin, &conf);
     const bool pu = conf.pu;
     const bool pd = conf.pd;
+    const bool oe = conf.oe;
+    const bool od = conf.od;
 #else
     bool pu, pd, ie, oe, oe_ctrl_by_periph, oe_inv, od, slp_sel;
     uint32_t drv, fun_sel, sig_out;
@@ -63,6 +67,13 @@ static void copy_pulls_to_lp_io() {
 #endif
     pu ? rtcio_hal_pullup_enable(pin) : rtcio_hal_pullup_disable(pin);
     pd ? rtcio_hal_pulldown_enable(pin) : rtcio_hal_pulldown_disable(pin);
+    if (oe) {
+      rtcio_hal_set_level(pin, (out_levels >> pin) & 1);
+      rtcio_ll_output_mode_set(pin, od ? RTCIO_LL_OUTPUT_OD : RTCIO_LL_OUTPUT_NORMAL);
+      rtcio_hal_output_enable(pin);
+    } else {
+      rtcio_hal_output_disable(pin);
+    }
   }
 }
 #endif
@@ -70,7 +81,7 @@ static void copy_pulls_to_lp_io() {
 // Runs from flash: IDF calls it before esp_light_sleep_start(), with the cache still on.
 static esp_err_t light_sleep_enter_cb(int64_t, void *) {
 #ifdef GPIO_WAKE_LP_IO
-  copy_pulls_to_lp_io();
+  copy_pad_config_to_lp_io();
 #endif
   const uint32_t want = want_high.load(std::memory_order_relaxed);
   const uint32_t diff = (want ^ armed_high) & edge_pins;
