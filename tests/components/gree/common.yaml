@@ -97,3 +97,11 @@ switch:
       name: "YAG1FB3 Health"
     xfan:
       name: "YAG1FB3 X-Fan"
+
+select:
+  - platform: gree
+    gree_id: my_gree_yag1fb3
+    horizontal_swing:
+      name: "YAG1FB3 Horizontal Swing"
+    vertical_swing:
+      name: "YAG1FB3 Vertical Swing"

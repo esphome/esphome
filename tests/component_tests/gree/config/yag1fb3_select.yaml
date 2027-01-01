@@ -1,0 +1,25 @@
+esphome:
+  name: gree-test
+
+esp32:
+  board: esp32dev
+
+remote_transmitter:
+  id: xmitr
+  pin: GPIO4
+  carrier_duty_percent: 50%
+
+climate:
+  - platform: gree
+    id: yag1fb3_climate
+    name: GREE YAG1FB3
+    model: yag1fb3
+    transmitter_id: xmitr
+
+select:
+  - platform: gree
+    gree_id: yag1fb3_climate
+    horizontal_swing:
+      name: Horizontal Swing
+    vertical_swing:
+      name: Vertical Swing
