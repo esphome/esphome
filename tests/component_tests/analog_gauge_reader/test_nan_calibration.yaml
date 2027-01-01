@@ -1,0 +1,9 @@
+packages:
+  base: !include base.yaml
+
+analog_gauge_reader:
+  dials:
+    - id: dial_2
+      calibration:
+        - raw: .nan
+          mapped: 1
