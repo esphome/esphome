@@ -72,8 +72,7 @@ void MicrophoneHttpStream::dump_config() {
 bool MicrophoneHttpStream::canHandle(AsyncWebServerRequest *request) const {
   if (request->method() != HTTP_GET)
     return false;
-  char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  const StringRef url = request->url_to(url_buf);
+  const StringRef url = request->encoded_url();
   return url == LIST_PATH || url == this->stream_path_;
 }
 
@@ -82,8 +81,7 @@ void MicrophoneHttpStream::handleRequest(AsyncWebServerRequest *request) {
     request->send(503, "text/plain; charset=utf-8", "Microphone stream unavailable");
     return;
   }
-  char url_buf[AsyncWebServerRequest::URL_BUF_SIZE];
-  if (request->url_to(url_buf) == LIST_PATH) {
+  if (request->encoded_url() == LIST_PATH) {
     char json[256];
     snprintf(json, sizeof(json),
              "[{\"stream_id\":\"%s\",\"format\":\"S16LE\",\"sample_rate_hz\":%" PRIu32

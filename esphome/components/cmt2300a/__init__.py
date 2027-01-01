@@ -31,7 +31,7 @@ from esphome.const import (
     CONF_IRQ_PIN,
     CONF_NUMBER,
 )
-from esphome.core import CORE, ID, core_data_accessor
+from esphome.core import CORE, ID, Lambda, core_data_accessor
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
@@ -60,16 +60,19 @@ CMT2300A = cmt2300a_ns.class_("CMT2300A", cg.Component)
 
 @dataclass
 class CMT2300AData:
-    # The radio of each send_packet action; an omitted id is resolved in place by the ID pass
-    senders: list[ID] = field(default_factory=list)
+    # The radio of each send_packet action and the size of its data, None if only known when it runs.
+    # An omitted id is resolved in place by the ID pass.
+    senders: list[tuple[ID, int | None]] = field(default_factory=list)
 
 
 _get_data = core_data_accessor(DOMAIN, CMT2300AData)
 
 
 def _note_sender(config: ConfigType) -> ConfigType:
-    """Record the radio of a send_packet action, whose power final validation checks."""
-    _get_data().senders.append(config[CONF_ID])
+    """Record a send_packet action, which final validation checks against the settings of its radio."""
+    data = config[CONF_DATA]
+    size = None if isinstance(data, Lambda) else len(data)
+    _get_data().senders.append((config[CONF_ID], size))
     return config
 
 
@@ -129,6 +132,7 @@ def _validate_modulation(config: ConfigType) -> ConfigType:
             f"The signal is wider than the receiver; reduce this, '{CONF_BITRATE}' or '{CONF_DEVIATION}'",
             path=[CONF_CRYSTAL_TOLERANCE],
         )
+    # Half the offset, as the crystals of two devices are rarely both at their limit and in opposite directions
     if (room := registers.tracking_room(frequency)) < offset / 2:
         _LOGGER.warning(
             "On %.3f MHz the receiver can only follow devices that are at most %.1f kHz off. "
@@ -223,10 +227,18 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _validate_senders(config: ConfigType) -> ConfigType:
-    if CONF_PA_POWER not in config and config[CONF_ID] in _get_data().senders:
+    sizes = [size for radio, size in _get_data().senders if radio == config[CONF_ID]]
+    if sizes and CONF_PA_POWER not in config:
         raise cv.Invalid(
             f"'cmt2300a.send_packet' needs '{CONF_PA_POWER}', which has no default with these radio settings"
         )
+    if length := config[CONF_PAYLOAD_LENGTH]:
+        for size in sizes:
+            if size not in (None, length):
+                raise cv.Invalid(
+                    f"A 'cmt2300a.send_packet' has {size} bytes of data, but each packet must have {length}",
+                    path=[CONF_PAYLOAD_LENGTH],
+                )
     return config
 
 

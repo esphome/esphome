@@ -221,7 +221,12 @@ void APIConnection::upgrade_helper_to_noise_() {
   auto *plaintext = static_cast<APIPlaintextFrameHelper *>(this->helper_.get());
   uint8_t header[3];
   uint8_t header_len = plaintext->get_consumed_header(header);
+  // On a failed allocation the arguments are not evaluated, so the plaintext helper keeps the socket
   auto *noise = new APINoiseFrameHelper(plaintext->release_socket_for_switch(), this->parent_->get_noise_ctx());
+  if (noise == nullptr) {
+    this->fatal_out_of_memory_();
+    return;
+  }
   // Carry over the peername-based client name (Hello has not arrived yet)
   const char *name = plaintext->get_client_name();
   noise->set_client_name(name, strlen(name));
@@ -332,12 +337,6 @@ bool APIConnection::loop() {
     this->process_state_subscriptions_();
     did_work = true;
   }
-#endif
-
-#ifdef USE_CAMERA
-  // Process camera last - state updates are higher priority
-  // (missing a frame is fine, missing a state update is not)
-  this->try_send_camera_image_();
 #endif
 
 #ifdef USE_STORE_YAML
@@ -501,7 +500,8 @@ void APIConnection::on_subscribe_logs_request(const SubscribeLogsRequest &msg) {
 
 void APIConnection::on_disconnect_response() {
   // Don't close socket here, let APIServer::loop() do it
-  // so getpeername() still works for the disconnect trigger
+  // so getpeername() still works for the disconnect trigger. next_close marks the close graceful
+  this->flags_.next_close = true;
   this->flags_.remove = true;
 }
 
@@ -662,12 +662,16 @@ uint16_t APIConnection::try_send_light_state(EntityBase *entity, APIConnection *
   resp.green = values.get_green();
   resp.blue = values.get_blue();
   resp.white = values.get_white();
+#ifdef USE_LIGHT_BRIGHTNESS
   resp.color_temperature = values.get_color_temperature();
+#endif
   resp.cold_white = values.get_cold_white();
   resp.warm_white = values.get_warm_white();
+#ifdef USE_LIGHT_EFFECTS
   if (light->supports_effects()) {
     resp.effect = light->get_effect_name();
   }
+#endif
   return fill_and_encode_entity_state(light, resp, conn, remaining_size);
 }
 uint16_t APIConnection::try_send_light_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
@@ -677,13 +681,17 @@ uint16_t APIConnection::try_send_light_info(EntityBase *entity, APIConnection *c
   auto supported_modes = traits.get_supported_color_modes();
   // Pass pointer to ColorModeMask so the iterator can encode actual ColorMode enum values
   msg.supported_color_modes = &supported_modes;
+#ifdef USE_LIGHT_BRIGHTNESS
   if (traits.supports_color_capability(light::ColorCapability::COLOR_TEMPERATURE) ||
       traits.supports_color_capability(light::ColorCapability::COLD_WARM_WHITE)) {
     msg.min_mireds = traits.get_min_mireds();
     msg.max_mireds = traits.get_max_mireds();
   }
+#endif
+#ifdef USE_LIGHT_EFFECTS
   light::LightEffectNames effects_list(light->get_effects());
   msg.effects = &effects_list;
+#endif
   return fill_and_encode_entity_info(light, msg, conn, remaining_size);
 }
 void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
@@ -716,8 +724,10 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
 #endif
   if (msg.has_flash_length)
     call.set_flash_length(msg.flash_length);
+#ifdef USE_LIGHT_EFFECTS
   if (msg.has_effect)
     call.set_effect(msg.effect.c_str(), msg.effect.size());
+#endif
   call.perform();
 }
 #endif
@@ -1131,44 +1141,37 @@ void APIConnection::on_media_player_command_request(const MediaPlayerCommandRequ
 #endif
 
 #ifdef USE_CAMERA
-void APIConnection::try_send_camera_image_() {
-  if (!this->image_reader_)
-    return;
+bool APIConnection::try_send_camera_image_() {
+  const size_t available = this->image_reader_ ? this->image_reader_->available() : 0;
+  if (available == 0 || !this->helper_->can_write_without_blocking())
+    return false;
 
   const auto *cam = camera::Camera::instance();
-  // Send as many chunks as possible without blocking
-  while (this->image_reader_->available()) {
-    if (!this->helper_->can_write_without_blocking())
-      return;
+  const uint32_t to_send = std::min<size_t>(MAX_BATCH_PACKET_SIZE, available);
+  const bool done = to_send == available;
 
-    uint32_t to_send = std::min((size_t) MAX_BATCH_PACKET_SIZE, this->image_reader_->available());
-    bool done = this->image_reader_->available() == to_send;
-
-    CameraImageResponse msg;
-    msg.key = cam->get_entity_key();
-    msg.set_data(this->image_reader_->peek_data_buffer(), to_send);
-    msg.done = done;
+  CameraImageResponse msg;
+  msg.key = cam->get_entity_key();
+  msg.set_data(this->image_reader_->peek_data_buffer(), to_send);
+  msg.done = done;
 #ifdef USE_DEVICES
-    msg.device_id = cam->get_device_id();
+  msg.device_id = cam->get_device_id();
 #endif
 
-    if (!this->send_message(msg)) {
-      return;  // Send failed, try again later
-    }
-    this->image_reader_->consume_data(to_send);
-    if (done) {
-      this->image_reader_->return_image();
-      return;
-    }
-  }
+  if (!this->send_message(msg))
+    return false;  // Send failed, try again later
+  this->image_reader_->consume_data(to_send);
+  if (done)
+    this->image_reader_->return_image();
+  return true;
 }
-void APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image) {
+bool APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image) {
   if (!this->flags_.state_subscription)
-    return;
+    return false;
   if (this->image_reader_ && this->image_reader_->available())
-    return;
+    return false;
   if (!image->was_requested_by(esphome::camera::API_REQUESTER) && !image->was_requested_by(esphome::camera::IDLE))
-    return;
+    return false;
   if (!this->image_reader_) {
     // Created on the first image this connection will send, so connections
     // that never receive one never pay for a reader. Only a registered
@@ -1176,8 +1179,7 @@ void APIConnection::set_camera_state(std::shared_ptr<camera::CameraImage> image)
     this->image_reader_ = std::unique_ptr<camera::CameraImageReader>{camera::Camera::instance()->create_image_reader()};
   }
   this->image_reader_->set_image(std::move(image));
-  // Try to send immediately to reduce latency
-  this->try_send_camera_image_();
+  return true;
 }
 uint16_t APIConnection::try_send_camera_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
   auto *camera = static_cast<camera::Camera *>(entity);

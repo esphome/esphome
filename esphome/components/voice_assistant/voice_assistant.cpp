@@ -534,7 +534,7 @@ void VoiceAssistant::loop() {
         ESP_LOGW(TAG, "Could not request start");
         this->fire_error_("not-connected", "Could not request start");
         this->continuous_ = false;
-        this->set_state_(State::IDLE, State::IDLE);
+        this->set_state_(State::STOP_MICROPHONE, State::IDLE);
         break;
       }
       this->set_timeout(RESET_CONVERSATION_TIMEOUT_ID, this->conversation_timeout_,
@@ -593,23 +593,12 @@ void VoiceAssistant::loop() {
         break;
       }
 #endif
-      // Check both microphone channels
-      bool is_running = this->mic_source_->is_running();
-      bool is_running2 = false;
+      // Not only when running: a source still starting would otherwise come up after the assistant is idle
+      this->mic_source_->stop();
       if (this->mic_source2_) {
-        is_running2 = this->mic_source2_->is_running();
+        this->mic_source2_->stop();
       }
-      if (is_running || is_running2) {
-        if (is_running) {
-          this->mic_source_->stop();
-        }
-        if (is_running2) {
-          this->mic_source2_->stop();
-        }
-        this->set_state_(State::STOPPING_MICROPHONE);
-      } else {
-        this->set_state_(this->desired_state_);
-      }
+      this->set_state_(State::STOPPING_MICROPHONE);
       break;
     }
     case State::STOPPING_MICROPHONE: {

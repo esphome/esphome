@@ -1,6 +1,7 @@
 """Tests for the cmt2300a config validation and code generation."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 import re
 from typing import Any
@@ -14,7 +15,7 @@ from esphome.components.esp8266 import gpio as esp8266_gpio  # noqa: F401  regis
 from esphome.config import read_config
 import esphome.config_validation as cv
 from esphome.const import PlatformFramework
-from esphome.core import CORE
+from esphome.core import CORE, Lambda
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -190,6 +191,16 @@ def test_only_the_radio_that_sends_needs_a_power() -> None:
     cmt2300a.SEND_PACKET_ACTION_SCHEMA({"id": "sender", "data": [1]})
     receiver = _validate(id="receiver", frequency="433.92MHz")
     assert cmt2300a._validate_senders(receiver) is receiver
+
+
+@pytest.mark.parametrize(
+    ("data", "fits"), [([1, 2], True), ([1, 2, 3], False), (Lambda("return {};"), True)]
+)
+def test_packets_need_the_fixed_length(data: list[int] | Lambda, fits: bool) -> None:
+    cmt2300a.SEND_PACKET_ACTION_SCHEMA({"id": "radio", "data": data})
+    config = _validate(id="radio", payload_length=2)
+    with nullcontext() if fits else pytest.raises(cv.Invalid, match="3 bytes"):
+        cmt2300a._validate_senders(config)
 
 
 @pytest.fixture

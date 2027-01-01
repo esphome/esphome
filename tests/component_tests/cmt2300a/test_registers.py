@@ -69,9 +69,11 @@ def test_transmit_registers() -> None:
 
 
 @pytest.mark.parametrize("band", registers.BANDS)
-@pytest.mark.parametrize("bitrate", [500, 9600, 38400, 250000])
+@pytest.mark.parametrize(
+    "bitrate", [registers.MIN_BITRATE, 9600, 38400, registers.MAX_BITRATE]
+)
 def test_values_fit_everywhere(band: registers.Band, bitrate: int) -> None:
-    """No value overflows its register at the limits of the accepted settings."""
+    """No value overflows its register at the limits of each setting, even if the signal gets too wide."""
     for deviation in registers.deviation_range(bitrate):
         for tolerance in (registers.MIN_TOLERANCE_PPM, registers.MAX_TOLERANCE_PPM):
             # The oscillator changes its range at 1680 MHz

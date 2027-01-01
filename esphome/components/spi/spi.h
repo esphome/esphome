@@ -115,6 +115,8 @@ class NullPin : public GPIOPin {
 
   friend class SPIDelegate;
 
+  friend class SPIDelegateThreeWire;
+
   friend class Utility;
 
  public:
@@ -316,6 +318,8 @@ class SPIDelegateBitBash : public SPIDelegate {
     this->clock_polarity_ = Utility::get_polarity(this->mode_);
     this->clock_phase_ = Utility::get_phase(this->mode_);
   }
+
+  void begin_transaction() override;
 
   uint8_t transfer(uint8_t data) override;
 
