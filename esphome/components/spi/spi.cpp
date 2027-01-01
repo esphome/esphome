@@ -13,6 +13,7 @@ SPIDelegate *const SPIDelegate::NULL_DELEGATE = &null_delegate;
 
 bool SPIDelegate::is_ready() { return true; }
 
+#ifdef USE_SPI_SOFTWARE
 #ifdef USE_SPI_THREE_WIRE
 /// For a device that answers on the MOSI line. The line is only driven to write and between transactions, as the
 /// device can answer at any other time.
@@ -74,7 +75,8 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
                              (this->sdi_pin_->get_flags() & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN)));
   }
 };
-#endif
+#endif  // USE_SPI_THREE_WIRE
+#endif  // USE_SPI_SOFTWARE
 
 SPIDelegate *SPIComponent::register_device(SPIClient *device, SPIMode mode, SPIBitOrder bit_order, uint32_t data_rate,
                                            GPIOPin *cs_pin, bool release_device, bool write_only) {
@@ -85,14 +87,14 @@ SPIDelegate *SPIComponent::register_device(SPIClient *device, SPIMode mode, SPIB
   if (!this->is_ready()) {
     return SPIDelegate::NULL_DELEGATE;  // the bus failed in setup(); the device stays not ready
   }
-#ifdef USE_SPI_THREE_WIRE
-  if (device->three_wire_) {
-    return new SPIDelegateThreeWire(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
-                                    this->sdo_pin_);
-  }
-#endif
 #ifdef USE_SPI_SOFTWARE
   if (!this->using_hw_) {
+#ifdef USE_SPI_THREE_WIRE
+    if (device->three_wire_) {
+      return new SPIDelegateThreeWire(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
+                                      this->sdo_pin_);
+    }
+#endif
     return new SPIDelegateBitBash(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
                                   this->sdi_pin_);
   }
