@@ -80,7 +80,7 @@ struct FakeDevice {
   }
   /// The channel of the button, plus 0x40 for a long press.
   void press(uint8_t button) { this->send(Content::CONTENT_APPLICATION, {0x88, this->sequence++, button, 1}, 0); }
-  void receive(const Bytes &packet, uint32_t now);
+  virtual void receive(const Bytes &packet, uint32_t now);
   /// Answers a command or a status request.
   void carry_out(const Bytes &payload, uint32_t now);
   void loop(uint32_t now);
@@ -110,6 +110,8 @@ struct FakeDevice {
   uint32_t next_request{0};
   uint32_t send_again{0};
   uint32_t type;
+  uint8_t version{1};  // The first number, plus 0x80 for a test version
+  uint8_t mode{0};     // How it can be reached. 4 if it only listens after its own messages.
   uint8_t state_channel{3};
   uint8_t sequence{1};
   bool paired{false};
@@ -300,7 +302,8 @@ inline void FakeDevice::request_pairing() {
   Bytes payload{0x10};
   payload.insert(payload.end(), this->sgtin.begin(), this->sgtin.end());
   payload.insert(payload.end(), {0, 1, 0, 0, uint8_t(this->type >> 8), uint8_t(this->type)});
-  payload.insert(payload.end(), {1, 22, 8, 0, 3, 0xEA, 2, 23, 0, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8});
+  payload.insert(payload.end(),
+                 {this->version, 22, 8, this->mode, 3, 0xEA, 2, 23, 0, 9, 9, 9, 9, 1, 2, 3, 4, 5, 6, 7, 8});
   this->radio.waiting.emplace_back(
       0, to_packet(Frame::plain(this->address, 0xF00003, Content::CONTENT_NETWORK_MANAGEMENT, payload)));
 }
@@ -558,6 +561,7 @@ class AccessPointTest : public ::testing::Test {
   virtual void loop_entities() {}
   void SetUp() override { this->create_(); }
   void create_() {
+    this->forget_timers_();
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
     for (auto &of_device : entities)
       of_device.clear();
@@ -578,6 +582,14 @@ class AccessPointTest : public ::testing::Test {
     this->radio_.loss = 0;
     this->radio_.jammed = false;
     this->run_(30000);  // Until nothing is left to send
+    this->forget_timers_();
+  }
+  // Those of a device that sleeps, as they would call a hub that is gone
+  void forget_timers_() {
+    if (this->hub_ != nullptr) {
+      for (const uint32_t number : {DEVICE - ACCESS_POINT, DEVICE_2 - ACCESS_POINT})
+        App.scheduler.cancel_timeout(this->hub_.get(), number);
+    }
   }
   void start_() { this->hub_->call(); }
   void run_(uint32_t ms, bool with_main_loop = true) {

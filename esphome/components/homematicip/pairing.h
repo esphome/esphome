@@ -5,6 +5,7 @@
 #include <span>
 #include <string>
 
+#include "esphome/core/defines.h"
 #include "esphome/core/optional.h"
 #include "frame.h"
 
@@ -24,12 +25,20 @@ struct Label {
 /// A device asks for the network key. The spans point into the frame.
 struct PairingRequest {
   std::span<const uint8_t, std::tuple_size_v<Sgtin>> sgtin;
-  uint32_t type;                         // Which model it is
+  uint32_t type;  // Which model it is
+#ifdef USE_HOMEMATICIP_CUSTOM
+  std::span<const uint8_t, 3> version;  // Of the firmware
+  std::span<const uint8_t, 2> mode;     // How it can be reached
+#endif
   std::span<const uint8_t, 4> nonce;     // The last 4 bytes of a Nonce
   std::span<const uint8_t, 8> key_part;  // The first half of a key that is used once
 
   /// Empty if the frame is something else.
   static optional<PairingRequest> parse(const Frame &frame);
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// Others run on a battery and only hear what is sent right after their own messages, or wake up now and then.
+  bool is_always_listening() const { return (this->mode[0] & 0x0F) == 0; }
+#endif
 };
 
 using PairingAccept = std::array<uint8_t, 45>;
