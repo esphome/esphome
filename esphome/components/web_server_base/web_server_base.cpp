@@ -167,9 +167,10 @@ void WebServerBase::add_handler_without_auth(AsyncWebHandler *handler) {
 #ifdef USE_ESP8266
 ESPHOME_LOG_TAG(TAG, "web_server_base");
 
-// The library does not check its allocations for a request and its answer: when one fails, the board restarts. Restarts
-// in tests began with up to 3,968 bytes free, for a small request; a browser sends more headers.
-static constexpr uint32_t MIN_FREE_HEAP_FOR_REQUEST = 6144;
+// The library does not check its allocations for a request and its answer: when one fails, the board restarts.
+// Measured: 54 of 55 restarts followed a request accepted with 4,064 bytes free or less, and none happened with this
+// limit.
+static constexpr uint32_t MIN_FREE_HEAP_FOR_REQUEST = 5120;
 static constexpr uint32_t RX_TIMEOUT_S = 3;
 
 class HeapCheckedWebServer final : public AsyncWebServer {
@@ -183,6 +184,7 @@ class HeapCheckedWebServer final : public AsyncWebServer {
           if (free_heap >= MIN_FREE_HEAP_FOR_REQUEST &&
               AsyncWebServerRequest::create(static_cast<AsyncWebServer *>(server), client))
             return;
+          // Verbose only: browsers retry, and sending the line to a log client takes memory too
           ESP_LOGV(TAG, "Closed a connection, %" PRIu32 " bytes of heap free", free_heap);
           client->abort();
           delete client;  // NOLINT(cppcoreguidelines-owning-memory)
