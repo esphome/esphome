@@ -62,11 +62,22 @@ void ST25R::update() {
   if (this->is_failed() || this->state_ != STATE_IDLE)
     return;
 
+  this->tag_found_this_scan_ = false;
+  // Configure the chip again if it may have lost power: a transfer failed, or the enable bit,
+  // which stays set between scans, is clear
+  if (!this->transfers_ok_ || !(this->read_register(ST25R_REG_OP_CONTROL) & OP_CONTROL_EN)) {
+    this->transfers_ok_ = true;
+    this->transfers_ok_ = this->reset_chip_();
+    if (!this->transfers_ok_) {
+      this->finish_scan_();
+      return;
+    }
+  }
+
   this->enable_loop();
   // The field was off between scans, so every tag in range restarts in the IDLE state and
   // answers the WUPA; a tag left on the reader is found again without needing a HLTA first.
   this->write_register(ST25R_REG_OP_CONTROL, 0xC8);  // en=1, rx_en=1, tx_en=1
-  this->tag_found_this_scan_ = false;
   this->state_ = STATE_FIELD_ON;
   this->last_state_change_ = App.get_loop_component_start_time();
 }
@@ -86,6 +97,10 @@ void ST25R::loop() {
     this->read_register(ST25R_REG_IRQ_ERROR);
   } else {
     this->irq_status_ = 0;
+  }
+  if (!this->transfers_ok_) {
+    this->finish_scan_();
+    return;
   }
   this->process_state_();
 }
@@ -125,7 +140,7 @@ bool ST25R::transceive_ex_(const uint8_t *data, size_t len, uint8_t *resp, uint8
   resp_len = 0;
   bool tx_done = false;
 
-  while (millis() - start < timeout_ms) {
+  while (this->transfers_ok_ && millis() - start < timeout_ms) {
     uint8_t irq = this->read_register(ST25R_REG_IRQ_MAIN);
     this->irq_status_ = irq;
 
@@ -139,15 +154,15 @@ bool ST25R::transceive_ex_(const uint8_t *data, size_t len, uint8_t *resp, uint8
         this->read_fifo(resp + resp_len, to_read);
         resp_len += to_read;
         if (resp_len >= resp_cap)
-          return true;
+          break;
         start = millis();
       }
       if (irq & IRQ_RXE)
-        return resp_len > 0;
+        break;
     }
     delay(1);
   }
-  return resp_len > 0;
+  return this->transfers_ok_ && resp_len > 0;
 }
 
 void ST25R::process_state_() {
@@ -267,6 +282,7 @@ void ST25R::finish_scan_() {
   this->write_register(ST25R_REG_OP_CONTROL, 0x80);  // en=1: field off until the next scan
   this->state_ = STATE_IDLE;
   this->irq_status_ = 0;
+  this->status_comm_result(this->transfers_ok_);
   this->finalize_scan_();
   this->disable_loop();
 }
@@ -315,6 +331,8 @@ void ST25R::remove_tag_() {
 
 bool ST25R::reset_chip_() {
   uint8_t ic_identity = this->read_register(ST25R_REG_IC_IDENTITY);
+  if (!this->transfers_ok_)
+    return false;
   uint8_t chip_type = ic_identity & 0xF8;
   if (chip_type != 0x28 && chip_type != 0x30) {
     ESP_LOGE(TAG, "IC identity mismatch: expected 0x28/0x30, got 0x%02X", chip_type);
@@ -345,8 +363,8 @@ bool ST25R::reset_chip_() {
   }
 
   this->write_register(ST25R_REG_IO_CONF1, 0x07);
-  // SPI pull-downs and the AAT module enabled
-  this->write_register(ST25R_REG_IO_CONF2, (sup3v ? 0x80 : 0x00) | 0x18 | 0x20);
+  // Bus-specific bits and the AAT module enabled
+  this->write_register(ST25R_REG_IO_CONF2, (sup3v ? 0x80 : 0x00) | this->io_conf2_ | 0x20);
   this->write_register_table_(NFCA_PROFILE_RX, std::size(NFCA_PROFILE_RX));
   this->write_register(ST25R_REG_TX_DRIVER_CONF, (15 - this->rf_power_) & 0x0F);
   this->write_register_table_(NFCA_PROFILE_TX, std::size(NFCA_PROFILE_TX));
@@ -356,7 +374,7 @@ bool ST25R::reset_chip_() {
 
   this->field_on_();
   delay(10);
-  return true;
+  return this->transfers_ok_;
 }
 
 void ST25R::send_anticol_frame_() {
