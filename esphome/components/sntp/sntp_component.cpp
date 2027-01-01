@@ -1,4 +1,5 @@
 #include "sntp_component.h"
+#include "esphome/components/network/util.h"
 #include "esphome/core/log.h"
 
 #ifdef USE_ESP32
@@ -34,7 +35,6 @@ void SNTPComponent::setup() {
       SNTPComponent::instance->defer([]() { SNTPComponent::instance->time_synced(); });
     }
   });
-  esp_sntp_init();
 #else
   sntp_stop();
   sntp_setoperatingmode(SNTP_OPMODE_POLL);
@@ -50,9 +50,8 @@ void SNTPComponent::setup() {
       this->time_synced();
   });
 #endif
-
-  sntp_init();
 #endif
+  // loop() starts SNTP once the network is up
 }
 void SNTPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "SNTP Time:");
@@ -74,6 +73,21 @@ void SNTPComponent::update() {
 #endif
 }
 void SNTPComponent::loop() {
+  // A request sent before the network is up fails, and lwIP then stays on the next server
+#if defined(USE_ESP32)
+  if (!esp_sntp_enabled()) {
+    if (!network::is_connected())
+      return;
+    esp_sntp_init();
+  }
+#else
+  if (!sntp_enabled()) {
+    if (!network::is_connected())
+      return;
+    sntp_init();
+  }
+#endif
+
 // The loop is used to infer whether we have valid time on platforms where we
 // cannot tell whether SNTP has succeeded.
 // One limitation of this approach is that we cannot tell if it was the SNTP
