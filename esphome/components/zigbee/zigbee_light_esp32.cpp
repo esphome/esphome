@@ -397,9 +397,11 @@ void ZigbeeLight::write_color_mode_(uint8_t mode) {
 
 void ZigbeeLight::add_zigbee_color_(light::LightCall &call) {
   call.set_transition_length_if_supported(100);  // Zigbee sends a new state every 100 ms
-  const auto &values = this->light_state_->get_reported_values();
+  // the target, not a step the light publishes on an interval: a call that leaves the level or white mix out keeps
+  // the one the last call asked for
+  const auto &values = this->light_state_->remote_values;
   const auto mode = values.get_color_mode();
-  // the level the light shows stays when it moves to another mode, unless Zigbee sent one
+  // the level stays when the light moves to another mode, unless Zigbee sent one
   bool has_brightness = this->zigbee_level_ != LEVEL_UNSET;
   float r, g, b;
   if (this->zigbee_xy_set_ && xy_to_rgb(this->x_, this->y_, r, g, b)) {
@@ -500,7 +502,9 @@ void ZigbeeLight::set_attr_internal() {
 #else
   const auto &values = this->light_state_->get_reported_values();
 #endif
-  bool on = values.is_on();
+  // OnOff follows the target at once; with an interval the first step still has the old state, and a hub command for
+  // the opposite state would then change nothing in the stack
+  bool on = this->light_state_->remote_values.is_on();
 #ifdef USE_LIGHT_BRIGHTNESS
   const auto color_mode = values.get_color_mode();
   const bool write_level = this->has_level_ && (color_mode & light::ColorCapability::BRIGHTNESS);
