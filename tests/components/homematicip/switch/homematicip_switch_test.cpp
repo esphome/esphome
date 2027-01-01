@@ -63,6 +63,15 @@ class HomematicIPTest : public AccessPointTest {
     this->switch_.next_request = this->radio_.now + 1;
     this->run_until_([this] { return this->switch_.paired; });
   }
+  // The hub got the request, but the channel is busy when it wants to reply
+  void ask_to_be_paired_and_jam_() {
+    this->start_();
+    this->run_(3000);
+    this->hub_->pair(1, QR_CODE);
+    this->switch_.next_request = millis();
+    this->run_(100);
+    this->radio_.jammed = true;
+  }
   // Without its code
   bool can_pair_again_() {
     this->switch_.forget();
@@ -121,12 +130,7 @@ TEST_F(HomematicIPTest, PairsADeviceThatAsks) {
 
 // As recorded near two routers, which passed on each request just when the hub wanted to reply
 TEST_F(HomematicIPTest, PairsADeviceAlthoughTheChannelIsBusyAfterEachRequest) {
-  this->start_();
-  this->run_(3000);
-  this->hub_->pair(1, QR_CODE);
-  this->switch_.next_request = millis();
-  this->run_(100);
-  this->radio_.jammed = true;
+  this->ask_to_be_paired_and_jam_();
   this->run_(500);
   this->radio_.jammed = false;
   this->run_(1000);
@@ -135,14 +139,8 @@ TEST_F(HomematicIPTest, PairsADeviceAlthoughTheChannelIsBusyAfterEachRequest) {
 
 // Later, the device may not listen for it any more
 TEST_F(HomematicIPTest, DoesNotReplyToARequestMuchLater) {
-  this->start_();
-  this->run_(3000);
-  this->hub_->pair(1, QR_CODE);
-  this->switch_.next_request = millis();
-  this->run_(100);
-  this->radio_.jammed = true;
+  this->ask_to_be_paired_and_jam_();
   this->run_(1200);
-  this->radio_.sent.clear();
   this->radio_.jammed = false;
   this->run_(1000);
   EXPECT_FALSE(this->switch_.paired);
@@ -152,12 +150,7 @@ TEST_F(HomematicIPTest, DoesNotReplyToARequestMuchLater) {
 
 // Also when the main loop runs again only after the reply became too old
 TEST_F(HomematicIPTest, DoesNotSendAReplyThatBecameTooOldWhileTheLoopWasBlocked) {
-  this->start_();
-  this->run_(3000);
-  this->hub_->pair(1, QR_CODE);
-  this->switch_.next_request = millis();
-  this->run_(100);
-  this->radio_.jammed = true;
+  this->ask_to_be_paired_and_jam_();
   this->run_(500);
   this->run_(700, false);
   this->radio_.jammed = false;
