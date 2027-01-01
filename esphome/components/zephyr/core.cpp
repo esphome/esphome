@@ -31,8 +31,14 @@ IRAM_ATTR InterruptLock::~InterruptLock() { irq_unlock(state_); }
 // Zephyr LwIPLock is defined inline as a no-op in helpers.h
 
 bool random_bytes(uint8_t *data, size_t len) {
+  // CSPRNG_ENABLED follows a hardware entropy driver; sys_rand_get() would fall back to the cycle counter
+#ifdef CONFIG_CSPRNG_ENABLED
+  return sys_csrand_get(data, len) == 0;
+#else
+  // Links only with CONFIG_TEST_RANDOM_GENERATOR, which a variant must allow and the build warns about
   sys_rand_get(data, len);
   return true;
+#endif
 }
 
 #ifdef USE_NRF52

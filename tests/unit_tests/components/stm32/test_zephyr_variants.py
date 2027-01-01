@@ -1,13 +1,18 @@
 """Tests for the STM32 Zephyr variants."""
 
+from collections.abc import Callable
+import logging
+
 import pytest
 
+from esphome.components import zephyr
 from esphome.components.stm32.zephyr_variants import (
     VARIANT_MODULES,
     stm32_family,
     stm32c5,
 )
 from esphome.components.zephyr import (
+    dts_lookup,
     zephyr_additional_framework_projects,
     zephyr_data,
     zephyr_framework_type,
@@ -15,10 +20,10 @@ from esphome.components.zephyr import (
     zephyr_variant_family_name,
     zephyr_variant_name,
 )
-from esphome.components.zephyr.const import KEY_BOOTLOADER, KEY_PRJ_CONF
+from esphome.components.zephyr.const import KEY_BOOTLOADER, KEY_OVERLAY, KEY_PRJ_CONF
 import esphome.config_validation as cv
 from esphome.const import CONF_BOARD, CONF_FRAMEWORK, KEY_CORE, KEY_FRAMEWORK_VERSION
-from esphome.core import CORE
+from esphome.core import CORE, EsphomeError
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +47,7 @@ def test_config_schema_defaults_to_the_largest_nucleo() -> None:
     assert zephyr_variant_name() == "STM32C5"
     assert zephyr_variant_family_name() == "stm32"
     assert zephyr_framework_type() == "zephyr"
-    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 0)
+    assert CORE.data[KEY_CORE][KEY_FRAMEWORK_VERSION] == cv.Version(4, 5, 1)
 
 
 def test_stm32c5_builds_with_the_stm32_hal_and_arm_toolchain() -> None:
@@ -59,7 +64,22 @@ def test_config_schema_keeps_the_board() -> None:
     assert zephyr_data()[CONF_BOARD] == "xiao_stm32c5"
 
 
-def test_to_code() -> None:
+@pytest.fixture
+def rng_label(monkeypatch: pytest.MonkeyPatch) -> Callable[[str | None], None]:
+    """Give the board the st,stm32-rng node label passed in, or none."""
+
+    def _set(label: str | None) -> None:
+        monkeypatch.setattr(
+            dts_lookup,
+            "get_rng_node_ref",
+            lambda board, compat: label if compat == "st,stm32-rng" else None,
+        )
+
+    return _set
+
+
+def test_to_code(rng_label: Callable[[str | None], None]) -> None:
+    rng_label("rng")
     stm32c5.config_schema({CONF_FRAMEWORK: {}})
 
     stm32c5.to_code({CONF_BOARD: "nucleo_c5a3zg"})
@@ -71,6 +91,36 @@ def test_to_code() -> None:
     assert "ESPHOME_THREAD_MULTI_ATOMICS" in defines
     assert _prj_conf()["REBOOT"] is True
     assert _prj_conf()["SETTINGS"] is True
+
+
+def test_to_code_enables_and_chooses_the_rng(
+    rng_label: Callable[[str | None], None], caplog: pytest.LogCaptureFixture
+) -> None:
+    rng_label("rng")
+    stm32c5.config_schema({CONF_FRAMEWORK: {}})
+
+    with caplog.at_level(logging.WARNING, logger=zephyr.__name__):
+        stm32c5.to_code({CONF_BOARD: "nucleo_c5a3zg"})
+
+    assert _prj_conf()["ENTROPY_GENERATOR"] is True
+    assert "TEST_RANDOM_GENERATOR" not in _prj_conf()
+    assert zephyr_data()[KEY_OVERLAY].get("", "").strip() == (
+        '&rng { status = "okay"; };\n/ { chosen { zephyr,entropy = &rng; }; };'
+    )
+    assert not [r for r in caplog.records if r.name == zephyr.__name__]
+
+
+def test_to_code_needs_the_hardware_rng(
+    rng_label: Callable[[str | None], None],
+) -> None:
+    """Every STM32C5 has one, so the insecure test generator is never a fallback."""
+    rng_label(None)
+    stm32c5.config_schema({CONF_FRAMEWORK: {}})
+
+    with pytest.raises(EsphomeError, match="STM32C5 does not allow an insecure"):
+        stm32c5.to_code({CONF_BOARD: "nucleo_c5a3zg"})
+
+    assert "TEST_RANDOM_GENERATOR" not in _prj_conf()
 
 
 def test_family_to_code() -> None:

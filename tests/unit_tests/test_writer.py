@@ -493,6 +493,19 @@ def test_clean_cmake_cache_esp_idf(
 
 
 @patch("esphome.writer.CORE")
+def test_clean_cmake_cache_zephyr(mock_core: MagicMock, tmp_path: Path) -> None:
+    """clean_cmake_cache removes the Zephyr toolchain's sysbuild CMakeCache.txt."""
+    _mock_cmake_cache_paths(mock_core, tmp_path)
+    cmake_cache_file = tmp_path / ".west_build" / "CMakeCache.txt"
+    cmake_cache_file.parent.mkdir(parents=True)
+    cmake_cache_file.write_text("# CMake cache file")
+
+    clean_cmake_cache()
+
+    assert not cmake_cache_file.exists()
+
+
+@patch("esphome.writer.CORE")
 def test_clean_cmake_cache_no_cmake_file(
     mock_core: MagicMock,
     tmp_path: Path,
@@ -538,6 +551,11 @@ def test_clean_build(
     managed_components_dir.mkdir()
     (managed_components_dir / "espressif__arduino-esp32").mkdir()
 
+    # Zephyr toolchain (stm32) west build dir.
+    west_build_dir = tmp_path / ".west_build"
+    west_build_dir.mkdir()
+    (west_build_dir / "CMakeCache.txt").write_text("cache")
+
     # Converted-PIO-library cache (native ESP-IDF), under the data dir.
     pio_components_dir = tmp_path / "pio_components"
     pio_components_dir.mkdir()
@@ -565,6 +583,7 @@ def test_clean_build(
     assert idedata_cache.exists()
     assert idf_build_dir.exists()
     assert managed_components_dir.exists()
+    assert west_build_dir.exists()
     assert pio_components_dir.exists()
     assert platformio_cache_dir.exists()
 
@@ -592,6 +611,7 @@ def test_clean_build(
     assert not arduino_idedata_cache.exists()
     assert not idf_build_dir.exists()
     assert not managed_components_dir.exists()
+    assert not west_build_dir.exists()
     assert not pio_components_dir.exists()
     assert not platformio_cache_dir.exists()
 
@@ -603,6 +623,7 @@ def test_clean_build(
     assert str(idedata_cache) in caplog.text
     assert str(idf_build_dir) in caplog.text
     assert str(managed_components_dir) in caplog.text
+    assert str(west_build_dir) in caplog.text
     assert "PlatformIO cache" in caplog.text
 
 

@@ -576,10 +576,12 @@ def clean_cmake_cache():
     # Drop the CMake cache so a component-set change forces a reconfigure.
     # PlatformIO keeps it under .pioenvs/<name>/; the native ESP-IDF toolchain
     # keeps it under build/ (where espidf's has_outdated_files() treats a
-    # missing CMakeCache.txt as stale). Only one exists for a given build.
+    # missing CMakeCache.txt as stale), the Zephyr toolchain under .west_build/.
+    # Only one exists for a given build.
     cmake_cache_paths = (
         CORE.relative_pioenvs_path(CORE.name, "CMakeCache.txt"),
         CORE.relative_build_path("build", "CMakeCache.txt"),
+        CORE.relative_build_path(".west_build", "CMakeCache.txt"),
     )
     for cmake_cache_path in cmake_cache_paths:
         if cmake_cache_path.is_file():
@@ -630,8 +632,9 @@ def clean_build(clear_pio_cache: bool = True, *, full: bool = False):
             dependencies_lock.unlink()
         # Native ESP-IDF toolchain artifacts: the IDF CMake/ninja build dir
         # and the Component Manager's fetched managed components live under
-        # the project's build path, not under .pioenvs / .piolibdeps.
-        for name in ("build", "managed_components"):
+        # the project's build path, not under .pioenvs / .piolibdeps; the
+        # Zephyr toolchain's west build dir too.
+        for name in ("build", "managed_components", ".west_build"):
             idf_path = CORE.relative_build_path(name)
             if idf_path.is_dir():
                 _LOGGER.info("Deleting %s", idf_path)

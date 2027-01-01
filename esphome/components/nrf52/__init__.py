@@ -652,7 +652,7 @@ async def to_code(config: ConfigType) -> None:
     zephyr_setup_preferences(_preferences_storage(variant))
     zephyr_to_code(config)
     zephyr_add_prj_conf("FPU", True)
-    # random_bytes() uses sys_rand_get() which requires the entropy subsystem
+    # random_bytes() uses sys_csrand_get(), which needs the hardware entropy driver
     zephyr_add_prj_conf("ENTROPY_GENERATOR", True)
 
     # The nRF54L has RRAM (cpuapp_rram) and no flash0 node

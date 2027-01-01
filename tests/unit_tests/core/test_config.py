@@ -18,6 +18,7 @@ from esphome.const import (
     CONF_BUILD_PATH,
     CONF_DEBUG_SCHEDULER,
     CONF_DEVICES,
+    CONF_ENVIRONMENT_VARIABLES,
     CONF_ESPHOME,
     CONF_FRIENDLY_NAME,
     CONF_INCLUDES,
@@ -43,6 +44,7 @@ from esphome.core.config import (
     SHARED_DEVICE_RELATION_DEFINES,
     Area,
     debug_scheduler_enabled,
+    environment_variables,
     get_loop_interval,
     loop_wdt_limits_ms,
     make_app_name_cpp,
@@ -232,6 +234,7 @@ async def test_app_is_default_initialized(
         (Toolchain.PLATFORMIO, True),
         (Toolchain.ESP_IDF, False),
         (Toolchain.SDK_NRF, False),
+        (Toolchain.ZEPHYR, False),
     ],
 )
 async def test_no_exceptions_flag_skipped_on_native_cmake_builds(
@@ -367,6 +370,20 @@ def test_debug_scheduler_enabled(enabled: bool) -> None:
     """Components ask core whether debug_scheduler is on instead of reading its config."""
     CORE.config = {CONF_ESPHOME: {CONF_DEBUG_SCHEDULER: enabled}}
     assert debug_scheduler_enabled() is enabled
+
+
+def test_environment_variables_during_and_after_validation() -> None:
+    def config(value: str) -> dict[str, Any]:
+        return {CONF_ESPHOME: {CONF_ENVIRONMENT_VARIABLES: {"STAGE": value}}}
+
+    token = fv.full_config.set(config("validation"))
+    try:
+        assert environment_variables() == {"STAGE": "validation"}
+    finally:
+        fv.full_config.reset(token)
+
+    CORE.config = config("code generation")
+    assert environment_variables() == {"STAGE": "code generation"}
 
 
 @pytest.mark.parametrize("enabled", [False, True])

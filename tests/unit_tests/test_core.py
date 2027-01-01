@@ -763,6 +763,15 @@ class TestEsphomeCore:
             "foo/build/.pioenvs/test-device/firmware.uf2"
         )
 
+    def test_firmware_bin__zephyr(self, target):
+        """The Zephyr toolchain's app image, nested by sysbuild."""
+        target.name = "test-device"
+        target.data[const.KEY_CORE] = {const.KEY_TARGET_PLATFORM: "stm32"}
+        target.toolchain = const.Toolchain.ZEPHYR
+        assert target.firmware_bin == Path(
+            "foo/build/.west_build/zephyr/zephyr/zephyr.bin"
+        )
+
     def test_firmware_bin__host(self, target):
         """Host platform produces a native ELF/Mach-O named `program`,
         not firmware.bin -- needed for `esphome upload` to find the
@@ -1054,7 +1063,8 @@ class TestEsphomeCore:
         assert target.platformio_libraries["Wire"] is library
 
     @pytest.mark.parametrize(
-        "toolchain", [const.Toolchain.ESP_IDF, const.Toolchain.SDK_NRF]
+        "toolchain",
+        [const.Toolchain.ESP_IDF, const.Toolchain.SDK_NRF, const.Toolchain.ZEPHYR],
     )
     def test_add_build_unflag__warns_on_native_cmake_toolchains(
         self, target, caplog: pytest.LogCaptureFixture, toolchain: const.Toolchain

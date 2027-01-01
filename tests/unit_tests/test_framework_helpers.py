@@ -212,6 +212,13 @@ def test_run_command_env_pythonpath_preferred_over_pop(
     assert mock_subprocess_run.call_args[1]["env"]["PYTHONPATH"] == "/idf/tools"
 
 
+def test_run_command_clean_env_leaves_out_the_shell(mock_subprocess_run: Mock) -> None:
+    mock_subprocess_run.return_value = Mock(returncode=0, stdout="", stderr="")
+    with patch.dict(os.environ, {"FROM_SHELL": "1"}):
+        run_command(["cmd"], env={"MY_VAR": "42"}, clean_env=True)
+    assert mock_subprocess_run.call_args[1]["env"] == {"MY_VAR": "42"}
+
+
 def test_run_command_passes_cwd(mock_subprocess_run: Mock, tmp_path: Path) -> None:
     mock_subprocess_run.return_value = Mock(returncode=0, stdout="", stderr="")
     run_command(["cmd"], cwd=str(tmp_path))

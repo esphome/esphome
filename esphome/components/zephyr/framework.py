@@ -6,9 +6,12 @@ import shutil
 import time
 
 from esphome.build_helpers.tools_cache import ZEPHYR_TOOLS_CACHE, tools_cache_path
+import esphome.config_validation as cv
 from esphome.const import CONF_ENVIRONMENT_VARIABLES, CONF_ESPHOME
 from esphome.core import CORE, EsphomeError
+from esphome.core.config import environment_variables
 from esphome.framework_helpers import get_python_env_executable_path, install_lock
+from esphome.types import ConfigType
 
 from . import zephyr_additional_framework_projects, zephyr_manifest, zephyr_variant
 from .build_zephyr import add_ccache_env
@@ -36,6 +39,20 @@ _HOME_VAR: str = "USERPROFILE" if os.name == "nt" else "HOME"
 _SHELL_VARS: tuple[str, ...] = (
     (_HOME_VAR, "SYSTEMROOT", "TEMP", "TMP") if os.name == "nt" else (_HOME_VAR,)
 )
+_REPLACING_VARS: frozenset[str] = frozenset(
+    {"APPLICATION_CONFIG_DIR", "CONF_FILE", "DTC_OVERLAY_FILE"}
+)
+
+
+def validate_environment_variables(config: ConfigType) -> None:
+    """Final validation: each of these makes Zephyr skip the prj.conf or app.overlay
+    ESPHome writes."""
+    env_vars = environment_variables()
+    # Windows matches variable names in any case
+    if banned := sorted(name for name in env_vars if name.upper() in _REPLACING_VARS):
+        raise cv.Invalid(
+            f"esphome: environment_variables: must not set {', '.join(banned)}"
+        )
 
 
 def get_zephyr_tools_path() -> Path:
@@ -115,12 +132,16 @@ def get_build_env(
     return env
 
 
-def install_workspace_and_toolchain() -> None:
-    """The workspace first: its ``zephyr/SDK_VERSION`` picks the toolchain's version."""
+def install_workspace_and_toolchain() -> tuple[Path, Path, Path]:
+    """Install the workspace, then the toolchain its ``zephyr/SDK_VERSION`` picks.
+    Returns the venv's python, the workspace and the SDK."""
     manifest, version = build_workspace()
     check_and_install(manifest, version, zephyr_additional_framework_projects())
-    install_toolchain(
-        _get_framework_path(manifest, version), zephyr_variant().toolchain
+    python_executable, framework_path = get_build_paths(manifest, version)
+    return (
+        python_executable,
+        framework_path,
+        install_toolchain(framework_path, zephyr_variant().toolchain),
     )
 
 

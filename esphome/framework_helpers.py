@@ -219,6 +219,7 @@ def run_command(
     env: dict[str, str] | None = None,
     stream_output: bool = False,
     cwd: PathType | None = None,
+    clean_env: bool = False,
 ) -> tuple[bool, str | None, str | None]:
     """
     Execute a command and return results.
@@ -231,6 +232,8 @@ def run_command(
             directly to the terminal (useful for commands that produce their
             own progress output). stdout/stderr are not captured in this mode.
         cwd: Optional working directory for the subprocess.
+        clean_env: If True, the subprocess gets only ``env``, not the shell's
+            variables behind it.
 
     Returns:
         tuple of (success: bool, stdout: str or None, stderr: str or None).
@@ -240,7 +243,7 @@ def run_command(
     try:
         _LOGGER.debug("%s - running ...", cmd_str)
 
-        run_env = os.environ.copy()
+        run_env = {} if clean_env else os.environ.copy()
         # Do not leak PYTHONPATH
         run_env.pop("PYTHONPATH", None)
         if env:
