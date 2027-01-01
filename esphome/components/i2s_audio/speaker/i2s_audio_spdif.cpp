@@ -237,9 +237,6 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     // SPDIF continuous mode: loop runs indefinitely, outputting silence when no audio data
     // to keep the receiver synced. Exits only via break (stream info change, silence timeout,
     // or a failed lockstep resync).
-    // Set by a stop until the audio held at the stop is dropped; meanwhile nothing is read, so a write blocked on a
-    // full buffer cannot store that audio after the stop
-    bool drop_pending = false;
     while (true) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
@@ -247,7 +244,6 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
         // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
         // than tearing the task down, and drop the audio held at the stop.
-        drop_pending = true;
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY) {
@@ -256,15 +252,15 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         // The speaker keeps running, so it reports IDLE once drained, like a drain().
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
       }
-      // stop() closed the gate; once running writes leave, everything buffered is from before the stop
-      if (drop_pending && this->write_gate_.close_when_no_writer()) {
+      // A stop refuses writes; once running writes leave, everything buffered is from before it
+      uint32_t stop;
+      if (this->write_gate_.begin_drop(stop)) {
         // Reported as played, so a mixer stops waiting for them
         const uint32_t dropped = this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes());
         audio_source->clear_buffered_data();
         if (dropped > 0)
           this->audio_output_callback_(dropped, esp_timer_get_time());
-        this->write_gate_.open();
-        drop_pending = false;
+        this->write_gate_.end_drop(stop);
       }
 
       if (this->audio_stream_info_ != this->current_stream_info_) {
@@ -358,6 +354,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
       const bool idle = this->leave_idle_if_needed_(event_group_bits, *audio_source);
 
+      // Nothing is read while a stop waits for its drop, so a write blocked on a full buffer cannot slip old audio in
+      const bool drop_pending = this->write_gate_.stop_pending();
       if (!this->pause_state_ && !idle && !drop_pending) {
         while (real_frames_in_block < SPDIF_BLOCK_SAMPLES) {
           if (audio_source->available() == 0) {
@@ -437,8 +435,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
           this->spdif_silence_start_ = millis();
         }
 
-        // Not while a drop waits: reopening the gate then would let new audio in before the drop
-        if (this->timeout_.has_value() && !drop_pending) {
+        if (this->timeout_.has_value()) {
           const uint32_t silence_duration = millis() - this->spdif_silence_start_;
           if (silence_duration >= this->timeout_.value() && this->close_if_drained_(*audio_source)) {
             ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);

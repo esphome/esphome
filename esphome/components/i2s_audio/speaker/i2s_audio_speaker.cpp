@@ -319,8 +319,8 @@ void I2SAudioSpeakerBase::stop_(bool wait_on_empty) {
   if (wait_on_empty) {
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
   } else {
-    // Before the bit: writes are refused until the task has dropped what it held, then land as new audio
-    this->write_gate_.close();
+    // Writes are refused until the task has dropped what it held, then land as new audio
+    this->write_gate_.stop();
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
   }
 }
@@ -502,7 +502,11 @@ void I2SAudioSpeakerBase::enter_idle_if_drained_(uint32_t pending_real_dma_buffe
 }
 
 bool I2SAudioSpeakerBase::close_if_drained_(const audio::RingBufferAudioSource &audio_source) {
-  return this->write_gate_.close_if_drained([&audio_source]() { return audio_source.has_buffered_data(); });
+  // Checked after the close: a write that started before it is counted, one that ended left its data behind
+  if (this->write_gate_.close_when_no_writer() && !audio_source.has_buffered_data())
+    return true;
+  this->write_gate_.open();
+  return false;
 }
 
 void I2SAudioSpeakerBase::apply_software_volume_(uint8_t *data, size_t bytes_read) {

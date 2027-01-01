@@ -13,51 +13,78 @@ TEST(I2SWriteGate, RefusesWritesUntilOpened) {
 }
 
 // A write that started before the close keeps the task running
-TEST(I2SWriteGate, StaysOpenWhileAWriteIsRunning) {
+TEST(I2SWriteGate, ReportsARunningWrite) {
   WriteGate gate;
   gate.open();
   ASSERT_TRUE(gate.begin_write());
-  EXPECT_FALSE(gate.close_if_drained([]() { return false; }));
-  gate.end_write();
-  EXPECT_TRUE(gate.close_if_drained([]() { return false; }));
-  EXPECT_FALSE(gate.begin_write());
-}
-
-// The buffer is checked after the close, so a write arriving during the check is refused, not lost
-TEST(I2SWriteGate, RefusesAWriteDuringTheCheck) {
-  WriteGate gate;
-  gate.open();
-  bool refused = false;
-  EXPECT_TRUE(gate.close_if_drained([&gate, &refused]() {
-    refused = !gate.begin_write();
-    return false;
-  }));
-  EXPECT_TRUE(refused);
-  gate.open();
-  EXPECT_TRUE(gate.begin_write());
-  gate.end_write();
-  // A refused write released its count, so an empty gate still closes
-  EXPECT_TRUE(gate.close_if_drained([]() { return false; }));
-}
-
-TEST(I2SWriteGate, StaysOpenWhileAudioIsBuffered) {
-  WriteGate gate;
-  gate.open();
-  EXPECT_FALSE(gate.close_if_drained([]() { return true; }));
-  EXPECT_TRUE(gate.begin_write());
-  gate.end_write();
-}
-
-// stop() closes the gate; the drop waits for a running write and refuses new ones meanwhile
-TEST(I2SWriteGate, ClosesForADropOnlyWithoutAWriter) {
-  WriteGate gate;
-  gate.open();
-  ASSERT_TRUE(gate.begin_write());
-  gate.close();
-  EXPECT_FALSE(gate.begin_write());
   EXPECT_FALSE(gate.close_when_no_writer());
   gate.end_write();
   EXPECT_TRUE(gate.close_when_no_writer());
+  EXPECT_FALSE(gate.begin_write());
+}
+
+// A write arriving after the close is refused, not lost, and releases its count
+TEST(I2SWriteGate, RefusesAWriteAfterTheClose) {
+  WriteGate gate;
+  gate.open();
+  EXPECT_TRUE(gate.close_when_no_writer());
+  EXPECT_FALSE(gate.begin_write());
+  EXPECT_TRUE(gate.close_when_no_writer());
+  gate.open();
+  EXPECT_TRUE(gate.begin_write());
+  gate.end_write();
+}
+
+// A stop refuses writes until the task has dropped the audio held at it
+TEST(I2SWriteGate, RefusesWritesFromAStopUntilItsDrop) {
+  WriteGate gate;
+  uint32_t stop;
+  gate.open();
+  gate.stop();
+  EXPECT_TRUE(gate.stop_pending());
+  EXPECT_FALSE(gate.begin_write());
+  ASSERT_TRUE(gate.begin_drop(stop));
+  gate.end_drop(stop);
+  EXPECT_FALSE(gate.stop_pending());
+  EXPECT_TRUE(gate.begin_write());
+  gate.end_write();
+}
+
+// The drop waits for a write that was running at the stop
+TEST(I2SWriteGate, WaitsForARunningWriteBeforeTheDrop) {
+  WriteGate gate;
+  uint32_t stop;
+  gate.open();
+  ASSERT_TRUE(gate.begin_write());
+  gate.stop();
+  EXPECT_FALSE(gate.begin_drop(stop));
+  gate.end_write();
+  EXPECT_TRUE(gate.begin_drop(stop));
+}
+
+// A second stop during the drop keeps writes refused for another drop, in either order with the task
+TEST(I2SWriteGate, KeepsRefusingAfterAStopDuringTheDrop) {
+  WriteGate gate;
+  uint32_t first;
+  uint32_t second;
+  gate.open();
+  gate.stop();
+  ASSERT_TRUE(gate.begin_drop(first));
+  gate.stop();
+  gate.end_drop(first);
+  gate.open();
+  EXPECT_FALSE(gate.begin_write());
+  ASSERT_TRUE(gate.begin_drop(second));
+  gate.end_drop(second);
+  EXPECT_TRUE(gate.begin_write());
+  gate.end_write();
+}
+
+// A task starting with an empty buffer has nothing to drop for earlier stops
+TEST(I2SWriteGate, ForgetsStopsAtStart) {
+  WriteGate gate;
+  gate.stop();
+  gate.forget_stops();
   gate.open();
   EXPECT_TRUE(gate.begin_write());
   gate.end_write();

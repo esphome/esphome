@@ -143,6 +143,8 @@ void I2SAudioSpeaker::run_speaker_task() {
 
     if (audio_source != nullptr) {
       // audio_source is nullptr if the ring buffer fails to allocate
+      // A stop before this start exits the task anyway; one during it is kept
+      this->write_gate_.forget_stops();
       this->write_gate_.open();
       this->set_ring_buffer_(temp_ring_buffer);
       successful_setup = true;
