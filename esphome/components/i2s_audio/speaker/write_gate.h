@@ -16,26 +16,30 @@ class WriteGate final {
   /// @brief Speaker task: refuse writes from now on.
   void close() { this->open_.store(0); }
 
-  /// @brief Writer: whether the write may go ahead. If true, call end_write() after it.
-  bool begin_write() {
+  /// @brief Writer: whether the write may go ahead. If true, call end_write() after it with the same mark.
+  bool begin_write(uint32_t &mark) {
     this->writers_.fetch_add(1);
     if (this->open_.load() != 0) {
+      mark = this->marks_.load();
       return true;
     }
     this->writers_.fetch_sub(1);
     return false;
   }
-  /// @brief Writer: the write is over; only one that stored audio counts for close_unless_written_since_mark().
-  void end_write(size_t bytes_written) {
+  /// @brief Writer: the write is over. Only one that stored audio and began after the latest mark() counts for
+  /// close_unless_written_since_mark(); a write already running at the stop is old audio.
+  void end_write(size_t bytes_written, uint32_t mark) {
     // Counted before the writer leaves, so a check that sees no writer also sees the count
     if (bytes_written > 0) {
-      this->written_.fetch_add(1);
+      uint32_t newest = this->written_mark_.load();
+      while (newest < mark && !this->written_mark_.compare_exchange_weak(newest, mark)) {
+      }
     }
     this->writers_.fetch_sub(1);
   }
 
-  /// @brief Stopper: remember how many writes stored audio, for close_unless_written_since_mark().
-  void mark() { this->marked_.store(this->written_.load()); }
+  /// @brief Stopper: from now on only writes that begin after this call count as new audio.
+  void mark() { this->marks_.fetch_add(1); }
   /// @brief Speaker task, after mark(): closes, and stays closed while a write runs, so a writer calling again
   /// cannot keep it open. Reopens only if a write stored audio since mark(); the audio buffered at the mark may
   /// be dropped.
@@ -61,8 +65,8 @@ class WriteGate final {
     this->open();
     return true;
   }
-  /// @brief Whether a write stored audio since mark(); a write still running is not counted yet.
-  bool written_since_mark() const { return this->written_.load() != this->marked_.load(); }
+  /// @brief Whether a write that began after mark() stored audio; a write still running is not counted yet.
+  bool written_since_mark() const { return this->written_mark_.load() == this->marks_.load(); }
   /// @brief Speaker task: closes unless a write is running or has_data() is true.
   /// @return Whether the gate closed
   template<typename F> bool close_if_drained(F &&has_data) {
@@ -76,9 +80,10 @@ class WriteGate final {
   }
 
  private:
-  // 32 bit: native atomics on every ESP32; a wrap needs 2^32 writes between the mark and the check
-  std::atomic<uint32_t> written_{0};
-  std::atomic<uint32_t> marked_{0};
+  // 32 bit: native atomics on every ESP32; a wrap needs 2^32 stops
+  std::atomic<uint32_t> marks_{1};
+  // The mark of the newest write that stored audio; below marks_ until one begins after the latest mark()
+  std::atomic<uint32_t> written_mark_{0};
   std::atomic<uint8_t> writers_{0};
   // A byte, not bool: GCC on Xtensa calls out for an atomic<bool> load
   std::atomic<uint8_t> open_{0};
