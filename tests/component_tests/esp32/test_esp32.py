@@ -3832,3 +3832,29 @@ def test_uses_riscv_picolibc(variant: str, newlib: bool, expected: bool) -> None
 def test_xtensa_variants() -> None:
     """Only the ESP32, S2 and S3 are Xtensa; every other variant is RISC-V."""
     assert {VARIANT_ESP32, VARIANT_ESP32S2, VARIANT_ESP32S3} == XTENSA_VARIANTS
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        pytest.param({"variant": VARIANT_ESP32P4}, False, id="p4-default"),
+        pytest.param(
+            {"variant": VARIANT_ESP32P4, "engineering_sample": True},
+            True,
+            id="p4-option",
+        ),
+        pytest.param({"board": "esp32-p4-evboard"}, True, id="es-board"),
+        pytest.param({"board": "esp32-p4_r3"}, False, id="rev3-board"),
+        pytest.param({"variant": VARIANT_ESP32}, False, id="esp32"),
+    ],
+)
+def test_is_engineering_sample(
+    set_core_config: SetCoreConfigCallable, config: ConfigType, expected: bool
+) -> None:
+    """The flag follows the option, or the board's default when the option is unset."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import CONFIG_SCHEMA, is_engineering_sample
+
+    CONFIG_SCHEMA(config)
+
+    assert is_engineering_sample() is expected

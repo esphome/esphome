@@ -16,11 +16,12 @@ from esphome.components.esp32 import (
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_BITS_PER_SAMPLE,
+    CONF_ID,
     CONF_NUM_CHANNELS,
     CONF_SAMPLE_RATE,
     CONF_SIZE,
 )
-from esphome.core import core_data_accessor
+from esphome.core import ID, core_data_accessor
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -79,6 +80,11 @@ class AudioData:
     flac: FlacOptions = field(default_factory=FlacOptions)
     mp3: Mp3Options = field(default_factory=Mp3Options)
     opus: OpusOptions = field(default_factory=OpusOptions)
+    # (device ID, the function that narrows its stream limits), see register_stream_limits_resolver. A list of ID
+    # objects, as an unnamed device's ID only gets its name after config validation
+    stream_limits_resolvers: list[
+        tuple[ID, Callable[[ConfigType], tuple[ConfigType, str] | None]]
+    ] = field(default_factory=list)
 
 
 _get_data = core_data_accessor(DOMAIN, AudioData)
@@ -261,6 +267,19 @@ def set_stream_limits(
     return set_limits_in_config
 
 
+def register_stream_limits_resolver(
+    device_id: ID, resolver: Callable[[ConfigType], tuple[ConfigType, str] | None]
+) -> None:
+    """Let an audio device narrow its stream limits when other components check them.
+
+    For limits that depend on configuration only known in final validation, such as the device's bus. Call it from
+    the device's config validation. ``final_validate_audio_schema`` passes the device's config to ``resolver``, which
+    returns None to keep the limits, or a copy of the config with narrower limits and the reason for them, which
+    is added to a channel or sample rate error.
+    """
+    _get_data().stream_limits_resolvers.append((device_id, resolver))
+
+
 def final_validate_audio_schema(
     name: str,
     *,
@@ -290,6 +309,23 @@ def final_validate_audio_schema(
 
     def validate_audio_compatibility(audio_config: ConfigType) -> ConfigType:
         audio_schema = {}
+        reason = None
+        device_id = audio_config[CONF_ID].id
+        resolver = next(
+            (
+                resolver
+                for registered_id, resolver in _get_data().stream_limits_resolvers
+                if registered_id.id == device_id
+            ),
+            None,
+        )
+        if resolver is not None and (narrowed := resolver(audio_config)) is not None:
+            audio_config, reason = narrowed
+
+        def narrowed_error(error_string: str) -> str:
+            if reason is None:
+                return error_string
+            return f"{error_string.rstrip('.')} because {reason}"
 
         if bits_per_sample is not cv.UNDEFINED:
             try:
@@ -315,7 +351,7 @@ def final_validate_audio_schema(
                     error_string = f"Invalid configuration for the specified {audio_device}. The {name} component requires {channels} channels."
                 else:
                     error_string = f"Invalid configuration for the {name} component. The {CONF_NUM_CHANNELS} {str(exc)}"
-                raise cv.Invalid(error_string) from exc
+                raise cv.Invalid(narrowed_error(error_string)) from exc
 
         if sample_rate is not cv.UNDEFINED:
             try:
@@ -328,7 +364,7 @@ def final_validate_audio_schema(
                     error_string = f"Invalid configuration for the specified {audio_device}. The {name} component requires a {sample_rate} sample rate."
                 else:
                     error_string = f"Invalid configuration for the {name} component. The {CONF_SAMPLE_RATE} {str(exc)}"
-                raise cv.Invalid(error_string) from exc
+                raise cv.Invalid(narrowed_error(error_string)) from exc
 
         if enabled_channels is not cv.UNDEFINED:
             for channel in enabled_channels:
@@ -343,7 +379,7 @@ def final_validate_audio_schema(
                         error_string = f"Invalid configuration for the specified {audio_device}. The {name} component requires channel {channel}."
                     else:
                         error_string = f"Invalid configuration for the {name} component. Enabled channel {channel} {str(exc)}"
-                    raise cv.Invalid(error_string) from exc
+                    raise cv.Invalid(narrowed_error(error_string)) from exc
 
         return cv.Schema(audio_schema, extra=cv.ALLOW_EXTRA)(audio_config)
 

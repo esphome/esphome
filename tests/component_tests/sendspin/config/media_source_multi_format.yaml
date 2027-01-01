@@ -1,0 +1,23 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+wifi:
+  ap:
+
+sendspin:
+
+media_source:
+  - platform: sendspin
+    formats:
+      - sample_rate: 192000
+        bits_per_sample: 24
+      - sample_rate: 48000
+        bits_per_sample: 24
+      - sample_rate: 48000
+        bits_per_sample: 16
+    channels: [2]

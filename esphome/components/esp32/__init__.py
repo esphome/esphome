@@ -82,6 +82,7 @@ from .const import (
     KEY_BOARD,
     KEY_CERT_BUNDLE,
     KEY_COMPONENTS,
+    KEY_ENGINEERING_SAMPLE,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
     KEY_EXECUTE_FROM_PSRAM,
@@ -770,6 +771,7 @@ def set_core_data(config):
     core_key_esp32[KEY_BOARD] = config[CONF_BOARD]
     core_key_esp32[KEY_FLASH_SIZE] = config[CONF_FLASH_SIZE]
     core_key_esp32[KEY_VARIANT] = variant
+    core_key_esp32[KEY_ENGINEERING_SAMPLE] = config.get(CONF_ENGINEERING_SAMPLE, False)
     core_key_esp32[KEY_EXTRA_BUILD_FILES] = {}
     core_key_esp32[KEY_SRC_CMAKE] = []
     core_key_esp32[KEY_IDF_EXTRA_TARGETS] = set()
@@ -829,6 +831,11 @@ def variant_filtered_enum(
         return cv.one_of(*by_variant.get(get_esp32_variant(), ()), **kwargs)(value)
 
     return validator
+
+
+def is_engineering_sample() -> bool:
+    """Whether the target is an ESP32-P4 engineering sample (pre-rev3), from the option or the board default."""
+    return CORE.data[KEY_ESP32][KEY_ENGINEERING_SAMPLE]
 
 
 def get_board(core_obj=None):

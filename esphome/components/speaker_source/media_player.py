@@ -21,6 +21,7 @@ from esphome.const import (
     CONF_SPEAKER,
     CONF_VOLUME,
 )
+from esphome.core import ID
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["audio"]
@@ -65,6 +66,81 @@ _PIPELINE_INFO = {
 _validate_pipeline = media_player.validate_preferred_format(
     "speaker_source media_player", CONF_SPEAKER
 )
+
+
+def _check_source(
+    config: ConfigType, name: str, hint: str | None, **stream: int
+) -> None:
+    """Check one stream property a source may send against the pipeline's speaker, adding the source's hint."""
+    try:
+        audio.final_validate_audio_schema(name, audio_device=CONF_SPEAKER, **stream)(
+            config
+        )
+    except cv.Invalid as exc:
+        if hint is None:
+            raise
+        raise cv.Invalid(f"{exc.msg.rstrip('.')}. {hint}") from exc
+
+
+def _supported_channels(config: ConfigType, counts: list[int]) -> list[int]:
+    """Return the channel counts in ``counts`` that the pipeline's speaker supports."""
+    supported = []
+    for channels in counts:
+        try:
+            _check_source(config, "media source", None, channels=channels)
+        except cv.Invalid:
+            continue
+        supported.append(channels)
+    return supported
+
+
+def _channels_hint(config: ConfigType, hint: str | None) -> str | None:
+    """Fill the source's channels hint with the counts the speaker supports."""
+    if hint is None:
+        return None
+    # Every audio component handles one or two channels
+    supported = _supported_channels(config, [2, 1])
+    return hint.format(channels=f"[{', '.join(map(str, supported))}]")
+
+
+def _fit_default_channels(
+    config: ConfigType, source: ID, advertised: media_source.AdvertisedFormats
+) -> list[int]:
+    """Return the source's default channel counts that the pipeline's speaker supports."""
+    if supported := _supported_channels(config, advertised.channels):
+        return supported
+    hint = _channels_hint(config, advertised.channels_hint)
+    raise cv.Invalid(
+        f"The speaker supports none of the default channel counts {advertised.channels} of "
+        f"media source {source}. {hint or ''}".rstrip()
+    )
+
+
+def _validate_source_formats(config: ConfigType) -> ConfigType:
+    """Check the formats and channel counts each source may send against the pipeline's speaker."""
+    for source in config[CONF_SOURCES]:
+        if (advertised := media_source.get_advertised_formats(source)) is None:
+            continue
+        for sample_rate, bits_per_sample in advertised.formats:
+            _check_source(
+                config,
+                f"media source {source} ({sample_rate} Hz, {bits_per_sample}-bit format)",
+                advertised.hint,
+                bits_per_sample=bits_per_sample,
+                sample_rate=sample_rate,
+            )
+        if advertised.fit_channels:
+            advertised.channels = _fit_default_channels(config, source, advertised)
+            continue
+        hint = _channels_hint(config, advertised.channels_hint)
+        for channels in advertised.channels:
+            _check_source(
+                config,
+                f"media source {source} ({channels}-channel format)",
+                hint,
+                channels=channels,
+            )
+    return config
 
 
 PIPELINE_SCHEMA = cv.Schema(
@@ -174,8 +250,12 @@ def _final_validate_codecs(config: ConfigType) -> ConfigType:
 FINAL_VALIDATE_SCHEMA = cv.All(
     cv.Schema(
         {
-            cv.Optional(CONF_ANNOUNCEMENT_PIPELINE): _validate_pipeline,
-            cv.Optional(CONF_MEDIA_PIPELINE): _validate_pipeline,
+            cv.Optional(CONF_ANNOUNCEMENT_PIPELINE): cv.All(
+                _validate_pipeline, _validate_source_formats
+            ),
+            cv.Optional(CONF_MEDIA_PIPELINE): cv.All(
+                _validate_pipeline, _validate_source_formats
+            ),
         },
         extra=cv.ALLOW_EXTRA,
     ),

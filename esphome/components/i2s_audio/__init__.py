@@ -325,6 +325,11 @@ def _validate_full_duplex(bus_id: ID) -> None:
                 )
 
 
+def bus_is_full_duplex(bus_id: ID) -> bool:
+    """Whether the bus is clocked once at its users' configured format. Call it during final validation."""
+    return fv.get_declaring_config(bus_id)[CONF_FULL_DUPLEX]
+
+
 def bus_is_shared(bus_id: ID) -> bool:
     """Whether a speaker on this bus must release it for another user."""
     return str(bus_id) in _get_data().shared_buses
