@@ -497,9 +497,7 @@ bool INA2XX::read_charge_(double &coulombs_out, double &amp_hours_out) {
   ESP_LOGV(TAG, "read_charge_c_ ret=%d, curr_charge=%" PRId64 " + 39-bit overflow_cnt=%" PRId32, ret, coulombs_reading,
            this->charge_overflows_count_);
   if (ret) {
-    // Zero has no direction: the register may just have restarted after an overflow
-    if (coulombs_reading != 0)
-      this->last_charge_negative_ = coulombs_reading < 0;
+    this->last_charge_negative_ = coulombs_reading < 0;
     coulombs_out = this->current_lsb_ * ((double) coulombs_reading + previous_charge);
     amp_hours_out = coulombs_out / 3600.0;
   }

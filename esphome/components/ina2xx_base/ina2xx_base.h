@@ -174,7 +174,7 @@ class INA2XX : public PollingComponent {
   float current_lsb_{0};
 
   uint32_t energy_overflows_count_{0};
-  int32_t charge_overflows_count_{0};  // signed: goes down when a negative charge overflows
+  int32_t charge_overflows_count_{0};
   bool last_charge_negative_{false};
 
   //

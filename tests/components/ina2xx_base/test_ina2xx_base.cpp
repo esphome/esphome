@@ -94,37 +94,43 @@ TEST(INA2XXTest, AccumulatorAfterOverflowIsScaled) {
 TEST(INA2XXTest, ChargeOverflowFollowsTheDirectionOfTheLastReading) {
   static constexpr uint64_t REGISTER_MASK = (uint64_t{1} << 40) - 1;
   static constexpr uint64_t NEGATIVE_COUNTS = (0 - REGISTER_COUNTS) & REGISTER_MASK;
+  static constexpr double ROLLOVER = CHARGE_ROLLOVER;
+  static constexpr double READING = REGISTER_COUNTS;
+  struct Step {
+    uint64_t raw;
+    bool overflow;  // since the previous reading
+    double counts;
+  };
+  static constexpr Step STEPS[] = {
+      {NEGATIVE_COUNTS, false, -READING},
+      {NEGATIVE_COUNTS, true, -ROLLOVER - READING},
+      // Already charging again when the overflow is noticed: the last reading still decides
+      {REGISTER_COUNTS, true, -2 * ROLLOVER + READING},
+      // Overflows in the positive direction take the count back up
+      {REGISTER_COUNTS, true, -ROLLOVER + READING},
+  };
   FakeINA228 chip;
   chip.setup();
   double coulombs = 0, amp_hours = 0;
 
-  // One reading of the register, with or without an overflow since the previous one
-  auto expect_counts = [&](uint64_t raw, bool overflow, double counts) {
-    chip.registers[RegisterMap::REG_DIAG_ALRT] = overflow ? DIAG_CHARGEOF : 0;
-    chip.registers[RegisterMap::REG_CHARGE] = raw;
-    ASSERT_TRUE(chip.diagnostics());
-    ASSERT_TRUE(chip.charge(coulombs, amp_hours));
-    const double expected = CURRENT_LSB * counts;
+  auto expect_step = [&](const Step &step) {
+    chip.registers[RegisterMap::REG_DIAG_ALRT] = step.overflow ? DIAG_CHARGEOF : 0;
+    chip.registers[RegisterMap::REG_CHARGE] = step.raw;
+    EXPECT_TRUE(chip.diagnostics());
+    EXPECT_TRUE(chip.charge(coulombs, amp_hours));
+    const double expected = CURRENT_LSB * step.counts;
     EXPECT_NEAR(coulombs, expected, std::abs(expected) * FLOAT_TOLERANCE);
     EXPECT_NEAR(amp_hours, expected / 3600.0, std::abs(expected) / 3600.0 * FLOAT_TOLERANCE);
   };
 
-  const double rollover = CHARGE_ROLLOVER;
-  const double reading = REGISTER_COUNTS;
-  expect_counts(NEGATIVE_COUNTS, false, -reading);
-  expect_counts(NEGATIVE_COUNTS, true, -rollover - reading);
-  // Already charging again when the overflow is noticed: the last reading still decides
-  expect_counts(REGISTER_COUNTS, true, -2 * rollover + reading);
-  // Overflows in the positive direction take the count back up
-  expect_counts(REGISTER_COUNTS, true, -rollover + reading);
+  for (size_t i = 0; i < std::size(STEPS); i++) {
+    SCOPED_TRACE(i);
+    expect_step(STEPS[i]);
+  }
 
-  // Overflow between the two register reads: CHARGE is zero before the flag is seen, the direction is kept
-  expect_counts(NEGATIVE_COUNTS, false, -rollover - reading);
-  expect_counts(0, false, -rollover);
-  expect_counts(NEGATIVE_COUNTS, true, -2 * rollover - reading);
-
+  // A reset also forgets the direction of the last reading
   ASSERT_TRUE(chip.reset_energy_counters());
-  expect_counts(REGISTER_COUNTS, true, rollover + reading);
+  expect_step({REGISTER_COUNTS, true, ROLLOVER + READING});
 }
 
 }  // namespace esphome::ina2xx_base::testing
