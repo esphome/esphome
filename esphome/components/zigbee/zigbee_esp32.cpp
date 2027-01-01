@@ -402,7 +402,8 @@ void ZigbeeComponent::update_basic_cluster_(ezb_af_ep_desc_t ep_desc) {
 
 static void ezb_task(void *pv_parameters) {
   if (esp_zigbee_start(false) != ESP_OK) {
-    global_zigbee->mark_failed(LOG_STR("Could not setup Zigbee"));
+    ESP_LOGE(TAG, "Could not start Zigbee");
+    global_zigbee->mark_failed();
     vTaskDelete(NULL);
     return;  // vTaskDelete(NULL) never returns, but keep intent explicit
   }
@@ -492,7 +493,7 @@ void ZigbeeComponent::setup() {
   }
 
 #ifdef ZIGBEE_MAX_SETUPS
-  setup_callbacks_.call();
+  this->setup_callbacks_.call();
 #endif
 
   // Start the Zigbee task with priority 1 to ensure main loop can still run even if Zigbee is busy
