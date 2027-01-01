@@ -1538,7 +1538,6 @@ void WebServer::entity_json_(radio_frequency::RadioFrequency *obj, JsonDetail st
 #endif
 
 #ifdef USE_EVENT
-
 // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
 void WebServer::handle_event_request(AsyncWebServerRequest *request, const UrlMatch &match) {
   // Only GET reaches here (canHandle ensures this), which find_post_target_ answers

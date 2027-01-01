@@ -188,20 +188,13 @@ class WebServer final : public Component, public AsyncWebHandler {
 
 // State callbacks for ControllerRegistry, one per entity type in entity_types.h
 // NOLINTBEGIN(bugprone-macro-parentheses)
-#pragma push_macro("USE_MEDIA_PLAYER")
-#undef USE_MEDIA_PLAYER
 #define ENTITY_TYPE_(type, singular, plural, count, upper)
 #define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
   void on_##callback(type *obj) { this->send_state_event_(obj); }
 #include "esphome/core/entity_types.h"
 #undef ENTITY_TYPE_
 #undef ENTITY_CONTROLLER_TYPE_
-#pragma pop_macro("USE_MEDIA_PLAYER")
   // NOLINTEND(bugprone-macro-parentheses)
-#ifdef USE_MEDIA_PLAYER
-  // Not exposed over HTTP; the stub only satisfies ControllerContract
-  void on_media_player_update(media_player::MediaPlayer *) {}
-#endif
 
 #ifdef USE_SENSOR
   /// Handle a sensor request under '/sensor/<id>'.
@@ -345,6 +338,10 @@ class WebServer final : public Component, public AsyncWebHandler {
   template<typename T> void send_state_event_(T *obj) {
     this->send_state_event_(obj, static_cast<const EntityBase *>(obj), &json_generator<T, DETAIL_STATE>);
   }
+#ifdef USE_MEDIA_PLAYER
+  // Not exposed over HTTP, so its state callback sends nothing
+  void send_state_event_(media_player::MediaPlayer * /*obj*/) {}
+#endif
   void send_state_event_(void *source, const EntityBase *entity, message_generator_t *generator);
 
   void add_sorting_info_(JsonObject &root, EntityBase *entity);
