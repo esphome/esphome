@@ -239,15 +239,18 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     // or a failed lockstep resync).
     // Set by a stop until real audio plays again; the silence timeout then closes even with audio buffered
     bool stop_requested = false;
+    // Set by a stop until the audio held at the stop is dropped; meanwhile nothing is read, so a write blocked on a
+    // full buffer cannot store that audio after the stop
+    bool drop_pending = false;
     while (true) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
         // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
-        // than tearing the task down. A paused speaker never drains, so its timeout must not wait for the
-        // audio held at the stop.
+        // than tearing the task down, and drop the audio held at the stop.
         stop_requested = true;
+        drop_pending = true;
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY) {
@@ -255,6 +258,16 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         // let the audio simply drain through the always-fill loop into the silence-timeout path.
         // The speaker keeps running, so it reports IDLE once drained, like a drain().
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
+      }
+      if (drop_pending) {
+        // Waits for running writes to leave; audio stored since the stop keeps everything, so a new sound is not cut
+        if (this->write_gate_.close_unless_written_since_mark()) {
+          audio_source->clear_buffered_data();
+          this->write_gate_.open();
+          drop_pending = false;
+        } else if (this->write_gate_.reopen_if_written_since_mark()) {
+          drop_pending = false;
+        }
       }
 
       if (this->audio_stream_info_ != this->current_stream_info_) {
@@ -348,7 +361,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
       const bool idle = this->leave_idle_if_needed_(event_group_bits, *audio_source);
 
-      if (!this->pause_state_ && !idle) {
+      if (!this->pause_state_ && !idle && !drop_pending) {
         while (real_frames_in_block < SPDIF_BLOCK_SAMPLES) {
           if (audio_source->available() == 0) {
             size_t bytes_read = audio_source->fill(read_timeout_ticks);
