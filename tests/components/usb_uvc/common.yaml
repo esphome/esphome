@@ -7,12 +7,6 @@ usb_uvc:
   max_framerate: 10 fps
   idle_framerate: 0 fps
   frame_buffer_count: 3
-  infrared:
-    encoder_id: jpeg_encoder
-    resolution: 640x360
-
-camera_encoder:
-  id: jpeg_encoder
 
 number:
   - platform: usb_uvc
@@ -49,8 +43,6 @@ switch:
       name: USB Camera Automatic Exposure
     auto_focus:
       name: USB Camera Automatic Focus
-    infrared:
-      name: USB Camera Infrared
 
 select:
   - platform: usb_uvc

@@ -130,6 +130,8 @@ class UVCCamera final : public camera::RequestTrackingCamera {
 #else
   static constexpr bool is_infrared_open_() { return false; }
 #endif
+  /// The format of the color or the infrared camera, whichever is asked for
+  uvc_host_stream_format_t wanted_format_() const;
   bool read_formats_(uint8_t address, uint8_t index, size_t &count);
   void take_first_mjpeg_size_(uint8_t address, uint8_t index, uvc_host_stream_format_t &format);
   void log_formats_(uint8_t address, uint8_t index, const uvc_host_stream_format_t &wanted);
@@ -140,18 +142,10 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   bool is_lit_frame_(const uvc_host_frame_t *frame);
   /// Encode a grayscale frame into the reusable image and hand the frame back
   bool encode_frame_(uvc_host_frame_t *frame);
-  /// Let the worker try all cameras of the device again
-  void retry_device_();
-  camera::Encoder *encoder_{nullptr};
-  /// Driver task only: of the last frame
-  uint32_t last_brightness_{0};
-  uint16_t infrared_width_{0};
-  uint16_t infrared_height_{0};
-  /// What the main loop asked for, and what the worker has opened
-  std::atomic<bool> infrared_{false};
-  std::atomic<bool> infrared_open_{false};
-  /// The device that the worker tried last
-  std::atomic<uint8_t> device_address_{0};
+  /// Worker task: once no camera is left to try, log what the cameras offer and report the error
+  void report_missing_camera_();
+  /// Let the worker try all known cameras again
+  void retry_cameras_();
 #endif
 #ifdef USE_USB_UVC_CONTROLS
   void setup_controls_();
@@ -186,6 +180,14 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   static constexpr size_t MAX_ADDRESSES = 128;
   static constexpr uint8_t MAX_CAMERAS_PER_DEVICE = 4;
   static constexpr uint8_t ADDRESSES_PER_WORD = 32 / MAX_CAMERAS_PER_DEVICE;
+  /// The bit of a camera in the word for its address
+  static constexpr uint32_t camera_bit(uint8_t address, uint8_t index) {
+    return 1UL << ((address % ADDRESSES_PER_WORD) * MAX_CAMERAS_PER_DEVICE + index);
+  }
+
+#ifdef USE_USB_UVC_INFRARED
+  static constexpr uint32_t ENCODE_LOG_INTERVAL_MS = 10000;
+#endif
 
   StaticTask worker_;
 #ifdef USE_USB_UVC_CONTROLS
@@ -224,12 +226,24 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   std::atomic<uint32_t> rejected_frames_{0};
   /// One bit for each camera (address and index in the device) that arrived and was not tried yet
   std::array<std::atomic<uint32_t>, MAX_ADDRESSES / ADDRESSES_PER_WORD> connected_cameras_{};
+#ifdef USE_USB_UVC_INFRARED
+  /// The same for each camera that arrived, until it turns out to be gone
+  std::array<std::atomic<uint32_t>, MAX_ADDRESSES / ADDRESSES_PER_WORD> known_cameras_{};
+  camera::Encoder *encoder_{nullptr};
+  /// Driver task only: of the last frame
+  uint32_t last_brightness_{0};
+  RateLimiter<ENCODE_LOG_INTERVAL_MS> encode_log_;
+#endif
   /// Why the last attempt to open the stream failed, for the main loop to log
   std::atomic<esp_err_t> open_error_{ESP_OK};
   uint16_t vid_;
   uint16_t pid_;
   uint16_t width_;
   uint16_t height_;
+#ifdef USE_USB_UVC_INFRARED
+  uint16_t infrared_width_{0};
+  uint16_t infrared_height_{0};
+#endif
   uint8_t framerate_;
   uint8_t frame_buffers_;
 #ifdef USE_USB_UVC_CONTROLS
@@ -241,6 +255,13 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   /// Set by the main loop to ask for one frame, cleared by the frame callback when it keeps one
   std::atomic<uint8_t> frame_wanted_{0};
   std::atomic<uint8_t> disconnected_{0};
+#ifdef USE_USB_UVC_INFRARED
+  /// What the main loop asked for, and what the worker tried or opened last
+  std::atomic<bool> infrared_{false};
+  std::atomic<bool> infrared_open_{false};
+  /// Worker only: a camera was skipped because it does not have the format
+  bool format_missing_{false};
+#endif
 };
 
 }  // namespace esphome::usb_uvc
