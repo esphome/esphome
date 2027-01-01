@@ -542,6 +542,20 @@ TEST_F(SprinklerSequenceTest, SameValveQueuedTwiceKeepsItOpen) {
   this->expect_events_({{0, "v1 on"}, {0, "p0 on"}, {10000, "v1 off"}, {10000, "p0 off"}});
 }
 
+// The valve has had water since 0 s, so the run that started over at 8 s does not hold the request back
+TEST_F(SprinklerSequenceTest, RunStartedOverInPlaceDoesNotRestartTheMinimumRun) {
+  this->build_({NO_PUMP, NO_PUMP});
+  this->controller_->set_valve_minimum_run_duration(5);
+  this->controller_->queue_valve(0, 8);
+  this->controller_->queue_valve(0, 8);
+  this->controller_->start_from_queue();
+  this->advance_to_(9000);
+  this->controller_->start_single_valve(1);
+
+  this->advance_to_(10000);
+  this->expect_events_({{0, "v0 on"}, {9000, "v0 off"}, {9000, "v1 on"}});
+}
+
 TEST_F(SprinklerSequenceTest, ShutdownWhileIdleSwitchesEverythingOff) {
   this->build_({0});
   this->valve_sw_[0].turn_on();

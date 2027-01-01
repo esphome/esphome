@@ -49,8 +49,10 @@ struct SprinklerPump {
 struct SprinklerZoneRun {
   size_t valve{0};
   uint32_t duration_ms{0};
-  /// millis() when water began to flow
+  /// millis() when the run began; a run that starts over in place begins again
   uint32_t start_ms{0};
+  /// millis() when water began to flow
+  uint32_t water_start_ms{0};
   SprinklerValveRunRequestOrigin origin{USER};
   bool present{false};
   bool flowing{false};

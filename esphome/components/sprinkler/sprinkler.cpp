@@ -1078,7 +1078,7 @@ bool Sprinkler::start_pending_(uint32_t now) {
   // the request waits and advance_if_due_() wakes up for it. A stop or a pause is never held back
   const bool start =
       kind == SprinklerPending::SPRINKLER_PENDING_START_NEXT || kind == SprinklerPending::SPRINKLER_PENDING_START_VALVE;
-  if (running && start && now - this->current_.start_ms < this->minimum_run_duration_ * 1000 &&
+  if (running && start && now - this->current_.water_start_ms < this->minimum_run_duration_ * 1000 &&
       (kind != SprinklerPending::SPRINKLER_PENDING_START_VALVE || this->pending_run_.valve != this->current_.valve)) {
     ESP_LOGD(TAG, "Valve %zu stays on until its minimum run is over", this->current_.valve);
     return false;
@@ -1178,7 +1178,9 @@ bool Sprinkler::advance_if_due_(uint32_t now) {
     const uint32_t check = duration > longest_lead ? duration - longest_lead : 0;
     uint32_t wake = elapsed < check ? check : due;
     if (this->pending_ != SprinklerPending::SPRINKLER_PENDING_NONE) {
-      wake = std::min(wake, std::max(elapsed, this->minimum_run_duration_ * 1000));
+      const uint32_t minimum = this->minimum_run_duration_ * 1000;
+      const uint32_t watered = now - this->current_.water_start_ms;
+      wake = std::min(wake, elapsed + (minimum > watered ? minimum - watered : 0));
     }
     this->set_timeout(SEQUENCE_TIMER_ID, wake - elapsed, [this]() { this->service_(); });
     return false;
@@ -1285,6 +1287,7 @@ void Sprinkler::run_step_(const SprinklerStep &step, uint32_t now) {
     case SprinklerStepOp::SPRINKLER_STEP_OP_TO_RUN_START:
       this->current_.flowing = true;
       this->current_.start_ms = now;
+      this->current_.water_start_ms = now;
       break;
   }
 }
