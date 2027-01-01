@@ -342,7 +342,12 @@ def lint_no_defines(fname, match):
     )
 
 
-@lint_re_check(r"^\s*delay\((\d+)\);" + CPP_RE_EOL, include=cpp_include)
+@lint_re_check(
+    r"^\s*delay\((\d+)\);" + CPP_RE_EOL,
+    include=cpp_include,
+    # The C++ unit tests run on a fake clock, where delay() returns at once
+    exclude=["tests/components/*"],
+)
 def lint_no_long_delays(fname, match):
     duration_ms = int(match.group(1))
     if duration_ms < 50:
@@ -1168,6 +1173,8 @@ def lint_relative_py_import(fname: Path, line, col, content):
         "esphome/components/esp32_hosted/esp_now_hosted_rpc.h",
         # C header shared with the vendored decoder
         "esphome/components/esphome/ota/ota_esphome_inflate.h",
+        # C header included into lwIP's own sources as its hook file
+        "esphome/components/ethernet/ethernet_lwip_hooks.h",
     ],
 )
 def lint_namespace(fname: Path, content: str) -> str | None:

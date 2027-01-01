@@ -380,7 +380,7 @@ class LogCallback {
   logger::Logger logger_{0};
 };
 
-// Runs the scheduler for ms milliseconds of real time, as the main loop would
+// Runs the scheduler for ms milliseconds, as the main loop would
 inline void run_scheduler(uint32_t ms) {
   const uint32_t start = millis();
   while (millis() - start < ms) {

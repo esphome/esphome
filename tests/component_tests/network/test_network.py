@@ -26,12 +26,8 @@ from esphome.config import load_config
 from esphome.const import CONF_ENABLE_IPV6, KEY_FRAMEWORK_VERSION, PlatformFramework
 from esphome.core import CORE, Version
 from esphome.types import ConfigType
+from tests.component_tests.network import define_value
 from tests.component_tests.types import SetCoreConfigCallable
-
-
-def _define_value(name: str) -> str | None:
-    define = next((d for d in CORE.defines if d.name == name), None)
-    return None if define is None else str(define.value)
 
 
 @pytest.mark.parametrize(
@@ -90,6 +86,7 @@ def test_require_ipv6_and_request_ipv4_off_record_state() -> None:
         ("nrf52_network_no_openthread.yaml", "false", "true"),
         ("wifi_ipv6_only.yaml", "false", "true"),
         ("ethernet_ipv6_only.yaml", "false", "true"),
+        ("udp_ipv6_only.yaml", "false", "true"),
     ],
 )
 def test_ip_family_defines(
@@ -101,9 +98,9 @@ def test_ip_family_defines(
 ) -> None:
     """Each config resolves USE_NETWORK_IPV4 and USE_NETWORK_IPV6 as expected."""
     generate_main(component_config_path(config_file))
-    assert _define_value("USE_NETWORK_IPV4") == ipv4
+    assert define_value("USE_NETWORK_IPV4") == ipv4
     assert ipv4_enabled() is (ipv4 == "true")
-    assert _define_value("USE_NETWORK_IPV6") == ipv6
+    assert define_value("USE_NETWORK_IPV6") == ipv6
 
 
 def test_ipv4_enabled_without_network() -> None:
@@ -121,6 +118,9 @@ def test_ipv4_enabled_without_network() -> None:
         "ethernet_manual_ip_ipv4_disabled_rejected.yaml",
         "wake_on_lan_ipv4_disabled_rejected.yaml",
         "udp_ipv4_disabled_rejected.yaml",
+        "udp_default_addresses_ipv4_disabled_rejected.yaml",
+        "udp_ipv6_only_ipv4_listen_rejected.yaml",
+        "udp_ipv4_mapped_ipv4_disabled_rejected.yaml",
         "tcp_uart_ipv4_disabled_rejected.yaml",
         "uart_tcp_ipv4_disabled_rejected.yaml",
         "esp8266_ipv4_disabled_rejected.yaml",
@@ -245,8 +245,8 @@ def test_no_ip_defines_without_network_component(
 ) -> None:
     """Platform IP requests emit no IP family defines when network is not loaded."""
     generate_main(component_config_path(config_file))
-    assert _define_value("USE_NETWORK_IPV4") is None
-    assert _define_value("USE_NETWORK_IPV6") is None
+    assert define_value("USE_NETWORK_IPV4") is None
+    assert define_value("USE_NETWORK_IPV6") is None
 
 
 @pytest.mark.parametrize(
@@ -268,7 +268,7 @@ def test_ipv6_minimum_and_dns_options(
 ) -> None:
     """Without IPv4 a link needs an IPv6 address; IPv6 DNS options are only for IPv6-only Wi-Fi and Ethernet."""
     generate_main(component_config_path(config_file))
-    assert _define_value("USE_NETWORK_MIN_IPV6_ADDR_COUNT") == min_count
+    assert define_value("USE_NETWORK_MIN_IPV6_ADDR_COUNT") == min_count
     options = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
     assert ("CONFIG_LWIP_IPV6_DHCP6" in options) is ipv6_dns
     assert ("CONFIG_LWIP_IPV6_RDNSS_MAX_DNS_SERVERS" in options) is ipv6_dns

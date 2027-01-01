@@ -1,0 +1,25 @@
+esphome:
+  name: camera-send-budget-test
+  on_boot:
+    # Long, so an image whose sending waits for the next loop interval after
+    # each pass is far too slow. Must match LOOP_INTERVAL_MS in test_camera_mock.py.
+    - lambda: App.set_loop_interval(250);
+
+host:
+api:
+logger:
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+mock_camera:
+  name: Mock Camera
+  # 48 chunks of at most 1390 bytes.
+  # Must match SLOW_IMAGE_SIZE in test_camera_mock.py.
+  image_size: 65536
+  # A computer sends a chunk in microseconds. With this delay an image costs
+  # 48 ms per client, like a large picture on a real device.
+  # Must match CHUNK_DELAY_MS in test_camera_mock.py.
+  chunk_delay: 1ms

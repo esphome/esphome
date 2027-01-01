@@ -6,6 +6,7 @@
 #include "esphome/core/preferences.h"
 #include "esphome/core/string_ref.h"
 #include "light_call.h"
+#include "light_caller_id.h"
 #include "esp_color_correction.h"
 #include "light_color_values.h"
 #include "light_effect.h"
@@ -95,18 +96,55 @@ class LightState : public EntityBase, public Component {
   }
 
   /// True from the call that starts a transition or flash until it reaches its target.
-  bool is_transitioning() const { return this->transformer_ != nullptr; }
+  bool is_transitioning() const { return this->is_transformer_running_(); }
 
   /// True once a call is performed after clear_called(), so an output can tell whether a call came
   /// after something it noted. Every call that changes the light reaches update_state() within a loop pass.
   bool called_since_clear() const { return this->called_; }
   void clear_called() { this->called_ = false; }
   LightCall make_call();
+#ifdef USE_LIGHT_CALLER_ID
+  /// Return the caller ID associated with the current call or active transition.
+  LightCallerId get_caller_id() const {
+    if (this->call_caller_id_ != NO_ACTIVE_CALL)
+      return this->call_caller_id_;
+    return this->is_transitioning() ? this->transformer_caller_id_ : LightCallerId::LIGHT_CALLER_ID_NONE;
+  }
+#endif
 
   /// Take over the state of a light mirrored from elsewhere: current and target values at once,
   /// published but not written or saved; a running effect stops. False while a write is pending or
   /// a transition or flash runs.
   bool set_external_state(const LightColorValues &values);
+
+  /// The color temperature `values` show. A light on cold/warm white channels without native color temperature can have
+  /// its channels set directly, and then they carry the color temperature, not values.get_color_temperature(): it is
+  /// derived from their (gamma-corrected) mix, the inverse of the color temperature to channels formula. Falls back to
+  /// the stored color temperature when both channels are dark, or without a valid range.
+  float get_shown_color_temperature(const LightColorValues &values, float min_mireds, float max_mireds) const;
+
+#ifdef USE_LIGHT_MOVE
+  /// The values shown now; differs from current_values during an addressable light's own transition.
+  LightColorValues get_shown_values();
+  /// The values the light is left at once the running transformer ends: a flash's are those it restores.
+  LightColorValues get_end_values() const;
+  /// Perform `call` (a transition) as a linear move from `start`, usually get_shown_values(). `kind` is the
+  /// attribute it moves; stop_move() freezes only that one.
+  void perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind);
+#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
+  /// The level the cold/warm white channels are set to, which a move of color temperature keeps: the stronger one. It
+  /// is read from remote_values, the settled target, so the dip of a normal transition between two color temperatures,
+  /// (0.5, 0.5) halfway, is not taken for a scale. Channels set directly, below full, have their level there; the
+  /// channels of a color temperature are at full.
+  float get_channel_scale() const {
+    return std::max(this->remote_values.get_cold_white(), this->remote_values.get_warm_white());
+  }
+#endif
+  /// Freeze a running move's attribute where it is; does nothing when no move runs.
+  void stop_move();
+  /// Whether a move of this kind is running.
+  bool is_moving(LightMoveKind kind) const { return this->move_ == kind; }
+#endif
 
   // ========== INTERNAL METHODS ==========
   // (In most use cases you won't need these)
@@ -187,10 +225,16 @@ class LightState : public EntityBase, public Component {
   }
 
   /// Set the default transition length, i.e. the transition length when no transition is provided.
+  /// Does nothing in builds with only on/off lights, which have no transitions.
+#ifdef USE_LIGHT_BRIGHTNESS
   void set_default_transition_length(uint32_t default_transition_length) {
     this->default_transition_length_ = default_transition_length;
   }
   uint32_t get_default_transition_length() const { return this->default_transition_length_; }
+#else
+  void set_default_transition_length(uint32_t default_transition_length) {}
+  uint32_t get_default_transition_length() const { return 0; }
+#endif
 
 #ifdef USE_LIGHT_FLASH_TRANSITION_LENGTH
   /// Set the flash transition length; only compiled in when a light configures one
@@ -238,6 +282,18 @@ class LightState : public EntityBase, public Component {
   float gamma_correct_lut(float value) const { return value; }
   float gamma_uncorrect_lut(float value) const { return value; }
 #endif  // USE_LIGHT_GAMMA_LUT
+
+  /// The cold and warm white levels for a color temperature: the stronger one at `scale`, gamma-uncorrected like every
+  /// other channel value. Inline, so a build without light.move pays for no call.
+  void color_temperature_to_cwww(float color_temperature, float min_mireds, float max_mireds, float *cold_white,
+                                 float *warm_white, float scale = 1.0f) const {
+    const float ww_fraction =
+        (clamp(color_temperature, min_mireds, max_mireds) - min_mireds) / (max_mireds - min_mireds);
+    const float cw_fraction = 1.0f - ww_fraction;
+    const float max_cw_ww = std::max(ww_fraction, cw_fraction);
+    *cold_white = this->gamma_uncorrect_lut(cw_fraction / max_cw_ww) * scale;
+    *warm_white = this->gamma_uncorrect_lut(ww_fraction / max_cw_ww) * scale;
+  }
 
   /// Set the callback that resolves the boot-time state, called once during setup then
   /// cleared. `restored` is true only when a persisted state actually loaded, in which
@@ -359,14 +415,48 @@ class LightState : public EntityBase, public Component {
   friend class AddressableLight;
   friend class LightFlashTransformer;
 
+#ifdef USE_LIGHT_CALLER_ID
+  /// Value of call_caller_id_ while no call or transition end is running
+  static constexpr LightCallerId NO_ACTIVE_CALL = static_cast<LightCallerId>(0xFF);
+
+  class CallerIdScope {
+   public:
+    CallerIdScope(LightState &state, LightCallerId caller_id)
+        : state_(state), previous_caller_id_(state.call_caller_id_) {
+      this->state_.call_caller_id_ = caller_id;
+    }
+    ~CallerIdScope() { this->state_.call_caller_id_ = this->previous_caller_id_; }
+    CallerIdScope(const CallerIdScope &) = delete;
+    CallerIdScope &operator=(const CallerIdScope &) = delete;
+
+   private:
+    LightState &state_;
+    LightCallerId previous_caller_id_;
+  };
+#endif
+
   /// Internal method to start an effect with the given index
   void start_effect_(uint32_t effect_index);
   /// Internal method to get the currently active effect
   LightEffect *get_active_effect_();
   /// Internal method to stop the current effect (if one is active).
   void stop_effect_();
+#ifdef USE_LIGHT_BRIGHTNESS
   /// Internal method to start a transition to the target color with the given length.
+#ifdef USE_LIGHT_MOVE
+  void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values, LightMoveKind move);
+#else
   void start_transition_(const LightColorValues &target, uint32_t length, bool set_remote_values);
+#endif
+
+  /// End the running transformer: keep a reusable one in transformer_ for the next transition, free others.
+  void end_transformer_();
+  bool is_transformer_running_() const { return this->transformer_running_; }
+#else
+  // Only flash exists without brightness, and its transformer is freed when it ends
+  void end_transformer_() { this->transformer_ = nullptr; }
+  bool is_transformer_running_() const { return this->transformer_ != nullptr; }
+#endif
 
   /// Internal method to start a flash for the specified amount of time.
   void start_flash_(const LightColorValues &target, uint32_t length, bool set_remote_values);
@@ -391,6 +481,12 @@ class LightState : public EntityBase, public Component {
   void save_remote_values_();
 #endif
 
+#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
+  /// During a move of color temperature on cold/warm white channels, set the channels from the color temperature, at
+  /// the scale the move started with.
+  void follow_color_temperature_();
+#endif
+
   /// Disable loop if neither transformer nor effect is active
   void disable_loop_if_idle_();
 
@@ -402,7 +498,8 @@ class LightState : public EntityBase, public Component {
 
   /// Store the output to allow effects to have more access.
   LightOutput *output_;
-  /// The currently active transformer for this light (transition/flash).
+  /// The running transformer (transition/flash), or the last reusable transition kept for the next one.
+  /// Only valid as the running one while is_transformer_running_() is true.
   std::unique_ptr<LightTransformer> transformer_{nullptr};
 #ifdef USE_LIGHT_EFFECTS
   /// List of effects for this light.
@@ -441,8 +538,10 @@ class LightState : public EntityBase, public Component {
   /// Values live in flash as function body; no per-instance data storage beyond this pointer.
   void (*state_callback_)(LightStateRTCState &, bool restored){nullptr};
 
+#ifdef USE_LIGHT_BRIGHTNESS
   /// Default transition length for all transitions in ms.
   uint32_t default_transition_length_{};
+#endif
 #ifdef USE_LIGHT_FLASH_TRANSITION_LENGTH
   /// Transition length to use for flash transitions.
   uint32_t flash_transition_length_{};  // Keep in sync with DEFAULT_FLASH_TRANSITION_LENGTH in __init__.py
@@ -469,7 +568,15 @@ class LightState : public EntityBase, public Component {
   bool next_write_{true};  // a plain bool: it is the most written flag, and still shares the index's word
   // for effects, true if a transformer (transition) is active.
   bool is_transformer_active_ : 1 {false};
+#ifdef USE_LIGHT_BRIGHTNESS
+  /// True from the call that starts a transition or flash until it ends; transformer_ may outlive it.
+  bool transformer_running_ : 1 {false};
+#endif
   bool called_ : 1 {false};  // see called_since_clear()
+#ifdef USE_LIGHT_MOVE
+  /// The running move
+  LightMoveKind move_ : 2 {LightMoveKind::LIGHT_MOVE_KIND_NONE};
+#endif
   /// Whether this light persists its state to preferences at all.
   bool save_enabled_ : 1 {false};
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
@@ -484,6 +591,10 @@ class LightState : public EntityBase, public Component {
   /// Whether setup() writes the initial state; the output must be set up before the light.
   bool write_on_setup_ : 1 {false};
 #endif  // USE_LIGHT_WRITE_ON_SETUP
+#ifdef USE_LIGHT_CALLER_ID
+  LightCallerId call_caller_id_{NO_ACTIVE_CALL};
+  LightCallerId transformer_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+#endif
 };
 
 }  // namespace esphome::light

@@ -23,5 +23,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_INFRARED")
         cg.add_define("USE_RADIO_FREQUENCY")
         cg.add_define("USE_SERIAL_PROXY")
+        # The light benchmarks use the color and effect fields
+        cg.add_define("USE_LIGHT_BRIGHTNESS")
+        cg.add_define("USE_LIGHT_EFFECTS")
 
     manifest.to_code = to_code
