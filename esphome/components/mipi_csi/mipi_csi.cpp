@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <driver/i2c_master.h>
+#include <esp_heap_caps.h>
 #include <esp_cam_sensor_xclk.h>
 #include <esp_video_device.h>
 #include <esp_video_init.h>
@@ -257,8 +258,88 @@ size_t MipiCsiCamera::configure_device_() {
     return 0;
 
   const size_t frame_size = static_cast<size_t>(this->width_) * this->height_ * this->bytes_per_pixel_;
-  return this->encoder_.init(this->width_, this->height_, frame_size) ? frame_size : 0;
+  return this->init_encoder_(frame_size) ? frame_size : 0;
 }
+
+bool MipiCsiCamera::init_encoder_(size_t frame_size) {
+#ifdef USE_MIPI_CSI_ROTATION
+  if (!this->init_rotation_(frame_size))
+    return false;
+  if (this->is_quarter_turn_())
+    return this->encoder_.init(this->height_, this->width_, frame_size);
+#endif
+  return this->encoder_.init(this->width_, this->height_, frame_size);
+}
+
+#ifdef USE_MIPI_CSI_ROTATION
+bool MipiCsiCamera::init_rotation_(size_t frame_size) {
+  // Config validation cannot check this when no resolution is configured
+  const uint8_t block_width = this->bytes_per_pixel_ == 3 ? 8 : 16;
+  if (this->is_quarter_turn_() && (this->height_ % block_width != 0 || this->width_ % 8 != 0)) {
+    ESP_LOGE(TAG, "%ux%u cannot be rotated by %u degrees: the height must be a multiple of %u and the width of 8",
+             this->width_, this->height_, this->rotation_, block_width);
+    return false;
+  }
+
+  ppa_client_config_t client_config{};
+  client_config.oper_type = PPA_OPERATION_SRM;
+  client_config.max_pending_trans_num = 1;
+  esp_err_t err = ppa_register_client(&client_config, &this->ppa_);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Setting up the rotation hardware failed: %s", esp_err_to_name(err));
+    this->ppa_ = nullptr;
+    return false;
+  }
+
+  // The PPA needs the buffer's size in whole cache lines, which are at most 128 bytes
+  static constexpr size_t CACHE_LINE_SIZE = 128;
+  const size_t aligned_size = (frame_size + CACHE_LINE_SIZE - 1) / CACHE_LINE_SIZE * CACHE_LINE_SIZE;
+  jpeg_encode_memory_alloc_cfg_t memory_config{};
+  memory_config.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER;
+  this->rotated_ = static_cast<uint8_t *>(jpeg_alloc_encoder_mem(aligned_size, &memory_config, &this->rotated_size_));
+  if (this->rotated_ == nullptr) {
+    ESP_LOGE(TAG, "Failed to allocate %zu byte rotation buffer", aligned_size);
+    return false;
+  }
+  return true;
+}
+
+bool MipiCsiCamera::rotate_frame_(const uint8_t *frame) {
+  const ppa_srm_color_mode_t color_mode =
+      this->bytes_per_pixel_ == 3 ? PPA_SRM_COLOR_MODE_RGB888 : PPA_SRM_COLOR_MODE_RGB565;
+
+  ppa_srm_oper_config_t config{};
+  config.in.buffer = frame;
+  config.in.pic_w = this->width_;
+  config.in.pic_h = this->height_;
+  config.in.block_w = this->width_;
+  config.in.block_h = this->height_;
+  config.in.srm_cm = color_mode;
+  config.out.buffer = this->rotated_;
+  config.out.buffer_size = this->rotated_size_;
+  config.out.pic_w = this->is_quarter_turn_() ? this->height_ : this->width_;
+  config.out.pic_h = this->is_quarter_turn_() ? this->width_ : this->height_;
+  config.out.srm_cm = color_mode;
+  // The PPA turns counter-clockwise, the option is clockwise
+  if (this->rotation_ == 90) {
+    config.rotation_angle = PPA_SRM_ROTATION_ANGLE_270;
+  } else if (this->rotation_ == 180) {
+    config.rotation_angle = PPA_SRM_ROTATION_ANGLE_180;
+  } else {
+    config.rotation_angle = PPA_SRM_ROTATION_ANGLE_90;
+  }
+  config.scale_x = 1.0f;
+  config.scale_y = 1.0f;
+  config.mode = PPA_TRANS_MODE_BLOCKING;
+
+  esp_err_t err = ppa_do_scale_rotate_mirror(this->ppa_, &config);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Rotating a frame failed: %s", esp_err_to_name(err));
+    return false;
+  }
+  return true;
+}
+#endif
 
 bool MipiCsiCamera::read_back_format_() {
   v4l2_format actual{};
@@ -362,6 +443,15 @@ void MipiCsiCamera::fail_(const LogString *reason) {
     this->result_queue_ = nullptr;
   }
 
+#ifdef USE_MIPI_CSI_ROTATION
+  if (this->ppa_ != nullptr) {
+    ppa_unregister_client(this->ppa_);
+    this->ppa_ = nullptr;
+  }
+  heap_caps_free(this->rotated_);
+  this->rotated_ = nullptr;
+#endif
+
   if (this->fd_ >= 0) {
     // Ignored if the stream was never turned on: VIDIOC_STREAMOFF then just reports an error.
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -399,6 +489,9 @@ void MipiCsiCamera::dump_config() {
                 this->frame_buffer_count_,
                 LOG_STR_ARG(flip_state(this->flip_flags_, FLIP_HORIZONTAL_SET, FLIP_HORIZONTAL_ON)),
                 LOG_STR_ARG(flip_state(this->flip_flags_, FLIP_VERTICAL_SET, FLIP_VERTICAL_ON)));
+#ifdef USE_MIPI_CSI_ROTATION
+  ESP_LOGCONFIG(TAG, "  Rotation: %u degrees clockwise", this->rotation_);
+#endif
   if (this->xclk_pin_ >= 0) {
     ESP_LOGCONFIG(TAG, "  External clock: GPIO%d at %" PRIu32 " Hz", this->xclk_pin_, this->xclk_frequency_);
   }
@@ -407,6 +500,14 @@ void MipiCsiCamera::dump_config() {
 }
 
 /* ---------------- MipiCsiCamera: capture ---------------- */
+
+size_t MipiCsiCamera::encode_frame_(const FrameBuffer &frame) {
+#ifdef USE_MIPI_CSI_ROTATION
+  return this->rotate_frame_(frame.data) ? this->encoder_.encode(this->rotated_, this->rotated_size_) : 0;
+#else
+  return this->encoder_.encode(frame.data, frame.length);
+#endif
+}
 
 void MipiCsiCamera::capture_task(void *param) {
   auto *self = static_cast<MipiCsiCamera *>(param);
@@ -431,8 +532,7 @@ void MipiCsiCamera::capture_task(void *param) {
       // buffer.bytesused is not worth checking here. The CSI driver sets it to the configured frame
       // size rather than to the number of bytes it actually received, so it can never reveal a
       // short frame.
-      const FrameBuffer &mapped = self->buffers_[buffer.index];
-      size_t length = self->encoder_.encode(mapped.data, mapped.length);
+      size_t length = self->encode_frame_(self->buffers_[buffer.index]);
       // Reported even when encoding failed: a length of zero tells the main loop that the request
       // it recorded was not served, so that a still image request is not silently dropped.
       xQueueSend(self->result_queue_, &length, portMAX_DELAY);

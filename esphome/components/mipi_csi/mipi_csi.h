@@ -11,6 +11,9 @@
 #include <freertos/queue.h>
 #include <freertos/task.h>
 
+#ifdef USE_MIPI_CSI_ROTATION
+#include <driver/ppa.h>
+#endif
 #include <esp_cam_sensor_types.h>
 
 #include "esphome/components/camera/camera.h"
@@ -73,6 +76,10 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   }
   /// Bits as in FLIP_*: whether each flip is configured, and its value.
   void set_flip_flags(uint8_t flags) { this->flip_flags_ = flags; }
+#ifdef USE_MIPI_CSI_ROTATION
+  /// Clockwise turn applied to each frame before it is encoded: 90, 180 or 270 degrees.
+  void set_rotation(uint16_t rotation) { this->rotation_ = rotation; }
+#endif
   void set_reset_pin(GPIOPin *pin) { this->reset_pin_ = pin; }
   void set_power_pin(GPIOPin *pin) { this->power_pin_ = pin; }
   void set_external_clock(int8_t pin, uint32_t frequency) {
@@ -117,6 +124,16 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   /// Returns the size of one raw frame, or 0 on failure.
   size_t configure_device_();
   bool start_streaming_(size_t frame_size);
+  /// Sets up the encoder, and the rotation in front of it, for frames of the size read back.
+  bool init_encoder_(size_t frame_size);
+  /// Encodes one captured frame, rotated if configured. Returns the JPEG length, or 0 on failure.
+  size_t encode_frame_(const FrameBuffer &frame);
+#ifdef USE_MIPI_CSI_ROTATION
+  bool is_quarter_turn_() const { return this->rotation_ != 180; }
+  bool init_rotation_(size_t frame_size);
+  /// Writes a rotated copy of @p frame to rotated_.
+  bool rotate_frame_(const uint8_t *frame);
+#endif
   /// Calls @p fn with every MIPI-CSI format the sensor offers.
   template<typename F> void for_each_sensor_format_(F &&fn);
   /// Ranks two sensor formats of the same resolution against each other.
@@ -154,9 +171,17 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
 #ifdef USE_MIPI_CSI_STREAM_CALLBACK
   CallbackManager<void(bool)> stream_callback_;
 #endif
+#ifdef USE_MIPI_CSI_ROTATION
+  ppa_client_handle_t ppa_{nullptr};
+  uint8_t *rotated_{nullptr};
+  size_t rotated_size_{0};
+#endif
   uint32_t last_request_{0};
   uint16_t width_{0};
   uint16_t height_{0};
+#ifdef USE_MIPI_CSI_ROTATION
+  uint16_t rotation_{0};
+#endif
   uint8_t bytes_per_pixel_;
   uint8_t frame_buffer_count_;
   uint8_t framerate_;
