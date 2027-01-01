@@ -430,8 +430,9 @@ void Appliance::dump_config() const {
                 LOG_STR_ARG(this->energy_format_ == MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BINARY ? LOG_STR("BINARY")
                                                                                                   : LOG_STR("BCD")));
   for (uint8_t idx = 0; idx < static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT); ++idx) {
-    if (this->stopped_queries_ & (1U << idx))
+    if (this->stopped_queries_ & (1U << idx)) {
       ESP_LOGCONFIG(TAG, "  [x] Group %u query: stopped", group_id(idx));
+    }
   }
 }
 
