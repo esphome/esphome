@@ -5,6 +5,7 @@
 
 #include "esphome/core/automation.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/helpers.h"
 
@@ -15,14 +16,18 @@ namespace esphome::camera {
  *  API_REQUESTER: API requests a new image.
  *  WEB_REQUESTER: ESP32 web server request an image. Ignored by API.
  *  RTSP_REQUESTER: RTSP server requests a stream of images. Ignored by API and web server.
+ *  COMPONENT_REQUESTER: an in-tree consumer such as camera_image requested the
+ *  frame for itself. Ignored by API, web server and RTSP server.
  */
-enum CameraRequester : uint8_t { IDLE, API_REQUESTER, WEB_REQUESTER, RTSP_REQUESTER };
+enum CameraRequester : uint8_t { IDLE, API_REQUESTER, WEB_REQUESTER, RTSP_REQUESTER, COMPONENT_REQUESTER };
 
 /// Enumeration of different pixel formats.
 enum PixelFormat : uint8_t {
   PIXEL_FORMAT_GRAYSCALE = 0,  ///< 8-bit grayscale.
-  PIXEL_FORMAT_RGB565,         ///< 16-bit RGB (5-6-5).
+  PIXEL_FORMAT_RGB565,         ///< 16-bit RGB (5-6-5), big-endian bytes.
   PIXEL_FORMAT_BGR888,         ///< RGB pixel data in 8-bit format, stored as B, G, R (1 byte each).
+  PIXEL_FORMAT_RGB888,         ///< RGB pixel data in 8-bit format, stored as R, G, B (1 byte each).
+  PIXEL_FORMAT_CBYCRY,         ///< Packed YUV 4:2:2, 4 bytes Cb, Y, Cr, Y for each 2 pixels.
 };
 
 /// Returns string name for a given PixelFormat.
@@ -34,6 +39,10 @@ inline const char *to_string(PixelFormat format) {
       return "PIXEL_FORMAT_RGB565";
     case PIXEL_FORMAT_BGR888:
       return "PIXEL_FORMAT_BGR888";
+    case PIXEL_FORMAT_RGB888:
+      return "PIXEL_FORMAT_RGB888";
+    case PIXEL_FORMAT_CBYCRY:
+      return "PIXEL_FORMAT_CBYCRY";
   }
   return "PIXEL_FORMAT_UNKNOWN";
 }
@@ -120,8 +129,10 @@ struct CameraImageSpec {
       case PIXEL_FORMAT_GRAYSCALE:
         return 1;
       case PIXEL_FORMAT_RGB565:
+      case PIXEL_FORMAT_CBYCRY:
         return 2;
       case PIXEL_FORMAT_BGR888:
+      case PIXEL_FORMAT_RGB888:
         return 3;
     }
 
@@ -148,6 +159,10 @@ class Camera : public EntityBase, public Component {
   Camera();
   /// Add a listener to receive camera events
   virtual void add_listener(CameraListener *listener) = 0;
+#ifdef ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT
+  /// Call `callback` on the main loop with every new image; its to_code calls camera.request_image_listener().
+  template<typename F> void add_image_callback(F &&callback) { this->image_callbacks_.add(std::forward<F>(callback)); }
+#endif
   /// Returns a new camera image reader that keeps track of the JPEG data in the camera image.
   virtual CameraImageReader *create_image_reader() = 0;
   // Connection, camera or web server requests one new JPEG image.
@@ -161,6 +176,16 @@ class Camera : public EntityBase, public Component {
   static Camera *instance();
 
  protected:
+  /// Camera implementations call this on the main loop for every image they deliver.
+  void call_image_callbacks_(const std::shared_ptr<CameraImage> &image) {
+#ifdef ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT
+    this->image_callbacks_.call(image);
+#endif
+  }
+#ifdef ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT
+  StaticCallbackManager<ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT, void(const std::shared_ptr<CameraImage> &)>
+      image_callbacks_;
+#endif
   // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
   static Camera *global_camera;
 };
@@ -186,6 +211,7 @@ class RequestTrackingCamera : public Camera {
   void publish_image_(const std::shared_ptr<CameraImage> &image) {
     for (uint8_t i = 0; i < this->listener_count_; i++)
       this->listeners_[i]->on_camera_image(image);
+    this->call_image_callbacks_(image);
   }
   /// Called on the main loop after the listeners heard that a stream started or stopped.
   virtual void on_stream_change(bool started) {}

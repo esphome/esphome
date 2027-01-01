@@ -1,9 +1,24 @@
 from typing import Any
 
+import esphome.codegen as cg
 import esphome.config_validation as cv
 
 CODEOWNERS = ["@DT-art1", "@bdraco"]
 DOMAIN = "camera"
+
+
+camera_ns = cg.esphome_ns.namespace("camera")
+
+PixelFormat = camera_ns.enum("PixelFormat")
+
+Decoder = camera_ns.class_("Decoder")
+
+_request_image_listener_slot = cg.slot_counter("ESPHOME_CAMERA_IMAGE_CALLBACK_COUNT")
+
+
+def request_image_listener() -> None:
+    """Reserve a slot for one Camera::add_image_callback() subscriber."""
+    _request_image_listener_slot()
 
 
 def whole_framerate(value: Any) -> int:
