@@ -143,7 +143,7 @@ class RouterTest : public AccessPointTest {
     this->lamp_device_ = std::make_unique<Device>(DEVICE, BOSCH_LIGHT_CONTROL, 3);
     this->plug_device_ = std::make_unique<Device>(DEVICE_2, BOSCH_SMART_PLUG, 2);
     this->range_extender_ = std::make_unique<Setting>(this->plug_device_.get(), 0, 10, 1, 1);
-    this->range_extender_->set_value_publisher([](uint16_t value) { router->set_router(value != 0); });
+    this->range_extender_->set_value_publisher([](uint16_t value) { router->set_can_route(value != 0); });
     router = this->plug_device_.get();
     this->lamp_setting_ = std::make_unique<Setting>(this->lamp_device_.get(), 3, 1, 0x91, 1);
     this->lamp_device_->set_contact_publisher([](bool connected, float /*rssi*/) { is_connected = connected; });
@@ -353,7 +353,7 @@ TEST_F(RouterTest, SwitchesADistantDeviceAndRemembersTheWay) {
 TEST_F(RouterTest, GetsTheMessagesOfADistantDevice) {
   this->pair_both_();
   this->go_away_();
-  this->plug_device_->set_router(false);  // As with a new board, which does not know the setting
+  this->plug_device_->set_can_route(false);  // As with a new board, which does not know the setting
   for (const bool on : {true, false}) {
     this->lamp_.switch_by_hand(on);
     this->run_(3000);
@@ -591,7 +591,7 @@ TEST_F(RouterTest, TakesTheWayThatItJustLearned) {
   FakePlug other_plug{this->radio_};
   this->add_third_(other_plug, 2);
   other_plug.memory[{0, 10, 1}] = 1;
-  this->third_device_->set_router(true);
+  this->third_device_->set_can_route(true);
   this->go_away_();
   this->relay_->control(true);
   this->run_(300);
@@ -608,7 +608,7 @@ TEST_F(RouterTest, TriesEachPlug) {
   FakePlug other_plug{this->radio_};
   this->add_third_(other_plug, 2);
   other_plug.memory[{0, 10, 1}] = 1;
-  this->third_device_->set_router(true);
+  this->third_device_->set_can_route(true);
   this->go_away_();
   for (const bool on : {true, false, true}) {
     this->plug_.reaches_no_device = on;

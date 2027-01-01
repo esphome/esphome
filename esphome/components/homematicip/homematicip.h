@@ -290,7 +290,7 @@ class Device final {
 #endif
 #ifdef USE_HOMEMATICIP_ROUTER
   /// Whether the hub can reach other devices over this one.
-  void set_router(bool is_router) { this->can_route_ = is_router; }
+  void set_can_route(bool can_route) { this->can_route_ = can_route; }
 #endif
   /// Opens, closes and opens a shutter to measure how long it takes.
   void calibrate() { this->send_command({COMMAND_CALIBRATE, this->state_channel(), PARAMETER_CALIBRATE, 1}); }

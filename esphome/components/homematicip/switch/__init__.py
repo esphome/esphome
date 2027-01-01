@@ -85,5 +85,5 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_HOMEMATICIP_ROUTER")
         # The hub uses it as soon as the plug confirms the setting
         SETTING_PUBLISHER.add(
-            setting, parent_ref(device).set_router(SETTING_VALUE != 0)
+            setting, parent_ref(device).set_can_route(SETTING_VALUE != 0)
         )

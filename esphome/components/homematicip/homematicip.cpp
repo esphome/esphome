@@ -697,7 +697,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     device.way_.set_router(nullptr);
     device.failures_ = 0;  // What was requested meanwhile can be sent now
 #ifdef USE_HOMEMATICIP_ROUTER
-    device.set_router(false);  // Until it has its setting again
+    device.set_can_route(false);  // Until it has its setting again
 #endif
     device.verified_ = false;
   }

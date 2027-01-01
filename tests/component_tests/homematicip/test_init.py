@@ -717,7 +717,7 @@ def test_a_plug_that_extends_the_range_becomes_a_router(test_main: str) -> None:
         f"new({setting}) homematicip::Setting(homematicip_plug, 0, 10, 1, 1);",
         f"{setting}->set(state);",
         "switch__applyswitch_id_3->publish_state((esphome__arg_value != 0));",
-        "homematicip_plug->set_router((esphome__arg_value != 0));",
+        "homematicip_plug->set_can_route((esphome__arg_value != 0));",
     )
     assert [code for code in expected if code not in test_main] == []
 
