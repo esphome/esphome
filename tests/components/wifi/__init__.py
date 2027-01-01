@@ -1,5 +1,4 @@
 from pathlib import Path
-import shlex
 
 import esphome.codegen as cg
 from esphome.const import CONF_ESPHOME, CONF_INCLUDES
@@ -8,8 +7,6 @@ from esphome.types import ConfigType
 from tests.testing_helpers import ComponentManifestOverride
 
 TESTS_DIR = Path(__file__).parent
-# Stand-ins for headers of components that need a device
-STUBS_DIR = TESTS_DIR.parents[1] / "cpp_unit_stubs"
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
@@ -32,9 +29,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             for name in ("IP_STATE", "SCAN_RESULTS", "CONNECT_STATE", "POWER_SAVE"):
                 cg.add_define(f"USE_WIFI_{name}_LISTENERS")
                 cg.add_define(f"ESPHOME_WIFI_{name}_LISTENERS", 2)
-            # The Improv BLE paths run against a stand-in: the real component compiles only for ESP32
-            cg.add_define("USE_IMPROV_BLE")
-            cg.add_build_flag(f"-I{shlex.quote(str(STUBS_DIR))}")
 
     manifest.to_code = to_code_testing
     # UpdateLock lives in ota_backend.cpp
