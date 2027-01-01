@@ -46,8 +46,8 @@ class MipiRgbBase : public display::Display {
   void dump_config() override;
 
  protected:
-  virtual void common_setup_() = 0;
-  virtual void flush_dirty_() = 0;
+  virtual void common_setup() = 0;
+  virtual void flush_dirty() = 0;
 
   // Maps drawn coordinates to the buffer the way draw_pixel_at() stores them
   void rotate_(int &x, int &y) const { rotate_point(x, y, this->width_, this->height_, this->rotation_); }

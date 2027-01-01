@@ -18,7 +18,7 @@ void MipiRgbSpi::setup() {
   this->write_init_sequence_();
   if (this->is_failed())
     return;
-  this->common_setup_();
+  this->common_setup();
 }
 
 void MipiRgbSpi::write_command_(uint8_t value) {

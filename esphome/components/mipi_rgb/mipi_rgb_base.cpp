@@ -20,7 +20,7 @@ void MipiRgbBase::setup_enables_() {
 
 void MipiRgbBase::setup() {
   this->setup_enables_();
-  this->common_setup_();
+  this->common_setup();
 }
 
 void MipiRgbBase::update() {
@@ -40,7 +40,7 @@ void MipiRgbBase::update() {
     this->stop_poller();
   }
   this->updating_ = false;
-  this->flush_dirty_();
+  this->flush_dirty();
 }
 
 int MipiRgbBase::get_width() {

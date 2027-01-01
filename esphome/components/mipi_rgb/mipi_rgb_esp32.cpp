@@ -9,7 +9,7 @@
 
 namespace esphome::mipi_rgb {
 
-void MipiRgb::common_setup_() {
+void MipiRgb::common_setup() {
   esp_lcd_rgb_panel_config_t config{};
   config.flags.fb_in_psram = 1;
   config.bounce_buffer_size_px = this->width_ * 10;
@@ -56,7 +56,7 @@ void MipiRgb::common_setup_() {
   ESP_LOGCONFIG(TAG, "MipiRgb setup complete");
 }
 
-void MipiRgb::flush_dirty_() {
+void MipiRgb::flush_dirty() {
   // Inside update() the one flush at its end sends everything
   if (this->updating_ || this->buffer_ == nullptr || this->x_low_ > this->x_high_ || this->y_low_ > this->y_high_)
     return;
@@ -80,7 +80,7 @@ void MipiRgb::draw_pixels_internal(int x_start, int y_start, int w, int h, const
   if (bitness != display::COLOR_BITNESS_565 || big_endian != this->big_endian_ || this->is_clipping()) {
     Display::draw_pixels_internal(x_start, y_start, w, h, ptr, bitness, big_endian, x_offset, y_offset, x_pad);
     this->mark_dirty_(x_start, y_start, w, h);
-    this->flush_dirty_();
+    this->flush_dirty();
     return;
   }
 
@@ -100,7 +100,7 @@ void MipiRgb::draw_pixels_internal(int x_start, int y_start, int w, int h, const
   if (dst == this->buffer_) {
     this->mark_dirty_(x_start, y_start, w, h);
     if (!this->updating_) {
-      this->flush_dirty_();
+      this->flush_dirty();
     }
   }
 }

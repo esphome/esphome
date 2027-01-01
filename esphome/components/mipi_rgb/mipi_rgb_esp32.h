@@ -20,8 +20,8 @@ class MipiRgb : public MipiRgbBase {
   void draw_pixel_at(int x, int y, Color color) override;
 
  protected:
-  void common_setup_() override;
-  void flush_dirty_() override;
+  void common_setup() override;
+  void flush_dirty() override;
   void draw_pixels_internal(int x_start, int y_start, int w, int h, const uint8_t *ptr, display::ColorBitness bitness,
                             bool big_endian, int x_offset, int y_offset, int x_pad) override;
 
