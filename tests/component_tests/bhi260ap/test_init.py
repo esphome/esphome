@@ -9,7 +9,7 @@ import pytest
 
 from esphome import config_validation as cv
 from esphome.components.bhi260ap import motion as bhi
-from esphome.core import CORE, ID, TimePeriodMilliseconds
+from esphome.core import ID, TimePeriodMilliseconds
 from esphome.external_files import RemoteFile
 
 URL = "https://example.com/fw.bin"
@@ -87,7 +87,8 @@ def test_prefetch() -> None:
         (50000, 100, 138, False),
         (50000, 5, 138, True),
         (400000, 5, 400, False),
-        (None, 5, None, False),
+        (None, 100, 138, False),
+        (None, 5, 138, True),
     ],
 )
 def test_sample_rate_limit(
@@ -95,7 +96,7 @@ def test_sample_rate_limit(
     caplog: pytest.LogCaptureFixture,
     frequency: int | None,
     interval: int,
-    limit: int | None,
+    limit: int,
     warns: bool,
 ) -> None:
     bus = {} if frequency is None else {"frequency": frequency}
@@ -107,5 +108,5 @@ def test_sample_rate_limit(
             "update_interval": TimePeriodMilliseconds(milliseconds=interval),
         }
     )
-    assert CORE.data.get(bhi.DOMAIN, {}).get("imu") == limit
+    assert bhi._get_data().sample_rate_limits == {"imu": limit}
     assert ("samples per second" in caplog.text) == warns

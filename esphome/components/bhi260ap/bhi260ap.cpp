@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 
@@ -9,11 +10,8 @@ namespace esphome::bhi260ap {
 
 ESPHOME_LOG_TAG(TAG, "bhi260ap");
 
-static constexpr uint32_t POLL_INTERVAL_MS = 10;
 static constexpr uint32_t RESET_TIMEOUT_MS = 500;
 static constexpr uint32_t BOOT_TIMEOUT_MS = 5000;
-// The boot status still shows the state before a command for a short time after it
-static constexpr uint32_t COMMAND_SETTLE_MS = 50;
 
 static constexpr float MIN_SAMPLE_RATE = 1.5625f;
 
@@ -36,6 +34,7 @@ static constexpr size_t MAX_FIFO_BYTES_PER_CALL = 128;
 // The FIFOs are read at least this often, so that they stay short with a long update interval
 static constexpr uint32_t MAX_FIFO_INTERVAL_MS = 1000;
 static constexpr uint32_t MAX_SAMPLE_AGE_MS = 3000;
+static constexpr uint32_t RESTART_SAMPLE_AGE_MS = 10000;
 // The chip sends the block again only some time after an abort, and a read before that returns stray bytes
 static constexpr uint32_t RESYNC_TIME_MS = 1000;
 
@@ -50,8 +49,8 @@ uint8_t event_size(uint8_t id) {
     case 246:  // Timestamp, large delta
     case 252:
       return 3;
-    case 248:  // Meta event
-    case 254:
+    case BHI260AP_EVENT_META_WAKEUP:
+    case BHI260AP_EVENT_META:
       return 4;
     case 247:  // Timestamp, full
     case 253:
@@ -99,7 +98,7 @@ void BHI260APComponent::start_failed_(const LogString *reason) {
 void BHI260APComponent::enter_state_(BHI260APState state) {
   this->state_ = state;
   this->state_since_ = millis();
-  this->last_poll_ = this->state_since_;
+  this->poll_.mark(this->state_since_);
 }
 
 void BHI260APComponent::loop() {
@@ -123,10 +122,9 @@ void BHI260APComponent::loop() {
     return;
   }
 
-  const uint32_t now = millis();
-  if (now - this->last_poll_ < POLL_INTERVAL_MS)
+  const uint32_t now = App.get_loop_component_start_time();
+  if (!this->poll_.allow(now))
     return;
-  this->last_poll_ = now;
 
   const uint32_t elapsed = now - this->state_since_;
   if (this->state_ == BHI260AP_STATE_STARTING) {
@@ -139,9 +137,6 @@ void BHI260APComponent::loop() {
   }
 
   const bool resetting = this->state_ == BHI260AP_STATE_RESETTING;
-  if (!resetting && elapsed < COMMAND_SETTLE_MS)
-    return;
-
   // The chip may not answer while it restarts, so a failed read only counts towards the timeout
   uint8_t status = 0;
   const bool answered = this->read_byte(BHI260AP_REG_BOOT_STATUS, &status);
@@ -325,27 +320,46 @@ size_t BHI260APComponent::parse_events_(const uint8_t *data, size_t size) {
       (is_accel ? this->has_accel_ : this->has_gyro_) = true;
       (is_accel ? this->last_accel_ : this->last_gyro_) = millis();
     }
+    if (id == BHI260AP_EVENT_META || id == BHI260AP_EVENT_META_WAKEUP) {
+      const uint8_t *meta = data + pos + 1;
+      if (meta[0] == BHI260AP_META_SENSOR_ERROR) {
+        ESP_LOGW(TAG, "Sensor %u error 0x%02X", meta[1], meta[2]);
+      } else if (meta[0] == BHI260AP_META_FIFO_OVERFLOW) {
+        ESP_LOGW(TAG, "FIFO overflow, %u bytes lost", encode_value_le<uint16_t>(meta + 1));
+      }
+    }
     pos += length;
   }
   return pos;
 }
 
-bool BHI260APComponent::samples_stale_() const {
+uint32_t BHI260APComponent::sample_age_() const {
   const uint32_t now = millis();
-  return now - this->last_accel_ > MAX_SAMPLE_AGE_MS || now - this->last_gyro_ > MAX_SAMPLE_AGE_MS;
+  return clamp_at_least(now - this->last_accel_, now - this->last_gyro_);
 }
 
 BHI260APFifoResult BHI260APComponent::poll_fifos_() {
   const BHI260APFifoResult result = this->read_fifos_();
   if (result == BHI260AP_FIFO_BUSY) {
     this->enable_loop();
-  } else if (result == BHI260AP_FIFO_DONE && this->samples_stale_()) {
-    this->status_set_warning(LOG_STR("No samples"));
-    uint8_t version[2];
-    if (this->read_bytes(BHI260AP_REG_KERNEL_VERSION, version, sizeof(version)) && (version[0] | version[1]) == 0) {
-      ESP_LOGW(TAG, "The chip has lost its firmware, restarting it");
-      this->restart_();
-    }
+    return result;
+  }
+  const uint32_t age = this->sample_age_();
+  if (result == BHI260AP_FIFO_FAILED || age <= MAX_SAMPLE_AGE_MS)
+    return result;
+
+  this->status_set_warning(LOG_STR("No samples"));
+  // The kernel version is 0 when the chip has lost its firmware
+  uint8_t version[2];
+  if (!this->read_bytes(BHI260AP_REG_KERNEL_VERSION, version, sizeof(version)))
+    return result;
+  const bool running = (version[0] | version[1]) != 0;
+  if (!running || age > RESTART_SAMPLE_AGE_MS) {
+    uint8_t error = 0;
+    this->read_byte(BHI260AP_REG_ERROR_VALUE, &error);
+    ESP_LOGW(TAG, "No samples, firmware %s, error 0x%02X: restarting the chip",
+             running ? LOG_STR_LITERAL("running") : LOG_STR_LITERAL("lost"), error);
+    this->restart_();
   }
   return result;
 }
@@ -356,7 +370,7 @@ void BHI260APComponent::update() {
   const BHI260APFifoResult result = this->poll_fifos_();
   // The loop reads the rest and then updates again
   this->update_pending_ = result == BHI260AP_FIFO_BUSY;
-  if (result != BHI260AP_FIFO_DONE || !this->has_accel_ || !this->has_gyro_ || this->samples_stale_())
+  if (result != BHI260AP_FIFO_DONE || !this->has_accel_ || !this->has_gyro_ || this->sample_age_() > MAX_SAMPLE_AGE_MS)
     return;
   this->status_clear_warning();
   MotionComponent::update();
@@ -364,7 +378,7 @@ void BHI260APComponent::update() {
 
 bool BHI260APComponent::update_data(motion::MotionData &data) {
   // An update can come between two samples; the last one is then still current
-  if (!this->has_accel_ || !this->has_gyro_ || this->samples_stale_())
+  if (!this->has_accel_ || !this->has_gyro_ || this->sample_age_() > MAX_SAMPLE_AGE_MS)
     return false;
 
   const float accel_scale = this->accel_range_ / 32768.0f;

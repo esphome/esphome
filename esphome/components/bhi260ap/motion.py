@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 import hashlib
 import logging
 from pathlib import Path
@@ -21,12 +22,15 @@ from esphome.const import (
     CONF_UPDATE_INTERVAL,
     CONF_URL,
 )
-from esphome.core import CORE
+from esphome.core import core_data_accessor
+from esphome.cpp_generator import MockObj
 from esphome.external_files import RemoteFile
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 from . import DOMAIN, BHI260APComponent
+
+DEPENDENCIES = ["i2c"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,6 +57,18 @@ GYRO_RANGES = {
 MAX_SAMPLE_RATE = 400
 # Bus clocks for a sample of both sensors, about 20 bytes with timestamps, when they use half of the bus time
 BUS_CLOCKS_PER_SAMPLE = 20 * 9 * 2
+DEFAULT_BUS_FREQUENCY = 50000
+
+
+@dataclass
+class BHI260APData:
+    # By the name of the component's ID
+    sample_rate_limits: dict[str, int] = field(default_factory=dict)
+    # By file, so that sensors with the same firmware share one array
+    firmware_arrays: dict[Path, tuple[MockObj, int]] = field(default_factory=dict)
+
+
+_get_data = core_data_accessor(DOMAIN, BHI260APData)
 
 
 def _cache_path(url: str) -> Path:
@@ -135,18 +151,18 @@ CONFIG_SCHEMA = (
 
 
 def _final_validate(config: ConfigType) -> None:
-    # A multiplexer channel need not have a frequency of its own
-    frequency = fv.get_declaring_config(config[CONF_I2C_ID]).get(CONF_FREQUENCY)
-    if frequency is None:
-        return
+    # A multiplexer channel without a frequency of its own is taken as a slow bus
+    bus = fv.get_declaring_config(config[CONF_I2C_ID])
+    frequency = bus.get(CONF_FREQUENCY, DEFAULT_BUS_FREQUENCY)
     limit = max(1, min(MAX_SAMPLE_RATE, int(frequency / BUS_CLOCKS_PER_SAMPLE)))
-    CORE.data.setdefault(DOMAIN, {})[config[CONF_ID].id] = limit
+    _get_data().sample_rate_limits[config[CONF_ID].id] = limit
     interval = config[CONF_UPDATE_INTERVAL].total_milliseconds
     if min(MAX_SAMPLE_RATE, 2000 / max(interval, 1)) > limit:
         _LOGGER.warning(
-            "The I2C bus at %d kHz limits the BHI260AP to %d samples per second; "
-            "use a higher '%s' or a longer '%s'",
+            "The I2C bus at %d kHz%s limits the BHI260AP to %d samples per second; "
+            "set a higher '%s' on the bus or the multiplexer channel, or a longer '%s'",
             frequency / 1000,
+            "" if CONF_FREQUENCY in bus else " (assumed)",
             limit,
             CONF_FREQUENCY,
             CONF_UPDATE_INTERVAL,
@@ -163,11 +179,12 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_accel_range(config[CONF_ACCELEROMETER_RANGE]))
     cg.add(var.set_gyro_range(config[CONF_GYROSCOPE_RANGE]))
 
-    if limit := CORE.data.get(DOMAIN, {}).get(config[CONF_ID].id):
-        cg.add(var.set_max_sample_rate(limit))
+    cg.add(var.set_max_sample_rate(_get_data().sample_rate_limits[config[CONF_ID].id]))
 
-    data = _firmware_path(config[CONF_FIRMWARE]).read_bytes()
-    firmware = cg.progmem_array(
-        cg.unique_global_id(f"{config[CONF_ID].id}_fw", cg.uint8), list(data)
-    )
-    cg.add(var.set_firmware(firmware, len(data)))
+    path = _firmware_path(config[CONF_FIRMWARE])
+    arrays = _get_data().firmware_arrays
+    if path not in arrays:
+        data = path.read_bytes()
+        array_id = cg.unique_global_id(f"{config[CONF_ID].id}_fw", cg.uint8)
+        arrays[path] = cg.progmem_array(array_id, list(data)), len(data)
+    cg.add(var.set_firmware(*arrays[path]))

@@ -18,6 +18,9 @@ static constexpr uint8_t BHI260AP_REG_KERNEL_VERSION = 0x20;
 static constexpr uint8_t BHI260AP_REG_BOOT_STATUS = 0x25;
 static constexpr uint8_t BHI260AP_REG_ERROR_VALUE = 0x2E;
 
+// The chip needs some time after a command before its status shows the result
+static constexpr uint32_t BHI260AP_POLL_INTERVAL_MS = 50;
+
 static constexpr uint8_t BHI260AP_PRODUCT_ID = 0x89;
 
 static constexpr uint8_t BHI260AP_BOOT_INTERFACE_READY = 0x10;
@@ -32,6 +35,11 @@ static constexpr uint16_t BHI260AP_CMD_CHANGE_RANGE = 0x000E;
 // Virtual sensors, with the chip's bias correction
 static constexpr uint8_t BHI260AP_SENSOR_ACCEL = 4;
 static constexpr uint8_t BHI260AP_SENSOR_GYRO = 13;
+
+static constexpr uint8_t BHI260AP_EVENT_META_WAKEUP = 248;
+static constexpr uint8_t BHI260AP_EVENT_META = 254;
+static constexpr uint8_t BHI260AP_META_SENSOR_ERROR = 11;
+static constexpr uint8_t BHI260AP_META_FIFO_OVERFLOW = 12;
 
 enum BHI260APState : uint8_t {
   BHI260AP_STATE_STARTING,
@@ -76,8 +84,9 @@ class BHI260APComponent : public motion::MotionComponent, public i2c::I2CDevice 
   void restart_();
   /// Restart after a failed start, or mark the component failed after the last attempt.
   void start_failed_(const LogString *reason);
-  bool samples_stale_() const;
-  /// Read the next part of the FIFOs, and restart the chip if it has lost its firmware.
+  /// Age of the older of the two samples.
+  uint32_t sample_age_() const;
+  /// Read the next part of the FIFOs, and restart the chip if its samples have stopped.
   BHI260APFifoResult poll_fifos_();
   bool send_firmware_chunk_();
   bool send_command_(uint16_t command, const uint8_t *payload, size_t size);
@@ -93,7 +102,7 @@ class BHI260APComponent : public motion::MotionComponent, public i2c::I2CDevice 
   size_t firmware_size_{0};
   size_t firmware_sent_{0};
   uint32_t state_since_{0};
-  uint32_t last_poll_{0};
+  RateLimiter<BHI260AP_POLL_INTERVAL_MS> poll_;
   uint32_t last_accel_{0};
   uint32_t last_gyro_{0};
   uint32_t resync_since_{0};

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <vector>
 #include "esphome/components/bhi260ap/bhi260ap.h"
+#include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 
 namespace esphome::bhi260ap::testing {
@@ -172,6 +173,8 @@ class BHI260APTest : public ::testing::Test {
   void run_() {
     const uint32_t start = millis();
     while (!this->imu_.is_failed() && this->imu_.state_ != BHI260AP_STATE_RUNNING && millis() - start < 2000) {
+      // Sets the start time of the loop
+      LoopBlockingGuard clock{nullptr, nullptr, millis()};
       this->imu_.loop();
       delay(1);
     }
@@ -262,6 +265,22 @@ TEST_F(BHI260APTest, StartsAgainWhenTheChipLosesItsFirmware) {
   ASSERT_TRUE(this->update_());
   EXPECT_FLOAT_EQ(this->imu_.latest.acceleration[2], 2.0f);
   EXPECT_FALSE(this->imu_.status_has_warning());
+}
+
+TEST_F(BHI260APTest, StartsAgainWhenSamplesStopWithTheFirmwareRunning) {
+  this->start_();
+  this->bus_.resets = 0;
+  this->imu_.last_gyro_ -= 5000;
+  EXPECT_FALSE(this->update_());
+  EXPECT_TRUE(this->imu_.status_has_warning());
+  EXPECT_EQ(this->imu_.state_, BHI260AP_STATE_RUNNING);
+
+  this->imu_.last_gyro_ -= 6000;
+  EXPECT_FALSE(this->update_());
+  EXPECT_NE(this->imu_.state_, BHI260AP_STATE_RUNNING);
+  this->run_();
+  EXPECT_EQ(this->imu_.state_, BHI260AP_STATE_RUNNING);
+  EXPECT_EQ(this->bus_.resets, 1U);
 }
 
 TEST_F(BHI260APTest, LimitsTheSampleRate) {
@@ -366,7 +385,7 @@ TEST_F(BHI260APTest, HasNoDataWhenOneSensorStops) {
     ASSERT_TRUE(this->update_());
     EXPECT_FALSE(this->imu_.status_has_warning());
 
-    (running == BHI260AP_SENSOR_ACCEL ? this->imu_.last_gyro_ : this->imu_.last_accel_) -= 10000;
+    (running == BHI260AP_SENSOR_ACCEL ? this->imu_.last_gyro_ : this->imu_.last_accel_) -= 5000;
     add_sample(fifo, running, 0, 0, 4096);
     EXPECT_FALSE(this->update_());
     EXPECT_TRUE(this->imu_.status_has_warning());
