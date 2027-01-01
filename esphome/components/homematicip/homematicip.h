@@ -567,7 +567,7 @@ class Device final {
   static constexpr uint32_t ASK_MISSING_MS = 60000;
   RateLimiter<ASK_MISSING_MS> ask_missing_;  // At the edge of its range, it comes and goes
 #endif
-  bool is_last_certain_{true};  // Whether the command before the next one was confirmed or given up
+  bool is_last_certain_{true};  // Whether the command before the next one was answered or given up
   bool is_limited_{false};      // The next command had to wait, as there were too many
   bool is_interrupted_{false};  // The answer to the last message may still come
   uint16_t failures_{0};        // In sends, so that the frames of an interrupted exchange count as well
