@@ -77,7 +77,7 @@ class ZigbeeComponent final : public Component {
   }
   /// Out of line, so each write_attr() instance adds only the check.
   static void warn_write_failed(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, ezb_zcl_status_t status);
-  bool register_device();
+
 #ifdef ZIGBEE_MAX_REPORTS
   void add_report_entity(ZigbeeEntityBase *e) { this->report_list_.push_back(e); }
 #endif
