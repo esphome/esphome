@@ -17,25 +17,44 @@
 #ifdef USE_USB_UVC_CONTROLS
 #include "usb_uvc_controls.h"
 #endif
+#ifdef USE_USB_UVC_INFRARED
+#include "esphome/components/camera/encoder.h"
+#ifdef USE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
+#endif
 
 #include "usb/uvc_host.h"
 
 namespace esphome::usb_uvc {
 
-/// An MJPEG frame held from the driver; the camera hands it back once every reader has released it.
+/// An MJPEG frame held from the driver, handed back once every reader has released it, or the JPEG of an encoder.
 class UVCImage final : public camera::RequestedImage {
  public:
   void set_frame(uvc_host_frame_t *frame, uint8_t requesters) {
     this->frame_ = frame;
+    this->data_ = frame->data;
+    this->length_ = frame->data_len;
     this->requesters_ = requesters;
   }
+#ifdef USE_USB_UVC_INFRARED
+  void set_encoded(const camera::EncoderBuffer *jpeg, uint8_t requesters) {
+    this->frame_ = nullptr;
+    this->data_ = jpeg->get_data();
+    this->length_ = jpeg->get_size();
+    this->requesters_ = requesters;
+  }
+#endif
+  /// The frame to hand back to the driver, or nullptr
   uvc_host_frame_t *get_frame() const { return this->frame_; }
 
-  uint8_t *get_data_buffer() override { return this->frame_->data; }
-  size_t get_data_length() override { return this->frame_->data_len; }
+  uint8_t *get_data_buffer() override { return this->data_; }
+  size_t get_data_length() override { return this->length_; }
 
  protected:
   uvc_host_frame_t *frame_{nullptr};
+  uint8_t *data_{nullptr};
+  size_t length_{0};
 };
 
 /// What the worker task is doing with the stream. The worker opens a stream from IDLE, moves CLOSING back to IDLE and
@@ -66,6 +85,19 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   void set_min_frame_interval_ms(uint32_t interval) { this->min_frame_interval_ms_ = interval; }
   // After usb_host has installed the USB Host Library
   float get_setup_priority() const override { return setup_priority::BUS - 1.0f; }
+
+#ifdef USE_USB_UVC_INFRARED
+  void set_infrared_camera(camera::Encoder *encoder, uint16_t width, uint16_t height) {
+    this->encoder_ = encoder;
+    this->infrared_width_ = width;
+    this->infrared_height_ = height;
+  }
+#ifdef USE_SWITCH
+  SUB_SWITCH(infrared)
+#endif
+  /// Show the infrared camera of the webcam instead of the color camera.
+  void set_infrared(bool infrared);
+#endif
 
 #ifdef USE_USB_UVC_CONTROLS
 #ifdef USE_NUMBER
@@ -100,9 +132,34 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   bool open_stream_(uint8_t address, uint8_t index);
   void close_stream_();
   void restart_stream_();
+#ifdef USE_USB_UVC_INFRARED
+  bool is_infrared_open_() const { return this->infrared_open_.load(); }
+#else
+  static constexpr bool is_infrared_open_() { return false; }
+#endif
   bool read_formats_(uint8_t address, uint8_t index, size_t &count);
   void take_first_mjpeg_size_(uint8_t address, uint8_t index, uvc_host_stream_format_t &format);
-  void log_formats_(uint8_t address, uint8_t index);
+  void log_formats_(uint8_t address, uint8_t index, const uvc_host_stream_format_t &wanted);
+#ifdef USE_USB_UVC_INFRARED
+  /// Worker task: whether this camera of the device lists the format
+  bool has_format_(uint8_t address, uint8_t index, const uvc_host_stream_format_t &wanted);
+  /// Driver task: true for a complete frame that is not darker than the one before it
+  bool is_lit_frame_(const uvc_host_frame_t *frame);
+  /// Encode a grayscale frame into the reusable image and hand the frame back
+  bool encode_frame_(uvc_host_frame_t *frame);
+  /// Let the worker try all cameras of the device again
+  void retry_device_();
+  camera::Encoder *encoder_{nullptr};
+  /// Driver task only: of the last frame
+  uint32_t last_brightness_{0};
+  uint16_t infrared_width_{0};
+  uint16_t infrared_height_{0};
+  /// What the main loop asked for, and what the worker has opened
+  std::atomic<bool> infrared_{false};
+  std::atomic<bool> infrared_open_{false};
+  /// The device that the worker tried last
+  std::atomic<uint8_t> device_address_{0};
+#endif
 #ifdef USE_USB_UVC_CONTROLS
   void setup_controls_();
   /// Worker task: find the units of the camera, and write the wanted values or read the current ones

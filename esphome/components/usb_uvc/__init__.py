@@ -3,7 +3,7 @@
 import math
 
 import esphome.codegen as cg
-from esphome.components import camera, esp32, network, psram, usb_host
+from esphome.components import camera, camera_encoder, esp32, network, psram, usb_host
 from esphome.components.const import (
     CONF_FRAME_BUFFER_COUNT,
     CONF_FRAMERATE,
@@ -11,7 +11,7 @@ from esphome.components.const import (
     CONF_PID,
 )
 import esphome.config_validation as cv
-from esphome.const import CONF_RESOLUTION
+from esphome.const import CONF_INFRARED, CONF_RESOLUTION
 from esphome.core.entity_helpers import setup_entity
 from esphome.types import ConfigType
 
@@ -22,6 +22,7 @@ DEPENDENCIES = ["esp32", "psram"]
 AUTO_LOAD = ["camera", "usb_host"]
 DOMAIN = "usb_uvc"
 
+CONF_ENCODER_ID = "encoder_id"
 CONF_USB_UVC_ID = "usb_uvc_id"
 
 # Keep in sync with esphome/idf_component.yml
@@ -86,6 +87,16 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=2, max=4),
+            # The second camera of a webcam for face recognition. It sends plain grayscale frames, so they are
+            # encoded here.
+            cv.Optional(CONF_INFRARED): cv.Schema(
+                {
+                    cv.GenerateID(CONF_ENCODER_ID): cv.use_id(camera_encoder.Encoder),
+                    cv.Optional(CONF_RESOLUTION, default="640x360"): cv.All(
+                        cv.dimensions, _validate_resolution
+                    ),
+                }
+            ),
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_max_framerate,
@@ -142,4 +153,8 @@ async def to_code(config: ConfigType) -> None:
         max_framerate < config[CONF_FRAMERATE]
     ):
         cg.add(var.set_min_frame_interval_ms(math.ceil(1000 / max_framerate)))
+    if (infrared := config.get(CONF_INFRARED)) is not None:
+        cg.add_define("USE_USB_UVC_INFRARED")
+        encoder = await cg.get_variable(infrared[CONF_ENCODER_ID])
+        cg.add(var.set_infrared_camera(encoder, *infrared[CONF_RESOLUTION]))
     cg.add_define("USE_USB_UVC")

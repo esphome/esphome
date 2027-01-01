@@ -1,0 +1,22 @@
+esphome:
+  name: test
+
+esp32:
+  variant: esp32p4
+  framework:
+    type: esp-idf
+
+psram:
+
+camera_encoder:
+  id: jpeg_encoder
+
+usb_uvc:
+  name: Camera
+  infrared:
+    encoder_id: jpeg_encoder
+
+switch:
+  - platform: usb_uvc
+    infrared:
+      name: Infrared
