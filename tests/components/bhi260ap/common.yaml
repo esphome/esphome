@@ -1,0 +1,25 @@
+motion:
+  - platform: bhi260ap
+    id: bhi260ap_motion
+    i2c_id: i2c_bus
+    update_interval: 100ms
+    accelerometer_range: 8G
+    gyroscope_range: 500DPS
+    axis_map:
+      x: y
+      y: -x
+      z: z
+
+sensor:
+  - platform: motion
+    motion_id: bhi260ap_motion
+    type: acceleration_x
+    name: Accel X
+  - platform: motion
+    motion_id: bhi260ap_motion
+    type: gyroscope_z
+    name: Gyro Z
+  - platform: motion
+    motion_id: bhi260ap_motion
+    type: pitch
+    name: Pitch

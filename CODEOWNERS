@@ -81,6 +81,7 @@ esphome/components/beken_spi_led_strip/* @Mat931
 esphome/components/bh1745/* @latonita
 esphome/components/bh1750/* @OttoWinter
 esphome/components/bh1900nux/* @B48D81EFCC
+esphome/components/bhi260ap/* @clydebarrow
 esphome/components/binary_sensor/* @esphome/core
 esphome/components/bk72xx/* @kuba2k2
 esphome/components/bk72xx_ble/* @Bl00d-B0b
