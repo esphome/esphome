@@ -1097,7 +1097,7 @@ void HomematicIP::loop() {
     // Routers that pass on the request can keep the channel busy, and would do the same when the device asks again
     const bool is_too_late = now - this->pairing_reply_at_ >= MAX_PAIRING_BUSY_MS;
     if (is_too_late) {
-      ESP_LOGW(TAG, "No pairing reply sent in time, as the radio was busy");
+      ESP_LOGW(TAG, "No pairing reply sent in time, as the channel was busy or the radio not ready");
     }
     if (is_too_late || this->send_(this->pairing_reply_, this->reply_airtime_))
       this->pairing_reply_ = {};
