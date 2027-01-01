@@ -8,7 +8,24 @@ packages:
   spi: !include ../../test_build_components/common/spi/esp8266-ard.yaml
   homematicip: !include common.yaml
 
-# Not in both, so that the hub is also compiled without events and valves
+# Not in both, so that the hub is also compiled without custom devices, events and valves
+homematicip:
+  devices:
+    - id: homematicip_custom
+      number: 255
+      model: custom
+      channel: 3
+      on_message:
+        - lambda: |-
+            const auto level = homematicip::find_value(message, 2, 3);
+            if (!level.empty())
+              ESP_LOGD("test", "Level %u", level[0]);
+        # A device listed later
+        - lambda: ESP_LOGD("test", "Channel %u", id(homematicip_custom_2).state_channel());
+    - id: homematicip_custom_2
+      number: 254
+      model: custom
+
 event:
   - platform: homematicip
     homematicip_device_id: homematicip_light

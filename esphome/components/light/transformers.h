@@ -137,10 +137,14 @@ class LightFlashTransformer : public LightTransformer {
     this->state_.remote_values = this->get_start_values();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
     // The light reports the end state itself once the transformer finishes
-    if (this->state_.transition_publish_enabled_)
-      return;
+    if (this->state_.transition_publish_enabled_) {
+#ifdef USE_LIGHT_PUBLISH_REASON
+      this->state_.flash_end_pending_ = true;
 #endif
-    this->state_.publish_state();
+      return;
+    }
+#endif
+    this->state_.publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_FLASH_END);
   }
 
   bool is_finished() override { return this->begun_lightstate_restore_ && LightTransformer::is_finished(); }
@@ -183,7 +187,7 @@ class LightFlashTransformer : public LightTransformer {
   void stop() override {
     this->state_.current_values = this->start_values_;
     this->state_.remote_values = this->start_values_;
-    this->state_.publish_state();
+    this->state_.publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_FLASH_END);
   }
 
   // Not by time: it could run out between apply() and this call, before the start values were written

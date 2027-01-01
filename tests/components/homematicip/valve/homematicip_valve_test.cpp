@@ -40,6 +40,8 @@ struct FakeValves : public FakeDevice {
       EXPECT_EQ(command.size(), 7u);
       this->close_at[index] = this->radio.now + decode_duration(encode_uint16(command[5], command[6]));
     }
+    if (this->replies_with_level)
+      return {0, 0x4E, 2, command[1], command[2]};
     return {};
   }
   void act(uint32_t now) override {
@@ -68,7 +70,8 @@ struct FakeValves : public FakeDevice {
   uint32_t report_at{0};
   std::vector<Bytes> received;
   int requests{0};
-  int closed{0};  // By itself
+  int closed{0};                   // By itself
+  bool replies_with_level{false};  // Unlike the recorded one
 };
 
 using Levels = FakeValves::Levels;
@@ -125,6 +128,7 @@ class ValveTest : public AccessPointTest {
 
   FakeValves actuator_{this->radio_};
   std::unique_ptr<Device> device_;
+  std::unique_ptr<Device> shutter_;
   std::array<std::unique_ptr<HomematicIPValve>, 8> valves_;
   std::array<int, 8> published_;
   uint32_t close_after_{0};
@@ -172,6 +176,7 @@ TEST_F(ValveTest, TheLastPositionOfEachValveCounts) {
     this->run_(15000);
     ASSERT_EQ(this->actuator_.levels, wanted) << i;
     ASSERT_EQ(this->shown_(), wanted) << i;
+    ASSERT_EQ(this->lost_, 0) << i;
     delay(10 * MINUTE);  // For the airtime
   }
 }
@@ -276,11 +281,57 @@ TEST_F(ValveTest, ACommandCanFollowAPositionOnItsWay) {
   EXPECT_EQ(this->actuator_.received, (std::vector<Bytes>{{2, 1, 200}, {2, 2, 100}}));
 }
 
-// So that it can be sent again after a minute
-TEST_F(ValveTest, AValveLearnsOfARefusalAlsoWhileAnotherPositionWaits) {
+// The confirmation of an interrupted one comes late, and then only that one has arrived
+TEST_F(ValveTest, AStopOfAShutterDoesNotLoseAPosition) {
+  this->shutter_ = std::make_unique<Device>(DEVICE_2, 0, 3);
+  this->hub_->register_device(this->shutter_.get());
+  this->pair_();
+  Levels wanted{};
+  for (const int lost : {0, 1}) {
+    for (uint32_t pause = 0; pause < 500; pause += 10) {
+      for (const uint8_t valve : {3, 0, 7}) {
+        wanted[valve] ^= 100;
+        this->move_(valve, wanted[valve] / 200.0f);
+      }
+      this->radio_.lose_from_device = lost;
+      this->run_(pause);
+      this->shutter_->send_command({COMMAND_STOP, 4});  // It is out of reach, which takes some airtime
+      this->wait_(2 * MINUTE);
+      ASSERT_EQ(this->actuator_.levels, wanted) << lost << " " << pause;
+      ASSERT_EQ(this->shown_(), wanted) << lost << " " << pause;
+    }
+  }
+  EXPECT_EQ(this->lost_, 0);
+  EXPECT_LE(this->actuator_.received.size(), 330u);  // Of 300, as a confirmation can be lost again
+}
+
+// A late reply with the level confirms an interrupted one, so it is not sent once more
+TEST_F(ValveTest, ALateReplyWithTheLevelIsNotFollowedByTheSameOne) {
+  this->actuator_.replies_with_level = true;
+  this->shutter_ = std::make_unique<Device>(DEVICE_2, 0, 3);
+  this->hub_->register_device(this->shutter_.get());
+  this->pair_();
+  size_t moves = 0;
+  for (uint32_t pause = 0, level = 100; pause < 500; pause += 10, moves++) {
+    level = 300 - level;  // Open and half open by turns
+    this->move_(3, level / 200.0f);
+    this->radio_.lose_from_device = 1;
+    this->run_(pause);
+    this->shutter_->send_command({COMMAND_STOP, 4});  // It is out of reach, which takes some airtime
+    this->wait_(2 * MINUTE);
+    ASSERT_EQ(this->shown_()[3], level) << pause;
+  }
+  EXPECT_EQ(this->actuator_.received.size(), moves);
+}
+
+// So that it can be sent again after a minute. The other one is set before or after the first one is on its way.
+class ValveRefusalTest : public ValveTest, public ::testing::WithParamInterface<int> {};
+
+TEST_P(ValveRefusalTest, AValveLearnsOfARefusalAlsoWhileAnotherPositionWaits) {
   this->pair_();
   this->actuator_.refuses = true;
   this->move_(0, 1);
+  this->run_until_([this] { return this->actuator_.commands == GetParam(); });
   this->move_(1, 1);
   this->run_until_([this] { return this->actuator_.commands == 1; });
   this->actuator_.refuses = false;
@@ -291,6 +342,33 @@ TEST_F(ValveTest, AValveLearnsOfARefusalAlsoWhileAnotherPositionWaits) {
   this->move_(0, 1);
   this->run_(5000);
   EXPECT_EQ(this->actuator_.levels, (Levels{200, 200}));
+}
+
+INSTANTIATE_TEST_SUITE_P(CommandsSent, ValveRefusalTest, ::testing::Values(0, 1));
+
+// The result of the new one is still to come
+TEST_F(ValveTest, ARefusedPositionThatWasReplacedIsNoFailure) {
+  this->pair_();
+  this->actuator_.refuses = true;
+  this->move_(0, 1);
+  this->run_until_([this] { return this->actuator_.commands == 1; });
+  this->move_(0, 0.5f);
+  this->actuator_.refuses = false;
+  this->run_(5000);
+  EXPECT_EQ(this->actuator_.levels, Levels{100});
+  EXPECT_EQ(this->lost_, 0);
+}
+
+TEST_F(ValveTest, ACommandCanFollowARefusedPosition) {
+  this->pair_();
+  this->actuator_.refuses = true;
+  this->move_(0, 1);
+  this->run_until_([this] { return this->actuator_.commands == 1; });
+  this->device_->send_command({COMMAND_SET_LEVEL, 2, 100});
+  this->actuator_.refuses = false;
+  this->run_(5000);
+  EXPECT_EQ(this->actuator_.levels, (Levels{0, 100}));
+  EXPECT_EQ(this->lost_, 1);
 }
 
 // Also if more than one of them has to be sent again
@@ -516,6 +594,56 @@ TEST_F(ValveTest, SendsTheFirstPositionAtOnce) {
   this->move_(0, 0);
   this->run_(3000);
   EXPECT_EQ(this->actuator_.levels, Levels{});
+}
+
+// Someone else may use it next
+TEST_F(ValveTest, AWaitingPositionIsNotSentAfterItWasUnpaired) {
+  for (uint32_t pause = 0; pause < 200; pause += 20) {
+    this->pair_();
+    this->hub_->unpair(1);
+    this->run_(pause);
+    this->move_(0, 1);
+    this->move_(1, 1);
+    this->run_until_([this] { return !this->actuator_.paired; });
+    this->run_(3000);
+    this->pair_();
+    this->actuator_.received.clear();
+    this->move_(2, 0.5f);
+    this->run_(3000);
+    EXPECT_EQ(this->actuator_.received, (std::vector<Bytes>{{2, 3, 100}})) << pause;
+    this->move_(2, 0);
+    this->run_(3000);
+  }
+}
+
+// The hub first asks for its counter then, and the position waits for the end of that
+TEST_F(ValveTest, AWaitingPositionForADeviceThatIsGoneIsReportedOnce) {
+  FakeValves next{this->radio_};
+  next.label_key = LABEL_KEY_2;
+  next.sgtin = SGTIN_2;
+  for (const uint32_t asks_after_ms : {150, 750, 1500, 6000}) {
+    SCOPED_TRACE(asks_after_ms);
+    this->actuator_.forget();
+    this->radio_.devices = {&this->actuator_};
+    this->pair_();
+    this->radio_.devices.clear();
+    this->device_->request_status();  // So that the hub knows that it is gone
+    this->run_(20000);
+    this->lost_ = 0;
+    this->hub_->unpair(1);
+    this->device_->set_level(1, 80, 0);  // The valve would skip the same position
+    this->hub_->pair(1, QR_CODE_2);
+    next.forget();
+    next.received.clear();
+    next.next_request = millis() + asks_after_ms;
+    this->radio_.devices = {&next};
+    this->run_(20000);
+    EXPECT_TRUE(next.paired);
+    EXPECT_TRUE(next.received.empty());
+    EXPECT_EQ(this->lost_, 1);
+    delay(5 * MINUTE);  // For the airtime
+  }
+  this->radio_.devices.clear();  // The next device is gone before the radio
 }
 
 /// With the shortest time that the configuration allows.

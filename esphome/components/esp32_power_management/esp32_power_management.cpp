@@ -1,6 +1,7 @@
 #include "esp32_power_management.h"
 #ifdef USE_ESP32
 #include "esphome/core/log.h"
+#include "esphome/components/esp32/gpio_wakeup.h"
 
 #include "esp_private/esp_clk.h"
 #include "soc/rtc.h"
@@ -25,6 +26,13 @@ void ESP32PowerManagement::setup() {
       .light_sleep_enable = true,
 #endif
   };
+#ifdef GPIO_WAKE_EXT1
+  // Without the callback ext1 keeps the wake levels from attach time, so never enable light sleep
+  if (esp32::register_gpio_wakeup_sleep_callback() != ESP_OK) {
+    this->mark_failed(LOG_STR("GPIO wakeup sleep callback registration failed"));
+    return;
+  }
+#endif
   esp_err_t rc = esp_pm_configure(&pm_config);
   if (rc != ESP_OK) {
     // The usual cause is a minimum frequency that does not divide this board's crystal

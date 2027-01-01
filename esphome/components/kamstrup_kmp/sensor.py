@@ -6,6 +6,7 @@ from esphome.const import (
     CONF_CUSTOM,
     CONF_FLOW,
     CONF_POWER,
+    CONF_UNIT_OF_MEASUREMENT,
     CONF_VOLUME,
     DEVICE_CLASS_EMPTY,
     DEVICE_CLASS_ENERGY,
@@ -38,16 +39,46 @@ CONF_TEMP_DIFF = "temp_diff"
 
 UNIT_GIGA_JOULE = "GJ"
 
-# Note: The sensor units are set automatically based un the received data from the meter
+# Energy units heat energy can be converted to; the C++ side knows the same units by their KMP unit code
+HEAT_ENERGY_UNITS = (
+    "Wh",
+    "kWh",
+    "MWh",
+    "GWh",
+    "J",
+    "kJ",
+    "MJ",
+    "GJ",
+    "cal",
+    "kcal",
+    "Mcal",
+    "Gcal",
+)
+
+
+def validate_heat_energy_unit(config: ConfigType) -> ConfigType:
+    if config[CONF_UNIT_OF_MEASUREMENT] not in HEAT_ENERGY_UNITS:
+        raise cv.Invalid(
+            f"Heat energy is converted from the meter's unit, so the unit must be one of "
+            f"{', '.join(HEAT_ENERGY_UNITS)}",
+            path=[CONF_UNIT_OF_MEASUREMENT],
+        )
+    return config
+
+
+# The meter sends the unit of every value; only heat energy is converted to the configured unit
 CONFIG_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(KamstrupKMPComponent),
-            cv.Optional(CONF_HEAT_ENERGY): sensor.sensor_schema(
-                accuracy_decimals=3,
-                device_class=DEVICE_CLASS_ENERGY,
-                state_class=STATE_CLASS_TOTAL_INCREASING,
-                unit_of_measurement=UNIT_GIGA_JOULE,
+            cv.Optional(CONF_HEAT_ENERGY): cv.All(
+                sensor.sensor_schema(
+                    accuracy_decimals=3,
+                    device_class=DEVICE_CLASS_ENERGY,
+                    state_class=STATE_CLASS_TOTAL_INCREASING,
+                    unit_of_measurement=UNIT_GIGA_JOULE,
+                ),
+                validate_heat_energy_unit,
             ),
             cv.Optional(CONF_POWER): sensor.sensor_schema(kind=sensor.POWER_KW),
             cv.Optional(CONF_TEMP1): sensor.sensor_schema(kind=sensor.TEMPERATURE),

@@ -6,7 +6,7 @@
 #include <memory>
 #include <string>
 
-#include "esphome/components/light/automation.h"
+#include "esphome/components/light/light_move.h"
 #include "esphome/components/light/base_light_effects.h"
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"

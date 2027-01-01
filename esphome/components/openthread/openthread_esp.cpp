@@ -42,6 +42,9 @@ ESPHOME_LOG_TAG(TAG, "openthread");
 
 namespace esphome::openthread {
 
+// Tasks inside try_acquire(); the clean-up waits for them before it destroys the lock
+static std::atomic<uint8_t> lock_callers{0};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 void OpenThreadComponent::setup() {
 #ifdef USE_OPENTHREAD_BORDER_ROUTER
   esp_netif_t *netif = backbone_netif();
@@ -195,14 +198,17 @@ void OpenThreadComponent::ot_main_() {
 
     ESP_LOGI(TAG, "Activating dataset...");
     otOperationalDatasetTlvs dataset = {};
-    bool stored_dataset = false;
 #ifndef USE_OPENTHREAD_FORCE_DATASET
     // Check if openthread has a valid dataset from a previous execution
     if (otDatasetGetActiveTlvs(instance, &dataset) != OT_ERROR_NONE) {
       // Make sure the length is 0 so we fallback to the configuration
       dataset.mLength = 0;
+    } else if (!otDatasetIsValid(&dataset, true)) {
+      // An MTD started from the network keys stores an incomplete dataset, and joining a network
+      // with the same timestamp does not complete it, so this repeats on every boot there
+      ESP_LOGI(TAG, "Stored dataset is incomplete, using the configuration");
+      dataset.mLength = 0;
     } else {
-      stored_dataset = true;
       ESP_LOGI(TAG, "Found existing dataset, ignoring config (force_dataset: true to override)");
     }
 #endif
@@ -214,21 +220,18 @@ void OpenThreadComponent::ot_main_() {
       static_assert(len <= sizeof(dataset.mTlvs), "OpenThread dataset TLV is too long");
       parse_hex(USE_OPENTHREAD_TLVS, sizeof(USE_OPENTHREAD_TLVS) - 1, dataset.mTlvs, len);
       dataset.mLength = len;
+      if (!otDatasetIsValid(&dataset, true)) {
+        this->mark_task_failed_(LOG_STR("Configured dataset TLV is invalid"));
+        launch_mainloop = false;
+      }
     }
 #endif
 
-    if (dataset.mLength > 0 && !otDatasetIsValid(&dataset, true)) {
-      if (stored_dataset) {
-        ESP_LOGE(TAG, "Stored OpenThread Active Operational Dataset is invalid; set force_dataset: true to replace it");
-      } else {
-        ESP_LOGE(TAG, "Configured OpenThread Active Operational Dataset TLV is invalid");
-      }
-      this->mark_task_failed_(LOG_STR("Invalid dataset"));
-      launch_mainloop = false;
-    } else if (launch_mainloop) {
+    if (launch_mainloop) {
       // esp_openthread_auto_start() enables IPv6, which (for Border Router builds) opens a UDP socket
       // via otPlatUdpSocket(). That path releases and re-acquires the OpenThread task-switching lock,
       // which asserts unless this task holds the OpenThread lock, as it does here.
+      // Without a dataset it writes one from the network keys over the stored one.
       if (const esp_err_t err = esp_openthread_auto_start(dataset.mLength > 0 ? &dataset : nullptr); err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start OpenThread: %s", esp_err_to_name(err));
         this->mark_task_failed_(LOG_STR("Start failed"));
@@ -302,6 +305,10 @@ void OpenThreadComponent::ot_main_() {
   this->connected_ = false;
   this->task_exited_ = true;
   esp_openthread_lock_release();
+  // The lock is free and new callers are turned away, so those still waiting for it leave soon
+  while (lock_callers != 0) {
+    vTaskDelay(1);
+  }
   esp_openthread_netif_glue_deinit();
   esp_netif_destroy(netif);
   // Finalizing the instance closes the sockets the stack still holds, which hands the task
@@ -489,19 +496,29 @@ void OpenThreadComponent::retry_border_router_later_(const LogString *reason) {
 // not thread safe, only use in read-only use cases
 otInstance *OpenThreadComponent::get_openthread_instance_() { return esp_openthread_get_instance(); }
 
-InstanceLock InstanceLock::try_acquire(int delay) {
-  if (global_openthread_component == nullptr || !global_openthread_component->is_lock_initialized()) {
-    return InstanceLock(false);
+static bool try_lock(int delay) {
+  // Read once: teardown() clears the pointer while a caller on another task waits for the lock
+  const OpenThreadComponent *component = std::atomic_ref(global_openthread_component).load();
+  if (component == nullptr || !component->is_lock_initialized()) {
+    return false;
   }
   if (!esp_openthread_lock_acquire(delay)) {
-    return InstanceLock(false);
+    return false;
   }
   // The clean-up may have released the lock to a waiter just before deinit destroys it
-  if (global_openthread_component->is_task_exited()) {
+  if (component->is_task_exited()) {
     esp_openthread_lock_release();
-    return InstanceLock(false);
+    return false;
   }
-  return InstanceLock(true);
+  return true;
+}
+
+InstanceLock InstanceLock::try_acquire(int delay) {
+  // Counted before the checks: either the clean-up sees this caller, or this caller sees the lock withdrawn
+  lock_callers++;
+  const bool owns = try_lock(delay);
+  lock_callers--;
+  return InstanceLock(owns);
 }
 
 // The lock went away with the task, so waiting for it could never end
