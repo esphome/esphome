@@ -1,0 +1,70 @@
+esphome:
+  name: control-loop-adrc
+
+host:
+
+api:
+
+logger:
+  level: DEBUG
+
+globals:
+  - id: plant_temperature
+    type: float
+    initial_value: "20.0"
+  - id: plant_input
+    type: float
+    initial_value: "0.5"
+  - id: plant_ticks
+    type: int
+    initial_value: "0"
+  - id: sensor_failed
+    type: bool
+    initial_value: "false"
+
+# Plant, simulated in steps of 50 ms: integrating, dy/dt = 20 K/s * (u - 0.5), so 0.5 of output holds the value
+# (a tank that loses heat at a constant rate); the output reaches it after a dead time of 300 ms. From 10 s an
+# unmeasured loss of 4 K/s more (0.7 holds it); the sensor reports NaN from 17 s to 18 s.
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          static float pending[6] = {0, 0, 0, 0, 0, 0};
+          int t = ++id(plant_ticks);
+          float u = pending[t % 6];
+          pending[t % 6] = id(plant_input);
+          float loss = t >= 200 ? 4.0f : 0.0f;
+          id(plant_temperature) += 0.05f * (20.0f * (u - 0.5f) - loss);
+          id(sensor_failed) = t >= 340 && t < 360;
+          if (t % 10 == 0 || (t >= 350 && t <= 400))
+            ESP_LOGI("plant", "tick %d y=%.3f u=%.4f", t, id(plant_temperature), id(plant_input));
+
+sensor:
+  - platform: template
+    id: water
+    name: Water
+    update_interval: 100ms
+    lambda: |-
+      if (id(sensor_failed))
+        return NAN;
+      return id(plant_temperature);
+
+output:
+  - platform: template
+    id: heater
+    type: float
+    write_action:
+      - lambda: id(plant_input) = state;
+
+control_loop:
+  - platform: adrc_loop
+    sensor: water
+    setpoint: 40.0
+    output_effect: raises
+    output: heater
+    failure_output: 80%
+    sensor_timeout: 300ms
+    update_interval: 100ms
+    gain: 20
+    response_time: 2s
+    delay: 300ms
