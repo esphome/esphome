@@ -105,19 +105,24 @@ void CH224QComponent::setup() {
   if (!this->setup_check(this->read_byte(REG_VOLTAGE_CONTROL, &request)))
     return;
 #ifdef USE_CH224Q_PREFERENCES
-  if (this->restore_voltage_)
-    this->restore_request_(request);
+  if (this->restore_voltage_) {
+    // In flash also on the ESP8266: RTC memory is lost together with the request in the chip
+    this->pref_ = this->voltage_select_->make_entity_preference<uint8_t>(0, true);
+    this->restore_pending_ = true;
+  }
 #endif
   this->update();
 }
 
 #ifdef USE_CH224Q_PREFERENCES
-void CH224QComponent::restore_request_(uint8_t current_request) {
-  // In flash also on the ESP8266: RTC memory is lost together with the request in the chip
-  this->pref_ = this->voltage_select_->make_entity_preference<uint8_t>(0, true);
-  uint8_t request;
-  if (this->pref_.load(&request) && request != current_request)
-    this->request_voltage(request);
+bool CH224QComponent::restore_request_() {
+  uint8_t saved;
+  if (!this->pref_.load(&saved) || saved > this->max_request_)
+    return true;
+  uint8_t current;
+  if (!this->status_comm_check(this->read_byte(REG_VOLTAGE_CONTROL, &current)))
+    return false;
+  return saved == current || this->request_voltage(saved);
 }
 #endif
 
@@ -132,13 +137,22 @@ bool CH224QComponent::request_voltage(uint8_t request) {
     return false;
   ESP_LOGD(TAG, "Requested %uV", progmem_read_byte(&VOLTAGES[request]));
 #ifdef USE_CH224Q_PREFERENCES
-  if (this->restore_voltage_)
+  if (this->restore_voltage_) {
+    this->restore_pending_ = false;
     this->pref_.save(&request);
+  }
 #endif
   return true;
 }
 
 void CH224QComponent::update() {
+#ifdef USE_CH224Q_PREFERENCES
+  if (this->restore_pending_) {
+    if (!this->restore_request_())
+      return;
+    this->restore_pending_ = false;
+  }
+#endif
   // Status, then the voltage control register
   uint8_t regs[2];
   uint8_t current;

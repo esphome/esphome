@@ -53,6 +53,8 @@ class CH224QComponent final : public PollingComponent, public i2c::I2CDevice {
   explicit CH224QComponent(uint8_t max_request) : max_request_(max_request) {}
 
   void setup() override;
+  // Before on_boot automations, which may already request a voltage
+  float get_setup_priority() const override { return setup_priority::IO; }
   void update() override;
   void dump_config() override;
 
@@ -79,10 +81,12 @@ class CH224QComponent final : public PollingComponent, public i2c::I2CDevice {
 
  protected:
 #ifdef USE_CH224Q_PREFERENCES
-  void restore_request_(uint8_t current_request);
+  /// Request the saved voltage; returns false to try again at the next update.
+  bool restore_request_();
 
   ESPPreferenceObject pref_;
   bool restore_voltage_{false};
+  bool restore_pending_{false};
 #endif
   uint8_t max_request_;
 #ifdef USE_TEXT_SENSOR
