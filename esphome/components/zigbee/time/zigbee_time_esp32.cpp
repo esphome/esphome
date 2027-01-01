@@ -6,8 +6,7 @@ namespace esphome::zigbee {
 
 ESPHOME_LOG_TAG(TAG, "zigbee.time");
 
-static constexpr uint32_t REGISTER_RETRY_TIMEOUT_ID = 0;
-static constexpr uint32_t SYNC_RETRY_TIMEOUT_ID = 1;
+static constexpr uint32_t SYNC_RETRY_TIMEOUT_ID = 0;
 
 // This time standard is the number of
 // seconds since 0 hrs 0 mins 0 sec on 1st January 2000 UTC (Universal Coordinated Time).
@@ -16,7 +15,6 @@ constexpr time_t EPOCH_2000 = 946684800;
 static ZigbeeTime *global_time = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void ZigbeeTime::setup() {
-  global_time = this;
   this->parent_->add_on_join_callback([this](bool x) { this->update(); });
   if (this->parent_->is_joined()) {
     this->update();
@@ -24,6 +22,7 @@ void ZigbeeTime::setup() {
 }
 
 void ZigbeeTime::zb_setup() {
+  global_time = this;
   if (this->registered_)
     return;
   ezb_zcl_time_interface_t time_interface = {

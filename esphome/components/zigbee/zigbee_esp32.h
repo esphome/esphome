@@ -40,6 +40,9 @@ class ZigbeeAttributeInterface {
 
 class ZigbeeSetupEntity {
  public:
+  // runs once from ZigbeeComponent::setup after ezb_af_device_desc_register and before esp_zigbee_start.
+  // No zigbee lock needed. If the components setup_priority is not above setup_priority::WIFI its
+  // own setup may not have run yet.
   virtual void zb_setup() = 0;
 };
 
