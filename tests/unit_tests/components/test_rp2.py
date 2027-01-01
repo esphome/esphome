@@ -50,6 +50,8 @@ def test_board_id_has_psram() -> None:
     assert rp2.board_id_has_psram("pimoroni_pico_plus_2w") is True
     assert rp2.board_id_has_psram("rpipico2w") is False
     assert rp2.board_id_has_psram("rpipico") is False
+    # The generic variant leaves the PSRAM chip select unset by default.
+    assert rp2.board_id_has_psram("generic_rp2350") is False
     assert rp2.board_id_has_psram("custom-rp2350") is True
 
 
