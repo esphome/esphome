@@ -371,9 +371,11 @@ TEST_F(RouterTest, AMessageFromBeforeThePairingDoesNotCount) {
   this->run_(2000);
   this->contact_.forget();
   this->contact_.set_reach(true);
-  this->contact_.next_request = millis() + 1;
   this->hub_->pair(2, QR_CODE_3);
-  this->run_(2000);
+  for (int i = 0; i < 10 && !this->contact_.paired; i++) {  // Its request can collide
+    this->contact_.next_request = millis() + 1;
+    this->run_(500);
+  }
   ASSERT_TRUE(this->contact_.paired);
   this->plug_.hears_access_point = true;
   this->plug_device_->request_status();
@@ -405,21 +407,50 @@ TEST_F(RouterTest, AnUnpairedPlugIsNotUsed) {
     EXPECT_TRUE(is_connected);
     other.memory[{0, 10, 1}] = has_other;
     this->third_device_->set_can_route(has_other);
+    this->plug_.next_request = 0;
     this->hub_->unpair(255);
-    this->run_(3000);
-    EXPECT_FALSE(this->plug_.paired);
+    this->run_until_([this] { return !this->plug_.paired; });
+    this->run_(50);
+    this->radio_.sent.clear();
     this->run_(40000);
     EXPECT_EQ(is_connected, has_other);
-    this->plug_.from_access_point = 0;
     this->control_(has_other, 20000);
     EXPECT_EQ(this->lamp_.relay, has_other);
-    EXPECT_EQ(this->plug_.from_access_point, 0);
+    for (const Bytes &packet : this->radio_.sent)
+      EXPECT_NE(RoutedFrame(packet).destination(), DEVICE_2);
     this->set_reach_(true, true);
     this->pair_number_(this->plug_, 255, QR_CODE_2);
     this->run_(20000);
   }
   this->radio_.devices.pop_back();
   this->restart_();  // Before the other plug is gone
+}
+
+// The hub still waits for an answer over the plug when it is over
+TEST_F(RouterTest, ACommandOverThePlugIsNotReportedAgainAfterTheEnd) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->lamp_.next_request = 0;
+  this->plug_.reaches_no_device = true;
+  this->relay_->control(true);
+  this->run_(700);
+  this->hub_->unpair(1);
+  this->set_reach_(true, true);
+  for (int i = 0; i < 4 && this->lamp_.paired; i++) {
+    this->lamp_.report_status();
+    this->run_(300);
+  }
+  ASSERT_FALSE(this->lamp_.paired);
+  this->run_(200);
+  EXPECT_EQ(this->lost_, 1);
+  int failures = 0;
+  entities[0].emplace_back([&failures](const Status &status) {
+    failures += status.message.empty();
+    return false;
+  });
+  this->run_(20000);
+  EXPECT_EQ(failures, 0);
+  entities[0].pop_back();
 }
 
 // The next device with its number must not get what the plug did not pass on yet
@@ -1280,6 +1311,103 @@ TEST_F(RouterTest, AnOlderMessageOverThePlugDoesNotReplaceANewerOne) {
     this->run_(20000);
     EXPECT_EQ(opening, 0);
   }
+}
+
+// Each of two plugs passes on a message of the contact, and the one with the older message is known last
+TEST_F(RouterTest, AnOlderMessageOverAnotherPlugDoesNotReplaceANewerOne) {
+  this->add_distant_contact_();
+  FakePlug other{this->radio_};
+  other.sgtin = SGTIN_3;
+  other.sgtin[11] = 4;
+  Device other_device{ACCESS_POINT + 3, BOSCH_SMART_PLUG, 2};
+  this->hub_->register_device(&other_device);
+  this->radio_.devices.push_back(&other);
+  this->pair_number_(other, 3, "XX01SG3014F711A000000000000004DLK00112233445566778899AABBCCDDEEFF");
+  other.memory[{0, 10, 1}] = 1;
+  this->radio_.is_polite = true;
+  this->lose_plug_();
+  other.is_unplugged = true;
+  this->plug_.is_unplugged = this->plug_.hears_access_point = false;
+  this->contact_.tell(true);
+  this->run_(2500);
+  this->plug_.is_unplugged = true;
+  other.is_unplugged = false;
+  for (const bool is_open : {true, false}) {
+    this->contact_.tell(is_open);
+    this->run_until_([is_open] { return opening == (is_open ? 200 : 0); }, 3000);  // Two frames can collide
+  }
+  this->plug_.is_unplugged = false;
+  this->plug_.hears_access_point = true;
+  this->plug_device_->request_status();
+  this->run_(5000);
+  EXPECT_EQ(opening, 0);
+  this->radio_.devices.pop_back();
+  this->restart_();  // Before the other plug is gone
+}
+
+// The plug sent nothing since then, so its proof has the next counter
+TEST_F(RouterTest, ARecordingDoesNotReplaceWhatTheHubHeardSinceTheRestart) {
+  this->add_distant_contact_();
+  this->contact_.tell(true);
+  this->run_(5000);
+  ASSERT_EQ(opening, 200);
+  const Bytes recorded = this->plug_.last_forwarded;
+  this->plug_.is_unplugged = true;
+  this->contact_.set_reach(true);
+  this->restart_with_contact_();
+  this->contact_.tell(false);
+  this->run_(60000);
+  ASSERT_EQ(opening, 0);
+  ASSERT_EQ(this->plug_.counter, RoutedFrame(recorded).counter() + 1);
+  this->plug_.is_unplugged = false;
+  this->replay_(recorded, 5000);
+  EXPECT_EQ(opening, 0);
+}
+
+// Not even if the contact had sent that one itself
+TEST_F(RouterTest, ARecordingDoesNotReplaceAMessageOverThePlug) {
+  this->add_distant_contact_();
+  this->contact_.set_reach(true);
+  this->contact_.tell(false);
+  const Bytes recorded = to_packet(this->contact_.last);
+  this->run_(3000);
+  this->contact_.tell(false);
+  this->run_(3000);
+  this->move_away_(this->contact_);  // So it is not verified any more
+  this->lose_plug_();
+  this->plug_.is_unplugged = this->plug_.hears_access_point = false;
+  this->contact_.tell(true);
+  this->run_(3000);
+  this->contact_.is_heard = true;  // The radio takes the recording for the contact
+  this->replay_(recorded, 500);
+  this->contact_.is_heard = false;
+  this->plug_.hears_access_point = true;
+  this->plug_device_->request_status();
+  this->run_(5000);
+  EXPECT_EQ(opening, 200);
+}
+
+// It is no state that a newer one replaces
+TEST_F(RouterTest, APressOverThePlugCountsAfterANewerMessage) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->set_reach_(true, true);
+  this->lamp_.report_status();
+  this->run_(3000);
+  this->go_away_();
+  this->lose_plug_();
+  this->plug_.is_unplugged = this->plug_.hears_access_point = false;
+  presses = 0;
+  this->lamp_.press(1);
+  this->run_(5000);  // Until the lamp and the plug gave up
+  EXPECT_EQ(presses, 0);
+  this->set_reach_(true, true);
+  this->lamp_device_->request_status();
+  this->run_(1000);
+  this->plug_.hears_access_point = true;
+  this->plug_device_->request_status();
+  this->run_(5000);
+  EXPECT_EQ(presses, 1);
 }
 
 // It may start something, so it is not used afterwards, as without the plug

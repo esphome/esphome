@@ -731,7 +731,6 @@ void HomematicIP::finish_unpairing_(Device &device, uint32_t counter, uint32_t n
   device.unpaired_ = true;
 #endif
   this->drop_requests_(device);
-  device.way_.set_router(nullptr);
 #ifdef USE_HOMEMATICIP_ROUTER
   device.set_can_route(false);
   for (Device *other : this->devices_) {
@@ -862,8 +861,8 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   // The message before this one. Without an answer to it, some devices carry out nothing for 13 s.
   for (Frame &held : this->held_messages_) {
     if (held.source() != frame.source()) {
-      if (held.origin() == frame.source() && is_message(frame) && !is_press(held))
-        held = {};  // It came over a router that is not verified yet, and this one is newer
+      if (held.origin() == frame.origin() && is_message(frame) && !is_press(held))
+        held = {};  // It came another way that is not verified yet, and this one is newer
       continue;
     }
     const Frame last = std::exchange(held, {});
@@ -936,20 +935,25 @@ void HomematicIP::hold_message_(Device &device, const Frame &frame, uint32_t now
   if (origin == nullptr || origin->is_custom_())
     return;  // It may start something, which must not happen twice
   // After a restart, the hub asks for the state instead. It cannot ask a device that sleeps.
-  if (device.counter_ == 0 && (is_press(frame) || !origin->sleeps_()))
+  // But if it heard that one itself since then, this can be an older message over a router.
+  if (device.counter_ == 0 && (is_press(frame) || !origin->sleeps_() || origin->counter_ != 0))
     return;
   const uint32_t counter = frame.counter();
   if (counter == device.counter_)
     return;  // It was used already
   if (is_forwarded(frame) && counter < device.counter_)
-    return;  // It is older. Only a new battery lets a device count anew, and a router has none.
+    return;  // Probably a recording. If the router counts anew, its first message is lost.
   if (counter < device.held_counter_)
+    return;
+  Frame &held = this->held_messages_[origin->sleeps_()];
+  // A recording must not replace what came over a router
+  if (counter < device.counter_ && held.origin() == frame.origin() && held.source() != frame.source())
     return;
   if (counter > device.held_counter_) {  // Someone else can send the same one again any time, which is not newer
     device.held_counter_ = counter;
     device.held_at_ = now;
   }
-  this->held_messages_[origin->sleeps_()] = frame;
+  held = frame;
 }
 
 void HomematicIP::log_ignored_(const Device &device, const LogString *what) {

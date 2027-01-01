@@ -761,8 +761,9 @@ class HomematicIP final : public Component {
   const Key network_key_;
   Frame pairing_reply_;  // Empty if there is none
   /// The last message that came from a device or over a router that was not verified, until it soon proves that this is
-  /// no recording. There is only one, so of several devices that are back at the same moment, some have to send theirs
-  /// again. Those that sleep do not do that, so they have a second one, which the others do not replace.
+  /// no recording. There is one for all devices, so of several that are back at the same moment, some have to send
+  /// theirs again. Those that sleep do not do that, so there is a second one for them. Of those behind the same router,
+  /// only the very last message can be proven.
 #ifdef USE_HOMEMATICIP_SLEEPING
   std::array<Frame, 2> held_messages_;
 #else
