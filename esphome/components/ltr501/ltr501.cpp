@@ -70,7 +70,8 @@ static uint16_t get_meas_time_ms(MeasurementRepeatRate rate) {
   return ALS_MEAS_RATE[rate & 0b111];
 }
 
-static float get_gain_coeff(AlsGain501 gain) { return gain == AlsGain501::GAIN_1 ? 1.0f : 150.0f; }
+// Datasheet: dynamic range 2 (GAIN_1) is 1 lux/count and dynamic range 1 (GAIN_150) 0.005 lux/count, a factor of 200
+static float get_gain_coeff(AlsGain501 gain) { return gain == AlsGain501::GAIN_1 ? 1.0f : 200.0f; }
 
 static float get_ps_gain_coeff(PsGain501 gain) {
   static const float PS_GAIN[4] = {1, 4, 8, 16};

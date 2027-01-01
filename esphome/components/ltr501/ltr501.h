@@ -10,6 +10,12 @@
 
 namespace esphome::ltr501 {
 
+#ifdef USE_HOST
+namespace testing {
+class LTR501Test;
+}
+#endif
+
 enum LtrDataAvail : uint8_t { LTR_NO_DATA, LTR_BAD_DATA, LTR_DATA_OK };
 
 enum LtrType : uint8_t {
@@ -57,6 +63,9 @@ class LTRAlsPs501Component final : public PollingComponent, public i2c::I2CDevic
   }
 
  protected:
+#ifdef USE_HOST
+  friend class testing::LTR501Test;
+#endif
   //
   // Internal state machine, used to split all the actions into
   // small steps in loop() to make sure we are not blocking execution
