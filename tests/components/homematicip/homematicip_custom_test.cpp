@@ -19,13 +19,6 @@ class CustomDeviceTest : public AccessPointTest {
     this->device_->add_on_message_callback(
         [this](std::span<const uint8_t> message) { this->messages_.emplace_back(message.begin(), message.end()); });
   }
-  /// The hub restarts while the device cannot be reached, so it is not verified yet afterwards.
-  void restart_unverified_() {
-    this->radio_.loss = 1;
-    this->restart_();
-    this->run_(10000);
-    this->radio_.loss = 0;
-  }
   /// Pairs it as device 255.
   void pair_second_(FakeDevice &device) {
     device.label_key = LABEL_KEY_2;
@@ -175,6 +168,34 @@ TEST_F(CustomDeviceTest, HandsOnNoRecording) {
   this->radio_.waiting.emplace_back(0, recorded);
   this->run_(1000);
   EXPECT_TRUE(this->messages_.empty());
+}
+
+// Unlike that of other devices, it is not used afterwards, as it may start something
+TEST_F(CustomDeviceTest, DoesNotHandOnTheFirstMessageOfADeviceThatIsBack) {
+  this->pair_(this->switch_);
+  this->radio_.loss = 1;
+  this->device_->request_status();
+  this->run_(20000);
+  this->radio_.loss = 0;
+  this->messages_.clear();
+  this->switch_.switch_by_hand(true);
+  this->run_(5000);
+  EXPECT_FALSE(this->messages_.empty());  // The answer to the hub
+  EXPECT_EQ(std::ranges::count_if(this->messages_, [](const Bytes &message) { return (message[2] & 0x20) == 0; }), 0);
+}
+
+// The hub does not know the counter then, and the next frame of the device has the one after that of the recording
+TEST_F(CustomDeviceTest, HandsOnNoRecordingAfterARestart) {
+  this->pair_(this->switch_);
+  const Bytes recorded = this->switch_.switch_by_hand(true);
+  this->run_(1000);
+  ASSERT_FALSE(this->messages_.empty());
+  this->restart_unverified_();
+  this->messages_.clear();
+  this->radio_.waiting.emplace_back(0, recorded);
+  this->run_(5000);
+  EXPECT_FALSE(this->messages_.empty());  // The answer to the hub
+  EXPECT_EQ(std::ranges::count_if(this->messages_, [](const Bytes &message) { return (message[2] & 0x20) == 0; }), 0);
 }
 
 }  // namespace esphome::homematicip::testing

@@ -260,7 +260,6 @@ struct Radio : public packet_interface::PacketInterface {
   };
   std::vector<FakeDevice *> devices;
   bool has_router{false};  // Then the devices also hear each other
-  bool is_polite{false};   // They wait until the channel is free
   std::deque<OnAir> on_air;
   std::vector<std::pair<uint32_t, Bytes>> waiting;
   /// The airtime of all that the hub sent
@@ -271,6 +270,7 @@ struct Radio : public packet_interface::PacketInterface {
   std::vector<Bytes> sent;
   std::vector<uint32_t> sent_at;
   bool jammed{false};
+  bool is_polite{false};  // The devices wait until the channel is free
   // How many of the next frames in each direction are lost
   int lose_from_access_point{0};
   int lose_from_device{0};
@@ -682,6 +682,14 @@ class AccessPointTest : public ::testing::Test {
     this->run_(10000);
     delay(7 * 60 * 1000);
     this->run_(1);
+  }
+
+  // The hub restarts while it cannot hear any device, so none is verified yet afterwards
+  void restart_unverified_() {
+    this->radio_.loss = 1;
+    this->restart_();
+    this->run_(10000);
+    this->radio_.loss = 0;
   }
   // Fails instead of waiting forever
   void run_until_(const std::function<bool()> &condition, int at_most = 20000) {

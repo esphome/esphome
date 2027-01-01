@@ -334,10 +334,7 @@ TEST_F(TwoContactsTest, OneThatStillSendsDoesNotHideOneThatIsGone) {
 TEST_F(TwoContactsTest, AMessageOfAnotherModelDoesNotReplaceThatOfAContact) {
   this->other_sleeps_ = false;
   this->pair_both_();
-  this->radio_.loss = 1;
-  this->restart_();
-  this->run_(10000);
-  this->radio_.loss = 0;
+  this->restart_unverified_();
   this->contact_.move(true);
   this->run_until_counter_request_();
   this->radio_.lose_from_device = 1;  // It sends the proof again 150 ms later

@@ -1026,6 +1026,30 @@ TEST_F(RouterTest, KeepsAMessageUntilThePlugIsKnown) {
   }
 }
 
+// It may start something, so it is not used afterwards, as without the plug
+TEST_F(RouterTest, DoesNotKeepAMessageOfACustomDevice) {
+  this->pair_both_();
+  this->motor_.sgtin = SGTIN_3;
+  this->third_device_ = std::make_unique<Device>(DEVICE_3, ANY_TYPE, 3);
+  this->hub_->register_device(this->third_device_.get());
+  this->radio_.devices.push_back(&this->motor_);
+  this->pair_number_(this->motor_, 2, QR_CODE_3);
+  static int reports;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+  this->third_device_->add_on_message_callback(
+      [](std::span<const uint8_t> message) { reports += (message[2] & 0x20) == 0; });
+  this->move_away_(this->motor_);
+  for (const bool is_known : {true, false}) {
+    if (!is_known) {
+      this->lose_plug_();
+      this->plug_.is_unplugged = false;
+    }
+    reports = 0;
+    this->motor_.report_status();
+    this->run_(5000);
+    EXPECT_EQ(reports, is_known);
+  }
+}
+
 // Its silence is the only sign that it is gone, so what the plug passes on has to count as well
 TEST_F(RouterTest, HearsAContactThatSleeps) {
   this->pair_both_();
@@ -1193,6 +1217,23 @@ TEST_F(RouterTest, ARecordedPressDoesNotCountAgain) {
   this->set_reach_(true, true);
   this->replay_(press, 3000);
   EXPECT_EQ(presses, 2);
+}
+
+// The plug starts to count anew, and its proof has the counter after that of the recording
+TEST_F(RouterTest, ARecordedPressDoesNotCountWhenThePlugCountsAnew) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->lamp_.press(1);
+  this->run_(5000);
+  ASSERT_EQ(presses, 1);
+  const Bytes recorded = this->plug_.last_forwarded;
+  this->plug_device_->request_status();
+  this->run_(40000);  // The same press would be ignored for 30 s
+  this->lose_plug_();
+  this->plug_.is_unplugged = false;
+  this->plug_.counter = RoutedFrame(recorded).counter() + 1;
+  this->replay_(recorded, 5000);
+  EXPECT_EQ(presses, 1);
 }
 
 // The hub heard it before it knew the counter of the plug, which it then asks for

@@ -198,14 +198,17 @@ void OpenThreadComponent::ot_main_() {
 
     ESP_LOGI(TAG, "Activating dataset...");
     otOperationalDatasetTlvs dataset = {};
-    bool stored_dataset = false;
 #ifndef USE_OPENTHREAD_FORCE_DATASET
     // Check if openthread has a valid dataset from a previous execution
     if (otDatasetGetActiveTlvs(instance, &dataset) != OT_ERROR_NONE) {
       // Make sure the length is 0 so we fallback to the configuration
       dataset.mLength = 0;
+    } else if (!otDatasetIsValid(&dataset, true)) {
+      // An MTD started from the network keys stores an incomplete dataset, and joining a network
+      // with the same timestamp does not complete it, so this repeats on every boot there
+      ESP_LOGI(TAG, "Stored dataset is incomplete, using the configuration");
+      dataset.mLength = 0;
     } else {
-      stored_dataset = true;
       ESP_LOGI(TAG, "Found existing dataset, ignoring config (force_dataset: true to override)");
     }
 #endif
@@ -217,21 +220,18 @@ void OpenThreadComponent::ot_main_() {
       static_assert(len <= sizeof(dataset.mTlvs), "OpenThread dataset TLV is too long");
       parse_hex(USE_OPENTHREAD_TLVS, sizeof(USE_OPENTHREAD_TLVS) - 1, dataset.mTlvs, len);
       dataset.mLength = len;
+      if (!otDatasetIsValid(&dataset, true)) {
+        this->mark_task_failed_(LOG_STR("Configured dataset TLV is invalid"));
+        launch_mainloop = false;
+      }
     }
 #endif
 
-    if (dataset.mLength > 0 && !otDatasetIsValid(&dataset, true)) {
-      if (stored_dataset) {
-        ESP_LOGE(TAG, "Stored OpenThread Active Operational Dataset is invalid; set force_dataset: true to replace it");
-      } else {
-        ESP_LOGE(TAG, "Configured OpenThread Active Operational Dataset TLV is invalid");
-      }
-      this->mark_task_failed_(LOG_STR("Invalid dataset"));
-      launch_mainloop = false;
-    } else if (launch_mainloop) {
+    if (launch_mainloop) {
       // esp_openthread_auto_start() enables IPv6, which (for Border Router builds) opens a UDP socket
       // via otPlatUdpSocket(). That path releases and re-acquires the OpenThread task-switching lock,
       // which asserts unless this task holds the OpenThread lock, as it does here.
+      // Without a dataset it writes one from the network keys over the stored one.
       if (const esp_err_t err = esp_openthread_auto_start(dataset.mLength > 0 ? &dataset : nullptr); err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start OpenThread: %s", esp_err_to_name(err));
         this->mark_task_failed_(LOG_STR("Start failed"));
