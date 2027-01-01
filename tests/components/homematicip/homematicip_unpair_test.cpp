@@ -240,8 +240,8 @@ TEST_F(UnpairTest, IsNotOverBeforeTheEndWasSent) {
   EXPECT_EQ(gone, 1);
 }
 
-// An automation can react to the lost connection
-TEST_F(UnpairTest, ACommandAfterTheEndIsNotCutShort) {
+// An automation can react to the lost connection. Another device may already ask to be paired with the same number.
+TEST_F(UnpairTest, ACommandAfterTheEndIsReportedAsLostAndNotSent) {
   static Device *device;
   this->pair_and_verify_();
   device = this->device_.get();
@@ -256,9 +256,16 @@ TEST_F(UnpairTest, ACommandAfterTheEndIsNotCutShort) {
     return false;
   });
   this->device_->set_status_publisher(publish<0>);
-  this->hub_->unpair(1);
+  this->other_.label_key = LABEL_KEY_2;
+  this->other_.sgtin = SGTIN_2;
+  this->unpair_until_it_is_ready_();
+  this->hub_->pair(1, QR_CODE_2);
+  this->radio_.devices.push_back(&this->other_);
+  this->other_.next_request = millis() + 100;
   this->run_(15000);
   EXPECT_EQ(lost, (std::vector<Bytes>{{}, {2, 4, 200}}));
+  EXPECT_TRUE(this->other_.paired);
+  EXPECT_FALSE(this->other_.relay);
   entities[0].clear();
 }
 

@@ -168,8 +168,8 @@ bool Setting::read_if_needed(const Status &status) {
     }
     this->save_();  // Otherwise the device could get the old one after a reset, if it cannot be asked before
   }
-  // The status after the setting asks for it then, or the one after pairing again
-  if (!this->was_read_ && !this->stored_.is_pending && !this->device_->is_unpaired_())
+  // The status after the setting asks for it then
+  if (!this->was_read_ && !this->stored_.is_pending)
     this->device_->read_settings(this->channel_, this->list_);
   return false;
 }
@@ -1037,6 +1037,15 @@ bool HomematicIP::start_exchange_(uint32_t now) {
   // They take turns, so that one that does not reply cannot hold up the others for long
   for (size_t i = 0, turn = this->next_device_; i < count; i++, turn = after(turn)) {
     Device *device = this->devices_[turn];
+    if (device->is_unpaired_() && device->requested_ != 0) {
+      // Another device may get its number, and must not get what was meant for this one
+      const bool has_command = device->is_requested_(Task::TASK_COMMAND);
+      device->requested_ = 0;
+      device->drop_levels_();
+      if (has_command)
+        this->report_failure_(*device, LOG_STR("command dropped, as it was unpaired"));
+      continue;
+    }
     const bool is_stop = device->has_stop_(now);
     if (only_stops && !is_stop)
       continue;
@@ -1075,7 +1084,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
   // One at a time, so that a command does not have to wait for all that are gone
   for (Device *device : this->devices_) {
-    if (device->contact_publisher_ != nullptr && !device->is_unpaired_() && device->status_check_.allow(now)) {
+    if (device->contact_publisher_ != nullptr && device->status_check_.allow(now)) {
       device->request_(Task::TASK_STATUS);
       break;
     }
