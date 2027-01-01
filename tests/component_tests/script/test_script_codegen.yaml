@@ -131,6 +131,81 @@ script:
       - script.wait: inline_single
       - logger.log: "WAIT done"
 
+  - id: wait_both
+    mode: parallel
+    then:
+      - logger.log: "WAIT_UNTIL before"
+      - wait_until:
+          condition:
+            lambda: return id(counter) > 0;
+          timeout: 2s
+      - logger.log: "WAIT_UNTIL after"
+
+  - id: only_wait_until
+    then:
+      - wait_until:
+          lambda: return id(counter) > 3;
+
+  - id: lone_wait_with_timeout
+    then:
+      - wait_until:
+          condition:
+            lambda: return id(counter) > 4;
+          timeout: 3s
+
+  - id: wait_then_script_wait
+    then:
+      - wait_until:
+          condition:
+            lambda: return id(counter) > 5;
+          timeout: 4s
+      - script.wait: inline_single
+
+  # Registration order of waits, which must match their order in the YAML
+  - id: order_script_wait_then_wait
+    then:
+      - script.wait: inline_single
+      - logger.log: "ORDER between"
+      - wait_until:
+          lambda: return id(counter) > 6;
+      - logger.log: "ORDER after"
+
+  - id: order_folded_then_plain
+    then:
+      - logger.log: "ORDER first"
+      - wait_until:
+          lambda: return id(counter) > 7;
+      - logger.log: "ORDER second"
+      - wait_until:
+          lambda: return id(counter) > 8;
+
+  - id: order_named_then_folded
+    then:
+      - type_id: order_named_wait
+        wait_until:
+          lambda: return id(counter) > 9;
+      - logger.log: "ORDER before fold"
+      - wait_until:
+          lambda: return id(counter) > 10;
+
+  - id: wait_after_only
+    then:
+      - wait_until:
+          lambda: return id(counter) > 1;
+      - logger.log: "WAIT_UNTIL only after"
+
+  # A wait_until with its own type_id keeps its object, which its timeout lambda can use
+  - id: named_wait
+    mode: parallel
+    then:
+      - logger.log: "NAMED_WAIT before"
+      - type_id: my_wait
+        wait_until:
+          condition:
+            lambda: return id(counter) > 2;
+          timeout: !lambda return id(my_wait)->num_running_total() * 100;
+      - logger.log: "NAMED_WAIT after"
+
   - id: manual_automation
     automation_id: manual_automation_id
     then:

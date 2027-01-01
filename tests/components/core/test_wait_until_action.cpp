@@ -136,4 +136,13 @@ TEST(WaitUntilActionTest, NoTimeoutWaitsForCondition) {
   EXPECT_EQ(record.seen, "waiting");
 }
 
+// A wait that has never started turns its loop off on the first pass, with no setup() call
+TEST(WaitUntilActionTest, UnusedWaitTurnsLoopOff) {
+  FlagCondition condition;
+  WaitUntilAction<const std::string &> wait(&condition);
+  EXPECT_FALSE(wait.is_idle());
+  wait.loop();
+  EXPECT_TRUE(wait.is_idle());
+}
+
 }  // namespace esphome::testing
