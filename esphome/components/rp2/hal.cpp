@@ -18,7 +18,7 @@ namespace esphome::rp2 {}  // namespace esphome::rp2
 namespace esphome {
 
 // yield(), delay(), micros(), millis(), millis_64(), delayMicroseconds(),
-// arch_feed_wdt(), arch_get_cpu_cycle_count() inlined in components/rp2/hal.h.
+// arch_feed_wdt() inlined in components/rp2/hal.h.
 void arch_restart() {
   watchdog_reboot(0, 0, 10);
   while (true) {
@@ -33,6 +33,8 @@ void arch_init() {
   watchdog_enable(USE_RP2_WATCHDOG_TIMEOUT, false);
 #endif
 }
+
+uint32_t arch_get_cpu_cycle_count() { return rp2040.getCycleCount(); }
 
 // clock_get_hz(clk_sys) is the SDK query for the current system clock frequency in Hz.
 uint32_t arch_get_cpu_freq_hz() { return clock_get_hz(clk_sys); }

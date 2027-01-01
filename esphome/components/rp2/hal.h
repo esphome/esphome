@@ -19,12 +19,10 @@ extern "C" unsigned long micros(void);
 extern "C" unsigned long millis(void);
 // NOLINTEND(google-runtime-int,readability-identifier-naming,readability-redundant-declaration)
 
-// Forward decls from <pico/time.h> and the pico-sdk / FreeRTOS port for the
-// inline arch_* wrappers below.
+// Forward decls from <pico/time.h> and the pico-sdk for the inline wrappers below.
 // NOLINTBEGIN(google-runtime-int,readability-identifier-naming,readability-redundant-declaration)
 extern "C" uint64_t time_us_64(void);
 extern "C" void watchdog_update(void);
-extern "C" unsigned long ulMainGetRunTimeCounterValue(void);
 // NOLINTEND(google-runtime-int,readability-identifier-naming,readability-redundant-declaration)
 
 namespace esphome::rp2 {}
@@ -54,10 +52,8 @@ __attribute__((always_inline)) inline uint64_t millis_64() { return micros_to_mi
 // NOLINTNEXTLINE(readability-identifier-naming)
 __attribute__((always_inline)) inline void delayMicroseconds(uint32_t us) { delay_microseconds_safe(us); }
 __attribute__((always_inline)) inline void arch_feed_wdt() { watchdog_update(); }
-__attribute__((always_inline)) inline uint32_t arch_get_cpu_cycle_count() {
-  return static_cast<uint32_t>(ulMainGetRunTimeCounterValue());
-}
 
+uint32_t arch_get_cpu_cycle_count();
 void arch_init();
 uint32_t arch_get_cpu_freq_hz();
 

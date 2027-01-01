@@ -337,9 +337,12 @@ class SPIDelegateBitBash : public SPIDelegate {
   SPIClockPhase clock_phase_;
 
   void HOT cycle_clock_() {
-    while (this->last_transition_ - arch_get_cpu_cycle_count() < this->wait_cycle_)
+    while (arch_get_cpu_cycle_count() - this->last_transition_ < this->wait_cycle_)
       continue;
-    this->last_transition_ += this->wait_cycle_;
+  }
+  void HOT set_clock_(bool level) {
+    this->clk_pin_->digital_write(level);
+    this->last_transition_ = arch_get_cpu_cycle_count();  // After the write, as an interrupt can delay it
   }
   /// With sampling on the leading edge: sends a bit and clocks it in, up to the trailing edge, which the caller
   /// makes. Returns the bit read before the leading edge.
@@ -347,7 +350,7 @@ class SPIDelegateBitBash : public SPIDelegate {
     this->sdo_pin_->digital_write(bit);
     this->cycle_clock_();
     const bool read = this->sdi_pin_->digital_read();
-    this->clk_pin_->digital_write(!this->clock_polarity_);
+    this->set_clock_(!this->clock_polarity_);
     this->cycle_clock_();
     return read;
   }

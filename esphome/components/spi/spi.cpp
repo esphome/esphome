@@ -64,7 +64,7 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
     this->transfer_(msb_first ? data >> 1 : data, num_bits - 1);
     this->leading_bit_(data & (1 << (msb_first ? 0 : num_bits - 1)));
     this->release_line_();
-    this->clk_pin_->digital_write(this->clock_polarity_);
+    this->set_clock_(this->clock_polarity_);
   }
 
   // Both pins are the same. A read also writes zeros, which would drive an input with a pull-up on an RP2, so they go
@@ -171,7 +171,7 @@ void SPIDelegateBitBash::write(uint16_t data, size_t num_bits) { this->transfer_
 
 uint16_t SPIDelegateBitBash::transfer_(uint16_t data, size_t num_bits) {
   // Clock starts out at idle level
-  this->clk_pin_->digital_write(clock_polarity_);
+  this->set_clock_(this->clock_polarity_);
   uint16_t out_data = 0;
 
   for (uint8_t i = 0; i != num_bits; i++) {
@@ -179,15 +179,15 @@ uint16_t SPIDelegateBitBash::transfer_(uint16_t data, size_t num_bits) {
 
     if (clock_phase_ == CLOCK_PHASE_LEADING) {
       out_data |= uint16_t(this->leading_bit_(data & (1 << shift))) << shift;
-      this->clk_pin_->digital_write(this->clock_polarity_);
+      this->set_clock_(this->clock_polarity_);
     } else {
       // sampling on trailing edge
       this->cycle_clock_();
-      this->clk_pin_->digital_write(!this->clock_polarity_);
+      this->set_clock_(!this->clock_polarity_);
       this->sdo_pin_->digital_write(data & (1 << shift));
       this->cycle_clock_();
       out_data |= uint16_t(this->sdi_pin_->digital_read()) << shift;
-      this->clk_pin_->digital_write(this->clock_polarity_);
+      this->set_clock_(this->clock_polarity_);
     }
   }
   App.feed_wdt();
