@@ -1,0 +1,30 @@
+ch224q:
+  id: ch224q_hub
+  i2c_id: i2c_bus
+  max_voltage: 28V
+  update_interval: 5s
+
+binary_sensor:
+  - platform: ch224q
+    ch224q_id: ch224q_hub
+    pd_active: "PD Active"
+
+select:
+  - platform: ch224q
+    ch224q_id: ch224q_hub
+    voltage:
+      name: "PD Requested Voltage"
+      restore_value: true
+
+sensor:
+  - platform: ch224q
+    ch224q_id: ch224q_hub
+    voltage: "PD Voltage"
+    current:
+      name: "PD Current"
+
+text_sensor:
+  - platform: ch224q
+    ch224q_id: ch224q_hub
+    protocol: "PD Protocol"
+    capabilities: "PD Capabilities"
