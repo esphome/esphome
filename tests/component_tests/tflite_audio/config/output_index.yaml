@@ -1,0 +1,25 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+i2s_audio:
+  i2s_lrclk_pin: GPIO4
+  i2s_bclk_pin: GPIO5
+
+microphone:
+  - platform: i2s_audio
+    id: mic
+    i2s_din_pin: GPIO6
+    adc_type: external
+    pdm: false
+    bits_per_sample: 16bit
+
+tflite_audio:
+  - id: second_class
+    model: ../../../components/tflite_audio/model.tflite
+    microphone: mic
+    output_index: 1

@@ -1,0 +1,62 @@
+# ESPHome build test: model.tflite is a tiny streaming-shaped fixture committed
+# next to this file, so the test needs no network.
+microphone:
+  - platform: i2s_audio
+    id: audio_microphone
+    i2s_audio_id: i2s_audio_bus
+    i2s_din_pin: ${mic_din_pin}
+    adc_type: external
+    pdm: false
+    bits_per_sample: 16bit
+
+tflite_audio:
+  - id: test_audio
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
+    wake_word: Test Word
+    probability_cutoff: 70%
+    sliding_window_size: 10
+    features_step_size: 20
+    stop_after_detection: false
+    on_detection:
+      - logger.log:
+          format: "Detected %s"
+          args: [wake_word.c_str()]
+      - tflite_audio.stop: test_audio
+      - if:
+          condition:
+            - tflite_audio.is_enabled: test_audio_shared
+          then:
+            - tflite_audio.disable: test_audio_shared
+          else:
+            - tflite_audio.enable: test_audio_shared
+      - if:
+          condition:
+            - not:
+                - tflite_audio.is_running: test_audio
+          then:
+            - tflite_audio.start: test_audio
+  # A second model on the same microphone and step size shares the engine.
+  - id: test_audio_shared
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
+    features_step_size: 20
+  # Another step size needs features, and so an engine, of its own.
+  - id: test_audio_own_engine
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
+  # A model without internal state, run every 2 slices on the latest window.
+  - id: test_audio_interval
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
+    features_step_size: 20
+    output_index: 0
+    inference_interval: 2
+  # The task, the capture buffer and the arena placement.
+  - id: test_audio_task
+    model: "../../components/tflite_audio/model.tflite"
+    microphone: audio_microphone
+    features_step_size: 30
+    task_core: 0
+    ring_buffer_duration: 500ms
+    prefer_internal_ram: true
