@@ -558,6 +558,9 @@ _request_setup_slot = cg.slot_counter("ZIGBEE_MAX_SETUPS")
 
 
 def register_setup_hook(zb, entity):
+    """Register a setup hook that runs from ZigbeeComponent::setup after
+    ezb_af_device_desc_register and before esp_zigbee_start.
+    The entity needs a zb_setup() method."""
     _request_setup_slot()
     cg.add(zb.add_setup_callback(cg.RawExpression(f"[]() {{ {entity}->zb_setup(); }}")))
 
