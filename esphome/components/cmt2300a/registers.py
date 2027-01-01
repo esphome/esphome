@@ -343,6 +343,8 @@ def config_registers(
 
     tolerance_ppm is the error of each device's crystal. A payload_length of 0 selects packets that start with their
     length. Without a power in dBm the amplifier stays at its lowest setting.
+
+    The caller checks the settings against the limits above, as settings beyond them give wrong registers.
     """
     offset = largest_offset(frequency, tolerance_ppm)
     channel_filter = bisect_left(
