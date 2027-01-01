@@ -1,0 +1,13 @@
+packages:
+  common: !include common.yaml
+
+# Ethernet instead of WiFi: compiles DeviceInfoResponse.ethernet_mac_address
+ethernet:
+  type: LAN8720
+  mdc_pin: 23
+  mdio_pin: 32
+  clk:
+    pin: 0
+    mode: CLK_EXT_IN
+  phy_addr: 0
+  power_pin: 33
