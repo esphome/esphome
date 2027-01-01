@@ -290,6 +290,34 @@ TEST_F(ContactTest, WorksWithBadReception) {
   EXPECT_GE(right, 185);
 }
 
+TEST_F(ContactTest, IsNotReportedAsSilentOnceItIsUnpaired) {
+  this->pair_();
+  this->contact_.move(true);
+  this->run_(1000);
+  this->hub_->unpair(1);
+  this->contact_.move(false);
+  this->run_until_([this] { return this->contact_.is_ready; });
+  // It can still send until it has forgotten the key
+  this->contact_.report(this->contact_.status(), 0x85, this->radio_.now + 300);
+  this->run_(2000);
+  EXPECT_FALSE(this->contact_.paired);
+  EXPECT_FALSE(connected);
+  const int failures = this->entity_->failures;
+  connected = true;  // To see whether it is published again
+  this->run_(20 * 60 * 1000);
+  EXPECT_EQ(this->entity_->failures, failures);
+  EXPECT_TRUE(connected);
+  this->hub_->pair(1, QR_CODE);
+  this->run_(20000);
+  ASSERT_TRUE(this->contact_.paired);
+  this->contact_.move(true);
+  this->run_(1000);
+  EXPECT_TRUE(connected);
+  this->run_(16 * 60 * 1000);
+  EXPECT_FALSE(connected);
+  EXPECT_EQ(this->entity_->failures, failures + 1);
+}
+
 class TwoContactsTest : public ContactTest {
  protected:
   void create() override {
