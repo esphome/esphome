@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import display, esp32, uart
@@ -6,13 +8,15 @@ from esphome.const import (
     CONF_BRIGHTNESS,
     CONF_ID,
     CONF_ON_TOUCH,
+    CONF_UART_ID,
     PLATFORM_ESP32,
     PLATFORM_ESP8266,
 )
-from esphome.core import CORE
+from esphome.core import CORE, core_data_accessor
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import Nextion, nextion_ref
+from . import DOMAIN, Nextion, nextion_ref
 from .base_component import (
     CONF_AUTO_WAKE_ON_TOUCH,
     CONF_COMMAND_SPACING,
@@ -44,6 +48,15 @@ from .base_component import (
 
 CODEOWNERS = ["@senexcrenshaw", "@edwardtfn"]
 DEPENDENCIES = ["uart"]
+
+
+@dataclass
+class NextionData:
+    # A display with command_spacing is on the software UART of an ESP8266
+    rx_quiet_wait: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, NextionData)
 
 
 def AUTO_LOAD() -> list[str]:
@@ -139,6 +152,15 @@ CONFIG_SCHEMA = cv.All(
 def _final_validate(config: ConfigType) -> None:
     if CORE.is_esp32:
         esp32.validate_task_wdt_enabled(config, CONF_TFT_UPLOAD_WATCHDOG_TIMEOUT)
+    # A software UART cannot receive while it sends, so a command there waits for a quiet line
+    if (
+        CORE.is_esp8266
+        and CONF_COMMAND_SPACING in config
+        and uart.esp8266_uses_software_serial(
+            fv.get_declaring_config(config[CONF_UART_ID])
+        )
+    ):
+        _get_data().rx_quiet_wait = True
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
@@ -225,6 +247,8 @@ async def to_code(config):
     if command_spacing := config.get(CONF_COMMAND_SPACING):
         cg.add_define("USE_NEXTION_COMMAND_SPACING")
         cg.add(var.set_command_spacing(command_spacing.total_milliseconds))
+        if _get_data().rx_quiet_wait:
+            cg.add_define("USE_NEXTION_RX_QUIET_WAIT")
 
     cg.add(var.set_startup_override_ms(config[CONF_STARTUP_OVERRIDE_MS]))
 

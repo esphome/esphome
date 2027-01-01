@@ -9,12 +9,19 @@ ESPHOME_LOG_TAG(TAG, "nextion");
 
 // Sleep safe commands
 void Nextion::soft_reset() {
-  // Sent at once, past the pacer: a held-back rest is not queued, and the display restarts anyway
-  if (this->is_setup()) {
-    this->write_command_("rest");
-  } else {
+  if (!this->is_setup()) {
     ESP_LOGW(TAG, "Not set up, reset ignored");
+    return;
   }
+#ifdef USE_NEXTION_COMMAND_SPACING
+  // The display would take it as waveform values, so it goes out in order with the commands that wait behind the addt
+  if (this->is_addt_sent_()) {
+    this->add_no_result_to_queue_with_command_("soft_reset", "rest");
+    return;
+  }
+#endif  // USE_NEXTION_COMMAND_SPACING
+  // Sent at once, past the pacer: a held-back rest is not queued, and the display restarts anyway
+  this->write_command_("rest");
 }
 
 void Nextion::set_wake_up_page(uint8_t wake_up_page) {

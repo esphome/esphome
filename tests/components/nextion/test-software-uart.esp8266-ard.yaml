@@ -1,0 +1,12 @@
+# GPIO4 and GPIO5 use the software UART, so USE_NEXTION_RX_QUIET_WAIT is defined
+substitutions:
+  tx_pin: GPIO4
+  rx_pin: GPIO5
+
+packages:
+  uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
+
+display:
+  - platform: nextion
+    id: main_lcd
+    command_spacing: 5ms

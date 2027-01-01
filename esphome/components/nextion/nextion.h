@@ -54,23 +54,43 @@ class NextionCommandPacer {
   uint8_t get_spacing() const { return spacing_ms_; }
 
   /**
-   * @brief Check if enough time has passed to send the next command.
+   * @brief Milliseconds until the next command may be sent, 0 if one may go out now.
    * @param now Current timestamp in milliseconds (use App.get_loop_component_start_time()
    *            for consistency with the rest of the queue timing).
-   * @return true if the spacing interval has elapsed since the last command was sent.
    */
-  bool can_send(uint32_t now) const { return (now - last_command_time_) >= spacing_ms_; }
+  uint32_t remaining(uint32_t now) const {
+    const uint32_t elapsed = now - this->last_command_time_;
+    const uint32_t wait = this->spacing_ms_ + this->wire_ms_;
+    return elapsed >= wait ? 0 : wait - elapsed;
+  }
 
   /**
    * @brief Record the transmit timestamp for the most recently sent command.
    * @param now Current timestamp in milliseconds, as returned by
    *            App.get_loop_component_start_time(). Must use the same clock
-   *            source as can_send() to avoid unsigned underflow.
+   *            source as remaining() to avoid unsigned underflow.
    */
-  void mark_sent(uint32_t now) { last_command_time_ = now; }
+  void mark_sent(uint32_t now) {
+    this->last_command_time_ = now;
+    this->wire_ms_ = 0;
+  }
+
+  /// Adds the time on the wire of a command sent past the spacing, such as a setup command. The spacing then counts
+  /// from the end of the commands sent so in this loop pass.
+  void add_wire_time(uint32_t now, uint32_t wire_us) {
+    if (this->last_command_time_ != now)
+      this->mark_sent(now);
+    this->wire_ms_ += (wire_us + 999) / 1000;
+  }
+
+  /// Whether a timeout to send held-back commands is planned, see Nextion::plan_pacer_wake_()
+  bool is_wake_planned() const { return this->wake_planned_; }
+  void set_wake_planned(bool planned) { this->wake_planned_ = planned; }
 
  private:
   uint8_t spacing_ms_;
+  bool wake_planned_{false};
+  uint16_t wire_ms_{0};  ///< Time on the wire of the commands sent past the spacing since last_command_time_
   uint32_t last_command_time_{0};
 };
 #endif  // USE_NEXTION_COMMAND_SPACING
@@ -1456,17 +1476,77 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #ifdef USE_NEXTION_COMMAND_SPACING
   NextionCommandPacer command_pacer_{0};
 
+  /// Plans a timeout in wait_ms that sends held-back commands and waveforms as loop() does, unless one is planned
+  void plan_pacer_wake_(uint32_t wait_ms);
+  /// Whether the pacer holds the next command back now; if so, a wake-up is planned for when it may go out
+  bool hold_for_pacer_(uint32_t now);
+
+#ifdef USE_NEXTION_RX_QUIET_WAIT
+  /// Milliseconds until the display has sent nothing for RX_QUIET_MS, 0 if a command may go out now
+  uint32_t rx_quiet_wait_ms_();
+  /// Loop start time (App.get_loop_component_start_time()) of the pass that last read bytes from the display
+  uint32_t last_rx_ms_{0};
+#endif  // USE_NEXTION_RX_QUIET_WAIT
+
+  /// Whether this display has a spacing above 0, which turns on the limits in must_hold_new_command_()
+  bool spacing_enabled_() const { return this->command_pacer_.get_spacing() > 0; }
+
+  /// Milliseconds until the pacer lets the next command out, 0 if it may go out now
+  uint32_t pacer_wait_ms_(uint32_t now);
+
+  /// Whether, with a spacing above 0, the queue holds MAX_UNANSWERED_COMMANDS entries
+  bool unanswered_limit_reached_() const;
+
+  /// Whether the front entry of the queue went out and waits for its answer
+  bool front_is_sent_() const {
+    return !this->nextion_queue_.empty() && this->nextion_queue_.front()->pending_command.empty();
+  }
+
+  /// Whether the front entry went out at least MAX_COMMAND_ANSWER_WAIT_MS ago and is still unanswered
+  bool is_front_answer_lost_(uint32_t now) const;
+
+  /// Drops the sent entries that are unanswered MAX_COMMAND_ANSWER_WAIT_MS after they went out, with the older ones
+  void drop_lost_commands_();
+
+  /// Whether a new command must wait in the queue instead of going out right away
+  bool must_hold_new_command_() const;
+
+  /// Whether the display sent something that loop() has not read or handled yet
+  bool has_unhandled_answers_();
+
   /**
-   * @brief Process any commands in the queue that are pending due to command spacing
+   * @brief Process any commands in the queue that are pending due to command spacing or a waveform transfer
    *
-   * This method checks if the first item in the nextion_queue_ has a pending command
-   * that was previously blocked by command spacing. If spacing now allows and a
-   * pending command exists, it attempts to send the command. Once successfully sent,
-   * the pending command is cleared and the queue item continues normal processing.
+   * With a spacing above 0 it first drops the sent entries still unanswered after MAX_COMMAND_ANSWER_WAIT_MS. Then
+   * it walks the queue, skips the entries that went out, and sends the held ones in order. It stops at a waiting
+   * waveform, at MAX_UNANSWERED_COMMANDS unanswered entries, at the loop limit or when the spacing has not elapsed.
    *
-   * Called from loop() to retry sending commands that were delayed by spacing.
+   * Called from loop() to retry sending commands that were held back (see must_hold_new_command_()), then the addt
+   * of a waiting waveform. A timeout calls it too when the spacing has elapsed before the next loop pass.
    */
   void process_pending_in_queue_();
+
+  /// Whether an addt went out and the display has not answered it with 0xFE yet. The display takes the bytes after its
+  /// 0xFE as waveform values, so nothing else may go out before them.
+  bool is_addt_sent_() const {
+#ifdef USE_NEXTION_WAVEFORM
+    // queue_time is 0 until the addt goes out
+    return !this->waveform_queue_.empty() && this->waveform_queue_.front()->queue_time != 0;
+#else   // USE_NEXTION_WAVEFORM
+    return false;
+#endif  // USE_NEXTION_WAVEFORM
+  }
+
+  /// Whether older commands still wait to go out, an addt waits for its 0xFE, or the filler for a lost 0xFE waits for
+  /// its error
+  bool must_queue_commands_() const {
+    return this->has_unsent_commands_() || this->is_addt_sent_() || this->connection_state_.waveform_filler_pending_;
+  }
+
+#ifdef USE_NEXTION_WAVEFORM
+  /// When the waveform values last went out
+  uint32_t values_sent_time_{0};
+#endif  // USE_NEXTION_WAVEFORM
 
   /**
    * @brief Whether the queue still holds a command that has not reached the wire.
@@ -1480,12 +1560,29 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
 #endif  // USE_NEXTION_COMMAND_SPACING
 
   std::list<NextionQueue *> nextion_queue_;
+  using QueueIterator = std::list<NextionQueue *>::iterator;
+  /// Removes the entry at `it`, answered or dropped, and returns the entry after it
+  QueueIterator erase_queue_entry_(QueueIterator it);
+  /// erase_queue_entry_() for an entry dropped without its answer; moves `it` to the next entry and returns whether
+  /// the dropped one was a setup command
+  bool drop_queue_entry_(QueueIterator &it);
 #ifdef USE_NEXTION_WAVEFORM
   /// Fixed-size ring buffer for waveform queue. Nextion supports at most 4 waveform
   /// channels (IDs 0-3), so 4 entries is both the correct maximum and a safe default.
   StaticRingBuffer<NextionQueue *, 4> waveform_queue_;
+  /// Releases the entry at the front of waveform_queue_ and removes it
+  void pop_waveform_entry_();
   /// Releases every entry of waveform_queue_ and empties it
   void clear_waveform_queue_();
+  /// pop_waveform_entry_() for an addt that sent no values; they stay in the sensor's buffer
+  void drop_waveform_entry_();
+  /// The display sent 0xFE: the values the addt announced go out
+  void send_waveform_values_();
+#ifdef USE_NEXTION_COMMAND_SPACING
+  /// is_addt_sent_(), but removes the entry of an addt whose 0xFE is taken as lost, see MAX_ADDT_WAIT_MS, and sends
+  /// filler for the values it announced. Also holds the commands while the filler's error may come.
+  bool must_wait_for_waveform_();
+#endif  // USE_NEXTION_COMMAND_SPACING
 #endif  // USE_NEXTION_WAVEFORM
   uint16_t recv_ret_string_(std::string &response, uint32_t timeout, bool recv_flag);
   void all_components_send_state_(bool force_update = false);
@@ -1512,8 +1609,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Status flags for Nextion display state management
    *
-   * Uses bitfields to pack multiple boolean states into a single byte,
-   * saving 5 bytes of RAM compared to individual bool variables.
+   * Uses bitfields to pack the boolean states into two bytes instead of one byte per flag.
    */
   struct {
     uint8_t is_connected_ : 1;              ///< Connection established with Nextion display
@@ -1522,9 +1618,15 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
     uint8_t nextion_reports_is_setup_ : 1;  ///< Nextion has reported successful initialization
     uint8_t is_updating_ : 1;               ///< TFT firmware update is currently in progress
     uint8_t auto_wake_on_touch_ : 1;        ///< Display should wake automatically on touch (default: true)
+    uint8_t waveform_done_pending_ : 1;     ///< Waveform values went out and their 0xFD has not come yet
     uint8_t startup_message_seen_ : 1;      ///< The last message was 0x00 0x00 0x00, after the first setup
-    uint8_t reserved_ : 1;                  ///< Reserved bits for future flag additions
+    uint8_t waveform_filler_pending_ : 1;   ///< The filler for a lost 0xFE went out, and its error may still come
   } connection_state_{};                    ///< Zero-initialized status flags (all start as false)
+#ifdef USE_NEXTION_WAVEFORM
+  /// The number of values the addt at the front of waveform_queue_ announced; only that one can be out. After its 0xFE,
+  /// the number of values that went out.
+  uint8_t addt_count_{0};
+#endif  // USE_NEXTION_WAVEFORM
 
   /// Sends bkcmd=3 and the configured brightness, start page, wake-up page, touch timeout and wake on touch
   void send_setup_commands_();
@@ -1534,10 +1636,15 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   void woke_up_();
   void process_nextion_commands_();
   void process_serial_();
+  /// Reads and handles what the display sent, then drops expired queue entries; loop() and the pacer wake-up do it
+  /// before they send
+  void read_answers_and_purge_();
   /// Drop queue entries older than max_q_age_ms_. Called from loop() so it also runs when the
   /// display sends no data at all (disconnected or asleep), which would otherwise grow the queue
   /// without bound.
   void purge_stale_queue_entries_();
+  /// Warns about the setup commands removed without an answer, then ends the setup if nothing else waits
+  void finish_setup_after_lost_(size_t unanswered_setup);
   /// Marks the display set up once the setup commands are sent and no queue entry waits for an answer
   void finish_setup_if_answered_();
   uint16_t touch_sleep_timeout_ = 0;
@@ -1563,7 +1670,7 @@ class Nextion final : public NextionBase, public PollingComponent, public uart::
   /**
    * @brief Add a command to the Nextion queue with a pending command for retry
    *
-   * This method creates a queue entry for a command that was blocked by command spacing.
+   * This method creates a queue entry for a command that must_hold_new_command_() or the pacer held back.
    * The command string is stored in the queue item's pending_command field so it can
    * be retried later when spacing allows. This ensures commands are not lost when
    * sent too quickly.

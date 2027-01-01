@@ -30,18 +30,30 @@ class NextionDisplayRestart : public NextionTest {
   }
 };
 
-// The answer to one setup command is lost. Once its entry is older than max_queue_age it is dropped, and the display is
-// set up anyway; before, it stayed without updates until a restart.
-TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
+// When the entry of a setup command whose answer was lost is dropped
+struct LostSetupAnswerCase {
+  const char *name;
+  uint16_t command_spacing_ms;
+  uint32_t drop_ms;
+};
+
+class NextionLostSetupAnswer : public NextionDisplayRestart,
+                               public ::testing::WithParamInterface<LostSetupAnswerCase> {};
+
+// The answer to one setup command is lost. Once its entry is dropped, the display is set up anyway; before, it stayed
+// without updates until a restart.
+TEST_P(NextionLostSetupAnswer, LostSetupAnswerStillEndsSetup) {
   WarningLog log;
   bool setup_done = false;
   this->nextion_.add_setup_state_callback([&setup_done]() { setup_done = true; });
+  this->nextion_.set_command_spacing(GetParam().command_spacing_ms);
   this->answer_setup_commands_but_last_();
   this->loop_at_(1630);
   EXPECT_FALSE(this->nextion_.is_setup());
 
-  // The default max_queue_age is 8 s
-  this->loop_at_(9630);
+  this->loop_at_(GetParam().drop_ms - 10);
+  EXPECT_FALSE(this->nextion_.is_setup());
+  this->loop_at_(GetParam().drop_ms);
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
   EXPECT_TRUE(this->nextion_.is_setup());
   EXPECT_TRUE(setup_done);
@@ -52,6 +64,16 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerStillEndsSetup) {
   this->nextion_.send_command("vis b0,1");
   EXPECT_EQ(this->uart_.commands, std::vector<std::string>{"vis b0,1"});
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    Drops, NextionLostSetupAnswer,
+    ::testing::Values(
+        // Without command_spacing it is dropped once it is older than max_queue_age, 8 s by default; it went out at
+        // 1620 ms
+        LostSetupAnswerCase{"MaxQueueAge", 0, 9621},
+        // With a command_spacing above 0 it is dropped 1 s after it went out, without waiting for max_queue_age
+        LostSetupAnswerCase{"After1s", 10, 2620}),
+    [](const ::testing::TestParamInfo<LostSetupAnswerCase> &info) { return std::string(info.param.name); });
 
 // After a display restart, setup commands that get no answer are reported like in the first setup. A command sent
 // after the setup is not counted.
@@ -74,6 +96,28 @@ TEST_F(NextionDisplayRestart, LostSetupAnswerAfterRestartIsReported) {
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
   EXPECT_TRUE(this->nextion_.is_setup());
   EXPECT_EQ(log.count("No answer to 2 setup commands"), 1u);
+}
+
+// With a command_spacing above 0, the setup commands without an answer after a display restart are removed after 1 s
+// and reported once, as setup commands only
+TEST_F(NextionDisplayRestart, LostSetupAnswerAfterRestartWithSpacingIsReportedOnce) {
+  WarningLog log;
+  this->nextion_.set_command_spacing(20);
+  this->nextion_.set_brightness(0.5f);
+  this->connect_display_();
+
+  this->send_startup_();
+  this->loop_at_(2000);
+  ASSERT_EQ(this->nextion_.queue_size(), 3u);
+  // Only bkcmd=3 is answered
+  this->uart_.send_success_answer();
+  this->loop_at_(2010);
+
+  this->loop_at_(3100);
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
+  EXPECT_TRUE(this->nextion_.is_setup());
+  EXPECT_EQ(log.count("No answer to 2 setup commands"), 1u);
+  EXPECT_EQ(log.count("No answer after"), 0u);
 }
 
 // With max_queue_age 0 nothing expires. An error answer to the last setup command still ends the setup.
@@ -190,26 +234,48 @@ TEST_P(NextionValuesWithoutHeader, ValueAfterThemAnswersItsQuery) {
 
 INSTANTIATE_TEST_SUITE_P(Counts, NextionValuesWithoutHeader, ::testing::Values(1, 2));
 
-// A value lost its 0x71 and came in after its query expired. The next query still gets its answer.
-TEST_F(NextionDisplayRestart, LateDamagedAnswerKeepsTheNextQuery) {
+// When the query of a value that lost its 0x71 is dropped before the value comes
+struct LateDamagedAnswerCase {
+  const char *name;
+  uint16_t command_spacing_ms;
+  uint32_t max_queue_age_ms;
+  uint32_t dropped_ms;
+};
+
+class NextionLateDamagedAnswer : public NextionDisplayRestart,
+                                 public ::testing::WithParamInterface<LateDamagedAnswerCase> {};
+
+// A value lost its 0x71 and came in after its query was dropped. The next query still gets its answer.
+TEST_P(NextionLateDamagedAnswer, LateDamagedAnswerKeepsTheNextQuery) {
   MockComponent damaged("n0.val");
   MockComponent next("n1.val");
-  this->nextion_.set_max_queue_age(200);
+  this->nextion_.set_command_spacing(GetParam().command_spacing_ms);
+  this->nextion_.set_max_queue_age(GetParam().max_queue_age_ms);
   this->connect_display_();
   this->loop_at_(2000);
   this->nextion_.add_to_get_queue(&damaged);
-  this->loop_at_(2300);
+  this->loop_at_(GetParam().dropped_ms);
   ASSERT_EQ(this->nextion_.queue_size(), 0u);
 
   this->uart_.send_from_display(std::string("\x05\x00\x00\x00", 4));
-  this->loop_at_(2310);
+  this->loop_at_(GetParam().dropped_ms + 10);
   this->nextion_.add_to_get_queue(&next);
   this->uart_.send_from_display(std::string("\x71\x08\x00\x00\x00", 5));
-  this->loop_at_(2320);
+  this->loop_at_(GetParam().dropped_ms + 20);
   EXPECT_FALSE(damaged.received);
   EXPECT_EQ(next.int_value, 8);
   EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
+
+INSTANTIATE_TEST_SUITE_P(Drops, NextionLateDamagedAnswer,
+                         ::testing::Values(
+                             // Without command_spacing the query is dropped once it is older than max_queue_age
+                             LateDamagedAnswerCase{"MaxQueueAge", 0, 200, 2300},
+                             // With a command_spacing above 0 it is dropped 1 s after it went out at 2000 ms
+                             LateDamagedAnswerCase{"After1s", 10, 8000, 3010}),
+                         [](const ::testing::TestParamInfo<LateDamagedAnswerCase> &info) {
+                           return std::string(info.param.name);
+                         });
 
 // A value, a touch event and a custom sensor can end with 0x00 0x00 0x00 too
 TEST_F(NextionDisplayRestart, DataThatEndsWithZerosIsNoRestart) {
@@ -298,18 +364,59 @@ TEST_F(NextionDisplayRestart, ValueReachesTheSensorThatAsked) {
 // go out again.
 TEST_F(NextionDisplayRestart, WaveformIsDropped) {
   WaveformSensor waveform(0);
+  waveform.add_value(10);
   waveform.add_value(20);
   this->connect_display_();
   this->loop_at_(2000);
   this->uart_.commands.clear();
   this->nextion_.add_addt_command_to_queue(&waveform);
-  ASSERT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,1"});
+  ASSERT_EQ(this->uart_.commands, std::vector<std::string>{"addt 1,0,2"});
   this->uart_.commands.clear();
 
   this->send_startup_();
   this->loop_at_(2010);
   this->loop_at_(2020);
+  this->loop_at_(8000);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"bkcmd=3", "thup=0"}));
+}
+
+// At 19200 baud the setup commands take about 21 ms on the wire. A command that waits for command_spacing goes out
+// 20 ms after they end, not 20 ms after the pass that sent them, so it does not start while the display answers them.
+TEST_F(NextionDisplayRestart, WaitingCommandWaitsForTheSetupCommandsOnTheWire) {
+  this->uart_.set_baud_rate(19200);
+  this->nextion_.set_brightness(0.5f);
+  this->nextion_.set_start_up_page(2);
+  this->connect_with_spacing_(20);
+  this->nextion_.send_command("vis b0,1");
+  this->nextion_.send_command("vis b1,1");
+
+  this->send_startup_();
+  this->loop_at_(2010);
+  this->loop_at_(2040);
+  EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "dim=50", "page 2", "thup=0"}));
+  this->loop_at_(2060);
+  EXPECT_EQ(this->uart_.commands.back(), "vis b1,1");
+}
+
+// A restart also ends the wait for the error that answers a filler sent before it. An error answer to a setup command
+// is then that command's own answer, and the answers after it are not shifted.
+TEST_F(NextionDisplayRestart, ErrorAfterRestartIsNotTakenForTheFillers) {
+  WaveformSensor waveform(0);
+  waveform.add_value(20);
+  this->connect_display_();
+  this->loop_at_(2000);
+  this->nextion_.add_addt_command_to_queue(&waveform);
+  // No 0xFE: after 5 s the addt is dropped and its filler goes out
+  this->loop_at_(7000);
+
+  this->send_startup_();
+  this->loop_at_(7010);
+  ASSERT_EQ(this->nextion_.queue_size(), 2u);
+  // bkcmd=3 is refused, thup=0 succeeds
+  this->uart_.send_from_display("\x1A\xFF\xFF\xFF");
+  this->uart_.send_success_answer();
+  this->loop_at_(7020);
+  EXPECT_EQ(this->nextion_.queue_size(), 0u);
 }
 
 // A command that still waits for command_spacing has not reached the display, so it stays queued. The display opens
@@ -334,21 +441,21 @@ TEST_F(NextionDisplayRestart, WaitingCommandsGoOutOnTheStartPage) {
 // The setup commands go in front of a command that still waits, and its age for max_queue_age starts again at the
 // restart, so it is not dropped for the time it waited before
 TEST_F(NextionDisplayRestart, WaitingCommandAgesFromTheRestart) {
-  this->nextion_.set_max_queue_age(200);
+  this->nextion_.set_max_queue_age(300);
   this->connect_with_spacing_(250);
   this->nextion_.send_command("vis b0,1");
   this->nextion_.send_command("vis b1,1");
 
-  // The display restarts at 2100 ms. At 2210 ms "vis b1,1" was queued 210 ms ago, and at 2250 ms the spacing lets it
-  // out.
+  // The display restarts at 2100 ms. At 2360 ms "vis b1,1" was queued 360 ms ago, and the spacing after the setup
+  // commands lets it out.
   this->send_startup_();
   this->loop_at_(2100);
   // With the setup commands answered, the waiting command is at the front, where the purge checks its age
   this->uart_.send_success_answer();
   this->uart_.send_success_answer();
   this->loop_at_(2150);
-  this->loop_at_(2210);
-  this->loop_at_(2250);
+  this->loop_at_(2310);
+  this->loop_at_(2360);
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0", "vis b1,1"}));
 }
 
@@ -373,6 +480,7 @@ TEST_F(NextionDisplayRestart, FullQueueKeepsTheSetupCommands) {
 
 // A sleep=1 that still waits when the display restarts is dropped, so the display stays awake and gets its settings
 TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
+  WarningLog log;
   this->connect_with_spacing_(100);
   this->nextion_.send_command("vis b0,1");
   this->nextion_.sleep(true);
@@ -383,6 +491,8 @@ TEST_F(NextionDisplayRestart, WaitingSleepCommandIsDropped) {
   this->loop_at_(2200);
   EXPECT_FALSE(this->nextion_.is_sleeping());
   EXPECT_EQ(this->uart_.commands, (std::vector<std::string>{"vis b0,1", "bkcmd=3", "thup=0"}));
+  // The waiting sleep=1; the startup bytes already removed vis b0,1 that went out
+  EXPECT_EQ(log.count("Display restarted, 1 queued commands dropped"), 1u);
 }
 
 // A display that slept before the restart is awake after it: it gets its settings, and the values that changed while

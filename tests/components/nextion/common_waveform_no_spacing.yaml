@@ -1,0 +1,12 @@
+# A waveform sensor on a display without command_spacing, so USE_NEXTION_WAVEFORM is defined and
+# USE_NEXTION_COMMAND_SPACING is not.
+display:
+  - platform: nextion
+    id: main_lcd
+
+sensor:
+  - platform: nextion
+    id: testwave
+    name: testwave
+    component_id: 2
+    wave_channel_id: 1
