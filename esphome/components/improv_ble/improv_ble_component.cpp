@@ -548,16 +548,12 @@ void ImprovBLEComponent::on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wi
 
 void ImprovBLEComponent::send_wifi_list_() {
   // Only RPC Result subscribers receive the notification; check them when the reply is ready.
-  uint16_t subscribed_mtu = UINT16_MAX;
-  uint16_t connected_mtu = UINT16_MAX;
+  // Without one the list is only read back, which long reads serve whole at any MTU
+  uint16_t mtu = UINT16_MAX;
   for (uint16_t conn_id : std::span(global_ble_server->get_clients(), global_ble_server->get_client_count())) {
-    const uint16_t client_mtu = global_ble_server->get_client_mtu(conn_id);
-    connected_mtu = std::min(connected_mtu, client_mtu);
     if (this->rpc_response_->is_subscribed(conn_id))
-      subscribed_mtu = std::min(subscribed_mtu, client_mtu);
+      mtu = std::min(mtu, global_ble_server->get_client_mtu(conn_id));
   }
-  // No subscriber: size it for any client that reads it back
-  const uint16_t mtu = subscribed_mtu != UINT16_MAX ? subscribed_mtu : connected_mtu;
 
   std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
   const auto list = build_wifi_network_list(wifi::global_wifi_component->get_scan_result(), mtu, buf);
