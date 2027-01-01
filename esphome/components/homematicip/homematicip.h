@@ -527,12 +527,29 @@ class Device final {
 #ifdef USE_HOMEMATICIP_SETTINGS
   Setting *settings_{nullptr};      // The first of a list
   Setting *sent_setting_{nullptr};  // Each is sent in several steps
-  uint16_t sent_value_{0};
 #endif
   Way way_;
+  static constexpr uint32_t RETRY_MS = 2500;
+  RateLimiter<RETRY_MS> retry_;  // Of a command that it ignored, as it may be busy
+#ifdef USE_HOMEMATICIP_ROUTER
+  static constexpr uint32_t ASK_MISSING_MS = 60000;
+  RateLimiter<ASK_MISSING_MS> ask_missing_;  // At the edge of its range, it comes and goes
+#endif
+#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
+  /// Starts anew with each message, and when the device does not reply. In all recordings, a device sends one at least
+  /// every 108 minutes.
+  RateLimiter<2 * 60 * 60 * 1000> status_check_;
+#endif
   const uint16_t type_;       // Of the model, which the device sends when it asks to be paired. 0 for any.
   uint16_t status_channels_;  // One bit for each channel
   uint16_t unasked_channels_{0};
+  uint16_t failures_{0};  // In sends, so that the frames of an interrupted exchange count as well
+#ifdef USE_HOMEMATICIP_SETTINGS
+  uint16_t sent_value_{0};
+#endif
+#ifdef USE_HOMEMATICIP_LEVELS
+  std::array<uint16_t, 8> level_durations_{};
+#endif
   const uint8_t channel_;
 #ifdef USE_HOMEMATICIP_SLEEPING
   bool is_sleeping_{false};
@@ -556,7 +573,6 @@ class Device final {
   uint8_t unlinked_buttons_{0};
 #endif
 #ifdef USE_HOMEMATICIP_LEVELS
-  std::array<uint16_t, 8> level_durations_{};
   std::array<uint8_t, 8> levels_{};
   uint8_t unsent_levels_{0};      // One bit for each, until the device has it
   uint8_t sent_level_{NO_LEVEL};  // Whose bit the answer to the command clears
@@ -567,22 +583,12 @@ class Device final {
 #ifdef USE_HOMEMATICIP_ROUTER
   bool can_route_{false};
   bool could_pass_on_{false};  // The missing devices were asked since it can route
-  static constexpr uint32_t ASK_MISSING_MS = 60000;
-  RateLimiter<ASK_MISSING_MS> ask_missing_;  // At the edge of its range, it comes and goes
 #endif
   bool is_last_certain_{true};  // Whether the command before the next one was answered or given up
   bool is_limited_{false};      // The next command had to wait, as there were too many
   bool is_interrupted_{false};  // The answer to the last message may still come
-  uint16_t failures_{0};        // In sends, so that the frames of an interrupted exchange count as well
   /// It sent the challenge back since the last failure. Before, frames may be recordings, and it may ignore commands.
   bool verified_{false};
-  static constexpr uint32_t RETRY_MS = 2500;
-  RateLimiter<RETRY_MS> retry_;  // Of a command that it ignored, as it may be busy
-#ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
-  /// Starts anew with each message, and when the device does not reply. In all recordings, a device sends one at least
-  /// every 108 minutes.
-  RateLimiter<2 * 60 * 60 * 1000> status_check_;
-#endif
 };
 
 /// How long the radio sent in the last hour, in slots of 5 minutes: the current one and all that are partly in the hour
