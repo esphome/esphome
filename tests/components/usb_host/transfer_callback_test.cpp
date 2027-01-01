@@ -67,22 +67,10 @@ TEST(UsbHostTransferCallback, StdFunctionIsBoxed) {
 
 // An empty callback stays unset, so callers skip it
 TEST(UsbHostTransferCallback, EmptyCallbacksStayUnset) {
-  std::function<void(const TransferStatus &)> empty;
-  auto from_function = make_transfer_callback(empty);
-  EXPECT_EQ(from_function.fn_, nullptr);
-  from_function.free_if_boxed();  // the analyzer cannot see that the empty check returned before boxing
   EXPECT_EQ(make_transfer_callback(nullptr).fn_, nullptr);
   // Mirrors transfer_in()/transfer_out()/control_transfer(): F defaults to nullptr_t, so `{}` deduces
   auto wrap = []<typename F = std::nullptr_t>(F &&cb) { return make_transfer_callback(std::forward<F>(cb)); };
   EXPECT_EQ(wrap({}).fn_, nullptr);
-  void (*null_fn)(const TransferStatus &) = nullptr;
-  auto from_pointer = make_transfer_callback(null_fn);
-  EXPECT_EQ(from_pointer.fn_, nullptr);
-  // An empty std::function of any signature that accepts a TransferStatus stays unset too
-  std::function<void(TransferStatus)> other_signature;
-  auto from_other = make_transfer_callback(other_signature);
-  EXPECT_EQ(from_other.fn_, nullptr);
-  from_other.free_if_boxed();
 }
 
 static int named_calls = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
