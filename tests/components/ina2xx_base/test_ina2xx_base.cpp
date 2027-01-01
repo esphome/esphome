@@ -118,6 +118,11 @@ TEST(INA2XXTest, ChargeOverflowFollowsTheDirectionOfTheLastReading) {
   // Overflows in the positive direction take the count back up
   expect_counts(REGISTER_COUNTS, true, -rollover + reading);
 
+  // Overflow between the two register reads: CHARGE is zero before the flag is seen, the direction is kept
+  expect_counts(NEGATIVE_COUNTS, false, -rollover - reading);
+  expect_counts(0, false, -rollover);
+  expect_counts(NEGATIVE_COUNTS, true, -2 * rollover - reading);
+
   ASSERT_TRUE(chip.reset_energy_counters());
   expect_counts(REGISTER_COUNTS, true, rollover + reading);
 }
