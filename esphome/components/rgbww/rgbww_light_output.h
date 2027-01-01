@@ -44,8 +44,9 @@ class RGBWWLightOutput final : public light::LightOutput {
   void write_state(light::LightState *state) override {
     float red, green, blue, cwhite, wwhite;
 #ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
-    state->current_values_as_rgbww(&red, &green, &blue, &cwhite, &wwhite, this->constant_brightness_,
-                                   this->cold_white_relative_brightness_, this->warm_white_relative_brightness_);
+    state->current_values_as_rgb(&red, &green, &blue);
+    state->current_values_as_cwww(&cwhite, &wwhite, this->constant_brightness_, this->cold_white_relative_brightness_,
+                                  this->warm_white_relative_brightness_);
 #else
     state->current_values_as_rgbww(&red, &green, &blue, &cwhite, &wwhite, this->constant_brightness_);
 #endif

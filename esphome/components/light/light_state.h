@@ -27,17 +27,14 @@ class LightState;
 
 /// How a cold/warm white light spreads its brightness over the two channels. The constant light below holds for
 /// a settled color temperature: a color temperature transition interpolates the stored channels, which dims the
-/// light midway in every mode. The relative brightnesses of current_values_as_cwww() weigh unequal channels in every
-/// mode.
+/// light midway in every mode.
 enum class ConstantBrightness : uint8_t {
   /// Each channel follows its own color temperature share; full brightness drives both fully at mid-range.
-  /// With relative brightnesses, the light follows the share: the stronger-needed channel is at the brightness.
   CONSTANT_BRIGHTNESS_DISABLED = 0,
-  /// The cold+warm light stays the same across color temperatures, at most what the weaker channel gives alone.
+  /// The cold+warm light stays the same across color temperatures, at most what one channel gives alone.
   CONSTANT_BRIGHTNESS_ENABLED,
 #ifdef USE_LIGHT_COLOR_TEMPERATURE_PRIORITY
-  /// Constant light up to half brightness with equal channels (less with unequal ones), then both channels up to
-  /// full where the color temperature allows.
+  /// Constant light up to half brightness, then both channels up to full where the color temperature allows.
   CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY,
 #endif
 };
@@ -427,15 +424,8 @@ class LightState : public EntityBase, public Component {
     this->current_values_as_rgbww(red, green, blue, cold_white, warm_white,
                                   constant_brightness_from_bool(constant_brightness));
   }
-#ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
-  /// See current_values_as_cwww() for the relative brightnesses.
-  void current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
-                               ConstantBrightness constant_brightness, float cold_white_relative_brightness = 1.0f,
-                               float warm_white_relative_brightness = 1.0f);
-#else
   void current_values_as_rgbww(float *red, float *green, float *blue, float *cold_white, float *warm_white,
                                ConstantBrightness constant_brightness);
-#endif
 
   void current_values_as_rgbct(float *red, float *green, float *blue, float *color_temperature,
                                float *white_brightness);
@@ -445,7 +435,9 @@ class LightState : public EntityBase, public Component {
   }
 #ifdef USE_LIGHT_WHITE_RELATIVE_BRIGHTNESS
   /// The relative brightnesses are each white channel's light at full output, the stronger exactly 1.0 (codegen
-  /// normalises cold_to_warm_ratio so); the mode then balances the light instead of the output levels.
+  /// normalises cold_to_warm_ratio so); the mode then balances the light instead of the output levels. Disabled
+  /// follows the share with the stronger-needed channel at the brightness; enabled stays at most what the weaker
+  /// channel gives alone; color_temperature_priority holds constant light to below half brightness.
   void current_values_as_cwww(float *cold_white, float *warm_white, ConstantBrightness constant_brightness,
                               float cold_white_relative_brightness = 1.0f, float warm_white_relative_brightness = 1.0f);
 #else

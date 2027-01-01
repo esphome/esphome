@@ -88,8 +88,6 @@ TEST(CwwwConstantBrightness, RgbwwForwardsMode) {
     float red, green, blue, cold, warm;
     light.state.current_values_as_rgbww(&red, &green, &blue, &cold, &warm, mode);
     EXPECT_EQ(std::make_pair(cold, warm), light.cwww(mode));
-    light.state.current_values_as_rgbww(&red, &green, &blue, &cold, &warm, mode, 0.62f, 1.0f);
-    EXPECT_EQ(std::make_pair(cold, warm), light.cwww(mode, 0.62f, 1.0f));
   }
 }
 
@@ -210,8 +208,7 @@ TEST(CwwwConstantBrightness, RelativeBrightnessSplitsLightWhenDisabled) {
       auto [half_cold, half_warm] = light.cwww(MODE_DISABLED, cold_relative, warm_relative);
       EXPECT_NEAR(std::max(half_cold, half_warm), light.state.gamma_correct_lut(0.5f), 1e-3f)
           << gamma << " " << cold_fraction;
-      if (cold + warm > 0.01f)
-        EXPECT_NEAR(half_cold / (half_cold + half_warm), cold / (cold + warm), 1e-3f) << gamma << " " << cold_fraction;
+      EXPECT_NEAR(half_cold / (half_cold + half_warm), cold / (cold + warm), 1e-3f) << gamma << " " << cold_fraction;
     }
   }
 }
