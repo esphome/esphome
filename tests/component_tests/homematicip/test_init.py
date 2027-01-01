@@ -13,6 +13,7 @@ from esphome import config_validation as cv
 from esphome.automation import ACTION_REGISTRY
 from esphome.components import homematicip
 from esphome.components.homematicip import (
+    binary_sensor,
     button,
     climate,
     cover,
@@ -34,6 +35,7 @@ KEY = "7E1C93A05BD2468F0E39C7614DB8F225"
 MODEL = "bosch-light-control"
 SHUTTER_MODEL = "bosch-shutter-control"
 PLUG = "bosch-smart-plug"
+CONTACT = "bosch-door-window-contact"
 THERMOSTAT = "bosch-thermostat-230v"
 VALVES = "hmip-falmot-c8"
 THERMOSTAT_SETTINGS = {"heating_type": "radiator", "valve_type": "normally_open"}
@@ -263,9 +265,11 @@ def test_a_wrong_pairing_code_is_refused(code: str) -> None:
         homematicip.PAIR_SCHEMA({"id": ID("hub"), "number": 1, "code": code})
 
 
+_CONTACT = "needs a door/window contact, but '{}' is a {}"
 _RELAY = "needs a relay, but '{}' is a {}"
 _THERMOSTAT = "needs a thermostat, but '{}' is a {}"
 _VALVES_NOT_RELAY = _RELAY.format(VALVES, "valve actuator")
+_CONTACT_NOT_RELAY = _RELAY.format(CONTACT, "door/window contact")
 _SHUTTER = "needs a shutter, but '{}' is a {}"
 
 
@@ -328,6 +332,11 @@ _SHUTTER = "needs a shutter, but '{}' is a {}"
         (cover, {}, VALVES, f"needs a shutter, but '{VALVES}' is a valve actuator"),
         (climate, {}, VALVES, _THERMOSTAT.format(VALVES, "valve actuator")),
         (valve, {}, MODEL, f"needs a valve actuator, but '{MODEL}' is a relay"),
+        (binary_sensor, {"opening": {}}, MODEL, _CONTACT.format(MODEL, "relay")),
+        (binary_sensor, {"low_battery": {}}, PLUG, _CONTACT.format(PLUG, "relay")),
+        (sensor, {"battery_voltage": {}}, MODEL, _CONTACT.format(MODEL, "relay")),
+        (light, {}, CONTACT, _CONTACT_NOT_RELAY),
+        (sensor, {"voltage": {}}, CONTACT, _CONTACT_NOT_RELAY),
     ],
 )
 def test_an_entity_needs_a_device_of_its_kind(
@@ -369,6 +378,11 @@ def test_every_device_has_a_signal_and_a_relay_also_a_meter(
         (light, {}, PLUG),
         (event, {"channel": 2}, MODEL),
         (event, {"channel": 2}, SHUTTER_MODEL),
+        (binary_sensor, {"opening": {}, "low_battery": {}}, CONTACT),
+        (binary_sensor, {"connected": {}}, CONTACT),
+        (binary_sensor, {"connected": {}}, MODEL),
+        (sensor, {"battery_voltage": {}, "signal_strength": {}}, CONTACT),
+        (sensor, {"signal_strength": {}}, MODEL),
     ],
 )
 def test_an_entity_fits_its_device(
@@ -577,9 +591,10 @@ def test_the_readings_fit_a_recorded_value(key: str, expected: float) -> None:
     assert number * reading.step + reading.offset == pytest.approx(expected)
 
 
-def test_a_sensor_entry_needs_a_sensor() -> None:
+@pytest.mark.parametrize("platform", [binary_sensor, sensor])
+def test_a_sensor_entry_needs_a_sensor(platform: ModuleType) -> None:
     with pytest.raises(cv.Invalid, match="at least one of"):
-        sensor.CONFIG_SCHEMA({"homematicip_device_id": "device"})
+        platform.CONFIG_SCHEMA({"homematicip_device_id": "device"})
 
 
 def test_a_switch_is_a_relay_without_a_type() -> None:
@@ -742,3 +757,14 @@ def test_a_device_that_does_not_reply_is_not_connected(test_main: str) -> None:
         "binary_sensor_binarysensor_id->publish_state(esphome__arg_connected);"
         in test_main
     )
+
+
+def test_the_contact_gets_its_values(test_main: str) -> None:
+    """As recorded: the state in channel 1, and the voltage of the battery in channel 0."""
+    expected = (
+        "homematicip::Device(0x16AF73, 257, 1, true)",
+        "esphome__arg_status.find(3, 0), 0, 8, 0, false, 0.1f, 0)",
+        "esphome__arg_status, homematicip_contact->state_channel())",
+        "homematicip::publish_low_battery(",
+    )
+    assert [code for code in expected if code not in test_main] == []

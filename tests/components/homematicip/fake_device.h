@@ -34,6 +34,7 @@ static constexpr Key LABEL_KEY_2{0xFF, 0xEE, 0xDD, 0xCC, 0xBB, 0xAA, 0x99, 0x88,
 static const char *const QR_CODE_2 = "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";
 static constexpr Sgtin SGTIN_2{0x30, 0x14, 0xF7, 0x11, 0xA0, 0, 0, 0, 0, 0, 0, 2};
 static constexpr uint32_t DEVICE_2 = ACCESS_POINT + 255;
+static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 2;
 static constexpr uint32_t UNPAIRED_ADDRESS = 0x1ED165;
 
 /// A frame that also acknowledges the one before it.
@@ -621,6 +622,7 @@ class AccessPointTest : public ::testing::Test {
     static constexpr uint32_t HOURS_MS = 3 * 60 * 60 * 1000;
     if (0u - millis() < HOURS_MS)
       delay(HOURS_MS);
+    this->forget_timers_();
     this->hub_ = std::make_unique<HomematicIP>(&this->radio_, &this->clock_, ACCESS_POINT, NETWORK_KEY);
     for (auto &of_device : entities)
       of_device.clear();
@@ -641,6 +643,14 @@ class AccessPointTest : public ::testing::Test {
     this->radio_.loss = 0;
     this->radio_.jammed = false;
     this->run_(30000);  // Until nothing is left to send
+    this->forget_timers_();
+  }
+  // Those of a device that sleeps, as they would call a hub that is gone
+  void forget_timers_() {
+    if (this->hub_ != nullptr) {
+      for (const uint32_t number : {DEVICE - ACCESS_POINT, DEVICE_2 - ACCESS_POINT, DEVICE_3 - ACCESS_POINT})
+        App.scheduler.cancel_timeout(this->hub_.get(), number);
+    }
   }
   void start_() { this->hub_->call(); }
   void run_(uint32_t ms, bool with_main_loop = true) {

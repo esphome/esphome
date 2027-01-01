@@ -25,6 +25,7 @@ TEST(HomematicIPSensor, ReadsTheNumbers) {
   EXPECT_FLOAT_EQ(read(meter, 56, 12, false, 0.1f), 224);
   EXPECT_FLOAT_EQ(read(meter, 68, 12, true, 0.01f, 50), 49.98f);
   EXPECT_FLOAT_EQ(read({0, 1, 0x35, 0, 0, 0, 0, 0x8D, 0x40, 2}, 68, 12, true, 0.01f, 50), 50.02f);
+  EXPECT_FLOAT_EQ(read({0x19}, 0, 8, false, 0.1f), 2.5f);  // A battery
 }
 
 TEST(HomematicIPSensor, ReadsAHighPower) {

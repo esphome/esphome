@@ -68,8 +68,7 @@ class OtaHttpRequestComponent final : public ota::OTAComponent, public Parented<
 #endif
     return true;
   }
-  /// Ends an update begun with begin_flash() that will not flash, with OTA_ERROR, the only end every listener resumes
-  /// on
+  /// Ends an update begun with begin_flash() that will not flash, with OTA_ERROR, so the listeners resume
   void abort_flash(uint8_t error = ota::OTA_RESPONSE_ERROR_UNKNOWN) {
 #ifdef USE_OTA_STATE_LISTENER
     this->started_ = false;

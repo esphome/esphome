@@ -64,8 +64,8 @@ static constexpr uint32_t PRESS_REPEAT_MS = 30000;  // Without an answer, the de
 // Frames from a press to the one that proves it. The device may answer earlier requests for its counter in between.
 static constexpr uint32_t MAX_UNVERIFIED_FRAMES = 3;
 #endif
-static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;        // A press must not count much later
-static constexpr uint32_t PAIRING_DELAY_MS = 170;           // A router repeats a request to be paired in the meantime
+static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;  // Someone can hold back a press or a proof, to send it later
+static constexpr uint32_t PAIRING_DELAY_MS = 170;     // A router repeats a request to be paired in the meantime
 static constexpr uint32_t PAIRING_TIME_MS = 5 * 60 * 1000;  // Devices ask for 3 minutes after a press of their button
 static constexpr uint32_t ACKNOWLEDGEMENT_TIMEOUT_MS = 150;
 static constexpr uint32_t BUSY_TIMEOUT_MS = 500;
@@ -101,6 +101,11 @@ static constexpr uint32_t AIRTIME_SLOT_MS = 5 * 60 * 1000;
 
 // The counter limit is written to flash once for so many frames, when half of them are left. A restart skips the rest.
 static constexpr uint32_t COUNTER_BLOCK = 50;
+
+#ifdef USE_HOMEMATICIP_SLEEPING
+// In all recordings, a device that sleeps sends a message every 2 to 3 minutes, and some of them get lost
+static constexpr uint32_t MAX_SILENCE_MS = 15 * 60 * 1000;
+#endif
 
 // Some devices send a frame to this address every 10 minutes
 static constexpr uint32_t ALL_ROUTERS = 0xF00001;
@@ -261,11 +266,15 @@ void Device::take_level_() {
 #endif
 }
 
-void Device::finish_level_() {
+void Device::finish_level_([[maybe_unused]] bool accepted) {
 #ifdef USE_HOMEMATICIP_LEVELS
   const uint8_t index = std::exchange(this->sent_level_, NO_LEVEL);
-  if (index < this->levels_.size())  // Else it was set again meanwhile, or it was another command
+  if (index < this->levels_.size()) {  // Else it was set again meanwhile, or it was another command
     this->unsent_levels_ &= ~(1 << index);
+    // Not published yet if a newer command waits. That one stays, as it is for another channel.
+    if (!accepted && this->is_replaced_())
+      this->publish_({}, false);
+  }
   this->is_level_waiting_ = this->unsent_levels_ != 0;
 #endif
 }
@@ -319,6 +328,9 @@ void HomematicIP::setup() {
     for (Setting *setting = device->first_setting_(); setting != nullptr; setting = setting->next_)
       setting->setup_();
     device->request_(Task::TASK_STATUS);
+#ifdef USE_HOMEMATICIP_SLEEPING
+    this->expect_message_(*device);
+#endif
   }
 }
 
@@ -371,8 +383,10 @@ static bool is_press(const Frame &frame) {
 }
 
 Frame HomematicIP::make_counter_(Device &device, uint8_t kind, uint32_t last_counter) {
-  if (kind == COUNTER_REQUEST)
+  if (kind == COUNTER_REQUEST) {
     device.challenge_ = this->counter_;  // The device replies with its counter and this frame's one
+    device.challenged_at_ = App.get_loop_component_start_time();
+  }
   uint8_t payload[COUNTER_SIZE] = {0, kind};
   put_be32(&payload[2], last_counter);
   return this->seal_(device, Content::CONTENT_COUNTER, payload);
@@ -458,11 +472,12 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 }
 
 Frame HomematicIP::make_reply_(Device &device, const Frame &frame) {
-  // After pairing, the device ignores everything else until it knows the counter. For a press, this also works as an
-  // acknowledgement, and the reply shows whether it is one of the last frames that the device sent. The same goes for a
-  // message without the router that was needed before, as it can be a recording of one that got lost.
+  // After pairing, the device ignores everything else until it knows the counter. For a press, or a message of a device
+  // that then sleeps again, this also works as an acknowledgement. The reply shows whether it was sent just before. The
+  // same goes for a message without the router that was needed before, as it can be a recording of one that got lost.
   const bool needs_proof =
-      !is_forwarded(frame) && (is_press(frame) || (device.way_.router() != nullptr && is_message(frame)));
+      !is_forwarded(frame) &&
+      (is_press(frame) || (is_message(frame) && (device.sleeps_() || device.way_.router() != nullptr)));
   if ((confirms_pairing(frame) || (!device.verified_ && needs_proof)) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REQUEST, frame.counter());
   if (is_counter(frame, COUNTER_REQUEST) && this->has_counter_())
@@ -679,7 +694,8 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   const bool is_asking = this->current_task_(device) == Task::TASK_COUNTER;
   if (is_counter(frame, COUNTER_REPLY)) {
     const uint32_t echoed = encode_value<uint32_t>(&payload[2]);
-    if (echoed == device.challenge_ || (is_asking && echoed == this->exchange_.frame.counter())) {
+    if ((echoed == device.challenge_ && now - device.challenged_at_ < MAX_UNVERIFIED_MS) ||
+        (is_asking && echoed == this->exchange_.frame.counter())) {
       device.challenge_ = 0;  // It counts only once
       device.verified_ = true;
       if (device.way_.router() == nullptr)
@@ -693,7 +709,11 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   if (!device.verified_) {
     const bool is_own_press = is_press(frame) && !is_forwarded(frame);
     // After a restart, nobody knows which presses are older. The device behind the router sends it again.
-    if (is_message(frame) && !is_own_press && counter > device.counter_ && (!is_press(frame) || device.counter_ != 0)) {
+    const bool can_be_new = counter > device.counter_ && (!is_press(frame) || device.counter_ != 0);
+    // A device that sleeps cannot be asked again. Its counter may start anew when someone changes the battery.
+    const Device *const last = this->find_device_(this->unverified_.source());
+    const bool can_replace = last == nullptr || !last->sleeps_() || now - this->unverified_at_ >= MAX_UNVERIFIED_MS;
+    if (is_message(frame) && !is_own_press && (device.sleeps_() || (can_be_new && can_replace))) {
       this->unverified_ = frame;
       this->unverified_at_ = now;
     }
@@ -707,7 +727,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     // Someone else could send an older press again, and after a restart, nobody knows which ones are older
     if (is_own_press && counter > device.unverified_counter_ && !device.is_custom_()) {
       if (device.unverified_press_[0] != 0 && device.unverified_press_[1] != payload[1])
-        this->log_ignored_press_(device);  // Only the last one is kept
+        this->log_ignored_(device, LOG_STR("press"));  // Only the last one is kept
       device.unverified_counter_ = counter;
       // The last press may have come over a router, and so with another counter
       const bool is_known =
@@ -716,7 +736,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
         std::copy_n(payload.begin(), device.unverified_press_.size(), device.unverified_press_.begin());
         device.unverified_at_ = now;
       } else {
-        this->log_ignored_press_(device);
+        this->log_ignored_(device, LOG_STR("press"));
       }
     }
 #endif
@@ -724,6 +744,9 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   device.counter_ = counter;
   device.publish_contact_(true, rssi, now);
+#ifdef USE_HOMEMATICIP_SLEEPING
+  this->expect_message_(device);
+#endif
   if (frame.acknowledges())
     this->receive_acknowledgement_(device, now);
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
@@ -732,16 +755,21 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
         now - device.unverified_at_ < MAX_UNVERIFIED_MS) {
       this->receive_message_(device, press, now);  // The device sent it just before
     } else {
-      this->log_ignored_press_(device);
+      this->log_ignored_(device, LOG_STR("press"));
     }
   }
   device.unverified_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next press
 #endif
   // What the device sent just before this frame, so it is not an older recording. Without an answer, some devices carry
   // out nothing for 13 s.
-  if (this->unverified_.source() == frame.source() && this->unverified_.counter() + 1 == counter &&
-      now - this->unverified_at_ < MAX_UNVERIFIED_MS)
-    this->receive_content_(device, this->unverified_, rssi, now);
+  if (this->unverified_.source() == frame.source()) {
+    const Frame last = std::exchange(this->unverified_, {});
+    if (last.counter() + 1 == counter && now - this->unverified_at_ < MAX_UNVERIFIED_MS) {
+      this->receive_content_(device, last, rssi, now);
+    } else {
+      this->log_ignored_(device, LOG_STR("message"));
+    }
+  }
   this->receive_content_(device, frame, rssi, now);
 }
 
@@ -776,6 +804,9 @@ void HomematicIP::receive_forwarded_(Device &router, const Frame &frame, float r
   device->verified_ = false;
   device->challenge_ = 0;
   device->publish_contact_(true, rssi, now);
+#ifdef USE_HOMEMATICIP_SLEEPING
+  this->expect_message_(*device);
+#endif
   this->receive_message_(*device, frame.payload(), now);
 }
 
@@ -798,11 +829,9 @@ void HomematicIP::receive_message_(Device &device, std::span<const uint8_t> mess
   this->stop_sent_ = stop_sent;
 }
 
-#ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-void HomematicIP::log_ignored_press_(const Device &device) {
-  ESP_LOGD(TAG, "Device %" PRIu32 ": press ignored, as it may be a recording", this->number_(device));
+void HomematicIP::log_ignored_(const Device &device, const LogString *what) {
+  ESP_LOGD(TAG, "Device %" PRIu32 ": %s ignored, as it may be a recording", this->number_(device), LOG_STR_ARG(what));
 }
-#endif
 
 #ifdef USE_HOMEMATICIP_CUSTOM
 void HomematicIP::log_message_(const Device &device, const LogString *verb, std::span<const uint8_t> message) {
@@ -850,6 +879,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
   const bool is_late = is_reply && !is_answer && device.is_interrupted_;
   if (!is_answer && device.must_repeat_stop_(now))
     device.retry_.reset();  // It may have moved
+  const bool is_accepted = type != TYPE_ANSWER || message[2] < ANSWER_ERROR;
   bool is_ignored = false;
   // The answer ends it, but the router may still pass on the move before it
   const Command stop = is_answer && device.must_repeat_stop_(now) ? device.command_ : Command{};
@@ -881,7 +911,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     if (has_values)
       this->receive_settings_(device, message);
 #endif
-    this->finish_exchange_(type != TYPE_ANSWER || message[2] < ANSWER_ERROR);
+    this->finish_exchange_(is_accepted);
     if (!stop.empty() && device.command_.empty()) {
       const Command next = device.next_command_;  // It may have to wait, and replaces the stop as soon as it is sent
       device.send_next_step(stop);
@@ -890,7 +920,7 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     }
   }
   if (is_answer && task == Task::TASK_COMMAND)
-    device.finish_level_();  // Only now, as a waiting level would keep a refusal from the entities
+    device.finish_level_(is_accepted);  // Only now, as a waiting level would keep a refusal from the entities
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
   if (type == TYPE_BUTTON && device.button_publisher_ != nullptr) {
     // With the same number, it is the same press, as the answer to it was lost
@@ -926,7 +956,7 @@ void HomematicIP::finish_late_command_(Device &device) {
   device.unrequest_(Task::TASK_COMMAND);
   if (this->exchange_.device == &device)
     this->exchange_.others &= ~static_cast<uint8_t>(Task::TASK_COMMAND);
-  device.finish_level_();
+  device.finish_level_(true);  // Only called once the command was confirmed
 }
 
 void HomematicIP::receive_acknowledgement_(const Device &device, uint32_t now) {
@@ -1123,6 +1153,18 @@ void HomematicIP::report_failure_(Device &device, const LogString *failure) {
   if (!device.is_replaced_())  // Else the new command is still to come
     device.publish_({}, true);
 }
+
+#ifdef USE_HOMEMATICIP_SLEEPING
+void HomematicIP::expect_message_(Device &device) {
+  if (!device.is_sleeping_)
+    return;
+  this->set_timeout(this->number_(device), MAX_SILENCE_MS, [this, &device]() {
+    device.verified_ = false;  // Someone could have recorded a message that did not arrive, to send it much later
+    device.publish_contact_(false, NAN, App.get_loop_component_start_time());
+    this->report_failure_(device, LOG_STR("no message for 15 minutes that is certain to be new"));
+  });
+}
+#endif
 
 bool HomematicIP::start_exchange_(uint32_t now) {
   // A stop goes first, but not twice in a row, as an automation may send them all the time

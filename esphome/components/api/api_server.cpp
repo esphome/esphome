@@ -281,6 +281,10 @@ void APIServer::loop() {
       client_index++;
     }
   }
+#ifdef USE_CAMERA
+  // Last: a state update must not wait for an image, and a late image is fine
+  this->send_camera_images_();
+#endif
 #ifdef USE_API_IDLE_LOOP_OFF
   // teardown() calls loop() every 1 ms with the scheduler stopped, so a wake timer per pass would pile up
   if (!did_work && !this->shutting_down_)
@@ -436,18 +440,26 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
 
     ESP_LOGD(TAG, "Accept %s", peername);
 
+    auto *conn = this->add_client_(std::move(sock));
+    if (conn == nullptr) {
+      ESP_LOGW(TAG, "Out of memory, rejecting %s", peername);
+      continue;
+    }
 #ifdef USE_API_LOOPBACK_CLIENTS
     uint32_t ipv4;
-    this->add_client_(std::move(sock))->flags_.loopback =
+    conn->flags_.loopback =
         socket::sockaddr_to_ipv4((struct sockaddr *) &source_addr, &ipv4) && (ntohl(ipv4) >> 24) == 127;
-#else
-    this->add_client_(std::move(sock));
 #endif
   }
 }
 
 APIConnection *APIServer::add_client_(std::unique_ptr<socket::Socket> sock) {
+  // On a failed allocation sock goes out of scope, which closes it
   auto *conn = new APIConnection(std::move(sock), this);  // NOLINT(cppcoreguidelines-owning-memory)
+  if (conn == nullptr || conn->helper_ == nullptr) {
+    delete conn;  // NOLINT(cppcoreguidelines-owning-memory)
+    return nullptr;
+  }
   this->clients_[this->api_connection_count_++].reset(conn);
   conn->start();
 
@@ -472,6 +484,10 @@ APIConnection *APIServer::add_outgoing_client_(std::unique_ptr<socket::Socket> s
     return nullptr;
   }
   auto *conn = this->add_client_(std::move(sock));
+  if (conn == nullptr) {
+    ESP_LOGW(TAG, "Dropping outgoing connection (%s)", LOG_STR_LITERAL("out of memory"));
+    return nullptr;
+  }
   // After start(): sends our server hello first so the peer can pick the key
   conn->mark_outgoing();
   return conn;
@@ -856,9 +872,34 @@ void APIServer::on_log(uint8_t level, const char * /*tag*/, const char *message,
 
 #ifdef USE_CAMERA
 void APIServer::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
+  bool taken = false;
   for (auto &c : this->active_clients()) {
     if (!c->flags_.remove)
-      c->set_camera_state(image);
+      taken |= c->set_camera_state(image);
+  }
+  // loop() sends it; a camera that runs after the server in a loop pass does not wait for the next one
+  if (taken)
+    this->camera_high_freq_.start();
+}
+
+// The clients take turns, one chunk each, so every client makes progress in every pass. Sending stops once this
+// loop() pass has taken CAMERA_SEND_BUDGET_MS, so a large image does not hold the main loop until every client has it.
+void APIServer::send_camera_images_() {
+  const uint32_t pass_start = App.get_loop_component_start_time();
+  while (true) {
+    bool sent = false;
+    for (auto &c : this->active_clients())
+      sent |= c->try_send_camera_image_();
+    if (!sent) {
+      // Sent, or waiting for room in a socket, which the normal loop interval covers
+      this->camera_high_freq_.stop();
+      return;
+    }
+    if (millis() - pass_start >= CAMERA_SEND_BUDGET_MS) {
+      // The other components get their turn, then the next pass goes on at once, also after a blocked socket freed
+      this->camera_high_freq_.start();
+      return;
+    }
   }
 }
 #endif

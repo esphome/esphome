@@ -54,6 +54,7 @@ CONF_SLAT_TIME = "slat_time"
 CONF_TURN_ON_AFTER_POWER_FAILURE = "turn_on_after_power_failure"
 CONF_VALVE_TYPE = "valve_type"
 
+KIND_CONTACT = "door/window contact"
 KIND_RELAY = "relay"
 KIND_SHUTTER = "shutter"
 KIND_THERMOSTAT = "thermostat"
@@ -77,6 +78,7 @@ MODELS = {
     "bosch-light-control": (KIND_RELAY, 355, 3, 2),
     "bosch-shutter-control": (KIND_SHUTTER, 354, 3, 2),
     MODEL_PLUG: (KIND_RELAY, 273, 2, 0),
+    "bosch-door-window-contact": (KIND_CONTACT, 257, 1, 0),
     "hmip-falmot-c8": (KIND_VALVES, 592, 1, 0),
     # Any device. The log shows its messages, and automations get them.
     CONF_CUSTOM: (KIND_CUSTOM, 0, 0, 0),
@@ -95,6 +97,7 @@ SETTINGS = {
 }
 # Settings that a kind of device needs, with their options in the order of their values
 REQUIRED_SETTINGS = {
+    KIND_CONTACT: {},
     KIND_RELAY: {},
     KIND_SHUTTER: {},
     KIND_THERMOSTAT: {
@@ -330,7 +333,11 @@ async def to_code(config: ConfigType) -> None:
         device_address = HexInt(address + device[CONF_NUMBER])
         kind, type_, channel, _ = MODELS[device[CONF_MODEL]]
         channel = device.get(CONF_CHANNEL, channel)
-        var = cg.new_Pvariable(device[CONF_ID], device_address, type_, channel)
+        args = [device_address, type_, channel]
+        if kind == KIND_CONTACT:  # It sleeps
+            cg.add_define("USE_HOMEMATICIP_SLEEPING")
+            args.append(True)
+        var = cg.new_Pvariable(device[CONF_ID], *args)
         cg.add(_register_device(hub, var))
         if kind == KIND_CUSTOM:
             cg.add_define("USE_HOMEMATICIP_CUSTOM")

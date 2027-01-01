@@ -99,6 +99,19 @@ struct FakeMotor : public FakeDevice {
   bool is_moving{false};
 };
 
+/// It sleeps, so it only hears what follows its own messages.
+struct FakeSleepingContact : public FakeDevice {
+  explicit FakeSleepingContact(Radio &radio) : FakeDevice(radio, 257) {}
+  Bytes status() override { return {0, 0x80, 2, 1, uint8_t(this->is_open ? 200 : 0)}; }
+  Bytes command(const Bytes & /*command*/) override { return {}; }
+  void tell(bool is_open) {
+    this->is_open = is_open;
+    this->report(this->status(), 0x05);
+  }
+  void set_reach(bool is_near) { this->hears_access_point = this->is_heard = is_near; }
+  bool is_open{false};
+};
+
 /// What someone near the lamp can record: all that it sends, also what the hub does not hear.
 struct Recorder : public FakeDevice {
   explicit Recorder(Radio &radio) : FakeDevice(radio, 1) {}
@@ -114,7 +127,6 @@ struct Recorder : public FakeDevice {
 
 static const char *const QR_CODE_3 = "XX01SG3014F711A000000000000003DLK00112233445566778899AABBCCDDEEFF";
 static constexpr Sgtin SGTIN_3{0x30, 0x14, 0xF7, 0x11, 0xA0, 0, 0, 0, 0, 0, 0, 3};
-static constexpr uint32_t DEVICE_3 = ACCESS_POINT + 2;
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 static bool is_connected;
@@ -155,10 +167,10 @@ class RouterTest : public AccessPointTest {
     this->run_(5000);
     this->lost_ = presses = 0;
   }
-  // The motor or the other plug
-  void add_third_(FakeDevice &device, uint8_t channel) {
+  // The motor, the contact or the other plug
+  void add_third_(FakeDevice &device, uint8_t channel, bool is_sleeping = false) {
     device.sgtin = SGTIN_3;
-    this->third_device_ = std::make_unique<Device>(DEVICE_3, device.type, channel);
+    this->third_device_ = std::make_unique<Device>(DEVICE_3, device.type, channel, is_sleeping);
     this->hub_->register_device(this->third_device_.get());
     this->radio_.devices.push_back(&device);
     this->pair_number_(device, 2, QR_CODE_3);
@@ -227,6 +239,7 @@ class RouterTest : public AccessPointTest {
   FakeSwitch lamp_{this->radio_};
   FakePlug plug_{this->radio_};
   FakeMotor motor_{this->radio_};
+  FakeSleepingContact contact_{this->radio_};
   std::unique_ptr<Device> lamp_device_, plug_device_, third_device_;
   std::unique_ptr<Setting> range_extender_, lamp_setting_;
   std::unique_ptr<HomematicIPSwitch> relay_;
@@ -965,6 +978,32 @@ TEST_F(RouterTest, KeepsAMessageUntilThePlugIsKnown) {
 }
 
 // The plug does not hear the hub for an hour, and sends nothing meanwhile, so its proof has the next counter
+// Its silence is the only sign that it is gone, so what the plug passes on has to count as well
+TEST_F(RouterTest, HearsAContactThatSleeps) {
+  this->pair_both_();
+  this->add_third_(this->contact_, 1, true);
+  this->third_device_->set_contact_publisher([](bool connected, float /*rssi*/) { is_connected = connected; });
+  static int opening;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+  this->third_device_->set_status_publisher([](const Status &status) {
+    const auto value = status.find(2, 1);
+    opening = value.empty() ? -1 : value[0];
+    return false;
+  });
+  for (const bool is_near : {false, true, false}) {
+    this->contact_.set_reach(is_near);
+    for (int i = 0; i < 4; i++) {
+      this->contact_.tell(i % 2 == 0);
+      this->run_(3000);
+      EXPECT_EQ(opening, i % 2 == 0 ? 200 : 0) << is_near;
+      this->run_(10 * 60 * 1000);
+      EXPECT_TRUE(is_connected) << is_near;
+    }
+  }
+  this->run_(6 * 60 * 1000);
+  EXPECT_FALSE(is_connected);
+  EXPECT_EQ(opening, -1);
+}
+
 TEST_F(RouterTest, AnOldPressDoesNotCountWhenThePlugIsKnown) {
   this->pair_both_();
   this->go_away_and_report_();
