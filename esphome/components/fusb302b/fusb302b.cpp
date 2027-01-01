@@ -27,6 +27,8 @@ static constexpr UBaseType_t TASK_PRIORITY = 18;
 static constexpr uint32_t STARTUP_DELAY_MS = 2000;
 static constexpr uint32_t CC_SETTLE_MS = 5;
 static constexpr uint32_t CC_POLL_INTERVAL_MS = 500;
+// Leave time to send Request within tSenderResponse (24-30 ms), even in an established contract
+static constexpr uint32_t ATTACHED_POLL_INTERVAL_MS = 5;
 static constexpr uint32_t PD_POLL_INTERVAL_MS = 100;
 static constexpr uint32_t SINK_TX_POLL_INTERVAL_MS = 5;
 // Safety net in case an interrupt edge is missed while attached and idle
@@ -70,13 +72,15 @@ void FUSB302B::setup() {
   if (!this->setup_check(this->init_chip_(), LOG_STR("Initialization failed")))
     return;
 
-  this->interrupt_pin_->setup();
+  if (this->interrupt_pin_ != nullptr)
+    this->interrupt_pin_->setup();
   // The task must exist before the interrupt is attached, since the ISR notifies it
   if (!this->setup_check(
           this->task_.create(FUSB302B::task_func, "fusb302b", TASK_STACK_SIZE, this, TASK_PRIORITY, false),
           LOG_STR("Failed to create task")))
     return;
-  this->interrupt_pin_->attach_interrupt(&FUSB302B::gpio_intr, this, gpio::INTERRUPT_FALLING_EDGE);
+  if (this->interrupt_pin_ != nullptr)
+    this->interrupt_pin_->attach_interrupt(&FUSB302B::gpio_intr, this, gpio::INTERRUPT_FALLING_EDGE);
 }
 
 void FUSB302B::queue_event_(uint8_t event) {
@@ -188,7 +192,11 @@ void FUSB302B::dump_config() {
                 this->get_request_voltage());
 #endif
   LOG_I2C_DEVICE(this);
-  LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
+  if (this->interrupt_pin_ == nullptr) {
+    ESP_LOGCONFIG(TAG, "  Interrupt Pin: none, polling every %" PRIu32 " ms while attached", ATTACHED_POLL_INTERVAL_MS);
+  } else {
+    LOG_PIN("  Interrupt Pin: ", this->interrupt_pin_);
+  }
 #ifdef USE_SENSOR
   LOG_SUB_SENSORS(this);
 #endif
@@ -198,7 +206,8 @@ void FUSB302B::dump_config() {
 }
 
 void FUSB302B::on_shutdown() {
-  this->interrupt_pin_->detach_interrupt();
+  if (this->interrupt_pin_ != nullptr)
+    this->interrupt_pin_->detach_interrupt();
   // The task parks itself instead of being deleted, so it can never be stopped in the middle of an I2C transfer
   if (this->task_.is_created())
     xTaskNotify(this->task_.get_handle(), NOTIFY_STOP, eSetBits);
@@ -254,6 +263,9 @@ void FUSB302B::run_task_() {
            (this->waiting_for_source_caps_ && this->source_cap_step_ == SourceCapStep::SOURCE_CAP_STEP_GET_PENDING) ||
            keepalive_due))
         wait_ms = SINK_TX_POLL_INTERVAL_MS;
+      // Without the pin, only polling sees the messages of the source
+      if (this->interrupt_pin_ == nullptr)
+        wait_ms = std::min(wait_ms, ATTACHED_POLL_INTERVAL_MS);
     }
     uint32_t bits = 0;
     // At least one tick: below 200 Hz the 5 ms poll would round down to no wait and keep the I2C bus busy
@@ -268,12 +280,17 @@ void FUSB302B::run_task_() {
       this->request_pending_ = this->attached_;
     }
 
-    // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
-    // already low has no falling edge: keep servicing while the pin stays asserted.
-    if (bits & NOTIFY_IRQ)
+    if (this->interrupt_pin_ != nullptr) {
+      // While attached every wake reads the chip, so a detach with a lost VBUS edge is still seen
+      if ((bits & NOTIFY_IRQ) || this->attached_)
+        this->handle_interrupt_();
+      // INT_N is held low until the interrupt registers are read, so a new event that arrives while it is
+      // already low has no falling edge: keep servicing while the pin stays asserted.
+      for (uint8_t i = 0; i < MAX_IRQ_ROUNDS && !this->interrupt_pin_->digital_read(); i++)
+        this->handle_interrupt_();
+    } else {
       this->handle_interrupt_();
-    for (uint8_t i = 0; i < MAX_IRQ_ROUNDS && !this->interrupt_pin_->digital_read(); i++)
-      this->handle_interrupt_();
+    }
 
     if (!this->attached_) {
       this->try_attach_();
@@ -363,11 +380,10 @@ void FUSB302B::handle_interrupt_() {
   const uint8_t interrupta = regs[2];
   const uint8_t status0 = regs[4];
   uint8_t status1 = regs[5];
-  const uint8_t interrupt = regs[6];
 
-  if ((interrupt & FUSB_INTERRUPT_I_VBUSOK) && !(status0 & FUSB_STATUS0_VBUSOK)) {
-    if (this->attached_)
-      this->detach_();
+  // Reading INTERRUPT can clear a VBUS edge newer than STATUS0.
+  if (this->attached_ && !(status0 & FUSB_STATUS0_VBUSOK)) {
+    this->detach_();
     return;
   }
   if (interrupta & FUSB_INTERRUPTA_I_HARDRST) {
@@ -544,7 +560,12 @@ void FUSB302B::detach_() {
   this->attached_ = false;
   this->waiting_for_source_caps_ = false;
   this->request_pending_ = false;
-  this->reset_pd_();
+  // Stop sending GoodCRC, or capabilities acknowledged before the next attach get no request and the source resets.
+  // If a write fails, the software reset in init_chip_() does the same once the chip answers again.
+  if (!this->write_byte(FUSB_SWITCHES1, FUSB_SWITCHES1_SPECREV_REV2) || !this->reset_pd_()) {
+    this->enter_error_();
+    return;
+  }
   this->clear_contract_();
   this->set_state_(PdState::PD_STATE_DISCONNECTED);
 }
