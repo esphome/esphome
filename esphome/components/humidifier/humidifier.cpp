@@ -81,6 +81,26 @@ bool Humidifier::set_mode(size_t index) {
   return ok;
 }
 
+void log_humidifier(const char *tag, const char *prefix, const char *type, Humidifier *obj) {
+  if (!log_entity_header(tag, prefix, type, obj)) {
+    return;
+  }
+  LOG_ENTITY_ICON(tag, prefix, *obj);
+  LOG_ENTITY_DEVICE_CLASS(tag, prefix, *obj);
+  const auto &traits = obj->traits;
+  ESP_LOGCONFIG(tag,
+                "%s  Target humidity: %.0f%% to %.0f%%, step %.0f%%\n"
+                "%s  Reports activity: %s",
+                prefix, traits.get_min_humidity(), traits.get_max_humidity(), traits.get_humidity_step(), prefix,
+                YESNO(traits.get_supports_active()));
+  if (!traits.get_modes().empty()) {
+    ESP_LOGCONFIG(tag, "%s  Modes:", prefix);
+    for (const char *mode : traits.get_modes()) {
+      ESP_LOGCONFIG(tag, "%s    - %s", prefix, mode);
+    }
+  }
+}
+
 void Humidifier::publish_state() {
 #if defined(USE_HUMIDIFIER) && defined(USE_CONTROLLER_REGISTRY)
   ControllerRegistry::notify_humidifier_update(this);

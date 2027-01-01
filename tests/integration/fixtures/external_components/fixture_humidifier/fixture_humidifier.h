@@ -3,9 +3,12 @@
 #include <cmath>
 
 #include "esphome/core/component.h"
+#include "esphome/core/log.h"
 #include "esphome/components/humidifier/humidifier.h"
 
 namespace esphome::fixture_humidifier {
+
+ESPHOME_LOG_TAG(TAG, "fixture_humidifier");
 
 class FixtureHumidifier final : public Component, public humidifier::Humidifier {
  public:
@@ -14,6 +17,8 @@ class FixtureHumidifier final : public Component, public humidifier::Humidifier 
     this->traits.set_modes(MODES);
     this->traits.set_supports_active(true);
   }
+
+  void dump_config() override { LOG_HUMIDIFIER("", "Fixture Humidifier", this); }
 
  protected:
   // Optimistic: assumes the device took every field of the call

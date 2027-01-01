@@ -227,4 +227,13 @@ TEST(Humidifier, ConfirmedTargetOffTheCommandGridIsKept) {
   EXPECT_EQ(humidifier.get_target_humidity(), 20);
 }
 
+// A platform's dump_config() logs through LOG_HUMIDIFIER; a null entity must be skipped, not dereferenced
+TEST(Humidifier, LogHumidifierSkipsNullAndLogsTraits) {
+  log_humidifier("test", "", "Humidifier", nullptr);
+  TestHumidifier humidifier;
+  humidifier.traits.set_supports_active(true);
+  log_humidifier("test", "  ", "Humidifier", &humidifier);
+  EXPECT_FALSE(humidifier.has_state());
+}
+
 }  // namespace esphome::humidifier

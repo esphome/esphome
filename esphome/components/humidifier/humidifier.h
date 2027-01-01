@@ -13,6 +13,8 @@
 
 namespace esphome::humidifier {
 
+#define LOG_HUMIDIFIER(prefix, type, obj) log_humidifier(TAG, prefix, LOG_STR_LITERAL(type), obj)
+
 class Humidifier;
 
 class HumidifierCall {
@@ -114,5 +116,8 @@ class Humidifier : public EntityBase {
   bool on_ : 1 {false};
   bool active_ : 1 {false};
 };
+
+/// Entity header, device class, icon and traits for a platform's dump_config(); use LOG_HUMIDIFIER.
+void log_humidifier(const char *tag, const char *prefix, const char *type, Humidifier *obj);
 
 }  // namespace esphome::humidifier
