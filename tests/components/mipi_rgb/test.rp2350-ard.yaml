@@ -1,3 +1,6 @@
+rp2:
+  board: pimoroni_pico_plus_2w
+
 display:
   - platform: mipi_rgb
     model: RPI
