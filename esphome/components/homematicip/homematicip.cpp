@@ -614,8 +614,12 @@ void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &requ
   const auto accept =
       make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_, counter, random);
 #ifdef USE_HOMEMATICIP_UNPAIR
-  if (pairing.device->unpairing_ && this->drop_requests_(*pairing.device))
+  if (pairing.device->unpairing_ && this->drop_requests_(*pairing.device)) {
     this->report_failure_(*pairing.device, LOG_STR("command dropped, as it was unpaired"));
+    // An automation may have sent it again just now, but the next device must not get it either
+    this->drop_requests_(*pairing.device);
+    pairing.device->command_.clear();
+  }
   pairing.device->unpairing_ = pairing.device->unpaired_ = false;
 #endif
   this->pairing_reply_ = Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept);

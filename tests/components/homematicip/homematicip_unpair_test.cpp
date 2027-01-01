@@ -305,6 +305,24 @@ TEST_F(UnpairTest, ACommandForADeviceThatIsGoneIsNotSentToTheNextOne) {
   }
 }
 
+// An automation can send it again when it is reported as lost, which is just before the next device is paired
+TEST_F(UnpairTest, ACommandThatIsSentAgainIsNotSentToTheNextDevice) {
+  for (const uint32_t asks_after_ms : {30, 300, 1000}) {
+    SCOPED_TRACE(asks_after_ms);
+    this->start_with_lamp_();
+    entities[0].emplace_back([this](const Status &status) {
+      if (status.message.empty())
+        this->device_->send_command({2, 4, 200});
+      return false;
+    });
+    this->radio_.devices.clear();
+    this->hub_->unpair(1);
+    this->device_->send_command({2, 4, 200});
+    this->hub_->pair(1, QR_CODE_2);
+    this->replace_lamp_(asks_after_ms);
+  }
+}
+
 // An automation may send a command again each time it is reported as lost
 TEST_F(UnpairTest, ACommandThatIsSentAgainEachTimeIsNotReportedAllTheTime) {
   this->start_with_lamp_();
