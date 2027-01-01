@@ -191,6 +191,7 @@ class ESPNowComponent final : public Component {
   void on_wifi_connect_state_(StringRef ssid, std::span<const uint8_t, 6> bssid);
 #endif
   void enable_();
+  void start_radio_without_wifi_();
   void handle_received_(ESPNowPacket &packet);
   /// Finish the packet in flight, if any.
   void finish_send_(esp_err_t status);
