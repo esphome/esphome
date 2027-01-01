@@ -243,11 +243,31 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     // Set by a stop until the audio held at the stop is dropped; meanwhile nothing is read, so a write blocked on a
     // full buffer cannot store that audio after the stop
     bool drop_pending = false;
-    // Dropped frames are reported as played, so a mixer stops waiting for them
-    auto drop_held_audio = [&]() {
-      const uint32_t dropped = this->current_stream_info_.bytes_to_frames(audio_source->clear_buffered_data());
-      if (dropped > 0)
-        this->audio_output_callback_(dropped, esp_timer_get_time());
+    // Drops what is buffered except the newest keep bytes, the audio stored since the stop. Dropped frames are
+    // reported as played, so a mixer stops waiting for them
+    auto drop_held_audio = [&](size_t keep) {
+      const size_t buffered = audio_source->buffered_bytes();
+      size_t dropped = buffered > keep ? buffered - keep : 0;
+      if (keep == 0) {
+        audio_source->clear_buffered_data();
+      } else {
+        dropped -= dropped % this->current_stream_info_.frames_to_bytes(1);
+        size_t left = dropped;
+        while (left > 0 && (audio_source->available() > 0 || audio_source->fill(0) > 0)) {
+          const size_t skipped = std::min(audio_source->available(), left);
+          audio_source->consume(skipped);
+          left -= skipped;
+        }
+        dropped -= left;
+        // The rest of the exposed region is kept audio, which the read loop only processes right after fill()
+        if (audio_source->available() > 0) {
+          this->apply_software_volume_(audio_source->mutable_data(), audio_source->available());
+          this->swap_esp32_mono_samples_(audio_source->mutable_data(), audio_source->available());
+        }
+      }
+      const uint32_t frames = this->current_stream_info_.bytes_to_frames(dropped);
+      if (frames > 0)
+        this->audio_output_callback_(frames, esp_timer_get_time());
     };
     while (true) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
@@ -266,15 +286,11 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         // The speaker keeps running, so it reports IDLE once drained, like a drain().
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
       }
-      if (drop_pending) {
-        // Waits for running writes to leave; audio stored since the stop keeps everything, so a new sound is not cut
-        if (this->write_gate_.close_unless_written_since_mark()) {
-          drop_held_audio();
-          this->write_gate_.open();
-          drop_pending = false;
-        } else if (this->write_gate_.reopen_if_written_since_mark()) {
-          drop_pending = false;
-        }
+      // Waits for running writes to leave, so the audio stored since the stop is counted exactly and kept
+      if (drop_pending && this->write_gate_.close_when_no_writer()) {
+        drop_held_audio(this->write_gate_.bytes_since_mark());
+        this->write_gate_.open();
+        drop_pending = false;
       }
 
       if (this->audio_stream_info_ != this->current_stream_info_) {
@@ -456,7 +472,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
             if (closed) {
               // A drop still waiting for a write, or a second stop, can leave held audio
               if (stop_requested)
-                drop_held_audio();
+                drop_held_audio(0);
               ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
               break;
             }

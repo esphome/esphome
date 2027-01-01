@@ -171,4 +171,49 @@ TEST(I2SWriteGate, IgnoresARefusedWriteAfterTheMark) {
   EXPECT_TRUE(gate.close_unless_written_since_mark());
 }
 
+// The drop keeps exactly the bytes of writes begun after the stop
+TEST(I2SWriteGate, CountsOnlyTheBytesOfWritesBegunAfterTheMark) {
+  WriteGate gate;
+  uint32_t old_mark;
+  uint32_t new_mark;
+  gate.open();
+  ASSERT_TRUE(gate.begin_write(old_mark));
+  gate.mark();
+  ASSERT_TRUE(gate.begin_write(new_mark));
+  gate.end_write(100, new_mark);
+  gate.end_write(50, old_mark);
+  EXPECT_EQ(gate.bytes_since_mark(), 100u);
+  gate.mark();
+  EXPECT_EQ(gate.bytes_since_mark(), 0u);
+}
+
+// The count stops at its limit instead of wrapping into the mark it belongs to
+TEST(I2SWriteGate, SaturatesTheByteCount) {
+  WriteGate gate;
+  uint32_t m;
+  gate.open();
+  gate.mark();
+  for (int i = 0; i < 3; i++) {
+    ASSERT_TRUE(gate.begin_write(m));
+    gate.end_write(0x800000, m);
+  }
+  EXPECT_EQ(gate.bytes_since_mark(), 0xFFFFFFu);
+  EXPECT_TRUE(gate.written_since_mark());
+}
+
+// A drop waits until no write runs, and refuses new writes meanwhile
+TEST(I2SWriteGate, ClosesForADropOnlyWithoutAWriter) {
+  WriteGate gate;
+  uint32_t m;
+  uint32_t refused;
+  gate.open();
+  ASSERT_TRUE(gate.begin_write(m));
+  gate.mark();
+  EXPECT_FALSE(gate.close_when_no_writer());
+  EXPECT_FALSE(gate.begin_write(refused));
+  gate.end_write(1, m);
+  EXPECT_TRUE(gate.close_when_no_writer());
+  EXPECT_EQ(gate.bytes_since_mark(), 0u);
+}
+
 }  // namespace esphome::i2s_audio::testing
