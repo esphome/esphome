@@ -12,6 +12,8 @@
 
 namespace esphome::midea::ac {
 
+static const char *const TAG = "midea";
+
 static void set_sensor(Sensor *sensor, float value) {
   if (sensor != nullptr && (!sensor->has_state() || sensor->get_raw_state() != value))
     sensor->publish_state(value);
@@ -374,8 +376,31 @@ void AirConditioner::dump_config() {
              "Failed to get 0xB5 capabilities report. Suggest to disable it in config and manually set your "
              "appliance options.");
   }
+  this->base_.dump_config();
   this->dump_traits_(Constants::TAG);
   this->dump_sub_sensors_(Constants::TAG);
+#ifdef USE_BINARY_SENSOR
+  LOG_BINARY_SENSOR("  ", "Defrost", this->defrost_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Water Pump", this->water_pump_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Filter Alert", this->filter_alert_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Display", this->display_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Follow Me", this->follow_me_binary_sensor_);
+  LOG_BINARY_SENSOR("  ", "Self Cleaning", this->self_cleaning_binary_sensor_);
+#endif
+#ifdef USE_SWITCH
+  LOG_SWITCH("  ", "Purifier", this->purifier_switch_);
+  LOG_SWITCH("  ", "Fahrenheit", this->fahrenheit_switch_);
+  LOG_SWITCH("  ", "Jet Cool", this->jet_cool_switch_);
+  LOG_SWITCH("  ", "Breeze Away", this->breeze_away_switch_);
+  LOG_SWITCH("  ", "Breezeless", this->breezeless_switch_);
+  LOG_SWITCH("  ", "Out Silent", this->out_silent_switch_);
+  LOG_SWITCH("  ", "iECO", this->ieco_switch_);
+  LOG_SWITCH("  ", "Sound", this->sound_switch_);
+#endif
+#ifdef USE_NUMBER
+  LOG_NUMBER("  ", "Fan Speed", this->fan_speed_number_);
+  LOG_NUMBER("  ", "Target Humidity", this->target_humidity_number_);
+#endif
 }
 
 /* ACTIONS */
@@ -545,7 +570,8 @@ void Appliance::m_onIdle() {
   // point, so they are sent in order and a queued request never carries an older state than a later one.
   if (this->queue_next_control_())
     return;
-  // Group and properties queries take turns with the status query, so the climate state keeps its refresh rate
+  // Group and properties queries take turns with the status query, so the climate state is refreshed every second
+  // request, however many groups are polled
   if (!this->status_turn_ && this->queue_next_data_query_()) {
     this->status_turn_ = true;
     return;
@@ -642,11 +668,31 @@ void Appliance::on_query_failed_(uint8_t slot) {
   if (slot == PROPERTIES_SLOT) {
     ESP_LOGW(Constants::TAG, "No reply to the properties query, not sending it again");
     this->polled_properties_ = 0;
+    this->stopped_queries_ |= 1U << PROPERTIES_SLOT;
     return;
   }
   ESP_LOGW(Constants::TAG, "No reply to the group %u query, not sending it again; its values stay unknown",
            group_id(slot));
-  this->polled_groups_ &= ~(1U << slot);
+  this->stop_group_(slot);
+}
+
+void Appliance::stop_group_(uint8_t idx) {
+  this->polled_groups_ &= ~(1U << idx);
+  this->stopped_queries_ |= 1U << idx;
+}
+
+void Appliance::dump_config() const {
+  ESP_LOGCONFIG(TAG,
+                "  [x] Energy format: %s\n"
+                "  [x] iECO number: %u",
+                this->energy_format_ == MideaEnergyFormat::MIDEA_ENERGY_FORMAT_BINARY ? "BINARY" : "BCD",
+                this->ieco_number_);
+  for (uint8_t idx = 0; idx < static_cast<uint8_t>(MideaGroup::MIDEA_GROUP_COUNT); ++idx) {
+    if (this->stopped_queries_ & (1U << idx))
+      ESP_LOGCONFIG(TAG, "  [x] Group %u query: stopped", group_id(idx));
+  }
+  if (this->stopped_queries_ & (1U << PROPERTIES_SLOT))
+    ESP_LOGCONFIG(TAG, "  [x] Properties query: stopped");
 }
 
 /* ############### */
@@ -670,7 +716,7 @@ ResponseStatus Appliance::read_group_(MideaGroup group, const FrameData &data) {
   this->failed_rounds_[idx] = QUERY_ANSWERED;
   const DecodeResult result = decode_group(group, d, size, this->energy_format_, this->state_);
   if (result != DecodeResult::DECODE_RESULT_OK)
-    this->polled_groups_ &= ~(1U << idx);
+    this->stop_group_(idx);
   if (result == DecodeResult::DECODE_RESULT_TOO_SHORT) {
     ESP_LOGW(Constants::TAG, "Group %u reply has only %u bytes; its values stay unknown", id, size);
     return ResponseStatus::RESPONSE_OK;
