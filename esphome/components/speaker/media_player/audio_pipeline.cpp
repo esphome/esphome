@@ -193,6 +193,7 @@ AudioPipelineState AudioPipeline::process_state() {
       // An idle stop or media switch may leave a hard stop pending. Clear it for the new media
       // so its buffered audio can finish at the end.
       this->hard_stop_ = false;
+      this->is_finishing_ = false;
       this->is_playing_ = true;
       return AudioPipelineState::PLAYING;
     }
@@ -208,10 +209,14 @@ AudioPipelineState AudioPipeline::process_state() {
     return AudioPipelineState::ERROR_DECODING;
   }
 
-  if ((event_bits & EventGroupBits::READER_MESSAGE_FINISHED) &&
-      (!(event_bits & EventGroupBits::READER_MESSAGE_LOADED_MEDIA_TYPE) &&
-       (event_bits & EventGroupBits::DECODER_MESSAGE_FINISHED))) {
-    // Tasks are finished and there's no media in between the reader and decoder
+  // Finished bits stay set while a worker is idle, so they only count once the reader took the init command
+  static constexpr EventBits_t FINISHED_BITS =
+      EventGroupBits::READER_MESSAGE_FINISHED | EventGroupBits::DECODER_MESSAGE_FINISHED;
+  static constexpr EventBits_t DONE_MASK = FINISHED_BITS | EventGroupBits::READER_MESSAGE_LOADED_MEDIA_TYPE |
+                                           EventGroupBits::READER_COMMAND_INIT_FILE |
+                                           EventGroupBits::READER_COMMAND_INIT_HTTP;
+  if ((event_bits & DONE_MASK) == FINISHED_BITS) {
+    // Tasks are finished, no init command is waiting and there's no media in between the reader and decoder
 
     if (event_bits & EventGroupBits::PIPELINE_COMMAND_STOP) {
       // Stop command is fully processed, so clear the command bit
@@ -310,6 +315,14 @@ esp_err_t AudioPipeline::start_tasks_() {
   return ESP_OK;
 }
 
+bool AudioPipeline::take_reader_command_(EventBits_t event_bits) {
+  // Clear the init command even when stopping, so it is not replayed once the stop is done
+  xEventGroupClearBits(this->event_group_, EventGroupBits::READER_MESSAGE_FINISHED |
+                                               EventGroupBits::READER_COMMAND_INIT_FILE |
+                                               EventGroupBits::READER_COMMAND_INIT_HTTP);
+  return !(event_bits & EventGroupBits::PIPELINE_COMMAND_STOP);
+}
+
 void AudioPipeline::read_task(void *params) {
   AudioPipeline *this_pipeline = (AudioPipeline *) params;
 
@@ -324,10 +337,7 @@ void AudioPipeline::read_task(void *params) {
         pdFALSE,                                                                              // Wait for all the bits,
         portMAX_DELAY);  // Block indefinitely until bit is set
 
-    if (!(event_bits & EventGroupBits::PIPELINE_COMMAND_STOP)) {
-      xEventGroupClearBits(this_pipeline->event_group_, EventGroupBits::READER_MESSAGE_FINISHED |
-                                                            EventGroupBits::READER_COMMAND_INIT_FILE |
-                                                            EventGroupBits::READER_COMMAND_INIT_HTTP);
+    if (this_pipeline->take_reader_command_(event_bits)) {
       InfoErrorEvent event;
       event.source = InfoErrorSource::READER;
       esp_err_t err = ESP_OK;

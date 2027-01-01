@@ -97,6 +97,8 @@ class AudioPipeline final {
   void set_pause_state(bool pause_state);
 
  protected:
+  friend struct AudioPipelineTestAccess;
+
   /// @brief Allocates the event group and info error queue.
   /// @return ESP_OK if successful or ESP_ERR_NO_MEM if it is unable to allocate all parts
   esp_err_t allocate_communications_();
@@ -104,6 +106,9 @@ class AudioPipeline final {
   /// @brief Common start code for the pipeline, regardless if the source is a file or url.
   /// @return ESP_OK if successful or an appropriate error if not
   esp_err_t start_tasks_();
+
+  /// @brief Clears the reader init command and reports whether to start reading. Returns false when stopping.
+  bool take_reader_command_(EventBits_t event_bits);
 
   const char *base_name_;
   UBaseType_t priority_;

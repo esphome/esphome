@@ -2067,7 +2067,17 @@ def cpp_unit_test_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     dropped from the selection; socket has only pytest files.
     """
     tests_dir = tmp_path / "tests" / "components"
-    for component in ("time", "sntp", "api"):
+    for component in (
+        "time",
+        "sntp",
+        "api",
+        "audio_http",
+        "loopback",
+        "ring_buffer",
+        "rtttl",
+        "speaker",
+        "speaker_source",
+    ):
         (tests_dir / component).mkdir(parents=True)
         (tests_dir / component / f"{component}.cpp").write_text("")
     (tests_dir / "homeassistant").mkdir()
@@ -2097,6 +2107,17 @@ def cpp_unit_test_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         (["tests/components/homeassistant/__init__.py"], []),
         (["tests/components/socket/conftest.py"], []),
         (["tests/components/time/test.esp32-idf.yaml"], []),
+        (
+            ["tests/components/speaker_source/__sdk/freertos/event_groups.h"],
+            [
+                "audio_http",
+                "loopback",
+                "ring_buffer",
+                "rtttl",
+                "speaker",
+                "speaker_source",
+            ],
+        ),
         (
             ["esphome/components/time/__init__.py", "tests/components/api/api.cpp"],
             ["api", "sntp", "time"],

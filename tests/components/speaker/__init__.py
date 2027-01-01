@@ -14,7 +14,9 @@ FREERTOS_DOUBLE = Path(__file__).parent.parent / "speaker_source" / "__sdk"
 def override_manifest(manifest: ComponentManifestOverride) -> None:
     """Copy the startup helper without loading the ESP32 media player."""
     manifest.add_resources(
-        FileResource("esphome.components.speaker", "media_player/playback_start.h")
+        FileResource("esphome.components.speaker", "media_player/playback_start.h"),
+        FileResource("esphome.components.speaker", "media_player/audio_pipeline.h"),
+        FileResource("esphome.components.speaker", "media_player/audio_pipeline.cpp"),
     )
 
     async def to_code_testing(config: ConfigType) -> None:
