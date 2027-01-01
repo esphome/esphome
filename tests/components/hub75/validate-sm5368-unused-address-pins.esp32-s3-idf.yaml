@@ -1,0 +1,19 @@
+# SM5368 uses only address pins A to C, so d_pin and e_pin can be left out.
+display:
+  - platform: hub75
+    id: my_hub75
+    panel_width: 64
+    panel_height: 32
+    row_decoder: sm5368
+    r1_pin: GPIO1
+    g1_pin: GPIO2
+    b1_pin: GPIO4
+    r2_pin: GPIO5
+    g2_pin: GPIO6
+    b2_pin: GPIO7
+    a_pin: GPIO8
+    b_pin: GPIO9
+    c_pin: GPIO10
+    lat_pin: GPIO13
+    oe_pin: GPIO14
+    clk_pin: GPIO15
