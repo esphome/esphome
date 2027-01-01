@@ -3,6 +3,7 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 #include <cinttypes>
 
 namespace esphome::sen5x {
@@ -15,6 +16,7 @@ static const uint16_t SEN5X_CMD_GET_FIRMWARE_VERSION = 0xD100;
 static const uint16_t SEN5X_CMD_GET_PRODUCT_NAME = 0xD014;
 static const uint16_t SEN5X_CMD_GET_SERIAL_NUMBER = 0xD033;
 static const uint16_t SEN5X_CMD_NOX_ALGORITHM_TUNING = 0x60E1;
+static const uint16_t SEN5X_CMD_READ_DEVICE_STATUS = 0xD206;
 static const uint16_t SEN5X_CMD_READ_MEASUREMENT = 0x03C4;
 static const uint16_t SEN5X_CMD_RHT_ACCELERATION_MODE = 0x60F7;
 static const uint16_t SEN5X_CMD_START_CLEANING_FAN = 0x5607;
@@ -28,6 +30,17 @@ static const uint16_t SEN5X_CMD_VOC_ALGORITHM_TUNING = 0x60D0;
 static const int8_t SEN5X_INDEX_SCALE_FACTOR = 10;                            // used for VOC and NOx index values
 static const int8_t SEN5X_MIN_INDEX_VALUE = 1 * SEN5X_INDEX_SCALE_FACTOR;     // must be adjusted by the scale factor
 static const int16_t SEN5X_MAX_INDEX_VALUE = 500 * SEN5X_INDEX_SCALE_FACTOR;  // must be adjusted by the scale factor
+
+// One id for every step of update(): a new update replaces the step still pending, whose read would otherwise
+// get the answer to the new command
+static constexpr uint32_t UPDATE_TIMEOUT_ID = 0;
+
+// Fault bits of the device status register, datasheet section 5.4; the other bits are reserved or informational.
+// The last two are SEN54 and SEN55 only. FaultNames is in the same order.
+static constexpr uint8_t FAULT_BITS[] PROGMEM = {4, 21, 5, 7, 6};
+static constexpr uint8_t SEN50_FAULT_COUNT = 3;
+PROGMEM_STRING_TABLE(FaultNames, "Fan failure: the fan is blocked or broken", "Fan speed out of range", "Laser failure",
+                     "Gas sensor error", "RH/T sensor communication error");
 
 static const LogString *type_to_string(Sen5xType type) {
   switch (type) {
@@ -254,13 +267,59 @@ void SEN5XComponent::update() {
   if (!this->initialized_) {
     return;
   }
+  this->status_read_ = false;
 
+  // The status is read first; a failure here does not hold back the measurement
+  if (!this->write_command(SEN5X_CMD_READ_DEVICE_STATUS)) {
+    ESP_LOGD(TAG, "Write error: read device status (%d)", this->last_error_);
+    this->read_measurement_();
+    return;
+  }
+  this->set_timeout(UPDATE_TIMEOUT_ID, 20, [this]() {
+    uint16_t words[2];
+    if (this->read_data(words, 2)) {
+      this->status_read_ = true;
+      this->check_device_status_((static_cast<uint32_t>(words[0]) << 16) | words[1]);
+    } else {
+      ESP_LOGD(TAG, "Read device status failed (%d)", this->last_error_);
+    }
+    this->read_measurement_();
+  });
+}
+
+void SEN5XComponent::check_device_status_(uint32_t status) {
+  const uint8_t count = this->type_ == Sen5xType::SEN50 ? SEN50_FAULT_COUNT : FaultNames::COUNT;
+  uint8_t faults = 0;
+  for (uint8_t i = 0; i < count; i++) {
+    if (status & (1UL << progmem_read_byte(&FAULT_BITS[i]))) {
+      faults |= 1 << i;
+      // Only the faults that are new are logged
+      if (!(this->device_faults_ & (1 << i))) {
+        ESP_LOGW(TAG, "%s", LOG_STR_ARG(FaultNames::get_log_str(i)));
+      }
+    }
+  }
+  this->device_faults_ = faults;
+}
+
+// A reported fault or a failed status read keeps the warning set although the measurement succeeds
+void SEN5XComponent::finish_update_() {
+  if (this->device_faults_ != 0) {
+    this->status_set_warning(LOG_STR("Sensor reports a fault"));
+  } else if (!this->status_read_) {
+    this->status_set_warning(LOG_STR("Reading the device status failed"));
+  } else {
+    this->status_clear_warning();
+  }
+}
+
+void SEN5XComponent::read_measurement_() {
   if (!this->write_command(SEN5X_CMD_READ_MEASUREMENT)) {
     this->status_set_warning();
     ESP_LOGD(TAG, "Write error: read measurement (%d)", this->last_error_);
     return;
   }
-  this->set_timeout(20, [this]() {
+  this->set_timeout(UPDATE_TIMEOUT_ID, 20, [this]() {
     uint16_t measurements[8];
 
     if (!this->read_data(measurements, 8)) {
@@ -316,7 +375,7 @@ void SEN5XComponent::update() {
         this->status_set_warning();
         ESP_LOGW(TAG, ESP_LOG_MSG_COMM_FAIL);
       } else {
-        this->set_timeout(20, [this]() {
+        this->set_timeout(UPDATE_TIMEOUT_ID, 20, [this]() {
           if (!this->read_data(this->voc_baseline_state_, 4)) {
             this->status_set_warning();
             ESP_LOGW(TAG, ESP_LOG_MSG_COMM_FAIL);
@@ -324,14 +383,14 @@ void SEN5XComponent::update() {
             if (this->pref_.save(&this->voc_baseline_state_)) {
               ESP_LOGD(TAG, "VOC Baseline State saved");
             }
-            this->status_clear_warning();
+            this->finish_update_();
           }
         });
       }
       return;
     }
 #endif
-    this->status_clear_warning();
+    this->finish_update_();
   });
 }
 
