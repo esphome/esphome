@@ -3,11 +3,16 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/application.h"
 
+#include <cmath>
+
 namespace esphome::time_based {
 
 ESPHOME_LOG_TAG(TAG, "time_based.cover");
 
 using namespace esphome::cover;
+
+// Home Assistant sends positions in whole percent, so anything closer than half a percent is the same position
+static constexpr float POSITION_TOLERANCE = 0.005f;
 
 void TimeBasedCover::dump_config() {
   LOG_COVER("", "Time Based Cover", this);
@@ -97,6 +102,10 @@ void TimeBasedCover::control(const CoverCall &call) {
         this->target_position_ = pos;
         this->start_direction_(op);
       }
+    } else if (this->current_operation == COVER_OPERATION_IDLE && pos != COVER_OPEN && pos != COVER_CLOSED &&
+               std::abs(pos - this->position) < POSITION_TOLERANCE) {
+      // A movement ends slightly past its target; moving back by that would only make the cover twitch
+      ESP_LOGV(TAG, "Already at the requested position");
     } else {
       auto op = pos < this->position ? COVER_OPERATION_CLOSING : COVER_OPERATION_OPENING;
       if (this->manual_control_ && (pos == COVER_OPEN || pos == COVER_CLOSED)) {
