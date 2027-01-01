@@ -22,15 +22,17 @@ class AddressableLightDisplay final : public display::DisplayBuffer {
     const uint16_t effect_index = this->light_state_->get_current_effect_index();
     if (enabled) {
       // The display is enabled at boot, so an effect may also have started while it was enabled
-      if (!this->enabled_ || effect_index != 0)
+      if (!this->enabled_ || effect_index != 0) {
         this->last_effect_index_ = effect_index;
-      if (effect_index != 0) {
-        this->light_state_->make_call().set_effect(uint32_t{0}).perform();
-        // That call fades to the light's color, which would draw over the display; end the fade at once
-        this->light_state_->make_call().set_transition_length(0).set_publish(false).set_save(false).perform();
+        if (effect_index != 0)
+          this->light_state_->make_call().set_effect(uint32_t{0}).perform();
+        // Stopping the effect starts a fade, and one may already run; end it, as it would draw over the display
+        if (this->light_state_->is_transitioning())
+          this->light_state_->make_call().set_transition_length(0).set_publish(false).set_save(false).perform();
       }
-    } else if (this->enabled_ && effect_index == 0) {
-      // Redraws the light, which wipes the display, and restores the previous effect (if any)
+    } else if (this->enabled_ && effect_index == 0 && this->light_state_->is_ready()) {
+      // Redraws the light, which wipes the display, and restores the previous effect (if any).
+      // Nothing is drawn yet when on_boot runs before the light's setup.
       this->light_state_->make_call().set_effect(uint32_t{this->last_effect_index_}).perform();
     }
     this->enabled_ = enabled;

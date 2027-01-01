@@ -46,7 +46,7 @@ class SetEnabled : public ::testing::Test {
  protected:
   void SetUp() override {
     this->state_.add_effects(this->effects_, 2);
-    this->state_.setup();
+    this->state_.call();  // runs setup() and marks the light as set up
     this->state_.turn_on().set_rgb(1.0f, 0.0f, 0.0f).set_transition_length(0).perform();
     this->display_.set_width(NUM_LEDS);
     this->display_.set_height(1);
@@ -86,6 +86,24 @@ TEST_F(SetEnabled, LightDoesNotFadeOverTheDisplay) {
     this->state_.loop();
     EXPECT_EQ(this->strip_[0].get_raw(), DISPLAY_COLOR);
   }
+}
+
+TEST_F(SetEnabled, EndsAFadeThatIsAlreadyRunning) {
+  this->state_.set_default_transition_length(1000);
+  this->display_.set_enabled(false);
+  ASSERT_TRUE(this->state_.is_transitioning());
+  this->display_.set_enabled(true);
+  EXPECT_FALSE(this->state_.is_transitioning());
+}
+
+// As from an on_boot automation with a high priority
+TEST(SetEnabledBeforeSetup, DoesNotTouchTheLight) {
+  Strip strip;
+  light::AddressableLightState state(&strip);
+  AddressableLightDisplay display;
+  display.set_light(&state);
+  display.set_enabled(false);
+  EXPECT_FALSE(display.get_enabled());
 }
 
 TEST_F(SetEnabled, FirstDisableWipesTheDisplay) {
