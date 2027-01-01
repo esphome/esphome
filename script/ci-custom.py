@@ -1430,6 +1430,7 @@ BASE_ENTITY_PLATFORMS = [
     "datetime",
     "event",
     "fan",
+    "humidifier",
     "light",
     "lock",
     "media_player",
