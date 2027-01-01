@@ -88,6 +88,9 @@ struct FakeDevice {
     status.insert(status.begin(), {type, this->sequence++});
     this->send(Content::CONTENT_APPLICATION, status, at);
   }
+  void report_status(uint8_t type = 0x05) { this->report(this->status(), type); }
+  /// Whether it and the hub hear each other.
+  void set_reach(bool is_near) { this->hears_access_point = this->is_heard = is_near; }
   /// Changes its memory, or reads it. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
   /// Looks for routers, as some devices do every 10 minutes.
