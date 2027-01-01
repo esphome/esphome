@@ -242,6 +242,12 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     // Set by a stop until the audio held at the stop is dropped; meanwhile nothing is read, so a write blocked on a
     // full buffer cannot store that audio after the stop
     bool drop_pending = false;
+    // Dropped frames are reported as played, so a mixer stops waiting for them
+    auto drop_held_audio = [&]() {
+      const uint32_t dropped = this->current_stream_info_.bytes_to_frames(audio_source->clear_buffered_data());
+      if (dropped > 0)
+        this->audio_output_callback_(dropped, esp_timer_get_time());
+    };
     while (true) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
@@ -262,10 +268,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       if (drop_pending) {
         // Waits for running writes to leave; audio stored since the stop keeps everything, so a new sound is not cut
         if (this->write_gate_.close_unless_written_since_mark()) {
-          // Reported as played, so a mixer stops waiting for them
-          const uint32_t dropped = this->current_stream_info_.bytes_to_frames(audio_source->clear_buffered_data());
-          if (dropped > 0)
-            this->audio_output_callback_(dropped, esp_timer_get_time());
+          drop_held_audio();
           this->write_gate_.open();
           drop_pending = false;
         } else if (this->write_gate_.reopen_if_written_since_mark()) {
@@ -450,6 +453,9 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
             const bool closed = stop_requested ? this->write_gate_.close_unless_written_since_mark()
                                                : this->close_if_drained_(*audio_source);
             if (closed) {
+              // A drop still waiting for a write, or a second stop, can leave held audio
+              if (stop_requested)
+                drop_held_audio();
               ESP_LOGV(TAG, "Silence timeout reached (%" PRIu32 "ms) - stopping speaker", silence_duration);
               break;
             }
