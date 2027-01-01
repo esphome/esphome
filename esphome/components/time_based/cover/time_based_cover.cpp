@@ -23,6 +23,7 @@ void TimeBasedCover::setup() {
   } else {
     this->position = 0.5f;
   }
+  this->target_position_ = this->position;
 }
 void TimeBasedCover::loop() {
   if (this->current_operation == COVER_OPERATION_IDLE)
@@ -34,14 +35,13 @@ void TimeBasedCover::loop() {
   this->recompute_position_();
 
   if (this->is_at_target_()) {
-    // The last loop overshoots the target a little; a repeated request for the same position must match exactly.
-    // Set before the stop action runs, which may already send the cover somewhere else.
-    this->position = this->target_position_;
-    const bool stops_by_itself =
-        this->has_built_in_endstop_ && (this->target_position_ == COVER_OPEN || this->target_position_ == COVER_CLOSED);
-    this->current_operation = COVER_OPERATION_IDLE;
-    if (!stops_by_itself)
+    if (this->has_built_in_endstop_ &&
+        (this->target_position_ == COVER_OPEN || this->target_position_ == COVER_CLOSED)) {
+      // Don't trigger stop, let the cover stop by itself.
+      this->current_operation = COVER_OPERATION_IDLE;
+    } else {
       this->start_direction_(COVER_OPERATION_IDLE);
+    }
     this->publish_state();
   }
 
@@ -98,6 +98,10 @@ void TimeBasedCover::control(const CoverCall &call) {
         this->target_position_ = pos;
         this->start_direction_(op);
       }
+    } else if (this->current_operation == COVER_OPERATION_IDLE && pos == this->target_position_ && pos != COVER_OPEN &&
+               pos != COVER_CLOSED) {
+      // A movement stops up to one loop past its target; the same request again would only make the cover twitch
+      ESP_LOGV(TAG, "Already at the requested position");
     } else {
       auto op = pos < this->position ? COVER_OPERATION_CLOSING : COVER_OPERATION_OPENING;
       if (this->manual_control_ && (pos == COVER_OPEN || pos == COVER_CLOSED)) {
@@ -128,6 +132,10 @@ void TimeBasedCover::start_direction_(CoverOperation dir) {
     return;
 
   this->recompute_position_();
+  if (dir == COVER_OPERATION_IDLE && !this->is_at_target_()) {
+    // Stopped before the target: a later request for that target has to move the cover
+    this->target_position_ = this->position;
+  }
   TriggerTarget<> action;
   switch (dir) {
     case COVER_OPERATION_IDLE:
