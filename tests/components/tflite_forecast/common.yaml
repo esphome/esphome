@@ -1,0 +1,53 @@
+# ESPHome build test: the forecast model on four template sensors. model.tflite
+# is the forecast model of tiny-thermal-model, committed next to this file, so the
+# test needs no network.
+wifi:
+  ssid: MySSID
+  password: password1
+
+api:
+
+time:
+  - platform: homeassistant
+    id: test_time
+    timezone: Europe/Zurich
+
+sensor:
+  - platform: template
+    id: test_room
+  - platform: template
+    id: test_target
+  - platform: template
+    id: test_outdoor
+  - platform: template
+    id: test_solar
+
+tflite_forecast:
+  - id: test_forecast
+    model: "../../components/tflite_forecast/model.tflite"
+    room: test_room
+    target: test_target
+    outdoor: test_outdoor
+    solar: test_solar
+    time_id: test_time
+    require_api_connection: true
+    history_hours:
+      name: "Forecast history"
+    outputs:
+      - hours: 1
+        name: "In 1 h"
+      - hours: 6
+        name: "In 6 h change"
+        value: change
+  # A second entry, with the model compressed
+  - id: test_forecast_compressed
+    model: "../../components/tflite_forecast/model.tflite"
+    compressed: true
+    room: test_room
+    target: test_target
+    outdoor: test_outdoor
+    solar: test_solar
+    time_id: test_time
+    outputs:
+      - hours: 48
+        name: "In 48 h"
