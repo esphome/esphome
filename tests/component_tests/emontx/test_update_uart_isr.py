@@ -16,7 +16,10 @@ def test_update_places_the_uart_isr_in_iram(
     """The download is staged in the flash while the hub still reads the emonTx."""
     generate_main(component_config_path("update.yaml"))
 
-    assert CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][UART_ISR_IN_IRAM] is True
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert sdkconfig[UART_ISR_IN_IRAM] is True
+    # The handler calls the ISR functions of the ring buffer
+    assert sdkconfig["CONFIG_RINGBUF_PLACE_ISR_FUNCTIONS_INTO_FLASH"] is False
 
 
 def test_hub_alone_leaves_the_uart_isr_in_flash(
