@@ -4,10 +4,10 @@
 #include <string>
 #include <vector>
 
-#include "esphome/components/light/automation.h"
 #include "esphome/components/light/light_effect.h"
 #include "esphome/components/light/light_output.h"
 #include "esphome/components/light/light_state.h"
+#include "esphome/core/automation.h"
 #include "esphome/core/hal.h"
 
 // Pins when the light on_turn_on, on_turn_off and on_state automations run. Each run appends one letter to
@@ -41,9 +41,14 @@ class Triggers {
   // One callback per list, built like the functions codegen generates for each light
   explicit Triggers(LightState *state) : state_(state) {
     state->add_remote_values_callback([this]() {
-      for (auto &on_turn_on : this->on_turn_on_) {
-        if (update_turned_on(on_turn_on.last, this->state_->remote_values.is_on()))
-          on_turn_on.action();
+      // Every on_turn_on shares one previous value, stored before any automation runs
+      const bool was = this->last_on_;
+      const bool now = this->state_->remote_values.is_on();
+      this->last_on_ = now;
+      for (auto &action : this->on_turn_on_) {
+        // A publish from an earlier automation already ran this edge in its own call
+        if (this->last_on_ == now && now && !was)
+          action();
       }
       for (auto &action : this->on_state_)
         action();
@@ -56,19 +61,16 @@ class Triggers {
     });
   }
 
-  void on_turn_on(std::function<void()> action) { this->on_turn_on_.push_back({std::move(action)}); }
+  void on_turn_on(std::function<void()> action) { this->on_turn_on_.push_back(std::move(action)); }
   void on_turn_off(std::function<void()> action) { this->on_turn_off_.push_back(std::move(action)); }
   void on_state(std::function<void()> action) { this->on_state_.push_back(std::move(action)); }
 
  protected:
   LightState *state_;
-  struct OnTurnOn {
-    std::function<void()> action;
-    bool last{false};
-  };
-  std::vector<OnTurnOn> on_turn_on_;
+  std::vector<std::function<void()>> on_turn_on_;
   std::vector<std::function<void()>> on_turn_off_;
   std::vector<std::function<void()>> on_state_;
+  bool last_on_{false};
 };
 
 class LightTriggersTest : public ::testing::Test {

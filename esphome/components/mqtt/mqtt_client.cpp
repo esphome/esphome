@@ -179,10 +179,7 @@ void MQTTClientComponent::setup() {
 #endif
 #ifdef USE_LOGGER
   if (this->is_log_message_enabled() && logger::global_logger != nullptr) {
-    logger::global_logger->add_log_callback(
-        this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
-          static_cast<MQTTClientComponent *>(self)->on_log(level, tag, message, message_len);
-        });
+    logger::global_logger->add_log_callback(bind_method<&MQTTClientComponent::on_log>(this));
 #ifdef USE_MQTT_CRASH_LOG
     // `esphome logs` announces itself here, like an API client's log subscription, and the record stays
     // loggable until the next boot, so the offer does too. A log topic that drops errors would swallow the
@@ -428,11 +425,7 @@ void MQTTClientComponent::check_dnslookup_() {
   ESP_LOGD(TAG, "Resolved broker IP address to %s", this->ip_.str_to(ip_buf));
   this->start_connect_();
 }
-#if defined(USE_ESP8266) && LWIP_VERSION_MAJOR == 1
-void MQTTClientComponent::dns_found_callback(const char *name, ip_addr_t *ipaddr, void *callback_arg) {
-#else
 void MQTTClientComponent::dns_found_callback(const char *name, const ip_addr_t *ipaddr, void *callback_arg) {
-#endif
   auto *a_this = (MQTTClientComponent *) callback_arg;
   if (ipaddr == nullptr) {
     a_this->dns_resolve_error_ = true;
@@ -771,15 +764,13 @@ MQTTTopicSource MQTTClientComponent::copy_topic(StringRef topic) {
   return {copied_topic_builder, copy};
 }
 
-void MQTTClientComponent::add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, bool boxed,
-                                            uint8_t qos) {
+void MQTTClientComponent::add_subscription_(MQTTTopicSource topic, mqtt_subscription_callback_t callback, uint8_t qos) {
   auto &subscription = this->subscriptions_.emplace_back(MQTTSubscription{
       .topic = topic,
       .callback = callback,
       .resubscribe_timeout = 0,
       .qos = qos,
       .subscribed = false,
-      .boxed = boxed,
       .removed = false,
   });
   this->resubscribe_subscription_(&subscription);
@@ -822,8 +813,7 @@ void MQTTClientComponent::erase_removed_subscriptions_() {
   auto it = this->subscriptions_.begin();
   while (it != this->subscriptions_.end()) {
     if (it->removed) {
-      if (it->boxed)
-        it->callback.free_boxed();
+      it->callback.free_if_boxed();
       if (it->topic.builder == copied_topic_builder)
         delete[] static_cast<const char *>(it->topic.context);  // NOLINT(cppcoreguidelines-owning-memory)
       it = this->subscriptions_.erase(it);
@@ -916,8 +906,10 @@ inline void ESPHOME_ALWAYS_INLINE MQTTClientComponent::dispatch_message_(StringR
     const size_t count = this->subscriptions_.size();
     for (size_t i = 0; i < count; i++) {
       const auto &subscription = this->subscriptions_[i];
-      if (!subscription.removed && topic_matches(topic.c_str(), subscription.topic))
+      if (!subscription.removed && subscription.callback.fn_ != nullptr &&
+          topic_matches(topic.c_str(), subscription.topic)) {
         subscription.callback.call(topic, payload);
+      }
     }
   }
   if (outermost && this->removed_while_dispatching_) {

@@ -94,6 +94,7 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
 
   static constexpr uint32_t QUERY_TIMEOUT_ID = 0;
   static constexpr uint32_t PUBLISH_TIMEOUT_ID = 1;
+  static constexpr uint32_t POST_MODE_READ_TIMEOUT_ID = 2;
 };
 
 }  // namespace esphome::daikin_madoka

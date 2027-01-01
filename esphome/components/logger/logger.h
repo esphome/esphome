@@ -4,6 +4,7 @@
 #include <map>
 #include <span>
 #include <type_traits>
+#include <utility>
 #if defined(USE_ESP32) || defined(USE_HOST)
 #include <pthread.h>
 #endif
@@ -53,36 +54,15 @@ namespace esphome::logger {
 /// Log level names, indexed by log level (0-7); packed into flash on ESP8266
 PROGMEM_STRING_TABLE(LogLevelStrings, "NONE", "ERROR", "WARN", "INFO", "CONFIG", "DEBUG", "VERBOSE", "VERY_VERBOSE");
 
-/** Lightweight callback for receiving log messages without virtual dispatch overhead.
+/** Callback for receiving log messages; request a slot with logger.request_log_listener() in to_code.
  *
- * Usage:
- *   // In your component's setup():
- *   if (logger::global_logger != nullptr)
- *     logger::global_logger->add_log_callback(
- *         this, [](void *self, uint8_t level, const char *tag, const char *message, size_t message_len) {
- *           static_cast<MyComponent *>(self)->on_log(level, tag, message, message_len);
- *         });
+ * Usage, in your component's setup():
+ *   logger::global_logger->add_log_callback(bind_method<&MyComponent::on_log_>(this));
  */
 using LogCallback = InstanceCallback<void(uint8_t, const char *, const char *, size_t)>;
 
 #ifdef USE_LOGGER_LEVEL_LISTENERS
-/** Interface for receiving log level changes without std::function overhead.
- *
- * Components can implement this interface instead of using lambdas with std::function
- * to reduce flash usage from std::function type erasure machinery.
- *
- * Usage:
- *   class MyComponent : public Component, public LoggerLevelListener {
- *    public:
- *     void setup() override {
- *       if (logger::global_logger != nullptr)
- *         logger::global_logger->add_level_listener(this);
- *     }
- *     void on_log_level_change(uint8_t level) override {
- *       // Handle log level change
- *     }
- *   };
- */
+/// Deprecated with Logger::add_level_listener(); use Logger::add_level_callback()
 class LoggerLevelListener {
  public:
   virtual void on_log_level_change(uint8_t level) = 0;
@@ -239,19 +219,29 @@ class Logger final : public Component {
   void dump_config() override;
 
   inline uint8_t level_for(const char *tag);
+  /// Register a log callback; a [this] lambda is stored without the heap.
+  template<typename F> void add_log_callback([[maybe_unused]] F &&callback) {
 #ifdef USE_LOG_LISTENERS
-  /// Register a log callback to receive log messages
-  void add_log_callback(void *instance, void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {
-    this->log_callbacks_.push_back(LogCallback{instance, fn});
-  }
-#else
-  /// No-op when log listeners are disabled
-  void add_log_callback(void *instance, void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {}
+    this->log_callbacks_.add(std::forward<F>(callback));
 #endif
+  }
+  ESPDEPRECATED("Pass bind_method<&MyClass::on_log>(this) to add_log_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
+  void add_log_callback([[maybe_unused]] void *instance,
+                        [[maybe_unused]] void (*fn)(void *, uint8_t, const char *, const char *, size_t)) {
+#ifdef USE_LOG_LISTENERS
+    this->log_callbacks_.add(LogCallback{instance, fn});
+#endif
+  }
 
 #ifdef USE_LOGGER_LEVEL_LISTENERS
-  /// Register a listener for log level changes
-  void add_level_listener(LoggerLevelListener *listener) { this->level_listeners_.push_back(listener); }
+  /// Register a log level callback; requires logger.request_logger_level_listeners() in to_code
+  template<typename F> void add_level_callback(F &&callback) { this->level_callbacks_.add(std::forward<F>(callback)); }
+  ESPDEPRECATED("Pass bind_method<&MyClass::on_level_>(this) to add_level_callback() instead. Removed in 2027.7.0.",
+                "2027.1.0")
+  void add_level_listener(LoggerLevelListener *listener) {
+    this->add_level_callback(bind_method<&LoggerLevelListener::on_log_level_change>(listener));
+  }
 #endif
 
   float get_setup_priority() const override { return setup_priority::BUS + 500.0f; }
@@ -331,8 +321,7 @@ class Logger final : public Component {
   // Helper to notify log callbacks
   inline void HOT notify_listeners_(uint8_t level, const char *tag, const LogBuffer &buf) {
 #ifdef USE_LOG_LISTENERS
-    for (auto &cb : this->log_callbacks_)
-      cb.invoke(level, tag, buf.data, buf.pos);
+    this->log_callbacks_.call(level, tag, buf.data, buf.pos);
 #endif
   }
 
@@ -443,11 +432,11 @@ class Logger final : public Component {
   std::map<const char *, uint8_t, CStrCompare> log_levels_{};
 #endif
 #ifdef USE_LOG_LISTENERS
-  StaticVector<LogCallback, ESPHOME_LOG_MAX_LISTENERS>
+  StaticCallbackManager<ESPHOME_LOG_MAX_LISTENERS, void(uint8_t, const char *, const char *, size_t)>
       log_callbacks_;  // Log message callbacks (API, MQTT, syslog, etc.)
 #endif
 #ifdef USE_LOGGER_LEVEL_LISTENERS
-  std::vector<LoggerLevelListener *> level_listeners_;  // Log level change listeners
+  LazyCallbackManager<void(uint8_t)> level_callbacks_;  // Log level change callbacks
 #endif
   // Group smaller types together at the end
 #ifdef USE_LOGGER_BOOT_LOG_BUFFER
@@ -564,30 +553,30 @@ class Logger final : public Component {
 extern Logger *global_logger;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// Log callback of an on_message automation: calls FN(level, tag, message) for lines at LEVEL or more severe.
-template<uint8_t LEVEL, auto FN>
-void on_message_callback(void * /*instance*/, uint8_t level, const char *tag, const char *message,
-                         size_t /*message_len*/) {
-  if (level > LEVEL)
-    return;
+template<uint8_t LEVEL, auto FN> struct OnMessageForwarder {
+  void operator()(uint8_t level, const char *tag, const char *message, size_t /*message_len*/) const {
+    if (level > LEVEL)
+      return;
 #ifdef ESPHOME_DEBUG_SCHEDULER
-  // The scheduler (and time_64's rollover line) log these with a lock held: an automation that schedules would
-  // re-enter it, and its own timers would log again and trigger it forever. Their errors are skipped too.
-  if (tag == SCHEDULER_LOG_TAG)
-    return;
+    // The scheduler (and time_64's rollover line) log these with a lock held: an automation that schedules would
+    // re-enter it, and its own timers would log again and trigger it forever. Their errors are skipped too.
+    if (tag == SCHEDULER_LOG_TAG)
+      return;
 #ifndef USE_NATIVE_64BIT_TIME
-  if (tag == TIME_64_LOG_TAG)
-    return;
+    if (tag == TIME_64_LOG_TAG)
+      return;
 #endif
 #endif
 #ifdef USE_ESP8266
-  // User lambdas may strcmp the tag, which may be in PROGMEM. Each automation has its own copy so one
-  // that suspends (delay) still sees a valid tag.
-  static char ram_tag[MAX_TAG_LENGTH + 1];
-  buf_append_str_p(ram_tag, sizeof(ram_tag), 0, tag);
-  tag = ram_tag;
+    // User lambdas may strcmp the tag, which may be in PROGMEM. Each automation has its own copy so one
+    // that suspends (delay) still sees a valid tag.
+    static char ram_tag[MAX_TAG_LENGTH + 1];
+    buf_append_str_p(ram_tag, sizeof(ram_tag), 0, tag);
+    tag = ram_tag;
 #endif
-  FN(level, tag, message);
-}
+    FN(level, tag, message);
+  }
+};
 
 #ifdef USE_CRASH_HANDLER
 /// Whether a crash record from before this boot is waiting to be reported

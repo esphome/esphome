@@ -36,8 +36,7 @@ static const uint8_t DPS310_NUM_COEF_REGS = 18;      // Number of coefficients w
 static const int32_t DPS310_SCALE_FACTOR = 1572864;  // Measurement compensation scale factor
 
 class DPS310Component final : public PollingComponent, public i2c::I2CDevice {
-  SUB_SENSOR(temperature)
-  SUB_SENSOR(pressure)
+  SUB_SENSORS((temperature, "Temperature"), (pressure, "Pressure"))
 
  public:
   void setup() override;

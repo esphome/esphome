@@ -32,7 +32,6 @@ class PDPioneerIR : public climate_ir::ClimateIR {
 #endif
 
  protected:
-  void control(const climate::ClimateCall &call) override;
   void transmit_state() override;
   bool on_receive(remote_base::RemoteReceiveData data) override;
 

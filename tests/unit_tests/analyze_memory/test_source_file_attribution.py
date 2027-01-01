@@ -54,3 +54,12 @@ def test_source_file_to_component_known_component() -> None:
 def test_native_library_objects(rel_path: str, component: str) -> None:
     """Objects of the native ESP8266 and ESP-IDF builds get a component."""
     assert make_analyzer()._source_file_to_component(rel_path) == component
+
+
+def test_source_file_to_component_esphome_ota_platform() -> None:
+    """components/esphome is the ESPHome OTA platform, filed with its classes under ota."""
+    analyzer = make_analyzer()
+    result = analyzer._source_file_to_component(
+        "src/esphome/components/esphome/ota/ota_esphome.cpp.o"
+    )
+    assert result == "[esphome]ota"

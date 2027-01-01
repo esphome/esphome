@@ -466,8 +466,7 @@ void Logger::set_log_level(uint8_t level) {
   }
   this->current_level_ = level;
 #ifdef USE_LOGGER_LEVEL_LISTENERS
-  for (auto *listener : this->level_listeners_)
-    listener->on_log_level_change(level);
+  this->level_callbacks_.call(level);
 #endif
 }
 

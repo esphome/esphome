@@ -1,7 +1,8 @@
 #include "http_request_arduino.h"
 
-#if defined(USE_ARDUINO) && !defined(USE_ESP32) && !defined(USE_LIBRETINY)
+#if defined(USE_ARDUINO) && !defined(USE_ESP32)
 
+#include <algorithm>
 #include <cstring>
 
 #include "esphome/components/network/util.h"
@@ -11,6 +12,14 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
+
+#ifdef USE_LIBRETINY
+// Without the compatibility macros, which would replace names such as write()
+#undef LWIP_COMPAT_SOCKETS
+#define LWIP_COMPAT_SOCKETS 0  // NOLINT
+#include <lwip/sockets.h>
+#include <cerrno>
+#endif
 
 // Include BearSSL error constants for TLS failure diagnostics
 #ifdef USE_ESP8266
@@ -30,7 +39,7 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
                                                            const std::vector<std::string> &lower_case_collect_headers,
                                                            uint32_t timeout_ms) {
   if (!network::is_connected()) {
-    this->status_momentary_error(1000);
+    this->signal_error();
     ESP_LOGW(TAG, "HTTP Request failed; Not connected to network");
     return nullptr;
   }
@@ -43,6 +52,17 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   // Only the scheme counts; "https:" later in the URL (a query string) does not make it secure
   bool secure = ESPHOME_strncasecmp_P(url, ESPHOME_PSTR("https:"), 6) == 0;
   container->set_secure(secure);
+#ifdef USE_HTTP_REQUEST_MAX_TIMEOUT_MS
+  // The config check cannot see a timeout from a lambda
+  static constexpr uint32_t MAX_TIMEOUT_MS = USE_HTTP_REQUEST_MAX_TIMEOUT_MS;
+  if (timeout_ms > MAX_TIMEOUT_MS) {
+    ESP_LOGW(TAG,
+             "Timeout %" PRIu32 "ms cut to %" PRIu32
+             "ms, the longest the watchdog covers with time for DNS and a stalled send",
+             timeout_ms, MAX_TIMEOUT_MS);
+    timeout_ms = MAX_TIMEOUT_MS;
+  }
+#endif
   container->set_watchdog_timeout(this->get_watchdog_timeout(timeout_ms));
 
   watchdog::WatchdogManager wdm(container->get_watchdog_timeout());
@@ -82,6 +102,14 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
     container->client_.setInsecure();
   }
   bool status = container->client_.begin(url);
+#elif defined(USE_LIBRETINY)
+  // LibreTiny's TLS client fails every handshake on RTL8720C, and a plain client keeps it out of the build
+  if (secure) {
+    ESP_LOGE(TAG, "HTTPS is not supported on LibreTiny");
+    return nullptr;
+  }
+  container->tcp_client_.set_send_timeout(timeout_ms);
+  bool status = container->client_.begin(container->tcp_client_, url);
 #endif
 
   App.feed_wdt();
@@ -89,12 +117,16 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   if (!status) {
     ESP_LOGW(TAG, "HTTP Request failed; URL: %s", url);
     container->end();
-    this->status_momentary_error(1000);
+    this->signal_error();
     return nullptr;
   }
 
   container->client_.setReuse(true);
-  container->client_.setTimeout(timeout_ms);
+  // HTTPClient keeps the read timeout in 16 bits, so a longer one would wrap to a much shorter one
+  container->client_.setTimeout(std::min<uint32_t>(timeout_ms, UINT16_MAX));
+#ifdef USE_LIBRETINY
+  container->client_.setConnectTimeout(timeout_ms);  // setTimeout() only covers reads here
+#endif
 
   if (this->useragent_ != nullptr) {
     container->client_.setUserAgent(this->useragent_);
@@ -112,7 +144,7 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   container->client_.collectHeaders(header_keys, index);
 
   App.feed_wdt();
-  container->status_code = container->client_.sendRequest(method, body.c_str());
+  container->status_code = container->client_.sendRequest(method, (uint8_t *) body.data(), body.size());
   App.feed_wdt();
   if (container->status_code < 0) {
 #if defined(USE_ESP8266) && defined(USE_HTTP_REQUEST_ESP8266_HTTPS)
@@ -147,13 +179,13 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
     ESP_LOGW(TAG, "HTTP Request failed; URL: %s; Error: %s", url,
              HTTPClient::errorToString(container->status_code).c_str());
 
-    this->status_momentary_error(1000);
+    this->signal_error();
     container->end();
     return nullptr;
   }
   if (!is_success(container->status_code)) {
     ESP_LOGE(TAG, "HTTP Request failed; URL: %s; Code: %d", url, container->status_code);
-    this->status_momentary_error(1000);
+    this->signal_error();
     // Still return the container, so it can be used to get the status code and error message
   }
 
@@ -230,10 +262,9 @@ int HttpContainerArduino::read(uint8_t *buf, size_t max_len) {
     }
     // read_chunked_ returned 0: no data was available (available() was 0).
     // This happens when the TCP buffer is empty - either more data is in flight,
-    // or the connection dropped. Arduino's connected() returns false only when
-    // both the remote has closed AND the receive buffer is empty, so any buffered
-    // data is fully drained before we report the drop.
-    if (!stream_ptr->connected()) {
+    // or the connection dropped. connected() can turn false while data that
+    // arrived after the available() check is still buffered, so check both.
+    if (!stream_ptr->connected() && stream_ptr->available() == 0) {
       return HTTP_ERROR_CONNECTION_CLOSED;
     }
     return 0;  // No data yet, caller should retry
@@ -249,7 +280,8 @@ int HttpContainerArduino::read(uint8_t *buf, size_t max_len) {
     if (this->is_read_complete()) {
       return 0;  // All content read successfully
     }
-    if (!stream_ptr->connected()) {
+    // The body and the server's close can arrive after the available() check above
+    if (!stream_ptr->connected() && stream_ptr->available() == 0) {
       return HTTP_ERROR_CONNECTION_CLOSED;
     }
     return 0;  // No data yet, caller should retry
@@ -405,6 +437,49 @@ void HttpContainerArduino::end() {
   watchdog::WatchdogManager wdm(this->get_watchdog_timeout());
   this->client_.end();
 }
+
+#ifdef USE_LIBRETINY
+// LIBRETINY_WRITE_WORST_CASE_MS in __init__.py, the time the request watchdog leaves a send beyond the timeout
+static constexpr uint32_t SEND_CAP_EXTRA_MS = 10000;
+
+size_t DeadlineWiFiClient::write(const uint8_t *buf, size_t size) {
+  const int fd = this->fd();
+  if (fd < 0)
+    return WiFiClient::write(buf, size);  // marks the write as failed
+  const uint32_t cap_ms = this->send_timeout_ms_ + SEND_CAP_EXTRA_MS;
+  const uint32_t start = millis();
+  uint32_t last_progress = start;
+  size_t written = 0;
+  while (written < size) {
+    const uint32_t now = millis();
+    const uint32_t idle_ms = now - last_progress;
+    const uint32_t elapsed = now - start;
+    if (idle_ms >= this->send_timeout_ms_ || elapsed >= cap_ms) {
+      const bool stalled = idle_ms >= this->send_timeout_ms_;
+      ESP_LOGW(TAG, "Send stopped after %" PRIu32 "ms %s, %zu of %zu bytes sent", stalled ? idle_ms : elapsed,
+               stalled ? LOG_STR_LITERAL("with no progress") : LOG_STR_LITERAL("in total"), written, size);
+      break;
+    }
+    const uint32_t wait_ms = std::min(this->send_timeout_ms_ - idle_ms, cap_ms - elapsed);
+    fd_set fdset;
+    FD_ZERO(&fdset);
+    FD_SET(fd, &fdset);
+    struct timeval tv = {static_cast<time_t>(wait_ms / 1000), static_cast<suseconds_t>((wait_ms % 1000) * 1000)};
+    if (lwip_select(fd + 1, nullptr, &fdset, nullptr, &tv) < 0)
+      break;
+    if (!FD_ISSET(fd, &fdset))
+      continue;
+    const int res = lwip_send(fd, buf + written, size - written, MSG_DONTWAIT);
+    if (res > 0) {
+      written += res;
+      last_progress = millis();
+    } else if (res < 0 && errno != EAGAIN) {
+      break;  // the caller sees the short write and closes the connection
+    }
+  }
+  return written;
+}
+#endif
 
 }  // namespace esphome::http_request
 

@@ -43,8 +43,7 @@ CONFIG_SCHEMA = output.FLOAT_OUTPUT_SCHEMA.extend(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     await output.register_output(var, config)
     await cg.add_pin(var.set_pin, config.get(CONF_PIN))
     # Registered in this order so state_change_action runs before turn_on_action and turn_off_action

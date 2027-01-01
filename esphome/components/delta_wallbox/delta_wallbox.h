@@ -86,11 +86,8 @@ class DeltaWallbox : public esphome::ble_client::BLEClientNode, public PollingCo
   void set_time_id(time::RealTimeClock *time_id) { this->time_id_ = time_id; }
 #endif
 
-  SUB_SENSOR(power)
-  SUB_SENSOR(energy)
-  SUB_SENSOR(charging_time)
-  SUB_SENSOR(charger_state)
-  SUB_SENSOR(max_current)
+  SUB_SENSORS((power, "Power"), (energy, "Energy"), (charging_time, "Charging Time"), (charger_state, "Charger State"),
+              (max_current, "Max Current"))
   SUB_NUMBER(max_current)  // settable max-current number entity
   SUB_TEXT_SENSOR(serial_number)
   SUB_TEXT_SENSOR(fw_version)

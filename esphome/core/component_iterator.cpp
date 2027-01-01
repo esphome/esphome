@@ -9,6 +9,9 @@
 #include "esphome/components/api/user_services.h"
 #endif
 
+// The class is deprecated; its own definitions must not warn
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 namespace esphome {
 
 void ComponentIterator::begin(bool include_internal) {

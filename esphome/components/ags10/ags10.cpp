@@ -73,9 +73,7 @@ void AGS10Component::dump_config() {
       break;
   }
   LOG_UPDATE_INTERVAL(this);
-  LOG_SENSOR("  ", "TVOC Sensor", this->tvoc_sensor_);
-  LOG_SENSOR("  ", "Firmware Version Sensor", this->version_sensor_);
-  LOG_SENSOR("  ", "Resistance Sensor", this->resistance_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 /**

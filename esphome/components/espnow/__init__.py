@@ -89,6 +89,12 @@ CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
 ESPNOW_PAYLOAD_V1 = 250
 ESPNOW_PAYLOAD_V2 = 1470
 
+# Most that ESPNowPacket adds to the payload, and MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1 on ESP32
+ESPNOW_PACKET_OVERHEAD = 25
+ESPNOW_RECEIVE_PACKETS = 15
+# Of each of the two queues and the two pools' free lists
+ESPNOW_QUEUE_SLOTS = 16
+
 # Config-time cap for action payloads. The per-device limit is the
 # ``max_payload_size`` option, which the action schema cannot see; send()
 # enforces it at runtime.
@@ -257,8 +263,7 @@ async def _trigger_to_code(config: ConfigType) -> MockObj:
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
 
     cg.add_define("USE_ESPNOW")
     cg.add_define("USE_ESPNOW_MAX_PAYLOAD_SIZE", config[CONF_MAX_PAYLOAD_SIZE])
@@ -267,10 +272,31 @@ async def to_code(config: ConfigType) -> None:
         from esphome.components.esp32 import include_builtin_idf_component
 
         include_builtin_idf_component("esp_wifi")
+        cg.word_only_feature(
+            "USE_ESPNOW_WORD_ONLY_SLOTS", ESPNOW_QUEUE_SLOTS * 4, count=4
+        )
+        # A packet is built on the Wi-Fi task's stack, so not for v2 payloads, and handlers get a copy that is gone
+        # when they return, so not when an action after one that waits can still read it
+        waits = automation.has_non_synchronous_actions(
+            [
+                config.get(key)
+                for key in (CONF_ON_RECEIVE, CONF_ON_BROADCAST, CONF_ON_UNKNOWN_PEER)
+            ]
+        )
+        if (
+            not waits
+            and (payload := config[CONF_MAX_PAYLOAD_SIZE]) <= ESPNOW_PAYLOAD_V1
+        ):
+            cg.word_only_feature(
+                "USE_ESPNOW_WORD_ONLY_PACKETS",
+                payload + ESPNOW_PACKET_OVERHEAD,
+                count=ESPNOW_RECEIVE_PACKETS,
+                psram=True,
+            )
 
     if WIFI_DOMAIN in CORE.config:
         # Track the Wi-Fi channel via connect events instead of polling every loop
-        wifi.request_wifi_connect_state_listener()
+        wifi.request_connect_state_listener()
     if wifi_channel := config.get(CONF_CHANNEL):
         cg.add(var.set_wifi_channel(wifi_channel))
 
