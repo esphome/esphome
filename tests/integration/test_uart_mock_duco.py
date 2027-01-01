@@ -77,6 +77,15 @@ async def test_uart_mock_duco(
         mode_2 = require_entity(entities, "mode_node_2", SelectInfo, exact=True)
         mode_3 = require_entity(entities, "mode_node_3", SelectInfo, exact=True)
         mode_4 = require_entity(entities, "mode_node_4", SelectInfo, exact=True)
+
+        bypass_control = require_entity(
+            entities, "bypass_control", SelectInfo, exact=True
+        )
+        adaptive_bypass = require_entity(
+            entities, "adaptive_bypass_control", SelectInfo, exact=True
+        )
+        assert bypass_control.entity_category == EntityCategory.CONFIG
+        assert adaptive_bypass.entity_category == EntityCategory.CONFIG
         comfort = require_entity(entities, "comfort_temperature", NumberInfo)
         comfort_zone_1 = require_entity(
             entities, "comfort_temperature_zone_1", NumberInfo
@@ -119,6 +128,8 @@ async def test_uart_mock_duco(
                 key,
             )
         await wait_for(lambda: state_of(mode) == "MAN1", "mode")
+        await wait_for(lambda: state_of(bypass_control) == "AUTO", "bypass control")
+        await wait_for(lambda: state_of(adaptive_bypass) == "ON", "adaptive bypass")
         await wait_for(lambda: state_of(mode_2) == "MAN2", "node 2 mode")
         await wait_for(lambda: state_of(mode_3) == "MAN3", "node 3 mode")
         await wait_for(lambda: state_of(mode_4) == "AUTO", "node 4 mode")
@@ -190,6 +201,38 @@ async def test_uart_mock_duco(
         assert state_of(mode) == "CNT2"
         assert state_of(mode_2) == "AUTO"
         assert state_of(mode_3) == "MAN1x2"
+
+        for option, code in (("OPEN", "02"), ("CLOSED", "01"), ("AUTO", "00")):
+            read_count = waiter.count("Bypass read parameter 10")
+            client.select_command(bypass_control.key, option)
+            await waiter.wait_for(f"Bypass set to {code}")
+            await waiter.wait_count("Bypass read parameter 10", read_count + 1)
+            await wait_for(
+                lambda expected=option: state_of(bypass_control) == expected, option
+            )
+            # Both injected polls must be suppressed; only the delayed readback is sent.
+            assert waiter.count("Bypass read parameter 10") == read_count + 1
+            if option == "AUTO":
+                await waiter.wait_for("Parameter 10 write response timed out")
+
+        for option, code in (("OFF", "00"), ("ON", "01")):
+            read_count = waiter.count("Bypass read parameter 11")
+            client.select_command(adaptive_bypass.key, option)
+            await waiter.wait_for(f"Adaptive bypass set to {code}")
+            await waiter.wait_count("Bypass read parameter 11", read_count + 1)
+            await wait_for(
+                lambda expected=option: state_of(adaptive_bypass) == expected, option
+            )
+
+        read_count = waiter.count("Bypass read parameter 10")
+        scheduled = waiter.expect("Parameter 10 write response id")
+        client.select_command(bypass_control.key, "OPEN")
+        await waiter.wait(scheduled)
+        client.select_command(bypass_control.key, "CLOSED")
+        await waiter.wait_count("Bypass read parameter 10", read_count + 1)
+        await wait_for(lambda: state_of(bypass_control) == "CLOSED", "latest bypass")
+        await asyncio.sleep(0.3)
+        assert waiter.count("Bypass read parameter 10") == read_count + 1
 
         client.number_command(comfort.key, 22.3)
         await waiter.wait_for("Comfort set to 223")
