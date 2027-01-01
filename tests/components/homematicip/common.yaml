@@ -51,6 +51,9 @@ homematicip:
     - id: homematicip_floor_heating
       number: 6
       model: hmip-falmot-c8
+    - id: homematicip_contact
+      number: 7
+      model: bosch-door-window-contact
 
 switch:
   - platform: homematicip
@@ -111,8 +114,18 @@ binary_sensor:
     homematicip_device_id: homematicip_other_light
     connected:
       name: Kitchen light connected
+  - platform: homematicip
+    homematicip_device_id: homematicip_contact
+    opening:
+      name: Office window
+    low_battery:
+      name: Office window low battery
 
 sensor:
+  - platform: homematicip
+    homematicip_device_id: homematicip_contact
+    battery_voltage:
+      name: Office window battery voltage
   - platform: homematicip
     homematicip_device_id: homematicip_light
     signal_strength:
