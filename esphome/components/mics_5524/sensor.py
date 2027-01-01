@@ -274,13 +274,6 @@ def _validate_config(config: ConfigType) -> ConfigType:
         for key, reason in (
             (CONF_R0, f"use 'air_reference:' with 'conversion: {CONVERSION_DFROBOT}'"),
             (
-                CONF_RL,
-                (
-                    f"'conversion: {CONVERSION_DFROBOT}' derives everything from the "
-                    "clean-air reference"
-                ),
-            ),
-            (
                 CONF_RS_SENSOR,
                 "the vendor model never computes RS, so the sensor would stay unknown",
             ),

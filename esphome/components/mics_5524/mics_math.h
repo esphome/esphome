@@ -24,17 +24,28 @@ struct VendorCurve {
   float max_ppm;    ///< upper end of the measuring range
 };
 
+// --------------------------------------------------------------- voltage floor
+
+/// Largest RS either model reads, as a multiple of RL. The datasheet puts the clean-air
+/// resistance of a module below about 1.5 MOhm, 150 x the usual 10k RL, so an output voltage
+/// below that of this resistance is a disconnected input.
+inline constexpr float MAX_RS_OVER_RL = 200.0f;
+
+/// Share of VCC at or below which the output is disconnected: the voltage of RS =
+/// MAX_RS_OVER_RL * RL, 25 mV at 5 V. A typical 10k-load module sits at 30 - 460 mV in clean air
+/// (R0 100 kOhm - 1.5 MOhm), so a higher floor would discard real clean-air readings; the
+/// vendor model does not know RL, so it uses the datasheet floor. Detecting a fault this close
+/// to 0 V is best effort: an ADC zero offset, scaled by voltage_multiplier, can keep an open or
+/// grounded AO line above the floor, where it reads as very clean air.
+inline constexpr float DEAD_INPUT_FRACTION = 1.0f / (MAX_RS_OVER_RL + 1.0f);
+
 // ------------------------------------------------------------------ vendor model
 
-/// Share of VCC at or below which the vendor model reads the output as disconnected: clean air
-/// sits a volt or two below VCC, so a reading near 0 V is a wiring fault, not gas-free air.
-inline constexpr float VENDOR_DEAD_INPUT_FRACTION = 0.05f;
-
 /// x = VCC - V_ao: 0 at VCC (a saturated sensor, never clean air). NaN at or below
-/// VENDOR_DEAD_INPUT_FRACTION of VCC (a disconnected pin) and above VCC, which only a wrong vcc or
+/// DEAD_INPUT_FRACTION of VCC (a disconnected pin) and above VCC, which only a wrong vcc or
 /// voltage_multiplier produces.
 inline float air_value_from_voltage(float voltage, float vcc) {
-  if (!std::isfinite(voltage) || !std::isfinite(vcc) || voltage <= VENDOR_DEAD_INPUT_FRACTION * vcc || voltage > vcc)
+  if (!std::isfinite(voltage) || !std::isfinite(vcc) || voltage <= DEAD_INPUT_FRACTION * vcc || voltage > vcc)
     return NAN;
   return vcc - voltage;
 }
@@ -64,13 +75,8 @@ inline float ppm_from_vendor_curve(float ratio, const VendorCurve &curve) {
 
 // --------------------------------------------------------------- datasheet model
 
-/// Largest RS the datasheet model reads, as a multiple of RL. The datasheet puts the clean-air
-/// resistance of a module below about 1.5 MOhm, 150 x the usual 10k RL, so an output voltage
-/// below that of this resistance is a disconnected input.
-inline constexpr float MAX_RS_OVER_RL = 200.0f;
-
 /// Smallest V_ao the datasheet model reads: the output of RS = MAX_RS_OVER_RL * RL.
-inline float datasheet_dead_input_voltage(float vcc) { return vcc / (MAX_RS_OVER_RL + 1.0f); }
+inline float datasheet_dead_input_voltage(float vcc) { return DEAD_INPUT_FRACTION * vcc; }
 
 /// RS = (VCC * RL) / V - RL in kOhm: 0 at VCC (a saturated sensor). NaN above VCC, which only a
 /// wrong vcc or voltage_multiplier produces, and at or below datasheet_dead_input_voltage().
@@ -79,6 +85,19 @@ inline float rs_from_voltage(float voltage, float vcc, float rl) {
       voltage <= datasheet_dead_input_voltage(vcc))
     return NAN;
   return vcc * rl / voltage - rl;
+}
+
+/// Load resistor of the DFRobot board the vendor curves were fitted on (SEN0440, R4).
+inline constexpr float VENDOR_LOAD_KOHM = 91.0f;
+
+/// x of the vendor model for a module with another load resistor `rl` (kOhm): VCC minus the
+/// output the DFRobot board would give for the same sensor resistance, i.e. VCC * RS /
+/// (RS + VENDOR_LOAD_KOHM). NaN for the inputs rs_from_voltage() rejects.
+inline float air_value_for_load(float voltage, float vcc, float rl) {
+  const float rs = rs_from_voltage(voltage, vcc, rl);
+  if (!std::isfinite(rs))
+    return NAN;
+  return vcc * rs / (rs + VENDOR_LOAD_KOHM);
 }
 
 /// ratio = RS / R0 (NaN when either value is unusable); 0 is the saturated end.
