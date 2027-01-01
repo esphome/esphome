@@ -159,7 +159,8 @@ class CoverTest : public AccessPointTest {
   void move_(float position) { this->cover_->make_call().set_position(position).perform(); }
   // The last one is sent at once. The next one has to wait.
   void use_all_commands_(float last_position, uint32_t gap = 500) {
-    this->run_(6 * 60 * 1000);  // Until all are free
+    this->radio_.is_polite = true;  // A lost answer would delay a command until the next one replaces it
+    this->run_(6 * 60 * 1000);      // Until all are free
     for (int i = 0; i < 9; i++) {
       this->move_(i % 2 == 0 ? 0.5f : 0.52f);
       this->run_(500);
@@ -627,13 +628,14 @@ TEST_F(CoverTest, TheEndOfAMoveIsNotByHand) {
 
 TEST_F(CoverTest, TheEndOfAMoveIsNotByHandAlthoughTheNextOneWasLost) {
   this->pair_(this->shutter_);
+  this->radio_.is_polite = true;
   this->run_(6 * 60 * 1000);
   for (int i = 0; i < 8; i++) {
     this->move_(i % 2 == 0 ? 1 : 0.98f);
     this->run_(500);
   }
   this->move_(0.1f);
-  this->run_(1000);
+  this->run_(2000);  // Else it would repeat its report until the hub gets it, and a new contact allows a command
   this->radio_.loss = 1;
   this->move_(1);
   this->run_(6000);

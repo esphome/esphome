@@ -37,7 +37,8 @@ class LightTest : public AccessPointTest {
     return count;
   }
   void use_up_commands_() {
-    this->run_(6 * 60 * 1000);  // Until all are free
+    this->radio_.is_polite = true;  // Else a report can be lost
+    this->run_(6 * 60 * 1000);      // Until all are free
     this->lamp_.commands = 0;
     for (int i = 0; i < 10; i++) {
       this->turn_(i % 2 == 0);
