@@ -66,6 +66,7 @@ static constexpr uint32_t MAX_UNVERIFIED_FRAMES = 3;
 #endif
 static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;  // Someone can hold back a press or a proof, to send it later
 static constexpr uint32_t PAIRING_DELAY_MS = 170;     // A router repeats a request to be paired in the meantime
+static constexpr uint32_t MAX_PAIRING_BUSY_MS = 1000;
 static constexpr uint32_t PAIRING_TIME_MS = 5 * 60 * 1000;  // Devices ask for 3 minutes after a press of their button
 static constexpr uint32_t ACKNOWLEDGEMENT_TIMEOUT_MS = 150;
 static constexpr uint32_t BUSY_TIMEOUT_MS = 500;
@@ -1093,8 +1094,13 @@ void HomematicIP::loop() {
   if (this->pairing_reply_.empty()) {
     this->continue_exchange_(now);
   } else if (reached(now, this->pairing_reply_at_)) {
-    this->send_(this->pairing_reply_, this->reply_airtime_);  // If it cannot be sent, the device asks again
-    this->pairing_reply_ = {};
+    // Routers that pass on the request can keep the channel busy, and would do the same when the device asks again
+    const bool is_too_late = now - this->pairing_reply_at_ >= MAX_PAIRING_BUSY_MS;
+    if (is_too_late) {
+      ESP_LOGW(TAG, "No pairing reply sent in time, as the channel was busy or the radio not ready");
+    }
+    if (is_too_late || this->send_(this->pairing_reply_, this->reply_airtime_))
+      this->pairing_reply_ = {};
   }
   if (this->pairing_.device != nullptr && reached(now, this->pairing_.deadline)) {
     ESP_LOGW(TAG, "Device %" PRIu32 ": not paired in time, check its code and the radio settings",
