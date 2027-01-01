@@ -1220,22 +1220,54 @@ class LightCommandRequest final : public CommandProtoMessage {
   float brightness{0.0f};
   bool has_color_mode{false};
   enums::ColorMode color_mode{};
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_color_brightness{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float color_brightness{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_rgb{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float red{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float green{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float blue{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_white{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float white{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_color_temperature{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float color_temperature{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_cold_white{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float cold_white{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_warm_white{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float warm_white{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_transition_length{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   uint32_t transition_length{0};
+#endif
   bool has_flash_length{false};
   uint32_t flash_length{0};
   bool has_effect{false};

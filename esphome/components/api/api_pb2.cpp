@@ -924,54 +924,86 @@ void LightCommandRequest::decode_field(void *self, uint32_t tag, const uint8_t *
     case proto_tag(23, WIRE_TYPE_VARINT):
       msg.color_mode = static_cast<enums::ColorMode>(value.as_varint());
       break;
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(20, WIRE_TYPE_VARINT):
       msg.has_color_brightness = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(21, WIRE_TYPE_FIXED32):
       msg.color_brightness = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(6, WIRE_TYPE_VARINT):
       msg.has_rgb = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(7, WIRE_TYPE_FIXED32):
       msg.red = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(8, WIRE_TYPE_FIXED32):
       msg.green = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(9, WIRE_TYPE_FIXED32):
       msg.blue = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(10, WIRE_TYPE_VARINT):
       msg.has_white = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(11, WIRE_TYPE_FIXED32):
       msg.white = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(12, WIRE_TYPE_VARINT):
       msg.has_color_temperature = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(13, WIRE_TYPE_FIXED32):
       msg.color_temperature = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(24, WIRE_TYPE_VARINT):
       msg.has_cold_white = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(25, WIRE_TYPE_FIXED32):
       msg.cold_white = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(26, WIRE_TYPE_VARINT):
       msg.has_warm_white = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(27, WIRE_TYPE_FIXED32):
       msg.warm_white = value.as_float();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(14, WIRE_TYPE_VARINT):
       msg.has_transition_length = value.as_bool();
       break;
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
     case proto_tag(15, WIRE_TYPE_VARINT):
       msg.transition_length = value.as_varint();
       break;
+#endif
     case proto_tag(16, WIRE_TYPE_VARINT):
       msg.has_flash_length = value.as_bool();
       break;
