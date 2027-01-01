@@ -1063,38 +1063,31 @@ uint16_t APIConnection::try_send_humidifier_state(EntityBase *entity, APIConnect
   msg.missing_state = !h->has_state();
   msg.state = h->is_on();
   msg.active = h->is_active();
-  msg.current_humidity = h->current_humidity();
-  msg.target_humidity = h->target_humidity();
-  msg.mode = StringRef(h->mode());
+  msg.current_humidity = h->get_current_humidity();
+  msg.target_humidity = h->get_target_humidity();
+  msg.mode = h->get_mode();
   return fill_and_encode_entity_state(h, msg, conn, remaining_size);
 }
 uint16_t APIConnection::try_send_humidifier_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
   auto *h = static_cast<humidifier::Humidifier *>(entity);
   ListEntitiesHumidifierResponse msg;
-  msg.min_humidity = h->min_humidity();
-  msg.max_humidity = h->max_humidity();
-  msg.humidity_step = h->humidity_step();
-  msg.supported_modes = &h->modes();
+  const auto &traits = h->traits;
+  msg.min_humidity = traits.get_min_humidity();
+  msg.max_humidity = traits.get_max_humidity();
+  msg.humidity_step = traits.get_humidity_step();
+  msg.supported_modes = &traits.get_modes();
+  msg.supports_active = traits.get_supports_active();
   return fill_and_encode_entity_info_with_device_class(h, msg, msg.device_class, conn, remaining_size);
 }
 void APIConnection::on_humidifier_command_request(const HumidifierCommandRequest &msg) {
-  ENTITY_COMMAND_GET(humidifier::Humidifier, h, humidifier)
-  humidifier::HumidifierCommand command;
+  ENTITY_COMMAND_MAKE_CALL(humidifier::Humidifier, h, humidifier)
   if (msg.has_state)
-    command.on = msg.state;
+    call.set_state(msg.state);
   if (msg.has_target_humidity)
-    command.target_humidity = msg.target_humidity;
-  if (msg.has_mode) {
-    auto mode = h->find_mode(msg.mode.c_str(), msg.mode.size());
-    if (!mode) {
-      ESP_LOGW(TAG, "'%s': Rejected unknown humidifier mode '%.*s' for key %" PRIu32, LOG_STR_ARG(h->get_log_name()),
-               (int) msg.mode.size(), msg.mode.c_str(), msg.key);
-      return;
-    }
-    command.mode = mode;
-  }
-  // Humidifier::apply() logs the precise rejection reason.
-  h->apply(command);
+    call.set_target_humidity(msg.target_humidity);
+  if (msg.has_mode)
+    call.set_mode(msg.mode.c_str(), msg.mode.size());
+  call.perform();
 }
 #endif
 

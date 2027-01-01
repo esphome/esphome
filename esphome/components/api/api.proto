@@ -2687,6 +2687,7 @@ message ListEntitiesHumidifierResponse {
   repeated string supported_modes = 11 [(container_pointer_no_template) = "ConstVector<const char *, true>"];
   uint32 device_id = 12 [(field_ifdef) = "USE_DEVICES"];
   float humidity_step = 13;
+  bool supports_active = 14;
 }
 message HumidifierStateResponse {
   option (id) = 168;

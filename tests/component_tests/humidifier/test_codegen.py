@@ -10,5 +10,5 @@ def test_humidity_range_only_set_when_not_default(
 ) -> None:
     main_cpp = generate_main(component_config_path("humidifier_ranges.yaml"))
 
-    assert "custom_range->set_humidity_range(30, 70, 5);" in main_cpp
-    assert "default_range->set_humidity_range" not in main_cpp
+    assert "custom_range->traits.set_humidity_range(30, 70, 5);" in main_cpp
+    assert "default_range->traits.set_humidity_range" not in main_cpp

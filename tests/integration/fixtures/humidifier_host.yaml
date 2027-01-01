@@ -6,22 +6,20 @@ esphome:
           #define CHECK(cond) do { if (!(cond)) { ESP_LOGE("humidifier.test", "CHECK failed: %s", #cond); return; } } while (0)
           CHECK(App.get_humidifiers().size() == 1);
           CHECK(App.get_humidifiers()[0] == id(test_humidifier));
-          humidifier::HumidifierCommand cmd;
-          cmd.on = true;
-          cmd.target_humidity = 55;
-          cmd.mode = 0;
-          CHECK(id(test_humidifier).apply(cmd));
-          CHECK(id(test_humidifier).is_on());
-          CHECK(id(test_humidifier).target_humidity() == 55);
-          CHECK(strcmp(id(test_humidifier).mode(), "Silent") == 0);
-          cmd.on = false;
-          cmd.mode = 2;
-          CHECK(!id(test_humidifier).apply(cmd));
-          CHECK(id(test_humidifier).is_on());
-          CHECK(id(test_humidifier).set_current_humidity(40));
-          id(test_humidifier).set_active(true);
-          CHECK(id(test_humidifier).is_active());
-          CHECK(id(test_humidifier).current_humidity() == 40);
+          auto *h = id(test_humidifier);
+          CHECK(h->traits.get_supports_active());
+          h->make_call().set_state(true).set_target_humidity(55).set_mode("Silent").perform();
+          CHECK(h->is_on());
+          CHECK(h->get_target_humidity() == 55);
+          CHECK(h->get_mode() == "Silent");
+          // An unknown mode drops the whole call
+          h->make_call().set_state(false).set_mode("Boost").perform();
+          CHECK(h->is_on());
+          CHECK(h->set_current_humidity(40));
+          h->set_active(true);
+          h->publish_state();
+          CHECK(h->is_active());
+          CHECK(h->get_current_humidity() == 40);
           ESP_LOGI("humidifier.test", "HOST_ASSERTIONS_PASSED");
 external_components:
   - source:

@@ -1,42 +1,117 @@
 #pragma once
 
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <string>
+
 #include "esphome/core/entity_base.h"
-#include "humidifier_model.h"
+#include "esphome/core/optional.h"
+#include "esphome/core/string_ref.h"
+#include "humidifier_traits.h"
 
 namespace esphome::humidifier {
 
+class Humidifier;
+
+class HumidifierCall {
+ public:
+  explicit HumidifierCall(Humidifier &parent) : parent_(parent) {}
+
+  HumidifierCall &set_state(bool state) {
+    this->state_ = state;
+    return *this;
+  }
+  HumidifierCall &set_target_humidity(float target_humidity) {
+    this->target_humidity_ = target_humidity;
+    return *this;
+  }
+  /// Index into the traits' modes; perform() rejects the call when it is out of range.
+  HumidifierCall &set_mode(size_t index) {
+    this->mode_ = index < INVALID_MODE ? static_cast<uint8_t>(index) : INVALID_MODE;
+    return *this;
+  }
+  /// Looks the name up in the traits; perform() rejects the call when it is not one of them.
+  HumidifierCall &set_mode(const char *mode, size_t len);
+  // A literal or a std::string; no plain const char * overload, which would make set_mode(0) ambiguous
+  template<size_t N> HumidifierCall &set_mode(const char (&mode)[N]) { return this->set_mode(mode, strnlen(mode, N)); }
+  HumidifierCall &set_mode(const std::string &mode) { return this->set_mode(mode.data(), mode.size()); }
+
+  /// Sends the call to the platform when every field set is valid; otherwise logs and drops the whole call.
+  void perform();
+
+  optional<bool> get_state() const {
+    return this->state_ == UNSET ? optional<bool>{} : optional<bool>{this->state_ != 0};
+  }
+  /// NAN when not set.
+  float get_target_humidity() const { return this->target_humidity_; }
+  bool has_mode() const { return this->mode_ != UNSET; }
+  /// Only meaningful when has_mode().
+  uint8_t get_mode_index() const { return this->mode_; }
+  /// nullptr when not set.
+  const char *get_mode() const;
+
+ protected:
+  static constexpr uint8_t UNSET = 0xFF;
+  static constexpr uint8_t INVALID_MODE = 0xFE;
+
+  bool validate_() const;
+
+  Humidifier &parent_;
+  float target_humidity_{NAN};
+  uint8_t state_{UNSET};
+  uint8_t mode_{UNSET};
+};
+static_assert(sizeof(void *) != 4 || sizeof(HumidifierCall) <= 12,
+              "HumidifierCall must stay within 12 bytes on 32-bit");
+
 class Humidifier : public EntityBase {
  public:
-  void set_modes(const char *const *modes, size_t count) { this->model_.set_modes(modes, count); }
-  template<size_t N> void set_modes(const char *const (&modes)[N]) { this->model_.set_modes(modes, N); }
-  // Returns false and keeps the previous range when the new range is invalid.
-  bool set_humidity_range(uint8_t min, uint8_t max, uint8_t step);
-  float min_humidity() const { return this->model_.min_humidity(); }
-  float max_humidity() const { return this->model_.max_humidity(); }
-  float humidity_step() const { return this->model_.humidity_step(); }
-  const ConstVector<const char *, true> &modes() const { return this->model_.modes(); }
-  std::optional<uint16_t> find_mode(const char *mode, size_t len) const { return this->model_.find_mode(mode, len); }
-  bool is_on() const { return this->model_.is_on(); }
-  bool is_active() const { return this->model_.is_active(); }
-  float current_humidity() const { return this->model_.current_humidity(); }
-  float target_humidity() const { return this->model_.target_humidity(); }
-  const char *mode() const { return this->model_.mode(); }
-  bool set_current_humidity(float value);
-  void set_active(bool value) {
-    this->model_.set_active(value);
-    this->publish_state();
+  HumidifierTraits traits;
+
+  HumidifierCall make_call() { return HumidifierCall(*this); }
+
+  bool is_on() const { return this->on_; }
+  /// Only meaningful when traits.get_supports_active().
+  bool is_active() const { return this->active_; }
+  float get_current_humidity() const { return this->current_humidity_; }
+  float get_target_humidity() const { return this->target_humidity_; }
+  /// Empty when the mode is unknown.
+  StringRef get_mode() const {
+    const auto &modes = this->traits.get_modes();
+    return this->mode_ < modes.size() ? StringRef(modes[this->mode_]) : StringRef();
   }
-  // True means the command was valid and dispatched, not that hardware accepted it.
-  bool apply(const HumidifierCommand &command);
-  // Publish only state observed from the device, or explicitly assumed by an optimistic platform.
-  // Returns true when every field present was applied; false for an empty state or a rejected field.
-  bool publish_confirmed_state(const HumidifierCommand &state);
+
+  // State observed from the device, or assumed by an optimistic platform. None of these publish;
+  // call publish_state() once they are set. A value that is not valid is stored as unknown.
+  /// Also makes the state known, which only a confirmed on/off value does.
+  void set_on(bool on) {
+    this->on_ = on;
+    this->set_has_state(true);
+  }
+  void set_active(bool active) { this->active_ = active; }
+  /// NAN reports the humidity as unknown. Returns false when the value is not a humidity.
+  bool set_current_humidity(float current_humidity);
+  /// The range and step limit commands only, so a confirmed target only has to be a humidity.
+  bool set_target_humidity(float target_humidity);
+  /// Index into the traits' modes. Returns false when out of range.
+  bool set_mode(size_t index);
+
   void publish_state();
 
  protected:
-  // Implementations dispatch commands; they publish later when state is known.
-  virtual void control(const HumidifierCommand &command) = 0;
-  HumidifierModel model_;
+  friend HumidifierCall;
+
+  /// Dispatch the validated call to the device; publish once the state is known.
+  virtual void control(const HumidifierCall &call) = 0;
+
+  static constexpr uint8_t NO_MODE = 0xFF;
+
+  float current_humidity_{NAN};
+  float target_humidity_{NAN};
+  uint8_t mode_{NO_MODE};
+  bool on_ : 1 {false};
+  bool active_ : 1 {false};
 };
 
 }  // namespace esphome::humidifier

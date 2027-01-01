@@ -3606,7 +3606,7 @@ class EventResponse final : public StateResponseProtoMessage {
 class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 167;
-  static constexpr uint8_t ESTIMATED_SIZE = 73;
+  static constexpr uint8_t ESTIMATED_SIZE = 75;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("list_entities_humidifier_response"); }
 #endif
@@ -3615,6 +3615,7 @@ class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
   float max_humidity{0.0f};
   const ConstVector<const char *, true> *supported_modes{};
   float humidity_step{0.0f};
+  bool supports_active{false};
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);

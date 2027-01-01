@@ -1,4 +1,6 @@
 #include <cmath>
+#include <cstring>
+#include <limits>
 
 #include <gtest/gtest.h>
 
@@ -6,127 +8,215 @@
 
 namespace esphome::humidifier {
 
+static const char *const MODES[] = {"Silent", "Turbo"};
+static constexpr float NOT_SET = std::numeric_limits<float>::quiet_NaN();
+
 class TestHumidifier final : public Humidifier {
  public:
+  TestHumidifier() { this->traits.set_modes(MODES); }
   int requests{0};
-  HumidifierCommand last_command;
+  optional<bool> last_state;
+  float last_target{NOT_SET};
+  int last_mode{-1};
 
  protected:
-  void control(const HumidifierCommand &command) override {
+  void control(const HumidifierCall &call) override {
     this->requests++;
-    this->last_command = command;
+    this->last_state = call.get_state();
+    this->last_target = call.get_target_humidity();
+    this->last_mode = call.has_mode() ? call.get_mode_index() : -1;
   }
 };
 
-TEST(HumidifierWrapper, ApplyDispatchesWithoutPublishing) {
+TEST(HumidifierCall, PerformDispatchesWithoutPublishing) {
   TestHumidifier humidifier;
-  static const char *const MODES[] = {"Silent", "Turbo"};
-  humidifier.set_modes(MODES);
+  humidifier.make_call().set_state(true).set_target_humidity(55).set_mode("Turbo").perform();
 
-  HumidifierCommand command;
-  command.on = true;
-  command.target_humidity = 55;
-  command.mode = 0;
-
-  EXPECT_TRUE(humidifier.apply(command));
   EXPECT_EQ(humidifier.requests, 1);
+  EXPECT_EQ(humidifier.last_state, optional<bool>(true));
+  EXPECT_EQ(humidifier.last_target, 55);
+  EXPECT_EQ(humidifier.last_mode, 1);
   EXPECT_FALSE(humidifier.is_on());
   EXPECT_FALSE(humidifier.has_state());
 }
 
-TEST(HumidifierWrapper, InvalidCommandDoesNotDispatch) {
+TEST(HumidifierCall, OffAndZeroAreRequests) {
   TestHumidifier humidifier;
-  static const char *const MODES[] = {"Silent"};
-  humidifier.set_modes(MODES);
+  humidifier.make_call().set_state(false).set_target_humidity(0).perform();
 
-  HumidifierCommand command;
-  command.on = true;
-  command.target_humidity = 55;
-  command.mode = 1;
+  EXPECT_EQ(humidifier.requests, 1);
+  EXPECT_EQ(humidifier.last_state, optional<bool>(false));
+  EXPECT_EQ(humidifier.last_target, 0);
+  EXPECT_EQ(humidifier.last_mode, -1);
+}
 
-  EXPECT_FALSE(humidifier.apply(command));
+TEST(HumidifierCall, GetModeNamesTheMode) {
+  TestHumidifier humidifier;
+  auto call = humidifier.make_call();
+  EXPECT_EQ(call.get_mode(), nullptr);
+  call.set_mode(1);
+  EXPECT_STREQ(call.get_mode(), "Turbo");
+}
+
+struct RejectedCall {
+  float target;
+  int mode_index;          // -1: not set
+  const char *mode_name;   // nullptr: not set
+  uint8_t min, max, step;  // range of the humidifier
+};
+
+class RejectsInvalidCall : public ::testing::TestWithParam<RejectedCall> {};
+
+TEST_P(RejectsInvalidCall, NothingReachesControl) {
+  const auto &param = GetParam();
+  TestHumidifier humidifier;
+  ASSERT_TRUE(humidifier.traits.set_humidity_range(param.min, param.max, param.step));
+  auto call = humidifier.make_call().set_state(true).set_target_humidity(param.target);
+  if (param.mode_index >= 0)
+    call.set_mode(static_cast<size_t>(param.mode_index));
+  if (param.mode_name != nullptr)
+    call.set_mode(param.mode_name, strlen(param.mode_name));
+  call.perform();
   EXPECT_EQ(humidifier.requests, 0);
 }
 
-TEST(HumidifierWrapper, EmptyCommandDoesNotDispatch) {
+INSTANTIATE_TEST_SUITE_P(
+    HumidifierCall, RejectsInvalidCall,
+    ::testing::Values(RejectedCall{101, -1, nullptr, 0, 100, 1}, RejectedCall{-1, -1, nullptr, 0, 100, 1},
+                      RejectedCall{std::numeric_limits<float>::infinity(), -1, nullptr, 0, 100, 1},
+                      RejectedCall{NOT_SET, 2, nullptr, 0, 100, 1}, RejectedCall{NOT_SET, -1, "Boost", 0, 100, 1},
+                      RejectedCall{NOT_SET, -1, "Tur", 0, 100, 1}, RejectedCall{NOT_SET, -1, "", 0, 100, 1},
+                      RejectedCall{33, -1, nullptr, 30, 70, 5}, RejectedCall{29, -1, nullptr, 30, 70, 5},
+                      RejectedCall{71, -1, nullptr, 30, 70, 5}));
+
+TEST(HumidifierCall, TargetOnTheRangeGridIsAccepted) {
   TestHumidifier humidifier;
-  EXPECT_FALSE(humidifier.apply(HumidifierCommand{}));
+  ASSERT_TRUE(humidifier.traits.set_humidity_range(30, 70, 5));
+  humidifier.make_call().set_target_humidity(35).perform();
+  EXPECT_EQ(humidifier.requests, 1);
+}
+
+TEST(HumidifierCall, EmptyCallDoesNotDispatch) {
+  TestHumidifier humidifier;
+  humidifier.make_call().perform();
   EXPECT_EQ(humidifier.requests, 0);
 }
 
-TEST(HumidifierWrapper, ConfirmedStatePublishesAndMarksPowerKnown) {
+struct ModeLookup {
+  const char *name;
+  size_t len;  // the name need not be null-terminated, as a mode read from a received message
+  int expected;
+};
+
+class FindModeMatchesWholeNamesOnly : public ::testing::TestWithParam<ModeLookup> {};
+
+TEST_P(FindModeMatchesWholeNamesOnly, Lookup) {
+  HumidifierTraits traits;
+  traits.set_modes(MODES);
+  const auto &param = GetParam();
+  auto found = traits.find_mode(param.name, param.len);
+  EXPECT_EQ(found.has_value() ? static_cast<int>(*found) : -1, param.expected);
+}
+
+INSTANTIATE_TEST_SUITE_P(HumidifierTraits, FindModeMatchesWholeNamesOnly,
+                         ::testing::Values(ModeLookup{"Turbo", 5, 1}, ModeLookup{"SilentX", 6, 0},
+                                           ModeLookup{"Tur", 3, -1}, ModeLookup{"Turbos", 6, -1},
+                                           ModeLookup{"", 0, -1}));
+
+struct HumidityRange {
+  uint8_t min, max, step;
+};
+
+class InvalidRangeKeepsTheConfiguredRange : public ::testing::TestWithParam<HumidityRange> {};
+
+TEST_P(InvalidRangeKeepsTheConfiguredRange, IsRejected) {
+  HumidifierTraits traits;
+  ASSERT_TRUE(traits.set_humidity_range(30, 70, 5));
+  const auto &range = GetParam();
+  EXPECT_FALSE(traits.set_humidity_range(range.min, range.max, range.step));
+  EXPECT_EQ(traits.get_min_humidity(), 30);
+  EXPECT_EQ(traits.get_max_humidity(), 70);
+  EXPECT_EQ(traits.get_humidity_step(), 5.0f);
+}
+
+INSTANTIATE_TEST_SUITE_P(HumidifierTraits, InvalidRangeKeepsTheConfiguredRange,
+                         ::testing::Values(HumidityRange{70, 30, 1}, HumidityRange{0, 100, 0},
+                                           HumidityRange{0, 100, 101}, HumidityRange{0, 101, 1},
+                                           HumidityRange{0, 100, 7}, HumidityRange{30, 70, 3}));
+
+TEST(HumidifierTraits, ActivityIsUnsupportedByDefault) {
+  HumidifierTraits traits;
+  EXPECT_FALSE(traits.get_supports_active());
+  traits.set_supports_active(true);
+  EXPECT_TRUE(traits.get_supports_active());
+}
+
+TEST(Humidifier, ConfirmedPowerMakesTheStateKnown) {
   TestHumidifier humidifier;
-  static const char *const MODES[] = {"Silent"};
-  humidifier.set_modes(MODES);
-
-  HumidifierCommand state;
-  state.on = true;
-  state.target_humidity = 55;
-  state.mode = 0;
-
-  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
+  humidifier.set_on(true);
   EXPECT_TRUE(humidifier.is_on());
   EXPECT_TRUE(humidifier.has_state());
 }
 
-TEST(HumidifierWrapper, PartialConfirmedStateKeepsValidFields) {
+TEST(Humidifier, HumidityOnlyUpdatesDoNotMakePowerKnown) {
   TestHumidifier humidifier;
-  static const char *const MODES[] = {"Silent"};
-  humidifier.set_modes(MODES);
-  humidifier.set_humidity_range(0, 100, 5);
-
-  HumidifierCommand state;
-  state.on = true;
-  state.target_humidity = 150;  // Not a humidity, but the on/off and mode are valid.
-  state.mode = 0;
-
-  EXPECT_FALSE(humidifier.publish_confirmed_state(state));
-  EXPECT_TRUE(humidifier.is_on());
-  EXPECT_TRUE(humidifier.has_state());
-  EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
-  EXPECT_STREQ(humidifier.mode(), "Silent");
-}
-
-TEST(HumidifierWrapper, RejectedTargetDoesNotKeepTheOldSetpoint) {
-  TestHumidifier humidifier;
-  humidifier.set_humidity_range(0, 100, 5);
-
-  HumidifierCommand valid;
-  valid.target_humidity = 55;
-  EXPECT_TRUE(humidifier.publish_confirmed_state(valid));
-  EXPECT_EQ(humidifier.target_humidity(), 55);
-
-  HumidifierCommand invalid;
-  invalid.target_humidity = 150;
-  EXPECT_FALSE(humidifier.publish_confirmed_state(invalid));
-  EXPECT_TRUE(std::isnan(humidifier.target_humidity()));
-}
-
-TEST(HumidifierWrapper, ConfirmedTargetOffTheCommandGridIsKept) {
-  TestHumidifier humidifier;
-  humidifier.set_humidity_range(30, 70, 5);
-
-  HumidifierCommand state;
-  state.target_humidity = 33;  // Set on the device itself, off the 5% grid.
-  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
-  EXPECT_EQ(humidifier.target_humidity(), 33);
-
-  state.target_humidity = 20;  // Below the range clients may request.
-  EXPECT_TRUE(humidifier.publish_confirmed_state(state));
-  EXPECT_EQ(humidifier.target_humidity(), 20);
-}
-
-TEST(HumidifierWrapper, EmptyConfirmedStateIsIgnored) {
-  TestHumidifier humidifier;
-  EXPECT_FALSE(humidifier.publish_confirmed_state({}));
-  EXPECT_FALSE(humidifier.has_state());
-}
-
-TEST(HumidifierWrapper, HumidityOnlyUpdateDoesNotMakePowerKnown) {
-  TestHumidifier humidifier;
-
   EXPECT_TRUE(humidifier.set_current_humidity(40));
+  EXPECT_TRUE(humidifier.set_target_humidity(50));
+  EXPECT_TRUE(humidifier.set_mode(0));
+  humidifier.set_active(true);
   EXPECT_FALSE(humidifier.has_state());
+}
+
+TEST(Humidifier, ValidStateIsStored) {
+  TestHumidifier humidifier;
+  humidifier.set_active(true);
+  EXPECT_TRUE(humidifier.set_current_humidity(45));
+  EXPECT_TRUE(humidifier.set_target_humidity(55));
+  EXPECT_TRUE(humidifier.set_mode(1));
+  EXPECT_TRUE(humidifier.is_active());
+  EXPECT_EQ(humidifier.get_current_humidity(), 45);
+  EXPECT_EQ(humidifier.get_target_humidity(), 55);
+  EXPECT_EQ(humidifier.get_mode(), "Turbo");
+}
+
+// A value that is not valid reports the field as unknown instead of keeping the old value
+class InvalidHumidityIsUnknown : public ::testing::TestWithParam<float> {};
+
+TEST_P(InvalidHumidityIsUnknown, CurrentAndTarget) {
+  TestHumidifier humidifier;
+  ASSERT_TRUE(humidifier.set_current_humidity(45));
+  ASSERT_TRUE(humidifier.set_target_humidity(55));
+  EXPECT_FALSE(humidifier.set_current_humidity(GetParam()));
+  EXPECT_FALSE(humidifier.set_target_humidity(GetParam()));
+  EXPECT_TRUE(std::isnan(humidifier.get_current_humidity()));
+  EXPECT_TRUE(std::isnan(humidifier.get_target_humidity()));
+}
+
+INSTANTIATE_TEST_SUITE_P(Humidifier, InvalidHumidityIsUnknown,
+                         ::testing::Values(101.0f, -1.0f, 150.0f, std::numeric_limits<float>::infinity()));
+
+TEST(Humidifier, UnknownCurrentHumidityIsAccepted) {
+  TestHumidifier humidifier;
+  ASSERT_TRUE(humidifier.set_current_humidity(45));
+  EXPECT_TRUE(humidifier.set_current_humidity(NOT_SET));
+  EXPECT_TRUE(std::isnan(humidifier.get_current_humidity()));
+}
+
+TEST(Humidifier, InvalidModeIsUnknown) {
+  TestHumidifier humidifier;
+  ASSERT_TRUE(humidifier.set_mode(0));
+  EXPECT_FALSE(humidifier.set_mode(2));
+  EXPECT_TRUE(humidifier.get_mode().empty());
+}
+
+TEST(Humidifier, ConfirmedTargetOffTheCommandGridIsKept) {
+  TestHumidifier humidifier;
+  ASSERT_TRUE(humidifier.traits.set_humidity_range(30, 70, 5));
+  // Set on the device itself, off the 5% grid, then below the range clients may request
+  EXPECT_TRUE(humidifier.set_target_humidity(33));
+  EXPECT_EQ(humidifier.get_target_humidity(), 33);
+  EXPECT_TRUE(humidifier.set_target_humidity(20));
+  EXPECT_EQ(humidifier.get_target_humidity(), 20);
 }
 
 }  // namespace esphome::humidifier

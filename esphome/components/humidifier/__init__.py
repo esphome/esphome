@@ -70,9 +70,9 @@ async def setup_humidifier_core_(var: cg.MockObj, config: ConfigType) -> None:
         config[CONF_MAX_HUMIDITY],
         config[CONF_HUMIDITY_STEP],
     )
-    # The model already defaults to 0-100 in steps of 1.
+    # The traits already default to 0-100 in steps of 1.
     if humidity_range != (0, 100, 1):
-        cg.add(var.set_humidity_range(*humidity_range))
+        cg.add(var.traits.set_humidity_range(*humidity_range))
     await entity_helpers.setup_entity_integrations(var, config)
 
 

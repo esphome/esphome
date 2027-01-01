@@ -2850,6 +2850,7 @@ const char *ListEntitiesHumidifierResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
   dump_field(out, ESPHOME_PSTR("humidity_step"), this->humidity_step);
+  dump_field(out, ESPHOME_PSTR("supports_active"), this->supports_active);
   return out.c_str();
 }
 const char *HumidifierStateResponse::dump_to(DumpBuffer &out) const {

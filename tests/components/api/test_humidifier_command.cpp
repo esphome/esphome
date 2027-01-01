@@ -4,6 +4,7 @@
 
 #include <unistd.h>
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -90,31 +91,35 @@ class HumidifierCommandTest : public ::testing::Test {
                          command.bytes().size());
   }
 
-  // Sends the entity's state and returns its missing_state field, which is false when left out; -1 when no state
-  // frame for this entity arrived
-  int sent_missing_state_() {
-    APITestPeer::send_now(*this->conn_, this->humidifier_, HumidifierStateResponse::MESSAGE_TYPE);
-    int missing = -1;
+  // Sends the entity's message_type and returns its bool field flag_field, which is false when left out; -1 when no
+  // such frame for this entity arrived
+  int sent_flag_(uint16_t message_type, uint32_t key_field, uint32_t flag_field) {
+    APITestPeer::send_now(*this->conn_, this->humidifier_, message_type);
+    int flag = -1;
     read_frames(this->client_fd_, [&](uint16_t type, const uint8_t *data, size_t size) {
-      if (type != HumidifierStateResponse::MESSAGE_TYPE)
+      if (type != message_type)
         return;
       struct Fields {
+        uint32_t key_tag;
+        uint32_t flag_tag;
         uint32_t key{0};
-        int missing_state{0};
-      } fields;
+        int flag{0};
+      } fields{proto_tag(key_field, WIRE_TYPE_FIXED32), proto_tag(flag_field, WIRE_TYPE_VARINT)};
       ProtoDecodableMessage::decode_fields(
           &fields, data, size, [](void *out, uint32_t tag, const uint8_t * /*data*/, proto_varint_value_t scalar) {
             auto *f = static_cast<Fields *>(out);
-            if (tag == proto_tag(1, WIRE_TYPE_FIXED32))
+            if (tag == f->key_tag)
               f->key = static_cast<uint32_t>(scalar);
-            if (tag == proto_tag(8, WIRE_TYPE_VARINT))
-              f->missing_state = scalar != 0;
+            if (tag == f->flag_tag)
+              f->flag = scalar != 0;
           });
       if (fields.key == HUMIDIFIER_KEY)
-        missing = fields.missing_state;
+        flag = fields.flag;
     });
-    return missing;
+    return flag;
   }
+  int sent_missing_state_() { return this->sent_flag_(HumidifierStateResponse::MESSAGE_TYPE, 1, 8); }
+  int sent_supports_active_() { return this->sent_flag_(ListEntitiesHumidifierResponse::MESSAGE_TYPE, 2, 14); }
 
   APIServer server_;
   APITestHumidifier *humidifier_{nullptr};
@@ -125,22 +130,19 @@ class HumidifierCommandTest : public ::testing::Test {
 TEST_F(HumidifierCommandTest, ExplicitOffAndZeroTargetReachControl) {
   this->receive_(CommandBytes().state(false).target(0));
   ASSERT_EQ(this->humidifier_->requests, 1);
-  const auto &command = this->humidifier_->last_command;
-  ASSERT_TRUE(command.on.has_value());
-  EXPECT_FALSE(*command.on);
-  ASSERT_TRUE(command.target_humidity.has_value());
-  EXPECT_EQ(*command.target_humidity, 0.0f);
-  EXPECT_FALSE(command.mode.has_value());
+  const auto &call = this->humidifier_->last_call;
+  EXPECT_EQ(call.state, optional<bool>(false));
+  EXPECT_EQ(call.target_humidity, 0.0f);
+  EXPECT_EQ(call.mode, -1);
 }
 
 TEST_F(HumidifierCommandTest, KnownModeReachesControlAsItsIndex) {
   this->receive_(CommandBytes().mode("Turbo"));
   ASSERT_EQ(this->humidifier_->requests, 1);
-  const auto &command = this->humidifier_->last_command;
-  ASSERT_TRUE(command.mode.has_value());
-  EXPECT_EQ(*command.mode, 1);
-  EXPECT_FALSE(command.on.has_value());
-  EXPECT_FALSE(command.target_humidity.has_value());
+  const auto &call = this->humidifier_->last_call;
+  EXPECT_EQ(call.mode, 1);
+  EXPECT_FALSE(call.state.has_value());
+  EXPECT_TRUE(std::isnan(call.target_humidity));
 }
 
 TEST_F(HumidifierCommandTest, UnknownModeRejectsTheWholeCommand) {
@@ -150,10 +152,15 @@ TEST_F(HumidifierCommandTest, UnknownModeRejectsTheWholeCommand) {
 
 TEST_F(HumidifierCommandTest, StateIsMissingUntilPowerIsConfirmed) {
   EXPECT_EQ(this->sent_missing_state_(), 1);
-  humidifier::HumidifierCommand state;
-  state.on = false;
-  this->humidifier_->publish_confirmed_state(state);
+  this->humidifier_->set_on(false);
+  this->humidifier_->publish_state();
   EXPECT_EQ(this->sent_missing_state_(), 0);
+}
+
+TEST_F(HumidifierCommandTest, ListingSaysWhetherActivityIsReported) {
+  EXPECT_EQ(this->sent_supports_active_(), 0);
+  this->humidifier_->traits.set_supports_active(true);
+  EXPECT_EQ(this->sent_supports_active_(), 1);
 }
 
 }  // namespace esphome::api::testing
