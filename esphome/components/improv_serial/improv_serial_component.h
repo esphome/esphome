@@ -90,6 +90,7 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
 #endif
   void send_settings_response_(improv::Command command);
   void send_version_info_();
+  void send_wifi_networks_();
 
   ESPHOME_ALWAYS_INLINE bool read_byte_(uint8_t &byte) {
 #ifdef USE_IMPROV_SERIAL_UART

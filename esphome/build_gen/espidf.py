@@ -319,7 +319,8 @@ def get_project_cmakelists(
     # Stops the ~3s sections.ld regeneration on app-only edits; see
     # _LDGEN_OVERRIDE. ESPHOME_LDGEN_FULL_DEPS=1 restores stock behavior;
     # ESPHOME_LDGEN_STRICT=1 (CI) fails the configure when an IDF bump
-    # breaks the override instead of degrading to stock deps.
+    # breaks the override instead of degrading to stock deps, or leaves the
+    # Wi-Fi settings table in RAM (see the esp32_wifi component).
     if get_bool_env("ESPHOME_LDGEN_FULL_DEPS"):
         ldgen_override = ""
         ldgen_override_check = ""

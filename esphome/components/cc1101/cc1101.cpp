@@ -21,8 +21,13 @@ static constexpr size_t RX_FIFO_SIZE = 64;
 static constexpr uint8_t RX_FIFO_THRESHOLD = 32;
 // The crystal takes about 150 us to start after CSn goes low
 static constexpr uint32_t WAKEUP_DELAY_US = 200;
+// The longest packet takes about 2.5 s at 600 baud with Manchester coding. As packet_interface/radio_link.py assumes.
+static constexpr uint32_t TRANSMIT_TIMEOUT_MS = 4000;
 
-static float freq_offset_hz(uint8_t freqest) { return static_cast<int8_t>(freqest) * (XTAL_FREQUENCY / (1 << 14)); }
+// The step of FSCTRL0 and FREQEST, both two's complement
+static constexpr float FREQ_OFFSET_STEP_HZ = XTAL_FREQUENCY / (1 << 14);
+
+static float freq_offset_hz(uint8_t value) { return static_cast<int8_t>(value) * FREQ_OFFSET_STEP_HZ; }
 static float rssi_dbm(int8_t rssi) { return (rssi * RSSI_STEP) - RSSI_OFFSET; }
 
 // MDMCFG2 MOD_FORMAT values
@@ -470,18 +475,13 @@ void CC1101Component::loop() {
   float rssi = rssi_dbm(this->state_.RSSI);
   bool crc_ok = (this->state_.LQI & STATUS_CRC_OK_MASK) != 0;
   uint8_t lqi = this->state_.LQI & STATUS_LQI_MASK;
-  if (this->state_.CRC_EN == 0 || crc_ok) {
-    this->call_listeners_(this->packet_, freq_offset, rssi, lqi);
-  }
-  // A listener may have powered the radio down
-  if (this->sleeping_) {
-    return;
-  }
-
-  // Return to rx
+  // Before the listeners, as one may send, and the reply must not be flushed
   this->enter_idle_();
   this->strobe_(Command::FRX);
   this->enter_rx_();
+  if (this->state_.CRC_EN == 0 || crc_ok) {
+    this->call_listeners_(this->packet_, freq_offset, rssi, lqi);
+  }
 }
 
 void CC1101Component::dump_config() {
@@ -493,12 +493,13 @@ void CC1101Component::dump_config() {
                 "CC1101:\n"
                 "  Chip ID: 0x%04X\n"
                 "  Frequency: %" PRId32 " Hz\n"
+                "  Frequency Offset: %.0f Hz\n"
                 "  Channel: %u\n"
                 "  Modulation: %s\n"
                 "  Symbol Rate: %.0f baud\n"
                 "  Filter Bandwidth: %.1f Hz\n"
                 "  Output Power: %.1f dBm",
-                this->chip_id_, freq, this->state_.CHANNR,
+                this->chip_id_, freq, freq_offset_hz(this->state_.FSCTRL0), this->state_.CHANNR,
                 LOG_STR_ARG(ModulationStrings::get_log_str(this->state_.MOD_FORMAT & 0x07, 0)), symbol_rate, bw,
                 this->output_power_effective_);
   LOG_PIN("  CS Pin: ", this->cs_);
@@ -616,6 +617,7 @@ bool CC1101Component::wait_for_state_(State target_state, uint32_t timeout_ms) {
     if (s == target_state) {
       return true;
     }
+    App.feed_wdt();
     delayMicroseconds(100);
   }
   return false;
@@ -711,6 +713,16 @@ void CC1101Component::read_(Register reg, uint8_t *buffer, size_t length) {
   this->read_registers(index | BUS_READ | BUS_BURST, buffer, length);
 }
 
+bool CC1101Component::is_receiving() {
+  if (!this->packet_mode_ || this->sleeping_) {
+    return false;
+  }
+  // One read of both, so that a packet that ends right now is not missed between them. SFD is set from the sync word to
+  // the end of the packet, and GDO0 from then until the FIFO is empty.
+  this->read_(Register::PKTSTATUS);
+  return this->state_.SFD != 0 || this->state_.GDO0 != 0;
+}
+
 CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
   if (this->state_.PKT_FORMAT != static_cast<uint8_t>(PacketFormat::PACKET_FORMAT_FIFO)) {
     ESP_LOGW(TAG, "Cannot transmit packet: packet mode is not FIFO");
@@ -729,6 +741,12 @@ CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
     ESP_LOGW(TAG,
              "Cannot transmit packet: long packet TX is not implemented, payload length %u exceeds TX FIFO limit %u",
              static_cast<unsigned>(len), static_cast<unsigned>(TX_FIFO_SIZE));
+    return CC1101Error::PARAMS;
+  }
+  // A shorter payload stops the chip in TX FIFO underflow, a longer one would be cut to packet_length
+  if (!variable && len != this->state_.PKTLEN) {
+    ESP_LOGW(TAG, "Cannot transmit packet: payload length %u must equal packet_length %u", static_cast<unsigned>(len),
+             static_cast<unsigned>(this->state_.PKTLEN));
     return CC1101Error::PARAMS;
   }
 
@@ -758,7 +776,7 @@ CC1101Error CC1101Component::transmit_packet(const uint8_t *data, size_t len) {
 
   // Transmit packet
   this->strobe_(Command::TX);
-  if (!this->wait_for_state_(State::IDLE, 1000)) {
+  if (!this->wait_for_state_(State::IDLE, TRANSMIT_TIMEOUT_MS)) {
     ESP_LOGW(TAG, "TX timeout");
     this->enter_idle_();
     this->enter_rx_();
@@ -813,22 +831,36 @@ void CC1101Component::set_dc_blocking_filter(bool value) {
   }
 }
 
+// Writes the registers first to last, which the synthesizer takes only while it is off. While asleep the writes wait
+// for wake_up() and the radio stays asleep.
+void CC1101Component::write_tuner_(Register first, Register last) {
+  if (!this->initialized_)
+    return;
+  const bool awake = !this->sleeping_;
+  if (awake)
+    this->enter_idle_();
+  for (auto reg = static_cast<uint8_t>(first); reg <= static_cast<uint8_t>(last); reg++)
+    this->write_(static_cast<Register>(reg));
+  if (awake)
+    this->enter_rx_();
+}
+
 void CC1101Component::set_frequency(float value) {
   int32_t freq = static_cast<int32_t>(value * (1 << 16) / XTAL_FREQUENCY);
   this->state_.FREQ2 = static_cast<uint8_t>(freq >> 16);
   this->state_.FREQ1 = static_cast<uint8_t>(freq >> 8);
   this->state_.FREQ0 = static_cast<uint8_t>(freq);
-  if (this->initialized_) {
-    // While asleep the writes wait for wake_up() and the radio stays asleep
-    const bool awake = !this->sleeping_;
-    if (awake)
-      this->enter_idle_();
-    this->write_(Register::FREQ2);
-    this->write_(Register::FREQ1);
-    this->write_(Register::FREQ0);
-    if (awake)
-      this->enter_rx_();
+  this->write_tuner_(Register::FREQ2, Register::FREQ0);
+}
+
+void CC1101Component::set_frequency_offset(float value) {
+  if (std::isnan(value)) {  // From an entity that has no state yet
+    ESP_LOGW(TAG, "Frequency offset is not a number");
+    return;
   }
+  const float steps = std::clamp<float>(value / FREQ_OFFSET_STEP_HZ, INT8_MIN, INT8_MAX);
+  this->state_.FSCTRL0 = static_cast<uint8_t>(std::lround(steps));
+  this->write_tuner_(Register::FSCTRL0, Register::FSCTRL0);
 }
 
 void CC1101Component::set_if_frequency(float value) {
@@ -851,14 +883,7 @@ void CC1101Component::set_filter_bandwidth(float value) {
 
 void CC1101Component::set_channel(uint8_t value) {
   this->state_.CHANNR = value;
-  if (this->initialized_) {
-    const bool awake = !this->sleeping_;
-    if (awake)
-      this->enter_idle_();
-    this->write_(Register::CHANNR);
-    if (awake)
-      this->enter_rx_();
-  }
+  this->write_tuner_(Register::CHANNR, Register::CHANNR);
 }
 
 void CC1101Component::set_channel_spacing(float value) {

@@ -24,6 +24,18 @@
 #include <algorithm>
 #include <utility>
 
+#ifdef USE_API_IDLE_LOOP_OFF
+#ifdef USE_WIFI
+#include "esphome/components/wifi/wifi_component.h"
+#endif
+#ifdef USE_ETHERNET
+#include "esphome/components/ethernet/ethernet_component.h"
+#endif
+#ifdef USE_OPENTHREAD
+#include "esphome/components/openthread/openthread.h"
+#endif
+#endif
+
 namespace esphome::api {
 
 ESPHOME_LOG_TAG(TAG, "api");
@@ -68,6 +80,19 @@ void APIServer::socket_failed_(const LogString *msg) {
 }
 
 void APIServer::setup() {
+#ifdef USE_API_IDLE_LOOP_OFF
+  // loop() drops the clients when the network is lost and refills the spare key when it is back
+  [[maybe_unused]] auto wake = [this](auto &&...) { this->enable_loop(); };
+#ifdef USE_WIFI
+  wifi::global_wifi_component->add_connect_state_callback(wake);
+#endif
+#ifdef USE_ETHERNET
+  ethernet::global_eth_component->add_connect_state_callback(wake);
+#endif
+#ifdef USE_OPENTHREAD
+  openthread::global_openthread_component->add_connect_state_callback(wake);
+#endif
+#endif
 #ifdef USE_API_HOMEASSISTANT_IMPORTS
   subscribe_homeassistant_imports();
 #endif
@@ -119,6 +144,9 @@ void APIServer::setup() {
         // Close it even if the client ignores the request
         c->flags_.next_close = true;
       }
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->enable_loop();
+#endif
     });
   }
 #endif
@@ -171,9 +199,12 @@ void APIServer::setup() {
 }
 
 void APIServer::loop() {
+  // Every branch that does work sets it; the loop turns off after a pass that did none
+  [[maybe_unused]] bool did_work = false;
   // Accept new clients only if the socket exists and has incoming connections
   if (this->socket_.is_open() && this->socket_.ready()) {
     this->accept_new_connections_();
+    did_work = true;
   }
 
 #ifdef USE_API_HOMEASSISTANT_ACTION_RESPONSES
@@ -181,6 +212,7 @@ void APIServer::loop() {
     // A retry from on_error that is dropped again sets it for the next pass
     this->action_response_unsent_ = false;
     this->fail_pending_action_responses_(false, StringRef("Not sent"));
+    did_work = true;
   }
 #endif
 
@@ -188,6 +220,7 @@ void APIServer::loop() {
 #ifdef USE_NOISE_SPARE_EPHEMERAL
   if (connected && !noise::has_spare_ephemeral()) {
     this->refill_spare_ephemeral_();
+    did_work = true;
   }
 #endif
 
@@ -209,7 +242,9 @@ void APIServer::loop() {
         App.reboot();
       }
     }
-    return;
+#ifndef USE_API_IDLE_LOOP_OFF
+    return;  // nothing below runs without clients
+#endif
   }
 
   // Process clients and remove disconnected ones in a single pass
@@ -234,18 +269,59 @@ void APIServer::loop() {
 
     // Common case: process active client
     if (!client->flags_.remove) {
-      client->loop();
+      did_work |= client->loop();
     }
     // Handle disconnection promptly - close socket to free LWIP PCB
     // resources and prevent retransmit crashes on ESP8266.
     if (client->flags_.remove) {
       // Rare case: handle disconnection (don't increment - swapped element needs processing)
       this->remove_client_(client_index);
+      did_work = true;
     } else {
       client_index++;
     }
   }
+#ifdef USE_CAMERA
+  // Last: a state update must not wait for an image, and a late image is fine
+  this->send_camera_images_();
+#endif
+#ifdef USE_API_IDLE_LOOP_OFF
+  // teardown() calls loop() every 1 ms with the scheduler stopped, so a wake timer per pass would pile up
+  if (!did_work && !this->shutting_down_)
+    this->idle_loop_off_(App.get_loop_component_start_time());
+#endif
 }
+
+#ifdef USE_API_IDLE_LOOP_OFF
+void APIServer::idle_loop_off_(uint32_t now) {
+  uint32_t wait_ms = UINT32_MAX;  // no timed check
+  if (this->api_connection_count_ == 0 && this->reboot_timeout_ != 0) {
+    // Provisioning can end without a wake, and an overdue deadline reboots on the next pass
+    if (this->provisioning_pending_())
+      return;
+    const uint32_t elapsed = now - this->last_connected_;
+    if (elapsed > this->reboot_timeout_)
+      return;
+    wait_ms = this->reboot_timeout_ - elapsed + 1;
+  }
+  for (auto &client : this->active_clients()) {
+    const uint32_t client_ms = client->idle_ms_(now);
+    if (client_ms == 0)
+      return;
+    wait_ms = std::min(wait_ms, client_ms);
+  }
+  // Self-keyed: every numeric id may be taken by an action call or the camera stream timer
+  if (wait_ms != UINT32_MAX)
+    App.scheduler.set_timeout(this, wait_ms, [this]() { this->enable_loop(); });
+  this->disable_loop();
+}
+
+// Called from the LwIP TCP/IP task when a socket receives data
+extern "C" void esphome_wake_api_component_any_context() {
+  if (global_api_server != nullptr)
+    global_api_server->enable_loop_soon_any_context();
+}
+#endif
 
 #ifdef USE_NOISE_SPARE_EPHEMERAL
 // An OTA handshake is not visible here and just pays the refill it triggered
@@ -280,6 +356,13 @@ void APIServer::remove_client_(uint8_t client_index) {
 
   // Read before the swap-and-reset below destroys the connection
   const bool was_authenticated = client->is_authenticated();
+#ifdef USE_UPDATE_CLIENT_CHECK
+  // A checker leaving, or the swap below moving one, changes the order of checkers: a pending check asks from the
+  // first again
+  const uint8_t last = this->api_connection_count_ - 1;
+  if (client->flags_.update_checks || (client_index < last && this->clients_[last]->flags_.update_checks))
+    this->update_checkers_moved_++;
+#endif
 #ifdef USE_API_OUTGOING_CONNECTION
   if (client->flags_.outgoing_connection_target) {
     this->outgoing_target_count_--;
@@ -288,7 +371,10 @@ void APIServer::remove_client_(uint8_t client_index) {
 #endif
 
   // Close socket now (was deferred from on_fatal_error to allow getpeername)
-  client->helper_->close();
+  // A client dropped after login is reset, which frees its unsent and unacknowledged data at once; a FIN would keep it
+  // waiting for ACKs that may never come. That includes one that closed first: no wait for its ACKs, since
+  // aioesphomeapi closes fully and reads nothing after. Before login a plain close keeps a refusal's reason readable.
+  client->helper_->close(was_authenticated && !client->flags_.next_close);
 
   // Swap-and-reset: move the removed client to the trailing slot and null it out so slots
   // [api_connection_count_, N) remain nullptr.
@@ -354,18 +440,26 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
 
     ESP_LOGD(TAG, "Accept %s", peername);
 
+    auto *conn = this->add_client_(std::move(sock));
+    if (conn == nullptr) {
+      ESP_LOGW(TAG, "Out of memory, rejecting %s", peername);
+      continue;
+    }
 #ifdef USE_API_LOOPBACK_CLIENTS
     uint32_t ipv4;
-    this->add_client_(std::move(sock))->flags_.loopback =
+    conn->flags_.loopback =
         socket::sockaddr_to_ipv4((struct sockaddr *) &source_addr, &ipv4) && (ntohl(ipv4) >> 24) == 127;
-#else
-    this->add_client_(std::move(sock));
 #endif
   }
 }
 
 APIConnection *APIServer::add_client_(std::unique_ptr<socket::Socket> sock) {
+  // On a failed allocation sock goes out of scope, which closes it
   auto *conn = new APIConnection(std::move(sock), this);  // NOLINT(cppcoreguidelines-owning-memory)
+  if (conn == nullptr || conn->helper_ == nullptr) {
+    delete conn;  // NOLINT(cppcoreguidelines-owning-memory)
+    return nullptr;
+  }
   this->clients_[this->api_connection_count_++].reset(conn);
   conn->start();
 
@@ -390,6 +484,10 @@ APIConnection *APIServer::add_outgoing_client_(std::unique_ptr<socket::Socket> s
     return nullptr;
   }
   auto *conn = this->add_client_(std::move(sock));
+  if (conn == nullptr) {
+    ESP_LOGW(TAG, "Dropping outgoing connection (%s)", LOG_STR_LITERAL("out of memory"));
+    return nullptr;
+  }
   // After start(): sends our server hello first so the peer can pick the key
   conn->mark_outgoing();
   return conn;
@@ -512,8 +610,12 @@ bool APIServer::send_homeassistant_action(const HomeassistantActionRequest &call
 void APIServer::register_action_response_callback(uint32_t call_id, bool sent, ActionResponseCallback callback) {
   this->action_response_callbacks_.push_back({call_id, sent, std::move(callback)});
   // Failed on the next loop pass, so an on_error that sends the action again does not recurse
-  if (!sent)
+  if (!sent) {
     this->action_response_unsent_ = true;
+#ifdef USE_API_IDLE_LOOP_OFF
+    this->enable_loop();
+#endif
+  }
 }
 
 void APIServer::fail_pending_action_responses_(bool sent, StringRef error_message) {
@@ -679,6 +781,9 @@ bool APIServer::update_noise_psk_(const SavedNoisePsk &new_psk, const LogString 
         // Force it: a session from before the key was active must not survive
         c->flags_.next_close = true;
       }
+#ifdef USE_API_IDLE_LOOP_OFF
+      this->enable_loop();
+#endif
     });
   }
   return true;
@@ -767,9 +872,34 @@ void APIServer::on_log(uint8_t level, const char * /*tag*/, const char *message,
 
 #ifdef USE_CAMERA
 void APIServer::on_camera_image(const std::shared_ptr<camera::CameraImage> &image) {
+  bool taken = false;
   for (auto &c : this->active_clients()) {
     if (!c->flags_.remove)
-      c->set_camera_state(image);
+      taken |= c->set_camera_state(image);
+  }
+  // loop() sends it; a camera that runs after the server in a loop pass does not wait for the next one
+  if (taken)
+    this->camera_high_freq_.start();
+}
+
+// The clients take turns, one chunk each, so every client makes progress in every pass. Sending stops once this
+// loop() pass has taken CAMERA_SEND_BUDGET_MS, so a large image does not hold the main loop until every client has it.
+void APIServer::send_camera_images_() {
+  const uint32_t pass_start = App.get_loop_component_start_time();
+  while (true) {
+    bool sent = false;
+    for (auto &c : this->active_clients())
+      sent |= c->try_send_camera_image_();
+    if (!sent) {
+      // Sent, or waiting for room in a socket, which the normal loop interval covers
+      this->camera_high_freq_.stop();
+      return;
+    }
+    if (millis() - pass_start >= CAMERA_SEND_BUDGET_MS) {
+      // The other components get their turn, then the next pass goes on at once, also after a blocked socket freed
+      this->camera_high_freq_.start();
+      return;
+    }
   }
 }
 #endif
@@ -913,6 +1043,51 @@ void APIServer::send_action_response_json_(uint32_t action_call_id, bool success
 }
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES_JSON
 #endif  // USE_API_USER_DEFINED_ACTION_RESPONSES
+
+#ifdef USE_UPDATE_CLIENT_CHECK
+void APIServer::set_update_checker(APIConnection *conn, bool checker) {
+  if (conn->flags_.update_checks == checker)
+    return;
+  conn->flags_.update_checks = checker;
+  // The checkers behind it change place: a pending check asks from the first again
+  bool behind = false;
+  for (const auto &client : this->active_clients()) {
+    if (behind && client->flags_.update_checks) {
+      this->update_checkers_moved_++;
+      return;
+    }
+    behind = behind || client.get() == conn;
+  }
+}
+
+uint8_t APIServer::update_checker_order(const APIConnection *conn) const {
+  uint8_t order = 0;
+  for (const auto &client : this->active_clients()) {
+    if (client.get() == conn)
+      break;
+    order += client->is_update_checker();
+  }
+  return order;
+}
+
+bool APIServer::update_summary_needed() const {
+#ifdef USE_UPDATE_SUMMARY
+  return true;
+#else
+  // Dropped only while the one authenticated client is a checker, which gets them from its own check; other checkers
+  // are not asked. With none connected, the next client may be one that reads them from the device.
+  bool checker = false;
+  for (const auto &client : this->active_clients()) {
+    if (!client->flags_.authenticated)
+      continue;
+    if (checker || !client->flags_.update_checks)
+      return true;
+    checker = true;
+  }
+  return !checker;
+#endif
+}
+#endif
 
 }  // namespace esphome::api
 #endif

@@ -118,6 +118,9 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
         bytes_written =
             temp_ring_buffer->write_without_replacement((void *) data, length, pdMS_TO_TICKS(SPDIF_PLAY_RETRY_WAIT_MS));
       }
+    } else {
+      // No ring buffer while the task starts or after it ended; wait so callers do not spin
+      vTaskDelay(ticks_to_wait);
     }
   }
 
@@ -157,7 +160,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
   std::unique_ptr<audio::RingBufferAudioSource> audio_source;
 
   {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size);
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+        ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
     audio_source = audio::RingBufferAudioSource::create(temp_ring_buffer, bytes_to_fill_single_dma_buffer,
                                                         static_cast<uint8_t>(bytes_per_frame));
     if (audio_source != nullptr) {

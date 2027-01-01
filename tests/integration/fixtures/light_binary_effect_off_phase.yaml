@@ -19,6 +19,7 @@ light:
     name: "Test Binary Light"
     id: test_binary_light
     output: binary_output
+    resume_effect: true
     effects:
       - strobe:
           name: "Fast Strobe"
