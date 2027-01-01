@@ -62,4 +62,38 @@ TEST(TimeBasedCoverTest, MovingCoverTakesTheNewTarget) {
   EXPECT_EQ(cover.current_operation, COVER_OPERATION_CLOSING);
 }
 
+namespace {
+
+TimeBasedCover *chained_cover = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// A stop action that sends the cover straight on to another position
+void close_to_a_fifth(TriggerTargetOp op) {
+  if (op != TriggerTargetOp::TRIGGER_TARGET_OP_STOP)
+    chained_cover->make_call().set_position(0.20f).perform();
+}
+
+}  // namespace
+
+TEST(TimeBasedCoverTest, MoveStartedByTheStopActionRunsToItsTarget) {
+  TimeBasedCover cover;
+  chained_cover = &cover;
+  cover.set_open_duration(10000);
+  cover.set_close_duration(10000);
+  cover.position = 0.10f;
+  cover.make_call().set_position(0.40f).perform();
+  cover.set_stop_action(TriggerTarget<>(close_to_a_fifth));
+  for (int i = 0; i < 1000 && cover.current_operation == COVER_OPERATION_OPENING; i++) {
+    delay(LOOP_MS);
+    cover.loop();
+  }
+  ASSERT_EQ(cover.current_operation, COVER_OPERATION_CLOSING);
+  EXPECT_EQ(cover.position, 0.40f);
+
+  cover.set_stop_action(TriggerTarget<>());
+  delay(LOOP_MS);
+  cover.loop();
+  EXPECT_EQ(cover.current_operation, COVER_OPERATION_CLOSING);
+  chained_cover = nullptr;
+}
+
 }  // namespace esphome::time_based::testing
