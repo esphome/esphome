@@ -2606,14 +2606,7 @@ def require_libc_picolibc_newlib_compat() -> None:
 
 
 def require_uart_isr_iram() -> None:
-    """Mark that a component needs the UART to keep receiving during flash operations.
-
-    Call this from components that read a UART while they erase or write the flash
-    (e.g. staging a download in an OTA partition). With the flash cache disabled, an
-    interrupt handler in flash is held off, and the receive FIFO of the UART overflows
-    within milliseconds at usual baud rates.
-    This sets CONFIG_UART_ISR_IN_IRAM, for every UART of the device.
-    """
+    """Mark that a component needs the UART to keep receiving during flash operations."""
     CORE.data[KEY_ESP32][KEY_UART_ISR_IRAM_REQUIRED] = True
 
 
