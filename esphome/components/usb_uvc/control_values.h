@@ -101,7 +101,8 @@ inline int32_t decode_control(const uint8_t *data, bool is_signed) {
 
 /// The value for the camera, on the nearest of its steps.
 inline int32_t control_to_raw(float value, ValueType type, const ControlRange &range) {
-  int64_t raw{0};
+  // Kept as a fraction until the rounding to a step, so that the nearest step is found
+  float raw{0};
   switch (type) {
     case ValueType::VALUE_TYPE_EXPOSURE_MODE:
       if (value != 0.0f)
@@ -110,17 +111,18 @@ inline int32_t control_to_raw(float value, ValueType type, const ControlRange &r
     case ValueType::VALUE_TYPE_INDEX:
       return lroundf(value);
     case ValueType::VALUE_TYPE_PERCENT:
-      raw = range.min + llroundf(value * static_cast<float>(range.max - range.min) / 100.0f);
+      raw = range.min + value * static_cast<float>(range.max - range.min) / 100.0f;
       break;
     case ValueType::VALUE_TYPE_MILLISECONDS:
-      raw = llroundf(value * 10.0f);
+      raw = value * 10.0f;
       break;
     case ValueType::VALUE_TYPE_KELVIN:
-      raw = llroundf(value);
+      raw = value;
       break;
   }
   const int64_t step = std::max<int32_t>(range.step, 1);
-  const int64_t steps = (std::clamp<int64_t>(raw, range.min, range.max) - range.min + step / 2) / step;
+  const float offset = std::clamp<float>(raw, range.min, range.max) - static_cast<float>(range.min);
+  const int64_t steps = llroundf(offset / static_cast<float>(step));
   return range.min + std::min<int64_t>(steps, (range.max - range.min) / step) * step;
 }
 

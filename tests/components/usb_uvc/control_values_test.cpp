@@ -80,6 +80,8 @@ INSTANTIATE_TEST_SUITE_P(
                       // The nearest step, and never above the maximum
                       RawCase{99, PERCENT, {0, 100, 10}, 100, 100}, RawCase{94, PERCENT, {0, 100, 10}, 90, 90},
                       RawCase{100, PERCENT, {0, 95, 10}, 90, 95}, RawCase{34, PERCENT, {0, 3, 1}, 1, 33},
+                      // 2.54 is nearer to 2 than to 4, though it rounds to 3 on its own
+                      RawCase{1, PERCENT, {0, 254, 2}, 2, 1},
                       // A camera that reports no step
                       RawCase{50, PERCENT, {0, 200, 0}, 100, 50},
                       RawCase{5, ValueType::VALUE_TYPE_MILLISECONDS, {1, 10000, 1}, 50, 5},

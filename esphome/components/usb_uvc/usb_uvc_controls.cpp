@@ -157,9 +157,9 @@ void UVCCamera::transfer_control_(Control control, bool write) {
   // Asking for a control that a camera does not have logs an error in the USB library
   if (unit == 0 || uvc_host_stream_unit_supports_control(this->stream_, unit, info.bit, &supported) != ESP_OK ||
       !supported) {
+    // The wanted value stays for a later camera that has the control
     if (write) {
       ESP_LOGW(TAG, "%s: not supported by this camera", LOG_STR_ARG(control_name(control)));
-      this->wanted_ &= ~control_bit(control);
     }
     // Also when only reading, so that the value of an earlier camera is not shown
     this->finish_control_(control, NAN);
@@ -176,6 +176,7 @@ void UVCCamera::transfer_control_(Control control, bool write) {
   if (has_range(info.type) && (!request(UVC_HOST_REQ_GET_MIN, &range.min) ||
                                !request(UVC_HOST_REQ_GET_MAX, &range.max) || range.max <= range.min)) {
     ESP_LOGW(TAG, "%s: the camera reports no range", LOG_STR_ARG(control_name(control)));
+    this->finish_control_(control, NAN);
     return;
   }
   if (info.type != ValueType::VALUE_TYPE_INDEX)
