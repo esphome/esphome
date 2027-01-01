@@ -1,0 +1,8 @@
+packages:
+  base: !include base.yaml
+
+speaker:
+  - platform: speaker_level
+    id: fast_meter
+    output_speaker: i2s_out
+    measurement_duration: 10ms
