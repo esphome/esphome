@@ -408,10 +408,10 @@ void AirConditioner::dump_config() {
   LOG_SELECT("  ", "Cascade", this->cascade_select_);
   LOG_SELECT("  ", "Fresh Air", this->fresh_air_select_);
   LOG_SELECT("  ", "Rate Select", this->rate_select_select_);
-  LOG_SELECT("  ", "Breeze Mode", this->breeze_mode_select_);
-  LOG_SELECT("  ", "Breeze Away Direction", this->breeze_away_direction_select_);
   if (this->rate_select_select_ != nullptr)
     ESP_LOGCONFIG(TAG, "    Levels: %u", this->rate_select_levels_);
+  LOG_SELECT("  ", "Breeze Mode", this->breeze_mode_select_);
+  LOG_SELECT("  ", "Breeze Away Direction", this->breeze_away_direction_select_);
 #endif
 }
 
