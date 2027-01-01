@@ -204,21 +204,38 @@ static void write_dataset(JsonWriter &out, const otOperationalDataset &dataset) 
   out.end_object();
 }
 
-// Kept apart so their buffers do not add up on the HTTP server's small stack
-__attribute__((noinline)) static void send_dataset_hex(AsyncWebServerRequest *request,
-                                                       const otOperationalDatasetTlvs &tlvs) {
+// Reads the active dataset with get(), or answers 204 when there is none
+template<typename T>
+static bool read_active_dataset(AsyncWebServerRequest *request, otError (*get)(otInstance *, T *), T &out) {
+  otError err;
+  if (!read_instance(request, [&](otInstance *instance) { err = get(instance, &out); }))
+    return false;
+  if (err != OT_ERROR_NONE) {
+    request->send(204);
+    return false;
+  }
+  return true;
+}
+
+// The helpers below are kept apart so their buffers do not add up on the HTTP server's small stack
+__attribute__((noinline)) static bool accepts_text(AsyncWebServerRequest *request) {
+  char accept[128]{};  // a longer header gets JSON, the default
+  return request->get_header_to("Accept", accept) != SIZE_MAX && StringRef(accept).starts_with(TEXT_TYPE);
+}
+
+__attribute__((noinline)) static void send_dataset_hex(AsyncWebServerRequest *request) {
+  otOperationalDatasetTlvs tlvs;
+  if (!read_active_dataset(request, otDatasetGetActiveTlvs, tlvs))
+    return;
   char hex[format_hex_size(sizeof(tlvs.mTlvs))];
   format_hex_to(hex, tlvs.mTlvs, tlvs.mLength);
   request->send(200, TEXT_TYPE, hex);
 }
 
-__attribute__((noinline)) static void send_dataset_json(AsyncWebServerRequest *request,
-                                                        const otOperationalDatasetTlvs &tlvs) {
+__attribute__((noinline)) static void send_dataset_json(AsyncWebServerRequest *request) {
   otOperationalDataset dataset;
-  if (otDatasetParseTlvs(&tlvs, &dataset) != OT_ERROR_NONE) {
-    request->send(500);
+  if (!read_active_dataset(request, otDatasetGetActive, dataset))
     return;
-  }
   char body[MAX_DATASET_JSON_SIZE];
   JsonWriter out(body);
   write_dataset(out, dataset);
@@ -226,19 +243,10 @@ __attribute__((noinline)) static void send_dataset_json(AsyncWebServerRequest *r
 }
 
 static void get_active_dataset(AsyncWebServerRequest *request) {
-  otOperationalDatasetTlvs tlvs;
-  otError err;
-  if (!read_instance(request, [&](otInstance *instance) { err = otDatasetGetActiveTlvs(instance, &tlvs); }))
-    return;
-  if (err != OT_ERROR_NONE) {
-    request->send(204);
-    return;
-  }
-  char accept[128]{};  // a longer header gets JSON, the default
-  if (request->get_header_to("Accept", accept) != SIZE_MAX && StringRef(accept).starts_with(TEXT_TYPE)) {
-    send_dataset_hex(request, tlvs);
+  if (accepts_text(request)) {
+    send_dataset_hex(request);
   } else {
-    send_dataset_json(request, tlvs);
+    send_dataset_json(request);
   }
 }
 
