@@ -668,6 +668,7 @@ class HomematicIP final : public Component {
   uint32_t counter_limit_{0};  // All counters below it may have been used, also before a restart
   uint32_t pairing_reply_at_{0};
   uint32_t last_received_{0};
+  uint32_t unverified_at_{0};
   uint32_t airtime_slot_started_{0};
   Airtime reply_airtime_;
   Airtime answer_airtime_;  // Not with the requests, so that neither takes the share of the other one

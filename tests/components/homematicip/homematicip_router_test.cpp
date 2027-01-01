@@ -964,6 +964,30 @@ TEST_F(RouterTest, KeepsAMessageUntilThePlugIsKnown) {
   }
 }
 
+// The plug does not hear the hub for an hour, and sends nothing meanwhile, so its proof has the next counter
+TEST_F(RouterTest, AnOldPressDoesNotCountWhenThePlugIsKnown) {
+  this->pair_both_();
+  this->go_away_and_report_();
+  this->plug_.hears_access_point = false;
+  this->plug_device_->request_status();
+  this->plug_device_->send_command({COMMAND_SET_LEVEL, 3, 0});
+  this->run_(20000);
+  this->plug_.last_forwarded.clear();
+  this->lamp_.press(1);
+  this->run_(20000);
+  ASSERT_FALSE(this->plug_.last_forwarded.empty());
+  const uint32_t counter = RoutedFrame(this->plug_.last_forwarded).counter();
+  EXPECT_EQ(presses, 0);
+  delay(60 * 60 * 1000);
+  ASSERT_EQ(this->plug_.counter, counter + 1);
+  this->plug_.counter_requests = 0;
+  this->plug_.hears_access_point = true;
+  this->plug_device_->request_status();
+  this->run_(5000);
+  EXPECT_GE(this->plug_.counter_requests, 1);
+  EXPECT_EQ(presses, 0);
+}
+
 // The hub only keeps the last message until the plug is known
 TEST_F(RouterTest, AsksForTheOtherMessages) {
   this->pair_both_();

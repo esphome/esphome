@@ -60,11 +60,11 @@ static constexpr uint32_t REPLY_WINDOW_MS = 8;  // After that, it is too late
 // Leaves the device the time to send what it has to say before the next command
 static constexpr uint32_t QUIET_MS = 90;
 #ifdef USE_HOMEMATICIP_BUTTON_PUBLISHER
-static constexpr uint32_t PRESS_REPEAT_MS = 30000;    // Without an answer, the device sends a press again after 13 s
-static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;  // A press must not count much later
+static constexpr uint32_t PRESS_REPEAT_MS = 30000;  // Without an answer, the device sends a press again after 13 s
 // Frames from a press to the one that proves it. The device may answer earlier requests for its counter in between.
 static constexpr uint32_t MAX_UNVERIFIED_FRAMES = 3;
 #endif
+static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;        // A press must not count much later
 static constexpr uint32_t PAIRING_DELAY_MS = 170;           // A router repeats a request to be paired in the meantime
 static constexpr uint32_t PAIRING_TIME_MS = 5 * 60 * 1000;  // Devices ask for 3 minutes after a press of their button
 static constexpr uint32_t ACKNOWLEDGEMENT_TIMEOUT_MS = 150;
@@ -693,8 +693,10 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   if (!device.verified_) {
     const bool is_own_press = is_press(frame) && !is_forwarded(frame);
     // After a restart, nobody knows which presses are older. The device behind the router sends it again.
-    if (is_message(frame) && !is_own_press && counter > device.counter_ && (!is_press(frame) || device.counter_ != 0))
+    if (is_message(frame) && !is_own_press && counter > device.counter_ && (!is_press(frame) || device.counter_ != 0)) {
       this->unverified_ = frame;
+      this->unverified_at_ = now;
+    }
     if (Device *const origin = is_forwarded(frame) ? this->find_device_(frame.origin()) : nullptr; origin != nullptr)
       origin->request_(Task::TASK_STATUS);  // The hub keeps only one, and the proof can get lost
 #ifdef USE_HOMEMATICIP_CUSTOM
@@ -737,7 +739,8 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
 #endif
   // What the device sent just before this frame, so it is not an older recording. Without an answer, some devices carry
   // out nothing for 13 s.
-  if (this->unverified_.source() == frame.source() && this->unverified_.counter() + 1 == counter)
+  if (this->unverified_.source() == frame.source() && this->unverified_.counter() + 1 == counter &&
+      now - this->unverified_at_ < MAX_UNVERIFIED_MS)
     this->receive_content_(device, this->unverified_, rssi, now);
   this->receive_content_(device, frame, rssi, now);
 }
