@@ -747,7 +747,7 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     return;
   }
   device.counter_ = counter;
-  if (!device.is_unpairing_())  // It can still send messages until it has forgotten the key
+  if (!device.is_unpaired_())  // It may send one more message when it has forgotten the key
     device.publish_contact_(true, rssi, now);
 #ifdef USE_HOMEMATICIP_SLEEPING
   this->expect_message_(device);

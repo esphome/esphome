@@ -122,6 +122,23 @@ TEST_F(UnpairTest, WaitsForAMessageOfTheDevice) {
   EXPECT_FALSE(this->lamp_.paired);
 }
 
+TEST_F(UnpairTest, IsConnectedAgainUntilItIsUnpaired) {
+  this->pair_and_verify_();
+  this->radio_.loss = 1;
+  this->hub_->unpair(1);
+  this->run_(60000);
+  EXPECT_FALSE(connected);
+  this->radio_.loss = 0;
+  this->lamp_.report(this->lamp_.status());
+  this->run_until_([] { return connected; });
+  EXPECT_TRUE(connected);
+  EXPECT_TRUE(this->lamp_.paired);
+  this->lamp_.report(this->lamp_.status());
+  this->run_(2000);
+  EXPECT_FALSE(this->lamp_.paired);
+  EXPECT_FALSE(connected);
+}
+
 TEST_F(UnpairTest, NoticesThatTheDeviceLostItsPowerMeanwhile) {
   this->pair_and_verify_();
   this->unpair_until_it_is_ready_();
