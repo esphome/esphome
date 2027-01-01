@@ -114,6 +114,7 @@ bool UARTBridgePipe::paced_() const {
 }
 
 // The bytes the line sent since the last paced write returned, rounded up: at least one, at most one loop interval.
+// paced_write_room() rounds down, so there the FIFO can run dry between two writes.
 size_t UARTBridgePipe::paced_room_(uint32_t now_us) const {
   const uint32_t span_us = std::min<uint32_t>(now_us - this->last_write_end_us_, App.get_loop_interval() * 1000U);
   // A character time rounded down, so the writes never fall behind the line.
