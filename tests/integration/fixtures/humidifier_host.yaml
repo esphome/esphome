@@ -27,6 +27,8 @@ external_components:
       path: EXTERNAL_COMPONENT_PATH
 host:
 logger:
+  # Keeps the verbose state log of publish_state() compiled
+  level: VERBOSE
 humidifier:
   - platform: fixture_humidifier
     id: test_humidifier
