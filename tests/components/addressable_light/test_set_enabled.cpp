@@ -103,21 +103,18 @@ TEST_F(SetEnabled, EndsAFadeThatIsAlreadyRunning) {
   this->expect_display_stays_();
 }
 
-TEST_F(SetEnabled, VisibleWithTheLightTurnedOffBefore) {
+// The parameter is the length of the fade to off, 0 for none
+class SetEnabledLightOff : public SetEnabled, public ::testing::WithParamInterface<uint32_t> {};
+
+TEST_P(SetEnabledLightOff, DisplayIsVisible) {
   this->state_.set_default_transition_length(1000);
   this->display_.set_enabled(false);
-  this->state_.turn_off().perform();
+  this->state_.turn_off().set_transition_length(GetParam()).perform();
   this->display_.set_enabled(true);
   this->expect_display_stays_();
 }
 
-TEST_F(SetEnabled, VisibleWithTheLightOffAndNoFade) {
-  this->state_.set_default_transition_length(1000);
-  this->display_.set_enabled(false);
-  this->state_.turn_off().set_transition_length(0).perform();
-  this->display_.set_enabled(true);
-  this->expect_display_stays_();
-}
+INSTANTIATE_TEST_SUITE_P(FadeLengths, SetEnabledLightOff, ::testing::Values(0, 1000));
 
 // Without a transition the display keeps the light's brightness
 TEST_F(SetEnabled, NoTransitionKeepsTheLightsBrightness) {
