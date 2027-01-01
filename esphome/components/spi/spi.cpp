@@ -38,14 +38,23 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
   }
 
   void write_array(const uint8_t *ptr, size_t length) override {
-    for (size_t i = 0; i != length; i++)
-      this->write(ptr[i], 8);
+    if (length == 0)
+      return;
+    this->drive_line_();
+    for (size_t i = 0; i != length - 1; i++)
+      this->transfer_(ptr[i], 8);
+    this->send_and_release_(ptr[length - 1], 8);
   }
 
   void write(uint16_t data, size_t num_bits) override {
     if (num_bits == 0)
       return;  // The device may be answering
     this->drive_line_();
+    this->send_and_release_(data, num_bits);
+  }
+
+ protected:
+  void send_and_release_(uint16_t data, size_t num_bits) {
     if (this->clock_phase_ == CLOCK_PHASE_TRAILING) {
       this->transfer_(data, num_bits);
       this->release_line_();
@@ -54,15 +63,11 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
     // The device can answer from the last edge on, so the last bit is sent here, to release the line before that edge
     const bool msb_first = this->bit_order_ == BIT_ORDER_MSB_FIRST;
     this->transfer_(msb_first ? data >> 1 : data, num_bits - 1);
-    this->sdo_pin_->digital_write(data & (1 << (msb_first ? 0 : num_bits - 1)));
-    this->cycle_clock_();
-    this->clk_pin_->digital_write(!this->clock_polarity_);
-    this->cycle_clock_();
+    this->leading_bit_(data & (1 << (msb_first ? 0 : num_bits - 1)));
     this->release_line_();
     this->clk_pin_->digital_write(this->clock_polarity_);
   }
 
- protected:
   // Both pins are the same. A read also writes zeros, which would drive an input with a pull-up on an RP2, so they go
   // nowhere while the line is released.
   void drive_line_() {
@@ -175,12 +180,7 @@ uint16_t SPIDelegateBitBash::transfer_(uint16_t data, size_t num_bits) {
     const uint8_t shift = this->bit_order_ == BIT_ORDER_MSB_FIRST ? num_bits - 1 - i : i;
 
     if (clock_phase_ == CLOCK_PHASE_LEADING) {
-      // sampling on leading edge
-      this->sdo_pin_->digital_write(data & (1 << shift));
-      this->cycle_clock_();
-      out_data |= uint16_t(this->sdi_pin_->digital_read()) << shift;
-      this->clk_pin_->digital_write(!this->clock_polarity_);
-      this->cycle_clock_();
+      out_data |= uint16_t(this->leading_bit_(data & (1 << shift))) << shift;
       this->clk_pin_->digital_write(this->clock_polarity_);
     } else {
       // sampling on trailing edge

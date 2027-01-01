@@ -20,6 +20,7 @@ struct SharedLine {
   bool device_drives{false};
   bool conflict{false};
   bool is_selected{false};
+  size_t mode_changes{0};
   size_t bits{0};
   uint32_t received{0};
 
@@ -84,6 +85,7 @@ class LinePin : public GPIOPin {
       return;
     EXPECT_TRUE(flags == (gpio::FLAG_INPUT | gpio::FLAG_PULLUP) || flags == this->get_flags());
     this->line_.host_drives = (flags & gpio::FLAG_OUTPUT) != 0;
+    this->line_.mode_changes++;
     this->line_.check();
   }
   gpio::Flags get_flags() const override { return gpio::FLAG_OUTPUT | gpio::FLAG_OPEN_DRAIN | gpio::FLAG_PULLUP; }
@@ -179,6 +181,21 @@ TEST_P(SPIThreeWire, WritesAllBytes) {
   this->device_.write_byte(0x34);
   this->device_.disable();
   EXPECT_EQ(this->line_.received, this->line_.bit_order == BIT_ORDER_MSB_FIRST ? 0x1234 : 0x3412);
+}
+
+TEST_P(SPIThreeWire, ReadsAfterAHeaderOfSeveralBytes) {
+  static constexpr uint8_t HEADER[]{0x12, 0x34, 0x56};
+  uint8_t received{};
+  this->line_.header_bits = 24;
+  this->line_.answer = {0xA5};
+  this->device_.enable();
+  const size_t mode_changes = this->line_.mode_changes;
+  this->device_.write_array(HEADER, sizeof(HEADER));
+  EXPECT_EQ(this->line_.mode_changes - mode_changes, 2);  // Driven once for the header and released at its end
+  this->device_.read_array(&received, 1);
+  this->device_.disable();
+  EXPECT_EQ(this->line_.received, this->line_.bit_order == BIT_ORDER_MSB_FIRST ? 0x123456 : 0x563412);
+  EXPECT_EQ(received, 0xA5);
 }
 
 TEST_P(SPIThreeWire, RefusesToSendAndReceiveAtOnce) {
