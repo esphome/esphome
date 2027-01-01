@@ -109,7 +109,7 @@ def test_max_duration(options: dict[str, Any], expected_ms: int) -> None:
         ),
         (
             {"stop_action": [{"delay": "300ms"}]},
-            "'stop_action' must be shorter than 'direction_change_wait_time'",
+            "'stop_action' must be shorter than 'direction_change_wait_time', because the motor may start or stop only after them",
         ),
     ],
 )

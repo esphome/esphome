@@ -58,7 +58,9 @@ def _validate_delays(config: ConfigType) -> None:
                 break  # may have switched the motor on; a later delay does no harm
         if delay_ms and delay_ms >= config[limit].total_milliseconds:
             raise cv.Invalid(
-                f"The delays in '{action}' must be shorter than '{limit}'", [action]
+                f"The delays in '{action}' must be shorter than '{limit}', "
+                "because the motor may start or stop only after them",
+                [action],
             )
 
 

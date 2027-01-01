@@ -111,8 +111,9 @@ Step CurrentBasedActuator::loop(uint32_t now, Reading open, Reading close, bool 
       // A slow sensor may still deliver a reading, a stuck one does not.
       if (run_ms - this->config.start_sensing_delay > this->config.sensor_timeout || run_ms > this->config.max_duration)
         step.event = Event::EVENT_NO_READING;
-    } else if (std::isnan(reading.value) ||
-               (!this->no_current_ && time_since(now, reading.time) > this->config.sensor_timeout)) {
+    } else if (std::isnan(reading.value)) {
+      step.event = Event::EVENT_NAN_READING;
+    } else if (!this->no_current_ && time_since(now, reading.time) > this->config.sensor_timeout) {
       // Not after a reading without current: a sensor that reports only changes has nothing more to say.
       step.event = Event::EVENT_NO_READING;
     } else if (reading.value > obstacle) {

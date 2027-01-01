@@ -229,14 +229,19 @@ void CurrentBasedValve::log_event_(const Step &step) {
                opening ? LOG_STR_LITERAL("close") : LOG_STR_LITERAL("open"));
       break;
     case Event::EVENT_MAX_DURATION:
-      ESP_LOGD(TAG, "'%s' - Max duration reached", LOG_STR_ARG(this->get_log_name()));
+      ESP_LOGW(TAG, "'%s' - Max duration reached", LOG_STR_ARG(this->get_log_name()));
       break;
     case Event::EVENT_END_NOT_DETECTED:
       ESP_LOGW(TAG, "'%s' - Max duration reached, current stayed above the moving threshold",
                LOG_STR_ARG(this->get_log_name()));
       break;
     case Event::EVENT_NO_READING:
-      ESP_LOGW(TAG, "'%s' - No current reading during %s, stopped", LOG_STR_ARG(this->get_log_name()),
+      ESP_LOGW(TAG, "'%s' - No current reading during %s, stopped after %.1fs (sensor_timeout: %.1fs)",
+               LOG_STR_ARG(this->get_log_name()), opening ? LOG_STR_LITERAL("opening") : LOG_STR_LITERAL("closing"),
+               step.run_ms / 1e3f, this->actuator_.config.sensor_timeout / 1e3f);
+      break;
+    case Event::EVENT_NAN_READING:
+      ESP_LOGW(TAG, "'%s' - Current reading is not a number during %s, stopped", LOG_STR_ARG(this->get_log_name()),
                opening ? LOG_STR_LITERAL("opening") : LOG_STR_LITERAL("closing"));
       break;
     case Event::EVENT_NONE:

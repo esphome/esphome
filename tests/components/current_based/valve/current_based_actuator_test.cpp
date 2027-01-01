@@ -292,6 +292,19 @@ TEST(CurrentBasedActuatorTest, MaxDurationBeforeTheRunTimeIsUsedUp) {
   EXPECT_TRUE(a.motion() == Motion::MOTION_OPEN);
 }
 
+TEST(CurrentBasedActuatorTest, MaxDurationAfterABlockedLoop) {
+  // The loop is blocked from before the target until after max_duration, so the motor ran past the target.
+  auto a = make();
+  a.config.max_duration = 10500;
+  a.config.sensor_timeout = 5000;
+  a.set_position(0.0f);
+  a.move_to(0, 0.9f);
+  EXPECT_TRUE(loop_at(a, 8900, RUN, OFF).event == Event::EVENT_NONE);
+  Step s = a.loop(10550, Reading{RUN, 8900}, Reading{OFF, 8900});
+  EXPECT_TRUE(s.event == Event::EVENT_MAX_DURATION);
+  EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
+}
+
 TEST(CurrentBasedActuatorTest, MaxDurationCountsFromLastChangeOfDirection) {
   auto a = make();
   a.config.max_duration = 3000;
@@ -317,7 +330,7 @@ TEST(CurrentBasedActuatorTest, NanReadingStopsWithoutEndPosition) {
   Step s = run(a, now, 500, NAN, OFF);
   EXPECT_TRUE(s.event == Event::EVENT_NONE);
   s = loop_at(a, now += 10, NAN, OFF);
-  EXPECT_TRUE(s.event == Event::EVENT_NO_READING);
+  EXPECT_TRUE(s.event == Event::EVENT_NAN_READING);
   EXPECT_TRUE(s.publish == Publish::PUBLISH_STATE);
   EXPECT_TRUE(a.motion() == Motion::MOTION_STOP);
   EXPECT_NEAR(a.position(), 0.551, 1e-3);  // run-time estimate, not the end position

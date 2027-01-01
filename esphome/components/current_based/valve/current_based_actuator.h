@@ -21,7 +21,8 @@ enum class Event : uint8_t {
   EVENT_MALFUNCTION,       ///< Current flows in the circuit of the other direction.
   EVENT_MAX_DURATION,      ///< The run took longer than max_duration.
   EVENT_END_NOT_DETECTED,  ///< Like MAX_DURATION, but the run time says the end is reached.
-  EVENT_NO_READING,        ///< The active current sensor reads NaN or gives no reading.
+  EVENT_NO_READING,        ///< The active current sensor gives no reading.
+  EVENT_NAN_READING,       ///< The active current sensor reads NaN.
 };
 
 /// A current reading and the time it was taken (millis()).
