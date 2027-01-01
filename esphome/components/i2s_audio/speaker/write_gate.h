@@ -51,6 +51,16 @@ class WriteGate final {
     this->open();
     return false;
   }
+  /// @brief Speaker task: if a write stored audio since mark(), opens the gate, so new audio cancels the stop even
+  /// when close_unless_written_since_mark() left it closed for a running write.
+  /// @return Whether a write stored audio since mark()
+  bool reopen_if_written_since_mark() {
+    if (!this->written_since_mark()) {
+      return false;
+    }
+    this->open();
+    return true;
+  }
   /// @brief Whether a write stored audio since mark(); a write still running is not counted yet.
   bool written_since_mark() const { return this->written_.load() != this->marked_.load(); }
   /// @brief Speaker task: closes unless a write is running or has_data() is true.

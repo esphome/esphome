@@ -438,7 +438,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
               break;
             }
             // New audio cancels the stop; while a write runs the gate stays closed until the next check
-            if (stop_requested && this->write_gate_.written_since_mark())
+            if (stop_requested && this->write_gate_.reopen_if_written_since_mark())
               stop_requested = false;
           }
         }

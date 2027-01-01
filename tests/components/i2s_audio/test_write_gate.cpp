@@ -87,6 +87,32 @@ TEST(I2SWriteGate, ReopensAfterARunningWriteStoresAudio) {
   gate.end_write(1);
 }
 
+// One streaming caller: its first chunk stored, its next play() running at the check
+TEST(I2SWriteGate, ReopensWhenAWriteStoredWhileAnotherRuns) {
+  WriteGate gate;
+  gate.open();
+  gate.mark();
+  ASSERT_TRUE(gate.begin_write());
+  gate.end_write(1);
+  ASSERT_TRUE(gate.begin_write());
+  EXPECT_FALSE(gate.close_unless_written_since_mark());
+  EXPECT_TRUE(gate.reopen_if_written_since_mark());
+  gate.end_write(1);
+  EXPECT_TRUE(gate.begin_write());
+  gate.end_write(1);
+}
+
+TEST(I2SWriteGate, StaysClosedWithoutAWriteSinceTheMark) {
+  WriteGate gate;
+  gate.open();
+  gate.mark();
+  ASSERT_TRUE(gate.begin_write());
+  EXPECT_FALSE(gate.close_unless_written_since_mark());
+  EXPECT_FALSE(gate.reopen_if_written_since_mark());
+  EXPECT_FALSE(gate.begin_write());
+  gate.end_write(0);
+}
+
 // A write that stored nothing, such as one on a paused speaker with a full buffer, is not new audio
 TEST(I2SWriteGate, IgnoresAnEmptyWriteAfterTheMark) {
   WriteGate gate;
