@@ -188,6 +188,14 @@ script:
       - wait_until:
           lambda: return id(counter) > 10;
 
+  - id: order_folded_script_waits
+    then:
+      - logger.log: "ORDER script first"
+      - script.wait: inline_single
+      - logger.log: "ORDER script second"
+      - type_id: order_named_script_wait
+        script.wait: inline_single
+
   - id: wait_after_only
     then:
       - wait_until:
@@ -205,6 +213,21 @@ script:
             lambda: return id(counter) > 2;
           timeout: !lambda return id(my_wait)->num_running_total() * 100;
       - logger.log: "NAMED_WAIT after"
+
+  - id: script_wait_both
+    mode: parallel
+    then:
+      - logger.log: "SCRIPT_WAIT before"
+      - script.wait: inline_single
+      - logger.log: "SCRIPT_WAIT after"
+
+  # A script.wait with its own type_id keeps its object
+  - id: named_script_wait
+    then:
+      - logger.log: "NAMED_SCRIPT_WAIT before"
+      - type_id: my_script_wait
+        script.wait: inline_single
+      - logger.log: "NAMED_SCRIPT_WAIT after"
 
   - id: manual_automation
     automation_id: manual_automation_id

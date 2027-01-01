@@ -25,6 +25,22 @@ api:
     - action: stop_wait
       then:
         - script.stop: wait_script
+    - action: run_script_wait
+      variables:
+        value: int
+      then:
+        - script.execute:
+            id: script_wait_script
+            value: !lambda return value;
+    - action: block
+      then:
+        - script.execute: blocker
+    - action: unblock
+      then:
+        - script.stop: blocker
+    - action: stop_script_wait
+      then:
+        - script.stop: script_wait_script
 
 logger:
   level: DEBUG
@@ -42,12 +58,30 @@ script:
       value: int
     then:
       - logger.log:
-          format: "WAIT before %d"
+          format: "UNTIL before %d"
           args: [value]
       - wait_until:
           condition:
             lambda: return id(ready);
           timeout: !lambda "return value >= 100 ? 300 : 0x7FFFFFFF;"
       - logger.log:
-          format: "WAIT after %d"
+          format: "UNTIL after %d"
+          args: [value]
+
+  - id: blocker
+    then:
+      - delay: 1h
+
+  # The logs before and after the script.wait fold into its object
+  - id: script_wait_script
+    mode: parallel
+    parameters:
+      value: int
+    then:
+      - logger.log:
+          format: "SCRIPT before %d"
+          args: [value]
+      - script.wait: blocker
+      - logger.log:
+          format: "SCRIPT after %d"
           args: [value]
