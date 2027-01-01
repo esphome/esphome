@@ -440,18 +440,26 @@ void __attribute__((flatten)) APIServer::accept_new_connections_() {
 
     ESP_LOGD(TAG, "Accept %s", peername);
 
+    auto *conn = this->add_client_(std::move(sock));
+    if (conn == nullptr) {
+      ESP_LOGW(TAG, "Out of memory, rejecting %s", peername);
+      continue;
+    }
 #ifdef USE_API_LOOPBACK_CLIENTS
     uint32_t ipv4;
-    this->add_client_(std::move(sock))->flags_.loopback =
+    conn->flags_.loopback =
         socket::sockaddr_to_ipv4((struct sockaddr *) &source_addr, &ipv4) && (ntohl(ipv4) >> 24) == 127;
-#else
-    this->add_client_(std::move(sock));
 #endif
   }
 }
 
 APIConnection *APIServer::add_client_(std::unique_ptr<socket::Socket> sock) {
+  // On a failed allocation sock goes out of scope, which closes it
   auto *conn = new APIConnection(std::move(sock), this);  // NOLINT(cppcoreguidelines-owning-memory)
+  if (conn == nullptr || conn->helper_ == nullptr) {
+    delete conn;  // NOLINT(cppcoreguidelines-owning-memory)
+    return nullptr;
+  }
   this->clients_[this->api_connection_count_++].reset(conn);
   conn->start();
 
@@ -476,6 +484,10 @@ APIConnection *APIServer::add_outgoing_client_(std::unique_ptr<socket::Socket> s
     return nullptr;
   }
   auto *conn = this->add_client_(std::move(sock));
+  if (conn == nullptr) {
+    ESP_LOGW(TAG, "Dropping outgoing connection (%s)", LOG_STR_LITERAL("out of memory"));
+    return nullptr;
+  }
   // After start(): sends our server hello first so the peer can pick the key
   conn->mark_outgoing();
   return conn;

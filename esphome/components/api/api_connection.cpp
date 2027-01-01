@@ -221,7 +221,12 @@ void APIConnection::upgrade_helper_to_noise_() {
   auto *plaintext = static_cast<APIPlaintextFrameHelper *>(this->helper_.get());
   uint8_t header[3];
   uint8_t header_len = plaintext->get_consumed_header(header);
+  // On a failed allocation the arguments are not evaluated, so the plaintext helper keeps the socket
   auto *noise = new APINoiseFrameHelper(plaintext->release_socket_for_switch(), this->parent_->get_noise_ctx());
+  if (noise == nullptr) {
+    this->fatal_out_of_memory_();
+    return;
+  }
   // Carry over the peername-based client name (Hello has not arrived yet)
   const char *name = plaintext->get_client_name();
   noise->set_client_name(name, strlen(name));
