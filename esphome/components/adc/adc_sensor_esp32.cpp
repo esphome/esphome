@@ -4,12 +4,43 @@
 #include "esphome/core/log.h"
 #include "esphome/core/progmem.h"
 #include <cinttypes>
+#include <sdkconfig.h>
+// Single core builds have no IPC and run everything on core 0 already
+#if defined(USE_ESP32_VARIANT_ESP32S31) && defined(CONFIG_ESP_IPC_ENABLE)
+#include <esp_ipc.h>
+#endif
 
 namespace esphome::adc {
 
 ESPHOME_LOG_TAG(TAG, "adc");
 
 adc_oneshot_unit_handle_t ADCSensor::shared_adc_handles[2] = {nullptr, nullptr};
+
+#if defined(USE_ESP32_VARIANT_ESP32S31) && defined(CONFIG_ESP_IPC_ENABLE)
+struct OneshotRead {
+  adc_oneshot_unit_handle_t handle;
+  adc_channel_t channel;
+  int *raw;
+  esp_err_t err;
+};
+
+// Read on core 0 with the PHY timer, otherwise the two can deadlock; remove once espressif/esp-idf#19433 ships
+static esp_err_t read_oneshot(adc_oneshot_unit_handle_t handle, adc_channel_t channel, int *raw) {
+  OneshotRead read{handle, channel, raw};
+  esp_err_t err = esp_ipc_call_blocking(
+      0,
+      [](void *arg) {
+        auto *r = static_cast<OneshotRead *>(arg);
+        r->err = adc_oneshot_read(r->handle, r->channel, r->raw);
+      },
+      &read);
+  return err == ESP_OK ? read.err : err;
+}
+#else
+static inline esp_err_t read_oneshot(adc_oneshot_unit_handle_t handle, adc_channel_t channel, int *raw) {
+  return adc_oneshot_read(handle, channel, raw);
+}
+#endif
 
 // Indexed by adc_atten_t
 PROGMEM_STRING_TABLE(AttenuationStrings, "0 dB", "2.5 dB", "6 dB", "12 dB", "Unknown Attenuation");
@@ -141,7 +172,7 @@ float ADCSensor::sample_fixed_attenuation_() {
 
   for (uint8_t sample = 0; sample < this->sample_count_; sample++) {
     int raw;
-    esp_err_t err = adc_oneshot_read(this->adc_handle_, this->channel_, &raw);
+    esp_err_t err = read_oneshot(this->adc_handle_, this->channel_, &raw);
 
     if (err != ESP_OK) {
       ESP_LOGW(TAG, "ADC read failed with error %d", err);
@@ -238,7 +269,7 @@ float ADCSensor::sample_autorange_() {
 #endif
 
     int raw;
-    err = adc_oneshot_read(this->adc_handle_, this->channel_, &raw);
+    err = read_oneshot(this->adc_handle_, this->channel_, &raw);
     ESP_LOGVV(TAG, "Autorange atten=%d: Raw ADC read %s, value=%d (err=%d)", atten,
               (err == ESP_OK) ? "SUCCESS" : "FAILED", raw, err);
 
