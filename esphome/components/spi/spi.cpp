@@ -13,8 +13,7 @@ SPIDelegate *const SPIDelegate::NULL_DELEGATE = &null_delegate;
 
 bool SPIDelegate::is_ready() { return true; }
 
-#ifdef USE_SPI_SOFTWARE
-#ifdef USE_SPI_THREE_WIRE
+#ifdef USE_SPI_THREE_WIRE  // validation only allows it on a software bus
 /// For a device that answers on the MOSI line. The line is only driven to write and between transactions, as the
 /// device can answer at any other time.
 class SPIDelegateThreeWire final : public SPIDelegateBitBash {
@@ -81,7 +80,6 @@ class SPIDelegateThreeWire final : public SPIDelegateBitBash {
   }
 };
 #endif  // USE_SPI_THREE_WIRE
-#endif  // USE_SPI_SOFTWARE
 
 SPIDelegate *SPIComponent::register_device(SPIClient *device, SPIMode mode, SPIBitOrder bit_order, uint32_t data_rate,
                                            GPIOPin *cs_pin, bool release_device, bool write_only) {
