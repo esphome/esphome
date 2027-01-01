@@ -15,6 +15,10 @@ static constexpr uint8_t VIA_LABEL_KEY = 2;  // The second one of an accept: whi
 // Where the parts of a request start
 static constexpr size_t REQUEST_SGTIN = 1;
 static constexpr size_t REQUEST_TYPE = 15;
+#ifdef USE_HOMEMATICIP_CUSTOM
+static constexpr size_t REQUEST_VERSION = 19;
+static constexpr size_t REQUEST_MODE = 22;
+#endif
 static constexpr size_t REQUEST_NONCE = 24;
 static constexpr size_t REQUEST_KEY_PART = 32;
 static constexpr size_t REQUEST_SIZE = 40;
@@ -44,6 +48,10 @@ optional<PairingRequest> PairingRequest::parse(const Frame &frame) {
     return {};
   return PairingRequest{.sgtin = payload.subspan<REQUEST_SGTIN, std::tuple_size_v<Sgtin>>(),
                         .type = encode_value<uint32_t>(&payload[REQUEST_TYPE]),
+#ifdef USE_HOMEMATICIP_CUSTOM
+                        .version = payload.subspan<REQUEST_VERSION, 3>(),
+                        .mode = payload.subspan<REQUEST_MODE, 2>(),
+#endif
                         .nonce = payload.subspan<REQUEST_NONCE, 4>(),
                         .key_part = payload.subspan<REQUEST_KEY_PART, 8>()};
 }
