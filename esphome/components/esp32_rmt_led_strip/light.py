@@ -178,15 +178,20 @@ async def to_code(config: ConfigType) -> None:
 
     psram = config[CONF_USE_PSRAM]
     bytes_per_led = len(config[CONF_CHANNEL_COLORS])
-    led_data = light.static_led_buffer(
-        config[CONF_OUTPUT_ID], num_leds, bytes_per_led, psram=psram
+    color_words = (num_leds * bytes_per_led + 3) // 4
+    rmt_buf = cg.word_only_buffer(config[CONF_OUTPUT_ID], color_words, psram=psram)
+    if cg.word_only_heap_used(psram=psram):
+        cg.add_define("USE_ESP32_RMT_LED_STRIP_WORD_BUFFER")
+    # Whole aligned words on every platform, so the word path can copy it with word_copy()
+    led_bytes = light.BufferColorAccessor.static_("buffer_bytes")(
+        num_leds, bytes_per_led
     )
-    color_bytes = num_leds * bytes_per_led
-    rmt_buf = cg.static_buffer(
+    led_data = cg.static_buffer(
         config[CONF_OUTPUT_ID],
         cg.uint8,
-        color_bytes,
+        (led_bytes + 3) / 4 * 4,
         psram=psram,
+        align=4,
     )
     cg.add(var.set_buffers(led_data, rmt_buf))
     cg.add(var.set_rmt_symbols(config[CONF_RMT_SYMBOLS]))

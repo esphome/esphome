@@ -6,6 +6,8 @@
 
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include "esphome/core/word_access.h"
+#include "word_bytes.h"
 
 #include <esp_attr.h>
 #include <esp_clk_tree.h>
@@ -15,7 +17,6 @@ namespace esphome::esp32_rmt_led_strip {
 
 ESPHOME_LOG_TAG(TAG, "esp32_rmt_led_strip");
 
-static const size_t RMT_SYMBOLS_PER_BYTE = 8;
 // Idle time the line must stay low between frames so the strip latches
 static constexpr uint32_t RESET_GAP_US = 50;
 // Idle time after the last frame before the channel is disabled, so running effects do not toggle it every frame
@@ -34,27 +35,22 @@ static uint32_t rmt_resolution_hz() {
 static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size_t symbols_written, size_t symbols_free,
                                              rmt_symbol_word_t *symbols, bool *done, void *arg) {
   auto *params = static_cast<LedParams *>(arg);
-  const auto *bytes = static_cast<const uint8_t *>(data);
   size_t index = symbols_written / RMT_SYMBOLS_PER_BYTE;
 
-  // convert byte to symbols
+  // convert bytes to symbols, as many as fit
   if (index < size) {
     if (symbols_free < RMT_SYMBOLS_PER_BYTE) {
       return 0;
     }
-    for (size_t i = 0; i < RMT_SYMBOLS_PER_BYTE; i++) {
-      if (bytes[index] & (1 << (7 - i))) {
-        symbols[i] = params->bit1;
-      } else {
-        symbols[i] = params->bit0;
-      }
-    }
+    // Whole symbol words: rmt_symbol_word_t is a union over its uint32_t val
+    const size_t bytes = encode_bytes(data, size, index, symbols_free, reinterpret_cast<uint32_t *>(symbols),
+                                      params->bit0.val, params->bit1.val);
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 1)
-    if ((index + 1) >= size && params->reset.duration0 == 0 && params->reset.duration1 == 0) {
+    if ((index + bytes) >= size && params->reset.duration0 == 0 && params->reset.duration1 == 0) {
       *done = true;
     }
 #endif
-    return RMT_SYMBOLS_PER_BYTE;
+    return bytes * RMT_SYMBOLS_PER_BYTE;
   }
 
   // send reset
@@ -66,7 +62,7 @@ static size_t IRAM_ATTR HOT encoder_callback(const void *data, size_t size, size
   return 1;
 }
 
-void ESP32RMTLEDStripLightOutput::set_buffers(uint8_t *led_data, uint8_t *rmt_buf) {
+void ESP32RMTLEDStripLightOutput::set_buffers(uint8_t *led_data, uint32_t *rmt_buf) {
   this->rmt_buf_ = rmt_buf;
   if (led_data != nullptr)
     this->internal_accessor_.set_buffer(led_data, this->num_leds_);
@@ -150,6 +146,9 @@ void ESP32RMTLEDStripLightOutput::set_led_params(uint32_t bit0_high, uint32_t bi
 }
 
 void ESP32RMTLEDStripLightOutput::write_state(light::LightState *state) {
+  // setup() failed (a buffer allocation or the RMT channel), there is nothing to send with
+  if (this->is_failed())
+    return;
   // Previous frame still on the wire, inside its reset gap, or refreshing too often: try again next loop
   if (this->throttle_show_(micros(), this->last_refresh_, std::max(this->frame_time_us_, this->max_refresh_rate_)))
     return;
@@ -173,7 +172,12 @@ void ESP32RMTLEDStripLightOutput::write_state(light::LightState *state) {
 
   ESP_LOGVV(TAG, "Writing RGB values to bus");
 
+#ifdef USE_ESP32_RMT_LED_STRIP_WORD_BUFFER
+  // May be in 32-bit-only IRAM. The color buffer is whole aligned words, so the last word's padding comes along.
+  word_copy(this->rmt_buf_, this->internal_accessor_.color_data, (this->get_buffer_size_() + 3) / 4);
+#else
   memcpy(this->rmt_buf_, this->internal_accessor_.color_data, this->get_buffer_size_());
+#endif
 
   rmt_transmit_config_t config;
   memset(&config, 0, sizeof(config));
