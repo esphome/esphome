@@ -7,6 +7,11 @@
 
 namespace esphome::sgp4x {
 
+// Sensirion supports restoring VOC states after 3 hours of 1 Hz operation
+// and an interruption of at most 10 minutes.
+static constexpr uint16_t VOC_BASELINE_MIN_SAMPLES = 3 * 60 * 60;
+static constexpr uint32_t VOC_BASELINE_MAX_PAUSE_MS = 10 * 60 * 1000;
+
 ESPHOME_LOG_TAG(TAG, "sgp4x");
 
 void SGP4xComponent::setup() {
@@ -131,10 +136,18 @@ void SGP4xComponent::self_test_() {
 
 void SGP4xComponent::update_gas_indices_() {
   this->voc_index_ = this->voc_algorithm_.process(this->voc_sraw_);
+  const uint32_t now = millis();
+  if (now - this->last_voc_sample_ms_ > VOC_BASELINE_MAX_PAUSE_MS)
+    this->voc_baseline_samples_ = 0;
+  this->last_voc_sample_ms_ = now;
+  if (this->voc_baseline_samples_ < VOC_BASELINE_MIN_SAMPLES)
+    this->voc_baseline_samples_++;
   if (this->nox_sensor_ != nullptr)
     this->nox_index_ = this->nox_algorithm_.process(this->nox_sraw_);
   ESP_LOGV(TAG, "VOC: %" PRId32 ", NOx: %" PRId32, this->voc_index_, this->nox_index_);
 #ifdef USE_SGP4X_PREFERENCES
+  if (this->store_baseline_)
+    this->seconds_since_last_store_++;
   // Store baselines once the minimum interval has passed and the state has drifted from the stored copy;
   // both conditions limit flash wear
   if (this->store_baseline_ && this->seconds_since_last_store_ > SHORTEST_BASELINE_STORE_INTERVAL) {
@@ -183,7 +196,8 @@ void SGP4xComponent::measure_raw_() {
   if (this->sgp_type_ == SGP40) {
     command = SGP40_CMD_MEASURE_RAW;
     response_words = 1;
-  } else if (this->nox_conditioning_start_.has_value() && millis() - *this->nox_conditioning_start_ < 10000) {
+  } else if (this->interruption_pending_ ||
+             (this->nox_conditioning_start_.has_value() && millis() - *this->nox_conditioning_start_ < 10000)) {
     // SGP41 must run the NOx conditioning command for the first 10 seconds
     command = SGP41_CMD_NOX_CONDITIONING;
     response_words = 1;
@@ -209,10 +223,48 @@ void SGP4xComponent::measure_raw_() {
     return;
   }
 
+  // Start conditioning and stabilization only after the first successful request.
+  if (this->interruption_pending_) {
+    this->stopped_ = false;
+    this->interruption_pending_ = false;
+    this->samples_read_ = 0;
+    // Runtime restoration requires a recent, qualified RAM baseline. The flash
+    // baseline is only loaded at setup, when the interruption length is unknown.
+    const uint32_t now = millis();
+    SGP4xBaselines baseline{};
+    if (this->voc_baseline_samples_ == VOC_BASELINE_MIN_SAMPLES &&
+        now - this->interruption_started_ms_ <= VOC_BASELINE_MAX_PAUSE_MS &&
+        now - this->last_voc_sample_ms_ <= VOC_BASELINE_MAX_PAUSE_MS) {
+      this->voc_algorithm_.get_states(baseline.state0, baseline.state1);
+    }
+    this->voc_algorithm_.reset();
+    if (std::isnormal(baseline.state0) && std::isnormal(baseline.state1)) {
+      this->voc_algorithm_.set_states(baseline.state0, baseline.state1);
+    } else {
+      this->seconds_since_last_store_ = 0;
+      this->voc_baseline_samples_ = 0;
+    }
+    if (this->sgp_type_ == SGP41) {
+      this->nox_algorithm_.reset();
+      this->nox_conditioning_start_ = millis();
+    }
+  }
+  this->pending_response_words_ = response_words;
+  this->measurement_request_ms_ = millis();
   this->set_timeout(this->measure_time_, [this, response_words]() {
+    this->pending_response_words_ = 0;
     uint16_t raw_data[2];
     raw_data[1] = 0;
-    if (!this->read_data(raw_data, response_words)) {
+    const bool read_ok = this->read_data(raw_data, response_words);
+    if (this->stop_requested_) {
+      // Drain the pending response before sending the heater-off command.
+      this->take_sample();
+      return;
+    }
+    // A start may have cancelled the stop while this pre-pause read was pending.
+    if (this->interruption_pending_)
+      return;
+    if (!read_ok) {
       ESP_LOGD(TAG, "read error (%d)", this->last_error_);
       this->status_set_warning(LOG_STR("measurement read failed"));
       this->voc_index_ = this->nox_index_ = UINT16_MAX;
@@ -225,17 +277,52 @@ void SGP4xComponent::measure_raw_() {
   });
 }
 
+void SGP4xComponent::stop_measurement() {
+  this->stop_requested_ = true;
+  if (!this->interruption_pending_) {
+    this->interruption_started_ms_ = millis();
+    this->interruption_pending_ = true;
+  }
+  this->take_sample();
+}
+
+bool SGP4xComponent::teardown() {
+  if (!this->stop_requested_ || this->stopped_ || this->is_failed() || !this->self_test_complete_)
+    return true;
+
+  // The scheduler does not run during teardown. Wait for the measurement
+  // response and drain it here before switching off the heater.
+  if (this->pending_response_words_ != 0) {
+    if (millis() - this->measurement_request_ms_ < this->measure_time_)
+      return false;
+    uint16_t raw_data[2];
+    this->read_data(raw_data, this->pending_response_words_);
+    this->pending_response_words_ = 0;
+  }
+
+  this->stopped_ = this->write_command(SGP4X_CMD_HEATER_OFF);
+  return this->stopped_;
+}
+
 void SGP4xComponent::take_sample() {
-  if (!this->self_test_complete_)
+  if (!this->self_test_complete_ || this->pending_response_words_ != 0)
     return;
-  if (this->store_baseline_) {
-    this->seconds_since_last_store_ += 1;
+  if (this->stop_requested_) {
+    if (!this->stopped_) {
+      if (!this->write_command(SGP4X_CMD_HEATER_OFF)) {
+        this->status_set_warning(LOG_STR("heater shutdown failed"));
+        return;  // Retry on the next sampling tick.
+      }
+      this->stopped_ = true;
+      this->status_clear_warning();
+    }
+    return;
   }
   this->measure_raw_();
 }
 
 void SGP4xComponent::update() {
-  if (this->samples_read_ < this->samples_to_stabilize_) {
+  if (this->interruption_pending_ || this->samples_read_ < this->samples_to_stabilize_) {
     return;
   }
   if (this->voc_sensor_ != nullptr) {

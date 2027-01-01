@@ -35,6 +35,7 @@ static const uint8_t SGP41_FEATURESET = 0x0040;  // can measure VOC and NOX
 // Commands
 static const uint16_t SGP4X_CMD_GET_SERIAL_ID = 0x3682;
 static const uint16_t SGP4X_CMD_GET_FEATURESET = 0x202f;
+static constexpr uint16_t SGP4X_CMD_HEATER_OFF = 0x3615;
 static const uint16_t SGP4X_CMD_SELF_TEST = 0x280e;
 static const uint16_t SGP40_CMD_MEASURE_RAW = 0x260F;
 static const uint16_t SGP41_CMD_MEASURE_RAW = 0x2619;
@@ -63,7 +64,10 @@ class SGP4xComponent final : public PollingComponent,
   // SGP4xComponent()  {};
   void setup() override;
   void update() override;
+  bool teardown() override;
   void take_sample();
+  void stop_measurement();
+  void start_measurement() { this->stop_requested_ = false; }
   void dump_config() override;
   void set_store_baseline(bool store_baseline) { store_baseline_ = store_baseline; }
   SUB_SENSORS((voc, "VOC"), (nox, "NOx"), (temperature, "Temperature source"), (humidity, "Humidity source"))
@@ -113,6 +117,14 @@ class SGP4xComponent final : public PollingComponent,
   bool store_baseline_;
 
   optional<uint32_t> nox_conditioning_start_{};
+  bool stop_requested_{false};
+  bool stopped_{false};
+  bool interruption_pending_{false};
+  uint32_t interruption_started_ms_{0};
+  uint32_t last_voc_sample_ms_{0};
+  uint16_t voc_baseline_samples_{0};
+  uint8_t pending_response_words_{0};
+  uint32_t measurement_request_ms_{0};
 #ifdef USE_SGP4X_PREFERENCES
   ESPPreferenceObject pref_;
 #endif
