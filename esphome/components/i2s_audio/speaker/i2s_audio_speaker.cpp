@@ -101,7 +101,7 @@ void I2SAudioSpeakerBase::loop() {
     this->state_ = speaker::STATE_RUNNING;
 #ifdef USE_AUDIO_DAC
     // The task raises TASK_RUNNING only after enabling the channel, so the clocks are already running
-    this->notify_audio_dacs_started_();
+    this->notify_audio_dacs_started_(this->current_stream_info_.get_sample_rate());
 #endif  // USE_AUDIO_DAC
   }
   if ((this->state_ == speaker::STATE_RUNNING) && (event_group_bits & SpeakerEventGroupBits::TASK_IDLE)) {

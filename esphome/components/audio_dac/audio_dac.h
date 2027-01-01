@@ -18,6 +18,10 @@ class AudioDac {
   /// DACs that can only be configured while clocked (e.g. DSP state lost across clock stops) override this.
   virtual void on_audio_started() {}
 
+  /// Speaker calls this, with the sample rate the clocks run at; by default it calls on_audio_started().
+  /// DACs that need the rate override this one instead of on_audio_started().
+  virtual void on_audio_started(uint32_t sample_rate) { this->on_audio_started(); }
+
  protected:
   bool is_muted_{false};
 };
