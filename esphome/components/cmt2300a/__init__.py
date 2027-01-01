@@ -28,6 +28,7 @@ from esphome.const import (
     CONF_DATA_RATE,
     CONF_FREQUENCY,
     CONF_ID,
+    CONF_INVERTED,
     CONF_IRQ_PIN,
     CONF_NUMBER,
 )
@@ -101,6 +102,8 @@ def _validate_irq_pin(pin: ConfigType) -> ConfigType:
     """The interrupt wakes the loop when a packet has arrived."""
     if CORE.is_esp8266 and pin[CONF_NUMBER] == 16:
         raise cv.Invalid("GPIO16 has no interrupt, which the radio needs on this pin")
+    if pin[CONF_INVERTED]:
+        raise cv.Invalid("The radio sets the level of this pin, so it cannot be inverted")
     return pin
 
 
