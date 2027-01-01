@@ -117,7 +117,11 @@ void ADCSensor::setup() {
       this->setup_flags_.calibration_complete = true;
       ESP_LOGV(TAG, "Using line fitting calibration");
     } else {
+#ifdef SOC_ADC_DIFF_SUPPORTED
+      ESP_LOGW(TAG, "Line fitting calibration failed with error %d, readings are NaN unless raw", err);
+#else
       ESP_LOGW(TAG, "Line fitting calibration failed with error %d, will use uncalibrated readings", err);
+#endif
       this->setup_flags_.calibration_complete = false;
     }
 #else  // No calibration scheme available
