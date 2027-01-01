@@ -14,6 +14,10 @@ namespace esphome::espnow {
 /// Not Callback (helpers.h), which holds one pointer: a sensor automation's [this, x] would be allocated on every send.
 class SendCallback {
  public:
+  SendCallback() = default;
+  SendCallback(const SendCallback &) = delete;  // a copy would free the same boxed callable again
+  SendCallback &operator=(const SendCallback &) = delete;
+
   /// Store the callable of a fresh or cleared slot: up to 8 trivially copyable bytes here, anything else on the heap.
   template<typename F> void set(F &&callback) {
     using DecayF = std::decay_t<F>;
