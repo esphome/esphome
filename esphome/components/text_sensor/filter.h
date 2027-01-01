@@ -156,22 +156,20 @@ class ThrottleWithPriorityFilter : public ThrottleFilter {
   const char *const *prioritized_;
 };
 
-/// Passes every value on and, once none has come for `time_period`, sends one value again. A Component rather than
-/// a scheduler timeout for the reason given on the sensor's TimeoutFilterBase: it re-arms on every value.
-class TimeoutFilterBase : public Filter, public Component {
+/// Passes every value on and, once none has come for the timeout, sends one value again. A one-shot poll deadline
+/// re-armed on each value, as on the sensor's TimeoutFilterBase: update_interval_ is the timeout.
+class TimeoutFilterBase : public Filter, public PollingComponent {
  public:
+  void call_setup() override { this->setup(); }  // Armed only by a value, never at boot
   bool new_value(std::string &value) override;
-  void loop() override;
-  float get_setup_priority() const override { return setup_priority::HARDWARE; }
+  void update() override;
+  float get_setup_priority() const override;
 
  protected:
-  explicit TimeoutFilterBase(uint32_t time_period) : time_period_(time_period) { this->disable_loop(); }
+  explicit TimeoutFilterBase(uint32_t time_period) : PollingComponent(time_period) {}
   /// Sends `text`; never moves a stored string on, so it keeps its buffer.
   void send_(const char *text, size_t len);
   virtual void send_timeout_value() = 0;
-
-  uint32_t time_period_;
-  uint32_t timeout_start_time_{0};
 };
 
 /// Sends the last value again.
