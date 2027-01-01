@@ -6,6 +6,7 @@ from esphome.types import ConfigType
 
 CODEOWNERS = ["@Petapton"]
 DEPENDENCIES = ["ble_client"]
+CONF_VMC_MODE = "vmc_mode"
 
 daikin_madoka_ns = cg.esphome_ns.namespace("daikin_madoka")
 DaikinMadoka = daikin_madoka_ns.class_(
@@ -16,6 +17,11 @@ CONFIG_SCHEMA = (
     climate.climate_schema(DaikinMadoka)
     .extend(ble_client.BLE_CLIENT_SCHEMA)
     .extend(cv.polling_component_schema("10s"))
+    .extend(
+        {
+            cv.Optional(CONF_VMC_MODE, default=False): cv.boolean,
+        }
+    )
 )
 
 # IO capabilities that can confirm a numeric comparison pairing
@@ -40,3 +46,4 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
     await climate.register_climate(var, config, preferences=False)
+    cg.add(var.set_vmc_mode(config[CONF_VMC_MODE]))
