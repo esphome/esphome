@@ -139,8 +139,13 @@ static void IRAM_ATTR gpio_intr(void *arg) {
   auto *state = static_cast<ISRFuncArg *>(arg);
   const bool level = gpio_hal_get_level(&GPIO_HAL, static_cast<gpio_num_t>(state->pin));
   arm_opposite(state, level);
-  if (level == state->level)
+  if (level == state->level) {
+#ifndef GPIO_WAKE_EXT1
+    // The armed level came and went before this ran: a whole pulse, so both edges happened
+    state->func(state->arg);
+#endif
     return;
+  }
   state->level = level;
 #ifdef GPIO_WAKE_EXT1
   if (level) {
