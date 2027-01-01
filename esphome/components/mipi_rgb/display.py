@@ -275,7 +275,7 @@ def _final_validate(config: ConfigType) -> None:
     if CORE.is_rp2:
         from .rp2 import validate_scanout
 
-        validate_scanout(MODELS[config[CONF_MODEL]], config, global_config)
+        validate_scanout(MODELS[config[CONF_MODEL]], config)
     if not requires_buffer(config) and LVGL_DOMAIN not in global_config:
         # If no drawing methods are configured, and LVGL is not enabled, show a test card
         config[CONF_SHOW_TEST_CARD] = True

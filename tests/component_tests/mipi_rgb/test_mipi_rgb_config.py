@@ -23,6 +23,7 @@ from esphome.components.mipi import DriverChip
 import esphome.components.pca9554  # noqa: F401
 from esphome.components.rp2.const import VARIANT_RP2040, VARIANT_RP2350
 import esphome.components.xl9535  # noqa: F401
+from esphome.config import validate_config
 from esphome.const import (
     CONF_BLUE,
     CONF_DIMENSIONS,
@@ -38,6 +39,7 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import CORE
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 # A generic set of data pins so that models without a default pin assignment
@@ -421,10 +423,84 @@ def test_rp2350_scanout_limits(
         "vsync_pulse_width": 8,
         "vsync_back_porch": 5,
     }
-    full = {"display": [{"platform": "mipi_rgb"}]}
-    validate_scanout(MODELS["RPI"], CONFIG_SCHEMA(config), full)
+    validate_scanout(MODELS["RPI"], CONFIG_SCHEMA(config))
     with pytest.raises(cv.Invalid, match=message):
-        validate_scanout(MODELS["RPI"], CONFIG_SCHEMA({**config, key: value}), full)
+        validate_scanout(MODELS["RPI"], CONFIG_SCHEMA({**config, key: value}))
+
+
+@pytest.fixture
+def presto_config() -> ConfigType:
+    """A complete configuration so final validation resolves bus IDs and pin claims."""
+    return {
+        "esphome": {"name": "test-presto"},
+        "rp2": {"board": "pimoroni_pico_plus_2w"},
+        "spi": {"interface": "software", "clk_pin": 26, "mosi_pin": 27},
+        "display": [{"platform": "mipi_rgb", "model": "PIMORONI_PRESTO"}],
+    }
+
+
+def _config_errors(config: ConfigType) -> list[str]:
+    return [str(error.msg) for error in validate_config(config, {}).errors]
+
+
+def test_rp2350_rejects_second_rgb_display(presto_config: ConfigType) -> None:
+    """Two RGB displays would share the same PIO and DMA resources."""
+    presto_config["display"].append(
+        {"platform": "mipi_rgb", "model": "PIMORONI_PRESTO"}
+    )
+    assert "RP2 supports one mipi_rgb display" in _config_errors(presto_config)
+
+
+def test_rp2350_allows_other_display_platforms(presto_config: ConfigType) -> None:
+    """Only mipi_rgb displays count towards the limit."""
+    presto_config["i2c"] = {"sda": 24, "scl": 25}
+    presto_config["display"].append(
+        {"platform": "ssd1306_i2c", "model": "SSD1306 128x64"}
+    )
+    assert not _config_errors(presto_config)
+
+
+@pytest.mark.parametrize("pin", [17, 18])
+def test_presto_requires_both_enable_pins(presto_config: ConfigType, pin: int) -> None:
+    """Reject another component taking either of the panel's enable pins."""
+    presto_config["output"] = [{"platform": "gpio", "id": "shared_pin", "pin": pin}]
+    assert "Required panel pins are used in multiple places" in _config_errors(
+        presto_config
+    )
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "message"),
+    [
+        ("interface", "hardware", "9-bit panel initialisation requires software SPI"),
+        ("clk_pin", 23, "PIMORONI_PRESTO requires clk_pin on GPIO26"),
+        ("mosi_pin", 23, "PIMORONI_PRESTO requires mosi_pin on GPIO27"),
+        (
+            "clk_pin",
+            {"number": 26, "inverted": True},
+            "PIMORONI_PRESTO requires clk_pin on GPIO26",
+        ),
+        (
+            "mosi_pin",
+            {"number": 27, "inverted": True},
+            "PIMORONI_PRESTO requires mosi_pin on GPIO27",
+        ),
+    ],
+)
+def test_presto_spi_wiring(
+    presto_config: ConfigType, key: str, value: object, message: str
+) -> None:
+    """Check the actual bus bound to the panel."""
+    presto_config["spi"][key] = value
+    assert message in _config_errors(presto_config)
+
+
+def test_presto_requires_mosi(presto_config: ConfigType) -> None:
+    """A receive-only bus cannot initialise the panel."""
+    presto_config["spi"] = {"interface": "software", "clk_pin": 26, "miso_pin": 23}
+    assert "PIMORONI_PRESTO requires mosi_pin on GPIO27" in _config_errors(
+        presto_config
+    )
 
 
 @pytest.mark.parametrize("dither", ["NONE", "BAYER"])

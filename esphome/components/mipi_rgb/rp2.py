@@ -27,14 +27,14 @@ from esphome.const import (
     CONF_INVERTED,
     CONF_MOSI_PIN,
     CONF_NUMBER,
-    CONF_PLATFORM,
     CONF_RED,
     CONF_SPI_ID,
     CONF_VSYNC_PIN,
 )
-from esphome.final_validate import id_declaration_match_schema
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
+from . import DOMAIN
 from .models import RgbDriverChip
 
 
@@ -47,10 +47,8 @@ def validate_model(model: RgbDriverChip, config: ConfigType) -> None:
             raise cv.Invalid(f"{model.name} fixes {key}")
 
 
-def validate_scanout(
-    model: RgbDriverChip, config: ConfigType, full: ConfigType
-) -> None:
-    if sum(d[CONF_PLATFORM] == "mipi_rgb" for d in full[CONF_DISPLAY]) > 1:
+def validate_scanout(model: RgbDriverChip, config: ConfigType) -> None:
+    if len(fv.platform_entries(domain=CONF_DISPLAY, platform=DOMAIN)) > 1:
         raise cv.Invalid("RP2 supports one mipi_rgb display")
     width, height, *padding = model.get_dimensions(config)
     if (width, height) != (480, 480) or any(padding):
@@ -119,4 +117,4 @@ def validate_scanout(
                 raise cv.Invalid(f"{model.name} requires {key} on GPIO{pin}")
         return bus
 
-    id_declaration_match_schema(validate_bus)(config[CONF_SPI_ID])
+    fv.id_declaration_match_schema(validate_bus)(config[CONF_SPI_ID])
