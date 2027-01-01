@@ -17,6 +17,8 @@ namespace esphome::openthread_rest {
  */
 class OpenThreadRest final : public Component, public AsyncWebHandler {
  public:
+  explicit OpenThreadRest(web_server_base::WebServerBase *base) : base_(base) {}
+
   void setup() override;
   void dump_config() override;
   // After the network interfaces, like the other users of the web server
@@ -24,6 +26,9 @@ class OpenThreadRest final : public Component, public AsyncWebHandler {
 
   bool canHandle(AsyncWebServerRequest *request) const override;
   void handleRequest(AsyncWebServerRequest *request) override;
+
+ protected:
+  web_server_base::WebServerBase *base_;
 };
 
 }  // namespace esphome::openthread_rest
