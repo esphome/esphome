@@ -243,7 +243,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
         // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
-        // than tearing the task down.
+        // than tearing the task down. Drop the stopped audio, or a paused speaker never drains to time out.
+        audio_source->clear_buffered_data();
         this->spdif_silence_start_ = millis();
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
