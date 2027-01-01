@@ -87,11 +87,12 @@ TEST_F(UnpairTest, WaitsForAMessageOfTheDevice) {
 TEST_F(UnpairTest, NothingIsSentToADeviceThatIsGone) {
   this->pair_and_verify_();
   this->device_->add_status_channel(7);  // The hub asks for this one after the other
+  this->device_->set_contact_publisher([](bool /*connected*/, float /*rssi*/) {});
   this->unpair_until_it_is_ready_();
   this->run_until_([this] { return !this->lamp_.paired; });
   this->run_(100);
   const size_t sent = this->radio_.sent.size();
-  this->run_(60 * 60 * 1000);
+  this->run_(5 * 60 * 60 * 1000);  // After two hours of silence, the hub asks a device that is paired
   EXPECT_EQ(this->radio_.sent.size(), sent);
 }
 

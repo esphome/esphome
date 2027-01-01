@@ -1071,7 +1071,7 @@ bool HomematicIP::start_exchange_(uint32_t now) {
 #ifdef USE_HOMEMATICIP_CONTACT_PUBLISHER
   // One at a time, so that a command does not have to wait for all that are gone
   for (Device *device : this->devices_) {
-    if (device->contact_publisher_ != nullptr && device->status_check_.allow(now)) {
+    if (device->contact_publisher_ != nullptr && !device->is_unpairing_() && device->status_check_.allow(now)) {
       device->request_(Task::TASK_STATUS);
       break;
     }
