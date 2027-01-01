@@ -81,6 +81,12 @@ class HomematicIPTest : public AccessPointTest {
     this->switch_.paired = false;
     this->switch_.next_request = 0;
   }
+  // The hub noticed that it was gone, so it has to prove first that its frames are no recordings
+  void come_back_() {
+    this->out_of_reach_();
+    this->control_(true, 20000);
+    this->switch_.paired = true;
+  }
 
   FakeSwitch switch_{this->radio_};
   std::unique_ptr<Device> device_;
@@ -792,9 +798,7 @@ TEST_F(HomematicIPTest, KnowsTheStateWhenTheDeviceIsBack) {
 TEST_F(HomematicIPTest, AnswersTheFirstReportOfADeviceThatIsBack) {
   this->pair_();
   this->switch_.holds_back = true;
-  this->out_of_reach_();
-  this->control_(true, 20000);
-  this->switch_.paired = true;
+  this->come_back_();
   this->switch_.relay = true;
   const uint8_t number = this->switch_.sequence;
   this->switch_.report(this->switch_.status(), 0x85);
@@ -812,9 +816,7 @@ TEST_F(HomematicIPTest, DoesNotAnswerAnOlderReportWhenTheDeviceIsBack) {
   const Bytes recorded = to_packet(this->switch_.last);
   this->run_(500);
   this->report_({0x02, 0x80, 8, 3, 0});
-  this->out_of_reach_();
-  this->control_(true, 20000);
-  this->switch_.paired = true;
+  this->come_back_();
   this->switch_.answers.clear();
   this->states_.clear();
   this->replay_(recorded, 1, 3000);
@@ -831,9 +833,7 @@ TEST_F(HomematicIPTest, AReportDoesNotCountMuchLater) {
     SCOPED_TRACE(is_replayed);
     this->switch_.switch_by_hand(false);
     this->run_(1000);
-    this->out_of_reach_();
-    this->control_(true, 20000);
-    this->switch_.paired = true;
+    this->come_back_();
     this->radio_.lose_from_access_point = 1000;
     this->switch_.relay = true;
     this->switch_.report(this->switch_.status(), 0x85);
@@ -1160,9 +1160,7 @@ TEST_F(HomematicIPTest, AReportThatWasAnsweredIsNotUsedAgain) {
   const Bytes recorded = to_packet(this->switch_.last);
   this->run_(3000);
   ASSERT_EQ(this->switch_.answers.size(), 1u);
-  this->out_of_reach_();
-  this->control_(true, 20000);
-  this->switch_.paired = true;
+  this->come_back_();
   this->statuses_.clear();
   this->radio_.waiting.emplace_back(0, recorded);
   this->run_(3000);
@@ -1173,9 +1171,7 @@ TEST_F(HomematicIPTest, AReportThatWasAnsweredIsNotUsedAgain) {
 TEST_F(HomematicIPTwoDevicesTest, TheFirstReportOfADeviceThatIsBackIsNotUsedForAnother) {
   this->pair_();
   this->pair_second_();
-  this->out_of_reach_();
-  this->control_(true, 20000);
-  this->switch_.paired = true;
+  this->come_back_();
   this->switch_.relay = true;
   this->switch_.counter += 1000;
   this->switch_.report(this->switch_.status(), 0x85);
