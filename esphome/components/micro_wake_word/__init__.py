@@ -45,6 +45,8 @@ DOMAIN = "micro_wake_word"
 CONF_TASK_CORE = "task_core"
 
 CONF_FEATURE_STEP_SIZE = "feature_step_size"
+CONF_INFERENCE_INTERVAL = "inference_interval"
+CONF_OUTPUT_INDEX = "output_index"
 CONF_MODELS = "models"
 CONF_RING_BUFFER_DURATION = "ring_buffer_duration"
 CONF_PLAYBACK_REJECTION = "playback_rejection"
@@ -326,7 +328,7 @@ MODEL_SOURCE_SCHEMA = cv.Any(
     msg="Not a valid model name, local path, http(s) url, or github shorthand",
 )
 
-MODEL_SCHEMA = cv.Schema(
+_BASE_MODEL_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_ID): cv.declare_id(WakeWordModel),
         cv.Optional(CONF_MODEL): MODEL_SOURCE_SCHEMA,
@@ -337,8 +339,17 @@ MODEL_SCHEMA = cv.Schema(
     }
 )
 
+MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
+    {
+        # The class to detect, for a model with several output classes
+        cv.Optional(CONF_OUTPUT_INDEX): cv.int_range(min=0, max=255),
+        # Feature slices between two inferences of a model without internal state
+        cv.Optional(CONF_INFERENCE_INTERVAL): cv.int_range(min=1, max=255),
+    }
+)
+
 # Provides a default VAD model that could be overridden
-VAD_MODEL_SCHEMA = MODEL_SCHEMA.extend(
+VAD_MODEL_SCHEMA = _BASE_MODEL_SCHEMA.extend(
     cv.Schema(
         {
             cv.Optional(
@@ -525,6 +536,13 @@ def _model_config_to_manifest_data(model_config):
     return _load_model_data(file)
 
 
+def _set_class_and_interval(model: cg.MockObj, model_parameters: ConfigType) -> None:
+    if (output_index := model_parameters.get(CONF_OUTPUT_INDEX)) is not None:
+        cg.add(model.set_output_index(output_index))
+    if (interval := model_parameters.get(CONF_INFERENCE_INTERVAL)) is not None:
+        cg.add(model.set_inference_interval(interval))
+
+
 def _validate_playback_model(config: ConfigType) -> ConfigType:
     if not (rejection := config.get(CONF_PLAYBACK_REJECTION)):
         return config
@@ -696,6 +714,8 @@ async def to_code(config):
                 model_parameters[CONF_INTERNAL],
             )
 
+            _set_class_and_interval(wake_word_model, model_parameters)
+
             for lang in manifest[KEY_TRAINED_LANGUAGES]:
                 cg.add(wake_word_model.add_trained_language(lang))
 
@@ -711,6 +731,8 @@ async def to_code(config):
                     True,
                     True,
                 )
+                # The reference must score the same class over the same windows as its target
+                _set_class_and_interval(reference, model_parameters)
                 cg.add(
                     var.set_playback_rejection(
                         playback_mic,
