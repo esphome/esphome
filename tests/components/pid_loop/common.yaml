@@ -1,0 +1,88 @@
+sensor:
+  - platform: template
+    id: pid_loop_measurement
+    lambda: return 21.5;
+    unit_of_measurement: °C
+    update_interval: 5s
+
+output:
+  - platform: template
+    id: pid_loop_heater
+    type: float
+    write_action:
+      - logger.log:
+          format: "heater %.2f"
+          args: [state]
+  - platform: template
+    id: pid_loop_damper
+    type: float
+    write_action:
+      - logger.log:
+          format: "damper %.2f"
+          args: [state]
+  - platform: template
+    id: pid_loop_fan
+    type: float
+    write_action:
+      - logger.log:
+          format: "fan %.2f"
+          args: [state]
+  - platform: template
+    id: pid_loop_valve
+    type: float
+    write_action:
+      - logger.log:
+          format: "valve %.2f"
+          args: [state]
+
+control_loop:
+  # PID with ti, td and a derivative filter, and all options of the loop.
+  - platform: pid_loop
+    id: pid_loop_heating
+    sensor: pid_loop_measurement
+    setpoint: 21.0
+    update_interval: 10s
+    output_effect: raises
+    output: pid_loop_heater
+    min_output: 10%
+    max_output: 90%
+    initial_output: 20%
+    failure_output: 50%
+    sensor_timeout: 60s
+    kp: 0.2
+    ti: 600s
+    td: 30s
+    derivative_filter: 5s
+  # Pure I controller.
+  - platform: pid_loop
+    id: pid_loop_valve_loop
+    sensor: pid_loop_measurement
+    setpoint: 21.0
+    update_interval: 10s
+    output_effect: raises
+    output: pid_loop_valve
+    failure_output: 0%
+    kp: 0
+    ki: 0.001
+  # I + D without kp, with gains instead of times.
+  - platform: pid_loop
+    id: pid_loop_damper_loop
+    sensor: pid_loop_measurement
+    setpoint: 21.0
+    update_interval: 10s
+    output_effect: lowers
+    output: pid_loop_damper
+    failure_output: 0%
+    kp: 0
+    ki: 0.001
+    kd: 2.0
+    derivative_filter: 10s
+  # P only; the last output is held while the measurement is missing.
+  - platform: pid_loop
+    id: pid_loop_cooling
+    sensor: pid_loop_measurement
+    setpoint: 24.0
+    output_effect: lowers
+    output: pid_loop_fan
+    failure_output: hold
+    kp: 0.1
