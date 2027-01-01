@@ -84,7 +84,7 @@ class ClimateTest : public AccessPointTest {
   /// Afterwards, each further command has to wait. It is then set to this target or one degree more.
   void use_all_commands_(int count = 10, climate::ClimateMode mode = climate::CLIMATE_MODE_HEAT, float target = 20.0f) {
     this->set_(mode, target);
-    this->run_(6 * 60 * 1000);  // Until all are free
+    this->wait_for_free_commands_();
     for (int i = 0; i < count; i++) {
       this->set_(target + (i + 1) % 2);
       this->run_(500);

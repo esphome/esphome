@@ -499,7 +499,7 @@ TEST_F(HomematicIPTest, AConfirmedCommandIsNotRepeatedMuchLater) {
 TEST_F(HomematicIPTest, ACommandThatWaitsIsDroppedByHandButNotANewerOne) {
   this->pair_();
   for (const bool is_automated : {false, true}) {
-    this->run_(6 * 60 * 1000);  // Until all commands are free
+    this->wait_for_free_commands_();
     for (int i = 0; i < 12; i++) {
       this->relay_->control(i % 2 == 0);
       this->run_(500);
