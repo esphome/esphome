@@ -905,17 +905,16 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     is_ignored = device.publish_(message, is_late || (is_answer && !device.is_replaced_()));
     if (is_late && device.command_.empty())  // It was confirmed late
       this->finish_late_command_(device);
-  } else if (is_late && message[2] < ANSWER_ERROR) {
+  } else if (is_late && is_accepted) {
     this->finish_late_command_(device);  // Or a timer would run twice
     device.forget_timed_command_();
     device.request_(Task::TASK_STATUS);
     device.retry_.reset();  // Asks now, as a short timer may soon be over
   } else if (is_answer && task == Task::TASK_COMMAND) {
-    if (message[2] < ANSWER_ERROR && !device.is_requested_(Task::TASK_COMMAND))  // Not a newer command
+    if (is_accepted && !device.is_requested_(Task::TASK_COMMAND))  // Not a newer command
       device.forget_timed_command_();
     device.request_(Task::TASK_STATUS);  // This answer does not show what the command did
-  } else if (is_answer && task == Task::TASK_STATUS && message[2] < ANSWER_ERROR &&
-             !device.is_requested_(Task::TASK_COMMAND)) {
+  } else if (is_answer && task == Task::TASK_STATUS && is_accepted && !device.is_requested_(Task::TASK_COMMAND)) {
     device.command_.clear();  // The values follow in messages of their own
   }
   if (is_ignored && is_answer) {
