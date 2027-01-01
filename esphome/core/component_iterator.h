@@ -27,8 +27,14 @@ class RadioFrequency;
 }  // namespace radio_frequency
 #endif
 
-class ComponentIterator {
+// Remove before 2027.7.0
+class ESPDEPRECATED("Iterate over the App.get_<entities>() lists instead. Removed in 2027.7.0", "2027.1.0")
+    ComponentIterator {
  public:
+  // Deprecated as well: GCC does not warn about a deprecated base class
+  ESPDEPRECATED("ComponentIterator is deprecated, iterate over the App.get_<entities>() lists instead. "
+                "Removed in 2027.7.0",
+                "2027.1.0")
   void begin(bool include_internal = false);
   /// Run up to max_steps iteration steps; stops early when iteration
   /// completes or a callback refuses (that step is retried on the next

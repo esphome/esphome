@@ -9,6 +9,9 @@
 #ifdef USE_CAMERA
 #include "esphome/components/camera/camera.h"
 
+// Kept under test until the deprecated class is removed
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 namespace esphome::testing {
 
 class StubCamera : public camera::Camera {
