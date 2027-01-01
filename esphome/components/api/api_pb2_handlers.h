@@ -128,6 +128,9 @@ void on_date_command_request(const DateCommandRequest &msg);
 #ifdef USE_DATETIME_TIME
 void on_time_command_request(const TimeCommandRequest &msg);
 #endif
+#ifdef USE_HUMIDIFIER
+void on_humidifier_command_request(const HumidifierCommandRequest &msg);
+#endif
 #ifdef USE_VALVE
 void on_valve_command_request(const ValveCommandRequest &msg);
 #endif
@@ -136,6 +139,9 @@ void on_date_time_command_request(const DateTimeCommandRequest &msg);
 #endif
 #ifdef USE_UPDATE
 void on_update_command_request(const UpdateCommandRequest &msg);
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+void on_update_check_result_request(const UpdateCheckResultRequest &msg);
 #endif
 #ifdef USE_ZWAVE_PROXY
 void on_z_wave_proxy_frame(const ZWaveProxyFrame &msg);

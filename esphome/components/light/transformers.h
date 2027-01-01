@@ -28,6 +28,10 @@ class LightTransitionTransformer : public LightTransformer {
 
   // The end and halfway values are built here from the stored start and target, which keeps the transformer small.
   optional<LightColorValues> apply() override {
+    // An on/off light has no brightness to fade
+    if (this->target_values_.get_color_mode() == ColorMode::ON_OFF)
+      return this->target_values_;
+
     float p = this->get_progress_();
     const LightColorValues *start = &this->start_values_;
     const LightColorValues *end = &this->target_values_;
@@ -79,6 +83,7 @@ class DefaultLightTransitionTransformer final : public LightTransitionTransforme
 #endif
 };
 
+#ifdef USE_LIGHT_BRIGHTNESS
 class LightFlashTransformer : public LightTransformer {
  public:
   LightFlashTransformer(LightState &state) : state_(state) {}
@@ -132,10 +137,14 @@ class LightFlashTransformer : public LightTransformer {
     this->state_.remote_values = this->get_start_values();
 #ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
     // The light reports the end state itself once the transformer finishes
-    if (this->state_.transition_publish_enabled_)
-      return;
+    if (this->state_.transition_publish_enabled_) {
+#ifdef USE_LIGHT_PUBLISH_REASON
+      this->state_.flash_end_pending_ = true;
 #endif
-    this->state_.publish_state();
+      return;
+    }
+#endif
+    this->state_.publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_FLASH_END);
   }
 
   bool is_finished() override { return this->begun_lightstate_restore_ && LightTransformer::is_finished(); }
@@ -158,5 +167,37 @@ class LightFlashTransformer : public LightTransformer {
   uint32_t transition_length_;
   bool begun_lightstate_restore_;
 };
+#else
+/// A flash of an on/off light, which has nothing to fade: the target at once, then the start values.
+class LightFlashTransformer : public LightTransformer {
+ public:
+  LightFlashTransformer(LightState &state) : state_(state) {}
+
+  optional<LightColorValues> apply() override {
+    if (!this->shows_target_) {
+      this->shows_target_ = true;
+      return this->target_values_;
+    }
+    if (millis() - this->start_time_ <= this->length_)
+      return {};
+    this->is_restored_ = true;
+    return this->start_values_;
+  }
+
+  void stop() override {
+    this->state_.current_values = this->start_values_;
+    this->state_.remote_values = this->start_values_;
+    this->state_.publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_FLASH_END);
+  }
+
+  // Not by time: it could run out between apply() and this call, before the start values were written
+  bool is_finished() override { return this->is_restored_; }
+
+ protected:
+  LightState &state_;
+  bool shows_target_{false};
+  bool is_restored_{false};
+};
+#endif
 
 }  // namespace esphome::light

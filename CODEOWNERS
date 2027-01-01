@@ -128,6 +128,7 @@ esphome/components/camera/* @bdraco @DT-art1
 esphome/components/camera_encoder/* @DT-art1
 esphome/components/canbus/* @danielschramm @mvturnho
 esphome/components/canopen/* @mrk-its
+esphome/components/canopen/ota/* @mrk-its
 esphome/components/cap1188/* @mreditor97
 esphome/components/captive_portal/* @esphome/core
 esphome/components/cc1101/* @gabest11 @lygris
@@ -142,6 +143,7 @@ esphome/components/chsc6x/* @kkosik20
 esphome/components/climate/* @esphome/core
 esphome/components/climate_ir/* @glmnet
 esphome/components/cm1106/* @andrewjswan
+esphome/components/cmt2300a/* @RaHehl
 esphome/components/color_temperature/* @jesserockz
 esphome/components/combination/* @kahrendt
 esphome/components/const/* @esphome/core
@@ -323,6 +325,7 @@ esphome/components/http_request/ota/* @oarcher
 esphome/components/http_request/update/* @jesserockz
 esphome/components/htu31d/* @betterengineering
 esphome/components/hub75/* @stuartparmenter
+esphome/components/humidifier/* @ChriSoftIO
 esphome/components/husb238/* @latonita
 esphome/components/hydreon_rgxx/* @functionpointer
 esphome/components/hyt271/* @Philippe12
@@ -393,6 +396,7 @@ esphome/components/ln882x_spi_led_strip/* @sebo-b
 esphome/components/lock/* @esphome/core
 esphome/components/logger/* @esphome/core
 esphome/components/logger/select/* @clydebarrow
+esphome/components/loopback/* @synesthesiam
 esphome/components/lp5562/* @DennisGaida
 esphome/components/lps22/* @nagisa
 esphome/components/lr1110/* @venglin
@@ -472,6 +476,7 @@ esphome/components/modbus_controller/switch/* @martgras
 esphome/components/modbus_controller/text_sensor/* @martgras
 esphome/components/modbus_monitor/* @Bascht74
 esphome/components/modbus_server/* @exciton
+esphome/components/modbus_tcp_uart/* @Bascht74
 esphome/components/modem/* @oarcher
 esphome/components/mopeka_ble/* @Fabian-Schmidt @spbrogan
 esphome/components/mopeka_pro_check/* @spbrogan
@@ -768,6 +773,7 @@ esphome/components/usb_cdc_acm/* @kbx81
 esphome/components/usb_devices/* @martijnbuts
 esphome/components/usb_host/* @clydebarrow
 esphome/components/usb_uart/* @clydebarrow
+esphome/components/usb_uvc/* @martijnbuts @youkorr
 esphome/components/valve/* @esphome/core
 esphome/components/vbus/* @labodj @ssieb
 esphome/components/veml3235/* @kbx81

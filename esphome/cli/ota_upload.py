@@ -181,7 +181,18 @@ def upload_via_native_api(
     else:
         binary = _app_ota_image(args)
 
-    return session.run_ota(network_devices, binary, _esphome_ota_type(args, binary))
+    ota_type = _esphome_ota_type(args, binary)
+
+    def upload(image: Path, image_type: int) -> tuple[int, str | None]:
+        return session.run_ota(network_devices, image, image_type)
+
+    if ota_type == espota2.OTA_TYPE_UPDATE_APP and ota_conf.get(
+        espota2.CONF_ALLOW_DELTA
+    ):
+        from esphome.cli.delta_upload import upload_app
+
+        return upload_app(upload, binary, ota_conf, getattr(args, "delta_from", None))
+    return upload(binary, ota_type)
 
 
 # Layout of esp_partition_info_t on flash: 32 byte entries, each leading with a
@@ -386,6 +397,10 @@ def command_upload_without_config(args: ArgsProtocol) -> int:
     if args.ota_platform == CONF_WEB_SERVER:
         raise EsphomeError(
             f"Without a configuration, only the {CONF_ESPHOME} OTA platform can be used"
+        )
+    if getattr(args, "delta_from", None):
+        raise EsphomeError(
+            "--delta-from needs the device's YAML configuration (allow_delta: true)"
         )
     noise_psk = None
     if args.prompt_ota_key or args.env_ota_key is not None:

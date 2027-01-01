@@ -1,0 +1,35 @@
+esphome:
+  name: humidifier-host-test
+  on_boot:
+    then:
+      - lambda: |-
+          #define CHECK(cond) do { if (!(cond)) { ESP_LOGE("humidifier.test", "CHECK failed: %s", #cond); return; } } while (0)
+          CHECK(App.get_humidifiers().size() == 1);
+          CHECK(App.get_humidifiers()[0] == id(test_humidifier));
+          auto *h = id(test_humidifier);
+          CHECK(h->traits.get_supports_active());
+          h->make_call().set_state(true).set_target_humidity(55).set_mode("Silent").perform();
+          CHECK(h->is_on());
+          CHECK(h->get_target_humidity() == 55);
+          CHECK(h->get_mode() == "Silent");
+          // An unknown mode drops the whole call
+          h->make_call().set_state(false).set_mode("Boost").perform();
+          CHECK(h->is_on());
+          CHECK(h->set_current_humidity(40));
+          h->set_active(true);
+          h->publish_state();
+          CHECK(h->is_active());
+          CHECK(h->get_current_humidity() == 40);
+          ESP_LOGI("humidifier.test", "HOST_ASSERTIONS_PASSED");
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+host:
+logger:
+  # Keeps the verbose state log of publish_state() compiled
+  level: VERBOSE
+humidifier:
+  - platform: fixture_humidifier
+    id: test_humidifier
+    name: Test Humidifier

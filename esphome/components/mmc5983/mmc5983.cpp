@@ -113,9 +113,7 @@ void MMC5983Component::setup() {
 void MMC5983Component::dump_config() {
   ESP_LOGD(TAG, "MMC5983:");
   LOG_I2C_DEVICE(this);
-  LOG_SENSOR("  ", "X", this->field_strength_x_sensor_);
-  LOG_SENSOR("  ", "Y", this->field_strength_y_sensor_);
-  LOG_SENSOR("  ", "Z", this->field_strength_z_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 }  // namespace esphome::mmc5983

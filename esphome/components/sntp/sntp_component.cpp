@@ -1,4 +1,5 @@
 #include "sntp_component.h"
+#include "esphome/components/network/util.h"
 #include "esphome/core/log.h"
 
 #ifdef USE_ESP32
@@ -34,7 +35,6 @@ void SNTPComponent::setup() {
       SNTPComponent::instance->defer([]() { SNTPComponent::instance->time_synced(); });
     }
   });
-  esp_sntp_init();
 #else
   sntp_stop();
   sntp_setoperatingmode(SNTP_OPMODE_POLL);
@@ -50,9 +50,8 @@ void SNTPComponent::setup() {
       this->time_synced();
   });
 #endif
-
-  sntp_init();
 #endif
+  // loop() starts SNTP once the network is up
 }
 void SNTPComponent::dump_config() {
   ESP_LOGCONFIG(TAG, "SNTP Time:");
@@ -68,20 +67,48 @@ void SNTPComponent::update() {
   // to do the re-sync by hand for now.
   if (sntp_enabled()) {
     sntp_stop();
-    this->has_time_ = false;
-    sntp_init();
+    this->enable_loop();  // loop() starts it again once connected
   }
 #endif
 }
 void SNTPComponent::loop() {
+  // A request sent while the network is down fails, and lwIP then stays on the next server
+#if defined(USE_ESP32)
+  // lwIP's own resync timer runs here, so also pause SNTP while the network is down.
+  // esp_sntp_init() and esp_sntp_stop() are queued to the lwIP task, so act on network changes only.
+  const bool connected = network::is_connected();
+  if (connected != this->network_up_) {
+    this->network_up_ = connected;
+    if (connected) {
+      esp_sntp_init();
+    } else {
+      esp_sntp_stop();
+    }
+  }
+#else
+  bool started = sntp_enabled();
+  if (!started && network::is_connected()) {
+    this->has_time_ = false;
+    sntp_init();
+    started = true;
+  }
+#endif
+
 // The loop is used to infer whether we have valid time on platforms where we
 // cannot tell whether SNTP has succeeded.
 // One limitation of this approach is that we cannot tell if it was the SNTP
 // component that set the time.
 // ESP-IDF and ESP8266 use callbacks from the SNTP task to trigger the
 // `on_time_sync` trigger on successful sync events.
+#if defined(USE_ESP8266)
+  if (started)
+    this->disable_loop();
+#endif
 #if defined(USE_ESP32) || defined(USE_ESP8266)
-  this->disable_loop();
+  // The callback reports syncs; only check once for a clock that was already set at boot
+  if (this->boot_time_checked_)
+    return;
+  this->boot_time_checked_ = true;
 #endif
 
   if (this->has_time_)

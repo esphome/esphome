@@ -38,7 +38,6 @@ ESPHOME_LOG_TAG(TAG, "http_request");
 // Request body sent per esp_http_client_write() call, and the time one poll() spends sending it
 static constexpr size_t SEND_CHUNK_SIZE = 1024;
 static constexpr uint32_t SEND_BUDGET_MS = 10;
-static constexpr uint32_t ERROR_DURATION_MS = 1000;
 
 void HttpRequestIDF::dump_config() {
   HttpRequestComponent::dump_config();
@@ -73,7 +72,7 @@ std::shared_ptr<HttpContainerIDF> HttpRequestIDF::create_container_(
     const char *url, const char *method, const std::vector<Header> &request_headers,
     const std::vector<std::string> &lower_case_collect_headers, uint32_t timeout_ms, [[maybe_unused]] bool async) {
   if (!network::is_connected()) {
-    this->status_momentary_error(ERROR_DURATION_MS);
+    this->signal_error();
     ESP_LOGE(TAG, "HTTP Request failed; Not connected to network");
     return nullptr;
   }
@@ -90,7 +89,7 @@ std::shared_ptr<HttpContainerIDF> HttpRequestIDF::create_container_(
   } else if (strcmp(method, "PATCH") == 0) {
     method_idf = HTTP_METHOD_PATCH;
   } else {
-    this->status_momentary_error(ERROR_DURATION_MS);
+    this->signal_error();
     ESP_LOGE(TAG, "HTTP Request failed; Unsupported method");
     return nullptr;
   }
@@ -132,7 +131,7 @@ std::shared_ptr<HttpContainerIDF> HttpRequestIDF::create_container_(
 
   esp_http_client_handle_t client = esp_http_client_init(&config);
   if (client == nullptr) {
-    this->status_momentary_error(ERROR_DURATION_MS);
+    this->signal_error();
     ESP_LOGE(TAG, "HTTP Request failed; client could not be initialized");
     return nullptr;
   }
@@ -213,7 +212,7 @@ HttpRequestIDF *HttpContainerIDF::idf_parent_() { return static_cast<HttpRequest
 
 HttpRequestProgress HttpContainerIDF::fail_(esp_err_t err) {
   ESP_LOGE(TAG, "HTTP Request failed: %s", esp_err_to_name(err));
-  this->parent_->status_momentary_error(ERROR_DURATION_MS);
+  this->parent_->signal_error();
   this->stage_ = Stage::STAGE_FAILED;
   return HttpRequestProgress::HTTP_REQUEST_PROGRESS_FAILED;
 }
@@ -398,7 +397,7 @@ HttpRequestProgress HttpContainerIDF::response_failed_(int status_code) {
   char url[256]{};
   esp_http_client_get_url(this->client_, url, sizeof(url) - 1);
   ESP_LOGE(TAG, "HTTP Request failed; URL: %s; Code: %d", url, this->status_code);
-  this->parent_->status_momentary_error(ERROR_DURATION_MS);
+  this->parent_->signal_error();
   this->stage_ = Stage::STAGE_DONE;
   return HttpRequestProgress::HTTP_REQUEST_PROGRESS_DONE;
 }
