@@ -14,6 +14,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/core/event_pool.h"
+#include "esphome/core/helpers.h"
 #include "zigbee_helpers_esp32.h"
 #include "zigbee_event_esp32.h"
 
@@ -37,6 +38,11 @@ class ZigbeeAttributeInterface {
   virtual void report() = 0;
 };
 
+class ZigbeeSetupEntity {
+ public:
+  virtual void zb_setup() = 0;
+};
+
 class ZigbeeComponent final : public Component {
  public:
   void setup() override;
@@ -53,7 +59,9 @@ class ZigbeeComponent final : public Component {
                          uint8_t power_source, uint8_t app_version);
   void add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role);
   void create_default_cluster(uint8_t endpoint_id, uint16_t device_id);
-  bool register_device();
+#ifdef ZIGBEE_MAX_SETUPS
+  void add_setup_entity(ZigbeeSetupEntity *e) { this->setup_list_.push_back(e); }
+#endif
 
   template<typename T>
   void add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
@@ -110,6 +118,9 @@ class ZigbeeComponent final : public Component {
   // automations
   // key tuple could be replaced by single 64 (48) bit int with bit fields for endpoint, cluster, role and attr_id
   std::map<std::tuple<uint8_t, uint16_t, uint8_t, uint16_t>, ZigbeeAttributeInterface *> attributes_;
+#ifdef ZIGBEE_MAX_SETUPS
+  StaticVector<ZigbeeSetupEntity *, ZIGBEE_MAX_SETUPS> setup_list_;
+#endif
   ezb_af_device_desc_t dev_desc_ = ezb_af_create_device_desc();
   CallbackManager<void(bool)> join_cb_{};
   template<typename... Args> friend void enqueue_zb_event(Args... args);

@@ -400,20 +400,7 @@ void ZigbeeComponent::update_basic_cluster_(ezb_af_ep_desc_t ep_desc) {
                                       this->basic_cluster_data_.sw_build_id);
 }
 
-bool ZigbeeComponent::register_device() {
-  if (ezb_af_device_desc_register(this->dev_desc_) != EZB_ERR_NONE) {
-    ESP_LOGE(TAG, "Could not register the endpoint list");
-    this->mark_failed();
-    return false;
-  }
-  return true;
-}
-
 static void ezb_task(void *pv_parameters) {
-  if (!global_zigbee->register_device()) {
-    vTaskDelete(NULL);
-    return;
-  }
   if (esp_zigbee_start(false) != ESP_OK) {
     ESP_LOGE(TAG, "Could not setup Zigbee");
     global_zigbee->mark_failed();
@@ -502,6 +489,18 @@ void ZigbeeComponent::setup() {
       .current_power_source_level = EZB_AF_NODE_POWER_SOURCE_LEVEL_100_PERCENT,
   };
   ezb_af_set_node_power_desc(&desc);
+
+  if (ezb_af_device_desc_register(this->dev_desc_) != EZB_ERR_NONE) {
+    ESP_LOGE(TAG, "Could not register the endpoint list");
+    this->mark_failed();
+    return;
+  }
+
+#ifdef ZIGBEE_MAX_SETUPS
+  for (auto *entity : this->setup_list_) {
+    entity->zb_setup();
+  }
+#endif
 
   // Start the Zigbee task with priority 1 to ensure main loop can still run even if Zigbee is busy
   xTaskCreate(ezb_task, "Zigbee_main", 4096, NULL, 1, NULL);

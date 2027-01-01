@@ -554,6 +554,9 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
 
 
+request_setup_slot = cg.slot_counter("ZIGBEE_MAX_SETUPS")
+
+
 def _initial_value(attr: ConfigType) -> Any:
     """The attribute's initial value; a finite DOUBLE skips the f suffix of a float literal."""
     value = attr[CONF_VALUE]
