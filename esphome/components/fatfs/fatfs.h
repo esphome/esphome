@@ -9,13 +9,17 @@
 
 namespace esphome::fatfs {
 
-/// FAT12, FAT16 and FAT32 through the FatFs library in ESP-IDF, on a block device with 512 byte blocks.
+/// FAT12, FAT16, FAT32 and, with the exfat option, exFAT through the FatFs library in ESP-IDF, on a block device
+/// with 512 byte blocks.
 /// A path is at most 255 bytes long.
 class FatFs : public filesystem::Filesystem {
  public:
   using filesystem::Filesystem::Filesystem;
 
   void dump_config() override;
+  /// Let format() choose exFAT, which it does for large media. Without it, format() makes a FAT filesystem even if
+  /// another filesystem turned on exFAT in the build.
+  void set_exfat(bool exfat) { this->exfat_ = exfat; }
 
  protected:
   filesystem::FsError fs_init(uint8_t max_files, uint8_t max_dirs) override;
@@ -55,6 +59,7 @@ class FatFs : public filesystem::Filesystem {
   FIL *files_{nullptr};
   FF_DIR *dirs_{nullptr};
   BYTE pdrv_{0xFF};
+  bool exfat_{false};
 };
 
 }  // namespace esphome::fatfs

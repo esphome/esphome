@@ -1,0 +1,12 @@
+storage:
+  - platform: ram_disk
+    id: exfat_ram_disk
+    size: 64KB
+
+filesystem:
+  - platform: fatfs
+    id: exfat_ram
+    storage_id: exfat_ram_disk
+    exfat: true
+    format_if_mount_failed: true
+    vfs_path: /exfat

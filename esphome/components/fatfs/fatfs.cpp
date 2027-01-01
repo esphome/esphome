@@ -42,6 +42,9 @@ static time_t fat_time_to_time(WORD fdate, WORD ftime) {
   return local.timestamp == -1 ? 0 : local.timestamp;
 }
 
+// FileInfo holds 32 bits; an exFAT file can be larger
+static uint32_t to_info_size(FSIZE_t size) { return static_cast<uint32_t>(clamp_at_most<uint64_t>(size, UINT32_MAX)); }
+
 static FsError to_fs_error(FRESULT res) {
   switch (res) {
     case FR_OK:
@@ -225,7 +228,8 @@ FsError FatFs::fs_format() {
   uint8_t *work = allocator.allocate(FORMAT_BUFFER_SIZE);
   if (work == nullptr)
     return FsError::FS_ERROR_IO;
-  const MKFS_PARM options = {FM_ANY, 0, 0, 0, 0};
+  const BYTE formats = this->exfat_ ? FM_ANY : FM_FAT | FM_FAT32;
+  const MKFS_PARM options = {formats, 0, 0, 0, 0};
   ESP_LOGI(TAG, "Formatting");
   const FRESULT res = f_mkfs(drive, &options, work, FORMAT_BUFFER_SIZE);
   allocator.deallocate(work, FORMAT_BUFFER_SIZE);
@@ -329,7 +333,7 @@ FsError FatFs::fs_read_dir(uint8_t slot, FileInfo &info, char *name, size_t name
     if (strcmp(entry.fname, ".") != 0 && strcmp(entry.fname, "..") != 0)
       break;
   }
-  info.size = entry.fsize;
+  info.size = to_info_size(entry.fsize);
   info.mtime = fat_time_to_time(entry.fdate, entry.ftime);
   info.is_dir = (entry.fattrib & AM_DIR) != 0;
   strncpy(name, entry.fname, name_size - 1);
@@ -369,7 +373,7 @@ FsError FatFs::fs_stat(const char *path, FileInfo &info) {
   const FRESULT res = f_stat(full, &entry);
   if (res != FR_OK)
     return to_fs_error(res);
-  info.size = entry.fsize;
+  info.size = to_info_size(entry.fsize);
   info.mtime = fat_time_to_time(entry.fdate, entry.ftime);
   info.is_dir = (entry.fattrib & AM_DIR) != 0;
   return FsError::FS_ERROR_NONE;
