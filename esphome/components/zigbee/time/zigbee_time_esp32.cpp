@@ -31,7 +31,7 @@ void ZigbeeTime::zb_setup() {
   ret = ezb_zcl_time_server_interface_register(this->endpoint_, time_interface);
   if (ret != EZB_ERR_NONE) {
     ESP_LOGW(TAG, "Setup failed: %d", ret);
-    this->mark_failed(LOG_STR("Setup failed"));
+    this->mark_failed(LOG_STR("Could not register time server interface"));
     return;
   }
   this->registered_ = true;
