@@ -8,7 +8,7 @@ import re
 import pytest
 
 from esphome import config_validation as cv
-from esphome.components import modbus_tcp_uart, uart
+from esphome.components import modbus, modbus_tcp_uart, uart
 from esphome.components.const import CONF_ROLE
 from esphome.components.tcp_uart import CONF_TCP_UART_ID
 from esphome.components.uart.bridge import CONF_PEER_ID
@@ -229,6 +229,25 @@ def test_reply_timeout_waits_for_the_previous_reply_of_the_hub(
     )
 
     assert f"set_reply_timeout({timeout_ms})" in main_cpp
+
+
+def test_reply_timeout_adds_the_send_pacing_of_the_hub(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The modbus hub owns its pacing rule; the link only adds it to the reply timeout.
+    seen: list[str] = []
+
+    def longest_frame_time_ms(full: ConfigType, uart_id: ID) -> int:
+        seen.append(str(uart_id))
+        return 123
+
+    monkeypatch.setattr(modbus, "longest_frame_time_ms", longest_frame_time_ms)
+    main_cpp = generate_main(component_config_path("served_units.yaml"))
+
+    assert "set_reply_timeout(1123)" in main_cpp
+    assert seen == ["answer"]
 
 
 def test_a_link_without_a_hub_creates_no_hub(
