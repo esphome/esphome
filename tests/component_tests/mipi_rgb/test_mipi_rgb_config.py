@@ -330,9 +330,42 @@ def test_presto(set_core_config: SetCoreConfigCallable) -> None:
     )
     assert presto.get_sequence(config, add_reset=True)[:4] == (1, 0, 150, 255)
     assert config["pclk_frequency"] == 10714286
+    assert config["hsync_pulse_width"] == 16
+    assert config["hsync_back_porch"] == 30
+    assert config["vsync_pulse_width"] == 8
+    assert config["vsync_back_porch"] == 5
     assert [p["number"] for p in config["data_pins"]["red"]] == [5, 4, 3, 2, 1]
-    with pytest.raises(cv.Invalid, match="fixes pclk_pin"):
-        CONFIG_SCHEMA({"model": "PIMORONI_PRESTO", "pclk_pin": 26})
+    overrides = {
+        "pclk_frequency": "8MHz",
+        "hsync_front_porch": 6,
+        "vsync_front_porch": 3,
+    }
+    config = CONFIG_SCHEMA({"model": "PIMORONI_PRESTO", **overrides})
+    assert config["pclk_frequency"] == 8_000_000
+    assert config["hsync_front_porch"] == 6
+    assert config["vsync_front_porch"] == 3
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "pclk_pin",
+        "hsync_pulse_width",
+        "hsync_back_porch",
+        "vsync_pulse_width",
+        "vsync_back_porch",
+    ],
+)
+def test_presto_fixed_options(key: str, set_core_config: SetCoreConfigCallable) -> None:
+    """Reject changes to panel wiring and timings fixed by RGBCTRL."""
+    set_core_config(
+        PlatformFramework.RP2_ARDUINO,
+        platform_data={KEY_BOARD: "pimoroni_pico_plus_2w", KEY_VARIANT: VARIANT_RP2350},
+    )
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
+
+    with pytest.raises(cv.Invalid, match=f"fixes {key}"):
+        CONFIG_SCHEMA({"model": "PIMORONI_PRESTO", key: 10})
 
 
 def test_rp2040_rejected(set_core_config: SetCoreConfigCallable) -> None:

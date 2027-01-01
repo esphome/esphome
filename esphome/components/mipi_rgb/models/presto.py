@@ -8,10 +8,12 @@ st7701s.extend(
     width=480,
     height=480,
     native_height=480,
-    # The bus is wired on the PCB. Clock and sync timings remain configurable.
+    # The PCB fixes the bus wiring. Pulse widths and back porches must
+    # match the panel's RGBCTRL (0xC3) settings below.
     fixed_options=(
         "dimensions", "data_pins", "hsync_pin", "vsync_pin", "de_pin", "pclk_pin",
         "enable_pin", "cs_pin", "dc_pin", "reset_pin", "spi_mode", "pixel_mode",
+        "hsync_pulse_width", "hsync_back_porch", "vsync_pulse_width", "vsync_back_porch",
     ),
     reset_delay=150,
     cs_pin=28,
