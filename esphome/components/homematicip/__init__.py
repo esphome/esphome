@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import hmac
 import math
 import re
+from typing import Any
 
 from esphome import automation, preferences
 import esphome.codegen as cg
@@ -35,6 +36,7 @@ from esphome.const import (
     CONF_TYPE,
 )
 from esphome.core import HexInt, Lambda, core_data_accessor
+from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -369,16 +371,27 @@ automation.register_apply_action(
     ),
 )
 
-automation.register_apply_action(
+UNPAIR_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.use_id(HomematicIP),
+        cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
+    }
+)
+_unpair_builder = automation.apply_action_builder(
     UNPAIR_ACTION,
-    cv.Schema(
-        {
-            cv.GenerateID(): cv.use_id(HomematicIP),
-            cv.Required(CONF_NUMBER): cv.templatable(cv.int_range(1, MAX_DEVICES)),
-        }
-    ),
+    UNPAIR_SCHEMA,
     automation.ApplyCall("unpair({})", ((CONF_NUMBER, cg.uint32),)),
 )
+
+
+@automation.register_action(
+    UNPAIR_ACTION, automation.ApplyAction, UNPAIR_SCHEMA, synchronous=True
+)
+async def unpair_to_code(*args: Any, **kwargs: Any) -> MockObj:
+    # Only configs that unpair get the code for it
+    cg.add_define("USE_HOMEMATICIP_UNPAIR")
+    return await _unpair_builder(*args, **kwargs)
+
 
 automation.register_apply_action(
     TURN_ON_FOR_ACTION,

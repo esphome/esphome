@@ -705,6 +705,11 @@ def test_a_running_time_reaches_the_shutter(
     assert f"{setting}->set_initial(" not in test_main
 
 
+def test_unpairing_is_compiled_in_with_the_action(test_main: str) -> None:
+    assert "->unpair(1);" in test_main
+    assert "USE_HOMEMATICIP_UNPAIR" in {define.name for define in CORE.defines}
+
+
 def test_a_number_entry_needs_a_number() -> None:
     with pytest.raises(cv.Invalid, match="at least one of"):
         number.CONFIG_SCHEMA({"homematicip_device_id": "device"})

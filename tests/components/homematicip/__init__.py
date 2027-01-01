@@ -13,6 +13,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
         cg.add_define("USE_HOMEMATICIP_CONTACT_PUBLISHER")
         cg.add_define("USE_HOMEMATICIP_SLEEPING")
         cg.add_define("USE_HOMEMATICIP_CUSTOM")
+        cg.add_define("USE_HOMEMATICIP_UNPAIR")
         cg.add_define("USE_SWITCH")
 
     manifest.to_code = to_code_testing
