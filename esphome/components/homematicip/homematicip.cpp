@@ -587,9 +587,9 @@ void HomematicIP::unpair(uint32_t number) {
 #endif
 
 bool HomematicIP::drop_requests_(Device &device) {
-  const bool has_command = !device.command_.empty() || device.is_requested_(Task::TASK_COMMAND);
   if (this->exchange_.device == &device)
-    this->exchange_.device = nullptr;
+    this->release_exchange_(false);  // A command may wait for its end
+  const bool has_command = !device.command_.empty() || device.is_requested_(Task::TASK_COMMAND);
   device.requested_ = 0;
   device.is_interrupted_ = false;
   device.drop_levels_();
