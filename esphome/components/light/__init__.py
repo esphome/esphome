@@ -639,6 +639,7 @@ validate_constant_brightness = cv.All(
     cv.Any(
         cv.boolean,
         cv.one_of(CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY, lower=True),
+        msg=f"Expected true, false or {CONSTANT_BRIGHTNESS_COLOR_TEMPERATURE_PRIORITY}",
     ),
     # Always passes; lists all three values for the schema dumper, which keeps one Any branch
     cv.one_of(*CONSTANT_BRIGHTNESS_MODES),
