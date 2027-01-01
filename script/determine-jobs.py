@@ -1009,6 +1009,8 @@ CPP_TEST_INFRASTRUCTURE_FILES = frozenset(
         "tests/testing_helpers.py",
     }
 )
+# Headers shared by C++ unit tests of several components
+CPP_TEST_HELPERS_PATH = "tests/cpp_test_helpers/"
 
 
 def determine_cpp_unit_tests(
@@ -1021,9 +1023,9 @@ def determine_cpp_unit_tests(
 
     C++ unit tests will run when any of the following conditions are met:
 
-    1. Any core C++ or Python files changed (esphome/core/*), or a file every
-       test build uses (CPP_TEST_INFRASTRUCTURE_FILES), in which case all cpp
-       unit tests run.
+    1. Any core C++ or Python files changed (esphome/core/*), a file every test
+       build uses (CPP_TEST_INFRASTRUCTURE_FILES) or a shared test header
+       (tests/cpp_test_helpers/*), in which case all cpp unit tests run.
     2. A test file for a component changed, which triggers tests for that
        component.
     3. The code for a component changed, which triggers tests for that
@@ -1043,7 +1045,10 @@ def determine_cpp_unit_tests(
         - components: List of specific components to test (empty if run_all)
     """
     files = changed_files(branch)
-    if core_changed(files) or not CPP_TEST_INFRASTRUCTURE_FILES.isdisjoint(files):
+    if core_changed(files) or any(
+        f in CPP_TEST_INFRASTRUCTURE_FILES or f.startswith(CPP_TEST_HELPERS_PATH)
+        for f in files
+    ):
         return (True, [])
 
     return (False, get_cpp_changed_components(files))

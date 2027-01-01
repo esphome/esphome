@@ -22,7 +22,7 @@ def test_filters_and_actions_are_added_per_item(
     assert len(re.findall(r"temp->add_filter\(", main_cpp)) == 3
     assert len(re.findall(r"button->add_filter\(", main_cpp)) == 2
     assert len(re.findall(r"label->add_filter\(", main_cpp)) == 2
-    # Adjacent actions in a branch merge into one object, so each branch has two
+    # Each branch has a delay with the inline actions before it, then a second delay
     assert main_cpp.count("->add_then_action(") == 6
     assert main_cpp.count("->add_else_action(") == 2
     assert main_cpp.count("->finish_then();") == 3

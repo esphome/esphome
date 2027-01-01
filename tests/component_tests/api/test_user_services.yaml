@@ -172,5 +172,5 @@ api:
         - api.respond:
             data: !lambda |-
               root["ok"] = true;
-        # Not inline, so the cleanup is an action of its own
+        # The cleanup runs after the delay, in the delay's object
         - delay: 1ms

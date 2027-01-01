@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from esphome import codegen as cg, const, cpp_helpers as ch, cpp_types as ct
-from esphome.core import ID, CoroPriority, coroutine_with_priority
+from esphome.core import ID, CoroPriority, EsphomeError, coroutine_with_priority
 from esphome.coroutine import FakeAwaitable
 from esphome.cpp_generator import MockObj
 from esphome.cpp_helpers import ComponentSourcePool, register_component_source
@@ -294,6 +294,69 @@ def test_component_count_skips_unregistered_ids(
 
 
 @pytest.mark.usefixtures("stub_component_codegen")
+def test_reserved_registration_keeps_its_place() -> None:
+    """A registration made after a reservation waits for it, so the components keep the order they were reserved in."""
+    ch.CORE.component_ids.update({"first", "second"})
+    first, second = _component_var("first"), _component_var("second")
+    reservation = ch.reserve_component_registration()
+    ch.reserve_component_registration().register(second)
+    assert ch.App.register_component_.call_count == 0
+    reservation.register(first)
+    assert [c.args[0] for c in ch.App.register_component_.call_args_list] == [
+        first,
+        second,
+    ]
+    assert ch.CORE.component_ids == set()
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_reservation_records_its_source_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The source table may be emitted before the place is filled, so the name cannot wait for that."""
+    monkeypatch.setattr(ch, "register_component_source", source := Mock(return_value=7))
+    ch.CORE.component_ids.add("first")
+    reservation = ch.reserve_component_registration()
+    source.assert_called_once()
+    reservation.register(_component_var("first"))
+    source.assert_called_once()
+    assert ch.App.register_component_.call_args.args[1] == 7
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_reservation_is_filled_once() -> None:
+    """A second component for a filled place would never be registered, so it fails and keeps its id."""
+    ch.CORE.component_ids.update({"first", "second"})
+    reservation = ch.reserve_component_registration()
+    reservation.register(_component_var("first"))
+    with pytest.raises(ValueError, match="already filled by first"):
+        reservation.register(_component_var("second"))
+    assert ch.CORE.component_ids == {"second"}
+    assert ch.App.register_component_.call_count == 1
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_unfilled_reservation_fails_the_component_count() -> None:
+    """A reservation that never gets its object would drop components, so the build fails."""
+    ch.CORE.component_ids.add("filled")
+    ch.reserve_component_registration()
+    # Filled, but waiting behind the first: not one of the missing
+    ch.reserve_component_registration().register(_component_var("filled"))
+    ch.CORE.add_job(ch.add_component_counts)
+    with pytest.raises(EsphomeError, match="^1 reserved .* never got their object"):
+        ch.CORE.flush_tasks()
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
+def test_reservation_after_the_component_count_fails() -> None:
+    """A place reserved after the count is emitted would never be checked, so it fails at once."""
+    ch.CORE.add_job(ch.add_component_counts)
+    ch.CORE.flush_tasks()
+    with pytest.raises(ValueError, match="reserved after ESPHOME_COMPONENT_COUNT"):
+        ch.reserve_component_registration()
+
+
+@pytest.mark.usefixtures("stub_component_codegen")
 def test_looping_component_count_without_components_is_zero() -> None:
     """With no components the constexpr is still valid C++ (`= 0;`, not `= ;`)."""
     ch.CORE.add_job(ch.add_component_counts)
@@ -358,13 +421,19 @@ def test_component_count_reads_the_type_after_define() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("stub_component_codegen")
-async def test_component_count_register_after_emit_raises() -> None:
+async def test_component_count_register_after_emit_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A registration after the counts were emitted would be dropped from
     App.components_ at run time, so it fails loudly and leaves the id alone."""
+    monkeypatch.setattr(ch, "_component_source", lambda: "late_component")
     ch.CORE.component_ids.add("too_late")
     ch.CORE.add_job(ch.add_component_counts)
     ch.CORE.flush_tasks()
-    with pytest.raises(ValueError, match="after ESPHOME_COMPONENT_COUNT"):
+    with pytest.raises(
+        ValueError,
+        match=r"after ESPHOME_COMPONENT_COUNT was emitted \(by late_component\)",
+    ):
         await ch.register_component(_component_var("too_late"), {})
     assert "too_late" in ch.CORE.component_ids
 

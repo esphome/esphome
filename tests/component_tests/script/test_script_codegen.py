@@ -4,9 +4,13 @@ Objects are found from the script ids and the links between them, not from auto-
 ids, so adding or changing one script does not break the others.
 """
 
+from collections.abc import Callable
+from pathlib import Path
 import re
 
-from tests.component_tests.helpers import constructed, function_body
+import pytest
+
+from tests.component_tests.helpers import async_functions, constructed, function_body
 
 CONFIG = "tests/component_tests/script/test_script_codegen.yaml"
 
@@ -124,14 +128,92 @@ def test_calls_itself_with_parameter(generate_main) -> None:
     assert "::calls_itself->execute(std::move(esphome__arg_0));" in body
 
 
-def test_delay_keeps_separate_actions(generate_main) -> None:
-    """A delay keeps the Automation and its separate actions."""
+def test_two_delays(generate_main: Callable[[str | Path], str]) -> None:
+    """A delay and the runs around it are one ApplyAsyncAction; a run between two delays goes after the first."""
     main_cpp = generate_main(CONFIG)
-    assert constructed(main_cpp, "with_delay") == "script::SingleScript<>()"
-    before, delay, after = _actions_of(main_cpp, _automation(main_cpp, "with_delay"))
-    assert constructed(main_cpp, delay) == "DelayAction<>()"
-    assert '"DELAY before"' in constructed(main_cpp, before)
-    assert '"DELAY after"' in constructed(main_cpp, after)
+    first, second = _actions_of(main_cpp, _automation(main_cpp, "two_delays"))
+    before, middle = async_functions(main_cpp, first, "ApplyDelayAction")
+    body = function_body(main_cpp, before)
+    assert '"TWO first"' in body
+    assert "counter->value() += 1;" in body
+    assert "if (!esphome__running)\n    return;" in body
+    assert '"TWO middle"' in function_body(main_cpp, middle)
+    # The duration is in the fold's flash entry, not set at boot
+    assert f"{first}->set_delay(" not in main_cpp
+    none, last = async_functions(main_cpp, second, "ApplyDelayAction")
+    assert none == "nullptr"
+    assert '"TWO last"' in function_body(main_cpp, last)
+
+
+# A waiting action with its own type_id keeps its object between its neighbors
+TYPE_ID_CASES = [
+    pytest.param("named_delay", "my_delay", "DelayAction<>(", "NAMED", id="delay"),
+]
+
+
+@pytest.mark.parametrize(("script", "var", "constructor", "text"), TYPE_ID_CASES)
+def test_type_id_keeps_its_object(
+    generate_main: Callable[[str | Path], str],
+    script: str,
+    var: str,
+    constructor: str,
+    text: str,
+) -> None:
+    """A waiting action with its own type_id stays its plain class between its neighbors."""
+    main_cpp = generate_main(CONFIG)
+    before, wait, after = _actions_of(main_cpp, _automation(main_cpp, script))
+    assert wait == var
+    assert constructed(main_cpp, wait).startswith(constructor)
+    assert f'"{text} before"' in constructed(main_cpp, before)
+    assert f'"{text} after"' in constructed(main_cpp, after)
+
+
+# A lambda of a waiting action with its own type_id that refers to it by that id
+SELF_REFERENCE_CASES = [pytest.param("my_delay->num_running_total()", id="delay")]
+
+
+@pytest.mark.parametrize("expression", SELF_REFERENCE_CASES)
+def test_type_id_lambda_refers_to_its_object(
+    generate_main: Callable[[str | Path], str], expression: str
+) -> None:
+    """The object is declared before its own lambda is built, so the lambda can use it."""
+    assert expression in generate_main(CONFIG)
+
+
+def test_delay_in_if_branch(generate_main: Callable[[str | Path], str]) -> None:
+    """A delay in a branch takes the inline actions around it, so the branch has one action."""
+    main_cpp = generate_main(CONFIG)
+    (if_action,) = _actions_of(main_cpp, _automation(main_cpp, "delay_in_if"))
+    branch = re.findall(rf"\b{if_action}->add_then_action\((\w+)\);", main_cpp)
+    assert len(branch) == 1
+    before, after = async_functions(main_cpp, branch[0], "ApplyDelayAction")
+    assert '"IF before"' in function_body(main_cpp, before)
+    assert '"IF after"' in function_body(main_cpp, after)
+
+
+# A waiting action with no inline neighbor stays its plain class
+ALONE_CASES = [pytest.param("only_delay", "DelayAction<>(", id="delay")]
+
+
+@pytest.mark.parametrize(("script", "constructor"), ALONE_CASES)
+def test_wait_alone_stays_its_plain_class(
+    generate_main: Callable[[str | Path], str], script: str, constructor: str
+) -> None:
+    """A waiting action with no inline neighbors is its plain class, not a fold."""
+    main_cpp = generate_main(CONFIG)
+    (wait,) = _actions_of(main_cpp, _automation(main_cpp, script))
+    assert constructed(main_cpp, wait).startswith(constructor)
+
+
+def test_delay_before_an_object(generate_main) -> None:
+    """Actions that keep their object stay separate after the delay."""
+    main_cpp = generate_main(CONFIG)
+    delay, wait, done = _actions_of(main_cpp, _automation(main_cpp, "delay_then_wait"))
+    none, after = async_functions(main_cpp, delay, "ApplyDelayAction")
+    assert none == "nullptr"
+    assert '"WAIT after delay"' in function_body(main_cpp, after)
+    assert constructed(main_cpp, wait).startswith("script::ScriptWaitAction<")
+    assert '"WAIT done"' in constructed(main_cpp, done)
 
 
 def test_manual_automation_id(generate_main) -> None:
