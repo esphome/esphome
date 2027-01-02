@@ -62,13 +62,13 @@ from esphome.cpp_generator import (
     get_variable,
     progmem_lookup_table,
     register_indexed_string,
-    require_static_address,
     shared_progmem_array,
     shared_progmem_string,
+    static_pointer_address,
 )
 from esphome.cpp_types import TEMPERATURE_UNITS
 import esphome.final_validate as fv
-from esphome.helpers import fnv1_hash_name, sanitize, snake_case
+from esphome.helpers import cpp_string_escape, fnv1_hash_name, sanitize, snake_case
 from esphome.loader import get_component, get_platform
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType, EntityMetadata, Expression, SafeExpType
@@ -332,7 +332,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
 
     Emits ``Application::configure_<entity>(var, info)`` and adds the entity to its ``App`` list
     when queue_entity_register() was called for it, otherwise ``var->set_entity_info_(info)``.
-    A name that is only known on the device is set there with ``var->configure_entity_(...)``.
+    A name or device that is only known on the device is set there with ``var->configure_entity_(...)``.
     """
     dc_idx = config.get(_KEY_DC_IDX, 0)
     uom_idx = config.get(_KEY_UOM_IDX, 0)
@@ -353,18 +353,25 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     device = None
     if device_id := config.get(CONF_DEVICE_ID):
         device = CORE.variables[device_id]
-    name = config[CONF_NAME] or _fallback_name(config)
+    own_name = config[CONF_NAME]
+    name = own_name or _fallback_name(config)
     app_list = config.get(_KEY_APP_LIST)
     if app_list is not None:
         app_lists.add_entity(app_list, var)
-    if not name:
+    address = static_pointer_address(device)
+    # A constant record needs the name and the address of the device
+    if not name or (device is not None and address is None):
         if device is not None:
             add(var.set_device_(device))
-        expr = var.configure_entity_(RawExpression('ESPHOME_PSTR("")'), 0, packed)
+        expr = var.configure_entity_(
+            RawExpression(f"ESPHOME_PSTR({cpp_string_escape(own_name)})"),
+            fnv1_hash_name(own_name) if own_name else 0,
+            packed,
+        )
     else:
-        if not config[CONF_NAME]:
+        if not own_name:
             packed |= 1 << _FALLBACK_NAME_SHIFT
-        info = _entity_info(var, name, packed, device)
+        info = _entity_info(var, name, packed, address)
         if app_list is not None:
             expr = getattr(_APPLICATION, f"configure_{app_list}")(var, info)
         else:
@@ -376,7 +383,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
 
 
 def _entity_info(
-    var: MockObj, name: str, fields: int, device: MockObj | None
+    var: MockObj, name: str, fields: int, device_address: str | None
 ) -> MockObj:
     """Emit the constant EntityInfo record of ``var``."""
     values = [
@@ -384,9 +391,8 @@ def _entity_info(
         fnv1_hash_name(name),
         fields,
     ]
-    if device is not None:
-        address = require_static_address(device, "to be used as an entity's device")
-        values.append(RawExpression(address))
+    if device_address is not None:
+        values.append(RawExpression(device_address))
     # An array of one, so the record decays to the pointer the entity keeps
     return shared_progmem_array(
         f"{var}_info",

@@ -9,7 +9,7 @@
 #include "string_ref.h"
 #include "helpers.h"
 #include "log.h"
-#include "progmem.h"
+#include "hal.h"
 #include "preferences.h"
 
 #ifdef USE_DEVICES
@@ -246,7 +246,7 @@ class EntityBase {
   friend void ::original_setup();
   friend class Application;
 
-  /// Use a record that lives as long as the entity.
+  /// Use a record that lives as long as the entity. It replaces everything set before, the device included.
   void set_entity_info_(const EntityInfo *info) {
     this->info_ = info;
     this->flags_.info_in_ram = false;
@@ -258,7 +258,7 @@ class EntityBase {
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
 
 #ifdef USE_DEVICES
-  /// Call before configure_entity_(), which may use the device's name.
+  /// Call after set_entity_info_(), which replaces the device, and before configure_entity_(), which may use its name.
   void set_device_(Device *device) { this->ram_info_()->device = device; }
 #endif
 
@@ -298,10 +298,15 @@ class EntityBase {
     return (progmem_load(&this->info_->fields) >> SHIFT) & MASK;
   }
 
+  const EntityInfo *entity_info_() const { return this->info_; }
+
+ private:
   EntityInfo *ram_info_();
 
+  // Private: flags_.info_in_ram says whether this record may be written to
   const EntityInfo *info_{&EMPTY_ENTITY_INFO};
 
+ protected:
   struct EntityFlags {
     uint8_t internal : 1;
     uint8_t has_state : 1;

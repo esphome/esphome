@@ -18,7 +18,7 @@ class TestEntity : public EntityBase {
  public:
   using EntityBase::configure_entity_;
   using EntityBase::set_entity_info_;
-  const EntityInfo *info() const { return this->info_; }
+  const EntityInfo *info() const { return this->entity_info_(); }
   void configure(const char *name, uint32_t entity_key) { this->configure_entity_(name, entity_key, 0); }
   uint32_t legacy_hash() const {
 #pragma GCC diagnostic push
@@ -50,10 +50,10 @@ TEST(EntityInfo, EntityWithoutARecord) {
 }
 
 TEST(EntityInfo, ConstantRecordIsUsedInPlace) {
-  static const EntityInfo INFO{{"Name", 4},
-                               0x1234,
-                               1UL << ENTITY_FIELD_INTERNAL_SHIFT | 1UL << ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT |
-                                   ENTITY_CATEGORY_DIAGNOSTIC << ENTITY_FIELD_ENTITY_CATEGORY_SHIFT};
+  static constexpr EntityInfo INFO{{"Name", 4},
+                                   0x1234,
+                                   1UL << ENTITY_FIELD_INTERNAL_SHIFT | 1UL << ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT |
+                                       ENTITY_CATEGORY_DIAGNOSTIC << ENTITY_FIELD_ENTITY_CATEGORY_SHIFT};
   TestEntity entity;
   entity.set_entity_info_(&INFO);
   EXPECT_EQ(entity.info(), &INFO);
@@ -71,7 +71,7 @@ TEST(EntityInfo, ConstantRecordIsUsedInPlace) {
 
 // External components rename entities at run time; every rename must reuse the one allocation
 TEST(EntityInfo, RenamingReusesTheRamRecord) {
-  static const EntityInfo INFO{{"Name", 4}, 0x1234, 0};
+  static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, 0};
   TestEntity entity;
   entity.set_entity_info_(&INFO);
   entity.configure_entity_("First", 0, 1UL << ENTITY_FIELD_INTERNAL_SHIFT);
@@ -88,7 +88,7 @@ TEST(EntityInfo, RenamingReusesTheRamRecord) {
 
 // A constant record after a run-time one must not be written to by the next rename
 TEST(EntityInfo, RenamingAfterAConstantRecordCopiesIt) {
-  static const EntityInfo INFO{{"Name", 4}, 0x1234, 0};
+  static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, 0};
   TestEntity entity;
   entity.configure_entity_("First", 0, 0);
   entity.set_entity_info_(&INFO);
