@@ -48,6 +48,12 @@ void BangBangClimate::control(const climate::ClimateCall &call) {
   if (mode.has_value()) {
     this->mode = *mode;
   }
+  // Apply the preset first: it loads that preset's default set points, and set points sent in the same
+  // call (such as the ones restored at boot) must replace those defaults, not be replaced by them.
+  auto preset = call.get_preset();
+  if (preset.has_value()) {
+    this->change_away_(*preset == climate::CLIMATE_PRESET_AWAY);
+  }
   auto target_temperature_low = call.get_target_temperature_low();
   if (target_temperature_low.has_value()) {
     this->target_temperature_low = *target_temperature_low;
@@ -55,10 +61,6 @@ void BangBangClimate::control(const climate::ClimateCall &call) {
   auto target_temperature_high = call.get_target_temperature_high();
   if (target_temperature_high.has_value()) {
     this->target_temperature_high = *target_temperature_high;
-  }
-  auto preset = call.get_preset();
-  if (preset.has_value()) {
-    this->change_away_(*preset == climate::CLIMATE_PRESET_AWAY);
   }
 
   this->compute_state_();
