@@ -35,7 +35,7 @@ def test_recommended_idf_is_listed(version: cv.Version) -> None:
     """A version or chip that is left out would silently keep the table in RAM."""
     chips = {variant for variant in VARIANTS if variant_has_wifi(variant)}
     assert set(esp32_wifi.CHECKED_LIBRARIES.get(str(version), {})) == chips, (
-        f"check the Wi-Fi libraries of ESP-IDF {version} and add them to checked_libraries.py"
+        f"run script/check_esp32_wifi_libraries.py {version}"
     )
 
 

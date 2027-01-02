@@ -58,13 +58,15 @@ def validate_config(config: ConfigType) -> ConfigType:
     if config[CONF_RAW] and config.get(CONF_ATTENUATION, None) == "auto":
         raise cv.Invalid("Automatic attenuation cannot be used when raw output is set")
 
-    # The S31 ADC supports a single attenuation level (SOC_ADC_ATTEN_NUM is 1)
-    if (
-        CORE.is_esp32
-        and get_esp32_variant() == VARIANT_ESP32S31
-        and config.get(CONF_ATTENUATION, "0db") != "0db"
-    ):
-        raise cv.Invalid("ESP32-S31 only supports 'attenuation: 0db'")
+    if CORE.is_esp32 and get_esp32_variant() == VARIANT_ESP32S31:
+        # The S31 ADC supports a single attenuation level (SOC_ADC_ATTEN_NUM is 1)
+        if config.get(CONF_ATTENUATION, "0db") != "0db":
+            raise cv.Invalid("ESP32-S31 only supports 'attenuation: 0db'")
+        # ESP-IDF 6.1.0 has no per-channel calibration, which the S31's comparator vectors need
+        if not config[CONF_RAW] and CORE.framework_version < cv.Version(6, 1, 1):
+            raise cv.Invalid(
+                "ESP32-S31 voltage readings need ESP-IDF 6.1.1 or later; use 'raw: true' on older versions"
+            )
 
     if (
         config.get(CONF_ATTENUATION, None) == "auto"
