@@ -31,6 +31,10 @@ static const uint8_t MMC56X3_CTRL1_REG = 0x1C;
 static const uint8_t MMC56X3_CTRL2_REG = 0x1D;
 static const uint8_t MMC5603_ODR_REG = 0x1A;
 
+static const uint8_t MMC56X3_STATUS_MEAS_M_DONE = 0x40;
+// Measurement time is 6.6 ms at BW=00 (datasheet tTM); leave some margin.
+static const uint32_t MMC56X3_MEASUREMENT_TIME_MS = 10;
+
 void MMC5603Component::setup() {
   // Some chips report 0 instead of MMC56X3_CHIP_ID (0x10), so bit 4 is ignored
   if (!this->check_chip_id(this, MMC56X3_PRODUCT_ID, 0x00, static_cast<uint8_t>(~MMC56X3_CHIP_ID)))
@@ -62,12 +66,28 @@ void MMC5603Component::dump_config() {
 }
 
 void MMC5603Component::update() {
+  // Starting another measurement would clear Meas_m_done before the pending read sees it.
+  if (this->read_pending_)
+    return;
   uint8_t ctrl0 = (this->auto_set_reset_) ? 0x21 : 0x01;
   if (!this->status_comm_check(this->write_byte(MMC56X3_CTRL0_REG, ctrl0)))
     return;
+  // The output registers hold the new data only once the measurement is done.
+  this->read_pending_ = true;
+  this->set_timeout(MMC56X3_MEASUREMENT_TIME_MS, [this]() {
+    this->read_pending_ = false;
+    this->read_measurement_();
+  });
+}
+
+void MMC5603Component::read_measurement_() {
   uint8_t status = 0;
   if (!this->status_comm_check(this->read_byte(MMC56X3_STATUS_REG, &status)))
     return;
+  if ((status & MMC56X3_STATUS_MEAS_M_DONE) == 0) {
+    this->status_set_warning(LOG_STR("Measurement not done"));
+    return;
+  }
 
   uint8_t buffer[9] = {0};
 
