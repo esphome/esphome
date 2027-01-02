@@ -6,12 +6,16 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 from unittest.mock import Mock, patch
 
 import pytest
 
 from esphome.build_helpers import pch
 from esphome.components.esp32 import (
+    ESP_IDF_FRAMEWORK_VERSION_LOOKUP,
     KEY_COMPONENTS,
     KEY_ESP32,
     KEY_EXCLUDE_COMPONENTS,
@@ -1081,3 +1085,60 @@ def test_idf_macro_mismatch_detected(tmp_path: Path) -> None:
         "include(${sdkconfig_cmake})", "include(${sdkconfig_cmake} NEW_ARG)"
     )
     assert idf_macro_matches(_write_idf_build_cmake(tmp_path, changed)) is False
+
+
+@pytest.mark.parametrize(
+    ("version", "severity"),
+    [
+        (ESP_IDF_FRAMEWORK_VERSION_LOOKUP["recommended"], "FATAL_ERROR"),
+        (cv.Version(5, 5, 6), "WARNING"),
+    ],
+)
+def test_get_project_cmakelists_swaps_in_the_fixed_tcp_out(
+    version: cv.Version, severity: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The swap runs after project(); a tcp_out.c that does not match fails the build only on the pinned IDF."""
+    from esphome.build_gen.espidf import LWIP_STOCK_TCP_OUT_ENV, lwip_tcp_out_replace
+
+    monkeypatch.delenv(LWIP_STOCK_TCP_OUT_ENV, raising=False)
+    with patch("esphome.build_gen.espidf.idf_version", return_value=version):
+        content = _render()
+    assert content.index(lwip_tcp_out_replace()) > content.index("project(")
+    assert "if(NOT FALSE)" in content
+    assert f'message({severity} "ESPHome: lwIP tcp_out.c does not match' in content
+    assert not re.search(r"@[A-Z]+@", content)
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="needs cmake")
+def test_lwip_tcp_out_replace_matches_python(tmp_path: Path) -> None:
+    """The bracket-quoted CMake replace gives the same text as Python's, and the result reads as fixed."""
+    from esphome.build_gen.espidf import (
+        LWIP_TCP_OUT_FIXED_MARKER,
+        LWIP_TCP_OUT_NEW,
+        LWIP_TCP_OUT_OLD,
+        lwip_tcp_out_replace,
+    )
+
+    source = f"/* ${{not_a_var}} ; */\n{LWIP_TCP_OUT_OLD}\n"
+    (tmp_path / "in.c").write_text(source)
+    # Forward slashes: CMake reads a backslash in a quoted string as an escape
+    tmp = tmp_path.as_posix()
+    (tmp_path / "fix.cmake").write_text(
+        f'file(READ "{tmp}/in.c" esphome_tcp_out)\n'
+        f"{lwip_tcp_out_replace()}\n"
+        f'file(WRITE "{tmp}/out.c" "${{esphome_tcp_out}}")\n'
+    )
+    subprocess.run(["cmake", "-P", str(tmp_path / "fix.cmake")], check=True)
+    out = (tmp_path / "out.c").read_text()
+    assert out == source.replace(LWIP_TCP_OUT_OLD, LWIP_TCP_OUT_NEW)
+    assert LWIP_TCP_OUT_FIXED_MARKER in out
+
+
+def test_get_project_cmakelists_stock_tcp_out_opt_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The opt-out is written into the CMakeLists, so setting it reconfigures an existing build."""
+    from esphome.build_gen.espidf import LWIP_STOCK_TCP_OUT_ENV
+
+    monkeypatch.setenv(LWIP_STOCK_TCP_OUT_ENV, "1")
+    assert "if(NOT TRUE)" in _render()
