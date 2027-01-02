@@ -1,3 +1,5 @@
+#include <cmath>
+
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 #include "hdc2010.h"
@@ -50,31 +52,43 @@ void HDC2010Component::dump_config() {
 void HDC2010Component::update() {
   // Trigger measurement
   uint8_t config_contents;
-  this->read_register(REG_MEASUREMENT_CONF, &config_contents, 1);
+  if (!this->status_comm_check(this->read_register(REG_MEASUREMENT_CONF, &config_contents, 1) == i2c::ERROR_OK))
+    return;
   config_contents |= MEAS_TRIG;
   this->write_bytes(REG_MEASUREMENT_CONF, &config_contents, 1);
 
   // 1ms delay after triggering the sample
   set_timeout(1, [this]() {
+    bool ok = true;
     if (this->temperature_sensor_ != nullptr) {
       float temp = this->read_temp();
-      this->temperature_sensor_->publish_state(temp);
-      ESP_LOGD(TAG, "Temp=%.1f°C", temp);
+      if (std::isnan(temp)) {
+        ok = false;
+      } else {
+        this->temperature_sensor_->publish_state(temp);
+        ESP_LOGD(TAG, "Temp=%.1f°C", temp);
+      }
     }
 
     if (this->humidity_sensor_ != nullptr) {
       float humidity = this->read_humidity();
-      this->humidity_sensor_->publish_state(humidity);
-      ESP_LOGD(TAG, "Humidity=%.1f%%", humidity);
+      if (std::isnan(humidity)) {
+        ok = false;
+      } else {
+        this->humidity_sensor_->publish_state(humidity);
+        ESP_LOGD(TAG, "Humidity=%.1f%%", humidity);
+      }
     }
+    this->status_comm_result(ok);
   });
 }
 
 float HDC2010Component::read_temp() {
   uint8_t byte[2];
 
-  this->read_register(REG_TEMPERATURE_LOW, &byte[0], 1);
-  this->read_register(REG_TEMPERATURE_HIGH, &byte[1], 1);
+  if (this->read_register(REG_TEMPERATURE_LOW, &byte[0], 1) != i2c::ERROR_OK ||
+      this->read_register(REG_TEMPERATURE_HIGH, &byte[1], 1) != i2c::ERROR_OK)
+    return NAN;
 
   uint16_t temp = encode_value_le<uint16_t>(byte);
   return (float) temp * 0.0025177f - 40.0f;
@@ -83,8 +97,9 @@ float HDC2010Component::read_temp() {
 float HDC2010Component::read_humidity() {
   uint8_t byte[2];
 
-  this->read_register(REG_HUMIDITY_LOW, &byte[0], 1);
-  this->read_register(REG_HUMIDITY_HIGH, &byte[1], 1);
+  if (this->read_register(REG_HUMIDITY_LOW, &byte[0], 1) != i2c::ERROR_OK ||
+      this->read_register(REG_HUMIDITY_HIGH, &byte[1], 1) != i2c::ERROR_OK)
+    return NAN;
 
   uint16_t humidity = encode_value_le<uint16_t>(byte);
   return (float) humidity * 0.001525879f;
