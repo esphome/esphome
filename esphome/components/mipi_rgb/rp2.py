@@ -40,8 +40,11 @@ from .models import RgbDriverChip
 
 def validate_model(model: RgbDriverChip, config: ConfigType) -> None:
     rp2.only_on_variant(supported=VARIANT_RP2350)(config)
-    if (board := model.get_default("rp2_board")) and rp2.get_board() != board:
-        raise cv.Invalid(f"{model.name} requires the {board} board")
+    board = rp2.get_board()
+    if (required_board := model.get_default("rp2_board")) and board != required_board:
+        raise cv.Invalid(f"{model.name} requires the {required_board} board")
+    if not rp2.board_id_has_psram(board):
+        raise cv.Invalid(f"{board} lacks the PSRAM support required by mipi_rgb")
     for key in model.get_default("fixed_options", ()):
         if key in config:
             raise cv.Invalid(f"{model.name} fixes {key}")

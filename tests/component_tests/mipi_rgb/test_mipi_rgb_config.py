@@ -379,6 +379,28 @@ def test_rp2040_rejected(set_core_config: SetCoreConfigCallable) -> None:
         CONFIG_SCHEMA({"model": "RPI"})
 
 
+@pytest.mark.parametrize("board", ["rpipico2", "rpipico2w"])
+def test_rp2350_requires_psram(
+    board: str, set_core_config: SetCoreConfigCallable
+) -> None:
+    """Reject a generic RGB panel on a board without PSRAM support."""
+    set_core_config(
+        PlatformFramework.RP2_ARDUINO,
+        platform_data={KEY_BOARD: board, KEY_VARIANT: VARIANT_RP2350},
+    )
+    from esphome.components.mipi_rgb.display import CONFIG_SCHEMA
+
+    with pytest.raises(cv.Invalid, match=f"{board}.*PSRAM"):
+        CONFIG_SCHEMA(
+            {
+                "model": "RPI",
+                "dimensions": "480x480",
+                "data_pins": DATA_PINS,
+                "pclk_pin": 21,
+            }
+        )
+
+
 @pytest.mark.parametrize(
     ("key", "value", "message"),
     [
@@ -402,7 +424,7 @@ def test_rp2350_scanout_limits(
     """Reject invalid scanout geometry before configuring PIO and DMA."""
     set_core_config(
         PlatformFramework.RP2_ARDUINO,
-        platform_data={KEY_BOARD: "rpipico2", KEY_VARIANT: VARIANT_RP2350},
+        platform_data={KEY_BOARD: "pimoroni_pico_plus_2", KEY_VARIANT: VARIANT_RP2350},
     )
     from esphome.components.mipi_rgb.display import CONFIG_SCHEMA, MODELS
     from esphome.components.mipi_rgb.rp2 import validate_scanout
