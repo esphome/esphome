@@ -18,6 +18,11 @@ static const uint16_t SGP30_CMD_SET_ABSOLUTE_HUMIDITY = 0x2061;
 static const uint16_t SGP30_CMD_GET_IAQ_BASELINE = 0x2015;
 static const uint16_t SGP30_CMD_SET_IAQ_BASELINE = 0x201E;
 
+// Datasheet v1.0 (May 2020): the chip does not respond until a command has finished, so wait out the
+// maximum duration of Table 10 (10 ms) or tIDLE = 0.5 ms for Get Serial ID (section 6.5)
+static const uint8_t SGP30_SERIAL_ID_DURATION_MS = 1;
+static const uint8_t SGP30_COMMAND_MAX_DURATION_MS = 10;
+
 // Sensor baseline should first be relied on after 1H of operation,
 // if the sensor starts with a baseline value provided
 const uint32_t IAQ_BASELINE_WARM_UP_SECONDS_WITH_BASELINE_PROVIDED = 3600;
@@ -36,7 +41,8 @@ const uint32_t MAXIMUM_STORAGE_DIFF = 50;
 void SGP30Component::setup() {
   // Serial Number identification
   uint16_t raw_serial_number[3];
-  if (!this->setup_check(this->get_register(SGP30_CMD_GET_SERIAL_ID, raw_serial_number, 3)))
+  if (!this->setup_check(
+          this->get_register(SGP30_CMD_GET_SERIAL_ID, raw_serial_number, 3, SGP30_SERIAL_ID_DURATION_MS)))
     return;
   this->serial_number_ = (static_cast<uint64_t>(raw_serial_number[0]) << 32) |
                          (static_cast<uint64_t>(raw_serial_number[1]) << 16) |
@@ -45,7 +51,7 @@ void SGP30Component::setup() {
 
   // Featureset identification for future use
   uint16_t raw_featureset;
-  if (!this->setup_check(this->get_register(SGP30_CMD_GET_FEATURESET, raw_featureset)))
+  if (!this->setup_check(this->get_register(SGP30_CMD_GET_FEATURESET, raw_featureset, SGP30_COMMAND_MAX_DURATION_MS)))
     return;
   this->featureset_ = raw_featureset;
   if (uint16_t(this->featureset_ >> 12) != 0x0) {
@@ -82,6 +88,7 @@ void SGP30Component::setup() {
   // Sensor baseline reliability timer
   if (this->eco2_baseline_ > 0 && this->tvoc_baseline_ > 0) {
     this->required_warm_up_time_ = IAQ_BASELINE_WARM_UP_SECONDS_WITH_BASELINE_PROVIDED;
+    delay(SGP30_COMMAND_MAX_DURATION_MS);  // let sgp30_iaq_init finish
     this->write_iaq_baseline_(this->eco2_baseline_, this->tvoc_baseline_);
   } else {
     this->required_warm_up_time_ = IAQ_BASELINE_WARM_UP_SECONDS_WITHOUT_BASELINE;
