@@ -7,28 +7,40 @@ ESPHOME_LOG_TAG(TAG, "aqi");
 
 static constexpr uint32_t CALCULATE_DEFER_ID = 0;
 
+// Helper function to convert the internal calculation type enum into a human readable string
+static const char *calculation_type_to_string(AQICalculatorType type) {
+  switch (type) {
+    case AQI_TYPE:
+      return "AQI";
+    case CAQI_TYPE:
+      return "CAQI";
+    case EAQI_TYPE:
+      return "EAQI";
+    default:
+      return "UNKNOWN";
+  }
+}
+
 void AQISensor::setup() {
   if (this->pm_2_5_sensor_ != nullptr) {
     this->pm_2_5_sensor_->add_on_state_callback([this](float value) {
       this->pm_2_5_value_ = value;
-      // Defer calculation to avoid double-publishing if both sensors update in the same loop
-      this->defer(CALCULATE_DEFER_ID, [this]() { this->calculate_aqi_(); });
+      this->defer("update", [this]() { this->calculate_aqi_(); });
     });
   }
   if (this->pm_10_0_sensor_ != nullptr) {
     this->pm_10_0_sensor_->add_on_state_callback([this](float value) {
       this->pm_10_0_value_ = value;
-      this->defer(CALCULATE_DEFER_ID, [this]() { this->calculate_aqi_(); });
+      // Defer calculation to avoid double-publishing if both sensors update in the same loop
+      this->defer("update", [this]() { this->calculate_aqi_(); });
     });
   }
 }
 
 void AQISensor::dump_config() {
   ESP_LOGCONFIG(TAG, "AQI Sensor:");
-  ESP_LOGCONFIG(TAG, "  Calculation Type: %s",
-                this->aqi_calc_type_ == AQI_TYPE ? LOG_STR_LITERAL("AQI") : LOG_STR_LITERAL("CAQI"));
-  ESP_LOGCONFIG(TAG, "  Extended Range: %s",
-                this->extended_range_ ? LOG_STR_LITERAL("enabled") : LOG_STR_LITERAL("disabled"));
+  // Use the string conversion helper to display the active calculation standard
+  ESP_LOGCONFIG(TAG, "  Calculation Type: %s", calculation_type_to_string(this->aqi_calc_type_));
   if (this->pm_2_5_sensor_ != nullptr) {
     ESP_LOGCONFIG(TAG, "  PM2.5 Sensor: '%s'", LOG_STR_ARG(this->pm_2_5_sensor_->get_log_name()));
   }
@@ -48,9 +60,8 @@ void AQISensor::calculate_aqi_() {
     ESP_LOGW(TAG, "Unknown AQI calculator type");
     return;
   }
-
-  uint16_t aqi = calculator->get_aqi(this->pm_2_5_value_, this->pm_10_0_value_, this->extended_range_);
-  this->publish_state(aqi);
+  // Calculate the final AQI using the configured calculation standard and instantly publish the new state.
+  this->publish_state(calculator->get_aqi(this->pm_2_5_value_, this->pm_10_0_value_, false));
 }
 
 }  // namespace esphome::aqi
