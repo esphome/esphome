@@ -77,6 +77,15 @@ class QueryQueue {
     return !this->entries_.empty();
   }
 
+  bool has_dependent_start() const {
+    for (const auto &query : this->entries_) {
+      if (query.cmd == CMD_SET_SETTING_STATUS && query.requires_profile && !query.args.empty()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   const Query &front() const { return this->entries_.front(); }
   void pop() { this->entries_.pop(); }
   void clear() { this->entries_.clear(); }

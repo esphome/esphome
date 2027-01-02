@@ -85,10 +85,12 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   std::optional<QueryArgs> encode_setpoints_(std::optional<float> low, std::optional<float> high,
                                              std::optional<climate::ClimateMode> requested_mode);
   void clear_setpoints_();
+  void record_write_(const Query &query);
   // Keep in sync with SETPOINT_EXPIRY_MS in climate.py.
   static constexpr uint32_t SETPOINT_EXPIRY_MS = 45000;
   SetpointConfig setpoints_{};
-  QueryArgs submitted_setpoints_{};
+  std::optional<float> submitted_heat_;
+  std::optional<float> submitted_cool_;
   std::optional<climate::ClimateMode> submitted_mode_;
   bool adaptive_setpoints_{false};
 #else
@@ -112,6 +114,9 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   static constexpr uint32_t PUBLISH_TIMEOUT_ID = 1;
   static constexpr uint32_t POST_MODE_READ_TIMEOUT_ID = 2;
   static constexpr uint32_t SETPOINT_TIMEOUT_ID = 3;
+  static constexpr uint32_t SUBMITTED_MODE_TIMEOUT_ID = 4;
+  static constexpr uint32_t SUBMITTED_HEAT_TIMEOUT_ID = 5;
+  static constexpr uint32_t SUBMITTED_COOL_TIMEOUT_ID = 6;
 };
 
 }  // namespace esphome::daikin_madoka

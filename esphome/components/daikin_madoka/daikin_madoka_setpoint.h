@@ -160,7 +160,7 @@ struct SetpointConfig {
       return std::nullopt;
     }
     if (!low && !high) {
-      if (!require_ordered || heat > cool) {
+      if (require_ordered && heat > cool) {
         return std::nullopt;
       }
       return QueryArgs{};

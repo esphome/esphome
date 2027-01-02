@@ -66,6 +66,7 @@ void DaikinMadoka::control(const ClimateCall &call) {
   QueryArgs setpoint_args;
   const auto low = call.get_target_temperature_low();
   const auto high = call.get_target_temperature_high();
+  bool requires_profile = false;
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
   if (this->adaptive_setpoints_) {
     // Heat and Cool can remember crossed targets. Even a mode-only switch to
@@ -92,6 +93,9 @@ void DaikinMadoka::control(const ClimateCall &call) {
         this->publish_state();
       }
     }
+    // A repeated start can arrive after the target left the queue but before its readback.
+    requires_profile = !setpoint_args.empty() || mode_opt == CLIMATE_MODE_HEAT_COOL ||
+                       ((this->submitted_heat_ || this->submitted_cool_) && this->query_queue_.has_dependent_start());
   } else
 #endif
   {
@@ -103,8 +107,6 @@ void DaikinMadoka::control(const ClimateCall &call) {
     }
   }
 
-  const bool requires_profile =
-      this->adaptive_setpoints_ && (!setpoint_args.empty() || mode_opt == CLIMATE_MODE_HEAT_COOL);
   bool start_after_target = false;
   if (mode_opt.has_value()) {
     const ClimateMode mode = mode_opt.value();
@@ -177,6 +179,37 @@ void DaikinMadoka::enable_adaptive_setpoints() {
   });
 }
 
+// The driver creates these records with append_setpoint(). Each carries one two-byte value.
+static void for_each_setpoint(std::span<const uint8_t> args, auto &&apply) {
+  for (size_t i = 0; i + 4 <= args.size(); i += 4) {
+    apply(args[i], decode_setpoint(args.subspan(i + 2, 2)));
+  }
+}
+
+void DaikinMadoka::record_write_(const Query &query) {
+  // Allow the immediate poll and the two-second follow-up to report an old value.
+  // Each field has its own deadline so editing one cannot prolong another.
+  static constexpr uint32_t CONFIRMATION_TIMEOUT_MS = 5000;
+  auto remember = [this](auto &field, auto value, uint32_t id) {
+    field = value;
+    this->set_timeout(id, CONFIRMATION_TIMEOUT_MS, [&field]() { field.reset(); });
+  };
+  if (query.cmd == CMD_SET_OPERATION_MODE) {
+    remember(this->submitted_mode_, DEVICE_MODES[query.args[2]], SUBMITTED_MODE_TIMEOUT_ID);
+  } else if (query.cmd == CMD_SET_SETPOINT) {
+    for_each_setpoint(query.args, [&](uint8_t tag, float value) {
+      if (tag == 0x21) {
+        remember(this->submitted_heat_, value, SUBMITTED_HEAT_TIMEOUT_ID);
+      } else {
+        remember(this->submitted_cool_, value, SUBMITTED_COOL_TIMEOUT_ID);
+      }
+    });
+  } else if (query.cmd == CMD_SET_SETTING_STATUS && query.args[2] == 0) {
+    this->submitted_mode_.reset();
+    this->cancel_timeout(SUBMITTED_MODE_TIMEOUT_ID);
+  }
+}
+
 std::optional<QueryArgs> DaikinMadoka::encode_setpoints_(std::optional<float> low, std::optional<float> high,
                                                          std::optional<ClimateMode> requested_mode) {
   float heat = this->target_temperature_low;
@@ -184,17 +217,22 @@ std::optional<QueryArgs> DaikinMadoka::encode_setpoints_(std::optional<float> lo
   // Consecutive edits can straddle a BLE write. Include both submitted and queued
   // changes in range validation, but publish only the controller's actual replies.
   if (this->setpoints_.profile == TargetProfile::TARGET_PROFILE_INDEPENDENT) {
-    QueryArgs pending = this->submitted_setpoints_;
+    // The range editor echoes the published bound, which can differ from a pending edit.
+    const bool range = low && high;
+    if (low == heat && (range || std::floor(heat) != heat)) {
+      low.reset();
+    }
+    if (high == cool && (range || std::floor(cool) != cool)) {
+      high.reset();
+    }
+    heat = this->submitted_heat_.value_or(heat);
+    cool = this->submitted_cool_.value_or(cool);
     for (const auto &query : this->query_queue_) {
       if (query.cmd == CMD_SET_OPERATION_MODE && !requested_mode && query.args.size() == 3) {
         requested_mode = DEVICE_MODES[query.args[2]];
       } else if (query.cmd == CMD_SET_SETPOINT) {
-        merge_args(pending, query.args);
+        for_each_setpoint(query.args, [&](uint8_t tag, float value) { (tag == 0x21 ? heat : cool) = value; });
       }
-    }
-    const std::span<const uint8_t> args(pending.begin(), pending.size());
-    for (size_t i = 0; i + 4 <= args.size(); i += 4) {
-      (args[i] == 0x21 ? heat : cool) = decode_setpoint(args.subspan(i + 2, 2));
     }
   }
   const auto mode = requested_mode.value_or(this->submitted_mode_.value_or(this->mode));
@@ -202,11 +240,24 @@ std::optional<QueryArgs> DaikinMadoka::encode_setpoints_(std::optional<float> lo
 }
 
 void DaikinMadoka::set_profile_(const SetpointConfig &profile) {
-  this->submitted_setpoints_ = {};
-  if (profile.profile == TargetProfile::TARGET_PROFILE_UNKNOWN) {
-    this->submitted_mode_.reset();
-  }
   const bool changed = !(this->setpoints_ == profile);
+  if (changed || profile.profile == TargetProfile::TARGET_PROFILE_UNKNOWN) {
+    this->submitted_heat_.reset();
+    this->submitted_cool_.reset();
+    this->submitted_mode_.reset();
+    this->cancel_timeout(SUBMITTED_HEAT_TIMEOUT_ID);
+    this->cancel_timeout(SUBMITTED_COOL_TIMEOUT_ID);
+    this->cancel_timeout(SUBMITTED_MODE_TIMEOUT_ID);
+  } else {
+    if (this->submitted_heat_ == this->target_temperature_low) {
+      this->submitted_heat_.reset();
+      this->cancel_timeout(SUBMITTED_HEAT_TIMEOUT_ID);
+    }
+    if (this->submitted_cool_ == this->target_temperature_high) {
+      this->submitted_cool_.reset();
+      this->cancel_timeout(SUBMITTED_COOL_TIMEOUT_ID);
+    }
+  }
   this->setpoints_ = profile;
   // Do not start the unit with an outdated target after the rules change.
   if (changed && this->query_queue_.cancel_profile()) {
@@ -401,12 +452,8 @@ void DaikinMadoka::send_next_query_() {
     this->assembler_.reset();
   if (this->write_query_(query)) {
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
-    if (this->adaptive_setpoints_) {
-      if (cmd == CMD_SET_OPERATION_MODE) {
-        this->submitted_mode_ = DEVICE_MODES[query.args[2]];
-      } else if (cmd == CMD_SET_SETPOINT) {
-        merge_args(this->submitted_setpoints_, query.args);
-      }
+    if (this->adaptive_setpoints_ && is_set) {
+      this->record_write_(query);
     }
 #endif
     this->query_queue_.pop();
@@ -468,11 +515,14 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
     }
     case CMD_GET_OPERATION_MODE: {
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
-#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
-        this->submitted_mode_.reset();
-#endif
         this->device_mode_ = value[0];
         this->update_mode_from_status_();
+#ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
+        if (this->device_mode_ < DEVICE_MODES.size() && this->submitted_mode_ == this->mode) {
+          this->submitted_mode_.reset();
+          this->cancel_timeout(SUBMITTED_MODE_TIMEOUT_ID);
+        }
+#endif
       }
       break;
     }

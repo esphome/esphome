@@ -11,12 +11,19 @@ namespace esphome::ble_client {
 
 struct BLEClient {
   std::vector<uint16_t> commands;
+  std::vector<uint8_t> last_setpoint;
+  std::vector<uint8_t> last_power;
   bool accept{true};
 
   bool write_char(uint16_t, const uint8_t *data, uint16_t length) {
     if (!this->accept || length < 5)
       return false;
-    this->commands.push_back(encode_uint16(data[3], data[4]));
+    const uint16_t cmd = encode_uint16(data[3], data[4]);
+    this->commands.push_back(cmd);
+    if (cmd == 0x4040)
+      this->last_setpoint.assign(data + 5, data + length);
+    if (cmd == 0x4020)
+      this->last_power.assign(data + 5, data + length);
     return true;
   }
   bool check_addr(int) const { return true; }
