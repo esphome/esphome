@@ -1,10 +1,11 @@
 #ifdef USE_HOST
 #include <gmock/gmock.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <span>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "esphome/components/homematicip_monitor/homematicip_monitor.h"
@@ -50,10 +51,7 @@ struct Link : public packet_interface::PacketInterface {
 
 class MonitorTest : public ::testing::Test {
  protected:
-  void TearDown() override {
-    this->monitor_.start(QR_CODE);  // Leaves only the timer that stops it
-    this->pass_(ONE_DAY_MS);
-  }
+  void TearDown() override { this->monitor_.start(""); }  // Stops its timers
   static void pass_(uint32_t ms) {
     delay(ms);
     App.scheduler.call(millis());
@@ -83,14 +81,6 @@ class MonitorTest : public ::testing::Test {
   }
   static Frame plain_to_(uint32_t destination, const Bytes &payload) {
     return Frame::plain(ACCESS_POINT, destination, Content::CONTENT_NETWORK_MANAGEMENT, payload);
-  }
-  static Bytes scrambled_(Bytes frame) {
-    const uint8_t second = frame[1];
-    frame[0] ^= 0x76;
-    for (size_t i = 1; i < frame.size() - 1; i++)
-      frame[i] ^= static_cast<uint8_t>(frame[i - 1] + 0xDC);
-    frame.back() ^= second;
-    return frame;
   }
   /// What the controller replies to this request
   static Bytes accept_(const Frame &request) {
@@ -136,6 +126,7 @@ TEST_F(MonitorTest, IgnoresWhatIsNotAMessageOfTheDevice) {
   other_key[0]++;
   EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND, 5000, DEVICE + 1)), IsEmpty());
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS, 1001, other_key)), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), HasSubstr("Device sent"));  // The intact one still counts
   EXPECT_THAT(
       this->log_of_frame_(Frame::encrypted(ACCESS_POINT, DEVICE, Content::CONTENT_COUNTER, COMMAND, 4998, NETWORK_KEY)),
       IsEmpty());
@@ -164,21 +155,27 @@ struct Format {
   uint8_t second;
 };
 
+struct OtherFrame : public Frame {
+  OtherFrame(const Frame &frame, const Format &format) : Frame(frame) {
+    this->data_[0] = format.first;
+    this->data_[1] = format.second;
+  }
+};
+
 class MonitorFormatTest : public MonitorTest, public ::testing::WithParamInterface<Format> {
  protected:
-  std::string log_of_format_(uint8_t source, uint8_t destination) {
-    const Bytes frame{
-        GetParam().first, GetParam().second, 0x8E, 0x12, 0x34, source, 0x12, 0x34, destination, 1, 2, 3, 4, 5};
-    return this->log_of_([&] { this->link_.hear(scrambled_(frame)); });
+  std::string log_of_format_(uint32_t source, uint32_t destination) {
+    const Frame frame = Frame::plain(source, destination, Content::CONTENT_APPLICATION, Bytes{1, 2, 3, 4, 5});
+    return this->log_of_frame_(OtherFrame(frame, GetParam()));
   }
 };
 
 TEST_P(MonitorFormatTest, IsToldOfOnce) {
   for (const bool is_from_device : {true, false}) {
     this->pair_();
-    const uint8_t source = is_from_device ? 0x57 : 0x56;
-    const uint8_t destination = is_from_device ? 0x56 : 0x57;
-    EXPECT_THAT(this->log_of_format_(0x56, 0x58), IsEmpty());  // Another device
+    const uint32_t source = is_from_device ? DEVICE : ACCESS_POINT;
+    const uint32_t destination = is_from_device ? ACCESS_POINT : DEVICE;
+    EXPECT_THAT(this->log_of_format_(ACCESS_POINT, DEVICE + 1), IsEmpty());  // Another device
     EXPECT_THAT(this->log_of_format_(source, destination), HasSubstr("a format that is not supported"));
     EXPECT_THAT(this->log_of_format_(source, destination), IsEmpty());
   }
@@ -193,8 +190,7 @@ TEST_F(MonitorTest, IgnoresOtherFormatsUntilTheDeviceIsPaired) {
   this->link_.hear(request_());
   EXPECT_THAT(this->log_of_([this] { this->link_.hear(Bytes{1, 2, 3}); }), IsEmpty());
   // Would stop it in the usual format
-  const Bytes part{0x41, 0, 0x8E, 0x12, 0x34, 0x56, 0x1E, 0xD1, 0x65, 0x20, 1};
-  EXPECT_THAT(this->log_of_([&] { this->link_.hear(scrambled_(part)); }), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(OtherFrame(plain_to_(UNPAIRED_ADDRESS, {0x20, 1}), {0x41, 0})), IsEmpty());
   EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
 }
 
@@ -218,7 +214,7 @@ INSTANTIATE_TEST_SUITE_P(Messages, MonitorConfigurationTest,
                                            Configuration{{0xC1, 9, 1, 8, 0x12, 0x34, 0x56}, "c1090108123456"},
                                            Configuration{{0x01, 9, 1, 10, 2, 0xAA, 0xBB, 0xCC, 1, 0xDD, 0xEE, 0xF1, 2},
                                                          "0109010axxxxxxxxxxxxxxxxxx"},
-                                           Configuration{{0x81, 9, 1, 14, 0x12, 0x34, 0x56}, "8109010exxxxxx"},
+                                           Configuration{{0x81, 9, 1, 14, 0, 0, 0x56}, "8109010exxxxxx"},
                                            Configuration{{0xC1, 9, 1, 6}, "c1090106"},
                                            Configuration{{0xC1, 9, 1, 4, 1, 2}, "c10901040102"}));
 
@@ -303,6 +299,7 @@ TEST_F(MonitorTest, OnlyAReplyStopsIt) {
   EXPECT_THAT(
       this->log_of_frame_(Frame::plain(ACCESS_POINT, UNPAIRED_ADDRESS, Content::CONTENT_APPLICATION, Bytes{0x20, 1})),
       IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, {0x21, 1})), IsEmpty());
   EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
 }
 
@@ -333,16 +330,28 @@ TEST_F(MonitorTest, AnotherStartForgetsTheDevice) {
   EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("no request heard"));
 }
 
-// Everything that the log shows, from the start to the end
+// Everything that the log shows, also when something goes wrong
 TEST_F(MonitorTest, KeepsKeysAndAddressesOutOfTheLog) {
-  const std::string log = this->log_of_([this] {
+  std::string log = this->log_of_([this] {
+    this->monitor_.start(std::string(QR_CODE, 64));  // The last character is missing
+    this->monitor_.start(QR_CODE);
+    this->link_.hear(plain_to_(UNPAIRED_ADDRESS, accept_(request_())));  // No request was heard
+    this->link_.hear(request_(2));
+    this->link_.hear(request_());
+    this->pass_(1000);  // No reply
     this->pair_();
     this->link_.hear(from_device_(STATUS));
     this->pass_(ONE_DAY_MS);
+    this->monitor_.start(QR_CODE);
+    this->link_.hear(request_());
+    Bytes accept = accept_(request_());
+    accept[1] = 1;  // Another key
+    this->link_.hear(plain_to_(UNPAIRED_ADDRESS, accept));
   });
-  // Each as the log shows numbers and bytes
-  for (const char *const secret :
-       {"7E1C93", "7e1c93", "001122", "3014F7", "3014f7", "1ED165", "1ed165", "123456", "123457"})
+  // In any format, such as with dots between the bytes
+  std::erase(log, '.');
+  std::ranges::transform(log, log.begin(), [](unsigned char c) { return std::toupper(c); });
+  for (const char *const secret : {"7E1C93", "001122", "3014F7", "1ED165", "123456", "123457"})
     EXPECT_THAT(log, Not(HasSubstr(secret)));
 }
 
