@@ -54,7 +54,8 @@ bool PCA9685Output::setup_registers_() {
       return false;
     }
   } else {
-    pre_scaler = static_cast<int>((25000000 / (4096 * this->frequency_)) - 1);
+    // Datasheet equation 1: prescale value = round(osc_clock / (4096 * update_rate)) - 1
+    pre_scaler = static_cast<int>(roundf(25000000 / (4096 * this->frequency_))) - 1;
     pre_scaler = clamp(pre_scaler, 3, 255);
 
     ESP_LOGV(TAG, "  -> Prescaler: %d", pre_scaler);
