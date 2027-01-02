@@ -1,0 +1,8 @@
+substitutions:
+  cs_pin: GPIO5
+  fifo_cs_pin: GPIO16
+  irq_pin: GPIO4
+
+packages:
+  spi_software: !include ../../test_build_components/common/spi_software/esp8266-ard.yaml
+  cmt2300a: !include common.yaml

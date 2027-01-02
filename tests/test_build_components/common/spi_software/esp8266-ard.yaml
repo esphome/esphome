@@ -1,0 +1,11 @@
+# Common software SPI configuration for ESP8266 Arduino tests, for devices with a single data line
+
+substitutions:
+  clk_pin: GPIO14
+  mosi_pin: GPIO13
+
+spi:
+  - id: spi_bus
+    clk_pin: ${clk_pin}
+    mosi_pin: ${mosi_pin}
+    interface: software

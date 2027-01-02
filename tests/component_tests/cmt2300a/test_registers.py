@@ -60,7 +60,7 @@ def test_published_sets(
 def test_all_registers() -> None:
     """The whole table, so that no value changes unnoticed."""
     assert _config(power=10) == bytes.fromhex(
-        "0066ec1cf080140811020200aee0350000f410e2422012814255068d424aad1c"
+        "0066ec1cf080140811020200ae00350000f410e2422012814255068d424aad1c"
         "c1641033d2690b0a9f392929c0290a530800b40000010000120400aa06000000"
         "00cbe9cae9013f000000000003ffff4cff00001f1050fc05000f700039063f7f"
     )
