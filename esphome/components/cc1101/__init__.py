@@ -365,23 +365,11 @@ for _name, _call in (
     )
 
 
-def validate_raw_data(value):
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 SEND_PACKET_ACTION_SCHEMA = cv.maybe_simple_value(
     {
         cv.GenerateID(): cv.use_id(CC1101Component),
         # TX FIFO size
-        cv.Required(CONF_DATA): cv.templatable(
-            cv.All(validate_raw_data, cv.Length(max=64))
-        ),
+        cv.Required(CONF_DATA): cv.templatable(cv.All(cv.raw_data, cv.Length(max=64))),
     },
     key=CONF_DATA,
 )
