@@ -1,0 +1,160 @@
+#include "homematicip_monitor.h"
+
+#include <algorithm>
+#include <cinttypes>
+#include <utility>
+
+#include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
+
+namespace esphome::homematicip_monitor {
+
+using homematicip::Content;
+using homematicip::Frame;
+using homematicip::PairingRequest;
+
+ESPHOME_LOG_TAG(TAG, "homematicip_monitor");
+
+static constexpr uint32_t MAX_TIME_MS = 24 * 60 * 60 * 1000;
+static constexpr uint32_t MAX_REPLY_TIME_MS = 1000;  // A controller takes about 0.1 s
+static constexpr uint32_t STOP_TIMEOUT_ID = 0;
+static constexpr uint32_t REPLY_TIMEOUT_ID = 1;
+// The first byte of messages
+static constexpr uint8_t TYPE_MASK = 0x3F;
+static constexpr uint8_t TYPE_CONFIGURATION = 1;
+static constexpr uint8_t TYPE_TIME = 35;
+static constexpr uint8_t TYPE_UPDATE = 63;
+// The fourth byte of configuration messages. Most others can have the address of a linked device after it.
+static constexpr uint8_t CONFIGURATION_SET = 8;
+static constexpr uint8_t CONFIGURATION_LINKS = 10;  // A list of them
+static constexpr size_t LINK_OFFSET = 4;
+static constexpr size_t LINK_SIZE = 3;
+
+HomematicIPMonitor::HomematicIPMonitor(packet_interface::PacketInterface *interface) {
+  interface->add_packet_interface_listener(
+      [this](const packet_interface::PacketBuffer &data, const packet_interface::PacketMetaData &) {
+        this->receive_(data.as_span());  // Final validation allows no layers, which would add other parts
+      });
+}
+
+void HomematicIPMonitor::start(const std::string &code) {
+  this->forget_();
+  const auto label = homematicip::Label::parse(code);
+  if (!label.has_value()) {
+    ESP_LOGE(TAG, "This is not the text of a QR code");
+    return;
+  }
+  this->label_ = *label;
+  this->is_started_ = true;
+  this->set_timeout(STOP_TIMEOUT_ID, MAX_TIME_MS, [this]() {
+    this->forget_();
+    ESP_LOGI(TAG, "Stopped after a day");
+  });
+  ESP_LOGI(
+      TAG,
+      "Now pair the device with its controller. If nothing follows, reset the device first, and check the code and "
+      "the radio settings");
+}
+
+void HomematicIPMonitor::forget_() {
+  this->cancel_timeout(STOP_TIMEOUT_ID);
+  this->cancel_timeout(REPLY_TIMEOUT_ID);
+  this->is_started_ = false;
+  this->other_device_ = 0;
+  this->label_ = {};  // Overwrites the keys
+  this->membership_ = {};
+  this->request_ = {};
+  this->last_counters_ = {};
+}
+
+void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
+  Frame frame;
+  if (!this->is_started_ || !frame.decode(packet) || frame.is_acknowledgement())
+    return;
+  if (!frame.is_encrypted()) {
+    this->receive_pairing_(frame);
+    return;
+  }
+  // Nothing is decrypted for other devices, so a hub on the same radio answers its own ones as fast as without this
+  const uint32_t address = this->membership_.address;
+  const bool is_from_device = frame.source() == address;
+  if (address == 0 || (!is_from_device && frame.destination() != address) ||
+      !frame.decrypt(this->membership_.network_key) ||
+      frame.content() != Content::CONTENT_APPLICATION)  // Others can contain keys and serial numbers
+    return;
+  // Without an acknowledgement, the same frame is sent again
+  if (std::exchange(this->last_counters_[is_from_device], frame.counter()) != frame.counter())
+    this->receive_message_(frame.payload(), is_from_device);
+}
+
+void HomematicIPMonitor::receive_message_(std::span<const uint8_t> message, bool is_from_device) {
+  const uint8_t type = message[0] & TYPE_MASK;
+  if (type == TYPE_TIME || type == TYPE_UPDATE)  // Neither helps, and an update is thousands of messages
+    return;
+  char hex[format_hex_size(Frame::MAX_SIZE)];
+  format_hex_to(hex, message.data(), message.size());
+  if (type == TYPE_CONFIGURATION && message.size() >= LINK_OFFSET + LINK_SIZE &&
+      message[LINK_OFFSET - 1] != CONFIGURATION_SET) {
+    const auto link = message.subspan(LINK_OFFSET, LINK_SIZE);
+    if (message[LINK_OFFSET - 1] == CONFIGURATION_LINKS) {
+      std::fill_n(&hex[2 * LINK_OFFSET], 2 * (message.size() - LINK_OFFSET), 'x');
+    } else if (std::ranges::any_of(link, [](uint8_t value) { return value != 0; })) {  // 0 is the device itself
+      std::fill_n(&hex[2 * LINK_OFFSET], 2 * LINK_SIZE, 'x');
+    }
+  }
+  ESP_LOGI(TAG, "Device %s %s", is_from_device ? LOG_STR_LITERAL("sent") : LOG_STR_LITERAL("is to get"), hex);
+}
+
+void HomematicIPMonitor::expect_reply_() {
+  this->set_timeout(REPLY_TIMEOUT_ID, MAX_REPLY_TIME_MS, []() {
+    ESP_LOGW(
+        TAG,
+        "No reply that can be read. If the device is paired now, check the code, reset the device and pair it again");
+  });
+}
+
+void HomematicIPMonitor::receive_pairing_(const Frame &frame) {
+  if (const auto request = PairingRequest::parse(frame); request.has_value()) {
+    if (!std::ranges::equal(request->sgtin, this->label_.sgtin)) {
+      this->other_device_ = frame.source();
+      if (this->membership_.address == 0) {
+        ESP_LOGW(TAG, "Another device asks to be paired, or the code is wrong");
+      }
+      return;
+    }
+    this->request_ = frame;
+    // The highest bit of the version only marks a test version
+    ESP_LOGI(TAG, "Device is of type %" PRIu32 ", firmware %u.%u.%u, mode %02x%02x", request->type,
+             request->version[0] & 0x7F, request->version[1], request->version[2], request->mode[0], request->mode[1]);
+    this->expect_reply_();
+    return;
+  }
+  const auto payload = frame.payload();
+  if (frame.content() != Content::CONTENT_NETWORK_MANAGEMENT || payload.size() < 2 ||
+      payload[0] != homematicip::PAIRING_ACCEPT)
+    return;
+  if (this->request_.empty()) {
+    if (frame.destination() != this->other_device_) {  // The log already tells of that one
+      ESP_LOGW(TAG, "A reply, but no request heard. If the device is paired now, reset it and pair it again");
+    }
+    return;
+  }
+  if (frame.destination() != this->request_.source())
+    return;
+  if (payload[1] != homematicip::VIA_LABEL_KEY) {
+    ESP_LOGE(TAG, "Stopped, as this controller did not use the key on the label (kind %u)", payload[1]);
+    this->forget_();
+    return;
+  }
+  const auto membership =
+      homematicip::read_pairing_accept(this->label_, *PairingRequest::parse(this->request_), payload);
+  if (!membership.has_value()) {  // It may be for another request of the device, so the right one may still follow
+    this->expect_reply_();
+    return;
+  }
+  this->cancel_timeout(REPLY_TIMEOUT_ID);
+  this->membership_ = *membership;
+  ESP_LOGI(TAG, "Device is paired. Its messages follow, for a day or until the board restarts");
+}
+
+}  // namespace esphome::homematicip_monitor

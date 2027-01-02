@@ -1,0 +1,286 @@
+#ifdef USE_HOST
+#include <gmock/gmock.h>
+
+#include <array>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "esphome/components/homematicip_monitor/homematicip_monitor.h"
+#include "esphome/components/logger/logger.h"
+#include "esphome/core/application.h"
+#include "esphome/core/hal.h"
+
+namespace esphome::homematicip_monitor::testing {
+
+using homematicip::Content;
+using homematicip::Frame;
+using homematicip::Key;
+using ::testing::HasSubstr;
+using ::testing::IsEmpty;
+using ::testing::Not;
+
+using Bytes = std::vector<uint8_t>;
+
+// Made up
+static constexpr Key NETWORK_KEY{0x7E, 0x1C, 0x93, 0xA0, 0x5B, 0xD2, 0x46, 0x8F,
+                                 0x0E, 0x39, 0xC7, 0x61, 0x4D, 0xB8, 0xF2, 0x25};
+static constexpr uint32_t ACCESS_POINT = 0x123456;
+static constexpr uint32_t DEVICE = ACCESS_POINT + 1;
+static const char *const QR_CODE = "XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF";
+static constexpr uint32_t UNPAIRED_ADDRESS = 0x1ED165;
+static constexpr uint32_t ONE_DAY_MS = 24 * 60 * 60 * 1000;
+static const Bytes STATUS{0x85, 1, 0, 0x4C, 2, 1, 0xC8};
+static const Bytes COMMAND{0x86, 9, 2, 1, 0xC8};
+
+struct Link : public packet_interface::PacketInterface {
+  Link() : PacketInterface(Frame::MAX_SIZE) {}
+  bool send_to_interface(const packet_interface::PacketBuffer & /*data*/,
+                         const packet_interface::PacketMetaData & /*meta_data*/) override {
+    ADD_FAILURE() << "The monitor must never send";
+    return false;
+  }
+  void hear(std::span<const uint8_t> packet) { this->on_receive_from_interface_({packet.data(), packet.size()}, {}); }
+  void hear(const Frame &frame) {
+    uint8_t buffer[Frame::MAX_SIZE];
+    this->hear(frame.encode(buffer));
+  }
+};
+
+class MonitorTest : public ::testing::Test {
+ protected:
+  void TearDown() override {
+    this->monitor_.start(QR_CODE);  // Leaves only the timer that stops it
+    this->pass_(ONE_DAY_MS);
+  }
+  static void pass_(uint32_t ms) {
+    delay(ms);
+    App.scheduler.call(millis());
+  }
+  /// What the log shows while this runs. Without a baud rate, the logger writes nothing.
+  template<typename F> std::string log_of_(F &&run) {
+    const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+    logger::global_logger->set_baud_rate(115200);
+    ::testing::internal::CaptureStdout();
+    run();
+    logger::global_logger->set_baud_rate(baud_rate);
+    return ::testing::internal::GetCapturedStdout();
+  }
+  std::string log_of_frame_(const Frame &frame) {
+    return this->log_of_([&] { this->link_.hear(frame); });
+  }
+  static Frame from_device_(const Bytes &message, uint32_t counter = 1001, const Key &key = NETWORK_KEY) {
+    return Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_APPLICATION, message, counter, key);
+  }
+  static Frame to_device_(const Bytes &message, uint32_t counter = 5000, uint32_t device = DEVICE) {
+    return Frame::encrypted(ACCESS_POINT, device, Content::CONTENT_APPLICATION, message, counter, NETWORK_KEY);
+  }
+  static Frame request_(uint8_t serial = 1, uint8_t nonce = 9) {
+    Bytes payload{0x10, 0x30, 0x14, 0xF7, 0x11, 0xA0, 0, 0, 0, 0, 0, 0, serial, 0, 1, 0, 0, 2, 0x50, 0x81, 6, 12, 0, 3};
+    payload.resize(40, nonce);
+    return Frame::plain(UNPAIRED_ADDRESS, 0xF00000, Content::CONTENT_NETWORK_MANAGEMENT, payload);
+  }
+  static Frame plain_to_(uint32_t destination, const Bytes &payload) {
+    return Frame::plain(ACCESS_POINT, destination, Content::CONTENT_NETWORK_MANAGEMENT, payload);
+  }
+  /// What the controller replies to this request
+  static Bytes accept_(const Frame &request) {
+    const std::array<uint8_t, 12> random{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    const auto accept =
+        make_pairing_accept(*homematicip::Label::parse(QR_CODE), *homematicip::PairingRequest::parse(request),
+                            NETWORK_KEY, DEVICE, 1000, random);
+    return {accept.begin(), accept.end()};
+  }
+  void pair_() {
+    this->monitor_.start(QR_CODE);
+    this->link_.hear(request_());
+    this->link_.hear(plain_to_(UNPAIRED_ADDRESS, accept_(request_())));
+  }
+
+  Link link_;
+  HomematicIPMonitor monitor_{&this->link_};
+};
+
+// People send us this log
+TEST_F(MonitorTest, ShowsWhatTheDeviceIsAndBothDirections) {
+  this->monitor_.start(QR_CODE);
+  EXPECT_THAT(this->log_of_frame_(request_()), HasSubstr("Device is of type 592, firmware 1.6.12, mode 0003"));
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), HasSubstr("Device sent 8501004c0201c8"));
+  EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND)), HasSubstr("Device is to get 86090201c8"));
+  EXPECT_THAT(this->log_of_([this] { this->pass_(2000); }), Not(HasSubstr("No reply that can be read")));
+}
+
+TEST_F(MonitorTest, ShowsARepeatedFrameOnce) {
+  this->pair_();
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), HasSubstr("Device sent"));
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
+  // Each side has its own counter
+  EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND, 1001)), HasSubstr("Device is to get"));
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS, 1002)), HasSubstr("Device sent"));
+}
+
+TEST_F(MonitorTest, IgnoresWhatIsNotAMessageOfTheDevice) {
+  this->pair_();
+  Key other_key = NETWORK_KEY;
+  other_key[0]++;
+  EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND, 5000, DEVICE + 1)), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS, 1001, other_key)), IsEmpty());
+  // Could be a key
+  EXPECT_THAT(this->log_of_frame_(Frame::encrypted(ACCESS_POINT, DEVICE, Content::CONTENT_NETWORK_MANAGEMENT, COMMAND,
+                                                   4999, NETWORK_KEY)),
+              IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(Frame::acknowledgement(from_device_(STATUS))), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(to_device_({0x23, 1, 2, 3}, 5001)), IsEmpty());  // The time
+  EXPECT_THAT(this->log_of_frame_(to_device_({0xBF, 1, 2, 3}, 5002)), IsEmpty());  // Part of an update
+  EXPECT_THAT(this->log_of_([this] { this->link_.hear(Bytes{1, 2, 3}); }), IsEmpty());
+}
+
+struct Configuration {
+  Bytes message;
+  const char *shown;
+};
+
+class MonitorConfigurationTest : public MonitorTest, public ::testing::WithParamInterface<Configuration> {};
+
+TEST_P(MonitorConfigurationTest, HidesOnlyTheAddressesOfLinkedDevices) {
+  this->pair_();
+  const auto &[message, shown] = GetParam();
+  EXPECT_THAT(this->log_of_frame_(to_device_(message)), HasSubstr(std::string("Device is to get ") + shown));
+}
+
+INSTANTIATE_TEST_SUITE_P(Messages, MonitorConfigurationTest,
+                         ::testing::Values(Configuration{{0x81, 9, 1, 1, 0x12, 0x34, 0x56, 0, 0, 0x80},
+                                                         "81090101xxxxxx000080"},
+                                           Configuration{{0xC1, 9, 1, 4, 0, 0, 0, 0, 1, 0}, "c1090104000000000100"},
+                                           Configuration{{0xC1, 9, 1, 8, 0x12, 0x34, 0x56}, "c1090108123456"},
+                                           Configuration{{0x01, 9, 1, 10, 2, 0xAA, 0xBB, 0xCC, 1, 0xDD, 0xEE, 0xF1, 2},
+                                                         "0109010axxxxxxxxxxxxxxxxxx"},
+                                           Configuration{{0x81, 9, 1, 14, 0x12, 0x34, 0x56}, "8109010exxxxxx"},
+                                           Configuration{{0xC1, 9, 1, 6}, "c1090106"}));
+
+TEST_F(MonitorTest, ShowsNothingBeforeTheStart) {
+  EXPECT_THAT(this->log_of_frame_(request_()), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
+}
+
+TEST_F(MonitorTest, ATextThatIsNoCodeStopsIt) {
+  this->pair_();
+  EXPECT_THAT(this->log_of_([this] { this->monitor_.start("XX01"); }), HasSubstr("not the text of a QR code"));
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(request_()), IsEmpty());
+  EXPECT_THAT(this->log_of_([this] { this->pass_(ONE_DAY_MS); }), IsEmpty());  // It has stopped already
+}
+
+TEST_F(MonitorTest, SaysThatAnotherDeviceAsks) {
+  this->monitor_.start(QR_CODE);
+  EXPECT_THAT(this->log_of_frame_(request_(2)), HasSubstr("Another device asks to be paired, or the code is wrong"));
+  // Its reply must not lead to another advice
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_(2)))), IsEmpty());
+  // But one to the right device must, if its request was missed
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS + 1, accept_(request_()))), HasSubstr("no request heard"));
+  this->pair_();
+  EXPECT_THAT(this->log_of_frame_(request_(2)), IsEmpty());
+}
+
+TEST_F(MonitorTest, IgnoresAReplyToAnotherDevice) {
+  this->monitor_.start(QR_CODE);
+  this->link_.hear(request_());
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS + 1, accept_(request_()))), IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
+}
+
+TEST_F(MonitorTest, SaysThatTheRequestIsMissing) {
+  this->monitor_.start(QR_CODE);
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("no request heard"));
+}
+
+// The controller replies only once
+TEST_F(MonitorTest, SaysThatTheReplyIsMissing) {
+  this->monitor_.start(QR_CODE);
+  this->link_.hear(request_());
+  EXPECT_THAT(this->log_of_([this] { this->pass_(1000); }), HasSubstr("No reply that can be read"));
+  // The next time it works, without another start
+  this->link_.hear(request_());
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+}
+
+TEST_F(MonitorTest, SaysThatTheReplyCannotBeRead) {
+  this->monitor_.start(QR_CODE);
+  this->link_.hear(request_());
+  Bytes changed = accept_(request_());
+  changed[20] ^= 1;
+  Bytes longer = accept_(request_());
+  longer.push_back(0);
+  const Bytes for_another_request = accept_(request_(1, 8));
+  for (const Bytes &accept : {changed, longer, for_another_request, Bytes{0x20, 2}, Bytes{0x20}})
+    EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept)), IsEmpty());
+  EXPECT_THAT(this->log_of_([this] { this->pass_(1000); }), HasSubstr("No reply that can be read"));
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+}
+
+// The monitor misses the next request, and hears only the reply to it
+TEST_F(MonitorTest, SaysThatALaterReplyCannotBeRead) {
+  this->monitor_.start(QR_CODE);
+  for (const bool is_paired : {false, true}) {
+    SCOPED_TRACE(is_paired);
+    this->link_.hear(request_());
+    if (is_paired)
+      this->link_.hear(plain_to_(UNPAIRED_ADDRESS, accept_(request_())));
+    this->pass_(1000);
+    this->link_.hear(plain_to_(UNPAIRED_ADDRESS, accept_(request_(1, 8))));
+    EXPECT_THAT(this->log_of_([this] { this->pass_(1000); }), HasSubstr("No reply that can be read"));
+  }
+}
+
+TEST_F(MonitorTest, OnlyAReplyStopsIt) {
+  this->monitor_.start(QR_CODE);
+  this->link_.hear(request_());
+  EXPECT_THAT(
+      this->log_of_frame_(Frame::plain(ACCESS_POINT, UNPAIRED_ADDRESS, Content::CONTENT_APPLICATION, Bytes{0x20, 1})),
+      IsEmpty());
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+}
+
+TEST_F(MonitorTest, StopsIfTheKeyOnTheLabelIsNotUsed) {
+  this->monitor_.start(QR_CODE);
+  this->link_.hear(request_());
+  Bytes accept = accept_(request_());
+  accept[1] = 1;
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept)), HasSubstr("(kind 1)"));
+  EXPECT_THAT(this->log_of_frame_(request_()), IsEmpty());
+}
+
+TEST_F(MonitorTest, StopsAfterADay) {
+  this->pair_();
+  this->pass_(ONE_DAY_MS - 60000);
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), HasSubstr("Device sent"));
+  EXPECT_THAT(this->log_of_([this] { this->pass_(60000); }), HasSubstr("Stopped after a day"));
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS, 1002)), IsEmpty());
+}
+
+TEST_F(MonitorTest, AnotherStartForgetsTheDevice) {
+  this->pair_();
+  this->link_.hear(request_());
+  this->monitor_.start(QR_CODE);
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
+  EXPECT_THAT(this->log_of_([this] { this->pass_(1000); }), IsEmpty());  // Nothing about the earlier request
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("no request heard"));
+}
+
+// Everything that the log shows, from the start to the end
+TEST_F(MonitorTest, KeepsKeysAndAddressesOutOfTheLog) {
+  const std::string log = this->log_of_([this] {
+    this->pair_();
+    this->link_.hear(from_device_(STATUS));
+    this->pass_(ONE_DAY_MS);
+  });
+  // Each as the log shows numbers and bytes
+  for (const char *const secret :
+       {"7E1C93", "7e1c93", "001122", "3014F7", "3014f7", "1ED165", "1ed165", "123456", "123457"})
+    EXPECT_THAT(log, Not(HasSubstr(secret)));
+}
+
+}  // namespace esphome::homematicip_monitor::testing
+#endif

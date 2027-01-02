@@ -35,15 +35,21 @@ from esphome.const import (
     CONF_TIME_ID,
     CONF_TYPE,
 )
-from esphome.core import HexInt, Lambda, core_data_accessor
+from esphome.core import CORE, AutoLoad, HexInt, Lambda, core_data_accessor
 from esphome.cpp_generator import MockObj
 import esphome.final_validate as fv
+from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
-AUTO_LOAD = ["aes_ccm"]
 CODEOWNERS = ["@RaHehl"]
-DEPENDENCIES = ["packet_interface", "time"]
+DEPENDENCIES = ["packet_interface"]
 DOMAIN = "homematicip"
+
+
+# AutoLoad: homematicip_monitor needs only the frames and pairing. None: CI dependency probe.
+def AUTO_LOAD(config: ConfigType | AutoLoad | None) -> list[str]:
+    return ["aes_ccm"] if isinstance(config, AutoLoad) else ["aes_ccm", "time"]
+
 
 CONF_CHILD_LOCK = "child_lock"
 CONF_HEATING_TYPE = "heating_type"
@@ -239,7 +245,7 @@ def _device_schema(kind: str) -> cv.Schema:
     )
 
 
-CONFIG_SCHEMA = cv.Schema(
+HUB_SCHEMA = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(HomematicIP),
         cv.GenerateID(CONF_PACKET_INTERFACE): cv.use_id(PacketInterface),
@@ -263,7 +269,17 @@ CONFIG_SCHEMA = cv.Schema(
 ).extend(cv.COMPONENT_SCHEMA)
 
 
-def _validate_code(value: object) -> str:
+@schema_extractor("schema")
+def _validate_config(value: ConfigType | AutoLoad) -> ConfigType | AutoLoad | cv.Schema:
+    if value is SCHEMA_EXTRACT:
+        return HUB_SCHEMA
+    return value if isinstance(value, AutoLoad) else HUB_SCHEMA(value)
+
+
+CONFIG_SCHEMA = _validate_config
+
+
+def validate_code(value: object) -> str:
     value = cv.string_strict(value)
     if not _CODE_PATTERN.match(value.encode()):
         raise cv.Invalid(
@@ -272,7 +288,9 @@ def _validate_code(value: object) -> str:
     return value
 
 
-def _final_validate(config: ConfigType) -> None:
+def final_validate_packet_interface(config: ConfigType) -> None:
+    """Final validation for whatever receives the packets of the devices."""
+    final_validate_interface(CONF_PACKET_INTERFACE)(config)
     interface = config[CONF_PACKET_INTERFACE]
     layers = (CONF_ADDRESSING, *(kind.key for kind in STACK_ORDER))
     # The id can also be that of an addressing peer, which has no size
@@ -283,6 +301,12 @@ def _final_validate(config: ConfigType) -> None:
             f"Homematic IP needs a '{CONF_MAX_PACKET_SIZE}' of at least {MAX_PACKET_SIZE} and no layers such as '{CONF_ADDRESSING}'",
             path=[CONF_PACKET_INTERFACE],
         )
+
+
+def _final_validate(config: ConfigType | AutoLoad) -> None:
+    if isinstance(config, AutoLoad):
+        return
+    final_validate_packet_interface(config)
     numbers = {device[CONF_NUMBER] for device in config[CONF_DEVICES]}
     full_config = fv.full_config.get()
     for id_, path in iter_ids(full_config):
@@ -313,12 +337,19 @@ def _final_validate(config: ConfigType) -> None:
             )
 
 
-FINAL_VALIDATE_SCHEMA = cv.All(
-    final_validate_interface(CONF_PACKET_INTERFACE), _final_validate
-)
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
-async def to_code(config: ConfigType) -> None:
+def FILTER_SOURCE_FILES() -> list[str]:
+    """The files that need a hub, if there is none."""
+    if not isinstance((CORE.config or {}).get(DOMAIN), AutoLoad):
+        return []
+    return ["homematicip.cpp", "homematicip.h", "relay.h", "status.cpp", "status.h"]
+
+
+async def to_code(config: ConfigType | AutoLoad) -> None:
+    if isinstance(config, AutoLoad):
+        return
     interface = await cg.get_variable(config[CONF_PACKET_INTERFACE])
     clock = await cg.get_variable(config[CONF_TIME_ID])
     network_key = bytes.fromhex(config[CONF_NETWORK_KEY])
@@ -363,7 +394,7 @@ UNPAIR_SCHEMA = cv.Schema(
     }
 )
 PAIR_SCHEMA = UNPAIR_SCHEMA.extend(
-    {cv.Required(CONF_CODE): cv.templatable(cv.sensitive(_validate_code))}
+    {cv.Required(CONF_CODE): cv.templatable(cv.sensitive(validate_code))}
 )
 automation.register_apply_action(
     PAIR_ACTION,

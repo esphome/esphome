@@ -41,6 +41,10 @@ struct PairingRequest {
 #endif
 };
 
+// How the payload of the reply starts
+static constexpr uint8_t PAIRING_ACCEPT = 0x20;
+static constexpr uint8_t VIA_LABEL_KEY = 2;  // Which key protects the network key
+
 using PairingAccept = std::array<uint8_t, 45>;
 /// The payload of the reply to a request. Whoever knows the key on the label can read it, even later from a recording.
 /// From then on, the device has that address, and its frames count from that counter, which must be higher than any
@@ -48,6 +52,16 @@ using PairingAccept = std::array<uint8_t, 45>;
 /// new each time.
 PairingAccept make_pairing_accept(const Label &label, const PairingRequest &request, const Key &network_key,
                                   uint32_t address, uint32_t counter, std::span<const uint8_t, 12> random);
+
+/// What a device learns from the reply to its request
+struct Membership {
+  Key network_key;
+  uint32_t address;  // Its new one
+};
+/// Reads the payload that make_pairing_accept() makes, as the device does. Empty if it is for another device or
+/// request.
+optional<Membership> read_pairing_accept(const Label &label, const PairingRequest &request,
+                                         std::span<const uint8_t> accept);
 
 /// The device took over the network key. Only for a frame that decrypt() accepted.
 bool confirms_pairing(const Frame &frame);
