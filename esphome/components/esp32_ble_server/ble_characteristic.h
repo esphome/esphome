@@ -55,6 +55,8 @@ class BLECharacteristic final {
   BLEService *get_service() { return this->service_; }
   ESPBTUUID get_uuid() { return this->uuid_; }
   std::vector<uint8_t> &get_value() { return this->value_; }
+  /// Whether this connection's CCCD enables notifications or indications for this characteristic.
+  bool is_subscribed(uint16_t conn_id) const { return (this->subscribed_clients_ & (1u << conn_id)) != 0; }
 
   static constexpr uint32_t PROPERTY_READ = 1 << 0;
   static constexpr uint32_t PROPERTY_WRITE = 1 << 1;
