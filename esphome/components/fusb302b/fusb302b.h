@@ -65,6 +65,8 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
     SOURCE_CAP_STEP_GET_PENDING,
     SOURCE_CAP_STEP_GET_SENT,
     SOURCE_CAP_STEP_SOFT_RESET_SENT,
+    SOURCE_CAP_STEP_UNKNOWN_CONTRACT_WAIT,
+    SOURCE_CAP_STEP_UNKNOWN_CONTRACT_SOFT_RESET_SENT,
   };
 
   static void gpio_intr(FUSB302B *arg);
@@ -92,7 +94,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   void handle_hard_reset_();
   void start_source_cap_wait_(SourceCapStep step);
   void start_negotiation_();
-  void send_soft_reset_();
+  void send_soft_reset_(bool source_contract_unknown = false);
   /// Sends a soft reset to get the capabilities, or gives up at once while a PPS contract is in place.
   void source_caps_not_received_();
   void source_caps_failed_();
@@ -112,6 +114,7 @@ class FUSB302B : public PowerDelivery, public Component, public i2c::I2CDevice {
   // Revision whose retry count was last written to CONTROL3
   PdSpecRevision phy_spec_revision_{PD_SPEC_REV_3};
   bool attached_{false};
+  bool source_contract_unknown_{true};
   bool waiting_for_source_caps_{false};
   bool cc_ambiguous_logged_{false};
   bool request_pending_{false};
