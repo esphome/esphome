@@ -79,7 +79,7 @@ void AS3935Component::write_indoor(bool indoor) {
 // IRQ Pin.
 void AS3935Component::write_watchdog_threshold(uint8_t watchdog_threshold) {
   ESP_LOGV(TAG, "Setting watchdog sensitivity to %d", watchdog_threshold);
-  if ((watchdog_threshold < 1) || (watchdog_threshold > 10))  // 10 is the max sensitivity setting
+  if (watchdog_threshold > 10)  // 0 is the most sensitive setting, 10 the least
     return;
   this->write_register(THRESHOLD, THRESH_MASK, watchdog_threshold, 0);
 }
@@ -91,7 +91,7 @@ void AS3935Component::write_watchdog_threshold(uint8_t watchdog_threshold) {
 // Check datasheet for specific noise level tolerances when setting this register.
 void AS3935Component::write_noise_level(uint8_t noise_level) {
   ESP_LOGV(TAG, "Setting noise level to %d", noise_level);
-  if ((noise_level < 1) || (noise_level > 7))
+  if (noise_level > 7)
     return;
 
   this->write_register(THRESHOLD, NOISE_FLOOR_MASK, noise_level, 4);
@@ -103,7 +103,7 @@ void AS3935Component::write_noise_level(uint8_t noise_level) {
 // at the cost of sensitivity to distant events.
 void AS3935Component::write_spike_rejection(uint8_t spike_rejection) {
   ESP_LOGV(TAG, "Setting spike rejection to %d", spike_rejection);
-  if ((spike_rejection < 1) || (spike_rejection > 11))
+  if (spike_rejection > 11)
     return;
 
   this->write_register(LIGHTNING_REG, SPIKE_MASK, spike_rejection, 0);

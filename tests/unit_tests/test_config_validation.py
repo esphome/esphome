@@ -1618,6 +1618,12 @@ def test_validate_id_name_reserved_core_names(name: str) -> None:
         cv.validate_id_name(name)
 
 
+@pytest.mark.parametrize("name", ["icmp_input", "ip4_input", "ip_input", "udp_input"])
+def test_validate_id_name_reserved_lwip_names(name: str) -> None:
+    with pytest.raises(Invalid, match="reserved internally"):
+        cv.validate_id_name(name)
+
+
 def test_validate_id_name_integration_conflict() -> None:
     CORE.loaded_integrations = {"mqtt"}
     with pytest.raises(

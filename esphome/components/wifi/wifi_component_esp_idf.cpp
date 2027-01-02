@@ -1319,7 +1319,6 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
     s_scans_pending = 0;
 
     uint16_t number = it.number;
-    const bool filtered = this->is_scan_driver_filtered_();
     const bool needs_full = this->needs_full_scan_results_();
     {
       // Mutate in place under the lock; blocking a portal request is fine and
@@ -1337,7 +1336,7 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
         return;
       }
 
-      const size_t wanted = filtered ? std::min<size_t>(number, WIFI_SCAN_RESULT_BOUND) : number;
+      const size_t wanted = needs_full ? number : std::min<size_t>(number, WIFI_SCAN_RESULT_LIMIT);
       // Storage is reused across the scans of one retry cycle and freed on connect; an exhausted
       // heap drops this scan and the retry logic scans again
       if (this->scan_result_.capacity() < wanted && !this->scan_result_.try_init(wanted)) {
@@ -1385,8 +1384,8 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
           continue;
         }
         // Records arrive in scan order, not by signal, so a bounded store keeps the strongest by
-        // replacing its weakest entry. Only SSID and signal decide here; a channel or auth constrained
-        // network hidden behind 12 stronger APs of its own SSID is not a real deployment
+        // replacing its weakest entry. Only signal decides here; a usable AP behind that many stronger ones
+        // of the configured networks is not a real deployment
         WiFiScanResult *weakest = &this->scan_result_[0];
         for (auto &res : this->scan_result_) {
           if (res.get_rssi() < weakest->get_rssi())
@@ -1403,7 +1402,7 @@ void WiFiComponent::wifi_process_event_(IDFWiFiEvent *data) {
       }
     }
     ESP_LOGV(TAG, "Scan complete: %u found, %zu stored%s", number, this->scan_result_.size(),
-             filtered ? LOG_STR_LITERAL(" (driver filtered)") : LOG_STR_LITERAL(""));
+             this->is_scan_driver_filtered_() ? LOG_STR_LITERAL(" (driver filtered)") : LOG_STR_LITERAL(""));
 #ifdef USE_WIFI_SCAN_RESULTS_LISTENERS
     this->notify_scan_results_listeners_();
 #endif

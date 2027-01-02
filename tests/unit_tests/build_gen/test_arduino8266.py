@@ -514,9 +514,8 @@ def test_build_config_lwip_variants(
 
 
 def test_lwip_low_memory_loses_to_listed_knobs() -> None:
-    """The ordinary SNTP multi-server config: sntp emits LOW_MEMORY, esp8266
-    always emits HIGHER_BANDWIDTH_LOW_FLASH, and the listed knob must win
-    exactly as in platformio-build.py's elif chain."""
+    """A LOW_MEMORY flag set by the user loses to the HIGHER_BANDWIDTH_LOW_FLASH
+    that esp8266 always emits, exactly as in platformio-build.py's elif chain."""
     config = _resolve(
         "-DPIO_FRAMEWORK_ARDUINO_LWIP2_LOW_MEMORY",
         "-DPIO_FRAMEWORK_ARDUINO_LWIP2_HIGHER_BANDWIDTH_LOW_FLASH",
