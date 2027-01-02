@@ -15,6 +15,10 @@
 
 #include "daikin_madoka_protocol.h"
 
+#ifdef USE_DAIKIN_MADOKA_READINGS
+#include "daikin_madoka_readings.h"
+#endif
+
 namespace esphome::daikin_madoka {
 
 namespace espbt = esphome::esp32_ble_tracker;
@@ -35,8 +39,18 @@ struct Query {
   QueryArgs args;
 };
 
-class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
+class DaikinMadoka final : public climate::Climate,
+                           public esphome::ble_client::BLEClientNode,
+                           public PollingComponent
+#ifdef USE_DAIKIN_MADOKA_READINGS
+    ,
+                           public MadokaReadings
+#endif
+{
  public:
+#ifdef USE_DAIKIN_MADOKA_READINGS
+  void enable_readings() { this->readings_enabled_ = true; }
+#endif
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
@@ -79,6 +93,13 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   void update_mode_from_status_();
   void fail_connection_(const LogString *reason);
 
+#ifdef USE_DAIKIN_MADOKA_READINGS
+  bool readings_enabled_{false};
+  void start_readings_();
+  void stop_readings_();
+  void schedule_read_(uint16_t cmd, uint32_t delay_ms);
+  void receive_readings_(std::span<const uint8_t> msg);
+#endif
   StaticRingBuffer<Query, QUERY_QUEUE_SIZE> query_queue_;
   MessageAssembler assembler_;
   uint16_t notify_handle_{0};

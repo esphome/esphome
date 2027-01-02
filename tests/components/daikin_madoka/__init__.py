@@ -8,7 +8,13 @@ from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    manifest.dependencies = [*manifest.dependencies, "climate"]
+    manifest.dependencies = [
+        *manifest.dependencies,
+        "climate",
+        "sensor",
+        "binary_sensor",
+        "text_sensor",
+    ]
     manifest.config_schema = cv.Schema({})
 
     async def to_code_testing(config: ConfigType) -> None:

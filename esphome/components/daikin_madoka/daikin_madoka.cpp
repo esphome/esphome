@@ -166,7 +166,15 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
 void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                        esp_ble_gattc_cb_param_t *param) {
   switch (event) {
+#ifdef USE_DAIKIN_MADOKA_READINGS
+    case ESP_GATTC_CLOSE_EVT:
+      this->stop_readings_();
+      break;
+#endif
     case ESP_GATTC_DISCONNECT_EVT: {
+#ifdef USE_DAIKIN_MADOKA_READINGS
+      this->stop_readings_();
+#endif
       this->cancel_timeout(POST_MODE_READ_TIMEOUT_ID);
       this->notify_handle_ = 0;
       this->wwr_handle_ = 0;
@@ -210,6 +218,9 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
       }
       this->node_state = espbt::ClientState::ESTABLISHED;
       this->status_clear_warning();
+#ifdef USE_DAIKIN_MADOKA_READINGS
+      this->start_readings_();
+#endif
       this->update();
       break;
     }
@@ -361,6 +372,10 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   ESP_LOGV(TAG, "Parsing message. ID: 0x%04X, len: %u", message_function_id(msg), msg.size());
   ESP_LOGV_HEX(TAG, msg.data(), msg.size(), 256, "%s");
 
+#ifdef USE_DAIKIN_MADOKA_READINGS
+  if (this->readings_enabled_)
+    this->receive_readings_(msg);
+#endif
   switch (message_function_id(msg)) {
     case CMD_GET_SETTING_STATUS: {
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
@@ -424,6 +439,106 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   }
   this->set_timeout(PUBLISH_TIMEOUT_ID, PUBLISH_DELAY_MS, [this]() { this->publish_state(); });
 }
+
+#ifdef USE_DAIKIN_MADOKA_READINGS
+// A zero refresh interval means the normal climate poll supplies these readings.
+namespace {
+struct ReadingGroup {
+  uint16_t cmd;
+  uint32_t refresh_ms;
+  uint32_t expiry_ms;
+};
+constexpr ReadingGroup READING_GROUPS[] = {
+    {0x0100, 30000, 90000},       // maintenance flags, faults and operating status
+    {0x0302, 120000, 360000},     // display settings
+    {0x0130, 3600000, 10800000},  // controller and BLE versions
+    {0x0000, 3600000, 10800000},  // API version and capabilities
+    {CMD_GET_SETTING_STATUS, 0, 45000},
+    {CMD_GET_SETPOINT, 0, 45000},
+    {CMD_GET_FAN_SPEED, 0, 45000},
+    {CMD_GET_SENSOR_INFORMATION, 0, 45000},
+};
+constexpr uint32_t READ_TIMER = 0x10000;
+constexpr uint32_t EXPIRY_TIMER = 0x20000;
+}  // namespace
+
+void DaikinMadoka::start_readings_() {
+  if (!this->readings_enabled_) {
+    return;
+  }
+  if (this->controller_connected_binary_sensor_)
+    this->controller_connected_binary_sensor_->publish_state(true);
+  uint32_t delay_ms = 1500;
+  for (const auto &group : READING_GROUPS) {
+    if (group.refresh_ms == 0 || !this->has_background_reading(group.cmd)) {
+      continue;
+    }
+    this->schedule_read_(group.cmd, delay_ms);
+    delay_ms += 1200;
+  }
+}
+
+void DaikinMadoka::stop_readings_() {
+  if (!this->readings_enabled_)
+    return;
+  if (this->controller_connected_binary_sensor_)
+    this->controller_connected_binary_sensor_->publish_state(false);
+  for (const auto &group : READING_GROUPS) {
+    this->cancel_timeout(READ_TIMER + group.cmd);
+    this->cancel_timeout(EXPIRY_TIMER + group.cmd);
+  }
+  this->clear_readings();
+}
+
+void DaikinMadoka::schedule_read_(uint16_t cmd, uint32_t delay_ms) {
+  this->set_timeout(READ_TIMER + cmd, delay_ms, [this, cmd]() {
+    if (this->node_state != espbt::ClientState::ESTABLISHED) {
+      this->stop_readings_();
+      return;
+    }
+    // Leave climate traffic in front of background reads.
+    if (this->query_cooldown_ || this->poll_pending_ || !this->query_queue_.empty()) {
+      this->schedule_read_(cmd, 1000);
+      return;
+    }
+    // A reply replaces this retry with the normal, slower refresh.
+    this->schedule_read_(cmd, 15000);
+    this->enqueue_query_(cmd, NO_ARGS);
+    this->send_next_query_();
+  });
+}
+
+void DaikinMadoka::receive_readings_(std::span<const uint8_t> msg) {
+  if (this->node_state != espbt::ClientState::ESTABLISHED || !is_valid_message(msg)) {
+    return;
+  }
+  const auto cmd = message_function_id(msg);
+  // A model query can return an empty maintenance frame. A ring-only reply is not a full refresh.
+  if (cmd == 0x0130 && find_arg(msg, 0x45).empty() && find_arg(msg, 0x46).empty()) {
+    return;
+  }
+  if (cmd == 0x0302 && find_arg(msg, 0x31).empty() && find_arg(msg, 0x32).empty()) {
+    return;
+  }
+  for (const auto &group : READING_GROUPS) {
+    if (group.cmd != cmd || (group.refresh_ms != 0 && !this->has_background_reading(cmd))) {
+      continue;
+    }
+    if (!this->parse_readings(msg))
+      return;
+    // A normal climate poll replaces this fallback before it fires.
+    const bool climate_group = group.refresh_ms == 0;
+    this->schedule_read_(cmd, climate_group ? 24000 : group.refresh_ms);
+    this->set_timeout(EXPIRY_TIMER + cmd, group.expiry_ms, [this, cmd, climate_group]() {
+      if (climate_group)
+        this->cancel_timeout(READ_TIMER + cmd);
+      this->clear_group(cmd);
+    });
+    return;
+  }
+}
+
+#endif
 
 }  // namespace esphome::daikin_madoka
 

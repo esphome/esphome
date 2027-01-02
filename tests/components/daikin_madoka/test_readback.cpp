@@ -52,6 +52,7 @@ class PollingComponent : public esphome::PollingComponent {
 }  // namespace esphome::daikin_madoka
 
 #define DAIKIN_MADOKA_TEST_BLE
+#define USE_DAIKIN_MADOKA_READINGS
 #define USE_ESP32
 // NOLINTNEXTLINE(bugprone-suspicious-include): run the ESP32 driver against the host BLE double.
 #include "esphome/components/daikin_madoka/daikin_madoka.cpp"
@@ -122,6 +123,72 @@ class MadokaReadback : public ::testing::Test {
     this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 22);
   }
 };
+
+TEST_F(MadokaReadback, MaintenanceFlagsAreIndependentAndExpire) {
+  binary_sensor::BinarySensor cleaning;
+  binary_sensor::BinarySensor replacement;
+  this->unit_.enable_readings();
+  this->unit_.set_filter_cleaning_binary_sensor(&cleaning);
+  this->unit_.set_filter_replacement_binary_sensor(&replacement);
+  this->notify(0x0100, 0x62, 1);
+  EXPECT_TRUE(cleaning.has_state());
+  EXPECT_TRUE(cleaning.get_state());
+  EXPECT_FALSE(replacement.get_state());
+  this->notify(0x0100, 0x62, 16);
+  EXPECT_FALSE(cleaning.get_state());
+  EXPECT_TRUE(replacement.get_state());
+  this->unit_.advance(90000);
+  EXPECT_FALSE(cleaning.has_state());
+  EXPECT_FALSE(replacement.has_state());
+}
+
+TEST_F(MadokaReadback, OnlyRequestedBackgroundGroupsArePolled) {
+  sensor::Sensor level;
+  binary_sensor::BinarySensor connected;
+  this->unit_.enable_readings();
+  this->unit_.set_controller_connected_binary_sensor(&connected);
+  this->unit_.set_display_brightness_sensor(&level);
+  this->connect();
+  this->expect_poll();
+  EXPECT_TRUE(connected.get_state());
+  this->unit_.advance(1500);
+  this->expect_commands({0x0302});
+  this->notify(0x0302, 0x32, 19);
+  EXPECT_EQ(level.get_state(), 19);
+  esp_ble_gattc_cb_param_t event{};
+  this->unit_.gattc_event_handler(ESP_GATTC_DISCONNECT_EVT, 0, &event);
+  EXPECT_FALSE(connected.get_state());
+  EXPECT_FALSE(level.has_state());
+  this->unit_.advance(3600000);
+  this->expect_commands({});
+}
+
+TEST(MadokaReadings, RejectsTruncatedAndUnknownData) {
+  MadokaReadings readings;
+  text_sensor::TextSensor profile;
+  readings.set_temperature_profile_text_sensor(&profile);
+  ASSERT_TRUE(readings.parse_readings(std::array<uint8_t, 13>{13, 0, 0, 0x40, 0x30, 1, 0, 0x31, 1, 2, 0x32, 1, 0}));
+  EXPECT_EQ(profile.get_state(), "Independent");
+  EXPECT_FALSE(readings.parse_readings(std::array<uint8_t, 7>{7, 0, 0, 0x40, 0x31, 2, 0}));
+  EXPECT_EQ(profile.get_state(), "Independent");
+  readings.clear_group(0x0040);
+  EXPECT_FALSE(profile.has_state());
+}
+
+TEST(MadokaReadings, DistinguishesActiveAndStoredFaults) {
+  MadokaReadings readings;
+  text_sensor::TextSensor active;
+  text_sensor::TextSensor history;
+  readings.set_active_fault_text_sensor(&active);
+  readings.set_last_fault_text_sensor(&history);
+  std::array<uint8_t, 13> reply{13, 0, 1, 0, 0x50, 1, 1, 0x90, 4, 0, 'A', '1', 3};
+  ASSERT_TRUE(readings.parse_readings(reply));
+  EXPECT_EQ(active.get_state(), "A1-03");
+  reply[6] = 0;
+  ASSERT_TRUE(readings.parse_readings(reply));
+  EXPECT_EQ(active.get_state(), "None");
+  EXPECT_EQ(history.get_state(), "A1-03");
+}
 
 TEST_F(MadokaReadback, FollowUpPublishesTheNewModeAfterAStaleFirstReply) {
   std::vector<climate::ClimateMode> published;
