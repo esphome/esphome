@@ -11,7 +11,7 @@ class RangeClimate : public climate::Climate {
     this->target_temperature_high = cool;
     this->add_on_control_callback([this](climate::ClimateCall &call) {
       this->range_result =
-          SetpointConfig::normalize_range(call, this->target_temperature_low, this->target_temperature_high);
+          this->profile.normalize_range(call, this->target_temperature_low, this->target_temperature_high);
       this->has_targets = call.get_target_temperature_low() || call.get_target_temperature_high();
     });
   }

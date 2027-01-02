@@ -78,6 +78,11 @@ void DaikinMadoka::control(const ClimateCall &call) {
         // The rejected target must neither start the unit nor prevent OFF or a fan change.
         const bool unsupported =
             this->setpoints_.is_unsupported(this->target_temperature_low, this->target_temperature_high);
+        if (this->setpoints_.profile != TargetProfile::TARGET_PROFILE_UNKNOWN &&
+            ((low && low != this->target_temperature_low && std::floor(*low) != *low) ||
+             (high && high != this->target_temperature_high && std::floor(*high) != *high))) {
+          ESP_LOGW(TAG, "New targets must use whole degrees Celsius");
+        }
         if (mode_opt && mode_opt != CLIMATE_MODE_OFF) {
           if (unsupported) {
             ESP_LOGW(TAG, "Unsupported setpoint profile, skipping requested mode and power-on");
@@ -170,9 +175,13 @@ void DaikinMadoka::enable_adaptive_setpoints() {
   this->adaptive_setpoints_ = true;
   this->add_on_control_callback([this](ClimateCall &call) {
     const auto result =
-        SetpointConfig::normalize_range(call, this->target_temperature_low, this->target_temperature_high);
+        this->setpoints_.normalize_range(call, this->target_temperature_low, this->target_temperature_high);
     if (result == RangeResult::RANGE_RESULT_SUPPRESSED_START) {
-      ESP_LOGW(TAG, "Invalid target, skipping requested mode and power-on");
+      if (this->setpoints_.is_unsupported(this->target_temperature_low, this->target_temperature_high)) {
+        ESP_LOGW(TAG, "Unsupported setpoint profile, skipping requested mode and power-on");
+      } else {
+        ESP_LOGW(TAG, "Invalid target, skipping requested mode and power-on");
+      }
     } else if (result == RangeResult::RANGE_RESULT_INVALID_TARGET) {
       ESP_LOGW(TAG, "Ignoring non-finite target temperature");
     }
@@ -214,28 +223,34 @@ std::optional<QueryArgs> DaikinMadoka::encode_setpoints_(std::optional<float> lo
                                                          std::optional<ClimateMode> requested_mode) {
   float heat = this->target_temperature_low;
   float cool = this->target_temperature_high;
+  // OFF may replace a power-on behind a queued target. Validate against the mode
+  // in effect for that write, leaving the independent OFF command intact.
+  const bool changing_mode = requested_mode && requested_mode != CLIMATE_MODE_OFF;
+  auto mode = changing_mode ? *requested_mode : this->submitted_mode_.value_or(this->mode);
   // Consecutive edits can straddle a BLE write. Include both submitted and queued
   // changes in range validation, but publish only the controller's actual replies.
   if (this->setpoints_.profile == TargetProfile::TARGET_PROFILE_INDEPENDENT) {
-    // The range editor echoes the published bound, which can differ from a pending edit.
-    const bool range = low && high;
-    if (low == heat && (range || std::floor(heat) != heat)) {
-      low.reset();
-    }
-    if (high == cool && (range || std::floor(cool) != cool)) {
-      high.reset();
-    }
     heat = this->submitted_heat_.value_or(heat);
     cool = this->submitted_cool_.value_or(cool);
     for (const auto &query : this->query_queue_) {
-      if (query.cmd == CMD_SET_OPERATION_MODE && !requested_mode && query.args.size() == 3) {
-        requested_mode = DEVICE_MODES[query.args[2]];
+      if (query.cmd == CMD_SET_OPERATION_MODE && !changing_mode && query.args.size() == 3) {
+        mode = DEVICE_MODES[query.args[2]];
       } else if (query.cmd == CMD_SET_SETPOINT) {
         for_each_setpoint(query.args, [&](uint8_t tag, float value) { (tag == 0x21 ? heat : cool) = value; });
       }
     }
+    // A range editor echoes the published bound. Until readback, a revert looks identical.
+    auto drop_echo = [range = low && high](std::optional<float> &bound, float published, float pending) {
+      if (bound == published && (range || std::floor(published) != published)) {
+        if (pending != published) {
+          ESP_LOGD(TAG, "Ignoring echoed target %.2f while %.2f is pending", published, pending);
+        }
+        bound.reset();
+      }
+    };
+    drop_echo(low, this->target_temperature_low, heat);
+    drop_echo(high, this->target_temperature_high, cool);
   }
-  const auto mode = requested_mode.value_or(this->submitted_mode_.value_or(this->mode));
   return this->setpoints_.encode(low, high, heat, cool, mode == CLIMATE_MODE_HEAT_COOL);
 }
 

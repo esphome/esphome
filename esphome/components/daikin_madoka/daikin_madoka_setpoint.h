@@ -27,7 +27,7 @@ struct SetpointConfig {
 
   // ClimateCall discards both targets if the edited end crosses the other one.
   // Remove only the echoed end before validation. encode() applies the controller's gap.
-  static RangeResult normalize_range(climate::ClimateCall &call, float heat, float cool) {
+  RangeResult normalize_range(climate::ClimateCall &call, float heat, float cool) const {
     const auto low = call.get_target_temperature_low();
     const auto high = call.get_target_temperature_high();
     const auto mode = call.get_mode();
@@ -39,8 +39,9 @@ struct SetpointConfig {
       call.set_target_temperature_high(std::nullopt);
     } else if (!low || !high || *low <= *high) {
       return RangeResult::RANGE_RESULT_ACCEPTED;
-    } else if (*low == heat && *high == cool && mode != climate::CLIMATE_MODE_HEAT_COOL) {
-      // Independent Heat and Cool can echo a crossed pair without changing either target.
+    } else if (this->profile == TargetProfile::TARGET_PROFILE_INDEPENDENT && *low == heat && *high == cool &&
+               mode != climate::CLIMATE_MODE_HEAT_COOL) {
+      // Only a supported independent profile can turn a crossed echo into a mode-only call.
       call.set_target_temperature_low(std::nullopt);
       call.set_target_temperature_high(std::nullopt);
       return RangeResult::RANGE_RESULT_ACCEPTED;
