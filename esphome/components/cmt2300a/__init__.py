@@ -278,9 +278,12 @@ async def to_code(config: ConfigType) -> None:
     await spi.register_spi_device(var.get_register_device(), config, three_wire=True)
     await spi.register_spi_device(var.get_fifo_device(), fifo_config, three_wire=True)
     cg.add(var.set_settings(frequency, config[CONF_BITRATE], config[CONF_DEVIATION]))
-    cg.add(var.set_payload_length(config[CONF_PAYLOAD_LENGTH]))
-    cg.add(var.set_crc_enable(config[CONF_CRC_ENABLE]))
-    cg.add(var.set_rx_start(config[CONF_RX_START]))
+    if payload_length := config[CONF_PAYLOAD_LENGTH]:
+        cg.add(var.set_payload_length(payload_length))
+    if config[CONF_CRC_ENABLE]:
+        cg.add(var.set_crc_enable(True))
+    if not config[CONF_RX_START]:
+        cg.add(var.set_rx_start(False))
     cg.add_optional(var.set_pa_power, power)
     if (on_packet := config.get(CONF_ON_PACKET)) is not None:
         await automation.build_callback_automation(
