@@ -197,8 +197,9 @@ bool HomematicIPClimate::on_status(const Status &status) {
   if (this->setting_.has_value() && (follows_program || (reported != this->setting_ && (has_command || is_half)))) {
     // The command for cooling is only sent when it is off
     const bool is_certainly_off = is_off && (is_certain || (has_command && status.command[0] == COMMAND_SET_COOLING));
+    const Setting setting = *this->setting_;
     this->update_can_drop_();
-    is_ignored = !this->send_next_(*this->setting_, status, is_certainly_off);
+    is_ignored = !this->send_next_(setting, status, is_certainly_off);
     this->save_();  // It may be turned off for a change
     if (has_command && !status.is_waiting && (!is_ignored || (is_off && this->is_changing_)))
       return is_ignored;  // The next answer will show the new state
