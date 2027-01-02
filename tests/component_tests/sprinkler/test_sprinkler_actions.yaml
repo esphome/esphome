@@ -13,6 +13,7 @@ sprinkler:
   - id: ctrl
     main_switch: Sprinklers
     auto_advance_switch: Sprinklers Auto Advance
+    valve_minimum_run_duration: 10s
     valves:
       - valve_switch: Valve 0
         run_duration: 10s

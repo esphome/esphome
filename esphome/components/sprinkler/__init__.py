@@ -51,6 +51,7 @@ CONF_REVERSE_SWITCH = "reverse_switch"
 CONF_RUN_DURATION_NUMBER = "run_duration_number"
 CONF_STANDBY_SWITCH = "standby_switch"
 CONF_VALVE_NUMBER = "valve_number"
+CONF_VALVE_MINIMUM_RUN_DURATION = "valve_minimum_run_duration"
 CONF_VALVE_OPEN_DELAY = "valve_open_delay"
 CONF_VALVE_OVERLAP = "valve_overlap"
 CONF_VALVE_PULSE_DURATION = "valve_pulse_duration"
@@ -146,6 +147,15 @@ def validate_sprinkler(config):
             ):
                 raise cv.Invalid(
                     f"{CONF_RUN_DURATION} must be greater than {CONF_VALVE_OPEN_DELAY}"
+                )
+            if (
+                CONF_VALVE_MINIMUM_RUN_DURATION in sprinkler_controller
+                and CONF_RUN_DURATION in valve
+                and valve[CONF_RUN_DURATION]
+                < sprinkler_controller[CONF_VALVE_MINIMUM_RUN_DURATION]
+            ):
+                raise cv.Invalid(
+                    f"{CONF_RUN_DURATION} must not be less than {CONF_VALVE_MINIMUM_RUN_DURATION}"
                 )
             if CONF_VALVE_SWITCH_ID not in valve:
                 raise cv.Invalid(
@@ -388,6 +398,7 @@ SPRINKLER_CONTROLLER_SCHEMA = cv.Schema(
         cv.Exclusive(
             CONF_PUMP_STOP_VALVE_DELAY, "pump_stop_xxxx_delay"
         ): cv.positive_time_period_seconds,
+        cv.Optional(CONF_VALVE_MINIMUM_RUN_DURATION): cv.positive_time_period_seconds,
         cv.Exclusive(
             CONF_VALVE_OVERLAP, "open_delay/overlap"
         ): cv.positive_time_period_seconds,
@@ -624,6 +635,11 @@ async def to_code(config):
 
         if CONF_REPEAT in sprinkler_controller:
             cg.add(var.set_repeat(sprinkler_controller[CONF_REPEAT]))
+
+        cg.add_optional(
+            var.set_valve_minimum_run_duration,
+            sprinkler_controller.get(CONF_VALVE_MINIMUM_RUN_DURATION),
+        )
 
         if CONF_VALVE_OVERLAP in sprinkler_controller:
             cg.add(var.set_valve_overlap(sprinkler_controller[CONF_VALVE_OVERLAP]))
