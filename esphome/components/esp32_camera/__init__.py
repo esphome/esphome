@@ -6,6 +6,8 @@ from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import i2c
 from esphome.components.const import (
+    BYTE_ORDER_BIG,
+    BYTE_ORDER_LITTLE,
     CONF_FRAME_BUFFER_COUNT,
     CONF_IDLE_FRAMERATE,
     CONF_JPEG_QUALITY,
@@ -197,6 +199,33 @@ ENUM_SPECIAL_EFFECT = ESP32SpecialEffect.options(
 )
 
 camera_fb_location_t = cg.global_ns.enum("camera_fb_location_t")
+ENUM_JPEG_CHROMA = {
+    "4:4:4": cg.global_ns.CHROMA_444,
+    "4:2:2": cg.global_ns.CHROMA_422,
+    "4:2:0": cg.global_ns.CHROMA_420,
+}
+# YAML 1.1 reads an unquoted 4:4:4 as the base-60 integer 4*3600 + 4*60 + 4
+_UNQUOTED_JPEG_CHROMA = {14644: "4:4:4", 14522: "4:2:2", 14520: "4:2:0"}
+
+
+def _require_quoted_chroma(value: Any) -> Any:
+    if isinstance(value, int) and (key := _UNQUOTED_JPEG_CHROMA.get(value)):
+        raise cv.Invalid(
+            f'Put the value in quotes, for example "{key}": '
+            f"YAML reads an unquoted {key} as the number {value}"
+        )
+    return value
+
+
+validate_jpeg_chroma_subsampling = cv.All(
+    _require_quoted_chroma, cv.enum(ENUM_JPEG_CHROMA)
+)
+
+ENUM_RGB565_BYTE_ORDER = {
+    BYTE_ORDER_BIG: True,
+    BYTE_ORDER_LITTLE: False,
+}
+
 ENUM_FORMAT_CONVERSION = {
     "YUV422_TO_RGB565": cg.global_ns.YUV422_TO_RGB565,
 }
@@ -262,6 +291,10 @@ CONF_JPEG_BUFFER_SIZE = "jpeg_buffer_size"
 CONF_CAPTURE_DELAY = "capture_delay"
 CONF_ON_CAPTURE_START = "on_capture_start"
 CONF_ON_CAPTURE_END = "on_capture_end"
+
+# JPEG conversion of non-JPEG pixel formats
+CONF_JPEG_CHROMA_SUBSAMPLING = "jpeg_chroma_subsampling"
+CONF_RGB565_BYTE_ORDER = "rgb565_byte_order"
 
 # hardware format conversion (ESP32-S3)
 CONF_FORMAT_CONVERSION = "format_conversion"
@@ -355,6 +388,41 @@ def validate_jpeg_quality(config: ConfigType) -> ConfigType:
     elif quality < 6 or quality > 63:
         raise cv.Invalid(f"jpeg_quality must be between 6 and 63, got {quality}")
 
+    return config
+
+
+def _converts_to_jpeg(config: ConfigType) -> bool:
+    return config[CONF_PIXEL_FORMAT] != "JPEG" and config[CONF_JPEG_QUALITY] != 0
+
+
+def validate_jpeg_conversion_options(config: ConfigType) -> ConfigType:
+    converting = _converts_to_jpeg(config)
+    for key in (CONF_JPEG_CHROMA_SUBSAMPLING, CONF_RGB565_BYTE_ORDER):
+        if key in config and not converting:
+            raise cv.Invalid(
+                f"'{key}' only applies when a non-JPEG '{CONF_PIXEL_FORMAT}' is converted to JPEG, "
+                f"which needs a '{CONF_JPEG_QUALITY}' other than 0",
+                path=[key],
+            )
+    if (
+        CONF_JPEG_CHROMA_SUBSAMPLING in config
+        and config[CONF_PIXEL_FORMAT] == "GRAYSCALE"
+    ):
+        raise cv.Invalid(
+            f"'{CONF_JPEG_CHROMA_SUBSAMPLING}' does nothing for the GRAYSCALE pixel format, "
+            "which has no color to subsample",
+            path=[CONF_JPEG_CHROMA_SUBSAMPLING],
+        )
+    # The encoder gets RGB565 frames from the sensor, or from the ESP32-S3 converting them
+    encodes_rgb565 = (
+        config[CONF_PIXEL_FORMAT] == "RGB565"
+        or config.get(CONF_FORMAT_CONVERSION) == "YUV422_TO_RGB565"
+    )
+    if CONF_RGB565_BYTE_ORDER in config and not encodes_rgb565:
+        raise cv.Invalid(
+            f"'{CONF_RGB565_BYTE_ORDER}' only applies to RGB565 frames",
+            path=[CONF_RGB565_BYTE_ORDER],
+        )
     return config
 
 
@@ -461,6 +529,10 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_FRAME_BUFFER_LOCATION, default="PSRAM"
             ): validate_fb_location_,
+            cv.Optional(CONF_JPEG_CHROMA_SUBSAMPLING): validate_jpeg_chroma_subsampling,
+            cv.Optional(CONF_RGB565_BYTE_ORDER): cv.enum(
+                ENUM_RGB565_BYTE_ORDER, lower=True
+            ),
             cv.Optional(CONF_JPEG_BUFFER_SIZE): cv.All(
                 cv.validate_bytes, cv.int_range(min=1024, max=16 * 1024 * 1024)
             ),
@@ -495,10 +567,16 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     validate_jpeg_quality,
+    validate_jpeg_conversion_options,
     validate_jpeg_buffer_size,
     validate_awb_wb_mode,
     cv.has_exactly_one_key(CONF_I2C_PINS, CONF_I2C_ID),
 )
+
+
+def configured_jpeg_chroma_subsampling() -> str | None:
+    """The `jpeg_chroma_subsampling` of the camera, for final validation in other components."""
+    return fv.full_config.get().get(DOMAIN, {}).get(CONF_JPEG_CHROMA_SUBSAMPLING)
 
 
 # Frame sizes where the camera driver differs from the name of the size
@@ -676,8 +754,14 @@ async def to_code(config: ConfigType) -> None:
         )
 
     cg.add_define("USE_CAMERA")
-    if config[CONF_JPEG_QUALITY] != 0 and config[CONF_PIXEL_FORMAT] != "JPEG":
+    if _converts_to_jpeg(config):
         cg.add_define("USE_ESP32_CAMERA_JPEG_CONVERSION")
+    if CONF_JPEG_CHROMA_SUBSAMPLING in config or CONF_RGB565_BYTE_ORDER in config:
+        cg.add_define("USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS")
+    cg.add_optional(
+        var.set_jpeg_chroma_subsampling, config.get(CONF_JPEG_CHROMA_SUBSAMPLING)
+    )
+    cg.add_optional(var.set_rgb565_big_endian, config.get(CONF_RGB565_BYTE_ORDER))
     if (window := config.get(CONF_WINDOW)) is not None:
         cg.add_define("USE_ESP32_CAMERA_WINDOW")
         cg.add(

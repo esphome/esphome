@@ -238,6 +238,12 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
+  /// Chroma subsampling of the JPEG encoder used for non-JPEG pixel formats, 4:2:0 by default
+  void set_jpeg_chroma_subsampling(chroma_t chroma) { this->jpeg_chroma_ = chroma; }
+  /// Byte order of RGB565 frames fed to the JPEG encoder, big endian by default
+  void set_rgb565_big_endian(bool big_endian) { this->rgb565_big_endian_ = big_endian; }
+#endif
 #ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
   /// Shows the resolution the driver runs at after each start, which can be smaller than the one asked for
   SUB_SELECT(resolution)
@@ -312,6 +318,12 @@ class ESP32Camera final : public camera::Camera {
   bool start_framebuffer_task_();
   void release_current_image_(bool return_frame);
   void restart_driver_step_();
+#ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
+  void set_jpeg_encoder_options_(bool configured);
+#endif
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  void conversion_failed_(uint32_t now, uint8_t requesters);
+#endif
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   void init_autofocus_();
   /// Upload the autofocus firmware, which blocks for a few seconds; the caller raises the task watchdog.
@@ -368,8 +380,17 @@ class ESP32Camera final : public camera::Camera {
   uint32_t idle_update_interval_{15000};
   uint32_t jpeg_buffer_size_{0};  // configured size, 0 when not set
 
+#ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
+  chroma_t jpeg_chroma_{CHROMA_420};
+#endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
+#ifdef USE_ESP32_CAMERA_JPEG_CONVERSION
+  uint8_t failed_conversions_{0};  // in a row, the pending single requests end at MAX_FAILED_CONVERSIONS
+#endif
+#ifdef USE_ESP32_CAMERA_JPEG_ENCODER_OPTIONS
+  bool rgb565_big_endian_{true};
+#endif
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   AutofocusState af_state_{AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED};
 #endif

@@ -46,6 +46,23 @@ def test_format_conversion_codegen(
     assert sdkconfig["CONFIG_CAMERA_CONVERTER_ENABLED"] is True
 
 
+def test_format_conversion_rgb565_byte_order(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    """The converted RGB565 frames go to the JPEG encoder, so their byte order can be set."""
+    path = tmp_path / "test.yaml"
+    path.write_text(
+        S3
+        + CAMERA
+        + YUV422
+        + CONVERSION
+        + "  jpeg_quality: 20\n  rgb565_byte_order: little_endian\n"
+    )
+    main_cpp = generate_main(path)
+
+    assert "cam->set_rgb565_big_endian(false);" in main_cpp
+
+
 @pytest.mark.parametrize(
     ("config", "error"),
     [
