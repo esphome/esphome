@@ -36,6 +36,7 @@ from esphome.const import (
     CONF_DISABLED_BY_DEFAULT,
     CONF_ENTITY_CATEGORY,
     CONF_ESPHOME,
+    CONF_FRIENDLY_NAME,
     CONF_ICON,
     CONF_ID,
     CONF_INTERNAL,
@@ -651,9 +652,10 @@ async def _setup_unnamed(
     friendly_name: str, mac_suffix: bool, device_id: ID | None, known_devices: list[ID]
 ) -> MockObj:
     CORE.name = "my-node"
-    CORE.friendly_name = friendly_name
+    CORE.friendly_name = "not validated"
     CORE.config = {
         CONF_ESPHOME: {
+            CONF_FRIENDLY_NAME: friendly_name,
             CONF_NAME_ADD_MAC_SUFFIX: mac_suffix,
             CONF_DEVICES: [
                 {CONF_ID: id_, CONF_NAME: f"Name of {id_}"} for id_ in known_devices
