@@ -5,6 +5,8 @@
 #include "esphome/components/microphone/microphone.h"
 #include "esphome/components/speaker/speaker.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/static_task.h"
 
 #include <freertos/FreeRTOS.h>
@@ -39,6 +41,14 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
  public:
   LoopbackSpeaker(speaker::Speaker *output, LoopbackMicrophone *mic, uint32_t rate)
       : output_(output), mic_(mic), rate_(rate) {}
+  /// Adds another loopback's playback to this one's microphone. The other one runs no microphone task.
+  SLOT_LIST_REQUIRES(LOOPBACK_MERGED_COUNT)
+  void add_merged(LoopbackSpeaker *other) {
+    other->merged_into_ = this;
+    this->merged_.push_back(other);
+  }
+  /// For a microphone at 1/factor of the playback rate.
+  void set_decimation(uint8_t factor) { this->decimation_ = factor; }
   void setup() override;
   void loop() override;
   size_t play(const uint8_t *data, size_t length) override { return this->play(data, length, 0); }
@@ -73,11 +83,17 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
     uint32_t frames;
     uint8_t width;
     uint8_t channels;
-    // Mute and volume when the frames played, so a later change does not apply to them.
-    bool audible;
+    // Output volume when the frames played (0 to GAIN_UNITY, 0 when muted), so a later change does not apply to them.
+    uint16_t gain;
   };
   static void microphone_task(void *arg);
-  void render_(int16_t *mono, int count, int64_t start_us);
+  /// Averages groups of decimation_ frames in place and returns the frame count left.
+  int decimate_(int16_t *mono, int count) const;
+  /// Renders this loopback and the merged ones into one block of the microphone and returns its frame count.
+  int render_block_(int16_t *mono, int32_t *sum, uint16_t *peak, int count, int64_t start_us);
+  /// Adds this loopback's playback, weighted by its output gain, to sum. Raises peak to the largest gain used in each
+  /// frame. Skips decoding when the microphone has no listeners.
+  void render_(int32_t *sum, uint16_t *peak, int count, int64_t start_us, bool listening);
   void on_played_(uint32_t frames, int64_t end_us);
   bool sync_stream_();
   void apply_stream_();
@@ -86,8 +102,11 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   size_t stage_(const uint8_t *data, size_t length);
   static constexpr uint32_t RING_SIZE = 131072;
   static constexpr size_t PLAYED_QUEUE_LENGTH = 64;
+  // Up to 4 outputs of 32767 at this gain still fit into the int32_t sum.
+  static constexpr uint16_t GAIN_UNITY = 4096;
   speaker::Speaker *output_;
   LoopbackMicrophone *mic_;
+  [[no_unique_address]] SlotList<LoopbackSpeaker *, LOOPBACK_MERGED_COUNT> merged_;
   const uint32_t rate_;
   RAMUniquePtr<uint8_t[]> ring_;
   Mutex mutex_;
@@ -101,8 +120,13 @@ class LoopbackSpeaker : public Component, public speaker::Speaker {
   uint8_t width_{};
   uint8_t channels_{};
   bool rate_matches_{};
+  /// The loopback whose microphone task renders this one, or null.
+  LoopbackSpeaker *merged_into_{};
+  uint8_t decimation_{1};
   bool task_stack_in_psram_{};
-  std::atomic<uint8_t> audible_{1};
+  // Set once setup() succeeded. The task of the loopback this one was merged into can start rendering before.
+  std::atomic<uint8_t> ready_{};
+  std::atomic<uint16_t> gain_{GAIN_UNITY};
   std::atomic<uint32_t> lost_{};
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   uint32_t partial_writes_{};

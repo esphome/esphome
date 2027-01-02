@@ -13,5 +13,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
 
     async def to_code_testing(config: ConfigType) -> None:
         cg.add_build_flag(f"-I{CORE.relative_src_path('loopback', '__sdk')}")
+        cg.add_define("LOOPBACK_MERGED_COUNT", 2)
 
     manifest.to_code = to_code_testing

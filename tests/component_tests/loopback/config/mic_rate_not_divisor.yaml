@@ -1,0 +1,36 @@
+esphome:
+  name: loopback-test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+i2s_audio:
+  i2s_bclk_pin: GPIO27
+  i2s_lrclk_pin: GPIO26
+
+speaker:
+  - platform: i2s_audio
+    id: spk
+    dac_type: external
+    i2s_dout_pin: GPIO22
+    sample_rate: 48000
+    bits_per_sample: 16bit
+  - platform: mixer
+    output_speaker: spk
+    bits_per_sample: 16
+    num_channels: 2
+    source_speakers:
+      - id: out_a
+      - id: out_b
+      - id: out_c
+      - id: out_d
+      - id: out_e
+  - platform: loopback
+    id: echo
+    output_speaker: out_a
+    sample_rate: 48000
+    microphone:
+      id: echo_mic
+      sample_rate: 44100
