@@ -473,6 +473,10 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         this->spdif_silence_start_ = 0;
       }
     }
+    // A format change or failed resync drops what is still buffered or queued for DMA
+    this->close_after_writers_();
+    this->credit_unplayed_(unrecorded_frames + spdif_pending_frames +
+                           this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes()));
   }
 
   this->write_gate_.close();

@@ -27,6 +27,8 @@ static constexpr float SOFTWARE_VOLUME_MIN_DB = -49.0f;
 
 // Rate at which the software gain moves toward a new target.
 static constexpr uint32_t GAIN_RAMP_MS_PER_DB = 1;
+// ESPHome's writers block for at most 50 ms
+static constexpr uint32_t WRITER_FINISH_WAIT_MS = 50;
 
 void I2SAudioSpeakerBase::setup() {
   this->event_group_ = xEventGroupCreate();
@@ -424,6 +426,12 @@ void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
   i2s_channel_disable(this->tx_handle_);
   this->clear_lockstep_errors_();
   this->credit_unplayed_(extra_frames);
+}
+
+void I2SAudioSpeakerBase::close_after_writers_() {
+  for (uint32_t waited_ms = 0; !this->write_gate_.close_when_no_writer() && waited_ms < WRITER_FINISH_WAIT_MS;
+       waited_ms++)
+    vTaskDelay(pdMS_TO_TICKS(1));
 }
 
 void I2SAudioSpeakerBase::credit_unplayed_(uint32_t extra_frames) {

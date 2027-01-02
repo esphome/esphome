@@ -177,6 +177,9 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   void drain_lockstep_(uint32_t extra_frames);
   /// @brief Reports ``extra_frames`` and all in-flight real frames as played, and empties both lockstep queues.
   void credit_unplayed_(uint32_t extra_frames);
+  /// @brief Task exit: closes the gate once running writes finish, waiting at most 50 ms, so the buffer holds all
+  /// the audio to credit.
+  void close_after_writers_();
 
   /// @brief Takes and logs a lockstep error the ISR raised. Speaker task only.
   /// @return Whether the lockstep needs a resync

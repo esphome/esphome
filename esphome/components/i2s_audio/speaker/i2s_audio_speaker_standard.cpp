@@ -36,8 +36,6 @@ static constexpr size_t I2S_DMA_BUFFER_MAX_SIZE = DMA_DESCRIPTOR_BUFFER_MAX_SIZE
 // doubled so that a transient backlog never overruns the queue (which would desync the lockstep
 // invariant between i2s_event_queue_ and write_records_queue_).
 static constexpr size_t I2S_EVENT_QUEUE_COUNT = DMA_BUFFERS_COUNT * 2;
-// ESPHome's writers block for at most 50 ms
-static constexpr uint32_t WRITER_FINISH_WAIT_MS = 50;
 // Generous timeout for ``i2s_channel_write`` blocking. A buffer frees roughly every
 // DMA_BUFFER_DURATION_MS, so a multiple of that gives plenty of slack against scheduling jitter
 // without masking real failures.
@@ -444,9 +442,7 @@ void I2SAudioSpeaker::run_speaker_task() {
       }
     }
     // A stop drops what is still buffered or queued for DMA; running writes finish first so all of it is counted
-    for (uint32_t waited_ms = 0; !this->write_gate_.close_when_no_writer() && waited_ms < WRITER_FINISH_WAIT_MS;
-         waited_ms++)
-      vTaskDelay(pdMS_TO_TICKS(1));
+    this->close_after_writers_();
     this->credit_unplayed_(unrecorded_frames +
                            this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes()));
   }
