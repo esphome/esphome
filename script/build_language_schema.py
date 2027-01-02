@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-from collections.abc import Container
+from collections.abc import Container, Iterable
 import copy
 import inspect
 import json
@@ -658,6 +658,22 @@ def is_platform_schema(schema_name):
     return component in components and components[component].is_platform_component
 
 
+def bases_first(names: Iterable[str]) -> list[str]:
+    """Order schema names so that a schema comes after the ones it extends."""
+    ordered: dict[str, None] = {}
+
+    def visit(name: str) -> None:
+        if name in ordered:
+            return
+        for base in get_str_path_schema(name).get(S_SCHEMA, {}).get(S_EXTENDS, []):
+            visit(base)
+        ordered[name] = None
+
+    for name in names:
+        visit(name)
+    return [name for name in ordered if name in names]
+
+
 def shrink():
     """Shrink the extending schemas which has just an end type, e.g. at this point
     ota / port is type schema with extended pointing to core.port, this should instead be
@@ -719,7 +735,8 @@ def shrink():
     # for enums so far these are logger.is_log_level, cover.validate_cover_state and pulse_counter.sensor.COUNT_MODE_SCHEMA
     # then for some reasons sensor filter registry falls here
     # then are all simple types, integer and strings
-    for x, paths in referenced_schemas.items():
+    for x in bases_first(referenced_schemas):
+        paths = referenced_schemas[x]
         key_s = get_str_path_schema(x)
         if key_s and key_s.get(S_TYPE) in SIMPLE_TYPES:
             if key_s[S_TYPE] == "registry":
@@ -752,9 +769,9 @@ def shrink():
                     target_s["data_type"] = x.split(".")[1]
             # remove this dangling again
             pop_str_path_schema(x)
-        elif not key_s or key_s.keys() == {"data_type"}:
+        elif key_s.keys() <= {"data_type"}:
             # A wrapper of a simple type, e.g. All(raw_data, Length()), is that type
-            data_type = (key_s or {}).get("data_type", x.split(".")[1])
+            data_type = key_s.get("data_type", x.split(".")[1])
             for target in paths:
                 target_s = get_arr_path_schema(target)
                 if S_SCHEMA not in target_s:

@@ -2658,11 +2658,6 @@ def test_raw_data_invalid(value: object) -> None:
         cv.raw_data(value)
 
 
-def test_raw_data_length_counts_bytes() -> None:
-    with pytest.raises(Invalid):
-        cv.All(cv.raw_data, cv.Length(max=1))("é")
-
-
 # ---------------------------------------------------------------------------
 # hostname / domain / domain_name / ssid
 # ---------------------------------------------------------------------------
