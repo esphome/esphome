@@ -84,6 +84,8 @@ class ClimateTest : public AccessPointTest {
   /// Afterwards, each further command has to wait. It is then set to this target or one degree more.
   void use_all_commands_(int count = 10, climate::ClimateMode mode = climate::CLIMATE_MODE_HEAT, float target = 20.0f) {
     this->set_(mode, target);
+    // After lost answers, it can have to wait as well. It would then be sent later and count as one of the next ones.
+    this->run_until_([this] { return !this->device_->has_waiting_command(); }, 5 * CommandLimit::COST_MS);
     this->wait_for_free_commands_();
     for (int i = 0; i < count; i++) {
       this->set_(target + (i + 1) % 2);
