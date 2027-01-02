@@ -39,7 +39,7 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
                                                            const std::vector<std::string> &lower_case_collect_headers,
                                                            uint32_t timeout_ms) {
   if (!network::is_connected()) {
-    this->status_momentary_error(1000);
+    this->signal_error();
     ESP_LOGW(TAG, "HTTP Request failed; Not connected to network");
     return nullptr;
   }
@@ -117,7 +117,7 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
   if (!status) {
     ESP_LOGW(TAG, "HTTP Request failed; URL: %s", url);
     container->end();
-    this->status_momentary_error(1000);
+    this->signal_error();
     return nullptr;
   }
 
@@ -179,13 +179,13 @@ std::shared_ptr<HttpContainer> HttpRequestArduino::perform(const char *url, cons
     ESP_LOGW(TAG, "HTTP Request failed; URL: %s; Error: %s", url,
              HTTPClient::errorToString(container->status_code).c_str());
 
-    this->status_momentary_error(1000);
+    this->signal_error();
     container->end();
     return nullptr;
   }
   if (!is_success(container->status_code)) {
     ESP_LOGE(TAG, "HTTP Request failed; URL: %s; Code: %d", url, container->status_code);
-    this->status_momentary_error(1000);
+    this->signal_error();
     // Still return the container, so it can be used to get the status code and error message
   }
 

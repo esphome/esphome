@@ -10,11 +10,16 @@ namespace esphome::homematicip {
 static constexpr uint8_t PAIRING_REQUEST = 0x10;
 static constexpr uint8_t PAIRING_ACCEPT = 0x20;
 static constexpr uint8_t PAIRING_CONFIRMATION = 0x30;
+static constexpr uint8_t READY_TO_UNPAIR = 0xF1;
 static constexpr uint8_t VIA_LABEL_KEY = 2;  // The second one of an accept: which key protects the network key
 
 // Where the parts of a request start
 static constexpr size_t REQUEST_SGTIN = 1;
 static constexpr size_t REQUEST_TYPE = 15;
+#ifdef USE_HOMEMATICIP_CUSTOM
+static constexpr size_t REQUEST_VERSION = 19;
+static constexpr size_t REQUEST_MODE = 22;
+#endif
 static constexpr size_t REQUEST_NONCE = 24;
 static constexpr size_t REQUEST_KEY_PART = 32;
 static constexpr size_t REQUEST_SIZE = 40;
@@ -44,6 +49,10 @@ optional<PairingRequest> PairingRequest::parse(const Frame &frame) {
     return {};
   return PairingRequest{.sgtin = payload.subspan<REQUEST_SGTIN, std::tuple_size_v<Sgtin>>(),
                         .type = encode_value<uint32_t>(&payload[REQUEST_TYPE]),
+#ifdef USE_HOMEMATICIP_CUSTOM
+                        .version = payload.subspan<REQUEST_VERSION, 3>(),
+                        .mode = payload.subspan<REQUEST_MODE, 2>(),
+#endif
                         .nonce = payload.subspan<REQUEST_NONCE, 4>(),
                         .key_part = payload.subspan<REQUEST_KEY_PART, 8>()};
 }
@@ -80,6 +89,10 @@ PairingAccept make_pairing_accept(const Label &label, const PairingRequest &requ
 
 bool confirms_pairing(const Frame &frame) {
   return frame.content() == Content::CONTENT_NETWORK_MANAGEMENT && frame.payload()[0] == PAIRING_CONFIRMATION;
+}
+
+bool is_ready_to_unpair(const Frame &frame) {
+  return frame.content() == Content::CONTENT_NETWORK_MANAGEMENT && frame.payload()[0] == READY_TO_UNPAIR;
 }
 
 }  // namespace esphome::homematicip

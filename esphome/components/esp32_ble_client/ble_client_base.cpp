@@ -103,9 +103,11 @@ void BLEClientBase::dump_config() {
 
 #ifdef USE_ESP32_BLE_DEVICE
 bool BLEClientBase::parse_device(const espbt::ESPBTDevice &device) {
-  if (!this->auto_connect_)
-    return false;
   if (this->address_ == 0 || device.address_uint64() != this->address_)
+    return false;
+  // Kept without auto_connect too: a later connect() needs it to reach a device with a random address
+  this->remote_addr_type_ = device.get_address_type();
+  if (!this->auto_connect_)
     return false;
   if (this->state() != espbt::ClientState::IDLE)
     return false;
@@ -120,7 +122,6 @@ bool BLEClientBase::parse_device(const espbt::ESPBTDevice &device) {
 
   this->set_state(espbt::ClientState::DISCOVERED);
   this->set_address(device.address_uint64());
-  this->remote_addr_type_ = device.get_address_type();
   return true;
 }
 #endif

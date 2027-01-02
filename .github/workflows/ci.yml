@@ -354,12 +354,15 @@ jobs:
           - macOS-latest
           - windows-latest
         exclude:
-          # Minimize CI resource usage
-          # by only running the Python version
-          # version used for docker images on Windows and macOS
+          # Save runner time: Linux covers every Python version
           - python-version: "3.13"
             os: windows-latest
+          # macOS runners are scarce, so only the newest version runs there
+          - python-version: "3.12"
+            os: macOS-latest
           - python-version: "3.13"
+            os: macOS-latest
+          - python-version: "3.14"
             os: macOS-latest
     runs-on: ${{ matrix.os }}
     needs:

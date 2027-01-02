@@ -13,6 +13,10 @@ DEPENDENCIES = ["uart"]
 
 CONF_PEER_ID = "peer_id"
 
+# How long the bridge waits after the last chunk from a UART that hands over bytes in chunks (TCP, USB) before it sends
+# them on. Keep in sync with CHUNKED_FRAME_GAP_US in uart_bridge.cpp.
+CHUNKED_FRAME_GAP_MS = 50
+
 UARTBridge = uart_ns.class_("UARTBridge", cg.Component)
 UARTBridgePipe = uart_ns.class_("UARTBridgePipe")
 
