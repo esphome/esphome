@@ -2634,6 +2634,40 @@ def test_validate_bytes_negative_exponent() -> None:
 
 
 # ---------------------------------------------------------------------------
+# raw_data
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("hi", b"hi"),
+        ("", b""),
+        ("é", b"\xc3\xa9"),
+        ([0x01, "0xFF", 16], [0x01, 0xFF, 16]),
+        ([], []),
+    ],
+)
+def test_raw_data(value: str | list, expected: bytes | list[int]) -> None:
+    assert cv.raw_data(value) == expected
+
+
+@pytest.mark.parametrize("value", [5, None, {"a": 1}, [256], [-1], ["x"]])
+def test_raw_data_invalid(value: object) -> None:
+    with pytest.raises(Invalid):
+        cv.raw_data(value)
+
+
+def test_raw_data_length_counts_bytes() -> None:
+    with pytest.raises(Invalid):
+        cv.All(cv.raw_data, cv.Length(max=1))("é")
+
+
+def test_raw_data_schema_is_extractable() -> None:
+    assert cv.raw_data(SCHEMA_EXTRACT)([0x01]) == [0x01]
+
+
+# ---------------------------------------------------------------------------
 # hostname / domain / domain_name / ssid
 # ---------------------------------------------------------------------------
 

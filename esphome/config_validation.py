@@ -1814,6 +1814,21 @@ def validate_bytes(value):
     return int(mantissa * multiplier)
 
 
+@schema_extractor("schema")
+def raw_data(value: typing.Any) -> bytes | list[int]:
+    """Validate data to send or match, given as a string or as a list of bytes.
+
+    A string becomes its UTF-8 bytes, so ``cv.Length`` after this counts bytes, not characters.
+    """
+    if value is SCHEMA_EXTRACT:
+        return ensure_list(hex_uint8_t)
+    if isinstance(value, str):
+        return value.encode("utf-8")
+    if isinstance(value, list):
+        return Schema([hex_uint8_t])(value)
+    raise Invalid("data must either be a string wrapped in quotes or a list of bytes")
+
+
 def hostname(value):
     """Validate that the value is a valid hostname.
 
