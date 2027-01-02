@@ -170,6 +170,36 @@ TEST_F(CustomDeviceTest, SaysThatACommandWasReplaced) {
   EXPECT_TRUE(this->switch_.relay);
 }
 
+// At any moment until the hub gives up. Once it was sent, the device may have carried it out.
+TEST_F(CustomDeviceTest, SaysThatACommandWasReplacedOnlyIfItWasNotSent) {
+  this->pair_(this->switch_);
+  int sent = 0, not_sent = 0;
+  for (uint32_t pause = 0; pause < 8000; pause += 100) {
+    SCOPED_TRACE(pause);
+    this->radio_.loss = 0;
+    this->run_(20000);
+    delay(5 * 60 * 1000);
+    this->run_(1);
+    this->radio_.loss = 1;
+    if (pause % 200 == 0) {  // Then the hub first asks for the counter
+      this->device_->request_status();
+      this->run_(20000);
+    }
+    const std::string first = this->log_of_([&] {
+      this->device_->send_message("86090204c8");
+      this->run_(pause);
+    });
+    if (first.find("Device 1: no reply") != std::string::npos)
+      continue;
+    const bool was_sent = first.find("Device 1 is to get 86") != std::string::npos;
+    (was_sent ? sent : not_sent)++;
+    const std::string second = this->log_of_([this] { this->device_->send_message("860902040000000000"); });
+    EXPECT_EQ(second.find("This command replaces") == std::string::npos, was_sent);
+  }
+  EXPECT_GT(sent, 0);
+  EXPECT_GT(not_sent, 0);
+}
+
 TEST_F(CustomDeviceTest, SendsNothingElse) {
   this->pair_(this->switch_);
   const int commands = this->switch_.commands;

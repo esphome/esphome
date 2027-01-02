@@ -1,9 +1,17 @@
 #ifdef USE_HOST
 #include "fake_device.h"
 
+#include <gmock/gmock.h>
+
+#include <string>
 #include <utility>
 
+#include "esphome/components/logger/logger.h"
+
 namespace esphome::homematicip::testing {
+
+using ::testing::HasSubstr;
+using ::testing::Not;
 
 struct ConfigurableDevice : public FakeDevice {
   explicit ConfigurableDevice(Radio &radio) : FakeDevice(radio, 354) {}
@@ -470,6 +478,26 @@ class CustomSettingTest : public SettingTest {
     this->written_ = std::make_unique<Setting>(this->device_.get(), 0, 0, 0, 1);  // As the action creates it
     this->hub_->register_device(this->device_.get());
   }
+  template<typename F> std::string log_of_(F &&run) {
+    const uint32_t baud_rate = logger::global_logger->get_baud_rate();
+    logger::global_logger->set_baud_rate(115200);
+    ::testing::internal::CaptureStdout();
+    run();
+    logger::global_logger->set_baud_rate(baud_rate);
+    return ::testing::internal::GetCapturedStdout();
+  }
+  std::string log_of_writing_() {
+    return this->log_of_([this] {
+      this->device_->write_setting(3, 1, 0x91, 2, 1);
+      this->run_(20000);
+    });
+  }
+  /// Nothing keeps the next one from being written.
+  void expect_that_writing_works_() {
+    const int stored = this->memory_.stored;
+    EXPECT_THAT(this->log_of_writing_(), Not(HasSubstr("not written")));
+    EXPECT_EQ(this->memory_.stored, stored + 1);
+  }
   std::unique_ptr<Setting> written_;
 };
 
@@ -502,7 +530,6 @@ TEST_F(CustomSettingTest, WritesNothingWithAWrongNumber) {
   EXPECT_EQ(this->memory_.memory.size(), 1u);
 }
 
-// It would wear out the memory of the device
 // It waits while the device does not answer something else
 TEST_F(CustomSettingTest, AnotherRequestThatFailsDoesNotDisturbIt) {
   this->pair_();
@@ -521,6 +548,116 @@ TEST_F(CustomSettingTest, AnotherRequestThatFailsDoesNotDisturbIt) {
     EXPECT_GT(this->memory_.stored, stored);
     EXPECT_EQ(this->memory_.memory[(std::array<uint8_t, 3>{3, 1, 0x91})], 3);
   }
+}
+
+// Never without a word, whatever fails: another request, or one of its own steps while a command comes
+TEST_F(CustomSettingTest, IsWrittenOrTheLogSaysThatItIsNot) {
+  this->pair_();
+  for (const uint8_t deaf_to : {4, 5}) {
+    int dropped = 0;
+    for (uint32_t pause = 0; pause < 7000; pause += 250) {
+      SCOPED_TRACE(::testing::Message() << unsigned(deaf_to) << " " << pause);
+      delay(10 * 60 * 1000);  // So that there is airtime
+      this->run_(1);
+      const int stored = this->memory_.stored;
+      this->memory_.deaf_to = deaf_to;
+      if (deaf_to == 4)
+        this->device_->read_settings(3, 1);
+      const std::string log = this->log_of_([&] {
+        if (deaf_to == 5)
+          this->device_->write_setting(3, 1, 0x91, 2, 1);
+        this->run_(pause);
+        if (deaf_to == 5) {
+          this->device_->send_message("86090204c8");
+        } else {
+          this->device_->write_setting(3, 1, 0x91, 2, 1);
+        }
+        this->run_(20000);
+      });
+      const bool is_dropped = this->memory_.stored == stored;
+      dropped += is_dropped;
+      EXPECT_EQ(log.find("the setting was not written") != std::string::npos, is_dropped) << log;
+      this->memory_.deaf_to = 0;
+      this->run_(5000);
+      EXPECT_EQ(this->memory_.stored, stored + !is_dropped);  // Nor later
+    }
+    EXPECT_GT(dropped, 0);
+  }
+  this->expect_that_writing_works_();
+}
+
+// Each time it proves that it is there, the hub asks for the state first
+TEST_F(CustomSettingTest, DoesNotGoOnForeverIfTheDeviceNeverAnswers) {
+  this->pair_();
+  this->memory_.only_acknowledges = true;
+  this->device_->request_status();
+  EXPECT_THAT(this->log_of_writing_(), HasSubstr("the setting was not written"));
+  const size_t sent = this->radio_.sent.size();
+  this->run_(60000);
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+  this->memory_.only_acknowledges = false;
+  this->expect_that_writing_works_();
+}
+
+TEST_F(CustomSettingTest, IsDroppedWithoutAirtime) {
+  this->pair_();
+  std::string log;
+  for (int i = 0; i < 5000 && log.find("airtime used up") == std::string::npos; i++) {
+    log = this->log_of_([this] {
+      this->device_->read_settings(3, 1);
+      this->run_(730);
+    });
+  }
+  ASSERT_THAT(log, HasSubstr("no setting read or written"));
+  EXPECT_THAT(this->log_of_writing_(), HasSubstr("no setting read or written"));
+  for (int i = 0; i < 70; i++) {
+    delay(60 * 1000);
+    this->run_(1000);
+  }
+  EXPECT_EQ(this->memory_.stored, 0);
+  this->expect_that_writing_works_();
+}
+
+// A board does not know it right after the start
+TEST_F(CustomSettingTest, IsDroppedWithoutTheTime) {
+  this->pair_();
+  this->run_(10000);
+  this->radio_.forget_listeners();
+  std::destroy_at(&this->preferences_);  // Nothing is stored
+  std::construct_at(&this->preferences_);
+  const auto timestamp = std::exchange(this->clock_.timestamp, 0);
+  this->create_();
+  this->start_();
+  EXPECT_THAT(this->log_of_writing_(), HasSubstr("no setting read or written"));
+  this->clock_.timestamp = timestamp + 1000;
+  this->run_(20000);
+  EXPECT_EQ(this->memory_.stored, 0);
+  this->expect_that_writing_works_();
+}
+
+TEST_F(CustomSettingTest, IsDroppedIfTheDeviceWasUnpaired) {
+  this->pair_();
+  this->hub_->unpair(1);
+  this->run_until_([this] { return !this->memory_.paired; });
+  this->memory_.next_request = 0;
+  this->run_(5000);
+  for (int i = 0; i < 2; i++)
+    EXPECT_THAT(this->log_of_writing_(), HasSubstr("the setting was not written, as it was unpaired"));
+  this->pair_again_();
+  this->run_(10000);
+  EXPECT_EQ(this->memory_.stored, 0);
+  this->expect_that_writing_works_();
+}
+
+TEST_F(SettingTest, AnActionDoesNotChangeWhereASettingOfAKnownModelIs) {
+  this->pair_();
+  const auto before = this->memory_.memory;
+  this->device_->write_setting(3, 1, 0x91, 2, 1);
+  this->run_(3000);
+  EXPECT_EQ(this->memory_.memory, before);
+  this->lock_->set(1);
+  this->run_(3000);
+  EXPECT_EQ(this->memory_.memory[this->lock_address_], 1);
 }
 
 TEST_F(CustomSettingTest, IsDroppedWhenTheDeviceIsPaired) {
