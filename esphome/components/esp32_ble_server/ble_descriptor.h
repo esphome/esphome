@@ -2,14 +2,14 @@
 
 #include "esphome/components/esp32_ble/ble_uuid.h"
 #include "esphome/components/bytebuffer/bytebuffer.h"
+#include "esphome/core/helpers.h"
 
 #ifdef USE_ESP32
 
 #include <esp_gatt_defs.h>
 #include <esp_gatts_api.h>
 #include <span>
-#include <functional>
-#include <memory>
+#include <utility>
 
 namespace esphome::esp32_ble_server {
 
@@ -18,6 +18,12 @@ using namespace bytebuffer;
 
 class BLECharacteristic;
 
+/// Free the callable in a slot and store another one; nullptr leaves the slot unset.
+template<typename... Ts, typename F> void replace_callback(Callback<void(Ts...)> &slot, F &&callback) {
+  slot.free_if_boxed();
+  slot = Callback<void(Ts...)>::create_owned(std::forward<F>(callback));
+}
+
 // Base class for BLE descriptors
 class BLEDescriptor {
  public:
@@ -25,6 +31,8 @@ class BLEDescriptor {
   BLEDescriptor(ESPBTUUID uuid, uint16_t max_len, esp_gatt_perm_t permissions);
   virtual ~BLEDescriptor();
   void do_create(BLECharacteristic *characteristic);
+  /// The stack dropped its copy of the value; the next do_create() hands it over again.
+  void do_delete() { this->state_ = INIT; }
   ESPBTUUID get_uuid() const { return this->uuid_; }
 
   void set_value(const uint8_t *data, size_t length);
@@ -32,25 +40,29 @@ class BLEDescriptor {
   void set_value(std::initializer_list<uint8_t> data);
   void set_value(ByteBuffer buffer) { this->set_value(buffer.get_data()); }
 
-  void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
+  void gatts_event_handler(esp_gatts_cb_event_t event, esp_ble_gatts_cb_param_t *param,
+                           BLECharacteristic *characteristic);
 
   bool is_created() { return this->state_ == CREATED; }
+  bool is_creating() const { return this->state_ == CREATING || this->state_ == CREATING_CHANGED; }
   bool is_failed() { return this->state_ == FAILED; }
 
-  // Direct callback registration - only allocates when callback is set
-  void on_write(std::function<void(std::span<const uint8_t>, uint16_t)> &&callback) {
-    this->on_write_callback_ =
-        std::make_unique<std::function<void(std::span<const uint8_t>, uint16_t)>>(std::move(callback));
+  template<typename F> void on_write(F &&callback) {
+    replace_callback(this->on_write_callback_, std::forward<F>(callback));
   }
 
  protected:
-  BLECharacteristic *characteristic_{nullptr};
+  /// Give the value to the Bluetooth stack, which answers reads from its own copy. Empty without the set_value action.
+  void publish_value_();
+
+  friend class BLECharacteristic;
+  BLEDescriptor *next_{nullptr};  // In the characteristic's list
   ESPBTUUID uuid_;
   uint16_t handle_{0xFFFF};
 
   esp_attr_value_t value_{};
 
-  std::unique_ptr<std::function<void(std::span<const uint8_t>, uint16_t)>> on_write_callback_;
+  Callback<void(std::span<const uint8_t>, uint16_t)> on_write_callback_{};
 
   esp_gatt_perm_t permissions_;
 
@@ -58,6 +70,7 @@ class BLEDescriptor {
     FAILED = 0x00,
     INIT,
     CREATING,
+    CREATING_CHANGED,  // set_value() ran after do_create()
     CREATED,
   } state_{INIT};
 };

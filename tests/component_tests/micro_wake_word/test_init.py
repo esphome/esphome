@@ -1,5 +1,6 @@
 """Tests for micro_wake_word local model validation."""
 
+from contextlib import AbstractContextManager, nullcontext
 import json
 import logging
 from pathlib import Path
@@ -7,13 +8,22 @@ from typing import Any
 
 import pytest
 
+from esphome.components.esp32 import KEY_VARIANT, VARIANT_ESP32C3, VARIANT_ESP32S3
 from esphome.components.micro_wake_word import (
+    CONF_MODELS,
+    CONF_PLAYBACK_REJECTION,
     CONF_RING_BUFFER_DURATION,
+    CONF_TASK_CORE,
+    CONF_VAD,
     CONFIG_SCHEMA,
     LOCAL_SCHEMA,
+    TYPE_LOCAL,
+    _feature_step_size_validate,
+    _validate_playback_model,
+    _warn_playback_task_core,
 )
 import esphome.config_validation as cv
-from esphome.const import PlatformFramework
+from esphome.const import CONF_ID, CONF_MODEL, CONF_PATH, CONF_TYPE, PlatformFramework
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -143,3 +153,124 @@ def test_local_schema_bad_manifest_does_not_raise(
 
     assert _registered_files() == []
     assert "Not registering a model file" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("vad_step_size", "expectation"),
+    [
+        pytest.param(10, nullcontext(), id="matching"),
+        pytest.param(
+            20,
+            pytest.raises(cv.Invalid, match="different features step sizes"),
+            id="different",
+        ),
+    ],
+)
+def test_vad_feature_step_size_must_match_wake_word_models(
+    config_dir: Path, vad_step_size: int, expectation: AbstractContextManager
+) -> None:
+    """The VAD model shares the audio frontend, so its step size is validated too."""
+    vad_manifest = {
+        **MANIFEST,
+        "wake_word": "vad",
+        "micro": {**MANIFEST["micro"], "feature_step_size": vad_step_size},
+    }
+    (config_dir / "models" / "vad.json").write_text(json.dumps(vad_manifest))
+    config = {
+        CONF_MODELS: [
+            {
+                CONF_MODEL: {
+                    CONF_TYPE: TYPE_LOCAL,
+                    CONF_PATH: config_dir / "models" / "hey_jarvis.json",
+                }
+            }
+        ],
+        CONF_VAD: {
+            CONF_MODEL: {
+                CONF_TYPE: TYPE_LOCAL,
+                CONF_PATH: config_dir / "models" / "vad.json",
+            }
+        },
+    }
+
+    with expectation:
+        _feature_step_size_validate(config)
+
+
+@pytest.mark.parametrize(
+    ("wake_word", "target", "expectation"),
+    [
+        pytest.param("stop", "stop", nullcontext(), id="wake-word"),
+        pytest.param(
+            "vad",
+            "stop",
+            pytest.raises(cv.Invalid, match="requires a compiled-in wake word model"),
+            id="vad",
+        ),
+        pytest.param(
+            "stop",
+            "other",
+            pytest.raises(cv.Invalid, match="requires a compiled-in wake word model"),
+            id="not-compiled-in",
+        ),
+    ],
+)
+def test_playback_rejection_needs_a_wake_word_model(
+    config_dir: Path,
+    wake_word: str,
+    target: str,
+    expectation: AbstractContextManager,
+) -> None:
+    """A VAD model never fires a detection, so there is nothing to reject."""
+    path = config_dir / "models" / "hey_jarvis.json"
+    path.write_text(json.dumps({**MANIFEST, "wake_word": wake_word}))
+    config = {
+        CONF_MODELS: [
+            {
+                CONF_ID: "stop",
+                CONF_MODEL: {CONF_TYPE: TYPE_LOCAL, CONF_PATH: path},
+            }
+        ],
+        CONF_PLAYBACK_REJECTION: {CONF_MODEL: target},
+    }
+
+    with expectation:
+        _validate_playback_model(config)
+
+
+@pytest.mark.parametrize(
+    ("variant", "task_core", "sdkconfig", "warned"),
+    [
+        pytest.param(VARIANT_ESP32S3, -1, {}, True, id="any-core"),
+        pytest.param(VARIANT_ESP32S3, 1, {}, True, id="core-1"),
+        pytest.param(VARIANT_ESP32S3, 0, {}, False, id="core-0"),
+        pytest.param(
+            VARIANT_ESP32S3,
+            -1,
+            {"CONFIG_FREERTOS_UNICORE": "y"},
+            False,
+            id="unicore",
+        ),
+        pytest.param(VARIANT_ESP32C3, -1, {}, False, id="single-core"),
+    ],
+)
+def test_playback_rejection_warns_off_core_0(
+    set_core_config: SetCoreConfigCallable,
+    caplog: pytest.LogCaptureFixture,
+    variant: str,
+    task_core: int,
+    sdkconfig: dict[str, str],
+    warned: bool,
+) -> None:
+    """The inference task drops reference audio on the core of the loopback task."""
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_VARIANT: variant},
+        full_config={"esp32": {"framework": {"sdkconfig_options": sdkconfig}}},
+    )
+    config = {CONF_TASK_CORE: task_core, CONF_PLAYBACK_REJECTION: {}}
+
+    with caplog.at_level(logging.WARNING):
+        _warn_playback_task_core(config)
+
+    assert ("set task_core: 0" in caplog.text) is warned

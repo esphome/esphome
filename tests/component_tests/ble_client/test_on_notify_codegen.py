@@ -29,5 +29,7 @@ def test_on_notify_wiring(
         )
     # No trigger node is registered on the client for on_notify any more.
     assert main_cpp.count("test_blec->register_ble_node(") == 2
+    assert get_define_value("BLE_CLIENT_ON_CONNECT_COUNT") is None
+    assert get_define_value("BLE_CLIENT_ON_DISCONNECT_COUNT") is None
     assert get_define_value("USE_BLE_SENSOR_ON_NOTIFY") is not None
     assert get_define_value("USE_BLE_TEXT_SENSOR_ON_NOTIFY") is not None

@@ -12,7 +12,8 @@
 #include "esphome/core/automation.h"
 #endif
 
-// Platforms whose UARTs apply changed settings with load_settings()
+// Platforms whose UARTs apply changed settings with load_settings(). On LibreTiny it is compiled in only when a
+// component asks for it in codegen with uart.request_load_settings().
 #if defined(USE_ESP8266) || defined(USE_ESP32) || defined(USE_ZEPHYR)
 #define USE_UART_LOAD_SETTINGS
 #endif
@@ -36,13 +37,11 @@ enum UARTFlowControl : uint8_t {
   UART_FLOW_CONTROL_XON_XOFF,
 };
 
-#ifdef USE_UART_DEBUGGER
 enum UARTDirection : uint8_t {
   UART_DIRECTION_RX,
   UART_DIRECTION_TX,
   UART_DIRECTION_BOTH,
 };
-#endif
 
 const LogString *parity_to_str(UARTParityOptions parity);
 
@@ -209,6 +208,9 @@ class UARTComponent {
   // of 0 counts as 1.
   uint32_t wire_time_us(size_t chars) const;
 
+  // The Modbus RTU frame gap: 3.5 characters, at least 1750 us, rounded up so it never ends early.
+  uint32_t frame_gap_us() const;
+
   // Set the baud rate for UART communication.
   // @param baud_rate Baud rate in bits per second.
   void set_baud_rate(uint32_t baud_rate) { baud_rate_ = baud_rate; }
@@ -238,7 +240,13 @@ class UARTComponent {
    *
    * This will load the current UART interface with the latest settings (baud_rate, parity, etc).
    */
+#ifdef USE_LIBRETINY
+  // Not pure on LibreTiny so UART implementations without it still build. Without an override the settings are
+  // not changed, and a warning says so once.
+  virtual void load_settings(bool dump_config);
+#else
   virtual void load_settings(bool dump_config) = 0;
+#endif
 
   /**
    * Load the UART settings.

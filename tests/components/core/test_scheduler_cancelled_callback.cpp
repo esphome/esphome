@@ -4,10 +4,8 @@
 
 #include <gtest/gtest.h>
 
-#include <chrono>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace esphome::core::testing {
@@ -27,7 +25,7 @@ TEST(Scheduler, TimeoutAddedByACancelledCallbackIsVisibleAfterCall) {
     scheduler.cancel_timeout(&component, "first");
     scheduler.set_timeout(&component, "second", 100, [&fired]() { fired = true; });
   });
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  delay(5);
   scheduler.call(millis());
 
   auto next = scheduler.next_schedule_in(millis());
@@ -37,7 +35,7 @@ TEST(Scheduler, TimeoutAddedByACancelledCallbackIsVisibleAfterCall) {
   EXPECT_LE(next_ms, 100u);
   EXPECT_FALSE(fired);
 
-  std::this_thread::sleep_for(std::chrono::milliseconds(120));
+  delay(120);
   scheduler.call(millis());
   EXPECT_TRUE(fired);
   EXPECT_FALSE(scheduler.next_schedule_in(millis()).has_value());
@@ -57,7 +55,7 @@ TEST(Scheduler, CancelledItemOfFailedComponentIsCountedAsRemoved) {
   scheduler.process_to_add();
   scheduler.cancel_timeout(&failing, "cancelled");
   failing.mark_failed();
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  delay(5);
   scheduler.call(millis());
 
   // Four cancelled items behind a live one stay below the full cleanup threshold of five, so their callbacks are
@@ -95,7 +93,7 @@ TEST(Scheduler, NameInAnotherBufferWithEqualTextMatches) {
 
   scheduler.set_timeout(&component, first, 1, [&replaced_runs]() { replaced_runs += 10; });
   scheduler.set_timeout(&component, second, 1, [&replaced_runs]() { replaced_runs += 1; });
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  delay(5);
   scheduler.call(millis());
 
   EXPECT_FALSE(cancelled_ran);

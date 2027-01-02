@@ -7,6 +7,7 @@
 #include "esphome/core/progmem.h"
 #include "esphome/core/version.h"
 
+#include "esphome/components/improv_base/wifi_network_entry.h"
 #include "esphome/components/logger/logger.h"
 #include "esphome/components/network/util.h"
 #ifdef USE_WIFI
@@ -93,6 +94,10 @@ void ImprovSerialComponent::loop() {
       wifi->get_connect_attempts() > WIFI_CONNECT_ATTEMPT_LIMIT) {
     this->cancel_timeout(WIFI_CONNECT_TIMEOUT_ID);
     this->on_wifi_connect_failed_();
+  }
+  if (wifi != nullptr && wifi->is_network_list_ready()) {
+    this->send_wifi_networks_();
+    wifi->end_network_list_scan();
   }
 #endif
 }
@@ -196,6 +201,31 @@ void ImprovSerialComponent::send_version_info_() {
   this->send_response_(builder.finish(false));
 }
 
+void ImprovSerialComponent::send_wifi_networks_() {
+  // Declared out here because the terminating empty response is sent with or without Wi-Fi
+  std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
+#ifdef USE_WIFI
+  const auto &results = wifi::global_wifi_component->get_scan_result();
+  for (const auto &scan : results) {
+    bool with_auth = false;
+    if (!wifi::should_show_scan_entry(results, scan, with_auth))
+      continue;
+    // YESNO points to flash on ESP8266
+    char auth[4];
+    ESPHOME_strncpy_P(auth, YESNO(with_auth), sizeof(auth));
+    // Each network goes in its own response; SSID(32) + RSSI(4) + YESNO(3) always fit
+    improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
+    improv_base::WiFiNetworkEntry(scan, auth).add_to(builder);
+    // The request was valid, but don't send more entries or mark a partial list complete.
+    if (!this->send_response_(builder.finish(false)))
+      return;
+  }
+#endif  // USE_WIFI
+  // Send empty response to signify the end of the list.
+  improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
+  this->send_response_(builder.finish(false));
+}
+
 bool ImprovSerialComponent::parse_improv_serial_byte_(uint8_t byte) {
   const size_t at = this->rx_len_;
   ESP_LOGV(TAG, "Byte: 0x%02X", byte);
@@ -293,35 +323,12 @@ bool ImprovSerialComponent::parse_improv_payload_(improv::ImprovCommand &command
       return true;
     }
     case improv::GET_WIFI_NETWORKS: {
-      // Declared out here because the terminating empty response is sent with or without Wi-Fi
-      std::array<uint8_t, improv::RPC_RESPONSE_MAX_SIZE> buf;
 #ifdef USE_WIFI
-      const auto &results = wifi->get_scan_result();
-      for (const auto &scan : results) {
-        bool with_auth = false;
-        if (!wifi::should_show_scan_entry(results, scan, with_auth))
-          continue;
-        // Send each ssid separately to avoid overflowing the buffer
-        char rssi_buf[5];  // int8_t: -128 to 127, max 4 chars + null
-        char *rssi_end = int8_to_str(rssi_buf, scan.get_rssi());
-        *rssi_end = '\0';
-        improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
-        // SSID(32) + RSSI(4) + YESNO(3) entries always fit the payload
-        const auto &ssid = scan.get_ssid();
-        builder.add_string(ssid.c_str(), ssid.size());
-        builder.add_string(rssi_buf, rssi_end - rssi_buf);
-        // YESNO points to flash on ESP8266
-        char auth[4];
-        ESPHOME_strncpy_P(auth, YESNO(with_auth), sizeof(auth));
-        builder.add_string(auth, strlen(auth));
-        // The request was valid, but don't send more entries or mark a partial list complete.
-        if (!this->send_response_(builder.finish(false)))
-          return true;
-      }
-#endif  // USE_WIFI
-      // Send empty response to signify the end of the list.
-      improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
-      this->send_response_(builder.finish(false));
+      // While connected, scan first; loop() then sends the list
+      if (wifi->start_network_list_scan())
+        return true;
+#endif
+      this->send_wifi_networks_();
       return true;
     }
     case improv::GET_NETWORK_STATE: {

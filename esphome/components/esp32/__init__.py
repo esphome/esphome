@@ -16,6 +16,7 @@ from esphome.components.const import (
     CONF_ENABLE_OTA_DOWNGRADE_PROTECTION,
     CONF_IGNORE_NOT_FOUND,
 )
+from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ADVANCED,
@@ -67,6 +68,11 @@ from esphome.helpers import (
     write_file_if_changed,
 )
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
+from esphome.signed_ota import (
+    CONF_SIGNED_OTA_VERIFICATION,
+    CONF_SIGNING_KEY,
+    CONF_VERIFICATION_KEYS,
+)
 from esphome.types import ConfigType
 from esphome.writer import clean_build, clean_cmake_cache
 
@@ -120,6 +126,12 @@ _LOGGER = logging.getLogger(__name__)
 AUTO_LOAD = ["preferences"]
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "esp32"
+
+# esp32_power_management adds the define for enable_gpio_wakeup
+FILTER_SOURCE_FILES = filter_source_files_from_defines(
+    {"gpio_wakeup.cpp": "USE_GPIO_LIGHTSLEEP_WAKEUP"}
+)
+
 IS_TARGET_PLATFORM = True
 
 CONF_ASSERTION_LEVEL = "assertion_level"
@@ -136,13 +148,10 @@ CONF_MIGRATE_PLAINTEXT = "migrate_plaintext"
 CONF_MINIMUM_CHIP_REVISION = "minimum_chip_revision"
 CONF_NVS_ENCRYPTION = "nvs_encryption"
 CONF_RELEASE = "release"
-CONF_SIGNED_OTA_VERIFICATION = "signed_ota_verification"
-CONF_SIGNING_KEY = "signing_key"
 CONF_SIGNING_SCHEME = "signing_scheme"
 CONF_SRAM1_AS_IRAM = "sram1_as_iram"
 CONF_SUBTYPE = "subtype"
 CONF_VERIFICATION_KEY = "verification_key"
-CONF_VERIFICATION_KEYS = "verification_keys"
 
 ARDUINO_FRAMEWORK_NAME = "framework-arduinoespressif32"
 ARDUINO_FRAMEWORK_PKG = f"pioarduino/{ARDUINO_FRAMEWORK_NAME}"
@@ -1195,12 +1204,9 @@ def _mbedtls_tls_compiled_out() -> bool:
     )
 
 
+# When to call the TLS helpers: https://developers.esphome.io/architecture/components/esp32_tls/
 def require_mbedtls_tls() -> None:
-    """Keep the mbedTLS TLS stack without compiling the esp-tls wrapper.
-
-    For code that talks to mbedTLS directly (wpa_supplicant's EAP client).
-    Components that use esp_tls call request_tls() instead.
-    """
+    """Keep the mbedTLS TLS stack without compiling the esp-tls wrapper."""
     _mbedtls_sdkconfig().tls_required = True
 
 
@@ -2375,33 +2381,23 @@ KEY_USB_SERIAL_JTAG_SECONDARY_REQUIRED = "usb_serial_jtag_secondary_required"
 KEY_FATFS_REQUIRED = "fatfs_required"
 KEY_ADC_ONESHOT_IRAM_REQUIRED = "adc_oneshot_iram_required"
 KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED = "libc_picolibc_newlib_compat_required"
+KEY_UART_ISR_IRAM_REQUIRED = "uart_isr_iram_required"
 KEY_LIBC_NEWLIB = "libc_newlib"
 
 
+# When to call the require_ helpers: https://developers.esphome.io/architecture/components/esp32/
 def require_vfs_select() -> None:
-    """Mark that VFS select support is required by a component.
-
-    Call this from components that use esp_vfs_eventfd or other VFS select features.
-    This prevents CONFIG_VFS_SUPPORT_SELECT from being disabled.
-    """
+    """Mark that VFS select support is required by a component."""
     CORE.data[KEY_VFS_SELECT_REQUIRED] = True
 
 
 def require_vfs_dir() -> None:
-    """Mark that VFS directory support is required by a component.
-
-    Call this from components that use directory functions (opendir, readdir, mkdir, etc.).
-    This prevents CONFIG_VFS_SUPPORT_DIR from being disabled.
-    """
+    """Mark that VFS directory support is required by a component."""
     CORE.data[KEY_VFS_DIR_REQUIRED] = True
 
 
 def require_vfs_termios() -> None:
-    """Mark that VFS termios support is required by a component.
-
-    Call this from components that use terminal I/O functions (usb_serial_jtag_vfs_*, etc.).
-    This prevents CONFIG_VFS_SUPPORT_TERMIOS from being disabled.
-    """
+    """Mark that VFS termios support is required by a component."""
     CORE.data[KEY_VFS_TERMIOS_REQUIRED] = True
 
 
@@ -2417,12 +2413,7 @@ def allow_insecure_tls() -> None:
 
 
 def require_certificate_bundle() -> None:
-    """Enable the mbedTLS root certificate bundle for this build.
-
-    The bundle is off by default; components that verify TLS server
-    certificates (http_request, audio streaming) call this so the bundle is
-    compiled and gen_crt_bundle runs only when something uses it.
-    """
+    """Enable the mbedTLS root certificate bundle for this build."""
     # esp_crt_bundle.c lives in the mbedtls component and calls
     # mbedtls_ssl_conf_*, so a bundle needs the TLS role but not esp-tls.
     require_mbedtls_tls()
@@ -2430,34 +2421,18 @@ def require_certificate_bundle() -> None:
 
 
 def require_full_certificate_bundle() -> None:
-    """Request the full certificate bundle instead of the common-CAs-only bundle.
-
-    By default, ESPHome uses CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN which
-    includes only CAs with >1% market share (~51 KB smaller than full bundle).
-    This covers ~99% of websites including Let's Encrypt, DigiCert, Google, Amazon.
-
-    Call this from components that need to connect to services using uncommon CAs.
-    """
+    """Request the full certificate bundle instead of the common-CAs-only bundle."""
     require_certificate_bundle()
     CORE.data[KEY_ESP32][KEY_FULL_CERT_BUNDLE] = True
 
 
 def require_usb_serial_jtag_secondary() -> None:
-    """Mark that USB Serial/JTAG secondary console is required by a component.
-
-    Call this from components (e.g., logger) that need USB Serial/JTAG console output.
-    This prevents CONFIG_ESP_CONSOLE_SECONDARY_USB_SERIAL_JTAG from being disabled.
-    """
+    """Mark that USB Serial/JTAG secondary console is required by a component."""
     CORE.data[KEY_ESP32][KEY_USB_SERIAL_JTAG_SECONDARY_REQUIRED] = True
 
 
 def require_mbedtls_ecp() -> None:
-    """Keep mbedTLS elliptic curve support (ECDH/ECDSA) without requesting TLS.
-
-    Call this from components that sign or verify with ECDSA outside a TLS
-    handshake (openthread's SRP host key). WiFi, Bluetooth and secure boot
-    select it through Kconfig on their own.
-    """
+    """Keep mbedTLS elliptic curve support (ECDH/ECDSA) without requesting TLS."""
     _mbedtls_sdkconfig().ecp_required = True
 
 
@@ -2482,18 +2457,12 @@ def request_psa_persistent_key_slots(count: int) -> None:
 
 
 def require_mbedtls_peer_cert() -> None:
-    """Keep the peer certificate after the TLS handshake (CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE).
-
-    A user sdkconfig_options value takes precedence.
-    """
+    """Keep the peer certificate after the TLS handshake (CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE)."""
     _mbedtls_sdkconfig().peer_cert_required = True
 
 
 def require_mbedtls_tls13() -> None:
-    """Offer TLS 1.3 next to TLS 1.2 (CONFIG_MBEDTLS_SSL_PROTO_TLS1_3).
-
-    Only affects builds where TLS is compiled in. A user sdkconfig_options value takes precedence.
-    """
+    """Offer TLS 1.3 next to TLS 1.2 (CONFIG_MBEDTLS_SSL_PROTO_TLS1_3)."""
     _mbedtls_sdkconfig().tls13_required = True
 
 
@@ -2503,25 +2472,12 @@ def require_mbedtls_pkcs7() -> None:
 
 
 def require_mbedtls_tls_server() -> None:
-    """Widen the TLS role to include the server-side handshake.
-
-    Only affects builds where TLS is compiled in; it prevents
-    CONFIG_MBEDTLS_TLS_CLIENT_ONLY from being selected. A component that
-    actually opens or accepts TLS/DTLS sessions must also call request_tls().
-    """
+    """Widen the TLS role to include the server-side handshake."""
     _mbedtls_sdkconfig().tls_server_required = True
 
 
 def require_mbedtls_tls_extras(options: Iterable[str] | None = None) -> None:
-    """Mark TLS features disabled by ``disable_mbedtls_tls_extras`` as required.
-
-    ``options`` names the entries of ``MBEDTLS_TLS_EXTRA_OPTIONS`` to keep;
-    omit it to keep all of them. Call this from components that need AES-CCM,
-    deterministic ECDSA signing, static RSA/ECDH key exchange, TLS
-    renegotiation or session tickets, or that run a TLS client against
-    servers ESPHome cannot vet (wpa_supplicant's EAP client). A user-supplied
-    sdkconfig_options value is never overridden either.
-    """
+    """Mark TLS features disabled by ``disable_mbedtls_tls_extras`` as required."""
     _mbedtls_sdkconfig().tls_extras_required.update(
         MBEDTLS_TLS_EXTRA_OPTIONS if options is None else options
     )
@@ -2533,12 +2489,7 @@ def require_mbedtls_sha512() -> None:
 
 
 def require_mbedtls_curve25519() -> None:
-    """Keep the Curve25519 curve (CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED) and elliptic curve support.
-
-    ESP-IDF 6 builds without TLS drop every curve but P-256. Call this from components that
-    do an X25519 key exchange outside TLS (Zigbee's dynamic link keys). A user sdkconfig_options
-    value takes precedence.
-    """
+    """Keep the Curve25519 curve (CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED) and elliptic curve support."""
     require_mbedtls_ecp()
     _mbedtls_sdkconfig().curve25519_required = True
 
@@ -2569,37 +2520,26 @@ def require_idf_version(
 
 
 def require_fatfs() -> None:
-    """Mark that FATFS support is required by a component.
-
-    Call this from components that use FATFS (e.g., SD card, storage components).
-    This prevents FATFS from being disabled when disable_fatfs is set, and builds the
-    IDF fatfs component with the components it requires.
-    """
+    """Mark that FATFS support is required by a component."""
     CORE.data[KEY_ESP32][KEY_FATFS_REQUIRED] = True
     include_builtin_idf_component("fatfs")
 
 
 def require_adc_oneshot_iram() -> None:
-    """Mark that ADC oneshot IRAM safety is required by a component.
-
-    Call this from components that use the ADC oneshot driver. When flash cache is
-    disabled (e.g., during NVS writes by WiFi, BLE, Zigbee, or power management),
-    the ADC oneshot read function must be in IRAM to avoid crashes.
-    This sets CONFIG_ADC_ONESHOT_CTRL_FUNC_IN_IRAM.
-    """
+    """Mark that ADC oneshot IRAM safety is required by a component."""
     CORE.data[KEY_ESP32][KEY_ADC_ONESHOT_IRAM_REQUIRED] = True
 
 
 def require_libc_picolibc_newlib_compat() -> None:
-    """Keep CONFIG_LIBC_PICOLIBC_NEWLIB_COMPATIBILITY enabled on IDF 6.0+.
-
-    Call this from components that link against precompiled Newlib binaries
-    referencing types/symbols the shim provides (e.g. zigbee). No-op on
-    IDF < 6.0.0.
-    """
+    """Keep CONFIG_LIBC_PICOLIBC_NEWLIB_COMPATIBILITY enabled on IDF 6.0+."""
     if idf_version() < cv.Version(6, 0, 0):
         return
     CORE.data[KEY_ESP32][KEY_LIBC_PICOLIBC_NEWLIB_COMPAT_REQUIRED] = True
+
+
+def require_uart_isr_iram() -> None:
+    """Mark that a component needs the UART to keep receiving during flash operations."""
+    CORE.data[KEY_ESP32][KEY_UART_ISR_IRAM_REQUIRED] = True
 
 
 def _parse_idf_component(value: str) -> ConfigType:
@@ -3037,6 +2977,20 @@ async def _write_arduino_libraries_sdkconfig() -> None:
 
 
 @coroutine_with_priority(CoroPriority.FINAL)
+async def _set_uart_isr_iram() -> None:
+    """Place the UART interrupt handler in IRAM when a component asked for it.
+
+    Runs at FINAL priority so every require_uart_isr_iram() call (default priority)
+    is seen before the option is written.
+    """
+    if not CORE.data[KEY_ESP32].get(KEY_UART_ISR_IRAM_REQUIRED, False):
+        return
+    # The handler calls the ISR functions of the ring buffer, which must be in IRAM too
+    add_idf_sdkconfig_option("CONFIG_RINGBUF_PLACE_ISR_FUNCTIONS_INTO_FLASH", False)
+    add_idf_sdkconfig_option("CONFIG_UART_ISR_IN_IRAM", True)
+
+
+@coroutine_with_priority(CoroPriority.FINAL)
 async def _set_libc_picolibc_newlib_compat() -> None:
     """Apply the PicolibC Newlib compatibility shim option on IDF 6.0+.
 
@@ -3070,6 +3024,11 @@ def uses_picolibc() -> bool:
         idf_version() >= cv.Version(6, 0, 0)
         and not CORE.data[KEY_ESP32][KEY_LIBC_NEWLIB]
     )
+
+
+def uses_riscv_picolibc() -> bool:
+    """Whether this is a RISC-V picolibc build, where tasks need less stack than on Xtensa."""
+    return uses_picolibc() and get_esp32_variant() not in XTENSA_VARIANTS
 
 
 def picolibc_task_stack_trim() -> int:
@@ -4244,6 +4203,9 @@ async def to_code(config):
     # FINAL priority: runs after every require_libc_picolibc_newlib_compat() call
     CORE.add_job(_set_libc_picolibc_newlib_compat)
 
+    # FINAL priority: runs after every require_uart_isr_iram() call
+    CORE.add_job(_set_uart_isr_iram)
+
     # FINAL priority: runs after every network/coexistence request_*() call
     CORE.add_job(_reconcile_network_sdkconfig)
 
@@ -4802,18 +4764,68 @@ def _decode_pc(config, addr):
     if not addr2line_path or not firmware_elf_path:
         _LOGGER.debug("decode_pc no addr2line")
         return
-    command = [str(addr2line_path), "-pfiaC", "-e", str(firmware_elf_path), addr]
-    try:
-        translation = subprocess.check_output(command, close_fds=False).decode().strip()
-    except Exception:  # noqa: BLE001  # pylint: disable=broad-except
-        _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+    if (translation := _addr2line(addr2line_path, firmware_elf_path, addr)) is None:
         return
 
     if "?? ??:0" in translation:
-        # Nothing useful
+        # Not in the firmware: code in the chip's mask ROM has no symbols there
+        if CORE.using_toolchain_esp_idf and (
+            rom_translation := _decode_rom_pc(addr2line_path, addr)
+        ):
+            _LOGGER.warning("Decoded %s", rom_translation)
         return
     translation = translation.replace(" at ??:?", "").replace(":?", "")
     _LOGGER.warning("Decoded %s", translation)
+
+
+def _addr2line(addr2line_path: str | Path, elf: str | Path, addr: str) -> str | None:
+    """addr2line's answer for ``addr`` in ``elf``, or None when it could not run."""
+    command = [str(addr2line_path), "-pfiaC", "-e", str(elf), addr]
+    try:
+        return subprocess.check_output(command, close_fds=False).decode().strip()
+    except Exception:  # noqa: BLE001  # pylint: disable=broad-except
+        _LOGGER.debug("Caught exception for command %s", command, exc_info=1)
+        return None
+
+
+def _decode_rom_pc(addr2line_path: str | Path, addr: str) -> str | None:
+    """Name an address in the chip's mask ROM, or None.
+
+    The firmware ELF has no symbols for ROM code (libc, the system timer and
+    other HAL helpers), so a fault there would otherwise not be decoded at
+    all. Espressif's ROM ELFs carry those symbols, one per ROM revision; when
+    a chip has more than one, the name is used only if every revision agrees.
+    """
+    from esphome.espidf import elf32, toolchain as idf_toolchain
+
+    address = int(addr, 16)
+    try:
+        rom_elfs = idf_toolchain.get_rom_elfs(get_esp32_variant())
+        # Code only: the RISC-V ROM ELFs also describe SRAM that the application
+        # reuses as heap and stacks, where a wild pointer would otherwise be named
+        # after a ROM linker symbol.
+        if not rom_elfs or not all(
+            any(start <= address < end for start, end in elf32.code_ranges(rom_elf))
+            for rom_elf in rom_elfs
+        ):
+            return None
+    except (OSError, ValueError) as err:
+        _LOGGER.debug("Not decoding %s with the ROM ELFs: %s", addr, err)
+        return None
+    names: set[str] = set()
+    for rom_elf in rom_elfs:
+        if (output := _addr2line(addr2line_path, rom_elf, addr)) is None:
+            return None
+        # ROM ELFs have symbols but no line info: "0x40020878: name at ??:?"
+        decoded_address, _, location = output.partition("\n")[0].partition(": ")
+        name = location.split(" at ", 1)[0].strip()
+        if not name or name.startswith("??"):
+            return None
+        names.add(name)
+    if len(names) != 1:
+        return None
+    rom_names = ", ".join(rom_elf.name for rom_elf in rom_elfs)
+    return f"{decoded_address}: {names.pop()} at ROM ({rom_names})"
 
 
 def _parse_register(config, regex, line):

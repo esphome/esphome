@@ -10,8 +10,8 @@
 // implements the whole set in its own source file, so the component itself carries no platform checks.
 namespace esphome::espnow::platform {
 
-// Bring up the station interface when no wifi component owns the radio
-void init_radio();
+// Bring up the station interface when no wifi component owns the radio; channel is the last one (0 if unknown)
+void init_radio(uint8_t channel);
 void set_channel(uint8_t channel);
 uint8_t get_channel();
 void read_mac(uint8_t *mac);

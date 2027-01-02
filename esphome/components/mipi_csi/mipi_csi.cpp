@@ -10,8 +10,10 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 
 #include <driver/i2c_master.h>
+#include <esp_heap_caps.h>
 #include <esp_cam_sensor_xclk.h>
 #include <esp_video_device.h>
 #include <esp_video_init.h>
@@ -70,6 +72,7 @@ void MipiCsiCamera::setup() {
     this->fail_(LOG_STR("Failed to start capture task"));
     return;
   }
+  this->setup_idle_requests_();
 }
 
 bool MipiCsiCamera::start_external_clock_() {
@@ -256,8 +259,81 @@ size_t MipiCsiCamera::configure_device_() {
     return 0;
 
   const size_t frame_size = static_cast<size_t>(this->width_) * this->height_ * this->bytes_per_pixel_;
-  return this->encoder_.init(this->width_, this->height_, frame_size) ? frame_size : 0;
+  return this->init_encoder_(frame_size) ? frame_size : 0;
 }
+
+bool MipiCsiCamera::init_encoder_(size_t frame_size) {
+#ifdef USE_MIPI_CSI_ROTATION
+  if (!this->init_rotation_(frame_size))
+    return false;
+  if (this->is_quarter_turn_())
+    return this->encoder_.init(this->height_, this->width_, frame_size);
+#endif
+  return this->encoder_.init(this->width_, this->height_, frame_size);
+}
+
+#ifdef USE_MIPI_CSI_ROTATION
+bool MipiCsiCamera::init_rotation_(size_t frame_size) {
+  // Config validation cannot check this when no resolution is configured
+  const uint8_t block_width = this->bytes_per_pixel_ == 3 ? 8 : 16;
+  if (this->is_quarter_turn_() && (this->height_ % block_width != 0 || this->width_ % 8 != 0)) {
+    ESP_LOGE(TAG,
+             "%ux%u cannot be rotated by %u degrees: the height must be a multiple of %u and the width a multiple of 8",
+             this->width_, this->height_, this->rotation_degrees_(), block_width);
+    return false;
+  }
+
+  ppa_client_config_t client_config{};
+  client_config.oper_type = PPA_OPERATION_SRM;
+  client_config.max_pending_trans_num = 1;
+  esp_err_t err = ppa_register_client(&client_config, &this->ppa_);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "Setting up the rotation hardware failed: %s", esp_err_to_name(err));
+    return false;
+  }
+
+  // Allocated in whole cache lines, as the PPA needs
+  jpeg_encode_memory_alloc_cfg_t memory_config{};
+  memory_config.buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER;
+  this->rotated_ = static_cast<uint8_t *>(jpeg_alloc_encoder_mem(frame_size, &memory_config, &this->rotated_size_));
+  if (this->rotated_ == nullptr) {
+    ESP_LOGE(TAG, "Failed to allocate %zu byte rotation buffer", frame_size);
+    return false;
+  }
+  return true;
+}
+
+bool MipiCsiCamera::rotate_frame_(const uint8_t *frame) {
+  const ppa_srm_color_mode_t color_mode =
+      this->bytes_per_pixel_ == 3 ? PPA_SRM_COLOR_MODE_RGB888 : PPA_SRM_COLOR_MODE_RGB565;
+
+  ppa_srm_oper_config_t config{};
+  config.in.buffer = frame;
+  config.in.pic_w = this->width_;
+  config.in.pic_h = this->height_;
+  config.in.block_w = this->width_;
+  config.in.block_h = this->height_;
+  config.in.srm_cm = color_mode;
+  config.out.buffer = this->rotated_;
+  config.out.buffer_size = this->rotated_size_;
+  config.out.pic_w = this->width_;
+  config.out.pic_h = this->height_;
+  if (this->is_quarter_turn_())
+    std::swap(config.out.pic_w, config.out.pic_h);
+  config.out.srm_cm = color_mode;
+  config.rotation_angle = static_cast<ppa_srm_rotation_angle_t>(this->rotation_);
+  config.scale_x = 1.0f;
+  config.scale_y = 1.0f;
+  config.mode = PPA_TRANS_MODE_BLOCKING;
+
+  esp_err_t err = ppa_do_scale_rotate_mirror(this->ppa_, &config);
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "Rotating a frame failed: %s", esp_err_to_name(err));
+    return false;
+  }
+  return true;
+}
+#endif
 
 bool MipiCsiCamera::read_back_format_() {
   v4l2_format actual{};
@@ -361,6 +437,15 @@ void MipiCsiCamera::fail_(const LogString *reason) {
     this->result_queue_ = nullptr;
   }
 
+#ifdef USE_MIPI_CSI_ROTATION
+  if (this->ppa_ != nullptr) {
+    ppa_unregister_client(this->ppa_);
+    this->ppa_ = nullptr;
+  }
+  heap_caps_free(this->rotated_);
+  this->rotated_ = nullptr;
+#endif
+
   if (this->fd_ >= 0) {
     // Ignored if the stream was never turned on: VIDIOC_STREAMOFF then just reports an error.
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -398,6 +483,14 @@ void MipiCsiCamera::dump_config() {
                 this->frame_buffer_count_,
                 LOG_STR_ARG(flip_state(this->flip_flags_, FLIP_HORIZONTAL_SET, FLIP_HORIZONTAL_ON)),
                 LOG_STR_ARG(flip_state(this->flip_flags_, FLIP_VERTICAL_SET, FLIP_VERTICAL_ON)));
+#ifdef USE_MIPI_CSI_ROTATION
+  uint16_t out_width = this->width_;
+  uint16_t out_height = this->height_;
+  if (this->is_quarter_turn_())
+    std::swap(out_width, out_height);
+  ESP_LOGCONFIG(TAG, "  Rotation: %u degrees clockwise, output %ux%u", this->rotation_degrees_(), out_width,
+                out_height);
+#endif
   if (this->xclk_pin_ >= 0) {
     ESP_LOGCONFIG(TAG, "  External clock: GPIO%d at %" PRIu32 " Hz", this->xclk_pin_, this->xclk_frequency_);
   }
@@ -406,6 +499,17 @@ void MipiCsiCamera::dump_config() {
 }
 
 /* ---------------- MipiCsiCamera: capture ---------------- */
+
+size_t MipiCsiCamera::encode_frame_(const FrameBuffer &frame) {
+#ifdef USE_MIPI_CSI_ROTATION
+  return this->rotate_frame_(frame.data) ? this->encoder_.encode(this->rotated_, this->rotated_size_) : 0;
+#else
+  // The encoder is handed the whole mapped buffer, as Espressif's reference does: the length is
+  // what bounds the cache invalidation before the JPEG engine's DMA reads it, so anything short
+  // of the region the camera wrote leaves stale data in the picture.
+  return this->encoder_.encode(frame.data, frame.length);
+#endif
+}
 
 void MipiCsiCamera::capture_task(void *param) {
   auto *self = static_cast<MipiCsiCamera *>(param);
@@ -423,15 +527,10 @@ void MipiCsiCamera::capture_task(void *param) {
     }
 
     if (self->frame_wanted_.load() && (buffer.flags & V4L2_BUF_FLAG_ERROR) == 0) {
-      // The encoder is handed the whole mapped buffer, as Espressif's reference does: the length is
-      // what bounds the cache invalidation before the JPEG engine's DMA reads it, so anything short
-      // of the region the camera wrote leaves stale data in the picture.
-      //
       // buffer.bytesused is not worth checking here. The CSI driver sets it to the configured frame
       // size rather than to the number of bytes it actually received, so it can never reveal a
       // short frame.
-      const FrameBuffer &mapped = self->buffers_[buffer.index];
-      size_t length = self->encoder_.encode(mapped.data, mapped.length);
+      size_t length = self->encode_frame_(self->buffers_[buffer.index]);
       // Reported even when encoding failed: a length of zero tells the main loop that the request
       // it recorded was not served, so that a still image request is not silently dropped.
       xQueueSend(self->result_queue_, &length, portMAX_DELAY);
@@ -462,29 +561,17 @@ void MipiCsiCamera::loop() {
       if (length == 0) {
         // Encoding failed. Hand the one-shot requests back so the clients waiting for a still image
         // are served by the next frame instead of waiting forever. Streams ask again on their own.
-        this->single_requesters_ |= static_cast<uint8_t>(this->pending_requesters_ & ~this->stream_requesters_.load());
-        this->pending_requesters_ = 0;
+        this->cancel_request_();
         return;
       }
-      this->reusable_image_->set_frame(this->encoder_.get_output_buffer(), length, this->pending_requesters_);
+      this->reusable_image_->set_frame(this->encoder_.get_output_buffer(), length, this->complete_request_());
       this->current_image_ = this->reusable_image_;
-      this->pending_requesters_ = 0;
-      for (uint8_t i = 0; i < this->listener_count_; i++) {
-        auto *listener = this->listeners_[i];
-        listener->on_camera_image(this->current_image_);
-      }
+      this->publish_image_(this->current_image_);
 #ifdef USE_MIPI_CSI_IMAGE_CALLBACK
       this->image_callback_.call(CameraImageData{this->current_image_->get_data_buffer(), length});
 #endif
       return;
     }
-  }
-
-  // Ask Home Assistant's still image to refresh every so often even when nobody is watching.
-  if (!this->has_requested_image_() && this->idle_update_interval_ != 0 &&
-      now - this->last_idle_request_ >= this->idle_update_interval_) {
-    this->last_idle_request_ = now;
-    this->request_image(camera::IDLE);
   }
 
   // Ask the capture task for the next frame. Not while an image is still in flight, because both
@@ -495,64 +582,10 @@ void MipiCsiCamera::loop() {
   if (now - this->last_request_ < 1000U / this->framerate_)
     return;
 
-  this->pending_requesters_ = this->single_requesters_.exchange(0) | this->stream_requesters_.load();
+  this->take_requests_();
   this->last_request_ = now;
   this->frame_wanted_.store(true);
 }
-
-/* ---------------- MipiCsiCamera: requests ---------------- */
-
-// Called from the web server's task too: wake the loop so a long loop interval does not delay the frame
-void MipiCsiCamera::request_image(camera::CameraRequester requester) {
-  this->single_requesters_ |= (1U << requester);
-  App.wake_loop_threadsafe();
-}
-
-void MipiCsiCamera::start_stream(camera::CameraRequester requester) {
-  this->defer([this]() {
-    for (uint8_t i = 0; i < this->listener_count_; i++) {
-      auto *listener = this->listeners_[i];
-      listener->on_stream_start();
-    }
-#ifdef USE_MIPI_CSI_STREAM_CALLBACK
-    this->stream_callback_.call(true);
-#endif
-  });
-  this->stream_requesters_ |= (1U << requester);
-  App.wake_loop_threadsafe();
-}
-
-void MipiCsiCamera::stop_stream(camera::CameraRequester requester) {
-  this->defer([this]() {
-    for (uint8_t i = 0; i < this->listener_count_; i++) {
-      auto *listener = this->listeners_[i];
-      listener->on_stream_stop();
-    }
-#ifdef USE_MIPI_CSI_STREAM_CALLBACK
-    this->stream_callback_.call(false);
-#endif
-  });
-  this->stream_requesters_ &= ~(1U << requester);
-}
-
-/* ---------------- MipiCsiImageReader ---------------- */
-
-void MipiCsiImageReader::set_image(std::shared_ptr<camera::CameraImage> image) {
-  this->image_ = std::move(image);
-  this->offset_ = 0;
-}
-
-size_t MipiCsiImageReader::available() const {
-  if (!this->image_)
-    return 0;
-  return this->image_->get_data_length() - this->offset_;
-}
-
-uint8_t *MipiCsiImageReader::peek_data_buffer() { return this->image_->get_data_buffer() + this->offset_; }
-
-void MipiCsiImageReader::consume_data(size_t consumed) { this->offset_ += consumed; }
-
-void MipiCsiImageReader::return_image() { this->image_.reset(); }
 
 }  // namespace esphome::mipi_csi
 

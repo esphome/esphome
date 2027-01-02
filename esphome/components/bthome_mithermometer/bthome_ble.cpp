@@ -9,7 +9,7 @@
 #include <cinttypes>
 #include <cstring>
 
-#include "esphome/components/ble_device_base/ble_aes_ccm.h"
+#include "esphome/components/aes_ccm/aes_ccm.h"
 
 namespace esphome::bthome_mithermometer {
 
@@ -136,11 +136,7 @@ void BTHomeMiThermometer::dump_child_config() {
     ESP_LOGCONFIG(TAG, "  Replay Protection: %s", YESNO(this->replay_protection_));
 #endif
   }
-  LOG_SENSOR("  ", "Temperature", this->temperature_sensor_);
-  LOG_SENSOR("  ", "Humidity", this->humidity_sensor_);
-  LOG_SENSOR("  ", "Battery Level", this->battery_level_sensor_);
-  LOG_SENSOR("  ", "Battery Voltage", this->battery_voltage_sensor_);
-  LOG_SENSOR("  ", "Signal Strength", this->signal_strength_sensor_);
+  LOG_SUB_SENSORS(this);
 }
 
 bool BTHomeMiThermometer::parse_device(const ble_device_base::ESPBTDevice &device) {
@@ -185,8 +181,8 @@ bool BTHomeMiThermometer::decrypt_bthome_payload_(const std::vector<uint8_t> &da
   const uint8_t *ciphertext = data.data() + 1;
   const uint8_t *mic = data.data() + data.size() - BTHOME_MIC_SIZE;
 
-  if (!ble_device_base::aes_ccm_auth_decrypt(this->bindkey_, nonce.data(), nonce.size(), nullptr, 0, ciphertext,
-                                             ciphertext_size, payload.data(), mic, BTHOME_MIC_SIZE)) {
+  if (!aes_ccm::auth_decrypt(this->bindkey_, nonce.data(), nonce.size(), nullptr, 0, ciphertext, ciphertext_size,
+                             payload.data(), mic, BTHOME_MIC_SIZE)) {
     ESP_LOGVV(TAG, "BTHome decryption failed.");
     return false;
   }

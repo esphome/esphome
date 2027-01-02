@@ -12,6 +12,9 @@
 
 namespace esphome::improv_base {
 
+// command + data length + trailing byte
+static constexpr size_t RPC_RESPONSE_OVERHEAD = 3;
+
 class ImprovBase {
  public:
 #ifdef USE_IMPROV_NEXT_URL

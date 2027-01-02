@@ -1,4 +1,5 @@
 #include "automation.h"
+#include "esphome/core/helpers.h"
 
 namespace esphome::light {
 

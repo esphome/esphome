@@ -55,9 +55,11 @@ void ThermostatClimate::setup() {
   // Either we failed to restore state or the user has requested we always apply the default preset
   if (use_default_preset) {
     if (this->default_preset_ != climate::ClimatePreset::CLIMATE_PRESET_NONE) {
-      this->change_preset_(this->default_preset_);
+      if (this->change_preset_(this->default_preset_))
+        this->refresh();
     } else if (this->default_custom_preset_ != nullptr) {
-      this->change_custom_preset_(this->default_custom_preset_);
+      if (this->change_custom_preset_(this->default_custom_preset_))
+        this->refresh();
     }
   }
 #endif
@@ -219,13 +221,16 @@ void ThermostatClimate::validate_target_humidity() {
 
 void ThermostatClimate::control(const climate::ClimateCall &call) {
   bool target_temperature_high_changed = false;
+  // the mode the current targets were set for; a preset applied by this call sets them for its own mode
+  climate::ClimateMode targets_mode = this->prev_mode_;
 
 #ifdef USE_THERMOSTAT_PRESETS
   auto preset = call.get_preset();
   if (preset.has_value()) {
     // setup_complete_ blocks modifying/resetting the temps immediately after boot
     if (this->setup_complete_) {
-      this->change_preset_(*preset);
+      if (this->change_preset_(*preset))
+        targets_mode = this->mode;
     } else {
       this->preset = preset;
     }
@@ -233,7 +238,8 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
   if (call.has_custom_preset()) {
     // setup_complete_ blocks modifying/resetting the temps immediately after boot
     if (this->setup_complete_) {
-      this->change_custom_preset_(call.get_custom_preset());
+      if (this->change_custom_preset_(call.get_custom_preset()))
+        targets_mode = this->mode;
     } else {
       // Use the base class method which handles pointer lookup internally
       this->set_custom_preset_(call.get_custom_preset());
@@ -260,12 +266,15 @@ void ThermostatClimate::control(const climate::ClimateCall &call) {
     }
     auto target_temp_high = call.get_target_temperature_high();
     if (target_temp_high.has_value()) {
-      target_temperature_high_changed = this->target_temperature_high != *target_temp_high;
+      // a high target asked for alone is kept, even when it equals the unchecked one a preset just set
+      target_temperature_high_changed =
+          !target_temp_low.has_value() || this->target_temperature_high != *target_temp_high;
       this->target_temperature_high = *target_temp_high;
     }
-    // ensure the two set points are valid and adjust one of them if necessary
+    // ensure the two set points are valid and adjust one of them if necessary; a requested low target
+    // wins over keeping the high target that cool mode was using
     this->validate_target_temperatures(target_temperature_high_changed ||
-                                       (this->prev_mode_ == climate::CLIMATE_MODE_COOL));
+                                       (!target_temp_low.has_value() && targets_mode == climate::CLIMATE_MODE_COOL));
   } else {
     auto target_temp = call.get_target_temperature();
     if (target_temp.has_value()) {
@@ -1202,7 +1211,7 @@ progmem_ref_t<ThermostatCustomPresetEntry> ThermostatClimate::custom_preset_entr
   return progmem_load(&this->custom_preset_config_[index]);
 }
 
-void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
+bool ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
   // Linear search through preset configurations
   optional<ThermostatClimateTargetTempConfig> config;
   for (uint8_t i = 0; i < this->preset_count_; i++) {
@@ -1219,17 +1228,17 @@ void ThermostatClimate::change_preset_(climate::ClimatePreset preset) {
       this->set_preset_(preset);
       this->notify_preset_change_();
 
-      this->refresh();
       ESP_LOGI(TAG, "Preset %s applied", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
-    } else {
-      ESP_LOGI(TAG, "No changes required to apply preset %s", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
+      return true;
     }
+    ESP_LOGI(TAG, "No changes required to apply preset %s", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
   } else {
     ESP_LOGW(TAG, "Preset %s not configured; ignoring", LOG_STR_ARG(climate::climate_preset_to_string(preset)));
   }
+  return false;
 }
 
-void ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t len) {
+bool ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t len) {
   // Linear search through custom preset configurations
   optional<ThermostatClimateTargetTempConfig> config;
   for (uint8_t i = 0; i < this->custom_preset_count_; i++) {
@@ -1249,17 +1258,14 @@ void ThermostatClimate::change_custom_preset_(const char *custom_preset, size_t 
       this->set_custom_preset_(custom_preset);
       this->notify_preset_change_();
 
-      this->refresh();
       ESP_LOGI(TAG, "Custom preset %s applied", custom_preset);
-    } else {
-      ESP_LOGI(TAG, "No changes required to apply custom preset %s", custom_preset);
-      // Note: set_custom_preset_() above handles preset.reset() and custom_preset_ assignment internally.
-      // The old code had these lines here unconditionally, which was a bug (double assignment, state modification
-      // even when no changes were needed). Now properly handled by the protected setter with mutual exclusion.
+      return true;
     }
+    ESP_LOGI(TAG, "No changes required to apply custom preset %s", custom_preset);
   } else {
     ESP_LOGW(TAG, "Custom preset %s not configured; ignoring", custom_preset);
   }
+  return false;
 }
 
 bool ThermostatClimate::change_preset_internal_(const ThermostatClimateTargetTempConfig &config) {

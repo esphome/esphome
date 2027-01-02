@@ -1,0 +1,16 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini
+
+wifi:
+  ssid: "testssid"
+  password: "testpassword"
+
+time:
+  - platform: sntp
+    servers:
+      - 192.168.1.1
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org

@@ -1,5 +1,3 @@
-from typing import Any
-
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import spi
@@ -21,6 +19,8 @@ from esphome.components.const import (
     CONF_SHAPING,
     CONF_SPREADING_FACTOR,
     CONF_SYNC_VALUE,
+    CONF_TCXO_DELAY,
+    CONF_TCXO_VOLTAGE,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_BUSY_PIN, CONF_DATA, CONF_FREQUENCY, CONF_IRQ_PIN
@@ -43,8 +43,6 @@ CONF_CRC_INITIAL = "crc_initial"
 CONF_IRQ_DIO = "irq_dio"
 CONF_REGULATOR = "regulator"
 CONF_RX_BOOST = "rx_boost"
-CONF_TCXO_VOLTAGE = "tcxo_voltage"
-CONF_TCXO_DELAY = "tcxo_delay"
 CONF_WHITENING_ENABLE = "whitening_enable"
 CONF_WHITENING_INITIAL = "whitening_initial"
 
@@ -163,20 +161,10 @@ REGULATOR = {
 }
 
 
-def validate_raw_data(value: Any) -> bytes | list[int]:
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 MAX_PACKET_SIZE = 255
 FSK_MAX_PREAMBLE_SIZE = 0xFFFF // 8
 # The radio sends packets of 1 to MAX_PACKET_SIZE bytes.
-validate_packet_data = cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
+validate_packet_data = cv.All(cv.raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
 
 
 def validate_config(config: ConfigType) -> ConfigType:

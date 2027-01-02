@@ -29,6 +29,7 @@ static constexpr std::array<ClimateMode, DEVICE_MODE_COUNT> DEVICE_MODES{
     CLIMATE_MODE_FAN_ONLY, CLIMATE_MODE_DRY, CLIMATE_MODE_HEAT_COOL, CLIMATE_MODE_COOL, CLIMATE_MODE_HEAT};
 // Publishes the parsed state when the poll's last reply, SENSOR_INFORMATION, does not arrive
 static constexpr uint32_t PUBLISH_DELAY_MS = 800;
+static constexpr uint32_t POST_MODE_READ_DELAY_MS = 2000;
 
 void DaikinMadoka::dump_config() { LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this); }
 
@@ -136,7 +137,8 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
     case ESP_GAP_BLE_NC_REQ_EVT:
       if (!this->parent()->check_addr(param->ble_security.key_notif.bd_addr))
         return;
-      esp_ble_confirm_reply(param->ble_security.key_notif.bd_addr, true);
+      this->parent()->check_err(esp_ble_confirm_reply(param->ble_security.key_notif.bd_addr, true),
+                                "esp_ble_confirm_reply");
       ESP_LOGI(TAG, "ESP_GAP_BLE_NC_REQ_EVT, the passkey Notify number: %06" PRIu32,
                param->ble_security.key_notif.passkey);
       break;
@@ -186,6 +188,7 @@ void DaikinMadoka::clear_link_state_() {
   this->assembler_.reset();
   this->cancel_timeout(QUERY_TIMEOUT_ID);
   this->cancel_timeout(PUBLISH_TIMEOUT_ID);
+  this->cancel_timeout(POST_MODE_READ_TIMEOUT_ID);
   this->query_cooldown_ = false;
   this->query_queue_.clear();
   this->poll_pending_ = false;
@@ -339,6 +342,10 @@ void DaikinMadoka::send_next_query_() {
   if (this->write_query_(query)) {
     this->query_queue_.pop();
     this->get_in_flight_ = !is_set;
+    if (cmd == CMD_SET_SETTING_STATUS || cmd == CMD_SET_OPERATION_MODE) {
+      // The first poll can still report the old mode. Read once more after the last write.
+      this->set_timeout(POST_MODE_READ_TIMEOUT_ID, POST_MODE_READ_DELAY_MS, [this]() { this->update(); });
+    }
   }
   this->query_cooldown_ = true;
   this->set_timeout(QUERY_TIMEOUT_ID, get_command_cooldown(cmd), [this]() { this->send_next_query_(); });

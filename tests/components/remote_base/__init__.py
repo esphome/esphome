@@ -29,6 +29,9 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
             "toto",
             "pronto",
             "denon",
+            "dish",
+            "byronsx",
+            "rc_switch",
         ):
             request_protocol(protocol)
         # receiver_dumpers_test.cpp registers dumpers by hand
