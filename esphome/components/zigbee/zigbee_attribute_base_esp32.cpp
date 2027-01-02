@@ -24,6 +24,9 @@ void ZigbeeAttributeBase::set_attr_internal() {
     if (state != EZB_ZCL_STATUS_SUCCESS) {
       ESP_LOGE(TAG, "Setting attribute 0x%04X on cluster 0x%04X failed, ZCL status: %u", this->attr_id_,
                this->cluster_id_, static_cast<unsigned>(state));
+      this->status_set_error();
+    } else {
+      this->status_clear_error();
     }
   }
 }

@@ -43,19 +43,50 @@ static constexpr uint8_t PREFERRED_JOIN_LQI = 32;
 
 static ZigbeeComponent *global_zigbee = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
-uint8_t *get_zcl_string(const char *str, uint8_t max_size, bool use_max_size) {
-  uint8_t str_len = static_cast<uint8_t>(strlen(str));
-  uint8_t zcl_str_size = use_max_size ? max_size : std::min(max_size, str_len);
+uint8_t *get_zcl_string(const char *str, uint8_t max_size) {
+  size_t zcl_str_size = std::min<size_t>(strlen(str), max_size);
   uint8_t *zcl_str = new uint8_t[zcl_str_size + 1];  // string + length octet
-  zcl_str[0] = zcl_str_size;
-
-  // Initialize payload to avoid leaking uninitialized heap contents and clamp copy length
-  memset(zcl_str + 1, 0, zcl_str_size);
-  uint8_t copy_len = std::min(zcl_str_size, str_len);
-  if (copy_len > 0) {
-    memcpy(zcl_str + 1, str, copy_len);
-  }
+  get_zcl_string(str, max_size, zcl_str);
   return zcl_str;
+}
+
+void get_zcl_string(const char *str, uint8_t max_size, uint8_t *storage) {
+  size_t zcl_str_size = std::min<size_t>(strlen(str), max_size);
+  storage[0] = zcl_str_size;
+
+  if (zcl_str_size > 0) {
+    memcpy(storage + 1, str, zcl_str_size);  // NOLINT(bugprone-not-null-terminated-result)
+  }
+  if (strlen(str) > zcl_str_size) {
+    ESP_LOGW(TAG, "String '%s' truncated to %u bytes", str, (unsigned) zcl_str_size);
+  }
+}
+
+ezb_err_t ZigbeeComponent::add_attr_(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id,
+                                     uint8_t role, uint16_t attr_id, uint8_t attr_type, uint8_t attr_access,
+                                     const void *value_p) {
+  ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);
+  if (ep_desc == NULL) {
+    ESP_LOGE(TAG, "Endpoint %u: Could not add attribute %u in cluster %u: Endpoint not found", endpoint_id, attr_id,
+             cluster_id);
+    return EZB_ERR_FAIL;
+  }
+  ezb_zcl_cluster_desc_t cluster_desc = ezb_af_endpoint_get_cluster_desc(ep_desc, cluster_id, role);
+  if (cluster_desc == NULL) {
+    ESP_LOGE(TAG, "Endpoint %u: Could not add attribute %u in cluster %u: Cluster not found", endpoint_id, attr_id,
+             cluster_id);
+    return EZB_ERR_FAIL;
+  }
+  ezb_err_t ret =
+      esphome_zb_cluster_add_or_update_attr(cluster_id, cluster_desc, attr_id, attr_type, attr_access, value_p);
+
+  if (attr != nullptr && ret == EZB_ERR_NONE) {
+    this->attributes_[{endpoint_id, cluster_id, role, attr_id}] = attr;
+  } else if (ret != EZB_ERR_NONE) {
+    ESP_LOGE(TAG, "Endpoint %u: Could not add attribute %u in cluster %u (Error: %u)", endpoint_id, attr_id, cluster_id,
+             ret);
+  }
+  return ret;
 }
 
 void ZigbeeComponent::factory_reset() {
@@ -396,8 +427,14 @@ void ZigbeeComponent::add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint
     ESP_LOGE(TAG, "Endpoint %u does not exist, cannot add cluster 0x%04X", endpoint_id, cluster_id);
     return;
   }
-  esphome_zb_add_or_update_cluster(cluster_id, ep_desc, role);
-  ESP_LOGD(TAG, "Endpoint %u: Added cluster 0x%04X with role %u", endpoint_id, cluster_id, role);
+  ezb_err_t ret = esphome_zb_add_or_update_cluster(cluster_id, ep_desc, role);
+  if (ret == EZB_ERR_NONE) {
+    ESP_LOGD(TAG, "Endpoint %u: Added cluster 0x%04X with role %u", endpoint_id, cluster_id, role);
+  } else {
+    ESP_LOGE(TAG, "Endpoint %u: Cluster 0x%04X with role %u could not be added (error: %u)", endpoint_id, cluster_id,
+             role, ret);
+    this->status_set_error(LOG_STR("Could not add cluster"));
+  }
 }
 
 void ZigbeeComponent::set_basic_cluster(const char *model, const char *manufacturer, const char *location,

@@ -20,7 +20,7 @@ static ezb_err_t check_attr_type(ezb_zcl_attr_desc_t attr_desc, uint16_t cluster
 
 ezb_err_t esphome_zb_cluster_add_or_update_attr(uint16_t cluster_id, ezb_zcl_cluster_desc_t cluster_desc,
                                                 uint16_t attr_id, uint8_t attr_type, uint8_t attr_access,
-                                                void *value_p) {
+                                                const void *value_p) {
   ezb_zcl_attr_desc_t attr_desc = ezb_zcl_cluster_get_attr_desc(cluster_desc, attr_id, EZB_ZCL_STD_MANUF_CODE);
   ezb_err_t ret;
   if (attr_desc != NULL) {
@@ -66,6 +66,8 @@ ezb_err_t esphome_zb_add_or_update_cluster(uint16_t cluster_id, ezb_af_ep_desc_t
   }
   ezb_zcl_cluster_desc_t cluster_desc;
   cluster_desc = esphome_zb_default_cluster_dscr_create(cluster_id, role_mask);
+  if (cluster_desc == NULL)
+    return EZB_ERR_FAIL;
   return ezb_af_endpoint_add_cluster_desc(ep_desc, cluster_desc);
 }
 
@@ -434,6 +436,7 @@ ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_i
         // standard clusters are not supported by ezb_zcl_custom_create_cluster_desc
         ESP_LOGE(TAG, "Cluster 0x%04X has no helper; either not supported or missing USE_ZB_CLUSTER_* define?",
                  cluster_id);
+        return NULL;
       }
       ezb_zcl_custom_cluster_config_t config = {0};
       config.cluster_id = cluster_id;
@@ -443,7 +446,7 @@ ezb_zcl_cluster_desc_t esphome_zb_default_cluster_dscr_create(uint16_t cluster_i
 }
 
 ezb_err_t esphome_zb_cluster_add_attr(uint16_t cluster_id, ezb_zcl_cluster_desc_t cluster_desc, uint16_t attr_id,
-                                      void *value_p) {
+                                      const void *value_p) {
   switch (cluster_id) {
     case EZB_ZCL_CLUSTER_ID_BASIC:
       return ezb_zcl_basic_cluster_desc_add_attr(cluster_desc, attr_id, value_p);

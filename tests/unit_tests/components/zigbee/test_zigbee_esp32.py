@@ -22,7 +22,7 @@ from esphome.components.zigbee.zigbee_ep_esp32 import (
 )
 from esphome.components.zigbee.zigbee_esp32 import (
     ESP32_ENDPOINT_SCHEMA,
-    _initial_value,
+    _value_expression,
     add_light,
     add_zigbee_defines,
     register_report,
@@ -257,5 +257,4 @@ def test_endpoint_schema_accepts_numeric_device_type() -> None:
     ],
 )
 def test_initial_value_literal(attr_type: str, value: float, expected: str) -> None:
-    attr = {CONF_TYPE: attr_type, CONF_VALUE: value}
-    assert str(safe_exp(_initial_value(attr))) == expected
+    assert str(safe_exp(_value_expression(attr_type, value))) == expected
