@@ -576,6 +576,17 @@ def add_zigbee_defines(ep_dict: dict[int, dict]) -> None:
                 cg.add_define(f"USE_ZB_CLUSTER_{cluster_id}")
 
 
+_request_setup_slot = cg.slot_counter("ZIGBEE_MAX_SETUPS")
+
+
+def register_setup_hook(zb: MockObj, entity: MockObj) -> None:
+    """Register a setup hook that runs from ZigbeeComponent::setup after
+    ezb_af_device_desc_register and before esp_zigbee_start.
+    The entity needs a zb_setup() method."""
+    _request_setup_slot()
+    cg.add(zb.add_setup_callback(cg.RawExpression(f"[]() {{ {entity}->zb_setup(); }}")))
+
+
 _request_report_slot = cg.slot_counter("ZIGBEE_MAX_REPORTS")
 
 

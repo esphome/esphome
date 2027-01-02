@@ -60,6 +60,7 @@ class ZigbeeComponent final : public Component {
                          uint8_t power_source, uint8_t app_version);
   void add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role);
   void create_default_cluster(uint8_t endpoint_id, uint16_t device_id);
+
   void update_device_id(uint8_t endpoint_id, uint16_t device_id);
   /// Copy a server attribute's value into value; false when the attribute does not exist. Needs the Zigbee lock.
   template<typename T> static bool read_attr(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, T &value) {
@@ -76,9 +77,16 @@ class ZigbeeComponent final : public Component {
   }
   /// Out of line, so each write_attr() instance adds only the check.
   static void warn_write_failed(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, ezb_zcl_status_t status);
-  bool register_device();
+
 #ifdef ZIGBEE_MAX_REPORTS
   void add_report_entity(ZigbeeEntityBase *e) { this->report_list_.push_back(e); }
+#endif
+
+#ifdef ZIGBEE_MAX_SETUPS
+  // Runs once from ZigbeeComponent::setup after ezb_af_device_desc_register and before esp_zigbee_start.
+  // No zigbee lock needed. If the component's setup_priority is not above setup_priority::WIFI, its
+  // own setup may not have run yet.
+  template<typename F> void add_setup_callback(F &&cb) { this->setup_callbacks_.add(std::forward<F>(cb)); }
 #endif
 
   template<typename T>
@@ -144,6 +152,9 @@ class ZigbeeComponent final : public Component {
   // automations
   // key tuple could be replaced by single 64 (48) bit int with bit fields for endpoint, cluster, role and attr_id
   std::map<std::tuple<uint8_t, uint16_t, uint8_t, uint16_t>, ZigbeeAttributeInterface *> attributes_;
+#ifdef ZIGBEE_MAX_SETUPS
+  StaticCallbackManager<ZIGBEE_MAX_SETUPS, void()> setup_callbacks_;
+#endif
 #ifdef ZIGBEE_MAX_REPORTS
   StaticVector<ZigbeeEntityBase *, ZIGBEE_MAX_REPORTS> report_list_;
 #endif
