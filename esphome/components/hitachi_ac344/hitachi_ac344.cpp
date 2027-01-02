@@ -310,6 +310,14 @@ bool HitachiClimate::on_receive(remote_base::RemoteReceiveData data) {
     return false;
   }
 
+  // After the 3 header bytes every second byte is the inverse of the one before it: the frame's integrity check
+  for (uint16_t pos = 4; pos < HITACHI_AC344_STATE_LENGTH; pos += 2) {
+    if (recv_state[pos] != static_cast<uint8_t>(~recv_state[pos - 1])) {
+      ESP_LOGVV(TAG, "Byte %d is not the inverse of byte %d", pos, pos - 1);
+      return false;
+    }
+  }
+
   dump_state_("Recv", recv_state);
 
   // parse mode
