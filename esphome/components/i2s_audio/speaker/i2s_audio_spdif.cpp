@@ -272,11 +272,16 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       // A stop refuses writes; once running writes leave, everything buffered is from before it
       uint32_t stop;
       if (this->write_gate_.begin_drop(stop)) {
-        // Reported as played, so a mixer stops waiting for them
-        const uint32_t dropped = this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes());
+        // Reported as played, so a mixer stops waiting for them. Frames already sent go with them, at the last DMA
+        // event's time, so later reports never go back in time
+        const uint32_t dropped =
+            spdif_pending_frames + this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes());
         audio_source->clear_buffered_data();
         if (dropped > 0)
-          this->audio_output_callback_(dropped, esp_timer_get_time());
+          this->audio_output_callback_(dropped,
+                                       spdif_pending_timestamp != 0 ? spdif_pending_timestamp : esp_timer_get_time());
+        spdif_pending_frames = 0;
+        spdif_dma_event_count = 0;
         this->write_gate_.end_drop(stop);
       }
 
