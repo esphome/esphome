@@ -598,6 +598,24 @@ def test_shrink_drops_a_bare_validator_beside_config_vars(
     assert output["other"]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "check"}
 
 
+def test_shrink_spreads_a_simple_type_through_a_wrapper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """cv.All(raw_data, cv.Length()) has the data type of raw_data."""
+    output = {
+        "core": {"schemas": {"raw_data": {}}},
+        "mod": {"schemas": {"payload": _schema(None, ["core.raw_data"])}},
+        "one": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.payload"])}},
+        "two": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.payload"])}},
+        "three": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["core.raw_data"])}},
+    }
+    _shrink(monkeypatch, output)
+
+    assert output["mod"]["schemas"] == {}
+    for mod in ("one", "two", "three"):
+        assert output[mod]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "raw_data"}
+
+
 def test_shrink_inlined_schema_brings_its_own_extends(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

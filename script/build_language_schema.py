@@ -752,7 +752,9 @@ def shrink():
                     target_s["data_type"] = x.split(".")[1]
             # remove this dangling again
             pop_str_path_schema(x)
-        elif not key_s:
+        elif not key_s or key_s.keys() == {"data_type"}:
+            # A wrapper of a simple type, e.g. All(raw_data, Length()), is that type
+            data_type = (key_s or {}).get("data_type", x.split(".")[1])
             for target in paths:
                 target_s = get_arr_path_schema(target)
                 if S_SCHEMA not in target_s:
@@ -768,7 +770,7 @@ def shrink():
                     continue
                 target_s.pop(S_SCHEMA)
                 target_s.pop(S_TYPE)  # undefined
-                target_s["data_type"] = x.split(".")[1]
+                target_s["data_type"] = data_type
             # remove this dangling again
             pop_str_path_schema(x)
 

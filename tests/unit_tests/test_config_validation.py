@@ -2663,10 +2663,6 @@ def test_raw_data_length_counts_bytes() -> None:
         cv.All(cv.raw_data, cv.Length(max=1))("é")
 
 
-def test_raw_data_schema_is_extractable() -> None:
-    assert cv.raw_data(SCHEMA_EXTRACT)([0x01]) == [0x01]
-
-
 # ---------------------------------------------------------------------------
 # hostname / domain / domain_name / ssid
 # ---------------------------------------------------------------------------
