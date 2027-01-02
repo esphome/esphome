@@ -256,15 +256,12 @@ class ThrottleAverageFilter : public Filter {
  public:
   explicit ThrottleAverageFilter(uint32_t time_period);
 
-  void initialize(Sensor *parent, Filter *next) override;
-
   optional<float> new_value(float value) override;
 
  protected:
   float sum_{0.0f};
-  uint32_t time_period_;
   // Sample count packed with NaN-seen flag in a single 32-bit word.
-  // n_ is bounded by YAML cap on time_period_ (24 h) × max plausible source
+  // n_ is bounded by YAML cap on the time period (24 h) × max plausible source
   // rate (1 kHz) = 86.4M ≪ 2^31, so 31 bits has 25x headroom.
   uint32_t n_ : 31 {0};
   uint32_t have_nan_ : 1 {0};
@@ -433,18 +430,14 @@ class DebounceFilter : public Filter {
 
 class HeartbeatFilter : public Filter {
  public:
-  explicit HeartbeatFilter(uint32_t time_period);
+  HeartbeatFilter(uint32_t time_period, bool optimistic);
 
-  void initialize(Sensor *parent, Filter *next) override;
   optional<float> new_value(float value) override;
 
-  void set_optimistic(bool optimistic) { this->optimistic_ = optimistic; }
-
  protected:
-  uint32_t time_period_;
-  float last_input_;
+  float last_input_{NAN};
   bool has_value_{false};
-  bool optimistic_{false};
+  bool optimistic_;
 };
 
 /// Whether value differs from ref by more than min (and at most max); a *_PCT bound is that

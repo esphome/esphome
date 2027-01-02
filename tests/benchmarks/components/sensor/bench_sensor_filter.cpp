@@ -149,7 +149,7 @@ BENCHMARK(SensorFilter_ThrottleAverage);
 // Benchmark: heartbeat store path (interval never fires)
 static void SensorFilter_Heartbeat(benchmark::State &state) {
   Sensor sensor;
-  auto *filter = new HeartbeatFilter(NEVER_FIRE_MS);
+  auto *filter = new HeartbeatFilter(NEVER_FIRE_MS, false);
   sensor.add_filter(filter);
   publish_ramp_then_cancel(state, sensor, filter);
 }
