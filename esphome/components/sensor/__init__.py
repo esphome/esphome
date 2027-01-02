@@ -924,29 +924,18 @@ async def throttle_with_priority_filter_to_code(
     return cg.new_Pvariable(filter_id, config[CONF_TIMEOUT], table)
 
 
-HEARTBEAT_SCHEMA = cv.Schema(
+HEARTBEAT_SCHEMA = cv.maybe_simple_value(
     {
         cv.Required(CONF_PERIOD): cv.positive_time_period_milliseconds,
         cv.Optional(CONF_OPTIMISTIC, default=False): cv.boolean,
-    }
+    },
+    key=CONF_PERIOD,
 )
 
 
-@FILTER_REGISTRY.register(
-    "heartbeat",
-    HeartbeatFilter,
-    cv.Any(
-        cv.positive_time_period_milliseconds,
-        HEARTBEAT_SCHEMA,
-    ),
-)
+@FILTER_REGISTRY.register("heartbeat", HeartbeatFilter, HEARTBEAT_SCHEMA)
 async def heartbeat_filter_to_code(config, filter_id):
-    if isinstance(config, dict):
-        var = cg.new_Pvariable(filter_id, config[CONF_PERIOD])
-        cg.add(var.set_optimistic(config[CONF_OPTIMISTIC]))
-        return var
-
-    return cg.new_Pvariable(filter_id, config)
+    return cg.new_Pvariable(filter_id, config[CONF_PERIOD], config[CONF_OPTIMISTIC])
 
 
 TIMEOUT_SCHEMA = cv.maybe_simple_value(

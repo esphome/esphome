@@ -179,21 +179,8 @@ optional<float> ExponentialMovingAverageFilter::new_value(float value) {
 }
 
 // ThrottleAverageFilter
-ThrottleAverageFilter::ThrottleAverageFilter(uint32_t time_period) : time_period_(time_period) {}
-
-optional<float> ThrottleAverageFilter::new_value(float value) {
-  ESP_LOGVV(TAG, "ThrottleAverageFilter(%p)::new_value(value=%f)", this, value);
-  if (std::isnan(value)) {
-    this->have_nan_ = true;
-  } else {
-    this->sum_ += value;
-    this->n_++;
-  }
-  return {};
-}
-void ThrottleAverageFilter::initialize(Sensor *parent, Filter *next) {
-  Filter::initialize(parent, next);
-  App.scheduler.set_interval(this, this->time_period_, [this]() {
+ThrottleAverageFilter::ThrottleAverageFilter(uint32_t time_period) {
+  App.scheduler.set_interval(this, time_period, [this]() {
     ESP_LOGVV(TAG, "ThrottleAverageFilter(%p)::interval(sum=%f, n=%i)", this, this->sum_, this->n_);
     if (this->n_ == 0) {
       if (this->have_nan_)
@@ -205,6 +192,17 @@ void ThrottleAverageFilter::initialize(Sensor *parent, Filter *next) {
     }
     this->have_nan_ = false;
   });
+}
+
+optional<float> ThrottleAverageFilter::new_value(float value) {
+  ESP_LOGVV(TAG, "ThrottleAverageFilter(%p)::new_value(value=%f)", this, value);
+  if (std::isnan(value)) {
+    this->have_nan_ = true;
+  } else {
+    this->sum_ += value;
+    this->n_++;
+  }
+  return {};
 }
 
 // ValueListFilter
@@ -358,7 +356,16 @@ optional<float> DebounceFilter::new_value(float value) {
 DebounceFilter::DebounceFilter(uint32_t time_period) : time_period_(time_period) {}
 
 // HeartbeatFilter
-HeartbeatFilter::HeartbeatFilter(uint32_t time_period) : time_period_(time_period), last_input_(NAN) {}
+HeartbeatFilter::HeartbeatFilter(uint32_t time_period, bool optimistic) : optimistic_(optimistic) {
+  App.scheduler.set_interval(this, time_period, [this]() {
+    ESP_LOGVV(TAG, "HeartbeatFilter(%p)::interval(has_value=%s, last_input=%f)", this, YESNO(this->has_value_),
+              this->last_input_);
+    if (!this->has_value_)
+      return;
+
+    this->output(this->last_input_);
+  });
+}
 
 optional<float> HeartbeatFilter::new_value(float value) {
   ESP_LOGVV(TAG, "HeartbeatFilter(%p)::new_value(value=%f)", this, value);
@@ -369,18 +376,6 @@ optional<float> HeartbeatFilter::new_value(float value) {
     return value;
   }
   return {};
-}
-
-void HeartbeatFilter::initialize(Sensor *parent, Filter *next) {
-  Filter::initialize(parent, next);
-  App.scheduler.set_interval(this, this->time_period_, [this]() {
-    ESP_LOGVV(TAG, "HeartbeatFilter(%p)::interval(has_value=%s, last_input=%f)", this, YESNO(this->has_value_),
-              this->last_input_);
-    if (!this->has_value_)
-      return;
-
-    this->output(this->last_input_);
-  });
 }
 
 // The calibration tables hold only floats, so aligned 32-bit loads from PROGMEM are safe on ESP8266.
