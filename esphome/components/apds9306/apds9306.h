@@ -6,6 +6,7 @@
 #include "esphome/components/i2c/i2c.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/core/component.h"
+#include "esphome/core/hal.h"
 
 namespace esphome::apds9306 {
 
@@ -18,6 +19,8 @@ enum MeasurementBitWidth : uint8_t {
   MEASUREMENT_BIT_WIDTH_13 = 5,
 };
 static const uint8_t MEASUREMENT_BIT_WIDTH_VALUES[] = {20, 19, 18, 17, 16, 13};
+// Integration time in ms for each resolution (ALS_MEAS_RATE bits 6:4)
+static constexpr float MEASUREMENT_INTEGRATION_TIME_VALUES[] PROGMEM = {400.0f, 200.0f, 100.0f, 50.0f, 25.0f, 3.125f};
 
 enum MeasurementRate : uint8_t {
   MEASUREMENT_RATE_25 = 0,
