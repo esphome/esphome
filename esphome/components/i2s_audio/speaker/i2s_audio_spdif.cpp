@@ -232,6 +232,9 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_RUNNING);
 
+    // Set by a stop until audio plays again, so a paused speaker stopped with audio held still times out
+    bool stopped = false;
+
     // SPDIF continuous mode: loop runs indefinitely, outputting silence when no audio data
     // to keep the receiver synced. Exits only via break (stream info change, silence timeout,
     // or a failed lockstep resync).
@@ -243,6 +246,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
         // than tearing the task down.
         this->spdif_silence_start_ = millis();
+        stopped = true;
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY) {
@@ -417,8 +421,11 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       }
 
       // Silence-timeout tracking and graceful-stop reset. Audio held through a pause plays on resume, so the pause is
-      // not silence.
-      if (this->pause_state_ && audio_source->has_buffered_data()) {
+      // not silence, unless a stop since the last audio means it won't play.
+      if (real_frames_in_block > 0) {
+        stopped = false;
+      }
+      if (this->pause_state_ && !stopped && audio_source->has_buffered_data()) {
         this->spdif_silence_start_ = 0;
       } else if (real_frames_in_block == 0) {
         if (this->spdif_silence_start_ == 0) {
