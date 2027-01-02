@@ -732,7 +732,7 @@ def test_the_settings_reach_the_thermostat(test_main: str) -> None:
     assert "USE_HOMEMATICIP_SETTINGS" in {define.name for define in CORE.defines}
     # Two of them would overwrite each other in the flash. The thermostat gets them in this order.
     created = re.findall(r"new\((\w+)\) homematicip::Setting\(", test_main)
-    assert len(created) == len(set(created)) == 8
+    assert len(created) == len(set(created)) == 9
     assert [name for name in created if "thermostat" in name][:2] == [heating, valve]
 
 

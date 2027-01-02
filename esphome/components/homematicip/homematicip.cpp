@@ -274,10 +274,7 @@ void Device::write_setting(uint32_t channel, uint32_t list, uint32_t index, uint
     ESP_LOGE(TAG, "The setting was not written, as a number is too high");
   } else if (setting->stored_.is_pending) {
     ESP_LOGW(TAG, "The setting was not written, as the last one is not finished yet");
-  } else if (const uint32_t now = millis(); !this->limit_.allows(now)) {
-    ESP_LOGW(TAG, "The setting was not written, as there were too many commands. Try again in some minutes");
   } else {
-    this->limit_.add(CommandLimit::COST_MS);
     setting->write(channel, list, index, size, value);
   }
 }
@@ -1067,8 +1064,6 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
   if (this->exchange_.task == Task::TASK_STATUS)
     device.unrequest_(Task::TASK_STATUS);  // Of its other channels
   device.failures_ = 0;
-  if (Setting *const setting = device.first_setting_(); setting != nullptr && device.is_custom_())
-    setting->stored_.is_pending = false;  // Nobody expects that an experiment is carried out much later
   // Someone could have recorded its answer, to send it much later
   device.challenge_ = 0;
   if (!device.is_requested_(Task::TASK_ANSWER))  // Else a message came meanwhile
@@ -1081,6 +1076,8 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
     device.request_links_();
 #endif
   }
+  if (device.is_custom_() && (this->exchange_.task == Task::TASK_SETTING || !device.verified_))
+    device.drop_settings_();  // Nobody expects that an experiment is carried out much later
   if (!device.is_requested_(Task::TASK_COMMAND))
     device.drop_levels_();  // They must not come much later
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed

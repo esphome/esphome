@@ -513,13 +513,34 @@ TEST_F(CustomSettingTest, AnAutomationThatGotStuckWritesOnlySome) {
   EXPECT_GE(this->memory_.stored, 9);
 }
 
+// It waits while the device does not answer something else
+TEST_F(CustomSettingTest, AnotherRequestThatFailsDoesNotDisturbIt) {
+  this->pair_();
+  for (uint32_t pause = 0; pause < 12000; pause += 500) {
+    SCOPED_TRACE(pause);
+    this->run_(300000);  // No command counts any more
+    const int stored = this->memory_.stored;
+    this->memory_.deaf_to = 4;  // To what reads
+    this->device_->read_settings(3, 1);
+    this->run_(pause);
+    this->device_->write_setting(3, 1, 0x91, 2, 1);
+    this->run_(20000);
+    this->memory_.deaf_to = 0;
+    this->run_(20000);
+    this->device_->write_setting(3, 1, 0x91, 3, 1);
+    this->run_(3000);
+    EXPECT_GT(this->memory_.stored, stored);
+    EXPECT_EQ(this->memory_.memory[(std::array<uint8_t, 3>{3, 1, 0x91})], 3);
+  }
+}
+
 TEST_F(CustomSettingTest, WritesNothingLater) {
   this->pair_();
-  this->memory_.set_reach(false);
+  this->radio_.loss = 1;
   this->device_->write_setting(3, 1, 0x91, 2, 1);
   this->run_(60000);
-  this->memory_.set_reach(true);
-  this->memory_.report_status();
+  this->radio_.loss = 0;
+  this->memory_.report(this->memory_.status());
   this->run_(10000);
   EXPECT_EQ(this->memory_.stored, 0);
   this->device_->write_setting(3, 1, 0x91, 3, 1);

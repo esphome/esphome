@@ -519,7 +519,6 @@ async def write_setting_to_code(
     config: ConfigType, *args: Any, **kwargs: Any
 ) -> MockObj:
     device = await cg.get_variable(config[CONF_ID])
-    _create_setting(
-        f"{device}_written_setting", device, 0, 0, 0, 1
-    )  # Each call sets its place
+    # Each call sets its place
+    _create_setting(f"{device}_written_setting", device, 0, 0, 0, 1)
     return await _write_setting_builder(config, *args, **kwargs)

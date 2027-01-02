@@ -178,8 +178,7 @@ class Device final {
   /// effect twice.
   void send_message(const std::string &message);
 #ifdef USE_HOMEMATICIP_SETTINGS
-  /// Changes the memory of the device. The next one has to wait until the device confirmed it, and they count as
-  /// commands for the limit, as an automation that got stuck would wear out the memory.
+  /// Changes the memory of the device. The next one has to wait until the device confirmed it.
   void write_setting(uint32_t channel, uint32_t list, uint32_t index, uint32_t value, uint32_t size);
 #endif
 #endif
@@ -248,6 +247,11 @@ class Device final {
     while (setting != nullptr && !setting->stored_.is_pending)
       setting = setting->next_;
     return setting;
+  }
+  void drop_settings_() {
+    for (Setting *setting = this->first_setting_(); setting != nullptr; setting = setting->next_)
+      setting->stored_.is_pending = false;
+    this->unrequest_(Task::TASK_SETTING);
   }
   bool publish_(std::span<const uint8_t> message, bool is_answer);
   void publish_contact_(bool connected, float rssi, [[maybe_unused]] uint32_t now) {
