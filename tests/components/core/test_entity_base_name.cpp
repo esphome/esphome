@@ -18,6 +18,7 @@ class TestEntity : public EntityBase {
  public:
   using EntityBase::configure_entity_;
   using EntityBase::set_entity_info_;
+  using EntityBase::set_fallback_info_;
   // The name is the first member of the record
   const void *info() const { return &this->get_name_progmem(); }
   void configure(const char *name, uint32_t entity_key) { this->configure_entity_(name, entity_key, 0); }
@@ -131,6 +132,20 @@ TEST(EntityInfo, RenamingAfterAConstantRecordCopiesIt) {
   entity.set_entity_info_(&INFO);
   entity.configure_entity_("Second", 7, 0);
   EXPECT_NE(entity.info(), &INFO);
+}
+
+TEST(EntityInfo, RenamingReusesTheStaticFallbackRecord) {
+  static EntityInfo info{{}, 0, 1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT | 1UL << ENTITY_FIELD_INTERNAL_SHIFT};
+  TestEntity entity;
+  entity.set_fallback_info_(&info);
+  EXPECT_EQ(entity.info(), &info);
+  EXPECT_TRUE(entity.is_internal());
+  EXPECT_FALSE(entity.has_own_name());
+  entity.configure_entity_("Second", 7, 0);
+  EXPECT_EQ(entity.info(), &info);
+  EXPECT_TRUE(entity.name_equals(StringRef("Second")));
+  EXPECT_EQ(entity.get_entity_key(), 7u);
+  EXPECT_FALSE(entity.is_internal());
 }
 
 // get_object_id_hash() keeps its legacy value, rebuilt from the name, whatever the key is

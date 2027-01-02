@@ -89,9 +89,9 @@ def add_entity(platform: str, var: MockObj) -> None:
     add_to_list(ENTITY_LISTS[platform], var)
 
 
-def add_entity_info(info: Expression) -> int:
-    """Add an EntityInfo record to ``ENTITY_INFOS`` and return its index."""
-    infos = _check_not_emitted("An entity record was added").infos
+def add_entity_info(var: MockObj, info: Expression) -> int:
+    """Add the EntityInfo record of ``var`` to ``ENTITY_INFOS`` and return its index."""
+    infos = _check_not_emitted(f"The record of {var} was added").infos
     infos.append(info)
     return len(infos) - 1
 

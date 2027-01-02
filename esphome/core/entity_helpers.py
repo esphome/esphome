@@ -380,7 +380,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
             packed,
         )
     else:
-        index = _entity_info(name, packed, address)
+        index = _entity_info(var, name, packed, address)
         if app_list is not None:
             expr = getattr(_APPLICATION, f"configure_{app_list}")(var, index)
         else:
@@ -391,15 +391,18 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
         add(expr)
 
 
-def _entity_info(name: str, fields: int, device_address: str | None) -> int:
-    """Add a constant EntityInfo record and return its index."""
+def _entity_info(
+    var: MockObj, name: str, fields: int, device_address: str | None
+) -> int:
+    """Add the constant EntityInfo record of ``var`` and return its index."""
     return app_lists.add_entity_info(
+        var,
         ArrayInitializer(
             ArrayInitializer(shared_progmem_string(name), len(name.encode())),
             fnv1_hash_name(name),
             fields,
             None if device_address is None else RawExpression(device_address),
-        )
+        ),
     )
 
 
@@ -424,7 +427,7 @@ def get_base_entity_name(
 ) -> str:
     """Return the name that is hashed into the key of an entity.
 
-    Same order as C++ EntityBase::configure_entity_(), without the MAC suffix, which is
+    Same order as C++ EntityBase::set_fallback_info_(), without the MAC suffix, which is
     the same for every entity of a device.
     """
     return name or device_name or friendly_name or CORE.name

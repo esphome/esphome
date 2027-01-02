@@ -562,7 +562,7 @@ def _entity_object_id(
     config: ConfigType, mac_suffix: bool, devices: dict[str, str]
 ) -> str:
     """Build the object id the way EntityBase::write_object_id_to() does."""
-    # The name falls back the way EntityBase::configure_entity_() does
+    # The name falls back the way EntityBase::set_fallback_info_() does
     name = config.get(CONF_NAME) or ""
     if not name:
         if (device := config.get(CONF_DEVICE_ID)) is not None:

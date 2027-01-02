@@ -752,6 +752,7 @@ async def test_entity_on_a_device_from_a_runtime_pointer(name: str) -> None:
         f'sensor1->configure_entity_(ESPHOME_PSTR("{name}"), 0, '
         in CORE.cpp_main_section
     )
+    assert not app_lists._get_state().infos
     assert "EntityInfo" not in CORE.cpp_global_section
 
 

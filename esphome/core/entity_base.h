@@ -94,7 +94,7 @@ struct EntityInfo {
 };
 
 #ifdef ESPHOME_ENTITY_INFO_COUNT
-/// One record per entity configured by setup()
+/// Constant records, by the index setup() passes
 extern const std::array<EntityInfo, ESPHOME_ENTITY_INFO_COUNT> ENTITY_INFOS;
 #endif
 
@@ -264,7 +264,7 @@ class EntityBase {
   /// Codegen only, not an API: adds the name and key to a record in RAM; with a MAC suffix they are known at boot.
   void set_fallback_info_(EntityInfo *info);
 
-  /// Codegen only, not an API: sets up an entity in RAM when its name or device is not known at build time.
+  /// Codegen only, not an API: sets up an entity in RAM when the address of its device is not known at build time.
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
 
 #ifdef USE_DEVICES
