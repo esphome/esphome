@@ -3,11 +3,12 @@
 #include "ble_descriptor.h"
 #include "esphome/components/esp32_ble/ble_uuid.h"
 #include "esphome/components/bytebuffer/bytebuffer.h"
+#include "esphome/core/helpers.h"
 
+#include <memory>
 #include <vector>
 #include <span>
-#include <functional>
-#include <memory>
+#include <utility>
 
 #ifdef USE_ESP32
 
@@ -45,7 +46,7 @@ class BLECharacteristic final {
   void notify();
 
   void do_create(BLEService *service);
-  void do_delete() { this->clients_to_notify_.clear(); }
+  void do_delete();
   void gatts_event_handler(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t *param);
 
   void add_descriptor(BLEDescriptor *descriptor);
@@ -54,6 +55,8 @@ class BLECharacteristic final {
   BLEService *get_service() { return this->service_; }
   ESPBTUUID get_uuid() { return this->uuid_; }
   std::vector<uint8_t> &get_value() { return this->value_; }
+  /// Whether this connection's CCCD enables notifications or indications for this characteristic.
+  bool is_subscribed(uint16_t conn_id) const { return (this->subscribed_clients_ & (1u << conn_id)) != 0; }
 
   static constexpr uint32_t PROPERTY_READ = 1 << 0;
   static constexpr uint32_t PROPERTY_WRITE = 1 << 1;
@@ -65,39 +68,28 @@ class BLECharacteristic final {
   bool is_created();
   bool is_failed();
 
-  // Direct callback registration - only allocates when callback is set
-  void on_write(std::function<void(std::span<const uint8_t>, uint16_t)> &&callback) {
-    this->on_write_callback_ =
-        std::make_unique<std::function<void(std::span<const uint8_t>, uint16_t)>>(std::move(callback));
+  template<typename F> void on_write(F &&callback) {
+    replace_callback(this->get_callbacks_().on_write, std::forward<F>(callback));
   }
-  void on_read(std::function<void(uint16_t)> &&callback) {
-    this->on_read_callback_ = std::make_unique<std::function<void(uint16_t)>>(std::move(callback));
+  template<typename F> void on_read(F &&callback) {
+    replace_callback(this->get_callbacks_().on_read, std::forward<F>(callback));
+  }
+  void clear_on_read() {
+    if (this->callbacks_ != nullptr)
+      replace_callback(this->callbacks_->on_read, nullptr);
+  }
+  /// Connection id the read callback gets when no client is reading.
+  static constexpr uint16_t NO_CONNECTION = 0xFFFF;
+  /// Lets the read callback update the value before a notify, unless no client is subscribed.
+  void refresh_value() {
+    if (this->subscribed_clients_ != 0)
+      this->call_on_read_(NO_CONNECTION);
   }
 
  protected:
   BLEService *service_{};
   ESPBTUUID uuid_;
   esp_gatt_char_prop_t properties_;
-  uint16_t handle_{0xFFFF};
-
-  std::vector<uint8_t> value_;
-  std::vector<BLEDescriptor *> descriptors_;
-
-  struct ClientNotificationEntry {
-    uint16_t conn_id;
-    bool indicate;  // true = indicate, false = notify
-  };
-  std::vector<ClientNotificationEntry> clients_to_notify_;
-
-  void remove_client_from_notify_list_(uint16_t conn_id);
-  ClientNotificationEntry *find_client_in_notify_list_(uint16_t conn_id);
-
-  void set_property_bit_(esp_gatt_char_prop_t bit, bool value);
-
-  std::unique_ptr<std::function<void(std::span<const uint8_t>, uint16_t)>> on_write_callback_;
-  std::unique_ptr<std::function<void(uint16_t)>> on_read_callback_;
-
-  esp_gatt_perm_t permissions_;
 
   enum State : uint8_t {
     FAILED = 0x00,
@@ -106,6 +98,36 @@ class BLECharacteristic final {
     CREATING_DEPENDENTS,
     CREATED,
   } state_{INIT};
+
+  uint16_t handle_{0xFFFF};
+
+  std::vector<uint8_t> value_;
+  BLEDescriptor *descriptors_{nullptr};
+
+  void set_property_bit_(esp_gatt_char_prop_t bit, bool value);
+
+  struct Callbacks {
+    Callback<void(std::span<const uint8_t>, uint16_t)> on_write{};
+    Callback<void(uint16_t)> on_read{};
+    ~Callbacks() {
+      this->on_write.free_if_boxed();
+      this->on_read.free_if_boxed();
+    }
+  };
+  Callbacks &get_callbacks_() {
+    if (this->callbacks_ == nullptr)
+      this->callbacks_ = std::make_unique<Callbacks>();
+    return *this->callbacks_;
+  }
+  void call_on_read_(uint16_t conn_id);
+  void call_on_write_(uint16_t conn_id);
+
+  // Allocated when one is set, as most characteristics use neither
+  std::unique_ptr<Callbacks> callbacks_;
+
+  // One bit per connection id, the stack's link index (at most 10 links)
+  uint16_t subscribed_clients_{0};
+  esp_gatt_perm_t permissions_;
 };
 
 }  // namespace esphome::esp32_ble_server

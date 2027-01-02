@@ -216,7 +216,7 @@ class VoiceAssistant final : public Component {
   void on_audio(const api::VoiceAssistantAudio &msg);
   void on_timer_event(const api::VoiceAssistantTimerEventResponse &msg);
   void on_announce(const api::VoiceAssistantAnnounceRequest &msg);
-  void on_set_configuration(const std::vector<std::string> &active_wake_words);
+  void on_set_configuration(const FixedVector<std::string> &active_wake_words);
   const Configuration &get_configuration();
 
   bool is_running() const { return this->state_ != State::IDLE; }
@@ -373,6 +373,7 @@ class VoiceAssistant final : public Component {
   void cancel_response_();
   bool start_udp_socket_();
   void signal_stop_();
+  void send_stop_();
   void start_playback_timeout_(uint32_t timeout_ms);
 #ifdef USE_MEDIA_PLAYER
   /// Track the response that the media player is about to get, from its start to its end
@@ -485,6 +486,8 @@ class VoiceAssistant final : public Component {
   bool end_pending_{false};
   // Set on RUN_START; cleared by RUN_END, the next start or an unsubscribe
   bool run_active_{false};
+  // The connection did not take the last stop request; loop() sends it again
+  bool stop_refused_{false};
   // Set by each local start; a conversation that Home Assistant starts first uses the default
   bool silence_detection_{true};
   bool continue_conversation_{false};

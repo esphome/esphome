@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address, IPv6Network
 from typing import Any
 
@@ -5,7 +6,7 @@ from esphome import automation
 from esphome.automation import Trigger
 import esphome.codegen as cg
 from esphome.components import network
-from esphome.components.const import CONF_ON_RECEIVE
+from esphome.components.const import CONF_MAX_PACKET_SIZE, CONF_ON_RECEIVE
 from esphome.components.packet_transport import (
     CONF_BINARY_SENSORS,
     CONF_ENCRYPTION,
@@ -16,7 +17,7 @@ from esphome.components.packet_transport import (
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_DATA, CONF_ID, CONF_PORT, CONF_TRIGGER_ID
-from esphome.core import CORE, ID
+from esphome.core import CORE, ID, core_data_accessor
 from esphome.cpp_generator import MockObj, TemplateArgsType
 import esphome.final_validate as fv
 from esphome.types import ConfigType
@@ -44,6 +45,19 @@ CONF_LISTEN_PORT = "listen_port"
 CONF_BROADCAST_PORT = "broadcast_port"
 # The default listen address, which means listen on any address
 _LISTEN_ANY = "255.255.255.255"
+
+# Packets that ESPHome nodes send each other are never larger than this
+DEFAULT_MAX_PACKET_SIZE = 508
+# The largest payload of an unfragmented IPv4 datagram in a 1500-byte MTU; ESP-IDF drops fragmented datagrams
+MAX_RECEIVE_SIZE = 1472
+
+
+@dataclass
+class UDPData:
+    max_packet_size_define_added: bool = False
+
+
+_get_data = core_data_accessor(DOMAIN, UDPData)
 
 UDP_SCHEMA = cv.Schema(
     {
@@ -189,6 +203,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_ADDRESSES, default=["255.255.255.255"]): cv.ensure_list(
                 _address
             ),
+            cv.Optional(
+                CONF_MAX_PACKET_SIZE, default=DEFAULT_MAX_PACKET_SIZE
+            ): cv.int_range(min=DEFAULT_MAX_PACKET_SIZE, max=MAX_RECEIVE_SIZE),
             cv.Optional(CONF_ON_RECEIVE): automation.validate_automation(
                 {
                     cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(
@@ -214,6 +231,14 @@ async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_UDP")
     cg.add_global(udp_ns.using)
     var = await cg.new_component(config)
+    if not (data := _get_data()).max_packet_size_define_added:
+        data.max_packet_size_define_added = True
+        # All instances share one receive buffer; without the define it is MAX_PACKET_SIZE
+        largest = max(c[CONF_MAX_PACKET_SIZE] for c in CORE.config[DOMAIN])
+        if largest > DEFAULT_MAX_PACKET_SIZE:
+            cg.add_define("UDP_MAX_PACKET_SIZE", largest)
+    if (max_packet_size := config[CONF_MAX_PACKET_SIZE]) != DEFAULT_MAX_PACKET_SIZE:
+        cg.add(var.set_max_packet_size(max_packet_size))
     conf_port = config[CONF_PORT]
     if isinstance(conf_port, int):
         cg.add(var.set_listen_port(conf_port))
@@ -267,22 +292,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_should_listen())
 
 
-def validate_raw_data(value: Any) -> bytes | list[int]:
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 _UDP_WRITE_SCHEMA = cv.maybe_simple_value(
     {
         cv.GenerateID(): cv.use_id(UDPComponent),
-        cv.Required(CONF_DATA): cv.templatable(validate_raw_data),
+        cv.Required(CONF_DATA): cv.templatable(cv.raw_data),
     },
     key=CONF_DATA,
 )

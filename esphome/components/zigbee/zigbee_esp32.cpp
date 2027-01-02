@@ -9,6 +9,7 @@
 #include "esp_check.h"
 #include "zigbee_attribute_esp32.h"
 #include "zigbee_esp32.h"
+#include "zigbee_light_esp32.h"
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
@@ -24,6 +25,7 @@ ESPHOME_LOG_TAG(TAG, "zigbee");
 static constexpr uint32_t COMMISSIONING_RETRY_TIMEOUT_ID = 0;
 static constexpr uint32_t PARENT_LINK_TIMEOUT_ID = 1;
 static constexpr uint32_t PARENT_LINK_RETRY_TIMEOUT_ID = 2;
+static constexpr uint32_t REJOIN_TIMEOUT_ID = 3;
 
 // Since esp-zigbee-lib 2.0.5 every lost poll or transmission raises PARENT_LINK_FAILURE, even during a short radio
 // outage such as a BLE scan. After a failure the device polls at least every 3 s. It rejoins only after failures in
@@ -32,6 +34,12 @@ static constexpr uint32_t PARENT_LINK_RETRY_TIMEOUT_ID = 2;
 static constexpr uint8_t PARENT_LINK_MISSED_POLLS = 4;
 static constexpr uint32_t PARENT_LINK_POLL_INTERVAL_MS = 3000;
 static constexpr uint32_t PARENT_LINK_MIN_SPAN_MS = 6000;
+// A rejoin that reports nothing by then is lost; joined_ goes back to true so failures retry it
+static constexpr uint32_t REJOIN_TIMEOUT_MS = 30000;
+// Joins with a weak link often fail at the preferred limit (esp-zigbee-sdk issue 960). The first tries prefer a
+// parent with a good link; after that every other try, and every try 10 minutes apart, accepts any parent
+static constexpr uint8_t TRIES_AT_PREFERRED_JOIN_LQI = 3;
+static constexpr uint8_t PREFERRED_JOIN_LQI = 32;
 
 static ZigbeeComponent *global_zigbee = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -62,9 +70,11 @@ void ZigbeeComponent::factory_reset() {
 }
 
 void ZigbeeComponent::report() {
-  for (const auto &[_, attribute] : this->attributes_) {
-    attribute->report();
+#ifdef ZIGBEE_MAX_REPORTS
+  for (auto *entity : this->report_list_) {
+    entity->report();
   }
+#endif
 }
 
 void ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(ezb_bdb_comm_mode_mask_t mode) {
@@ -91,8 +101,10 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
       break;
     case EZB_BDB_SIGNAL_DEVICE_FIRST_START:
     case EZB_BDB_SIGNAL_DEVICE_REBOOT: {
+      global_zigbee->cancel_timeout(REJOIN_TIMEOUT_ID);  // the commissioning retries own it from here
       ezb_bdb_comm_status_t status = *((ezb_bdb_comm_status_t *) ezb_app_signal_get_params(app_signal));
       if (status == EZB_BDB_STATUS_SUCCESS) {
+        ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
         ESP_LOGD(TAG, "Device started up in %sfactory-reset mode", ezb_bdb_is_factory_new() ? "" : "non ");
         if (ezb_bdb_is_factory_new()) {
           global_zigbee->factory_new_ = true;
@@ -106,6 +118,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
         }
       } else {
         ESP_LOGW(TAG, "The %s failed with status(0x%02x), please retry", ezb_app_signal_to_string(signal_type), status);
+        ezb_nwk_set_min_join_lqi(0);  // a device that has a network needs its parent back, even a weak one
         global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 1000, []() {
           ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_INITIALIZATION);
         });
@@ -115,6 +128,7 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
       ezb_bdb_comm_status_t status = *((ezb_bdb_comm_status_t *) ezb_app_signal_get_params(app_signal));
       if (status == EZB_BDB_STATUS_SUCCESS) {
         steering_retry_count = 0;
+        ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
         ezb_extpanid_t extended_pan_id;
         ezb_nwk_get_extended_panid(&extended_pan_id);
         ESP_LOGD(TAG, "Joined network successfully: PAN ID(0x%04hx, EXT: 0x%llx), Channel(%d), Short Address(0x%04hx)",
@@ -126,10 +140,13 @@ bool ZigbeeComponent::app_signal_handler(const ezb_app_signal_t *app_signal) {
         ESP_LOGD(TAG, "Failed to join network with status(0x%02x)", status);
         if (steering_retry_count < 10) {
           steering_retry_count++;
+          const bool any_parent = steering_retry_count >= TRIES_AT_PREFERRED_JOIN_LQI && steering_retry_count % 2 == 1;
+          ezb_nwk_set_min_join_lqi(any_parent ? 0 : PREFERRED_JOIN_LQI);
           global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 1000, []() {
             ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_NETWORK_STEERING);
           });
         } else {
+          ezb_nwk_set_min_join_lqi(0);
           global_zigbee->set_timeout(COMMISSIONING_RETRY_TIMEOUT_ID, 600 * 1000, []() {
             ZigbeeComponent::esp_zigbee_alarm_bdb_commissioning(EZB_BDB_MODE_NETWORK_STEERING);
           });
@@ -217,7 +234,13 @@ void ZigbeeComponent::on_parent_link_failure_() {
   if (ezb_zdo_nwk_mgmt_leave_req(&leave_req) != EZB_ERR_NONE) {
     ESP_LOGW(TAG, "Leave request for rejoin failed");
     this->joined_ = true;  // still joined, so later failures can start a rejoin again
+    return;
   }
+  this->set_timeout(REJOIN_TIMEOUT_ID, REJOIN_TIMEOUT_MS, [this]() {
+    this->joined_ = true;
+    this->join_pending_ = true;  // trigger on_join callback
+    this->enable_loop();
+  });
 }
 
 // Runs on the main loop when no failure was counted for two poll intervals
@@ -268,6 +291,9 @@ template<typename... Args> void enqueue_zb_event(Args... args) {
   load_zb_event(event, args...);
 
   // Push the event to the queue
+#ifdef USE_LIGHT_CALLER_ID
+  global_zigbee->event_order_.queued();
+#endif
   global_zigbee->zb_events_.push(event);
   // Push always succeeds because we're the only producer and the pool ensures we never exceed queue size
   global_zigbee->enable_loop_soon_any_context();
@@ -275,6 +301,12 @@ template<typename... Args> void enqueue_zb_event(Args... args) {
 
 // Explicit template instantiations for the friend function
 template void enqueue_zb_event(ezb_zcl_message_info_t info, ezb_zcl_attribute_t attribute);
+
+void ZigbeeComponent::warn_write_failed(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id,
+                                        ezb_zcl_status_t status) {
+  ESP_LOGW(TAG, "Write of attribute 0x%04X in cluster 0x%04X on endpoint %u failed (status 0x%02X)", attr_id,
+           cluster_id, endpoint_id, static_cast<unsigned>(status));
+}
 
 static void zb_attribute_handler(ezb_zcl_set_attr_value_message_t *message) {
   ESP_RETURN_ON_FALSE(message, , TAG, "Empty message");
@@ -286,17 +318,42 @@ static void zb_attribute_handler(ezb_zcl_set_attr_value_message_t *message) {
   enqueue_zb_event(message->info, message->in.attribute);
 }
 
+#if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
+ZigbeeLight *ZigbeeComponent::find_light(uint8_t endpoint_id) {
+  auto it = this->attributes_.find({endpoint_id, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
+                                    EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID});
+  // Only ZigbeeLight registers this attribute
+  return it == this->attributes_.end() ? nullptr : static_cast<ZigbeeLight *>(it->second);
+}
+
+static void zb_color_mode_handler(ezb_zcl_color_control_color_mode_change_message_t *message) {
+  ESP_RETURN_ON_FALSE(message && message->in.header, , TAG, "Empty message");
+
+  ZigbeeLight *light = global_zigbee->find_light(message->info.dst_ep);
+  if (light == nullptr) {
+    return;
+  }
+  light->handle_mode_change(message);
+}
+#endif
+
 static void zb_action_handler(ezb_zcl_core_action_callback_id_t callback_id, void *message) {
   switch (callback_id) {
     case EZB_ZCL_CORE_SET_ATTR_VALUE_CB_ID:
       zb_attribute_handler((ezb_zcl_set_attr_value_message_t *) message);
       break;
+#if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
+    case EZB_ZCL_CORE_COLOR_CONTROL_COLOR_MODE_CHANGE_CB_ID:
+      zb_color_mode_handler((ezb_zcl_color_control_color_mode_change_message_t *) message);
+      break;
+#endif
     case EZB_ZCL_CORE_DEFAULT_RSP_CB_ID: {
 #ifdef ESPHOME_LOG_HAS_VERBOSE
       ezb_zcl_cmd_default_rsp_message_t *default_rsp = (ezb_zcl_cmd_default_rsp_message_t *) message;
       ESP_LOGV(TAG, "Received ZCL Default Response: 0x%02x", default_rsp->in.status_code);
 #endif
-    } break;
+      break;
+    }
     default:
       ESP_LOGD(TAG, "Receive Zigbee action(0x%04x) callback", static_cast<unsigned>(callback_id));
       break;
@@ -307,6 +364,14 @@ void ZigbeeComponent::handle_attribute_(ezb_zcl_message_info_t info, ezb_zcl_att
   auto it = this->attributes_.find({info.dst_ep, info.cluster_id, info.cluster_role, attribute.id});
   if (it != this->attributes_.end()) {
     it->second->on_value(attribute);
+  }
+}
+
+void ZigbeeComponent::update_device_id(uint8_t endpoint_id, uint16_t device_id) {
+  ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);
+
+  if (ezb_af_ep_desc_set_app_device_id(ep_desc, device_id) != EZB_ERR_NONE) {
+    ESP_LOGE(TAG, "Could not update device id in endpoint %u", endpoint_id);
   }
 }
 
@@ -323,7 +388,7 @@ void ZigbeeComponent::create_default_cluster(uint8_t endpoint_id, uint16_t devic
 }
 
 void ZigbeeComponent::add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role) {
-  if (cluster_id == EZB_ZCL_CLUSTER_ID_BASIC) {
+  if (cluster_id == EZB_ZCL_CLUSTER_ID_BASIC && role == EZB_ZCL_CLUSTER_SERVER) {
     return;
   }
   ezb_af_ep_desc_t ep_desc = ezb_af_device_get_endpoint_desc(this->dev_desc_, endpoint_id);
@@ -380,22 +445,9 @@ void ZigbeeComponent::update_basic_cluster_(ezb_af_ep_desc_t ep_desc) {
                                       this->basic_cluster_data_.sw_build_id);
 }
 
-bool ZigbeeComponent::register_device() {
-  if (ezb_af_device_desc_register(this->dev_desc_) != EZB_ERR_NONE) {
-    ESP_LOGE(TAG, "Could not register the endpoint list");
-    this->mark_failed();
-    return false;
-  }
-  return true;
-}
-
 static void ezb_task(void *pv_parameters) {
-  if (!global_zigbee->register_device()) {
-    vTaskDelete(NULL);
-    return;
-  }
   if (esp_zigbee_start(false) != ESP_OK) {
-    ESP_LOGE(TAG, "Could not setup Zigbee");
+    ESP_LOGE(TAG, "Could not start Zigbee");
     global_zigbee->mark_failed();
     vTaskDelete(NULL);
     return;  // vTaskDelete(NULL) never returns, but keep intent explicit
@@ -436,14 +488,13 @@ void ZigbeeComponent::setup() {
 #endif
   esp_zigbee_config_t config = {.device_config = device_config, .platform_config = platform_config};
   if (esp_zigbee_init(&config) != ESP_OK) {
-    ESP_LOGE(TAG, "Could not initialize Zigbee");
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not initialize Zigbee"));
     return;
   }
 
 #ifdef USE_WIFI
   if (esp_coex_wifi_i154_enable() != ESP_OK) {
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not setup Zigbee coexistence"));
     return;
   }
 #endif
@@ -455,21 +506,22 @@ void ZigbeeComponent::setup() {
 #endif
 
   ezb_aps_secur_enable_distributed_security(false);
-  ezb_nwk_set_min_join_lqi(32);
+  ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
   if (ezb_app_signal_add_handler(ZigbeeComponent::app_signal_handler) != ESP_OK) {
-    ESP_LOGE(TAG, "Could not set application signal handler");
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not set application signal handler"));
     return;
   }
 
   ezb_zcl_core_action_handler_register(zb_action_handler);
 
   if (ezb_bdb_set_primary_channel_set(EZB_PRIMARY_CHANNEL_MASK) != ESP_OK) {
-    ESP_LOGE(TAG, "Could not setup Zigbee");
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not setup Zigbee"));
     return;
   }
 
+  if (this->manufacturer_code_ > 0) {
+    ezb_af_node_desc_set_manuf_code(this->manufacturer_code_);
+  }
   uint8_t power_source = static_cast<uint8_t>(this->is_battery_powered() ? EZB_AF_NODE_POWER_SOURCE_RECHARGEABLE_BATTERY
                                                                          : EZB_AF_NODE_POWER_SOURCE_CONSTANT_POWER);
   ezb_af_node_power_desc_t desc = {
@@ -480,6 +532,15 @@ void ZigbeeComponent::setup() {
   };
   ezb_af_set_node_power_desc(&desc);
 
+  if (ezb_af_device_desc_register(this->dev_desc_) != EZB_ERR_NONE) {
+    this->mark_failed(LOG_STR("Could not register the endpoint list"));
+    return;
+  }
+
+#ifdef ZIGBEE_MAX_SETUPS
+  this->setup_callbacks_.call();
+#endif
+
   // Start the Zigbee task with priority 1 to ensure main loop can still run even if Zigbee is busy
   xTaskCreate(ezb_task, "Zigbee_main", 4096, NULL, 1, NULL);
   this->disable_loop();  // loop is only needed for processing events, so disable until we join a network
@@ -489,6 +550,9 @@ void ZigbeeComponent::loop() {
   // Process all pending events
   ZBEvent *event = this->zb_events_.pop();
   while (event != nullptr) {
+#ifdef USE_LIGHT_CALLER_ID
+    this->event_order_.handled();
+#endif
     // Handle the event
     switch (event->callback_id_) {
       case EZB_ZCL_CORE_SET_ATTR_VALUE_CB_ID:
@@ -526,6 +590,7 @@ void ZigbeeComponent::dump_config() {
                 "Zigbee\n"
                 "  Model: %.*s\n"
                 "  Manufacturer: %.*s\n"
+                "  Manufacturer Code: 0x%04X\n"
 #ifdef CONFIG_ZB_ZCZR
                 "  Router: %s\n"
 #else
@@ -535,7 +600,7 @@ void ZigbeeComponent::dump_config() {
                 "  App Version: %u",
                 this->basic_cluster_data_.model[0], reinterpret_cast<const char *>(this->basic_cluster_data_.model + 1),
                 this->basic_cluster_data_.manufacturer[0],
-                reinterpret_cast<const char *>(this->basic_cluster_data_.manufacturer + 1),
+                reinterpret_cast<const char *>(this->basic_cluster_data_.manufacturer + 1), this->manufacturer_code_,
 #ifdef CONFIG_ZB_ZCZR
                 YESNO(this->device_role_ == EZB_NWK_DEVICE_TYPE_ROUTER),
 #else

@@ -2143,6 +2143,14 @@ constexpr float celsius_to(float value, TemperatureUnit unit) {
 /// @name Utilities
 /// @{
 
+/// Whether a callable has nothing to call: nullptr, a null function pointer or an empty std::function.
+/// Overloads, not std::is_assignable: after that trait GCC calls a capturing lambda not trivially copyable and boxes
+/// it.
+template<typename F> constexpr bool is_empty_callable(const F & /*callable*/) { return false; }
+template<typename T> constexpr bool is_empty_callable(T *const &callable) { return callable == nullptr; }
+template<typename S> bool is_empty_callable(const std::function<S> &callable) { return !callable; }
+constexpr bool is_empty_callable(std::nullptr_t /*callable*/) { return true; }
+
 /// Lightweight type-erased callback (8 bytes on 32-bit) that avoids std::function overhead.
 /// No null check, no exceptions, no heap allocation for small trivially-copyable callables.
 ///
@@ -2163,7 +2171,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
   R (*fn_)(void *, Ts...){nullptr};
   void *ctx_{nullptr};
 
-  /// Invoke the callback. Only valid on Callbacks created via create(), never on default-constructed instances.
+  /// Invoke the callback. fn_ must be set: it is not on a default-constructed Callback or an empty create_owned() one.
   R call(Ts... args) const { return this->fn_(this->ctx_, std::forward<Ts>(args)...); }
 
   /// Call fn; a void Callback drops any result, others convert it implicitly as std::function did.
@@ -2231,6 +2239,7 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
   }
 
   /// Store any callable on the heap with a deleter, for an owner that can later free it.
+  /// Most owners want create_owned(), which allocates only when needed.
   template<typename F> static Callback create_boxed(F &&callable) {
     struct Boxed : Box {
       std::decay_t<F> fn;
@@ -2242,6 +2251,22 @@ template<typename R, typename... Ts> struct Callback<R(Ts...)> {
   }
 
   // NOLINTEND(performance-unnecessary-value-param)
+
+  /// Store a callable for an owner that frees it with free_if_boxed(): inline if it fits, else on the heap.
+  /// An empty one (see is_empty_callable()) gives an unset Callback, so check fn_ before call().
+  template<typename F> static Callback create_owned(F &&callable) {
+    if constexpr (std::is_null_pointer_v<std::decay_t<F>>) {
+      return {};
+    } else {
+      if (is_empty_callable(callable))
+        return {};
+      if constexpr (fits_inline<F>()) {
+        return create(std::forward<F>(callable));
+      } else {
+        return create_boxed(std::forward<F>(callable));
+      }
+    }
+  }
 
   /// Whether this Callback was made by create_boxed() and not freed by free_if_boxed().
   bool is_boxed() const { return this->fn_ == invoke_boxed; }
@@ -2628,6 +2653,41 @@ class LockGuard {
  private:
   Mutex &mutex_;
 };
+
+/** Copy, lock and replace a std::shared_ptr or std::weak_ptr that one task replaces while another copies it.
+ *
+ * Without a lock the copy is undefined: the assignment can free the old control block. Pass the same Mutex at every
+ * access, usually one file-level `static Mutex` per component. A blocking mutex, not std::atomic<std::shared_ptr>
+ * (spins with a yield, starving a preempted lower priority writer) or a spinlock (on chips without atomic
+ * instructions every count change takes a pthread mutex). The old value is released after the lock.
+ */
+template<typename T> T locked_copy(Mutex &lock, const T &pointer) {
+  LockGuard guard(lock);
+  return pointer;
+}
+
+/// Lock a std::weak_ptr that another task may replace with locked_replace(); one count change instead of two.
+template<typename T> std::shared_ptr<T> locked_lock(Mutex &lock, const std::weak_ptr<T> &pointer) {
+  LockGuard guard(lock);
+  return pointer.lock();
+}
+
+/// Replace a smart pointer that other tasks copy with locked_copy() or locked_lock().
+/// value is copied before the lock, so a source another task replaces must come from locked_copy() first.
+template<typename T> void locked_replace(Mutex &lock, T &pointer, std::type_identity_t<T> value) {
+  LockGuard guard(lock);
+  pointer.swap(value);
+}
+
+/// Clear a smart pointer that other tasks replace with locked_replace(), and return what it held.
+template<typename T> T locked_take(Mutex &lock, T &pointer) {
+  T taken;
+  {
+    LockGuard guard(lock);
+    taken.swap(pointer);
+  }
+  return taken;
+}
 
 /** Helper class to disable interrupts.
  *

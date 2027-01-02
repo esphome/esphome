@@ -89,6 +89,12 @@ CONF_MAX_PAYLOAD_SIZE = "max_payload_size"
 ESPNOW_PAYLOAD_V1 = 250
 ESPNOW_PAYLOAD_V2 = 1470
 
+# Most that ESPNowPacket adds to the payload, and MAX_ESP_NOW_RECEIVE_QUEUE_SIZE - 1 on ESP32
+ESPNOW_PACKET_OVERHEAD = 25
+ESPNOW_RECEIVE_PACKETS = 15
+# Of each of the two queues and the two pools' free lists
+ESPNOW_QUEUE_SLOTS = 16
+
 # Config-time cap for action payloads. The per-device limit is the
 # ``max_payload_size`` option, which the action schema cannot see; send()
 # enforces it at runtime.
@@ -266,6 +272,27 @@ async def to_code(config: ConfigType) -> None:
         from esphome.components.esp32 import include_builtin_idf_component
 
         include_builtin_idf_component("esp_wifi")
+        cg.word_only_feature(
+            "USE_ESPNOW_WORD_ONLY_SLOTS", ESPNOW_QUEUE_SLOTS * 4, count=4
+        )
+        # A packet is built on the Wi-Fi task's stack, so not for v2 payloads, and handlers get a copy that is gone
+        # when they return, so not when an action after one that waits can still read it
+        waits = automation.has_non_synchronous_actions(
+            [
+                config.get(key)
+                for key in (CONF_ON_RECEIVE, CONF_ON_BROADCAST, CONF_ON_UNKNOWN_PEER)
+            ]
+        )
+        if (
+            not waits
+            and (payload := config[CONF_MAX_PAYLOAD_SIZE]) <= ESPNOW_PAYLOAD_V1
+        ):
+            cg.word_only_feature(
+                "USE_ESPNOW_WORD_ONLY_PACKETS",
+                payload + ESPNOW_PACKET_OVERHEAD,
+                count=ESPNOW_RECEIVE_PACKETS,
+                psram=True,
+            )
 
     if WIFI_DOMAIN in CORE.config:
         # Track the Wi-Fi channel via connect events instead of polling every loop
@@ -309,24 +336,6 @@ def validate_peer(value: Any) -> Any:
     return cv.mac_address(value)
 
 
-def _validate_raw_data(value: Any) -> str | list:
-    if isinstance(value, str):
-        if len(value) > MAX_ESPNOW_PACKET_SIZE:
-            raise cv.Invalid(
-                f"'{CONF_DATA}' must be at most {MAX_ESPNOW_PACKET_SIZE} characters long, got {len(value)}"
-            )
-        return value
-    if isinstance(value, list):
-        if len(value) > MAX_ESPNOW_PACKET_SIZE:
-            raise cv.Invalid(
-                f"'{CONF_DATA}' must be at most {MAX_ESPNOW_PACKET_SIZE} bytes long, got {len(value)}"
-            )
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        f"'{CONF_DATA}' must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 def _mac_bytes(address: core.MACAddress) -> list[HexInt]:
     return [HexInt(p) for p in address.parts]
 
@@ -351,7 +360,9 @@ PEER_SCHEMA = cv.Schema(
 
 SEND_SCHEMA = PEER_SCHEMA.extend(
     {
-        cv.Required(CONF_DATA): cv.templatable(_validate_raw_data),
+        cv.Required(CONF_DATA): cv.templatable(
+            cv.All(cv.raw_data, cv.Length(max=MAX_ESPNOW_PACKET_SIZE))
+        ),
         cv.Optional(CONF_ON_SENT): automation.validate_action_list,
         cv.Optional(CONF_ON_ERROR): automation.validate_action_list,
         cv.Optional(CONF_WAIT_FOR_SENT, default=True): cv.boolean,
@@ -402,11 +413,12 @@ async def send_action(
 
     await register_peer(var, config, args)
 
-    data = config[CONF_DATA]
-    if isinstance(data, str):
-        data = list(data.encode())
     await automation.templatable_bytes(
-        data, args, var.set_data_template, var.set_data_static, "espnow_data"
+        config[CONF_DATA],
+        args,
+        var.set_data_template,
+        var.set_data_static,
+        "espnow_data",
     )
 
     cg.add(var.set_wait_for_sent(config[CONF_WAIT_FOR_SENT]))

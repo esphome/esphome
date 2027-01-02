@@ -218,6 +218,8 @@ class InstanceLock {
   // May fail to acquire within delay ms; check the returned guard with operator bool.
   static InstanceLock try_acquire(int delay);
   // Blocks until the lock is held.
+  // Only for the main loop and the OpenThread task. Any other task must use try_acquire(),
+  // because a restart can destroy the lock while acquire() waits for it.
   static InstanceLock acquire();
   InstanceLock(const InstanceLock &) = delete;
   InstanceLock(InstanceLock &&) = delete;

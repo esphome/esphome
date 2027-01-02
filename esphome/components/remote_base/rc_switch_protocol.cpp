@@ -87,20 +87,18 @@ bool RCSwitchBase::expect_zero(RemoteReceiveData &src) const {
   return true;
 }
 bool RCSwitchBase::expect_sync(RemoteReceiveData &src) const {
-  if (!this->inverted_) {
-    if (!src.peek_mark(this->sync_high_))
-      return false;
-    if (!src.peek_space(this->sync_low_, 1))
-      return false;
-  } else {
-    // We can't peek a space at the beginning because signals starts with a low to high transition.
-    // this long space at the beginning is the separation between the transmissions itself, so it is actually
-    // added at the end kind of artificially (by the value given to "idle:" option by the user in the yaml)
-    if (!src.peek_mark(this->sync_low_))
+  if (this->inverted_ || this->sync_high_ == 0) {
+    // Only one half is received. Inverted: the leading space is the gap between transmissions, added at the end
+    // by the "idle:" option. A sync of only a space, like [0, 3]: there is no mark to match.
+    if (this->inverted_ ? !src.peek_mark(this->sync_low_) : !src.peek_space(this->sync_low_))
       return false;
     src.advance(1);
     return true;
   }
+  if (!src.peek_mark(this->sync_high_))
+    return false;
+  if (!src.peek_space(this->sync_low_, 1))
+    return false;
   src.advance(2);
   return true;
 }

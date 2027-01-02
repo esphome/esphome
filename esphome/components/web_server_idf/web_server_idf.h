@@ -109,6 +109,7 @@ class AsyncWebServerResponseProgmem : public AsyncWebServerResponse {
 
 class AsyncWebServerRequest {
   friend class AsyncWebServer;
+  friend class AsyncStreamResponse;
 
  public:
   ~AsyncWebServerRequest();
@@ -116,16 +117,21 @@ class AsyncWebServerRequest {
   http_method method() const { return static_cast<http_method>(this->req_->method); }
   static constexpr size_t URL_BUF_SIZE = CONFIG_HTTPD_MAX_URI_LEN + 1;  ///< Buffer size for url_to()
   /// Write URL (without query string) to buffer, returns StringRef pointing to buffer.
-  /// URL is decoded (e.g., %20 -> space).
+  /// URL is decoded (e.g., %20 -> space). The buffer is large for the server task's small stack; prefer encoded_url().
   StringRef url_to(std::span<char, URL_BUF_SIZE> buffer) const;
+  /// The URL without the query string, still encoded. Points into the request; not nul-terminated.
+  StringRef encoded_url() const;
   // NOLINTNEXTLINE(readability-identifier-naming)
   size_t contentLength() const { return this->req_->content_len; }
 
 #ifdef USE_WEBSERVER_AUTH
   bool authenticate(const char *username, const char *password) const;
   // NOLINTNEXTLINE(readability-identifier-naming)
-  void requestAuthentication() const;
+  void requestAuthentication();
 #endif
+  /// True once a response was sent or a stream started for this request
+  // NOLINTNEXTLINE(readability-identifier-naming)
+  bool isSent() const { return this->sent_; }
 
   void redirect(const char *url);
   void redirect(const std::string &url) { this->redirect(url.c_str()); }
@@ -183,6 +189,8 @@ class AsyncWebServerRequest {
   /// Called when the request ends, including early returns.
   // NOLINTNEXTLINE(readability-identifier-naming)
   void onDisconnect(std::function<void()> fn) { this->on_disconnect_ = std::move(fn); }
+  /// Call fn(arg) on the httpd task when this request's connection closes. Watches one connection at a time.
+  void on_connection_close(void (*fn)(void *), void *arg);
 #endif
 
   /// sess_ctx is reserved for AsyncStreamResponse: the server's close_fn treats any session context as one.
@@ -207,6 +215,7 @@ class AsyncWebServerRequest {
 #ifdef USE_WEBSERVER_OTA
   std::function<void()> on_disconnect_;
 #endif
+  bool sent_{false};
   AsyncWebServerRequest(httpd_req_t *req) : req_(req) {}
   AsyncWebServerRequest(httpd_req_t *req, std::string post_query) : req_(req), post_query_(std::move(post_query)) {}
   void init_response_(AsyncWebServerResponse *rsp, int code, const char *content_type);
@@ -219,12 +228,14 @@ class AsyncWebServer {
   AsyncWebServer(uint16_t port) : port_(port) {};
   ~AsyncWebServer() { this->end(); }
 
+  /// Main loop only, at most once; the server may already be running.
   // NOLINTNEXTLINE(readability-identifier-naming)
   template<typename F> void onNotFound(F &&fn) {
     static_assert(
         Callback<void(AsyncWebServerRequest *)>::fits_inline<F>(),
         "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
     this->on_not_found_ = Callback<void(AsyncWebServerRequest *)>::create(std::forward<F>(fn));
+    this->has_not_found_.store(1, std::memory_order_release);
   }
 
   void begin();
@@ -237,11 +248,9 @@ class AsyncWebServer {
   }
 #endif
 
+  /// Main loop only; the server may already be running. Handlers are never removed, so do not delete one.
   // NOLINTNEXTLINE(readability-identifier-naming)
-  AsyncWebHandler &addHandler(AsyncWebHandler *handler) {
-    this->handlers_.push_back(handler);
-    return *handler;
-  }
+  AsyncWebHandler &addHandler(AsyncWebHandler *handler);
 
   httpd_handle_t get_server() { return this->server_; }
 
@@ -250,6 +259,8 @@ class AsyncWebServer {
 #ifdef USE_WEBSERVER_SSL
   uint16_t running_port_{};  // port of the running listener, 0 once httpd frees it
 #endif
+  // Set once on_not_found_ is complete; uint8_t because atomic<bool> loads are out-of-line calls on Xtensa
+  std::atomic<uint8_t> has_not_found_{0};
   httpd_handle_t server_{};
 #ifdef USE_WEBSERVER_SSL
   const char *ssl_certificate_{nullptr};
@@ -259,14 +270,23 @@ class AsyncWebServer {
   static void context_free(void *ctx);
 #endif
   static esp_err_t request_handler(httpd_req_t *r);
-  static esp_err_t request_post_handler(httpd_req_t *r);
+  static esp_err_t request_body_handler(httpd_req_t *r);
   esp_err_t request_handler_(AsyncWebServerRequest *request) const;
   static void safe_close_with_shutdown(httpd_handle_t hd, int sockfd);
   esp_err_t handle_raw_body_(httpd_req_t *r, const char *content_type);
 #ifdef USE_WEBSERVER_OTA
   esp_err_t handle_multipart_upload_(httpd_req_t *r, const char *content_type);
 #endif
-  std::vector<AsyncWebHandler *> handlers_;
+  /// The first handler that accepts the request, or nullptr.
+  AsyncWebHandler *find_handler_(AsyncWebServerRequest *request) const;
+
+  struct HandlerNode {
+    AsyncWebHandler *handler;
+    std::atomic<HandlerNode *> next{nullptr};
+  };
+  // The HTTP task reads the handlers and on_not_found_ while the main loop may still add to them.
+  // The list only grows at its end and is never freed.
+  std::atomic<HandlerNode *> handlers_{nullptr};
   Callback<void(AsyncWebServerRequest *)> on_not_found_{};
 };
 
