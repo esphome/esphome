@@ -598,6 +598,52 @@ def test_shrink_drops_a_bare_validator_beside_config_vars(
     assert output["other"]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "check"}
 
 
+@pytest.mark.parametrize("direct_user", [False, True])
+@pytest.mark.parametrize("wrapper_first", [False, True])
+def test_shrink_spreads_a_simple_type_through_a_wrapper(
+    monkeypatch: pytest.MonkeyPatch, wrapper_first: bool, direct_user: bool
+) -> None:
+    """cv.All(raw_data, cv.Length()) has the data type of raw_data."""
+    output = {
+        "core": {"schemas": {"raw_data": {}}},
+        "mod": {"schemas": {"payload": _schema(None, ["core.raw_data"])}},
+        "one": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.payload"])}},
+        "two": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.payload"])}},
+    }
+    if direct_user:
+        output["three"] = {
+            "schemas": {"CONFIG_SCHEMA": _schema(None, ["core.raw_data"])}
+        }
+    if wrapper_first:
+        output = dict(reversed(output.items()))
+    _shrink(monkeypatch, output)
+
+    assert output["mod"]["schemas"] == {}
+    for mod in output.keys() - {"core", "mod"}:
+        assert output[mod]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "raw_data"}
+
+
+@pytest.mark.parametrize(
+    ("validator", "expected"),
+    [
+        ({}, {"data_type": "gain"}),
+        ({"type": "integer"}, {"type": "integer", "data_type": "gain"}),
+    ],
+)
+def test_shrink_names_a_platform_type_after_its_validator(
+    monkeypatch: pytest.MonkeyPatch, validator: dict, expected: dict
+) -> None:
+    """The type of mod.sensor.gain is gain, not sensor."""
+    output = {
+        "mod.sensor": {"schemas": {"gain": validator}},
+        "one": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.sensor.gain"])}},
+        "two": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.sensor.gain"])}},
+    }
+    _shrink(monkeypatch, output)
+
+    assert output["one"]["schemas"]["CONFIG_SCHEMA"] == expected
+
+
 def test_shrink_inlined_schema_brings_its_own_extends(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
