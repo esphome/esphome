@@ -896,6 +896,31 @@ def setup_entity_temperature_unit(var: MockObj, config: ConfigType) -> None:
         add(var.set_temperature_unit(TEMPERATURE_UNITS[unit]))
 
 
+def entity_schema_keys(
+    class_: MockObjClass,
+    *defaults: tuple[str, Any, Any],
+    icon: str = cv.UNDEFINED,
+    entity_category: str = cv.UNDEFINED,
+    id_key: str = CONF_ID,
+) -> dict[cv.Optional, Any]:
+    """Keys that an entity platform adds to the schema of its entity type.
+
+    Declares the id as ``class_`` and adds an option for ``icon``, ``entity_category`` and each
+    ``(key, default, validator)`` in ``defaults``. Anything left ``cv.UNDEFINED`` is skipped.
+    """
+    keys: dict[cv.Optional, Any] = {}
+    if class_ is not cv.UNDEFINED:
+        keys[cv.GenerateID(id_key)] = cv.declare_id(class_)
+    for key, default, validator in (
+        (CONF_ICON, icon, cv.icon),
+        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
+        *defaults,
+    ):
+        if default is not cv.UNDEFINED:
+            keys[cv.Optional(key, default=default)] = validator
+    return keys
+
+
 def entity_duplicate_validator(
     platform: str, key_namespace: str | None = None
 ) -> Callable[[ConfigType], ConfigType]:
