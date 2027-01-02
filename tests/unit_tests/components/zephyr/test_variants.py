@@ -105,20 +105,20 @@ def test_version_defaults_to_the_manifest_default(
     version: str | None, framework_type: str | None, caplog: pytest.LogCaptureFixture
 ) -> None:
     assert resolve_variant(
-        _VARIANT, _config(version, framework_type), "chip1 support"
+        _VARIANT, _config(version, framework_type)
     ) == ZephyrVariantResolved(_VARIANT, _MANIFEST, cv.Version(4, 5, 0))
     assert "not the recommended one" not in caplog.text
 
 
 def test_type_selects_an_alternative_manifest() -> None:
     assert resolve_variant(
-        _ALT_VARIANT, _config(framework_type="vendor"), "chip1 support"
+        _ALT_VARIANT, _config(framework_type="vendor")
     ) == ZephyrVariantResolved(_ALT_VARIANT, _VENDOR_MANIFEST, cv.Version(2, 0, 0))
 
 
 def test_unknown_type_is_rejected() -> None:
     with pytest.raises(cv.Invalid, match=r"Valid: \['zephyr', 'vendor'\]") as err:
-        resolve_variant(_ALT_VARIANT, _config(framework_type="other"), "chip1 support")
+        resolve_variant(_ALT_VARIANT, _config(framework_type="other"))
     assert err.value.path == [CONF_FRAMEWORK, CONF_TYPE]
 
 
@@ -126,7 +126,7 @@ def test_version_other_than_the_default_warns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level(logging.WARNING):
-        resolved = resolve_variant(_VARIANT, _config("4.4.0"), "chip1 support")
+        resolved = resolve_variant(_VARIANT, _config("4.4.0"))
     assert resolved.version == cv.Version(4, 4, 0)
     assert "not the recommended one (4.5.0)" in caplog.text
 
@@ -134,16 +134,46 @@ def test_version_other_than_the_default_warns(
 @pytest.mark.parametrize("version", ["v4.5.0", "4.5.0-rc1a"])
 def test_version_that_is_not_a_number_is_rejected(version: str) -> None:
     with pytest.raises(cv.Invalid, match=f"'{version}' is not a version number") as err:
-        resolve_variant(_VARIANT, _config(version), "chip1 support")
+        resolve_variant(_VARIANT, _config(version))
     assert err.value.path == [CONF_FRAMEWORK, CONF_VERSION]
 
 
 @pytest.mark.parametrize("version", ["4.3.0", "4.4.0-rc1"])
 def test_version_below_the_minimum_is_rejected(version: str) -> None:
     """A prerelease of the minimum is below it too."""
-    with pytest.raises(cv.Invalid, match=r"zephyr >= 4.4.0 \(chip1 support\)") as err:
-        resolve_variant(_VARIANT, _config(version), "chip1 support")
+    with pytest.raises(cv.Invalid, match=r"zephyr >= 4.4.0\. Got ") as err:
+        resolve_variant(_VARIANT, _config(version))
     assert err.value.path == [CONF_FRAMEWORK, CONF_VERSION]
+
+
+# _MANIFEST has default 4.5.0 and minimum 4.4.0
+@pytest.mark.parametrize(
+    ("min_versions", "default", "minimum"),
+    [
+        ({"zephyr": cv.Version(4, 5, 1)}, "4.5.1", "4.5.1"),
+        ({"zephyr": cv.Version(4, 4, 1)}, "4.5.0", "4.4.1"),
+        ({"zephyr": cv.Version(4, 3, 0)}, "4.5.0", "4.4.0"),
+        ({"vendor": cv.Version(9, 0, 0)}, "4.5.0", "4.4.0"),
+    ],
+)
+def test_variant_minimum_can_only_raise_the_versions(
+    min_versions: dict[str, cv.Version], default: str, minimum: str
+) -> None:
+    chip = replace(_VARIANT, min_versions=min_versions)
+
+    for version in (None, "recommended"):
+        resolved = resolve_variant(chip, _config(version))
+        assert str(resolved.version) == default
+    assert str(resolve_variant(chip, _config(minimum)).version) == minimum
+    with pytest.raises(cv.Invalid, match=rf"chip1 requires zephyr >= {minimum}\. Got "):
+        resolve_variant(chip, _config(f"{minimum}-rc1"))
+
+
+def test_warning_names_the_raised_default(caplog: pytest.LogCaptureFixture) -> None:
+    chip = replace(_VARIANT, min_versions={"zephyr": cv.Version(4, 6, 0)})
+    with caplog.at_level(logging.WARNING):
+        resolve_variant(chip, _config("4.6.1"))
+    assert "not the recommended one (4.6.0)" in caplog.text
 
 
 def test_release_meets_a_prerelease_minimum() -> None:
@@ -152,7 +182,7 @@ def test_release_meets_a_prerelease_minimum() -> None:
     )
     variant = ZephyrVariant(name="chip1", manifest=manifest, toolchain="tc")
     for version in ("4.5.0", "4.5.0-rc10"):
-        resolve_variant(variant, _config(version), "chip1 support")
+        resolve_variant(variant, _config(version))
 
 
 @pytest.mark.parametrize(
@@ -281,3 +311,14 @@ def test_variant_names_are_unique_and_listed_within_a_platform(platform: str) ->
     ]
     assert len(names) == len(set(names))
     assert set(names) == set(package.VARIANT_MODULES)
+
+
+@pytest.mark.parametrize("platform", ["stm32"])
+def test_min_versions_name_a_framework_type(platform: str) -> None:
+    """Another key would be ignored silently."""
+    package = import_module(f"esphome.components.{platform}.zephyr_variants")
+    variants = [mod.VARIANT for mod in package.VARIANT_MODULES.values()]
+    for variant in variants:
+        assert set(variant.min_versions) <= {
+            m.framework_type for m in variant.manifests
+        }
