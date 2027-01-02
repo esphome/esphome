@@ -72,9 +72,11 @@ void HomematicIPMonitor::forget_() {
 }
 
 void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
+  if (!this->is_started_)
+    return;
   Frame frame;
-  const bool is_known_format = frame.decode(packet);
-  if (!this->is_started_ || frame.is_acknowledgement())
+  const bool is_known_format = frame.decode(packet);  // If not, its addresses can still be read
+  if (frame.is_acknowledgement())
     return;
   if (is_known_format && !frame.is_encrypted()) {
     this->receive_pairing_(frame);
@@ -91,9 +93,11 @@ void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
     }
     return;
   }
-  // Counter frames can come between a frame and its repetition, which is sent if there is no acknowledgement
-  if (!frame.decrypt(this->membership_.network_key) || frame.content() == Content::CONTENT_COUNTER ||
-      std::exchange(this->last_counters_[is_from_device], frame.counter()) == frame.counter())
+  // Counter frames can come between a frame and its repetition, so they do not count as the last one
+  if (!frame.decrypt(this->membership_.network_key) || frame.content() == Content::CONTENT_COUNTER)
+    return;
+  // Without an acknowledgement, the same frame is sent again
+  if (std::exchange(this->last_counters_[is_from_device], frame.counter()) == frame.counter())
     return;
   const LogString *verb = is_from_device ? LOG_STR("sent") : LOG_STR("is to get");
   if (frame.content() == Content::CONTENT_APPLICATION) {
