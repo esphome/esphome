@@ -66,6 +66,9 @@ struct TuyaCommand {
   bool forced{false};  // a datapoint write that no newer write replaces
 };
 
+size_t report_entry_size(const uint8_t *buffer, size_t len);  // Size of the first entry, 0 if parse_datapoints_ stops
+bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id);  // Published by parse_datapoints_
+
 #ifdef USE_TUYA_MCU_WATCHDOG
 namespace testing {
 class TuyaWatchdogTest;
@@ -94,6 +97,13 @@ class TuyaUARTTransport : public Tuya, public uart::UARTDevice {
   virtual void handle_command(uint8_t command, uint8_t version, const uint8_t *buffer, size_t len) = 0;
   /// Publishes the datapoints of a report, up to the first one that cannot be parsed
   void parse_datapoints_(const uint8_t *buffer, size_t len);
+  /// Called for each datapoint of a report right before its listeners
+  virtual void datapoint_reported(uint8_t datapoint_id) {}
+  /// A write the full queue dropped; its entities go back to the last value from the MCU
+  virtual void write_dropped(uint8_t datapoint_id) {
+    this->defer([this, datapoint_id]() { this->republish_datapoint_(datapoint_id); });
+  }
+  virtual bool accepts_frame_version(uint8_t version) const { return true; }  // Else searched for frames inside
   void send_frame_(TuyaCommandType cmd, const uint8_t *payload, size_t len);
   /// Whether the first queued command is written and waits for its reply
   virtual bool head_on_wire() const = 0;

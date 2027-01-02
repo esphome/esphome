@@ -60,8 +60,7 @@ static TuyaCommandType init_step_query(TuyaInitState state) {
   }
 }
 
-// Size of the entry at the start of a report, 0 for one that handle_datapoints_ stops at
-static size_t report_entry_size(const uint8_t *buffer, size_t len) {
+size_t report_entry_size(const uint8_t *buffer, size_t len) {
   if (len < 4)
     return 0;
   const size_t data_size = encode_uint16(buffer[2], buffer[3]);
@@ -91,7 +90,7 @@ static size_t report_entry_size(const uint8_t *buffer, size_t len) {
 }
 
 // Whether handle_datapoints_ publishes the datapoint from this report: entries after one it cannot parse are not read
-static bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id) {
+bool report_has_datapoint(const uint8_t *buffer, size_t len, uint8_t id) {
   while (const size_t entry_size = report_entry_size(buffer, len)) {
     if (buffer[0] == id)
       return true;
@@ -334,6 +333,8 @@ bool TuyaUARTTransport::handle_frame_(const uint8_t *frame, size_t len) {
     return false;
   }
   const uint8_t version = frame[2];
+  if (!this->accepts_frame_version(version))
+    return false;
   const uint8_t command = frame[3];
   const uint8_t *message_data = frame + TuyaLength::PAYLOAD_AT;
   const size_t length = len - TuyaLength::PAYLOAD_AT - 1;
@@ -782,7 +783,7 @@ void TuyaUARTTransport::parse_datapoints_(const uint8_t *buffer, size_t len) {
 
     len -= data_size + 4;
     buffer = data + data_size;
-
+    this->datapoint_reported(datapoint.id);
     this->handle_datapoint_(datapoint);
   }
 }
@@ -1113,8 +1114,7 @@ void TuyaUARTTransport::send_datapoint_write(uint8_t datapoint_id, TuyaDatapoint
   if (this->command_queue_.size() >= MAX_QUEUED_COMMANDS) {
     ESP_LOGW(TAG, "Datapoint %u command dropped: %u commands wait for the MCU", datapoint_id,
              static_cast<unsigned>(this->command_queue_.size()));
-    // The entity published the new value after this call: it goes back to the last value from the MCU
-    this->defer([this, datapoint_id]() { this->republish_datapoint_(datapoint_id); });
+    this->write_dropped(datapoint_id);  // The entity published the new value after this call
     return;
   }
   this->send_command_(TuyaCommand{.cmd = this->write_cmd_, .payload = std::move(buffer), .forced = forced});

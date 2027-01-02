@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from esphome import config, config_validation as cv, yaml_util
+from esphome.components.esp32 import KEY_BOARD, KEY_VARIANT, VARIANT_ESP32
 from esphome.components.tuya import (
     AUTO_LOAD,
     CONF_DATAPOINT_ACK,
@@ -13,8 +14,9 @@ from esphome.components.tuya import (
     CONF_MISSED_HEARTBEATS,
     CONFIG_SCHEMA,
 )
-from esphome.const import CONF_ACTION, CONF_HEARTBEAT, CONF_TIME_ID
+from esphome.const import CONF_ACTION, CONF_HEARTBEAT, CONF_TIME_ID, PlatformFramework
 from esphome.core import CORE
+from tests.component_tests.types import SetCoreConfigCallable
 
 
 def test_force_time_sync_accepts_time_id() -> None:
@@ -36,6 +38,61 @@ def test_force_time_sync_requires_time_id() -> None:
 def test_auto_load_requests_uart_for_probe_and_config() -> None:
     assert AUTO_LOAD(None) == ["uart"]
     assert AUTO_LOAD({"id": "x"}) == ["uart"]
+
+
+def test_protocol_defaults_to_standard() -> None:
+    config = CONFIG_SCHEMA({})
+
+    assert config["protocol"] == "standard"
+
+
+def _esp32(set_core_config: SetCoreConfigCallable) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF,
+        platform_data={KEY_BOARD: "esp32dev", KEY_VARIANT: VARIANT_ESP32},
+    )
+
+
+def test_low_power_accepts_its_options(set_core_config: SetCoreConfigCallable) -> None:
+    _esp32(set_core_config)
+    config = CONFIG_SCHEMA(
+        {
+            "protocol": "low_power",
+            "mcu_wake_pin": {"number": 12, "inverted": True},
+            "on_mcu_ready": [{"delay": "1s"}],
+        }
+    )
+
+    assert config["protocol"] == "low_power"
+    assert config["mcu_wake_pin"]["inverted"] is True
+    assert len(config["on_mcu_ready"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("options", "key"),
+    [
+        (
+            {"protocol": "low_power", CONF_FORCE_TIME_SYNC: True, CONF_TIME_ID: "t"},
+            CONF_FORCE_TIME_SYNC,
+        ),
+        ({"protocol": "low_power", "status_pin": 14}, "status_pin"),
+        ({"protocol": "low_power", CONF_HEARTBEAT: False}, CONF_HEARTBEAT),
+        ({"protocol": "low_power", CONF_DATAPOINT_ACK: True}, CONF_DATAPOINT_ACK),
+        (
+            {"protocol": "low_power", CONF_MCU_WATCHDOG: {CONF_ACTION: "reboot"}},
+            CONF_MCU_WATCHDOG,
+        ),
+        ({"mcu_wake_pin": 12}, "mcu_wake_pin"),
+        ({"on_mcu_ready": [{"delay": "1s"}]}, "on_mcu_ready"),
+    ],
+)
+def test_low_power_options_rejected(
+    set_core_config: SetCoreConfigCallable, options: dict, key: str
+) -> None:
+    _esp32(set_core_config)
+    with pytest.raises(cv.Invalid, match="extra keys not allowed") as err:
+        CONFIG_SCHEMA(options)
+    assert err.value.path[-1] == key
 
 
 @pytest.mark.parametrize("value", [0, 21])
