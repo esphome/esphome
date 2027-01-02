@@ -158,6 +158,8 @@ class MixerSpeaker final : public Component {
 
  protected:
   static void audio_mixer_task(void *params);
+  /// @brief Mixer task: empties the output transfer buffer if stop_output() asked for it.
+  void drop_mixed_if_requested_(audio::AudioSinkTransferBuffer &output_transfer_buffer);
 
   EventGroupHandle_t event_group_{nullptr};
 

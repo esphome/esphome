@@ -190,12 +190,11 @@ void SourceSpeaker::loop() {
       if (!this->output_stop_forced_ && ((this->parent_->get_output_speaker()->get_pause_state()) ||
                                          ((millis() - this->stopping_start_ms_) > STOPPING_TIMEOUT_MS))) {
         this->output_stop_forced_ = true;
-        if (this->parent_->has_other_source_playing(this)) {
-          // Stopping the shared output would drop the other source's audio too; this source's share can't be taken out
-          this->pending_playback_frames_.store(0, std::memory_order_release);
-        } else {
+        // Stopping the shared output would drop another source's audio too, and this source's share can't be taken
+        // out; either way none of its pending frames will be reported
+        if (!this->parent_->has_other_source_playing(this))
           this->parent_->stop_output();
-        }
+        this->pending_playback_frames_.store(0, std::memory_order_release);
       }
 
       if (this->parent_->get_output_speaker()->is_stopped() ||
@@ -365,6 +364,15 @@ void MixerSpeaker::stop_output() {
   this->output_speaker_->stop();
 }
 
+void MixerSpeaker::drop_mixed_if_requested_(audio::AudioSinkTransferBuffer &output_transfer_buffer) {
+  if ((xEventGroupClearBits(this->event_group_, MIXER_TASK_COMMAND_DROP_MIXED) & MIXER_TASK_COMMAND_DROP_MIXED) == 0)
+    return;
+  // Counted as played, like the output's own drop, so the next source's delay starts from the real pipeline
+  const size_t dropped = output_transfer_buffer.available();
+  atomic_subtract_clamped(this->frames_in_pipeline_, this->audio_stream_info_.value().bytes_to_frames(dropped));
+  output_transfer_buffer.decrease_buffer_length(dropped);
+}
+
 void MixerSpeaker::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "Speaker Mixer:\n"
@@ -521,17 +529,12 @@ void MixerSpeaker::audio_mixer_task(void *params) {
       if (event_group_bits & MIXER_TASK_COMMAND_STOP) {
         break;
       }
-      if (event_group_bits & MIXER_TASK_COMMAND_DROP_MIXED) {
-        xEventGroupClearBits(this_mixer->event_group_, MIXER_TASK_COMMAND_DROP_MIXED);
-        // Counted as played, like the output's own drop, so the next source's delay starts from the real pipeline
-        const size_t dropped = output_transfer_buffer->available();
-        atomic_subtract_clamped(this_mixer->frames_in_pipeline_,
-                                this_mixer->audio_stream_info_.value().bytes_to_frames(dropped));
-        output_transfer_buffer->decrease_buffer_length(dropped);
-      }
+      this_mixer->drop_mixed_if_requested_(*output_transfer_buffer);
 
       // Never shift the data in the output transfer buffer to avoid unnecessary, slow data moves
       output_transfer_buffer->transfer_data_to_sink(pdMS_TO_TICKS(TASK_DELAY_MS), false);
+      // A stop during that wait must drop what was mixed before it, not the audio mixed next
+      this_mixer->drop_mixed_if_requested_(*output_transfer_buffer);
 
       const uint32_t output_frames_free =
           this_mixer->audio_stream_info_.value().bytes_to_frames(output_transfer_buffer->free());
