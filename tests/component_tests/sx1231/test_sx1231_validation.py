@@ -19,7 +19,6 @@ from esphome.const import (
     PlatformFramework,
 )
 from esphome.core import ID
-from esphome.schema_extractors import SCHEMA_EXTRACT
 from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
@@ -165,10 +164,6 @@ def test_packet_data(data: Any, expected: bytes | list[int] | None) -> None:
             sx1231.validate_packet_data(data)
     else:
         assert sx1231.validate_packet_data(data) == expected
-
-
-def test_packet_data_schema_is_extractable() -> None:
-    assert sx1231.validate_raw_data(SCHEMA_EXTRACT)([0x01]) == [0x01]
 
 
 @pytest.mark.parametrize(

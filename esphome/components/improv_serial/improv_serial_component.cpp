@@ -7,6 +7,7 @@
 #include "esphome/core/progmem.h"
 #include "esphome/core/version.h"
 
+#include "esphome/components/improv_base/wifi_network_entry.h"
 #include "esphome/components/logger/logger.h"
 #include "esphome/components/network/util.h"
 #ifdef USE_WIFI
@@ -209,19 +210,12 @@ void ImprovSerialComponent::send_wifi_networks_() {
     bool with_auth = false;
     if (!wifi::should_show_scan_entry(results, scan, with_auth))
       continue;
-    // Send each ssid separately to avoid overflowing the buffer
-    char rssi_buf[5];  // int8_t: -128 to 127, max 4 chars + null
-    char *rssi_end = int8_to_str(rssi_buf, scan.get_rssi());
-    *rssi_end = '\0';
-    improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
-    // SSID(32) + RSSI(4) + YESNO(3) entries always fit the payload
-    const auto &ssid = scan.get_ssid();
-    builder.add_string(ssid.c_str(), ssid.size());
-    builder.add_string(rssi_buf, rssi_end - rssi_buf);
     // YESNO points to flash on ESP8266
     char auth[4];
     ESPHOME_strncpy_P(auth, YESNO(with_auth), sizeof(auth));
-    builder.add_string(auth, strlen(auth));
+    // Each network goes in its own response; SSID(32) + RSSI(4) + YESNO(3) always fit
+    improv::RpcResponseBuilder builder(buf, improv::GET_WIFI_NETWORKS);
+    improv_base::WiFiNetworkEntry(scan, auth).add_to(builder);
     // The request was valid, but don't send more entries or mark a partial list complete.
     if (!this->send_response_(builder.finish(false)))
       return;

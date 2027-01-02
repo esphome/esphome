@@ -1,0 +1,10 @@
+psram:
+  speed: 100MHz
+
+mipi_csi:
+  name: MIPI CSI Camera
+  sensor: SC2336
+  resolution: 1280x720
+  pixel_format: RGB565
+  rotation: 90
+  sccb_frequency: 100kHz

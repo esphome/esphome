@@ -1,5 +1,3 @@
-from typing import Any
-
 from esphome import automation, pins
 import esphome.codegen as cg
 from esphome.components import spi
@@ -134,21 +132,11 @@ SHAPING = {
 }
 
 
-def validate_raw_data(value: Any) -> bytes | list[int]:
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 MAX_PACKET_SIZE = 255
 # The 64 byte FIFO of a CC1101 without the length byte
 CC1101_MAX_PACKET_SIZE = 63
 # The radio sends packets of 1 to MAX_PACKET_SIZE bytes.
-validate_packet_data = cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
+validate_packet_data = cv.All(cv.raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
 
 
 def validate_config(config: ConfigType) -> ConfigType:

@@ -6,8 +6,7 @@ namespace esphome::zigbee {
 
 ESPHOME_LOG_TAG(TAG, "zigbee.time");
 
-static constexpr uint32_t REGISTER_RETRY_TIMEOUT_ID = 0;
-static constexpr uint32_t SYNC_RETRY_TIMEOUT_ID = 1;
+static constexpr uint32_t SYNC_RETRY_TIMEOUT_ID = 0;
 
 // This time standard is the number of
 // seconds since 0 hrs 0 mins 0 sec on 1st January 2000 UTC (Universal Coordinated Time).
@@ -16,38 +15,26 @@ constexpr time_t EPOCH_2000 = 946684800;
 static ZigbeeTime *global_time = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void ZigbeeTime::setup() {
-  global_time = this;
-  if (this->parent_->is_started()) {
-    this->register_zb_time_();
-  } else {
-    this->parent_->add_on_start_callback([this]() { this->register_zb_time_(); });
+  this->parent_->add_on_join_callback([this](bool x) { this->update(); });
+  if (this->parent_->is_joined()) {
+    this->update();
   }
 }
 
-void ZigbeeTime::register_zb_time_() {
-  if (this->registered_)
-    return;
+void ZigbeeTime::zb_setup() {
+  global_time = this;
   ezb_zcl_time_interface_t time_interface = {
       .get_utc_time = esphome::zigbee::ZigbeeTime::get_utc_time,
       .set_utc_time = esphome::zigbee::ZigbeeTime::set_utc_time,
   };
   ezb_err_t ret;
-  if (!esp_zigbee_lock_acquire(10 / portTICK_PERIOD_MS)) {
-    this->set_timeout(REGISTER_RETRY_TIMEOUT_ID, 100, [this]() { this->register_zb_time_(); });
-    return;
-  }
   ret = ezb_zcl_time_server_interface_register(this->endpoint_, time_interface);
-  esp_zigbee_lock_release();
   if (ret != EZB_ERR_NONE) {
     ESP_LOGW(TAG, "Setup failed: %d", ret);
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not register time server interface"));
     return;
   }
   this->registered_ = true;
-  this->parent_->add_on_join_callback([this](bool x) { this->update(); });
-  if (this->parent_->is_joined()) {
-    this->update();
-  }
 }
 
 void ZigbeeTime::status_cb(ezb_err_t status) {

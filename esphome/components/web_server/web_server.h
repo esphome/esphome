@@ -186,227 +186,128 @@ class WebServer final : public Component, public AsyncWebHandler {
   void handle_pna_cors_request(AsyncWebServerRequest *request);
 #endif
 
+// State callbacks for ControllerRegistry, one per entity type in entity_types.h
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define ENTITY_TYPE_(type, singular, plural, count, upper)
+#define ENTITY_CONTROLLER_TYPE_(type, singular, plural, count, upper, callback) \
+  void on_##callback(type *obj) { this->send_state_event_(obj); }
+#include "esphome/core/entity_types.h"
+#undef ENTITY_TYPE_
+#undef ENTITY_CONTROLLER_TYPE_
+  // NOLINTEND(bugprone-macro-parentheses)
+
 #ifdef USE_SENSOR
-  void on_sensor_update(sensor::Sensor *obj);
   /// Handle a sensor request under '/sensor/<id>'.
   void handle_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void sensor_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void sensor_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_SWITCH
-  void on_switch_update(switch_::Switch *obj);
-
   /// Handle a switch request under '/switch/<id>/</turn_on/turn_off/toggle>'.
   void handle_switch_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void switch_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void switch_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_BUTTON
   /// Handle a button request under '/button/<id>/press'.
   void handle_button_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void button_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void button_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_BINARY_SENSOR
-  void on_binary_sensor_update(binary_sensor::BinarySensor *obj);
-
   /// Handle a binary sensor request under '/binary_sensor/<id>'.
   void handle_binary_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void binary_sensor_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void binary_sensor_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_FAN
-  void on_fan_update(fan::Fan *obj);
-
   /// Handle a fan request under '/fan/<id>/</turn_on/turn_off/toggle>'.
   void handle_fan_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void fan_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void fan_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_LIGHT
-  void on_light_update(light::LightState *obj);
-
   /// Handle a light request under '/light/<id>/</turn_on/turn_off/toggle>'.
   void handle_light_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void light_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void light_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_TEXT_SENSOR
-  void on_text_sensor_update(text_sensor::TextSensor *obj);
-
   /// Handle a text sensor request under '/text_sensor/<id>'.
   void handle_text_sensor_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void text_sensor_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void text_sensor_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_COVER
-  void on_cover_update(cover::Cover *obj);
-
   /// Handle a cover request under '/cover/<id>/<open/close/stop/set>'.
   void handle_cover_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void cover_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void cover_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_NUMBER
-  void on_number_update(number::Number *obj);
   /// Handle a number request under '/number/<id>'.
   void handle_number_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void number_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void number_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_DATETIME_DATE
-  void on_date_update(datetime::DateEntity *obj);
   /// Handle a date request under '/date/<id>'.
   void handle_date_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void date_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void date_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_DATETIME_TIME
-  void on_time_update(datetime::TimeEntity *obj);
   /// Handle a time request under '/time/<id>'.
   void handle_time_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void time_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void time_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_DATETIME_DATETIME
-  void on_datetime_update(datetime::DateTimeEntity *obj);
   /// Handle a datetime request under '/datetime/<id>'.
   void handle_datetime_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void datetime_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void datetime_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_TEXT
-  void on_text_update(text::Text *obj);
   /// Handle a text input request under '/text/<id>'.
   void handle_text_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void text_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void text_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_SELECT
-  void on_select_update(select::Select *obj);
   /// Handle a select request under '/select/<id>'.
   void handle_select_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void select_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void select_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_CLIMATE
-  void on_climate_update(climate::Climate *obj);
   /// Handle a climate request under '/climate/<id>'.
   void handle_climate_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void climate_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void climate_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_LOCK
-  void on_lock_update(lock::Lock *obj);
-
   /// Handle a lock request under '/lock/<id>/</lock/unlock/open>'.
   void handle_lock_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void lock_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void lock_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_VALVE
-  void on_valve_update(valve::Valve *obj);
-
   /// Handle a valve request under '/valve/<id>/<open/close/stop/set>'.
   void handle_valve_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void valve_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void valve_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_ALARM_CONTROL_PANEL
-  void on_alarm_control_panel_update(alarm_control_panel::AlarmControlPanel *obj);
-
   /// Handle a alarm_control_panel request under '/alarm_control_panel/<id>'.
   void handle_alarm_control_panel_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void alarm_control_panel_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void alarm_control_panel_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_WATER_HEATER
-  void on_water_heater_update(water_heater::WaterHeater *obj);
-
   /// Handle a water_heater request under '/water_heater/<id>/<mode/set>'.
   void handle_water_heater_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void water_heater_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void water_heater_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
 #ifdef USE_INFRARED
   /// Handle an infrared request under '/infrared/<id>/transmit'.
   void handle_infrared_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void infrared_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 #ifdef USE_RADIO_FREQUENCY
   /// Handle a radio frequency request under '/radio_frequency/<id>/transmit'.
   void handle_radio_frequency_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void radio_frequency_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-#endif
-
-#ifdef USE_HUMIDIFIER
-  // Not exposed over HTTP; the stub only satisfies ControllerContract
-  void on_humidifier_update(humidifier::Humidifier *) {}
-#endif
-
-#ifdef USE_MEDIA_PLAYER
-  // Not exposed over HTTP; the stub only satisfies ControllerContract
-  void on_media_player_update(media_player::MediaPlayer *) {}
 #endif
 
 #ifdef USE_EVENT
-  void on_event(event::Event *obj);
-
-  static void event_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void event_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-
   /// Handle a event request under '/event<id>'.
   void handle_event_request(AsyncWebServerRequest *request, const UrlMatch &match);
 #endif
 
 #ifdef USE_UPDATE
-  void on_update(update::UpdateEntity *obj);
-
   /// Handle a update request under '/update/<id>'.
   void handle_update_request(AsyncWebServerRequest *request, const UrlMatch &match);
-
-  static void update_state_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
-  static void update_all_json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder);
 #endif
 
   /// Override the web handler's canHandle method.
@@ -418,15 +319,33 @@ class WebServer final : public Component, public AsyncWebHandler {
 
   bool include_internal_{false};
 
+  /// The message_generator_t for an entity: writes its JSON, source being the entity itself
+  template<typename T, JsonDetail DETAIL>
+  static void json_generator(WebServer *web_server, void *source, json::JsonBuilder &builder) {
+    // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks) false positive with ArduinoJson
+    web_server->entity_json_(static_cast<T *>(source), DETAIL, builder);
+  }
+
  protected:
+  // Each domain overloads this; the catch-all keeps entity_json_ declared in builds with no domain
+  template<typename T> void entity_json_(T *obj, JsonDetail start_config, json::JsonBuilder &builder) = delete;
+
   // Declared here so it packs into the padding after include_internal_
   bool expose_log_{true};
 
   // Out of line so the per-domain update callbacks stay small
-  // source stays the concrete entity pointer, since the generators cast it back to that type
-  template<typename T> void send_state_event_(T *obj, message_generator_t *generator) {
-    this->send_state_event_(obj, static_cast<const EntityBase *>(obj), generator);
+  // source stays the concrete entity pointer, since json_generator casts it back to that type
+  template<typename T> void send_state_event_(T *obj) {
+    this->send_state_event_(obj, static_cast<const EntityBase *>(obj), &json_generator<T, DETAIL_STATE>);
   }
+#ifdef USE_HUMIDIFIER
+  // Not exposed over HTTP, so its state callback sends nothing
+  void send_state_event_(humidifier::Humidifier * /*obj*/) {}
+#endif
+#ifdef USE_MEDIA_PLAYER
+  // Not exposed over HTTP, so its state callback sends nothing
+  void send_state_event_(media_player::MediaPlayer * /*obj*/) {}
+#endif
   void send_state_event_(void *source, const EntityBase *entity, message_generator_t *generator);
 
   void add_sorting_info_(JsonObject &root, EntityBase *entity);
@@ -438,7 +357,6 @@ class WebServer final : public Component, public AsyncWebHandler {
   // action is not the required one, the entity's JSON for a GET
   template<typename T, size_t N>
   T *find_post_target_(AsyncWebServerRequest *request, const AppList<T, N> &list, const UrlMatch &match,
-                       message_generator_t *state_generator, message_generator_t *all_generator,
                        ProgmemStr action = nullptr);
   // The part of find_post_target_ that does not depend on the entity type
   bool is_post_target_(AsyncWebServerRequest *request, const UrlMatch &match, void *source,
@@ -529,65 +447,64 @@ class WebServer final : public Component, public AsyncWebHandler {
 
  private:
 #ifdef USE_SENSOR
-  void sensor_json_(sensor::Sensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(sensor::Sensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_SWITCH
-  void switch_json_(switch_::Switch *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(switch_::Switch *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_BUTTON
-  void button_json_(button::Button *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(button::Button *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_BINARY_SENSOR
-  void binary_sensor_json_(binary_sensor::BinarySensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(binary_sensor::BinarySensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_FAN
-  void fan_json_(fan::Fan *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(fan::Fan *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_LIGHT
-  void light_json_(light::LightState *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(light::LightState *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_TEXT_SENSOR
-  void text_sensor_json_(text_sensor::TextSensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(text_sensor::TextSensor *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_COVER
-  void cover_json_(cover::Cover *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(cover::Cover *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_NUMBER
-  void number_json_(number::Number *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(number::Number *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_DATETIME_DATE
-  void date_json_(datetime::DateEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(datetime::DateEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_DATETIME_TIME
-  void time_json_(datetime::TimeEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(datetime::TimeEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_DATETIME_DATETIME
-  void datetime_json_(datetime::DateTimeEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(datetime::DateTimeEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_TEXT
-  void text_json_(text::Text *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(text::Text *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_SELECT
-  void select_json_(select::Select *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(select::Select *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_CLIMATE
-  void climate_json_(climate::Climate *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(climate::Climate *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_LOCK
-  void lock_json_(lock::Lock *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(lock::Lock *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_VALVE
-  void valve_json_(valve::Valve *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(valve::Valve *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_ALARM_CONTROL_PANEL
-  void alarm_control_panel_json_(alarm_control_panel::AlarmControlPanel *obj, JsonDetail start_config,
-                                 json::JsonBuilder &builder);
+  void entity_json_(alarm_control_panel::AlarmControlPanel *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_EVENT
-  void event_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(event::Event *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_WATER_HEATER
-  void water_heater_json_(water_heater::WaterHeater *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(water_heater::WaterHeater *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #if defined(USE_INFRARED) || defined(USE_RADIO_FREQUENCY)
   /// GET and POST '/<domain>/<id>/transmit' of infrared and radio_frequency entities, which differ only in the
@@ -611,22 +528,21 @@ class WebServer final : public Component, public AsyncWebHandler {
     optional<uint32_t> frequency;
     uint32_t repeat_count{};
   };
-  using IrRfJsonFn = void (*)(WebServer *, ir_rf_base::IrRfEntity *, JsonDetail, json::JsonBuilder &);
-  /// Answers a request for a matched entity; returns true, after answering 200, when the caller must queue the
-  /// transmit described by args
-  bool ir_rf_request_(AsyncWebServerRequest *request, const UrlMatch &match, ir_rf_base::IrRfEntity *obj,
-                      ParamNameType frequency_param, IrRfTransmitArgs &args, IrRfJsonFn json_fn);
+  /// Parses a transmit request; returns true, after answering 200, when the caller must queue the transmit
+  /// described by args
+  bool ir_rf_request_(AsyncWebServerRequest *request, ir_rf_base::IrRfEntity *obj, ParamNameType frequency_param,
+                      IrRfTransmitArgs &args);
   JsonObject ir_rf_common_json_(ir_rf_base::IrRfEntity *obj, ProgmemStr domain, JsonDetail start_config,
                                 json::JsonBuilder &builder);
 #endif
 #ifdef USE_INFRARED
-  void ir_rf_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(infrared::Infrared *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_RADIO_FREQUENCY
-  void ir_rf_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(radio_frequency::RadioFrequency *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 #ifdef USE_UPDATE
-  void update_json_(update::UpdateEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
+  void entity_json_(update::UpdateEntity *obj, JsonDetail start_config, json::JsonBuilder &builder);
 #endif
 };
 

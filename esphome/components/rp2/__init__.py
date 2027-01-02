@@ -100,6 +100,18 @@ def board_id_has_wifi(board_id: str) -> bool:
     return board_info.get("wifi", False)
 
 
+def board_id_has_psram(board_id: str) -> bool:
+    """Return whether Arduino-Pico supports PSRAM on this board.
+
+    Allow unknown custom boards. Drivers must still check allocation at runtime
+    because the physical chip may be absent.
+    """
+    board_info = boards.BOARDS.get(board_id)
+    if board_info is None:
+        return True
+    return board_info.get("psram", False)
+
+
 def set_core_data(config: ConfigType) -> ConfigType:
     CORE.data[KEY_RP2] = {}
     CORE.data[KEY_CORE][KEY_TARGET_PLATFORM] = PLATFORM_RP2
