@@ -12,11 +12,6 @@ namespace esphome::tcp_uart {
 ESPHOME_LOG_TAG(TAG, "tcp_uart");
 
 #ifdef USE_TCP_UART_MAX_CONNECTIONS
-// Longer than a few Wi-Fi retransmissions, which can stall the send for seconds.
-static constexpr uint32_t TX_STALL_TIMEOUT_MS = 5000;
-#endif
-
-#ifdef USE_TCP_UART_MAX_CONNECTIONS
 void TcpUart::set_max_connections(uint8_t count) {
   this->extra_.init(count - 1);
   for (uint8_t i = 1; i < count; i++) {

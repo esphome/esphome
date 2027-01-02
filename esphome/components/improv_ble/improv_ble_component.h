@@ -33,6 +33,8 @@
 
 #include <improv.h>
 
+#include "wifi_network_list.h"
+
 namespace esphome::improv_ble {
 
 using namespace esp32_ble_server;
@@ -80,9 +82,12 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
 
   uint32_t wifi_timeout_{};
 
+  WiFiListRequest wifi_list_request_;
+
   std::vector<uint8_t> incoming_data_;
   wifi::WiFiAP connecting_sta_;
   // Single byte fields here fill the alignment gap between connecting_sta_ and the next pointer
+  uint8_t incoming_conn_id_{0};  // Client that sent incoming_data_; ids are small link indexes
   improv::State state_{improv::STATE_STOPPED};
   improv::Error error_state_{improv::ERROR_NONE};
   bool should_start_{false};
@@ -122,6 +127,17 @@ class ImprovBLEComponent final : public Component, public improv_base::ImprovBas
   void save_connecting_sta_();
   bool check_identify_();
   void advertise_service_data_();
+  uint8_t get_capabilities_() const;
+
+  bool can_scan_wifi_() const;
+  bool has_wifi_results_() const;
+  void prescan_wifi_();
+  void watch_wifi_scan_();
+  void start_wifi_scan_();
+  void request_wifi_list_();
+  void on_wifi_scan_results_(const wifi::wifi_scan_vector_t<wifi::WiFiScanResult> &results);
+  void send_wifi_list_();
+  void send_empty_wifi_list_();
 };
 
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)

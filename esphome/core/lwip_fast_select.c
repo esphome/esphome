@@ -273,4 +273,14 @@ bool esphome_lwip_tcp_all_acked(struct lwip_sock *sock) {
   return pcb == NULL || pcb->state == LISTEN || (pcb->unacked == NULL && pcb->unsent == NULL);
 }
 
+void esphome_lwip_tcp_abort(struct lwip_sock *sock) {
+  if (sock == NULL || sock->conn == NULL || NETCONNTYPE_GROUP(sock->conn->type) != NETCONN_TCP)
+    return;
+  struct tcp_pcb *pcb = sock->conn->pcb.tcp;
+  // err_tcp() clears conn->pcb.tcp as tcp_abort() frees the pcb, so the close that follows does not touch it.
+  // A TIME_WAIT pcb would be freed without err_tcp(), leaving conn->pcb.tcp dangling
+  if (pcb != NULL && pcb->state != LISTEN && pcb->state != TIME_WAIT)
+    tcp_abort(pcb);
+}
+
 #endif  // USE_LWIP_FAST_SELECT

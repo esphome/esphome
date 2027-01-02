@@ -43,7 +43,7 @@ class DatagramTestP1Listener : public VBusListener {
   std::vector<std::vector<uint8_t>> messages;
 
  protected:
-  void handle_message(std::vector<uint8_t> &message) override { this->messages.push_back(message); }
+  void handle_message(const std::vector<uint8_t> &message) override { this->messages.push_back(message); }
 };
 
 using datagram_fields_t = std::array<uint32_t, 5>;

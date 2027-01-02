@@ -179,7 +179,7 @@ void LightState::apply_effect_and_transformer_() {
     if (this->transition_publish_enabled_ && !finished) {
       const uint32_t now = App.get_loop_component_start_time();
       if (now - this->last_transition_state_publish_ >= this->transition_state_publish_interval_) {
-        this->publish_state();
+        this->publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_TRANSITION_STEP);
         this->last_transition_state_publish_ = now;
       }
     }
@@ -218,7 +218,14 @@ void LightState::apply_effect_and_transformer_() {
       if (this->transition_publish_enabled_) {
         // Report the end state from remote_values; a flash's stop() left publishing to us
         this->transition_publish_enabled_ = false;
-        this->publish_state();
+        LightPublishReason reason = LightPublishReason::LIGHT_PUBLISH_REASON_TRANSITION_END;
+#ifdef USE_LIGHT_PUBLISH_REASON
+        if (this->flash_end_pending_) {
+          this->flash_end_pending_ = false;
+          reason = LightPublishReason::LIGHT_PUBLISH_REASON_FLASH_END;
+        }
+#endif
+        this->publish_state_(reason);
       }
 #endif
       this->target_state_reached_callback_.call();
@@ -292,47 +299,6 @@ LightColorValues LightState::get_shown_values() {
   return this->transformer_->get_reached_values(this->current_values);
 }
 
-LightColorValues LightState::get_end_values() const {
-  if (!this->is_transformer_running_())
-    return this->remote_values;
-  return this->transformer_->get_end_values(this->remote_values);
-}
-
-void LightState::perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind) {
-  this->current_values = start;
-  call.move_ = kind;
-  call.perform();
-}
-
-void LightState::stop_move() {
-  if (this->move_ == LightMoveKind::LIGHT_MOVE_KIND_NONE)
-    return;
-  // Only the moved attribute is replayed: a call would renormalise mid-transition RGB
-  const LightColorValues shown = this->get_shown_values();
-  const ColorMode mode = shown.get_color_mode();
-#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
-  const bool color_temperature = this->move_ == LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE;
-#else
-  constexpr bool color_temperature = false;
-#endif
-  auto call = this->make_call();
-  call.set_transition_length(0);
-  if (color_temperature) {
-    call.set_color_temperature(shown.get_color_temperature());
-  } else {
-    // Brightness 0 is set too, or the light turns on later at the move's target
-    call.set_state(shown.get_brightness() > 0.0f).set_brightness(shown.get_brightness());
-  }
-  // A color temperature move sets the channels on its way. With lit RGB a brightness move brings dimmed white channels
-  // back to full on its way: hold them where they are shown. With the mode, a call that sets both color temperature
-  // and channels is not a conflict of modes.
-  if ((mode & ColorCapability::COLD_WARM_WHITE) &&
-      (color_temperature || shown.get_cold_white() != this->remote_values.get_cold_white() ||
-       shown.get_warm_white() != this->remote_values.get_warm_white()))
-    call.set_color_mode(mode).set_cold_white(shown.get_cold_white()).set_warm_white(shown.get_warm_white());
-  call.perform();
-}
-
 #ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
 void LightState::follow_color_temperature_() {
   const ColorMode mode = this->current_values.get_color_mode();
@@ -353,6 +319,21 @@ void LightState::follow_color_temperature_() {
 #endif  // USE_LIGHT_MOVE_COLOR_TEMPERATURE
 #endif
 
+#ifdef USE_LIGHT_PUBLISH_REASON
+void LightState::publish_state() { this->publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_CALL); }
+
+// Flattened so the listener loop runs inline here, not in the call_all copy the other lists share
+__attribute__((flatten)) void LightState::publish_state_(LightPublishReason reason) {
+  // A call from a listener publishes with its own reason; the listeners after it see this one again
+  const LightPublishReason previous = this->publish_reason_;
+  this->publish_reason_ = reason;
+  this->remote_values_callback_.call();
+#if defined(USE_LIGHT) && defined(USE_CONTROLLER_REGISTRY)
+  ControllerRegistry::notify_light_update(this);
+#endif
+  this->publish_reason_ = previous;
+}
+#else
 // Flattened so the listener loop runs inline here, not in the call_all copy the other lists share
 __attribute__((flatten)) void LightState::publish_state() {
   this->remote_values_callback_.call();
@@ -360,6 +341,7 @@ __attribute__((flatten)) void LightState::publish_state() {
   ControllerRegistry::notify_light_update(this);
 #endif
 }
+#endif
 
 LightOutput *LightState::get_output() const { return this->output_; }
 

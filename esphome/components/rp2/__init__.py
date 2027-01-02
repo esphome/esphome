@@ -40,6 +40,7 @@ from esphome.types import ConfigType
 from . import boards
 from .const import (
     KEY_BOARD,
+    KEY_LWIP_EXTRA_OPTS,
     KEY_LWIP_OPTS,
     KEY_PIO_FILES,
     KEY_RP2,
@@ -97,6 +98,18 @@ def board_id_has_wifi(board_id: str) -> bool:
     if board_info is None:
         return True
     return board_info.get("wifi", False)
+
+
+def board_id_has_psram(board_id: str) -> bool:
+    """Return whether Arduino-Pico supports PSRAM on this board.
+
+    Allow unknown custom boards. Drivers must still check allocation at runtime
+    because the physical chip may be absent.
+    """
+    board_info = boards.BOARDS.get(board_id)
+    if board_info is None:
+        return True
+    return board_info.get("psram", False)
 
 
 def set_core_data(config: ConfigType) -> ConfigType:
@@ -472,6 +485,11 @@ def build_lwip_defines(
     }
 
 
+def add_lwip_option(name: str, value: int) -> None:
+    """Override one more lwIP option in the generated lwipopts.h. Call from to_code."""
+    CORE.data[KEY_RP2].setdefault(KEY_LWIP_EXTRA_OPTS, {})[name] = str(value)
+
+
 def _configure_lwip() -> None:
     """Configure lwIP options for RP2040 by generating a custom lwipopts.h.
 
@@ -594,7 +612,9 @@ def _generate_lwipopts_h() -> None:
     # something else in lwIP's config.
     jinja_env = Environment(keep_trailing_newline=True, undefined=StrictUndefined)
     template = jinja_env.from_string(template_text)
-    content = template.render(**lwip_defines)
+    content = template.render(
+        **lwip_defines, extra_options=CORE.data[KEY_RP2].get(KEY_LWIP_EXTRA_OPTS, {})
+    )
 
     lwip_dir = CORE.relative_build_path("lwip_override")
     lwip_dir.mkdir(parents=True, exist_ok=True)

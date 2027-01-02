@@ -11,6 +11,8 @@ from .. import (
     CONF_HOMEMATICIP_DEVICE_ID,
     DEVICE_SCHEMA,
     IS_LONG,
+    MODELS,
+    final_model,
     homematicip_ns,
 )
 
@@ -21,6 +23,18 @@ CONFIG_SCHEMA = (
     .extend(DEVICE_SCHEMA)
     .extend({cv.Required(CONF_CHANNEL): cv.int_range(min=1, max=2)})
 )
+
+
+def _final_validate(config: ConfigType) -> None:
+    model = final_model(config)
+    *_, buttons = MODELS[model]
+    if (channel := config[CONF_CHANNEL]) > buttons:
+        raise cv.Invalid(
+            f"'{model}' does not report button {channel}", path=[CONF_CHANNEL]
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config: ConfigType) -> None:

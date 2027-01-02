@@ -87,8 +87,12 @@ from . import wpa2_eap
 
 _LOGGER = logging.getLogger(__name__)
 
-AUTO_LOAD = ["network"]
 DOMAIN = "wifi"
+
+
+def AUTO_LOAD() -> list[str]:
+    return ["network", "esp32_wifi"] if CORE.is_esp32 else ["network"]
+
 
 NO_WIFI_VARIANTS = const.NO_WIFI_VARIANTS
 
@@ -439,7 +443,7 @@ _VALIDATE_POWER_SAVE_MODE = cv.enum(WIFI_POWER_SAVE_MODES, upper=True)
 _POWER_SAVE_MODE_DEFAULTS = {
     Platform.ESP8266: "none",
     Platform.ESP32: "light",
-    Platform.RP2: "light",
+    Platform.RP2: "none",
     Platform.BK72XX: "none",
     Platform.RTL87XX: "none",
     Platform.LN882X: "none",
@@ -1237,6 +1241,8 @@ RUNTIME_ROAMING_SUPPRESSION_KEY = "wifi_runtime_roaming_suppression"
 @dataclass
 class WifiData:
     power_save_mode_set: bool = False
+    # A scan results listener needs every network found
+    full_scan_results: bool = False
 
 
 _get_data = core_data_accessor(DOMAIN, WifiData)
@@ -1301,6 +1307,11 @@ def force_power_save_off(reason: str) -> None:
         reasons.append(reason)
 
 
+def request_network_list_scan() -> None:
+    """Compile in WiFiComponent::start_network_list_scan(), a full scan while connected."""
+    cg.add_define("USE_WIFI_NETWORK_LIST_SCAN")
+
+
 def request_long_range() -> None:
     """Add Espressif Long Range to the ESP32 station protocols, set before the driver starts."""
     cg.add_define("USE_WIFI_LONG_RANGE")
@@ -1344,8 +1355,15 @@ def request_ip_state_listener() -> None:
     _request_ip_state_slot()
 
 
-def request_scan_results_listener() -> None:
-    """Reserve a scan results callback slot; call once per callback from to_code."""
+def request_scan_results_listener(full_results: bool = True) -> None:
+    """Reserve a scan results callback slot; call once per callback from to_code.
+
+    The callback gets every network found; call request_wifi_scan_results() too if the
+    results are read after connecting. With full_results=False, scans keep only the
+    configured networks unless something else asks for every network at that time.
+    """
+    if full_results:
+        _get_data().full_scan_results = True
     cg.add_define("USE_WIFI_SCAN_RESULTS_LISTENERS")
     _request_scan_results_slot()
 
@@ -1429,6 +1447,10 @@ async def final_step():
     if CORE.data.get(KEEP_SCAN_RESULTS_KEY, False):
         cg.add(
             cg.RawExpression("wifi::global_wifi_component->set_keep_scan_results(true)")
+        )
+    elif _get_data().full_scan_results:
+        cg.add(
+            cg.RawExpression("wifi::global_wifi_component->set_full_scan_results(true)")
         )
     if CORE.data.get(RUNTIME_POWER_SAVE_KEY, False):
         cg.add_define("USE_WIFI_RUNTIME_POWER_SAVE")
