@@ -105,6 +105,8 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   void enable();
   /// Stops the camera and frees its frame buffers. Returns at once; loop() completes it.
   void disable();
+  /// What was asked for last. The camera can still be capturing for a moment after disable(), or longer if the sensor
+  /// does not answer; status_has_warning() is then set until it stops.
   bool is_enabled() const { return this->enabled_; }
 
 #ifdef USE_MIPI_CSI_IMAGE_CALLBACK
@@ -127,7 +129,9 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   };
 
   /// How long to wait before trying again to stop a sensor that did not answer.
-  static constexpr uint32_t STOP_RETRY_INTERVAL_MS = 1000;
+  static constexpr uint32_t STOP_RETRY_INTERVAL_MS = 5000;
+  /// The most that `frame_buffer_count` allows
+  static constexpr size_t MAX_FRAME_BUFFERS = 3;
   static constexpr uint8_t FLIP_HORIZONTAL_SET = 1 << 0;
   static constexpr uint8_t FLIP_HORIZONTAL_ON = 1 << 1;
   static constexpr uint8_t FLIP_VERTICAL_SET = 1 << 2;
@@ -139,12 +143,10 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   void restart_();
   /// loop() while no frames are captured: completes a stop, then starts again if asked to meanwhile.
   void loop_stopped_();
-  /// Returns false if the sensor could not be stopped, or the stream was not on.
+  /// Returns false if the sensor could not be stopped.
   bool stop_stream_();
   /// Closes the video device and frees the frame buffers. The stream must be off and the capture task paused.
   void release_video_();
-  /// Cleans up after start_() failed at any step.
-  void abort_start_();
   /// Frees the encoder and rotation buffers. No image may be in use.
   void release_encoder_();
   bool start_external_clock_();
@@ -190,7 +192,7 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   GPIOPin *reset_pin_{nullptr};
   GPIOPin *power_pin_{nullptr};
   int fd_{-1};
-  FixedVector<FrameBuffer> buffers_;
+  StaticVector<FrameBuffer, MAX_FRAME_BUFFERS> buffers_;
   JpegEncoder encoder_;
   QueueHandle_t result_queue_{nullptr};
   TaskHandle_t capture_task_{nullptr};

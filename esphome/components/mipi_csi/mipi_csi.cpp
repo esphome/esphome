@@ -44,6 +44,17 @@ static constexpr uint32_t CAPTURE_TIMEOUT_MS = 200;
 
 void MipiCsiCamera::setup() {
   this->setup_idle_requests_();
+  // Created even if the camera stays off for now, so that turning it on later allocates only the frame buffers
+  this->reusable_image_ = std::make_shared<MipiCsiImage>();
+  this->result_queue_ = xQueueCreate(1, sizeof(size_t));
+  // The task waits until start_() wakes it
+  if (this->result_queue_ == nullptr ||
+      xTaskCreatePinnedToCore(&MipiCsiCamera::capture_task, "mipi_csi", CAPTURE_TASK_STACK_SIZE, this,
+                              CAPTURE_TASK_PRIORITY, &this->capture_task_, CAPTURE_TASK_CORE) != pdPASS) {
+    this->enabled_ = false;
+    this->mark_failed(LOG_STR("Failed to create capture task"));
+    return;
+  }
   if (!this->enabled_) {
     this->disable_loop();
     return;
@@ -51,7 +62,7 @@ void MipiCsiCamera::setup() {
   const LogString *error = this->start_();
   if (error != nullptr) {
     this->enabled_ = false;
-    this->abort_start_();
+    this->release_video_();
     this->release_encoder_();
     this->mark_failed(error);
   }
@@ -71,21 +82,9 @@ const LogString *MipiCsiCamera::start_() {
   if (frame_size == 0)
     return LOG_STR("Failed to configure video device");
 
-  if (this->reusable_image_ == nullptr)
-    this->reusable_image_ = std::make_shared<MipiCsiImage>();
-  if (this->result_queue_ == nullptr)
-    this->result_queue_ = xQueueCreate(1, sizeof(size_t));
-  if (this->result_queue_ == nullptr)
-    return LOG_STR("Failed to create frame queue");
+  // Last, so that no later step can fail with the stream on
   if (!this->start_streaming_(frame_size))
     return LOG_STR("Failed to start video stream");
-  // Created once and parked while the camera is off, so that its stack is not allocated again on every start
-  if (this->capture_task_ == nullptr &&
-      xTaskCreatePinnedToCore(&MipiCsiCamera::capture_task, "mipi_csi", CAPTURE_TASK_STACK_SIZE, this,
-                              CAPTURE_TASK_PRIORITY, &this->capture_task_, CAPTURE_TASK_CORE) != pdPASS) {
-    this->capture_task_ = nullptr;
-    return LOG_STR("Failed to start capture task");
-  }
   this->capture_state_.store(CaptureState::CAPTURE_STATE_RUNNING);
   xTaskNotifyGive(this->capture_task_);
   return nullptr;
@@ -118,7 +117,7 @@ void MipiCsiCamera::restart_() {
   const LogString *error = this->start_();
   if (error != nullptr) {
     this->enabled_ = false;
-    this->abort_start_();
+    this->release_video_();
     this->status_set_warning(error);
     return;
   }
@@ -486,11 +485,6 @@ bool MipiCsiCamera::start_streaming_(size_t frame_size) {
     return false;
   }
 
-  if (!this->buffers_.try_init(request.count)) {
-    ESP_LOGE(TAG, "Not enough memory to track %" PRIu32 " frame buffers", request.count);
-    return false;
-  }
-
   for (uint32_t i = 0; i < request.count; i++) {
     v4l2_buffer buffer{};
     buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -533,19 +527,12 @@ bool MipiCsiCamera::stop_stream_() {
   return ioctl(this->fd_, VIDIOC_STREAMOFF, &type) == 0;
 }
 
-void MipiCsiCamera::abort_start_() {
-  // Ignored if the stream was never turned on: VIDIOC_STREAMOFF then just reports an error.
-  if (this->fd_ >= 0)
-    this->stop_stream_();
-  this->release_video_();
-}
-
 void MipiCsiCamera::release_video_() {
   if (this->fd_ >= 0) {
     for (auto &buffer : this->buffers_) {
       munmap(buffer.data, buffer.length);
     }
-    this->buffers_.release();
+    this->buffers_.clear();
 
     // esp_video keeps the device open for the ISP, so closing it here does not free the frame buffers
     v4l2_requestbuffers request{};
@@ -558,8 +545,7 @@ void MipiCsiCamera::release_video_() {
     close(this->fd_);
     this->fd_ = -1;
   }
-  if (this->result_queue_ != nullptr)
-    xQueueReset(this->result_queue_);
+  xQueueReset(this->result_queue_);
   this->frame_wanted_.store(false);
   this->complete_request_();
 }
