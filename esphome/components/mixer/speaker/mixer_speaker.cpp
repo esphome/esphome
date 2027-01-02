@@ -347,6 +347,8 @@ void SourceSpeaker::enter_stopping_state_() {
   this->stopping_start_ms_ = millis();
   this->output_stop_forced_ = false;
   locked_replace(source_pointers_lock, this->audio_source_, {});
+  // A mixer pass may still hold the old buffer; a start right after must not reuse it with the stopped audio inside
+  locked_replace(source_pointers_lock, this->ring_buffer_, {});
 }
 
 bool MixerSpeaker::has_other_source_playing(const SourceSpeaker *source) const {
