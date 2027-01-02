@@ -17,7 +17,7 @@ INTERNAL_BIT = 1 << 24
 
 
 def extract_packed_value(main_cpp: str, var_name: str) -> int:
-    """The packed fields of the entity's EntityInfo record."""
+    """The packed fields of an entity."""
     return get_entity_info(main_cpp, var_name).fields
 
 
