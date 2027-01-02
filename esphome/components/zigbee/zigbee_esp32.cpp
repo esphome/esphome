@@ -14,6 +14,9 @@
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "zigbee_helpers_esp32.h"
+#ifdef USE_ZIGBEE_OTA
+#include "ezbee/zcl/cluster/ota_upgrade.h"
+#endif
 #ifdef USE_WIFI
 #include "esp_coexist.h"
 #endif
@@ -342,6 +345,14 @@ static void zb_action_handler(ezb_zcl_core_action_callback_id_t callback_id, voi
     case EZB_ZCL_CORE_SET_ATTR_VALUE_CB_ID:
       zb_attribute_handler((ezb_zcl_set_attr_value_message_t *) message);
       break;
+#ifdef USE_ZIGBEE_OTA
+    case EZB_ZCL_CORE_OTA_UPGRADE_CLIENT_PROGRESS_CB_ID:
+    case EZB_ZCL_CORE_OTA_UPGRADE_QUERY_NEXT_IMAGE_RSP_CB_ID:
+      if (global_zigbee->get_ota_listener() != nullptr) {
+        global_zigbee->get_ota_listener()->on_ota_action(callback_id, message);
+      }
+      break;
+#endif
 #if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
     case EZB_ZCL_CORE_COLOR_CONTROL_COLOR_MODE_CHANGE_CB_ID:
       zb_color_mode_handler((ezb_zcl_color_control_color_mode_change_message_t *) message);
@@ -445,6 +456,14 @@ void ZigbeeComponent::update_basic_cluster_(ezb_af_ep_desc_t ep_desc) {
                                       this->basic_cluster_data_.sw_build_id);
 }
 
+#if defined(USE_ZIGBEE_OTA) && defined(CONFIG_SECURE_SIGNED_ON_UPDATE)
+// The OTA image check runs on the Zigbee task. With a signature to verify it
+// needs about 4.7 KB of stack.
+static constexpr uint32_t ZIGBEE_TASK_STACK_SIZE = 8192;
+#else
+static constexpr uint32_t ZIGBEE_TASK_STACK_SIZE = 4096;
+#endif
+
 static void ezb_task(void *pv_parameters) {
   if (esp_zigbee_start(false) != ESP_OK) {
     ESP_LOGE(TAG, "Could not start Zigbee");
@@ -542,7 +561,7 @@ void ZigbeeComponent::setup() {
 #endif
 
   // Start the Zigbee task with priority 1 to ensure main loop can still run even if Zigbee is busy
-  xTaskCreate(ezb_task, "Zigbee_main", 4096, NULL, 1, NULL);
+  xTaskCreate(ezb_task, "Zigbee_main", ZIGBEE_TASK_STACK_SIZE, NULL, 1, NULL);
   this->disable_loop();  // loop is only needed for processing events, so disable until we join a network
 }
 

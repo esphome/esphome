@@ -44,6 +44,15 @@ class ZigbeeAttributeInterface {
 
 class ZigbeeEntityBase;
 
+#ifdef USE_ZIGBEE_OTA
+/// The OTA platform's hook into the stack's action callbacks.
+class ZigbeeOTAListener {
+ public:
+  /// A ZCL OTA Upgrade client callback of the stack, called on the Zigbee task.
+  virtual void on_ota_action(ezb_zcl_core_action_callback_id_t callback_id, void *message) = 0;
+};
+#endif
+
 class ZigbeeComponent final : public Component {
  public:
   void setup() override;
@@ -106,6 +115,11 @@ class ZigbeeComponent final : public Component {
   void factory_reset();
   void report();
 
+#ifdef USE_ZIGBEE_OTA
+  void set_ota_listener(ZigbeeOTAListener *listener) { this->ota_listener_ = listener; }
+  ZigbeeOTAListener *get_ota_listener() const { return this->ota_listener_; }
+#endif
+
   template<typename F> void add_on_join_callback(F &&cb) { this->join_cb_.add(std::forward<F>(cb)); }
   template<typename F> void add_on_start_callback(F &&cb) { this->start_cb_.add(std::forward<F>(cb)); }
 
@@ -125,6 +139,9 @@ class ZigbeeComponent final : public Component {
 
  protected:
   bool sleepy_{false};
+#ifdef USE_ZIGBEE_OTA
+  ZigbeeOTAListener *ota_listener_{nullptr};
+#endif
   uint32_t keep_alive_{3000};
   struct {
     uint8_t *model;

@@ -121,6 +121,8 @@ float SafeModeComponent::get_setup_priority() const { return setup_priority::AFT
 
 #ifdef USE_OTA_ROLLBACK
 void SafeModeComponent::confirm_app_image_() {
+  if (this->app_confirmation_held_)
+    return;
   // Mark the running app image as valid so the bootloader will not roll back
   // to the previously flashed image
 #if defined(USE_ZEPHYR)
@@ -140,6 +142,14 @@ void SafeModeComponent::confirm_app_image_() {
   }
 #endif
 #endif
+}
+#endif
+
+#ifdef USE_OTA_ROLLBACK
+void SafeModeComponent::release_app_confirmation() {
+  this->app_confirmation_held_ = false;
+  if (this->boot_successful_)
+    this->confirm_app_image_();
 }
 #endif
 
