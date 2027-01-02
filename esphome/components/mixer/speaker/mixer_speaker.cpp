@@ -37,6 +37,7 @@ enum SourceSpeakerEventBits : uint32_t {
 enum MixerTaskEventBits : uint32_t {
   MIXER_TASK_COMMAND_START = (1 << 0),
   MIXER_TASK_COMMAND_STOP = (1 << 1),
+  MIXER_TASK_COMMAND_DROP_MIXED = (1 << 2),
   MIXER_TASK_STATE_STARTING = (1 << 10),
   MIXER_TASK_STATE_RUNNING = (1 << 11),
   MIXER_TASK_STATE_STOPPING = (1 << 12),
@@ -192,7 +193,7 @@ void SourceSpeaker::loop() {
           // Stopping the shared output would drop the other source's audio too; this source's share can't be taken out
           this->pending_playback_frames_.store(0, std::memory_order_release);
         } else {
-          this->parent_->get_output_speaker()->stop();
+          this->parent_->stop_output();
         }
       }
 
@@ -356,6 +357,12 @@ bool MixerSpeaker::has_other_source_playing(const SourceSpeaker *source) const {
   return false;
 }
 
+void MixerSpeaker::stop_output() {
+  // Audio already mixed for the output would otherwise play once the output takes writes again
+  xEventGroupSetBits(this->event_group_, MIXER_TASK_COMMAND_DROP_MIXED);
+  this->output_speaker_->stop();
+}
+
 void MixerSpeaker::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "Speaker Mixer:\n"
@@ -511,6 +518,10 @@ void MixerSpeaker::audio_mixer_task(void *params) {
       uint32_t event_group_bits = xEventGroupGetBits(this_mixer->event_group_);
       if (event_group_bits & MIXER_TASK_COMMAND_STOP) {
         break;
+      }
+      if (event_group_bits & MIXER_TASK_COMMAND_DROP_MIXED) {
+        xEventGroupClearBits(this_mixer->event_group_, MIXER_TASK_COMMAND_DROP_MIXED);
+        output_transfer_buffer->decrease_buffer_length(output_transfer_buffer->available());
       }
 
       // Never shift the data in the output transfer buffer to avoid unnecessary, slow data moves
