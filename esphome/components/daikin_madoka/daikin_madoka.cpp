@@ -71,6 +71,11 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
 
 void DaikinMadoka::control(const ClimateCall &call) {
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
+#ifdef USE_DAIKIN_MADOKA_CONTROLS
+    if ((call.get_target_temperature_low() || call.get_target_temperature_high()) &&
+        this->command_status_text_sensor_ && !this->command_type_)
+      this->command_status_text_sensor_->publish_state("Rejected (Temperature)");
+#endif
     this->publish_state();  // Update state to reflect that the device is disconnected
     return;
   }
@@ -155,6 +160,12 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
         this->fail_connection_(LOG_STR("Pairing failed"));
         break;
       }
+#ifdef USE_DAIKIN_MADOKA_CONTROLS
+      // A new authentication can arrive without a prior disconnect event. Never reuse
+      // a maintenance flag or a proposed fan correction across sessions.
+      if (this->wwr_handle_ != 0)
+        this->clear_controls_();
+#endif
       this->notify_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, NOTIFY_CHARACTERISTIC_UUID);
       this->wwr_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, WWR_CHARACTERISTIC_UUID);
       if (this->notify_handle_ == 0 || this->wwr_handle_ == 0) {
@@ -177,6 +188,7 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
   switch (event) {
 #ifdef USE_DAIKIN_MADOKA_CONTROLS
     case ESP_GATTC_CLOSE_EVT:
+      this->wwr_handle_ = this->notify_handle_ = 0;
       this->clear_controls_();
       break;
 #endif
@@ -225,6 +237,10 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
         this->fail_connection_(LOG_STR("Notify registration failed"));
         break;
       }
+#ifdef USE_DAIKIN_MADOKA_CONTROLS
+      if (!this->notify_handle_ || !this->wwr_handle_ || !this->parent_->connected())
+        break;
+#endif
       this->node_state = espbt::ClientState::ESTABLISHED;
       this->status_clear_warning();
 #ifdef USE_DAIKIN_MADOKA_CONTROLS

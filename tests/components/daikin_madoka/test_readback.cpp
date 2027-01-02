@@ -261,6 +261,49 @@ TEST_F(MadokaReadback, DisconnectCancelsFanCorrectionAndClearsMaintenanceFlags) 
   this->expect_commands({});
 }
 
+TEST_F(MadokaReadback, ReauthenticationCannotReuseCleaningState) {
+  this->unit_.enable_filter_readback();
+  this->notify(CMD_MAINTENANCE, 0x62, 1);
+  this->connect();
+  this->expect_poll();
+  this->unit_.dismiss_filter();
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, OfflineTemperatureRequestsReportRejection) {
+  text_sensor::TextSensor status;
+  this->unit_.set_command_status_text_sensor(&status);
+  this->unit_.node_state = espbt::ClientState::IDLE;
+  this->unit_.make_call().set_target_temperature_low(20).set_target_temperature_high(24).perform();
+  EXPECT_EQ(status.get_state(), "Rejected (Temperature)");
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, PersistentFanMismatchAllowsOnlyOneDelayedRetry) {
+  this->unit_.enable_fan_sync();
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 3);
+  const auto mismatch = [this]() {
+    this->fan_poll(1, 5);
+    this->fan_poll(1, 5);
+    this->unit_.advance(500);
+  };
+  mismatch();
+  this->expect_commands({CMD_SET_FAN_SPEED});
+  this->unit_.advance(10000);
+  this->client_.commands.clear();
+  mismatch();
+  this->expect_commands({});
+  this->unit_.advance(50000);
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 3);
+  mismatch();
+  this->expect_commands({CMD_SET_FAN_SPEED});
+  this->unit_.advance(70000);
+  this->client_.commands.clear();
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 3);
+  mismatch();
+  this->expect_commands({});
+}
+
 TEST_F(MadokaReadback, FollowUpPublishesTheNewModeAfterAStaleFirstReply) {
   std::vector<climate::ClimateMode> published;
   this->unit_.add_on_state_callback([&](climate::Climate &state) { published.push_back(state.mode); });
