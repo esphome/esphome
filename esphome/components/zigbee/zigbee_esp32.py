@@ -724,6 +724,34 @@ async def add_component(entity: cg.MockObj, config: ConfigType) -> None:
             cg.add(zb_attr.connect(template_arg, entity))
 
 
+async def _add_binary_state_listeners(
+    entity: cg.MockObj,
+    config: ConfigType,
+    listeners: cg.EntityListeners,
+    *,
+    connect: bool = False,
+) -> None:
+    """Write ``entity``'s on/off state to each of its Zigbee attributes; with ``connect``, a Zigbee
+    write to an attribute also controls ``entity``."""
+    for attr in config.get(KEY_ZIGBEE_ATTRIBUTES, []):
+        zb_attr = await cg.get_variable(attr[CONF_ID])
+        value_type = get_c_type(attr[CONF_TYPE])
+        if connect:
+            cg.add(zb_attr.connect(cg.TemplateArguments(value_type), entity))
+        listeners.register(
+            entity,
+            method=(zb_attr, ZigbeeAttribute, f"set_binary_state<{value_type}>"),
+        )
+
+
+async def add_switch(entity: cg.MockObj, config: ConfigType) -> None:
+    from esphome.components import switch
+
+    await _add_binary_state_listeners(
+        entity, config, switch.STATE_LISTENERS, connect=True
+    )
+
+
 async def _add_attribute_entity(
     entity: cg.MockObj, config: ConfigType, id_key: str
 ) -> None:

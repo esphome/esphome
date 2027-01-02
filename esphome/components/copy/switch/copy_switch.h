@@ -11,6 +11,11 @@ class CopySwitch final : public switch_::Switch, public Component {
  public:
   void setup() override;
   void dump_config() override;
+  /// From the source's listener block, which also runs before setup().
+  void on_source_state(bool state) {
+    if (this->is_ready())
+      this->publish_state(state);
+  }
 
  protected:
   void write_state(bool state) override;
