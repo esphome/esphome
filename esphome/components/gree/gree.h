@@ -260,6 +260,7 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void control(const climate::ClimateCall &call) override;
   // Transmit via IR the state of this climate controller.
   void transmit_state() override;
+  void perform_(remote_base::RemoteTransmitterBase::TransmitCall &transmit);
 #ifdef USE_GREE_RECEIVER
   bool on_receive(remote_base::RemoteReceiveData data) override;
 #endif
@@ -275,9 +276,16 @@ class GreeClimate final : public climate_ir::ClimateIR {
   void transmit_ifeel_report_();
 #endif
 
+#ifdef USE_GREE_RECEIVER
+  uint32_t last_transmission_{0};
+#endif
 #ifdef USE_GREE_IFEEL
   // 0 when this climate does not use iFeel
   uint16_t ifeel_interval_s_{0};
+#endif
+#ifdef USE_GREE_RECEIVER
+  // 0 until the first transmission
+  uint16_t self_receive_ignore_ms_{0};
 #endif
   Model model_{};
   uint8_t feature_bits_{0};
