@@ -103,18 +103,20 @@ class ADE7880 final : public i2c::I2CDevice, public PollingComponent {
   // each of these functions allow the caller to pass in a lambda (or any other callable)
   // which modifies the value read from the register before it is passed to the sensor
   // the callable will be passed a 'float' value and is expected to return a 'float'
-  template<typename F> void update_sensor_from_s24zp_register16_(sensor::Sensor *sensor, uint16_t a_register, F &&f);
-  template<typename F> void update_sensor_from_s16_register16_(sensor::Sensor *sensor, uint16_t a_register, F &&f);
+  // they return false, without publishing, when the register read fails
+  template<typename F> bool update_sensor_from_s24zp_register16_(sensor::Sensor *sensor, uint16_t a_register, F &&f);
+  template<typename F> bool update_sensor_from_s16_register16_(sensor::Sensor *sensor, uint16_t a_register, F &&f);
 
-  void update_active_energy_(PowerChannel *channel, uint16_t a_register);
+  bool update_active_energy_(PowerChannel *channel, uint16_t a_register);
 
   void reset_device_();
 
   uint8_t read_u8_register16_(uint16_t a_register);
-  int16_t read_s16_register16_(uint16_t a_register);
+  // these return false, leaving *value untouched, when the read fails
+  bool read_s16_register16_(uint16_t a_register, int16_t *value);
   uint16_t read_u16_register16_(uint16_t a_register);
-  int32_t read_s24zp_register16_(uint16_t a_register);
-  int32_t read_s32_register16_(uint16_t a_register);
+  bool read_s24zp_register16_(uint16_t a_register, int32_t *value);
+  bool read_s32_register16_(uint16_t a_register, int32_t *value);
   uint32_t read_u32_register16_(uint16_t a_register);
 
   void write_u8_register16_(uint16_t a_register, uint8_t value);
