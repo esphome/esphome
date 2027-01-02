@@ -1,4 +1,6 @@
-#ifdef USE_ESP32
+#include "esphome/core/defines.h"
+
+#if defined(USE_ESP32) && defined(USE_ESP32_CAMERA)
 
 #include "esp32_camera.h"
 #include "esphome/core/application.h"
@@ -818,4 +820,4 @@ size_t ESP32CameraImage::get_data_length() { return this->buffer_->len; }
 
 }  // namespace esphome::esp32_camera
 
-#endif
+#endif  // USE_ESP32 && USE_ESP32_CAMERA
