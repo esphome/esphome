@@ -187,20 +187,24 @@ float ADCSensor::sample() {
     aggr.add_sample(val_raw);
   }
 
-  int32_t val_mv = aggr.aggregate();
+  float average = aggr.aggregate();
 
   if (this->output_raw_) {
-    return val_mv;
+    return average;
   }
 
-  err = adc_raw_to_millivolts_dt(this->channel_, &val_mv);
+  // The conversion takes and returns whole numbers but is linear, so convert full scale once and
+  // scale the average by it to keep its fraction.
+  const int32_t full_scale_raw = 1 << this->channel_->resolution;
+  int32_t full_scale_mv = full_scale_raw;
+  err = adc_raw_to_millivolts_dt(this->channel_, &full_scale_mv);
   /* conversion to mV may not be supported, skip if not */
   if (err < 0) {
     ESP_LOGE(TAG, "Value in mV not available %s (%d)", this->channel_->dev->name, err);
     return 0.0;
   }
 
-  return val_mv / 1000.0f;
+  return average * full_scale_mv / full_scale_raw / 1000.0f;
 }
 
 }  // namespace esphome::adc
