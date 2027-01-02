@@ -601,6 +601,56 @@ TEST_F(CoverTest, AMoveThatWaitsIsDroppedWhenSomeoneStopsTheShutter) {
   }
 }
 
+// Without a report that it stopped in between. The command that waits could be sent before it gets there.
+TEST_F(CoverTest, AMoveThatWaitsIsDroppedWhenSomeoneTurnsTheShutterAround) {
+  this->pair_(this->shutter_);
+  for (const bool is_opening : {false, true}) {
+    SCOPED_TRACE(is_opening);
+    this->shutter_.level = this->shutter_.target = is_opening ? 0 : 200;  // So that it is on its way for long
+    this->use_all_commands_(is_opening ? 1 : 0);
+    this->move_(0.3f);
+    this->run_(11000);
+    ASSERT_EQ(this->shutter_.direction, is_opening ? 0x90 : 0xA0);
+    const int commands = this->shutter_.commands;
+    this->shutter_.move(is_opening ? 0 : 200);
+    this->shutter_.report(this->shutter_.status(), 0x85);
+    this->run_(60000);
+    EXPECT_EQ(this->shutter_.commands, commands);
+    EXPECT_FLOAT_EQ(this->shutter_.level, is_opening ? 0 : 200);
+  }
+}
+
+// The hub turned it around, but a report from before comes after the answer. Then one shows the new direction.
+TEST_F(CoverTest, ALateReportAfterACommandIsNotByHand) {
+  this->pair_(this->shutter_);
+  for (const bool is_opening : {false, true}) {
+    SCOPED_TRACE(is_opening);
+    this->radio_.is_polite = true;
+    this->wait_for_free_commands_();
+    this->move_(0.5f);
+    this->run_(20000);
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++) {
+      this->move_(is_opening ? 0 : 1);
+      this->run_(300);
+    }
+    this->run_(1000);
+    ASSERT_EQ(this->shutter_.direction, is_opening ? 0xA0 : 0x90);
+    const Bytes before = this->shutter_.status();
+    this->move_(is_opening ? 1 : 0);
+    this->run_(300);
+    ASSERT_EQ(this->shutter_.direction, is_opening ? 0x90 : 0xA0);
+    this->move_(0.3f);
+    this->run_(100);
+    ASSERT_TRUE(this->device_->has_waiting_command());
+    this->shutter_.report(before, 0x85);
+    this->run_(3000);
+    EXPECT_TRUE(this->device_->has_waiting_command());
+    this->run_(60000);
+    EXPECT_FLOAT_EQ(this->shutter_.level, 60);
+  }
+}
+
 // Its state says nothing new about the last move, which was answered long ago
 TEST_F(CoverTest, AMoveThatWaitsIsDroppedByHandAlsoAfterAQuestion) {
   this->pair_(this->shutter_);
@@ -654,6 +704,22 @@ TEST_F(CoverTest, TurningTheSlatsIsNotByHand) {
   }
   this->run_(50000);
   EXPECT_FLOAT_EQ(this->shutter_.level, 200);
+}
+
+// In case the slats turn the other way after a move. The level can be one step beside the target.
+TEST_F(CoverTest, TurningTheSlatsTheOtherWayIsNotByHand) {
+  this->pair_(this->shutter_);
+  this->shutter_.level = this->shutter_.target = 0;
+  this->use_all_commands_(0.9f);
+  this->move_(0.3f);
+  this->run_(2000);
+  for (const uint8_t flags : {0x9F, 0xAF}) {
+    this->shutter_.report({0x02, 0x80, 0x15, 3, 179, 0x5A, flags, 4, 180, 0, 0x93}, 0x85);
+    this->run_(500);
+  }
+  EXPECT_TRUE(this->device_->has_waiting_command());
+  this->run_(60000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, 60);
 }
 
 // The hub then does not know which command the shutter carries out

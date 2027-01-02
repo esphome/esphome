@@ -1,5 +1,7 @@
 #pragma once
 
+#include <span>
+
 #include "esphome/components/cover/cover.h"
 #include "esphome/components/homematicip/homematicip.h"
 
@@ -15,6 +17,8 @@ class HomematicIPCover final : public cover::Cover {
 
  protected:
   void control(const cover::CoverCall &call) override;
+  /// Whether it now moves away from where the last command sent it.
+  bool is_turned_around_(std::span<const uint8_t> value) const;
 
   static constexpr uint8_t LEVEL_UNKNOWN = 0xFF;   // From the start of a calibration until it reaches an end
   static constexpr float POSITION_UNKNOWN = 0.5f;  // So that it can be opened and closed

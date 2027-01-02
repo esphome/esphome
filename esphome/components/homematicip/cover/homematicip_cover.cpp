@@ -37,6 +37,25 @@ void HomematicIPCover::control(const cover::CoverCall &call) {
   }
 }
 
+static cover::CoverOperation operation_of(uint8_t flags) {
+  if ((flags & IS_MOVING) == 0)
+    return cover::COVER_OPERATION_IDLE;
+  return (flags & IS_OPENING) != 0 ? cover::COVER_OPERATION_OPENING : cover::COVER_OPERATION_CLOSING;
+}
+
+bool HomematicIPCover::is_turned_around_(std::span<const uint8_t> value) const {
+  if (this->sent_level_ == LEVEL_UNKNOWN || value.empty() || value[0] == LEVEL_UNKNOWN)
+    return false;
+  const auto operation = operation_of(value[2]);
+  // After a command that turns it around, a report from before still shows the last direction
+  if (operation == cover::COVER_OPERATION_IDLE || this->current_operation == cover::COVER_OPERATION_IDLE ||
+      operation == this->current_operation)
+    return false;
+  // It may also change its direction to turn its slats, but then it is where the move ended
+  const int beyond = value[0] - this->sent_level_;
+  return (operation == cover::COVER_OPERATION_OPENING ? beyond : -beyond) > MAX_LEVEL_ERROR;
+}
+
 bool HomematicIPCover::on_status(const Status &status) {
   const auto value = status.find(VALUE_TYPE_SHUTTER, this->device_->state_channel());
   const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
@@ -58,16 +77,14 @@ bool HomematicIPCover::on_status(const Status &status) {
     const bool is_started = this->is_moving_ && !was_moving;
     const bool is_stopped = !this->is_moving_ && was_moving && this->sent_level_ != LEVEL_UNKNOWN && !value.empty() &&
                             value[0] != LEVEL_UNKNOWN && std::abs(value[0] - this->sent_level_) > MAX_LEVEL_ERROR;
-    if (status.is_new_report && (is_started || is_stopped)) {  // With its buttons
+    if (status.is_new_report && (is_started || is_stopped || this->is_turned_around_(value))) {  // With its buttons
       this->sent_level_ = LEVEL_UNKNOWN;
       this->device_->drop_limited_command();
     }
   }
   if (!value.empty()) {
     this->position = value[0] == LEVEL_UNKNOWN ? POSITION_UNKNOWN : value[0] / static_cast<float>(LEVEL_OPEN);
-    this->current_operation = (value[2] & IS_MOVING) == 0    ? cover::COVER_OPERATION_IDLE
-                              : (value[2] & IS_OPENING) != 0 ? cover::COVER_OPERATION_OPENING
-                                                             : cover::COVER_OPERATION_CLOSING;
+    this->current_operation = operation_of(value[2]);
     this->publish_state(false);
   }
   if (status.command.empty())
