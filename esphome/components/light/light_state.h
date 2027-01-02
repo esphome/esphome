@@ -87,7 +87,9 @@ static_assert(sizeof(LightStateRTCState) == 44, "the saved layout must not chang
  */
 class LightState : public EntityBase, public Component {
  protected:
-  // First, so the small members use the padding at the end of Component
+  // First, so the small members use the padding at the end of EntityBase
+  /// Whether the light value should be written in the next cycle.
+  bool next_write_{true};  // a plain bool: it is the most written flag, and the index needs an even address anyway
 #ifdef USE_LIGHT_EFFECTS
   /// 1-based index of the active effect, 0 if none; codegen caps effects at MAX_EFFECTS in effects.py
   uint16_t active_effect_index_{};
@@ -98,8 +100,6 @@ class LightState : public EntityBase, public Component {
   /// The effect index that was active when the light was last turned off; shares the active index's word
   uint16_t previous_effect_index_{0};
 #endif  // USE_LIGHT_RESUME_EFFECT
-  /// Whether the light value should be written in the next cycle.
-  bool next_write_{true};  // a plain bool: it is the most written flag, and still shares the index's word
   // for effects, true if a transformer (transition) is active.
   bool is_transformer_active_ : 1 {false};
 #ifdef USE_LIGHT_BRIGHTNESS
