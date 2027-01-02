@@ -19,6 +19,7 @@ from esphome.const import (
     CONF_ENDPOINT,
     CONF_ENTITY_CATEGORY,
     CONF_ESPHOME,
+    CONF_FRIENDLY_NAME,
     CONF_ICON,
     CONF_ID,
     CONF_INTERNAL,
@@ -416,7 +417,8 @@ def _fallback_name(config: ConfigType) -> str:
         return next(names, "")
     if core_conf[CONF_NAME_ADD_MAC_SUFFIX]:
         return ""
-    return get_base_entity_name("", CORE.friendly_name)
+    # Not CORE.friendly_name, which is the value before validation
+    return get_base_entity_name("", core_conf[CONF_FRIENDLY_NAME])
 
 
 def get_base_entity_name(
