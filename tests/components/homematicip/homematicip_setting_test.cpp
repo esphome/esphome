@@ -10,6 +10,7 @@
 
 namespace esphome::homematicip::testing {
 
+using ::testing::ContainsRegex;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
@@ -495,7 +496,7 @@ class CustomSettingTest : public SettingTest {
   /// Nothing keeps the next one from being written.
   void expect_that_writing_works_() {
     const int stored = this->memory_.stored;
-    EXPECT_THAT(this->log_of_writing_(), Not(HasSubstr("not written")));
+    EXPECT_THAT(this->log_of_writing_(), Not(ContainsRegex("not (have been )?written")));
     EXPECT_EQ(this->memory_.stored, stored + 1);
   }
   std::unique_ptr<Setting> written_;
@@ -576,7 +577,7 @@ TEST_F(CustomSettingTest, IsWrittenOrTheLogSaysThatItIsNot) {
       });
       const bool is_dropped = this->memory_.stored == stored;
       dropped += is_dropped;
-      EXPECT_EQ(log.find("the setting was not written") != std::string::npos, is_dropped) << log;
+      EXPECT_EQ(log.find("the setting may not have been written") != std::string::npos, is_dropped) << log;
       this->memory_.deaf_to = 0;
       this->run_(5000);
       EXPECT_EQ(this->memory_.stored, stored + !is_dropped);  // Nor later
@@ -586,12 +587,25 @@ TEST_F(CustomSettingTest, IsWrittenOrTheLogSaysThatItIsNot) {
   this->expect_that_writing_works_();
 }
 
+TEST_F(CustomSettingTest, TheLogDoesNotDenyItIfOnlyTheLastAnswerIsLost) {
+  this->pair_();
+  const std::string log = this->log_of_([this] {
+    this->device_->write_setting(3, 1, 0x91, 2, 1);
+    this->run_until_([this] { return this->memory_.stored == 1; });
+    this->radio_.loss = 1;
+    this->run_(20000);
+  });
+  EXPECT_THAT(log, HasSubstr("the setting may not have been written"));
+  EXPECT_THAT(log, Not(HasSubstr("was not written")));
+  EXPECT_EQ(this->memory_.stored, 1);
+}
+
 // Each time it proves that it is there, the hub asks for the state first
 TEST_F(CustomSettingTest, DoesNotGoOnForeverIfTheDeviceNeverAnswers) {
   this->pair_();
   this->memory_.only_acknowledges = true;
   this->device_->request_status();
-  EXPECT_THAT(this->log_of_writing_(), HasSubstr("the setting was not written"));
+  EXPECT_THAT(this->log_of_writing_(), HasSubstr("the setting may not have been written"));
   const size_t sent = this->radio_.sent.size();
   this->run_(60000);
   EXPECT_EQ(this->radio_.sent.size(), sent);

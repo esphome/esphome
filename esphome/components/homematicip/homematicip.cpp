@@ -1090,8 +1090,10 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
   if (device.is_custom_() && device.pending_setting_() != nullptr) {
-    // Nobody expects that an experiment is carried out much later, and another try could go on forever
-    ESP_LOGW(TAG, "Device %" PRIu32 ": the setting was not written, as a request failed", this->number_(device));
+    // Nobody expects that an experiment is carried out much later, and another try could go on forever. If only the
+    // last answer was lost, the device has stored it.
+    ESP_LOGW(TAG, "Device %" PRIu32 ": a request failed, so the setting may not have been written",
+             this->number_(device));
     device.drop_settings_();
   }
   if (!device.is_requested_(Task::TASK_COMMAND))
