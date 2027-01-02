@@ -148,6 +148,10 @@ TEST_F(MadokaReadback, DismissRequiresOnlyCleaningAndNeverSendsTheTimerField) {
   this->unit_.dismiss_filter();
   this->unit_.reset_filter();
   this->expect_commands({CMD_RESET_FILTER});
+  EXPECT_EQ(this->unit_.reset_submissions(), 1);
+  this->notify(CMD_RESET_FILTER, 0x51, 1);
+  this->notify(CMD_RESET_FILTER, 0x51, 1);
+  EXPECT_EQ(this->unit_.reset_replies(), 1);
   EXPECT_EQ(this->client_.payloads.back(), (std::vector<uint8_t>{0x51, 1, 1}));
   this->unit_.advance(1200);
   this->expect_commands({CMD_MAINTENANCE});

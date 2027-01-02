@@ -700,6 +700,8 @@ void DaikinMadoka::on_control_sent_(uint16_t cmd) {
     this->schedule_control_read_(CMD_DISPLAY, 600, true);
   } else if (cmd == CMD_RESET_FILTER) {
     this->reset_lock_ = true;
+    this->reset_submissions_++;
+    this->filter_reply_pending_ = true;
     this->set_timeout(RESET_LOCK_ID, 30000, [this]() { this->reset_lock_ = false; });
     this->cleaning_only_ = false;
     this->schedule_control_read_(CMD_MAINTENANCE, 1200, true);
@@ -897,6 +899,12 @@ static void publish_speed(select::Select *control, std::span<const uint8_t> fiel
 
 void DaikinMadoka::receive_controls_(std::span<const uint8_t> msg) {
   const auto cmd = message_function_id(msg);
+  // A receipt only tracks delivery. The maintenance timer has no confirmed readback.
+  if (cmd == CMD_RESET_FILTER && this->reset_lock_ && this->filter_reply_pending_) {
+    this->filter_reply_pending_ = false;
+    this->reset_replies_++;
+    return;
+  }
   // A truncated or duplicate field cannot authorize a filter action or confirm a write.
   std::array<uint8_t, 32> seen{};
   for (size_t pos = MESSAGE_HEADER_SIZE; pos < msg.size();) {
@@ -974,6 +982,7 @@ void DaikinMadoka::receive_controls_(std::span<const uint8_t> msg) {
 }
 
 void DaikinMadoka::clear_controls_() {
+  this->filter_reply_pending_ = false;
   this->clear_commands_();
   this->cancel_fan_sync_();
   for (const auto id : {FILTER_READ_ID, DISPLAY_READ_ID, DISPLAY_VERIFY_ID, FILTER_VERIFY_ID, FILTER_EXPIRE_ID,

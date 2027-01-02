@@ -58,6 +58,8 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   void set_fan_channel(size_t index);
   void enable_fan_sync() { this->sync_fan_speeds_ = true; }
   void enable_filter_readback() { this->read_filter_ = true; }
+  uint32_t reset_submissions() const { return this->reset_submissions_; }
+  uint32_t reset_replies() const { return this->reset_replies_; }
   void reset_filter() { this->send_filter_action_(true); }
   void dismiss_filter() { this->send_filter_action_(false); }
 #endif
@@ -128,6 +130,9 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   bool cleaning_only_{false};
   bool reset_pending_{false};
   bool reset_lock_{false};
+  bool filter_reply_pending_{false};
+  uint32_t reset_submissions_{0};
+  uint32_t reset_replies_{0};
   bool automatic_write_{false};
   bool mode_known_{false};
   void on_control_sent_(uint16_t cmd);
