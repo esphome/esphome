@@ -42,7 +42,7 @@ class TCA9548AChannel final : public i2c::I2CBus {
   uint32_t select_frequency_() const;
   uint32_t transfer_frequency_() const;
   i2c::ErrorCode run_at_port_frequency_(uint32_t select_frequency, const Transfer &transfer);
-  i2c::ErrorCode transfer_(uint32_t select_frequency, const Transfer &transfer);
+  i2c::ErrorCode transfer_(uint32_t select_frequency, const Transfer &transfer, bool &switched);
   /// Switch the upstream bus, flagging the multiplexer on failure
   i2c::ErrorCode switch_bus_(uint32_t frequency);
   uint32_t frequency_{0};
