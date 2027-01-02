@@ -29,7 +29,8 @@ i2c::ErrorCode TCA9548AChannel::run_(const Transfer &transfer) {
   if (err != i2c::ERROR_OK)
     return err;
   err = this->forward_(transfer);
-  this->parent_->disable_all_channels();
+  if (this->parent_->disable_all_channels())
+    this->parent_->status_clear_error();
   return err;
 }
 
@@ -67,25 +68,34 @@ i2c::ErrorCode TCA9548AChannel::run_at_port_frequency_(uint32_t select_frequency
     return err;
 
   err = this->parent_->switch_to_channel(this->channel_);
+  bool mux_ok = false;
   if (err == i2c::ERROR_OK) {
-    err = this->transfer_(select_frequency, transfer);
-    this->parent_->disable_all_channels();
+    bool switched = false;
+    err = this->transfer_(select_frequency, transfer, switched);
+    mux_ok = this->parent_->disable_all_channels() && switched;
   }
   const i2c::ErrorCode restored = this->switch_bus_(original_frequency);
+  // Every switch and the deselect went through, so an earlier error is over, whatever the device answered
+  if (mux_ok && restored == i2c::ERROR_OK)
+    this->parent_->status_clear_error();
   return err != i2c::ERROR_OK ? err : restored;
 }
 
-// Transfer at the port frequency, back to the select frequency for the deselect
-i2c::ErrorCode TCA9548AChannel::transfer_(uint32_t select_frequency, const Transfer &transfer) {
+// Transfer at the port frequency, back to the select frequency for the deselect; @p switched tells whether
+// both frequency switches went through, as the device's error is returned in preference to theirs
+i2c::ErrorCode TCA9548AChannel::transfer_(uint32_t select_frequency, const Transfer &transfer, bool &switched) {
   const uint32_t transfer_frequency = this->transfer_frequency_();
   if (transfer_frequency == select_frequency) {
+    switched = true;
     return this->forward_(transfer);
   }
   auto err = this->switch_bus_(transfer_frequency);
-  if (err == i2c::ERROR_OK) {
+  const bool to_port = err == i2c::ERROR_OK;
+  if (to_port) {
     err = this->forward_(transfer);
   }
   const i2c::ErrorCode restored = this->switch_bus_(select_frequency);
+  switched = to_port && restored == i2c::ERROR_OK;
   return err != i2c::ERROR_OK ? err : restored;
 }
 
@@ -139,10 +149,12 @@ i2c::ErrorCode TCA9548AComponent::switch_to_channel(uint8_t channel) {
   return this->write(&channel_val, 1);
 }
 
-void TCA9548AComponent::disable_all_channels() {
+bool TCA9548AComponent::disable_all_channels() {
   if (this->write(&TCA9548A_DISABLE_CHANNELS_COMMAND, 1) != i2c::ERROR_OK) {
     this->status_set_error(LOG_STR("Failed to disable all channels."));
+    return false;
   }
+  return true;
 }
 
 }  // namespace esphome::tca9548a
