@@ -1,0 +1,11 @@
+rp2:
+  board: pimoroni_pico_plus_2w
+
+spi:
+  interface: software
+  clk_pin: GPIO26
+  mosi_pin: GPIO27
+
+display:
+  - platform: mipi_rgb
+    model: PIMORONI_PRESTO

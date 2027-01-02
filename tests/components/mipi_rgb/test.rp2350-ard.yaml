@@ -1,0 +1,33 @@
+rp2:
+  board: pimoroni_pico_plus_2w
+
+display:
+  - platform: mipi_rgb
+    model: RPI
+    dimensions: 480x480
+    data_pins:
+      red: [4, 3, 2, 1, 0]
+      green: [10, 9, 8, 7, 6, 5]
+      blue: [15, 14, 13, 12, 11]
+    hsync_pin: 18
+    vsync_pin: 19
+    de_pin: 20
+    pclk_pin: 21
+    pclk_frequency: 8MHz
+    hsync_front_porch: 4
+    hsync_pulse_width: 16
+    hsync_back_porch: 30
+    vsync_front_porch: 5
+    vsync_pulse_width: 8
+    vsync_back_porch: 5
+    dither: BAYER
+    auto_clear_enabled: false
+    update_interval: never
+
+lvgl:
+  buffer_size: 12%
+  bg_color: 0x101820
+  widgets:
+    - label:
+        text: "RGB"
+        text_color: 0xFFBF60

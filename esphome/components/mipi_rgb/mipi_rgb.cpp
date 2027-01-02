@@ -1,4 +1,5 @@
-#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S31)
+#if defined(USE_RP2) || defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4) || \
+    defined(USE_ESP32_VARIANT_ESP32S31)
 #include "mipi_rgb.h"
 #include "esphome/core/gpio.h"
 #include "esphome/core/hal.h"
@@ -7,8 +8,10 @@
 
 #include <algorithm>
 #include <cstring>
+#ifdef USE_ESP32
 #include <driver/gpio.h>
 #include <esp_lcd_panel_ops.h>
+#endif
 #include <span>
 
 namespace esphome::mipi_rgb {
@@ -124,6 +127,7 @@ void MipiRgb::setup() {
   this->common_setup_();
 }
 
+#ifdef USE_ESP32
 void MipiRgb::common_setup_() {
   esp_lcd_rgb_panel_config_t config{};
   config.flags.fb_in_psram = 1;
@@ -171,6 +175,8 @@ void MipiRgb::common_setup_() {
   ESP_LOGCONFIG(TAG, "MipiRgb setup complete");
 }
 
+#endif  // USE_ESP32
+
 void MipiRgb::update() {
   if (this->is_failed())
     return;
@@ -191,6 +197,7 @@ void MipiRgb::update() {
   this->flush_dirty_();
 }
 
+#ifdef USE_ESP32
 void MipiRgb::flush_dirty_() {
   // Inside update() the one flush at its end sends everything
   if (this->updating_ || this->buffer_ == nullptr || this->x_low_ > this->x_high_ || this->y_low_ > this->y_high_)
@@ -347,6 +354,8 @@ void MipiRgb::fill(Color color) {
   this->y_high_ = this->height_ - 1;
 }
 
+#endif  // USE_ESP32
+
 int MipiRgb::get_width() {
   switch (this->rotation_) {
     case display::DISPLAY_ROTATION_90_DEGREES:
@@ -419,6 +428,13 @@ void MipiRgb::dump_config() {
                 get_pin_name(this->de_pin_, de_buf), get_pin_name(this->pclk_pin_, pclk_buf),
                 get_pin_name(this->hsync_pin_, hsync_buf), get_pin_name(this->vsync_pin_, vsync_buf));
 
+#ifdef USE_RP2
+#ifdef USE_MIPI_RGB_BAYER
+  ESP_LOGCONFIG(TAG, "  Dither: BAYER");
+#else
+  ESP_LOGCONFIG(TAG, "  Dither: NONE");
+#endif
+#endif
   this->dump_pins_(8, 13, "Blue", 0);
   this->dump_pins_(13, 16, "Green", 0);
   this->dump_pins_(0, 3, "Green", 3);
@@ -426,5 +442,4 @@ void MipiRgb::dump_config() {
 }
 
 }  // namespace esphome::mipi_rgb
-#endif  // defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4) ||
-        // defined(USE_ESP32_VARIANT_ESP32S31)
+#endif

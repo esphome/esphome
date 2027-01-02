@@ -1,13 +1,19 @@
 #pragma once
 
-#if defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4) || defined(USE_ESP32_VARIANT_ESP32S31)
+#if defined(USE_RP2) || defined(USE_ESP32_VARIANT_ESP32S3) || defined(USE_ESP32_VARIANT_ESP32P4) || \
+    defined(USE_ESP32_VARIANT_ESP32S31)
 #include "esphome/core/gpio.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/components/display/display.h"
 #include "esphome/components/display/display_color_utils.h"
 #include "mipi_rgb_blitter.h"
+#ifdef USE_ESP32
 #include <esp_lcd_panel_rgb.h>
+#endif
+#ifdef USE_RP2
+#include <hardware/pio.h>
+#endif
 #ifdef USE_SPI
 #include "esphome/components/spi/spi.h"
 #endif
@@ -34,6 +40,15 @@ class MipiRgb : public display::Display {
     if (this->handle_ != nullptr)
       esp_lcd_rgb_panel_restart(this->handle_);
   }
+#endif
+#ifdef USE_RP2
+  struct PioProgram {
+    const pio_program_t *program;
+    pio_sm_config (*get_default_config)(uint);
+  };
+  void set_pio_programs(PioProgram sync, PioProgram colour, PioProgram index);
+  void loop() override { this->flush_dirty_(); }
+  void on_shutdown() override;
 #endif
   void update() override;
   void fill(Color color) override;
@@ -110,6 +125,7 @@ class MipiRgb : public display::Display {
   bool updating_{false};
   size_t width_;
   size_t height_;
+#ifdef USE_ESP32
   uint16_t *buffer_{nullptr};
   uint16_t x_low_{1};
   uint16_t y_low_{1};
@@ -118,6 +134,19 @@ class MipiRgb : public display::Display {
 
   esp_lcd_panel_handle_t handle_{};
   uint16_t *fb_{nullptr};
+#elif defined(USE_RP2)
+  static constexpr uint32_t FRAME_SYNC_TIMEOUT_ID = 0;
+
+  class Scanout;
+  static Scanout scanout;
+  uint8_t *staging_{nullptr};
+  int dirty_top_{480};
+  int dirty_end_{0};
+  uint32_t deferred_at_{0};
+  uint32_t max_wait_us_{0};
+  HighFrequencyLoopRequester scan_wait_;
+  void dirty_rows_(int top, int end);
+#endif
 };
 
 #ifdef USE_SPI

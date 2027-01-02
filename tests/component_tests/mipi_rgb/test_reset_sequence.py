@@ -91,3 +91,40 @@ def test_reset_delay_only_with_reset_pin(
     main_cpp = generate_main(yaml_file)
 
     assert _init_sequence(main_cpp, "has_reset_display").startswith("{50, 255,")
+
+
+def test_generic_st7701s_on_rp2350(
+    generate_main: Callable[[str | Path], str], tmp_path: Path
+) -> None:
+    """An explicitly wired ST7701S uses the standard controller reset on RP2350."""
+    yaml_file = tmp_path / "generic.yaml"
+    yaml_file.write_text(
+        """
+esphome:
+  name: generic-st7701s
+rp2:
+  board: pimoroni_pico_plus_2w
+spi:
+  interface: software
+  clk_pin: 26
+  mosi_pin: 27
+display:
+  - platform: mipi_rgb
+    model: ST7701S
+    id: generic_panel
+    dimensions: 480x480
+    cs_pin: 28
+    data_pins:
+      red: [5, 4, 3, 2, 1]
+      green: [11, 10, 9, 8, 7, 6]
+      blue: [16, 15, 14, 13, 12]
+    hsync_pin: 19
+    vsync_pin: 20
+    de_pin: 21
+    pclk_pin: 22
+    pclk_frequency: 10MHz
+    pclk_inverted: false
+"""
+    )
+    main_cpp = generate_main(yaml_file)
+    assert _init_sequence(main_cpp, "generic_panel").startswith("{1, 0, 50, 255,")
