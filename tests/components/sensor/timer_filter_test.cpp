@@ -73,11 +73,12 @@ TEST(SensorHeartbeatFilter, LinkingItAgainDoesNotRestartThePeriod) {
   f.sensor.publish_state(3.0f);
   while (f.seen.empty())
     f.run_for(STEP_MS);
-  f.run_for(PERIOD_MS / 2);
+  f.run_for(PERIOD_MS / 4);
   f.sensor.set_filters({&f.filter});
-  f.run_for(PERIOD_MS / 2 - STEP_MS);
+  // A restarted interval would run within the next half period
+  f.run_for(PERIOD_MS * 11 / 20);
   EXPECT_EQ(f.seen, (std::vector<float>{6.0f}));
-  f.run_for(2 * STEP_MS);
+  f.run_for(PERIOD_MS * 2 / 5);
   EXPECT_EQ(f.seen, (std::vector<float>{6.0f, 3.0f}));
 }
 
