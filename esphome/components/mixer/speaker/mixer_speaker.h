@@ -145,6 +145,9 @@ class MixerSpeaker final : public Component {
 
   speaker::Speaker *get_output_speaker() const { return this->output_speaker_; }
 
+  /// @brief Whether a source other than the given one is running with audio in the output not yet played.
+  bool has_other_source_playing(const SourceSpeaker *source) const;
+
   /// @brief Returns the current number of frames in the output pipeline (written but not yet played)
   uint32_t get_frames_in_pipeline() const { return this->frames_in_pipeline_.load(std::memory_order_acquire); }
 
