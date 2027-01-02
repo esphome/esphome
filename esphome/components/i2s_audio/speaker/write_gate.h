@@ -18,6 +18,8 @@ class WriteGate final {
   void stop() { this->stops_.fetch_add(1); }
   /// @brief Speaker task, when it starts with an empty buffer: earlier stops have nothing left to drop.
   void forget_stops() { this->handled_.store(this->stops_.load()); }
+  /// @brief Stops so far; a write that began before the latest one carries audio from before it.
+  uint32_t stop_count() const { return this->stops_.load(); }
   /// @brief Whether a stop waits for its drop.
   bool stop_pending() const { return this->handled_.load() != this->stops_.load(); }
   /// @brief Speaker task: whether a stop waits and no write runs. If true, drop the buffer, then end_drop(stop).

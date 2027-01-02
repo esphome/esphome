@@ -93,6 +93,7 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   // In SPDIF mode, keep accepting upstream audio while the speaker task is active.
   // This avoids transient drops during stop/start transitions.
   const bool task_active = (this->speaker_task_handle_ != nullptr);
+  const uint32_t stops_at_entry = this->write_gate_.stop_count();
 
   if (!this->is_running() && this->state_ != speaker::STATE_STARTING) {
     this->start();
@@ -108,10 +109,15 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   if (this->is_running() || task_active) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
     bool admitted = false;
-    // speaker.play writes once, so wait for a stop's drop; a drop between two tries is still let in
+    // speaker.play writes once, so wait for a stop's drop; data handed in before a stop is refused
     for (uint32_t waited_ms = 0; temp_ring_buffer != nullptr; waited_ms++) {
       const bool stop_pending = this->write_gate_.stop_pending();
       admitted = this->write_gate_.begin_write();
+      if (admitted && this->write_gate_.stop_count() != stops_at_entry) {
+        this->write_gate_.end_write();
+        admitted = false;
+        break;
+      }
       if (admitted || !stop_pending || waited_ms >= SPDIF_STOP_DROP_WAIT_MS)
         break;
       vTaskDelay(pdMS_TO_TICKS(1));
