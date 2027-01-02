@@ -21,7 +21,9 @@ void BMP3XXSPIComponent::setup() {
 }
 
 bool BMP3XXSPIComponent::read_byte(uint8_t a_register, uint8_t *data) {
-  *data = this->read_register(set_bit(a_register, 7));
+  // The sensor sends one dummy byte before the data on an SPI read
+  const uint8_t header[]{set_bit(a_register, 7), 0x00};
+  *data = this->read_register(header);
   return true;
 }
 
@@ -31,7 +33,8 @@ bool BMP3XXSPIComponent::write_byte(uint8_t a_register, uint8_t data) {
 }
 
 bool BMP3XXSPIComponent::read_bytes(uint8_t a_register, uint8_t *data, size_t len) {
-  this->read_registers(set_bit(a_register, 7), data, len);
+  const uint8_t header[]{set_bit(a_register, 7), 0x00};
+  this->read_registers(header, data, len);
   return true;
 }
 
