@@ -46,7 +46,8 @@ void MPL3115A2Component::update() {
   }
 
   uint8_t buffer[5] = {0, 0, 0, 0, 0};
-  this->read_register(MPL3115A2_REGISTER_PRESSURE_MSB, buffer, 5);
+  if (!this->status_comm_check(this->read_register(MPL3115A2_REGISTER_PRESSURE_MSB, buffer, 5) == i2c::ERROR_OK))
+    return;
 
   float altitude = 0, pressure = 0;
   if (this->altitude_sensor_ != nullptr) {
