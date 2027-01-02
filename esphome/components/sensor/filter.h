@@ -99,8 +99,9 @@ class SortedWindowFilter : public SlidingWindowFilter {
  protected:
   /// Number of values in the window that are not NaN
   size_t count_values_() const;
-  /// The value with n smaller or equal ones before it; n must be below count_values_()
-  float nth_smallest_(size_t n) const;
+  /// The value with n smaller or equal ones before it, and the one that follows it in order of value (only valid if
+  /// there is one); n must be below count_values_()
+  std::pair<float, float> nth_and_next_(size_t n) const;
 
   /// Position of value among all floats in ascending order, starting at -INFINITY; every NaN comes after INFINITY
   static uint32_t float_rank(float value) {

@@ -78,7 +78,7 @@ size_t SortedWindowFilter::count_values_() const {
   return count;
 }
 
-float SortedWindowFilter::nth_smallest_(size_t n) const {
+std::pair<float, float> SortedWindowFilter::nth_and_next_(size_t n) const {
   // Bisect over all floats, moving each bound to a value of the window so that few passes are needed
   uint32_t low = 0;
   uint32_t high = float_rank(INFINITY);
@@ -96,13 +96,17 @@ float SortedWindowFilter::nth_smallest_(size_t n) const {
         above = std::min(above, rank);
       }
     }
+    if (count == n + 1)
+      return {float_from_rank(below), float_from_rank(above)};
     if (count > n) {
       high = below;
     } else {
       low = above;
     }
   }
-  return float_from_rank(low);
+  // Only reached for a repeated value, or for the last one
+  const float value = float_from_rank(low);
+  return {value, value};
 }
 
 // MedianFilter
@@ -110,8 +114,8 @@ float MedianFilter::compute_result() {
   const size_t count = this->count_values_();
   if (count == 0)
     return NAN;
-  const float upper = this->nth_smallest_(count / 2);
-  return count % 2 ? upper : (this->nth_smallest_(count / 2 - 1) + upper) / 2.0f;
+  const auto [lower, upper] = this->nth_and_next_((count - 1) / 2);
+  return count % 2 ? lower : (lower + upper) / 2.0f;
 }
 
 // SkipInitialFilter
@@ -137,7 +141,7 @@ float QuantileFilter::compute_result() {
     return NAN;
   const size_t position = ceilf(count * this->quantile_) - 1;
   ESP_LOGVV(TAG, "QuantileFilter(%p)::position: %zu/%zu", this, position + 1, count);
-  return this->nth_smallest_(position);
+  return this->nth_and_next_(position).first;
 }
 
 // MinFilter
