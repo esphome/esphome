@@ -5,6 +5,7 @@
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/string_ref.h"
 
 namespace esphome::kamstrup_kmp {
 
@@ -48,6 +49,7 @@ namespace esphome::kamstrup_kmp {
     Units are set using the regular Sensor config in the user yaml. However,
     KMP does also send the correct unit with every value. When DEBUG logging
     is enabled, the received value with the received unit are logged.
+    Heat energy is converted from the received unit to the configured one.
 
     Acknowledgement:
     This interface was inspired by:
@@ -63,6 +65,9 @@ static const uint16_t CMD_TEMP2 = 0x0057;
 static const uint16_t CMD_TEMP_DIFF = 0x0059;
 static const uint16_t CMD_FLOW = 0x004A;
 static const uint16_t CMD_VOLUME = 0x0044;
+
+/// Convert a heat energy value from the meter's KMP unit code to the sensor's configured unit
+float convert_heat_energy(float value, uint8_t unit_idx, StringRef target_unit);
 
 class KamstrupKMPComponent final : public PollingComponent, public uart::UARTDevice {
  public:

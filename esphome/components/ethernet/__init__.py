@@ -8,7 +8,9 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     get_priority_interfaces_from_full_config,
+    interface_tcp_window_limit,
     ipv4_enabled,
+    limit_tcp_window_to_receive_buffer,
     require_ipv4,
 )
 from esphome.config_helpers import (
@@ -227,6 +229,15 @@ _ALWAYS_EXTERNAL_IDF_COMPONENTS = {"LAN8670", "ENC28J60", "CH390"}
 
 # ESP32-only SPI ethernet types (W5100 is RP2040-only, no ESP-IDF driver)
 SPI_ETHERNET_TYPES = {"W5500", "DM9051", "ENC28J60", "CH390", "KSZ8851SNL"}
+# Receive buffer of each chip as its ESP-IDF driver sets it up; without flow control a
+# burst that does not fit is dropped
+SPI_RX_BUFFER_SIZES = {
+    "W5500": 16384,
+    "DM9051": 13312,
+    "CH390": 13312,
+    "KSZ8851SNL": 12288,
+    "ENC28J60": 6144,
+}
 # RP2 SPI and PIO QSPI ethernet types. Applies to the whole RP2 family
 # (RP2040 and RP2350); the chip-specific W5100 caveat in the comment above
 # is about ESP-IDF driver coverage, not the RP2 platform.
@@ -373,6 +384,7 @@ def _validate(config: ConfigType) -> ConfigType:
 
     if CORE.is_esp32:
         if config[CONF_TYPE] in SPI_ETHERNET_TYPES:
+            limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES[config[CONF_TYPE]])
             # ENC28J60 driver does not support polling mode - interrupt is required
             if config[CONF_TYPE] == "ENC28J60":
                 if CONF_POLLING_INTERVAL in config:
@@ -816,6 +828,7 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
         cg.add(var.set_clock_speed(config[CONF_CLOCK_SPEED]))
 
         cg.add_define("USE_ETHERNET_SPI")
+        _limit_tcp_window()
 
         add_idf_sdkconfig_option("CONFIG_ETH_USE_SPI_ETHERNET", True)
         # CONFIG_ETH_SPI_ETHERNET_{TYPE} Kconfig options were removed in IDF 6.0
@@ -859,6 +872,31 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
         component := _IDF6_ETHERNET_COMPONENTS.get(config[CONF_TYPE])
     ):
         _add_registry_component(component)
+
+
+def _limit_tcp_window() -> None:
+    """Lower the window of TCP segments sent from the chip's address in lwIP's output hook."""
+    if (limit := interface_tcp_window_limit()) is None:
+        return
+    if not CORE.using_toolchain_esp_idf:
+        # add_src_cmake() is only emitted by the native ESP-IDF build
+        _LOGGER.warning(
+            "The TCP window over %s is not limited to the chip's receive buffer on the "
+            "PlatformIO toolchain; fast senders may lose frames",
+            DOMAIN,
+        )
+        return
+    from esphome.components.esp32 import add_src_cmake
+
+    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT", limit)
+    # lwIP includes the file named by ESP_IDF_LWIP_HOOK_FILENAME from its default hooks
+    add_src_cmake(
+        "idf_component_get_property(esphome_lwip_lib lwip COMPONENT_LIB)\n"
+        "target_include_directories(${esphome_lwip_lib} PRIVATE "
+        '"${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/ethernet")\n'
+        "target_compile_definitions(${esphome_lwip_lib} PRIVATE "
+        '"ESP_IDF_LWIP_HOOK_FILENAME=\\"ethernet_lwip_hooks.h\\"")\n'
+    )
 
 
 async def _to_code_rp2040(var: cg.MockObj, config: ConfigType) -> None:

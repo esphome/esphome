@@ -28,6 +28,7 @@
 #define ESPHOME_strncmp_P strncmp_P
 #define ESPHOME_strncasecmp_P strncasecmp_P
 #define ESPHOME_strlen_P strlen_P
+#define ESPHOME_memcmp_P memcmp_P
 #define ESPHOME_strstr_P strstr_P
 // Type for pointers to PROGMEM strings (for use with ESPHOME_F return values)
 using ProgmemStr = const __FlashStringHelper *;
@@ -46,6 +47,7 @@ using ProgmemStr = const __FlashStringHelper *;
 #define ESPHOME_strncmp_P strncmp
 #define ESPHOME_strncasecmp_P strncasecmp
 #define ESPHOME_strlen_P strlen
+#define ESPHOME_memcmp_P memcmp
 #define ESPHOME_strstr_P strstr
 // Type for pointers to strings (no PROGMEM on non-ESP8266 platforms)
 using ProgmemStr = const char *;
@@ -189,7 +191,8 @@ template<typename Table> int16_t progmem_string_table_find(const char *value, si
   const char *entry = Table::BLOB.data();
   for (uint8_t i = 0; i < Table::COUNT; i++) {
     const size_t entry_len = ESPHOME_strlen_P(entry);
-    if (entry_len == len && ESPHOME_strncmp_P(value, entry, len) == 0) {
+    // value may be nullptr when len is 0, which memcmp must not be given
+    if (entry_len == len && (len == 0 || ESPHOME_memcmp_P(value, entry, len) == 0)) {
       return i;
     }
     entry += entry_len + 1;

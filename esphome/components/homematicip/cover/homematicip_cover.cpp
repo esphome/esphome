@@ -4,7 +4,6 @@
 
 namespace esphome::homematicip {
 
-static constexpr uint8_t COMMAND_STOP = 3;
 static constexpr uint8_t COMMAND_SET_LEVELS = 0x86;
 static constexpr uint8_t PARAMETER_LEVEL = 8;
 static constexpr uint8_t LEVEL_OPEN = 200;      // In steps of 0.5 %
@@ -29,7 +28,9 @@ void HomematicIPCover::control(const cover::CoverCall &call) {
     this->device_->send_command({COMMAND_STOP, channel});
   } else if (const auto position = call.get_position(); position.has_value()) {
     const auto level = static_cast<uint8_t>(lroundf(*position * LEVEL_OPEN));
-    this->device_->send_command({COMMAND_SET_LEVELS, channel, PARAMETER_LEVEL, level, PARAMETER_LEVEL, 0});
+    // To close the slats, the device would move down again
+    const uint8_t slats = level == LEVEL_OPEN ? LEVEL_OPEN : 0;
+    this->device_->send_command({COMMAND_SET_LEVELS, channel, PARAMETER_LEVEL, level, PARAMETER_LEVEL, slats});
   }
 }
 

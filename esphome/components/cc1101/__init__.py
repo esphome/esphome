@@ -32,6 +32,7 @@ RX_FIFO_SIZE = 64
 CONF_CC1101_ID = "cc1101_id"
 CONF_RX_ATTENUATION = "rx_attenuation"
 CONF_DC_BLOCKING_FILTER = "dc_blocking_filter"
+CONF_FREQUENCY_OFFSET = "frequency_offset"
 CONF_IF_FREQUENCY = "if_frequency"
 CONF_FILTER_BANDWIDTH = "filter_bandwidth"
 CONF_CHANNEL_SPACING = "channel_spacing"
@@ -192,6 +193,9 @@ CONFIG_MAP = {
     cv.Optional(CONF_DC_BLOCKING_FILTER, default=True): cv.boolean,
     cv.Optional(CONF_FREQUENCY, default="433.92MHz"): cv.All(
         cv.frequency, cv.float_range(min=300.0e6, max=928.0e6)
+    ),
+    cv.Optional(CONF_FREQUENCY_OFFSET): cv.All(
+        cv.frequency, cv.float_range(min=-200000, max=200000)
     ),
     cv.Optional(CONF_IF_FREQUENCY, default="153kHz"): cv.All(
         cv.frequency, cv.float_range(min=25000, max=788000)
@@ -361,23 +365,11 @@ for _name, _call in (
     )
 
 
-def validate_raw_data(value):
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 SEND_PACKET_ACTION_SCHEMA = cv.maybe_simple_value(
     {
         cv.GenerateID(): cv.use_id(CC1101Component),
         # TX FIFO size
-        cv.Required(CONF_DATA): cv.templatable(
-            cv.All(validate_raw_data, cv.Length(max=64))
-        ),
+        cv.Required(CONF_DATA): cv.templatable(cv.All(cv.raw_data, cv.Length(max=64))),
     },
     key=CONF_DATA,
 )
@@ -395,6 +387,7 @@ _CONFIG_VALIDATORS = {opt.schema: validator for opt, validator in CONFIG_MAP.ite
 # Each key has a set_<key> action validated exactly like the config option.
 _SETTER_ACTIONS = (
     (CONF_FREQUENCY, cg.float_),
+    (CONF_FREQUENCY_OFFSET, cg.float_),
     (CONF_OUTPUT_POWER, cg.float_),
     (CONF_MODULATION_TYPE, Modulation),
     (CONF_SYMBOL_RATE, cg.float_),

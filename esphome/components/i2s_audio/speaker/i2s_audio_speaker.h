@@ -218,6 +218,10 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   QueueHandle_t i2s_event_queue_{nullptr};
   QueueHandle_t write_records_queue_{nullptr};
 
+  /// The speaker task sets the ring buffer while play() and has_buffered_data() lock it from other tasks
+  std::shared_ptr<ring_buffer::RingBuffer> lock_ring_buffer_() const;
+  void set_ring_buffer_(const std::shared_ptr<ring_buffer::RingBuffer> &ring_buffer);
+
   std::weak_ptr<ring_buffer::RingBuffer> audio_ring_buffer_;
 
   uint32_t buffer_duration_ms_;

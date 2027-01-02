@@ -1,11 +1,12 @@
 """Tests for the ESP32 Zigbee code generation helpers."""
 
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
 from esphome.components.const import CONF_DEVICE_TYPE, CONF_ROLE as CLUSTER_ROLE
+from esphome.components.light import LightType
 from esphome.components.zigbee.const import (
     CONF_ACCESS,
     CONF_ATTRIBUTE_ID,
@@ -22,12 +23,15 @@ from esphome.components.zigbee.zigbee_ep_esp32 import (
 from esphome.components.zigbee.zigbee_esp32 import (
     ESP32_ENDPOINT_SCHEMA,
     _initial_value,
+    add_light,
     add_zigbee_defines,
+    register_report,
 )
 import esphome.config_validation as cv
 from esphome.const import CONF_NUMBER, CONF_TYPE, CONF_VALUE
 from esphome.core import CORE
 from esphome.cpp_generator import safe_exp
+from esphome.cpp_helpers import get_slot_count
 
 
 def test_add_zigbee_defines() -> None:
@@ -53,6 +57,49 @@ def test_add_zigbee_defines() -> None:
         "USE_ZB_DEVICE_DOOR_LOCK",
         "USE_ZB_CLUSTER_DOOR_LOCK",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("type_", "expected"),
+    [
+        (LightType.BINARY, set()),
+        (LightType.BRIGHTNESS_ONLY, {"USE_ZB_CLUSTER_LEVEL"}),
+        (LightType.RGB, {"USE_ZB_CLUSTER_LEVEL", "USE_ZB_CLUSTER_COLOR_CONTROL"}),
+        (
+            LightType.ADDRESSABLE,
+            {"USE_ZB_CLUSTER_LEVEL", "USE_ZB_CLUSTER_COLOR_CONTROL"},
+        ),
+        (None, {"USE_ZB_CLUSTER_LEVEL", "USE_ZB_CLUSTER_COLOR_CONTROL"}),
+    ],
+)
+async def test_add_light_clusters_follow_the_light_type(
+    type_: LightType | None, expected: set[str]
+) -> None:
+    module = "esphome.components.zigbee.zigbee_esp32"
+    with (
+        patch(f"{module}._add_attribute_entity", AsyncMock()),
+        patch(f"{module}.enable_caller_id"),
+        patch(f"{module}.enable_publish_reason"),
+        patch(f"{module}.light_type", return_value=type_),
+        patch(f"{module}.cg.add_define") as add_define,
+    ):
+        await add_light(Mock(), {})
+
+    assert {call.args[0] for call in add_define.call_args_list} == expected
+
+
+def test_register_report_counts_reporting_entities() -> None:
+    with (
+        patch.object(CORE, "data", {}),
+        patch("esphome.components.zigbee.zigbee_esp32.cg.add") as add,
+    ):
+        for report in ("enable", "force", "default", "coordinator", "enable"):
+            register_report({CONF_REPORT: report}, Mock())
+        register_report({}, Mock())
+
+        assert get_slot_count("ZIGBEE_MAX_REPORTS") == 3
+    assert add.call_count == 3
 
 
 def test_numeric_standard_cluster_id_normalizes_before_endpoint_merge() -> None:

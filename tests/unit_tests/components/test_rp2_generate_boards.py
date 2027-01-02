@@ -179,6 +179,39 @@ def test_load_rp2350_board(arduino_pico: Path) -> None:
     assert boards["rpipico2"]["mcu"] == "rp2350"
     assert boards["rpipico2"]["max_pin"] == 29
     assert boards["rpipico2"]["die"] == "A"
+    assert "psram" not in boards["rpipico2"]
+
+
+@pytest.mark.parametrize("cs", ["0", "(8u)", "(47u)"])
+def test_rp2350_psram_support(arduino_pico: Path, cs: str) -> None:
+    """The variant's chip-select definition enables PSRAM even on GPIO0."""
+    _add_board(
+        arduino_pico,
+        "with_psram",
+        mcu="rp2350",
+        variant="custom_variant",
+        pins_header=f"#define PICO_RP2350A 0\n#define RP2350_PSRAM_CS  {cs}\n",
+    )
+
+    _, boards = load_boards(arduino_pico)
+    assert boards["with_psram"]["psram"] is True
+
+
+def test_rp2350_psram_requires_chip_select(arduino_pico: Path) -> None:
+    """Ignore commented-out definitions and unrelated PSRAM settings."""
+    _add_board(
+        arduino_pico,
+        "without_psram",
+        mcu="rp2350",
+        pins_header=(
+            "#define PICO_RP2350A 0\n"
+            "// #define RP2350_PSRAM_CS (47u)\n"
+            "#define RP2350_PSRAM_CS_UNUSED 1\n"
+        ),
+    )
+
+    _, boards = load_boards(arduino_pico)
+    assert "psram" not in boards["without_psram"]
 
 
 def test_rp2350_missing_die_define_raises(arduino_pico: Path) -> None:

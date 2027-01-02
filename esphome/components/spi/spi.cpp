@@ -2,6 +2,8 @@
 #include "esphome/core/log.h"
 #include "esphome/core/application.h"
 
+#include <cstring>
+
 namespace esphome::spi {
 
 ESPHOME_LOG_TAG(TAG, "spi");
@@ -10,6 +12,74 @@ static constinit SPIDelegateDummy null_delegate;  // NOLINT(cppcoreguidelines-av
 SPIDelegate *const SPIDelegate::NULL_DELEGATE = &null_delegate;
 
 bool SPIDelegate::is_ready() { return true; }
+
+#ifdef USE_SPI_THREE_WIRE  // validation only allows it on a software bus
+/// For a device that answers on the MOSI line. The line is only driven to write and between transactions, as the
+/// device can answer at any other time.
+class SPIDelegateThreeWire final : public SPIDelegateBitBash {
+ public:
+  using SPIDelegateBitBash::SPIDelegateBitBash;
+  using SPIDelegateBitBash::transfer;
+
+  void begin_transaction() override {
+    this->release_line_();
+    SPIDelegateBitBash::begin_transaction();
+  }
+
+  void end_transaction() override {
+    SPIDelegate::end_transaction();
+    this->drive_line_();
+  }
+
+  void transfer(const uint8_t *txbuf, uint8_t *rxbuf, size_t length) override {
+    ESP_LOGE(TAG, "A three-wire device cannot send and receive at once");
+    memset(rxbuf, 0, length);  // The buffer can be the one that was to be sent, which would look like an answer
+  }
+
+  void write_array(const uint8_t *ptr, size_t length) override {
+    if (length == 0)
+      return;
+    this->drive_line_();
+    for (size_t i = 0; i != length - 1; i++)
+      this->transfer_(ptr[i], 8);
+    this->send_and_release_(ptr[length - 1], 8);
+  }
+
+  void write(uint16_t data, size_t num_bits) override {
+    if (num_bits == 0)
+      return;  // The device may be answering
+    this->drive_line_();
+    this->send_and_release_(data, num_bits);
+  }
+
+ protected:
+  void send_and_release_(uint16_t data, size_t num_bits) {
+    if (this->clock_phase_ == CLOCK_PHASE_TRAILING) {
+      this->transfer_(data, num_bits);
+      this->release_line_();
+      return;
+    }
+    // The device can answer from the last edge on, so the last bit is sent here, to release the line before that edge
+    const bool msb_first = this->bit_order_ == BIT_ORDER_MSB_FIRST;
+    this->transfer_(msb_first ? data >> 1 : data, num_bits - 1);
+    this->leading_bit_(data & (1 << (msb_first ? 0 : num_bits - 1)));
+    this->release_line_();
+    this->clk_pin_->digital_write(this->clock_polarity_);
+  }
+
+  // Both pins are the same. A read also writes zeros, which would drive an input with a pull-up on an RP2, so they go
+  // nowhere while the line is released.
+  void drive_line_() {
+    this->sdo_pin_ = this->sdi_pin_;
+    this->sdo_pin_->pin_mode(this->sdo_pin_->get_flags());
+  }
+  void release_line_() {
+    this->sdo_pin_ = NullPin::NULL_PIN;
+    this->sdi_pin_->pin_mode(gpio::FLAG_INPUT |
+                             (this->sdi_pin_->get_flags() & (gpio::FLAG_PULLUP | gpio::FLAG_PULLDOWN)));
+  }
+};
+#endif  // USE_SPI_THREE_WIRE
 
 SPIDelegate *SPIComponent::register_device(SPIClient *device, SPIMode mode, SPIBitOrder bit_order, uint32_t data_rate,
                                            GPIOPin *cs_pin, bool release_device, bool write_only) {
@@ -22,6 +92,12 @@ SPIDelegate *SPIComponent::register_device(SPIClient *device, SPIMode mode, SPIB
   }
 #ifdef USE_SPI_SOFTWARE
   if (!this->using_hw_) {
+#ifdef USE_SPI_THREE_WIRE
+    if (device->three_wire_) {
+      return new SPIDelegateThreeWire(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
+                                      this->sdo_pin_);
+    }
+#endif
     return new SPIDelegateBitBash(data_rate, bit_order, mode, cs_pin, this->clk_pin_, this->sdo_pin_,  // NOLINT
                                   this->sdi_pin_);
   }
@@ -83,6 +159,12 @@ void SPIComponent::dump_config() {
 void SPIDelegateDummy::begin_transaction() { ESP_LOGE(TAG, "SPI device not set up, or its bus failed"); }
 
 #ifdef USE_SPI_SOFTWARE
+void SPIDelegateBitBash::begin_transaction() {
+  // Setup or another device can leave the clock at the other level, and the device would count that edge
+  this->clk_pin_->digital_write(this->clock_polarity_);
+  SPIDelegate::begin_transaction();
+}
+
 uint8_t SPIDelegateBitBash::transfer(uint8_t data) { return this->transfer_(data, 8); }
 
 void SPIDelegateBitBash::write(uint16_t data, size_t num_bits) { this->transfer_(data, num_bits); }
@@ -96,12 +178,7 @@ uint16_t SPIDelegateBitBash::transfer_(uint16_t data, size_t num_bits) {
     const uint8_t shift = this->bit_order_ == BIT_ORDER_MSB_FIRST ? num_bits - 1 - i : i;
 
     if (clock_phase_ == CLOCK_PHASE_LEADING) {
-      // sampling on leading edge
-      this->sdo_pin_->digital_write(data & (1 << shift));
-      this->cycle_clock_();
-      out_data |= uint16_t(this->sdi_pin_->digital_read()) << shift;
-      this->clk_pin_->digital_write(!this->clock_polarity_);
-      this->cycle_clock_();
+      out_data |= uint16_t(this->leading_bit_(data & (1 << shift))) << shift;
       this->clk_pin_->digital_write(this->clock_polarity_);
     } else {
       // sampling on trailing edge

@@ -20,6 +20,7 @@
 #include "esphome/core/component.h"
 #include "esphome/core/entity_base.h"
 #include "esphome/core/entity_includes.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/core/string_ref.h"
 #ifdef USE_PROVISIONING
@@ -219,11 +220,6 @@ class APIServer final : public Component
   /// Whether update checks keep the release notes: false only while the one authenticated client checks update
   /// manifests and neither MQTT nor an automation reads them. Main loop only.
   bool update_summary_needed() const;
-  /// Asks the update checker after the first `asked` ones to check this entity's manifest. Returns how many checkers
-  /// that makes asked, with UPDATE_CHECK_UNSENT set when its send buffer was full, or 0 when none is left.
-  uint8_t request_update_check(update::UpdateEntity *update, const char *manifest_url, uint8_t asked, bool want_summary,
-                               uint32_t request_id);
-  static constexpr uint8_t UPDATE_CHECK_UNSENT = 0x80;
   /// Makes the connection an update checker or not, from its hello
   void set_update_checker(APIConnection *conn, bool checker);
   /// How many update checkers come before this connection
@@ -365,6 +361,11 @@ class APIServer final : public Component
   // Turns the loop off when nothing is pending, with a timeout for the next timed check
   void idle_loop_off_(uint32_t now);
 #endif
+#ifdef USE_CAMERA
+  // How long a loop() pass may take before it stops sending camera images
+  static constexpr uint32_t CAMERA_SEND_BUDGET_MS = 10;
+  void send_camera_images_();
+#endif
 
 #ifdef USE_PROVISIONING
   // True while a configured provisioning window is still pending (the device is
@@ -486,6 +487,9 @@ class APIServer final : public Component
 #if defined(USE_PROVISIONING) && defined(USE_API_NOISE)
   // Index assigned by the provisioning manager for reporting this transport's state.
   uint8_t provisioning_source_{0};
+#endif
+#ifdef USE_CAMERA
+  HighFrequencyLoopRequester camera_high_freq_;  // while a client has image data left
 #endif
 
 #ifdef USE_NOISE_SPARE_EPHEMERAL

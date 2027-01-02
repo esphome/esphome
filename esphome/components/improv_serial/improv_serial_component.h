@@ -39,9 +39,7 @@ static constexpr uint8_t WIFI_CONNECT_ATTEMPT_LIMIT = 2;
 static constexpr size_t MAX_SERIAL_RESPONSE = 255;
 // Header, payload, checksum
 static constexpr size_t MAX_FRAME_SIZE = FRAME_HEADER_SIZE + MAX_SERIAL_RESPONSE + 1;
-// command + data length + trailing byte
-static constexpr size_t RPC_RESPONSE_OVERHEAD = 3;
-static constexpr size_t MAX_SERIAL_PAYLOAD = MAX_SERIAL_RESPONSE - RPC_RESPONSE_OVERHEAD;
+static constexpr size_t MAX_SERIAL_PAYLOAD = MAX_SERIAL_RESPONSE - improv_base::RPC_RESPONSE_OVERHEAD;
 #ifdef USE_WEBSERVER
 // length byte + "http://" + IPv4 + ":" + port. Reserves the first URL only; a device with
 // several interfaces online adds the rest best-effort and warns if one no longer fits.
@@ -90,6 +88,7 @@ class ImprovSerialComponent final : public Component, public improv_base::Improv
 #endif
   void send_settings_response_(improv::Command command);
   void send_version_info_();
+  void send_wifi_networks_();
 
   ESPHOME_ALWAYS_INLINE bool read_byte_(uint8_t &byte) {
 #ifdef USE_IMPROV_SERIAL_UART

@@ -1161,9 +1161,15 @@ class ListEntitiesLightResponse final : public InfoResponseProtoMessage {
   const LogString *message_name() const override { return LOG_STR("list_entities_light_response"); }
 #endif
   const light::ColorModeMask *supported_color_modes{};
+#ifdef USE_LIGHT_BRIGHTNESS
   float min_mireds{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float max_mireds{0.0f};
+#endif
+#ifdef USE_LIGHT_EFFECTS
   const light::LightEffectNames *effects{};
+#endif
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
@@ -1191,10 +1197,14 @@ class LightStateResponse final : public StateResponseProtoMessage {
   float green{0.0f};
   float blue{0.0f};
   float white{0.0f};
+#ifdef USE_LIGHT_BRIGHTNESS
   float color_temperature{0.0f};
+#endif
   float cold_white{0.0f};
   float warm_white{0.0f};
+#ifdef USE_LIGHT_EFFECTS
   StringRef effect{nullptr, 0};  // null until set, encode only
+#endif
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
@@ -1220,26 +1230,62 @@ class LightCommandRequest final : public CommandProtoMessage {
   float brightness{0.0f};
   bool has_color_mode{false};
   enums::ColorMode color_mode{};
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_color_brightness{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float color_brightness{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_rgb{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float red{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float green{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float blue{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_white{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float white{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_color_temperature{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float color_temperature{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_cold_white{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float cold_white{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_warm_white{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   float warm_white{0.0f};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   bool has_transition_length{false};
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   uint32_t transition_length{0};
+#endif
   bool has_flash_length{false};
   uint32_t flash_length{0};
+#ifdef USE_LIGHT_EFFECTS
   bool has_effect{false};
+#endif
+#ifdef USE_LIGHT_EFFECTS
   StringRef effect{};
+#endif
   void decode(const uint8_t *buffer, size_t length) {
     ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
   }
@@ -3602,6 +3648,81 @@ class EventResponse final : public StateResponseProtoMessage {
  protected:
 };
 #endif
+#ifdef USE_HUMIDIFIER
+class ListEntitiesHumidifierResponse final : public InfoResponseProtoMessage {
+ public:
+  static constexpr uint16_t MESSAGE_TYPE = 167;
+  static constexpr uint8_t ESTIMATED_SIZE = 75;
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const LogString *message_name() const override { return LOG_STR("list_entities_humidifier_response"); }
+#endif
+  ProgmemStringRef device_class{};
+  float min_humidity{0.0f};
+  float max_humidity{0.0f};
+  const ConstVector<const char *, true> *supported_modes{};
+  float humidity_step{0.0f};
+  bool supports_active{false};
+  static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
+  uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
+    return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
+  }
+  static uint32_t calc_size_msg(const void *self);
+  uint32_t calculate_size() const { return calc_size_msg(this); }
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const char *dump_to(DumpBuffer &out) const override;
+#endif
+
+ protected:
+};
+class HumidifierStateResponse final : public StateResponseProtoMessage {
+ public:
+  static constexpr uint16_t MESSAGE_TYPE = 168;
+  static constexpr uint8_t ESTIMATED_SIZE = 34;
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const LogString *message_name() const override { return LOG_STR("humidifier_state_response"); }
+#endif
+  bool state{false};
+  float current_humidity{0.0f};
+  float target_humidity{0.0f};
+  StringRef mode{nullptr, 0};  // null until set, encode only
+  bool active{false};
+  bool missing_state{false};
+  static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
+  uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
+    return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);
+  }
+  static uint32_t calc_size_msg(const void *self);
+  uint32_t calculate_size() const { return calc_size_msg(this); }
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const char *dump_to(DumpBuffer &out) const override;
+#endif
+
+ protected:
+};
+class HumidifierCommandRequest final : public CommandProtoMessage {
+ public:
+  static constexpr uint16_t MESSAGE_TYPE = 169;
+  static constexpr uint8_t ESTIMATED_SIZE = 31;
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const LogString *message_name() const override { return LOG_STR("humidifier_command_request"); }
+#endif
+  bool has_state{false};
+  bool state{false};
+  bool has_target_humidity{false};
+  float target_humidity{0.0f};
+  bool has_mode{false};
+  StringRef mode{};
+  void decode(const uint8_t *buffer, size_t length) {
+    ProtoDecodableMessage::decode_fields(this, buffer, length, &decode_field);
+  }
+#ifdef HAS_PROTO_MESSAGE_DUMP
+  const char *dump_to(DumpBuffer &out) const override;
+#endif
+
+ protected:
+  static void decode_field(void *self, uint32_t tag, const uint8_t *data, proto_varint_value_t scalar);
+};
+#endif
 #ifdef USE_VALVE
 class ListEntitiesValveResponse final : public InfoResponseProtoMessage {
  public:
@@ -3800,7 +3921,7 @@ class UpdateCommandRequest final : public CommandProtoMessage {
 class UpdateCheckRequest final : public ProtoMessage {
  public:
   static constexpr uint16_t MESSAGE_TYPE = 165;
-  static constexpr uint8_t ESTIMATED_SIZE = 33;
+  static constexpr uint8_t ESTIMATED_SIZE = 42;
 #ifdef HAS_PROTO_MESSAGE_DUMP
   const LogString *message_name() const override { return LOG_STR("update_check_request"); }
 #endif
@@ -3812,6 +3933,9 @@ class UpdateCheckRequest final : public ProtoMessage {
   uint32_t device_id{0};
 #endif
   uint32_t request_id{0};
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  StringRef max_version{nullptr, 0};  // null until set, encode only
+#endif
   static uint8_t *encode_msg(const void *self, uint8_t *pos PROTO_ENCODE_DEBUG_PARAM);
   uint8_t *encode(ProtoWriteBuffer &buffer PROTO_ENCODE_DEBUG_PARAM) const {
     return encode_msg(this, buffer.get_pos() PROTO_ENCODE_DEBUG_ARG);

@@ -12,6 +12,8 @@ import pytest
 from esphome.config import read_config
 from esphome.core import CORE
 
+from ..helpers import get_define_value
+
 
 def test_esp32_generates_component(
     generate_main: Callable[[str | Path], str],
@@ -19,6 +21,16 @@ def test_esp32_generates_component(
 ) -> None:
     main_cpp = generate_main(component_config_path("esp32.yaml"))
     assert "improv_ble::ImprovBLEComponent" in main_cpp
+
+
+def test_scan_results_listener_keeps_scans_filtered(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+) -> None:
+    # improv_ble asks for every network only while Improv is active, so scans stay filtered otherwise
+    main_cpp = generate_main(component_config_path("esp32.yaml"))
+    assert get_define_value("ESPHOME_WIFI_SCAN_RESULTS_LISTENERS") == "1"
+    assert "set_full_scan_results" not in main_cpp
 
 
 def test_legacy_key_routes_to_improv_ble(

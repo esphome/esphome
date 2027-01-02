@@ -10,6 +10,7 @@
 
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
 #include "esp_timer.h"
@@ -244,18 +245,33 @@ size_t I2SAudioSpeakerBase::play(const uint8_t *data, size_t length, TickType_t 
 
   size_t bytes_written = 0;
   if (this->is_running()) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->audio_ring_buffer_.lock();
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
     if (temp_ring_buffer != nullptr) {
       // The weak_ptr locks successfully only while the speaker task owns the ring buffer, so it is safe to write
       bytes_written = temp_ring_buffer->write_without_replacement((void *) data, length, ticks_to_wait);
+    } else {
+      // The task has ended but the main loop has not marked the speaker stopped yet; wait so a caller
+      // that retries at once does not starve the loop
+      vTaskDelay(ticks_to_wait);
     }
   }
 
   return bytes_written;
 }
 
+// One lock for every speaker: it is held only to copy the pointer
+static Mutex ring_buffer_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+std::shared_ptr<ring_buffer::RingBuffer> I2SAudioSpeakerBase::lock_ring_buffer_() const {
+  return locked_lock(ring_buffer_lock, this->audio_ring_buffer_);
+}
+
+void I2SAudioSpeakerBase::set_ring_buffer_(const std::shared_ptr<ring_buffer::RingBuffer> &ring_buffer) {
+  locked_replace(ring_buffer_lock, this->audio_ring_buffer_, ring_buffer);
+}
+
 bool I2SAudioSpeakerBase::has_buffered_data() const {
-  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->audio_ring_buffer_.lock();
+  std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
   if (temp_ring_buffer != nullptr) {
     return temp_ring_buffer->available() > 0;
   }

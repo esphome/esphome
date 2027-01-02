@@ -1,6 +1,6 @@
 from esphome import automation
 import esphome.codegen as cg
-from esphome.components import binary_sensor, improv_base, output
+from esphome.components import binary_sensor, improv_base, output, wifi
 from esphome.components.const import CONF_ON_STOP
 import esphome.config_validation as cv
 from esphome.const import CONF_ON_START, CONF_ON_STATE, PLATFORM_ESP32
@@ -118,7 +118,7 @@ CONFIG_SCHEMA = cv.All(
 async def to_code(config: ConfigType) -> None:
     # ESP32 backend setup: the platform gate above means this is the only backend
     # that can reach to_code. Make it conditional when a second one is added.
-    from esphome.components import esp32_ble
+    from esphome.components import esp32_ble, esp32_ble_server
 
     # Register the loggers this component needs
     esp32_ble.register_bt_logger(esp32_ble.BTLoggers.GATT, esp32_ble.BTLoggers.SMP)
@@ -126,6 +126,11 @@ async def to_code(config: ConfigType) -> None:
     var = await cg.new_component(config)
 
     cg.add_define("USE_IMPROV_BLE")
+
+    # A finished scan answers a network list request, sized to the client's MTU. Wifi keeps every
+    # network only while Improv is active, so other scans stay filtered
+    wifi.request_scan_results_listener(full_results=False)
+    esp32_ble_server.request_client_mtu()
 
     await improv_base.setup_improv_core(var, config)
 
