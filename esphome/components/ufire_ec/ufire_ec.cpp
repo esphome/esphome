@@ -46,8 +46,24 @@ void UFireECComponent::update() {
 }
 
 void UFireECComponent::update_internal_() {
-  PUBLISH_STATE(this->temperature_sensor_, this->measure_temperature_());
-  PUBLISH_STATE(this->ec_sensor_, this->measure_ms_());
+  bool ok = true;
+  if (this->temperature_sensor_ != nullptr) {
+    float temperature = this->measure_temperature_();
+    if (std::isnan(temperature)) {
+      ok = false;
+    } else {
+      this->temperature_sensor_->publish_state(temperature);
+    }
+  }
+  if (this->ec_sensor_ != nullptr) {
+    float ms = this->measure_ms_();
+    if (std::isnan(ms)) {
+      ok = false;
+    } else {
+      this->ec_sensor_->publish_state(ms);
+    }
+  }
+  this->status_comm_result(ok);
 }
 
 float UFireECComponent::measure_temperature_() { return this->read_data_(REGISTER_TEMP); }
@@ -83,11 +99,14 @@ float UFireECComponent::read_data_(uint8_t reg) {
   float f;
   uint8_t temp[4];
 
-  this->write(&reg, 1);
+  // A failed transfer gives NAN instead of the uninitialized buffer, so the caller can skip it.
+  if (this->write(&reg, 1) != i2c::ERROR_OK)
+    return NAN;
   delay(10);
 
   for (uint8_t i = 0; i < 4; i++) {
-    this->read_bytes_raw(temp + i, 1);
+    if (!this->read_bytes_raw(temp + i, 1))
+      return NAN;
   }
   memcpy(&f, temp, sizeof(f));
 
