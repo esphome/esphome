@@ -546,6 +546,10 @@ bool ESP32Camera::start_driver_(bool restart) {
     return false;
   }
   this->init_error_ = ESP_OK;
+#ifdef USE_ESP32_CAMERA_WINDOW
+  // The sensor was reset
+  this->ov3640_crop_ = {};
+#endif
   sensor_t *s = esp_camera_sensor_get();
   if (s != nullptr)
     this->config_.frame_size = s->status.framesize;
