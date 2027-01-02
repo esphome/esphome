@@ -147,7 +147,8 @@ class MixerSpeaker final : public Component {
 
   speaker::Speaker *get_output_speaker() const { return this->output_speaker_; }
 
-  /// @brief Whether a source other than the given one is running with audio in the output not yet played.
+  /// @brief Whether a source other than the given one (or any, for nullptr) is running with audio in the output not
+  /// yet played.
   bool has_other_source_playing(const SourceSpeaker *source) const;
 
   /// @brief Stops the output speaker and drops the audio mixed for it but not yet written.

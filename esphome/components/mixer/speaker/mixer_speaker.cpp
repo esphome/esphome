@@ -191,9 +191,9 @@ void SourceSpeaker::loop() {
                                          ((millis() - this->stopping_start_ms_) > STOPPING_TIMEOUT_MS))) {
         this->output_stop_forced_ = true;
         // Either way none of this source's pending frames will be reported
+        this->pending_playback_frames_.store(0, std::memory_order_release);
         if (!this->parent_->has_other_source_playing(this))
           this->parent_->stop_output();
-        this->pending_playback_frames_.store(0, std::memory_order_release);
       }
 
       if (this->parent_->get_output_speaker()->is_stopped() ||
@@ -260,12 +260,10 @@ esp_err_t SourceSpeaker::start_() {
   const size_t ring_buffer_size =
       (this->audio_stream_info_.ms_to_bytes(this->buffer_duration_ms_) / bytes_per_frame) * bytes_per_frame;
   if (this->audio_source_ == nullptr) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
-    // The write alignment is fixed at create(), so a new frame size needs a new buffer
-    if (temp_ring_buffer == nullptr || temp_ring_buffer->get_write_alignment() != bytes_per_frame) {
-      temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
-      locked_replace(source_pointers_lock, this->ring_buffer_, temp_ring_buffer);
-    }
+    // A stop forgets the old buffer, so every start makes a new one
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+        ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
+    locked_replace(source_pointers_lock, this->ring_buffer_, temp_ring_buffer);
 
     if (temp_ring_buffer == nullptr) {
       return ESP_ERR_NO_MEM;
@@ -369,8 +367,12 @@ void MixerSpeaker::stop_output() {
 void MixerSpeaker::drop_mixed_if_requested_(audio::AudioSinkTransferBuffer &output_transfer_buffer) {
   if ((xEventGroupClearBits(this->event_group_, MIXER_TASK_COMMAND_DROP_MIXED) & MIXER_TASK_COMMAND_DROP_MIXED) == 0)
     return;
+  // A source mixed in since the stop was asked for would lose audio it still counts as pending
+  if (this->has_other_source_playing(nullptr))
+    return;
   // Counted as played, like the output's own drop
   const size_t dropped = output_transfer_buffer.available();
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access) -- only the mixer task calls this, after the info is set
   atomic_subtract_clamped(this->frames_in_pipeline_, this->audio_stream_info_.value().bytes_to_frames(dropped));
   output_transfer_buffer.decrease_buffer_length(dropped);
 }
