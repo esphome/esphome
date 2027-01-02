@@ -481,11 +481,14 @@ void MipiCsiCamera::loop() {
   if (this->current_image_ || this->frame_wanted_.load() || uxQueueMessagesWaiting(this->result_queue_) != 0 ||
       !this->has_requested_image_())
     return;
-  if (now - this->last_request_ < 1000U / this->framerate_)
+  const uint32_t period = 1000U / this->framerate_;
+  const uint32_t elapsed = now - this->last_request_;
+  if (elapsed < period)
     return;
 
   this->take_requests_();
-  this->last_request_ = now;
+  // Count from when the request was due, not from when the loop got to it, or the delays add up and frames are missed
+  this->last_request_ = elapsed < 2 * period ? this->last_request_ + period : now;
   this->frame_wanted_.store(true);
 }
 
