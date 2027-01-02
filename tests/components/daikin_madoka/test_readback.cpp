@@ -116,6 +116,14 @@ class MadokaReadback : public ::testing::Test {
     this->unit_.gattc_event_handler(ESP_GATTC_NOTIFY_EVT, 0, &event);
   }
 
+  void targets() {
+    // Cooling 24 °C and heating 19 °C, both encoded with seven fractional bits.
+    std::array<uint8_t, 13> chunk{0, 12, 0, 0, 0x40, 0x20, 2, 12, 0, 0x21, 2, 9, 128};
+    esp_ble_gattc_cb_param_t event{};
+    event.notify = {1, chunk.data(), chunk.size()};
+    this->unit_.gattc_event_handler(ESP_GATTC_NOTIFY_EVT, 0, &event);
+  }
+
   void reply_to_poll(bool power) {
     this->expect_poll();
     this->notify(CMD_GET_SETTING_STATUS, 0x20, power);
@@ -124,12 +132,138 @@ class MadokaReadback : public ::testing::Test {
   }
 };
 
+TEST_F(MadokaReadback, RoomAndClimateAgreeOnSignedAndUnavailableTemperatures) {
+  sensor::Sensor room;
+  this->unit_.enable_readings();
+  this->unit_.set_room_temperature_sensor(&room);
+  this->connect();
+  this->expect_poll();
+  for (uint8_t marker : {0x7F, 0xFF}) {
+    this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 0x85);
+    EXPECT_EQ(room.get_state(), -5);
+    EXPECT_EQ(this->unit_.current_temperature, -5);
+    this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, marker);
+    EXPECT_FALSE(room.has_state());
+    EXPECT_TRUE(std::isnan(this->unit_.current_temperature));
+  }
+}
+
+TEST_F(MadokaReadback, ClimateOnlyDoesNotScheduleFallbackReads) {
+  this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 0x85);
+  this->unit_.advance(60000);
+  this->expect_commands({});
+  EXPECT_EQ(this->unit_.current_temperature, 0x85);
+}
+
+TEST_F(MadokaReadback, FreshReportsPostponeFallbackAndExpiryTogether) {
+  sensor::Sensor room;
+  this->unit_.enable_readings();
+  this->unit_.set_room_temperature_sensor(&room);
+  this->connect();
+  this->expect_poll();
+  this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 22);
+  this->unit_.advance(10000);
+  this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 21);
+  this->unit_.advance(23999);
+  this->expect_commands({});
+  this->unit_.advance(1);
+  this->expect_commands({CMD_GET_SENSOR_INFORMATION});
+  this->unit_.advance(20999);
+  EXPECT_EQ(this->unit_.current_temperature, 21);
+  EXPECT_TRUE(room.has_state());
+  this->unit_.advance(1);
+  EXPECT_TRUE(std::isnan(this->unit_.current_temperature));
+  EXPECT_FALSE(room.has_state());
+  this->client_.commands.clear();
+  this->unit_.advance(60000);
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, RejectedFallbackDoesNotBlockOff) {
+  this->unit_.enable_readings();
+  this->connect();
+  this->expect_poll();
+  this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 22);
+  this->client_.accept = false;
+  this->unit_.advance(24100);
+  this->client_.accept = true;
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
+  this->expect_commands({CMD_SET_SETTING_STATUS});
+}
+
+TEST_F(MadokaReadback, MissingSetpointsInvalidateTheNumbersAndClimateTogether) {
+  sensor::Sensor cool;
+  this->unit_.enable_readings();
+  this->unit_.set_cooling_target_sensor(&cool);
+  this->connect();
+  this->expect_poll();
+  this->targets();
+  ASSERT_TRUE(cool.has_state());
+  this->notify(CMD_GET_SETPOINT, 0x31, 2);
+  EXPECT_FALSE(cool.has_state());
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature_low));
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature_high));
+}
+
+TEST_F(MadokaReadback, ExpiredModeAndPowerCannotInterpretFreshReplies) {
+  binary_sensor::BinarySensor power;
+  text_sensor::TextSensor heat;
+  this->unit_.enable_readings();
+  this->unit_.set_power_binary_sensor(&power);
+  this->unit_.set_heating_fan_text_sensor(&heat);
+  this->connect();
+  this->expect_poll();
+  this->notify(CMD_GET_SETTING_STATUS, 0x20, 1);
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 4);
+  this->notify(CMD_GET_FAN_SPEED, 0x21, 1);
+  this->targets();
+  EXPECT_EQ(this->unit_.target_temperature_low, 19);
+  EXPECT_EQ(this->unit_.target_temperature_high, 24);
+  EXPECT_EQ(this->unit_.mode, climate::CLIMATE_MODE_HEAT);
+  ASSERT_TRUE(heat.has_state());
+  this->unit_.advance(25000);
+  EXPECT_NE(std::find(this->client_.commands.begin(), this->client_.commands.end(), CMD_GET_OPERATION_MODE),
+            this->client_.commands.end());
+  this->unit_.advance(20000);
+  EXPECT_FALSE(power.has_state());
+  EXPECT_FALSE(heat.has_state());
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature_low));
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature_high));
+  this->notify(CMD_GET_FAN_SPEED, 0x21, 5);
+  EXPECT_EQ(this->unit_.fan_mode, climate::CLIMATE_FAN_LOW);
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 3);
+  EXPECT_EQ(this->unit_.mode, climate::CLIMATE_MODE_HEAT);
+  this->notify(CMD_GET_SETTING_STATUS, 0x20, 1);
+  EXPECT_EQ(this->unit_.mode, climate::CLIMATE_MODE_COOL);
+}
+
+TEST_F(MadokaReadback, MissingDisconnectCancelsAllReadingsEvenWithOnlyConnectivityConfigured) {
+  binary_sensor::BinarySensor connected;
+  this->unit_.enable_readings();
+  this->unit_.set_controller_connected_binary_sensor(&connected);
+  this->connect();
+  this->expect_poll();
+  ASSERT_TRUE(connected.get_state());
+  this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 22);
+  this->unit_.node_state = espbt::ClientState::IDLE;
+  this->unit_.loop();
+  EXPECT_FALSE(connected.get_state());
+  EXPECT_TRUE(std::isnan(this->unit_.current_temperature));
+  this->connect();
+  this->expect_poll();
+  EXPECT_TRUE(connected.get_state());
+  this->unit_.advance(60000);
+  this->expect_commands({});
+}
+
 TEST_F(MadokaReadback, MaintenanceFlagsAreIndependentAndExpire) {
   binary_sensor::BinarySensor cleaning;
   binary_sensor::BinarySensor replacement;
   this->unit_.enable_readings();
   this->unit_.set_filter_cleaning_binary_sensor(&cleaning);
   this->unit_.set_filter_replacement_binary_sensor(&replacement);
+  this->connect();
+  this->expect_poll();
   this->notify(0x0100, 0x62, 1);
   EXPECT_TRUE(cleaning.has_state());
   EXPECT_TRUE(cleaning.get_state());

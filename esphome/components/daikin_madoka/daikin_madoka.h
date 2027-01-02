@@ -50,6 +50,9 @@ class DaikinMadoka final : public climate::Climate,
  public:
 #ifdef USE_DAIKIN_MADOKA_READINGS
   void enable_readings() { this->readings_enabled_ = true; }
+  // BLEClient already calls node loops when a disconnect times out without a GATT event.
+  void setup() override { this->disable_loop(); }
+  void loop() override { this->check_readings_link_(); }
 #endif
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
@@ -86,7 +89,7 @@ class DaikinMadoka final : public climate::Climate,
   void control(const climate::ClimateCall &call) override;
 
   void enqueue_query_(uint16_t cmd, std::span<const uint8_t> args);
-  void send_next_query_();
+  void send_next_query_(bool background = false);
   bool write_query_(const Query &query);
   void process_incoming_chunk_(std::span<const uint8_t> chunk);
   void parse_cb_(std::span<const uint8_t> msg);
@@ -95,15 +98,20 @@ class DaikinMadoka final : public climate::Climate,
 
 #ifdef USE_DAIKIN_MADOKA_READINGS
   bool readings_enabled_{false};
+  bool readings_active_{false};
+  bool power_known_{false};
+  bool check_readings_link_();
+  void expire_climate_(uint16_t cmd);
   void start_readings_();
   void stop_readings_();
   void schedule_read_(uint16_t cmd, uint32_t delay_ms);
-  void receive_readings_(std::span<const uint8_t> msg);
+  bool receive_readings_(std::span<const uint8_t> msg);
 #endif
   StaticRingBuffer<Query, QUERY_QUEUE_SIZE> query_queue_;
   MessageAssembler assembler_;
   uint16_t notify_handle_{0};
   uint16_t wwr_handle_{0};
+  static constexpr uint8_t UNKNOWN_STATUS = 0xFF;
   uint8_t device_mode_{0};
   bool power_on_{false};
   // True while the query timeout is armed to pace the next send

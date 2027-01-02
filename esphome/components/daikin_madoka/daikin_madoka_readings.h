@@ -230,6 +230,8 @@ class MadokaReadings {
   }
 
  protected:
+  // The fluppie/madoka decoder uses sign and magnitude and two unavailable markers
+  // for indoor field 0x40. Limit this interpretation to optional readings.
   static float decode_room_temperature(std::span<const uint8_t> v) {
     if (v.size() != 1 || v[0] == 0xFF || v[0] == 0x7F) {
       return NAN;
