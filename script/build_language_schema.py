@@ -699,8 +699,10 @@ def shrink():
                         add_referenced_recursive(referenced_schemas, vvv, [k, kv, kvv])
 
         for x, paths in referenced_schemas.items():
+            key_s = get_str_path_schema(x)
+            if key_s.keys() <= {"data_type"}:
+                continue  # A simple type, spread below
             if len(paths) == 1 and not is_platform_schema(x):
-                key_s = get_str_path_schema(x)
                 arr_s = get_arr_path_schema(paths[0])
                 # key_s |= arr_s
                 # key_s.pop(S_EXTENDS)
