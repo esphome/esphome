@@ -712,7 +712,7 @@ async def test_entity_without_a_name_and_mac_suffix(friendly_name: str) -> None:
 
 @pytest.mark.asyncio
 async def test_entity_without_a_name_on_an_unlisted_device() -> None:
-    """The name of a device an external component creates is only known at run time."""
+    """The name of a device that is not in the devices: list is not known at build time."""
     await _setup_unnamed("My Device", False, _declared("sub_device"), [])
     main = CORE.cpp_main_section
     assert (

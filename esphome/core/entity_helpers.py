@@ -332,7 +332,8 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
 
     Emits ``Application::configure_<entity>(var, info)`` and adds the entity to its ``App`` list
     when queue_entity_register() was called for it, otherwise ``var->set_entity_info_(info)``.
-    A name or device that is only known on the device is set there with ``var->configure_entity_(...)``.
+    When the name or device is not known at build time, the generated code calls ``var->configure_entity_(...)``
+    instead. That is for generated code only, never for components.
     """
     dc_idx = config.get(_KEY_DC_IDX, 0)
     uom_idx = config.get(_KEY_UOM_IDX, 0)
