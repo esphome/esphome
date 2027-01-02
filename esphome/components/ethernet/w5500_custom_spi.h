@@ -45,7 +45,7 @@ void install_w5500_async_spi(eth_w5500_config_t &config);
 // Link probe for a W5500 whose driver is not installed: reads the PHY link bit through an SPI
 // device of its own, so a cable can be detected without paying for the driver, netif and RX task.
 // The probe must be stopped before the driver is installed, as both use the same CS pin.
-bool w5500_link_probe_start(spi_host_device_t host, int cs_pin, int clock_speed_hz);
+bool w5500_link_probe_start(spi_host_device_t host, int cs_pin, int clock_speed_hz, uint8_t spi_mode);
 void w5500_link_probe_stop();
 // Returns false when the read fails; `link_up` is only written on success.
 bool w5500_link_probe_read(bool &link_up);

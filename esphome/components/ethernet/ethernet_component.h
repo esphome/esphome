@@ -205,6 +205,9 @@ class EthernetComponent final : public Component {
   void set_interrupt_pin(uint8_t interrupt_pin) { this->interrupt_pin_ = interrupt_pin; }
   void set_reset_pin(uint8_t reset_pin) { this->reset_pin_ = reset_pin; }
   void set_clock_speed(int clock_speed) { this->clock_speed_ = clock_speed; }
+#ifdef USE_ETHERNET_W5500
+  void set_spi_mode(uint8_t spi_mode) { this->spi_mode_ = spi_mode; }
+#endif
   void set_interface(spi_host_device_t interface) { this->interface_ = interface; }
 #ifdef USE_SPI
   void set_spi_parent(spi::SPIComponent *parent) { this->spi_parent_ = parent; }
@@ -342,6 +345,9 @@ class EthernetComponent final : public Component {
   int reset_pin_{-1};
   int phy_addr_spi_{-1};
   int clock_speed_;
+#ifdef USE_ETHERNET_W5500
+  uint8_t spi_mode_{0};
+#endif
   spi_host_device_t interface_{SPI2_HOST};  // Must match DEFAULT_SPI_INTERFACE in __init__.py
 #ifdef USE_SPI
   // When set, the SPI bus is owned and initialized by this spi component
