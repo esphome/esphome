@@ -1,6 +1,5 @@
 import logging
 import re
-from typing import Any
 
 from esphome import automation
 import esphome.codegen as cg
@@ -54,16 +53,6 @@ def validate_id(config: ConfigType) -> ConfigType:
         if not id_ext and can_id > 0x7FF:
             raise cv.Invalid("Standard IDs must be 11 Bit (0x000-0x7ff / 0-2047)")
     return config
-
-
-def validate_raw_data(value: Any) -> bytes | list:
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
 
 
 canbus_ns = cg.esphome_ns.namespace("canbus")
@@ -287,7 +276,7 @@ CANBUS_SEND_ACTION_SCHEMA = cv.maybe_simple_value(
         cv.Optional(CONF_PAD_DATA): cv.templatable(cv.boolean),
         # One CAN FD frame; final_validate holds a classic bus to 8 bytes
         cv.Required(CONF_DATA): cv.templatable(
-            cv.All(validate_raw_data, cv.Length(max=CAN_FD_DATA_LENGTHS[-1]))
+            cv.All(cv.raw_data, cv.Length(max=CAN_FD_DATA_LENGTHS[-1]))
         ),
     },
     validate_id,
