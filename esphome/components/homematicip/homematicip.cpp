@@ -1090,12 +1090,9 @@ void HomematicIP::give_up_exchange_(uint32_t now) {
   // It acknowledged the last request, but its answer did not come, or showed that nothing had changed
   const bool has_received = this->exchange_.step == Step::STEP_ANSWER;
   if (device.is_custom_() && device.pending_setting_() != nullptr) {
-    const bool is_other_request = expects_answer(this->exchange_.task) && this->exchange_.task != Task::TASK_SETTING;
-    if (device.is_requested_(Task::TASK_COMMAND) || (has_received && is_other_request)) {
-      device.request_(Task::TASK_SETTING);  // It did not get all attempts yet
-    } else {
-      device.drop_settings_();  // Nobody expects that an experiment is carried out much later
-    }
+    // Nobody expects that an experiment is carried out much later, and another try could go on forever
+    ESP_LOGW(TAG, "Device %" PRIu32 ": the setting was not written, as a request failed", this->number_(device));
+    device.drop_settings_();
   }
   if (!device.is_requested_(Task::TASK_COMMAND))
     device.drop_levels_();  // They must not come much later
