@@ -6,8 +6,6 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CYCLE,
-    CONF_ENTITY_CATEGORY,
-    CONF_ICON,
     CONF_ID,
     CONF_INDEX,
     CONF_LAMBDA,
@@ -30,6 +28,7 @@ from esphome.core.entity_helpers import (
     ApplyEntity,
     SubEntities,
     entity_duplicate_validator,
+    entity_schema_keys,
     mqtt_component_class,
     queue_entity_register,
     setup_entity,
@@ -97,16 +96,9 @@ def select_schema(
     entity_category: str = cv.UNDEFINED,
     icon: str = cv.UNDEFINED,
 ):
-    schema = {cv.GenerateID(): cv.declare_id(class_)}
-
-    for key, default, validator in [
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_ICON, icon, cv.icon),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _SELECT_SCHEMA.extend(schema)
+    return _SELECT_SCHEMA.extend(
+        entity_schema_keys(class_, entity_category=entity_category, icon=icon)
+    )
 
 
 @setup_entity("select")

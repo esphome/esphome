@@ -15,11 +15,9 @@ from esphome.const import (
     CONF_CURRENT_TEMPERATURE_STATE_TOPIC,
     CONF_CUSTOM_FAN_MODE,
     CONF_CUSTOM_PRESET,
-    CONF_ENTITY_CATEGORY,
     CONF_FAN_MODE,
     CONF_FAN_MODE_COMMAND_TOPIC,
     CONF_FAN_MODE_STATE_TOPIC,
-    CONF_ICON,
     CONF_ID,
     CONF_MAX_TEMPERATURE,
     CONF_MIN_TEMPERATURE,
@@ -57,6 +55,7 @@ from esphome.core.entity_helpers import (
     convert_visual_temperatures,
     declare_fixed_temperature_unit,
     entity_duplicate_validator,
+    entity_schema_keys,
     mqtt_component_class,
     queue_entity_register,
     setup_entity,
@@ -300,20 +299,11 @@ def climate_schema(
         )
     if fixed_temperature_unit is not None:
         declare_fixed_temperature_unit(class_, fixed_temperature_unit)
-    schema = {
-        cv.GenerateID(): cv.declare_id(class_),
-    }
+    schema = entity_schema_keys(class_, entity_category=entity_category, icon=icon)
     if temperature_unit:
         schema[cv.Optional(CONF_UNIT_OF_MEASUREMENT)] = cv.All(
             cv.temperature_unit, _unit_mqtt_can_report
         )
-
-    for key, default, validator in [
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_ICON, icon, cv.icon),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
 
     return _CLIMATE_SCHEMA.extend(schema)
 

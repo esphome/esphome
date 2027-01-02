@@ -8,8 +8,6 @@ from esphome.const import (
     CONF_DIRECTION,
     CONF_DIRECTION_COMMAND_TOPIC,
     CONF_DIRECTION_STATE_TOPIC,
-    CONF_ENTITY_CATEGORY,
-    CONF_ICON,
     CONF_ID,
     CONF_MQTT_ID,
     CONF_OFF_SPEED_CYCLE,
@@ -33,6 +31,7 @@ from esphome.const import (
 from esphome.core import CORE, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.entity_helpers import (
     entity_duplicate_validator,
+    entity_schema_keys,
     mqtt_component_class,
     queue_entity_register,
     setup_entity,
@@ -117,23 +116,18 @@ def fan_schema(
     icon: str = cv.UNDEFINED,
     default_restore_mode: str = cv.UNDEFINED,
 ) -> cv.Schema:
-    schema = {
-        cv.GenerateID(): cv.declare_id(class_),
-    }
-
-    for key, default, validator in [
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_ICON, icon, cv.icon),
-        (
-            CONF_RESTORE_MODE,
-            default_restore_mode,
-            cv.enum(RESTORE_MODES, upper=True, space="_"),
-        ),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _FAN_SCHEMA.extend(schema)
+    return _FAN_SCHEMA.extend(
+        entity_schema_keys(
+            class_,
+            (
+                CONF_RESTORE_MODE,
+                default_restore_mode,
+                cv.enum(RESTORE_MODES, upper=True, space="_"),
+            ),
+            entity_category=entity_category,
+            icon=icon,
+        )
+    )
 
 
 _PRESET_MODES_SCHEMA = cv.All(

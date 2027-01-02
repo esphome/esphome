@@ -3,9 +3,7 @@ import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEVICE_CLASS,
-    CONF_ENTITY_CATEGORY,
     CONF_EVENT_TYPE,
-    CONF_ICON,
     CONF_ID,
     CONF_MQTT_ID,
     CONF_ON_EVENT,
@@ -17,6 +15,7 @@ from esphome.const import (
 from esphome.core import CORE, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.entity_helpers import (
     entity_duplicate_validator,
+    entity_schema_keys,
     mqtt_component_class,
     queue_entity_register,
     setup_device_class,
@@ -70,20 +69,14 @@ def event_schema(
     entity_category: str = cv.UNDEFINED,
     device_class: str = cv.UNDEFINED,
 ) -> cv.Schema:
-    schema = {}
-
-    if class_ is not cv.UNDEFINED:
-        schema[cv.GenerateID()] = cv.declare_id(class_)
-
-    for key, default, validator in [
-        (CONF_ICON, icon, cv.icon),
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_DEVICE_CLASS, device_class, validate_device_class),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _EVENT_SCHEMA.extend(schema)
+    return _EVENT_SCHEMA.extend(
+        entity_schema_keys(
+            class_,
+            (CONF_DEVICE_CLASS, device_class, validate_device_class),
+            icon=icon,
+            entity_category=entity_category,
+        )
+    )
 
 
 _CALLBACK_AUTOMATIONS = (

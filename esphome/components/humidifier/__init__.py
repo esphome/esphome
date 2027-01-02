@@ -5,6 +5,7 @@ from esphome.const import CONF_DEVICE_CLASS, CONF_ID
 from esphome.core import CORE, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.entity_helpers import (
     entity_duplicate_validator,
+    entity_schema_keys,
     queue_entity_register,
     setup_entity,
 )
@@ -58,8 +59,15 @@ def final_validate(config: list[ConfigType]) -> None:
 FINAL_VALIDATE_SCHEMA = final_validate
 
 
-def humidifier_schema(class_: type[cg.MockObjClass]) -> cv.Schema:
-    return _SCHEMA.extend({cv.GenerateID(): cv.declare_id(class_)})
+def humidifier_schema(
+    class_: cg.MockObjClass,
+    *,
+    icon: str = cv.UNDEFINED,
+    entity_category: str = cv.UNDEFINED,
+) -> cv.Schema:
+    return _SCHEMA.extend(
+        entity_schema_keys(class_, icon=icon, entity_category=entity_category)
+    )
 
 
 @setup_entity(DOMAIN)

@@ -3,8 +3,6 @@ from functools import partial
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ENTITY_CATEGORY,
-    CONF_ICON,
     CONF_ID,
     CONF_MAX_TEMPERATURE,
     CONF_MIN_TEMPERATURE,
@@ -15,6 +13,7 @@ from esphome.core import CORE, CoroPriority, coroutine_with_priority
 from esphome.core.entity_helpers import (
     convert_visual_temperatures,
     entity_duplicate_validator,
+    entity_schema_keys,
     queue_entity_register,
     setup_entity,
     setup_entity_temperature_unit,
@@ -89,16 +88,9 @@ def water_heater_schema(
 ) -> cv.Schema:
     """``temperature_unit`` adds ``unit_of_measurement`` for a platform whose temperatures are all
     in the unit the user picks; the class then needs ``set_temperature_unit(TemperatureUnit)``."""
-    schema = {cv.GenerateID(): cv.declare_id(class_)}
+    schema = entity_schema_keys(class_, icon=icon, entity_category=entity_category)
     if temperature_unit:
         schema[cv.Optional(CONF_UNIT_OF_MEASUREMENT)] = cv.temperature_unit
-
-    for key, default, validator in [
-        (CONF_ICON, icon, cv.icon),
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
 
     return _WATER_HEATER_SCHEMA.extend(schema)
 
