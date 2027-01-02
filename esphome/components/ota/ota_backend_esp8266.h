@@ -4,6 +4,7 @@
 
 #include "esphome/components/md5/md5.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 
 #include <memory>
 
@@ -47,7 +48,7 @@ class ESP8266OTABackend final {
   /// Get current flash chip mode from flash header
   uint8_t get_flash_chip_mode_();
 
-  std::unique_ptr<uint8_t[]> buffer_;
+  RAMUniquePtr<uint8_t[]> buffer_;
   size_t buffer_size_{0};
   size_t buffer_len_{0};
 
