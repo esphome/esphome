@@ -51,8 +51,7 @@ void MipiCsiCamera::setup() {
   if (this->result_queue_ == nullptr ||
       xTaskCreatePinnedToCore(&MipiCsiCamera::capture_task, "mipi_csi", CAPTURE_TASK_STACK_SIZE, this,
                               CAPTURE_TASK_PRIORITY, &this->capture_task_, CAPTURE_TASK_CORE) != pdPASS) {
-    this->enabled_ = false;
-    this->mark_failed(LOG_STR("Failed to create capture task"));
+    this->fail_setup_(LOG_STR("Failed to create capture task or queue"));
     return;
   }
   if (!this->enabled_) {
@@ -61,11 +60,25 @@ void MipiCsiCamera::setup() {
   }
   const LogString *error = this->start_();
   if (error != nullptr) {
-    this->enabled_ = false;
     this->release_video_();
     this->release_encoder_();
-    this->mark_failed(error);
+    this->fail_setup_(error);
   }
+}
+
+void MipiCsiCamera::fail_setup_(const LogString *reason) {
+  this->enabled_ = false;
+  // Safe to delete: the task has not been told to capture yet, so it only waits
+  if (this->capture_task_ != nullptr) {
+    vTaskDelete(this->capture_task_);
+    this->capture_task_ = nullptr;
+  }
+  if (this->result_queue_ != nullptr) {
+    vQueueDelete(this->result_queue_);
+    this->result_queue_ = nullptr;
+  }
+  this->reusable_image_.reset();
+  this->mark_failed(reason);
 }
 
 const LogString *MipiCsiCamera::start_() {
@@ -85,14 +98,20 @@ const LogString *MipiCsiCamera::start_() {
   // Last, so that no later step can fail with the stream on
   if (!this->start_streaming_(frame_size))
     return LOG_STR("Failed to start video stream");
+  this->resume_capture_();
+  return nullptr;
+}
+
+void MipiCsiCamera::resume_capture_() {
   this->capture_state_.store(CaptureState::CAPTURE_STATE_RUNNING);
   xTaskNotifyGive(this->capture_task_);
-  return nullptr;
 }
 
 void MipiCsiCamera::enable() {
   if (this->enabled_ || this->is_failed())
     return;
+  // Whoever asked for a still image while the camera was off has given up by now
+  this->single_requesters_.store(0);
   this->enabled_ = true;
   // Before setup(), which then starts the camera itself
   if (!this->is_ready())
@@ -107,13 +126,12 @@ void MipiCsiCamera::disable() {
   if (!this->enabled_)
     return;
   this->enabled_ = false;
+  this->stop_retry_.reset();
   if (this->capture_state_.load() == CaptureState::CAPTURE_STATE_RUNNING)
     this->capture_state_.store(CaptureState::CAPTURE_STATE_STOPPING);
 }
 
 void MipiCsiCamera::restart_() {
-  // Whoever asked for a still image while the camera was off has given up by now
-  this->single_requesters_.store(0);
   const LogString *error = this->start_();
   if (error != nullptr) {
     this->enabled_ = false;
@@ -131,10 +149,17 @@ void MipiCsiCamera::loop_stopped_() {
     return;
   if (this->fd_ >= 0) {
     const uint32_t now = App.get_loop_component_start_time();
-    if (!this->stop_retry_.ready(now))
+    if (!this->enabled_ && !this->stop_retry_.ready(now))
       return;
     // Fails when the sensor does not answer; it then still captures, so this must not count as off
     if (!this->stop_stream_()) {
+      if (this->enabled_) {
+        // Wanted on again, and the stream was never stopped. The warning stays until an image arrives.
+        this->status_set_warning(LOG_STR("Failed to stop video stream, capturing again"));
+        this->resume_capture_();
+        ESP_LOGD(TAG, "Camera enabled");
+        return;
+      }
       this->stop_retry_.mark(now);
       this->status_set_warning(LOG_STR("Failed to stop video stream, retrying"));
       return;
@@ -682,6 +707,7 @@ void MipiCsiCamera::loop() {
       }
       this->reusable_image_->set_frame(this->encoder_.get_output_buffer(), length, this->complete_request_());
       this->current_image_ = this->reusable_image_;
+      this->status_clear_warning();
       this->publish_image_(this->current_image_);
 #ifdef USE_MIPI_CSI_IMAGE_CALLBACK
       this->image_callback_.call(CameraImageData{this->current_image_->get_data_buffer(), length});

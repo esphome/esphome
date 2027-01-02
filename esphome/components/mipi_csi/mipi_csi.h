@@ -139,6 +139,10 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
 
   /// Sets up the sensor on first use and starts capturing. Returns the reason if it fails, else nullptr.
   const LogString *start_();
+  /// Lets the capture task take frames. The stream must be on.
+  void resume_capture_();
+  /// Frees what only setup() creates and marks the component failed.
+  void fail_setup_(const LogString *reason);
   /// Starts the camera after setup(), where a failure is only a warning.
   void restart_();
   /// loop() while no frames are captured: completes a stop, then starts again if asked to meanwhile.
