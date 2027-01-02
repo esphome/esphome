@@ -50,7 +50,7 @@ void SPA06Component::setup() {
   if (!this->setup_check(this->soft_reset_(), LOG_STR("Reset failed")))
     return;
 
-  // soft_reset_() internally delays by 3ms to make sure that
+  // soft_reset_() internally delays by 5ms to make sure that
   // the sensor is in a ready state and coefficients are ready.
 
   // 2. Read chip ID
@@ -200,8 +200,8 @@ bool SPA06Component::soft_reset_() {
     return false;
   }
 
-  // 3. Wait for chip to become ready. Datasheet specifies 2 ms; wait 3
-  delay(3);
+  // 3. Wait for chip to become ready. Datasheet specifies 2 ms for the sensor and 4 ms for the coefficients; wait 5
+  delay(5);
   // 4. Perform another protocol reset (required for SPI code, noop for I2C)
   this->protocol_reset();
   return true;
