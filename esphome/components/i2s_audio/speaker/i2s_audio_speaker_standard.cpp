@@ -370,6 +370,9 @@ void I2SAudioSpeaker::run_speaker_task() {
         if (real_frames_total > 0) {
           last_data_received_time = millis();
         }
+      } else if (this->pause_state_ && audio_source->has_buffered_data()) {
+        // Audio held through a pause plays on resume, so the pause does not count toward the timeout
+        last_data_received_time = millis();
       }
 
       if (!written_direct) {

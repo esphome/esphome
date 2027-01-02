@@ -416,8 +416,11 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
         this->enter_idle_if_drained_(pending_real_blocks, *audio_source);
       }
 
-      // Silence-timeout tracking and graceful-stop reset.
-      if (real_frames_in_block == 0) {
+      // Silence-timeout tracking and graceful-stop reset. Audio held through a pause plays on resume, so the pause is
+      // not silence.
+      if (this->pause_state_ && audio_source->has_buffered_data()) {
+        this->spdif_silence_start_ = 0;
+      } else if (real_frames_in_block == 0) {
         if (this->spdif_silence_start_ == 0) {
           this->spdif_silence_start_ = millis();
         }
