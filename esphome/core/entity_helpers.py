@@ -420,7 +420,7 @@ def _fallback_name(config: ConfigType) -> str:
 def get_base_entity_name(
     name: str, friendly_name: str | None, device_name: str | None = None
 ) -> str:
-    """Return the name that is hashed into the key; same order as EntityBase::set_fallback_info_()."""
+    """Return the name that is hashed into the key, like set_fallback_info_() but without a MAC suffix."""
     return name or device_name or friendly_name or CORE.name
 
 
