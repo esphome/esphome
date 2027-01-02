@@ -36,7 +36,7 @@ CONFIG_SCHEMA = cv.All(
 def _final_validate(config):
     if config.get(CONF_OPTIMISTIC) is not False:
         return
-    hub = fv.get_declaring_config(config[CONF_TUYA_ID])
+    hub = hub_is_send_only(config[CONF_TUYA_ID])
     if isinstance(hub, dict) and hub.get(CONF_SEND_ONLY):
         raise cv.Invalid(
             f"{CONF_OPTIMISTIC}: false cannot be used with a {CONF_SEND_ONLY} hub, "
