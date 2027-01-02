@@ -18,6 +18,7 @@ from esphome.components.esp_ldo import DOMAIN as ESP_LDO_DOMAIN
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CHANNEL,
+    CONF_ENABLE_ON_BOOT,
     CONF_FREQUENCY,
     CONF_I2C_ID,
     CONF_ID,
@@ -154,6 +155,7 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_PIXEL_FORMAT, default="RGB565"): cv.one_of(
                 *PIXEL_FORMATS, upper=True
             ),
+            cv.Optional(CONF_ENABLE_ON_BOOT, default=True): cv.boolean,
             cv.Optional(CONF_JPEG_QUALITY, default=40): cv.int_range(min=10, max=100),
             cv.Optional(CONF_FRAMERATE, default="10 fps"): camera.whole_framerate,
             cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
@@ -234,6 +236,23 @@ _CALLBACK_AUTOMATIONS = (
 )
 
 
+MIPI_CSI_AUTOMATION_SCHEMA = automation.maybe_simple_id(
+    {cv.GenerateID(): cv.use_id(MipiCsiCamera)}
+)
+
+automation.register_apply_condition(
+    "mipi_csi.enabled", MIPI_CSI_AUTOMATION_SCHEMA, "is_enabled()"
+)
+
+for _name, _call in (
+    ("mipi_csi.enable", "enable()"),
+    ("mipi_csi.disable", "disable()"),
+):
+    automation.register_apply_action(
+        _name, MIPI_CSI_AUTOMATION_SCHEMA, automation.ApplyCall(_call)
+    )
+
+
 async def to_code(config: ConfigType) -> None:
     cg.add_define("USE_CAMERA")
     fourcc, jpeg_input, sub_sample, bytes_per_pixel, sensor_format = PIXEL_FORMATS[
@@ -260,6 +279,8 @@ async def to_code(config: ConfigType) -> None:
     await setup_entity(var, config, "camera")
     await cg.register_component(var, config)
 
+    if not config[CONF_ENABLE_ON_BOOT]:
+        cg.add(var.set_enable_on_boot(False))
     if (resolution := config.get(CONF_RESOLUTION)) is not None:
         cg.add(var.set_resolution(*resolution))
     # Bit n marks the flip as configured, bit n + 1 holds its value.

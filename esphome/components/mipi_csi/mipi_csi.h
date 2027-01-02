@@ -50,6 +50,13 @@ class MipiCsiImage : public camera::RequestedImage {
   size_t length_{0};
 };
 
+/// RUNNING to STOPPING and STOPPED to RUNNING are set by the main loop, STOPPING to STOPPED by the capture task.
+enum class CaptureState : uint8_t {
+  CAPTURE_STATE_STOPPED,
+  CAPTURE_STATE_RUNNING,
+  CAPTURE_STATE_STOPPING,
+};
+
 /// MIPI-CSI camera on the ESP32-P4: V4L2 capture through esp_video, JPEG by the hardware encoder.
 class MipiCsiCamera final : public camera::RequestTrackingCamera {
  public:
@@ -73,7 +80,9 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   void set_resolution(uint16_t width, uint16_t height) {
     this->width_ = width;
     this->height_ = height;
+    this->resolution_configured_ = true;
   }
+  void set_enable_on_boot(bool enable_on_boot) { this->enabled_ = enable_on_boot; }
   /// Bits as in FLIP_*: whether each flip is configured, and its value.
   void set_flip_flags(uint8_t flags) { this->flip_flags_ = flags; }
 #ifdef USE_MIPI_CSI_ROTATION
@@ -91,6 +100,14 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   void loop() override;
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::LATE; }
+
+  /// Starts the camera. If that fails, is_enabled() is false again and enable() can be retried.
+  void enable();
+  /// Stops the camera and frees its frame buffers. Returns at once; loop() completes it.
+  void disable();
+  /// What was asked for last. The camera can still be capturing for a moment after disable(), or longer if the sensor
+  /// does not answer; status_has_warning() is then set until it stops.
+  bool is_enabled() const { return this->enabled_; }
 
 #ifdef USE_MIPI_CSI_IMAGE_CALLBACK
   /// on_image: the frame is valid only during the call
@@ -111,13 +128,31 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
     size_t length;
   };
 
+  /// How long to wait before trying again to stop a sensor that did not answer.
+  static constexpr uint32_t STOP_RETRY_INTERVAL_MS = 5000;
+  /// The most that `frame_buffer_count` allows
+  static constexpr size_t MAX_FRAME_BUFFERS = 3;
   static constexpr uint8_t FLIP_HORIZONTAL_SET = 1 << 0;
   static constexpr uint8_t FLIP_HORIZONTAL_ON = 1 << 1;
   static constexpr uint8_t FLIP_VERTICAL_SET = 1 << 2;
   static constexpr uint8_t FLIP_VERTICAL_ON = 1 << 3;
 
-  /// Releases everything setup() acquired and marks the component failed.
-  void fail_(const LogString *reason);
+  /// Sets up the sensor on first use and starts capturing. Returns the reason if it fails, else nullptr.
+  const LogString *start_();
+  /// Lets the capture task take frames. The stream must be on.
+  void resume_capture_();
+  /// Frees what only setup() creates and marks the component failed.
+  void fail_setup_(const LogString *reason);
+  /// Starts the camera after setup(), where a failure is only a warning.
+  void restart_();
+  /// loop() while no frames are captured: completes a stop, then starts again if asked to meanwhile.
+  void loop_stopped_();
+  /// Returns false if the sensor could not be stopped.
+  bool stop_stream_();
+  /// Closes the video device and frees the frame buffers. The stream must be off and the capture task paused.
+  void release_video_();
+  /// Frees the encoder and rotation buffers. No image may be in use.
+  void release_encoder_();
   bool start_external_clock_();
   bool init_video_();
   bool select_sensor_format_();
@@ -161,9 +196,10 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   GPIOPin *reset_pin_{nullptr};
   GPIOPin *power_pin_{nullptr};
   int fd_{-1};
-  FixedVector<FrameBuffer> buffers_;
+  StaticVector<FrameBuffer, MAX_FRAME_BUFFERS> buffers_;
   JpegEncoder encoder_;
   QueueHandle_t result_queue_{nullptr};
+  TaskHandle_t capture_task_{nullptr};
   std::shared_ptr<MipiCsiImage> reusable_image_;
   std::shared_ptr<MipiCsiImage> current_image_;
   // Compiled only when the automation is configured, so never empty
@@ -179,6 +215,7 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   size_t rotated_size_{0};
 #endif
   uint32_t last_request_{0};
+  RateLimiter<STOP_RETRY_INTERVAL_MS> stop_retry_;
   uint16_t width_{0};
   uint16_t height_{0};
 #ifdef USE_MIPI_CSI_ROTATION
@@ -191,6 +228,13 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   /// The sensor output that needs no conversion for the configured pixel format
   uint8_t sensor_format_;
   int8_t xclk_pin_{-1};
+  bool xclk_running_{false};
+  /// The sensor was found and its video device exists; both are kept while the camera is off.
+  bool video_ready_{false};
+  bool resolution_configured_{false};
+  /// What was asked for last; capture_state_ follows it.
+  bool enabled_{true};
+  std::atomic<CaptureState> capture_state_{CaptureState::CAPTURE_STATE_STOPPED};
   /// Set by the main loop to ask the capture task for one frame, cleared by the task when done.
   std::atomic<bool> frame_wanted_{false};
 };
