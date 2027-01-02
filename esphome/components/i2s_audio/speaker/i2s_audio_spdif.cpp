@@ -106,7 +106,13 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   size_t bytes_written = 0;
   if (this->is_running() || task_active) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
-    if (temp_ring_buffer != nullptr && this->write_gate_.begin_write()) {
+    bool admitted = temp_ring_buffer != nullptr && this->write_gate_.begin_write();
+    if (!admitted && temp_ring_buffer != nullptr && this->write_gate_.stop_pending()) {
+      // speaker.play writes once; the task drops what a stop held within one block, then writes land
+      vTaskDelay(pdMS_TO_TICKS(SPDIF_PLAY_RETRY_WAIT_MS));
+      admitted = this->write_gate_.begin_write();
+    }
+    if (admitted) {
       // In SPDIF mode, a tiny wait helps avoid transient 0-byte writes during short backpressure windows.
       TickType_t effective_ticks_to_wait = ticks_to_wait;
       if (effective_ticks_to_wait == 0) {
@@ -442,14 +448,12 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
             break;
           }
         }
-      } else {
-        if (this->spdif_silence_start_ != 0) {
-          uint32_t silence_duration = millis() - this->spdif_silence_start_;
-          if (silence_duration > 100) {
-            ESP_LOGV(TAG, "Exiting silence mode after %" PRIu32 "ms, have audio data", silence_duration);
-          }
-          this->spdif_silence_start_ = 0;
+      } else if (this->spdif_silence_start_ != 0) {
+        uint32_t silence_duration = millis() - this->spdif_silence_start_;
+        if (silence_duration > 100) {
+          ESP_LOGV(TAG, "Exiting silence mode after %" PRIu32 "ms, have audio data", silence_duration);
         }
+        this->spdif_silence_start_ = 0;
       }
     }
   }
