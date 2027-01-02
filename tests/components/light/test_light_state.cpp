@@ -483,7 +483,7 @@ TEST(LightStateTransitions, FreesASubclassedTransitionAfterItEnds) {
   EXPECT_EQ(output.transition_creations, 2u);
 }
 
-// With every option on there are 12 flag bits: two flag bytes and the caller IDs follow the two effect indexes.
+// With every option on: two effect indexes, 12 flag bits and two caller IDs
 TEST(LightStateLayout, FlagsAndCallerIdsArePackedAheadOfTheColorValues) {
   BrightnessOutput output;
   ProbeLightState state(&output);

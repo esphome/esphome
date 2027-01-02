@@ -17,7 +17,7 @@ class LayoutClimate : public Climate {
   void control(const ClimateCall &call) override {}
 };
 
-// The flags of EntityBase and the small members of Climate share one 32-bit word; one byte more costs 4 per entity
+// One byte past the padding of EntityBase costs 4 bytes per entity
 TEST(ClimateLayout, SmallMembersFitInTheWordOfTheFlags) {
   LayoutClimate entity;
   EXPECT_EQ(entity.last_small_member_address() - entity.flags_address(), 3u);

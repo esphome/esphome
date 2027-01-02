@@ -16,7 +16,7 @@ class LayoutHumidifier : public Humidifier {
   void control(const HumidifierCall &call) override {}
 };
 
-// The small members of Humidifier are in the padding after the flags of EntityBase; anywhere else they cost 4 bytes
+// One byte past the padding of EntityBase costs 4 bytes per entity
 TEST(HumidifierLayout, SmallMembersFollowTheFlags) { EXPECT_EQ(LayoutHumidifier().small_member_offset(), 1u); }
 
 }  // namespace esphome::humidifier::testing

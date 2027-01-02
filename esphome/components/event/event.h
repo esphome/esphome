@@ -25,8 +25,8 @@ class Event : public EntityBase {
  private:
   static constexpr uint16_t NO_EVENT = 0xFFFF;
 
-  /// Index into types_ of the last triggered event type, reset when types_ changes. First, so it uses the padding at
-  /// the end of EntityBase.
+  // First, to fill the padding of EntityBase
+  /// Index into types_ of the last triggered event type, reset when types_ changes
   uint16_t last_event_type_index_{NO_EVENT};
 
  public:

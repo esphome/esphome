@@ -191,7 +191,7 @@ struct ClimateDeviceRestoreState {
  */
 class Climate : public EntityBase {
  public:
-  // First, so these three bytes use the padding at the end of EntityBase
+  // First, to fill the padding of EntityBase
   /// The active mode of the climate device.
   ClimateMode mode{CLIMATE_MODE_OFF};
 

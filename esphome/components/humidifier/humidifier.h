@@ -72,7 +72,7 @@ class Humidifier : public EntityBase {
  protected:
   static constexpr uint8_t NO_MODE = 0xFF;
 
-  // First, so these two bytes use the padding at the end of EntityBase
+  // First, to fill the padding of EntityBase
   uint8_t mode_{NO_MODE};
   bool on_ : 1 {false};
   bool active_ : 1 {false};

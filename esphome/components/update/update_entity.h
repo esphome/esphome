@@ -45,7 +45,7 @@ struct ClientCheckResult {
 
 class UpdateEntity : public EntityBase {
  protected:
-  // First, so this byte uses the padding at the end of EntityBase
+  // First, to fill the padding of EntityBase
   UpdateState state_{UPDATE_STATE_UNKNOWN};
 
  public:

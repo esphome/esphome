@@ -19,8 +19,7 @@ class LayoutAlarmControlPanel : public AlarmControlPanel {
   void control(const AlarmControlPanelCall &call) override {}
 };
 
-// The small members of AlarmControlPanel are in the padding after the flags of EntityBase; anywhere else they cost 4
-// bytes
+// One byte past the padding of EntityBase costs 4 bytes per entity
 TEST(AlarmControlPanelLayout, SmallMembersFollowTheFlags) {
   EXPECT_EQ(LayoutAlarmControlPanel().small_member_offset(), 2u);
 }

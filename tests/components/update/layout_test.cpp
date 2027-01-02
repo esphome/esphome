@@ -15,7 +15,7 @@ class LayoutUpdateEntity : public UpdateEntity {
   }
 };
 
-// The small members of UpdateEntity are in the padding after the flags of EntityBase; anywhere else they cost 4 bytes
+// One byte past the padding of EntityBase costs 4 bytes per entity
 TEST(UpdateEntityLayout, SmallMembersFollowTheFlags) { EXPECT_EQ(LayoutUpdateEntity().small_member_offset(), 1u); }
 
 }  // namespace esphome::update::testing

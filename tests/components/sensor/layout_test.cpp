@@ -13,7 +13,7 @@ class LayoutSensor : public Sensor {
   uintptr_t next_member_address() const { return reinterpret_cast<uintptr_t>(&this->state); }
 };
 
-// The flags of EntityBase and the small members of Sensor share one 32-bit word; one byte more costs 4 per entity
+// One byte past the padding of EntityBase costs 4 bytes per entity
 TEST(SensorLayout, SmallMembersFitInTheWordOfTheFlags) {
   LayoutSensor entity;
   EXPECT_EQ(entity.last_small_member_address() - entity.flags_address(), 3u);
