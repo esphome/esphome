@@ -8,6 +8,8 @@
 #include "esphome/core/helpers.h"
 
 namespace esphome::ble_client {
+// Keeps these apart from the real classes, which the same test binary can hold
+inline namespace madoka_test {
 
 struct BLEClient {
   std::vector<uint16_t> commands;
@@ -40,6 +42,7 @@ struct BLEClientNode {
   BLEClient *parent_{nullptr};
 };
 
+}  // namespace madoka_test
 }  // namespace esphome::ble_client
 #else
 #include_next <esphome/components/ble_client/ble_client.h>

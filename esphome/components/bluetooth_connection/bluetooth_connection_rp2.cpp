@@ -513,7 +513,7 @@ void RP2GattClient::loop() {
       ESP_LOGW(TAG, "[%u] Deferred write timeout, handle=0x%04x", this->engine_index_, this->op_handle_);
       this->listener_->on_write_result(this->op_handle_, GATT_CLIENT_BUSY);
     }
-  } else if (this->state_ == EngineState::IDLE || (this->state_ == EngineState::READY && !this->op_in_flight_() &&
+  } else if (this->state_ == EngineState::IDLE || (this->state_ == EngineState::READY && !this->op_in_flight() &&
                                                    this->event_queue_.empty() && this->notify_queue_.empty())) {
     // Nothing pending: the enqueue path re-arms the loop from any context.
     this->disable_loop();
@@ -739,7 +739,7 @@ int RP2GattClient::discover_services() {
   if (this->state_ != EngineState::READY) {
     return GATT_ERR_NOT_CONNECTED;
   }
-  if (this->op_in_flight_()) {
+  if (this->op_in_flight()) {
     return GATT_CLIENT_IN_WRONG_STATE;
   }
   if (this->arena_ == nullptr) {
@@ -1062,7 +1062,7 @@ int RP2GattClient::read_characteristic(uint16_t handle) {
   if (this->state_ != EngineState::READY) {
     return GATT_ERR_NOT_CONNECTED;
   }
-  if (this->op_in_flight_()) {
+  if (this->op_in_flight()) {
     return GATT_CLIENT_IN_WRONG_STATE;
   }
   this->op_type_ = OpType::READ_CHAR;
@@ -1102,7 +1102,7 @@ int RP2GattClient::write_characteristic(uint16_t handle, const uint8_t *data, ui
       // BTSTACK_ACL_BUFFERS_FULL is the same transient flow control one layer
       // down (L2CAP), so it defers identically.
       if (status == GATT_CLIENT_BUSY || status == BTSTACK_ACL_BUFFERS_FULL) {
-        if (this->op_in_flight_()) {
+        if (this->op_in_flight()) {
           // The op buffer is owned; bounce the busy to the caller as before.
           return status;
         }
@@ -1131,7 +1131,7 @@ int RP2GattClient::write_characteristic(uint16_t handle, const uint8_t *data, ui
     }
     return status;
   }
-  if (this->op_in_flight_()) {
+  if (this->op_in_flight()) {
     return GATT_CLIENT_IN_WRONG_STATE;
   }
   // BTstack keeps the caller's pointer until the request is sent; the payload
@@ -1159,7 +1159,7 @@ int RP2GattClient::read_descriptor(uint16_t handle) {
   if (this->state_ != EngineState::READY) {
     return GATT_ERR_NOT_CONNECTED;
   }
-  if (this->op_in_flight_()) {
+  if (this->op_in_flight()) {
     return GATT_CLIENT_IN_WRONG_STATE;
   }
   this->op_type_ = OpType::READ_DESC;
@@ -1179,7 +1179,7 @@ int RP2GattClient::write_descriptor(uint16_t handle, const uint8_t *data, uint16
   if (this->state_ != EngineState::READY) {
     return GATT_ERR_NOT_CONNECTED;
   }
-  if (this->op_in_flight_()) {
+  if (this->op_in_flight()) {
     return GATT_CLIENT_IN_WRONG_STATE;
   }
   if (len > RP2_GATT_MAX_ATTR_LEN) {
