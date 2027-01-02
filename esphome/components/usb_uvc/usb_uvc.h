@@ -14,6 +14,10 @@
 #include "esphome/core/log.h"
 #include "esphome/core/static_task.h"
 
+#ifdef USE_USB_UVC_CONTROLS
+#include "usb_uvc_controls.h"
+#endif
+
 #include "usb/uvc_host.h"
 
 namespace esphome::usb_uvc {
@@ -63,6 +67,22 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   // After usb_host has installed the USB Host Library
   float get_setup_priority() const override { return setup_priority::BUS - 1.0f; }
 
+#ifdef USE_USB_UVC_CONTROLS
+#ifdef USE_NUMBER
+  void set_control_number(Control control, number::Number *entity) { this->control_numbers_[control] = entity; }
+#endif
+#ifdef USE_SWITCH
+  void set_control_switch(Control control, switch_::Switch *entity) {
+    this->control_switches_[control - CONTROL_FIRST_SWITCH] = entity;
+  }
+#endif
+#ifdef USE_SELECT
+  SUB_SELECT(power_line_frequency)
+#endif
+  /// Set a control of the camera, now or as soon as it is connected. The camera gets it again each time it connects.
+  void set_control(Control control, float value);
+#endif
+
  protected:
   static void driver_event_cb(const uvc_host_driver_event_data_t *event, void *ctx);
   static void stream_event_cb(const uvc_host_stream_event_data_t *event, void *ctx);
@@ -76,6 +96,21 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   bool read_formats_(uint8_t address, uint8_t index, size_t &count);
   void take_first_mjpeg_size_(uint8_t address, uint8_t index, uvc_host_stream_format_t &format);
   void log_formats_(uint8_t address, uint8_t index);
+#ifdef USE_USB_UVC_CONTROLS
+  void setup_controls_();
+  /// Worker task: find the units of the camera, and write the wanted values or read the current ones
+  void connect_controls_(uint8_t address, uint8_t index);
+  /// Worker task: write the controls that were changed
+  void write_controls_();
+  /// Worker task: read these controls after writing the wanted value of some of them. One bit per control.
+  void transfer_controls_(uint32_t read, uint32_t write);
+  void transfer_control_(Control control, bool write);
+  void finish_control_(Control control, float value);
+  /// One bit per control: has an entity
+  uint32_t control_entities_() const;
+  void publish_controls_();
+  void publish_control_(Control control, float value);
+#endif
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   void log_stats_();
   uint32_t stats_frames_{0};
@@ -96,6 +131,24 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   static constexpr uint8_t ADDRESSES_PER_WORD = 32 / MAX_CAMERAS_PER_DEVICE;
 
   StaticTask worker_;
+#ifdef USE_USB_UVC_CONTROLS
+#ifdef USE_NUMBER
+  number::Number *control_numbers_[CONTROL_FIRST_SWITCH]{};
+#endif
+#ifdef USE_SWITCH
+  switch_::Switch *control_switches_[CONTROL_POWER_LINE_FREQUENCY - CONTROL_FIRST_SWITCH]{};
+#endif
+  /// Written by the main loop, read by the worker
+  std::atomic<float> wanted_values_[CONTROL_COUNT]{};
+  /// Written by the worker, read by the main loop
+  std::atomic<float> current_values_[CONTROL_COUNT]{};
+  /// One bit per control: has a wanted value, still has to be written, has a value to publish
+  std::atomic<uint32_t> wanted_{0};
+  std::atomic<uint32_t> changed_{0};
+  std::atomic<uint32_t> to_publish_{0};
+  /// Worker only, one bit per control: automatic modes that are on
+  uint32_t automatic_on_{0};
+#endif
   std::shared_ptr<UVCImage> reusable_image_;
   std::shared_ptr<UVCImage> current_image_;
   /// The frame the callback kept for the main loop; closed_marker_() while the stream closes, so none is kept then.
@@ -122,6 +175,11 @@ class UVCCamera final : public camera::RequestTrackingCamera {
   uint16_t height_;
   uint8_t framerate_;
   uint8_t frame_buffers_;
+#ifdef USE_USB_UVC_CONTROLS
+  /// The units of the camera that have controls, or 0 for one it does not have
+  uint8_t processing_unit_{0};
+  uint8_t camera_terminal_{0};
+#endif
   std::atomic<StreamState> state_{StreamState::STREAM_STATE_IDLE};
   /// Set by the main loop to ask for one frame, cleared by the frame callback when it keeps one
   std::atomic<uint8_t> frame_wanted_{0};

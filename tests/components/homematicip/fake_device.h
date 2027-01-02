@@ -72,6 +72,8 @@ struct FakeDevice {
   }
   /// Changes its memory, or reads it. The values count only after the last step.
   void configure(const Bytes &message, uint32_t now);
+  /// As recorded: it asks to be paired again a few seconds later.
+  void unpair(const Frame &frame, uint32_t now);
   /// Looks for routers, as some devices do every 10 minutes.
   void look_for_routers(const Key &key);
   /// A two-byte value in its memory, high byte first.
@@ -90,14 +92,14 @@ struct FakeDevice {
   void send(Content content, const Bytes &payload, uint32_t at);
   // As after a reset by hand
   void forget() {
-    this->paired = this->knows_counter = false;
+    this->paired = this->knows_counter = this->is_ready = false;
     this->unanswered.clear();
     this->held_back.clear();
     this->address = UNPAIRED_ADDRESS;
     this->send_again = 0;
   }
   /// Acknowledges a message and answers it in the same frame.
-  void answer(const Bytes &message, uint32_t now);
+  void answer(const Bytes &message, uint32_t now, Content content = Content::CONTENT_APPLICATION);
 
   Radio &radio;
   Key label_key{LABEL_KEY};
@@ -116,6 +118,7 @@ struct FakeDevice {
   uint8_t sequence{1};
   bool paired{false};
   bool knows_counter{false};
+  bool is_ready{false};  // To be unpaired
   bool refuses{false};
   /// Answers commands without its new state
   bool only_confirms{false};
@@ -190,8 +193,13 @@ struct Radio : public packet_interface::PacketInterface {
       return std::ranges::any_of(
           this->on_air, [&](const OnAir &frame) { return !this->is_over(frame.end) && source(frame.packet) == from; });
     };
+    const auto is_acknowledgement = [](const Bytes &packet) {
+      Frame frame;
+      return frame.decode(packet) && frame.is_acknowledgement();
+    };
     for (size_t i = 0; i < this->waiting.size();) {
-      if (this->waiting[i].first <= this->now && !is_sending(source(this->waiting[i].second))) {
+      const bool has_to_wait = this->is_polite && this->is_busy() && !is_acknowledgement(this->waiting[i].second);
+      if (this->waiting[i].first <= this->now && !has_to_wait && !is_sending(source(this->waiting[i].second))) {
         this->transmit(false, this->waiting[i].second);
         this->waiting.erase(this->waiting.begin() + i);
       } else {
@@ -229,6 +237,7 @@ struct Radio : public packet_interface::PacketInterface {
   std::vector<Bytes> sent;
   std::vector<uint32_t> sent_at;
   bool jammed{false};
+  bool is_polite{false};  // The devices wait until the channel is free
   // How many of the next frames in each direction are lost
   int lose_from_access_point{0};
   int lose_from_device{0};
@@ -255,8 +264,8 @@ inline void FakeDevice::look_for_routers(const Key &key) {
       0, to_packet(Frame::encrypted(this->address, 0xF00001, static_cast<Content>(2), payload, this->counter++, key)));
 }
 
-inline void FakeDevice::answer(const Bytes &message, uint32_t now) {
-  this->send(Content::CONTENT_APPLICATION, message, now + 10);
+inline void FakeDevice::answer(const Bytes &message, uint32_t now, Content content) {
+  this->send(content, message, now + 10);
   this->last = AcknowledgingFrame(this->last);
   this->radio.waiting.back().second = to_packet(this->last);
 }
@@ -296,6 +305,20 @@ inline void FakeDevice::configure(const Bytes &message, uint32_t now) {
       this->memory[address] = value;
   }
   this->send(Content::CONTENT_APPLICATION, {0x02, message[1], uint8_t(this->refuses ? 0x81 : 0)}, now + 60);
+}
+
+inline void FakeDevice::unpair(const Frame &frame, uint32_t now) {
+  const uint8_t kind = frame.payload()[0];
+  if (kind == 0xF0) {
+    this->is_ready = true;
+    this->answer({0xF1}, now, Content::CONTENT_NETWORK_MANAGEMENT);
+    return;
+  }
+  ASSERT_EQ(kind, 0xF2);
+  ASSERT_TRUE(this->is_ready);
+  this->radio.waiting.emplace_back(now + 10, to_packet(Frame::acknowledgement(frame)));
+  this->forget();
+  this->next_request = now + 3500;
 }
 
 inline void FakeDevice::request_pairing() {
@@ -395,6 +418,13 @@ inline void FakeDevice::receive(const Bytes &packet, uint32_t now) {
   const bool is_repeated = frame.counter() == this->other_counter;
   this->repeated += is_repeated;
   this->other_counter = frame.counter();
+  if (frame.content() == Content::CONTENT_NETWORK_MANAGEMENT) {
+    // Else it would send its message again instead of listening
+    EXPECT_TRUE(frame.acknowledges());
+    this->send_again = 0;
+    this->unpair(frame, now);
+    return;
+  }
   const uint8_t number = this->last_number = payload[1];
   const bool is_command = payload[0] == 0x86, is_status_request = payload[0] == 0xA1;
   this->commands += is_command && !is_repeated;
@@ -606,6 +636,13 @@ class AccessPointTest : public ::testing::Test {
         this->loop_entities();
       }
     }
+  }
+  // The hub restarts while it cannot hear any device, so none is verified yet afterwards
+  void restart_unverified_() {
+    this->radio_.loss = 1;
+    this->restart_();
+    this->run_(10000);
+    this->radio_.loss = 0;
   }
   // Fails instead of waiting forever
   void run_until_(const std::function<bool()> &condition) {

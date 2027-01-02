@@ -662,12 +662,16 @@ uint16_t APIConnection::try_send_light_state(EntityBase *entity, APIConnection *
   resp.green = values.get_green();
   resp.blue = values.get_blue();
   resp.white = values.get_white();
+#ifdef USE_LIGHT_BRIGHTNESS
   resp.color_temperature = values.get_color_temperature();
+#endif
   resp.cold_white = values.get_cold_white();
   resp.warm_white = values.get_warm_white();
+#ifdef USE_LIGHT_EFFECTS
   if (light->supports_effects()) {
     resp.effect = light->get_effect_name();
   }
+#endif
   return fill_and_encode_entity_state(light, resp, conn, remaining_size);
 }
 uint16_t APIConnection::try_send_light_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
@@ -677,13 +681,17 @@ uint16_t APIConnection::try_send_light_info(EntityBase *entity, APIConnection *c
   auto supported_modes = traits.get_supported_color_modes();
   // Pass pointer to ColorModeMask so the iterator can encode actual ColorMode enum values
   msg.supported_color_modes = &supported_modes;
+#ifdef USE_LIGHT_BRIGHTNESS
   if (traits.supports_color_capability(light::ColorCapability::COLOR_TEMPERATURE) ||
       traits.supports_color_capability(light::ColorCapability::COLD_WARM_WHITE)) {
     msg.min_mireds = traits.get_min_mireds();
     msg.max_mireds = traits.get_max_mireds();
   }
+#endif
+#ifdef USE_LIGHT_EFFECTS
   light::LightEffectNames effects_list(light->get_effects());
   msg.effects = &effects_list;
+#endif
   return fill_and_encode_entity_info(light, msg, conn, remaining_size);
 }
 void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
@@ -716,8 +724,10 @@ void APIConnection::on_light_command_request(const LightCommandRequest &msg) {
 #endif
   if (msg.has_flash_length)
     call.set_flash_length(msg.flash_length);
+#ifdef USE_LIGHT_EFFECTS
   if (msg.has_effect)
     call.set_effect(msg.effect.c_str(), msg.effect.size());
+#endif
   call.perform();
 }
 #endif
@@ -1052,6 +1062,41 @@ void APIConnection::on_lock_command_request(const LockCommandRequest &msg) {
       a_lock->open();
       break;
   }
+}
+#endif
+
+#ifdef USE_HUMIDIFIER
+uint16_t APIConnection::try_send_humidifier_state(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
+  auto *h = static_cast<humidifier::Humidifier *>(entity);
+  HumidifierStateResponse msg;
+  msg.missing_state = !h->has_state();
+  msg.state = h->is_on();
+  msg.active = h->is_active();
+  msg.current_humidity = h->get_current_humidity();
+  msg.target_humidity = h->get_target_humidity();
+  msg.mode = h->get_mode();
+  return fill_and_encode_entity_state(h, msg, conn, remaining_size);
+}
+uint16_t APIConnection::try_send_humidifier_info(EntityBase *entity, APIConnection *conn, uint32_t remaining_size) {
+  auto *h = static_cast<humidifier::Humidifier *>(entity);
+  ListEntitiesHumidifierResponse msg;
+  const auto &traits = h->traits;
+  msg.min_humidity = traits.get_min_humidity();
+  msg.max_humidity = traits.get_max_humidity();
+  msg.humidity_step = traits.get_humidity_step();
+  msg.supported_modes = &traits.get_modes();
+  msg.supports_active = traits.get_supports_active();
+  return fill_and_encode_entity_info_with_device_class(h, msg, msg.device_class, conn, remaining_size);
+}
+void APIConnection::on_humidifier_command_request(const HumidifierCommandRequest &msg) {
+  ENTITY_COMMAND_MAKE_CALL(humidifier::Humidifier, h, humidifier)
+  if (msg.has_state)
+    call.set_state(msg.state);
+  if (msg.has_target_humidity)
+    call.set_target_humidity(msg.target_humidity);
+  if (msg.has_mode)
+    call.set_mode(msg.mode.c_str(), msg.mode.size());
+  call.perform();
 }
 #endif
 
