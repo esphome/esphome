@@ -26,6 +26,7 @@ static constexpr uint32_t SPDIF_DMA_EVENTS_PER_CALLBACK = 4;
 
 // Brief retry wait used by play() to catch short free-space windows during rapid track transitions.
 static constexpr uint32_t SPDIF_PLAY_RETRY_WAIT_MS = 5;
+static constexpr uint32_t SPDIF_STOP_DROP_WAIT_MS = 20;
 
 static constexpr size_t SPDIF_I2S_EVENT_QUEUE_COUNT = 2 * SPDIF_DMA_BUFFERS_COUNT;
 
@@ -107,10 +108,14 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   if (this->is_running() || task_active) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
     bool admitted = temp_ring_buffer != nullptr && this->write_gate_.begin_write();
-    if (!admitted && temp_ring_buffer != nullptr && this->write_gate_.stop_pending()) {
-      // speaker.play writes once; the task drops what a stop held within one block, then writes land
-      vTaskDelay(pdMS_TO_TICKS(SPDIF_PLAY_RETRY_WAIT_MS));
+    // speaker.play writes once: wait for the task to drop what a stop held, a block or two. The pending stop is read
+    // before each try, so a drop that ends between them is still let in
+    for (uint32_t waited_ms = 0; !admitted && temp_ring_buffer != nullptr; waited_ms++) {
+      const bool stop_pending = this->write_gate_.stop_pending();
       admitted = this->write_gate_.begin_write();
+      if (admitted || !stop_pending || waited_ms >= SPDIF_STOP_DROP_WAIT_MS)
+        break;
+      vTaskDelay(pdMS_TO_TICKS(1));
     }
     if (admitted) {
       // In SPDIF mode, a tiny wait helps avoid transient 0-byte writes during short backpressure windows.
