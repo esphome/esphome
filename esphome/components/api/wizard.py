@@ -419,9 +419,8 @@ def _validate_wizard_entity_exposed(value: ID) -> ID:
     """Reject entities that are internal, as they are not exposed over the API, have no name, or
     are of a platform the wizard does not know.
 
-    The key a client knows an entity by is a hash of its name. Without a name of its own, that is
-    the friendly name, to which the device can add its MAC address, so the key may not be known
-    when the wizard is built.
+    The key is a hash of the name. The friendly name, used without one, can get the MAC address
+    added on the device.
     """
     _, declaration = _wizard_input_declaration(fv.full_config.get(), value)
     if declaration.get(CONF_INTERNAL, False):

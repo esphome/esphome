@@ -333,8 +333,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
 
     Emits ``Application::configure_<entity>(var, info)`` and adds the entity to its ``App`` list
     when queue_entity_register() was called for it, otherwise ``var->set_entity_info_(info)``.
-    When the name or device is not known at build time, the generated code calls ``var->configure_entity_(...)``
-    instead. That is for generated code only, never for components.
+    ``var->configure_entity_(...)`` is used when the name or device is not known at build time.
     """
     dc_idx = config.get(_KEY_DC_IDX, 0)
     uom_idx = config.get(_KEY_UOM_IDX, 0)
@@ -367,7 +366,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
             add(var.set_device_(device))
         expr = var.configure_entity_(
             RawExpression(f"ESPHOME_PSTR({cpp_string_escape(own_name)})"),
-            0,  # the key is made from the name on the device
+            0,  # hashed on the device
             packed,
         )
     else:
@@ -395,7 +394,7 @@ def _entity_info(
     ]
     if device_address is not None:
         values.append(RawExpression(device_address))
-    # An array of one, so the record decays to the pointer the entity keeps
+    # An array of one decays to a pointer
     return shared_progmem_array(
         f"{var}_info",
         _ENTITY_INFO,
@@ -406,7 +405,7 @@ def _entity_info(
 
 
 def _fallback_name(config: ConfigType) -> str:
-    """Name of an entity without its own; empty when it is only known on the device."""
+    """Name of an entity without its own, empty when not known at build time."""
     core_conf = CORE.config[CONF_ESPHOME]
     if device_id := config.get(CONF_DEVICE_ID):
         names = (
@@ -417,19 +416,17 @@ def _fallback_name(config: ConfigType) -> str:
         return next(names, "")
     if core_conf[CONF_NAME_ADD_MAC_SUFFIX]:
         return ""
-    # Not CORE.friendly_name, which is the value before validation
+    # CORE.friendly_name is not validated
     return get_base_entity_name("", core_conf[CONF_FRIENDLY_NAME])
 
 
 def get_base_entity_name(
     name: str, friendly_name: str | None, device_name: str | None = None
 ) -> str:
-    """Return the name of an entity, whose hash is its key: its own, then that of the
-    sub-device, then the friendly name, then the device name.
+    """Return the name that is hashed into the key of an entity.
 
-    Follows the name selection in C++ EntityBase::configure_entity_() (entity_base.cpp),
-    except for the MAC suffix of name_add_mac_suffix, which only the device knows.
-    Duplicate checking ignores it, as it is the same for every entity on the device.
+    Same order as C++ EntityBase::configure_entity_(), without the MAC suffix, which is
+    the same for every entity of a device.
     """
     return name or device_name or friendly_name or CORE.name
 
@@ -487,7 +484,7 @@ async def _setup_entity_impl(var: MockObj, config: ConfigType, platform: str) ->
     """
     # Get device info if configured
     if device_id_obj := config.get(CONF_DEVICE_ID):
-        # finalize_entity_strings() is not async and needs the device's variable
+        # For finalize_entity_strings(), which is not async
         await get_variable(device_id_obj)
 
     # Store flags for packing in finalize_entity_strings()

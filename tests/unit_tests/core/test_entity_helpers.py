@@ -93,7 +93,7 @@ FIXTURES_DIR = Path(__file__).parent.parent / "fixtures" / "core" / "entity_help
 
 @pytest.fixture(autouse=True)
 def restore_core_state() -> Generator[None, None, None]:
-    """Save and restore CORE state for tests, which generate code for the host platform."""
+    """Save and restore CORE state for tests; code is generated for the host platform."""
     platform, framework = PlatformFramework.HOST_NATIVE.value
     CORE.data[KEY_CORE] = {
         KEY_TARGET_PLATFORM: platform,
@@ -193,7 +193,6 @@ async def test_setup_entity_with_devices(
         await _setup_entity_impl(var, config, "sensor")
         finalize_entity_strings(var, config)
 
-    # Both keep the plain name, each with its own device
     assert _info(sensor1)[:2] == _info(sensor2)[:2]
     assert _info(sensor1).name == "Temperature"
     assert "device1" in _info(sensor1).device
@@ -686,7 +685,7 @@ async def _setup_unnamed(
 async def test_entity_without_a_name(
     friendly_name: str, mac_suffix: bool, on_device: bool, expected: str
 ) -> None:
-    """The record of an entity with an empty name holds the name it falls back to."""
+    """The record holds the name the entity falls back to."""
     device_id = _declared("sub_device")
     var = await _setup_unnamed(
         friendly_name,
@@ -703,7 +702,7 @@ async def test_entity_without_a_name(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("friendly_name", ["My Device", ""])
 async def test_entity_without_a_name_and_mac_suffix(friendly_name: str) -> None:
-    """The device adds the suffix to the friendly name, so the name is resolved there."""
+    """The suffix is only known on the device."""
     await _setup_unnamed(friendly_name, True, None, [])
     assert CORE.cpp_main_section.splitlines()[0] == (
         f'sensor1->configure_entity_(ESPHOME_PSTR(""), 0, {_DISABLED_BY_DEFAULT});'
@@ -714,7 +713,7 @@ async def test_entity_without_a_name_and_mac_suffix(friendly_name: str) -> None:
 
 @pytest.mark.asyncio
 async def test_entity_without_a_name_on_an_unlisted_device() -> None:
-    """The name of a device that is not in the devices: list is not known at build time."""
+    """The name of such a device is not known at build time."""
     await _setup_unnamed("My Device", False, _declared("sub_device"), [])
     main = CORE.cpp_main_section
     assert (
@@ -837,7 +836,6 @@ async def test_setup_entity_direct_call(setup_test_environment: list[str]) -> No
     # Direct call mode: await setup_entity(var, config, "camera")
     await setup_entity(var, config, "camera")
 
-    # Should have emitted the record
     assert _info(var).name == "My Camera"
 
     # Icon index should have been stored and finalized

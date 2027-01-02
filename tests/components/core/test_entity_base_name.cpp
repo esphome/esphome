@@ -17,7 +17,7 @@ static_assert(std::is_same_v<decltype(std::declval<const EntityBase &>().get_nam
 class TestEntity : public EntityBase {
  public:
   using EntityBase::set_entity_info_;
-  // The name is the first member, and the host reads it in place
+  // The name is the first member of the record
   const void *info() const { return &this->get_name_progmem(); }
   void configure(const char *name, uint32_t entity_key) { this->configure_entity_(name, entity_key, 0); }
   const char *deprecated_name() const {
@@ -69,13 +69,11 @@ TEST(EntityInfo, ConstantRecordIsUsedInPlace) {
   EXPECT_TRUE(entity.is_internal());
   EXPECT_TRUE(entity.is_disabled_by_default());
   EXPECT_EQ(entity.get_entity_category(), ENTITY_CATEGORY_DIAGNOSTIC);
-  // set_internal() changes the entity, not its record
   entity.set_internal(false);
   EXPECT_FALSE(entity.is_internal());
   EXPECT_EQ(entity.info(), &INFO);
 }
 
-// The deprecated this->name_.c_str() reads the record, without a byte in the entity
 TEST(EntityInfo, DeprecatedNameMember) {
   static_assert(sizeof(EntityBase) == 2 * sizeof(void *));
   static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, 0};

@@ -79,11 +79,10 @@ static constexpr uint8_t ENTITY_FIELD_ICON_SHIFT = 16;
 static constexpr uint8_t ENTITY_FIELD_INTERNAL_SHIFT = 24;
 static constexpr uint8_t ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT = 25;
 static constexpr uint8_t ENTITY_FIELD_ENTITY_CATEGORY_SHIFT = 26;
-// Set when the entity has no name of its own and uses the device or friendly name
+// The name is that of the device or the friendly name
 static constexpr uint8_t ENTITY_FIELD_FALLBACK_NAME_SHIFT = 28;
 
-/// The properties of an entity that never change, in flash for every entity code generation knows.
-/// All members are 32-bit words: ESP8266 can read them from flash, but not only a part of one (see progmem_load).
+/// Constant properties of an entity, kept in flash. 32-bit members only: ESP8266 reads flash in whole words.
 struct EntityInfo {
   ProgmemStringRef name;
   uint32_t key;
@@ -93,7 +92,7 @@ struct EntityInfo {
 #endif
 };
 
-/// Used by an entity that was never configured.
+/// For entities that were never configured
 extern const EntityInfo EMPTY_ENTITY_INFO;
 
 // The generic Entity base class that provides an interface common to all Entities.
@@ -246,19 +245,18 @@ class EntityBase {
   friend void ::original_setup();
   friend class Application;
 
-  /// Use a record that lives as long as the entity. It replaces everything set before, the device included.
+  /// Replaces everything set before, the device included; info must outlive the entity.
   void set_entity_info_(const EntityInfo *info) {
     this->info_ = info;
     this->flags_.info_in_ram = false;
     this->flags_.internal = this->field_<ENTITY_FIELD_INTERNAL_SHIFT, 1>();
   }
 
-  /// Only for generated code, not an API: may change or go away at any time. Used when the name or device is not known
-  /// at build time; keeps the properties in RAM. Bit layout of entity_fields: the ENTITY_FIELD_*_SHIFT constants above.
+  /// Codegen only, not an API: sets up an entity in RAM when its name or device is not known at build time.
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
 
 #ifdef USE_DEVICES
-  /// Only for generated code, not an API. Comes before configure_entity_(), which may use the name of the device.
+  /// Codegen only, not an API. Call before configure_entity_(), which may use the name of the device.
   void set_device_(Device *device) { this->ram_info_()->device = device; }
 #endif
 
@@ -293,13 +291,11 @@ class EntityBase {
   /// Legacy preference key base: sanitized-object_id hash XOR device_id (0 for the main device).
   uint32_t old_preference_key_base_() const { return this->calc_old_object_id_hash_() ^ this->device_id_or_zero_(); }
 
-  /// Read bits of the record's fields; progmem_load() keeps it a whole-word read on ESP8266.
   template<uint8_t SHIFT, uint32_t MASK> uint32_t field_() const {
     return (progmem_load(&this->info_->fields) >> SHIFT) & MASK;
   }
 
-  /// Keeps this->name_.c_str() of external components working. It has no data of its own, and as the first member it
-  /// has the address of its entity.
+  /// Keeps the deprecated this->name_.c_str() working; the empty first member has the address of its entity.
   // Remove before 2027.5.0
   struct DeprecatedName {
     ESPDEPRECATED("Use get_log_name() or get_name_to() instead. Will be removed in ESPHome 2027.5.0", "2026.11.0")
@@ -310,7 +306,7 @@ class EntityBase {
  private:
   EntityInfo *ram_info_();
 
-  // Private: flags_.info_in_ram says whether this record may be written to
+  // Only writable when flags_.info_in_ram is set
   const EntityInfo *info_{&EMPTY_ENTITY_INFO};
 
  protected:

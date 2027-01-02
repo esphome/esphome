@@ -771,7 +771,7 @@ def blob_in(main_cpp: str) -> bytes:
 
 
 def entity_hash(main_cpp: str, variable: str) -> int:
-    """The key in the entity's generated record, which ListEntities sends."""
+    """The key that ListEntities sends."""
     return get_entity_info(main_cpp, variable).key
 
 

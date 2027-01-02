@@ -86,7 +86,7 @@ void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32
     entity_fields |= 1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT;
     entity_key = 0;
   }
-  // A fallback name, or a caller that passes 0, is hashed here
+  // 0: hash the name here
   info->key = entity_key != 0 ? entity_key : fnv1_hash_bytes(info->name.size(), name_reader(info->name));
   info->fields = entity_fields;
   this->flags_.internal = (entity_fields >> ENTITY_FIELD_INTERNAL_SHIFT) & 1;

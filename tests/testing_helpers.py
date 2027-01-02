@@ -119,7 +119,7 @@ def get_define_value(name: str) -> str | None:
 
 
 class EntityInfoRow(NamedTuple):
-    """The generated C++ EntityInfo record of an entity and the comment after its use."""
+    """A generated EntityInfo record and the comment after its use."""
 
     name: str
     key: int
@@ -129,7 +129,7 @@ class EntityInfoRow(NamedTuple):
 
 
 def get_entity_info(main_cpp: str, var: str) -> EntityInfoRow:
-    """The EntityInfo record the generated code gives to the entity variable ``var``."""
+    """The EntityInfo record of the entity variable ``var``."""
     use = re.search(
         rf"(?:configure_\w+\({re.escape(var)}, |{re.escape(var)}(?:->|\.)set_entity_info_\()"
         r"(\w+)\);(?:  // (.*))?$",
@@ -144,7 +144,7 @@ def get_entity_info(main_cpp: str, var: str) -> EntityInfoRow:
     )
     assert record is not None, use[1]
     name, key, fields, device = record.groups()
-    if not name.startswith('"'):  # ESP8266 keeps the name in its own PROGMEM array
+    if not name.startswith('"'):  # ESP8266: a PROGMEM array
         text = re.search(rf"\b{name}\[\] PROGMEM = (.*);$", main_cpp, re.MULTILINE)
         assert text is not None, name
         name = text[1]
