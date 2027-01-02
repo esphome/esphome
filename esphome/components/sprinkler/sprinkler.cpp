@@ -631,6 +631,7 @@ void Sprinkler::start_from_queue() {
   this->set_queue_enable(true);
 
   this->reset_cycle_states_();  // just in case auto-advance is switched on later
+  this->reset_resume();         // a new run replaces any paused one
   this->repeat_count_ = 0;
   this->fsm_kick_();  // will automagically pick up from the queue (it has priority)
 }
@@ -651,6 +652,7 @@ void Sprinkler::start_full_cycle() {
   this->set_queue_enable(false);
 
   this->prep_full_cycle_();
+  this->reset_resume();  // a new run replaces any paused one
   this->repeat_count_ = 0;
   // if there is no active valve already, start the first valve in the cycle
   if (!this->active_req_.has_request()) {
@@ -675,6 +677,7 @@ void Sprinkler::start_single_valve(const optional<size_t> valve_number, optional
   this->set_queue_enable(false);
 
   this->reset_cycle_states_();  // just in case auto-advance is switched on later
+  this->reset_resume();         // a new run replaces any paused one
   this->repeat_count_ = 0;
   this->fsm_request_(valve_number.value(), run_duration.value_or(0));
 }
