@@ -15,10 +15,8 @@ from esphome.const import (
     CONF_DEFAULT_TRANSITION_LENGTH,
     CONF_EFFECT,
     CONF_EFFECTS,
-    CONF_ENTITY_CATEGORY,
     CONF_FLASH_TRANSITION_LENGTH,
     CONF_GAMMA_CORRECT,
-    CONF_ICON,
     CONF_ID,
     CONF_INITIAL_STATE,
     CONF_IS_RGBW,
@@ -49,6 +47,7 @@ from esphome.core import (
 from esphome.core.entity_helpers import (
     RESTORE_STATE_NONE,
     entity_duplicate_validator,
+    entity_schema_keys,
     lazy_load_setup,
     lazy_load_validator,
     mqtt_component_class,
@@ -610,18 +609,11 @@ def light_schema(
     icon: str = cv.UNDEFINED,
     default_restore_mode: str = cv.UNDEFINED,
 ) -> cv.Schema:
-    schema = {
-        cv.GenerateID(CONF_OUTPUT_ID): cv.declare_id(class_),
-    }
-
-    for key, default, validator in [
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_ICON, icon, cv.icon),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    result = _BASE_SCHEMAS[type_].extend(schema)
+    result = _BASE_SCHEMAS[type_].extend(
+        entity_schema_keys(
+            class_, entity_category=entity_category, icon=icon, id_key=CONF_OUTPUT_ID
+        )
+    )
     if default_restore_mode is not cv.UNDEFINED:
         result.add_extra(_apply_default_restore_mode(default_restore_mode))
     return result

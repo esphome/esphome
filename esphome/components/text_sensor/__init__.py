@@ -4,10 +4,8 @@ from esphome.config_helpers import filter_source_files_from_defines
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEVICE_CLASS,
-    CONF_ENTITY_CATEGORY,
     CONF_FILTERS,
     CONF_FROM,
-    CONF_ICON,
     CONF_ID,
     CONF_MQTT_ID,
     CONF_ON_RAW_VALUE,
@@ -25,6 +23,7 @@ from esphome.core.entity_helpers import (
     FollowEntity,
     SubEntities,
     entity_duplicate_validator,
+    entity_schema_keys,
     mqtt_component_class,
     queue_entity_register,
     setup_device_class,
@@ -266,21 +265,15 @@ def text_sensor_schema(
     icon: str = cv.UNDEFINED,
     filters: list = cv.UNDEFINED,
 ) -> cv.Schema:
-    schema = {}
-
-    if class_ is not cv.UNDEFINED:
-        schema[cv.GenerateID()] = cv.declare_id(class_)
-
-    for key, default, validator in [
-        (CONF_ICON, icon, cv.icon),
-        (CONF_DEVICE_CLASS, device_class, validate_device_class),
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_FILTERS, filters, validate_filters),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _TEXT_SENSOR_SCHEMA.extend(schema)
+    return _TEXT_SENSOR_SCHEMA.extend(
+        entity_schema_keys(
+            class_,
+            (CONF_DEVICE_CLASS, device_class, validate_device_class),
+            (CONF_FILTERS, filters, validate_filters),
+            icon=icon,
+            entity_category=entity_category,
+        )
+    )
 
 
 async def build_filters(config):

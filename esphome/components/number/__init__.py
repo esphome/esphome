@@ -6,8 +6,6 @@ from esphome.const import (
     CONF_BELOW,
     CONF_CYCLE,
     CONF_DEVICE_CLASS,
-    CONF_ENTITY_CATEGORY,
-    CONF_ICON,
     CONF_ID,
     CONF_MODE,
     CONF_MQTT_ID,
@@ -83,6 +81,7 @@ from esphome.core.entity_helpers import (
     ApplyEntity,
     SubEntities,
     entity_duplicate_validator,
+    entity_schema_keys,
     lazy_load_setup,
     lazy_load_validator,
     mqtt_component_class,
@@ -235,18 +234,19 @@ def number_schema(
     device_class: str = cv.UNDEFINED,
     unit_of_measurement: str = cv.UNDEFINED,
 ) -> cv.Schema:
-    schema = {cv.GenerateID(): cv.declare_id(class_)}
-
-    for key, default, validator in [
-        (CONF_ICON, icon, cv.icon),
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_DEVICE_CLASS, device_class, validate_device_class),
-        (CONF_UNIT_OF_MEASUREMENT, unit_of_measurement, validate_unit_of_measurement),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _NUMBER_SCHEMA.extend(schema)
+    return _NUMBER_SCHEMA.extend(
+        entity_schema_keys(
+            class_,
+            (CONF_DEVICE_CLASS, device_class, validate_device_class),
+            (
+                CONF_UNIT_OF_MEASUREMENT,
+                unit_of_measurement,
+                validate_unit_of_measurement,
+            ),
+            icon=icon,
+            entity_category=entity_category,
+        )
+    )
 
 
 _CALLBACK_AUTOMATIONS = (

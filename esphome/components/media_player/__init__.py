@@ -5,9 +5,7 @@ import esphome.codegen as cg
 from esphome.components.const import CONF_BITRATE
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_ENTITY_CATEGORY,
     CONF_FORMAT,
-    CONF_ICON,
     CONF_ID,
     CONF_NUM_CHANNELS,
     CONF_ON_IDLE,
@@ -20,6 +18,7 @@ from esphome.const import (
 from esphome.core import CORE
 from esphome.core.entity_helpers import (
     entity_duplicate_validator,
+    entity_schema_keys,
     inherit_property_from,
     queue_entity_register,
     setup_entity,
@@ -297,16 +296,9 @@ def media_player_schema(
     entity_category: str = cv.UNDEFINED,
     icon: str = cv.UNDEFINED,
 ) -> cv.Schema:
-    schema = {cv.GenerateID(CONF_ID): cv.declare_id(class_)}
-
-    for key, default, validator in [
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_ICON, icon, cv.icon),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _MEDIA_PLAYER_SCHEMA.extend(schema)
+    return _MEDIA_PLAYER_SCHEMA.extend(
+        entity_schema_keys(class_, entity_category=entity_category, icon=icon)
+    )
 
 
 MEDIA_PLAYER_ACTION_SCHEMA = automation.maybe_simple_id(

@@ -1,20 +1,13 @@
 from esphome import automation
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.const import (
-    CONF_ENTITY_CATEGORY,
-    CONF_ICON,
-    CONF_ID,
-    CONF_MODE,
-    CONF_MQTT_ID,
-    CONF_ON_VALUE,
-    CONF_VALUE,
-)
+from esphome.const import CONF_ID, CONF_MODE, CONF_MQTT_ID, CONF_ON_VALUE, CONF_VALUE
 from esphome.core import CORE, ID, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.entity_helpers import (
     ApplyEntity,
     SubEntities,
     entity_duplicate_validator,
+    entity_schema_keys,
     mqtt_component_class,
     queue_entity_register,
     setup_entity,
@@ -62,20 +55,14 @@ def text_schema(
     entity_category: str = cv.UNDEFINED,
     mode: str = cv.UNDEFINED,
 ) -> cv.Schema:
-    schema = {}
-
-    if class_ is not cv.UNDEFINED:
-        schema[cv.GenerateID()] = cv.declare_id(class_)
-
-    for key, default, validator in [
-        (CONF_ICON, icon, cv.icon),
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-        (CONF_MODE, mode, cv.enum(TEXT_MODES, upper=True)),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _TEXT_SCHEMA.extend(schema)
+    return _TEXT_SCHEMA.extend(
+        entity_schema_keys(
+            class_,
+            (CONF_MODE, mode, cv.enum(TEXT_MODES, upper=True)),
+            icon=icon,
+            entity_category=entity_category,
+        )
+    )
 
 
 @setup_entity("text")

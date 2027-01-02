@@ -5,7 +5,6 @@ from esphome.const import (
     CONF_DEVICE_CLASS,
     CONF_ENTITY_CATEGORY,
     CONF_FORCE_UPDATE,
-    CONF_ICON,
     CONF_ID,
     CONF_MQTT_ID,
     DEVICE_CLASS_EMPTY,
@@ -15,6 +14,7 @@ from esphome.const import (
 from esphome.core import CORE, CoroPriority, coroutine_with_priority, entity_helpers
 from esphome.core.entity_helpers import (
     entity_duplicate_validator,
+    entity_schema_keys,
     mqtt_component_class,
     queue_entity_register,
     setup_device_class,
@@ -71,20 +71,14 @@ def update_schema(
     device_class: str = cv.UNDEFINED,
     entity_category: str = cv.UNDEFINED,
 ) -> cv.Schema:
-    schema = {}
-
-    if class_ is not cv.UNDEFINED:
-        schema[cv.GenerateID()] = cv.declare_id(class_)
-
-    for key, default, validator in [
-        (CONF_ICON, icon, cv.icon),
-        (CONF_DEVICE_CLASS, device_class, cv.one_of(*DEVICE_CLASSES, lower=True)),
-        (CONF_ENTITY_CATEGORY, entity_category, cv.entity_category),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _UPDATE_SCHEMA.extend(schema)
+    return _UPDATE_SCHEMA.extend(
+        entity_schema_keys(
+            class_,
+            (CONF_DEVICE_CLASS, device_class, cv.one_of(*DEVICE_CLASSES, lower=True)),
+            icon=icon,
+            entity_category=entity_category,
+        )
+    )
 
 
 @setup_entity("update")

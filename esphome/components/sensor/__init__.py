@@ -21,7 +21,6 @@ from esphome.const import (
     CONF_FILTERS,
     CONF_FORCE_UPDATE,
     CONF_FROM,
-    CONF_ICON,
     CONF_ID,
     CONF_IGNORE_OUT_OF_RANGE,
     CONF_MAX_VALUE,
@@ -161,6 +160,7 @@ from esphome.core.entity_helpers import (
     FollowEntity,
     SubEntities,
     entity_duplicate_validator,
+    entity_schema_keys,
     lazy_load_setup,
     lazy_load_validator,
     mqtt_component_class,
@@ -561,25 +561,22 @@ def sensor_schema(
         if accuracy_decimals is cv.UNDEFINED:
             accuracy_decimals = kind.accuracy_decimals
 
-    schema = {}
-
-    if class_ is not cv.UNDEFINED:
-        # Not optional.
-        schema[cv.GenerateID()] = cv.declare_id(class_)
-
-    for key, default, validator in [
-        (CONF_UNIT_OF_MEASUREMENT, unit_of_measurement, validate_unit_of_measurement),
-        (CONF_ICON, icon, validate_icon),
-        (CONF_ACCURACY_DECIMALS, accuracy_decimals, validate_accuracy_decimals),
-        (CONF_DEVICE_CLASS, device_class, validate_device_class),
-        (CONF_STATE_CLASS, state_class, validate_state_class),
-        (CONF_ENTITY_CATEGORY, entity_category, sensor_entity_category),
-        (CONF_FILTERS, filters, validate_filters),
-    ]:
-        if default is not cv.UNDEFINED:
-            schema[cv.Optional(key, default=default)] = validator
-
-    return _SENSOR_SCHEMA.extend(schema)
+    return _SENSOR_SCHEMA.extend(
+        entity_schema_keys(
+            class_,
+            (
+                CONF_UNIT_OF_MEASUREMENT,
+                unit_of_measurement,
+                validate_unit_of_measurement,
+            ),
+            (CONF_ACCURACY_DECIMALS, accuracy_decimals, validate_accuracy_decimals),
+            (CONF_DEVICE_CLASS, device_class, validate_device_class),
+            (CONF_STATE_CLASS, state_class, validate_state_class),
+            (CONF_ENTITY_CATEGORY, entity_category, sensor_entity_category),
+            (CONF_FILTERS, filters, validate_filters),
+            icon=icon,
+        )
+    )
 
 
 APPLY_FILTER.register(
