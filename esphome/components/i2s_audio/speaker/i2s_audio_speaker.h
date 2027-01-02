@@ -3,6 +3,7 @@
 #ifdef USE_ESP32
 
 #include "../i2s_audio.h"
+#include "write_gate.h"
 
 #include <freertos/event_groups.h>
 #include <freertos/queue.h>
@@ -81,7 +82,7 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   /// @param length The length of the audio data in bytes.
   /// @param ticks_to_wait The FreeRTOS ticks to wait before writing as much data as possible to the ring buffer.
   /// @return The number of bytes that were actually written to the ring buffer.
-  size_t play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) override;
+  size_t play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) override = 0;
   size_t play(const uint8_t *data, size_t length) override { return play(data, length, 0); }
 
   bool has_buffered_data() const override;
@@ -172,9 +173,13 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
     return preload() && (i2s_channel_enable(this->tx_handle_) == ESP_OK);
   }
 
-  /// @brief Disables the channel, credits ``extra_frames`` plus every real frame still recorded as in flight,
-  /// and empties both lockstep queues.
+  /// @brief Disables the channel, then credit_unplayed_().
   void drain_lockstep_(uint32_t extra_frames);
+  /// @brief Reports ``extra_frames`` and all in-flight real frames as played, and empties both lockstep queues.
+  void credit_unplayed_(uint32_t extra_frames);
+  /// @brief Task exit: closes the gate once running writes finish, waiting at most 50 ms, so the buffer holds all
+  /// the audio to credit.
+  void close_after_writers_();
 
   /// @brief Takes and logs a lockstep error the ISR raised. Speaker task only.
   /// @return Whether the lockstep needs a resync
@@ -193,6 +198,10 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
 
   /// @brief Sets TASK_IDLE once no real audio is queued for DMA and the source is empty. Speaker task only.
   void enter_idle_if_drained_(uint32_t pending_real_dma_buffers, const audio::RingBufferAudioSource &audio_source);
+
+  /// @brief Closes play() unless a write is running or audio is buffered. Speaker task only.
+  /// @return Whether the task may stop
+  bool close_if_drained_(const audio::RingBufferAudioSource &audio_source);
 
   /// @brief Apply software volume control by running the samples through the gain ramp. Called from the
   /// speaker task only.
@@ -238,6 +247,8 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   // the DMA started before it was written
   std::atomic<uint8_t> dropped_event_{0};
   std::atomic<uint8_t> late_buffer_{0};
+  // Every play() write goes through this
+  WriteGate write_gate_;
 
   // Smooths software gain changes. The main loop posts targets, the speaker task processes;
   // GainRamp's mailbox makes that safe. The main loop is the only poster.

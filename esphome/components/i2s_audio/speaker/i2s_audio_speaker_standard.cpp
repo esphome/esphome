@@ -52,6 +52,39 @@ static uint32_t dma_buffer_frames(const audio::AudioStreamInfo &stream_info, uin
   return (std::min(frames_from_duration, max_frames) / frame_multiple) * frame_multiple;
 }
 
+size_t I2SAudioSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) {
+  if (this->is_failed()) {
+    ESP_LOGE(TAG, "Setup failed; cannot play audio");
+    return 0;
+  }
+
+  if (!this->is_running() && this->state_ != speaker::STATE_STARTING) {
+    this->start();
+  }
+
+  if (!this->is_running()) {
+    // Unable to write data to a running speaker, so delay the max amount of time so it can get ready
+    vTaskDelay(ticks_to_wait);
+    ticks_to_wait = 0;
+  }
+
+  size_t bytes_written = 0;
+  if (this->is_running()) {
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
+    if (temp_ring_buffer != nullptr && this->write_gate_.begin_write()) {
+      // The weak_ptr locks successfully only while the speaker task owns the ring buffer, so it is safe to write
+      bytes_written = temp_ring_buffer->write_without_replacement((void *) data, length, ticks_to_wait);
+      this->write_gate_.end_write();
+    } else {
+      // The task has ended but the main loop has not marked the speaker stopped yet; wait so a caller
+      // that retries at once does not starve the loop
+      vTaskDelay(ticks_to_wait);
+    }
+  }
+
+  return bytes_written;
+}
+
 void I2SAudioSpeaker::dump_config() {
   I2SAudioSpeakerBase::dump_config();
   const char *fmt_str;
@@ -143,6 +176,9 @@ void I2SAudioSpeaker::run_speaker_task() {
 
     if (audio_source != nullptr) {
       // audio_source is nullptr if the ring buffer fails to allocate
+      // A stop before this start exits the task anyway; one during it is kept
+      this->write_gate_.forget_stops();
+      this->write_gate_.open();
       this->set_ring_buffer_(temp_ring_buffer);
       successful_setup = true;
     }
@@ -204,7 +240,8 @@ void I2SAudioSpeaker::run_speaker_task() {
     // Main speaker task loop. Continues while:
     // - Paused, OR
     // - No timeout configured, OR
-    // - Timeout hasn't elapsed since last data
+    // - Timeout hasn't elapsed since last data, OR
+    // - play() is adding audio or some is still buffered
     //
     // Always-fill model: every iteration writes exactly one DMA buffer's worth, mixing real audio
     // and silence padding as needed. The blocking ``i2s_channel_write`` paces the loop at the DMA
@@ -214,7 +251,7 @@ void I2SAudioSpeaker::run_speaker_task() {
     // the same blocking ``i2s_channel_write`` provides natural pacing (one buffer per ~DMA_BUFFER_DURATION_MS),
     // so the lockstep invariant is preserved without burning CPU.
     while (this->pause_state_ || !this->timeout_.has_value() ||
-           (millis() - last_data_received_time) <= this->timeout_.value()) {
+           (millis() - last_data_received_time) <= this->timeout_.value() || !this->close_if_drained_(*audio_source)) {
       uint32_t event_group_bits = xEventGroupGetBits(this->event_group_);
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
@@ -279,12 +316,9 @@ void I2SAudioSpeaker::run_speaker_task() {
         continue;
       }
 
-      // Graceful stop: exit only after the source's exposed chunk is drained, the underlying ring
-      // buffer has nothing left to hand over, and every real-audio buffer we submitted has been
-      // confirmed played. ``has_buffered_data()`` returns bytes still sitting in the ring buffer
-      // awaiting fill().
-      if (stop_gracefully && audio_source->available() == 0 && !this->has_buffered_data() &&
-          pending_real_buffers == 0) {
+      // Graceful stop: exit only after every real-audio buffer we submitted has been confirmed played
+      // and the gate closes with nothing buffered, so a write racing the stop is played or refused
+      if (stop_gracefully && pending_real_buffers == 0 && this->close_if_drained_(*audio_source)) {
         ESP_LOGV(TAG, "Exiting: graceful stop complete");
         break;
       }
@@ -407,8 +441,13 @@ void I2SAudioSpeaker::run_speaker_task() {
         this->enter_idle_if_drained_(pending_real_buffers, *audio_source);
       }
     }
+    // A stop drops what is still buffered or queued for DMA; running writes finish first so all of it is counted
+    this->close_after_writers_();
+    this->credit_unplayed_(unrecorded_frames +
+                           this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes()));
   }
 
+  this->write_gate_.close();
   xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_STOPPING);
 

@@ -107,6 +107,8 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   uint32_t last_seen_data_ms_{0};
   optional<uint32_t> timeout_ms_;
   bool stop_gracefully_{false};
+  // Forced once per stop; a repeat would drop the output's audio again
+  bool output_stop_forced_{false};
 
   bool pause_state_{false};
 
@@ -145,11 +147,20 @@ class MixerSpeaker final : public Component {
 
   speaker::Speaker *get_output_speaker() const { return this->output_speaker_; }
 
+  /// @brief Whether a source other than the given one (or any, for nullptr) is running with audio in the output not
+  /// yet played.
+  bool has_other_source_playing(const SourceSpeaker *source) const;
+
+  /// @brief Stops the output speaker and drops the audio mixed for it but not yet written.
+  void stop_output();
+
   /// @brief Returns the current number of frames in the output pipeline (written but not yet played)
   uint32_t get_frames_in_pipeline() const { return this->frames_in_pipeline_.load(std::memory_order_acquire); }
 
  protected:
   static void audio_mixer_task(void *params);
+  /// @brief Mixer task: empties the output transfer buffer if stop_output() asked for it.
+  void drop_mixed_if_requested_(audio::AudioSinkTransferBuffer &output_transfer_buffer);
 
   EventGroupHandle_t event_group_{nullptr};
 

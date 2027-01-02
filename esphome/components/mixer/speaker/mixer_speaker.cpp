@@ -37,6 +37,7 @@ enum SourceSpeakerEventBits : uint32_t {
 enum MixerTaskEventBits : uint32_t {
   MIXER_TASK_COMMAND_START = (1 << 0),
   MIXER_TASK_COMMAND_STOP = (1 << 1),
+  MIXER_TASK_COMMAND_DROP_MIXED = (1 << 2),
   MIXER_TASK_STATE_STARTING = (1 << 10),
   MIXER_TASK_STATE_RUNNING = (1 << 11),
   MIXER_TASK_STATE_STOPPING = (1 << 12),
@@ -186,10 +187,13 @@ void SourceSpeaker::loop() {
       }
       break;
     case speaker::STATE_STOPPING: {
-      if ((this->parent_->get_output_speaker()->get_pause_state()) ||
-          ((millis() - this->stopping_start_ms_) > STOPPING_TIMEOUT_MS)) {
-        // If parent speaker is paused or if the stopping timeout is exceeded, force stop the output speaker
-        this->parent_->get_output_speaker()->stop();
+      if (!this->output_stop_forced_ && ((this->parent_->get_output_speaker()->get_pause_state()) ||
+                                         ((millis() - this->stopping_start_ms_) > STOPPING_TIMEOUT_MS))) {
+        this->output_stop_forced_ = true;
+        // Either way none of this source's pending frames will be reported
+        this->pending_playback_frames_.store(0, std::memory_order_release);
+        if (!this->parent_->has_other_source_playing(this))
+          this->parent_->stop_output();
       }
 
       if (this->parent_->get_output_speaker()->is_stopped() ||
@@ -256,12 +260,10 @@ esp_err_t SourceSpeaker::start_() {
   const size_t ring_buffer_size =
       (this->audio_stream_info_.ms_to_bytes(this->buffer_duration_ms_) / bytes_per_frame) * bytes_per_frame;
   if (this->audio_source_ == nullptr) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->ring_buffer_.lock();
-    // The write alignment is fixed at create(), so a new frame size needs a new buffer
-    if (temp_ring_buffer == nullptr || temp_ring_buffer->get_write_alignment() != bytes_per_frame) {
-      temp_ring_buffer = ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
-      locked_replace(source_pointers_lock, this->ring_buffer_, temp_ring_buffer);
-    }
+    // A stop forgets the old buffer, so every start makes a new one
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer =
+        ring_buffer::RingBuffer::create(ring_buffer_size, bytes_per_frame);
+    locked_replace(source_pointers_lock, this->ring_buffer_, temp_ring_buffer);
 
     if (temp_ring_buffer == nullptr) {
       return ESP_ERR_NO_MEM;
@@ -340,7 +342,39 @@ void SourceSpeaker::apply_ducking(uint8_t decibel_reduction, uint32_t duration) 
 void SourceSpeaker::enter_stopping_state_() {
   this->state_ = speaker::STATE_STOPPING;
   this->stopping_start_ms_ = millis();
+  this->output_stop_forced_ = false;
   locked_replace(source_pointers_lock, this->audio_source_, {});
+  // A mixer pass may still hold it; a restart must not reuse the stopped audio
+  locked_replace(source_pointers_lock, this->ring_buffer_, {});
+}
+
+bool MixerSpeaker::has_other_source_playing(const SourceSpeaker *source) const {
+  for (const SourceSpeaker *other : this->source_speakers_) {
+    // A source's own ring buffer survives an output stop
+    if (other != source && other->is_running() && other->pending_playback_frames_.load(std::memory_order_acquire) > 0)
+      return true;
+  }
+  return false;
+}
+
+void MixerSpeaker::stop_output() {
+  // Without a task nothing is mixed, and a stray bit would keep loop() enabled
+  if (this->task_.is_created())
+    xEventGroupSetBits(this->event_group_, MIXER_TASK_COMMAND_DROP_MIXED);
+  this->output_speaker_->stop();
+}
+
+void MixerSpeaker::drop_mixed_if_requested_(audio::AudioSinkTransferBuffer &output_transfer_buffer) {
+  if ((xEventGroupClearBits(this->event_group_, MIXER_TASK_COMMAND_DROP_MIXED) & MIXER_TASK_COMMAND_DROP_MIXED) == 0)
+    return;
+  // A source mixed in since the stop was asked for would lose audio it still counts as pending
+  if (this->has_other_source_playing(nullptr))
+    return;
+  // Counted as played, like the output's own drop
+  const size_t dropped = output_transfer_buffer.available();
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access) -- only the mixer task calls this, after the info is set
+  atomic_subtract_clamped(this->frames_in_pipeline_, this->audio_stream_info_.value().bytes_to_frames(dropped));
+  output_transfer_buffer.decrease_buffer_length(dropped);
 }
 
 void MixerSpeaker::dump_config() {
@@ -499,9 +533,12 @@ void MixerSpeaker::audio_mixer_task(void *params) {
       if (event_group_bits & MIXER_TASK_COMMAND_STOP) {
         break;
       }
+      this_mixer->drop_mixed_if_requested_(*output_transfer_buffer);
 
       // Never shift the data in the output transfer buffer to avoid unnecessary, slow data moves
       output_transfer_buffer->transfer_data_to_sink(pdMS_TO_TICKS(TASK_DELAY_MS), false);
+      // A stop during that wait drops only what was mixed before it
+      this_mixer->drop_mixed_if_requested_(*output_transfer_buffer);
 
       const uint32_t output_frames_free =
           this_mixer->audio_stream_info_.value().bytes_to_frames(output_transfer_buffer->free());

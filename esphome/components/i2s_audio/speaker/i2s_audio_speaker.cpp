@@ -27,6 +27,8 @@ static constexpr float SOFTWARE_VOLUME_MIN_DB = -49.0f;
 
 // Rate at which the software gain moves toward a new target.
 static constexpr uint32_t GAIN_RAMP_MS_PER_DB = 1;
+// ESPHome's writers block for at most 50 ms
+static constexpr uint32_t WRITER_FINISH_WAIT_MS = 50;
 
 void I2SAudioSpeakerBase::setup() {
   this->event_group_ = xEventGroupCreate();
@@ -227,38 +229,6 @@ void I2SAudioSpeakerBase::post_software_gain_(uint32_t rate_samples) {
   this->gain_ramp_.set_target_db_at_rate(target_db, rate_samples);
 }
 
-size_t I2SAudioSpeakerBase::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) {
-  if (this->is_failed()) {
-    ESP_LOGE(TAG, "Setup failed; cannot play audio");
-    return 0;
-  }
-
-  if (!this->is_running() && this->state_ != speaker::STATE_STARTING) {
-    this->start();
-  }
-
-  if (!this->is_running()) {
-    // Unable to write data to a running speaker, so delay the max amount of time so it can get ready
-    vTaskDelay(ticks_to_wait);
-    ticks_to_wait = 0;
-  }
-
-  size_t bytes_written = 0;
-  if (this->is_running()) {
-    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
-    if (temp_ring_buffer != nullptr) {
-      // The weak_ptr locks successfully only while the speaker task owns the ring buffer, so it is safe to write
-      bytes_written = temp_ring_buffer->write_without_replacement((void *) data, length, ticks_to_wait);
-    } else {
-      // The task has ended but the main loop has not marked the speaker stopped yet; wait so a caller
-      // that retries at once does not starve the loop
-      vTaskDelay(ticks_to_wait);
-    }
-  }
-
-  return bytes_written;
-}
-
 // One lock for every speaker: it is held only to copy the pointer
 static Mutex ring_buffer_lock;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -318,6 +288,8 @@ void I2SAudioSpeakerBase::stop_(bool wait_on_empty) {
   if (wait_on_empty) {
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY);
   } else {
+    // Writes are refused until the task has dropped what it held, then land as new audio
+    this->write_gate_.stop();
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
   }
 }
@@ -453,7 +425,16 @@ void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
   // Stop DMA so no more completion events arrive while the queues are rebuilt
   i2s_channel_disable(this->tx_handle_);
   this->clear_lockstep_errors_();
+  this->credit_unplayed_(extra_frames);
+}
 
+void I2SAudioSpeakerBase::close_after_writers_() {
+  for (uint32_t waited_ms = 0; !this->write_gate_.close_when_no_writer() && waited_ms < WRITER_FINISH_WAIT_MS;
+       waited_ms++)
+    vTaskDelay(pdMS_TO_TICKS(1));
+}
+
+void I2SAudioSpeakerBase::credit_unplayed_(uint32_t extra_frames) {
   uint32_t frames = extra_frames;
   uint32_t record_frames = 0;
   while (xQueueReceive(this->write_records_queue_, &record_frames, 0) == pdTRUE) {
@@ -496,6 +477,13 @@ void I2SAudioSpeakerBase::enter_idle_if_drained_(uint32_t pending_real_dma_buffe
   if (!this->pause_state_ && (pending_real_dma_buffers == 0) && !audio_source.has_buffered_data()) {
     xEventGroupSetBits(this->event_group_, SpeakerEventGroupBits::TASK_IDLE);
   }
+}
+
+bool I2SAudioSpeakerBase::close_if_drained_(const audio::RingBufferAudioSource &audio_source) {
+  if (this->write_gate_.close_when_no_writer() && !audio_source.has_buffered_data())
+    return true;
+  this->write_gate_.open();
+  return false;
 }
 
 void I2SAudioSpeakerBase::apply_software_volume_(uint8_t *data, size_t bytes_read) {
