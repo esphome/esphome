@@ -365,7 +365,7 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
             add(var.set_device_(device))
         expr = var.configure_entity_(
             RawExpression(f"ESPHOME_PSTR({cpp_string_escape(own_name)})"),
-            fnv1_hash_name(own_name) if own_name else 0,
+            0,  # the key is made from the name on the device
             packed,
         )
     else:
@@ -405,15 +405,15 @@ def _entity_info(
 
 def _fallback_name(config: ConfigType) -> str:
     """Name of an entity without its own; empty when it is only known on the device."""
-    core_conf = (CORE.config or {}).get(CONF_ESPHOME, {})
+    core_conf = CORE.config[CONF_ESPHOME]
     if device_id := config.get(CONF_DEVICE_ID):
         names = (
             device[CONF_NAME]
-            for device in core_conf.get(CONF_DEVICES, ())
+            for device in core_conf[CONF_DEVICES]
             if device[CONF_ID].id == device_id.id
         )
         return next(names, "")
-    if core_conf.get(CONF_NAME_ADD_MAC_SUFFIX):
+    if core_conf[CONF_NAME_ADD_MAC_SUFFIX]:
         return ""
     return get_base_entity_name("", CORE.friendly_name)
 

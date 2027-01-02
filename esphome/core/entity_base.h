@@ -298,8 +298,6 @@ class EntityBase {
     return (progmem_load(&this->info_->fields) >> SHIFT) & MASK;
   }
 
-  const EntityInfo *entity_info_() const { return this->info_; }
-
  private:
   EntityInfo *ram_info_();
 

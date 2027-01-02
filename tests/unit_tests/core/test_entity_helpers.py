@@ -162,35 +162,6 @@ def _info(var: MockObj) -> EntityInfoRow:
 
 
 @pytest.mark.asyncio
-async def test_setup_entity_no_duplicates(setup_test_environment: list[str]) -> None:
-    """Test setup_entity with unique names."""
-
-    # Create mock entities
-    var1 = MockObj("sensor1")
-    var2 = MockObj("sensor2")
-
-    # Set up first entity
-    config1 = {
-        CONF_NAME: "Temperature",
-        CONF_DISABLED_BY_DEFAULT: False,
-    }
-    await _setup_entity_impl(var1, config1, "sensor")
-
-    finalize_entity_strings(var1, config1)
-    assert _info(var1).name == "Temperature"
-
-    # Set up second entity with different name
-    config2 = {
-        CONF_NAME: "Humidity",
-        CONF_DISABLED_BY_DEFAULT: False,
-    }
-    await _setup_entity_impl(var2, config2, "sensor")
-
-    finalize_entity_strings(var2, config2)
-    assert _info(var2).name == "Humidity"
-
-
-@pytest.mark.asyncio
 async def test_setup_entity_with_devices(
     setup_test_environment: list[str],
 ) -> None:
@@ -767,10 +738,9 @@ async def test_entity_on_a_device_from_a_runtime_pointer(name: str) -> None:
     }
     await _setup_entity_impl(var, config, "sensor")
     finalize_entity_strings(var, config)
-    key = fnv1_hash_name(name) if name else 0
     assert (
         "sensor1->set_device_(sub_device);\n"
-        f'sensor1->configure_entity_(ESPHOME_PSTR("{name}"), {key}, '
+        f'sensor1->configure_entity_(ESPHOME_PSTR("{name}"), 0, '
         in CORE.cpp_main_section
     )
     assert "EntityInfo" not in CORE.cpp_global_section

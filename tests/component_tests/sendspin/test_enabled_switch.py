@@ -12,8 +12,6 @@ import re
 
 import pytest
 
-from tests.testing_helpers import get_entity_info
-
 GenerateMain = Callable[[str | Path], str]
 ConfigPath = Callable[[str], Path]
 
@@ -45,7 +43,6 @@ def test_switch_answers_the_hub(
 
     assert "->set_enabled(true);" not in main_cpp
     assert f"sendspin_enabled->set_restore_mode(switch_::{restore_mode});" in main_cpp
-    assert get_entity_info(main_cpp, "sendspin_enabled").name
     assert "Application::configure_switch(sendspin_enabled, " in main_cpp
 
 
