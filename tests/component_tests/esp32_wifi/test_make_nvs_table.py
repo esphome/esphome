@@ -159,6 +159,22 @@ def test_names_must_match() -> None:
         nvs.make_source(fake_dump(RISCV, names), True)
 
 
+@pytest.mark.parametrize(
+    ("code", "names"),
+    [
+        pytest.param("", "", id="no-settings"),
+        pytest.param(RISCV.replace("a7,s1\n", "a7,s5\n"), NAMES, id="unknown-value"),
+        pytest.param(
+            RISCV.replace("li\ta1,1\n", "mv\ta1,s5\n"), NAMES, id="unknown-number"
+        ),
+    ],
+)
+def test_unreadable_settings(code: str, names: str) -> None:
+    """The build then leaves the table in RAM."""
+    with pytest.raises(ValueError, match="could not be read"):
+        nvs.make_source(fake_dump(code, names), False)
+
+
 @pytest.mark.parametrize(("option", "softap"), [("y", True), ("", False)])
 def test_main(capsys: pytest.CaptureFixture[str], option: str, softap: bool) -> None:
     """The arguments that CMake passes print the source."""
