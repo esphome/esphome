@@ -173,9 +173,11 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
     return preload() && (i2s_channel_enable(this->tx_handle_) == ESP_OK);
   }
 
-  /// @brief Disables the channel, credits ``extra_frames`` plus every real frame still recorded as in flight,
-  /// and empties both lockstep queues.
+  /// @brief Disables the channel, then credit_unplayed_().
   void drain_lockstep_(uint32_t extra_frames);
+  /// @brief Credits ``extra_frames`` plus every real frame still recorded as in flight as played now, and empties
+  /// both lockstep queues, so a mixer stops waiting for audio that will not play. Speaker task only.
+  void credit_unplayed_(uint32_t extra_frames);
 
   /// @brief Takes and logs a lockstep error the ISR raised. Speaker task only.
   /// @return Whether the lockstep needs a resync

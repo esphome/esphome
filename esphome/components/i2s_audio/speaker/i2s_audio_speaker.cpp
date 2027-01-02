@@ -423,7 +423,10 @@ void I2SAudioSpeakerBase::drain_lockstep_(uint32_t extra_frames) {
   // Stop DMA so no more completion events arrive while the queues are rebuilt
   i2s_channel_disable(this->tx_handle_);
   this->clear_lockstep_errors_();
+  this->credit_unplayed_(extra_frames);
+}
 
+void I2SAudioSpeakerBase::credit_unplayed_(uint32_t extra_frames) {
   uint32_t frames = extra_frames;
   uint32_t record_frames = 0;
   while (xQueueReceive(this->write_records_queue_, &record_frames, 0) == pdTRUE) {

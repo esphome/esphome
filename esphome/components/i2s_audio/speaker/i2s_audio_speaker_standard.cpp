@@ -441,6 +441,9 @@ void I2SAudioSpeaker::run_speaker_task() {
         this->enter_idle_if_drained_(pending_real_buffers, *audio_source);
       }
     }
+    // A stop drops what is still buffered or queued for DMA
+    this->credit_unplayed_(unrecorded_frames +
+                           this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes()));
   }
 
   this->write_gate_.close();
