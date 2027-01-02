@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <utility>
 
@@ -36,47 +37,126 @@ static constexpr BaseType_t CAPTURE_TASK_CORE = 1;
 #endif
 /// How long the capture task waits before retrying after a dequeue error.
 static constexpr uint32_t CAPTURE_RETRY_DELAY_MS = 100;
+/// How long the capture task waits for a frame before it checks whether to stop.
+static constexpr uint32_t CAPTURE_TIMEOUT_MS = 200;
 
 /* ---------------- MipiCsiCamera: setup ---------------- */
 
 void MipiCsiCamera::setup() {
-  setup_output_pin(this->power_pin_, true);
-  // Sensors need their clock running while they come out of reset
-  if (!this->start_external_clock_()) {
-    this->fail_(LOG_STR("Failed to start external clock"));
+  this->setup_idle_requests_();
+  if (!this->enabled_) {
+    this->disable_loop();
     return;
   }
-  pulse_reset(this->reset_pin_, {.low_ms = 10, .high_after_ms = 20});
-  if (!this->init_video_()) {
-    this->fail_(LOG_STR("Failed to initialize video pipeline"));
-    return;
+  const LogString *error = this->start_();
+  if (error != nullptr) {
+    this->enabled_ = false;
+    this->abort_start_();
+    this->release_encoder_();
+    this->mark_failed(error);
+  }
+}
+
+const LogString *MipiCsiCamera::start_() {
+  if (!this->video_ready_) {
+    setup_output_pin(this->power_pin_, true);
+    // Sensors need their clock running while they come out of reset
+    if (!this->start_external_clock_())
+      return LOG_STR("Failed to start external clock");
+    pulse_reset(this->reset_pin_, {.low_ms = 10, .high_after_ms = 20});
+    if (!this->init_video_())
+      return LOG_STR("Failed to initialize video pipeline");
   }
   const size_t frame_size = this->configure_device_();
-  if (frame_size == 0) {
-    this->fail_(LOG_STR("Failed to configure video device"));
-    return;
-  }
+  if (frame_size == 0)
+    return LOG_STR("Failed to configure video device");
 
-  this->reusable_image_ = std::make_shared<MipiCsiImage>();
-  this->result_queue_ = xQueueCreate(1, sizeof(size_t));
-  if (this->result_queue_ == nullptr) {
-    this->fail_(LOG_STR("Failed to create frame queue"));
+  if (this->reusable_image_ == nullptr)
+    this->reusable_image_ = std::make_shared<MipiCsiImage>();
+  if (this->result_queue_ == nullptr)
+    this->result_queue_ = xQueueCreate(1, sizeof(size_t));
+  if (this->result_queue_ == nullptr)
+    return LOG_STR("Failed to create frame queue");
+  if (!this->start_streaming_(frame_size))
+    return LOG_STR("Failed to start video stream");
+  // Created once and parked while the camera is off, so that its stack is not allocated again on every start
+  if (this->capture_task_ == nullptr &&
+      xTaskCreatePinnedToCore(&MipiCsiCamera::capture_task, "mipi_csi", CAPTURE_TASK_STACK_SIZE, this,
+                              CAPTURE_TASK_PRIORITY, &this->capture_task_, CAPTURE_TASK_CORE) != pdPASS) {
+    this->capture_task_ = nullptr;
+    return LOG_STR("Failed to start capture task");
+  }
+  this->capture_state_.store(CaptureState::CAPTURE_STATE_RUNNING);
+  xTaskNotifyGive(this->capture_task_);
+  return nullptr;
+}
+
+void MipiCsiCamera::enable() {
+  if (this->enabled_ || this->is_failed())
+    return;
+  this->enabled_ = true;
+  // Before setup(), which then starts the camera itself
+  if (!this->is_ready())
+    return;
+  this->enable_loop();
+  // A camera that is still stopping is started again by loop()
+  if (this->capture_state_.load() == CaptureState::CAPTURE_STATE_STOPPED && this->fd_ < 0)
+    this->restart_();
+}
+
+void MipiCsiCamera::disable() {
+  if (!this->enabled_)
+    return;
+  this->enabled_ = false;
+  if (this->capture_state_.load() == CaptureState::CAPTURE_STATE_RUNNING)
+    this->capture_state_.store(CaptureState::CAPTURE_STATE_STOPPING);
+}
+
+void MipiCsiCamera::restart_() {
+  // Whoever asked for a still image while the camera was off has given up by now
+  this->single_requesters_.store(0);
+  const LogString *error = this->start_();
+  if (error != nullptr) {
+    this->enabled_ = false;
+    this->abort_start_();
+    this->status_set_warning(error);
     return;
   }
-  if (!this->start_streaming_(frame_size)) {
-    this->fail_(LOG_STR("Failed to start video stream"));
+  this->status_clear_warning();
+  ESP_LOGD(TAG, "Camera enabled");
+}
+
+void MipiCsiCamera::loop_stopped_() {
+  // The capture task wakes the loop once it no longer uses the device
+  if (this->capture_state_.load() == CaptureState::CAPTURE_STATE_STOPPING)
+    return;
+  if (this->fd_ >= 0) {
+    const uint32_t now = App.get_loop_component_start_time();
+    if (!this->stop_retry_.ready(now))
+      return;
+    // Fails when the sensor does not answer; it then still captures, so this must not count as off
+    if (!this->stop_stream_()) {
+      this->stop_retry_.mark(now);
+      this->status_set_warning(LOG_STR("Failed to stop video stream, retrying"));
+      return;
+    }
+    this->release_video_();
+    this->status_clear_warning();
+    ESP_LOGD(TAG, "Camera disabled");
+  }
+  if (this->enabled_) {
+    this->restart_();
     return;
   }
-  if (xTaskCreatePinnedToCore(&MipiCsiCamera::capture_task, "mipi_csi", CAPTURE_TASK_STACK_SIZE, this,
-                              CAPTURE_TASK_PRIORITY, nullptr, CAPTURE_TASK_CORE) != pdPASS) {
-    this->fail_(LOG_STR("Failed to start capture task"));
+  // A client may still be reading the last image from the encoder's buffer
+  if (this->current_image_)
     return;
-  }
-  this->setup_idle_requests_();
+  this->release_encoder_();
+  this->disable_loop();
 }
 
 bool MipiCsiCamera::start_external_clock_() {
-  if (this->xclk_pin_ < 0)
+  if (this->xclk_pin_ < 0 || this->xclk_running_)
     return true;
 
 #if CONFIG_CAMERA_XCLK_USE_ESP_CLOCK_ROUTER
@@ -93,8 +173,10 @@ bool MipiCsiCamera::start_external_clock_() {
   err = esp_cam_sensor_xclk_start(handle, &config);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "Starting the sensor clock failed: %s", esp_err_to_name(err));
+    esp_cam_sensor_xclk_free(handle);
     return false;
   }
+  this->xclk_running_ = true;
   return true;
 #else
   ESP_LOGE(TAG, "Sensor clock output is not available in this build");
@@ -143,7 +225,7 @@ template<typename F> void MipiCsiCamera::for_each_sensor_format_(F &&fn) {
 bool MipiCsiCamera::select_sensor_format_() {
   esp_cam_sensor_format_t chosen{};
 
-  if (this->width_ == 0) {
+  if (!this->resolution_configured_) {
     // No resolution configured, so keep the format the sensor driver starts up with.
     if (ioctl(this->fd_, VIDIOC_G_SENSOR_FMT, &chosen) != 0) {
       ESP_LOGE(TAG, "Reading the sensor's current format failed: %s", strerror(errno));
@@ -226,6 +308,17 @@ size_t MipiCsiCamera::configure_device_() {
     return 0;
   }
 
+  // Only now: esp_video_init also succeeds when it finds no sensor, and is then tried again on the next start
+  this->video_ready_ = true;
+
+  // Without a timeout a sensor that stops sending frames would keep the capture task from ever stopping
+  timeval timeout{};
+  timeout.tv_usec = CAPTURE_TIMEOUT_MS * 1000;
+  if (ioctl(this->fd_, VIDIOC_S_DQBUF_TIMEOUT, &timeout) != 0) {
+    ESP_LOGE(TAG, "Setting the frame timeout failed: %s", strerror(errno));
+    return 0;
+  }
+
   if (!this->select_sensor_format_())
     return 0;
 
@@ -283,14 +376,18 @@ bool MipiCsiCamera::init_rotation_(size_t frame_size) {
     return false;
   }
 
-  ppa_client_config_t client_config{};
-  client_config.oper_type = PPA_OPERATION_SRM;
-  client_config.max_pending_trans_num = 1;
-  esp_err_t err = ppa_register_client(&client_config, &this->ppa_);
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "Setting up the rotation hardware failed: %s", esp_err_to_name(err));
-    return false;
+  if (this->ppa_ == nullptr) {
+    ppa_client_config_t client_config{};
+    client_config.oper_type = PPA_OPERATION_SRM;
+    client_config.max_pending_trans_num = 1;
+    esp_err_t err = ppa_register_client(&client_config, &this->ppa_);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "Setting up the rotation hardware failed: %s", esp_err_to_name(err));
+      return false;
+    }
   }
+  if (this->rotated_ != nullptr)
+    return true;
 
   // Allocated in whole cache lines, as the PPA needs
   jpeg_encode_memory_alloc_cfg_t memory_config{};
@@ -431,12 +528,44 @@ bool MipiCsiCamera::start_streaming_(size_t frame_size) {
   return true;
 }
 
-void MipiCsiCamera::fail_(const LogString *reason) {
-  if (this->result_queue_ != nullptr) {
-    vQueueDelete(this->result_queue_);
-    this->result_queue_ = nullptr;
-  }
+bool MipiCsiCamera::stop_stream_() {
+  int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+  return ioctl(this->fd_, VIDIOC_STREAMOFF, &type) == 0;
+}
 
+void MipiCsiCamera::abort_start_() {
+  // Ignored if the stream was never turned on: VIDIOC_STREAMOFF then just reports an error.
+  if (this->fd_ >= 0)
+    this->stop_stream_();
+  this->release_video_();
+}
+
+void MipiCsiCamera::release_video_() {
+  if (this->fd_ >= 0) {
+    for (auto &buffer : this->buffers_) {
+      munmap(buffer.data, buffer.length);
+    }
+    this->buffers_.release();
+
+    // esp_video keeps the device open for the ISP, so closing it here does not free the frame buffers
+    v4l2_requestbuffers request{};
+    request.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    request.memory = V4L2_MEMORY_MMAP;
+    if (ioctl(this->fd_, VIDIOC_REQBUFS, &request) != 0) {
+      ESP_LOGW(TAG, "Freeing the frame buffers failed: %s", strerror(errno));
+    }
+
+    close(this->fd_);
+    this->fd_ = -1;
+  }
+  if (this->result_queue_ != nullptr)
+    xQueueReset(this->result_queue_);
+  this->frame_wanted_.store(false);
+  this->complete_request_();
+}
+
+void MipiCsiCamera::release_encoder_() {
+  this->encoder_.release();
 #ifdef USE_MIPI_CSI_ROTATION
   if (this->ppa_ != nullptr) {
     ppa_unregister_client(this->ppa_);
@@ -445,21 +574,6 @@ void MipiCsiCamera::fail_(const LogString *reason) {
   heap_caps_free(this->rotated_);
   this->rotated_ = nullptr;
 #endif
-
-  if (this->fd_ >= 0) {
-    // Ignored if the stream was never turned on: VIDIOC_STREAMOFF then just reports an error.
-    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    ioctl(this->fd_, VIDIOC_STREAMOFF, &type);
-
-    for (auto &buffer : this->buffers_) {
-      munmap(buffer.data, buffer.length);
-    }
-    this->buffers_.release();
-
-    close(this->fd_);
-    this->fd_ = -1;
-  }
-  this->mark_failed(reason);
 }
 
 static const LogString *flip_state(uint8_t flags, uint8_t set_bit, uint8_t on_bit) {
@@ -471,6 +585,7 @@ static const LogString *flip_state(uint8_t flags, uint8_t set_bit, uint8_t on_bi
 void MipiCsiCamera::dump_config() {
   ESP_LOGCONFIG(TAG,
                 "MIPI-CSI camera '%s':\n"
+                "  Enabled: %s\n"
                 "  Sensor: %s\n"
                 "  Resolution: %ux%u\n"
                 "  Capture format: %.4s\n"
@@ -478,9 +593,9 @@ void MipiCsiCamera::dump_config() {
                 "  Frame rate: %u fps\n"
                 "  Frame buffers: %u\n"
                 "  Flip: horizontal %s, vertical %s",
-                LOG_STR_ARG(this->get_log_name()), this->sensor_name_, this->width_, this->height_,
-                reinterpret_cast<const char *>(&this->fourcc_), this->encoder_.get_quality(), this->framerate_,
-                this->frame_buffer_count_,
+                LOG_STR_ARG(this->get_log_name()), YESNO(this->enabled_), this->sensor_name_, this->width_,
+                this->height_, reinterpret_cast<const char *>(&this->fourcc_), this->encoder_.get_quality(),
+                this->framerate_, this->frame_buffer_count_,
                 LOG_STR_ARG(flip_state(this->flip_flags_, FLIP_HORIZONTAL_SET, FLIP_HORIZONTAL_ON)),
                 LOG_STR_ARG(flip_state(this->flip_flags_, FLIP_VERTICAL_SET, FLIP_VERTICAL_ON)));
 #ifdef USE_MIPI_CSI_ROTATION
@@ -517,10 +632,20 @@ void MipiCsiCamera::capture_task(void *param) {
   // The stream runs continuously so that the ISP's auto exposure and white balance stay converged.
   // Frames nobody asked for are simply handed straight back to the driver.
   while (true) {
+    if (self->capture_state_.load() != CaptureState::CAPTURE_STATE_RUNNING) {
+      auto expected = CaptureState::CAPTURE_STATE_STOPPING;
+      if (self->capture_state_.compare_exchange_strong(expected, CaptureState::CAPTURE_STATE_STOPPED))
+        App.wake_loop_threadsafe();
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+      continue;
+    }
+
     v4l2_buffer buffer{};
     buffer.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buffer.memory = V4L2_MEMORY_MMAP;
     if (ioctl(self->fd_, VIDIOC_DQBUF, &buffer) != 0) {
+      if (errno == ETIMEDOUT)
+        continue;
       ESP_LOGW(TAG, "Dequeueing a frame failed: %s", strerror(errno));
       vTaskDelay(pdMS_TO_TICKS(CAPTURE_RETRY_DELAY_MS));
       continue;
@@ -552,6 +677,11 @@ void MipiCsiCamera::loop() {
   // encoder's output buffer for the next frame.
   if (this->current_image_ && this->current_image_.use_count() == 2) {
     this->current_image_.reset();
+  }
+
+  if (this->capture_state_.load() != CaptureState::CAPTURE_STATE_RUNNING) {
+    this->loop_stopped_();
+    return;
   }
 
   // Publish a frame the capture task has finished encoding.

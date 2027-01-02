@@ -1,0 +1,18 @@
+mipi_csi:
+  id: runtime_camera
+  enable_on_boot: false
+
+switch:
+  - platform: template
+    name: Camera Enabled
+    lambda: return id(runtime_camera).is_enabled();
+    turn_on_action:
+      - mipi_csi.enable:
+      - if:
+          condition:
+            not:
+              mipi_csi.enabled: runtime_camera
+          then:
+            - logger.log: Camera did not start
+    turn_off_action:
+      - mipi_csi.disable: runtime_camera

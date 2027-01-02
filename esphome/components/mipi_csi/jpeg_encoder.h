@@ -20,12 +20,15 @@ class JpegEncoder {
     this->config_.image_quality = quality;
   }
 
-  /// Allocates the encoder engine and its output buffer.
+  /// Allocates the encoder engine and its output buffer, unless they are still there from an earlier call.
   /// @param width Frame width in pixels.
   /// @param height Frame height in pixels.
   /// @param frame_size Size in bytes of one raw frame.
   /// @return true when the encoder is ready for use.
   bool init(uint16_t width, uint16_t height, size_t frame_size);
+
+  /// Frees what init() allocated. The output buffer must not be in use.
+  void release();
 
   /// Encodes one frame into the internal output buffer.
   /// @param frame Raw pixel data in the configured input format.
