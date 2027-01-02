@@ -271,10 +271,7 @@ async def to_code(config: ConfigType) -> None:
         whitening=config[CONF_WHITENING],
         power=power,
     )
-    table = cg.progmem_array(
-        cg.unique_global_id(f"{config[CONF_ID]}_registers", cg.uint8),
-        list(values),
-    )
+    table = cg.shared_progmem_array("cmt2300a_registers", cg.uint8, list(values))
     irq_pin = await cg.gpio_pin_expression(config[CONF_IRQ_PIN])
     var = await cg.new_component(config, table, irq_pin)
     fifo_config = {**config, CONF_CS_PIN: config[CONF_FIFO_CS_PIN]}

@@ -193,7 +193,7 @@ def main_cpp(
     [
         ("get_register_device().set_cs_pin(", 4),
         ("get_fifo_device().set_cs_pin(", 5),
-        ("CMT2300A(radio_registers, ", 16),
+        ("CMT2300A(cmt2300a_registers, ", 16),
     ],
 )
 def test_each_pin_has_its_use(main_cpp: str, use: str, number: int) -> None:
@@ -227,7 +227,7 @@ def test_on_packet_gets_its_variables_in_the_drivers_order(main_cpp: str) -> Non
 
 def test_registers_get_the_options(main_cpp: str) -> None:
     table = re.search(
-        r"radio_registers\[.*?\] PROGMEM = \{(.*?)\}", main_cpp, re.DOTALL
+        r"cmt2300a_registers\[\] PROGMEM = \{(.*?)\}", main_cpp, re.DOTALL
     )
     assert bytes(int(value, 0) for value in table[1].split(",")) == (
         registers.config_registers(
@@ -253,7 +253,7 @@ def test_an_id_like_the_register_table_is_allowed(
     config = tmp_path / "config.yaml"
     config.write_text(
         component_config_path("all_options.yaml").read_text(encoding="utf-8")
-        + "\nglobals:\n  - id: radio_registers\n    type: int\n",
+        + "\nglobals:\n  - id: cmt2300a_registers\n    type: int\n",
         encoding="utf-8",
     )
-    assert "CMT2300A(radio_registers_2, " in generate_main(config)
+    assert "CMT2300A(cmt2300a_registers_2, " in generate_main(config)
