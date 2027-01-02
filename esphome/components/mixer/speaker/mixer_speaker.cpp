@@ -359,8 +359,10 @@ bool MixerSpeaker::has_other_source_playing(const SourceSpeaker *source) const {
 }
 
 void MixerSpeaker::stop_output() {
-  // Audio already mixed for the output would otherwise play once the output takes writes again
-  xEventGroupSetBits(this->event_group_, MIXER_TASK_COMMAND_DROP_MIXED);
+  // Audio already mixed for the output would otherwise play once the output takes writes again. Without a task
+  // nothing is mixed, and a stray bit would keep loop() enabled
+  if (this->task_.is_created())
+    xEventGroupSetBits(this->event_group_, MIXER_TASK_COMMAND_DROP_MIXED);
   this->output_speaker_->stop();
 }
 
