@@ -41,3 +41,19 @@ def test_value_list_lambda_tables_are_not_shared(
     stateful = [name for name, body in tables if "static float n" in body]
     assert len(stateful) == 2
     assert stateful[0] != stateful[1]
+
+
+def test_filter_out_nan_needs_no_value_table(
+    generate_main: Callable[[str], str],
+) -> None:
+    """A list of only NaN is one shared NaN check; NaN next to a value still needs the table."""
+    main_cpp = generate_main("tests/component_tests/sensor/test_filter_out_nan.yaml")
+
+    checks = re.findall(
+        r"(\w+)\(float x\) \{\s+if \(std::isnan\(x\)\)\s+return \{\};\s+return x;\s+\}",
+        main_cpp,
+    )
+    assert len(checks) == 1
+    assert main_cpp.count(f"sensor::ApplyFilter<{checks[0]}>();") == 2
+    assert main_cpp.count("TemplatableFn<float>()}") == 1
+    assert main_cpp.count(") sensor::FilterOutValueFilter(") == 1
