@@ -24,6 +24,12 @@ def CONFIG_SCHEMA(config: ConfigType) -> ConfigType:
     return zephyr_config_schema(config, VARIANT_MODULES, PLATFORM_STM32)
 
 
+def FINAL_VALIDATE_SCHEMA(config: ConfigType) -> None:
+    from esphome.components.zephyr.framework import validate_environment_variables
+
+    validate_environment_variables(config)
+
+
 def run_compile(args: Namespace, config: ConfigType) -> bool:
     # Until the Zephyr build lands; without this the build falls through to PlatformIO
     raise EsphomeError("Building stm32 firmware is not supported yet")

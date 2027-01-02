@@ -233,6 +233,11 @@ def get_loop_interval() -> TimePeriodMilliseconds:
     )
 
 
+def environment_variables() -> dict[str, str]:
+    """Return the build's environment variables from the configuration; for final validation."""
+    return fv.full_config.get()[CONF_ESPHOME][CONF_ENVIRONMENT_VARIABLES]
+
+
 def debug_scheduler_enabled() -> bool:
     """Whether the configuration turns on debug_scheduler; for code generation."""
     return CORE.config[CONF_ESPHOME][CONF_DEBUG_SCHEDULER]
