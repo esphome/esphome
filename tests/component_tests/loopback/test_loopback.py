@@ -29,6 +29,8 @@ def test_merged_loopback_registers_with_target(
         ),
         ("merge_shared_output.yaml", "need different output_speaker"),
         ("merge_shared_through_resampler.yaml", "need different output_speaker"),
+        ("merge_shared_through_loopback.yaml", "need different output_speaker"),
+        ("merge_shared_through_router.yaml", "need different output_speaker"),
         ("merge_other_rate.yaml", "needs the same sample_rate"),
         ("merge_task_stack_in_psram.yaml", "A merged loopback has no task of its own"),
         ("mic_rate_not_divisor.yaml", "must divide the playback rate 48000 evenly"),

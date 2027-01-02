@@ -100,16 +100,28 @@ def _validate_output(config: ConfigType) -> ConfigType:
     )(config)
 
 
-def _played_output(output_id: Any) -> str:
-    # A resampler reports the frames its output played, so look through it to the speaker that plays them.
-    seen = set()
-    while (key := str(output_id)) not in seen:
+CONF_OUTPUT_SPEAKERS = "output_speakers"
+# Speakers that pass the played frames of the speakers they wrap on to their own listeners
+FORWARDING = {"resampler", "loopback", "router"}
+
+
+def _played_outputs(output_id: Any) -> set[str]:
+    """Return the speakers whose played frames reach a loopback that wraps this output."""
+    found: set[str] = set()
+    seen: set[str] = set()
+    pending = [output_id]
+    while pending:
+        if (key := str(output_id := pending.pop())) in seen:
+            continue
         seen.add(key)
         declaring = fv.get_declaring_config(output_id)
-        if declaring.get(CONF_PLATFORM) != "resampler":
-            break
-        output_id = declaring[CONF_OUTPUT_SPEAKER]
-    return str(output_id)
+        if declaring.get(CONF_PLATFORM) not in FORWARDING:
+            found.add(key)
+        elif (inner := declaring.get(CONF_OUTPUT_SPEAKER)) is not None:
+            pending.append(inner)
+        else:
+            pending.extend(declaring.get(CONF_OUTPUT_SPEAKERS, []))
+    return found
 
 
 def _validate_merge(config: ConfigType) -> ConfigType:
@@ -128,10 +140,14 @@ def _validate_merge(config: ConfigType) -> ConfigType:
             f"At most {MAX_MERGED} loopback speakers can merge into the same microphone",
             path=[CONF_MERGE_INTO],
         )
-    # Every frame an output reports as played advances the history of each loopback that wraps it, so two loopbacks
-    # of one microphone cannot share an output.
-    outputs = [_played_output(entry[CONF_OUTPUT_SPEAKER]) for entry in [other, *merged]]
-    if outputs.count(_played_output(config[CONF_OUTPUT_SPEAKER])) > 1:
+    # Every frame an output reports as played advances the history of each loopback that wraps it, also through
+    # resamplers, loopbacks and routers, so two loopbacks of one microphone cannot share an output.
+    own = _played_outputs(config[CONF_OUTPUT_SPEAKER])
+    if any(
+        own & _played_outputs(entry[CONF_OUTPUT_SPEAKER])
+        for entry in [other, *merged]
+        if str(entry[CONF_ID]) != str(config[CONF_ID])
+    ):
         raise cv.Invalid(
             "Loopback speakers merged into the same microphone need different output_speaker",
             path=[CONF_OUTPUT_SPEAKER],
