@@ -10,6 +10,9 @@
 #include "esphome/components/ble_client/ble_client.h"
 #include "esphome/components/climate/climate.h"
 #include "esphome/components/esp32_ble_tracker/esp32_ble_tracker.h"
+#ifdef USE_DAIKIN_MADOKA_HOURS
+#include "esphome/components/sensor/sensor.h"
+#endif
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -37,6 +40,18 @@ struct Query {
 
 class DaikinMadoka final : public climate::Climate, public esphome::ble_client::BLEClientNode, public PollingComponent {
  public:
+#ifdef USE_DAIKIN_MADOKA_HOURS
+  // In wire order, selectors 0x40 through 0x42.
+  SUB_SENSORS((indoor_hours, "Indoor hours"), (fan_hours, "Fan hours"), (power_hours, "Powered hours"))
+  // Totals since boot for diagnostic lambdas. They are independent of the per-connection retry limit.
+  uint32_t hour_empty_count() const { return this->hour_empty_count_; }
+  uint32_t hour_session_count() const { return this->hour_session_count_; }
+  uint32_t hour_ack_count() const { return this->hour_ack_count_; }
+  uint32_t hour_group_count() const { return this->hour_group_count_; }
+  uint32_t hour_valid_count() const { return this->hour_valid_count_; }
+  void enable_hour_request() { this->hour_request_enabled_ = true; }
+  void set_hours_start_delay(uint32_t delay_ms) { this->hours_start_delay_ms_ = delay_ms; }
+#endif
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                            esp_ble_gattc_cb_param_t *param) override;
@@ -95,6 +110,41 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   static constexpr uint32_t QUERY_TIMEOUT_ID = 0;
   static constexpr uint32_t PUBLISH_TIMEOUT_ID = 1;
   static constexpr uint32_t POST_MODE_READ_TIMEOUT_ID = 2;
+
+#ifdef USE_DAIKIN_MADOKA_HOURS
+  static constexpr uint8_t HOUR_COUNT = 3;
+  static constexpr uint32_t HOURS_WARMUP_ID = 0x30000;
+  static constexpr uint32_t HOURS_ACCESS_ID = 0x30001;
+  static constexpr uint32_t HOURS_GROUP_ID = 0x30002;
+  static constexpr uint32_t HOURS_READ_ID = 0x30003;  // One per counter
+  static constexpr uint32_t HOURS_EXPIRE_ID = HOURS_READ_ID + HOUR_COUNT;
+
+  bool check_hours_link_();
+  bool hours_busy_() const;
+  void start_hours_();
+  void stop_hours_(bool reauth = false);
+  void schedule_hour_(uint8_t index, uint8_t step, uint32_t delay_ms);
+  void schedule_hours_group_(uint8_t step, uint32_t delay_ms);
+  void schedule_hour_retry_();
+  void confirm_hour_access_();
+  void request_hour_access_();
+  void receive_hours_(std::span<const uint8_t> msg);
+
+  uint32_t hour_empty_count_{0};
+  uint32_t hour_session_count_{0};
+  uint32_t hour_ack_count_{0};
+  uint32_t hour_group_count_{0};
+  uint32_t hour_valid_count_{0};
+  uint32_t hours_start_delay_ms_{6700};
+  uint8_t hour_request_attempts_{0};
+  uint8_t pending_hours_{0};
+  uint8_t probed_hours_{0};
+  bool hour_request_enabled_ : 1 {false};
+  bool hours_active_ : 1 {false};
+  bool hour_warmup_finished_ : 1 {false};
+  bool empty_hour_reply_ : 1 {false};
+  bool hour_access_confirmed_ : 1 {false};
+#endif
 };
 
 }  // namespace esphome::daikin_madoka
