@@ -1,6 +1,5 @@
 from dataclasses import dataclass, field
 import logging
-from typing import Any
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -33,7 +32,6 @@ from esphome.const import (
     CONF_NUMBER,
 )
 from esphome.core import CORE, ID, Lambda, core_data_accessor
-from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import ConfigType
 
 from . import registers
@@ -78,20 +76,7 @@ def _note_sender(config: ConfigType) -> ConfigType:
     return config
 
 
-@schema_extractor("schema")
-def validate_raw_data(value: Any) -> bytes | list[int]:
-    if value is SCHEMA_EXTRACT:
-        return cv.ensure_list(cv.hex_uint8_t)
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
-validate_packet_data = cv.All(validate_raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
+validate_packet_data = cv.All(cv.raw_data, cv.Length(min=1, max=MAX_PACKET_SIZE))
 
 
 def airtime_settings(config: ConfigType) -> ConfigType:
