@@ -598,9 +598,10 @@ def test_shrink_drops_a_bare_validator_beside_config_vars(
     assert output["other"]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "check"}
 
 
+@pytest.mark.parametrize("direct_user", [False, True])
 @pytest.mark.parametrize("wrapper_first", [False, True])
 def test_shrink_spreads_a_simple_type_through_a_wrapper(
-    monkeypatch: pytest.MonkeyPatch, wrapper_first: bool
+    monkeypatch: pytest.MonkeyPatch, wrapper_first: bool, direct_user: bool
 ) -> None:
     """cv.All(raw_data, cv.Length()) has the data type of raw_data."""
     output = {
@@ -608,14 +609,17 @@ def test_shrink_spreads_a_simple_type_through_a_wrapper(
         "mod": {"schemas": {"payload": _schema(None, ["core.raw_data"])}},
         "one": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.payload"])}},
         "two": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.payload"])}},
-        "three": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["core.raw_data"])}},
     }
+    if direct_user:
+        output["three"] = {
+            "schemas": {"CONFIG_SCHEMA": _schema(None, ["core.raw_data"])}
+        }
     if wrapper_first:
         output = dict(reversed(output.items()))
     _shrink(monkeypatch, output)
 
     assert output["mod"]["schemas"] == {}
-    for mod in ("one", "two", "three"):
+    for mod in output.keys() - {"core", "mod"}:
         assert output[mod]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "raw_data"}
 
 
