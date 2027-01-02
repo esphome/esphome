@@ -2103,3 +2103,26 @@ def test_validate_friendly_name_with_suffix(
     # Without the suffix nothing is appended
     config[CONF_NAME_ADD_MAC_SUFFIX] = False
     assert validate_friendly_name_with_suffix(config) == config
+
+
+def test_compile_process_limit_above_local_cpu_count_is_valid() -> None:
+    """A limit for a larger remote builder must validate on a small host."""
+    result = config.CONFIG_SCHEMA(
+        {
+            CONF_NAME: "test-device",
+            CONF_BUILD_PATH: "build",
+            "compile_process_limit": 1024,
+        }
+    )
+    assert result["compile_process_limit"] == 1024
+
+
+def test_compile_process_limit_must_be_positive() -> None:
+    with pytest.raises(cv.Invalid, match="at least 1"):
+        config.CONFIG_SCHEMA(
+            {
+                CONF_NAME: "test-device",
+                CONF_BUILD_PATH: "build",
+                "compile_process_limit": 0,
+            }
+        )

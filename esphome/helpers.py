@@ -432,6 +432,22 @@ def get_usable_cpu_count() -> int:
     return count or 1
 
 
+def effective_compile_process_limit(limit: int | None) -> int | None:
+    """Return the compile jobs to use on this machine for a configured limit.
+
+    ``compile_process_limit`` is portable configuration: it may be validated
+    on a machine with fewer CPUs (for example a dashboard host) than the
+    machine that eventually compiles the firmware (for example a remote
+    builder), so validation must not reject values above the validating
+    machine's CPU count. The limit is therefore clamped here, at compile
+    time, to the CPUs usable by the building machine. ``None`` means no
+    explicit limit was configured and the toolchain default applies.
+    """
+    if limit is None:
+        return None
+    return max(1, min(limit, get_usable_cpu_count()))
+
+
 def get_bool_env(var, default=False):
     """Read a boolean env var: the ``cv.boolean`` spellings plus ``1``/``0``;
     anything else falls through to ``bool(value)``."""

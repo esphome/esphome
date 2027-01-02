@@ -15,6 +15,7 @@ from esphome.framework_helpers import strip_win_long_path_prefix
 from esphome.helpers import (
     add_git_ceiling_directory,
     copy_file_if_changed,
+    effective_compile_process_limit,
     rmtree,
     write_file,
 )
@@ -371,8 +372,10 @@ def run_compile(config, verbose):
 
     prefetch_platformio_packages()
     args = []
-    if CONF_COMPILE_PROCESS_LIMIT in config[CONF_ESPHOME]:
-        args += [f"-j{config[CONF_ESPHOME][CONF_COMPILE_PROCESS_LIMIT]}"]
+    if jobs := effective_compile_process_limit(
+        config[CONF_ESPHOME].get(CONF_COMPILE_PROCESS_LIMIT)
+    ):
+        args += [f"-j{jobs}"]
     return run_platformio_cli_run(config, verbose, *args)
 
 

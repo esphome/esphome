@@ -1555,6 +1555,17 @@ def _hint_env(tmp_path: Path, **run_kwargs: object) -> Iterator:
         yield mock_run
 
 
+def test_build_jobs_clamps_process_limit_to_builder_cpus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A limit above the builder's CPUs is clamped at compile time."""
+    config = {CONF_ESPHOME: {"compile_process_limit": 6}}
+    monkeypatch.setattr("esphome.helpers.get_usable_cpu_count", lambda: 4)
+    assert toolchain._build_jobs(config) == 4
+    monkeypatch.setattr("esphome.helpers.get_usable_cpu_count", lambda: 10)
+    assert toolchain._build_jobs(config) == 6
+
+
 def test_print_hints_shows_idf_advice(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

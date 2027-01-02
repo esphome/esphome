@@ -1117,9 +1117,15 @@ def test_run_platformio_cli_run_without_verbose(
     )
 
 
-def test_run_compile(setup_core: Path, mock_run_platformio_cli_run: Mock) -> None:
+def test_run_compile(
+    setup_core: Path,
+    mock_run_platformio_cli_run: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Test run_compile with process limit."""
     from esphome.const import CONF_COMPILE_PROCESS_LIMIT, CONF_ESPHOME
+
+    monkeypatch.setattr("esphome.helpers.get_usable_cpu_count", lambda: 10)
 
     CORE.build_path = str(setup_core / "build" / "test")
     config = {CONF_ESPHOME: {CONF_COMPILE_PROCESS_LIMIT: 4}}
@@ -1131,6 +1137,28 @@ def test_run_compile(setup_core: Path, mock_run_platformio_cli_run: Mock) -> Non
         toolchain.run_compile(config, verbose=True)
 
     # The only wiring of the prefetch into a build lives here
+    mock_prefetch.assert_called_once_with()
+    mock_run_platformio_cli_run.assert_called_once_with(config, True, "-j4")
+
+
+def test_run_compile_clamps_process_limit_to_builder_cpus(
+    setup_core: Path,
+    mock_run_platformio_cli_run: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A limit above the builder's CPUs is clamped at compile time."""
+    from esphome.const import CONF_COMPILE_PROCESS_LIMIT, CONF_ESPHOME
+
+    monkeypatch.setattr("esphome.helpers.get_usable_cpu_count", lambda: 4)
+    CORE.build_path = str(setup_core / "build" / "test")
+    config = {CONF_ESPHOME: {CONF_COMPILE_PROCESS_LIMIT: 6}}
+    mock_run_platformio_cli_run.return_value = 0
+
+    with patch(
+        "esphome.platformio.prefetch.prefetch_platformio_packages"
+    ) as mock_prefetch:
+        toolchain.run_compile(config, verbose=True)
+
     mock_prefetch.assert_called_once_with()
     mock_run_platformio_cli_run.assert_called_once_with(config, True, "-j4")
 

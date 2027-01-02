@@ -91,7 +91,8 @@ def test_run_compile_build_failure(tmp_path: Path) -> None:
     mock_compdb.assert_called_once()
 
 
-def test_run_compile_success(tmp_path: Path) -> None:
+def test_run_compile_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("esphome.helpers.get_usable_cpu_count", lambda: 10)
     with (
         patch.object(framework, "check_and_install", return_value=_paths(tmp_path)),
         patch.object(framework, "get_build_env", return_value={}),

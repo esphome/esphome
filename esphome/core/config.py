@@ -538,7 +538,7 @@ CONFIG_SCHEMA = cv.All(
                 CONF_COMPILE_PROCESS_LIMIT,
                 default=_compile_process_limit_default,
                 visibility=cv.Visibility.ADVANCED,
-            ): cv.int_range(min=1, max=get_usable_cpu_count()),
+            ): cv.int_range(min=1),
             cv.Optional(CONF_AREAS, default=[]): cv.ensure_list(AREA_SCHEMA),
             cv.Optional(CONF_DEVICES, default=[]): cv.ensure_list(DEVICE_SCHEMA),
         }
