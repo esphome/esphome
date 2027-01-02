@@ -52,10 +52,8 @@ static const UBaseType_t ANNOUNCEMENT_PIPELINE_TASK_PRIORITY = 1;
 
 ESPHOME_LOG_TAG(TAG, "speaker_media_player");
 
-static constexpr uint32_t UNPAUSE_MEDIA_INTERVAL_ID = 0;
-static constexpr uint32_t NEXT_ANNOUNCEMENT_TIMEOUT_ID = 1;
-static constexpr uint32_t NEXT_MEDIA_TIMEOUT_ID = 2;
-static constexpr uint32_t UNPAUSE_ANNOUNCEMENT_INTERVAL_ID = 3;
+static constexpr uint32_t NEXT_ANNOUNCEMENT_TIMEOUT_ID = 0;
+static constexpr uint32_t NEXT_MEDIA_TIMEOUT_ID = 1;
 
 void SpeakerMediaPlayer::setup() {
 #ifdef USE_SPEAKER_MEDIA_PLAYER_ON_OFF
@@ -122,16 +120,7 @@ void SpeakerMediaPlayer::stop_and_unpause_media_() {
     this->media_item_end_.clear();
   }
   this->media_pipeline_->stop();
-  this->unpause_media_remaining_ = 3;
-  this->set_interval(UNPAUSE_MEDIA_INTERVAL_ID, 50, [this]() {
-    if (this->media_pipeline_state_ == AudioPipelineState::STOPPED) {
-      this->cancel_interval(UNPAUSE_MEDIA_INTERVAL_ID);
-      this->media_pipeline_->set_pause_state(false);
-      this->is_paused_ = false;
-    } else if (--this->unpause_media_remaining_ == 0) {
-      this->cancel_interval(UNPAUSE_MEDIA_INTERVAL_ID);
-    }
-  });
+  this->unpause_media_pending_ = true;
 }
 
 void SpeakerMediaPlayer::watch_media_commands_() {
@@ -221,12 +210,16 @@ void SpeakerMediaPlayer::watch_media_commands_() {
             publish_state();
           }
 #endif
-          if ((this->media_pipeline_ != nullptr) && (this->is_paused_)) {
+          // A stop during the delay between items leaves only the pipeline paused, waiting on the pending unpause
+          if ((this->media_pipeline_ != nullptr) && (this->is_paused_ || this->unpause_media_pending_)) {
             this->media_pipeline_->set_pause_state(false);
           }
           this->is_paused_ = false;
+          this->unpause_media_pending_ = false;
           break;
         case media_player::MEDIA_PLAYER_COMMAND_PAUSE:
+          // A pause asked for after a stop outlasts the unpause that stop was waiting to do
+          this->unpause_media_pending_ = false;
           if ((this->media_pipeline_ != nullptr) && (!this->is_paused_)) {
             this->media_pipeline_->set_pause_state(true);
           }
@@ -257,15 +250,7 @@ void SpeakerMediaPlayer::watch_media_commands_() {
               this->announcement_playlist_.clear();
               this->announcement_item_failed_ = false;
               this->announcement_pipeline_->stop();
-              this->unpause_announcement_remaining_ = 3;
-              this->set_interval(UNPAUSE_ANNOUNCEMENT_INTERVAL_ID, 50, [this]() {
-                if (this->announcement_pipeline_state_ == AudioPipelineState::STOPPED) {
-                  this->cancel_interval(UNPAUSE_ANNOUNCEMENT_INTERVAL_ID);
-                  this->announcement_pipeline_->set_pause_state(false);
-                } else if (--this->unpause_announcement_remaining_ == 0) {
-                  this->cancel_interval(UNPAUSE_ANNOUNCEMENT_INTERVAL_ID);
-                }
-              });
+              this->unpause_announcement_pending_ = true;
             }
           } else {
             if (this->media_pipeline_ != nullptr) {
@@ -277,6 +262,7 @@ void SpeakerMediaPlayer::watch_media_commands_() {
 
           break;
         case media_player::MEDIA_PLAYER_COMMAND_TOGGLE:
+          this->unpause_media_pending_ = false;
           if (this->media_pipeline_ != nullptr) {
             if (this->is_paused_) {
               this->media_pipeline_->set_pause_state(false);
@@ -372,6 +358,13 @@ void SpeakerMediaPlayer::loop() {
       old_media_pipeline_state != AudioPipelineState::STOPPED) {
     this->media_item_end_.pipeline_stopped(old_media_pipeline_state == AudioPipelineState::PLAYING);
   }
+  // A stop while paused clears the pause only once the pipeline has stopped, so none of the paused audio plays; a
+  // speaker can take its idle timeout to stop
+  if (this->unpause_media_pending_ && this->media_pipeline_state_ == AudioPipelineState::STOPPED) {
+    this->unpause_media_pending_ = false;
+    this->media_pipeline_->set_pause_state(false);
+    this->is_paused_ = false;
+  }
 
   if (this->media_pipeline_state_ == AudioPipelineState::ERROR_READING) {
     ESP_LOGE(TAG, "The media pipeline's file reader encountered an error.");
@@ -384,6 +377,10 @@ void SpeakerMediaPlayer::loop() {
   AudioPipelineState old_announcement_pipeline_state = this->announcement_pipeline_state_;
   if (this->announcement_pipeline_ != nullptr) {
     this->announcement_pipeline_state_ = this->announcement_pipeline_->process_state();
+  }
+  if (this->unpause_announcement_pending_ && this->announcement_pipeline_state_ == AudioPipelineState::STOPPED) {
+    this->unpause_announcement_pending_ = false;
+    this->announcement_pipeline_->set_pause_state(false);
   }
 
   if (this->announcement_pipeline_state_ == AudioPipelineState::ERROR_READING) {
