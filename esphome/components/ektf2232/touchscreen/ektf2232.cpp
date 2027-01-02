@@ -62,7 +62,10 @@ void EKTF2232Touchscreen::update_touches() {
   int16_t x_raw, y_raw;
 
   uint8_t raw[8];
-  this->read(raw, 8);
+  if (!this->status_comm_result(this->read(raw, 8) == i2c::ERROR_OK)) {
+    this->skip_update_ = true;
+    return;
+  }
   for (int i = 0; i < 8; i++) {
     if (raw[7] & (1 << i))
       touch_count++;
