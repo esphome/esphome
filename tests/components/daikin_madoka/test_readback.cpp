@@ -199,13 +199,41 @@ TEST_F(MadokaReadback, FanChangeKeepsPendingPowerDeadline) {
   this->expect_one_follow_up();
 }
 
-TEST_F(MadokaReadback, DisconnectCancelsTheReadAcrossReconnection) {
+TEST_F(MadokaReadback, DisconnectOrCloseCancelsTheReadAcrossReconnection) {
+  for (auto event : {ESP_GATTC_DISCONNECT_EVT, ESP_GATTC_CLOSE_EVT}) {
+    SCOPED_TRACE(event);
+    this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
+    this->expect_commands({CMD_SET_SETTING_STATUS});
+    this->unit_.advance(1000);
+    this->expect_poll();
+    this->unit_.node_state = espbt::ClientState::IDLE;
+    this->unit_.gattc_event_handler(event, 0, nullptr);
+    EXPECT_FALSE(this->unit_.has_timeout_in(1000));
+    this->connect();
+    this->unit_.advance(10000);
+    this->expect_poll();  // Registration only
+  }
+}
+
+TEST_F(MadokaReadback, BluetoothShutdownCancelsTheReadWhileTheQueueIsIdle) {
   this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
   this->expect_commands({CMD_SET_SETTING_STATUS});
   this->unit_.advance(1000);
   this->expect_poll();
-  this->unit_.node_state = espbt::ClientState::IDLE;
-  this->unit_.gattc_event_handler(ESP_GATTC_DISCONNECT_EVT, 0, nullptr);
+  ASSERT_TRUE(this->unit_.has_timeout_in(1000));
+  this->unit_.ble_before_disabled_event_handler();
+  EXPECT_FALSE(this->unit_.has_timeout_in(1000));
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  this->expect_commands({});
+  this->connect();
+  this->unit_.advance(10000);
+  this->expect_poll();  // Registration only
+}
+
+TEST_F(MadokaReadback, ReauthenticationDropsQueuedPowerAndThePendingModeRead) {
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  this->expect_commands({CMD_SET_OPERATION_MODE});
+  this->unit_.advance(100);  // Reauthenticate during the 600 ms mode cooldown, without a disconnect event.
   this->connect();
   this->unit_.advance(10000);
   this->expect_poll();  // Registration only
