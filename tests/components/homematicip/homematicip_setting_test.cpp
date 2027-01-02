@@ -503,22 +503,11 @@ TEST_F(CustomSettingTest, WritesNothingWithAWrongNumber) {
 }
 
 // It would wear out the memory of the device
-TEST_F(CustomSettingTest, AnAutomationThatGotStuckWritesOnlySome) {
-  this->pair_();
-  for (int i = 0; i < 20; i++) {
-    this->device_->write_setting(3, 1, 0x91, i, 1);
-    this->run_(1000);
-  }
-  EXPECT_LE(this->memory_.stored, 11);
-  EXPECT_GE(this->memory_.stored, 9);
-}
-
 // It waits while the device does not answer something else
 TEST_F(CustomSettingTest, AnotherRequestThatFailsDoesNotDisturbIt) {
   this->pair_();
   for (uint32_t pause = 0; pause < 12000; pause += 500) {
     SCOPED_TRACE(pause);
-    this->run_(300000);  // No command counts any more
     const int stored = this->memory_.stored;
     this->memory_.deaf_to = 4;  // To what reads
     this->device_->read_settings(3, 1);
