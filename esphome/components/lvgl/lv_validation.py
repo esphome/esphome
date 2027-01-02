@@ -1,3 +1,4 @@
+from copy import copy
 import re
 from typing import Any
 
@@ -18,7 +19,7 @@ from esphome.const import CONF_ARGS, CONF_FORMAT, CONF_ID, CONF_TIME, CONF_VALUE
 from esphome.core import CORE, ID, Lambda
 from esphome.cpp_generator import MockObj, StaticCastExpression
 from esphome.cpp_types import ESPTime, int32, uint32
-from esphome.helpers import cpp_string_escape
+from esphome.helpers import add_class_to_obj, cpp_string_escape
 from esphome.schema_extractors import SCHEMA_EXTRACT, schema_extractor
 from esphome.types import Expression, SafeExpType
 
@@ -65,13 +66,22 @@ opacity = LValidator(
 )
 
 
+class ValidatedColor:
+    """Mark static LVGL colours for display queries."""
+
+
 @schema_extractor("one_of")
 def color(value):
     if value == SCHEMA_EXTRACT:
         return ["hex color value", "color ID"]
-    return cv.Any(cv.int_, cv.one_of(*CSS_COLORS, lower=True), cv.use_id(ColorStruct))(
-        value
-    )
+    validated = cv.Any(
+        cv.int_, cv.one_of(*CSS_COLORS, lower=True), cv.use_id(ColorStruct)
+    )(value)
+    # cv.int_ also accepts booleans, which cannot be subclassed.
+    if isinstance(validated, bool):
+        return validated
+    # Keep the marker local to this occurrence, even for YAML aliases.
+    return add_class_to_obj(copy(validated), ValidatedColor)
 
 
 def get_component_colors(value):

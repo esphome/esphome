@@ -1,0 +1,107 @@
+esphome:
+  name: lvgl-colors
+
+host:
+
+display:
+  - platform: snapshot
+    id: panel
+    dimensions: {width: 320, height: 240}
+  - platform: snapshot
+    id: mirror
+    dimensions: {width: 320, height: 240}
+  - platform: snapshot
+    id: controls
+    dimensions: {width: 320, height: 240}
+
+color:
+  - id: accent
+    hex: FEDCBA
+
+sensor:
+  - platform: template
+    id: reading
+    on_value:
+      - lvgl.canvas.fill:
+          id: swatch
+          color: 0x112233
+      - lvgl.update:
+          lvgl_id: control_ui
+          bottom_layer:
+            bg_color: 0x334455
+      - lvgl.style.update:
+          id: control_style
+          border_color: 0x556677
+      - lvgl.theme.update:
+          label:
+            text_color: 0x223344
+      - lvgl.label.update:
+          id: result_label
+          text_color: 0xA1B2C3
+      - lvgl.widget.update:
+          id: [result_label, control_button]
+          border_color: 0x445566
+
+lvgl:
+  - displays: [panel, mirror]
+    bg_color: accent
+    gradients:
+      - id: fade_gradient
+        direction: HOR
+        stops:
+          - color: accent
+            position: 0%
+          - color: white
+            position: 100%
+    widgets:
+      - label:
+          id: result_label
+          styles: control_style
+          text: "red"
+          text_color: !lambda return lv_color_black();
+          pressed:
+            bg_color: RED
+      - meter:
+          scales:
+            - ticks: {count: 11}
+              indicators:
+                - tick_style:
+                    color_start: 0x123456
+                    color_end: &end 0x000010
+                    start_value: 0
+                    end_value: 100
+    animations:
+      - id: fade
+        widgets:
+          - id: result_label
+            bg_color: {from: red, to: blue}
+            x: {from: 5, to: 10}
+  - displays: controls
+    id: control_ui
+    style_definitions:
+      - id: control_style
+        border_width: 1
+        bg_grad: shared_gradient
+    gradients:
+      - id: shared_gradient
+        direction: HOR
+        stops:
+          - color: 0x1122FF
+            position: 0%
+          - color: 0x1122AA
+            position: 100%
+    theme:
+      label:
+        text_color: 0x010203
+    widgets:
+      - canvas:
+          id: swatch
+          width: *end
+          height: 16
+      - button:
+          styles: control_style
+          id: control_button
+          on_click:
+            - lvgl.label.update:
+                id: result_label
+                text_color: 0xABCDEF
