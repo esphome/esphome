@@ -1,0 +1,84 @@
+esphome:
+  name: lvgl-bs-initial-state
+  on_boot:
+    priority: -100
+    then:
+      - logger.log: "BOOT DONE"
+host:
+api:
+logger:
+  level: DEBUG
+
+display:
+  - platform: snapshot
+    id: snapshot_display
+    auto_clear_enabled: false
+    dimensions:
+      width: 100
+      height: 100
+
+binary_sensor:
+  # Created in generated code before the listener blocks are installed; the initial state must still
+  # reach the automations
+  - platform: lvgl
+    id: checked_sensor
+    widget: check_button
+    state: CHECKED
+    trigger_on_initial_state: true
+    on_state:
+      - logger.log:
+          format: "INITIAL on_state x=%d"
+          args: [x]
+    on_press:
+      - logger.log: "INITIAL on_press"
+  # Its initial automation checks second_button before second_sensor's own initial publish runs
+  - platform: lvgl
+    id: first_sensor
+    widget: first_button
+    state: CHECKED
+    trigger_on_initial_state: true
+    on_state:
+      - lambda: |-
+          lv_obj_add_state(id(second_button), LV_STATE_CHECKED);
+          lv_obj_send_event(id(second_button), lvgl::lv_update_event, nullptr);
+  # Its event handler is added after its initial publish, so the state reaches it only once, even
+  # through a filter that still holds it
+  - platform: lvgl
+    id: second_sensor
+    widget: second_button
+    state: CHECKED
+    trigger_on_initial_state: true
+    filters:
+      - delayed_on: 50ms
+    on_raw_value:
+      - logger.log:
+          format: "SECOND on_raw_value x=%d"
+          args: [x]
+    on_state:
+      - logger.log:
+          format: "SECOND on_state x=%d"
+          args: [x]
+  # Without trigger_on_initial_state the first state reaches no automation
+  - platform: lvgl
+    id: quiet_sensor
+    widget: check_button
+    state: CHECKED
+    on_state:
+      - logger.log: "QUIET on_state"
+
+lvgl:
+  displays: snapshot_display
+  widgets:
+    - button:
+        id: check_button
+        checkable: true
+        state:
+          checked: true
+    - button:
+        id: first_button
+        checkable: true
+        state:
+          checked: true
+    - button:
+        id: second_button
+        checkable: true

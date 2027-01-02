@@ -22,12 +22,10 @@ class CounterSensor final : public sensor::Sensor, public Component {
   /// From the counted sensor's listener block: increment by one for each state it publishes.
   void on_source_update(float /*state*/) { this->increment(); }
 
-  /// Increment by one each time the given binary sensor changes to true.
-  template<typename T> void count_true_from(T *source) {
-    source->add_on_state_callback([this](bool state) {
-      if (state)
-        this->increment();
-    });
+  /// From the counted binary sensor's listener block: increment by one each time it changes to true.
+  void on_source_state(bool state) {
+    if (state)
+      this->increment();
   }
 
   void set_value(int64_t value);

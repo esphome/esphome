@@ -19,13 +19,7 @@ constexpr uint32_t LONG_PRESS_TIMER_ID = 256 * TIMERS_PER_AUTOMATION;
 
 void PressTracker::setup() {
 #ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
-#ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
-  if (this->count_ > 0)
-#endif
-  {
-    this->last_state_ = this->parent_->get_state_default(false);
-    this->parent_->add_on_state_callback([this](bool state) { this->on_state_(state); });
-  }
+  this->last_state_ = this->parent_->get_state_default(false);
 #endif
 #ifdef USE_BINARY_SENSOR_LONG_PRESS_TRIGGER
   if (this->long_press_ != nullptr) {

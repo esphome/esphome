@@ -14,9 +14,6 @@
 #include "esp_zigbee.h"
 #include "zigbee_esp32.h"
 
-#ifdef USE_BINARY_SENSOR
-#include "esphome/components/binary_sensor/binary_sensor.h"
-#endif
 #ifdef USE_SWITCH
 #include "esphome/components/switch/switch.h"
 #endif
@@ -43,7 +40,11 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
   }
 #endif
 #ifdef USE_BINARY_SENSOR
-  template<typename T> void connect(binary_sensor::BinarySensor *sensor);
+  /// From a binary sensor's full state listener block, which also gets the first state.
+  template<typename T> void set_full_binary_state(optional<bool> /*previous*/, optional<bool> value) {
+    if (value.has_value())
+      this->set_attr((T) (this->scale_ * *value));
+  }
 #endif
 #ifdef USE_SWITCH
   template<typename T> void connect(switch_::Switch *device);
@@ -55,15 +56,6 @@ class ZigbeeAttribute final : public ZigbeeAttributeBase {
   LazyCallbackManager<void(ezb_zcl_attribute_t attribute)> on_value_callback_{};
 };
 
-#ifdef USE_BINARY_SENSOR
-template<typename T> void ZigbeeAttribute::connect(binary_sensor::BinarySensor *sensor) {
-  // The on_state callback skips the first state unless trigger_on_initial_state is set
-  sensor->add_full_state_callback([this](optional<bool> /*previous*/, optional<bool> value) {
-    if (value.has_value())
-      this->set_attr((T) (this->scale_ * *value));
-  });
-}
-#endif
 #ifdef USE_SWITCH
 template<typename T> void ZigbeeAttribute::connect(switch_::Switch *device) {
   this->add_on_value_callback(

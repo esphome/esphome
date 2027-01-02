@@ -1,0 +1,17 @@
+esphome:
+  name: zigbee-binary-sensors
+esp32:
+  board: esp32-c6-devkitc-1
+  framework:
+    type: esp-idf
+zigbee:
+  model: zigbee_test
+binary_sensor:
+  - platform: template
+    id: door
+    name: Door
+    endpoint: 7
+  - platform: template
+    id: window
+    name: Window
+    endpoint: 3

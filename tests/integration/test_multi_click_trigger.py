@@ -49,3 +49,11 @@ async def test_multi_click_trigger(
         # No automation fired early, twice, or for another one's pattern
         line = await waiter.wait_for("FINAL ", timeout=5.0)
         assert "FINAL single=1 double=1 long=1" in line, line
+
+        # Four presses: on_press from the flash block runs before a callback added at run time each time
+        order = [
+            "PRESS" if "ORDER PRESS" in line else "RUNTIME"
+            for line in waiter.lines
+            if "ORDER PRESS" in line or "ORDER RUNTIME" in line
+        ]
+        assert order == ["PRESS", "RUNTIME"] * 4

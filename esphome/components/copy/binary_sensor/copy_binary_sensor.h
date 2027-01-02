@@ -11,6 +11,11 @@ class CopyBinarySensor final : public binary_sensor::BinarySensor, public Compon
  public:
   void setup() override;
   void dump_config() override;
+  /// From the source's listener block, which also runs before setup().
+  void on_source_state(bool state) {
+    if (this->is_ready())
+      this->publish_state(state);
+  }
 };
 
 }  // namespace esphome::copy

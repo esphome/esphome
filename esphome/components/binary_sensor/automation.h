@@ -86,6 +86,13 @@ class PressTracker final : public Component {
 #endif
 
   void setup() override;
+#ifdef USE_BINARY_SENSOR_MULTI_CLICK_TRIGGER
+  /// From the binary sensor's listener block, which also runs before setup().
+  void on_state(bool state) {
+    if (this->is_ready())
+      this->on_state_(state);
+  }
+#endif
 
   float get_setup_priority() const override { return setup_priority::HARDWARE; }
 

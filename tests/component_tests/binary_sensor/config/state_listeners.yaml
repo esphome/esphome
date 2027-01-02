@@ -1,0 +1,71 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+logger:
+
+wifi:
+  ssid: test
+  password: password1
+
+mqtt:
+  broker: 127.0.0.1
+
+binary_sensor:
+  - platform: template
+    id: bs_a
+    name: Binary A
+    mqtt_id: bs_a_mqtt
+    on_press:
+      - logger.log: pressed
+    on_release:
+      - logger.log: released
+    on_state:
+      - logger.log: state
+    on_click:
+      - logger.log: clicked
+    on_multi_click:
+      - timing:
+          - ON for at most 1s
+        then:
+          - logger.log: multi clicked
+  - platform: copy
+    id: bs_copy
+    name: Copy of A
+    source_id: bs_a
+    mqtt_id: bs_copy_mqtt
+  - platform: template
+    id: bs_plain
+    name: Plain
+    mqtt_id: bs_plain_mqtt
+  - platform: template
+    id: bs_internal
+    name: Internal
+    internal: true
+  - platform: copy
+    id: bs_copy_2
+    name: Second copy of A
+    source_id: bs_a
+
+sensor:
+  - platform: counter
+    id: presses
+    name: Presses
+    binary_sensor: bs_a
+
+cover:
+  - platform: feedback
+    id: gate
+    name: Gate
+    open_duration: 10s
+    close_duration: 10s
+    open_endstop: bs_a
+    close_obstacle_sensor: bs_plain
+    open_action:
+      - logger.log: open
+    close_action:
+      - logger.log: close
+    stop_action:
+      - logger.log: stop
