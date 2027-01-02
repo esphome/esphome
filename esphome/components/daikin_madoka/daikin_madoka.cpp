@@ -348,6 +348,12 @@ void DaikinMadoka::send_next_query_() {
   // A GET's reply may still be arriving when the next command goes out, so a SET resets only when none is
   if (is_set && !this->get_in_flight_)
     this->assembler_.reset();
+#ifdef USE_DAIKIN_MADOKA_HOURS
+  // Each hours GET starts a separate batch. A stale tail can otherwise complete
+  // the next response with a valid length but an old counter value.
+  if (cmd == CMD_GET_HOURS)
+    this->assembler_.reset();
+#endif
   // Climate queries stay queued if the write fails.
   if (this->write_query_(query)) {
 #ifdef USE_DAIKIN_MADOKA_HOURS

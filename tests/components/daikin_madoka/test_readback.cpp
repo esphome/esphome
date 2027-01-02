@@ -249,6 +249,10 @@ class MadokaHours : public MadokaReadback {
     const auto bytes = decode_value<uint16_t>(cmd);
     std::vector<uint8_t> chunk{0, static_cast<uint8_t>(4 + args.size()), 0, bytes[0], bytes[1]};
     chunk.insert(chunk.end(), args);
+    this->deliver_chunk(chunk);
+  }
+
+  void deliver_chunk(std::vector<uint8_t> chunk) {
     esp_ble_gattc_cb_param_t event{};
     event.notify = {1, chunk.data(), static_cast<uint16_t>(chunk.size())};
     this->unit_.gattc_event_handler(ESP_GATTC_NOTIFY_EVT, 0, &event);
@@ -399,6 +403,26 @@ TEST_F(MadokaHours, PartialReplyProvesAccessAndOnlyRefreshesItsOwnExpiry) {
   EXPECT_TRUE(std::isnan(this->power_.state));
   EXPECT_EQ(this->fan_.state, 43);
   EXPECT_EQ(this->attempts(), 1);
+}
+
+TEST_F(MadokaHours, GroupRetryDiscardsStaleTrailingChunk) {
+  this->start();
+  this->request_access();
+  this->unit_.advance(300);
+  ASSERT_EQ(this->unit_.hour_group_count(), 1u);
+  // Only chunk 1 arrived for the first 25-byte reply. It contains powered hours.
+  this->deliver_chunk({1, 0x42, 4, 17, 0, 0, 0});
+  this->unit_.advance(1500);
+  ASSERT_EQ(this->unit_.hour_group_count(), 2u);
+  this->deliver_chunk({0, 25, 0, 1, 0x12, 2, 1, 0, 0x40, 4, 50, 0, 0, 0, 0x41, 4, 42, 0, 0, 0});
+  EXPECT_EQ(this->unit_.hour_valid_count(), 0u);
+  EXPECT_FALSE(this->power_.has_state());
+  // Only the matching tail can complete this reply or refresh any field.
+  this->deliver_chunk({1, 0x42, 4, 23, 0, 0, 0});
+  EXPECT_EQ(this->unit_.hour_valid_count(), 3u);
+  EXPECT_EQ(this->indoor_.state, 50);
+  EXPECT_EQ(this->fan_.state, 42);
+  EXPECT_EQ(this->power_.state, 23);
 }
 
 TEST_F(MadokaHours, ReauthenticationPreservesTheBudgetAndReplacesTheDeadline) {
