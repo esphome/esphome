@@ -1814,6 +1814,19 @@ def validate_bytes(value):
     return int(mantissa * multiplier)
 
 
+def _raw_data(value: typing.Any) -> bytes | list[int]:
+    if isinstance(value, str):
+        return value.encode("utf-8")
+    if isinstance(value, list):
+        return Schema([hex_uint8_t])(value)
+    raise Invalid("data must either be a string wrapped in quotes or a list of bytes")
+
+
+# Data to send or match, given as a string or a list of bytes. A string becomes its UTF-8 bytes,
+# so a Length after this counts bytes. All() makes the language schema list it as a data type.
+raw_data = All(_raw_data)
+
+
 def hostname(value):
     """Validate that the value is a valid hostname.
 
