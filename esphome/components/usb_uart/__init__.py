@@ -1,5 +1,4 @@
 from collections.abc import Callable
-import logging
 
 import esphome.codegen as cg
 from esphome.components.const import CONF_DATA_BITS, CONF_PARITY, CONF_STOP_BITS
@@ -14,6 +13,7 @@ from esphome.components.uart import (
 )
 from esphome.components.usb_host import (
     CONF_INTERFACE_DESCRIPTION,
+    CONF_MAX_TRANSFER_REQUESTS,
     get_max_packet_size,
     get_max_transfer_requests,
     register_usb_client,
@@ -33,8 +33,6 @@ from esphome.const import (
 from esphome.core import CORE, ID
 from esphome.cpp_types import Component
 from esphome.types import ConfigType
-
-_LOGGER = logging.getLogger(__name__)
 
 AUTO_LOAD = ["uart", "usb_host", "bytebuffer"]
 CODEOWNERS = ["@clydebarrow"]
@@ -65,8 +63,6 @@ UART_STOP_BITS_OPTIONS = UARTStopBitsOptions.options(
 
 DEFAULT_BAUD_RATE = 9600
 CH934X_TX_HEADER_SIZE = 3
-# LockFreeQueue/EventPool index their slots with a uint8_t.
-MAX_OUTPUT_CHUNK_COUNT = 255
 CONF_CLAIM_COMM_INTERFACE = "claim_comm_interface"
 
 
@@ -321,6 +317,24 @@ CONFIG_SCHEMA = cv.ensure_list(
 )
 
 
+def _final_validate(config: list[ConfigType]) -> None:
+    for index, device in enumerate(config):
+        if not isinstance(_TYPES_BY_NAME[device[CONF_TYPE]], MpxType):
+            continue
+        # An output transfer for each channel, the data and command readers, and a spare, since
+        # a reader submits its next transfer before the slot of the last one is freed
+        needed = len(device[CONF_CHANNELS]) + 3
+        if get_max_transfer_requests() < needed:
+            raise cv.Invalid(
+                f"{device[CONF_TYPE]} with {len(device[CONF_CHANNELS])} channels needs "
+                f"usb_host {CONF_MAX_TRANSFER_REQUESTS} of at least {needed}",
+                path=[index, CONF_CHANNELS],
+            )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 _add_channel = cg.slot_list("USB_UART_CHANNEL_COUNT", "add_channel", DOMAIN)
 
 
@@ -337,26 +351,16 @@ async def to_code(config: list[ConfigType]) -> None:
         else:
             need = max(buffer_size // mps, 2) + 1
         output_chunk_count = max(output_chunk_count, need)
-    # LockFreeQueue/EventPool index slots with a uint8_t, so the count cannot exceed 255.
-    output_chunk_count = min(output_chunk_count, MAX_OUTPUT_CHUNK_COUNT)
     cg.add_define("USB_UART_OUTPUT_CHUNK_COUNT", output_chunk_count)
     # Pinned to CH934XChannel::TX_HEADER_SIZE by a static_assert in usb_uart.h. The
     # default lives in esphome/core/defines.h so the assert also builds under the
     # checked-in defines used by CI clang-tidy.
     cg.add_define("USB_UART_CH934X_TX_HEADER_SIZE", CH934X_TX_HEADER_SIZE)
 
-    # A CH934x configures its channels in parallel, with one transfer for each. Another transfer
-    # reads the replies.
-    max_init_lanes = max(get_max_transfer_requests() - 1, 1)
-
     for device in config:
         if (driver := _TYPES_BY_NAME[device[CONF_TYPE]].driver) is not None:
             cg.add_define(_driver_define(driver))
         var = await register_usb_client(device)
-        device_type = _TYPES_BY_NAME[device[CONF_TYPE]]
-        if isinstance(device_type, MpxType):
-            lanes = min(len(device[CONF_CHANNELS]), max_init_lanes)
-            cg.add(var.set_init_lanes(lanes))
         # The C++ default is true; only emit the override
         if not device.get(CONF_CLAIM_COMM_INTERFACE, True):
             cg.add(var.set_claim_comm_interface(False))

@@ -24,6 +24,9 @@ class USBUartTypePL2303;
 
 ESPHOME_LOG_TAG(TAG, "usb_uart");
 
+// Delay before loop() submits an IN transfer again that could not be submitted
+static constexpr uint32_t INPUT_RETRY_DELAY_MS = 100;
+
 static constexpr uint8_t USB_CDC_SUBCLASS_ACM = 0x02;
 static constexpr uint8_t USB_SUBCLASS_COMMON = 0x02;
 static constexpr uint8_t USB_SUBCLASS_NULL = 0x00;
@@ -464,12 +467,11 @@ class USBUartTypeCH934X : public USBUartComponent {
 
   USBUartTypeCH934X(uint16_t vid, uint16_t pid) : USBUartComponent(vid, pid) {}
 
+  void loop() override;
   void start_input(USBUartChannelBase *channel) override;
   void dump_config() override;
   // The chip reports when a port's FIFO has room for the next packet, see handle_command_data_()
   bool holds_output_after_transfer() const override { return true; }
-  // Number of channels configured in parallel, one register write in flight for each
-  void set_init_lanes(uint8_t lanes) { this->init_lanes_ = lanes; }
 
  protected:
   void on_connected() override;
@@ -486,6 +488,7 @@ class USBUartTypeCH934X : public USBUartComponent {
   bool parse_descriptors_(usb_device_handle_t dev_hdl);
   // False when the chip cannot use the channel's line settings
   bool line_settings_supported_(USBUartChannelBase *channel) const;
+  bool ch9344_baud_supported_(uint32_t baud_rate) const;
   // Build a channel's register write number idx, below channel_write_count_. Returns its length,
   // or 0 when the port does not need that write.
   uint8_t build_channel_write_(USBUartChannelBase *channel, uint8_t idx, uint8_t *buffer) const;
@@ -505,6 +508,8 @@ class USBUartTypeCH934X : public USBUartComponent {
   void handle_command_data_(const uint8_t *data, size_t len);
 
   Ch934xEps uart_host_dev_{};
+  // millis() at which loop() starts the command reader again, 0 when none
+  std::atomic<uint32_t> cmd_retry_at_{0};
   CH934xChipType chiptype_{CHIP_CH934X_UNKNOWN};
   uint8_t num_ports_{0};
   uint8_t port_offset_{0};
@@ -512,10 +517,8 @@ class USBUartTypeCH934X : public USBUartComponent {
   std::atomic<uint8_t> cmd_running_{0};
 
   // State of the init rounds, see config_device_step()
-  uint8_t init_lanes_{1};
   uint8_t channel_write_count_{0};
-  uint8_t init_group_start_{0};               // first channel of the group being configured
-  uint8_t init_write_idx_{0};                 // next write of that group
+  uint8_t init_write_idx_{0};                 // next write of every channel
   std::atomic<uint8_t> init_pending_{0};      // writes of the round still outstanding
   std::atomic<uint8_t> init_failed_mask_{0};  // bit N: port N failed
 };

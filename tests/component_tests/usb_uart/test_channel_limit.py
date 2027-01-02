@@ -6,10 +6,16 @@ import sys
 
 import pytest
 
+from esphome.components import usb_host
 from esphome.components.const import CONF_DATA_BITS, CONF_PARITY, CONF_STOP_BITS
 from esphome.components.esp32.const import KEY_VARIANT, VARIANT_ESP32, VARIANT_ESP32P4
 from esphome.components.usb_host import CONF_INTERFACE_DESCRIPTION
-from esphome.components.usb_uart import CONFIG_SCHEMA, channel_schema, uart_types
+from esphome.components.usb_uart import (
+    CONFIG_SCHEMA,
+    FINAL_VALIDATE_SCHEMA,
+    channel_schema,
+    uart_types,
+)
 import esphome.config_validation as cv
 from esphome.const import CONF_BAUD_RATE, CONF_CHANNELS, CONF_TYPE, PlatformFramework
 from tests.component_tests.types import SetCoreConfigCallable
@@ -139,3 +145,39 @@ def test_line_settings_follow_the_chip(
     else:
         with pytest.raises(cv.Invalid):
             CONFIG_SCHEMA(config)
+
+
+@pytest.mark.parametrize(
+    ("type_name", "channels", "needed"),
+    [("ch348", 8, 11), ("ch348", 1, 4), ("ch9344", 4, 7)],
+)
+def test_multiplexed_device_needs_slots_for_its_readers(
+    set_core_config: SetCoreConfigCallable,
+    type_name: str,
+    channels: int,
+    needed: int,
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF, platform_data={KEY_VARIANT: VARIANT_ESP32P4}
+    )
+    config = CONFIG_SCHEMA(
+        [{CONF_TYPE: type_name, CONF_CHANNELS: [{CONF_BAUD_RATE: 9600}] * channels}]
+    )
+    usb_host.CONFIG_SCHEMA({usb_host.CONF_MAX_TRANSFER_REQUESTS: needed})
+    FINAL_VALIDATE_SCHEMA(config)
+    usb_host.CONFIG_SCHEMA({usb_host.CONF_MAX_TRANSFER_REQUESTS: needed - 1})
+    with pytest.raises(cv.Invalid, match=f"at least {needed}"):
+        FINAL_VALIDATE_SCHEMA(config)
+
+
+def test_other_devices_need_no_slots_for_readers(
+    set_core_config: SetCoreConfigCallable,
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF, platform_data={KEY_VARIANT: VARIANT_ESP32P4}
+    )
+    config = CONFIG_SCHEMA(
+        [{CONF_TYPE: "ch340", CONF_CHANNELS: [{CONF_BAUD_RATE: 9600}]}]
+    )
+    usb_host.CONFIG_SCHEMA({usb_host.CONF_MAX_TRANSFER_REQUESTS: 2})
+    FINAL_VALIDATE_SCHEMA(config)

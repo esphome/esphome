@@ -8,6 +8,8 @@
 #include "esphome/core/string_ref.h"
 
 #include <algorithm>
+#include <cinttypes>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 
@@ -40,6 +42,8 @@ static constexpr size_t RX_BLOCK_SIZE = 32;
 static constexpr size_t RX_HEADER_SIZE = 2;
 static constexpr size_t RX_MAX_DATA = 30;
 
+static constexpr uint32_t CH9344_MIN_BAUD = 300;
+static constexpr uint32_t CH9344_MAX_BAUD = 12000000;
 static constexpr uint32_t CH348_MIN_BAUD = 1200;
 static constexpr uint32_t CH348_MAX_BAUD = 6000000;
 // Writes of the line settings within a channel's sequence, which is all that a reload sends
@@ -132,6 +136,9 @@ uint8_t USBUartTypeCH934X::get_reg_address_(uint8_t portnum) const {
 }
 
 bool USBUartTypeCH934X::config_device_step(uint8_t step, bool ok, const uint8_t *response) {
+  // The device was disconnected during the init
+  if (this->uart_host_dev_.ep_cmd_write == nullptr)
+    return false;
   if (step == 0) {
     // The reply tells the chip variants apart
     this->config_transfer_(USB_VENDOR_DEV | usb_host::USB_DIR_IN, 0x96, 0, 0, {0, 0, 0, 0});
@@ -141,6 +148,7 @@ bool USBUartTypeCH934X::config_device_step(uint8_t step, bool ok, const uint8_t 
   if (step == 1) {
     if (!ok) {
       ESP_LOGE(TAG, "Fetching chip id failed");
+      this->status_set_error(LOG_STR("Fetching chip id failed"));
       return false;
     }
     if (this->pid_ == 0xE018) {
@@ -155,11 +163,13 @@ bool USBUartTypeCH934X::config_device_step(uint8_t step, bool ok, const uint8_t 
       this->channel_write_count_ = CH348_WRITE_COUNT;
     } else {
       ESP_LOGE(TAG, "Unknown product_id: 0x%04X", this->pid_);
+      this->status_set_error(LOG_STR("Unknown product_id"));
       return false;
     }
     ESP_LOGI(TAG, "Found chip type %s with %u ports", get_chiptype_string(this->chiptype_).c_str(), this->num_ports_);
     if (this->channels_.size() > this->num_ports_) {
       ESP_LOGE(TAG, "%u channels are configured", static_cast<unsigned>(this->channels_.size()));
+      this->status_set_error(LOG_STR("More channels than the chip has ports"));
       return false;
     }
     this->init_failed_mask_.store(0);
@@ -167,26 +177,17 @@ bool USBUartTypeCH934X::config_device_step(uint8_t step, bool ok, const uint8_t 
       if (!this->line_settings_supported_(channel))
         this->init_failed_mask_.fetch_or(1u << channel->index_);
     }
-    this->init_group_start_ = 0;
     this->init_write_idx_ = 0;
     // The chip answers every register write on this endpoint
     this->start_command_reader_();
   }
 
-  const uint8_t count = this->channels_.size();
-  while (this->init_group_start_ < count) {
+  while (this->init_write_idx_ < this->channel_write_count_) {
     const uint8_t idx = this->init_write_idx_++;
-    if (idx == this->channel_write_count_) {
-      this->init_write_idx_ = 0;
-      this->init_group_start_ += this->init_lanes_;
-      continue;
-    }
     // One extra count keeps the round open until every write of it has been submitted
     this->init_pending_.store(1);
     bool sent = false;
-    for (uint8_t i = this->init_group_start_; i < std::min<uint8_t>(this->init_group_start_ + this->init_lanes_, count);
-         i++) {
-      auto *channel = this->channels_[i];
+    for (auto *channel : this->channels_) {
       if (this->init_failed_mask_.load() & (1u << channel->index_))
         continue;
       uint8_t buffer[MAX_CHANNEL_WRITE_LEN];
@@ -288,13 +289,49 @@ void USBUartTypeCH934X::finalize_init_() {
   }
 }
 
+// Code from 1 of a baud rate the CH9344L makes from a fixed divisor, or 0
+static uint8_t ch9344l_fixed_baud_code(uint32_t baud_rate) {
+  static constexpr uint32_t FIXED_BAUD_RATES[] = {250000, 500000, 1000000, 1500000, 3000000, 12000000};
+  for (uint8_t i = 0; i != std::size(FIXED_BAUD_RATES); i++) {
+    if (baud_rate == FIXED_BAUD_RATES[i])
+      return i + 1;
+  }
+  return 0;
+}
+
+// Clock that the CH9344L divides to make a baud rate
+static uint32_t ch9344l_clock(uint32_t baud_rate) { return (baud_rate > 115200 ? 44236800 : 1843200) / 16; }
+
+static uint16_t ch9344l_divisor(uint32_t baud_rate) {
+  // 2000000 baud has a divisor of its own
+  return baud_rate == 2000000 ? 2 : (ch9344l_clock(baud_rate) + baud_rate / 2) / baud_rate;
+}
+
+bool USBUartTypeCH934X::ch9344_baud_supported_(uint32_t baud_rate) const {
+  if (baud_rate < CH9344_MIN_BAUD || baud_rate > CH9344_MAX_BAUD)
+    return false;
+  if (this->chiptype_ == CHIP_CH9344Q || baud_rate == 2000000 || ch9344l_fixed_baud_code(baud_rate) != 0)
+    return true;
+  const uint16_t divisor = ch9344l_divisor(baud_rate);
+  if (divisor == 0)
+    return false;
+  // The datasheet allows a received rate to be up to 2% off
+  const int32_t error = ch9344l_clock(baud_rate) / divisor - baud_rate;
+  return static_cast<uint32_t>(std::abs(error)) <= baud_rate * 2 / 100;
+}
+
 bool USBUartTypeCH934X::line_settings_supported_(USBUartChannelBase *channel) const {
   if (channel->line_stop_bits_() == LineStopBits::LINE_STOP_BITS_1_5) {
     ESP_LOGE(TAG, "Channel %u: 1.5 stop bits are not supported", channel->index_);
     return false;
   }
-  if (this->is_ch9344_())
+  if (this->is_ch9344_()) {
+    if (!this->ch9344_baud_supported_(channel->baud_rate_)) {
+      ESP_LOGE(TAG, "Channel %u: the chip cannot make %" PRIu32 " baud", channel->index_, channel->baud_rate_);
+      return false;
+    }
     return true;
+  }
   if (channel->data_bits_ != 8 || channel->line_parity_() > LineParity::LINE_PARITY_EVEN ||
       channel->baud_rate_ < CH348_MIN_BAUD || channel->baud_rate_ > CH348_MAX_BAUD) {
     ESP_LOGE(TAG, "Channel %u: the CH348 needs 8 data bits, no, odd or even parity, and 1200 to 6000000 baud",
@@ -368,15 +405,10 @@ uint8_t USBUartTypeCH934X::build_channel_write_(USBUartChannelBase *channel, uin
 }
 
 uint8_t USBUartTypeCH934X::build_ch9344_write_(USBUartChannelBase *channel, uint8_t idx, uint8_t *buffer) const {
-  // Baud rates the chip makes from a fixed divisor, by code from 1
-  static constexpr uint32_t FIXED_BAUD_RATES[] = {250000, 500000, 1000000, 1500000, 3000000, 12000000};
-  static constexpr uint32_t CLOCK_LOW = 1843200;
-  static constexpr uint32_t CLOCK_HIGH = 44236800;
   // Indexed by LineParity
   static constexpr uint8_t PARITY_BITS[] = {0x00, 0x08, 0x18, 0x28, 0x38};
 
   const uint32_t baud_rate = channel->baud_rate_;
-  const bool high_clock = baud_rate > 115200;
   const uint8_t reg = this->get_reg_address_(channel->index_);
   const uint8_t port = this->port_offset_ + channel->index_;
   switch (idx) {
@@ -391,21 +423,17 @@ uint8_t USBUartTypeCH934X::build_ch9344_write_(USBUartChannelBase *channel, uint
     case 4:
       return put_reg(buffer, CMD_W_BR, R_MOD, 0x00);
     case CH9344_RELOAD_IDX:
-      return put_reg(buffer, CMD_W_BR, reg + R_C1, high_clock ? 0x51 : 0x50);
+      return put_reg(buffer, CMD_W_BR, reg + R_C1, baud_rate > 115200 ? 0x51 : 0x50);
     case 6: {
       buffer[0] = CMD_S_T;
       buffer[1] = reg + R_C3;
-      buffer[2] = buffer[3] = buffer[4] = 0;
       if (this->chiptype_ == CHIP_CH9344Q) {
+        buffer[2] = buffer[3] = buffer[4] = 0;
         put_le32(buffer + 5, baud_rate);
         return 9;
       }
-      const uint32_t clock = (high_clock ? CLOCK_HIGH : CLOCK_LOW) / 16;
-      put_le16(buffer + 2, baud_rate == 2000000 ? 2 : (clock + baud_rate / 2) / baud_rate);
-      for (uint8_t i = 0; i != std::size(FIXED_BAUD_RATES); i++) {
-        if (baud_rate == FIXED_BAUD_RATES[i])
-          buffer[4] = i + 1;
-      }
+      put_le16(buffer + 2, ch9344l_divisor(baud_rate));
+      buffer[4] = ch9344l_fixed_baud_code(baud_rate);
       buffer[5] = 0;
       return 6;
     }
@@ -540,6 +568,18 @@ bool USBUartTypeCH934X::demux_rx_data_(const uint8_t *data, size_t len) {
   return complete;
 }
 
+void USBUartTypeCH934X::loop() {
+  const uint32_t retry_at = this->cmd_retry_at_.load();
+  if (retry_at != 0 && static_cast<int32_t>(App.get_loop_component_start_time() - retry_at) >= 0) {
+    this->cmd_retry_at_.store(0);
+    this->start_command_reader_();
+  }
+  USBUartComponent::loop();
+  // Keep the loop running until a pending retry is due
+  if (this->cmd_retry_at_.load() != 0)
+    this->enable_loop();
+}
+
 void USBUartTypeCH934X::start_command_reader_() {
   const auto *ep = this->uart_host_dev_.ep_cmd_read;
   if (ep == nullptr)
@@ -561,8 +601,13 @@ void USBUartTypeCH934X::start_command_reader_() {
   };
   static_assert(usb_host::TransferCallback::fits_inline<decltype(callback)>());
   // transfer_in() logs why it failed
-  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize))
+  if (!this->transfer_in(ep->bEndpointAddress, callback, ep->wMaxPacketSize)) {
+    // Not retry_input_later_(), which would also hold back the RX reader
+    const uint32_t retry_at = millis() + INPUT_RETRY_DELAY_MS;
+    this->cmd_retry_at_.store(retry_at != 0 ? retry_at : 1);
     this->cmd_running_.store(0);
+    this->enable_loop_soon_any_context();
+  }
 }
 
 // Length of the report or register reply that starts with this code
@@ -698,6 +743,7 @@ void USBUartTypeCH934X::on_connected() {
 void USBUartTypeCH934X::on_disconnected() {
   this->rx_running_.store(0);
   this->cmd_running_.store(0);
+  this->cmd_retry_at_.store(0);
 
   for (auto *channel : this->channels_) {
     channel->initialised_.store(0);

@@ -10,8 +10,6 @@
 
 namespace esphome::usb_uart {
 
-static constexpr uint32_t INPUT_RETRY_DELAY_MS = 100;
-
 /**
  *
  * Given a configuration, look for the required interfaces defining a CDC-ACM device
