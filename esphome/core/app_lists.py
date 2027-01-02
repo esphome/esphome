@@ -6,6 +6,7 @@ from esphome.core import CORE, EsphomeError, core_data_accessor, coroutine_with_
 from esphome.core.entity_types import DATETIME_SUBTYPES, ENTITY_PLATFORMS
 from esphome.cpp_generator import (
     AFTER_ALL_JOBS,
+    Expression,
     MockObj,
     RawExpression,
     add_define,
@@ -55,6 +56,8 @@ class AppListsState:
     # The variables in each list; their addresses are read when the lists are emitted, after any
     # LatePvariable.define()
     lists: dict[str, list[MockObj]] = field(default_factory=dict)
+    # EntityInfo records; setup() refers to them by index
+    infos: list[Expression] = field(default_factory=list)
     emitted: bool = False
 
 
@@ -84,6 +87,13 @@ def add_to_list(upper: str, var: MockObj) -> int:
 
 def add_entity(platform: str, var: MockObj) -> None:
     add_to_list(ENTITY_LISTS[platform], var)
+
+
+def add_entity_info(info: Expression) -> int:
+    """Add an EntityInfo record to ``ENTITY_INFOS`` and return its index."""
+    infos = _check_not_emitted("An entity record was added").infos
+    infos.append(info)
+    return len(infos) - 1
 
 
 def _emit_list(upper: str, objs: list[MockObj], count_define: str, reason: str) -> None:
@@ -130,6 +140,14 @@ async def _emit_entity_lists() -> None:
             objs = []
         if objs is not None:
             _emit_list(upper, objs, count_define, reason)
+    if state.infos:
+        extern_progmem_table(
+            "esphome::ENTITY_INFOS",
+            state.infos,
+            count_define="ESPHOME_ENTITY_INFO_COUNT",
+            reason="there is one record per entity",
+            std_array=True,
+        )
 
 
 def schedule_emit() -> None:

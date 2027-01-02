@@ -131,21 +131,21 @@ class EntityInfoRow(NamedTuple):
 def get_entity_info(main_cpp: str, var: str) -> EntityInfoRow:
     """The EntityInfo record of the entity variable ``var``."""
     use = re.search(
-        rf"(?:configure_\w+\({re.escape(var)}, |{re.escape(var)}(?:->|\.)set_entity_info_\()"
-        r"(\w+)\);(?:  // (.*))?$",
+        rf"(?:configure_\w+\({re.escape(var)}, |{re.escape(var)}(?:->|\.)use_entity_info_\()"
+        r"(\d+)\);(?:  // (.*))?$",
         main_cpp,
         re.MULTILINE,
     )
     assert use is not None, f"{var} gets no EntityInfo"
-    record = re.search(
-        rf"\b{use[1]}\[\] PROGMEM = \{{\{{\{{(.*), \d+\}}, (\d+)(?:UL)?, (\d+)(?:UL)?(?:, (.*))?\}}\}};$",
-        main_cpp,
-        re.MULTILINE,
+    records = re.findall(
+        r"\{\{((?:\"(?:\\.|[^\"\\])*\"|\w+)), \d+\}, (\d+)(?:UL)?, (\d+)(?:UL)?(?:, ([^{}]*))?\}",
+        re.search(r"ENTITY_INFOS PROGMEM = (.*);$", main_cpp, re.MULTILINE)[1],
     )
-    assert record is not None, use[1]
-    name, key, fields, device = record.groups()
+    name, key, fields, device = records[int(use[1])]
     if not name.startswith('"'):  # ESP8266: a PROGMEM array
         text = re.search(rf"\b{name}\[\] PROGMEM = (.*);$", main_cpp, re.MULTILINE)
         assert text is not None, name
         name = text[1]
-    return EntityInfoRow(name[1:-1], int(key), int(fields), device, use[2] or "")
+    return EntityInfoRow(
+        name[1:-1], int(key), int(fields), device or None, use[2] or ""
+    )

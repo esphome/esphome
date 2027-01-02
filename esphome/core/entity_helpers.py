@@ -60,12 +60,13 @@ from esphome.cpp_generator import (
     RawExpression,
     RawStatement,
     add,
+    add_global,
     get_variable,
     progmem_lookup_table,
     register_indexed_string,
-    shared_progmem_array,
     shared_progmem_string,
     static_pointer_address,
+    unique_global_id,
 )
 from esphome.cpp_types import TEMPERATURE_UNITS
 import esphome.final_validate as fv
@@ -331,9 +332,10 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     Call this at the end of each component's setup function, after
     setup_entity() and any register_device_class/register_unit_of_measurement calls.
 
-    Emits ``Application::configure_<entity>(var, info)`` and adds the entity to its ``App`` list
-    when queue_entity_register() was called for it, otherwise ``var->set_entity_info_(info)``.
-    ``var->configure_entity_(...)`` is used when the name or device is not known at build time.
+    Emits ``Application::configure_<entity>(var, index)`` and adds the entity to its ``App`` list
+    when queue_entity_register() was called for it, otherwise ``var->use_entity_info_(index)``.
+    ``var->set_fallback_info_(...)`` is used when the name is only known at boot, and
+    ``var->configure_entity_(...)`` when the address of the device is not known.
     """
     dc_idx = config.get(_KEY_DC_IDX, 0)
     uom_idx = config.get(_KEY_UOM_IDX, 0)
@@ -360,8 +362,16 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
     if app_list is not None:
         app_lists.add_entity(app_list, var)
     address = static_pointer_address(device)
+    if not own_name:
+        packed |= 1 << _FALLBACK_NAME_SHIFT
+    if not name and device is None:
+        # The MAC suffix is only known on the device, which adds the name and key
+        info = unique_global_id(f"{var}_info", _ENTITY_INFO)
+        add_global(RawStatement(f"static {_ENTITY_INFO} {info}{{{{}}, 0, {packed}}};"))
+        CORE.register_variable(info, MockObj(info, "."))
+        expr = var.set_fallback_info_(MockObj(f"&{info}"))
     # A constant record needs the name and the address of the device
-    if not name or (device is not None and address is None):
+    elif not name or (device is not None and address is None):
         if device is not None:
             add(var.set_device_(device))
         expr = var.configure_entity_(
@@ -370,37 +380,26 @@ def finalize_entity_strings(var: MockObj, config: ConfigType) -> None:
             packed,
         )
     else:
-        if not own_name:
-            packed |= 1 << _FALLBACK_NAME_SHIFT
-        info = _entity_info(var, name, packed, address)
+        index = _entity_info(name, packed, address)
         if app_list is not None:
-            expr = getattr(_APPLICATION, f"configure_{app_list}")(var, info)
+            expr = getattr(_APPLICATION, f"configure_{app_list}")(var, index)
         else:
-            expr = var.set_entity_info_(info)
+            expr = var.use_entity_info_(index)
     if comment:
         add(RawStatement(f"{expr};  // {comment}"))
     else:
         add(expr)
 
 
-def _entity_info(
-    var: MockObj, name: str, fields: int, device_address: str | None
-) -> MockObj:
-    """Emit the constant EntityInfo record of ``var``."""
-    values = [
-        ArrayInitializer(shared_progmem_string(name), len(name.encode())),
-        fnv1_hash_name(name),
-        fields,
-    ]
-    if device_address is not None:
-        values.append(RawExpression(device_address))
-    # An array of one decays to a pointer
-    return shared_progmem_array(
-        f"{var}_info",
-        _ENTITY_INFO,
-        ArrayInitializer(ArrayInitializer(*values)),
-        share=False,
-        constexpr=False,
+def _entity_info(name: str, fields: int, device_address: str | None) -> int:
+    """Add a constant EntityInfo record and return its index."""
+    return app_lists.add_entity_info(
+        ArrayInitializer(
+            ArrayInitializer(shared_progmem_string(name), len(name.encode())),
+            fnv1_hash_name(name),
+            fields,
+            None if device_address is None else RawExpression(device_address),
+        )
     )
 
 
