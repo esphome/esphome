@@ -6,6 +6,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include <esp_idf_version.h>
+#include <atomic>
 #include <driver/i2s_std.h>
 #include <soc/soc_caps.h>
 
@@ -113,13 +114,15 @@ class I2SAudioComponent final : public Component {
   i2s_port_t get_port() const { return static_cast<i2s_port_t>(this->port_); }
 #endif
 
-  void lock() { this->lock_.lock(); }
-  bool try_lock() { return this->lock_.try_lock(); }
-  void unlock() { this->lock_.unlock(); }
+  // A flag, not a mutex: a mutex held from start to stop keeps the main loop at a priority it inherited from an
+  // audio task through any other mutex, until the port is released
+  bool try_lock() {
+    uint8_t free = 0;
+    return this->port_claimed_.compare_exchange_strong(free, 1);
+  }
+  void unlock() { this->port_claimed_.store(0); }
 
  protected:
-  Mutex lock_;
-
 #ifdef USE_I2S_AUDIO_FULL_DUPLEX
   /// @brief Marks one side active and brings the shared clocks up; undoes the mark if that fails.
   i2s_chan_handle_t acquire_(bool &in_use, i2s_chan_handle_t handle);
@@ -135,6 +138,8 @@ class I2SAudioComponent final : public Component {
   bool tx_in_use_{false};
   bool rx_enabled_{false};
 #endif
+  // A byte, not bool: GCC on Xtensa calls out for an atomic<bool> load
+  std::atomic<uint8_t> port_claimed_{0};
   int mclk_pin_{I2S_GPIO_UNUSED};
   int bclk_pin_{I2S_GPIO_UNUSED};
   int lrclk_pin_;
