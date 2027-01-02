@@ -1,3 +1,7 @@
+power_supply:
+  - id: rp2040_pio_led_strip_power_supply
+    pin: 9
+
 light:
   - platform: rp2040_pio_led_strip
     id: rp2040_pio_led_strip_led_strip
@@ -6,6 +10,7 @@ light:
     pio: 0
     channel_colors: GRB
     chipset: WS2812
+    power_supply: rp2040_pio_led_strip_power_supply
   - platform: rp2040_pio_led_strip
     id: led_strip_custom_timings
     pin: 5

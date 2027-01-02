@@ -37,6 +37,7 @@ void SpiLedStrip::dump_config() {
 void SpiLedStrip::write_state(light::LightState *state) {
   if (this->is_failed())
     return;
+  this->mark_shown_();
   uint8_t *buffer = this->internal_accessor_.color_data - COLOR_DATA_OFFSET;
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   {
