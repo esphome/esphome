@@ -39,6 +39,7 @@ TEST(I2SWriteGate, RefusesAWriteAfterTheClose) {
 TEST(I2SWriteGate, RefusesWritesFromAStopUntilItsDrop) {
   WriteGate gate;
   uint32_t stop;
+  EXPECT_FALSE(gate.begin_drop(stop));
   gate.open();
   gate.stop();
   EXPECT_TRUE(gate.stop_pending());
@@ -46,6 +47,7 @@ TEST(I2SWriteGate, RefusesWritesFromAStopUntilItsDrop) {
   ASSERT_TRUE(gate.begin_drop(stop));
   gate.end_drop(stop);
   EXPECT_FALSE(gate.stop_pending());
+  EXPECT_FALSE(gate.begin_drop(stop));
   EXPECT_TRUE(gate.begin_write());
   gate.end_write();
 }

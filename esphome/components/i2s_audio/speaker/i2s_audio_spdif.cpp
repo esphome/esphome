@@ -116,6 +116,8 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
       if (admitted || !stop_pending || waited_ms >= SPDIF_STOP_DROP_WAIT_MS)
         break;
       vTaskDelay(pdMS_TO_TICKS(1));
+      // The task may have ended and a new one started during the wait
+      temp_ring_buffer = this->lock_ring_buffer_();
     }
     if (admitted) {
       // In SPDIF mode, a tiny wait helps avoid transient 0-byte writes during short backpressure windows.
