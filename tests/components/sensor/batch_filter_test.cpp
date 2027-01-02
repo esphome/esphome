@@ -59,4 +59,13 @@ TEST(SensorExponentialMovingAverage, StartsAtTheFirstValueThatIsNotNan) {
   EXPECT_EQ(filter.new_value(20.0f), optional<float>(15.0f));
 }
 
+// Infinities of both signs make the average NaN, which must not last
+TEST(SensorExponentialMovingAverage, StartsAgainAfterTheAverageBecameNan) {
+  ExponentialMovingAverageFilter filter(0.5f, 1, 1);
+  filter.new_value(INFINITY);
+  EXPECT_TRUE(std::isnan(filter.new_value(-INFINITY).value_or(0.0f)));
+  EXPECT_EQ(filter.new_value(10.0f), optional<float>(10.0f));
+  EXPECT_EQ(filter.new_value(20.0f), optional<float>(15.0f));
+}
+
 }  // namespace esphome::sensor::testing
