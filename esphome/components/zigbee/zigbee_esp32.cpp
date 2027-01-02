@@ -445,22 +445,9 @@ void ZigbeeComponent::update_basic_cluster_(ezb_af_ep_desc_t ep_desc) {
                                       this->basic_cluster_data_.sw_build_id);
 }
 
-bool ZigbeeComponent::register_device() {
-  if (ezb_af_device_desc_register(this->dev_desc_) != EZB_ERR_NONE) {
-    ESP_LOGE(TAG, "Could not register the endpoint list");
-    this->mark_failed();
-    return false;
-  }
-  return true;
-}
-
 static void ezb_task(void *pv_parameters) {
-  if (!global_zigbee->register_device()) {
-    vTaskDelete(NULL);
-    return;
-  }
   if (esp_zigbee_start(false) != ESP_OK) {
-    ESP_LOGE(TAG, "Could not setup Zigbee");
+    ESP_LOGE(TAG, "Could not start Zigbee");
     global_zigbee->mark_failed();
     vTaskDelete(NULL);
     return;  // vTaskDelete(NULL) never returns, but keep intent explicit
@@ -501,14 +488,13 @@ void ZigbeeComponent::setup() {
 #endif
   esp_zigbee_config_t config = {.device_config = device_config, .platform_config = platform_config};
   if (esp_zigbee_init(&config) != ESP_OK) {
-    ESP_LOGE(TAG, "Could not initialize Zigbee");
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not initialize Zigbee"));
     return;
   }
 
 #ifdef USE_WIFI
   if (esp_coex_wifi_i154_enable() != ESP_OK) {
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not setup Zigbee coexistence"));
     return;
   }
 #endif
@@ -522,16 +508,14 @@ void ZigbeeComponent::setup() {
   ezb_aps_secur_enable_distributed_security(false);
   ezb_nwk_set_min_join_lqi(PREFERRED_JOIN_LQI);
   if (ezb_app_signal_add_handler(ZigbeeComponent::app_signal_handler) != ESP_OK) {
-    ESP_LOGE(TAG, "Could not set application signal handler");
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not set application signal handler"));
     return;
   }
 
   ezb_zcl_core_action_handler_register(zb_action_handler);
 
   if (ezb_bdb_set_primary_channel_set(EZB_PRIMARY_CHANNEL_MASK) != ESP_OK) {
-    ESP_LOGE(TAG, "Could not setup Zigbee");
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Could not setup Zigbee"));
     return;
   }
 
@@ -547,6 +531,15 @@ void ZigbeeComponent::setup() {
       .current_power_source_level = EZB_AF_NODE_POWER_SOURCE_LEVEL_100_PERCENT,
   };
   ezb_af_set_node_power_desc(&desc);
+
+  if (ezb_af_device_desc_register(this->dev_desc_) != EZB_ERR_NONE) {
+    this->mark_failed(LOG_STR("Could not register the endpoint list"));
+    return;
+  }
+
+#ifdef ZIGBEE_MAX_SETUPS
+  this->setup_callbacks_.call();
+#endif
 
   // Start the Zigbee task with priority 1 to ensure main loop can still run even if Zigbee is busy
   xTaskCreate(ezb_task, "Zigbee_main", 4096, NULL, 1, NULL);

@@ -7,6 +7,7 @@
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/media_player/media_player.h"
 #include "esphome/components/speaker/announcement_volume.h"
+#include "esphome/components/speaker/media_item_end.h"
 #include "esphome/components/speaker/speaker.h"
 
 #include "esphome/core/component.h"
@@ -147,8 +148,8 @@ class SpeakerMediaPlayer final : public Component,
   optional<media_player::MediaPlayerSupportedFormat> media_format_;
   AudioPipelineState media_pipeline_state_{AudioPipelineState::STOPPED};
   bool media_repeat_one_{false};
-  // Set when the media pipeline reports an error, consumed when it stops, so the failed item is dropped
-  bool media_item_failed_{false};
+  // How the current item ended, consumed when the playlist moves on, which an announcement can hold back
+  MediaItemEndLatch media_item_end_;
   uint32_t media_playlist_delay_ms_{0};
 
   optional<media_player::MediaPlayerSupportedFormat> announcement_format_;
