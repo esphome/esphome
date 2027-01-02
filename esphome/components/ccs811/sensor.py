@@ -7,6 +7,7 @@ from esphome.const import (
     CONF_HUMIDITY,
     CONF_TEMPERATURE,
     CONF_TVOC,
+    CONF_UPDATE_INTERVAL,
     CONF_VERSION,
     ICON_MOLECULE_CO2,
     ICON_RESTART,
@@ -39,6 +40,14 @@ CONFIG_SCHEMA = (
         }
     )
     .extend(cv.polling_component_schema("60s"))
+    .extend(
+        {
+            # The sensor makes a new eCO2/TVOC reading at most once a second
+            cv.Optional(CONF_UPDATE_INTERVAL, default="60s"): cv.time_period_range(
+                cv.update_interval, min="1s"
+            ),
+        }
+    )
     .extend(i2c.i2c_device_schema(0x5A))
 )
 
