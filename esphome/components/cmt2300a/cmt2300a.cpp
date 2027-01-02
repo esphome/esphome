@@ -117,8 +117,10 @@ void CMT2300A::check_radio_() {
     const LogString *reason = this->configure_();
     this->status_comm_result(reason == nullptr, reason);
   }
-  // In case an interrupt was missed
-  this->enable_loop();
+  // In case its interrupt was missed
+  if (this->is_packet_waiting_()) {
+    this->enable_loop();
+  }
 }
 
 bool CMT2300A::set_mode_(CMT2300AModeStatus mode) {

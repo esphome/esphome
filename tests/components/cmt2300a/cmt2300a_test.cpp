@@ -369,9 +369,11 @@ TEST_F(CMT2300ATest, ConfiguresARadioThatStoppedReceiving) {
   EXPECT_TRUE(this->hw.has_the_registers());
 }
 
-TEST_F(CMT2300ATest, ChecksForMissedInterrupts) {
+TEST_F(CMT2300ATest, ChecksForAMissedInterrupt) {
   this->hw.radio.loop();
+  this->wait_for_check();
   EXPECT_TRUE(this->hw.radio.is_idle());
+  this->hw.packet_arrives({1, 7});  // The pin of the host platform calls no interrupt
   this->wait_for_check();
   EXPECT_FALSE(this->hw.radio.is_idle());
 }
