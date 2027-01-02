@@ -11,6 +11,7 @@ namespace esphome::homematicip_monitor {
 
 using homematicip::Content;
 using homematicip::Frame;
+using homematicip::Key;
 using homematicip::PairingRequest;
 
 ESPHOME_LOG_TAG(TAG, "homematicip_monitor");
@@ -29,6 +30,8 @@ static constexpr uint8_t CONFIGURATION_SET = 8;
 static constexpr uint8_t CONFIGURATION_LINKS = 10;  // A list of them
 static constexpr size_t LINK_OFFSET = 4;
 static constexpr size_t LINK_SIZE = 3;
+// How the log shows a membership: the network key and the address
+static constexpr size_t KEY_SIZE = std::tuple_size_v<Key> + 3;
 
 HomematicIPMonitor::HomematicIPMonitor(packet_interface::PacketInterface *interface) {
   interface->add_packet_interface_listener(
@@ -37,7 +40,7 @@ HomematicIPMonitor::HomematicIPMonitor(packet_interface::PacketInterface *interf
       });
 }
 
-void HomematicIPMonitor::start(const std::string &code) {
+void HomematicIPMonitor::start(const std::string &code, bool shows_key) {
   this->forget_();
   const auto label = homematicip::Label::parse(code);
   if (!label.has_value()) {
@@ -45,11 +48,8 @@ void HomematicIPMonitor::start(const std::string &code) {
     return;
   }
   this->label_ = *label;
-  this->is_started_ = true;
-  this->set_timeout(STOP_TIMEOUT_ID, MAX_TIME_MS, [this]() {
-    this->forget_();
-    ESP_LOGI(TAG, "Stopped after a day");
-  });
+  this->shows_key_ = shows_key;
+  this->listen_();
   ESP_LOGI(
       TAG,
       "Now pair the device with its controller. If nothing follows, reset the device first, and check the code and "
@@ -59,10 +59,39 @@ void HomematicIPMonitor::start(const std::string &code) {
 #endif
 }
 
+void HomematicIPMonitor::resume(const std::string &key) {
+  this->forget_();
+  std::array<uint8_t, KEY_SIZE> data;
+  if (key.size() != 2 * KEY_SIZE || !parse_hex(key, data.data(), data.size())) {
+    ESP_LOGE(TAG, "This is not a key that the log showed");
+    return;
+  }
+  Key &network_key = this->membership_.network_key;
+  std::copy_n(data.begin(), network_key.size(), network_key.begin());
+  const uint8_t *address = &data[network_key.size()];
+  this->membership_.address = encode_uint24(address[0], address[1], address[2]);
+  this->listen_();
+  ESP_LOGI(TAG, "The messages of the device follow, for a day or until the board restarts");
+}
+
+void HomematicIPMonitor::stop() {
+  this->forget_();
+  ESP_LOGI(TAG, "Stopped");
+}
+
+void HomematicIPMonitor::listen_() {
+  this->is_started_ = true;
+  this->set_timeout(STOP_TIMEOUT_ID, MAX_TIME_MS, [this]() {
+    this->forget_();
+    ESP_LOGI(TAG, "Stopped after a day");
+  });
+}
+
 void HomematicIPMonitor::forget_() {
   this->cancel_timeout(STOP_TIMEOUT_ID);
   this->cancel_timeout(REPLY_TIMEOUT_ID);
   this->is_started_ = false;
+  this->shows_key_ = false;
   this->has_told_of_format_ = false;
   this->other_device_ = 0;
   this->label_ = {};  // Overwrites the keys
@@ -134,8 +163,8 @@ void HomematicIPMonitor::expect_reply_() {
 void HomematicIPMonitor::receive_pairing_(const Frame &frame) {
   if (const auto request = PairingRequest::parse(frame); request.has_value()) {
     if (!std::ranges::equal(request->sgtin, this->label_.sgtin)) {
-      this->other_device_ = frame.source();
-      if (this->membership_.address == 0) {
+      const bool is_new = std::exchange(this->other_device_, frame.source()) != frame.source();
+      if (is_new && this->membership_.address == 0) {  // It keeps asking
         ESP_LOGW(TAG, "Another device asks to be paired, or the code is wrong");
       }
       return;
@@ -173,6 +202,17 @@ void HomematicIPMonitor::receive_pairing_(const Frame &frame) {
   this->cancel_timeout(REPLY_TIMEOUT_ID);
   this->membership_ = *membership;
   ESP_LOGI(TAG, "Device is paired. Its messages follow, for a day or until the board restarts");
+  if (this->shows_key_)
+    this->log_key_();
+}
+
+void HomematicIPMonitor::log_key_() {
+  std::array<uint8_t, KEY_SIZE> data;
+  put_be24(std::ranges::copy(this->membership_.network_key, data.data()).out, this->membership_.address);
+  char hex[format_hex_size(KEY_SIZE)];
+  format_hex_to(hex, data);
+  // Without the word that the lines to publish have
+  ESP_LOGW(TAG, "Never share this key. It lets you listen again without pairing: %s", hex);
 }
 
 }  // namespace esphome::homematicip_monitor

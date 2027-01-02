@@ -36,3 +36,13 @@ button:
       - homematicip_monitor.start:
           id: homematicip_monitor_1
           code: !lambda return "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";
+          show_key: true
+  - platform: template
+    name: Listen again
+    on_press:
+      - homematicip_monitor.resume:
+          key: 7E1C93A05BD2468F0E39C7614DB8F225123457
+  - platform: template
+    name: Stop
+    on_press:
+      - homematicip_monitor.stop:

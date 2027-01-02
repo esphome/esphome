@@ -90,5 +90,15 @@ def test_the_code_is_checked_and_hidden() -> None:
         schema({**config, "code": "XX01"})
 
 
+def test_the_key_is_checked_and_hidden() -> None:
+    schema = ACTION_REGISTRY["homematicip_monitor.resume"].schema
+    config = {"id": ID("monitor")}
+    key = "7E1C93A05BD2468F0E39C7614DB8F225123457"
+    assert isinstance(schema({**config, "key": key})["key"], cv.SensitiveStr)
+    for wrong in (key[:-1], f"{key}0", f"{key[:-1]}x"):
+        with pytest.raises(cv.Invalid, match="38 hexadecimal digits"):
+            schema({**config, "key": wrong})
+
+
 def test_the_language_schema_has_the_options_of_the_hub() -> None:
     assert homematicip.CONFIG_SCHEMA(SCHEMA_EXTRACT) is homematicip.HUB_SCHEMA

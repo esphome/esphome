@@ -31,6 +31,7 @@ static constexpr uint32_t DEVICE = ACCESS_POINT + 1;
 static const char *const QR_CODE = "XX01SG3014F711A000000000000001DLK00112233445566778899AABBCCDDEEFF";
 static constexpr uint32_t UNPAIRED_ADDRESS = 0x1ED165;
 static constexpr uint32_t ONE_DAY_MS = 24 * 60 * 60 * 1000;
+static const char *const MEMBERSHIP = "7e1c93a05bd2468f0e39c7614db8f225123457";
 static const Bytes STATUS{0x85, 1, 0, 0x4C, 2, 1, 0xC8};
 static const Bytes COMMAND{0x86, 9, 2, 1, 0xC8};
 
@@ -239,6 +240,7 @@ TEST_F(MonitorTest, ATextThatIsNoCodeStopsIt) {
 TEST_F(MonitorTest, SaysThatAnotherDeviceAsks) {
   this->monitor_.start(QR_CODE);
   EXPECT_THAT(this->log_of_frame_(request_(2)), HasSubstr("Another device asks to be paired, or the code is wrong"));
+  EXPECT_THAT(this->log_of_frame_(request_(2)), IsEmpty());
   // Its reply must not lead to another advice
   EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_(2)))), IsEmpty());
   // But one to the right device must, if its request was missed
@@ -331,6 +333,44 @@ TEST_F(MonitorTest, AnotherStartForgetsTheDevice) {
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
   EXPECT_THAT(this->log_of_([this] { this->pass_(1000); }), IsEmpty());  // Nothing about the earlier request
   EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("no request heard"));
+}
+
+TEST_F(MonitorTest, ShowsTheKeyOnRequestAndListensAgainWithIt) {
+  this->monitor_.start(QR_CODE, true);
+  this->link_.hear(request_());
+  const std::string log = this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_())));
+  EXPECT_THAT(log,
+              HasSubstr(std::string("Never share this key. It lets you listen again without pairing: ") + MEMBERSHIP));
+  this->monitor_.stop();
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
+
+  EXPECT_THAT(this->log_of_([this] { this->monitor_.resume(MEMBERSHIP); }), Not(HasSubstr(MEMBERSHIP)));
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), HasSubstr("Device sent 8501004c0201c8"));
+  EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND)), HasSubstr("Device is to get 86090201c8"));
+  EXPECT_THAT(this->log_of_frame_(request_(2)), IsEmpty());
+  EXPECT_THAT(this->log_of_([this] { this->pass_(ONE_DAY_MS); }), HasSubstr("Stopped after a day"));
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS, 1002)), IsEmpty());
+
+  // The next start does not show it
+  this->pair_();
+  EXPECT_THAT(this->log_of_([this] { this->pair_(); }), Not(HasSubstr(MEMBERSHIP)));
+}
+
+TEST_F(MonitorTest, ATextThatIsNoKeyStopsIt) {
+  const std::string key = MEMBERSHIP;
+  for (const std::string &wrong : {std::string(), key.substr(1), key + "0", "x" + key.substr(1)}) {
+    SCOPED_TRACE(wrong);
+    this->pair_();
+    EXPECT_THAT(this->log_of_([&] { this->monitor_.resume(wrong); }), HasSubstr("not a key that the log showed"));
+    EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
+  }
+}
+
+TEST_F(MonitorTest, StopsOnRequest) {
+  this->pair_();
+  EXPECT_THAT(this->log_of_([this] { this->monitor_.stop(); }), HasSubstr("Stopped"));
+  EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
+  EXPECT_THAT(this->log_of_([this] { this->pass_(ONE_DAY_MS); }), IsEmpty());
 }
 
 // Everything that the log shows, from the start to the end
