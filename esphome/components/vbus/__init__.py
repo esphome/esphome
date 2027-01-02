@@ -108,6 +108,15 @@ CONF_DELTASOL_CS_PLUS = "deltasol_cs_plus"
 
 
 @dataclass(frozen=True)
+class Field:
+    """Where a built-in model's entity reads its value in the payload."""
+
+    offset: int
+    format: cg.Expression | int  # platform specific: a SensorFormat, or a bit mask
+    size: int = 1  # bytes the field takes, to work out the payload size the model needs
+
+
+@dataclass(frozen=True)
 class Model:
     name: str  # shown in the log by dump_config
     source: int  # VBus address the controller sends from
@@ -346,6 +355,37 @@ async def new_listener(config: ConfigType, *args: cg.Expression) -> cg.MockObj:
     hub = await cg.get_variable(config[CONF_VBUS_ID])
     cg.add(register_listener(hub, var))
     return var
+
+
+def payload_size(fields: dict[str, Field]) -> int:
+    """The payload size needed to read every field of a model."""
+    return max(entry.offset + entry.size for entry in fields.values())
+
+
+async def new_model_listener(
+    config: ConfigType,
+    fields: dict[str, Field],
+    new_entity: Callable[[ConfigType], Awaitable[cg.MockObj]],
+) -> None:
+    """Create a built-in model listener with one field per configured entity."""
+    model = MODELS[config[CONF_MODEL]]
+    var = await new_listener(
+        config, cg.LogStringLiteral(model.name), payload_size(fields)
+    )
+    rows = []
+    for key, entry in fields.items():
+        if (conf := config.get(key)) is not None:
+            entity = await new_entity(conf)
+            cg.require_static_address(entity, "to be stored in a VBus field table")
+            rows.append(cg.ArrayInitializer(entity, entry.offset, entry.format))
+    if rows:
+        table = cg.shared_progmem_array(
+            "vbus_fields",
+            config[CONF_ID].type.struct("Field"),
+            cg.ArrayInitializer(*rows, multiline=True),
+            constexpr=False,
+        )
+        cg.add(var.set_fields(table))
 
 
 async def add_custom_entities(
