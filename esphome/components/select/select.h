@@ -27,7 +27,7 @@ namespace esphome::select {
  */
 class Select : public EntityBase {
  protected:
-  // First, to fill the padding of EntityBase
+  // First: fills the padding of EntityBase
   uint16_t active_index_{0};
 
  public:

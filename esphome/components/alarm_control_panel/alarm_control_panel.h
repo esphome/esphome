@@ -21,7 +21,7 @@ enum AlarmControlPanelFeature : uint8_t {
 
 class AlarmControlPanel : public EntityBase {
  protected:
-  // First, to fill the padding of EntityBase
+  // First: fills the padding of EntityBase
   // current state
   AlarmControlPanelState current_state_{ACP_STATE_DISARMED};
   // the desired (or previous) state

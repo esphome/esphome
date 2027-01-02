@@ -129,7 +129,7 @@ const LogString *state_class_to_string(StateClass state_class);
  */
 class Sensor : public EntityBase {
  protected:
-  // First, to fill the padding of EntityBase
+  // First: fills the padding of EntityBase
   int8_t accuracy_decimals_{-1};              ///< Accuracy in decimals (-1 = not set)
   StateClass state_class_{STATE_CLASS_NONE};  ///< State class (STATE_CLASS_NONE = not set)
 

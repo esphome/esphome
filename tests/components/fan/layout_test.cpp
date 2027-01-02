@@ -17,7 +17,6 @@ class LayoutFan : public Fan {
   void control(const FanCall &call) override {}
 };
 
-// One byte past the padding of EntityBase costs 4 bytes per entity
 TEST(FanLayout, SmallMembersFitInTheWordOfTheFlags) {
   LayoutFan entity;
   EXPECT_EQ(entity.last_small_member_address() - entity.flags_address(), 3u);

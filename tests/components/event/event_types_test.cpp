@@ -6,7 +6,7 @@ namespace esphome::event::testing {
 
 static const char *const TYPES[] = {"pressed", "held"};
 
-// The index is in the padding of EntityBase; anywhere else it costs 4 bytes per entity
+// It is in the padding of EntityBase
 TEST(EventLayout, IndexTakesNoSpace) {
   EXPECT_EQ(sizeof(Event), sizeof(EntityBase) + sizeof(EntityCallbackManager<void(StringRef)>) + sizeof(EventTypes));
 }

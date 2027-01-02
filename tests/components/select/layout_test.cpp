@@ -16,7 +16,6 @@ class LayoutSelect : public Select {
   void control(size_t index) override {}
 };
 
-// One byte past the padding of EntityBase costs 4 bytes per entity
 TEST(SelectLayout, SmallMembersFollowTheFlags) { EXPECT_EQ(LayoutSelect().small_member_offset(), 2u); }
 
 }  // namespace esphome::select::testing

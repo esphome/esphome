@@ -15,7 +15,6 @@ class LayoutUpdateEntity : public UpdateEntity {
   }
 };
 
-// One byte past the padding of EntityBase costs 4 bytes per entity
 TEST(UpdateEntityLayout, SmallMembersFollowTheFlags) { EXPECT_EQ(LayoutUpdateEntity().small_member_offset(), 1u); }
 
 }  // namespace esphome::update::testing

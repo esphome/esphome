@@ -24,7 +24,7 @@ void log_binary_sensor(const char *tag, const char *prefix, const char *type, Bi
     this->name##_binary_sensor_ = binary_sensor; \
   }
 
-/// Comes ahead of the callbacks, to fill the padding of EntityBase
+/// Fills the padding of EntityBase
 class BinarySensorState : public EntityBase {
  public:
   /// The current state of this binary sensor. Also used as the backing storage for StatefulEntityBase.

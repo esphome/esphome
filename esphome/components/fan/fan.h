@@ -131,7 +131,7 @@ struct FanRestoreState {
 
 class Fan : public EntityBase {
  protected:
-  // First, to fill the padding of EntityBase
+  // First: fills the padding of EntityBase
   FanRestoreMode restore_mode_{FanRestoreMode::NO_RESTORE};
 
  public:

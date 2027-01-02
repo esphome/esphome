@@ -87,7 +87,7 @@ static_assert(sizeof(LightStateRTCState) == 44, "the saved layout must not chang
  */
 class LightState : public EntityBase, public Component {
  protected:
-  // First, to fill the padding of EntityBase
+  // First: fills the padding of EntityBase
   /// Whether the light value should be written in the next cycle.
   bool next_write_{true};  // a plain bool: it is the most written flag
 #ifdef USE_LIGHT_EFFECTS
