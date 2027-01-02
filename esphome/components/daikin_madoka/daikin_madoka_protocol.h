@@ -17,8 +17,13 @@ static constexpr uint16_t MAX_MESSAGE_SIZE = 255;
 // Each notification is a chunk id byte followed by up to 19 message bytes
 static constexpr uint8_t MAX_CHUNK_PAYLOAD = MAX_CHUNK_SIZE - 1;
 static constexpr uint8_t MAX_CHUNKS = (MAX_MESSAGE_SIZE + MAX_CHUNK_PAYLOAD - 1) / MAX_CHUNK_PAYLOAD;
+#ifdef USE_DAIKIN_MADOKA_HOURS
+// Unit zero followed by the three two-byte indoor counter selectors.
+static constexpr uint8_t MAX_QUERY_ARGS = 9;
+#else
 // Longest args payload is a two-point setpoint: {0x20,0x02,hi,lo,0x21,0x02,hi,lo}
 static constexpr uint8_t MAX_QUERY_ARGS = 8;
+#endif
 // Length byte, reserved byte and two command bytes precede the args
 static constexpr uint8_t MESSAGE_HEADER_SIZE = 4;
 // A record length of 0xFF marks an argument with no value

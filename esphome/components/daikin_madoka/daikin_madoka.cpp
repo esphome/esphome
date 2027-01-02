@@ -23,6 +23,10 @@ static constexpr uint16_t CMD_GET_FAN_SPEED = 0x0050;
 static constexpr uint16_t CMD_SET_FAN_SPEED = 0x4050;
 static constexpr uint16_t CMD_GET_SENSOR_INFORMATION = 0x0110;
 static constexpr uint16_t CMD_SET_FLAG = 0x4000;
+#ifdef USE_DAIKIN_MADOKA_HOURS
+static constexpr uint16_t CMD_GET_HOURS = 0x0112;
+static constexpr uint16_t CMD_REQUEST_HOURS = 0x4112;
+#endif
 
 // Indexed by the device's operation mode byte
 static constexpr std::array<ClimateMode, 5> DEVICE_MODES{CLIMATE_MODE_FAN_ONLY, CLIMATE_MODE_DRY,
@@ -32,7 +36,12 @@ static constexpr uint8_t DEVICE_MODE_HEAT = 4;
 static constexpr uint32_t PUBLISH_DELAY_MS = 800;
 static constexpr uint32_t POST_MODE_READ_DELAY_MS = 2000;
 
-void DaikinMadoka::dump_config() { LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this); }
+void DaikinMadoka::dump_config() {
+  LOG_CLIMATE(TAG, "Daikin Madoka Climate Controller", this);
+#ifdef USE_DAIKIN_MADOKA_HOURS
+  LOG_SUB_SENSORS(this);
+#endif
+}
 
 // Replies arrive in order, so the last one, SENSOR_INFORMATION, ends the poll and publishes at once
 static constexpr std::array<uint16_t, 5> POLL_CMDS{CMD_GET_SETTING_STATUS, CMD_GET_OPERATION_MODE, CMD_GET_SETPOINT,
@@ -53,6 +62,9 @@ static uint32_t get_command_cooldown(uint16_t cmd) {
       return 600;
     case CMD_SET_SETPOINT:
       return 400;
+#ifdef USE_DAIKIN_MADOKA_HOURS
+    case CMD_REQUEST_HOURS:
+#endif
     case CMD_SET_FAN_SPEED:
       return 200;
     default:
@@ -146,6 +158,15 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
         this->fail_connection_(LOG_STR("Pairing failed"));
         break;
       }
+#ifdef USE_DAIKIN_MADOKA_HOURS
+      // The client has released its service cache. Reuse this link's subscription and retry budget.
+      if (this->check_hours_link_()) {
+        this->stop_hours_(true);
+        this->start_hours_();
+        this->update();
+        break;
+      }
+#endif
       this->notify_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, NOTIFY_CHARACTERISTIC_UUID);
       this->wwr_handle_ = this->parent_->find_char_handle(MADOKA_SERVICE_UUID, WWR_CHARACTERISTIC_UUID);
       if (this->notify_handle_ == 0 || this->wwr_handle_ == 0) {
@@ -166,7 +187,15 @@ void DaikinMadoka::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_c
 void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
                                        esp_ble_gattc_cb_param_t *param) {
   switch (event) {
+#ifdef USE_DAIKIN_MADOKA_HOURS
+    case ESP_GATTC_CLOSE_EVT:
+      this->stop_hours_();
+      break;
+#endif
     case ESP_GATTC_DISCONNECT_EVT: {
+#ifdef USE_DAIKIN_MADOKA_HOURS
+      this->stop_hours_();
+#endif
       this->cancel_timeout(POST_MODE_READ_TIMEOUT_ID);
       this->notify_handle_ = 0;
       this->wwr_handle_ = 0;
@@ -201,7 +230,8 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
       break;
     }
     case ESP_GATTC_REG_FOR_NOTIFY_EVT: {
-      if (param->reg_for_notify.handle != this->notify_handle_) {
+      if (!this->parent_->connected() || this->notify_handle_ == 0 ||
+          param->reg_for_notify.handle != this->notify_handle_) {
         break;
       }
       if (param->reg_for_notify.status != ESP_GATT_OK) {
@@ -210,6 +240,9 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
       }
       this->node_state = espbt::ClientState::ESTABLISHED;
       this->status_clear_warning();
+#ifdef USE_DAIKIN_MADOKA_HOURS
+      this->start_hours_();
+#endif
       this->update();
       break;
     }
@@ -229,6 +262,9 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
 void DaikinMadoka::update() {
   ESP_LOGV(TAG, "Got update request...");
   if (this->node_state != espbt::ClientState::ESTABLISHED) {
+#ifdef USE_DAIKIN_MADOKA_HOURS
+    this->stop_hours_();
+#endif
     ESP_LOGV(TAG, "...but device is disconnected");
     return;
   }
@@ -312,8 +348,13 @@ void DaikinMadoka::send_next_query_() {
   // A GET's reply may still be arriving when the next command goes out, so a SET resets only when none is
   if (is_set && !this->get_in_flight_)
     this->assembler_.reset();
-  // On a failed write the query stays queued for the next pass
+  // Climate queries stay queued if the write fails.
   if (this->write_query_(query)) {
+#ifdef USE_DAIKIN_MADOKA_HOURS
+    // Only an empty response to a submitted single-counter probe can start a request.
+    if (cmd == CMD_GET_HOURS && query.args.size() == 6)
+      this->probed_hours_ |= 1U << (query.args[3] - 0x40);
+#endif
     this->query_queue_.pop();
     this->get_in_flight_ = !is_set;
     if (cmd == CMD_SET_SETTING_STATUS || cmd == CMD_SET_OPERATION_MODE) {
@@ -321,6 +362,12 @@ void DaikinMadoka::send_next_query_() {
       this->set_timeout(POST_MODE_READ_TIMEOUT_ID, POST_MODE_READ_DELAY_MS, [this]() { this->update(); });
     }
   }
+#ifdef USE_DAIKIN_MADOKA_HOURS
+  else if (cmd == CMD_REQUEST_HOURS || cmd == CMD_GET_HOURS) {
+    // The hours timers own all retries. A rejected write must still consume an attempt.
+    this->query_queue_.pop();
+  }
+#endif
   this->query_cooldown_ = true;
   this->set_timeout(QUERY_TIMEOUT_ID, get_command_cooldown(cmd), [this]() { this->send_next_query_(); });
 }
@@ -352,6 +399,18 @@ void DaikinMadoka::update_mode_from_status_() {
   }
 }
 
+#ifdef USE_DAIKIN_MADOKA_HOURS
+// A valid first field can be followed by a truncated record. Do not advance the access sequence on a partial reply.
+static bool has_complete_args(std::span<const uint8_t> msg) {
+  size_t pos = MESSAGE_HEADER_SIZE;
+  while (pos + 2 <= msg.size()) {
+    const uint8_t len = msg[pos + 1];
+    pos += 2 + (len == EMPTY_ARG_LENGTH ? 0 : len);
+  }
+  return pos == msg.size();
+}
+#endif
+
 void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   if (!is_valid_message(msg)) {
     ESP_LOGW(TAG, "Discarding message: invalid length");
@@ -362,6 +421,13 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   ESP_LOGV_HEX(TAG, msg.data(), msg.size(), 256, "%s");
 
   switch (message_function_id(msg)) {
+#ifdef USE_DAIKIN_MADOKA_HOURS
+    case CMD_REQUEST_HOURS:
+    case CMD_GET_HOURS:
+      if (this->check_hours_link_())
+        this->receive_hours_(msg);
+      return;
+#endif
     case CMD_GET_SETTING_STATUS: {
       if (auto value = find_arg(msg, 0x20); value.size() == 1) {
         this->power_on_ = value[0] == 1;
@@ -409,6 +475,10 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
         default:
           break;
       }
+#ifdef USE_DAIKIN_MADOKA_HOURS
+      if (this->hours_active_ && value[0] <= 5 && has_complete_args(msg))
+        this->hour_warmup_finished_ = true;
+#endif
       break;
     }
     case CMD_GET_SENSOR_INFORMATION: {
@@ -424,6 +494,198 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
   }
   this->set_timeout(PUBLISH_TIMEOUT_ID, PUBLISH_DELAY_MS, [this]() { this->publish_state(); });
 }
+
+#ifdef USE_DAIKIN_MADOKA_HOURS
+static constexpr uint32_t HOURS_REFRESH_MS = 3600000;
+static constexpr uint32_t HOURS_RECHECK_MS = 300000;
+static constexpr std::array<uint32_t, 2> HOURS_RETRY_DELAYS_MS{30000, 90000};
+static constexpr size_t MAX_HOUR_REQUESTS = 1 + HOURS_RETRY_DELAYS_MS.size();
+
+bool DaikinMadoka::check_hours_link_() {
+  // Disabling Bluetooth can skip the disconnect event.
+  if (this->hours_active_ && (this->node_state != espbt::ClientState::ESTABLISHED || !this->parent_->connected()))
+    this->stop_hours_();
+  return this->hours_active_;
+}
+
+bool DaikinMadoka::hours_busy_() const {
+  return this->query_cooldown_ || this->poll_pending_ || !this->query_queue_.empty();
+}
+
+void DaikinMadoka::start_hours_() {
+  if (this->hours_active_ || (!this->indoor_hours_sensor_ && !this->fan_hours_sensor_ && !this->power_hours_sensor_))
+    return;
+  this->hours_active_ = true;
+  if (this->hour_request_enabled_) {
+    // The first climate poll can be incomplete. Give models without a fan reply a way past this wait.
+    this->set_timeout(HOURS_WARMUP_ID, 65000, [this]() { this->hour_warmup_finished_ = true; });
+  }
+  if (this->hour_request_attempts_ != 0) {
+    this->schedule_hours_group_(0, 300);
+    this->schedule_hour_retry_();
+    return;
+  }
+  for (uint8_t i = 0; i < HOUR_COUNT; i++) {
+    if (this->sub_sensors_[i] != nullptr)
+      this->schedule_hour_(i, 0, this->hours_start_delay_ms_ + 2300 * i);
+  }
+}
+
+void DaikinMadoka::stop_hours_(bool reauth) {
+  if (!this->hours_active_)
+    return;
+  this->hours_active_ = false;
+  this->cancel_timeout(HOURS_WARMUP_ID);
+  this->cancel_timeout(HOURS_ACCESS_ID);
+  this->cancel_timeout(HOURS_GROUP_ID);
+  this->hour_warmup_finished_ = false;
+  this->empty_hour_reply_ = false;
+  this->probed_hours_ = 0;
+  this->pending_hours_ = 0;
+  if (!reauth) {
+    this->hour_access_confirmed_ = false;
+    this->hour_request_attempts_ = 0;
+  }
+  for (uint8_t i = 0; i < HOUR_COUNT; i++) {
+    this->cancel_timeout(HOURS_READ_ID + i);
+    this->cancel_timeout(HOURS_EXPIRE_ID + i);
+    PUBLISH_STATE(this->sub_sensors_[i], NAN);
+  }
+}
+
+void DaikinMadoka::schedule_hour_(uint8_t index, uint8_t step, uint32_t delay_ms) {
+  this->set_timeout(HOURS_READ_ID + index, delay_ms, [this, index, step]() {
+    if (!this->check_hours_link_())
+      return;
+    if (this->hours_busy_() || (this->hour_request_enabled_ && !this->hour_warmup_finished_)) {
+      this->schedule_hour_(index, step, 500);
+      return;
+    }
+    // Try ordinary GETs first. Silence alone never authorizes a write.
+    if (step == 2 && this->hour_request_enabled_ && this->empty_hour_reply_ && !this->hour_access_confirmed_) {
+      for (uint8_t i = 0; i < HOUR_COUNT; i++)
+        this->cancel_timeout(HOURS_READ_ID + i);
+      this->request_hour_access_();
+      return;
+    }
+    // Try the same selector twice, then an empty selector, then the whole unit.
+    static constexpr std::array<uint32_t, 4> DELAYS_MS{1500, 6800, 8300, HOURS_RECHECK_MS};
+    const uint8_t tag = 0x40 + index;
+    if (step < 2) {
+      this->enqueue_query_(CMD_GET_HOURS, std::array<uint8_t, 6>{2, 1, 0, tag, 1, 0});
+    } else if (step == 2) {
+      this->enqueue_query_(CMD_GET_HOURS, std::array<uint8_t, 5>{2, 1, 0, tag, 0});
+    } else {
+      this->enqueue_query_(CMD_GET_HOURS, std::array<uint8_t, 3>{2, 1, 0});
+    }
+    this->send_next_query_();
+    this->schedule_hour_(index, (step + 1) % DELAYS_MS.size(), DELAYS_MS[step]);
+  });
+}
+
+void DaikinMadoka::schedule_hour_retry_() {
+  if (this->hour_access_confirmed_ || this->hour_request_attempts_ == 0)
+    return;
+  if (this->hour_request_attempts_ >= MAX_HOUR_REQUESTS) {
+    this->set_timeout(HOURS_ACCESS_ID, 30000, [this]() {
+      if (this->check_hours_link_()) {
+        ESP_LOGW(TAG, "Operating hours access unconfirmed after %u attempts, continuing reads only",
+                 this->hour_request_attempts_);
+      }
+    });
+  } else {
+    this->set_timeout(HOURS_ACCESS_ID, HOURS_RETRY_DELAYS_MS[this->hour_request_attempts_ - 1],
+                      [this]() { this->request_hour_access_(); });
+  }
+}
+
+void DaikinMadoka::confirm_hour_access_() {
+  if (!this->hour_access_confirmed_) {
+    this->hour_access_confirmed_ = true;
+    this->cancel_timeout(HOURS_ACCESS_ID);
+  }
+}
+
+void DaikinMadoka::request_hour_access_() {
+  if (!this->hour_request_enabled_ || this->hour_access_confirmed_ ||
+      this->hour_request_attempts_ >= MAX_HOUR_REQUESTS || !this->check_hours_link_())
+    return;
+  if (!this->hour_warmup_finished_ || this->hours_busy_()) {
+    this->set_timeout(HOURS_ACCESS_ID, 500, [this]() { this->request_hour_access_(); });
+    return;
+  }
+  // An idle queue submits immediately, so no old request can escape cancellation after a late reply.
+  this->hour_request_attempts_++;
+  ESP_LOGD(TAG, "Requesting operating hours, attempt %u", this->hour_request_attempts_);
+  this->enqueue_query_(CMD_REQUEST_HOURS, std::array<uint8_t, 3>{0xFE, 1, 1});
+  this->send_next_query_();
+  this->schedule_hours_group_(0, 300);
+  this->schedule_hour_retry_();
+}
+
+void DaikinMadoka::schedule_hours_group_(uint8_t step, uint32_t delay_ms) {
+  this->set_timeout(HOURS_GROUP_ID, delay_ms, [this, step]() {
+    if (!this->check_hours_link_())
+      return;
+    if (this->hours_busy_()) {
+      this->schedule_hours_group_(step, 500);
+      return;
+    }
+    if (step == 0) {
+      for (uint8_t i = 0; i < HOUR_COUNT; i++) {
+        if (this->sub_sensors_[i] != nullptr)
+          this->pending_hours_ |= 1U << i;
+      }
+    }
+    this->enqueue_query_(CMD_GET_HOURS, std::array<uint8_t, 9>{2, 1, 0, 0x40, 0, 0x41, 0, 0x42, 0});
+    this->send_next_query_();
+    // Some units need several replies to supply all the fields. Keep reading even after the last access attempt.
+    static constexpr std::array<uint32_t, 6> DELAYS_MS{1500, 5000, 1500, 10000, 1500, HOURS_RECHECK_MS};
+    this->schedule_hours_group_((step + 1) % DELAYS_MS.size(), DELAYS_MS[step]);
+  });
+}
+
+void DaikinMadoka::receive_hours_(std::span<const uint8_t> msg) {
+  if (!has_complete_args(msg)) {
+    ESP_LOGW(TAG, "Discarding truncated operating hours reply");
+    return;
+  }
+  if (message_function_id(msg) == CMD_REQUEST_HOURS) {
+    if (this->hour_request_attempts_ != 0)
+      this->confirm_hour_access_();
+    return;
+  }
+  // Controllers requiring access return both an empty unit number and an empty counter.
+  if (msg.size() == 8 && msg[4] == 2 && msg[5] == 0 && msg[6] >= 0x40 && msg[6] <= 0x42 && msg[7] == 0 &&
+      (this->probed_hours_ & (1U << (msg[6] - 0x40)))) {
+    this->empty_hour_reply_ = true;
+    return;
+  }
+  const auto unit = find_arg(msg, 2);
+  if (unit.size() != 1 || unit[0] != 0)
+    return;
+  for (uint8_t i = 0; i < HOUR_COUNT; i++) {
+    const auto value = find_arg(msg, 0x40 + i);
+    // Ignore unavailable values such as 0xFFFFFFFF, and keep only exact 24-bit totals.
+    if (value.size() != 4 || value[3] != 0)
+      continue;
+    // Even one valid counter proves access if the acknowledgement was lost.
+    this->confirm_hour_access_();
+    auto *counter = this->sub_sensors_[i];
+    if (counter == nullptr)
+      continue;
+    counter->publish_state(static_cast<float>(encode_value_le<uint32_t>(value.data())));
+    this->set_timeout(HOURS_EXPIRE_ID + i, 3 * HOURS_REFRESH_MS, [counter]() { counter->publish_state(NAN); });
+    if (this->hour_request_attempts_ == 0) {
+      this->schedule_hour_(i, 0, HOURS_REFRESH_MS);
+    } else if (this->pending_hours_ & (1U << i)) {
+      this->pending_hours_ &= ~(1U << i);
+      if (this->pending_hours_ == 0)
+        this->schedule_hours_group_(0, HOURS_REFRESH_MS);
+    }
+  }
+}
+#endif
 
 }  // namespace esphome::daikin_madoka
 

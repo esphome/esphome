@@ -11,9 +11,11 @@ namespace esphome::ble_client {
 
 struct BLEClient {
   std::vector<uint16_t> commands;
+  std::vector<std::vector<uint8_t>> frames;
   bool accept{true};
 
   bool write_char(uint16_t, const uint8_t *data, uint16_t length) {
+    this->frames.emplace_back(data, data + length);
     if (!this->accept || length < 5)
       return false;
     this->commands.push_back(encode_uint16(data[3], data[4]));

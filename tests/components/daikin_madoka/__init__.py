@@ -8,10 +8,11 @@ from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    manifest.dependencies = [*manifest.dependencies, "climate"]
+    manifest.dependencies = [*manifest.dependencies, "climate", "sensor"]
     manifest.config_schema = cv.Schema({})
 
     async def to_code_testing(config: ConfigType) -> None:
+        cg.add_define("USE_DAIKIN_MADOKA_HOURS")
         cg.add_build_flag(f"-I{CORE.relative_src_path('daikin_madoka', '__sdk')}")
 
     manifest.to_code = to_code_testing
