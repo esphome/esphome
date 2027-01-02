@@ -461,6 +461,7 @@ static constexpr uint32_t AP_DEAUTH_RETRY_TIMEOUT_ID = 2;
 #if USE_NETWORK_IPV6 && (USE_NETWORK_MIN_IPV6_ADDR_COUNT > 0)
 static constexpr uint32_t IPV6_RECOUNT_TIMEOUT_ID = 3;
 #endif
+static constexpr uint32_t POWER_SAVE_APPLY_TIMEOUT_ID = 4;
 
 /// Whether the fallback AP can open before a scan started now would end. Still true for as long after it was due, as
 /// the AP starts later in the loop pass than the scan; then false, so that an AP that cannot start does not stop
