@@ -620,18 +620,41 @@ async def filter_out_filter_to_code(config: Any, filter_id: ID) -> MockObj:
     return cg.new_Pvariable(filter_id, await _value_list_table(config))
 
 
-QUANTILE_SCHEMA = cv.All(
-    cv.Schema(
+def _window_schema(default: int, extra: dict[cv.Optional, Any] | None = None) -> cv.All:
+    """Schema of a filter that sends one result for every ``send_every`` values."""
+    count = cv.int_range(min=1, max=65535)
+    return cv.All(
         {
-            cv.Optional(CONF_WINDOW_SIZE, default=5): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_EVERY, default=5): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_FIRST_AT, default=1): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_QUANTILE, default=0.9): cv.float_range(
-                min=0, min_included=False, max=1
-            ),
-        }
-    ),
-    validate_send_first_at,
+            cv.Optional(CONF_WINDOW_SIZE, default=default): count,
+            cv.Optional(CONF_SEND_EVERY, default=default): count,
+            cv.Optional(CONF_SEND_FIRST_AT, default=1): count,
+            **(extra or {}),
+        },
+        validate_send_first_at,
+    )
+
+
+def _new_window_filter(
+    config: ConfigType, filter_id: ID, batch: MockObjClass, sliding: MockObjClass
+) -> MockObj:
+    """Create ``batch`` when every window is sent once, as it keeps no values, else ``sliding``."""
+    size = config[CONF_WINDOW_SIZE]
+    send_every = config[CONF_SEND_EVERY]
+    send_first_at = config[CONF_SEND_FIRST_AT]
+    if size == send_every:
+        return cg.Pvariable(filter_id, batch.new(size, send_first_at), batch)
+    return cg.Pvariable(
+        filter_id, sliding.new(size, send_every, send_first_at), sliding
+    )
+
+
+QUANTILE_SCHEMA = _window_schema(
+    5,
+    {
+        cv.Optional(CONF_QUANTILE, default=0.9): cv.float_range(
+            min=0, min_included=False, max=1
+        )
+    },
 )
 
 
@@ -646,16 +669,7 @@ async def quantile_filter_to_code(config, filter_id):
     )
 
 
-MEDIAN_SCHEMA = cv.All(
-    cv.Schema(
-        {
-            cv.Optional(CONF_WINDOW_SIZE, default=5): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_EVERY, default=5): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_FIRST_AT, default=1): cv.int_range(min=1, max=65535),
-        }
-    ),
-    validate_send_first_at,
-)
+MEDIAN_SCHEMA = _window_schema(5)
 
 
 @FILTER_REGISTRY.register("median", MedianFilter, MEDIAN_SCHEMA)
@@ -668,16 +682,7 @@ async def median_filter_to_code(config, filter_id):
     )
 
 
-MIN_SCHEMA = cv.All(
-    cv.Schema(
-        {
-            cv.Optional(CONF_WINDOW_SIZE, default=5): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_EVERY, default=5): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_FIRST_AT, default=1): cv.int_range(min=1, max=65535),
-        }
-    ),
-    validate_send_first_at,
-)
+MIN_SCHEMA = _window_schema(5)
 
 
 @FILTER_REGISTRY.register("skip_initial", SkipInitialFilter, cv.positive_not_null_int)
@@ -686,58 +691,19 @@ async def skip_initial_filter_to_code(config, filter_id):
 
 
 @FILTER_REGISTRY.register("min", Filter, MIN_SCHEMA)
-async def min_filter_to_code(config, filter_id):
-    window_size: int = config[CONF_WINDOW_SIZE]
-    send_every: int = config[CONF_SEND_EVERY]
-    send_first_at: int = config[CONF_SEND_FIRST_AT]
-
-    # Optimization: Use streaming filter for batch windows (window_size == send_every)
-    # Saves 99.98% memory for large windows (e.g., 20KB → 4 bytes for window_size=5000)
-    if window_size == send_every:
-        # Use streaming filter - O(1) memory instead of O(n)
-        rhs = StreamingMinFilter.new(window_size, send_first_at)
-        return cg.Pvariable(filter_id, rhs, StreamingMinFilter)
-    # Use sliding window filter - maintains ring buffer
-    rhs = MinFilter.new(window_size, send_every, send_first_at)
-    return cg.Pvariable(filter_id, rhs, MinFilter)
+async def min_filter_to_code(config: ConfigType, filter_id: ID) -> MockObj:
+    return _new_window_filter(config, filter_id, StreamingMinFilter, MinFilter)
 
 
-MAX_SCHEMA = cv.All(
-    cv.Schema(
-        {
-            cv.Optional(CONF_WINDOW_SIZE, default=5): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_EVERY, default=5): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_FIRST_AT, default=1): cv.int_range(min=1, max=65535),
-        }
-    ),
-    validate_send_first_at,
-)
+MAX_SCHEMA = _window_schema(5)
 
 
 @FILTER_REGISTRY.register("max", Filter, MAX_SCHEMA)
-async def max_filter_to_code(config, filter_id):
-    window_size: int = config[CONF_WINDOW_SIZE]
-    send_every: int = config[CONF_SEND_EVERY]
-    send_first_at: int = config[CONF_SEND_FIRST_AT]
-
-    # Optimization: Use streaming filter for batch windows (window_size == send_every)
-    if window_size == send_every:
-        rhs = StreamingMaxFilter.new(window_size, send_first_at)
-        return cg.Pvariable(filter_id, rhs, StreamingMaxFilter)
-    rhs = MaxFilter.new(window_size, send_every, send_first_at)
-    return cg.Pvariable(filter_id, rhs, MaxFilter)
+async def max_filter_to_code(config: ConfigType, filter_id: ID) -> MockObj:
+    return _new_window_filter(config, filter_id, StreamingMaxFilter, MaxFilter)
 
 
-SLIDING_AVERAGE_SCHEMA = cv.All(
-    cv.Schema(
-        {
-            cv.Optional(CONF_WINDOW_SIZE, default=15): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_EVERY, default=15): cv.int_range(min=1, max=65535),
-            cv.Optional(CONF_SEND_FIRST_AT, default=1): cv.int_range(min=1, max=65535),
-        }
-    ),
-    validate_send_first_at,
-)
+SLIDING_AVERAGE_SCHEMA = _window_schema(15)
 
 
 @FILTER_REGISTRY.register(
@@ -745,17 +711,15 @@ SLIDING_AVERAGE_SCHEMA = cv.All(
     Filter,
     SLIDING_AVERAGE_SCHEMA,
 )
-async def sliding_window_moving_average_filter_to_code(config, filter_id):
-    window_size: int = config[CONF_WINDOW_SIZE]
-    send_every: int = config[CONF_SEND_EVERY]
-    send_first_at: int = config[CONF_SEND_FIRST_AT]
-
-    # Optimization: Use streaming filter for batch windows (window_size == send_every)
-    if window_size == send_every:
-        rhs = StreamingMovingAverageFilter.new(window_size, send_first_at)
-        return cg.Pvariable(filter_id, rhs, StreamingMovingAverageFilter)
-    rhs = SlidingWindowMovingAverageFilter.new(window_size, send_every, send_first_at)
-    return cg.Pvariable(filter_id, rhs, SlidingWindowMovingAverageFilter)
+async def sliding_window_moving_average_filter_to_code(
+    config: ConfigType, filter_id: ID
+) -> MockObj:
+    return _new_window_filter(
+        config,
+        filter_id,
+        StreamingMovingAverageFilter,
+        SlidingWindowMovingAverageFilter,
+    )
 
 
 EXPONENTIAL_AVERAGE_SCHEMA = cv.All(

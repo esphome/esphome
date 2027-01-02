@@ -1,0 +1,30 @@
+---
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+sensor:
+  - platform: template
+    id: windows
+    lambda: return 1.0;
+    filters:
+      # Defaults
+      - min:
+      - max:
+      - sliding_window_moving_average:
+      - median:
+      - quantile:
+      - min:
+          window_size: 6
+          send_every: 3
+          send_first_at: 2
+      - max:
+          window_size: 6
+          send_every: 3
+          send_first_at: 2
+      - sliding_window_moving_average:
+          window_size: 6
+          send_every: 3
+          send_first_at: 2
