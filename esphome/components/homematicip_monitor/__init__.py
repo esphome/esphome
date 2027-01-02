@@ -14,7 +14,7 @@ from esphome.types import ConfigType
 
 AUTO_LOAD = ["homematicip"]
 CODEOWNERS = ["@RaHehl"]
-DEPENDENCIES = ["packet_interface"]
+DEPENDENCIES = ["logger", "packet_interface"]  # It only writes to the log
 DOMAIN = "homematicip_monitor"
 
 CONF_SHOW_KEY = "show_key"

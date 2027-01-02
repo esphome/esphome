@@ -29,7 +29,7 @@ def generate(
     def generator(component: str, more: str = "") -> str:
         config = tmp_path / "test.yaml"
         config.write_text(
-            "esphome:\n  name: test\nesp8266:\n  board: d1_mini\npackages:\n"
+            "esphome:\n  name: test\nesp8266:\n  board: d1_mini\nlogger:\npackages:\n"
             f"  test: !include {COMPONENTS.as_posix()}/{component}/test.esp8266-ard.yaml\n"
             + more
         )

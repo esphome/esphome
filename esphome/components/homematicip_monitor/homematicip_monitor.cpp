@@ -135,7 +135,7 @@ void HomematicIPMonitor::select(int32_t number) {
 
 void HomematicIPMonitor::select_address_(uint32_t address) {
   this->membership_.address = address;
-  this->last_counters_ = {};
+  this->last_frames_ = {};
   this->has_told_of_format_ = false;
 }
 
@@ -157,7 +157,7 @@ void HomematicIPMonitor::forget_() {
   this->label_ = {};  // Overwrites the keys
   this->membership_ = {};
   this->request_ = {};
-  this->last_counters_ = {};
+  this->last_frames_ = {};
   this->packets_ = 0;
   this->clear_list_();
 }
@@ -208,8 +208,9 @@ void HomematicIPMonitor::receive_(std::span<const uint8_t> packet, float rssi) {
   // Counter frames can come between a frame and its repetition, so they do not count as the last one
   if (!is_decrypted || frame.content() == Content::CONTENT_COUNTER)
     return;
-  // Without an acknowledgement, the same frame is sent again
-  if (std::exchange(this->last_counters_[is_from_device], frame.counter()) == frame.counter())
+  // Without an acknowledgement, the same frame is sent again. Linked devices have their own counters.
+  const FrameId id{.source = source, .counter = frame.counter()};
+  if (std::exchange(this->last_frames_[is_from_device], id) == id)
     return;
   const LogString *verb = is_from_device ? LOG_STR("sent") : LOG_STR("is to get");
   if (frame.content() == Content::CONTENT_APPLICATION) {
@@ -320,7 +321,7 @@ void HomematicIPMonitor::receive_pairing_(const Frame &frame) {
   this->has_network_key_ = true;
   this->select_address_(membership->address);
   this->hear_device_(membership->address, NAN);  // So far, only the controller used this address
-  ESP_LOGI(TAG, "Device is paired. Its messages follow, for a day or until the board restarts");
+  ESP_LOGI(TAG, "Device was accepted by its controller. Its messages follow, for a day or until the board restarts");
   if (this->shows_key_)
     this->log_key_();
 }

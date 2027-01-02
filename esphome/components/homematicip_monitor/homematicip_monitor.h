@@ -37,6 +37,11 @@ class HomematicIPMonitor final : public Component {
     float rssi;
     uint8_t number;
   };
+  struct FrameId {
+    uint32_t source;
+    uint32_t counter;
+    bool operator==(const FrameId &) const = default;
+  };
   static constexpr size_t MAX_DEVICES = 32;
 
   void stop_after_a_day_();
@@ -52,9 +57,9 @@ class HomematicIPMonitor final : public Component {
 
   // The keys stay in RAM, and only get into the log if the user asks for it
   homematicip::Label label_{};
-  homematicip::Membership membership_{};     // The address is 0 until a device is paired or selected
-  std::array<uint32_t, 2> last_counters_{};  // Of the controller and of the device
-  uint32_t other_device_{0};                 // The last other one that asked to be paired
+  homematicip::Membership membership_{};  // The address is 0 until a device is paired or selected
+  std::array<FrameId, 2> last_frames_{};  // The last one to the device and the last one from it
+  uint32_t other_device_{0};              // The last other one that asked to be paired
   uint32_t packets_{0};
   uint32_t packets_with_key_{0};
   StaticVector<Device, MAX_DEVICES> devices_;  // All that have the network key, the last one heard first

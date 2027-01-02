@@ -121,7 +121,7 @@ class MonitorTest : public ::testing::Test {
 TEST_F(MonitorTest, ShowsWhatTheDeviceIsAndBothDirections) {
   this->monitor_.start(QR_CODE);
   EXPECT_THAT(this->log_of_frame_(request_()), HasSubstr("Device is of type 592, firmware 1.6.12, mode 0003"));
-  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device was accepted"));
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), HasSubstr("Device sent 8501004c0201c8"));
   EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND)), HasSubstr("Device is to get 86090201c8"));
   EXPECT_THAT(this->log_of_([this] { this->pass_(2000); }), Not(HasSubstr("No reply that can be read")));
@@ -132,8 +132,12 @@ TEST_F(MonitorTest, ShowsARepeatedFrameOnce) {
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), HasSubstr("Device sent"));
   this->link_.hear(Frame::encrypted(DEVICE, ACCESS_POINT, Content::CONTENT_COUNTER, COMMAND, 1002, NETWORK_KEY));
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
-  // Each side has its own counter
+  // Each side has its own counter, also another device that is linked with this one
   EXPECT_THAT(this->log_of_frame_(to_device_(COMMAND, 1001)), HasSubstr("Device is to get"));
+  const Frame from_linked =
+      Frame::encrypted(DEVICE + 1, DEVICE, Content::CONTENT_APPLICATION, COMMAND, 1001, NETWORK_KEY);
+  EXPECT_THAT(this->log_of_frame_(from_linked), HasSubstr("Device is to get"));
+  EXPECT_THAT(this->log_of_frame_(from_linked), IsEmpty());
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS, 1002)), HasSubstr("Device sent"));
 }
 
@@ -208,7 +212,7 @@ TEST_F(MonitorTest, IgnoresOtherFormatsUntilTheDeviceIsPaired) {
   EXPECT_THAT(this->log_of_([this] { this->link_.hear(Bytes{1, 2, 3}); }), IsEmpty());
   // Would stop it in the usual format
   EXPECT_THAT(this->log_of_frame_(OtherFrame(plain_to_(UNPAIRED_ADDRESS, {0x20, 1}), {0x41, 0})), IsEmpty());
-  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device was accepted"));
 }
 
 struct Configuration {
@@ -280,7 +284,7 @@ TEST_F(MonitorTest, SaysThatTheReplyIsMissing) {
   EXPECT_THAT(this->log_of_([this] { this->pass_(1000); }), HasSubstr("No reply that can be read"));
   // The next time it works, without another start
   this->link_.hear(request_());
-  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device was accepted"));
 }
 
 TEST_F(MonitorTest, SaysThatTheReplyCannotBeRead) {
@@ -294,7 +298,7 @@ TEST_F(MonitorTest, SaysThatTheReplyCannotBeRead) {
   for (const Bytes &accept : {changed, longer, for_another_request, Bytes{0x20, 2}, Bytes{0x20}})
     EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept)), IsEmpty());
   EXPECT_THAT(this->log_of_([this] { this->pass_(1000); }), HasSubstr("No reply that can be read"));
-  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device was accepted"));
 }
 
 // The monitor misses the next request, and hears only the reply to it
@@ -318,7 +322,7 @@ TEST_F(MonitorTest, OnlyAReplyStopsIt) {
       this->log_of_frame_(Frame::plain(ACCESS_POINT, UNPAIRED_ADDRESS, Content::CONTENT_APPLICATION, Bytes{0x20, 1})),
       IsEmpty());
   EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, {0x21, 1})), IsEmpty());
-  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device is paired"));
+  EXPECT_THAT(this->log_of_frame_(plain_to_(UNPAIRED_ADDRESS, accept_(request_()))), HasSubstr("Device was accepted"));
 }
 
 TEST_F(MonitorTest, StopsIfTheKeyOnTheLabelIsNotUsed) {
@@ -355,7 +359,7 @@ TEST_F(MonitorTest, ShowsTheKeyOnRequestAndListensAgainWithIt) {
   EXPECT_THAT(log, HasSubstr(std::string("listen again without pairing: ") + NETWORK_KEY_TEXT + "\033"));
   // People publish the lines with this word
   EXPECT_THAT(log.substr(log.find("Never share")), Not(HasSubstr("Device")));
-  EXPECT_THAT(log, HasSubstr("paired. Its messages follow, for a day or until the board restarts\033[0m\n"));
+  EXPECT_THAT(log, HasSubstr("controller. Its messages follow, for a day or until the board restarts\033[0m\n"));
   this->monitor_.stop();
   EXPECT_THAT(this->log_of_frame_(from_device_(STATUS)), IsEmpty());
 
