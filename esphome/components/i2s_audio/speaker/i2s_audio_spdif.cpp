@@ -108,8 +108,7 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   if (this->is_running() || task_active) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
     bool admitted = false;
-    // speaker.play writes once: wait for the task to drop what a stop held. The pending stop is read before each
-    // try, so a drop that ends between them is still let in
+    // speaker.play writes once, so wait for a stop's drop; a drop between two tries is still let in
     for (uint32_t waited_ms = 0; temp_ring_buffer != nullptr; waited_ms++) {
       const bool stop_pending = this->write_gate_.stop_pending();
       admitted = this->write_gate_.begin_write();
@@ -366,7 +365,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
       const bool idle = this->leave_idle_if_needed_(event_group_bits, *audio_source);
 
-      // Nothing is read while a stop waits for its drop, so a write blocked on a full buffer cannot slip old audio in
+      // Nothing is read while a drop is pending
       const bool drop_pending = this->write_gate_.stop_pending();
       if (!this->pause_state_ && !idle && !drop_pending) {
         while (real_frames_in_block < SPDIF_BLOCK_SAMPLES) {

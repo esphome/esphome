@@ -20,8 +20,7 @@ class WriteGate final {
   void forget_stops() { this->handled_.store(this->stops_.load()); }
   /// @brief Whether a stop waits for its drop.
   bool stop_pending() const { return this->handled_.load() != this->stops_.load(); }
-  /// @brief Speaker task: whether a stop waits and no write runs, so everything buffered is from before it. If
-  /// true, drop that audio, then call end_drop() with the same stop; a later stop keeps writes refused.
+  /// @brief Speaker task: whether a stop waits and no write runs. If true, drop the buffer, then end_drop(stop).
   bool begin_drop(uint32_t &stop) const {
     stop = this->stops_.load();
     return stop != this->handled_.load() && this->writers_.load() == 0;
@@ -49,7 +48,7 @@ class WriteGate final {
   }
 
  private:
-  // stop() counts up, the task catches up after each drop; one value, so no order of the two can leave it open
+  // stop() counts up and each drop catches up, so no order of the two can leave writes let in
   std::atomic<uint32_t> stops_{0};
   std::atomic<uint32_t> handled_{0};
   // 32 bit: a byte wide atomic add is a masked retry loop on Xtensa and RISC-V

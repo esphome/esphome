@@ -107,7 +107,7 @@ class SourceSpeaker final : public speaker::Speaker, public Component {
   uint32_t last_seen_data_ms_{0};
   optional<uint32_t> timeout_ms_;
   bool stop_gracefully_{false};
-  // The output stop is forced once per stop; repeating it would drop the output's audio again
+  // Forced once per stop; a repeat would drop the output's audio again
   bool output_stop_forced_{false};
 
   bool pause_state_{false};
