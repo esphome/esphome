@@ -12,3 +12,30 @@ climate:
     name: "Madoka Climate"
     ble_client_id: madoka_climate
     update_interval: 15s
+    sync_fan_speeds: true
+
+number:
+  - platform: daikin_madoka
+    screen_contrast:
+      name: Contrast
+    screen_brightness:
+      name: Brightness
+    led_ring:
+      name: Ring
+
+select:
+  - platform: daikin_madoka
+    cooling_speed:
+      name: Fan speed
+
+button:
+  - platform: daikin_madoka
+    dismiss_filter:
+      name: Dismiss filter cleaning
+    reset_filter:
+      name: Reset filter reminder and timer
+
+text_sensor:
+  - platform: daikin_madoka
+    command_status:
+      name: Command status

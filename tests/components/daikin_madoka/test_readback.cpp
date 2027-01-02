@@ -52,6 +52,7 @@ class PollingComponent : public esphome::PollingComponent {
 }  // namespace esphome::daikin_madoka
 
 #define DAIKIN_MADOKA_TEST_BLE
+#define USE_DAIKIN_MADOKA_CONTROLS
 #define USE_ESP32
 // NOLINTNEXTLINE(bugprone-suspicious-include): run the ESP32 driver against the host BLE double.
 #include "esphome/components/daikin_madoka/daikin_madoka.cpp"
@@ -115,6 +116,20 @@ class MadokaReadback : public ::testing::Test {
     this->unit_.gattc_event_handler(ESP_GATTC_NOTIFY_EVT, 0, &event);
   }
 
+  void fan_reply(uint8_t cool, uint8_t heat) {
+    std::array<uint8_t, 11> chunk{0, 10, 0, 0, 0x50, 0x20, 1, cool, 0x21, 1, heat};
+    esp_ble_gattc_cb_param_t event{};
+    event.notify = {1, chunk.data(), chunk.size()};
+    this->unit_.gattc_event_handler(ESP_GATTC_NOTIFY_EVT, 0, &event);
+  }
+
+  void fan_poll(uint8_t cool, uint8_t heat) {
+    this->unit_.update();
+    this->unit_.advance(300);
+    this->expect_poll();
+    this->fan_reply(cool, heat);
+  }
+
   void reply_to_poll(bool power) {
     this->expect_poll();
     this->notify(CMD_GET_SETTING_STATUS, 0x20, power);
@@ -122,6 +137,172 @@ class MadokaReadback : public ::testing::Test {
     this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 22);
   }
 };
+
+TEST_F(MadokaReadback, DismissRequiresOnlyCleaningAndNeverSendsTheTimerField) {
+  this->unit_.enable_filter_readback();
+  this->unit_.dismiss_filter();
+  this->notify(CMD_MAINTENANCE, 0x62, 17);
+  this->unit_.dismiss_filter();
+  this->expect_commands({});
+  this->notify(CMD_MAINTENANCE, 0x62, 1);
+  this->unit_.dismiss_filter();
+  this->unit_.reset_filter();
+  this->expect_commands({CMD_RESET_FILTER});
+  EXPECT_EQ(this->unit_.reset_submissions(), 1);
+  this->notify(CMD_RESET_FILTER, 0x51, 1);
+  this->notify(CMD_RESET_FILTER, 0x51, 1);
+  EXPECT_EQ(this->unit_.reset_replies(), 1);
+  EXPECT_EQ(this->client_.payloads.back(), (std::vector<uint8_t>{0x51, 1, 1}));
+  this->unit_.advance(1200);
+  this->expect_commands({CMD_MAINTENANCE});
+  this->unit_.advance(200);
+  this->unit_.reset_filter();
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, ExpiredOrChangedFlagsBlockDismissal) {
+  this->unit_.enable_filter_readback();
+  this->notify(CMD_MAINTENANCE, 0x62, 1);
+  this->unit_.update();
+  this->unit_.dismiss_filter();
+  this->notify(CMD_MAINTENANCE, 0x62, 0x10);
+  this->unit_.advance(600);
+  this->expect_poll();
+  this->notify(CMD_MAINTENANCE, 0x62, 1);
+  this->unit_.advance(91000);
+  this->client_.commands.clear();
+  this->unit_.dismiss_filter();
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, CombinedResetIsExplicitAndSubmittedOnlyOnce) {
+  this->unit_.reset_filter();
+  this->expect_commands({CMD_RESET_FILTER});
+  EXPECT_EQ(this->client_.payloads.back(), (std::vector<uint8_t>{0x51, 1, 1, 0xFE, 1, 1}));
+  this->unit_.advance(31000);
+  this->expect_commands({CMD_MAINTENANCE});
+  const auto submissions = this->client_.submissions;
+  this->client_.accept = false;
+  this->unit_.reset_filter();
+  this->unit_.advance(30000);
+  EXPECT_EQ(this->client_.submissions, submissions + 1);
+}
+
+TEST_F(MadokaReadback, DisplayConfirmationNeedsAReadAfterTheWrite) {
+  text_sensor::TextSensor status;
+  number::ApplyNumber<[](number::Number *, float) {}> level;
+  this->unit_.set_command_status_text_sensor(&status);
+  this->unit_.set_screen_brightness_number(&level);
+  this->unit_.set_display_level(0x32, 20);
+  this->expect_commands({});
+  this->unit_.set_display_level(0x32, 15);
+  this->expect_commands({CMD_SET_DISPLAY});
+  EXPECT_FALSE(level.has_state());
+  EXPECT_EQ(status.get_state(), "Pending (Display)");
+  this->notify(CMD_DISPLAY, 0x32, 15);
+  EXPECT_EQ(status.get_state(), "Pending (Display)");
+  this->unit_.advance(600);
+  this->expect_commands({CMD_DISPLAY});
+  this->notify(CMD_DISPLAY, 0x32, 14);
+  EXPECT_EQ(level.state, 14);
+  EXPECT_EQ(status.get_state(), "Pending (Display)");
+  this->notify(CMD_DISPLAY, 0x32, 15);
+  EXPECT_EQ(level.state, 15);
+  EXPECT_EQ(status.get_state(), "Confirmed (Display)");
+}
+
+TEST_F(MadokaReadback, ManualFanWritesAndConfirmationUseBothChannels) {
+  text_sensor::TextSensor status;
+  this->unit_.set_command_status_text_sensor(&status);
+  this->unit_.set_fan_channel(2);
+  this->expect_commands({CMD_SET_FAN_SPEED});
+  EXPECT_EQ(this->client_.payloads.back(), (std::vector<uint8_t>{0x20, 1, 3, 0x21, 1, 3}));
+  this->unit_.advance(500);
+  this->expect_poll();
+  this->fan_reply(3, 1);
+  EXPECT_EQ(status.get_state(), "Pending (Fan)");
+  this->fan_reply(3, 3);
+  EXPECT_EQ(status.get_state(), "Confirmed (Fan)");
+}
+
+TEST_F(MadokaReadback, AutomaticSynchronizationRequiresOptInAndTwoDifferentPolls) {
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 4);
+  this->fan_poll(1, 5);
+  this->fan_poll(1, 5);
+  this->unit_.advance(1000);
+  this->expect_commands({});
+  this->unit_.enable_fan_sync();
+  this->fan_poll(1, 5);
+  this->fan_reply(1, 5);
+  this->unit_.advance(1000);
+  this->expect_commands({});
+  this->fan_poll(1, 5);
+  this->unit_.advance(499);
+  this->expect_commands({});
+  this->unit_.advance(1);
+  this->expect_commands({CMD_SET_FAN_SPEED});
+  EXPECT_EQ(this->client_.payloads.back(), (std::vector<uint8_t>{0x20, 1, 5, 0x21, 1, 5}));
+}
+
+TEST_F(MadokaReadback, DisconnectCancelsFanCorrectionAndClearsMaintenanceFlags) {
+  this->unit_.enable_fan_sync();
+  this->unit_.enable_filter_readback();
+  this->notify(CMD_MAINTENANCE, 0x62, 1);
+  this->fan_poll(1, 1);
+  this->fan_poll(1, 5);
+  this->fan_poll(1, 5);
+  esp_ble_gattc_cb_param_t event{};
+  this->unit_.gattc_event_handler(ESP_GATTC_DISCONNECT_EVT, 0, &event);
+  this->unit_.advance(1000);
+  this->expect_commands({});
+  this->connect();
+  this->expect_poll();
+  this->unit_.dismiss_filter();
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, ReauthenticationCannotReuseCleaningState) {
+  this->unit_.enable_filter_readback();
+  this->notify(CMD_MAINTENANCE, 0x62, 1);
+  this->connect();
+  this->expect_poll();
+  this->unit_.dismiss_filter();
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, OfflineTemperatureRequestsReportRejection) {
+  text_sensor::TextSensor status;
+  this->unit_.set_command_status_text_sensor(&status);
+  this->unit_.node_state = espbt::ClientState::IDLE;
+  this->unit_.make_call().set_target_temperature_low(20).set_target_temperature_high(24).perform();
+  EXPECT_EQ(status.get_state(), "Rejected (Temperature)");
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, PersistentFanMismatchAllowsOnlyOneDelayedRetry) {
+  this->unit_.enable_fan_sync();
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 3);
+  const auto mismatch = [this]() {
+    this->fan_poll(1, 5);
+    this->fan_poll(1, 5);
+    this->unit_.advance(500);
+  };
+  mismatch();
+  this->expect_commands({CMD_SET_FAN_SPEED});
+  this->unit_.advance(10000);
+  this->client_.commands.clear();
+  mismatch();
+  this->expect_commands({});
+  this->unit_.advance(50000);
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 3);
+  mismatch();
+  this->expect_commands({CMD_SET_FAN_SPEED});
+  this->unit_.advance(70000);
+  this->client_.commands.clear();
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 3);
+  mismatch();
+  this->expect_commands({});
+}
 
 TEST_F(MadokaReadback, FollowUpPublishesTheNewModeAfterAStaleFirstReply) {
   std::vector<climate::ClimateMode> published;
