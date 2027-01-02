@@ -51,11 +51,10 @@ void HomematicIPMonitor::start(const std::string &code) {
     this->forget_();
     ESP_LOGI(TAG, "Stopped after a day");
   });
-  ESP_LOGI(
-      TAG,
-      "Now pair the device with its controller. If nothing follows, reset the device first, and check the code and "
-      "the radio settings");
-#ifdef ESPHOME_LOG_HAS_VERBOSE
+  ESP_LOGI(TAG,
+           "Now pair the device with its controller. If nothing follows, reset the device first, and check the radio "
+           "settings");
+#ifdef ESPHOME_LOG_HAS_VERBOSE  // Then the packet interface shows how each packet starts
   ESP_LOGW(TAG, "Do not publish a verbose log, as it contains the serial number of the device");
 #endif
 }
