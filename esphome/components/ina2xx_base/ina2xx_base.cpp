@@ -335,7 +335,12 @@ bool INA2XX::configure_shunt_tempco_() {
   // 0x3FFF = 16383 ppm/°C
   if ((this->ina_model_ == INAModel::INA_228 || this->ina_model_ == INAModel::INA_229) &&
       this->shunt_tempco_ppm_c_ > 0) {
-    return this->write_unsigned_16_(RegisterMap::REG_SHUNT_TEMPCO, this->shunt_tempco_ppm_c_ & 0x3FFF);
+    auto ret = this->write_unsigned_16_(RegisterMap::REG_SHUNT_TEMPCO, this->shunt_tempco_ppm_c_ & 0x3FFF);
+    // The coefficient has no effect until TEMPCOMP is set
+    ConfigurationRegister cfg{0};
+    ret = ret && this->read_unsigned_16_(RegisterMap::REG_CONFIG, cfg.raw_u16);
+    cfg.TEMPCOMP = true;
+    return ret && this->write_unsigned_16_(RegisterMap::REG_CONFIG, cfg.raw_u16);
   }
   return true;
 }

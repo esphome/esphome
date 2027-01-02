@@ -133,4 +133,24 @@ TEST(INA2XXTest, ChargeOverflowFollowsTheDirectionOfTheLastReading) {
   expect_step({REGISTER_COUNTS, true, ROLLOVER + READING});
 }
 
+// SLYS021A, CONFIG register: bit 5 (TEMPCOMP) enables the coefficient in SHUNT_TEMPCO, bit 4 is ADCRANGE
+TEST(INA2XXTest, TemperatureCoefficientEnablesCompensation) {
+  static constexpr uint64_t ADCRANGE = 1 << 4;
+  static constexpr uint64_t TEMPCOMP = 1 << 5;
+  for (uint16_t coefficient : {0, 50}) {
+    SCOPED_TRACE(coefficient);
+    FakeINA228 chip;
+    chip.set_reset_on_boot(false);
+    chip.set_adc_range(1);
+    chip.set_shunt_tempco(coefficient);
+    chip.setup();
+    EXPECT_EQ(chip.registers[RegisterMap::REG_SHUNT_TEMPCO], coefficient);
+    EXPECT_EQ(chip.registers[RegisterMap::REG_CONFIG], coefficient > 0 ? ADCRANGE | TEMPCOMP : ADCRANGE);
+
+    // Resetting the counters writes the same register and must not turn compensation off
+    ASSERT_TRUE(chip.reset_energy_counters());
+    EXPECT_EQ((chip.registers[RegisterMap::REG_CONFIG] & TEMPCOMP) != 0, coefficient > 0);
+  }
+}
+
 }  // namespace esphome::ina2xx_base::testing
