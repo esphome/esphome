@@ -79,7 +79,7 @@ def color(value):
     )(value)
     # cv.int_ also accepts booleans, which cannot be subclassed.
     if isinstance(validated, bool):
-        return validated
+        validated = int(validated)
     # Keep the marker local to this occurrence, even for YAML aliases.
     return add_class_to_obj(copy(validated), ValidatedColor)
 
