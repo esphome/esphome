@@ -73,25 +73,33 @@ const uint8_t ONE_BUF[] = {0x00, 0x01};
 const uint8_t ZERO_BUF[] = {0x00, 0x00};
 
 // Alarm texts indexed by alarm code; the last entry is the fallback for unknown codes
-PROGMEM_STRING_TABLE(
-    HonAlarmMessages, "Outdoor module failure", "Outdoor defrost sensor failure",
-    "Outdoor compressor exhaust sensor failure", "Outdoor EEPROM abnormality", "Indoor coil sensor failure",
-    "Indoor-outdoor communication failure", "Power supply overvoltage protection",
-    "Communication failure between panel and indoor unit", "Outdoor compressor overheat protection",
-    "Outdoor environmental sensor abnormality", "Full water protection", "Indoor EEPROM failure",
-    "Outdoor out air sensor failure", "CBD and module communication failure", "Indoor DC fan failure",
-    "Outdoor DC fan failure", "Door switch failure", "Dust filter needs cleaning reminder", "Water shortage protection",
-    "Humidity sensor failure", "Indoor temperature sensor failure", "Manipulator limit failure",
-    "Indoor PM2.5 sensor failure", "Outdoor PM2.5 sensor failure", "Indoor heating overload/high load alarm",
-    "Outdoor AC current protection", "Outdoor compressor operation abnormality", "Outdoor DC current protection",
-    "Outdoor no-load failure", "CT current abnormality", "Indoor cooling freeze protection",
-    "High and low pressure protection", "Compressor out air temperature is too high",
-    "Outdoor evaporator sensor failure", "Outdoor cooling overload", "Water pump drainage failure",
-    "Three-phase power supply failure", "Four-way valve failure", "External alarm/scraper flow switch failure",
-    "Temperature cutoff protection alarm", "Different mode operation failure", "Electronic expansion valve failure",
-    "Dual heat source sensor Tw failure", "Communication failure with the wired controller",
-    "Indoor unit address duplication failure", "50Hz zero crossing failure", "Outdoor unit failure",
-    "Formaldehyde sensor failure", "VOC sensor failure", "CO2 sensor failure", "Firewall failure", "Unknown");
+PROGMEM_STRING_TABLE(HonAlarmMessages, "Outdoor module failure", "Outdoor defrost sensor failure",
+                     "Outdoor compressor exhaust sensor failure", "Outdoor EEPROM abnormality",
+                     "Indoor coil sensor failure", "Indoor-outdoor communication failure",
+                     "Power supply overvoltage protection", "Communication failure between panel and indoor unit",
+                     "Outdoor compressor overheat protection", "Outdoor environmental sensor abnormality",
+                     "Full water protection", "Indoor EEPROM failure", "Outdoor out air sensor failure",
+                     "CBD and module communication failure", "Indoor DC fan failure", "Outdoor DC fan failure",
+                     "Door switch failure", "Dust filter needs cleaning reminder", "Water shortage protection",
+                     "Humidity sensor failure", "Indoor temperature sensor failure", "Manipulator limit failure",
+                     "Indoor PM2.5 sensor failure", "Outdoor PM2.5 sensor failure",
+                     "Indoor heating overload/high load alarm", "Outdoor AC current protection",
+                     "Outdoor compressor operation abnormality", "Outdoor DC current protection",
+                     "Outdoor no-load failure", "CT current abnormality", "Indoor cooling freeze protection",
+                     "High and low pressure protection", "Compressor out air temperature is too high",
+                     "Outdoor evaporator sensor failure", "Outdoor cooling overload", "Water pump drainage failure",
+                     "Three-phase power supply failure", "Four-way valve failure",
+                     "External alarm/scraper flow switch failure", "Temperature cutoff protection alarm",
+                     "Different mode operation failure", "Electronic expansion valve failure",
+                     "Dual heat source sensor Tw failure", "Communication failure with the wired controller",
+                     "Indoor unit address duplication failure", "50Hz zero crossing failure", "Outdoor unit failure",
+                     "Formaldehyde sensor failure", "VOC sensor failure", "CO2 sensor failure", "Firewall failure",
+                     "Compressor discharge temperature too high", "Ambient temperature too high", "MCU reset",
+                     "Module current detection circuit failure", "Liquid pipe A temperature sensor failure",
+                     "Liquid pipe B temperature sensor failure", "Liquid pipe C temperature sensor failure",
+                     "Liquid pipe D temperature sensor failure", "Liquid pipe E temperature sensor failure",
+                     "Air pipe A temperature sensor failure", "Air pipe B temperature sensor failure",
+                     "Air pipe C temperature sensor failure", "Air pipe D temperature sensor failure", "Unknown");
 
 HonClimate::HonClimate()
     : cleaning_status_(CleaningState::NO_CLEANING),
@@ -1080,7 +1088,8 @@ haier_protocol::HandlerError HonClimate::process_status_message_(const uint8_t *
                              encode_uint16(bd_packet->compressor_current[0], bd_packet->compressor_current[1]) / 10.0);
     this->update_sub_sensor_(
         SubSensorType::EXPANSION_VALVE_OPEN_DEGREE,
-        encode_uint16(bd_packet->expansion_valve_open_degree[0], bd_packet->expansion_valve_open_degree[1]) / 4095.0);
+        encode_uint16(bd_packet->expansion_valve_open_degree[0], bd_packet->expansion_valve_open_degree[1]) / 4095.0 *
+            100.0);
 #endif  // USE_SENSOR
 #ifdef USE_BINARY_SENSOR
     this->update_sub_binary_sensor_(SubBinarySensorType::OUTDOOR_FAN_STATUS, bd_packet->outdoor_fan_status);
