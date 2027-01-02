@@ -125,16 +125,16 @@ void ZigbeeLight::setup() {
   this->light_state_->add_remote_values_callback(bind_method<&ZigbeeLight::on_remote_values_>(this));
 
   this->zb_->add_attr(this, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_ON_OFF, EZB_ZCL_CLUSTER_SERVER,
-                      EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, 0, EZB_ZCL_ATTR_TYPE_BOOL, 0, values.is_on());
+                      EZB_ZCL_ATTR_ON_OFF_ON_OFF_ID, EZB_ZCL_ATTR_TYPE_BOOL, 0, values.is_on());
 
 #ifdef USE_LIGHT_BRIGHTNESS
   if (this->has_level_) {
     this->zb_->add_cluster(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER);
     this->zb_->add_attr(this, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
-                        EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, 0, EZB_ZCL_ATTR_TYPE_UINT8, 0, level_from_values(values));
+                        EZB_ZCL_ATTR_LEVEL_CURRENT_LEVEL_ID, EZB_ZCL_ATTR_TYPE_UINT8, 0, level_from_values(values));
     uint16_t transition_time = transition_time_from_ms(this->light_state_->get_default_transition_length());
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_CLUSTER_SERVER,
-                        EZB_ZCL_ATTR_LEVEL_ON_OFF_TRANSITION_TIME_ID, 0, EZB_ZCL_ATTR_TYPE_UINT16, 0, transition_time);
+                        EZB_ZCL_ATTR_LEVEL_ON_OFF_TRANSITION_TIME_ID, EZB_ZCL_ATTR_TYPE_UINT16, 0, transition_time);
     this->add_transition_attrs_(EZB_ZCL_CLUSTER_ID_LEVEL, EZB_ZCL_ATTR_LEVEL_OPTIONS_ID,
                                 EZB_ZCL_ATTR_LEVEL_REMAINING_TIME_ID);
   }
@@ -145,33 +145,33 @@ void ZigbeeLight::setup() {
     uint8_t mode = get_color_mode(values.get_color_mode(), this->has_xy_, this->has_ct_);
     this->stack_color_mode_.store(mode, std::memory_order_relaxed);
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                        EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, 0, EZB_ZCL_ATTR_TYPE_ENUM8,
+                        EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID, EZB_ZCL_ATTR_TYPE_ENUM8,
                         EZB_ZCL_ATTR_ACCESS_READ | EZB_ZCL_ATTR_ACCESS_REPORTING, mode);
     // EnhancedColorMode uses the same values for XY and color temperature
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                        EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID, 0, EZB_ZCL_ATTR_TYPE_ENUM8, 0, mode);
+                        EZB_ZCL_ATTR_COLOR_CONTROL_ENHANCED_COLOR_MODE_ID, EZB_ZCL_ATTR_TYPE_ENUM8, 0, mode);
     uint16_t capabilities = (this->has_xy_ ? EZB_ZCL_COLOR_CONTROL_COLOR_CAPABILITIES_XY_SUPPORTED : 0) |
                             (this->has_ct_ ? EZB_ZCL_COLOR_CONTROL_COLOR_CAPABILITIES_COLOR_TEMPERATURE_SUPPORTED : 0);
     this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                        EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_CAPABILITIES_ID, 0, EZB_ZCL_ATTR_TYPE_MAP16, 0, capabilities);
+                        EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_CAPABILITIES_ID, EZB_ZCL_ATTR_TYPE_MAP16, 0, capabilities);
 
     if (this->has_xy_) {
       rgb_to_xy(values.get_red(), values.get_green(), values.get_blue(), this->x_, this->y_);
       this->zb_->add_attr(this, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                          EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID, 0, EZB_ZCL_ATTR_TYPE_UINT16, 0, this->x_);
+                          EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_X_ID, EZB_ZCL_ATTR_TYPE_UINT16, 0, this->x_);
       this->zb_->add_attr(this, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                          EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_Y_ID, 0, EZB_ZCL_ATTR_TYPE_UINT16, 0, this->y_);
+                          EZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_Y_ID, EZB_ZCL_ATTR_TYPE_UINT16, 0, this->y_);
     }
 
     if (this->has_ct_) {
       this->zb_->add_attr(this, this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                          EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID, 0, EZB_ZCL_ATTR_TYPE_UINT16, 0,
+                          EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_MIREDS_ID, EZB_ZCL_ATTR_TYPE_UINT16, 0,
                           this->ct_from_values_(values));
       this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                          EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMP_PHYSICAL_MIN_MIREDS_ID, 0, EZB_ZCL_ATTR_TYPE_UINT16, 0,
+                          EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMP_PHYSICAL_MIN_MIREDS_ID, EZB_ZCL_ATTR_TYPE_UINT16, 0,
                           convert_color_temp(traits.get_min_mireds()));
       this->zb_->add_attr(this->endpoint_id_, EZB_ZCL_CLUSTER_ID_COLOR_CONTROL, EZB_ZCL_CLUSTER_SERVER,
-                          EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMP_PHYSICAL_MAX_MIREDS_ID, 0, EZB_ZCL_ATTR_TYPE_UINT16, 0,
+                          EZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMP_PHYSICAL_MAX_MIREDS_ID, EZB_ZCL_ATTR_TYPE_UINT16, 0,
                           convert_color_temp(traits.get_max_mireds()));
     }
   }
@@ -350,9 +350,9 @@ void ZigbeeLight::apply_on_off_(bool on) {
 
 #ifdef USE_LIGHT_BRIGHTNESS
 void ZigbeeLight::add_transition_attrs_(uint16_t cluster_id, uint16_t options_id, uint16_t remaining_time_id) {
-  this->zb_->add_attr(this->endpoint_id_, cluster_id, EZB_ZCL_CLUSTER_SERVER, options_id, 0, EZB_ZCL_ATTR_TYPE_MAP8, 0,
+  this->zb_->add_attr(this->endpoint_id_, cluster_id, EZB_ZCL_CLUSTER_SERVER, options_id, EZB_ZCL_ATTR_TYPE_MAP8, 0,
                       (uint8_t) (1 << EZB_ZCL_LEVEL_OPTIONS_EXECUTE_IF_OFF));
-  this->zb_->add_attr(this->endpoint_id_, cluster_id, EZB_ZCL_CLUSTER_SERVER, remaining_time_id, 0,
+  this->zb_->add_attr(this->endpoint_id_, cluster_id, EZB_ZCL_CLUSTER_SERVER, remaining_time_id,
                       EZB_ZCL_ATTR_TYPE_UINT16, 0, (uint16_t) 0);
 }
 
