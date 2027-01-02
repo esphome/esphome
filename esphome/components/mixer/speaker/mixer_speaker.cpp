@@ -187,8 +187,9 @@ void SourceSpeaker::loop() {
       }
       break;
     case speaker::STATE_STOPPING: {
-      if ((this->parent_->get_output_speaker()->get_pause_state()) ||
-          ((millis() - this->stopping_start_ms_) > STOPPING_TIMEOUT_MS)) {
+      if (!this->output_stop_forced_ && ((this->parent_->get_output_speaker()->get_pause_state()) ||
+                                         ((millis() - this->stopping_start_ms_) > STOPPING_TIMEOUT_MS))) {
+        this->output_stop_forced_ = true;
         if (this->parent_->has_other_source_playing(this)) {
           // Stopping the shared output would drop the other source's audio too; this source's share can't be taken out
           this->pending_playback_frames_.store(0, std::memory_order_release);
@@ -345,6 +346,7 @@ void SourceSpeaker::apply_ducking(uint8_t decibel_reduction, uint32_t duration) 
 void SourceSpeaker::enter_stopping_state_() {
   this->state_ = speaker::STATE_STOPPING;
   this->stopping_start_ms_ = millis();
+  this->output_stop_forced_ = false;
   locked_replace(source_pointers_lock, this->audio_source_, {});
 }
 
@@ -521,7 +523,11 @@ void MixerSpeaker::audio_mixer_task(void *params) {
       }
       if (event_group_bits & MIXER_TASK_COMMAND_DROP_MIXED) {
         xEventGroupClearBits(this_mixer->event_group_, MIXER_TASK_COMMAND_DROP_MIXED);
-        output_transfer_buffer->decrease_buffer_length(output_transfer_buffer->available());
+        // Counted as played, like the output's own drop, so the next source's delay starts from the real pipeline
+        const size_t dropped = output_transfer_buffer->available();
+        atomic_subtract_clamped(this_mixer->frames_in_pipeline_,
+                                this_mixer->audio_stream_info_.value().bytes_to_frames(dropped));
+        output_transfer_buffer->decrease_buffer_length(dropped);
       }
 
       // Never shift the data in the output transfer buffer to avoid unnecessary, slow data moves

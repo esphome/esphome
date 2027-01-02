@@ -5,9 +5,8 @@
 
 namespace esphome::i2s_audio {
 
-/// @brief Lets the speaker task stop on its idle timeout without dropping audio that play() is adding.
-/// Every write runs between begin_write() and end_write(); the task closes only when no write is running and
-/// nothing is buffered, so a write either lands before the close and keeps the task running, or is refused.
+/// @brief Lets the speaker task close or drop only when no play() write is running, so each write is either
+/// kept or refused.
 class WriteGate final {
  public:
   /// @brief Speaker task: accept writes, once its ring buffer exists.
@@ -27,6 +26,7 @@ class WriteGate final {
     stop = this->stops_.load();
     return stop != this->handled_.load() && this->writers_.load() == 0;
   }
+  /// @brief Speaker task: the audio held at this stop is dropped.
   void end_drop(uint32_t stop) { this->handled_.store(stop); }
 
   /// @brief Writer: whether the write may go ahead. If true, call end_write() after it.
@@ -52,7 +52,8 @@ class WriteGate final {
   // stop() counts up, the task catches up after each drop; one value, so no order of the two can leave it open
   std::atomic<uint32_t> stops_{0};
   std::atomic<uint32_t> handled_{0};
-  std::atomic<uint8_t> writers_{0};
+  // 32 bit: a byte wide atomic add is a masked retry loop on Xtensa and RISC-V
+  std::atomic<uint32_t> writers_{0};
   // A byte, not bool: GCC on Xtensa calls out for an atomic<bool> load
   std::atomic<uint8_t> open_{0};
 };

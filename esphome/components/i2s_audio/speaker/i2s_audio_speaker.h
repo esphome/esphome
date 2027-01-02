@@ -82,7 +82,7 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   /// @param length The length of the audio data in bytes.
   /// @param ticks_to_wait The FreeRTOS ticks to wait before writing as much data as possible to the ring buffer.
   /// @return The number of bytes that were actually written to the ring buffer.
-  size_t play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) override;
+  size_t play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) override = 0;
   size_t play(const uint8_t *data, size_t length) override { return play(data, length, 0); }
 
   bool has_buffered_data() const override;
@@ -195,8 +195,8 @@ class I2SAudioSpeakerBase : public I2SAudioOut, public speaker::Speaker, public 
   /// @brief Sets TASK_IDLE once no real audio is queued for DMA and the source is empty. Speaker task only.
   void enter_idle_if_drained_(uint32_t pending_real_dma_buffers, const audio::RingBufferAudioSource &audio_source);
 
-  /// @brief Stops play() from adding audio unless a write is running or audio is still buffered. Speaker task only,
-  /// once its idle timeout has passed.
+  /// @brief Closes play() unless a write is running or audio is still buffered; checked after the close, so a
+  /// write that started before it is counted. Speaker task only.
   /// @return Whether the task may stop
   bool close_if_drained_(const audio::RingBufferAudioSource &audio_source);
 

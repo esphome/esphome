@@ -52,6 +52,39 @@ static uint32_t dma_buffer_frames(const audio::AudioStreamInfo &stream_info, uin
   return (std::min(frames_from_duration, max_frames) / frame_multiple) * frame_multiple;
 }
 
+size_t I2SAudioSpeaker::play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) {
+  if (this->is_failed()) {
+    ESP_LOGE(TAG, "Setup failed; cannot play audio");
+    return 0;
+  }
+
+  if (!this->is_running() && this->state_ != speaker::STATE_STARTING) {
+    this->start();
+  }
+
+  if (!this->is_running()) {
+    // Unable to write data to a running speaker, so delay the max amount of time so it can get ready
+    vTaskDelay(ticks_to_wait);
+    ticks_to_wait = 0;
+  }
+
+  size_t bytes_written = 0;
+  if (this->is_running()) {
+    std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
+    if (temp_ring_buffer != nullptr && this->write_gate_.begin_write()) {
+      // The weak_ptr locks successfully only while the speaker task owns the ring buffer, so it is safe to write
+      bytes_written = temp_ring_buffer->write_without_replacement((void *) data, length, ticks_to_wait);
+      this->write_gate_.end_write();
+    } else {
+      // The task has ended but the main loop has not marked the speaker stopped yet; wait so a caller
+      // that retries at once does not starve the loop
+      vTaskDelay(ticks_to_wait);
+    }
+  }
+
+  return bytes_written;
+}
+
 void I2SAudioSpeaker::dump_config() {
   I2SAudioSpeakerBase::dump_config();
   const char *fmt_str;

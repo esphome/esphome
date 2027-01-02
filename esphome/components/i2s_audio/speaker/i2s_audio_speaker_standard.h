@@ -18,6 +18,9 @@ class I2SAudioSpeaker final : public I2SAudioSpeakerBase {
  public:
   void dump_config() override;
 
+  using I2SAudioSpeakerBase::play;
+  size_t play(const uint8_t *data, size_t length, TickType_t ticks_to_wait) override;
+
   void set_i2s_comm_fmt(I2SCommFmt fmt) { this->i2s_comm_fmt_ = fmt; }
 
 #ifdef USE_I2S_AUDIO_FULL_DUPLEX

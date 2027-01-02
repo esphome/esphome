@@ -13,7 +13,7 @@ namespace esphome::i2s_audio {
 /// Encodes PCM audio into IEC 60958-3 S/PDIF bitstream using BMC encoding,
 /// outputting through a single I2S data pin. Maintains continuous output
 /// (silence when no audio) to keep SPDIF receivers synchronized.
-class I2SAudioSpeakerSPDIF : public I2SAudioSpeakerBase {
+class I2SAudioSpeakerSPDIF final : public I2SAudioSpeakerBase {
  public:
   void setup() override;
   void dump_config() override;

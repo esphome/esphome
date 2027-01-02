@@ -107,10 +107,10 @@ size_t I2SAudioSpeakerSPDIF::play(const uint8_t *data, size_t length, TickType_t
   size_t bytes_written = 0;
   if (this->is_running() || task_active) {
     std::shared_ptr<ring_buffer::RingBuffer> temp_ring_buffer = this->lock_ring_buffer_();
-    bool admitted = temp_ring_buffer != nullptr && this->write_gate_.begin_write();
-    // speaker.play writes once: wait for the task to drop what a stop held, a block or two. The pending stop is read
-    // before each try, so a drop that ends between them is still let in
-    for (uint32_t waited_ms = 0; !admitted && temp_ring_buffer != nullptr; waited_ms++) {
+    bool admitted = false;
+    // speaker.play writes once: wait for the task to drop what a stop held. The pending stop is read before each
+    // try, so a drop that ends between them is still let in
+    for (uint32_t waited_ms = 0; temp_ring_buffer != nullptr; waited_ms++) {
       const bool stop_pending = this->write_gate_.stop_pending();
       admitted = this->write_gate_.begin_write();
       if (admitted || !stop_pending || waited_ms >= SPDIF_STOP_DROP_WAIT_MS)
@@ -255,8 +255,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP) {
         xEventGroupClearBits(this->event_group_, SpeakerEventGroupBits::COMMAND_STOP);
-        // User-initiated stop. In SPDIF continuous mode, transition to silence output rather
-        // than tearing the task down, and drop the audio held at the stop.
+        // Continuous mode: keep running in silence
         ESP_LOGV(TAG, "COMMAND_STOP received, continuing in silence mode");
       }
       if (event_group_bits & SpeakerEventGroupBits::COMMAND_STOP_GRACEFULLY) {
