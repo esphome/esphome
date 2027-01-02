@@ -1,4 +1,4 @@
-"""A sensor whose constant record is moved to a sub-device on the device."""
+"""A sensor that moves itself to a sub-device."""
 
 import esphome.codegen as cg
 from esphome.components import sensor

@@ -71,15 +71,11 @@ void EntityBase::set_fallback_info_(EntityInfo *info) {
   } else
 #endif
   {
-    // Bug-for-bug compatibility with OLD behavior:
-    // - With MAC suffix: OLD code used App.get_friendly_name() directly (no fallback)
-    // - Without MAC suffix: OLD code used pre-computed object_id with fallback to device name
     const auto &friendly = App.get_friendly_name();
     if constexpr (Application::is_name_add_mac_suffix_enabled()) {
-      // MAC suffix enabled - use friendly_name directly (even if empty) for compatibility
+      // Kept for compatibility, even if empty
       fallback = friendly;
     } else {
-      // No MAC suffix - fallback to device name if friendly_name is empty
       fallback = !friendly.empty() ? friendly : App.get_name();
     }
   }

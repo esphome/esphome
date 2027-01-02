@@ -90,7 +90,7 @@ TEST(EntityInfo, DeprecatedNameMember) {
   EXPECT_EQ(entity.deprecated_name(), INFO.name.progmem_ptr());
 }
 
-// configure_entity_() is codegen only; the external calls below are kept working as a courtesy
+// configure_entity_() is codegen only; external calls are kept working as a courtesy
 
 TEST(EntityInfo, RenamingReusesTheRamRecord) {
   static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, 0};
@@ -124,7 +124,6 @@ TEST(EntityInfo, ChangingOnlyTheKeyKeepsTheRest) {
   EXPECT_EQ(entity.get_entity_category(), ENTITY_CATEGORY_DIAGNOSTIC);
 }
 
-// The constant record must not be written to
 TEST(EntityInfo, RenamingAfterAConstantRecordCopiesIt) {
   static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, 0};
   TestEntity entity;

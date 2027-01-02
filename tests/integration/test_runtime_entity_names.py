@@ -25,7 +25,6 @@ async def test_runtime_entity_names(
         (0, "Named In Setup"): fnv1_hash_name("Named In Setup"),
         (0, "Renamed In Setup"): fnv1_hash_name("Renamed In Setup"),
         (0, "Fixed Name"): fnv1_hash_name("Fixed Name"),
-        # Sent without a name, its key is made from the device's name
         (pump, ""): fnv1_hash_name("Pump"),
         (pump, "Renamed In Setup"): fnv1_hash_name("Renamed In Setup"),
         (pump, "Moved"): fnv1_hash_name("Moved"),

@@ -80,10 +80,9 @@ static constexpr uint8_t ENTITY_FIELD_ICON_SHIFT = 16;
 static constexpr uint8_t ENTITY_FIELD_INTERNAL_SHIFT = 24;
 static constexpr uint8_t ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT = 25;
 static constexpr uint8_t ENTITY_FIELD_ENTITY_CATEGORY_SHIFT = 26;
-// The name is that of the device or the friendly name
 static constexpr uint8_t ENTITY_FIELD_FALLBACK_NAME_SHIFT = 28;
 
-/// Constant properties of an entity, kept in flash. 32-bit members only: ESP8266 reads flash in whole words.
+/// In flash, so 32-bit members only: ESP8266 reads it in whole words.
 struct EntityInfo {
   ProgmemStringRef name;
   uint32_t key;
@@ -94,7 +93,6 @@ struct EntityInfo {
 };
 
 #ifdef ESPHOME_ENTITY_INFO_COUNT
-/// Constant records, by the index setup() passes
 extern const std::array<EntityInfo, ESPHOME_ENTITY_INFO_COUNT> ENTITY_INFOS;
 #endif
 
@@ -251,24 +249,21 @@ class EntityBase {
   friend void ::original_setup();
   friend class Application;
 
-  /// Replaces everything set before, the device included; info must outlive the entity.
   void set_entity_info_(const EntityInfo *info) {
     this->info_ = info;
     this->flags_.info_in_ram = false;
     this->flags_.internal = this->field_<ENTITY_FIELD_INTERNAL_SHIFT, 1>();
   }
 
-  /// Codegen only, not an API: takes the index in ENTITY_INFOS, which costs less flash in setup() than an address.
+  // Codegen only, not an API
+  /// An index costs less flash in setup() than an address.
   void use_entity_info_(uint32_t index);
-
-  /// Codegen only, not an API: adds the name and key to a record in RAM; with a MAC suffix they are known at boot.
+  /// Adds the name and key, which a MAC suffix changes at boot.
   void set_fallback_info_(EntityInfo *info);
-
-  /// Codegen only, not an API: sets up an entity in RAM when the address of its device is not known at build time.
+  /// Keeps the record in RAM.
   void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
-
 #ifdef USE_DEVICES
-  /// Codegen only, not an API. Call before configure_entity_(), which may use the name of the device.
+  /// Call before configure_entity_(), which may use the name of the device.
   void set_device_(Device *device) { this->ram_info_()->device = device; }
 #endif
 
@@ -307,8 +302,7 @@ class EntityBase {
     return (progmem_load(&this->info_->fields) >> SHIFT) & MASK;
   }
 
-  /// Keeps the deprecated this->name_.c_str() working; the empty first member has the address of its entity.
-  // Remove before 2027.5.0
+  // For this->name_.c_str(). Empty and first, so it has the address of its entity. Remove before 2027.5.0
   struct DeprecatedName {
     ESPDEPRECATED("Use get_log_name() or get_name_to() instead. Will be removed in ESPHome 2027.5.0", "2026.11.0")
     const char *c_str() const { return reinterpret_cast<const EntityBase *>(this)->info_->name.progmem_ptr(); }

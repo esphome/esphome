@@ -56,7 +56,6 @@ class AppListsState:
     # The variables in each list; their addresses are read when the lists are emitted, after any
     # LatePvariable.define()
     lists: dict[str, list[MockObj]] = field(default_factory=dict)
-    # EntityInfo records; setup() refers to them by index
     infos: list[Expression] = field(default_factory=list)
     emitted: bool = False
 
