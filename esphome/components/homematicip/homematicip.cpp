@@ -302,8 +302,11 @@ bool Device::take_next_command_(uint32_t now) {
 bool Device::drop_limited_command() {
   // Also if the limit ended just now, as the device is in contact again. But the report can show a command before it
   // whose answer was lost.
-  if (this->is_limited_ && this->is_last_certain_)
+  if (this->is_limited_ && this->is_last_certain_ && !this->next_command_.empty()) {
+    // The state that the entity publishes next names the device
+    ESP_LOGD(TAG, "Dropped the command that waited, as the device was used by hand");
     this->next_command_.clear();
+  }
   return this->next_command_.empty();
 }
 
