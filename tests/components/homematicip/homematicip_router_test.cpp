@@ -1535,7 +1535,9 @@ TEST_F(RouterTest, ARecordedProofDoesNotCount) {
   this->run_(20000);
   this->lamp_.switch_by_hand(true);
   this->run_(3000);
+  this->lamp_.holds_back = true;  // So it sends the press again if the hub asks for its counter just then
   this->lamp_.press(1);
+  this->run_until_([] { return presses != 0; });
   this->run_(3000);
   EXPECT_EQ(presses, 1);
   const Bytes proof = recorder.last[{Content::CONTENT_COUNTER, 1}];
