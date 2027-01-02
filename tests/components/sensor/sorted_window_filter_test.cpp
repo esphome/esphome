@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <random>
 #include <vector>
 
 #include "esphome/components/sensor/filter.h"
@@ -35,23 +34,32 @@ static std::vector<float> test_values() {
                                       std::numeric_limits<float>::lowest(),
                                       std::numeric_limits<float>::denorm_min(),
                                       -std::numeric_limits<float>::denorm_min()};
-  std::mt19937 rng(1);
+  // The same mixed values on every run
+  auto next = [state = uint32_t{1}]() mutable {
+    state = state * 1103515245 + 12345;
+    return state >> 8;
+  };
   std::vector<float> values;
   for (int i = 0; i < 5000; i++) {
-    const uint32_t kind = rng() % 20;
+    const uint32_t kind = next() % 20;
     if (kind < std::size(SPECIAL)) {
       values.push_back(SPECIAL[kind]);
     } else if (kind < 15) {
-      values.push_back(static_cast<float>(rng() % 5) - 2.0f);
+      values.push_back(static_cast<float>(next() % 5) - 2.0f);
     } else {
-      values.push_back((static_cast<float>(rng() % 200000) - 100000.0f) / 137.0f);
+      values.push_back((static_cast<float>(next() % 200000) - 100000.0f) / 137.0f);
     }
   }
   values.insert(values.end(), WINDOW_SIZE, NAN);  // ends with a window without any value
   return values;
 }
 
-static void expect_same(float expected, float actual, size_t end) {
+static void expect_same(float expected, optional<float> result, size_t end) {
+  if (!result.has_value()) {
+    ADD_FAILURE() << "no result after " << end << " values";
+    return;
+  }
+  const float actual = *result;
   if (std::isnan(expected)) {
     EXPECT_TRUE(std::isnan(actual)) << "after " << end << " values";
   } else {
@@ -68,7 +76,7 @@ TEST(SensorSortedWindowFilter, MedianMatchesASortedWindow) {
     float expected = NAN;
     if (count != 0)
       expected = count % 2 ? window[count / 2] : (window[count / 2 - 1] + window[count / 2]) / 2.0f;
-    expect_same(expected, *filter.new_value(values[end - 1]), end);
+    expect_same(expected, filter.new_value(values[end - 1]), end);
   }
 }
 
@@ -80,7 +88,7 @@ TEST_P(SensorQuantileFilter, MatchesASortedWindow) {
   for (size_t end = 1; end <= values.size(); end++) {
     const std::vector<float> window = sorted_window(values, end);
     const float expected = window.empty() ? NAN : window[static_cast<size_t>(ceilf(window.size() * GetParam())) - 1];
-    expect_same(expected, *filter.new_value(values[end - 1]), end);
+    expect_same(expected, filter.new_value(values[end - 1]), end);
   }
 }
 
