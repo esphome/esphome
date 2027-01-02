@@ -53,8 +53,8 @@ class UnpairTest : public AccessPointTest {
     this->radio_.devices = {&this->other_};
     this->run_(30000);
     // Every request can collide with a command that is sent again, but devices ask for 3 minutes
-    for (int i = 30; i < 180 && !this->other_.paired; i++)
-      this->run_(1000);
+    for (int s = 30; s < 180 && !this->other_.paired; s += 10)
+      this->run_(10000);
     EXPECT_TRUE(this->other_.paired);
     EXPECT_EQ(this->other_.commands, 0);
     entities[0].clear();
