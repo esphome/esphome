@@ -1061,9 +1061,11 @@ CONF_DEGREE = "degree"
 
 
 def validate_calibrate_polynomial(config):
-    if config[CONF_DEGREE] >= len(config[CONF_DATAPOINTS]):
+    # Points with the same input do not add to what the fit can determine
+    inputs = len({point[CONF_FROM] for point in config[CONF_DATAPOINTS]})
+    if config[CONF_DEGREE] >= inputs:
         raise cv.Invalid(
-            f"Degree is too high! Maximum possible degree with given datapoints is {len(config[CONF_DATAPOINTS]) - 1}",
+            f"Degree is too high! Maximum possible degree with given datapoints is {inputs - 1}",
             [CONF_DEGREE],
         )
     return config
