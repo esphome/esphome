@@ -2,7 +2,7 @@
 
 #ifdef USE_TUYA_LOW_POWER
 
-#include "tuya_low_power_uart.h"
+#include "tuya_low_power.h"
 
 #include <algorithm>
 #include <array>
@@ -26,12 +26,10 @@ static constexpr uint32_t LP_V3_LATE_REPLY_MS = 10000;   // Later, a CMD07 is th
 static constexpr uint32_t LP_COMMAND_DELAY_MS = 10;
 static constexpr uint32_t LP_MCU_SILENT_MS = 200;  // The MCU sleeps soon after its last byte: woken before a command
 static constexpr uint32_t LP_MCU_WAKE_REPORTS_MS = 1000;
-// After a malformed product info or a lost answer: 5 retries 500 ms apart, then one every 30 s.
-static constexpr uint32_t LP_PRODUCT_RETRY_MS = 500;
+static constexpr uint32_t LP_PRODUCT_RETRY_MS = 500;  // After a bad product info or a lost answer: 5, then every 30 s
 static constexpr uint8_t LP_PRODUCT_RETRIES = 5;
 static constexpr uint32_t LP_PRODUCT_SLOW_RETRY_MS = 30000;
-// Sleep requests of the MCU. The module does not sleep, so both are always answered with "busy".
-static constexpr uint8_t LP_V0_SLEEP_CMD = 0x38;
+static constexpr uint8_t LP_V0_SLEEP_CMD = 0x38;  // Sleep requests: the module does not sleep, so always "busy"
 static constexpr uint8_t LP_V3_SLEEP_CMD = 0x91;
 static constexpr uint8_t LP_V3_SLEEP_REQUEST = 0x02;
 static constexpr uint8_t LP_V3_BUSY_NETWORK = 0x02;
@@ -60,14 +58,13 @@ void TuyaLowPowerUART::setup() {
 
 void TuyaLowPowerUART::loop() {
   this->read_frames_();
-  if (!this->parent_->is_connected()) {
-    this->mcu_wake_pulse_running_();  // A running wake pulse still ends on time
+  if (!this->parent_->is_connected()) {  // A network or USB UART; the product query recovers once it is back
+    this->mcu_wake_pulse_running_();     // A running wake pulse still ends on time
     this->expected_response_.reset();
     this->lp_session_.command_timeout();
     this->lp_wire_.transport_fault();
     this->lp_network_status_ = 0xFF;
-    this->status_set_warning(LOG_STR("MCU UART unhealthy"));
-    // Once the UART is back, the product query restores the MCU link.
+    this->status_set_warning(LOG_STR("MCU UART not connected"));
     this->begin_low_power_product_retry_(App.get_loop_component_start_time());
     return;
   }
@@ -164,7 +161,7 @@ void TuyaLowPowerUART::send_low_power_raw_command_(const TuyaCommand &command) {
   this->last_command_timestamp_ = millis();
   const auto cmd = static_cast<uint8_t>(command.cmd);
   const uint32_t now = App.get_loop_component_start_time();
-  if (cmd == 0x01 || cmd == 0x02 || cmd == 0x06 || cmd == 0x08 || cmd == 0x09) {
+  if (TuyaLowPowerWireTransaction::waits(cmd)) {
     if (!this->lp_wire_.begin(cmd, now, command.payload.empty() ? 0 : command.payload[0])) {
       ESP_LOGE(LP_TAG, "Refusing an overlapping MCU transaction");
       this->lp_session_.command_timeout();

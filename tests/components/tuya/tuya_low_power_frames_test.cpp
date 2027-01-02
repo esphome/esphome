@@ -7,7 +7,7 @@
 #include <thread>
 #include <vector>
 
-#include "esphome/components/tuya/tuya_low_power_uart.h"
+#include "esphome/components/tuya/tuya_low_power.h"
 #include "esphome/components/uart/uart_component.h"
 #include "esphome/core/application.h"
 #include "esphome/core/gpio.h"
@@ -796,7 +796,7 @@ TEST_F(TuyaLowPowerFrames, VersionThreeWriteWaitsForTheWholeStatusPoll) {
   EXPECT_EQ(sent[0].command, 0x06);
 }
 
-TEST_F(TuyaLowPowerFrames, UnhealthyUartSetsAWarning) {
+TEST_F(TuyaLowPowerFrames, DisconnectedUartSetsAWarning) {
   this->synchronize_v3_();
   EXPECT_FALSE(this->tuya_.status_has_warning());
   this->uart_.connected = false;
@@ -814,7 +814,7 @@ TEST_F(TuyaLowPowerFrames, ProductInfoWithoutJsonStartsTheHandshake) {
   EXPECT_EQ(sent[0].command, 0x02);  // The network state, not another product query
 }
 
-TEST_F(TuyaLowPowerFrames, UnhealthyUartAfterAMalformedProductInfoSetsAWarning) {
+TEST_F(TuyaLowPowerFrames, DisconnectedUartAfterAMalformedProductInfoSetsAWarning) {
   this->uart_.sent();
   this->receive_(100, {0x03, 0x01, bytes("{}")});
   EXPECT_FALSE(this->tuya_.status_has_warning());

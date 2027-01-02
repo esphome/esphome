@@ -4,8 +4,8 @@
 
 namespace esphome::tuya::testing {
 
-TEST(TuyaLowPowerWireTransactions, QueuedTransactions) {
-  using State = esphome::tuya::TuyaLowPowerWireTransactions;
+TEST(TuyaLowPowerWireTransaction, QueuedTransactions) {
+  using State = esphome::tuya::TuyaLowPowerWireTransaction;
   State t;
   EXPECT_TRUE(t.idle());
   EXPECT_FALSE(t.accepts(0x09, nullptr, 0, false));
@@ -52,8 +52,8 @@ TEST(TuyaLowPowerWireTransactions, QueuedTransactions) {
   EXPECT_TRUE(t.faulted());
 }
 
-TEST(TuyaLowPowerWireTransactions, VersionThreeAnswers) {
-  TuyaLowPowerWireTransactions t;
+TEST(TuyaLowPowerWireTransaction, VersionThreeAnswers) {
+  TuyaLowPowerWireTransaction t;
   const uint8_t dp1[] = {0x01, 0x01, 0x00, 0x01, 0x01};
   const uint8_t dp2[] = {0x02, 0x01, 0x00, 0x01, 0x01};
   // A version-3 write (CMD06) is confirmed by the MCU's CMD07 report of its datapoint, not by a CMD06 frame.
@@ -75,13 +75,13 @@ TEST(TuyaLowPowerWireTransactions, VersionThreeAnswers) {
   EXPECT_TRUE(t.complete(0x07, dp2, 5, true));
   // An unanswered CMD06 or CMD08 is dropped without quarantine: a report carries its own values.
   ASSERT_TRUE(t.begin(0x06, 300, 1));
-  EXPECT_FALSE(t.abandon_report(300 + TuyaLowPowerWireTransactions::ACK_TIMEOUT_MS - 1));
-  EXPECT_TRUE(t.abandon_report(300 + TuyaLowPowerWireTransactions::ACK_TIMEOUT_MS));
+  EXPECT_FALSE(t.abandon_report(300 + TuyaLowPowerWireTransaction::ACK_TIMEOUT_MS - 1));
+  EXPECT_TRUE(t.abandon_report(300 + TuyaLowPowerWireTransaction::ACK_TIMEOUT_MS));
   EXPECT_TRUE(t.idle());
   // Other commands still fault, and only they
   ASSERT_TRUE(t.begin(0x09, 2000));
-  EXPECT_FALSE(t.abandon_report(2000 + TuyaLowPowerWireTransactions::ACK_TIMEOUT_MS));
-  EXPECT_TRUE(t.expire(2000 + TuyaLowPowerWireTransactions::ACK_TIMEOUT_MS));
+  EXPECT_FALSE(t.abandon_report(2000 + TuyaLowPowerWireTransaction::ACK_TIMEOUT_MS));
+  EXPECT_TRUE(t.expire(2000 + TuyaLowPowerWireTransaction::ACK_TIMEOUT_MS));
   EXPECT_TRUE(t.faulted());
 }
 
