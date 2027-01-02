@@ -107,10 +107,10 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
 
 #ifdef USE_DAIKIN_MADOKA_HOURS
   static constexpr uint8_t HOUR_COUNT = 3;
-  static constexpr uint32_t HOURS_WARMUP_ID = 3;
-  static constexpr uint32_t HOURS_ACCESS_ID = 4;
-  static constexpr uint32_t HOURS_GROUP_ID = 5;
-  static constexpr uint32_t HOURS_READ_ID = 6;  // One per counter
+  static constexpr uint32_t HOURS_WARMUP_ID = 0x30000;
+  static constexpr uint32_t HOURS_ACCESS_ID = 0x30001;
+  static constexpr uint32_t HOURS_GROUP_ID = 0x30002;
+  static constexpr uint32_t HOURS_READ_ID = 0x30003;  // One per counter
   static constexpr uint32_t HOURS_EXPIRE_ID = HOURS_READ_ID + HOUR_COUNT;
 
   bool check_hours_link_();
