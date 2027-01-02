@@ -379,8 +379,10 @@ template<typename E, typename V> inline void publish_optional(E *entity, const o
  *     first state (had_state) or trigger_on_initial_state is set
  *
  * @tparam T The type of the state value
+ * @tparam Base EntityBase, or a class derived from it whose small members go before the callbacks, in the padding at
+ *              the end of EntityBase
  */
-template<typename T> class StatefulEntityBase : public EntityBase {
+template<typename T, typename Base = EntityBase> class StatefulEntityBase : public Base {
   // set_new_state() copies old_state on every change and keeps a constexpr empty optional<T>; both need a trivial T
   static_assert(std::is_trivially_copyable_v<T>, "StatefulEntityBase requires a trivially copyable T");
 

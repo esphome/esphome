@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -21,6 +22,13 @@ using EventTypes = ConstVector<const char *, true>;
   }
 
 class Event : public EntityBase {
+ private:
+  static constexpr uint16_t NO_EVENT = 0xFFFF;
+
+  // First: fills the padding of EntityBase
+  /// Index into types_, reset when types_ changes
+  uint16_t last_event_type_index_{NO_EVENT};
+
  public:
   /// Trigger an event; the type is matched against the configured types by string compare.
   void trigger(const char *event_type);
@@ -29,7 +37,7 @@ class Event : public EntityBase {
   /// Codegen only: points at a table that outlives the event (see ConstVector::assign_static).
   void set_event_types_static(const char *const *event_types, size_t count) {
     this->types_.assign_static(event_types, count);
-    this->last_event_type_ = nullptr;
+    this->last_event_type_index_ = NO_EVENT;
   }
   /// Runtime lists are copied; the strings must still outlive the event.
   void set_event_types(std::initializer_list<const char *> event_types) {
@@ -51,7 +59,9 @@ class Event : public EntityBase {
   const EventTypes &get_event_types() const { return this->types_; }
 
   /// Return the last triggered event type, or empty StringRef if no event triggered yet.
-  StringRef get_last_event_type() const { return StringRef::from_maybe_nullptr(this->last_event_type_); }
+  StringRef get_last_event_type() const {
+    return this->has_event() ? StringRef(this->types_[this->last_event_type_index_]) : StringRef();
+  }
 
   /// Return event type by index, or nullptr if index is out of bounds.
   const char *get_event_type(uint8_t index) const {
@@ -60,19 +70,12 @@ class Event : public EntityBase {
 
   /// Return index of last triggered event type, or max uint8_t if no event triggered yet.
   uint8_t get_last_event_type_index() const {
-    if (this->last_event_type_ == nullptr)
-      return std::numeric_limits<uint8_t>::max();
     // Most events have <3 types, uint8_t is sufficient for all reasonable scenarios
-    const uint8_t size = static_cast<uint8_t>(this->types_.size());
-    for (uint8_t i = 0; i < size; i++) {
-      if (this->types_[i] == this->last_event_type_)
-        return i;
-    }
-    return std::numeric_limits<uint8_t>::max();
+    return std::min<uint16_t>(this->last_event_type_index_, std::numeric_limits<uint8_t>::max());
   }
 
   /// Check if an event has been triggered.
-  bool has_event() const { return this->last_event_type_ != nullptr; }
+  bool has_event() const { return this->last_event_type_index_ != NO_EVENT; }
 
   template<typename F> void add_on_event_callback(F &&callback) {
     this->event_callback_.add(std::forward<F>(callback));
@@ -83,11 +86,6 @@ class Event : public EntityBase {
 
   EntityCallbackManager<void(StringRef event_type)> event_callback_;
   EventTypes types_;
-
- private:
-  /// Last triggered event type - must point to entry in types_ to ensure valid lifetime.
-  /// Set by trigger() after validation, reset to nullptr when types_ changes.
-  const char *last_event_type_{nullptr};
 };
 
 }  // namespace esphome::event

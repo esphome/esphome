@@ -86,6 +86,57 @@ static_assert(sizeof(LightStateRTCState) == 44, "the saved layout must not chang
  * hardware output layer.
  */
 class LightState : public EntityBase, public Component {
+ protected:
+  // First: fills the padding of EntityBase
+  /// Whether the light value should be written in the next cycle.
+  bool next_write_{true};  // a plain bool: it is the most written flag
+#ifdef USE_LIGHT_EFFECTS
+  /// 1-based index of the active effect, 0 if none; codegen caps effects at MAX_EFFECTS in effects.py
+  uint16_t active_effect_index_{};
+#else
+  static constexpr uint16_t active_effect_index_{0};
+#endif
+#ifdef USE_LIGHT_RESUME_EFFECT
+  /// The effect index that was active when the light was last turned off
+  uint16_t previous_effect_index_{0};
+#endif  // USE_LIGHT_RESUME_EFFECT
+  // for effects, true if a transformer (transition) is active.
+  bool is_transformer_active_ : 1 {false};
+#ifdef USE_LIGHT_BRIGHTNESS
+  /// True from the call that starts a transition or flash until it ends; transformer_ may outlive it.
+  bool transformer_running_ : 1 {false};
+#endif
+  bool called_ : 1 {false};  // see called_since_clear()
+#ifdef USE_LIGHT_MOVE
+  /// The running move
+  LightMoveKind move_ : 2 {LightMoveKind::LIGHT_MOVE_KIND_NONE};
+#endif
+  /// Whether this light persists its state to preferences at all.
+  bool save_enabled_ : 1 {false};
+#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
+  /// True while the active transformer publishes current_values on an interval from loop().
+  bool transition_publish_enabled_ : 1 {false};
+#ifdef USE_LIGHT_PUBLISH_REASON
+  /// Set by a flash whose end the light publishes itself, see transition_publish_enabled_
+  bool flash_end_pending_ : 1 {false};
+#endif
+#endif
+#ifdef USE_LIGHT_PUBLISH_REASON
+  LightPublishReason publish_reason_ : 2 {LightPublishReason::LIGHT_PUBLISH_REASON_CALL};
+#endif
+#ifdef USE_LIGHT_RESUME_EFFECT
+  /// Whether a plain turn-on restores the effect that was active when the light was turned off.
+  bool resume_effect_ : 1 {false};
+#endif  // USE_LIGHT_RESUME_EFFECT
+#ifdef USE_LIGHT_WRITE_ON_SETUP
+  /// Whether setup() writes the initial state; the output must be set up before the light.
+  bool write_on_setup_ : 1 {false};
+#endif  // USE_LIGHT_WRITE_ON_SETUP
+#ifdef USE_LIGHT_CALLER_ID
+  LightCallerId call_caller_id_{NO_ACTIVE_CALL};
+  LightCallerId transformer_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
+#endif
+
  public:
   LightState(LightOutput *output);
 
@@ -577,55 +628,6 @@ class LightState : public EntityBase, public Component {
 #ifdef USE_LIGHT_GAMMA_LUT
   const GammaTable *gamma_table_{nullptr};
 #endif  // USE_LIGHT_GAMMA_LUT
-
-#ifdef USE_LIGHT_EFFECTS
-  /// 1-based index of the active effect, 0 if none; codegen caps effects at MAX_EFFECTS in effects.py
-  uint16_t active_effect_index_{};
-#else
-  static constexpr uint16_t active_effect_index_{0};
-#endif
-#ifdef USE_LIGHT_RESUME_EFFECT
-  /// The effect index that was active when the light was last turned off; shares the active index's word
-  uint16_t previous_effect_index_{0};
-#endif  // USE_LIGHT_RESUME_EFFECT
-  /// Whether the light value should be written in the next cycle.
-  bool next_write_{true};  // a plain bool: it is the most written flag, and still shares the index's word
-  // for effects, true if a transformer (transition) is active.
-  bool is_transformer_active_ : 1 {false};
-#ifdef USE_LIGHT_BRIGHTNESS
-  /// True from the call that starts a transition or flash until it ends; transformer_ may outlive it.
-  bool transformer_running_ : 1 {false};
-#endif
-  bool called_ : 1 {false};  // see called_since_clear()
-#ifdef USE_LIGHT_MOVE
-  /// The running move
-  LightMoveKind move_ : 2 {LightMoveKind::LIGHT_MOVE_KIND_NONE};
-#endif
-  /// Whether this light persists its state to preferences at all.
-  bool save_enabled_ : 1 {false};
-#ifdef USE_LIGHT_TRANSITION_PUBLISH_INTERVAL
-  /// True while the active transformer publishes current_values on an interval from loop().
-  bool transition_publish_enabled_ : 1 {false};
-#ifdef USE_LIGHT_PUBLISH_REASON
-  /// Set by a flash whose end the light publishes itself, see transition_publish_enabled_
-  bool flash_end_pending_ : 1 {false};
-#endif
-#endif
-#ifdef USE_LIGHT_PUBLISH_REASON
-  LightPublishReason publish_reason_ : 2 {LightPublishReason::LIGHT_PUBLISH_REASON_CALL};
-#endif
-#ifdef USE_LIGHT_RESUME_EFFECT
-  /// Whether a plain turn-on restores the effect that was active when the light was turned off.
-  bool resume_effect_ : 1 {false};
-#endif  // USE_LIGHT_RESUME_EFFECT
-#ifdef USE_LIGHT_WRITE_ON_SETUP
-  /// Whether setup() writes the initial state; the output must be set up before the light.
-  bool write_on_setup_ : 1 {false};
-#endif  // USE_LIGHT_WRITE_ON_SETUP
-#ifdef USE_LIGHT_CALLER_ID
-  LightCallerId call_caller_id_{NO_ACTIVE_CALL};
-  LightCallerId transformer_caller_id_{LightCallerId::LIGHT_CALLER_ID_NONE};
-#endif
 };
 
 }  // namespace esphome::light

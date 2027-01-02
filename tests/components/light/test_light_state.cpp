@@ -88,9 +88,9 @@ class ProbeLightState final : public LightState {
  public:
   using LightState::LightState;
   const LightTransformer *transformer() const { return this->transformer_.get(); }
-  size_t next_write_offset() const {
-    return reinterpret_cast<uintptr_t>(&this->next_write_) - reinterpret_cast<uintptr_t>(this);
-  }
+  uintptr_t flags_address() const { return reinterpret_cast<uintptr_t>(&this->flags_); }
+  uintptr_t next_write_address() const { return reinterpret_cast<uintptr_t>(&this->next_write_); }
+  uintptr_t effect_index_address() const { return reinterpret_cast<uintptr_t>(&this->active_effect_index_); }
 };
 
 class TransformerCheckEffect final : public LightEffect {
@@ -484,13 +484,15 @@ TEST(LightStateTransitions, FreesASubclassedTransitionAfterItEnds) {
   EXPECT_EQ(output.transition_creations, 2u);
 }
 
-// With every option on there are 12 flag bits: two flag bytes and the caller IDs follow next_write_.
-TEST(LightStateLayout, FlagsAndCallerIdsArePackedAtTheEnd) {
+// With every option on: two effect indexes, 12 flag bits and two caller IDs
+TEST(LightStateLayout, FlagsAndCallerIdsArePackedAheadOfTheColorValues) {
   BrightnessOutput output;
   ProbeLightState state(&output);
-  const size_t flags_end = state.next_write_offset() + 3 + 2 * sizeof(LightCallerId);
-  const size_t align = alignof(LightState);
-  EXPECT_EQ(sizeof(LightState), (flags_end + align - 1) / align * align);
+  EXPECT_EQ(state.next_write_address() - state.flags_address(), 1u);
+  EXPECT_LE(state.effect_index_address() - state.next_write_address(), 2u);
+  const uintptr_t flags_end = state.effect_index_address() + 2 * sizeof(uint16_t) + 2 + 2 * sizeof(LightCallerId);
+  const uintptr_t align = alignof(LightColorValues);
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(&state.current_values), (flags_end + align - 1) / align * align);
 }
 
 TEST(LightStateTransitions, EffectAfterTransitionSeesNoTransformer) {

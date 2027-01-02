@@ -44,6 +44,10 @@ struct ClientCheckResult {
 #endif
 
 class UpdateEntity : public EntityBase {
+ protected:
+  // First: fills the padding of EntityBase
+  UpdateState state_{UPDATE_STATE_UNKNOWN};
+
  public:
   void publish_state();
 
@@ -72,7 +76,6 @@ class UpdateEntity : public EntityBase {
   }
 
  protected:
-  UpdateState state_{UPDATE_STATE_UNKNOWN};
   UpdateInfo update_info_;
 
   EntityCallbackManager<void()> state_callback_{};

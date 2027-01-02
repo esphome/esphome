@@ -6,6 +6,11 @@ namespace esphome::event::testing {
 
 static const char *const TYPES[] = {"pressed", "held"};
 
+// It is in the padding of EntityBase
+TEST(EventLayout, IndexTakesNoSpace) {
+  EXPECT_EQ(sizeof(Event), sizeof(EntityBase) + sizeof(EntityCallbackManager<void(StringRef)>) + sizeof(EventTypes));
+}
+
 TEST(EventTypes, StaticTableIsViewed) {
   Event event;
   event.set_event_types_static(TYPES, 2);
@@ -26,6 +31,20 @@ TEST(EventTypes, CopiesAnotherEventAndResetsLastType) {
   EXPECT_NE(copy.get_event_types().data(), source.get_event_types().data());
   EXPECT_EQ(copy.get_event_types().size(), 2u);
   EXPECT_STREQ(copy.get_event_types()[1], "y");
+}
+
+TEST(EventTypes, LastTypeIsTheTriggeredOne) {
+  Event event;
+  event.set_event_types_static(TYPES, 2);
+  EXPECT_FALSE(event.has_event());
+  EXPECT_TRUE(event.get_last_event_type().empty());
+  EXPECT_EQ(event.get_last_event_type_index(), 0xFF);
+  event.trigger("held");
+  EXPECT_TRUE(event.has_event());
+  EXPECT_EQ(event.get_last_event_type().c_str(), TYPES[1]);
+  EXPECT_EQ(event.get_last_event_type_index(), 1);
+  event.trigger("unknown");  // logged, and the last type stays
+  EXPECT_EQ(event.get_last_event_type_index(), 1);
 }
 
 TEST(EventTypes, CopiesItsOwnList) {

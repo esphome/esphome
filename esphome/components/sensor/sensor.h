@@ -128,6 +128,19 @@ const LogString *state_class_to_string(StateClass state_class);
  * A sensor has unit of measurement and can use publish_state to send out a new value with the specified accuracy.
  */
 class Sensor : public EntityBase {
+ protected:
+  // First: fills the padding of EntityBase
+  int8_t accuracy_decimals_{-1};              ///< Accuracy in decimals (-1 = not set)
+  StateClass state_class_{STATE_CLASS_NONE};  ///< State class (STATE_CLASS_NONE = not set)
+
+  // Bit-packed flags for sensor-specific settings
+  struct SensorFlags {
+    uint8_t has_accuracy_override : 1;
+    uint8_t has_state_class_override : 1;
+    uint8_t force_update : 1;
+    uint8_t reserved : 5;  // Reserved for future use
+  } sensor_flags_{};
+
  public:
   explicit Sensor();
 
@@ -233,18 +246,6 @@ class Sensor : public EntityBase {
 #ifdef USE_SENSOR_FILTER
   Filter *filter_list_{nullptr};  ///< Store all active filters.
 #endif
-
-  // Group small members together to avoid padding
-  int8_t accuracy_decimals_{-1};              ///< Accuracy in decimals (-1 = not set)
-  StateClass state_class_{STATE_CLASS_NONE};  ///< State class (STATE_CLASS_NONE = not set)
-
-  // Bit-packed flags for sensor-specific settings
-  struct SensorFlags {
-    uint8_t has_accuracy_override : 1;
-    uint8_t has_state_class_override : 1;
-    uint8_t force_update : 1;
-    uint8_t reserved : 5;  // Reserved for future use
-  } sensor_flags_{};
 };
 
 /** Read another sensor as an input, such as the temperature a gas sensor compensates for.

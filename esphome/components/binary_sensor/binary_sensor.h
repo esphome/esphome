@@ -24,13 +24,25 @@ void log_binary_sensor(const char *tag, const char *prefix, const char *type, Bi
     this->name##_binary_sensor_ = binary_sensor; \
   }
 
+/// Fills the padding of EntityBase
+class BinarySensorState : public EntityBase {
+ public:
+  /// The current state of this binary sensor. Also used as the backing storage for StatefulEntityBase.
+  bool state{};
+
+ protected:
+  bool trigger_on_initial_state_{true};
+};
+static_assert(sizeof(BinarySensorState) == sizeof(EntityBase),
+              "BinarySensorState must fit in the padding of EntityBase");
+
 /** Base class for all binary_sensor-type classes.
  *
  * This class includes a callback that components such as MQTT can subscribe to for state changes.
  * The sub classes should notify the front-end of new states via the publish_state() method which
  * handles inverted inputs for you.
  */
-class BinarySensor : public StatefulEntityBase<bool> {
+class BinarySensor : public StatefulEntityBase<bool, BinarySensorState> {
  public:
   // User provided, not "= default": `new(p) BinarySensor()` would zero-fill .bss that is already zero.
   explicit BinarySensor() {}
@@ -76,14 +88,10 @@ class BinarySensor : public StatefulEntityBase<bool> {
   /// Return whether this binary sensor has outputted a state.
   virtual bool is_status_binary_sensor() const;
 
-  /// The current state of this binary sensor. Also used as the backing storage for StatefulEntityBase.
-  bool state{};
-
  protected:
   bool get_trigger_on_initial_state() const override { return this->trigger_on_initial_state_; }
   void set_state_value(const bool &value) override { this->state = value; }
 
-  bool trigger_on_initial_state_{true};
 #ifdef USE_BINARY_SENSOR_FILTER
   Filter *filter_list_{nullptr};
 #endif

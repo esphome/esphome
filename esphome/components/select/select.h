@@ -26,6 +26,10 @@ namespace esphome::select {
  * A select can use publish_state to send out a new value.
  */
 class Select : public EntityBase {
+ protected:
+  // First: fills the padding of EntityBase
+  uint16_t active_index_{0};
+
  public:
   SelectTraits traits;
 
@@ -76,8 +80,6 @@ class Select : public EntityBase {
 
  protected:
   friend class SelectCall;
-
-  size_t active_index_{0};
 
   /** Set the value of the select by index, this is an optional virtual method.
    *

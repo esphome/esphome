@@ -22,7 +22,7 @@ namespace esphome::fan {
 enum class FanDirection { FORWARD = 0, REVERSE = 1 };
 
 /// Restore mode of a fan.
-enum class FanRestoreMode {
+enum class FanRestoreMode : uint8_t {
   NO_RESTORE,
   ALWAYS_OFF,
   ALWAYS_ON,
@@ -130,6 +130,10 @@ struct FanRestoreState {
 } __attribute__((packed));
 
 class Fan : public EntityBase {
+ protected:
+  // First: fills the padding of EntityBase
+  FanRestoreMode restore_mode_{FanRestoreMode::NO_RESTORE};
+
  public:
   /// The current on/off state of the fan.
   bool state{false};
@@ -215,7 +219,6 @@ class Fan : public EntityBase {
 #ifdef USE_FAN_PREFERENCES
   ESPPreferenceObject rtc_;
 #endif
-  FanRestoreMode restore_mode_{FanRestoreMode::NO_RESTORE};
 
  private:
   FanPresetModes supported_preset_modes_;
