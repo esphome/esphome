@@ -45,12 +45,9 @@ class ZigbeeAttributeInterface {
 class ZigbeeEntityBase;
 
 #ifdef USE_ZIGBEE_OTA
-/// The OTA platform's hooks into the stack.
+/// The OTA platform's hook into the stack's action callbacks.
 class ZigbeeOTAListener {
  public:
-  /// The endpoints are registered and the stack is not started yet: the place for
-  /// settings that look up the OTA client by its endpoint.
-  virtual void on_device_registered() = 0;
   /// A ZCL OTA Upgrade client callback of the stack, called on the Zigbee task.
   virtual void on_ota_action(ezb_zcl_core_action_callback_id_t callback_id, void *message) = 0;
 };

@@ -58,7 +58,7 @@ void ZigbeeOTAComponent::InflaterDeleter::operator()(Inflater *inflater) const {
   RAMAllocator<Inflater>().deallocate(inflater, 1);
 }
 
-void ZigbeeOTAComponent::on_device_registered() {
+void ZigbeeOTAComponent::zb_setup() {
   ezb_err_t err = ezb_zcl_ota_upgrade_set_download_block_size(this->endpoint_, this->block_size_);
   if (err == EZB_ERR_NONE)
     err = ezb_zcl_ota_upgrade_set_download_retry(this->endpoint_, BLOCK_RETRIES, BLOCK_RETRY_MS);

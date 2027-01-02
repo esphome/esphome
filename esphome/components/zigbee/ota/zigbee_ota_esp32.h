@@ -37,7 +37,9 @@ class ZigbeeOTAComponent : public ota::OTAComponent, public ZigbeeOTAListener, p
   void set_confirm_timeout(uint32_t confirm_timeout_ms) { this->confirm_timeout_ms_ = confirm_timeout_ms; }
 #endif
 
-  void on_device_registered() override;
+  /// Registered with register_setup_hook(): runs once the endpoints are registered,
+  /// before the stack starts and before setup().
+  void zb_setup();
   void on_ota_action(ezb_zcl_core_action_callback_id_t callback_id, void *message) override;
 
  protected:

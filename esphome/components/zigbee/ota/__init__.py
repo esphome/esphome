@@ -40,7 +40,7 @@ from ..const import (
     ZigbeeComponent,
 )
 from ..zigbee_ep_esp32 import add_clusters_to_first_ep, add_ep, get_first_ep_num
-from ..zigbee_esp32 import setup_attributes
+from ..zigbee_esp32 import register_setup_hook, setup_attributes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -164,9 +164,9 @@ async def to_code(config: ConfigType) -> None:
     await cg.register_component(var, config)
     zb = await cg.get_variable(config[CONF_ZIGBEE_ID])
     cg.add(var.set_parent(zb))
-    # Set here and not in setup(): the Zigbee task, started by the zigbee
-    # component's setup(), calls the listener when it registers the endpoints.
+    # Before setup(), as the Zigbee task is started by the zigbee component's setup().
     cg.add(zb.set_ota_listener(var))
+    register_setup_hook(zb, var)
 
     file_version = config[CONF_FILE_VERSION]
     manufacturer_code = CORE.data[KEY_ZIGBEE][KEY_ZIGBEE_OTA_MANUFACTURER_ATTR][

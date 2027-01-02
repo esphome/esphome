@@ -556,11 +556,6 @@ void ZigbeeComponent::setup() {
     return;
   }
 
-#ifdef USE_ZIGBEE_OTA
-  if (this->ota_listener_ != nullptr)
-    this->ota_listener_->on_device_registered();
-#endif
-
 #ifdef ZIGBEE_MAX_SETUPS
   this->setup_callbacks_.call();
 #endif
