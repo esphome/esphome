@@ -247,16 +247,17 @@ void HonClimate::start_steri_cleaning() {
 haier_protocol::HandlerError HonClimate::get_device_version_answer_handler_(haier_protocol::FrameType request_type,
                                                                             haier_protocol::FrameType message_type,
                                                                             const uint8_t *data, size_t data_size) {
-  // Should check this before preprocess
-  if (message_type == haier_protocol::FrameType::INVALID) {
-    ESP_LOGW(TAG, "It looks like your ESPHome Haier climate configuration is wrong. You should use the smartAir2 "
-                  "protocol instead of hOn");
-    this->set_phase(ProtocolPhases::SENDING_INIT_1);
-    return haier_protocol::HandlerError::INVALID_ANSWER;
-  }
   haier_protocol::HandlerError result =
       this->answer_preprocess_(request_type, haier_protocol::FrameType::GET_DEVICE_VERSION, message_type,
                                haier_protocol::FrameType::GET_DEVICE_VERSION_RESPONSE, ProtocolPhases::SENDING_INIT_1);
+  if (result == haier_protocol::HandlerError::NOT_AN_ANSWER)
+    return result;
+  if (result == haier_protocol::HandlerError::INVALID_ANSWER) {
+    ESP_LOGW(TAG, "It looks like your ESPHome Haier climate configuration is wrong. You should use the smartAir2 "
+                  "protocol instead of hOn");
+    this->set_phase(ProtocolPhases::SENDING_INIT_1);
+    return haier_protocol::HandlerError::HANDLER_OK;
+  }
   if (result == haier_protocol::HandlerError::HANDLER_OK) {
     if (data_size < sizeof(hon_protocol::DeviceVersionAnswer)) {
       // Wrong structure
@@ -294,12 +295,14 @@ haier_protocol::HandlerError HonClimate::get_device_id_answer_handler_(haier_pro
   haier_protocol::HandlerError result =
       this->answer_preprocess_(request_type, haier_protocol::FrameType::GET_DEVICE_ID, message_type,
                                haier_protocol::FrameType::GET_DEVICE_ID_RESPONSE, ProtocolPhases::SENDING_INIT_2);
+  if (result == haier_protocol::HandlerError::NOT_AN_ANSWER)
+    return result;
   if (result == haier_protocol::HandlerError::HANDLER_OK) {
     this->set_phase(ProtocolPhases::SENDING_FIRST_STATUS_REQUEST);
     return result;
   } else {
     this->reset_phase_();
-    return result;
+    return result == haier_protocol::HandlerError::INVALID_ANSWER ? haier_protocol::HandlerError::HANDLER_OK : result;
   }
 }
 
@@ -309,14 +312,12 @@ haier_protocol::HandlerError HonClimate::status_handler_(haier_protocol::FrameTy
   haier_protocol::HandlerError result =
       this->answer_preprocess_(request_type, haier_protocol::FrameType::CONTROL, message_type,
                                haier_protocol::FrameType::STATUS, ProtocolPhases::UNKNOWN);
+  if (result == haier_protocol::HandlerError::NOT_AN_ANSWER)
+    return result;
   if (result == haier_protocol::HandlerError::HANDLER_OK) {
     result = this->process_status_message_(data, data_size);
     if (result != haier_protocol::HandlerError::HANDLER_OK) {
       ESP_LOGW(TAG, "Error %d while parsing Status packet", (int) result);
-      this->reset_phase_();
-      this->action_request_.reset();
-      this->force_send_control_ = false;
-      this->clear_quiet_mode_pending_();
     } else {
       if (!this->last_status_message_) {
         this->real_control_packet_size_ = sizeof(hon_protocol::HaierPacketControl) + this->extra_control_packet_bytes_;
@@ -361,10 +362,15 @@ haier_protocol::HandlerError HonClimate::status_handler_(haier_protocol::FrameTy
     }
     return result;
   } else {
+    if (result != haier_protocol::HandlerError::INVALID_ANSWER)
+      return result;
+    // A completed negative response consumes the pending request, so component state must advance too.
+    // Drop the rejected control as well, otherwise it would be sent again in place of the next one.
+    this->failed_request_cleanup();
     this->action_request_.reset();
     this->force_send_control_ = false;
     this->reset_phase_();
-    return result;
+    return haier_protocol::HandlerError::HANDLER_OK;
   }
 }
 
@@ -374,39 +380,39 @@ haier_protocol::HandlerError HonClimate::get_management_information_answer_handl
   haier_protocol::HandlerError result = this->answer_preprocess_(
       request_type, haier_protocol::FrameType::GET_MANAGEMENT_INFORMATION, message_type,
       haier_protocol::FrameType::GET_MANAGEMENT_INFORMATION_RESPONSE, ProtocolPhases::SENDING_UPDATE_SIGNAL_REQUEST);
+  if (result == haier_protocol::HandlerError::NOT_AN_ANSWER)
+    return result;
   if (result == haier_protocol::HandlerError::HANDLER_OK) {
     this->set_phase(ProtocolPhases::SENDING_SIGNAL_LEVEL);
     return result;
   } else {
     this->set_phase(ProtocolPhases::IDLE);
-    return result;
+    return result == haier_protocol::HandlerError::INVALID_ANSWER ? haier_protocol::HandlerError::HANDLER_OK : result;
   }
 }
 
 haier_protocol::HandlerError HonClimate::get_alarm_status_answer_handler_(haier_protocol::FrameType request_type,
                                                                           haier_protocol::FrameType message_type,
                                                                           const uint8_t *data, size_t data_size) {
-  if (request_type == haier_protocol::FrameType::GET_ALARM_STATUS) {
-    if (message_type != haier_protocol::FrameType::GET_ALARM_STATUS_RESPONSE) {
-      // Unexpected answer to request
-      this->set_phase(ProtocolPhases::IDLE);
-      return haier_protocol::HandlerError::UNSUPPORTED_MESSAGE;
-    }
-    if ((this->protocol_phase_ != ProtocolPhases::SENDING_FIRST_ALARM_STATUS_REQUEST) &&
-        (this->protocol_phase_ != ProtocolPhases::SENDING_ALARM_STATUS_REQUEST)) {
-      // Don't expect this answer now
-      this->set_phase(ProtocolPhases::IDLE);
-      return haier_protocol::HandlerError::UNEXPECTED_MESSAGE;
-    }
-    if (data_size < sizeof(active_alarms_) + 2)
-      return haier_protocol::HandlerError::WRONG_MESSAGE_STRUCTURE;
-    this->process_alarm_message_(data, data_size, this->protocol_phase_ >= ProtocolPhases::IDLE);
+  haier_protocol::HandlerError result =
+      this->answer_preprocess_(request_type, haier_protocol::FrameType::GET_ALARM_STATUS, message_type,
+                               haier_protocol::FrameType::GET_ALARM_STATUS_RESPONSE, ProtocolPhases::UNKNOWN);
+  if (result == haier_protocol::HandlerError::NOT_AN_ANSWER)
+    return result;
+  if (result == haier_protocol::HandlerError::INVALID_ANSWER) {
     this->set_phase(ProtocolPhases::IDLE);
     return haier_protocol::HandlerError::HANDLER_OK;
-  } else {
-    this->set_phase(ProtocolPhases::IDLE);
-    return haier_protocol::HandlerError::UNSUPPORTED_MESSAGE;
   }
+  if (result != haier_protocol::HandlerError::HANDLER_OK)
+    return result;
+  if ((this->protocol_phase_ != ProtocolPhases::SENDING_FIRST_ALARM_STATUS_REQUEST) &&
+      (this->protocol_phase_ != ProtocolPhases::SENDING_ALARM_STATUS_REQUEST))
+    return haier_protocol::HandlerError::UNEXPECTED_MESSAGE;
+  if (data_size < sizeof(active_alarms_) + 2)
+    return haier_protocol::HandlerError::WRONG_MESSAGE_STRUCTURE;
+  this->process_alarm_message_(data, data_size, this->protocol_phase_ >= ProtocolPhases::IDLE);
+  this->set_phase(ProtocolPhases::IDLE);
+  return haier_protocol::HandlerError::HANDLER_OK;
 }
 
 haier_protocol::HandlerError HonClimate::alarm_status_message_handler_(haier_protocol::FrameType type,
@@ -1578,6 +1584,14 @@ void HonClimate::fill_control_messages_queue_() {
 void HonClimate::clear_control_messages_queue_() {
   while (!this->control_messages_queue_.empty())
     this->control_messages_queue_.pop();
+}
+
+void HonClimate::failed_request_cleanup() {
+  if (this->protocol_phase_ == ProtocolPhases::SENDING_CONTROL) {
+    this->clear_control_messages_queue_();
+    this->clear_quiet_mode_pending_();
+  }
+  HaierClimateBase::failed_request_cleanup();
 }
 
 bool HonClimate::prepare_pending_action() {
