@@ -21,6 +21,15 @@ class TestEntity : public EntityBase {
   // The name is the first member, and the host reads it in place
   const void *info() const { return &this->get_name_progmem(); }
   void configure(const char *name, uint32_t entity_key) { this->configure_entity_(name, entity_key, 0); }
+  const char *deprecated_name() const {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    return this->name_.c_str();
+#pragma GCC diagnostic pop
+  }
+  void set_key(uint32_t key) {
+    this->configure_entity_(this->get_name_progmem().progmem_ptr(), key, this->field_<0, 0xFFFFFFFF>());
+  }
   uint32_t legacy_hash() const {
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
@@ -84,6 +93,32 @@ TEST(EntityInfo, RenamingReusesTheRamRecord) {
   EXPECT_TRUE(entity.name_equals(StringRef("Second")));
   EXPECT_EQ(entity.get_entity_key(), 7u);
   EXPECT_FALSE(entity.is_internal());
+}
+
+// this->name_.c_str() in external components reads the record, without a byte in the entity
+TEST(EntityInfo, DeprecatedNameMember) {
+  static_assert(sizeof(EntityBase) == 2 * sizeof(void *));
+  static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, 0};
+  TestEntity entity;
+  EXPECT_STREQ(entity.deprecated_name(), "");
+  entity.set_entity_info_(&INFO);
+  EXPECT_EQ(entity.deprecated_name(), INFO.name.progmem_ptr());
+}
+
+// External components keep an old key this way after a rename
+TEST(EntityInfo, ChangingOnlyTheKeyKeepsTheRest) {
+  static constexpr uint32_t FIELDS = 1UL << ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT |
+                                     ENTITY_CATEGORY_DIAGNOSTIC << ENTITY_FIELD_ENTITY_CATEGORY_SHIFT |
+                                     1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT;
+  static constexpr EntityInfo INFO{{"Name", 4}, 0x1234, FIELDS};
+  TestEntity entity;
+  entity.set_entity_info_(&INFO);
+  entity.set_key(0x5678);
+  EXPECT_EQ(entity.get_entity_key(), 0x5678u);
+  EXPECT_TRUE(entity.name_equals(StringRef("Name")));
+  EXPECT_FALSE(entity.has_own_name());
+  EXPECT_TRUE(entity.is_disabled_by_default());
+  EXPECT_EQ(entity.get_entity_category(), ENTITY_CATEGORY_DIAGNOSTIC);
 }
 
 // A constant record after a run-time one must not be written to by the next rename

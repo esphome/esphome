@@ -298,6 +298,15 @@ class EntityBase {
     return (progmem_load(&this->info_->fields) >> SHIFT) & MASK;
   }
 
+  /// Keeps this->name_.c_str() of external components working. It has no data of its own, and as the first member it
+  /// has the address of its entity.
+  // Remove before 2027.5.0
+  struct DeprecatedName {
+    ESPDEPRECATED("Use get_log_name() or get_name_to() instead. Will be removed in ESPHome 2027.5.0", "2026.11.0")
+    const char *c_str() const { return reinterpret_cast<const EntityBase *>(this)->info_->name.progmem_ptr(); }
+  };
+  [[no_unique_address]] DeprecatedName name_;
+
  private:
   EntityInfo *ram_info_();
 
