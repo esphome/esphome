@@ -570,6 +570,9 @@ void MipiCsiCamera::loop() {
 #ifdef USE_MIPI_CSI_IMAGE_CALLBACK
       this->image_callback_.call(CameraImageData{this->current_image_->get_data_buffer(), length});
 #endif
+      // Check again at once whether the image was released and the next frame is due, instead of after the next
+      // loop interval, which can miss a sensor frame
+      App.wake_loop_threadsafe();
       return;
     }
   }
