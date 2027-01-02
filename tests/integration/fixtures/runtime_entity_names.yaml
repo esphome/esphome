@@ -26,3 +26,9 @@ runtime_entity:
 sensor:
   - platform: template
     name: Fixed Name
+  # Only the device of its constant record changes
+  - platform: runtime_entity
+    name: Moved
+    unit_of_measurement: L
+    entity_category: diagnostic
+    move_to: pump

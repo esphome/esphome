@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from aioesphomeapi import EntityCategory
 import pytest
 
 from esphome.helpers import fnv1_hash_name
@@ -27,4 +28,8 @@ async def test_runtime_entity_names(
         # An entity without a name of its own is sent without one; its key is made from the device's name
         (pump, ""): fnv1_hash_name("Pump"),
         (pump, "Renamed In Setup"): fnv1_hash_name("Renamed In Setup"),
+        (pump, "Moved"): fnv1_hash_name("Moved"),
     }
+    moved = next(entity for entity in entities if entity.name == "Moved")
+    assert moved.unit_of_measurement == "L"
+    assert moved.entity_category is EntityCategory.DIAGNOSTIC
