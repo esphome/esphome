@@ -88,6 +88,7 @@ class ProbeLightState final : public LightState {
  public:
   using LightState::LightState;
   const LightTransformer *transformer() const { return this->transformer_.get(); }
+  uintptr_t flags_address() const { return reinterpret_cast<uintptr_t>(&this->flags_); }
   uintptr_t next_write_address() const { return reinterpret_cast<uintptr_t>(&this->next_write_); }
   uintptr_t effect_index_address() const { return reinterpret_cast<uintptr_t>(&this->active_effect_index_); }
 };
@@ -487,6 +488,7 @@ TEST(LightStateTransitions, FreesASubclassedTransitionAfterItEnds) {
 TEST(LightStateLayout, FlagsAndCallerIdsArePackedAheadOfTheColorValues) {
   BrightnessOutput output;
   ProbeLightState state(&output);
+  EXPECT_EQ(state.next_write_address() - state.flags_address(), 1u);
   EXPECT_LE(state.effect_index_address() - state.next_write_address(), 2u);
   const uintptr_t flags_end = state.effect_index_address() + 2 * sizeof(uint16_t) + 2 + 2 * sizeof(LightCallerId);
   const uintptr_t align = alignof(LightColorValues);
