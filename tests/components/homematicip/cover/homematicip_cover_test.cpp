@@ -1085,6 +1085,8 @@ TEST_F(RunningTimeTest, IsReadWhenFramesAreLost) {
         this->run_(pause);
         (from_shutter ? this->radio_.lose_from_device : this->radio_.lose_from_access_point) = lost;
         this->run_(20000);
+        // What is left would hit the next round, which has to start without losses
+        this->radio_.lose_from_device = this->radio_.lose_from_access_point = 0;
         ASSERT_EQ(times.back(), 17.58f) << from_shutter << lost << " " << pause;
         ASSERT_EQ(times_up.back(), 18.26f) << from_shutter << lost << " " << pause;
       }
