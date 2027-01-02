@@ -623,6 +623,27 @@ def test_shrink_spreads_a_simple_type_through_a_wrapper(
         assert output[mod]["schemas"]["CONFIG_SCHEMA"] == {"data_type": "raw_data"}
 
 
+@pytest.mark.parametrize(
+    ("validator", "expected"),
+    [
+        ({}, {"data_type": "gain"}),
+        ({"type": "integer"}, {"type": "integer", "data_type": "gain"}),
+    ],
+)
+def test_shrink_names_a_platform_type_after_its_validator(
+    monkeypatch: pytest.MonkeyPatch, validator: dict, expected: dict
+) -> None:
+    """The type of mod.sensor.gain is gain, not sensor."""
+    output = {
+        "mod.sensor": {"schemas": {"gain": validator}},
+        "one": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.sensor.gain"])}},
+        "two": {"schemas": {"CONFIG_SCHEMA": _schema(None, ["mod.sensor.gain"])}},
+    }
+    _shrink(monkeypatch, output)
+
+    assert output["one"]["schemas"]["CONFIG_SCHEMA"] == expected
+
+
 def test_shrink_inlined_schema_brings_its_own_extends(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
