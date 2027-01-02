@@ -504,6 +504,9 @@ size_t MipiCsiCamera::encode_frame_(const FrameBuffer &frame) {
 #ifdef USE_MIPI_CSI_ROTATION
   return this->rotate_frame_(frame.data) ? this->encoder_.encode(this->rotated_, this->rotated_size_) : 0;
 #else
+  // The encoder is handed the whole mapped buffer, as Espressif's reference does: the length is
+  // what bounds the cache invalidation before the JPEG engine's DMA reads it, so anything short
+  // of the region the camera wrote leaves stale data in the picture.
   return this->encoder_.encode(frame.data, frame.length);
 #endif
 }
@@ -524,10 +527,6 @@ void MipiCsiCamera::capture_task(void *param) {
     }
 
     if (self->frame_wanted_.load() && (buffer.flags & V4L2_BUF_FLAG_ERROR) == 0) {
-      // The encoder is handed the whole mapped buffer, as Espressif's reference does: the length is
-      // what bounds the cache invalidation before the JPEG engine's DMA reads it, so anything short
-      // of the region the camera wrote leaves stale data in the picture.
-      //
       // buffer.bytesused is not worth checking here. The CSI driver sets it to the configured frame
       // size rather than to the number of bytes it actually received, so it can never reveal a
       // short frame.
