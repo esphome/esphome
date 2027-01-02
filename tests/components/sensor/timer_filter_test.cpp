@@ -68,11 +68,11 @@ TEST(SensorHeartbeatFilter, OptimisticAlsoSendsAtOnce) {
   EXPECT_EQ(f.seen, (std::vector<float>{6.0f, 6.0f}));
 }
 
-TEST(SensorHeartbeatFilter, LinkingItAgainDoesNotRestartThePeriod) {
-  TimerFixture<HeartbeatFilter> f(PERIOD_MS, false);
+template<typename T> void expect_linking_again_keeps_period(TimerFixture<T> &f) {
   f.sensor.publish_state(3.0f);
   while (f.seen.empty())
     f.run_for(STEP_MS);
+  f.sensor.publish_state(3.0f);
   f.run_for(PERIOD_MS / 4);
   f.sensor.set_filters({&f.filter});
   // A restarted interval would run within the next half period
@@ -80,6 +80,16 @@ TEST(SensorHeartbeatFilter, LinkingItAgainDoesNotRestartThePeriod) {
   EXPECT_EQ(f.seen, (std::vector<float>{6.0f}));
   f.run_for(PERIOD_MS * 2 / 5);
   EXPECT_EQ(f.seen, (std::vector<float>{6.0f, 3.0f}));
+}
+
+TEST(SensorThrottleAverageFilter, LinkingItAgainDoesNotRestartThePeriod) {
+  TimerFixture<ThrottleAverageFilter> f(PERIOD_MS);
+  expect_linking_again_keeps_period(f);
+}
+
+TEST(SensorHeartbeatFilter, LinkingItAgainDoesNotRestartThePeriod) {
+  TimerFixture<HeartbeatFilter> f(PERIOD_MS, false);
+  expect_linking_again_keeps_period(f);
 }
 
 }  // namespace esphome::sensor::testing
