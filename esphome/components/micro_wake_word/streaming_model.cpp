@@ -2,6 +2,7 @@
 
 #ifdef USE_ESP32
 
+#include "esphome/components/tflite_invoke_lock/invoke_lock.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include <cstring>
@@ -261,7 +262,13 @@ bool StreamingModel::perform_streaming_inference(const int8_t features[PREPROCES
     ++this->current_stride_step_;
 
     if (this->current_stride_step_ >= stride) {
-      TfLiteStatus invoke_status = this->interpreter_->Invoke();
+      TfLiteStatus invoke_status;
+      {
+        // Other interpreters share the kernels' scratch buffers. Only this task runs the wake word models, so the
+        // lock is never nested here.
+        tflite_invoke_lock::InvokeLock lock;
+        invoke_status = this->interpreter_->Invoke();
+      }
       if (invoke_status != kTfLiteOk) {
         ESP_LOGW(TAG, "Streaming interpreter invoke failed");
         return false;
@@ -321,12 +328,12 @@ WakeWordModel::WakeWordModel(const std::string &id, const uint8_t *model_start, 
   }
 };
 
-WakeWordModel::WakeWordModel(const std::string &id, std::shared_ptr<ModelData> model_data,
+WakeWordModel::WakeWordModel(const std::string &id, const std::shared_ptr<ModelData> &model_data,
                              uint8_t default_probability_cutoff, size_t sliding_window_average_size,
                              const std::string &wake_word, std::vector<std::string> trained_languages,
                              size_t tensor_arena_size) {
   this->id_ = id;
-  this->model_data_ = std::move(model_data);
+  this->model_data_ = model_data;
   // Callers are expected to pass a validated buffer, so this is normally the stable model pointer. Tolerate a
   // null or unvalidated handle rather than dereferencing it blindly: model_start_ stays null and the model is
   // never loaded.
