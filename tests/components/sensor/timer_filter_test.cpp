@@ -11,6 +11,7 @@
 namespace esphome::sensor::testing {
 
 static constexpr uint32_t PERIOD_MS = 1000;
+static constexpr uint32_t STEP_MS = 10;
 
 static optional<float> double_value(float value) { return value * 2.0f; }
 
@@ -32,7 +33,6 @@ template<typename T> struct TimerFixture {
   ~TimerFixture() { App.scheduler.cancel_interval(&this->filter); }
 
   void run_for(uint32_t ms) {
-    static constexpr uint32_t STEP_MS = 10;
     for (uint32_t done = 0; done < ms; done += STEP_MS) {
       delay(STEP_MS);
       App.scheduler.call(millis());
@@ -66,6 +66,19 @@ TEST(SensorHeartbeatFilter, OptimisticAlsoSendsAtOnce) {
   EXPECT_EQ(f.seen, (std::vector<float>{6.0f}));
   f.run_for(PERIOD_MS);
   EXPECT_EQ(f.seen, (std::vector<float>{6.0f, 6.0f}));
+}
+
+TEST(SensorHeartbeatFilter, LinkingItAgainDoesNotRestartThePeriod) {
+  TimerFixture<HeartbeatFilter> f(PERIOD_MS, false);
+  f.sensor.publish_state(3.0f);
+  while (f.seen.empty())
+    f.run_for(STEP_MS);
+  f.run_for(PERIOD_MS / 2);
+  f.sensor.set_filters({&f.filter});
+  f.run_for(PERIOD_MS / 2 - STEP_MS);
+  EXPECT_EQ(f.seen, (std::vector<float>{6.0f}));
+  f.run_for(2 * STEP_MS);
+  EXPECT_EQ(f.seen, (std::vector<float>{6.0f, 3.0f}));
 }
 
 }  // namespace esphome::sensor::testing
