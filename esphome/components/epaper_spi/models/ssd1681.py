@@ -1,7 +1,10 @@
+from typing import Any
+
 import esphome.config_validation as cv
 from esphome.const import CONF_DIMENSIONS, CONF_RESET_PIN
 from esphome.types import ConfigType
 
+from . import RESUMES_AFTER_DEEP_SLEEP
 from .ssd1683 import SSD1683
 
 MAX_WIDTH = 200
@@ -15,6 +18,12 @@ class SSD1681(SSD1683):
         "epaper_spi_ssd1681.cpp",
         "epaper_spi_ssd1683.cpp",
     )
+
+    def __init__(
+        self, name: str, class_name: str | None = None, **defaults: Any
+    ) -> None:
+        defaults.setdefault(RESUMES_AFTER_DEEP_SLEEP, True)
+        super().__init__(name, class_name, **defaults)
 
     def validate_config(self, config: ConfigType) -> ConfigType:
         config = super().validate_config(config)

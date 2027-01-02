@@ -17,6 +17,9 @@ CONF_MONOCHROME_PARTIAL_UPDATES = "monochrome_partial_updates"
 # partial_update value for models whose partial updates are black and white only
 MONOCHROME = "monochrome"
 
+# Model default: the driver can make the first update after a deep sleep wake a partial one
+RESUMES_AFTER_DEEP_SLEEP = "resumes_after_deep_sleep"
+
 
 def ultrachip_resolution(width: int, gates: int) -> tuple:
     """The UC81xx resolution command (0x61): source (width) and gate counts, each big-endian."""
