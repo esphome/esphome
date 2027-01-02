@@ -1,6 +1,9 @@
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components import ble_client, climate, esp32_ble
 import esphome.config_validation as cv
+from esphome.const import CONF_ID
+from esphome.core import CORE
 import esphome.final_validate as fv
 from esphome.types import ConfigType
 
@@ -40,3 +43,9 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 async def to_code(config: ConfigType) -> None:
     var = await ble_client.new_ble_node_component(config)
     await climate.register_climate(var, config, preferences=False)
+    # A stack shutdown can bypass both the disconnect and close events.
+    ble = await cg.get_variable(CORE.config[esp32_ble.DOMAIN][CONF_ID])
+    # The generated callback uses a local named h, which is also a valid component ID.
+    esp32_ble.register_ble_status_event_handler(
+        automation.parent_ref(ble), automation.parent_ref(var)
+    )

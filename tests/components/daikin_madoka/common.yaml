@@ -9,6 +9,7 @@ ble_client:
 
 climate:
   - platform: daikin_madoka
+    id: h  # Exercise the BLE callback's local variable name.
     name: "Madoka Climate"
     ble_client_id: madoka_climate
     update_interval: 15s

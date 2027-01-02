@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <functional>
 #include <map>
 #include <utility>
@@ -65,13 +66,20 @@ class MadokaReadback : public ::testing::Test {
   ble_client::BLEClient client_;
   DaikinMadoka unit_;
 
-  void connect() {
+  void authenticate() {
     esp_ble_gap_cb_param_t auth{};
     auth.ble_security.auth_cmpl.success = true;
     this->unit_.gap_event_handler(ESP_GAP_BLE_AUTH_CMPL_EVT, &auth);
+  }
+
+  void connect() {
+    this->client_.disconnected = false;
+    this->client_.services_released = false;
+    this->authenticate();
     esp_ble_gattc_cb_param_t reg{};
     reg.reg_for_notify.handle = 1;
     this->unit_.gattc_event_handler(ESP_GATTC_REG_FOR_NOTIFY_EVT, 0, &reg);
+    this->client_.services_released = true;
     this->unit_.advance(300);
   }
 
@@ -199,16 +207,66 @@ TEST_F(MadokaReadback, FanChangeKeepsPendingPowerDeadline) {
   this->expect_one_follow_up();
 }
 
-TEST_F(MadokaReadback, DisconnectCancelsTheReadAcrossReconnection) {
+TEST_F(MadokaReadback, DisconnectOrCloseCancelsTheReadAcrossReconnection) {
+  for (auto event : {ESP_GATTC_DISCONNECT_EVT, ESP_GATTC_CLOSE_EVT}) {
+    SCOPED_TRACE(event);
+    this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
+    this->expect_commands({CMD_SET_SETTING_STATUS});
+    this->unit_.advance(1000);
+    this->expect_poll();
+    this->unit_.node_state = espbt::ClientState::IDLE;
+    this->unit_.gattc_event_handler(event, 0, nullptr);
+    EXPECT_FALSE(this->unit_.has_timeout_in(1000));
+    this->connect();
+    this->unit_.advance(10000);
+    this->expect_poll();  // Registration only
+  }
+}
+
+TEST_F(MadokaReadback, IdleWithoutAGattEventClearsTemperaturesOnce) {
+  this->unit_.current_temperature = 22;
+  this->unit_.target_temperature_low = 19;
+  this->unit_.target_temperature_high = 24;
+  unsigned publications = 0;
+  this->unit_.add_on_state_callback([&](climate::Climate &state) {
+    publications++;
+    EXPECT_TRUE(std::isnan(state.current_temperature));
+    EXPECT_TRUE(std::isnan(state.target_temperature_low));
+    EXPECT_TRUE(std::isnan(state.target_temperature_high));
+  });
+  this->unit_.node_state = espbt::ClientState::IDLE;
+  this->unit_.loop();
+  this->unit_.loop();
+  EXPECT_EQ(publications, 1u);
+  this->expect_commands({});
+}
+
+TEST_F(MadokaReadback, BluetoothShutdownCancelsTheReadWhileTheQueueIsIdle) {
   this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
   this->expect_commands({CMD_SET_SETTING_STATUS});
   this->unit_.advance(1000);
   this->expect_poll();
-  this->unit_.node_state = espbt::ClientState::IDLE;
-  this->unit_.gattc_event_handler(ESP_GATTC_DISCONNECT_EVT, 0, nullptr);
+  ASSERT_TRUE(this->unit_.has_timeout_in(1000));
+  this->unit_.ble_before_disabled_event_handler();
+  EXPECT_FALSE(this->unit_.has_timeout_in(1000));
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  this->expect_commands({});
   this->connect();
   this->unit_.advance(10000);
   this->expect_poll();  // Registration only
+}
+
+TEST_F(MadokaReadback, ReauthenticationDropsQueuedPowerAndThePendingModeRead) {
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  this->expect_commands({CMD_SET_OPERATION_MODE});
+  this->unit_.advance(100);  // Reauthenticate during the 600 ms mode cooldown, without a disconnect event.
+  this->authenticate();
+  ASSERT_TRUE(this->client_.connected());
+  EXPECT_EQ(this->client_.registrations, 1u);
+  this->unit_.advance(10000);
+  this->expect_poll();  // A fresh poll using the existing handles
+  this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 22);
+  EXPECT_EQ(this->unit_.current_temperature, 22.0f);
 }
 
 TEST_F(MadokaReadback, FollowUpWaitsForAnActivePollToFinish) {
