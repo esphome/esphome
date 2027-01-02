@@ -16,4 +16,9 @@ def test_only_configured_driver_compiled(
     assert {d for d in defines if d.startswith("USE_USB_UART_")} == {
         "USE_USB_UART_FT23XX"
     }
-    assert sorted(FILTER_SOURCE_FILES()) == ["ch34x.cpp", "cp210x.cpp", "pl2303.cpp"]
+    assert sorted(FILTER_SOURCE_FILES()) == [
+        "ch34x.cpp",
+        "ch934x.cpp",
+        "cp210x.cpp",
+        "pl2303.cpp",
+    ]

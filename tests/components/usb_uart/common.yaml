@@ -101,3 +101,36 @@ usb_uart:
     channels:
       - id: channel_12_1
         baud_rate: 57600
+  - id: uart_13
+    type: ch9344
+    channels:
+      - id: channel_13_1
+        baud_rate: 115200
+      - id: channel_13_2
+        baud_rate: 115200
+      - id: channel_13_3
+        baud_rate: 115200
+      - id: channel_13_4
+        baud_rate: 9600
+        stop_bits: 2
+        data_bits: 7
+        parity: even
+  - id: uart_14
+    type: ch348
+    channels:
+      - id: channel_14_1
+        baud_rate: 115200
+      - id: channel_14_2
+        baud_rate: 115200
+      - id: channel_14_3
+        baud_rate: 115200
+      - id: channel_14_4
+        baud_rate: 115200
+      - id: channel_14_5
+        baud_rate: 115200
+      - id: channel_14_6
+        baud_rate: 115200
+      - id: channel_14_7
+        baud_rate: 115200
+      - id: channel_14_8
+        baud_rate: 9600

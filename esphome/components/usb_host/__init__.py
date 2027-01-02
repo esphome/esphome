@@ -61,6 +61,7 @@ class UsbHostData:
     periodic_fifo_in: int = 0
     periodic_fifo_out: int = 0
     max_packet_size: int = 64
+    max_transfer_requests: int = 16
     jtag_port: bool = False
     # Largest control transfer other components asked for
     control_transfer_size: int = 0
@@ -334,8 +335,11 @@ def _reconcile_fifo() -> None:
     cg.add_define("USB_HOST_FIFO_PTX_LINES", ptx)
 
 
-def _set_max_packet_size(config: dict) -> dict:
-    _get_data().max_packet_size = config[CONF_MAX_PACKET_SIZE]
+def _store_host_options(config: ConfigType) -> ConfigType:
+    """Keep the sizes that other components read while they validate and generate code."""
+    data = _get_data()
+    data.max_packet_size = config[CONF_MAX_PACKET_SIZE]
+    data.max_transfer_requests = config[CONF_MAX_TRANSFER_REQUESTS]
     return config
 
 
@@ -365,6 +369,10 @@ def get_max_packet_size() -> int:
 def uses_jtag_port() -> bool:
     """Whether usb_host drives the ESP32-P4's full-speed controller on the USB JTAG pins."""
     return _get_data().jtag_port
+
+
+def get_max_transfer_requests() -> int:
+    return _get_data().max_transfer_requests
 
 
 CONFIG_SCHEMA = cv.All(
@@ -405,7 +413,7 @@ CONFIG_SCHEMA = cv.All(
         ]
     ),
     _validate_ports,
-    _set_max_packet_size,
+    _store_host_options,
 )
 
 

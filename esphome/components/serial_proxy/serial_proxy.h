@@ -24,7 +24,7 @@
 
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
 namespace esphome::usb_uart {
-class USBUartChannel;
+class USBUartChannelBase;
 }  // namespace esphome::usb_uart
 namespace esphome::usb_host {
 struct UsbDeviceInfo;
@@ -231,7 +231,7 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
   /// Attach the USB UART channel behind this port (from code generation)
-  void set_usb_channel(usb_uart::USBUartChannel *channel) { this->usb_channel_ = channel; }
+  void set_usb_channel(usb_uart::USBUartChannelBase *channel) { this->usb_channel_ = channel; }
 #endif
 
 #ifdef USE_SERIAL_PROXY_HOST_UART
@@ -446,7 +446,7 @@ class SerialProxy final : public uart::UARTDevice, public Component {
 
 #ifdef USE_SERIAL_PROXY_USB_IDENTITY
   /// The USB UART channel behind this port; nullptr on non-USB ports
-  usb_uart::USBUartChannel *usb_channel_{nullptr};
+  usb_uart::USBUartChannelBase *usb_channel_{nullptr};
 #endif
 
 #ifdef USE_SERIAL_PROXY_HOST_UART
