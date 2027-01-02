@@ -83,6 +83,8 @@ def make_source(dump: Callable[..., str], softap: bool) -> str:
         # Without access point support the default mode is set again
         if number not in entries or not softap:
             entries[number] = rest
+    if not calls or any(None in call for call in calls):
+        raise ValueError("The settings could not be read")
     rows = dump("-s", "-j", f".rodata.{INIT}.str1.{1 if xtensa else 4}")
     text = "".join(re.findall(r"^ \w+ (.{35})", rows, re.MULTILINE))
     names = bytes.fromhex(text).decode("ascii").replace("\0", " ").split()
