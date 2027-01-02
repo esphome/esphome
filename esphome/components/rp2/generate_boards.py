@@ -50,6 +50,8 @@ RP2350_DIE_KEY = "die"
 PIN_DEFINE_RE = re.compile(r"#define\s+PIN_(\w+)\s+\((\d+)u\)")
 # Accepts the literal forms seen in these headers: 1, (1), 1u, (1u)
 RP2350A_DEFINE_RE = re.compile(r"#define\s+PICO_RP2350A\s+(\S+)")
+# Arduino-Pico enables PSRAM when the chip-select macro is defined, even for GPIO0.
+PSRAM_CS_DEFINE_RE = re.compile(r"^\s*#\s*define\s+RP2350_PSRAM_CS\b", re.MULTILINE)
 # Only PICO_RP2350A exists today. A define for any other die letter means the
 # A/B assumption below no longer holds. The trailing \b keeps this from
 # matching unrelated names such as PICO_RP2350_A2_SUPPORTED.
@@ -72,7 +74,14 @@ def parse_variant_pins(variant_dir: Path) -> dict[str, int]:
     return pins
 
 
-def parse_variant_rp2350_die(variant_dir: Path) -> str | None:
+def parse_variant_rp2350(variant_dir: Path) -> tuple[str | None, bool]:
+    """Read the die and PSRAM support from an Arduino-Pico variant."""
+    header = variant_dir / "pins_arduino.h"
+    text = header.read_text(encoding="utf-8") if header.exists() else ""
+    return _parse_rp2350_die(header, text), PSRAM_CS_DEFINE_RE.search(text) is not None
+
+
+def _parse_rp2350_die(header: Path, text: str) -> str | None:
     """Return the RP2350 die letter the variant declares, or None if unknown.
 
     Generic boards leave the die a build-time menu choice (PICO_RP2350A is set
@@ -87,8 +96,6 @@ def parse_variant_rp2350_die(variant_dir: Path) -> str | None:
     goes for a die beyond A and B: PICO_RP2350A is a yes/no answer about the A
     die, so "not A" can only be read as B while A and B are the whole family.
     """
-    header = variant_dir / "pins_arduino.h"
-    text = header.read_text(encoding="utf-8") if header.exists() else ""
     if other_die := OTHER_DIE_DEFINE_RE.search(text):
         raise ValueError(
             f"{header}: found a PICO_RP2350{other_die.group(1)} define; the "
@@ -121,7 +128,7 @@ def load_boards(arduino_pico_path: Path) -> tuple[dict, dict]:
     board_pins = {}
     boards = {}
     variant_pins_cache: dict[str, dict[str, int]] = {}
-    variant_die_cache: dict[str, str | None] = {}
+    rp2350_cache: dict[str, tuple[str | None, bool]] = {}
 
     for json_file in sorted(json_dir.glob("*.json")):
         board_name = json_file.stem
@@ -141,12 +148,11 @@ def load_boards(arduino_pico_path: Path) -> tuple[dict, dict]:
 
         max_pin = MCU_MAX_PIN.get(mcu, DEFAULT_MAX_PIN)
         die: str | None = None
+        has_psram = False
         if mcu == "rp2350":
-            if variant not in variant_die_cache:
-                variant_die_cache[variant] = parse_variant_rp2350_die(
-                    variants_dir / variant
-                )
-            die = variant_die_cache[variant]
+            if variant not in rp2350_cache:
+                rp2350_cache[variant] = parse_variant_rp2350(variants_dir / variant)
+            die, has_psram = rp2350_cache[variant]
             if die == RP2350_DIE_A:
                 max_pin = RP2350A_MAX_PIN
 
@@ -159,6 +165,8 @@ def load_boards(arduino_pico_path: Path) -> tuple[dict, dict]:
             # Recorded explicitly because max_pin cannot express the die:
             # 29 also means RP2040, and 47 also means "die not known yet".
             board_entry[RP2350_DIE_KEY] = die
+        if has_psram:
+            board_entry["psram"] = True
         if has_wifi:
             board_entry["wifi"] = True
         boards[board_name] = board_entry

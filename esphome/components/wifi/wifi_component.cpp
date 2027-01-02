@@ -197,6 +197,7 @@ bool CompactString::operator==(const StringRef &other) const {
 /// │  6. Loop back to start:                                              │
 /// │     - If first network is hidden → EXPLICIT_HIDDEN (retry cycle)     │
 /// │     - If AP/DPP/improv active → RETRY_HIDDEN (blind retry, see below)│
+/// │       (portal and improv_ble scan once first, for their network list)│
 /// │     - Otherwise → SCAN_CONNECTING (rescan)                           │
 /// │                          ↓                                           │
 /// │  7. RESCAN → Apply stored priorities, sort again                     │
@@ -245,7 +246,9 @@ bool CompactString::operator==(const StringRef &other) const {
 /// │     - Sets retry_hidden_mode_ = BLIND_RETRY                          │
 /// │     - Enter extended cooldown (30s vs normal 500ms)                  │
 /// │                          ↓                                           │
-/// │  2. determine_next_phase_() returns RETRY_HIDDEN (skips scanning)    │
+/// │  2. determine_next_phase_() returns RETRY_HIDDEN (skips scanning),   │
+/// │     after one scan for the network list once the portal opens or     │
+/// │     improv_ble starts                                                │
 /// │                          ↓                                           │
 /// │  3. RETRY_HIDDEN with BLIND_RETRY mode:                              │
 /// │     - find_next_hidden_sta_() ignores scan_result_                   │
@@ -951,10 +954,11 @@ void WiFiComponent::loop() {
           break;
         }
         // Use longer cooldown when a portal/improv is active to avoid disrupting a user on the AP,
-        // except before the scan that a portal without a list of networks waits for
-        bool portal_scan_next = this->portal_needs_scan_ && this->retry_phase_ == WiFiRetryPhase::RESTARTING_ADAPTER &&
-                                this->determine_next_phase_() == WiFiRetryPhase::SCAN_CONNECTING;
-        bool long_cooldown = !portal_scan_next && this->is_provisioning_active_();
+        // except before the scan that a portal or Improv without a list of networks waits for
+        bool provisioning_scan_next = this->provisioning_needs_scan_ &&
+                                      this->retry_phase_ == WiFiRetryPhase::RESTARTING_ADAPTER &&
+                                      this->determine_next_phase_() == WiFiRetryPhase::SCAN_CONNECTING;
+        bool long_cooldown = !provisioning_scan_next && this->is_provisioning_active_();
         uint32_t cooldown_duration = long_cooldown ? WIFI_COOLDOWN_WITH_AP_ACTIVE_MS : WIFI_COOLDOWN_DURATION_MS;
         if (now - this->action_started_ > cooldown_duration) {
           // After cooldown we either restarted the adapter because of
@@ -1675,9 +1679,18 @@ void WiFiComponent::start_scanning() {
   this->scan_retry_slot_ = 1;
   if (this->wifi_scan_start_(this->passive_scan_)) {
     this->scan_retry_slot_ = 0;
-    this->portal_needs_scan_ = false;
+    this->provisioning_needs_scan_ = false;
   }
   this->state_ = WIFI_COMPONENT_STATE_STA_SCANNING;
+}
+
+bool WiFiComponent::is_scanning() const {
+  if (this->state_ != WIFI_COMPONENT_STATE_STA_SCANNING)
+    return false;
+  if (this->has_sta())
+    return true;
+  // Without a stored network the state stays on scanning after the scan ends, and nothing times out a lost scan
+  return !this->scan_done_ && this->scan_retry_slot_ == 0 && millis() - this->action_started_ <= WIFI_SCAN_TIMEOUT_MS;
 }
 
 /// Comparator for WiFi scan result sorting - determines which network should be tried first
@@ -1822,8 +1835,8 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
     const int32_t elapsed = static_cast<int32_t>(now - this->action_started_);
     if (elapsed > static_cast<int32_t>(WIFI_SCAN_TIMEOUT_MS)) {
       ESP_LOGE(TAG, "Scan timeout");
-      // It brought nothing for the portal to list either
-      this->portal_needs_scan_ = this->is_captive_portal_active_();
+      // It brought nothing for the portal or Improv to list either
+      this->provisioning_needs_scan_ = this->is_network_list_provisioning_active_();
       this->retry_connect();
     } else if (this->scan_retry_slot_ != 0 &&
                elapsed >= static_cast<int32_t>(this->scan_retry_slot_ * WIFI_SCAN_RETRY_INTERVAL_MS) &&
@@ -1833,7 +1846,7 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
       if (this->wifi_scan_start_(this->passive_scan_)) {
         ESP_LOGD(TAG, "Scan started, refused for %" PRId32 " ms", elapsed);
         this->scan_retry_slot_ = 0;
-        this->portal_needs_scan_ = false;
+        this->provisioning_needs_scan_ = false;
         this->action_started_ = now;  // the scan gets its whole timeout
       }
     }
@@ -1843,14 +1856,14 @@ void WiFiComponent::check_scanning_finished(uint32_t now) {
   if (this->ota_hold_())
     return;
   this->scan_done_ = false;
-  if ((this->portal_needs_scan_ && this->scan_result_.empty()) ||
+  if ((this->provisioning_needs_scan_ && this->scan_result_.empty()) ||
       (this->is_scan_driver_filtered_() && (this->sta_.size() > 1 || this->needs_full_scan_results_()))) {
     // Left over from a roaming scan, cut off by the AP, or the portal or provisioning started meanwhile: the other
     // networks are missing
     this->start_scanning();
     return;
   }
-  this->portal_needs_scan_ = false;
+  this->provisioning_needs_scan_ = false;
   this->retry_hidden_mode_ = RetryHiddenMode::SCAN_BASED;
 
   if (this->scan_result_.empty()) {
@@ -2232,16 +2245,14 @@ WiFiRetryPhase WiFiComponent::determine_next_phase_() {
       //
       // This allows users to configure WiFi via captive portal while the device keeps
       // attempting to connect to all configured networks in sequence.
-      // Captive portal needs scan results to show available networks.
-      // If captive portal is active, only skip scanning if we've done a scan after it started.
-      // If only DPP or improv is active (no captive portal), skip scanning since neither needs results.
-      if (this->is_captive_portal_active_()) {
-        if (!this->portal_needs_scan_) {
+      // Captive portal and Improv BLE list the networks found, so they get one scan after they start.
+      // DPP needs no scan results.
+      if (this->is_network_list_provisioning_active_()) {
+        if (!this->provisioning_needs_scan_) {
           return WiFiRetryPhase::RETRY_HIDDEN;
         }
-        // Need to scan for captive portal
-      } else if (this->is_improv_ble_active_() || this->is_dpp_active_()) {
-        // Improv and DPP don't need scan results
+        // Need to scan for the network list
+      } else if (this->is_dpp_active_()) {
         return WiFiRetryPhase::RETRY_HIDDEN;
       }
       return WiFiRetryPhase::SCAN_CONNECTING;
@@ -2628,7 +2639,7 @@ void WiFiComponent::start_ap_portal_() {
   if (!this->ap_setup_)
     return;
   // A scan that already runs can be filtered, or cut off by the start of the AP
-  this->portal_needs_scan_ = true;
+  this->provisioning_needs_scan_ = true;
 #ifdef USE_CAPTIVE_PORTAL
   if (captive_portal::global_captive_portal != nullptr)
     captive_portal::global_captive_portal->start();
