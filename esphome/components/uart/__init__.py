@@ -188,20 +188,10 @@ def is_host_uart(uart_id: ID, full_config: ConfigType) -> bool:
     )
 
 
-def validate_raw_data(value):
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
+# External components import this name
+validate_raw_data = cv.raw_data
 # Lengths are stored as uint16_t; reject longer payloads at validation.
-validate_raw_payload = cv.All(validate_raw_data, cv.Length(max=65535))
+validate_raw_payload = cv.All(cv.raw_data, cv.Length(max=65535))
 
 
 def validate_rx_pin(value):
@@ -462,9 +452,7 @@ DEBUG_SCHEMA = cv.Schema(
                 cv.Optional(
                     CONF_TIMEOUT, default=AFTER_DEFAULTS[CONF_TIMEOUT]
                 ): cv.positive_time_period_milliseconds,
-                cv.Optional(CONF_DELIMITER): cv.All(
-                    validate_raw_data, cv.Length(max=255)
-                ),
+                cv.Optional(CONF_DELIMITER): cv.All(cv.raw_data, cv.Length(max=255)),
             }
         ),
         cv.Optional(

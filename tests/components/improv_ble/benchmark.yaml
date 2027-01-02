@@ -1,0 +1,5 @@
+# The network list is built with the Improv library's response builder.
+# Keep the version in sync with the pin in esphome/components/improv_base/__init__.py.
+esphome:
+  libraries:
+    - improv/Improv@1.2.8
