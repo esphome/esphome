@@ -9,6 +9,10 @@
 
 namespace esphome::vl53l0x {
 
+namespace testing {
+class VL53L0XBootTest;
+}  // namespace testing
+
 struct SequenceStepEnables {
   bool tcc, msrc, dss, pre_range, final_range;
 };
@@ -40,6 +44,8 @@ class VL53L0XSensor final : public sensor::Sensor, public PollingComponent, publ
   void set_timing_budget(uint32_t timing_budget) { this->measurement_timing_budget_us_ = timing_budget; }
 
  protected:
+  // clang-tidy compiles the host tests without USE_HOST, so the friend is unconditional
+  friend class testing::VL53L0XBootTest;
   uint32_t get_measurement_timing_budget_();
   bool set_measurement_timing_budget_(uint32_t budget_us);
   void get_sequence_step_enables_(SequenceStepEnables *enables);

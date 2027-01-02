@@ -17,6 +17,9 @@ namespace esphome::vl53l0x {
 
 ESPHOME_LOG_TAG(TAG, "vl53l0x");
 
+// Datasheet DS11555 section 3.9: firmware boot time after XSHUT goes high, maximum
+static constexpr uint32_t BOOT_TIME_US = 1200;
+
 std::list<VL53L0XSensor *> VL53L0XSensor::vl53_sensors;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 bool VL53L0XSensor::enable_pin_setup_complete = false;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -48,7 +51,7 @@ void VL53L0XSensor::setup() {
   if (this->enable_pin_ != nullptr) {
     // Enable the enable pin to cause FW boot (to get back to 0x29 default address)
     this->enable_pin_->digital_write(true);
-    delayMicroseconds(100);
+    delayMicroseconds(BOOT_TIME_US);
   }
 
   // Save the i2c address we want and force it to use the default 0x29
