@@ -37,8 +37,6 @@ FINAL_VALIDATE_SCHEMA = final_validate_packet_interface
 async def to_code(config: ConfigType) -> None:
     interface = await cg.get_variable(config[CONF_PACKET_INTERFACE])
     await cg.new_component(config, interface)
-    # For the firmware and mode in a request to be paired
-    cg.add_define("USE_HOMEMATICIP_CUSTOM")
 
 
 def validate_key(value: object) -> str:

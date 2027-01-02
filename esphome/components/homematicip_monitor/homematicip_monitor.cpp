@@ -25,7 +25,8 @@ static constexpr uint8_t TYPE_MASK = 0x3F;
 static constexpr uint8_t TYPE_CONFIGURATION = 1;
 static constexpr uint8_t TYPE_TIME = 35;
 static constexpr uint8_t TYPE_UPDATE = 63;
-// The fourth byte of configuration messages. Most others can have the address of a linked device after it.
+// The fourth byte of configuration messages. An address of a linked device can follow, but not after the first one.
+static constexpr size_t CONFIGURATION_KIND_OFFSET = 3;
 static constexpr uint8_t CONFIGURATION_SET = 8;
 static constexpr uint8_t CONFIGURATION_LINKS = 10;  // A list of them
 static constexpr size_t LINK_OFFSET = 4;
@@ -50,11 +51,10 @@ void HomematicIPMonitor::start(const std::string &code, bool shows_key) {
   this->label_ = *label;
   this->shows_key_ = shows_key;
   this->listen_();
-  ESP_LOGI(
-      TAG,
-      "Now pair the device with its controller. If nothing follows, reset the device first, and check the code and "
-      "the radio settings");
-#ifdef ESPHOME_LOG_HAS_VERBOSE
+  ESP_LOGI(TAG,
+           "Now pair the device with its controller. If nothing follows, reset the device first, and check the radio "
+           "settings");
+#ifdef ESPHOME_LOG_HAS_VERBOSE  // Then the packet interface shows how each packet starts
   ESP_LOGW(TAG, "Do not publish a verbose log, as it contains the serial number of the device");
 #endif
 }
@@ -101,9 +101,11 @@ void HomematicIPMonitor::forget_() {
 }
 
 void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
+  if (!this->is_started_)
+    return;
   Frame frame;
-  const bool is_known_format = frame.decode(packet);
-  if (!this->is_started_ || frame.is_acknowledgement())
+  const bool is_known_format = frame.decode(packet);  // If not, its addresses can still be read
+  if (frame.is_acknowledgement())
     return;
   if (is_known_format && !frame.is_encrypted()) {
     this->receive_pairing_(frame);
@@ -120,13 +122,15 @@ void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
     }
     return;
   }
-  // Counter frames can come between a frame and its repetition, which is sent if there is no acknowledgement
-  if (!frame.decrypt(this->membership_.network_key) || frame.content() == Content::CONTENT_COUNTER ||
-      std::exchange(this->last_counters_[is_from_device], frame.counter()) == frame.counter())
+  // Counter frames can come between a frame and its repetition, so they do not count as the last one
+  if (!frame.decrypt(this->membership_.network_key) || frame.content() == Content::CONTENT_COUNTER)
+    return;
+  // Without an acknowledgement, the same frame is sent again
+  if (std::exchange(this->last_counters_[is_from_device], frame.counter()) == frame.counter())
     return;
   const LogString *verb = is_from_device ? LOG_STR("sent") : LOG_STR("is to get");
   if (frame.content() == Content::CONTENT_APPLICATION) {
-    this->receive_message_(frame.payload(), verb);
+    this->log_message_(frame.payload(), verb);
   } else if (!homematicip::confirms_pairing(frame)) {
     // The rest could be a key or a serial number
     ESP_LOGI(TAG, "Device %s something of content type %u, which starts with %02x", LOG_STR_ARG(verb),
@@ -134,21 +138,27 @@ void HomematicIPMonitor::receive_(std::span<const uint8_t> packet) {
   }
 }
 
-void HomematicIPMonitor::receive_message_(std::span<const uint8_t> message, const LogString *verb) {
+// As people publish this log
+static void hide_links(std::span<const uint8_t> message, char *hex) {
+  if ((message[0] & TYPE_MASK) != TYPE_CONFIGURATION || message.size() < LINK_OFFSET + LINK_SIZE)
+    return;
+  const uint8_t kind = message[CONFIGURATION_KIND_OFFSET];
+  const auto link = message.subspan(LINK_OFFSET, LINK_SIZE);
+  if (kind == CONFIGURATION_LINKS) {
+    std::fill_n(&hex[2 * LINK_OFFSET], 2 * (message.size() - LINK_OFFSET), 'x');
+  } else if (kind != CONFIGURATION_SET &&
+             std::ranges::any_of(link, [](uint8_t value) { return value != 0; })) {  // 0 is the device itself
+    std::fill_n(&hex[2 * LINK_OFFSET], 2 * LINK_SIZE, 'x');
+  }
+}
+
+void HomematicIPMonitor::log_message_(std::span<const uint8_t> message, const LogString *verb) {
   const uint8_t type = message[0] & TYPE_MASK;
   if (type == TYPE_TIME || type == TYPE_UPDATE)  // Neither helps, and an update is thousands of messages
     return;
   char hex[format_hex_size(Frame::MAX_SIZE)];
   format_hex_to(hex, message.data(), message.size());
-  if (type == TYPE_CONFIGURATION && message.size() >= LINK_OFFSET + LINK_SIZE &&
-      message[LINK_OFFSET - 1] != CONFIGURATION_SET) {
-    const auto link = message.subspan(LINK_OFFSET, LINK_SIZE);
-    if (message[LINK_OFFSET - 1] == CONFIGURATION_LINKS) {
-      std::fill_n(&hex[2 * LINK_OFFSET], 2 * (message.size() - LINK_OFFSET), 'x');
-    } else if (std::ranges::any_of(link, [](uint8_t value) { return value != 0; })) {  // 0 is the device itself
-      std::fill_n(&hex[2 * LINK_OFFSET], 2 * LINK_SIZE, 'x');
-    }
-  }
+  hide_links(message, hex);
   ESP_LOGI(TAG, "Device %s %s", LOG_STR_ARG(verb), hex);
 }
 
