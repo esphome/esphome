@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import argparse
-from collections.abc import Container
+from collections.abc import Container, Iterable
 import copy
 import inspect
 import json
@@ -658,6 +658,22 @@ def is_platform_schema(schema_name):
     return component in components and components[component].is_platform_component
 
 
+def bases_first(names: Iterable[str]) -> list[str]:
+    """Order schema names so that a schema comes after the ones it extends."""
+    ordered: dict[str, None] = {}
+
+    def visit(name: str) -> None:
+        if name in ordered:
+            return
+        for base in get_str_path_schema(name).get(S_SCHEMA, {}).get(S_EXTENDS, []):
+            visit(base)
+        ordered[name] = None
+
+    for name in names:
+        visit(name)
+    return [name for name in ordered if name in names]
+
+
 def shrink():
     """Shrink the extending schemas which has just an end type, e.g. at this point
     ota / port is type schema with extended pointing to core.port, this should instead be
@@ -683,8 +699,10 @@ def shrink():
                         add_referenced_recursive(referenced_schemas, vvv, [k, kv, kvv])
 
         for x, paths in referenced_schemas.items():
+            key_s = get_str_path_schema(x)
+            if key_s.keys() <= {"data_type"}:
+                continue  # A simple type, spread below
             if len(paths) == 1 and not is_platform_schema(x):
-                key_s = get_str_path_schema(x)
                 arr_s = get_arr_path_schema(paths[0])
                 # key_s |= arr_s
                 # key_s.pop(S_EXTENDS)
@@ -719,7 +737,8 @@ def shrink():
     # for enums so far these are logger.is_log_level, cover.validate_cover_state and pulse_counter.sensor.COUNT_MODE_SCHEMA
     # then for some reasons sensor filter registry falls here
     # then are all simple types, integer and strings
-    for x, paths in referenced_schemas.items():
+    for x in bases_first(referenced_schemas):
+        paths = referenced_schemas[x]
         key_s = get_str_path_schema(x)
         if key_s and key_s.get(S_TYPE) in SIMPLE_TYPES:
             if key_s[S_TYPE] == "registry":
@@ -749,10 +768,12 @@ def shrink():
                 target_s.pop(S_SCHEMA)
                 target_s |= key_s
                 if key_s[S_TYPE] in ["integer", "string"]:
-                    target_s["data_type"] = x.split(".")[1]
+                    target_s["data_type"] = x.rsplit(".", 1)[-1]
             # remove this dangling again
             pop_str_path_schema(x)
-        elif not key_s:
+        elif key_s.keys() <= {"data_type"}:
+            # A wrapper of a simple type, e.g. All(raw_data, Length()), is that type
+            data_type = key_s.get("data_type", x.rsplit(".", 1)[-1])
             for target in paths:
                 target_s = get_arr_path_schema(target)
                 if S_SCHEMA not in target_s:
@@ -768,7 +789,7 @@ def shrink():
                     continue
                 target_s.pop(S_SCHEMA)
                 target_s.pop(S_TYPE)  # undefined
-                target_s["data_type"] = x.split(".")[1]
+                target_s["data_type"] = data_type
             # remove this dangling again
             pop_str_path_schema(x)
 
@@ -1195,6 +1216,8 @@ def convert(schema, config_var, path):
         typed_schema = ejs.typed_schemas[repr_schema]
         if len(typed_schema) > 1:
             config_var["typed_key"] = typed_schema[1].get("key", CONF_TYPE)
+            if (default_type := typed_schema[1].get("default_type")) is not None:
+                config_var["default_type"] = str(default_type)
         for schema_key, schema_type in typed_schema[0][0].items():
             config = convert_config(schema_type, path + "/type_" + schema_key)
             # A type with no keys of its own converts to nothing.

@@ -1,0 +1,26 @@
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+esp32_ble_tracker:
+
+ble_client:
+  - mac_address: 01:02:03:04:05:06
+    id: test_blec
+    on_connect:
+      - then:
+          - ble_client.ble_write:
+              id: test_blec
+              service_uuid: 180F
+              characteristic_uuid: 2A19
+              value: [0x01]
+      - then:
+          - logger.log: Connected
+    on_disconnect:
+      - ble_client.connect: test_blec

@@ -38,10 +38,14 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
                 cg.add_define(define)
             cg.add_define("API_WIZARD_DATA_SIZE", 200)
             cg.add_define("API_WIZARD_INPUT_COUNT", 3)
+            # test_update_summary_needed.cpp, which http_request's update platform enables in a real build
+            cg.add_define(app_lists.use_define("update"))
+            cg.add_define("USE_UPDATE_CLIENT_CHECK")
             # The tests build at DEBUG, so turn the message dumps on for test_proto_dump.cpp
             cg.add_define("HAS_PROTO_MESSAGE_DUMP")
             # test_entity_iterator.cpp lists user services and these entities; the test
-            # constructs the entities in place, since main.cpp's setup() never runs
+            # constructs the entities in place, since main.cpp's setup() never runs.
+            # test_proto_repeated_field_count.cpp decodes a user action's array arguments
             cg.add_define("USE_API_USER_DEFINED_ACTIONS")
             # Its state is the message above the packet limit; the test holds the entity itself
             cg.add_define("USE_TEXT_SENSOR")
@@ -55,15 +59,32 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
                         ID(f"iterator_{platform}_{index}", True, entity_type)
                     )
                     app_lists.add_entity(platform, var)
+            # test_humidifier_command.cpp; the entity type is a test class, so its header comes before the storage
+            cg.add_define(app_lists.use_define("humidifier"))
+            cg.add_global(cg.RawStatement('#include "api/api_test_humidifier.h"'))
+            var = cg.new_Pvariable(
+                ID(
+                    "api_test_humidifier",
+                    True,
+                    cg.esphome_ns.namespace("api")
+                    .namespace("testing")
+                    .class_("APITestHumidifier"),
+                ),
+                0,
+            )
+            app_lists.add_entity("humidifier", var)
         cg.add_define("API_MAX_SEND_QUEUE", 8)
         cg.add_define("API_KEEPALIVE_TIMEOUT_MS", 60000)
-        cg.add_define("MAX_API_CONNECTIONS", 1)
+        # Three, so the update check tests can mix plain clients and checkers
+        cg.add_define("MAX_API_CONNECTIONS", 3)
         cg.add_define("USE_SOCKET_IMPL_BSD_SOCKETS")
 
     manifest.to_code = to_code_testing
     manifest.dependencies = [
         *manifest.dependencies,
         "binary_sensor",
+        "humidifier",
         "sensor",
         "text_sensor",
+        "update",
     ]

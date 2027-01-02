@@ -208,6 +208,31 @@ TEST_F(WiFiStateCallbacksTest, DisconnectSendsAnEmptySsid) {
   }
 }
 
+TEST_F(WiFiStateCallbacksTest, DisableSendsAnEmptySsidAtOnce) {
+  this->connect_();
+
+  // The driver has not reported the disconnect yet
+  this->wifi_.disable();
+
+  for (const Received *got : {&this->callback_.got, &this->listener_.got}) {
+    EXPECT_EQ(got->connect_states, 2);
+    EXPECT_EQ(got->ssid, "");
+    EXPECT_FALSE(got->connected_when_notified);
+  }
+}
+
+TEST_F(WiFiStateCallbacksTest, DisableWhileJoiningSendsAnEmptySsid) {
+  // Not associated, so the driver posts no disconnect event; ESP-NOW relies on this one
+  this->start_joining_();
+  this->wifi_.disable();
+
+  for (const Received *got : {&this->callback_.got, &this->listener_.got}) {
+    EXPECT_EQ(got->connect_states, 1);
+    EXPECT_EQ(got->ssid, "");
+    EXPECT_FALSE(got->connected_when_notified);
+  }
+}
+
 TEST_F(WiFiStateCallbacksTest, GotIPSendsTheAddresses) {
   this->connect_();
   EXPECT_EQ(this->callback_.got.ip_states, 0);
@@ -236,6 +261,33 @@ TEST_F(WiFiStateCallbacksTest, ScanSendsTheResults) {
     EXPECT_EQ(got->scan_ssid, "home");
     EXPECT_EQ(got->scan_bssid, BSSID_A);
   }
+}
+
+TEST_F(WiFiStateCallbacksTest, FullScanResultsAreFreedOnConnect) {
+  this->wifi_.set_full_scan_results(true);
+  this->start_joining_();
+  EXPECT_EQ(host_hooks.scan_filter, "");
+  EXPECT_FALSE(this->wifi_.get_scan_result().empty());
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->loop_();
+
+  ASSERT_TRUE(this->wifi_.is_connected());
+  EXPECT_TRUE(this->wifi_.get_scan_result().empty());
+  // clear() alone would keep the heap block
+  EXPECT_EQ(this->wifi_.get_scan_result().capacity(), 0U);
+}
+
+TEST_F(WiFiStateCallbacksTest, KeptScanResultsStayAfterConnect) {
+  this->wifi_.set_keep_scan_results(true);
+  this->start_joining_();
+  EXPECT_EQ(host_hooks.scan_filter, "");
+
+  host_hooks.connect_status = WiFiSTAConnectStatus::CONNECTED;
+  this->loop_();
+
+  ASSERT_TRUE(this->wifi_.is_connected());
+  EXPECT_EQ(this->wifi_.get_scan_result().size(), 1U);
 }
 
 TEST_F(WiFiStateCallbacksTest, RefusedScanAndPendingRetryDoNotSendResults) {

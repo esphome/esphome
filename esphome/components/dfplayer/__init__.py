@@ -3,7 +3,7 @@ from typing import Any
 from esphome import automation
 import esphome.codegen as cg
 from esphome.components import uart
-from esphome.components.const import CONF_LOOP
+from esphome.components.const import CONF_LOOP, CONF_ON_FINISHED_PLAYBACK
 import esphome.config_validation as cv
 from esphome.const import CONF_DEVICE, CONF_FILE, CONF_VOLUME
 
@@ -18,7 +18,6 @@ MULTI_CONF = True
 CONF_FOLDER = "folder"
 CONF_ENABLE = "enable"
 CONF_EQ_PRESET = "eq_preset"
-CONF_ON_FINISHED_PLAYBACK = "on_finished_playback"
 
 EqPreset = dfplayer_ns.enum("EqPreset")
 EQ_PRESET = EqPreset.options("NORMAL", "POP", "ROCK", "JAZZ", "CLASSIC", "BASS")

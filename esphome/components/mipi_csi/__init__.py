@@ -3,7 +3,7 @@ import logging
 
 from esphome import automation, pins
 import esphome.codegen as cg
-from esphome.components import esp32, i2c, logger, network
+from esphome.components import camera, esp32, i2c, logger, network
 from esphome.components.const import (
     CONF_FRAME_BUFFER_COUNT,
     CONF_FRAMERATE,
@@ -24,6 +24,7 @@ from esphome.const import (
     CONF_PIN,
     CONF_RESET_PIN,
     CONF_RESOLUTION,
+    CONF_ROTATION,
     CONF_SENSOR,
     Framework,
 )
@@ -80,6 +81,9 @@ IPA_LOG_TAGS = (
     "esp_ipa_atc",
 )
 
+# The hardware rotates these only; the value is the width of one JPEG block in pixels
+ROTATION_JPEG_BLOCK_WIDTHS = {"RGB565": 16, "RGB888": 8}
+
 FLIP_FLAGS = {CONF_HORIZONTAL_FLIP: 0, CONF_VERTICAL_FLIP: 2}
 
 
@@ -112,11 +116,27 @@ def _validate_resolution(config: ConfigType) -> ConfigType:
     return config
 
 
-def _whole_framerate(value: float) -> float:
-    """The capture rate is a whole number of frames per second."""
-    if value != int(value):
-        raise cv.Invalid("framerate must be a whole number of fps")
-    return value
+def _validate_rotation(config: ConfigType) -> ConfigType:
+    """Rotation needs an RGB format and, for a quarter turn, a size the JPEG encoder can take."""
+    if (rotation := config[CONF_ROTATION]) == 0:
+        return config
+    pixel_format = config[CONF_PIXEL_FORMAT]
+    if (block_width := ROTATION_JPEG_BLOCK_WIDTHS.get(pixel_format)) is None:
+        raise cv.Invalid(
+            f"'{CONF_ROTATION}' needs '{CONF_PIXEL_FORMAT}' "
+            f"{' or '.join(ROTATION_JPEG_BLOCK_WIDTHS)}, not {pixel_format}",
+            path=[CONF_ROTATION],
+        )
+    if rotation == 180 or (resolution := config.get(CONF_RESOLUTION)) is None:
+        return config
+    width, height = resolution
+    if height % block_width or width % 8:
+        raise cv.Invalid(
+            f"{width}x{height} cannot be rotated by {rotation} degrees in {pixel_format}: "
+            f"the height must be a multiple of {block_width} and the width a multiple of 8",
+            path=[CONF_ROTATION],
+        )
+    return config
 
 
 def _request_high_performance_networking(config: ConfigType) -> ConfigType:
@@ -135,15 +155,12 @@ CONFIG_SCHEMA = cv.All(
                 *PIXEL_FORMATS, upper=True
             ),
             cv.Optional(CONF_JPEG_QUALITY, default=40): cv.int_range(min=10, max=100),
-            cv.Optional(CONF_FRAMERATE, default="10 fps"): cv.All(
-                cv.framerate, cv.Range(min=1, max=60), _whole_framerate
-            ),
-            cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): cv.All(
-                cv.framerate, cv.Range(min=0, max=1)
-            ),
+            cv.Optional(CONF_FRAMERATE, default="10 fps"): camera.whole_framerate,
+            cv.Optional(CONF_IDLE_FRAMERATE, default="0.1 fps"): camera.idle_framerate,
             cv.Optional(CONF_FRAME_BUFFER_COUNT, default=2): cv.int_range(min=1, max=3),
             cv.Optional(CONF_HORIZONTAL_FLIP): cv.boolean,
             cv.Optional(CONF_VERTICAL_FLIP): cv.boolean,
+            cv.Optional(CONF_ROTATION, default=0): cv.one_of(0, 90, 180, 270, int=True),
             cv.GenerateID(CONF_I2C_ID): cv.use_id(i2c.InternalI2CBus),
             cv.Required(CONF_SCCB_FREQUENCY): cv.All(
                 cv.frequency, cv.Range(min=10000, max=1000000)
@@ -164,6 +181,7 @@ CONFIG_SCHEMA = cv.All(
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _validate_resolution,
+    _validate_rotation,
     _request_high_performance_networking,
     cv.only_with_framework(Framework.ESP_IDF),
     esp32.only_on_variant(supported=[VARIANT_ESP32P4]),
@@ -221,7 +239,6 @@ async def to_code(config: ConfigType) -> None:
     fourcc, jpeg_input, sub_sample, bytes_per_pixel, sensor_format = PIXEL_FORMATS[
         config[CONF_PIXEL_FORMAT]
     ]
-    idle_framerate = config[CONF_IDLE_FRAMERATE]
     var = cg.new_Pvariable(
         config[CONF_ID],
         config[CONF_SENSOR],
@@ -233,8 +250,8 @@ async def to_code(config: ConfigType) -> None:
         cg.RawExpression(f"JPEG_DOWN_SAMPLING_{sub_sample}"),
         config[CONF_JPEG_QUALITY],
         config[CONF_FRAME_BUFFER_COUNT],
-        int(config[CONF_FRAMERATE]),
-        int(1000 / idle_framerate) if idle_framerate else 0,
+        config[CONF_FRAMERATE],
+        camera.idle_update_interval(config[CONF_IDLE_FRAMERATE]),
         cg.RawExpression(f"ESP_CAM_SENSOR_PIXFORMAT_{sensor_format}"),
     )
     # On a UART logger esp_ipa's per-frame logs starve the main loop
@@ -252,6 +269,14 @@ async def to_code(config: ConfigType) -> None:
         if key in config
     ):
         cg.add(var.set_flip_flags(flip_flags))
+    if rotation := config[CONF_ROTATION]:
+        cg.add_define("USE_MIPI_CSI_ROTATION")
+        # The PPA turns counter-clockwise, the option is clockwise
+        cg.add(
+            var.set_rotation(
+                cg.RawExpression(f"PPA_SRM_ROTATION_ANGLE_{360 - rotation}")
+            )
+        )
     await cg.add_pin(var.set_reset_pin, config.get(CONF_RESET_PIN))
     await cg.add_pin(var.set_power_pin, config.get(CONF_POWER_PIN))
 
