@@ -10,8 +10,9 @@ from esphome.const import (
     CONF_RESTORE_VALUE,
     CONF_STEP,
 )
+import esphome.final_validate as fv
 
-from .. import CONF_TUYA_ID, Tuya, TuyaDatapointType, tuya_ns
+from .. import CONF_SEND_ONLY, CONF_TUYA_ID, Tuya, TuyaDatapointType, tuya_ns
 
 DEPENDENCIES = ["tuya"]
 CODEOWNERS = ["@frankiboy1"]
@@ -70,6 +71,23 @@ CONFIG_SCHEMA = cv.All(
     .extend(cv.COMPONENT_SCHEMA),
     validate_min_max,
 )
+
+
+def _final_validate(config):
+    hub = fv.get_declaring_config(config[CONF_TUYA_ID])
+    if (
+        isinstance(hub, dict)
+        and hub.get(CONF_SEND_ONLY)
+        and CONF_DATAPOINT_HIDDEN not in config
+    ):
+        raise cv.Invalid(
+            f"{CONF_DATAPOINT_HIDDEN} is required with a {CONF_SEND_ONLY} hub: "
+            "the MCU never reports the datapoint, so its type cannot be learned",
+            path=[CONF_NUMBER_DATAPOINT],
+        )
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def to_code(config):

@@ -136,52 +136,85 @@ void TuyaFan::set_string_(uint8_t datapoint_id, const char *value) {
 }
 
 void TuyaFan::control(const fan::FanCall &call) {
-  auto switch_id = this->switch_id_;
-  if (switch_id.has_value()) {
-    auto state = call.get_state();
-    if (state.has_value()) {
-      this->set_boolean_(*switch_id, *state);
-    }
-  }
-  auto osc_id = this->oscillation_id_;
-  if (osc_id.has_value()) {
-    auto oscillating = call.get_oscillating();
-    if (oscillating.has_value()) {
-      if (this->oscillation_type_ == TuyaDatapointType::ENUM) {
-        this->set_enum_(*osc_id, *oscillating);
-      } else if (this->oscillation_type_ == TuyaDatapointType::BOOLEAN || this->optimistic_) {
-        // Until the MCU reports the type, optimistic mode assumes a boolean datapoint
-        this->set_boolean_(*osc_id, *oscillating);
+  const auto requested_state = call.get_state();
+  // Optimistic mode: a call that turns the fan off writes the switch datapoint alone. The boot restore performs OFF
+  // together with the saved speed and direction, and an MCU may start the fan when it receives a speed. What the
+  // call carried is held back and sent with the next call that turns the fan on
+  const bool hold_back =
+      this->optimistic_ && this->switch_id_.has_value() && requested_state.has_value() && !*requested_state;
+  const bool turning_on = requested_state.has_value() && *requested_state;
+
+  auto send_oscillating = call.get_oscillating();
+  auto send_direction = call.get_direction();
+  auto send_speed = call.get_speed();
+  if (hold_back) {
+    if (send_oscillating.has_value())
+      this->held_oscillating_ = send_oscillating;
+    if (send_direction.has_value())
+      this->held_direction_ = send_direction;
+    if (send_speed.has_value())
+      this->held_speed_ = send_speed;
+    send_oscillating.reset();
+    send_direction.reset();
+    send_speed.reset();
+  } else {
+    if (turning_on) {
+      if (!send_oscillating.has_value() && this->held_oscillating_.has_value()) {
+        send_oscillating = this->held_oscillating_;
+        this->oscillating = *send_oscillating;
       }
+      if (!send_direction.has_value() && this->held_direction_.has_value()) {
+        send_direction = this->held_direction_;
+        this->direction = *send_direction;
+      }
+      if (!send_speed.has_value() && this->held_speed_.has_value()) {
+        send_speed = this->held_speed_;
+        this->speed = *send_speed;
+      }
+    }
+    // a value that is sent now replaces the held one
+    if (send_oscillating.has_value())
+      this->held_oscillating_.reset();
+    if (send_direction.has_value())
+      this->held_direction_.reset();
+    if (send_speed.has_value())
+      this->held_speed_.reset();
+  }
+
+  auto switch_id = this->switch_id_;
+  if (switch_id.has_value() && requested_state.has_value())
+    this->set_boolean_(*switch_id, *requested_state);
+  auto osc_id = this->oscillation_id_;
+  if (osc_id.has_value() && send_oscillating.has_value()) {
+    if (this->oscillation_type_ == TuyaDatapointType::ENUM) {
+      this->set_enum_(*osc_id, *send_oscillating);
+    } else if (this->oscillation_type_ == TuyaDatapointType::BOOLEAN || this->optimistic_) {
+      // Until the MCU reports the type, optimistic mode assumes a boolean datapoint
+      this->set_boolean_(*osc_id, *send_oscillating);
     }
   }
   auto dir_id = this->direction_id_;
-  if (dir_id.has_value()) {
-    auto direction = call.get_direction();
-    if (direction.has_value()) {
-      bool enable = *direction == fan::FanDirection::REVERSE;
-      this->set_enum_(*dir_id, enable);
-    }
+  if (dir_id.has_value() && send_direction.has_value()) {
+    bool enable = *send_direction == fan::FanDirection::REVERSE;
+    this->set_enum_(*dir_id, enable);
   }
   auto spd_id = this->speed_id_;
-  if (spd_id.has_value()) {
-    auto speed = call.get_speed();
-    if (speed.has_value()) {
-      if (this->speed_type_ == TuyaDatapointType::ENUM) {
-        this->set_enum_(*spd_id, *speed - 1);
-      } else if (this->speed_type_ == TuyaDatapointType::STRING) {
-        char buf[UINT32_MAX_STR_SIZE];
-        uint32_to_str(buf, *speed);
-        this->set_string_(*spd_id, buf);
-      } else if (this->speed_type_ == TuyaDatapointType::INTEGER || this->optimistic_) {
-        // Until the MCU reports the type, optimistic mode assumes an integer datapoint
-        this->set_integer_(*spd_id, *speed);
-      }
+  if (spd_id.has_value() && send_speed.has_value()) {
+    if (this->speed_type_ == TuyaDatapointType::ENUM) {
+      this->set_enum_(*spd_id, *send_speed - 1);
+    } else if (this->speed_type_ == TuyaDatapointType::STRING) {
+      char buf[UINT32_MAX_STR_SIZE];
+      uint32_to_str(buf, *send_speed);
+      this->set_string_(*spd_id, buf);
+    } else if (this->speed_type_ == TuyaDatapointType::INTEGER || this->optimistic_) {
+      // Until the MCU reports the type, optimistic mode assumes an integer datapoint
+      this->set_integer_(*spd_id, *send_speed);
     }
   }
 
   if (!this->optimistic_)
     return;
+  // the optimistic block stays exactly as it is
   // FanCall::validate_() already dropped the fields this fan's traits do not support; the on/off state is kept
   // even without a switch datapoint, so a speed-only fan still reports turning on
   auto state = call.get_state();

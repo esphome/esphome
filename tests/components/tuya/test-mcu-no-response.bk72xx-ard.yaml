@@ -1,0 +1,44 @@
+packages:
+  uart: !include ../../test_build_components/common/uart/bk72xx-ard.yaml
+
+tuya:
+  send_only: true
+
+fan:
+  - platform: tuya
+    id: tuya_fan_send_only
+    switch_datapoint: 10
+    speed_datapoint: 11
+    oscillation_datapoint: 12
+    direction_datapoint: 13
+    speed_count: 4
+    # no optimistic key: a send_only hub makes it true
+  - platform: tuya
+    id: tuya_fan_send_only_explicit
+    switch_datapoint: 14
+    optimistic: true
+
+number:
+  - platform: tuya
+    id: tuya_number_hidden
+    number_datapoint: 102
+    min_value: 0
+    max_value: 17
+    step: 1
+    datapoint_hidden:
+      datapoint_type: int
+      initial_value: 5
+  - platform: tuya
+    id: tuya_number_hidden_restored
+    number_datapoint: 103
+    min_value: 0
+    max_value: 17
+    step: 1
+    datapoint_hidden:
+      datapoint_type: enum
+      restore_value: true
+
+switch:
+  - platform: tuya
+    id: tuya_switch_send_only
+    switch_datapoint: 1
