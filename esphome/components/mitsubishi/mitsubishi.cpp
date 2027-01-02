@@ -283,6 +283,12 @@ bool MitsubishiClimate::on_receive(remote_base::RemoteReceiveData data) {
     return false;
   }
 
+  // Byte 17 is the sum of bytes 0 to 16
+  if (state_frame[MITSUBISHI_FRAME_SIZE - 1] != sum_bytes(state_frame, MITSUBISHI_FRAME_SIZE - 1)) {
+    ESP_LOGV(TAG, "Checksum error");
+    return false;
+  }
+
   // On/Off and Mode
   if (state_frame[5] == MITSUBISHI_OFF) {
     this->mode = climate::CLIMATE_MODE_OFF;
