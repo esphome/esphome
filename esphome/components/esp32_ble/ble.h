@@ -30,6 +30,7 @@
 
 namespace esphome::esp32_ble {
 
+#ifdef CONFIG_BT_BLE_ENABLED
 // Set by esp32_ble/__init__.py
 static constexpr uint8_t MAX_BLE_QUEUE_SIZE = ESPHOME_ESP32_BLE_QUEUE_SIZE;
 #if defined(USE_ESP32_VARIANT_ESP32) || defined(USE_PSRAM)
@@ -52,6 +53,8 @@ static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = BLE_QUEUE_HEAP_SLOTS
 static constexpr uint8_t MAX_EVENTS_PER_LOOP = 32;
 // Loop passes that empty a full queue
 static constexpr uint8_t FULL_QUEUE_DRAIN_PASSES = (MAX_BLE_QUEUE_SIZE + MAX_EVENTS_PER_LOOP - 1) / MAX_EVENTS_PER_LOOP;
+
+#endif  // CONFIG_BT_BLE_ENABLED
 
 inline uint64_t ble_addr_to_uint64(const esp_bd_addr_t address) {
   uint64_t u = 0;
@@ -209,6 +212,7 @@ class ESP32BLE final : public Component {
   bool ble_setup_();
   bool ble_dismantle_();
   void request_state_(bool enable);
+#ifdef CONFIG_BT_BLE_ENABLED
   // Drop what the old stack queued; the next stack reuses the same interface ids.
   void drain_ble_events_() {
     PooledBLEEvent *ble_event;
@@ -220,6 +224,7 @@ class ESP32BLE final : public Component {
     }
     this->ble_events_.get_and_reset_dropped_count();
   }
+#endif
   ESPHOME_ALWAYS_INLINE void advertising_loop_() {
 #ifdef USE_ESP32_BLE_ADVERTISING
     this->advertising_deferred_passes_ = 0;
@@ -274,6 +279,7 @@ class ESP32BLE final : public Component {
   StaticCallbackManager<ESPHOME_ESP32_BLE_BLE_STATUS_EVENT_HANDLER_COUNT, void()> ble_status_event_callbacks_;
 #endif
 
+#ifdef CONFIG_BT_BLE_ENABLED
   // Large objects (size depends on template parameters, but typically aligned to 4 bytes)
   esphome::LockFreeQueue<PooledBLEEvent, MAX_BLE_QUEUE_SIZE, BLE_QUEUE_HEAP_SLOTS> ble_events_;
   // Pool sized to queue capacity (SIZE-1) because LockFreeQueue<T,N> is a ring
@@ -285,6 +291,7 @@ class ESP32BLE final : public Component {
   // Up to 8 KB of events, in PSRAM when there is some; no interrupt touches them.
   esphome::EventPool<PooledBLEEvent, MAX_BLE_QUEUE_SIZE - 1, BLE_EVENT_POOL_STORAGE, RAMAllocator<PooledBLEEvent>::NONE>
       ble_event_pool_;
+#endif
 
   // 4-byte aligned members
 #ifdef USE_ESP32_BLE_ADVERTISING
