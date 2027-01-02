@@ -23,9 +23,9 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
 @pytest.mark.parametrize(
     ("variant", "extra", "reserve", "queue_size", "features", "reserved"),
     [
-        # 87 events with the heap block header; the queue's two slot arrays are reserved
+        # At least 16 and up to 87 events with the heap block header; the queue's two slot arrays are reserved
         pytest.param(
-            "esp32", "", 16, 88, {GATE: (87 * 88, 87 * 88)}, 2 * (352 + 4), id="esp32"
+            "esp32", "", 16, 88, {GATE: (16 * 88, 87 * 88)}, 2 * (352 + 4), id="esp32"
         ),
         # With PSRAM the events go to PSRAM, but the longer queue's slot arrays are still word-only
         pytest.param("esp32", "psram:\n", 16, 100, {}, 2 * (400 + 4), id="esp32_psram"),
@@ -39,7 +39,7 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
             CLIENTS,
             46,
             118,
-            {GATE: (117 * 88, 117 * 88)},
+            {GATE: (16 * 88, 117 * 88)},
             2 * (480 + 4),
             id="six",
         ),
@@ -52,7 +52,7 @@ CLIENTS = "esp32_ble:\n  max_connections: 7\n\nble_client:\n" + "".join(
             CLIENTS + "esp32_ble_server: {}\n",
             60,
             132,
-            {GATE: (131 * 88, 131 * 88)},
+            {GATE: (16 * 88, 131 * 88)},
             2 * (544 + 4),
             id="six_and_server",
         ),

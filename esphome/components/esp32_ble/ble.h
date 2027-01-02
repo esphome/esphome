@@ -39,7 +39,7 @@ static constexpr bool BLE_QUEUE_HEAP_SLOTS = true;
 static constexpr bool BLE_QUEUE_HEAP_SLOTS = false;
 #endif
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
-// Pooled events live in the 32-bit-only IRAM heap too, and are only ever copied in and out
+// Pooled events may live in the 32-bit-only IRAM heap too, so they are only ever copied in and out
 using PooledBLEEvent = BLEEventWords;
 static constexpr EventPoolStorage BLE_EVENT_POOL_STORAGE = EventPoolStorage::EVENT_POOL_STORAGE_WORD_ONLY;
 #else

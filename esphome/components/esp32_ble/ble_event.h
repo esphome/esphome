@@ -11,7 +11,7 @@
 
 #include "ble_scan_result.h"
 
-// USE_ESP32_BLE_WORD_ONLY_EVENTS when the IRAM left after the code holds the whole event pool
+// USE_ESP32_BLE_WORD_ONLY_EVENTS when the IRAM left after the code holds enough of the event pool
 #include "esphome/core/word_only_features.h"
 
 namespace esphome::esp32_ble {
@@ -487,8 +487,8 @@ class BLEEvent {
 };
 
 #ifdef USE_ESP32_BLE_WORD_ONLY_EVENTS
-// A pooled event in the 32-bit-only IRAM heap. Nothing reads or writes it in place: BLEEvent copies it in and out a
-// whole word at a time, padding included, and the copy owns any heap data.
+// A pooled event, in the 32-bit-only IRAM heap when it fits. Nothing reads or writes it in place: BLEEvent copies it
+// in and out a whole word at a time, padding included, and the copy owns any heap data.
 struct BLEEventWords {
   static constexpr size_t WORDS = sizeof(BLEEvent) / sizeof(uint32_t);
   uint32_t words[WORDS];

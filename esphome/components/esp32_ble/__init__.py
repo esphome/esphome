@@ -770,6 +770,8 @@ def queue_reserve(clients: int, server: bool, max_connections: int) -> int:
 
 # Size of one BLEEvent; ble.cpp checks it on the word-only build
 BLE_EVENT_SIZE = 84
+# Below this many, copying every event in and out of the word-only heap is not worth the DRAM it saves
+MIN_WORD_ONLY_EVENTS = 16
 WORD_ONLY_EVENTS = "USE_ESP32_BLE_WORD_ONLY_EVENTS"
 
 
@@ -811,10 +813,14 @@ async def to_code(config: ConfigType) -> None:
     queue_size = queue.size + queue.reserve - BLE_QUEUE_MIN_RESERVE
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_SIZE", queue_size)
     cg.add_define("ESPHOME_ESP32_BLE_QUEUE_RESERVE", queue.reserve)
-    # Pool the events in the original ESP32's 32-bit-only IRAM heap when it holds them. On boards with PSRAM they
-    # go to PSRAM instead (ble.h)
+    # Pool the events in the original ESP32's 32-bit-only IRAM heap; what does not fit goes to DRAM. On boards with
+    # PSRAM they go to PSRAM instead (ble.h)
     cg.word_only_feature(
-        WORD_ONLY_EVENTS, BLE_EVENT_SIZE, count=queue_size - 1, psram=True
+        WORD_ONLY_EVENTS,
+        BLE_EVENT_SIZE,
+        count=queue_size - 1,
+        min_count=MIN_WORD_ONLY_EVENTS,
+        psram=True,
     )
     # The queue and pool slot arrays (BLE_QUEUE_HEAP_SLOTS) are always allocated there
     cg.word_only_reserve(queue_size * 4, count=2)
