@@ -622,8 +622,8 @@ TEST_F(CustomSettingTest, IsDroppedWithoutAirtime) {
       this->run_(730);
     });
   }
-  ASSERT_THAT(log, HasSubstr("no setting read or written"));
-  EXPECT_THAT(this->log_of_writing_(), HasSubstr("no setting read or written"));
+  ASSERT_THAT(log, HasSubstr("the airtime used up, so a setting may not"));
+  EXPECT_THAT(this->log_of_writing_(), HasSubstr("the airtime used up, so a setting may not"));
   for (int i = 0; i < 70; i++) {
     delay(60 * 1000);
     this->run_(1000);
@@ -642,7 +642,7 @@ TEST_F(CustomSettingTest, IsDroppedWithoutTheTime) {
   const auto timestamp = std::exchange(this->clock_.timestamp, 0);
   this->create_();
   this->start_();
-  EXPECT_THAT(this->log_of_writing_(), HasSubstr("no setting read or written"));
+  EXPECT_THAT(this->log_of_writing_(), HasSubstr("the airtime used up, so a setting may not"));
   this->clock_.timestamp = timestamp + 1000;
   this->run_(20000);
   EXPECT_EQ(this->memory_.stored, 0);
@@ -656,7 +656,7 @@ TEST_F(CustomSettingTest, IsDroppedIfTheDeviceWasUnpaired) {
   this->memory_.next_request = 0;
   this->run_(5000);
   for (int i = 0; i < 2; i++)
-    EXPECT_THAT(this->log_of_writing_(), HasSubstr("the setting was not written, as it was unpaired"));
+    EXPECT_THAT(this->log_of_writing_(), HasSubstr("it was unpaired, so a setting may not"));
   this->pair_again_();
   this->run_(10000);
   EXPECT_EQ(this->memory_.stored, 0);
@@ -712,6 +712,61 @@ TEST_F(CustomSettingTest, WritesNothingLater) {
   this->pair_again_();
   this->run_(3000);
   this->restart_();
+  this->run_(10000);
+  EXPECT_EQ(this->memory_.stored, 1);
+}
+
+TEST_F(CustomSettingTest, SaysThatNothingIsReadFromADeviceThatWasUnpaired) {
+  this->pair_();
+  this->hub_->unpair(1);
+  this->run_until_([this] { return !this->memory_.paired; });
+  this->memory_.next_request = 0;
+  this->run_(5000);
+  const size_t sent = this->radio_.sent.size();
+  const std::string log = this->log_of_([this] {
+    this->device_->read_settings(3, 1);
+    this->run_(20000);
+  });
+  EXPECT_EQ(this->radio_.sent.size(), sent);
+  EXPECT_THAT(log, HasSubstr("Device 1: it was unpaired, so a setting may not"));
+}
+
+TEST_F(CustomSettingTest, UnpairingDoesNotDenyItIfOnlyTheLastAnswerIsLost) {
+  this->radio_.is_polite = true;
+  this->pair_();
+  const std::string log = this->log_of_([this] {
+    this->device_->write_setting(3, 1, 0x91, 2, 1);
+    this->run_until_([this] { return this->memory_.stored == 1; });
+    this->radio_.loss = 1;
+    this->run_(1000);
+    this->memory_.send_again = 0;  // Else its answer could still arrive
+    this->radio_.waiting.clear();
+    this->radio_.loss = 0;
+    this->hub_->unpair(1);
+    this->memory_.report(this->memory_.status());
+    this->run_(5000);
+  });
+  EXPECT_FALSE(this->memory_.paired);
+  EXPECT_THAT(log, HasSubstr("it was unpaired, so a setting may not have been read or written"));
+}
+
+TEST_F(CustomSettingTest, IsNotKeptInFlash) {
+  this->pair_();
+  this->expect_that_writing_works_();
+  uint32_t hash = fnv1a_hash_extend(fnv1a_hash("homematicip setting"), DEVICE);
+  for (int i = 0; i < 3; i++)
+    hash = fnv1a_hash_extend(hash, uint8_t(0));  // Where the action creates it
+  std::array<uint8_t, 10> stored;
+  EXPECT_FALSE(global_preferences->make_preference(stored.size(), hash, true).load(stored.data(), stored.size()));
+}
+
+TEST_F(CustomSettingTest, WhatWasReadIsNotSentAfterAReset) {
+  this->pair_();
+  this->expect_that_writing_works_();
+  this->memory_.memory[{3, 1, 0x91}] = 9;  // Someone else changed it
+  this->device_->read_settings(3, 1);
+  this->run_(3000);
+  this->pair_again_();
   this->run_(10000);
   EXPECT_EQ(this->memory_.stored, 1);
 }

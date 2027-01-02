@@ -118,7 +118,7 @@ Setting::Setting(Device *device, uint8_t channel, uint8_t list, uint8_t index, u
 
 void Setting::setup_() {
   if (this->device_->is_custom_())
-    return;  // Nobody wants an experiment again after a restart
+    return;  // An experiment must not wear out the flash
   uint32_t hash = fnv1a_hash_extend(SETTING_PREF_HASH, this->device_->address_);
   for (const uint8_t part : {this->channel_, this->list_, this->index_})
     hash = fnv1a_hash_extend(hash, part);
@@ -271,7 +271,7 @@ void Device::write_setting(uint32_t channel, uint32_t list, uint32_t index, uint
   // A lambda can return anything, and the wrong setting must not be changed
   if (channel > UINT8_MAX || list > UINT8_MAX || size < 1 || size > 2 || index > UINT8_MAX + 1 - size ||
       value >> 8 * size != 0) {
-    ESP_LOGE(TAG, "The setting was not written, as a number is too high");
+    ESP_LOGE(TAG, "The setting was not written, as a number is out of range");
   } else if (setting->stored_.is_pending) {
     ESP_LOGW(TAG, "The setting was not written, as the last one is not finished yet");
   } else {
@@ -637,8 +637,9 @@ bool HomematicIP::drop_requests_(Device &device) {
   if (this->exchange_.device == &device)
     this->release_exchange_(false);  // A command may wait for its end
   const bool has_command = !device.command_.empty() || device.is_requested_(Task::TASK_COMMAND);
-  if (device.is_custom_() && device.pending_setting_() != nullptr) {
-    ESP_LOGW(TAG, "Device %" PRIu32 ": the setting was not written, as it was unpaired", this->number_(device));
+  if (device.is_custom_() && (device.pending_setting_() != nullptr || device.is_requested_(Task::TASK_READ))) {
+    ESP_LOGW(TAG, "Device %" PRIu32 ": it was unpaired, so a setting may not have been read or written",
+             this->number_(device));
     device.drop_settings_();
   }
   device.requested_ = 0;
@@ -1151,7 +1152,9 @@ bool HomematicIP::start_exchange_(uint32_t now) {
     if (!has_airtime || !this->has_counter_()) {
       if (device->is_custom_() &&
           (device->is_requested_(Task::TASK_SETTING) || device->is_requested_(Task::TASK_READ))) {
-        ESP_LOGW(TAG, "Device %" PRIu32 ": no setting read or written, as the time is missing or the airtime used up",
+        ESP_LOGW(TAG,
+                 "Device %" PRIu32
+                 ": the time is missing or the airtime used up, so a setting may not have been read or written",
                  this->number_(*device));
         device->drop_settings_();
       }

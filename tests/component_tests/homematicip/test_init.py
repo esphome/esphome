@@ -532,6 +532,21 @@ def test_a_wrong_setting_is_refused(extra: ConfigType, match: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "extra",
+    [
+        {"index": 255, "value": 255},
+        {"index": 254, "value": 0xFFFF, "size": 2},
+        # The board checks it
+        {"index": 255, "value": 0xFFFF, "size": Lambda("return 1;")},
+    ],
+)
+def test_a_setting_up_to_the_limits_is_accepted(extra: ConfigType) -> None:
+    schema = ACTION_REGISTRY[homematicip.WRITE_SETTING_ACTION].schema
+    config = {"id": "custom", "channel": 255, "list": 255, **extra}
+    assert schema(config)["value"] == extra["value"]
+
+
+@pytest.mark.parametrize(
     "action",
     [
         homematicip.READ_SETTINGS_ACTION,
