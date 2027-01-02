@@ -138,15 +138,33 @@ constexpr uint8_t mode_from_status(uint8_t power, uint8_t device_mode) {
 /// Before the mode is known, only a shared speed is unambiguous.
 inline std::span<const uint8_t> find_fan_speed(std::span<const uint8_t> msg, uint8_t device_mode) {
   static constexpr uint8_t DEVICE_MODE_HEAT = 4;
-  if (device_mode == DEVICE_MODE_HEAT) {
-    return find_arg(msg, 0x21);
-  }
-  const auto cool = find_arg(msg, 0x20);
-  if (device_mode == UNKNOWN_STATUS) {
-    const auto heat = find_arg(msg, 0x21);
-    if (cool.size() != 1 || heat.size() != 1 || cool[0] != heat[0]) {
+  // A complete first speed can be followed by a truncated record. Check both in one pass.
+  std::span<const uint8_t> cool;
+  std::span<const uint8_t> heat;
+  for (size_t pos = MESSAGE_HEADER_SIZE; pos < msg.size();) {
+    if (msg.size() - pos < 2) {
       return {};
     }
+    const uint8_t id = msg[pos++];
+    const size_t len = msg[pos] == EMPTY_ARG_LENGTH ? 0 : msg[pos];
+    ++pos;
+    if (len > msg.size() - pos) {
+      return {};
+    }
+    if ((id == 0x20 || id == 0x21) && len != 0) {
+      auto &speed = id == 0x20 ? cool : heat;
+      if (len != 1 || (!speed.empty() && speed[0] != msg[pos])) {
+        return {};
+      }
+      speed = msg.subspan(pos, len);
+    }
+    pos += len;
+  }
+  if (device_mode == DEVICE_MODE_HEAT) {
+    return heat;
+  }
+  if (device_mode == UNKNOWN_STATUS && (cool.empty() || heat.empty() || cool[0] != heat[0])) {
+    return {};
   }
   return cool;
 }

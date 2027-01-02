@@ -271,6 +271,23 @@ TEST(DaikinMadokaFanSpeed, KeepsLastSpeedUntilAnUnambiguousReply) {
   EXPECT_EQ(fan_mode_from_status(different, 3, previous), climate::CLIMATE_FAN_LOW);
 }
 
+TEST(DaikinMadokaFanSpeed, ValidatesTheWholeReplyBeforeChangingSpeed) {
+  const auto previous = climate::CLIMATE_FAN_HIGH;
+  const auto short_heat = make_message(0x0050, {0x20, 1, 1, 0x21, 2, 5});
+  const auto dangling = make_message(0x0050, {0x21, 1, 1, 0x20});
+  const auto short_extra = make_message(0x0050, {0x20, 1, 1, 0x21, 1, 1, 0x30, 1});
+  const auto conflicting = make_message(0x0050, {0x20, 1, 1, 0x20, 1, 3});
+  EXPECT_EQ(fan_mode_from_status(short_heat, 3, previous), previous);
+  EXPECT_EQ(fan_mode_from_status(dangling, 4, previous), previous);
+  EXPECT_EQ(fan_mode_from_status(short_extra, UNKNOWN_STATUS, previous), previous);
+  EXPECT_EQ(fan_mode_from_status(conflicting, 3, previous), previous);
+  EXPECT_FALSE(fan_mode_from_status(short_heat, 3, std::nullopt).has_value());
+
+  // An empty record and an unrelated, complete argument are both legal.
+  const auto valid = make_message(0x0050, {0x21, 0xFF, 0x20, 1, 1, 0x30, 2, 3, 4});
+  EXPECT_EQ(fan_mode_from_status(valid, 3, previous), climate::CLIMATE_FAN_LOW);
+}
+
 static std::span<const uint8_t> as_span(const QueryArgs &args) { return {args.begin(), args.size()}; }
 
 TEST(DaikinMadokaMergeArgs, ReplacesAndAppendsRecords) {
