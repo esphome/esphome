@@ -13,5 +13,6 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
 
     async def to_code_testing(config: ConfigType) -> None:
         cg.add_build_flag(f"-I{CORE.relative_src_path('daikin_madoka', '__sdk')}")
+        cg.add_define("USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS")
 
     manifest.to_code = to_code_testing

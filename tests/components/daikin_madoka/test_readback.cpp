@@ -115,6 +115,25 @@ class MadokaReadback : public ::testing::Test {
     this->unit_.gattc_event_handler(ESP_GATTC_NOTIFY_EVT, 0, &event);
   }
 
+  // 0x0040 with limits 16 to 31 (heat) and 17 to 32 (cool).
+  void setpoints(float heat, float cool, bool linked = false, uint8_t range = 0) {
+    const auto low = decode_value<uint16_t>(static_cast<uint16_t>(heat * SETPOINT_SCALE));
+    const auto high = decode_value<uint16_t>(static_cast<uint16_t>(cool * SETPOINT_SCALE));
+    const uint8_t mode = linked ? 0 : 2;
+    const uint8_t gap = linked ? 1 : 0;
+    std::vector<uint8_t> reply{37, 0,     0x00, 0x40, 0x20, 2,    high[0], high[1], 0x21, 2,  low[0], low[1], 0x30,
+                               1,  range, 0x31, 1,    mode, 0x32, 1,       gap,     0xA2, 2,  8,      128,    0xA3,
+                               2,  8,     0,    0xB2, 2,    16,   0,       0xB3,    2,    15, 128};
+    ASSERT_EQ(reply.size(), reply[0]);
+    for (size_t pos = 0; pos < reply.size(); pos += 19) {
+      std::vector<uint8_t> chunk{static_cast<uint8_t>(pos / 19)};
+      chunk.insert(chunk.end(), reply.begin() + pos, reply.begin() + std::min(pos + 19, reply.size()));
+      esp_ble_gattc_cb_param_t event{};
+      event.notify = {1, chunk.data(), static_cast<uint16_t>(chunk.size())};
+      this->unit_.gattc_event_handler(ESP_GATTC_NOTIFY_EVT, 0, &event);
+    }
+  }
+
   void reply_to_poll(bool power) {
     this->expect_poll();
     this->notify(CMD_GET_SETTING_STATUS, 0x20, power);
@@ -220,6 +239,260 @@ TEST_F(MadokaReadback, FollowUpWaitsForAnActivePollToFinish) {
   this->unit_.advance(249);  // Five GETs paced 50 ms apart
   this->expect_poll();
   this->expect_one_follow_up();
+}
+
+TEST_F(MadokaReadback, AdaptiveHeatSetsTheTargetBeforePowerOn) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 24);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature_low(22).perform();
+  this->unit_.advance(1000);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETPOINT, CMD_SET_SETTING_STATUS});
+  EXPECT_EQ(this->client_.last_setpoint, (std::vector<uint8_t>{0x21, 2, 11, 0}));
+  EXPECT_EQ(this->client_.last_power, (std::vector<uint8_t>{0x20, 1, 1}));
+}
+
+TEST_F(MadokaReadback, InvalidHeatTargetBlocksStartButKeepsFanAndOff) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 24);
+  this->unit_.make_call()
+      .set_mode(climate::CLIMATE_MODE_HEAT)
+      .set_target_temperature_low(32)  // Above this controller's heating limit
+      .set_fan_mode(climate::CLIMATE_FAN_LOW)
+      .perform();
+  this->expect_commands({CMD_SET_FAN_SPEED});
+  this->unit_.advance(450);
+  this->expect_poll();
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).set_target_temperature_low(32).perform();
+  this->expect_commands({CMD_SET_SETTING_STATUS});
+  EXPECT_EQ(this->client_.last_power, (std::vector<uint8_t>{0x20, 1, 0}));
+  this->unit_.advance(450);
+  this->expect_poll();
+}
+
+TEST_F(MadokaReadback, QueuedOffCannotRelaxHeatCoolOrderingBeforePowerDown) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 24);
+  this->notify(CMD_GET_SETTING_STATUS, 0x20, 1);
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 2);
+  ASSERT_EQ(this->unit_.mode, climate::CLIMATE_MODE_HEAT_COOL);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT_COOL).set_target_temperature_low(20).perform();
+  this->expect_commands({CMD_SET_OPERATION_MODE});
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).set_target_temperature_low(25).perform();
+  this->unit_.advance(1000);
+  this->expect_commands({CMD_SET_SETPOINT, CMD_SET_SETTING_STATUS});
+  EXPECT_EQ(this->client_.last_setpoint, (std::vector<uint8_t>{0x21, 2, 10, 0}));  // Keep the valid 20/24 pair.
+  EXPECT_EQ(this->client_.last_power, (std::vector<uint8_t>{0x20, 1, 0}));
+}
+
+TEST_F(MadokaReadback, OffChecksAQueuedHeatCoolModeBeforeItReplacesHeat) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 24);
+  this->notify(CMD_GET_SETTING_STATUS, 0x20, 1);
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 4);
+  ASSERT_EQ(this->unit_.mode, climate::CLIMATE_MODE_HEAT);
+  this->unit_.make_call().set_fan_mode(climate::CLIMATE_FAN_LOW).perform();
+  this->expect_commands({CMD_SET_FAN_SPEED});
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT_COOL).set_target_temperature_low(20).perform();
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).set_target_temperature_low(25).perform();
+  this->unit_.advance(1200);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETPOINT, CMD_SET_SETTING_STATUS});
+  EXPECT_EQ(this->client_.last_setpoint, (std::vector<uint8_t>{0x21, 2, 10, 0}));
+  EXPECT_EQ(this->client_.last_power, (std::vector<uint8_t>{0x20, 1, 0}));
+}
+
+TEST_F(MadokaReadback, UnsupportedCrossedEchoBlocksStartButKeepsFanAndOff) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(25, 20, false, 1);  // Additional range restrictions are unsupported.
+  ASSERT_FLOAT_EQ(this->unit_.target_temperature_low, 25);
+  ASSERT_FLOAT_EQ(this->unit_.target_temperature_high, 20);
+  for (auto mode : {climate::CLIMATE_MODE_HEAT, climate::CLIMATE_MODE_COOL}) {
+    this->unit_.make_call()
+        .set_mode(mode)
+        .set_target_temperature_low(25)
+        .set_target_temperature_high(20)
+        .set_fan_mode(climate::CLIMATE_FAN_LOW)
+        .perform();
+    this->expect_commands({CMD_SET_FAN_SPEED});
+    this->unit_.advance(450);
+    this->expect_poll();
+  }
+  this->unit_.make_call()
+      .set_mode(climate::CLIMATE_MODE_OFF)
+      .set_target_temperature_low(25)
+      .set_target_temperature_high(20)
+      .perform();
+  this->expect_commands({CMD_SET_SETTING_STATUS});
+  EXPECT_EQ(this->client_.last_power, (std::vector<uint8_t>{0x20, 1, 0}));
+}
+
+TEST_F(MadokaReadback, NewFractionalTargetCannotStartOrRoundSilently) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 24);
+  this->unit_.make_call()
+      .set_mode(climate::CLIMATE_MODE_HEAT)
+      .set_target_temperature_low((72.0f - 32.0f) / 1.8f)
+      .perform();
+  this->unit_.advance(250);
+  this->expect_poll();
+}
+
+TEST_F(MadokaReadback, StaleTargetsCannotAllowACrossedHeatCoolStart) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 20);
+  this->unit_.make_call().set_target_temperature_low(25).perform();
+  this->expect_commands({CMD_SET_SETPOINT});
+  this->unit_.advance(650);
+  this->expect_poll();
+  this->setpoints(19, 20);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT_COOL).perform();
+  this->unit_.advance(250);
+  this->expect_poll();  // Effective targets are still 25/20
+  this->unit_.make_call()
+      .set_mode(climate::CLIMATE_MODE_HEAT_COOL)
+      .set_target_temperature_low(19)
+      .set_target_temperature_high(20)
+      .perform();
+  this->unit_.advance(250);
+  this->expect_poll();  // Echoing the old pair must not overwrite the pending change.
+  this->setpoints(25, 20);
+  this->setpoints(19, 20);  // After confirmation a wall edit takes effect immediately.
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT_COOL).perform();
+  this->expect_commands({CMD_SET_OPERATION_MODE});
+}
+
+TEST_F(MadokaReadback, UnconfirmedTargetsExpireIndependently) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(22, 20);
+  this->unit_.make_call().set_target_temperature_low(25).perform();
+  this->expect_commands({CMD_SET_SETPOINT});
+  this->unit_.advance(1000);
+  this->expect_poll();
+  this->unit_.make_call().set_target_temperature_high(24).perform();
+  this->expect_commands({CMD_SET_SETPOINT});
+  this->unit_.advance(3999);
+  this->expect_poll();
+  this->setpoints(22, 20);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT_COOL).perform();
+  this->unit_.advance(250);
+  this->expect_poll();  // 25/24 was crossed when requested.
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT_COOL).perform();
+  this->expect_commands({CMD_SET_OPERATION_MODE});  // Only heating expired, leaving 22/24.
+}
+
+TEST_F(MadokaReadback, StaleModeCannotAllowACrossedEditAfterHeatCoolStart) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 20);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT_COOL).perform();
+  this->unit_.advance(600);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETTING_STATUS});
+  this->unit_.advance(450);
+  this->expect_poll();
+  this->notify(CMD_GET_SETTING_STATUS, 0x20, 1);
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 4);  // Still reports Heat
+  this->unit_.make_call().set_target_temperature_low(25).perform();
+  this->unit_.advance(250);
+  this->expect_poll();
+  this->unit_.advance(3700);  // Five seconds from the mode write, including the follow-up poll
+  this->expect_poll();
+  this->unit_.make_call().set_target_temperature_low(25).perform();
+  this->expect_commands({CMD_SET_SETPOINT});  // Back to the reported Heat mode.
+}
+
+TEST_F(MadokaReadback, FractionalEchoPreservesQueuedAndSubmittedHeatEdits) {
+  this->unit_.enable_adaptive_setpoints();
+  for (bool submitted : {false, true}) {
+    SCOPED_TRACE(submitted);
+    this->setpoints(21.5f, 24.5f);
+    this->unit_.make_call().set_fan_mode(climate::CLIMATE_FAN_LOW).perform();
+    this->expect_commands({CMD_SET_FAN_SPEED});
+    this->unit_.make_call().set_target_temperature_low(22).perform();
+    if (submitted) {
+      this->unit_.advance(200);
+      this->expect_commands({CMD_SET_SETPOINT});
+      EXPECT_EQ(this->client_.last_setpoint, (std::vector<uint8_t>{0x21, 2, 11, 0}));
+    }
+    this->unit_.make_call().set_target_temperature_low(21.5f).set_target_temperature_high(25).perform();
+    this->unit_.advance(submitted ? 400 : 200);
+    this->expect_commands({CMD_SET_SETPOINT});
+    if (submitted) {
+      EXPECT_EQ(this->client_.last_setpoint, (std::vector<uint8_t>{0x20, 2, 12, 128}));
+    } else {
+      EXPECT_EQ(this->client_.last_setpoint, (std::vector<uint8_t>{0x21, 2, 11, 0, 0x20, 2, 12, 128}));
+    }
+    this->unit_.advance(650);
+    this->expect_poll();
+    this->setpoints(22, 25);
+  }
+}
+
+TEST_F(MadokaReadback, FractionalEchoDoesNotBlockHeatWhileAWholeTargetIsPending) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(21.5f, 24.5f);
+  this->unit_.make_call().set_target_temperature_low(22).perform();
+  this->expect_commands({CMD_SET_SETPOINT});
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature_low(21.5f).perform();
+  this->unit_.advance(1000);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETTING_STATUS});
+}
+
+TEST_F(MadokaReadback, ProfileChangeCancelsRepeatedStartAfterTargetWrite) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 24);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature_low(22).perform();
+  this->unit_.advance(600);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETPOINT});
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  this->setpoints(21, 22, true);
+  this->unit_.advance(1450);
+  EXPECT_TRUE(this->client_.last_power.empty());
+}
+
+TEST_F(MadokaReadback, ANewIndependentStartDoesNotInheritAnEarlierTarget) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 24);
+  this->unit_.make_call().set_target_temperature_low(22).perform();
+  this->expect_commands({CMD_SET_SETPOINT});
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  this->setpoints(21, 22, true);
+  this->unit_.advance(1000);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETTING_STATUS});
+}
+
+TEST_F(MadokaReadback, ProfileChangeKeepsOffAfterTargetWrite) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(19, 24);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature_low(22).perform();
+  this->unit_.advance(600);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETPOINT});
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).perform();
+  this->setpoints(21, 22, true);
+  this->unit_.advance(400);
+  this->expect_commands({CMD_SET_SETTING_STATUS});
+  EXPECT_EQ(this->client_.last_power, (std::vector<uint8_t>{0x20, 1, 0}));
+}
+
+TEST_F(MadokaReadback, ModeWriteKeepsTheSetpointExpiry) {
+  this->unit_.enable_adaptive_setpoints();
+  this->setpoints(21, 22, true);
+  ASSERT_FLOAT_EQ(this->unit_.target_temperature_low, 21);
+  ASSERT_FLOAT_EQ(this->unit_.target_temperature_high, 22);
+
+  // The unit stays silent after the mode write
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).perform();
+  this->unit_.advance(600);
+  this->expect_commands({CMD_SET_OPERATION_MODE, CMD_SET_SETTING_STATUS});
+  this->unit_.advance(400);
+  this->expect_poll();
+  this->unit_.advance(1800);
+  this->expect_poll();  // Second status read about 2 s after the write
+
+  // The reply arrived 2800 ms before this point
+  this->unit_.advance(45000 - 2800 - 10);
+  EXPECT_FLOAT_EQ(this->unit_.target_temperature_low, 21);
+  this->unit_.advance(20);
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature_low));
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature_high));
+  EXPECT_TRUE(this->client_.commands.empty());
 }
 
 }  // namespace esphome::daikin_madoka::testing
