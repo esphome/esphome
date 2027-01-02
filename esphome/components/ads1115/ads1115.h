@@ -16,6 +16,8 @@ class ADS1115Component final : public Component, public i2c::I2CDevice {
 
  protected:
   uint16_t prev_config_{0};
+  // setup() starts at the fastest data rate, whose conversion takes under 2 ms
+  uint32_t prev_conversion_delay_ms_{2};
   const bool continuous_mode_;
 };
 
