@@ -35,7 +35,7 @@ class SerialAPIPassthrough final : public uart::VirtualUARTComponent<300> {
  public:
   explicit SerialAPIPassthrough(uart::UARTComponent *port) : port_(port) {}
   void write_array(const uint8_t *data, size_t len) override {
-    this->debug_tx_(data, len);
+    this->debug_bytes_(uart::UART_DIRECTION_TX, data, len);
     this->port_->write_array(data, len);
   }
   uart::UARTFlushResult flush() override { return this->port_->flush(); }
