@@ -63,6 +63,14 @@ static Nonce pairing_nonce(const Sgtin &sgtin, std::span<const uint8_t, 4> value
   return nonce;
 }
 
+// Each side made up one half
+static Key make_one_time_key(const PairingRequest &request, std::span<const uint8_t, 8> accept_part) {
+  Key key;
+  memcpy(&key[0], request.key_part.data(), 8);
+  memcpy(&key[8], accept_part.data(), 8);
+  return key;
+}
+
 PairingAccept make_pairing_accept(const Label &label, const PairingRequest &request, const Key &network_key,
                                   uint32_t address, uint32_t counter, std::span<const uint8_t, 12> random) {
   // From byte 2: nonce, inner integrity code, own part of the one-time key, network key, address, counter, outer code
@@ -75,10 +83,8 @@ PairingAccept make_pairing_accept(const Label &label, const PairingRequest &requ
   memcpy(nonce.data(), random.data(), 4);
   memcpy(own_part.data(), &random[4], 8);
   memcpy(key.data(), network_key.data(), 16);
-  // The network key is encrypted with a one-time key, of which each side made up one half, and then with the label's
-  Key one_time_key;
-  memcpy(&one_time_key[0], request.key_part.data(), 8);
-  memcpy(&one_time_key[8], own_part.data(), 8);
+  // The network key is encrypted with a one-time key, and then with the label's
+  const Key one_time_key = make_one_time_key(request, own_part);
   memcpy(&accept[ACCEPT_INNER_MIC], encrypt(one_time_key, pairing_nonce(label.sgtin, request.nonce), key).data(),
          MIC_SIZE);
   put_be32(put_be24(&accept[ACCEPT_ADDRESS], address), counter);
@@ -90,9 +96,7 @@ optional<Membership> read_pairing_accept(const Label &label, const PairingReques
                                          std::span<const uint8_t> accept) {
   if (accept.size() != std::tuple_size_v<PairingAccept>)
     return {};
-  Key one_time_key;
-  memcpy(&one_time_key[0], request.key_part.data(), 8);
-  memcpy(&one_time_key[8], &accept[ACCEPT_OWN_PART], 8);
+  const Key one_time_key = make_one_time_key(request, accept.subspan<ACCEPT_OWN_PART, 8>());
   const Nonce outer = pairing_nonce(label.sgtin, accept.subspan<ACCEPT_NONCE, 4>());
   const Nonce inner = pairing_nonce(label.sgtin, request.nonce);
   Membership result{

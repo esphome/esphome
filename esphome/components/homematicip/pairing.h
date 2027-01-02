@@ -58,7 +58,8 @@ struct Membership {
   Key network_key;
   uint32_t address;  // Its new one
 };
-/// Reads a PAIRING_ACCEPT with VIA_LABEL_KEY, as the device does. Empty if it is for another device or request.
+/// Only for a PAIRING_ACCEPT with VIA_LABEL_KEY. Reads it as the device does. Empty if it is for another device or
+/// request.
 optional<Membership> read_pairing_accept(const Label &label, const PairingRequest &request,
                                          std::span<const uint8_t> accept);
 
