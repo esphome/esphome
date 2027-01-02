@@ -126,10 +126,15 @@ bool HCIUART::reset_controller_() {
         memcmp(event + 4, RESET + 1, 2) == 0) {
       const bool ok = event[6] == 0;
       if (resent) {
-        // A slow controller may still answer an earlier Reset; let it finish before Bluedroid starts
-        while (!expired() && uart_read_bytes(this->port_, &byte, 1, pdMS_TO_TICKS(PACKET_TIMEOUT_MS)) == 1) {
+        // A slow controller may still answer an earlier Reset; let it finish before Bluedroid starts. The bytes go
+        // through the parser, so an answer cut off by the time limit is still framed as a packet afterwards.
+        while (!expired()) {
+          if (uart_read_bytes(this->port_, &byte, 1, pdMS_TO_TICKS(PACKET_TIMEOUT_MS)) != 1) {
+            this->parser_.reset();
+            break;
+          }
+          this->parser_.feed(byte);
         }
-        this->parser_.reset();
       }
       return ok;
     }
