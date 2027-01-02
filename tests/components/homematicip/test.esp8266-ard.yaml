@@ -26,6 +26,17 @@ homematicip:
       number: 254
       model: custom
 
+button:
+  - platform: template
+    name: Try a command
+    on_press:
+      - homematicip.send_message:
+          id: homematicip_custom
+          message: 86090204c8
+      - homematicip.send_message:
+          id: homematicip_custom_2
+          message: !lambda return "860902040000000000";
+
 event:
   - platform: homematicip
     homematicip_device_id: homematicip_light

@@ -141,6 +141,39 @@ TEST_F(CustomDeviceTest, CanBeControlledAndShowsTheAnswers) {
   }));
 }
 
+TEST_F(CustomDeviceTest, SendsACommandAsTheLogShowsIt) {
+  this->pair_(this->switch_);
+  ASSERT_EQ(this->switch_.command_channel(), 4);
+  const std::string log = this->log_of_([this] {
+    this->device_->send_message("86090204c8");
+    this->run_(3000);
+  });
+  EXPECT_TRUE(this->switch_.relay);
+  EXPECT_THAT(log, HasSubstr("Device 1 is to get 86"));
+  EXPECT_THAT(log, HasSubstr("0204c8"));
+  // With all parameters, and other flags. It turns itself off again.
+  this->device_->send_message("0600020400000000C8");
+  this->run_(3000);
+  EXPECT_EQ(this->switch_.last_command, (Bytes{2, 4, 0, 0, 0, 0, 0xC8}));
+}
+
+TEST_F(CustomDeviceTest, SendsNothingElse) {
+  this->pair_(this->switch_);
+  const int commands = this->switch_.commands;
+  // Empty, half a byte, no command, too long, no hexadecimal digits, a setting and a request
+  for (const char *const message :
+       {"", "86090204c", "8609", "860902040000000000c8", "8609020xc8", "c10903080111", "a10903"}) {
+    SCOPED_TRACE(message);
+    const std::string log = this->log_of_([&] {
+      this->device_->send_message(message);
+      this->run_(3000);
+    });
+    EXPECT_THAT(log, HasSubstr("Only a command can be sent"));
+    EXPECT_THAT(log, Not(HasSubstr("is to get")));
+  }
+  EXPECT_EQ(this->switch_.commands, commands);
+}
+
 // The log of all others stays short
 TEST_F(CustomDeviceTest, ShowsNoMessagesOfAKnownModel) {
   this->known_ = std::make_unique<Device>(DEVICE_2, this->switch_2_.type, this->switch_2_.state_channel);

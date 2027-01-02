@@ -28,6 +28,7 @@ from esphome.const import (
     CONF_DEVICES,
     CONF_DURATION,
     CONF_ID,
+    CONF_MESSAGE,
     CONF_MODEL,
     CONF_NUMBER,
     CONF_ON_MESSAGE,
@@ -66,11 +67,14 @@ MODEL_PLUG = "bosch-smart-plug"
 MAX_DEVICES = 255
 MAX_PACKET_SIZE = 61
 PAIR_ACTION = "homematicip.pair"
+SEND_MESSAGE_ACTION = "homematicip.send_message"
 UNPAIR_ACTION = "homematicip.unpair"
 TURN_ON_FOR_ACTION = "homematicip.turn_on_for"
 # The text of a QR code, as Label::parse() in pairing.cpp reads it: 4 characters, "SG", 24 hexadecimal digits, "DLK"
 # and 32 hexadecimal digits. More may follow.
 _CODE_PATTERN = re.compile(rb".{4}SG[0-9A-Fa-f]{24}DLK[0-9A-Fa-f]{32}", re.DOTALL)
+# A command as the log shows it: the type with any flags, a number, and up to 7 bytes, as Device::send_message() reads it
+_COMMAND_PATTERN = re.compile(r"[048Cc]6[0-9A-Fa-f]{2}([0-9A-Fa-f]{2}){1,7}")
 # Each model has a kind, which the entities check, a type, which the log shows when a device asks to be paired, a channel
 # that reports its state, and the number of buttons that it can be linked with. The next channel takes the commands,
 # except for a valve actuator, which has a valve in each of its first 8 channels. The verbose log shows what a device
@@ -272,6 +276,15 @@ def _validate_code(value: object) -> str:
     return value
 
 
+def _validate_command(value: object) -> str:
+    value = cv.string_strict(value)
+    if not _COMMAND_PATTERN.fullmatch(value):
+        raise cv.Invalid(
+            "Not a command as the log shows it, which starts with '86' or '06' and has 3 to 9 bytes, such as '86090201c8'"
+        )
+    return value
+
+
 def _final_validate(config: ConfigType) -> None:
     interface = config[CONF_PACKET_INTERFACE]
     layers = (CONF_ADDRESSING, *(kind.key for kind in STACK_ORDER))
@@ -300,6 +313,14 @@ def _final_validate(config: ConfigType) -> None:
         ):
             raise cv.Invalid(
                 f"'{TURN_ON_FOR_ACTION}' needs a relay switch or a light for the same device",
+                path=[cv.ROOT_CONFIG_PATH, *path],
+            )
+        if (
+            tail == [SEND_MESSAGE_ACTION, CONF_ID]
+            and fv.get_declaring_config(id_)[CONF_MODEL] != CONF_CUSTOM
+        ):
+            raise cv.Invalid(
+                f"'{SEND_MESSAGE_ACTION}' needs a device of model '{CONF_CUSTOM}', as others have entities for what they can do",
                 path=[cv.ROOT_CONFIG_PATH, *path],
             )
         if tail not in ([PAIR_ACTION, CONF_ID], [UNPAIR_ACTION, CONF_ID]):
@@ -402,4 +423,15 @@ automation.register_apply_action(
         }
     ),
     automation.ApplyCall("turn_on_for({})", ((CONF_DURATION, cg.uint32),)),
+)
+
+automation.register_apply_action(
+    SEND_MESSAGE_ACTION,
+    cv.Schema(
+        {
+            cv.GenerateID(): cv.use_id(Device),
+            cv.Required(CONF_MESSAGE): cv.templatable(_validate_command),
+        }
+    ),
+    automation.ApplyCall("send_message({})", ((CONF_MESSAGE, cg.std_string),)),
 )

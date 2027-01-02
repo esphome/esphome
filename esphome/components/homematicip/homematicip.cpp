@@ -234,6 +234,20 @@ void Device::turn_on_for(uint32_t duration_ms) {
   this->send_command(make_level_command(this->command_channel(), LEVEL_ON, encode_duration(duration_ms)));
 }
 
+#ifdef USE_HOMEMATICIP_CUSTOM
+void Device::send_message(const std::string &message) {
+  static constexpr size_t COMMAND_OFFSET = 2;  // After the type and the number
+  std::array<uint8_t, COMMAND_OFFSET + MAX_COMMAND_SIZE> data;
+  const size_t size = message.size() / 2;
+  if (message.size() % 2 != 0 || size <= COMMAND_OFFSET || size > data.size() ||
+      !parse_hex(message, data.data(), size) || (data[0] & TYPE_MASK) != TYPE_COMMAND) {
+    ESP_LOGE(TAG, "Only a command can be sent, as the log shows it, such as 86090201c8");
+    return;
+  }
+  this->send_command(Command(data.begin() + COMMAND_OFFSET, data.begin() + size));
+}
+#endif
+
 void Device::forget_timed_command_() {
   if (this->command_.size() != MAX_COMMAND_SIZE || this->command_[0] != COMMAND_SET_LEVEL)
     return;

@@ -450,6 +450,32 @@ def test_a_time_beyond_the_limits_is_refused(duration: str, match: str) -> None:
         schema({"id": "light", "duration": duration})
 
 
+@pytest.mark.parametrize("message", ["86090201c8", "06FF03", "C60002010000000000"])
+def test_a_command_from_the_log_is_accepted(message: str) -> None:
+    schema = ACTION_REGISTRY[homematicip.SEND_MESSAGE_ACTION].schema
+    assert schema({"id": "custom", "message": message})["message"] == message
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "",
+        "8609",
+        "86090201c",
+        "86090201000000000000",
+        "86090201xx",
+        "86 09 02 01 c8",
+        # A setting and a request
+        "c10903080111",
+        "a10903",
+    ],
+)
+def test_another_message_is_refused(message: str) -> None:
+    schema = ACTION_REGISTRY[homematicip.SEND_MESSAGE_ACTION].schema
+    with pytest.raises(cv.Invalid, match="Not a command"):
+        schema({"id": "custom", "message": message})
+
+
 _ENTITY = [{"platform": "homematicip", "homematicip_device_id": ID("light")}]
 
 
@@ -485,6 +511,35 @@ def test_turning_on_for_some_time_needs_a_relay_switch_or_light(
     )
     with expectation:
         homematicip.FINAL_VALIDATE_SCHEMA(HUB)
+
+
+@pytest.mark.parametrize(
+    ("model", "expectation"),
+    [
+        ("custom", contextlib.nullcontext()),
+        (MODEL, pytest.raises(cv.Invalid, match="needs a device of model 'custom'")),
+    ],
+)
+def test_sending_a_message_needs_a_custom_device(
+    set_full_config: SetFullConfig,
+    model: str,
+    expectation: contextlib.AbstractContextManager[Any],
+) -> None:
+    id_ = ID("any", is_declaration=True)
+    hub = {**HUB, "devices": [{"id": id_, "number": 1, "model": model}]}
+    action = {
+        homematicip.SEND_MESSAGE_ACTION: {"id": ID("any"), "message": "86090201c8"}
+    }
+    set_full_config(
+        {
+            "packet_interface": [LINK],
+            "homematicip": hub,
+            "button": [{"on_press": {"then": [action]}}],
+        },
+        declare_ids=[(id_, ["homematicip", "devices", 0, "id"])],
+    )
+    with expectation:
+        homematicip.FINAL_VALIDATE_SCHEMA(hub)
 
 
 def test_an_update_keeps_the_devices_paired(test_main: str) -> None:
@@ -727,6 +782,13 @@ def test_a_custom_device_hands_on_its_messages(test_main: str) -> None:
     )
     assert [code for code in expected if code not in test_main] == []
     assert "USE_HOMEMATICIP_CUSTOM" in {define.name for define in CORE.defines}
+
+
+def test_a_custom_device_gets_commands(test_main: str) -> None:
+    assert (
+        'homematicip_custom->send_message(progmem_string(ESPHOME_F("86090204c8")));'
+        in test_main
+    )
 
 
 def test_the_sensors_get_the_meter_and_the_signal(test_main: str) -> None:

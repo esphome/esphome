@@ -168,6 +168,11 @@ class Device final {
   template<size_t N> void send_command(const uint8_t (&command)[N]) {
     this->send_command(Command(StaticVector<uint8_t, N>(std::begin(command), std::end(command))));  // It has to fit
   }
+#ifdef USE_HOMEMATICIP_CUSTOM
+  /// Sends a command that the log showed, such as 86090201c8, with a new number in place of the 09. Others are refused,
+  /// so that nobody changes the memory of a device by mistake.
+  void send_message(const std::string &message);
+#endif
 #ifdef USE_HOMEMATICIP_LEVELS
   /// For a device that controls something with each of its first 8 channels. Replaces only a level for the same channel
   /// that was not sent yet. With a duration, as encode_duration() returns it, the device goes back to 0 after that
