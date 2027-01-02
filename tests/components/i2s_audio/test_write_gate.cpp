@@ -85,8 +85,13 @@ TEST(I2SWriteGate, KeepsRefusingAfterAStopDuringTheDrop) {
 // A task starting with an empty buffer has nothing to drop for earlier stops
 TEST(I2SWriteGate, ForgetsStopsAtStart) {
   WriteGate gate;
+  EXPECT_EQ(gate.stop_count(), 0u);
   gate.stop();
+  gate.stop();
+  EXPECT_EQ(gate.stop_count(), 2u);
   gate.forget_stops();
+  // S/PDIF compares the count across a play() call, so forgetting must not reset it
+  EXPECT_EQ(gate.stop_count(), 2u);
   gate.open();
   EXPECT_TRUE(gate.begin_write());
   gate.end_write();
