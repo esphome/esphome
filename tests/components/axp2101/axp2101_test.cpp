@@ -95,7 +95,8 @@ TEST_F(AXP2101Test, OnUsbWithoutBattery) {
 
 TEST_F(AXP2101Test, OnBattery) {
   this->bus_.set(0x00, {0x08, 0x55});
-  this->bus_.set(0x34, {0x0F, 0x3C});
+  // The battery result has 13 bits; the reserved bits above it are ignored
+  this->bus_.set(0x34, {0xEF, 0x3C});
   this->bus_.registers[0xA4] = 73;
   this->hub_.update();
   EXPECT_EQ(this->level_.state, 73.0f);

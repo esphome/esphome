@@ -3,6 +3,14 @@
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
+from esphome import config_validation as cv
+from esphome.components.axp2101 import CONF_AXP2101_ID, sensor
+from esphome.const import CONF_PLATFORM
+from esphome.core import ID
+import esphome.final_validate as fv
+
 from ..hub_function_helpers import (
     check_binary_decodes,
     check_publishers_set,
@@ -59,3 +67,17 @@ def test_only_configured_entities(
     check_publishers_set(main_cpp, ["pmu_a"], ["pmu_b"])
     assert "pmu_a->set_battery_level_sensor(sens_level);" in main_cpp
     assert "set_battery_voltage_sensor" not in main_cpp
+
+
+@pytest.mark.parametrize(("hubs", "valid"), [(("a", "b"), True), (("a", "a"), False)])
+def test_one_sensor_entry_per_hub(hubs: tuple[str, ...], valid: bool) -> None:
+    entries = [{CONF_PLATFORM: "axp2101", CONF_AXP2101_ID: ID(hub)} for hub in hubs]
+    token = fv.full_config.set({"sensor": entries})
+    try:
+        if valid:
+            sensor.FINAL_VALIDATE_SCHEMA(entries[0])
+            return
+        with pytest.raises(cv.Invalid, match="Only one axp2101 sensor"):
+            sensor.FINAL_VALIDATE_SCHEMA(entries[0])
+    finally:
+        fv.full_config.reset(token)

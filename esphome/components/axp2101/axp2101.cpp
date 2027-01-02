@@ -17,7 +17,7 @@ static constexpr uint8_t REG_ADC_ENABLE = 0x30;
 static constexpr uint8_t ADC_ENABLE_BATTERY = 1 << 0;
 static constexpr uint8_t ADC_ENABLE_VBUS = 1 << 2;
 static constexpr uint8_t ADC_ENABLE_TEMPERATURE = 1 << 4;
-// Results of 14 bits, high byte first: battery, TS pin, VBUS, system and chip temperature
+// Results with the high byte first: battery (13 bits), TS pin, VBUS, system and chip temperature (14 bits)
 static constexpr uint8_t REG_ADC_RESULTS = 0x34;
 static constexpr size_t ADC_RESULT_BYTES = 10;
 static constexpr size_t ADC_BATTERY = 0;
@@ -66,7 +66,9 @@ bool AXP2101Component::publish_sensors_(const AXP2101StatusRegisters &status) {
   uint8_t adc[ADC_RESULT_BYTES];
   if (!this->read_bytes(REG_ADC_RESULTS, adc, sizeof(adc)))
     return false;
-  const auto result = [&adc](size_t offset) { return encode_uint16(adc[offset] & 0x3F, adc[offset + 1]); };
+  const auto result = [&adc](size_t offset) {
+    return encode_uint16(adc[offset] & (offset == ADC_BATTERY ? 0x1F : 0x3F), adc[offset + 1]);
+  };
   // A channel that was just switched on reads 0 until its first conversion
   const auto volts = [&result](size_t offset) {
     const uint16_t millivolts = result(offset);

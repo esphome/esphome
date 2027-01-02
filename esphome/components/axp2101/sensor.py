@@ -8,9 +8,10 @@ from esphome.const import (
     CONF_INTERNAL_TEMPERATURE,
     ENTITY_CATEGORY_DIAGNOSTIC,
 )
+import esphome.final_validate as fv
 from esphome.types import ConfigType
 
-from . import AXP2101_CHILD_SCHEMA, CONF_AXP2101_ID
+from . import AXP2101_CHILD_SCHEMA, CONF_AXP2101_ID, DOMAIN
 
 DEPENDENCIES = ["axp2101"]
 
@@ -39,6 +40,14 @@ CONFIG_SCHEMA = cv.All(
         CONF_VBUS_VOLTAGE,
         CONF_INTERNAL_TEMPERATURE,
     ),
+)
+
+# The hub keeps one pointer for each measurement
+FINAL_VALIDATE_SCHEMA = fv.unique_platform_key(
+    domain=sensor.DOMAIN,
+    platform=DOMAIN,
+    keys=(CONF_AXP2101_ID,),
+    message="Only one axp2101 sensor platform entry is allowed per hub",
 )
 
 
