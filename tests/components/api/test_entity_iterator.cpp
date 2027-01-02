@@ -76,10 +76,13 @@ class EntityIteratorTest : public ::testing::Test {
   }
   // The entities the test __init__.py adds to the App lists, constructed in place once, as setup() never runs
   static void SetUpTestSuite() {
+    // Other components' tests add sensors too
+    for (size_t i = 0; i < ESPHOME_ENTITY_SENSOR_COUNT; i++)
+      new (app_lists::APP_SENSOR_LIST[i]) sensor::Sensor();
     EntityIdentity::configure(new (app_lists::APP_BINARY_SENSOR_LIST[0]) binary_sensor::BinarySensor(), "Door",
                               BINARY_SENSOR_KEY);
-    EntityIdentity::configure(new (app_lists::APP_SENSOR_LIST[0]) sensor::Sensor(), "Temperature", SENSOR_KEY);
-    EntityIdentity::configure(new (app_lists::APP_SENSOR_LIST[1]) sensor::Sensor(), "Hidden", INTERNAL_SENSOR_KEY);
+    EntityIdentity::configure(app_lists::APP_SENSOR_LIST[0], "Temperature", SENSOR_KEY);
+    EntityIdentity::configure(app_lists::APP_SENSOR_LIST[1], "Hidden", INTERNAL_SENSOR_KEY);
     app_lists::APP_SENSOR_LIST[1]->set_internal(true);
   }
 
