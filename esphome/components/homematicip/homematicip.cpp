@@ -244,7 +244,7 @@ void Device::send_message(const std::string &message) {
     ESP_LOGE(TAG, "Only a command can be sent, as the log shows it, such as 86090201c8");
     return;
   }
-  if (this->has_waiting_command()) {
+  if (this->is_requested_(Task::TASK_COMMAND)) {
     ESP_LOGW(TAG, "This command replaces the last one, which was not sent yet");
   }
   this->send_command(Command(data.begin() + COMMAND_OFFSET, data.begin() + size));
