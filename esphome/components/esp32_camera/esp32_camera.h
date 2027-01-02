@@ -24,6 +24,15 @@ namespace esphome::esp32_camera {
 
 class ESP32Camera;
 
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+/// A masked write to a sensor register, from the sensor_registers list.
+struct SensorRegister {
+  uint16_t address;
+  uint8_t mask;
+  uint8_t value;
+};
+#endif
+
 #ifdef USE_ESP32_CAMERA_INITIAL_STATE
 /// Gives the switch, number and select entities their start states; generated from their configuration
 void publish_initial_states();
@@ -238,6 +247,21 @@ class ESP32Camera final : public camera::Camera {
     this->capture_callback_.add(std::forward<F>(callback));
   }
 #endif  // USE_ESP32_CAMERA_CAPTURE
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  /// Registers written every time the camera parameters are applied, for options the component does not
+  /// model. They are written after the other settings and the window, so they win over them. A window set or
+  /// cleared at run time does not write them again; they win again at the next parameter update.
+  void set_sensor_registers(const SensorRegister *registers, uint8_t count) {
+    this->sensor_registers_ = registers;
+    this->sensor_register_count_ = count;
+  }
+#endif
+#ifdef USE_ESP32_CAMERA_SET_SENSOR_REGISTER
+  /// Write the bits of value selected by mask to a sensor register now; false when the write fails.
+  /// Not kept across a parameter change or a driver restart: put writes that have to persist in the
+  /// sensor_registers list.
+  bool set_sensor_register(int address, int mask, int value);
+#endif
 #ifdef USE_ESP32_CAMERA_RESOLUTION_SELECT
   /// Shows the resolution the driver runs at after each start, which can be smaller than the one asked for
   SUB_SELECT(resolution)
@@ -368,8 +392,14 @@ class ESP32Camera final : public camera::Camera {
   uint32_t idle_update_interval_{15000};
   uint32_t jpeg_buffer_size_{0};  // configured size, 0 when not set
 
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  const SensorRegister *sensor_registers_{nullptr};
+#endif
   esp_err_t init_error_{ESP_OK};
   bool driver_restart_pending_{false};
+#ifdef USE_ESP32_CAMERA_SENSOR_REGISTERS
+  uint8_t sensor_register_count_{0};
+#endif
 #ifdef USE_ESP32_CAMERA_AUTOFOCUS
   AutofocusState af_state_{AutofocusState::AUTOFOCUS_STATE_UNSUPPORTED};
 #endif
