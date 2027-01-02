@@ -80,6 +80,8 @@ CONF_CLUSTER_ID = "cluster_id"
 CONF_CLUSTERS = "clusters"
 CONF_ENDPOINTS = "endpoints"
 CONF_MANUFACTURER_CODE = "manufacturer_code"
+# Keep in sync with manufacturer_code_ in zigbee_esp32.h
+DEFAULT_MANUFACTURER_CODE = 0x134B
 CONF_ON_JOIN = "on_join"
 CONF_POWER_SOURCE = "power_source"
 CONF_ROUTER = "router"

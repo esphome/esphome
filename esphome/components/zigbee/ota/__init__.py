@@ -36,6 +36,7 @@ from ..const import (
     CONF_CLUSTERS,
     CONF_MANUFACTURER_CODE,
     CONF_ZIGBEE_ID,
+    DEFAULT_MANUFACTURER_CODE,
     KEY_ZIGBEE,
     ZigbeeComponent,
 )
@@ -144,12 +145,12 @@ CONFIG_SCHEMA = cv.All(
 
 
 def _final_validate(config: ConfigType) -> None:
-    # The manufacturer code is set on the zigbee component; its config is only
-    # known here. The attribute dict is shared with the endpoint list, which the
+    # The manufacturer code is set on the zigbee component, also for the node
+    # descriptor; its config is only known here. The attribute dict is shared with the endpoint list, which the
     # zigbee component turns into code.
     zb_conf = fv.full_config.get().get(KEY_ZIGBEE, {})
     CORE.data[KEY_ZIGBEE][KEY_ZIGBEE_OTA_MANUFACTURER_ATTR][CONF_VALUE] = zb_conf.get(
-        CONF_MANUFACTURER_CODE, 0
+        CONF_MANUFACTURER_CODE, DEFAULT_MANUFACTURER_CODE
     )
 
 
