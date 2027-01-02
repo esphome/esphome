@@ -1,0 +1,17 @@
+esphome:
+  name: humidifier-codegen-test
+external_components:
+  - source:
+      type: local
+      path: ../../../integration/fixtures/external_components
+host:
+humidifier:
+  - platform: fixture_humidifier
+    id: default_range
+    name: Default Range
+  - platform: fixture_humidifier
+    id: custom_range
+    name: Custom Range
+    min_humidity: 30
+    max_humidity: 70
+    humidity_step: 5

@@ -248,8 +248,14 @@ class ESP32BLETracker final : public Component,
   bool stop_scan_();
   /// Fire on_scan_end on every listener unless a window-change restart suppressed it.
   void notify_scan_end_();
+#ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
+  /// Give up a window-change restart, reporting the scan end it held back.
+  void end_window_change_restart_();
+#else
+  void end_window_change_restart_() {}
+#endif
   /// Start a single scan by setting up the parameters and doing some esp-idf calls.
-  void start_scan_(bool first);
+  void start_scan_();
   /// Called when a `ESP_GAP_BLE_SCAN_RESULT_EVT` event is received.
   void gap_scan_result_(const esp_ble_gap_cb_param_t::ble_scan_result_evt_param &param);
   /// Called when a `ESP_GAP_BLE_SCAN_PARAM_SET_COMPLETE_EVT` event is received.
@@ -345,6 +351,10 @@ class ESP32BLETracker final : public Component,
   // Group 4: 1-byte types (enums, uint8_t, bool)
   uint8_t app_id_{0};
   uint8_t scan_start_fail_count_{0};
+#ifdef ESPHOME_ESP32_BLE_TRACKER_CLIENT_COUNT
+  /// Index in clients_ of the last client promoted to connect.
+  uint8_t last_promoted_{0};
+#endif
   /// Version counter for loop() fast-path optimization. Incremented when:
   /// - Scanner state changes (via set_scanner_state_())
   /// - Any registered client's state changes (clients hold pointer to this counter)
@@ -365,7 +375,7 @@ class ESP32BLETracker final : public Component,
   bool ble_was_disabled_ : 1 {true};
   bool parse_advertisements_ : 1 {false};
 #ifdef USE_ESP32_BLE_TRACKER_SHORT_SCAN_WINDOW
-  /// Suppress the window-change restart's on_scan_end sweeps (stop and start).
+  /// Suppress the window-change restart's on_scan_end sweep.
   bool skip_next_scan_end_ : 1 {false};
   /// Last seen wifi AP state, polled by loop(); stays false without an AP.
   bool ap_active_ : 1 {false};

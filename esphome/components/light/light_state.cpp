@@ -14,6 +14,7 @@ namespace esphome::light {
 
 ESPHOME_LOG_TAG(TAG, "light");
 
+#ifdef USE_LIGHT_BRIGHTNESS
 // Colour modes are bitmasks of capabilities. A mode the light doesn't support may be a bare set of
 // required capabilities (see restore_state.py's colour mode inference): use the first supported
 // mode that provides all of them, or leave it unchanged if there is none.
@@ -27,6 +28,7 @@ static ColorMode resolve_color_mode(const LightTraits &traits, ColorMode request
   }
   return requested;
 }
+#endif
 
 LightState::LightState(LightOutput *output) : output_(output) {}
 
@@ -45,14 +47,6 @@ void LightState::setup() {
   // Start with loop disabled if idle - respects any effects/transitions set up during initialization
   this->disable_loop_if_idle_();
 
-  // When supported color temperature range is known, initialize color temperature setting within bounds.
-  auto traits = this->get_traits();
-  float min_mireds = traits.get_min_mireds();
-  if (min_mireds > 0) {
-    this->remote_values.set_color_temperature(min_mireds);
-    this->current_values.set_color_temperature(min_mireds);
-  }
-
   auto call = this->make_call();
   LightStateRTCState recovered{};
   bool restored = false;
@@ -67,6 +61,16 @@ void LightState::setup() {
     this->state_callback_ = nullptr;  // One-shot — no longer needed
   }
 
+  call.set_state(recovered.state);
+#ifdef USE_LIGHT_BRIGHTNESS
+  // When supported color temperature range is known, initialize color temperature setting within bounds.
+  auto traits = this->get_traits();
+  float min_mireds = traits.get_min_mireds();
+  if (min_mireds > 0) {
+    this->remote_values.set_color_temperature(min_mireds);
+    this->current_values.set_color_temperature(min_mireds);
+  }
+
   // A light coming up on boot must never end up on-but-invisible: if the resolved restore
   // state is on but its brightness is zero (e.g. a stale/persisted value from before a
   // forced-on restore mode, or an inverted restore flipping a dim-to-0 off state to on),
@@ -76,7 +80,6 @@ void LightState::setup() {
   }
 
   call.set_color_mode_if_supported(resolve_color_mode(traits, recovered.color_mode));
-  call.set_state(recovered.state);
   call.set_brightness_if_supported(recovered.brightness);
   call.set_color_brightness_if_supported(recovered.color_brightness);
   call.set_red_if_supported(recovered.red);
@@ -86,6 +89,7 @@ void LightState::setup() {
   call.set_color_temperature_if_supported(recovered.color_temp);
   call.set_cold_white_if_supported(recovered.cold_white);
   call.set_warm_white_if_supported(recovered.warm_white);
+#endif
   if (recovered.state && recovered.effect != 0 && this->supports_effects()) {
     call.set_effect(recovered.effect);
   } else {
@@ -175,7 +179,7 @@ void LightState::apply_effect_and_transformer_() {
     if (this->transition_publish_enabled_ && !finished) {
       const uint32_t now = App.get_loop_component_start_time();
       if (now - this->last_transition_state_publish_ >= this->transition_state_publish_interval_) {
-        this->publish_state();
+        this->publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_TRANSITION_STEP);
         this->last_transition_state_publish_ = now;
       }
     }
@@ -214,7 +218,14 @@ void LightState::apply_effect_and_transformer_() {
       if (this->transition_publish_enabled_) {
         // Report the end state from remote_values; a flash's stop() left publishing to us
         this->transition_publish_enabled_ = false;
-        this->publish_state();
+        LightPublishReason reason = LightPublishReason::LIGHT_PUBLISH_REASON_TRANSITION_END;
+#ifdef USE_LIGHT_PUBLISH_REASON
+        if (this->flash_end_pending_) {
+          this->flash_end_pending_ = false;
+          reason = LightPublishReason::LIGHT_PUBLISH_REASON_FLASH_END;
+        }
+#endif
+        this->publish_state_(reason);
       }
 #endif
       this->target_state_reached_callback_.call();
@@ -256,54 +267,6 @@ bool LightState::set_external_state(const LightColorValues &values) {
   return true;
 }
 
-#ifdef USE_LIGHT_MOVE
-LightColorValues LightState::get_shown_values() {
-  if (!this->is_transformer_running_())
-    return this->current_values;
-  return this->transformer_->get_reached_values(this->current_values);
-}
-
-LightColorValues LightState::get_end_values() const {
-  if (!this->is_transformer_running_())
-    return this->remote_values;
-  return this->transformer_->get_end_values(this->remote_values);
-}
-
-void LightState::perform_move(LightCall &call, const LightColorValues &start, LightMoveKind kind) {
-  this->current_values = start;
-  call.move_ = kind;
-  call.perform();
-}
-
-void LightState::stop_move() {
-  if (this->move_ == LightMoveKind::LIGHT_MOVE_KIND_NONE)
-    return;
-  // Only the moved attribute is replayed: a call would renormalise mid-transition RGB
-  const LightColorValues shown = this->get_shown_values();
-  const ColorMode mode = shown.get_color_mode();
-#ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
-  const bool color_temperature = this->move_ == LightMoveKind::LIGHT_MOVE_KIND_COLOR_TEMPERATURE;
-#else
-  constexpr bool color_temperature = false;
-#endif
-  auto call = this->make_call();
-  call.set_transition_length(0);
-  if (color_temperature) {
-    call.set_color_temperature(shown.get_color_temperature());
-  } else {
-    // Brightness 0 is set too, or the light turns on later at the move's target
-    call.set_state(shown.get_brightness() > 0.0f).set_brightness(shown.get_brightness());
-  }
-  // A color temperature move sets the channels on its way. With lit RGB a brightness move brings dimmed white channels
-  // back to full on its way: hold them where they are shown. With the mode, a call that sets both color temperature
-  // and channels is not a conflict of modes.
-  if ((mode & ColorCapability::COLD_WARM_WHITE) &&
-      (color_temperature || shown.get_cold_white() != this->remote_values.get_cold_white() ||
-       shown.get_warm_white() != this->remote_values.get_warm_white()))
-    call.set_color_mode(mode).set_cold_white(shown.get_cold_white()).set_warm_white(shown.get_warm_white());
-  call.perform();
-}
-
 float LightState::get_shown_color_temperature(const LightColorValues &values, float min_mireds,
                                               float max_mireds) const {
   const ColorMode mode = values.get_color_mode();
@@ -329,6 +292,13 @@ float LightState::get_shown_color_temperature(const LightColorValues &values, fl
   return min_mireds + warm / (cold + warm) * (max_mireds - min_mireds);
 }
 
+#ifdef USE_LIGHT_MOVE
+LightColorValues LightState::get_shown_values() {
+  if (!this->is_transformer_running_())
+    return this->current_values;
+  return this->transformer_->get_reached_values(this->current_values);
+}
+
 #ifdef USE_LIGHT_MOVE_COLOR_TEMPERATURE
 void LightState::follow_color_temperature_() {
   const ColorMode mode = this->current_values.get_color_mode();
@@ -349,6 +319,21 @@ void LightState::follow_color_temperature_() {
 #endif  // USE_LIGHT_MOVE_COLOR_TEMPERATURE
 #endif
 
+#ifdef USE_LIGHT_PUBLISH_REASON
+void LightState::publish_state() { this->publish_state_(LightPublishReason::LIGHT_PUBLISH_REASON_CALL); }
+
+// Flattened so the listener loop runs inline here, not in the call_all copy the other lists share
+__attribute__((flatten)) void LightState::publish_state_(LightPublishReason reason) {
+  // A call from a listener publishes with its own reason; the listeners after it see this one again
+  const LightPublishReason previous = this->publish_reason_;
+  this->publish_reason_ = reason;
+  this->remote_values_callback_.call();
+#if defined(USE_LIGHT) && defined(USE_CONTROLLER_REGISTRY)
+  ControllerRegistry::notify_light_update(this);
+#endif
+  this->publish_reason_ = previous;
+}
+#else
 // Flattened so the listener loop runs inline here, not in the call_all copy the other lists share
 __attribute__((flatten)) void LightState::publish_state() {
   this->remote_values_callback_.call();
@@ -356,6 +341,7 @@ __attribute__((flatten)) void LightState::publish_state() {
   ControllerRegistry::notify_light_update(this);
 #endif
 }
+#endif
 
 LightOutput *LightState::get_output() const { return this->output_; }
 

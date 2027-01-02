@@ -292,22 +292,10 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_should_listen())
 
 
-def validate_raw_data(value: Any) -> bytes | list[int]:
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        "data must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 _UDP_WRITE_SCHEMA = cv.maybe_simple_value(
     {
         cv.GenerateID(): cv.use_id(UDPComponent),
-        cv.Required(CONF_DATA): cv.templatable(validate_raw_data),
+        cv.Required(CONF_DATA): cv.templatable(cv.raw_data),
     },
     key=CONF_DATA,
 )

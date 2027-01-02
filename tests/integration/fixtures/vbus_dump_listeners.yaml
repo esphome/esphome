@@ -17,6 +17,18 @@ sensor:
     model: deltasol_cs4
     temperature_1:
       name: CS4 Temp 1
+    temperature_5:
+      name: CS4 Temp 5
+    flow_rate:
+      name: CS4 Flow
+  - platform: vbus
+    model: deltasol_cs2
+    temperature_1:
+      name: CS2 Temp 1
+    pump_speed:
+      name: CS2 Pump
+    operating_hours:
+      name: CS2 Hours
   - platform: vbus
     model: custom
     command: 0x0100

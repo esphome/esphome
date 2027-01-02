@@ -14,8 +14,10 @@
 #include "esphome/core/component.h"
 #include "esphome/core/lock_free_queue.h"
 #include "esphome/core/event_pool.h"
+#include "esphome/core/helpers.h"
 #include "zigbee_helpers_esp32.h"
 #include "zigbee_event_esp32.h"
+#include "zigbee_event_order.h"
 
 namespace esphome::zigbee {
 
@@ -31,11 +33,16 @@ static constexpr uint8_t MAX_ZB_QUEUE_SIZE = 32;
 
 uint8_t *get_zcl_string(const char *str, uint8_t max_size, bool use_max_size = false);
 
+#ifdef USE_LIGHT_CALLER_ID
+class ZigbeeLight;
+#endif
+
 class ZigbeeAttributeInterface {
  public:
   virtual void on_value(ezb_zcl_attribute_t attribute) = 0;
-  virtual void report() = 0;
 };
+
+class ZigbeeEntityBase;
 
 class ZigbeeComponent final : public Component {
  public:
@@ -46,13 +53,41 @@ class ZigbeeComponent final : public Component {
   // After entities that build the data model (AFTER_BLUETOOTH+); dependents use BEFORE_CONNECTION.
   float get_setup_priority() const override { return setup_priority::WIFI; }
 
+  void set_manufacturer_code(uint16_t code) { this->manufacturer_code_ = code; }
   void set_sleepy(bool sleepy) { this->sleepy_ = sleepy; }
   void set_keep_alive(uint32_t keep_alive) { this->keep_alive_ = keep_alive; }
   void set_basic_cluster(const char *model, const char *manufacturer, const char *location, const char *sw_build_id,
                          uint8_t power_source, uint8_t app_version);
   void add_cluster(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role);
   void create_default_cluster(uint8_t endpoint_id, uint16_t device_id);
-  bool register_device();
+
+  void update_device_id(uint8_t endpoint_id, uint16_t device_id);
+  /// Copy a server attribute's value into value; false when the attribute does not exist. Needs the Zigbee lock.
+  template<typename T> static bool read_attr(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, T &value) {
+    ezb_zcl_attr_desc_t desc =
+        ezb_zcl_get_attr_desc(endpoint_id, cluster_id, EZB_ZCL_CLUSTER_SERVER, attr_id, EZB_ZCL_STD_MANUF_CODE);
+    return desc != nullptr && ezb_zcl_attr_desc_get_value(desc, &value) == EZB_ERR_NONE;
+  }
+  /// Set a server attribute's value without the access check. Needs the Zigbee lock.
+  template<typename T> static void write_attr(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, T value) {
+    ezb_zcl_status_t status = ezb_zcl_set_attr_value(endpoint_id, cluster_id, EZB_ZCL_CLUSTER_SERVER, attr_id,
+                                                     EZB_ZCL_STD_MANUF_CODE, &value, false);
+    if (status != EZB_ZCL_STATUS_SUCCESS)
+      warn_write_failed(endpoint_id, cluster_id, attr_id, status);
+  }
+  /// Out of line, so each write_attr() instance adds only the check.
+  static void warn_write_failed(uint8_t endpoint_id, uint16_t cluster_id, uint16_t attr_id, ezb_zcl_status_t status);
+
+#ifdef ZIGBEE_MAX_REPORTS
+  void add_report_entity(ZigbeeEntityBase *e) { this->report_list_.push_back(e); }
+#endif
+
+#ifdef ZIGBEE_MAX_SETUPS
+  // Runs once from ZigbeeComponent::setup after ezb_af_device_desc_register and before esp_zigbee_start.
+  // No zigbee lock needed. If the component's setup_priority is not above setup_priority::WIFI, its
+  // own setup may not have run yet.
+  template<typename F> void add_setup_callback(F &&cb) { this->setup_callbacks_.add(std::forward<F>(cb)); }
+#endif
 
   template<typename T>
   void add_attr(ZigbeeAttributeInterface *attr, uint8_t endpoint_id, uint16_t cluster_id, uint8_t role,
@@ -62,6 +97,9 @@ class ZigbeeComponent final : public Component {
   void add_attr(uint8_t endpoint_id, uint16_t cluster_id, uint8_t role, uint16_t attr_id, uint8_t max_size,
                 uint8_t attr_type, uint8_t attr_access, T value);
 
+#if defined(USE_LIGHT_CALLER_ID) && defined(USE_LIGHT_BRIGHTNESS)
+  ZigbeeLight *find_light(uint8_t endpoint_id);
+#endif
   static bool app_signal_handler(const ezb_app_signal_t *app_signal);
   static void esp_zigbee_alarm_bdb_commissioning(ezb_bdb_comm_mode_mask_t mode);
 
@@ -79,6 +117,11 @@ class ZigbeeComponent final : public Component {
 
   // True if the device has joined a network and is ready to send and receive messages.
   bool is_joined() { return this->joined_; }
+
+  /// Order of the queued Zigbee events, to tell a value queued before a local write from a newer one.
+#ifdef USE_LIGHT_CALLER_ID
+  const ZigbeeEventOrder &event_order() const { return this->event_order_; }
+#endif
 
  protected:
   bool sleepy_{false};
@@ -109,6 +152,12 @@ class ZigbeeComponent final : public Component {
   // automations
   // key tuple could be replaced by single 64 (48) bit int with bit fields for endpoint, cluster, role and attr_id
   std::map<std::tuple<uint8_t, uint16_t, uint8_t, uint16_t>, ZigbeeAttributeInterface *> attributes_;
+#ifdef ZIGBEE_MAX_SETUPS
+  StaticCallbackManager<ZIGBEE_MAX_SETUPS, void()> setup_callbacks_;
+#endif
+#ifdef ZIGBEE_MAX_REPORTS
+  StaticVector<ZigbeeEntityBase *, ZIGBEE_MAX_REPORTS> report_list_;
+#endif
   ezb_af_device_desc_t dev_desc_ = ezb_af_create_device_desc();
   CallbackManager<void(bool)> join_cb_{};
   template<typename... Args> friend void enqueue_zb_event(Args... args);
@@ -120,6 +169,10 @@ class ZigbeeComponent final : public Component {
   //  2. Avoids needing release() on the producer path after a failed push(),
   //     preserving the SPSC contract on the pool's internal free list
   esphome::EventPool<ZBEvent, MAX_ZB_QUEUE_SIZE - 1> zb_event_pool_;
+#ifdef USE_LIGHT_CALLER_ID
+  // only lights compare the order of their writes and the stack's events
+  ZigbeeEventOrder event_order_;
+#endif
   LazyCallbackManager<void()> start_cb_{};
   bool start_reported_{false};
   std::atomic<bool> started_ = false;
@@ -132,6 +185,7 @@ class ZigbeeComponent final : public Component {
   uint32_t saved_keep_alive_{0};
   uint8_t link_failures_{0};
   uint8_t link_failure_seq_{0};
+  uint16_t manufacturer_code_{0x134B};
 };
 
 template<typename T>

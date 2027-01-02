@@ -3,26 +3,50 @@
 #include "preferences.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
+#include <cstddef>
 #include <cstring>
 #include <span>
-#include <vector>
 
 namespace esphome::libretiny {
 
 ESPHOME_LOG_TAG(TAG, "preferences");
 
+// A saved value. It stays after sync() writes it, for the next save(), until a sync() finds it was not saved again.
 struct NVSData {
+  NVSData *next;
   uint32_t key;
-  SmallInlineBuffer<8> data;  // Most prefs fit in 8 bytes (covers fan, cover, select, etc.)
+  uint16_t len;
+  bool pending;  // Not written to flash yet
 #ifdef USE_LIBRETINY_RTC_PREFERENCES
   bool rtc;
   bool is_rtc() const { return this->rtc; }
 #else
   static constexpr bool is_rtc() { return false; }
 #endif
+  uint8_t data[];
 };
 
-static std::vector<NVSData> s_pending_save;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+static NVSData *s_saves{nullptr};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+// Returns the link that points at the entry for key, or the null link at the end of the list.
+// A flash and an rtc entry may share a key.
+static NVSData **find_save(uint32_t key, bool rtc) {
+  NVSData **link = &s_saves;
+  while (*link != nullptr && ((*link)->key != key || (*link)->is_rtc() != rtc))
+    link = &(*link)->next;
+  return link;
+}
+
+static void remove_save(NVSData **link) {
+  NVSData *save = *link;
+  *link = save->next;
+  RAMAllocator<NVSData>().deallocate(save, 1);
+}
+
+static void clear_saves() {
+  while (s_saves != nullptr)
+    remove_save(&s_saves);
+}
 
 // The FlashDB name of a key: its decimal digits, with a prefix for storage: rtc so one pass over the
 // database finds every rtc entry. Without rtc storage is_rtc() is a constant false and the branch folds away.
@@ -54,39 +78,42 @@ static bool boot_kept_rtc_preferences() {
 #endif  // USE_LIBRETINY_RTC_PREFERENCES
 
 bool LibreTinyPreferenceBackend::save(const uint8_t *data, size_t len) {
-  if (!this->is_valid())
+  if (!this->is_valid() || len > UINT16_MAX)
     return false;
-  // try find in pending saves and update that; a flash and an rtc entry may share a key
-  for (auto &obj : s_pending_save) {
-    if (obj.key == this->key && obj.is_rtc() == this->is_rtc()) {
-      obj.data.set(data, len);
-      return true;
+  NVSData **link = find_save(this->key, this->is_rtc());
+  NVSData *save = *link;
+  if (save == nullptr || save->len != len) {
+    // A failure keeps the value that is already waiting
+    save = RAMAllocator<NVSData>().reallocate(save, 1, offsetof(NVSData, data) + len);
+    if (save == nullptr) {
+      ESP_LOGE(TAG, "No memory to save key %" PRIu32 ", length=%zu", this->key, len);
+      return false;
     }
-  }
-  NVSData save{};
-  save.key = this->key;
+    if (*link == nullptr) {
+      save->next = nullptr;  // An entry that was resized keeps its place in the list
 #ifdef USE_LIBRETINY_RTC_PREFERENCES
-  save.rtc = this->is_rtc();
+      save->rtc = this->is_rtc();
 #endif
-  save.data.set(data, len);
-  s_pending_save.push_back(std::move(save));
-  ESP_LOGVV(TAG, "s_pending_save: key: %" PRIu32 ", len: %zu", this->key, len);
+    }
+    *link = save;
+    save->key = this->key;
+    save->len = len;
+  }
+  memcpy(save->data, data, len);
+  save->pending = true;
+  ESP_LOGVV(TAG, "save: key: %" PRIu32 ", len: %zu", this->key, len);
   return true;
 }
 
 bool LibreTinyPreferenceBackend::load(uint8_t *data, size_t len) {
   if (!this->is_valid())
     return false;
-  // try find in pending saves and load from that
-  for (auto &obj : s_pending_save) {
-    if (obj.key == this->key && obj.is_rtc() == this->is_rtc()) {
-      if (obj.data.size() != len) {
-        // size mismatch
-        return false;
-      }
-      memcpy(data, obj.data.data(), len);
-      return true;
-    }
+  // A value in the list is at least as new as the stored one
+  if (const NVSData *save = *find_save(this->key, this->is_rtc()); save != nullptr) {
+    if (save->len != len)
+      return false;
+    memcpy(data, save->data, len);
+    return true;
   }
 
   char key_str[KEY_NAME_SIZE];
@@ -162,36 +189,50 @@ bool LibreTinyPreferences::load_from_key(uint32_t type, uint8_t *data, size_t le
 }
 
 bool LibreTinyPreferences::sync() {
-  if (s_pending_save.empty())
+  if (s_saves == nullptr)
     return true;
+  // No database after reset() or a failed open, both already logged. FlashDB sets init_ok only when the open
+  // succeeds and clears it in fdb_kvdb_deinit().
+  if (!this->db.parent.init_ok) {
+    clear_saves();
+    return false;
+  }
 
-  ESP_LOGV(TAG, "Saving %zu items...", s_pending_save.size());
   int cached = 0, written = 0, failed = 0;
   fdb_err_t last_err = FDB_NO_ERR;
   uint32_t last_key = 0;
 
-  for (const auto &save : s_pending_save) {
+  for (NVSData **link = &s_saves; *link != nullptr;) {
+    NVSData *save = *link;
+    if (!save->pending) {
+      remove_save(link);
+      continue;
+    }
+    const size_t len = save->len;
     char key_str[KEY_NAME_SIZE];
-    key_name(key_str, save.key, save.is_rtc());
+    key_name(key_str, save->key, save->is_rtc());
     ESP_LOGVV(TAG, "Checking if FDB data %s has changed", key_str);
-    if (this->is_changed_(&this->db, save, key_str)) {
-      ESP_LOGV(TAG, "sync: key: %s, len: %zu", key_str, save.data.size());
-      fdb_blob_make(&this->blob, save.data.data(), save.data.size());
+    if (this->is_changed_(&this->db, *save, key_str)) {
+      ESP_LOGV(TAG, "sync: key: %s, len: %zu", key_str, len);
+      fdb_blob_make(&this->blob, save->data, len);
       fdb_err_t err = fdb_kv_set_blob(&this->db, key_str, &this->blob);
       if (err != FDB_NO_ERR) {
-        ESP_LOGV(TAG, "fdb_kv_set_blob('%s', len=%zu) failed: %d", key_str, save.data.size(), err);
+        ESP_LOGV(TAG, "fdb_kv_set_blob('%s', len=%zu) failed: %d", key_str, len, err);
         failed++;
         last_err = err;
-        last_key = save.key;
-        continue;
+        last_key = save->key;
+      } else {
+        written++;
       }
-      written++;
     } else {
-      ESP_LOGV(TAG, "FDB data not changed; skipping %" PRIu32 "  len=%zu", save.key, save.data.size());
+      ESP_LOGV(TAG, "FDB data not changed; skipping %" PRIu32 "  len=%zu", save->key, len);
       cached++;
     }
+    save->pending = false;
+    link = &save->next;
   }
-  s_pending_save.clear();
+  if (s_saves == nullptr)
+    return true;  // Nothing was waiting, only old entries were freed
 
   if (failed > 0) {
     ESP_LOGE(TAG, "Writing %d items: %d cached, %d written, %d failed. Last error=%d for key=%" PRIu32,
@@ -216,7 +257,7 @@ bool LibreTinyPreferences::is_changed_(fdb_kvdb_t db, const NVSData &to_save, co
   }
 
   // Check size first - if different, data has changed
-  if (kv.value_len != to_save.data.size()) {
+  if (kv.value_len != to_save.len) {
     return true;
   }
 
@@ -231,12 +272,12 @@ bool LibreTinyPreferences::is_changed_(fdb_kvdb_t db, const NVSData &to_save, co
 
   // Compare the actual data. fdb_kv_get_blob filled stored_data through this->blob, which the analyzer cannot see.
   // NOLINTNEXTLINE(clang-analyzer-unix.cstring.UninitializedRead)
-  return memcmp(to_save.data.data(), stored_data.get(), kv.value_len) != 0;
+  return memcmp(to_save.data, stored_data.get(), kv.value_len) != 0;
 }
 
 bool LibreTinyPreferences::reset() {
   ESP_LOGD(TAG, "Erasing storage");
-  s_pending_save.clear();
+  clear_saves();
 
   fdb_kv_set_default(&this->db);
   fdb_kvdb_deinit(&this->db);

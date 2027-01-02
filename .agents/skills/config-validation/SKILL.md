@@ -27,6 +27,7 @@ both still work.
 - **Numbered groups:** `TARGET_KEYS = cv.numbered_keys("target_{}", MAX_TARGETS)` names `target_1`..`target_N`
   (`start=0` for `gate_0`) once; `**cv.indexed_keys(TARGET_KEYS, TARGET_SCHEMA)` adds them as optional keys
   sharing one schema, and code generation iterates the same `TARGET_KEYS`.
+- **Data as a string or a list of bytes:** `cv.raw_data`, with `cv.Length(...)` after it for a limit in bytes.
 - **Complex validation:** `cv.All(cv.string, cv.Length(min=1, max=50))`, `cv.Any(cv.int_, cv.string)`.
 - **Bounded time periods:** `cv.time_period_range(cv.positive_time_period_milliseconds, min="1ms", max="512ms")`,
   not `cv.All(..., cv.Range(min=cv.TimePeriod(...)))`; the result keeps the validator's type.
