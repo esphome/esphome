@@ -97,7 +97,7 @@ class LightState : public EntityBase, public Component {
   static constexpr uint16_t active_effect_index_{0};
 #endif
 #ifdef USE_LIGHT_RESUME_EFFECT
-  /// The effect index that was active when the light was last turned off; shares the active index's word
+  /// The effect index that was active when the light was last turned off
   uint16_t previous_effect_index_{0};
 #endif  // USE_LIGHT_RESUME_EFFECT
   // for effects, true if a transformer (transition) is active.
