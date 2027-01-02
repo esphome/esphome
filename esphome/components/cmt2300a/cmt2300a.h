@@ -51,9 +51,11 @@ class CMT2300A final : public Component, public CMT2300ABus {
   CMT2300AError transmit_packet(const std::vector<uint8_t> &packet) {
     return this->transmit_packet(packet.data(), packet.size());
   }
+#ifdef CMT2300A_PACKET_CALLBACK_COUNT
   template<typename F> void add_on_packet_callback(F &&callback) {
     this->packet_callback_.add(std::forward<F>(callback));
   }
+#endif
 
  protected:
   // Setup and recovery
@@ -86,7 +88,9 @@ class CMT2300A final : public Component, public CMT2300ABus {
   CMT2300AError start_transmit_(const uint8_t *data, size_t len);
   CMT2300AError finish_transmit_();
 
-  LazyCallbackManager<void(ByteView, float, float)> packet_callback_;
+#ifdef CMT2300A_PACKET_CALLBACK_COUNT
+  StaticCallbackManager<CMT2300A_PACKET_CALLBACK_COUNT, void(ByteView, float, float)> packet_callback_;
+#endif
   const uint8_t *registers_;
   InternalGPIOPin *interrupt_pin_;
   uint32_t frequency_{0};

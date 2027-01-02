@@ -67,6 +67,7 @@ class CMT2300AData:
 
 
 _get_data = core_data_accessor(DOMAIN, CMT2300AData)
+_request_packet_callback_slot = cg.slot_counter("CMT2300A_PACKET_CALLBACK_COUNT")
 
 
 def _note_sender(config: ConfigType) -> ConfigType:
@@ -286,6 +287,7 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_rx_start(False))
     cg.add_optional(var.set_pa_power, power)
     if (on_packet := config.get(CONF_ON_PACKET)) is not None:
+        _request_packet_callback_slot(str(var))
         await automation.build_callback_automation(
             var,
             "add_on_packet_callback",

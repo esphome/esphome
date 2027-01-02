@@ -200,7 +200,9 @@ void CMT2300A::receive_() {
     // It may be incomplete, and CRC_OK can be from the first one
     ESP_LOGD(TAG, "Dropped a packet that came before the last one was read");
   }
+#ifdef CMT2300A_PACKET_CALLBACK_COUNT
   this->packet_callback_.call(ByteView(packet, length), rssi, NAN);
+#endif
 }
 
 uint8_t CMT2300A::read_packet_(uint8_t *packet) {
