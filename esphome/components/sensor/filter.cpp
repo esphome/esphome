@@ -69,40 +69,53 @@ optional<float> SlidingWindowFilter::new_value(float value) {
 }
 
 // SortedWindowFilter
-FixedVector<float> SortedWindowFilter::get_window_values_() {
-  // Copy window without NaN values using FixedVector (no heap allocation)
-  // Returns unsorted values - caller will use std::nth_element for partial sorting as needed
-  FixedVector<float> values;
-  values.init(this->window_.size());
+size_t SortedWindowFilter::count_values_() const {
+  size_t count = 0;
   for (float v : this->window_) {
-    if (!std::isnan(v)) {
-      values.push_back(v);
+    if (!std::isnan(v))
+      count++;
+  }
+  return count;
+}
+
+std::pair<float, float> SortedWindowFilter::nth_and_next_(size_t n) const {
+  // Bisect over all floats, moving each bound to a value of the window so that few passes are needed
+  uint32_t low = 0;
+  uint32_t high = float_rank(INFINITY);
+  while (low < high) {
+    const uint32_t middle = low + (high - low) / 2;
+    size_t count = 0;             // Values up to middle
+    uint32_t below = 0;           // The largest of them
+    uint32_t above = UINT32_MAX;  // The smallest value after middle
+    for (float v : this->window_) {
+      const uint32_t rank = float_rank(v);
+      if (rank <= middle) {
+        count++;
+        below = std::max(below, rank);
+      } else {
+        above = std::min(above, rank);
+      }
+    }
+    if (count == n + 1)
+      return {float_from_rank(below), float_from_rank(above)};
+    if (count > n) {
+      high = below;
+    } else {
+      low = above;
     }
   }
-  return values;
+  // Only reached for a repeated value, or for the last one
+  const float value = float_from_rank(low);
+  return {value, value};
 }
 
 // MedianFilter
 float MedianFilter::compute_result() {
-  FixedVector<float> values = this->get_window_values_();
-  if (values.empty())
+  const size_t count = this->count_values_();
+  if (count == 0)
     return NAN;
-
-  size_t size = values.size();
-  size_t mid = size / 2;
-
-  if (size % 2) {
-    // Odd number of elements - use nth_element to find middle element
-    std::nth_element(values.begin(), values.begin() + mid, values.end());
-    return values[mid];
-  }
-  // Even number of elements - need both middle elements
-  // Use nth_element to find upper middle element
-  std::nth_element(values.begin(), values.begin() + mid, values.end());
-  float upper = values[mid];
-  // Find the maximum of the lower half (which is now everything before mid)
-  float lower = *std::max_element(values.begin(), values.begin() + mid);
-  return (lower + upper) / 2.0f;
+  const auto [lower, upper] = this->nth_and_next_((count - 1) / 2);
+  return count % 2 ? lower : (lower + upper) / 2.0f;
 }
 
 // SkipInitialFilter
@@ -123,16 +136,12 @@ QuantileFilter::QuantileFilter(size_t window_size, size_t send_every, size_t sen
     : SortedWindowFilter(window_size, send_every, send_first_at), quantile_(quantile) {}
 
 float QuantileFilter::compute_result() {
-  FixedVector<float> values = this->get_window_values_();
-  if (values.empty())
+  const size_t count = this->count_values_();
+  if (count == 0)
     return NAN;
-
-  size_t position = ceilf(values.size() * this->quantile_) - 1;
-  ESP_LOGVV(TAG, "QuantileFilter(%p)::position: %zu/%zu", this, position + 1, values.size());
-
-  // Use nth_element to find the quantile element (O(n) instead of O(n log n))
-  std::nth_element(values.begin(), values.begin() + position, values.end());
-  return values[position];
+  const size_t position = ceilf(count * this->quantile_) - 1;
+  ESP_LOGVV(TAG, "QuantileFilter(%p)::position: %zu/%zu", this, position + 1, count);
+  return this->nth_and_next_(position).first;
 }
 
 // MinFilter
