@@ -13,6 +13,14 @@
 
 namespace esphome::daikin_madoka {
 
+// Exercise the real discovery timer and preferences without exiting the host test process.
+struct DiscoveryApp {
+  unsigned reboots{0};
+  bool is_setup_complete() const { return true; }
+  void safe_reboot() { ++this->reboots; }
+};
+static DiscoveryApp App;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
 // The host scheduler reads the system clock. Use a manual clock for this driver's named timeouts.
 class PollingComponent : public esphome::PollingComponent {
  public:
@@ -141,6 +149,147 @@ class MadokaReadback : public ::testing::Test {
     this->notify(CMD_GET_SENSOR_INFORMATION, 0x40, 22);
   }
 };
+
+class TestTarget : public number::Number {
+ public:
+  explicit TestTarget(DaikinMadoka &unit) : unit_(unit) {}
+  void control(float value) override { this->unit_.set_target(this, value); }
+
+ protected:
+  DaikinMadoka &unit_;
+};
+
+class MadokaTargets : public MadokaReadback {
+ protected:
+  TestTarget target_{this->unit_}, heat_{this->unit_}, cool_{this->unit_};
+
+  void configure(bool independent = false, bool automatic = true) {
+    // The host backend reads the previous run's file lazily on the first load.
+    uint8_t ignored;
+    global_preferences->load_from_key(0, &ignored, sizeof(ignored));
+    ASSERT_TRUE(global_preferences->reset());
+    App.reboots = 0;
+    this->unit_.enable_adaptive_setpoints();
+    if (automatic) {
+      this->unit_.set_auto_target_number(&this->target_);
+    }
+    this->unit_.set_heat_target_number(&this->heat_);
+    this->unit_.set_cool_target_number(&this->cool_);
+    if (independent) {
+      this->unit_.set_initial_independent();
+    }
+    this->unit_.setup();
+  }
+};
+
+TEST_F(MadokaTargets, LinkedDiscoveryUsesTheBoundForTheCurrentMode) {
+  this->configure();
+  EXPECT_FALSE(this->unit_.traits().has_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE));
+  EXPECT_TRUE(this->heat_.is_internal());
+  EXPECT_TRUE(this->cool_.is_internal());
+  EXPECT_FALSE(this->target_.is_internal());
+  this->setpoints(21, 22, true);
+  EXPECT_FLOAT_EQ(this->target_.state, 22);
+  this->notify(CMD_GET_SETTING_STATUS, 0x20, 1);
+  this->notify(CMD_GET_OPERATION_MODE, 0x20, 4);
+  EXPECT_FLOAT_EQ(this->unit_.target_temperature, 21);
+  EXPECT_FLOAT_EQ(this->target_.state, 21);
+  this->heat_.make_call().set_value(24).perform();
+  this->expect_commands({});
+  this->target_.make_call().set_value(23).perform();
+  this->expect_commands({CMD_SET_SETPOINT});
+  EXPECT_EQ(this->client_.last_setpoint, (std::vector<uint8_t>{0x20, 2, 12, 0, 0x21, 2, 11, 128}));
+  EXPECT_FLOAT_EQ(this->target_.state, 21);
+  this->setpoints(23, 24, true);
+  EXPECT_FLOAT_EQ(this->target_.state, 23);
+}
+
+TEST_F(MadokaTargets, InvalidSingleTargetCannotStartOrPreventOff) {
+  this->configure();
+  this->setpoints(21, 22, true);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_COOL).set_target_temperature_low(20).perform();
+  this->unit_.advance(250);
+  this->expect_poll();
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_OFF).set_target_temperature(NAN).perform();
+  this->expect_commands({CMD_SET_SETTING_STATUS});
+  EXPECT_EQ(this->client_.last_power, (std::vector<uint8_t>{0x20, 1, 0}));
+}
+
+TEST_F(MadokaTargets, IndependentDiscoveryAcceptsOneEditAndExpiresBothNumbers) {
+  this->configure(true);
+  EXPECT_TRUE(this->unit_.traits().has_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE));
+  EXPECT_TRUE(this->target_.is_internal());
+  EXPECT_FALSE(this->heat_.is_internal());
+  EXPECT_FALSE(this->cool_.is_internal());
+  this->setpoints(20, 24);
+  EXPECT_FLOAT_EQ(this->heat_.state, 20);
+  EXPECT_FLOAT_EQ(this->cool_.state, 24);
+  this->cool_.make_call().set_value(25).perform();
+  this->expect_commands({CMD_SET_SETPOINT});
+  EXPECT_EQ(this->client_.last_setpoint, (std::vector<uint8_t>{0x20, 2, 12, 128}));
+  this->unit_.advance(45000);
+  EXPECT_FALSE(this->heat_.has_state());
+  EXPECT_FALSE(this->cool_.has_state());
+  EXPECT_EQ(App.reboots, 0u);
+}
+
+TEST_F(MadokaTargets, ThreeReportsAndGracePeriodPersistTheNewDiscovery) {
+  this->configure();
+  this->setpoints(21, 22, true);
+  this->setpoints(20, 25);
+  this->setpoints(20, 25);
+  this->unit_.advance(2000);
+  EXPECT_FALSE(this->target_.has_state());
+  EXPECT_TRUE(std::isnan(this->unit_.target_temperature));
+  EXPECT_EQ(App.reboots, 0u);
+  this->unit_.make_call().set_mode(climate::CLIMATE_MODE_HEAT).set_target_temperature(22).perform();
+  this->unit_.advance(250);
+  this->expect_poll();
+  this->setpoints(20, 25);
+  this->unit_.advance(1999);
+  EXPECT_EQ(App.reboots, 0u);
+  this->unit_.advance(1);
+  EXPECT_EQ(App.reboots, 1u);
+  DaikinMadoka restored;
+  TestTarget target(restored), heat(restored), cool(restored);
+  restored.enable_adaptive_setpoints();
+  restored.set_auto_target_number(&target);
+  restored.set_heat_target_number(&heat);
+  restored.set_cool_target_number(&cool);
+  restored.setup();
+  EXPECT_TRUE(target.is_internal());
+  EXPECT_FALSE(heat.is_internal());
+  EXPECT_FALSE(cool.is_internal());
+}
+
+TEST_F(MadokaTargets, TransientProfilesAndDisconnectCancelRediscovery) {
+  this->configure(true);
+  for (int i = 0; i < 3; ++i) {
+    this->setpoints(21, 22, true);
+  }
+  this->setpoints(20, 25);
+  this->unit_.advance(2000);
+  EXPECT_EQ(App.reboots, 0u);
+  for (int i = 0; i < 3; ++i) {
+    this->setpoints(21, 22, true);
+  }
+  this->unit_.node_state = espbt::ClientState::IDLE;
+  this->unit_.gattc_event_handler(ESP_GATTC_DISCONNECT_EVT, 0, nullptr);
+  EXPECT_FALSE(this->unit_.has_timeout_in(2000));
+  this->unit_.advance(2000);
+  EXPECT_EQ(App.reboots, 0u);
+}
+
+TEST_F(MadokaTargets, SeparateControlsAloneNeverRediscover) {
+  this->configure(false, false);
+  for (int i = 0; i < 4; ++i) {
+    this->setpoints(21, 22, true);
+  }
+  this->unit_.advance(2000);
+  EXPECT_FLOAT_EQ(this->heat_.state, 21);
+  EXPECT_FLOAT_EQ(this->cool_.state, 22);
+  EXPECT_EQ(App.reboots, 0u);
+}
 
 TEST_F(MadokaReadback, FollowUpPublishesTheNewModeAfterAStaleFirstReply) {
   std::vector<climate::ClimateMode> published;

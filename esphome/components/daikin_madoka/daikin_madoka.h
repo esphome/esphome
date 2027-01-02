@@ -15,6 +15,9 @@
 
 #include "daikin_madoka_protocol.h"
 #include "daikin_madoka_queue.h"
+#ifdef USE_DAIKIN_MADOKA_TARGETS
+#include "esphome/components/number/number.h"
+#endif
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
 #include "daikin_madoka_setpoint.h"
 #endif
@@ -34,6 +37,16 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
  public:
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
   void enable_adaptive_setpoints();
+#endif
+#ifdef USE_DAIKIN_MADOKA_TARGETS
+  SUB_NUMBER(heat_target)
+  SUB_NUMBER(cool_target)
+  void set_target(number::Number *entity, float value);
+#endif
+#ifdef USE_DAIKIN_MADOKA_LAYOUT_PREFERENCES
+  SUB_NUMBER(auto_target)
+  void setup() override;
+  void set_initial_independent() { this->initial_independent_ = true; }
 #endif
   void update() override;
   void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
@@ -62,7 +75,9 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
     // Home Assistant maps a single Heat or Cool request to its own bound
     // when the device supports a range without requiring both values.
     traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
-    traits.add_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE);
+    if (!this->single_target_) {
+      traits.add_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE);
+    }
     if (!this->adaptive_setpoints_) {
       traits.add_feature_flags(climate::CLIMATE_REQUIRES_TWO_POINT_TARGET_TEMPERATURE);
     }
@@ -89,12 +104,31 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   // Keep in sync with SETPOINT_EXPIRY_MS in climate.py.
   static constexpr uint32_t SETPOINT_EXPIRY_MS = 45000;
   SetpointConfig setpoints_{};
+  // Climate overlays its single target and range in a union. Keep the two device
+  // values separate so a mode change can select either without another BLE read.
+  float heat_{NAN};
+  float cool_{NAN};
   std::optional<float> submitted_heat_;
   std::optional<float> submitted_cool_;
   std::optional<climate::ClimateMode> submitted_mode_;
   bool adaptive_setpoints_{false};
 #else
   static constexpr bool adaptive_setpoints_ = false;
+#endif
+
+#ifdef USE_DAIKIN_MADOKA_TARGETS
+  void sync_targets_();
+#endif
+#ifdef USE_DAIKIN_MADOKA_LAYOUT_PREFERENCES
+  bool layout_matches_() const;
+  void observe_layout_();
+  ESPPreferenceObject layout_pref_{};
+  bool initial_independent_{false};
+  bool single_target_{false};
+  uint8_t layout_confirmations_{0};
+#else
+  static constexpr bool single_target_ = false;
+  static constexpr bool layout_matches_() { return true; }
 #endif
 
   QueryQueue query_queue_;
@@ -117,6 +151,7 @@ class DaikinMadoka final : public climate::Climate, public esphome::ble_client::
   static constexpr uint32_t SUBMITTED_MODE_TIMEOUT_ID = 4;
   static constexpr uint32_t SUBMITTED_HEAT_TIMEOUT_ID = 5;
   static constexpr uint32_t SUBMITTED_COOL_TIMEOUT_ID = 6;
+  static constexpr uint32_t LAYOUT_TIMEOUT_ID = 7;
 };
 
 }  // namespace esphome::daikin_madoka

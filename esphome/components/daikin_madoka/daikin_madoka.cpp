@@ -2,6 +2,12 @@
 
 #include <algorithm>
 #include <cinttypes>
+#ifdef USE_DAIKIN_MADOKA_LAYOUT_PREFERENCES
+#include "esphome/core/application.h"
+#ifdef USE_OTA
+#include "esphome/components/ota/ota_backend.h"
+#endif
+#endif
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -64,11 +70,15 @@ void DaikinMadoka::control(const ClimateCall &call) {
 
   auto mode_opt = call.get_mode();
   QueryArgs setpoint_args;
-  const auto low = call.get_target_temperature_low();
-  const auto high = call.get_target_temperature_high();
+  auto low = call.get_target_temperature_low();
+  auto high = call.get_target_temperature_high();
   bool requires_profile = false;
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
   if (this->adaptive_setpoints_) {
+    if (this->single_target_) {
+      const auto mode = mode_opt.value_or(this->mode);
+      (mode == CLIMATE_MODE_HEAT ? low : high) = call.get_target_temperature();
+    }
     // Heat and Cool can remember crossed targets. Even a mode-only switch to
     // Heat/Cool must check the pair that will be in effect when it starts.
     if (low || high || mode_opt == CLIMATE_MODE_HEAT_COOL) {
@@ -76,11 +86,10 @@ void DaikinMadoka::control(const ClimateCall &call) {
         setpoint_args = *encoded;
       } else {
         // The rejected target must neither start the unit nor prevent OFF or a fan change.
-        const bool unsupported =
-            this->setpoints_.is_unsupported(this->target_temperature_low, this->target_temperature_high);
+        const bool unsupported = this->setpoints_.is_unsupported(this->heat_, this->cool_);
         if (this->setpoints_.profile != TargetProfile::TARGET_PROFILE_UNKNOWN &&
-            ((low && low != this->target_temperature_low && std::floor(*low) != *low) ||
-             (high && high != this->target_temperature_high && std::floor(*high) != *high))) {
+            ((low && low != this->heat_ && std::floor(*low) != *low) ||
+             (high && high != this->cool_ && std::floor(*high) != *high))) {
           ESP_LOGW(TAG, "New targets must use whole degrees Celsius");
         }
         if (mode_opt && mode_opt != CLIMATE_MODE_OFF) {
@@ -174,10 +183,26 @@ void DaikinMadoka::control(const ClimateCall &call) {
 void DaikinMadoka::enable_adaptive_setpoints() {
   this->adaptive_setpoints_ = true;
   this->add_on_control_callback([this](ClimateCall &call) {
-    const auto result =
-        this->setpoints_.normalize_range(call, this->target_temperature_low, this->target_temperature_high);
+    if (this->single_target_) {
+      const auto target = call.get_target_temperature();
+      if (!call.get_target_temperature_low() && !call.get_target_temperature_high() &&
+          (!target || std::isfinite(*target))) {
+        return;
+      }
+      call.set_target_temperature(std::nullopt);
+      call.set_target_temperature_low(std::nullopt);
+      call.set_target_temperature_high(std::nullopt);
+      if (call.get_mode() && call.get_mode() != CLIMATE_MODE_OFF) {
+        call.set_mode(std::nullopt);
+        ESP_LOGW(TAG, "Invalid target, skipping requested mode and power-on");
+      } else {
+        ESP_LOGW(TAG, "Ignoring invalid or non-finite target temperature");
+      }
+      return;
+    }
+    const auto result = this->setpoints_.normalize_range(call, this->heat_, this->cool_);
     if (result == RangeResult::RANGE_RESULT_SUPPRESSED_START) {
-      if (this->setpoints_.is_unsupported(this->target_temperature_low, this->target_temperature_high)) {
+      if (this->setpoints_.is_unsupported(this->heat_, this->cool_)) {
         ESP_LOGW(TAG, "Unsupported setpoint profile, skipping requested mode and power-on");
       } else {
         ESP_LOGW(TAG, "Invalid target, skipping requested mode and power-on");
@@ -221,8 +246,11 @@ void DaikinMadoka::record_write_(const Query &query) {
 
 std::optional<QueryArgs> DaikinMadoka::encode_setpoints_(std::optional<float> low, std::optional<float> high,
                                                          std::optional<ClimateMode> requested_mode) {
-  float heat = this->target_temperature_low;
-  float cool = this->target_temperature_high;
+  if (!this->layout_matches_()) {
+    return std::nullopt;
+  }
+  float heat = this->heat_;
+  float cool = this->cool_;
   // OFF may replace a power-on behind a queued target. Validate against the mode
   // in effect for that write, leaving the independent OFF command intact.
   const bool changing_mode = requested_mode && requested_mode != CLIMATE_MODE_OFF;
@@ -248,8 +276,8 @@ std::optional<QueryArgs> DaikinMadoka::encode_setpoints_(std::optional<float> lo
         bound.reset();
       }
     };
-    drop_echo(low, this->target_temperature_low, heat);
-    drop_echo(high, this->target_temperature_high, cool);
+    drop_echo(low, this->heat_, heat);
+    drop_echo(high, this->cool_, cool);
   }
   return this->setpoints_.encode(low, high, heat, cool, mode == CLIMATE_MODE_HEAT_COOL);
 }
@@ -264,25 +292,167 @@ void DaikinMadoka::set_profile_(const SetpointConfig &profile) {
     this->cancel_timeout(SUBMITTED_COOL_TIMEOUT_ID);
     this->cancel_timeout(SUBMITTED_MODE_TIMEOUT_ID);
   } else {
-    if (this->submitted_heat_ == this->target_temperature_low) {
+    if (this->submitted_heat_ == this->heat_) {
       this->submitted_heat_.reset();
       this->cancel_timeout(SUBMITTED_HEAT_TIMEOUT_ID);
     }
-    if (this->submitted_cool_ == this->target_temperature_high) {
+    if (this->submitted_cool_ == this->cool_) {
       this->submitted_cool_.reset();
       this->cancel_timeout(SUBMITTED_COOL_TIMEOUT_ID);
     }
   }
   this->setpoints_ = profile;
-  // Do not start the unit with an outdated target after the rules change.
+  // Cancel writes based on the old profile before publishing to number automations.
   if (changed && this->query_queue_.cancel_profile()) {
     ESP_LOGW(TAG, "Setpoint profile changed or expired, cancelling dependent commands");
   }
+#ifdef USE_DAIKIN_MADOKA_LAYOUT_PREFERENCES
+  this->observe_layout_();
+#endif
+#ifdef USE_DAIKIN_MADOKA_TARGETS
+  this->sync_targets_();
+#else
+  this->target_temperature_low = this->heat_;
+  this->target_temperature_high = this->cool_;
+#endif
 }
 
 void DaikinMadoka::clear_setpoints_() {
+  this->heat_ = this->cool_ = NAN;
   this->set_profile_({});
-  this->target_temperature_low = this->target_temperature_high = NAN;
+}
+#endif
+
+#ifdef USE_DAIKIN_MADOKA_LAYOUT_PREFERENCES
+static constexpr uint8_t SINGLE = 1;
+static constexpr uint8_t DUAL = 2;
+
+void DaikinMadoka::setup() {
+  if (this->auto_target_number_ == nullptr) {
+    return;
+  }
+  // The API discovers climate features and entities together. Select both
+  // before setup completes, using this climate's own persistent key.
+  static constexpr uint32_t LAYOUT_PREFERENCE = 0x4D444B01U;
+  this->layout_pref_ = this->make_entity_preference<uint8_t>(LAYOUT_PREFERENCE, true);
+  uint8_t saved;
+  if (!this->layout_pref_.load(&saved) || (saved != SINGLE && saved != DUAL)) {
+    saved = this->initial_independent_ ? DUAL : SINGLE;
+  }
+  this->single_target_ = saved == SINGLE;
+  if (this->single_target_) {
+    this->heat_target_number_->set_internal(true);
+    this->cool_target_number_->set_internal(true);
+  } else {
+    this->auto_target_number_->set_internal(true);
+  }
+}
+
+bool DaikinMadoka::layout_matches_() const {
+  const auto profile = this->setpoints_.profile;
+  return this->auto_target_number_ == nullptr ||
+         (profile != TargetProfile::TARGET_PROFILE_UNKNOWN &&
+          this->single_target_ == (profile != TargetProfile::TARGET_PROFILE_INDEPENDENT));
+}
+
+void DaikinMadoka::observe_layout_() {
+  if (this->setpoints_.profile == TargetProfile::TARGET_PROFILE_UNKNOWN || this->layout_matches_()) {
+    if (this->layout_confirmations_ != 0) {
+      this->layout_confirmations_ = 0;
+      this->cancel_timeout(LAYOUT_TIMEOUT_ID);
+    }
+    return;
+  }
+  // A transient or incomplete reply must never restart the node. A return to
+  // the current layout cancels the grace period, as do expiry and disconnect.
+  static constexpr uint8_t REQUIRED_REPORTS = 3;
+  if (this->layout_confirmations_ >= REQUIRED_REPORTS) {
+    return;
+  }
+  if (++this->layout_confirmations_ < REQUIRED_REPORTS) {
+    return;
+  }
+  this->set_timeout(LAYOUT_TIMEOUT_ID, 2000, [this]() {
+    this->layout_confirmations_ = 0;
+    if (!App.is_setup_complete() || this->node_state != espbt::ClientState::ESTABLISHED ||
+        !this->parent_->connected() || this->query_cooldown_ || this->poll_pending_ ||
+        this->query_queue_.has_pending() || this->setpoints_.profile == TargetProfile::TARGET_PROFILE_UNKNOWN ||
+        this->layout_matches_()) {
+      ESP_LOGD(TAG, "Postponing target discovery until the controller is ready");
+      return;
+    }
+#ifdef USE_OTA
+    ota::UpdateLock guard;
+    if (!guard.try_acquire()) {
+      ESP_LOGD(TAG, "Postponing target discovery during OTA");
+      return;
+    }
+#endif
+    const uint8_t desired = this->single_target_ ? DUAL : SINGLE;
+    uint8_t check;
+    if (!this->layout_pref_.save(&desired) || !this->layout_pref_.sync() || !this->layout_pref_.load(&check) ||
+        check != desired) {
+      ESP_LOGW(TAG, "Cannot persist the target layout, postponing restart");
+      return;
+    }
+    ESP_LOGI(TAG, "Target layout changed, restarting to refresh discovery");
+    App.safe_reboot();
+  });
+}
+
+#endif
+
+#ifdef USE_DAIKIN_MADOKA_TARGETS
+void DaikinMadoka::sync_targets_() {
+  const bool matches = this->layout_matches_();
+  auto sync = [ready = matches && this->setpoints_.profile != TargetProfile::TARGET_PROFILE_UNKNOWN](
+                  number::Number *control, float value) {
+    if (control == nullptr) {
+      return;
+    }
+    if (ready) {
+      if (!control->has_state() || control->state != value) {
+        control->publish_state(value);
+      }
+    } else if (control->has_state()) {
+      control->publish_state(NAN);
+      control->set_has_state(false);
+    }
+  };
+#ifdef USE_DAIKIN_MADOKA_LAYOUT_PREFERENCES
+  if (this->single_target_) {
+    this->target_temperature = matches ? (this->mode == CLIMATE_MODE_HEAT ? this->heat_ : this->cool_) : NAN;
+    sync(this->auto_target_number_, this->target_temperature);
+    return;
+  }
+#endif
+  this->target_temperature_low = matches ? this->heat_ : NAN;
+  this->target_temperature_high = matches ? this->cool_ : NAN;
+  sync(this->heat_target_number_, this->heat_);
+  sync(this->cool_target_number_, this->cool_);
+}
+
+void DaikinMadoka::set_target(number::Number *entity, float value) {
+  if (this->node_state != espbt::ClientState::ESTABLISHED || !this->parent_->connected()) {
+    ESP_LOGW(TAG, "Disconnected, ignoring target change");
+    return;
+  }
+  // Route number edits through the same validation, command queue and readback
+  // as climate edits. A hidden number may still be addressed by an automation.
+  auto call = this->make_call();
+#ifdef USE_DAIKIN_MADOKA_LAYOUT_PREFERENCES
+  if (this->single_target_ && entity == this->auto_target_number_) {
+    call.set_target_temperature(value).perform();
+    return;
+  }
+#endif
+  if (!this->single_target_ && entity == this->heat_target_number_) {
+    call.set_target_temperature_low(value).perform();
+  } else if (!this->single_target_ && entity == this->cool_target_number_) {
+    call.set_target_temperature_high(value).perform();
+  } else {
+    ESP_LOGW(TAG, "Ignoring an inactive target control");
+  }
 }
 #endif
 
@@ -342,12 +512,12 @@ void DaikinMadoka::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t
       this->wwr_handle_ = 0;
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
       this->cancel_timeout(SETPOINT_TIMEOUT_ID);
-      this->set_profile_({});
-#endif
-
-      this->current_temperature = NAN;
+      this->clear_setpoints_();
+#else
       this->target_temperature_high = NAN;
       this->target_temperature_low = NAN;
+#endif
+      this->current_temperature = NAN;
       this->mode = climate::CLIMATE_MODE_OFF;
       this->fan_mode.reset();
       this->publish_state();
@@ -509,6 +679,11 @@ void DaikinMadoka::update_mode_from_status_() {
   } else if (this->device_mode_ < DEVICE_MODES.size()) {
     this->mode = DEVICE_MODES[this->device_mode_];
   }
+#ifdef USE_DAIKIN_MADOKA_LAYOUT_PREFERENCES
+  if (this->single_target_) {
+    this->sync_targets_();
+  }
+#endif
 }
 
 void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
@@ -544,8 +719,7 @@ void DaikinMadoka::parse_cb_(std::span<const uint8_t> msg) {
     case CMD_GET_SETPOINT: {
 #ifdef USE_DAIKIN_MADOKA_ADAPTIVE_SETPOINTS
       if (this->adaptive_setpoints_) {
-        this->set_profile_(
-            SetpointConfig::from_reply(msg, this->target_temperature_low, this->target_temperature_high));
+        this->set_profile_(SetpointConfig::from_reply(msg, this->heat_, this->cool_));
         this->set_timeout(SETPOINT_TIMEOUT_ID, SETPOINT_EXPIRY_MS, [this]() {
           this->clear_setpoints_();
           this->publish_state();
