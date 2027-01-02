@@ -3,6 +3,7 @@
 
 #include "filter.h"
 #include <cmath>
+#include <utility>
 #include "esphome/core/application.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
@@ -159,9 +160,8 @@ ExponentialMovingAverageFilter::ExponentialMovingAverageFilter(float alpha, uint
     : alpha_(alpha), send_every_(send_every), send_at_(send_every - send_first_at) {}
 optional<float> ExponentialMovingAverageFilter::new_value(float value) {
   if (!std::isnan(value)) {
-    if (this->first_value_) {
+    if (std::isnan(this->accumulator_)) {
       this->accumulator_ = value;
-      this->first_value_ = false;
     } else {
       this->accumulator_ = (this->alpha_ * value) + (1.0f - this->alpha_) * this->accumulator_;
     }
@@ -495,32 +495,18 @@ optional<float> RHCorrectionFilter::new_value(float value) {
 
 // StreamingFilter (base class)
 StreamingFilter::StreamingFilter(uint16_t window_size, uint16_t send_first_at)
-    : window_size_(window_size), send_first_at_(send_first_at) {}
+    : window_size_(window_size), count_(window_size - send_first_at) {}
 
 optional<float> StreamingFilter::new_value(float value) {
   // Process the value (child class tracks min/max/sum/etc)
   this->process_value(value);
 
-  this->count_++;
-
-  // Check if we should send (handle send_first_at for first value)
-  bool should_send = false;
-  if (this->first_send_ && this->count_ >= this->send_first_at_) {
-    should_send = true;
-    this->first_send_ = false;
-  } else if (!this->first_send_ && this->count_ >= this->window_size_) {
-    should_send = true;
-  }
-
-  if (should_send) {
-    float result = this->compute_batch_result();
-    // Reset for next batch
+  if (++this->count_ >= this->window_size_) {
     this->count_ = 0;
-    this->reset_batch();
+    float result = this->finish_batch();
     ESP_LOGVV(TAG, "StreamingFilter(%p)::new_value(%f) SENDING %f", this, value, result);
     return result;
   }
-
   return {};
 }
 
@@ -532,9 +518,7 @@ void StreamingMinFilter::process_value(float value) {
   }
 }
 
-float StreamingMinFilter::compute_batch_result() { return this->current_min_; }
-
-void StreamingMinFilter::reset_batch() { this->current_min_ = NAN; }
+float StreamingMinFilter::finish_batch() { return std::exchange(this->current_min_, NAN); }
 
 // StreamingMaxFilter
 void StreamingMaxFilter::process_value(float value) {
@@ -544,9 +528,7 @@ void StreamingMaxFilter::process_value(float value) {
   }
 }
 
-float StreamingMaxFilter::compute_batch_result() { return this->current_max_; }
-
-void StreamingMaxFilter::reset_batch() { this->current_max_ = NAN; }
+float StreamingMaxFilter::finish_batch() { return std::exchange(this->current_max_, NAN); }
 
 // StreamingMovingAverageFilter
 void StreamingMovingAverageFilter::process_value(float value) {
@@ -557,13 +539,11 @@ void StreamingMovingAverageFilter::process_value(float value) {
   }
 }
 
-float StreamingMovingAverageFilter::compute_batch_result() {
-  return this->valid_count_ > 0 ? this->sum_ / this->valid_count_ : NAN;
-}
-
-void StreamingMovingAverageFilter::reset_batch() {
+float StreamingMovingAverageFilter::finish_batch() {
+  const float result = this->valid_count_ > 0 ? this->sum_ / this->valid_count_ : NAN;
   this->sum_ = 0.0f;
   this->valid_count_ = 0;
+  return result;
 }
 
 }  // namespace esphome::sensor

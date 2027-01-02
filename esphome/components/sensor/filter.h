@@ -241,11 +241,10 @@ class ExponentialMovingAverageFilter : public Filter {
   void set_alpha(float alpha) { this->alpha_ = alpha; }
 
  protected:
-  float accumulator_{NAN};
+  float accumulator_{NAN};  ///< NaN until the first value
   float alpha_;
   uint16_t send_every_;
   uint16_t send_at_;
-  bool first_value_{true};
 };
 
 /** Simple throttle average filter.
@@ -621,16 +620,11 @@ class StreamingFilter : public Filter {
   /// Called by new_value() to process each value in the batch
   virtual void process_value(float value) = 0;
 
-  /// Called by new_value() to compute the result after collecting window_size values
-  virtual float compute_batch_result() = 0;
-
-  /// Called by new_value() to reset internal state after sending a result
-  virtual void reset_batch() = 0;
+  /// Called by new_value() at the end of a batch: returns its result and starts the next one
+  virtual float finish_batch() = 0;
 
   uint16_t window_size_;
-  uint16_t count_{0};
-  uint16_t send_first_at_;
-  bool first_send_{true};
+  uint16_t count_;  ///< Starts above 0 so the first batch ends after send_first_at values
 };
 
 /** Streaming min filter for batch windows (window_size == send_every).
@@ -643,8 +637,7 @@ class StreamingMinFilter : public StreamingFilter {
 
  protected:
   void process_value(float value) override;
-  float compute_batch_result() override;
-  void reset_batch() override;
+  float finish_batch() override;
 
   float current_min_{NAN};
 };
@@ -659,8 +652,7 @@ class StreamingMaxFilter : public StreamingFilter {
 
  protected:
   void process_value(float value) override;
-  float compute_batch_result() override;
-  void reset_batch() override;
+  float finish_batch() override;
 
   float current_max_{NAN};
 };
@@ -675,8 +667,7 @@ class StreamingMovingAverageFilter : public StreamingFilter {
 
  protected:
   void process_value(float value) override;
-  float compute_batch_result() override;
-  void reset_batch() override;
+  float finish_batch() override;
 
   float sum_{0.0f};
   size_t valid_count_{0};
