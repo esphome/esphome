@@ -1,0 +1,46 @@
+---
+esphome:
+  name: test
+
+esp32:
+  board: esp32dev
+
+i2c:
+  - id: i2c_bus
+    scl: GPIO16
+    sda: GPIO17
+
+axp2101:
+  - id: pmu_a
+    i2c_id: i2c_bus
+  - id: pmu_b
+    i2c_id: i2c_bus
+    address: 0x35
+
+sensor:
+  - platform: axp2101
+    axp2101_id: pmu_a
+    battery_level:
+      id: sens_level
+      name: Level
+
+# Items publish in config order, so the text sensor comes first
+text_sensor:
+  - platform: axp2101
+    axp2101_id: pmu_a
+    charge_status:
+      id: tx_charge_status
+      name: Charge status
+
+binary_sensor:
+  - platform: axp2101
+    axp2101_id: pmu_a
+    battery_present:
+      id: bs_battery_present
+      name: Present
+    vbus_connected:
+      id: bs_vbus_connected
+      name: VBUS
+    charging:
+      id: bs_charging
+      name: Charging

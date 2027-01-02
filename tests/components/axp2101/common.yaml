@@ -1,0 +1,27 @@
+axp2101:
+  i2c_id: i2c_bus
+
+sensor:
+  - platform: axp2101
+    battery_level:
+      name: AXP2101 Battery Level
+    battery_voltage:
+      name: AXP2101 Battery Voltage
+    vbus_voltage:
+      name: AXP2101 VBUS Voltage
+    internal_temperature:
+      name: AXP2101 Temperature
+
+binary_sensor:
+  - platform: axp2101
+    battery_present:
+      name: AXP2101 Battery Present
+    vbus_connected:
+      name: AXP2101 VBUS Connected
+    charging:
+      name: AXP2101 Charging
+
+text_sensor:
+  - platform: axp2101
+    charge_status:
+      name: AXP2101 Charge Status
