@@ -246,8 +246,8 @@ async def yaml_config(request: pytest.FixtureRequest, unused_tcp_port: int) -> s
 
     # Replace the port in the config if it contains api section
     if "api:" in content:
-        # Add port configuration after api:
-        content = content.replace("api:", f"api:\n  port: {unused_tcp_port}")
+        # Add port configuration after api:, but not after a key that ends in api
+        content = re.sub(r"(?<!\w)api:", f"api:\n  port: {unused_tcp_port}", content)
 
     # Filled here rather than by the test, so tests sharing an OTA fixture can share its build
     if "__OTA_PORT__" in content:
