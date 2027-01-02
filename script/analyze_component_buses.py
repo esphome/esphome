@@ -89,6 +89,7 @@ ISOLATED_COMPONENTS = {
     "ethernet_info": "Related to ethernet component which conflicts with wifi",
     "hdmi_cec": "Drives hardware timer 1 on the ESP8266, which the esp8266 component refuses to share with lightwaverf and opentherm",
     "homematicip": "Needs an FSK radio with cc1101_framing, which a merged sx126x: block turns into a LoRa radio",
+    "homematicip_monitor": "Needs an FSK radio with cc1101_framing, which a merged sx126x: block turns into a LoRa radio",
     "lvgl": "Defines multiple SDL displays on host platform that conflict when merged with other display configs",
     "lightwaverf": "Drives hardware timer 1 on the ESP8266, which the esp8266 component refuses to share with hdmi_cec and opentherm",
     "mapping": "Uses dict format for image/display sections incompatible with standard list format - ESPHome merge_config cannot handle",

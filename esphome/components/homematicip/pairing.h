@@ -5,7 +5,6 @@
 #include <span>
 #include <string>
 
-#include "esphome/core/defines.h"
 #include "esphome/core/optional.h"
 #include "frame.h"
 
@@ -25,21 +24,21 @@ struct Label {
 /// A device asks for the network key. The spans point into the frame.
 struct PairingRequest {
   std::span<const uint8_t, std::tuple_size_v<Sgtin>> sgtin;
-  uint32_t type;  // Which model it is
-#ifdef USE_HOMEMATICIP_CUSTOM
-  std::span<const uint8_t, 3> version;  // Of the firmware
-  std::span<const uint8_t, 2> mode;     // How it can be reached
-#endif
+  uint32_t type;                         // Which model it is
+  std::span<const uint8_t, 3> version;   // Of the firmware
+  std::span<const uint8_t, 2> mode;      // How it can be reached
   std::span<const uint8_t, 4> nonce;     // The last 4 bytes of a Nonce
   std::span<const uint8_t, 8> key_part;  // The first half of a key that is used once
 
   /// Empty if the frame is something else.
   static optional<PairingRequest> parse(const Frame &frame);
-#ifdef USE_HOMEMATICIP_CUSTOM
   /// Others run on a battery and only hear what is sent right after their own messages, or wake up now and then.
   bool is_always_listening() const { return (this->mode[0] & 0x0F) == 0; }
-#endif
 };
+
+// How the payload of the reply starts
+static constexpr uint8_t PAIRING_ACCEPT = 0x20;
+static constexpr uint8_t VIA_LABEL_KEY = 2;  // Which key protects the network key
 
 using PairingAccept = std::array<uint8_t, 45>;
 /// The payload of the reply to a request. Whoever knows the key on the label can read it, even later from a recording.
@@ -48,6 +47,16 @@ using PairingAccept = std::array<uint8_t, 45>;
 /// new each time.
 PairingAccept make_pairing_accept(const Label &label, const PairingRequest &request, const Key &network_key,
                                   uint32_t address, uint32_t counter, std::span<const uint8_t, 12> random);
+
+/// What a device learns from the reply to its request
+struct Membership {
+  Key network_key;
+  uint32_t address;  // Its new one
+};
+/// Only for a PAIRING_ACCEPT with VIA_LABEL_KEY. Reads it as the device does. Empty if it is for another device or
+/// request.
+optional<Membership> read_pairing_accept(const Label &label, const PairingRequest &request,
+                                         std::span<const uint8_t> accept);
 
 /// The device took over the network key. Only for a frame that decrypt() accepted.
 bool confirms_pairing(const Frame &frame);
