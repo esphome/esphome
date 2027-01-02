@@ -1,0 +1,32 @@
+esphome:
+  name: runtime-entity-names
+  devices:
+    - id: pump
+      name: Pump
+      relation: via
+host:
+api:
+logger:
+
+external_components:
+  - source:
+      type: local
+      path: EXTERNAL_COMPONENT_PATH
+
+runtime_entity:
+  - boot_name: Named Before Setup
+  - boot_name: ""
+  - boot_name: First Name
+  - boot_name: ""
+    device_id: pump
+  - boot_name: First Name
+    device_id: pump
+
+sensor:
+  - platform: template
+    name: Fixed Name
+  - platform: runtime_entity
+    name: Moved
+    unit_of_measurement: L
+    entity_category: diagnostic
+    move_to: pump

@@ -14,10 +14,10 @@ static constexpr const char *TEST_SWITCH = "Test Switch";
 static const uint32_t TEST_SWITCH_LEGACY_KEY = fnv1_hash_object_id(TEST_SWITCH, strlen(TEST_SWITCH), true);
 static const uint32_t TEST_SWITCH_KEY = fnv1_hash_bytes(TEST_SWITCH, strlen(TEST_SWITCH));
 
-/// Same entity_key_ means same preference key.
+/// Same entity key means same preference key.
 class TestEntity : public EntityBase {
  public:
-  void set_test_id(uint32_t hash) { this->entity_key_ = hash; }
+  void set_test_id(uint32_t hash) { this->configure_entity_("Test", hash, 0); }
   void configure(const char *name) { this->configure_entity_(name, 0, 0); }
 };
 

@@ -1,4 +1,5 @@
-from typing import Any
+import re
+from typing import Any, NamedTuple
 
 from esphome.loader import ComponentManifest, FileResource, _replace_component_manifest
 from esphome.types import ConfigType
@@ -115,3 +116,36 @@ def get_define_value(name: str) -> str | None:
         if define.name == name:
             return str(define.value)
     return None
+
+
+class EntityInfoRow(NamedTuple):
+    """A generated EntityInfo record and the comment after its use."""
+
+    name: str
+    key: int
+    fields: int
+    device: str | None
+    comment: str
+
+
+def get_entity_info(main_cpp: str, var: str) -> EntityInfoRow:
+    """The EntityInfo record of the entity variable ``var``."""
+    use = re.search(
+        rf"(?:configure_\w+\({re.escape(var)}, |{re.escape(var)}(?:->|\.)use_entity_info_\()"
+        r"(\d+)\);(?:  // (.*))?$",
+        main_cpp,
+        re.MULTILINE,
+    )
+    assert use is not None, f"{var} gets no EntityInfo"
+    records = re.findall(
+        r"\{\{((?:\"(?:\\.|[^\"\\])*\"|\w+)), \d+\}, (\d+)(?:UL)?, (\d+)(?:UL)?(?:, ([^{}]*))?\}",
+        re.search(r"ENTITY_INFOS PROGMEM = (.*);$", main_cpp, re.MULTILINE)[1],
+    )
+    name, key, fields, device = records[int(use[1])]
+    if not name.startswith('"'):  # ESP8266: a PROGMEM array
+        text = re.search(rf"\b{name}\[\] PROGMEM = (.*);$", main_cpp, re.MULTILINE)
+        assert text is not None, name
+        name = text[1]
+    return EntityInfoRow(
+        name[1:-1], int(key), int(fields), device or None, use[2] or ""
+    )

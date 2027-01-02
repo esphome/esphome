@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -9,6 +10,7 @@
 #include "string_ref.h"
 #include "helpers.h"
 #include "log.h"
+#include "hal.h"
 #include "preferences.h"
 
 #ifdef USE_DEVICES
@@ -70,7 +72,7 @@ enum EntityCategory : uint8_t {
   ENTITY_CATEGORY_DIAGNOSTIC = 2,
 };
 
-// Bit layout for entity_fields parameter in configure_entity_().
+// Bit layout of EntityInfo::fields.
 // Keep in sync with _*_SHIFT constants in esphome/core/entity_helpers.py
 static constexpr uint8_t ENTITY_FIELD_DC_SHIFT = 0;
 static constexpr uint8_t ENTITY_FIELD_UOM_SHIFT = 8;
@@ -78,6 +80,24 @@ static constexpr uint8_t ENTITY_FIELD_ICON_SHIFT = 16;
 static constexpr uint8_t ENTITY_FIELD_INTERNAL_SHIFT = 24;
 static constexpr uint8_t ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT = 25;
 static constexpr uint8_t ENTITY_FIELD_ENTITY_CATEGORY_SHIFT = 26;
+static constexpr uint8_t ENTITY_FIELD_FALLBACK_NAME_SHIFT = 28;
+
+/// In flash, so 32-bit members only: ESP8266 reads it in whole words.
+struct EntityInfo {
+  ProgmemStringRef name;
+  uint32_t key;
+  uint32_t fields;  // ENTITY_FIELD_*_SHIFT
+#ifdef USE_DEVICES
+  Device *device;
+#endif
+};
+
+#ifdef ESPHOME_ENTITY_INFO_COUNT
+extern const std::array<EntityInfo, ESPHOME_ENTITY_INFO_COUNT> ENTITY_INFOS;
+#endif
+
+/// For entities that were never configured
+extern const EntityInfo EMPTY_ENTITY_INFO;
 
 // The generic Entity base class that provides an interface common to all Entities.
 class EntityBase {
@@ -94,26 +114,28 @@ class EntityBase {
 #else
   // Remove before 2027.5.0
   ESPDEPRECATED("Use get_name_to() or get_log_name() instead. Will be removed in ESPHome 2027.5.0", "2026.11.0")
-  const StringRef &get_name() const { return this->name_.ram_ref(); }
-  const StringRef &get_name_to(std::span<char, ENTITY_NAME_BUF_SIZE> /*buffer*/) const { return this->name_.ram_ref(); }
+  const StringRef &get_name() const { return this->info_->name.ram_ref(); }
+  const StringRef &get_name_to(std::span<char, ENTITY_NAME_BUF_SIZE> /*buffer*/) const {
+    return this->info_->name.ram_ref();
+  }
 #endif
 
-  bool name_equals(const StringRef &other) const { return this->name_.equals(other); }
+  bool name_equals(const StringRef &other) const { return this->info_->name.equals(other); }
 
   /// The name as stored, for consumers that read flash themselves (e.g. API progmem fields).
-  const ProgmemStringRef &get_name_progmem() const { return this->name_; }
+  progmem_ref_t<ProgmemStringRef> get_name_progmem() const { return progmem_load(&this->info_->name); }
 
   /// Copy the name into buf (null terminated), returns its length.
-  size_t write_name_to(char *buf, size_t buf_size) const { return this->name_.write_to(buf, buf_size); }
+  size_t write_name_to(char *buf, size_t buf_size) const { return this->info_->name.write_to(buf, buf_size); }
 
   /// Get the name for a "%s" log argument (LOG_STR_ARG).
-  const LogString *get_log_name() const { return reinterpret_cast<const LogString *>(this->name_.progmem_ptr()); }
+  const LogString *get_log_name() const { return reinterpret_cast<const LogString *>(this->info_->name.progmem_ptr()); }
 
   // Get whether this Entity has its own name or it should use the device friendly_name.
-  bool has_own_name() const { return this->flags_.has_own_name; }
+  bool has_own_name() const { return this->field_<ENTITY_FIELD_FALLBACK_NAME_SHIFT, 1>() == 0; }
 
   /// The key sent to API clients and used to route entity state: FNV-1 hash of the raw entity name.
-  uint32_t get_entity_key() const { return this->entity_key_; }
+  uint32_t get_entity_key() const { return progmem_load(&this->info_->key); }
 
   /// Returns the LEGACY sanitized-object_id hash, unchanged from previous releases, so existing
   /// callers keep stable values (for example preference keys). It is no longer the API key.
@@ -160,10 +182,12 @@ class EntityBase {
   // Check if this object is declared to be disabled by default.
   // That means that when the device gets added to Home Assistant (or other clients) it should
   // not be added to the default view by default, and a user action is necessary to manually add it.
-  bool is_disabled_by_default() const { return this->flags_.disabled_by_default; }
+  bool is_disabled_by_default() const { return this->field_<ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT, 1>() != 0; }
 
   // Get the entity category.
-  EntityCategory get_entity_category() const { return static_cast<EntityCategory>(this->flags_.entity_category); }
+  EntityCategory get_entity_category() const {
+    return static_cast<EntityCategory>(this->field_<ENTITY_FIELD_ENTITY_CATEGORY_SHIFT, 3>());
+  }
 
   // Get this entity's device class into a stack buffer.
   // On non-ESP8266: returns pointer to PROGMEM string directly (buffer unused).
@@ -184,14 +208,12 @@ class EntityBase {
 
 #ifdef USE_DEVICES
   // Get this entity's device id
-  uint32_t get_device_id() const {
-    if (this->device_ == nullptr) {
-      return 0;  // No device set, return 0
-    }
-    return this->device_->get_device_id();
+  uint32_t ESPHOME_ALWAYS_INLINE get_device_id() const {
+    Device *device = this->info_->device;
+    return device == nullptr ? 0 : device->get_device_id();
   }
   // Get the device this entity belongs to (nullptr if main device)
-  Device *get_device() const { return this->device_; }
+  Device *get_device() const { return this->info_->device; }
 #endif
 
   // Check if this entity has state
@@ -227,13 +249,22 @@ class EntityBase {
   friend void ::original_setup();
   friend class Application;
 
-  /// Combined entity setup from codegen: set name, entity key, entity string indices, and flags.
-  /// Bit layout of entity_fields is defined by the ENTITY_FIELD_*_SHIFT constants above.
-  void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
+  void set_entity_info_(const EntityInfo *info) {
+    this->info_ = info;
+    this->flags_.info_in_ram = false;
+    this->flags_.internal = this->field_<ENTITY_FIELD_INTERNAL_SHIFT, 1>();
+  }
 
+  // Codegen only, not an API
+  /// An index costs less flash in setup() than an address.
+  void use_entity_info_(uint32_t index);
+  /// Adds the name and key, which a MAC suffix changes at boot.
+  void set_fallback_info_(EntityInfo *info);
+  /// Keeps the record in RAM.
+  void configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields);
 #ifdef USE_DEVICES
-  // Codegen-only setter — only accessible from setup() via friend declaration.
-  void set_device_(Device *device) { this->device_ = device; }
+  /// Call before configure_entity_(), which may use the name of the device.
+  void set_device_(Device *device) { this->ram_info_()->device = device; }
 #endif
 
   /// Non-template helpers for make_entity_preference() to avoid code bloat.
@@ -259,7 +290,7 @@ class EntityBase {
   /// See: https://github.com/esphome/backlog/issues/85
   uint32_t preference_key_base_() const {
 #ifdef USE_PREFERENCE_KEY_LOOKUP
-    return this->entity_key_ ^ this->device_id_or_zero_();
+    return this->get_entity_key() ^ this->device_id_or_zero_();
 #else
     return this->old_preference_key_base_();
 #endif
@@ -267,31 +298,30 @@ class EntityBase {
   /// Legacy preference key base: sanitized-object_id hash XOR device_id (0 for the main device).
   uint32_t old_preference_key_base_() const { return this->calc_old_object_id_hash_() ^ this->device_id_or_zero_(); }
 
-  ProgmemStringRef name_;
-  uint32_t entity_key_{};
-#ifdef USE_DEVICES
-  Device *device_{};
-#endif
+  template<uint8_t SHIFT, uint32_t MASK> uint32_t field_() const {
+    return (progmem_load(&this->info_->fields) >> SHIFT) & MASK;
+  }
 
-  // Bit-packed flags to save memory (1 byte instead of 5)
+  // For this->name_.c_str(). Empty and first, so it has the address of its entity. Remove before 2027.5.0
+  struct DeprecatedName {
+    ESPDEPRECATED("Use get_log_name() or get_name_to() instead. Will be removed in ESPHome 2027.5.0", "2026.11.0")
+    const char *c_str() const { return reinterpret_cast<const EntityBase *>(this)->info_->name.progmem_ptr(); }
+  };
+  [[no_unique_address]] DeprecatedName name_;
+
+ private:
+  EntityInfo *ram_info_();
+
+  // Only writable when flags_.info_in_ram is set
+  const EntityInfo *info_{&EMPTY_ENTITY_INFO};
+
+ protected:
   struct EntityFlags {
-    uint8_t has_own_name : 1;
     uint8_t internal : 1;
-    uint8_t disabled_by_default : 1;
     uint8_t has_state : 1;
-    uint8_t entity_category : 2;  // Supports up to 4 categories
-    uint8_t reserved : 2;         // Reserved for future use
+    uint8_t info_in_ram : 1;
+    uint8_t reserved : 5;
   } flags_{};
-  // String table indices — packed into the 3 padding bytes after flags_
-#ifdef USE_ENTITY_DEVICE_CLASS
-  uint8_t device_class_idx_{};
-#endif
-#ifdef USE_ENTITY_UNIT_OF_MEASUREMENT
-  uint8_t uom_idx_{};
-#endif
-#ifdef USE_ENTITY_ICON
-  uint8_t icon_idx_{};
-#endif
 };
 
 /// Log "<prefix><type> '<name>'" for a dump_config header; returns false when obj is null.

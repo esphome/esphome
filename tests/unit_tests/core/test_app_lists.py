@@ -34,6 +34,15 @@ def test_entities_are_emitted_in_order() -> None:
     assert get_define_value("ESPHOME_ENTITY_SENSOR_COUNT") == "2"
 
 
+def test_entity_infos_are_one_table() -> None:
+    assert app_lists.add_entity_info(_new_sensor("a"), cg.ArrayInitializer(1)) == 0
+    assert app_lists.add_entity_info(_new_sensor("b"), cg.ArrayInitializer(2)) == 1
+    app_lists.schedule_emit()
+    CORE.flush_tasks()
+    assert "esphome::ENTITY_INFOS PROGMEM = {{{1}, {2}}};" in CORE.cpp_global_section
+    assert get_define_value("ESPHOME_ENTITY_INFO_COUNT") == "2"
+
+
 def test_alias_resolves_to_its_static_object() -> None:
     target = _new_sensor("real_sensor")
     alias = cg.Pvariable(
@@ -66,6 +75,8 @@ def test_additions_after_emit_are_rejected() -> None:
     CORE.flush_tasks()
     with pytest.raises(EsphomeError, match="after the lists were emitted"):
         app_lists.add_entity("sensor", _new_sensor("too_late"))
+    with pytest.raises(EsphomeError, match="record of too_late2 was added after"):
+        app_lists.add_entity_info(_new_sensor("too_late2"), cg.ArrayInitializer(1))
 
 
 def test_use_define_adds_the_datetime_prefix() -> None:

@@ -4,6 +4,7 @@ from collections.abc import Callable
 import re
 
 from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from tests.testing_helpers import get_entity_info
 
 
 def test_text_sensor_is_setup(generate_main):
@@ -32,10 +33,8 @@ def test_text_sensor_sets_mandatory_fields(generate_main):
 
     # Then
     for i in (1, 2, 3):
-        name = f'ESPHOME_PSTR("Template Text Sensor {i}")'
-        assert (
-            f"esphome::Application::configure_text_sensor(ts_{i}, {name}," in main_cpp
-        )
+        name = get_entity_info(main_cpp, f"ts_{i}").name
+        assert name == f"Template Text Sensor {i}"
 
 
 def test_text_sensor_config_value_internal_set(generate_main):

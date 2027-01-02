@@ -2,7 +2,8 @@
 
 from collections.abc import Callable
 from pathlib import Path
-import re
+
+from tests.testing_helpers import get_entity_info
 
 CONFIG = "tests/component_tests/smt100/test_smt100.yaml"
 
@@ -24,10 +25,7 @@ def test_sensor_icons(generate_main: Callable[[str | Path], str]) -> None:
     main_cpp = generate_main(CONFIG)
 
     for entity, icon in EXPECTED_ICONS.items():
-        # configure_sensor(...) ends with a comment that lists the entity's metadata
-        match = re.search(rf"configure_sensor\({entity}, [^\n]*\);([^\n]*)", main_cpp)
-        assert match, f"{entity} is not configured"
-        metadata = match.group(1)
+        metadata = get_entity_info(main_cpp, entity).comment
         if icon is None:
             assert "icon:" not in metadata, entity
         else:

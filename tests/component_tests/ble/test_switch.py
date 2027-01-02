@@ -14,6 +14,7 @@ from esphome.components.ble.switch import CONFIG_SCHEMA, FINAL_VALIDATE_SCHEMA
 from esphome.const import PlatformFramework
 from esphome.core import CORE
 from tests.component_tests.types import SetCoreConfigCallable
+from tests.testing_helpers import get_entity_info
 
 GenerateMain = Callable[[str | Path], str]
 ConfigPath = Callable[[str], Path]
@@ -34,7 +35,8 @@ def test_switch_codegen(
     assert "ble_switch->set_restore_mode(switch_::SWITCH_RESTORE_DEFAULT_ON);" in (
         main_cpp
     )
-    assert "// category:config, icon:mdi:bluetooth" in main_cpp
+    info = get_entity_info(main_cpp, "ble_switch")
+    assert info.comment == "category:config, icon:mdi:bluetooth"
     assert any(d.name == "USE_ESP32_BLE_SWITCH" for d in CORE.defines)
 
 

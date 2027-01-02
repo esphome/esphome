@@ -25,17 +25,17 @@ const StringRef EMPTY_NAME;
 }  // namespace
 
 const StringRef &EntityBase::get_name() const {
-  const char *key = this->name_.progmem_ptr();
+  const char *key = this->info_->name.progmem_ptr();
   for (NameCopy *copy = name_copies; copy != nullptr; copy = copy->next) {
     if (copy->key == key)
       return copy->ref;
   }
-  size_t len = this->name_.size();
+  size_t len = this->info_->name.size();
   void *mem = malloc(sizeof(NameCopy) + len + 1);  // NOLINT(cppcoreguidelines-no-malloc)
   if (mem == nullptr)
     return EMPTY_NAME;
   char *buf = static_cast<char *>(mem) + sizeof(NameCopy);
-  this->name_.write_to(buf, len + 1);
+  this->info_->name.write_to(buf, len + 1);
   name_copies = new (mem) NameCopy{name_copies, key, StringRef(buf, len)};
   return name_copies->ref;
 }
@@ -49,51 +49,54 @@ auto name_reader(const ProgmemStringRef &name) {
 }
 }  // namespace
 
-void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields) {
-  this->name_ = ProgmemStringRef(name, ESPHOME_strlen_P(name));
-  if (this->name_.empty()) {
-    StringRef fallback;
-#ifdef USE_DEVICES
-    if (this->device_ != nullptr) {
-      fallback = StringRef(this->device_->get_name());
-    } else
+const EntityInfo EMPTY_ENTITY_INFO PROGMEM{.fields = 1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT};
+
+#ifdef ESPHOME_ENTITY_INFO_COUNT
+void EntityBase::use_entity_info_(uint32_t index) { this->set_entity_info_(&ENTITY_INFOS[index]); }
 #endif
-    {
-      // Bug-for-bug compatibility with OLD behavior:
-      // - With MAC suffix: OLD code used App.get_friendly_name() directly (no fallback)
-      // - Without MAC suffix: OLD code used pre-computed object_id with fallback to device name
-      const auto &friendly = App.get_friendly_name();
-      if constexpr (Application::is_name_add_mac_suffix_enabled()) {
-        // MAC suffix enabled - use friendly_name directly (even if empty) for compatibility
-        fallback = friendly;
-      } else {
-        // No MAC suffix - fallback to device name if friendly_name is empty
-        fallback = !friendly.empty() ? friendly : App.get_name();
-      }
-    }
-    this->name_ = ProgmemStringRef(fallback);
-    this->flags_.has_own_name = false;
-  } else {
-    this->flags_.has_own_name = true;
+
+EntityInfo *EntityBase::ram_info_() {
+  if (!this->flags_.info_in_ram) {
+    this->info_ = new EntityInfo(progmem_load(this->info_));  // NOLINT(cppcoreguidelines-owning-memory)
+    this->flags_.info_in_ram = true;
   }
-  // Codegen precomputes the key of a static name; a fallback name, or a caller that sets up an entity
-  // by hand and passes 0, is hashed at runtime
-  if (!this->flags_.has_own_name || entity_key == 0)
-    entity_key = fnv1_hash_bytes(this->name_.size(), name_reader(this->name_));
-  this->entity_key_ = entity_key;
-  // Unpack entity string table indices and flags from entity_fields.
-#ifdef USE_ENTITY_DEVICE_CLASS
-  this->device_class_idx_ = (entity_fields >> ENTITY_FIELD_DC_SHIFT) & 0xFF;
+  return const_cast<EntityInfo *>(this->info_);
+}
+
+void EntityBase::set_fallback_info_(EntityInfo *info) {
+  StringRef fallback;
+#ifdef USE_DEVICES
+  if (info->device != nullptr) {
+    fallback = StringRef(info->device->get_name());
+  } else
 #endif
-#ifdef USE_ENTITY_UNIT_OF_MEASUREMENT
-  this->uom_idx_ = (entity_fields >> ENTITY_FIELD_UOM_SHIFT) & 0xFF;
-#endif
-#ifdef USE_ENTITY_ICON
-  this->icon_idx_ = (entity_fields >> ENTITY_FIELD_ICON_SHIFT) & 0xFF;
-#endif
+  {
+    const auto &friendly = App.get_friendly_name();
+    if constexpr (Application::is_name_add_mac_suffix_enabled()) {
+      // Kept for compatibility, even if empty
+      fallback = friendly;
+    } else {
+      fallback = !friendly.empty() ? friendly : App.get_name();
+    }
+  }
+  info->name = ProgmemStringRef(fallback);
+  info->key = fnv1_hash_bytes(fallback.c_str(), fallback.size());
+  this->set_entity_info_(info);
+  this->flags_.info_in_ram = true;
+}
+
+void EntityBase::configure_entity_(const char *name, uint32_t entity_key, uint32_t entity_fields) {
+  EntityInfo *info = this->ram_info_();
+  info->name = ProgmemStringRef(name, ESPHOME_strlen_P(name));
+  info->fields = entity_fields;
+  if (info->name.empty()) {
+    info->fields |= 1UL << ENTITY_FIELD_FALLBACK_NAME_SHIFT;
+    this->set_fallback_info_(info);
+    return;
+  }
+  // 0: hash the name here
+  info->key = entity_key != 0 ? entity_key : fnv1_hash_bytes(info->name.size(), name_reader(info->name));
   this->flags_.internal = (entity_fields >> ENTITY_FIELD_INTERNAL_SHIFT) & 1;
-  this->flags_.disabled_by_default = (entity_fields >> ENTITY_FIELD_DISABLED_BY_DEFAULT_SHIFT) & 1;
-  this->flags_.entity_category = (entity_fields >> ENTITY_FIELD_ENTITY_CATEGORY_SHIFT) & 0x3;
 }
 
 void EntityBase::set_internal(bool internal) {
@@ -114,7 +117,7 @@ static ProgmemStringRef table_ref(const char *s) { return {s, ESPHOME_strlen_P(s
 
 ProgmemStringRef EntityBase::get_device_class_progmem() const {
 #ifdef USE_ENTITY_DEVICE_CLASS
-  return table_ref(entity_device_class_lookup(this->device_class_idx_));
+  return table_ref(entity_device_class_lookup(this->field_<ENTITY_FIELD_DC_SHIFT, 0xFF>()));
 #else
   return {};
 #endif
@@ -132,14 +135,14 @@ const char *EntityBase::get_device_class_to([[maybe_unused]] std::span<char, MAX
 // Entity unit of measurement (from index)
 StringRef EntityBase::get_unit_of_measurement_ref() const {
 #ifdef USE_ENTITY_UNIT_OF_MEASUREMENT
-  return StringRef(entity_uom_lookup(this->uom_idx_));
+  return StringRef(entity_uom_lookup(this->field_<ENTITY_FIELD_UOM_SHIFT, 0xFF>()));
 #else
   return StringRef(entity_uom_lookup(0));
 #endif
 }
 ProgmemStringRef EntityBase::get_icon_progmem() const {
 #ifdef USE_ENTITY_ICON
-  return table_ref(entity_icon_lookup(this->icon_idx_));
+  return table_ref(entity_icon_lookup(this->field_<ENTITY_FIELD_ICON_SHIFT, 0xFF>()));
 #else
   return {};
 #endif
@@ -170,7 +173,7 @@ StringRef EntityBase::get_object_id_to(std::span<char, OBJECT_ID_MAX_LEN> buf) c
 // Named entities historically got this hash from Python codegen, which sanitized per UTF-8 code
 // point; entities without their own name hashed their fallback name per byte at runtime.
 uint32_t EntityBase::calc_old_object_id_hash_() const {
-  return fnv1_hash_object_id(this->name_.size(), name_reader(this->name_), this->flags_.has_own_name);
+  return fnv1_hash_object_id(this->info_->name.size(), name_reader(this->info_->name), this->has_own_name());
 }
 
 void EntityBase::migrate_entity_preference_([[maybe_unused]] ESPPreferenceObject &pref, [[maybe_unused]] size_t size,

@@ -1,6 +1,7 @@
 """Tests for the button component"""
 
 from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from tests.testing_helpers import get_entity_info
 
 
 def test_button_is_setup(generate_main):
@@ -29,10 +30,7 @@ def test_button_sets_mandatory_fields(generate_main):
     main_cpp = generate_main("tests/component_tests/button/test_button.yaml")
 
     # Then
-    assert (
-        'esphome::Application::configure_button(wol_1, ESPHOME_PSTR("wol_test_1"),'
-        in main_cpp
-    )
+    assert get_entity_info(main_cpp, "wol_1").name == "wol_test_1"
     assert "wol_2->set_macaddr(18, 52, 86, 120, 144, 171);" in main_cpp
 
 

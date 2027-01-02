@@ -1,0 +1,34 @@
+"""configure_entity_() is codegen only; external calls are kept working as a courtesy."""
+
+from __future__ import annotations
+
+from aioesphomeapi import EntityCategory
+import pytest
+
+from esphome.helpers import fnv1_hash_name
+
+from .types import APIClientConnectedFactory, RunCompiledFunction
+
+
+@pytest.mark.asyncio
+async def test_runtime_entity_names(
+    yaml_config: str,
+    run_compiled: RunCompiledFunction,
+    api_client_connected: APIClientConnectedFactory,
+) -> None:
+    """Names set before and during setup(), on the main device and a sub-device."""
+    async with run_compiled(yaml_config), api_client_connected() as client:
+        entities, _ = await client.list_entities_services()
+        pump = (await client.device_info()).devices[0].device_id
+    assert {(entity.device_id, entity.name): entity.key for entity in entities} == {
+        (0, "Named Before Setup"): fnv1_hash_name("Named Before Setup"),
+        (0, "Named In Setup"): fnv1_hash_name("Named In Setup"),
+        (0, "Renamed In Setup"): fnv1_hash_name("Renamed In Setup"),
+        (0, "Fixed Name"): fnv1_hash_name("Fixed Name"),
+        (pump, ""): fnv1_hash_name("Pump"),
+        (pump, "Renamed In Setup"): fnv1_hash_name("Renamed In Setup"),
+        (pump, "Moved"): fnv1_hash_name("Moved"),
+    }
+    moved = next(entity for entity in entities if entity.name == "Moved")
+    assert moved.unit_of_measurement == "L"
+    assert moved.entity_category is EntityCategory.DIAGNOSTIC

@@ -3,6 +3,7 @@
 import re
 
 from tests.component_tests.helpers import INTERNAL_BIT, extract_packed_value
+from tests.testing_helpers import get_entity_info
 
 
 def test_binary_sensor_is_setup(generate_main):
@@ -33,10 +34,7 @@ def test_binary_sensor_sets_mandatory_fields(generate_main):
     )
 
     # Then
-    assert (
-        'esphome::Application::configure_binary_sensor(bs_1, ESPHOME_PSTR("test bs1"),'
-        in main_cpp
-    )
+    assert get_entity_info(main_cpp, "bs_1").name == "test bs1"
     assert "bs_1->set_pin(" in main_cpp
 
 
