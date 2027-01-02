@@ -1,0 +1,48 @@
+esphome:
+  name: test
+
+esp8266:
+  board: d1_mini_lite
+
+logger:
+
+wifi:
+  ssid: test
+  password: password1
+
+mqtt:
+  broker: 127.0.0.1
+
+sensor:
+  - platform: template
+    id: s_auto
+    name: With automations
+    mqtt_id: s_auto_mqtt
+    on_value:
+      - logger.log: value
+    on_raw_value:
+      - logger.log: raw
+  - platform: template
+    id: s_plain
+    name: Plain
+    internal: true
+  - platform: copy
+    id: s_copy
+    name: Copy
+    source_id: s_auto
+    mqtt_id: s_copy_mqtt
+  - platform: template
+    id: src_deriv
+  - platform: template
+    id: src_thresh
+  - platform: template
+    id: src_other
+  - platform: derivative
+    id: deriv
+    sensor: src_deriv
+
+binary_sensor:
+  - platform: analog_threshold
+    id: thresh
+    sensor_id: src_thresh
+    threshold: 5

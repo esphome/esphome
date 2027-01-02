@@ -61,15 +61,16 @@ namespace esphome::zigbee {
 
 class ZigbeeSensor final : public ZigbeeEntity, public Component {
  public:
-  explicit ZigbeeSensor(sensor::Sensor *sensor);
+  // The sensor argument is unused; _add_zigbee_ep() constructs every endpoint with its entity
+  explicit ZigbeeSensor(sensor::Sensor * /*sensor*/) {}
   void set_cluster_attributes(AnalogAttrs &cluster_attributes) { this->cluster_attributes_ = &cluster_attributes; }
 
-  void setup() override;
+  /// From the sensor's listener block.
+  void on_sensor_state(float state);
   void dump_config() override;
 
  protected:
   AnalogAttrs *cluster_attributes_{nullptr};
-  sensor::Sensor *sensor_{nullptr};
 };
 
 }  // namespace esphome::zigbee
