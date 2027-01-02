@@ -502,6 +502,27 @@ TEST_F(HomematicIPTest, AConfirmedCommandIsNotRepeatedMuchLater) {
   EXPECT_EQ(this->relay_->state, by_hand);
 }
 
+// Every number can be that of the first report
+TEST_F(HomematicIPTest, ACommandThatWaitsIsDroppedByTheFirstReport) {
+  for (const uint8_t number : {0, 1, 255}) {
+    SCOPED_TRACE(int{number});
+    this->pair_();
+    this->radio_.is_polite = true;
+    this->wait_for_free_commands_();
+    this->restart_();
+    for (int i = 0; i < 12; i++) {
+      this->relay_->control(i % 2 == 0);
+      this->run_(500);
+    }
+    ASSERT_FALSE(this->switch_.relay);
+    this->relay_->control(false);
+    this->switch_.sequence = number;
+    this->switch_.switch_by_hand(true);
+    this->run_(40000);
+    EXPECT_TRUE(this->switch_.relay);
+  }
+}
+
 TEST_F(HomematicIPTest, ACommandThatWaitsIsDroppedByHandButNotANewerOne) {
   this->pair_();
   for (const bool is_automated : {false, true}) {

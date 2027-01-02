@@ -40,8 +40,8 @@ void HomematicIPCover::control(const cover::CoverCall &call) {
 bool HomematicIPCover::on_status(const Status &status) {
   const auto value = status.find(VALUE_TYPE_SHUTTER, this->device_->state_channel());
   const auto target = status.find(VALUE_TYPE_SHUTTER, this->device_->command_channel());
-  if (status.is_waiting && status.is_reply()) {
-    this->sent_level_ = LEVEL_UNKNOWN;  // This can be the answer to the command before it, which is not known here
+  if (status.is_answer_to_last) {
+    this->sent_level_ = LEVEL_UNKNOWN;
   } else if (!status.command.empty() && !status.is_waiting) {
     const bool has_level = status.command[0] == COMMAND_SET_LEVELS && !status.message.empty();  // Else it was lost
     this->sent_level_ = has_level ? status.command[3] : LEVEL_UNKNOWN;

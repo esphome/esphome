@@ -78,6 +78,8 @@ struct Status {
   bool is_waiting{false};
   /// The device sent it by itself. Not again, as it can then be older than the last command.
   bool is_new_report{false};
+  /// While a newer command waits, it shows for the first time what the last one did, which is not known here.
+  bool is_answer_to_last{false};
 };
 
 /// How often a device gets a command. An automation that got stuck may send them all the time, and use up the airtime
@@ -559,6 +561,8 @@ class Device final {
   uint16_t status_channels_;  // One bit for each channel
   uint16_t unasked_channels_{0};
   uint16_t failures_{0};  // In sends, so that the frames of an interrupted exchange count as well
+  static constexpr uint16_t NO_REPORT = 0xFFFF;
+  uint16_t last_report_{NO_REPORT};  // Its number, which can be any byte
 #ifdef USE_HOMEMATICIP_SETTINGS
   uint16_t sent_value_{0};
 #endif
@@ -570,7 +574,6 @@ class Device final {
   bool is_sleeping_{false};
 #endif
   uint8_t requested_{0};
-  uint8_t last_report_{0};                // Its number
   uint8_t sequence_{0};                   // Of the last message to the device, which its answer contains
   StaticRingBuffer<uint8_t, 4> answers_;  // Sequence numbers of messages to answer, as a button can be pressed again
 #ifdef USE_HOMEMATICIP_SETTINGS

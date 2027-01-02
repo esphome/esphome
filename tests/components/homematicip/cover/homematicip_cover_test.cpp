@@ -601,6 +601,22 @@ TEST_F(CoverTest, AMoveThatWaitsIsDroppedWhenSomeoneStopsTheShutter) {
   }
 }
 
+// Its state says nothing new about the last move, which was answered long ago
+TEST_F(CoverTest, AMoveThatWaitsIsDroppedByHandAlsoAfterAQuestion) {
+  this->pair_(this->shutter_);
+  this->use_all_commands_(0);
+  this->move_(1);
+  this->run_(2000);
+  this->device_->request_status();
+  this->run_(1000);
+  ASSERT_EQ(this->shutter_.direction, 0xA0);
+  this->shutter_.direction = 0;
+  this->shutter_.report(this->shutter_.status(), 0x85);
+  const float level = this->shutter_.level;
+  this->run_(50000);
+  EXPECT_FLOAT_EQ(this->shutter_.level, level);
+}
+
 // The second command came before the first one was confirmed
 TEST_F(CoverTest, AMoveThatWaitsAfterAQuickCommandDoesNotUndoWhatSomeoneDidByHand) {
   this->pair_(this->shutter_);
