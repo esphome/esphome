@@ -109,13 +109,19 @@ OTAResponseTypes ESP8266OTABackend::begin(size_t image_size, OTAType ota_type) {
     return OTA_RESPONSE_ERROR_ESP8266_NOT_ENOUGH_SPACE;
   }
 
-  // Allocate buffer for sector writes (use smaller buffer if memory constrained)
+  // Allocate buffer for sector writes (use smaller buffer if memory constrained or too fragmented).
+  // ESP8266's umm_malloc guarantees 4-byte aligned allocations, which is required for spi_flash_write().
+  // RAMAllocator because plain new restarts the device when it fails.
+  RAMAllocator<uint8_t> allocator;
   // NOLINTNEXTLINE(readability-static-accessed-through-instance)
-  this->buffer_size_ = (ESP.getFreeHeap() > 2 * FLASH_SECTOR_SIZE) ? FLASH_SECTOR_SIZE : MIN_BUFFER_SIZE;
-
-  // ESP8266's umm_malloc guarantees 4-byte aligned allocations, which is required
-  // for spi_flash_write(). This is the same pattern used by Arduino's Updater class.
-  this->buffer_ = make_unique<uint8_t[]>(this->buffer_size_);
+  if (ESP.getFreeHeap() > 2 * FLASH_SECTOR_SIZE) {
+    this->buffer_size_ = FLASH_SECTOR_SIZE;
+    this->buffer_ = allocator.make_unique_array_for_overwrite(FLASH_SECTOR_SIZE);
+  }
+  if (!this->buffer_) {
+    this->buffer_size_ = MIN_BUFFER_SIZE;
+    this->buffer_ = allocator.make_unique_array_for_overwrite(MIN_BUFFER_SIZE);
+  }
   if (!this->buffer_) {
     return OTA_RESPONSE_ERROR_UNKNOWN;
   }
