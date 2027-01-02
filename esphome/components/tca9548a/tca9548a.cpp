@@ -29,7 +29,6 @@ i2c::ErrorCode TCA9548AChannel::run_(const Transfer &transfer) {
   if (err != i2c::ERROR_OK)
     return err;
   err = this->forward_(transfer);
-  // The multiplexer answered both the select and the deselect, so an earlier error is over
   if (this->parent_->disable_all_channels())
     this->parent_->status_clear_error();
   return err;
@@ -91,12 +90,12 @@ i2c::ErrorCode TCA9548AChannel::transfer_(uint32_t select_frequency, const Trans
     return this->forward_(transfer);
   }
   auto err = this->switch_bus_(transfer_frequency);
-  switched = err == i2c::ERROR_OK;
-  if (switched) {
+  const bool to_port = err == i2c::ERROR_OK;
+  if (to_port) {
     err = this->forward_(transfer);
   }
   const i2c::ErrorCode restored = this->switch_bus_(select_frequency);
-  switched = switched && restored == i2c::ERROR_OK;
+  switched = to_port && restored == i2c::ERROR_OK;
   return err != i2c::ERROR_OK ? err : restored;
 }
 
