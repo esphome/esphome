@@ -336,24 +336,6 @@ def validate_peer(value: Any) -> Any:
     return cv.mac_address(value)
 
 
-def _validate_raw_data(value: Any) -> str | list:
-    if isinstance(value, str):
-        if len(value) > MAX_ESPNOW_PACKET_SIZE:
-            raise cv.Invalid(
-                f"'{CONF_DATA}' must be at most {MAX_ESPNOW_PACKET_SIZE} characters long, got {len(value)}"
-            )
-        return value
-    if isinstance(value, list):
-        if len(value) > MAX_ESPNOW_PACKET_SIZE:
-            raise cv.Invalid(
-                f"'{CONF_DATA}' must be at most {MAX_ESPNOW_PACKET_SIZE} bytes long, got {len(value)}"
-            )
-        return cv.Schema([cv.hex_uint8_t])(value)
-    raise cv.Invalid(
-        f"'{CONF_DATA}' must either be a string wrapped in quotes or a list of bytes"
-    )
-
-
 def _mac_bytes(address: core.MACAddress) -> list[HexInt]:
     return [HexInt(p) for p in address.parts]
 
@@ -378,7 +360,9 @@ PEER_SCHEMA = cv.Schema(
 
 SEND_SCHEMA = PEER_SCHEMA.extend(
     {
-        cv.Required(CONF_DATA): cv.templatable(_validate_raw_data),
+        cv.Required(CONF_DATA): cv.templatable(
+            cv.All(cv.raw_data, cv.Length(max=MAX_ESPNOW_PACKET_SIZE))
+        ),
         cv.Optional(CONF_ON_SENT): automation.validate_action_list,
         cv.Optional(CONF_ON_ERROR): automation.validate_action_list,
         cv.Optional(CONF_WAIT_FOR_SENT, default=True): cv.boolean,
@@ -429,11 +413,12 @@ async def send_action(
 
     await register_peer(var, config, args)
 
-    data = config[CONF_DATA]
-    if isinstance(data, str):
-        data = list(data.encode())
     await automation.templatable_bytes(
-        data, args, var.set_data_template, var.set_data_static, "espnow_data"
+        config[CONF_DATA],
+        args,
+        var.set_data_template,
+        var.set_data_static,
+        "espnow_data",
     )
 
     cg.add(var.set_wait_for_sent(config[CONF_WAIT_FOR_SENT]))

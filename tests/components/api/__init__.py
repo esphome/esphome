@@ -59,6 +59,20 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
                         ID(f"iterator_{platform}_{index}", True, entity_type)
                     )
                     app_lists.add_entity(platform, var)
+            # test_humidifier_command.cpp; the entity type is a test class, so its header comes before the storage
+            cg.add_define(app_lists.use_define("humidifier"))
+            cg.add_global(cg.RawStatement('#include "api/api_test_humidifier.h"'))
+            var = cg.new_Pvariable(
+                ID(
+                    "api_test_humidifier",
+                    True,
+                    cg.esphome_ns.namespace("api")
+                    .namespace("testing")
+                    .class_("APITestHumidifier"),
+                ),
+                0,
+            )
+            app_lists.add_entity("humidifier", var)
         cg.add_define("API_MAX_SEND_QUEUE", 8)
         cg.add_define("API_KEEPALIVE_TIMEOUT_MS", 60000)
         # Three, so the update check tests can mix plain clients and checkers
@@ -69,6 +83,7 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     manifest.dependencies = [
         *manifest.dependencies,
         "binary_sensor",
+        "humidifier",
         "sensor",
         "text_sensor",
         "update",

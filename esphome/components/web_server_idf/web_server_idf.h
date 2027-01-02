@@ -228,12 +228,14 @@ class AsyncWebServer {
   AsyncWebServer(uint16_t port) : port_(port) {};
   ~AsyncWebServer() { this->end(); }
 
+  /// Main loop only, at most once; the server may already be running.
   // NOLINTNEXTLINE(readability-identifier-naming)
   template<typename F> void onNotFound(F &&fn) {
     static_assert(
         Callback<void(AsyncWebServerRequest *)>::fits_inline<F>(),
         "pass a non-mutable lambda capturing at most one pointer, such as [this]; keep other state in members");
     this->on_not_found_ = Callback<void(AsyncWebServerRequest *)>::create(std::forward<F>(fn));
+    this->has_not_found_.store(1, std::memory_order_release);
   }
 
   void begin();
@@ -246,11 +248,9 @@ class AsyncWebServer {
   }
 #endif
 
+  /// Main loop only; the server may already be running. Handlers are never removed, so do not delete one.
   // NOLINTNEXTLINE(readability-identifier-naming)
-  AsyncWebHandler &addHandler(AsyncWebHandler *handler) {
-    this->handlers_.push_back(handler);
-    return *handler;
-  }
+  AsyncWebHandler &addHandler(AsyncWebHandler *handler);
 
   httpd_handle_t get_server() { return this->server_; }
 
@@ -259,6 +259,8 @@ class AsyncWebServer {
 #ifdef USE_WEBSERVER_SSL
   uint16_t running_port_{};  // port of the running listener, 0 once httpd frees it
 #endif
+  // Set once on_not_found_ is complete; uint8_t because atomic<bool> loads are out-of-line calls on Xtensa
+  std::atomic<uint8_t> has_not_found_{0};
   httpd_handle_t server_{};
 #ifdef USE_WEBSERVER_SSL
   const char *ssl_certificate_{nullptr};
@@ -275,7 +277,16 @@ class AsyncWebServer {
 #ifdef USE_WEBSERVER_OTA
   esp_err_t handle_multipart_upload_(httpd_req_t *r, const char *content_type);
 #endif
-  std::vector<AsyncWebHandler *> handlers_;
+  /// The first handler that accepts the request, or nullptr.
+  AsyncWebHandler *find_handler_(AsyncWebServerRequest *request) const;
+
+  struct HandlerNode {
+    AsyncWebHandler *handler;
+    std::atomic<HandlerNode *> next{nullptr};
+  };
+  // The HTTP task reads the handlers and on_not_found_ while the main loop may still add to them.
+  // The list only grows at its end and is never freed.
+  std::atomic<HandlerNode *> handlers_{nullptr};
   Callback<void(AsyncWebServerRequest *)> on_not_found_{};
 };
 

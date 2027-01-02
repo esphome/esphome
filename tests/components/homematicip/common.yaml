@@ -158,6 +158,13 @@ button:
       - homematicip.pair:
           number: !lambda return 2;
           code: !lambda return "XX01SG3014F711A000000000000002DLKFFEEDDCCBBAA99887766554433221100";
+  - platform: template
+    name: Unpair lights
+    on_press:
+      - homematicip.unpair:
+          number: 1
+      - homematicip.unpair:
+          number: !lambda return 2;
 
 script:
   - id: homematicip_stairs

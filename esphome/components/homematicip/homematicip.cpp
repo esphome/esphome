@@ -64,7 +64,7 @@ static constexpr uint32_t PRESS_REPEAT_MS = 30000;  // Without an answer, the de
 // Frames from a press to the one that proves it. The device may answer earlier requests for its counter in between.
 static constexpr uint32_t MAX_UNVERIFIED_FRAMES = 3;
 #endif
-static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;  // Someone can hold back a press or a proof, to send it later
+static constexpr uint32_t MAX_UNVERIFIED_MS = 10000;  // Someone can hold back a message or a proof, to send it later
 static constexpr uint32_t PAIRING_DELAY_MS = 170;     // A router repeats a request to be paired in the meantime
 static constexpr uint32_t PAIRING_TIME_MS = 5 * 60 * 1000;  // Devices ask for 3 minutes after a press of their button
 static constexpr uint32_t ACKNOWLEDGEMENT_TIMEOUT_MS = 150;
@@ -437,15 +437,20 @@ Frame HomematicIP::make_task_(Device &device, Task task) {
 Frame HomematicIP::make_reply_(Device &device, const Frame &frame) {
   // After pairing, the device ignores everything else until it knows the counter. For a press, or a message of a device
   // that then sleeps again, this also works as an acknowledgement. The reply shows whether it was sent just before.
-#ifdef USE_HOMEMATICIP_SLEEPING
-  const bool needs_proof = is_press(frame) || (device.is_sleeping_ && is_message(frame));
-#else
-  const bool needs_proof = is_press(frame);
-#endif
+  // Someone could also have recorded that a device was ready to be unpaired.
+  const bool needs_proof = is_press(frame) || (device.sleeps_() && is_message(frame)) ||
+                           (device.is_unpairing_() && frame.content() != Content::CONTENT_COUNTER);
   if ((confirms_pairing(frame) || (!device.verified_ && needs_proof)) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REQUEST, frame.counter());
   if (is_counter(frame, COUNTER_REQUEST) && this->has_counter_())
     return this->make_counter_(device, COUNTER_REPLY, frame.counter());
+  if (device.is_unpairing_() && this->has_counter_()) {
+    // In place of the acknowledgement, as a device with a battery sleeps after that
+    const uint8_t message[] = {is_ready_to_unpair(frame) ? UNPAIRING_CONFIRMATION : UNPAIRING_REQUEST};
+    Frame reply = this->seal_(device, Content::CONTENT_NETWORK_MANAGEMENT, message);
+    reply.set_acknowledges();
+    return reply;
+  }
   return Frame::acknowledgement(frame);
 }
 
@@ -561,6 +566,34 @@ void HomematicIP::pair(uint32_t number, const std::string &code) {
   this->pairing_reply_ = {};  // It may be for another device, which would get the same address
 }
 
+#ifdef USE_HOMEMATICIP_UNPAIR
+void HomematicIP::unpair(uint32_t number) {
+  auto *const device = std::ranges::find(this->devices_, this->address_ + number, &Device::address_);
+  if (device == this->devices_.end()) {
+    ESP_LOGE(TAG, "Device %" PRIu32 " is not in the configuration", number);
+    return;
+  }
+  ESP_LOGI(TAG, "Device %" PRIu32 ": will be unpaired when it sends something", number);
+  if (this->pairing_.device == *device) {  // Else it would be paired again when it asks next
+    this->pairing_ = {};
+    this->pairing_reply_ = {};
+  }
+  (*device)->unpairing_ = true;
+  (*device)->request_(Task::TASK_STATUS);  // So that it does so now
+}
+#endif
+
+bool HomematicIP::drop_requests_(Device &device) {
+  if (this->exchange_.device == &device)
+    this->release_exchange_(false);  // A command may wait for its end
+  const bool has_command = !device.command_.empty() || device.is_requested_(Task::TASK_COMMAND);
+  device.requested_ = 0;
+  device.is_interrupted_ = false;
+  device.drop_levels_();
+  device.answers_.clear();
+  return has_command;
+}
+
 void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &request, uint32_t now) {
   Pairing &pairing = this->pairing_;
   // The device will count from the next counter of this side, which is set to the time first
@@ -579,6 +612,17 @@ void HomematicIP::accept_pairing_(const Frame &frame, const PairingRequest &requ
       make_pairing_accept(pairing.label, request, this->network_key_, pairing.device->address_, counter, random);
   this->pairing_reply_ = Frame::plain(this->address_, frame.source(), Content::CONTENT_NETWORK_MANAGEMENT, accept);
   this->pairing_reply_at_ = now + PAIRING_DELAY_MS;
+#ifdef USE_HOMEMATICIP_UNPAIR
+  Device &device = *pairing.device;
+  device.unpaired_ = false;
+  if (std::exchange(device.unpairing_, false) && this->drop_requests_(device)) {
+    // Last, as an automation can end this pairing then
+    this->report_failure_(device, LOG_STR("command dropped, as it was unpaired"));
+    // It may also send the command again, but the next device must not get it either
+    this->drop_requests_(device);
+    device.command_.clear();
+  }
+#endif
 }
 
 void HomematicIP::receive_from_device_(Device &device, Frame &frame, float rssi, uint32_t now) {
@@ -589,6 +633,7 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, float rssi,
     return;  // Recorded and sent again by someone else
   const bool repeated = device.verified_ && counter == device.counter_;
   this->last_received_ = now;
+  bool is_confirmed = false;
   // Also to a repeated frame, as the device missed the first reply. One that cannot be sent would use up a counter.
   if (this->can_reply_()) {
     const Frame reply = this->make_reply_(device, frame);
@@ -598,16 +643,38 @@ void HomematicIP::receive_from_device_(Device &device, Frame &frame, float rssi,
     if (millis() - now >= REPLY_DELAY_MS + REPLY_WINDOW_MS || !this->send_(reply, this->reply_airtime_)) {
       ESP_LOGW(TAG, "No reply sent in time, as the radio was busy");
       this->reply_airtime_.add(30);  // It may have used up a counter, and these must stay behind the clock
+    } else {
+      is_confirmed = !reply.is_acknowledgement();
     }
   } else if (this->request_log_.allow(now)) {
     ESP_LOGW(TAG, "No reply sent, as the airtime for replies is used up");
   }
+  if (device.is_unpairing_() && is_ready_to_unpair(frame) && !is_confirmed)
+    return;  // It is still paired, so this starts again
   if (!repeated)
     this->handle_message_(device, frame, rssi, now);
 }
 
+void HomematicIP::finish_unpairing_(Device &device, uint32_t counter, uint32_t now) {
+  ESP_LOGI(TAG, "Device %" PRIu32 ": unpaired", this->number_(device));
+#ifdef USE_HOMEMATICIP_UNPAIR
+  device.unpaired_ = true;
+#endif
+  this->drop_requests_(device);
+  device.counter_ = counter;
+#ifdef USE_HOMEMATICIP_SLEEPING
+  this->cancel_timeout(this->number_(device));
+#endif
+  device.publish_({}, true);
+  device.publish_contact_(false, NAN, now);  // Last, as an automation can send a command then
+}
+
 void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi, uint32_t now) {
   const uint32_t counter = frame.counter();
+  if (device.is_unpairing_() && device.verified_ && is_ready_to_unpair(frame)) {
+    this->finish_unpairing_(device, counter, now);
+    return;
+  }
   const auto payload = frame.payload();
   // A lower counter is that of a recording from an earlier pairing
   const bool is_paired = this->pairing_.device == &device && counter >= this->pairing_.counter;
@@ -653,10 +720,8 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     }
   }
   if (!device.verified_) {
-#ifdef USE_HOMEMATICIP_SLEEPING
-    if (device.is_sleeping_ && is_message(frame))
-      this->unverified_ = frame;
-#endif
+    if (is_message(frame) && !is_press(frame))
+      this->hold_message_(device, frame, now);
 #ifdef USE_HOMEMATICIP_CUSTOM
     if (device.is_custom_())
       this->log_unused_(device, frame, LOG_STR("may have sent"));  // As it can also be a recording
@@ -678,7 +743,8 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
     return;
   }
   device.counter_ = counter;
-  device.publish_contact_(true, rssi, now);
+  if (!device.is_unpaired_())  // It may send one more message when it has forgotten the key
+    device.publish_contact_(true, rssi, now);
 #ifdef USE_HOMEMATICIP_SLEEPING
   this->expect_message_(device);
 #endif
@@ -695,16 +761,16 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
   device.unverified_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next press
 #endif
-#ifdef USE_HOMEMATICIP_SLEEPING
-  if (this->unverified_.source() == frame.source()) {  // Only a device that sleeps leaves one
-    const Frame last = std::exchange(this->unverified_, {});
-    if (last.counter() + 1 == counter) {  // So the device sent it just before
+  device.held_counter_ = 0;  // A recording from an earlier pairing can have a higher one than the next message
+  // The message before this one. Without an answer to it, some devices carry out nothing for 13 s.
+  if (Frame &held = this->held_message_(device); held.source() == frame.source()) {
+    const Frame last = std::exchange(held, {});
+    if (last.counter() + 1 == counter && now - device.held_at_ < MAX_UNVERIFIED_MS) {
       this->receive_application_(device, last.payload(), now);
     } else {
       this->log_ignored_(device, LOG_STR("message"));
     }
   }
-#endif
   if (is_message(frame)) {
     this->receive_application_(device, payload, now);
 #ifdef USE_HOMEMATICIP_CUSTOM
@@ -714,11 +780,27 @@ void HomematicIP::handle_message_(Device &device, const Frame &frame, float rssi
   }
 }
 
-#if defined(USE_HOMEMATICIP_BUTTON_PUBLISHER) || defined(USE_HOMEMATICIP_SLEEPING)
+void HomematicIP::hold_message_(Device &device, const Frame &frame, uint32_t now) {
+  if (device.is_custom_())
+    return;  // It may start something, which must not happen twice
+  // After a restart, the hub asks for the state instead. It cannot ask a device that sleeps.
+  if (device.counter_ == 0 && !device.sleeps_())
+    return;
+  const uint32_t counter = frame.counter();
+  if (counter == device.counter_)
+    return;  // It was used already
+  if (counter < device.held_counter_)
+    return;
+  if (counter > device.held_counter_) {  // Someone else can send the same one again any time, which is not newer
+    device.held_counter_ = counter;
+    device.held_at_ = now;
+  }
+  this->held_message_(device) = frame;
+}
+
 void HomematicIP::log_ignored_(const Device &device, const LogString *what) {
   ESP_LOGD(TAG, "Device %" PRIu32 ": %s ignored, as it may be a recording", this->number_(device), LOG_STR_ARG(what));
 }
-#endif
 
 #ifdef USE_HOMEMATICIP_CUSTOM
 void HomematicIP::log_message_(const Device &device, const LogString *verb, std::span<const uint8_t> message) {
@@ -815,6 +897,8 @@ void HomematicIP::receive_application_(Device &device, std::span<const uint8_t> 
     }
   }
 #endif
+  if (device.is_unpairing_())
+    return;  // The reply acknowledged it, and an answer could still be waiting when another device takes the number
   if (type == TYPE_TIME) {
     if (message[2] != TIME_REQUEST || !this->clock_->utcnow().is_valid())
       return;
@@ -963,7 +1047,7 @@ void HomematicIP::report_failure_(Device &device, const LogString *failure) {
 
 #ifdef USE_HOMEMATICIP_SLEEPING
 void HomematicIP::expect_message_(Device &device) {
-  if (!device.is_sleeping_)
+  if (!device.is_sleeping_ || device.is_unpaired_())
     return;
   this->set_timeout(this->number_(device), MAX_SILENCE_MS, [this, &device]() {
     device.verified_ = false;  // Someone could have recorded a message that did not arrive, to send it much later
@@ -981,6 +1065,13 @@ bool HomematicIP::start_exchange_(uint32_t now) {
   // They take turns, so that one that does not reply cannot hold up the others for long
   for (size_t i = 0, turn = this->next_device_; i < count; i++, turn = after(turn)) {
     Device *device = this->devices_[turn];
+    if (device->is_unpaired_() && device->requested_ != 0) {
+      if (device->retry_.ready(now) && this->drop_requests_(*device)) {
+        this->report_failure_(*device, LOG_STR("command dropped, as it was unpaired"));
+        device->retry_.mark(now);  // An automation may send it again each time
+      }
+      continue;
+    }
     const bool is_stop = device->has_stop_(now);
     if (only_stops && !is_stop)
       continue;

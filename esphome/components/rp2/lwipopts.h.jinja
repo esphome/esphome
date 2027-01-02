@@ -55,3 +55,10 @@
 // Listen backlog: match component needs
 #undef TCP_DEFAULT_LISTEN_BACKLOG
 #define TCP_DEFAULT_LISTEN_BACKLOG    {{ MEMP_NUM_TCP_PCB_LISTEN }}
+{%- if extra_options is defined %}
+{%- for name, value in extra_options | dictsort %}
+
+#undef {{ name }}
+#define {{ name }} {{ value }}
+{%- endfor %}
+{%- endif %}

@@ -1664,6 +1664,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "adafruit_feather_scorpio": {
         "name": "Adafruit Feather RP2040 SCORPIO",
@@ -1690,6 +1691,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "adafruit_itsybitsy": {
         "name": "Adafruit ItsyBitsy RP2040",
@@ -1721,6 +1723,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "adafruit_qtpy": {
         "name": "Adafruit QT Py RP2040",
@@ -1842,6 +1845,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "challenger_2350_nbiot": {
         "name": "iLabs Challenger 2350 NB-IoT",
@@ -1854,6 +1858,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "challenger_nb_2040_wifi": {
         "name": "iLabs Challenger NB 2040 WiFi",
@@ -1871,6 +1876,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "connectivity_2040_lte_wifi_ble": {
         "name": "iLabs Connectivity 2040 LTE/WiFi/BLE",
@@ -1920,6 +1926,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "degz_suibo": {
         "name": "Degz Robotics Suibo RP2040",
@@ -1977,6 +1984,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "ilabs_rpico32": {
         "name": "iLabs RPICO32",
@@ -2034,6 +2042,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "olimex_pico2xl": {
         "name": "Olimex Pico2XL",
@@ -2046,6 +2055,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "olimex_rp2040pico30": {
         "name": "Olimex RP2040-Pico30",
@@ -2083,18 +2093,21 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "pimoroni_pico_plus_2": {
         "name": "Pimoroni PicoPlus2",
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "pimoroni_pico_plus_2w": {
         "name": "Pimoroni PicoPlus2W",
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
         "wifi": True,
         "max_virtual_pin": 64,
     },
@@ -2243,18 +2256,21 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "sparkfun_iotnode_lorawanrp2350": {
         "name": "SparkFun IoT Node LoRaWAN",
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "sparkfun_iotredboard_rp2350": {
         "name": "SparkFun IoT RedBoard RP2350",
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
         "wifi": True,
     },
     "sparkfun_micromodrp2040": {
@@ -2272,6 +2288,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "sparkfun_thingplusrp2040": {
         "name": "SparkFun Thing Plus RP2040",
@@ -2283,6 +2300,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
         "wifi": True,
         "max_virtual_pin": 64,
     },
@@ -2291,6 +2309,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
         "wifi": True,
         "max_virtual_pin": 64,
     },
@@ -2306,6 +2325,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 29,
         "die": "A",
+        "psram": True,
     },
     "upesy_rp2040_devkit": {
         "name": "uPesy RP2040 DevKit",
@@ -2372,6 +2392,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "waveshare_rp2350_lcd_0_96": {
         "name": "Waveshare RP2350 LCD 0.96",
@@ -2384,6 +2405,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
     },
     "waveshare_rp2350_plus": {
         "name": "Waveshare RP2350 Plus",
@@ -2408,6 +2430,7 @@ BOARDS = {
         "mcu": "rp2350",
         "max_pin": 47,
         "die": "B",
+        "psram": True,
         "wifi": True,
     },
     "weact_rp2350b": {
