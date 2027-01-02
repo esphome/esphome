@@ -17,6 +17,15 @@ class CMT2300ASetup : public ::testing::Test {
     delay(1100);
     App.scheduler.call(millis());
   }
+  /// The radio reports the fault, and once it is gone, works again after the next check.
+  void expect_recovers() {
+    EXPECT_TRUE(this->hw.radio.status_has_warning());
+    this->hw.stuck_mode = 0;
+    this->hw.never_sent = false;
+    this->wait_for_check();
+    EXPECT_FALSE(this->hw.radio.status_has_warning());
+    EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NONE);
+  }
 
   RadioHardware &hw{new_radio()};
   Recorder &recorder{hw.recorder};
@@ -34,26 +43,29 @@ TEST_F(CMT2300ATest, SetupWritesTheRegistersAndReceives) {
   EXPECT_EQ(this->hw.mode, MODE_RX);
 }
 
-TEST_F(CMT2300ASetup, FailsWithoutARadio) {
-  this->hw.stuck_mode = 0x0F;  // As read from a line that nothing drives
+struct SetupFault {
+  const char *name;
+  void (*apply)(Chip &chip);
+};
+class CMT2300ASetupFault : public CMT2300ASetup, public ::testing::WithParamInterface<SetupFault> {};
+
+TEST_P(CMT2300ASetupFault, FailsWithoutAttachingTheInterrupt) {
+  GetParam().apply(this->hw);
   const uint32_t start = millis();
   this->hw.radio.call();
   EXPECT_LT(millis() - start, 100);
   EXPECT_TRUE(this->hw.radio.is_failed());
+  EXPECT_NE(this->hw.interrupt.get_interrupt_type(), gpio::INTERRUPT_RISING_EDGE);
   EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY);
 }
 
-TEST_F(CMT2300ASetup, FailsWhenARegisterIsNotWritten) {
-  this->hw.broken_register = 0x5F;
-  this->hw.radio.call();
-  EXPECT_TRUE(this->hw.radio.is_failed());
-}
-
-TEST_F(CMT2300ASetup, FailsWithoutTheInterruptPin) {
-  this->hw.interrupt_connected = false;
-  this->hw.radio.call();
-  EXPECT_TRUE(this->hw.radio.is_failed());
-}
+INSTANTIATE_TEST_SUITE_P(Faults, CMT2300ASetupFault,
+                         ::testing::Values(
+                             // As read from a line that nothing drives
+                             SetupFault{"NoRadio", [](Chip &chip) { chip.stuck_mode = 0x0F; }},
+                             SetupFault{"RegisterNotWritten", [](Chip &chip) { chip.broken_register = 0x5F; }},
+                             SetupFault{"NoInterruptPin", [](Chip &chip) { chip.interrupt_connected = false; }}),
+                         [](const ::testing::TestParamInfo<SetupFault> &info) { return std::string(info.param.name); });
 
 // The input of a pin can be off until it is set up
 TEST_F(CMT2300ASetup, SetsTheInterruptPinUpBeforeCheckingIt) {
@@ -70,12 +82,6 @@ TEST_F(CMT2300ASetup, SetsTheInterruptPinUpBeforeCheckingIt) {
 
 TEST_F(CMT2300ATest, AttachesTheInterrupt) {
   EXPECT_EQ(this->hw.interrupt.get_interrupt_type(), gpio::INTERRUPT_RISING_EDGE);
-}
-
-TEST_F(CMT2300ASetup, DoesNotAttachTheInterruptAfterAFailure) {
-  this->hw.interrupt_connected = false;
-  this->hw.radio.call();
-  EXPECT_NE(this->hw.interrupt.get_interrupt_type(), gpio::INTERRUPT_RISING_EDGE);
 }
 
 class CMT2300AInterruptPin : public CMT2300ASetup, public ::testing::WithParamInterface<uint8_t> {};
@@ -95,7 +101,7 @@ INSTANTIATE_TEST_SUITE_P(Outputs, CMT2300AInterruptPin, ::testing::Values(2, 3))
 
 // Values from the datasheet: 0x00 RX_ACTIVE, 0x0A TX_DONE, 0x19 PKT_DONE; 0x20 is the polarity, only in INT1's register
 TEST_F(CMT2300ATest, BothInterruptsCarryTheSameEvents) {
-  EXPECT_EQ(this->hw.reg(0x65), 0x20);
+  EXPECT_EQ(this->hw.regs[0x65], 0x20);
   EXPECT_EQ(this->hw.int1_controls, Bytes({0x00, 0x20, 0x00, 0x19}));
   EXPECT_EQ(this->hw.int2_controls, Bytes({0x00, 0x00, 0x00, 0x19}));
   this->hw.int1_controls.clear();
@@ -192,13 +198,27 @@ TEST_F(CMT2300ATest, WrongCrcTakesTheWaitingPacketWithIt) {
   EXPECT_EQ(this->hw.mode, MODE_RX);
 }
 
-// As if the FIFO was not emptied
-TEST_F(CMT2300ATest, NeedsTheCrcFlag) {
+struct CrcFlag {
+  bool crc_enable;
+  Packets expected;
+};
+class CMT2300ACrcFlag : public CMT2300ASetup, public ::testing::WithParamInterface<CrcFlag> {
+ protected:
+  void SetUp() override {
+    this->hw.radio.set_crc_enable(GetParam().crc_enable);
+    this->hw.radio.call();
+  }
+};
+
+// With a CRC, a packet without the flag is one whose CRC was wrong, as if the FIFO was not emptied
+TEST_P(CMT2300ACrcFlag, IsOnlyNeededWithACrc) {
   this->hw.packet_arrives({1, 7});
-  this->hw.reg(REG_INT_FLAGS) &= ~INT_CRC_OK;
+  this->hw.regs[REG_INT_FLAGS] &= ~INT_CRC_OK;
   this->hw.radio.loop();
-  EXPECT_TRUE(this->recorder.packets.empty());
+  EXPECT_EQ(this->recorder.packets, GetParam().expected);
 }
+
+INSTANTIATE_TEST_SUITE_P(Crc, CMT2300ACrcFlag, ::testing::Values(CrcFlag{true, {}}, CrcFlag{false, {{7}}}));
 
 TEST_F(CMT2300ATest, OnlyTheFirstOfTwoWaitingPacketsIsRead) {
   this->hw.packet_arrives({1, 7});
@@ -233,15 +253,6 @@ TEST_F(CMT2300ATest, AcceptsASendThatEndsAtOnce) {
 TEST_F(CMT2300ATest, WaitingPacketSurvivesStartingToReceive) {
   this->hw.packet_arrives({1, 7});
   this->hw.radio.set_mode_rx();
-  this->hw.radio.loop();
-  EXPECT_EQ(this->recorder.packets, Packets({{7}}));
-}
-
-TEST_F(CMT2300ASetup, NeedsNoCrcFlagWithoutCrc) {
-  this->hw.radio.set_crc_enable(false);
-  this->hw.radio.call();
-  this->hw.packet_arrives({1, 7});
-  this->hw.reg(REG_INT_FLAGS) &= ~INT_CRC_OK;
   this->hw.radio.loop();
   EXPECT_EQ(this->recorder.packets, Packets({{7}}));
 }
@@ -324,10 +335,7 @@ TEST_F(CMT2300ATest, SendThatNeverEndsIsStopped) {
   EXPECT_LT(millis() - start, 4100);
   EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY);
   EXPECT_NE(this->hw.mode, MODE_TX);
-  EXPECT_TRUE(this->hw.radio.status_has_warning());
-  this->hw.never_sent = false;
-  this->wait_for_check();
-  EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NONE);
+  this->expect_recovers();
 }
 
 TEST_F(CMT2300ATest, SendAfterAResetFailsWithoutWaiting) {
@@ -337,10 +345,7 @@ TEST_F(CMT2300ATest, SendAfterAResetFailsWithoutWaiting) {
   EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY);
   EXPECT_LT(millis() - start, 100);
   EXPECT_TRUE(this->hw.sent.empty());
-  EXPECT_TRUE(this->hw.radio.status_has_warning());
-  this->hw.never_sent = false;
-  this->wait_for_check();
-  EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NONE);
+  this->expect_recovers();
 }
 
 TEST_F(CMT2300ATest, ModeRequestedDuringTheRecoveryIsKept) {
@@ -362,9 +367,9 @@ TEST_F(CMT2300ATest, ResetWhileAsleepIsNoticed) {
 
 TEST_F(CMT2300ATest, ConfiguresARadioThatStoppedReceiving) {
   this->hw.mode = MODE_STANDBY;
-  this->hw.reg(0x63) = 1;  // The driver does not write it, so only a reset clears it
+  this->hw.regs[0x63] = 1;  // The driver does not write it, so only a reset clears it
   this->wait_for_check();
-  EXPECT_EQ(this->hw.reg(0x63), 0);
+  EXPECT_EQ(this->hw.regs[0x63], 0);
   EXPECT_EQ(this->hw.mode, MODE_RX);
   EXPECT_TRUE(this->hw.has_the_registers());
 }
@@ -378,29 +383,41 @@ TEST_F(CMT2300ATest, ChecksForAMissedInterrupt) {
   EXPECT_FALSE(this->hw.radio.is_idle());
 }
 
+static constexpr uint8_t UNKNOWN_MODE = 0x08;
+
 /// A radio whose commands all lead to the same mode from some point on.
 class CMT2300AStuck : public CMT2300ATest {
  protected:
-  static constexpr uint8_t UNKNOWN_MODE = 0x08;
-
   void expect_reported_and_recovers(uint8_t mode, const std::function<void()> &use) {
     this->hw.stuck_mode = mode;
     const uint32_t start = millis();
     use();
     EXPECT_LT(millis() - start, 100);
-    EXPECT_TRUE(this->hw.radio.status_has_warning());
     EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY);
     EXPECT_TRUE(this->hw.sent.empty());
-    this->hw.stuck_mode = 0;
-    this->wait_for_check();
-    EXPECT_FALSE(this->hw.radio.status_has_warning());
-    EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NONE);
+    this->expect_recovers();
   }
 };
 
-TEST_F(CMT2300AStuck, InAModeAction) {
-  this->expect_reported_and_recovers(UNKNOWN_MODE, [this]() { this->hw.radio.set_mode_sleep(); });
+struct StuckUse {
+  const char *name;
+  uint8_t mode;
+  void (*use)(CMT2300A &radio);
+};
+class CMT2300AStuckUse : public CMT2300AStuck, public ::testing::WithParamInterface<StuckUse> {};
+
+TEST_P(CMT2300AStuckUse, IsReportedAndRecovers) {
+  this->expect_reported_and_recovers(GetParam().mode, [this]() { GetParam().use(this->hw.radio); });
 }
+
+static void send_fails(CMT2300A &radio) { EXPECT_EQ(radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY); }
+
+INSTANTIATE_TEST_SUITE_P(Uses, CMT2300AStuckUse,
+                         ::testing::Values(StuckUse{"InAModeAction", UNKNOWN_MODE,
+                                                    [](CMT2300A &radio) { radio.set_mode_sleep(); }},
+                                           StuckUse{"BeforeASend", UNKNOWN_MODE, send_fails},
+                                           StuckUse{"WhenASendStarts", MODE_STANDBY, send_fails}),
+                         [](const ::testing::TestParamInfo<StuckUse> &info) { return std::string(info.param.name); });
 
 TEST_F(CMT2300AStuck, BeforeAPacketIsRead) {
   this->hw.packet_arrives({1, 7});
@@ -414,25 +431,12 @@ TEST_F(CMT2300AStuck, AfterAPacketWasRead) {
   EXPECT_EQ(this->recorder.packets, Packets({{7}}));
 }
 
-TEST_F(CMT2300AStuck, BeforeASend) {
-  this->expect_reported_and_recovers(
-      UNKNOWN_MODE, [this]() { EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY); });
-}
-
-TEST_F(CMT2300AStuck, WhenASendStarts) {
-  this->expect_reported_and_recovers(
-      MODE_STANDBY, [this]() { EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY); });
-}
-
 TEST_F(CMT2300ATest, RetriesUntilTheRadioResponds) {
-  this->hw.mode = this->hw.stuck_mode = 0x08;
+  this->hw.mode = this->hw.stuck_mode = UNKNOWN_MODE;
   this->wait_for_check();
-  EXPECT_TRUE(this->hw.radio.status_has_warning());
   EXPECT_EQ(this->hw.radio.transmit_packet({1}), CMT2300A_ERROR_NOT_READY);
-  this->hw.stuck_mode = 0;
-  this->wait_for_check();
+  this->expect_recovers();
   EXPECT_EQ(this->hw.mode, MODE_RX);
-  EXPECT_FALSE(this->hw.radio.status_has_warning());
 }
 
 TEST_F(CMT2300ATest, StaysAsleep) {

@@ -104,8 +104,8 @@ class Chip {
         this->finish_send_();
       return status;
     }
-    if (address == 0x6E)
-      return this->fifo.empty() ? 0 : 0x20;
+    if (address == REG_FIFO_FLAGS)
+      return this->fifo.empty() ? 0 : RX_FIFO_NOT_EMPTY;
     return this->regs[address];
   }
   void write_register(uint8_t address, uint8_t value) {
@@ -128,9 +128,9 @@ class Chip {
         this->fifo.clear();
         break;
       default:
-        if (address == 0x66)
+        if (address == REG_INT1_CONTROL)
           this->int1_controls.push_back(value);
-        if (address == 0x67)
+        if (address == REG_INT2_CONTROL)
           this->int2_controls.push_back(value);
         this->regs[address] = value;
     }
@@ -148,8 +148,6 @@ class Chip {
   }
   void write_fifo(uint8_t value) { this->fifo.push_back(value); }
 
-  uint8_t &reg(uint8_t address) { return this->regs[address]; }
-
   std::array<uint8_t, 0x80> regs{};
   std::deque<uint8_t> fifo;
   uint8_t mode{MODE_SLEEP};
@@ -158,7 +156,7 @@ class Chip {
   Packets sent;
   // The length byte or, for packets of fixed length, one less than the length
   uint8_t sent_length{0};
-  // All values written to registers 0x66 and 0x67
+  // All values written to the INT1 and INT2 control registers
   Bytes int1_controls, int2_controls;
   // The FIFO was read in a mode in which the next packet can change it
   bool read_outside_standby{false};

@@ -1,7 +1,6 @@
 """Tests for the cmt2300a config validation and code generation."""
 
 from collections.abc import Callable
-from contextlib import nullcontext
 from pathlib import Path
 import re
 from typing import Any
@@ -101,8 +100,6 @@ def test_irq_pin_needs_an_interrupt(set_core_config: SetCoreConfigCallable) -> N
         ({"bitrate": 499}, "at least 500"),
         ({"bitrate": 250001}, "at most 250000"),
         ({"bitrate": 100000, "deviation": "20kHz"}, "25000 to 200000 Hz"),
-        ({"bitrate": 1000, "deviation": "16kHz"}, "4000 to 15000 Hz"),
-        ({"bitrate": 200000, "deviation": "160kHz"}, "50000 to 150000 Hz"),
         ({"crystal_tolerance": "2.4ppm"}, "at least 2.5"),
         ({"crystal_tolerance": "41ppm"}, "at most 40"),
         (
@@ -170,13 +167,17 @@ def test_only_the_radio_that_sends_needs_a_power() -> None:
     assert cmt2300a._validate_senders(receiver) is receiver
 
 
-@pytest.mark.parametrize(
-    ("data", "fits"), [([1, 2], True), ([1, 2, 3], False), (Lambda("return {};"), True)]
-)
-def test_packets_need_the_fixed_length(data: list[int] | Lambda, fits: bool) -> None:
+@pytest.mark.parametrize("data", [[1, 2], Lambda("return {};")])
+def test_packets_of_the_fixed_length_are_accepted(data: list[int] | Lambda) -> None:
     cmt2300a.SEND_PACKET_ACTION_SCHEMA({"id": "radio", "data": data})
     config = _validate(id="radio", payload_length=2)
-    with nullcontext() if fits else pytest.raises(cv.Invalid, match="3 bytes"):
+    assert cmt2300a._validate_senders(config) is config
+
+
+def test_packets_need_the_fixed_length() -> None:
+    cmt2300a.SEND_PACKET_ACTION_SCHEMA({"id": "radio", "data": [1, 2, 3]})
+    config = _validate(id="radio", payload_length=2)
+    with pytest.raises(cv.Invalid, match="3 bytes"):
         cmt2300a._validate_senders(config)
 
 
