@@ -559,8 +559,7 @@ def add_resource_as_progmem(
 async def to_code(config: ConfigType) -> None:
     paren = await cg.get_variable(config[CONF_WEB_SERVER_BASE_ID])
 
-    var = cg.new_Pvariable(config[CONF_ID], paren)
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, paren)
 
     CORE.register_controller(var)
 
@@ -655,5 +654,5 @@ def FILTER_SOURCE_FILES() -> list[str]:
     """Filter out the server on host."""
     # The host has no web server; it builds only sse_chunk.cpp, for its unit tests
     if CORE.is_host:
-        return ["event_source.cpp", "list_entities.cpp", "web_server.cpp"]
+        return ["event_source.cpp", "web_server.cpp"]
     return []

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import logging
 
 from esphome import automation, pins
 import esphome.codegen as cg
@@ -7,6 +8,9 @@ from esphome.components.network import (
     add_use_address,
     get_network_priority,
     get_priority_interfaces_from_full_config,
+    interface_tcp_window_limit,
+    ipv4_enabled,
+    limit_tcp_window_to_receive_buffer,
     require_ipv4,
 )
 from esphome.config_helpers import (
@@ -51,6 +55,7 @@ from esphome.const import (
 from esphome.core import (
     CORE,
     CoroPriority,
+    EsphomeError,
     TimePeriodMilliseconds,
     coroutine_with_priority,
 )
@@ -58,34 +63,50 @@ import esphome.final_validate as fv
 from esphome.types import ConfigType
 
 AUTO_LOAD = ["network"]
+_LOGGER = logging.getLogger(__name__)
 DOMAIN = "ethernet"
 
-# Key for tracking IP state listener count in CORE.data
-ETHERNET_IP_STATE_LISTENERS_KEY = "ethernet_ip_state_listeners"
 # Key for tracking configured ethernet type
 ETHERNET_TYPE_KEY = "ethernet_type"
 
-
-def request_ethernet_ip_state_listener() -> None:
-    """Request an IP state listener slot.
-
-    Components that implement EthernetIPStateListener should call this
-    in their to_code() to register for IP state notifications.
-    """
-    CORE.data[ETHERNET_IP_STATE_LISTENERS_KEY] = (
-        CORE.data.get(ETHERNET_IP_STATE_LISTENERS_KEY, 0) + 1
-    )
-
-
-_register_connect_state_listener = cg.slot_list(
-    "ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS", "add_connect_state_listener", DOMAIN
+_request_ip_state_slot = cg.slot_counter("ESPHOME_ETHERNET_IP_STATE_LISTENERS")
+_request_connect_state_slot = cg.slot_counter(
+    "ESPHOME_ETHERNET_CONNECT_STATE_LISTENERS"
 )
 
 
+def request_ip_state_listener() -> None:
+    """Reserve an IP state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_ETHERNET_IP_STATE_LISTENERS")
+    _request_ip_state_slot()
+
+
+def request_ethernet_ip_state_listener() -> None:
+    """Deprecated alias of request_ip_state_listener(), removed in 2027.7.0."""
+    _LOGGER.warning(
+        "ethernet.request_ethernet_ip_state_listener() is deprecated and will be removed in 2027.7.0; "
+        "use ethernet.request_ip_state_listener()"
+    )
+    request_ip_state_listener()
+
+
+def request_connect_state_listener() -> None:
+    """Reserve a connect state callback slot; call once per callback from to_code."""
+    cg.add_define("USE_ETHERNET_CONNECT_STATE_LISTENERS")
+    _request_connect_state_slot()
+
+
 async def register_connect_state_listener(listener: cg.MockObj) -> None:
-    """Register an EthernetConnectStateListener; call from to_code()."""
+    """Deprecated, removed in 2027.7.0: call request_connect_state_listener() in
+    to_code and add_connect_state_callback() in setup() instead."""
+    _LOGGER.warning(
+        "ethernet.register_connect_state_listener() is deprecated and will be removed in "
+        "2027.7.0; call ethernet.request_connect_state_listener() in to_code and "
+        "add_connect_state_callback() in setup() instead"
+    )
+    request_connect_state_listener()
     ethernet = await cg.get_variable(CORE.config[DOMAIN][CONF_ID])
-    cg.add(_register_connect_state_listener(ethernet, listener))
+    cg.add(ethernet.add_connect_state_listener(listener))
 
 
 # RMII pins that are hardcoded on ESP32 classic and cannot be changed
@@ -208,6 +229,15 @@ _ALWAYS_EXTERNAL_IDF_COMPONENTS = {"LAN8670", "ENC28J60", "CH390"}
 
 # ESP32-only SPI ethernet types (W5100 is RP2040-only, no ESP-IDF driver)
 SPI_ETHERNET_TYPES = {"W5500", "DM9051", "ENC28J60", "CH390", "KSZ8851SNL"}
+# Receive buffer of each chip as its ESP-IDF driver sets it up; without flow control a
+# burst that does not fit is dropped
+SPI_RX_BUFFER_SIZES = {
+    "W5500": 16384,
+    "DM9051": 13312,
+    "CH390": 13312,
+    "KSZ8851SNL": 12288,
+    "ENC28J60": 6144,
+}
 # RP2 SPI and PIO QSPI ethernet types. Applies to the whole RP2 family
 # (RP2040 and RP2350); the chip-specific W5100 caveat in the comment above
 # is about ESP-IDF driver coverage, not the RP2 platform.
@@ -255,6 +285,20 @@ MANUAL_IP_SCHEMA = cv.Schema(
 )
 
 EthernetComponent = ethernet_ns.class_("EthernetComponent", cg.Component)
+
+
+def request_manual_ip_setter() -> None:
+    """Compile in EthernetComponent::set_manual_ip() for addresses chosen at runtime.
+
+    Call from to_code(); the caller sets the address before Ethernet setup.
+    """
+    if (config := CORE.config.get(DOMAIN)) is None:
+        raise EsphomeError("set_manual_ip() requires ethernet")
+    if CONF_MANUAL_IP in config:
+        raise EsphomeError("set_manual_ip() cannot be combined with ethernet.manual_ip")
+    if not ipv4_enabled():
+        raise EsphomeError("set_manual_ip() requires IPv4")
+    cg.add_define("USE_ETHERNET_MANUAL_IP_SETTER")
 
 
 # Options that come from the referenced spi bus when spi_id is set
@@ -340,6 +384,7 @@ def _validate(config: ConfigType) -> ConfigType:
 
     if CORE.is_esp32:
         if config[CONF_TYPE] in SPI_ETHERNET_TYPES:
+            limit_tcp_window_to_receive_buffer(SPI_RX_BUFFER_SIZES[config[CONF_TYPE]])
             # ENC28J60 driver does not support polling mode - interrupt is required
             if config[CONF_TYPE] == "ENC28J60":
                 if CONF_POLLING_INTERVAL in config:
@@ -715,8 +760,6 @@ async def to_code(config: ConfigType) -> None:
             cg.add_define(define)
             cg.add(setter(await automation.build_trigger_callback([], conf, params=[])))
 
-    CORE.add_job(final_step)
-
 
 def _add_mdio_setters(var: cg.MockObj, config: ConfigType) -> None:
     if (phy_addr := config[CONF_PHY_ADDR]) != DEFAULT_PHY_ADDR:
@@ -785,6 +828,7 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
         cg.add(var.set_clock_speed(config[CONF_CLOCK_SPEED]))
 
         cg.add_define("USE_ETHERNET_SPI")
+        _limit_tcp_window()
 
         add_idf_sdkconfig_option("CONFIG_ETH_USE_SPI_ETHERNET", True)
         # CONFIG_ETH_SPI_ETHERNET_{TYPE} Kconfig options were removed in IDF 6.0
@@ -828,6 +872,31 @@ async def _to_code_esp32(var: cg.MockObj, config: ConfigType) -> None:
         component := _IDF6_ETHERNET_COMPONENTS.get(config[CONF_TYPE])
     ):
         _add_registry_component(component)
+
+
+def _limit_tcp_window() -> None:
+    """Lower the window of TCP segments sent from the chip's address in lwIP's output hook."""
+    if (limit := interface_tcp_window_limit()) is None:
+        return
+    if not CORE.using_toolchain_esp_idf:
+        # add_src_cmake() is only emitted by the native ESP-IDF build
+        _LOGGER.warning(
+            "The TCP window over %s is not limited to the chip's receive buffer on the "
+            "PlatformIO toolchain; fast senders may lose frames",
+            DOMAIN,
+        )
+        return
+    from esphome.components.esp32 import add_src_cmake
+
+    cg.add_define("USE_ETHERNET_TCP_WINDOW_LIMIT", limit)
+    # lwIP includes the file named by ESP_IDF_LWIP_HOOK_FILENAME from its default hooks
+    add_src_cmake(
+        "idf_component_get_property(esphome_lwip_lib lwip COMPONENT_LIB)\n"
+        "target_include_directories(${esphome_lwip_lib} PRIVATE "
+        '"${CMAKE_CURRENT_SOURCE_DIR}/esphome/components/ethernet")\n'
+        "target_compile_definitions(${esphome_lwip_lib} PRIVATE "
+        '"ESP_IDF_LWIP_HOOK_FILENAME=\\"ethernet_lwip_hooks.h\\"")\n'
+    )
 
 
 async def _to_code_rp2040(var: cg.MockObj, config: ConfigType) -> None:
@@ -907,14 +976,6 @@ def _final_validate(config: ConfigType) -> None:
 
 
 FINAL_VALIDATE_SCHEMA = _final_validate
-
-
-@coroutine_with_priority(CoroPriority.FINAL)
-async def final_step() -> None:
-    """Final code generation step to configure optional Ethernet features."""
-    if ip_state_count := CORE.data.get(ETHERNET_IP_STATE_LISTENERS_KEY, 0):
-        cg.add_define("USE_ETHERNET_IP_STATE_LISTENERS")
-        cg.add_define("ESPHOME_ETHERNET_IP_STATE_LISTENERS", ip_state_count)
 
 
 _platform_filter = filter_source_files_from_platform(

@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 import itertools
 import logging
 from typing import NamedTuple
@@ -10,6 +11,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32S2,
     VARIANT_ESP32S3,
     VARIANT_ESP32S31,
+    RawSdkconfigValue,
     add_idf_component,
     add_idf_sdkconfig_option,
     get_esp32_variant,
@@ -19,9 +21,16 @@ from esphome.components.esp32 import (
     set_idf_sdkconfig_default,
     user_sdkconfig_bool,
 )
+from esphome.components.esp32.const import KEY_ESP32, KEY_SDKCONFIG_OPTIONS
 import esphome.config_validation as cv
-from esphome.const import CONF_BAUD_RATE, CONF_DEVICES, CONF_HARDWARE_UART, CONF_ID
-from esphome.core import CORE
+from esphome.const import (
+    CONF_BAUD_RATE,
+    CONF_CHANNELS,
+    CONF_DEVICES,
+    CONF_HARDWARE_UART,
+    CONF_ID,
+)
+from esphome.core import CORE, core_data_accessor
 from esphome.cpp_generator import MockObj
 from esphome.cpp_types import Component
 import esphome.final_validate as fv
@@ -44,6 +53,20 @@ CONF_INTERFACE_DESCRIPTION = "interface_description"
 CONF_ENABLE_HUBS = "enable_hubs"
 CONF_MAX_TRANSFER_REQUESTS = "max_transfer_requests"
 CONF_FULL_SPEED_ONLY = "full_speed_only"
+
+
+@dataclass
+class UsbHostData:
+    # Largest periodic IN and OUT packets other components asked FIFO space for
+    periodic_fifo_in: int = 0
+    periodic_fifo_out: int = 0
+    max_packet_size: int = 64
+    jtag_port: bool = False
+    # Largest control transfer other components asked for
+    control_transfer_size: int = 0
+
+
+_get_data = core_data_accessor(DOMAIN, UsbHostData)
 
 
 # VID/PID set to 0 or `None` strings are wildcards
@@ -107,6 +130,14 @@ def _final_validate(config: ConfigType) -> None:
     uarts = fv.full_config.get().get("usb_uart") or []
     validate_usb_clients(devices)
     validate_usb_clients(uarts)
+    # Each usb_uart channel holds one of its device's slots while its input waits, and the next transfer is
+    # submitted before that slot is freed, so a device needs one spare
+    needed = max((len(uart[CONF_CHANNELS]) + 1 for uart in uarts), default=0)
+    if uarts and config[CONF_MAX_TRANSFER_REQUESTS] < needed:
+        raise cv.Invalid(
+            f"usb_uart needs {CONF_MAX_TRANSFER_REQUESTS} of at least {needed}, one more than its channels",
+            path=[CONF_MAX_TRANSFER_REQUESTS],
+        )
     # Remove before 2027.10.0, then pool devices and uarts in one validate_usb_clients call
     for device, uart in itertools.product(devices, uarts):
         if not _clients_overlap(device, uart):
@@ -194,14 +225,50 @@ FIFO_GEOMETRY = {
 }
 # usb_host_config_t::fifo_settings_custom; USB host is not reliable on older releases
 FIFO_CUSTOM_MIN_IDF = cv.Version(5, 5, 0)
-KEY_PERIODIC_FIFO = "periodic_fifo"
 
 
 def request_periodic_fifo(in_bytes: int = 0, out_bytes: int = 0) -> None:
     """Request FIFO space for the largest periodic IN/OUT packet. Call from CONFIG_SCHEMA validation."""
-    requested = CORE.data.setdefault(DOMAIN, {}).setdefault(KEY_PERIODIC_FIFO, [0, 0])
-    requested[0] = max(requested[0], in_bytes)
-    requested[1] = max(requested[1], out_bytes)
+    data = _get_data()
+    data.periodic_fifo_in = max(data.periodic_fifo_in, in_bytes)
+    data.periodic_fifo_out = max(data.periodic_fifo_out, out_bytes)
+
+
+# CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE; large enough for the configuration descriptor of most devices
+CONTROL_TRANSFER_SIZE_DEFAULT = 1024
+CONTROL_TRANSFER_SIZE_OPTION = "CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE"
+
+
+def request_control_transfer_size(size: int) -> None:
+    """Request room for a control transfer of `size` bytes, such as a long configuration descriptor.
+
+    Call from CONFIG_SCHEMA validation. A device whose configuration descriptor does not fit is not enumerated.
+    """
+    data = _get_data()
+    data.control_transfer_size = max(data.control_transfer_size, size)
+
+
+def control_transfer_size() -> int:
+    """The control transfer size usb_host sets unless the user set one: the default or the largest request."""
+    return max(CONTROL_TRANSFER_SIZE_DEFAULT, _get_data().control_transfer_size)
+
+
+def _set_control_transfer_size() -> None:
+    """Set the control transfer size, or keep the user's value and warn when a client asked for more."""
+    size = control_transfer_size()
+    set_idf_sdkconfig_default(CONTROL_TRANSFER_SIZE_OPTION, size)
+    option = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS][CONTROL_TRANSFER_SIZE_OPTION]
+    if not isinstance(option, RawSdkconfigValue):
+        return
+    requested = _get_data().control_transfer_size
+    if option.value.isdecimal() and int(option.value) < requested:
+        _LOGGER.warning(
+            "%s is set to %s in sdkconfig_options, but a component asks for %d. "
+            "A device with a longer configuration descriptor is not detected.",
+            CONTROL_TRANSFER_SIZE_OPTION,
+            option.value,
+            requested,
+        )
 
 
 def _fifo_lines(size: int) -> int:
@@ -214,16 +281,16 @@ def _bias_option() -> str | None:
 
 def fifo_split() -> tuple[int, int, int] | None:
     """(RX, NPTX, PTX) lines for the requests, or None when the default split fits them."""
-    data = CORE.data.get(DOMAIN, {})
-    if (requested := data.get(KEY_PERIODIC_FIFO)) is None:
+    data = _get_data()
+    if not (data.periodic_fifo_in or data.periodic_fifo_out):
         return None
     controller = f"the {get_esp32_variant()}"
-    if data.get(CONF_JTAG_PORT):
+    if data.jtag_port:
         geometry = FIFO_GEOMETRY_FULL_SPEED
         controller += "'s full-speed controller"
     elif (geometry := FIFO_GEOMETRY.get(get_esp32_variant())) is None:
         return None
-    in_bytes, out_bytes = requested
+    in_bytes, out_bytes = data.periodic_fifo_in, data.periodic_fifo_out
     rx = _fifo_lines(in_bytes) + FIFO_RX_STATUS_LINES
     ptx = _fifo_lines(out_bytes)
     bias = _bias_option()
@@ -268,9 +335,7 @@ def _reconcile_fifo() -> None:
 
 
 def _set_max_packet_size(config: dict) -> dict:
-    CORE.data.setdefault(DOMAIN, {})[CONF_MAX_PACKET_SIZE] = config[
-        CONF_MAX_PACKET_SIZE
-    ]
+    _get_data().max_packet_size = config[CONF_MAX_PACKET_SIZE]
     return config
 
 
@@ -289,12 +354,17 @@ def _validate_ports(config: ConfigType) -> ConfigType:
             f"'{CONF_FULL_SPEED_ONLY}' applies to the high-speed port, not to '{CONF_JTAG_PORT}'"
         )
     # The FIFO is sized for the controller jtag_port selects
-    CORE.data.setdefault(DOMAIN, {})[CONF_JTAG_PORT] = config[CONF_JTAG_PORT]
+    _get_data().jtag_port = config[CONF_JTAG_PORT]
     return config
 
 
 def get_max_packet_size() -> int:
-    return CORE.data.get(DOMAIN, {}).get(CONF_MAX_PACKET_SIZE, 64)
+    return _get_data().max_packet_size
+
+
+def uses_jtag_port() -> bool:
+    """Whether usb_host drives the ESP32-P4's full-speed controller on the USB JTAG pins."""
+    return _get_data().jtag_port
 
 
 CONFIG_SCHEMA = cv.All(
@@ -340,8 +410,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def register_usb_client(config: ConfigType) -> MockObj:
-    var = cg.new_Pvariable(config[CONF_ID], config[CONF_VID], config[CONF_PID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config, config[CONF_VID], config[CONF_PID])
     # UTF-16 literals, the encoding the descriptors use, so the device compares code units
     if (manufacturer := config.get(CONF_MANUFACTURER)) is not None:
         cg.add(
@@ -361,14 +430,15 @@ async def register_usb_client(config: ConfigType) -> MockObj:
 async def to_code(config: ConfigType) -> None:
     # IDF 6.0 moved USB host to an external component
     if idf_version() >= cv.Version(6, 0, 0):
-        add_idf_component(name="espressif/usb", ref="1.6.1")
-    set_idf_sdkconfig_default("CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE", 1024)
+        add_idf_component(name="espressif/usb", ref="1.7.0")
+    _set_control_transfer_size()
     if config.get(CONF_ENABLE_HUBS):
         add_idf_sdkconfig_option("CONFIG_USB_HOST_HUBS_SUPPORTED", True)
-        # ESP-IDF resets a hub port once and starts its 30 ms wait when it sends the reset request,
-        # not when the reset ends. A device that is not ready fails its first request and is never
-        # enumerated (espressif/esp-usb#687; seen with the second hub chip inside a 7-port Genesys
-        # Logic hub, 05E3:0610, which works with 50 ms or more).
+        # The USB driver in ESP-IDF 5.x resets a hub port once and starts its 30 ms wait when it sends
+        # the reset request, not when the reset ends. A device that is not ready fails its first
+        # request and is never enumerated (espressif/esp-usb#687; seen with the second hub chip
+        # inside a 7-port Genesys Logic hub, 05E3:0610, which works with 50 ms or more).
+        # espressif/usb 1.7.0 (IDF 6) starts the wait when the reset ends.
         set_idf_sdkconfig_default(
             "CONFIG_USB_HOST_EXT_PORT_RESET_RECOVERY_DELAY_MS", 100
         )
@@ -383,7 +453,6 @@ async def to_code(config: ConfigType) -> None:
     if config[CONF_JTAG_PORT]:
         cg.add_define("USE_USB_HOST_JTAG_PORT")
 
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    await cg.new_component(config)
     for device in config.get(CONF_DEVICES) or ():
         await register_usb_client(device)

@@ -1,6 +1,8 @@
 #ifdef USE_HOST
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -107,6 +109,10 @@ struct VoiceAssistantAnnounceFinished {
 class VoiceAssistantTestConnection {
  public:
   bool send_message(const VoiceAssistantRequest &msg) {
+    if (msg.start ? this->reject_start : this->reject_stop)
+      return false;
+    if (!msg.start && this->stop_fills_buffer)
+      this->reject_start = true;
     this->requests.push_back({msg.start, msg.flags});
     return true;
   }
@@ -126,6 +132,9 @@ class VoiceAssistantTestConnection {
     uint32_t flags;
   };
   std::vector<Request> requests;
+  bool reject_start{false};
+  bool reject_stop{false};
+  bool stop_fills_buffer{false};
   size_t audio_bytes{0};
   int announcements_finished{0};
 };
@@ -137,16 +146,21 @@ namespace esphome::microphone {
 class VoiceAssistantTestMicrophoneSource {
  public:
   template<typename F> void add_data_callback(F &&callback) { this->callback_ = std::forward<F>(callback); }
-  void start() { this->running_ = true; }
-  void stop() { this->running_ = false; }
-  bool is_running() const { return this->running_; }
-  bool is_stopped() const { return !this->running_; }
+  void start() { this->enabled_ = true; }
+  void stop() { this->enabled_ = false; }
+  bool is_running() const { return this->enabled_ && this->microphone_up_; }
+  bool is_stopped() const { return !this->is_running(); }
+  /// Whether the source wants audio, even while its microphone is still starting.
+  bool is_enabled() const { return this->enabled_; }
+  /// Holds the microphone in its start, as when the driver fails and retries, until set back to true.
+  void set_microphone_up(bool up) { this->microphone_up_ = up; }
 
   void capture(const std::vector<uint8_t> &samples) { this->callback_(AudioCapture{samples, {}}); }
 
  protected:
   std::function<void(const AudioCapture &)> callback_;
-  bool running_{false};
+  bool enabled_{false};
+  bool microphone_up_{true};
 };
 
 }  // namespace esphome::microphone
@@ -155,7 +169,7 @@ namespace esphome::ring_buffer {
 
 class VoiceAssistantTestRingBuffer {
  public:
-  static std::unique_ptr<VoiceAssistantTestRingBuffer> create(size_t len) {
+  static std::unique_ptr<VoiceAssistantTestRingBuffer> create(size_t len, uint8_t write_alignment) {
     return std::make_unique<VoiceAssistantTestRingBuffer>();
   }
   size_t write(const void *data, size_t len) {
@@ -203,6 +217,7 @@ class VoiceAssistantTestAudioSource {
 
 #define USE_VOICE_ASSISTANT
 #define USE_VOICE_ASSISTANT_EVENT_CALLBACK
+#define USE_VOICE_ASSISTANT_TEXT_EVENT_CALLBACK
 #ifndef USE_MEDIA_PLAYER
 #define USE_MEDIA_PLAYER
 #endif
@@ -220,9 +235,10 @@ class VoiceAssistantTestAudioSource {
 namespace esphome::voice_assistant::testing {
 
 using api::enums::VoiceAssistantEvent;
+using TriggerEvent = voice_assistant::VoiceAssistantEvent;
 using media_player::MediaPlayerState;
 
-// Short, so that a test can wait for it. The scheduler runs on the real clock.
+// Short, so that a test can wait for it.
 static constexpr uint32_t PLAYBACK_START_TIMEOUT_MS = 20;
 
 /// A media player that records what it is asked to play; the test decides when it reports a state.
@@ -255,10 +271,9 @@ class VoiceAssistantStateMachine : public ::testing::Test {
     this->va_.set_volume_multiplier(1.0f);
     this->va_.set_conversation_timeout(300000);
     this->va_.set_tts_playback_start_timeout(PLAYBACK_START_TIMEOUT_MS);
-    this->va_.add_on_event_callback([this](voice_assistant::VoiceAssistantEvent event) {
-      if (event == voice_assistant::VoiceAssistantEvent::VOICE_ASSISTANT_EVENT_END)
-        this->ends_++;
-    });
+    this->va_.add_on_event_callback([this](TriggerEvent event) { this->events_.push_back(event); });
+    this->va_.add_on_text_event_callback(
+        [this](TriggerEvent event, const std::string &) { this->text_events_.push_back(event); });
     this->va_.call();  // setup()
     this->va_.client_subscription(&this->connection_, true);
     this->run_loop();
@@ -355,12 +370,23 @@ class VoiceAssistantStateMachine : public ::testing::Test {
     this->run_loop();
   }
 
+  /// How many times the automations of an event ran.
+  std::ptrdiff_t fired(TriggerEvent event) const {
+    return std::count(this->events_.begin(), this->events_.end(), event);
+  }
+  std::ptrdiff_t text_fired(TriggerEvent event) const {
+    return std::count(this->text_events_.begin(), this->text_events_.end(), event);
+  }
   /// How many pipelines the device asked Home Assistant to start.
-  size_t pipelines() const {
-    size_t count = 0;
-    for (const auto &request : this->connection_.requests)
-      count += request.start ? 1 : 0;
-    return count;
+  size_t pipelines() const { return this->pipelines(this->connection_); }
+  static size_t pipelines(const api::VoiceAssistantTestConnection &connection) {
+    return static_cast<size_t>(std::count_if(connection.requests.begin(), connection.requests.end(),
+                                             [](const auto &request) { return request.start; }));
+  }
+  /// How many times the device told Home Assistant to abort.
+  std::ptrdiff_t aborts() const {
+    return std::count_if(this->connection_.requests.begin(), this->connection_.requests.end(),
+                         [](const auto &request) { return !request.start; });
   }
   /// Whether the last pipeline the device asked for starts at the wake word stage.
   bool last_pipeline_waits_for_wake_word() const {
@@ -372,18 +398,20 @@ class VoiceAssistantStateMachine : public ::testing::Test {
     return false;
   }
   /// Whether microphone audio captured now reaches Home Assistant.
-  bool streams_microphone() {
-    const size_t before = this->connection_.audio_bytes;
+  bool streams_microphone() { return this->streams_microphone(this->connection_); }
+  bool streams_microphone(const api::VoiceAssistantTestConnection &connection) {
+    const size_t before = connection.audio_bytes;
     this->mic_.capture(std::vector<uint8_t>(64, 1));
     this->run_loop();
-    return this->connection_.audio_bytes > before;
+    return connection.audio_bytes > before;
   }
 
   api::VoiceAssistantTestConnection connection_;
   microphone::VoiceAssistantTestMicrophoneSource mic_;
   FakeMediaPlayer player_;
   VoiceAssistant va_;
-  int ends_{0};
+  std::vector<TriggerEvent> events_;
+  std::vector<TriggerEvent> text_events_;
 };
 
 TEST_F(VoiceAssistantStateMachine, MicrophoneStreamsOnlyWhileHomeAssistantListens) {
@@ -417,7 +445,7 @@ TEST_F(VoiceAssistantStateMachine, ResponseEndsThePipeline) {
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_EQ(this->connection_.announcements_finished, 1);
   EXPECT_EQ(this->pipelines(), 1);
-  EXPECT_EQ(this->ends_, 1);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
 }
 
 TEST_F(VoiceAssistantStateMachine, PipelineWithoutResponseEndsAtRunEnd) {
@@ -428,7 +456,7 @@ TEST_F(VoiceAssistantStateMachine, PipelineWithoutResponseEndsAtRunEnd) {
   this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
   EXPECT_FALSE(this->va_.is_running());
   EXPECT_TRUE(this->player_.urls.empty());
-  EXPECT_EQ(this->ends_, 1);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
 }
 
 TEST_F(VoiceAssistantStateMachine, FollowUpWaitsForTheResponseAndSkipsTheWakeWord) {
@@ -611,6 +639,18 @@ TEST_F(VoiceAssistantStateMachine, StopDuringResponseCancelsTheFollowUp) {
   EXPECT_EQ(this->pipelines(), 1);
 }
 
+TEST_F(VoiceAssistantStateMachine, StopWhileTheMicrophoneShutsDownAfterTheCommandAbortsTheRun) {
+  this->start_pipeline();
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
+  // The loop has not run, so the microphone is still shutting down
+  this->va_.request_stop();
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+}
+
 TEST_F(VoiceAssistantStateMachine, ResponseThatNeverPlaysSkipsTheFollowUp) {
   this->start_pipeline();
   this->respond(true);
@@ -682,6 +722,323 @@ TEST_F(VoiceAssistantStateMachine, DisconnectDuringResponseEndsTheConversation) 
   this->run_loop();
   ASSERT_EQ(this->pipelines(), 2);
   EXPECT_TRUE(this->last_pipeline_waits_for_wake_word());
+}
+
+TEST_F(VoiceAssistantStateMachine, NewSubscriberReplacesAStaleOne) {
+  // Home Assistant reconnects while its old connection has not timed out yet
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_EQ(this->va_.get_api_connection(), &reconnected);
+
+  this->va_.request_start(false, true);
+  this->run_loop();
+  EXPECT_EQ(reconnected.requests.size(), 1);
+  EXPECT_EQ(this->pipelines(), 0);
+
+  // Only the current client can unsubscribe
+  this->va_.client_subscription(&this->connection_, false);
+  EXPECT_EQ(this->va_.get_api_connection(), &reconnected);
+}
+
+TEST_F(VoiceAssistantStateMachine, NewSubscriberEndsTheRunOfTheStaleOne) {
+  this->start_pipeline();
+  this->hear_command();
+  ASSERT_TRUE(this->va_.is_running());
+
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+  // The new client gets no audio of a pipeline that it did not start
+  EXPECT_FALSE(this->streams_microphone(reconnected));
+
+  this->va_.request_start(false, true);
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(reconnected), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, NewSubscriberAfterTheEndOfSpeechCanStartAPipeline) {
+  this->start_pipeline();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_START);
+  // The microphone is still stopping and the device waits for the response of the old client
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
+
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+
+  this->va_.request_start(false, true);
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(reconnected), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, ContinuousStartFromOnClientConnectedResumesListening) {
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.add_on_event_callback([this](TriggerEvent event) {
+    if (event == TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED)
+      this->va_.request_start(true, true);
+  });
+  this->start_pipeline(true);
+  ASSERT_TRUE(this->mic_.is_running());
+  this->events_.clear();
+
+  this->va_.client_subscription(&reconnected, true);
+  // on_client_connected waits until the old pipeline has shut down
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 0);
+  this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 1);
+  EXPECT_EQ(this->pipelines(reconnected), 1);
+  EXPECT_TRUE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, NewSubscriberStopsTheResponseOfTheStaleOne) {
+  this->start_pipeline();
+  this->respond(false);
+  this->start_playback();
+  ASSERT_EQ(this->player_.stops, 0);
+
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_EQ(this->player_.stops, 1);
+  EXPECT_FALSE(this->va_.is_running());
+  this->finish_playback();
+  EXPECT_EQ(reconnected.announcements_finished, 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, ResponseQueuedBeforeAReplacementIsNotPlayed) {
+  this->start_pipeline();
+  this->hear_command();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+              {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_START, {{"text", "Done"}});
+  // The old client's response arrives in the same batch as the new subscription
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_END, {{"url", "http://tts/response"}});
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_TRUE(this->player_.urls.empty());
+  EXPECT_EQ(this->text_fired(TriggerEvent::VOICE_ASSISTANT_EVENT_TTS_END), 0);
+
+  this->wait_for_playback_start_timeout();
+  EXPECT_EQ(reconnected.announcements_finished, 0);
+  EXPECT_FALSE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, UnsubscribeAndNewSubscriberInOnePassEndsTheOldRun) {
+  this->start_pipeline();
+  ASSERT_TRUE(this->mic_.is_running());
+  this->events_.clear();
+
+  // The old client leaves cleanly and a new one subscribes before loop() runs
+  this->va_.client_subscription(&this->connection_, false);
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 1);
+  EXPECT_FALSE(this->streams_microphone(reconnected));
+
+  this->va_.request_start(false, true);
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(reconnected), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, ResponseTextQueuedBeforeAReplacementIsNotShown) {
+  this->start_pipeline();
+  this->hear_command();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+              {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  // The old client's response text arrives in the same batch as the new subscription
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_TTS_START, {{"text", "Done"}});
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_EQ(this->text_fired(TriggerEvent::VOICE_ASSISTANT_EVENT_TTS_START), 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeAReplacementDoNotFire) {
+  this->start_pipeline();
+  this->hear_command();
+  // The old client's last events arrive in the same batch as the new subscription
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+             {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_INTENT_END), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, EventsQueuedBeforeTheSameClientSubscribesAgainDoNotFire) {
+  this->start_pipeline();
+  this->hear_command();
+  // The client's last events arrive in the same batch as its unsubscribe and new subscription
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+             {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  this->va_.client_subscription(&this->connection_, false);
+  this->va_.client_subscription(&this->connection_, true);
+  this->run_loop();
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_INTENT_END), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_CLIENT_CONNECTED), 2);
+}
+
+TEST_F(VoiceAssistantStateMachine, ContinuousRunBetweenPipelinesIsNotRestartedForANewClient) {
+  this->start_pipeline(true);
+  this->hear_command();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_INTENT_END,
+              {{"conversation_id", "abc"}, {"continue_conversation", "0"}});
+  // The run ends and the new client subscribes before the loop starts the next pipeline
+  this->send(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_TRUE(reconnected.requests.empty());
+  EXPECT_FALSE(this->va_.is_running());
+}
+
+TEST_F(VoiceAssistantStateMachine, RepeatedSubscriptionKeepsTheRun) {
+  this->start_pipeline();
+  this->va_.client_subscription(&this->connection_, true);
+  this->run_loop();
+  EXPECT_TRUE(this->va_.is_running());
+  EXPECT_TRUE(this->streams_microphone());
+  EXPECT_EQ(this->va_.get_api_connection(), &this->connection_);
+}
+
+class StopWhileTheMicrophoneStarts : public VoiceAssistantStateMachine, public ::testing::WithParamInterface<bool> {};
+
+TEST_P(StopWhileTheMicrophoneStarts, StopsBothSources) {
+  microphone::VoiceAssistantTestMicrophoneSource mic2;
+  this->va_.set_microphone_source2(&mic2);
+  // Only one source still starting is enough to keep the assistant in STARTING_MICROPHONE
+  (GetParam() ? mic2 : this->mic_).set_microphone_up(false);
+  this->va_.request_start(false, true);
+  this->run_loop();
+  ASSERT_TRUE(this->mic_.is_enabled());
+  ASSERT_TRUE(mic2.is_enabled());
+
+  this->va_.request_stop();
+  this->run_loop();
+  this->mic_.set_microphone_up(true);
+  mic2.set_microphone_up(true);
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_FALSE(mic2.is_running());
+}
+
+INSTANTIATE_TEST_SUITE_P(VoiceAssistantStateMachine, StopWhileTheMicrophoneStarts, ::testing::Bool());
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestIsSentAgain) {
+  this->start_pipeline();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_START);
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+  EXPECT_FALSE(this->va_.is_running());
+  ASSERT_EQ(this->aborts(), 0);
+
+  this->connection_.reject_stop = false;
+  this->run_loop();
+  EXPECT_EQ(this->aborts(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestDoesNotEndTheNextPipeline) {
+  this->start_pipeline();
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+
+  // The start request replaces the run that the stop was for
+  this->start_pipeline();
+  this->connection_.reject_stop = false;
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->aborts(), 0);
+  EXPECT_TRUE(this->streams_microphone());
+}
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestDoesNotBlockTheStartRequest) {
+  this->start_pipeline();
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+
+  // Two loops start the microphone, the third one sends the start request
+  this->va_.request_start(false, true);
+  this->va_.call();
+  this->va_.call();
+  ASSERT_EQ(this->pipelines(), 1);
+  this->connection_.reject_stop = false;
+  this->connection_.stop_fills_buffer = true;
+  this->va_.call();
+  EXPECT_EQ(this->pipelines(), 2);
+  EXPECT_EQ(this->aborts(), 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestIsSentAfterARefusedStartRequest) {
+  this->start_pipeline();
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+
+  this->connection_.reject_start = true;
+  this->va_.request_start(false, true);
+  this->run_loop();
+  this->connection_.reject_stop = false;
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 1);
+  EXPECT_EQ(this->aborts(), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, RefusedStopRequestIsNotSentToANewClient) {
+  this->start_pipeline();
+  this->connection_.reject_stop = true;
+  this->va_.request_stop();
+  this->run_loop();
+
+  api::VoiceAssistantTestConnection reconnected;
+  this->va_.client_subscription(&reconnected, true);
+  this->run_loop();
+  EXPECT_TRUE(reconnected.requests.empty());
+  this->va_.client_subscription(&reconnected, false);
+}
+
+TEST_F(VoiceAssistantStateMachine, RunEndWithoutRunStartEndsThePipeline) {
+  // Home Assistant answers like this while its setup wizard waits for the wake word
+  this->start_pipeline();
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_RUN_END);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_END), 1);
+}
+
+TEST_F(VoiceAssistantStateMachine, IdleDeviceIgnoresTheSpeechEventsOfAnOpenRun) {
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_START);
+  this->event(VoiceAssistantEvent::VOICE_ASSISTANT_STT_VAD_END);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_LISTENING), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_STT_VAD_START), 0);
+  EXPECT_EQ(this->fired(TriggerEvent::VOICE_ASSISTANT_EVENT_STT_VAD_END), 0);
+}
+
+TEST_F(VoiceAssistantStateMachine, RejectedStartRequestStopsTheMicrophone) {
+  this->connection_.reject_start = true;
+  this->va_.request_start(false, false);
+  this->run_loop();
+  EXPECT_EQ(this->pipelines(), 0);
+  EXPECT_FALSE(this->va_.is_running());
+  EXPECT_FALSE(this->mic_.is_running());
 }
 
 }  // namespace esphome::voice_assistant::testing

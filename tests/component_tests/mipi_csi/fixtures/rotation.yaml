@@ -1,0 +1,22 @@
+esphome:
+  name: p4-camera-rotation-test
+
+esp32:
+  board: esp32-p4-evboard
+  framework:
+    type: esp-idf
+
+psram:
+  speed: 200MHz
+
+i2c:
+  - id: i2c_bus
+    scl: GPIO8
+    sda: GPIO7
+
+mipi_csi:
+  name: Camera
+  sensor: SC2336
+  resolution: 1280x720
+  rotation: 90
+  sccb_frequency: 100kHz

@@ -12,9 +12,9 @@
 #include <cinttypes>
 #include "esp_event.h"
 #include <esp_task.h>
-#if USE_NETWORK_IPV6
 #include <esp_netif_net_stack.h>
 #include <lwip/netif.h>
+#if USE_NETWORK_IPV6
 #if !USE_NETWORK_IPV4
 #include <lwip/dhcp6.h>
 #endif
@@ -72,6 +72,12 @@
 #include "esp_eth_phy_ch390.h"
 #endif
 
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+#include <lwip/prot/tcp.h>
+#include <lwip/tcp.h>
+#include "ethernet_lwip_hooks.h"
+#endif
+
 #ifdef USE_ETHERNET_SPI
 #include <driver/gpio.h>
 #include <driver/spi_master.h>
@@ -110,6 +116,25 @@ static esp_err_t eth_input_to_psram(esp_eth_handle_t handle, uint8_t *buffer, ui
     }
   }
   return esp_netif_receive(static_cast<esp_netif_t *>(priv), buffer, length, nullptr);
+}
+#endif
+
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+// Written and read only on lwIP's TCP/IP task
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+static struct netif *tcp_window_limited_netif = nullptr;
+
+static bool tcp_pcb_on_netif(const struct tcp_pcb *pcb, struct netif *netif) {
+#if LWIP_IPV6
+  if (IP_IS_V6(&pcb->local_ip)) {
+    return netif_get_ip6_addr_match(netif, ip_2_ip6(&pcb->local_ip)) >= 0;
+  }
+#endif
+#if LWIP_IPV4
+  return ip4_addr_eq(ip_2_ip4(&pcb->local_ip), netif_ip4_addr(netif));
+#else
+  return false;
+#endif
 }
 #endif
 
@@ -657,6 +682,18 @@ void EthernetComponent::ethernet_lazy_init_() {
     }
   }
 #endif
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+  // Set on lwIP's task: Wi-Fi traffic may already run when ethernet starts late
+  err = esp_netif_tcpip_exec(
+      [](void *ctx) -> esp_err_t {
+        tcp_window_limited_netif = static_cast<struct netif *>(ctx);
+        return ESP_OK;
+      },
+      esp_netif_get_netif_impl(this->eth_netif_));
+  if (err != ESP_OK) {
+    ESP_LOGW(TAG, "TCP window not limited: %s", esp_err_to_name(err));
+  }
+#endif
 #if USE_NETWORK_IPV6 && ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
   // Since IDF 5.5 the internal EMAC drops multicast groups that were never added (before,
   // it passed all multicast), and lwIP never adds all-nodes, so router advertisements
@@ -828,6 +865,11 @@ void EthernetComponent::dump_config() {
                   rx_psram_installed ? LOG_STR_LITERAL("PSRAM") : LOG_STR_LITERAL("internal RAM"));
   }
 #endif
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+  if (this->ethernet_initialized_) {
+    ESP_LOGCONFIG(TAG, "  TCP window limit: %u", USE_ETHERNET_TCP_WINDOW_LIMIT);
+  }
+#endif
 }
 
 network::IPAddresses EthernetComponent::get_ip_addresses() {
@@ -878,8 +920,10 @@ void EthernetComponent::eth_event_handler(void *arg, esp_event_base_t event_base
     case ETHERNET_EVENT_CONNECTED:
       event_name = "ETH connected";
       global_eth_component->link_up_.store(true, std::memory_order_relaxed);
-      // For static IP configurations, GOT_IP event may not fire, so notify IP listeners here
-#if defined(USE_ETHERNET_IP_STATE_LISTENERS) && defined(USE_ETHERNET_MANUAL_IP)
+      // Static configurations may never receive GOT_IP, so notify on link-up.
+      // With the setter in DHCP mode, the lease can arrive after this first notification.
+#if defined(USE_ETHERNET_IP_STATE_LISTENERS) && \
+    (defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER))
       global_eth_component->ip_state_pending_.store(1, std::memory_order_release);
       global_eth_component->enable_loop_soon_any_context();
 #endif
@@ -1021,11 +1065,14 @@ void EthernetComponent::start_connect_() {
 
 #if USE_NETWORK_IPV4
   esp_netif_ip_info_t info{};
-#ifdef USE_ETHERNET_MANUAL_IP
-  const ManualIP manual_ip = load_manual_ip();
-  info.ip = manual_ip.static_ip;
-  info.gw = manual_ip.gateway;
-  info.netmask = manual_ip.subnet;
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  bool use_manual_ip;
+  const ManualIP manual_ip = this->get_manual_ip_(use_manual_ip);
+  if (use_manual_ip) {
+    info.ip = manual_ip.static_ip;
+    info.gw = manual_ip.gateway;
+    info.netmask = manual_ip.subnet;
+  }
 #endif
 
   esp_netif_dhcp_status_t status = ESP_NETIF_DHCP_INIT;
@@ -1040,36 +1087,39 @@ void EthernetComponent::start_connect_() {
     ESPHL_ERROR_CHECK(err, "DHCPC stop error");
   }
 
+  // A lease from before this restart left connected_ set. Cleared before set_ip_info(), which posts
+  // the got-IP event for a static address
+  this->connected_ = false;
   err = esp_netif_set_ip_info(this->eth_netif_, &info);
   ESPHL_ERROR_CHECK(err, "DHCPC set IP info error");
 
-#ifdef USE_ETHERNET_MANUAL_IP
-  // Set DNS through esp_netif so the servers are stored in the netif's own
-  // dns[] array; raw dns_setserver() would be lost when the default-route
-  // arbitration re-applies the default netif's DNS.
-  // Log-only on failure: the link still has a working IP/gateway, so degraded
-  // name resolution does not justify marking the whole component failed.
-  esp_netif_dns_info_t dns{};
-  if (manual_ip.dns1.is_set()) {
-    dns.ip = manual_ip.dns1;
-    err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_MAIN, &dns);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Set main DNS failed: %s", esp_err_to_name(err));
+#if defined(USE_ETHERNET_MANUAL_IP) || defined(USE_ETHERNET_MANUAL_IP_SETTER)
+  if (use_manual_ip) {
+    // Store DNS in the netif so default-route arbitration preserves the servers.
+    // DNS failures do not invalidate an otherwise working IPv4 configuration.
+    esp_netif_dns_info_t dns{};
+    if (manual_ip.dns1.is_set()) {
+      dns.ip = manual_ip.dns1;
+      err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_MAIN, &dns);
+      if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Set main DNS failed: %s", esp_err_to_name(err));
+      }
     }
-  }
-  if (manual_ip.dns2.is_set()) {
-    dns.ip = manual_ip.dns2;
-    err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_BACKUP, &dns);
-    if (err != ESP_OK) {
-      ESP_LOGE(TAG, "Set backup DNS failed: %s", esp_err_to_name(err));
+    if (manual_ip.dns2.is_set()) {
+      dns.ip = manual_ip.dns2;
+      err = esp_netif_set_dns_info(this->eth_netif_, ESP_NETIF_DNS_BACKUP, &dns);
+      if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Set backup DNS failed: %s", esp_err_to_name(err));
+      }
     }
-  }
-#else
-  err = esp_netif_dhcpc_start(this->eth_netif_);
-  if (err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
-    ESPHL_ERROR_CHECK(err, "DHCPC start error");
-  }
+  } else
 #endif
+  {
+    err = esp_netif_dhcpc_start(this->eth_netif_);
+    if (err != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STARTED) {
+      ESPHL_ERROR_CHECK(err, "DHCPC start error");
+    }
+  }
 #endif  // USE_NETWORK_IPV4
 #if USE_NETWORK_IPV6
   // Attempt to create IPv6 link-local address
@@ -1342,5 +1392,25 @@ void EthernetComponent::yt8531_phy_init_() {
 #endif
 
 }  // namespace esphome::ethernet
+
+#ifdef USE_ETHERNET_TCP_WINDOW_LIMIT
+// lwIP keeps its own larger window, so data that arrives is still accepted and the advertised right edge
+// never moves back
+uint32_t *esphome_ethernet_tcp_out_add_tcpopts(struct pbuf * /*p*/, struct tcp_hdr *hdr, const struct tcp_pcb *pcb,
+                                               uint32_t *opts) {
+  struct netif *netif = esphome::ethernet::tcp_window_limited_netif;
+  // pcb is null for a reset sent without a connection
+  if (pcb == nullptr || netif == nullptr || !esphome::ethernet::tcp_pcb_on_netif(pcb, netif)) {
+    return opts;
+  }
+  // The window of a SYN is never scaled
+  const uint16_t window = USE_ETHERNET_TCP_WINDOW_LIMIT;
+  const uint16_t limit = (TCPH_FLAGS(hdr) & TCP_SYN) != 0 ? window : RCV_WND_SCALE(pcb, window);
+  if (lwip_ntohs(hdr->wnd) > limit) {
+    hdr->wnd = lwip_htons(limit);
+  }
+  return opts;
+}
+#endif
 
 #endif  // USE_ETHERNET && USE_ESP32

@@ -13,7 +13,7 @@ class LightOutput {
   /// Return the LightTraits of this LightOutput.
   virtual LightTraits get_traits() = 0;
 
-  /// Return the default transformer used for transitions.
+  /// Return the default transformer used for transitions. Not called when every light in the build is on/off only.
   virtual std::unique_ptr<LightTransformer> create_default_transition();
 
   virtual void setup_state(LightState *state) {}

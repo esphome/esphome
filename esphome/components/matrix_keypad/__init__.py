@@ -3,7 +3,7 @@ import esphome.codegen as cg
 from esphome.components import key_provider
 from esphome.components.const import CONF_COLUMNS, CONF_KEYS, CONF_ROWS
 import esphome.config_validation as cv
-from esphome.const import CONF_ID, CONF_ON_KEY, CONF_PIN
+from esphome.const import CONF_ON_KEY, CONF_PIN
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@ssieb"]
@@ -66,8 +66,7 @@ CONFIG_SCHEMA = cv.All(
 
 
 async def to_code(config: ConfigType) -> None:
-    var = cg.new_Pvariable(config[CONF_ID])
-    await cg.register_component(var, config)
+    var = await cg.new_component(config)
     row_pins = []
     for conf in config[CONF_ROWS]:
         pin = await cg.gpio_pin_expression(conf[CONF_PIN])

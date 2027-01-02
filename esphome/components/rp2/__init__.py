@@ -40,6 +40,7 @@ from esphome.types import ConfigType
 from . import boards
 from .const import (
     KEY_BOARD,
+    KEY_LWIP_EXTRA_OPTS,
     KEY_LWIP_OPTS,
     KEY_PIO_FILES,
     KEY_RP2,
@@ -97,6 +98,18 @@ def board_id_has_wifi(board_id: str) -> bool:
     if board_info is None:
         return True
     return board_info.get("wifi", False)
+
+
+def board_id_has_psram(board_id: str) -> bool:
+    """Return whether Arduino-Pico supports PSRAM on this board.
+
+    Allow unknown custom boards. Drivers must still check allocation at runtime
+    because the physical chip may be absent.
+    """
+    board_info = boards.BOARDS.get(board_id)
+    if board_info is None:
+        return True
+    return board_info.get("psram", False)
 
 
 def set_core_data(config: ConfigType) -> ConfigType:
@@ -323,6 +336,7 @@ CONFIG_SCHEMA = cv.All(
 @coroutine_with_priority(CoroPriority.PLATFORM)
 async def to_code(config: ConfigType) -> None:
     cg.add(rp2_ns.setup_preferences())
+    cg.add_define("USE_PREFERENCE_SLOT_SEARCH")
 
     # Allow LDF to properly discover dependency including those in preprocessor
     # conditionals
@@ -372,6 +386,10 @@ async def to_code(config: ConfigType) -> None:
     else:
         for symbol in ("vprintf", "printf", "fprintf"):
             cg.add_build_flag(f"-Wl,--wrap={symbol}")
+
+    # strftime() and mktime() reload TZ, and newlib's parser links the scanf engine.
+    # ESPHome never sets TZ, so the reload is skipped. See tzset_stubs.cpp.
+    cg.add_build_flag("-Wl,--wrap=_tzset_unlocked")
 
     cg.add_platformio_option("board_build.core", "earlephilhower")
     # In testing mode, use all flash for sketch to allow linking grouped component tests.
@@ -465,6 +483,11 @@ def build_lwip_defines(
         "MEMP_NUM_TCP_PCB_LISTEN": str(listening_tcp),
         "MEMP_NUM_UDP_PCB": str(udp_sockets),
     }
+
+
+def add_lwip_option(name: str, value: int) -> None:
+    """Override one more lwIP option in the generated lwipopts.h. Call from to_code."""
+    CORE.data[KEY_RP2].setdefault(KEY_LWIP_EXTRA_OPTS, {})[name] = str(value)
 
 
 def _configure_lwip() -> None:
@@ -589,7 +612,9 @@ def _generate_lwipopts_h() -> None:
     # something else in lwIP's config.
     jinja_env = Environment(keep_trailing_newline=True, undefined=StrictUndefined)
     template = jinja_env.from_string(template_text)
-    content = template.render(**lwip_defines)
+    content = template.render(
+        **lwip_defines, extra_options=CORE.data[KEY_RP2].get(KEY_LWIP_EXTRA_OPTS, {})
+    )
 
     lwip_dir = CORE.relative_build_path("lwip_override")
     lwip_dir.mkdir(parents=True, exist_ok=True)

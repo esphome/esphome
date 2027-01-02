@@ -86,8 +86,7 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
 #ifdef HAS_PROTO_MESSAGE_DUMP
       this->log_receive_message_(LOG_STR("on_ping_request"));
 #endif
-      PingResponse resp;
-      this->send_or_fatal_(resp);
+      this->on_ping_request();
       break;
     }
     case PingResponse::MESSAGE_TYPE: {
@@ -797,6 +796,28 @@ void APIConnection::read_message_(uint32_t msg_size, uint32_t msg_type, const ui
       this->log_receive_message_(LOG_STR("on_crash_report_request"));
 #endif
       this->on_crash_report_request();
+      break;
+    }
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+    case UpdateCheckResultRequest::MESSAGE_TYPE: {
+      UpdateCheckResultRequest msg;
+      msg.decode(msg_data, msg_size);
+#ifdef HAS_PROTO_MESSAGE_DUMP
+      this->log_receive_message_(LOG_STR("on_update_check_result_request"), msg);
+#endif
+      this->on_update_check_result_request(msg);
+      break;
+    }
+#endif
+#ifdef USE_HUMIDIFIER
+    case HumidifierCommandRequest::MESSAGE_TYPE: {
+      HumidifierCommandRequest msg;
+      msg.decode(msg_data, msg_size);
+#ifdef HAS_PROTO_MESSAGE_DUMP
+      this->log_receive_message_(LOG_STR("on_humidifier_command_request"), msg);
+#endif
+      this->on_humidifier_command_request(msg);
       break;
     }
 #endif

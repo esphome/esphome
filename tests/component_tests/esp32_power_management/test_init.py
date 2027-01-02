@@ -9,6 +9,7 @@ import pytest
 from esphome import config_validation as cv
 from esphome.components.const import CONF_DEVICE_TYPE
 from esphome.components.esp32 import (
+    FILTER_SOURCE_FILES,
     KEY_IDF_VERSION,
     KEY_VARIANT,
     VARIANT_ESP32,
@@ -16,6 +17,7 @@ from esphome.components.esp32 import (
     VARIANT_ESP32H2,
 )
 from esphome.components.esp32_power_management.power_management import (
+    CONF_ENABLE_GPIO_WAKEUP,
     CONF_ENABLE_LIGHT_SLEEP,
     CONF_IDLE_TIME_BEFORE_SLEEP,
     CONF_MAX_FREQUENCY,
@@ -73,6 +75,12 @@ def _set_variant(
             {CONF_POWER_DOWN_FLASH: True},
             pytest.raises(cv.Invalid, match="requires enable_light_sleep"),
             id="power_down_flash_without_light_sleep",
+        ),
+        pytest.param(
+            VARIANT_ESP32,
+            {CONF_ENABLE_GPIO_WAKEUP: True},
+            pytest.raises(cv.Invalid, match="requires enable_light_sleep"),
+            id="gpio_wakeup_without_light_sleep",
         ),
         pytest.param(
             VARIANT_ESP32,
@@ -392,3 +400,45 @@ async def test_tick_overflow_guard(
     defines = {define.name for define in CORE.defines}
     assert ("USE_ESP32_PM_TICK_OVERFLOW_GUARD" in defines) is guard
     assert ("-Wl,--wrap=vTaskStepTick" in CORE.build_flags) is guard
+
+
+GPIO_WAKEUP = LIGHT_SLEEP | {CONF_ENABLE_GPIO_WAKEUP: True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("variant", "config", "has_define", "callbacks"),
+    [
+        pytest.param(VARIANT_ESP32, GPIO_WAKEUP, True, NOT_SET, id="no_top_pd"),
+        pytest.param(VARIANT_ESP32H2, GPIO_WAKEUP, True, True, id="peripheral_pd"),
+        pytest.param(
+            VARIANT_ESP32H2,
+            GPIO_WAKEUP | {CONF_POWER_DOWN_PERIPHERALS: False},
+            True,
+            NOT_SET,
+            id="peripheral_pd_off",
+        ),
+        pytest.param(
+            VARIANT_ESP32H2, LIGHT_SLEEP, False, NOT_SET, id="gpio_wakeup_off"
+        ),
+    ],
+)
+async def test_gpio_wakeup(
+    set_core_config: SetCoreConfigCallable,
+    sdkconfig_calls: dict[str, object],
+    variant: str,
+    config: ConfigType,
+    has_define: bool,
+    callbacks: object,
+) -> None:
+    """Sleep callbacks are only needed to re-arm ext1 wakeup with peripheral power-down.
+
+    gpio_wakeup.cpp is only compiled when the wakeup define is set.
+    """
+    _set_variant(set_core_config, variant)
+    CORE.config = {}
+    await to_code(CONFIG_SCHEMA(config))
+    defines = {define.name for define in CORE.defines}
+    assert ("USE_GPIO_LIGHTSLEEP_WAKEUP" in defines) is has_define
+    assert ("gpio_wakeup.cpp" in FILTER_SOURCE_FILES()) is not has_define
+    assert sdkconfig_calls.get("CONFIG_PM_LIGHT_SLEEP_CALLBACKS", NOT_SET) is callbacks

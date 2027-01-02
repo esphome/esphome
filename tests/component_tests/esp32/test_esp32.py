@@ -48,6 +48,7 @@ from esphome.components.esp32 import (
     require_idf_version,
     require_mbedtls_curve25519,
     uses_picolibc,
+    uses_riscv_picolibc,
 )
 from esphome.components.esp32.boards import BOARDS, STANDARD_BOARDS
 from esphome.components.esp32.const import (
@@ -89,6 +90,7 @@ from esphome.const import (
 )
 from esphome.core import CORE
 from esphome.helpers import path_define_flag
+from esphome.types import ConfigType
 from tests.component_tests.types import SetCoreConfigCallable
 
 
@@ -429,6 +431,44 @@ def test_effective_task_wdt_timeout_ms(
             "framework": {"type": "esp-idf", "sdkconfig_options": sdkconfig_options},
         }
     )
+    assert effective_task_wdt_timeout_ms() == expected_ms
+
+
+@pytest.mark.parametrize(
+    ("watchdog_timeout", "sdkconfig_options", "min_ms", "expected_ms"),
+    [
+        # Rounded up to whole seconds
+        ("5s", {}, 21250, 22000),
+        ("30s", {}, 21250, 30000),
+        ("5s", {}, 90000, 60000),
+        ("0s", {}, 21250, 0),
+        # A timeout set through sdkconfig_options is the user's choice
+        ("5s", {"CONFIG_ESP_TASK_WDT_TIMEOUT_S": "10"}, 21250, 10000),
+    ],
+)
+def test_raise_task_wdt_timeout_ms(
+    set_core_config: SetCoreConfigCallable,
+    watchdog_timeout: str,
+    sdkconfig_options: dict[str, str],
+    min_ms: int,
+    expected_ms: int,
+) -> None:
+    """A component can only raise an enabled watchdog, up to the 60 s limit."""
+    set_core_config(PlatformFramework.ESP32_IDF)
+    from esphome.components.esp32 import (
+        CONFIG_SCHEMA,
+        effective_task_wdt_timeout_ms,
+        raise_task_wdt_timeout_ms,
+    )
+
+    CONFIG_SCHEMA(
+        {
+            "variant": VARIANT_ESP32,
+            "watchdog_timeout": watchdog_timeout,
+            "framework": {"type": "esp-idf", "sdkconfig_options": sdkconfig_options},
+        }
+    )
+    raise_task_wdt_timeout_ms(min_ms)
     assert effective_task_wdt_timeout_ms() == expected_ms
 
 
@@ -3538,6 +3578,32 @@ def test_require_idf_version_rejects_other_platforms(
 
 @pytest.mark.parametrize(
     ("config_name", "timeout"),
+    [("watchdog_disabled", None), ("watchdog_default", 22), ("watchdog_custom", 22)],
+)
+def test_raised_task_wdt_reaches_sdkconfig(
+    generate_main: Callable[[str | Path], str],
+    component_config_path: Callable[[str], Path],
+    monkeypatch: pytest.MonkeyPatch,
+    config_name: str,
+    timeout: int | None,
+) -> None:
+    """A raise during final validation is the timeout the firmware is built with."""
+    from esphome.components import esp32
+
+    final_validate = esp32.FINAL_VALIDATE_SCHEMA
+
+    def raise_then_validate(config: ConfigType) -> ConfigType:
+        esp32.raise_task_wdt_timeout_ms(21250)
+        return final_validate(config)
+
+    monkeypatch.setattr(esp32, "FINAL_VALIDATE_SCHEMA", raise_then_validate)
+    generate_main(component_config_path(f"{config_name}.yaml"))
+    sdkconfig = CORE.data[KEY_ESP32][KEY_SDKCONFIG_OPTIONS]
+    assert sdkconfig.get("CONFIG_ESP_TASK_WDT_TIMEOUT_S") == timeout
+
+
+@pytest.mark.parametrize(
+    ("config_name", "timeout"),
     [("watchdog_disabled", None), ("watchdog_default", 5), ("watchdog_custom", 10)],
 )
 def test_task_watchdog_sdkconfig_and_define(
@@ -3742,6 +3808,25 @@ def test_uses_picolibc(idf: cv.Version, newlib: bool, expected: bool) -> None:
     CORE.data[KEY_ESP32] = {KEY_IDF_VERSION: idf, KEY_LIBC_NEWLIB: newlib}
 
     assert uses_picolibc() is expected
+
+
+@pytest.mark.parametrize(
+    ("variant", "newlib", "expected"),
+    [
+        pytest.param(VARIANT_ESP32C3, False, True, id="riscv"),
+        pytest.param(VARIANT_ESP32C3, True, False, id="riscv_newlib"),
+        pytest.param(VARIANT_ESP32S3, False, False, id="xtensa"),
+    ],
+)
+def test_uses_riscv_picolibc(variant: str, newlib: bool, expected: bool) -> None:
+    """Only a RISC-V chip on picolibc gets the smaller task stacks."""
+    CORE.data[KEY_ESP32] = {
+        KEY_IDF_VERSION: _IDF61,
+        KEY_LIBC_NEWLIB: newlib,
+        KEY_VARIANT: variant,
+    }
+
+    assert uses_riscv_picolibc() is expected
 
 
 def test_xtensa_variants() -> None:

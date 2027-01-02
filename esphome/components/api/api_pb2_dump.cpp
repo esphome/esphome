@@ -988,6 +988,9 @@ const char *HelloRequest::dump_to(DumpBuffer &out) const {
 #ifdef USE_API_OUTGOING_CONNECTION
   dump_field(out, ESPHOME_PSTR("outgoing_connection_target"), this->outgoing_connection_target);
 #endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+  dump_field(out, ESPHOME_PSTR("client_features"), this->client_features);
+#endif
   return out.c_str();
 }
 const char *HelloResponse::dump_to(DumpBuffer &out) const {
@@ -1419,13 +1422,19 @@ const char *ListEntitiesLightResponse::dump_to(DumpBuffer &out) const {
       break;
     dump_field(out, ESPHOME_PSTR("supported_color_modes"), static_cast<enums::ColorMode>(it), 4);
   }
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("min_mireds"), this->min_mireds);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("max_mireds"), this->max_mireds);
+#endif
+#ifdef USE_LIGHT_EFFECTS
   for (const auto &it : *this->effects) {
     if (out.full())
       break;
     dump_field(out, ESPHOME_PSTR("effects"), it, 4);
   }
+#endif
   dump_field(out, ESPHOME_PSTR("disabled_by_default"), this->disabled_by_default);
 #ifdef USE_ENTITY_ICON
   dump_progmem_string_field(out, ESPHOME_PSTR("icon"), this->icon);
@@ -1447,10 +1456,14 @@ const char *LightStateResponse::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("green"), this->green);
   dump_field(out, ESPHOME_PSTR("blue"), this->blue);
   dump_field(out, ESPHOME_PSTR("white"), this->white);
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("color_temperature"), this->color_temperature);
+#endif
   dump_field(out, ESPHOME_PSTR("cold_white"), this->cold_white);
   dump_field(out, ESPHOME_PSTR("warm_white"), this->warm_white);
+#ifdef USE_LIGHT_EFFECTS
   dump_field(out, ESPHOME_PSTR("effect"), this->effect);
+#endif
 #ifdef USE_DEVICES
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
@@ -1465,26 +1478,62 @@ const char *LightCommandRequest::dump_to(DumpBuffer &out) const {
   dump_field(out, ESPHOME_PSTR("brightness"), this->brightness);
   dump_field(out, ESPHOME_PSTR("has_color_mode"), this->has_color_mode);
   dump_field(out, ESPHOME_PSTR("color_mode"), static_cast<enums::ColorMode>(this->color_mode));
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("has_color_brightness"), this->has_color_brightness);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("color_brightness"), this->color_brightness);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("has_rgb"), this->has_rgb);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("red"), this->red);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("green"), this->green);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("blue"), this->blue);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("has_white"), this->has_white);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("white"), this->white);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("has_color_temperature"), this->has_color_temperature);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("color_temperature"), this->color_temperature);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("has_cold_white"), this->has_cold_white);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("cold_white"), this->cold_white);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("has_warm_white"), this->has_warm_white);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("warm_white"), this->warm_white);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("has_transition_length"), this->has_transition_length);
+#endif
+#ifdef USE_LIGHT_BRIGHTNESS
   dump_field(out, ESPHOME_PSTR("transition_length"), this->transition_length);
+#endif
   dump_field(out, ESPHOME_PSTR("has_flash_length"), this->has_flash_length);
   dump_field(out, ESPHOME_PSTR("flash_length"), this->flash_length);
+#ifdef USE_LIGHT_EFFECTS
   dump_field(out, ESPHOME_PSTR("has_effect"), this->has_effect);
+#endif
+#ifdef USE_LIGHT_EFFECTS
   dump_field(out, ESPHOME_PSTR("effect"), this->effect);
+#endif
 #ifdef USE_DEVICES
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
@@ -2579,7 +2628,7 @@ const char *VoiceAssistantWakeWord::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("VoiceAssistantWakeWord"));
   dump_field(out, ESPHOME_PSTR("id"), this->id);
   dump_field(out, ESPHOME_PSTR("wake_word"), this->wake_word);
-  for (const auto &it : this->trained_languages) {
+  for (const auto &it : *this->trained_languages) {
     if (out.full())
       break;
     dump_field(out, ESPHOME_PSTR("trained_languages"), it, 4);
@@ -2825,6 +2874,60 @@ const char *EventResponse::dump_to(DumpBuffer &out) const {
   return out.c_str();
 }
 #endif
+#ifdef USE_HUMIDIFIER
+const char *ListEntitiesHumidifierResponse::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("ListEntitiesHumidifierResponse"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_progmem_string_field(out, ESPHOME_PSTR("name"), this->name);
+#ifdef USE_ENTITY_ICON
+  dump_progmem_string_field(out, ESPHOME_PSTR("icon"), this->icon);
+#endif
+  dump_field(out, ESPHOME_PSTR("disabled_by_default"), this->disabled_by_default);
+  dump_field(out, ESPHOME_PSTR("entity_category"), static_cast<enums::EntityCategory>(this->entity_category));
+  dump_progmem_string_field(out, ESPHOME_PSTR("device_class"), this->device_class);
+  dump_field(out, ESPHOME_PSTR("min_humidity"), this->min_humidity);
+  dump_field(out, ESPHOME_PSTR("max_humidity"), this->max_humidity);
+  for (const auto &it : *this->supported_modes) {
+    if (out.full())
+      break;
+    dump_field(out, ESPHOME_PSTR("supported_modes"), it, 4);
+  }
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  dump_field(out, ESPHOME_PSTR("humidity_step"), this->humidity_step);
+  dump_field(out, ESPHOME_PSTR("supports_active"), this->supports_active);
+  return out.c_str();
+}
+const char *HumidifierStateResponse::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("HumidifierStateResponse"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_field(out, ESPHOME_PSTR("state"), this->state);
+  dump_field(out, ESPHOME_PSTR("current_humidity"), this->current_humidity);
+  dump_field(out, ESPHOME_PSTR("target_humidity"), this->target_humidity);
+  dump_field(out, ESPHOME_PSTR("mode"), this->mode);
+  dump_field(out, ESPHOME_PSTR("active"), this->active);
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  dump_field(out, ESPHOME_PSTR("missing_state"), this->missing_state);
+  return out.c_str();
+}
+const char *HumidifierCommandRequest::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("HumidifierCommandRequest"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_field(out, ESPHOME_PSTR("has_state"), this->has_state);
+  dump_field(out, ESPHOME_PSTR("state"), this->state);
+  dump_field(out, ESPHOME_PSTR("has_target_humidity"), this->has_target_humidity);
+  dump_field(out, ESPHOME_PSTR("target_humidity"), this->target_humidity);
+  dump_field(out, ESPHOME_PSTR("has_mode"), this->has_mode);
+  dump_field(out, ESPHOME_PSTR("mode"), this->mode);
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  return out.c_str();
+}
+#endif
 #ifdef USE_VALVE
 const char *ListEntitiesValveResponse::dump_to(DumpBuffer &out) const {
   MessageDumpHelper helper(out, ESPHOME_PSTR("ListEntitiesValveResponse"));
@@ -2941,6 +3044,37 @@ const char *UpdateCommandRequest::dump_to(DumpBuffer &out) const {
 #ifdef USE_DEVICES
   dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
 #endif
+  return out.c_str();
+}
+#endif
+#ifdef USE_UPDATE_CLIENT_CHECK
+const char *UpdateCheckRequest::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("UpdateCheckRequest"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_field(out, ESPHOME_PSTR("manifest_url"), this->manifest_url);
+  dump_progmem_string_field(out, ESPHOME_PSTR("chip_family"), this->chip_family);
+  dump_field(out, ESPHOME_PSTR("want_summary"), this->want_summary);
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
+#ifdef USE_UPDATE_CLIENT_CHECK_MAX_VERSION
+  dump_field(out, ESPHOME_PSTR("max_version"), this->max_version);
+#endif
+  return out.c_str();
+}
+const char *UpdateCheckResultRequest::dump_to(DumpBuffer &out) const {
+  MessageDumpHelper helper(out, ESPHOME_PSTR("UpdateCheckResultRequest"));
+  dump_field(out, ESPHOME_PSTR("key"), this->key);
+  dump_field(out, ESPHOME_PSTR("latest_version"), this->latest_version);
+  dump_field(out, ESPHOME_PSTR("title"), this->title);
+  dump_field(out, ESPHOME_PSTR("release_url"), this->release_url);
+  dump_field(out, ESPHOME_PSTR("release_summary"), this->release_summary);
+#ifdef USE_DEVICES
+  dump_field(out, ESPHOME_PSTR("device_id"), this->device_id);
+#endif
+  dump_field(out, ESPHOME_PSTR("request_id"), this->request_id);
+  dump_field(out, ESPHOME_PSTR("firmware_path"), this->firmware_path);
   return out.c_str();
 }
 #endif
