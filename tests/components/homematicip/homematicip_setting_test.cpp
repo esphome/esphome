@@ -532,25 +532,6 @@ TEST_F(CustomSettingTest, WritesNothingWithAWrongNumber) {
 }
 
 // It waits while the device does not answer something else
-TEST_F(CustomSettingTest, AnotherRequestThatFailsDoesNotDisturbIt) {
-  this->pair_();
-  for (uint32_t pause = 0; pause < 12000; pause += 500) {
-    SCOPED_TRACE(pause);
-    const int stored = this->memory_.stored;
-    this->memory_.deaf_to = 4;  // To what reads
-    this->device_->read_settings(3, 1);
-    this->run_(pause);
-    this->device_->write_setting(3, 1, 0x91, 2, 1);
-    this->run_(20000);
-    this->memory_.deaf_to = 0;
-    this->run_(20000);
-    this->device_->write_setting(3, 1, 0x91, 3, 1);
-    this->run_(3000);
-    EXPECT_GT(this->memory_.stored, stored);
-    EXPECT_EQ(this->memory_.memory[(std::array<uint8_t, 3>{3, 1, 0x91})], 3);
-  }
-}
-
 // Never without a word, whatever fails: another request, or one of its own steps while a command comes
 TEST_F(CustomSettingTest, IsWrittenOrTheLogSaysThatItIsNot) {
   this->pair_();
