@@ -405,6 +405,8 @@ void USBUartComponent::start_output(USBUartChannelBase *channel) {
       ESP_LOGV(TAG, "Output Transfer result: length: %u; status %X", status.data_len, status.error_code);
     }
     owner->output_pool_.release(chunk);
+    if (status.success && owner->get_parent()->holds_output_after_transfer())
+      return;
     owner->output_started_.store(0, std::memory_order_release);
     // Restart directly from USB task — safe because output_queue_ is lock-free
     // and transfer_out() uses thread-safe atomic slot allocation.

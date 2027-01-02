@@ -79,10 +79,14 @@ class Type:
         cls: str | None,
         max_channels: int = 1,
         baud_rate_required: bool = True,
-        channel_cls=None,
+        channel_cls: cg.MockObjClass | None = None,
         max_baud: int = 1_000_000,
         has_comm_interface: bool = False,
         serial_line: bool = True,
+        min_baud: int = 300,
+        min_data_bits: int = 5,
+        parities: tuple[str, ...] = tuple(UART_PARITY_OPTIONS),
+        stop_bits: tuple[str, ...] = tuple(UART_STOP_BITS_OPTIONS),
     ) -> None:
         self.name = name
         cls = cls or name
@@ -100,6 +104,10 @@ class Type:
         self.has_comm_interface = has_comm_interface
         # False for a native USB endpoint, whose baud rate is nominal.
         self.serial_line = serial_line
+        self.min_baud = min_baud
+        self.min_data_bits = min_data_bits
+        self.parities = {key: UART_PARITY_OPTIONS[key] for key in parities}
+        self.stop_bits = {key: UART_STOP_BITS_OPTIONS[key] for key in stop_bits}
 
     # CDC-style devices use one bulk IN + one bulk OUT endpoint per channel.
     ENDPOINTS_PER_CHANNEL = 2
@@ -143,6 +151,7 @@ uart_types = (
         4,
         channel_cls=CH934XChannel,
         max_baud=12_000_000,
+        stop_bits=("1", "2"),
     ),
     MpxType(
         "CH348",
@@ -151,7 +160,11 @@ uart_types = (
         "CH934X",
         8,
         channel_cls=CH934XChannel,
-        max_baud=12_000_000,
+        max_baud=6_000_000,
+        min_baud=1200,
+        min_data_bits=8,
+        parities=("NONE", "EVEN", "ODD"),
+        stop_bits=("1", "2"),
     ),
     Type(
         "CDC_ACM", 0, 0, "CdcAcm", 1, baud_rate_required=False, has_comm_interface=True
@@ -241,15 +254,15 @@ def channel_schema(type_: "Type") -> cv.Schema:
                                 else cv.Optional(
                                     CONF_BAUD_RATE, default=DEFAULT_BAUD_RATE
                                 )
-                            ): cv.int_range(min=300, max=type_.max_baud),
+                            ): cv.int_range(min=type_.min_baud, max=type_.max_baud),
                             cv.Optional(CONF_STOP_BITS, default="1"): cv.enum(
-                                UART_STOP_BITS_OPTIONS, upper=True
+                                type_.stop_bits, upper=True
                             ),
                             cv.Optional(CONF_PARITY, default="NONE"): cv.enum(
-                                UART_PARITY_OPTIONS, upper=True
+                                type_.parities, upper=True
                             ),
                             cv.Optional(CONF_DATA_BITS, default=8): cv.int_range(
-                                min=5, max=8
+                                min=type_.min_data_bits, max=8
                             ),
                             cv.Optional(CONF_DUMMY_RECEIVER, default=False): cv.boolean,
                             cv.Optional(CONF_DEBUG, default=False): cv.boolean,
@@ -313,40 +326,16 @@ _add_channel = cg.slot_list("USB_UART_CHANNEL_COUNT", "add_channel", DOMAIN)
 
 async def to_code(config: list[ConfigType]) -> None:
     mps = get_max_packet_size()
-
-    payload = mps - CH934X_TX_HEADER_SIZE
     output_chunk_count = 3
     for device in config:
-        device_type = _TYPES_BY_NAME[device[CONF_TYPE]]
-        if isinstance(device_type, MpxType) and payload > 0:
-            # ceil(buffer / payload) chunks per channel, summed so every channel can hold a
-            # full buffer_size at once: they all allocate from channel 0's shared pool, and
-            # write_array() drops the remainder when it runs dry. The queue does drain
-            # asynchronously (start_output()'s callback re-arms from the USB task), but one
-            # chunk per completed transfer, which a simultaneous burst across N channels
-            # outruns.
-            need = (
-                sum(
-                    -(-channel[CONF_BUFFER_SIZE] // payload)
-                    for channel in device[CONF_CHANNELS]
-                )
-                + 1
-            )
+        buffer_size = max(
+            channel[CONF_BUFFER_SIZE] for channel in device[CONF_CHANNELS]
+        )
+        if isinstance(_TYPES_BY_NAME[device[CONF_TYPE]], MpxType):
+            # Part of each packet is the header, so round up
+            need = -(-buffer_size // (mps - CH934X_TX_HEADER_SIZE)) + 1
         else:
-            device_max = max(
-                channel[CONF_BUFFER_SIZE] for channel in device[CONF_CHANNELS]
-            )
-            need = max(device_max // mps, 2) + 1
-        if need > MAX_OUTPUT_CHUNK_COUNT:
-            _LOGGER.warning(
-                "usb_uart device %s would need %d output chunk slots to hold every "
-                "channel's buffer_size at once, but the pool is capped at %d. Writes "
-                "beyond that are dropped at runtime ('Output pool full'); lower "
-                "buffer_size to stay within the cap.",
-                device[CONF_ID],
-                need,
-                MAX_OUTPUT_CHUNK_COUNT,
-            )
+            need = max(buffer_size // mps, 2) + 1
         output_chunk_count = max(output_chunk_count, need)
     # LockFreeQueue/EventPool index slots with a uint8_t, so the count cannot exceed 255.
     output_chunk_count = min(output_chunk_count, MAX_OUTPUT_CHUNK_COUNT)
@@ -356,10 +345,9 @@ async def to_code(config: list[ConfigType]) -> None:
     # checked-in defines used by CI clang-tidy.
     cg.add_define("USB_UART_CH934X_TX_HEADER_SIZE", CH934X_TX_HEADER_SIZE)
 
-    # Multiplexed (CH934x) drivers initialise their channels in parallel over a single
-    # shared command endpoint. Cap the number of concurrent channel-init "lanes" at
-    # the configured pool size to avoid exhausting it
-    max_init_lanes = get_max_transfer_requests()
+    # A CH934x configures its channels in parallel, with one transfer for each. Another transfer
+    # reads the replies.
+    max_init_lanes = max(get_max_transfer_requests() - 1, 1)
 
     for device in config:
         if (driver := _TYPES_BY_NAME[device[CONF_TYPE]].driver) is not None:

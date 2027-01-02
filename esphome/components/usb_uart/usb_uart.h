@@ -172,11 +172,8 @@ class USBUartChannelBase : public uart::UARTComponent, public Parented<USBUartCo
   friend class CH934XChannel;
 
  public:
-  // Number of output chunk slots per channel, derived from the buffer_size config and set
-  // by codegen. A multiplexed device sums ceil(buffer_size / (mps - TX_HEADER_SIZE)) over
-  // its channels, since they all draw on channel 0's pool; every other device takes
-  // max(buffer_size / mps, 2) + 1 over its own channels. The largest device wins, capped at
-  // 255 because the value has to fit this uint8_t. Defaults to 5.
+  // Number of output chunk slots per channel, set by codegen from the largest buffer_size of any
+  // channel and the payload of a packet, plus the one slot a ring buffer cannot use.
   static constexpr uint8_t USB_OUTPUT_CHUNK_COUNT = USB_UART_OUTPUT_CHUNK_COUNT;
 
   void write_array(const uint8_t *data, size_t len) override;
@@ -307,6 +304,9 @@ class USBUartComponent : public usb_host::USBClient {
 
   virtual void start_input(USBUartChannelBase *channel);
   void start_output(USBUartChannelBase *channel);
+  // True when a finished OUT transfer does not yet mean that the device can take the next one. The
+  // driver then clears output_started_ and calls start_output() itself once the device has room.
+  virtual bool holds_output_after_transfer() const { return false; }
 
   // Begin configuring all channels (full initialisation). Called from on_connected().
   void enable_channels();
@@ -455,53 +455,51 @@ class USBUartTypeCH34X : public USBUartTypeCdcAcm {
   uint8_t num_ports_{1};
 };
 
+// WCH CH9344 (4 ports) and CH348 (8 ports). All ports share one bulk endpoint pair for data and
+// one for register writes and status reports.
 class USBUartTypeCH934X : public USBUartComponent {
  public:
-  // Size a caller must provide for build_channel_write_()'s output buffer. The longest
-  // register write is the CH348 R_INIT packet; every other write is 3 bytes.
+  // Size of the buffer build_channel_write_() fills. The longest write is the CH348's R_INIT.
   static constexpr uint8_t MAX_CHANNEL_WRITE_LEN = 12;
 
   USBUartTypeCH934X(uint16_t vid, uint16_t pid) : USBUartComponent(vid, pid) {}
 
   void start_input(USBUartChannelBase *channel) override;
   void dump_config() override;
-  // Max number of channels initialised in parallel (one in-flight command write each).
-  // Set from codegen and capped at the usb_host transfer-request pool size.
+  // The chip reports when a port's FIFO has room for the next packet, see handle_command_data_()
+  bool holds_output_after_transfer() const override { return true; }
+  // Number of channels configured in parallel, one register write in flight for each
   void set_init_lanes(uint8_t lanes) { this->init_lanes_ = lanes; }
 
  protected:
   void on_connected() override;
   void on_disconnected() override;
-  // Chip detection + one-time device/channel register setup. The CH934x configures its
-  // ports via fire-and-forget bulk writes on a command endpoint (not control transfers),
-  // so all init work is done here once detection completes; config_step() only re-applies
-  // per-channel settings for load_settings(), one register write per step.
+  // Detects the chip, then configures every channel in rounds of one register write per channel
   bool config_device_step(uint8_t step, bool ok, const uint8_t *response) override;
   bool config_step(USBUartChannelBase *channel, uint8_t step, bool reload, bool ok, const uint8_t *response) override;
   void modem_control_transfer(USBUartChannelBase *channel) override;
 
-  bool parse_descriptors_(usb_device_handle_t dev_hdl);
-  // Build the idx-th init register write for a channel into a stack buffer. Stateless and
-  // deterministic, so the paced config machine can re-derive any write per round without
-  // storing them. Returns false when idx is past this chip's per-channel write count.
-  //
-  // buffer must have room for MAX_CHANNEL_WRITE_LEN bytes; there is no length argument to
-  // check against, so a longer register write added here overruns both call sites silently.
-  bool build_channel_write_(USBUartChannelBase *channel, uint8_t idx, uint8_t *buffer, uint8_t *len);
-  // Submit one register write on the shared command endpoint as part of a round of
-  // init_pending_ writes. channel is null for a device-level write.
-  void config_bulk_write_(USBUartChannelBase *channel, const uint8_t *data, uint16_t len);
-  // Account for one finished write. The last one of the round releases the config machine
-  // (cfg_done_). Safe from any thread.
-  void config_write_done_(USBUartChannelBase *channel, bool success);
-  // Whether the port has DTR and RTS lines: ports 4 to 7 of the CH348Q have none.
+  bool is_ch9344_() const { return this->chiptype_ == CHIP_CH9344L || this->chiptype_ == CHIP_CH9344Q; }
+  // Whether the port has DTR and RTS lines: ports 4 to 7 of the CH348Q have none
   bool has_modem_lines_(uint8_t portnum) const { return this->chiptype_ != CHIP_CH348Q || portnum < 4; }
-  // Wire the shared TX endpoint/routing, mark successfully-configured channels initialised,
-  // and start the RX/CMD readers. Runs once, after every channel's registers are written.
+  uint8_t get_reg_address_(uint8_t portnum) const;
+  bool parse_descriptors_(usb_device_handle_t dev_hdl);
+  // False when the chip cannot use the channel's line settings
+  bool line_settings_supported_(USBUartChannelBase *channel) const;
+  // Build a channel's register write number idx, below channel_write_count_. Returns its length,
+  // or 0 when the port does not need that write.
+  uint8_t build_channel_write_(USBUartChannelBase *channel, uint8_t idx, uint8_t *buffer) const;
+  uint8_t build_ch9344_write_(USBUartChannelBase *channel, uint8_t idx, uint8_t *buffer) const;
+  // Submit one of the init_pending_ register writes of a round
+  void config_bulk_write_(USBUartChannelBase *channel, const uint8_t *data, uint16_t len);
+  // Account for a write that failed or finished. Safe from any thread.
+  void config_write_done_(USBUartChannelBase *channel, bool success);
+  // Count one write of the round as done; the last one releases the config machine (cfg_done_)
+  void release_config_write_();
   void finalize_init_();
-  uint8_t get_reg_address_(uint8_t portnum);
 
   void start_rx_reader_();
+  // Returns false when a block was lost because no chunk could be allocated
   bool demux_rx_data_(const uint8_t *data, size_t len);
   void start_command_reader_();
   void handle_command_data_(const uint8_t *data, size_t len);
@@ -510,41 +508,35 @@ class USBUartTypeCH934X : public USBUartComponent {
   CH934xChipType chiptype_{CHIP_CH934X_UNKNOWN};
   uint8_t num_ports_{0};
   uint8_t port_offset_{0};
-  std::atomic<bool> rx_running_{false};
-  std::atomic<bool> cmd_running_{false};
+  std::atomic<uint8_t> rx_running_{0};
+  std::atomic<uint8_t> cmd_running_{0};
 
-  // Paced parallel init state (see config_device_step()).
-  uint8_t init_lanes_{1};                        // max channels configured in parallel per round
-  uint8_t channel_write_count_{0};               // register writes per channel for the detected chip
-  uint8_t init_group_start_{0};                  // first channel index of the current parallel group
-  uint8_t init_write_idx_{0};                    // write index within the current group's lockstep rounds
-  std::atomic<int> init_pending_{0};             // command writes still outstanding in the current round
-  std::atomic<uint8_t> init_failed_mask_{0};     // per-port failure bits (bit N = port N failed)
-  std::atomic<bool> init_device_failed_{false};  // a device-level init write failed
+  // State of the init rounds, see config_device_step()
+  uint8_t init_lanes_{1};
+  uint8_t channel_write_count_{0};
+  uint8_t init_group_start_{0};               // first channel of the group being configured
+  uint8_t init_write_idx_{0};                 // next write of that group
+  std::atomic<uint8_t> init_pending_{0};      // writes of the round still outstanding
+  std::atomic<uint8_t> init_failed_mask_{0};  // bit N: port N failed
 };
 
-// Concrete channel type for CH934x multiplexed devices: all channels share one
-// bulk IN/OUT endpoint pair; a 3-byte TX header routes data to the right port.
+// A port of a CH934x. Each packet it sends starts with a header that names the port.
 class CH934XChannel final : public USBUartChannelBase {
   friend class USBUartTypeCH934X;
 
  public:
-  // TX header is 3 bytes: [port, len_lo, len_hi] — max data per packet is reduced accordingly
+  // [port, len_lo, len_hi]
   static constexpr size_t TX_HEADER_SIZE = 3;
-  // Codegen sizes the shared output pool from this same constant (payload = mps -
-  // header). If they drift apart the pool is under-sized and writes disappear through
-  // the "Output pool full" path with nothing catching it at build time.
   static_assert(TX_HEADER_SIZE == USB_UART_CH934X_TX_HEADER_SIZE,
                 "TX_HEADER_SIZE must match CH934X_TX_HEADER_SIZE in usb_uart/__init__.py");
-  static constexpr size_t TX_MAX_DATA = UsbOutputChunk::MAX_CHUNK_SIZE - TX_HEADER_SIZE;
 
   CH934XChannel(uint8_t index, uint16_t buffer_size) : USBUartChannelBase(index, buffer_size) {}
   void write_array(const uint8_t *data, size_t len) override;
-  uart::UARTFlushResult flush() override;
   uint8_t get_port_number() const override { return this->index_; }
 
  protected:
-  USBUartChannelBase *tx_shared_channel_{nullptr};
+  // Time of the last STATUS_TX_READY report, or of a later write to an empty queue
+  std::atomic<uint32_t> tx_wait_start_{0};
   uint8_t tx_port_byte_{0};
 };
 

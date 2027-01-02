@@ -1,4 +1,4 @@
-"""Tests for the per-type channel limit, which depends on the target."""
+"""Tests for the per-type channel count and line setting limits."""
 
 from pathlib import Path
 import subprocess
@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from esphome.components.const import CONF_DATA_BITS, CONF_PARITY, CONF_STOP_BITS
 from esphome.components.esp32.const import KEY_VARIANT, VARIANT_ESP32, VARIANT_ESP32P4
 from esphome.components.usb_host import CONF_INTERFACE_DESCRIPTION
 from esphome.components.usb_uart import CONFIG_SCHEMA, channel_schema, uart_types
@@ -89,3 +90,52 @@ def test_filtered_entry_with_two_channels_is_rejected(
     with pytest.raises(cv.Invalid, match="Only one channel") as exc_info:
         CONFIG_SCHEMA(config)
     assert exc_info.value.path[-1] == CONF_CHANNELS
+
+
+@pytest.mark.parametrize(("type_name", "ports"), [("ch348", 8), ("ch9344", 4)])
+def test_shared_endpoints_allow_every_port(
+    set_core_config: SetCoreConfigCallable, type_name: str, ports: int
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF, platform_data={KEY_VARIANT: VARIANT_ESP32}
+    )
+    channel = {CONF_BAUD_RATE: 9600}
+    config = {CONF_TYPE: type_name, CONF_CHANNELS: [channel] * ports}
+    assert len(CONFIG_SCHEMA([config])[0][CONF_CHANNELS]) == ports
+    with pytest.raises(cv.Invalid, match=f"maximum of {ports} channels"):
+        CONFIG_SCHEMA([{**config, CONF_CHANNELS: [channel] * (ports + 1)}])
+
+
+@pytest.mark.parametrize(
+    ("type_name", "settings", "valid"),
+    [
+        ("ch348", {CONF_BAUD_RATE: 1200}, True),
+        ("ch348", {CONF_BAUD_RATE: 6_000_000}, True),
+        ("ch348", {CONF_PARITY: "ODD", CONF_STOP_BITS: "2"}, True),
+        ("ch348", {CONF_BAUD_RATE: 300}, False),
+        ("ch348", {CONF_BAUD_RATE: 12_000_000}, False),
+        ("ch348", {CONF_DATA_BITS: 7}, False),
+        ("ch348", {CONF_PARITY: "MARK"}, False),
+        ("ch348", {CONF_STOP_BITS: "1.5"}, False),
+        ("ch9344", {CONF_BAUD_RATE: 12_000_000}, True),
+        ("ch9344", {CONF_DATA_BITS: 5, CONF_PARITY: "SPACE"}, True),
+        ("ch9344", {CONF_STOP_BITS: "1.5"}, False),
+    ],
+)
+def test_line_settings_follow_the_chip(
+    set_core_config: SetCoreConfigCallable,
+    type_name: str,
+    settings: dict[str, int | str],
+    valid: bool,
+) -> None:
+    set_core_config(
+        PlatformFramework.ESP32_IDF, platform_data={KEY_VARIANT: VARIANT_ESP32}
+    )
+    config = [
+        {CONF_TYPE: type_name, CONF_CHANNELS: [{CONF_BAUD_RATE: 9600, **settings}]}
+    ]
+    if valid:
+        CONFIG_SCHEMA(config)
+    else:
+        with pytest.raises(cv.Invalid):
+            CONFIG_SCHEMA(config)
