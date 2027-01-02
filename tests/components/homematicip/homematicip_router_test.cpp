@@ -1051,6 +1051,58 @@ TEST_F(RouterTest, AStopWinsAlsoWhileTheNextMoveWaits) {
   EXPECT_GT(overtaken, 0);
 }
 
+// As a cover does when someone moves the shutter by hand, it drops the move that waits when the shutter starts to move
+TEST_F(RouterTest, AStopWinsAlsoWhenTheNextMoveIsDropped) {
+  this->pair_both_();
+  this->add_third_(this->motor_, 3);
+  static Device *shutter;
+  shutter = this->third_device_.get();
+  shutter->set_status_publisher([](const Status &status) {
+    const auto flags = status.find(8, 4);
+    if (!flags.empty() && status.is_new_report && (flags[0] & 0x40) != 0)
+      shutter->drop_limited_command();
+    return false;
+  });
+  this->plug_.is_deaf = true;
+  int dropped = 0;
+  for (uint32_t pause = 0; pause < 3000; pause += 200) {
+    SCOPED_TRACE(pause);
+    this->move_away_(this->motor_);
+    this->wait_for_free_commands_();
+    for (int i = 0; i < 9; i++) {
+      shutter->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+      this->run_(600);
+    }
+    this->motor_.set_reach(true);
+    // The hub does not hear that the plug got the last move, so the stop can overtake it
+    this->plug_.is_searching = true;
+    this->plug_.is_heard = false;
+    shutter->send_command({COMMAND_SET_LEVEL, 4, LEVEL_ON});
+    this->run_(100);
+    this->plug_.is_heard = true;
+    this->run_(pause);
+    this->motor_.stopped_at = 0;
+    shutter->send_command({COMMAND_STOP, 4});
+    this->run_(1);
+    shutter->send_command({COMMAND_SET_LEVEL, 4, 0});
+    bool was_moving = true;
+    for (int ms = 0; ms < 15000; ms++) {
+      this->run_(1);
+      if (this->motor_.stopped_at != 0 && this->motor_.is_moving && !was_moving)
+        this->motor_.report_status();
+      was_moving = this->motor_.is_moving;
+    }
+    if (!shutter->has_waiting_command()) {
+      dropped++;
+      EXPECT_FALSE(this->motor_.is_moving);
+    }
+    this->run_(90000);
+    this->plug_.is_searching = false;
+    this->motor_.is_moving = false;
+  }
+  EXPECT_GT(dropped, 0);
+}
+
 // The plug acknowledges nothing until it has passed on the move, or not even the move. The shutter is out of reach, or
 // back in reach, so that the stop can overtake the move.
 TEST_F(RouterTest, AStopWinsAgainstAMoveThatThePlugStillHas) {
