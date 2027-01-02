@@ -74,7 +74,13 @@ from esphome.core.entity_helpers import (
     setup_unit_of_measurement,
     validate_no_object_id_conflicts,
 )
-from esphome.cpp_generator import MockObj, MockObjClass, RawExpression, new_Pvariable
+from esphome.cpp_generator import (
+    MockObj,
+    MockObjClass,
+    Pvariable,
+    RawExpression,
+    new_Pvariable,
+)
 from esphome.helpers import fnv1_hash_name
 from esphome.types import ConfigType
 from tests.testing_helpers import EntityInfoRow, get_entity_info
@@ -742,6 +748,32 @@ async def test_entity_without_a_name_on_an_unlisted_device() -> None:
         "sensor1->set_device_(sub_device);\nsensor1->configure_entity_(ESPHOME_PSTR"
         in main
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["Flow", ""])
+async def test_entity_on_a_device_from_a_runtime_pointer(name: str) -> None:
+    """A pointer that is assigned in setup() cannot be part of a constant record."""
+    device_id = _declared("sub_device")
+    CORE.config = {
+        CONF_ESPHOME: {CONF_DEVICES: [{CONF_ID: device_id, CONF_NAME: "Pump"}]}
+    }
+    Pvariable(device_id, RawExpression("hub->get_device()"))
+    var = MockObj("sensor1", "->")
+    config = {
+        CONF_NAME: name,
+        CONF_DISABLED_BY_DEFAULT: False,
+        CONF_DEVICE_ID: device_id,
+    }
+    await _setup_entity_impl(var, config, "sensor")
+    finalize_entity_strings(var, config)
+    key = fnv1_hash_name(name) if name else 0
+    assert (
+        "sensor1->set_device_(sub_device);\n"
+        f'sensor1->configure_entity_(ESPHOME_PSTR("{name}"), {key}, '
+        in CORE.cpp_main_section
+    )
+    assert "EntityInfo" not in CORE.cpp_global_section
 
 
 def test_register_string_overflow() -> None:

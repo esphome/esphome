@@ -1,5 +1,9 @@
 esphome:
   name: runtime-entity-names
+  devices:
+    - id: pump
+      name: Pump
+      relation: via
 host:
 api:
 logger:
@@ -12,6 +16,12 @@ external_components:
 runtime_entity:
   - boot_name: Named Before Setup
   - boot_name: ""
+  - boot_name: First Name
+  # Without a name it has the one of its device
+  - boot_name: ""
+    device_id: pump
+  - boot_name: First Name
+    device_id: pump
 
 sensor:
   - platform: template
