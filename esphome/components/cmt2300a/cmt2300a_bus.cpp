@@ -10,11 +10,18 @@ static constexpr uint32_t FIFO_LEAD_US = 4;
 // and more than 4 us until it goes low again
 static constexpr uint32_t FIFO_HOLD_US = 3;
 static constexpr uint32_t FIFO_PAUSE_US = 5;
+// Not in the datasheet: a byte written within about 10 us after the FIFO was cleared is lost
+static constexpr uint32_t FIFO_CLEAR_US = 20;
 
 void CMT2300ABus::bus_setup_() {
   // Both chip selects must be high before the first transfer
   this->register_device_.spi_setup();
   this->fifo_device_.spi_setup();
+}
+
+void CMT2300ABus::clear_fifo_(CMT2300AFifoClear fifo_clear) {
+  this->write_register_(REG_FIFO_CLEAR, fifo_clear);
+  delayMicroseconds(FIFO_CLEAR_US);
 }
 
 void CMT2300ABus::write_fifo_(const uint8_t *data, size_t len) {

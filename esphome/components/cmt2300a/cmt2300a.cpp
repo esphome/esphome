@@ -14,8 +14,6 @@ static constexpr uint32_t TRANSMIT_TIMEOUT_MS = 4000;
 static constexpr uint32_t MODE_TIMEOUT_MS = 10;
 static constexpr uint32_t RESET_TIME_MS = 20;
 static constexpr uint32_t CHECK_INTERVAL_MS = 1000;
-// Not in the datasheet: a byte written within about 10 us after the FIFO was cleared is lost
-static constexpr uint32_t FIFO_CLEAR_US = 20;
 static constexpr int RSSI_OFFSET = 128;
 
 // Indexed by CMT2300AError
@@ -169,8 +167,7 @@ void CMT2300A::prepare_packet_(CMT2300AIntSource source, uint8_t fifo_control, C
   this->write_register_(REG_INT_CLEAR1, 0xFF);
   this->write_register_(REG_INT_CLEAR2, 0xFF);
   this->write_register_(REG_FIFO_CONTROL, fifo_control);
-  this->write_register_(REG_FIFO_CLEAR, fifo_clear);
-  delayMicroseconds(FIFO_CLEAR_US);
+  this->clear_fifo_(fifo_clear);
 }
 
 void CMT2300A::loop() {

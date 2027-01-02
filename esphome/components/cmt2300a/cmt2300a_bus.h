@@ -22,6 +22,7 @@ class CMT2300ABus {
   void bus_setup_();
   void write_register_(uint8_t reg, uint8_t value) { this->register_device_.write_register(reg, value); }
   uint8_t read_register_(uint8_t reg) { return this->register_device_.read_register(reg | READ_FLAG); }
+  void clear_fifo_(CMT2300AFifoClear fifo_clear);
   void write_fifo_(const uint8_t *data, size_t len);
   void read_fifo_(uint8_t *data, size_t len);
   void begin_fifo_byte_();
