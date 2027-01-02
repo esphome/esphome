@@ -25,6 +25,9 @@ extern "C" {
 #include <esp_bt_device.h>
 #include <esp_bt_main.h>
 #include <esp_gap_ble_api.h>
+#ifdef CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY
+#include <esp_gap_bt_api.h>
+#endif
 #include <freertos/FreeRTOS.h>
 #include <freertos/FreeRTOSConfig.h>
 #include <freertos/task.h>
@@ -57,6 +60,7 @@ namespace esphome::esp32_ble {
 
 ESPHOME_LOG_TAG(TAG, "esp32_ble");
 
+#ifdef CONFIG_BT_BLE_ENABLED
 // Advertisements and notifications arrive unasked and stop here, so the last slots keep room for state changes and
 // replies; losing one of those (a scan stop, a link open or close) leaves the scanner or a client stuck until reboot.
 // The reserve grows with the number of GATT clients (queue_reserve() in __init__.py); one more slot is for the
@@ -65,6 +69,7 @@ static constexpr uint8_t BULK_EVENT_QUEUE_LIMIT = MAX_BLE_QUEUE_SIZE - 2 - ESPHO
 #ifdef ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD
 static_assert(BULK_EVENT_QUEUE_LIMIT > ESPHOME_ESP32_BLE_SCAN_WAKE_THRESHOLD,
               "scan wake must fire below the bulk limit");
+#endif
 #endif
 
 #ifdef USE_ESP32_BLE_TERMINATE_PATCH
@@ -170,11 +175,13 @@ static constexpr uint32_t DISMANTLE_WDT_TIMEOUT_MS = 10000;
 
 void ESP32BLE::setup() {
   global_ble = this;
+#ifdef CONFIG_BT_BLE_ENABLED
   if (!this->ble_events_.slots_allocated() || !this->ble_event_pool_.slots_allocated()) {
     ESP_LOGE(TAG, "Event queue or pool slot allocation failed");
     this->mark_failed();
     return;
   }
+#endif
   // Preferences opens NVS in app_main(); a zero handle means it could not be opened, even after an erase
   if (global_preferences->nvs_handle == 0) {
     ESP_LOGE(TAG, "NVS unavailable");
@@ -182,7 +189,7 @@ void ESP32BLE::setup() {
     return;
   }
 
-#if defined(USE_ESP32_VARIANT_ESP32) && !defined(CONFIG_BT_CONTROLLER_DISABLED)
+#if defined(USE_ESP32_VARIANT_ESP32) && !defined(CONFIG_BT_CONTROLLER_DISABLED) && !defined(USE_ESP32_BLE_CLASSIC_BT)
   // Frees the 15 KB reserved for Bluetooth Classic; ESP-IDF refuses once the controller is initialized
   esp_err_t err = esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT);
   if (err != ESP_OK) {
@@ -360,7 +367,13 @@ bool ESP32BLE::ble_setup_() {
         ;
     }
     if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED) {
+#if defined(CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY)
+      err = esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT);
+#elif defined(USE_ESP32_BLE_CLASSIC_BT)
+      err = esp_bt_controller_enable(ESP_BT_MODE_BTDM);
+#else
       err = esp_bt_controller_enable(ESP_BT_MODE_BLE);
+#endif
       if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_bt_controller_enable failed: %s", esp_err_to_name(err));
         return false;
@@ -414,15 +427,20 @@ bool ESP32BLE::ble_setup_() {
   }
 #endif
 
-  err = esp_bluedroid_init();
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_bluedroid_init failed: %d", err);
-    return false;
+  // The Classic profile may have already brought up the shared host.
+  if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED) {
+    err = esp_bluedroid_init();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "esp_bluedroid_init failed: %d", err);
+      return false;
+    }
   }
-  err = esp_bluedroid_enable();
-  if (err != ESP_OK) {
-    ESP_LOGE(TAG, "esp_bluedroid_enable failed: %d", err);
-    return false;
+  if (esp_bluedroid_get_status() != ESP_BLUEDROID_STATUS_ENABLED) {
+    err = esp_bluedroid_enable();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "esp_bluedroid_enable failed: %d", err);
+      return false;
+    }
   }
 
 #ifdef ESPHOME_ESP32_BLE_GAP_EVENT_HANDLER_COUNT
@@ -451,6 +469,13 @@ bool ESP32BLE::ble_setup_() {
 
   char name_buffer[DEVICE_NAME_BUFFER_SIZE];
   const char *device_name = this->device_name(name_buffer);
+#ifdef CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY
+  err = esp_bt_gap_set_device_name(device_name);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "esp_bt_gap_set_device_name failed: %d", err);
+    return false;
+  }
+#else
   err = esp_ble_gap_set_device_name(device_name);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "esp_ble_gap_set_device_name failed: %d", err);
@@ -492,6 +517,7 @@ bool ESP32BLE::ble_setup_() {
 
   // BLE takes some time to be fully set up, 200ms should be more than enough
   delay(200);  // NOLINT
+#endif
 
   return true;
 }
@@ -567,6 +593,7 @@ void ESP32BLE::loop() {
     return;
   }
 
+#ifdef CONFIG_BT_BLE_ENABLED
   PooledBLEEvent *pooled = this->ble_events_.pop();
   if (pooled == nullptr) {
     this->advertising_loop_();
@@ -696,6 +723,7 @@ void ESP32BLE::loop() {
 #endif
   // After the events, so refreshes they trigger go out in this pass
   this->advertising_loop_();
+#endif
 }
 
 void ESP32BLE::loop_handle_state_transition_not_active_() {
@@ -712,7 +740,9 @@ void ESP32BLE::loop_handle_state_transition_not_active_() {
       this->mark_failed();
       return;
     }
+#ifdef CONFIG_BT_BLE_ENABLED
     this->drain_ble_events_();
+#endif
 #ifdef USE_ESP32_BLE_ADVERTISING
     this->advertising_cancel_start_();
 #endif
@@ -738,6 +768,7 @@ void ESP32BLE::loop_handle_state_transition_not_active_() {
   }
 }
 
+#ifdef CONFIG_BT_BLE_ENABLED
 // Helper function to load new event data based on type
 void load_ble_event(BLEEvent *event, esp_gap_ble_cb_event_t e, esp_ble_gap_cb_param_t *p) {
   event->load_gap_event(e, p);
@@ -943,6 +974,8 @@ void ESP32BLE::forget_conn_param_failure_(const uint8_t *bda) {
     memset(slot, 0, sizeof(esp_bd_addr_t));
 }
 
+#endif  // CONFIG_BT_BLE_ENABLED
+
 void ESP32BLE::get_mac_msb_first(uint8_t out[MAC_ADDRESS_SIZE]) const {
   // The running stack owns the address (on hosted controllers it lives in
   // the remote chip's efuse); null before init becomes all-zero.
@@ -960,6 +993,11 @@ void ESP32BLE::dump_config() {
   uint8_t mac_address[MAC_ADDRESS_SIZE];
   this->get_mac_msb_first(mac_address);
   if (mac_address_is_valid(mac_address)) {
+    char mac_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
+    format_mac_addr_upper(mac_address, mac_s);
+#ifdef CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY
+    ESP_LOGCONFIG(TAG, "Bluetooth Classic:\n  MAC address: %s", mac_s);
+#else
     const char *io_capability_s;
     switch (this->io_cap_) {
       case ESP_IO_CAP_OUT:
@@ -982,8 +1020,6 @@ void ESP32BLE::dump_config() {
         break;
     }
 
-    char mac_s[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-    format_mac_addr_upper(mac_address, mac_s);
     ESP_LOGCONFIG(TAG,
                   "BLE:\n"
                   "  MAC address: %s\n"
@@ -1033,7 +1069,7 @@ void ESP32BLE::dump_config() {
       ESP_LOGCONFIG(TAG, "  Key Size: %u - <default>", this->min_key_size_);
     }
 #endif  // ESPHOME_ESP32_BLE_EXTENDED_AUTH_PARAMS
-
+#endif  // CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY
   } else {
     ESP_LOGCONFIG(TAG, "Bluetooth stack is not enabled");
   }
@@ -1044,6 +1080,7 @@ void ESP32BLE::dump_config() {
 
 ESP32BLE *global_ble = nullptr;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+#ifdef CONFIG_BT_BLE_ENABLED
 // ESP32 ABI sizes of the event layout; here rather than in ble_event.h, which the host tests compile against
 // 64-bit doubles of the IDF types
 static_assert(sizeof(esp_ble_gattc_cb_param_t) == GATTC_PARAM_SIZE, "GATTC param size unexpected");
@@ -1058,6 +1095,7 @@ static_assert(sizeof(decltype(((BLEEvent *) nullptr)->event_.gatts)) <=
                   sizeof(decltype(((BLEEvent *) nullptr)->event_.gap)),
               "gatts_event struct exceeds gap_event size - union size would increase");
 static_assert(sizeof(BLEEvent) == 84, "a BLEEvent is 21 words; update BLE_EVENT_SIZE in esp32_ble/__init__.py");
+#endif
 
 }  // namespace esphome::esp32_ble
 
