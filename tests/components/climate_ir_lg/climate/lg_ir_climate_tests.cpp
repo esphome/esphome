@@ -87,4 +87,39 @@ TEST(LgIrClimateTests, AdvancedSwingCommandsAreIndependentOfClimateState) {
   EXPECT_EQ(last_frame(transmitter), 0x881315Au);  // HEADER_ADV_SWING | VERT_SWING_OFF
 }
 
+// Receives a 28 bit frame sent with the timings configure() sets
+static bool receive(LgIrClimate &sut, uint32_t value) {
+  remote_base::RawTimings raw{8000, -4000};
+  for (uint32_t mask = 1UL << 27; mask != 0; mask >>= 1) {
+    raw.push_back(600);
+    raw.push_back((value & mask) ? -static_cast<int32_t>(BIT_ONE_LOW) : -550);
+  }
+  raw.push_back(600);
+  remote_base::RemoteReceiveData data(raw, 25, remote_base::TOLERANCE_MODE_PERCENTAGE);
+  // The receiver calls through the listener interface, where on_receive is public
+  return static_cast<remote_base::RemoteReceiverListener &>(sut).on_receive(data);
+}
+
+// A received frame is only used when its last nibble is the sum of the nibbles before it
+TEST(LgIrClimateTests, ReceiveChecksTheChecksum) {
+  LgIrClimate sut;
+  MockRemoteTransmitter transmitter;
+  configure(sut, transmitter);
+  turn_on(sut);
+
+  // The off command and a power-on cool command at 18 C, each with a wrong checksum (1 and 7 are right)
+  EXPECT_FALSE(receive(sut, 0x88C0052));
+  EXPECT_FALSE(receive(sut, 0x8800348));
+  EXPECT_EQ(sut.mode, climate::CLIMATE_MODE_COOL);
+  EXPECT_EQ(sut.target_temperature, 20);
+  EXPECT_EQ(sut.fan_mode, climate::CLIMATE_FAN_HIGH);
+
+  EXPECT_TRUE(receive(sut, 0x8800347));
+  EXPECT_EQ(sut.target_temperature, 18);
+  EXPECT_EQ(sut.fan_mode, climate::CLIMATE_FAN_HIGH);
+
+  EXPECT_TRUE(receive(sut, 0x88C0051));
+  EXPECT_EQ(sut.mode, climate::CLIMATE_MODE_OFF);
+}
+
 }  // namespace esphome::climate_ir_lg::testing
