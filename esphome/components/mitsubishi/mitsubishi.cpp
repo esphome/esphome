@@ -17,6 +17,7 @@ const uint8_t MITSUBISHI_MODE_COOL = 0x18;
 const uint8_t MITSUBISHI_MODE_DRY = 0x10;
 const uint8_t MITSUBISHI_MODE_FAN_ONLY = 0x38;
 const uint8_t MITSUBISHI_MODE_HEAT = 0x08;
+const uint8_t MITSUBISHI_MODE_MASK = 0x38;  // Bits 3,4,5; bit 6 is the i-See flag
 
 const uint8_t MITSUBISHI_MODE_A_HEAT = 0x00;
 const uint8_t MITSUBISHI_MODE_A_DRY = 0x02;
@@ -287,7 +288,7 @@ bool MitsubishiClimate::on_receive(remote_base::RemoteReceiveData data) {
   if (state_frame[5] == MITSUBISHI_OFF) {
     this->mode = climate::CLIMATE_MODE_OFF;
   } else {
-    switch (state_frame[6]) {
+    switch (state_frame[6] & MITSUBISHI_MODE_MASK) {
       case MITSUBISHI_MODE_HEAT:
         this->mode = climate::CLIMATE_MODE_HEAT;
         break;
