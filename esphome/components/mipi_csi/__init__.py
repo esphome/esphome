@@ -271,7 +271,12 @@ async def to_code(config: ConfigType) -> None:
         cg.add(var.set_flip_flags(flip_flags))
     if rotation := config[CONF_ROTATION]:
         cg.add_define("USE_MIPI_CSI_ROTATION")
-        cg.add(var.set_rotation(rotation))
+        # The PPA turns counter-clockwise, the option is clockwise
+        cg.add(
+            var.set_rotation(
+                cg.RawExpression(f"PPA_SRM_ROTATION_ANGLE_{360 - rotation}")
+            )
+        )
     await cg.add_pin(var.set_reset_pin, config.get(CONF_RESET_PIN))
     await cg.add_pin(var.set_power_pin, config.get(CONF_POWER_PIN))
 

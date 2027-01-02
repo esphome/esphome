@@ -77,8 +77,8 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   /// Bits as in FLIP_*: whether each flip is configured, and its value.
   void set_flip_flags(uint8_t flags) { this->flip_flags_ = flags; }
 #ifdef USE_MIPI_CSI_ROTATION
-  /// Clockwise turn applied to each frame before it is encoded: 90, 180 or 270 degrees.
-  void set_rotation(uint16_t rotation) { this->rotation_ = rotation; }
+  /// Turn applied to each frame before it is encoded, counter-clockwise as the PPA counts it.
+  void set_rotation(ppa_srm_rotation_angle_t angle) { this->rotation_ = angle; }
 #endif
   void set_reset_pin(GPIOPin *pin) { this->reset_pin_ = pin; }
   void set_power_pin(GPIOPin *pin) { this->power_pin_ = pin; }
@@ -129,7 +129,9 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   /// Encodes one captured frame, rotated if configured. Returns the JPEG length, or 0 on failure.
   size_t encode_frame_(const FrameBuffer &frame);
 #ifdef USE_MIPI_CSI_ROTATION
-  bool is_quarter_turn_() const { return this->rotation_ != 180; }
+  bool is_quarter_turn_() const { return this->rotation_ != PPA_SRM_ROTATION_ANGLE_180; }
+  /// The clockwise turn the user configured.
+  unsigned rotation_degrees_() const { return (4 - this->rotation_) * 90; }
   bool init_rotation_(size_t frame_size);
   /// Writes a rotated copy of @p frame to rotated_.
   bool rotate_frame_(const uint8_t *frame);
@@ -180,7 +182,7 @@ class MipiCsiCamera final : public camera::RequestTrackingCamera {
   uint16_t width_{0};
   uint16_t height_{0};
 #ifdef USE_MIPI_CSI_ROTATION
-  uint16_t rotation_{0};
+  uint8_t rotation_{PPA_SRM_ROTATION_ANGLE_0};
 #endif
   uint8_t bytes_per_pixel_;
   uint8_t frame_buffer_count_;

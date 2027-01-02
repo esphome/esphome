@@ -7,19 +7,11 @@ from pathlib import Path
 
 import pytest
 
+from esphome.components.const import CONF_PIXEL_FORMAT
 from esphome.components.mipi_csi import _validate_rotation
 import esphome.config_validation as cv
 from esphome.const import CONF_RESOLUTION, CONF_ROTATION
 from esphome.core import CORE
-
-
-def _config(
-    rotation: int, pixel_format: str, resolution: list[int] | None
-) -> dict[str, object]:
-    config = {CONF_ROTATION: rotation, "pixel_format": pixel_format}
-    if resolution is not None:
-        config[CONF_RESOLUTION] = resolution
-    return config
 
 
 @pytest.mark.parametrize(
@@ -35,7 +27,11 @@ def _config(
 def test_accepted(
     rotation: int, pixel_format: str, resolution: list[int] | None
 ) -> None:
-    config = _config(rotation, pixel_format, resolution)
+    config = {
+        CONF_ROTATION: rotation,
+        CONF_PIXEL_FORMAT: pixel_format,
+        CONF_RESOLUTION: resolution,
+    }
     assert _validate_rotation(config) is config
 
 
@@ -53,23 +49,29 @@ def test_rejected(
     rotation: int, pixel_format: str, resolution: list[int] | None, match: str
 ) -> None:
     with pytest.raises(cv.Invalid, match=match):
-        _validate_rotation(_config(rotation, pixel_format, resolution))
+        _validate_rotation(
+            {
+                CONF_ROTATION: rotation,
+                CONF_PIXEL_FORMAT: pixel_format,
+                CONF_RESOLUTION: resolution,
+            }
+        )
 
 
+@pytest.mark.parametrize(
+    ("fixture", "rotated"),
+    [
+        pytest.param("rotation.yaml", True, id="rotation"),
+        pytest.param("dsi_display.yaml", False, id="no_rotation"),
+    ],
+)
 def test_generated_code(
     generate_main: Callable[[str | Path], str],
     component_fixture_path: Callable[[str], Path],
+    fixture: str,
+    rotated: bool,
 ) -> None:
     """The rotation code is compiled in only when it is configured."""
-    main_cpp = generate_main(component_fixture_path("rotation.yaml"))
-    assert "->set_rotation(180);" in main_cpp
-    assert "USE_MIPI_CSI_ROTATION" in {define.name for define in CORE.defines}
-
-
-def test_generated_code_without_rotation(
-    generate_main: Callable[[str | Path], str],
-    component_fixture_path: Callable[[str], Path],
-) -> None:
-    main_cpp = generate_main(component_fixture_path("dsi_display.yaml"))
-    assert "set_rotation" not in main_cpp
-    assert "USE_MIPI_CSI_ROTATION" not in {define.name for define in CORE.defines}
+    main_cpp = generate_main(component_fixture_path(fixture))
+    assert ("->set_rotation(PPA_SRM_ROTATION_ANGLE_270);" in main_cpp) is rotated
+    assert ("USE_MIPI_CSI_ROTATION" in {d.name for d in CORE.defines}) is rotated

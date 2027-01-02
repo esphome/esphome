@@ -10,6 +10,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 
 #include <driver/i2c_master.h>
 #include <esp_heap_caps.h>
@@ -278,7 +279,7 @@ bool MipiCsiCamera::init_rotation_(size_t frame_size) {
   if (this->is_quarter_turn_() && (this->height_ % block_width != 0 || this->width_ % 8 != 0)) {
     ESP_LOGE(TAG,
              "%ux%u cannot be rotated by %u degrees: the height must be a multiple of %u and the width a multiple of 8",
-             this->width_, this->height_, this->rotation_, block_width);
+             this->width_, this->height_, this->rotation_degrees_(), block_width);
     return false;
   }
 
@@ -315,17 +316,12 @@ bool MipiCsiCamera::rotate_frame_(const uint8_t *frame) {
   config.in.srm_cm = color_mode;
   config.out.buffer = this->rotated_;
   config.out.buffer_size = this->rotated_size_;
-  config.out.pic_w = this->is_quarter_turn_() ? this->height_ : this->width_;
-  config.out.pic_h = this->is_quarter_turn_() ? this->width_ : this->height_;
+  config.out.pic_w = this->width_;
+  config.out.pic_h = this->height_;
+  if (this->is_quarter_turn_())
+    std::swap(config.out.pic_w, config.out.pic_h);
   config.out.srm_cm = color_mode;
-  // The PPA turns counter-clockwise, the option is clockwise
-  if (this->rotation_ == 90) {
-    config.rotation_angle = PPA_SRM_ROTATION_ANGLE_270;
-  } else if (this->rotation_ == 180) {
-    config.rotation_angle = PPA_SRM_ROTATION_ANGLE_180;
-  } else {
-    config.rotation_angle = PPA_SRM_ROTATION_ANGLE_90;
-  }
+  config.rotation_angle = static_cast<ppa_srm_rotation_angle_t>(this->rotation_);
   config.scale_x = 1.0f;
   config.scale_y = 1.0f;
   config.mode = PPA_TRANS_MODE_BLOCKING;
@@ -488,7 +484,12 @@ void MipiCsiCamera::dump_config() {
                 LOG_STR_ARG(flip_state(this->flip_flags_, FLIP_HORIZONTAL_SET, FLIP_HORIZONTAL_ON)),
                 LOG_STR_ARG(flip_state(this->flip_flags_, FLIP_VERTICAL_SET, FLIP_VERTICAL_ON)));
 #ifdef USE_MIPI_CSI_ROTATION
-  ESP_LOGCONFIG(TAG, "  Rotation: %u degrees clockwise", this->rotation_);
+  uint16_t out_width = this->width_;
+  uint16_t out_height = this->height_;
+  if (this->is_quarter_turn_())
+    std::swap(out_width, out_height);
+  ESP_LOGCONFIG(TAG, "  Rotation: %u degrees clockwise, output %ux%u", this->rotation_degrees_(), out_width,
+                out_height);
 #endif
   if (this->xclk_pin_ >= 0) {
     ESP_LOGCONFIG(TAG, "  External clock: GPIO%d at %" PRIu32 " Hz", this->xclk_pin_, this->xclk_frequency_);

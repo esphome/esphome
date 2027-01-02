@@ -17,6 +17,6 @@ i2c:
 mipi_csi:
   name: Camera
   sensor: SC2336
-  resolution: 1024x600
-  rotation: 180
+  resolution: 1280x720
+  rotation: 90
   sccb_frequency: 100kHz
