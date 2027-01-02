@@ -4,6 +4,8 @@
 
 #include <driver/i2s_std.h>
 
+#include <algorithm>
+
 #include "esphome/components/audio/audio.h"
 #include "esphome/components/audio/audio_transfer_buffer.h"
 
@@ -243,6 +245,8 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
     // SPDIF Callback Decimation: fire every 4th DMA event (~16ms), matching non-SPDIF timing.
     uint32_t spdif_pending_frames = 0;
     int64_t spdif_pending_timestamp = 0;
+    // DMA events queued before a drop carry older times than its report
+    int64_t spdif_min_timestamp = 0;
     uint32_t spdif_dma_event_count = 0;
     // Queued blocks with real audio not yet played
     uint32_t pending_real_blocks = 0;
@@ -272,16 +276,13 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
       // A stop refuses writes; once running writes leave, everything buffered is from before it
       uint32_t stop;
       if (this->write_gate_.begin_drop(stop)) {
-        // Reported as played, so a mixer stops waiting for them. Frames already sent go with them, at the last DMA
-        // event's time, so later reports never go back in time
-        const uint32_t dropped =
-            spdif_pending_frames + this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes());
+        // Reported as played, so a mixer stops waiting for them
+        const uint32_t dropped = this->current_stream_info_.bytes_to_frames(audio_source->buffered_bytes());
         audio_source->clear_buffered_data();
-        if (dropped > 0)
-          this->audio_output_callback_(dropped,
-                                       spdif_pending_timestamp != 0 ? spdif_pending_timestamp : esp_timer_get_time());
-        spdif_pending_frames = 0;
-        spdif_dma_event_count = 0;
+        if (dropped > 0) {
+          spdif_min_timestamp = esp_timer_get_time();
+          this->audio_output_callback_(dropped, spdif_min_timestamp);
+        }
         this->write_gate_.end_drop(stop);
       }
 
@@ -357,7 +358,7 @@ void I2SAudioSpeakerSPDIF::run_speaker_task() {
 
         if (decimation_reached || partial_flush) {
           if (spdif_pending_frames > 0) {
-            this->audio_output_callback_(spdif_pending_frames, spdif_pending_timestamp);
+            this->audio_output_callback_(spdif_pending_frames, std::max(spdif_pending_timestamp, spdif_min_timestamp));
             spdif_pending_frames = 0;
           }
           spdif_dma_event_count = 0;
