@@ -1099,11 +1099,13 @@ bool ToshibaClimate::on_receive(remote_base::RemoteReceiveData data) {
     return false;
   } else {
     // First checksum was valid so continue receiving the remaining bits
-    // The shortest frame is 9 bytes (length byte 3); longer ones must still fit the buffer
-    if (message[2] < 3 || message[2] > sizeof(message) - TOSHIBA_HEADER_LENGTH - 2) {
+    // The length is the low nibble; the high nibble is 1 when the remote is set to "Remote B"
+    const uint8_t length = message[2] & 0x0F;
+    // The shortest frame is 9 bytes (length 3); longer ones must still fit the buffer
+    if (length < 3 || length > sizeof(message) - TOSHIBA_HEADER_LENGTH - 2) {
       return false;
     }
-    message_length = message[2] + 2;
+    message_length = length + 2;
   }
   // Decode the remaining bytes
   if (!this->decode_(&data, &message[4], message_length)) {
