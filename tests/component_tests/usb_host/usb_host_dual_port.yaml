@@ -1,0 +1,15 @@
+esphome:
+  name: test
+
+esp32:
+  variant: esp32p4
+  framework:
+    type: esp-idf
+
+logger:
+  baud_rate: 0
+
+usb_host:
+  dual_port: true
+  jtag_port: true
+  full_speed_only: true

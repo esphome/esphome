@@ -1,0 +1,8 @@
+usb_host:
+  # Host on both ESP32-P4 USB controllers; full_speed_only applies to the high-speed one
+  dual_port: true
+  full_speed_only: true
+  devices:
+    - id: device_1
+      vid: 0x1234
+      pid: 0x1234
