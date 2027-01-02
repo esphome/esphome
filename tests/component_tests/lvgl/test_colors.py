@@ -21,6 +21,12 @@ def test_display_colors() -> None:
     panel = get_display_colors(ID("panel"))
     assert panel == get_display_colors(ID("mirror"))
     assert Counter(panel) == {
+        DisplayColor((255, 255, 255), True): 1,  # -1
+        DisplayColor((17, 34, 51), False): 1,  # Low 24 bits of 0xFF112233
+        DisplayColor((18, 52, 153), True): 1,  # Row added by the sensor
+        DisplayColor((69, 103, 153), False): 1,  # Child of the added row
+        DisplayColor((118, 84, 153), False): 1,  # Row style from controls
+        DisplayColor((120, 144, 153), False): 1,  # Row added from controls
         DisplayColor((254, 220, 186), True): 1,  # Background by colour ID
         DisplayColor((254, 220, 186), False): 1,  # Gradient stop
         DisplayColor((255, 255, 255), False): 1,  # Gradient
@@ -40,6 +46,8 @@ def test_display_colors() -> None:
     }
     # The button updates the other display, so its action colour is absent.
     assert Counter(get_display_colors(ID("controls"))) == {
+        DisplayColor((17, 34, 153), False): 1,  # Nested action targets controls
+        DisplayColor((118, 84, 153), False): 1,  # Row style declared here
         DisplayColor((17, 34, 51), False): 1,  # Canvas
         DisplayColor((51, 68, 85), True): 1,  # Bottom layer
         DisplayColor((85, 102, 119), False): 1,  # Named style

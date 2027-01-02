@@ -49,6 +49,9 @@ def get_display_colors(display_id: ID) -> list[DisplayColor]:
 
     def visit(node, owners=(), background=False):
         if isinstance(node, ValidatedColor):
+            # LVGL uses only the low byte of each RGB channel.
+            if isinstance(node, int):
+                node &= 0xFFFFFF
             colors.append((owners, node, background))
         elif isinstance(node, ID):
             if node.type in (lv_style_t, lv_gradient_t):
@@ -59,7 +62,11 @@ def get_display_colors(display_id: ID) -> list[DisplayColor]:
                 visit(item, owners, background)
         elif isinstance(node, dict):
             target = node.get(CONF_LVGL_ID, node.get(CONF_ID))
-            if isinstance(target, ID):
+            # Generated children of lvgl.list.add inherit the list target.
+            # A nested action can still reference a different widget.
+            if isinstance(target, ID) and (
+                not owners or not target.is_declaration or target.is_manual
+            ):
                 owners = (target,)
             elif isinstance(target, list):
                 # Widget update actions accept a list of target mappings.

@@ -22,6 +22,18 @@ sensor:
   - platform: template
     id: reading
     on_value:
+      - lvgl.list.add:
+          id: messages
+          button:
+            bg_color: 0x123499
+            styles: row_style
+            widgets:
+              - label:
+                  text_color: 0x456799
+            on_click:
+              - lvgl.label.update:
+                  id: control_label
+                  text_color: 0x112299
       - lvgl.canvas.fill:
           id: swatch
           color: 0x112233
@@ -54,6 +66,10 @@ lvgl:
           - color: white
             position: 100%
     widgets:
+      - list:
+          id: messages
+          bg_color: -1
+          border_color: 0xFF112233
       - label:
           id: result_label
           styles: control_style
@@ -79,6 +95,8 @@ lvgl:
   - displays: controls
     id: control_ui
     style_definitions:
+      - id: row_style
+        text_color: 0x765499
       - id: control_style
         border_width: 1
         bg_grad: shared_gradient
@@ -94,6 +112,8 @@ lvgl:
       label:
         text_color: 0x010203
     widgets:
+      - label:
+          id: control_label
       - canvas:
           id: swatch
           width: *end
@@ -102,6 +122,10 @@ lvgl:
           styles: control_style
           id: control_button
           on_click:
+            - lvgl.list.add:
+                id: messages
+                label:
+                  text_color: 0x789099
             - lvgl.label.update:
                 id: result_label
                 text_color: 0xABCDEF
