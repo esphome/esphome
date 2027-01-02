@@ -58,8 +58,7 @@ bool DPS310Component::setup_registers_() {
     return false;
   }
 
-  // we only ever use c0/2, so just divide by 2 here to save time later
-  this->c0_ = sign_extend<12>(encode_uint16(coef_data_raw[0], coef_data_raw[1]) >> 4) / 2;
+  this->c0_ = sign_extend<12>(encode_uint16(coef_data_raw[0], coef_data_raw[1]) >> 4);
   this->c1_ = sign_extend<12>(encode_uint16(coef_data_raw[1], coef_data_raw[2]));
   this->c00_ = sign_extend<20>(encode_uint24(coef_data_raw[3], coef_data_raw[4], coef_data_raw[5]) >> 4);
   this->c10_ = sign_extend<20>(encode_uint24(coef_data_raw[5], coef_data_raw[6], coef_data_raw[7]));
@@ -137,7 +136,7 @@ void DPS310Component::calculate_values_(int32_t raw_temperature, int32_t raw_pre
   const float t_raw_sc = (float) raw_temperature / DPS310_SCALE_FACTOR;
   const float p_raw_sc = (float) raw_pressure / DPS310_SCALE_FACTOR;
 
-  const float temperature = t_raw_sc * this->c1_ + this->c0_;  // c0/2 done earlier!
+  const float temperature = this->c0_ * 0.5f + t_raw_sc * this->c1_;
 
   const float pressure = (this->c00_ + p_raw_sc * (this->c10_ + p_raw_sc * (this->c20_ + p_raw_sc * this->c30_)) +
                           t_raw_sc * this->c01_ + t_raw_sc * p_raw_sc * (this->c11_ + p_raw_sc * this->c21_)) /
